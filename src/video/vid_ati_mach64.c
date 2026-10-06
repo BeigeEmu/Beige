@@ -8,7 +8,6 @@
  *
  *          ATi Mach64 graphics card emulation.
  *          The ATi Mach64 is a 1994 Windows 2D accelerator.
- *          Technical information is available at: https://bitsavers.org/components/ati/RRG-S00700-05_mach64_Register_Reference_Guide_1999410.pdf
  *
  * Authors: Sarah Walker, <https://pcem-emulator.co.uk/>
  *          Miran Grca, <mgrca8@gmail.com>
@@ -32,7 +31,7 @@ video_timings_t timing_mach64_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w 
 
 mach64_t *reset_state[2] = { NULL, NULL };
 
-/* DP_*_PIX_WIDTH: 0 mono, 1 4 bpp, 2 8 bpp, 3 15 bpp, 4 16 bpp, 6 32 bpp (RRG 3-39). */
+/* DP_*_PIX_WIDTH: 0 mono, 1 4 bpp, 2 8 bpp, 3 15 bpp, 4 16 bpp, 6 32 bpp. */
 int mach64_width[8] = { WIDTH_1BIT, WIDTH_4BIT, 0, 1, 1, 2, 2, 0 };
 
 #ifdef ENABLE_MACH64_LOG
@@ -54,19 +53,18 @@ mach64_log(const char *fmt, ...);
 // x86 I/O port output function
 /* In accelerator mode (CRTC_EXT_DISP_EN) the DAC answers at the VGA
    addresses 3C6-3C9 only while DAC_VGA_ADR_EN (DAC_CNTL bit 13) is set;
-   DAC_REGS reaches it always (RRG 3-32). */
+   DAC_REGS reaches it always. */
 static int
 mach64_vga_dac_decoded(const mach64_t *mach64)
 {
     return !(mach64->crtc_gen_cntl & (1 << 24)) || (mach64->dac_cntl & (1 << 13));
 }
 
-/* The VGA's CPU paging (VGA Register Guide 5-17, 5-26, 5-27): ATI32 bits
-   4:1 page writes, and reads as well unless ATI3E bit 3 splits them, when
-   bits 7:5 page reads. Bit 0 "must be set to logical zero" and pages
-   nothing; the BIOS's VESA window call keeps whatever is there, so it
-   cannot be read as a page bit. The pages are 64K, or 128K while ATI3D
-   bit 2 opens A0000-BFFFF. */
+/* The VGA's CPU paging: ATI32 bits 4:1 page writes, and reads as well unless
+   ATI3E bit 3 splits them, when bits 7:5 page reads. Bit 0 is reserved as zero
+   and pages nothing; the BIOS's VESA window call keeps whatever is there, so
+   it cannot be read as a page bit. The pages are 64K, or 128K while ATI3D bit
+   2 opens A0000-BFFFF. */
 static void
 mach64_update_vga_banks(mach64_t *mach64)
 {
@@ -83,15 +81,15 @@ mach64_update_vga_banks(mach64_t *mach64)
 static void mach64_update_rom(mach64_t *mach64);
 static void mach64_update_irqs(mach64_t *mach64);
 
-/* The CRTC write protects a GX adds to CRT11 bit 7 (VGA Register Guide
-   5-14, 5-19, 5-23). Returns 0 to drop the write; otherwise *val keeps the
+/* The CRTC write protects a GX adds to CRT11 bit 7.
+   Returns 0 to drop the write; otherwise *val keeps the
    old value in the bits that are protected. */
 static int
 mach64_crtc_write_filter(const mach64_t *mach64, int reg, uint8_t old, uint8_t *val)
 {
     const uint8_t ati34  = mach64->regs[0x34];
     /* ATI34 bit 5 replaces CRT11 bit 7 as the CRT00-CRT07 protect; bit 7
-       has CRT11 bit 7 ignored (5-19). */
+       has CRT11 bit 7 ignored. */
     const int     prot07 = (ati34 & 0x20) ? 1 : ((mach64->svga.crtc[0x11] & 0x80) && !(ati34 & 0x80));
     uint8_t       keep   = 0;
 
@@ -149,7 +147,7 @@ mach64_crtc_write_filter(const mach64_t *mach64, int reg, uint8_t old, uint8_t *
 }
 
 /* ATIX bits 7:6 carry the index offset, which must match the one GDC 51h
-   set (VGA Register Guide 5-4); anything else addresses no register. */
+   set; anything else addresses no register. */
 static int
 mach64_ati_index_ok(const mach64_t *mach64)
 {
@@ -170,7 +168,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
         const uint8_t ati38 = mach64->regs[0x38];
 
         /* ATI38 bit 2 write-protects the VGA registers but CRT0A-CRT0D, bit
-           3 the register at 3C2h (VGA Register Guide 5-22). The attribute
+           3 the register at 3C2h. The attribute
            controller's flip-flop still turns. */
         if ((ati38 & 0x04) && ((((addr == 0x3c0) || (addr == 0x3c1)) && svga->attrff) || (addr == 0x3c2) ||
                                (addr == 0x3c5) || (addr == 0x3cf) ||
@@ -191,7 +189,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
             if (!mach64_ati_index_ok(mach64))
                 break;
             if (((mach64->index & 0x3f) == 0x28) || ((mach64->index & 0x3f) == 0x29))
-                break; /* the vertical line counter, read only (5-12, 5-13) */
+                break; /* the vertical line counter, read only */
             mach64->regs[mach64->index & 0x3f] = val;
             switch (mach64->index & 0x3f) {
                 case 0x32: /* ATI32: CPU paging */
@@ -232,7 +230,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3c0:
         case 0x3c1:
             /* ATI38 bits 0 and 1 write-protect the palette registers ATTR00-0F
-               and the overscan register ATTR11 (5-22). */
+               and the overscan register ATTR11. */
             if ((mach64->type == MACH64_GX) && svga->attrff &&
                 (((svga->attraddr < 0x10) && (mach64->regs[0x38] & 0x01)) ||
                  ((svga->attraddr == 0x11) && (mach64->regs[0x38] & 0x02)))) {
@@ -245,9 +243,9 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             if (mach64->type == MACH64_GX) {
                 if (mach64->regs[0x2b] & 0x10)
-                    return; /* ATI2B bit 4 locks the DAC's write select (5-14) */
+                    return; /* ATI2B bit 4 locks the DAC's write select */
                 /* Through the VGA ports the 68860's RS3:2 come from ATI20 bits
-                   6:5 (5-7): the ISA BIOS sets them 40h and 60h around its DAC
+                   6:5: the ISA BIOS sets them 40h and 60h around its DAC
                    set-up (C000:5B00). DAC_REGS uses DAC_EXT_SEL instead. */
                 ati68860_ramdac_out((addr & 3) | (((mach64->regs[0x20] >> 5) & 3) << 2), val, 0, svga->ramdac, svga);
             } else
@@ -255,8 +253,8 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
             return;
         case 0x3cf:
             /* GDC 50h and 51h are the ATI extended registers' I/O address
-               A7:A0, and offset 01:00 over A11:A8 (VGA Register Guide
-               5-1), write only; a GX takes them whole, they are not GR0
+               A7:A0, and offset 01:00 over A11:A8,
+               write only; a GX takes them whole, they are not GR0
                and GR1. They are kept, not decoded: every BIOS writes the
                default (1CEh, offset 2), and whether a GX latches them
                depends on its revision (GX-2 has the address fixed). */
@@ -325,7 +323,7 @@ mach64_in(uint16_t addr, void *priv)
             if (!mach64_ati_index_ok(mach64))
                 return 0xff;
             /* ATI28 and ATI29: the vertical line counter, bits 9:8 and
-               7:0, read only (VGA Register Guide 5-12, 5-13). */
+               7:0, read only. */
             if ((mach64->index & 0x3f) == 0x28)
                 return (svga->vc >> 8) & 3;
             if ((mach64->index & 0x3f) == 0x29)
@@ -338,7 +336,7 @@ mach64_in(uint16_t addr, void *priv)
                 return ati68860_ramdac_in((addr & 3) | (((mach64->regs[0x20] >> 5) & 3) << 2), 0, svga->ramdac, svga);
             return svga_in(addr, svga);
         case 0x3cc:
-            /* ATI26 bit 7 forces GENMO bits 7:1 to read as 0 (5-11). */
+            /* ATI26 bit 7 forces GENMO bits 7:1 to read as 0. */
             if ((mach64->type == MACH64_GX) && (mach64->regs[0x26] & 0x80))
                 return svga->miscout & 0x01;
             break;
@@ -361,7 +359,7 @@ mach64_in(uint16_t addr, void *priv)
 
 /* CRTC_PIX_WIDTH 4 bpp (CRTC_GEN_CNTL bits 10:8): two pixels in each byte,
    the high nibble first, or the low one first when CRTC_BYTE_PIX_ORDER
-   (bit 11) is set (RRG 3-20). The accelerator CRTC reads memory linearly;
+   (bit 11) is set. The accelerator CRTC reads memory linearly;
    the VGA planar shifter takes no part. */
 static void
 mach64_render_4bpp(svga_t *svga)
@@ -394,7 +392,7 @@ mach64_render_4bpp(svga_t *svga)
     svga->memaddr &= svga->vram_display_mask;
 }
 
-/* The accelerator CRTC's border (RRG 3-72 to 3-74): OVR_WID_LEFT (3:0)
+/* The accelerator CRTC's border: OVR_WID_LEFT (3:0)
    and OVR_WID_RIGHT (19:16) characters, OVR_WID_TOP (7:0) and
    OVR_WID_BOTTOM (23:16) lines, in OVR_CLR -- the palette entry
    OVR_CLR_8 (7:0) at 4 and 8 bpp, OVR_CLR_B/G/R (15:8, 23:16, 31:24)
@@ -425,7 +423,7 @@ mach64_recalctimings(svga_t *svga)
         /* CRTC_INTERLACE_EN (CRTC_GEN_CNTL bit 1): the vertical registers
            count the lines of the whole frame, and each field scans half of
            them -- ATI's 800x600 89 Hz interlaced mode programs V_DISP 257h
-           and V_TOTAL 2BCh (Programmer's Guide C-3). */
+           and V_TOTAL 2BCh. */
         const int ilace = !!(mach64->crtc_gen_cntl & 2);
 
         /* CRTC_PIX_BY_2_EN (bit 5): the CRTC advances two pixels on each
@@ -434,13 +432,13 @@ mach64_recalctimings(svga_t *svga)
         svga->interlace  = ilace;
         svga->vtotal     = ((mach64->crtc_v_total_disp & 2047) + 1) >> ilace;
         svga->dispend    = (((mach64->crtc_v_total_disp >> 16) & 2047) + 1) >> ilace;
-        /* CRTC_H_TOTAL is 8 bits on the GX, CX and CT (RRG 3-20) and 9 from
+        /* CRTC_H_TOTAL is 8 bits on the GX, CX and CT and 9 from
            the VT, where CRTC_H_SYNC_STRT gains CRTC_H_SYNC_STRT_HI in bit 12;
-           CRTC_H_DISP stays 8 (VT/RAGE RRG 4-20, 4-21). */
+           CRTC_H_DISP stays 8. */
         svga->htotal     = (mach64->crtc_h_total_disp & ((mach64->type >= MACH64_VT) ? 0x1ff : 0xff)) + 1;
         svga->hdisp_time = svga->hdisp = ((mach64->crtc_h_total_disp >> 16) & 255) + 1;
         /* CRTC_H_SYNC_STRT (7:0) is in characters; CRTC_H_SYNC_DLY (10:8)
-           delays the sync by pixels within that character (RRG 3-22), finer
+           delays the sync by pixels within that character, finer
            than the character counter this blanking runs on. */
         svga->hblankstart              = (mach64->crtc_h_sync_strt_wid & 255) |
                                          ((mach64->type >= MACH64_VT) ? ((mach64->crtc_h_sync_strt_wid >> 4) & 0x100) : 0);
@@ -451,14 +449,14 @@ mach64_recalctimings(svga_t *svga)
         {
             double freq = ics2595_getclock(svga->clock_gen);
 
-            /* CLOCK_DIV (bits 5:4): divide by 1, 2 or 4 (RRG 3-4). A clock
+            /* CLOCK_DIV (bits 5:4): divide by 1, 2 or 4. A clock
                entry nothing has programmed is 0 Hz: keep the last timing. */
             if ((mach64->type == MACH64_GX) && (((mach64->clock_cntl >> 4) & 3) < 3))
                 freq /= (double) (1 << ((mach64->clock_cntl >> 4) & 3));
             if (freq > 0.0)
                 svga->clock = (cpuclock * (double) (1ULL << 32)) / freq;
         }
-        /* CRTC_OFFSET is 19:0, in qwords (RRG 3-23). */
+        /* CRTC_OFFSET is 19:0, in qwords. */
         svga->memaddr_latch            = (mach64->crtc_off_pitch & 0xfffff) * 2;
         svga->linedbl = svga->rowcount = 0;
         svga->split                    = 0xffffff;
@@ -525,9 +523,9 @@ mach64_recalctimings(svga_t *svga)
         svga->monitor->mon_overscan_y = svga->border_top + ((mach64->ovr_wid_top_bottom >> 16) & 0xff);
     } else {
         /* The VGA display address counter covers 256K of memory, 64K a plane,
-           unless ATI36 bit 0 on the GX (VGA Register Guide 5-21) or, from the
-           CT, VGA_XCRT_CNT_EN (CRTC_GEN_CNTL bit 30, RRG 3-18, VT/RAGE RRG
-           4-28) extends it: the VESA 16-colour modes past 800x600 need it. */
+           unless ATI36 bit 0 on the GX or, from the
+           CT, VGA_XCRT_CNT_EN (CRTC_GEN_CNTL bit 30)
+           extends it: the VESA 16-colour modes past 800x600 need it. */
         svga->vram_display_mask = (((mach64->type == MACH64_GX) && (mach64->regs[0x36] & 0x01)) ||
                                    ((mach64->type != MACH64_GX) && (mach64->crtc_gen_cntl & (1u << 30)))) ?
                                       mach64->vram_mask : 0x3ffff;
@@ -536,8 +534,8 @@ mach64_recalctimings(svga_t *svga)
 
         /* ATI extended modes: start address bits 16 (ATI30 bit 6) and 17
            (ATI23 bit 4), the 256-colour mode (ATI30 bit 5) and interlace
-           (ATI3E bit 1) (VGA Register Guide 5-8, 5-15, 5-27). The CT and
-           later have none of these registers (VT/RAGE RRG 9-14). */
+           (ATI3E bit 1). The CT and
+           later have none of these registers. */
         if (mach64->type != MACH64_GX)
             svga->interlace = 0;
         else if (mach64->regs[0x30] & 0x40)
@@ -557,9 +555,8 @@ mach64_recalctimings(svga_t *svga)
         if (mach64->type == MACH64_GX) {
             /* The dot clock is one of the clock chip's 16 entries: GENMO bits
                3:2 are select bits 1:0, ATI39 bit 1 select bit 2 and ATI3E bit 4
-               select bit 3 (VGA Register Guide 4-2, 5-23, 5-27); ATI38 bit 6
-               halves it (5-22). The BIOS kit's PCLK table 2 (D-3) has the VGA
-               clocks at entries 0 and 1. */
+               select bit 3; ATI38 bit 6 halves it. The VGA clocks are at
+               entries 0 and 1. */
             const int idx  = ((svga->miscout >> 2) & 3) | ((mach64->regs[0x39] & 0x02) ? 4 : 0) |
                              ((mach64->regs[0x3e] & 0x10) ? 8 : 0);
             double    freq = ics2595_getclock_entry(svga->clock_gen, idx);
@@ -570,7 +567,7 @@ mach64_recalctimings(svga_t *svga)
                 svga->clock = (cpuclock * (double) (1ULL << 32)) / freq;
 
             /* ATI31 bits 5:3 = 001 or 101 double-scan in place of CRT09 bit 7,
-               as does ATI33 bit 7 (5-16, 5-18). 010 and 110, three of four
+               as does ATI33 bit 7. 010 and 110, three of four
                scanning, are not modelled. ATI31 bit 6 halves the vertical
                timings. */
             if ((((mach64->regs[0x31] >> 3) & 0x03) == 0x01) || (mach64->regs[0x33] & 0x80))
@@ -587,7 +584,7 @@ mach64_recalctimings(svga_t *svga)
     mach64_update_overscan(mach64);
 
     /* CRTC_DISPLAY_DIS (CRTC_GEN_CNTL bit 6) holds the blanking signal
-       active, whichever CRTC mode is running (RRG 3-20). */
+       active, whichever CRTC mode is running. */
     if (mach64->crtc_gen_cntl & 0x40)
         svga->render = svga_render_blank;
 }
@@ -595,12 +592,12 @@ mach64_recalctimings(svga_t *svga)
 /* A GX card's EEPROM as ATI's INSTALL utility (mach64 driver CD, release
    435) leaves it when it first sets the card up, taken word for word from
    the nvr files it wrote for the VLB and the PCI card, which are the same:
-   the ATI88800CX EEPROM data structure (BIOS Kit BIO-888GX0-02, appendix
-   B) with a write count of 0, checksum 0BEh in word 1 (the bytes of all
-   the words sum to 0), table revision 2 in word 3, word 9 = 0040h, and no
-   aperture location, monitor, refresh rates or CRT tables chosen. Written
-   when the card has no file, instead of an erased part, which INSTALL and
-   M64DIAG report as invalid and which reads aperture location 4095 MB. */
+   the ATI88800CX EEPROM data structure with a write count of 0, checksum
+   0BEh in word 1 (the bytes of all the words sum to 0), table revision 2
+   in word 3, word 9 = 0040h, and no aperture location, monitor, refresh
+   rates or CRT tables chosen. Written when the card has no file, instead
+   of an erased part, which INSTALL and M64DIAG report as invalid and which
+   reads aperture location 4095 MB. */
 static const uint16_t mach64_gx_eeprom_default[256] = {
     [1] = 0x00be,
     [3] = 0x0002,
@@ -627,8 +624,8 @@ mach64_mapping_off(mem_mapping_t *map)
 
 /* The registers at the top of an aperture: block 0 is the top 1K on every
    chip, and the VT family has block 1 in the 1K below it while
-   BUS_EXT_REG_EN (BUS_CNTL bit 27) is set; cleared, that 1K is memory
-   (VT RRG 2-1, 2-2, 4-9). The CT has block 0 only (2-1). */
+   BUS_EXT_REG_EN (BUS_CNTL bit 27) is set; cleared, that 1K is memory.
+   The CT has block 0 only. */
 static uint32_t
 mach64_reg_window(const mach64_t *mach64)
 {
@@ -636,13 +633,12 @@ mach64_reg_window(const mach64_t *mach64)
 }
 
 /* Places a piece of the linear aperture, `off` bytes into it.
-   CFG_MEM_AP_LOC gives the aperture's location in 4 MB steps, and "with
-   8M apertures, bit 4 is ignored" (Register Reference Guide, CONFIG_CNTL):
-   an 8 MB aperture sits on 8 MB, whatever that bit says. The card decodes
-   32 address lines, so a piece at or past 4 GB -- the second of the 2 x 8 MB
-   pair at the top -- is on no address and is not mapped. Taking the field
-   as it stood put an 8 MB aperture at FFC00000h through 1003FC000h: the
-   memory tables were indexed past 4 GB, and the register window at its
+   CFG_MEM_AP_LOC gives the aperture's location in 4 MB steps, and bit 4 does
+   not count for an 8 MB aperture: it sits on 8 MB, whatever that bit says. The
+   card decodes 32 address lines, so a piece at or past 4 GB -- the second of
+   the 2 x 8 MB pair at the top -- is on no address and is not mapped. Taking
+   the field as it stood put an 8 MB aperture at FFC00000h through 1003FC000h:
+   the memory tables were indexed past 4 GB, and the register window at its
    end, added in 32 bits, wrapped round to 003FC000h over guest RAM. */
 static void
 mach64_map_aperture(mach64_t *mach64, mem_mapping_t *map, int ap_8m, uint32_t off, uint32_t size)
@@ -659,7 +655,7 @@ mach64_map_aperture(mach64_t *mach64, mem_mapping_t *map, int ap_8m, uint32_t of
 
 /* The address bits of the PCI ROM BAR's second byte: bit 15, as a 32K ROM
    needs (PCI 2.1, 6.2.5.2), but none on the 3D Rage II+. It decodes bits
-   31:16, bits 15:8 being "Reserved. Always 00h" (VT/RAGE RRG 7-3), so its 36K
+   31:16, bits 15:8 being reserved and always 0, so its 36K
    ROM gets a 64K window and stays below 4 GB wherever the BAR is put. */
 static uint8_t
 mach64_rom_bar_byte1(const mach64_t *mach64)
@@ -669,7 +665,7 @@ mach64_rom_bar_byte1(const mach64_t *mach64)
 
 /* The video BIOS ROM: at the PCI ROM BAR while it is enabled on PCI, at
    C0000 otherwise, and on no address at all while BUS_ROM_DIS (BUS_CNTL
-   bit 12, "ROM disabled", RRG 3-2) is set -- how a second card's BIOS gets
+   bit 12) is set -- how a second card's BIOS gets
    out of the first one's way. BUS_ROM_PAGE (11:8) selects a page of a ROM
    larger than the window; the ROMs here fit their window, so it is stored
    and nothing more. */
@@ -693,8 +689,7 @@ mach64_update_rom(mach64_t *mach64)
             mach64_mapping_off(&mach64->bios_rom.mapping);
         }
     } else {
-        /* ATI39 bits 3:2 shorten the decode from 32K to 28K or 24K at C0000
-           (VGA Register Guide 5-23). */
+        /* ATI39 bits 3:2 shorten the decode from 32K to 28K or 24K at C0000. */
         static const uint32_t sizes[4] = { 0x8000, 0x7000, 0x6000, 0x6000 };
 
         mach64_mapping_set(&mach64->bios_rom.mapping, 0xc0000,
@@ -703,14 +698,12 @@ mach64_update_rom(mach64_t *mach64)
 }
 
 /* CFG_MEM_AP_LOC (CONFIG_CNTL 13:4) reads back where the aperture is, in
-   4M units on every chip: the VT's is on a 16M boundary, so "for VT, bits
-   5:0 = 00" (VT/RAGE RRG 4-16), and its BIOS reads the field as bits 13:4
+   4M units on every chip: the VT's is on a 16M boundary, so its bits 5:4
+   are 0, and its BIOS reads the field as bits 13:4
    times 4M (113-34004-104, C000:4D49), as ATI's M64DIAG does. The I/O and
    MMIO reads agree. On
-   the CT and later CFG_MEM_AP_SIZE (1:0) is fixed at 2, "2 x 8M
-   apertures", the other values being reserved (RRG 3-9, CT column); "in
-   PCI systems the aperture size is always set to 2x8 MB ... read-only"
-   (VT/RAGE RRG 4-16). */
+   the CT and later CFG_MEM_AP_SIZE (1:0) is fixed at 2, two 8M
+   apertures, the other values being reserved; on PCI it is read only. */
 static void
 mach64_sync_ap_loc(mach64_t *mach64)
 {
@@ -744,7 +737,7 @@ mach64_updatemapping(mach64_t *mach64)
     switch (svga->gdcreg[6] & 0xc) {
         case 0x0: /*128k at A0000*/
             mach64_mapping_set(&svga->mapping, 0xa0000, 0x20000);
-            /* ATI3D bit 2 pages all 128K at once (VGA Register Guide 5-26). */
+            /* ATI3D bit 2 pages all 128K at once. */
             svga->banked_mask = ((mach64->type == MACH64_GX) && (mach64->regs[0x3d] & 0x04)) ? 0x1ffff : 0xffff;
             break;
         case 0x4: /*64k at A0000*/
@@ -792,8 +785,8 @@ mach64_updatemapping(mach64_t *mach64)
        whatever CONFIG_CNTL says. */
     if (mach64->linear_base && !mach64->isa_8bit) {
         if (mach64->type == MACH64_GX) {
-            /* CFG_MEM_AP_SIZE: 0 = disabled, 1 = 4M, 2 = 8M, 3 reserved (RRG
-               3-9). On PCI the BAR places the aperture and 8M it stays unless
+            /* CFG_MEM_AP_SIZE: 0 = disabled, 1 = 4M, 2 = 8M, 3 reserved.
+               On PCI the BAR places the aperture and 8M it stays unless
                4M is asked for, as before. */
             int ap = mach64->config_cntl & 3;
 
@@ -806,9 +799,8 @@ mach64_updatemapping(mach64_t *mach64)
                 uint32_t size = (ap == 2) ? (8 << 20) : (4 << 20);
 
                 /* Video memory is at the offset into the aperture, wherever
-                   the aperture sits; the registers are its top 1K, "at
-                   +0x3FFC00 for a 4M aperture or 0x7FFC00 for an 8M" (RRG
-                   1-3). */
+                   the aperture sits; the registers are its top 1K, at
+                   3FFC00h in a 4M aperture and 7FFC00h in an 8M one. */
                 svga->decode_mask = size - 1;
                 mach64_log("Mach64 linear aperture=%08x size %i MB, VGAAP=%x.\n", mach64->linear_base, size >> 20, mach64->config_cntl & 4);
                 mach64_map_aperture(mach64, &mach64->linear_mapping, ap == 2, 0, size - 0x400);
@@ -820,8 +812,7 @@ mach64_updatemapping(mach64_t *mach64)
 
             mach64_map_aperture(mach64, &mach64->linear_mapping, 1, 0, (8 << 20) - win);
             mach64_map_aperture(mach64, &mach64->mmio_linear_mapping, 1, (8 << 20) - win, win);
-            /* The big-endian aperture, the second 8M, is memory only (VT RRG
-               figure 2.1), but for the 3D Rage II+'s registers in its top 4K
+            /* The big-endian aperture, the second 8M, is memory only, but for the 3D Rage II+'s registers in its top 4K
                (mach64_readb_be). */
             mach64_map_aperture(mach64, &mach64->linear_mapping_big_endian, 1, 8 << 20, 8 << 20);
         }
@@ -833,7 +824,7 @@ mach64_updatemapping(mach64_t *mach64)
 
     /* The 3D Rage II+'s third BAR: its registers again, 4K, block 1 at the
        start and block 0 at 400h, as the RAGE LT PRO's auxiliary register
-       aperture (RRG-G03300 2-15). FFFFF000h is what a BAR sizing probe
+       aperture. FFFFF000h is what a BAR sizing probe
        leaves there, not an address. */
     if (mach64->type == MACH64_GTB) {
         if (mach64->aux_base && (mach64->aux_base != 0xfffff000))
@@ -843,13 +834,13 @@ mach64_updatemapping(mach64_t *mach64)
     }
 }
 
-/* CRTC_INT_CNTL (RRG 3-21): each interrupt's status bit sits one above its
+/* CRTC_INT_CNTL: each interrupt's status bit sits one above its
    enable bit, and writing 1 to a status bit acknowledges it. The GX has the
    vertical blank (enable 1, status 2) and the vertical line (3, 4); the CT
    and later add the snapshot, I2C, capture, overlay and one-shot ones. The
    VT's are the vertical blank and line, video-in even and odd field
    (16, 18), overlay end of frame (20) and VMC exception (22), with 15:7
-   reserved (VT RRG 4-26). */
+   reserved. */
 static uint32_t
 mach64_crtc_int_en(const mach64_t *mach64)
 {
@@ -861,7 +852,7 @@ mach64_crtc_int_en(const mach64_t *mach64)
 }
 
 /* The line of the frame the CRTC is on: in an interlaced mode each field
-   scans every other one (CRTC_CRNT_VLINE, RRG 3-25). */
+   scans every other one (CRTC_CRNT_VLINE). */
 static uint32_t
 mach64_crnt_vline(const mach64_t *mach64)
 {
@@ -890,7 +881,7 @@ static void
 mach64_update_irqs(mach64_t *mach64)
 {
     uint32_t       crtc_en = mach64->crtc_int_cntl & mach64_crtc_int_en(mach64);
-    /* BUS_CNTL: FIFO error 20/21, host data error 22/23 (RRG 3-2). */
+    /* BUS_CNTL: FIFO error 20/21, host data error 22/23. */
     const uint32_t bus_en  = mach64->bus_cntl & 0x00500000;
     int            pending;
 
@@ -920,7 +911,7 @@ mach64_update_irqs(mach64_t *mach64)
 }
 
 /* CRTC_VLINE_INT (CRTC_INT_CNTL bit 4) sets when the CRTC reaches the line
-   in CRTC_VLINE (RRG 3-25). */
+   in CRTC_VLINE. */
 static void
 mach64_line_callback(svga_t *svga)
 {
@@ -944,7 +935,7 @@ mach64_line_callback(svga_t *svga)
 /* The four pixel clocks the PLL registers give. On the VT family
    VCLK_SRC_SEL (PLL_VCLK_CNTL 1:0) picks the bus clock (CPUCLK), DCLK,
    XTALIN or the PLL through its post divider, and PLL_PRESET (bit 2) holds
-   the PLL in reset (VT RRG B-2). DCLK is the feature connector's clock,
+   the PLL in reset. DCLK is the feature connector's clock,
    which nothing drives here. A clock of 0 keeps the last timing. */
 static void
 mach64_pll_recalc(mach64_t *mach64)
@@ -952,7 +943,7 @@ mach64_pll_recalc(mach64_t *mach64)
     for (uint8_t c = 0; c < 4; c++) {
         /* From the VT-B (the GT-B and the VT3 here), PLL register 0Bh bits 7:4 are
            VCLK0-3_XDIV: each picks the post dividers 3, 6 and 12 over
-           1, 2, 4 and 8, index 5 being unused. The VT RRG (B-3) has the
+           1, 2, 4 and 8, index 5 being unused. The VT has the
            VT-A's 0Bh, which has no such bits; every driver for the
            later chips programs them the same way (xf86-video-mach64
            aticlock.c, atidsp.c; XFree86 3.3.6 mach64init.c; Haiku). */
@@ -997,7 +988,7 @@ mach64_pll_recalc(mach64_t *mach64)
 }
 
 /* PLL_TEST_CNTL is forced to 00h outside the PLL test mode, GEN_TEST_MODE
-   (GEN_TEST_CNTL 19:16) = 1011b (VT RRG B-4, 4-14). */
+   (GEN_TEST_CNTL 19:16) = 1011b. */
 static int
 mach64_pll_test_mode(const mach64_t *mach64)
 {
@@ -1013,13 +1004,13 @@ pll_write(mach64_t *mach64, uint32_t addr, uint8_t val)
         case 1: /*PLL_WR_EN (bit 9), PLL_ADDR (15:10)*/
             mach64->pll_addr = (val >> 2) & 0x3f;
             break;
-        case 2: /*PLL_DATA: written only with PLL_WR_EN, "read-only" otherwise (RRG-G02700 4-38)*/
+        case 2: /*PLL_DATA: written only with PLL_WR_EN, read only otherwise*/
             if (!(mach64->clock_cntl & 0x200))
                 break;
             mach64_log("pll_write %02x,%02x\n", mach64->pll_addr, val);
-            /* PLL_TEST_COUNT is a read-only counter that any write resets
-               (VT RRG B-4). What it counts is picked by TST_SRC_SEL, whose
-               codes the book does not give, so it stays at 0. */
+            /* PLL_TEST_COUNT is a read-only counter that any write resets.
+               What it counts is picked by TST_SRC_SEL, whose
+               codes are not known, so it stays at 0. */
             if ((mach64->type >= MACH64_VT) && (mach64->pll_addr == PLL_TEST_COUNT))
                 val = 0;
             if ((mach64->type >= MACH64_VT) && (mach64->pll_addr == PLL_TEST_CNTL) && !mach64_pll_test_mode(mach64))
@@ -1033,9 +1024,8 @@ pll_write(mach64_t *mach64, uint32_t addr, uint8_t val)
     }
 }
 
-/* The VT's PLL registers at reset (VT RRG B-2, B-3): VCLK_SRC_SEL 00, the
-   bus clock, "When RESETb goes active, all clocks switch to using CPUCLK
-   as their source" (B-1). */
+/* The VT's PLL registers at reset: VCLK_SRC_SEL 00, the
+   bus clock, which a reset makes the source of all the clocks. */
 static void
 mach64_vt_pll_reset(mach64_t *mach64)
 {
@@ -1075,7 +1065,7 @@ mach64_vblank_start(svga_t *svga)
     svga->overlay.x = (mach64->overlay_y_x_start >> 16) & 0x7ff;
     svga->overlay.y = mach64->overlay_y_x_start & 0x7ff;
 
-    /* "The start and end coordinates are inclusive" (VT/RAGE RRG 5-7). */
+    /* Both the start and the end coordinates are inside the window. */
     svga->overlay.cur_xsize = ((mach64->overlay_y_x_end >> 16) & 0x7ff) - svga->overlay.x + 1;
     svga->overlay.cur_ysize = (mach64->overlay_y_x_end & 0x7ff) - svga->overlay.y + 1;
 
@@ -1098,8 +1088,8 @@ mach64_vblank_start(svga_t *svga)
     mach64->overlay_base    = svga->overlay.addr;
 }
 
-/* The VT's register block 1 (VT/RAGE RRG chapter 5): each register reads
-   back only its fields. Widths from the book and from ATI's M64DIAG
+/* The VT's register block 1: each register reads
+   back only its fields. The widths are those of ATI's M64DIAG
    register tables (VT-A3 at image 641BCh, VT-A4 at 64330h): the A4, our
    VT2, adds the overlay lock bit (31) to OVERLAY_Y_X_START and _END. */
 static uint32_t
@@ -1156,7 +1146,7 @@ mach64_vt_blk1_mask(const mach64_t *mach64, int reg)
         case 0x23: /* BUF0_PITCH */
         case 0x29: /* BUF1_PITCH */
             return 0x00000ffe;
-        case 0x50: /* HW_DEBUG (VT RRG 4-19) */
+        case 0x50: /* HW_DEBUG */
             return 0x0000ffff;
         default:
             return 0; /* VMC_STATUS and the unassigned offsets */
@@ -1167,8 +1157,8 @@ mach64_vt_blk1_mask(const mach64_t *mach64, int reg)
  * The 3D Rage II+ (GT-B)'s control registers that the core does not model
  * for it are kept as written. ARS2D sizes its SGRAM by toggling bit 29 of
  * EXT_MEM_CNTL and reading it back; POST stalls if the write is lost. The
- * names are those of the RAGE LT PRO's table 3-1 (RRG-G03300), but for its
- * "LT only" registers; the VT/RAGE RRG calls 7Ch GP_IO_CNTL.
+ * names are the RAGE LT PRO's, but for the registers only that chip has;
+ * 7Ch is also called GP_IO_CNTL.
  */
 static int
 mach64_gtb_latched(uint32_t reg)
@@ -1206,7 +1196,7 @@ mach64_gtb_latched(uint32_t reg)
 }
 
 /*
- * GP_IO (VT/RAGE RRG 4-4). ATI's software for the GT-B bit-bangs I2C on
+ * GP_IO. ATI's software for the GT-B bit-bangs I2C on
  * its pins, the clock on B or A and the data on 4 or C; a pin's direction
  * bit is its data bit's plus 16, and a pin not driven floats high. The card
  * has one DDC bus, so both pairs drive it, wired-AND.
@@ -1294,10 +1284,10 @@ mach64_gtb_writeb(mach64_t *mach64, uint32_t addr, uint8_t val)
 }
 
 /*
- * GENVS (102h) and GENENA (46E8h), the VGA's sleep and enable registers
- * (VT/RAGE RRG 10-22, 10-24), which ARS2D sets before it uses the VGA's
+ * GENVS (102h) and GENENA (46E8h), the VGA's sleep and enable registers,
+ * which ARS2D sets before it uses the VGA's
  * ports: GENENA bit 4 lets GENVS be written, and GENENA bit 3 and GENVS
- * bit 0 enable the VGA. IOCONFIG bit 3 (PCI 40h, 7-4) turns the decoding
+ * bit 0 enable the VGA. IOCONFIG bit 3 (PCI 40h) turns the decoding
  * of GENENA off; here its writes are ignored. A read of GENENA has GENVS
  * bit 0 in bit 3.
  */
@@ -1429,7 +1419,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     READ8(addr, mach64->crtc_v_sync_strt_wid);
                     break;
                 case 0x10 ... 0x11:
-                    READ8(addr, mach64->crtc_vline); /* CRTC_VLINE, 10:0 RW (RRG 3-25) */
+                    READ8(addr, mach64->crtc_vline); /* CRTC_VLINE, 10:0 RW */
                     break;
                 case 0x12 ... 0x13: {
                     uint32_t vline = mach64_crnt_vline(mach64);
@@ -1487,7 +1477,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     break;
                 case 0x78 ... 0x7b:
                     if (mach64_is_vt(mach64)) {
-                        READ8(addr, mach64->gp_io); /* GP_IO (VT/RAGE RRG 4-4) */
+                        READ8(addr, mach64->gp_io); /* GP_IO */
                         break;
                     }
                     if ((addr & 3) == 0)
@@ -1525,8 +1515,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     READ8(addr, mach64->scratch_reg1);
                     break;
                 case 0x90 ... 0x93:
-                    /* PLL_DATA (23:16) reads the register PLL_ADDR selects
-                       (RRG-G02700 B-1). */
+                    /* PLL_DATA (23:16) reads the register PLL_ADDR selects. */
                     if ((mach64->type != MACH64_GX) && ((addr & 3) == 2))
                         ret = mach64->pll_regs[mach64->pll_addr];
                     else
@@ -1558,7 +1547,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                 case 0xc4 ... 0xc6: // optimise
                     READ8(addr, mach64->dac_cntl);
                     /* DAC_CMP_OUTPUT (7): 1 when all three comparators are below
-                       0.28 V (VT RRG 4-40), the same comparators the VGA's
+                       0.28 V, the same comparators the VGA's
                        switch sense (3C2h bit 4) reads. */
                     if (((addr & 3) == 0) && mach64_is_vt(mach64) && (svga_in(0x3c2, svga) & 0x10))
                         ret |= 0x80;
@@ -1584,8 +1573,8 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     ret = 0x00;
                     break;
                 case 0xdc ... 0xdf:
-                    /* "All except CONFIG_CNTL have memory mapped register
-                       aliases" on the GX (RRG 1-3): reached through I/O only. */
+                    /* CONFIG_CNTL has no memory mapped alias
+                       on the GX: reached through I/O only. */
                     if (mach64->type == MACH64_GX)
                         break;
                     mach64_sync_ap_loc(mach64);
@@ -1601,7 +1590,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     mach64_wait_fifo_idle(mach64);
                     READ8(addr, mach64->dst_off_pitch);
                     break;
-                /* DST_Y_X: Y in 14:0, X in 28:16 (RRG 3-55). */
+                /* DST_Y_X: Y in 14:0, X in 28:16. */
                 case 0x104 ... 0x105: /* DST_X */
                 case 0x11c ... 0x11d: /* DST_X_WIDTH's X */
                     mach64_wait_fifo_idle(mach64);
@@ -1617,7 +1606,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     break;
                 case 0x2e8 ... 0x2eb:
                     /* DST_X_Y and DST_WIDTH_HEIGHT (0_BA, 0_BB) are VT-B
-                       registers: neither the GX nor the VT book has them.
+                       registers: the GX and the first VTs do not have them.
                        The GT-B (Rage II+) is of the same generation. */
                     ret = 0;
                     if (mach64->type < MACH64_GTB)
@@ -1667,7 +1656,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     mach64_wait_fifo_idle(mach64);
                     READ8(addr, mach64->src_off_pitch);
                     break;
-                case 0x184 ... 0x185: /* SRC_X: SRC_Y_X 28:16 (RRG 3-99) */
+                case 0x184 ... 0x185: /* SRC_X: SRC_Y_X 28:16 */
                     mach64_wait_fifo_idle(mach64);
                     READ8(addr + 2, mach64->src_y_x);
                     break;
@@ -1691,7 +1680,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     mach64_wait_fifo_idle(mach64);
                     READ8(addr, mach64->src_height1_width1);
                     break;
-                case 0x19c ... 0x19d: /* SRC_X_START: SRC_Y_X_START 28:16 (RRG 3-100) */
+                case 0x19c ... 0x19d: /* SRC_X_START: SRC_Y_X_START 28:16 */
                     mach64_wait_fifo_idle(mach64);
                     READ8(addr + 2, mach64->src_y_x_start);
                     break;
@@ -1800,8 +1789,8 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     READ8(addr, mach64->clr_cmp_cntl);
                     break;
                 case 0x310 ... 0x311:
-                    /* FIFO_STAT: a '1' for each filled entry of the 16-deep
-                       command FIFO (RRG 3-56). */
+                    /* FIFO_STAT: a bit set for each filled entry of the 16-deep
+                       command FIFO. */
                     if (!mach64->blitter_busy)
                         mach64_wake_fifo_thread(mach64);
                     {
@@ -1816,8 +1805,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     READ8(addr, mach64->context_mask);
                     break;
                 case 0x32c ... 0x32f:
-                    /* CONTEXT_LOAD_CNTL is read/write (RRG 3-15, VT/RAGE
-                       RRG 4-103). */
+                    /* CONTEXT_LOAD_CNTL is read/write. */
                     mach64_wait_fifo_idle(mach64);
                     READ8(addr, mach64->context_load_cntl);
                     break;
@@ -1832,7 +1820,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                 case 0x333:
                     /* GUI_TRAJ_CNTL 31:24: PAT_CNTL (26:24), HOST_BYTE_ALIGN
                        (28) and, from the CT, HOST_BIG_ENDIAN_EN (29) --
-                       HOST_CNTL's two bits (VT/RAGE RRG 4-104). */
+                       HOST_CNTL's two bits. */
                     mach64_wait_fifo_idle(mach64);
                     ret = (mach64->pat_cntl & 7) | ((mach64->host_cntl & HOST_BYTE_ALIGN) ? 0x10 : 0);
                     if ((mach64->type >= MACH64_CT) && (mach64->host_cntl & 2))
@@ -1840,7 +1828,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     break;
                 case 0x338:
                     /* GUI_ACTIVE: the FIFO, or an operation still running --
-                       one waiting on host data included (RRG 3-61). */
+                       one waiting on host data included. */
                     if (!mach64->blitter_busy)
                         mach64_wake_fifo_thread(mach64);
                     ret = (!FIFO_EMPTY || mach64->blitter_busy || mach64->accel.busy) ? 1 : 0;
@@ -1860,7 +1848,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     break;
                 }
                 case 0x33a:
-                    /* The CT's FIFO count; nothing there on the GX (RRG 3-61). */
+                    /* The CT's FIFO count; nothing there on the GX. */
                     ret = (mach64->type >= MACH64_CT) ? (FIFO_EMPTY ? 32 : 31) : 0;
                     break;
                 default:
@@ -2091,8 +2079,8 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     /* The CPU reaches memory linearly, without the VGA's planes,
                        under the accelerator CRTC (CRTC_EXT_DISP_EN and CRTC_EN,
                        bits 24 and 25) and, from the CT, under VGA_ATI_LINEAR (bit
-                       27, "linear addressing through VGA aperture"; the GX's
-                       register ends at bit 25, RRG 3-17, VT/RAGE RRG 4-28). The
+                       27, the VGA aperture as linear memory; the GX's
+                       register ends at bit 25). The
                        SVGA core's fast write path depends on it too. */
                     svga->fb_only = (((mach64->crtc_gen_cntl >> 24) & 3) == 3) ||
                                     ((mach64->type != MACH64_GX) && (mach64->crtc_gen_cntl & (1u << 27)));
@@ -2161,8 +2149,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     }
                     break;
                 case 0x7c ... 0x7f:
-                    /* GP_IO_CNTL: GP_IO_EN (31), GP_IO_MODE (3:0) (VT/RAGE
-                       RRG 4-3). */
+                    /* GP_IO_CNTL: GP_IO_EN (31), GP_IO_MODE (3:0). */
                     if (mach64_is_vt(mach64)) {
                         WRITE8(addr, mach64->gp_io_cntl, val);
                         mach64->gp_io_cntl &= 0x8000000f;
@@ -2170,7 +2157,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     break;
                 case 0x78 ... 0x7b:
                     if (mach64_is_vt(mach64))
-                        WRITE8(addr, mach64->gp_io, val); /* GP_IO (VT/RAGE RRG 4-4) */
+                        WRITE8(addr, mach64->gp_io, val); /* GP_IO */
                     if (mach64->type == MACH64_VT3) {
                         WRITE8(addr, mach64->gp_io, val);
                         {
@@ -2187,8 +2174,8 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     break;
                 case 0x90 ... 0x93:
                     WRITE8(addr, mach64->clock_cntl, val);
-                    /* CLOCK_SEL, CLOCK_DIV and CLOCK_STROBE are all byte 0
-                       (RRG 3-4): the other lanes would select clock 0. */
+                    /* CLOCK_SEL, CLOCK_DIV and CLOCK_STROBE are all byte 0:
+                       the other lanes would select clock 0. */
                     if (mach64->type == MACH64_GX) {
                         if ((addr & 3) == 0)
                             ics2595_write(svga->clock_gen, val & 0x40, val & 0xf);
@@ -2203,7 +2190,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     break;
                     // optimise
                 case 0xb4:
-                    mach64->bank_w[0] = (val & 0xff) << 15; /* 8-bit page: 32K pages over 8M (RRG 3-70) */
+                    mach64->bank_w[0] = (val & 0xff) << 15; /* 8-bit page: 32K pages over 8M */
                     mach64_log("mach64 : write bank A0000-A7FFF set to %08X\n", mach64->bank_w[0]);
                     break;
                 case 0xb6:
@@ -2232,9 +2219,9 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
 
                         WRITE8(addr, mach64->dac_cntl, val);
                         /* DAC_TYPE (18:16) can be overwritten only on the GX and
-                           CX (VT RRG 4-41). On the VT the read/write fields are
+                           CX. On the VT the read/write fields are
                            31, 29:24, 15:13, 8, 3 and 2, DAC_CMP_OUTPUT (7) is
-                           read-only and the rest reserved (4-40). */
+                           read-only and the rest reserved. */
                         if (mach64_is_vt(mach64))
                             mach64->dac_cntl &= 0xbf00e10c;
                         if (mach64->type != MACH64_GX)
@@ -2250,7 +2237,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                         i2c_gpio_set(mach64->i2c, !(mach64->dac_cntl & 0x20000000) || (mach64->dac_cntl & 0x04000000), !(mach64->dac_cntl & 0x10000000) || (mach64->dac_cntl & 0x02000000));
                     break;
                 case 0xa0 ... 0xa3:
-                    /* BUS_CNTL (RRG 3-2): bits 21 and 23 read as the FIFO and
+                    /* BUS_CNTL: bits 21 and 23 read as the FIFO and
                        host data error interrupts, which nothing raises here,
                        and a write to them acknowledges. */
                     {
@@ -2268,7 +2255,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                 case 0xe8 ... 0xeb:
                     break; /* CONFIG_STAT1 is read-only */
                 case 0xd0 ... 0xd3:
-                    /* GEN_GUI_EN (bit 8): "0 = Resets draw engine" (RRG 3-57). */
+                    /* GEN_GUI_EN (bit 8): cleared, it resets the draw engine. */
                     if (((addr & 3) == 1) && (mach64->gen_test_cntl & 0x100) && !(val & 0x01))
                         mach64_reset_engine(mach64);
                     WRITE8(addr, mach64->gen_test_cntl, val);
@@ -2277,8 +2264,8 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     /* GEN_EE_CHIP_SEL (bit 2) is the EEPROM's chip select and
                        GEN_EE_CLOCK (bit 1) its clock; the part sees either only
                        while GEN_EE_EN (bit 4) enables the interface, its pins
-                       being shared with the display (Register Reference Guide,
-                       GEN_TEST_CNTL). Bit 4 was taken for the chip select. */
+                       being shared with the display. Bit 4 was taken for the
+                       chip select. */
                     {
                         int ee_en = !!(mach64->gen_test_cntl & 0x10);
 
@@ -2293,7 +2280,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     break;
                 case 0xdc ... 0xdf:
                     if (mach64->type == MACH64_GX)
-                        break; /* no memory mapped alias on the GX (RRG 1-3) */
+                        break; /* no memory mapped alias on the GX */
                     {
                         uint32_t old = mach64->config_cntl;
 
@@ -2460,9 +2447,9 @@ mach64_ext_inb(uint16_t port, void *priv)
                 else if (port_high == 0x7e)
                     addr_or_value = 0x00; // must be 0
                 /* BUS_CNTL is I/O select 13h (4EECh) and CONFIG_STAT1 1Dh
-                   (76ECh); select 1Eh (7AECh) is no register (RRG 2-6) but
-                   on the GT-B, where it is GP_IO as in the VT/RAGE RRG
-                   (4-4). All three fell through to CRTC_H_TOTAL_DISP. */
+                   (76ECh); select 1Eh (7AECh) is no register but
+                   on the GT-B, where it is GP_IO.
+                   All three fell through to CRTC_H_TOTAL_DISP. */
                 else if (port_high == 0x4E)
                     addr_or_value = 0xa0;
                 else if (port_high == 0x76)
@@ -2589,8 +2576,8 @@ mach64_ext_outb(uint16_t port, uint8_t val, void *priv)
                 else if (port_high == 0x7e)
                     addr_or_value = 0x00; // must be 0
                 /* BUS_CNTL (13h, 4EECh), CONFIG_STAT1 (1Dh, 76ECh), and 1Eh
-                   (7AECh), which is no register (RRG 2-6) but the GT-B's
-                   GP_IO (VT/RAGE RRG 4-4). */
+                   (7AECh), which is no register but the GT-B's
+                   GP_IO. */
                 else if (port_high == 0x4E)
                     addr_or_value = 0xa0;
                 else if (port_high == 0x76)
@@ -2711,8 +2698,8 @@ mach64_decode_addr(mach64_t *mach64, uint32_t addr, int write)
             break;
     }
 
-    /* MEM_VGA_WP_SEL and MEM_VGA_RP_SEL point into video memory in 32K pages
-       (RRG 3-70, VT/RAGE RRG 4-12), while the offset in the window is a CPU
+    /* MEM_VGA_WP_SEL and MEM_VGA_RP_SEL point into video memory in 32K pages,
+       while the offset in the window is a CPU
        address that the SVGA core spreads over the four planes in the planar
        and odd/even modes. There a page is a quarter of the CPU address: the
        VT BIOS's VESA window call pages 64K of those modes as bank * 8 and
@@ -2729,7 +2716,7 @@ mach64_decode_addr(mach64_t *mach64, uint32_t addr, int write)
 
 /* MEM_BNDRY_EN (MEM_CNTL bit 18): the VGA apertures, the standard one and
    the two small ones, reach only the memory below MEM_BNDRY; the linear
-   aperture is not affected (Programmer's Guide 2-18, 2-65). An address
+   aperture is not affected. An address
    past the end of video memory is one svga drops. */
 static uint32_t
 mach64_vga_translate(uint32_t addr, void *priv)
@@ -2848,13 +2835,13 @@ mach64_int_hwcursor_draw(svga_t *svga, int displine)
     line = (svga->hwcursor_latch.cur_xsize / (8 >> shift)) * 2;
 
     /* Line n of the cursor definition is on display line CUR_VERT_POSN + n
-       (a cursor moved up by n lines starts n lines further on, Programmer's
-       Guide 2-49), and in an interlaced mode the display lines are those of
+       (a cursor moved up by n lines starts n lines further on),
+       and in an interlaced mode the display lines are those of
        the frame, as the vertical registers count them. The cursor works as
-       the mach32's does (2-49), whose vertical counter counts twice a line
-       when interlaced (Programmer's Guide to the mach32 Registers 9-1). A
-       field scans every other line, so it shows every other line of the
-       cursor: the field without line CUR_VERT_POSN starts at the second. */
+       the mach32's does, whose vertical counter counts twice a line
+       when interlaced. A field scans every other line, so it shows every other
+       line of the cursor: the field without line CUR_VERT_POSN starts at the
+       second. */
     if (svga->interlace && svga->hwcursor_oddeven)
         svga->hwcursor_latch.addr += line;
 
@@ -2968,9 +2955,8 @@ mach64_io_map(mach64_t *mach64)
                           mach64_ext_outb, mach64->isa_8bit ? NULL : mach64_ext_outw, mach64->isa_8bit ? NULL : mach64_ext_outl, mach64);
     }
 
-    /* The ATI extended VGA registers are the GX/CX's; "the mach64CT and
-       mach64ET do not contain the set of VGA extended registers" (VT/RAGE
-       RRG 9-14), the small apertures page their memory instead. */
+    /* The ATI extended VGA registers are the GX/CX's; the CT and ET
+       do not have them, the small apertures page their memory instead. */
     if (mach64->type == MACH64_GX)
         io_sethandler(0x01ce, 0x0002, mach64_in, NULL, NULL, mach64_out, NULL, NULL, mach64);
 
@@ -3193,15 +3179,15 @@ mach64_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case PCI_REG_STATUS_H:
             return 1 << 1; /*Medium DEVSEL timing*/
         case PCI_REG_REVISION:
-            /* The ASIC ID, CONFIG_CHIP_ID 31:24 (VT/RAGE RRG 7-2, 4-17). */
+            /* The ASIC ID, CONFIG_CHIP_ID 31:24. */
             if (mach64->type == MACH64_GX)
                 return 0;
             return mach64->config_chip_id >> 24;
         case PCI_REG_PROG_IF:
             return 0; /*Programming interface*/
         case PCI_REG_SUBCLASS:
-            /* VGA-compatible display controller; CFG_CHIP_CLASS "00h -
-               (80h when VGA disabled)" (VT/RAGE RRG 4-17). ATI's M64DIAG
+            /* VGA-compatible display controller; CFG_CHIP_CLASS is 00h,
+               or 80h with the VGA disabled. ATI's M64DIAG
                looks for 03h/00h, or 80h with the VGA off. */
             if ((mach64->type != MACH64_GX) && (mach64->config_cntl & (1 << 19)))
                 return 0x80;
@@ -3280,7 +3266,7 @@ mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
     switch (addr) {
         case PCI_REG_COMMAND:
             /* I/O and memory enables; the VT and VT2 have no bus master,
-               "Always 0" (VT/RAGE RRG 7-1). */
+               their bit is always 0. */
             mach64->pci_regs[PCI_REG_COMMAND] = val & (((mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2)) ? 0x23 : 0x27);
             if (val & PCI_COMMAND_IO)
                 mach64_io_map(mach64);
@@ -3423,7 +3409,7 @@ mach64_common_init(const device_t *info)
        the I/O and memory cores. The card itself is unchanged. */
     if (info->flags & DEVICE_ISA16)
         mach64->isa_8bit = (device_get_config_int("bus_width") == 8);
-    mach64->ati_io[0] = 0xce; /* 1CEh, offset 2 (VGA Register Guide 5-1) */
+    mach64->ati_io[0] = 0xce; /* 1CEh, offset 2 */
     mach64->ati_io[1] = 0x81;
     if (!info->config)
         mach64->vram_size = 4;
@@ -3530,21 +3516,21 @@ mach64gx_init(const device_t *info)
     mach64->pci_id         = 'X' | ('G' << 8);
     mach64->config_chip_id = 0x000000d7;
     mach64->dac_cntl       = 5 << 16;             /*ATI 68860 RAMDAC*/
-    /* CFG_MEM_TYPE (CONFIG_STAT0 bits 5:3, RRG 3-10) is the board's memory:
+    /* CFG_MEM_TYPE (CONFIG_STAT0 bits 5:3) is the board's memory:
        1 VRAM (256Kx4, x8, x16) on the Graphics Pro Turbo, 3 DRAM (256Kx16)
        on the Graphics Xpression (mach64 User's Guide). The BIOS takes each
        mode's memory requirement from the VRAM or the DRAM column of its
        table by it. */
     mach64->config_stat0   = (5 << 9) | (((info->local & MACH64_FLAG_DRAM) ? 3 : 1) << 3); /*ATI 68860*/
-    /* The board's straps (RRG 3-11): VGA and the chip enabled, the ROM at
+    /* The board's straps: VGA and the chip enabled, the ROM at
        C0000. VLB: local bus DAC writes enabled. ISA: no 4 GB aperture. */
     mach64->config_stat0  |= (1u << 23) | (1u << 25) | (1u << 27);
     if (info->flags & DEVICE_VLB)
         mach64->config_stat0 |= (1u << 29);
     else if (!(info->flags & DEVICE_PCI))
         mach64->config_stat0 |= (1u << 31);
-    mach64->bus_cntl = 0x000000ff; /* BUS_WS and BUS_ROM_WS default Fh (RRG 3-2) */
-    mach64->mem_cntl = 0x00000400; /* MEM_CYC_LNTH default 2, MEM_SIZE 512K (RRG 3-67) */
+    mach64->bus_cntl = 0x000000ff; /* BUS_WS and BUS_ROM_WS default Fh */
+    mach64->mem_cntl = 0x00000400; /* MEM_CYC_LNTH default 2, MEM_SIZE 512K */
     if (info->flags & DEVICE_PCI) {
         mach64->config_stat0 |= 7; /*PCI*/
         ati_eeprom_load_default(&mach64->eeprom, "mach64_pci.nvr", 1,
@@ -3591,7 +3577,7 @@ mach64ct_init(const device_t *info)
     mach64->pci_id               = 'T' | ('C' << 8);
     mach64->config_chip_id       = mach64->pci_id;
     mach64->dac_cntl             = 1 << 16; /*Internal 24-bit DAC*/
-    mach64->config_stat0         = 1; /* CFG_MEM_TYPE 1 = DRAM; 4 is reserved on the CT (RRG 3-12) */
+    mach64->config_stat0         = 1; /* CFG_MEM_TYPE 1 = DRAM; 4 is reserved on the CT */
     mach64->use_block_decoded_io = 4;
 
     ati_eeprom_load(&mach64->eeprom, "mach64ct.nvr", 1);
@@ -3625,7 +3611,7 @@ mach64vt_init(const device_t *info)
     mach64->pci_id               = 0x5654;
     mach64->config_chip_id       = 0x08005654;
     mach64->dac_cntl             = 1 << 16; /*Internal 24-bit DAC*/
-    mach64->config_stat0         = 4 | (1 << 4); /* CFG_MEM_TYPE, and the CFG_VGA_EN strap: VGA on (VT/RAGE RRG 4-18) */
+    mach64->config_stat0         = 4 | (1 << 4); /* CFG_MEM_TYPE, and the CFG_VGA_EN strap: VGA on */
     mach64->use_block_decoded_io = 4;
 
     mach64_vt_pll_reset(mach64);
@@ -3658,7 +3644,7 @@ mach64vt2_init(const device_t *info)
     mach64->pci_id               = 0x5654;
     mach64->config_chip_id       = 0x40005654;
     mach64->dac_cntl             = 1 << 16; /*Internal 24-bit DAC*/
-    mach64->config_stat0         = 4 | (1 << 4); /* CFG_MEM_TYPE, and the CFG_VGA_EN strap: VGA on (VT/RAGE RRG 4-18) */
+    mach64->config_stat0         = 4 | (1 << 4); /* CFG_MEM_TYPE, and the CFG_VGA_EN strap: VGA on */
     mach64->use_block_decoded_io = 4;
 
     mach64_vt_pll_reset(mach64);
@@ -3695,7 +3681,7 @@ mach64gtb_init(const device_t *info)
     mach64->pci                           = 1;
     mach64->vlb                           = 0;
     mach64->pci_id                        = 0x4755;
-    mach64->config_chip_id                = 0x9a004755;   /* "GU", ASIC ID 9Ah (VT/RAGE RRG 4-17) */
+    mach64->config_chip_id                = 0x9a004755;   /* "GU", ASIC ID 9Ah */
     mach64->dac_cntl                      = 1 << 16;      /*Internal 24-bit DAC*/
     mach64->config_stat0                  = 5 | (1 << 4); /* CFG_MEM_TYPE 5, SGRAM on the GT-B, and the CFG_VGA_EN strap */
     mach64->mem_cntl                      = 7;            /* MEM_SIZE, 4 bits from the VT-B on: 4 MB */
@@ -3709,12 +3695,15 @@ mach64gtb_init(const device_t *info)
        100 MHz: the VGA's 25.175 MHz instead, until ARS2D programs the PLL. */
     ics2595_setclock(svga->clock_gen, 25175000.0);
 
-    ati_eeprom_load(&mach64->eeprom, "mach64rage2p_ars2d.nvr", 1);
-    /* ARS2D is 36K, 48h blocks of 512 bytes by its PCI data structure. */
-    if (!mach64->on_board) {
+    if (info->local & MACH64_FLAG_ONBOARD)
+        /* On-board: the video BIOS is part of the system BIOS. */
+        ati_eeprom_load(&mach64->eeprom, "mach64rage2p_onboard.nvr", 1);
+    else {
+        ati_eeprom_load(&mach64->eeprom, "mach64rage2p_ars2d.nvr", 1);
+        /* ARS2D is 36K, 48h blocks of 512 bytes by its PCI data structure. */
         rom_init(&mach64->bios_rom, BIOS_ROMGTB_PATH, 0xc0000, 0x9000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
-        mem_mapping_disable(&mach64->bios_rom.mapping);
     }
+    mem_mapping_disable(&mach64->bios_rom.mapping);
 
     mem_mapping_add(&mach64->aux_mapping, 0, 0, mach64_ext_readb, mach64_ext_readw, mach64_ext_readl, mach64_ext_writeb, mach64_ext_writew, mach64_ext_writel, NULL, MEM_MAPPING_EXTERNAL, mach64);
     mem_mapping_disable(&mach64->aux_mapping);
@@ -3750,7 +3739,7 @@ mach64vt3_onboard_init(const device_t *info)
     mach64->pci_id               = 0x5655;
     mach64->config_chip_id       = 0x9A005655;
     mach64->dac_cntl             = 1 << 16; /*Internal 24-bit DAC*/
-    mach64->config_stat0         = 4 | (1 << 4); /* CFG_MEM_TYPE, and the CFG_VGA_EN strap: VGA on (VT/RAGE RRG 4-18) */
+    mach64->config_stat0         = 4 | (1 << 4); /* CFG_MEM_TYPE, and the CFG_VGA_EN strap: VGA on */
     mach64->use_block_decoded_io = 4;
 
     mem_mapping_disable(&mach64->bios_rom.mapping);
@@ -4085,6 +4074,25 @@ static const device_config_t mach64gtb_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
+static const device_config_t mach64gtb_onboard_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "2 MB", .value = 2 },
+            { .description = "4 MB", .value = 4 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
 // clang-format on
 
 const device_t mach64gx_isa_device = {
@@ -4241,6 +4249,20 @@ const device_t mach64gtb_device = {
     .force_redraw  = mach64_force_redraw,
     .config        = mach64gtb_config,
     .alias         = "ATI 3D Charger"
+};
+
+const device_t mach64gtb_onboard_device = {
+    .name          = "ATI 3D Rage II+ DVD (On-Board)",
+    .internal_name = "mach64_rage2p_onboard",
+    .flags         = DEVICE_PCI,
+    .local         = MACH64_GTB | MACH64_FLAG_ONBOARD,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = NULL,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64gtb_onboard_config
 };
 
 const device_t mach64vt3_onboard_device = {
