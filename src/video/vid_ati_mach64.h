@@ -8,7 +8,6 @@
  *
  *          ATi Mach64 graphics card emulation headers.
  *          The ATi Mach64 is a 1994 Windows 2D accelerator.
- *          Technical information is available at: https://bitsavers.org/components/ati/RRG-S00700-05_mach64_Register_Reference_Guide_1999410.pdf
  *
  * Authors: Sarah Walker, <https://pcem-emulator.co.uk/>
  *          Miran Grca, <mgrca8@gmail.com>
@@ -320,9 +319,10 @@ typedef struct mach64_t {
     ATOMIC_INT   fifo_write_idx;
     ATOMIC_INT   blitter_busy;
 
-    thread_t *fifo_thread;
-    event_t  *wake_fifo_thread;
-    mutex_t  *fifo_mutex; /* held while a FIFO entry runs, by either thread */
+    thread_t  *fifo_thread;
+    event_t   *wake_fifo_thread;
+    atomic_int fifo_wake_pending; /* wake_fifo_thread set, the thread not yet up */
+    mutex_t   *fifo_mutex; /* held while a FIFO entry runs, by either thread */
 
     uint64_t blitter_time;
     uint64_t status_time;
@@ -384,6 +384,7 @@ typedef struct mach64_t {
     /* 3D Rage II+ (GT-B) */
     mach64_3d_t     *gt3d;        /* 3D engine and scaler, vid_ati_mach64_3d.c */
     mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_accel.c */
+    int              render_threads; /* threads drawing a large trapezoid's rows */
     mem_mapping_t    aux_mapping; /* the register aperture at BAR2 */
     uint32_t         aux_base;
     uint8_t          gtb_regs[256]; /* control registers kept as written */
@@ -529,9 +530,8 @@ extern mach64_t* reset_state[2];
 
 
 /* MEM_BNDRY (MEM_CNTL 17:16): 0, 256K, 512K or 1M, enabled by
-   MEM_BNDRY_EN (bit 18), on the GX and CT (RRG 3-67). The VT's MEM_CNTL
-   has no boundary: those bits are its refresh rate and DLL reset
-   (VT/RAGE RRG 4-10). */
+   MEM_BNDRY_EN (bit 18), on the GX and CT. The VT's MEM_CNTL
+   has no boundary: those bits are its refresh rate and DLL reset. */
 static inline int
 mach64_mem_bndry_en(const mach64_t *mach64)
 {

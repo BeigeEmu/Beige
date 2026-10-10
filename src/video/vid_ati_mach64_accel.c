@@ -8,7 +8,6 @@
  *
  *          ATi Mach64 graphics card 2D-accelerated portion.
  *          The ATi Mach64 is a 1994 Windows 2D accelerator.
- *          Technical information is available at: https://bitsavers.org/components/ati/RRG-S00700-05_mach64_Register_Reference_Guide_1999410.pdf
  *
  * Authors: Sarah Walker, <https://pcem-emulator.co.uk/>
  *          Miran Grca, <mgrca8@gmail.com>
@@ -184,14 +183,14 @@ mach64_accel_write_fifo(mach64_t *mach64, uint32_t addr, uint8_t val)
             break;
         case 0x2e8 ... 0x2eb:
             /* DST_X_Y (0_BA) and DST_WIDTH_HEIGHT (0_BB) are VT-B registers,
-               in neither the GX nor the VT book. The GT-B (Rage II+) is of
+               not on the GX or the first VTs. The GT-B (Rage II+) is of
                the same generation and keeps them. */
             if (mach64->type >= MACH64_GTB)
                 WRITE8(addr ^ 2, mach64->dst_y_x, val);
             break;
         case 0x110 ... 0x111:
             WRITE8(addr + 2, mach64->dst_height_width, val);
-            /* Writing DST_WIDTH also writes DST_BRES_LNTH (RRG 3-51). */
+            /* Writing DST_WIDTH also writes DST_BRES_LNTH. */
             mach64->dst_bres_lnth = (mach64->dst_bres_lnth & ~0x7fff) | ((mach64->dst_height_width >> 16) & 0x1fff);
             break;
         case 0x114 ... 0x115:
@@ -204,7 +203,7 @@ mach64_accel_write_fifo(mach64_t *mach64, uint32_t addr, uint8_t val)
             if (((addr & 0x3ff) == 0x11b || (addr & 0x3ff) == 0x11f || (addr & 0x3ff) == 0x113) && !(val & 0x80)) {
 start_blit_op:
                 mach64_start_fill(mach64);
-                /* DST_WIDTH is 13 bits and DST_HEIGHT 15 (RRG 3-48, 3-51). */
+                /* DST_WIDTH is 13 bits and DST_HEIGHT 15. */
                 if ((mach64->dst_height_width & 0x7fff) && (mach64->dst_height_width & 0x1fff0000) && !mach64->accel.source_host)
                     mach64_blit(0, -1, mach64);
                 else if (!(mach64->dst_height_width & 0x7fff) || !(mach64->dst_height_width & 0x1fff0000))
@@ -223,7 +222,7 @@ start_blit_op:
             break;
         case 0x120 ... 0x123:
             WRITE8(addr, mach64->dst_bres_lnth, val);
-            /* ... and DST_BRES_LNTH, DST_WIDTH (RRG 3-45). */
+            /* ... and DST_BRES_LNTH, DST_WIDTH. */
             mach64->dst_height_width = (mach64->dst_height_width & 0x7fff) | ((mach64->dst_bres_lnth & 0x1fff) << 16);
             if ((addr & 0x3ff) == 0x123 && !(val & 0x80)) {
                 mach64_start_line(mach64);
@@ -249,7 +248,7 @@ start_blit_op:
         case 0x180 ... 0x183:
             WRITE8(addr, mach64->src_off_pitch, val);
             break;
-        /* SRC_Y_X: Y in 14:0, X in 28:16 (RRG 3-99); SRC_X and SRC_Y are its
+        /* SRC_Y_X: Y in 14:0, X in 28:16; SRC_X and SRC_Y are its
            halves, as SRC_X_START and SRC_Y_START are SRC_Y_X_START's. */
         case 0x184 ... 0x185:
             WRITE8(addr + 2, mach64->src_y_x, val);
@@ -354,7 +353,7 @@ start_blit_op:
             break;
         /* DP_FRGD_CLR_MIX (0_B7) loads the foreground color's low 16 bits
            and both mixes, DP_FRGD_BKGD_CLR (0_B8) both colors' low 16 bits,
-           for 16 bpp and below (RRG-G03300 5-44, 5-45). The GT-B is given
+           for 16 bpp and below. The GT-B is given
            them as it is DST_X_Y from the same block: ATI's 5.24 Windows 95
            driver, which lists the RAGE IIC (a Rage II+ with AGP), draws
            disabled text with them at 15 bpp. */
@@ -403,7 +402,7 @@ start_blit_op:
                 mach64->host_cntl |= HOST_BYTE_ALIGN;
             else
                 mach64->host_cntl &= ~HOST_BYTE_ALIGN;
-            /* HOST_BIG_ENDIAN_EN, bit 29, on the CT and later (RRG 4-105). */
+            /* HOST_BIG_ENDIAN_EN, bit 29, on the CT and later. */
             if (mach64->type >= MACH64_CT)
                 mach64->host_cntl = (mach64->host_cntl & ~2) | ((val & 0x20) ? 2 : 0);
             break;
@@ -453,7 +452,7 @@ mach64_accel_write_fifo_l(mach64_t *mach64, uint32_t addr, uint32_t val)
     addr &= 0x3fc;
 
     if (addr >= 0x200 && addr <= 0x23c)
-        mach64_blit(val, 32, mach64); /* consumed in the order of PRG 2-35 (mach64_host_pixels) */
+        mach64_blit(val, 32, mach64); /* consumed in the order of mach64_host_pixels */
     else {
         switch (addr & 0x3fc) {
             case 0x32c:
@@ -485,10 +484,14 @@ run_dma(mach64_t *mach64)
 }
 #endif
 
+/* Wakes the FIFO thread once: a guest polling GUI_STAT calls this between
+   every two reads. The thread clears the flag before it looks at the FIFO,
+   so an entry it might miss sets the event again. */
 __inline void
 mach64_wake_fifo_thread(mach64_t *mach64)
 {
-    thread_set_event(mach64->wake_fifo_thread); /*Wake up FIFO thread if moving from idle*/
+    if (!atomic_exchange(&mach64->fifo_wake_pending, 1))
+        thread_set_event(mach64->wake_fifo_thread); /*Wake up FIFO thread if moving from idle*/
 }
 
 /* Runs the oldest FIFO entry. The caller holds fifo_mutex, so the entries
@@ -547,6 +550,7 @@ mach64_fifo_thread(void *param)
     while (mach64->thread_run) {
         thread_wait_event(mach64->wake_fifo_thread, -1);
         thread_reset_event(mach64->wake_fifo_thread);
+        atomic_store(&mach64->fifo_wake_pending, 0);
         mach64->blitter_busy = 1;
         while (!FIFO_EMPTY) {
             thread_wait_mutex(mach64->fifo_mutex);
@@ -574,14 +578,13 @@ mach64_fifo_thread(void *param)
  * write to a full FIFO makes the CPU wait, as a PCI retry does on the card.
  * The pixels are still drawn at once; only time is modeled.
  *
- * Memory costs follow ATI's own method (RAGE PRO and Derivatives
- * Programmer's Guide 7.9.7 and table 7-1, the RAGE II+ column): 64-bit
- * memory, one cycle per access to an open page and seven for a page change,
- * pages of 512 qwords, one access per qword for a write-only operation and
- * two for a read-modify-write one, screen to screen blits changing page at
- * every load of the 32x32-bit source FIFO, and the display taking its share
- * of the bandwidth. ATI gives no figures for the 3D engine, which takes the
- * same memory rule and a pixel per engine clock.
+ * Memory costs are taken as the RAGE II+'s: 64-bit memory, one cycle per
+ * access to an open page and seven for a page change, pages of 512 qwords, one
+ * access per qword for a write-only operation and two for a read-modify-write
+ * one, screen to screen blits changing page at every load of the 32x32-bit
+ * source FIFO, and the display taking its share of the bandwidth. No figures
+ * are known for the 3D engine, which takes the same memory rule and a pixel
+ * per engine clock.
  */
 #define TIMING_FIFO_DEPTH 48
 #define TIMING_RING       64
@@ -664,7 +667,7 @@ mach64_timing_seconds(const mach64_timing_work_t *work, const mach64_timing_cloc
 }
 
 /*
- * MCLK and XCLK from the PLL (VT/RAGE RRG B-2, B-3): PLLMCLK is the
+ * MCLK and XCLK from the PLL: PLLMCLK is the
  * reference times 2 or, with MFB_TIMES_4_2b, 4 times MCLK_FB_DIV over
  * PLL_REF_DIV; MCLK_SRC_SEL picks it, a division of it, the bus clock or
  * the reference, and XCLK_MCLK_RATIO divides that. Anything unprogrammed
@@ -1050,7 +1053,7 @@ mach64_timing_bits(int size)
 }
 
 /* The mixes that read the destination: all but "0", "1", DST, not SRC
-   and SRC (VT/RAGE RRG 4-95). */
+   and SRC. */
 static int
 mach64_timing_mix_reads_dst(int mix)
 {
@@ -1144,7 +1147,7 @@ mach64_timing_close(mach64_timing_t *timing)
 }
 
 /* GEN_GUI_EN going to 0 resets the draw engine, which is how software
-   recovers from a locked FIFO (RRG 3-55, 3-59). The writes queued before it
+   recovers from a locked FIFO. The writes queued before it
    run first: the chip takes a register write in a clock or two, and this
    engine draws an operation as soon as it gets it, so they are writes the
    chip has done; the queue only trails the CPU because the engine runs on
@@ -1257,7 +1260,7 @@ mach64_queue(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
 /* Pixel access by the draw engine. Width is a mach64_width[] code: 0, 1
    and 2 are 8, 16 and 32 bits, WIDTH_1BIT and WIDTH_4BIT pack eight and
    two pixels to the byte, in the order DP_BYTE_PIX_ORDER gives: 0 is from
-   the MSBit (nibble) down, 1 from the LSBit (nibble) up (RRG 3-39). */
+   the MSBit (nibble) down, 1 from the LSBit (nibble) up. */
 #define READ(addr, dat, width)                                                            \
     if (width == 0)                                                                       \
         dat = svga->vram[((addr)) & mach64->vram_mask];                                   \
@@ -1333,8 +1336,8 @@ mach64_queue(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
             break;                                               \
     }
 
-/* MEM_BNDRY_EN (MEM_CNTL bit 18): "all draw engine functions that access
-   the memory below the boundary are inhibited" (Programmer's Guide 2-65). */
+/* MEM_BNDRY_EN (MEM_CNTL bit 18): the draw engine does not touch the memory
+   below the boundary. */
 static inline int
 mach64_below_bndry(const mach64_t *mach64, uint32_t addr, int width)
 {
@@ -1434,8 +1437,7 @@ mach64_offset_pixels(uint32_t off_pitch, int size)
 }
 
 /* Mix 17h, (DST+SRC)/2: an add whose carry DP_CHAIN_MSK breaks at every '1',
-   and implicitly at the top of each 16 bits, then shifted within each piece
-   (RRG 3-35, 3-37). */
+   and implicitly at the top of each 16 bits, then shifted within each piece. */
 static uint32_t
 mach64_mix_avg(mach64_t *mach64, uint32_t s, uint32_t d)
 {
@@ -1460,12 +1462,12 @@ mach64_mix_avg(mach64_t *mach64, uint32_t s, uint32_t d)
 }
 
 /* The pixels a HOST_DATA write of `bits` bits carries, in the order the
-   engine consumes them (PRG 2-35). Bytes go lowest first left to right,
+   engine consumes them. Bytes go lowest first left to right,
    highest first right to left; within a byte, 1 bpp and 4 bpp pixels go
    from the top when the pixel order is 0 left to right, or 1 right to
    left, and from the bottom otherwise. Lines consume as left to right. The
    CT's HOST_BIG_ENDIAN_EN swaps the bytes of each word (15/16 bpp) or
-   dword (32 bpp) first (RRG 3-64). Returns the count; byte_of[] gives the
+   dword (32 bpp) first. Returns the count; byte_of[] gives the
    byte each came from, for HOST_BYTE_ALIGN. */
 static int
 mach64_host_pixels(mach64_t *mach64, uint32_t val, int bits, uint32_t *out, uint8_t *byte_of)
@@ -1531,7 +1533,7 @@ mach64_accel_common(mach64_t *mach64)
     mach64->accel.src_offset = mach64_offset_pixels(mach64->src_off_pitch, mach64->accel.src_size);
     mach64->accel.dst_pitch  = (mach64->dst_off_pitch >> 22) << 3;
     mach64->accel.dst_offset = mach64_offset_pixels(mach64->dst_off_pitch, mach64->accel.dst_size);
-    /* The polygon boundary is an implicit 1 bpp source (PRG 2-43). */
+    /* The polygon boundary is an implicit 1 bpp source. */
     mach64->accel.poly_offset = mach64_offset_pixels(mach64->src_off_pitch, WIDTH_1BIT);
 
     mach64->accel.mix_fg = (mach64->dp_mix >> 16) & 0x1f;
@@ -1543,7 +1545,7 @@ mach64_accel_common(mach64_t *mach64)
     mach64->accel.source_host = ((mach64->dp_src & 7) == SRC_HOST) || (((mach64->dp_src >> 8) & 7) == SRC_HOST) ||
                                 (((mach64->dp_src >> 16) & 7) == MONO_SRC_HOST);
 
-    /* Mono 8x8 pattern, by DP_BYTE_PIX_ORDER (PRG 2-36): order 0 takes
+    /* Mono 8x8 pattern, by DP_BYTE_PIX_ORDER: order 0 takes
        column n from bit 7-n of each byte, order 1 from bit n. */
     if (mach64->pat_cntl & 1) {
         for (uint8_t y = 0; y < 8; y++) {
@@ -1568,8 +1570,8 @@ mach64_accel_common(mach64_t *mach64)
         }
     }
 
-    /* Scissors are signed: 13 bits across, 15 down (RRG 3-78..3-83). The
-       GT-B's are 14 bits across, as on the RAGE LT PRO (RRG-G03300 5-40): its
+    /* Scissors are signed: 13 bits across, 15 down. The
+       GT-B's are 14 bits across, as on the RAGE LT PRO: its
        DP_SET_GUI_ENGINE opens them with SC_RIGHT 1FFFh (5-54), which as 13
        bits would be -1 and clip everything the Rage II+ driver draws. */
     {
@@ -1605,11 +1607,11 @@ mach64_start_fill(mach64_t *mach64)
     mach64->accel.dst_x = 0;
     mach64->accel.dst_y = 0;
 
-    /* DST_X signed 13 bits, DST_Y signed 15 (RRG 3-52, 3-54). */
+    /* DST_X signed 13 bits, DST_Y signed 15. */
     mach64->accel.dst_x_start = mach64_sext((mach64->dst_y_x >> 16) & 0x1fff, 13);
     mach64->accel.dst_y_start = mach64_sext(mach64->dst_y_x & 0x7fff, 15);
 
-    /* DST_WIDTH 13 bits, DST_HEIGHT 15 (RRG 3-48, 3-51). */
+    /* DST_WIDTH 13 bits, DST_HEIGHT 15. */
     mach64->accel.dst_width  = (mach64->dst_height_width >> 16) & 0x1fff;
     mach64->accel.dst_height = mach64->dst_height_width & 0x7fff;
     mach64->accel.x_count    = mach64->accel.dst_width;
@@ -1641,7 +1643,7 @@ mach64_start_fill(mach64_t *mach64)
 
     /* Packed 24 bpp: the colour component under the first byte, from
        DST_24_ROT -- the dword of the starting byte mod 6 -- and the byte
-       within its dword (PRG 4-7). */
+       within its dword. */
     mach64->accel.rot0 = (((((mach64->dst_cntl >> 8) & 7) * 4) + (mach64->accel.dst_x_start & 3)) % 3);
     mach64->accel.rot  = mach64->accel.rot0;
 
@@ -1663,7 +1665,7 @@ mach64_start_line(mach64_t *mach64)
     mach64->accel.src_x = mach64_sext((mach64->src_y_x >> 16) & 0x1fff, 13);
     mach64->accel.src_y = mach64_sext(mach64->src_y_x & 0x7fff, 15);
 
-    /* The Bresenham terms are signed 18 bits (RRG 3-42..3-44). */
+    /* The Bresenham terms are signed 18 bits. */
     mach64->accel.x_count = mach64->dst_bres_lnth & 0x7fff;
     mach64->accel.err     = mach64_sext(mach64->dst_bres_err & 0x3ffff, 18);
     mach64->accel.inc     = mach64_sext(mach64->dst_bres_inc & 0x3ffff, 18);
@@ -1754,9 +1756,9 @@ mach64_rect_pixel(mach64_t *mach64, uint32_t host)
             break;
     }
 
-    /* Polygon fill: the boundary source toggles the fill, both edges drawn
-       (PRG 2-43); on the CT, DST_POLYGON_RTEDGE_DIS leaves the right one
-       out (RRG 3-46). */
+    /* Polygon fill: the boundary source toggles the fill, both edges drawn;
+       on the CT, DST_POLYGON_RTEDGE_DIS leaves the right one
+       out. */
     if (mach64->dst_cntl & DST_POLYGON_EN) {
         int bound;
         int was = mach64->accel.poly_draw;
@@ -1843,7 +1845,7 @@ mach64_rect_pixel(mach64_t *mach64, uint32_t host)
 
     if (mach64->src_cntl & SRC_LINEAR_EN) {
         /* SRC_BYTE_ALIGN: a 1 bpp or 4 bpp linear source skips to the next
-           byte as the destination steps down (RRG 3-86). */
+           byte as the destination steps down. */
         if (mach64->src_cntl & SRC_BYTE_ALIGN) {
             int sz = ((mach64->accel.source_mix == MONO_SRC_BLITSRC) || (mach64->accel.src_size == WIDTH_1BIT)) ? WIDTH_1BIT : mach64->accel.src_size;
 
@@ -1878,7 +1880,7 @@ mach64_rect_pixel(mach64_t *mach64, uint32_t host)
     /*Blit finished*/
     mach64_log("mach64 blit finished\n");
     mach64->accel.busy = 0;
-    /* Side effects (RRG 3-47): DST_X moves by DST_WIDTH, DST_Y by
+    /* Side effects: DST_X moves by DST_WIDTH, DST_Y by
        DST_HEIGHT, in the direction drawn, when tiling. */
     if (mach64->dst_cntl & DST_X_TILE) {
         int x = mach64_sext((mach64->dst_y_x >> 16) & 0x1fff, 13) + mach64->accel.xinc * (int) ((mach64->dst_height_width >> 16) & 0x1fff);
@@ -1893,10 +1895,10 @@ mach64_rect_pixel(mach64_t *mach64, uint32_t host)
     return 1;
 }
 
-/* One pixel of a Bresenham line. There is no 24 bpp line: "the line draw
-   engine does not function in 24bpp packed mode" (PRG 4-7). The source
-   is rectangular and never advances in Y; its X goes by SRC_LINE_X_DIR
-   (RRG 3-86, 3-87). Returns 1 when the line has finished. */
+/* One pixel of a Bresenham line. There is no 24 bpp line: the line engine
+   does not work in packed 24 bpp. The source
+   is rectangular and never advances in Y; its X goes by SRC_LINE_X_DIR.
+   Returns 1 when the line has finished. */
 static int
 mach64_line_pixel(mach64_t *mach64, uint32_t host)
 {
@@ -1927,7 +1929,7 @@ mach64_line_pixel(mach64_t *mach64, uint32_t host)
     }
 
     /* Polygon outline: one pixel a scan line, none for horizontal lines,
-       saturated to the left scissor (RRG 3-47). */
+       saturated to the left scissor. */
     if (mach64->dst_cntl & DST_POLYGON_EN) {
         draw = (mach64->dst_cntl & DST_Y_MAJOR) || err_pos;
         if (dx < mach64->accel.sc_left)
@@ -1978,7 +1980,7 @@ mach64_line_pixel(mach64_t *mach64, uint32_t host)
     }
 
     if (--mach64->accel.x_count <= 0) {
-        /*Blit finished: DST_X and DST_Y rest on the last pixel (PRG 2-43).*/
+        /*Blit finished: DST_X and DST_Y rest on the last pixel.*/
         mach64_log("mach64 line finished\n");
         mach64->accel.busy = 0;
         mach64->dst_y_x    = (((uint32_t) mach64->accel.dst_x & 0x1fff) << 16) | ((uint32_t) mach64->accel.dst_y & 0x7fff);
@@ -2037,7 +2039,7 @@ mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64)
     n = mach64_host_pixels(mach64, cpu_dat, count, pix, byte_of);
     for (int i = 0; (i < n) && mach64->accel.busy; i++) {
         /* HOST_BYTE_ALIGN: after a row, 1 bpp and 4 bpp host data resumes at
-           the next byte (RRG 3-64). */
+           the next byte. */
         if (mach64->accel.row_ended) {
             mach64->accel.row_ended = 0;
             if ((mach64->host_cntl & HOST_BYTE_ALIGN) && (mach64->accel.op == OP_RECT) && (i > 0)) {
@@ -2058,7 +2060,7 @@ mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64)
 /* Loads a context from the save area and runs its command: 1 load only,
    2 load and fill a rectangle, 3 load and draw a line; each entry's own
    CONTEXT_LOAD_CNTL chains to the next. CONTEXT_LOAD_DIS stops the
-   command written, and is ignored in the chain (RRG 3-15). */
+   command written, and is ignored in the chain. */
 void
 mach64_load_context(mach64_t *mach64)
 {
@@ -2118,7 +2120,7 @@ mach64_load_context(mach64_t *mach64)
 // Overlay
 //
 
-/* OVERLAY_SCALE_CNTL (VT/RAGE RRG 5-8): pixel and line replication in place
+/* OVERLAY_SCALE_CNTL: pixel and line replication in place
    of the horizontal and vertical blends. */
 #define SCALE_HORZ_MODE (1 << 2)
 #define SCALE_VERT_MODE (1 << 3)
@@ -2302,13 +2304,11 @@ mach64_overlay_y2r(uint32_t yuv)
 }
 
 /*
- * The scaler blends YUV only and replicates RGB (VT/RAGE RRG 5-9). Its
- * blender is a five-bit multiplier: (1 - alpha) times a pixel or line plus
- * alpha times the next one, alpha the top five fraction bits of the
- * accumulator. Where the next pixel or line fetched is two or more on, alpha
- * gives way to "either a 50-50 blend or alpha = 0"; this takes the 50-50
- * blend. (RAGE PRO and derivatives guide 8-6, of the VT's scaler.) How the
- * blender rounds is not given.
+ * The scaler blends YUV only and replicates RGB. Its blender is a five-bit
+ * multiplier: (1 - alpha) times a pixel or line plus alpha times the next one,
+ * alpha the top five fraction bits of the accumulator. Where the next pixel or
+ * line fetched is two or more on, alpha gives way to an even blend or to 0;
+ * this takes the even blend. How the blender rounds is not known.
  */
 static int
 mach64_overlay_alpha(int acc, int next_acc)
@@ -2359,12 +2359,12 @@ mach64_overlay_draw(svga_t *svga, int displine)
     int       h_acc = 0;
     int       src_w = (mach64->scaler_height_width >> 16) & 0x3ff;
     int       src_h = mach64->scaler_height_width & 0x3ff;
-    /* Past its last pixel or line the source repeats it (VT/RAGE RRG 5-12). */
+    /* Past its last pixel or line the source repeats it. */
     int       h_max = (src_w > 0) ? (src_w - 1) : 0;
     int       h_inc = mach64->overlay_scale_inc >> 16;
     int       v_max = (src_h > 0) ? (src_h - 1) : 0;
     int       v_inc = mach64->overlay_scale_inc & 0xffff;
-    /* ECP_DIV (PLL_VCLK_CNTL 5:4, VT/RAGE RRG B-2; 3 is reserved) clocks
+    /* ECP_DIV (PLL_VCLK_CNTL 5:4; 3 is reserved) clocks
        the scaler at VCLK/2 or VCLK/4. It then takes one HORZ_INC step per
        two or four display pixels, and drivers multiply HORZ_INC to match. */
     int       ecp_div  = (mach64->pll_regs[5] >> 4) & 3;
