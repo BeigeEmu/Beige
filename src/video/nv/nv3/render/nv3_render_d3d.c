@@ -15,8 +15,10 @@
 *          triangle setup and texturing are this file's own.
 *
 * Authors: Connor Hyde, <mario64crashed@gmail.com>
+ *          Marcos Alves, <xeon4d@gmail.com>
 *
 *          Copyright 2024-2026 Connor Hyde
+ *          Copyright 2026 Marcos Alves
 */
 
 #include <math.h>
@@ -38,7 +40,7 @@
 
 uint32_t nv3_dma_map_pages(uint32_t inst, uint32_t offset, uint32_t *addr, uint32_t pages, uint32_t *lin);
 
-/* D3D CONTROL0 (method 0x314) fields, of class 0x17, the D3D triangle with zeta buffer */
+/* D3D CONTROL0 (method 0x314) fields of class 0x17, the D3D triangle with zeta buffer */
 #define NV3_D3D_CONFIG_INTERP(c)      ((c) & 3)          /* 0 ZOH, 1 ZOH_MS, 2 FOH */
 #define NV3_D3D_CONFIG_WRAP_U(c)      (((c) >> 4) & 3)   /* 0 cylindrical, 1 wrap, 2 mirror, 3 clamp */
 #define NV3_D3D_CONFIG_WRAP_V(c)      (((c) >> 6) & 3)

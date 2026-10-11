@@ -187,7 +187,7 @@ no exports; DrvEnableDriver's DRVFN table at file 0x1D738 (33 entries).
   colour inverse, alpha inverse, alpha one), 13:12 culling, 15 linear zeta, then zeta compare/
   write, colour write, ROP/beta/inputs. NV3DD32: blending off =
   ALPHA_ONE + src x srcalpha + dst x 0 with X8R8G8B8; colour key = COLOR_WRITE_ALPHA(_ZETA) and a
-  blend mode without ALPHA_ONE ("otherwise the color key won't work"); alpha test off =
+  blend mode without ALPHA_ONE; alpha test off =
   CONTROL1 compare TRUE (0x800). ZOH = texel origin upper-left, ZOH_MS = centre; FOH has its
   origin at the upper-left too and the driver subtracts 0.4375 texel from u/v (FOHMODE default).
   FILTER default 0x80EC0000: sizeadj S4.4 = -1.25, turbo 0x80 = off for point sampling. sizeadj

@@ -16,8 +16,10 @@
  *          vid_nv3.h:      Defines a lot of shit
  *  
  * Authors: Connor Hyde <mario64crashed@gmail.com>
+ *          Marcos Alves, <xeon4d@gmail.com>
  *
  *          Copyright 2024-2026 Connor Hyde
+ *          Copyright 2026 Marcos Alves
  */
 
 #pragma once
