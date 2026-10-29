@@ -188,6 +188,7 @@ private:
     class UsbManager              *usbManager  = nullptr; /* Beige */
     class PcCardMenu              *pcCardMenu  = nullptr; /* Beige */
 
+    bool hasKanaLock();
     void updateShortcuts();
     void updatePowerOffAction();
     void refreshDisplayRatioActions();
