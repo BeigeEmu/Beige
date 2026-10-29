@@ -21216,7 +21216,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_APM | MACHINE_USB | MACHINE_VIDEO,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_APM | MACHINE_USB | MACHINE_VIDEO | MACHINE_SOUND,
         .ram       = {
             .min  = 8192,
             .max  = 262144,
@@ -21238,7 +21238,7 @@ const machine_t machines[] = {
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = &cyrix_gxm_video_device,
-        .snd_device               = NULL,
+        .snd_device               = &cs5530_xpressaudio_device,
         .net_device               = NULL,
         .aliases                  = { "" }
     },
@@ -21265,7 +21265,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_APM | MACHINE_ACPI | MACHINE_USB | MACHINE_VIDEO,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_APM | MACHINE_ACPI | MACHINE_USB | MACHINE_VIDEO | MACHINE_SOUND,
         .ram       = {
             .min  = 8192,
             .max  = 262144,
@@ -21287,7 +21287,7 @@ const machine_t machines[] = {
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = &cyrix_gxm_video_device,
-        .snd_device               = NULL,
+        .snd_device               = &cs5530_xpressaudio_device,
         .net_device               = NULL,
         .aliases                  = { "Cyrix Unicorn", "" }
     },
@@ -21315,7 +21315,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_APM | MACHINE_USB | MACHINE_VIDEO | MACHINE_NIC,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_APM | MACHINE_USB | MACHINE_VIDEO | MACHINE_SOUND | MACHINE_NIC,
         .ram       = {
             .min  = 8192,
             .max  = 131072,
@@ -21337,7 +21337,7 @@ const machine_t machines[] = {
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = &cyrix_gxm_video_device,
-        .snd_device               = NULL,
+        .snd_device               = &cs5530_xpressaudio_device,
         .net_device               = &rtl8139c_plus_onboard_device,
         .aliases                  = { "" }
     },
