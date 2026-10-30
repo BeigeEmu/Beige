@@ -2,9 +2,7 @@
 
 A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 
-- Beige was 86Box-Next2 until 2026-10-30 (and `Xeon3D/86Box-Next` before that, which still has the
-  old recompiler). Its repository is `Xeon3D/Beige` (remote `beige`; `origin` is still the old
-  `Xeon3D/86Box-Next2`); `upstream` is 86Box/86Box (fetch only, push disabled).
+- Its repository is `Xeon3D/Beige` (remote `origin`, the only one).
 - Every "86Box" became "Beige" on 2026-10-30 -- names, paths (`src/include/beige/`), `beige.cfg`
   (an old `86box.cfg` is not read), guest-visible hardware IDs (`BEIGE` disks, CD-ROMs...), the exe
   `Beige.exe` -- but for copyright lines and credit to 86Box. Upstream is no longer merged
@@ -15,10 +13,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 ## Fork additions
 - Elo TouchSystems SmartSet serial touchscreen (`src/device/mouse_elo_touchscreen.c`),
   ported from [PeepeeBox](https://github.com/Xeon3D/PeepeeBox).
-- `EMU_NAME` and `EMU_DISPLAY_NAME` are both "Beige" (the latter was "86Box-Next2"); use
-  `EMU_DISPLAY_NAME` for anything users read. The exe is `Beige.exe` (`OUTPUT_NAME`; it was
-  `86Box-Next2.exe` until 2026-10-30, `86Box-Next.exe` until 2026-10-25). The fork's changes are
-  marked `/* Beige: ... */`.
+- `EMU_NAME` and `EMU_DISPLAY_NAME` are both "Beige"; use `EMU_DISPLAY_NAME` for anything users
+  read. The exe is `Beige.exe` (`OUTPUT_NAME`). The fork's changes are marked `/* Beige: ... */`.
 - No global config: every setting lives in the machine's own `beige.cfg`
   (`config.c`; `global_cfg_path` is `cfg_path`, so upstream's `config_save_global_setting()`
   rewrites one key of that file); the optional VM Manager's `vmm.ini` (its machine list) sits
@@ -674,8 +670,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
   `NEW_DYNAREC=OFF` must be reconfigured. Releases up to 2.1.5.1 (Xeon3D/86Box-Next) used the old one.
-- Upstream's CI workflow files are still here (`cmake_*`, `codeql_*`...; disabled on the old
-  86Box-Next2 repo, live on Beige); `release.yml` runs when run by hand.
+- Upstream's CI workflow files are still here (`cmake_*`, `codeql_*`...); `release.yml` runs when
+  run by hand.
 - Build number in the title bar / About box: `.build-number` (git-ignored, repo root)
   holds the last successful build; `cmake/NextBuildNumber.cmake` bumps it on every
   successful link, so a no-change build still relinks with the next number.
@@ -695,30 +691,29 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   .app with lipo (ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), and Beige ISP for
   each (Linux static via Beige ISP's Dockerfile, macOS with dylibbundler), all with build
   number B+1, and uploads them to a draft release; add the notes and publish it. Then set
-  `.build-number` to B+1, keep the Windows x64 zip and the notes in `Releases-archive/` (repo
-  root, git-ignored; one per release, never overwritten) and stage its exes in the rigs
-  (`beigeisp.exe` in `Latest`). `tools/make-release.sh N` still makes a local Windows-only release.
+  `.build-number` to B+1, keep the release's packages and notes in `F:\Claude\Beige\Versions\`
+  (one per release, never overwritten) and stage its exes in the rigs.
+  `tools/make-release.sh N` still makes a local Windows-only release.
 
 ## Layout and the staged rig
-`F:\Claude\86Box-Next2` is this repository (the folder kept its old name; the old 86Box-Next clone,
-with the old recompiler, is `F:\Claude\86Box-Next\86box`); `F:\Claude\86Box-Next2\Latest` (`Latest/` in the repo root,
-git-ignored) holds the owner's test rigs, one folder per guest OS (`Windows 98 SE` -- the PCMCIA/USB
-machine; its Windows asks for a network login at boot, and runs ScanDisk at boot after
-an exit without a Windows shutdown: Enter for both -- `MS-DOS`, `OS2 Warp 3`, ...),
-each with the newest build. `tools/stage-rig.sh` replaces only the exe (plus DLLs for a
-dynamic build) in every rig folder holding a `beige.cfg`, an `86box.cfg` or an exe; a rig's
-`roms/` gains the files of the global ROM set it lacks, and is only refreshed with `--update-roms`.
-The global ROM set is `F:\Claude\Roms` (`$NEXT_ROMS`, default `../Roms`): a clone of Xeon3D/roms
-(the 86Box set plus the NVIDIA BIOSes) with 86Box/roms as `upstream` -- to take upstream's new ROMs,
-`git -C ../Roms fetch upstream && git -C ../Roms merge upstream/master` -- plus, untracked and never
-pushed, everything else of ours (the old ROMS-EXTRA: STB, Savage, Permedia 2, Alliance, NV3;
-MegaPPBox's `megatouch`; the Sound Canvas/MT-32 dumps). New ROMs go there, never into a rig only.
-Leave the rigs' ROMs alone unless strictly necessary. **Never delete
-anything else in the rigs** -- `beige.cfg` / `86box.cfg`, `nvr/` and disk images are theirs.
-Beige reads only `beige.cfg`: a rig still holding only `86box.cfg` starts blank until the owner
-renames it. Restage after every change; it refuses while Beige (or an old 86Box-Next2.exe /
-86Box-Next.exe) is running from a rig, and removes a rig's `86Box-Next.exe` once `Beige.exe` is in
-(`86Box-Next2.exe` stays: it still reads `86box.cfg`).
+The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
+The owner's ground rules, `F:\Claude\Beige\Instructions\ground-rules.md`, take precedence over
+anything here. Beside the repository:
+- `Rigs\` holds the owner's test rigs, one folder per machine; `Work-Rigs\` the rigs made for a
+  piece of work under way. New rigs are made from `Source Images\` (disk images, a `Beige.cfg` and
+  an `nvr\` folder per OS; the originals stay untouched): copy the disk image and its `nvr\`
+  together, or the machine stops at boot with an invalid CMOS. New rigs get a 3-button mouse with a
+  wheel where the machine and guest allow it.
+- A rig's `roms` is a directory junction to the shared ROM set, `F:\Claude\Beige-roms\GitHub\Roms`
+  (a clone of Xeon3D/Beige-roms), never a copy: `mklink /J "<rig>\roms" "F:\Claude\Beige-roms\GitHub\Roms"`.
+  New ROMs go into that set, never into a rig only.
+- `Versions\` keeps every released version; none is ever overwritten.
+
+**Never delete anything in a rig** but the exe being replaced -- `beige.cfg`, `nvr/` and disk images
+are its own. Beige reads only `beige.cfg`: a rig holding only an `86box.cfg` starts blank until the
+owner renames it. `tools/stage-rig.sh` still stages into the old `Latest/` (repo root) and copies the
+ROMs a rig's `roms/` lacks from `$NEXT_ROMS` (default `../Roms`); it is not yet updated for `Rigs\`,
+and must not be run against a rig whose `roms` is a junction (it would write into the ROM set).
 
 ## Building (Windows)
 Static (the default, and what gets staged): MSYS2 UCRT64 with `qt6-static`, `libtiff`,
