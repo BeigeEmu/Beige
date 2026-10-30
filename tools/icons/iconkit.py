@@ -1,5 +1,5 @@
 """
-86Box-Next icon kit: a tiny vector-ish drawing layer on top of Pillow.
+Beige icon kit: a tiny vector-ish drawing layer on top of Pillow.
 
 Glyphs are drawn in a 32x32 unit space onto a large supersampled canvas and
 downsampled per output size, which gives smooth, anti-aliased icons without an

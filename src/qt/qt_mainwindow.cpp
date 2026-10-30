@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Main window module.
  *
@@ -44,26 +44,26 @@
 #include "qt_defs.hpp"
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/keyboard.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/device.h>
-#include <86box/video.h>
-#include <86box/mouse.h>
-#include <86box/machine.h>
-#include <86box/vid_ega.h>
-#include <86box/version.h>
-#include <86box/timer.h>
-#include <86box/apm.h>
-#include <86box/nvr.h>
-#include <86box/acpi.h>
-#include <86box/renderdefs.h>
-#include <86box/guest_tools.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/keyboard.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/device.h>
+#include <beige/video.h>
+#include <beige/mouse.h>
+#include <beige/machine.h>
+#include <beige/vid_ega.h>
+#include <beige/version.h>
+#include <beige/timer.h>
+#include <beige/apm.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
+#include <beige/renderdefs.h>
+#include <beige/guest_tools.h>
 
 #ifdef USE_VNC
-#    include <86box/vnc.h>
+#    include <beige/vnc.h>
 #endif
 
 extern int qt_nvr_save(void);
@@ -223,7 +223,7 @@ MainWindow::MainWindow(QWidget *parent)
     main_window = this;
     ui->setupUi(this);
 #ifdef Q_OS_LINUX
-    /* 86Box-Next: keep the menu bar in the window -- a desktop's global menu
+    /* Beige: keep the menu bar in the window -- a desktop's global menu
        (KDE Plasma's) would take it away while the window has no focus. */
     ui->menubar->setNativeMenuBar(false);
 #endif
@@ -231,16 +231,16 @@ MainWindow::MainWindow(QWidget *parent)
     dynarecMenu = new QMenu(this);
     dynarecMenu->addAction(ui->actionForce_interpretation);
     status->setDynarecMenu(dynarecMenu);
-    /* 86Box-Next: hot-plugging PC Cards, from the status bar. */
+    /* Beige: hot-plugging PC Cards, from the status bar. */
     pcCardMenu = new PcCardMenu(this);
     status->setPcCardMenu(pcCardMenu);
-    /* 86Box-Next: a COM port modem's telephone line, from the status bar. */
+    /* Beige: a COM port modem's telephone line, from the status bar. */
     status->setModemMenu(new ModemMenu(this));
-    /* 86Box-Next: host USB devices and the VM's USB controller, from the
+    /* Beige: host USB devices and the VM's USB controller, from the
        status bar too. */
     usbManager = new UsbManager(this);
     status->setUsbManager(usbManager);
-    /* 86Box-Next: 86Box Guest Tools' clipboard and pointer integration,
+    /* Beige: Beige Guest Tools' clipboard and pointer integration,
        and its install media (Tools menu). */
     auto *guestTools = new GuestTools(this);
     GuestTools::updateInstallAction(ui->actionInstall_Guest_Tools, 0);
@@ -251,7 +251,7 @@ MainWindow::MainWindow(QWidget *parent)
         GuestTools::insertMedia(this);
     });
 #ifdef USE_SOUNDCANVAS
-    /* 86Box-Next: the Roland Sound Canvas MIDI device's front panel, behind the piano icon. */
+    /* Beige: the Roland Sound Canvas MIDI device's front panel, behind the piano icon. */
     status->setSoundCanvas(new SoundCanvasPanelManager(this));
 #endif
     ui->actionMute_Unmute->setText(sound_muted ? tr("&Unmute") : tr("&Mute"));
@@ -354,7 +354,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     ui->toolBar->addWidget(toolbar_label_widget);
 
-    /* 86Box-Next: the arcade I/O board's cabinet controls. */
+    /* Beige: the arcade I/O board's cabinet controls. */
     ioBoard = new IOBoardControls(this, ui->menubar, ui->menuAbout->menuAction(), ui->toolBar, ui->toolBar->actions().last());
 
     this->setWindowFlag(Qt::CustomizeWindowHint, true);
@@ -1033,7 +1033,7 @@ MainWindow::closeEvent(QCloseEvent *event)
     skip_exit_confirmation       = false;
 
     if (!skip_confirmation && confirm_exit && confirm_exit_cmdl && cpu_thread_run) {
-        QMessageBox questionbox(QMessageBox::Icon::Question, EMU_DISPLAY_NAME, tr("Are you sure you want to exit 86Box-Next2?"), QMessageBox::Yes | QMessageBox::No, this);
+        QMessageBox questionbox(QMessageBox::Icon::Question, EMU_DISPLAY_NAME, tr("Are you sure you want to exit Beige?"), QMessageBox::Yes | QMessageBox::No, this);
         auto        chkbox = new QCheckBox(tr("Don't show this message again"));
         questionbox.setCheckBox(chkbox);
         chkbox->setChecked(!confirm_exit);
@@ -1241,7 +1241,7 @@ MainWindow::initRendererMonitorSlot(int monitor_index)
         secondaryRenderer->setWindowFlags(Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
         /* Without a maximize button, Windows maximizes the window over the taskbar. */
         secondaryRenderer->setWindowFlag(Qt::WindowMaximizeButtonHint, vid_resize == 1);
-        secondaryRenderer->setWindowTitle(QObject::tr("86Box-Next2 Monitor #%1").arg(monitor_index + 1));
+        secondaryRenderer->setWindowTitle(QObject::tr("Beige Monitor #%1").arg(monitor_index + 1));
         secondaryRenderer->setContextMenuPolicy(Qt::PreventContextMenu);
 
         for (int i = 0; i < this->actions().size(); i++) {
@@ -2316,7 +2316,7 @@ MainWindow::on_actionAbout_Qt_triggered()
 }
 
 void
-MainWindow::on_actionAbout_86Box_triggered()
+MainWindow::on_actionAbout_Beige_triggered()
 {
     const auto msgBox = new About(this);
     msgBox->exec();
@@ -2650,7 +2650,7 @@ MainWindow::applyGlobalPreferences()
         vmname.truncate(vmname.size() - 1);
     setWindowTitle(QString("%1 - %2 %3").arg(vmname, EMU_DISPLAY_NAME, next_version()));
     QString msg = status->getMessage();
-    /* 86Box-Next: the new status bar takes over the PC Card, USB, modem and
+    /* Beige: the new status bar takes over the PC Card, USB, modem and
        Sound Canvas hooks of the old one. */
     auto *newStatus = new MachineStatus(this);
     newStatus->adoptMenus(*status);
@@ -2892,7 +2892,7 @@ MainWindow::on_actionACPI_Shutdown_triggered()
     }
 
     /* Without a soft-power method the only way to power the machine off is to
-     * stop the emulator: a hard power off is equivalent to exiting 86Box. */
+     * stop the emulator: a hard power off is equivalent to exiting Beige. */
     if (confirm_exit && confirm_exit_cmdl) {
         QMessageBox questionbox(QMessageBox::Icon::Warning, EMU_DISPLAY_NAME, tr("Powering off the emulated machine may cause data loss. Are you sure you want to continue?"), QMessageBox::Yes | QMessageBox::No, this);
         questionbox.setDefaultButton(QMessageBox::No);

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Hard disk dialog code.
  *
@@ -21,9 +21,9 @@ extern "C" {
 #ifdef __unix__
 #    include <unistd.h>
 #endif
-#include <86box/86box.h>
-#include <86box/hdd.h>
-#include <86box/plat.h>
+#include <beige/beige.h>
+#include <beige/hdd.h>
+#include <beige/plat.h>
 #include "../disk/minivhd/minivhd.h"
 }
 
@@ -197,22 +197,22 @@ HarddiskDialog::on_comboBoxFormat_currentIndexChanged(int index)
     ui->fileField->setselectedFilter(filters.value(index));
 }
 
-/* If the disk geometry requested in the 86Box GUI is not compatible with the internal VHD geometry,
+/* If the disk geometry requested in the Beige GUI is not compatible with the internal VHD geometry,
  * we adjust it to the next-largest size that is compatible. On average, this will be a difference
  * of about 21 MB, and should only be necessary for VHDs larger than 31.5 GB, so should never be more
  * than a tenth of a percent change in size.
  */
 static void
-adjust_86box_geometry_for_vhd(_86BoxGeom *_86box_geometry, MVHDGeom *vhd_geometry)
+adjust_beige_geometry_for_vhd(_BeigeGeom *_beige_geometry, MVHDGeom *vhd_geometry)
 {
-    if (_86box_geometry->cyl <= 65535) {
-        vhd_geometry->cyl   = _86box_geometry->cyl;
-        vhd_geometry->heads = _86box_geometry->heads;
-        vhd_geometry->spt   = _86box_geometry->spt;
+    if (_beige_geometry->cyl <= 65535) {
+        vhd_geometry->cyl   = _beige_geometry->cyl;
+        vhd_geometry->heads = _beige_geometry->heads;
+        vhd_geometry->spt   = _beige_geometry->spt;
         return;
     }
 
-    int desired_sectors = _86box_geometry->cyl * _86box_geometry->heads * _86box_geometry->spt;
+    int desired_sectors = _beige_geometry->cyl * _beige_geometry->heads * _beige_geometry->spt;
     if (desired_sectors > 267321600)
         desired_sectors = 267321600;
 
@@ -220,9 +220,9 @@ adjust_86box_geometry_for_vhd(_86BoxGeom *_86box_geometry, MVHDGeom *vhd_geometr
     if (remainder > 0)
         desired_sectors += (85680 - remainder);
 
-    _86box_geometry->cyl   = desired_sectors / (16 * 63);
-    _86box_geometry->heads = 16;
-    _86box_geometry->spt   = 63;
+    _beige_geometry->cyl   = desired_sectors / (16 * 63);
+    _beige_geometry->heads = 16;
+    _beige_geometry->spt   = 63;
 
     vhd_geometry->cyl   = desired_sectors / (16 * 255);
     vhd_geometry->heads = 16;
@@ -230,16 +230,16 @@ adjust_86box_geometry_for_vhd(_86BoxGeom *_86box_geometry, MVHDGeom *vhd_geometr
 }
 
 static HarddiskDialog *callbackPtr = nullptr;
-static _86BoxGeom
+static _BeigeGeom
 create_drive_vhd_fixed(const QString &fileName, HarddiskDialog *p, uint32_t cyl, uint32_t heads, uint32_t spt)
 {
-    _86BoxGeom _86box_geometry = {
+    _BeigeGeom _beige_geometry = {
         .cyl   = cyl,
         .heads = heads,
         .spt   = spt
     };
     MVHDGeom vhd_geometry;
-    adjust_86box_geometry_for_vhd(&_86box_geometry, &vhd_geometry);
+    adjust_beige_geometry_for_vhd(&_beige_geometry, &vhd_geometry);
 
     int        vhd_error     = 0;
     QByteArray filenameBytes = fileName.toUtf8();
@@ -250,26 +250,26 @@ create_drive_vhd_fixed(const QString &fileName, HarddiskDialog *p, uint32_t cyl,
     callbackPtr              = nullptr;
 
     if (vhd == NULL) {
-        _86box_geometry.cyl   = 0;
-        _86box_geometry.heads = 0;
-        _86box_geometry.spt   = 0;
+        _beige_geometry.cyl   = 0;
+        _beige_geometry.heads = 0;
+        _beige_geometry.spt   = 0;
     } else {
         mvhd_close(vhd);
     }
 
-    return _86box_geometry;
+    return _beige_geometry;
 }
 
-static _86BoxGeom
+static _BeigeGeom
 create_drive_vhd_dynamic(const QString &fileName, uint32_t cyl, uint32_t heads, uint32_t spt, int blocksize)
 {
-    _86BoxGeom _86box_geometry = {
+    _BeigeGeom _beige_geometry = {
         .cyl   = cyl,
         .heads = heads,
         .spt   = spt
     };
     MVHDGeom vhd_geometry;
-    adjust_86box_geometry_for_vhd(&_86box_geometry, &vhd_geometry);
+    adjust_beige_geometry_for_vhd(&_beige_geometry, &vhd_geometry);
     int                 vhd_error     = 0;
     QByteArray          filenameBytes = fileName.toUtf8();
     MVHDCreationOptions options;
@@ -281,17 +281,17 @@ create_drive_vhd_dynamic(const QString &fileName, uint32_t cyl, uint32_t heads, 
 
     MVHDMeta *vhd = mvhd_create_ex(options, &vhd_error);
     if (vhd == NULL) {
-        _86box_geometry.cyl   = 0;
-        _86box_geometry.heads = 0;
-        _86box_geometry.spt   = 0;
+        _beige_geometry.cyl   = 0;
+        _beige_geometry.heads = 0;
+        _beige_geometry.spt   = 0;
     } else {
         mvhd_close(vhd);
     }
 
-    return _86box_geometry;
+    return _beige_geometry;
 }
 
-static _86BoxGeom
+static _BeigeGeom
 create_drive_vhd_diff(const QString &fileName, const QString &parentFileName, int blocksize)
 {
     int                 vhd_error           = 0;
@@ -305,28 +305,28 @@ create_drive_vhd_diff(const QString &fileName, const QString &parentFileName, in
 
     MVHDMeta  *vhd = mvhd_create_ex(options, &vhd_error);
     MVHDGeom   vhd_geometry;
-    _86BoxGeom _86box_geometry;
+    _BeigeGeom _beige_geometry;
     if (vhd == NULL) {
-        _86box_geometry.cyl   = 0;
-        _86box_geometry.heads = 0;
-        _86box_geometry.spt   = 0;
+        _beige_geometry.cyl   = 0;
+        _beige_geometry.heads = 0;
+        _beige_geometry.spt   = 0;
     } else {
         vhd_geometry = mvhd_get_geometry(vhd);
 
         if (vhd_geometry.spt > 63) {
-            _86box_geometry.cyl   = mvhd_calc_size_sectors(&vhd_geometry) / (16 * 63);
-            _86box_geometry.heads = 16;
-            _86box_geometry.spt   = 63;
+            _beige_geometry.cyl   = mvhd_calc_size_sectors(&vhd_geometry) / (16 * 63);
+            _beige_geometry.heads = 16;
+            _beige_geometry.spt   = 63;
         } else {
-            _86box_geometry.cyl   = vhd_geometry.cyl;
-            _86box_geometry.heads = vhd_geometry.heads;
-            _86box_geometry.spt   = vhd_geometry.spt;
+            _beige_geometry.cyl   = vhd_geometry.cyl;
+            _beige_geometry.heads = vhd_geometry.heads;
+            _beige_geometry.spt   = vhd_geometry.spt;
         }
 
         mvhd_close(vhd);
     }
 
-    return _86box_geometry;
+    return _beige_geometry;
 }
 
 void
@@ -468,20 +468,20 @@ HarddiskDialog::onCreateNewFile()
     } else if (img_format >= IMG_FMT_VHD_FIXED) { /* VHD file */
         file.close();
 
-        _86BoxGeom _86box_geometry {};
+        _BeigeGeom _beige_geometry {};
         int        block_size = ui->comboBoxBlockSize->currentIndex() == 0 ? MVHD_BLOCK_LARGE : MVHD_BLOCK_SMALL;
         switch (img_format) {
             case IMG_FMT_VHD_FIXED:
                 {
                     connect(this, &HarddiskDialog::fileProgress, this, [this](int value) { ui->progressBar->setValue(value); QApplication::processEvents(); });
                     ui->progressBar->setVisible(true);
-                    [&_86box_geometry, fileName, this] {
-                        _86box_geometry = create_drive_vhd_fixed(fileName, this, cylinders_, heads_, sectors_);
+                    [&_beige_geometry, fileName, this] {
+                        _beige_geometry = create_drive_vhd_fixed(fileName, this, cylinders_, heads_, sectors_);
                     }();
                 }
                 break;
             case IMG_FMT_VHD_DYNAMIC:
-                _86box_geometry = create_drive_vhd_dynamic(fileName, cylinders_, heads_, sectors_, block_size);
+                _beige_geometry = create_drive_vhd_dynamic(fileName, cylinders_, heads_, sectors_, block_size);
                 break;
             case IMG_FMT_VHD_DIFF:
                 QString vhdParent = QFileDialog::getOpenFileName(
@@ -493,23 +493,23 @@ HarddiskDialog::onCreateNewFile()
                 if (vhdParent.isEmpty()) {
                     return;
                 }
-                _86box_geometry = create_drive_vhd_diff(fileName, vhdParent, block_size);
+                _beige_geometry = create_drive_vhd_diff(fileName, vhdParent, block_size);
                 break;
         }
 
-        if (_86box_geometry.cyl == 0 && _86box_geometry.heads == 0 && _86box_geometry.spt == 0) {
+        if (_beige_geometry.cyl == 0 && _beige_geometry.heads == 0 && _beige_geometry.spt == 0) {
             QMessageBox::critical(this, tr("Unable to write file"), tr("Failed to write the disk image.") % QChar(' ') % tr("Make sure the file is being saved to a writable directory."));
             return;
         } else if (img_format != IMG_FMT_VHD_DIFF) {
             QMessageBox::information(this, tr("Disk image created"), tr("The disk image has been successfully created.") % QStringLiteral("\n\n") % tr("Remember to partition and format the newly-created drive."));
         }
 
-        ui->lineEditCylinders->setText(QString::number(_86box_geometry.cyl));
-        ui->lineEditHeads->setText(QString::number(_86box_geometry.heads));
-        ui->lineEditSectors->setText(QString::number(_86box_geometry.spt));
-        cylinders_ = _86box_geometry.cyl;
-        heads_     = _86box_geometry.heads;
-        sectors_   = _86box_geometry.spt;
+        ui->lineEditCylinders->setText(QString::number(_beige_geometry.cyl));
+        ui->lineEditHeads->setText(QString::number(_beige_geometry.heads));
+        ui->lineEditSectors->setText(QString::number(_beige_geometry.spt));
+        cylinders_ = _beige_geometry.cyl;
+        heads_     = _beige_geometry.heads;
+        sectors_   = _beige_geometry.spt;
         setResult(QDialog::Accepted);
 
         return;
@@ -552,12 +552,12 @@ HarddiskDialog::onCreateNewFile()
 }
 
 static void
-adjust_vhd_geometry_for_86box(MVHDGeom *vhd_geometry, _86BoxGeom *_86box_geometry)
+adjust_vhd_geometry_for_beige(MVHDGeom *vhd_geometry, _BeigeGeom *_beige_geometry)
 {
     if (vhd_geometry->spt <= 63) {
-        _86box_geometry->cyl   = vhd_geometry->cyl;
-        _86box_geometry->heads = vhd_geometry->heads;
-        _86box_geometry->spt   = vhd_geometry->spt;
+        _beige_geometry->cyl   = vhd_geometry->cyl;
+        _beige_geometry->heads = vhd_geometry->heads;
+        _beige_geometry->spt   = vhd_geometry->spt;
         return;
     }
 
@@ -569,9 +569,9 @@ adjust_vhd_geometry_for_86box(MVHDGeom *vhd_geometry, _86BoxGeom *_86box_geometr
     if (remainder > 0)
         desired_sectors -= remainder;
 
-    _86box_geometry->cyl   = desired_sectors / (16 * 63);
-    _86box_geometry->heads = 16;
-    _86box_geometry->spt   = 63;
+    _beige_geometry->cyl   = desired_sectors / (16 * 63);
+    _beige_geometry->heads = 16;
+    _beige_geometry->spt   = 63;
 }
 
 void
@@ -688,11 +688,11 @@ HarddiskDialog::onExistingFileSelected(const QString &fileName, bool precheck)
         }
 
         MVHDGeom   vhd_geom = mvhd_get_geometry(vhd);
-        _86BoxGeom _86box_geom;
-        adjust_vhd_geometry_for_86box(&vhd_geom, &_86box_geom);
-        cylinders = _86box_geom.cyl;
-        heads     = _86box_geom.heads;
-        sectors   = _86box_geom.spt;
+        _BeigeGeom _beige_geom;
+        adjust_vhd_geometry_for_beige(&vhd_geom, &_beige_geom);
+        cylinders = _beige_geom.cyl;
+        heads     = _beige_geom.heads;
+        sectors   = _beige_geom.spt;
         size      = static_cast<uint64_t>(cylinders * heads * sectors * 512);
         mvhd_close(vhd);
     } else {

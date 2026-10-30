@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build 86Box Guest Tools and pack them as a floppy image and a CD image.
+# Build Beige Guest Tools and pack them as a floppy image and a CD image.
 #
 # Needs (Debian/Ubuntu, e.g. WSL): gcc-mingw-w64-i686, binutils-mingw-w64-i686,
 # mtools, xorriso, python3-pil, and Open Watcom (WATCOM, default ~/ow).
@@ -12,15 +12,15 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out="$here/out"
 obj="$out/obj"
-proto="$here/../src/include/86box"
-icon="$here/../src/qt/icons/86Box-green.ico"
+proto="$here/../src/include/beige"
+icon="$here/../src/qt/icons/Beige-green.ico"
 cross=${CROSS:-i686-w64-mingw32-}
 
 mkdir -p "$out" "$obj"
 
 # A new revision whenever the sources changed (bump-revision.py).
 version=$(python3 "$here/bump-revision.py")
-echo "86Box Guest Tools $version"
+echo "Beige Guest Tools $version"
 
 # ---- Windows agent (Windows 95 / NT 4.0 and later) ----
 python3 "$here/windows/mkicon.py" "$icon" "$obj/gtagent.ico"
@@ -35,7 +35,7 @@ cp "$here/windows/gtagent.rc" "$here/windows/gtagent.h" "$obj/"
     -Wl,-e,_entry -Wl,--subsystem,windows:4.0 \
     -Wl,--major-os-version,4 -Wl,--minor-os-version,0 \
     -Wl,--disable-dynamicbase -Wl,--disable-nxcompat -Wl,--no-insert-timestamp \
-    -s -o "$out/86BOXGT.EXE" \
+    -s -o "$out/BEIGEGT.EXE" \
     "$here/windows/gtagent.c" "$obj/gtagent_res.o" \
     -lkernel32 -luser32 -ladvapi32 -lshell32 -lwinmm -lole32 -luuid -lgcc
 
@@ -54,32 +54,41 @@ wlink option quiet system windows name "$out/GTWIN.EXE" file "$obj/gtwin.obj" \
     segment class "'CODE'" preload fixed
 
 # ---- Disk images ----
-# Fixed dates and serial: the same files give the same images, so the copies
-# the emulator embeds (images/, committed) change only when the tools do.
-stamp="2026-01-01 00:00:00"
-export SOURCE_DATE_EPOCH=1767225600
+# Dates and serial follow the version: the same files give the same images, so
+# the copies the emulator embeds (images/, committed) change only when the
+# tools do -- and each version's media differ, or Windows 98 keeps running a
+# cached exe from the previous CD (same serial, same size).  The dates are
+# 2026-01-01 plus a second per version step (1.1.4: 101004 s, about 28 hours).
+IFS=. read -r v_major v_minor v_rev <<EOF
+$version
+EOF
+v_step=$(( (v_major * 100 + v_minor) * 1000 + v_rev ))
+export SOURCE_DATE_EPOCH=$(( 1767225600 + v_step ))
+stamp=$(date -u -d "@$SOURCE_DATE_EPOCH" '+%Y-%m-%d %H:%M:%S')
+isodate=$(date -u -d "@$SOURCE_DATE_EPOCH" '+%Y%m%d%H%M%S00')
+serial=$(printf '%08X' $(( 0xBE160000 + (v_step & 0xFFFF) )))
 
 readme="$obj/README.TXT"
 sed 's/$/\r/' "$here/README.TXT" > "$readme"
 autorun="$obj/AUTORUN.INF"
-printf '[autorun]\r\nopen=86BOXGT.EXE\r\nicon=86BOXGT.EXE\r\nlabel=86Box Guest Tools\r\n' > "$autorun"
-files="$out/86BOXGT.EXE $out/GTWIN.EXE $readme"
+printf '[autorun]\r\nopen=BEIGEGT.EXE\r\nicon=BEIGEGT.EXE\r\nlabel=Beige Guest Tools\r\n' > "$autorun"
+files="$out/BEIGEGT.EXE $out/GTWIN.EXE $readme"
 touch -d "$stamp" $files "$autorun"
 
-rm -f "$out/86box-guest-tools.img"
-mformat -C -f 1440 -v GUESTTOOLS -N 86B00001 -i "$out/86box-guest-tools.img" ::
-mcopy -m -i "$out/86box-guest-tools.img" $files ::
+rm -f "$out/beige-guest-tools.img"
+mformat -C -f 1440 -v GUESTTOOLS -N "$serial" -i "$out/beige-guest-tools.img" ::
+mcopy -m -i "$out/beige-guest-tools.img" $files ::
 
-rm -f "$out/86box-guest-tools.iso"
+rm -f "$out/beige-guest-tools.iso"
 rm -rf "$obj/iso"
 mkdir -p "$obj/iso"
 cp -p $files "$autorun" "$obj/iso/"
 touch -d "$stamp" "$obj/iso"
 xorriso -as mkisofs -quiet -iso-level 1 -J -V GUESTTOOLS \
-    --modification-date=2026010100000000 \
-    -o "$out/86box-guest-tools.iso" "$obj/iso"
+    --modification-date="$isodate" \
+    -o "$out/beige-guest-tools.iso" "$obj/iso"
 
 mkdir -p "$here/images"
-cp "$out/86box-guest-tools.img" "$out/86box-guest-tools.iso" "$here/images/"
+cp "$out/beige-guest-tools.img" "$out/beige-guest-tools.iso" "$here/images/"
 
-ls -l "$out/86BOXGT.EXE" "$out/GTWIN.EXE" "$here/images/"
+ls -l "$out/BEIGEGT.EXE" "$out/GTWIN.EXE" "$here/images/"

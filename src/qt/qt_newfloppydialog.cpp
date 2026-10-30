@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Common storage devices module.
  *
@@ -23,14 +23,14 @@
 #include "qt_util.hpp"
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/plat.h>
-#include <86box/random.h>
-#include <86box/scsi_device.h>
-#include <86box/disksizes.h>
-#include <86box/rdisk.h>
-#include <86box/mo.h>
-#include <86box/scsi_tape.h>
+#include <beige/beige.h>
+#include <beige/plat.h>
+#include <beige/random.h>
+#include <beige/scsi_device.h>
+#include <beige/disksizes.h>
+#include <beige/rdisk.h>
+#include <beige/mo.h>
+#include <beige/scsi_tape.h>
 }
 
 #include <cstdio>
@@ -421,7 +421,7 @@ NewFloppyDialog::createSectorImage(const QString &filename, const disk_size_t &d
     empty[0x01] = 0x3C;
     empty[0x02] = 0x90;
 
-    empty[0x03] = 0x38; /* '86BOX5.0' OEM ID. */
+    empty[0x03] = 0x38; /* 'BEIGE5.0' OEM ID. */
     empty[0x04] = 0x36;
     empty[0x05] = 0x42;
     empty[0x06] = 0x4F;

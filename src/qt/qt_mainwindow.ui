@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>86Box-Next2</string>
+   <string>Beige</string>
   </property>
   <widget class="QWidget" name="centralwidget">
    <property name="sizePolicy">
@@ -239,7 +239,7 @@
      <string>&amp;Help</string>
     </property>
     <addaction name="actionDocumentation"/>
-    <addaction name="actionAbout_86Box"/>
+    <addaction name="actionAbout_Beige"/>
     <addaction name="actionAbout_Qt"/>
    </widget>
    <addaction name="menuAction"/>
@@ -392,10 +392,10 @@
   </action>
   <action name="actionInstall_Guest_Tools">
    <property name="text">
-    <string>Install 86Box &amp;Guest Tools…</string>
+    <string>Install Beige &amp;Guest Tools…</string>
    </property>
    <property name="toolTip">
-    <string>Insert the 86Box Guest Tools CD (or floppy) into the machine</string>
+    <string>Insert the Beige Guest Tools CD (or floppy) into the machine</string>
    </property>
   </action>
   <action name="actionSettings">
@@ -653,9 +653,9 @@
     <enum>QAction::AboutQtRole</enum>
    </property>
   </action>
-  <action name="actionAbout_86Box">
+  <action name="actionAbout_Beige">
    <property name="text">
-    <string>&amp;About 86Box-Next2…</string>
+    <string>&amp;About Beige…</string>
    </property>
    <property name="menuRole">
     <enum>QAction::AboutRole</enum>

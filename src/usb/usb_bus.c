@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The physical USB ports: what is plugged into each, the plug and
  *             unplug requests from the UI (applied on the emulation thread at
@@ -17,11 +17,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <86box/86box.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/usb_next.h>
 
 char usbn_port_cfg[USBN_PORTS][16];
 
@@ -196,7 +196,7 @@ usbn_set_root(const usbn_root_ops_t *ops, void *priv, int high_speed)
     roots[r].high_speed = high_speed;
     bus_unlock();
 
-    if (getenv("BOX86NEXT_USB_TRACE") && !usbn_trace_on)
+    if (getenv("BEIGE_USB_TRACE") && !usbn_trace_on)
         usbn_trace_enable(1);
     usbn_trace("USB controller fitted (%s): %s", high_speed ? "USB 2.0" : "USB 1.1",
                (r >= USBN_ROLE_CARD) ? "a card" : ((r == USBN_ROLE_ONBOARD) ? "the motherboard's" : "the motherboard's second"));

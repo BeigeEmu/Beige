@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          USB 1.1 hub: a full-speed, self-powered hub with four
  *          downstream ports, per-port power switching and per-port
@@ -27,13 +27,13 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/mem.h>
-#include <86box/usb.h>
-#include <86box/usb_dev.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/mem.h>
+#include <beige/usb.h>
+#include <beige/usb_dev.h>
+#include <beige/plat_unused.h>
 
 #define HUB_PORTS 4
 
@@ -146,7 +146,7 @@ static const uint8_t hub_desc[9] = {
 };
 
 static const char *const hub_strings[] = {
-    "86Box",
+    "Beige",
     "USB Hub"
 };
 

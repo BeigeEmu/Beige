@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  Tests for the UHCI controller (src/usb/usb_uhci.c).
+ * Beige  Tests for the UHCI controller (src/usb/usb_uhci.c).
  *
  *             The controller runs against fake guest memory, PCI, I/O, timer
  *             and mutex (usb_test_fakes.c), with a fake device on its port.
@@ -13,9 +13,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/usb_next.h>
 #include "usb_test_fakes.h"
 
 /* Built once per card: UHCI_INTEL selects the Intel PIIX4 USB, else VIA. */

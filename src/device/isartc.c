@@ -68,17 +68,17 @@
 #include <stdlib.h>
 #include <time.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/machine.h>
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/nvr.h>
-#include <86box/rom.h>
-#include <86box/pic.h>
-#include <86box/isartc.h>
+#include <beige/timer.h>
+#include <beige/machine.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/nvr.h>
+#include <beige/rom.h>
+#include <beige/pic.h>
+#include <beige/isartc.h>
 
 #define ISARTC_EV170    0
 #define ISARTC_DTK      1

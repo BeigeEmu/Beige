@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the HighPoint HPT366 IDE controller.
  *
@@ -18,16 +18,16 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/hdc.h>
-#include <86box/hdc_ide.h>
-#include <86box/hdc_ide_sff8038i.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/plat_unused.h>
-#include <86box/rom.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/hdc_ide_sff8038i.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/plat_unused.h>
+#include <beige/rom.h>
 
 #define HPT366_BIOS_FILE "roms/machines/be6ii/rom_hpt_125.bin"
 #define HPT366_BIOS_SIZE 0x00008000

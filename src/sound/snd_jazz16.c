@@ -1,5 +1,5 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
@@ -12,7 +12,7 @@
  *
  * MVD1216B configuration/detection, SB-compatible DSP 3.01,
  * Yamaha YMF262 OPL3, MPU-401 UART and game port.  Uses parts of the existing SB emulation.
- * The Pro Sonic 16 comes with a Panasonic/MKE CD interface which is already emulated in 86box.
+ * The Pro Sonic 16 comes with a Panasonic/MKE CD interface which is already emulated in beige.
  * Built and tested with MSDOS 6.2/Windows 3.1/Windows 95/Windows NT.
  */
 
@@ -20,14 +20,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/gameport.h>
-#include <86box/io.h>
-#include <86box/sound.h>
-#include <86box/timer.h>
-#include <86box/snd_sb.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/gameport.h>
+#include <beige/io.h>
+#include <beige/sound.h>
+#include <beige/timer.h>
+#include <beige/snd_sb.h>
+#include <beige/plat_unused.h>
 
 #define JAZZ16_CFG_PORT       0x0201
 #define JAZZ16_WAKEUP         0xaf

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of an SST flash chip.
  *
@@ -19,16 +19,16 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/machine.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/machine.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/nvr.h>
-#include <86box/plat.h>
-#include <86box/m_xt_xi8088.h>
-#include <86box/flash.h>
+#include <beige/timer.h>
+#include <beige/nvr.h>
+#include <beige/plat.h>
+#include <beige/m_xt_xi8088.h>
+#include <beige/flash.h>
 
 typedef struct sst_t {
     uint8_t manufacturer;

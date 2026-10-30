@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Media menu UI module.
  *
@@ -44,26 +44,26 @@ extern "C" {
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/plat.h>
-#include <86box/cassette.h>
-#include <86box/machine.h>
-#include <86box/cartridge.h>
-#include <86box/fdd.h>
-#include <86box/fdd_86f.h>
-#include <86box/cdrom.h>
-#include <86box/scsi_device.h>
-#include <86box/rdisk.h>
-#include <86box/mo.h>
-#include <86box/scsi_tape.h>
-#include <86box/sound.h>
-#include <86box/ui.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/plat_floppy_ioctl.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/plat.h>
+#include <beige/cassette.h>
+#include <beige/machine.h>
+#include <beige/cartridge.h>
+#include <beige/fdd.h>
+#include <beige/fdd_86f.h>
+#include <beige/cdrom.h>
+#include <beige/scsi_device.h>
+#include <beige/rdisk.h>
+#include <beige/mo.h>
+#include <beige/scsi_tape.h>
+#include <beige/sound.h>
+#include <beige/ui.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/plat_floppy_ioctl.h>
 };
 
 #include "qt_newfloppydialog.hpp"
@@ -1536,7 +1536,7 @@ MediaMenu::getMediaOpenDirectory()
     return openDirectory;
 }
 
-// callbacks from 86box C code
+// callbacks from beige C code
 extern "C" {
 void
 cassette_mount(char *fn, uint8_t wp)

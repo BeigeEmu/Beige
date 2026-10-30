@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Hayes Accura 56K PC Card: a V.90 data/fax modem on a 16-bit PC
  *             Card -- a 16550 that is no COM port (serial_init_detached())
@@ -34,14 +34,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/char.h>
-#include <86box/serial.h>
-#include <86box/char_modem.h>
-#include <86box/pcmcia.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/char.h>
+#include <beige/serial.h>
+#include <beige/char_modem.h>
+#include <beige/pcmcia.h>
+#include <beige/plat_unused.h>
 
 #define COR_SRESET  0x80
 #define COR_INDEX   0x3f

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implement the VNC remote renderer with LibVNCServer.
  *
@@ -21,15 +21,15 @@
 #include <wchar.h>
 #include <rfb/rfb.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/video.h>
-#include <86box/keyboard.h>
-#include <86box/mouse.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/vnc.h>
-#include <86box/version.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/video.h>
+#include <beige/keyboard.h>
+#include <beige/mouse.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/vnc.h>
+#include <beige/version.h>
 
 #define VNC_MIN_X 320
 #define VNC_MAX_X 2048

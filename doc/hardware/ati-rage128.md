@@ -22,7 +22,7 @@ decodes VGA.
 
 ## Supplied ROMs
 
-Place the files under `video/ati_rage128/` in an 86Box ROM directory:
+Place the files under `video/ati_rage128/` in an Beige ROM directory:
 
 | Card | Filename | Dump size | SHA-256 | Subsystem id |
 | --- | --- | --- | --- | --- |
@@ -66,7 +66,7 @@ board model supplies its subsystem id, 1002:2001, the id ATI's Windows
 ## Implementation
 
 The device lives in `src/video/vid_ati_rage128*.c` with its headers in
-`src/include/86box/vid_ati_rage128*.h`, one file per functional block:
+`src/include/beige/vid_ati_rage128*.h`, one file per functional block:
 the device shell, the legacy VGA path, the display block, surface
 access, the overlay, the 2D engine, the command processor, the 3D
 engine, the parallel rasterizer, the span recompiler, the GPU backend
@@ -119,7 +119,7 @@ reach 15 and 16 bpp modes. The 64x64 hardware cursor uses the image
 format the Software Development Guide gives. A page flip through the
 CRTC offset register is latched at the flip point, with the offset lock
 honored. The monitor DDC channel is bit-banged through the monitor id
-GPIO register and serves 86Box's shared monitor EDID, so the driver
+GPIO register and serves Beige's shared monitor EDID, so the driver
 reads the monitor's mode list. The video input port is not emulated: its
 field counters read zero and automatic snapshots never fire, while a
 manual snapshot works. The memory checkerboarding controls are stored
@@ -315,7 +315,7 @@ acceleration (first run only)", and then the folded pipelines in the
 background on a pool of compile threads with "Compiling Shaders" and a
 count in the status bar; a pipeline a title needs that is not yet built
 runs on the unfolded kernel until its folded one is ready. The Vulkan
-pipeline cache and the learned list of pipelines are saved in the 86Box
+pipeline cache and the learned list of pipelines are saved in the Beige
 global configuration directory as `r128gpu.plcache` and
 `r128gpu.tuples`, so later runs start quickly; the pipeline cache is
 used only when its vendor, device and cache id match the driver's, and
@@ -372,7 +372,7 @@ Profiling and telemetry:
 | --- | --- | --- |
 | `R128_JIT_PROF` | nonzero integer | Logs the first 32 draw states the compile gate refuses, with their fields, and counts the rows and pixels drawn through compiled blocks. |
 | `R128_GPU_PROF` | nonzero | Collects the backend's timing profile (wall time and the capture, sort, record, wait and drain phases) and logs it at close. Also on whenever telemetry is on. |
-| `R128_GPU_TELEMETRY` | nonzero | Writes every line the backend logs to `r128-gpu-telemetry.log` in the machine's folder as well, flushed per line, starting with the 86Box version, the host platform and the guest CPU and including the Vulkan device choice, so a report needs no log launch and a hang still leaves everything up to its last line. |
+| `R128_GPU_TELEMETRY` | nonzero | Writes every line the backend logs to `r128-gpu-telemetry.log` in the machine's folder as well, flushed per line, starting with the Beige version, the host platform and the guest CPU and including the Vulkan device choice, so a report needs no log launch and a hang still leaves everything up to its last line. |
 | `R128_GPU_SYNC_TELEMETRY` | nonzero; a value containing `/` is the CSV path | Counts, on the CPU renderer paths, how often a segment-batched GPU backend would have to wait, by class, with one CSV row per vertical blank that counted anything (`r128_synctel.csv` in the working directory by default) and a summary at close. With the GPU backend also on it turns off asynchronous present, present snapshots and the GPU 2D queue, so that run does not behave like a normal one. |
 | `R128_MMIO_PROF` | nonzero | Times register reads and writes into the register fields of the emulation speed window's log line. |
 | `R128_SLICE_PROF` | nonzero | Times scanout rendering, the SVGA poll and the ring pump into the matching fields of the emulation speed window's log line. |
@@ -414,7 +414,7 @@ Known limits:
 - The MAXX connector logic and raster lock are modeled from the Windows
   98 driver's use of the pads; the chip documents do not describe them.
 - The Rage Fury MAXX is particular about the machine it sits in, as the
-  real board was. In 86Box it is developed and verified on the Intel
+  real board was. In Beige it is developed and verified on the Intel
   440BX machines; on other AGP chipsets it may not come up at all, and
   that is not a bug report for the emulator. It needs the MAXX release of
   ATI's Windows 98 driver (4.12.7942) to drive both chips; the generic

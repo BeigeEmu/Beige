@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Interface to the YMFM emulator.
  *
@@ -30,14 +30,14 @@
 
 extern "C" {
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/sound.h>
-#include <86box/snd_opl.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/sound.h>
+#include <beige/snd_opl.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/plat_unused.h>
 
 // Disable c99-designator to avoid the warnings in *_ymfm_device
 #ifdef __clang__
@@ -325,9 +325,9 @@ extern "C" {
 #define HAVE_STDARG_H
 
 #include "cpu.h"
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/snd_opl.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/snd_opl.h>
 
 #ifdef ENABLE_OPL_LOG
 int ymfm_do_log = ENABLE_OPL_LOG;

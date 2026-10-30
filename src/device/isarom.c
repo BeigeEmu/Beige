@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of ISA ROM card Expansions.
  *
@@ -18,13 +18,13 @@
 #include <string.h>
 #include <stdlib.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/nvr.h>
-#include <86box/isarom.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/nvr.h>
+#include <beige/isarom.h>
 
 enum {
     ISAROM_CARD = 0,
@@ -151,7 +151,7 @@ isarom_init(const device_t *info)
                 break;
         }
 
-        /* Note: 2K is the smallest ROM I've found, but 86Box's memory granularity is 4K, the number
+        /* Note: 2K is the smallest ROM I've found, but Beige's memory granularity is 4K, the number
            below is fine as we'll end up allocating no less than 4K due to the device config limits. */
         dev->socket[i].len = (dev->socket[i].size > 0) ? ((dev->socket[i].size - 1) | MEM_GRANULARITY_MASK) : 0;
 

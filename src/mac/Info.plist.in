@@ -9,15 +9,15 @@
 	<key>CFBundleGetInfoString</key>
 	<string>An emulator of old computers</string>
 	<key>CFBundleIconFile</key>
-	<string>86Box.icns</string>
+	<string>Beige.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>net.86Box.86Box</string>
+	<string>net.Beige.Beige</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleLongVersionString</key>
 	<string>@LONG_VER_STRING@</string>
 	<key>CFBundleName</key>
-	<string>86Box-Next2</string>
+	<string>Beige</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Network Switch network driver.
  *
@@ -38,17 +38,17 @@
 #    include <net/if.h>
 #endif
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/network.h>
-#include <86box/machine.h>
-#include <86box/ini.h>
-#include <86box/config.h>
-#include <86box/net_event.h>
-#include <86box/bswap.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/network.h>
+#include <beige/machine.h>
+#include <beige/ini.h>
+#include <beige/config.h>
+#include <beige/net_event.h>
+#include <beige/bswap.h>
 #include <shathree.h>
 
 #define SWITCH_PKT_BATCH NET_QUEUE_LEN

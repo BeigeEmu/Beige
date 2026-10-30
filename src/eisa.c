@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          The EISA bus.
  *
@@ -35,11 +35,11 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/io.h>
-#include <86box/eisa.h>
-#include <86box/plat_unused.h>
+#include <beige/io.h>
+#include <beige/eisa.h>
+#include <beige/plat_unused.h>
 
 #ifdef ENABLE_EISA_LOG
 int eisa_do_log = ENABLE_EISA_LOG;

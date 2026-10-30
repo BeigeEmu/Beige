@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Define all known video cards.
  *
@@ -21,22 +21,22 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/mem.h>
-#include <86box/lpt.h>
-#include <86box/plat.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/mem.h>
+#include <beige/lpt.h>
+#include <beige/plat.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
 
-#include <86box/vid_cga.h>
-#include <86box/vid_ega.h>
-#include <86box/vid_mda.h>
-#include <86box/vid_colorplus.h>
-#include <86box/vid_xga_device.h>
-#include <86box/vid_ps55da2.h>
+#include <beige/vid_cga.h>
+#include <beige/vid_ega.h>
+#include <beige/vid_mda.h>
+#include <beige/vid_colorplus.h>
+#include <beige/vid_xga_device.h>
+#include <beige/vid_ps55da2.h>
 
 typedef struct video_card_t {
     const device_t *device;
@@ -177,8 +177,8 @@ video_cards[] = {
     { .device = &pm6422_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &pm_at3d_pci_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &mach64gtb_device,                              .flags = VIDEO_FLAG_TYPE_NONE      },
-    { .device = &mach64gtc_device,                              .flags = VIDEO_FLAG_TYPE_NONE      }, /* 86Box-Next */
-    { .device = &mach64ragepro_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      }, /* 86Box-Next */
+    { .device = &mach64gtc_device,                              .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &mach64ragepro_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mach32_pci_device,                             .flags = VIDEO_FLAG_TYPE_8514      },
     { .device = &mach64gx_pci_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &mach64ct_device,                               .flags = VIDEO_FLAG_TYPE_NONE      },
@@ -228,7 +228,7 @@ video_cards[] = {
     { .device = &p9100_viper_se_pci_device,                     .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &p9100_papilio_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      },
     /* AGP */
-    { .device = &mach64ragepro_device,                          .flags = VIDEO_FLAG_TYPE_NONE      }, /* 86Box-Next */
+    { .device = &mach64ragepro_device,                          .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &voodoo_banshee_agp_device,                     .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &velocity_100_agp_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &velocity_200_agp_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },

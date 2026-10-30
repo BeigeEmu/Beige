@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: Merit Megatouch I/O board (CRT-500 "Zeus" / Millennium) with its
+ * Beige: Merit Megatouch I/O board (CRT-500 "Zeus" / Millennium) with its
  * Dallas DS1991 MultiKey iButton security key.  Ported from MegaPPBox
  * (github.com/Xeon3D/MegaPPBox), where it is part of the cabinet; here it is
  * an optional ISA card, one of the arcade I/O boards (io_board.c).
@@ -43,25 +43,25 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/dma.h>
-#include <86box/pic.h>
-#include <86box/sound.h>
-#include <86box/snd_ad1848.h>
-#include <86box/nvr.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/plat.h>
-#include <86box/plat_unused.h>
-#include <86box/merit_io.h>
-#include <86box/snd_speaker.h>
-#include <86box/path.h>
-#include <86box/ini.h>
-#include <86box/config.h>
-#include <86box/pcmcia.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/dma.h>
+#include <beige/pic.h>
+#include <beige/sound.h>
+#include <beige/snd_ad1848.h>
+#include <beige/nvr.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/plat.h>
+#include <beige/plat_unused.h>
+#include <beige/merit_io.h>
+#include <beige/snd_speaker.h>
+#include <beige/path.h>
+#include <beige/ini.h>
+#include <beige/config.h>
+#include <beige/pcmcia.h>
 #include "cpu.h"
 
 #ifdef ENABLE_MERIT_IO_LOG

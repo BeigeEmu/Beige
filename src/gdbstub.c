@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          GDB stub server for remote debugging.
  *
@@ -35,7 +35,7 @@
 #    include <errno.h>
 #endif
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x86.h"
 #include "x86seg.h"
@@ -43,11 +43,11 @@
 #include "x87_sf.h"
 #include "x87.h"
 #include "x87_ops_conv.h"
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/gdbstub.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/gdbstub.h>
 
 #define FAST_RESPONSE(s)         \
     strcpy(client->response, s); \

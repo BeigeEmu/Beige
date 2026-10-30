@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Update details module
  *
@@ -25,7 +25,7 @@ UpdateDetails::
     , ui(new Ui::UpdateDetails)
 {
     ui->setupUi(this);
-    ui->updateTitle->setText(tr("<b>An update to 86Box is available!</b>"));
+    ui->updateTitle->setText(tr("<b>An update to Beige is available!</b>"));
     QString currentVersionText;
     QString latestVersionText;
     if (updateResult.channel == UpdateCheck::UpdateChannel::Stable) {
@@ -105,10 +105,10 @@ UpdateDetails::visitDownloadPage(const UpdateCheck::UpdateChannel &channel)
 {
     switch (channel) {
         case UpdateCheck::UpdateChannel::Stable:
-            QDesktopServices::openUrl(QUrl("https://github.com/86Box/86Box/releases/latest"));
+            QDesktopServices::openUrl(QUrl("https://github.com/Xeon3D/Beige/releases/latest"));
             break;
         case UpdateCheck::UpdateChannel::CI:
-            QDesktopServices::openUrl(QUrl("https://86box.net/builds#"
+            QDesktopServices::openUrl(QUrl("https://beige.net/builds#"
 #ifdef Q_OS_WINDOWS
                                            "win"
 #elif defined(Q_OS_MACOS)

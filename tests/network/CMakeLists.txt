@@ -1,4 +1,4 @@
-# 86Box-Next: the SLiRP network driver (src/network/net_slirp.c) behind a stub
+# Beige: the SLiRP network driver (src/network/net_slirp.c) behind a stub
 # network card, driven by the virtual ISP tests' scripted client.  Offline
 # unless given --internet NAME.  No test framework; non-zero on failure.
 if(BUILD_TESTING)
@@ -25,7 +25,7 @@ if(BUILD_TESTING)
     target_link_libraries(net_slirp_tests PRIVATE isp)
     add_test(NAME Network.net_slirp COMMAND net_slirp_tests)
 
-    # Upstream's RTL8139 and network queue tests.  86Box-Next: they count on
+    # Upstream's RTL8139 and network queue tests.  Beige: they count on
     # --gc-sections to drop what they do not reach (network.c, the cards),
     # which PE linking does not do, so they do not link on Windows.
     if(NOT WIN32)

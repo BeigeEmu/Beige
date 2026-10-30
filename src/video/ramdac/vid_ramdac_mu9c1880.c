@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the MUSIC MU9C1880 RAMDAC.
  *
@@ -19,12 +19,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
 
 typedef struct mu9c1880_ramdac_t {
     uint8_t  ctrl;

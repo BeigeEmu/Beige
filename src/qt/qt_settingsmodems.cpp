@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Settings > Modems.  See qt_settingsmodems.hpp.
  *
@@ -16,14 +16,14 @@
 #include <QVBoxLayout>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/fifo8.h>
-#include <86box/serial.h>
-#include <86box/char.h>
-#include <86box/char_modem.h>
-#include <86box/modem_card.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/fifo8.h>
+#include <beige/serial.h>
+#include <beige/char.h>
+#include <beige/char_modem.h>
+#include <beige/modem_card.h>
 }
 
 #include "qt_deviceconfig.hpp"

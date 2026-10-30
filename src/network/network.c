@@ -55,19 +55,19 @@
 #include <sys/time.h>
 #include <stdbool.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/ui.h>
-#include <86box/timer.h>
-#include <86box/network.h>
-#include <86box/net_ne2000.h>
-#include <86box/net_pcnet.h>
-#include <86box/net_wd8003.h>
-#include <86box/net_smc_epic100.h>
-#include <86box/net_dp83815.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/ui.h>
+#include <beige/timer.h>
+#include <beige/network.h>
+#include <beige/net_ne2000.h>
+#include <beige/net_pcnet.h>
+#include <beige/net_wd8003.h>
+#include <beige/net_smc_epic100.h>
+#include <beige/net_dp83815.h>
 
 #ifdef _WIN32
 #    define WIN32_LEAN_AND_MEAN

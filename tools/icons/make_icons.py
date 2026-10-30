@@ -1,5 +1,5 @@
 """
-Regenerate the 86Box-Next icon set.
+Regenerate the Beige icon set.
 
     python tools/icons/make_icons.py [--preview out.png] [--only name,name]
 
@@ -99,7 +99,7 @@ APP_COLORS = {
 
 ICON_SET = {
     # app / VM state
-    **{f"86Box-{k}": app(v) for k, v in APP_COLORS.items()},
+    **{f"Beige-{k}": app(v) for k, v in APP_COLORS.items()},
     "emulator": g.emulator,
     "new_vm": g.new_vm,
 
@@ -183,23 +183,23 @@ SMALL = {
 def write_app_icons(art):
     """The application icon: Windows .ico (already in ICON_SET), macOS .icns
     and the Linux hicolor PNGs, all from the green (release) mark."""
-    mark = art["86Box-green"]
+    mark = art["Beige-green"]
     for kind, col in (("release", "green"), ("beta", "yellow"), ("dev", "red"), ("branch", "gray")):
         d = os.path.join(ROOT, "src", "mac", "icons", kind)
         if os.path.isdir(d):
-            big = downsample(art[f"86Box-{col}"], 1024)
-            big.save(os.path.join(d, "86Box.icns"), sizes=[(16, 16), (32, 32), (64, 64), (128, 128), (256, 256), (512, 512), (1024, 1024)])
+            big = downsample(art[f"Beige-{col}"], 1024)
+            big.save(os.path.join(d, "Beige.icns"), sizes=[(16, 16), (32, 32), (64, 64), (128, 128), (256, 256), (512, 512), (1024, 1024)])
     for px in (16, 20, 24, 32, 40, 48, 64, 72, 128, 256):
         d = os.path.join(ROOT, "src", "unix", "assets", f"{px}x{px}")
         if os.path.isdir(d):
-            save_png(mark, os.path.join(d, "net.86box.86Box.png"), px)
+            save_png(mark, os.path.join(d, "net.beige.Beige.png"), px)
 
 
 def write_wizard_art(art):
     """VM Manager artwork: the Add Machine wizard logo and watermark, and the
     first-run wizard picture, at their existing sizes."""
     assets = os.path.join(ROOT, "src", "qt", "assets")
-    mark = art["86Box-green"]
+    mark = art["Beige-green"]
     for name in ("addvm-logo.png",):
         p = os.path.join(assets, name)
         if not os.path.exists(p):
@@ -210,7 +210,7 @@ def write_wizard_art(art):
         icon = downsample(mark, s)
         out.alpha_composite(icon, ((w - s) // 2, (h - s) // 2))
         out.save(p)
-    for name in ("addvm-watermark.png", "86box-wizard.png"):
+    for name in ("addvm-watermark.png", "beige-wizard.png"):
         p = os.path.join(assets, name)
         if not os.path.exists(p):
             continue
@@ -262,7 +262,7 @@ def main():
 
     if not a.no_write:
         for n, img in art.items():
-            sizes = APP_SIZES if n.startswith("86Box-") else UI_SIZES
+            sizes = APP_SIZES if n.startswith("Beige-") else UI_SIZES
             small = render(SMALL[n]) if n in SMALL else None
             save_ico(img, os.path.join(ICONS, n + ".ico"), sizes, small)
         if not a.only:

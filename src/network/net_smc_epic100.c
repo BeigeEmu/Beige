@@ -1,5 +1,5 @@
 /*
- * 86Box    A hypervisor and target IBM PC system emulator that enables
+ * Beige    A hypervisor and target IBM PC system emulator that enables
  *          the recreation and use of old computer hardware and software.
  *
  *          Emulation of the SMC EPIC/100 (83C170) Fast Ethernet PCI NIC.
@@ -17,17 +17,17 @@
 #include <string.h>
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/dma.h>
-#include <86box/pci.h>
-#include <86box/random.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/pci.h>
+#include <beige/random.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/plat_unused.h>
 
 /* PCI IDs */
 #define EPIC_VENDOR_ID   0x10B8

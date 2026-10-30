@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of a generic ESC/P 2 dot-matrix printer.
  *
@@ -23,21 +23,21 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/pit.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/lpt.h>
-#include <86box/video.h>
-#include <86box/png_struct.h>
-#include <86box/printer.h>
-#include <86box/prt_devs.h>
-#include <86box/prt_papersizes.h>
+#include <beige/timer.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/pit.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/lpt.h>
+#include <beige/video.h>
+#include <beige/png_struct.h>
+#include <beige/printer.h>
+#include <beige/prt_devs.h>
+#include <beige/prt_papersizes.h>
 
 enum {
     LANG_EX1000 = 0, // last printer with ESC i and j

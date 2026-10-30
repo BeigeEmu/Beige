@@ -5,7 +5,7 @@
  *          spanning the era between 1981 and 1995.
  *
  *          Implementation of the DTK MiniMicro series of Floppy Disk Controllers.
- *          Original code from VARCem. Fully rewritten, fixed and improved for 86Box.
+ *          Original code from VARCem. Fully rewritten, fixed and improved for Beige.
  *
  * Authors: Fred N. van Kempen, <decwiz@yahoo.com>,
  *          Tiseno100
@@ -63,16 +63,16 @@ MiniMicro 4 also won't work with the XT FDC which the Zilog claims to be.
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/machine.h>
-#include <86box/timer.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/fdc_ext.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/machine.h>
+#include <beige/timer.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/fdc_ext.h>
 
 #define DTK_VARIANT  ((info->local == 158) ? ROM_PII_158B : ROM_PII_151B)
 #define DTK_CHIP     ((info->local == 158) ? &fdc_xt_device : &fdc_at_nsc_dp8473_device)

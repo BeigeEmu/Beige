@@ -31,7 +31,7 @@ public:
     int currentPcmciaCard(int s) const;
     int currentUsbCard(int i = 0) const;
     void currentUsbCards(int *cards) const;   /* USBN_CARDS of them */
-    /* 86Box-Next: the USB state as the pages have it now (Ports > USB). */
+    /* Beige: the USB state as the pages have it now (Ports > USB). */
     int     currentUsbHub() const;
     bool    currentUsbKeyboard() const;
     bool    currentUsbMouse() const;

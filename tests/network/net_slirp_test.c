@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: the SLiRP network driver (src/network/net_slirp.c), the real
+ * Beige: the SLiRP network driver (src/network/net_slirp.c), the real
  * one, behind a network card made of stubs.  The guest is the virtual ISP
  * tests' scripted client (isp-server/tests/ppp_client.c) through an adapter that
  * turns its IPv4 packets into Ethernet frames on the card's transmit queue,
@@ -36,12 +36,12 @@
 typedef int SOCKET;
 #    define closesocket close
 #endif
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/ini.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/ini.h>
 #include "isp_plat.h"
 #include "ppp_framing.h"
 #include "ppp_session.h"
@@ -52,7 +52,7 @@ extern void          *net_slirp_init(const netcard_t *card, const uint8_t *mac_a
 extern void           net_slirp_close(void *priv);
 extern void           net_slirp_in_available(void *priv);
 
-/* ------------------------------------------------------------ 86Box stubs */
+/* ------------------------------------------------------------ Beige stubs */
 
 netcard_conf_t net_cards_conf[NET_CONF_MAX];
 uint16_t       net_card_current;

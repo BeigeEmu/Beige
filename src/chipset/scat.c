@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of Chips&Technology's SCAT (82C235) chipset.
  *
@@ -21,16 +21,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
+#include <beige/beige.h>
+#include <beige/device.h>
 #include "cpu.h"
 #include "x86.h"
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/nmi.h>
-#include <86box/port_92.h>
-#include <86box/rom.h>
-#include <86box/chipset.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/nmi.h>
+#include <beige/port_92.h>
+#include <beige/rom.h>
+#include <beige/chipset.h>
 
 #define SCAT_DMA_WAIT_STATE_CONTROL     0x01
 #define SCAT_VERSION                    0x40

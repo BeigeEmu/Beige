@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          CD-ROM image file handling module.
  *
@@ -34,16 +34,16 @@
 #ifndef _WIN32
 #    include <libgen.h>
 #endif
-#include <86box/86box.h>
-#include <86box/log.h>
-#include <86box/nvr.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/bswap.h>
-#include <86box/ini.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_image.h>
-#include <86box/cdrom_image_viso.h>
+#include <beige/beige.h>
+#include <beige/log.h>
+#include <beige/nvr.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/bswap.h>
+#include <beige/ini.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_image.h>
+#include <beige/cdrom_image_viso.h>
 
 #include <sndfile.h>
 

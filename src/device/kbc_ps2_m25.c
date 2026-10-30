@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          IBM Personal System/2 Model 25 keyboard and pointing-device
  *          interface.
@@ -21,14 +21,14 @@
 #include <string.h>
 
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/keyboard.h>
-#include <86box/machine.h>
-#include <86box/nmi.h>
-#include <86box/pic.h>
-#include <86box/plat_unused.h>
-#include <86box/timer.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/keyboard.h>
+#include <beige/machine.h>
+#include <beige/nmi.h>
+#include <beige/pic.h>
+#include <beige/plat_unused.h>
+#include <beige/timer.h>
 
 typedef struct ps2_m25_kbc_t {
     uint8_t port_60;

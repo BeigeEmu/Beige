@@ -90,18 +90,18 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/dma.h>
-#include <86box/pic.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/hdc.h>
-#include <86box/hdd.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/dma.h>
+#include <beige/pic.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/hdc.h>
+#include <beige/hdd.h>
 #include "cpu.h"
 
 #define HDC_TIME           (250 * TIMER_USEC)

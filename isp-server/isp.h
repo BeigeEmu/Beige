@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The virtual ISP's core, for isp-server.exe (isp_server.c): the
  *             emulator's modems reach it over their TCP line and are not

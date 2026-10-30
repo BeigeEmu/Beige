@@ -203,10 +203,10 @@
                </sizepolicy>
               </property>
               <property name="toolTip">
-               <string>Mouse integration without capture and a shared clipboard, with the 86Box Guest Tools agent running in the guest</string>
+               <string>Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest</string>
               </property>
               <property name="text">
-               <string>86Box Guest Tools</string>
+               <string>Beige Guest Tools</string>
               </property>
              </widget>
             </item>
@@ -248,7 +248,7 @@
                </sizepolicy>
               </property>
               <property name="text">
-               <string>86Box Unit Tester</string>
+               <string>Beige Unit Tester</string>
               </property>
              </widget>
             </item>

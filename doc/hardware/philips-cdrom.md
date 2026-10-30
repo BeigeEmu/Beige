@@ -91,7 +91,7 @@ UndefinedBehaviorSanitizer runs also pass; LeakSanitizer is disabled because
 of interference from the execution environment.
 
 ```sh
-cmake --build build --target 86Box philips_cdrom_tests hitachi_cdrom_tests mke_cdrom_tests
+cmake --build build --target Beige philips_cdrom_tests hitachi_cdrom_tests mke_cdrom_tests
 ctest --test-dir build -R '^(PhilipsTest|HitachiTest|MkeTest)\.' --output-on-failure
 ```
 

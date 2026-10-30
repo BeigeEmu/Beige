@@ -1,7 +1,7 @@
 # Rage 128 GPU kernel tests
 
 `gputri` checks the production span-shading kernel (all twenty variants) and
-depth pre-pass kernel embedded in `src/include/86box/vid_ati_rage128_gpu_spv.h`,
+depth pre-pass kernel embedded in `src/include/beige/vid_ati_rage128_gpu_spv.h`,
 the same bytes the device uses. The header's other two kernels, 2D
 read-modify-write and the overlay compositor, are compared with the CPU path by
 the register harness's GPU verify lane.

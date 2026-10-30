@@ -1,10 +1,10 @@
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          CMake build script.
 #
@@ -21,21 +21,21 @@
 
 # Pick the bundle icon depending on the release channel
 if(RELEASE_BUILD)
-    set(APP_ICON_MACOSX icons/release/86Box.icns)
+    set(APP_ICON_MACOSX icons/release/Beige.icns)
 elseif(BETA_BUILD)
-    set(APP_ICON_MACOSX icons/beta/86Box.icns)
+    set(APP_ICON_MACOSX icons/beta/Beige.icns)
 elseif(ALPHA_BUILD)
-    set(APP_ICON_MACOSX icons/dev/86Box.icns)
+    set(APP_ICON_MACOSX icons/dev/Beige.icns)
 else()
-    set(APP_ICON_MACOSX icons/branch/86Box.icns)
+    set(APP_ICON_MACOSX icons/branch/Beige.icns)
 endif()
 
-target_link_libraries(86Box "-framework AppKit")
-target_sources(86Box PRIVATE ${APP_ICON_MACOSX})
+target_link_libraries(Beige "-framework AppKit")
+target_sources(Beige PRIVATE ${APP_ICON_MACOSX})
 
 # Make sure the icon is copied to the bundle
 set_source_files_properties(${APP_ICON_MACOSX}
-    TARGET_DIRECTORY 86Box
+    TARGET_DIRECTORY Beige
     PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
 
 # Prepare long version string
@@ -47,7 +47,7 @@ endif()
 
 # Generate Info.plist
 configure_file(Info.plist.in Info.plist @ONLY)
-set_target_properties(86Box
+set_target_properties(Beige
     PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
 
 #set(XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "YES")

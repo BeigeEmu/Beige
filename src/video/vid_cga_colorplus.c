@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Plantronics ColorPlus emulation.
  *
@@ -20,20 +20,20 @@
 #include <stdlib.h>
 #include <wchar.h>
 #include <math.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/lpt.h>
-#include <86box/pit.h>
-#include <86box/mem.h>
-#include <86box/video.h>
-#include <86box/mouse.h>
-#include <86box/vid_cga.h>
-#include <86box/vid_colorplus.h>
-#include <86box/vid_cga_comp.h>
-#include <86box/plat_unused.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/lpt.h>
+#include <beige/pit.h>
+#include <beige/mem.h>
+#include <beige/video.h>
+#include <beige/mouse.h>
+#include <beige/vid_cga.h>
+#include <beige/vid_colorplus.h>
+#include <beige/vid_cga_comp.h>
+#include <beige/plat_unused.h>
 
 /* Bits in the colorplus control register: */
 #define COLORPLUS_PLANE_SWAP    0x40 /* Swap planes at 0000h and 4000h */

@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             A USB 2.0 hub: four downstream ports, self-powered, per-port
  *             power switching, a single transaction translator.  On a
@@ -34,14 +34,14 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/mem.h>
-#include <86box/usb.h>
-#include <86box/usb_dev.h>
-#include <86box/plat_unused.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/mem.h>
+#include <beige/usb.h>
+#include <beige/usb_dev.h>
+#include <beige/plat_unused.h>
+#include <beige/usb_next.h>
 
 #define HUB_PORTS 4
 
@@ -178,7 +178,7 @@ static const uint8_t hub_desc[9] = {
 };
 
 static const char *const hub_strings[] = {
-    "86Box",
+    "Beige",
     "USB 2.0 Hub"
 };
 

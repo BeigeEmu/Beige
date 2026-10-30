@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             CHAP digests, MS-CHAP and MS-CHAP-2 responses, and MPPE's
  *             keys.  See ppp_auth.h.  The functions follow the pseudocode

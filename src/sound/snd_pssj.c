@@ -5,15 +5,15 @@
 #include <wchar.h>
 #include <math.h>
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/io.h>
-#include <86box/pic.h>
-#include <86box/sound.h>
-#include <86box/snd_sn76489.h>
-#include <86box/timer.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/sound.h>
+#include <beige/snd_sn76489.h>
+#include <beige/timer.h>
+#include <beige/plat_unused.h>
 
 #define PSSJ_REC_SAFEFTY_MARGIN 4096
 #define PSSJ_REC_MAX_MARGIN (PSSJ_REC_SAFEFTY_MARGIN * 2)

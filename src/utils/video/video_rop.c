@@ -1,5 +1,5 @@
 #include <stdint.h>
-#include <86box/utils/video_stdlib.h>
+#include <beige/utils/video_stdlib.h>
 
 /* 
     Implements a standard GDI ternary rop for e.g. bitblit acceleration.

@@ -12,11 +12,11 @@
 
 extern "C" {
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/cartridge.h>
-#include <86box/mem.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
+#include <beige/beige.h>
+#include <beige/cartridge.h>
+#include <beige/mem.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
 }
 
 namespace {
@@ -99,7 +99,7 @@ protected:
         const auto      root = std::filesystem::temp_directory_path(error);
         ASSERT_FALSE(error) << error.message();
         for (unsigned i = 0; i < 1024; ++i) {
-            const auto candidate = root / ("86box-cartridge-test-" + std::to_string(i));
+            const auto candidate = root / ("beige-cartridge-test-" + std::to_string(i));
             if (std::filesystem::create_directory(candidate, error)) {
                 directory = candidate;
                 break;

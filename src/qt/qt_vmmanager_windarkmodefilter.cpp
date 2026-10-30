@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Generic Windows native event filter for dark mode handling
  *
@@ -28,8 +28,8 @@
 #    define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
 
-#include <86box/86box.h>
-#include <86box/plat.h>
+#include <beige/beige.h>
+#include <beige/plat.h>
 
 #include "qt_util.hpp"
 

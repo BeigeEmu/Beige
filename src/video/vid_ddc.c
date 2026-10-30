@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          DDC monitor emulation.
  *
@@ -19,11 +19,11 @@
 #include <stddef.h>
 #include <wchar.h>
 #include <math.h>
-#include <86box/86box.h>
-#include <86box/i2c.h>
-#include <86box/vid_ddc.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
+#include <beige/beige.h>
+#include <beige/i2c.h>
+#include <beige/vid_ddc.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
 
 #define PIXEL_MM(px) (((px) * 25.4) / 96.0)
 #define STANDARD_TIMING(slot, width, aspect_ratio, refresh)                             \
@@ -192,7 +192,7 @@ ddc_create_default_edid(uint8_t **out)
     memset(&edid->descriptors[2].range_limits.padding[1], 0x20, sizeof(edid->descriptors[2].range_limits.padding) - 1);
 
     edid->descriptors[3].tag = 0xfc;                          /* display name */
-    memcpy(&edid->descriptors[3].ascii, "86Box Monitor", 13); /* exactly 13 characters (would otherwise require LF termination and space padding) */
+    memcpy(&edid->descriptors[3].ascii, "Beige Monitor", 13); /* exactly 13 characters (would otherwise require LF termination and space padding) */
 
     edid->extensions = 1;
     for (uint8_t c = 0; c < 127; c++)

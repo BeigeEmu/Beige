@@ -86,7 +86,7 @@ public:
     static void iterateTape(const std::function<void(int i)> &cb);
     static void iterateNIC(const std::function<void(int i)> &cb);
 
-    /* 86Box-Next: the status bar's icon groups, in the order chosen in Preferences > Emulator
+    /* Beige: the status bar's icon groups, in the order chosen in Preferences > Emulator
        (status_icon_order: their keys, comma-separated; groups left out follow in the default
        order). */
     static QStringList iconGroups();
@@ -97,11 +97,11 @@ public:
     void    clearActivity();
     void    setSoundMenu(QMenu *menu);
     void    setDynarecMenu(QMenu *menu);
-    void    setPcCardMenu(class PcCardMenu *menu);   /* 86Box-Next */
-    void    setUsbManager(class UsbManager *usb);     /* 86Box-Next */
-    void    setModemMenu(class ModemMenu *menu);      /* 86Box-Next */
-    void    setSoundCanvas(class SoundCanvasPanelManager *manager); /* 86Box-Next */
-    void    adoptMenus(const MachineStatus &from);  /* 86Box-Next: a replacement takes the old one's */
+    void    setPcCardMenu(class PcCardMenu *menu);   /* Beige */
+    void    setUsbManager(class UsbManager *usb);     /* Beige */
+    void    setModemMenu(class ModemMenu *menu);      /* Beige */
+    void    setSoundCanvas(class SoundCanvasPanelManager *manager); /* Beige */
+    void    adoptMenus(const MachineStatus &from);  /* Beige: a replacement takes the old one's */
 public slots:
     void refresh(QStatusBar *sbar);
     void message(const QString &msg);

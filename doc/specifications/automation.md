@@ -1,12 +1,12 @@
 # Automation socket
 
-Build with `-D AUTOMATION=ON`, then start 86Box with:
+Build with `-D AUTOMATION=ON`, then start Beige with:
 
 ```
-86Box --automation <endpoint> [--automation-hold] [--automation-seed <n>] ...
+Beige --automation <endpoint> [--automation-hold] [--automation-seed <n>] ...
 ```
 
-86Box listens on the endpoint and accepts one client at a time.
+Beige listens on the endpoint and accepts one client at a time.
 `--automation-hold` starts the machine **held**: no emulated time passes until
 a client asks for it. That makes runs repeatable and lets a slow client (a
 test harness, a script, an AI agent) take as long as it needs between
@@ -27,7 +27,7 @@ only your user can connect, and it can't be reached over the network at all.
 Any process on the machine can connect to a TCP port, so TCP requires a
 token:
 
-- At startup 86Box generates 32 random bytes from the OS random source and
+- At startup Beige generates 32 random bytes from the OS random source and
   writes them, hex-encoded, to the token file. That's `--automation-token-file
   <path>`, or `automation.token` in the VM directory by default. On Linux and
   macOS the file is owner-only; on Windows it inherits the folder's
@@ -42,24 +42,24 @@ token:
   one anyway gets `{"ok":true,"auth":true}`. Any local process can then
   control the machine, and with `--automation-allow-remote` anyone who can
   reach the port. It has no effect on a UNIX socket.
-- 86Box refuses to listen on a non-loopback address unless you also pass
+- Beige refuses to listen on a non-loopback address unless you also pass
   `--automation-allow-remote`, and then logs a warning. Think hard before
   using it. The protocol is unencrypted, and anyone who can reach the port
   and has the token fully controls the machine, including reading and writing
   its memory and changing its media, and can write files into the VM
   directory's `automation-media` folder (`media put`). Loading media also
-  lets a client read, through the guest, any file 86Box can open.
+  lets a client read, through the guest, any file Beige can open.
 
-The token file is deleted when 86Box exits.
+The token file is deleted when Beige exits.
 
 > [!CAUTION]
-> **Never connect a machine running 86Box with `--automation-allow-remote` to
+> **Never connect a machine running Beige with `--automation-allow-remote` to
 > the internet**, nor to any network you don't fully trust, and never forward
 > the automation port (or the GDB stub's) through a router. The protocol is
 > unencrypted, so the token can be read by anyone on the path, and with
 > `--automation-insecure` there is no token at all. Whoever gets in can read
 > files on the host through the guest and fill its disk with `media put`. To
-> reach 86Box from another machine, keep it on `127.0.0.1` and use an SSH
+> reach Beige from another machine, keep it on `127.0.0.1` and use an SSH
 > tunnel or a VPN instead.
 
 ## Protocol (version 1)
@@ -110,10 +110,10 @@ startup), `frames` (frames rendered) and `held`.
 | `cd load <drive> <path>` / `cd eject <drive>` | Change CD-ROM media. |
 | `media put <name> <bytes>`, then the bytes | Receive a file from the client, for a client on another machine: the line is followed on the connection by exactly `<bytes>` raw bytes, saved as `automation-media/<name>` in the VM directory (created if needed), replacing a file of that name once all of it has arrived. `<name>` must stay in that folder: no `/`, `\` or `:`, and not `.` or `..`; any other name the OS refuses gets its error. Reply has `path`, to use with `fdd load` or `cd load`, and `bytes`. The machine runs on (or stays held) while the bytes arrive. If the name is bad or the file can't be written, the bytes are still read, and the reply is an error with the OS's reason; if `<bytes>` isn't a number, the connection is closed, since what follows can't be told from the next request. See [Media from a client](#media-from-a-client). |
 | `media remove <name>` | Delete a file received with `media put`. |
-| `log [<from> [<max>]]` | What 86Box has written to its log, from position `from` (bytes logged since startup; default 0) on, at most `max` bytes (default and limit 65536), as `text`: the last 64 KB are kept. With `from`, `next` (the `from` for the next read), `pos` (bytes logged so far) and `lost` (bytes asked for that were no longer kept). Includes warnings, which 86Box logs instead of showing them (see [Warnings](#warnings)); a release build logs little else. |
+| `log [<from> [<max>]]` | What Beige has written to its log, from position `from` (bytes logged since startup; default 0) on, at most `max` bytes (default and limit 65536), as `text`: the last 64 KB are kept. With `from`, `next` (the `from` for the next read), `pos` (bytes logged so far) and `lost` (bytes asked for that were no longer kept). Includes warnings, which Beige logs instead of showing them (see [Warnings](#warnings)); a release build logs little else. |
 | `reset hard` / `reset cad` | Hard reset, or send Ctrl+Alt+Del. |
 | `quit soft` | Soft power-off, like the GUI "Power off (soft)" button. Machine must not be held. |
-| `quit` | Power off and exit 86Box. |
+| `quit` | Power off and exit Beige. |
 
 Numbers accept C syntax (`0x` hex, decimal).
 
@@ -125,8 +125,8 @@ states are not charged for reads and writes made for a client.
 Try it by hand:
 
 ```
-$ 86Box --automation unix:/tmp/86box.sock --automation-hold &
-$ socat - UNIX-CONNECT:/tmp/86box.sock
+$ Beige --automation unix:/tmp/beige.sock --automation-hold &
+$ socat - UNIX-CONNECT:/tmp/beige.sock
 status
 step 1000
 screenshot /tmp/frame.png
@@ -135,14 +135,14 @@ screenshot /tmp/frame.png
 Over TCP, send the token first:
 
 ```
-$ 86Box --automation tcp:7086 --automation-token-file /tmp/86box.token &
-$ (echo "auth $(cat /tmp/86box.token)"; echo status) | socat - TCP:127.0.0.1:7086
+$ Beige --automation tcp:7086 --automation-token-file /tmp/beige.token &
+$ (echo "auth $(cat /tmp/beige.token)"; echo status) | socat - TCP:127.0.0.1:7086
 ```
 
 ## Serial ports
 
 A COM port can be connected to the automation socket instead of a host
-device or file. In `86box.cfg`, under `[Ports (COM & LPT)]`:
+device or file. In `beige.cfg`, under `[Ports (COM & LPT)]`:
 
 ```
 serial1_device = automation
@@ -177,7 +177,7 @@ The backend is only built with `-D AUTOMATION=ON`.
 
 ## Media from a client
 
-`fdd load` and `cd load` take a path on the machine running 86Box. A client
+`fdd load` and `cd load` take a path on the machine running Beige. A client
 on another machine sends the image first, then loads it from the path in the
 reply:
 
@@ -196,14 +196,14 @@ reads the old one until the next load); on Windows, eject it first.
 
 ## Warnings
 
-With automation on, 86Box writes warnings (such as a media image that can't
+With automation on, Beige writes warnings (such as a media image that can't
 be loaded) to its log and carries on, without the warning dialog it otherwise
 shows. A client with no window couldn't dismiss it, and the machine and the
 socket would be stuck until someone did.
 
-## When 86Box stops
+## When Beige stops
 
-On a fatal error, 86Box writes the message to its log and closes the
+On a fatal error, Beige writes the message to its log and closes the
 automation socket before it shows the error dialog, so a client sees its
 connection close rather than waiting for a reply. Before it closes, a
 connected client gets `{"ok":false,"fatal":true,"error":"<message>"}`: the
@@ -230,7 +230,7 @@ and an automation client can share a machine:
   not follow the host clock.
 - Devices that run their own host threads or use host timers (some sound
   devices, networking, passthrough) can still introduce variation.
-- 86Box's random numbers mix in the host CPU's timestamp counter on every
+- Beige's random numbers mix in the host CPU's timestamp counter on every
   call. They give a network card its MAC when the configuration has none,
   and the weak bits and unformatted areas of 86F floppy images, among other
   things. Software can depend on these: Warcraft II's game setup changes with

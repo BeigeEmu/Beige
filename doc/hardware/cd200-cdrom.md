@@ -91,7 +91,7 @@ To reproduce with your own DOS image and ROMs:
 
 ```sh
 python tests/cdrom/cd200_smoke.py \
-  --emulator build/src/86Box --dos-image /path/to/dos.img \
+  --emulator build/src/Beige --dos-image /path/to/dos.img \
   --nvr /path/to/pb430.nvr --roms /path/to/roms \
   --output /tmp/cd200-creative --driver 1.07=/path/to/CCD.SYS \
   --drive-model creative_cd200 --workers 2
@@ -160,7 +160,7 @@ and `/NS`; consult it for the accompanying OS/2 CD-ROM filesystem drivers.
 
 ## Validation and limits
 
-Build `86Box` and `mke_cdrom_tests`, then run:
+Build `Beige` and `mke_cdrom_tests`, then run:
 
 ```sh
 ctest --test-dir build --output-on-failure -R '^(Mke|Mke2|Teac)Test\.'

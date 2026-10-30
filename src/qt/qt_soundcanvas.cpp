@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The Roland Sound Canvas MIDI device's windows, see
  *             qt_soundcanvas.hpp. The front panel is 88emuPlayer's
@@ -49,15 +49,15 @@
 #include <cmath>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/ini.h>
-#include <86box/config.h>
-#include <86box/device.h>
-#include <86box/midi.h>
-#include <86box/mem.h>
-#include <86box/path.h>
-#include <86box/rom.h>
-#include <86box/plat.h>
+#include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/config.h>
+#include <beige/device.h>
+#include <beige/midi.h>
+#include <beige/mem.h>
+#include <beige/path.h>
+#include <beige/rom.h>
+#include <beige/plat.h>
 }
 
 #include "emu88_host.h"

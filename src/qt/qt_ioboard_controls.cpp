@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The cabinet controls of the fitted arcade I/O board.  The coin
  *             mechanisms and the operator buttons are wires on the board, not
@@ -20,13 +20,13 @@
 #include <QWidget>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/device.h>
-#include <86box/io_board.h>
-#include <86box/funworld_io.h>
-#include <86box/merit_io.h>
-#include <86box/dolphin_io.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/device.h>
+#include <beige/io_board.h>
+#include <beige/funworld_io.h>
+#include <beige/merit_io.h>
+#include <beige/dolphin_io.h>
 }
 
 /* Any Merit board: XL and MAXX share their controls. */

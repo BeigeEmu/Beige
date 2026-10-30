@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  The PC Card slots (src/pcmcia/pcmcia.c) against fake cards:
+ * Beige  The PC Card slots (src/pcmcia/pcmcia.c) against fake cards:
  *             hot-plug requests as the PC Card icon and the PCMCIA settings
  *             make them, carried out by the controller's poll -- a card put
  *             in, taken out, swapped for another, and put in again with new
@@ -13,14 +13,14 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/network.h>
-#include <86box/scsi.h>
-#include <86box/pcmcia.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/network.h>
+#include <beige/scsi.h>
+#include <beige/pcmcia.h>
+#include <beige/plat_unused.h>
 
 static int checks, failures;
 #define CHECK(c, ...)                                     \

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the SiS 530/620 6306 integrated 3D VGA
  *          (PCI ID 1039:6306).
@@ -28,18 +28,18 @@
 #include <string.h>
 
 #include "cpu.h"
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/i2c.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/timer.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/vid_ddc.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_svga_render.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/i2c.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/timer.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/vid_ddc.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
 
 
 /* Run the 2D and 3D engines on one ordered accelerator worker */

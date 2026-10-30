@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Automation control socket.
  *
@@ -57,37 +57,37 @@ typedef int sock_t;
 #    define SOCK_SHUT_RD SHUT_RD
 #endif
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x87_sf.h"
 #include "x87.h"
 #include "x87_ops_conv.h"
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/fdd.h>
-#include <86box/cdrom.h>
-#include <86box/hdd.h>
-#include <86box/machine.h>
-#include <86box/sound.h>
-#include <86box/keyboard.h>
-#include <86box/mem.h>
-#include <86box/mouse.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/ui.h>
-#include <86box/video.h>
-#include <86box/version.h>
-#include <86box/nvr.h>
-#include <86box/acpi.h>
-#include <86box/char.h>
-#include <86box/serial.h>
-#include <86box/automation.h>
-#include <86box/io_board.h>
-#include <86box/dolphin_io.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/fdd.h>
+#include <beige/cdrom.h>
+#include <beige/hdd.h>
+#include <beige/machine.h>
+#include <beige/sound.h>
+#include <beige/keyboard.h>
+#include <beige/mem.h>
+#include <beige/mouse.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/ui.h>
+#include <beige/video.h>
+#include <beige/version.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
+#include <beige/char.h>
+#include <beige/serial.h>
+#include <beige/automation.h>
+#include <beige/io_board.h>
+#include <beige/dolphin_io.h>
 #include <zstd.h>
 #ifdef USE_GDBSTUB
-#    include <86box/gdbstub.h>
+#    include <beige/gdbstub.h>
 #endif
 
 #define AUTOMATION_PROTOCOL 1
@@ -1694,7 +1694,7 @@ fpu_reg80(int r, uint16_t *se, uint64_t *signif)
 }
 
 /* The log's last LOG_RING bytes, for a client that can't read the log file
-   (log). 86Box logs from any thread, and before automation_init(). */
+   (log). Beige logs from any thread, and before automation_init(). */
 static char        log_ring[LOG_RING];
 static uint64_t    log_pos; /* bytes logged since startup */
 static atomic_flag log_lock = ATOMIC_FLAG_INIT;
@@ -1718,7 +1718,7 @@ automation_log_text(const char *text, int newline)
     atomic_flag_clear_explicit(&log_lock, memory_order_release);
 }
 
-/* log [<from> [<max>]]: what 86Box has logged from position `from` on. */
+/* log [<from> [<max>]]: what Beige has logged from position `from` on. */
 static void
 cmd_log(int argc, char **argv)
 {
@@ -2028,7 +2028,7 @@ handle_request(char *line)
     } else if (!strcmp(argv[0], "serial") && (argc == 7) && !strcmp(argv[1], "lines")) {
         cmd_serial_lines(argv);
     } else if (!strcmp(argv[0], "key") && (argc >= 3)) {
-        /* key down|up <scancode>... ; scancodes in 86Box form, 0x1xx = E0 prefix.
+        /* key down|up <scancode>... ; scancodes in Beige form, 0x1xx = E0 prefix.
            Events are delivered KEY_GAP_MS apart; the reply comes once the last
            one has had its gap, so back-to-back requests cannot flood the FIFO. */
         int down = !strcmp(argv[1], "down");

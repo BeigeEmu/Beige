@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the HEADLAND AT286 chipset.
  *
@@ -29,19 +29,19 @@
 #ifdef ENABLE_HEADLAND_LOG
 #define HAVE_STDARG_H
 #endif
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x86.h"
-#include <86box/timer.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/device.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/plat_unused.h>
-#include <86box/port_92.h>
-#include <86box/chipset.h>
-#include <86box/log.h>
+#include <beige/timer.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/device.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/plat_unused.h>
+#include <beige/port_92.h>
+#include <beige/chipset.h>
+#include <beige/log.h>
 
 #ifdef ENABLE_HEADLAND_LOG
 int headland_do_log = ENABLE_HEADLAND_LOG;

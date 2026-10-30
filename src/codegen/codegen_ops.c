@@ -1,8 +1,8 @@
 #include <stdint.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/mem.h>
-#include <86box/plat_unused.h>
+#include <beige/mem.h>
+#include <beige/plat_unused.h>
 
 #include "codegen.h"
 #include "codegen_ir.h"

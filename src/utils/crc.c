@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          CRC implementation.
  *
@@ -20,14 +20,14 @@
 #include <assert.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/dma.h>
-#include <86box/nvr.h>
-#include <86box/random.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/crc.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/dma.h>
+#include <beige/nvr.h>
+#include <beige/random.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/crc.h>
 
 #ifdef ENABLE_CRC_LOG
 int d86f_do_log = ENABLE_CRC_LOG;

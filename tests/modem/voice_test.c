@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: voice calls on isp-server's telephone network.
+ * Beige: voice calls on isp-server's telephone network.
  *
  * The codecs first (modem_voice.c): mu-law, the rate converter, and Rockwell
  * ADPCM pinned to what vgetty's rockwell.c -- which matches Rockwell's own
@@ -32,14 +32,14 @@
 #else
 #    include <unistd.h>
 #endif
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/char.h>
-#include <86box/plat_netsocket.h>
-#include <86box/thread.h>
-#include <86box/modem_sound.h>
-#include <86box/modem_voice.h>
-#include <86box/char_modem.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/char.h>
+#include <beige/plat_netsocket.h>
+#include <beige/thread.h>
+#include <beige/modem_sound.h>
+#include <beige/modem_voice.h>
+#include <beige/char_modem.h>
 #include "isp.h"
 #include "isp_plat.h"
 #include "isp_srv.h"
@@ -53,7 +53,7 @@
 #define DLE 0x10
 #define ETX 0x03
 
-/* ------------------------------------------------------------ 86Box stubs */
+/* ------------------------------------------------------------ Beige stubs */
 
 char vm_name[1024] = "Voice test";
 

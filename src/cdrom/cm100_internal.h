@@ -1,7 +1,7 @@
 #ifndef EMU_CM100_INTERNAL_H
 #define EMU_CM100_INTERNAL_H
 
-#include <86box/cm100.h>
+#include <beige/cm100.h>
 
 enum {
     CM100_UART_BITS = 11,

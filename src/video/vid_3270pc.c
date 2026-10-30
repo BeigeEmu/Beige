@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          IBM 3270 PC Display Adapter emulation.
  *
@@ -39,15 +39,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/pic.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/device.h>
-#include <86box/video.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/pic.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include <beige/video.h>
+#include <beige/plat_unused.h>
 
 #define PC3270_ROM_PATH  "roms/video/ibm3270pc/6323581.bin"
 #define PC3270_FONT_LO   "roms/video/ibm3270pc/1504161.bin" /* pixel columns 0-7 */
@@ -282,7 +282,7 @@ pc3270_read_cga(uint32_t addr, void *priv)
     return dev->cram[addr & (PC3270_CRAM_SIZE - 1)];
 }
 
-/* 86Box maps memory in 4K pages, so a 2K or 6K window still claims whole pages.
+/* Beige maps memory in 4K pages, so a 2K or 6K window still claims whole pages.
    Both handlers therefore have to decode their full page and read as open bus
    past the end of the image -- otherwise the 2K image at C0000 would mirror
    into C0800, where the BIOS option-ROM scan would find a second valid 55 AA

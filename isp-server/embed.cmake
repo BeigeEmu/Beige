@@ -1,4 +1,4 @@
-# 86Box-Next: isp_web_page.html as a C string, for isp-server.
+# Beige: isp_web_page.html as a C string, for isp-server.
 #   cmake -DIN=isp_web_page.html -DOUT=isp_web_page.h -P embed.cmake
 file(READ "${IN}" hex HEX)
 string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")

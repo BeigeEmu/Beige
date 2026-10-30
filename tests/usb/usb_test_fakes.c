@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  Fakes for the USB controller tests.  See usb_test_fakes.h.
+ * Beige  Fakes for the USB controller tests.  See usb_test_fakes.h.
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -7,15 +7,15 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/dma.h>
-#include <86box/pci.h>
-#include <86box/timer.h>
-#include <86box/thread.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/pci.h>
+#include <beige/timer.h>
+#include <beige/thread.h>
+#include <beige/usb_next.h>
 #include "usb_test_fakes.h"
 
 int fake_checks, fake_failures;

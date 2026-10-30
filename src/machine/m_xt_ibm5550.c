@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the IBM Multistation 5550, 5535-M and 3477-S.
  * 
@@ -35,33 +35,33 @@
 #include <wchar.h>
 #include <stdarg.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
+#include <beige/beige.h>
+#include <beige/device.h>
 #include "cpu.h"
-#include <86box/i8018x.h>
-#include <86box/timer.h>
-#include <86box/io.h>
-#include <86box/dma.h>
-#include <86box/pic.h>
-#include <86box/ppi.h>
-#include <86box/nmi.h>
-#include <86box/mem.h>
-#include <86box/device.h>
-#include <86box/lpt.h>
-#include <86box/nvr.h>
-#include <86box/keyboard.h>
-#include <86box/rom.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/fdc_ext.h>
-#include <86box/serial.h>
-#include <86box/snd_speaker.h>
-#include <86box/video.h>
-#include <86box/machine.h>
-#include <86box/plat_unused.h>
+#include <beige/i8018x.h>
+#include <beige/timer.h>
+#include <beige/io.h>
+#include <beige/dma.h>
+#include <beige/pic.h>
+#include <beige/ppi.h>
+#include <beige/nmi.h>
+#include <beige/mem.h>
+#include <beige/device.h>
+#include <beige/lpt.h>
+#include <beige/nvr.h>
+#include <beige/keyboard.h>
+#include <beige/rom.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/fdc_ext.h>
+#include <beige/serial.h>
+#include <beige/snd_speaker.h>
+#include <beige/video.h>
+#include <beige/machine.h>
+#include <beige/plat_unused.h>
 #define EMU_DEVICE_H
-#include <86box/pit.h>
-#include <86box/mouse.h>
+#include <beige/pit.h>
+#include <beige/mouse.h>
 
 #define EPOCH_VRAM_SBCS        0x38000
 #define EPOCH_VRAM_SBEX        0x30000

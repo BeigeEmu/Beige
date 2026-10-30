@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Arcade cabinet I/O boards: the ISA cards that carry a cabinet's
  *             coin mechanisms and operator buttons.  A machine has at most
@@ -16,12 +16,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/funworld_io.h>
-#include <86box/merit_io.h>
-#include <86box/dolphin_io.h>
-#include <86box/io_board.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/funworld_io.h>
+#include <beige/merit_io.h>
+#include <beige/dolphin_io.h>
+#include <beige/io_board.h>
 
 int io_board_type = IO_BOARD_NONE;
 

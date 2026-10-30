@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI 18800 emulation (VGA Edge-16)
  *
@@ -19,16 +19,16 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_ati_eeprom.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_svga_render.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_ati_eeprom.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
 
 #define BIOS_ROM_PATH_WONDER         "roms/video/ati18800/VGA_Wonder_V3-1.02.bin"
 #define BIOS_ROM_PATH_VGA88          "roms/video/ati18800/vga88.bin"

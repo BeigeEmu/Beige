@@ -3,7 +3,7 @@
 
 guest-tools/images/SOURCES holds a SHA-256 of the sources the committed
 images were built from. When the sources hash differently, the revision in
-src/include/86box/guest_tools_version.h goes up by one and SOURCES takes
+src/include/beige/guest_tools_version.h goes up by one and SOURCES takes
 the new hash; otherwise nothing changes, so building the same sources again
 gives the same images. Prints the version.
 """
@@ -14,11 +14,11 @@ import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(here)
-header = os.path.join(root, 'src', 'include', '86box', 'guest_tools_version.h')
+header = os.path.join(root, 'src', 'include', 'beige', 'guest_tools_version.h')
 stamp = os.path.join(here, 'images', 'SOURCES')
 
 sources = [
-    os.path.join(root, 'src', 'include', '86box', 'guest_tools_proto.h'),
+    os.path.join(root, 'src', 'include', 'beige', 'guest_tools_proto.h'),
     os.path.join(here, 'README.TXT'),
     os.path.join(here, 'build.sh'),
 ]

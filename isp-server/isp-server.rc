@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             isp-server's resources: its icon (the window and the
  *             notification area; isp_ui_win.c loads it as 1) and its

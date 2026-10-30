@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Who may use isp-server's status page, for when it is hosted
  *             somewhere others can reach it.  The first user is the super

@@ -120,7 +120,7 @@ private slots:
     void on_actionFullScreen_43_triggered();
     void on_actionFullScreen_stretch_triggered();
     void on_actionDocumentation_triggered();
-    void on_actionAbout_86Box_triggered();
+    void on_actionAbout_Beige_triggered();
     void on_actionAbout_Qt_triggered();
     void on_actionForce_4_3_display_ratio_triggered();
     void on_actionForce_device_aspect_ratio_triggered();
@@ -184,9 +184,9 @@ private:
     std::unique_ptr<MachineStatus> status;
     std::shared_ptr<MediaMenu>     mm;
     QMenu                         *dynarecMenu = nullptr;
-    class IOBoardControls         *ioBoard     = nullptr; /* 86Box-Next */
-    class UsbManager              *usbManager  = nullptr; /* 86Box-Next */
-    class PcCardMenu              *pcCardMenu  = nullptr; /* 86Box-Next */
+    class IOBoardControls         *ioBoard     = nullptr; /* Beige */
+    class UsbManager              *usbManager  = nullptr; /* Beige */
+    class PcCardMenu              *pcCardMenu  = nullptr; /* Beige */
 
     void updateShortcuts();
     void updatePowerOffAction();
@@ -213,7 +213,7 @@ private:
     /* Mouse capture state before showing fullscreen UI */
     bool mouse_was_captured = false;
 
-    /* Whether the built-in 86Box VM manager supervises this machine, as
+    /* Whether the built-in Beige VM manager supervises this machine, as
        opposed to another manager or none */
     bool vmm_supervised = false;
 

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          NV3 3D -- GPU lane for the Direct3D triangle.
  *
@@ -45,16 +45,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/plat_unused.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/rom.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/nv/vid_nv.h>
-#include <86box/nv/vid_nv3.h>
+#include <beige/beige.h>
+#include <beige/plat_unused.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/rom.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/nv/vid_nv.h>
+#include <beige/nv/vid_nv3.h>
 #include "nv3_render_d3d.h"
 
 #ifndef NV3_GPU_HAVE_VULKAN
@@ -97,8 +97,8 @@ nv3_gpu_counts(UNUSED(struct nv3_gpu_s *g), uint64_t *batches, uint64_t *fallbac
 
 #else
 
-#    include <86box/nv/nv_gpu_vk.h>
-#    include <86box/nv/nv3_d3d_gpu_spv.h>
+#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/nv/nv3_d3d_gpu_spv.h>
 
 #    define GPU_TEX_ARENA (32u << 20)
 #    define GPU_ROWS      2048
@@ -184,7 +184,7 @@ nv3_gpu_init(void)
     nv3_gpu_t             *g = calloc(1, sizeof(nv3_gpu_t));
     const nv_gpu_vk_desc_t d = {
         .tag       = "NV3 GPU",
-        .app_name  = "86Box RIVA 128",
+        .app_name  = "Beige RIVA 128",
         .vram_size = nv3->nvbase.svga.vram_max,
         .tex_arena = GPU_TEX_ARENA,
         .rec_size  = { sizeof(nv3_gpu_state_t) * D3_STATES, sizeof(nv3_d3d_tri_t) * D3_TRIS,

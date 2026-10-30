@@ -1,5 +1,5 @@
 /*
- * 86Box Guest Tools -- Windows agent (Windows 95 and NT 4.0 onwards).
+ * Beige Guest Tools -- Windows agent (Windows 95 and NT 4.0 onwards).
  *
  * Moves the guest pointer to where the host pointer is, so the emulator
  * needs no mouse capture, and shares clipboard text both ways. It talks to
@@ -28,12 +28,12 @@
 #include "gtagent.h"
 
 #define AGENT_VERSION     GT_TOOLS_VERSION_STR
-#define AGENT_TITLE       "86Box Guest Tools"
-#define AGENT_CLASS       "86BoxGuestToolsAgent"
-#define AGENT_MUTEX       "86BoxGuestToolsAgentMutex"
-#define AGENT_EXE         "86BOXGT.EXE"
+#define AGENT_TITLE       "Beige Guest Tools"
+#define AGENT_CLASS       "BeigeGuestToolsAgent"
+#define AGENT_MUTEX       "BeigeGuestToolsAgentMutex"
+#define AGENT_EXE         "BEIGEGT.EXE"
 #define RUN_KEY           "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-#define SETTINGS_KEY      "Software\\86Box\\Guest Tools"
+#define SETTINGS_KEY      "Software\\Beige\\Guest Tools"
 
 #define WM_TRAY           (WM_APP + 1)
 #define WM_HOST_CLIPBOARD (WM_APP + 2)
@@ -227,8 +227,8 @@ no_channel(EXCEPTION_POINTERS *info)
 {
     (void) info;
     MessageBoxA(NULL,
-                "86Box Guest Tools are not enabled for this machine.\n\n"
-                "Turn on \"86Box Guest Tools\" in the machine's Settings > Other peripherals, "
+                "Beige Guest Tools are not enabled for this machine.\n\n"
+                "Turn on \"Beige Guest Tools\" in the machine's Settings > Other peripherals, "
                 "then restart the machine.",
                 AGENT_TITLE, MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
     ExitProcess(1);
@@ -709,7 +709,7 @@ fs_delete_tree(const WCHAR *dir)
         RemoveDirectoryA(a);
 }
 
-/* %TEMP%\86BOXGT: where the host's files land before a paste takes them. */
+/* %TEMP%\BEIGEGT: where the host's files land before a paste takes them. */
 static int
 temp_root(WCHAR *out)
 {
@@ -724,7 +724,7 @@ temp_root(WCHAR *out)
         if ((GetTempPathA(sizeof(a), a) == 0) || (MultiByteToWideChar(CP_ACP, 0, a, -1, tmp, PATH_CHARS) <= 0))
             return 0;
     }
-    return wjoin(out, tmp, L"86BOXGT");
+    return wjoin(out, tmp, L"BEIGEGT");
 }
 
 static void
@@ -887,7 +887,7 @@ read_host_file(DWORD index, HANDLE out, uint64_t size, uint8_t *buf)
 }
 
 /* Copy host files (the clipboard's, or a drag's with index_flag
-   GT_FILE_DRAG_INDEX) into a new folder under %TEMP%\86BOXGT and hand a
+   GT_FILE_DRAG_INDEX) into a new folder under %TEMP%\BEIGEGT and hand a
    CF_HDROP of the top-level ones. */
 static HGLOBAL
 files_render(file_list_t *list, uint32_t index_flag)
@@ -1252,13 +1252,13 @@ static int           drag_rendered;
 static HWND          drag_source;
 static HWND          drag_prev_fg;
 
-#define DRAG_SOURCE_CLASS    "86BoxGuestToolsDragSource"
+#define DRAG_SOURCE_CLASS    "BeigeGuestToolsDragSource"
 #define ID_DRAG_SOURCE_TIMER 2
 
 static HWND          catcher;
 static int           catcher_caught;
 
-#define CATCHER_CLASS "86BoxGuestToolsDragCatcher"
+#define CATCHER_CLASS "BeigeGuestToolsDragCatcher"
 #define ID_CATCHER_TIMER 1
 
 static HGLOBAL
@@ -2120,7 +2120,7 @@ about(void)
               "Clipboard, host to guest: %s\n"
               "Clipboard, guest to host: %s\n"
               "Files through the clipboard: %s\n\n"
-              "Set these in the machine's Settings > Other peripherals > 86Box Guest Tools.",
+              "Set these in the machine's Settings > Other peripherals > Beige Guest Tools.",
               (host_features & GT_FEAT_POINTER) ? "on" : "off",
               (host_features & GT_FEAT_CLIP_IN) ? "on" : "off",
               (host_features & GT_FEAT_CLIP_OUT) ? "on" : "off",
@@ -2414,7 +2414,7 @@ agent_main(void)
 
     if (!gt_present()) {
         if (!quiet)
-            MessageBoxA(NULL, "This is not an 86Box machine with 86Box Guest Tools turned on.",
+            MessageBoxA(NULL, "This is not an Beige machine with Beige Guest Tools turned on.",
                         AGENT_TITLE, MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
         return 1;
     }

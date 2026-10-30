@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run WD90C31 BIOS tests in an SDL build of 86Box (requires NASM and user ROMs)."""
+"""Run WD90C31 BIOS tests in an SDL build of Beige (requires NASM and user ROMs)."""
 import argparse
 import os
 from pathlib import Path
@@ -40,7 +40,7 @@ def main():
                 bios = (root / "bios.bin").read_bytes()
                 for lane, socket in enumerate(("U27", "U47")):
                     (bios_dir / f"BIOS_5170_15NOV85_{socket}.BIN").write_bytes(bios[lane::2])
-                config = root / "86box.cfg"
+                config = root / "beige.cfg"
                 config.write_text(f"""[General]
 confirm_exit = 0
 [Machine]
@@ -52,7 +52,7 @@ mem_size = 512
 gfxcard = {card}
 [Other peripherals]
 unittester_enabled = 1
-[86Box Unit Tester]
+[Beige Unit Tester]
 exit_enabled = 1
 [Paradise WD90C31A-LR]
 memory = {memory}
@@ -62,7 +62,7 @@ memory = {memory}
                 try:
                     command = [str(emulator), "-N", "-P", str(root),
                                "-O", str(root / "global.cfg"), "-R", str(root / "roms"),
-                               "-C", str(config), "-L", str(root / "86box.log")]
+                               "-C", str(config), "-L", str(root / "beige.log")]
                     result = subprocess.run(command, env=env, capture_output=True,
                                             text=True, timeout=30)
                     code = result.returncode

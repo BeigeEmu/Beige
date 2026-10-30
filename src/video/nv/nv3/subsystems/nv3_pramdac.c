@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          NV3 bringup and device emulation.
  *
@@ -24,15 +24,15 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
-#include <86box/86box.h>
-#include <86box/plat_unused.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/rom.h> // DEPENDENT!!!
-#include <86box/video.h>
-#include <86box/nv/vid_nv.h>
-#include <86box/nv/vid_nv3.h>
+#include <beige/beige.h>
+#include <beige/plat_unused.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/rom.h> // DEPENDENT!!!
+#include <beige/video.h>
+#include <beige/nv/vid_nv.h>
+#include <beige/nv/vid_nv3.h>
 
 void nv3_pramdac_init(void)
 {
@@ -124,7 +124,7 @@ void nv3_pramdac_set_core_clock(void)
     // Convert to microseconds
     frequency = (frequency * nv3->pramdac.memory_clock_n) / (nv3->pramdac.memory_clock_m << nv3->pramdac.memory_clock_p); 
 
-    double time = 1000000.0  / (double)frequency; // needs to be a double for 86box
+    double time = 1000000.0  / (double)frequency; // needs to be a double for beige
 
     nv_log("Memory clock = %.2f MHz\n", frequency / 1000000.0f);    
 
@@ -142,7 +142,7 @@ void nv3_pramdac_set_core_clock(void)
 
 void nv3_pramdac_set_pixel_clock(void)
 {
-    // frequency divider algorithm from old varcem/86box/pcbox riva driver,
+    // frequency divider algorithm from old varcem/beige/pcbox riva driver,
     // verified by reversing NT drivers v1.50e CalcMNP [symbols] function
 
     // Technically some Rivas have 14.318mhz crystals so you should check the clock_crystal bits of pfb_boot:
@@ -165,7 +165,7 @@ void nv3_pramdac_set_pixel_clock(void)
 
     nv3->nvbase.svga.clock = (cpuclock * (double) (1ULL << 32)) / frequency;
 
-    double time = 1000000.0 / (double)frequency; // needs to be a double for 86box
+    double time = 1000000.0 / (double)frequency; // needs to be a double for beige
 
     nv_log("Pixel clock = %.2f MHz\n", frequency / 1000000.0f);
 

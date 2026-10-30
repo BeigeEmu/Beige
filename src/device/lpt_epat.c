@@ -1,10 +1,10 @@
 /*
- * 86Box     A hypervisor and IBM PC system emulator.
+ * Beige     A hypervisor and IBM PC system emulator.
  *
  *           Shuttle Technology EPAT / EPATRM parallel-port to ATAPI bridge.
  *
  *           This is the bridge used by the Imation SuperDisk (LS-120)
- *           parallel-port drive. 86Box already models the drive itself in
+ *           parallel-port drive. Beige already models the drive itself in
  *           rdisk.c ("IMATION / SUPERDISK 120 ATAPI"); what was missing was
  *           the bridge that carries ATAPI over a parallel port. RDISK_BUS_LPT
  *           exists in rdisk.h and is referenced by no source file.
@@ -27,16 +27,16 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/lpt.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h>
-#include <86box/hdc_ide.h>
-#include <86box/rdisk.h>
-#include <86box/plat_unused.h>
-#include <86box/log.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/lpt.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/hdc_ide.h>
+#include <beige/rdisk.h>
+#include <beige/plat_unused.h>
+#include <beige/log.h>
 
 #ifdef ENABLE_EPAT_LOG
 int epat_do_log = ENABLE_EPAT_LOG;
@@ -446,7 +446,7 @@ epat_cpp_unit_id(epat_t *dev)
 /*
  * Find the drive assigned to this port.
  *
- * This cannot be done at init: 86box.c runs lpt_devices_init() well before
+ * This cannot be done at init: beige.c runs lpt_devices_init() well before
  * rdisk_hard_reset(), so at the time this device is created no removable disk
  * exists yet. Moving rdisk_hard_reset() earlier is not an option either - it
  * attaches SCSI drives and so must follow scsi_card_init(), which is itself

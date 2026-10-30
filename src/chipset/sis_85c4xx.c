@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the SiS 85c401/85c402, 85c460, 85c461, and
  *          85c407/85c471 chipsets.
@@ -21,21 +21,21 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x86.h"
-#include <86box/timer.h>
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/plat_unused.h>
-#include <86box/port_92.h>
-#include <86box/mem.h>
-#include <86box/smram.h>
-#include <86box/pic.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/keyboard.h>
-#include <86box/machine.h>
-#include <86box/chipset.h>
+#include <beige/timer.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/plat_unused.h>
+#include <beige/port_92.h>
+#include <beige/mem.h>
+#include <beige/smram.h>
+#include <beige/pic.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/keyboard.h>
+#include <beige/machine.h>
+#include <beige/chipset.h>
 
 typedef struct ram_bank_t {
     uint32_t      virt_base;

@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The modem menu, behind the modem icon in the status bar: what
  *             each COM port modem's telephone line reaches -- nothing, a TCP

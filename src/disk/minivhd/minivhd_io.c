@@ -49,7 +49,7 @@
 #define HAVE_STDARG_H
 
 #include "cpu.h"
-#include <86box/86box.h>
+#include <beige/beige.h>
 
 /*
  * The following bit array macros adapted from:

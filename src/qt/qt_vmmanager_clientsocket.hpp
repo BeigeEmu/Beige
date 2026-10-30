@@ -1,12 +1,12 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
- *          Header file for 86Box VM manager client socket module
+ *          Header file for Beige VM manager client socket module
  *
  * Authors: cold-brewed
  *
@@ -38,7 +38,7 @@ signals:
     void request_shutdown();
     void force_shutdown();
     void dialogstatus(bool open);
-    // Whether the built-in 86Box VM manager supervises this machine changed
+    // Whether the built-in Beige VM manager supervises this machine changed
     void vmmSupervisedChanged(bool vmm_supervised);
     // The manager changed the global configuration, which was reloaded
     void globalConfigurationReloaded();
@@ -54,7 +54,7 @@ private:
     QLocalSocket *socket;
     bool          server_connected;
     bool          window_blocked = false;
-    // Whether the server identified itself as the built-in 86Box VM manager,
+    // Whether the server identified itself as the built-in Beige VM manager,
     // as opposed to another manager speaking the same protocol
     bool          vmm_supervised = false;
     void          connected() const;

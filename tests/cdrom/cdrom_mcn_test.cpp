@@ -8,11 +8,11 @@
 #include <fstream>
 #include <string>
 extern "C" {
-#include <86box/86box.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_image.h>
-#include <86box/plat.h>
-#include <86box/plat_dynld.h>
+#include <beige/beige.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_image.h>
+#include <beige/plat.h>
+#include <beige/plat_dynld.h>
 }
 
 namespace {
@@ -24,7 +24,7 @@ protected:
     void SetUp() override
     {
         dir = std::filesystem::temp_directory_path() /
-              ("86box-mcn-" + std::to_string(reinterpret_cast<uintptr_t>(this)));
+              ("beige-mcn-" + std::to_string(reinterpret_cast<uintptr_t>(this)));
         std::filesystem::create_directories(dir);
         std::ofstream data(dir / "track.bin", std::ios::binary);
         data.seekp(640 * 2048 - 1);

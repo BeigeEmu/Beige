@@ -1,10 +1,10 @@
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          CMake build script.
 #
@@ -107,7 +107,7 @@ add_library(dev OBJECT
 )
 
 if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
-    target_link_libraries(86Box atomic)
+    target_link_libraries(Beige atomic)
 endif()
 
 if(ISAMEM_RAMPAGE)
@@ -138,7 +138,7 @@ if(CMAKE_SYSTEM_NAME MATCHES "Linux" AND VFIO AND VFIO_AVAILABLE)
 
     # An installed copy is preferred, as it comes with a polkit policy.
     include(GNUInstallDirs)
-    target_compile_definitions(dev PRIVATE "VFIO_SETUP_HELPER=\"${CMAKE_INSTALL_FULL_LIBEXECDIR}/86box/vfio-setup\"")
+    target_compile_definitions(dev PRIVATE "VFIO_SETUP_HELPER=\"${CMAKE_INSTALL_FULL_LIBEXECDIR}/beige/vfio-setup\"")
 endif()
 
 if(LASERXT)
@@ -154,7 +154,7 @@ if(WACOM)
     target_sources(dev PRIVATE mouse_wacom_tablet.c)
 endif()
 
-# 86Box-Next: USB host passthrough through libusb, when it is available.
+# Beige: USB host passthrough through libusb, when it is available.
 find_package(PkgConfig QUIET)
 if(PKG_CONFIG_FOUND)
     pkg_check_modules(LIBUSB QUIET libusb-1.0)
@@ -163,8 +163,8 @@ if(LIBUSB_FOUND)
     target_compile_definitions(dev PRIVATE USE_LIBUSB)
     target_include_directories(dev PRIVATE ${LIBUSB_INCLUDE_DIRS})
     if(STATIC_BUILD)
-        target_link_libraries(86Box ${LIBUSB_STATIC_LDFLAGS})
+        target_link_libraries(Beige ${LIBUSB_STATIC_LDFLAGS})
     else()
-        target_link_libraries(86Box ${LIBUSB_LDFLAGS})
+        target_link_libraries(Beige ${LIBUSB_LDFLAGS})
     endif()
 endif()

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of Covox and Covox-like LPT sound devices.
  *
@@ -24,14 +24,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <86box/86box.h>
-#include <86box/filters.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/lpt.h>
-#include <86box/sound.h>
-#include <86box/plat_unused.h>
-#include <86box/log.h>
+#include <beige/beige.h>
+#include <beige/filters.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/lpt.h>
+#include <beige/sound.h>
+#include <beige/plat_unused.h>
+#include <beige/log.h>
 
 #ifdef ENABLE_LPT_DAC_LOG
 uint8_t lpt_dac_do_log = ENABLE_LPT_DAC_LOG;
@@ -238,7 +238,7 @@ dac_close(void *priv)
 {
     lpt_dac_t *const lpt_dac = (lpt_dac_t *) priv;
 
-    /* 86Box-Next: closed without a hard reset too (hot-pluggable). */
+    /* Beige: closed without a hard reset too (hot-pluggable). */
     sound_remove_handler(dac_get_buffer, lpt_dac);
 
     lpt_dac_log(lpt_dac->log, "Close\n");

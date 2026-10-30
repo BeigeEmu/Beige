@@ -18,16 +18,16 @@
 /* This #undef is needed because a SDL include header redefines HAVE_STDARG_H. */
 #undef HAVE_STDARG_H
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/plat.h>
-#include <86box/plat_dynld.h>
-#include <86box/video.h>
-#include <86box/mouse.h>
-#include <86box/ui.h>
-#include <86box/version.h>
-#include <86box/ini.h>
-#include <86box/config.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/plat.h>
+#include <beige/plat_dynld.h>
+#include <beige/video.h>
+#include <beige/mouse.h>
+#include <beige/ui.h>
+#include <beige/version.h>
+#include <beige/ini.h>
+#include <beige/config.h>
 
 #include "sdl_render.h"
 #include "sdl_osd.h"

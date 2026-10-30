@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          IBM PC JX video subsystem emulation, derived from the PCjr renderer
  *
@@ -19,18 +19,18 @@
  */
 #include <stdint.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/mem.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/device.h>
-#include <86box/video.h>
-#include <86box/vid_cga.h>
-#include <86box/vid_cga_comp.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/device.h>
+#include <beige/video.h>
+#include <beige/vid_cga.h>
+#include <beige/vid_cga_comp.h>
 #include "cpu.h"
 
-#include <86box/vid_pcjx.h>
+#include <beige/vid_pcjx.h>
 
 static video_timings_t timing_dram = { VIDEO_BUS, 0, 0, 0, 0, 0, 0 }; /*No additional waitstates*/
 

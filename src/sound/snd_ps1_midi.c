@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          PS/1 MIDI emulation.
  *
@@ -20,15 +20,15 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/pic.h>
-#include <86box/sound.h>
-#include <86box/midi.h>
-#include <86box/fifo8.h>
-#include <86box/timer.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/sound.h>
+#include <beige/midi.h>
+#include <beige/fifo8.h>
+#include <beige/timer.h>
+#include <beige/plat_unused.h>
 
 typedef struct ps1midi_t {
     uint8_t    status;

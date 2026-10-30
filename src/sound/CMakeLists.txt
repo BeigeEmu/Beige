@@ -1,10 +1,10 @@
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          CMake build script.
 #
@@ -80,12 +80,12 @@ elseif(SNDIO)
 
     pkg_check_modules(SNDIO IMPORTED_TARGET sndio)
     if(SNDIO_FOUND)
-        target_link_libraries(86Box PkgConfig::SNDIO)
+        target_link_libraries(Beige PkgConfig::SNDIO)
     else()
         find_path(SNDIO_INCLUDE_DIR NAMES "sndio.h")
         find_library(SNDIO_LIBRARY sndio)
 
-        target_link_libraries(86Box ${SNDIO_LIBRARY})
+        target_link_libraries(Beige ${SNDIO_LIBRARY})
     endif()
 
     include_directories(${SNDIO_INCLUDE_DIRS})
@@ -99,13 +99,13 @@ elseif(OPENAL)
     endif()
 
     if(TARGET OpenAL::OpenAL)
-        target_link_libraries(86Box OpenAL::OpenAL)
+        target_link_libraries(Beige OpenAL::OpenAL)
         target_link_libraries(snd PRIVATE OpenAL::OpenAL)
         if(WIN32 AND STATIC_BUILD)
             target_link_libraries(OpenAL::OpenAL INTERFACE avrt)
         endif()
     else()
-        target_link_libraries(86Box ${OPENAL_LIBRARY})
+        target_link_libraries(Beige ${OPENAL_LIBRARY})
         target_include_directories(snd PRIVATE ${OPENAL_INCLUDE_DIR})
         if(WIN32 AND STATIC_BUILD)
             target_link_libraries(${OPENAL_LIBRARY} INTERFACE avrt)
@@ -115,7 +115,7 @@ elseif(OPENAL)
     include_directories(${OPENAL_INCLUDE_DIR})
 
     target_sources(snd PRIVATE openal.c)
-    # 86Box-Next: the microphone of a voice modem's handset
+    # Beige: the microphone of a voice modem's handset
     set_property(SOURCE snd_mic.c APPEND PROPERTY COMPILE_DEFINITIONS USE_OPENAL_MIC)
 else()
     if(WIN32)
@@ -130,12 +130,12 @@ else()
         # Use FAudio, a reimplementation of XAudio2
         pkg_check_modules(FAUDIO IMPORTED_TARGET FAudio)
         if(FAUDIO_FOUND)
-            target_link_libraries(86Box PkgConfig::FAUDIO)
+            target_link_libraries(Beige PkgConfig::FAUDIO)
         else()
             find_path(FAUDIO_INCLUDE_DIR NAMES "FAudio.h")
             find_library(FAUDIO_LIBRARY FAudio)
 
-            target_link_libraries(86Box ${FAUDIO_LIBRARY})
+            target_link_libraries(Beige ${FAUDIO_LIBRARY})
         endif()
 
         include_directories(${FAUDIO_INCLUDE_DIRS})
@@ -148,11 +148,11 @@ if(RTMIDI)
     if(VCPKG_TOOLCHAIN)
         # vcpkg includes a config file for rtmidi
         find_package(RtMidi REQUIRED)
-        target_link_libraries(86Box RtMidi::rtmidi)
+        target_link_libraries(Beige RtMidi::rtmidi)
     else()
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(RTMIDI REQUIRED IMPORTED_TARGET rtmidi)
-        target_link_libraries(86Box PkgConfig::RTMIDI)
+        target_link_libraries(Beige PkgConfig::RTMIDI)
 
         if(WIN32)
             target_link_libraries(PkgConfig::RTMIDI INTERFACE winmm)
@@ -166,14 +166,14 @@ endif()
 if(FLUIDSYNTH)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(FLUIDSYNTH REQUIRED IMPORTED_TARGET fluidsynth)
-    target_link_libraries(86Box PkgConfig::FLUIDSYNTH)
+    target_link_libraries(Beige PkgConfig::FLUIDSYNTH)
     if(STATIC_BUILD)
-        target_link_libraries(86Box -static ${FLUIDSYNTH_STATIC_LIBRARIES} -fopenmp)
+        target_link_libraries(Beige -static ${FLUIDSYNTH_STATIC_LIBRARIES} -fopenmp)
         if(WIN32)
             add_compile_definitions(FLUIDSYNTH_NOT_A_DLL)
 
             if(CMAKE_SYSTEM_PROCESSOR STREQUAL "ARM64")
-                target_link_libraries(86Box psapi)
+                target_link_libraries(Beige psapi)
             endif()
         endif()
     endif()
@@ -183,13 +183,13 @@ if(FLUIDSYNTH)
 endif()
 
 add_subdirectory(ayumi)
-target_link_libraries(86Box ayumi)
+target_link_libraries(Beige ayumi)
 
 add_subdirectory(esfmu)
-target_link_libraries(86Box esfmu)
+target_link_libraries(Beige esfmu)
 
 add_subdirectory(ymfm)
-target_link_libraries(86Box ymfm)
+target_link_libraries(Beige ymfm)
 
 if(OPL4ML)
     target_compile_definitions(snd PRIVATE USE_OPL4ML)
@@ -200,7 +200,7 @@ if(SOUNDCANVAS)
     target_compile_definitions(snd PRIVATE USE_SOUNDCANVAS)
     target_sources(snd PRIVATE midi_soundcanvas.c)
     add_subdirectory(emu88)
-    target_link_libraries(86Box emu88)
+    target_link_libraries(Beige emu88)
 endif()
 
 if(SOFTMODEM)
@@ -220,17 +220,17 @@ if(SERIALPORT_FOUND OR DEFINED LIBSERIALPORT_ROOT)
     if(APPLE)
         if(DEFINED LIBSERIALPORT_ROOT)
             include_directories(${LIBSERIALPORT_ROOT}/include)
-            target_link_libraries(86Box "${LIBSERIALPORT_ROOT}/lib/libserialport.dylib")
+            target_link_libraries(Beige "${LIBSERIALPORT_ROOT}/lib/libserialport.dylib")
         else()
             target_link_libraries(snd PRIVATE PkgConfig::SERIALPORT)
-            target_link_libraries(86Box PkgConfig::SERIALPORT)
+            target_link_libraries(Beige PkgConfig::SERIALPORT)
         endif()
     elseif(WIN32)
         include_directories(${SERIALPORT_INCLUDE_DIRS})
-        target_link_libraries(86Box ${SERIALPORT_LIBRARIES} SetupAPI)
+        target_link_libraries(Beige ${SERIALPORT_LIBRARIES} SetupAPI)
     else()
         include_directories(${SERIALPORT_INCLUDE_DIRS})
-        target_link_libraries(86Box ${SERIALPORT_LIBRARIES})
+        target_link_libraries(Beige ${SERIALPORT_LIBRARIES})
     endif()
     target_sources(snd PRIVATE
     snd_opl2board.c
@@ -239,4 +239,4 @@ if(SERIALPORT_FOUND OR DEFINED LIBSERIALPORT_ROOT)
 endif()
 
 add_subdirectory(resid-fp)
-target_link_libraries(86Box resid-fp)
+target_link_libraries(Beige resid-fp)

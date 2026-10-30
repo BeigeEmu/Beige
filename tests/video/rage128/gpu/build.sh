@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          ATI Rage 128 Pro -- build script for the GPU backend test
 #          tools.
@@ -18,7 +18,7 @@
 # Build gputri, fdivtest and ladfuzz, and compile the two test kernels the
 # first two load at run time (f64test.spv, fdivtest.spv).
 #
-# gputri compiles in the production SPIR-V header from src/include/86box,
+# gputri compiles in the production SPIR-V header from src/include/beige,
 # so the kernels it checks are the bytes the emulator ships. Every C file
 # here builds with -ffp-contract=off: the C reference must round each
 # multiply and add on its own, as the interpreter and the kernels do.

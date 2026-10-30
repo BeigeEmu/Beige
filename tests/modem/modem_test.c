@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: the COM port modems (src/char/char_modem.c), driven the way the
+ * Beige: the COM port modems (src/char/char_modem.c), driven the way the
  * funworld Photo Play cabinets' FN_SYS.EXE drives the real part, with the
  * cabinet's own identification algorithm run over the answers.  Ported from
  * PeepeeBox's tools/modemtest.  No test framework; non-zero on failure.
@@ -13,7 +13,7 @@
  * Also: the order of events on a connect, and the line changed from the
  * status bar (char_modem_set_line) while the machine runs.
  *
- * 86Box-Next: the line's bytes, exactly -- short sends, would-block, a full
+ * Beige: the line's bytes, exactly -- short sends, would-block, a full
  * receive ring, CTS, EOF and errors, DTR, +++ and ATH, two modems at once --
  * and calls to isp-server -- its core, isp-server/, with libslirp, behind
  * the fake sockets -- by a scripted PPP client talking through the modem as a
@@ -25,13 +25,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/char.h>
-#include <86box/plat_netsocket.h>
-#include <86box/thread.h>
-#include <86box/modem_sound.h>
-#include <86box/char_modem.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/char.h>
+#include <beige/plat_netsocket.h>
+#include <beige/thread.h>
+#include <beige/modem_sound.h>
+#include <beige/char_modem.h>
 #include "isp.h" /* isp-server's core, behind the fake sockets */
 #ifndef _WIN32
 #    include <arpa/inet.h>
@@ -42,7 +42,7 @@
 #endif
 #include "ppp_client.h"
 
-/* ------------------------------------------------------------ 86Box stubs */
+/* ------------------------------------------------------------ Beige stubs */
 /* One char port per modem; `tp` is the one the helpers below talk to. */
 char vm_name[1024] = "Modem test";
 
@@ -957,7 +957,7 @@ run_transport(const device_t *device)
     fake_line = 0;
 }
 
-/* 86Box-Next: the serial PnP ID, as Windows' serenum asks for it (DTR on, RTS
+/* Beige: the serial PnP ID, as Windows' serenum asks for it (DTR on, RTS
    off, 200 ms, RTS on) and as Linux's probe does (ATI9), checked the way
    Linux's serial_probe parses it: '(' ... ')', the checksum the sum of every
    other character, as two hex digits before the ')'. */

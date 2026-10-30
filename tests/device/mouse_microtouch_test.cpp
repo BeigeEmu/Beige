@@ -12,14 +12,14 @@
 
 extern "C" {
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/mouse.h>
-#include <86box/serial.h>
-#include <86box/fifo8.h>
-#include <86box/video.h>
-#include <86box/nvr.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/mouse.h>
+#include <beige/serial.h>
+#include <beige/fifo8.h>
+#include <beige/video.h>
+#include <beige/nvr.h>
 
 void *mtouch_init(const device_t *info);
 void  mtouch_close(void *priv);
@@ -158,7 +158,7 @@ protected:
 
     void SetUp() override
     {
-        nvr_dir = std::filesystem::temp_directory_path() / "86box_mtouch_test";
+        nvr_dir = std::filesystem::temp_directory_path() / "beige_mtouch_test";
         std::filesystem::remove_all(nvr_dir);
         std::filesystem::create_directories(nvr_dir);
         open(3);

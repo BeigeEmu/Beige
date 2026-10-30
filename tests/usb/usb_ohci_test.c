@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  Tests for the OHCI controller (src/usb/usb_ohci.c), on the OPTi
+ * Beige  Tests for the OHCI controller (src/usb/usb_ohci.c), on the OPTi
  *             FireLink card (src/usb/usb_opti861.c, through usb_chipset.c).
  *
  *             The controller runs against fake guest memory, PCI, the memory
@@ -14,9 +14,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/usb_next.h>
 #include "usb_test_fakes.h"
 
 extern const device_t usb_opti_82c861_device;

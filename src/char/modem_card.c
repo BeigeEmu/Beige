@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Internal modem cards, one per machine (Settings > Other
  *             peripherals), and the one there is:
@@ -30,17 +30,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/char.h>
-#include <86box/serial.h>
-#include <86box/isapnp.h>
-#include <86box/char_modem.h>
-#include <86box/modem_card.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/char.h>
+#include <beige/serial.h>
+#include <beige/isapnp.h>
+#include <beige/char_modem.h>
+#include <beige/modem_card.h>
+#include <beige/plat_unused.h>
 
 int modem_card_type = MODEM_CARD_NONE;
 

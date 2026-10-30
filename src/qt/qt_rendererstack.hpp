@@ -45,7 +45,7 @@ public:
     void enterEvent(QEnterEvent *event) override;
     void leaveEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
-    /* 86Box-Next: pointer integration with 86Box Guest Tools. */
+    /* Beige: pointer integration with Beige Guest Tools. */
     bool guestToolsPointer() const;
     void guestToolsPointerMoved(QMouseEvent *event);
     void guestToolsPointerAt(const QPointF &pos);

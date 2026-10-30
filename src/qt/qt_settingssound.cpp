@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Sound/MIDI devices configuration UI module.
  *
@@ -20,14 +20,14 @@
 #include <vector>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/sound.h>
-#include <86box/midi.h>
-#include <86box/snd_mpu401.h>
-#include <86box/snd_opl.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/sound.h>
+#include <beige/midi.h>
+#include <beige/snd_mpu401.h>
+#include <beige/snd_opl.h>
 }
 
 #include "qt_deviceconfig.hpp"
@@ -217,7 +217,7 @@ SettingsSound::changed()
 
     has_changed  |= (fm_driver                  != ui->comboBoxFM->currentData().toInt());
 
-    /* 86Box-Next: the standalone MPU-401 (the MIDI port) is fitted, removed
+    /* Beige: the standalone MPU-401 (the MIDI port) is fitted, removed
        or reconfigured live, except on MCA (mpu401_standalone_hotplug()). */
     if (mpu401_standalone_hotplug_ok())
         soft_changed |= mpu401Changed();
@@ -643,7 +643,7 @@ void
 SettingsSound::on_pushButtonConfigureMidiOut_clicked()
 {
 #ifdef USE_SOUNDCANVAS
-    /* 86Box-Next: the Sound Canvas has a window of its own, listing 88emu's boards and their ROMs. */
+    /* Beige: the Sound Canvas has a window of its own, listing 88emu's boards and their ROMs. */
     if (midi_out_device_getdevice(ui->comboBoxMidiOut->currentData().toInt()) == &soundcanvas_device) {
         midi_output_device_cfg_changed |= SoundCanvasConfigDialog::configure(this);
         return;

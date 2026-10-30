@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of Realtek RTL8139C+ NIC.
  *
@@ -33,21 +33,21 @@
 #endif
 #include <time.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/pci.h>
-#include <86box/random.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/dma.h>
-#include <86box/device.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/nmc93cxx.h>
-#include <86box/nvr.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/pci.h>
+#include <beige/random.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/device.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/nmc93cxx.h>
+#include <beige/nvr.h>
 #include "cpu.h"
-#include <86box/plat_unused.h>
-#include <86box/bswap.h>
+#include <beige/plat_unused.h>
+#include <beige/bswap.h>
 
 #define SET_MASKED(input, mask, curr) \
     (((input) & ~(mask)) | ((curr) & (mask)))
@@ -1736,7 +1736,7 @@ ip_checksum(void *data, size_t len)
     return ~ones_complement_sum((uint8_t *) data, len);
 }
 
-/* TODO: Replace these with equivalents in 86Box if applicable. */
+/* TODO: Replace these with equivalents in Beige if applicable. */
 struct ip_header {
     uint8_t  ip_ver_len;     /* version and header length */
     uint8_t  ip_tos;         /* type of service */

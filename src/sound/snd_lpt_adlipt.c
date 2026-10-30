@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ADLiPT emulation.
  *
@@ -20,14 +20,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/sound.h>
-#include <86box/snd_opl.h>
-#include <86box/snd_adlib.h>
-#include <86box/timer.h>
-#include <86box/lpt.h>
-#include <86box/log.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/sound.h>
+#include <beige/snd_opl.h>
+#include <beige/snd_adlib.h>
+#include <beige/timer.h>
+#include <beige/lpt.h>
+#include <beige/log.h>
 
 #ifdef ENABLE_ADLIPT_LOG
 uint8_t adlipt_do_log = ENABLE_ADLIPT_LOG;
@@ -210,7 +210,7 @@ adlipt_close(void *priv)
     if (adlipt->log)
         log_close(adlipt->log);
 
-    /* 86Box-Next: closed without a hard reset too (hot-pluggable), when the
+    /* Beige: closed without a hard reset too (hot-pluggable), when the
        OPL chip device it added is still open: quiet it and close it with us.
        At a hard reset the chip (added later) is closed first -- don't touch it. */
     if (adlipt->adlib) {

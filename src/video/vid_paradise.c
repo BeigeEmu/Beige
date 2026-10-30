@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Paradise VGA emulation
  *           PC2086, PC3086 use PVGA1A
@@ -21,17 +21,17 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/mca.h>
-#include <86box/device.h>
-#include <86box/video.h>
-#include <86box/vid_xga.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_svga_render.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/mca.h>
+#include <beige/device.h>
+#include <beige/video.h>
+#include <beige/vid_xga.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
 #include "vid_wd90c31.h"
 #include "vid_wd90c33.h"
 
@@ -717,7 +717,7 @@ paradise_recalctimings(svga_t *svga)
 
     /*
        Yes, this is basically hack but I'm going to look at a proper rewrite in
-       86Box 6.0.
+       Beige 6.0.
      */
     if ((paradise->type == WD90C11) && (svga->hdisp == 1024) &&
         (svga->render == svga_render_4bpp_highres) && paradise_mode_is_word(svga))

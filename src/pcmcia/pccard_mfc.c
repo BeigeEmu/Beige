@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             PC Card 95 multi-function cards: several functions -- a LAN
  *             and a modem, say -- behind one socket, each with its own CIS
@@ -26,7 +26,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/pcmcia.h>
+#include <beige/pcmcia.h>
 
 #define REG_COR    0
 #define REG_CCSR   1

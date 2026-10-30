@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          AC'97 audio codec emulation.
  *
@@ -19,11 +19,11 @@
 #include <string.h>
 #define HAVE_STDARG_H
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/snd_ac97.h>
-#include <86box/plat_fallthrough.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/snd_ac97.h>
+#include <beige/plat_fallthrough.h>
 
 static const struct {
     const device_t *device;
@@ -155,7 +155,7 @@ ac97_codec_log(const char *fmt, ...)
 #    define ac97_codec_log(fmt, ...)
 #endif
 
-/* 86Box-Next: AC'97 volume and gain controls step 1.5 dB (master 0 to
+/* Beige: AC'97 volume and gain controls step 1.5 dB (master 0 to
    -94.5 dB, the 5-bit gains +12 to -34.5 dB with 08h at 0 dB), not 2 dB as
    the AK4531 of the ES1370 does: 32767 * 10^((n - 63) * 1.5 / 20), index 63
    being 0 dB. With 2 dB steps a master at 14h came out -40 dB, not -30. */

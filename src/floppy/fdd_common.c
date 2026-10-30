@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Shared code for all the floppy modules.
  *
@@ -17,10 +17,10 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/fdd.h>
-#include <86box/fdd_common.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/fdd.h>
+#include <beige/fdd_common.h>
 
 const uint8_t fdd_holes[6] = { 0, 0, 0, 1, 1, 2 };
 

@@ -15,13 +15,13 @@ BEGIN
     BEGIN
         BLOCK "040904E4"
         BEGIN
-            VALUE "CompanyName",      "86Box-Next2\0"
-            VALUE "FileDescription",  "86Box Guest Tools agent for Windows 3.x\0"
+            VALUE "CompanyName",      "Beige\0"
+            VALUE "FileDescription",  "Beige Guest Tools agent for Windows 3.x\0"
             VALUE "FileVersion",      GT_TOOLS_VERSION_STR "\0"
             VALUE "InternalName",     "GTWIN\0"
             VALUE "LegalCopyright",   "Copyright 2026 Marcos Alves. GNU GPL v2 or later.\0"
             VALUE "OriginalFilename", "GTWIN.EXE\0"
-            VALUE "ProductName",      "86Box Guest Tools\0"
+            VALUE "ProductName",      "Beige Guest Tools\0"
             VALUE "ProductVersion",   GT_TOOLS_VERSION_STR "\0"
         END
     END

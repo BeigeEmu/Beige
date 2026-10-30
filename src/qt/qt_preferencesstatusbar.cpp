@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: Preferences > Status bar -- the order of the icon groups at the bottom left of the
+ * Beige: Preferences > Status bar -- the order of the icon groups at the bottom left of the
  * main window, saved as status_icon_order (see MachineStatus::iconOrder()).
  */
 #include "qt_preferencesstatusbar.hpp"
@@ -14,7 +14,7 @@
 #include <cstdio>
 
 extern "C" {
-#include <86box/86box.h>
+#include <beige/beige.h>
 }
 
 PreferencesStatusBar::PreferencesStatusBar(QWidget *parent)

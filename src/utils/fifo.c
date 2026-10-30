@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          FIFO infrastructure.
  *
@@ -21,11 +21,11 @@
 #define fatal printf
 #define pclog_ex printf
 #define pclog printf
-#include "include/86box/fifo.h"
+#include "include/beige/fifo.h"
 #else
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/fifo.h>
+#include <beige/beige.h>
+#include <beige/fifo.h>
 #endif
 
 #ifdef ENABLE_FIFO_LOG

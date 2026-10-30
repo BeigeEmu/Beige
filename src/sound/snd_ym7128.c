@@ -3,9 +3,9 @@
 #include <string.h>
 #include <wchar.h>
 
-#include <86box/86box.h>
-#include <86box/snd_ym7128.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/snd_ym7128.h>
+#include <beige/plat_unused.h>
 
 static int attenuation[32];
 static int tap_position[32];

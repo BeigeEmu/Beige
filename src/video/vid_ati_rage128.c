@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage 128 Pro -- device shell.
  *
@@ -25,22 +25,22 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/plat.h>
-#include <86box/rom.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
-#include <86box/i2c.h>
-#include <86box/vid_ddc.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/plat.h>
+#include <beige/rom.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/i2c.h>
+#include <beige/vid_ddc.h>
 #include "cpu.h"
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include <beige/vid_ati_rage128.h>
+#include <beige/vid_ati_rage128_regs.h>
 
 /* The device's routine log lines (mode changes, the speed line, startup
    and close summaries) print only when logging is on. The build flag
@@ -2392,7 +2392,7 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
         dev->ref_freq_hz   = RAGE128_REF_FREQ_PCI_HZ;
     }
 
-    /* A board installed as a secondary video card (86Box adds video
+    /* A board installed as a secondary video card (Beige adds video
        cards as instance 1, 2 and so on) is strapped vga_disable, so it is
        not the system's VGA and works in extended modes only: no legacy
        VGA I/O or A0000-BFFFF decode, and the driver reaches it through
@@ -2441,7 +2441,7 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
        to read the monitor's EDID, which gives it the list of modes and
        refresh rates; without it the driver is observed to fall back to a
        1600x1200 default and to pan modes larger than that. The EDID is
-       86Box's shared monitor EDID, the one every DDC-capable card
+       Beige's shared monitor EDID, the one every DDC-capable card
        presents. */
     dev->i2c = i2c_gpio_init("ddc_ati_rage128");
     dev->ddc = ddc_init(i2c_gpio_get_bus(dev->i2c));

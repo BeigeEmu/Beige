@@ -29,9 +29,9 @@
 /* SDL header redefines HAVE_STDARG_H. */
 #undef HAVE_STDARG_H
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/plat.h>
-#include <86box/video.h>
+#include <beige/beige.h>
+#include <beige/plat.h>
+#include <beige/video.h>
 
 #include "sdl_osd.h"
 #include "osd_core.hpp"

@@ -114,7 +114,7 @@ protected:
         const auto      root = std::filesystem::temp_directory_path(error);
         ASSERT_FALSE(error) << error.message();
         for (unsigned i = 0; i < 1024; ++i) {
-            const auto candidate = root / ("86box-pcjx-floppy-test-" + std::to_string(i));
+            const auto candidate = root / ("beige-pcjx-floppy-test-" + std::to_string(i));
             if (std::filesystem::create_directory(candidate, error)) {
                 directory = candidate;
                 break;

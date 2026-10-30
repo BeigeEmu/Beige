@@ -1,12 +1,12 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
- *          86Box VM manager system module
+ *          Beige VM manager system module
  *
  * Authors: cold-brewed
  *
@@ -35,36 +35,36 @@
 #endif
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/video.h>
-// #include <86box/vid_xga_device.h>
-#include <86box/machine.h>
-#include <86box/plat.h>
-#include <86box/sound.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/video.h>
+// #include <beige/vid_xga_device.h>
+#include <beige/machine.h>
+#include <beige/plat.h>
+#include <beige/sound.h>
 #include <cpu.h>
-#include <86box/thread.h> // required for network.h
-#include <86box/timer.h>  // required for network.h and fdd.h
-#include <86box/cdrom.h>
-#include <86box/cdrom_interface.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h> // required for rdisk.h and mo.h
-#include <86box/rdisk.h>
-#include <86box/mo.h>
-#include <86box/scsi_tape.h>
-#include <86box/fdd.h>
-#include <86box/fdc_ext.h>
-#include <86box/hdc.h>
-#include <86box/gameport.h>
-#include <86box/isartc.h>
-#include <86box/isamem.h>
-#include <86box/isarom.h>
-#include <86box/lpt.h>
-#include <86box/midi.h>
-#include <86box/network.h>
-#include <86box/keyboard.h>
-#include <86box/mouse.h>
-#include <86box/char.h>
+#include <beige/thread.h> // required for network.h
+#include <beige/timer.h>  // required for network.h and fdd.h
+#include <beige/cdrom.h>
+#include <beige/cdrom_interface.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h> // required for rdisk.h and mo.h
+#include <beige/rdisk.h>
+#include <beige/mo.h>
+#include <beige/scsi_tape.h>
+#include <beige/fdd.h>
+#include <beige/fdc_ext.h>
+#include <beige/hdc.h>
+#include <beige/gameport.h>
+#include <beige/isartc.h>
+#include <beige/isamem.h>
+#include <beige/isarom.h>
+#include <beige/lpt.h>
+#include <beige/midi.h>
+#include <beige/network.h>
+#include <beige/keyboard.h>
+#include <beige/mouse.h>
+#include <beige/char.h>
 }
 
 using namespace VMManager;
@@ -72,12 +72,12 @@ using namespace VMManager;
 VMManagerSystem::VMManagerSystem(const QString &sysconfig_file)
 {
 
-    // The 86Box configuration file
+    // The Beige configuration file
     config_file = QFileInfo(sysconfig_file);
     // The default name of the system. This is the name of the directory
-    // that contains the 86box configuration file
+    // that contains the beige configuration file
     config_name = config_file.dir().dirName();
-    // The full path of the directory that contains the 86box configuration file
+    // The full path of the directory that contains the beige configuration file
     config_dir = shortened_dir = config_file.dir().absolutePath();
     process_status             = ProcessStatus::Stopped;
     // In the configuration file the UUID is used as a unique value
@@ -101,7 +101,7 @@ VMManagerSystem::VMManagerSystem(const QString &sysconfig_file)
     settingsOnly    = false;
     window_obscured = false;
 
-    find86BoxBinary();
+    findBeigeBinary();
     platform = QApplication::platformName();
     process  = new QProcess();
     process->setInputChannelMode(QProcess::ForwardedInputChannel);
@@ -227,7 +227,7 @@ VMManagerSystem::getScreenshots()
 void
 VMManagerSystem::loadSettings()
 {
-    // First, load the information from the 86box.cfg
+    // First, load the information from the beige.cfg
     QSettings settings(config_file.filePath(), QSettings::IniFormat);
     if (settings.status() != QSettings::NoError)
         qWarning() << "Error loading" << config_file.path() << " status:" << settings.status();
@@ -388,22 +388,22 @@ VMManagerSystem::getCategory(const QString &category) const
 }
 
 void
-VMManagerSystem::find86BoxBinary()
+VMManagerSystem::findBeigeBinary()
 {
     // We'll use our own self to launch the VMs
     main_binary = QFileInfo(QCoreApplication::applicationFilePath());
 }
 
 bool
-VMManagerSystem::has86BoxBinary()
+VMManagerSystem::hasBeigeBinary()
 {
     return main_binary.exists();
 }
 
 void
-VMManagerSystem::launch86Box(bool settings)
+VMManagerSystem::launchBeige(bool settings)
 {
-    if (!has86BoxBinary()) {
+    if (!hasBeigeBinary()) {
         qWarning("No binary found! returning");
         return;
     }
@@ -477,13 +477,13 @@ VMManagerSystem::launch86Box(bool settings)
 void
 VMManagerSystem::startButtonPressed()
 {
-    launch86Box(false);
+    launchBeige(false);
 }
 
 void
 VMManagerSystem::launchSettings()
 {
-    launch86Box(true);
+    launchBeige(true);
 }
 
 void
@@ -1146,7 +1146,7 @@ void
 VMManagerSystem::setProcessEnvVars()
 {
     QProcessEnvironment env          = QProcessEnvironment::systemEnvironment();
-    QString             env_var_name = (socket_server_type == VMManagerServerSocket::ServerType::Standard) ? "VMM_86BOX_SOCKET" : "86BOX_MANAGER_SOCKET";
+    QString             env_var_name = (socket_server_type == VMManagerServerSocket::ServerType::Standard) ? "VMM_BEIGE_SOCKET" : "BEIGE_MANAGER_SOCKET";
     env.insert(env_var_name, socket_server->getSocketPath());
     process->setProcessEnvironment(env);
 }

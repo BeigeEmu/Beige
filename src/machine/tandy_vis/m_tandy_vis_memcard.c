@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the Tandy VIS memory card interface and the
  *          Dallas DS6417 CyberCard used as its memory card.
@@ -50,13 +50,13 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/nvr.h>
-#include <86box/plat.h>
-#include <86box/machine.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/nvr.h>
+#include <beige/plat.h>
+#include <beige/machine.h>
+#include <beige/plat_unused.h>
 
 #ifdef ENABLE_TVIS_MEMCARD_LOG
 int tvis_memcard_do_log = ENABLE_TVIS_MEMCARD_LOG;

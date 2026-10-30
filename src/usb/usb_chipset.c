@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The southbridges' USB function behind upstream 86Box's usb.h
  *             interface (usb_device, uhci_update_io_mapping(),
@@ -21,12 +21,12 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/plat_unused.h>
-#include <86box/usb.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/plat_unused.h>
+#include <beige/usb.h>
+#include <beige/usb_next.h>
 
 static uhci_t *
 as_uhci(usb_t *dev)

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Bochs VBE SVGA emulation.
  *
@@ -29,19 +29,19 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_svga_render.h>
-#include <86box/pci.h>
-#include <86box/plat_unused.h>
-#include <86box/i2c.h>
-#include <86box/vid_ddc.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
+#include <beige/pci.h>
+#include <beige/plat_unused.h>
+#include <beige/i2c.h>
+#include <beige/vid_ddc.h>
 
 #define VBE_DISPI_BANK_SIZE_KB           64
 #define VBE_DISPI_BANK_GRANULARITY_KB    32

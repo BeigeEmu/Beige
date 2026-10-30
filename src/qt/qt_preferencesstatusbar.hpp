@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: Preferences > Status bar -- the order of the icon groups at the bottom left of the
+ * Beige: Preferences > Status bar -- the order of the icon groups at the bottom left of the
  * main window.
  */
 #ifndef QT_PREFERENCESSTATUSBAR_HPP

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the 8514/A-compatible Mach8 and Mach32 graphics
  *          chips from ATI for the ISA/VLB/MCA/PCI buses.
@@ -25,29 +25,29 @@
 #include <wchar.h>
 #include <stdatomic.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/log.h>
-#include <86box/mem.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/log.h>
+#include <beige/mem.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/machine.h>
-#include <86box/mca.h>
-#include <86box/pci.h>
-#include <86box/rom.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/i2c.h>
-#include <86box/vid_ddc.h>
-#include <86box/vid_8514a.h>
+#include <beige/timer.h>
+#include <beige/machine.h>
+#include <beige/mca.h>
+#include <beige/pci.h>
+#include <beige/rom.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/i2c.h>
+#include <beige/vid_ddc.h>
+#include <beige/vid_8514a.h>
 
-#include <86box/vid_xga.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_svga_render.h>
-#include <86box/vid_ati_eeprom.h>
-#include <86box/vid_ati_mach8.h>
+#include <beige/vid_xga.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
+#include <beige/vid_ati_eeprom.h>
+#include <beige/vid_ati_mach8.h>
 
 #define BIOS_MACH8_VGA_ROM_PATH  "roms/video/mach8/BIOS.BIN"
 #define BIOS_MACH32_ISA_ROM_PATH "roms/video/mach32/ATi Mach32 Graphics Pro ISA.BIN"
@@ -3023,7 +3023,7 @@ mach_in(uint16_t addr, void *priv)
                        previously always-on regardless of card variant. Scoped the real-hardware-
                        confirmed behavior to ATI_GRAPHICS_ULTRA only; Mach32 (ATI_68800_TYPE) keeps
                        the original forced behavior since nobody has verified that variant against
-                       real hardware yet - see INBOARD_86BOX_PORT_PLAN.md for the full register
+                       real hardware yet - see INBOARD_BEIGE_PORT_PLAN.md for the full register
                        survey (0xA0/0xB0/0xBD all showed this same pattern; 0xAA, not forced,
                        matched real hardware exactly, confirming the methodology). */
                     temp = mach->regs[0xa0];

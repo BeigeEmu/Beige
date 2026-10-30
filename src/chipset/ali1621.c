@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the ALi M1621/2 CPU-to-PCI Bridge.
  *
@@ -19,20 +19,20 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
 
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
-#include <86box/smram.h>
-#include <86box/spd.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
+#include <beige/smram.h>
+#include <beige/spd.h>
 
-#include <86box/agpgart.h>
-#include <86box/chipset.h>
+#include <beige/agpgart.h>
+#include <beige/chipset.h>
 
 typedef struct ali1621_t {
     uint8_t pci_slot;

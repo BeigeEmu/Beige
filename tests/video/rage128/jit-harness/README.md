@@ -11,7 +11,7 @@ run reference-only checks and print ordered checksums. Exit zero from the
 fuzz gate means the selected checks pass.
 
 The harness includes the device and emitter headers directly from
-`../../../../src/include/86box/`, including `vid_ati_rage128.h`,
+`../../../../src/include/beige/`, including `vid_ati_rage128.h`,
 `vid_ati_rage128_codegen_arm64.h`, and `vid_ati_rage128_codegen_x86_64.h`.
 There are no vendored header copies. The C reference is a hand-mirrored copy
 of the interpreter and sampler.

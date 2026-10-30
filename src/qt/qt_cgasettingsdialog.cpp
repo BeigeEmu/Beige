@@ -4,9 +4,9 @@
 #include <QPushButton>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/plat.h>
-#include <86box/vid_cga_comp.h>
+#include <beige/beige.h>
+#include <beige/plat.h>
+#include <beige/vid_cga_comp.h>
 }
 
 CGASettingsDialog::CGASettingsDialog(QWidget *parent)

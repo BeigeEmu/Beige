@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  The PC Card controller (src/pcmcia/pcic_pd6722.c) against a
+ * Beige  The PC Card controller (src/pcmcia/pcic_pd6722.c) against a
  *             fake card, fake I/O space, memory map and PIC: what a socket
  *             services driver does -- identify the chip, find the card, power
  *             it, open a memory window onto its attribute memory and an I/O
@@ -13,14 +13,14 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/pcmcia.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/pcmcia.h>
+#include <beige/plat_unused.h>
 
 static int checks, failures;
 #define CHECK(c, ...)                                     \

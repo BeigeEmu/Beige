@@ -2,10 +2,10 @@
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/nv/vid_nv_rivatimer.h>
+#include <beige/timer.h>
+#include <beige/nv/vid_nv_rivatimer.h>
 
 uint64_t TIMER_USEC;
 uint64_t timer_target;

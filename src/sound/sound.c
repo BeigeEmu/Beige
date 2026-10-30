@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Sound emulation core.
  *
@@ -24,19 +24,19 @@
 #include <string.h>
 #define HAVE_STDARG_H
 
-#include <86box/86box.h>
-#include <86box/cdrom.h>
-#include <86box/device.h>
-#include <86box/midi.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/snd_ac97.h>
-#include <86box/timer.h>
-#include <86box/snd_mpu401.h>
-#include <86box/sound.h>
-#include <86box/fdd_audio.h>
-#include <86box/hdd_audio.h>
-#include <86box/automation.h>
+#include <beige/beige.h>
+#include <beige/cdrom.h>
+#include <beige/device.h>
+#include <beige/midi.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/snd_ac97.h>
+#include <beige/timer.h>
+#include <beige/snd_mpu401.h>
+#include <beige/sound.h>
+#include <beige/fdd_audio.h>
+#include <beige/hdd_audio.h>
+#include <beige/automation.h>
 
 typedef struct {
     const device_t *device;
@@ -707,7 +707,7 @@ sound_add_handler(void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv),
     sound_handlers_num++;
 }
 
-/* 86Box-Next: lets a hot-pluggable device that is closed and opened again
+/* Beige: lets a hot-pluggable device that is closed and opened again
    without a hard reset (which is what clears the table) find its handler
    still there instead of adding a second one. */
 int
@@ -720,7 +720,7 @@ sound_has_handler(void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv),
     return 0;
 }
 
-/* 86Box-Next: take a handler out, for a device closed without a hard reset (a
+/* Beige: take a handler out, for a device closed without a hard reset (a
    hot-unplugged parallel port sound device): the table would otherwise call it
    with its freed state.  Not there (the table was cleared by a reset): nothing. */
 static void

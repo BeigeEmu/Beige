@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Chips & Technologies 82C425 display controller emulation,
  *          with support for 640x200 LCD and SMARTMAP text contrast
@@ -55,15 +55,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
 #include "cpu.h"
-#include <86box/video.h>
-#include <86box/vid_cga.h>
-#include <86box/plat_unused.h>
+#include <beige/video.h>
+#include <beige/vid_cga.h>
+#include <beige/plat_unused.h>
 
 #define F82C425_XSIZE 640
 #define F82C425_YSIZE 200

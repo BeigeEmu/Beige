@@ -1,5 +1,5 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator.
+ * Beige    A hypervisor and IBM PC system emulator.
  *
  * Adaptec AIC-6360: AHA-1520A and Sound Blaster 16 SCSI-2 interface.
  *
@@ -7,7 +7,7 @@
  * use programmed I/O; the SB16 interface has neither DMA nor a boot ROM.
  * Targets remain connected and negotiate asynchronous, narrow transfers.
  *
- * 86Box-Next: the chip on its own (aic6360_chip_init()) for a board that maps
+ * Beige: the chip on its own (aic6360_chip_init()) for a board that maps
  * its registers and wires its interrupt itself -- the APA-1460 PC Card
  * (src/pcmcia/scsi_apa1460.c).
  *
@@ -17,15 +17,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pic.h>
-#include <86box/rom.h>
-#include <86box/timer.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h>
-#include <86box/scsi_aic6360.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
+#include <beige/rom.h>
+#include <beige/timer.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/scsi_aic6360.h>
 
 #define AIC6360_ROM "roms/scsi/adaptec/aic6360-v1-20l.bin"
 

@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The hashes and ciphers the ISP's authentication, encryption
  *             and logins need: MD4 and DES for MS-CHAP, MD5 and SHA-1/2/3

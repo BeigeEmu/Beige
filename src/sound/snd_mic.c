@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: the host's microphone, for a voice modem's handset
+ * Beige: the host's microphone, for a voice modem's handset
  * (char_modem.c): OpenAL capture, 8000 Hz mono 16-bit, opened while a
  * handset is off hook.  Builds without OpenAL have no microphone, and the
  * handset only listens.
@@ -11,8 +11,8 @@
  */
 #include <stddef.h>
 #include <stdint.h>
-#include <86box/86box.h>
-#include <86box/snd_mic.h>
+#include <beige/beige.h>
+#include <beige/snd_mic.h>
 
 #ifdef USE_OPENAL_MIC
 /* As openal.c: OpenAL is linked in, not imported. */

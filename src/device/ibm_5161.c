@@ -1,5 +1,5 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
@@ -15,18 +15,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/apm.h>
-#include <86box/dma.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/timer.h>
-#include <86box/pit.h>
-#include <86box/plat_unused.h>
-#include <86box/port_92.h>
-#include <86box/machine.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/apm.h>
+#include <beige/dma.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/timer.h>
+#include <beige/pit.h>
+#include <beige/plat_unused.h>
+#include <beige/port_92.h>
+#include <beige/machine.h>
 
 typedef struct ibm_5161_t {
     uint8_t regs[8];

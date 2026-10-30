@@ -1,5 +1,5 @@
-# 86Box-Next: the Roland Sound Canvas MIDI device's 88emu glue (src/sound/emu88):
-# the board catalogue, ROM status, and -- with BOX86NEXT_SC_ROMS pointing at a
+# Beige: the Roland Sound Canvas MIDI device's 88emu glue (src/sound/emu88):
+# the board catalogue, ROM status, and -- with BEIGE_SC_ROMS pointing at a
 # folder of dumps -- booting an SC-55mkII, its sound, display and power switch.
 # No test framework; non-zero on failure.
 if(BUILD_TESTING AND SOUNDCANVAS)

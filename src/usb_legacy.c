@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          UHCI legacy keyboard support, written from the Intel Universal
  *          Host Controller Interface (UHCI) Design Guide Revision 1.1
@@ -24,10 +24,10 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/mem.h>
-#include <86box/device.h>
-#include <86box/usb.h>
+#include <beige/beige.h>
+#include <beige/mem.h>
+#include <beige/device.h>
+#include <beige/usb.h>
 
 /* LEGSUP, PCI configuration C0h-C1h of the UHCI function (UHCI 1.1
    s5.2.1, p. 39-40 / PDF 45-46; PIIX4 290562-001 s6.1.12, p. 107-108 /

@@ -1,4 +1,4 @@
-Source: 86box
+Source: beige
 Section: otherosfs
 Priority: optional
 Maintainer: Jasmine Iwanek <jriwanek@gmail.com>
@@ -19,17 +19,17 @@ Build-Depends: cmake (>= 3.21),
                qt6-base-private-dev,
                libserialport-dev
 Standards-Version: 4.6.0
-Homepage: https://86box.net/
-#Vcs-Browser: https://salsa.debian.org/debian/86box
-#Vcs-Git: https://salsa.debian.org/debian/86box.git
+Homepage: https://beige.net/
+#Vcs-Browser: https://salsa.debian.org/debian/beige
+#Vcs-Git: https://salsa.debian.org/debian/beige.git
 Rules-Requires-Root: no
 
-Package: 86box
+Package: beige
 Architecture: amd64 arm64
 Depends: ${shlibs:Depends},
          ${misc:Depends},
 Recommends: libpcap0.8-dev
 Description: An emulator for classic IBM PC clones
-             86Box is a low level x86 emulator that runs older operating systems and software
+             Beige is a low level x86 emulator that runs older operating systems and software
              designed for IBM PC systems and compatibles from 1981 through
              fairly recent system designs based on the PCI bus.

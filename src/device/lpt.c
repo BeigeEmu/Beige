@@ -8,20 +8,20 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/fifo.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/lpt.h>
-#include <86box/pic.h>
-#include <86box/sound.h>
-#include <86box/thread.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/plat_fallthrough.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/fifo.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/lpt.h>
+#include <beige/pic.h>
+#include <beige/sound.h>
+#include <beige/thread.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/plat_fallthrough.h>
 
 #define LPT_SPINLOOP_THRESHOLD 125
 
@@ -1280,7 +1280,7 @@ static void
 lpt_reset(void *priv)
 {
     lpt_t *dev = (lpt_t *) priv;
-    /* 86Box-Next: the port's wiring as its owner left it (see below). */
+    /* Beige: the port's wiring as its owner left it (see below). */
     const lpt_t wired = *dev;
 
     if (lpt_ports[dev->id].enabled)
@@ -1327,7 +1327,7 @@ lpt_reset(void *priv)
         memcpy(dev, init, sizeof(lpt_t));
         lpt_copy_host_state(dev, &temp);
 
-        /* 86Box-Next: but keep the address, IRQ, DMA and modes the port had before the
+        /* Beige: but keep the address, IRQ, DMA and modes the port had before the
            reset: those are its owner's -- a Super I/O sets them, and may have just turned
            the port off in its own reset, which runs first (the W83877's does). Put back at
            init's 378h, the port answered there while the Super I/O had it off, and the AOpen

@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             A high-speed (USB 2.0) device on a full-speed (USB 1.1) port.
  *
@@ -15,7 +15,7 @@
  *             later.  See COPYING for more information.
  */
 #include <stdint.h>
-#include <86box/usb_next.h>
+#include <beige/usb_next.h>
 
 #define DESC_ENDPOINT 5
 #define EP_ISO        1

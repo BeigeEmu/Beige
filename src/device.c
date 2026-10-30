@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the generic device interface to handle
  *          all devices attached to the emulator.
@@ -45,16 +45,16 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/ini.h>
-#include <86box/config.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/mem.h>
-#include <86box/plat.h>
-#include <86box/rom.h>
-#include <86box/sound.h>
-#include <86box/ui.h>
+#include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/config.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/mem.h>
+#include <beige/plat.h>
+#include <beige/rom.h>
+#include <beige/sound.h>
+#include <beige/ui.h>
 
 #define DEVICE_MAX 512 /* max # of devices */
 
@@ -628,7 +628,7 @@ device_close_by_flags_inst(uint32_t match_flags, int inst)
     }
 }
 
-/* 86Box-Next: whether the device whose init gave priv is still open, and
+/* Beige: whether the device whose init gave priv is still open, and
    closing just that one -- for a hot-unpluggable device that added a helper
    device (an OPL chip) and has to take it with it.  A hard reset closes the
    helper first (it was added later), so its owner finds it gone. */
@@ -726,7 +726,7 @@ static const device_config_bios_t *
 device_get_bios(const device_t *dev, const char *internal_name)
 {
     if (internal_name == NULL) {
-        fatal("Failed to get the default BIOS for this device, please update your ROM set and contact 86Box support if it still occurs\n");
+        fatal("Failed to get the default BIOS for this device, please update your ROM set and contact Beige support if it still occurs\n");
         return NULL;
     }
 

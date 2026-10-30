@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the SiS 5581/5582 Pentium PCI/ISA Chipset.
  *
@@ -19,30 +19,30 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/mem.h>
-#include <86box/nvr.h>
-#include <86box/apm.h>
-#include <86box/acpi.h>
-#include <86box/keyboard.h>
-#include <86box/hdd.h>
-#include <86box/hdc.h>
-#include <86box/hdc_ide.h>
-#include <86box/hdc_ide_sff8038i.h>
-#include <86box/pci.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/pit_fast.h>
-#include <86box/plat.h>
-#include <86box/plat_unused.h>
-#include <86box/port_92.h>
-#include <86box/smram.h>
-#include <86box/spd.h>
-#include <86box/sis_55xx.h>
-#include <86box/chipset.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/mem.h>
+#include <beige/nvr.h>
+#include <beige/apm.h>
+#include <beige/acpi.h>
+#include <beige/keyboard.h>
+#include <beige/hdd.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/hdc_ide_sff8038i.h>
+#include <beige/pci.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/pit_fast.h>
+#include <beige/plat.h>
+#include <beige/plat_unused.h>
+#include <beige/port_92.h>
+#include <beige/smram.h>
+#include <beige/spd.h>
+#include <beige/sis_55xx.h>
+#include <beige/chipset.h>
 
 #ifdef ENABLE_SIS_5581_LOG
 int sis_5581_do_log = ENABLE_SIS_5581_LOG;

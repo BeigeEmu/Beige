@@ -15,20 +15,20 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/filters.h>
-#include <86box/io.h>
-#include <86box/midi.h>
-#include <86box/pic.h>
-#include <86box/snd_azt2316a.h>
-#include <86box/snd_azt2320.h>
-#include <86box/sound.h>
-#include <86box/timer.h>
-#include <86box/snd_sb.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/filters.h>
+#include <beige/io.h>
+#include <beige/midi.h>
+#include <beige/pic.h>
+#include <beige/snd_azt2316a.h>
+#include <beige/snd_azt2320.h>
+#include <beige/sound.h>
+#include <beige/timer.h>
+#include <beige/snd_sb.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
 #include "cpu.h"
 
 /* NON-PCM SAMPLE FORMATS */

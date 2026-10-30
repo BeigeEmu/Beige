@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          The SiS 85C405/406/411/420/431 EISA chipset for the 386 and
  *          486. Five parts, two of which take software:
@@ -41,22 +41,22 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/dma.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/pit_fast.h>
-#include <86box/nmi.h>
-#include <86box/nvr.h>
-#include <86box/eisa.h>
-#include <86box/machine.h>
-#include <86box/plat_unused.h>
-#include <86box/chipset.h>
+#include <beige/timer.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/pit_fast.h>
+#include <beige/nmi.h>
+#include <beige/nvr.h>
+#include <beige/eisa.h>
+#include <beige/machine.h>
+#include <beige/plat_unused.h>
+#include <beige/chipset.h>
 
 #ifdef ENABLE_SIS_85C411_LOG
 int sis_85c411_do_log = ENABLE_SIS_85C411_LOG;
@@ -559,7 +559,7 @@ sis_85c411_init(UNUSED(const device_t *info))
     sis_85c411_inst = dev;
 
     /* The 85C406's EISA extensions to the DMA controllers and the two
-       interrupt controllers. 86Box already models the parts; what the
+       interrupt controllers. Beige already models the parts; what the
        chip adds is that they are switched on. */
     dma_set_params(1, 0xffffffff);
     dma_ext_mode_init();

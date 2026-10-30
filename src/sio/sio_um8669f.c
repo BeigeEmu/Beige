@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the UMC UM8669F Super I/O chip.
  *
@@ -51,21 +51,21 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/pci.h>
-#include <86box/lpt.h>
-#include <86box/serial.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/gameport.h>
-#include <86box/hdc.h>
-#include <86box/isapnp.h>
-#include <86box/hdc_ide.h>
-#include <86box/sio.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/pci.h>
+#include <beige/lpt.h>
+#include <beige/serial.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/gameport.h>
+#include <beige/hdc.h>
+#include <beige/isapnp.h>
+#include <beige/hdc_ide.h>
+#include <beige/sio.h>
+#include <beige/plat_unused.h>
 
 /* Real chips don't have a PnP ROM and instead rely on the BIOS going in blind.
    We create a fake ROM here (with values based on the IT8671F) to delegate

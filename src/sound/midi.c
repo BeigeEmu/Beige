@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          MIDI device core module.
  *
@@ -22,11 +22,11 @@
 #include <string.h>
 #include <wchar.h>
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/midi.h>
-#include <86box/sound.h>
-#include <86box/plat.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/midi.h>
+#include <beige/sound.h>
+#include <beige/plat.h>
 
 #define MIDI_SYSEX_MAX_ITERATIONS 1000
 #define MIDI_SYSEX_TIMEOUT_MS 5000
@@ -434,7 +434,7 @@ midi_in_handler(int set,
         temp->remain = remain;
         temp->priv   = priv;
 
-        /* 86Box-Next: linked both ways -- a second handler was left out of
+        /* Beige: linked both ways -- a second handler was left out of
            the list (no next), and removing one only worked for the first. */
         if (mih_last == NULL)
             mih_first = mih_last = temp;

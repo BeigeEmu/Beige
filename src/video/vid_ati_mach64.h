@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATi Mach64 graphics card emulation headers.
  *          The ATi Mach64 is a 1994 Windows 2D accelerator.
@@ -28,25 +28,25 @@
 #include <wchar.h>
 #include <stdatomic.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/pci.h>
-#include <86box/pic.h>
-#include <86box/rom.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/i2c.h>
-#include <86box/vid_ddc.h>
-#include <86box/vid_xga.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_svga_render.h>
-#include <86box/vid_ati_eeprom.h>
-#include <86box/bswap.h>
+#include <beige/timer.h>
+#include <beige/pci.h>
+#include <beige/pic.h>
+#include <beige/rom.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/i2c.h>
+#include <beige/vid_ddc.h>
+#include <beige/vid_xga.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
+#include <beige/vid_ati_eeprom.h>
+#include <beige/bswap.h>
 
 #ifdef CLAMP
 #    undef CLAMP
@@ -62,16 +62,16 @@
 #define BIOS_ROMVT_PATH               "roms/video/mach64/mach64vt-660c60c135839345779942.bin"
 #define BIOS_ROMVT2_PATH              "roms/video/mach64/atimach64vt2pci.bin"
 #define BIOS_ROMGTB_PATH              "roms/video/mach64/ARS2D.bin"
-/* 86Box-Next: 3D Rage IIC PCI BIOSes (PCI ID 4756h), dumped from 27C512 EPROMs. */
+/* Beige: 3D Rage IIC PCI BIOSes (PCI ID 4756h), dumped from 27C512 EPROMs. */
 #define BIOS_RAGE2C_61801_PATH        "roms/video/mach64/rage2c_pci_113-61801-101.bin"
 #define BIOS_RAGE2C_38816_PATH        "roms/video/mach64/rage2c_pci_113-38816-100.bin"
-/* 86Box-Next: 3D Rage Pro (AGP, PCI ID GB, 4742h) BIOSes: 32K images, two from
+/* Beige: 3D Rage Pro (AGP, PCI ID GB, 4742h) BIOSes: 32K images, two from
    27C512 EPROMs (lower half), two read out as 32K. */
 #define BIOS_RAGEPRO_TURBO_PATH       "roms/video/mach64/ragepro_agp_turbo_3.091.bin"
 #define BIOS_RAGEPRO_49801_2000_PATH  "roms/video/mach64/ragepro_agp_113-49801-101_2000.bin"
 #define BIOS_RAGEPRO_49801_1998_PATH  "roms/video/mach64/ragepro_agp_113-49801-101_1998.bin"
 #define BIOS_RAGEPRO_40212_PATH       "roms/video/mach64/ragepro_agp_113-40212-103.bin"
-/* 86Box-Next: 3D Rage Pro PCI (PQFP, PCI ID GP, 4750h), SGRAM: ATI 113-41901-104,
+/* Beige: 3D Rage Pro PCI (PQFP, PCI ID GP, 4750h), SGRAM: ATI 113-41901-104,
    BK3.9.0/3.077, 1997/10/20 ("MACH64GPPCIMTSGU"), read out as 32K. */
 #define BIOS_RAGEPRO_PCI_41901_PATH   "roms/video/mach64/ragepro_pci_113-41901-104.bin"
 
@@ -117,9 +117,9 @@ enum {
 
 #define MACH64_FLAG_ONBOARD (1 << 19)
 #define MACH64_FLAG_DRAM    (1 << 17) /* the board's memory is DRAM (256Kx16), not VRAM */
-#define MACH64_FLAG_RAGE2C  (1 << 20) /* 86Box-Next: 3D Rage IIC, the GT-B under PCI ID GV (4756h) */
-#define MACH64_FLAG_RAGEPRO (1 << 21) /* 86Box-Next: 3D Rage Pro, the GT-B core plus its own setup engine, bus master and AGP */
-#define MACH64_FLAG_PQFP    (1 << 22) /* 86Box-Next: the Rage Pro's PCI PQFP package, PCI ID GP (4750h) */
+#define MACH64_FLAG_RAGE2C  (1 << 20) /* Beige: 3D Rage IIC, the GT-B under PCI ID GV (4756h) */
+#define MACH64_FLAG_RAGEPRO (1 << 21) /* Beige: 3D Rage Pro, the GT-B core plus its own setup engine, bus master and AGP */
+#define MACH64_FLAG_PQFP    (1 << 22) /* Beige: the Rage Pro's PCI PQFP package, PCI ID GP (4750h) */
 #define MACH64_PCI_IOCONFIG 0x40        // "User Defined Configuration"
 
 typedef struct mach64_3d_t     mach64_3d_t;
@@ -151,8 +151,8 @@ typedef struct mach64_t {
     int     isa_irq_raised;
 
     uint8_t on_board;
-    uint8_t ragepro; /* 86Box-Next: 3D Rage Pro identity, setup engine and bus master */
-    uint8_t agp;     /* 86Box-Next: on the AGP: its capability and timings */
+    uint8_t ragepro; /* Beige: 3D Rage Pro identity, setup engine and bus master */
+    uint8_t agp;     /* Beige: on the AGP: its capability and timings */
 
     uint8_t pci_regs[256];
     uint8_t int_line;
@@ -198,7 +198,7 @@ typedef struct mach64_t {
     uint32_t dp_pix_width;
     uint32_t dp_src;
     uint32_t dp_set_gui_engine;
-    uint32_t usr_dst_pitch; /* 86Box-Next: USR_DST_PITCH (Rage Pro), DP_SET_GUI_ENGINE's pitch 0 */
+    uint32_t usr_dst_pitch; /* Beige: USR_DST_PITCH (Rage Pro), DP_SET_GUI_ENGINE's pitch 0 */
 
     uint32_t dst_bres_lnth;
     uint32_t dst_bres_dec;
@@ -349,7 +349,7 @@ typedef struct mach64_t {
     uint32_t config_chip_id;
     uint32_t block_decoded_io;
     int      use_block_decoded_io;
-    uint16_t fixed_io; /* 86Box-Next: block I/O base pinned for software that hard-codes it (0 = BIOS) */
+    uint16_t fixed_io; /* Beige: block I/O base pinned for software that hard-codes it (0 = BIOS) */
 
     int     pll_addr;
     uint8_t pll_regs[64];
@@ -412,7 +412,7 @@ typedef struct mach64_t {
     uint8_t          genena;        /* 46E8h */
     uint8_t          genvs;         /* 102h */
 
-    /* 86Box-Next: the 3D Rage Pro's bus master and its own block 1
+    /* Beige: the 3D Rage Pro's bus master and its own block 1
        registers (vid_ati_mach64_ragepro.c). */
     struct {
         uint32_t blk1[256];     /* block 1 as it reads back, for the Rage Pro's registers */
@@ -543,7 +543,7 @@ void     mach64_wake_fifo_thread(mach64_t *mach64);
 void     mach64_wait_fifo_idle(mach64_t *mach64);
 void     mach64_reset_engine(mach64_t *mach64);
 
-/* 86Box-Next: the 3D Rage Pro (vid_ati_mach64_ragepro.c). Block 1 offsets
+/* Beige: the 3D Rage Pro (vid_ati_mach64_ragepro.c). Block 1 offsets
    are within the 1K block, 0-3FCh; the writes return 0 for a register that
    is not the Rage Pro's own. */
 void     mach64_ragepro_reset(mach64_t *mach64);
@@ -599,7 +599,7 @@ extern mach64_t* reset_state[2];
 
 
 
-/* 86Box-Next: the command FIFO's entries. The GT-B has 48; the Rage Pro's
+/* Beige: the command FIFO's entries. The GT-B has 48; the Rage Pro's
    GUI_CNTL CMDFIFO_SIZE_MODE (1:0) makes it 192 (0, the default), 128 or 64
    (the DRI driver's mach64_drv.h), and its Direct3D HAL waits for 128 free
    in GUI_STAT. */

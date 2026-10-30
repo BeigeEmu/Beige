@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Base file for emulation of NVidia video cards.
  *
@@ -24,11 +24,11 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #ifndef RELEASE_BUILD
-#include <86box/device.h>
+#include <beige/device.h>
 #endif
-#include <86box/log.h>
+#include <beige/log.h>
 
 // Common logging
 /* Off unless built with ENABLE_NV_LOG: the driver touches MMIO constantly. */

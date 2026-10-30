@@ -10,14 +10,14 @@
 #endif
 #include <fluidsynth.h>
 
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/device.h>
-#include <86box/midi.h>
-#include <86box/thread.h>
-#include <86box/sound.h>
-#include <86box/plat_unused.h>
-#include <86box/plat.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/device.h>
+#include <beige/midi.h>
+#include <beige/thread.h>
+#include <beige/sound.h>
+#include <beige/plat_unused.h>
+#include <beige/plat.h>
 
 #define BUFFER_SEGMENTS            10
 

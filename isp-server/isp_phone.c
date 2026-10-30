@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The status page's phone (isp_phone.h).  The page opens a
  *             WebSocket to /api/phone; this takes it over and is a
@@ -56,7 +56,7 @@ typedef int SOCKET;
 #    define SOCK_INPROGRESS EINPROGRESS
 #    define sock_close(s)   close(s)
 #endif
-#include <86box/modem_voice.h>
+#include <beige/modem_voice.h>
 #include "isp_plat.h"
 #include "isp_srv.h"
 #include "isp_phone.h"

@@ -11,11 +11,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/mem.h>
-#include <86box/plat.h>
-#include <86box/plat_unused.h>
+#include <beige/mem.h>
+#include <beige/plat.h>
+#include <beige/plat_unused.h>
 
 #include "codegen.h"
 #include "codegen_allocator.h"

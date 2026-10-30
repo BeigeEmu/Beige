@@ -62,7 +62,7 @@ def testcase(a, root, case):
         run(["mcopy", "-o", "-i", image, root / name, "::" + name])
     run(["mcopy", "-o", "-i", image, driver, "::" + a.driver_filename])
     medium = root / ("test.iso" if media == "iso" else media + ".cue")
-    (dest / "86box.cfg").write_text(f"""[General]
+    (dest / "beige.cfg").write_text(f"""[General]
 vid_renderer = qt_software
 [Machine]
 machine = pb430
@@ -103,7 +103,7 @@ base = 0{base}
     complete = False
     with (dest / "console.log").open("wb") as log:
         proc = subprocess.Popen([str(a.emulator), "-N", "-O", str(global_cfg), "-P", str(dest),
-                                 "-R", str(a.roms), "-L", str(dest / "86box.log")],
+                                 "-R", str(a.roms), "-L", str(dest / "beige.log")],
                                 env=env, stdout=log, stderr=log)
         try:
             while proc.poll() is None and time.monotonic() - start < a.timeout:

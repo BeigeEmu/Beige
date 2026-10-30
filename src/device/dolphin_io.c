@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Midway "Dolphin" I/O board, ISA variant, of Midway
  *             TouchMaster II (FreeBSD 3.2, 2000-2001): a 64K memory window
@@ -41,17 +41,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/pic.h>
-#include <86box/mem.h>
-#include <86box/nvr.h>
-#include <86box/plat.h>
-#include <86box/plat_unused.h>
-#include <86box/at88sc153.h>
-#include <86box/dolphin_keygen.h>
-#include <86box/dolphin_io.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/pic.h>
+#include <beige/mem.h>
+#include <beige/nvr.h>
+#include <beige/plat.h>
+#include <beige/plat_unused.h>
+#include <beige/at88sc153.h>
+#include <beige/dolphin_keygen.h>
+#include <beige/dolphin_io.h>
 
 #define DOL_BASE      0xd0000
 #define DOL_SIZE      0x10000

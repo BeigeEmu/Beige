@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of Serial Mouse devices.
  *
@@ -22,13 +22,13 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/serial.h>
-#include <86box/mouse.h>
-#include <86box/plat.h>
-#include <86box/version.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/serial.h>
+#include <beige/mouse.h>
+#include <beige/plat.h>
+#include <beige/version.h>
 
 #define SERMOUSE_PORT 0 /* attach to Serial0 */
 
@@ -690,7 +690,7 @@ ltsermouse_process_command(mouse_t *dev)
             break;
 
         case 0x6b:
-            /* Buttons - 86Box-specific command. */
+            /* Buttons - Beige-specific command. */
             dev->state = dev->but;
             break;
 

@@ -6,7 +6,7 @@
 #include "qt_mediahistorymanager.hpp"
 
 extern "C" {
-#include <86box/86box.h>
+#include <beige/beige.h>
 }
 class QMenu;
 
@@ -17,7 +17,7 @@ public:
 
     void refresh(QMenu *parentMenu);
 
-    // because some 86box C-only code needs to call rdisk and
+    // because some beige C-only code needs to call rdisk and
     // mo eject directly
     static std::shared_ptr<MediaMenu> ptr;
 

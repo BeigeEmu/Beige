@@ -1,6 +1,6 @@
 #include <stdlib.h>
 #include <dlfcn.h>
-#include <86box/plat_dynld.h>
+#include <beige/plat_dynld.h>
 
 void *
 dynld_module(const char *name, dllimp_t *table)

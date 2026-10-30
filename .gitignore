@@ -5,8 +5,8 @@ CMakeFiles
 /build
 *.a
 /src/*.exe
-/src/86Box
-/src/include/86box/version.h
+/src/Beige
+/src/include/beige/version.h
 /src/.vs
 /src/out
 
@@ -53,7 +53,7 @@ CMakeLists.txt.user
 /debian/*.log
 /debian/*.substvars
 /debian/.debhelper
-/debian/86box
+/debian/beige
 /debian/debhelper-build-stamp
 /debian/files
 /obj-*-linux-gnu
@@ -68,26 +68,26 @@ CMakeLists.txt.user
 .idea
 
 # General debugging sessions
-86box.cfg
+beige.cfg
 *.patch
 *.*.orig
 *.*.rej
 
 
-# 86Box-Next local build trees
+# Beige local build trees
 /build-*
 /build*.log
 
-# 86Box-Next build counter (cmake/NextBuildNumber.cmake)
+# Beige build counter (cmake/NextBuildNumber.cmake)
 /.build-number
 
-# 86Box-Next: the vendored 88emu sources (src/sound/emu88/gearmulator) are all
+# Beige: the vendored 88emu sources (src/sound/emu88/gearmulator) are all
 # code -- upstream's RC* above (rc.exe's temporary files) would otherwise hide
 # rcc/, rc4.* and rcp* from git wherever core.ignorecase is on (Windows).
 !/src/sound/emu88/**
 
-# 86Box-Next2: the owner's test rigs (tools/stage-rig.sh, tools/make-release.sh)
+# Beige: the owner's test rigs (tools/stage-rig.sh, tools/make-release.sh)
 /Latest/
 /Releases-archive/
-# 86Box-Next2: the newest build's archives (cmake/LatestVersions.cmake)
+# Beige: the newest build's archives (cmake/LatestVersions.cmake)
 /LatestVersions/

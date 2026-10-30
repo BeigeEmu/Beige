@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Handling of the SCSI controllers.
  *
@@ -22,29 +22,29 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/hdc.h>
-#include <86box/hdd.h>
-#include <86box/plat.h>
-#include <86box/scsi.h>
-#include <86box/sound.h>
-#include <86box/scsi_device.h>
-#include <86box/cdrom.h>
-#include <86box/rdisk.h>
-#include <86box/scsi_disk.h>
-#include <86box/scsi_aha154x.h>
-#include <86box/scsi_aha1740.h>
-#include <86box/scsi_aic6360.h>
-#include <86box/scsi_aic7xxx.h>
-#include <86box/scsi_buslogic.h>
-#include <86box/scsi_ncr5380.h>
-#include <86box/scsi_ncr53c8xx.h>
-#include <86box/scsi_pcscsi.h>
-#include <86box/scsi_qlogic.h>
-#include <86box/scsi_spock.h>
-#include <86box/pcmcia.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/hdc.h>
+#include <beige/hdd.h>
+#include <beige/plat.h>
+#include <beige/scsi.h>
+#include <beige/sound.h>
+#include <beige/scsi_device.h>
+#include <beige/cdrom.h>
+#include <beige/rdisk.h>
+#include <beige/scsi_disk.h>
+#include <beige/scsi_aha154x.h>
+#include <beige/scsi_aha1740.h>
+#include <beige/scsi_aic6360.h>
+#include <beige/scsi_aic7xxx.h>
+#include <beige/scsi_buslogic.h>
+#include <beige/scsi_ncr5380.h>
+#include <beige/scsi_ncr53c8xx.h>
+#include <beige/scsi_pcscsi.h>
+#include <beige/scsi_qlogic.h>
+#include <beige/scsi_spock.h>
+#include <beige/pcmcia.h>
 
 int scsi_card_current[SCSI_CARD_MAX] = { 0, 0, 0, 0 };
 double scsi_bus_speed[SCSI_BUS_MAX] = { 0.0, 0.0, 0.0, 0.0 };

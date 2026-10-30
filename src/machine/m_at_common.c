@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the common initialization functions for
  *          the PC/AT and copatible machines.
@@ -41,24 +41,24 @@
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/dma.h>
-#include <86box/mem.h>
-#include <86box/device.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/fdc_ext.h>
-#include <86box/nvr.h>
-#include <86box/gameport.h>
-#include <86box/keyboard.h>
-#include <86box/lpt.h>
-#include <86box/rom.h>
-#include <86box/hdc.h>
-#include <86box/port_6x.h>
-#include <86box/machine.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/dma.h>
+#include <beige/mem.h>
+#include <beige/device.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/fdc_ext.h>
+#include <beige/nvr.h>
+#include <beige/gameport.h>
+#include <beige/keyboard.h>
+#include <beige/lpt.h>
+#include <beige/rom.h>
+#include <beige/hdc.h>
+#include <beige/port_6x.h>
+#include <beige/machine.h>
 
 void
 machine_at_common_init(const machine_t *model)

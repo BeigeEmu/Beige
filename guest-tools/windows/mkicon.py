@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Make gtagent.ico: the 86Box icon as classic BMP icon images (4, 8 and
+"""Make gtagent.ico: the Beige icon as classic BMP icon images (4, 8 and
 32 bits per pixel), which Windows 95 and NT 4.0 can read -- the emulator's
 own .ico files hold PNG images only.
 
-    mkicon.py <86Box .ico with PNG images> <out .ico> [--win16]
+    mkicon.py <Beige .ico with PNG images> <out .ico> [--win16]
 
 --win16: one 32x32 16-colour image, all Windows 3.x reads.
 """

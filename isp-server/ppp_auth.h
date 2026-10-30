@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The arithmetic of PPP authentication: CHAP's digest with MD5
  *             (RFC 1994) or SHA-1/2/3 (IANA's CHAP algorithms 6 to 12),

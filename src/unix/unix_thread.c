@@ -3,9 +3,9 @@
 #include <time.h>
 #include <pthread.h>
 #include <inttypes.h>
-#include <86box/86box.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
+#include <beige/beige.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
 
 typedef struct event_pthread_t {
     pthread_cond_t  cond;

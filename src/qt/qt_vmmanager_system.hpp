@@ -1,12 +1,12 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
- *          Header for 86Box VM manager system module
+ *          Header for Beige VM manager system module
  *
  * Authors: cold-brewed
  *
@@ -124,7 +124,7 @@ public:
     // True while the process was launched only to show the settings dialog
     [[nodiscard]] bool isSettingsOnly() const;
 public slots:
-    void launch86Box(bool settings = false);
+    void launchBeige(bool settings = false);
     void launchSettings();
     void startButtonPressed();
     void restartButtonPressed();
@@ -196,8 +196,8 @@ private:
     bool settingsOnly;
     bool startServer();
 
-    bool has86BoxBinary();
-    void find86BoxBinary();
+    bool hasBeigeBinary();
+    void findBeigeBinary();
     void setupPaths();
     void setupVars();
     void setProcessEnvVars();

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage 128 Pro -- span JIT host harness.
  *
@@ -140,13 +140,13 @@ dump_block(const char *path, const void *code, int len)
 
 /* The device's own struct definitions (draw state, jit tri, stage
    desc/texctx: the emitters bake offsets from them), through the device
-   header. Types and prototypes only; nothing links against 86Box. */
-#include <86box/86box.h>
-#include <86box/video.h>
-#include <86box/vid_ati_rage128.h>
+   header. Types and prototypes only; nothing links against Beige. */
+#include <beige/beige.h>
+#include <beige/video.h>
+#include <beige/vid_ati_rage128.h>
 
-#include <86box/vid_ati_rage128_codegen_arm64.h>
-#include <86box/vid_ati_rage128_codegen_x86_64.h>
+#include <beige/vid_ati_rage128_codegen_arm64.h>
+#include <beige/vid_ati_rage128_codegen_x86_64.h>
 
 /* Host can execute x86-64 emitter output natively. */
 #if defined(__x86_64__) || defined(_M_X64)

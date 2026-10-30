@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the Winbond W83977 Super I/O Chips.
  *
@@ -16,17 +16,17 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/lpt.h>
-#include <86box/serial.h>
-#include <86box/fdc.h>
-#include <86box/keyboard.h>
-#include <86box/nvr.h>
-#include <86box/plat_unused.h>
-#include <86box/sio.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/lpt.h>
+#include <beige/serial.h>
+#include <beige/fdc.h>
+#include <beige/keyboard.h>
+#include <beige/nvr.h>
+#include <beige/plat_unused.h>
+#include <beige/sio.h>
 
 typedef struct w83977_gpio_t {
     uint8_t       id;

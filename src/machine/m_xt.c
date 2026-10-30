@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of PC and XT machines.
  *
@@ -22,31 +22,31 @@
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/nmi.h>
-#include <86box/timer.h>
-#include <86box/pit.h>
-#include <86box/mem.h>
-#include <86box/device.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/fdc_ext.h>
-#include <86box/lpt.h>
-#include <86box/hdc.h>
-#include <86box/gameport.h>
-#include <86box/serial.h>
-#include <86box/sio.h>
-#include <86box/ibm_5161.h>
-#include <86box/inboard386.h>
-#include <86box/io.h>
-#include <86box/isartc.h>
-#include <86box/keyboard.h>
-#include <86box/rom.h>
-#include <86box/machine.h>
-#include <86box/nvr.h>
-#include <86box/chipset.h>
-#include <86box/port_6x.h>
-#include <86box/video.h>
+#include <beige/beige.h>
+#include <beige/nmi.h>
+#include <beige/timer.h>
+#include <beige/pit.h>
+#include <beige/mem.h>
+#include <beige/device.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/fdc_ext.h>
+#include <beige/lpt.h>
+#include <beige/hdc.h>
+#include <beige/gameport.h>
+#include <beige/serial.h>
+#include <beige/sio.h>
+#include <beige/ibm_5161.h>
+#include <beige/inboard386.h>
+#include <beige/io.h>
+#include <beige/isartc.h>
+#include <beige/keyboard.h>
+#include <beige/rom.h>
+#include <beige/machine.h>
+#include <beige/nvr.h>
+#include <beige/chipset.h>
+#include <beige/port_6x.h>
+#include <beige/video.h>
 
 /* 8088 */
 static void

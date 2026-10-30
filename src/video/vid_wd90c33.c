@@ -1,5 +1,5 @@
 /*
- * 86Box: WD90C33 drawing engine, command buffer and hardware cursor.
+ * Beige: WD90C33 drawing engine, command buffer and hardware cursor.
  *
  * Register definitions: Western Digital WD90C33 data sheet (Advanced
  * Information, 5/27/93), sections 11-13. Video-to-video operations and lines
@@ -11,14 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
 #include "vid_wd90c33.h"
 
 /* Register block 1. */

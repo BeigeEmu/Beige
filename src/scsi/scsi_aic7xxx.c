@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Adaptec's AIC-7xxx SCSI controllers.
  *
@@ -67,26 +67,26 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/ini.h>
-#include <86box/config.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/pci.h>
-#include <86box/device.h>
-#include <86box/plat.h>
-#include <86box/timer.h>
-#include <86box/dma.h>
-#include <86box/nvr.h>
-#include <86box/nmc93cxx.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h>
-#include <86box/pic.h>
-#include <86box/eisa.h>
-#include <86box/fdc.h>
-#include <86box/scsi_aic7xxx.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/config.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/pci.h>
+#include <beige/device.h>
+#include <beige/plat.h>
+#include <beige/timer.h>
+#include <beige/dma.h>
+#include <beige/nvr.h>
+#include <beige/nmc93cxx.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/pic.h>
+#include <beige/eisa.h>
+#include <beige/fdc.h>
+#include <beige/scsi_aic7xxx.h>
+#include <beige/plat_unused.h>
 
 /* Every command, phase change and interrupt is one line. The sequencer and
    the register file are far louder than that, so they are separate: set
@@ -598,7 +598,7 @@ enum {
 #define TGT_DATA_MAX (1024 * 1024)
 
 /* One command a target is holding. A target that disconnects can hold
-   several, so none of this lives in 86Box's per-device state. */
+   several, so none of this lives in Beige's per-device state. */
 typedef struct aic_cmd_t {
     uint8_t  used;
     uint8_t  id;
@@ -725,7 +725,7 @@ typedef struct aic7xxx_t {
     uint8_t    cur_ch;    /* and the channel the connection is on */
     uint8_t    sleepctl;
     uint8_t    must_step;  /* PAUSE was just released: one instruction runs whatever else is pending */
-    uint8_t    timed_dev;  /* a device takes as long over a command as 86Box says it does */
+    uint8_t    timed_dev;  /* a device takes as long over a command as Beige says it does */
     uint8_t    seq_idle;   /* the sequencer was stopped or parked when last looked at */
     double     seq_last;   /* when its clock was last advanced, in microseconds */
     double     seq_credit; /* instructions it is owed */
@@ -1531,7 +1531,7 @@ aic_msgin(aic7xxx_t *dev, const uint8_t *msg, int len, uint8_t after)
     dev->tgt_req   = 1;
 }
 
-/* Run the target's command through 86Box's SCSI layer. */
+/* Run the target's command through Beige's SCSI layer. */
 static void
 aic_cmd_execute(aic7xxx_t *dev, aic_cmd_t *c)
 {
@@ -1775,7 +1775,7 @@ aic_tgt_next(aic7xxx_t *dev)
         }
     }
 
-    /* The device takes as long over the command as 86Box's own model of
+    /* The device takes as long over the command as Beige's own model of
        it says: the seek, the rotation, the transfer off the medium. A
        target that stays connected simply holds the bus with REQ down
        until it has something to say. */
@@ -3507,7 +3507,7 @@ aic_write(aic7xxx_t *dev, uint8_t addr, uint8_t val, int seq)
                    1 us" against "60 us in increments of 4 us", and in
                    EISA mode BOFF also counts the BCLKs it may keep going
                    after a preemption. That is the arbitration interval
-                   86Box has no notion of -- the same one the ESC's bus
+                   Beige has no notion of -- the same one the ESC's bus
                    timeout NMI would need. Register 86h next door,
                    BUSSPD, is different and is acted on: its top two bits
                    are the FIFO threshold. */
@@ -5652,7 +5652,7 @@ aic_init(const device_t *info)
     dev->pci_regs[DEVCONFIG + 3] = 0x00;
 
     /* How long the device itself takes over a command: the seek and the
-       rotation 86Box models for the drive, on every board. */
+       rotation Beige models for the drive, on every board. */
     dev->timed_dev = 1;
 
     if (dev->eisa) {

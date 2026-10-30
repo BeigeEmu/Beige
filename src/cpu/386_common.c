@@ -9,28 +9,28 @@
 #    define INFINITY (__builtin_inff())
 #endif
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/timer.h>
+#include <beige/timer.h>
 #include "x86.h"
 #include "x86seg_common.h"
 #include "x87_sf.h"
 #include "x87.h"
-#include <86box/nmi.h>
-#include <86box/mem.h>
-#include <86box/smram.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/plat.h>
-#include <86box/keyboard.h>
-#include <86box/timer.h>
+#include <beige/nmi.h>
+#include <beige/mem.h>
+#include <beige/smram.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/plat.h>
+#include <beige/keyboard.h>
+#include <beige/timer.h>
 
 #include "x86seg.h"
 #include "386_common.h"
 #include "x86_flags.h"
-#include <86box/plat_unused.h>
+#include <beige/plat_unused.h>
 
 #ifdef USE_DYNAREC
 #    include "codegen.h"
@@ -1554,7 +1554,7 @@ leave_smm(void)
     uint32_t smram_state = smbase + 0x10000;
     uint32_t restart     = 0;
 
-    /* If it's a CPU on which SMM is not supported (or not implemented in 86Box), do nothing. */
+    /* If it's a CPU on which SMM is not supported (or not implemented in Beige), do nothing. */
     if (!is_am486 && !is_pentium && !is_k5 && !is_k6 && !is_p6 && !is_cxsmm)
         return;
 

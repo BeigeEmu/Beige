@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Roland MPU-401 emulation.
  *
@@ -25,18 +25,18 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/machine.h>
-#include <86box/mca.h>
-#include <86box/midi.h>
-#include <86box/pic.h>
-#include <86box/plat.h>
-#include <86box/timer.h>
-#include <86box/snd_mpu401.h>
-#include <86box/sound.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/machine.h>
+#include <beige/mca.h>
+#include <beige/midi.h>
+#include <beige/pic.h>
+#include <beige/plat.h>
+#include <beige/timer.h>
+#include <beige/snd_mpu401.h>
+#include <beige/sound.h>
+#include <beige/plat_unused.h>
 
 static uint32_t MPUClockBase[8] = { 48, 72, 96, 120, 144, 168, 192 };
 static uint8_t  cth_data[16]    = { 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0 };
@@ -1732,7 +1732,7 @@ mpu401_device_add(void)
         device_add(&mpu401_device);
 }
 
-/* 86Box-Next: the standalone MPU-401 fitted, removed or reconfigured from
+/* Beige: the standalone MPU-401 fitted, removed or reconfigured from
    Settings without a hard reset.  ISA only: an MCA card's slot registration
    (mca_add()) stays until the next hard reset, so that takes one. */
 int
@@ -1834,7 +1834,7 @@ mpu401_standalone_close(void *priv)
 {
     mpu_t *mpu = (mpu_t *) priv;
 
-    /* 86Box-Next: also closed without a hard reset (Settings: the standalone
+    /* Beige: also closed without a hard reset (Settings: the standalone
        MPU-401 removed or reconfigured), so take out everything that would
        call it -- harmless at a hard reset, which resets all of it anyway. */
     MPU401_UpdateIRQ(mpu, 0);

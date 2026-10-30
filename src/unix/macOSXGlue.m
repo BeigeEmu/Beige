@@ -1,6 +1,6 @@
 //
 //  macOSXGlue.m
-//  86BOx MacoSx Glue....
+//  beige MacoSx Glue....
 // Todo: so much
 //  Created by Jerome Vernet on 18/11/2021.
 //  Copyright © 2021 Jerome Vernet. All rights reserved.

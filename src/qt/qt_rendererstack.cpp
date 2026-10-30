@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Program settings UI module.
  *
@@ -79,13 +79,13 @@
 #include <png.h>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/video.h>
-#include <86box/guest_tools.h>
-#include <86box/mouse.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/video.h>
+#include <beige/guest_tools.h>
+#include <beige/mouse.h>
 }
 
 struct mouseinputdata {
@@ -135,13 +135,13 @@ RendererStack::RendererStack(QWidget *parent, int monitor_index)
         frameRateTimer->setSingleShot(false);
         frameRateTimer->setInterval(1000);
         connect(frameRateTimer, &QTimer::timeout, [this] {
-            this->setWindowTitle(QObject::tr("86Box-Next2 Monitor #%1").arg(m_monitor_index + 1) + QString(" - ") + (monitors[m_monitor_index].mon_dpms ? tr("Monitor in sleep mode") : tr("%1 Hz").arg(QString::number(monitors[m_monitor_index].mon_actualrenderedframes.load()) + (monitors[m_monitor_index].mon_interlace ? "i" : ""))));
+            this->setWindowTitle(QObject::tr("Beige Monitor #%1").arg(m_monitor_index + 1) + QString(" - ") + (monitors[m_monitor_index].mon_dpms ? tr("Monitor in sleep mode") : tr("%1 Hz").arg(QString::number(monitors[m_monitor_index].mon_actualrenderedframes.load()) + (monitors[m_monitor_index].mon_interlace ? "i" : ""))));
         });
         frameRateTimer->start(1000);
     }
 #if defined __unix__ && !defined __HAIKU__
     memset(auto_mouse_type, 0, sizeof(auto_mouse_type));
-    mousedata.mouse_type = getenv("EMU86BOX_MOUSE");
+    mousedata.mouse_type = getenv("EMUBEIGE_MOUSE");
     if (!mousedata.mouse_type || (mousedata.mouse_type[0] == '\0') || !stricmp(mousedata.mouse_type, "auto")) {
         if (QApplication::platformName().contains("wayland"))
             strcpy(auto_mouse_type, "wayland");
@@ -449,7 +449,7 @@ RendererStack::guestToolsPointerAt(const QPointF &pos)
     }
 }
 
-/* The local files a drag from outside 86Box-Next2 carries; empty if it is
+/* The local files a drag from outside Beige carries; empty if it is
    anything else, or Guest Tools cannot take it now. */
 QStringList
 RendererStack::guestToolsDragFiles(const QDropEvent *event) const

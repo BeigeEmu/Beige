@@ -1,10 +1,10 @@
 /*
-* 86Box    A hypervisor and IBM PC system emulator that specializes in
+* Beige    A hypervisor and IBM PC system emulator that specializes in
 *          running old operating systems and software designed for IBM
 *          PC systems and compatibles from 1981 through fairly recent
 *          system designs based on the PCI bus.
 *
-*          This file is part of the 86Box distribution.
+*          This file is part of the Beige distribution.
 *
 *          NV3 PGRAPH pixel pipeline (software): colour expansion, clipping,
 *          pattern, ROP3/blend, chroma key and dithering onto up to four
@@ -25,16 +25,16 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/plat.h>
-#include <86box/rom.h>
-#include <86box/video.h>
-#include <86box/nv/vid_nv.h>
-#include <86box/nv/vid_nv3.h>
-#include <86box/utils/video_stdlib.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/plat.h>
+#include <beige/rom.h>
+#include <beige/video.h>
+#include <beige/nv/vid_nv.h>
+#include <beige/nv/vid_nv3.h>
+#include <beige/utils/video_stdlib.h>
 
 /* Colour modes (the same numbers as nv3_pgraph_pixel_format for 0-4) */
 #define NV3_MODE_RGB5  0

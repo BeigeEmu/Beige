@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: a scripted PPP client -- the guest's side of a dial-up link,
+ * Beige: a scripted PPP client -- the guest's side of a dial-up link,
  * as much of it as the virtual ISP's tests need.  It negotiates the way
  * Windows Dial-Up Networking does (asking for compression, callback, VJ and
  * WINS first, which the ISP must reject), then sends and receives IPv4.

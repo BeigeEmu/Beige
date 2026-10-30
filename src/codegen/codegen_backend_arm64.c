@@ -4,10 +4,10 @@
 #    include <stddef.h>
 #    include <stdlib.h>
 #    include <stdint.h>
-#    include <86box/86box.h>
+#    include <beige/beige.h>
 #    include "cpu.h"
-#    include <86box/mem.h>
-#    include <86box/plat.h>
+#    include <beige/mem.h>
+#    include <beige/plat.h>
 
 #    include "codegen.h"
 #    include "codegen_allocator.h"
@@ -25,9 +25,9 @@
 #    include "x87.h"
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
 #        include <stddef.h>
-#        include <86box/nmi.h>
-#        include <86box/pic.h>
-#        include <86box/timer.h>
+#        include <beige/nmi.h>
+#        include <beige/pic.h>
+#        include <beige/timer.h>
 #        include "x86_interrupt.h"
 #    endif
 

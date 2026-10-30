@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             isp-server on Windows: a window with the log in place of a
  *             console, and an icon in the notification area.  Minimizing
@@ -22,7 +22,7 @@
 #include <time.h>
 #include "isp_ui.h"
 
-#define TITLE         L"86Box-Next ISP"
+#define TITLE         L"Beige ISP"
 #define WM_ISP_LOG    (WM_APP + 1) /* the buffer has text           */
 #define WM_ISP_TRAY   (WM_APP + 2) /* the notification icon's mouse */
 #define TRAY_ID       1
@@ -465,7 +465,7 @@ isp_ui_open(int minimized)
     wc.hIconSm       = small;
     wc.hCursor       = LoadCursorW(NULL, (LPCWSTR) IDC_ARROW);
     wc.hbrBackground = (HBRUSH) (COLOR_WINDOW + 1);
-    wc.lpszClassName = L"86BoxNextIspServer";
+    wc.lpszClassName = L"BeigeNextIspServer";
     if (!RegisterClassExW(&wc))
         return -1;
 

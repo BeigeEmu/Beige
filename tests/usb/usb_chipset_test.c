@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  Tests for the southbridges' USB function behind upstream's usb.h
+ * Beige  Tests for the southbridges' USB function behind upstream's usb.h
  *             (src/usb/usb_chipset.c): a UHCI driven by its southbridge, as
  *             VIA's are -- I/O mapped, interrupt routed and bus mastering set
  *             from outside -- and the ports moving to the second function
@@ -11,11 +11,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/usb.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/usb.h>
+#include <beige/usb_next.h>
 #include "usb_test_fakes.h"
 
 const device_t usb_ehci_via_device   = { .name = "unused", .internal_name = "usb_ehci_via" };

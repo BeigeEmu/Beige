@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          This implements just enough of the Professional Graphics
  *          Controller to act as a basis for the Vermont Microsystems
@@ -77,18 +77,18 @@
 #include <ctype.h>
 #include <math.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/pit.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/vid_cga.h>
-#include <86box/vid_pgc.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/pit.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/vid_cga.h>
+#include <beige/vid_pgc.h>
 
 #define PGC_CGA_WIDTH  640
 #define PGC_CGA_HEIGHT 400
@@ -115,7 +115,7 @@ static const char *pgc_err_msgs[] = {
 
 /* Initial palettes */
 static const uint32_t init_palette[6][256] = {
-#include <86box/vid_pgc_palette.h>
+#include <beige/vid_pgc_palette.h>
 };
 
 /* The program ROM pair; the hardware text font lives inside it. */

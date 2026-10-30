@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of Ports 61, 62, and 63 used by various
  *          machines.
@@ -18,26 +18,26 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
+#include <beige/beige.h>
+#include <beige/device.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/io.h>
-#include <86box/keyboard.h>
-#include <86box/machine.h>
-#include <86box/mem.h>
-#include <86box/m_xt_xi8088.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/sound.h>
-#include <86box/snd_speaker.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/ppi.h>
-#include <86box/video.h>
-#include <86box/port_6x.h>
-#include <86box/plat_unused.h>
-#include <86box/random.h>
+#include <beige/timer.h>
+#include <beige/io.h>
+#include <beige/keyboard.h>
+#include <beige/machine.h>
+#include <beige/mem.h>
+#include <beige/m_xt_xi8088.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/sound.h>
+#include <beige/snd_speaker.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/ppi.h>
+#include <beige/video.h>
+#include <beige/port_6x.h>
+#include <beige/plat_unused.h>
+#include <beige/random.h>
 
 #define PS2_REFRESH_TIME (16 * TIMER_USEC)
 

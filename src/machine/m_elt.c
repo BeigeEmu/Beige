@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Epson Equity LT portable computer emulation.
  *
@@ -33,25 +33,25 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <time.h>
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/fdd.h>
-#include <86box/device.h>
-#include <86box/fdc.h>
-#include <86box/fdc_ext.h>
-#include <86box/io.h>
-#include <86box/keyboard.h>
-#include <86box/machine.h>
-#include <86box/mem.h>
-#include <86box/nmi.h>
-#include <86box/nvr.h>
-#include <86box/pit.h>
-#include <86box/rom.h>
-#include <86box/video.h>
-#include <86box/vid_cga.h>
-#include <86box/hdc.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/fdd.h>
+#include <beige/device.h>
+#include <beige/fdc.h>
+#include <beige/fdc_ext.h>
+#include <beige/io.h>
+#include <beige/keyboard.h>
+#include <beige/machine.h>
+#include <beige/mem.h>
+#include <beige/nmi.h>
+#include <beige/nvr.h>
+#include <beige/pit.h>
+#include <beige/rom.h>
+#include <beige/video.h>
+#include <beige/vid_cga.h>
+#include <beige/hdc.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
 
 static void
 elt_vid_off_poll(void *priv)

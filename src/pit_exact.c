@@ -4,7 +4,7 @@
  * Portions of the state model are derived from MartyPC's MIT-licensed PIT
  * implementation, Copyright 2022-2026 Daniel Balsom.
  */
-#include <86box/pit_exact.h>
+#include <beige/pit_exact.h>
 
 #include <assert.h>
 #include <string.h>

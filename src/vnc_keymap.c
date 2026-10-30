@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Define the XKBD to ScanCode translation tables for VNC.
  *
@@ -34,10 +34,10 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/keyboard.h>
-#include <86box/plat.h>
-#include <86box/vnc.h>
+#include <beige/beige.h>
+#include <beige/keyboard.h>
+#include <beige/plat.h>
+#include <beige/vnc.h>
 
 static int keysyms_00[] = {
     0x0000, /* 0x00 */

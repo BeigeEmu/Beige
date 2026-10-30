@@ -1,10 +1,10 @@
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          CMake build script.
 #
@@ -22,7 +22,7 @@ add_library(cpu OBJECT
     fpu.c x86.c
     808x.c
     808x_common.c
-    808x_marty_86box.c
+    808x_marty_beige.c
     vx0.c
     vx0_biu.c
     386.c
@@ -44,7 +44,7 @@ if(AMD_K5)
 
 if(DYNAREC)
     add_library(ctk5 OBJECT codegen_timing_k5.c)
-    target_link_libraries(86Box ctk5)
+    target_link_libraries(Beige ctk5)
 endif()
 
 endif()
@@ -65,4 +65,4 @@ if(DYNAREC)
 endif()
 
 add_subdirectory(softfloat3e)
-target_link_libraries(86Box softfloat3e)
+target_link_libraries(Beige softfloat3e)

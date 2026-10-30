@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Key generator for the Midway Dolphin I/O board: programs a
  *             blank U9 chip and Abyss key as Midway TouchMaster II's own
@@ -15,7 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/dolphin_keygen.h>
+#include <beige/dolphin_keygen.h>
 
 /* dwriteeprom()'s XOR below C0h (the start of an ELF header) */
 static const uint8_t dloffset[64] = {

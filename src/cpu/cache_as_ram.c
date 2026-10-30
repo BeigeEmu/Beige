@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Cache-as-RAM: the processor's cache holding lines of memory that
  *          nothing on the bus backs.
@@ -15,7 +15,7 @@
  *          answers, turns the cache on, reads the range in and then keeps
  *          its stack and data there. The lines are never evicted, so they
  *          never reach the bus, and the cache serves them alone; INVD later
- *          throws them away. 86Box does not keep a cache, so without this
+ *          throws them away. Beige does not keep a cache, so without this
  *          the writes went nowhere and the first RET read back FFFFFFFFh.
  *
  *          The lines are kept here while:
@@ -49,9 +49,9 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/mem.h>
+#include <beige/mem.h>
 
 #define MTRR_TYPE_UC       0x00
 #define MTRR_TYPE_WB       0x06

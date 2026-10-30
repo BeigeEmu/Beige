@@ -5,7 +5,7 @@
 #include <vector>
 
 extern "C" {
-#include <86box/random.h>
+#include <beige/random.h>
 }
 
 static std::vector<uint8_t>

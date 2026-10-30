@@ -1,6 +1,6 @@
-# The NVIDIA RIVA 128 (NV3) in 86Box-Next2
+# The NVIDIA RIVA 128 (NV3) in Beige
 
-This document explains how 86Box-Next2 emulates the NVIDIA RIVA 128, what works, how the pieces
+This document explains how Beige emulates the NVIDIA RIVA 128, what works, how the pieces
 fit together, and how it was made to work with NVIDIA's own Windows 98 drivers. It is written
 for people: someone who wants to use the card, someone who wants to understand the code, or
 someone who picks the work up later. File names are relative to the repository root.
@@ -87,7 +87,7 @@ instance memory window at +12 MB.
 
 ## 3. How the emulation is organised
 
-All the code is in `src/video/nv/` with the header `src/include/86box/nv/vid_nv3.h`.
+All the code is in `src/video/nv/` with the header `src/include/beige/nv/vid_nv3.h`.
 
 ```
 src/video/nv/
@@ -111,7 +111,7 @@ src/video/nv/
     NV3-DRIVER-NOTES.md             what the drivers expect (reverse-engineering notes)
 ```
 
-The VGA part (text modes, the BIOS, standard VGA registers) is 86Box's common SVGA core
+The VGA part (text modes, the BIOS, standard VGA registers) is Beige's common SVGA core
 (`src/video/vid_svga.c`); the NV3 code adds the extended CRTC registers, its own scanout
 settings, the hardware cursor and the overlay through the core's hooks.
 
@@ -405,7 +405,7 @@ DirectDraw tests.
 
 ## 13. Debugging and test tools
 
-- **`dev nv3 ...`** (through 86Box-Next2's debug command file, `BOX86NEXT_DEBUG_CMD`): a state
+- **`dev nv3 ...`** (through Beige's debug command file, `BEIGE_DEBUG_CMD`): a state
   dump; traces of MMIO accesses, FIFO software methods and RAMHT binds, M2MF transfers,
   notifiers, push buffer headers, Direct3D triangles, texture mip levels; the last 256
   methods; VRAM/RAMIN write watches.
@@ -434,9 +434,9 @@ does:
 
 ## 15. References
 
-- **starfrost (Connor Hyde)'s NV3 emulation for 86Box**, which this builds on: the device,
+- **starfrost (Connor Hyde)'s NV3 emulation for Beige**, which this builds on: the device,
   its subsystem and class structure, much of the register handling.
-  <https://github.com/starfrost013/86Box> (branch `nv3_reintegration`).
+  <https://github.com/starfrost013/Beige> (branch `nv3_reintegration`).
 - **envytools**: the rnndb register database (especially `rnndb/graph/nv3_pgraph.xml`,
   `rnndb/graph/nv3_3d.xml` and `nv_vga.xml`), hardware tests and the nvhw reference code the 2D
   pixel pipeline is modelled on. <https://github.com/envytools/envytools>
@@ -448,4 +448,4 @@ does:
   <https://fd.lod.bz/rbil/ports/other/p03c403c5.html>
 - NVIDIA's drivers, read in a disassembler (nothing copied): Windows 98 4.11.01.0337
   (NV3RM.VXD, NV3DISP.DRV, NV3DD32.DLL) and Windows 2000's inbox nv3.dll / nv3.sys 3.43.
-- 86Box, whose SVGA, PCI and device frameworks the card plugs into. <https://github.com/86Box/86Box>
+- Beige, whose SVGA, PCI and device frameworks the card plugs into. <https://github.com/86Box/86Box>

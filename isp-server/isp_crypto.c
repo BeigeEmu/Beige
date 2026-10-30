@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Hashes, DES, RC4, HMAC, PBKDF2 and random numbers.  See
  *             isp_crypto.h.  Written from the published specifications:

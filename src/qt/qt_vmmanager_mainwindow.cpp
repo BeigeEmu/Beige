@@ -1,12 +1,12 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
- *          86Box VM manager main window
+ *          Beige VM manager main window
  *
  * Authors: cold-brewed
  *
@@ -346,7 +346,7 @@ VMManagerMainWindow::on_actionAbout_Qt_triggered()
 }
 
 void
-VMManagerMainWindow::on_actionAbout_86Box_triggered()
+VMManagerMainWindow::on_actionAbout_Beige_triggered()
 {
     const auto msgBox = new About(this);
     msgBox->exec();

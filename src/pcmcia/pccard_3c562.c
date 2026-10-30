@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             3Com 3C562D/3C563D EtherLink III LAN+33.6 Modem PC Card: a
  *             multi-function card (pccard_mfc.c) with two functions --
@@ -28,14 +28,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/char.h>
-#include <86box/serial.h>
-#include <86box/char_modem.h>
-#include <86box/pcmcia.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/char.h>
+#include <beige/serial.h>
+#include <beige/char_modem.h>
+#include <beige/pcmcia.h>
+#include <beige/plat_unused.h>
 
 extern const device_t threec562_lan_device;
 extern const pccard_func_t *el3_mfc_function(void *priv, pccard_mfc_t *m, int func, uint8_t mac[6]);

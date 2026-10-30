@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Vx0 CPU emulation, mostly ported from reenigne's XTCE, which
  *          is cycle-accurate.
@@ -26,20 +26,20 @@
 #include "i8080.h"
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x86.h"
-#include <86box/machine.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/nmi.h>
-#include <86box/pic.h>
-#include <86box/ppi.h>
-#include <86box/timer.h>
-#include <86box/gdbstub.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
+#include <beige/machine.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/nmi.h>
+#include <beige/pic.h>
+#include <beige/ppi.h>
+#include <beige/timer.h>
+#include <beige/gdbstub.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
 #include "x86_interrupt.h"
 #include "vx0_biu.h"
 

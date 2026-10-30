@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          IBM 3270 PC keyboard adapter emulation.
  *
@@ -22,7 +22,7 @@
  *          Only the card's own POST is emulated, which is what the adapter
  *          ROM tests before it will report a healthy machine.  No keyboard
  *          protocol is implemented: the 122-key 3270 keyboard does not exist
- *          in 86Box, so the ROM correctly reports POST code 0302, exactly as
+ *          in Beige, so the ROM correctly reports POST code 0302, exactly as
  *          a real 5271 does when an ordinary PC/XT keyboard is attached.
  *
  *          Documentation is limited to John Elliott's reverse engineering at
@@ -40,15 +40,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/pic.h>
-#include <86box/device.h>
-#include <86box/pit.h>
-#include <86box/pit_fast.h>
-#include <86box/keyboard.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/pic.h>
+#include <beige/device.h>
+#include <beige/pit.h>
+#include <beige/pit_fast.h>
+#include <beige/keyboard.h>
+#include <beige/plat_unused.h>
 
 /* What a read of the card's receive queue answers with when no 3270 keyboard
    is attached.  Deliberately not 0xFA (the keyboard ACK), so the ROM reports

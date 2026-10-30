@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the National Semiconductor LM75 temperature sensor chip.
  *
@@ -19,11 +19,11 @@
 #include <string.h>
 #define HAVE_STDARG_H
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/i2c.h>
-#include <86box/hwm.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/i2c.h>
+#include <beige/hwm.h>
+#include <beige/plat_unused.h>
 
 #define LM75_TEMP_TO_REG(t) ((t) << 8)
 

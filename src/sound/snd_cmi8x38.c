@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          C-Media CMI8x38 PCI audio controller emulation.
  *
@@ -18,22 +18,22 @@
 #include <string.h>
 #include <stdlib.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/dma.h>
-#include <86box/pci.h>
-#include <86box/sound.h>
-#include <86box/snd_sb.h>
-#include <86box/snd_sb_dsp.h>
-#include <86box/gameport.h>
-#include <86box/nmi.h>
-#include <86box/ui.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/dma.h>
+#include <beige/pci.h>
+#include <beige/sound.h>
+#include <beige/snd_sb.h>
+#include <beige/snd_sb_dsp.h>
+#include <beige/gameport.h>
+#include <beige/nmi.h>
+#include <beige/ui.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
 
 enum {
     /* [23:16] = reg 0F [7:0] (reg 0C [31:24])

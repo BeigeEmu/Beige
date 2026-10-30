@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Configuration file handler.
  *
@@ -34,11 +34,11 @@
 #include <wchar.h>
 #include <wctype.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/ini.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/plat.h>
+#include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/plat.h>
 
 typedef struct _list_ {
     struct _list_ *next;
@@ -652,7 +652,7 @@ trim_w(wchar_t *str)
     return str;
 }
 
-/* 86Box-Next: "trim" itself lived in net_modem.c, which the fork removed;
+/* Beige: "trim" itself lived in net_modem.c, which the fork removed;
    qt_glsl_parser.cpp uses it too. */
 char *
 trim(char *str)

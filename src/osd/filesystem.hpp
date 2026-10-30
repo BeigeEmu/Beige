@@ -11,10 +11,10 @@
 #include <utility>
 #include <vector>
 
-#include <86box/86box.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/plat_dir.h>
+#include <beige/beige.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/plat_dir.h>
 
 namespace emu::filesystem {
     enum class file_type {

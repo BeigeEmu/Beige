@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of a GPIO-based I2C host controller.
  *
@@ -19,8 +19,8 @@
 #include <string.h>
 #define HAVE_STDARG_H
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/i2c.h>
+#include <beige/beige.h>
+#include <beige/i2c.h>
 
 typedef struct i2c_gpio_t {
     char   *bus_name;

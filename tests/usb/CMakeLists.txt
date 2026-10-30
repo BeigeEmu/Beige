@@ -1,4 +1,4 @@
-# 86Box-Next: the USB controllers against fake guest memory and fake devices,
+# Beige: the USB controllers against fake guest memory and fake devices,
 # and the host passthrough against a fake libusb.  No test framework; each
 # test is a program that returns non-zero on failure.
 if(BUILD_TESTING)

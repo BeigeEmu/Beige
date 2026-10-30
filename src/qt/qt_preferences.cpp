@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Program preferences UI module.
  *
@@ -20,11 +20,11 @@
 #include <cstdio>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/timer.h>
-#include <86box/fdd.h>
-#include <86box/hdd.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/timer.h>
+#include <beige/fdd.h>
+#include <beige/hdd.h>
 }
 
 #include "qt_settings_completer.hpp"
@@ -72,7 +72,7 @@ static const QVector<PagedDialog::Page> preferencesPages = {
     { "Status bar",   "floppy_and_cdrom_drives" },
 };
 
-static const PagedDialog::Page managerPage = { "VM Manager", "86Box-gray" };
+static const PagedDialog::Page managerPage = { "VM Manager", "Beige-gray" };
 
 static QVector<PagedDialog::Page>
 pageList(bool showManager)
@@ -274,7 +274,7 @@ Preferences::getSysLang(QObject *parent)
     QString localetofilename = "";
     for (int i = 0; i < QLocale::system().uiLanguages().size(); i++) {
         localetofilename = QLocale::system().uiLanguages()[i];
-        if (translator->load(QLatin1String("86box_") + localetofilename, QLatin1String(":/"))) {
+        if (translator->load(QLatin1String("beige_") + localetofilename, QLatin1String(":/"))) {
             qDebug() << "Translations loaded.";
             QCoreApplication::installTranslator(translator);
             /* First try qtbase */
@@ -308,7 +308,7 @@ Preferences::loadTranslators(QObject *parent)
     if (lang_id == 0 || lang_id >= languages.length()) {
         for (int i = 0; i < QLocale::system().uiLanguages().size(); i++) {
             localetofilename = QLocale::system().uiLanguages()[i];
-            if (translator->load(QLatin1String("86box_") + localetofilename, QLatin1String(":/"))) {
+            if (translator->load(QLatin1String("beige_") + localetofilename, QLatin1String(":/"))) {
                 qDebug() << "Translations loaded.";
                 QCoreApplication::installTranslator(translator);
                 /* First try qtbase */
@@ -322,7 +322,7 @@ Preferences::loadTranslators(QObject *parent)
             }
         }
     } else {
-        if (translator->load(QLatin1String("86box_") + languages[lang_id].first, QLatin1String(":/")))
+        if (translator->load(QLatin1String("beige_") + languages[lang_id].first, QLatin1String(":/")))
             qDebug() << "Translations loaded.";
         QCoreApplication::installTranslator(translator);
         /* First try qtbase */

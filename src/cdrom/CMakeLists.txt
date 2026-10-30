@@ -1,10 +1,10 @@
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          CMake build script.
 #
@@ -42,14 +42,14 @@ add_library(cdrom OBJECT
 )
 target_link_libraries(cdrom chdr-static)
 if(NOT WIN32)
-	target_include_directories(86Box PRIVATE PkgConfig::SNDFILE)
+	target_include_directories(Beige PRIVATE PkgConfig::SNDFILE)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
 	target_include_directories(cdrom PRIVATE /usr/local/include)
 endif()
-target_link_libraries(86Box PkgConfig::SNDFILE)
+target_link_libraries(Beige PkgConfig::SNDFILE)
 
 if (WIN32)
     # MSYS2
-    target_link_libraries(86Box -static ${SNDFILE_STATIC_LIBRARIES})
+    target_link_libraries(Beige -static ${SNDFILE_STATIC_LIBRARIES})
 endif()

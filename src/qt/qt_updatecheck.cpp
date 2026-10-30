@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Update check module
  *
@@ -23,7 +23,7 @@
 #include "qt_updatedetails.hpp"
 
 extern "C" {
-#include <86box/version.h>
+#include <beige/version.h>
 }
 
 UpdateCheck::
@@ -109,7 +109,7 @@ UpdateCheck::githubDownloadComplete(const QString &filename)
     auto githubReleaseList = githubReleaseListResult.value();
     // Warning: this check (using the tag name) relies on a consistent naming scheme: "v<number>"
     // where <number> is the release number. For example, 4.2 from v4.2 as the tag name.
-    // Another option would be parsing the name field which is generally "86Box <number>" but
+    // Another option would be parsing the name field which is generally "Beige <number>" but
     // either option requires a consistent naming scheme.
     latestVersion = githubReleaseList.first().tag_name.replace("v", "");
     for (const auto &release : githubReleaseList) {
@@ -140,7 +140,7 @@ UpdateCheck::githubDownloadComplete(const QString &filename)
 QUrl
 UpdateCheck::jenkinsLatestNReleasesUrl(const int &count)
 {
-    const auto urlPath = QString("https://ci.86box.net/job/86box/api/json?tree=builds[number,result,timestamp,changeSets[items[commitId,affectedPaths,author[fullName],msg,id]]]{0,%1}").arg(count);
+    const auto urlPath = QString("https://ci.beige.net/job/beige/api/json?tree=builds[number,result,timestamp,changeSets[items[commitId,affectedPaths,author[fullName],msg,id]]]{0,%1}").arg(count);
     return { urlPath };
 }
 

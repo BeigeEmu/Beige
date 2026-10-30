@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The virtual ISP's host layer: Win32 or POSIX threads, locks,
  *             events and clock.  See isp_plat.h.

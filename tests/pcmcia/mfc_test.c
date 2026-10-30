@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  Multi-function PC Cards (src/pcmcia/pccard_mfc.c): a
+ * Beige  Multi-function PC Cards (src/pcmcia/pccard_mfc.c): a
  *             two-function card shaped like the 3Com/Megahertz 3CXEM556
  *             (pcmcia-cs etc/cis/3CXEM556.cis: a LAN function decoding 16
  *             ports, registers at 800h; a 16550 function decoding 8, at
@@ -14,7 +14,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/pcmcia.h>
+#include <beige/pcmcia.h>
 
 static int checks, failures;
 #define CHECK(c, ...)                                   \
@@ -94,7 +94,7 @@ static pccard_func_t uart_fn = { 8, fake_read, fake_write, NULL, NULL, fake_rese
 static void
 build_cis(void)
 {
-    static const char   *vers[]      = { "86Box-Next", "MFC test card", "" };
+    static const char   *vers[]      = { "Beige", "MFC test card", "" };
     static const uint8_t no_device[] = { 0x00, 0x00, 0xff };
     static const uint8_t fn_multi[]  = { 0x00, 0x00 };
     static const uint8_t fn_net[]    = { CISTPL_FUNCID_NETWORK, 0x00 };
@@ -251,7 +251,7 @@ test_cis(void)
     /* The Windows 9x ID is made from the primary chain. */
     char id[128];
     pccard_cis_win9x_id(cis, cis_len, id, sizeof(id));
-    CHECK(!strncmp(id, "PCMCIA\\86Box-Next-MFC_test_card-", 32), "Windows 9x ID %s", id);
+    CHECK(!strncmp(id, "PCMCIA\\Beige-MFC_test_card-", 32), "Windows 9x ID %s", id);
 }
 
 /* RequestConfiguration for one function: COR = index bits 5:3 | function

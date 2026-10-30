@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          File character device.
  *
@@ -27,13 +27,13 @@
 #    include <errno.h>
 #endif
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/ini.h>
-#include <86box/char.h>
-#include <86box/log.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/ini.h>
+#include <beige/char.h>
+#include <beige/log.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
 
 #ifdef ENABLE_CHAR_FILE_LOG
 int char_file_do_log = ENABLE_CHAR_FILE_LOG;

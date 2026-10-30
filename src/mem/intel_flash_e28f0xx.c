@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the Intel 4-, 8-, and 16-mbit Smart Flash
  *          devices.
@@ -17,13 +17,13 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/machine.h>
-#include <86box/nvr.h>
-#include <86box/plat.h>
-#include <86box/flash.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/machine.h>
+#include <beige/nvr.h>
+#include <beige/plat.h>
+#include <beige/flash.h>
 
 #define FLAG_WORD     1
 #define FLAG_COBALT3K 2

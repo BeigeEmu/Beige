@@ -4,8 +4,8 @@
 #include <string.h>
 
 #include "resid-fp/sid.h"
-#include <86box/plat.h>
-#include <86box/snd_resid.h>
+#include <beige/plat.h>
+#include <beige/snd_resid.h>
 
 #define RESID_FREQ 48000
 

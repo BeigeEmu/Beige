@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The PC Card menu, behind the PC Card icon in the status bar:
  *             put any card into either socket, or take it out, while the
@@ -21,9 +21,9 @@
 #include <QWidget>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/pcmcia.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/pcmcia.h>
 }
 
 PcCardMenu::PcCardMenu(QWidget *parent)

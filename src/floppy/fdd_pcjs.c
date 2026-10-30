@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the pcjs v2 floppy image format (read-only)
  *
@@ -19,13 +19,13 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/plat.h>
-#include <86box/fdd.h>
-#include <86box/fdd_86f.h>
-#include <86box/fdd_common.h>
-#include <86box/fdd_pcjs.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/plat.h>
+#include <beige/fdd.h>
+#include <beige/fdd_86f.h>
+#include <beige/fdd_common.h>
+#include <beige/fdd_pcjs.h>
 #include <cJSON.h>
 
 static pcjs_error_t pcjs_error = E_SUCCESS;

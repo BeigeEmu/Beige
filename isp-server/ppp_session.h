@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             One PPP link, the ISP's end: LCP (RFC 1661); authentication
  *             with PAP (RFC 1334), CHAP with MD5 (RFC 1994) or SHA-1/2/3,

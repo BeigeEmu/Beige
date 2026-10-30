@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The modem menu, behind the modem icon in the status bar.  For
  *             each COM port with a modem on it, and each modem another device
@@ -35,13 +35,13 @@
 #include <QWidget>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/char.h>
-#include <86box/serial.h>
-#include <86box/char_modem.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/char.h>
+#include <beige/serial.h>
+#include <beige/char_modem.h>
 }
 
 /* "COM1", or what a carried modem's device calls it ("PC Card A"). */

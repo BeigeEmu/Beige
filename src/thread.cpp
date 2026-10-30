@@ -2,8 +2,8 @@
 #include <thread>
 #include <condition_variable>
 
-#include <86box/plat.h>
-#include <86box/thread.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
 
 struct event_cpp11_t {
     std::condition_variable cond;

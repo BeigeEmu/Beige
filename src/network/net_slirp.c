@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Handle SLiRP library processing.
  *
@@ -18,7 +18,7 @@
  *          Copyright 2020 RichardG.
  */
 #ifdef _WIN32
-/* 86Box-Next: the Windows poll loop uses select(); a guest with a browser
+/* Beige: the Windows poll loop uses select(); a guest with a browser
    open has more sockets than Winsock's default set of 64. */
 #    define FD_SETSIZE 1024
 #endif
@@ -30,17 +30,17 @@
 #include <inttypes.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/network.h>
-#include <86box/machine.h>
-#include <86box/ini.h>
-#include <86box/config.h>
-#include <86box/video.h>
-#include <86box/bswap.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/network.h>
+#include <beige/machine.h>
+#include <beige/ini.h>
+#include <beige/config.h>
+#include <beige/video.h>
+#include <beige/bswap.h>
 
 #define _SSIZE_T_DEFINED
 #include <slirp/libslirp.h>
@@ -53,7 +53,7 @@
 #    include <poll.h>
 #    include <signal.h>
 #endif
-#include <86box/net_event.h>
+#include <beige/net_event.h>
 
 #define SLIRP_PKT_BATCH NET_QUEUE_LEN
 
@@ -77,7 +77,7 @@ typedef struct net_slirp_t {
     int            during_tx;
     int            recv_on_tx;
 #ifdef _WIN32
-    /* 86Box-Next: a loopback UDP socket connected to itself stands in for
+    /* Beige: a loopback UDP socket connected to itself stands in for
        the TX and stop events, so that select() can wait on it with the
        sockets; and what libslirp asked to have watched this pass. */
     SOCKET           wake;
@@ -231,7 +231,7 @@ net_slirp_add_poll(slirp_os_socket fd, int events, void *opaque)
 net_slirp_add_poll(int fd, int events, void *opaque)
 #    endif
 {
-    /* 86Box-Next: select(), not WSAEventSelect.  Every WSAEventSelect call
+    /* Beige: select(), not WSAEventSelect.  Every WSAEventSelect call
        clears what the socket has recorded, and this runs for every socket on
        every pass: an FD_CONNECT recorded between one pass's look and the next
        registration was lost, and a connect completes only once -- the guest's
@@ -313,7 +313,7 @@ net_slirp_add_poll(int fd, int events, void *opaque)
 static int
 net_slirp_get_revents(int idx, void *opaque)
 {
-    /* 86Box-Next: only what select() found.  This used to report "readable"
+    /* Beige: only what select() found.  This used to report "readable"
        when nothing had happened, but libslirp takes a UDP recvfrom() that
        would block for an error and answers it with an ICMP port unreachable
        to the guest: every pass, for every UDP socket, DNS included. */
@@ -527,7 +527,7 @@ net_slirp_thread(void *priv)
 #endif
 
 #ifdef _WIN32
-/* 86Box-Next: the poll thread's wake-up.  Bound to loopback and connected to
+/* Beige: the poll thread's wake-up.  Bound to loopback and connected to
    itself, so it hears only itself; nonblocking.  slirp_new() has started
    Winsock by the time this is called. */
 static SOCKET
@@ -610,7 +610,7 @@ net_slirp_init(const netcard_t *card, const uint8_t *mac_addr, UNUSED(void *priv
         .vprefix_addr6         = { .s6_addr = { 0xfe, 0xc0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } }, /* fec0:: - unused */
         .vprefix_len           = 64,
         .vhost6                = { .s6_addr = { 0xfe, 0xc0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02 } }, /* fec0::2 - unused */
-        .vhostname             = "86Box",
+        .vhostname             = "Beige",
         .tftp_server_name      = NULL,
         .tftp_path             = NULL,
         .bootfile              = NULL,

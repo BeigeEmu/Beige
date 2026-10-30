@@ -1,12 +1,12 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
- *          86Box Guest Tools, the emulator side: a two-port channel to an
+ *          Beige Guest Tools, the emulator side: a two-port channel to an
  *          agent in the guest (see guest_tools_proto.h) for pointer
  *          integration -- the agent puts the guest pointer where the host
  *          pointer is, so the mouse needs no capture -- and clipboard text
@@ -23,13 +23,13 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/mouse.h>
-#include <86box/plat.h>
-#include <86box/plat_unused.h>
-#include <86box/guest_tools.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/mouse.h>
+#include <beige/plat.h>
+#include <beige/plat_unused.h>
+#include <beige/guest_tools.h>
 
 #define GT_REQ_MAX (GT_CLIP_MAX_BYTES + 64)
 
@@ -1001,7 +1001,7 @@ static const device_config_t guest_tools_config[] = {
 };
 
 const device_t guest_tools_device = {
-    .name          = "86Box Guest Tools",
+    .name          = "Beige Guest Tools",
     .internal_name = "guest_tools",
     .flags         = 0,
     .local         = 0,

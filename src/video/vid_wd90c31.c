@@ -1,5 +1,5 @@
 /*
- * 86Box: WD90C31 BitBLT engine and hardware cursor.
+ * Beige: WD90C31 BitBLT engine and hardware cursor.
  *
  * Register definitions: Western Digital WD90C31 data sheet (11/25/91),
  * sections 8-10. The engine completes video-to-video operations synchronously;
@@ -9,14 +9,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
 #include "vid_wd90c31.h"
 
 enum {

@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             An emulated USB keyboard and USB mouse: each a full-speed
  *             device of its own, on its own port of the USB controller (two
@@ -25,15 +25,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/version.h>
-#include <86box/device.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/keyboard.h>
-#include <86box/mouse.h>
-#include <86box/debug_cmd.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/version.h>
+#include <beige/device.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/keyboard.h>
+#include <beige/mouse.h>
+#include <beige/debug_cmd.h>
+#include <beige/usb_next.h>
 
 /* ---------------------------------------- the keyboard and mouse lists --- */
 
@@ -164,7 +164,7 @@ static const uint8_t kbd_report_desc[] = {
     0xc0              /* End Collection */
 };
 
-/* 86Box's key numbers (scan code set 1, 0x1xx for the E0 keys, 0x100 for
+/* Beige's key numbers (scan code set 1, 0x1xx for the E0 keys, 0x100 for
    Pause) to HID keyboard usages; 0 = no key on a USB keyboard. */
 static const uint8_t key_usage[0x200] = {
     [0x001] = 0x29, [0x002] = 0x1e, [0x003] = 0x1f, [0x004] = 0x20, [0x005] = 0x21,
@@ -950,7 +950,7 @@ usbn_hid_mouse_active(void)
     return mouse_active;
 }
 
-/* From any thread: a key for the USB keyboard (86Box's key number),
+/* From any thread: a key for the USB keyboard (Beige's key number),
    dropped while the guest does not drive it or its layout has no such key. */
 void
 usbn_hid_key(int down, uint16_t scan)

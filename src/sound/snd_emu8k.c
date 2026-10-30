@@ -9,15 +9,15 @@
 #include <math.h>
 #define HAVE_STDARG_H
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/sound.h>
-#include <86box/snd_emu8k.h>
-#include <86box/timer.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/sound.h>
+#include <beige/snd_emu8k.h>
+#include <beige/timer.h>
+#include <beige/plat_unused.h>
 
 #if !defined FILTER_INITIAL && !defined FILTER_MOOG && !defined FILTER_CONSTANT
 #if 0

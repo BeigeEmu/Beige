@@ -10,9 +10,9 @@
 
 extern "C" {
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/ini.h>
-#include <86box/plat.h>
+#include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/plat.h>
 
 wchar_t *trim_w(wchar_t *str);
 }
@@ -94,7 +94,7 @@ public:
         // the name must differ between processes, not just within one.
         const auto *info = ::testing::UnitTest::GetInstance()->current_test_info();
         path = std::filesystem::temp_directory_path()
-            / ("86box_ini_test_" + std::to_string(getpid()) + "_" + info->test_suite_name()
+            / ("beige_ini_test_" + std::to_string(getpid()) + "_" + info->test_suite_name()
                + "_" + info->name() + ".cfg");
     }
 

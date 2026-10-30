@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          ATI Rage 128 Pro -- build script for the register harness.
 #
@@ -17,9 +17,9 @@
 # Build the Rage 128 host-side register harness.
 #
 # Compiles the in-tree device sources directly (single source of truth, no
-# vendored copies) plus host_stubs.c, which supplies only the 86Box host
+# vendored copies) plus host_stubs.c, which supplies only the Beige host
 # services the device calls (mem/io/pci/timer/rom/video plumbing). Real
-# pthread-backed 86Box thread primitives come from src/unix/unix_thread.c.
+# pthread-backed Beige thread primitives come from src/unix/unix_thread.c.
 #
 # -ffp-contract=off matches the production build flags for these files.
 #

@@ -1,10 +1,10 @@
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          CMake build script.
 #
@@ -43,7 +43,7 @@ list(APPEND net_sources
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SLIRP REQUIRED IMPORTED_TARGET slirp)
-target_link_libraries(86Box PkgConfig::SLIRP)
+target_link_libraries(Beige PkgConfig::SLIRP)
 
 if(WIN32)
     target_link_libraries(PkgConfig::SLIRP INTERFACE wsock32 ws2_32 iphlpapi)
@@ -56,11 +56,11 @@ if(WIN32)
 endif()
 
 if (HAIKU)
-    target_link_libraries(86Box network)
+    target_link_libraries(Beige network)
 endif()
 
 if(WIN32)
-    target_link_libraries(86Box ws2_32)
+    target_link_libraries(Beige ws2_32)
 endif()
 
 if (UNIX)

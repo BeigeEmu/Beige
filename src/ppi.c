@@ -11,9 +11,9 @@
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/timer.h>
-#include <86box/pit.h>
-#include <86box/ppi.h>
+#include <beige/timer.h>
+#include <beige/pit.h>
+#include <beige/ppi.h>
 
 PPI ppi;
 int ppispeakon;

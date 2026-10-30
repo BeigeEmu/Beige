@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the ISA Bus (de)Bugger expansion card
  *          sold as a DIY kit in the late 1980's in The Netherlands.
@@ -54,12 +54,12 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/bugger.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/bugger.h>
 
 /* BugBugger registers. */
 #define BUG_CTRL   0

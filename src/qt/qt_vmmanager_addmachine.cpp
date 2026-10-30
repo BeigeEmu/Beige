@@ -1,12 +1,12 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
- *          86Box VM manager add machine wizard
+ *          Beige VM manager add machine wizard
  *
  * Authors: cold-brewed
  *
@@ -23,7 +23,7 @@
 #include "qt_vmmanager_addmachine.hpp"
 
 extern "C" {
-#include <86box/86box.h>
+#include <beige/beige.h>
 }
 
 // Implementation note: There are several classes in this file:
@@ -43,7 +43,7 @@ VMManagerAddMachine::
     setPixmap(LogoPixmap, QPixmap(":assets/addvm-logo.png"));
 #else
     setWizardStyle(MacStyle);
-    setPixmap(BackgroundPixmap, QPixmap(":/assets/86box-wizard.png"));
+    setPixmap(BackgroundPixmap, QPixmap(":/assets/beige-wizard.png"));
 #endif
 
     // Wizard wants to resize based on image. This keeps the size
@@ -66,8 +66,8 @@ IntroPage::
 
     setPixmap(QWizard::WatermarkPixmap, QPixmap(":assets/addvm-watermark.png"));
 
-    topLabel = new QLabel(tr("This will help you add a new system to 86Box-Next2."));
-    // topLabel = new QLabel(tr("This will help you add a new system to 86Box.\n\n Choose \"New configuration\" if you'd like to create a new machine.\n\nChoose \"Use existing configuration\" if you'd like to paste in an existing configuration from elsewhere."));
+    topLabel = new QLabel(tr("This will help you add a new system to Beige."));
+    // topLabel = new QLabel(tr("This will help you add a new system to Beige.\n\n Choose \"New configuration\" if you'd like to create a new machine.\n\nChoose \"Use existing configuration\" if you'd like to paste in an existing configuration from elsewhere."));
     topLabel->setWordWrap(true);
 
     newConfigRadioButton = new QRadioButton(tr("New configuration"));
@@ -137,7 +137,7 @@ WithExistingConfigPage::chooseExistingConfigFile()
     const auto startDirectory     = QString(vmm_path);
     const auto selectedConfigFile = QFileDialog::getOpenFileName(this, tr("Choose configuration file"),
                                                                  startDirectory,
-                                                                 tr("86Box configuration files (86box.cfg)"));
+                                                                 tr("Beige configuration files (beige.cfg)"));
     // Empty value means the dialog was canceled
     if (!selectedConfigFile.isEmpty()) {
         QFile configFile(selectedConfigFile);

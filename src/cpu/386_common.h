@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Common 386 CPU code.
  *
@@ -21,7 +21,7 @@
 
 #include <stddef.h>
 #include <inttypes.h>
-#include <86box/guest_tools.h>
+#include <beige/guest_tools.h>
 
 #ifdef OPS_286_386
 #    define readmemb_n(s, a, b)     readmembl_no_mmut_2386((s) + (a), b)
@@ -134,7 +134,7 @@
         do_mmutranslate((s) + (a), b, 4, 1)
 #endif
 
-/* 86Box Guest Tools' ports are open to every privilege level, so guest
+/* Beige Guest Tools' ports are open to every privilege level, so guest
    agents need no kernel driver (see guest_tools_proto.h). */
 #define check_io_perm(port, size)                                    \
     if (msw & 1 && ((CPL > IOPL) || (cpu_state.eflags & VM_FLAG)) && \

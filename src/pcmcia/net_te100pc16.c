@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             TRENDnet TE100-PC16: a 16-bit PC Card 10/100 Ethernet card
  *             (an AboCom design around the ASIX AX88190), in a socket of the
@@ -48,15 +48,15 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/random.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/network.h>
-#include <86box/net_dp8390.h>
-#include <86box/pcmcia.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/random.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/network.h>
+#include <beige/net_dp8390.h>
+#include <beige/pcmcia.h>
+#include <beige/plat_unused.h>
 
 #define TE100_CONFIG     0x3c0 /* attribute memory: COR, then CCSR at +2 */
 #define COR_INDEX        0x3f

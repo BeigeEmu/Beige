@@ -4,12 +4,12 @@
 #include <cstring>
 #include <vector>
 extern "C" {
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_sony.h>
-#include <86box/dma.h>
-#include <86box/timer.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_sony.h>
+#include <beige/dma.h>
+#include <beige/timer.h>
 }
 
 namespace {

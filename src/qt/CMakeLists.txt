@@ -1,10 +1,10 @@
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          CMake build script.
 #
@@ -352,7 +352,7 @@ endif()
 add_library(osd_backend OBJECT ${OSD_DIR}/imgui/imgui_impl_opengl3.cpp ${OSD_DIR}/imgui/imgui_impl_vulkan.cpp)
 set_target_properties(osd_backend PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 target_include_directories(osd_backend PRIVATE ${OSD_DIR}/imgui ${Vulkan_INCLUDE_DIRS})
-target_link_libraries(86Box osd_backend)
+target_link_libraries(Beige osd_backend)
 
 target_sources(ui PRIVATE qt_osd.cpp qt_osd.hpp qt_osd_raster.cpp qt_osd_raster.hpp)
 target_include_directories(ui PRIVATE ${OSD_DIR} ${OSD_DIR}/imgui)
@@ -396,19 +396,19 @@ endif()
 
 if(WIN32)
     enable_language(RC)
-    target_sources(86Box PUBLIC 86Box-qt.rc)
+    target_sources(Beige PUBLIC Beige-qt.rc)
     target_sources(plat PRIVATE win_dynld.c)
     # winmm: qt_main.cpp sets the timer resolution with timeBeginPeriod; RtMidi used to bring it in.
-    target_link_libraries(86Box dwmapi SetupAPI winmm)
+    target_link_libraries(Beige dwmapi SetupAPI winmm)
 
     # CMake 3.22 messed this up for clang/clang++
     # See https://gitlab.kitware.com/cmake/cmake/-/issues/22611
     if(MSVC OR (NOT MINGW AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.22))
         # MSVC linker adds its own manifest to the executable, which fails if
-        # we include ours in 86Box.rc. We therefore need to pass the manifest
+        # we include ours in Beige.rc. We therefore need to pass the manifest
         # directly as as a source file, so the linker can use that instead.
-        set_property(SOURCE 86Box-qt.rc DIRECTORY .. PROPERTY COMPILE_DEFINITIONS NO_INCLUDE_MANIFEST)
-        target_sources(86Box PRIVATE 86Box.manifest)
+        set_property(SOURCE Beige-qt.rc DIRECTORY .. PROPERTY COMPILE_DEFINITIONS NO_INCLUDE_MANIFEST)
+        target_sources(Beige PRIVATE Beige.manifest)
     endif()
 
     if (MINGW)
@@ -420,28 +420,28 @@ endif()
 
 if(WIN32 AND NOT SDL_JOYSTICK)
     target_sources(plat PRIVATE win_joystick_rawinput.c)
-    target_link_libraries(86Box hid)
+    target_link_libraries(Beige hid)
 else()
     if(SDL2)
         find_package(SDL2 REQUIRED)
         include_directories(${SDL2_INCLUDE_DIRS})
         if(STATIC_BUILD AND TARGET SDL2::SDL2-static)
-            target_link_libraries(86Box SDL2::SDL2-static)
+            target_link_libraries(Beige SDL2::SDL2-static)
         elseif(TARGET SDL2::SDL2)
-            target_link_libraries(86Box SDL2::SDL2)
+            target_link_libraries(Beige SDL2::SDL2)
         else()
-            target_link_libraries(86Box ${SDL2_LIBRARIES})
+            target_link_libraries(Beige ${SDL2_LIBRARIES})
         endif()
         add_compile_definitions(USE_SDL2_LIB=1)
     else()
         find_package(SDL3 REQUIRED)
         include_directories(${SDL3_INCLUDE_DIRS})
         if(STATIC_BUILD AND TARGET SDL3::SDL3-static)
-            target_link_libraries(86Box SDL3::SDL3-static)
+            target_link_libraries(Beige SDL3::SDL3-static)
         elseif(TARGET SDL3::SDL3)
-            target_link_libraries(86Box SDL3::SDL3)
+            target_link_libraries(Beige SDL3::SDL3)
         else()
-            target_link_libraries(86Box ${SDL3_LIBRARIES})
+            target_link_libraries(Beige ${SDL3_LIBRARIES})
         endif()
     endif()
     target_sources(plat PRIVATE sdl_joystick.c)
@@ -547,13 +547,13 @@ if(WIN32)
             set(QT_WINDOWS_STYLE_PLUGIN Qt${QT_MAJOR}::QWindowsVistaStylePlugin)
         endif()
         qt_import_plugins(plat INCLUDE Qt${QT_MAJOR}::QWindowsIntegrationPlugin Qt${QT_MAJOR}::QICOPlugin ${QT_WINDOWS_STYLE_PLUGIN})
-        # 86Box-Next: a static Qt 6 from MSYS2 brings its TIFF and WebP image
+        # Beige: a static Qt 6 from MSYS2 brings its TIFF and WebP image
         # plugins, whose own static dependencies are not on Qt's link line.
         if(MINGW)
             find_package(PkgConfig REQUIRED)
             pkg_check_modules(QT_STATIC_IMAGE_LIBS QUIET libtiff-4 libwebpdemux libwebpmux libwebp)
             if(QT_STATIC_IMAGE_LIBS_FOUND)
-                target_link_libraries(86Box ${QT_STATIC_IMAGE_LIBS_STATIC_LDFLAGS})
+                target_link_libraries(Beige ${QT_STATIC_IMAGE_LIBS_STATIC_LDFLAGS})
             endif()
         endif()
     else()
@@ -561,7 +561,7 @@ if(WIN32)
             get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \${CMAKE_INSTALL_PREFIX} ABSOLUTE)
             execute_process(
                 COMMAND $<TARGET_FILE:Qt${QT_MAJOR}::windeployqt>
-                \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/$<TARGET_FILE_NAME:86Box>\")
+                \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/$<TARGET_FILE_NAME:Beige>\")
         ")
 
         # The Qt plugins live in the vcpkg tree rather than next to the
@@ -569,7 +569,7 @@ if(WIN32)
         # without going through `cmake --install` first.
         if(VCPKG_TOOLCHAIN)
             file(GENERATE
-                OUTPUT "$<TARGET_FILE_DIR:86Box>/qt.conf"
+                OUTPUT "$<TARGET_FILE_DIR:Beige>/qt.conf"
                 CONTENT "[Paths]\nPlugins = ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}$<$<CONFIG:Debug>:/debug>/Qt${QT_MAJOR}/plugins\n")
         endif()
     endif()
@@ -584,7 +584,7 @@ macro(install_qt_plugin _qt_plugin_name _runtime_plugins_var _prefix)
         get_filename_component(_qt_plugin_type "${_qt_plugin_path}" PATH)
         get_filename_component(_qt_plugin_type "${_qt_plugin_type}" NAME)
         set(_qt_plugin_dest "${_prefix}/PlugIns/${_qt_plugin_type}")
-        # 86Box-Next: Homebrew's plugins are relative symlinks into its Cellar, and
+        # Beige: Homebrew's plugins are relative symlinks into its Cellar, and
         # install(FILES) copies a symlink as one -- install the file it points to.
         file(REAL_PATH "${_qt_plugin_path}" _qt_plugin_real)
         install(FILES "${_qt_plugin_real}" DESTINATION "${_qt_plugin_dest}" RENAME "${_qt_plugin_file}")
@@ -609,7 +609,7 @@ macro(install_bundle_library _library_path _installed_name _runtime_plugins_var 
 endmacro()
 
 if (APPLE AND CMAKE_MACOSX_BUNDLE)
-    set(prefix "86Box-Next2.app/Contents")
+    set(prefix "Beige.app/Contents")
     set(INSTALL_RUNTIME_DIR "${prefix}/MacOS")
     set(INSTALL_CMAKE_DIR "${prefix}/Resources")
     set(INSTALL_LIB_DIR "${prefix}/Frameworks")
@@ -645,10 +645,10 @@ if (APPLE AND CMAKE_MACOSX_BUNDLE)
     install(CODE "
         include(BundleUtilities)
         get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX} ABSOLUTE)
-        fixup_bundle(\"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/86Box-Next2.app\" \"${RUNTIME_PLUGINS}\" \"${DIRS}\")
+        fixup_bundle(\"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/Beige.app\" \"${RUNTIME_PLUGINS}\" \"${DIRS}\")
         execute_process(
             COMMAND ${CMAKE_INSTALL_NAME_TOOL} -add_rpath \"@executable_path/../Frameworks/\"
-            \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/${INSTALL_RUNTIME_DIR}/$<TARGET_FILE_NAME:86Box>\")
+            \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/${INSTALL_RUNTIME_DIR}/$<TARGET_FILE_NAME:Beige>\")
         ")
 endif()
 
@@ -768,11 +768,11 @@ foreach(po_file ${po_files})
         endif()
     endif()
 
-    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/86box_${PO_FILE_NAME}.qm"
-                       COMMAND "$<TARGET_FILE:Qt${QT_MAJOR}::lconvert>" -i ${po_file} -o ${CMAKE_CURRENT_BINARY_DIR}/86box_${PO_FILE_NAME}.qm
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/beige_${PO_FILE_NAME}.qm"
+                       COMMAND "$<TARGET_FILE:Qt${QT_MAJOR}::lconvert>" -i ${po_file} -o ${CMAKE_CURRENT_BINARY_DIR}/beige_${PO_FILE_NAME}.qm
                        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
                        DEPENDS "${po_file}")
-    list(APPEND QM_FILES "${CMAKE_CURRENT_BINARY_DIR}/86box_${PO_FILE_NAME}.qm")
+    list(APPEND QM_FILES "${CMAKE_CURRENT_BINARY_DIR}/beige_${PO_FILE_NAME}.qm")
     list(APPEND QM_FILES "${po_file}")
 endforeach()
 

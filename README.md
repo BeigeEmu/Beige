@@ -6,14 +6,14 @@
 
 ---
 
-86Box-Next2
+Beige
 ===========
 
-**86Box-Next2 is a fork of [86Box](https://github.com/86Box/86Box)**, the low level x86 emulator for IBM PC systems and compatibles from 1981 to the PCI era. It is merged with upstream 86Box every week. Everything 86Box does, this does too; below is what it adds.
+**Beige is a fork of [86Box](https://github.com/86Box/86Box)**, the low level x86 emulator for IBM PC systems and compatibles from 1981 to the PCI era. It no longer merges upstream 86Box; the last merge was 86Box@00341f173 on 2026-10-28. Below is what it adds.
 
-Windows x64 builds are on the [releases page](https://github.com/Xeon3D/86Box-Next2/releases). They are static: one `86Box-Next2.exe` and one `isp-server.exe`, no DLLs. The ROMs are not included: use the [86Box ROM set](https://github.com/86Box/roms). The NVIDIA BIOSes are not in it; they are in [Xeon3D/roms](https://github.com/Xeon3D/roms) (`roms/video/nvidia/nv3` and `nv4`), which is the 86Box set plus those.
+Windows x64 builds are on the [releases page](https://github.com/Xeon3D/Beige/releases). They are static: one `Beige.exe` and one `isp-server.exe`, no DLLs. The ROMs are not included: use [Xeon3D/roms](https://github.com/Xeon3D/roms): the 86Box ROM set plus the NVIDIA BIOSes (`roms/video/nvidia/nv3` and `nv4`).
 
-**86Box-Next2** is the continuation of [Xeon3D/86Box-Next](https://github.com/Xeon3D/86Box-Next): upstream 86Box retired its old dynamic recompiler, and so does this fork. Only the new recompiler remains; 86Box-Next keeps the last builds with the old one.
+**Beige** was called 86Box-Next2 until 2026-10-30, and before that [86Box-Next](https://github.com/Xeon3D/86Box-Next), which keeps the last builds with the old dynamic recompiler (upstream 86Box retired it, and so does this fork).
 
 **[NEXT-ADDITIONS.md](NEXT-ADDITIONS.md)** lists every addition over upstream 86Box in one table, with its status (working, partly working, experimental) and its known bugs.
 
@@ -66,7 +66,7 @@ Tip: with the **shareware** Quake data GLQuake shows the desktop instead of the 
   * on Windows, a log window that minimizes to the notification area (no console window).
   * real accounts with PAP, CHAP-MD5, MS-CHAP, MS-CHAP-2 and CHAP-SHA1 to SHA3-512, MPPE encryption, MPPC/Deflate/BSD-Compress/Predictor-1 compression, WINS and Multilink;
   * a status page in tabs (status, phone, port forwards, settings, log, users) with logins for hosting it;
-  * Linux, macOS and Docker (`xeon3d/86box-next-isp`) builds too: it lives in `isp-server/` and also builds on its own there.
+  * Linux, macOS and Docker (`xeon3d/beige-isp`) builds too: it lives in `isp-server/` and also builds on its own there.
 * **Telephone numbers:** every VM's modem gets a number on isp-server's exchange, and VMs can call each other.
   * A call rings the other modem, with caller ID; ATA or auto-answer picks it up, and the two modems connect byte for byte.
   * BUSY and NO ANSWER work as on a real line.
@@ -106,17 +106,17 @@ Tip: with the **shareware** Quake data GLQuake shows the desktop instead of the 
 * Arcade I/O boards: funworld Photo Play and Merit Megatouch XL/MAXX.
 
 ### Other
-* Every setting lives in the machine's own `86box.cfg`; there is no global configuration.
+* Every setting lives in the machine's own `beige.cfg`; there is no global configuration.
 * The VM Manager is optional and off by default.
 * A new icon set.
 * The release (or build number) in the title bar.
 * Static Windows builds.
-* A debug command file (`BOX86NEXT_DEBUG_CMD`) to drive a running machine from scripts: keys, screenshots, breakpoints, memory and device state.
+* A debug command file (`BEIGE_DEBUG_CMD`) to drive a running machine from scripts: keys, screenshots, breakpoints, memory and device state.
 
 Licensing
 ---------
 
-86Box-Next2, like 86Box, is released under the [GNU General Public License, version 2](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html) or later. For more information, see the `COPYING` file in the root of the repository.
+Beige, like Beige, is released under the [GNU General Public License, version 2](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html) or later. For more information, see the `COPYING` file in the root of the repository.
 
 The Roland Sound Canvas device includes 88emu from [gearmulator](https://github.com/dsp56300/gearmulator), which is released under the [GNU General Public License, version 3](https://www.gnu.org/licenses/gpl-3.0.html); builds that include it are therefore distributed under GPLv3.
 

@@ -1,5 +1,5 @@
 /*
- * 86Box Guest Tools -- Windows 3.x agent (GTWIN.EXE), Windows 3.1 and
+ * Beige Guest Tools -- Windows 3.x agent (GTWIN.EXE), Windows 3.1 and
  * Windows for Workgroups 3.11.
  *
  * Moves the Windows pointer to where the host pointer is, so the emulator
@@ -23,10 +23,10 @@
 #include "guest_tools_proto.h"
 #include "guest_tools_version.h"
 
-#define AGENT_TITLE "86Box Guest Tools"
-#define AGENT_CLASS "GT86Box"
+#define AGENT_TITLE "Beige Guest Tools"
+#define AGENT_CLASS "GTBeige"
 #define AGENT_EXE   "GTWIN.EXE"
-#define SECTION     "86Box Guest Tools"
+#define SECTION     "Beige Guest Tools"
 
 #define IDI_AGENT   1
 
@@ -507,7 +507,7 @@ about(void)
              "Mouse integration: %s\n"
              "Clipboard, host to guest: %s\n"
              "Clipboard, guest to host: %s\n\n"
-             "Set these in the machine's Settings > Other peripherals > 86Box Guest Tools.",
+             "Set these in the machine's Settings > Other peripherals > Beige Guest Tools.",
              (LPSTR) ((host_features & GT_FEAT_POINTER) ? "on" : "off"),
              (LPSTR) ((host_features & GT_FEAT_CLIP_IN) ? "on" : "off"),
              (LPSTR) ((host_features & GT_FEAT_CLIP_OUT) ? "on" : "off"));
@@ -623,7 +623,7 @@ WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 
     if (!gt_present()) {
         if (!quiet)
-            MessageBox(NULL, "This is not an 86Box machine with 86Box Guest Tools turned on\n"
+            MessageBox(NULL, "This is not an Beige machine with Beige Guest Tools turned on\n"
                              "(Settings > Other peripherals).", AGENT_TITLE, MB_OK | MB_ICONINFORMATION);
         return 1;
     }

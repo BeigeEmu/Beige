@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          MIDI backend implemented using the RtMidi library.
  *
@@ -29,13 +29,13 @@
 #include <cstring>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/midi.h>
-#include <86box/midi_rtmidi.h>
-#include <86box/ini.h>
-#include <86box/config.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/midi.h>
+#include <beige/midi_rtmidi.h>
+#include <beige/ini.h>
+#include <beige/config.h>
+#include <beige/plat_unused.h>
 
 // Disable c99-designator to avoid the warnings in rtmidi_*_device
 #ifdef __clang__

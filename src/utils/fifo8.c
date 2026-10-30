@@ -18,8 +18,8 @@
 #include <string.h>
 #include <wchar.h>
 #include <assert.h>
-#include <86box/86box.h>
-#include <86box/fifo8.h>
+#include <beige/beige.h>
+#include <beige/fifo8.h>
 
 void
 fifo8_reset(Fifo8 *fifo)

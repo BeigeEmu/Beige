@@ -1,5 +1,5 @@
 /*
- * 86Box     A hypervisor and IBM PC system emulator.
+ * Beige     A hypervisor and IBM PC system emulator.
  *
  *           Micro Solutions BackPack Bantam Portable CD-ROM.
  *
@@ -27,17 +27,17 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/lpt.h>
-#include <86box/plat_unused.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h>
-#include <86box/hdc_ide.h>
-#include <86box/cdrom.h>
-#include <86box/scsi_cdrom.h>
-#include <86box/log.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/lpt.h>
+#include <beige/plat_unused.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/hdc_ide.h>
+#include <beige/cdrom.h>
+#include <beige/scsi_cdrom.h>
+#include <beige/log.h>
 
 #ifdef ENABLE_LPT_BPCK_LOG
 static void
@@ -1074,7 +1074,7 @@ bpck_read_status(void *priv)
 }
 
 /* --------------------------------------------------------------------- */
-/* 86Box device plumbing                                                 */
+/* Beige device plumbing                                                 */
 /* --------------------------------------------------------------------- */
 
 static void *

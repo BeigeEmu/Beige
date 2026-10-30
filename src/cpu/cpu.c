@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          CPU type handler.
  *
@@ -27,25 +27,25 @@
 #include <wchar.h>
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x86.h"
 #include "x87_sf.h"
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/io.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/io.h>
 #include "x86_ops.h"
 #include "x86seg_common.h"
-#include <86box/mem.h>
-#include <86box/nmi.h>
-#include <86box/pic.h>
-#include <86box/pci.h>
-#include <86box/chipset.h>
-#include <86box/smram.h>
-#include <86box/timer.h>
-#include <86box/gdbstub.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
+#include <beige/mem.h>
+#include <beige/nmi.h>
+#include <beige/pic.h>
+#include <beige/pci.h>
+#include <beige/chipset.h>
+#include <beige/smram.h>
+#include <beige/timer.h>
+#include <beige/gdbstub.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
 
 #ifdef USE_DYNAREC
 #    include "codegen.h"

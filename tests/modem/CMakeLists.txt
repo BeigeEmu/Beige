@@ -1,4 +1,4 @@
-# 86Box-Next: the COM port modems' AT engine, identification and line, against
+# Beige: the COM port modems' AT engine, identification and line, against
 # stubbed sockets, clock and speaker -- and calls through the modem to
 # isp-server's core (isp-server/), behind the stubbed sockets.  No test
 # framework; non-zero on failure.

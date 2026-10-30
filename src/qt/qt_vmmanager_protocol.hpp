@@ -1,12 +1,12 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
- *          Header for 86Box VM manager protocol module
+ *          Header for Beige VM manager protocol module
  *
  * Authors: cold-brewed
  *
@@ -17,7 +17,7 @@
 
 #include <QJsonObject>
 extern "C" {
-#include <86box/version.h>
+#include <beige/version.h>
 }
 
 static QVector<QString> ProtocolRequiredFields = { "type", "message" };
@@ -83,7 +83,7 @@ public:
     static QString managerMessageTypeToString(ManagerMessage message);
     static QString clientMessageTypeToString(ClientMessage message);
 
-    // Sent by the built-in 86Box VM manager when a client connects. A client
+    // Sent by the built-in Beige VM manager when a client connects. A client
     // is only supervised by the built-in manager if the name and version match
     // its own; other managers speaking the protocol do not send it.
     static QJsonObject    managerIdentity();

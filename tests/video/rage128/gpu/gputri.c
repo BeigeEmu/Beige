@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage 128 Pro -- GPU backend test: the production span
  *          kernels against the C reference pixel loop.
@@ -12,7 +12,7 @@
  *          The tool drives the production SPIR-V span-shading kernels
  *          (the twenty variants, each called a kernel here as in the
  *          device's kernel ids) and the depth pre-pass, the bytes in
- *          src/include/86box/vid_ati_rage128_gpu_spv.h that the emulator
+ *          src/include/beige/vid_ati_rage128_gpu_spv.h that the emulator
  *          ships, through the device's row, order, span and triangle
  *          records, and compares their output byte for byte against the
  *          C reference from the JIT harness. The header's 2D
@@ -326,10 +326,10 @@ _Static_assert(offsetof(seg_tri_t, cc) == 140, "tri layout drift");
 _Static_assert(offsetof(seg_tri_t, st_cfg) == 352, "tri layout drift");
 _Static_assert(offsetof(seg_tri_t, slot0) == 480, "tri layout drift");
 
-#include <86box/vid_ati_rage128_gpu_spv.h>
+#include <beige/vid_ati_rage128_gpu_spv.h>
 /* the device's own combine-tuple enumeration, so plbench builds exactly
    the boot precompile's job list */
-#include <86box/vid_ati_rage128_gpu_comb.h>
+#include <beige/vid_ati_rage128_gpu_comb.h>
 
 #define N_KERNELS (int) (sizeof(r128_gpu_variants) / sizeof(r128_gpu_variants[0]))
 

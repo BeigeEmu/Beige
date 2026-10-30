@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: the ISP's hashes, ciphers and authentication arithmetic
+ * Beige: the ISP's hashes, ciphers and authentication arithmetic
  * (isp_crypto.c, ppp_auth.c) against published test vectors: FIPS and RFC
  * examples, and the worked examples of RFC 2433, RFC 2759 and RFC 3079.
  * No test framework; non-zero on failure.

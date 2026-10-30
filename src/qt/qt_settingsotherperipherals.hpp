@@ -4,7 +4,7 @@
 #include <QWidget>
 
 extern "C" {
-#include <86box/usb_next.h>
+#include <beige/usb_next.h>
 }
 #ifdef USE_VFIO
 #    include <tuple>
@@ -42,7 +42,7 @@ public:
     int  pcmciaCard(int s) const;   /* the PC Card chosen for socket s now */
     int  usbCard(int i = 0) const;  /* USB controller card i (0-3) chosen now */
     int  modemCard() const;         /* the internal modem chosen now */
-    /* 86Box-Next: the Modems and Integration pages, built from this page's
+    /* Beige: the Modems and Integration pages, built from this page's
        rows (their settings are saved with it). */
     QWidget *modemsPage() const { return modems; }
     QWidget *integrationPage() const { return integration; }

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Promise PDC20269: the Ultra133 TX2.
  *
@@ -13,7 +13,7 @@
  *          are and in the option ROM they carry, can be added beside it.
  *
  *          WHAT IS PROMISE'S RATHER THAN SFF'S. Underneath, this is an
- *          ordinary bus-master IDE controller and 86Box's own SFF-8038i
+ *          ordinary bus-master IDE controller and Beige's own SFF-8038i
  *          core drives it. What the part adds:
  *
  *            - an index and data register pair in the two bytes SFF leaves
@@ -46,19 +46,19 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/hdc.h>
-#include <86box/hdc_ide.h>
-#include <86box/hdc_ide_sff8038i.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/plat_unused.h>
-#include <86box/rom.h>
-#include <86box/timer.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/hdc_ide_sff8038i.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/plat_unused.h>
+#include <beige/rom.h>
+#include <beige/timer.h>
 
 #define PDC20269_B15_ROM    "roms/hdd/ide/u133b15.bin"
 #define PDC20269_B14_ROM    "roms/hdd/ide/u133b14.bin"

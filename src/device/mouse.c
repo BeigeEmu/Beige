@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Common driver module for MOUSE devices.
  *
@@ -25,15 +25,15 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/gdbstub.h>
-#include <86box/mouse.h>
-#include <86box/video.h>
-#include <86box/plat.h>
-#include <86box/plat_unused.h>
-#include <86box/guest_tools.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/gdbstub.h>
+#include <beige/mouse.h>
+#include <beige/video.h>
+#include <beige/plat.h>
+#include <beige/plat_unused.h>
+#include <beige/guest_tools.h>
 
 #if defined(__APPLE__)
 #define WHEEL_DELTA 1
@@ -123,7 +123,7 @@ static mouse_t mouse_devices[] = {
     { &mouse_msserial_ballpoint_device },
     { &mouse_ltserial_device           },
     { &mouse_ps2_device                },
-    { &mouse_usb_device                },   /* 86Box-Next: on the USB controller (usb_hid.c) */
+    { &mouse_usb_device                },   /* Beige: on the USB controller (usb_hid.c) */
 #ifdef USE_STANDALONE_QUICKPORT
     { &mouse_upc_standalone_device     },
 #endif
@@ -193,7 +193,7 @@ mouse_both_enabled(void)
     return mouse_type && tablet_type;
 }
 
-/* The host's mouse drives the machine's: captured, the automation socket, or (86Box-Next) 86Box
+/* The host's mouse drives the machine's: captured, the automation socket, or (Beige) Beige
    Guest Tools' pointer integration, which sends buttons and the wheel. */
 int
 mouse_live(void)
@@ -868,7 +868,7 @@ tablet_reset(void)
     /* Poll at 100 Hz. */
     tablet_set_sample_rate(100.0);
 
-    /* 86Box-Next: the tablet's own device -- upstream's 3dacbc756 took the
+    /* Beige: the tablet's own device -- upstream's 3dacbc756 took the
        mouse at the same index (the MicroTouch's is the Logitech bus mouse,
        which then took the PS/2 mouse's polling over). */
     if ((tablet_type > 1) && (tablet_devices[tablet_type].device != NULL))
@@ -909,7 +909,7 @@ mouse_reset(void)
         return;
     }
 
-    /* 86Box-Next: a USB mouse has no device here: the USB controller's
+    /* Beige: a USB mouse has no device here: the USB controller's
        (usb_hid.c) reads the mouse when polled.  The input modes are a
        mouse's all the same. */
     if (mouse_devices[mouse_type].device == &mouse_usb_device) {

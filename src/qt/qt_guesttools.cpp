@@ -1,7 +1,7 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
- *             86Box Guest Tools, the UI side.  See qt_guesttools.hpp.
+ *             Beige Guest Tools, the UI side.  See qt_guesttools.hpp.
  *
  *             Released under the GNU General Public License version 2 or
  *             later.  See COPYING for more information.
@@ -41,15 +41,15 @@ static void installFocusFilter(bool on);
 #endif
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/timer.h>
-#include <86box/cdrom.h>
-#include <86box/fdd.h>
-#include <86box/plat.h>
-#include <86box/mouse.h>
-#include <86box/guest_tools.h>
-#include <86box/guest_tools_version.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/timer.h>
+#include <beige/cdrom.h>
+#include <beige/fdd.h>
+#include <beige/plat.h>
+#include <beige/mouse.h>
+#include <beige/guest_tools.h>
+#include <beige/guest_tools_version.h>
 }
 
 GuestTools *GuestTools::instance = nullptr;
@@ -614,7 +614,7 @@ processExeName(DWORD pid)
 static UINT
 focusMessage()
 {
-    static UINT msg = RegisterWindowMessageW(L"86Box-Next2.GuestTools.TakeFocus");
+    static UINT msg = RegisterWindowMessageW(L"Beige.GuestTools.TakeFocus");
     return msg;
 }
 
@@ -656,7 +656,7 @@ installFocusFilter(bool on)
 
 /* Integrated, the keyboard follows the pointer from one machine's window to
    another's: while this machine has the focus and the pointer is over
-   another 86Box-Next2 window, that window takes the focus where it is,
+   another Beige window, that window takes the focus where it is,
    covered or not -- it is not raised. (Only between machines: other
    programs still take the focus on a click.) */
 static void
@@ -802,7 +802,7 @@ mediaFile(const QString &ext)
 {
     init_resources();
 
-    QFile res(QStringLiteral(":/guesttools/86box-guest-tools.") + ext);
+    QFile res(QStringLiteral(":/guesttools/beige-guest-tools.") + ext);
     char  dir[1024];
 
     if (!res.open(QIODevice::ReadOnly))
@@ -814,7 +814,7 @@ mediaFile(const QString &ext)
     QDir base(QString::fromUtf8(dir));
     if (!base.mkpath(QStringLiteral("guest-tools")))
         return QString();
-    const QString path = base.filePath(QStringLiteral("guest-tools/86box-guest-tools-%1.%2").arg(hash, ext));
+    const QString path = base.filePath(QStringLiteral("guest-tools/beige-guest-tools-%1.%2").arg(hash, ext));
 
     QFile out(path);
     if (out.exists() && (out.size() == data.size()))
@@ -840,28 +840,28 @@ GuestTools::updateInstallAction(QAction *action, unsigned int version)
     const QString builtIn = QStringLiteral(GT_TOOLS_VERSION_STR);
 
     if ((version != 0) && (version < GT_TOOLS_VERSION)) {
-        action->setText(tr("Update 86Box &Guest Tools (%1 \u2192 %2)\u2026").arg(versionString(version), builtIn));
-        action->setToolTip(tr("The guest runs 86Box Guest Tools %1; this build has %2. "
+        action->setText(tr("Update Beige &Guest Tools (%1 \u2192 %2)\u2026").arg(versionString(version), builtIn));
+        action->setToolTip(tr("The guest runs Beige Guest Tools %1; this build has %2. "
                               "Inserts the CD (or floppy) with them.").arg(versionString(version), builtIn));
     } else {
-        action->setText(tr("Install 86Box &Guest Tools %1\u2026").arg(builtIn));
-        action->setToolTip((version != 0) ? tr("The guest runs 86Box Guest Tools %1. Inserts the CD (or floppy) with %2.")
+        action->setText(tr("Install Beige &Guest Tools %1\u2026").arg(builtIn));
+        action->setToolTip((version != 0) ? tr("The guest runs Beige Guest Tools %1. Inserts the CD (or floppy) with %2.")
                                                 .arg(versionString(version), builtIn)
-                                          : tr("Insert the 86Box Guest Tools %1 CD (or floppy) into the machine").arg(builtIn));
+                                          : tr("Insert the Beige Guest Tools %1 CD (or floppy) into the machine").arg(builtIn));
     }
 }
 
 void
 GuestTools::insertMedia(QWidget *parent)
 {
-    const QString title = tr("86Box Guest Tools");
+    const QString title = tr("Beige Guest Tools");
     int           cd    = -1;
     int           fd    = -1;
     QString       text;
 
     if (!guest_tools_enabled) {
         QMessageBox::information(parent, title,
-                                 tr("86Box Guest Tools are off for this machine.\n\n"
+                                 tr("Beige Guest Tools are off for this machine.\n\n"
                                     "Turn them on in Settings > Other peripherals first, "
                                     "then install them."));
         return;
@@ -888,14 +888,14 @@ GuestTools::insertMedia(QWidget *parent)
 
     if (cd >= 0) {
         MediaMenu::ptr->cdromMount(cd, path);
-        text = tr("The 86Box Guest Tools CD is in the machine's CD-ROM drive.\n\n"
+        text = tr("The Beige Guest Tools CD is in the machine's CD-ROM drive.\n\n"
                   "Windows 95 and later start the installer by themselves. "
-                  "If not, run 86BOXGT.EXE from the CD; on Windows 3.x, GTWIN.EXE "
+                  "If not, run BEIGEGT.EXE from the CD; on Windows 3.x, GTWIN.EXE "
                   "(Program Manager: File > Run).");
     } else {
         MediaMenu::ptr->floppyMount(fd, path, true);
-        text = tr("The 86Box Guest Tools floppy is in drive %1:.\n\n"
-                  "Run %1:\\86BOXGT.EXE (Windows 95 and later) or %1:\\GTWIN.EXE "
+        text = tr("The Beige Guest Tools floppy is in drive %1:.\n\n"
+                  "Run %1:\\BEIGEGT.EXE (Windows 95 and later) or %1:\\GTWIN.EXE "
                   "(Windows 3.x: Program Manager, File > Run).")
                    .arg(QChar('A' + fd));
     }

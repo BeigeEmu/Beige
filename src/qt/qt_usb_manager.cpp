@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Host USB devices and the virtual machine.  See qt_usb_manager.hpp.
  *
@@ -19,10 +19,10 @@
 #include <QWidget>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/ini.h>
-#include <86box/config.h>
-#include <86box/machine.h>
+#include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/config.h>
+#include <beige/machine.h>
 }
 
 #define POLL_MS 2000
@@ -383,7 +383,7 @@ UsbManager::buildMenu()
         connect(hint, &QAction::triggered, this, [this]() {
             QMessageBox::information(parentWidget, tr("USB passthrough"),
                                      tr("To connect any USB device to the virtual machine the way VirtualBox and VMware do, install UsbDk "
-                                        "(a signed driver from Red Hat / Daynix) once, then restart 86Box-Next2:\n\n"
+                                        "(a signed driver from Red Hat / Daynix) once, then restart Beige:\n\n"
                                         "https://github.com/daynix/UsbDk/releases\n\n"
                                         "Without it, only devices given the WinUSB driver (for example with Zadig) can be connected."));
         });
@@ -404,7 +404,7 @@ UsbManager::buildMenu()
     auto *trace = menu->addAction(tr("&Log USB activity (usb_trace.txt)"));
     trace->setCheckable(true);
     trace->setChecked(usbn_trace_on);
-    trace->setToolTip(tr("Writes every USB request and transfer, with timings, to usb_trace.txt next to the machine's 86box.cfg."));
+    trace->setToolTip(tr("Writes every USB request and transfer, with timings, to usb_trace.txt next to the machine's beige.cfg."));
     connect(trace, &QAction::toggled, this, [](bool on) { usbn_trace_enable(on); });
     auto *forget = menu->addAction(tr("&Forget remembered choices"));
     forget->setEnabled(config_get_string((char *) "USB", (char *) "remember", (char *) "")[0] != '\0');

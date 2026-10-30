@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Yamaha YMF71x (OPL3-SA2/3) audio controller emulation.
  *
@@ -25,25 +25,25 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/midi.h>
-#include <86box/timer.h>
-#include <86box/pic.h>
-#include <86box/sound.h>
-#include <86box/gameport.h>
-#include <86box/snd_ad1848.h>
-#include <86box/snd_sb.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/plat_unused.h>
-#include <86box/log.h>
-#include <86box/i2c.h>
-#include <86box/isapnp.h>
-#include <86box/nvr.h>
-#include <86box/snd_opl.h>
-#include <86box/filters.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/midi.h>
+#include <beige/timer.h>
+#include <beige/pic.h>
+#include <beige/sound.h>
+#include <beige/gameport.h>
+#include <beige/snd_ad1848.h>
+#include <beige/snd_sb.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/plat_unused.h>
+#include <beige/log.h>
+#include <beige/i2c.h>
+#include <beige/isapnp.h>
+#include <beige/nvr.h>
+#include <beige/snd_opl.h>
+#include <beige/filters.h>
 #include "cpu.h"
 
 #define PNP_ROM_YMF718 "roms/sound/ymf71x/UFC-101.BIN"

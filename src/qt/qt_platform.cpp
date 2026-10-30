@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Common platform functions.
  *
@@ -136,26 +136,26 @@ extern void enter_pause(void);
 
 extern "C" {
 #ifdef Q_OS_WINDOWS
-#    include <86box/win.h>
+#    include <beige/win.h>
 #else
 #    include <strings.h>
 #endif
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/gameport.h>
-#include <86box/timer.h>
-#include <86box/nvr.h>
-#include <86box/path.h>
-#include <86box/plat_dynld.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/config.h>
-#include <86box/hdc_ide.h>
-#include <86box/hdd.h>
-#include <86box/ui.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/gameport.h>
+#include <beige/timer.h>
+#include <beige/nvr.h>
+#include <beige/path.h>
+#include <beige/plat_dynld.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/config.h>
+#include <beige/hdc_ide.h>
+#include <beige/hdd.h>
+#include <beige/ui.h>
 
 #include "../cpu/cpu.h"
-#include <86box/plat.h>
+#include <beige/plat.h>
 
 volatile int cpu_thread_run  = 1;
 int          mouse_capture   = 0;
@@ -967,7 +967,7 @@ Preferences::reloadStrings()
     translatedstrings[STRING_HW_NOT_AVAILABLE_DEVICE]   = QCoreApplication::translate("", "Device \"%s\" is not available due to missing ROMs. Ignoring the device.").toUtf8();
     translatedstrings[STRING_HW_NOT_AVAILABLE_TITLE]    = QCoreApplication::translate("", "Hardware not available").toUtf8();
     translatedstrings[STRING_UNSUPPORTED_TITLE] = QCoreApplication::translate("", "Unsupported Hardware").toUtf8();
-    translatedstrings[STRING_UNSUPPORTED_TEXT] = QCoreApplication::translate("", "Hardware in this machine profile is not supported by this current build of 86Box-Next2.").toUtf8();
+    translatedstrings[STRING_UNSUPPORTED_TEXT] = QCoreApplication::translate("", "Hardware in this machine profile is not supported by this current build of Beige.").toUtf8();
     translatedstrings[STRING_UNSUPPORTED_OTHERS] = QCoreApplication::translate("", "(and %i others)").toUtf8();
     translatedstrings[STRING_UNSUPPORTED_REPLACE] = QCoreApplication::translate("", "Loading the configuration anyway will replace the machine and overwrite the existing configuration.").toUtf8();
     translatedstrings[STRING_UNSUPPORTED_REMOVE] = QCoreApplication::translate("", "Loading the configuration anyway will remove these components and overwrite the existing configuration.").toUtf8();
@@ -1024,7 +1024,7 @@ Preferences::reloadStrings()
     translatedstrings[STRING_VFIO_ROM_FILE_DISABLED]    = QCoreApplication::translate("", "VFIO %s: Could not read ROM file \"%s\"; the ROM is disabled.").toUtf8();
     translatedstrings[STRING_VFIO_ROM_INVALID]          = QCoreApplication::translate("", "VFIO %s: The ROM looks invalid. A custom ROM can be loaded through the VFIO settings.").toUtf8();
     translatedstrings[STRING_VFIO_SETUP_QUESTION]      = QCoreApplication::translate("", "VFIO: These devices must be bound to vfio-pci, which requires administrator rights:\n\n%s\nBind them now?").toUtf8();
-    translatedstrings[STRING_VFIO_SETUP_ACCESS]        = QCoreApplication::translate("", "VFIO: Administrator rights are required to give 86Box access to the passed-through devices. Continue?").toUtf8();
+    translatedstrings[STRING_VFIO_SETUP_ACCESS]        = QCoreApplication::translate("", "VFIO: Administrator rights are required to give Beige access to the passed-through devices. Continue?").toUtf8();
     translatedstrings[STRING_VFIO_SETUP_GROUP]         = QCoreApplication::translate("", "These devices were not selected, but share an IOMMU group with a selected device, so they will be bound as well:").toUtf8();
     translatedstrings[STRING_VFIO_SETUP_REFUSED]       = QCoreApplication::translate("", "VFIO %s: IOMMU group %d also contains %s, which the host needs. The group will not be bound to vfio-pci.").toUtf8();
     translatedstrings[STRING_VFIO_SETUP_FAILED]        = QCoreApplication::translate("", "VFIO: Could not prepare the devices for passthrough:\n%s").toUtf8();

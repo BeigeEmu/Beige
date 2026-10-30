@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             isp-server: the virtual ISP and the telephone exchange the
  *             emulator's modems dial (isp_srv.c), and its command line.
@@ -59,7 +59,7 @@ usage(int error)
     char text[2048];
 
     snprintf(text, sizeof(text),
-             "isp-server: the 86Box-Next2 virtual ISP and telephone exchange.\n"
+             "isp-server: the Beige virtual ISP and telephone exchange.\n"
              "\n"
              "Set a modem's line to \"Telephone network (isp-server)\": it gets a number,\n"
              "other modems can dial it, and any other number reaches the ISP.  Or point a\n"

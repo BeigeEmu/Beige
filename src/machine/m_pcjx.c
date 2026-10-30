@@ -1,5 +1,5 @@
 /*
- * 86Box: IBM PC JX motherboard.
+ * Beige: IBM PC JX motherboard.
  *
  * The decoder owns CPU visibility; video and removable cartridges retain
  * their own stable backing stores. Pull-high open bus and wired-AND reads
@@ -10,34 +10,34 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/io.h>
-#include <86box/plat.h>
-#include <86box/rom.h>
-#include <86box/machine.h>
-#include <86box/cartridge.h>
-#include <86box/cassette.h>
-#include <86box/keyboard.h>
-#include <86box/nmi.h>
-#include <86box/nvr.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/fdc.h>
-#include <86box/fdc_ext.h>
-#include <86box/gameport.h>
-#include <86box/lpt.h>
-#include <86box/serial.h>
-#include <86box/sound.h>
-#include <86box/snd_speaker.h>
-#include <86box/snd_sn76489.h>
-#include <86box/video.h>
-#include <86box/vid_cga_comp.h>
-#include <86box/vid_pcjx.h>
-#include <86box/m_pcjx.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/io.h>
+#include <beige/plat.h>
+#include <beige/rom.h>
+#include <beige/machine.h>
+#include <beige/cartridge.h>
+#include <beige/cassette.h>
+#include <beige/keyboard.h>
+#include <beige/nmi.h>
+#include <beige/nvr.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/fdc.h>
+#include <beige/fdc_ext.h>
+#include <beige/gameport.h>
+#include <beige/lpt.h>
+#include <beige/serial.h>
+#include <beige/sound.h>
+#include <beige/snd_speaker.h>
+#include <beige/snd_sn76489.h>
+#include <beige/video.h>
+#include <beige/vid_cga_comp.h>
+#include <beige/vid_pcjx.h>
+#include <beige/m_pcjx.h>
 
 /* Private PC JX cable keyboard. Include after timer.h and keyboard.h.
  * The callback receives PC6, not cable voltage or CPU NMI. The motherboard
@@ -279,7 +279,7 @@ pcjx_keyboard_close(pcjx_keyboard_t *kbd)
 }
 
 /* Private PC JX clock option. Integrate in m_pcjx.c before pcjx_t.
- * Requires stdint.h, stdlib.h, string.h, time.h, 86box.h, timer.h, nvr.h.
+ * Requires stdint.h, stdlib.h, string.h, time.h, beige.h, timer.h, nvr.h.
  * Board owns I/O registration; priv for these handlers is pcjx_clock_t *.
  * Compatible MSM6242/RTC-72421 control semantics are a modeling assumption;
  * no RTC interrupt output is wired to the motherboard.

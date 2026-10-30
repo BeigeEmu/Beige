@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATi Mach64 graphics card emulation.
  *          The ATi Mach64 is a 1994 Windows 2D accelerator.
@@ -28,7 +28,7 @@ video_timings_t timing_mach64_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w 
 video_timings_t timing_mach64_isa8 = { .type = VIDEO_ISA, .write_b = 8, .write_w = 16, .write_l = 32, .read_b = 8, .read_w = 16, .read_l = 32 };
 video_timings_t timing_mach64_vlb = { .type = VIDEO_BUS, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 video_timings_t timing_mach64_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
-/* 86Box-Next: the Rage Pro, the same counts at the AGP's clock. */
+/* Beige: the Rage Pro, the same counts at the AGP's clock. */
 static video_timings_t timing_mach64_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 
 mach64_t *reset_state[2] = { NULL, NULL };
@@ -850,7 +850,7 @@ mach64_crtc_int_en(const mach64_t *mach64)
         return 0x0000000a;
     if ((mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2))
         return 0x0055000a;
-    /* 86Box-Next: the Rage Pro's bus master end of list, BUSMASTER_EOL_INT_EN (24). */
+    /* Beige: the Rage Pro's bus master end of list, BUSMASTER_EOL_INT_EN (24). */
     if (mach64->ragepro)
         return 0x0155028a;
     return 0x0055028a;
@@ -915,7 +915,7 @@ mach64_update_irqs(mach64_t *mach64)
     mach64->isa_irq_raised = pending;
 }
 
-/* 86Box-Next: the Rage Pro's bus master reached the end of its list:
+/* Beige: the Rage Pro's bus master reached the end of its list:
    BUSMASTER_EOL_INT, CRTC_INT_CNTL bit 25. */
 void
 mach64_ragepro_bm_eol(mach64_t *mach64)
@@ -3002,7 +3002,7 @@ mach64_int_hwcursor_draw(svga_t *svga, int displine)
 }
 
 
-/* 86Box-Next: the block I/O base in use. With a fixed base (for software that
+/* Beige: the block I/O base in use. With a fixed base (for software that
    hard-codes it), whatever address is assigned decodes and reads back as that
    base; the register itself keeps what was written, so a sizing probe (all
    ones) still reads back the size mask. */
@@ -3287,7 +3287,7 @@ mach64_writel_be(uint32_t addr, uint32_t val, void *priv)
 }
 
 // PCI config space I/O read function
-/* 86Box-Next: the Rage Pro's AGP capability, the only entry of its list:
+/* Beige: the Rage Pro's AGP capability, the only entry of its list:
    ID 02h, AGP revision 1.0, then the status register (what the chip can do)
    and the command register (what the chipset's setup enables). Status
    gives the 1x and 2x rates and sideband addressing, the "2X (133 MHz)
@@ -3337,7 +3337,7 @@ mach64_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case PCI_REG_COMMAND:
             return mach64->pci_regs[PCI_REG_COMMAND]; /*Respond to IO and memory accesses*/
         case PCI_REG_STATUS_L:
-            /* 86Box-Next: the Rage Pro has a capability list (the AGP one)
+            /* Beige: the Rage Pro has a capability list (the AGP one)
                and, an AGP device, is 66 MHz capable. */
             return mach64->agp ? 0x30 : 0x00;
         case PCI_REG_STATUS_H:
@@ -3487,7 +3487,7 @@ mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
             mach64->int_line = val;
             break;
         case (RAGEPRO_AGP_CAP + 8) ... (RAGEPRO_AGP_CAP + 0x0b):
-            /* 86Box-Next: the Rage Pro's AGP command register. */
+            /* Beige: the Rage Pro's AGP command register. */
             if (mach64->agp)
                 mach64->pci_regs[addr] = val & ragepro_agp_cmd_mask[addr - RAGEPRO_AGP_CAP - 8];
             break;
@@ -3629,7 +3629,7 @@ mach64_common_init(const device_t *info)
        core's defaults until the BIOS first touches GDC 6. */
     mach64_updatemapping(mach64);
 
-    /* 86Box-Next: the Rage Pro sits on the AGP, on-board too (BL440ZX:
+    /* Beige: the Rage Pro sits on the AGP, on-board too (BL440ZX:
        bus 1, behind the 82443ZX's AGP bridge). */
     if (info->flags & DEVICE_AGP)
         pci_add_card(PCI_ADD_AGP, mach64_pci_read, mach64_pci_write, mach64, &mach64->pci_slot);
@@ -3862,7 +3862,7 @@ mach64gtb_init(const device_t *info)
     mach64->pci_id                        = 0x4755;
     mach64->config_chip_id                = 0x9a004755;   /* "GU", ASIC ID 9Ah */
     if (info->local & MACH64_FLAG_RAGE2C) {
-        /* 86Box-Next: the 3D Rage IIC (PCI PQFP), "GV". Midway TouchMaster II's
+        /* Beige: the 3D Rage IIC (PCI PQFP), "GV". Midway TouchMaster II's
            kernel only attaches to this ID, and hard-codes the block I/O at D800h. */
         mach64->pci_id         = 0x4756;
         mach64->config_chip_id = 0x9a004756;
@@ -3872,7 +3872,7 @@ mach64gtb_init(const device_t *info)
     mach64->config_stat0                  = 5 | (1 << 4); /* CFG_MEM_TYPE 5, SGRAM on the GT-B, and the CFG_VGA_EN strap */
     mach64->mem_cntl                      = 7;            /* MEM_SIZE, 4 bits from the VT-B on: 4 MB */
     if (info->local & MACH64_FLAG_RAGEPRO) {
-        /* 86Box-Next: the 3D Rage Pro: the GT-B's 2D and 3D engines and
+        /* Beige: the 3D Rage Pro: the GT-B's 2D and 3D engines and
            front-end scaler with its own setup engine, second texture, bus
            master and AGP (vid_ati_mach64_ragepro.c). "GB" (4742h) is the
            BGA part on the AGP, "GP" (4750h) the PQFP one on the PCI. Revision 5Ch is what field reports of
@@ -3911,12 +3911,12 @@ mach64gtb_init(const device_t *info)
         /* On-board: the video BIOS is part of the system BIOS. */
         ati_eeprom_load(&mach64->eeprom, (info->local & MACH64_FLAG_RAGEPRO) ? "mach64ragepro_onboard.nvr" : "mach64rage2p_onboard.nvr", 1);
     else if (info->local & MACH64_FLAG_RAGEPRO) {
-        /* 86Box-Next: the Rage Pro card's own BIOS, 32K. */
+        /* Beige: the Rage Pro card's own BIOS, 32K. */
         ati_eeprom_load(&mach64->eeprom, (info->local & MACH64_FLAG_PQFP) ? "mach64ragepro_pci.nvr" : "mach64ragepro.nvr", 1);
         rom_init(&mach64->bios_rom, (char *) device_get_bios_file(info, device_get_config_bios("bios_ver"), 0),
                  0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
     } else if (info->local & MACH64_FLAG_RAGE2C) {
-        /* 86Box-Next: the Rage IIC's own BIOS, 32K at the bottom of a 27C512. */
+        /* Beige: the Rage IIC's own BIOS, 32K at the bottom of a 27C512. */
         ati_eeprom_load(&mach64->eeprom, "mach64rage2c.nvr", 1);
         rom_init(&mach64->bios_rom, (char *) device_get_bios_file(info, device_get_config_bios("bios_ver"), 0),
                  0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
@@ -4315,7 +4315,7 @@ static const device_config_t mach64gtb_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
-/* 86Box-Next: the Rage IIC's, the GT-B's plus its BIOS and a fixed block I/O base. */
+/* Beige: the Rage IIC's, the GT-B's plus its BIOS and a fixed block I/O base. */
 static const device_config_t mach64gtc_config[] = {
     {
         .name           = "bios_ver",
@@ -4398,7 +4398,7 @@ static const device_config_t mach64gtc_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
-/* 86Box-Next: the 3D Rage Pro AGP card. */
+/* Beige: the 3D Rage Pro AGP card. */
 static const device_config_t mach64ragepro_config[] = {
     {
         .name           = "bios_ver",
@@ -4499,7 +4499,7 @@ static const device_config_t mach64ragepro_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
-/* 86Box-Next: the 3D Rage Pro PCI card (PQFP, 4750h), SGRAM. */
+/* Beige: the 3D Rage Pro PCI card (PQFP, 4750h), SGRAM. */
 static const device_config_t mach64ragepro_pci_config[] = {
     {
         .name           = "bios_ver",
@@ -4558,7 +4558,7 @@ static const device_config_t mach64ragepro_pci_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
-/* 86Box-Next: the on-board 3D Rage Pro Turbo of the Intel BL440ZX, 8 MB of
+/* Beige: the on-board 3D Rage Pro Turbo of the Intel BL440ZX, 8 MB of
    SDRAM (TPS 1.7); its BIOS is in the system BIOS. */
 static const device_config_t mach64ragepro_onboard_config[] = {
     {
@@ -4802,7 +4802,7 @@ const device_t mach64gtb_device = {
     .alias         = "ATI 3D Charger"
 };
 
-/* 86Box-Next: the 3D Rage IIC (PCI). */
+/* Beige: the 3D Rage IIC (PCI). */
 const device_t mach64gtc_device = {
     .name          = "ATI 3D Rage IIC",
     .internal_name = "mach64_rage2c",
@@ -4817,7 +4817,7 @@ const device_t mach64gtc_device = {
     .config        = mach64gtc_config
 };
 
-/* 86Box-Next: the 3D Rage Pro (AGP). */
+/* Beige: the 3D Rage Pro (AGP). */
 const device_t mach64ragepro_device = {
     .name          = "ATI 3D Rage Pro AGP",
     .internal_name = "mach64_ragepro",
@@ -4833,7 +4833,7 @@ const device_t mach64ragepro_device = {
     .alias         = "ATI 3D Rage Pro Turbo AGP"
 };
 
-/* 86Box-Next: the 3D Rage Pro (PCI). */
+/* Beige: the 3D Rage Pro (PCI). */
 const device_t mach64ragepro_pci_device = {
     .name          = "ATI 3D Rage Pro PCI",
     .internal_name = "mach64_ragepro_pci",

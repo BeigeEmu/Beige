@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the Intel 8253/8254 Programmable Interval
  *          Timer.
@@ -23,24 +23,24 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/cassette.h>
-#include <86box/dma.h>
-#include <86box/io.h>
-#include <86box/nmi.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/pit.h>
-#include <86box/pit_fast.h>
-#include <86box/ppi.h>
-#include <86box/machine.h>
-#include <86box/sound.h>
-#include <86box/snd_speaker.h>
-#include <86box/video.h>
-#include <86box/plat_unused.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/cassette.h>
+#include <beige/dma.h>
+#include <beige/io.h>
+#include <beige/nmi.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/pit.h>
+#include <beige/pit_fast.h>
+#include <beige/ppi.h>
+#include <beige/machine.h>
+#include <beige/sound.h>
+#include <beige/snd_speaker.h>
+#include <beige/video.h>
+#include <beige/plat_unused.h>
 
 extern int    dma_xt8237_active(void);
 
@@ -116,7 +116,7 @@ ctr_set_out(ctr_t *ctr, int out, void *priv)
 }
 
 
-/* 86BOX_MACHINE_EXACT_V1
+/* BEIGE_MACHINE_EXACT_V1
  * NOCONA_PIT_EXACT_CONSOLIDATED_V1
  * Bridge the public PIT API to the pin-clocked core. */
 static pitx_type_t

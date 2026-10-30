@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage Fury MAXX -- two Rage 128 Pro chips on one AGP board,
  *          alternate-frame rendering.
@@ -42,18 +42,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/plat.h>
-#include <86box/rom.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/plat.h>
+#include <beige/rom.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
 #include "cpu.h"
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include <beige/vid_ati_rage128.h>
+#include <beige/vid_ati_rage128_regs.h>
 
 #define MAXX_ROM_PATH "roms/video/ati_rage128/FuryMAXX_zerostate.VBI"
 

@@ -44,7 +44,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <time.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "minivhd.h"
 #include "internal.h"
 #include "cwalk.h"

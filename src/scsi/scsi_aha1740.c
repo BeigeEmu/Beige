@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Adaptec AHA-1740, 1740A, 1742A and 1744 EISA SCSI host
  *          adapters.
@@ -36,22 +36,22 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/dma.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/plat.h>
-#include <86box/eisa.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h>
-#include <86box/rom.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/plat.h>
+#include <beige/eisa.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/rom.h>
 
 #define AHA1740_V140_ROM "roms/scsi/adaptec/aha1740_v140.bin"
-#include <86box/scsi_aha1740.h>
-#include <86box/plat_unused.h>
+#include <beige/scsi_aha1740.h>
+#include <beige/plat_unused.h>
 
 #ifdef ENABLE_AHA1740_LOG
 int aha1740_do_log = ENABLE_AHA1740_LOG;

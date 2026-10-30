@@ -11,12 +11,12 @@ extern MainWindow *main_window;
 #include <ctype.h>
 #include <stdint.h>
 extern "C" {
-#include <86box/86box.h>
-#include <86box/ini.h>
-#include <86box/config.h>
-#include <86box/qt_glslp_parser.h>
-#include <86box/path.h>
-#include <86box/plat.h>
+#include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/config.h>
+#include <beige/qt_glslp_parser.h>
+#include <beige/path.h>
+#include <beige/plat.h>
 
 extern void    startblit();
 extern void    endblit();

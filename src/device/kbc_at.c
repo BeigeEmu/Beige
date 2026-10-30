@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Intel 8042 (AT keyboard controller) emulation.
  *
@@ -21,24 +21,24 @@
 #include <stdarg.h>
 #define HAVE_STDARG_H
 #include <wchar.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x86seg.h"
-#include <86box/timer.h>
-#include <86box/io.h>
-#include <86box/pic.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
-#include <86box/mem.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/machine.h>
-#include <86box/m_at_t3100e.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/pci.h>
-#include <86box/sio.h>
-#include <86box/keyboard.h>
+#include <beige/timer.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
+#include <beige/mem.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/machine.h>
+#include <beige/m_at_t3100e.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/pci.h>
+#include <beige/sio.h>
+#include <beige/keyboard.h>
 #include "kbc_at_vectra.h"
 
 #define STAT_PARITY        0x80

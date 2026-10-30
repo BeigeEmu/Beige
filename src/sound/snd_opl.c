@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Interface to the actual OPL emulator.
  *
@@ -27,11 +27,11 @@
 #define HAVE_STDARG_H
 
 #include "cpu.h"
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/sound.h>
-#include <86box/snd_opl.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/sound.h>
+#include <beige/snd_opl.h>
 
 static uint32_t fm_dev_inst[FM_DRV_MAX][FM_MAX];
 

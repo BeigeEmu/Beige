@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Virtual Function I/O PCI passthrough handler.
  *
@@ -36,21 +36,21 @@
 #include <unistd.h>
 #define HAVE_STDARG_H
 #include "cpu.h"
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/i2c.h> /* log2i */
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/path.h>
-#include <86box/pci.h>
-#include <86box/pic.h>
-#include <86box/plat.h>
-#include <86box/plat_dir.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/ui.h>
-#include <86box/video.h>
-#include <86box/vfio.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/i2c.h> /* log2i */
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/path.h>
+#include <beige/pci.h>
+#include <beige/pic.h>
+#include <beige/plat.h>
+#include <beige/plat_dir.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/ui.h>
+#include <beige/video.h>
+#include <beige/vfio.h>
 #include "vfio_setup_sh.h" /* generated from vfio-setup.sh */
 
 extern char **environ;
@@ -3655,10 +3655,10 @@ vfio_setup_manual(char **args, int nargs)
         char        path[PATH_MAX];
         int         fd;
         if (dir && dir[0]) {
-            snprintf(path, sizeof(path), "%s/86box-vfio-setup.sh", dir);
+            snprintf(path, sizeof(path), "%s/beige-vfio-setup.sh", dir);
             fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
         } else {
-            snprintf(path, sizeof(path), "/tmp/86box-vfio-setup-XXXXXX");
+            snprintf(path, sizeof(path), "/tmp/beige-vfio-setup-XXXXXX");
             fd = mkstemp(path);
         }
         if (fd < 0)

@@ -9,17 +9,17 @@
 #include <string.h>
 #include <wchar.h>
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/midi.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/rom.h>
-#include <86box/sound.h>
-#include <86box/ui.h>
-#include <86box/snd_opl.h>
-#include <86box/opl4_defines.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/midi.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/rom.h>
+#include <beige/sound.h>
+#include <beige/ui.h>
+#include <beige/snd_opl.h>
+#include <beige/opl4_defines.h>
 
 #include "yrw801.h"
 

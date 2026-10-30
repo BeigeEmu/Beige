@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Roland Sound Canvas MIDI output: the boards 88emu emulates (the
  *          Sound Canvas family, the MT-32 and the CM modules), running their
@@ -18,17 +18,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/midi.h>
-#include <86box/mem.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/rom.h>
-#include <86box/sound.h>
-#include <86box/thread.h>
-#include <86box/ui.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/midi.h>
+#include <beige/mem.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/rom.h>
+#include <beige/sound.h>
+#include <beige/thread.h>
+#include <beige/ui.h>
+#include <beige/plat_unused.h>
 
 #include "emu88/emu88_host.h"
 
@@ -55,7 +55,7 @@ typedef struct soundcanvas_t {
 
 static soundcanvas_t *scdev = NULL;
 
-/* The board outlives the device: 86Box closes and re-creates its devices on every hard reset,
+/* The board outlives the device: Beige closes and re-creates its devices on every hard reset,
    but an external module keeps running through a reset of the PC. A closed device parks its
    board, and the next one takes it back when it asks for the same board; the panel window
    (which polls soundcanvas_get_board()) stays open meanwhile. A board parked for longer than a

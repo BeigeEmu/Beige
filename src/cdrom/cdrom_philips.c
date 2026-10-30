@@ -1,5 +1,5 @@
 /*
- * 86Box: Philips/LMS CM250 ISA adapter, original CM205 and CM205MS.
+ * Beige: Philips/LMS CM250 ISA adapter, original CM205 and CM205MS.
  *
  * Host-visible protocol reference: Kai Petzke's Linux cm205 driver,
  * with updates by Martin Seine, the CM205MS/CM250 additions by Sudarshan
@@ -12,15 +12,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/plat.h>
-#include <86box/pic.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_philips.h>
-#include <86box/timer.h>
-#include <86box/ui.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/plat.h>
+#include <beige/pic.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_philips.h>
+#include <beige/timer.h>
+#include <beige/ui.h>
 
 #ifdef ENABLE_PHILIPS_CDROM_LOG
 #    define cm_log pclog

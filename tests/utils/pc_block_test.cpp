@@ -4,7 +4,7 @@
 #include <vector>
 
 extern "C" {
-#include <86box/pc_block.h>
+#include <beige/pc_block.h>
 }
 
 namespace {

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          NS8250/16450/16550 UART emulation.
  *
@@ -23,18 +23,18 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
+#include <beige/beige.h>
+#include <beige/device.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/machine.h>
-#include <86box/io.h>
-#include <86box/pic.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/fifo.h>
-#include <86box/serial.h>
-#include <86box/mouse.h>
+#include <beige/timer.h>
+#include <beige/machine.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/fifo.h>
+#include <beige/serial.h>
+#include <beige/mouse.h>
 
 serial_port_t com_ports[SERIAL_MAX] = { 0 };
 
@@ -126,7 +126,7 @@ serial_transmit_period(serial_t *dev)
 void
 serial_do_irq(serial_t *dev, int set)
 {
-    /* 86Box-Next: a detached UART (a PC Card's) hands its interrupt to its
+    /* Beige: a detached UART (a PC Card's) hands its interrupt to its
        owner instead of the PIC. */
     if (dev->irq_func) {
         dev->irq_func(dev->irq_priv, set);
@@ -978,7 +978,7 @@ serial_attach_ex(int port,
 {
     /* Make sure this port becomes non-hotunpluggable if a hotunpluggable dropdown
        device and a non-hotunpluggable external device are both trying to claim it. */
-    /* 86Box-Next: only when this device gets the port. A refused attach that marked it anyway
+    /* Beige: only when this device gets the port. A refused attach that marked it anyway
        left a hot-pluggable device (a modem) on a port that serial_devices_reset() then skips:
        the device was closed but the port kept calling it, and a soft settings change crashed. */
     if (com_ports[port].hotunplug != CHAR_PORT_DETACHED) {
@@ -1007,7 +1007,7 @@ serial_attach_ex_2(int port,
 {
     /* Make sure this port becomes non-hotunpluggable if a hotunpluggable dropdown
        device and a non-hotunpluggable external device are both trying to claim it. */
-    /* 86Box-Next: only when this device gets the port. A refused attach that marked it anyway
+    /* Beige: only when this device gets the port. A refused attach that marked it anyway
        left a hot-pluggable device (a modem) on a port that serial_devices_reset() then skips:
        the device was closed but the port kept calling it, and a soft settings change crashed. */
     if (com_ports[port].hotunplug != CHAR_PORT_DETACHED) {
@@ -1234,7 +1234,7 @@ serial_init(const device_t *info)
     return dev;
 }
 
-/* 86Box-Next: a UART that is no COM port -- a PC Card modem's.  It has no
+/* Beige: a UART that is no COM port -- a PC Card modem's.  It has no
    I/O handler of its own (its owner calls serial_read() / serial_write() with
    the register offset), takes no com_ports[] slot, and its interrupt goes to
    irq_func(irq_priv, level).  A char device goes on its char_port the way

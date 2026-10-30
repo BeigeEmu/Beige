@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI 3D Rage Pro (Mach64 GT-B family): the registers of its own,
  *          its bus master and its AGP interface.
@@ -28,8 +28,8 @@
  */
 
 #include "vid_ati_mach64.h"
-#include <86box/dma.h>
-#include <86box/debug_cmd.h>
+#include <beige/dma.h>
+#include <beige/debug_cmd.h>
 
 /* Block 1 (byte offsets in the 1K block below block 0). */
 #define RP1_MPP_CONFIG         0x0c0 /* MPP_CONFIG ... MPP_DATA again */

@@ -1,5 +1,5 @@
 /*
- * GLES2 shader renderer for 86Box SDL2 frontend.
+ * GLES2 shader renderer for Beige SDL2 frontend.
  * Loads libretro-style .glslp/.glsl shaders and renders the emulator
  * framebuffer through them using OpenGL ES 2.0.
  */
@@ -16,8 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <86box/ini.h>
-#include <86box/config.h>
+#include <beige/ini.h>
+#include <beige/config.h>
 
 #include "sdl_shader.h"
 

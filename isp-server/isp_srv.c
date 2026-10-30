@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             isp-server's server.  See isp_srv.h.
  *
@@ -378,7 +378,7 @@ isp_srv_save(void)
     isp_mutex_lock(srv_lock);
     f = fopen(cfg.ini, "w");
     if (f != NULL) {
-        fprintf(f, "# isp-server: the 86Box-Next2 virtual ISP.  Written by the status page.\n"
+        fprintf(f, "# isp-server: the Beige virtual ISP.  Written by the status page.\n"
                    "# It holds the dial-in accounts' passwords as they are (CHAP needs them)\n"
                    "# and the page users' password hashes: keep it to yourself.\n"
                    "[isp]\n");

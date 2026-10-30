@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  Tests for the USB 2.0 card (src/usb/usb_ehci.c): the EHCI
+ * Beige  Tests for the USB 2.0 card (src/usb/usb_ehci.c): the EHCI
  *             controller and its UHCI companion sharing two ports.
  *
  *             Against fake guest memory, PCI, MMIO, I/O, timers and mutexes
@@ -14,9 +14,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/usb_next.h>
 #include "usb_test_fakes.h"
 
 /* Built once per card: EHCI_INTEL selects the Intel ICH4-style card, whose

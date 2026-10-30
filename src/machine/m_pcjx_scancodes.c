@@ -1,6 +1,6 @@
 /* IBM PC JX physical keyboard scancodes. Kept in C for sparse initializers. */
 #include <stdint.h>
-#include <86box/keyboard.h>
+#include <beige/keyboard.h>
 
 /* Normalized physical identities, NOT translated INT 16 result scans.
  * Unlisted identities (including F11/F12 and raw holes) are unmapped.

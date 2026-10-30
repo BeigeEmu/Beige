@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Tandy 2000 emulation ported from MAME.
  *
@@ -20,28 +20,28 @@
 #include <string.h>
 #include <stdarg.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
 #include "cpu.h"
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/device.h>
-#include <86box/i8018x.h>
-#include <86box/machine.h>
-#include <86box/keyboard.h>
-#include <86box/mouse.h>
-#include <86box/fdc.h>
-#include <86box/fdd.h>
-#include <86box/hdc.h>
-#include <86box/rom.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/video.h>
-#include <86box/sound.h>
-#include <86box/serial.h>
-#include <86box/snd_speaker.h>
-#include <86box/plat_unused.h>
-#include <86box/tandy_clkmouse.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/device.h>
+#include <beige/i8018x.h>
+#include <beige/machine.h>
+#include <beige/keyboard.h>
+#include <beige/mouse.h>
+#include <beige/fdc.h>
+#include <beige/fdd.h>
+#include <beige/hdc.h>
+#include <beige/rom.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/video.h>
+#include <beige/sound.h>
+#include <beige/serial.h>
+#include <beige/snd_speaker.h>
+#include <beige/plat_unused.h>
+#include <beige/tandy_clkmouse.h>
 
 /* The keyboard hangs off the second 8259's IR0, the 8251A off the first
    8259's IR2, the printer off the second 8259's IR3 and the coprocessor

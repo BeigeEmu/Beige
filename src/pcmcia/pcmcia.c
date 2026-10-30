@@ -1,11 +1,11 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The PCMCIA settings: whether the PC Card controller
  *             (pcic_pd6722.c) is fitted, and the card in each of its two
  *             sockets, with a network card's link.
  *
- *             In 86box.cfg:
+ *             In beige.cfg:
  *
  *               [PCMCIA]
  *               controller = 1
@@ -52,14 +52,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/network.h>
-#include <86box/scsi.h>
-#include <86box/pcmcia.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/network.h>
+#include <beige/scsi.h>
+#include <beige/pcmcia.h>
+#include <beige/plat_unused.h>
 
 extern const device_t te100pc16_device;
 extern const device_t threec589d_device;

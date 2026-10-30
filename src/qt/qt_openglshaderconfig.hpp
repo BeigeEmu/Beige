@@ -10,7 +10,7 @@
 #include <string>
 
 extern "C" {
-#include <86box/qt_glslp_parser.h>
+#include <beige/qt_glslp_parser.h>
 }
 
 namespace Ui {

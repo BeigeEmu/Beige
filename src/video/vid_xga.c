@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          IBM XGA emulation.
  *
@@ -17,24 +17,24 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-//#include <86box/bswap.h>
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/machine.h>
-#include <86box/mem.h>
-#include <86box/dma.h>
-#include <86box/rom.h>
-#include <86box/mca.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_xga.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_svga_render.h>
-#include <86box/vid_xga_device.h>
+//#include <beige/bswap.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/machine.h>
+#include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/rom.h>
+#include <beige/mca.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_xga.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
+#include <beige/vid_xga_device.h>
 #include "cpu.h"
-#include <86box/plat.h>
-#include <86box/plat_unused.h>
+#include <beige/plat.h>
+#include <beige/plat_unused.h>
 
 #define XGA_BIOS_PATH       "roms/video/xga/XGA_37F9576_Ver200.BIN"
 #define XGA2_BIOS_PATH      "roms/video/xga/xga2_v300.bin"

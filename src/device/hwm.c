@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Common functions for hardware monitoring chips.
  *
@@ -18,11 +18,11 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
+#include <beige/beige.h>
+#include <beige/device.h>
 #include "cpu.h"
-#include <86box/machine.h>
-#include <86box/hwm.h>
+#include <beige/machine.h>
+#include <beige/hwm.h>
 
 /* Refer to specific hardware monitor implementations for the meaning of hwm_values. */
 hwm_values_t hwm_values;

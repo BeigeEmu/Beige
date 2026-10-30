@@ -81,7 +81,7 @@ MSF, end-of-disc and backend errors, media changes, drive isolation, absent
 drives and teardown. It also runs under AddressSanitizer/UndefinedBehaviorSanitizer.
 
 ```sh
-cmake --build build --target 86Box hitachi_cdrom_tests
+cmake --build build --target Beige hitachi_cdrom_tests
 ctest --test-dir build -R '^HitachiTest\.' --output-on-failure
 ```
 

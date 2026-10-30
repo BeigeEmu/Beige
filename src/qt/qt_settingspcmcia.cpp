@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The PCMCIA settings page: the PC Card controller, and the card
  *             in each of its sockets with that card's settings -- the card's
@@ -14,13 +14,13 @@
 #include <cstring>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/network.h>
-#include <86box/pcmcia.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/network.h>
+#include <beige/pcmcia.h>
 }
 
 #include <QCheckBox>
@@ -196,7 +196,7 @@ SettingsPcmcia::cardSettingsChanged(int s) const
     return changed;
 }
 
-/* 86Box-Next: PC Cards are hot-pluggable, so with the controller fitted
+/* Beige: PC Cards are hot-pluggable, so with the controller fitted
    before and after, a card put in, taken out, swapped or reconfigured is a
    soft change: save() hands it to the sockets as the PC Card icon does.
    Fitting or removing the controller (an ISA card) takes a hard reset. */

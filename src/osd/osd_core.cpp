@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Backend-neutral OSD core.
  */
@@ -23,27 +23,27 @@
 #include <sys/stat.h>
 #include <utility>
 
-#include <86box/86box.h>
+#include <beige/beige.h>
 extern "C"
 {
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/version.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
-#include <86box/fdd.h>
-#include <86box/cdrom_interface.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h>
-#include <86box/cdrom.h>
-#include <86box/hdc.h>
-#include <86box/rdisk.h>
-#include <86box/mo.h>
-#include <86box/cartridge.h>
-#include <86box/rom.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/version.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
+#include <beige/fdd.h>
+#include <beige/cdrom_interface.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/cdrom.h>
+#include <beige/hdc.h>
+#include <beige/rdisk.h>
+#include <beige/mo.h>
+#include <beige/cartridge.h>
+#include <beige/rom.h>
 }
-#include <86box/plat.h>
-#include <86box/ui.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
 
 #include "osd_core.hpp"
 #include "osd_explorer.hpp"
@@ -506,7 +506,7 @@ static const MenuItem menu_items[] = {
     { nullptr, ACT_NONE, VIEW_MENU }, /* separator */
     { "Hard Reset",                ACT_HARDRESET,    VIEW_MENU, [] () -> bool { return true; }  },
     { "Toggle Fullscreen",         ACT_FULLSCREEN,   VIEW_MENU, [] () -> bool { return true; }  },
-    { "Exit 86Box-Next2",                ACT_EXIT,         VIEW_MENU, [] () -> bool { return true; }  },
+    { "Exit Beige",                ACT_EXIT,         VIEW_MENU, [] () -> bool { return true; }  },
     { nullptr, ACT_NONE, VIEW_MENU }, /* separator */
     { "Close OSD",                 ACT_CLOSE_OSD,    VIEW_MENU, [] () -> bool { return true; }  },
 };
@@ -649,7 +649,7 @@ static bool draw_menu(void)
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(osd_core_scaled(320.0f), osd_core_scaled(0.0f)), ImGuiCond_Always);
 
-    ImGui::Begin("86Box-Next2 OSD", nullptr,
+    ImGui::Begin("Beige OSD", nullptr,
                  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
                  ImGuiWindowFlags_NoNav);

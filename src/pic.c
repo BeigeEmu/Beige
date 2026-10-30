@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the Intel PIC chip emulation, partially
  *          ported from reenigne's XTCE.
@@ -24,23 +24,23 @@
 #include <wchar.h>
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/machine.h>
-#include <86box/io.h>
-#include <86box/pci.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/pit.h>
-#include <86box/device.h>
-#include <86box/chipset.h>
-#include <86box/i8018x.h>
-#include <86box/apm.h>
-#include <86box/nvr.h>
-#include <86box/acpi.h>
-#include <86box/plat_unused.h>
+#include <beige/machine.h>
+#include <beige/io.h>
+#include <beige/pci.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/pit.h>
+#include <beige/device.h>
+#include <beige/chipset.h>
+#include <beige/i8018x.h>
+#include <beige/apm.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
+#include <beige/plat_unused.h>
 #ifdef USE_VFIO
-#    include <86box/vfio.h>
+#    include <beige/vfio.h>
 #endif
 
 enum {

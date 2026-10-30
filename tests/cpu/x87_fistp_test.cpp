@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 extern "C" {
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x87_sf.h"
 #include "x87.h"

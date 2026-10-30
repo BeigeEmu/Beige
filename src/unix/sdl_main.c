@@ -29,18 +29,18 @@
 #    include <windows.h>
 #endif
 
-#include <86box/86box.h>
-#include <86box/keyboard.h>
-#include <86box/mouse.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/nvr.h>
-#include <86box/version.h>
-#include <86box/video.h>
-#include <86box/ui.h>
-#include <86box/gdbstub.h>
-#include <86box/automation.h>
+#include <beige/beige.h>
+#include <beige/keyboard.h>
+#include <beige/mouse.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/nvr.h>
+#include <beige/version.h>
+#include <beige/video.h>
+#include <beige/ui.h>
+#include <beige/gdbstub.h>
+#include <beige/automation.h>
 
 #include "sdl_monitor.h"
 #include "sdl_render.h"

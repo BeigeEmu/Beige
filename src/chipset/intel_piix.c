@@ -1,5 +1,5 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
@@ -22,35 +22,35 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/dma.h>
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/apm.h>
-#include <86box/keyboard.h>
-#include <86box/machine.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
-#include <86box/nvr.h>
-#include <86box/acpi.h>
-#include <86box/ddma.h>
-#include <86box/pci.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/plat.h>
-#include <86box/port_92.h>
-#include <86box/scsi_device.h>
-#include <86box/hdc.h>
-#include <86box/hdc_ide.h>
-#include <86box/hdc_ide_sff8038i.h>
-#include <86box/usb.h>
-#include <86box/usb_next.h>
-#include <86box/lpt.h>
-#include <86box/machine.h>
-#include <86box/smbus.h>
-#include <86box/chipset.h>
-#include <86box/flash.h>
+#include <beige/dma.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/apm.h>
+#include <beige/keyboard.h>
+#include <beige/machine.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
+#include <beige/ddma.h>
+#include <beige/pci.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/plat.h>
+#include <beige/port_92.h>
+#include <beige/scsi_device.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/hdc_ide_sff8038i.h>
+#include <beige/usb.h>
+#include <beige/usb_next.h>
+#include <beige/lpt.h>
+#include <beige/machine.h>
+#include <beige/smbus.h>
+#include <beige/chipset.h>
+#include <beige/flash.h>
 
 typedef struct piix_io_trap_t {
     struct _piix_ *dev;
@@ -79,7 +79,7 @@ typedef struct _piix_ {
     nvr_t         *nvr;
     ddma_t        *ddma;
     usb_t         *usb;
-    uhci_t        *uhci;   /* 86Box-Next: the PIIX3's USB function, a working UHCI */
+    uhci_t        *uhci;   /* Beige: the PIIX3's USB function, a working UHCI */
     uint8_t        usb_smi_pending;   /* a USB legacy SMI that came with the SMI gate closed */
     uint8_t        usb_irq_state;     /* the SLC90E66's OHCI on nPIRQD */
     uint8_t        usb_smi_level;     /* the SLC90E66's OHCI SMI output last seen */
@@ -520,7 +520,7 @@ piix_extsmi_raise(void)
         smi_raise();
 }
 
-/* 86Box-Next: the PIIX3's USB legacy keyboard support (function 2's
+/* Beige: the PIIX3's USB legacy keyboard support (function 2's
    LEGSUP) asks for an SMI: SMI# through the SMI gate (SMICNTL bit 0) --
    held until the gate opens if it is closed (the BIOS's own SMI handler
    closes it) -- and SMIREQ bit 8 (ABh bit 0, RLUSB) when SMIEN bit 8 (A3h
@@ -547,7 +547,7 @@ piix_usb_legacy_smi(void *priv, int event)
         dev->usb_smi_pending = 1;
 }
 
-/* 86Box-Next: the PIIX4's, through its power management: an SMI while
+/* Beige: the PIIX4's, through its power management: an SMI while
    GLBCTL's SMI_EN is on, and GLBSTS bit 1 (LEGACY_USB_STS) set.  As on the
    PIIX3, LEGSUP's own enables are taken as enough: the P6KDI's AMI BIOS,
    written for the PIIX4, never sets GLBEN bit 0 (LEGACY_USB_EN) and waits
@@ -605,7 +605,7 @@ slc90e66_usb_smi(void *priv, int level)
     dev->usb_smi_level = !!level;
 }
 
-/* 86Box-Next: the PIIX3's USB function, as the specification update gives
+/* Beige: the PIIX3's USB function, as the specification update gives
    the B-0 stepping (revision 01h). */
 static const usbn_pci_id_t piix3_usb_id = { 0x8086, 0x7020, 0x01, 0x0000, 0x0000 };
 
@@ -641,7 +641,7 @@ piix_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
     if ((dev->type < 5) && (func == 1) && (addr >= 0x10) && (addr <= 0x1f))
         return;
 
-    /* 86Box-Next: the PIIX3's USB function is the UHCI's own. */
+    /* Beige: the PIIX3's USB function is the UHCI's own. */
     if ((func == 2) && dev->uhci) {
         uhci_pci_write(0, addr, 1, val, dev->uhci);
         /* The PIIX4's FFh bit 4 makes the RTC index readable at 70h: the
@@ -840,7 +840,7 @@ piix_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 
                     fregs[addr] = val & 0x1f;
                     apm_set_do_smi(dev->apm, !!(val & 0x01) && !!(fregs[0xa2] & 0x80));
-                    /* 86Box-Next: and a USB legacy SMI that came with the gate
+                    /* Beige: and a USB legacy SMI that came with the gate
                        closed.  Not RLUSB (ABh bit 0) left set: AMI's BIOSes (the
                        Biostar MB-8500TUC's) never clear it, and taking it for a
                        pending SMI re-entered their handler at every reopening. */
@@ -1383,7 +1383,7 @@ piix_read(int func, int addr, UNUSED(int len), void *priv)
                                     !(dev->no_usb && (func == 2))) {
         fregs = (uint8_t *) dev->regs[func];
         ret   = fregs[addr];
-        if ((func == 2) && dev->uhci)   /* 86Box-Next: the UHCI's own */
+        if ((func == 2) && dev->uhci)   /* Beige: the UHCI's own */
             ret = uhci_pci_read(0, addr, 1, dev->uhci);
 
         piix_log("PIIX function %i read: %02X from %02X\n", func, ret, addr);
@@ -1400,7 +1400,7 @@ piix_reset_hard(piix_t *dev)
     sff_bus_master_reset(dev->bm[0]);
     sff_bus_master_reset(dev->bm[1]);
 
-    /* 86Box-Next: the PIIX3's USB function, as at power-up. */
+    /* Beige: the PIIX3's USB function, as at power-up. */
     if (dev->uhci)
         uhci_onboard_reset(dev->uhci);
 
@@ -1657,7 +1657,7 @@ piix_reset(void *priv)
         piix_write(0, 0xa8, 1, 0x0f, priv);
     }
 
-    /* 86Box-Next: PCIRST# resets the PIIX3's USB function too. */
+    /* Beige: PCIRST# resets the PIIX3's USB function too. */
     if (dev->uhci)
         uhci_onboard_reset(dev->uhci);
 
@@ -1835,7 +1835,7 @@ piix_init(const device_t *info)
     else
         sff_set_irq_mode(dev->bm[1], IRQ_MODE_MIRQ_0);
 
-    /* 86Box-Next: the PIIX3's and PIIX4's USB function is a working UHCI,
+    /* Beige: the PIIX3's and PIIX4's USB function is a working UHCI,
        with its legacy keyboard support; the SMSC's is an OHCI (usb_device,
        src/usb/usb_chipset.c) on its nPIRQD, its SMI the legacy USB event. */
     if ((dev->type == 3) && !dev->no_usb)

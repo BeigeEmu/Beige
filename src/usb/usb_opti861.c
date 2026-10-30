@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The OPTi 82C861 FireLink: a PCI card with one OHCI 1.0a
  *             controller (usb_ohci.c, through usb_chipset.c) and two root
@@ -25,12 +25,12 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/usb.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/usb.h>
+#include <beige/plat_unused.h>
 
 typedef struct opti861_t {
     usb_t  *usb;
@@ -45,7 +45,7 @@ typedef struct opti861_t {
    PDF 19; 3Dh = 01h). 51h[4:0] picks where the OHCI interrupt goes
    (Table 5-1, p. 21-22 / PDF 29-30). The default, 00001b = PCIRQ0#, is
    taken to be INTA#. Every other choice is either off or reaches the host
-   only by OPTi's IRQ driveback cycle, which no 86Box chipset decodes, so
+   only by OPTi's IRQ driveback cycle, which no Beige chipset decodes, so
    INTA# stays high. */
 static void
 opti861_update_inta(opti861_t *dev)

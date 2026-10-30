@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             USB host passthrough: a real device on the host, handed to the
  *             guest through libusb.  Connecting a device to the virtual
@@ -34,11 +34,11 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/thread.h>
-#include <86box/plat.h>
-#include <86box/plat_unused.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/thread.h>
+#include <beige/plat.h>
+#include <beige/plat_unused.h>
+#include <beige/usb_next.h>
 
 #ifndef USE_LIBUSB
 
@@ -1375,11 +1375,11 @@ usbn_host_open(uint16_t vid, uint16_t pid, char *err, int errlen)
                                   "or give this device the WinUSB driver with Zadig (zadig.akeo.ie)", libusb_error_name(r));
 #else
 #    ifdef __linux__
-        /* 86Box-Next: USB device nodes are root's unless a udev rule says
+        /* Beige: USB device nodes are root's unless a udev rule says
            otherwise; ours ships in src/unix/assets. */
         if (r == LIBUSB_ERROR_ACCESS)
             snprintf(err, errlen, "your user may not open its device node, /dev/bus/usb/%03u/%03u (%s). "
-                                  "Install the udev rule 70-86box-usb-passthrough.rules from 86Box-Next2's "
+                                  "Install the udev rule 70-beige-usb-passthrough.rules from Beige's "
                                   "src/unix/assets in /etc/udev/rules.d, run \"sudo udevadm control --reload\" "
                                   "and plug the device in again",
                      bus, addr, libusb_error_name(r));

@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             What CCP negotiates (RFC 1962): the compressors and
  *             decompressors, one per direction -- Microsoft's MPPC

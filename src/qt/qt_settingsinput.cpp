@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Mouse/Joystick configuration UI module.
  *
@@ -18,14 +18,14 @@
 #include <string>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/keyboard.h>
-#include <86box/mouse.h>
-#include <86box/gameport.h>
-#include <86box/ui.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/keyboard.h>
+#include <beige/mouse.h>
+#include <beige/gameport.h>
+#include <beige/ui.h>
+#include <beige/usb_next.h>
 }
 
 #include "qt_settings_completer.hpp"
@@ -67,7 +67,7 @@ SettingsInput::SettingsInput(QWidget *parent)
              memcpy(&(org_joystick_state[i][j]), &(joystick_state[i][j]), sizeof(joystick_state_t));
     }
 
-    /* 86Box-Next: under the keyboard and mouse, in red, a USB one that is not
+    /* Beige: under the keyboard and mouse, in red, a USB one that is not
        connected to a port yet (Settings > Ports > USB). */
     labelUsbNote = new QLabel(this);
     labelUsbNote->setWordWrap(true);
@@ -161,7 +161,7 @@ SettingsInput::save(int soft)
     joystick_type[0] = ui->comboBoxJoystick0->currentData().toInt();
 }
 
-/* 86Box-Next: the USB keyboard and mouse are offered only while the machine
+/* Beige: the USB keyboard and mouse are offered only while the machine
    has a USB controller: a PCI card (so a machine with PCI slots), or the
    motherboard's own (its southbridge's). */
 static bool
@@ -295,7 +295,7 @@ SettingsInput::onCurrentMachineChanged(int machineId)
         QString name = DeviceConfig::DeviceName(dev, tablet_get_internal_name(i), 0);
         int     row  = tabletRows.add(name, i);
 
-        scTablet->addDevice(nullptr, name); /* 86Box-Next: the tablet's completer, not the mouse's */
+        scTablet->addDevice(nullptr, name); /* Beige: the tablet's completer, not the mouse's */
 
         if (i == curTabletType)
             selectedRow = row - removeRows;

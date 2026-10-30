@@ -1,5 +1,5 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
@@ -11,9 +11,9 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/mca.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/mca.h>
 
 #define MCA_MAX_CARDS 8
 

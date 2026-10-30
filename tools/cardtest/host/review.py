@@ -3,7 +3,7 @@
   review.py VMDIR [--key NAME] [--bless]
   review.py --dir RESULTS [--key NAME] [--bless]
 
-VMDIR is an 86Box VM folder: its first hard disk (raw .img or a VHD,
+VMDIR is an Beige VM folder: its first hard disk (raw .img or a VHD,
 FAT12/16/32 first partition, long file names understood) is read
 directly -- shut the guest down (or at least wait for the run to finish)
 first. With --dir, RESULTS is a CTRES folder copied out by hand (NTFS
@@ -163,10 +163,10 @@ class Fat:
 
 
 def vm_disk(vmdir):
-    cfg = open(os.path.join(vmdir, '86box.cfg'), encoding='latin-1').read()
+    cfg = open(os.path.join(vmdir, 'beige.cfg'), encoding='latin-1').read()
     m = re.search(r'^hdd_01_fn\s*=\s*(.+)$', cfg, re.M)
     if not m:
-        raise SystemExit('no hdd_01_fn in 86box.cfg')
+        raise SystemExit('no hdd_01_fn in beige.cfg')
     p = m.group(1).strip()
     return p if os.path.isabs(p) else os.path.join(vmdir, p)
 

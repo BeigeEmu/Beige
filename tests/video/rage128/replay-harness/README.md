@@ -42,16 +42,16 @@ present, `ctest --test-dir build -R '^Rage128\.ReplaySynth'` runs
 
 ## Record a capture
 
-Set `RAGE128_CAPTURE` to an absolute output path before launching 86Box.
+Set `RAGE128_CAPTURE` to an absolute output path before launching Beige.
 In the examples, `capture` is that path, and `vram` and `recap` are output
 paths you choose. Use a writable directory and a new path for each run:
 the tap opens its output for writing, replacing any existing content.
 
 ```sh
-RAGE128_CAPTURE="$capture" ./86Box
+RAGE128_CAPTURE="$capture" ./Beige
 ```
 
-For a macOS GUI launch, set the launch environment, launch 86Box normally,
+For a macOS GUI launch, set the launch environment, launch Beige normally,
 and unset the variable when the session ends:
 
 ```sh

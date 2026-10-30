@@ -1,10 +1,10 @@
 /*
- * 86Box     A hypervisor and IBM PC system emulator that specializes in
+ * Beige     A hypervisor and IBM PC system emulator that specializes in
  *           running old operating systems and software designed for IBM
  *           PC systems and compatibles from 1981 through fairly recent
  *           system designs based on the PCI bus.
  *
- *           This file is part of the 86Box distribution.
+ *           This file is part of the Beige distribution.
  *
  *           Pro Audio Spectrum, Plus and 16 emulation.
  *
@@ -100,28 +100,28 @@
 #define HAVE_STDARG_H
 
 #include "cpu.h"
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/filters.h>
-#include <86box/plat_unused.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/midi.h>
-#include <86box/gameport.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/pit.h>
-#include <86box/pit_fast.h>
-#include <86box/rom.h>
-#include <86box/scsi_device.h>
-#include <86box/scsi_ncr5380.h>
-#include <86box/scsi_t128.h>
-#include <86box/snd_mpu401.h>
-#include <86box/sound.h>
-#include <86box/snd_opl.h>
-#include <86box/snd_sb.h>
-#include <86box/snd_sb_dsp.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/filters.h>
+#include <beige/plat_unused.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/midi.h>
+#include <beige/gameport.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/pit.h>
+#include <beige/pit_fast.h>
+#include <beige/rom.h>
+#include <beige/scsi_device.h>
+#include <beige/scsi_ncr5380.h>
+#include <beige/scsi_t128.h>
+#include <beige/snd_mpu401.h>
+#include <beige/sound.h>
+#include <beige/snd_opl.h>
+#include <beige/snd_sb.h>
+#include <beige/snd_sb_dsp.h>
 
 #define PAS16_REC_SAFEFTY_MARGIN 4096
 #define PAS16_REC_MAX_MARGIN (PAS16_REC_SAFEFTY_MARGIN * 2)

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          8018x integrated peripheral control block: the on-chip peripherals
  *          of the 80186/80188 that the CPU core in 808x.c does not provide.
@@ -22,17 +22,17 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x86seg.h"
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/log.h>
-#include <86box/io.h>
-#include <86box/dma.h>
-#include <86box/mem.h>
-#include <86box/pic.h>
-#include <86box/i8018x.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/log.h>
+#include <beige/io.h>
+#include <beige/dma.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
+#include <beige/i8018x.h>
 
 #define I8018X_PCB_BASE_DEFAULT 0xFF00u
 #define I8018X_PCB_SIZE         0x100u
@@ -150,7 +150,7 @@ struct i8018x_pcb_t {
     uint16_t icu_isr;       /* in-service register bits */
     uint32_t icu_dhlt;      /* CPU NMI/IRET events already applied to the halt bit */
     uint8_t  tmr_alt[3];    /* MAX COUNT register in use: 0 = A, 1 = B (ALT) */
-    int      dma_ch[2];       /* 86Box DMA channel the on-chip channel drives, -1 = unused */
+    int      dma_ch[2];       /* Beige DMA channel the on-chip channel drives, -1 = unused */
     uint8_t  dma_drq[2];      /* request pin state, recorded only */
     uint8_t  dma_adv_pend[2]; /* pointer step owed to the read_only/advance pair */
     int8_t   pic_irq[I8018X_ICU_IRQ_MAP];  /* source 8259 IRQ line, -1 = unused */
@@ -180,7 +180,7 @@ static void     i8018x_pcb_outw(uint16_t port, uint16_t val, void *priv);
 #define I8018X_TMR_CON_CONT    0x0001u
 
 /* The three timers count at one fourth of the CPU clock (270788-001 section
-   6.2). 86Box advances tsc three times per CPU cycle here: pit.c:1868 sets
+   6.2). Beige advances tsc three times per CPU cycle here: pit.c:1868 sets
    xt_cpu_multi = 3, pit.c:1893-1894 clocks this 12 MHz part at 36 MHz, and
    808x.c:218 applies it as tsc += diff * (xt_cpu_multi >> 32). One CPU/4
    event is therefore 12 tsc. */
@@ -838,7 +838,7 @@ i8018x_pcb_outw(uint16_t port, uint16_t val, void *priv)
    slave on the other side performs the half it owns: dma_channel_write() is a
    deposit from the slave into memory, dma_channel_read() a fetch out of it. */
 
-/* PCB channel driving an 86Box DMA channel, -1 when none does. */
+/* PCB channel driving an Beige DMA channel, -1 when none does. */
 static int
 i8018x_pcb_dma_slot(struct i8018x_pcb_t *dev, int channel)
 {
@@ -1042,7 +1042,7 @@ static const dma_ctrl_t i8018x_pcb_dma_ops = {
     .mode                = i8018x_pcb_dma_mode
 };
 
-/* The board wires the two on-chip channels onto 86Box channel numbers (-1
+/* The board wires the two on-chip channels onto Beige channel numbers (-1
    leaves one unused) and calls this once, after the device exists and after
    the machine's dma_init(), which drops every channel owner first. */
 void
@@ -1079,7 +1079,7 @@ i8018x_pcb_reset(void *priv)
     /* An NMI or IRET from before the reset is not this register's business. */
     dev->icu_dhlt = cpu_dhlt_events;
 
-    /* The 86Box channel numbers survive a reset: the controller keeps owning
+    /* The Beige channel numbers survive a reset: the controller keeps owning
        them until the device is closed. */
     memset(dev->dma_drq, 0x00, sizeof(dev->dma_drq));
     memset(dev->dma_adv_pend, 0x00, sizeof(dev->dma_adv_pend));

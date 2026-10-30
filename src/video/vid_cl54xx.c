@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of select Cirrus Logic cards (CL-GD 5428,
  *          CL-GD 5429, CL-GD 5430, CL-GD 5434 and CL-GD 5436 are supported).
@@ -23,25 +23,25 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/io.h>
-#include <86box/mca.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/rom.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/i2c.h>
-#include <86box/vid_ddc.h>
-#include <86box/vid_xga.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_svga_render.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
-#include <86box/bswap.h>
+#include <beige/io.h>
+#include <beige/mca.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/i2c.h>
+#include <beige/vid_ddc.h>
+#include <beige/vid_xga.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
+#include <beige/bswap.h>
 
 #define BIOS_GD5401_PATH                "roms/video/cirruslogic/avga1.rom"
 #define BIOS_GD5401_ONBOARD_PATH        "roms/machines/drsm35286/qpaw01-6658237d5e3c2611427518.bin"

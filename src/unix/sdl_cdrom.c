@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Handle the platform-side of CDROM/RDisk/MO drives.
  *
@@ -19,23 +19,23 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/cassette.h>
-#include <86box/cartridge.h>
-#include <86box/fdd.h>
-#include <86box/hdd.h>
-#include <86box/scsi_device.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_image.h>
-#include <86box/mo.h>
-#include <86box/rdisk.h>
-#include <86box/scsi_tape.h>
-#include <86box/scsi_disk.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/cassette.h>
+#include <beige/cartridge.h>
+#include <beige/fdd.h>
+#include <beige/hdd.h>
+#include <beige/scsi_device.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_image.h>
+#include <beige/mo.h>
+#include <beige/rdisk.h>
+#include <beige/scsi_tape.h>
+#include <beige/scsi_disk.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
 
 void
 cassette_mount(char *fn, uint8_t wp)

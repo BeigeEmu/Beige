@@ -5,13 +5,13 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/pci.h>
-#include <86box/pci_dummy.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/pci.h>
+#include <beige/pci_dummy.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
 
 typedef struct pci_dummy_t {
     uint8_t pci_regs[256];

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          VM manager Discord Rich Presence module
  *
@@ -23,8 +23,8 @@
 #include "qt_vmmanager_discord.hpp"
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/version.h>
+#include <beige/beige.h>
+#include <beige/version.h>
 }
 
 static const auto kClientId = QStringLiteral("906956844956782613");
@@ -262,7 +262,7 @@ iconBaseUrl()
 #else
     const auto ref = QStringLiteral("master");
 #endif
-    return QString("https://raw.githubusercontent.com/86Box/86Box/%1/src/qt/assets/systemicons/").arg(ref);
+    return QString("https://raw.githubusercontent.com/Xeon3D/Beige/%1/src/qt/assets/systemicons/").arg(ref);
 }
 
 QString
@@ -369,13 +369,13 @@ VMManagerDiscord::buildActivity(VMManagerSystem *system, int others)
     auto        largeImage = (privacy != Privacy::Minimal) ? verifiedIconUrl(system->icon) : QString();
     if (largeImage.isEmpty()) {
 #if defined(RELEASE_BUILD)
-        largeImage = QStringLiteral("86box-green");
+        largeImage = QStringLiteral("beige-green");
 #elif defined(BETA_BUILD)
-        largeImage = QStringLiteral("86box-yellow");
+        largeImage = QStringLiteral("beige-yellow");
 #elif defined(ALPHA_BUILD)
-        largeImage = QStringLiteral("86box-red");
+        largeImage = QStringLiteral("beige-red");
 #else
-        largeImage = QStringLiteral("86box");
+        largeImage = QStringLiteral("beige");
 #endif
     }
     assets["large_image"] = largeImage;

@@ -1,18 +1,18 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Copyright 2026 skiretic.
  */
 #include <stdint.h>
 #include <string.h>
 
-#include <86box/device.h>
-#include <86box/chipset.h>
+#include <beige/device.h>
+#include <beige/chipset.h>
 
 #include "cpu.h"
 #include "lapic.h"
@@ -90,7 +90,7 @@ lapic_state_sanitize_loaded_interrupt_state(
     uint32_t isr[IOAPIC_STATE_LAPIC_BIT_WORDS],
     uint32_t tmr[IOAPIC_STATE_LAPIC_BIT_WORDS])
 {
-    /* 86Box LAPIC state never restores vectors below 0x10 from savefiles. */
+    /* Beige LAPIC state never restores vectors below 0x10 from savefiles. */
     irr[0] &= 0xffff0000u;
     isr[0] &= 0xffff0000u;
     tmr[0] &= 0xffff0000u;

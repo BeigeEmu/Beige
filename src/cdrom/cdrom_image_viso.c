@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Virtual ISO CD-ROM image back-end.
  *
@@ -30,17 +30,17 @@
 #include <string.h>
 #include <sys/types.h>
 #include <time.h>
-#include <86box/86box.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_image.h>
-#include <86box/cdrom_image_viso.h>
-#include <86box/log.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/plat_dir.h>
-#include <86box/bswap.h>
-#include <86box/version.h>
-#include <86box/nvr.h>
+#include <beige/beige.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_image.h>
+#include <beige/cdrom_image_viso.h>
+#include <beige/log.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/plat_dir.h>
+#include <beige/bswap.h>
+#include <beige/version.h>
+#include <beige/nvr.h>
 
 #define VISO_SKIP(p, n)         \
     {                           \

@@ -2,9 +2,9 @@
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/machine.h>
+#include <beige/machine.h>
 #include "x87_timings.h"
 
 x87_timings_t x87_timings;

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ACPI emulation.
  *
@@ -20,31 +20,31 @@
 #include <wchar.h>
 #include <stdbool.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/io.h>
-#include <86box/pci.h>
-#include <86box/pic.h>
-#include <86box/plat.h>
-#include <86box/timer.h>
-#include <86box/keyboard.h>
-#include <86box/nvr.h>
-#include <86box/pit.h>
-#include <86box/apm.h>
-#include <86box/acpi.h>
-#include <86box/dma.h>
-#include <86box/machine.h>
-#include <86box/sound.h>
-#include <86box/i2c.h>
-#include <86box/video.h>
-#include <86box/smbus.h>
-#include <86box/flash.h>
-#include <86box/hdc.h>
-#include <86box/hdc_ide.h>
-#include <86box/hdc_ide_sff8038i.h>
-#include <86box/sis_55xx.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/io.h>
+#include <beige/pci.h>
+#include <beige/pic.h>
+#include <beige/plat.h>
+#include <beige/timer.h>
+#include <beige/keyboard.h>
+#include <beige/nvr.h>
+#include <beige/pit.h>
+#include <beige/apm.h>
+#include <beige/acpi.h>
+#include <beige/dma.h>
+#include <beige/machine.h>
+#include <beige/sound.h>
+#include <beige/i2c.h>
+#include <beige/video.h>
+#include <beige/smbus.h>
+#include <beige/flash.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/hdc_ide_sff8038i.h>
+#include <beige/sis_55xx.h>
 
 int        acpi_rtc_status     = 0;
 atomic_int acpi_pwrbut_pressed = 0;
@@ -1215,7 +1215,7 @@ acpi_reg_write_intel(int size, uint16_t addr, uint8_t val, void *priv)
                child status bits (PIIX4 7.2.10, p. 143 / PDF 143). On the
                SLC90E66 the same bit, USB_STS, is write-1-to-clear (SMSC
                SLC90E66 7.3.10, p. 143 / PDF 143). */
-            /* 86Box-Next: on the PIIX4 it follows the USB function's LEGSUP
+            /* Beige: on the PIIX4 it follows the USB function's LEGSUP
                (intel_piix.c).  The Phoenix BIOSes of Intel's boards clear
                GLBSTS wholesale at the end of an SMI and then found a pending
                USB SMI unclaimed. */

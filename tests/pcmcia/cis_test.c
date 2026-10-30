@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  The emulated PC Cards' Card Information Structures
+ * Beige  The emulated PC Cards' Card Information Structures
  *             (src/pcmcia/pccard_cis.c), checked the way the guests read
  *             them: walked and parsed by the rules of Linux pcmcia-cs's
  *             modules/cistpl.c (get_next_tuple, parse_device, parse_vers_1,
@@ -14,7 +14,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/pcmcia.h>
+#include <beige/pcmcia.h>
 
 static int checks, failures;
 #define CHECK(c, ...)                                   \

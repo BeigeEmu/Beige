@@ -35,7 +35,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <stdio.h>
 #include <stdint.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "../cpu.h"
 
 #include "softfloat-specialize.h"

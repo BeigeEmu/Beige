@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The build number, which goes up with every successful build,
  *             and the release, when the build is one (NEXT_RELEASE in the
@@ -10,8 +10,8 @@
  *             later.  See COPYING for more information.
  */
 #include <stdio.h>
-#include <86box/version.h>
-#include <86box/next_build.h>
+#include <beige/version.h>
+#include <beige/next_build.h>
 
 const int  next_build_number = NEXT_BUILD_NUMBER;
 const char next_release[]    = NEXT_RELEASE;

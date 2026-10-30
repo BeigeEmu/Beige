@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the 8514/A card from IBM for the MCA bus and
  *          ISA bus clones.
@@ -24,25 +24,25 @@
 #include <wchar.h>
 #include <stdatomic.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/log.h>
-#include <86box/machine.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
-#include <86box/mca.h>
-#include <86box/rom.h>
-#include <86box/plat.h>
-#include <86box/video.h>
-#include <86box/vid_8514a.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/log.h>
+#include <beige/machine.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
+#include <beige/mca.h>
+#include <beige/rom.h>
+#include <beige/plat.h>
+#include <beige/video.h>
+#include <beige/vid_8514a.h>
 
-#include <86box/vid_8514a_device.h>
-#include <86box/vid_xga.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_svga_render.h>
-#include <86box/vid_ati_eeprom.h>
-#include <86box/vid_ati_mach8.h>
+#include <beige/vid_8514a_device.h>
+#include <beige/vid_xga.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
+#include <beige/vid_ati_eeprom.h>
+#include <beige/vid_ati_mach8.h>
 #include "cpu.h"
 
 #ifdef CLAMP

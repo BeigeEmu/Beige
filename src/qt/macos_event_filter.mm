@@ -1,18 +1,18 @@
-// #include "86box/plat.h"
+// #include "beige/plat.h"
 #include "cocoa_mouse.hpp"
 #import <AppKit/AppKit.h>
 #import <Cocoa/Cocoa.h>
 extern "C" {
-#include <86box/86box.h>
-#include <86box/keyboard.h>
-#include <86box/mouse.h>
-#include <86box/config.h>
-// #include <86box/plat.h>
-#include <86box/plat_dynld.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/ui.h>
-#include <86box/video.h>
+#include <beige/beige.h>
+#include <beige/keyboard.h>
+#include <beige/mouse.h>
+#include <beige/config.h>
+// #include <beige/plat.h>
+#include <beige/plat_dynld.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/ui.h>
+#include <beige/video.h>
 extern int  mouse_capture;
 extern void plat_mouse_capture(int);
 }

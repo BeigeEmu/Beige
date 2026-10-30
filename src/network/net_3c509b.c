@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          The 3Com EtherLink III adapters: the ISA revision B (3C509B),
  *          and the Micro Channel 3C529 and 3C529-TP.
@@ -51,22 +51,22 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mca.h>
-#include <86box/mem.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/random.h>
-#include <86box/rom.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/nvr.h>
-#include <86box/isapnp.h>
-#include <86box/pcmcia.h>
-#include <86box/plat_unused.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mca.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/random.h>
+#include <beige/rom.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/nvr.h>
+#include <beige/isapnp.h>
+#include <beige/pcmcia.h>
+#include <beige/plat_unused.h>
 
 #ifdef ENABLE_3C509B_LOG
 int el3_do_log = ENABLE_3C509B_LOG;
@@ -106,7 +106,7 @@ enum {
     BOARD_3C529_TP = 1  /* 3C529-TP: 10BASE-T and AUI */
 };
 
-/* 86Box-Next: the PC Card, as its device's local; and the LAN function of
+/* Beige: the PC Card, as its device's local; and the LAN function of
    the 3C562 LAN+modem PC Card (src/pcmcia/pccard_3c562.c). */
 #define BOARD_PCCARD     0x589
 #define BOARD_PCCARD_MFC 0x562
@@ -135,11 +135,11 @@ static const el3_variant_t el3_mca_variants[2] = {
     { MCA_ADAPTER_ID_TP,   0x0000, 0x22 }
 };
 
-/* 86Box-Next: the PC Card, the 3C589D -- 10BASE-T and 10BASE2 through its
+/* Beige: the PC Card, the 3C589D -- 10BASE-T and 10BASE2 through its
    dongle, Product ID 9058h. */
 static const el3_variant_t el3_pccard_variant = { 0x9058, 0x0000, 0x12 };
 
-/* 86Box-Next: the 3C562's LAN function -- 10BASE-T only.  Product ID 9562h
+/* Beige: the 3C562's LAN function -- 10BASE-T only.  Product ID 9562h
    by the family's numbering; not checked against a real card. */
 static const el3_variant_t el3_3c562_variant = { 0x9562, 0x0000, 0x02 };
 
@@ -327,7 +327,7 @@ typedef struct el3_t {
     uint8_t mca;
     uint8_t pos_regs[8];
 
-    /* 86Box-Next: the PC Card (3C589D).  Its socket gives it its I/O window
+    /* Beige: the PC Card (3C589D).  Its socket gives it its I/O window
        and steers its interrupt; the card answers once its Configuration
        Option Register holds a configuration index. */
     uint8_t  pccard;
@@ -1024,7 +1024,7 @@ el3_stat16_add(el3_t *dev, uint16_t *counter, uint16_t n)
 
 /* ---- CRC -------------------------------------------------------------------- */
 
-/* 86Box frames carry no FCS; this is the one the wire would have. */
+/* Beige frames carry no FCS; this is the one the wire would have. */
 static uint32_t
 el3_crc32(const uint8_t *data, uint16_t len)
 {
@@ -1277,7 +1277,7 @@ el3_tx_emit(el3_t *dev, const uint8_t *data, uint16_t len, uint16_t flags)
     if (dev->network_diagnostic & DIAG_FIFO_LOOPBACK) {
         el3_rx_frame(dev, frame, len, 0);
     } else {
-        /* The driver supplied the FCS; 86Box's wire carries none. */
+        /* The driver supplied the FCS; Beige's wire carries none. */
         if ((flags & TXP_CRC_DISABLE) && (len >= 4))
             len -= 4;
         while (len < 60)
@@ -1738,7 +1738,7 @@ el3_media_status(const el3_t *dev)
         ret |= MEDIA_TP_ENABLED;
     else if ((xcvr == 0xc000) && dev->coax_running)
         ret |= MEDIA_COAX_ENABLED;
-    /* Link beat from 86Box's link state, and forced on while it is not
+    /* Link beat from Beige's link state, and forced on while it is not
        being checked. */
     if (dev->link_up || !(dev->media_status & MEDIA_LINK_BEAT_ENABLE))
         ret |= MEDIA_LINK_BEAT_DETECT;
@@ -2734,7 +2734,7 @@ el3_init(const device_t *info)
     int      mac;
 
     if ((info->local == BOARD_PCCARD) || (info->local == BOARD_PCCARD_MFC)) {
-        /* 86Box-Next: the 3C589D PC Card, in the socket its instance names;
+        /* Beige: the 3C589D PC Card, in the socket its instance names;
            no Plug and Play, no ID port.  Or the 3C562's LAN function, made by
            that card (in its device context, so the same socket and the
            card's settings), which then takes el3_mfc_function(). */
@@ -2857,7 +2857,7 @@ el3_close(void *priv)
     free(dev);
 }
 
-/* ---- 86Box-Next: the PC Card (3C589D) --------------------------------------- */
+/* ---- Beige: the PC Card (3C589D) --------------------------------------- */
 
 #define PC_COR        0x0200   /* attribute memory: the Configuration Option Register */
 #define PC_COR_SRESET 0x80
@@ -2950,7 +2950,7 @@ el3_pccard_plug(el3_t *dev)
     pcmcia_insert(dev->pc_socket, &dev->pc);
 }
 
-/* ---- 86Box-Next: the 3C562's LAN function ---------------------------------- */
+/* ---- Beige: the 3C562's LAN function ---------------------------------- */
 
 /* The function's I/O: the offset into its sixteen ports is the register. */
 static uint8_t
@@ -3099,7 +3099,7 @@ const device_t threec529_tp_device = {
     .config        = el3_mca_config
 };
 
-/* 86Box-Next: the 3C589D, a PC Card (pcmcia.c's list). */
+/* Beige: the 3C589D, a PC Card (pcmcia.c's list). */
 const device_t threec589d_device = {
     .name          = "3Com EtherLink III LAN PC Card (3C589D)",
     .internal_name = "3c589d",
@@ -3114,7 +3114,7 @@ const device_t threec589d_device = {
     .config        = el3_mca_config
 };
 
-/* 86Box-Next: the LAN function of the 3C562D LAN+modem PC Card; made by
+/* Beige: the LAN function of the 3C562D LAN+modem PC Card; made by
    pccard_3c562.c, in no list of its own.  Its EEPROM file is
    eeprom_3c562d_lan_<socket + 1>.nvr. */
 const device_t threec562_lan_device = {

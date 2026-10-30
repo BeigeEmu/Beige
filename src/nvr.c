@@ -50,13 +50,13 @@
 #include <time.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/machine.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/nvr.h>
+#include <beige/beige.h>
+#include <beige/machine.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/nvr.h>
 
 int nvr_dosave; /* NVR is dirty, needs saved */
 

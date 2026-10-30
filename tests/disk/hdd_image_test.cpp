@@ -15,10 +15,10 @@
 
 extern "C" {
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/hdd.h>
-#include <86box/path.h>
-#include <86box/plat.h>
+#include <beige/beige.h>
+#include <beige/hdd.h>
+#include <beige/path.h>
+#include <beige/plat.h>
 }
 
 namespace {
@@ -39,7 +39,7 @@ protected:
         const auto root = std::filesystem::temp_directory_path(error);
         ASSERT_FALSE(error) << error.message();
         for (unsigned i = 0; i < 1024; ++i) {
-            const auto candidate = root / ("86box-hdd-image-test-" + std::to_string(i));
+            const auto candidate = root / ("beige-hdd-image-test-" + std::to_string(i));
             if (std::filesystem::create_directory(candidate, error)) {
                 directory = candidate;
                 break;

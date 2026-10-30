@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation the PCI bus.
  *
@@ -19,19 +19,19 @@
 #include <stdarg.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/machine.h>
+#include <beige/beige.h>
+#include <beige/machine.h>
 #include "cpu.h"
 #include "x86.h"
-#include <86box/io.h>
-#include <86box/pic.h>
-#include <86box/mem.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/pci.h>
-#include <86box/chipset.h>
-#include <86box/keyboard.h>
-#include <86box/plat_unused.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/mem.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/pci.h>
+#include <beige/chipset.h>
+#include <beige/keyboard.h>
+#include <beige/plat_unused.h>
 
 #define PCI_ENABLED 0x80000000
 #define PCI_APIC_INTIN_NUM 24
@@ -82,7 +82,7 @@ static uint8_t     last_normal_pci_card_id = 0;
 static uint8_t     last_pci_bus = 1;
 static uint8_t     next_pci_card = 0;
 static uint8_t     normal_pci_cards = 0;
-static int         pci_seen_normal_slots = 0;   /* 86Box-Next: pci_get_normal_slots() */
+static int         pci_seen_normal_slots = 0;   /* Beige: pci_get_normal_slots() */
 static int         pci_seen_normal_cards = 0;
 static uint8_t     next_normal_pci_card = 0;
 static uint8_t     pci_card_to_slot_mapping[256][PCI_CARDS_NUM];
@@ -1327,7 +1327,7 @@ pci_register_cards(void)
         }
     }
 
-    /* 86Box-Next: what Settings shows as free PCI slots. */
+    /* Beige: what Settings shows as free PCI slots. */
     pci_seen_normal_slots = last_normal_pci_card;
     pci_seen_normal_cards = normal_pci_cards;
 
@@ -1337,7 +1337,7 @@ pci_register_cards(void)
     next_normal_pci_card = 0;
 }
 
-/* 86Box-Next: the running machine's normal PCI slots and the cards that took
+/* Beige: the running machine's normal PCI slots and the cards that took
    one, as of its last hard reset (Settings > Other peripherals > USB). */
 int
 pci_get_normal_slots(void)

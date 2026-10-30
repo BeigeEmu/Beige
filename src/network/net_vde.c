@@ -1,24 +1,24 @@
  /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
- *          VDE networking for 86box
+ *          VDE networking for beige
  *          See https://wiki.virtualsquare.org/#!tutorials/vdebasics.md 
  *          for basic information about VDE. You can browse the source
  *          code at https://github.com/virtualsquare/vde-2
  *
  *          VDE support is only available in Linux and MacOS. It _should_
  *          be available in BSD*, and if someday there is a BSD version of
- *          86box this _could_ work out of the box.
+ *          beige this _could_ work out of the box.
  *
  * Authors: jguillaumes <jguillaumes@gmail.com>
  *          Copyright 2023 jguillaumes.
  * 
- * See the COPYING file at the top of the 86box for license details.
+ * See the COPYING file at the top of the beige for license details.
  * TL;DR: GPL version 2.
  */
 #include <stdio.h>
@@ -37,17 +37,17 @@
 #include <libvdeplug.h>
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/plat.h>
-#include <86box/plat_dynld.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/network.h>
-#include <86box/net_event.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/plat.h>
+#include <beige/plat_dynld.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/network.h>
+#include <beige/net_event.h>
 
 #define VDE_PKT_BATCH NET_QUEUE_LEN
-#define VDE_DESCRIPTION "86Box virtual card"
+#define VDE_DESCRIPTION "Beige virtual card"
 
 enum {
     NET_EVENT_STOP = 0,

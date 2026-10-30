@@ -1,5 +1,5 @@
 /*
- * 86Box: Sony CDU-31A / CDU-33A proprietary CD-ROM interface.
+ * Beige: Sony CDU-31A / CDU-33A proprietary CD-ROM interface.
  *
  * Protocol references: Sony CDU31A service manual 9-974-500-11 and
  * Corey Minyard's Linux cdu31a driver (GPL-2.0-or-later).
@@ -11,15 +11,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/pic.h>
-#include <86box/dma.h>
-#include <86box/timer.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_sony.h>
-#include <86box/ui.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/dma.h>
+#include <beige/timer.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_sony.h>
+#include <beige/ui.h>
 
 #ifdef ENABLE_SONY_CDROM_LOG
 #    define sony_log pclog

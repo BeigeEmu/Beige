@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Skeleton I/O APIC implementation, currently housing the MPS
  *          table patcher for machines that require it.
@@ -19,16 +19,16 @@
 #include <string.h>
 #include <stdlib.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/mem.h>
-#include <86box/chipset.h>
-#include <86box/ioapic_routes.h>
-#include <86box/pic.h>
-#include <86box/pci.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/mem.h>
+#include <beige/chipset.h>
+#include <beige/ioapic_routes.h>
+#include <beige/pic.h>
+#include <beige/pci.h>
+#include <beige/plat_unused.h>
 #include "cpu.h"
 #include "apic_platform.h"
 #include "ioapic_82093aa.h"

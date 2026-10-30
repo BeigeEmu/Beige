@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI 3D Rage II+ (Mach64 GT-B) 3D engine and front-end scaler.
  *
@@ -25,7 +25,7 @@
 
 #include <math.h>
 #include "vid_ati_mach64.h"
-#include <86box/dma.h>
+#include <beige/dma.h>
 
 /* GUI registers, byte offsets in the register block. */
 #define DST_BRES_LNTH  0x120 /* also LEAD_BRES_LNTH */
@@ -134,7 +134,7 @@
 #define CI4_RGB_LOW_NIBBLE  (1u << 26)
 #define CI4_RGB_HIGH_NIBBLE (1u << 27)
 
-/* 86Box-Next: the GT-B's horizontal scissors are 14 bits, as the 2D engine
+/* Beige: the GT-B's horizontal scissors are 14 bits, as the 2D engine
    has them (vid_ati_mach64_accel.c): SC_RIGHT 1FFFh opens the scissor, where
    13 bits would make it -1 and clip every scaled or 3D pixel (Midway
    TouchMaster II's display server sets SC_LEFT_RIGHT to 1FFF3FFFh). */
@@ -284,7 +284,7 @@ struct mach64_3d_t {
     atomic_int                  job_left;
     uint64_t                    spin_ticks;
 
-    /* 86Box-Next: the 3D Rage Pro's setup engine. Each vertex's S, T, W,
+    /* Beige: the 3D Rage Pro's setup engine. Each vertex's S, T, W,
        SPEC_ARGB, Z, ARGB and X_Y as written, by any of their addresses, and
        its secondary S, T and W; SETUP_CNTL. */
     uint32_t vtx[3][7];
@@ -2970,7 +2970,7 @@ mach64_scaler_draw(mach64_3d_t *ctx)
     int             src_width  = regs[SCALE_WIDTH >> 2] & 0x1fff;
     int             src_height = regs[SCALE_HEIGHT >> 2] & 0x1fff;
     uint32_t        src_pitch  = regs[SCALE_Y_PITCH >> 2] & 0x1fff;
-    /* 86Box-Next: the increments are unsigned, 12 fraction bits and 8
+    /* Beige: the increments are unsigned, 12 fraction bits and 8
        integer ones, on the RAGE II/II+/IIC (RED_X_INC's S.8.12). */
     uint32_t        x_inc      = regs[SCALE_X_INC >> 2] & 0x00fffff0;
     uint32_t        xuv_inc    = regs[SCALE_XUV_INC >> 2] & 0x00fffff0;
@@ -3067,7 +3067,7 @@ mach64_scaler_draw(mach64_3d_t *ctx)
                                                       mach64_scaler_lerp_rgba(right, below_right, v_fraction), h_fraction);
                     }
 
-                    /* 86Box-Next: the scaled pixel's alpha follows the texel
+                    /* Beige: the scaled pixel's alpha follows the texel
                        rules: without TEX_MAP_AEN it is the interpolated alpha
                        (ALPHA_START and its increments), and TEX_AMASK_AEN
                        makes the source's alpha bit a mask, taken from the
@@ -3261,7 +3261,7 @@ mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val)
             *val = mach64_3d_gui_stat(mach64);
             return 1;
         case FIFO_STAT:
-            /* 86Box-Next: on the 3D RAGE FIFO_STAT has a bit for each full
+            /* Beige: on the 3D RAGE FIFO_STAT has a bit for each full
                entry past the first 16 (23 full entries set bits 6:0);
                the free entries are
                GUI_STAT's FIFO_CNT. Of the timed FIFO, as the 2D one empties
@@ -3367,7 +3367,7 @@ mach64_3d_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
     addr &= 0x3ff;
     reg = addr & ~3;
 
-    /* 86Box-Next: the Rage Pro's own block 0 registers, and its bus master
+    /* Beige: the Rage Pro's own block 0 registers, and its bus master
        (vid_ati_mach64_ragepro.c), which a DST_HEIGHT_WIDTH write starts. */
     if (mach64->ragepro) {
         if (mach64_ragepro_gui_write(mach64, addr, val, type))
@@ -3443,7 +3443,7 @@ mach64_3d_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
 }
 
 /*
- * 86Box-Next: the 3D Rage Pro's setup engine.
+ * Beige: the 3D Rage Pro's setup engine.
  *
  * The Rage Pro takes a triangle as its three vertices and the reciprocal of
  * its doubled area, and works the edges and gradients out itself, where the

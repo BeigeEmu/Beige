@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          The processors' local APICs: registers, priority, delivery,
  *          timers and start-up, one set per processor. Every processor's
@@ -21,14 +21,14 @@
 #include <string.h>
 #include <wchar.h>
 
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/nmi.h>
-#include <86box/chipset.h>
-#include <86box/timer.h>
-#include <86box/video.h> /* cpuclock */
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/nmi.h>
+#include <beige/chipset.h>
+#include <beige/timer.h>
+#include <beige/video.h> /* cpuclock */
 #include "../lapic_policy.h"
 
 /* CPU owns LAPIC state that drives priority, delivery, timers, and save/load. */

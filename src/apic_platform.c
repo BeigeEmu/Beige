@@ -1,9 +1,9 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM PC
  *          systems and compatibles.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Copyright 2026 skiretic.
  */
@@ -12,10 +12,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 
-#include <86box/mem.h>
-#include <86box/plat_unused.h>
+#include <beige/mem.h>
+#include <beige/plat_unused.h>
 #include "apic_platform.h"
 
 #define APIC_MP_FP_SIGNATURE   0x5f504d5f
@@ -86,7 +86,7 @@ apic_platform_reset_lapic_id(void *priv, uint8_t index)
 {
     apic_platform_t *platform = (apic_platform_t *) priv;
 
-    /* 86Box policy: BSP ID follows UP APIC mode; AP slots keep their slot index. */
+    /* Beige policy: BSP ID follows UP APIC mode; AP slots keep their slot index. */
     if (index == 0)
         return ((platform != NULL) && platform->uniprocessor_apic) ? 0 : 15;
 

@@ -1,11 +1,11 @@
 #!/bin/sh
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          Convenience script for changing the emulator's version.
 #
@@ -28,7 +28,7 @@ shift
 
 if [ -z "${romversion}" ]; then
 	# Get the latest ROM release from the GitHub API.
-	romversion=$(curl --silent "https://api.github.com/repos/86Box/roms/releases/latest" |
+	romversion=$(curl --silent "https://api.github.com/repos/Xeon3D/roms/releases/latest" |
 		grep '"tag_name":' |
 		sed -E 's/.*"v([^"]+)".*/\1/')
 fi
@@ -72,4 +72,4 @@ patch_file 'changelog version' 's/(^[*]\s.*>\s+)[0-9].+/\1'"$newversion"-1'/' sr
 patch_file 'changelog date' 's/(^[*]\s)[a-zA-Z]{3}\s[a-zA-Z]{3}\s[0-9]{2}\s[0-9]{4}/\1'"$(pretty_date)"'/' src/unix/assets/*.spec
 patch_file release 's/(<release version=")[^"]+(" date=")[^"]+/\1'"$newversion"'\2'"$(date +%Y-%m-%d)"'/' src/unix/assets/*.metainfo.xml
 patch_file 'changelog date' 's/>  .+/>  '"$(date -R)"'/' debian/changelog
-patch_file 'changelog version' 's/86box \(.+\)/86box \('"$newversion"'\)/' debian/changelog
+patch_file 'changelog version' 's/beige \(.+\)/beige \('"$newversion"'\)/' debian/changelog

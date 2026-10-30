@@ -27,7 +27,7 @@ public:
 
 public slots:
     void onCurrentMachineChanged(int machineId);
-    void onUsbCardChanged();   /* 86Box-Next: the USB controller chosen on Other peripherals */
+    void onUsbCardChanged();   /* Beige: the USB controller chosen on Other peripherals */
     void refreshUsbNote();     /* the USB keyboard/mouse without a port: said in red */
 
 public:

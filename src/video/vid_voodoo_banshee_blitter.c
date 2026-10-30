@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          3DFX Voodoo emulation.
  *
@@ -30,20 +30,20 @@
 #include <wchar.h>
 #include <math.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/machine.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_voodoo_common.h>
-#include <86box/vid_voodoo_banshee_blitter.h>
-#include <86box/vid_voodoo_render.h>
+#include <beige/machine.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_voodoo_common.h>
+#include <beige/vid_voodoo_banshee_blitter.h>
+#include <beige/vid_voodoo_render.h>
 
 #define COMMAND_CMD_MASK                         (0xf)
 #define COMMAND_CMD_NOP                          (0 << 0)

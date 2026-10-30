@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The PCMCIA settings page: the PC Card controller, and the card
  *             in each of its sockets with that card's settings.
@@ -13,7 +13,7 @@
 #include <QWidget>
 
 extern "C" {
-#include <86box/pcmcia.h>
+#include <beige/pcmcia.h>
 }
 
 class QCheckBox;

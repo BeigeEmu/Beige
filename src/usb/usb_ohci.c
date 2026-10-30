@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             A USB 1.1 host controller: Open Host Controller Interface
  *             (OpenHCI, release 1.0a), the controller of the ALi, SiS, SMSC
@@ -43,14 +43,14 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/dma.h>
-#include <86box/timer.h>
-#include <86box/plat_unused.h>
-#include <86box/usb.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/timer.h>
+#include <beige/plat_unused.h>
+#include <beige/usb.h>
+#include <beige/usb_next.h>
 
 /* Operational registers (OpenHCI 1.0a s7). */
 #define REG_REVISION       0x000

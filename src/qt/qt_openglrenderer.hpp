@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Header file for OpenGL renderer
  *
@@ -37,7 +37,7 @@
 #include "qt_renderercommon.hpp"
 
 extern "C" {
-#include <86box/qt_glslp_parser.h>
+#include <beige/qt_glslp_parser.h>
 }
 
 struct render_data {

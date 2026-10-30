@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Configuration file handler.
  *
@@ -43,64 +43,64 @@
 #include <string.h>
 #include <stdlib.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/cassette.h>
-#include <86box/cartridge.h>
-#include <86box/nvr.h>
-#include <86box/ini.h>
-#include <86box/config.h>
-#include <86box/mcamem.h>
-#include <86box/isamem.h>
-#include <86box/isarom.h>
-#include <86box/isartc.h>
-#include <86box/io_board.h>
-#include <86box/modem_card.h>
-#include <86box/usb_next.h>
-#include <86box/pcmcia.h>
-#include <86box/lpt.h>
-#include <86box/serial.h>
-#include <86box/hdd.h>
-#include <86box/hdd_audio.h>
-#include <86box/hdc.h>
-#include <86box/hdc_ide.h>
-#include <86box/fdd.h>
-#include <86box/fdd_tape.h>
-#include <86box/fdd_audio.h>
-#include <86box/fdc_ext.h>
-#include <86box/gameport.h>
-#include <86box/keyboard.h>
-#include <86box/machine.h>
-#include <86box/mouse.h>
-#include <86box/mem.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/scsi.h>
-#include <86box/scsi_aic7xxx.h>
-#include <86box/scsi_device.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_interface.h>
-#include <86box/rdisk.h>
-#include <86box/mo.h>
-#include <86box/scsi_tape.h>
-#include <86box/sound.h>
-#include <86box/midi.h>
-#include <86box/snd_mpu401.h>
-#include <86box/video.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/plat_dir.h>
-#include <86box/ui.h>
-#include <86box/snd_opl.h>
-#include <86box/version.h>
-#include <86box/plat_floppy_ioctl.h>
-#include <86box/vfio.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/cassette.h>
+#include <beige/cartridge.h>
+#include <beige/nvr.h>
+#include <beige/ini.h>
+#include <beige/config.h>
+#include <beige/mcamem.h>
+#include <beige/isamem.h>
+#include <beige/isarom.h>
+#include <beige/isartc.h>
+#include <beige/io_board.h>
+#include <beige/modem_card.h>
+#include <beige/usb_next.h>
+#include <beige/pcmcia.h>
+#include <beige/lpt.h>
+#include <beige/serial.h>
+#include <beige/hdd.h>
+#include <beige/hdd_audio.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/fdd.h>
+#include <beige/fdd_tape.h>
+#include <beige/fdd_audio.h>
+#include <beige/fdc_ext.h>
+#include <beige/gameport.h>
+#include <beige/keyboard.h>
+#include <beige/machine.h>
+#include <beige/mouse.h>
+#include <beige/mem.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/scsi.h>
+#include <beige/scsi_aic7xxx.h>
+#include <beige/scsi_device.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_interface.h>
+#include <beige/rdisk.h>
+#include <beige/mo.h>
+#include <beige/scsi_tape.h>
+#include <beige/sound.h>
+#include <beige/midi.h>
+#include <beige/snd_mpu401.h>
+#include <beige/video.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/plat_dir.h>
+#include <beige/ui.h>
+#include <beige/snd_opl.h>
+#include <beige/version.h>
+#include <beige/plat_floppy_ioctl.h>
+#include <beige/vfio.h>
 
 #ifndef USE_SDL_UI
-/* Deliberate to not make the 86box.h header kitchen-sink. */
-#include <86box/qt_glsl.h>
+/* Deliberate to not make the beige.h header kitchen-sink. */
+#include <beige/qt_glsl.h>
 extern char gl3_shader_file[MAX_USER_SHADERS][512];
 extern char vk_shader_file[20][512];
 #endif
@@ -260,7 +260,7 @@ load_global_manager(void)
     ini_section_t cat = ini_find_section(global, "Manager");
     new_loaded |= (cat != NULL);
 
-    /* 86Box-Next: it was in "Emulator" before upstream's "Manager" section. */
+    /* Beige: it was in "Emulator" before upstream's "Manager" section. */
     vmm_discord_presence = ini_section_get_int(moved_setting_section(cat, "discord_presence"), "discord_presence", 0);
     if ((vmm_discord_presence < 0) || (vmm_discord_presence > 3))
         vmm_discord_presence = 0;
@@ -1054,7 +1054,7 @@ load_sound(void)
     else
         sound_card_current[3] = 0;
 
-    /* 86Box-Next: the MUNT MT-32 / CM-32L devices are gone; the Sound Canvas
+    /* Beige: the MUNT MT-32 / CM-32L devices are gone; the Sound Canvas
        runs the same boards on their own firmware. */
     p = ini_section_get_string(cat, "midi_device", NULL);
     if (p != NULL) {
@@ -1235,7 +1235,7 @@ load_network(void)
         sprintf(temp, "net_%02i_card", c + 1);
         p = ini_section_get_string(cat, temp, NULL);
         if ((p != NULL) && !strcmp(p, "modem")) {
-            /* 86Box-Next: the network card that was a Hayes modem on a COM
+            /* Beige: the network card that was a Hayes modem on a COM
                port is gone; the COM port gets the Standard Hayes modem. */
             char          sect[64];
             char          key[32];
@@ -1388,7 +1388,7 @@ load_ports(void)
             ini_rename_section(cat2, temp);
             if (old_enable || (old_mode >= 0) || cat2)
                 ini_set_int(config, temp, "mode", (old_mode == 1) ? CHAR_PIPE_MODE_CLIENT : CHAR_PIPE_MODE_SERVER);
-            p = ini_section_get_string(cat2, "named_pipe", (old_enable || (old_mode >= 0) || cat2) ? "\\\\.\\pipe\\86Box\\test" : ""); /* use old default path if there's any evidence of passthrough having been enabled */
+            p = ini_section_get_string(cat2, "named_pipe", (old_enable || (old_mode >= 0) || cat2) ? "\\\\.\\pipe\\Beige\\test" : ""); /* use old default path if there's any evidence of passthrough having been enabled */
             if (p[0])
                 ini_set_string(config, temp, "path", p); /* create section if not present */
             p = "pipe";
@@ -2866,15 +2866,15 @@ load_other_peripherals(void)
     p           = ini_section_get_string(cat, "isartc_type", "none");
     isartc_type = config_known(isartc_get_from_internal_name(p), STRING_UNSUPPORTED_RTC, p);
 
-    /* 86Box-Next: the arcade I/O board, one per machine. */
+    /* Beige: the arcade I/O board, one per machine. */
     p             = ini_section_get_string(cat, "io_board", "none");
     io_board_type = io_board_get_from_internal_name(p);
 
-    /* 86Box-Next: the internal modem card, one per machine. */
+    /* Beige: the internal modem card, one per machine. */
     p               = ini_section_get_string(cat, "modem_card", "none");
     modem_card_type = modem_card_get_from_internal_name(p);
 
-    /* 86Box-Next: the USB controller card, and what is plugged into it. */
+    /* Beige: the USB controller card, and what is plugged into it. */
     p             = ini_section_get_string(cat, "usb_card", "none");
     usb_card_type = usb_card_get_from_internal_name(p);
     for (int u = 1; u < USBN_CARDS; u++) {
@@ -2904,7 +2904,7 @@ load_other_peripherals(void)
         }
     }
 
-    /* 86Box-Next: the PC Card controller and the card in each socket. */
+    /* Beige: the PC Card controller and the card in each socket. */
     {
         ini_section_t pc = ini_find_section(config, "PCMCIA");
         pcmcia_enabled   = !!ini_section_get_int(pc, "controller", 0);
@@ -3073,8 +3073,8 @@ load_keybinds(void)
     ini_delete_section_if_empty(config, cat);
 }
 
-/* 86Box-Next has no global configuration file: the settings that upstream
-   keeps there live in the machine's own 86box.cfg, in the same ini as the
+/* Beige has no global configuration file: the settings that upstream
+   keeps there live in the machine's own beige.cfg, in the same ini as the
    machine settings, so there is one file with one writer. */
 void
 config_load_global(void)
@@ -3308,7 +3308,7 @@ save_global_emulator(void)
     /* These were moved to the "General" section. */
     ini_section_delete_var(cat, "language");
     ini_section_delete_var(cat, "color_scheme");
-    ini_section_delete_var(cat, "discord_presence"); /* 86Box-Next: now in "Manager" */
+    ini_section_delete_var(cat, "discord_presence"); /* Beige: now in "Manager" */
 
     if (open_dir_usr_path)
         ini_section_set_int(cat, "open_dir_usr_path", open_dir_usr_path);

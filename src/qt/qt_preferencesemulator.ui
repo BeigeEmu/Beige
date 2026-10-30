@@ -29,7 +29,7 @@
    <item>
     <widget class="QCheckBox" name="openDirUsrPath">
      <property name="toolTip">
-      <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;When selecting media images (CD-ROM, floppy, etc.) the open dialog will start in the same directory as the 86Box configuration file. This setting will likely only make a difference on macOS.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+      <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;When selecting media images (CD-ROM, floppy, etc.) the open dialog will start in the same directory as the Beige configuration file. This setting will likely only make a difference on macOS.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
      </property>
      <property name="text">
       <string>Select media images from program working directory</string>
@@ -81,7 +81,7 @@
    <item>
     <widget class="QCheckBox" name="checkBoxDisableVMM">
      <property name="toolTip">
-      <string>When checked, 86Box-Next2 starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time 86Box-Next2 is started.</string>
+      <string>When checked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started.</string>
      </property>
      <property name="text">
       <string>Disable the VM Manager</string>

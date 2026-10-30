@@ -1,14 +1,14 @@
 #!/bin/sh
 # Regenerate the embedded SPIR-V of the RIVA TNT GPU lane
 # (src/video/nv/nv4/subsystems/nv4_pgraph_3d_gpu.comp) into
-# src/include/86box/nv/nv4_3d_gpu_spv.h. The header is committed, so
+# src/include/beige/nv/nv4_3d_gpu_spv.h. The header is committed, so
 # glslc (shaderc) is only needed when the kernel changes.
 set -e
 cd "$(dirname "$0")/.."
 
 GLSLC=${GLSLC:-glslc}
 SRC=src/video/nv/nv4/subsystems/nv4_pgraph_3d_gpu.comp
-OUT=src/include/86box/nv/nv4_3d_gpu_spv.h
+OUT=src/include/beige/nv/nv4_3d_gpu_spv.h
 TMP=$(mktemp)
 
 $GLSLC --target-env=vulkan1.1 -O -o "$TMP" "$SRC"

@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  Tests for USB host passthrough (src/usb/usb_host.c), in
+ * Beige  Tests for USB host passthrough (src/usb/usb_host.c), in
  *             particular a high-speed device shown at full speed.
  *
  *             usb_host.c is compiled against the real libusb.h, with every
@@ -16,9 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <libusb.h>
-#include <86box/86box.h>
-#include <86box/thread.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/thread.h>
+#include <beige/usb_next.h>
 
 static int checks, failures;
 #define CHECK(cond, ...)                                    \

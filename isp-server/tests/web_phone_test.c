@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: the status page's phone (isp_phone.c), against the real
+ * Beige: the status page's phone (isp_phone.c), against the real
  * server in-process: this test is the page (a WebSocket client, as the
  * browser) and a modem on the exchange (sockets speaking its protocol).
  *
@@ -37,7 +37,7 @@ typedef int SOCKET;
 #    define closesocket       close
 #    define sock_wouldblock() ((errno == EWOULDBLOCK) || (errno == EAGAIN))
 #endif
-#include <86box/modem_voice.h>
+#include <beige/modem_voice.h>
 #include "isp.h"
 #include "isp_plat.h"
 #include "isp_srv.h"

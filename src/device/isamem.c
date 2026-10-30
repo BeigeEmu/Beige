@@ -79,14 +79,14 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/machine.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/device.h>
-#include <86box/ui.h>
-#include <86box/plat.h>
-#include <86box/isamem.h>
+#include <beige/beige.h>
+#include <beige/machine.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/device.h>
+#include <beige/ui.h>
+#include <beige/plat.h>
+#include <beige/isamem.h>
 
 #include "cpu.h"
 

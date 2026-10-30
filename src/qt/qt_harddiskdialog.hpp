@@ -68,10 +68,10 @@ private:
     SettingsCompleter *scSpeed;
 };
 
-typedef struct _86BoxGeom {
+typedef struct _BeigeGeom {
     uint32_t cyl;
     uint32_t heads;
     uint32_t spt;
-} _86BoxGeom;
+} _BeigeGeom;
 
 #endif // QT_HARDDISKDIALOG_HPP

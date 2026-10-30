@@ -4,20 +4,20 @@
 #include <string.h>
 #include <wchar.h>
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/filters.h>
-#include <86box/gameport.h>
-#include <86box/io.h>
-#include <86box/midi.h>
-#include <86box/timer.h>
-#include <86box/nvr.h>
-#include <86box/pic.h>
-#include <86box/sound.h>
-#include <86box/snd_opl.h>
-#include <86box/snd_ym7128.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/filters.h>
+#include <beige/gameport.h>
+#include <beige/io.h>
+#include <beige/midi.h>
+#include <beige/timer.h>
+#include <beige/nvr.h>
+#include <beige/pic.h>
+#include <beige/sound.h>
+#include <beige/snd_opl.h>
+#include <beige/snd_ym7128.h>
+#include <beige/plat_unused.h>
 
 typedef struct adgold_t {
     int adgold_irq_status;

@@ -24,7 +24,7 @@ override_dh_auto_test:
 
 override_dh_auto_install:
 	dh_auto_install --buildsystem cmake+ninja
-	sed 's/^Exec.*/Exec=86Box -P .local\/share\/86Box/' "src/unix/assets/net.86box.86Box.desktop" > "debian/86box/usr/share/applications/net.86box.86Box.desktop"
+	sed 's/^Exec.*/Exec=Beige -P .local\/share\/Beige/' "src/unix/assets/net.beige.Beige.desktop" > "debian/beige/usr/share/applications/net.beige.Beige.desktop"
 
 override_dh_installdocs:
 

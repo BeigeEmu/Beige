@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: the audio side of a voice modem (char_modem.c).
+ * Beige: the audio side of a voice modem (char_modem.c).
  *
  * Rockwell ADPCM is what a Rockwell voice modem speaks on its serial port in
  * voice mode (AT#VBS=2/3/4, 7200 samples a second), and the only format
@@ -24,7 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <86box/modem_voice.h>
+#include <beige/modem_voice.h>
 
 #ifndef M_PI
 #    define M_PI 3.14159265358979323846

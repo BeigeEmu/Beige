@@ -7,10 +7,10 @@
 #include <stdarg.h>
 #include <stdio.h>
 
-#include <86box/86box.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/version.h>
+#include <beige/beige.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/version.h>
 
 #include "sdl_osd.h"
 

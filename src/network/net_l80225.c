@@ -4,15 +4,15 @@
 #include <string.h>
 #include <stdio.h>
 
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/pci.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/dma.h>
-#include <86box/device.h>
-#include <86box/thread.h>
-#include <86box/network.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/pci.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/device.h>
+#include <beige/thread.h>
+#include <beige/network.h>
 
 uint16_t
 l80225_mii_readw(uint16_t *regs, uint16_t addr)

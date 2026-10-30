@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Hard disk audio emulation.
  *
@@ -17,17 +17,17 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/hdd.h>
-#include <86box/hdd_audio.h>
-#include <86box/sound.h>
-#include <86box/sound_util.h>
-#include <86box/thread.h>
-#include <86box/plat.h>
-#include <86box/path.h>
-#include <86box/ini.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
+#include <beige/beige.h>
+#include <beige/hdd.h>
+#include <beige/hdd_audio.h>
+#include <beige/sound.h>
+#include <beige/sound_util.h>
+#include <beige/thread.h>
+#include <beige/plat.h>
+#include <beige/path.h>
+#include <beige/ini.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
 
 /* Maximum number of simultaneous seek sounds per HDD */
 #define HDD_MAX_SEEK_VOICES_PER_HDD 8

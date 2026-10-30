@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Tandy 2000 hard disk controller emulation.
  *
@@ -20,14 +20,14 @@
 #include <string.h>
 #include <stdarg.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/hdc.h>
-#include <86box/hdd.h>
-#include <86box/io.h>
-#include <86box/ui.h>
-#include <86box/timer.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/hdc.h>
+#include <beige/hdd.h>
+#include <beige/io.h>
+#include <beige/ui.h>
+#include <beige/timer.h>
+#include <beige/plat_unused.h>
 
 /* The 2000HD option is a WD1010 with a one-sector buffer in front of it. The
    host moves a sector through the buffer at register 0 and drives the WD1010

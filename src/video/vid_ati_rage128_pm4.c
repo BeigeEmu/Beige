@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage 128 Pro -- CCE command processor.
  *
@@ -46,18 +46,18 @@
 #ifdef __APPLE__
 #    include <pthread/qos.h>
 #endif
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/dma.h>
-#include <86box/pci.h>
-#include <86box/timer.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/pci.h>
+#include <beige/timer.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_ati_rage128.h>
+#include <beige/vid_ati_rage128_regs.h>
 
 /* Largest type-3 body the header can encode: COUNT [29:16] holds the
    body length minus 1, so 0x3fff + 1 dwords. The full range is needed:

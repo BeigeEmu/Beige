@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  The emulator around the USB controllers, faked for their tests:
+ * Beige  The emulator around the USB controllers, faked for their tests:
  *             guest memory, the PCI bus, I/O ports, a memory-mapped window,
  *             the frame timers, mutexes -- and a USB device.
  */
@@ -8,7 +8,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
-#include <86box/usb_next.h>
+#include <beige/usb_next.h>
 
 extern uint8_t *ram;
 

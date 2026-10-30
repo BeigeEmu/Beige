@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Atmel AT88SC153-class secure memory model.  See at88sc153.h.
  *
@@ -7,7 +7,7 @@
  *             later.  See COPYING for more information.
  */
 #include <string.h>
-#include <86box/at88sc153.h>
+#include <beige/at88sc153.h>
 
 enum { ST_IDLE, ST_RX, ST_RX_ACK, ST_TX, ST_TX_ACK, ST_WAIT_STOP, ST_ATR };
 

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the Chips & Technologies F82C710 Universal
  *          Peripheral Controller (UPC) PS/2 mouse port.
@@ -20,15 +20,15 @@
 #include <stdarg.h>
 #define HAVE_STDARG_H
 #include <wchar.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x86seg.h"
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/io.h>
-#include <86box/pic.h>
-#include <86box/keyboard.h>
-#include <86box/mouse.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/keyboard.h>
+#include <beige/mouse.h>
 
 #define STAT_DEV_IDLE      0x01
 #define STAT_RX_FULL       0x02

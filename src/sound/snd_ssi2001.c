@@ -6,13 +6,13 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/gameport.h>
-#include <86box/io.h>
-#include <86box/snd_resid.h>
-#include <86box/sound.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/gameport.h>
+#include <beige/io.h>
+#include <beige/snd_resid.h>
+#include <beige/sound.h>
+#include <beige/plat_unused.h>
 
 typedef struct ssi2001_t {
     void   *psid;

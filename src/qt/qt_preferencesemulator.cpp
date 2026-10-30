@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Mouse/Joystick configuration UI module.
  *
@@ -18,7 +18,7 @@
 #include <QCheckBox>
 
 extern "C" {
-#include <86box/86box.h>
+#include <beige/beige.h>
 }
 
 PreferencesEmulator::PreferencesEmulator(QWidget *parent)
@@ -37,7 +37,7 @@ PreferencesEmulator::PreferencesEmulator(QWidget *parent)
     ui->checkBoxDisableVMM->setChecked(vmm_disabled != 0);
 
 #ifdef USE_SOUNDCANVAS
-    /* 86Box-Next: the Sound Canvas's front panel; the piano icon still shows it. */
+    /* Beige: the Sound Canvas's front panel; the piano icon still shows it. */
     hideSoundCanvas = new QCheckBox(tr("Don't show the Roland Sound Canvas panel when the synth starts"));
     hideSoundCanvas->setToolTip(tr("The status bar's piano icon shows the panel at any time."));
     hideSoundCanvas->setChecked(soundcanvas_hide_panel != 0);

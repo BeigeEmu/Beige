@@ -21,7 +21,7 @@ Living notes for the CARDTEST CD (`F:\Claude\86Box-Next\cardtest`, not in a git 
 ## Driving a test VM
 `PM_DIR=<vm> bash wt-alliance/tools/alliance/pm.sh start|cmd|shot|stop` (minimized, debug
 command file, no focus). Point `cdrom_01_image_path` at `cardtest/out/CARDTEST.ISO` (cfg backed up
-as `86box.cfg.bak-cardtest`). Win98: Start > Run = `key 1d,01,81,9d` then `key 13,93`.
+as `beige.cfg.bak-cardtest`). Win98: Start > Run = `key 1d,01,81,9d` then `key 13,93`.
 After rebuilding the ISO the guest must restart (CDFS caches).
 Keystroke loops longer than 2 minutes: run them with run_in_background from the start.
 (Shared rules for parallel sessions: COORDINATION.md in the session group's notes folder --
@@ -143,7 +143,7 @@ Text in `cd2/README2.TXT`.
 - Pitfalls: Git-Bash heredocs collapse backslashes (write C edits from a Python file made with the
   Write tool); a failed Python `open(p,'w').write()` truncates the file -- encode first;
   never mount cardtest/out/*.ISO in a running guest (copy it into the VM folder); the emulator
-  rewrites 86box.cfg on exit (re-add extra CD drives before each start); files copied from a CD
+  rewrites beige.cfg on exit (re-add extra CD drives before each start); files copied from a CD
   stay read-only (AUTOGUI copy/copyx/copydir clear it); never let a watcher say Yes to "restart
   now?" (Win2000 asks after new hardware; AUTOGUI answers No to restart/reboot/delete/format).
 

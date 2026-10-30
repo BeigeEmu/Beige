@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the SiS 5571 Chipset.
  *
@@ -19,23 +19,23 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/timer.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/timer.h>
 
-#include <86box/dma.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/pic.h>
-#include <86box/plat_unused.h>
-#include <86box/port_92.h>
-#include <86box/hdc_ide.h>
-#include <86box/hdc_ide_sff8038i.h>
-#include <86box/smram.h>
-#include <86box/usb.h>
+#include <beige/dma.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/pic.h>
+#include <beige/plat_unused.h>
+#include <beige/port_92.h>
+#include <beige/hdc_ide.h>
+#include <beige/hdc_ide_sff8038i.h>
+#include <beige/smram.h>
+#include <beige/usb.h>
 
-#include <86box/chipset.h>
+#include <beige/chipset.h>
 
 /* Shadow RAM */
 #define LSB_READ     ((dev->pci_conf[0x70 + (cur_reg & 0x07)] & 0x08) ? MEM_READ_INTERNAL : MEM_READ_EXTANY)

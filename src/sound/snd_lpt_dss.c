@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of Disney Sound Source.
  *
@@ -24,16 +24,16 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <86box/86box.h>
-#include <86box/filters.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/lpt.h>
-#include <86box/sound.h>
-#include <86box/plat_unused.h>
-#include <86box/fifo.h>
-#include <86box/fifo8.h>
-#include <86box/log.h>
+#include <beige/beige.h>
+#include <beige/filters.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/lpt.h>
+#include <beige/sound.h>
+#include <beige/plat_unused.h>
+#include <beige/fifo.h>
+#include <beige/fifo8.h>
+#include <beige/log.h>
 
 #ifdef ENABLE_LPT_DSS_LOG
 uint8_t lpt_dss_do_log = ENABLE_LPT_DSS_LOG;
@@ -206,7 +206,7 @@ dss_close(void *priv)
 {
     dss_t *const dss = (dss_t *) priv;
 
-    /* 86Box-Next: closed without a hard reset too (hot-pluggable). */
+    /* Beige: closed without a hard reset too (hot-pluggable). */
     sound_remove_handler(dss_get_buffer, dss);
     timer_disable(&dss->timer);
 

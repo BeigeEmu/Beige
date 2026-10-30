@@ -36,12 +36,12 @@
 #include <SDL3/SDL.h>
 #endif
 
-#include <86box/86box.h>
-#include <86box/mem.h>
-#include <86box/plat.h>
-#include <86box/path.h>
-#include <86box/rom.h>
-#include <86box/version.h>
+#include <beige/beige.h>
+#include <beige/mem.h>
+#include <beige/plat.h>
+#include <beige/path.h>
+#include <beige/rom.h>
+#include <beige/version.h>
 
 #define __USE_GNU 1 /* shouldn't be done, yet it is */
 #include <pthread.h>

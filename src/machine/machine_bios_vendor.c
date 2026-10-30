@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Which BIOS each machine runs (Settings > Machine).
  *
@@ -13,8 +13,8 @@
  */
 #include <stdint.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/machine.h>
+#include <beige/beige.h>
+#include <beige/machine.h>
 
 typedef struct machine_bios_vendor_t {
     const char *internal_name;

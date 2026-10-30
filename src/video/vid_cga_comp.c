@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          IBM CGA composite filter, borrowed from reenigne's DOSBox
  *          patch and ported to C.
@@ -21,12 +21,12 @@
 #include <stdlib.h>
 #include <wchar.h>
 #include <math.h>
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/mem.h>
-#include <86box/vid_cga.h>
-#include <86box/vid_cga_comp.h>
-#include <86box/thread.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/mem.h>
+#include <beige/vid_cga.h>
+#include <beige/vid_cga_comp.h>
+#include <beige/thread.h>
 
 int CGA_Composite_Table[1024];
 

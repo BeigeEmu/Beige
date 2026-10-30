@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string notr="true">86Box VM Manager</string>
+   <string notr="true">Beige VM Manager</string>
   </property>
   <widget class="QWidget" name="centralwidget"/>
   <widget class="QMenuBar" name="menubar">
@@ -52,7 +52,7 @@
      <string>&amp;Help</string>
     </property>
     <addaction name="actionDocumentation"/>
-    <addaction name="actionAbout_86Box"/>
+    <addaction name="actionAbout_Beige"/>
     <addaction name="actionAbout_Qt"/>
    </widget>
    <addaction name="menuFile"/>
@@ -239,9 +239,9 @@
     <string>&amp;Documentation…</string>
    </property>
   </action>
-  <action name="actionAbout_86Box">
+  <action name="actionAbout_Beige">
    <property name="text">
-    <string>&amp;About 86Box-Next2…</string>
+    <string>&amp;About Beige…</string>
    </property>
    <property name="menuRole">
     <enum>QAction::AboutRole</enum>

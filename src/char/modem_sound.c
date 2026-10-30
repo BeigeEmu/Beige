@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: what the modem's speaker plays during a call (char_modem.c).
+ * Beige: what the modem's speaker plays during a call (char_modem.c).
  *
  * Ported from PeepeeBox, where it was written for the funworld Photo Play
  * cabinets' modem.
@@ -39,7 +39,7 @@
  * speaker.  Tones follow CEPT (425 Hz) except where the country code the
  * cabinet set says UK.
  *
- * 86Box-Next: and a voice call (char_modem.c's voice mode, or its handset):
+ * Beige: and a voice call (char_modem.c's voice mode, or its handset):
  * the far end's audio at 8000 Hz, played as it comes, and the bell of the
  * telephone beside the modem when a call rings.
  *
@@ -54,9 +54,9 @@
 #include <string.h>
 #include <stdatomic.h>
 
-#include <86box/86box.h>
-#include <86box/sound.h>
-#include <86box/modem_sound.h>
+#include <beige/beige.h>
+#include <beige/sound.h>
+#include <beige/modem_sound.h>
 
 #ifndef M_PI
 #    define M_PI 3.14159265358979323846

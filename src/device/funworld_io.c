@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  The funworld Photo Play / I.G.O. I/O card, ported from
+ * Beige  The funworld Photo Play / I.G.O. I/O card, ported from
  *             PeepeeBox (github.com/Xeon3D/PeepeeBox) as an optional ISA card,
  *             one of the arcade I/O boards (io_board.c).
  *
@@ -57,12 +57,12 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/plat.h>
-#include <86box/funworld_io.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/plat.h>
+#include <beige/funworld_io.h>
 
 /* The 8255's four registers. */
 #define FWIO_PORT_A   0

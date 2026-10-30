@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the OPTi 82C802G/82C895 chipset.
  *
@@ -22,14 +22,14 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/smram.h>
-#include <86box/port_92.h>
-#include <86box/chipset.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/smram.h>
+#include <beige/port_92.h>
+#include <beige/chipset.h>
 
 typedef struct opti895_t {
     uint8_t idx;

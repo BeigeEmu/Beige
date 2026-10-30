@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          The 3Com EISA bus master network adapters: the Fast EtherLink
  *          EISA (3C597-TX) and the EtherLink III Bus Master EISA (3C592).
@@ -34,17 +34,17 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/eisa.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/random.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/plat_unused.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/eisa.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/random.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/plat_unused.h>
 
 #ifdef ENABLE_3C59X_EISA_LOG
 int tc59x_do_log = ENABLE_3C59X_EISA_LOG;
@@ -273,7 +273,7 @@ enum {
 #define THRESH_OFF 8188
 
 /* The largest frame the card will take: the book truncates at 1,792 or
-   6,144 bytes by allowLargePackets; 86Box's network never hands over more
+   6,144 bytes by allowLargePackets; Beige's network never hands over more
    than NET_MAX_FRAME, and the FCS the card may be asked to pass through is
    the only thing added to it. */
 #define RX_FRAME_MAX (NET_MAX_FRAME + 4)
@@ -697,7 +697,7 @@ tc59x_stat_frames(tc59x_t *dev, uint16_t *counter)
 
 /* ---- CRC -------------------------------------------------------------------- */
 
-/* 86Box frames carry no frame check sequence. The card strips it on
+/* Beige frames carry no frame check sequence. The card strips it on
    receive and appends it on transmit, so most of the time neither side
    sees one; when crcStripDisable or crcAppendDisable asks for it, this
    is the one that goes on the wire. */
@@ -815,11 +815,11 @@ tc59x_rx_frame(tc59x_t *dev, const uint8_t *buf, int io_len, int mac)
 
     if (len > NET_MAX_FRAME)
         len = NET_MAX_FRAME;
-    /* 86Box's network hands frames over as the host has them, and the
+    /* Beige's network hands frames over as the host has them, and the
        host's own stack does not pad: a 54 byte TCP acknowledgement comes
        in at 54 bytes. On a wire every sender pads "to 60 bytes in length"
        and "the adapter discards packets less than 60 bytes long, such as
-       from collisions" -- so pad here, as the other 86Box cards do,
+       from collisions" -- so pad here, as the other Beige cards do,
        rather than hand a driver a runt it will throw away. */
     if (mac && (len < 60))
         len = 60;
@@ -1010,7 +1010,7 @@ tc59x_tx_emit(tc59x_t *dev, const uint8_t *data, uint16_t kept, uint16_t written
 
     if (written > kept) {
         /* A large packet (up to 4,494 bytes) is legal on the card, but
-           86Box's network carries nothing longer than an Ethernet frame:
+           Beige's network carries nothing longer than an Ethernet frame:
            it goes nowhere, and otherwise completes as sent. */
         tc59x_log("3C59x: %u byte frame is larger than the network carries\n", written);
     } else if (dev->network_diagnostic & DIAG_LOOPBACK)
@@ -1562,7 +1562,7 @@ tc59x_media_status(const tc59x_t *dev)
 
     ret |= dev->media_status & MEDIA_DC_CONVERTER;
     /* "a real-time indication of the twisted-pair transceiver link beat
-       status", which is 86Box's link state; "for all speeds,
+       status", which is Beige's link state; "for all speeds,
        linkBeatDetect is forced on whenever linkBeatEnable is cleared". */
     if (dev->link_up || !(dev->media_status & MEDIA_LINK_BEAT_ENABLE))
         ret |= MEDIA_LINK_BEAT_DETECT;

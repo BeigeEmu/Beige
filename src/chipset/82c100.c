@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of Chips&Technology's 82C100 chipset.
  *
@@ -19,17 +19,17 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
+#include <beige/beige.h>
+#include <beige/device.h>
 #include "cpu.h"
 #include "x86.h"
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/nmi.h>
-#include <86box/plat_unused.h>
-#include <86box/port_92.h>
-#include <86box/rom.h>
-#include <86box/chipset.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/nmi.h>
+#include <beige/plat_unused.h>
+#include <beige/port_92.h>
+#include <beige/rom.h>
+#include <beige/chipset.h>
 
 typedef struct ems_page_t {
     int      enabled;
@@ -175,7 +175,7 @@ ct_82c100_out(uint16_t port, uint8_t val, void *priv)
                 case 0x40:
                     dev->regs[0x40] = val & 0xc7;
                     /* TODO: Clock stuff - needs CPU speed change functionality that's
-                             going to be implemented in 86box v4.0.
+                             going to be implemented in beige v4.0.
                              Bit 0 is 0 for 8088/V20 and 1 for 8086/V30. */
                     break;
                 case 0x41:

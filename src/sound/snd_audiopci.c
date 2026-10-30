@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Ensoniq AudioPCI family emulation.
  *
@@ -29,20 +29,20 @@
 #include <math.h>
 #define HAVE_STDARG_H
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/gameport.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/midi.h>
-#include <86box/nmi.h>
-#include <86box/pci.h>
-#include <86box/snd_ac97.h>
-#include <86box/sound.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/gameport.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/midi.h>
+#include <beige/nmi.h>
+#include <beige/pci.h>
+#include <beige/snd_ac97.h>
+#include <beige/sound.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/plat_unused.h>
-#include <86box/snd_akm4531.h>
+#include <beige/timer.h>
+#include <beige/plat_unused.h>
+#include <beige/snd_akm4531.h>
 
 #define N            16
 
@@ -58,7 +58,7 @@ typedef struct es137x_t {
     uint8_t subsys_id[4];
 
     uint32_t base_addr;
-    uint16_t fixed_io; /* 86Box-Next: I/O base pinned for software that hard-codes it (0 = BIOS) */
+    uint16_t fixed_io; /* Beige: I/O base pinned for software that hard-codes it (0 = BIOS) */
 
     uint8_t int_line;
     uint8_t irq_state;
@@ -886,7 +886,7 @@ es137x_inw(uint16_t port, void *priv)
     es137x_t *dev = (es137x_t *) priv;
     uint16_t  ret = 0xffff;
 
-    /* 86Box-Next: an unaligned word is the two bytes its byte enables select
+    /* Beige: an unaligned word is the two bytes its byte enables select
        (Midway TouchMaster II's kernel acknowledges DAC2 through a word at 21h). */
     if (port & 1)
         return es137x_inb(port, priv) | (es137x_inb(port + 1, priv) << 8);
@@ -1267,7 +1267,7 @@ es137x_outw(uint16_t port, uint16_t val, void *priv)
     es137x_t *dev = (es137x_t *) priv;
     uint32_t  old_legacy_ctrl;
 
-    /* 86Box-Next: an unaligned word is the two bytes its byte enables select. */
+    /* Beige: an unaligned word is the two bytes its byte enables select. */
     if (port & 1) {
         es137x_outb(port, val & 0xff, priv);
         es137x_outb(port + 1, val >> 8, priv);
@@ -1891,7 +1891,7 @@ update_legacy(es137x_t *dev, uint32_t old_legacy_ctrl)
     }
 }
 
-/* 86Box-Next: the I/O base in use. With a fixed base (for software that
+/* Beige: the I/O base in use. With a fixed base (for software that
    hard-codes it, Midway TouchMaster II: EF00h), whatever address is assigned
    decodes and reads back as that base; the register itself keeps what was
    written, so a sizing probe (all ones) still reads back the size mask. */

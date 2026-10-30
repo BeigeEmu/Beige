@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage 128 Pro -- span JIT driver (the portable half).
  *
@@ -50,16 +50,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/plat.h>
-#include <86box/timer.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_fnv.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/plat.h>
+#include <beige/timer.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_ati_rage128.h>
+#include <beige/vid_ati_rage128_fnv.h>
 
 #if defined(__APPLE__) && (defined(__aarch64__) || defined(_M_ARM64))
 #    include <pthread.h>
@@ -74,12 +74,12 @@
    names, so the code below calls no architecture-specific function. */
 #if R128_JIT_HAVE_BACKEND
 #    if R128_JIT_BACKEND_A64
-#        include <86box/vid_ati_rage128_codegen_arm64.h>
+#        include <beige/vid_ati_rage128_codegen_arm64.h>
 #        define R128_JIT_BLOCK_SIZE            R128_A64_BLOCK_SIZE
 #        define r128_jit_backend_generate      r128_jit_arm64_generate
 #        define r128_jit_backend_texinline_can r128_a64_texinline_can
 #    else
-#        include <86box/vid_ati_rage128_codegen_x86_64.h>
+#        include <beige/vid_ati_rage128_codegen_x86_64.h>
 #        define R128_JIT_BLOCK_SIZE            R128_X64_BLOCK_SIZE
 #        define r128_jit_backend_generate      r128_jit_x64_generate
 #        define r128_jit_backend_texinline_can r128_x64_texinline_can

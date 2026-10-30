@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             isp-server's server: the port modems connect to, the status
  *             page's port, the telephone exchange, and isp-server.ini.
@@ -18,20 +18,20 @@
 /* The exchange's protocol, spoken by a modem on its "Telephone network" line
    (char_modem.c).  One line, LF-terminated (CR ignored), opens a connection:
 
-     86BOX-EXCHANGE 1 REGISTER <number|-> <label>
+     BEIGE-EXCHANGE 1 REGISTER <number|-> <label>
          The modem's line, held open while it is plugged in.  The exchange
          answers NUMBER <digits> (the one asked for, or another if that is
          taken), then sends RING <call> <caller|-> when the number is dialled
          and CANCEL <call> when the caller gives up.
 
-     86BOX-EXCHANGE 1 DIAL <caller|-> <dialled> [VOICE]
+     BEIGE-EXCHANGE 1 DIAL <caller|-> <dialled> [VOICE]
          One call.  The exchange answers RINGING while another modem rings,
          then CONNECT -- after which the connection carries the call's bytes
          and nothing else -- or BUSY, NOANSWER or UNKNOWN, and closes.  A
          number that is no modem's reaches the ISP (unless that is switched
          off): CONNECT, then PPP.
 
-     86BOX-EXCHANGE 1 ANSWER <call> [VOICE]
+     BEIGE-EXCHANGE 1 ANSWER <call> [VOICE]
          The ringing modem picks up: CONNECT and the caller's bytes, or GONE.
 
    VOICE marks a voice call: the modem dialled or picked up in voice mode, or
@@ -44,7 +44,7 @@
 
    A connection that does not begin with the greeting is a modem on a plain
    TCP line to the ISP: PPP from the first byte. */
-#define ISP_EXCHANGE_GREETING "86BOX-EXCHANGE 1 "
+#define ISP_EXCHANGE_GREETING "BEIGE-EXCHANGE 1 "
 
 typedef struct isp_srv_config {
     char listen[64];    /* where modems connect (default 127.0.0.1)          */

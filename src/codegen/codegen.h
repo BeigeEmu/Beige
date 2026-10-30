@@ -1,7 +1,7 @@
 #ifndef _CODEGEN_H_
 #define _CODEGEN_H_
 
-#include <86box/mem.h>
+#include <beige/mem.h>
 #include <stddef.h>
 #include "x86_ops.h"
 

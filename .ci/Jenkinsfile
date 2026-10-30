@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Jenkins build pipeline definition.
  *
@@ -16,8 +16,8 @@
  */
 
 /* ['main builds', 'branch builds'] */
-def repository = ['https://github.com/86Box/86Box.git', scm.userRemoteConfigs[0].url]
-def commitBrowser = ['https://github.com/86Box/86Box/commit/%s', null]
+def repository = ['https://github.com/Xeon3D/Beige.git', scm.userRemoteConfigs[0].url]
+def commitBrowser = ['https://github.com/Xeon3D/Beige/commit/%s', null]
 def branch = ['master', scm.branches[0].name]
 def buildType = ['alpha', 'alpha']
 def tarballFlags = ['', '-t']
@@ -302,7 +302,7 @@ pipeline {
 						def result = currentBuild.currentResult.toLowerCase()
 						discordSend webhookURL: DISCORD_WEBHOOK_URL,
 							    title: "${env.JOB_BASE_NAME} #${env.BUILD_NUMBER}",
-							    link: "https://86box.net/builds#${env.BUILD_NUMBER}",
+							    link: "https://beige.net/builds#${env.BUILD_NUMBER}",
 							    result: currentBuild.currentResult,
 							    description: "**Status:** ${result}\n\u2060", /* word joiner character forces a blank line */
 							    enableArtifactsList: false,

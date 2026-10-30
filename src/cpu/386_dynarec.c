@@ -13,7 +13,7 @@
 #endif
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x86.h"
 #include "x86_ops.h"
@@ -21,17 +21,17 @@
 #include "x86seg.h"
 #include "x87_sf.h"
 #include "x87.h"
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/nmi.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/machine.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
-#include <86box/gdbstub.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/nmi.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/machine.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
+#include <beige/gdbstub.h>
 #ifdef USE_DYNAREC
 #    include "codegen.h"
 #    include "codegen_backend.h"
@@ -45,7 +45,7 @@
 #endif
 
 #include "386_common.h"
-#include <86box/debug_cmd.h>
+#include <beige/debug_cmd.h>
 #include "x86_interrupt.h"
 
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -1204,7 +1204,7 @@ void
 inboard_post_fixups(void)
 {
     /* Mach8 option-ROM self-test speed fix (2026-07-26, see
-       INBOARD_86BOX_PORT_PLAN.md). `io_waitstates`/`reg_op_waitstates`
+       INBOARD_BEIGE_PORT_PLAN.md). `io_waitstates`/`reg_op_waitstates`
        (inboard386.c) exist to make the *system BIOS's* own blind, instruction-
        counted delay loops - calibrated against real 4.77MHz-ISA-bus timing -
        take roughly the same real wall-clock time regardless of the Inboard's

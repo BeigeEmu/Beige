@@ -1,5 +1,5 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
@@ -19,19 +19,19 @@
 #include <stdio.h>
 #include <time.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/dma.h>
-#include <86box/pci.h>
-#include <86box/random.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/plat_unused.h>
-#include <86box/bswap.h>
-#include <86box/nmc93cxx.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/pci.h>
+#include <beige/random.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/plat_unused.h>
+#include <beige/bswap.h>
+#include <beige/nmc93cxx.h>
 
 #define DP83815_VENDOR_ID      0x100B
 #define DP83815_DEVICE_ID      0x0020
@@ -262,7 +262,7 @@ typedef struct dp83815_t {
     bool rx_active;
     bool rx_cur_done; /* "CRDD": current Rx descriptor is done, follow its link next */
 
-    bool net_link_up; /* what the 86Box network layer says */
+    bool net_link_up; /* what the Beige network layer says */
     bool phy_link_up; /* what the emulated PHY reports */
 
     uint32_t tx_pkt_len;

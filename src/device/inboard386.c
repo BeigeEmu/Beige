@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the Intel Inboard 386/PC accelerator card - an
  *          8088-socket-compatible 386SX/486-class CPU upgrade for the
@@ -12,26 +12,26 @@
  *          states, A20 gating (no 8042 present on a stock XT), and BIOS
  *          ROM shadow/cache control.
  *
- *          Ported to 86Box from UniPCemu's hardware/inboard.c, itself
+ *          Ported to Beige from UniPCemu's hardware/inboard.c, itself
  *          derived from disassembly of the real INBRDPC.SYS driver
  *          (Intel's own driver for the card).
  *
  * Authors: SuperFury, <https://github.com/superfury> (original
  *              UniPCemu implementation, 2019-2022)
- *          Mike1978uk, <mike.w.lycett@gmail.com> (86Box port, 2026)
+ *          Mike1978uk, <mike.w.lycett@gmail.com> (Beige port, 2026)
  */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/machine.h>
-#include <86box/pic.h>
-#include <86box/dma.h>
-#include <86box/plat_unused.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/machine.h>
+#include <beige/pic.h>
+#include <beige/dma.h>
+#include <beige/plat_unused.h>
 
 /* Crystal choices for the real card: stock Inboard 386/PC shipped with
    either a 16MHz or 20MHz crystal; this project's actual board has been
@@ -135,12 +135,12 @@ inboard386_apply_waitstates(inboard386_t *dev)
         value       = inboard_at_waitstates[idx & 3];
     }
 
-    /* This is 86Box's existing, already-wired-up global CPU wait-state
+    /* This is Beige's existing, already-wired-up global CPU wait-state
        knob - the same one sanyo.c/scat.c/sl82c461.c use for their own
        chipset-specific memory timing. Covers memory bus cycles only -
        see inboard386_apply_io_waitstates() below for the I/O-port side,
        which real ISA-bus hardware paces independently of CPU speed. */
-    /* Deliberately do NOT hand `value` to 86Box's own cpu_waitstates knob.
+    /* Deliberately do NOT hand `value` to Beige's own cpu_waitstates knob.
        cpu_update_waitstates() (cpu.c) only honours cpu_waitstates for
        "cpu_type >= CPU_286 && cpu_type <= CPU_386DX", so doing so would apply
        the wait states on 386-class CPUs while being silently ignored on the
@@ -156,7 +156,7 @@ inboard386_apply_waitstates(inboard386_t *dev)
     cpu_waitstates = 0;
     (void) value;
 
-    /* CONFIRMED DEAD FOR OUR REAL TARGET CPU (2026-07-24): cpu_waitstates above is 86Box's
+    /* CONFIRMED DEAD FOR OUR REAL TARGET CPU (2026-07-24): cpu_waitstates above is Beige's
        existing knob, but cpu_update_waitstates() (cpu.c ~line 4523) only consults it when
        "cpu_s->cpu_type >= CPU_286 && cpu_s->cpu_type <= CPU_386DX" - and CPU_IBM486BL sits
        AFTER CPU_386DX in the enum (cpu.h ~line 47-48), so this assignment is silently ignored
@@ -187,7 +187,7 @@ inboard386_apply_waitstates(inboard386_t *dev)
    sets the actual consumed variables (cpu.c ~line 4515-4536) directly, scaled by the same
    cpu_busspeed/4772728 ratio used everywhere else in this file, using the CPU table's own
    mem_read_cycles/mem_write_cycles as the baseline (rather than a fresh guessed constant) so
-   the scaling is relative to whatever 86Box already assumes for this specific chip. */
+   the scaling is relative to whatever Beige already assumes for this specific chip. */
 static void
 inboard386_apply_mem_timing(const inboard386_t *dev)
 {
@@ -207,7 +207,7 @@ inboard386_apply_mem_timing(const inboard386_t *dev)
         native_write_baseline = 1;
 
     if ((dev->speed & 0x1e) || (cpu_busspeed <= 4772728.0)) {
-        /* Port 670h programmed (or genuinely at/below XT bus speed already) - let 86Box's
+        /* Port 670h programmed (or genuinely at/below XT bus speed already) - let Beige's
            own CPU-table defaults stand, unscaled. */
         cpu_prefetch_cycles     = native_read_baseline;
         cpu_mem_prefetch_cycles = native_read_baseline;
@@ -265,8 +265,8 @@ inboard386_apply_mem_timing(const inboard386_t *dev)
    independent of an accelerator card's CPU speed - that's an electrical
    property of the bus itself on real hardware, not something software
    normally has to configure. Neither this device's memory-side wait-state
-   register nor 86Box's core CLOCK_CYCLES() model that on their own (see
-   INBOARD_86BOX_PORT_PLAN.md: confirmed by testing up to 200 wait-states,
+   register nor Beige's core CLOCK_CYCLES() model that on their own (see
+   INBOARD_BEIGE_PORT_PLAN.md: confirmed by testing up to 200 wait-states,
    with zero effect, since cpu_waitstates never touches x86_ops_io.h's
    CLOCK_CYCLES() calls at all). This scales io_waitstates (added to every
    IN/OUT's cycle count in x86_ops_io.h) so that, regardless of how fast
@@ -326,13 +326,13 @@ inboard386_apply_reg_op_waitstates(void)
 
 /* CONFIRMED INERT FOR CPU_IBM486BL SPECIFICALLY (2026-07-24) - kept in place because it's still real
    and correct for any CPU/config where the underlying mechanism actually applies, but do not expect it
-   to affect this project's real target CPU. Original reasoning: 86Box's fast PIT device (pit_fast.c)
+   to affect this project's real target CPU. Original reasoning: Beige's fast PIT device (pit_fast.c)
    charges an extra "cycles -= ISA_CYCLES(8)" (ISA_CYCLES(x) = x * isa_cycles) in its port handlers,
    decoupled from the generic opcode-level io_waitstates/cpu_waitstates path entirely - a second,
    independent lever. But pit_fast.c is only selected when machine_common_init()'s
    cpu_requires_fast_pit is true, which requires is486 (cpu.c ~line 547: is486 = cpu_type >=
    CPU_RAPIDCAD). CPU_IBM486BL sits BEFORE CPU_RAPIDCAD in the enum (cpu.h ~line 46-49), so despite
-   the "486" in its name, 86Box classifies it as NOT is486 - meaning our real target CPU uses the
+   the "486" in its name, Beige classifies it as NOT is486 - meaning our real target CPU uses the
    classic pit.c instead, which (confirmed by grep - no ISA_CYCLES or explicit "cycles -=" anywhere in
    it) charges zero device-specific cost at all, relying purely on the generic IN/OUT opcode cost that
    io_waitstates already targets. Verified directly: added a temporary diagnostic to pitf_write() -
@@ -341,7 +341,7 @@ inboard386_apply_reg_op_waitstates(void)
    that is real and mechanically sound, but turns out to be a dead path for the specific CPU type this
    project actually needs (after the earlier cpu_rom_prefetch_cycles/i386SX finding, which was later
    corrected once the *right* CPU was tested - this one has been checked against the right CPU from
-   the start and is still inert). See INBOARD_86BOX_PORT_PLAN.md for the full test log. */
+   the start and is still inert). See INBOARD_BEIGE_PORT_PLAN.md for the full test log. */
 static void
 inboard386_apply_isa_speed(void)
 {
@@ -382,11 +382,11 @@ inboard386_apply_isa_speed(void)
    executed from the Inboard 386/PC 32-bit RAM" - but that shadow-copy is a
    software-enabled feature; INBRDPC.SYS hasn't loaded yet during cold POST,
    so the BIOS necessarily executes from the real, slow ROM chip until then.
-   86Box's own CPU core (cpu.c cpu_set(), ~line 589) already has a distinct
+   Beige's own CPU core (cpu.c cpu_set(), ~line 589) already has a distinct
    cpu_rom_prefetch_cycles variable, separate from cpu_waitstates/
    cpu_prefetch_cycles, that getpccache() (mem.c ~line 655) swaps in whenever
    code execution is fetching from a MEM_MAPPING_ROM_WS-flagged region - but
-   86Box computes it from the raw configured CPU clock (rspeed/1000000,
+   Beige computes it from the raw configured CPU clock (rspeed/1000000,
    e.g. 16 at 16MHz) with no way for a card like ours to say "I'm still
    running uncached/slow regardless of the configured clock." That's why
    every previous cpu_waitstates/io_waitstates experiment had no effect on
@@ -398,7 +398,7 @@ inboard386_apply_isa_speed(void)
    clock. Once rom_shadow_enabled flips on, bios_shadow_mapping (RAM,
    not ROM_WS-flagged) is what actually services reads instead, so this
    value stops mattering for BIOS fetches at that point anyway - but we
-   still restore it to 86Box's own default so nothing else regresses.
+   still restore it to Beige's own default so nothing else regresses.
 
    TESTED AGAINST BOTH CPU PATHS (2026-07-24): first tested against the
    i386SX convenience-test CPU - getpccache() never fired at all, because
@@ -421,7 +421,7 @@ inboard386_apply_isa_speed(void)
    pass. Left in place (harmless, conceptually correct, matches Intel's
    documented NOCACHE behavior) but do not assume it fixes the 101 POST
    error - it doesn't, per direct, now-thorough testing against the
-   correct CPU. See INBOARD_86BOX_PORT_PLAN.md. */
+   correct CPU. See INBOARD_BEIGE_PORT_PLAN.md. */
 static void
 inboard386_apply_rom_prefetch(const inboard386_t *dev)
 {
@@ -429,7 +429,7 @@ inboard386_apply_rom_prefetch(const inboard386_t *dev)
     int    extra;
 
     if (dev->rom_shadow_enabled) {
-        /* Shadowed into fast RAM - let 86Box's own default stand. */
+        /* Shadowed into fast RAM - let Beige's own default stand. */
         cpu_rom_prefetch_cycles = (cpu_busspeed > 8000000.0) ? (int) (cpu_busspeed / 1000000.0) : cpu_mem_prefetch_cycles;
         return;
     }
@@ -486,7 +486,7 @@ inboard386_apply_rom_shadow(inboard386_t *dev)
    necessary but insufficient - the shadow RAM self-test still failed, because it's not
    simply asking "does a read return ROM content" - see the read/write split below. */
 /* A31 is not decoded by the card, so an access up at 0x80000000+ folds straight back
-   onto its own RAM. 86Box's stock mem_read_ram()/mem_write_ram() cannot be used for this:
+   onto its own RAM. Beige's stock mem_read_ram()/mem_write_ram() cannot be used for this:
    they index ram[addr] with the ABSOLUTE address, which runs off the end of the array and
    takes the emulator down with an access violation. These mask A31 off instead. The
    mapping's exec pointer needs no such help - mem_mapping_recalc() already computes
@@ -662,7 +662,7 @@ inboard386_write_60(UNUSED(uint16_t port), uint8_t val, void *priv)
 }
 
 /* Port 0x64 - a stock XT has no 8042, so nothing should be electrically present
-   here at all. Left unclaimed, 86Box's default open-bus read is 0xFF (io.c
+   here at all. Left unclaimed, Beige's default open-bus read is 0xFF (io.c
    inb()) - but empirical measurement on the real 5160+Inboard hardware this
    project models (via COMrade's io_in, see memory win95-on-5160 /
    WIN95_PLAN.md 2026-07-23 "baseline io_in reads") found port 0x64
@@ -697,7 +697,7 @@ inboard386_write_a0(UNUSED(uint16_t port), uint8_t val, void *priv)
 }
 
 /* Port 0xA1 - fully unclaimed on this machine (no pic2_init(), no other
-   device registers it), so reads float to 86Box's generic 0xFF and writes
+   device registers it), so reads float to Beige's generic 0xFF and writes
    vanish. Claimed here only so behavior is explicit rather than incidental
    (return 0xFF on read, do nothing on write - identical to leaving it
    unclaimed). */
@@ -760,7 +760,7 @@ inboard386_reset(void *priv)
        triggers a recalc covering the high alias range (0xF0000 + mem_size*1KB), so once some
        later, broader reset pass clears its page-table entries, they were never restored -
        confirmed via a live comrade capture showing the real card's actual shadow-RAM self-patch
-       write lands there, and a direct 86Box readback showing 0xFF (no mapping at all) at that
+       write lands there, and a direct Beige readback showing 0xFF (no mapping at all) at that
        address after the first reset. Explicit re-enable here, every reset, fixes it for good
        instead of relying on another device's incidental side effect. */
     mem_mapping_enable(&dev->bios_shadow_mapping);
@@ -904,7 +904,7 @@ inboard386_init(const device_t *info)
        (mem_mapping_access_allowed() in mem.c only honors MEM_MAPPING_INTERNAL-flagged mappings
        on pages some other code already marked ACCESS_INTERNAL, which this high, above-installed-
        RAM address never is). Confirmed live: with MEM_MAPPING_INTERNAL here, every write to this
-       range silently landed nowhere (read back as 0xFF, 86Box's "no mapping at all" default)
+       range silently landed nowhere (read back as 0xFF, Beige's "no mapping at all" default)
        regardless of mem_mapping_enable() being re-asserted every reset. */
     mem_mapping_add(&dev->bios_shadow_alias_mapping, INBOARD_SHADOW_ALIAS, 0x10000,
                      inboard386_bios_alias_read, NULL, NULL,
@@ -962,11 +962,11 @@ inboard386_init(const device_t *info)
     io_sethandler(0x0670, 1, NULL, NULL, NULL, inboard386_write_670, NULL, NULL, dev);
 
     /* The real host motherboard's 8259 PIC is a genuine XT-class discrete chip, wired up
-       unchanged regardless of what CPU sits on the accelerator card - but 86Box's PIC model
+       unchanged regardless of what CPU sits on the accelerator card - but Beige's PIC model
        (pic.c ~line 546) picks its IMR-update timing behavior (synchronous vs the real 8088's
        deferred/near-zero-delay timer_on_auto() path) based on is286, which reflects the CPU
        package, not the actual PIC hardware present. Force the genuine-XT-hardware timing
-       regardless of CPU classification - see INBOARD_86BOX_PORT_PLAN.md for how this was found
+       regardless of CPU classification - see INBOARD_BEIGE_PORT_PLAN.md for how this was found
        (live-traced the real HLT/failure address, F000:E35C, to a PIC IMR self-test, not the PIT
        self-test this project spent most of the night on). */
     if (dev->is_xt)
@@ -983,7 +983,7 @@ inboard386_init(const device_t *info)
        (port 0x08 bit 0) never sets. Real 5160 BIOS POST reads exactly that bit right
        after the PIC IMR/IRQ0 tests (F000:E4DF, "in al,8 / and al,1 / jne ...") to
        verify DRAM refresh is alive, and hangs (cli;hlt) if it's clear - see
-       INBOARD_86BOX_PORT_PLAN.md for the live-traced discovery. dma_set_force_xt()
+       INBOARD_BEIGE_PORT_PLAN.md for the live-traced discovery. dma_set_force_xt()
        is a dedicated override flag that dma_reset()/dma_reset_legacy() never touch,
        so - unlike dma_set_at() - it survives every subsequent hard reset. */
     if (dev->is_xt)

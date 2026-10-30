@@ -3,11 +3,11 @@
 #include <string.h>
 #include <stdint.h>
 
-#include <86box/86box.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/plat.h>
-#include <86box/sound_util.h>
+#include <beige/beige.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/plat.h>
+#include <beige/sound_util.h>
 
 int16_t *
 sound_load_wav(const char *filename, int *sample_count)

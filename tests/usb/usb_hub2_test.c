@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  Tests for the USB 2.0 hub (src/usb/usb_hub2.c) and the EHCI's
+ * Beige  Tests for the USB 2.0 hub (src/usb/usb_hub2.c) and the EHCI's
  *             split transactions (src/usb/usb_ehci.c), on the VIA USB 2.0
  *             card: the hub at full speed while the companion owns its port,
  *             at high speed once the guest's EHCI driver takes it; a full-speed
@@ -11,9 +11,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/usb_next.h>
 #include "usb_test_fakes.h"
 
 extern const device_t usb_ehci_via_device;

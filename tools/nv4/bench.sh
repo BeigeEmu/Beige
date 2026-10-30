@@ -8,7 +8,7 @@
 D=$(dirname "$0")
 T="$D/tnt.sh"
 W=${TNT_DIR:-/f/Claude/86Box-Next/work-tnt}
-CFG=$W/86box.cfg
+CFG=$W/beige.cfg
 sed -i "s/^render_threads = .*/render_threads = $1/" "$CFG"
 NV4_GPU=$2 bash "$T" start || exit 1
 sleep 80
@@ -18,7 +18,7 @@ bash "$T" cmd "key 1c,9c"; sleep 4; bash "$T" cmd "key 1c,9c"
 sleep 40
 bash "$T" cmd "dev 3d"; sleep 40; bash "$T" cmd "dev 3d"; sleep 1
 bash "$T" shot "bench_$1_$2"
-grep "nv4 3D:" "$W/86box.log" | tail -8
+grep "nv4 3D:" "$W/beige.log" | tail -8
 # Esc aborts the run and Esc closes the "aborted" box (Enter there can
 # land on the Result Browser, whose save prompt blocks the shutdown)
 bash "$T" cmd "key 01,81"; sleep 5; bash "$T" cmd "key 01,81"; sleep 1

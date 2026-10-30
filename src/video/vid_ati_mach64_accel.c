@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATi Mach64 graphics card 2D-accelerated portion.
  *          The ATi Mach64 is a 1994 Windows 2D accelerator.
@@ -64,7 +64,7 @@ mach64_recalc_dp_set_engine(mach64_t *mach64)
 
     mach64->dst_off_pitch = (262144 * ((mach64->dp_set_gui_engine >> 7) & 3)) & ((1 << 20) - 1);
     if (mach64->ragepro && !((mach64->dp_set_gui_engine >> 10) & 0xf))
-        /* 86Box-Next: on the Rage Pro pitch 0 is USR_DST_PITCH's, in units of
+        /* Beige: on the Rage Pro pitch 0 is USR_DST_PITCH's, in units of
            8 pixels as DST_PITCH: its Windows driver sets 80h at 1024 wide. */
         mach64->dst_off_pitch |= ((mach64->usr_dst_pitch * ((mach64->dp_set_gui_engine & (1 << 14)) ? 2 : 1)) & 0x3ff) << 22;
     else
@@ -380,7 +380,7 @@ start_blit_op:
                 WRITE8(addr - 2, mach64->dp_bkgd_clr, val);
             break;
         case 0x2f0 ... 0x2f3:
-            /* 86Box-Next: USR_DST_PITCH, the Rage Pro's. */
+            /* Beige: USR_DST_PITCH, the Rage Pro's. */
             if (mach64->ragepro)
                 WRITE8(addr, mach64->usr_dst_pitch, val);
             break;
@@ -584,7 +584,7 @@ mach64_fifo_thread(void *param)
  * Z-buffer clear reported 7600 Mpixels/s and took six real minutes for nine
  * emulated seconds. On the 3D Rage II+ every register write is an entry of a
  * model of the chip's 48-entry command FIFO, which leaves the FIFO when the
- * modeled engine is free (86Box-Next: the Rage Pro's is 64 to 192 entries,
+ * modeled engine is free (Beige: the Rage Pro's is 64 to 192 entries,
  * mach64_fifo_depth). GUI_STAT and FIFO_STAT show its occupancy, and a
  * write to a full FIFO makes the CPU wait, as a PCI retry does on the card.
  * The pixels are still drawn at once; only time is modeled.
@@ -597,7 +597,7 @@ mach64_fifo_thread(void *param)
  * are known for the 3D engine, which takes the same memory rule and a pixel
  * per engine clock.
  */
-#define TIMING_RING       256 /* 86Box-Next: room for the Rage Pro's 192 entries */
+#define TIMING_RING       256 /* Beige: room for the Rage Pro's 192 entries */
 #define TIMING_RING_MASK  (TIMING_RING - 1)
 #define TIMING_MAX_WAIT   50000000.0   /* ns charged to the CPU in one wait */
 #define TIMING_LOST       1000000000.0 /* ns of backlog the card cannot have */
@@ -2063,7 +2063,7 @@ mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64)
                 }
             }
         }
-        /* 86Box-Next: in packed 24 bpp (DST_24_ROT_EN) a mono host bit is a
+        /* Beige: in packed 24 bpp (DST_24_ROT_EN) a mono host bit is a
            whole pixel, its three bytes, as the pattern's bits are.
            ATI's NT 4.0 miniport sends 32 bits for a 96-byte-wide glyph row and
            then waits for the engine. */
@@ -2585,7 +2585,7 @@ mach64_overlay_draw(svga_t *svga, int displine)
     mach64->overlay_cur_y += y_diff;
 }
 
-/* 86Box-Next: the timing model's state, for debug_cmd "dev". */
+/* Beige: the timing model's state, for debug_cmd "dev". */
 void
 mach64_timing_dump(mach64_t *mach64)
 {

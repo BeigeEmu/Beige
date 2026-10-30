@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage 128 Pro -- host-side register harness, a consistency
  *          and regression tool.
@@ -47,7 +47,7 @@
    here, so the counter is a sink */
 cpu_state_t cpu_state;
 
-#include <86box/vid_svga_render.h>
+#include <beige/vid_svga_render.h>
 #include "gpu_probe.h"
 
 /* host_stubs.c knobs */
@@ -13775,7 +13775,7 @@ vectors_scan_starved_executor(rage128_t *dev)
 }
 
 /* ------------------------------------------------------------------ */
-/* Timed event wait entered on an event that is already set. 86Box     */
+/* Timed event wait entered on an event that is already set. Beige     */
 /* events are manual-reset: a set latches until the reset, so a timed  */
 /* wait that begins on a set event must return at once instead of      */
 /* sleeping out its timeout waiting for a notify that never comes. The */

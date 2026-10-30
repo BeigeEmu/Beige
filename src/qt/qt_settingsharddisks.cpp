@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Hard disk configuration UI module.
  *
@@ -18,9 +18,9 @@
 #include <cstdio>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/hdd.h>
-#include <86box/hdd_audio.h>
+#include <beige/beige.h>
+#include <beige/hdd.h>
+#include <beige/hdd_audio.h>
 }
 
 #include <QStandardItemModel>

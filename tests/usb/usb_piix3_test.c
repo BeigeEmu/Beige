@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  Tests for the PIIX3's USB function (src/usb/usb_uhci.c built
+ * Beige  Tests for the PIIX3's USB function (src/usb/usb_uhci.c built
  *             into a southbridge): its configuration space, and the legacy
  *             keyboard/mouse support -- LEGSUP's traps on ports 60h and 64h,
  *             the A20GATE pass-through, the USB interrupt as an SMI or on
@@ -10,9 +10,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/usb_next.h>
 #include "usb_test_fakes.h"
 
 /* The card list names the USB 2.0 cards too; this test does not link them. */

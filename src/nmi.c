@@ -5,9 +5,9 @@
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/io.h>
-#include <86box/nmi.h>
-#include <86box/plat_unused.h>
+#include <beige/io.h>
+#include <beige/nmi.h>
+#include <beige/plat_unused.h>
 
 int nmi_mask;
 void (*nmi_mask_changed)(void) = NULL;

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Vulkan renderer, adapted from various examples, with librashader support.
  *
@@ -46,11 +46,11 @@ extern "C"
 #    include "qt_slangp.hpp"
 
 extern "C" {
-#    include <86box/86box.h>
-#    include <86box/path.h>
-#    include <86box/plat.h>
-#    include <86box/ui.h>
-#    include <86box/video.h>
+#    include <beige/beige.h>
+#    include <beige/path.h>
+#    include <beige/plat.h>
+#    include <beige/ui.h>
+#    include <beige/video.h>
 }
 
 extern MainWindow *main_window;

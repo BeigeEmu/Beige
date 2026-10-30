@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          FujiNet Bus-over-IP (BoIP) character device. Bridges an
  *          emulated COM port straight to a FujiNet-PC BoIP listener over
@@ -24,12 +24,12 @@
 #include <string.h>
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/char.h>
-#include <86box/log.h>
-#include <86box/plat.h>
-#include <86box/plat_netsocket.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/char.h>
+#include <beige/log.h>
+#include <beige/plat.h>
+#include <beige/plat_netsocket.h>
 
 #define FUJINET_DEFAULT_HOST "127.0.0.1"
 #define FUJINET_DEFAULT_PORT 1987

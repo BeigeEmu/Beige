@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the following network controllers:
  *              - Novell NE1000 (ISA 8-bit);
@@ -51,24 +51,24 @@
 #include <wchar.h>
 #include <time.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/mca.h>
-#include <86box/pci.h>
-#include <86box/pic.h>
-#include <86box/random.h>
-#include <86box/device.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/network.h>
-#include <86box/net_dp8390.h>
-#include <86box/net_ne2000.h>
-#include <86box/nmc93cxx.h>
-#include <86box/isapnp.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/mca.h>
+#include <beige/pci.h>
+#include <beige/pic.h>
+#include <beige/random.h>
+#include <beige/device.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/network.h>
+#include <beige/net_dp8390.h>
+#include <beige/net_ne2000.h>
+#include <beige/nmc93cxx.h>
+#include <beige/isapnp.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
 #include "cpu.h"
 
 /* ROM BIOS file paths. */
@@ -1153,7 +1153,7 @@ nic_init(const device_t *info)
             break;
 
         case NE2K_NE1000_COMPAT:
-            dev->maclocal[0] = 0x00; /* 00:86:B0 (86Box OID) */
+            dev->maclocal[0] = 0x00; /* 00:86:B0 (Beige OID) */
             dev->maclocal[1] = 0x86;
             dev->maclocal[2] = 0xB0;
             dev->is_8bit     = 1;
@@ -1173,7 +1173,7 @@ nic_init(const device_t *info)
             break;
 
         case NE2K_NE2000_COMPAT:
-            dev->maclocal[0] = 0x00; /* 00:86:B0 (86Box OID) */
+            dev->maclocal[0] = 0x00; /* 00:86:B0 (Beige OID) */
             dev->maclocal[1] = 0x86;
             dev->maclocal[2] = 0xB0;
             rom              = ROM_PATH_NE2000;
@@ -1183,7 +1183,7 @@ nic_init(const device_t *info)
             break;
 
         case NE2K_NE2000_COMPAT_8BIT:
-            dev->maclocal[0] = 0x00; /* 00:86:B0 (86Box OID) */
+            dev->maclocal[0] = 0x00; /* 00:86:B0 (Beige OID) */
             dev->maclocal[1] = 0x86;
             dev->maclocal[2] = 0xB0;
             dev->is_8bit     = 1;

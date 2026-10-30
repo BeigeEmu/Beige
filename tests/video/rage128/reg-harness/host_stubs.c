@@ -1,14 +1,14 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage 128 Pro -- register harness, host-service stubs.
  *
- *          Only 86Box core plumbing lives here, no device behavior. The
+ *          Only Beige core plumbing lives here, no device behavior. The
  *          device sources are the production files; everything they call
  *          outward lands here, or in src/unix/unix_thread.c for the
  *          thread primitives. The replay harness builds this file too.
@@ -39,21 +39,21 @@
 #include <time.h>
 #include <unistd.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/plat.h>
-#include <86box/rom.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_svga_render.h>
-#include <86box/dma.h>
-#include <86box/i2c.h>
-#include <86box/ui.h>
-#include <86box/vid_ddc.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/plat.h>
+#include <beige/rom.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
+#include <beige/dma.h>
+#include <beige/i2c.h>
+#include <beige/ui.h>
+#include <beige/vid_ddc.h>
 
 /* ---- core globals the device references ---- */
 uint64_t  TIMER_USEC = 10ULL << 32;
@@ -129,7 +129,7 @@ device_get_instance(void)
    dump resolve a relative file name against it. The register harness
    turns none of them on; a replay honors the same environment switches
    as the emulator, and its files then land in the current directory.
-   The absolute-path test follows the 86Box frontends: on Windows a
+   The absolute-path test follows the Beige frontends: on Windows a
    drive letter or a leading slash or backslash, elsewhere a leading
    slash ---- */
 char usr_path[1024] = "./";

@@ -1,5 +1,5 @@
 /*
- * 86Box Guest Tools -- Windows agent resources.
+ * Beige Guest Tools -- Windows agent resources.
  */
 #ifndef GTAGENT_H
 #define GTAGENT_H

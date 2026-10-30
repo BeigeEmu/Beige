@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          808x CPU emulation, mostly ported from reenigne's XTCE, which
  *          is cycle-accurate.
@@ -23,26 +23,26 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
+#include <beige/beige.h>
+#include <beige/device.h>
 #include "cpu.h"
 #include "x86.h"
 #include "i8080.h"
-#include <86box/i8018x.h>
-#include <86box/machine.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/nmi.h>
-#include <86box/pic.h>
-#include <86box/ppi.h>
-#include <86box/timer.h>
-#include <86box/gdbstub.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
+#include <beige/i8018x.h>
+#include <beige/machine.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/nmi.h>
+#include <beige/pic.h>
+#include <beige/ppi.h>
+#include <beige/timer.h>
+#include <beige/gdbstub.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
 #include "x86_interrupt.h"
 #include "vx0_biu.h"
-#include "808x_marty_86box.h"
+#include "808x_marty_beige.h"
 
 /* Is the CPU 8088 or 8086. */
 int is8086 = 0;
@@ -270,8 +270,8 @@ i808x_wait(int c, int bus)
 void
 sub_cycles(int c)
 {
-    if (m808x_86box_active()) {
-        m808x_86box_external_sub_cycles(c);
+    if (m808x_beige_active()) {
+        m808x_beige_external_sub_cycles(c);
         return;
     }
 
@@ -727,8 +727,8 @@ reset_808x(int hard)
                               pfq_get_pos, pfq_get_ip, pfq_get_prefetching,
                               pfq_get_size, i808x_wait);
 
-    if (m808x_86box_should_use()) {
-        m808x_86box_reset(hard);
+    if (m808x_beige_should_use()) {
+        m808x_beige_reset(hard);
         return;
     }
 
@@ -792,8 +792,8 @@ set_ip(uint16_t new_ip)
 void
 refreshread(void)
 {
-    if (m808x_86box_active()) {
-        m808x_86box_refresh();
+    if (m808x_beige_active()) {
+        m808x_beige_refresh();
         return;
     }
 
@@ -3425,7 +3425,7 @@ execx86_instruction(void)
 void
 execx86(int cycs)
 {
-    if (m808x_86box_should_use()) {
+    if (m808x_beige_should_use()) {
         execx86_new(cycs);
         return;
     }

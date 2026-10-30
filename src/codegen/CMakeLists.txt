@@ -1,10 +1,10 @@
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          CMake build script.
 #
@@ -73,5 +73,5 @@ if(DYNAREC)
             "Dynarec is incompatible with target platform ${ARCH}")
     endif()
 
-    target_link_libraries(86Box dynarec cgt)
+    target_link_libraries(Beige dynarec cgt)
 endif()

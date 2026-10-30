@@ -59,14 +59,14 @@
 #endif
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/plat.h>
-#include <86box/plat_dynld.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/network.h>
-#include <86box/net_event.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/plat.h>
+#include <beige/plat_dynld.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/network.h>
+#include <beige/net_event.h>
 
 #define PCAP_PKT_BATCH NET_QUEUE_LEN
 

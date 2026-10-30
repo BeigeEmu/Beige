@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          IBM Music Feature Card Emulation.
  *
@@ -94,15 +94,15 @@
 
 extern "C"
 {
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/pic.h>
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/sound.h>
-#include <86box/thread.h>
-#include <86box/plat.h>
-#include <86box/midi.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/pic.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/sound.h>
+#include <beige/thread.h>
+#include <beige/plat.h>
+#include <beige/midi.h>
 
 extern double cpuclock;
 }
@@ -275,7 +275,7 @@ typedef struct pic_timer {
 	uint32_t val;
 	double interval_miliseconds;
 
-	pc_timer_t timer; /* 86Box timer. */
+	pc_timer_t timer; /* Beige timer. */
 } pic_timer;
 
 typedef struct mfc_timer {
@@ -283,7 +283,7 @@ typedef struct mfc_timer {
         uint32_t val;
         double interval_miliseconds;
 
-        pc_timer_t timer; /* 86Box timer. */
+        pc_timer_t timer; /* Beige timer. */
 } mfc_timer;
 
 static std::vector<std::shared_ptr<pic_timer>> pic_timers;

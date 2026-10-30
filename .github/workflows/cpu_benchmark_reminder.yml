@@ -50,7 +50,7 @@ jobs:
 
           cat > body.md <<EOF
           $marker
-          Hi @$PR_AUTHOR, this pull request modifies the CPU emulation (\`src/cpu\`) and/or the dynamic recompiler (\`src/codegen\`), which are performance-critical parts of 86Box.
+          Hi @$PR_AUTHOR, this pull request modifies the CPU emulation (\`src/cpu\`) and/or the dynamic recompiler (\`src/codegen\`), which are performance-critical parts of Beige.
 
           Please benchmark your changes against the original code and post the results here before this pull request is merged. When doing so:
 

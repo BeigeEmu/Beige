@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Joystick configuration UI module.
  *
@@ -17,32 +17,32 @@
 #include "qt_machinestatus.hpp"
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/pcmcia.h>
-#include <86box/usb_next.h>
-#include <86box/hdd.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/cartridge.h>
-#include <86box/cassette.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_interface.h>
-#include <86box/fdd.h>
-#include <86box/lpt.h>
-#include <86box/hdc.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h>
-#include <86box/rdisk.h>
-#include <86box/mo.h>
-#include <86box/scsi_tape.h>
-#include <86box/plat.h>
-#include <86box/machine.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/ui.h>
-#include <86box/machine_status.h>
-#include <86box/config.h>
-#include <86box/midi.h>
+#include <beige/beige.h>
+#include <beige/pcmcia.h>
+#include <beige/usb_next.h>
+#include <beige/hdd.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/cartridge.h>
+#include <beige/cassette.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_interface.h>
+#include <beige/fdd.h>
+#include <beige/lpt.h>
+#include <beige/hdc.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/rdisk.h>
+#include <beige/mo.h>
+#include <beige/scsi_tape.h>
+#include <beige/plat.h>
+#include <beige/machine.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/ui.h>
+#include <beige/machine_status.h>
+#include <beige/config.h>
+#include <beige/midi.h>
 
 extern volatile int fdcinited;
 extern bool         fast_forward;
@@ -131,10 +131,10 @@ struct Pixmaps {
     PixmapSetActive      hd;
     PixmapSetEmptyActive net;
     PixmapSetDisabled    sound;
-    PixmapSetDisabled    pccard;   /* 86Box-Next */
-    PixmapSetDisabled    usb;      /* 86Box-Next */
-    PixmapSetActive      modem;    /* 86Box-Next */
-    PixmapSetDisabled    soundCanvas; /* 86Box-Next */
+    PixmapSetDisabled    pccard;   /* Beige */
+    PixmapSetDisabled    usb;      /* Beige */
+    PixmapSetActive      modem;    /* Beige */
+    PixmapSetDisabled    soundCanvas; /* Beige */
     PixmapSetDisabled    dynarec;
 };
 
@@ -412,10 +412,10 @@ struct MachineStatus::States {
     std::array<StateActive, HDD_BUS_USB>       hdds;
     std::array<StateEmptyActive, NET_CARD_MAX> net;
     std::unique_ptr<ClickableLabel>            sound;
-    std::unique_ptr<ClickableLabel>            pccard;   /* 86Box-Next */
-    std::unique_ptr<ClickableLabel>            usb;      /* 86Box-Next */
-    std::unique_ptr<ClickableLabel>            modem;    /* 86Box-Next */
-    std::unique_ptr<ClickableLabel>            soundCanvas; /* 86Box-Next */
+    std::unique_ptr<ClickableLabel>            pccard;   /* Beige */
+    std::unique_ptr<ClickableLabel>            usb;      /* Beige */
+    std::unique_ptr<ClickableLabel>            modem;    /* Beige */
+    std::unique_ptr<ClickableLabel>            soundCanvas; /* Beige */
     std::unique_ptr<ClickableLabel>            dynarec;
     std::unique_ptr<QLabel>                    text;
 };
@@ -433,7 +433,7 @@ MachineStatus::MachineStatus(QObject *parent)
 
 MachineStatus::~MachineStatus() = default;
 
-/* 86Box-Next: the PC Card icon, with the sockets' menu behind it. */
+/* Beige: the PC Card icon, with the sockets' menu behind it. */
 void
 MachineStatus::setPcCardMenu(PcCardMenu *menu)
 {
@@ -460,7 +460,7 @@ MachineStatus::updatePcCardIcon()
     d->pccard->setToolTip(pcCardMenu->toolTip());
 }
 
-/* 86Box-Next: the Roland Sound Canvas's piano. */
+/* Beige: the Roland Sound Canvas's piano. */
 void
 MachineStatus::setSoundCanvas(SoundCanvasPanelManager *manager)
 {
@@ -481,7 +481,7 @@ MachineStatus::updateSoundCanvasIcon()
 #endif
 }
 
-/* 86Box-Next: the modem icon, with each modem's telephone line behind it. */
+/* Beige: the modem icon, with each modem's telephone line behind it. */
 void
 MachineStatus::setModemMenu(ModemMenu *menu)
 {
@@ -509,7 +509,7 @@ MachineStatus::setUsbManager(UsbManager *usb)
     usbManager = usb;
 }
 
-/* 86Box-Next: Preferences replaces the status bar's MachineStatus (for a new language); without
+/* Beige: Preferences replaces the status bar's MachineStatus (for a new language); without
    these the PC Card, USB, modem and Sound Canvas icons would be gone until the next restart. */
 void
 MachineStatus::adoptMenus(const MachineStatus &from)
@@ -553,7 +553,7 @@ MachineStatus::hasSCSI()
     return (machine_has_flags(machine, MACHINE_SCSI) > 0) || other_scsi_present;
 }
 
-/* 86Box-Next: any SCSI bus at all -- the machine's, a SCSI card's, or that of
+/* Beige: any SCSI bus at all -- the machine's, a SCSI card's, or that of
    a SCSI PC Card in a socket (the APA-1460), whose drives belong in the
    status bar and the Media menu too. */
 bool
@@ -865,7 +865,7 @@ MachineStatus::clearActivity()
     }
 }
 
-/* 86Box-Next: the status bar's icon groups, by key, in their default order. */
+/* Beige: the status bar's icon groups, by key, in their default order. */
 QStringList
 MachineStatus::iconGroups()
 {
@@ -976,10 +976,10 @@ MachineStatus::refresh(QStatusBar *sbar)
     if (d->soundCanvas)
         sbar->removeWidget(d->soundCanvas.get());
 
-    /* 86Box-Next: each group's icons are collected, then placed in the chosen order. */
+    /* Beige: each group's icons are collected, then placed in the chosen order. */
     QHash<QString, QList<QWidget *>> groups;
 
-    /* 86Box-Next: the piano, first of all (by default), while MIDI out is the Roland Sound Canvas: lit while
+    /* Beige: the piano, first of all (by default), while MIDI out is the Roland Sound Canvas: lit while
        its board runs, a click shows its front panel. */
     d->soundCanvas.reset();
 #ifdef USE_SOUNDCANVAS
@@ -1283,7 +1283,7 @@ MachineStatus::refresh(QStatusBar *sbar)
         groups["hdd"].append(d->hdds[HDD_BUS_SCSI].label.get());
     }
 
-    /* 86Box-Next: the PC Card icon, with the drives and network icons, while
+    /* Beige: the PC Card icon, with the drives and network icons, while
        a PC Card controller is fitted: a click opens the sockets' menu. */
     d->pccard.reset();
     if (pcmcia_enabled && pcCardMenu) {
@@ -1296,7 +1296,7 @@ MachineStatus::refresh(QStatusBar *sbar)
         updatePcCardIcon();
     }
 
-    /* 86Box-Next: the USB icon, while a USB controller is fitted (a card,
+    /* Beige: the USB icon, while a USB controller is fitted (a card,
        or the motherboard's): a click opens the USB menu (host devices to
        connect, the ports). */
     d->usb.reset();
@@ -1315,7 +1315,7 @@ MachineStatus::refresh(QStatusBar *sbar)
         groups["usb"].append(d->usb.get());
     }
 
-    /* 86Box-Next: the modem icon, while a modem is plugged into a COM port or
+    /* Beige: the modem icon, while a modem is plugged into a COM port or
        another device (a PC Card) carries one: a click opens each modem's line
        settings, which apply without a reset. */
     d->modem.reset();

@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             isp-server's status and control page: what a request asks for
  *             and what goes back.  No sockets here (isp_srv.c has them),

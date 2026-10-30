@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: a scripted PPP client for the virtual ISP's tests.  See
+ * Beige: a scripted PPP client for the virtual ISP's tests.  See
  * ppp_client.h.
  */
 #include <stdio.h>

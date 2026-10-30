@@ -64,7 +64,7 @@ private:
     PreferencesEmulator        *emulator;
     PreferencesInput           *input;
     PreferencesKeyBindings     *key_bindings;
-    PreferencesStatusBar       *status_bar; /* 86Box-Next */
+    PreferencesStatusBar       *status_bar; /* Beige */
     PreferencesManager         *manager = nullptr;
 };
 

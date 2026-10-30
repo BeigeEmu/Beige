@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the ImageManager 1024 video controller.
  *
@@ -52,17 +52,17 @@
 #include <wchar.h>
 #include <ctype.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/pit.h>
-#include <86box/plat.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/vid_pgc.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/pit.h>
+#include <beige/plat.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/vid_pgc.h>
 
 #define BIOS_ROM_PATH      "roms/video/im1024/im1024font.bin"
 #define FONT_ROM_PATH_8X12 "roms/video/im1024/im1024font8x12.bin"

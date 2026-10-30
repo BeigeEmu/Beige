@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the Olivetti OGC 8-bit ISA (GO708) and
  *          M21/M24/M28 16-bit bus (GO317/318/380/709) video cards.
@@ -25,20 +25,20 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <wchar.h>
-#include <86box/io.h>
-#include <86box/video.h>
-#include <86box/86box.h>
+#include <beige/io.h>
+#include <beige/video.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/mem.h>
-#include <86box/pit.h>
-#include <86box/rom.h>
-#include <86box/device.h>
-#include <86box/vid_cga.h>
+#include <beige/timer.h>
+#include <beige/mem.h>
+#include <beige/pit.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include <beige/vid_cga.h>
 extern const device_config_t cga_config[]; /* defined in vid_cga.c */
-#include <86box/vid_ogc.h>
-#include <86box/vid_cga_comp.h>
-#include <86box/plat_unused.h>
+#include <beige/vid_ogc.h>
+#include <beige/vid_cga_comp.h>
+#include <beige/plat_unused.h>
 
 /*
  * Current bugs:

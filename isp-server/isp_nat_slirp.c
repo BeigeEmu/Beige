@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The virtual ISP's libslirp adapter.  See isp_nat_slirp.h.
  *
@@ -306,7 +306,7 @@ isp_nat_new(const isp_nat_config_t *cfg, char *err, size_t err_len)
         .vnetmask              = mask,
         .vhost                 = host,
         .in6_enabled           = false,
-        .vhostname             = "86Box-Next-ISP",
+        .vhostname             = "Beige-ISP",
         .vdhcp_start           = dhcp,
         .vnameserver           = dns,
         .if_mtu                = mtu,

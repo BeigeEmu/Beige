@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Serial/Parallel ports configuration UI module.
  *
@@ -20,16 +20,16 @@
 #include <vector>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/lpt.h>
-#include <86box/scsi_device.h>
-#include <86box/scsi_tape.h>
-#include <86box/serial.h>
-#include <86box/char.h>
-#include <86box/keyboard.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/lpt.h>
+#include <beige/scsi_device.h>
+#include <beige/scsi_tape.h>
+#include <beige/serial.h>
+#include <beige/char.h>
+#include <beige/keyboard.h>
 }
 
 #include "qt_deviceconfig.hpp"
@@ -73,7 +73,7 @@ SettingsPorts::SettingsPorts(QWidget *parent)
 
     buildUsbTab();
 
-    /* 86Box-Next: under a COM port holding a modem, where modems are set up. */
+    /* Beige: under a COM port holding a modem, where modems are set up. */
     for (int i = 0; i < SERIAL_MAX_UI; i++) {
         auto *check  = findChild<QCheckBox *>(QString("checkBoxSerial%1").arg(i + 1));
         auto *combo  = findChild<QComboBox *>(QString("comboBoxCom%1").arg(i + 1));
@@ -281,7 +281,7 @@ SettingsPorts::save(int soft)
 
 /* ------------------------------------------------------------------ USB --- */
 
-/* 86Box-Next: the USB tab -- the USB controllers the machine will have (the
+/* Beige: the USB tab -- the USB controllers the machine will have (the
    motherboard's, a second one on the VIA 686 boards, the card), each with its
    ports, and under the port with the hub the hub's ports; on each, what is
    plugged in: the USB keyboard, the USB mouse, a USB 1.1 or 2.0 hub (on a
@@ -754,7 +754,7 @@ SettingsPorts::on_pushButtonConfigureCom1_clicked()
     int   comDevice = ui->comboBoxCom1->currentData().toInt();
     auto *device    = char_get_device(comDevice);
 
-    /* 86Box-Next: a modem is set up in the Modems category. */
+    /* Beige: a modem is set up in the Modems category. */
     if (com_is_modem(comDevice) && Settings::settings) {
         Settings::settings->showModemsPage(0);
         return;
@@ -781,7 +781,7 @@ SettingsPorts::on_pushButtonConfigureCom2_clicked()
     int   comDevice = ui->comboBoxCom2->currentData().toInt();
     auto *device    = char_get_device(comDevice);
 
-    /* 86Box-Next: a modem is set up in the Modems category. */
+    /* Beige: a modem is set up in the Modems category. */
     if (com_is_modem(comDevice) && Settings::settings) {
         Settings::settings->showModemsPage(1);
         return;
@@ -808,7 +808,7 @@ SettingsPorts::on_pushButtonConfigureCom3_clicked()
     int   comDevice = ui->comboBoxCom3->currentData().toInt();
     auto *device    = char_get_device(comDevice);
 
-    /* 86Box-Next: a modem is set up in the Modems category. */
+    /* Beige: a modem is set up in the Modems category. */
     if (com_is_modem(comDevice) && Settings::settings) {
         Settings::settings->showModemsPage(2);
         return;
@@ -835,7 +835,7 @@ SettingsPorts::on_pushButtonConfigureCom4_clicked()
     int   comDevice = ui->comboBoxCom4->currentData().toInt();
     auto *device    = char_get_device(comDevice);
 
-    /* 86Box-Next: a modem is set up in the Modems category. */
+    /* Beige: a modem is set up in the Modems category. */
     if (com_is_modem(comDevice) && Settings::settings) {
         Settings::settings->showModemsPage(3);
         return;

@@ -1,13 +1,13 @@
 #
-# 86Box-Next: LatestVersions/ in the repository root (not tracked by git)
-# always holds an archive of the newest 86Box-Next2 and one of the newest
+# Beige: LatestVersions/ in the repository root (not tracked by git)
+# always holds an archive of the newest Beige and one of the newest
 # isp-server.  Run after every build: each executable is stripped, packed
 # with COPYING in a folder of its own name, and its archive replaces the
 # previous one (written beside it, then renamed, so a reader never sees half
 # an archive).  BUILD.txt says which build and commits they are.
 #
 #   cmake -DOUT=<LatestVersions> -DSTAGE=<scratch dir> -DSRC=<repository root>
-#         -DEMU=<86Box-Next2 exe> -DISP=<isp-server exe> -DCOPYING=<file>
+#         -DEMU=<Beige exe> -DISP=<isp-server exe> -DCOPYING=<file>
 #         -DHEADER=<next_build.h> -DSTRIP=<strip, may be empty>
 #         -DSUFFIX=<e.g. linux-x86_64> -DFORMAT=gnutar|zip
 #         -P LatestVersions.cmake
@@ -48,7 +48,7 @@ function(pack name exe)
     file(REMOVE_RECURSE "${dir}")
 endfunction()
 
-pack(86Box-Next2 "${EMU}")
+pack(Beige "${EMU}")
 pack(isp-server "${ISP}")
 
 # Which build: the number and release from the generated header, the commits
@@ -79,7 +79,7 @@ describe("${SRC}/isp-server" isp_rev)
 
 string(TIMESTAMP now "%Y-%m-%d %H:%M")
 file(WRITE "${OUT}/BUILD.txt"
-     "86Box-Next2 ${build} (${emu_rev})\n"
+     "Beige ${build} (${emu_rev})\n"
      "isp-server ${isp_rev}\n"
      "Built ${now}\n")
-message(STATUS "LatestVersions: 86Box-Next2 ${build}, isp-server ${isp_rev} (${SUFFIX})")
+message(STATUS "LatestVersions: Beige ${build}, isp-server ${isp_rev} (${SUFFIX})")

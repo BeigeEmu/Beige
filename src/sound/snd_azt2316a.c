@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Aztech Sound Galaxy series audio controller emulation.
  *
@@ -62,7 +62,7 @@
  * There is lots more to be learned form the Win95 drivers. The Linux driver is
  * very straightforward and doesn't do much.
  *
- * Recording and voice modes in the windows mixer still do nothing in 86Box, so
+ * Recording and voice modes in the windows mixer still do nothing in Beige, so
  * this is missing.
  *
  * There is a jumper to load the startup configuration from an EEPROM. This is
@@ -152,20 +152,20 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/midi.h>
-#include <86box/timer.h>
-#include <86box/nvr.h>
-#include <86box/pic.h>
-#include <86box/sound.h>
-#include <86box/gameport.h>
-#include <86box/snd_ad1848.h>
-#include <86box/snd_azt2316a.h>
-#include <86box/snd_sb.h>
-#include <86box/plat_unused.h>
-#include <86box/log.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/midi.h>
+#include <beige/timer.h>
+#include <beige/nvr.h>
+#include <beige/pic.h>
+#include <beige/sound.h>
+#include <beige/gameport.h>
+#include <beige/snd_ad1848.h>
+#include <beige/snd_azt2316a.h>
+#include <beige/snd_sb.h>
+#include <beige/plat_unused.h>
+#include <beige/log.h>
 
 #ifdef ENABLE_AZTECH_LOG
 int aztech_do_log = ENABLE_AZTECH_LOG;
@@ -534,7 +534,7 @@ azt1605_create_config_word(void *priv)
     uint32_t    temp     = 0;
 
     /* not implemented / hardcoded */
-    uint8_t cd_type     = 0; /* TODO: see if the cd-rom was originally connected there on the real machines emulated by 86Box (Packard Bell Legend 100CD, Itautec Infoway Multimidia, etc) */
+    uint8_t cd_type     = 0; /* TODO: see if the cd-rom was originally connected there on the real machines emulated by Beige (Packard Bell Legend 100CD, Itautec Infoway Multimidia, etc) */
     uint8_t cd_dma8     = -1;
     uint8_t cd_irq      = 0;
 
@@ -702,7 +702,7 @@ azt2316a_create_config_word(void *priv)
 
     /* not implemented / hardcoded */
     uint16_t cd_addr     = 0x310;
-    uint8_t  cd_type     = 0; /* TODO: see if the cd-rom was originally connected there on the real machines emulated by 86Box (Packard Bell Legend 100CD, Itautec Infoway Multimidia, etc) */
+    uint8_t  cd_type     = 0; /* TODO: see if the cd-rom was originally connected there on the real machines emulated by Beige (Packard Bell Legend 100CD, Itautec Infoway Multimidia, etc) */
     uint8_t  cd_dma8     = -1;
     uint8_t  cd_dma16    = -1;
     uint8_t  cd_irq      = 15;
@@ -2274,7 +2274,7 @@ azt_close(void *priv)
                 checksum += azt2316a->sb->dsp.azt_eeprom[i];
             fwrite(azt2316a->sb->dsp.azt_eeprom, AZTECH_EEPROM_SIZE, 1, fp);
 
-            // TODO: should remember to save wss duplex setting if 86Box has voice recording implemented in the future? Also, default azt2316a->wss_config
+            // TODO: should remember to save wss duplex setting if Beige has voice recording implemented in the future? Also, default azt2316a->wss_config
             // TODO: azt2316a->cur_mode is not saved to EEPROM?
             fwrite(&checksum, sizeof(checksum), 1, fp);
 

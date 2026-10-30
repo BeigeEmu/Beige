@@ -1,13 +1,13 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          External Hayes-compatible 56k modems on a COM port: a Diamond
- *          SupraExpress 56e PRO, an ELSA MicroLink 56k and (86Box-Next) a
+ *          SupraExpress 56e PRO, an ELSA MicroLink 56k and (Beige) a
  *          Standard Hayes-compatible one.
  *
  *          Ported from PeepeeBox, where these are the modems the funworld
@@ -29,7 +29,7 @@
  *          X2/X4, or a blind dial that waits out S7 for NO CARRIER).  With a
  *          host configured, dialling any number opens a TCP connection to it
  *          and the modem becomes a transparent pipe -- what a guest PPP
- *          stack wants.  86Box-Next: or the line is the telephone network
+ *          stack wants.  Beige: or the line is the telephone network
  *          of isp-server (isp-server/): the modem has a number, other
  *          modems can ring it (RING, caller ID, ATA or S0), it can ring
  *          them, and any other number reaches the ISP -- PPP and the host's
@@ -38,7 +38,7 @@
  *          of it heard on the speaker (modem_sound.c) unless ATM0 or the
  *          device's Speaker option silences it.
  *
- *          86Box-Next: the same engine is the modem other devices carry on a
+ *          Beige: the same engine is the modem other devices carry on a
  *          UART of their own -- a PC Card's -- opened with char_modem_attach()
  *          and answering as the model the device gives it (char_modem.h).
  *
@@ -55,19 +55,19 @@
 #include <time.h>
 #include <ctype.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/ini.h>
-#include <86box/char.h>
-#include <86box/log.h>
-#include <86box/plat.h>
-#include <86box/plat_netsocket.h>
-#include <86box/plat_unused.h>
-#include <86box/modem_sound.h>
-#include <86box/modem_voice.h>
-#include <86box/snd_mic.h>
-#include <86box/thread.h>
-#include <86box/char_modem.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/ini.h>
+#include <beige/char.h>
+#include <beige/log.h>
+#include <beige/plat.h>
+#include <beige/plat_netsocket.h>
+#include <beige/plat_unused.h>
+#include <beige/modem_sound.h>
+#include <beige/modem_voice.h>
+#include <beige/snd_mic.h>
+#include <beige/thread.h>
+#include <beige/char_modem.h>
 
 #ifdef ENABLE_CHAR_MODEM_LOG
 int char_modem_do_log = ENABLE_CHAR_MODEM_LOG;
@@ -105,15 +105,15 @@ char_modem_log(void *priv, const char *fmt, ...)
 enum { /* what is on the other side of the RJ11 */
        MODEM_LINE_DEAD  = 0, /* nothing: dialling fails the way it would */
        MODEM_LINE_TCP   = 1, /* a TCP host stands in for the whole PSTN */
-       /* 86Box-Next: isp-server's telephone exchange.  (For a day 2 was an
+       /* Beige: isp-server's telephone exchange.  (For a day 2 was an
           ISP built into the emulator; the exchange still reaches the ISP
           with any number that is no modem's, so such a configuration works
           as it did.) */
        MODEM_LINE_PHONE = 2
 };
 
-/* 86Box-Next: the telephone network.  isp_srv.h has the exchange's side. */
-#define EXCHANGE_GREETING "86BOX-EXCHANGE 1 "
+/* Beige: the telephone network.  isp_srv.h has the exchange's side. */
+#define EXCHANGE_GREETING "BEIGE-EXCHANGE 1 "
 #define RING_PERIOD_MS    6000   /* a ring every six seconds...       */
 #define RING_ON_MS        2000   /* ...two of them ringing (RI on)     */
 #define RING_GIVE_UP_MS   130000 /* the exchange gives up at 120 s     */
@@ -138,22 +138,22 @@ enum { /* line state machine */
        MODEM_ST_CONNECTING, /* the far end is being reached    */
        MODEM_ST_ANSWERING,  /* carrier found: training, then CONNECT */
        MODEM_ST_ONLINE,
-       MODEM_ST_VOICE       /* 86Box-Next: off hook in voice mode, a call or not */
+       MODEM_ST_VOICE       /* Beige: off hook in voice mode, a call or not */
 };
 
-enum { /* 86Box-Next: voice mode's streams */
+enum { /* Beige: voice mode's streams */
        VM_NONE = 0,
        VM_TX,  /* #VTX / +VTX: the DTE's audio to the line */
        VM_RX,  /* #VRX / +VRX: the line's audio to the DTE */
        VM_TR   /* +VTR: both at once                       */
 };
 
-enum { /* 86Box-Next: which voice command set the DTE speaks */
+enum { /* Beige: which voice command set the DTE speaks */
        VSET_ROCKWELL = 0, /* #CLS=8, #VLS, #VBS...: VCON              */
        VSET_V253          /* +FCLASS=8, +VLS, +VSM...: OK (ITU V.253) */
 };
 
-enum { /* 86Box-Next: the voice audio's format on the serial port */
+enum { /* Beige: the voice audio's format on the serial port */
        VF_ADPCM = 0, /* Rockwell ADPCM, vbs bits a sample */
        VF_U8,        /* unsigned 8-bit linear             */
        VF_S8,        /* signed 8-bit linear               */
@@ -173,7 +173,7 @@ enum { /* 86Box-Next: the voice audio's format on the serial port */
    it in and what the cabinet's own logs show (CONNECT 48000/LAPM, every night
    for a decade). */
 #define MODEM_SETTLE_MS  100  /* CONNECT drained to DCD and data mode     */
-#define MODEM_PNP_MIN_MS 50   /* 86Box-Next: DTR on, RTS off, at least this
+#define MODEM_PNP_MIN_MS 50   /* Beige: DTR on, RTS off, at least this
                                  long before RTS rises: a PnP enumeration */
 
 /* And the rest of a real call is not instant either: dial tone, the digits,
@@ -192,7 +192,7 @@ enum { /* result codes, in the numeric order every Hayes modem uses */
        RES_NO_DIALTONE,
        RES_BUSY,
        RES_NO_ANSWER,
-       RES_VCON, /* 86Box-Next: Rockwell's voice connection */
+       RES_VCON, /* Beige: Rockwell's voice connection */
        RES_NONE = -1
 };
 
@@ -222,7 +222,7 @@ static const char *modem_res_text[] = {
 enum {
     MODEM_MODEL_SUPRA = 0,
     MODEM_MODEL_ELSA  = 1,
-    MODEM_MODEL_HAYES = 2  /* 86Box-Next: none of the cabinet's thirty */
+    MODEM_MODEL_HAYES = 2  /* Beige: none of the cabinet's thirty */
 };
 
 /* char_modem_model_t (char_modem.h): `name` is MD_NAME.CSV's, verbatim, and
@@ -245,7 +245,7 @@ static const modem_model_t modem_models[] = {
             [6] = "RCVDL56ACF/SP Rev 1.100"                  /* the chipset  */
         },
         .voice      = 1,
-        /* 86Box-Next: Diamond's SUPIV92.INF, "SupraExpress 56e PRO" */
+        /* Beige: Diamond's SUPIV92.INF, "SupraExpress 56e PRO" */
         .pnp_id     = "SUP2311", .pnp_name = "SupraExpress 56e PRO"
     },
     [MODEM_MODEL_ELSA] = {
@@ -262,7 +262,7 @@ static const modem_model_t modem_models[] = {
         },
         .voice      = 1
     },
-    /* 86Box-Next: a modem with no make to it, for a guest to install with
+    /* Beige: a modem with no make to it, for a guest to install with
        its own generic driver -- Windows' "Standard 56000 bps Modem", OS/2's
        and Linux's plain Hayes set.  Data and fax: the voice commands are
        vendor sets, and a standard modem has none.  Its answers name no part
@@ -347,7 +347,7 @@ typedef struct {
     uint32_t deadline; /* plat_get_ticks() value the current wait ends at  */
     int      said_connect; /* ANSWERING: the CONNECT line has been queued  */
     int      dtr;
-    int      rts;          /* 86Box-Next: for the serial PnP enumeration   */
+    int      rts;          /* Beige: for the serial PnP enumeration   */
     int      pnp_armed;    /* DTR rose with RTS off: RTS rising enumerates */
     uint32_t pnp_dtr_at;   /* ...and when                                  */
 
@@ -389,7 +389,7 @@ typedef struct {
     char pend_phone[24];
     char pend_exchange[160];
 
-    /* 86Box-Next: the telephone network.  The modem keeps a connection to
+    /* Beige: the telephone network.  The modem keeps a connection to
        the exchange (`ctl`), registers its number on it and is rung on it;
        each call is a connection of its own, which opens with a request
        (`sig_req`) and the exchange's answer before the call's bytes. */
@@ -415,7 +415,7 @@ typedef struct {
     int      sig_len;
     int      call_fail;      /* what a refused call reports: BUSY, NO ANSWER... */
 
-    /* 86Box-Next: voice, in Rockwell's #CLS=8 command set -- what Windows'
+    /* Beige: voice, in Rockwell's #CLS=8 command set -- what Windows'
        Unimodem/V sends a Rockwell part (see the voice section below). */
     int      fclass;         /* #CLS / +FCLASS: 0 data, 8 voice */
     int      vset;           /* VSET_*: the last to set voice mode */
@@ -621,7 +621,7 @@ static const modem_line_ops_t modem_line_tcp = {
     .close     = modem_tcp_close
 };
 
-/* 86Box-Next: the telephone network.  A call is a connection to the
+/* Beige: the telephone network.  A call is a connection to the
    exchange that opens with DIAL (or ANSWER, for a call ringing this modem);
    the exchange's answer comes back a line at a time -- RINGING, then
    CONNECT, BUSY, NOANSWER... -- read a byte at a time so that nothing of
@@ -1224,7 +1224,7 @@ modem_poll_line(modem_t *dev)
 
 /* ------------------------------------------------------------------- voice */
 
-/* 86Box-Next: voice mode, in Rockwell's own command set (the SupraExpress is
+/* Beige: voice mode, in Rockwell's own command set (the SupraExpress is
    a Rockwell RCVDL56ACF/SP).  It is what Windows 9x's Unimodem/V sends a
    Rockwell part -- the Diamond INF's VoiceAnswer is AT#CLS=8, #VLS=0, #VBT=1,
    #VSR=7200, #VBS=4, #VSB=1, #VSS=2, S30=60, ATA; StartPlay AT#VTX,
@@ -2114,7 +2114,7 @@ modem_voice_command(modem_t *dev, const char *name, const char **p)
 
 /* ----------------------------------------------------------- +V... (V.253) */
 
-/* 86Box-Next: the ITU's voice set, V.253 (IS-101 grown up) -- +FCLASS=8,
+/* Beige: the ITU's voice set, V.253 (IS-101 grown up) -- +FCLASS=8,
    +VLS, +VSM, +VTX/+VRX/+VTR, +VTS -- as vgetty's V253modem driver and
    Windows 2000's Unimodem/5 use it, on the same voice engine as Rockwell's
    set.  A voice connection is OK here rather than VCON; +VLS has its own
@@ -2430,7 +2430,7 @@ modem_arg(const char **p)
     return val;
 }
 
-/* 86Box-Next: the serial PnP ID string (Microsoft's Plug and Play External
+/* Beige: the serial PnP ID string (Microsoft's Plug and Play External
    COM Device Specification 1.00), 7-bit form: '(', the revision (1.00, as
    two 6-bit halves), the EISA ID, then '\'-separated serial number (none),
    class, compatible IDs (none) and description, the checksum -- the sum of
@@ -2474,7 +2474,7 @@ modem_info(modem_t *dev, int n)
         snprintf(buf, sizeof(buf), "Country Code: %02X", dev->country);
         modem_out_line(dev, buf);
     } else if ((n == 9) && (dev->model->info[9] == NULL) && modem_pnp_string(dev, buf, sizeof(buf)))
-        modem_out_line(dev, buf); /* 86Box-Next: Rockwell's ATI9 is the PnP ID */
+        modem_out_line(dev, buf); /* Beige: Rockwell's ATI9 is the PnP ID */
     else if (dev->model->info[n] != NULL)
         modem_out_line(dev, dev->model->info[n]);
 }
@@ -3353,7 +3353,7 @@ modem_control(uint32_t flags, void *priv)
     const int rts  = !!(flags & CHAR_COM_RTS);
     const int drop = dev->dtr && !dtr;
 
-    /* 86Box-Next: serial PnP enumeration.  The host raises DTR with RTS off,
+    /* Beige: serial PnP enumeration.  The host raises DTR with RTS off,
        waits (200 ms the first time, for modems), then raises RTS and reads
        for 240 ms.  A modem idle in command mode answers that with its PnP
        ID, whatever the port's speed.  A DTE opening the port raises both
@@ -3497,7 +3497,7 @@ modem_init(const device_t *info)
     return modem_create(&modem_models[model], info, ((inst >= 1) && (inst <= SERIAL_MAX)) ? (inst - 1) : -1, label);
 }
 
-/* 86Box-Next: a modem another device carries, made by char_modem_attach()
+/* Beige: a modem another device carries, made by char_modem_attach()
    through char_open_unlisted() -- which gives char_attach() the device's
    port -- in that device's context, whose settings are the modem's. */
 static const modem_model_t *attach_model;

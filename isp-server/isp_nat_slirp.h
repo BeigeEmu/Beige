@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The virtual ISP's way out: one libslirp instance per call, fed
  *             the IPv4 packets PPP carries.  PPP has no MAC addresses and

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Win32 CD-ROM support via IOCTL.
  *
@@ -24,12 +24,12 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/scsi_device.h>
-#include <86box/cdrom.h>
-#include <86box/log.h>
-#include <86box/plat_unused.h>
-#include <86box/plat_cdrom_ioctl.h>
+#include <beige/beige.h>
+#include <beige/scsi_device.h>
+#include <beige/cdrom.h>
+#include <beige/log.h>
+#include <beige/plat_unused.h>
+#include <beige/plat_cdrom_ioctl.h>
 
 typedef struct ioctl_t {
     cdrom_t                *dev;

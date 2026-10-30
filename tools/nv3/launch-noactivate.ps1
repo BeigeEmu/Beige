@@ -16,5 +16,5 @@ public static class NoAct {
     return pi.pid; }
 }
 '@
-$env:BOX86NEXT_DEBUG_CMD = $CmdFile
+$env:BEIGE_DEBUG_CMD = $CmdFile
 [NoAct]::Start($Exe, "`"$Exe`" $ArgLine", $Dir)

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Interface to the OpenAL sound processing library.
  *
@@ -28,11 +28,11 @@
 #include "AL/al.h"
 #include "AL/alc.h"
 #include "AL/alext.h"
-#include <86box/86box.h>
-#include <86box/midi.h>
-#include <86box/sound.h>
-#include <86box/plat_unused.h>
-#include <86box/thread.h>
+#include <beige/beige.h>
+#include <beige/midi.h>
+#include <beige/sound.h>
+#include <beige/plat_unused.h>
+#include <beige/thread.h>
 
 ALuint                    buffers[I_MAX][4]; /* front and back buffers */
 static ALuint             source[I_MAX];     /* audio sources */

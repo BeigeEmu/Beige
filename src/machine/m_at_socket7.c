@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of Socket 7 (Dual Voltage) machines.
  *
@@ -17,32 +17,32 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/mem.h>
-#include <86box/io.h>
-#include <86box/rom.h>
-#include <86box/device.h>
-#include <86box/chipset.h>
-#include <86box/ioapic_routes.h>
-#include <86box/hdc.h>
-#include <86box/hdc_ide.h>
-#include <86box/keyboard.h>
-#include <86box/flash.h>
-#include <86box/sio.h>
-#include <86box/sound.h>
-#include <86box/hwm.h>
-#include <86box/video.h>
-#include <86box/spd.h>
+#include <beige/beige.h>
+#include <beige/mem.h>
+#include <beige/io.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include <beige/chipset.h>
+#include <beige/ioapic_routes.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/keyboard.h>
+#include <beige/flash.h>
+#include <beige/sio.h>
+#include <beige/sound.h>
+#include <beige/hwm.h>
+#include <beige/video.h>
+#include <beige/spd.h>
 #include "cpu.h"
-#include <86box/machine.h>
-#include <86box/timer.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/nvr.h>
-#include <86box/scsi_ncr53c8xx.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/pci.h>
+#include <beige/machine.h>
+#include <beige/timer.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/nvr.h>
+#include <beige/scsi_ncr53c8xx.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/pci.h>
 
 /* i430HX */
 int

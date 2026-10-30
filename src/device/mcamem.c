@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of memory expansion boards for the MCA bus.
  *
@@ -26,15 +26,15 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/mcamem.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/mcamem.h>
 
 /* Board list, structured like net_cards[] in src/network/network.c: each
    entry holds a const device_t pointer, ended by a NULL sentinel.  The
    individual board device_t symbols are declared in mcamem.h under
-   EMU_DEVICE_H (see the 86box/network.h pattern). */
+   EMU_DEVICE_H (see the beige/network.h pattern). */
 typedef struct {
     const device_t *device;
 } MCAMEM_CARD;

@@ -1,5 +1,5 @@
 """
-86Box-Next icon glyphs, drawn in a 32x32 unit space.  See iconkit.py.
+Beige icon glyphs, drawn in a 32x32 unit space.  See iconkit.py.
 
 Each glyph is a function of a Canvas.  Composite icons (an image file, a
 disabled drive, a settings page with a gear) are built from these in
@@ -528,7 +528,7 @@ def copy_raw_screenshot(c):
 
 
 def app_mark(c, col, glyph=True):
-    """The 86Box-Next mark: a rounded tile with a monitor showing '86' and the
+    """The Beige mark: a rounded tile with a monitor showing '86' and the
     'Next' chevron."""
     c.shadow(lambda s: s.rect(1.5, 1.5, 29, 29, 7, fill=col, outline=None), blur=1, dy=0.8)
     c.rect(1.5, 1.5, 29, 29, 7, fill=(shade(col, 0.25), shade(col, -0.3)))

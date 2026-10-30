@@ -7,9 +7,9 @@
 #include <cstring>
 #include <gtest/gtest.h>
 extern "C" {
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/mem.h>
+#include <beige/mem.h>
 
 int      in_lock;
 uint32_t cr2, cr3, cr4;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect PowerVR PCX frame dumps written by 86Box (powervr_dumps/frame_NNNNNN.bin).
+"""Inspect PowerVR PCX frame dumps written by Beige (powervr_dumps/frame_NNNNNN.bin).
 
   pcx_dump.py FILE                 summary: header and the named registers
   pcx_dump.py FILE --extract DIR   also write isp.bin, object.bin, texmem.bin

@@ -1,12 +1,12 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
- *          86Box VM manager list view delegate module
+ *          Beige VM manager list view delegate module
  *
  * Authors: cold-brewed
  *
@@ -25,7 +25,7 @@ VMManagerListViewDelegate::VMManagerListViewDelegate(QObject *parent)
     : QStyledItemDelegate(parent)
     , m_ptr(new VMManagerListViewDelegateStyle)
 {
-    default_icon = QIcon(":/settings/qt/icons/86Box-gray.ico");
+    default_icon = QIcon(":/settings/qt/icons/Beige-gray.ico");
     stop_icon    = QApplication::style()->standardIcon(QStyle::SP_MediaStop);
     running_icon = QIcon(":/menuicons/qt/icons/run.ico");
     stopped_icon = QIcon(":/menuicons/qt/icons/acpi_shutdown.ico");

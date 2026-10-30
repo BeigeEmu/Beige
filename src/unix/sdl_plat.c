@@ -15,16 +15,16 @@
 #    include <windows.h>
 #endif
 
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/nvr.h>
-#include <86box/config.h>
-#include <86box/hdc_ide.h>
-#include <86box/hdd.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/version.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/nvr.h>
+#include <beige/config.h>
+#include <beige/hdc_ide.h>
+#include <beige/hdd.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/version.h>
 #include "cpu.h"
 
 #include "sdl_render.h"
@@ -118,7 +118,7 @@ plat_get_string(int i)
         case STRING_UNSUPPORTED_TITLE:
             return "Unsupported Hardware";
         case STRING_UNSUPPORTED_TEXT:
-            return "Hardware in this machine profile is not supported by this current build of 86Box.";
+            return "Hardware in this machine profile is not supported by this current build of Beige.";
         case STRING_UNSUPPORTED_OTHERS:
             return "(and %i others)";
         case STRING_UNSUPPORTED_REPLACE:
@@ -231,7 +231,7 @@ plat_get_string(int i)
         case STRING_VFIO_SETUP_QUESTION:
             return "VFIO: These devices must be bound to vfio-pci, which requires administrator rights:\n\n%s\nBind them now?";
         case STRING_VFIO_SETUP_ACCESS:
-            return "VFIO: Administrator rights are required to give 86Box access to the passed-through devices. Continue?";
+            return "VFIO: Administrator rights are required to give Beige access to the passed-through devices. Continue?";
         case STRING_VFIO_SETUP_GROUP:
             return "These devices were not selected, but share an IOMMU group with a selected device, so they will be bound as well:";
         case STRING_VFIO_SETUP_REFUSED:
@@ -380,7 +380,7 @@ plat_get_global_config_dir(char *outbuf, const size_t len)
 void
 plat_get_vmm_dir(char *outbuf, const size_t len)
 {
-    // Return empty string. SDL 86Box does not have a VM manager
+    // Return empty string. SDL Beige does not have a VM manager
     if (len > 0)
         outbuf[0] = 0;
 }

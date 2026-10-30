@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          USB device core, written from chapters 5, 7, 8 and 9 of the
  *          Universal Serial Bus Specification Revision 1.1 (September 23,
@@ -27,8 +27,8 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/usb_dev.h>
+#include <beige/beige.h>
+#include <beige/usb_dev.h>
 
 /* Stage of the transfer on the default control pipe. In CTL_STATUS_IN the
    request has run and the Status stage IN of a control write or no-data

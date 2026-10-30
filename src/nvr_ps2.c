@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Handling of the PS/2 series CMOS devices.
  *
@@ -37,15 +37,15 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/machine.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
-#include <86box/nvr.h>
-#include <86box/nvr_ps2.h>
-#include <86box/rom.h>
+#include <beige/beige.h>
+#include <beige/machine.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
+#include <beige/nvr.h>
+#include <beige/nvr_ps2.h>
+#include <beige/rom.h>
 #include "cpu.h"
 
 typedef struct ps2_nvr_t {

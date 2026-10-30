@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: modems calling each other over isp-server's telephone network.
+ * Beige: modems calling each other over isp-server's telephone network.
  * Two real modems (src/char/char_modem.c) with real sockets
  * (win_netsocket.c / unix_netsocket.c), the real exchange (isp_srv.c)
  * started in-process; the guests are this test, typing AT commands into the
@@ -27,19 +27,19 @@
 #else
 #    include <unistd.h>
 #endif
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/char.h>
-#include <86box/plat_netsocket.h>
-#include <86box/thread.h>
-#include <86box/modem_sound.h>
-#include <86box/char_modem.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/char.h>
+#include <beige/plat_netsocket.h>
+#include <beige/thread.h>
+#include <beige/modem_sound.h>
+#include <beige/char_modem.h>
 #include "isp.h"
 #include "isp_plat.h"
 #include "isp_srv.h"
 #include "ppp_client.h"
 
-/* ------------------------------------------------------------ 86Box stubs */
+/* ------------------------------------------------------------ Beige stubs */
 
 char vm_name[1024] = "Phone test";
 

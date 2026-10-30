@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Handling of the emulated machines.
  *
@@ -20,32 +20,32 @@
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/device.h>
-#include <86box/mouse.h>
-#include <86box/chipset.h>
-#include <86box/timer.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/hdc.h>
-#include <86box/scsi_ncr53c8xx.h>
-#include <86box/scsi_aic7xxx.h>
-#include <86box/keyboard.h>
-#include <86box/nvr.h>
-#include <86box/sio.h>
-#include <86box/sound.h>
-#include <86box/snd_ac97.h>
-#include <86box/video.h>
-#include <86box/vid_cga.h>
-#include <86box/vid_mcga.h>
-#include <86box/vid_ps55da2.h>
-#include <86box/plat_unused.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/machine.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include <beige/mouse.h>
+#include <beige/chipset.h>
+#include <beige/timer.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/hdc.h>
+#include <beige/scsi_ncr53c8xx.h>
+#include <beige/scsi_aic7xxx.h>
+#include <beige/keyboard.h>
+#include <beige/nvr.h>
+#include <beige/sio.h>
+#include <beige/sound.h>
+#include <beige/snd_ac97.h>
+#include <beige/video.h>
+#include <beige/vid_cga.h>
+#include <beige/vid_mcga.h>
+#include <beige/vid_ps55da2.h>
+#include <beige/plat_unused.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/machine.h>
 
 const machine_filter_t machine_types[] = {
     { "None",                             MACHINE_TYPE_NONE        },
@@ -18280,7 +18280,7 @@ const machine_t machines[] = {
             .max_multi   = 2.5
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_APM | MACHINE_USB, /* 86Box-Next: its BIOS has USB Legacy Support */
+        .flags     = MACHINE_IDE_DUAL | MACHINE_APM | MACHINE_USB, /* Beige: its BIOS has USB Legacy Support */
         .ram       = {
             .min  = 4096,
             .max  = 524288,
@@ -19782,7 +19782,7 @@ const machine_t machines[] = {
             .max_multi   = 4.0
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
-        .flags     = MACHINE_VIDEO | MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_APM | MACHINE_USB, /* 86Box-Next: its BIOS has USB Keyboard Support */
+        .flags     = MACHINE_VIDEO | MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_APM | MACHINE_USB, /* Beige: its BIOS has USB Keyboard Support */
         .ram       = {
             .min  = 4096,
             .max  = 131072,
@@ -26467,10 +26467,10 @@ const machine_t machines[] = {
             .min_multi   = 1.5,
             .max_multi   = 8.0
         },
-        /* 86Box-Next: the NLX card edge carries an ISA segment (TPS Table 16),
+        /* Beige: the NLX card edge carries an ISA segment (TPS Table 16),
            so a riser can have ISA slots (Midway TouchMaster II's Dolphin board). */
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
-        .flags     = MACHINE_AGP_INTERNAL | MACHINE_IDE_DUAL | MACHINE_VIDEO | MACHINE_APM | MACHINE_ACPI | MACHINE_USB | MACHINE_NIC | MACHINE_SOUND, /* 86Box-Next: internal video, the ATI Rage Pro Turbo AGP */
+        .flags     = MACHINE_AGP_INTERNAL | MACHINE_IDE_DUAL | MACHINE_VIDEO | MACHINE_APM | MACHINE_ACPI | MACHINE_USB | MACHINE_NIC | MACHINE_SOUND, /* Beige: internal video, the ATI Rage Pro Turbo AGP */
         .ram       = {
             .min  = 16384, /* 8 MB RAM is detected as 16 MB by DOS. 16 MB is detected incorrectly by BIOS Setup but is otherwise fully functional */
             .max  = 524288,
@@ -26491,7 +26491,7 @@ const machine_t machines[] = {
         .device                   = NULL,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
-        .vid_device               = &mach64ragepro_onboard_device, /* 86Box-Next */
+        .vid_device               = &mach64ragepro_onboard_device, /* Beige */
         .snd_device               = &es1373_onboard_device,
         .net_device               = &i82559c_onboard_device,
         .aliases                  = { "Intel Bali", "" }

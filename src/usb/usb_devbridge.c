@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Upstream 86Box's USB devices on our USB bus: a device built on
  *             upstream's device core (usb_dev.c, usb_dev_t -- for now the
@@ -27,11 +27,11 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/plat_unused.h>
-#include <86box/usb_dev.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/plat_unused.h>
+#include <beige/usb_dev.h>
+#include <beige/usb_next.h>
 
 /* What the hub needs of a device on one of its ports: a descriptor to
    satisfy usb_dev_init() and a configuration with no interfaces. */

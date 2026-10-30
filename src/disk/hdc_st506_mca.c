@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Driver for IBM ST506 MFM Adapter (MCA), based on existing
  *          PS/1 Model 2011 disk controller emulation (hdc_xta_ps1.c)
@@ -94,18 +94,18 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/mca.h>
-#include <86box/io.h>
-#include <86box/dma.h>
-#include <86box/pic.h>
-#include <86box/device.h>
-#include <86box/hdc.h>
-#include <86box/hdd.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/machine.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/mca.h>
+#include <beige/io.h>
+#include <beige/dma.h>
+#include <beige/pic.h>
+#include <beige/device.h>
+#include <beige/hdc.h>
+#include <beige/hdd.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/machine.h>
 #include "cpu.h"
 
 #define MFM_TIME           (100 * TIMER_USEC)

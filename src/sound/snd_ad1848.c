@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          AD1848 / CS4248 / CS4231 (Windows Sound System) codec emulation.
  *
@@ -23,13 +23,13 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/dma.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/sound.h>
-#include <86box/snd_ad1848.h>
-#include <86box/plat_fallthrough.h>
+#include <beige/beige.h>
+#include <beige/dma.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/sound.h>
+#include <beige/snd_ad1848.h>
+#include <beige/plat_fallthrough.h>
 
 #define CS4231 0x80
 #define CS4232 0x02

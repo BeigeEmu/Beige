@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the IDE emulation for hard disks and ATAPI
  *          CD-ROM devices.
@@ -24,31 +24,31 @@
 #include <inttypes.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/machine.h>
-#include <86box/io.h>
-#include <86box/mca.h>
-#include <86box/mem.h>
-#include <86box/pic.h>
-#include <86box/rom.h>
-#include <86box/pci.h>
-#include <86box/rom.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/scsi_device.h>
-#include <86box/isapnp.h>
-#include <86box/cdrom.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/hdc.h>
-#include <86box/hdc_ide.h>
-#include <86box/hdd.h>
-#include <86box/sound.h>
-#include <86box/rdisk.h>
-#include <86box/thread.h>
-#include <86box/version.h>
+#include <beige/machine.h>
+#include <beige/io.h>
+#include <beige/mca.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
+#include <beige/rom.h>
+#include <beige/pci.h>
+#include <beige/rom.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/scsi_device.h>
+#include <beige/isapnp.h>
+#include <beige/cdrom.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/hdd.h>
+#include <beige/sound.h>
+#include <beige/rdisk.h>
+#include <beige/thread.h>
+#include <beige/version.h>
 
 /* Bits of 'atastat' */
 #define ERR_STAT     0x01 /* Error */

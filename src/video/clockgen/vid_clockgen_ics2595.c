@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ICS2595 clock chip emulation.  Used by ATI Mach64.
  *
@@ -19,10 +19,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/plat_unused.h>
 
 typedef struct ics2595_t {
     int oldfs3;
@@ -134,9 +134,9 @@ ics2595_write(void *priv, int strobe, int dat)
     ics2595->output_clock = ics2595->clocks[dat];
 }
 
-/* The ATI18818 frequency table for the ATI68860 DAC, PCLK_TABLE 2, in MHz
-   (mach64 BIOS Kit BIO-888GX0-02, D-3): the entries a mach64 BIOS loads,
-   so an entry is a usable dot clock before anything reprograms it. */
+/* The ATI18818 frequency table for the ATI68860 DAC, PCLK_TABLE 2, in MHz:
+   the entries a mach64 BIOS loads, so an entry is a usable dot clock before
+   anything reprograms it. */
 /* The power-up table of the ICS2595-02, the pattern with the reference
    divider of 46 that the mach64 BIOSes give for their ATI18818 (data sheet,
    frequency table). Location 6 is the EXTFREQ pin, whose source on the

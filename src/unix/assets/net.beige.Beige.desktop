@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Beige
+GenericName=Classic PC emulator
+Comment=An emulator for classic IBM PC clones
+Exec=Beige
+Icon=net.beige.Beige
+Terminal=false
+Type=Application
+Categories=System;Emulator;

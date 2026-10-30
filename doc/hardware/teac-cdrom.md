@@ -195,10 +195,10 @@ Driver SHA-256 values:
 Reproduction (supply the ROMs, prepared CMOS, DOS disk and driver):
 
 ```sh
-cmake --build build --target 86Box mke_cdrom_tests
+cmake --build build --target Beige mke_cdrom_tests
 ctest --test-dir build -R '^(Mke|Teac)Test\.' --output-on-failure
 python3 tests/cdrom/teac_cda_smoke.py \
-  --emulator build/src/86Box --roms /path/to/roms \
+  --emulator build/src/Beige --roms /path/to/roms \
   --dos-image /path/to/dos.img --nvr /path/to/pb430.nvr \
   --driver 1.18k=/path/to/TEAC_CDA.SYS \
   --media iso mixed audio --workers 2 --output /tmp/teac-results

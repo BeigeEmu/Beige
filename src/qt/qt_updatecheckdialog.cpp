@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Update check dialog module
  *
@@ -20,7 +20,7 @@
 #include "qt_updatedetails.hpp"
 
 extern "C" {
-#include <86box/version.h>
+#include <beige/version.h>
 }
 
 UpdateCheckDialog::
@@ -87,7 +87,7 @@ UpdateCheckDialog::upToDate()
         currentVersionString = QString("v%1").arg(currentVersion);
     else
         currentVersionString = QString("%1 %2").arg(tr("build"), currentVersion);
-    const auto statusText = tr("You are running the latest %1 version of 86Box: %2").arg(updateChannel == UpdateCheck::UpdateChannel::Stable ? tr("stable") : tr("beta"), currentVersionString);
+    const auto statusText = tr("You are running the latest %1 version of Beige: %2").arg(updateChannel == UpdateCheck::UpdateChannel::Stable ? tr("stable") : tr("beta"), currentVersionString);
     ui->statusLabel->setText(statusText);
     ui->buttonBox->setStandardButtons(QDialogButtonBox::Ok);
 }

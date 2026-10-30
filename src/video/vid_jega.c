@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the JEGA (Japanese EGA), a part of the AX architecture.
  *
@@ -22,21 +22,21 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/plat.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/device.h>
-#include <86box/video.h>
-#include <86box/vid_ega.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_vga.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/plat.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include <beige/video.h>
+#include <beige/vid_ega.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_vga.h>
 
 /* JEGA internal registers */
 #define RPESL 0x09 /* End Scan Line */

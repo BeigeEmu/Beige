@@ -52,17 +52,17 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/pit.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/lpt.h>
-#include <86box/printer.h>
-#include <86box/prt_devs.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/pit.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/lpt.h>
+#include <beige/printer.h>
+#include <beige/prt_devs.h>
 #include "cpu.h"
-#include <86box/prt_papersizes.h>
+#include <beige/prt_papersizes.h>
 
 #define FULL_PAGE 1 /* set if no top/bot margins */
 

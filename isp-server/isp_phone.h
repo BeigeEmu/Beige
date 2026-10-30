@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The status page's phone: a WebSocket from the page, which is
  *             a telephone on isp-server's exchange -- the browser's

@@ -1,4 +1,4 @@
-# 86Box-Next: the PC Card controller against fake cards, I/O space, memory map,
+# Beige: the PC Card controller against fake cards, I/O space, memory map,
 # PIC and timer; and the emulated cards' CIS.  No test framework; each test
 # returns non-zero on failure.
 if(BUILD_TESTING)

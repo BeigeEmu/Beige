@@ -1,5 +1,5 @@
 #!/bin/bash
-# 86Box-Next: isp-server against Linux's own PPP -- pppd and the kernel's
+# Beige: isp-server against Linux's own PPP -- pppd and the kernel's
 # MPPE, Deflate, BSD-Compress and Multilink -- as the guest.  Not run by
 # ctest: it needs root (pppd makes ppp interfaces), pppd, socat, curl,
 # python3 and the kernel's ppp modules.

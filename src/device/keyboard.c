@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          General keyboard driver interface.
  *
@@ -23,13 +23,13 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/machine.h>
-#include <86box/device.h>
-#include <86box/keyboard.h>
-#include <86box/plat.h>
-#include <86box/guest_tools.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/machine.h>
+#include <beige/device.h>
+#include <beige/keyboard.h>
+#include <beige/plat.h>
+#include <beige/guest_tools.h>
+#include <beige/usb_next.h>
 
 #include "cpu.h"
 
@@ -68,7 +68,7 @@ static keyboard_t keyboard_devices[] = {
     { &keyboard_ax_device              },
     { &keyboard_ps2_device             },
     { &keyboard_ps55_device            },
-    { &keyboard_usb_device             },   /* 86Box-Next: KEYBOARD_TYPE_USB */
+    { &keyboard_usb_device             },   /* Beige: KEYBOARD_TYPE_USB */
     { NULL                             }
     // clang-format on
 };
@@ -322,7 +322,7 @@ keyboard_input(int down, uint16_t scan)
                            means we then use the scan code as is, and need to
                            make sure we do not accidentally strip that upper byte */
 
-    /* 86Box Guest Tools: the host pointer is off the guest's display, so the
+    /* Beige Guest Tools: the host pointer is off the guest's display, so the
        keys are the host's. A key let go out there that went down in here
        still reaches the machine, so none stays stuck. */
     if (guest_tools_keyboard_outside() && (down || !recv_key[scan & 0x1ff]))
@@ -409,7 +409,7 @@ keyboard_input(int down, uint16_t scan)
 
     if (override_capture || mouse_capture || guest_tools_keyboard() || !kbd_req_capture || (video_fullscreen && !fullscreen_ui_visible)) {
         recv_key[scan & 0x1ff] = down;
-        /* 86Box-Next: a USB keyboard takes every key (and drops them until
+        /* Beige: a USB keyboard takes every key (and drops them until
            the guest's USB driver drives it). */
         if (keyboard_type == KEYBOARD_TYPE_USB)
             usbn_hid_key(down, scan & 0x1ff);
@@ -649,7 +649,7 @@ keyboard_get_ndev(void)
 void
 keyboard_add_device(void)
 {
-    /* 86Box-Next: a USB keyboard is on the USB controller (usb_hid.c); the
+    /* Beige: a USB keyboard is on the USB controller (usb_hid.c); the
        keyboard controller has none, as on a real machine with only one. */
     if (keyboard_type == KEYBOARD_TYPE_USB)
         return;

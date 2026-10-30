@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Gravis UltraSound emulation.
  *
@@ -35,30 +35,30 @@
 #define HAVE_STDARG_H
 #include <math.h>
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/io.h>
-#include <86box/midi.h>
-#include <86box/nmi.h>
-#include <86box/gameport.h>
-#include <86box/pic.h>
-#include <86box/sound.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/io.h>
+#include <beige/midi.h>
+#include <beige/nmi.h>
+#include <beige/gameport.h>
+#include <beige/pic.h>
+#include <beige/sound.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/snd_ad1848.h>
-#include <86box/snd_sb.h>
-#include <86box/snd_sb_dsp.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/plat_unused.h>
-#include <86box/hdc.h>
-#include <86box/hdc_ide.h>
-#include <86box/log.h>
-#include <86box/isapnp.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/i2c.h>
-#include <86box/filters.h>
+#include <beige/timer.h>
+#include <beige/snd_ad1848.h>
+#include <beige/snd_sb.h>
+#include <beige/snd_sb_dsp.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/log.h>
+#include <beige/isapnp.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/i2c.h>
+#include <beige/filters.h>
 
 #define GUS_PNP_ROM   "roms/sound/gravis/OLDGRAV.ROM" /* Gravis UltraSound PnP ROM, old with MPU401 IRQ */
 #define GUS_PNP_ROM_N "roms/sound/gravis/GRAVIS.ROM" /* Gravis UltraSound PnP ROM, new with no MPU401 IRQ */

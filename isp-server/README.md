@@ -1,14 +1,14 @@
-# ISP-Server (86Box-Next2 ISP)
+# ISP-Server (Beige ISP)
 
 The virtual dial-up ISP and telephone exchange for
-[86Box-Next2](https://github.com/Xeon3D/86Box-Next2)'s emulated modems. A guest
+[Beige](https://github.com/Xeon3D/Beige)'s emulated modems. A guest
 dials in over its modem and gets PPP, an address, DNS and NAT to the
 Internet; modems on the "Telephone network" line get phone numbers and can
 call each other. It runs on its own: on the same PC as the emulator, or
-hosted somewhere others can dial. It is part of the 86Box-Next2 repository,
+hosted somewhere others can dial. It is part of the Beige repository,
 in `isp-server/`, and builds there with the emulator or on its own.
 
-**No support, AI coded:** like the rest of 86Box-Next2, this is written with
+**No support, AI coded:** like the rest of Beige, this is written with
 AI help and comes as it is.
 
 ## What it speaks
@@ -51,16 +51,16 @@ in its log; from then on everyone logs in. The super admin adds **admins**
 ## Running it
 
 - **Windows**: `isp-server.exe` (in this repository's releases and
-  86Box-Next2's). It is a window with the log that minimizes to the
+  Beige's). It is a window with the log that minimizes to the
   notification area.
 - **Linux**: a static binary, no libraries needed:
   `./isp-server --help`.
 - **macOS**: `isp-server` with its libraries beside it, Apple Silicon or
   Intel (built by this repository's `build` workflow).
-- **Docker** (`xeon3d/86box-next-isp`, amd64 and arm64):
+- **Docker** (`xeon3d/beige-isp`, amd64 and arm64):
 
   ```sh
-  docker run -d --name isp -p 2323:2323 -p 2324:2324 -v isp-data:/data xeon3d/86box-next-isp
+  docker run -d --name isp -p 2323:2323 -p 2324:2324 -v isp-data:/data xeon3d/beige-isp
   docker logs isp        # the setup token for the first user
   ```
 
@@ -89,6 +89,6 @@ ctest --test-dir build
 `docker build .` builds the container; `docker build --target linux-binary
 --output out .` gives the static Linux binary instead.
 
-`voice/modem_voice.c` and `include/86box/modem_voice.h` are copies of
-86Box-Next2's (the modems' voice frames, which the exchange and the
+`voice/modem_voice.c` and `include/beige/modem_voice.h` are copies of
+Beige's (the modems' voice frames, which the exchange and the
 browser phone speak): keep them in step with it.

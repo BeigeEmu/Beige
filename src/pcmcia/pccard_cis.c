@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Card Information Structures for the emulated PC Cards: a
  *             builder, the rules a CIS must follow to be read the way the
@@ -39,7 +39,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/pcmcia.h>
+#include <beige/pcmcia.h>
 
 /* ---------------------------------------------------------- building --- */
 

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the SiS 85c496/85c497 chip.
  *
@@ -20,25 +20,25 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/mem.h>
-#include <86box/smram.h>
-#include <86box/io.h>
-#include <86box/pci.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/dma.h>
-#include <86box/nvr.h>
-#include <86box/pic.h>
-#include <86box/plat_unused.h>
-#include <86box/port_92.h>
-#include <86box/hdc_ide.h>
-#include <86box/machine.h>
-#include <86box/chipset.h>
-#include <86box/spd.h>
+#include <beige/mem.h>
+#include <beige/smram.h>
+#include <beige/io.h>
+#include <beige/pci.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/dma.h>
+#include <beige/nvr.h>
+#include <beige/pic.h>
+#include <beige/plat_unused.h>
+#include <beige/port_92.h>
+#include <beige/hdc_ide.h>
+#include <beige/machine.h>
+#include <beige/chipset.h>
+#include <beige/spd.h>
 #ifndef USE_DRB_HACK
-#include <86box/row.h>
+#include <beige/row.h>
 #endif
 
 typedef struct sis_497_io_trap_t {

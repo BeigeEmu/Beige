@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             A PCI USB 2.0 host controller card: an Enhanced Host Controller
  *             (EHCI 1.0) for high-speed devices with a UHCI companion for
@@ -51,14 +51,14 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/dma.h>
-#include <86box/pci.h>
-#include <86box/timer.h>
-#include <86box/plat_unused.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/pci.h>
+#include <beige/timer.h>
+#include <beige/plat_unused.h>
+#include <beige/usb_next.h>
 
 #define EHCI_PORTS 2   /* root ports */
 

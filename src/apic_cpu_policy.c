@@ -1,18 +1,18 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM PC
  *          systems and compatibles.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Copyright 2026 skiretic.
  */
 #include <stdint.h>
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/chipset.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/chipset.h>
 
 static uint8_t apic_cpu_lapic_ioapic_policy;
 

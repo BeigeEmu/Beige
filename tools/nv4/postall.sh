@@ -2,11 +2,11 @@
 # postall.sh -- POST every RIVA TNT/TNT2 model on a disk-less VM and keep
 # a screenshot of each video BIOS banner and of the BIOS screen after it.
 #   TNT_DIR=<vm> postall.sh [device:model ...]
-# The VM's 86box.cfg.orig is the template (its [Video] gfxcard line is
-# replaced); 86box.cfg is restored from it at the end.
+# The VM's beige.cfg.orig is the template (its [Video] gfxcard line is
+# replaced); beige.cfg is restored from it at the end.
 T="bash $(dirname "$0")/tnt.sh"
 W=${TNT_DIR:?set TNT_DIR}
-CFG="$W/86box.cfg"
+CFG="$W/beige.cfg"
 [ -f "$CFG.orig" ] || cp "$CFG" "$CFG.orig"
 declare -A NAME=(
     [nv4_tnt_pci]="nVIDIA RIVA TNT (NV4) PCI"
@@ -34,7 +34,7 @@ for item in $LIST; do
     $T shot "p_${model}_a"
     sleep 9
     $T shot "p_${model}_b"
-    grep -h "nv4: nVIDIA" "$W/86box.log" | tail -1
+    grep -h "nv4: nVIDIA" "$W/beige.log" | tail -1
     $T stop
     for i in $(seq 1 30); do [ "$($T running)" = "0" ] && break; sleep 0.5; done
 done

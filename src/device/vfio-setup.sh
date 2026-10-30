@@ -1,11 +1,11 @@
 #!/bin/sh
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          Script for preparing PCI devices for VFIO passthrough as root.
 #
@@ -127,7 +127,7 @@ for loc in "$@"; do
 done
 
 # Let the process lock guest memory for DMA, only ever raising the limit,
-# unless it is gone, such as when this is run by hand after 86Box was closed.
+# unless it is gone, such as when this is run by hand after Beige was closed.
 if [ -d "/proc/$pid" ]; then
     cur=$(prlimit --pid "$pid" --memlock --output SOFT --noheadings --raw 2> /dev/null) || cur=0
     if [ "$cur" != unlimited ] && [ "$cur" -lt "$memlock" ] 2> /dev/null; then
@@ -135,13 +135,13 @@ if [ -d "/proc/$pid" ]; then
     fi
 fi
 
-# Tell whoever ran this by hand what to do next. 86Box, which needs no telling,
+# Tell whoever ran this by hand what to do next. Beige, which needs no telling,
 # is the parent when it runs this, as pkexec replaces itself with the script.
 if [ $fail -eq 0 ] && [ "$PPID" != "$pid" ]; then
     if [ -d "/proc/$pid" ]; then
         echo "Setup complete, you can now hard reset the machine."
     else
-        echo "Setup complete, you can now restart 86Box."
+        echo "Setup complete, you can now restart Beige."
     fi
 fi
 

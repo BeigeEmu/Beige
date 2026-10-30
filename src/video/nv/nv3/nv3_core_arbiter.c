@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          The insane NV3 MMIO arbiter.
  *          Writes to ALL sections of the GPU based on the write position
@@ -26,14 +26,14 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/rom.h> // DEPENDENT!!!
-#include <86box/video.h>
-#include <86box/nv/vid_nv.h>
-#include <86box/nv/vid_nv3.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/rom.h> // DEPENDENT!!!
+#include <beige/video.h>
+#include <beige/nv/vid_nv.h>
+#include <beige/nv/vid_nv3.h>
 
 // Gets a register...
 // move this somewhere else when we have more models

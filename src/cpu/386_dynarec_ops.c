@@ -9,9 +9,9 @@
 #    define INFINITY (__builtin_inff())
 #endif
 
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/timer.h>
+#include <beige/timer.h>
 #include "x86.h"
 #include "x86_ops.h"
 #include "x86seg_common.h"
@@ -19,14 +19,14 @@
 #include "x87_sf.h"
 #include "x87.h"
 #include "x86_flags.h"
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/nmi.h>
-#include <86box/pic.h>
-#include <86box/gdbstub.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/nmi.h>
+#include <beige/pic.h>
+#include <beige/gdbstub.h>
 #include "codegen.h"
-#include <86box/plat_unused.h>
-#include <86box/plat_fallthrough.h>
+#include <beige/plat_unused.h>
+#include <beige/plat_fallthrough.h>
 
 #define CPU_BLOCK_END() cpu_block_end = 1
 

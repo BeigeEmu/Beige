@@ -38,7 +38,7 @@ LASTDRIVE=Z
 
 For Sony/Creative use `/B:230`, `/B:250`, `/B:270`, or `/B:290` to match the
 selected address. For DMA on the Sony adapter, configure DMA 3
-in 86Box and use `/M:D /T:3` **in that order** after the other options:
+in Beige and use `/M:D /T:3` **in that order** after the other options:
 
 ```dos
 DEVICE=C:\SLCD.SYS /D:SONYCD /B:340 /V /M:D /T:3
@@ -234,7 +234,7 @@ must be disabled in the ptraced test environment. These are protocol and
 software integration checks, not physical-hardware validation.
 
 ```sh
-cmake --build build --target 86Box sony_cdrom_tests
+cmake --build build --target Beige sony_cdrom_tests
 ctest --test-dir build -R '^SonyTest\.' --output-on-failure
 ```
 
@@ -257,7 +257,7 @@ other prepared disks. Paths and drivers are supplied explicitly:
 
 ```sh
 python3 tests/cdrom/sony_slcd_smoke.py \
-  --emulator /path/to/build/src/86Box \
+  --emulator /path/to/build/src/Beige \
   --dos-image /path/to/pb430-dos.img --nvr /path/to/pb430.nvr \
   --roms /path/to/roms --output /tmp/sony-matrix \
   --driver 1.27a=/path/to/1.27a/SLCD.SYS \

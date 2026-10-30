@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             TouchMaster key generator: programs the Midway Dolphin I/O
  *             board's U9 chip and Abyss key as the game's own factory flow
@@ -28,9 +28,9 @@
 #include <vector>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/dolphin_keygen.h>
-#include <86box/dolphin_io.h>
+#include <beige/beige.h>
+#include <beige/dolphin_keygen.h>
+#include <beige/dolphin_io.h>
 }
 
 DolphinKeyDialog::DolphinKeyDialog(QWidget *parent)

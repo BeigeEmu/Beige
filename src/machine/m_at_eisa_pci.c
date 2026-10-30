@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Machines with both PCI and EISA.
  *
@@ -33,27 +33,27 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/flash.h>
-#include <86box/pci.h>
-#include <86box/timer.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/fdc_ext.h>
-#include <86box/hdc.h>
-#include <86box/sio.h>
-#include <86box/chipset.h>
-#include <86box/eisa.h>
-#include <86box/esc.h>
-#include <86box/scsi_aic7xxx.h>
-#include <86box/machine.h>
-#include <86box/rom.h>
-#include <86box/keyboard.h>
-#include <86box/thread.h>
-#include <86box/network.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/flash.h>
+#include <beige/pci.h>
+#include <beige/timer.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/fdc_ext.h>
+#include <beige/hdc.h>
+#include <beige/sio.h>
+#include <beige/chipset.h>
+#include <beige/eisa.h>
+#include <beige/esc.h>
+#include <beige/scsi_aic7xxx.h>
+#include <beige/machine.h>
+#include <beige/rom.h>
+#include <beige/keyboard.h>
+#include <beige/thread.h>
+#include <beige/network.h>
 #include "cpu.h"
 
 static const device_config_t at_54tdp_config[] = {

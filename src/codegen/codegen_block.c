@@ -2,11 +2,11 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/mem.h>
-#include <86box/plat_unused.h>
-#include <86box/timer.h>
+#include <beige/mem.h>
+#include <beige/plat_unused.h>
+#include <beige/timer.h>
 
 #include "x86.h"
 #include "x86_flags.h"

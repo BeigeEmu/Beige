@@ -1,21 +1,25 @@
-# 86Box-Next2
+# Beige
 
 A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 
-- `origin` is `Xeon3D/86Box-Next2` (successor of `Xeon3D/86Box-Next`, which still has the old recompiler); `upstream` is 86Box/86Box (fetch only, push disabled).
-- `.github/workflows/sync-upstream.yml` merges upstream `master` into ours once a week (Mondays);
-  conflicts are reported as an issue in this repo.
+- Beige was 86Box-Next2 until 2026-10-30 (and `Xeon3D/86Box-Next` before that, which still has the
+  old recompiler). Its repository is `Xeon3D/Beige` (remote `beige`; `origin` is still the old
+  `Xeon3D/86Box-Next2`); `upstream` is 86Box/86Box (fetch only, push disabled).
+- Every "86Box" became "Beige" on 2026-10-30 -- names, paths (`src/include/beige/`), `beige.cfg`
+  (an old `86box.cfg` is not read), guest-visible hardware IDs (`BEIGE` disks, CD-ROMs...), the exe
+  `Beige.exe` -- but for copyright lines and credit to 86Box. Upstream is no longer merged
+  (sync-upstream.yml is gone; the last merge was 86Box@00341f173, 2026-10-28): port fixes by hand.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
-  explicitly asks for that specific submission. All PRs target `Xeon3D/86Box-Next2`.
+  explicitly asks for that specific submission. All PRs target `Xeon3D/Beige`.
 
 ## Fork additions
 - Elo TouchSystems SmartSet serial touchscreen (`src/device/mouse_elo_touchscreen.c`),
   ported from [PeepeeBox](https://github.com/Xeon3D/PeepeeBox).
-- Branded "86Box-Next2" via `EMU_DISPLAY_NAME`; `EMU_NAME` stays "86Box" for paths
-  and guest-visible hardware IDs. Use `EMU_DISPLAY_NAME` for anything users read.
-  The exe is `86Box-Next2.exe` (`OUTPUT_NAME`; it was `86Box-Next.exe` up to 2026-10-25).
-  The `/* 86Box-Next: ... */` comments marking the fork's changes keep the old name.
-- No global config: every setting lives in the machine's own `86box.cfg`
+- `EMU_NAME` and `EMU_DISPLAY_NAME` are both "Beige" (the latter was "86Box-Next2"); use
+  `EMU_DISPLAY_NAME` for anything users read. The exe is `Beige.exe` (`OUTPUT_NAME`; it was
+  `86Box-Next2.exe` until 2026-10-30, `86Box-Next.exe` until 2026-10-25). The fork's changes are
+  marked `/* Beige: ... */`.
+- No global config: every setting lives in the machine's own `beige.cfg`
   (`config.c`; `global_cfg_path` is `cfg_path`, so upstream's `config_save_global_setting()`
   rewrites one key of that file); the optional VM Manager's `vmm.ini` (its machine list) sits
   next to it. Upstream's global sections share the file: `[General]` (language, colour scheme)
@@ -74,7 +78,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   high-bandwidth endpoints included; no siTDs -- full-speed devices use the companion),
   high-speed devices shown at full speed on USB 1.1 ports (`usb_speed.c`) -- the
   VMware-style connect prompt and USB menu in `src/qt/qt_usb_manager.cpp`, and an
-  activity trace (USB menu / BOX86NEXT_USB_TRACE=1) to usb_trace.txt. The PIIX3's and PIIX4's own USB
+  activity trace (USB menu / BEIGE_USB_TRACE=1) to usb_trace.txt. The PIIX3's and PIIX4's own USB
   functions (82371SB function 2, 8086:7020 rev 01h; 82371AB/EB 8086:7112) are this UHCI too
   (`uhci_onboard_create()`, made by `intel_piix.c` for types 3 and 4; the other southbridges go
   through `usb_chipset.c`, below): its PCI space through `uhci_pci_read/write`, its interrupt on PIRQD
@@ -138,7 +142,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   keyboard (configured, endpoint polled in the last 500 ms, `hid_frame()`); the mouse takes the motion
   when polled. SET_REPORT LEDs go to `keyboard_update_states()`.
   Tests: `tests/usb/usb_hid_test.c` (Usb.hid). Linux: the device nodes are
-  root's, so passthrough needs `src/unix/assets/70-86box-usb-passthrough.rules` (`uaccess` for every
+  root's, so passthrough needs `src/unix/assets/70-beige-usb-passthrough.rules` (`uaccess` for every
   USB device; installed in lib/udev/rules.d, by hand in /etc/udev/rules.d); a LIBUSB_ERROR_ACCESS
   open says so, naming the node.
   The other southbridges' USB (2026-10-27): upstream's wiring as it is -- the `via_pipc.c`, `ali1543.c`,
@@ -191,7 +195,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (keys, migration). `usb.h` and
   `usb_legacy.c` are KEEP_OURS (usb_chipset.c implements that API: a southbridge change upstream that
   needs a new usb.h call fails to build here until ported). Upstream's other USB edits (keyboard.c,
-  mouse.c, config.c, 86box.c, the Qt pages, src/CMakeLists.txt) still conflict once and are merged by hand.
+  mouse.c, config.c, beige.c, the Qt pages, src/CMakeLists.txt) still conflict once and are merged by hand.
   VIA 586B/596A/596B/686A/686B (two UHCIs on the 686: the first made takes the ports;
   `uhci_set_present(0)` on the owner moves them, devices and all, to the other -- `usbn_move_root()`),
   ALi M1543/C (M5237, NDP 2 or 3), SiS 5571/5582/5595 (7001), SMSC SLC90E66 (`intel_piix.c` type 5, nPIRQD,
@@ -298,7 +302,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 - isp-server (`isp-server/`, part of this repository: it was the `Xeon3D/ISP-Server` submodule
   until 2026-10-30, when its history was merged in -- that repo is no longer used; its own exe and
   tests in `isp-server/tests/`; the emulator does not link it): the virtual ISP and telephone
-  exchange modems reach over the network. Commit its changes here like any other. It carries its own copies of `modem_voice.c` (`voice/`) and `modem_voice.h` (`include/86box/`):
+  exchange modems reach over the network. Commit its changes here like any other. It carries its own copies of `modem_voice.c` (`voice/`) and `modem_voice.h` (`include/beige/`):
   keep them in step with `src/char/modem_voice.c` and its header.
   `isp_srv.c` is the server (listeners, exchange, .ini; start/stop for in-process tests),
   `isp_server.c` only its command line, `isp_ui.h` its face: on Windows (`isp_ui_win.c`, a WIN32
@@ -307,7 +311,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   WM_CLOSE (plain `taskkill`) stops the server cleanly, `--minimized` (or a "Run: Minimized"
   shortcut) starts in the tray, usage/errors go to the parent console or a message box, and with
   stdout redirected to a file the log goes there too; elsewhere (`isp_ui_term.c`) the terminal. A
-  connection opening with `86BOX-EXCHANGE 1 ` is the exchange's (REGISTER / DIAL / ANSWER, see
+  connection opening with `BEIGE-EXCHANGE 1 ` is the exchange's (REGISTER / DIAL / ANSWER, see
   `isp_srv.h`): numbers from 555-0101 (the one asked for if free), a dial rings the line whose
   number it is or ends with (prefixes), RINGING/CONNECT/BUSY/NOANSWER/UNKNOWN, the answer's
   connection handed to the caller's thread and bridged; other numbers reach the ISP (switchable;
@@ -354,7 +358,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the exe (`--config`; `isp_config.c` has the words). `isp-server/` builds on its own too
   (`cmake -S isp-server`; Linux, macOS, Windows/MSYS2), its `Dockerfile` (context: `isp-server/`;
   Alpine, libslirp built static, tests run, a static musl `--target linux-binary` too; image
-  `xeon3d/86box-next-isp`, amd64+arm64); release.yml builds it for macOS and Linux (its old
+  `xeon3d/beige-isp`, amd64+arm64); release.yml builds it for macOS and Linux (its old
   standalone build.yml went with the submodule). WSL's Ubuntu
   has docker, pppd and the build deps; root via `wsl -u root`. Tests: `isp-server/tests/` (framing,
   PPP automaton, sessions and controls through libslirp to host sockets, every auth method end to
@@ -398,7 +402,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   88emuPlayer's artwork without the playlist (`src/qt/soundcanvas/*.png`, 2x, generated from
   88emu's assets; SVG faces pre-rendered to PNG -- the dynamic Qt has no Svg module), its
   controls and key bindings in the skin's 612 x 187 dp. Tests: `tests/soundcanvas/`
-  (SoundCanvas.emu88; board tests need `BOX86NEXT_SC_ROMS`).
+  (SoundCanvas.emu88; board tests need `BEIGE_SC_ROMS`).
 - Settings > Machine shows each board's BIOS vendor (Award, AMI, Phoenix, MR BIOS, IBM, Compaq,
   in-house OEM BIOSes...; boards with selectable BIOSes list the default first) from
   `src/machine/machine_bios_vendor.c`, generated by `tools/machine-bios-vendors.py <rig dir>`
@@ -444,7 +448,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   rebuilds the status bar. A new icon group needs a key there and a name in `iconGroupName()`.
   Preferences OK replaces `MachineStatus`; `adoptMenus()` carries the PC Card/USB/modem/Sound
   Canvas hooks over (they were lost before).
-- 86Box Guest Tools (Settings > Integration, `guest_tools_enabled` in `[Other peripherals]`,
+- Beige Guest Tools (Settings > Integration, `guest_tools_enabled` in `[Other peripherals]`,
   any machine, hard reset; device `guest_tools` with `pointer` and `clipboard` options): our own
   VMware Tools-like integration -- no VMware backdoor. `src/device/guest_tools.c` is a two-port channel
   at 86B0h (`guest_tools_proto.h`, shared with the agents: command port reads "86BX", the data port is
@@ -460,25 +464,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   capture". The keyboard follows the pointer: off the guest's display (`guest_tools_keyboard_outside()`)
   `keyboard_input()` drops new presses (releases of keys down in the guest still pass), the Windows
   low-level hook and the Qt key filter let the host have the keys, and `GuestTools::poll()` hands
-  the focus to another 86Box-Next2 window (same exe name) under the pointer -- only between machines,
-  and without raising it: it posts that window a registered message ("86Box-Next2.GuestTools.TakeFocus")
+  the focus to another Beige window (same exe name) under the pointer -- only between machines,
+  and without raising it: it posts that window a registered message ("Beige.GuestTools.TakeFocus")
   after AllowSetForegroundWindow, and the window's `FocusFilter` (a native event filter) takes the
   foreground itself while adding SWP_NOZORDER to its WM_WINDOWPOSCHANGING for 250 ms. Clipboard: UTF-16 text, LF line ends, 1 MB; `src/qt/qt_guesttools.cpp` keeps a
   snapshot of the host clipboard for the emulation thread and drops its own echoes. Agents in
   `guest-tools/` (built in WSL: `wsl -e sh guest-tools/build.sh` -> `guest-tools/out/`
-  86BOXGT.EXE, a 1.44 MB floppy image and an ISO): `windows/gtagent.c`, one Win32 exe for
+  BEIGEGT.EXE, a 1.44 MB floppy image and an ISO): `windows/gtagent.c`, one Win32 exe for
   Windows 95 / NT 4.0 and later, no C runtime (KERNEL32/USER32/ADVAPI32/SHELL32/WINMM only,
   subsystem 4.0), tray icon, `/install` (copies itself to the Windows directory + Run key) /
   `/uninstall` / `/quiet`; stops following when a program confines the pointer (ClipCursor) --
   but not for a clip that came only after the primary button went down: Windows' move/size loop
   clips the cursor while a window is dragged (both agents; the UI also releases a button pressed
   under Guest Tools the Guest Tools way, `guestToolsHeld`, so a release never captures).
-  Tools > "Install 86Box Guest Tools..." (`GuestTools::insertMedia()`): the images are built in
+  Tools > "Install Beige Guest Tools..." (`GuestTools::insertMedia()`): the images are built in
   (`src/qt/guesttools.qrc` from `guest-tools/images/`, committed: build.sh writes them with fixed
   dates/serial so they only change with the tools; Q_INIT_RESOURCE is needed -- `ui` is a static
-  library), written to `<global data dir>/guest-tools/86box-guest-tools-<md5 prefix>.iso|img`
+  library), written to `<global data dir>/guest-tools/beige-guest-tools-<md5 prefix>.iso|img`
   and mounted in the first CD-ROM drive (else the first floppy, write-protected); with the tools
-  off it only says to turn them on in Settings first. The CD carries AUTORUN.INF (open=86BOXGT.EXE).
+  off it only says to turn them on in Settings first. The CD carries AUTORUN.INF (open=BEIGEGT.EXE).
   Installing from a disk: the Win32 agent stops a running agent and waits for its process, clears
   the read-only bit a CD copy carries, copies, then starts the installed copy and exits; GTWIN keeps
   running itself (Windows 3.x would take the installed copy for a second instance of the disk's
@@ -501,7 +505,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   clipboard holds local files (`hostFiles`, from `QMimeData::urls()`); `FILE_READ` reads 64 KB
   chunks from a snapshot taken at that moment (`GuestTools::filesList()`, emulation thread). The
   Win32 agent offers CF_HDROP with delayed rendering and only copies the files into
-  `%TEMP%\86BOXGT\<tick>` on WM_RENDERFORMAT (the previous copy is deleted then; the folder is
+  `%TEMP%\BEIGEGT\<tick>` on WM_RENDERFORMAT (the previous copy is deleted then; the folder is
   emptied at agent start); names are made safe there (no `..`, bad characters -> `_`). Guest to
   host: a CF_HDROP on the guest clipboard starts an upload thread (FILES_BEGIN / FILE_ADD / FILE_WRITE
   with REP OUTSD / FILES_END) into `<global data dir>/guest-tools/clipboard/<pid>-<n>` (the UI checks
@@ -526,13 +530,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the emulator log (`gt_log()` in the agent). debug_cmd `gt files a|b` (stand-in host clipboard
   files; the guest's files are logged, not put on the host clipboard), `gt drag a|b` / `gt drop` /
   `gt dragleave`; a drag out in debug mode logs the files instead of starting a QDrag.
-  Versions: `src/include/86box/guest_tools_version.h` (1.1.<revision>, shared by both agents and the
+  Versions: `src/include/beige/guest_tools_version.h` (1.1.<revision>, shared by both agents and the
   emulator); `guest-tools/bump-revision.py`, run by build.sh, raises the revision when the agents'
   sources hash differently from `guest-tools/images/SOURCES` (commit both with the images). The
   version is in each EXE's VERSIONINFO, the About box and the tray tooltip, and goes in HELLO (u32
   after the caps; older agents send none -> 1); `guest_tools_agent_version()` gives it to the UI,
-  which names the Tools menu item "Install 86Box Guest Tools 1.1.N..." or, for an older agent,
-  "Update 86Box Guest Tools (old -> new)..." (`GuestTools::updateInstallAction()`); `gt state`
+  which names the Tools menu item "Install Beige Guest Tools 1.1.N..." or, for an older agent,
+  "Update Beige Guest Tools (old -> new)..." (`GuestTools::updateInstallAction()`); `gt state`
   logs it. Raise the minor version by hand for new features.
 - STB video cards from STB's own release BIOSes (in `F:\Claude\Roms`, untracked; not the 86Box ROM set):
   - S3 ViRGE/MX (86C260, 5333:8C01), STB Symmetry 3D (`vid_s3_virge.c`, `S3_VIRGEMX`: the GX2
@@ -667,17 +671,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
   `NEW_DYNAREC=OFF` must be reconfigured. Releases up to 2.1.5.1 (Xeon3D/86Box-Next) used the old one.
-- Upstream's CI workflows and Dependabot are disabled/removed in this repo; only
-  `sync-upstream.yml` runs, and `release.yml` when run by hand.
+- Upstream's CI workflow files are still here (`cmake_*`, `codeql_*`...; disabled on the old
+  86Box-Next2 repo, live on Beige); `release.yml` runs when run by hand.
 - Build number in the title bar / About box: `.build-number` (git-ignored, repo root)
   holds the last successful build; `cmake/NextBuildNumber.cmake` bumps it on every
   successful link, so a no-change build still relinks with the next number.
   `LatestVersions/` (repo root, git-ignored) always holds the newest build: after every build the
   `latest_versions` target (`cmake/LatestVersions.cmake`, option `LATEST_VERSIONS`: on for Qt builds
-  on Linux and static Qt builds on Windows) replaces `86Box-Next2-<os>.tar.gz|zip` and
+  on Linux and static Qt builds on Windows) replaces `Beige-<os>.tar.gz|zip` and
   `isp-server-<os>.tar.gz|zip` (stripped exe + COPYING) and writes `BUILD.txt` (build number, commits).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
-  "86Box-Next2 7.0 - Release 1" (the About box and the log keep the build number too). It is
+  "Beige 7.0 - Release 1" (the About box and the log keep the build number too). It is
   read from the environment on every build, so the next build without it is a plain build
   again. Every release (since 3.1, all platforms upstream releases for): commit, tag `release-N`
   and push it, then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>
@@ -693,13 +697,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`isp-server.exe` in `Latest`). `tools/make-release.sh N` still makes a local Windows-only release.
 
 ## Layout and the staged rig
-`F:\Claude\86Box-Next2` is this repository (the old 86Box-Next clone, with the old recompiler,
-is `F:\Claude\86Box-Next\86box`); `F:\Claude\86Box-Next2\Latest` (`Latest/` in the repo root,
+`F:\Claude\86Box-Next2` is this repository (the folder kept its old name; the old 86Box-Next clone,
+with the old recompiler, is `F:\Claude\86Box-Next\86box`); `F:\Claude\86Box-Next2\Latest` (`Latest/` in the repo root,
 git-ignored) holds the owner's test rigs, one folder per guest OS (`Windows 98 SE` -- the PCMCIA/USB
 machine; its Windows asks for a network login at boot, and runs ScanDisk at boot after
 an exit without a Windows shutdown: Enter for both -- `MS-DOS`, `OS2 Warp 3`, ...),
 each with the newest build. `tools/stage-rig.sh` replaces only the exe (plus DLLs for a
-dynamic build) in every rig folder holding an `86box.cfg` or an exe; a rig's
+dynamic build) in every rig folder holding a `beige.cfg`, an `86box.cfg` or an exe; a rig's
 `roms/` gains the files of the global ROM set it lacks, and is only refreshed with `--update-roms`.
 The global ROM set is `F:\Claude\Roms` (`$NEXT_ROMS`, default `../Roms`): a clone of Xeon3D/roms
 (the 86Box set plus the NVIDIA BIOSes) with 86Box/roms as `upstream` -- to take upstream's new ROMs,
@@ -707,9 +711,11 @@ The global ROM set is `F:\Claude\Roms` (`$NEXT_ROMS`, default `../Roms`): a clon
 pushed, everything else of ours (the old ROMS-EXTRA: STB, Savage, Permedia 2, Alliance, NV3;
 MegaPPBox's `megatouch`; the Sound Canvas/MT-32 dumps). New ROMs go there, never into a rig only.
 Leave the rigs' ROMs alone unless strictly necessary. **Never delete
-anything else in the rigs** -- `86box.cfg`, `nvr/` and disk images are theirs.
-Restage after every change; it refuses while 86Box-Next2 (or an old 86Box-Next.exe) is running
-from a rig, and removes a rig's old `86Box-Next.exe` once `86Box-Next2.exe` is in.
+anything else in the rigs** -- `beige.cfg` / `86box.cfg`, `nvr/` and disk images are theirs.
+Beige reads only `beige.cfg`: a rig still holding only `86box.cfg` starts blank until the owner
+renames it. Restage after every change; it refuses while Beige (or an old 86Box-Next2.exe /
+86Box-Next.exe) is running from a rig, and removes a rig's `86Box-Next.exe` once `Beige.exe` is in
+(`86Box-Next2.exe` stays: it still reads `86box.cfg`).
 
 ## Building (Windows)
 Static (the default, and what gets staged): MSYS2 UCRT64 with `qt6-static`, `libtiff`,

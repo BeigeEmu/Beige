@@ -1,13 +1,13 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Debug device for assisting in unit testing.
- *          See doc/specifications/86box-unit-tester.md for more info.
+ *          See doc/specifications/beige-unit-tester.md for more info.
  *          If modifying the protocol, you MUST modify the specification
  *          and increment the version number.
  *
@@ -23,11 +23,11 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/plat.h>
-#include <86box/unittester.h>
-#include <86box/video.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/plat.h>
+#include <beige/unittester.h>
+#include <beige/video.h>
 
 enum fsm1_value {
     UT_FSM1_WAIT_8,
@@ -63,7 +63,7 @@ struct unittester_state {
     uint16_t iobase_port;
 
     /* Trigger port finite state machines */
-    /* FSM1: "86Box" string detection */
+    /* FSM1: detection of the guest test programs' unlock string, "86Box" (kept: guests send it) */
     enum fsm1_value fsm1;
     /* FSM2: IOBASE port selection, once trigger is activated */
     enum fsm2_value fsm2;
@@ -587,7 +587,7 @@ unittester_init(UNUSED(const device_t *info))
 
     io_sethandler(unittester.trigger_port, 1, NULL, NULL, NULL, unittester_trigger_write, NULL, NULL, NULL);
 
-    unittester_log("[UT] 86Box Unit Tester initialised\n");
+    unittester_log("[UT] Beige Unit Tester initialised\n");
 
     return &unittester; /* Dummy non-NULL value */
 }
@@ -606,14 +606,14 @@ unittester_close(UNUSED(void *priv))
         unittester_screen_buffer = NULL;
     }
 
-    unittester_log("[UT] 86Box Unit Tester closed\n");
+    unittester_log("[UT] Beige Unit Tester closed\n");
 }
 
 static const device_config_t unittester_config[] = {
   // clang-format off
     {
         .name           = "exit_enabled",
-        .description    = "Enable 0x04 \"Exit 86Box\" command",
+        .description    = "Enable 0x04 \"Exit Beige\" command",
         .type           = CONFIG_BINARY,
         .default_int    = 1,
         .default_string = NULL,
@@ -627,7 +627,7 @@ static const device_config_t unittester_config[] = {
 };
 
 const device_t unittester_device = {
-    .name          = "86Box Unit Tester",
+    .name          = "Beige Unit Tester",
     .internal_name = "unittester",
     .flags         = DEVICE_ISA,
     .local         = 0,

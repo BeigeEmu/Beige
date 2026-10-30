@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Support for CHD images via libchdr.
  *
@@ -46,16 +46,16 @@
 #include <libchdr/bitstream.h>
 #include <libchdr/macros.h>
 
-#include <86box/86box.h>
-#include <86box/log.h>
-#include <86box/nvr.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/bswap.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_image.h>
-#include <86box/cdrom_image_viso.h>
-#include <86box/plat_dynld.h>
+#include <beige/beige.h>
+#include <beige/log.h>
+#include <beige/nvr.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/bswap.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_image.h>
+#include <beige/cdrom_image_viso.h>
+#include <beige/plat_dynld.h>
 
 #undef CD_TRACK_AUDIO
 #undef CD_TRACK_MODE2

@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The PC Card menu, behind the PC Card icon in the status bar:
  *             put any card into either socket, or take it out, while the

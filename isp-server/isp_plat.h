@@ -1,9 +1,9 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The virtual ISP's few needs from the host: a thread, a lock,
  *             a wake-up event and a monotonic clock.  Kept apart from
- *             86Box's own thread layer so that isp-server.exe links the core
+ *             Beige's own thread layer so that isp-server.exe links the core
  *             without the emulator.
  *
  *             Released under the GNU General Public License version 2 or

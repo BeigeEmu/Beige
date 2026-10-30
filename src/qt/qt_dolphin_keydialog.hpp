@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             TouchMaster key generator: programs the Midway Dolphin I/O
  *             board's U9 chip and Abyss key for a serial number, country

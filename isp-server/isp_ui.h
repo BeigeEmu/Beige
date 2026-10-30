@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             isp-server's face.  On Windows a log window that minimizes to
  *             the notification area (isp_ui_win.c); elsewhere the terminal

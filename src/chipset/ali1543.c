@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the ALi M1543 Desktop South Bridge.
  *
@@ -19,35 +19,35 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/io.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/io.h>
 
-#include <86box/apm.h>
-#include <86box/dma.h>
-#include <86box/ddma.h>
-#include <86box/hdc_ide.h>
-#include <86box/hdc_ide_sff8038i.h>
-#include <86box/keyboard.h>
-#include <86box/mem.h>
-#include <86box/nmi.h>
-#include <86box/nvr.h>
-#include <86box/pci.h>
-#include <86box/pic.h>
-#include <86box/plat_unused.h>
-#include <86box/plat_fallthrough.h>
-#include <86box/port_92.h>
-#include <86box/sio.h>
-#include <86box/smbus.h>
-#include <86box/usb.h>
+#include <beige/apm.h>
+#include <beige/dma.h>
+#include <beige/ddma.h>
+#include <beige/hdc_ide.h>
+#include <beige/hdc_ide_sff8038i.h>
+#include <beige/keyboard.h>
+#include <beige/mem.h>
+#include <beige/nmi.h>
+#include <beige/nvr.h>
+#include <beige/pci.h>
+#include <beige/pic.h>
+#include <beige/plat_unused.h>
+#include <beige/plat_fallthrough.h>
+#include <beige/port_92.h>
+#include <beige/sio.h>
+#include <beige/smbus.h>
+#include <beige/usb.h>
 
-#include <86box/acpi.h>
+#include <beige/acpi.h>
 
-#include <86box/chipset.h>
-#include <86box/flash.h>
-#include <86box/machine.h>
+#include <beige/chipset.h>
+#include <beige/flash.h>
+#include <beige/machine.h>
 
 typedef struct ali1543_t {
     uint8_t mirq_states[8];

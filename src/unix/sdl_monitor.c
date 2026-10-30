@@ -6,12 +6,12 @@
 #include <limits.h>
 #include <unistd.h>
 
-#include <86box/86box.h>
-#include <86box/plat.h>
-#include <86box/plat_dynld.h>
-#include <86box/cdrom.h>
-#include <86box/version.h>
-#include <86box/video.h>
+#include <beige/beige.h>
+#include <beige/plat.h>
+#include <beige/plat_dynld.h>
+#include <beige/cdrom.h>
+#include <beige/version.h>
+#include <beige/video.h>
 
 #include "sdl_monitor.h"
 

@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Settings > Modems: the modems on the COM ports (the same choice as
  *             Ports > Serial ports, kept in step with it), the internal modem

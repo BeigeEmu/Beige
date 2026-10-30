@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Program settings UI module.
  *
@@ -25,27 +25,27 @@
 #include "ui_qt_mainwindow.h"
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/keyboard.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/device.h>
-#include <86box/mouse.h>
-#include <86box/video.h>
-#include <86box/timer.h>
-#include <86box/fdd.h>
-#include <86box/usb_next.h>
-#include <86box/hdd.h>
-#include <86box/hdc.h>
-#include <86box/sound.h>
-#include <86box/scsi.h>
-#include <86box/pcmcia.h>
-#include <86box/scsi_device.h>
-#include <86box/hdc_ide.h>
-#include <86box/lpt.h>
-#include <86box/serial.h>
-#include <86box/midi.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/keyboard.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/device.h>
+#include <beige/mouse.h>
+#include <beige/video.h>
+#include <beige/timer.h>
+#include <beige/fdd.h>
+#include <beige/usb_next.h>
+#include <beige/hdd.h>
+#include <beige/hdc.h>
+#include <beige/sound.h>
+#include <beige/scsi.h>
+#include <beige/pcmcia.h>
+#include <beige/scsi_device.h>
+#include <beige/hdc_ide.h>
+#include <beige/lpt.h>
+#include <beige/serial.h>
+#include <beige/midi.h>
 }
 
 #include <QStackedWidget>
@@ -100,7 +100,7 @@ static const QVector<PagedDialog::Page> settingsPages = {
     { "Other removable devices", "other_removable_devices" },
     { "Other peripherals",       "other_peripherals"       },
     { "Modems",                  "modem"                   },
-    { "Integration",             "86Box-green"             },
+    { "Integration",             "Beige-green"             },
 };
 
 Settings *Settings::settings = nullptr;
@@ -284,7 +284,7 @@ Settings::ensurePage(int index)
             break;
 
         case PAGE_MODEMS:
-            /* 86Box-Next: the COM ports' modems (Ports' choice) and the
+            /* Beige: the COM ports' modems (Ports' choice) and the
                internal modem (Other peripherals'). */
             ensurePage(PAGE_PORTS);
             ensurePage(PAGE_OTHER);
@@ -301,7 +301,7 @@ Settings::ensurePage(int index)
                 placePage(PAGE_OTHER, otherPeripherals);
                 connect(machine, &SettingsMachine::currentMachineChanged, otherPeripherals,
                         &SettingsOtherPeripherals::onCurrentMachineChanged);
-                /* 86Box-Next: Input offers the USB keyboard and mouse only with a USB controller. */
+                /* Beige: Input offers the USB keyboard and mouse only with a USB controller. */
                 connect(otherPeripherals, &SettingsOtherPeripherals::usbCardChanged, this, [this] {
                     if (input != nullptr)
                         input->onUsbCardChanged();
@@ -309,7 +309,7 @@ Settings::ensurePage(int index)
                 });
                 if (machineId != ::machine)
                     otherPeripherals->onCurrentMachineChanged(machineId);
-                /* 86Box-Next: the Modems and Integration pages are rows of
+                /* Beige: the Modems and Integration pages are rows of
                    Other peripherals', saved with it. */
                 placePage(PAGE_INTEGRATION, otherPeripherals->integrationPage());
             }
@@ -548,7 +548,7 @@ Settings::accept()
         main_window->emitVmmSignal();
         lpt_devices_reset();
         serial_devices_reset();
-        ui_sb_update_panes(); /* 86Box-Next: a modem attached or removed */
+        ui_sb_update_panes(); /* Beige: a modem attached or removed */
         midi_config_changed();
 
         video_copy = (video_grayscale || invert_display) ? video_transform_copy : memcpy;

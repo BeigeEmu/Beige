@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the NCR 53C810 and 53C875 SCSI Host
  *          Adapters made by NCR and later Symbios and LSI. These
@@ -27,21 +27,21 @@
 #include <string.h>
 #define HAVE_STDARG_H
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/dma.h>
-#include <86box/pic.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/pci.h>
-#include <86box/device.h>
-#include <86box/nvr.h>
-#include <86box/plat.h>
-#include <86box/i2c.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h>
-#include <86box/scsi_ncr53c8xx.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/dma.h>
+#include <beige/pic.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/pci.h>
+#include <beige/device.h>
+#include <beige/nvr.h>
+#include <beige/plat.h>
+#include <beige/i2c.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/scsi_ncr53c8xx.h>
 
 #define NCR53C8XX_SDMS3_ROM "roms/scsi/ncr53c8xx/NCR307.BIN"
 #define SYM53C8XX_SDMS4_ROM "roms/scsi/ncr53c8xx/8xx_64.rom"

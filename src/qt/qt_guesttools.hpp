@@ -1,7 +1,7 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
- *             86Box Guest Tools, the UI side: the host clipboard for the
+ *             Beige Guest Tools, the UI side: the host clipboard for the
  *             guest agent, leaving pointer integration's mouse alone, and
  *             the install media built into the emulator.
  *
@@ -30,13 +30,13 @@ public:
     explicit GuestTools(QObject *parent = nullptr);
     ~GuestTools() override;
 
-    /* Tools > Install 86Box Guest Tools: put the built-in CD (or floppy)
+    /* Tools > Install Beige Guest Tools: put the built-in CD (or floppy)
        into the machine, turning the tools on first if need be. */
     static void insertMedia(QWidget *parent);
 
     /* "1.1.3" from a GT_TOOLS_VERSION ("1.0" for agents that send none). */
     static QString versionString(unsigned int version);
-    /* Tools > Install / Update 86Box Guest Tools, for the agent's version
+    /* Tools > Install / Update Beige Guest Tools, for the agent's version
        (0: none running). */
     static void updateInstallAction(QAction *action, unsigned int version);
 

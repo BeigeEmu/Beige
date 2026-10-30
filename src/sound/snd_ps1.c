@@ -6,14 +6,14 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/pic.h>
-#include <86box/sound.h>
-#include <86box/snd_sn76489.h>
-#include <86box/timer.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/sound.h>
+#include <beige/snd_sn76489.h>
+#include <beige/timer.h>
+#include <beige/plat_unused.h>
 
 typedef struct ps1snd_t {
     sn76489_t  sn76489;

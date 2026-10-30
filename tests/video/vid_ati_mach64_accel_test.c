@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Tests of the Mach64 draw engine, the overlay and the 3D Rage
  *          II+'s engine timing.
@@ -304,7 +304,7 @@ key_tests(void)
  * the color compare off. The Rage II+ Windows 95 driver writes it before
  * each solid fill and then only the color and the rectangle, so the
  * scissors it opens (SC_LEFT_RIGHT 1FFF0000h, "OPEN completely" in
- * RRG-G03300 5-54) must not clip the fill. An SC_RIGHT of 3FFFh, -1 in the GT-B's 14
+ * ) must not clip the fill. An SC_RIGHT of 3FFFh, -1 in the GT-B's 14
  * bits, written afterwards still clips all of it. Returns the pixels the
  * 4x2 fill drew.
  */
@@ -338,7 +338,7 @@ gui_engine_tests(void)
     mach64_t *mach64 = card_create();
     int       drawn;
 
-    /* The source-equal transparent blit of ATI's TBLIT sample. */
+    /* A source-equal transparent blit. */
     mach64->clr_cmp_cntl = 0x01000005;
     mach64->clr_cmp_clr  = 0x00007c1f;
     mach64->clr_cmp_mask = 0xffffffff;
@@ -368,7 +368,7 @@ composite_xor_fill(mach64_t *mach64, uint32_t frgd_clr_mix)
 
 /*
  * DP_FRGD_CLR_MIX (2DCh) and DP_FRGD_BKGD_CLR (2E0h) load colors and mixes
- * in one write (RRG-G03300 5-44, 5-45). ATI's 5.24 Windows 95 driver draws
+ * in one write. ATI's 5.24 Windows 95 driver draws
  * disabled text with them at 15 bpp: an XOR fill with the color, an AND with
  * the text's mask from the host, and the XOR fill again, so the color lands
  * only where the mask is clear. These are its writes for 24x16 pixels of the
@@ -792,7 +792,7 @@ timing_cost_tests(void)
     c.crtc_fraction = 0.0;
 
     /* An XOR blit reads the source and the destination and writes the
-       destination: three accesses a qword in ATI's example. */
+       destination: three accesses a qword. */
     r.width     = 160;
     r.height    = 120;
     r.dst_pitch = 1024;

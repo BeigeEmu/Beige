@@ -6,8 +6,8 @@
 #    include <fcntl.h>
 #endif
 
-#include <86box/net_event.h>
-#include <86box/plat_unused.h>
+#include <beige/net_event.h>
+#include <beige/plat_unused.h>
 
 #ifndef _WIN32
 static void

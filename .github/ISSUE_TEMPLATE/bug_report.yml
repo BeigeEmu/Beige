@@ -11,9 +11,9 @@ body:
     attributes:
       label: Checklist
       options:
-        - label: I **have searched** the issue tracker and **was unable** to find an [open](https://github.com/86Box/86Box/issues?q=is%3Aissue+is%3Aopen) or [closed](https://github.com/86Box/86Box/issues?q=is%3Aissue+is%3Aclosed) issue matching what I'm seeing. 
+        - label: I **have searched** the issue tracker and **was unable** to find an [open](https://github.com/Xeon3D/Beige/issues?q=is%3Aissue+is%3Aopen) or [closed](https://github.com/Xeon3D/Beige/issues?q=is%3Aissue+is%3Aclosed) issue matching what I'm seeing. 
           required: true
-        - label: I **have verified** that the issue is happening in the **[latest nightly build](https://ci.86box.net/job/86Box/lastSuccessfulBuild/artifact/)**, or the latest commit, if building from source.
+        - label: I **have verified** that the issue is happening in the **[latest nightly build](https://ci.beige.net/job/Beige/lastSuccessfulBuild/artifact/)**, or the latest commit, if building from source.
           required: true
   - type: textarea
     attributes:
@@ -25,7 +25,7 @@ body:
   - type: textarea
     attributes:
       label: Configuration file
-      description: Please copy and paste your machine configuration file (`86box.cfg`). This will be automatically formatted into code, so no need for backticks.
+      description: Please copy and paste your machine configuration file (`beige.cfg`). This will be automatically formatted into code, so no need for backticks.
       render: ini
     validations:
       required: true
@@ -38,15 +38,15 @@ body:
       required: true
   - type: input
     attributes:
-      label: 86Box version
-      description: What version of 86Box are you running? (Please ensure you have updated to the [latest build](https://ci.86box.net/job/86Box/lastSuccessfulBuild/artifact/) before reporting. Merely saying "Latest from Jenkins" is not helpful.)
+      label: Beige version
+      description: What version of Beige are you running? (Please ensure you have updated to the [latest build](https://ci.beige.net/job/Beige/lastSuccessfulBuild/artifact/) before reporting. Merely saying "Latest from Jenkins" is not helpful.)
       placeholder: e.g. v4.0 build 5000
     validations:
       required: true
   - type: dropdown
     attributes:
       label: Build architecture
-      description: 86Box for what architecture are you using?
+      description: Beige for what architecture are you using?
       options: 
         - Windows - x64 (64-bit) 
         - macOS - Universal (Intel and Apple Silicon) 
@@ -64,4 +64,4 @@ body:
   - type: textarea
     attributes:
       label: Additional context
-      description: Is there anything else you want to tell us? If you build 86Box from source, please post your build configuration here.
+      description: Is there anything else you want to tell us? If you build Beige from source, please post your build configuration here.

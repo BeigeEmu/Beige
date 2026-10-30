@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Utility functions.
  *
@@ -42,14 +42,14 @@
 #endif
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/device.h>
-#include <86box/ini.h>
-#include <86box/random.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/network.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/device.h>
+#include <beige/ini.h>
+#include <beige/random.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/network.h>
 }
 
 namespace util {

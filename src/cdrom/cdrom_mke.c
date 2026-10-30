@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Panasonic/MKE CD-ROM emulation for the ISA bus.
  *
@@ -25,19 +25,19 @@
 #include <wchar.h>
 #include <stdbool.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/pic.h>
-#include <86box/dma.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_interface.h>
-#include <86box/cdrom_mke.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/sound.h>
-#include <86box/fifo8.h>
-#include <86box/timer.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/dma.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_interface.h>
+#include <beige/cdrom_mke.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/sound.h>
+#include <beige/fifo8.h>
+#include <beige/timer.h>
 #ifdef ENABLE_MKE_LOG
 #include "cpu.h"
 #endif

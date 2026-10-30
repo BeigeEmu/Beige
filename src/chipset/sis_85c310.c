@@ -5,13 +5,13 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/io.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/plat_unused.h>
-#include <86box/chipset.h>
+#include <beige/io.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/plat_unused.h>
+#include <beige/chipset.h>
 
 typedef struct rabbit_t {
     uint8_t cur_reg;

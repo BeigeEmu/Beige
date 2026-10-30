@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             PPP in HDLC-like framing, RFC 1662.  See ppp_framing.h.
  *

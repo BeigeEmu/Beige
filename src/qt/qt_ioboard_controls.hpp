@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The cabinet controls of the fitted arcade I/O board: an
  *             "I/O Board" menu and toolbar buttons for its coin, note and

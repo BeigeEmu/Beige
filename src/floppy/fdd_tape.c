@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of a QIC-117 "floppy tape" drive, namely a drive that
  *          accepts a QIC-80 or QIC-80XL cartridge.
@@ -39,18 +39,18 @@
 #include <wchar.h>
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/plat.h>
-#include <86box/path.h>
-#include <86box/ui.h>
-#include <86box/dma.h>
-#include <86box/fdd.h>
-#include <86box/fdd_tape.h>
-#include <86box/fdc.h>
-#include <86box/scsi_device.h>
-#include <86box/scsi_tape.h>
-#include <86box/tape_qic117.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/plat.h>
+#include <beige/path.h>
+#include <beige/ui.h>
+#include <beige/dma.h>
+#include <beige/fdd.h>
+#include <beige/fdd_tape.h>
+#include <beige/fdc.h>
+#include <beige/scsi_device.h>
+#include <beige/scsi_tape.h>
+#include <beige/tape_qic117.h>
 
 /*
    Codes this drive gives a meaning of its own, on top of the shared set in

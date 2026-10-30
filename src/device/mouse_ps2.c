@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of PS/2 series Mouse devices.
  *
@@ -20,13 +20,13 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/keyboard.h>
-#include <86box/mouse.h>
-#include <86box/plat.h>
-#include <86box/plat_unused.h>
-#include <86box/debug_cmd.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/keyboard.h>
+#include <beige/mouse.h>
+#include <beige/plat.h>
+#include <beige/plat_unused.h>
+#include <beige/debug_cmd.h>
 
 enum {
     MODE_STREAM,

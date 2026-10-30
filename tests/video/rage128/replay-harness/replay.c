@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage 128 Pro -- offline capture replay harness.
  *
@@ -135,7 +135,7 @@ replay_open_output(const char *path, const char *mode)
    no CPU core, so this storage only absorbs the charges. */
 cpu_state_t cpu_state;
 
-#include <86box/vid_svga_render.h>
+#include <beige/vid_svga_render.h>
 
 extern int      harness_cfg_memory_mb;
 extern int      harness_cfg_render_threads;

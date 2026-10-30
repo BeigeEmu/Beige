@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Handling of the emulated machines.
  *
@@ -20,27 +20,27 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/cassette.h>
-#include <86box/cartridge.h>
-#include <86box/dma.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/lpt.h>
-#include <86box/serial.h>
-#include <86box/gameport.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/cassette.h>
+#include <beige/cartridge.h>
+#include <beige/dma.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/lpt.h>
+#include <beige/serial.h>
+#include <beige/gameport.h>
 #include "cpu.h"
-#include <86box/video.h>
-#include <86box/machine.h>
-#include <86box/isamem.h>
-#include <86box/isarom.h>
-#include <86box/pci.h>
-#include <86box/gdbstub.h>
-#include <86box/plat_unused.h>
+#include <beige/video.h>
+#include <beige/machine.h>
+#include <beige/isamem.h>
+#include <beige/isarom.h>
+#include <beige/pci.h>
+#include <beige/gdbstub.h>
+#include <beige/plat_unused.h>
 
 int bios_only = 0;
 int machine;

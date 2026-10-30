@@ -1,5 +1,5 @@
 /*
- * 86Box-Next: isp_probe -- two scripted guests against a running isp-server,
+ * Beige: isp_probe -- two scripted guests against a running isp-server,
  * over TCP, the way two modems dialling it would reach it.
  *
  *   isp_probe [--host 127.0.0.1] [--port 2323] [--internet NAME] [--hold SECS]

@@ -3,13 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/mouse.h>
-#include <86box/serial.h>
-#include <86box/plat.h>
-#include <86box/fifo8.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/mouse.h>
+#include <beige/serial.h>
+#include <beige/plat.h>
+#include <beige/fifo8.h>
 
 #define FLAG_3BTN 0x20 /* enable 3-button mode */
 

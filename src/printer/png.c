@@ -50,12 +50,12 @@
 #define PNG_DEBUG 0
 #include <png.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/plat.h>
-#include <86box/plat_dynld.h>
-#include <86box/ui.h>
-#include <86box/video.h>
-#include <86box/png_struct.h>
+#include <beige/beige.h>
+#include <beige/plat.h>
+#include <beige/plat_dynld.h>
+#include <beige/ui.h>
+#include <beige/video.h>
+#include <beige/png_struct.h>
 
 #ifdef _WIN32
 #    define PATH_PNG_DLL "libpng16-16.dll"

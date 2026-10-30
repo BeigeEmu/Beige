@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  Tests for the emulated USB keyboard and mouse (src/usb/usb_hid.c).
+ * Beige  Tests for the emulated USB keyboard and mouse (src/usb/usb_hid.c).
  *
  *             Each device is driven packet by packet the way a controller
  *             would on a guest's behalf: enumeration, the descriptors, the
@@ -13,10 +13,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/keyboard.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/keyboard.h>
+#include <beige/usb_next.h>
 #include "usb_test_fakes.h"
 
 /* ---- what usb_hid.c takes from the rest of the emulator ---- */
@@ -142,7 +142,7 @@ test_keyboard_descriptors(void)
     int     n;
 
     d = usbn_hid_create_keyboard(KBD_101_KEY);
-    CHECK(!strcmp(d->name, "86Box USB Keyboard"), "name '%s'", d->name);
+    CHECK(!strcmp(d->name, "Beige USB Keyboard"), "name '%s'", d->name);
     CHECK(d->speed == USBN_SPEED_LOW, "low speed");
     d->reset(d);
 
@@ -313,7 +313,7 @@ test_mouse(void)
     int     n;
 
     d = usbn_hid_create_mouse(4);
-    CHECK(!strcmp(d->name, "86Box USB Mouse"), "name '%s'", d->name);
+    CHECK(!strcmp(d->name, "Beige USB Mouse"), "name '%s'", d->name);
     enumerate();
     n = ctrl_in(0x80, 0x06, 0x0100, 0, 18, buf);
     CHECK((n == 18) && (buf[10] == 2), "a device of its own: 86B0:0002");

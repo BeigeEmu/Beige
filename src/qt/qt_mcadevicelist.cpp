@@ -2,10 +2,10 @@
 #include "ui_qt_mcadevicelist.h"
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/video.h>
-#include <86box/mca.h>
-#include <86box/plat.h>
+#include <beige/beige.h>
+#include <beige/video.h>
+#include <beige/mca.h>
+#include <beige/plat.h>
 }
 
 MCADeviceList::MCADeviceList(QWidget *parent)

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of removable disk drives with SCSI(-like)
  *          commands, for both ATAPI and SCSI usage.
@@ -22,20 +22,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/log.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h>
-#include <86box/nvr.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/hdc_ide.h>
-#include <86box/lpt.h>
-#include <86box/rdisk.h>
-#include <86box/version.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/log.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/nvr.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/hdc_ide.h>
+#include <beige/lpt.h>
+#include <beige/rdisk.h>
+#include <beige/version.h>
 
 #define IDE_ATAPI_IS_EARLY             id->sc->pad0
 
@@ -93,7 +93,7 @@ static uint64_t zip_250_mode_sense_page_flags = (GPMODEP_R_W_ERROR_PAGE | GPMODE
 static uint64_t syjet_mode_sense_page_flags = (GPMODEP_R_W_ERROR_PAGE | GPMODEP_FORMAT_DEVICE_PAGE |
                                                 GPMODEP_RIGID_DISK_PAGE | GPMODEP_ALL_PAGES);
 /* The SparQ never shipped as a real SCSI drive at all (IDE/EIDE and parallel
-   port only) - this page set exists only so 86Box's generic rdisk framework
+   port only) - this page set exists only so Beige's generic rdisk framework
    behaves sensibly if a SparQ is attached to a SCSI bus, and mirrors SyJet's
    page set since both are SyQuest drives of the same generation. */
 static uint64_t sparq_mode_sense_page_flags = (GPMODEP_R_W_ERROR_PAGE | GPMODEP_FORMAT_DEVICE_PAGE |
@@ -2481,9 +2481,9 @@ rdisk_jaz_2gb_identify(const ide_t *ide, const int ide_has_dma)
 /*
    The real SyJet only ever shipped as a SCSI drive - there is no real ATAPI
    SyJet to match. This exists so that attaching a "SyJet" drive type to an
-   IDE/ATAPI bus (which 86Box's generic rdisk framework otherwise permits)
+   IDE/ATAPI bus (which Beige's generic rdisk framework otherwise permits)
    reports the real SyQuest/SyJet strings instead of silently falling back to
-   the generic 86Box-branded identify block.
+   the generic Beige-branded identify block.
  */
 static void
 rdisk_syjet_identify(const ide_t *ide, const int ide_has_dma)
@@ -2502,11 +2502,11 @@ rdisk_syjet_identify(const ide_t *ide, const int ide_has_dma)
 /*
    Unlike the other rdisk types' IDE story, the real SparQ's IDE/EIDE
    interface used genuine ATA IDENTIFY DEVICE (ECh) and CHS/LBA hard-disk
-   commands, not the ATAPI packet interface this function (and 86Box's rdisk
+   commands, not the ATAPI packet interface this function (and Beige's rdisk
    framework generally, which only implements ATAPI-packet and SCSI command
    sets - RDISK_BUS_IDE exists in the enum but isn't wired to a native-ATA
    command path anywhere) actually emulates. This is the closest available
-   approximation for attaching a SparQ to an IDE/ATAPI bus in 86Box today,
+   approximation for attaching a SparQ to an IDE/ATAPI bus in Beige today,
    not a byte-accurate reproduction of the real drive's native-ATA behavior.
  */
 static void

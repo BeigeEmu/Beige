@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Intel's PCI-EISA bridge chip set: the 82375EB/82375SB
  *          PCI-EISA Bridge (PCEB) and the 82374EB/82374SB EISA System
@@ -43,26 +43,26 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
 #include "cpu.h"
-#include <86box/pci.h>
-#include <86box/dma.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/pit_fast.h>
-#include <86box/flash.h>
-#include <86box/apm.h>
-#include <86box/nmi.h>
-#include <86box/port_92.h>
-#include <86box/eisa.h>
-#include <86box/esc.h>
-#include <86box/nvr.h>
-#include <86box/machine.h>
-#include <86box/plat_unused.h>
+#include <beige/pci.h>
+#include <beige/dma.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/pit_fast.h>
+#include <beige/flash.h>
+#include <beige/apm.h>
+#include <beige/nmi.h>
+#include <beige/port_92.h>
+#include <beige/eisa.h>
+#include <beige/esc.h>
+#include <beige/nvr.h>
+#include <beige/machine.h>
+#include <beige/plat_unused.h>
 
 #ifdef ENABLE_ESC_LOG
 int esc_do_log = ENABLE_ESC_LOG;
@@ -279,7 +279,7 @@ pceb_bios_timer_remap(pceb_t *dev)
    events count, and two of them are the ESC's own -- bit 31 for an SMI,
    bit 29 for an NMI -- so those are the two this can honour. The rest of
    the register is Fast Off IRQ[15:3], which wants to see the interrupt
-   lines themselves, and 86Box's interrupt controller offers nowhere to
+   lines themselves, and Beige's interrupt controller offers nowhere to
    watch them from. SEE is thirty-two bits at A4h, so bit 31 is bit 7 of
    A7h and bit 29 is bit 5 of it. */
 static void
@@ -405,7 +405,7 @@ esc_fail_safe_timer(int new_out, int old_out, UNUSED(void *priv))
    so a handler distinguishes this from the other sources by their status
    bits all reading zero.
 
-   Nothing in 86Box pulses SERR# today: no device asserts it and there is
+   Nothing in Beige pulses SERR# today: no device asserts it and there is
    no bus error to raise it. This is the part of that path the ESC owns,
    and it works the moment something does. */
 void
@@ -1099,7 +1099,7 @@ esc_conf_write(esc_t *dev, uint8_t index, uint8_t val)
         case 0xae: /* CTLTMRH */
             /* How long STPCLK# is held low and high when SMICNTL bit 2
                has handed its timing to these. STPCLK# is a pin into the
-               processor that throttles it, and 86Box's does not have
+               processor that throttles it, and Beige's does not have
                one -- nor the stop grant cycle the book has it waiting
                for. The same absence leaves SMICNTL bits 2 and 1 stored
                and no more, bit 1 being what makes a read of APMC assert
@@ -1210,7 +1210,7 @@ esc_write(uint16_t port, uint8_t val, void *priv)
                Masters must release the bus within 64 BCLKs (8 ms) after
                the ESC negates MACKx#. If the bus master attempts to start
                a new bus cycle after this timeout period, a bus timeout
-               (NMI) is generated." 86Box has no interval for that to be
+               (NMI) is generated." Beige has no interval for that to be
                measured over: a bus master here runs its whole transfer
                inside one timer callback, so the bus is never held across
                an arbitration cycle and MACKx# is never negated under a
@@ -1508,7 +1508,7 @@ esc_init(UNUSED(const device_t *info))
     flash_bios_read_gate       = esc_bios_read_gate;
     flash_bios_read_gate_priv  = dev;
 
-    /* The compatible half of the part. 86Box already models the pieces;
+    /* The compatible half of the part. Beige already models the pieces;
        what the ESC adds is that they are all in one place and that the
        EISA extensions are switched on. */
     dma_set_params(1, 0xffffffff);
@@ -1622,7 +1622,7 @@ pceb_recalc_regions(UNUSED(pceb_t *dev))
     /* The forwarding decision is made when a cycle is run, not here; the
        registers are kept so firmware reads back what it wrote and so the
        decode can consult them. Memory forwarding on this bridge is a
-       positive decode and 86Box's EISA masters already reach memory
+       positive decode and Beige's EISA masters already reach memory
        through the same physical address space, so nothing has to be
        remapped for it to work. */
 }

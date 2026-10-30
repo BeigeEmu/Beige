@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/cm100.h>
+#include <beige/cm100.h>
 
 #define UART_BIT_NS UINT64_C(52083)
 

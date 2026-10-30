@@ -7,10 +7,10 @@
 #include <math.h>
 #include <float.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/mem.h>
-#include <86box/pic.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
 #include "x86.h"
 #include "x86_flags.h"
 #include "x86_ops.h"
@@ -21,7 +21,7 @@
 #include "softfloat3e/config.h"
 #include "softfloat3e/fpu_trans.h"
 #include "softfloat3e/specialize.h"
-#include <86box/plat_unused.h>
+#include <beige/plat_unused.h>
 
 /* Bit 7 masks interrupts on the 8087 and is reserved on later coprocessors.
    Intel 8087 Numerics Supplement, Fig. S-7; 80C187 datasheet, Fig. 5. */

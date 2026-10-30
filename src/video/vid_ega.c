@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the EGA and Chips & Technologies SuperEGA
  *          graphics cards.
@@ -21,18 +21,18 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/mem.h>
-#include <86box/rom.h>
-#include <86box/device.h>
-#include <86box/video.h>
-#include <86box/vid_ati_eeprom.h>
-#include <86box/vid_ega.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include <beige/video.h>
+#include <beige/vid_ati_eeprom.h>
+#include <beige/vid_ega.h>
 
 void ega_doblit(int wx, int wy, ega_t *ega);
 

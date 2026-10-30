@@ -187,7 +187,7 @@ def main():
                 for name in outputs + ["DONE.TAG"]:
                     subprocess.run(["mdel", "-i", image, "::" + name], capture_output=True)
                 interface = "sony_creative" if mode == "creative" else "sony_cdu31a"
-                (dest / "86box.cfg").write_text(f"""[General]
+                (dest / "beige.cfg").write_text(f"""[General]
 vid_renderer = qt_software
 [Machine]
 machine = pb430
@@ -228,7 +228,7 @@ base = 0{a.creative_base}
                 with (dest / "console.log").open("wb") as log:
                     proc = subprocess.Popen([str(a.emulator), "-N", "-O", str(global_cfg),
                                              "-P", str(dest), "-R", str(a.roms),
-                                             "-L", str(dest / "86box.log")],
+                                             "-L", str(dest / "beige.log")],
                                             env=env, stdout=log, stderr=log)
                     try:
                         while proc.poll() is None and time.monotonic() - start < a.timeout:

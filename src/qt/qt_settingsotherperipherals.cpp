@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Other peripherals configuration UI module.
  *
@@ -37,25 +37,25 @@
 #endif
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/machine.h>
-#include <86box/mcamem.h>
-#include <86box/isamem.h>
-#include <86box/isarom.h>
-#include <86box/isartc.h>
-#include <86box/io_board.h>
-#include <86box/modem_card.h>
-#include <86box/usb_next.h>
-#include <86box/pci.h>
-#include <86box/unittester.h>
-#include <86box/guest_tools.h>
-#include <86box/softpower.h>
-#include <86box/novell_cardkey.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/mcamem.h>
+#include <beige/isamem.h>
+#include <beige/isarom.h>
+#include <beige/isartc.h>
+#include <beige/io_board.h>
+#include <beige/modem_card.h>
+#include <beige/usb_next.h>
+#include <beige/pci.h>
+#include <beige/unittester.h>
+#include <beige/guest_tools.h>
+#include <beige/softpower.h>
+#include <beige/novell_cardkey.h>
 #ifdef USE_VFIO
-#    include <86box/ini.h>
-#    include <86box/config.h>
-#    include <86box/vfio.h>
+#    include <beige/ini.h>
+#    include <beige/config.h>
+#    include <beige/vfio.h>
 #endif
 }
 
@@ -212,7 +212,7 @@ SettingsOtherPeripherals::SettingsOtherPeripherals(QWidget *parent)
 {
     ui->setupUi(this);
 
-    /* 86Box-Next: the tabs are USB, PCMCIA, ISA and Arcade IO.  The rows of
+    /* Beige: the tabs are USB, PCMCIA, ISA and Arcade IO.  The rows of
        the old General tab move there, and the internal modem and the Guest
        Tools onto pages of their own (Modems, Integration: modemsPage() and
        integrationPage(), shown by Settings); their settings stay this page's. */
@@ -288,7 +288,7 @@ SettingsOtherPeripherals::SettingsOtherPeripherals(QWidget *parent)
 
         integration            = new QWidget();
         auto *integrationLayout = new QVBoxLayout(integration);
-        auto *integrationIntro  = new QLabel(tr("86Box Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install 86Box Guest Tools."));
+        auto *integrationIntro  = new QLabel(tr("Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."));
         integrationIntro->setWordWrap(true);
         ui->gridLayout->removeItem(ui->horizontalLayoutGuestTools);
         integrationLayout->addWidget(integrationIntro);
@@ -496,7 +496,7 @@ SettingsOtherPeripherals::onCurrentMachineChanged(int machineId)
     ui->pushButtonConfigureIOBoard->setEnabled((io_board_type != IO_BOARD_NONE) && io_board_has_config(io_board_type) && machineHasIsaOrSidecar);
     updateIOBoardHint();
 
-    // 86Box-Next: the internal modem, one ISA card per machine.
+    // Beige: the internal modem, one ISA card per machine.
     ui->comboBoxModemCard->clear();
     int modemRow = 0;
     for (int i = 0; i < MODEM_CARD_COUNT; i++) {

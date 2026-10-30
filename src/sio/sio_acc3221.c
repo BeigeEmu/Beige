@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the ACC 3221-SP Super I/O Chip.
  *
@@ -17,19 +17,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/io.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/pci.h>
-#include <86box/lpt.h>
-#include <86box/serial.h>
-#include <86box/hdc.h>
-#include <86box/hdc_ide.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/sio.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/pci.h>
+#include <beige/lpt.h>
+#include <beige/serial.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/sio.h>
+#include <beige/plat_unused.h>
 
 typedef struct acc3221_t {
     int       reg_idx;

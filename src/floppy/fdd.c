@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the floppy drive emulation.
  *
@@ -27,25 +27,25 @@
 #include <stdlib.h>
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/machine.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/fdd.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/machine.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/fdd.h>
 
-#include <86box/fdd_86f.h>
-#include <86box/fdd_fdi.h>
-#include <86box/fdd_imd.h>
-#include <86box/fdd_img.h>
-#include <86box/fdd_pcjs.h>
-#include <86box/fdd_mfm.h>
-#include <86box/fdd_td0.h>
-#include <86box/fdd_tape.h>
-#include <86box/fdc.h>
-#include <86box/fdd_audio.h>
-#include <86box/plat_floppy_ioctl.h>
+#include <beige/fdd_86f.h>
+#include <beige/fdd_fdi.h>
+#include <beige/fdd_imd.h>
+#include <beige/fdd_img.h>
+#include <beige/fdd_pcjs.h>
+#include <beige/fdd_mfm.h>
+#include <beige/fdd_td0.h>
+#include <beige/fdd_tape.h>
+#include <beige/fdc.h>
+#include <beige/fdd_audio.h>
+#include <beige/plat_floppy_ioctl.h>
 
 /* Flags:
    Bit  0:  300 rpm supported;

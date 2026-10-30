@@ -4,7 +4,7 @@
 #include <QWidget>
 
 extern "C" {
-#include <86box/usb_next.h>
+#include <beige/usb_next.h>
 }
 
 class QComboBox;
@@ -28,11 +28,11 @@ public:
     void restore();
     void save(int soft);
 
-    /* 86Box-Next: Ports > USB, what is on each USB port, and the hub (1 the
+    /* Beige: Ports > USB, what is on each USB port, and the hub (1 the
        USB 1.1 one, 2 the USB 2.0 one, 0 none) chosen on one of them. */
     QString usbAssignment(int slot) const;
 
-    /* 86Box-Next: the COM ports, for the Modems page. */
+    /* Beige: the COM ports, for the Modems page. */
     int  comDevice(int i) const;
     bool comEnabled(int i) const;
     void setComDevice(int i, int device);

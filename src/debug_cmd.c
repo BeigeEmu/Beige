@@ -1,8 +1,8 @@
 /*
- * 86Box-Next    Debug command file, for driving a guest in automated tests
+ * Beige    Debug command file, for driving a guest in automated tests
  *               without touching the host's keyboard focus.
  *
- *               Off unless BOX86NEXT_DEBUG_CMD names a file. The emulation
+ *               Off unless BEIGE_DEBUG_CMD names a file. The emulation
  *               thread looks for that file about ten times a second; when it
  *               exists, its lines are run and the file is deleted:
  *
@@ -10,7 +10,7 @@
  *                                  1xx is the E0-prefixed key (148 Up, 1c8 its release)
  *                 type text        printable US-keyboard characters (pressed and released)
  *                 shot path.bmp    the emulated screen as a 32-bit BMP
- *                 log text         a line in the 86Box log
+ *                 log text         a line in the Beige log
  *                 dev args         passed to the device that registered a hook
  *                 cpu              CS:EIP, registers and the code bytes there
  *                 peek addr        the physical address and 16 bytes at a linear address
@@ -34,7 +34,7 @@
  *                 pci bus dev fn   the device's 256-byte configuration space (hex), read
  *                                  through configuration mechanism #1
  *                 pciw bus dev fn reg byte   a configuration write of one byte
- *                 gt args          86Box Guest Tools: "pointer x y" (0-1, x < 0 = left the
+ *                 gt args          Beige Guest Tools: "pointer x y" (0-1, x < 0 = left the
  *                                  display), "clip text" (a stand-in host clipboard; the
  *                                  guest's text is logged), "buttons mask" (1 left, 2 right),
  *                                  "files a|b" / "drag a|b" / "drop" / "dragleave"
@@ -48,17 +48,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
-#include <86box/86box.h>
-#include <86box/keyboard.h>
-#include <86box/mouse.h>
-#include <86box/video.h>
-#include <86box/debug_cmd.h>
-#include <86box/guest_tools.h>
-#include <86box/mem.h>
-#include <86box/cdrom.h>
-#include <86box/agpgart.h>
-#include <86box/pci.h>
-#include <86box/plat.h>
+#include <beige/beige.h>
+#include <beige/keyboard.h>
+#include <beige/mouse.h>
+#include <beige/video.h>
+#include <beige/debug_cmd.h>
+#include <beige/guest_tools.h>
+#include <beige/mem.h>
+#include <beige/cdrom.h>
+#include <beige/agpgart.h>
+#include <beige/pci.h>
+#include <beige/plat.h>
 #include "cpu.h"
 
 #define DEBUG_CMD_QUEUE 512
@@ -664,7 +664,7 @@ debug_cmd_poll(void)
     if (debug_cmd_state == 0)
         return;
     if (debug_cmd_state < 0) {
-        const char *env = getenv("BOX86NEXT_DEBUG_CMD");
+        const char *env = getenv("BEIGE_DEBUG_CMD");
 
         debug_cmd_state = (env != NULL) && env[0];
         if (!debug_cmd_state)

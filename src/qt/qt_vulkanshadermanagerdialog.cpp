@@ -15,12 +15,12 @@ extern MainWindow *main_window;
 #include <QStringBuilder>
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/plat.h>
-#include <86box/video.h>
-#include <86box/path.h>
-#include <86box/ini.h>
-#include <86box/config.h>
+#include <beige/beige.h>
+#include <beige/plat.h>
+#include <beige/video.h>
+#include <beige/path.h>
+#include <beige/ini.h>
+#include <beige/config.h>
 
 extern char vk_shader_file[20][512];
 }

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the ALi M6117 SoC.
  *
@@ -19,17 +19,17 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/mem.h>
-#include <86box/io.h>
-#include <86box/pic.h>
+#include <beige/beige.h>
+#include <beige/mem.h>
+#include <beige/io.h>
+#include <beige/pic.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/pit.h>
-#include <86box/device.h>
-#include <86box/hdc.h>
-#include <86box/hdc_ide.h>
-#include <86box/plat_fallthrough.h>
+#include <beige/timer.h>
+#include <beige/pit.h>
+#include <beige/device.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/plat_fallthrough.h>
 
 typedef struct ali6117_t {
     uint32_t local;

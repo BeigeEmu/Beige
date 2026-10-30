@@ -1,15 +1,15 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          PowerVR PCX1/PCX2 frame renderer: hidden-surface removal (ISP,
  *          "SABRE") and shading/texturing (TSP, "TEXAS").
  *
- *          The renderer has no 86Box dependencies so the same file can be
+ *          The renderer has no Beige dependencies so the same file can be
  *          built into stand-alone test tools.
  *
  * Authors: Zvi Rosen and contributors.

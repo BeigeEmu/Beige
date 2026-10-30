@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Header for the update check module
  *
@@ -78,8 +78,8 @@ signals:
 private:
     UpdateChannel updateChannel = UpdateChannel::Stable;
 
-    const QUrl githubReleaseApi = QUrl("https://api.github.com/repos/86box/86Box/releases");
-    const QUrl jenkinsLatestApi = QUrl("https://ci.86box.net/job/86box/lastSuccessfulBuild/api/json");
+    const QUrl githubReleaseApi = QUrl("https://api.github.com/repos/beige/Beige/releases");
+    const QUrl jenkinsLatestApi = QUrl("https://ci.beige.net/job/beige/lastSuccessfulBuild/api/json");
     QString    jenkinsLatestVersion;
     QString    currentVersion;
 

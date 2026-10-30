@@ -1,33 +1,33 @@
-86Box Guest Tools 1.0
+Beige Guest Tools 1.0
 =====================
 
-Mouse integration and a shared clipboard for 86Box-Next2 machines.
+Mouse integration and a shared clipboard for Beige machines.
 
 With the tools running, the mouse moves in and out of the machine's window
 without being captured (no click to grab it, no key to let it go), and text
 copied on the host can be pasted in the machine and the other way round.
 
-First, in 86Box-Next2
+First, in Beige
 --------------------
-Tools > Install 86Box Guest Tools puts this disk into the machine (the CD
+Tools > Install Beige Guest Tools puts this disk into the machine (the CD
 if it has a CD-ROM drive, else the floppy), turning the tools on first if
 they are off (the machine restarts then). Windows 95 and later start the
 installer from the CD by themselves.
 
-The tools are switched in Settings > Other peripherals > "86Box Guest
+The tools are switched in Settings > Other peripherals > "Beige Guest
 Tools"; Configure picks the features: mouse integration, and the
 clipboard in either or both directions.
 
 Windows 95, 98, ME, NT 4.0, 2000, XP and later
 ---------------------------------------------
-Run 86BOXGT.EXE from this disk and answer Yes to install it: it copies
+Run BEIGEGT.EXE from this disk and answer Yes to install it: it copies
 itself into the Windows directory and starts with Windows from then on.
 Its icon in the notification area turns mouse integration and the shared
 clipboard on and off.
 
-    86BOXGT /install     install without asking
-    86BOXGT /uninstall   stop it and remove it
-    86BOXGT /quiet       no messages (with the above too)
+    BEIGEGT /install     install without asking
+    BEIGEGT /uninstall   stop it and remove it
+    BEIGEGT /quiet       no messages (with the above too)
 
 Windows 3.1 and Windows for Workgroups 3.11
 ------------------------------------------
@@ -39,7 +39,7 @@ turns mouse integration and the shared clipboard on and off.
     GTWIN /install, /uninstall, /quiet   as above
 
 No driver is installed: the agents talk to the emulator through two I/O
-ports that 86Box-Next2 opens to programs while the tools are enabled.
+ports that Beige opens to programs while the tools are enabled.
 
 Notes
 -----

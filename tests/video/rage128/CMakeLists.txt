@@ -1,5 +1,5 @@
 # The ATI Rage 128 tests compile the device sources themselves, with host
-# stubs for the 86Box services the device calls, so none of them links
+# stubs for the Beige services the device calls, so none of them links
 # against the emulator. Every target here builds with -ffp-contract=off:
 # the interpreter, the JIT and the GPU kernels round each float operation
 # on its own, and a reference that fuses a multiply with an add disagrees
@@ -51,7 +51,7 @@ set(R128_DEVICE_SOURCES
 )
 
 # Settings the register and replay harnesses share: host stubs in place of
-# 86Box, the harness's own version header ahead of the generated one, and
+# Beige, the harness's own version header ahead of the generated one, and
 # the device log compiled in.
 function(r128_device_harness target)
     target_include_directories(${target} PRIVATE

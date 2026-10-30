@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Adaptec APA-1460 SlimSCSI: a 16-bit PC Card SCSI host adapter,
  *             the AIC-6360 of the AHA-1520A (scsi_aic6360.c) on a PC Card,
@@ -44,11 +44,11 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/scsi_aic6360.h>
-#include <86box/pcmcia.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/scsi_aic6360.h>
+#include <beige/pcmcia.h>
+#include <beige/plat_unused.h>
 
 #define COR_SRESET  0x80
 #define COR_IOEN    0x08

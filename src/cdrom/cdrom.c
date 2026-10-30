@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Generic CD-ROM drive core.
  *
@@ -22,31 +22,31 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/config.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/config.h>
 /* lpt.h declares lpt_t only if timer.h has been seen first. */
-#include <86box/timer.h>
-#include <86box/lpt.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_image.h>
-#include <86box/cdrom_interface.h>
-#include <86box/cdrom_mitsumi.h>
-#include <86box/cdrom_hitachi.h>
-#include <86box/cdrom_philips.h>
-#include <86box/cdrom_sony.h>
-#include <86box/cdrom_cm153.h>
-#include <86box/cdrom_mke.h>
-#include <86box/crc.h>
-#include <86box/log.h>
-#include <86box/plat.h>
-#include <86box/plat_cdrom_ioctl.h>
-#include <86box/bswap.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h>
-#include <86box/scsi_cdrom.h>
-#include <86box/sound.h>
-#include <86box/ui.h>
+#include <beige/timer.h>
+#include <beige/lpt.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_image.h>
+#include <beige/cdrom_interface.h>
+#include <beige/cdrom_mitsumi.h>
+#include <beige/cdrom_hitachi.h>
+#include <beige/cdrom_philips.h>
+#include <beige/cdrom_sony.h>
+#include <beige/cdrom_cm153.h>
+#include <beige/cdrom_mke.h>
+#include <beige/crc.h>
+#include <beige/log.h>
+#include <beige/plat.h>
+#include <beige/plat_cdrom_ioctl.h>
+#include <beige/bswap.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/scsi_cdrom.h>
+#include <beige/sound.h>
+#include <beige/ui.h>
 
 #define RAW_SECTOR_SIZE    2352
 
@@ -1189,7 +1189,7 @@ cdrom_toc_dump(cdrom_t *dev)
 {
     uint8_t     b[65536] = { 0 };
     int         len      = cdrom_read_toc(dev, b, CD_TOC_RAW, 0, 0, 65536);
-    const char *fn2      = "d:\\86boxnew\\toc_cue.dmp";
+    const char *fn2      = "d:\\beigenew\\toc_cue.dmp";
     FILE *      fp        = fopen(fn2, "wb");
     fwrite(b, 1, len, fp);
     fflush(fp);
@@ -1198,7 +1198,7 @@ cdrom_toc_dump(cdrom_t *dev)
 
     memset(b, 0x00, 65536);
     len      = cdrom_read_toc(dev, b, CD_TOC_NORMAL, 0, 0, 65536);
-    fn2      = "d:\\86boxnew\\toc_cue_cooked.dmp";
+    fn2      = "d:\\beigenew\\toc_cue_cooked.dmp";
     fp        = fopen(fn2, "wb");
     fwrite(b, 1, len, fp);
     fflush(fp);
@@ -1207,7 +1207,7 @@ cdrom_toc_dump(cdrom_t *dev)
 
     memset(b, 0x00, 65536);
     len      = cdrom_read_toc(dev, b, CD_TOC_SESSION, 0, 0, 65536);
-    fn2      = "d:\\86boxnew\\toc_cue_session.dmp";
+    fn2      = "d:\\beigenew\\toc_cue_session.dmp";
     fp        = fopen(fn2, "wb");
     fwrite(b, 1, len, fp);
     fflush(fp);
@@ -1507,7 +1507,7 @@ cdrom_get_from_name(const char *s)
             memset(n, 0x00, 2048);
             cdrom_generate_name(c, n, 1);
             /* Special case some names. */
-            if ((!strcmp(s, "86BOX_CD-ROM_1.00") && !strcmp(n, "86Box_86B_CD_3.50")) ||
+            if ((!strcmp(s, "BEIGE_CD-ROM_1.00") && !strcmp(n, "Beige_86B_CD_3.50")) ||
                 (!strcmp(s, "TEAC_CD_532E_2.0A") && !strcmp(n, "TEAC_CD-532E_2.0A")) ||
                 !strcmp(n, s)) {
                 found = 1;
@@ -1519,7 +1519,7 @@ cdrom_get_from_name(const char *s)
 
     if (!found) {
         if (strcmp(s, "none"))
-            warning("WARNING: CD-ROM \"%s\" not found - contact 86Box support\n", s);
+            warning("WARNING: CD-ROM \"%s\" not found - contact Beige support\n", s);
         c = -1;
     }
 
@@ -1641,7 +1641,7 @@ cdrom_has_data(cdrom_t *dev)
     return ret;
 }
 
-#include <86box/filters.h>
+#include <beige/filters.h>
 
 static void
 cdrom_audio_deemphasize(int16_t *buffer)

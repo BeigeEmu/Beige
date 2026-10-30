@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage 128 Pro -- optional GPU raster backend.
  *
@@ -63,16 +63,16 @@
 #include <string.h>
 #include <time.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/path.h>
-#include <86box/timer.h>
-#include <86box/version.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
-#include <86box/ui.h>
-#include <86box/vid_ati_rage128.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/path.h>
+#include <beige/timer.h>
+#include <beige/version.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/ui.h>
+#include <beige/vid_ati_rage128.h>
 
 /* Backend selection. The per-VM config option is the user-facing
    off / on switch. Verify mode is reachable only through R128_GPU,
@@ -102,9 +102,9 @@ rage128_gpu_mode(void)
 #        include <dlfcn.h>
 #        include <unistd.h>
 #    endif
-#    include <86box/plat.h>
-#    include <86box/vid_ati_rage128_gpu_spv.h>
-#    include <86box/vid_ati_rage128_gpu_comb.h>
+#    include <beige/plat.h>
+#    include <beige/vid_ati_rage128_gpu_spv.h>
+#    include <beige/vid_ati_rage128_gpu_comb.h>
 
 /* Tester telemetry. With R128_GPU_TELEMETRY set, every line this file
    logs is also written to a telemetry file in the VM folder, flushed per
@@ -231,7 +231,7 @@ gpu_tel_open(rage128_t *dev)
     if (localtime_r(&now, &tm))
 #    endif
         strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
-    gpu_log("RAGE128 GPU: telemetry: 86Box %s, host %s/%s, %s\n",
+    gpu_log("RAGE128 GPU: telemetry: Beige %s, host %s/%s, %s\n",
             EMU_VERSION_FULL, GPU_TEL_OS, GPU_TEL_ARCH, stamp);
     /* a frame rate means little without the guest CPU behind it; the
        test harnesses have no guest CPU and skip the line */
@@ -261,7 +261,7 @@ gpu_tel_close(void)
 #        error "rage128 GPU backend: the segment record ABI is little-endian only"
 #    endif
 
-/* Host primitives 86Box has no wrapper for. The Windows arm exists
+/* Host primitives Beige has no wrapper for. The Windows arm exists
    because MSYS2/UCRT, the only supported Windows toolchain, has none of
    dlopen, setenv, sysconf or posix_memalign. */
 #    ifdef _WIN32
@@ -324,7 +324,7 @@ r128_unsetenv(const char *key)
    settings and the VK_ICD_FILENAMES environment are staged. A linked
    loader initializes at process start and reads its driver-search
    environment before the device can set it; with a linked loader,
-   instance creation failed. Opening it late also keeps 86Box free of a
+   instance creation failed. Opening it late also keeps Beige free of a
    hard Vulkan link: a host without Vulkan just gets the disabled log
    line. */
 #    define R128_VK_GLOBAL_FNS(X) \
@@ -1825,7 +1825,7 @@ gpu_tuple_intern(r128_gpu_t *g, const uint32_t sel[GPU_TUPLE_SEL])
 
 /* Host-side cache files (driver-specific host state, not VM state):
    the Vulkan pipeline-cache blob and the learned (kernel, tuple) pair
-   list, both in the 86Box global config dir. */
+   list, both in the Beige global config dir. */
 static void
 gpu_cache_path(char *buf, size_t len, const char *name)
 {
@@ -4153,7 +4153,7 @@ gpu_prof_interval(r128_gpu_t *g, int force)
             opns  = g->pr_int_2d_tag_ns[tag];
         }
     in = gpu_inflight_count(g);
-    /* emu = guest time over wall time, the speed percentage 86Box shows:
+    /* emu = guest time over wall time, the speed percentage Beige shows:
        tsc counts guest cycles at cpuclock. polls = the driver's reads
        of GUI_STAT and the ring pointers, and cce = executor busy time;
        together they tell a slow frame at full emulation speed that is
@@ -9443,7 +9443,7 @@ gpu_instance_create(r128_gpu_t *g)
     VkApplicationInfo    ai  = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
     VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
 
-    ai.pApplicationName         = "86Box-r128-gpu";
+    ai.pApplicationName         = "Beige-r128-gpu";
     ai.apiVersion               = VK_API_VERSION_1_2;
     ici.pApplicationInfo        = &ai;
     ici.flags                   = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;

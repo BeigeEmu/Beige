@@ -1,5 +1,5 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
@@ -17,21 +17,21 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/apm.h>
-#include <86box/dma.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/pit.h>
-#include <86box/port_92.h>
-#include <86box/machine.h>
-#include <86box/chipset.h>
-#include <86box/plat_unused.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/apm.h>
+#include <beige/dma.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/pit.h>
+#include <beige/port_92.h>
+#include <beige/machine.h>
+#include <beige/chipset.h>
+#include <beige/plat_unused.h>
 
 typedef struct sio_t {
     uint8_t id; /* the Revision ID: 00h IB, 03h ZB, 88h the 82379AB */

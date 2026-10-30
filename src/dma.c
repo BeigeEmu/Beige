@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Implementation of the Intel DMA controllers.
  *
@@ -23,18 +23,18 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x86.h"
-#include <86box/machine.h>
-#include <86box/mca.h>
-#include <86box/mem.h>
-#include <86box/io.h>
-#include <86box/pic.h>
-#include <86box/dma.h>
-#include <86box/m_ibm5140.h>
-#include "808x_marty_86box.h"
-#include <86box/plat_unused.h>
+#include <beige/machine.h>
+#include <beige/mca.h>
+#include <beige/mem.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/dma.h>
+#include <beige/m_ibm5140.h>
+#include "808x_marty_beige.h"
+#include <beige/plat_unused.h>
 
 dma_t   dma[8];
 uint8_t dma_e;
@@ -88,12 +88,12 @@ static struct dma_ps2_t {
     int is_ps2;
 } dma_ps2;
 
-/* 86BOX_XT8237_EXACT_INSTALLER_V1
+/* BEIGE_XT8237_EXACT_INSTALLER_V1
  * NOCONA_XT_DMA_CONSOLIDATED_V1
  *
  * Cycle-aware Intel 8237 path for 8088/8086 PC/XT-class machines.
  *
- * The public 86Box DMA API is peripheral-pull rather than pin-clocked, so the
+ * The public Beige DMA API is peripheral-pull rather than pin-clocked, so the
  * controller cannot expose every intermediate S0-S4 bus state. This state
  * machine nevertheless preserves the externally observable 8237 semantics:
  * request arbitration, fixed/rotating priority, demand/single/block service,
@@ -113,7 +113,7 @@ typedef struct dma_xt8237_state_t {
 
 static dma_xt8237_state_t dma_xt8237;
 
-/* 86BOX_MACHINE_EXACT_V1: PIT1 request latch, cleared by DACK0. */
+/* BEIGE_MACHINE_EXACT_V1: PIT1 request latch, cleared by DACK0. */
 static bool dma_xt_refresh_queued = false;
 static bool dma_xt_refresh_scheduled = false;
 static void dma_xt_refresh_try_schedule(void);
@@ -229,7 +229,7 @@ dma_xt8237_can_service(int channel)
 
     /*
      * Channel 0 refresh is the only request whose arbitration and DACK phase
-     * are driven by the clocked Marty 8088 adapter. Existing 86Box devices
+     * are driven by the clocked Marty 8088 adapter. Existing Beige devices
      * still use a synchronous peripheral-pull API: by the time a floppy,
      * sound, or storage device calls dma_channel_read/write(), that call
      * already represents its effective DACK/data phase and cannot be rejected
@@ -283,7 +283,7 @@ dma_xt8237_charge_bus(int channel)
     if (channel == 0) {
         /* The exact Marty adapter owns HOLD/HLDA and DMAWAIT. Calling
          * refreshread() here would add a second fixed four-clock charge. */
-        if (!m808x_86box_active())
+        if (!m808x_beige_active())
             is_nec ? refreshread_vx0() : refreshread();
     } else {
         /* Peripheral APIs remain synchronous. Preserve their established
@@ -2007,7 +2007,7 @@ dma_page_read(uint16_t addr, UNUSED(void *priv))
            And expects this value to be at least 0x06e0 for 20 MHz,
            and at least 0x0898 for 25 MHz, everything below 0x06e0
            is assumed to be 16 MHz. Given that for some reason, this
-           does not occur on 86Box, we have to work around it here,
+           does not occur on Beige, we have to work around it here,
            we return 0x0580 for 16 MHz, because it logically follows
            in the sequence (0x06e0 = 0x0898 * (20 / 25), and
            0x0580 = 0x06e0 * (16 / 20)). */
@@ -2768,7 +2768,7 @@ dma_xt_refresh_dack(void *opaque)
 {
     (void)opaque;
 
-    if (!m808x_86box_active()) {
+    if (!m808x_beige_active()) {
         /* Legacy CPU paths receive their established refresh charge through
          * dma_channel_read(0). */
         (void)dma_channel_read(0);
@@ -2801,8 +2801,8 @@ dma_xt_refresh_try_schedule(void)
     if (!dma_xt8237_active() || !dma_xt8237_can_service(0))
         return;
 
-    if (m808x_86box_active()) {
-        if (m808x_86box_dma_try_request_ex(6u, dma_xt_refresh_dack, NULL))
+    if (m808x_beige_active()) {
+        if (m808x_beige_dma_try_request_ex(6u, dma_xt_refresh_dack, NULL))
             dma_xt_refresh_scheduled = true;
     } else {
         dma_xt_refresh_scheduled = true;
@@ -2818,8 +2818,8 @@ dma_xt_refresh_reconcile(void)
                              dma_xt8237_can_service(0);
 
     if (dma_xt_refresh_scheduled && !serviceable &&
-        m808x_86box_active()) {
-        if (m808x_86box_dma_cancel_request_ex(dma_xt_refresh_dack, NULL))
+        m808x_beige_active()) {
+        if (m808x_beige_dma_cancel_request_ex(dma_xt_refresh_dack, NULL))
             dma_xt_refresh_scheduled = false;
     }
 

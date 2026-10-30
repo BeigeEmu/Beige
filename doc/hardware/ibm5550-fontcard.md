@@ -2,7 +2,7 @@
 
 The IBM 5550 Multistation renders CJK glyphs from an optional **font card**, a
 512 KB page ROM exposed behind a 32 KB window at `F0000h`. The card images that
-86Box loads from `roms/machines/ibm5550/` are **reconstructions**, not dumps of
+Beige loads from `roms/machines/ibm5550/` are **reconstructions**, not dumps of
 IBM parts: they are rebuilt from the font files shipped on the DOS-K / DOS/V /
 HANZI DOS diskettes. This document describes the card layout and how each image
 is generated.

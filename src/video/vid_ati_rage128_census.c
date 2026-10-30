@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage 128 Pro -- 3D draw-state census.
  *
@@ -41,17 +41,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/timer.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_fnv.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/timer.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_ati_rage128.h>
+#include <beige/vid_ati_rage128_fnv.h>
 
 /* clang-format off */
 #define CENSUS_CAP 16384 /* distinct states kept; a draw with a new state

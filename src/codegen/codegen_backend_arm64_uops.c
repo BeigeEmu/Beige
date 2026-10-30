@@ -1,10 +1,10 @@
 #if defined __aarch64__ || defined _M_ARM64
 
 #    include <stdint.h>
-#    include <86box/86box.h>
+#    include <beige/beige.h>
 #    include "cpu.h"
-#    include <86box/mem.h>
-#    include <86box/plat_unused.h>
+#    include <beige/mem.h>
+#    include <beige/plat_unused.h>
 
 #    include "x86.h"
 #    include "x86seg_common.h"

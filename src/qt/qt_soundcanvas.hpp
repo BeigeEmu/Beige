@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The Roland Sound Canvas MIDI device's windows: its
  *             configuration (which of 88emu's boards, and whether its ROMs

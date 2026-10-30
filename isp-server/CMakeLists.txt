@@ -1,10 +1,10 @@
 #
-# ISP-Server (86Box-Next ISP): the virtual ISP -- a PPP server and a
+# ISP-Server (Beige ISP): the virtual ISP -- a PPP server and a
 # libslirp NAT per call, with a status and control page in the browser --
-# and the telephone exchange that 86Box-Next's modems dial over their TCP
+# and the telephone exchange that Beige's modems dial over their TCP
 # line.  The `isp` library (the core) and `isp_web` (the page) stand alone,
 # so the tests link them on their own; the exchange speaks the modems' voice
-# frames (voice/modem_voice.c, a copy of 86Box-Next's src/char/modem_voice.c:
+# frames (voice/modem_voice.c, a copy of Beige's src/char/modem_voice.c:
 # keep the two in step).
 #
 # On Windows it is a window, not a console: a log that minimizes to the
@@ -12,7 +12,7 @@
 # (isp_ui_term.c).
 #
 # libslirp by plain link flags rather than an imported target, so that a
-# project including this one (86Box-Next2, whose isp-server/ it is) and
+# project including this one (Beige, whose isp-server/ it is) and
 # its tests see them too.
 #
 # On its own:  cmake -S . -B build && cmake --build build

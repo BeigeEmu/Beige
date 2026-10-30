@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Main entry point module
  *
@@ -53,14 +53,14 @@ Q_IMPORT_PLUGIN(QWindowsVistaStylePlugin)
 #endif
 
 extern "C" {
-#include <86box/86box.h>
-#include <86box/config.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/video.h>
-#include <86box/gdbstub.h>
-#include <86box/version.h>
-#include <86box/renderdefs.h>
+#include <beige/beige.h>
+#include <beige/config.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/video.h>
+#include <beige/gdbstub.h>
+#include <beige/version.h>
+#include <beige/renderdefs.h>
 }
 
 #ifdef Q_OS_WINDOWS
@@ -68,7 +68,7 @@ extern "C" {
 #    include "qt_winrawinputfilter.hpp"
 #    include "qt_winmanagerfilter.hpp"
 #    include "qt_vmmanager_windarkmodefilter.hpp"
-#    include <86box/win.h>
+#    include <beige/win.h>
 #    include <shobjidl.h>
 #    include <windows.h>
 #endif
@@ -98,13 +98,13 @@ extern QElapsedTimer elapsed_timer;
 extern MainWindow   *main_window;
 
 extern "C" {
-#include <86box/keyboard.h>
+#include <beige/keyboard.h>
 #include "cpu.h"
-#include <86box/timer.h>
-#include <86box/io.h>
-#include <86box/nvr.h>
-#include <86box/guest_tools.h>
-#include <86box/automation.h>
+#include <beige/timer.h>
+#include <beige/io.h>
+#include <beige/nvr.h>
+#include <beige/guest_tools.h>
+#include <beige/automation.h>
 extern int  qt_nvr_save(void);
 #ifndef Q_OS_MACOS
 extern void exit_pause(void);
@@ -676,13 +676,13 @@ main(int argc, char *argv[])
     Preferences::loadTranslators(&app);
 #ifdef Q_OS_WINDOWS
     QApplication::setFont(Preferences::getUIFont());
-    SetCurrentProcessExplicitAppUserModelID(L"86Box.86Box-Next2");
+    SetCurrentProcessExplicitAppUserModelID(L"Beige.Beige");
 #endif
 
 #ifndef Q_OS_MACOS
     app.setWindowIcon(QIcon(EMU_ICON_PATH));
 #    ifdef Q_OS_UNIX
-    app.setDesktopFileName("net.86box.86Box");
+    app.setDesktopFileName("net.beige.Beige");
 #    endif
 #endif
 
@@ -698,8 +698,8 @@ main(int argc, char *argv[])
     if (start_vmm) {
         // VMManagerMain vmm;
         // // Hackish until there is a proper solution
-        // QApplication::setApplicationName("86Box VM Manager");
-        // QApplication::setApplicationDisplayName("86Box VM Manager");
+        // QApplication::setApplicationName("Beige VM Manager");
+        // QApplication::setApplicationDisplayName("Beige VM Manager");
         // vmm.show();
         // vmm.exec();
         VMManagerConfig::migratePreferences();
@@ -743,7 +743,7 @@ main(int argc, char *argv[])
         QMessageBox movewarnbox;
         movewarnbox.setIcon(QMessageBox::Icon::Warning);
         movewarnbox.setText(QObject::tr("This machine might have been moved or copied."));
-        movewarnbox.setInformativeText(QObject::tr("In order to ensure proper networking functionality, 86Box-Next2 needs to know if this machine was moved or copied.\n\nSelect \"I Copied It\" if you are not sure."));
+        movewarnbox.setInformativeText(QObject::tr("In order to ensure proper networking functionality, Beige needs to know if this machine was moved or copied.\n\nSelect \"I Copied It\" if you are not sure."));
         const QPushButton *movedButton  = movewarnbox.addButton(QObject::tr("I Moved It"), QMessageBox::AcceptRole);
         const QPushButton *copiedButton = movewarnbox.addButton(QObject::tr("I Copied It"), QMessageBox::DestructiveRole);
         QPushButton       *cancelButton = movewarnbox.addButton(QObject::tr("Cancel"), QMessageBox::RejectRole);
@@ -769,7 +769,7 @@ main(int argc, char *argv[])
 #    endif
     {
         QMessageBox warningbox(QMessageBox::Icon::Warning, QObject::tr("WinBox is no longer supported"),
-                               QObject::tr("Development of the WinBox manager stopped in 2022 due to a lack of maintainers. As we direct our efforts towards making 86Box even better, we have made the decision to no longer support WinBox as a manager.\n\nNo further updates will be provided through WinBox, and you may encounter incorrect behavior should you continue using it with newer versions of 86Box. Any bug reports related to WinBox behavior will be closed as invalid.\n\nGo to 86box.net for a list of other managers you can use."),
+                               QObject::tr("Development of the WinBox manager stopped in 2022 due to a lack of maintainers. As we direct our efforts towards making Beige even better, we have made the decision to no longer support WinBox as a manager.\n\nNo further updates will be provided through WinBox, and you may encounter incorrect behavior should you continue using it with newer versions of Beige. Any bug reports related to WinBox behavior will be closed as invalid.\n\nGo to beige.net for a list of other managers you can use."),
                                QMessageBox::NoButton);
         warningbox.addButton(QObject::tr("Continue"), QMessageBox::AcceptRole);
         warningbox.addButton(QObject::tr("Exit"), QMessageBox::RejectRole);
@@ -781,8 +781,8 @@ main(int argc, char *argv[])
 
     if (settings_only) {
         VMManagerClientSocket manager_socket;
-        if (qgetenv("VMM_86BOX_SOCKET").size()) {
-            manager_socket.IPCConnect(qgetenv("VMM_86BOX_SOCKET"));
+        if (qgetenv("VMM_BEIGE_SOCKET").size()) {
+            manager_socket.IPCConnect(qgetenv("VMM_BEIGE_SOCKET"));
             manager_socket.clientRunningStateChanged(VMManagerProtocol::RunningState::PausedWaiting);
         }
         Settings settings;
@@ -894,7 +894,7 @@ main(int argc, char *argv[])
 #endif
 
     UnixManagerSocket socket;
-    if (qgetenv("86BOX_MANAGER_SOCKET").size()) {
+    if (qgetenv("BEIGE_MANAGER_SOCKET").size()) {
         QObject::connect(&socket, &UnixManagerSocket::showsettings, main_window, &MainWindow::showSettings);
         QObject::connect(&socket, &UnixManagerSocket::pause, main_window, &MainWindow::togglePause);
         QObject::connect(&socket, &UnixManagerSocket::resetVM, main_window, &MainWindow::hardReset);
@@ -905,12 +905,12 @@ main(int argc, char *argv[])
         });
         QObject::connect(&socket, &UnixManagerSocket::ctrlaltdel, []() { pc_send_cad(); });
         main_window->installEventFilter(&socket);
-        socket.connectToServer(qgetenv("86BOX_MANAGER_SOCKET"));
+        socket.connectToServer(qgetenv("BEIGE_MANAGER_SOCKET"));
     }
 
     VMManagerClientSocket manager_socket;
-    if (qgetenv("VMM_86BOX_SOCKET").size()) {
-        manager_socket.IPCConnect(qgetenv("VMM_86BOX_SOCKET"));
+    if (qgetenv("VMM_BEIGE_SOCKET").size()) {
+        manager_socket.IPCConnect(qgetenv("VMM_BEIGE_SOCKET"));
         QObject::connect(&manager_socket, &VMManagerClientSocket::vmmSupervisedChanged, main_window, &MainWindow::setVmmSupervised);
         QObject::connect(&manager_socket, &VMManagerClientSocket::globalConfigurationReloaded, main_window, &MainWindow::applyGlobalPreferences);
         QObject::connect(&manager_socket, &VMManagerClientSocket::pause, main_window, &MainWindow::togglePause);

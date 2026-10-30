@@ -1,10 +1,10 @@
 #
-# 86Box    A hypervisor and IBM PC system emulator that specializes in
+# Beige    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the 86Box distribution.
+#          This file is part of the Beige distribution.
 #
 #          CMake build script.
 #
@@ -24,8 +24,8 @@ if(APPLE)
     set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 endif()
 
-add_executable(86Box
-    86box.c
+add_executable(Beige
+    beige.c
     debug_cmd.c
     config.c
     timer.c
@@ -46,7 +46,7 @@ add_executable(86Box
     pci.c
     eisa.c
     mca.c
-    # 86Box-Next: of upstream's USB stack only the device core and the hub
+    # Beige: of upstream's USB stack only the device core and the hub
     # (usb_dev.c, usb_hub.c, on our bus through src/usb/usb_devbridge.c); its
     # controllers and other devices (usb.c, usb_hid.c ...) are removed, and
     # sync-upstream.yml keeps them so.  usb_device and the rest of usb.h are
@@ -66,19 +66,19 @@ if(CMAKE_SYSTEM_NAME MATCHES "Linux")
 endif()
 
 if(CPPTHREADS)
-    target_sources(86Box PRIVATE thread.cpp)
+    target_sources(Beige PRIVATE thread.cpp)
 endif()
 
 if(GDBSTUB)
     add_compile_definitions(USE_GDBSTUB)
-    target_sources(86Box PRIVATE gdbstub.c)
+    target_sources(Beige PRIVATE gdbstub.c)
 endif()
 
 if(AUTOMATION)
     add_compile_definitions(USE_AUTOMATION)
-    target_sources(86Box PRIVATE automation.c)
+    target_sources(Beige PRIVATE automation.c)
     if(WIN32)
-        target_link_libraries(86Box ws2_32)
+        target_link_libraries(Beige ws2_32)
     endif()
 endif()
 
@@ -106,9 +106,9 @@ if(VNC)
             vnc.c
             vnc_keymap.c
         )
-        target_link_libraries(86Box vnc LibVNCServer::vncserver)
+        target_link_libraries(Beige vnc LibVNCServer::vncserver)
         if(WIN32)
-            target_link_libraries(86Box ws2_32)
+            target_link_libraries(Beige ws2_32)
         endif()
     endif()
 endif()
@@ -127,28 +127,28 @@ if(INSTRUMENT)
     add_compile_definitions(USE_INSTRUMENT)
 endif()
 
-set_target_properties(86Box PROPERTIES OUTPUT_NAME "86Box-Next2")
+set_target_properties(Beige PROPERTIES OUTPUT_NAME "Beige")
 
-# 86Box-Next: a build number that goes up with every successful build
+# Beige: a build number that goes up with every successful build
 # (cmake/NextBuildNumber.cmake), counted in .build-number at the repository
 # root and shown in the title bar.
 set(NEXT_BUILD_FILE   ${PROJECT_SOURCE_DIR}/.build-number)
-set(NEXT_BUILD_HEADER ${PROJECT_BINARY_DIR}/src/include/86box/next_build.h)
+set(NEXT_BUILD_HEADER ${PROJECT_BINARY_DIR}/src/include/beige/next_build.h)
 add_custom_target(next_build_number
     COMMAND ${CMAKE_COMMAND} -DMODE=pre -DFILE=${NEXT_BUILD_FILE} -DOUT=${NEXT_BUILD_HEADER}
             -P ${PROJECT_SOURCE_DIR}/cmake/NextBuildNumber.cmake
     BYPRODUCTS ${NEXT_BUILD_HEADER}
     VERBATIM
 )
-add_dependencies(86Box next_build_number)
-target_sources(86Box PRIVATE next_build.c)
-add_custom_command(TARGET 86Box POST_BUILD
+add_dependencies(Beige next_build_number)
+target_sources(Beige PRIVATE next_build.c)
+add_custom_command(TARGET Beige POST_BUILD
     COMMAND ${CMAKE_COMMAND} -DMODE=post -DFILE=${NEXT_BUILD_FILE} -DOUT=${NEXT_BUILD_HEADER}
             -P ${PROJECT_SOURCE_DIR}/cmake/NextBuildNumber.cmake
     VERBATIM
 )
 
-target_link_libraries(86Box
+target_link_libraries(Beige
     cpu
     char
     chipset
@@ -175,17 +175,17 @@ target_link_libraries(86Box
 )
 
 if(HAIKU)
-    target_link_libraries(86Box be)
+    target_link_libraries(Beige be)
 endif()
 
 if(STATIC_BUILD)
     if(MINGW OR UNIX)
-        target_link_options(86Box PRIVATE "-static")
+        target_link_options(Beige PRIVATE "-static")
         set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
     endif()
 
     if(MINGW AND NOT $ENV{MSYSTEM} MATCHES "MINGW")
-        target_link_libraries(86Box ucrt)
+        target_link_libraries(Beige ucrt)
     endif()
 endif()
 
@@ -205,14 +205,14 @@ endif()
 if(APPLE)
     # Freetype is dynamically loaded by the emulator, however, we link it
     # on macOS so it gets copied to the bundle by the installation process
-    target_link_libraries(86Box Freetype::Freetype)
+    target_link_libraries(Beige Freetype::Freetype)
 endif()
 
 find_package(PNG REQUIRED)
 include_directories(${PNG_INCLUDE_DIRS})
-target_link_libraries(86Box PNG::PNG)
+target_link_libraries(Beige PNG::PNG)
 
-configure_file(include/86box/version.h.in include/86box/version.h @ONLY)
+configure_file(include/beige/version.h.in include/beige/version.h @ONLY)
 include_directories(${CMAKE_CURRENT_BINARY_DIR}/include)
 
 include_directories(include)
@@ -234,15 +234,15 @@ endif()
 if(MINITRACE)
     add_compile_definitions(MTR_ENABLED)
     add_library(minitrace OBJECT minitrace/minitrace.c)
-    target_link_libraries(86Box minitrace)
+    target_link_libraries(Beige minitrace)
 endif()
 
 if(WIN32 OR (APPLE AND CMAKE_MACOSX_BUNDLE))
     # Copy the binary to the root of the install prefix on Windows and macOS
-    install(TARGETS 86Box DESTINATION ".")
+    install(TARGETS Beige DESTINATION ".")
 else()
     # On Linux we want to copy the binary to the `bin` folder.
-    install(TARGETS 86Box)
+    install(TARGETS Beige)
 endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "Linux")
@@ -252,37 +252,37 @@ if(CMAKE_SYSTEM_NAME MATCHES "Linux")
 
     # Icons
     foreach(ICON_SIZE 16 20 24 32 40 48 64 72 128 256)
-        install(FILES "${ASSETS_DIR}/${ICON_SIZE}x${ICON_SIZE}/net.86box.86Box.png"
+        install(FILES "${ASSETS_DIR}/${ICON_SIZE}x${ICON_SIZE}/net.beige.Beige.png"
             DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/${ICON_SIZE}x${ICON_SIZE}/apps")
     endforeach()
 
     # Desktop entry
-    install(FILES "${ASSETS_DIR}/net.86box.86Box.desktop"
+    install(FILES "${ASSETS_DIR}/net.beige.Beige.desktop"
         DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/applications")
 
     # AppStream metadata
-    install(FILES "${ASSETS_DIR}/net.86box.86Box.metainfo.xml"
+    install(FILES "${ASSETS_DIR}/net.beige.Beige.metainfo.xml"
         DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/metainfo")
 
-    # 86Box-Next: the udev rule that lets the desktop user open USB devices
+    # Beige: the udev rule that lets the desktop user open USB devices
     # for host passthrough (udev reads lib/udev/rules.d, never lib64; under
     # the /usr prefix packages use -- udev ignores /usr/local).
-    install(FILES "${ASSETS_DIR}/70-86box-usb-passthrough.rules"
+    install(FILES "${ASSETS_DIR}/70-beige-usb-passthrough.rules"
         DESTINATION "lib/udev/rules.d")
 
     # VFIO device preparation helper, and its polkit policy translated from the UI's .po files
     if(VFIO AND VFIO_AVAILABLE)
         install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/device/vfio-setup.sh"
-            DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/86box" RENAME vfio-setup)
+            DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/beige" RENAME vfio-setup)
 
-        set(VFIO_POLICY "${CMAKE_CURRENT_BINARY_DIR}/net.86box.86Box.vfio-setup.policy")
+        set(VFIO_POLICY "${CMAKE_CURRENT_BINARY_DIR}/net.beige.Beige.vfio-setup.policy")
         file(GLOB VFIO_POLICY_PO "${CMAKE_CURRENT_SOURCE_DIR}/qt/languages/*.po")
         add_custom_command(OUTPUT "${VFIO_POLICY}"
-            COMMAND "${CMAKE_COMMAND}" "-DIN=${ASSETS_DIR}/net.86box.86Box.vfio-setup.policy.in"
+            COMMAND "${CMAKE_COMMAND}" "-DIN=${ASSETS_DIR}/net.beige.Beige.vfio-setup.policy.in"
                     "-DOUT=${VFIO_POLICY}" "-DPO_DIR=${CMAKE_CURRENT_SOURCE_DIR}/qt/languages"
-                    "-DHELPER=${CMAKE_INSTALL_FULL_LIBEXECDIR}/86box/vfio-setup"
+                    "-DHELPER=${CMAKE_INSTALL_FULL_LIBEXECDIR}/beige/vfio-setup"
                     -P "${PROJECT_SOURCE_DIR}/cmake/PolkitPolicy.cmake"
-            DEPENDS "${ASSETS_DIR}/net.86box.86Box.vfio-setup.policy.in" ${VFIO_POLICY_PO}
+            DEPENDS "${ASSETS_DIR}/net.beige.Beige.vfio-setup.policy.in" ${VFIO_POLICY_PO}
                     "${PROJECT_SOURCE_DIR}/cmake/PolkitPolicy.cmake"
             COMMENT "Generating the VFIO polkit policy")
         add_custom_target(vfio-policy ALL DEPENDS "${VFIO_POLICY}")
@@ -294,7 +294,7 @@ endif()
 
 # Install our dependencies if using vcpkg
 if(VCPKG_TOOLCHAIN)
-    x_vcpkg_install_local_dependencies(TARGETS 86Box DESTINATION ".")
+    x_vcpkg_install_local_dependencies(TARGETS Beige DESTINATION ".")
 endif()
 
 
@@ -303,20 +303,20 @@ if(WIN32)
     install(CODE "
         include(BundleUtilities)
         get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \${CMAKE_INSTALL_PREFIX} ABSOLUTE)
-        fixup_bundle(\"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/$<TARGET_FILE_NAME:86Box>\" \"\" \"\")"
+        fixup_bundle(\"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/$<TARGET_FILE_NAME:Beige>\" \"\" \"\")"
     COMPONENT Runtime)
 elseif(APPLE AND NOT QT)
     install(CODE "
         include(BundleUtilities)
         get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \${CMAKE_INSTALL_PREFIX} ABSOLUTE)
-        fixup_bundle(\"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/86Box-Next2.app\" \"\" \"\")"
+        fixup_bundle(\"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/Beige.app\" \"\" \"\")"
     COMPONENT Runtime)
 endif()
 
 # Install the PDB file on Windows builds
 if(MSVC)
     # CMake fully supports PDB files on MSVC-compatible compilers
-    install(FILES $<TARGET_PDB_FILE:86Box>
+    install(FILES $<TARGET_PDB_FILE:Beige>
         CONFIGURATIONS Debug RelWithDebInfo
         DESTINATION ".")
 elseif(WIN32)
@@ -324,7 +324,7 @@ elseif(WIN32)
     # emit PDB files when targeting Windows, however, CMake only supports
     # the relevant properties with MSVC and clones. Try to install
     # the PDB file assuming it's in the same path as the EXE.
-    install(FILES "$<TARGET_FILE_DIR:86Box>/$<TARGET_FILE_BASE_NAME:86Box>.pdb"
+    install(FILES "$<TARGET_FILE_DIR:Beige>/$<TARGET_FILE_BASE_NAME:Beige>.pdb"
         CONFIGURATIONS Debug RelWithDebInfo
         DESTINATION "."
         OPTIONAL)
@@ -359,7 +359,7 @@ else()
 endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "NetBSD")
-    add_custom_command(TARGET 86Box POST_BUILD COMMAND paxctl ARGS +m $<TARGET_FILE:86Box> COMMENT "Disable PaX MPROTECT")
+    add_custom_command(TARGET Beige POST_BUILD COMMAND paxctl ARGS +m $<TARGET_FILE:Beige> COMMENT "Disable PaX MPROTECT")
 endif()
 
 if(AUTOMATION)
@@ -369,5 +369,5 @@ if(AUTOMATION)
         list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cdrom/libchdr/cmake")
         find_package(zstd MODULE REQUIRED)
     endif()
-    target_link_libraries(86Box zstd::zstd)
+    target_link_libraries(Beige zstd::zstd)
 endif()

@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          NVIDIA RIVA TNT / TNT2 -- GPU lane for the Direct3D classes.
  *
@@ -53,19 +53,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include <86box/86box.h>
-#include <86box/plat_unused.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/mem.h>
-#include <86box/agpgart.h>
-#include <86box/pci.h>
-#include <86box/rom.h>
-#include <86box/timer.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
-#include <86box/nv/vid_nv4.h>
+#include <beige/beige.h>
+#include <beige/plat_unused.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/mem.h>
+#include <beige/agpgart.h>
+#include <beige/pci.h>
+#include <beige/rom.h>
+#include <beige/timer.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/nv/vid_nv4.h>
 #include "nv4_pgraph_3d.h"
 
 #ifndef NV4_GPU_HAVE_VULKAN
@@ -108,8 +108,8 @@ nv4_gpu_counts(UNUSED(struct nv4_gpu_s *g), uint64_t *batches, uint64_t *fallbac
 
 #else
 
-#    include <86box/nv/nv_gpu_vk.h>
-#    include <86box/nv/nv4_3d_gpu_spv.h>
+#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/nv/nv4_3d_gpu_spv.h>
 
 #    define GPU_TEX_ARENA (32u << 20)
 
@@ -254,7 +254,7 @@ nv4_gpu_init(nv4_t *nv4)
     nv4_gpu_t             *g = calloc(1, sizeof(nv4_gpu_t));
     const nv_gpu_vk_desc_t d = {
         .tag       = "NV4 GPU",
-        .app_name  = "86Box RIVA TNT",
+        .app_name  = "Beige RIVA TNT",
         .vram_size = nv4->vram_size,
         .tex_arena = GPU_TEX_ARENA,
         .rec_size  = { sizeof(nv4_gpu_state_t) * B3D_STATES, sizeof(nv4_3d_tri_t) * B3D_TRIS,

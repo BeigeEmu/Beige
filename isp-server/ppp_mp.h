@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Multilink PPP's fragments (RFC 1990): reassembly of what the
  *             guest sends over all the links of a bundle, and the ISP's

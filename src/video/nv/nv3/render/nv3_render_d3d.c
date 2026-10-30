@@ -1,10 +1,10 @@
 /*
-* 86Box    A hypervisor and IBM PC system emulator that specializes in
+* Beige    A hypervisor and IBM PC system emulator that specializes in
 *          running old operating systems and software designed for IBM
 *          PC systems and compatibles from 1981 through fairly recent
 *          system designs based on the PCI bus.
 *
-*          This file is part of the 86Box distribution.
+*          This file is part of the Beige distribution.
 *
 *          NV3 3D: the Direct3D 5 textured triangle (class 0x17) and the
 *          Z-buffered point (class 0x18).
@@ -67,18 +67,18 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
-#include <86box/86box.h>
-#include <86box/plat_unused.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/mem.h>
-#include <86box/agpgart.h>
-#include <86box/pci.h>
-#include <86box/rom.h>
-#include <86box/thread.h>
-#include <86box/video.h>
-#include <86box/nv/vid_nv.h>
-#include <86box/nv/vid_nv3.h>
+#include <beige/beige.h>
+#include <beige/plat_unused.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/mem.h>
+#include <beige/agpgart.h>
+#include <beige/pci.h>
+#include <beige/rom.h>
+#include <beige/thread.h>
+#include <beige/video.h>
+#include <beige/nv/vid_nv.h>
+#include <beige/nv/vid_nv3.h>
 #include "nv3_render_d3d.h"
 
 uint32_t nv3_dma_map_pages(uint32_t inst, uint32_t offset, uint32_t *addr, uint32_t pages, uint32_t *lin);

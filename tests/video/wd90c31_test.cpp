@@ -4,11 +4,11 @@
 #include <cstring>
 #include <vector>
 #include <gtest/gtest.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
 extern "C" {
 #include "../../src/video/vid_wd90c31.h"
 }

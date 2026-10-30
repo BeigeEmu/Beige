@@ -1,8 +1,8 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Tests of the 88emu glue behind the Roland Sound Canvas MIDI
- *             device. The board tests need ROM images: set BOX86NEXT_SC_ROMS
+ *             device. The board tests need ROM images: set BEIGE_SC_ROMS
  *             to a folder holding a complete SC-55mkII set, or they are
  *             skipped.
  *
@@ -204,14 +204,14 @@ test_board(const char *roms_dir)
 int
 main(void)
 {
-    const char *roms = getenv("BOX86NEXT_SC_ROMS");
+    const char *roms = getenv("BEIGE_SC_ROMS");
 
     test_catalogue();
     test_empty_folder();
     if (roms && *roms)
         test_board(roms);
     else
-        printf("SKIP: board tests (set BOX86NEXT_SC_ROMS to a ROM folder)\n");
+        printf("SKIP: board tests (set BEIGE_SC_ROMS to a ROM folder)\n");
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);
     else

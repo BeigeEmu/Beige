@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  Tests for upstream's 4-port hub (src/usb_hub.c, on its device
+ * Beige  Tests for upstream's 4-port hub (src/usb_hub.c, on its device
  *             core src/usb_dev.c) on our USB bus through the bridge
  *             (src/usb/usb_devbridge.c): the hub on a UHCI card's first port,
  *             enumerated packet by packet as a guest's hub driver does it,
@@ -11,11 +11,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/mem.h>
-#include <86box/usb.h>
-#include <86box/usb_next.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/mem.h>
+#include <beige/usb.h>
+#include <beige/usb_next.h>
 #include "usb_test_fakes.h"
 
 extern const device_t usb_uhci_via_device;

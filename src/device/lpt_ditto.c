@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          This emulates an Iomega Ditto parallel port tape drive, which is
  *          internally an ordinary QIC-117 floppy interface tape drive that
@@ -26,17 +26,17 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/lpt.h>
-#include <86box/lpt_ditto.h>
-#include <86box/scsi_device.h>
-#include <86box/scsi_tape.h>
-#include <86box/fdd_tape.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/tape_qic117.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/lpt.h>
+#include <beige/lpt_ditto.h>
+#include <beige/scsi_device.h>
+#include <beige/scsi_tape.h>
+#include <beige/fdd_tape.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/tape_qic117.h>
 
 /*
    Whether debug logging is enabled.
@@ -3521,7 +3521,7 @@ ditto_read_status(void *priv)
 }
 
 /* --------------------------------------------------------------------- */
-/* 86Box device plumbing                                                 */
+/* Beige device plumbing                                                 */
 /* --------------------------------------------------------------------- */
 
 static void *

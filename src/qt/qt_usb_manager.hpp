@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             Host USB devices and the virtual machine, the way VMware and
  *             VirtualBox do it: new devices plugged into the host are noticed,
@@ -19,7 +19,7 @@
 #include <QVector>
 
 extern "C" {
-#include <86box/usb_next.h>
+#include <beige/usb_next.h>
 }
 
 class QAction;

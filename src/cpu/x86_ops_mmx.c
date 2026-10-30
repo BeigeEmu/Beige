@@ -9,21 +9,21 @@
 #    define INFINITY (__builtin_inff())
 #endif
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/timer.h>
+#include <beige/timer.h>
 #include "x86.h"
 #include "x87_sf.h"
 #include "x87.h"
-#include <86box/nmi.h>
-#include <86box/mem.h>
-#include <86box/smram.h>
-#include <86box/pic.h>
-#include <86box/pit.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/keyboard.h>
-#include <86box/timer.h>
+#include <beige/nmi.h>
+#include <beige/mem.h>
+#include <beige/smram.h>
+#include <beige/pic.h>
+#include <beige/pit.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/keyboard.h>
+#include <beige/timer.h>
 #include "x86seg_common.h"
 #include "x86seg.h"
 #include "386_common.h"

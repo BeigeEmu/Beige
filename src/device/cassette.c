@@ -27,15 +27,15 @@
 #include <wchar.h>
 
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
+#include <beige/beige.h>
+#include <beige/device.h>
 #include "cpu.h"
-#include <86box/machine.h>
-#include <86box/plat.h>
-#include <86box/ui.h>
-#include <86box/timer.h>
-#include <86box/pit.h>
-#include <86box/cassette.h>
+#include <beige/machine.h>
+#include <beige/plat.h>
+#include <beige/ui.h>
+#include <beige/timer.h>
+#include <beige/pit.h>
+#include <beige/cassette.h>
 
 // #include <lib/console.h>
 

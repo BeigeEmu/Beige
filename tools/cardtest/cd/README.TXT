@@ -1,4 +1,4 @@
-CARDTEST 1.0 - graphics card test CD for 86Box-Next2 (DOS to Windows 2000)
+CARDTEST 1.0 - graphics card test CD for Beige (DOS to Windows 2000)
 ==========================================================================
 
 What it is
@@ -91,7 +91,7 @@ DOS\VGACHK.COM [/V]
   TEXTMEM  text memory and cursor-location registers
   RETRACE  refresh rate of modes 3, 12h, 13h (70/60/70 Hz +-4)
   INFO     register state the BIOS sets for each standard mode, font CRC
-           (compare with a reference card, e.g. 86Box's IBM VGA)
+           (compare with a reference card, e.g. Beige's IBM VGA)
   /V       V1 256-colour grid, V2 split screen + panning, V3 text
            attributes/blink/cursor - one key per screen
 DOS\VBECHK.COM [/Q] [/B]
@@ -173,7 +173,7 @@ See its README2.TXT.
 
 Host side
 ---------
-cardtest\host\review.py (on the 86Box-Next2 host) pulls C:\CTRES from a
+cardtest\host\review.py (on the Beige host) pulls C:\CTRES from a
 VM's disk (FAT; for NTFS guests copy the folder out and pass --dir),
 builds a review page with card / reference / diff pictures and compares
 them with the approved ("golden") results of earlier runs.

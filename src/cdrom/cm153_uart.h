@@ -2,7 +2,7 @@
 #define EMU_CM153_UART_H
 
 #include <stdint.h>
-#include <86box/cm100.h>
+#include <beige/cm100.h>
 
 #define CM153_UART_BIT_NS UINT64_C(52083)
 

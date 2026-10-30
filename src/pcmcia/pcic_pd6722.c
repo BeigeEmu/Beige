@@ -1,5 +1,5 @@
 /*
- * 86Box-Next  A fork of 86Box with extra features.
+ * Beige  A fork of 86Box with extra features.
  *
  *             The PC Card controller: a Cirrus Logic CL-PD6722 (Intel
  *             82365SL compatible) on ISA at 0x3E0, two sockets.  From
@@ -77,14 +77,14 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pic.h>
-#include <86box/timer.h>
-#include <86box/pcmcia.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
+#include <beige/timer.h>
+#include <beige/pcmcia.h>
+#include <beige/plat_unused.h>
 
 #define PCIC_BASE     0x3e0
 #define PCIC_SOCKETS  2
