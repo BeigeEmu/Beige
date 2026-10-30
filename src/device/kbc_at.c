@@ -40,6 +40,7 @@
 #include <beige/sio.h>
 #include <beige/keyboard.h>
 #include "kbc_at_vectra.h"
+#include <beige/kbc_test.h>
 
 #define STAT_PARITY        0x80
 #define STAT_RTIMEOUT      0x40
