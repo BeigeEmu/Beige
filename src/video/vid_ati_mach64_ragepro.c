@@ -522,11 +522,6 @@ mach64_ragepro_debug_hook(const char *args)
         mach64_ragepro_debug_dev->rp.tiledump_n = 0;
         return;
     }
-    if (args && !strncmp(args, "p2", 2)) { /* TEMP */
-        extern int mach64_temp_p2;
-        mach64_temp_p2 = 6 - atoi(args + 2);
-        return;
-    }
     if (args && !strncmp(args, "wlog", 4)) {
         mach64_ragepro_debug_dev->rp.wlog = atoi(args + 4);
         return;
