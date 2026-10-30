@@ -2,14 +2,41 @@
  * Beige  A fork of 86Box with extra features.
  *
  *             beigeisp's resources: its icon (the window and the
- *             notification area; isp_ui_win.c loads it as 1) and its
- *             manifest (visual styles, per-monitor DPI).
+ *             notification area; isp_ui_win.c loads it as 1), its
+ *             manifest (visual styles, per-monitor DPI) and its version
+ *             (beigeisp_version.h).
  *
  *             Released under the GNU General Public License version 2 or
  *             later.  See COPYING for more information.
  */
 #include <windows.h>
+#include "beigeisp_version.h"
 
 1 ICON "beigeisp.ico"
 
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "beigeisp.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION    BEIGEISP_VERSION_MAJOR, BEIGEISP_VERSION_MINOR, 0, 0
+PRODUCTVERSION BEIGEISP_VERSION_MAJOR, BEIGEISP_VERSION_MINOR, 0, 0
+FILEOS         VOS_NT_WINDOWS32
+FILETYPE       VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Beige ISP"
+            VALUE "FileVersion", BEIGEISP_VERSION
+            VALUE "InternalName", "beigeisp"
+            VALUE "LegalCopyright", "GNU General Public License version 2 or later"
+            VALUE "OriginalFilename", "beigeisp.exe"
+            VALUE "ProductName", "Beige ISP"
+            VALUE "ProductVersion", BEIGEISP_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

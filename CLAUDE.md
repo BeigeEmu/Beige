@@ -684,7 +684,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   on Linux and static Qt builds on Windows) replaces `Beige-<os>.tar.gz|zip` and
   `beigeisp-<os>.tar.gz|zip` (stripped exe + COPYING) and writes `BUILD.txt` (build number, commits).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
-  "Beige 7.0 - Release 1" (the About box and the log keep the build number too). It is
+  "Beige 0.1 - Release 1" (the About box and the log keep the build number too). It is
   read from the environment on every build, so the next build without it is a plain build
   again. Every release (since 3.1, all platforms upstream releases for): commit, tag `release-N`
   and push it, then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>

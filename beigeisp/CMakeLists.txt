@@ -17,9 +17,13 @@
 #
 # On its own:  cmake -S . -B build && cmake --build build
 #
+# Beige ISP's own version (not the emulator's): beigeisp_version.h has it
+# for the program, its log and its Windows version resource.  Keep
+# beigeisp.manifest's assemblyIdentity version in step by hand.
+set(BEIGEISP_VERSION 0.1)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     cmake_minimum_required(VERSION 3.16)
-    project(beigeisp C)
+    project(beigeisp VERSION ${BEIGEISP_VERSION} LANGUAGES C)
     set(CMAKE_C_STANDARD 11)
     option(STATIC_BUILD "Link libslirp, glib and zlib statically" OFF)
     option(BUILD_TESTING "Build the tests" OFF)
@@ -36,6 +40,11 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(ISP_STANDALONE 1)
 endif()
 set(ISP_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
+
+string(REPLACE "." ";" BEIGEISP_VERSION_PARTS ${BEIGEISP_VERSION})
+list(GET BEIGEISP_VERSION_PARTS 0 BEIGEISP_VERSION_MAJOR)
+list(GET BEIGEISP_VERSION_PARTS 1 BEIGEISP_VERSION_MINOR)
+configure_file(beigeisp_version.h.in ${CMAKE_CURRENT_BINARY_DIR}/beigeisp_version.h @ONLY)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ISP_SLIRP REQUIRED slirp)
@@ -116,7 +125,7 @@ target_link_libraries(isp_web PUBLIC isp)
 # the status page's phone, which speaks the modems' voice frames
 # (voice/modem_voice.c).
 add_library(isp_srv OBJECT isp_srv.c isp_phone.c voice/modem_voice.c)
-target_include_directories(isp_srv PRIVATE ${ISP_ROOT}/include)
+target_include_directories(isp_srv PRIVATE ${ISP_ROOT}/include ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(isp_srv PUBLIC isp_web isp)
 
 if(WIN32)
@@ -130,6 +139,7 @@ if(WIN32)
 else()
     add_executable(beigeisp beigeisp.c isp_ui_term.c)
 endif()
+target_include_directories(beigeisp PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(beigeisp PRIVATE isp_srv isp_web isp)
 if(STATIC_BUILD AND UNIX)
     target_link_options(beigeisp PRIVATE "-static")

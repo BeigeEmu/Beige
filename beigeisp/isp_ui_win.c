@@ -21,8 +21,11 @@
 #include <string.h>
 #include <time.h>
 #include "isp_ui.h"
+#include "beigeisp_version.h"
 
-#define TITLE         L"Beige ISP"
+#define WIDE_(s)      L##s
+#define WIDE(s)       WIDE_(s)
+#define TITLE         L"Beige ISP " WIDE(BEIGEISP_VERSION)
 #define WM_ISP_LOG    (WM_APP + 1) /* the buffer has text           */
 #define WM_ISP_TRAY   (WM_APP + 2) /* the notification icon's mouse */
 #define TRAY_ID       1

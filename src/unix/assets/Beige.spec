@@ -15,7 +15,7 @@
 %global romver 7.0
 
 Name:		Beige
-Version:	7.0
+Version:	0.1
 Release:	1%{?dist}
 Summary:	Classic PC emulator
 License:	GPLv2+
@@ -107,5 +107,5 @@ popd
 %{_datadir}/%{name}/roms
 
 %changelog
-* Sat Aug 31 Jasmine Iwanek <jriwanek[AT]gmail.com> 7.0-1
+* Sat Aug 31 Jasmine Iwanek <jriwanek[AT]gmail.com> 0.1-1
 - Bump release

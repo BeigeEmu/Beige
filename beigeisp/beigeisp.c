@@ -33,6 +33,7 @@
 #include "isp_plat.h"
 #include "isp_srv.h"
 #include "isp_ui.h"
+#include "beigeisp_version.h"
 
 #define MAX_CALLS 64
 
@@ -85,7 +86,7 @@ usage(int error)
     char text[2048];
 
     snprintf(text, sizeof(text),
-             "Beige ISP: the virtual ISP and telephone exchange for Beige's modems.\n"
+             "Beige ISP " BEIGEISP_VERSION ": the virtual ISP and telephone exchange for Beige's modems.\n"
              "\n"
              "Set a modem's line to \"Telephone network (Beige ISP)\": it gets a number,\n"
              "other modems can dial it, and any other number reaches the ISP.  Or point a\n"
@@ -113,6 +114,7 @@ usage(int error)
              "  --throttle BPS  hold every ISP call to this modem speed\n"
              "  --forward N:SPEC  e.g. 1:tcp:2121:21 -- host port 2121 to port 21 of call 1\n"
              "  --quiet         log calls, addresses and failures only\n"
+             "  --version       show the version and exit\n"
              "\n"
              "Command-line settings override the file for this run.\n",
              MAX_CALLS);
@@ -246,7 +248,10 @@ main(int argc, char **argv)
             i++;
         } else if (!strcmp(a, "--quiet"))
             cfg.quiet = 1;
-        else {
+        else if (!strcmp(a, "--version")) {
+            isp_ui_message(0, "Beige ISP " BEIGEISP_VERSION "\n");
+            return 0;
+        } else {
             const int help = !strcmp(a, "--help") || !strcmp(a, "-h") || !strcmp(a, "/?");
 
             usage(!help);
