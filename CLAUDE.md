@@ -643,10 +643,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   through the GART (TEX_CNTL TEX_SRC_AGP). Win2000's "AGP Support: Not Available" is the inbox
   driver's: atimpab gets the AGP services (8 MB) and reports AGP, but atidrab.dll ORs 3 into the word
   it keeps at PDEV+158h at init and declares the non-local heap in DrvGetDirectDrawInfo only when its
-  bit 0 is clear, so it never does (no GART is ever built). Not exercised by any guest: the
-  GUI/system bus master. debug_cmd "dev" dumps the bus master,
+  bit 0 is clear, so it never does (no GART is ever built). ATI's own Win2000 driver (w2k-j5-30-1-b02,
+  ati2mpad/ati2drad 5.0.2195.5013) on the AGP card: "AGP Support: Enabled", AGP_BASE/AGP_CNTL set and
+  the 440BX's ATTBASE filled (GART built), 1024x768x16; its DxDiag Direct3D test shows a white window
+  and idles (open). It needed PLL 1Ch/27h bit 3 (an update request) to clear by itself. ATI's
+  Win9x/ME driver (wme-j5-30-1-b02, ati2vxae/ati2drae 4.13.1.2655) needed the MPP registers (block 0
+  ECh-FBh, the Rage Pro's block 1 C0h-CFh again: MPP_BUSY never set, data reads FFh; `mach64_mpp_*`)
+  and the Rage Pro's DDC pins (its BIOS's VBE 4F15h: SCL GP_IO_D, SDA GP_IO_C, not the GT-B's A/B + 4/C;
+  it waits for SCL high); Win98 SE still falls back to VGA after ATI2DRAE.DRV's Enable (open). Not
+  exercised by any guest: the GUI/system bus master. debug_cmd "dev" dumps the bus master,
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
-  register writes.
+  register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
+  debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB).
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with

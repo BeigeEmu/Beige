@@ -23,6 +23,8 @@
  *                                  is not known, e.g. a Windows 9x 16-bit driver segment)
  *                 bp addr [n]      log registers and stack the next n (default 8) times the
  *                                  CPU executes linear addr; "bp clear" drops them all
+ *                 bps sel:off [n]  as bp, where CS is sel (0: any protected-mode code above
+ *                                  64 KB) and the offset off
  *                 wp addr          log each instruction that changes the dword at linear addr
  *                                  (its physical page as mapped now); "wp clear" drops it
  *                 map addr         the memory mappings that read and write physical addr,
@@ -215,11 +217,12 @@ debug_cmd_log_cpu(void)
     always_log("debug_cmd: [ss:bp] %08x:%s\n", lin, bytes);
 }
 
-#define DEBUG_CMD_BPS 16
+#define DEBUG_CMD_BPS 64
 int             debug_cmd_bp_count;
 static uint32_t debug_cmd_bp_addr[DEBUG_CMD_BPS];
 static uint32_t debug_cmd_bp_left[DEBUG_CMD_BPS];
-static uint8_t  debug_cmd_bp_phys[DEBUG_CMD_BPS];
+static uint8_t  debug_cmd_bp_phys[DEBUG_CMD_BPS]; /* 1: physical address, 2: selector:offset */
+static uint16_t debug_cmd_bp_sel[DEBUG_CMD_BPS];
 extern int      cpu_force_interpreter;
 
 static uint32_t
@@ -261,7 +264,10 @@ debug_cmd_bp_check(uint32_t lin)
     for (int i = 0; i < debug_cmd_bp_count; i++) {
         if (!debug_cmd_bp_left[i])
             continue;
-        if (debug_cmd_bp_phys[i]) {
+        if (debug_cmd_bp_phys[i] == 2) {
+            if ((debug_cmd_bp_sel[i] && (CS != debug_cmd_bp_sel[i])) || ((lin - cs) != debug_cmd_bp_addr[i]) || (cpu_state.seg_cs.base < 0x10000))
+                continue;
+        } else if (debug_cmd_bp_phys[i]) {
             /* Translate only when the page offset already matches. */
             if ((debug_cmd_bp_addr[i] ^ lin) & 0xfff)
                 continue;
@@ -323,7 +329,13 @@ debug_cmd_bp(char *arg, int phys)
         return;
     char    *end;
     uint32_t addr = strtoul(arg, &end, 16);
-    uint32_t n    = strtoul(end, NULL, 0);
+    uint32_t n;
+
+    if ((phys == 2) && (*end == ':')) {
+        debug_cmd_bp_sel[debug_cmd_bp_count] = (uint16_t) addr;
+        addr = strtoul(end + 1, &end, 16);
+    }
+    n = strtoul(end, NULL, 0);
 
     debug_cmd_bp_addr[debug_cmd_bp_count] = addr;
     debug_cmd_bp_left[debug_cmd_bp_count] = n ? n : 8;
@@ -593,6 +605,8 @@ debug_cmd_run(char *line)
         debug_cmd_bp(arg, 0);
     else if (!strcmp(line, "bpp"))
         debug_cmd_bp(arg, 1);
+    else if (!strcmp(line, "bps"))
+        debug_cmd_bp(arg, 2);
     else if (!strcmp(line, "peek"))
         debug_cmd_peek(arg);
     else if (!strcmp(line, "peekp"))

@@ -1029,6 +1029,11 @@ pll_write(mach64_t *mach64, uint32_t addr, uint8_t val)
                 val = 0;
             if ((mach64->type >= MACH64_VT) && (mach64->pll_addr == PLL_TEST_CNTL) && !mach64_pll_test_mode(mach64))
                 val = 0;
+            /* The Rage Pro's 1Ch (and 27h, the second CRTC's) bit 3 asks for
+               an update that is done at once: ATI's Windows 2000 miniport
+               (ati2mpad 5.0.2195.5013) sets it and waits for it to clear. */
+            if (mach64->ragepro && ((mach64->pll_addr == 0x1c) || (mach64->pll_addr == 0x27)))
+                val &= ~0x08;
             mach64->pll_regs[mach64->pll_addr] = val;
             mach64_pll_recalc(mach64);
             break;
@@ -1202,7 +1207,8 @@ mach64_gtb_latched(uint32_t reg)
         case 0xcc:
         case 0xd4: /* CUSTOM_MACRO_CNTL */
         case 0xd8:
-        case 0xe8 ... 0xfc: /* CRC_SIG and on */
+        case 0xe8: /* CRC_SIG */
+        case 0xfc: /* ECh-F8h are the MPP's (mach64_mpp_readb()) */
             return 1;
         default:
             return 0;
@@ -1213,16 +1219,20 @@ mach64_gtb_latched(uint32_t reg)
  * GP_IO. ATI's software for the GT-B bit-bangs I2C on
  * its pins, the clock on B or A and the data on 4 or C; a pin's direction
  * bit is its data bit's plus 16, and a pin not driven floats high. The card
- * has one DDC bus, so both pairs drive it, wired-AND.
+ * has one DDC bus, so both pairs drive it, wired-AND. The Rage Pro's BIOS
+ * (Turbo 3.091, its VBE 4F15h) has the clock on D and the data on C, as the
+ * VT3's; it waits for the clock to read high after letting it go.
  */
 #define GTB_GP_IO_SDA_4     (1 << 4)
 #define GTB_GP_IO_SCL_A     (1 << 10)
 #define GTB_GP_IO_SCL_B     (1 << 11)
 #define GTB_GP_IO_SDA_C     (1 << 12)
+#define GTB_GP_IO_SCL_D     (1 << 13)
 #define GTB_GP_IO_DIR_SDA_4 (1 << 20)
 #define GTB_GP_IO_DIR_SCL_A (1 << 26)
 #define GTB_GP_IO_DIR_SCL_B (1 << 27)
 #define GTB_GP_IO_DIR_SDA_C (1 << 28)
+#define GTB_GP_IO_DIR_SCL_D (1 << 29)
 
 static int
 mach64_gtb_gp_io_pin(uint32_t gp_io, uint32_t data, uint32_t dir)
@@ -1235,6 +1245,11 @@ mach64_gtb_gp_io_drive(mach64_t *mach64)
 {
     const uint32_t gp_io = mach64->gp_io;
 
+    if (mach64->ragepro) {
+        i2c_gpio_set(mach64->i2c, mach64_gtb_gp_io_pin(gp_io, GTB_GP_IO_SCL_D, GTB_GP_IO_DIR_SCL_D),
+                     mach64_gtb_gp_io_pin(gp_io, GTB_GP_IO_SDA_C, GTB_GP_IO_DIR_SDA_C));
+        return;
+    }
     i2c_gpio_set(mach64->i2c,
                  mach64_gtb_gp_io_pin(gp_io, GTB_GP_IO_SCL_A, GTB_GP_IO_DIR_SCL_A) &&
                      mach64_gtb_gp_io_pin(gp_io, GTB_GP_IO_SCL_B, GTB_GP_IO_DIR_SCL_B),
@@ -1249,6 +1264,11 @@ mach64_gtb_gp_io_read(mach64_t *mach64, uint32_t addr)
     int     scl = i2c_gpio_get_scl(mach64->i2c);
     int     sda = i2c_gpio_get_sda(mach64->i2c);
 
+    if (mach64->ragepro) {
+        if ((addr & 3) == 1) /* GP_IO_C, GP_IO_D */
+            ret = (ret & ~0x30) | (sda ? 0x10 : 0x00) | (scl ? 0x20 : 0x00);
+        return ret;
+    }
     switch (addr & 3) {
         case 0: /* GP_IO_4 */
             ret = (ret & ~0x10) | (sda ? 0x10 : 0x00);
@@ -1345,8 +1365,8 @@ mach64_is_vt(const mach64_t *mach64)
     return (mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2);
 }
 
-uint8_t
-mach64_ext_readb(uint32_t addr, void *priv)
+static uint8_t
+mach64_ext_readb_reg(uint32_t addr, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
     uint8_t   ret    = 0xff;
@@ -1591,6 +1611,10 @@ mach64_ext_readb(uint32_t addr, void *priv)
                 case 0xe8 ... 0xeb:
                     /* CONFIG_STAT1: nothing set on this board (CFG_PCI_DAC_CFG 0). */
                     ret = 0x00;
+                    break;
+                case 0xec ... 0xfb:
+                    if (mach64->type >= MACH64_VT)
+                        ret = mach64_mpp_readb(mach64, addr);
                     break;
                 case 0xdc ... 0xdf:
                     /* CONFIG_CNTL has no memory mapped alias
@@ -1881,6 +1905,19 @@ mach64_ext_readb(uint32_t addr, void *priv)
     }
     return ret;
 }
+
+uint8_t
+mach64_ext_readb(uint32_t addr, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+    uint8_t   ret    = mach64_ext_readb_reg(addr, priv);
+
+    if (mach64->rp.alog > 0) {
+        mach64->rp.alog--;
+        pclog("Mach64 rd %05X -> %02X @%04X:%08X\n", addr, ret, CS, cpu_state.pc);
+    }
+    return ret;
+}
 uint16_t
 mach64_ext_readw(uint32_t addr, void *priv)
 {
@@ -1962,8 +1999,8 @@ mach64_ext_readl(uint32_t addr, void *priv)
     return ret;
 }
 
-void
-mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
+static void
+mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
@@ -2280,6 +2317,10 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     break;
                 case 0xe8 ... 0xeb:
                     break; /* CONFIG_STAT1 is read-only */
+                case 0xec ... 0xfb:
+                    if (mach64->type >= MACH64_VT)
+                        mach64_mpp_writeb(mach64, addr, val);
+                    break;
                 case 0xd0 ... 0xd3:
                     /* GEN_GUI_EN (bit 8): cleared, it resets the draw engine. */
                     if (((addr & 3) == 1) && (mach64->gen_test_cntl & 0x100) && !(val & 0x01))
@@ -2324,6 +2365,18 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
             }
         }
     }
+}
+
+void
+mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+
+    if (mach64->rp.alog > 0) {
+        mach64->rp.alog--;
+        pclog("Mach64 wr %05X <- %02X @%04X:%08X\n", addr, val, CS, cpu_state.pc);
+    }
+    mach64_ext_writeb_reg(addr, val, priv);
 }
 
 void
@@ -2401,8 +2454,8 @@ mach64_ext_writel(uint32_t addr, uint32_t val, void *priv)
     }
 }
 
-uint8_t
-mach64_ext_inb(uint16_t port, void *priv)
+static uint8_t
+mach64_ext_inb_reg(uint16_t port, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
@@ -2498,6 +2551,19 @@ mach64_ext_inb(uint16_t port, void *priv)
     mach64_log("mach64_ext_inb : port %04X ret %02X\n", port, ret);
     return ret;
 }
+
+uint8_t
+mach64_ext_inb(uint16_t port, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+    uint8_t   ret    = mach64_ext_inb_reg(port, priv);
+
+    if (mach64->rp.alog > 0) {
+        mach64->rp.alog--;
+        pclog("Mach64 in %05X -> %02X @%04X:%08X\n", port, ret, CS, cpu_state.pc);
+    }
+    return ret;
+}
 uint16_t
 mach64_ext_inw(uint16_t port, void *priv)
 {
@@ -2522,8 +2588,8 @@ mach64_ext_inl(uint16_t port, void *priv)
     return ret;
 }
 
-void
-mach64_ext_outb(uint16_t port, uint8_t val, void *priv)
+static void
+mach64_ext_outb_reg(uint16_t port, uint8_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t *svga = &mach64->svga;
@@ -2625,6 +2691,18 @@ mach64_ext_outb(uint16_t port, uint8_t val, void *priv)
     }
 
     mach64_log("mach64_ext_outb : port %04X val %02X\n", port, val);
+}
+
+void
+mach64_ext_outb(uint16_t port, uint8_t val, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+
+    if (mach64->rp.alog > 0) {
+        mach64->rp.alog--;
+        pclog("Mach64 out %05X <- %02X @%04X:%08X\n", port, val, CS, cpu_state.pc);
+    }
+    mach64_ext_outb_reg(port, val, priv);
 }
 void
 mach64_ext_outw(uint16_t port, uint16_t val, void *priv)
