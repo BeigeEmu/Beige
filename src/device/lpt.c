@@ -1280,6 +1280,8 @@ static void
 lpt_reset(void *priv)
 {
     lpt_t *dev = (lpt_t *) priv;
+    /* 86Box-Next: the port's wiring as its owner left it (see below). */
+    const lpt_t wired = *dev;
 
     if (lpt_ports[dev->id].enabled)
         if (timer_is_enabled(&dev->fifo_out_timer))
@@ -1325,8 +1327,22 @@ lpt_reset(void *priv)
         memcpy(dev, init, sizeof(lpt_t));
         lpt_copy_host_state(dev, &temp);
 
+        /* 86Box-Next: but keep the address, IRQ, DMA and modes the port had before the
+           reset: those are its owner's -- a Super I/O sets them, and may have just turned
+           the port off in its own reset, which runs first (the W83877's does). Put back at
+           init's 378h, the port answered there while the Super I/O had it off, and the AOpen
+           AX59Pro's Award BIOS stopped at every boot on "Conflict I/O Ports : 378". A port
+           without an owner never changes them, so for it this is init's wiring. */
+        dev->irq           = wired.irq;
+        dev->dma           = wired.dma;
+        dev->ext           = wired.ext;
+        dev->epp           = wired.epp;
+        dev->ecp           = wired.ecp;
+        dev->lv2           = wired.lv2;
+        dev->cnfgb_readout = wired.cnfgb_readout;
+
         dev->addr = 0xffff;
-        lpt_port_setup(dev, init->addr);
+        lpt_port_setup(dev, wired.addr);
     }
 }
 
