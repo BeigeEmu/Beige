@@ -297,6 +297,10 @@ mach64_ragepro_blk1_write(mach64_t *mach64, uint32_t addr, uint32_t val, int byt
     uint32_t mask  = (bytes >= 4) ? 0xffffffff : (((1u << (bytes * 8)) - 1) << shift);
     uint32_t v;
 
+    if (mach64->rp.wlog > 0) {
+        mach64->rp.wlog--;
+        pclog("Rage Pro write: 1:%03X = %08X (%d)%s\n", addr & 0x3ff, val, bytes, mach64_ragepro_blk1_reg(reg) ? "" : " ignored");
+    }
     if (!mach64_ragepro_blk1_reg(reg))
         return 0;
 
@@ -486,6 +490,10 @@ mach64_ragepro_debug_hook(const char *args)
         return;
     if (args && !strncmp(args, "alog", 4)) {
         mach64_ragepro_debug_dev->rp.alog = atoi(args + 4);
+        return;
+    }
+    if (args && !strncmp(args, "tiledump ", 9)) {
+        snprintf(mach64_ragepro_debug_dev->rp.tiledump, sizeof(mach64_ragepro_debug_dev->rp.tiledump), "%s", args + 9);
         return;
     }
     if (args && !strncmp(args, "wlog", 4)) {

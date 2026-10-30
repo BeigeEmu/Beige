@@ -436,6 +436,7 @@ typedef struct mach64_t {
         int      trace;         /* debug_cmd "dev tris N": log the next N triangles */
         int      wlog;          /* debug_cmd "dev wlog N": log the next N GUI register writes */
         int      alog;          /* debug_cmd "dev alog N": log the next N register byte accesses */
+        char     tiledump[260]; /* debug_cmd "dev tiledump file": VRAM at the next tiled-texture triangle */
         uint32_t last_dst;      /* the last triangle's destination base and pitch, bytes */
         uint32_t last_pitch;
     } rp;

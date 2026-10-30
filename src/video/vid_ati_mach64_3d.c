@@ -174,6 +174,8 @@
 #define RP_COMP_BLEND_BILINEAR (1u << 11)
 #define RP_COMP_FILTER_BILIN   (1u << 12)
 #define RP_COMP_ALPHA          (1u << 13)
+#define RP_TEXTURE_TILING      (1u << 14)
+#define RP_COMP_TEX_TILING     (1u << 15)
 #define RP_TEXTURE_CLAMP_S     (1u << 17)
 #define RP_TEXTURE_CLAMP_T     (1u << 18)
 #define RP_TEX_ST_DIRECT       (1u << 19)
@@ -3529,6 +3531,7 @@ typedef struct mach64_rp_map_t {
     int                 clamp_s;
     int                 clamp_t;
     int                 agp; /* TEX_SRC_AGP: in system memory, AGP_BASE + the offset */
+    int                 tiled; /* TEXTURE_TILING / COMPOSITE_TEX_TILING: mach64_rp_tiled() */
 } mach64_rp_map_t;
 
 typedef struct mach64_rp_texture_t {
@@ -3601,7 +3604,8 @@ mach64_rp_texture_init(mach64_3d_t *ctx, mach64_rp_texture_t *tx)
     for (int n = 0; n < tx->levels; n++) {
         mach64_rp_map_level(ctx, &tx->maps[n], format, offsets[size - n], l2w - n, l2h - n, !!(tex_cntl & RP_TEXTURE_CLAMP_S),
                             !!(tex_cntl & RP_TEXTURE_CLAMP_T));
-        tx->maps[n].agp = !!(tex_cntl & RP_TEX_SRC_AGP);
+        tx->maps[n].agp   = !!(tex_cntl & RP_TEX_SRC_AGP);
+        tx->maps[n].tiled = !!(tex_cntl & RP_TEXTURE_TILING);
     }
     tx->bilinear_mag = !!(cntl & BILINEAR_TEX_EN);
     tx->blend_fcn    = (cntl >> TEX_BLEND_FCN) & 3;
@@ -3624,7 +3628,8 @@ mach64_rp_composite_init(mach64_3d_t *ctx, mach64_rp_texture_t *tx)
     tx->levels = 1;
     mach64_rp_map_level(ctx, &tx->maps[0], format, ctx->regs[RP_SECONDARY_TEX_OFF >> 2], (tsp >> 16) & 15, (tsp >> 24) & 15,
                         !!(tex_cntl & RP_SEC_TEX_CLAMP_S), !!(tex_cntl & RP_SEC_TEX_CLAMP_T));
-    tx->maps[0].agp = !!(tex_cntl & RP_TEX_SRC_AGP); /* both textures are local or both AGP */
+    tx->maps[0].agp   = !!(tex_cntl & RP_TEX_SRC_AGP); /* both textures are local or both AGP */
+    tx->maps[0].tiled = !!(tex_cntl & RP_COMP_TEX_TILING);
     if (tx->maps[0].w > 1024 || tx->maps[0].h > 1024)
         return 0;
     tx->bilinear_mag = !!(tex_cntl & RP_COMP_FILTER_BILIN);
@@ -3686,11 +3691,60 @@ mach64_rp_texel_agp(mach64_3d_t *ctx, const mach64_3d_texture_t *map, int u, int
     return argb;
 }
 
+/*
+ * A tiled texture (TEX_CNTL TEXTURE_TILING, 14; COMPOSITE_TEX_TILING, 15):
+ * micro tiles of 4 rows of 8 bytes (4x4 texels at 16 bpp), one after the
+ * other in Z order -- tile x's bit before tile y's at every level, so 2x2
+ * tiles make an 8x8 block, 2x2 of those a 16x16 one and so on; past the
+ * shorter side the longer one's bits go on above. Seen in ATI's Windows 98
+ * driver (ati2ddad 4.11.2628) uploading a 64x64 565 texture to AGP memory;
+ * no document of ours describes it. The texel at u, v is returned as the
+ * u, v of the same index in a linear map, which the fetches then use.
+ * A map narrower than a tile or shorter than 4 rows is left linear.
+ */
+static inline void
+mach64_rp_tiled(const mach64_rp_map_t *map, int *u, int *v)
+{
+    const int tw = 8 / map->tex.bpp; /* texels across a tile */
+    int       bx, by, wb, hb;
+    uint32_t  tile = 0;
+    int       bit  = 0;
+    uint32_t  index;
+
+    if ((tw < 1) || (map->w < tw) || (map->h < 4))
+        return;
+    bx = *u / tw;
+    by = *v >> 2;
+    wb = map->w / tw;
+    hb = map->h >> 2;
+    while ((wb > 1) || (hb > 1)) {
+        /* The top level takes its four blocks as (0,0) (1,0) (1,1) (0,1):
+           its x bit is x XOR y. */
+        const int top = (wb == 2) && (hb == 2);
+
+        if (wb > 1) {
+            tile |= (uint32_t) ((bx ^ (top ? by : 0)) & 1) << bit++;
+            bx >>= 1;
+            wb >>= 1;
+        }
+        if (hb > 1) {
+            tile |= (uint32_t) (by & 1) << bit++;
+            by >>= 1;
+            hb >>= 1;
+        }
+    }
+    index = tile * (tw * 4) + (*v & 3) * tw + (*u % tw);
+    *u    = index % map->w;
+    *v    = index / map->w;
+}
+
 static inline uint32_t
 mach64_rp_texel(mach64_3d_t *ctx, const mach64_rp_map_t *map, int u, int v, int *inhibits)
 {
     u = mach64_rp_wrap(u, map->w, map->clamp_s);
     v = mach64_rp_wrap(v, map->h, map->clamp_t);
+    if (map->tiled)
+        mach64_rp_tiled(map, &u, &v);
     if (map->agp)
         return mach64_rp_texel_agp(ctx, &map->tex, u, v, inhibits);
     return mach64_3d_texel_at(ctx, &map->tex, u, v, inhibits);
@@ -4139,6 +4193,26 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
     fcn = (ctx->regs[SCALE_3D_CNTL >> 2] >> SCALE_3D_FCN_SHIFT) & 3;
     if (!fcn || !isfinite(ooa) || (ooa == 0.0))
         return;
+    if (mach64->rp.tiledump[0] && (ctx->regs[RP_TEX_CNTL >> 2] & (1u << 14))) {
+        FILE *f = fopen(mach64->rp.tiledump, "wb");
+
+        if (f) {
+            fwrite(mach64->svga.vram, 1, mach64->svga.vram_max, f);
+            /* then 64 KB of AGP memory from the largest level's offset */
+            for (uint32_t i = 0; i < 0x10000; i += 4) {
+                uint32_t d = 0;
+
+                dma_bm_read(mach64->rp.agp_base + ctx->regs[(0x1c0 >> 2) + ((ctx->regs[0x370 >> 2] >> 0) & 15)] + i, (uint8_t *) &d, 4, 4);
+                fwrite(&d, 4, 1, f);
+            }
+            fclose(f);
+        }
+        pclog("Rage Pro tiledump %s: TEX_CNTL %08X TEX_SIZE_PITCH %08X SCALE_3D_CNTL %08X DP_PIX_WIDTH %08X\n", mach64->rp.tiledump,
+              ctx->regs[RP_TEX_CNTL >> 2], ctx->regs[0x370 >> 2], ctx->regs[SCALE_3D_CNTL >> 2], mach64->dp_pix_width);
+        for (int i = 0; i < 11; i++)
+            pclog("Rage Pro tiledump TEX_%d_OFF %08X\n", i, ctx->regs[(0x1c0 >> 2) + i]);
+        mach64->rp.tiledump[0] = 0;
+    }
     if (!mach64_3d_bytes_per_pixel(mach64_3d_dst_format(mach64)) || !mach64_3d_dst_init(mach64, &tri.dst))
         return;
 

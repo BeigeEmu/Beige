@@ -1078,6 +1078,11 @@ mach64_vblank_start(svga_t *svga)
     int       overlay_cmp_mix = (mach64->overlay_key_cntl >> 8) & 0xf;
 
     mach64->crtc_int_cntl |= 4;
+    /* The Rage Pro's CRTC_VBLANK_BIT2_INT (31), a status with no enable,
+       cleared by writing 1: ATI's Windows 2000 driver (ati2drad) calls a
+       flip done once it is set and DDERR_WASSTILLDRAWING until then. */
+    if (mach64->ragepro)
+        mach64->crtc_int_cntl |= 0x80000000;
     mach64_update_irqs(mach64);
     mach64_update_overscan(mach64);
 
@@ -2134,6 +2139,8 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
 
                     mach64->crtc_int_cntl = (mach64->crtc_int_cntl & ~(en & lane)) | (v & en);
                     mach64->crtc_int_cntl &= ~(v & (en << 1)); /* the acknowledges */
+                    if (mach64->ragepro)
+                        mach64->crtc_int_cntl &= ~(v & 0x80000000); /* CRTC_VBLANK_BIT2_INT */
                     mach64_update_irqs(mach64);
                     break;
                 }
