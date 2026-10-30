@@ -494,6 +494,7 @@ mach64_ragepro_debug_hook(const char *args)
     }
     if (args && !strncmp(args, "tiledump ", 9)) {
         snprintf(mach64_ragepro_debug_dev->rp.tiledump, sizeof(mach64_ragepro_debug_dev->rp.tiledump), "%s", args + 9);
+        mach64_ragepro_debug_dev->rp.tiledump_n = 0;
         return;
     }
     if (args && !strncmp(args, "wlog", 4)) {

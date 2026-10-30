@@ -3696,11 +3696,16 @@ mach64_rp_texel_agp(mach64_3d_t *ctx, const mach64_3d_texture_t *map, int u, int
  * micro tiles of 4 rows of 8 bytes (4x4 texels at 16 bpp), one after the
  * other in Z order -- tile x's bit before tile y's at every level, so 2x2
  * tiles make an 8x8 block, 2x2 of those a 16x16 one and so on; past the
- * shorter side the longer one's bits go on above. Seen in ATI's Windows 98
- * driver (ati2ddad 4.11.2628) uploading a 64x64 565 texture to AGP memory;
- * no document of ours describes it. The texel at u, v is returned as the
- * u, v of the same index in a linear map, which the fetches then use.
- * A map narrower than a tile or shorter than 4 rows is left linear.
+ * shorter side the longer one's bits go on above. Tile x's bit 3 is XORed
+ * with tile y's bit 3: in every other band of 32 rows the 2 KB blocks of
+ * 32x32 texels (at 16 bpp) swap places in pairs. Worked out from ATI's
+ * Windows 98 driver (ati2ddad 4.11.2628) uploading 565 and 4444 textures
+ * of 16x16 to 256x256, 128x256 too, to AGP memory (3DMark 99): the XOR
+ * scored best of every one-bit XOR on all of them, the font and scenery
+ * then whole; no document of ours describes it, and 8 or 32 bpp textures
+ * were not seen. The texel at u, v is returned as the u, v of the same
+ * index in a linear map, which the fetches then use. A map narrower than
+ * a tile or shorter than 4 rows is left linear.
  */
 static inline void
 mach64_rp_tiled(const mach64_rp_map_t *map, int *u, int *v)
@@ -3717,13 +3722,11 @@ mach64_rp_tiled(const mach64_rp_map_t *map, int *u, int *v)
     by = *v >> 2;
     wb = map->w / tw;
     hb = map->h >> 2;
+    if (wb > 8)
+        bx ^= by & 8;
     while ((wb > 1) || (hb > 1)) {
-        /* The top level takes its four blocks as (0,0) (1,0) (1,1) (0,1):
-           its x bit is x XOR y. */
-        const int top = (wb == 2) && (hb == 2);
-
         if (wb > 1) {
-            tile |= (uint32_t) ((bx ^ (top ? by : 0)) & 1) << bit++;
+            tile |= (uint32_t) (bx & 1) << bit++;
             bx >>= 1;
             wb >>= 1;
         }
@@ -4193,25 +4196,46 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
     fcn = (ctx->regs[SCALE_3D_CNTL >> 2] >> SCALE_3D_FCN_SHIFT) & 3;
     if (!fcn || !isfinite(ooa) || (ooa == 0.0))
         return;
-    if (mach64->rp.tiledump[0] && (ctx->regs[RP_TEX_CNTL >> 2] & (1u << 14))) {
-        FILE *f = fopen(mach64->rp.tiledump, "wb");
+    if (mach64->rp.tiledump[0] && (ctx->regs[RP_TEX_CNTL >> 2] & RP_TEXTURE_TILING) && (mach64->rp.tiledump_n < 64)) {
+        /* Each new tiled texture's top map, as it sits in memory:
+           <prefix>_<n>_<w>x<h>_f<format>.bin */
+        const uint32_t tex_cntl = ctx->regs[RP_TEX_CNTL >> 2];
+        const uint32_t tsp      = ctx->regs[TEX_SIZE_PITCH >> 2];
+        const int      format   = mach64_3d_src_format(mach64);
+        const int      size     = MIN((tsp >> 4) & 15, 10);
+        const uint32_t off      = ctx->regs[(TEX_0_OFF >> 2) + size];
+        const uint32_t key      = (tsp & 0x0fff) | ((uint32_t) format << 28);
+        int            seen     = 0;
 
-        if (f) {
-            fwrite(mach64->svga.vram, 1, mach64->svga.vram_max, f);
-            /* then 64 KB of AGP memory from the largest level's offset */
-            for (uint32_t i = 0; i < 0x10000; i += 4) {
-                uint32_t d = 0;
+        for (int i = 0; i < mach64->rp.tiledump_n; i++)
+            seen |= (mach64->rp.tiledump_seen[i][0] == off) && (mach64->rp.tiledump_seen[i][1] == key);
+        if (!seen && mach64_3d_bytes_per_pixel(format)) {
+            const int      w   = 1 << MIN(tsp & 15, 10);
+            const int      h   = 1 << MIN((tsp >> 8) & 15, 10);
+            const uint32_t len = w * h * mach64_3d_bytes_per_pixel(format);
+            char           name[300];
+            FILE          *f;
 
-                dma_bm_read(mach64->rp.agp_base + ctx->regs[(0x1c0 >> 2) + ((ctx->regs[0x370 >> 2] >> 0) & 15)] + i, (uint8_t *) &d, 4, 4);
-                fwrite(&d, 4, 1, f);
+            mach64->rp.tiledump_seen[mach64->rp.tiledump_n][0] = off;
+            mach64->rp.tiledump_seen[mach64->rp.tiledump_n][1] = key;
+            snprintf(name, sizeof(name), "%s_%02d_%dx%d_f%d.bin", mach64->rp.tiledump, mach64->rp.tiledump_n, w, h, format);
+            mach64->rp.tiledump_n++;
+            f = fopen(name, "wb");
+            if (f) {
+                for (uint32_t i = 0; i < len; i += 4) {
+                    uint32_t d = 0;
+
+                    if (tex_cntl & RP_TEX_SRC_AGP)
+                        dma_bm_read(mach64->rp.agp_base + off + i, (uint8_t *) &d, 4, 4);
+                    else
+                        memcpy(&d, &mach64->svga.vram[(off + i) & mach64->svga.vram_mask], 4);
+                    fwrite(&d, 4, 1, f);
+                }
+                fclose(f);
             }
-            fclose(f);
+            pclog("Rage Pro tiledump %s: TEX_CNTL %08X TEX_SIZE_PITCH %08X off %08X%s\n", name, tex_cntl, tsp, off,
+                  (tex_cntl & RP_TEX_SRC_AGP) ? " AGP" : "");
         }
-        pclog("Rage Pro tiledump %s: TEX_CNTL %08X TEX_SIZE_PITCH %08X SCALE_3D_CNTL %08X DP_PIX_WIDTH %08X\n", mach64->rp.tiledump,
-              ctx->regs[RP_TEX_CNTL >> 2], ctx->regs[0x370 >> 2], ctx->regs[SCALE_3D_CNTL >> 2], mach64->dp_pix_width);
-        for (int i = 0; i < 11; i++)
-            pclog("Rage Pro tiledump TEX_%d_OFF %08X\n", i, ctx->regs[(0x1c0 >> 2) + i]);
-        mach64->rp.tiledump[0] = 0;
     }
     if (!mach64_3d_bytes_per_pixel(mach64_3d_dst_format(mach64)) || !mach64_3d_dst_init(mach64, &tri.dst))
         return;

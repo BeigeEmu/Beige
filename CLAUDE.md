@@ -651,10 +651,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   once it is set (DDERR_WASSTILLDRAWING before: full-screen DirectDraw/D3D froze). ATI's Win98
   driver 4.11.2628 (w98rpro4112628en, ati2ddad) works and keeps textures tiled (TEX_CNTL
   TEXTURE_TILING 14, COMPOSITE_TEX_TILING 15; `mach64_rp_tiled()`): micro tiles of 4 rows of 8 bytes
-  in Z order, the top level's x bit XORed with its y bit -- worked out from a 64x64 565 texture's
-  dump (debug_cmd "dev tiledump file" writes VRAM + 64 KB of AGP memory at the next tiled triangle),
-  so other sizes/depths are a guess; CARDTEST D3DCHK with it: 12 pass, 2 warn, 3 fail (ZFUNC, COLORKEY
-  as with atir3, TEXOPS). ATI's
+  in Z order, tile x bit 3 XORed with tile y bit 3 (2 KB blocks swap in pairs every other 32 rows)
+  -- worked out from 48 textures 3DMark 99 uploaded (565/4444, 16x16 to 256x256, 128x256; debug_cmd
+  "dev tiledump prefix" writes each new tiled texture's top map as `<prefix>_NN_WxH_fF.bin`), the XOR
+  scoring best of every one-bit XOR by smoothness on all of them; 8/32 bpp unseen, a guess. 3DMark 99's
+  HUD and status-screen text then right; CARDTEST D3DCHK: 13 pass, 1 warn (TRILIN), 3 fail (ZFUNC,
+  COLORKEY as with atir3, TEXOPS). ATI's
   Win9x/ME driver (wme-j5-30-1-b02, ati2vxae/ati2drae 4.13.1.2655) needed the MPP registers (block 0
   ECh-FBh, the Rage Pro's block 1 C0h-CFh again: MPP_BUSY never set, data reads FFh; `mach64_mpp_*`)
   and the Rage Pro's DDC pins (its BIOS's VBE 4F15h: SCL GP_IO_D, SDA GP_IO_C, not the GT-B's A/B + 4/C;
