@@ -1,4 +1,4 @@
-# ISP-Server (Beige ISP)
+# Beige ISP
 
 The virtual dial-up ISP and telephone exchange for
 [Beige](https://github.com/Xeon3D/Beige)'s emulated modems. A guest
@@ -6,7 +6,7 @@ dials in over its modem and gets PPP, an address, DNS and NAT to the
 Internet; modems on the "Telephone network" line get phone numbers and can
 call each other. It runs on its own: on the same PC as the emulator, or
 hosted somewhere others can dial. It is part of the Beige repository,
-in `isp-server/`, and builds there with the emulator or on its own.
+in `beigeisp/`, and builds there with the emulator or on its own.
 
 **No support, AI coded:** like the rest of Beige, this is written with
 AI help and comes as it is.
@@ -44,18 +44,18 @@ who gets in and the dial-in accounts, encryption, compression), **Log**, and
 
 **Users**: with none, the page is for this computer only (`127.0.0.1` or
 `localhost`). The first user is the **super admin**, made on the Users tab
-(from this computer) or, from elsewhere, with the setup token isp-server puts
+(from this computer) or, from elsewhere, with the setup token Beige ISP puts
 in its log; from then on everyone logs in. The super admin adds **admins**
 (everything but users) and **viewers** (status and log only).
 
 ## Running it
 
-- **Windows**: `isp-server.exe` (in this repository's releases and
+- **Windows**: `beigeisp.exe` (in this repository's releases and
   Beige's). It is a window with the log that minimizes to the
   notification area.
 - **Linux**: a static binary, no libraries needed:
-  `./isp-server --help`.
-- **macOS**: `isp-server` with its libraries beside it, Apple Silicon or
+  `./beigeisp --help`.
+- **macOS**: `beigeisp` with its libraries beside it, Apple Silicon or
   Intel (built by this repository's `build` workflow).
 - **Docker** (`xeon3d/beige-isp`, amd64 and arm64):
 
@@ -64,10 +64,10 @@ in its log; from then on everyone logs in. The super admin adds **admins**
   docker logs isp        # the setup token for the first user
   ```
 
-  Settings, accounts and users are kept in `/data/isp-server.ini`. Options
+  Settings, accounts and users are kept in `/data/beigeisp.ini`. Options
   may follow the image name, e.g. `--auth accounts --account alice:secret --mppe allowed`.
 
-Point a modem at `<host>:2323`: its "Telephone network (isp-server)" line,
+Point a modem at `<host>:2323`: its "Telephone network (Beige ISP)" line,
 or a plain TCP line ("Dial the ISP"). Hosting it for others: use
 `--auth accounts`, or anyone who can reach port 2323 gets on the Internet
 through your host; put the page behind HTTPS (a reverse proxy that sets

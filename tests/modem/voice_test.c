@@ -1,5 +1,5 @@
 /*
- * Beige: voice calls on isp-server's telephone network.
+ * Beige: voice calls on Beige ISP's telephone network.
  *
  * The codecs first (modem_voice.c): mu-law, the rate converter, and Rockwell
  * ADPCM pinned to what vgetty's rockwell.c -- which matches Rockwell's own
@@ -623,7 +623,7 @@ voice_calls(void)
     if (isp_srv_start(&cfg) != 0)
         return 1;
     snprintf(cfg_exchange, sizeof(cfg_exchange), "127.0.0.1:%d", cfg.port);
-    printf("== voice calls on isp-server's telephone network (exchange on %s) ==\n", cfg_exchange);
+    printf("== voice calls on Beige ISP's telephone network (exchange on %s) ==\n", cfg_exchange);
 
     cfg_instance = 2;
     snprintf(cfg_number, sizeof(cfg_number), "555-0101");
@@ -854,7 +854,7 @@ main(void)
 #endif
     codec_tests();
     if (voice_calls() != 0)
-        check("isp-server starts", 0);
+        check("Beige ISP starts", 0);
     printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "all checks passed", failures, (failures == 1) ? "" : "s");
     return failures ? 1 : 0;
 }

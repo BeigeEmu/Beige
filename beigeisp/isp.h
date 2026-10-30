@@ -1,7 +1,7 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             The virtual ISP's core, for isp-server.exe (isp_server.c): the
+ *             The virtual ISP's core, for beigeisp.exe (beigeisp.c): the
  *             emulator's modems reach it over their TCP line and are not
  *             linked with it.  One session is one call: PPP on a byte
  *             stream, a private /24, and a user-mode NAT (libslirp) out to
@@ -45,7 +45,7 @@ typedef struct isp_settings {
     uint32_t echo_secs;    /* LCP keepalive interval; 0 sends none                                    */
     int      guest_lan;    /* calls reach each other at their addresses, as on one real ISP          */
     int      throttle;     /* hold each call to its modem's speed rather than the serial port's      */
-    uint32_t default_rate; /* the speed, in bit/s, of a call whose frontend does not say (isp-server)  */
+    uint32_t default_rate; /* the speed, in bit/s, of a call whose frontend does not say (Beige ISP)  */
 } isp_settings_t;
 
 /* Process-wide.  Address, authentication, encryption, compression, WINS,

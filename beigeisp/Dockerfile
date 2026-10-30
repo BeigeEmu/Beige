@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# ISP-Server in a container -- the virtual ISP and telephone exchange that
+# Beige ISP in a container -- the virtual ISP and telephone exchange that
 # Beige's modems dial, with its status page:
 #
 #   docker build -t xeon3d/beige-isp .
@@ -32,12 +32,12 @@ COPY . .
 RUN cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTATIC_BUILD=ON -DBUILD_TESTING=ON \
     && cmake --build /build \
     && cd /build && ctest --output-on-failure \
-    && strip /build/isp-server \
-    && /build/isp-server --help >/dev/null
+    && strip /build/beigeisp \
+    && /build/beigeisp --help >/dev/null
 
 # ----------------------------------------------- the static Linux binary --
 FROM scratch AS linux-binary
-COPY --from=build /build/isp-server /isp-server
+COPY --from=build /build/beigeisp /beigeisp
 
 # ---------------------------------------------------------- the container --
 FROM alpine:${ALPINE}
@@ -48,15 +48,15 @@ LABEL org.opencontainers.image.title="Beige ISP" \
 RUN apk add --no-cache tini \
     && adduser -D -H -u 10086 isp \
     && mkdir /data && chown isp:isp /data
-COPY --from=build /build/isp-server /usr/local/bin/isp-server
+COPY --from=build /build/beigeisp /usr/local/bin/beigeisp
 USER isp
 VOLUME /data
 # Modems (PPP and the telephone exchange), and the status page.
 EXPOSE 2323 2324
 HEALTHCHECK --interval=30s --timeout=5s CMD wget -q -O /dev/null http://127.0.0.1:2324/api/session || exit 1
-# Settings, accounts and users live in /data/isp-server.ini.  Both ports on
+# Settings, accounts and users live in /data/beigeisp.ini.  Both ports on
 # every interface: the page asks for logins once there is a user.  Further
 # options (--auth accounts, --account NAME:PASSWORD, --mppe ...) may follow
 # `docker run ... xeon3d/beige-isp`.
-ENTRYPOINT ["/sbin/tini", "--", "isp-server", "--no-open", "--config", "/data/isp-server.ini", \
+ENTRYPOINT ["/sbin/tini", "--", "beigeisp", "--no-open", "--config", "/data/beigeisp.ini", \
             "--listen", "0.0.0.0", "--http-listen", "0.0.0.0"]

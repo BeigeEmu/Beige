@@ -1,13 +1,13 @@
 #
 # Beige: LatestVersions/ in the repository root (not tracked by git)
 # always holds an archive of the newest Beige and one of the newest
-# isp-server.  Run after every build: each executable is stripped, packed
+# beigeisp.  Run after every build: each executable is stripped, packed
 # with COPYING in a folder of its own name, and its archive replaces the
 # previous one (written beside it, then renamed, so a reader never sees half
 # an archive).  BUILD.txt says which build and commits they are.
 #
 #   cmake -DOUT=<LatestVersions> -DSTAGE=<scratch dir> -DSRC=<repository root>
-#         -DEMU=<Beige exe> -DISP=<isp-server exe> -DCOPYING=<file>
+#         -DEMU=<Beige exe> -DISP=<Beige ISP exe> -DCOPYING=<file>
 #         -DHEADER=<next_build.h> -DSTRIP=<strip, may be empty>
 #         -DSUFFIX=<e.g. linux-x86_64> -DFORMAT=gnutar|zip
 #         -P LatestVersions.cmake
@@ -49,7 +49,7 @@ function(pack name exe)
 endfunction()
 
 pack(Beige "${EMU}")
-pack(isp-server "${ISP}")
+pack(beigeisp "${ISP}")
 
 # Which build: the number and release from the generated header, the commits
 # from git (-dirty when the tree had changes).
@@ -75,11 +75,11 @@ function(describe dir var)
     set(${var} "${rev}" PARENT_SCOPE)
 endfunction()
 describe("${SRC}" emu_rev)
-describe("${SRC}/isp-server" isp_rev)
+describe("${SRC}/beigeisp" isp_rev)
 
 string(TIMESTAMP now "%Y-%m-%d %H:%M")
 file(WRITE "${OUT}/BUILD.txt"
      "Beige ${build} (${emu_rev})\n"
-     "isp-server ${isp_rev}\n"
+     "beigeisp ${isp_rev}\n"
      "Built ${now}\n")
-message(STATUS "LatestVersions: Beige ${build}, isp-server ${isp_rev} (${SUFFIX})")
+message(STATUS "LatestVersions: Beige ${build}, beigeisp ${isp_rev} (${SUFFIX})")

@@ -1,7 +1,7 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             isp-server's settings as words: what isp-server.ini, the
+ *             Beige ISP's settings as words: what beigeisp.ini, the
  *             command line and the status page say for the authentication,
  *             encryption and compression choices, and back.
  *

@@ -1,5 +1,5 @@
 /*
- * Beige: isp_probe -- two scripted guests against a running isp-server,
+ * Beige: isp_probe -- two scripted guests against a running Beige ISP,
  * over TCP, the way two modems dialling it would reach it.
  *
  *   isp_probe [--host 127.0.0.1] [--port 2323] [--internet NAME] [--hold SECS]
@@ -205,7 +205,7 @@ main(int argc, char **argv)
 #endif
     hs = udp_listener(&hport);
 
-    printf("== two calls to isp-server at %s:%d ==\n", host, port);
+    printf("== two calls to Beige ISP at %s:%d ==\n", host, port);
     check("call 1 connects", dial(&l1, host, port));
     check("call 2 connects", dial(&l2, host, port));
     memset(&c1, 0, sizeof(c1));

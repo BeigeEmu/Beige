@@ -1,5 +1,5 @@
 /*
- * Beige: isp-server's status page (isp_web.c), its
+ * Beige: Beige ISP's status page (isp_web.c), its
  * requests handled directly, with the ISP core underneath.  No test
  * framework; non-zero on failure.
  *
@@ -215,7 +215,7 @@ main(void)
 
     WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
-    printf("== isp-server's status page, no users: this machine ==\n");
+    printf("== Beige ISP's status page, no users: this machine ==\n");
 
     check("the page, asked for as 127.0.0.1",
           (ask("GET", "/", "127.0.0.1:2324", 0, "", body, sizeof(body)) == 200) && strstr(body, "Beige ISP") &&

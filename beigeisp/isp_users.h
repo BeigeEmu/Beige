@@ -1,11 +1,11 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             Who may use isp-server's status page, for when it is hosted
+ *             Who may use Beige ISP's status page, for when it is hosted
  *             somewhere others can reach it.  The first user is the super
  *             admin, who adds admins (everything but users) and viewers
  *             (look, do not touch).  Passwords are kept as PBKDF2-SHA-256
- *             hashes in isp-server.ini; a login is a random token in a
+ *             hashes in beigeisp.ini; a login is a random token in a
  *             cookie.  With no users at all the page is open to this machine
  *             only, as it always was; from elsewhere it asks for the setup
  *             token in the log before the super admin can be made.
@@ -50,7 +50,7 @@ extern int  isp_users_set_password(const char *name, const char *password, char 
 extern int  isp_users_verify(const char *name, const char *password, int *role);
 extern void isp_users_clear(void);
 
-/* isp-server.ini: "user = <name> <role> <rounds> <salt> <hash>". */
+/* beigeisp.ini: "user = <name> <role> <rounds> <salt> <hash>". */
 extern int  isp_users_load(const char *value);
 extern void isp_users_save(FILE *f);
 

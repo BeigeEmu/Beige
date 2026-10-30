@@ -2,7 +2,7 @@
  * Beige  A fork of 86Box with extra features.
  *
  *             The status page's phone: a WebSocket from the page, which is
- *             a telephone on isp-server's exchange -- the browser's
+ *             a telephone on Beige ISP's exchange -- the browser's
  *             microphone and speakers, a voice end like a modem's handset.
  *
  *             Released under the GNU General Public License version 2 or

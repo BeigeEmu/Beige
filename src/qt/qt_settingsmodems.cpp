@@ -70,7 +70,7 @@ SettingsModems::summary(const device_t *dev, int inst)
                 parts << QObject::tr("Line: dials out to the TCP/IP host the guest dials as its number");
             break;
         case CHAR_MODEM_LINE_PHONE:
-            parts << QObject::tr("Line: telephone network (isp-server) at %1").arg((exch && exch[0]) ? exch : CHAR_MODEM_EXCHANGE);
+            parts << QObject::tr("Line: telephone network (Beige ISP) at %1").arg((exch && exch[0]) ? exch : CHAR_MODEM_EXCHANGE);
             parts << ((num && num[0]) ? QObject::tr("number %1").arg(num) : QObject::tr("the exchange gives the number"));
             break;
         default:
@@ -218,7 +218,7 @@ SettingsModems::refreshLive()
             case CHAR_MODEM_LINE_PHONE: {
                 const int reg = char_modem_get_phone(com, want, sizeof(want), exch, sizeof(exch), number, sizeof(number));
                 line          = (reg > 0) ? tr("telephone network, number %1").arg(number)
-                                          : tr("telephone network, not registered (is isp-server running at %1?)").arg(exch);
+                                          : tr("telephone network, not registered (is Beige ISP running at %1?)").arg(exch);
                 break;
             }
             default:

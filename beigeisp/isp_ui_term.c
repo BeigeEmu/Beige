@@ -1,7 +1,7 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             isp-server in a terminal (all but Windows): the log on
+ *             Beige ISP in a terminal (all but Windows): the log on
  *             stdout, timestamped; Ctrl+C or SIGTERM stops it.
  *
  *             Released under the GNU General Public License version 2 or

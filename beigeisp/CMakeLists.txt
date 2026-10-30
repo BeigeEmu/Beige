@@ -1,5 +1,5 @@
 #
-# ISP-Server (Beige ISP): the virtual ISP -- a PPP server and a
+# Beige ISP: the virtual ISP -- a PPP server and a
 # libslirp NAT per call, with a status and control page in the browser --
 # and the telephone exchange that Beige's modems dial over their TCP
 # line.  The `isp` library (the core) and `isp_web` (the page) stand alone,
@@ -12,14 +12,14 @@
 # (isp_ui_term.c).
 #
 # libslirp by plain link flags rather than an imported target, so that a
-# project including this one (Beige, whose isp-server/ it is) and
+# project including this one (Beige, whose beigeisp/ it is) and
 # its tests see them too.
 #
 # On its own:  cmake -S . -B build && cmake --build build
 #
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     cmake_minimum_required(VERSION 3.16)
-    project(isp-server C)
+    project(beigeisp C)
     set(CMAKE_C_STANDARD 11)
     option(STATIC_BUILD "Link libslirp, glib and zlib statically" OFF)
     option(BUILD_TESTING "Build the tests" OFF)
@@ -86,7 +86,7 @@ if(WIN32)
         target_link_libraries(isp PUBLIC iconv)
     endif()
     if(MINGW AND STATIC_BUILD)
-        # Whatever links this links libslirp and glib statically -- isp-server
+        # Whatever links this links libslirp and glib statically -- Beige ISP
         # and the tests alike.  And a static glib cleans up after each thread
         # from a TLS callback, which is only called if the image has a TLS
         # directory: MinGW only links one in when something refers to it.
@@ -121,22 +121,22 @@ target_link_libraries(isp_srv PUBLIC isp_web isp)
 
 if(WIN32)
     enable_language(RC)
-    add_executable(isp-server WIN32 isp_server.c isp_ui_win.c isp-server.rc)
-    target_link_libraries(isp-server PRIVATE shell32)
+    add_executable(beigeisp WIN32 beigeisp.c isp_ui_win.c beigeisp.rc)
+    target_link_libraries(beigeisp PRIVATE shell32)
     if(MSVC)
         # main(), not WinMain(), in a window program.
-        target_link_options(isp-server PRIVATE "/ENTRY:mainCRTStartup")
+        target_link_options(beigeisp PRIVATE "/ENTRY:mainCRTStartup")
     endif()
 else()
-    add_executable(isp-server isp_server.c isp_ui_term.c)
+    add_executable(beigeisp beigeisp.c isp_ui_term.c)
 endif()
-target_link_libraries(isp-server PRIVATE isp_srv isp_web isp)
+target_link_libraries(beigeisp PRIVATE isp_srv isp_web isp)
 if(STATIC_BUILD AND UNIX)
-    target_link_options(isp-server PRIVATE "-static")
+    target_link_options(beigeisp PRIVATE "-static")
 endif()
 
 if(ISP_STANDALONE)
-    install(TARGETS isp-server RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS beigeisp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 if(BUILD_TESTING)

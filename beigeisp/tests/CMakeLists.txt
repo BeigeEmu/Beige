@@ -1,4 +1,4 @@
-# ISP-Server: the virtual ISP -- framing, the PPP
+# Beige ISP: the virtual ISP -- framing, the PPP
 # automaton, and whole sessions through libslirp to the host's loopback.
 # No test framework; non-zero on failure.  Offline.
 if(BUILD_TESTING)
@@ -18,7 +18,7 @@ if(BUILD_TESTING)
     target_link_libraries(comp_tests PRIVATE isp)
     add_test(NAME Isp.comp COMMAND comp_tests)
 
-    # isp-server's status page, requests handled directly.
+    # Beige ISP's status page, requests handled directly.
     add_executable(isp_web_tests isp_web_test.c)
     target_link_libraries(isp_web_tests PRIVATE isp_web isp)
     add_test(NAME Isp.web COMMAND isp_web_tests)
@@ -36,7 +36,7 @@ if(BUILD_TESTING)
     target_link_libraries(web_phone_tests PRIVATE isp_srv isp_web isp)
     add_test(NAME Isp.web_phone COMMAND web_phone_tests)
 
-    # Not run by ctest: two scripted guests against a running isp-server,
+    # Not run by ctest: two scripted guests against a running Beige ISP,
     #   isp_probe [--host H] [--port P] [--internet NAME]
     add_executable(isp_probe
         isp_probe.c

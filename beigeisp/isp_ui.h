@@ -1,9 +1,9 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             isp-server's face.  On Windows a log window that minimizes to
+ *             Beige ISP's face.  On Windows a log window that minimizes to
  *             the notification area (isp_ui_win.c); elsewhere the terminal
- *             (isp_ui_term.c).  isp_server.c drives either.
+ *             (isp_ui_term.c).  beigeisp.c drives either.
  *
  *             Released under the GNU General Public License version 2 or
  *             later.  See COPYING for more information.

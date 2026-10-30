@@ -1,9 +1,9 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             isp-server's server: the port modems connect to, the status
- *             page's port, the telephone exchange, and isp-server.ini.
- *             isp_server.c is only its command line; the tests start it
+ *             Beige ISP's server: the port modems connect to, the status
+ *             page's port, the telephone exchange, and beigeisp.ini.
+ *             beigeisp.c is only its command line; the tests start it
  *             in-process.
  *
  *             Released under the GNU General Public License version 2 or
@@ -51,7 +51,7 @@ typedef struct isp_srv_config {
     int  port;          /* 2323; 0 picks one, and isp_srv_start() says which */
     int  http_port;     /* 2324; 0 picks one; -1 for no status page          */
     char http_listen[64]; /* the page's address (default 127.0.0.1)          */
-    char ini[1024];     /* isp-server.ini; "" for none                       */
+    char ini[1024];     /* beigeisp.ini; "" for none                         */
     int  quiet;
     void (*log)(const char *line); /* NULL: stdout, timestamped */
 } isp_srv_config_t;

@@ -688,7 +688,7 @@ ctl_read(phone_t *ph)
             continue;
         }
         if ((r == 0) || (sock_error() != SOCK_WOULDBLOCK)) {
-            /* isp-server is stopping. */
+            /* Beige ISP is stopping. */
             sock_close(ph->ctl);
             ph->ctl = INVALID_SOCKET;
             ph->stop = 1;

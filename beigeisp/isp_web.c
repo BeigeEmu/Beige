@@ -1,7 +1,7 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             isp-server's status and control page.  See isp_web.h.
+ *             Beige ISP's status and control page.  See isp_web.h.
  *
  *               GET  /               the page (isp_web_page.html)
  *               GET  /api/session    who is asking, and whether there are
@@ -32,7 +32,7 @@
  *             at all, whoever is on this machine may do everything, as long
  *             as the browser asked for the page by a loopback name (no DNS
  *             rebinding); anyone else only sees the setup form, which wants
- *             the token isp-server put in its log.  Changes only come from a
+ *             the token Beige ISP put in its log.  Changes only come from a
  *             request carrying X-ISP-Request, which another site's page
  *             cannot send here without a CORS preflight this never grants,
  *             and the login cookie is SameSite=Strict besides.
@@ -435,7 +435,7 @@ api_setup(const isp_web_request_t *req, isp_web_response_t *resp)
         /* From elsewhere: the token from the log proves it is the owner. */
         if (!form_get(req->body, "token", token, sizeof(token)) || (want[0] == '\0') || strcmp(token, want)) {
             isp_login_failed();
-            reply_error(resp, 403, "the setup token is wrong (it is in isp-server's log)");
+            reply_error(resp, 403, "the setup token is wrong (it is in Beige ISP's log)");
             return;
         }
     }

@@ -5,7 +5,7 @@
  *             and logins need: MD4 and DES for MS-CHAP, MD5 and SHA-1/2/3
  *             for CHAP, RC4 for MPPE, HMAC-SHA-256 and PBKDF2 for the
  *             status page's passwords, and the system's random numbers.
- *             Small portable implementations, no library: isp-server
+ *             Small portable implementations, no library: Beige ISP
  *             links statically and has nothing else that needs them.
  *
  *             Released under the GNU General Public License version 2 or

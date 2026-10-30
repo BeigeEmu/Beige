@@ -1,17 +1,17 @@
 #!/bin/bash
-# Beige: isp-server against Linux's own PPP -- pppd and the kernel's
+# Beige: Beige ISP against Linux's own PPP -- pppd and the kernel's
 # MPPE, Deflate, BSD-Compress and Multilink -- as the guest.  Not run by
 # ctest: it needs root (pppd makes ppp interfaces), pppd, socat, curl,
 # python3 and the kernel's ppp modules.
 #
-#   sudo tests/pppd_interop.sh path/to/isp-server
+#   sudo tests/pppd_interop.sh path/to/beigeisp
 #
-# Each case: isp-server configured by an .ini, pppd dialling it over a pty
+# Each case: Beige ISP configured by an .ini, pppd dialling it over a pty
 # and socat, then pings to the ISP's gateway, a 2 MB download (text, then
 # noise) and a 1 MB upload through the link, checked by SHA-256.  Non-zero
 # if any case fails.
 set -u
-ISP=${1:?usage: pppd_interop.sh path/to/isp-server}
+ISP=${1:?usage: pppd_interop.sh path/to/beigeisp}
 ISP=$(readlink -f "$ISP")
 WORK=$(mktemp -d /tmp/isp-interop.XXXXXX)
 PORT=2390
@@ -41,7 +41,7 @@ sleep 1
 
 cleanup() {
     kill $WEB 2>/dev/null
-    pkill -f "isp-server.*--port $PORT" 2>/dev/null
+    pkill -f "beigeisp.*--port $PORT" 2>/dev/null
     pkill -f "socat - TCP:127.0.0.1:$PORT" 2>/dev/null
 }
 trap cleanup EXIT
@@ -111,7 +111,7 @@ run_case() {
         fail=$((fail + 1))
         failed="$failed\n  $name: $why"
         printf '  %-58s FAIL (%s)\n' "$name" "$why"
-        echo "    --- isp-server" ; grep -v "^$" "$WORK/isp.log" | tail -15 | sed 's/^/    /'
+        echo "    --- beigeisp" ; grep -v "^$" "$WORK/isp.log" | tail -15 | sed 's/^/    /'
         echo "    --- pppd" ; tail -15 "$WORK/pppd.log" | sed 's/^/    /'
     fi
     unset CHECK_LOG
@@ -213,7 +213,7 @@ multilink_case() {
         fail=$((fail + 1))
         failed="$failed\n  multilink: $why"
         printf '  %-58s FAIL (%s)\n' "two links, one bundle" "$why"
-        echo "    --- isp-server" ; tail -25 "$WORK/isp.log" | sed 's/^/    /'
+        echo "    --- beigeisp" ; tail -25 "$WORK/isp.log" | sed 's/^/    /'
         echo "    --- pppd 1" ; tail -12 "$WORK/pppd.log" | sed 's/^/    /'
         echo "    --- pppd 2" ; tail -12 "$WORK/pppd2.log" | sed 's/^/    /'
     fi

@@ -1,7 +1,7 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             isp-server: the virtual ISP and the telephone exchange the
+ *             Beige ISP: the virtual ISP and the telephone exchange the
  *             emulator's modems dial (isp_srv.c), and its command line.
  *
  *             A modem on the "Telephone network" line gets a number and can
@@ -15,7 +15,7 @@
  *             in the browser at start (isp_web.c); its log is a window that
  *             minimizes to the notification area on Windows, the terminal
  *             elsewhere (isp_ui.h).  Settings and forwards are kept in
- *             isp-server.ini next to the program.
+ *             beigeisp.ini next to the program.
  *
  *             Released under the GNU General Public License version 2 or
  *             later.  See COPYING for more information.
@@ -46,11 +46,37 @@ default_ini(char *path, size_t len)
 
     if ((n > 0) && (n < sizeof(exe)) && ((slash = strrchr(exe, '\\')) != NULL)) {
         slash[1] = '\0';
-        snprintf(path, len, "%sisp-server.ini", exe);
+        snprintf(path, len, "%sbeigeisp.ini", exe);
         return;
     }
 #endif
-    snprintf(path, len, "isp-server.ini");
+    snprintf(path, len, "beigeisp.ini");
+}
+
+/* Before the rename to Beige ISP the file was isp-server.ini: when a
+   beigeisp.ini is asked for and is not there, the old one beside it (if
+   any) becomes it, so that settings and users carry over. */
+static void
+migrate_ini(const char *path)
+{
+    char        old[1024];
+    const char *base = path;
+    FILE       *f;
+
+    for (const char *p = path; *p; p++)
+        if ((*p == '/') || (*p == '\\'))
+            base = p + 1;
+    if (strcmp(base, "beigeisp.ini") || ((size_t) (base - path) + sizeof("isp-server.ini") > sizeof(old)))
+        return;
+    if ((f = fopen(path, "rb")) != NULL) {
+        fclose(f);
+        return;
+    }
+    snprintf(old, sizeof(old), "%.*sisp-server.ini", (int) (base - path), path);
+    if ((f = fopen(old, "rb")) == NULL)
+        return;
+    fclose(f);
+    rename(old, path);
 }
 
 static void
@@ -59,14 +85,14 @@ usage(int error)
     char text[2048];
 
     snprintf(text, sizeof(text),
-             "isp-server: the Beige virtual ISP and telephone exchange.\n"
+             "Beige ISP: the virtual ISP and telephone exchange for Beige's modems.\n"
              "\n"
-             "Set a modem's line to \"Telephone network (isp-server)\": it gets a number,\n"
+             "Set a modem's line to \"Telephone network (Beige ISP)\": it gets a number,\n"
              "other modems can dial it, and any other number reaches the ISP.  Or point a\n"
              "modem's TCP line at 127.0.0.1, port 2323 (\"Dial the ISP\") for the ISP alone.\n"
              "Any name and password are accepted.  The status page opens in the browser.\n"
              "\n"
-             "  --config FILE   settings and forwards (default: isp-server.ini by the program)\n"
+             "  --config FILE   settings and forwards (default: beigeisp.ini by the program)\n"
              "  --listen ADDR   address modems connect to (default 127.0.0.1)\n"
              "  --port N        TCP port for modems (default 2323)\n"
              "  --http-port N   the status page (default 2324; 0: none)\n"
@@ -114,6 +140,7 @@ main(int argc, char **argv)
     for (int i = 1; i < argc - 1; i++)
         if (!strcmp(argv[i], "--config"))
             snprintf(cfg.ini, sizeof(cfg.ini), "%s", argv[i + 1]);
+    migrate_ini(cfg.ini);
     isp_get_settings(&st);
     st.max_sessions = 16;
     isp_set_settings(&st);
@@ -234,7 +261,7 @@ main(int argc, char **argv)
     isp_set_settings(&st);
 
     if (isp_ui_open(minimized) != 0) {
-        isp_ui_message(1, "isp-server: cannot open its window\n");
+        isp_ui_message(1, "Beige ISP: cannot open its window\n");
         return 1;
     }
     running = (isp_srv_start(&cfg) == 0);

@@ -111,15 +111,15 @@ echo "$RIGS" | while read -r rig; do
     [ -n "$rig" ] && stage_rig "$rig"
 done
 
-# isp-server (the virtual ISP and telephone exchange the rigs' modems dial)
+# Beige ISP (the virtual ISP and telephone exchange the rigs' modems dial)
 # sits in Latest itself, shared by every rig.
-# A branch build that owns a rig stages only that rig, not the shared isp-server.
-ISP="$BUILD/isp-server/isp-server.exe"
+# A branch build that owns a rig stages only that rig, not the shared beigeisp.
+ISP="$BUILD/beigeisp/beigeisp.exe"
 if [ "$OWNED" != 1 ] && [ -f "$ISP" ]; then
-    if tasklist //FI "IMAGENAME eq isp-server.exe" 2>/dev/null | grep -qi "isp-server.exe"; then
-        echo "isp-server is running; not replaced (close it and stage again)" >&2
+    if tasklist //FI "IMAGENAME eq beigeisp.exe" 2>/dev/null | grep -qi "beigeisp.exe"; then
+        echo "beigeisp is running; not replaced (close it and stage again)" >&2
     else
-        strip -o "$OUT/isp-server.exe" "$ISP"
-        echo "Staged isp-server in $OUT"
+        strip -o "$OUT/beigeisp.exe" "$ISP"
+        echo "Staged beigeisp in $OUT"
     fi
 fi

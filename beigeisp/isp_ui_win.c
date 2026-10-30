@@ -1,7 +1,7 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             isp-server on Windows: a window with the log in place of a
+ *             Beige ISP on Windows: a window with the log in place of a
  *             console, and an icon in the notification area.  Minimizing
  *             the window leaves only the icon; clicking it brings the log
  *             back, and its menu opens the status page or quits.  Closing
@@ -26,7 +26,7 @@
 #define WM_ISP_LOG    (WM_APP + 1) /* the buffer has text           */
 #define WM_ISP_TRAY   (WM_APP + 2) /* the notification icon's mouse */
 #define TRAY_ID       1
-#define IDI_ISP       1 /* isp-server.rc */
+#define IDI_ISP       1 /* beigeisp.rc */
 
 #define IDM_SHOW      100
 #define IDM_PAGE      101
@@ -465,7 +465,7 @@ isp_ui_open(int minimized)
     wc.hIconSm       = small;
     wc.hCursor       = LoadCursorW(NULL, (LPCWSTR) IDC_ARROW);
     wc.hbrBackground = (HBRUSH) (COLOR_WINDOW + 1);
-    wc.lpszClassName = L"BeigeNextIspServer";
+    wc.lpszClassName = L"BeigeIsp";
     if (!RegisterClassExW(&wc))
         return -1;
 

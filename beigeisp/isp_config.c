@@ -1,7 +1,7 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             isp-server's settings as words.  See isp_config.h.
+ *             Beige ISP's settings as words.  See isp_config.h.
  *
  *             Released under the GNU General Public License version 2 or
  *             later.  See COPYING for more information.

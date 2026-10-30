@@ -114,7 +114,7 @@ body:not(.super) .super-only { display: none !important; }
     <h2>Beige ISP: the first user</h2>
     <div class="sub">Nobody can use this page yet. The first user is the super admin, who can then add admins and viewers.</div>
     <form id="setup-form">
-      <label id="su-token-l">Setup token (isp-server writes it in its log) <input id="su-token" autocomplete="off"></label>
+      <label id="su-token-l">Setup token (Beige ISP writes it in its log) <input id="su-token" autocomplete="off"></label>
       <label>Name <input id="su-name" autocomplete="username" required></label>
       <label>Password (6 characters or more) <input id="su-pass" type="password" autocomplete="new-password" required></label>
       <label>The password again <input id="su-pass2" type="password" autocomplete="new-password" required></label>
@@ -192,7 +192,7 @@ body:not(.super) .super-only { display: none !important; }
         <thead><tr><th>Number</th><th>Line</th><th>Now</th><th>Plugged in</th></tr></thead>
         <tbody id="lines"></tbody>
       </table>
-      <div class="empty" id="nolines">No modem is on the telephone network. Set a modem's line to “Telephone network (isp-server)” to give it a number.</div>
+      <div class="empty" id="nolines">No modem is on the telephone network. Set a modem's line to “Telephone network (Beige ISP)” to give it a number.</div>
       <table id="pctable" style="margin-top:12px">
         <thead><tr><th>Call</th><th>From</th><th>To</th><th>State</th><th>Time</th><th>Caller sent</th><th>Callee sent</th><th class="admin"></th></tr></thead>
         <tbody id="pcalls"></tbody>
@@ -299,7 +299,7 @@ body:not(.super) .super-only { display: none !important; }
         <label>Password <input id="a-pass" type="password" autocomplete="new-password"></label>
         <button class="primary" id="a-add">Add</button>
       </div>
-      <div class="hint">These are what guests type in their dial-up connection. A name may carry a domain (BIGCO\alice); MS-CHAP matches it without. Passwords are kept in isp-server.ini as they are (CHAP needs them), and never shown here.</div>
+      <div class="hint">These are what guests type in their dial-up connection. A name may carry a domain (BIGCO\alice); MS-CHAP matches it without. Passwords are kept in beigeisp.ini as they are (CHAP needs them), and never shown here.</div>
       <div class="msg" id="a-msg"></div>
     </section>
   </div>
@@ -619,7 +619,7 @@ async function refresh() {
     render(await getJSON("/api/status"));
     $("dot").className = "dot"; $("livetext").textContent = "live";
   } catch (e) {
-    $("dot").className = "dot lost"; $("livetext").textContent = "isp-server is not answering";
+    $("dot").className = "dot lost"; $("livetext").textContent = "Beige ISP is not answering";
   }
 }
 
@@ -942,7 +942,7 @@ function phoneConnect() {
     phoneTone(null);
     ph.state = "off";
     phoneShow();
-    if (ph.on) ph.retry = setTimeout(phoneConnect, 3000);   /* isp-server restarting, say */
+    if (ph.on) ph.retry = setTimeout(phoneConnect, 3000);   /* Beige ISP restarting, say */
   };
   ph.ws = ws;
 }

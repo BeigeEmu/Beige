@@ -1,5 +1,5 @@
 /*
- * Beige: isp-server's telephone exchange (isp_srv.c),
+ * Beige: Beige ISP's telephone exchange (isp_srv.c),
  * the real server started in-process on ports of its own, and modems played
  * by sockets speaking its protocol.  No test framework; non-zero on failure.
  *
@@ -297,7 +297,7 @@ main(void)
         return 1;
     }
     port = cfg.port;
-    printf("== isp-server's telephone exchange, on port %d ==\n", port);
+    printf("== Beige ISP's telephone exchange, on port %d ==\n", port);
 
     /* Numbers. */
     l1 = plug_in("555-0101", "Win98 (COM2)", n1, sizeof(n1));

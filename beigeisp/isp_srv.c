@@ -1,7 +1,7 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             isp-server's server.  See isp_srv.h.
+ *             Beige ISP's server.  See isp_srv.h.
  *
  *             Every connection gets a thread.  It reads the first bytes: the
  *             exchange's greeting makes it a telephone line, a dial or an
@@ -378,7 +378,7 @@ isp_srv_save(void)
     isp_mutex_lock(srv_lock);
     f = fopen(cfg.ini, "w");
     if (f != NULL) {
-        fprintf(f, "# isp-server: the Beige virtual ISP.  Written by the status page.\n"
+        fprintf(f, "# Beige ISP settings.  Written by the status page.\n"
                    "# It holds the dial-in accounts' passwords as they are (CHAP needs them)\n"
                    "# and the page users' password hashes: keep it to yourself.\n"
                    "[isp]\n");
@@ -1644,7 +1644,7 @@ isp_srv_start(isp_srv_config_t *c)
 
     listen_sock = listen_on(cfg.listen, &cfg.port, 16);
     if (listen_sock == INVALID_SOCKET) {
-        logf_("cannot listen on %s:%d (error %d) -- is another isp-server running?", cfg.listen, cfg.port,
+        logf_("cannot listen on %s:%d (error %d) -- is another Beige ISP running?", cfg.listen, cfg.port,
               sock_error());
         return -1;
     }
@@ -1665,7 +1665,7 @@ isp_srv_start(isp_srv_config_t *c)
     c->http_port  = (http_sock != INVALID_SOCKET) ? cfg.http_port : -1;
 
     isp_get_settings(&st);
-    logf_("isp-server listening on %s:%d; calls get %u.%u.N.15/24 (N = 1..%d), DNS %u.%u.N.3", cfg.listen, cfg.port,
+    logf_("Beige ISP listening on %s:%d; calls get %u.%u.N.15/24 (N = 1..%d), DNS %u.%u.N.3", cfg.listen, cfg.port,
           st.base_net >> 24, (st.base_net >> 16) & 0xff, st.max_sessions, st.base_net >> 24,
           (st.base_net >> 16) & 0xff);
     {
@@ -1716,5 +1716,5 @@ isp_srv_stop(void)
         sock_close(http_sock);
     listen_sock = http_sock = INVALID_SOCKET;
     reap(1);
-    logf_("isp-server stopped");
+    logf_("Beige ISP stopped");
 }

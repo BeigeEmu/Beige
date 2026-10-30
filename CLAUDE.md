@@ -242,13 +242,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   The modem's bytes to the line go through a queue (`MODEM_TXQ_*`): short sends and would-block
   lose nothing, CTS drops at the high-water mark, an overrun past CTS ends the call; a full
   receive ring is not a hangup. Lines are backends (`modem_line_ops_t`: TCP, phone) behind the
-  unchanged call state machine (CONNECT before DCD). Line 2, "Telephone network (isp-server)",
+  unchanged call state machine (CONNECT before DCD). Line 2, "Telephone network (Beige ISP)",
   with `phone_number` (blank: the exchange assigns) and `exchange` (127.0.0.1:2323) settings: the
-  modem holds a REGISTER connection to isp-server's exchange (reconnects every 3 s, polled every
+  modem holds a REGISTER connection to Beige ISP's exchange (reconnects every 3 s, polled every
   32nd `modem_read`), gets RING/CANCEL on it -- RING result every 6 s, RI 2 s, S1 counts, S0
   auto-answers, ATA, caller ID with `AT#CID=1`/`AT+VCID=1` -- and opens a connection per call
   (DIAL/ANSWER, the reply read a byte at a time until CONNECT; BUSY plays the busy tone). Modem
-  menu: "Telephone network (isp-server)", "Set phone number...", the number in the status line.
+  menu: "Telephone network (Beige ISP)", "Set phone number...", the number in the status line.
   (Line 2 was the built-in ISP for a day; the exchange still reaches the ISP on any unknown
   number.)
 - Internal modem card (`src/char/modem_card.c`, Settings > Modems > Internal modem, one
@@ -290,7 +290,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   V.253 answers OK where Rockwell says VCON, and reports silence as `q` after a voice, `s` before.
   The voice tests' guests must keep real time: `timeBeginPeriod(1)` (Windows' 15.6 ms Sleep starves
   mu-law at 8 KB/s).
-- The status page's phone (`isp-server/isp_phone.c`, the "Phone" tab): `/api/phone` is a
+- The status page's phone (`beigeisp/isp_phone.c`, the "Phone" tab): `/api/phone` is a
   WebSocket (an admin's request from the page's own Origin, `isp_web_phone_allowed()`; SHA-1/base64
   handshake in-file) that `http_serve()` hands over; each is a thread registering on the exchange over loopback as any
   modem (asks for 555-0100, label "Status page (browser)"), dialling/answering as VOICE, relaying
@@ -298,15 +298,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   in an AudioWorklet (the page's audio runs at the browser's rate: Firefox will not mix rates) and
   plays the ring/ringback/busy tones itself. The microphone needs a secure context (127.0.0.1,
   localhost, or HTTPS through a proxy). `isp_srv` links `src/char/modem_voice.c` for it. Test:
-  `isp-server/tests/web_phone_test.c` (Isp.web_phone: the test is the browser and a modem).
-- isp-server (`isp-server/`, part of this repository: it was the `Xeon3D/ISP-Server` submodule
+  `beigeisp/tests/web_phone_test.c` (Isp.web_phone: the test is the browser and a modem).
+- Beige ISP (`beigeisp/`, part of this repository: it was the `Xeon3D/ISP-Server` submodule
   until 2026-10-30, when its history was merged in -- that repo is no longer used; its own exe and
-  tests in `isp-server/tests/`; the emulator does not link it): the virtual ISP and telephone
-  exchange modems reach over the network. Commit its changes here like any other. It carries its own copies of `modem_voice.c` (`voice/`) and `modem_voice.h` (`include/beige/`):
+  tests in `beigeisp/tests/`; the emulator does not link it): the virtual ISP and telephone
+  exchange modems reach over the network. It was isp-server (`isp-server/`, `isp-server.exe`,
+  `isp-server.ini`) until 2026-10-30: at start a missing `beigeisp.ini` takes over an
+  `isp-server.ini` beside it (`migrate_ini()` in `beigeisp.c`, the Docker volume's too); the
+  `xeon3d/beige-isp` image name is unchanged. Commit its changes here like any other. It carries its own copies of `modem_voice.c` (`voice/`) and `modem_voice.h` (`include/beige/`):
   keep them in step with `src/char/modem_voice.c` and its header.
   `isp_srv.c` is the server (listeners, exchange, .ini; start/stop for in-process tests),
-  `isp_server.c` only its command line, `isp_ui.h` its face: on Windows (`isp_ui_win.c`, a WIN32
-  GUI exe, icon/manifest in `isp-server.rc`) a log window instead of a console -- minimizing hides
+  `beigeisp.c` only its command line, `isp_ui.h` its face: on Windows (`isp_ui_win.c`, a WIN32
+  GUI exe, icon/manifest in `beigeisp.rc`) a log window instead of a console -- minimizing hides
   it to a notification-area icon (click: the log; right-click: status page / Exit), closing it or
   WM_CLOSE (plain `taskkill`) stops the server cleanly, `--minimized` (or a "Run: Minimized"
   shortcut) starts in the tray, usage/errors go to the parent console or a message box, and with
@@ -354,20 +357,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   start); super adds admins (all but users) and viewers (status + log); PBKDF2-SHA-256 hashes, a
   SameSite=Strict HttpOnly cookie token (sha256 kept), 12 h idle / 7 days max, 5 wrong in a minute
   locks logins for 30 s. Changes need `X-ISP-Request` (CSRF). Settings, forwards, accounts
-  (plain passwords, pct-encoded: CHAP needs them) and users persist in `isp-server.ini` next to
-  the exe (`--config`; `isp_config.c` has the words). `isp-server/` builds on its own too
-  (`cmake -S isp-server`; Linux, macOS, Windows/MSYS2), its `Dockerfile` (context: `isp-server/`;
+  (plain passwords, pct-encoded: CHAP needs them) and users persist in `beigeisp.ini` next to
+  the exe (`--config`; `isp_config.c` has the words). `beigeisp/` builds on its own too
+  (`cmake -S beigeisp`; Linux, macOS, Windows/MSYS2), its `Dockerfile` (context: `beigeisp/`;
   Alpine, libslirp built static, tests run, a static musl `--target linux-binary` too; image
   `xeon3d/beige-isp`, amd64+arm64); release.yml builds it for macOS and Linux (its old
   standalone build.yml went with the submodule). WSL's Ubuntu
-  has docker, pppd and the build deps; root via `wsl -u root`. Tests: `isp-server/tests/` (framing,
+  has docker, pppd and the build deps; root via `wsl -u root`. Tests: `beigeisp/tests/` (framing,
   PPP automaton, sessions and controls through libslirp to host sockets, every auth method end to
   end (`test_auth`); `crypto_test.c` RFC vectors; `comp_test.c` every codec with itself, lossy too;
-  `isp_web_test.c` the page's API incl. roles; `isp_probe` drives a running isp-server, `--internet NAME` adds DNS + HTTP, `--hold
+  `isp_web_test.c` the page's API incl. roles; `isp_probe` drives a running Beige ISP, `--internet NAME` adds DNS + HTTP, `--hold
   SECS` keeps a call up; `exchange_test.c` the exchange in-process with sockets as modems;
   `pppd_interop.sh`, run as root on Linux, Linux's pppd as the guest for every method, MPPE,
   Deflate, BSD-Compress and Multilink with checked transfers),
-  `tests/modem/` (transport, two modems, calls to isp-server's core behind the fake sockets;
+  `tests/modem/` (transport, two modems, calls to Beige ISP's core behind the fake sockets;
   `phone_test.c`: two real modems with real sockets ringing each other through the real exchange)
   and `tests/network/` (`net_slirp.c` behind a stub card).
 - Roland Sound Canvas MIDI out (`src/sound/midi_soundcanvas.c`, replacing upstream's CLAP-plugin
@@ -679,7 +682,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `LatestVersions/` (repo root, git-ignored) always holds the newest build: after every build the
   `latest_versions` target (`cmake/LatestVersions.cmake`, option `LATEST_VERSIONS`: on for Qt builds
   on Linux and static Qt builds on Windows) replaces `Beige-<os>.tar.gz|zip` and
-  `isp-server-<os>.tar.gz|zip` (stripped exe + COPYING) and writes `BUILD.txt` (build number, commits).
+  `beigeisp-<os>.tar.gz|zip` (stripped exe + COPYING) and writes `BUILD.txt` (build number, commits).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
   "Beige 7.0 - Release 1" (the About box and the log keep the build number too). It is
   read from the environment on every build, so the next build without it is a plain build
@@ -689,12 +692,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   CLANGARM64, static Qt; ARM64 and Linux arm64 without dynarec, "NDR", as upstream), Linux x86_64
   and arm64 AppImages (Debian trixie container, linuxdeploy + its Qt plugin; libOpenGL/libGLX
   needs repointed at libGL.so.1), macOS x86_64 and arm64 with Homebrew merged into one universal
-  .app with lipo (ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), and isp-server for
-  each (Linux static via isp-server's Dockerfile, macOS with dylibbundler), all with build
+  .app with lipo (ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), and Beige ISP for
+  each (Linux static via Beige ISP's Dockerfile, macOS with dylibbundler), all with build
   number B+1, and uploads them to a draft release; add the notes and publish it. Then set
   `.build-number` to B+1, keep the Windows x64 zip and the notes in `Releases-archive/` (repo
   root, git-ignored; one per release, never overwritten) and stage its exes in the rigs
-  (`isp-server.exe` in `Latest`). `tools/make-release.sh N` still makes a local Windows-only release.
+  (`beigeisp.exe` in `Latest`). `tools/make-release.sh N` still makes a local Windows-only release.
 
 ## Layout and the staged rig
 `F:\Claude\86Box-Next2` is this repository (the folder kept its old name; the old 86Box-Next clone,

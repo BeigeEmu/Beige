@@ -5,11 +5,11 @@
 #
 # 1. Builds build-static with NEXT_RELEASE=N: the title bar reads
 #    "Beige 7.0 - Release N".
-# 2. Packages the stripped Beige.exe and isp-server.exe with COPYING as
+# 2. Packages the stripped Beige.exe and beigeisp.exe with COPYING as
 #    Releases-archive/Beige-Release-N-win64.zip -- the archive keeps
 #    every release's zip; an existing one is never overwritten.
 # 3. Stages exactly those exes: Beige.exe into every rig in Latest/
-#    (as tools/stage-rig.sh picks them), isp-server.exe into Latest/.
+#    (as tools/stage-rig.sh picks them), beigeisp.exe into Latest/.
 #
 # Publishing stays a separate step (it is printed at the end): tag the
 # commit release-N, push the tag, gh release create with the zip.
@@ -28,8 +28,8 @@ UCRT=/c/msys64/ucrt64
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes: commit first" >&2; exit 1; }
 if tasklist //FI "IMAGENAME eq Beige.exe" 2>/dev/null | grep -qi "Beige.exe" ||
    tasklist //FI "IMAGENAME eq Beige.exe" 2>/dev/null | grep -qi "Beige.exe" ||
-   tasklist //FI "IMAGENAME eq isp-server.exe" 2>/dev/null | grep -qi "isp-server.exe"; then
-    echo "Beige or isp-server is running; close it first" >&2
+   tasklist //FI "IMAGENAME eq beigeisp.exe" 2>/dev/null | grep -qi "beigeisp.exe"; then
+    echo "Beige or beigeisp is running; close it first" >&2
     exit 2
 fi
 
@@ -45,7 +45,7 @@ STAGE=build-static/release-stage
 rm -rf "$STAGE"
 mkdir -p "$STAGE/$NAME"
 "$UCRT/bin/strip" -o "$STAGE/$NAME/Beige.exe" build-static/src/Beige.exe
-"$UCRT/bin/strip" -o "$STAGE/$NAME/isp-server.exe" build-static/isp-server/isp-server.exe
+"$UCRT/bin/strip" -o "$STAGE/$NAME/beigeisp.exe" build-static/beigeisp/beigeisp.exe
 cp COPYING "$STAGE/$NAME/"
 mkdir -p "$ARCHIVE"
 ZIPWIN=$(cygpath -w "$(cd "$ARCHIVE" && pwd)")\\$NAME-win64.zip
@@ -63,8 +63,8 @@ for d in "$OUT"/*/; do
     fi
 done
 mkdir -p "$OUT"
-cp "$STAGE/$NAME/isp-server.exe" "$OUT/isp-server.exe"
-echo "Staged isp-server in $OUT"
+cp "$STAGE/$NAME/beigeisp.exe" "$OUT/beigeisp.exe"
+echo "Staged beigeisp in $OUT"
 rm -rf "$STAGE"
 
 echo

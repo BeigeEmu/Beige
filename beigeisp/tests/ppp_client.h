@@ -4,7 +4,7 @@
  * Windows Dial-Up Networking does (asking for compression, callback, VJ and
  * WINS first, which the ISP must reject), then sends and receives IPv4.
  * Bytes go through callbacks, so the same client talks to an ISP session
- * directly, to a modem's UART, or to isp-server over TCP.
+ * directly, to a modem's UART, or to Beige ISP over TCP.
  */
 #ifndef PPP_CLIENT_H
 #define PPP_CLIENT_H
