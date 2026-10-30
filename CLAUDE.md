@@ -52,7 +52,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the card's section. Verified in Win98 (NET3C562.INF + MDMGATEW.INF, ping, ATI over ReadFile); caveat:
   Windows tends to give its modem COM4 at 2E8h, which the S3 cards' 8514/A register shadows
   (`vid_s3.c`, as on real hardware) -- reads come back 00h; move the modem's I/O in Device
-  Manager; see `mfchandoff.md`. Hayes Accura 56K PC Card (`pccard_accura56k.c`): a V.90
+  Manager; see `Docs/Markdown/mfchandoff.md`. Hayes Accura 56K PC Card (`pccard_accura56k.c`): a V.90
   data/fax modem, single function -- a detached 16550 with the modem engine on it
   (`char_modem_attach()`), COR/CCSR at 200h (index 0 memory-only, any other I/O; the UART decodes
   A2-A0), CIS (`pccard_cis_accura56k()`): FUNCID serial, COM1-COM4 on ten lines (indexes 1-4) or

@@ -15,7 +15,7 @@ Windows x64 builds are on the [releases page](https://github.com/Xeon3D/Beige/re
 
 **Beige** was called 86Box-Next2 until 2026-10-30, and before that [86Box-Next](https://github.com/Xeon3D/86Box-Next), which keeps the last builds with the old dynamic recompiler (upstream 86Box retired it, and so does this fork).
 
-**[NEXT-ADDITIONS.md](NEXT-ADDITIONS.md)** lists every addition over upstream 86Box in one table, with its status (working, partly working, experimental) and its known bugs.
+**[NEXT-ADDITIONS.md](Docs/Markdown/NEXT-ADDITIONS.md)** lists every addition over upstream 86Box in one table, with its status (working, partly working, experimental) and its known bugs.
 
 Extra features
 --------------
