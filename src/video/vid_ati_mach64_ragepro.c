@@ -479,6 +479,31 @@ mach64_ragepro_dump(mach64_t *mach64)
     mach64_timing_dump(mach64);
     pclog("Rage Pro: GUI_STAT %08X FIFO_STAT %08X\n", mach64_ext_readl(0x738, mach64), mach64_ext_readl(0x710, mach64));
     mach64_3d_ragepro_dump(mach64);
+    {
+        const svga_t *svga = &mach64->svga;
+        char          line[3 * 0x40 + 1];
+
+        pclog("Rage Pro VGA: CRTC_GEN_CNTL %08X bank_w %X %X bank_r %X %X miscout %02X fb_only %d fast %d chain4 %d "
+              "packed %d linedbl %d rowcount %d char_width %d hdisp %d dispend %d rowoffset %d memaddr_latch %X mask %X bpp %d\n",
+              mach64->crtc_gen_cntl, mach64->bank_w[0], mach64->bank_w[1], mach64->bank_r[0], mach64->bank_r[1], svga->miscout, svga->fb_only, svga->fast,
+              svga->chain4, svga->packed_chain4, svga->linedbl, svga->rowcount, svga->char_width, svga->hdisp, svga->dispend,
+              svga->rowoffset, svga->memaddr_latch, svga->vram_display_mask, svga->bpp);
+        for (int i = 0; i < 0x19; i++)
+            snprintf(line + 3 * i, 4, " %02X", svga->crtc[i]);
+        pclog("Rage Pro VGA: CRTC%s\n", line);
+        for (int i = 0; i < 8; i++)
+            snprintf(line + 3 * i, 4, " %02X", svga->seqregs[i]);
+        pclog("Rage Pro VGA: SEQ%s\n", line);
+        for (int i = 0; i < 9; i++)
+            snprintf(line + 3 * i, 4, " %02X", svga->gdcreg[i]);
+        pclog("Rage Pro VGA: GDC%s\n", line);
+        for (int i = 0; i < 0x15; i++)
+            snprintf(line + 3 * i, 4, " %02X", svga->attrregs[i]);
+        pclog("Rage Pro VGA: ATTR%s\n", line);
+        for (int i = 0; i < 0x40; i++)
+            snprintf(line + 3 * i, 4, " %02X", mach64->regs[i]);
+        pclog("Rage Pro VGA: ATI%s\n", line);
+    }
 }
 
 static mach64_t *mach64_ragepro_debug_dev;
@@ -495,6 +520,11 @@ mach64_ragepro_debug_hook(const char *args)
     if (args && !strncmp(args, "tiledump ", 9)) {
         snprintf(mach64_ragepro_debug_dev->rp.tiledump, sizeof(mach64_ragepro_debug_dev->rp.tiledump), "%s", args + 9);
         mach64_ragepro_debug_dev->rp.tiledump_n = 0;
+        return;
+    }
+    if (args && !strncmp(args, "p2", 2)) { /* TEMP */
+        extern int mach64_temp_p2;
+        mach64_temp_p2 = 6 - atoi(args + 2);
         return;
     }
     if (args && !strncmp(args, "wlog", 4)) {

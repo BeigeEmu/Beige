@@ -2145,6 +2145,17 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
                     break;
                 }
                 case 0x1c ... 0x1f:
+                    /* Switching between the VGA and the accelerator CRTC (CRTC_EXT_DISP_EN,
+                       CRTC_EN: bits 24 and 25) changes how memory is laid out, so whatever
+                       the engine was given before must be drawn first, as the hardware would
+                       have long finished it. Otherwise it lands on the VGA's memory: Windows
+                       9x switching a DOS box to full screen painted the desktop's 16 bpp
+                       background over the text mode the BIOS had just set up. */
+                    if (((addr & 3) == 3) && ((val ^ (mach64->crtc_gen_cntl >> 24)) & 0x03)) {
+                        { extern int mach64_temp_p2; mach64_temp_p2 = 0; }
+                        pclog("TEMP CRTC switch %02X -> %02X @%04X:%08X FIFO %s\n", mach64->crtc_gen_cntl >> 24, val, CS, cpu_state.pc, FIFO_EMPTY ? "empty" : "PENDING");
+                        mach64_wait_fifo_idle(mach64);
+                    }
                     WRITE8(addr, mach64->crtc_gen_cntl, val);
                     /* The CPU reaches memory linearly, without the VGA's planes,
                        under the accelerator CRTC (CRTC_EXT_DISP_EN and CRTC_EN,
@@ -2844,11 +2855,24 @@ mach64_vga_translate(uint32_t addr, void *priv)
     return addr;
 }
 
+int mach64_temp_p2 = 100; /* TEMP */
+static void
+temp_p2_log(mach64_t *mach64, svga_t *svga, uint32_t addr)
+{
+        extern int mach64_temp_p2; /* TEMP */
+        if ((svga->seqregs[2] & 4) && (svga->seqregs[2] != 0x0f) && (mach64_temp_p2 < 6)) {
+            mach64_temp_p2++;
+            pclog("TEMP plane2 wr %05X -> %X fb_only %d chain4 %d crtc %08X gdc5 %02X gdc6 %02X seq2 %02X seq4 %02X @%04X:%08X\n", addr,
+                  mach64_decode_addr(mach64, addr, 1), svga->fb_only, svga->chain4, mach64->crtc_gen_cntl, svga->gdcreg[5], svga->gdcreg[6], svga->seqregs[2], svga->seqregs[4], CS, cpu_state.pc);
+        }
+}
+
 void
 mach64_write(uint32_t addr, uint8_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
+    temp_p2_log(mach64, svga, addr);
     addr = mach64_decode_addr(mach64, addr, 1);
     if (addr != 0xffffffff)
         svga_write_linear(addr, val, svga);
@@ -2858,6 +2882,7 @@ mach64_writew(uint32_t addr, uint16_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
+    temp_p2_log(mach64, svga, addr);
     addr = mach64_decode_addr(mach64, addr, 1);
     if (addr != 0xffffffff)
         svga_writew_linear(addr, val, svga);
@@ -2867,6 +2892,7 @@ mach64_writel(uint32_t addr, uint32_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
+    temp_p2_log(mach64, svga, addr);
     addr = mach64_decode_addr(mach64, addr, 1);
     if (addr != 0xffffffff)
         svga_writel_linear(addr, val, svga);
