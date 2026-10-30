@@ -5,8 +5,8 @@ The virtual dial-up ISP and telephone exchange for
 dials in over its modem and gets PPP, an address, DNS and NAT to the
 Internet; modems on the "Telephone network" line get phone numbers and can
 call each other. It runs on its own: on the same PC as the emulator, or
-hosted somewhere others can dial. (It grew up inside 86Box-Next2, which
-carries this repository as its `isp-server` submodule.)
+hosted somewhere others can dial. It is part of the 86Box-Next2 repository,
+in `isp-server/`, and builds there with the emulator or on its own.
 
 **No support, AI coded:** like the rest of 86Box-Next2, this is written with
 AI help and comes as it is.

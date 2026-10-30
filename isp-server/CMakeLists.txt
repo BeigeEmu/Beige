@@ -12,7 +12,7 @@
 # (isp_ui_term.c).
 #
 # libslirp by plain link flags rather than an imported target, so that a
-# project including this one (86Box-Next, as its isp-server submodule) and
+# project including this one (86Box-Next2, whose isp-server/ it is) and
 # its tests see them too.
 #
 # On its own:  cmake -S . -B build && cmake --build build

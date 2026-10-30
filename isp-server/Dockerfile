@@ -43,7 +43,7 @@ COPY --from=build /build/isp-server /isp-server
 FROM alpine:${ALPINE}
 LABEL org.opencontainers.image.title="86Box-Next2 ISP" \
       org.opencontainers.image.description="The virtual ISP and telephone exchange for 86Box-Next2's modems: PPP with PAP, CHAP and MS-CHAP, MPPE, compression, Multilink, NAT, and a status page with logins." \
-      org.opencontainers.image.source="https://github.com/Xeon3D/ISP-Server" \
+      org.opencontainers.image.source="https://github.com/Xeon3D/Beige" \
       org.opencontainers.image.licenses="GPL-2.0-or-later"
 RUN apk add --no-cache tini \
     && adduser -D -H -u 10086 isp \
