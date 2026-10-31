@@ -50,7 +50,7 @@ mkdir -p "$TMP"
 
 # The rig roots that exist, one per line.
 ROOTS=$(echo "$RIG_ROOTS" | tr ';' '\n' | while IFS= read -r r; do
-    [ -n "$r" ] && [ -d "$r" ] && (cd "$r" && pwd)
+    if [ -n "$r" ] && [ -d "$r" ]; then (cd "$r" && pwd); fi  # a missing root is no error
 done)
 [ -n "$ROOTS" ] || { echo "no rig folders: none of $RIG_ROOTS exists" >&2; exit 1; }
 
@@ -149,8 +149,38 @@ adopt_roms() {
     echo "  $R: its ROMs are in the shared set; now a junction to it"
 }
 
+# No rig keeps CD/DVD or floppy images attached: every cdrom_NN_image_path,
+# cdrom_NN_iso_path, fdd_NN_fn and their image_history_NN lines go from its
+# beige.cfg (the drives themselves stay).  A rig in Work-Rigs\ may keep the
+# images its work needs: one path per line in its .stage-keep-images, exactly
+# as beige.cfg has it.  Rigs\ rigs always lose them all.
+strip_images() {
+    RIG=$1
+    CFG="$RIG/beige.cfg"
+    [ -f "$CFG" ] || return 0
+    KEEP=/dev/null
+    [ "$(basename "$(dirname "$RIG")")" = "Work-Rigs" ] && [ -f "$RIG/.stage-keep-images" ] && KEEP="$RIG/.stage-keep-images"
+    awk -v BINMODE=3 -v keepfile="$KEEP" '
+        BEGIN { while ((getline k < keepfile) > 0) { sub(/\r$/, "", k); if (k != "") keep[k] = 1 } }
+        {
+            line = $0; sub(/\r$/, "", line)
+            if (line ~ /^[ \t]*(cdrom_[0-9][0-9]_(image_path|iso_path|image_history_[0-9][0-9])|fdd_[0-9][0-9]_(fn|image_history_[0-9][0-9]))[ \t]*=/) {
+                v = line; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
+                if (!(v in keep)) { dropped++; next }
+            }
+            print
+        }
+        END { if (dropped) printf "%d\n", dropped > "/dev/stderr" }
+    ' "$CFG" >"$TMP/cfg" 2>"$TMP/dropped"
+    if [ -s "$TMP/dropped" ]; then
+        cp "$TMP/cfg" "$CFG"
+        echo "  $CFG: $(cat "$TMP/dropped") CD/floppy image line(s) removed"
+    fi
+}
+
 stage_rig() {
     RIG=$1
+    strip_images "$RIG"
     R="$RIG/roms"
     target=$(link_target "$R")
     if [ -n "$target" ]; then

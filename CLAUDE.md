@@ -719,7 +719,10 @@ gives every rig its `roms` junction (`$BEIGE_ROMS` overrides the set): a rig who
 real folder first copies the ROMs the shared set lacks into the clone (uncommitted, logged in
 `F:\Claude\Beige-roms\GitHub\new-roms.log`) and, only when every file is then there byte for byte,
 gives up the folder for the junction; a file that differs keeps the folder and is reported. When it
-copied ROMs, tell the Beige-roms session (ground rules). It refuses while Beige runs from a rig.
+copied ROMs, tell the Beige-roms session (ground rules). It also removes every CD/DVD and floppy
+image from a rig's `beige.cfg` (`cdrom_NN_image_path`/`_iso_path`, `fdd_NN_fn` and their
+`_image_history_NN`; the drives stay); a `Work-Rigs\` rig keeps the paths listed in its
+`.stage-keep-images`. It refuses while Beige runs from a rig.
 
 ## Building (Windows)
 Static (the default, and what gets staged): MSYS2 UCRT64 with `qt6-static`, `libtiff`,
