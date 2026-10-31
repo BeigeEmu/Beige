@@ -22,6 +22,11 @@
 #
 # Beige ISP (beigeisp.exe) goes into the first rig root, shared by every rig.
 #
+# Every build staged from a clean checkout is also kept in Builds\<hash>\
+# beside the repository (F:\Claude\Beige\Builds; $BEIGE_BUILDS overrides),
+# where tools/bisect-build.sh finds it: a bisect over recent history then
+# needs no build.
+#
 # A development build (its title reads "pos-v...") gives every rig a
 # Beige-Debug.bat: it starts the rig with a log file (beige.log), the
 # automation connection on a TCP port of its own (from the rig's name; the
@@ -254,6 +259,20 @@ stage_rig() {
 echo "$RIGS" | while IFS= read -r rig; do
     [ -n "$rig" ] && stage_rig "$rig"
 done
+
+# The bisect cache: this commit's exe, if it was built from exactly this
+# commit (the commit it names, without -dirty) and the checkout is clean.
+H=$(git rev-parse --short=9 HEAD)
+if [ -z "$(git status --porcelain --untracked-files=no)" ] &&
+   grep -q -a "$H" "$EXE" && ! grep -q -a "$H-dirty" "$EXE"; then
+    CACHE="${BEIGE_BUILDS:-$WS/Builds}/$H"
+    if [ ! -f "$CACHE/Beige.exe" ]; then
+        mkdir -p "$CACHE"
+        strip -o "$CACHE/Beige.exe" "$EXE"
+        { git log -1 --format='%H%n%ad%n%s' --date=iso HEAD; echo "staged by tools/stage-rig.sh"; } >"$CACHE/COMMIT.txt"
+        echo "Kept in $(cygpath -w "$CACHE") for bisects"
+    fi
+fi
 
 # Beige ISP (the virtual ISP and telephone exchange the rigs' modems dial)
 # sits in the first rig root itself, shared by every rig.

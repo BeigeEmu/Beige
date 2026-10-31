@@ -737,6 +737,38 @@ image from a rig's `beige.cfg` (`cdrom_NN_image_path`/`_iso_path`, `fdd_NN_fn` a
 release build): it starts the rig with `--logfile beige.log`, `BEIGE_DEBUG_CMD=debug_cmd.txt` and
 `--automation tcp:<port>` (47000 + cksum of the rig's name mod 1000, in the file; token in the rig's
 `automation.token`) -- what a running machine is inspected through. It refuses while Beige runs from a rig.
+A clean checkout's staged exe is also kept in `Builds\<hash>\` (below), so bisects of recent history
+need no build.
+
+## Bisecting a regression
+`tools/bisect-*.sh` (Git Bash, repo root; shared code in `tools/bisect/common.sh`) find the commit
+behind a regression, by hand or automatically. Beside the repository:
+- `Bisect\src`, a detached git worktree where the bisect runs, and `Bisect\build`, its one build dir
+  (configured as build-static, `-DAUTOMATION=ON`), so after the first full build (~3 min) each step
+  is incremental (~1.5 min). `Builds\<hash>\Beige.exe` (9 hex digits, stripped) keeps every exe built
+  there or staged by stage-rig.sh, and is reused whenever that commit comes up again; a commit that
+  doesn't build gets `FAILED` and its `build.log` there and is skipped (exit 125; `BISECT_REBUILD=1`
+  tries again). `tools/bisect-build.sh [-v] [<commit>]` does just this and prints the exe's path.
+- `tools/bisect-rig.sh <rig>` copies a rig of `Rigs\` to `Work-Rigs\<rig>-bisect` (the `hdd_NN_fn`
+  images, `nvr\`, `beige.cfg` without CD/floppy images; `roms` junction), keeps a pristine copy in its
+  `.bisect-pristine\` and makes it the bisect rig (`Bisect\rig`). Every step restores the disk, nvr and
+  cfg from there (an image only when it changed). Its `.stage-branch` names no branch, so stage-rig.sh
+  never touches it.
+- By hand: `tools/bisect-step.sh start <bad> <good>` builds or fetches the first commit, puts it in
+  the rig and starts it with its `Beige-Debug.bat` (log, debug_cmd.txt, automation); look, then
+  `tools/bisect-step.sh good|bad|skip` closes it and starts the next, until it names the first bad
+  commit. Also `again`, `status`, `reset` (ends the bisect).
+- Automatically: `tools/bisect-step.sh start -n <bad> <good>`, then `tools/bisect-run.sh <test>
+  [args]` (`git bisect run` with `tools/bisect/test-commit.sh`): each commit starts held with
+  `--automation`, the test (a `.py` runs with Python) drives it through `$BEIGE_PORT` /
+  `$BEIGE_TOKEN_FILE` and exits 0 good, 1 bad, 125 skip; output, Beige's log and screenshots go
+  to `Bisect\results\<hash>\`, verdicts to `Bisect\results\summary.txt`. `tools/bisect-run.sh --once
+  <commit> <test>` tries a test on one commit. `tools/bisect/beige_automation.py` is the client
+  (`Beige.cmd/step/status/screenshot/key`, `run()`); `tools/bisect/tests/desktop-size.py
+  [--expect WxH]` is the example: boot to a graphics desktop (frame taller than 400 lines, steady
+  10 s) and check its frame size, ~30 s a commit on the Windows 98 SE rig. The frame it sees is
+  the emulated card's output (`automation_frame()` from `video_blit_memtoscreen_monitor()`), before any
+  renderer: a renderer-only fault doesn't show there.
 
 ## Building (Windows)
 Static (the default, and what gets staged): MSYS2 UCRT64 with `qt6-static`, `libtiff`,
