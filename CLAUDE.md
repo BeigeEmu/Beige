@@ -733,12 +733,16 @@ gives up the folder for the junction; a file that differs keeps the folder and i
 copied ROMs, tell the Beige-roms session (ground rules). It also removes every CD/DVD and floppy
 image from a rig's `beige.cfg` (`cdrom_NN_image_path`/`_iso_path`, `fdd_NN_fn` and their
 `_image_history_NN`; the drives stay); a `Work-Rigs\` rig keeps the paths listed in its
-`.stage-keep-images`. It refuses while Beige runs from a rig.
+`.stage-keep-images`. A development build gives every rig a `Beige-Debug.bat` (removed for a
+release build): it starts the rig with `--logfile beige.log`, `BEIGE_DEBUG_CMD=debug_cmd.txt` and
+`--automation tcp:<port>` (47000 + cksum of the rig's name mod 1000, in the file; token in the rig's
+`automation.token`) -- what a running machine is inspected through. It refuses while Beige runs from a rig.
 
 ## Building (Windows)
 Static (the default, and what gets staged): MSYS2 UCRT64 with `qt6-static`, `libtiff`,
 `libwebp` and `libusb` installed:
-`MSYSTEM_PREFIX=C:/msys64/ucrt64 cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON && cmake --build build-static`
+`MSYSTEM_PREFIX=C:/msys64/ucrt64 cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON -DAUTOMATION=ON && cmake --build build-static`
+(`AUTOMATION` for the rigs' `Beige-Debug.bat`; release.yml's builds leave it off).
 A dynamic `build/` (`-DSTATIC_BUILD=OFF`) links faster while iterating; run it with
 `C:\msys64\ucrt64\bin` on PATH, or Windows loads a mismatched Qt6Core.
 Tests live in their own tree, `build-tests` (`-DBUILD_TESTING=ON -DQT=OFF -DSTATIC_BUILD=ON`,

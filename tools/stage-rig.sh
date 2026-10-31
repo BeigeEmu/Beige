@@ -22,6 +22,13 @@
 #
 # Beige ISP (beigeisp.exe) goes into the first rig root, shared by every rig.
 #
+# A development build (its title reads "pos-v...") gives every rig a
+# Beige-Debug.bat: it starts the rig with a log file (beige.log), the
+# automation connection on a TCP port of its own (from the rig's name; the
+# token is written to the rig's automation.token) and the debug-command file
+# debug_cmd.txt, so a running machine can be looked into.  A release build
+# removes the file.
+#
 # The default is the static build (build-static: one self-contained exe).  A
 # dynamic build directory also works; then every DLL and Qt plugin it needs
 # from MSYS2 UCRT64 is copied next to it.
@@ -92,6 +99,35 @@ $d"
     done
 done
 [ -n "$RIGS" ] || { echo "no rigs in $(echo "$ROOTS" | tr '\n' ' ')" >&2; exit 1; }
+
+# A development build has "pos-v" in its title; one built without the
+# automation connection still gets the log and debug commands.
+DEV_BUILD=0
+grep -q -a 'pos-v' "$EXE" && DEV_BUILD=1
+AUTOMATION=0
+grep -q -a 'automation-hold' "$EXE" && AUTOMATION=1
+[ "$DEV_BUILD" = 1 ] && [ "$AUTOMATION" = 0 ] &&
+    echo "warning: $EXE has no automation connection (configure with -DAUTOMATION=ON)" >&2
+
+# Beige-Debug.bat for a rig (CRLF, as cmd.exe wants): a port of its own, from
+# its name, in 47000-47999.
+write_debug_bat() {
+    RIG=$1
+    port=$((47000 + $(basename "$RIG" | cksum | cut -d' ' -f1) % 1000))
+    auto=""
+    [ "$AUTOMATION" = 1 ] && auto=" --automation tcp:$port"
+    {
+        echo '@echo off'
+        echo 'rem Written by tools/stage-rig.sh for development builds: starts this rig so a'
+        echo 'rem running machine can be looked into.  beige.log is the log; debug_cmd.txt'
+        [ "$AUTOMATION" = 1 ] &&
+        echo "rem takes debug commands; automation listens on 127.0.0.1:$port (token in automation.token)." ||
+        echo 'rem takes debug commands.'
+        echo 'cd /d "%~dp0"'
+        echo 'set BEIGE_DEBUG_CMD=%~dp0debug_cmd.txt'
+        echo "start \"\" \"%~dp0Beige.exe\" --logfile \"%~dp0beige.log\"$auto --vmpath \"%~dp0.\""
+    } | sed 's/$//' >"$RIG/Beige-Debug.bat"
+}
 
 # The target of a junction (or other link), nothing for a plain folder.
 link_target() {
@@ -193,6 +229,11 @@ stage_rig() {
     fi
 
     strip -o "$RIG/Beige.exe" "$EXE"
+    if [ "$DEV_BUILD" = 1 ]; then
+        write_debug_bat "$RIG"
+    else
+        rm -f "$RIG/Beige-Debug.bat"
+    fi
     if ! ldd "$EXE" | grep -qi '/ucrt64/'; then
         echo "Staged $(git describe --always --dirty) in $RIG (static)"
         return
