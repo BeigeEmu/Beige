@@ -131,12 +131,13 @@ set_target_properties(Beige PROPERTIES OUTPUT_NAME "Beige")
 
 # Beige: a build number that goes up with every successful build
 # (cmake/NextBuildNumber.cmake), counted in .build-number at the repository
-# root and shown in the title bar.
+# root and shown in the title bar with the commit (or, in a release, the
+# version).
 set(NEXT_BUILD_FILE   ${PROJECT_SOURCE_DIR}/.build-number)
 set(NEXT_BUILD_HEADER ${PROJECT_BINARY_DIR}/src/include/beige/next_build.h)
 add_custom_target(next_build_number
     COMMAND ${CMAKE_COMMAND} -DMODE=pre -DFILE=${NEXT_BUILD_FILE} -DOUT=${NEXT_BUILD_HEADER}
-            -P ${PROJECT_SOURCE_DIR}/cmake/NextBuildNumber.cmake
+            -DSRC=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/cmake/NextBuildNumber.cmake
     BYPRODUCTS ${NEXT_BUILD_HEADER}
     VERBATIM
 )

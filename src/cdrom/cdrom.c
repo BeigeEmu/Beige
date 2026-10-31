@@ -1507,7 +1507,7 @@ cdrom_get_from_name(const char *s)
             memset(n, 0x00, 2048);
             cdrom_generate_name(c, n, 1);
             /* Special case some names. */
-            if ((!strcmp(s, "BEIGE_CD-ROM_1.00") && !strcmp(n, "Beige_86B_CD_3.50")) ||
+            if ((!strcmp(s, "BEIGE_CD-ROM_1.00") && !strcmp(n, "Beige_CD_3.50")) ||
                 (!strcmp(s, "TEAC_CD_532E_2.0A") && !strcmp(n, "TEAC_CD-532E_2.0A")) ||
                 !strcmp(n, s)) {
                 found = 1;
