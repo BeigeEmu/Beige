@@ -666,6 +666,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
   debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB).
+- Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
+  build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
+  resvg-py) draws it and writes every copy -- the Windows .ico files, macOS .icns, Linux PNGs and the VM
+  wizard's images; change the drawing there, never the outputs by hand.
 - Removed devices (2026-10-31): the Savage Quest HASP dongle (LPT), the Novell NetWare 2.x Key
   Card, the Beige Unit Tester and the ISABugger -- code, options and config keys (`load_other_peripherals()`
   drops `bugger_enabled`, `unittester_enabled`, `novell_keycard_enabled`).
