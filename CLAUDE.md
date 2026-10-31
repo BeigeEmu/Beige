@@ -707,13 +707,19 @@ anything here. Beside the repository:
 - A rig's `roms` is a directory junction to the shared ROM set, `F:\Claude\Beige-roms\GitHub\Roms`
   (a clone of Xeon3D/Beige-roms), never a copy: `mklink /J "<rig>\roms" "F:\Claude\Beige-roms\GitHub\Roms"`.
   New ROMs go into that set, never into a rig only.
-- `Versions\` keeps every released version; none is ever overwritten.
+- `Versions\` keeps every released version; none is ever overwritten (`tools/make-release.sh N`
+  writes its zip there).
 
 **Never delete anything in a rig** but the exe being replaced -- `beige.cfg`, `nvr/` and disk images
 are its own. Beige reads only `beige.cfg`: a rig holding only an `86box.cfg` starts blank until the
-owner renames it. `tools/stage-rig.sh` still stages into the old `Latest/` (repo root) and copies the
-ROMs a rig's `roms/` lacks from `$NEXT_ROMS` (default `../Roms`); it is not yet updated for `Rigs\`,
-and must not be run against a rig whose `roms` is a junction (it would write into the ROM set).
+owner renames it. `tools/stage-rig.sh [build-dir]` (from the repo root; restage after every change)
+puts the build's `Beige.exe` in every rig of `Rigs\` and `Work-Rigs\` (`$BEIGE_RIGS` overrides; a
+rig's `.stage-branch` keeps it for that branch's builds), `beigeisp.exe` in `Rigs\` itself, and
+gives every rig its `roms` junction (`$BEIGE_ROMS` overrides the set): a rig whose `roms` is still a
+real folder first copies the ROMs the shared set lacks into the clone (uncommitted, logged in
+`F:\Claude\Beige-roms\GitHub\new-roms.log`) and, only when every file is then there byte for byte,
+gives up the folder for the junction; a file that differs keeps the folder and is reported. When it
+copied ROMs, tell the Beige-roms session (ground rules). It refuses while Beige runs from a rig.
 
 ## Building (Windows)
 Static (the default, and what gets staged): MSYS2 UCRT64 with `qt6-static`, `libtiff`,
