@@ -62,6 +62,7 @@ typedef struct es137x_t {
 
     uint8_t int_line;
     uint8_t irq_state;
+    uint8_t latency;
 
     uint16_t pmcsr;
 
@@ -98,6 +99,7 @@ typedef struct es137x_t {
 
         uint16_t samp_ct;
         int      curr_samp_ct;
+        int      stopped; /* Beige: stop mode reached the end of the sample count */
 
         pc_timer_t timer;
         uint64_t   latch;
@@ -190,6 +192,8 @@ static double akm4531_gain_2dbstep_5bits[0x20];
 #define LEGACY_INT                (1 << 0)
 
 #define SRC_RAM_WE                (1 << 24)
+#define SRC_RAM_BUSY              (1 << 23)
+#define SRC_STATE_EXPOSE          (1 << 16)
 
 #define CODEC_READ                (1 << 23)
 #define CODEC_READY               (1 << 31)
@@ -199,11 +203,16 @@ static double akm4531_gain_2dbstep_5bits[0x20];
 #define INT_DAC1_EN               (1 << 6)
 #define INT_DAC2_EN               (1 << 5)
 #define INT_UART_EN               (1 << 3)
+#define INT_JYSTK_EN              (1 << 2)
 
+#define SI_P2_LOOP_SEL            (1 << 14)
+#define SI_P1_LOOP_SEL            (1 << 13)
 #define SI_P2_PAUSE               (1 << 12)
 #define SI_P1_PAUSE               (1 << 11)
 #define SI_P2_INTR_EN             (1 << 9)
 #define SI_P1_INTR_EN             (1 << 8)
+#define SI_P1_SCT_RLD             (1 << 7)
+#define SI_P2_DAC_SEN             (1 << 6)
 
 #define INT_STATUS_INTR           (1 << 31)
 #define INT_STATUS_REAR_B27       (1 << 27)
@@ -324,24 +333,25 @@ es137x_set_rx_irq(es137x_t *dev, int set)
     es137x_update_rx_irq(dev);
 }
 
+/* Beige: the data register holds a received byte until the guest reads it
+   (which clears RXRDY); only then does the next byte leave the FIFO. */
 static void
 es137x_scan_fifo(es137x_t *dev)
 {
-    if (dev->read_fifo_pos != dev->write_fifo_pos) {
+    if (!(dev->uart_status & UART_STATUS_RXRDY) && (dev->read_fifo_pos != dev->write_fifo_pos)) {
         dev->uart_data     = dev->uart_fifo[dev->read_fifo_pos];
         dev->read_fifo_pos = (dev->read_fifo_pos + 1) & 7;
         if (dev->uart_fifo_used > 0)
             dev->uart_fifo_used--;
 
         es137x_set_rx_irq(dev, 1);
-    } else
-        es137x_set_rx_irq(dev, 0);
+    }
 }
 
 static void
 es137x_write_fifo(es137x_t *dev, uint8_t val)
 {
-    if (dev->write_fifo_pos < 8) {
+    if (dev->uart_fifo_used < 8) {
         dev->uart_fifo[dev->write_fifo_pos] = val | UART_FIFO_BYTE_VALID;
         dev->write_fifo_pos                 = (dev->write_fifo_pos + 1) & 7;
         dev->uart_fifo_used++;
@@ -400,12 +410,81 @@ es1370_calc_sample_rate(es137x_t *dev)
     dev->dac[1].clock_divider = ((dev->int_ctrl >> 16) & 0x1fff) + 2;
 }
 
+/* Beige: the joystick port answers only while JYSTK_EN is set; the ES1371
+   family moves it to 200h/208h/210h/218h with JOY_ASEL (bits 25:24, which
+   are PCLKDIV bits on the ES1370). */
+static void
+es137x_update_gameport(es137x_t *dev)
+{
+    uint16_t addr = 0;
+
+    if (dev->int_ctrl & INT_JYSTK_EN) {
+        addr = 0x200;
+        if (dev->type != AUDIOPCI_ES1370)
+            addr |= (dev->int_ctrl >> 21) & 0x18;
+    }
+
+    gameport_remap(dev->gameport, addr);
+}
+
+/* Beige: a channel starts (DACx_EN rising) at the frame's start with its
+   sample counter loaded and out of the stopped condition. */
+static void
+es137x_dac_start(es137x_t *dev, int dac_nr)
+{
+    dev->dac[dac_nr].addr           = dev->dac[dac_nr].addr_latch;
+    dev->dac[dac_nr].count          = 0;
+    dev->dac[dac_nr].curr_samp_ct   = dev->dac[dac_nr].samp_ct;
+    dev->dac[dac_nr].stopped        = 0;
+    dev->dac[dac_nr].buffer_pos     = 0;
+    dev->dac[dac_nr].buffer_pos_end = 0;
+    dev->dac[dac_nr].prev_out_l     = 0;
+    dev->dac[dac_nr].prev_out_r     = 0;
+    if (dev->type == AUDIOPCI_ES1370)
+        dev->dac[dac_nr].ac = 0;
+    es137x_fetch(dev, dac_nr);
+}
+
+/* Interrupt/Chip Select Control Register, whatever the access width. */
+static void
+es137x_write_int_ctrl(es137x_t *dev, uint32_t val)
+{
+    const uint32_t old = dev->int_ctrl;
+
+    if (!(old & INT_DAC1_EN) && (val & INT_DAC1_EN))
+        es137x_dac_start(dev, 0);
+    if (!(old & INT_DAC2_EN) && (val & INT_DAC2_EN))
+        es137x_dac_start(dev, 1);
+
+    dev->int_ctrl = val;
+
+    if ((old ^ val) & (INT_JYSTK_EN | 0x03000000))
+        es137x_update_gameport(dev);
+    es1370_calc_sample_rate(dev);
+}
+
+/* Serial Interface Control Register, whatever the access width. */
+static void
+es137x_write_si_cr(es137x_t *dev, uint32_t val)
+{
+    /* P1_SCT_RLD: a rising edge reloads DAC1's sample counter. */
+    if (!(dev->si_cr & SI_P1_SCT_RLD) && (val & SI_P1_SCT_RLD))
+        dev->dac[0].curr_samp_ct = dev->dac[0].samp_ct;
+
+    dev->si_cr = val;
+
+    /* Clearing an interrupt enable clears that channel's interrupt. */
+    if (!(dev->si_cr & SI_P1_INTR_EN))
+        dev->int_status &= ~INT_STATUS_DAC1;
+    if (!(dev->si_cr & SI_P2_INTR_EN))
+        dev->int_status &= ~INT_STATUS_DAC2;
+    es137x_update_irqs(dev);
+}
+
 static void
 es137x_reset(void *priv)
 {
     es137x_t *dev = (es137x_t *) priv;
-
-    nmi = 0;
 
     /* Default subsystem ID. */
     dev->subsys_lock                   = 0x00;
@@ -414,7 +493,10 @@ es137x_reset(void *priv)
 
     /* Interrupt/Chip Select Control Register, Address 00H
        Addressable as byte, word, longword */
-    dev->int_ctrl = 0xfcff0000;
+    if (dev->type == AUDIOPCI_ES1370)
+        dev->int_ctrl = 0x00000001; /* SERR_DISABLE */
+    else
+        dev->int_ctrl = 0xfcff0000;
 
     /* Interrupt/Chip Select Status Register, Address 04H
        Addressable as longword only */
@@ -437,7 +519,7 @@ es137x_reset(void *priv)
 
     /* UART Reserved Register, Address 0AH
        Addressable as byte only */
-    dev->uart_res = 0xff;
+    dev->uart_res = 0x00;
 
     /* Memory Page Register, Address 0CH
        Addressable as byte, word, longword */
@@ -445,7 +527,7 @@ es137x_reset(void *priv)
 
     /* Sample Rate Converter Interface Register, Address 10H
        Addressable as longword only */
-    dev->sr_cir = 0x00470000;
+    dev->sr_cir = 0x00000000;
 
     /* CODEC Write Register, Address 14H
        Addressable as longword only */
@@ -508,6 +590,13 @@ es137x_reset(void *priv)
     dev->adc.size  = 0x00000000;
     dev->adc.count = 0x00000000;
 
+    dev->dac[0].stopped = 0;
+    dev->dac[1].stopped = 0;
+    dev->adc.stopped    = 0;
+
+    dev->pmcsr   = 0x0000;
+    dev->latency = 0x00;
+
     /* UART FIFO Register, Address 30H, 34H, 38H, 3CH, Memory Page 1110b, 1111b
        Addressable as longword only */
     for (uint8_t i = 0; i < 8; i++)
@@ -526,6 +615,8 @@ es137x_reset(void *priv)
     akm4531_reset(dev);
 
     es1370_calc_sample_rate(dev);
+
+    es137x_update_gameport(dev);
 }
 
 static uint32_t
@@ -759,7 +850,8 @@ es137x_inb(uint16_t port, void *priv)
             ret = (dev->int_ctrl >> 8) & 0xff;
             break;
         case 0x02:
-            ret = (dev->int_ctrl >> 16) & 0x0f;
+            /* ES1370: PCLKDIV[7:0]; ES1371 family: GPIO_OUT, GPIO_IN read 0. */
+            ret = (dev->int_ctrl >> 16) & ((dev->type == AUDIOPCI_ES1370) ? 0xff : 0x0f);
             break;
         case 0x03:
             ret = dev->int_ctrl >> 24;
@@ -898,7 +990,7 @@ es137x_inw(uint16_t port, void *priv)
             ret = dev->int_ctrl & 0xffff;
             break;
         case 0x02:
-            ret = (dev->int_ctrl >> 16) & 0xff0f;
+            ret = (dev->int_ctrl >> 16) & ((dev->type == AUDIOPCI_ES1370) ? 0xffff : 0xff0f);
             if (dev->type == AUDIOPCI_ES1371)
                 ret |= 0xfc00;
             break;
@@ -1005,8 +1097,13 @@ es137x_inl(uint16_t port, void *priv)
         /* Interrupt/Chip Select Control Register, Address 00H
            Addressable as byte, word, longword */
         case 0x00:
-            ret = dev->int_ctrl & 0xff0fffff;
-            if ((ret < AUDIOPCI_ES1373) && (ret != AUDIOPCI_ES1370))
+            /* Beige: bits 31:26 read as ones on the ES1371 only (they are the
+               BYPASS/S/PDIF bits on the ES1373 and ADC_STOP/XCTL1/PCLKDIV on
+               the ES1370); this tested the register's value, not the chip. */
+            ret = dev->int_ctrl;
+            if (dev->type != AUDIOPCI_ES1370)
+                ret &= 0xff0fffff;
+            if (dev->type == AUDIOPCI_ES1371)
                 ret |= 0xfc000000;
             break;
 
@@ -1104,41 +1201,16 @@ es137x_outb(uint16_t port, uint8_t val, void *priv)
         /* Interrupt/Chip Select Control Register, Address 00H
            Addressable as byte, word, longword */
         case 0x00:
-            if (!(dev->int_ctrl & INT_DAC1_EN) && (val & INT_DAC1_EN)) {
-                dev->dac[0].addr           = dev->dac[0].addr_latch;
-                dev->dac[0].buffer_pos     = 0;
-                dev->dac[0].buffer_pos_end = 0;
-                dev->dac[0].prev_out_l     = 0;
-                dev->dac[0].prev_out_r     = 0;
-                if (dev->type == AUDIOPCI_ES1370)
-                    dev->dac[0].ac = 0;
-                es137x_fetch(dev, 0);
-            }
-            if (!(dev->int_ctrl & INT_DAC2_EN) && (val & INT_DAC2_EN)) {
-                dev->dac[1].addr           = dev->dac[1].addr_latch;
-                dev->dac[1].buffer_pos     = 0;
-                dev->dac[1].buffer_pos_end = 0;
-                dev->dac[1].prev_out_l     = 0;
-                dev->dac[1].prev_out_r     = 0;
-                if (dev->type == AUDIOPCI_ES1370)
-                    dev->dac[1].ac = 0;
-                es137x_fetch(dev, 1);
-            }
-            // audiopci_log("INTCTRL 0x%02X\n", val & 0xff);
-            dev->int_ctrl = (dev->int_ctrl & 0xffffff00) | val;
+            es137x_write_int_ctrl(dev, (dev->int_ctrl & 0xffffff00) | val);
             break;
         case 0x01:
-            dev->int_ctrl = (dev->int_ctrl & 0xffff00ff) | (val << 8);
-            es1370_calc_sample_rate(dev);
+            es137x_write_int_ctrl(dev, (dev->int_ctrl & 0xffff00ff) | (val << 8));
             break;
         case 0x02:
-            dev->int_ctrl = (dev->int_ctrl & 0xff00ffff) | (val << 16);
-            es1370_calc_sample_rate(dev);
+            es137x_write_int_ctrl(dev, (dev->int_ctrl & 0xff00ffff) | (val << 16));
             break;
         case 0x03:
-            dev->int_ctrl = (dev->int_ctrl & 0x00ffffff) | (val << 24);
-            gameport_remap(dev->gameport, 0x200 | ((val & 0x03) << 3));
-            es1370_calc_sample_rate(dev);
+            es137x_write_int_ctrl(dev, (dev->int_ctrl & 0x00ffffff) | (val << 24));
             break;
 
         /* Interrupt/Chip Select Status Register, Address 04H
@@ -1233,27 +1305,21 @@ es137x_outb(uint16_t port, uint8_t val, void *priv)
             Addressable as byte, word, longword */
         case 0x20:
             if (dev->type == AUDIOPCI_ES1370)
-                dev->si_cr = (dev->si_cr & 0xffff00) | val;
+                es137x_write_si_cr(dev, (dev->si_cr & 0xffff00) | val);
             else
-                dev->si_cr = (dev->si_cr & 0xffffff00) | val;
+                es137x_write_si_cr(dev, (dev->si_cr & 0xffffff00) | val);
             break;
         case 0x21:
             if (dev->type == AUDIOPCI_ES1370)
-                dev->si_cr = (dev->si_cr & 0xff00ff) | (val << 8);
+                es137x_write_si_cr(dev, (dev->si_cr & 0xff00ff) | (val << 8));
             else
-                dev->si_cr = (dev->si_cr & 0xffff00ff) | (val << 8);
-            if (!(dev->si_cr & SI_P1_INTR_EN))
-                dev->int_status &= ~INT_STATUS_DAC1;
-            if (!(dev->si_cr & SI_P2_INTR_EN))
-                dev->int_status &= ~INT_STATUS_DAC2;
-
-            es137x_update_irqs(dev);
+                es137x_write_si_cr(dev, (dev->si_cr & 0xffff00ff) | (val << 8));
             break;
         case 0x22:
             if (dev->type == AUDIOPCI_ES1370)
-                dev->si_cr = (dev->si_cr & 0xc0ffff) | ((val & 0x3f) << 16);
+                es137x_write_si_cr(dev, (dev->si_cr & 0xc0ffff) | ((val & 0x3f) << 16));
             else
-                dev->si_cr = (dev->si_cr & 0xff80ffff) | ((val & 0x7f) << 16);
+                es137x_write_si_cr(dev, (dev->si_cr & 0xff80ffff) | ((val & 0x7f) << 16));
             break;
 
         default:
@@ -1278,34 +1344,10 @@ es137x_outw(uint16_t port, uint16_t val, void *priv)
         /* Interrupt/Chip Select Control Register, Address 00H
            Addressable as byte, word, longword */
         case 0x00:
-            if (!(dev->int_ctrl & INT_DAC1_EN) && (val & INT_DAC1_EN)) {
-                dev->dac[0].addr           = dev->dac[0].addr_latch;
-                dev->dac[0].buffer_pos     = 0;
-                dev->dac[0].buffer_pos_end = 0;
-                dev->dac[0].prev_out_l     = 0;
-                dev->dac[0].prev_out_r     = 0;
-                if (dev->type == AUDIOPCI_ES1370)
-                    dev->dac[0].ac = 0;
-                es137x_fetch(dev, 0);
-            }
-            if (!(dev->int_ctrl & INT_DAC2_EN) && (val & INT_DAC2_EN)) {
-                dev->dac[1].addr           = dev->dac[1].addr_latch;
-                dev->dac[1].buffer_pos     = 0;
-                dev->dac[1].buffer_pos_end = 0;
-                dev->dac[1].prev_out_l     = 0;
-                dev->dac[1].prev_out_r     = 0;
-                if (dev->type == AUDIOPCI_ES1370)
-                    dev->dac[1].ac = 0;
-                es137x_fetch(dev, 1);
-            }
-            // audiopci_log("INTCTRL 0x%02X\n", val & 0xff);
-            dev->int_ctrl = (dev->int_ctrl & 0xffff0000) | val;
-            es1370_calc_sample_rate(dev);
+            es137x_write_int_ctrl(dev, (dev->int_ctrl & 0xffff0000) | val);
             break;
         case 0x02:
-            dev->int_ctrl = (dev->int_ctrl & 0x0000ffff) | (val << 16);
-            gameport_remap(dev->gameport, 0x200 | ((val & 0x0300) >> 5));
-            es1370_calc_sample_rate(dev);
+            es137x_write_int_ctrl(dev, (dev->int_ctrl & 0x0000ffff) | (val << 16));
             break;
 
         /* Memory Page Register, Address 0CH
@@ -1352,21 +1394,15 @@ es137x_outw(uint16_t port, uint16_t val, void *priv)
             Addressable as byte, word, longword */
         case 0x20:
             if (dev->type == AUDIOPCI_ES1370)
-                dev->si_cr = (dev->si_cr & 0xff0000) | val;
+                es137x_write_si_cr(dev, (dev->si_cr & 0xff0000) | val);
             else
-                dev->si_cr = (dev->si_cr & 0xffff0000) | val;
-
-            if (!(dev->si_cr & SI_P1_INTR_EN))
-                dev->int_status &= ~INT_STATUS_DAC1;
-            if (!(dev->si_cr & SI_P2_INTR_EN))
-                dev->int_status &= ~INT_STATUS_DAC2;
-            es137x_update_irqs(dev);
+                es137x_write_si_cr(dev, (dev->si_cr & 0xffff0000) | val);
             break;
         case 0x22:
             if (dev->type == AUDIOPCI_ES1370)
-                dev->si_cr = (dev->si_cr & 0xc0ffff) | ((val & 0x3f) << 16);
+                es137x_write_si_cr(dev, (dev->si_cr & 0xc0ffff) | ((val & 0x3f) << 16));
             else
-                dev->si_cr = (dev->si_cr & 0xff80ffff) | ((val & 0x007f) << 16);
+                es137x_write_si_cr(dev, (dev->si_cr & 0xff80ffff) | ((val & 0x007f) << 16));
             break;
 
         /* DAC1 Channel Sample Count Register, Address 24H
@@ -1404,33 +1440,8 @@ es137x_outl(uint16_t port, uint32_t val, void *priv)
         /* Interrupt/Chip Select Control Register, Address 00H
            Addressable as byte, word, longword */
         case 0x00:
-            {
-                if (!(dev->int_ctrl & INT_DAC1_EN) && (val & INT_DAC1_EN)) {
-                    dev->dac[0].addr           = dev->dac[0].addr_latch;
-                    dev->dac[0].buffer_pos     = 0;
-                    dev->dac[0].buffer_pos_end = 0;
-                    dev->dac[0].prev_out_l     = 0;
-                    dev->dac[0].prev_out_r     = 0;
-                    if (dev->type == AUDIOPCI_ES1370)
-                        dev->dac[0].ac = 0;
-                    es137x_fetch(dev, 0);
-                }
-                if (!(dev->int_ctrl & INT_DAC2_EN) && (val & INT_DAC2_EN)) {
-                    dev->dac[1].addr           = dev->dac[1].addr_latch;
-                    dev->dac[1].buffer_pos     = 0;
-                    dev->dac[1].buffer_pos_end = 0;
-                    dev->dac[1].prev_out_l     = 0;
-                    dev->dac[1].prev_out_r     = 0;
-                    if (dev->type == AUDIOPCI_ES1370)
-                        dev->dac[1].ac = 0;
-                    es137x_fetch(dev, 1);
-                }
-                // audiopci_log("INTCTRL 0x%02X\n", val & 0xff);
-                dev->int_ctrl = val;
-                gameport_remap(dev->gameport, 0x200 | ((val & 0x03000000) >> 21));
-                es1370_calc_sample_rate(dev);
-                break;
-            }
+            es137x_write_int_ctrl(dev, val);
+            break;
 
         /* Interrupt/Chip Select Status Register, Address 04H
            Addressable as longword only */
@@ -1457,7 +1468,10 @@ es137x_outl(uint16_t port, uint32_t val, void *priv)
                     akm4531_reset(dev);
                 break;
             }
-            dev->sr_cir = val & 0xfff8ffff; /*Bits 16 to 18 are undefined*/
+            /* Beige: bit 23 (busy) is read-only and never set here; bit 16
+               exposes the state bits 18:16, which then read 001b: Ensoniq's
+               SRC read sequence waits for exactly that. */
+            dev->sr_cir = val & ~(SRC_RAM_BUSY | 0x00060000); /* keeps SRC_STATE_EXPOSE */
             if (dev->sr_cir & SRC_RAM_WE) {
                 dev->sr_ram[dev->sr_cir >> 25] = val & 0xffff;
                 switch (dev->sr_cir >> 25) {
@@ -1510,8 +1524,8 @@ es137x_outl(uint16_t port, uint32_t val, void *priv)
             if (dev->type == AUDIOPCI_ES1370)
                 break;
             if (val & CODEC_READ) {
-                dev->codec_ctrl &= 0x00ff0000;
-                dev->codec_ctrl |= ac97_codec_readw(dev->codec, val >> 16);
+                /* PORD and POADD reflect this read, not the previous command. */
+                dev->codec_ctrl = (val & 0x00ff0000) | ac97_codec_readw(dev->codec, val >> 16);
             } else {
                 dev->codec_ctrl = val & 0x00ffffff;
                 ac97_codec_writew(dev->codec, val >> 16, val);
@@ -1543,14 +1557,9 @@ es137x_outl(uint16_t port, uint32_t val, void *priv)
             Addressable as byte, word, longword */
         case 0x20:
             if (dev->type == AUDIOPCI_ES1370)
-                dev->si_cr = val & 0x3fffff;
+                es137x_write_si_cr(dev, val & 0x3fffff);
             else
-                dev->si_cr = (val & 0x007fffff) | 0xff800000;
-            if (!(dev->si_cr & SI_P1_INTR_EN))
-                dev->int_status &= ~INT_STATUS_DAC1;
-            if (!(dev->si_cr & SI_P2_INTR_EN))
-                dev->int_status &= ~INT_STATUS_DAC2;
-            es137x_update_irqs(dev);
+                es137x_write_si_cr(dev, (val & 0x007fffff) | 0xff800000);
             break;
 
         /* DAC1 Channel Sample Count Register, Address 24H
@@ -1930,10 +1939,10 @@ es1370_pci_read(int func, int addr, UNUSED(int len), void *priv)
         case 0x05:
             return dev->pci_serr;
 
-        case 0x06:       /* Status TODO */
-            return 0x10; /* Supports ACPI */
-        case 0x07:
+        case 0x06:       /* Status: no capabilities list on the ES1370 */
             return 0x00;
+        case 0x07:
+            return 0x04; /* Slow DEVSEL# timing */
 
         case 0x08:       /* Class Code & Revision ID */
             return dev->type >> 8; /* Revision ID - 0x00 is actual Ensoniq-branded ES1370 */
@@ -1944,12 +1953,8 @@ es1370_pci_read(int func, int addr, UNUSED(int len), void *priv)
         case 0x0b:
             return 0x04;
 
-#if 0
-        case 0x0c: /* Cache Line Size TODO */
-        case 0x0d: /* Latency Timer TODO */
-        case 0x0e: /* Header Type TODO */
-        case 0x0f: /* BIST TODO */
-#endif
+        case 0x0d: /* Latency Timer */
+            return dev->latency;
 
         case 0x10:                                 /* Base Address TODO */
             return 0x01 | (dev->base_addr & 0xc0); /* memBaseAddr */
@@ -2031,7 +2036,7 @@ es1371_pci_read(int func, int addr, UNUSED(int len), void *priv)
         case 0x06:
             return 0x10; /* Supports ACPI */
         case 0x07:
-            return 0x00;
+            return 0x04; /* Slow DEVSEL# timing */
 
         case 0x08:
             return dev->type >> 8; /* Revision ID */
@@ -2041,6 +2046,9 @@ es1371_pci_read(int func, int addr, UNUSED(int len), void *priv)
             return 0x01;
         case 0x0b:
             return 0x04;
+
+        case 0x0d: /* Latency Timer */
+            return dev->latency;
 
         case 0x10:
             return 0x01 | (es137x_io_base(dev) & 0xc0); /* memBaseAddr */
@@ -2067,9 +2075,7 @@ es1371_pci_read(int func, int addr, UNUSED(int len), void *priv)
         case 0x3f:
             return 0x80; /* Maximum latency */
 
-        case 0x40:
-            if ((dev->type == AUDIOPCI_ES1373) || (dev->type == AUDIOPCI_CT5880))
-                return dev->subsys_lock;
+        case 0x40: /* SubSysID_wen: write-only, always reads back as 00h */
             break;
 
         case 0xdc:
@@ -2131,11 +2137,10 @@ es1370_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             dev->base_addr = (dev->base_addr & 0xffff00c0) | (val << 8);
             es137x_io_set(dev, 1);
             break;
-        case 0x12:
-            dev->base_addr = (dev->base_addr & 0xff00ffc0) | (val << 16);
-            break;
-        case 0x13:
-            dev->base_addr = (dev->base_addr & 0x00ffffc0) | (val << 24);
+        /* Bits 31:16 of the ES1370's I/O base are read-only zeroes. */
+
+        case 0x0d:
+            dev->latency = val & 0xf8;
             break;
 
         case 0x3c:
@@ -2192,6 +2197,10 @@ es1371_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         case 0x2c ... 0x2f:
             if (dev->subsys_lock == 0xea)
                 dev->subsys_id[addr & 3] = val;
+            break;
+
+        case 0x0d:
+            dev->latency = val & 0xf8;
             break;
 
         case 0x3c:
@@ -2409,9 +2418,18 @@ es137x_sample_count(es137x_t *dev, int dac_nr)
 {
     dev->dac[dac_nr].curr_samp_ct--;
     if (dev->dac[dac_nr].curr_samp_ct < 0) {
-        dev->int_status |= dac_nr ? INT_STATUS_DAC2 : INT_STATUS_DAC1;
-        es137x_update_irqs(dev);
-        dev->dac[dac_nr].curr_samp_ct = dev->dac[dac_nr].samp_ct;
+        /* Beige: the interrupt is only set if enabled (a disabled enable
+           holds it clear), and stop mode stops the channel on its last
+           sample until DACx_EN goes low and high again. */
+        if (dev->si_cr & (dac_nr ? SI_P2_INTR_EN : SI_P1_INTR_EN)) {
+            dev->int_status |= dac_nr ? INT_STATUS_DAC2 : INT_STATUS_DAC1;
+            es137x_update_irqs(dev);
+        }
+        if (dev->si_cr & (dac_nr ? SI_P2_LOOP_SEL : SI_P1_LOOP_SEL)) {
+            dev->dac[dac_nr].curr_samp_ct = 0;
+            dev->dac[dac_nr].stopped      = 1;
+        } else
+            dev->dac[dac_nr].curr_samp_ct = dev->dac[dac_nr].samp_ct;
     }
 }
 
@@ -2421,7 +2439,7 @@ es1370_poll_dac(es137x_t *dev, int dac_nr)
     const uint32_t divider = dev->dac[dac_nr].clock_divider;
 
     dev->dac[dac_nr].ac += dev->dac[dac_nr].vf;
-    while (dev->dac[dac_nr].ac >= divider) {
+    while ((dev->dac[dac_nr].ac >= divider) && !dev->dac[dac_nr].stopped) {
         if (dev->dac[dac_nr].buffer_pos >= dev->dac[dac_nr].buffer_pos_end)
             es137x_fetch(dev, dac_nr);
 
@@ -2430,6 +2448,12 @@ es1370_poll_dac(es137x_t *dev, int dac_nr)
         dev->dac[dac_nr].buffer_pos++;
         dev->dac[dac_nr].ac -= divider;
         es137x_sample_count(dev, dac_nr);
+    }
+
+    if (dev->dac[dac_nr].stopped) {
+        dev->dac[dac_nr].out_l = dev->dac[dac_nr].prev_out_l;
+        dev->dac[dac_nr].out_r = dev->dac[dac_nr].prev_out_r;
+        return;
     }
 
     if (dev->dac[dac_nr].buffer_pos >= dev->dac[dac_nr].buffer_pos_end)
@@ -2456,8 +2480,19 @@ es137x_poll(void *priv)
         const uint32_t pause  = dac_nr ? SI_P2_PAUSE : SI_P1_PAUSE;
         const uint32_t bypass = dac_nr ? INT_DAC2_BYPASS : INT_DAC1_BYPASS;
 
-        /* Pause holds the last output sample, DMA position and sample count. */
-        if (!(dev->int_ctrl & enable) || (dev->si_cr & pause))
+        /* Beige: a disabled DAC plays zeros -- DAC2 keeps its last sample
+           with P2_DAC_SEN once stop mode stopped it. */
+        if (!(dev->int_ctrl & enable)) {
+            if (!dac_nr || !dev->dac[1].stopped || !(dev->si_cr & SI_P2_DAC_SEN)) {
+                dev->dac[dac_nr].out_l = 0;
+                dev->dac[dac_nr].out_r = 0;
+            }
+            continue;
+        }
+
+        /* Pause and stop mode hold the last output sample, DMA position and
+           sample count. */
+        if ((dev->si_cr & pause) || dev->dac[dac_nr].stopped)
             continue;
 
         if (dev->type == AUDIOPCI_ES1370) {
@@ -2578,24 +2613,18 @@ static int
 es137x_input_sysex(void *priv, uint8_t *buffer, uint32_t len, int abort)
 {
     es137x_t *dev = (es137x_t *) priv;
-    uint32_t  i   = -1;
+    uint32_t  i;
 
     audiopci_log("Abort = %i\n", abort);
 
-    if (dev->uart_status & UART_STATUS_RXRDY)
-        abort = 1;
+    if (abort)
+        return 0;
 
-    if (!abort) {
-        for (i = 0; i < len; i++) {
-            es137x_write_fifo(dev, buffer[i]);
-            if (dev->uart_status & UART_STATUS_RXRDY)
-                break;
-        }
-    }
+    /* Beige: take what fits in the FIFO; return how much is left. */
+    for (i = 0; (i < len) && (dev->uart_fifo_used < 8); i++)
+        es137x_write_fifo(dev, buffer[i]);
 
-    /* The last sent position is in i. Return 7 - i. */
-
-    return 7 - i;
+    return len - i;
 }
 
 static int
@@ -2621,7 +2650,6 @@ es1370_init(const device_t *info)
     sound_set_cd_audio_filter(es1370_filter_cd_audio, dev);
 
     dev->gameport = gameport_add(&gameport_pnp_device);
-    gameport_remap(dev->gameport, 0x200);
 
     pci_add_card((info->local & 1) ? PCI_ADD_SOUND : PCI_ADD_NORMAL, es1370_pci_read, es1370_pci_write, dev, &dev->pci_slot);
 
@@ -2645,7 +2673,7 @@ es1370_init(const device_t *info)
 
     for (int i = 0; i < 0x20; i++) {
         double attn                   = (12.0 - (i * 2.0));
-        akm4531_gain_2dbstep_5bits[i] = pow(10, attn / 10.) * 32767.0;
+        akm4531_gain_2dbstep_5bits[i] = pow(10, attn / 20.) * 32767.0; /* Beige: amplitude, not power */
     }
 
     return dev;
@@ -2666,7 +2694,6 @@ es1371_init(const device_t *info)
     sound_set_cd_audio_filter(es1371_filter_cd_audio, dev);
 
     dev->gameport = gameport_add(&gameport_pnp_device);
-    gameport_remap(dev->gameport, 0x200);
 
     pci_add_card((info->local & 1) ? PCI_ADD_SOUND : PCI_ADD_NORMAL, es1371_pci_read, es1371_pci_write, dev, &dev->pci_slot);
 
