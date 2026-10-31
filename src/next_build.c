@@ -17,18 +17,20 @@
 const int  next_build_number = NEXT_BUILD_NUMBER;
 const char next_release[]    = NEXT_RELEASE;
 
-/* What the title bar shows after the name: the version only for a release,
-   "0.1 - Release 1"; a development build shows its commit instead,
-   "045b1fd3a build 88" (or the version, when git was not to be had). */
+/* What the title bar shows after the name: "v0.1" for a release; for a
+   development build the last version released before its commit and the
+   commit, "pos-v0.1 rev.dc49b10c8" (just "pos-v0.1" when git was not to be
+   had). */
 const char *
 next_version(void)
 {
-    static char text[64];
+    static char text[96];
 
     if (next_release[0])
-        snprintf(text, sizeof(text), "%s - Release %s", EMU_VERSION_FULL, next_release);
+        snprintf(text, sizeof(text), "v%s", EMU_VERSION);
+    else if (NEXT_COMMIT[0])
+        snprintf(text, sizeof(text), "pos-v%s rev.%s", NEXT_LAST_RELEASE, NEXT_COMMIT);
     else
-        snprintf(text, sizeof(text), "%s build %d", NEXT_COMMIT[0] ? NEXT_COMMIT : EMU_VERSION_FULL,
-                 next_build_number);
+        snprintf(text, sizeof(text), "pos-v%s", NEXT_LAST_RELEASE);
     return text;
 }

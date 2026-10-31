@@ -279,7 +279,7 @@ extern int  start_vmm;             /* the current execution will start the manag
 extern int  board_reset_pending;   /* Beige: pull the board RESET line at the next frame */
 extern const int  next_build_number;   /* Beige: goes up with every build (next_build.c) */
 extern const char next_release[];      /* Beige: "1" in Release 1; empty when not a release */
-extern const char *next_version(void); /* Beige: "0.1 - Release 1" or "045b1fd3a build 88" */
+extern const char *next_version(void); /* Beige: "v0.1" or "pos-v0.1 rev.dc49b10c8" */
 extern int  portable_mode;         /* we are running in portable mode 
                                       (global dirs = exe path) */
 extern int global_cfg_overridden;  /* global config file was overriden on command line */

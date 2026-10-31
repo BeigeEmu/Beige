@@ -672,18 +672,22 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `NEW_DYNAREC=OFF` must be reconfigured. Releases up to 2.1.5.1 (Xeon3D/86Box-Next) used the old one.
 - Upstream's CI workflow files are still here (`cmake_*`, `codeql_*`...); `release.yml` runs when
   run by hand.
-- Build number in the title bar / About box: `.build-number` (git-ignored, repo root)
-  holds the last successful build; `cmake/NextBuildNumber.cmake` bumps it on every
-  successful link, so a no-change build still relinks with the next number.
+- Title bar: a release build reads "Beige v0.1"; a development build "Beige pos-v0.1
+  rev.dc49b10c8" -- the last version released before its commit (the newest `v<version>` tag the
+  commit contains, or the project VERSION while no release is tagged) and the commit, `-dirty`
+  with uncommitted changes (`cmake/NextBuildNumber.cmake`, every build; `next_version()`). So
+  every release is tagged `v<version>` too. The About box shows no version. The build number
+  (`.build-number`, git-ignored, repo root: the last successful build; bumped on every successful
+  link, so a no-change build still relinks with the next number) is only in the log.
   `LatestVersions/` (repo root, git-ignored) always holds the newest build: after every build the
   `latest_versions` target (`cmake/LatestVersions.cmake`, option `LATEST_VERSIONS`: on for Qt builds
   on Linux and static Qt builds on Windows) replaces `Beige-<os>.tar.gz|zip` and
   `beigeisp-<os>.tar.gz|zip` (stripped exe + COPYING) and writes `BUILD.txt` (build number, commits).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
-  "Beige 0.1 - Release 1" (the About box and the log keep the build number too). It is
-  read from the environment on every build, so the next build without it is a plain build
-  again. Every release (since 3.1, all platforms upstream releases for): commit, tag `release-N`
-  and push it, then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>
+  "Beige v0.1". It is read from the environment on every build, so the next build without it
+  is a development build again. Every release (since 3.1, all platforms upstream releases for):
+  commit, tag `release-N` and `v<version>` (what development builds count from) and push them
+  (only when the owner says so), then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>
   -f publish=true` -- `.github/workflows/release.yml` builds Windows x64 and ARM64 (MSYS2 UCRT64 /
   CLANGARM64, static Qt; ARM64 and Linux arm64 without dynarec, "NDR", as upstream), Linux x86_64
   and arm64 AppImages (Debian trixie container, linuxdeploy + its Qt plugin; libOpenGL/libGLX
