@@ -1462,69 +1462,6 @@ mach64_update_dpms(mach64_t *mach64)
     svga->dpms = !!(mach64->crtc_gen_cntl & 0x0c) || (mach64->ragelt && mach64_lt_pm_status(mach64));
 }
 
-/*
- * Beige: the Rage LT Pro's hardware I2C engine, I2C_CNTL_0 (block 0 0Fh)
- * and I2C_CNTL_1 (2Fh). The registers are known ("Hardware Assisted
- * I2C", 2-8) but not their bits; these are as ATI's Win9x driver
- * (ATI2VXAE.VXD 4.12.2632) uses them, a byte at a time:
- *   I2C_CNTL_0  3:0  status: 0 DONE, 1 NACK, 2 and 3 errors (written as
- *                    0 to clear); 4 a reset, self-clearing; 5 set before
- *                    each transfer; 8 START, 9 STOP, 10 GO (reads 1 while
- *                    busy), 11 RECEIVE; 31:16 the prescaler.
- *   I2C_CNTL_1  7:0  the data byte, sent or received; 15:8 the byte count
- *                    (1); 20 enable; 31:24 the time limit.
- * A transfer with START sends the address byte; one with RECEIVE reads a
- * byte. The engine is on the card's DDC bus (the monitor's EDID at A0h);
- * a transfer completes at once.
- */
-#define RAGELT_I2C_DONE    0x01
-#define RAGELT_I2C_NACK    0x02
-#define RAGELT_I2C_RESET   0x10
-#define RAGELT_I2C_START   0x01 /* I2C_CNTL_0 byte 1 */
-#define RAGELT_I2C_STOP    0x02
-#define RAGELT_I2C_GO      0x04
-#define RAGELT_I2C_RECEIVE 0x08
-
-static void
-mach64_ragelt_i2c(mach64_t *mach64, uint32_t reg)
-{
-    void   *bus = i2c_gpio_get_bus(mach64->i2c);
-    uint8_t cmd = mach64->gtb_regs[0x3d];
-    uint8_t ack = 1;
-
-    if (reg == 0x3c) {
-        if (mach64->gtb_regs[0x3c] & RAGELT_I2C_RESET) {
-            if (mach64->lt_i2c_active)
-                i2c_stop(bus, mach64->lt_i2c_addr >> 1);
-            mach64->lt_i2c_active  = 0;
-            mach64->gtb_regs[0x3c] &= ~(RAGELT_I2C_RESET | 0x0f);
-            mach64->gtb_regs[0x3d] &= ~RAGELT_I2C_GO;
-        }
-        return;
-    }
-    if (!(cmd & RAGELT_I2C_GO))
-        return;
-
-    if (cmd & RAGELT_I2C_RECEIVE) {
-        mach64->gtb_regs[0xbc] = mach64->lt_i2c_active ? i2c_read(bus, mach64->lt_i2c_addr >> 1) : 0xff;
-    } else if (cmd & RAGELT_I2C_START) {
-        if (mach64->lt_i2c_active)
-            i2c_stop(bus, mach64->lt_i2c_addr >> 1);
-        mach64->lt_i2c_addr   = mach64->gtb_regs[0xbc];
-        ack                   = i2c_start(bus, mach64->lt_i2c_addr >> 1, mach64->lt_i2c_addr & 1);
-        mach64->lt_i2c_active = ack;
-    } else
-        ack = mach64->lt_i2c_active && i2c_write(bus, mach64->lt_i2c_addr >> 1, mach64->gtb_regs[0xbc]);
-    if (cmd & RAGELT_I2C_STOP) {
-        if (mach64->lt_i2c_active)
-            i2c_stop(bus, mach64->lt_i2c_addr >> 1);
-        mach64->lt_i2c_active = 0;
-    }
-    mach64_log("Rage LT Pro I2C: cmd %02X data %02X ack %d\n", cmd, mach64->gtb_regs[0xbc], ack);
-    mach64->gtb_regs[0x3c] = (mach64->gtb_regs[0x3c] & ~0x0f) | RAGELT_I2C_DONE | (ack ? 0 : RAGELT_I2C_NACK);
-    mach64->gtb_regs[0x3d] &= ~RAGELT_I2C_GO;
-}
-
 /* The GT-B's own registers in block 0: returns 0 for those of the core. */
 static int
 mach64_gtb_readb(mach64_t *mach64, uint32_t addr, uint8_t *val)
@@ -1538,6 +1475,8 @@ mach64_gtb_readb(mach64_t *mach64, uint32_t addr, uint8_t *val)
         *val = dword >> ((addr & 3) * 8);
     } else if ((reg & 0xfc) == 0x78)
         *val = mach64_gtb_gp_io_read(mach64, addr);
+    else if (mach64->ragepro && (((reg & 0xfc) == 0x3c) || ((reg & 0xfc) == 0xbc)))
+        *val = mach64_ragepro_i2c_readb(mach64, reg);
     else if (mach64->ragelt && (reg < 0x50) && mach64_lt_crtc_reg(mach64, reg))
         *val = *mach64_lt_crtc_reg(mach64, reg) >> ((addr & 3) * 8);
     else if (MACH64_LT_REGS(mach64) && ((reg & 0xfc) == 0xa8))
@@ -1574,6 +1513,8 @@ mach64_gtb_writeb(mach64_t *mach64, uint32_t addr, uint8_t val)
     if ((reg & 0xfc) == 0x78) {
         WRITE8(addr, mach64->gp_io, val);
         mach64_gtb_gp_io_drive(mach64);
+    } else if (mach64->ragepro && (((reg & 0xfc) == 0x3c) || ((reg & 0xfc) == 0xbc))) {
+        mach64_ragepro_i2c_writeb(mach64, reg, val);
     } else if (mach64->ragelt && (reg < 0x50) && mach64_lt_crtc_reg(mach64, reg)) {
         uint32_t *crtc = mach64_lt_crtc_reg(mach64, reg);
 
@@ -1586,8 +1527,6 @@ mach64_gtb_writeb(mach64_t *mach64, uint32_t addr, uint8_t val)
             mach64_update_dpms(mach64);
     } else if (mach64_gtb_latched(reg)) {
         mach64->gtb_regs[reg] = val;
-        if (mach64->ragelt && ((reg == 0x3c) || (reg == 0x3d)))
-            mach64_ragelt_i2c(mach64, reg);
     } else
         return 0;
     return 1;

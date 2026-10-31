@@ -438,8 +438,6 @@ typedef struct mach64_t {
     uint32_t         lt_crtc2[0x50 / 4]; /* the second CRTC's registers, by block 0 dword (00h-4Ch) */
     uint8_t          lt_vga_shadow[0x18]; /* the shadowed VGA CRTC registers (3?5 00h-17h) */
     uint8_t          lt_pmcsr;           /* PCI 60h: the power state */
-    uint8_t          lt_i2c_active;      /* the I2C engine has a transfer open */
-    uint8_t          lt_i2c_addr;        /* ...with this address byte */
     uint8_t          genena;        /* 46E8h */
     uint8_t          genvs;         /* 102h */
 
@@ -472,6 +470,12 @@ typedef struct mach64_t {
         uint32_t tiledump_seen[64][2]; /* its offset and TEX_SIZE_PITCH | format << 28 */
         uint32_t last_dst;      /* the last triangle's destination base and pitch, bytes */
         uint32_t last_pitch;
+        uint32_t i2c_cntl0;     /* I2C_CNTL_0 but for GO, which the engine clears */
+        uint32_t i2c_cntl1;     /* I2C_CNTL_1; its 7:0 are the data FIFO's port */
+        uint8_t  i2c_fifo[16];  /* the I2C engine's data FIFO */
+        int      i2c_wptr;      /* where the next byte written goes */
+        int      i2c_rptr;      /* and where the next one read comes from */
+        uint8_t  i2c_slave;     /* the address byte of the transfer's last start */
     } rp;
 } mach64_t;
 
@@ -590,6 +594,8 @@ int      mach64_ragepro_gui_write(mach64_t *mach64, uint32_t addr, uint32_t val,
 void     mach64_ragepro_bm_eol(mach64_t *mach64);   /* in vid_ati_mach64.c: BUSMASTER_EOL_INT */
 void     mach64_ragepro_dump(mach64_t *mach64);
 void     mach64_ragepro_debug_attach(mach64_t *mach64, int attach);
+uint8_t  mach64_ragepro_i2c_readb(mach64_t *mach64, uint32_t reg);
+void     mach64_ragepro_i2c_writeb(mach64_t *mach64, uint32_t reg, uint8_t val);
 void     mach64_timing_dump(mach64_t *mach64);
 
 /* The setup engine, in vid_ati_mach64_3d.c. reg is the dword index of the
