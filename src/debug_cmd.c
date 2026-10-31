@@ -22,11 +22,14 @@
  *                 bpp addr [n]     as bp, at a physical address (code whose linear address
  *                                  is not known, e.g. a Windows 9x 16-bit driver segment)
  *                 bp addr [n]      log registers and stack the next n (default 8) times the
- *                                  CPU executes linear addr; "bp clear" drops them all
+ *                                  CPU executes linear addr; "bp clear" drops them all; in
+ *                                  16-bit protected-mode code also the callers (BP chain)
  *                 bps sel:off [n]  as bp, where CS is sel (0: any protected-mode code above
  *                                  64 KB) and the offset off
  *                 wp addr          log each instruction that changes the dword at linear addr
  *                                  (its physical page as mapped now); "wp clear" drops it
+ *                 wpp addr         as wp, for the RAM at a physical address (wherever the
+ *                                  guest maps it, e.g. a Windows 9x 16-bit data segment)
  *                 map addr         the memory mappings that read and write physical addr,
  *                                  and where the AGP aperture sends it
  *                 cdrom n path     put an image in CD-ROM drive n (0 = the first); no path
@@ -224,6 +227,7 @@ static uint32_t debug_cmd_bp_left[DEBUG_CMD_BPS];
 static uint8_t  debug_cmd_bp_phys[DEBUG_CMD_BPS]; /* 1: physical address, 2: selector:offset */
 static uint16_t debug_cmd_bp_sel[DEBUG_CMD_BPS];
 extern int      cpu_force_interpreter;
+extern int      stack32;
 
 static uint32_t
 debug_cmd_lin_read32(uint32_t lin)
@@ -283,11 +287,32 @@ debug_cmd_bp_check(uint32_t lin)
                    debug_cmd_lin_read32(sp), debug_cmd_lin_read32(sp + 4),
                    debug_cmd_lin_read32(sp + 8), debug_cmd_lin_read32(sp + 12), debug_cmd_lin_read32(sp + 16),
                    debug_cmd_lin_read32(sp + 20), debug_cmd_lin_read32(sp + 24), debug_cmd_lin_read32(sp + 28));
+        if (!stack32 && !(cpu_state.eflags & VM_FLAG) && (cr0 & 1)) {
+            /* 16-bit code: the BP chain, as Windows' far frames leave it (odd BP = a far
+               frame, the caller's CS above its IP; a near one returns into the segment of
+               the frame before). At a function's first instruction BP is still its
+               caller's, so the first return address is the caller's caller's. */
+            char     calls[256];
+            int      len = 0;
+            uint16_t fp  = BP;
+            uint32_t cs_ = CS;
+            for (int f = 0; (f < 8) && (fp > SP) && (len < 200); f++) {
+                uint32_t w = debug_cmd_lin_read32(ss + (fp & ~1));
+                if (fp & 1)
+                    cs_ = debug_cmd_lin_read32(ss + (fp & ~1) + 4) & 0xffff;
+                len += snprintf(calls + len, sizeof(calls) - len, " %04x:%04x", cs_, w >> 16);
+                if ((w & 0xffff) <= fp)
+                    break;
+                fp = w & 0xffff;
+            }
+            calls[len] = 0;
+            always_log("debug_cmd: bp %08x callers%s\n", lin, calls);
+        }
     }
 }
 
 static void
-debug_cmd_wp(char *arg)
+debug_cmd_wp(char *arg, int phys_arg)
 {
     if (!strncmp(arg, "clear", 5)) {
         debug_cmd_wp_left = 0;
@@ -296,7 +321,7 @@ debug_cmd_wp(char *arg)
         return;
     }
     uint32_t lin  = strtoul(arg, NULL, 16);
-    uint64_t phys = (cr0 >> 31) ? mmutranslate_noabrt(lin, 0) : (uint64_t) lin;
+    uint64_t phys = (phys_arg || !(cr0 >> 31)) ? (uint64_t) lin : mmutranslate_noabrt(lin, 0);
 
     if (phys == 0xffffffffffffffffULL) {
         always_log("debug_cmd: wp %08x: not mapped\n", lin);
@@ -597,10 +622,13 @@ debug_cmd_run(char *line)
         debug_cmd_cpu();
     else if (!strcmp(line, "wpr")) {
         debug_cmd_wp_raw = 1;
-        debug_cmd_wp(arg);
+        debug_cmd_wp(arg, 0);
+    } else if (!strcmp(line, "wpp")) {
+        debug_cmd_wp_raw = 1;
+        debug_cmd_wp(arg, 1);
     } else if (!strcmp(line, "wp")) {
         debug_cmd_wp_raw = 0;
-        debug_cmd_wp(arg);
+        debug_cmd_wp(arg, 0);
     } else if (!strcmp(line, "bp"))
         debug_cmd_bp(arg, 0);
     else if (!strcmp(line, "bpp"))

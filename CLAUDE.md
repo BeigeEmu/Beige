@@ -115,7 +115,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   The USB menu/icon show with any controller (`UsbManager::fitted()`); Settings knows an onboard-USB board
   by chipset 430HX/VX/TX or 440FX/LX/EX/BX/ZX/GX with `MACHINE_USB` (`UsbManager::machineHasOnboardUsb()`;
   the Virtual PC 2007's PIIX4E without USB lacks it). debug_cmd `peekr addr [len]` reads RAM itself (SMRAM
-  included), `wpr addr` watches RAM itself (not what the CPU sees there). Tests:
+  included), `wpr addr` watches RAM itself (not what the CPU sees there), `wpp addr` RAM by its physical address. Tests:
   `tests/usb/usb_piix3_test.c` (Usb.piix3). Emulated keyboard and mouse
   (`src/usb/usb_hid.c`): "USB Keyboard" / "USB Mouse" in Settings > Input devices' keyboard and mouse
   lists (`keyboard_type`/`mouse_type` "usb", `KEYBOARD_TYPE_USB`, `keyboard_usb_device` /
@@ -661,7 +661,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Win9x/ME driver (wme-j5-30-1-b02, ati2vxae/ati2drae 4.13.1.2655) needed the MPP registers (block 0
   ECh-FBh, the Rage Pro's block 1 C0h-CFh again: MPP_BUSY never set, data reads FFh; `mach64_mpp_*`)
   and the Rage Pro's DDC pins (its BIOS's VBE 4F15h: SCL GP_IO_D, SDA GP_IO_C, not the GT-B's A/B + 4/C;
-  it waits for SCL high); Win98 SE still falls back to VGA after ATI2DRAE.DRV's Enable (open). Not
+  it waits for SCL high); Win98 SE still falls back to VGA after ATI2DRAE.DRV's Enable (open). A full-screen DOS box under ATI's
+  4.11.2628 is garbled: its BitBlt's busy path clears the BUSY bit VDD.VXD set for the switch, so DIBENG paints
+  the desktop into the VGA memory (traced, open: `Docs/Markdown/bugfix.md`). Not
   exercised by any guest: the GUI/system bus master. debug_cmd "dev" dumps the bus master,
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
