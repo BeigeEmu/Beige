@@ -222,13 +222,6 @@
           <item row="1">
            <layout class="QHBoxLayout" name="horizontalLayoutIBPC">
             <item>
-             <widget class="QCheckBox" name="checkBoxISABugger">
-              <property name="text">
-               <string>ISABugger device</string>
-              </property>
-             </widget>
-            </item>
-            <item>
              <widget class="QCheckBox" name="checkBoxPOSTCard">
               <property name="text">
                <string>POST card</string>
@@ -237,65 +230,6 @@
             </item>
            </layout>
           </item>
-          <item row="2" column="0">
-           <layout class="QHBoxLayout" name="horizontalLayoutUT">
-            <item>
-             <widget class="QCheckBox" name="checkBoxUnitTester">
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="MinimumExpanding" vsizetype="Fixed">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-              <property name="text">
-               <string>Beige Unit Tester</string>
-              </property>
-             </widget>
-            </item>
-            <item row="2" column="1">
-             <widget class="QPushButton" name="pushButtonConfigureUT">
-              <property name="text">
-               <string>Configure</string>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </item>
-          <item row="3">
-           <layout class="QHBoxLayout" name="horizontalLayoutKeyCard">
-            <property name="topMargin">
-             <number>0</number>
-            </property>
-            <item>
-             <widget class="QCheckBox" name="checkBoxKeyCard">
-              <property name="text">
-               <string>Novell NetWare 2.x Key Card</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <spacer name="horizontalSpacer_2">
-              <property name="orientation">
-               <enum>Qt::Horizontal</enum>
-              </property>
-              <property name="sizeHint" stdset="0">
-               <size>
-                <width>40</width>
-                <height>20</height>
-               </size>
-              </property>
-             </spacer>
-            </item>
-            <item>
-             <widget class="QPushButton" name="pushButtonConfigureKeyCard">
-              <property name="text">
-               <string>Configure</string>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </item>
-
           <item row="4">
            <layout class="QHBoxLayout" name="horizontalLayoutSoftPower">
             <item>
@@ -787,12 +721,7 @@
   <tabstop>pushButtonConfigureIOBoard</tabstop>
   <tabstop>comboBoxModemCard</tabstop>
   <tabstop>pushButtonConfigureModemCard</tabstop>
-  <tabstop>checkBoxISABugger</tabstop>
   <tabstop>checkBoxPOSTCard</tabstop>
-  <tabstop>checkBoxUnitTester</tabstop>
-  <tabstop>pushButtonConfigureUT</tabstop>
-  <tabstop>checkBoxKeyCard</tabstop>
-  <tabstop>pushButtonConfigureKeyCard</tabstop>
   <tabstop>checkBoxSoftPower</tabstop>
   <tabstop>pushButtonConfigureSoftPower</tabstop>
   <tabstop>comboBoxMemExpCard1</tabstop>

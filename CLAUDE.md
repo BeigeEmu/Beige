@@ -666,6 +666,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
   debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB).
+- Removed devices (2026-10-31): the Savage Quest HASP dongle (LPT), the Novell NetWare 2.x Key
+  Card, the Beige Unit Tester and the ISABugger -- code, options and config keys (`load_other_peripherals()`
+  drops `bugger_enabled`, `unittester_enabled`, `novell_keycard_enabled`).
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
