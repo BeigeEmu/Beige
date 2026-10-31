@@ -130,7 +130,7 @@ write_debug_bat() {
         echo 'rem takes debug commands.'
         echo 'cd /d "%~dp0"'
         echo 'set BEIGE_DEBUG_CMD=%~dp0debug_cmd.txt'
-        echo "start \"\" \"%~dp0Beige.exe\" --logfile \"%~dp0beige.log\"$auto --vmpath \"%~dp0.\""
+        echo "start \"\" \"%~dp0Beige.exe\" --logfile \"%~dp0beige.log\"$auto --vmpath \"%CD%\""
     } | sed 's/$//' >"$RIG/Beige-Debug.bat"
 }
 

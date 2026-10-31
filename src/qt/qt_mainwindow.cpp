@@ -2664,13 +2664,26 @@ MainWindow::applyGlobalPreferences()
     QTimer::singleShot(200, this, [this, size] () {
         centralWidget()->setFixedSize(size);
         QApplication::processEvents();
-        if (vid_resize == 1) {
-            centralWidget()->setFixedSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-        }
+        releaseCentralWidget(size);
     });
 
     updateShortcuts();
     updateMouseStrings();
+}
+
+/* Beige: the central widget held at the screen's size while the menus and the
+   status bar change must be let go whatever the window's resize mode: upstream
+   let it go only for a resizable window, so a fixed window kept a screen of that
+   size through every later mode change (Windows 98's 640x400 logo screen drawn
+   in a corner of its 1024x768 desktop). A fixed window is fitted to the screen. */
+void
+MainWindow::releaseCentralWidget(const QSize &size)
+{
+    centralWidget()->setFixedSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+    if ((vid_resize != 1) && !QApplication::platformName().contains("eglfs") && !isFullScreen())
+        setFixedSize(size.width(), size.height() + menuBar()->height()
+                                       + (hide_status_bar ? 0 : statusBar()->height())
+                                       + (hide_tool_bar ? 0 : ui->toolBar->height()));
 }
 
 void
@@ -2702,9 +2715,7 @@ MainWindow::changeEvent(QEvent *event)
         processEventsOnlyWhenPausedOrModal();
         main_window->centralWidget()->setFixedSize(size);
         processEventsOnlyWhenPausedOrModal();
-        if (vid_resize == 1) {
-            main_window->centralWidget()->setFixedSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-        }
+        main_window->releaseCentralWidget(size);
     }
 #endif
     QWidget::changeEvent(event);
