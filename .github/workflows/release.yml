@@ -1,7 +1,7 @@
 # Beige release builds, the platforms upstream 86Box releases for:
 #   Windows x64, Windows ARM64 (no dynarec), Linux x86_64 and arm64 (no
 #   dynarec) AppImages, macOS x86_64+arm64 (one universal app bundle),
-#   plus isp-server for each.
+#   plus Beige ISP for each.
 #
 # Run by hand (Actions > Release > Run workflow, or
 #   gh workflow run release.yml --ref release-N -f release=N -f build=B
@@ -81,7 +81,7 @@ jobs:
           d=Beige-${{ matrix.name }}-$SLUG
           mkdir -p "dist/$d"
           strip -o "dist/$d/Beige.exe" build/src/Beige.exe
-          strip -o "dist/$d/isp-server.exe" build/isp-server/isp-server.exe
+          strip -o "dist/$d/beigeisp.exe" build/beigeisp/beigeisp.exe
           cp COPYING "dist/$d/"
           (cd dist && zip -r "../$d.zip" "$d")
       - uses: actions/upload-artifact@v5
@@ -132,7 +132,7 @@ jobs:
       - name: AppImage
         run: |
           DESTDIR="$PWD/AppDir" cmake --install build
-          rm -f AppDir/usr/bin/isp-server
+          rm -f AppDir/usr/bin/beigeisp
           base=https://github.com/linuxdeploy
           wget -q "$base/linuxdeploy/releases/download/continuous/linuxdeploy-${{ matrix.arch }}.AppImage" \
                   "$base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${{ matrix.arch }}.AppImage"
@@ -244,8 +244,8 @@ jobs:
           name: macos-universal
           path: Beige-macOS-*.zip
 
-  isp-server-macos:
-    name: isp-server macOS ${{ matrix.arch }}
+  beigeisp-macos:
+    name: beigeisp macOS ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -261,23 +261,23 @@ jobs:
           submodules: recursive
       - run: brew install cmake ninja pkgconf libslirp glib dylibbundler
       - name: Build and package
-        working-directory: isp-server
+        working-directory: beigeisp
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build -- -k 0
-          mkdir -p dist/isp-server
-          cp build/isp-server dist/isp-server/
-          dylibbundler -od -b -x dist/isp-server/isp-server -d dist/isp-server/libs -p @executable_path/libs/
-          codesign --force --deep -s - dist/isp-server/isp-server dist/isp-server/libs/*.dylib
-          cp COPYING dist/isp-server/
-          cd dist && zip -r "../../isp-server-macOS-${{ matrix.arch }}-$SLUG.zip" isp-server
+          mkdir -p dist/beigeisp
+          cp build/beigeisp dist/beigeisp/
+          dylibbundler -od -b -x dist/beigeisp/beigeisp -d dist/beigeisp/libs -p @executable_path/libs/
+          codesign --force --deep -s - dist/beigeisp/beigeisp dist/beigeisp/libs/*.dylib
+          cp COPYING dist/beigeisp/
+          cd dist && zip -r "../../beigeisp-macOS-${{ matrix.arch }}-$SLUG.zip" beigeisp
       - uses: actions/upload-artifact@v5
         with:
-          name: isp-server-macos-${{ matrix.arch }}
-          path: isp-server-macOS-*.zip
+          name: beigeisp-macos-${{ matrix.arch }}
+          path: beigeisp-macOS-*.zip
 
-  isp-server-linux:
-    name: isp-server Linux (static)
+  beigeisp-linux:
+    name: beigeisp Linux (static)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -286,22 +286,22 @@ jobs:
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - name: Build, static (x86_64 and arm64)
-        working-directory: isp-server
+        working-directory: beigeisp
         run: |
           for arch in amd64:x86_64 arm64:arm64; do
             docker buildx build --platform linux/${arch%%:*} --target linux-binary --output out-${arch%%:*} .
-            mkdir -p dist-${arch%%:*}/isp-server
-            cp out-${arch%%:*}/isp-server COPYING dist-${arch%%:*}/isp-server/
-            tar -C dist-${arch%%:*} -czf "../isp-server-Linux-${arch##*:}-$SLUG.tar.gz" isp-server
+            mkdir -p dist-${arch%%:*}/beigeisp
+            cp out-${arch%%:*}/beigeisp COPYING dist-${arch%%:*}/beigeisp/
+            tar -C dist-${arch%%:*} -czf "../beigeisp-Linux-${arch##*:}-$SLUG.tar.gz" beigeisp
           done
       - uses: actions/upload-artifact@v5
         with:
-          name: isp-server-linux
-          path: isp-server-Linux-*.tar.gz
+          name: beigeisp-linux
+          path: beigeisp-Linux-*.tar.gz
 
   release:
     if: ${{ inputs.publish }}
-    needs: [windows, linux, macos-universal, isp-server-macos, isp-server-linux]
+    needs: [windows, linux, macos-universal, beigeisp-macos, beigeisp-linux]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v5

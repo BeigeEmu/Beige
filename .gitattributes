@@ -38,3 +38,4 @@ CMakeLists.txt text
 
 # Beige tools must stay runnable in Git Bash
 tools/*.sh text eol=lf
+tools/bisect/*.sh text eol=lf

@@ -15,7 +15,7 @@
  *
  * Beige: the line's bytes, exactly -- short sends, would-block, a full
  * receive ring, CTS, EOF and errors, DTR, +++ and ATH, two modems at once --
- * and calls to isp-server -- its core, isp-server/, with libslirp, behind
+ * and calls to Beige ISP -- its core, beigeisp/, with libslirp, behind
  * the fake sockets -- by a scripted PPP client talking through the modem as a
  * guest's UART would, routed to a UDP socket on the host's loopback and from
  * one guest to the other.
@@ -32,7 +32,7 @@
 #include <beige/thread.h>
 #include <beige/modem_sound.h>
 #include <beige/char_modem.h>
-#include "isp.h" /* isp-server's core, behind the fake sockets */
+#include "isp.h" /* Beige ISP's core, behind the fake sockets */
 #ifndef _WIN32
 #    include <arpa/inet.h>
 #    include <fcntl.h>
@@ -166,7 +166,7 @@ uint32_t plat_get_ticks(void) { return fake_ticks; }
 typedef struct {
     int            used;
     int            closed;
-    isp_session_t *isp; /* connected to isp-server's address: its core, in-process */
+    isp_session_t *isp; /* connected to Beige ISP's address: its core, in-process */
     uint8_t  sent[65536];
     size_t   sent_len;
     unsigned send_calls;
@@ -219,7 +219,7 @@ plat_netsocket_close(SOCKET s)
     f->used   = 0;
 }
 
-/* With fake_isp set, a connect to where isp-server listens reaches a session
+/* With fake_isp set, a connect to where Beige ISP listens reaches a session
    of the ISP's own core: everything behind the modem's TCP line is real. */
 static int fake_isp = 0;
 
@@ -280,7 +280,7 @@ plat_netsocket_receive(SOCKET s, unsigned char *d, unsigned int n, int *w)
         if (got > 0)
             return (int) got;
         if (isp_session_ended(f->isp))
-            return 0; /* isp-server hangs up: the connection closes */
+            return 0; /* Beige ISP hangs up: the connection closes */
         *w = 1;
         return -1;
     }
@@ -1209,7 +1209,7 @@ udp_round_trip(ppp_client_t *c, SOCKET hs, uint16_t hport, const char *msg)
     return (n == 4) && !memcmp(back, "pong", 4);
 }
 
-/* Calls through the modems to isp-server -- its core, in-process, behind the
+/* Calls through the modems to Beige ISP -- its core, in-process, behind the
    fake sockets -- over a plain TCP line to it.  Ended by the guest's own PPP,
    the ISP hangs up, and the modem says so.  (The telephone network, which
    also reaches the ISP, has phone_test.c.) */
@@ -1225,7 +1225,7 @@ run_isp(void)
     SOCKET       hs;
     uint16_t     hport;
 
-    printf("\n== isp-server, dialled through the modems ==\n");
+    printf("\n== Beige ISP, dialled through the modems ==\n");
     hs = udp_listener(&hport);
 
     fake_line     = 1;
@@ -1245,10 +1245,10 @@ run_isp(void)
     expect("a saved line 2 is the telephone network now (which reaches the ISP too)",
            (char_modem_get_line(1, host, sizeof(host), &port) == CHAR_MODEM_LINE_PHONE) ? "yes" : "no", "yes");
 
-    /* Both on a plain TCP line to where isp-server listens. */
+    /* Both on a plain TCP line to where Beige ISP listens. */
     char_modem_set_line(1, CHAR_MODEM_LINE_TCP, CHAR_MODEM_ISP_HOST, CHAR_MODEM_ISP_PORT);
     char_modem_set_line(2, CHAR_MODEM_LINE_TCP, CHAR_MODEM_ISP_HOST, CHAR_MODEM_ISP_PORT);
-    expect("a TCP line to isp-server, saved",
+    expect("a TCP line to Beige ISP, saved",
            ((saved_line == CHAR_MODEM_LINE_TCP) && !strcmp(saved_host, CHAR_MODEM_ISP_HOST) &&
             (saved_port == CHAR_MODEM_ISP_PORT)) ? "yes" : "no", "yes");
 

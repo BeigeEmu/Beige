@@ -61,12 +61,9 @@
 #include <beige/random.h>
 #include <beige/nvr.h>
 #include <beige/machine.h>
-#include <beige/bugger.h>
 #include <beige/postcard.h>
-#include <beige/unittester.h>
 #include <beige/softpower.h>
 #include <beige/ibm5140_power.h>
-#include <beige/novell_cardkey.h>
 #include <beige/guest_tools.h>
 #include <beige/mcamem.h>
 #include <beige/isamem.h>
@@ -181,10 +178,7 @@ int      video_filter_method                    = 1;              /* (C) video *
 int      video_vsync                            = 0;              /* (C) video */
 int      video_framerate                        = -1;             /* (C) video */
 int      video_vk_device                        = 0;              /* (C) video */
-int      bugger_enabled                         = 0;              /* (C) enable ISAbugger */
-int      novell_keycard_enabled                 = 0;              /* (C) enable Novell NetWare 2.x key card emulation. */
 int      postcard_enabled                       = 0;              /* (C) enable POST card */
-int      unittester_enabled                     = 0;              /* (C) enable unit tester device */
 int      guest_tools_enabled                    = 0;              /* (C) enable 86Box Guest Tools */
 int      softpower_enabled                      = 0;              /* (C) enable PC Convertible-style soft power card */
 int      gameport_type[GAMEPORT_MAX]            = { 0, 0 };       /* (C) enable gameports */
@@ -1425,10 +1419,7 @@ usage:
 
     pclog("#\n# %s v%s logfile, created %s\n#\n",
           EMU_DISPLAY_NAME, EMU_VERSION_FULL, temp);
-    if (next_release[0])
-        pclog("# Beige Release %s, build %d\n", next_release, next_build_number);
-    else
-        pclog("# Beige build %d\n", next_build_number);
+    pclog("# Beige %s, build %d\n", next_version(), next_build_number);
 
     if (portable_mode) {
         pclog("# Portable mode enabled.\n");
@@ -2077,19 +2068,12 @@ pc_reset_hard_init(void)
         ui_sb_set_ready(1);
 
     /* Needs the status bar... */
-    if (bugger_enabled)
-        device_add(&bugger_device);
     if (postcard_enabled)
         device_add(&postcard_device);
-    if (unittester_enabled)
-        device_add(&unittester_device);
     if (guest_tools_enabled)
         device_add(&guest_tools_device);
     if (softpower_enabled && (machines[machine].init != machine_ibm5140_init))
         device_add(&softpower_device);
-
-    if (novell_keycard_enabled)
-        device_add(&novell_keycard_device);
 
     if (IS_ARCH(machine, MACHINE_BUS_PCI) ||
         IS_ARCH(machine, MACHINE_BUS_AGP) ||

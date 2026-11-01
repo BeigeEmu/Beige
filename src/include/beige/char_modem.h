@@ -33,13 +33,13 @@ extern "C" {
 enum {
     CHAR_MODEM_LINE_DEAD  = 0, /* not connected                                  */
     CHAR_MODEM_LINE_TCP   = 1, /* dialling reaches a TCP/IP host                 */
-    CHAR_MODEM_LINE_PHONE = 2  /* isp-server's telephone network: a number, other
+    CHAR_MODEM_LINE_PHONE = 2  /* Beige ISP's telephone network: a number, other
                                   modems' numbers, and the ISP on any other one.
                                   (For a day 2 was an ISP built into the
                                   emulator; this still reaches the ISP.)       */
 };
 
-/* Where isp-server (isp-server/) listens by default: its exchange, and
+/* Where Beige ISP (beigeisp/) listens by default: its exchange, and
    the plain TCP line to its ISP ("Dial the ISP"). */
 #define CHAR_MODEM_ISP_HOST "127.0.0.1"
 #define CHAR_MODEM_ISP_PORT 2323
@@ -106,7 +106,7 @@ extern int         char_modem_get_line(int com, char *host, size_t host_len, int
 extern void        char_modem_set_line(int com, int line, const char *host, int port);
 /* The telephone network: the number asked for ("" lets the exchange choose)
    and the exchange's address, as set; and the number the exchange gave the
-   modem, "" while it is not registered (is isp-server running?).  Returns
+   modem, "" while it is not registered (is Beige ISP running?).  Returns
    1 when registered, 0 when not, -1 with no modem on that port. */
 extern int         char_modem_get_phone(int com, char *want, size_t want_len, char *exchange, size_t ex_len,
                                         char *number, size_t num_len);
@@ -136,7 +136,7 @@ extern int         char_modem_handset_state(int com);
         .selection      = {                                                             \
             { .description = "Not connected",                  .value = CHAR_MODEM_LINE_DEAD  }, \
             { .description = "Dial out to a TCP/IP host",      .value = CHAR_MODEM_LINE_TCP   }, \
-            { .description = "Telephone network (isp-server)", .value = CHAR_MODEM_LINE_PHONE }, \
+            { .description = "Telephone network (Beige ISP)", .value = CHAR_MODEM_LINE_PHONE }, \
             { .description = ""                                                         }        \
         },                                                                              \
         .bios           = { { 0 } }                                                     \
@@ -154,7 +154,7 @@ extern int         char_modem_handset_state(int com);
     },                                                                                  \
     {                                                                                   \
         .name           = "exchange",                                                   \
-        .description    = "Telephone exchange (isp-server)",                            \
+        .description    = "Telephone exchange (Beige ISP)",                             \
         .type           = CONFIG_STRING,                                                \
         .default_string = CHAR_MODEM_EXCHANGE,                                          \
         .default_int    = 0,                                                            \

@@ -36,7 +36,7 @@ if(NOT DEFINED OPENAL OR OPENAL)
 endif()
 
 project(Beige
-    VERSION 7.0
+    VERSION 0.1
     DESCRIPTION "Emulator of x86-based systems"
     HOMEPAGE_URL "https://beige.net"
     LANGUAGES C CXX)
@@ -272,13 +272,13 @@ set(CMAKE_TOP_LEVEL_PROCESSED TRUE)
 
 add_subdirectory(src)
 
-# Beige: isp-server, the virtual ISP and telephone exchange the modems
+# Beige: Beige ISP, the virtual ISP and telephone exchange the modems
 # dial -- a program of its own, which Beige does not link (it was the
 # Xeon3D/ISP-Server submodule until 2026-10-30; its history is merged in).
-add_subdirectory(isp-server)
+add_subdirectory(beigeisp)
 
 # Beige: LatestVersions/ (repository root, git-ignored) always holds an
-# archive of the newest Beige and isp-server, remade after every build
+# archive of the newest Beige and Beige ISP, remade after every build
 # (cmake/LatestVersions.cmake).  On by default for the builds that are handed
 # around: Qt builds on Linux, static Qt builds on Windows -- not a dynamic
 # Windows build (its DLLs are not packed) nor a test tree (no Qt).
@@ -302,7 +302,7 @@ if(LATEST_VERSIONS)
                 -DSTAGE=${CMAKE_CURRENT_BINARY_DIR}/latest-versions-stage
                 -DSRC=${CMAKE_CURRENT_SOURCE_DIR}
                 -DEMU=$<TARGET_FILE:Beige>
-                -DISP=$<TARGET_FILE:isp-server>
+                -DISP=$<TARGET_FILE:beigeisp>
                 -DCOPYING=${CMAKE_CURRENT_SOURCE_DIR}/COPYING
                 -DHEADER=${CMAKE_CURRENT_BINARY_DIR}/src/include/beige/next_build.h
                 -DSTRIP=${CMAKE_STRIP}
@@ -311,5 +311,5 @@ if(LATEST_VERSIONS)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/LatestVersions.cmake
         VERBATIM
     )
-    add_dependencies(latest_versions Beige isp-server)
+    add_dependencies(latest_versions Beige beigeisp)
 endif()

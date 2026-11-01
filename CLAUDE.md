@@ -2,9 +2,7 @@
 
 A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 
-- Beige was 86Box-Next2 until 2026-10-30 (and `Xeon3D/86Box-Next` before that, which still has the
-  old recompiler). Its repository is `Xeon3D/Beige` (remote `beige`; `origin` is still the old
-  `Xeon3D/86Box-Next2`); `upstream` is 86Box/86Box (fetch only, push disabled).
+- Its repository is `Xeon3D/Beige` (remote `origin`, the only one).
 - Every "86Box" became "Beige" on 2026-10-30 -- names, paths (`src/include/beige/`), `beige.cfg`
   (an old `86box.cfg` is not read), guest-visible hardware IDs (`BEIGE` disks, CD-ROMs...), the exe
   `Beige.exe` -- but for copyright lines and credit to 86Box. Upstream is no longer merged
@@ -15,10 +13,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 ## Fork additions
 - Elo TouchSystems SmartSet serial touchscreen (`src/device/mouse_elo_touchscreen.c`),
   ported from [PeepeeBox](https://github.com/Xeon3D/PeepeeBox).
-- `EMU_NAME` and `EMU_DISPLAY_NAME` are both "Beige" (the latter was "86Box-Next2"); use
-  `EMU_DISPLAY_NAME` for anything users read. The exe is `Beige.exe` (`OUTPUT_NAME`; it was
-  `86Box-Next2.exe` until 2026-10-30, `86Box-Next.exe` until 2026-10-25). The fork's changes are
-  marked `/* Beige: ... */`.
+- `EMU_NAME` and `EMU_DISPLAY_NAME` are both "Beige"; use `EMU_DISPLAY_NAME` for anything users
+  read. The exe is `Beige.exe` (`OUTPUT_NAME`). The fork's changes are marked `/* Beige: ... */`.
 - No global config: every setting lives in the machine's own `beige.cfg`
   (`config.c`; `global_cfg_path` is `cfg_path`, so upstream's `config_save_global_setting()`
   rewrites one key of that file); the optional VM Manager's `vmm.ini` (its machine list) sits
@@ -119,7 +115,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   The USB menu/icon show with any controller (`UsbManager::fitted()`); Settings knows an onboard-USB board
   by chipset 430HX/VX/TX or 440FX/LX/EX/BX/ZX/GX with `MACHINE_USB` (`UsbManager::machineHasOnboardUsb()`;
   the Virtual PC 2007's PIIX4E without USB lacks it). debug_cmd `peekr addr [len]` reads RAM itself (SMRAM
-  included), `wpr addr` watches RAM itself (not what the CPU sees there). Tests:
+  included), `wpr addr` watches RAM itself (not what the CPU sees there), `wpp addr` RAM by its physical address. Tests:
   `tests/usb/usb_piix3_test.c` (Usb.piix3). Emulated keyboard and mouse
   (`src/usb/usb_hid.c`): "USB Keyboard" / "USB Mouse" in Settings > Input devices' keyboard and mouse
   lists (`keyboard_type`/`mouse_type` "usb", `KEYBOARD_TYPE_USB`, `keyboard_usb_device` /
@@ -242,13 +238,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   The modem's bytes to the line go through a queue (`MODEM_TXQ_*`): short sends and would-block
   lose nothing, CTS drops at the high-water mark, an overrun past CTS ends the call; a full
   receive ring is not a hangup. Lines are backends (`modem_line_ops_t`: TCP, phone) behind the
-  unchanged call state machine (CONNECT before DCD). Line 2, "Telephone network (isp-server)",
+  unchanged call state machine (CONNECT before DCD). Line 2, "Telephone network (Beige ISP)",
   with `phone_number` (blank: the exchange assigns) and `exchange` (127.0.0.1:2323) settings: the
-  modem holds a REGISTER connection to isp-server's exchange (reconnects every 3 s, polled every
+  modem holds a REGISTER connection to Beige ISP's exchange (reconnects every 3 s, polled every
   32nd `modem_read`), gets RING/CANCEL on it -- RING result every 6 s, RI 2 s, S1 counts, S0
   auto-answers, ATA, caller ID with `AT#CID=1`/`AT+VCID=1` -- and opens a connection per call
   (DIAL/ANSWER, the reply read a byte at a time until CONNECT; BUSY plays the busy tone). Modem
-  menu: "Telephone network (isp-server)", "Set phone number...", the number in the status line.
+  menu: "Telephone network (Beige ISP)", "Set phone number...", the number in the status line.
   (Line 2 was the built-in ISP for a day; the exchange still reaches the ISP on any unknown
   number.)
 - Internal modem card (`src/char/modem_card.c`, Settings > Modems > Internal modem, one
@@ -290,7 +286,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   V.253 answers OK where Rockwell says VCON, and reports silence as `q` after a voice, `s` before.
   The voice tests' guests must keep real time: `timeBeginPeriod(1)` (Windows' 15.6 ms Sleep starves
   mu-law at 8 KB/s).
-- The status page's phone (`isp-server/isp_phone.c`, the "Phone" tab): `/api/phone` is a
+- The status page's phone (`beigeisp/isp_phone.c`, the "Phone" tab): `/api/phone` is a
   WebSocket (an admin's request from the page's own Origin, `isp_web_phone_allowed()`; SHA-1/base64
   handshake in-file) that `http_serve()` hands over; each is a thread registering on the exchange over loopback as any
   modem (asks for 555-0100, label "Status page (browser)"), dialling/answering as VOICE, relaying
@@ -298,15 +294,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   in an AudioWorklet (the page's audio runs at the browser's rate: Firefox will not mix rates) and
   plays the ring/ringback/busy tones itself. The microphone needs a secure context (127.0.0.1,
   localhost, or HTTPS through a proxy). `isp_srv` links `src/char/modem_voice.c` for it. Test:
-  `isp-server/tests/web_phone_test.c` (Isp.web_phone: the test is the browser and a modem).
-- isp-server (`isp-server/`, part of this repository: it was the `Xeon3D/ISP-Server` submodule
+  `beigeisp/tests/web_phone_test.c` (Isp.web_phone: the test is the browser and a modem).
+- Beige ISP (`beigeisp/`, part of this repository: it was the `Xeon3D/ISP-Server` submodule
   until 2026-10-30, when its history was merged in -- that repo is no longer used; its own exe and
-  tests in `isp-server/tests/`; the emulator does not link it): the virtual ISP and telephone
-  exchange modems reach over the network. Commit its changes here like any other. It carries its own copies of `modem_voice.c` (`voice/`) and `modem_voice.h` (`include/beige/`):
+  tests in `beigeisp/tests/`; the emulator does not link it): the virtual ISP and telephone
+  exchange modems reach over the network. It was isp-server (`isp-server/`, `isp-server.exe`,
+  `isp-server.ini`) until 2026-10-30: at start a missing `beigeisp.ini` takes over an
+  `isp-server.ini` beside it (`migrate_ini()` in `beigeisp.c`, the Docker volume's too); the
+  `xeon3d/beige-isp` image name is unchanged. Commit its changes here like any other. It carries its own copies of `modem_voice.c` (`voice/`) and `modem_voice.h` (`include/beige/`):
   keep them in step with `src/char/modem_voice.c` and its header.
   `isp_srv.c` is the server (listeners, exchange, .ini; start/stop for in-process tests),
-  `isp_server.c` only its command line, `isp_ui.h` its face: on Windows (`isp_ui_win.c`, a WIN32
-  GUI exe, icon/manifest in `isp-server.rc`) a log window instead of a console -- minimizing hides
+  `beigeisp.c` only its command line, `isp_ui.h` its face: on Windows (`isp_ui_win.c`, a WIN32
+  GUI exe, icon/manifest in `beigeisp.rc`) a log window instead of a console -- minimizing hides
   it to a notification-area icon (click: the log; right-click: status page / Exit), closing it or
   WM_CLOSE (plain `taskkill`) stops the server cleanly, `--minimized` (or a "Run: Minimized"
   shortcut) starts in the tray, usage/errors go to the parent console or a message box, and with
@@ -354,20 +353,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   start); super adds admins (all but users) and viewers (status + log); PBKDF2-SHA-256 hashes, a
   SameSite=Strict HttpOnly cookie token (sha256 kept), 12 h idle / 7 days max, 5 wrong in a minute
   locks logins for 30 s. Changes need `X-ISP-Request` (CSRF). Settings, forwards, accounts
-  (plain passwords, pct-encoded: CHAP needs them) and users persist in `isp-server.ini` next to
-  the exe (`--config`; `isp_config.c` has the words). `isp-server/` builds on its own too
-  (`cmake -S isp-server`; Linux, macOS, Windows/MSYS2), its `Dockerfile` (context: `isp-server/`;
+  (plain passwords, pct-encoded: CHAP needs them) and users persist in `beigeisp.ini` next to
+  the exe (`--config`; `isp_config.c` has the words). `beigeisp/` builds on its own too
+  (`cmake -S beigeisp`; Linux, macOS, Windows/MSYS2), its `Dockerfile` (context: `beigeisp/`;
   Alpine, libslirp built static, tests run, a static musl `--target linux-binary` too; image
   `xeon3d/beige-isp`, amd64+arm64); release.yml builds it for macOS and Linux (its old
   standalone build.yml went with the submodule). WSL's Ubuntu
-  has docker, pppd and the build deps; root via `wsl -u root`. Tests: `isp-server/tests/` (framing,
+  has docker, pppd and the build deps; root via `wsl -u root`. Tests: `beigeisp/tests/` (framing,
   PPP automaton, sessions and controls through libslirp to host sockets, every auth method end to
   end (`test_auth`); `crypto_test.c` RFC vectors; `comp_test.c` every codec with itself, lossy too;
-  `isp_web_test.c` the page's API incl. roles; `isp_probe` drives a running isp-server, `--internet NAME` adds DNS + HTTP, `--hold
+  `isp_web_test.c` the page's API incl. roles; `isp_probe` drives a running Beige ISP, `--internet NAME` adds DNS + HTTP, `--hold
   SECS` keeps a call up; `exchange_test.c` the exchange in-process with sockets as modems;
   `pppd_interop.sh`, run as root on Linux, Linux's pppd as the guest for every method, MPPE,
   Deflate, BSD-Compress and Multilink with checked transfers),
-  `tests/modem/` (transport, two modems, calls to isp-server's core behind the fake sockets;
+  `tests/modem/` (transport, two modems, calls to Beige ISP's core behind the fake sockets;
   `phone_test.c`: two real modems with real sockets ringing each other through the real exchange)
   and `tests/network/` (`net_slirp.c` behind a stub card).
 - Roland Sound Canvas MIDI out (`src/sound/midi_soundcanvas.c`, replacing upstream's CLAP-plugin
@@ -662,65 +661,158 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Win9x/ME driver (wme-j5-30-1-b02, ati2vxae/ati2drae 4.13.1.2655) needed the MPP registers (block 0
   ECh-FBh, the Rage Pro's block 1 C0h-CFh again: MPP_BUSY never set, data reads FFh; `mach64_mpp_*`)
   and the Rage Pro's DDC pins (its BIOS's VBE 4F15h: SCL GP_IO_D, SDA GP_IO_C, not the GT-B's A/B + 4/C;
-  it waits for SCL high); Win98 SE still falls back to VGA after ATI2DRAE.DRV's Enable (open). Not
+  it waits for SCL high); Win98 SE still falls back to VGA after ATI2DRAE.DRV's Enable (open). A full-screen DOS box under ATI's
+  4.11.2628 is garbled: its BitBlt's busy path clears the BUSY bit VDD.VXD set for the switch, so DIBENG paints
+  the desktop into the VGA memory (traced, open: `Docs/Markdown/bugfix.md`). Not
   exercised by any guest: the GUI/system bus master. debug_cmd "dev" dumps the bus master,
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
   debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB).
+- Audio input (2026-11-01): every sound device whose real hardware could record takes the host's input
+  (`sound_in_add_handler()`, host capture opened by `sound_in_start_input()` -- only while recording where
+  the card allows -- and `DEVICE_AUDIO_IN` on the device, or on a board's internal sound device, else
+  Settings greys out "Enable audio input"). automation `audio tone <hz> [<dBFS>]` puts a sine in place of
+  the host's input, for tests without a microphone. Recording cards resample the host's frames to their
+  ADC rate with 40 ms in hand (the AudioPCI's scheme, aabb193fc). Added on top of upstream's cards:
+  ES137x record channel; CMI8338/8738 native ADC channels (CHADC; counts are sample frames, which also
+  fixed 8-bit/mono playback running 2-4x past its buffer); ESS Solo-1 Audio 1 record through its DDMA
+  controller (bytes land one past the DDMA address, as ESS's driver and Linux read them) and its legacy
+  DSP; VIA 686 AC'97 record SGD (codec 32h is VRA's; codecs without a rate range take 8-48 kHz) and the
+  686's/CS423x's SB Pro core; AdLib Gold and Tandy Sensation YMZ263B (MMA) record, shared in
+  `snd_ymz263b.c` (the Gold's control registers 13h/14h now hold IRQ/DMA as the SDK reads them); IBM PS/1
+  Audio Card ADC (its FIFO timer runs reload + 1 us, as documented); Covox Voice Master Key (a read of the
+  DAC port returns the last conversion and starts the next). No ADC on the real Covox Sound Master or Sound
+  Master Plus, nor on the GUS ACE, AdLib, CMS, IMFC, SSI-2001 and the other DAC/FM-only cards. Verified
+  with tones recorded and played back: CMI (Win98 SE VxD, Win2000 WDM), Solo-1 (Win2000 inbox, ESS's
+  Win98 driver: its WAVs were spliced every 62 ms because the chipset's DDMA stand-in slave answered at the
+  Solo-1's DDMA base too, ANDing its count reads with the base count; `ddma_claim_slave()` keeps it off a
+  device's own slave), VIA (Win98 SE VxD
+  at 48 kHz, Win2000 WDM 5.12, VRA rates from DOS), AdLib Gold, Sensation
+  (TANDYMMA.DRV), PS/1 and Covox from DOS. IBM's Win 3.1 PS/1 driver cannot record on any hardware: PS1.DLL
+  reads the ADC only in an IRQ 7 handler (offset 490h) whose install/unmask routines (349h/38Ch) nothing
+  calls (no near call, no relocation), so IRQ 7 stays masked and Sound Recorder sits at 0.00 s; IBM's
+  README lists every record format as "NO" and PS1.INI ships `[WAVEIN] CHANNELS=0`. A write to the PS/1's
+  FIFO reload (203h) no longer restarts the running timer (the driver rewrites it faster than it
+  overflows: the FIFO never drained). Open: Windows still hangs at exit with that driver -- after the
+  exit chime the DLL stops the timer (203h = 0, 0FD4h) with ~1.3 KB still in the FIFO and its close
+  (0DFCh) waits for FIFO Empty for ever (the Technical Reference says reload 0 stops the timer). Known playback bugs
+  found on the way, also on the old code: some AdLib Gold 12-bit DMA playback, Sensation playback under
+  TANDYMMA.DRV, CMI fragment-boundary glitches. VIA SGD: a block's count is in bytes and need not be
+  a multiple of 4 (the last transfer moves only what is left; whole dwords lost 1-3 samples per block at
+  44.1 kHz mono/8-bit under Win2000). VRA under Windows: VIA's Win98 VxD 1.03 never sets VRA (48 kHz,
+  converts itself, exact); WDM 5.12 sets it only on a codec with VRA (not the VA-503A's WM9701A) and
+  then records 8/11.025/22.05/44.1/48 kHz exact; other rates (and all but 44.1/48 on the WM9701A) go
+  through kmixer from 48 kHz and come out at the nearest 300 Hz -- guest-side, not the emulator.
+- Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
+  build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
+  resvg-py) draws it and writes every copy -- the Windows .ico files, macOS .icns, Linux PNGs and the VM
+  wizard's images; change the drawing there, never the outputs by hand.
+- Removed devices (2026-10-31): the Savage Quest HASP dongle (LPT), the Novell NetWare 2.x Key
+  Card, the Beige Unit Tester and the ISABugger -- code, options and config keys (`load_other_peripherals()`
+  drops `bugger_enabled`, `unittester_enabled`, `novell_keycard_enabled`).
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
   `NEW_DYNAREC=OFF` must be reconfigured. Releases up to 2.1.5.1 (Xeon3D/86Box-Next) used the old one.
-- Upstream's CI workflow files are still here (`cmake_*`, `codeql_*`...; disabled on the old
-  86Box-Next2 repo, live on Beige); `release.yml` runs when run by hand.
-- Build number in the title bar / About box: `.build-number` (git-ignored, repo root)
-  holds the last successful build; `cmake/NextBuildNumber.cmake` bumps it on every
-  successful link, so a no-change build still relinks with the next number.
+- Upstream's CI workflow files are still here (`cmake_*`, `codeql_*`...); `release.yml` runs when
+  run by hand.
+- Title bar: a release build reads "Beige v0.1"; a development build "Beige pos-v0.1
+  rev.dc49b10c8" -- the last version released before its commit (the newest `v<version>` tag the
+  commit contains, or the project VERSION while no release is tagged) and the commit, `-dirty`
+  with uncommitted changes (`cmake/NextBuildNumber.cmake`, every build; `next_version()`). So
+  every release is tagged `v<version>` too. The About box shows no version. The build number
+  (`.build-number`, git-ignored, repo root: the last successful build; bumped on every successful
+  link, so a no-change build still relinks with the next number) is only in the log.
   `LatestVersions/` (repo root, git-ignored) always holds the newest build: after every build the
   `latest_versions` target (`cmake/LatestVersions.cmake`, option `LATEST_VERSIONS`: on for Qt builds
   on Linux and static Qt builds on Windows) replaces `Beige-<os>.tar.gz|zip` and
-  `isp-server-<os>.tar.gz|zip` (stripped exe + COPYING) and writes `BUILD.txt` (build number, commits).
+  `beigeisp-<os>.tar.gz|zip` (stripped exe + COPYING) and writes `BUILD.txt` (build number, commits).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
-  "Beige 7.0 - Release 1" (the About box and the log keep the build number too). It is
-  read from the environment on every build, so the next build without it is a plain build
-  again. Every release (since 3.1, all platforms upstream releases for): commit, tag `release-N`
-  and push it, then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>
+  "Beige v0.1". It is read from the environment on every build, so the next build without it
+  is a development build again. Every release (since 3.1, all platforms upstream releases for):
+  commit, tag `release-N` and `v<version>` (what development builds count from) and push them
+  (only when the owner says so), then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>
   -f publish=true` -- `.github/workflows/release.yml` builds Windows x64 and ARM64 (MSYS2 UCRT64 /
   CLANGARM64, static Qt; ARM64 and Linux arm64 without dynarec, "NDR", as upstream), Linux x86_64
   and arm64 AppImages (Debian trixie container, linuxdeploy + its Qt plugin; libOpenGL/libGLX
   needs repointed at libGL.so.1), macOS x86_64 and arm64 with Homebrew merged into one universal
-  .app with lipo (ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), and isp-server for
-  each (Linux static via isp-server's Dockerfile, macOS with dylibbundler), all with build
+  .app with lipo (ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), and Beige ISP for
+  each (Linux static via Beige ISP's Dockerfile, macOS with dylibbundler), all with build
   number B+1, and uploads them to a draft release; add the notes and publish it. Then set
-  `.build-number` to B+1, keep the Windows x64 zip and the notes in `Releases-archive/` (repo
-  root, git-ignored; one per release, never overwritten) and stage its exes in the rigs
-  (`isp-server.exe` in `Latest`). `tools/make-release.sh N` still makes a local Windows-only release.
+  `.build-number` to B+1, keep the release's packages and notes in `F:\Claude\Beige\Versions\`
+  (one per release, never overwritten) and stage its exes in the rigs.
+  `tools/make-release.sh N` still makes a local Windows-only release.
 
 ## Layout and the staged rig
-`F:\Claude\86Box-Next2` is this repository (the folder kept its old name; the old 86Box-Next clone,
-with the old recompiler, is `F:\Claude\86Box-Next\86box`); `F:\Claude\86Box-Next2\Latest` (`Latest/` in the repo root,
-git-ignored) holds the owner's test rigs, one folder per guest OS (`Windows 98 SE` -- the PCMCIA/USB
-machine; its Windows asks for a network login at boot, and runs ScanDisk at boot after
-an exit without a Windows shutdown: Enter for both -- `MS-DOS`, `OS2 Warp 3`, ...),
-each with the newest build. `tools/stage-rig.sh` replaces only the exe (plus DLLs for a
-dynamic build) in every rig folder holding a `beige.cfg`, an `86box.cfg` or an exe; a rig's
-`roms/` gains the files of the global ROM set it lacks, and is only refreshed with `--update-roms`.
-The global ROM set is `F:\Claude\Roms` (`$NEXT_ROMS`, default `../Roms`): a clone of Xeon3D/roms
-(the 86Box set plus the NVIDIA BIOSes) with 86Box/roms as `upstream` -- to take upstream's new ROMs,
-`git -C ../Roms fetch upstream && git -C ../Roms merge upstream/master` -- plus, untracked and never
-pushed, everything else of ours (the old ROMS-EXTRA: STB, Savage, Permedia 2, Alliance, NV3;
-MegaPPBox's `megatouch`; the Sound Canvas/MT-32 dumps). New ROMs go there, never into a rig only.
-Leave the rigs' ROMs alone unless strictly necessary. **Never delete
-anything else in the rigs** -- `beige.cfg` / `86box.cfg`, `nvr/` and disk images are theirs.
-Beige reads only `beige.cfg`: a rig still holding only `86box.cfg` starts blank until the owner
-renames it. Restage after every change; it refuses while Beige (or an old 86Box-Next2.exe /
-86Box-Next.exe) is running from a rig, and removes a rig's `86Box-Next.exe` once `Beige.exe` is in
-(`86Box-Next2.exe` stays: it still reads `86box.cfg`).
+The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
+The owner's ground rules, `F:\Claude\Beige\Instructions\ground-rules.md`, take precedence over
+anything here. Beside the repository:
+- `Rigs\` holds the owner's test rigs, one folder per machine; `Work-Rigs\` the rigs made for a
+  piece of work under way. New rigs are made from `Source Images\` (disk images, a `Beige.cfg` and
+  an `nvr\` folder per OS; the originals stay untouched): copy the disk image and its `nvr\`
+  together, or the machine stops at boot with an invalid CMOS. New rigs get a 3-button mouse with a
+  wheel where the machine and guest allow it.
+- A rig's `roms` is a directory junction to the shared ROM set, `F:\Claude\Beige-roms\GitHub\Roms`
+  (a clone of Xeon3D/Beige-roms), never a copy: `mklink /J "<rig>\roms" "F:\Claude\Beige-roms\GitHub\Roms"`.
+  New ROMs go into that set, never into a rig only.
+- `Versions\` keeps every released version; none is ever overwritten (`tools/make-release.sh N`
+  writes its zip there).
+
+**Never delete anything in a rig** but the exe being replaced -- `beige.cfg`, `nvr/` and disk images
+are its own. Beige reads only `beige.cfg`: a rig holding only an `86box.cfg` starts blank until the
+owner renames it. `tools/stage-rig.sh [build-dir]` (from the repo root; restage after every change)
+puts the build's `Beige.exe` in every rig of `Rigs\` and `Work-Rigs\`, and in the rigs of a folder
+there that is not a rig itself (`Work-Rigs\<work>\<rig>`) (`$BEIGE_RIGS` overrides; a
+rig's `.stage-branch` keeps it for that branch's builds), `beigeisp.exe` in `Rigs\` itself, and
+gives every rig its `roms` junction (`$BEIGE_ROMS` overrides the set): a rig whose `roms` is still a
+real folder first copies the ROMs the shared set lacks into the clone (uncommitted, logged in
+`F:\Claude\Beige-roms\GitHub\new-roms.log`) and, only when every file is then there byte for byte,
+gives up the folder for the junction; a file that differs keeps the folder and is reported. When it
+copied ROMs, tell the Beige-roms session (ground rules). It also removes every CD/DVD and floppy
+image from a rig's `beige.cfg` (`cdrom_NN_image_path`/`_iso_path`, `fdd_NN_fn` and their
+`_image_history_NN`; the drives stay); a rig anywhere under `Work-Rigs\` (also `Work-Rigs\<work>\<rig>`) keeps the paths listed in its
+`.stage-keep-images`. A development build gives every rig a `Beige-Debug.bat` (removed for a
+release build): it starts the rig with `--logfile beige.log`, `BEIGE_DEBUG_CMD=debug_cmd.txt` and
+`--automation tcp:<port>` (47000 + cksum of the rig's name mod 1000, in the file; token in the rig's
+`automation.token`) -- what a running machine is inspected through. It refuses while Beige runs from a rig.
+A clean checkout's staged exe is also kept in `Builds\<hash>\` (below), so bisects of recent history
+need no build.
+
+## Bisecting a regression
+`tools/bisect-*.sh` (Git Bash, repo root; shared code in `tools/bisect/common.sh`) find the commit
+behind a regression, by hand or automatically. Beside the repository:
+- `Bisect\src`, a detached git worktree where the bisect runs, and `Bisect\build`, its one build dir
+  (configured as build-static, `-DAUTOMATION=ON`), so after the first full build (~3 min) each step
+  is incremental (~1.5 min). `Builds\<hash>\Beige.exe` (9 hex digits, stripped) keeps every exe built
+  there or staged by stage-rig.sh, and is reused whenever that commit comes up again; a commit that
+  doesn't build gets `FAILED` and its `build.log` there and is skipped (exit 125; `BISECT_REBUILD=1`
+  tries again). `tools/bisect-build.sh [-v] [<commit>]` does just this and prints the exe's path.
+- `tools/bisect-rig.sh <rig>` copies a rig of `Rigs\` to `Work-Rigs\<rig>-bisect` (the `hdd_NN_fn`
+  images, `nvr\`, `beige.cfg` without CD/floppy images; `roms` junction), keeps a pristine copy in its
+  `.bisect-pristine\` and makes it the bisect rig (`Bisect\rig`). Every step restores the disk, nvr and
+  cfg from there (an image only when it changed). Its `.stage-branch` names no branch, so stage-rig.sh
+  never touches it.
+- By hand: `tools/bisect-step.sh start <bad> <good>` builds or fetches the first commit, puts it in
+  the rig and starts it with its `Beige-Debug.bat` (log, debug_cmd.txt, automation); look, then
+  `tools/bisect-step.sh good|bad|skip` closes it and starts the next, until it names the first bad
+  commit. Also `again`, `status`, `reset` (ends the bisect).
+- Automatically: `tools/bisect-step.sh start -n <bad> <good>`, then `tools/bisect-run.sh <test>
+  [args]` (`git bisect run` with `tools/bisect/test-commit.sh`): each commit starts held with
+  `--automation`, the test (a `.py` runs with Python) drives it through `$BEIGE_PORT` /
+  `$BEIGE_TOKEN_FILE` and exits 0 good, 1 bad, 125 skip; output, Beige's log and screenshots go
+  to `Bisect\results\<hash>\`, verdicts to `Bisect\results\summary.txt`. `tools/bisect-run.sh --once
+  <commit> <test>` tries a test on one commit. `tools/bisect/beige_automation.py` is the client
+  (`Beige.cmd/step/status/screenshot/key`, `run()`); `tools/bisect/tests/desktop-size.py
+  [--expect WxH]` is the example: boot to a graphics desktop (frame taller than 400 lines, steady
+  10 s) and check its frame size, ~30 s a commit on the Windows 98 SE rig. The frame it sees is
+  the emulated card's output (`automation_frame()` from `video_blit_memtoscreen_monitor()`), before any
+  renderer: a renderer-only fault doesn't show there.
 
 ## Building (Windows)
 Static (the default, and what gets staged): MSYS2 UCRT64 with `qt6-static`, `libtiff`,
 `libwebp` and `libusb` installed:
-`MSYSTEM_PREFIX=C:/msys64/ucrt64 cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON && cmake --build build-static`
+`MSYSTEM_PREFIX=C:/msys64/ucrt64 cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON -DAUTOMATION=ON && cmake --build build-static`
+(`AUTOMATION` for the rigs' `Beige-Debug.bat`; release.yml's builds leave it off).
 A dynamic `build/` (`-DSTATIC_BUILD=OFF`) links faster while iterating; run it with
 `C:\msys64\ucrt64\bin` on PATH, or Windows loads a mismatched Qt6Core.
 Tests live in their own tree, `build-tests` (`-DBUILD_TESTING=ON -DQT=OFF -DSTATIC_BUILD=ON`,

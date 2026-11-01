@@ -53,16 +53,16 @@
 // remains consistent on all systems.
 // defining the icons depending on the build status
 #ifdef RELEASE_BUILD
-/* Icon by OBattler and laciba96 (green for release builds)*/
+/* Beige icon (tools/make-icons.py): green LED for release builds */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/Beige-green.ico"
 #elif BETA_BUILD
-/* Icon by OBattler and laciba96 (yellow for beta builds done by Jenkins)*/
+/* Beige icon (tools/make-icons.py): yellow LED for beta builds done by Jenkins */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/Beige-yellow.ico"
 #elif ALPHA_BUILD
-/* Icon by OBattler and laciba96 (red for alpha builds done by Jenkins)*/
+/* Beige icon (tools/make-icons.py): red LED for alpha builds done by Jenkins */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/Beige-red.ico"
 #else
-/* Icon by OBattler and laciba96 (gray for builds of branches and from the git master)*/
+/* Beige icon (tools/make-icons.py): gray LED for builds of branches and from the git master */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/Beige-gray.ico"
 #endif
 

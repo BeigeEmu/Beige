@@ -48,10 +48,8 @@ extern "C" {
 #include <beige/modem_card.h>
 #include <beige/usb_next.h>
 #include <beige/pci.h>
-#include <beige/unittester.h>
 #include <beige/guest_tools.h>
 #include <beige/softpower.h>
-#include <beige/novell_cardkey.h>
 #ifdef USE_VFIO
 #    include <beige/ini.h>
 #    include <beige/config.h>
@@ -251,8 +249,8 @@ SettingsOtherPeripherals::SettingsOtherPeripherals(QWidget *parent)
         auto *isaLayout = new QVBoxLayout(isaInner);
         auto *devBox    = new QGroupBox(tr("Devices"));
         auto *devLayout = new QVBoxLayout(devBox);
-        for (QLayout *l : { (QLayout *) ui->horizontalLayoutRtc, (QLayout *) ui->horizontalLayoutIBPC, (QLayout *) ui->horizontalLayoutUT,
-                            (QLayout *) ui->horizontalLayoutKeyCard, (QLayout *) ui->horizontalLayoutSoftPower }) {
+        for (QLayout *l : { (QLayout *) ui->horizontalLayoutRtc, (QLayout *) ui->horizontalLayoutIBPC,
+                            (QLayout *) ui->horizontalLayoutSoftPower }) {
             ui->gridLayout->removeItem(l);
             devLayout->addLayout(l);
         }
@@ -321,11 +319,9 @@ SettingsOtherPeripherals::SettingsOtherPeripherals(QWidget *parent)
     scRTC           = new SettingsCompleter(ui->comboBoxRTC, nullptr);
     isartc_cfg_changed         = 0;
 
-    unittester_cfg_changed     = 0;
     guest_tools_cfg_changed    = 0;
     softpower_cfg_changed      = 0;
     softpower_card_enabled     = softpower_enabled > 0;
-    novell_keycard_cfg_changed = 0;
 
 #ifdef USE_VFIO
     vfioModel = new VFIODeviceModel(this);
@@ -430,19 +426,12 @@ SettingsOtherPeripherals::onCurrentMachineChanged(int machineId)
 
     ui->pushButtonConfigureRTC->setEnabled(machineHasIsaOrSidecar);
     ui->comboBoxRTC->setEnabled(machineHasIsaOrSidecar);
-    ui->checkBoxISABugger->setEnabled(machineHasIsa);
-    ui->pushButtonConfigureUT->setEnabled(unittester_enabled > 0);
     ui->pushButtonConfigureGuestTools->setEnabled(guest_tools_enabled > 0);
-    ui->checkBoxKeyCard->setEnabled(machineHasIsa);
-    ui->pushButtonConfigureKeyCard->setEnabled(novell_keycard_enabled > 0);
     ui->checkBoxSoftPower->setEnabled(machineHasIsa && !nativeSoftPower);
     ui->pushButtonConfigureSoftPower->setEnabled(machineHasIsa && !nativeSoftPower && softpower_card_enabled);
 
-    ui->checkBoxISABugger->setChecked((machineHasIsa && (bugger_enabled > 0)) ? true : false);
     ui->checkBoxPOSTCard->setChecked(postcard_enabled > 0 ? true : false);
-    ui->checkBoxUnitTester->setChecked(unittester_enabled > 0 ? true : false);
     ui->checkBoxGuestTools->setChecked(guest_tools_enabled > 0);
-    ui->checkBoxKeyCard->setChecked((machineHasIsa && (novell_keycard_enabled > 0)) ? true : false);
     /* Native power hardware must not overwrite the optional card preference. */
     ui->checkBoxSoftPower->setChecked(nativeSoftPower || (machineHasIsa && softpower_card_enabled));
 
@@ -621,16 +610,11 @@ SettingsOtherPeripherals::changed()
     has_changed |= modem_card_cfg_changed;
     for (int c = 0; c < USBN_CARDS; c++)
         has_changed |= (usbn_card_get(c) != usbCard(c));
-    has_changed |= (bugger_enabled         != (ui->checkBoxISABugger->isChecked() ? 1 : 0));
     has_changed |= (postcard_enabled       != (ui->checkBoxPOSTCard->isChecked() ? 1 : 0));
-    has_changed |= (unittester_enabled     != (ui->checkBoxUnitTester->isChecked() ? 1 : 0));
-    has_changed |= unittester_cfg_changed;
     has_changed |= (guest_tools_enabled    != (ui->checkBoxGuestTools->isChecked() ? 1 : 0));
     has_changed |= guest_tools_cfg_changed;
     has_changed |= (softpower_enabled      != (softpower_card_enabled ? 1 : 0));
     has_changed |= softpower_cfg_changed;
-    has_changed |= (novell_keycard_enabled != (ui->checkBoxKeyCard->isChecked() ? 1 : 0));
-    has_changed |= novell_keycard_cfg_changed;
 
     /* Memory expansion boards (shared slots; active family by machine). */
     {
@@ -678,12 +662,9 @@ SettingsOtherPeripherals::save(int soft)
     modem_card_type        = hasIsaOrSidecarBus(machineId) ? ui->comboBoxModemCard->currentData().toInt() : MODEM_CARD_NONE;
     for (int c = 0; c < USBN_CARDS; c++)
         usbn_card_set(c, usbCard(c));
-    bugger_enabled         = ui->checkBoxISABugger->isChecked() ? 1 : 0;
     postcard_enabled       = ui->checkBoxPOSTCard->isChecked() ? 1 : 0;
-    unittester_enabled     = ui->checkBoxUnitTester->isChecked() ? 1 : 0;
     guest_tools_enabled    = ui->checkBoxGuestTools->isChecked() ? 1 : 0;
     softpower_enabled      = softpower_card_enabled ? 1 : 0;
-    novell_keycard_enabled = ui->checkBoxKeyCard->isChecked() ? 1 : 0;
 
     /* Memory expansion boards (shared slots; write the active family and
        clear the inactive one, matching the single-UI layout). */
@@ -1009,18 +990,6 @@ SettingsOtherPeripherals::on_pushButtonConfigureIsaRomCard4_clicked()
 }
 
 void
-SettingsOtherPeripherals::on_checkBoxUnitTester_stateChanged(int arg1)
-{
-    ui->pushButtonConfigureUT->setEnabled(arg1 != 0);
-}
-
-void
-SettingsOtherPeripherals::on_pushButtonConfigureUT_clicked()
-{
-    unittester_cfg_changed |= DeviceConfig::ConfigureDevice(&unittester_device);
-}
-
-void
 SettingsOtherPeripherals::on_checkBoxGuestTools_stateChanged(int arg1)
 {
     ui->pushButtonConfigureGuestTools->setEnabled(arg1 != 0);
@@ -1046,18 +1015,6 @@ void
 SettingsOtherPeripherals::on_pushButtonConfigureSoftPower_clicked()
 {
     softpower_cfg_changed |= DeviceConfig::ConfigureDevice(&softpower_device);
-}
-
-void
-SettingsOtherPeripherals::on_checkBoxKeyCard_stateChanged(int arg1)
-{
-    ui->pushButtonConfigureKeyCard->setEnabled(arg1 != 0);
-}
-
-void
-SettingsOtherPeripherals::on_pushButtonConfigureKeyCard_clicked()
-{
-    novell_keycard_cfg_changed |= DeviceConfig::ConfigureDevice(&novell_keycard_device);
 }
 
 int

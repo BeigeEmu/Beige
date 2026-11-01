@@ -86,7 +86,7 @@ beige.cfg
 # rcc/, rc4.* and rcp* from git wherever core.ignorecase is on (Windows).
 !/src/sound/emu88/**
 
-# Beige: the owner's test rigs (tools/stage-rig.sh, tools/make-release.sh)
+# Beige: the old in-repo rigs and release archive (now ../Rigs and ../Versions)
 /Latest/
 /Releases-archive/
 # Beige: the newest build's archives (cmake/LatestVersions.cmake)

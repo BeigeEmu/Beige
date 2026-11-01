@@ -1,95 +1,254 @@
 #!/bin/sh
-# Stage the newest Beige build in Latest/ (repo root, git-ignored).
-# Latest holds one rig per guest OS ("Windows 98 SE", "MS-DOS", ...), each a
-# folder with its own beige.cfg (or an old 86box.cfg), nvr/, disk images and
-# roms/: the exe goes into every rig folder that has one of those or one of
-# the exes, old or new (folders with none are left alone).  Every rig gets whatever files of the global
-# ROM set ($NEXT_ROMS, default ../Roms = F:\Claude\Roms: the 86Box ROM set
-# plus ours -- NVIDIA, Megatouch, ...) its roms/ lacks.
+# Stage the newest Beige build in the owner's rigs: every rig folder in
+# Rigs\ and Work-Rigs\ beside the repository (F:\Claude\Beige\Rigs,
+# F:\Claude\Beige\Work-Rigs; $BEIGE_RIGS, a ';'-separated list, overrides).
+# A rig is a folder there with its own beige.cfg (or an old 86box.cfg), nvr/
+# and disk images, or a Beige.exe; a folder with none is searched one level
+# down for rigs (Work-Rigs\<work>\<rig>), and otherwise left alone.
 #
 # The rigs are where the machines being tested live, so this only ever
-# replaces the exe (and, for a dynamic build, its DLLs and Qt plugins) and
-# never deletes anything but 86Box-Next.exe, from before the rename to
-# 86Box-Next2, once Beige.exe is in.  86Box-Next2.exe stays: it still reads
-# a rig's 86box.cfg, which Beige does not.  The cfg files, nvr/,
-# disk images and whatever else is there are left alone.  roms/ only gains
-# missing files, unless --update-roms asks for every file of the global set
-# to be refreshed.
+# replaces the exe (and, for a dynamic build, its DLLs and Qt plugins).  The
+# cfg files, nvr/, disk images and whatever else is there are left alone.
+#
+# ROMs: no rig keeps a copy.  Every rig's roms is a directory junction to the
+# shared set, F:\Claude\Beige-roms\GitHub\Roms (the Xeon3D/Beige-roms clone;
+# $BEIGE_ROMS overrides).  A rig without roms gets the junction.  A rig whose
+# roms is still a real folder gives the shared set every file it lacks
+# (copied in, never committed: that repository's session does that), and,
+# once every file in it is in the shared set byte for byte, the folder is
+# replaced by the junction -- a file that differs from the shared set's
+# keeps the folder as it is, and is reported.  New ROMs are listed at the end
+# and in new-roms.log beside the clone (F:\Claude\Beige-roms\GitHub): tell the
+# Beige-roms session about them.
+#
+# Beige ISP (beigeisp.exe) goes into the first rig root, shared by every rig.
+#
+# Every build staged from a clean checkout is also kept in Builds\<hash>\
+# beside the repository (F:\Claude\Beige\Builds; $BEIGE_BUILDS overrides),
+# where tools/bisect-build.sh finds it: a bisect over recent history then
+# needs no build.
+#
+# A development build (its title reads "pos-v...") gives every rig a
+# Beige-Debug.bat: it starts the rig with a log file (beige.log), the
+# automation connection on a TCP port of its own (from the rig's name; the
+# token is written to the rig's automation.token) and the debug-command file
+# debug_cmd.txt, so a running machine can be looked into.  A release build
+# removes the file.
 #
 # The default is the static build (build-static: one self-contained exe).  A
 # dynamic build directory also works; then every DLL and Qt plugin it needs
 # from MSYS2 UCRT64 is copied next to it.
 #
-# Usage: tools/stage-rig.sh [--update-roms] [build-dir]
+# Usage: tools/stage-rig.sh [build-dir]
 #        (run from the repo root, Git Bash)
 set -e
-UPDATE_ROMS=0
-if [ "$1" = "--update-roms" ]; then
-    UPDATE_ROMS=1
-    shift
-fi
 BUILD=${1:-build-static}
-OUT=Latest  # the rigs: Latest/ in the repo root, git-ignored
-ROMS=${NEXT_ROMS:-../Roms}  # the global ROM set, outside the repo
+WS=$(cd .. && pwd)  # the workspace, F:\Claude\Beige
+RIG_ROOTS=${BEIGE_RIGS:-$WS/Rigs;$WS/Work-Rigs}
+ROMS=${BEIGE_ROMS:-/f/Claude/Beige-roms/GitHub/Roms}
+NEW_LOG="$ROMS/../new-roms.log"  # beside the clone, not in it
 UCRT=/c/msys64/ucrt64
 EXE="$BUILD/src/Beige.exe"
-export PATH="$UCRT/bin:/c/msys64/usr/bin:$PATH"
+# strip and windeployqt6 from UCRT64; everything else stays Git Bash's own
+# (MSYS2's usr/bin has a cygpath with another idea of /tmp).
+export PATH="$UCRT/bin:$PATH"
 
 [ -f "$EXE" ] || { echo "no $EXE - build first" >&2; exit 1; }
 [ -d "$ROMS/machines" ] || { echo "no ROM set in $ROMS" >&2; exit 1; }
-# Only a Beige (or an old 86Box-Next2 or 86Box-Next) running from a rig blocks the
-# copy; test VMs elsewhere (work-* folders) run their own exe copies.
-RIGS_WIN=$(cygpath -w "$(cd "$OUT" && pwd)")
-if ! powershell.exe -NoProfile -Command "\$r = '$RIGS_WIN\'; if (Get-CimInstance Win32_Process -Filter \"Name='Beige.exe' OR Name='86Box-Next2.exe' OR Name='86Box-Next.exe'\" | Where-Object { \$_.ExecutablePath -and \$_.ExecutablePath.StartsWith(\$r, 'OrdinalIgnoreCase') }) { exit 1 }" >/dev/null 2>&1; then
-    echo "Beige is running from a rig in $OUT; close it and stage again" >&2
+ROMS=$(cd "$ROMS" && pwd)
+ROMS_WIN=$(cygpath -w "$ROMS")
+TMP="$BUILD/stage-rig.tmp"
+mkdir -p "$TMP"
+: >"$TMP/new"
+
+# The rig roots that exist, one per line.
+ROOTS=$(echo "$RIG_ROOTS" | tr ';' '\n' | while IFS= read -r r; do
+    if [ -n "$r" ] && [ -d "$r" ]; then (cd "$r" && pwd); fi  # a missing root is no error
+done)
+[ -n "$ROOTS" ] || { echo "no rig folders: none of $RIG_ROOTS exists" >&2; exit 1; }
+
+# Only a Beige running from a rig blocks the copy.
+ROOTS_WIN=$(echo "$ROOTS" | while IFS= read -r r; do printf '%s\\;' "$(cygpath -w "$r")"; done)
+if ! powershell.exe -NoProfile -Command "\$roots = '$ROOTS_WIN'.Split(';') | Where-Object { \$_ }; if (Get-CimInstance Win32_Process -Filter \"Name='Beige.exe'\" | Where-Object { \$p = \$_.ExecutablePath; \$p -and (\$roots | Where-Object { \$p.StartsWith(\$_, 'OrdinalIgnoreCase') }) }) { exit 1 }" >/dev/null 2>&1; then
+    echo "Beige is running from a rig; close it and stage again" >&2
     exit 2
 fi
-# Every rig: a subfolder of Latest with a machine or an exe in it.  A rig
-# holding a .stage-branch file belongs to that git branch: it gets builds of
-# that branch only, and a build of that branch goes to such rigs only.
+
+# Every rig: a subfolder of a rig root with a machine or an exe in it, or one
+# level further down in a folder that is not a rig itself (a work's own
+# folder of rigs, Work-Rigs\<work>\<rig>).  A rig holding a .stage-branch
+# file belongs to that git branch: it gets builds of that branch only, and a
+# build of that branch goes to such rigs only.
+is_rig() {
+    [ -f "$1/beige.cfg" ] || [ -f "$1/86box.cfg" ] || [ -f "$1/Beige.exe" ]
+}
+CANDS=$(echo "$ROOTS" | while IFS= read -r root; do
+    for d in "$root"/*/; do
+        d=${d%/}
+        if is_rig "$d"; then
+            echo "$d"
+        elif [ -d "$d" ]; then
+            for e in "$d"/*/; do
+                e=${e%/}
+                if is_rig "$e"; then echo "$e"; fi
+            done
+        fi
+    done
+done)
 BRANCH=$(git branch --show-current)
 OWNED=0
-for d in "$OUT"/*/; do
-    [ "$(cat "${d}.stage-branch" 2>/dev/null | tr -d '
-')" = "$BRANCH" ] && OWNED=1
-done
-RIGS=""
-for d in "$OUT"/*/; do
-    d=${d%/}
-    if [ -f "$d/beige.cfg" ] || [ -f "$d/86box.cfg" ] || [ -f "$d/Beige.exe" ] || [ -f "$d/86Box-Next2.exe" ] || [ -f "$d/86Box-Next.exe" ]; then
-        OWNER=$(cat "$d/.stage-branch" 2>/dev/null | tr -d '
-')
-        if [ -n "$OWNER" ] && [ "$OWNER" != "$BRANCH" ]; then
-            echo "Skipping $d (branch $OWNER's rig)"
-            continue
-        fi
-        if [ -z "$OWNER" ] && [ "$OWNED" = 1 ]; then
-            continue
-        fi
-        RIGS="$RIGS
-$d"
+echo "$CANDS" | while IFS= read -r d; do
+    [ -n "$d" ] && [ "$(cat "$d/.stage-branch" 2>/dev/null | tr -d '\r\n')" = "$BRANCH" ] && echo yes
+done | grep -q yes && OWNED=1
+RIGS=$(echo "$CANDS" | while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    OWNER=$(cat "$d/.stage-branch" 2>/dev/null | tr -d '\r\n')
+    if [ -n "$OWNER" ] && [ "$OWNER" != "$BRANCH" ]; then
+        echo "Skipping $d (branch $OWNER's rig)" >&2
+        continue
     fi
-done
-[ -n "$RIGS" ] || { echo "no rig folders in $OUT" >&2; exit 1; }
+    [ -z "$OWNER" ] && [ "$OWNED" = 1 ] && continue
+    echo "$d"
+done)
+[ -n "$RIGS" ] || { echo "no rigs in $(echo "$ROOTS" | tr '\n' ' ')" >&2; exit 1; }
+
+# A development build has "pos-v" in its title; one built without the
+# automation connection still gets the log and debug commands.
+DEV_BUILD=0
+grep -q -a 'pos-v' "$EXE" && DEV_BUILD=1
+AUTOMATION=0
+grep -q -a 'automation-hold' "$EXE" && AUTOMATION=1
+[ "$DEV_BUILD" = 1 ] && [ "$AUTOMATION" = 0 ] &&
+    echo "warning: $EXE has no automation connection (configure with -DAUTOMATION=ON)" >&2
+
+# Beige-Debug.bat for a rig (CRLF, as cmd.exe wants): a port of its own, from
+# its name, in 47000-47999.
+write_debug_bat() {
+    RIG=$1
+    port=$((47000 + $(basename "$RIG" | cksum | cut -d' ' -f1) % 1000))
+    auto=""
+    [ "$AUTOMATION" = 1 ] && auto=" --automation tcp:$port"
+    {
+        echo '@echo off'
+        echo 'rem Written by tools/stage-rig.sh for development builds: starts this rig so a'
+        echo 'rem running machine can be looked into.  beige.log is the log; debug_cmd.txt'
+        [ "$AUTOMATION" = 1 ] &&
+        echo "rem takes debug commands; automation listens on 127.0.0.1:$port (token in automation.token)." ||
+        echo 'rem takes debug commands.'
+        echo 'cd /d "%~dp0"'
+        echo 'set BEIGE_DEBUG_CMD=%~dp0debug_cmd.txt'
+        echo "start \"\" \"%~dp0Beige.exe\" --logfile \"%~dp0beige.log\"$auto --vmpath \"%CD%\""
+    } | sed 's/$//' >"$RIG/Beige-Debug.bat"
+}
+
+# The target of a junction (or other link), nothing for a plain folder.
+link_target() {
+    powershell.exe -NoProfile -Command "\$i = Get-Item -LiteralPath '$(cygpath -w "$1")' -Force -ErrorAction SilentlyContinue; if (\$i -and \$i.LinkType) { @(\$i.Target)[0] }" | tr -d '\r'
+}
+
+# Windows' own cmd.exe (MSYS2's usr/bin, first on PATH, has a "cmd" of its
+# own), with no MSYS path conversion of /c and /J.
+make_junction() {
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$(cygpath -u "$SYSTEMROOT")/System32/cmd.exe" /c mklink /J "$(cygpath -w "$1")" "$ROMS_WIN" >/dev/null
+}
+
+same_path() {
+    [ "$(echo "${1%\\}" | tr 'A-Z' 'a-z')" = "$(echo "${2%\\}" | tr 'A-Z' 'a-z')" ]
+}
+
+# A rig's roms folder: its ROMs the shared set lacks go into the shared set;
+# if every file is then there byte for byte, the folder becomes the junction.
+adopt_roms() {
+    RIG=$1
+    R="$RIG/roms"
+    if [ -e "$R/.git" ]; then
+        echo "  $R is a git repository: left as it is, not linked" >&2
+        return
+    fi
+    (cd "$R" && find . -type f -print) >"$TMP/files"
+    differ=0
+    while IFS= read -r f; do
+        f=${f#./}
+        if [ ! -e "$ROMS/$f" ]; then
+            mkdir -p "$(dirname "$ROMS/$f")"
+            cp -p "$R/$f" "$ROMS/$f"
+            printf '%s\t%s\n' "$f" "$RIG" >>"$TMP/new"
+        fi
+        if ! cmp -s "$R/$f" "$ROMS/$f"; then
+            echo "  $R/$f differs from the shared set's" >&2
+            differ=1
+        fi
+    done <"$TMP/files"
+    if [ "$differ" = 1 ]; then
+        echo "  $R kept (files above differ); not linked" >&2
+        return
+    fi
+    # Every file is in the shared set: remove exactly those, then the
+    # folders they leave empty.  Anything else left means the folder stays.
+    while IFS= read -r f; do
+        rm -f "$R/${f#./}"
+    done <"$TMP/files"
+    find "$R" -depth -type d -empty -delete
+    if [ -e "$R" ]; then
+        echo "  $R still holds something other than files; not linked" >&2
+        return
+    fi
+    make_junction "$R"
+    echo "  $R: its ROMs are in the shared set; now a junction to it"
+}
+
+# No rig keeps CD/DVD or floppy images attached: every cdrom_NN_image_path,
+# cdrom_NN_iso_path, fdd_NN_fn and their image_history_NN lines go from its
+# beige.cfg (the drives themselves stay).  A rig anywhere under Work-Rigs\
+# (Work-Rigs\<rig> or a work's own folder, Work-Rigs\<work>\<rig>) may keep
+# the images its work needs: one path per line in its .stage-keep-images,
+# exactly as beige.cfg has it.  Rigs\ rigs always lose them all.
+strip_images() {
+    RIG=$1
+    CFG="$RIG/beige.cfg"
+    [ -f "$CFG" ] || return 0
+    KEEP=/dev/null
+    case "$RIG" in
+        */Work-Rigs/?*) [ -f "$RIG/.stage-keep-images" ] && KEEP="$RIG/.stage-keep-images" ;;
+    esac
+    awk -v BINMODE=3 -v keepfile="$KEEP" '
+        BEGIN { while ((getline k < keepfile) > 0) { sub(/\r$/, "", k); if (k != "") keep[k] = 1 } }
+        {
+            line = $0; sub(/\r$/, "", line)
+            if (line ~ /^[ \t]*(cdrom_[0-9][0-9]_(image_path|iso_path|image_history_[0-9][0-9])|fdd_[0-9][0-9]_(fn|image_history_[0-9][0-9]))[ \t]*=/) {
+                v = line; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
+                if (!(v in keep)) { dropped++; next }
+            }
+            print
+        }
+        END { if (dropped) printf "%d\n", dropped > "/dev/stderr" }
+    ' "$CFG" >"$TMP/cfg" 2>"$TMP/dropped"
+    if [ -s "$TMP/dropped" ]; then
+        cp "$TMP/cfg" "$CFG"
+        echo "  $CFG: $(cat "$TMP/dropped") CD/floppy image line(s) removed"
+    fi
+}
 
 stage_rig() {
     RIG=$1
-    # The global ROM set ($ROMS, F:\Claude\Roms): the 86Box set plus ours
-    # (NVIDIA, Megatouch, ...).  A rig without roms/ gets a copy; otherwise
-    # missing files are added, and existing ones replaced only when asked
-    # (and only when they differ).  Only the file list is walked, so a rig
-    # that has everything costs no ROM reads.
-    mkdir -p "$RIG/roms"
-    (cd "$ROMS" && find . -name .git -prune -o -type f -print) | while IFS= read -r f; do
-        DST="$RIG/roms/$f"
-        if [ ! -e "$DST" ] || { [ "$UPDATE_ROMS" = 1 ] && ! cmp -s "$ROMS/$f" "$DST"; }; then
-            mkdir -p "${DST%/*}"
-            cp "$ROMS/$f" "$DST"
-        fi
-    done
+    strip_images "$RIG"
+    R="$RIG/roms"
+    target=$(link_target "$R")
+    if [ -n "$target" ]; then
+        same_path "$target" "$ROMS_WIN" || echo "  $R is a link to $target, not to $ROMS_WIN: left as it is" >&2
+    elif [ -d "$R" ]; then
+        adopt_roms "$RIG"
+    else
+        make_junction "$R"
+        echo "  $R: a junction to $ROMS_WIN"
+    fi
 
     strip -o "$RIG/Beige.exe" "$EXE"
-    rm -f "$RIG/86Box-Next.exe"
+    if [ "$DEV_BUILD" = 1 ]; then
+        write_debug_bat "$RIG"
+    else
+        rm -f "$RIG/Beige-Debug.bat"
+    fi
     if ! ldd "$EXE" | grep -qi '/ucrt64/'; then
         echo "Staged $(git describe --always --dirty) in $RIG (static)"
         return
@@ -107,19 +266,46 @@ stage_rig() {
     echo "Staged $(git describe --always --dirty) in $RIG (dynamic)"
 }
 
-echo "$RIGS" | while read -r rig; do
+echo "$RIGS" | while IFS= read -r rig; do
     [ -n "$rig" ] && stage_rig "$rig"
 done
 
-# isp-server (the virtual ISP and telephone exchange the rigs' modems dial)
-# sits in Latest itself, shared by every rig.
-# A branch build that owns a rig stages only that rig, not the shared isp-server.
-ISP="$BUILD/isp-server/isp-server.exe"
-if [ "$OWNED" != 1 ] && [ -f "$ISP" ]; then
-    if tasklist //FI "IMAGENAME eq isp-server.exe" 2>/dev/null | grep -qi "isp-server.exe"; then
-        echo "isp-server is running; not replaced (close it and stage again)" >&2
-    else
-        strip -o "$OUT/isp-server.exe" "$ISP"
-        echo "Staged isp-server in $OUT"
+# The bisect cache: this commit's exe, if it was built from exactly this
+# commit (the commit it names, without -dirty) and the checkout is clean.
+H=$(git rev-parse --short=9 HEAD)
+if [ -z "$(git status --porcelain --untracked-files=no)" ] &&
+   grep -q -a "$H" "$EXE" && ! grep -q -a "$H-dirty" "$EXE"; then
+    CACHE="${BEIGE_BUILDS:-$WS/Builds}/$H"
+    if [ ! -f "$CACHE/Beige.exe" ]; then
+        mkdir -p "$CACHE"
+        strip -o "$CACHE/Beige.exe" "$EXE"
+        { git log -1 --format='%H%n%ad%n%s' --date=iso HEAD; echo "staged by tools/stage-rig.sh"; } >"$CACHE/COMMIT.txt"
+        echo "Kept in $(cygpath -w "$CACHE") for bisects"
     fi
 fi
+
+# Beige ISP (the virtual ISP and telephone exchange the rigs' modems dial)
+# sits in the first rig root itself, shared by every rig.
+# A branch build that owns a rig stages only that rig, not the shared beigeisp.
+ISP="$BUILD/beigeisp/beigeisp.exe"
+ISP_OUT=$(echo "$ROOTS" | head -n 1)
+if [ "$OWNED" != 1 ] && [ -f "$ISP" ]; then
+    if tasklist //FI "IMAGENAME eq beigeisp.exe" 2>/dev/null | grep -qi "beigeisp.exe"; then
+        echo "beigeisp is running; not replaced (close it and stage again)" >&2
+    else
+        strip -o "$ISP_OUT/beigeisp.exe" "$ISP"
+        echo "Staged beigeisp in $ISP_OUT"
+    fi
+fi
+
+# The ROMs this run gave the shared set.
+if [ -s "$TMP/new" ]; then
+    n=$(wc -l <"$TMP/new" | tr -d ' ')
+    stamp=$(date '+%Y-%m-%d %H:%M:%S')
+    sed "s/^/$stamp\t/" "$TMP/new" >>"$NEW_LOG"
+    echo
+    echo "$n new ROM file(s) copied into $ROMS_WIN (not committed; listed in $(cygpath -w "$NEW_LOG")):"
+    cut -f1 "$TMP/new" | sed 's/^/  /'
+    echo "Tell the Beige-roms session so it can commit them."
+fi
+rm -rf "$TMP"

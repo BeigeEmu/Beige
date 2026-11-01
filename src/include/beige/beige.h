@@ -198,10 +198,7 @@ extern int      video_vk_device;            /* (C) video */
 extern double   video_gl_input_scale;       /* (C) OpenGL 3.x input scale */
 extern int      video_gl_input_scale_mode;  /* (C) OpenGL 3.x input stretch mode */
 extern int      gfxcard[GFXCARD_MAX];       /* (C) graphics/video card */
-extern int      bugger_enabled;             /* (C) enable ISAbugger */
-extern int      novell_keycard_enabled;     /* (C) enable Novell NetWare 2.x key card emulation. */
 extern int      postcard_enabled;           /* (C) enable POST card */
-extern int      unittester_enabled;         /* (C) enable unit tester device */
 extern int      guest_tools_enabled;        /* (C) enable 86Box Guest Tools */
 extern int      softpower_enabled;            /* (C) enable PC Convertible-style soft power card */
 extern int      gameport_type[];            /* (C) enable gameports */
@@ -279,7 +276,7 @@ extern int  start_vmm;             /* the current execution will start the manag
 extern int  board_reset_pending;   /* Beige: pull the board RESET line at the next frame */
 extern const int  next_build_number;   /* Beige: goes up with every build (next_build.c) */
 extern const char next_release[];      /* Beige: "1" in Release 1; empty when not a release */
-extern const char *next_version(void); /* Beige: "7.0 - Release 1" or "7.0 build 88" */
+extern const char *next_version(void); /* Beige: "v0.1" or "pos-v0.1 rev.dc49b10c8" */
 extern int  portable_mode;         /* we are running in portable mode 
                                       (global dirs = exe path) */
 extern int global_cfg_overridden;  /* global config file was overriden on command line */

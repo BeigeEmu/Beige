@@ -22,41 +22,24 @@
 #include "qt_defs.hpp"
 
 extern "C" {
-#include <beige/beige.h>
 #include <beige/version.h>
 }
 
 #include <QMessageBox>
 #include <QIcon>
 #include <QPushButton>
-#include <QUrl>
-#include <QDesktopServices>
 
+/* Beige: the owner's wording, and nothing else (the version is in the title
+   bar); the link opens in the browser (QMessageBox's label opens links). */
 About::About(QWidget *parent)
 {
     setTextFormat(Qt::RichText);
-    QString versioninfo;
-#ifdef EMU_GIT_HASH
-    versioninfo = QString(" [%1]").arg(EMU_GIT_HASH);
-#endif
-#ifdef USE_DYNAREC
-#    define DYNAREC_STR "dynarec"
-#else
-#    define DYNAREC_STR "no dynarec"
-#endif
-    versioninfo.append(QString(" [%1, %2]").arg(QSysInfo::buildCpuArchitecture(), tr(DYNAREC_STR)));
-    if (next_release[0])
-        setText(QString("<b>%1 v%2 - Release %3, build %4%5</b>").arg(EMU_DISPLAY_NAME, EMU_VERSION_FULL, next_release).arg(next_build_number).arg(versioninfo));
-    else
-        setText(QString("<b>%1 v%2%3, build %4</b>").arg(EMU_DISPLAY_NAME, EMU_VERSION_FULL, versioninfo).arg(next_build_number));
-    setInformativeText(tr("An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information.").replace("\n", "<br>"));
+    setText(tr("<b>Beige - a x86 PC Emulator by Xeon3D</b><br><br>"
+               "Based off 86Box - <a href=\"https://86box.net\">https://86box.net</a>"));
+    setTextInteractionFlags(Qt::TextBrowserInteraction);
     setWindowTitle(tr("About %1").arg(EMU_DISPLAY_NAME));
     const auto closeButton = addButton("OK", QMessageBox::ButtonRole::AcceptRole);
     setEscapeButton(closeButton);
-    const auto webSiteButton = addButton(EMU_SITE, QMessageBox::ButtonRole::HelpRole);
-    webSiteButton->connect(webSiteButton, &QPushButton::released, []() {
-        QDesktopServices::openUrl(QUrl("https://" EMU_SITE));
-    });
     setIconPixmap(QIcon(EMU_ICON_PATH).pixmap(32, 32));
     setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
 }

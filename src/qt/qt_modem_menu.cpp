@@ -5,7 +5,7 @@
  *             each COM port with a modem on it, and each modem another device
  *             carries (a PC Card's) (char_modem.c): leave its telephone
  *             line unplugged, have dialling reach a TCP/IP host, or plug it
- *             into the telephone network of isp-server: a number of its own,
+ *             into the telephone network of Beige ISP: a number of its own,
  *             other modems' numbers, and the ISP -- the Internet -- on any
  *             other.  The
  *             change is made at once, without a reset -- a call in progress
@@ -53,7 +53,7 @@ slotText(int slot)
     return QString::fromUtf8(buf);
 }
 
-/* The line points at isp-server where it listens by default. */
+/* The line points at Beige ISP where it listens by default. */
 static bool
 isIsp(int line, const QString &host, int port)
 {
@@ -78,10 +78,10 @@ lineText(int com, int line, const QString &host, int port)
 
         if (char_modem_get_phone(com, nullptr, 0, nullptr, 0, number, sizeof(number)) == 1)
             return QObject::tr("telephone %1").arg(phoneText(QString::fromUtf8(number)));
-        return QObject::tr("telephone network, not reached (is isp-server running?)");
+        return QObject::tr("telephone network, not reached (is Beige ISP running?)");
     }
     if (isIsp(line, host, port))
-        return QObject::tr("dials the ISP (isp-server)");
+        return QObject::tr("dials Beige ISP");
     if ((line == CHAR_MODEM_LINE_TCP) && !host.isEmpty())
         return QObject::tr("dials %1:%2").arg(host).arg(port);
     return QObject::tr("line not connected");
@@ -214,10 +214,10 @@ ModemMenu::buildMenu()
             emit changed();
         });
 
-        /* isp-server's telephone network (isp-server/): a number of the
+        /* Beige ISP's telephone network (beigeisp/): a number of the
            modem's own, other modems' numbers, and the ISP on any other.  It
            has to be running; the modem keeps trying until it is. */
-        QAction *phone = sub->addAction(tr("Telephone network (isp-server)"));
+        QAction *phone = sub->addAction(tr("Telephone network (Beige ISP)"));
         phone->setCheckable(true);
         phone->setChecked(line == CHAR_MODEM_LINE_PHONE);
         grp->addAction(phone);
@@ -355,7 +355,7 @@ ModemMenu::editPhone(int com)
     auto *exchE = new QLineEdit(QString::fromUtf8(exchange), &dlg);
     exchE->setPlaceholderText(QStringLiteral(CHAR_MODEM_EXCHANGE));
     form->addRow(tr("Phone number:"), wantE);
-    form->addRow(tr("Exchange (isp-server):"), exchE);
+    form->addRow(tr("Exchange (Beige ISP):"), exchE);
     form->addRow(new QLabel(number[0] ? tr("The exchange has given this line %1.").arg(phoneText(QString::fromUtf8(number)))
                                       : tr("Not registered with the exchange now."),
                             &dlg));

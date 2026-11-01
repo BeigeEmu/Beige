@@ -11,9 +11,7 @@ Beige
 
 **Beige is a fork of [86Box](https://github.com/86Box/86Box)**, the low level x86 emulator for IBM PC systems and compatibles from 1981 to the PCI era. It no longer merges upstream 86Box; the last merge was 86Box@00341f173 on 2026-10-28. Below is what it adds.
 
-Windows x64 builds are on the [releases page](https://github.com/Xeon3D/Beige/releases). They are static: one `Beige.exe` and one `isp-server.exe`, no DLLs. The ROMs are not included: use [Xeon3D/roms](https://github.com/Xeon3D/roms): the 86Box ROM set plus the NVIDIA BIOSes (`roms/video/nvidia/nv3` and `nv4`).
-
-**Beige** was called 86Box-Next2 until 2026-10-30, and before that [86Box-Next](https://github.com/Xeon3D/86Box-Next), which keeps the last builds with the old dynamic recompiler (upstream 86Box retired it, and so does this fork).
+Windows x64 builds are on the [releases page](https://github.com/Xeon3D/Beige/releases). They are static: one `Beige.exe` and one `beigeisp.exe`, no DLLs. The ROMs are not included: use [Xeon3D/roms](https://github.com/Xeon3D/roms): the 86Box ROM set plus the NVIDIA BIOSes (`roms/video/nvidia/nv3` and `nv4`).
 
 **[NEXT-ADDITIONS.md](Docs/Markdown/NEXT-ADDITIONS.md)** lists every addition over upstream 86Box in one table, with its status (working, partly working, experimental) and its known bugs.
 
@@ -56,8 +54,8 @@ Tip: with the **shareware** Quake data GLQuake shows the desktop instead of the 
 * **Modems on COM ports:** Diamond SupraExpress 56e PRO and ELSA MicroLink 56k, with a status bar icon to change the line while the machine runs. The line can be:
   * not connected;
   * a TCP host;
-  * isp-server's telephone network.
-* **isp-server**, a virtual ISP that runs as a program of its own:
+  * Beige ISP's telephone network.
+* **Beige ISP**, a virtual ISP that runs as a program of its own:
   * dial any number and you get PPP and NAT to the host's Internet;
   * guests on it can reach each other;
   * port forwarding;
@@ -66,8 +64,8 @@ Tip: with the **shareware** Quake data GLQuake shows the desktop instead of the 
   * on Windows, a log window that minimizes to the notification area (no console window).
   * real accounts with PAP, CHAP-MD5, MS-CHAP, MS-CHAP-2 and CHAP-SHA1 to SHA3-512, MPPE encryption, MPPC/Deflate/BSD-Compress/Predictor-1 compression, WINS and Multilink;
   * a status page in tabs (status, phone, port forwards, settings, log, users) with logins for hosting it;
-  * Linux, macOS and Docker (`xeon3d/beige-isp`) builds too: it lives in `isp-server/` and also builds on its own there.
-* **Telephone numbers:** every VM's modem gets a number on isp-server's exchange, and VMs can call each other.
+  * Linux, macOS and Docker (`xeon3d/beige-isp`) builds too: it lives in `beigeisp/` and also builds on its own there.
+* **Telephone numbers:** every VM's modem gets a number on Beige ISP's exchange, and VMs can call each other.
   * A call rings the other modem, with caller ID; ATA or auto-answer picks it up, and the two modems connect byte for byte.
   * BUSY and NO ANSWER work as on a real line.
   * Any other number reaches the ISP.
@@ -81,7 +79,7 @@ Tip: with the **shareware** Quake data GLQuake shows the desktop instead of the 
     * busy and silence detection;
     * full duplex.
   * Every modem also has a **phone beside it**, which is the host's microphone and speakers. Pick it up from the modem menu to answer, call a number, or join the guest's call.
-  * isp-server's page has a **phone** of its own, so you can call a VM from the browser.
+  * Beige ISP's page has a **phone** of its own, so you can call a VM from the browser.
 
 ### PC Cards (PCMCIA)
 * A Cirrus CL-PD6722 controller with two sockets, and cards you can insert and remove while the machine runs, from a PC Card icon in the status bar.

@@ -20,12 +20,10 @@ add_library(dev OBJECT
     access_bus.c
     ast_nvr.c
     ast_readout.c
-    bugger.c
     cartridge.c
     cassette.c
     clock_ics9xxx.c
     dell_jumper.c
-    hasp.c
     hwm.c
     hwm_gl518sm.c
     hwm_lm75.c
@@ -87,7 +85,6 @@ add_library(dev OBJECT
     mouse_serial.c
     mouse_upc.c
     nec_mate_unk.c
-    novell_cardkey.c
     guest_tools.c
     pci_bridge.c
     phoenix_486_jumper.c
@@ -101,7 +98,6 @@ add_library(dev OBJECT
     smbus_sis5595.c
     tandy_clkmouse.c
     tulip_jumper.c
-    unittester.c
     zenith_scratchpad.c
     lightpen_pxl380.c
 )

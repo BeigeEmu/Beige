@@ -30,7 +30,7 @@
  *          host configured, dialling any number opens a TCP connection to it
  *          and the modem becomes a transparent pipe -- what a guest PPP
  *          stack wants.  Beige: or the line is the telephone network
- *          of isp-server (isp-server/): the modem has a number, other
+ *          of Beige ISP (beigeisp/): the modem has a number, other
  *          modems can ring it (RING, caller ID, ATA or S0), it can ring
  *          them, and any other number reaches the ISP -- PPP and the host's
  *          Internet.  A call takes as long as a real one: dial tone, the
@@ -105,7 +105,7 @@ char_modem_log(void *priv, const char *fmt, ...)
 enum { /* what is on the other side of the RJ11 */
        MODEM_LINE_DEAD  = 0, /* nothing: dialling fails the way it would */
        MODEM_LINE_TCP   = 1, /* a TCP host stands in for the whole PSTN */
-       /* Beige: isp-server's telephone exchange.  (For a day 2 was an
+       /* Beige: Beige ISP's telephone exchange.  (For a day 2 was an
           ISP built into the emulator; the exchange still reaches the ISP
           with any number that is no modem's, so such a configuration works
           as it did.) */
@@ -117,7 +117,7 @@ enum { /* what is on the other side of the RJ11 */
 #define RING_PERIOD_MS    6000   /* a ring every six seconds...       */
 #define RING_ON_MS        2000   /* ...two of them ringing (RI on)     */
 #define RING_GIVE_UP_MS   130000 /* the exchange gives up at 120 s     */
-#define EXCHANGE_RETRY_MS 3000   /* isp-server not there: try again    */
+#define EXCHANGE_RETRY_MS 3000   /* Beige ISP not there: try again     */
 
 enum { /* the modem's line to the exchange */
        PHONE_OFF = 0,
@@ -986,7 +986,7 @@ modem_phone_poll(modem_t *dev)
                     continue;
                 }
                 if ((r == 0) || !wouldblock)
-                    modem_phone_unplug(dev, now + EXCHANGE_RETRY_MS); /* isp-server went away */
+                    modem_phone_unplug(dev, now + EXCHANGE_RETRY_MS); /* Beige ISP went away */
                 break;
             }
             break;

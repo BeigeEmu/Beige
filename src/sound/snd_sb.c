@@ -5652,6 +5652,9 @@ sb_pro_compat_init(UNUSED(const device_t *info))
 
     sb->mixer_enabled = 1;
     sound_add_handler(sb_get_buffer_sbpro, sb);
+    /* Beige: the DSP records the host's input, as on the SB Pro cards. */
+    sound_in_add_handler(sb_put_buffer_sbpro, sb);
+    sound_in_start_input();
     if (sb->opl_enabled)
         music_add_handler(sb_get_music_buffer_sbpro, sb);
 
@@ -7229,6 +7232,9 @@ ess_solo1_legacy_init(void)
 
     sound_add_handler(sb_get_buffer_ess, ess);
     music_add_handler(sb_get_music_buffer_ess, ess);
+    /* Beige: the legacy DSP records too, as the other ESS AudioDrives do. */
+    sound_in_add_handler(ess_put_buffer, ess);
+    sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
 
     ess->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));
@@ -7236,6 +7242,25 @@ ess_solo1_legacy_init(void)
     sb_dsp_set_mpu(&ess->dsp, ess->mpu);
 
     ess->gameport = gameport_add(&gameport_pnp_device);
+
+    /* Beige: the record level table ess_put_buffer() uses (B4h), made as
+       the other ESS inits make it. */
+    for (int c = 0; c < 16; c++) {
+        double attenuation = -6.0;
+
+        if (c & 0x01)
+            attenuation += 1.5;
+        if (c & 0x02)
+            attenuation += 3.0;
+        if (c & 0x04)
+            attenuation += 6.0;
+        if (c & 0x08)
+            attenuation += 12.0;
+
+        attenuation = pow(10, attenuation / 10);
+
+        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+    }
 
     sb_dsp_setaddr(&ess->dsp, 0);
     sb_dsp_setirq(&ess->dsp, 0);

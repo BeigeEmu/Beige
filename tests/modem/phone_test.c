@@ -1,5 +1,5 @@
 /*
- * Beige: modems calling each other over isp-server's telephone network.
+ * Beige: modems calling each other over Beige ISP's telephone network.
  * Two real modems (src/char/char_modem.c) with real sockets
  * (win_netsocket.c / unix_netsocket.c), the real exchange (isp_srv.c)
  * started in-process; the guests are this test, typing AT commands into the
@@ -367,7 +367,7 @@ main(void)
     if (isp_srv_start(&cfg) != 0)
         return 1;
     snprintf(cfg_exchange, sizeof(cfg_exchange), "127.0.0.1:%d", cfg.port);
-    printf("== two modems on isp-server's telephone network (exchange on %s) ==\n", cfg_exchange);
+    printf("== two modems on Beige ISP's telephone network (exchange on %s) ==\n", cfg_exchange);
 
     cfg_instance = 2;
     snprintf(cfg_number, sizeof(cfg_number), "555-0101");
@@ -472,7 +472,7 @@ main(void)
 
         while (registered(&B, nb, sizeof(nb)) && ((int32_t) (ppp_client_ms() - until) < 0))
             pump(20);
-        check("isp-server stops: COM3 has no number", !registered(&B, nb, sizeof(nb)));
+        check("Beige ISP stops: COM3 has no number", !registered(&B, nb, sizeof(nb)));
     }
     cfg.port = atoi(strchr(cfg_exchange, ':') + 1);
     if (isp_srv_start(&cfg) == 0)

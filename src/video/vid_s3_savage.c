@@ -3674,11 +3674,14 @@ s3_savage_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, vo
             dev->pci_regs[0x3c] = val;
             break;
 
+        /* Beige: the AGP command register takes only what the status
+           register offers (AGP 2.0 6.1.10: reserved and unimplemented fields
+           read 0) -- 1x and 2x; no 4G (5) nor sideband (9). */
         case 0x88:
-            dev->pci_regs[0x88] = val & 0x27;
+            dev->pci_regs[0x88] = val & 0x03;
             break;
         case 0x89:
-            dev->pci_regs[0x89] = val & 0x03;
+            dev->pci_regs[0x89] = val & 0x01;
             break;
         case 0x8b:
         case 0xe1:
