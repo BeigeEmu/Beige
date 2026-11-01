@@ -688,7 +688,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   at 48 kHz, Win2000 WDM 5.12, VRA rates from DOS), AdLib Gold, Sensation
   (TANDYMMA.DRV), PS/1 and Covox from DOS (IBM's Win 3.1 driver cannot record). Known playback bugs
   found on the way, also on the old code: some AdLib Gold 12-bit DMA playback, Sensation playback under
-  TANDYMMA.DRV, CMI fragment-boundary glitches.
+  TANDYMMA.DRV, CMI fragment-boundary glitches. VIA SGD: a block's count is in bytes and need not be
+  a multiple of 4 (the last transfer moves only what is left; whole dwords lost 1-3 samples per block at
+  44.1 kHz mono/8-bit under Win2000). VRA under Windows: VIA's Win98 VxD 1.03 never sets VRA (48 kHz,
+  converts itself, exact); WDM 5.12 sets it only on a codec with VRA (not the VA-503A's WM9701A) and
+  then records 8/11.025/22.05/44.1/48 kHz exact; other rates (and all but 44.1/48 on the WM9701A) go
+  through kmixer from 48 kHz and come out at the nearest 300 Hz -- guest-side, not the emulator.
 - Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
   build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
   resvg-py) draws it and writes every copy -- the Windows .ico files, macOS .icns, Linux PNGs and the VM
