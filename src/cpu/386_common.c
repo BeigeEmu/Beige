@@ -85,6 +85,15 @@ int smm_in_hlt  = 0;
 int smi_block   = 0;
 int cpu_halted  = 0;
 
+/* Beige: ACPI clock control, see cpu.h. */
+int      cpu_stpclk          = 0;
+int      cpu_throttle_run    = 0;
+int      cpu_throttle_period = 8;
+int      cpu_throttle_break  = 0;
+uint32_t cpu_stpclk_count[2] = { 0, 0 };
+uint64_t cpu_stpclk_cycles   = 0;
+uint64_t cpu_throttle_cycles = 0;
+
 /* RSM restarted a HLT and a latched SMI is about to be entered. */
 static int smm_rsm_restart = 0;
 

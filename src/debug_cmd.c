@@ -39,6 +39,8 @@
  *                                  guest's text is logged), "buttons mask" (1 left, 2 right),
  *                                  "files a|b" / "drag a|b" / "drop" / "dragleave"
  *                                  (stand-in host files), "state"
+ *                 cstate           the ACPI clock control: C2/C3 entries, cycles spent
+ *                                  stopped and throttled, the throttling now
  *
  *               Each command is logged ("debug_cmd: ..."), so a test can wait
  *               for the file to vanish and then read the log.
@@ -654,6 +656,14 @@ debug_cmd_run(char *line)
         guest_tools_debug(arg);
     else if (!strcmp(line, "log"))
         always_log("debug_cmd: %s\n", arg);
+    else if (!strcmp(line, "cstate"))
+        always_log("debug_cmd: cstate C2 %u C3 %u stopped %llu cycles, throttled %llu cycles, "
+                   "%s, throttle %i/%i%s, tsc %llu\n",
+                   cpu_stpclk_count[0], cpu_stpclk_count[1],
+                   (unsigned long long) cpu_stpclk_cycles, (unsigned long long) cpu_throttle_cycles,
+                   cpu_stpclk ? "stopped" : "running", cpu_throttle_run ? cpu_throttle_run : cpu_throttle_period,
+                   cpu_throttle_period, cpu_throttle_break ? " until a break event" : "",
+                   (unsigned long long) tsc);
     else if (line[0])
         always_log("debug_cmd: unknown command \"%s\"\n", line);
 }
