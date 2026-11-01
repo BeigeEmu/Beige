@@ -755,7 +755,7 @@ real folder first copies the ROMs the shared set lacks into the clone (uncommitt
 gives up the folder for the junction; a file that differs keeps the folder and is reported. When it
 copied ROMs, tell the Beige-roms session (ground rules). It also removes every CD/DVD and floppy
 image from a rig's `beige.cfg` (`cdrom_NN_image_path`/`_iso_path`, `fdd_NN_fn` and their
-`_image_history_NN`; the drives stay); a `Work-Rigs\` rig keeps the paths listed in its
+`_image_history_NN`; the drives stay); a rig anywhere under `Work-Rigs\` (also `Work-Rigs\<work>\<rig>`) keeps the paths listed in its
 `.stage-keep-images`. A development build gives every rig a `Beige-Debug.bat` (removed for a
 release build): it starts the rig with `--logfile beige.log`, `BEIGE_DEBUG_CMD=debug_cmd.txt` and
 `--automation tcp:<port>` (47000 + cksum of the rig's name mod 1000, in the file; token in the rig's
