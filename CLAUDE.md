@@ -698,9 +698,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   at 92Ch, pause flag set by request 40h/999 at 177Fh) with ~1 KB still queued, and its close (0DFCh)
   then waits for FIFO Empty before restarting anything -- Windows hung at Exit Windows; the POST writes 0
   then 32 bytes and fails if the FIFO reads empty, so it is the write that empties it, not the stopped
-  timer. The chime's last ~0.1 s is cut, as the driver's pause implies. Known playback bugs
-  found on the way, also on the old code: some AdLib Gold 12-bit DMA playback, Sensation playback under
-  TANDYMMA.DRV, CMI fragment-boundary glitches. VIA SGD: a block's count is in bytes and need not be
+  timer. The chime's last ~0.1 s is cut, as the driver's pause implies. MMA playback (AdLib Gold
+  and Sensation, decoder `mma_play_decode()` in `snd_ymz263b.c`): format 0 (8-bit) is signed on the
+  AdLib Gold and offset binary on the Sensation (`mma_rec_t.offset8`: Tandy's driver sends 8-bit WAV
+  data as it is, the Gold's sends 00h as silence); format 1 is decoded; the FIFO flag level is
+  (7 - level) * 16 for playback too (SDTK) and the flag is a latch only a status read clears (cleared
+  on refill, IRQ 5 could fall before the CPU took it and TANDYMMA.DRV waited for ever); DMA refills the
+  FIFO while it has room and an empty FIFO no longer stops the channel. The Sensation's MB87077 mixer
+  resets every channel to 0 dB, enabled (code 3Fh; gains 10^(dB/20)) -- Tandy's driver only reads a
+  volume back to unmute it, so the old muted, code-0 reset left wave at -63 dB. CMI8x38: the playback
+  fragment interrupt comes from the codec side, as frames leave the FIFO (`cmi8x38_codec_frames()`),
+  not when the bus master fetches a fragment's end a FIFO earlier (the VxD then refilled the half just
+  begun: clicks); 84h-87h/8Ch-8Fh read frames left - 1 at the bus master and codec. VIA SGD: a block's count is in bytes and need not be
   a multiple of 4 (the last transfer moves only what is left; whole dwords lost 1-3 samples per block at
   44.1 kHz mono/8-bit under Win2000). VRA under Windows: VIA's Win98 VxD 1.03 never sets VRA (48 kHz,
   converts itself, exact); WDM 5.12 sets it only on a codec with VRA (not the VA-503A's WM9701A) and
