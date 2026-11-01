@@ -6,19 +6,23 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          Beige: Yamaha YMZ263B (MMA) recording helpers, shared by the
- *          AdLib Gold and the Tandy Sensation/VIS audio.
+ *          Beige: Yamaha YMZ263B (MMA) recording helpers and the playback
+ *          data formats, shared by the AdLib Gold and the Tandy
+ *          Sensation/VIS audio.
  *
  *          Rates (register 9 FREQ): 44.1, 22.05, 11.025 and 7.35 kHz in PCM
  *          mode; ADPCM halves them (22.05 down to 5.5125 kHz). Formats
  *          (register 0Ch DATA FMT, AdLib Gold SDTK manual): 0 is the 8 MSBs
- *          of the 12-bit sample in one byte; 1 is the 8 LSBs, then the 4
- *          MSBs sign-extended; 2 is the 4 LSBs in the high nibble, then the
- *          8 MSBs (a 16-bit word); in ADPCM mode each byte holds two 4-bit
- *          codes, the first in the high nibble. FIFO level (FIFO INT): the
- *          record flag rises when more than (7 - level) * 16 bytes wait --
- *          the SDTK's wave driver uses level 3 to be told "when more than
- *          64 bytes" are in the FIFO.
+ *          of the 12-bit sample in one byte, offset binary (80h is 0; Tandy's
+ *          Windows driver sends 8-bit WAV data as it is); 1 is the 8 LSBs,
+ *          then the 4 MSBs sign-extended; 2 is the 4 LSBs in the high nibble,
+ *          then the 8 MSBs (a 16-bit word); in ADPCM mode each byte holds two
+ *          4-bit codes, the first in the high nibble. FIFO level (FIFO INT):
+ *          the record flag rises when more than (7 - level) * 16 bytes wait,
+ *          the play flag when fewer than that are left -- the SDTK's wave
+ *          driver uses level 3 to be told "when more than 64 bytes" are in
+ *          the FIFO when recording, level 5 for "less than 32 bytes" when
+ *          playing, and level 7 for "0 bytes" (no flag) while it fills it.
  */
 #include <math.h>
 #include <stdint.h>
@@ -132,6 +136,33 @@ mma_rec_unit(uint8_t reg9, uint8_t regc)
     return (regc & 0x60) ? 2 : 1;
 }
 
+int
+mma_play_bytes(uint8_t regc)
+{
+    const int fmt = (regc >> 5) & 3;
+
+    return ((fmt == 1) || (fmt == 2)) ? 2 : 1;
+}
+
+int16_t
+mma_play_decode(uint8_t regc, uint8_t b0, uint8_t b1)
+{
+    int s12;
+
+    switch ((regc >> 5) & 3) {
+        case 1: /* 8 LSBs, then the 4 MSBs sign-extended */
+            s12 = b0 | ((b1 & 0x0f) << 8);
+            if (s12 & 0x800)
+                s12 -= 0x1000;
+            return (int16_t) (s12 * 16);
+        case 2: /* 4 LSBs in the high nibble, then the 8 MSBs */
+            return (int16_t) ((b1 << 8) | (b0 & 0xf0));
+
+        default: /* 0 (and the invalid 3): the 8 MSBs, offset binary */
+            return (int16_t) ((b0 - 0x80) * 256);
+    }
+}
+
 void
 mma_rec_adpcm_reset(mma_rec_t *rec, int ch)
 {
@@ -218,8 +249,8 @@ mma_rec_encode(mma_rec_t *rec, int ch, int sample, uint8_t reg9, uint8_t regc, u
             out[1] = (s12 >> 4) & 0xff;
             return 2;
 
-        default: /* 0 (and the invalid 3): the 8 MSBs */
-            out[0] = (s12 >> 4) & 0xff;
+        default: /* 0 (and the invalid 3): the 8 MSBs, offset binary */
+            out[0] = ((s12 >> 4) & 0xff) ^ 0x80;
             return 1;
     }
 }
