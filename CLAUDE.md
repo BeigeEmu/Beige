@@ -668,6 +668,27 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
   debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB).
+- Audio input (2026-11-01): every sound device whose real hardware could record takes the host's input
+  (`sound_in_add_handler()`, host capture opened by `sound_in_start_input()` -- only while recording where
+  the card allows -- and `DEVICE_AUDIO_IN` on the device, or on a board's internal sound device, else
+  Settings greys out "Enable audio input"). automation `audio tone <hz> [<dBFS>]` puts a sine in place of
+  the host's input, for tests without a microphone. Recording cards resample the host's frames to their
+  ADC rate with 40 ms in hand (the AudioPCI's scheme, aabb193fc). Added on top of upstream's cards:
+  ES137x record channel; CMI8338/8738 native ADC channels (CHADC; counts are sample frames, which also
+  fixed 8-bit/mono playback running 2-4x past its buffer); ESS Solo-1 Audio 1 record through its DDMA
+  controller (bytes land one past the DDMA address, as ESS's driver and Linux read them) and its legacy
+  DSP; VIA 686 AC'97 record SGD (codec 32h is VRA's; codecs without a rate range take 8-48 kHz) and the
+  686's/CS423x's SB Pro core; AdLib Gold and Tandy Sensation YMZ263B (MMA) record, shared in
+  `snd_ymz263b.c` (the Gold's control registers 13h/14h now hold IRQ/DMA as the SDK reads them); IBM PS/1
+  Audio Card ADC (its FIFO timer runs reload + 1 us, as documented); Covox Voice Master Key (a read of the
+  DAC port returns the last conversion and starts the next). No ADC on the real Covox Sound Master or Sound
+  Master Plus, nor on the GUS ACE, AdLib, CMS, IMFC, SSI-2001 and the other DAC/FM-only cards. Verified
+  with tones recorded and played back: CMI (Win98 SE VxD, Win2000 WDM), Solo-1 (Win2000 inbox; ESS's
+  Win98 driver saves spliced WAVs every 62 ms although the DMA ring is exact -- open), VIA (Win98 SE VxD
+  at 48 kHz, Win2000 WDM 5.12, VRA rates from DOS), AdLib Gold, Sensation
+  (TANDYMMA.DRV), PS/1 and Covox from DOS (IBM's Win 3.1 driver cannot record). Known playback bugs
+  found on the way, also on the old code: some AdLib Gold 12-bit DMA playback, Sensation playback under
+  TANDYMMA.DRV, CMI fragment-boundary glitches.
 - Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
   build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
   resvg-py) draws it and writes every copy -- the Windows .ico files, macOS .icns, Linux PNGs and the VM
