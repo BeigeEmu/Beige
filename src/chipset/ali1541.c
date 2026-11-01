@@ -352,7 +352,9 @@ ali1541_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *pr
             break;
 
         case 0x12:
-            dev->pci_conf[0x12] = (val & 0xc0);
+            /* Beige: bits 21:20 too, for the 1 and 2 MB apertures (the size
+               masks the rest). */
+            dev->pci_conf[0x12] = (val & 0xf0);
             ali1541_mask_bar(dev);
             break;
         case 0x13:

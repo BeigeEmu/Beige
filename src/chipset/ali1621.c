@@ -274,7 +274,9 @@ ali1621_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *pr
 
     switch (addr) {
         case 0x04:
-            dev->pci_conf[addr] = val & 0x01;
+            /* Beige: Memory Space Enable is read-write, bit 2 is fixed at 1 and
+               bit 0 reserved (M1621 datasheet, CR_CMD, default 0006h). */
+            dev->pci_conf[addr] = (val & 0x02) | 0x04;
             break;
         case 0x05:
             dev->pci_conf[addr] = val & 0x01;
@@ -289,16 +291,14 @@ ali1621_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *pr
             break;
 
         case 0x12:
-            dev->pci_conf[0x12] = (val & 0xc0);
+            /* Beige: bits 21:20 too, for the 1 and 2 MB apertures (the size
+               masks the rest). */
+            dev->pci_conf[0x12] = (val & 0xf0);
             ali1621_mask_bar(dev);
             break;
         case 0x13:
             dev->pci_conf[0x13] = val;
             ali1621_mask_bar(dev);
-            break;
-
-        case 0x34:
-            dev->pci_conf[addr] = val;
             break;
 
         case 0x40:
