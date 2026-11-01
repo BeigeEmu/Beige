@@ -155,7 +155,7 @@ ddma_reg_write(uint16_t addr, uint8_t val, void *priv)
 
     switch (addr & 0x0f) {
         case 0x00:
-            dma[ch].ab =(dma[ch].ab & 0xffff00) | val;
+            dma[ch].ab = (dma[ch].ab & 0xffff00) | val;
             dma[ch].ac = dma[ch].ab;
             break;
         case 0x01:
