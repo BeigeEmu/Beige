@@ -693,9 +693,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   calls (no near call, no relocation), so IRQ 7 stays masked and Sound Recorder sits at 0.00 s; IBM's
   README lists every record format as "NO" and PS1.INI ships `[WAVEIN] CHANNELS=0`. A write to the PS/1's
   FIFO reload (203h) no longer restarts the running timer (the driver rewrites it faster than it
-  overflows: the FIFO never drained). Open: Windows still hangs at exit with that driver -- after the
-  exit chime the DLL stops the timer (203h = 0, 0FD4h) with ~1.3 KB still in the FIFO and its close
-  (0DFCh) waits for FIFO Empty for ever (the Technical Reference says reload 0 stops the timer). Known playback bugs
+  overflows: the FIFO never drained). A write of 0 there stops the timer and empties the FIFO (not
+  documented; inferred): after the exit chime the DLL pauses the stream from its timer callback (203h = 0
+  at 92Ch, pause flag set by request 40h/999 at 177Fh) with ~1 KB still queued, and its close (0DFCh)
+  then waits for FIFO Empty before restarting anything -- Windows hung at Exit Windows; the POST writes 0
+  then 32 bytes and fails if the FIFO reads empty, so it is the write that empties it, not the stopped
+  timer. The chime's last ~0.1 s is cut, as the driver's pause implies. Known playback bugs
   found on the way, also on the old code: some AdLib Gold 12-bit DMA playback, Sensation playback under
   TANDYMMA.DRV, CMI fragment-boundary glitches. VIA SGD: a block's count is in bytes and need not be
   a multiple of 4 (the last transfer moves only what is left; whole dwords lost 1-3 samples per block at
