@@ -104,7 +104,7 @@
 #define MACHINE_NIC_PRI           0x0000000000040000ULL /* sys has int pri NIC */
 #define MACHINE_NIC_SEC           0x0000000400000000ULL /* sys has int sec NIC */
 /* Feature flags for advanced devices. */
-#define MACHINE_APM               0x0000000000080000ULL /* sys has APM */
+/* 0x0000000000080000ULL was MACHINE_APM, which nothing tested. */
 #define MACHINE_ACPI              0x0000000000100000ULL /* sys has ACPI */
 #define MACHINE_PCI_INTERNAL      0x0000000000200000ULL /* sys has only internal PCI */
 #define MACHINE_AGP_INTERNAL      0x0000000000400000ULL /* sys has only internal AGP */

@@ -589,6 +589,20 @@ extern int smi_block;
 /* The processor stopped in HLT, its PC on the HLT (opHLT): an interrupt
    taken from there returns past it. */
 extern int cpu_halted;
+/* Beige: the chipset's ACPI clock control (acpi.c).  cpu_stpclk: STPCLK#
+   held by a P_LVL2/P_LVL3 read (C2/C3), no instruction runs until a break
+   event (an interrupt request, NMI or SMI).  cpu_throttle_run: STPCLK#
+   modulated (THT_EN), the processor running cpu_throttle_run parts of every
+   cpu_throttle_period, 0 = not throttled; cpu_throttle_break: a break event
+   ends the throttling (the PIIX4 before the PIIX4E).  The counters are for
+   debug_cmd's "cstate". */
+extern int      cpu_stpclk;
+extern int      cpu_throttle_run;
+extern int      cpu_throttle_period;
+extern int      cpu_throttle_break;
+extern uint32_t cpu_stpclk_count[2];
+extern uint64_t cpu_stpclk_cycles;
+extern uint64_t cpu_throttle_cycles;
 extern int cpu_is_p5(void);
 extern int cpu_init_keeps_state(void);
 

@@ -26,8 +26,6 @@ typedef struct apm_t {
 } apm_t;
 
 /* Global variables. */
-extern const device_t apm_device;
-
 extern const device_t apm_pci_device;
 extern const device_t apm_pci_acpi_device;
 
