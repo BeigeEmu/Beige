@@ -111,20 +111,6 @@ apm_init(const device_t *info)
     return dev;
 }
 
-const device_t apm_device = {
-    .name          = "Advanced Power Management",
-    .internal_name = "apm",
-    .flags         = 0,
-    .local         = 0,
-    .init          = apm_init,
-    .close         = apm_close,
-    .reset         = NULL,
-    .available     = NULL,
-    .speed_changed = NULL,
-    .force_redraw  = NULL,
-    .config        = NULL
-};
-
 const device_t apm_pci_device = {
     .name          = "Advanced Power Management (PCI)",
     .internal_name = "apm_pci",
