@@ -1233,6 +1233,21 @@ lpt_copy_host_state(lpt_t *dst, const lpt_t *src)
     dst->char_timer     = src->char_timer;
 }
 
+/* Copy what the Super I/O or the machine sets up through lpt_port_setup(), lpt_port_irq(),
+   lpt_port_dma() and the lpt_set_*() calls, except the address, which needs its I/O handlers. */
+static void
+lpt_copy_config_state(lpt_t *dst, const lpt_t *src)
+{
+    dst->irq              = src->irq;
+    dst->dma              = src->dma;
+    dst->ext              = src->ext;
+    dst->epp              = src->epp;
+    dst->ecp              = src->ecp;
+    dst->lv2              = src->lv2;
+    dst->output_enabled   = src->output_enabled;
+    dst->cfg_regs_enabled = src->cfg_regs_enabled;
+}
+
 void
 lpt_port_zero(lpt_t *dev)
 {
@@ -1282,9 +1297,8 @@ lpt_close(void *priv)
 static void
 lpt_reset(void *priv)
 {
-    lpt_t *dev = (lpt_t *) priv;
-    /* Beige: the port's wiring as its owner left it (see below). */
-    const lpt_t wired = *dev;
+    lpt_t      *dev = (lpt_t *) priv;
+    const lpt_t cfg = *dev;
 
     if (lpt_ports[dev->id].enabled)
         if (timer_is_enabled(&dev->fifo_out_timer))
@@ -1323,29 +1337,24 @@ lpt_reset(void *priv)
 
     const lpt_t *init = lpt_ports[dev->id].lpt_init;
     if (init != NULL) {
-        /* Go back to the registers the port had after init, and to its I/O handlers,
-           which lpt_port_zero() removed. */
+        /* Go back to the registers the port had after init. Keep the address, IRQ, DMA and
+           modes it had before the reset, and set its I/O handlers up again, which
+           lpt_port_zero() removed. Those belong to the Super I/O, which resets them itself if
+           it has a reset. One that has none would otherwise find a port that it disabled
+           decoding the init address again. */
         lpt_t temp = *dev;
 
         memcpy(dev, init, sizeof(lpt_t));
         lpt_copy_host_state(dev, &temp);
+        lpt_copy_config_state(dev, &cfg);
 
-        /* Beige: but keep the address, IRQ, DMA and modes the port had before the
-           reset: those are its owner's -- a Super I/O sets them, and may have just turned
-           the port off in its own reset, which runs first (the W83877's does). Put back at
-           init's 378h, the port answered there while the Super I/O had it off, and the AOpen
-           AX59Pro's Award BIOS stopped at every boot on "Conflict I/O Ports : 378". A port
-           without an owner never changes them, so for it this is init's wiring. */
-        dev->irq           = wired.irq;
-        dev->dma           = wired.dma;
-        dev->ext           = wired.ext;
-        dev->epp           = wired.epp;
-        dev->ecp           = wired.ecp;
-        dev->lv2           = wired.lv2;
-        dev->cnfgb_readout = wired.cnfgb_readout;
+        /* Beige: the CNFGB readout is the Super I/O's too. (Before upstream's fix above, the
+           AOpen AX59Pro's Award BIOS stopped on "Conflict I/O Ports : 378": its W83877 turns
+           the port off in its own reset, which runs first.) */
+        dev->cnfgb_readout = cfg.cnfgb_readout;
 
         dev->addr = 0xffff;
-        lpt_port_setup(dev, wired.addr);
+        lpt_port_setup(dev, cfg.addr);
     }
 }
 
