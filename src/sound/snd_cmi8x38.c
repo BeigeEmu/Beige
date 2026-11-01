@@ -68,7 +68,7 @@ typedef struct cmi8x38_dma_t {
     uint32_t fifo_end;
     int32_t  frame_count_dma;
     int32_t  frame_count_fragment;
-    int32_t  sample_count_out;
+    uint8_t  half_pair; /* Beige: five channels, 2.5 longwords a frame */
     uint8_t  fifo[256];
     uint8_t  restart;
 
@@ -87,13 +87,12 @@ typedef struct cmi8x38_dma_t {
 
     /* Beige: the channel as a recording (ADC) channel. Each tick of the
        poll timer makes one sample frame from the host's input (read from
-       the device's in_ring at in_rd), packed into longwords for memory. */
+       the device's in_ring at in_rd), written to memory a byte at a time. */
     uint8_t  record_enabled;
     double   rate;
     uint32_t in_rd;
     double   in_frac;
     int      in_primed;
-    uint32_t adc_word;
     int      adc_bytes;
     uint8_t  irq_pending;
 
@@ -636,7 +635,6 @@ cmi8x38_record_start(cmi8x38_dma_t *dma)
     dma->in_rd          = dev->in_started ? dev->in_wr : 0;
     dma->in_frac        = 0.0;
     dma->in_primed      = 0;
-    dma->adc_word       = 0;
     dma->adc_bytes      = 0;
     dma->irq_pending    = 0;
     cmi8x38_adc_input(dev);
@@ -734,36 +732,19 @@ cmi8x38_read(uint16_t addr, void *priv)
             ret = dev->dma[(addr & 0x78) >> 3].sample_ptr >> 24;
             break;
 
-        /* Beige: a recording channel's current count reads as the base count
-           does, one less than the frames left (the Linux driver's pointer is
-           the size less (count + 1)). The VxD driver picks the buffer half to
-           copy by it at the fragment interrupt. Playback keeps its own count. */
-        case 0x84:
-        case 0x8c:
+        /* Beige: the current counts read as the base counts are written, one
+           less than the frames left: bits 15:0 at the bus master (the Linux
+           driver's pointer is the size less (count + 1)), bits 31:16 at the
+           codec, in the fragment. The VxD driver picks the buffer half to
+           fill or copy by the bus master's count at the fragment interrupt. */
+        case 0x84 ... 0x87:
+        case 0x8c ... 0x8f:
             {
                 const cmi8x38_dma_t *dma = &dev->dma[(addr & 0x78) >> 3];
+                const int32_t        cnt = (addr & 0x02) ? dma->frame_count_fragment : dma->frame_count_dma;
 
-                ret = dma->record_enabled ? (dma->frame_count_dma - 1) : dma->frame_count_dma;
+                ret = ((cnt > 0) ? (cnt - 1) : 0) >> ((addr & 0x01) << 3);
             }
-            break;
-
-        case 0x85:
-        case 0x8d:
-            {
-                const cmi8x38_dma_t *dma = &dev->dma[(addr & 0x78) >> 3];
-
-                ret = (dma->record_enabled ? (dma->frame_count_dma - 1) : dma->frame_count_dma) >> 8;
-            }
-            break;
-
-        case 0x86:
-        case 0x8e:
-            ret = dev->dma[(addr & 0x78) >> 3].sample_count_out >> 2;
-            break;
-
-        case 0x87:
-        case 0x8f:
-            ret = dev->dma[(addr & 0x78) >> 3].sample_count_out >> 10;
             break;
 
         default:
@@ -811,21 +792,32 @@ cmi8x38_write(uint16_t addr, uint8_t val, void *priv)
 
         case 0x02:
             /* Reset or start DMA channels if requested. */
-            dev->io_regs[addr] = val & 0x0f;
-            for (int i = 0; i < (sizeof(dev->dma) / sizeof(dev->dma[0])); i++) {
-                if (val & (0x04 << i)) {
-                    /* Reset DMA channel. */
-                    dev->io_regs[addr] &= ~(0x01 << i); /* clear enable */
-                    dev->io_regs[0x10] &= ~(0x01 << i); /* clear interrupt */
+            {
+                const uint8_t old = dev->io_regs[addr];
 
-                    /* Reset Sound Blaster as well when resetting channel 0. */
-                    if ((i == 0) && (dev->sb->dsp.sb_8_enable || dev->sb->dsp.sb_16_enable || dev->sb->dsp.sb_irq8 || dev->sb->dsp.sb_irq16))
-                        dev->sb->dsp.sb_8_enable = dev->sb->dsp.sb_16_enable = dev->sb->dsp.sb_irq8 = dev->sb->dsp.sb_irq16 = 0;
-                } else if (val & (0x01 << i)) {
-                    /* Start DMA channel. */
-                    cmi8x38_log("CMI8x38: DMA %d trigger\n", i);
-                    dev->dma[i].restart = 1;
-                    cmi8x38_dma_process(&dev->dma[i]);
+                dev->io_regs[addr] = val & 0x0f;
+                for (int i = 0; i < (sizeof(dev->dma) / sizeof(dev->dma[0])); i++) {
+                    if (val & (0x04 << i)) {
+                        /* Reset DMA channel. */
+                        dev->io_regs[addr] &= ~(0x01 << i); /* clear enable */
+                        dev->io_regs[0x10] &= ~(0x01 << i); /* clear interrupt */
+
+                        /* Beige: and its FIFO. */
+                        dev->dma[i].fifo_pos = dev->dma[i].fifo_end = 0;
+
+                        /* Reset Sound Blaster as well when resetting channel 0. */
+                        if ((i == 0) && (dev->sb->dsp.sb_8_enable || dev->sb->dsp.sb_16_enable || dev->sb->dsp.sb_irq8 || dev->sb->dsp.sb_irq16))
+                            dev->sb->dsp.sb_8_enable = dev->sb->dsp.sb_16_enable = dev->sb->dsp.sb_irq8 = dev->sb->dsp.sb_irq16 = 0;
+                    } else if ((val & (0x01 << i)) && !(old & (0x01 << i))) {
+                        /* Start DMA channel. Beige: only when it was off: Linux
+                           writes both channels' enables at once, and starting
+                           one channel restarted the other from its base. What
+                           its FIFO still held of an earlier run is dropped. */
+                        cmi8x38_log("CMI8x38: DMA %d trigger\n", i);
+                        dev->dma[i].restart  = 1;
+                        dev->dma[i].fifo_pos = dev->dma[i].fifo_end = 0;
+                        cmi8x38_dma_process(&dev->dma[i]);
+                    }
                 }
             }
 
@@ -1025,9 +1017,11 @@ cmi8x38_write(uint16_t addr, uint8_t val, void *priv)
         case 0x84 ... 0x85:
         case 0x8c ... 0x8d:
             dev->io_regs[addr]                           = val;
-            dev->dma[(addr & 0x78) >> 3].frame_count_dma = dev->dma[(addr & 0x78) >> 3].sample_count_out = AS_U16(dev->io_regs[addr & 0xfe]) + 1;
+            dev->dma[(addr & 0x78) >> 3].frame_count_dma = AS_U16(dev->io_regs[addr & 0xfe]) + 1;
             return;
 
+        /* The WDM driver writes the fragment count just after starting the
+           channel: it takes effect at once. */
         case 0x86 ... 0x87:
         case 0x8e ... 0x8f:
             dev->io_regs[addr]                                = val;
@@ -1180,14 +1174,12 @@ cmi8x38_dma_process(void *priv)
     /* Process DMA if it's active, and the FIFO has room or is disabled. */
     uint8_t dma_status = dev->io_regs[0x00] >> dma->id;
     if (!(dma_status & 0x04) && (dma->always_run || ((dma->fifo_end - dma->fifo_pos) <= (sizeof(dma->fifo) - 4)))) {
-        /* Start DMA if requested. */
+        /* Start DMA if requested: the base address and both counts. */
         if (dma->restart) {
-            /* Set up base address and counters.
-               Nothing reads sample_count_out; it's implemented as an assumption. */
-            dma->restart         = 0;
-            dma->sample_ptr      = AS_U32(dev->io_regs[dma->reg]);
-            dma->frame_count_dma = dma->sample_count_out = AS_U16(dev->io_regs[dma->reg | 0x4]) + 1;
-            dma->frame_count_fragment                    = AS_U16(dev->io_regs[dma->reg | 0x6]) + 1;
+            dma->restart              = 0;
+            dma->sample_ptr           = AS_U32(dev->io_regs[dma->reg]);
+            dma->frame_count_dma      = AS_U16(dev->io_regs[dma->reg | 0x4]) + 1;
+            dma->frame_count_fragment = AS_U16(dev->io_regs[dma->reg | 0x6]) + 1;
 
             cmi8x38_log("CMI8x38: Starting DMA %d at %08X (count %04X fragment %04X)\n", dma->id, dma->sample_ptr, dma->frame_count_dma, dma->frame_count_fragment);
         }
@@ -1210,43 +1202,45 @@ cmi8x38_dma_process(void *priv)
         const uint8_t fmt    = (dev->io_regs[0x08] >> (dma->id << 1)) & 0x03;
         const int     frames = 4 >> ((fmt & 0x01) + (fmt >> 1));
 
-        /* Check if the fragment size was reached. */
-        dma->frame_count_fragment -= frames - 1;
-        if (--dma->frame_count_fragment <= 0) {
-            /* Reset fragment counter. */
-            dma->frame_count_fragment = AS_U16(dev->io_regs[dma->reg | 0x6]) + 1;
-#ifdef ENABLE_CMI8X38_LOG
-            if (dma->frame_count_fragment > 1) /* avoid log spam if fragment counting is unused, like on the newer WDM drivers (cmudax3) */
-                cmi8x38_log("CMI8x38: DMA %d fragment size reached at %04X frames left", dma->id, dma->frame_count_dma - 1);
-#endif
-            /* Fire interrupt if requested. */
-            if (dev->io_regs[0x0e] & dma_bit) {
-#ifdef ENABLE_CMI8X38_LOG
-                if (dma->frame_count_fragment > 1)
-                    cmi8x38_log(", firing interrupt\n");
-#endif
-                /* Set channel interrupt flag. */
-                dev->io_regs[0x10] |= dma_bit;
-
-                /* Fire interrupt. */
-                cmi8x38_update_irqs(dev);
-            } else {
-#ifdef ENABLE_CMI8X38_LOG
-                if (dma->frame_count_fragment > 1)
-                    cmi8x38_log("\n");
-#endif
-            }
-        }
-
-        /* Check if the buffer's end was reached. */
-        dma->frame_count_dma -= frames - 1;
-        if (--dma->frame_count_dma <= 0) {
-            dma->frame_count_dma = 0;
+        /* Beige: the bus master's count (the low word of the frame register)
+           wraps to the base as soon as the buffer's last longword is read, so
+           it never reads as past the end. The fragment count is the codec's
+           (the high word): it counts the frames played out of the FIFO, and
+           its interrupt comes from there (cmi8x38_codec_frames()), not from
+           the bus master, which runs a FIFO ahead. Taken at the bus master,
+           the interrupt came with the count right at the fragment's edge,
+           and the VxD driver, picking the half to fill by that count, now
+           and then refilled the half just begun: its first frames played
+           stale, a click at every such fragment. */
+        dma->frame_count_dma -= frames;
+        if (dma->frame_count_dma <= 0) {
             cmi8x38_log("CMI8x38: DMA %d end reached, restarting\n", dma->id);
-
-            /* Restart DMA on the next run. */
-            dma->restart = 1;
+            dma->sample_ptr      = AS_U32(dev->io_regs[dma->reg]);
+            dma->frame_count_dma = AS_U16(dev->io_regs[dma->reg | 0x4]) + 1;
         }
+    }
+}
+
+/* Beige: frames played out of a playback channel's FIFO: the codec's
+   fragment count, and its interrupt. What a stopped channel's FIFO still
+   plays counts for nothing. */
+static void
+cmi8x38_codec_frames(cmi8x38_dma_t *dma, int n)
+{
+    cmi8x38_t    *dev     = dma->dev;
+    const uint8_t dma_bit = 0x01 << dma->id;
+
+    if (!(dev->io_regs[0x02] & dma_bit))
+        return;
+
+    dma->frame_count_fragment -= n;
+    if (dma->frame_count_fragment > 0)
+        return;
+
+    dma->frame_count_fragment = AS_U16(dev->io_regs[dma->reg | 0x6]) + 1;
+    if (dev->io_regs[0x0e] & dma_bit) {
+        dev->io_regs[0x10] |= dma_bit;
+        cmi8x38_update_irqs(dev);
     }
 }
 
@@ -1333,7 +1327,7 @@ cmi8x38_record_reload(cmi8x38_dma_t *dma)
     const cmi8x38_t *dev = dma->dev;
 
     dma->sample_ptr           = AS_U32(dev->io_regs[dma->reg]);
-    dma->frame_count_dma      = dma->sample_count_out = AS_U16(dev->io_regs[dma->reg | 0x4]) + 1;
+    dma->frame_count_dma      = AS_U16(dev->io_regs[dma->reg | 0x4]) + 1;
     dma->frame_count_fragment = AS_U16(dev->io_regs[dma->reg | 0x6]) + 1;
 }
 
@@ -1347,13 +1341,15 @@ cmi8x38_record_put_byte(cmi8x38_dma_t *dma, uint8_t val)
         cmi8x38_log("CMI8x38: Starting recording DMA %d at %08X (count %04X fragment %04X)\n", dma->id, dma->sample_ptr, dma->frame_count_dma, dma->frame_count_fragment);
     }
 
-    dma->adc_word |= ((uint32_t) val) << (dma->adc_bytes * 8);
+    /* Each byte reaches memory as it is made: an 8-bit or mono fragment
+       can end inside a longword, and its interrupt must find its last
+       samples there (a fragment of 2205 8-bit frames left one to three
+       stale bytes at each fragment's end otherwise). */
+    mem_writeb_phys(dma->sample_ptr + dma->adc_bytes, val);
     if (++dma->adc_bytes < 4)
         return;
 
-    mem_writel_phys(dma->sample_ptr, dma->adc_word);
     dma->sample_ptr += 4;
-    dma->adc_word  = 0;
     dma->adc_bytes = 0;
 }
 
@@ -1379,19 +1375,15 @@ cmi8x38_record_frame_done(cmi8x38_dma_t *dma)
         }
     }
 
-    dma->sample_count_out--;
     if (--dma->frame_count_fragment <= 0) {
         dma->frame_count_fragment = AS_U16(dev->io_regs[dma->reg | 0x6]) + 1;
         dma->irq_pending          = 1;
     }
 
     /* Buffer's end: start over at once, so the current count never reads
-       as finished (see cmi8x38_read()); a longword left incomplete by a
-       buffer of odd size goes out byte by byte. */
+       as finished (see cmi8x38_read()), at the base even after a longword
+       left incomplete by a buffer of odd size. */
     if (--dma->frame_count_dma <= 0) {
-        for (int i = 0; i < dma->adc_bytes; i++)
-            mem_writeb_phys(dma->sample_ptr + i, (dma->adc_word >> (i * 8)) & 0xff);
-        dma->adc_word  = 0;
         dma->adc_bytes = 0;
         cmi8x38_record_reload(dma);
     }
@@ -1525,7 +1517,7 @@ cmi8x38_poll(void *priv)
         case 0x00: /* Mono, 8-bit PCM */
             if ((dma->fifo_end - dma->fifo_pos) >= 1) {
                 *out_l = *out_r = (dma->fifo[dma->fifo_pos++ & (sizeof(dma->fifo) - 1)] ^ 0x80) << 8;
-                dma->sample_count_out--;
+                cmi8x38_codec_frames(dma, 1);
                 goto n4spk3d;
             }
             break;
@@ -1534,7 +1526,7 @@ cmi8x38_poll(void *priv)
             if ((dma->fifo_end - dma->fifo_pos) >= 2) {
                 *out_l = (dma->fifo[dma->fifo_pos++ & (sizeof(dma->fifo) - 1)] ^ 0x80) << 8;
                 *out_r = (dma->fifo[dma->fifo_pos++ & (sizeof(dma->fifo) - 1)] ^ 0x80) << 8;
-                dma->sample_count_out -= 2;
+                cmi8x38_codec_frames(dma, 1);
                 goto n4spk3d;
             }
             break;
@@ -1543,7 +1535,7 @@ cmi8x38_poll(void *priv)
             if ((dma->fifo_end - dma->fifo_pos) >= 2) {
                 *out_l = *out_r = AS_U16(dma->fifo[dma->fifo_pos & (sizeof(dma->fifo) - 1)]);
                 dma->fifo_pos += 2;
-                dma->sample_count_out -= 2;
+                cmi8x38_codec_frames(dma, 1);
                 goto n4spk3d;
             }
             break;
@@ -1556,7 +1548,7 @@ cmi8x38_poll(void *priv)
                         dma->fifo_pos += 2;
                         *out_r = AS_U16(dma->fifo[dma->fifo_pos & (sizeof(dma->fifo) - 1)]);
                         dma->fifo_pos += 2;
-                        dma->sample_count_out -= 4;
+                        cmi8x38_codec_frames(dma, 1);
                         goto n4spk3d;
                     }
                     break;
@@ -1571,7 +1563,7 @@ cmi8x38_poll(void *priv)
                         dma->fifo_pos += 2;
                         dma->out_rr = AS_U16(dma->fifo[dma->fifo_pos & (sizeof(dma->fifo) - 1)]);
                         dma->fifo_pos += 2;
-                        dma->sample_count_out -= 8;
+                        cmi8x38_codec_frames(dma, 2);
                         return;
                     }
                     break;
@@ -1588,7 +1580,7 @@ cmi8x38_poll(void *priv)
                         dma->fifo_pos += 2;
                         dma->out_c = AS_U16(dma->fifo[dma->fifo_pos & (sizeof(dma->fifo) - 1)]);
                         dma->fifo_pos += 2;
-                        dma->sample_count_out -= 10;
+                        cmi8x38_codec_frames(dma, 2 + (dma->half_pair ^= 1));
                         return;
                     }
                     break;
@@ -1607,7 +1599,7 @@ cmi8x38_poll(void *priv)
                         dma->fifo_pos += 2;
                         dma->out_lfe = AS_U16(dma->fifo[dma->fifo_pos & (sizeof(dma->fifo) - 1)]);
                         dma->fifo_pos += 2;
-                        dma->sample_count_out -= 12;
+                        cmi8x38_codec_frames(dma, 3);
                         return;
                     }
                     break;
