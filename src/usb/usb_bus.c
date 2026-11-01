@@ -255,6 +255,8 @@ usbn_port_device(int port)
     return ((port >= 0) && (port < USBN_PORTS)) ? devs[port] : NULL;
 }
 
+void (*usbn_board_wake_hook)(void) = NULL;
+
 void
 usbn_remote_wakeup(usbn_device_t *dev)
 {
@@ -262,6 +264,10 @@ usbn_remote_wakeup(usbn_device_t *dev)
         if (devs[p] != dev)
             continue;
         const int r = usbn_port_role(p);
+        /* Beige: the motherboard's controller is the southbridge's: its
+           resume signaling is also a power management event. */
+        if (((r == USBN_ROLE_ONBOARD) || (r == USBN_ROLE_ONBOARD2)) && (usbn_board_wake_hook != NULL))
+            usbn_board_wake_hook();
         if (r >= 0) {
             if (roots[r].ops && roots[r].ops->resume)
                 roots[r].ops->resume(roots[r].priv, p % USBN_ROOT_PORTS);

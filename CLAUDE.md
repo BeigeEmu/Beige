@@ -710,6 +710,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 - Removed devices (2026-10-31): the Savage Quest HASP dongle (LPT), the Novell NetWare 2.x Key
   Card, the Beige Unit Tester and the ISABugger -- code, options and config keys (`load_other_peripherals()`
   drops `bugger_enabled`, `unittester_enabled`, `novell_keycard_enabled`).
+- ACPI power button, sleep and GPEs (`src/acpi.c`, 2026-11-01): a press sets PWRBTN_STS and raises SCI,
+  or SMI# while SCI_EN is clear, through each chip's own SMI enables (`acpi_legacy_pending()`; the M7101's
+  via `acpi_set_event_hook()` in `ali1543.c`); a BIOS in legacy mode (DOS, APM) handles it, the P3V4X's
+  powering off. Held 4 s (automation `quit soft hold`) it is the override: soft off, Beige exits (not
+  where the chip has it turned off). SLP_EN with an S1/S3 type no longer pauses: the machine sleeps
+  (`acpi_sleeping`; `pc_run()` calls `acpi_sleep_run()`, timers without the CPU) and the automation
+  socket and debug_cmd keep working; the power button, an RTC alarm with RTC_EN or an enabled GPE wakes
+  it, setting WAK_STS, with the CPU/PCI resets of its `suspend_types[]` entry done on the way out. GPE
+  sources (`acpi_gpe_event()`: ring, USB resume, lid, thermal, GPI/PME) on the PIIX4, VIA and M7101 (and
+  the SiS 5595's ring); a COM port's RI and a remote wakeup on the board's own USB ports drive them. The
+  AX6BC's and P3V4X's DSDTs have a PNP0C0C power button device but use the fixed button (FADT
+  PWR_BUTTON clear), notifying PWRB only from `_WAK`: no GPE carries the press. Automation `wake`
+  (a sleeping or paused machine), `acpi state|press|hold|wake|gpe <source>`, `status` `sleep`;
+  debug_cmd `acpi ...` (also `acpi resume`, read while paused too). The 596B takes SLP_TYP 3 (the
+  P3V4X's S1) as Power On Suspend. Verified in the Debian 12 installer on the AX6BC and P3V4X rigs.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with

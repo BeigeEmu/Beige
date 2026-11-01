@@ -42,6 +42,12 @@
  *                                  guest's text is logged), "buttons mask" (1 left, 2 right),
  *                                  "files a|b" / "drag a|b" / "drop" / "dragleave"
  *                                  (stand-in host files), "state"
+ *                 acpi args        the ACPI power button and sleep: "press", "hold" (until
+ *                                  the 4 s override), "wake" (a sleeping machine, by the
+ *                                  power button), "resume" (also a paused machine),
+ *                                  "gpe ring|usb|lid|thermal|gpi" (an event on that
+ *                                  input), "state"; read about ten times a second even
+ *                                  while the machine is paused
  *
  *               Each command is logged ("debug_cmd: ..."), so a test can wait
  *               for the file to vanish and then read the log.
@@ -63,6 +69,9 @@
 #include <beige/pci.h>
 #include <beige/plat.h>
 #include "cpu.h"
+#include <beige/timer.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
 
 #define DEBUG_CMD_QUEUE 512
 
@@ -680,7 +689,23 @@ debug_cmd_run(char *line)
         debug_cmd_pciw(arg);
     else if (!strcmp(line, "gt"))
         guest_tools_debug(arg);
-    else if (!strcmp(line, "log"))
+    else if (!strcmp(line, "acpi")) {
+        /* acpi resume: out of a pause or, by the power button, a sleeping state */
+        char out[256];
+
+        if (!strncmp(arg, "resume", 6)) {
+            if (dopause) {
+                plat_pause(0);
+                always_log("debug_cmd: acpi resume: unpaused\n");
+            } else if (acpi_wake())
+                always_log("debug_cmd: acpi resume: waking\n");
+            else
+                always_log("debug_cmd: acpi resume: neither paused nor sleeping\n");
+        } else {
+            acpi_command(arg, out, sizeof(out));
+            always_log("debug_cmd: acpi %s: %s\n", arg, out);
+        }
+    } else if (!strcmp(line, "log"))
         always_log("debug_cmd: %s\n", arg);
     else if (line[0])
         always_log("debug_cmd: unknown command \"%s\"\n", line);

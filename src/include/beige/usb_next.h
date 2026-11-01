@@ -115,6 +115,9 @@ extern int            usbn_root_idle(usbn_device_t *dev);
 extern usbn_device_t *usbn_route(usbn_device_t *root_dev, uint8_t addr, int low_speed);
 /* A device asks its port to resume (remote wakeup); emulation thread. */
 extern void           usbn_remote_wakeup(usbn_device_t *dev);
+/* Beige: called on a remote wakeup on the motherboard's own ports: the
+   southbridge's USB resume input (ACPI USB_STS, acpi.c), NULL if none. */
+extern void         (*usbn_board_wake_hook)(void);
 /* One transaction's bus time in ns, data packet of len bytes with worst-case
    bit stuffing (USB 1.1 5.11.3; Host_Delay 0, Hub_LS_Setup 333 ns). */
 extern double         usbn_bus_ns(int low_speed, int iso, int in, int len);

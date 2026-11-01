@@ -75,7 +75,7 @@ startup), `frames` (frames rendered) and `held`.
 
 | Request | Effect |
 |---|---|
-| `status` | Protocol and emulator version, `ms`, `frames`, `held`, `paused` (UI pause), `ff` (fast forward), last frame size `w`/`h`, `bios_mode` (BIOS data area 0x449), `quantum_ms`. |
+| `status` | Protocol and emulator version, `ms`, `frames`, `held`, `paused` (UI pause), `sleep` (0 awake; in an ACPI sleeping state its SLP_TYP + 1), `ff` (fast forward), last frame size `w`/`h`, `bios_mode` (BIOS data area 0x449), `quantum_ms`. |
 | `hold` | Stop running the CPU between requests. |
 | `release` | Resume normal real-time execution. |
 | `ff [on\|off]` | Fast forward on or off, as the UI's (no pacing to real time when the machine runs); with no argument, what it is. Reply has `ff`. |
@@ -112,7 +112,10 @@ startup), `frames` (frames rendered) and `held`.
 | `media remove <name>` | Delete a file received with `media put`. |
 | `log [<from> [<max>]]` | What Beige has written to its log, from position `from` (bytes logged since startup; default 0) on, at most `max` bytes (default and limit 65536), as `text`: the last 64 KB are kept. With `from`, `next` (the `from` for the next read), `pos` (bytes logged so far) and `lost` (bytes asked for that were no longer kept). Includes warnings, which Beige logs instead of showing them (see [Warnings](#warnings)); a release build logs little else. |
 | `reset hard` / `reset cad` | Hard reset, or send Ctrl+Alt+Del. |
-| `quit soft` | Soft power-off, like the GUI "Power off (soft)" button. Machine must not be held. |
+| `quit soft` | Soft power-off, like the GUI "Power off (soft)" button. Machine must not be held. On an ACPI machine a press of the power button: the guest decides; a sleeping machine wakes. |
+| `quit soft hold` | ACPI machines: the power button held down for 4 s of emulated time, the power button override: the chipset goes to soft off (Beige exits) whatever the guest does, unless the chip has the override turned off (ALi M7101 B4h bit 2, SiS 5595 ACPI 13h bit 5), when the button is let go at 5 s. Machine must not be held. |
+| `wake` | Out of a UI pause, or of an ACPI sleeping state (S1/S3) by a press of the power button. Reply has `was`: `paused`, `sleeping` or `running` (nothing done). |
+| `acpi state\|press\|hold\|wake\|gpe <source>` | The ACPI chipset: `state` its PM1/GP registers and sleeping state, `press`/`hold` the power button, `wake` a sleeping machine (fails if awake), `gpe ring\|usb\|lid\|thermal\|gpi` an event on that general-purpose input (fails if the chip has none). Reply has `sleep` (as in `status`) and `acpi`, the state as text. While the machine sleeps it runs its timers but not its CPU, so `step` and the other requests work. |
 | `quit` | Power off and exit Beige. |
 
 Numbers accept C syntax (`0x` hex, decimal).

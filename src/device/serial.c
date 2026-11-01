@@ -35,6 +35,8 @@
 #include <beige/fifo.h>
 #include <beige/serial.h>
 #include <beige/mouse.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
 
 serial_port_t com_ports[SERIAL_MAX] = { 0 };
 
@@ -535,6 +537,12 @@ serial_set_ri(serial_t *dev, uint8_t enabled)
         dev->msr |= 0x4;
         dev->int_status |= SERIAL_INT_MSR;
         serial_update_ints(dev);
+
+        /* Beige: a COM port's RI# also reaches the ACPI chipset's ring
+           input, which can wake the machine (PIIX4 RI_STS, VIA RI_STS,
+           ALi RING_STS); a detached UART (a card's) does not. */
+        if (dev->irq_func == NULL)
+            acpi_gpe_event(ACPI_GPE_RI);
     }
 }
 
