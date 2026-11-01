@@ -747,7 +747,8 @@ anything here. Beside the repository:
 **Never delete anything in a rig** but the exe being replaced -- `beige.cfg`, `nvr/` and disk images
 are its own. Beige reads only `beige.cfg`: a rig holding only an `86box.cfg` starts blank until the
 owner renames it. `tools/stage-rig.sh [build-dir]` (from the repo root; restage after every change)
-puts the build's `Beige.exe` in every rig of `Rigs\` and `Work-Rigs\` (`$BEIGE_RIGS` overrides; a
+puts the build's `Beige.exe` in every rig of `Rigs\` and `Work-Rigs\`, and in the rigs of a folder
+there that is not a rig itself (`Work-Rigs\<work>\<rig>`) (`$BEIGE_RIGS` overrides; a
 rig's `.stage-branch` keeps it for that branch's builds), `beigeisp.exe` in `Rigs\` itself, and
 gives every rig its `roms` junction (`$BEIGE_ROMS` overrides the set): a rig whose `roms` is still a
 real folder first copies the ROMs the shared set lacks into the clone (uncommitted, logged in

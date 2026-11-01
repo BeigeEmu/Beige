@@ -3,7 +3,8 @@
 # Rigs\ and Work-Rigs\ beside the repository (F:\Claude\Beige\Rigs,
 # F:\Claude\Beige\Work-Rigs; $BEIGE_RIGS, a ';'-separated list, overrides).
 # A rig is a folder there with its own beige.cfg (or an old 86box.cfg), nvr/
-# and disk images, or a Beige.exe; folders with none are left alone.
+# and disk images, or a Beige.exe; a folder with none is searched one level
+# down for rigs (Work-Rigs\<work>\<rig>), and otherwise left alone.
 #
 # The rigs are where the machines being tested live, so this only ever
 # replaces the exe (and, for a dynamic build, its DLLs and Qt plugins).  The
@@ -73,36 +74,42 @@ if ! powershell.exe -NoProfile -Command "\$roots = '$ROOTS_WIN'.Split(';') | Whe
     exit 2
 fi
 
-# Every rig: a subfolder of a rig root with a machine or an exe in it.  A rig
-# holding a .stage-branch file belongs to that git branch: it gets builds of
-# that branch only, and a build of that branch goes to such rigs only.
-BRANCH=$(git branch --show-current)
-OWNED=0
-RIGS=""
-for root in $(echo "$ROOTS" | tr ' ' '\001'); do
-    root=$(echo "$root" | tr '\001' ' ')
-    for d in "$root"/*/; do
-        [ "$(cat "${d}.stage-branch" 2>/dev/null | tr -d '\r\n')" = "$BRANCH" ] && OWNED=1
-    done
-done
-for root in $(echo "$ROOTS" | tr ' ' '\001'); do
-    root=$(echo "$root" | tr '\001' ' ')
+# Every rig: a subfolder of a rig root with a machine or an exe in it, or one
+# level further down in a folder that is not a rig itself (a work's own
+# folder of rigs, Work-Rigs\<work>\<rig>).  A rig holding a .stage-branch
+# file belongs to that git branch: it gets builds of that branch only, and a
+# build of that branch goes to such rigs only.
+is_rig() {
+    [ -f "$1/beige.cfg" ] || [ -f "$1/86box.cfg" ] || [ -f "$1/Beige.exe" ]
+}
+CANDS=$(echo "$ROOTS" | while IFS= read -r root; do
     for d in "$root"/*/; do
         d=${d%/}
-        if [ -f "$d/beige.cfg" ] || [ -f "$d/86box.cfg" ] || [ -f "$d/Beige.exe" ]; then
-            OWNER=$(cat "$d/.stage-branch" 2>/dev/null | tr -d '\r\n')
-            if [ -n "$OWNER" ] && [ "$OWNER" != "$BRANCH" ]; then
-                echo "Skipping $d (branch $OWNER's rig)"
-                continue
-            fi
-            if [ -z "$OWNER" ] && [ "$OWNED" = 1 ]; then
-                continue
-            fi
-            RIGS="$RIGS
-$d"
+        if is_rig "$d"; then
+            echo "$d"
+        elif [ -d "$d" ]; then
+            for e in "$d"/*/; do
+                e=${e%/}
+                if is_rig "$e"; then echo "$e"; fi
+            done
         fi
     done
-done
+done)
+BRANCH=$(git branch --show-current)
+OWNED=0
+echo "$CANDS" | while IFS= read -r d; do
+    [ -n "$d" ] && [ "$(cat "$d/.stage-branch" 2>/dev/null | tr -d '\r\n')" = "$BRANCH" ] && echo yes
+done | grep -q yes && OWNED=1
+RIGS=$(echo "$CANDS" | while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    OWNER=$(cat "$d/.stage-branch" 2>/dev/null | tr -d '\r\n')
+    if [ -n "$OWNER" ] && [ "$OWNER" != "$BRANCH" ]; then
+        echo "Skipping $d (branch $OWNER's rig)" >&2
+        continue
+    fi
+    [ -z "$OWNER" ] && [ "$OWNED" = 1 ] && continue
+    echo "$d"
+done)
 [ -n "$RIGS" ] || { echo "no rigs in $(echo "$ROOTS" | tr '\n' ' ')" >&2; exit 1; }
 
 # A development build has "pos-v" in its title; one built without the
