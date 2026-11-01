@@ -1159,7 +1159,7 @@ sensation_mma_poll(sensation_t *dev, int channel)
     const int     start = dev->sensation_mma_fifo_start[channel];
 
     if (sensation_mma_fifo_fill(dev, channel) >= bytes) {
-        dat = mma_play_decode(regc, dev->sensation_mma_fifo[channel][start],
+        dat = mma_play_decode(regc, dev->rec.offset8, dev->sensation_mma_fifo[channel][start],
                               dev->sensation_mma_fifo[channel][(start + 1) & 255]);
         dev->sensation_mma_out[channel]        = dat;
         dev->sensation_mma_fifo_start[channel] = (start + bytes) & 255;
@@ -1382,6 +1382,7 @@ sensation_init(const device_t *info)
 
     sound_add_handler(sensation_get_buffer, dev);
     sound_in_add_handler(mma_rec_put_buffer, &dev->rec); /* Beige */
+    dev->rec.offset8 = 1; /* Beige: Tandy's driver sends 8-bit WAV data as it is */
 
     if (device_get_config_int("receive_input"))
         midi_in_handler(1, sensation_input_msg, sensation_input_sysex, sensation_input_remain, dev);

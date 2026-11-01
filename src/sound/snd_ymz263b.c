@@ -13,8 +13,10 @@
  *          Rates (register 9 FREQ): 44.1, 22.05, 11.025 and 7.35 kHz in PCM
  *          mode; ADPCM halves them (22.05 down to 5.5125 kHz). Formats
  *          (register 0Ch DATA FMT, AdLib Gold SDTK manual): 0 is the 8 MSBs
- *          of the 12-bit sample in one byte, offset binary (80h is 0; Tandy's
- *          Windows driver sends 8-bit WAV data as it is); 1 is the 8 LSBs,
+ *          of the 12-bit sample in one byte: signed on the AdLib Gold (its
+ *          Windows driver sends 00h as silence), offset binary on the Tandy
+ *          Sensation (80h is 0: Tandy's driver sends 8-bit WAV data as it
+ *          is); 1 is the 8 LSBs,
  *          then the 4 MSBs sign-extended; 2 is the 4 LSBs in the high nibble,
  *          then the 8 MSBs (a 16-bit word); in ADPCM mode each byte holds two
  *          4-bit codes, the first in the high nibble. FIFO level (FIFO INT):
@@ -145,7 +147,7 @@ mma_play_bytes(uint8_t regc)
 }
 
 int16_t
-mma_play_decode(uint8_t regc, uint8_t b0, uint8_t b1)
+mma_play_decode(uint8_t regc, int offset8, uint8_t b0, uint8_t b1)
 {
     int s12;
 
@@ -158,8 +160,8 @@ mma_play_decode(uint8_t regc, uint8_t b0, uint8_t b1)
         case 2: /* 4 LSBs in the high nibble, then the 8 MSBs */
             return (int16_t) ((b1 << 8) | (b0 & 0xf0));
 
-        default: /* 0 (and the invalid 3): the 8 MSBs, offset binary */
-            return (int16_t) ((b0 - 0x80) * 256);
+        default: /* 0 (and the invalid 3): the 8 MSBs */
+            return (int16_t) ((offset8 ? (b0 - 0x80) : (int8_t) b0) * 256);
     }
 }
 
@@ -249,8 +251,8 @@ mma_rec_encode(mma_rec_t *rec, int ch, int sample, uint8_t reg9, uint8_t regc, u
             out[1] = (s12 >> 4) & 0xff;
             return 2;
 
-        default: /* 0 (and the invalid 3): the 8 MSBs, offset binary */
-            out[0] = ((s12 >> 4) & 0xff) ^ 0x80;
+        default: /* 0 (and the invalid 3): the 8 MSBs */
+            out[0] = ((s12 >> 4) & 0xff) ^ (rec->offset8 ? 0x80 : 0x00);
             return 1;
     }
 }
