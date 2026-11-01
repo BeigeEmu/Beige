@@ -2746,6 +2746,11 @@ acpi_reset(void *priv)
             dev->regs.gpe_pin = gpio & 0x0003ffff;
     }
 
+    if (dev->vendor == VEN_ALI) {
+        /* SLP_TYP 100b, "Working". */
+        dev->regs.pmcntrl = 0x1000;
+    }
+
     if (dev->vendor == VEN_SIS_5582) {
         /* SiS Proprietary Bit, must be 1 */
         dev->regs.pmcntrl |= 0x0200;
