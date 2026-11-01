@@ -372,31 +372,38 @@ line_gain:
             i |= (ac97_codecs[dev->model].eascr_mask << 11) & 0x7800;
             val = (val & i) | (prev & ~i);
 
-            /* Reset DAC sample rates to 48 KHz (96 KHz with DRA) if VRA is being cleared. */
+            /* Reset DAC and PCM ADC sample rates to 48 KHz (96 KHz with DRA) if VRA is being cleared.
+               Beige: VRA covers the PCM L/R ADC (32h) too, per AC'97 2.x; VRM only the Mic ADC (34h). */
             if (!(val & AC97_VRA)) {
-                for (i = 0x2c; i <= 0x30; i += 2)
+                for (i = 0x2c; i <= 0x32; i += 2)
                     dev->regs[i >> 1] = 48000;
             }
 
-            /* Reset ADC sample rates to 48 KHz if VRM is being cleared. */
-            if (!(val & AC97_VRM)) {
-                for (i = 0x32; i <= 0x34; i += 2)
-                    dev->regs[i >> 1] = 48000;
-            }
+            /* Reset the Mic ADC sample rate to 48 KHz if VRM is being cleared. */
+            if (!(val & AC97_VRM))
+                dev->regs[0x34 >> 1] = 48000;
             break;
 
         case 0x2c: /* PCM Front DAC Rate */
         case 0x32: /* PCM L/R ADC Rate */
 rate_vrx:          /* Writable only if VRA/VRM is set. */
-            i = (reg >= 0x32) ? AC97_VRM : AC97_VRA;
+            i = (reg >= 0x34) ? AC97_VRM : AC97_VRA; /* Beige: 32h is VRA's (was VRM's) */
             if (!(ac97_codecs[dev->model].extid_flags & i))
                 return;
 rate:
-            /* Limit to supported sample rate range. */
-            if (val < ac97_codecs[dev->model].min_rate)
-                val = ac97_codecs[dev->model].min_rate;
-            else if (val > ac97_codecs[dev->model].max_rate)
-                val = ac97_codecs[dev->model].max_rate;
+            /* Limit to supported sample rate range.
+               Beige: a codec without a range of its own (the ICE1232 /
+               VT1611A) takes AC'97's 8 to 48 kHz: with none, every rate
+               written became 0. */
+            {
+                const uint32_t min_rate = ac97_codecs[dev->model].min_rate ? ac97_codecs[dev->model].min_rate : 8000;
+                const uint32_t max_rate = ac97_codecs[dev->model].max_rate ? ac97_codecs[dev->model].max_rate : 48000;
+
+                if (val < min_rate)
+                    val = min_rate;
+                else if (val > max_rate)
+                    val = max_rate;
+            }
             break;
 
         case 0x2e: /* PCM Surround DAC Rate */
@@ -863,7 +870,7 @@ const device_t ak4540_device = {
 const device_t alc100_device = {
     .name          = "Avance Logic ALC100",
     .internal_name = "alc100",
-    .flags         = DEVICE_AC97,
+    .flags         = DEVICE_AC97 | DEVICE_AUDIO_IN, /* Beige: see ice1232_device */
     .local         = AC97_CODEC_ALC100,
     .init          = ac97_codec_init,
     .close         = ac97_codec_close,
@@ -905,7 +912,11 @@ const device_t cs4297a_device = {
 const device_t ice1232_device = {
     .name          = "ICEnsemble ICE1232 / VIA VT1611A",
     .internal_name = "ice1232",
-    .flags         = DEVICE_AC97,
+    /* Beige: audio input -- this, the ALC100 and the WM9701A are the
+       on-board sound (snd_device) of the VIA 686 boards, whose AC'97
+       controller records through them; Settings enables audio input for
+       the machine's internal sound by this flag. */
+    .flags         = DEVICE_AC97 | DEVICE_AUDIO_IN,
     .local         = AC97_CODEC_ICE1232,
     .init          = ac97_codec_init,
     .close         = ac97_codec_close,
@@ -975,7 +986,7 @@ const device_t w83971d_device = {
 const device_t wm9701a_device = {
     .name          = "Wolfson WM9701A",
     .internal_name = "wm9701a",
-    .flags         = DEVICE_AC97,
+    .flags         = DEVICE_AC97 | DEVICE_AUDIO_IN, /* Beige: see ice1232_device */
     .local         = AC97_CODEC_WM9701A,
     .init          = ac97_codec_init,
     .close         = ac97_codec_close,
