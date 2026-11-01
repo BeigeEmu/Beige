@@ -1953,9 +1953,9 @@ handle_request(char *line)
         resp.len = 0;
         sb_printf(&resp, "{\"ok\":true,\"protocol\":%d,\"version\":", AUTOMATION_PROTOCOL);
         sb_json_string(&resp, EMU_VERSION_FULL);
-        sb_printf(&resp, ",\"ms\":%llu,\"frames\":%llu,\"held\":%s,\"paused\":%s,\"ff\":%s,\"w\":%d,\"h\":%d,\"bios_mode\":%d,\"quantum_ms\":%d}",
+        sb_printf(&resp, ",\"ms\":%llu,\"frames\":%llu,\"held\":%s,\"paused\":%s,\"sleep\":%d,\"ff\":%s,\"w\":%d,\"h\":%d,\"bios_mode\":%d,\"quantum_ms\":%d}",
                   (unsigned long long) emu_ms, (unsigned long long) frame_count, held ? "true" : "false",
-                  dopause ? "true" : "false", fast_forward ? "true" : "false", frame_w, frame_h, mode, force_10ms ? 10 : 1);
+                  dopause ? "true" : "false", acpi_sleep_state(), fast_forward ? "true" : "false", frame_w, frame_h, mode, force_10ms ? 10 : 1);
     } else if (!strcmp(argv[0], "hold")) {
         held = 1;
         respond_ok_time();
@@ -2380,6 +2380,38 @@ handle_request(char *line)
         else
             plat_power_off();
         return;
+    } else if (!strcmp(argv[0], "quit") && (argc == 3) && !strcmp(argv[1], "soft") && !strcmp(argv[2], "hold")) {
+        /* Beige: the power button held until the ACPI override forces soft off. */
+        if (!acpi_enabled) {
+            respond_error("no ACPI power button on this machine");
+        } else {
+            respond_ok_time();
+            complete();
+            acpi_pwrbut_hold();
+            return;
+        }
+    } else if (!strcmp(argv[0], "wake") && (argc == 1)) {
+        /* Beige: out of a pause, or of an ACPI sleeping state by the power button. */
+        const char *was = "running";
+
+        if (dopause) {
+            plat_pause(0);
+            was = "paused";
+        } else if (acpi_wake())
+            was = "sleeping";
+        resp.len = 0;
+        sb_printf(&resp, "{\"ok\":true,\"was\":\"%s\",\"ms\":%llu}", was, (unsigned long long) emu_ms);
+    } else if (!strcmp(argv[0], "acpi") && (argc >= 2)) {
+        /* Beige: acpi state | press | hold | wake | gpe <source> (acpi_command()). */
+        char out[256];
+
+        if (acpi_command(rest[1], out, sizeof(out))) {
+            resp.len = 0;
+            sb_printf(&resp, "{\"ok\":true,\"sleep\":%d,\"acpi\":", acpi_sleep_state());
+            sb_json_string(&resp, out);
+            sb_printf(&resp, "}");
+        } else
+            respond_error(out);
     } else {
         respond_error("unknown command or wrong arguments");
     }

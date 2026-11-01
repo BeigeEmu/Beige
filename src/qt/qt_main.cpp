@@ -105,6 +105,7 @@ extern "C" {
 #include <beige/nvr.h>
 #include <beige/guest_tools.h>
 #include <beige/automation.h>
+#include <beige/debug_cmd.h>
 extern int  qt_nvr_save(void);
 #ifndef Q_OS_MACOS
 extern void exit_pause(void);
@@ -548,6 +549,10 @@ main_thread_fn()
 
             /* Keep answering a GDB client while the machine isn't running. */
             gdbstub_poll();
+
+            /* Beige: and the debug command file while paused ("acpi resume"). */
+            if (dopause)
+                debug_cmd_poll();
 
             plat_delay_ms(1);
         }
