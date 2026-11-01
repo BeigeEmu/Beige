@@ -463,7 +463,7 @@ sis_530_host_to_pci_reset(void *priv)
     dev->pci_conf[0xb0] = dev->pci_conf[0xb2] = 0x00;
     dev->pci_conf[0xc0] = 0x02;
     dev->pci_conf[0xc1] = 0x00;
-    dev->pci_conf[0xc2] = 0x10;
+    dev->pci_conf[0xc2] = 0x20; /* Beige: AGP 2.0 (SiS 530 datasheet, ACAPID 00200002h). */
     dev->pci_conf[0xc3] = 0x00;
     dev->pci_conf[0xc4] = 0x03;
     dev->pci_conf[0xc5] = 0x02;

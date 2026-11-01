@@ -138,7 +138,8 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 
         case 0x04:
             if (AGP_BRIDGE_INTEL(dev->local)) {
-                if (dev->local == AGP_BRIDGE_INTEL_440BX)
+                /* Beige: the 440GX's PCICMD1 is the 440BX's (82443GX datasheet). */
+                if ((dev->local == AGP_BRIDGE_INTEL_440BX) || (dev->local == AGP_BRIDGE_INTEL_440GX))
                     val &= 0x1f;
             } else if (dev->local == AGP_BRIDGE_ALI_M5243)
                 val |= 0x02;
@@ -146,6 +147,9 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 val &= 0xc3;
             else if (AGP_BRIDGE_SIS(dev->local))
                 val &= 0x27;
+            else if (AGP_BRIDGE_VIA(dev->local))
+                /* Beige: VIA's bridges have no VGA palette snoop (bit 5 reads 0). */
+                val &= 0x47;
             else
                 val &= 0x67;
             break;
@@ -155,6 +159,9 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 val &= 0x01;
             else if (AGP_BRIDGE_ALI(dev->local))
                 val &= 0x01;
+            else if (AGP_BRIDGE_VIA(dev->local))
+                /* Beige: bits 9-8 are read-only 0 on VIA's bridges. */
+                val = 0x00;
             else
                 val &= 0x03;
             break;
@@ -245,8 +252,10 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             else if (AGP_BRIDGE_ALI(dev->local))
                 val &= 0x0f;
             else if (AGP_BRIDGE(dev->local)) {
+                /* Beige: on the 440BX/GX only bits 3, 2 and 0 are read-write, bit 7
+                   (fast back-to-back) is hardwired to 1 (82443BX/GX datasheets, BCTRL). */
                 if ((dev->local == AGP_BRIDGE_INTEL_440BX) || (dev->local == AGP_BRIDGE_INTEL_440GX))
-                    val &= 0xed;
+                    val = (val & 0x0d) | 0x80;
                 else
                     val &= 0x0f;
             } else if (dev->local == PCI_BRIDGE_DEC_21150)
@@ -486,6 +495,7 @@ pci_bridge_reset(void *priv)
         case AGP_BRIDGE_INTEL_440GX:
             dev->regs[0x06] = 0x20;
             dev->regs[0x07] = dev->regs[0x08] = 0x02;
+            dev->regs[0x3e] = 0x80;
             break;
 
         case AGP_BRIDGE_VIA_597:
@@ -514,6 +524,9 @@ pci_bridge_reset(void *priv)
 
     if (dev->local == AGP_BRIDGE_ALI_M5247)
         dev->regs[0x1e] = 0x20;
+    else if ((dev->local == AGP_BRIDGE_ALI_M5243) || AGP_BRIDGE_SIS(dev->local))
+        /* Beige: their secondary status reads 0000h (M1541 and SiS datasheets). */
+        ;
     else if (!AGP_BRIDGE_VIA(dev->local)) {
         dev->regs[0x1e] = AGP_BRIDGE(dev->local) ? 0xa0 : 0x80;
         dev->regs[0x1f] = 0x02;
