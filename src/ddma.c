@@ -52,6 +52,56 @@ ddma_log(const char *fmt, ...)
 #    define ddma_log(fmt, ...)
 #endif
 
+/* Beige: the chipset's DDMA channel registers name where the slave's DMA
+   registers are: a real DDMA master forwards the legacy 8237 accesses of
+   that channel there and never decodes the slave's base itself. The
+   handlers below stand in for a slave on cards that have none emulated;
+   on a card that decodes its own (the ESS Solo-1's DDMA) they must keep
+   off, or both answer: reads were ANDed with the 8237 channel's count --
+   the base count the driver wrote, as that channel never moves -- and
+   writes went to the 8237 too. ESS's Windows 9x driver then read the
+   Solo-1's count as 055Fh & 0ABFh = 001Fh at every other interrupt and
+   copied the half of its ring still being recorded (WAVs spliced every
+   62 ms at 22 kHz). */
+#define DDMA_REAL_SLAVES 4
+static uint16_t ddma_real_slave[DDMA_REAL_SLAVES];
+
+void
+ddma_claim_slave(uint16_t base, int claim)
+{
+    int free_slot = -1;
+
+    base &= 0xfff0;
+    if (base == 0x0000)
+        return;
+
+    for (int i = 0; i < DDMA_REAL_SLAVES; i++) {
+        if (ddma_real_slave[i] == base) {
+            if (!claim)
+                ddma_real_slave[i] = 0x0000;
+            return;
+        }
+        if ((ddma_real_slave[i] == 0x0000) && (free_slot < 0))
+            free_slot = i;
+    }
+
+    if (claim && (free_slot >= 0))
+        ddma_real_slave[free_slot] = base;
+}
+
+static int
+ddma_slave_is_real(uint16_t addr)
+{
+    addr &= 0xfff0;
+
+    for (int i = 0; i < DDMA_REAL_SLAVES; i++) {
+        if (ddma_real_slave[i] == addr)
+            return 1;
+    }
+
+    return 0;
+}
+
 static uint8_t
 ddma_reg_read(uint16_t addr, void *priv)
 {
@@ -60,6 +110,9 @@ ddma_reg_read(uint16_t addr, void *priv)
     uint8_t               ch   = dev->channel;
     uint8_t               dmab = (ch >= 4) ? 0xc0 : 0x00;
     uint8_t               dmas = (ch >= 4) ? 0x01 : 0x00;
+
+    if (ddma_slave_is_real(addr))
+        return 0xff; /* Beige: the device's own slave answers */
 
     switch (addr & 0x0f) {
         case 0x00:
@@ -97,9 +150,12 @@ ddma_reg_write(uint16_t addr, uint8_t val, void *priv)
     uint8_t               dmab = (ch >= 4) ? 0xc0 : 0x00;
     uint8_t               dmas = (ch >= 4) ? 0x01 : 0x00;
 
+    if (ddma_slave_is_real(addr))
+        return; /* Beige: for the device's own slave only */
+
     switch (addr & 0x0f) {
         case 0x00:
-            dma[ch].ab = (dma[ch].ab & 0xffff00) | val;
+            dma[ch].ab =(dma[ch].ab & 0xffff00) | val;
             dma[ch].ac = dma[ch].ab;
             break;
         case 0x01:

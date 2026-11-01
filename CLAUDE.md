@@ -683,8 +683,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Audio Card ADC (its FIFO timer runs reload + 1 us, as documented); Covox Voice Master Key (a read of the
   DAC port returns the last conversion and starts the next). No ADC on the real Covox Sound Master or Sound
   Master Plus, nor on the GUS ACE, AdLib, CMS, IMFC, SSI-2001 and the other DAC/FM-only cards. Verified
-  with tones recorded and played back: CMI (Win98 SE VxD, Win2000 WDM), Solo-1 (Win2000 inbox; ESS's
-  Win98 driver saves spliced WAVs every 62 ms although the DMA ring is exact -- open), VIA (Win98 SE VxD
+  with tones recorded and played back: CMI (Win98 SE VxD, Win2000 WDM), Solo-1 (Win2000 inbox, ESS's
+  Win98 driver: its WAVs were spliced every 62 ms because the chipset's DDMA stand-in slave answered at the
+  Solo-1's DDMA base too, ANDing its count reads with the base count; `ddma_claim_slave()` keeps it off a
+  device's own slave), VIA (Win98 SE VxD
   at 48 kHz, Win2000 WDM 5.12, VRA rates from DOS), AdLib Gold, Sensation
   (TANDYMMA.DRV), PS/1 and Covox from DOS (IBM's Win 3.1 driver cannot record). Known playback bugs
   found on the way, also on the old code: some AdLib Gold 12-bit DMA playback, Sensation playback under
