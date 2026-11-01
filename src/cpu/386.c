@@ -29,6 +29,7 @@
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 #include <beige/gdbstub.h>
+#include <beige/debug_cmd.h>
 #ifndef OPS_286_386
 #    define OPS_286_386
 #endif
@@ -256,6 +257,10 @@ exec386_2386(int32_t cycs)
 
             if (inboard386_present)
                 inboard_post_fixups();
+
+            /* Beige: debug_cmd breakpoints here too, as in 386_dynarec.c's interpreter. */
+            if (debug_cmd_bp_count)
+                debug_cmd_bp_check(cs + cpu_state.pc);
 
             fetchdat = fastreadl_fetch(cs + cpu_state.pc);
             ol = opcode_min_length[fetchdat & 0xff];

@@ -688,7 +688,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Solo-1's DDMA base too, ANDing its count reads with the base count; `ddma_claim_slave()` keeps it off a
   device's own slave), VIA (Win98 SE VxD
   at 48 kHz, Win2000 WDM 5.12, VRA rates from DOS), AdLib Gold, Sensation
-  (TANDYMMA.DRV), PS/1 and Covox from DOS (IBM's Win 3.1 driver cannot record). Known playback bugs
+  (TANDYMMA.DRV), PS/1 and Covox from DOS. IBM's Win 3.1 PS/1 driver cannot record on any hardware: PS1.DLL
+  reads the ADC only in an IRQ 7 handler (offset 490h) whose install/unmask routines (349h/38Ch) nothing
+  calls (no near call, no relocation), so IRQ 7 stays masked and Sound Recorder sits at 0.00 s; IBM's
+  README lists every record format as "NO" and PS1.INI ships `[WAVEIN] CHANNELS=0`. A write to the PS/1's
+  FIFO reload (203h) no longer restarts the running timer (the driver rewrites it faster than it
+  overflows: the FIFO never drained). Open: Windows still hangs at exit with that driver -- after the
+  exit chime the DLL stops the timer (203h = 0, 0FD4h) with ~1.3 KB still in the FIFO and its close
+  (0DFCh) waits for FIFO Empty for ever (the Technical Reference says reload 0 stops the timer). Known playback bugs
   found on the way, also on the old code: some AdLib Gold 12-bit DMA playback, Sensation playback under
   TANDYMMA.DRV, CMI fragment-boundary glitches. VIA SGD: a block's count is in bytes and need not be
   a multiple of 4 (the last transfer moves only what is left; whole dwords lost 1-3 samples per block at
