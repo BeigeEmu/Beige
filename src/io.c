@@ -77,6 +77,16 @@ typedef struct io_claim_t {
 static io_claim_t io_claims[IO_CLAIMS];
 static uint8_t    io_claimed[NPORTS / 8];
 
+/* Beige: what a claimed read returns, when its claim function gave one
+   (io_claim_read_value()); -1 leaves the bus floating. */
+static int io_claim_value = -1;
+
+void
+io_claim_read_value(uint8_t val)
+{
+    io_claim_value = val;
+}
+
 #ifdef ENABLE_IO_LOG
 uint8_t io_do_log = ENABLE_IO_LOG;
 
@@ -167,6 +177,7 @@ io_claim_byte(uint16_t port, uint8_t write, uint8_t val)
     if (!(io_claimed[port >> 3] & (1 << (port & 7))))
         return 0;
 
+    io_claim_value = -1;
     for (int i = 0; i < IO_CLAIMS; i++) {
         if ((io_claims[i].func != NULL) && (io_claims[i].port == port))
             return io_claims[i].func(port, write, val, io_claims[i].priv);
@@ -435,6 +446,8 @@ inb(uint16_t port)
 #endif
     } else if (io_claim_byte(port, 0, 0)) {
         found = 1;
+        if (io_claim_value >= 0)
+            ret = (uint8_t) io_claim_value;
     } else {
         p = io[port];
         while (p) {
@@ -593,6 +606,8 @@ inw(uint16_t port)
         for (uint8_t i = 0; i < 2; i++) {
             if (io_claim_byte(port + i, 0, 0)) {
                 found |= 1;
+                if (io_claim_value >= 0)
+                    ret8[i] = (uint8_t) io_claim_value;
                 continue;
             }
             p = io[(port + i) & 0xffff];
@@ -797,6 +812,8 @@ inl(uint16_t port)
         for (uint8_t i = 0; i < 4; i++) {
             if (io_claim_byte(port + i, 0, 0)) {
                 found |= 1;
+                if (io_claim_value >= 0)
+                    ret8[i] = (uint8_t) io_claim_value;
                 continue;
             }
             p = io[(port + i) & 0xffff];

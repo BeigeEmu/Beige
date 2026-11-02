@@ -41,6 +41,21 @@
 #include <beige/keyboard.h>
 #include <beige/kbc_test.h>
 
+/* Beige: the controller's IRQ1 and IRQ12 go through kbc_at_irq_gate when one
+   is set: an OHCI's legacy support routes them through itself and, with
+   ExternalIRQEn, keeps them from the interrupt controller (OHCI 1.0a
+   Appendix B, "Mixed Environment"). A gate that returns 1 took the change. */
+int (*kbc_at_irq_gate)(uint16_t mask, int set) = NULL;
+
+static void
+kbc_at_picint_common(uint16_t mask, int level, int set, uint8_t *irq_state)
+{
+    if (kbc_at_irq_gate && kbc_at_irq_gate(mask, set))
+        return;
+    picint_common(mask, level, set, irq_state);
+}
+#define picint_common kbc_at_picint_common
+
 #define STAT_PARITY        0x80
 #define STAT_RTIMEOUT      0x40
 #define STAT_TTIMEOUT      0x20
