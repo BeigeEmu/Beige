@@ -45,6 +45,9 @@
 #define ROM_MYSTIQUE          "roms/video/matrox/MYSTIQUE.VBI"
 #define ROM_MYSTIQUE_220      "roms/video/matrox/Myst220_66-99mhz.vbi"
 #define ROM_G100              "roms/video/matrox/productiva8mbsdr.BIN"
+/* Beige: the MGA-G200 AGP VGA BIOS V1.7 (12/23/98), the on-board one of the MiTAC 6110Zu,
+   taken out of its system BIOS (r804.bin's LHA module MITAC1_7.bin). */
+#define ROM_G200_AGP          "roms/video/matrox/mga-g200_agp_v1.7_mitac6110zu.bin"
 
 #define FIFO_SIZE        65536
 #define FIFO_MASK        (FIFO_SIZE - 1)
@@ -171,6 +174,61 @@
 #define REG_SECADDRESS 0x2c40
 #define REG_SECEND     0x2c44
 #define REG_SOFTRAP    0x2c48
+/* Beige: MGA-G200 only */
+#define REG_DWGSYNC      0x2c4c
+#define REG_SRCORG       0x2cb4
+#define REG_DSTORG       0x2cb8
+#define REG_SETUPADDRESS 0x2cd0
+#define REG_SETUPEND     0x2cd4
+#define REG_WIADDR       0x1dc0
+#define REG_WFLAG        0x1dc4
+#define REG_WGETMSB      0x1dc8
+#define REG_WVRTXSZ      0x1dcc
+#define REG_MEMRDBK      0x1e44
+#define REG_TEST0        0x1e48
+#define REG_AGP_PLL      0x1e4c
+#define REG_PRIMPTR      0x1e50
+#define REG_WIADDRNB     0x1e60
+#define REG_WFLAGNB      0x1e64
+#define REG_WIMEMADDR    0x1e68
+#define REG_WCODEADDR    0x1e6c
+#define REG_WMISC        0x1e70
+#define REG_WIMEMDATA    0x2000
+#define REG_BESA1ORG     0x3d00
+#define REG_BESA1CORG    0x3d10
+#define REG_BESCTL       0x3d20
+#define REG_BESPITCH     0x3d24
+#define REG_BESHCOORD    0x3d28
+#define REG_BESVCOORD    0x3d2c
+#define REG_BESHISCAL    0x3d30
+#define REG_BESVISCAL    0x3d34
+#define REG_BESHSRCST    0x3d38
+#define REG_BESHSRCEND   0x3d3c
+#define REG_BESV1WGHT    0x3d48
+#define REG_BESV2WGHT    0x3d4c
+#define REG_BESHSRCLST   0x3d50
+#define REG_BESV1SRCLST  0x3d54
+#define REG_BESV2SRCLST  0x3d58
+#define REG_BESGLOBCTL   0x3dc0
+#define REG_BESSTATUS    0x3dc4
+
+#define BESCTL_BESEN     (1 << 0)
+#define BESCTL_BESHFEN   (1 << 10)
+#define BESCTL_BESVFEN   (1 << 11)
+#define BESCTL_BESHFIXC  (1 << 12)
+#define BESCTL_BESCUPS   (1 << 16)
+#define BESCTL_BES420PL  (1 << 17)
+#define BESCTL_BESHMIR   (1 << 19)
+#define BESCTL_BESBWEN   (1 << 20)
+#define BESCTL_BESBLANK  (1 << 21)
+#define BESCTL_BESFSEL_SHIFT 25
+
+#define BESGLOBCTL_BESHZOOM  (1 << 0)
+#define BESGLOBCTL_BESCORDER (1 << 3)
+
+#define PRIMPTR_PRIMPTREN0 (1 << 0)
+#define PRIMPTR_PRIMPTREN1 (1 << 1)
+
 #define REG_ALPHASTART 0x2c70
 #define REG_ALPHACTRL  0x2c7c
 #define REG_ALPHAXINC  0x2c74
@@ -257,6 +315,21 @@
 #define XREG_XPIXPLLCP                0x4e
 #define XREG_XPIXPLLSTAT              0x4f
 
+/* Beige: MGA-G200 DAC registers */
+#define XREG_XPIXPLLAM                0x44
+#define XREG_XPIXPLLAN                0x45
+#define XREG_XPIXPLLAP                0x46
+#define XREG_XPIXPLLBM                0x48
+#define XREG_XPIXPLLBN                0x49
+#define XREG_XPIXPLLBP                0x4a
+#define XREG_XKEYOPMODE               0x51
+#define XREG_XCOLMSK0RED              0x52
+#define XREG_XCOLKEY0RED              0x55
+#define XREG_XCURCOL3RED              0x60
+#define XREG_XCURCOL15BLUE            0x86
+
+#define XKEYOPMODE_COLKEYEN0          (1 << 0)
+
 #define XMISCCTRL_VGA8DAC             (1 << 3)
 #define XMISCCTRL_RAMCS               (1 << 4)
 
@@ -275,6 +348,8 @@
 #define XPIXPLLSTAT_SYSLOCK           (1 << 6)
 
 #define XCURCTRL_CURMODE_MASK         (3 << 0)
+#define XCURCTRL_CURMODE_G200_MASK    (7 << 0) /* Beige: the G200's curmode is 3 bits */
+#define XCURCTRL_CURMODE_16COL        (4 << 0)
 #define XCURCTRL_CURMODE_3COL         (1 << 0)
 #define XCURCTRL_CURMODE_XGA          (2 << 0)
 #define XCURCTRL_CURMODE_XWIN         (3 << 0)
@@ -361,6 +436,7 @@
 #define STATUS_VLINEPEN               (1 << 5)
 #define STATUS_DWGENGSTS              (1 << 16)
 #define STATUS_ENDPRDMASTS            (1 << 17)
+#define STATUS_SWFLAG_MASK            (0xfu << 28) /* Beige: G200, R/W */
 
 #define ICLEAR_SOFTRAPICLR            (1 << 0)
 #define ICLEAR_VLINEICLR              (1 << 5)
@@ -409,12 +485,18 @@
 /*PCI configuration registers*/
 #define OPTION_INTERLEAVE (1 << 12)
 
+/* Beige: device_t.local is the chip, with MGA_ONBOARD for a chip whose BIOS is the
+   system BIOS's. */
+#define MGA_TYPE_MASK 0xff
+#define MGA_ONBOARD   0x100
+
 enum {
     MGA_2064W,  /*Millennium*/
     MGA_1064SG, /*Mystique*/
     MGA_1164SG, /*Mystique 220*/
     MGA_2164W, /*Millennium II*/
     MGA_G100,  /*Productiva G100*/
+    MGA_G200,  /*MGA-G200 (Beige)*/
 };
 
 enum {
@@ -440,7 +522,7 @@ typedef struct mystique_t {
 
     rom_t bios_rom;
 
-    int type, is_agp;
+    int type, is_agp, has_rom;
 
     float pll_ref_clock;
 
@@ -452,7 +534,7 @@ typedef struct mystique_t {
         xgenioctrl, xgeniodata,
         xmulctrl, xgenctrl,
         xmiscctrl, xpixclkctrl,
-        xvrefctrl, ien, dmamod,
+        xvrefctrl, dmamod,
         dmadatasiz, dirdatasiz,
         xcolkeymskl, xcolkeymskh,
         xcolkeyl, xcolkeyh,
@@ -460,8 +542,10 @@ typedef struct mystique_t {
 
     uint8_t pci_slot, irq_state, pad, pad0;
 
-    uint8_t pci_regs[256], crtcext_regs[6],
+    uint8_t pci_regs[256], crtcext_regs[8],
         xreg_regs[256], dmamap[16];
+
+    uint16_t ien; /* Beige: 9 bits on the G200 (wien, wcien) */
 
     int vram_size, crtcext_idx, xreg_idx, xzoomctrl;
 
@@ -555,6 +639,38 @@ typedef struct mystique_t {
     uint8_t thread_run;
 
     void *i2c, *i2c_ddc, *ddc;
+
+    /* Beige: MGA-G200 state. */
+    struct {
+        uint32_t dstorg, srcorg, dwgsync, primptr,
+            memrdbk, test0, agp_pll, option2;
+
+        /* The DSTORG/SRCORG offsets (in pixels, or bits for a monochrome source) folded
+           into the drawing registers while a primitive runs; see mystique_g200_org_apply(). */
+        int      org_applied;
+        int32_t  dst_off, src_off, z_off;
+
+        /* The WARP setup engine is not emulated: its registers are kept and read back, its
+           instruction memory too, and it is never busy. */
+        uint32_t wiaddr, wflag, wgetmsb, wvrtxsz,
+            wmisc, wimemaddr, wimem_dw,
+            setupaddress, setupend;
+        uint32_t wimem[256][2];
+        uint32_t wr[64];
+
+        uint8_t  xkeyopmode, xcolmsk0[3], xcolkey0[3];
+        uint32_t curcol[16];
+
+        /* Backend scaler (BES). */
+        struct {
+            uint32_t org[4], corg[4], ctl, globctl,
+                pitch, hcoord, vcoord, hiscal,
+                viscal, hsrcst, hsrcend, hsrclst,
+                v1wght, v2wght, v1srclst, v2srclst;
+        } bes;
+        void (*render)(struct svga_t *svga); /* the primary renderer the BES wraps */
+        uint32_t line_addr;                  /* first byte of the line being displayed */
+    } g200;
 } mystique_t;
 
 static inline int
@@ -701,7 +817,32 @@ static void     mystique_iload_write_b(uint32_t addr, uint8_t val, void *priv);
 static void     mystique_iload_write_l(uint32_t addr, uint32_t val, void *priv);
 
 static uint32_t blit_idump_read(mystique_t *mystique);
+
+static void mystique_g200_render(svga_t *svga);
+static int  mystique_g200_bes_latch(mystique_t *mystique);
 static void     blit_iload_write(mystique_t *mystique, uint32_t data, int size);
+
+/* Beige: OPTION<12> doubles the CRTC's start address and offset (interleaved memory) on
+   the Millennium/Mystique/G100 path; on the G200 that bit is part of memconfig. */
+static int
+mystique_interleave(const mystique_t *mystique)
+{
+    return (mystique->type != MGA_G200) && (mystique->pci_regs[0x41] & (OPTION_INTERLEAVE >> 8));
+}
+
+/* Beige: the G200's start address in MGA mode (21 bits: CRTCEXT0<6,3:0>, CRTCC, CRTCD), in
+   the 4-byte units of svga->memaddr_latch. Its unit is 8 bytes, 24 bytes at 24 bpp
+   (8, 4, 8 and 2 pixels at 8, 16, 24 and 32 bpp). */
+static uint32_t
+mystique_g200_startadd(const mystique_t *mystique)
+{
+    const svga_t *svga     = &mystique->svga;
+    uint32_t      startadd = ((mystique->crtcext_regs[0] & CRTCX_R0_STARTADD_MASK) << 16) |
+                             ((mystique->crtcext_regs[0] & 0x40) << 14) |
+                             (svga->crtc[0xc] << 8) | svga->crtc[0xd];
+
+    return startadd * (((mystique->xmulctrl & XMULCTRL_DEPTH_MASK) == XMULCTRL_DEPTH_24) ? 6 : 2);
+}
 
 void
 mystique_out(uint16_t addr, uint8_t val, void *priv)
@@ -748,6 +889,10 @@ mystique_out(uint16_t addr, uint8_t val, void *priv)
                 if ((svga->crtcreg & 0x3f) < 0xE || (svga->crtcreg & 0x3f) > 0x10) {
                     if (((svga->crtcreg & 0x3f) == 0xc) || ((svga->crtcreg & 0x3f) == 0xd)) {
                         svga->fullchange = 3;
+                        /* Beige: in MGA mode the G200 takes a new start address when
+                           CRTCEXT0 is written, after CRTCC/CRTCD. */
+                        if ((mystique->type == MGA_G200) && (mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE))
+                            break;
                         svga->memaddr_latch      = (((mystique->crtcext_regs[0] & CRTCX_R0_STARTADD_MASK) << 16) |
                                                      (svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
                     } else {
@@ -769,8 +914,8 @@ mystique_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3df:
             if (mystique->crtcext_idx == 1)
                 svga->dpms = !!(val & 0x30);
-            old = mystique->crtcext_regs[mystique->crtcext_idx];
-            if (mystique->crtcext_idx < 6)
+            old = mystique->crtcext_regs[mystique->crtcext_idx & 7];
+            if (mystique->crtcext_idx < ((mystique->type == MGA_G200) ? 8 : 6))
                 mystique->crtcext_regs[mystique->crtcext_idx] = val;
 
             if ((mystique->type >= MGA_1064SG) && (mystique->crtcext_idx == 0) &&
@@ -781,15 +926,21 @@ mystique_out(uint16_t addr, uint8_t val, void *priv)
                 if (!(mystique->type >= MGA_2164W))
                     svga->rowoffset <<= 1;
 
-                svga->memaddr_latch      = (((mystique->crtcext_regs[0] & CRTCX_R0_STARTADD_MASK) << 16) |
-                                             (svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
-                if ((mystique->pci_regs[0x41] & (OPTION_INTERLEAVE >> 8))) {
+                if (mystique->type == MGA_G200) {
+                    /* Beige: the G200's offset counts 16 bytes. */
                     svga->rowoffset <<= 1;
-                    svga->memaddr_latch <<= 1;
-                }
+                    svga->memaddr_latch = mystique_g200_startadd(mystique);
+                } else {
+                    svga->memaddr_latch      = (((mystique->crtcext_regs[0] & CRTCX_R0_STARTADD_MASK) << 16) |
+                                                 (svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
+                    if (mystique_interleave(mystique)) {
+                        svga->rowoffset <<= 1;
+                        svga->memaddr_latch <<= 1;
+                    }
 
-                if (!(mystique->type >= MGA_2164W))
-                    svga->memaddr_latch <<= 1;
+                    if (!(mystique->type >= MGA_2164W))
+                        svga->memaddr_latch <<= 1;
+                }
 
                 if (svga->memaddr_latch != mystique->ma_latch_old) {
                     if (svga->interlace && svga->oddeven)
@@ -879,7 +1030,7 @@ mystique_in(uint16_t addr, void *priv)
             break;
 
         case 0x3df:
-            if (mystique->crtcext_idx < 6)
+            if (mystique->crtcext_idx < ((mystique->type == MGA_G200) ? 8 : 6))
                 temp = mystique->crtcext_regs[mystique->crtcext_idx];
             break;
 
@@ -1021,10 +1172,16 @@ mystique_recalctimings(svga_t *svga)
         if (mystique->type >= MGA_1064SG)
             svga->memaddr_latch = ((mystique->crtcext_regs[0] & CRTCX_R0_STARTADD_MASK) << 16) | (svga->crtc[0xc] << 8) | svga->crtc[0xd];
 
-        if ((mystique->pci_regs[0x41] & (OPTION_INTERLEAVE >> 8))) {
+        if (mystique_interleave(mystique)) {
             svga->rowoffset <<= 1;
             if (mystique->type >= MGA_1064SG)
                 svga->memaddr_latch <<= 1;
+        }
+
+        if (mystique->type == MGA_G200) {
+            /* Beige: the G200's offset counts 16 bytes, its start address 8 (24 at 24 bpp). */
+            svga->rowoffset <<= 1;
+            svga->memaddr_latch = mystique_g200_startadd(mystique);
         }
 
         if (mystique->type >= MGA_1064SG) {
@@ -1135,6 +1292,14 @@ mystique_recalctimings(svga_t *svga)
 
     svga->fb_only       = svga->packed_chain4;
     svga->disable_blink = (svga->bpp > 4);
+
+    /* Beige: with the G200's backend scaler on, the primary renderer is wrapped so the
+       window's colour key can read the line's graphics data. */
+    if ((mystique->type == MGA_G200) && mystique_g200_bes_latch(mystique) && (svga->render != mystique_g200_render)) {
+        mystique->g200.render = svga->render;
+        svga->render          = mystique_g200_render;
+    }
+
     video_force_resize_set_monitor(1, svga->monitor_index);
 #if 0
     pclog("PackedChain4=%d, chain4=%x, fast=%x, bit6 attrreg10=%02x, bits 5-6 gdcreg5=%02x, extmode=%02x.\n", svga->packed_chain4, svga->chain4, svga->fast, svga->attrregs[0x10] & 0x40, svga->gdcreg[5] & 0x60, mystique->pci_regs[0x41] & 1, mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE);
@@ -1203,14 +1368,16 @@ mystique_recalc_mapping(mystique_t *mystique)
             default:
                 break;
         }
+        /* Beige: the G200's page register has all 8 bits (16 MB). */
+        uint8_t page_mask = (mystique->type == MGA_G200) ? 0xff : 0x7f;
         if (svga->gdcreg[6] & 0xc) {
             /*64k banks*/
-            svga->read_bank  = (mystique->crtcext_regs[4] & 0x7f) << 16;
-            svga->write_bank = (mystique->crtcext_regs[4] & 0x7f) << 16;
+            svga->read_bank  = (mystique->crtcext_regs[4] & page_mask) << 16;
+            svga->write_bank = (mystique->crtcext_regs[4] & page_mask) << 16;
         } else {
             /*128k banks*/
-            svga->read_bank  = (mystique->crtcext_regs[4] & 0x7e) << 16;
-            svga->write_bank = (mystique->crtcext_regs[4] & 0x7e) << 16;
+            svga->read_bank  = (mystique->crtcext_regs[4] & page_mask & 0xfe) << 16;
+            svga->write_bank = (mystique->crtcext_regs[4] & page_mask & 0xfe) << 16;
         }
     } else
         mem_mapping_disable(&svga->mapping);
@@ -1267,10 +1434,104 @@ mystique_update_irqs(mystique_t *mystique)
             break;                                    \
     }
 
+/* Beige: the MGA-G200's DAC registers beyond the G100's: pixel PLL sets A and B, the
+   keying of the backend scaler's window 0, and the 16-colour cursor's colours 3 to 15.
+   Returns 1 when reg is one of them. */
+static int
+mystique_g200_read_xreg(const mystique_t *mystique, int reg, uint8_t *ret)
+{
+    switch (reg) {
+        case XREG_XPIXPLLAM:
+        case XREG_XPIXPLLBM:
+            *ret = mystique->xpixpll[(reg - XREG_XPIXPLLAM) >> 2].m;
+            return 1;
+        case XREG_XPIXPLLAN:
+        case XREG_XPIXPLLBN:
+            *ret = mystique->xpixpll[(reg - XREG_XPIXPLLAM) >> 2].n;
+            return 1;
+        case XREG_XPIXPLLAP:
+        case XREG_XPIXPLLBP:
+            *ret = mystique->xpixpll[(reg - XREG_XPIXPLLAM) >> 2].p | (mystique->xpixpll[(reg - XREG_XPIXPLLAM) >> 2].s << 3);
+            return 1;
+
+        case XREG_XKEYOPMODE:
+            *ret = mystique->g200.xkeyopmode;
+            return 1;
+        case XREG_XCOLMSK0RED:
+        case XREG_XCOLMSK0RED + 1:
+        case XREG_XCOLMSK0RED + 2:
+            *ret = mystique->g200.xcolmsk0[reg - XREG_XCOLMSK0RED];
+            return 1;
+        case XREG_XCOLKEY0RED:
+        case XREG_XCOLKEY0RED + 1:
+        case XREG_XCOLKEY0RED + 2:
+            *ret = mystique->g200.xcolkey0[reg - XREG_XCOLKEY0RED];
+            return 1;
+
+        default:
+            if ((reg >= XREG_XCURCOL3RED) && (reg <= XREG_XCURCOL15BLUE)) {
+                *ret = (mystique->g200.curcol[3 + (reg - XREG_XCURCOL3RED) / 3] >> (((reg - XREG_XCURCOL3RED) % 3) * 8)) & 0xff;
+                return 1;
+            }
+            break;
+    }
+
+    return 0;
+}
+
+static int
+mystique_g200_write_xreg(mystique_t *mystique, int reg, uint8_t val)
+{
+    switch (reg) {
+        case XREG_XPIXPLLAM:
+        case XREG_XPIXPLLBM:
+            mystique->xpixpll[(reg - XREG_XPIXPLLAM) >> 2].m = val;
+            return 1;
+        case XREG_XPIXPLLAN:
+        case XREG_XPIXPLLBN:
+            mystique->xpixpll[(reg - XREG_XPIXPLLAM) >> 2].n = val;
+            return 1;
+        case XREG_XPIXPLLAP:
+        case XREG_XPIXPLLBP:
+            mystique->xpixpll[(reg - XREG_XPIXPLLAM) >> 2].p = val & 7;
+            mystique->xpixpll[(reg - XREG_XPIXPLLAM) >> 2].s = (val >> 3) & 3;
+            return 1;
+
+        case XREG_XKEYOPMODE:
+            mystique->g200.xkeyopmode = val & XKEYOPMODE_COLKEYEN0;
+            return 1;
+        case XREG_XCOLMSK0RED:
+        case XREG_XCOLMSK0RED + 1:
+        case XREG_XCOLMSK0RED + 2:
+            mystique->g200.xcolmsk0[reg - XREG_XCOLMSK0RED] = val;
+            return 1;
+        case XREG_XCOLKEY0RED:
+        case XREG_XCOLKEY0RED + 1:
+        case XREG_XCOLKEY0RED + 2:
+            mystique->g200.xcolkey0[reg - XREG_XCOLKEY0RED] = val;
+            return 1;
+
+        default:
+            if ((reg >= XREG_XCURCOL3RED) && (reg <= XREG_XCURCOL15BLUE)) {
+                int      shift = ((reg - XREG_XCURCOL3RED) % 3) * 8;
+                uint32_t *col  = &mystique->g200.curcol[3 + (reg - XREG_XCURCOL3RED) / 3];
+
+                *col = (*col & ~(0xffu << shift)) | ((uint32_t) val << shift);
+                return 1;
+            }
+            break;
+    }
+
+    return 0;
+}
+
 static uint8_t
 mystique_read_xreg(mystique_t *mystique, int reg)
 {
     uint8_t ret = 0xff;
+
+    if ((mystique->type == MGA_G200) && mystique_g200_read_xreg(mystique, reg, &ret))
+        return ret;
 
     switch (reg) {
         case XREG_XCURADDL:
@@ -1419,6 +1680,9 @@ mystique_write_xreg(mystique_t *mystique, int reg, uint8_t val)
 {
     svga_t *svga = &mystique->svga;
 
+    if ((mystique->type == MGA_G200) && mystique_g200_write_xreg(mystique, reg, val))
+        return;
+
     switch (reg) {
         case XREG_XCURADDL:
             mystique->cursor.addr = (mystique->cursor.addr & 0x1f00) | val;
@@ -1431,7 +1695,12 @@ mystique_write_xreg(mystique_t *mystique, int reg, uint8_t val)
 
         case XREG_XCURCTRL:
             mystique->xcurctrl = val;
-            svga->hwcursor.ena = (val & 3) ? 1 : 0;
+            if (mystique->type == MGA_G200) {
+                /* Beige: curmode is 3 bits on the G200; 5 to 7 are reserved. */
+                mystique->xcurctrl &= XCURCTRL_CURMODE_G200_MASK;
+                svga->hwcursor.ena = (mystique->xcurctrl >= 1) && (mystique->xcurctrl <= 4);
+            } else
+                svga->hwcursor.ena = (val & 3) ? 1 : 0;
             break;
 
         case XREG_XCURCOL0R:
@@ -1564,6 +1833,751 @@ mystique_write_xreg(mystique_t *mystique, int reg, uint8_t val)
     }
 }
 
+/* Beige: MGA-G200 registers. */
+
+/* The drawing engine's G200 registers that bypass the 2D register set: the WARP setup
+   engine's (1DC0h-1DFFh, which would otherwise be taken for the drawing registers'
+   1D00h "go" mirror) and its 64 registers WR0-WR63 (2D00h-2DFFh). */
+static int
+mystique_g200_warp_reg(const mystique_t *mystique, uint32_t addr)
+{
+    addr &= 0x3fff;
+    return (mystique->type == MGA_G200) && (((addr & 0x3fc0) == 0x1dc0) || ((addr & 0x3f00) == 0x2d00));
+}
+
+/* Whether a write to a drawing register (as queued, or as DMA'd) starts the drawing engine. */
+static int
+mystique_starts_blit(const mystique_t *mystique, uint32_t addr)
+{
+    return ((addr & 0x300) == 0x100) && !mystique_g200_warp_reg(mystique, addr);
+}
+
+/* The status qword PRIMPTR points at: PRIMADDRESS, then DWGSYNC. */
+static void
+mystique_g200_primptr_write(mystique_t *mystique, uint32_t enable)
+{
+    uint32_t status[2];
+
+    if (!(mystique->g200.primptr & enable))
+        return;
+
+    status[0] = mystique->dma.primaddress;
+    status[1] = mystique->g200.dwgsync;
+    dma_bm_write(mystique->g200.primptr & ~7, (uint8_t *) status, 8, 4);
+}
+
+/* DSTORG and SRCORG: byte offsets of the destination and the
+   source surfaces, qword-aligned, added to every address the drawing engine makes. The
+   engine here works in pixels from YDSTORG, so while a primitive runs both are folded into
+   its address registers (YDST and the Y clipping limits keep their difference; the source
+   addresses AR0/AR3 for a blit or an IDUMP; ZORG takes the destination's offset back, as Z
+   is addressed from ZORG alone), and taken out again when it ends. */
+static void
+mystique_g200_org_apply(mystique_t *mystique)
+{
+    int     bpp;
+    uint32_t op;
+    uint32_t bltmod;
+
+    if ((mystique->type != MGA_G200) || mystique->g200.org_applied)
+        return;
+
+    switch (mystique->maccess_running & MACCESS_PWIDTH_MASK) {
+        case MACCESS_PWIDTH_16:
+            bpp = 2;
+            break;
+        case MACCESS_PWIDTH_32:
+            bpp = 4;
+            break;
+        case MACCESS_PWIDTH_24:
+            bpp = 3;
+            break;
+        default:
+            bpp = 1;
+            break;
+    }
+
+    op     = mystique->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK;
+    bltmod = mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK;
+
+    mystique->g200.dst_off = (int32_t) ((mystique->g200.dstorg & ~7) / bpp);
+    mystique->g200.z_off   = mystique->g200.dst_off * ((mystique->maccess_running & MACCESS_ZWIDTH) ? 4 : 2);
+    mystique->g200.src_off = 0;
+    if ((op == DWGCTRL_OPCODE_BITBLT) || (op == DWGCTRL_OPCODE_FBITBLT) || (op == DWGCTRL_OPCODE_IDUMP)) {
+        if ((op == DWGCTRL_OPCODE_BITBLT) && ((bltmod == DWGCTRL_BLTMOD_BMONOLEF) || (bltmod == DWGCTRL_BLTMOD_BMONOWF)))
+            mystique->g200.src_off = (int32_t) ((mystique->g200.srcorg & ~7) << 3);
+        else
+            mystique->g200.src_off = (int32_t) ((mystique->g200.srcorg & ~7) / bpp);
+    }
+
+    mystique->dwgreg.ydst_lin += mystique->g200.dst_off;
+    mystique->dwgreg.ytop += mystique->g200.dst_off;
+    mystique->dwgreg.ybot += mystique->g200.dst_off;
+    mystique->dwgreg.zorg -= mystique->g200.z_off;
+    mystique->dwgreg.ar[0] += mystique->g200.src_off;
+    mystique->dwgreg.ar[3] += mystique->g200.src_off;
+    mystique->g200.org_applied = 1;
+}
+
+static void
+mystique_g200_org_undo(mystique_t *mystique)
+{
+    if (!mystique->g200.org_applied)
+        return;
+
+    mystique->dwgreg.ydst_lin -= mystique->g200.dst_off;
+    mystique->dwgreg.ytop -= mystique->g200.dst_off;
+    mystique->dwgreg.ybot -= mystique->g200.dst_off;
+    mystique->dwgreg.zorg += mystique->g200.z_off;
+    mystique->dwgreg.ar[0] -= mystique->g200.src_off;
+    mystique->dwgreg.ar[3] -= mystique->g200.src_off;
+    mystique->g200.org_applied = 0;
+}
+
+/* The drawing registers the G200 adds, reached through the BFIFO (or DMA). Returns 1 when
+   addr is one of them. */
+static int
+mystique_g200_accel_write_b(mystique_t *mystique, uint32_t addr, uint8_t val)
+{
+    if (mystique->type != MGA_G200)
+        return 0;
+
+    addr &= 0x3fff;
+    if ((addr & 0x3f00) == 0x2d00) {
+        /* WR0-WR63: kept for nothing to read; the WARP engine that uses them is not emulated. */
+        WRITE8(addr, mystique->g200.wr[(addr >> 2) & 0x3f], val);
+        return 1;
+    }
+
+    switch (addr & ~3) {
+        case REG_WIADDR:
+            /* Start/jump/resume/suspend: with no WARP engine, nothing runs and wbusy stays 0. */
+            WRITE8(addr, mystique->g200.wiaddr, val);
+            return 1;
+        case REG_WFLAG:
+            WRITE8(addr, mystique->g200.wflag, val);
+            return 1;
+        case REG_WGETMSB:
+            WRITE8(addr, mystique->g200.wgetmsb, val);
+            return 1;
+        case REG_WVRTXSZ:
+            WRITE8(addr, mystique->g200.wvrtxsz, val);
+            return 1;
+        case 0x1dd0: /* WDBR */
+            return 1;
+
+        case REG_DSTORG:
+            WRITE8(addr, mystique->g200.dstorg, val);
+            return 1;
+        case REG_SRCORG:
+            WRITE8(addr, mystique->g200.srcorg, val);
+            return 1;
+
+        case REG_DWGSYNC:
+            /* Taken when everything sent before it is drawn: here, now (the engine draws a
+               primitive when it starts it). */
+            WRITE8(addr, mystique->g200.dwgsync, val & (((addr & 3) == 0) ? 0xfc : 0xff));
+            if ((addr & 3) == 3)
+                mystique_g200_primptr_write(mystique, PRIMPTR_PRIMPTREN1);
+            return 1;
+
+        case REG_SETUPADDRESS:
+            WRITE8(addr, mystique->g200.setupaddress, val);
+            return 1;
+        case REG_SETUPEND:
+            WRITE8(addr, mystique->g200.setupend, val);
+            if ((addr & 3) == 3) {
+                /* The setup channel feeds vertices to the WARP engine, which is not
+                   emulated: the list is taken as read at once, so the channel is empty and
+                   the primary DMA goes on. */
+                mystique->g200.setupaddress = (mystique->g200.setupend & ~3) | (mystique->g200.setupaddress & 3);
+                mystique_g200_primptr_write(mystique, PRIMPTR_PRIMPTREN0);
+            }
+            return 1;
+
+        default:
+            break;
+    }
+
+    return 0;
+}
+
+static void mystique_g200_bes_update(mystique_t *mystique);
+
+/* The G200's direct-access registers (not through the BFIFO). Returns 1 when handled. */
+static int
+mystique_g200_ctrl_write_b(mystique_t *mystique, uint32_t addr, uint8_t val)
+{
+    addr &= 0x3fff;
+
+    if ((addr >= REG_WIMEMDATA) && (addr < (REG_WIMEMDATA + 0x80))) {
+        /* WARP instruction memory: 256 qwords, loaded two dwords at a time from
+           WIMEMADDR, which moves on after every second dword. */
+        uint32_t *dw = &mystique->g200.wimem[mystique->g200.wimemaddr & 0xff][mystique->g200.wimem_dw & 1];
+
+        WRITE8(addr, *dw, val);
+        if ((addr & 3) == 3) {
+            if (mystique->g200.wimem_dw & 1)
+                mystique->g200.wimemaddr = (mystique->g200.wimemaddr + 1) & 0xff;
+            mystique->g200.wimem_dw ^= 1;
+        }
+        return 1;
+    }
+
+    if ((addr >= REG_BESA1ORG) && (addr < 0x3e00)) {
+        uint32_t *reg = NULL;
+
+        switch (addr & ~3) {
+            case REG_BESA1ORG:
+            case REG_BESA1ORG + 4:
+            case REG_BESA1ORG + 8:
+            case REG_BESA1ORG + 12:
+                reg = &mystique->g200.bes.org[(addr >> 2) & 3];
+                break;
+            case REG_BESA1CORG:
+            case REG_BESA1CORG + 4:
+            case REG_BESA1CORG + 8:
+            case REG_BESA1CORG + 12:
+                reg = &mystique->g200.bes.corg[(addr >> 2) & 3];
+                break;
+            case REG_BESCTL:
+                reg = &mystique->g200.bes.ctl;
+                break;
+            case REG_BESPITCH:
+                reg = &mystique->g200.bes.pitch;
+                break;
+            case REG_BESHCOORD:
+                reg = &mystique->g200.bes.hcoord;
+                break;
+            case REG_BESVCOORD:
+                reg = &mystique->g200.bes.vcoord;
+                break;
+            case REG_BESHISCAL:
+                reg = &mystique->g200.bes.hiscal;
+                break;
+            case REG_BESVISCAL:
+                reg = &mystique->g200.bes.viscal;
+                break;
+            case REG_BESHSRCST:
+                reg = &mystique->g200.bes.hsrcst;
+                break;
+            case REG_BESHSRCEND:
+                reg = &mystique->g200.bes.hsrcend;
+                break;
+            case REG_BESV1WGHT:
+                reg = &mystique->g200.bes.v1wght;
+                break;
+            case REG_BESV2WGHT:
+                reg = &mystique->g200.bes.v2wght;
+                break;
+            case REG_BESHSRCLST:
+                reg = &mystique->g200.bes.hsrclst;
+                break;
+            case REG_BESV1SRCLST:
+                reg = &mystique->g200.bes.v1srclst;
+                break;
+            case REG_BESV2SRCLST:
+                reg = &mystique->g200.bes.v2srclst;
+                break;
+            case REG_BESGLOBCTL:
+                reg = &mystique->g200.bes.globctl;
+                break;
+            default:
+                break;
+        }
+        if (reg != NULL) {
+            WRITE8(addr, *reg, val);
+            /* The scaler's registers are double-buffered to the line in besvcnt; they
+               are taken at the next frame here. */
+            mystique_g200_bes_update(mystique);
+        }
+        return 1;
+    }
+
+    switch (addr) {
+        case REG_STATUS + 3:
+            /* swflag: free for software. */
+            mystique->status = (mystique->status & ~STATUS_SWFLAG_MASK) | ((uint32_t) (val & 0xf0) << 24);
+            return 1;
+        case REG_STATUS:
+        case REG_STATUS + 1:
+        case REG_STATUS + 2:
+            return 1;
+
+        case REG_IEN:
+            mystique->ien = (mystique->ien & 0x100) | (val & 0xe5);
+            mystique_update_irqs(mystique);
+            return 1;
+        case REG_IEN + 1:
+            mystique->ien = (mystique->ien & 0xff) | ((val & 1) << 8);
+            mystique_update_irqs(mystique);
+            return 1;
+
+        case REG_MEMRDBK:
+        case REG_MEMRDBK + 1:
+        case REG_MEMRDBK + 2:
+        case REG_MEMRDBK + 3:
+            WRITE8(addr, mystique->g200.memrdbk, val);
+            return 1;
+        case REG_TEST0:
+        case REG_TEST0 + 1:
+        case REG_TEST0 + 2:
+        case REG_TEST0 + 3:
+            WRITE8(addr, mystique->g200.test0, val);
+            return 1;
+        case REG_AGP_PLL:
+            mystique->g200.agp_pll = val & 1;
+            return 1;
+        case REG_AGP_PLL + 1:
+        case REG_AGP_PLL + 2:
+        case REG_AGP_PLL + 3:
+            return 1;
+        case REG_PRIMPTR:
+        case REG_PRIMPTR + 1:
+        case REG_PRIMPTR + 2:
+        case REG_PRIMPTR + 3:
+            WRITE8(addr, mystique->g200.primptr, val);
+            mystique->g200.primptr &= ~4;
+            return 1;
+
+        case REG_WIADDRNB:
+        case REG_WIADDRNB + 1:
+        case REG_WIADDRNB + 2:
+        case REG_WIADDRNB + 3:
+            WRITE8(addr, mystique->g200.wiaddr, val);
+            return 1;
+        case REG_WFLAGNB:
+        case REG_WFLAGNB + 1:
+        case REG_WFLAGNB + 2:
+        case REG_WFLAGNB + 3:
+            WRITE8(addr, mystique->g200.wflag, val);
+            return 1;
+        case REG_WIMEMADDR:
+            mystique->g200.wimemaddr = val;
+            mystique->g200.wimem_dw  = 0;
+            return 1;
+        case REG_WIMEMADDR + 1:
+        case REG_WIMEMADDR + 2:
+        case REG_WIMEMADDR + 3:
+        case REG_WCODEADDR:
+        case REG_WCODEADDR + 1:
+        case REG_WCODEADDR + 2:
+        case REG_WCODEADDR + 3:
+            return 1;
+        case REG_WMISC:
+            /* wcacheflush (bit 3) reads 0. */
+            mystique->g200.wmisc = val & 0x03;
+            return 1;
+        case REG_WMISC + 1:
+        case REG_WMISC + 2:
+        case REG_WMISC + 3:
+            return 1;
+
+        default:
+            break;
+    }
+
+    return 0;
+}
+
+static int
+mystique_g200_ctrl_read_b(mystique_t *mystique, uint32_t addr, uint8_t *out)
+{
+    uint8_t ret = 0;
+
+    addr &= 0x3fff;
+
+    if ((addr >= REG_WIMEMDATA) && (addr < (REG_WIMEMDATA + 0x80))) {
+        READ8(addr, mystique->g200.wimem[mystique->g200.wimemaddr & 0xff][(addr >> 2) & 1]);
+        *out = ret;
+        return 1;
+    }
+
+    switch (addr) {
+        case REG_IEN:
+            ret = mystique->ien & 0xe5;
+            break;
+        case REG_IEN + 1:
+            ret = mystique->ien >> 8;
+            break;
+
+        case REG_MEMRDBK:
+        case REG_MEMRDBK + 1:
+        case REG_MEMRDBK + 2:
+        case REG_MEMRDBK + 3:
+            READ8(addr, mystique->g200.memrdbk);
+            break;
+        case REG_TEST0:
+        case REG_TEST0 + 1:
+        case REG_TEST0 + 2:
+        case REG_TEST0 + 3:
+            READ8(addr, mystique->g200.test0);
+            break;
+        case REG_AGP_PLL:
+        case REG_AGP_PLL + 1:
+        case REG_AGP_PLL + 2:
+        case REG_AGP_PLL + 3:
+            READ8(addr, mystique->g200.agp_pll);
+            break;
+        case REG_PRIMPTR:
+        case REG_PRIMPTR + 1:
+        case REG_PRIMPTR + 2:
+        case REG_PRIMPTR + 3:
+            READ8(addr, mystique->g200.primptr);
+            break;
+
+        case REG_WIADDRNB:
+        case REG_WIADDRNB + 1:
+        case REG_WIADDRNB + 2:
+        case REG_WIADDRNB + 3:
+            READ8(addr, mystique->g200.wiaddr & ~7);
+            break;
+        case REG_WFLAGNB:
+        case REG_WFLAGNB + 1:
+        case REG_WFLAGNB + 2:
+        case REG_WFLAGNB + 3:
+            READ8(addr, mystique->g200.wflag);
+            break;
+        case REG_WCODEADDR:
+        case REG_WCODEADDR + 1:
+        case REG_WCODEADDR + 2:
+        case REG_WCODEADDR + 3:
+            /* Set by a microcode cache miss, which never happens here. */
+            ret = 0;
+            break;
+        case REG_WMISC:
+        case REG_WMISC + 1:
+        case REG_WMISC + 2:
+        case REG_WMISC + 3:
+            READ8(addr, mystique->g200.wmisc);
+            break;
+
+        case REG_SECEND:
+        case REG_SECEND + 1:
+        case REG_SECEND + 2:
+        case REG_SECEND + 3:
+            READ8(addr, mystique->dma.secend);
+            break;
+        case REG_SOFTRAP:
+        case REG_SOFTRAP + 1:
+        case REG_SOFTRAP + 2:
+        case REG_SOFTRAP + 3:
+            READ8(addr, mystique->softrap_pending_val);
+            break;
+        case REG_DWGSYNC:
+        case REG_DWGSYNC + 1:
+        case REG_DWGSYNC + 2:
+        case REG_DWGSYNC + 3:
+            READ8(addr, mystique->g200.dwgsync);
+            break;
+        case REG_SETUPADDRESS:
+        case REG_SETUPADDRESS + 1:
+        case REG_SETUPADDRESS + 2:
+        case REG_SETUPADDRESS + 3:
+            READ8(addr, mystique->g200.setupaddress);
+            break;
+        case REG_SETUPEND:
+        case REG_SETUPEND + 1:
+        case REG_SETUPEND + 2:
+        case REG_SETUPEND + 3:
+            READ8(addr, mystique->g200.setupend);
+            break;
+
+        case REG_CURPOSX:
+        case REG_CURPOSX + 1:
+            READ8(addr, mystique->cursor.pos_x);
+            break;
+        case REG_CURPOSY:
+        case REG_CURPOSY + 1:
+            READ8(addr & 1, mystique->cursor.pos_y);
+            break;
+
+        case REG_BESCTL:
+        case REG_BESCTL + 1:
+        case REG_BESCTL + 2:
+        case REG_BESCTL + 3:
+            READ8(addr, mystique->g200.bes.ctl);
+            break;
+        case REG_BESGLOBCTL:
+        case REG_BESGLOBCTL + 1:
+        case REG_BESGLOBCTL + 2:
+        case REG_BESGLOBCTL + 3:
+            READ8(addr, mystique->g200.bes.globctl);
+            break;
+        case REG_BESSTATUS:
+            /* The buffer on display: the one besfsel selects (no video-in port to flip it). */
+            ret = (mystique->g200.bes.ctl >> BESCTL_BESFSEL_SHIFT) & 3;
+            break;
+        case REG_BESSTATUS + 1:
+        case REG_BESSTATUS + 2:
+        case REG_BESSTATUS + 3:
+            ret = 0;
+            break;
+
+        default:
+            if ((addr >= REG_BESA1ORG) && (addr < 0x3e00))
+                break;
+            return 0;
+    }
+
+    *out = ret;
+    return 1;
+}
+
+/* Backend scaler: one YCbCr 4:2:2 (YUYV) or 4:2:0 (two planes) window,
+   scaled and converted to RGB in the DAC, over the graphics where the window's colour key
+   (XKEYOPMODE, XCOLKEY0, XCOLMSK0, compared on the graphics' palette index, before the
+   LUT) or its rectangle alone says so. Drawn after the graphics line, through the SVGA
+   core's overlay; the line's graphics data are read for the key from where the primary
+   renderer started (mystique_g200_render()). */
+static void
+mystique_g200_render(svga_t *svga)
+{
+    mystique_t *mystique = (mystique_t *) svga->priv;
+
+    mystique->g200.line_addr = svga->memaddr;
+    mystique->g200.render(svga);
+}
+
+/* Sets the SVGA core's overlay window from the scaler's registers; returns whether it is on. */
+static int
+mystique_g200_bes_latch(mystique_t *mystique)
+{
+    svga_t  *svga  = &mystique->svga;
+    int      left  = (mystique->g200.bes.hcoord >> 16) & 0x7ff;
+    int      right = mystique->g200.bes.hcoord & 0x7ff;
+    int      top   = (mystique->g200.bes.vcoord >> 16) & 0x7ff;
+    int      bot   = mystique->g200.bes.vcoord & 0x7ff;
+    int      ena   = (mystique->g200.bes.ctl & BESCTL_BESEN) && (mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE) &&
+                     !svga->interlace && (right >= left) && (bot >= top);
+
+    svga->overlay.ena       = ena;
+    svga->overlay.x         = left;
+    svga->overlay.y         = top;
+    svga->overlay.xoff      = 0;
+    svga->overlay.yoff      = 0;
+    svga->overlay.cur_xsize = right - left + 1;
+    svga->overlay.cur_ysize = bot - top + 1;
+
+    return ena;
+}
+
+static void
+mystique_g200_bes_update(mystique_t *mystique)
+{
+    int was = mystique->svga.overlay.ena;
+
+    if (mystique_g200_bes_latch(mystique) != was)
+        svga_recalctimings(&mystique->svga);
+}
+
+static inline uint32_t
+mystique_g200_yuv_rgb(int y, int cb, int cr)
+{
+    int c = y - 16;
+    int d = cb - 128;
+    int e = cr - 128;
+    int r = (298 * c + 409 * e + 128) >> 8;
+    int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
+    int b = (298 * c + 516 * d + 128) >> 8;
+
+    r = (r < 0) ? 0 : ((r > 255) ? 255 : r);
+    g = (g < 0) ? 0 : ((g > 255) ? 255 : g);
+    b = (b < 0) ? 0 : ((b > 255) ? 255 : b);
+
+    return (r << 16) | (g << 8) | b;
+}
+
+/* Whether the graphics pixel x of the line on display holds the window's colour key: the
+   pixel's three LUT addresses, masked, against XCOLKEY0. */
+static int
+mystique_g200_bes_keyed(const mystique_t *mystique, int x)
+{
+    const svga_t *svga = &mystique->svga;
+    uint32_t      addr = mystique->g200.line_addr;
+    uint32_t      v;
+    int           lut[3];
+
+    switch (mystique->xmulctrl & XMULCTRL_DEPTH_MASK) {
+        case XMULCTRL_DEPTH_8:
+        case XMULCTRL_DEPTH_2G8V16:
+            lut[0] = lut[1] = lut[2] = svga->vram[(addr + x) & svga->vram_display_mask];
+            break;
+        case XMULCTRL_DEPTH_15:
+        case XMULCTRL_DEPTH_G16V16:
+            v      = *(uint16_t *) &svga->vram[(addr + (x << 1)) & svga->vram_display_mask];
+            lut[0] = ((v >> 8) & 0x80) | ((v >> 10) & 0x1f);
+            lut[1] = ((v >> 8) & 0x80) | ((v >> 5) & 0x1f);
+            lut[2] = ((v >> 8) & 0x80) | (v & 0x1f);
+            break;
+        case XMULCTRL_DEPTH_16:
+            v      = *(uint16_t *) &svga->vram[(addr + (x << 1)) & svga->vram_display_mask];
+            lut[0] = v >> 11;
+            lut[1] = (v >> 5) & 0x3f;
+            lut[2] = v & 0x1f;
+            break;
+        case XMULCTRL_DEPTH_24:
+            lut[2] = svga->vram[(addr + x * 3) & svga->vram_display_mask];
+            lut[1] = svga->vram[(addr + x * 3 + 1) & svga->vram_display_mask];
+            lut[0] = svga->vram[(addr + x * 3 + 2) & svga->vram_display_mask];
+            break;
+        default:
+            v      = *(uint32_t *) &svga->vram[(addr + (x << 2)) & svga->vram_display_mask];
+            lut[0] = (v >> 16) & 0xff;
+            lut[1] = (v >> 8) & 0xff;
+            lut[2] = v & 0xff;
+            break;
+    }
+
+    for (int i = 0; i < 3; i++) {
+        if ((lut[i] & mystique->g200.xcolmsk0[i]) != (mystique->g200.xcolkey0[i] & mystique->g200.xcolmsk0[i]))
+            return 0;
+    }
+    return 1;
+}
+
+static void
+mystique_g200_overlay_draw(svga_t *svga, int displine)
+{
+    mystique_t     *mystique = (mystique_t *) svga->priv;
+    const uint32_t  ctl      = mystique->g200.bes.ctl;
+    const int       field    = (ctl >> BESCTL_BESFSEL_SHIFT) & 3;
+    const int       planar   = !!(ctl & BESCTL_BES420PL);
+    const int       hzoom    = (mystique->g200.bes.globctl & BESGLOBCTL_BESHZOOM) ? 1 : 0;
+    const int       wy       = svga->overlay_latch.cur_ysize - svga->overlay_on;
+    const uint32_t  pitch    = mystique->g200.bes.pitch & 0xfff;
+    const uint32_t  viscal   = (mystique->g200.bes.viscal >> 2) & 0x7ffff;
+    const uint32_t  hiscal   = (mystique->g200.bes.hiscal >> 2) & 0x7ffff;
+    const uint32_t  hsrcst   = (mystique->g200.bes.hsrcst >> 2) & 0xffffff;
+    const uint32_t  hsrcend  = (mystique->g200.bes.hsrcend >> 2) & 0xffffff;
+    const int       hsrclst  = (mystique->g200.bes.hsrclst >> 16) & 0x3ff;
+    const uint32_t  wght     = (field & 1) ? mystique->g200.bes.v2wght : mystique->g200.bes.v1wght;
+    const int       vsrclst  = ((field & 1) ? mystique->g200.bes.v2srclst : mystique->g200.bes.v1srclst) & 0x3ff;
+    const int       keying   = mystique->g200.xkeyopmode & XKEYOPMODE_COLKEYEN0;
+    const uint32_t  mask     = svga->vram_mask;
+    const uint8_t  *vram     = svga->vram;
+    int64_t         vpos;
+    int             line;
+    int             line2;
+    int             vfrac;
+    int             xlast;
+    uint32_t        luma0;
+    uint32_t        luma1;
+    uint32_t        chroma0;
+    uint32_t        chroma1;
+    uint32_t       *p;
+
+    if ((displine < 0) || (svga->monitor->target_buffer == NULL) || (svga->monitor->target_buffer->line[displine] == NULL))
+        return;
+    p = &svga->monitor->target_buffer->line[displine][svga->x_add + svga->overlay_latch.x];
+
+    /* Source line: the field's starting weight (0.14, with a sign at bit 16) plus a step of
+       the inverse scale (5.14) per destination line, up to the field's last line. */
+    vpos = (int64_t) ((wght >> 2) & 0x3fff);
+    if (wght & (1 << 16))
+        vpos = -vpos;
+    vpos += (int64_t) wy * viscal;
+    if (vpos < 0)
+        vpos = 0;
+    line  = (int) (vpos >> 14);
+    vfrac = (ctl & BESCTL_BESVFEN) ? (int) (vpos & 0x3fff) : 0;
+    if (line > vsrclst)
+        line = vsrclst;
+    line2 = (line < vsrclst) ? (line + 1) : line;
+
+    if (planar) {
+        luma0   = mystique->g200.bes.org[field] + line * pitch;
+        luma1   = mystique->g200.bes.org[field] + line2 * pitch;
+        chroma0 = mystique->g200.bes.corg[field] + (line >> 1) * pitch;
+        chroma1 = mystique->g200.bes.corg[field] + (line2 >> 1) * pitch;
+    } else {
+        luma0   = mystique->g200.bes.org[field] + line * pitch * 2;
+        luma1   = mystique->g200.bes.org[field] + line2 * pitch * 2;
+        chroma0 = luma0;
+        chroma1 = luma1;
+    }
+
+    xlast = (int) (hsrcend >> 14);
+    if (xlast > hsrclst)
+        xlast = hsrclst;
+
+    for (int x = 0; x < svga->overlay_latch.cur_xsize; x++) {
+        uint32_t hpos = hsrcst + (uint32_t) (x >> hzoom) * hiscal;
+        int      sx   = (int) (hpos >> 14);
+        int      sx2;
+        int      hfrac;
+        int      y;
+        int      y2;
+        int      cb;
+        int      cr;
+
+        if (keying && !mystique_g200_bes_keyed(mystique, svga->overlay_latch.x + x))
+            continue;
+
+        if (ctl & BESCTL_BESBLANK) {
+            p[x] = 0;
+            continue;
+        }
+
+        if (sx > xlast)
+            sx = xlast;
+        sx2   = (sx < xlast) ? (sx + 1) : sx;
+        hfrac = (ctl & BESCTL_BESHFEN) ? ((ctl & BESCTL_BESHFIXC) ? 0x2000 : (int) (hpos & 0x3fff)) : 0;
+        if (ctl & BESCTL_BESHMIR) {
+            /* The origin is the line's last byte: the line is read backwards. */
+            sx  = hsrclst - sx;
+            sx2 = hsrclst - sx2;
+        }
+
+        if (planar) {
+            uint32_t base  = (ctl & BESCTL_BESHMIR) ? (uint32_t) (-(hsrclst + 1) + 1) : 0;
+            int      order = (mystique->g200.bes.globctl & BESGLOBCTL_BESCORDER) ? 1 : 0;
+
+            y  = vram[(luma0 + base + sx) & mask];
+            y2 = vram[(luma0 + base + sx2) & mask];
+            y  = y + (((y2 - y) * hfrac) >> 14);
+            if (vfrac) {
+                int ya  = vram[(luma1 + base + sx) & mask];
+                int ya2 = vram[(luma1 + base + sx2) & mask];
+
+                ya = ya + (((ya2 - ya) * hfrac) >> 14);
+                y  = y + (((ya - y) * vfrac) >> 14);
+            }
+            cb = vram[(chroma0 + base + (sx & ~1) + order) & mask];
+            cr = vram[(chroma0 + base + (sx & ~1) + (order ^ 1)) & mask];
+            if ((ctl & BESCTL_BESCUPS) && (sx & 1) && ((sx | 1) < xlast)) {
+                cb = (cb + vram[(chroma0 + base + (sx & ~1) + 2 + order) & mask] + 1) >> 1;
+                cr = (cr + vram[(chroma0 + base + (sx & ~1) + 2 + (order ^ 1)) & mask] + 1) >> 1;
+            }
+            (void) chroma1;
+        } else {
+            uint32_t base = (ctl & BESCTL_BESHMIR) ? (uint32_t) (-((hsrclst + 1) * 2) + 1) : 0;
+
+            y  = vram[(luma0 + base + (sx << 1)) & mask];
+            y2 = vram[(luma0 + base + (sx2 << 1)) & mask];
+            y  = y + (((y2 - y) * hfrac) >> 14);
+            if (vfrac) {
+                int ya  = vram[(luma1 + base + (sx << 1)) & mask];
+                int ya2 = vram[(luma1 + base + (sx2 << 1)) & mask];
+
+                ya = ya + (((ya2 - ya) * hfrac) >> 14);
+                y  = y + (((ya - y) * vfrac) >> 14);
+            }
+            cb = vram[(luma0 + base + ((sx & ~1) << 1) + 1) & mask];
+            cr = vram[(luma0 + base + ((sx & ~1) << 1) + 3) & mask];
+            if ((ctl & BESCTL_BESCUPS) && (sx & 1) && ((sx | 1) < xlast)) {
+                cb = (cb + vram[(luma0 + base + ((sx & ~1) << 1) + 5) & mask] + 1) >> 1;
+                cr = (cr + vram[(luma0 + base + ((sx & ~1) << 1) + 7) & mask] + 1) >> 1;
+            }
+        }
+
+        if (ctl & BESCTL_BESBWEN)
+            cb = cr = 128;
+
+        p[x] = mystique_g200_yuv_rgb(y, cb, cr);
+    }
+}
+
 static uint8_t
 mystique_ctrl_read_b(uint32_t addr, void *priv)
 {
@@ -1575,6 +2589,9 @@ mystique_ctrl_read_b(uint32_t addr, void *priv)
     uint16_t    addr_0x03 = 0;
     int         rs2 = 0;
     int         rs3 = 0;
+
+    if ((mystique->type == MGA_G200) && mystique_g200_ctrl_read_b(mystique, addr, &ret))
+        return ret;
 
     if ((mystique->type == MGA_2064W || mystique->type == MGA_2164W) && (addr & 0x3e00) == 0x3c00) {
         /*RAMDAC*/
@@ -1801,6 +2818,9 @@ mystique_accel_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
 {
     mystique_t *mystique   = (mystique_t *) priv;
     int         start_blit = 0;
+
+    if (mystique_g200_accel_write_b(mystique, addr, val))
+        return;
 
     if ((addr & 0x300) == 0x100) {
         addr &= ~0x100;
@@ -2183,11 +3203,14 @@ mystique_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
         return;
     }
     if ((addr & 0x3e00) == 0x1c00 || (addr & 0x3e00) == 0x2c00) {
-        if ((addr & 0x300) == 0x100)
+        if (mystique_starts_blit(mystique, addr))
             mystique->blitter_submit_refcount++;
         mystique_queue(mystique, addr & 0x3fff, val, FIFO_WRITE_CTRL_BYTE);
         return;
     }
+
+    if ((mystique->type == MGA_G200) && mystique_g200_ctrl_write_b(mystique, addr, val))
+        return;
 
     switch (addr & 0x3fff) {
         case REG_ICLEAR:
@@ -2268,6 +3291,7 @@ mystique_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
         case REG_RST + 2:
         case REG_RST + 3:
             wait_fifo_idle(mystique);
+            mystique_g200_org_undo(mystique);
             mystique->busy                        = 0;
             mystique->blitter_submit_refcount     = 0;
             mystique->blitter_submit_dma_refcount = 0;
@@ -2392,6 +3416,12 @@ mystique_accel_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
 {
     mystique_t *mystique   = (mystique_t *) priv;
     int         start_blit = 0;
+
+    if (mystique_g200_warp_reg(mystique, addr)) {
+        for (int i = 0; i < 4; i++)
+            mystique_g200_accel_write_b(mystique, addr + i, (val >> (i << 3)) & 0xff);
+        return;
+    }
 
     if ((addr & 0x300) == 0x100) {
         addr &= ~0x100;
@@ -2638,9 +3668,13 @@ mystique_accel_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
             mystique->dma.secend = val;
             if (mystique->dma.state != MGA_DMA_STATE_SEC && (mystique->dma.secaddress & DMA_ADDR_MASK) != (mystique->dma.secend & DMA_ADDR_MASK))
                 mystique->dma.state = MGA_DMA_STATE_SEC;
+            if (mystique->type == MGA_G200)
+                mystique_g200_primptr_write(mystique, PRIMPTR_PRIMPTREN0);
             break;
 
         case REG_SOFTRAP:
+            if (mystique->type == MGA_G200)
+                mystique_g200_primptr_write(mystique, PRIMPTR_PRIMPTREN0);
             mystique->dma.state           = MGA_DMA_STATE_IDLE;
             mystique->dma.pri_state       = 0;
             mystique->dma.words_expected  = 0;
@@ -2709,7 +3743,7 @@ mystique_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
     }
 
     if ((addr & 0x3e00) == 0x1c00 || (addr & 0x3e00) == 0x2c00) {
-        if ((addr & 0x300) == 0x100)
+        if (mystique_starts_blit(mystique, addr))
             mystique->blitter_submit_refcount++;
         mystique_queue(mystique, addr & 0x3fff, val, FIFO_WRITE_CTRL_LONG);
         return;
@@ -2763,7 +3797,7 @@ mystique_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
             else
                 reg_addr += 0x1c00;
 
-            if ((reg_addr & 0x300) == 0x100)
+            if (mystique_starts_blit(mystique, reg_addr))
                 mystique->blitter_submit_refcount++;
 
             mystique_queue(mystique, reg_addr, val, FIFO_WRITE_CTRL_LONG);
@@ -2836,7 +3870,7 @@ mystique_accel_iload_write_l(UNUSED(uint32_t addr), uint32_t val, void *priv)
                 else
                     reg_addr += 0x1c00;
 
-                if ((reg_addr & 0x300) == 0x100)
+                if (mystique_starts_blit(mystique, reg_addr))
                     mystique->blitter_submit_dma_refcount++;
                 mystique_accel_ctrl_write_l(reg_addr, val, mystique);
 
@@ -3019,7 +4053,7 @@ run_dma(mystique_t *mystique)
                             else
                                 reg_addr += 0x1c00;
 
-                            if ((reg_addr & 0x300) == 0x100)
+                            if (mystique_starts_blit(mystique, reg_addr))
                                 mystique->blitter_submit_dma_refcount++;
 
                             //pclog("DMA value: 0x%08X to reg 0x%04X\n", val, reg_addr);
@@ -3100,7 +4134,7 @@ run_dma(mystique_t *mystique)
                         else
                             reg_addr += 0x1c00;
 
-                        if ((reg_addr & 0x300) == 0x100)
+                        if (mystique_starts_blit(mystique, reg_addr))
                             mystique->blitter_submit_dma_refcount++;
 
                         mystique_accel_ctrl_write_l(reg_addr, val, mystique);
@@ -3553,6 +4587,9 @@ blit_idump_read(mystique_t *mystique)
             /* pclog("blit_idump_read: bad opcode %08x\n", mystique->dwgreg.dwgctrl_running); */
             break;
     }
+
+    if (!mystique->busy)
+        mystique_g200_org_undo(mystique);
 
     return ret;
 }
@@ -4601,6 +5638,9 @@ blit_iload_write(mystique_t *mystique, uint32_t data, int size)
         default:
             mystique_unsupported("blit_iload_write: bad opcode %08x\n", mystique->dwgreg.dwgctrl_running);
     }
+
+    if (!mystique->busy)
+        mystique_g200_org_undo(mystique);
 }
 
 static int
@@ -4949,6 +5989,8 @@ blit_line_start(mystique_t *mystique, int closed, int autoline)
         mystique->dwgreg.ar[6]    = end_y;
         mystique->dwgreg.ydst     = end_y;
         mystique->dwgreg.ydst_lin = ((int32_t) (int16_t) mystique->dwgreg.ydst * (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
+        if (mystique->g200.org_applied)
+            mystique->dwgreg.ydst_lin += mystique->g200.dst_off;
     }
 }
 
@@ -6404,8 +7446,13 @@ mystique_start_blit(mystique_t *mystique)
     svga->chain2_write = 0;
     svga->chain2_read = 0;
 
+    /* Beige: a primitive still waiting for data gives way to the new one. */
+    mystique_g200_org_undo(mystique);
+
     mystique->dwgreg.dwgctrl_running = mystique->dwgreg.dwgctrl;
     mystique->maccess_running        = mystique->maccess;
+
+    mystique_g200_org_apply(mystique);
 
     switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK) {
         case DWGCTRL_OPCODE_LINE_OPEN:
@@ -6469,6 +7516,9 @@ mystique_start_blit(mystique_t *mystique)
             break;
     }
 
+    if (!mystique->busy)
+        mystique_g200_org_undo(mystique);
+
     end_time = plat_timer_read();
     mystique->blitter_time += end_time - start_time;
 }
@@ -6519,6 +7569,81 @@ mystique_hwcursor_draw(svga_t *svga, int displine)
         svga->hwcursor_latch.addr += 16;
 }
 
+/* Beige: a cursor colour register (red in bits 7:0) as a pixel, through the LUT when the
+   LUT is in use. */
+static uint32_t
+mystique_g200_curcol(svga_t *svga, uint32_t col)
+{
+    return svga_lookup_lut_ram(svga, makecol32(col & 0xff, (col >> 8) & 0xff, (col >> 16) & 0xff));
+}
+
+/* Beige: the MGA-G200's cursor (XCURCTRL, XCURADDH): the three two-slice modes (16 bytes a
+   line: plane 0, then plane 1, pixel 0 in bit 63) and the 16-colour palettized six-slice mode
+   (48 bytes a line: four slices of 4-bit colours, 16 pixels each, then the complement and
+   the transparency slices). */
+static void
+mystique_g200_hwcursor_draw(svga_t *svga, int displine)
+{
+    const mystique_t *mystique = (mystique_t *) svga->priv;
+    uint32_t         *line     = svga->monitor->target_buffer->line[displine];
+    int               offset   = svga->hwcursor_latch.x - svga->hwcursor_latch.xoff;
+    int               mode     = mystique->xcurctrl & XCURCTRL_CURMODE_G200_MASK;
+    int               size     = (mode == XCURCTRL_CURMODE_16COL) ? 48 : 16;
+    uint64_t          dat[6];
+    uint32_t          col[16];
+
+    if (svga->interlace && svga->hwcursor_oddeven)
+        svga->hwcursor_latch.addr += size;
+
+    for (int i = 0; i < (size >> 3); i++)
+        dat[i] = *(uint64_t *) (&svga->vram[(svga->hwcursor_latch.addr + (i << 3)) & svga->vram_mask]);
+    svga->hwcursor_latch.addr += size;
+
+    for (int i = 0; i < 16; i++)
+        col[i] = mystique_g200_curcol(svga, (i < 3) ? mystique->cursor.col[i] : mystique->g200.curcol[i]);
+
+    for (int x = 0; x < 64; x++) {
+        uint32_t *p = &line[(offset + svga->x_add) & 2047];
+        int       bit = 63 - x;
+
+        if (mode == XCURCTRL_CURMODE_16COL) {
+            int c = (int) ((dat[x >> 4] >> ((15 - (x & 15)) << 2)) & 0xf);
+
+            if (!((dat[5] >> bit) & 1)) {
+                if ((dat[4] >> bit) & 1)
+                    *p ^= 0xffffff;
+                else
+                    *p = col[c];
+            }
+        } else {
+            int c = (int) (((dat[1] >> bit) & 1) << 1) | (int) ((dat[0] >> bit) & 1);
+
+            switch (mode) {
+                case XCURCTRL_CURMODE_3COL:
+                    if (c)
+                        *p = col[c - 1];
+                    break;
+                case XCURCTRL_CURMODE_XGA:
+                    if (c < 2)
+                        *p = col[c];
+                    else if (c == 3)
+                        *p ^= 0xffffff;
+                    break;
+                case XCURCTRL_CURMODE_XWIN:
+                    if (c >= 2)
+                        *p = col[c - 2];
+                    break;
+                default:
+                    break;
+            }
+        }
+        offset++;
+    }
+
+    if (svga->interlace && !svga->hwcursor_oddeven)
+        svga->hwcursor_latch.addr += size;
+}
+
 static uint8_t
 mystique_tvp3026_gpio_read(UNUSED(uint8_t cntl), void *priv)
 {
@@ -6558,7 +7683,9 @@ mystique_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
                 break;
 
             case 0x02:
-                if (mystique->type == MGA_G100)
+                if (mystique->type == MGA_G200)
+                    ret = mystique->is_agp ? 0x21 : 0x20; /* Beige: 0521h AGP, 0520h PCI */
+                else if (mystique->type == MGA_G100)
                     ret = 0x01;
                 else
                     ret = (mystique->type == MGA_2164W) ? (mystique->is_agp ? 0x1f : 0x1b) : ((mystique->type == MGA_2064W) ? 0x19 : 0x1a);
@@ -6566,6 +7693,8 @@ mystique_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             case 0x03:
                 if (mystique->type == MGA_G100)
                     ret = 0x10;
+                else if (mystique->type == MGA_G200)
+                    ret = 0x05;
                 else
                     ret = 0x05;
                 break;
@@ -6585,7 +7714,10 @@ mystique_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
                 break; /*Fast DEVSEL timing*/
 
             case 0x08:
-                ret = (mystique->type == MGA_1164SG) ? 3 : 0;
+                if (mystique->type == MGA_G200)
+                    ret = 0x01; /* Beige: the G200's CLASS */
+                else
+                    ret = (mystique->type == MGA_1164SG) ? 3 : 0;
                 break; /*Revision ID*/
             case 0x09:
                 ret = 0;
@@ -6717,6 +7849,15 @@ mystique_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
                 ret  = mystique_ctrl_read_b(addr, mystique);
                 break;
 
+            case 0x50:
+            case 0x51:
+            case 0x52:
+            case 0x53:
+                /* Beige: OPTION2 (G200) */
+                if (mystique->type == MGA_G200)
+                    ret = mystique->pci_regs[addr];
+                break;
+
             case 0xdc:
                 ret = 0x01;
                 break;
@@ -6731,7 +7872,8 @@ mystique_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
 
             /* No support for turning off the video adapter yet. */
             case 0xe0:
-                ret = 0x0;
+                /* Beige: the G200 keeps the power state written (D0 or D3). */
+                ret = (mystique->type == MGA_G200) ? mystique->pci_regs[0xe0] : 0x0;
                 break;
 
             case 0xf0:
@@ -6747,7 +7889,8 @@ mystique_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
                 break;
 
             case 0xf4:
-                ret = 0x1;
+                /* Beige: the G200 does 1x and 2x (AGP_STS). */
+                ret = (mystique->type == MGA_G200) ? 0x3 : 0x1;
                 break;
 
             case 0xf5:
@@ -6755,11 +7898,11 @@ mystique_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
                 break;
 
             case 0xf7:
-                ret = 0x1;
+                ret = (mystique->type == MGA_G200) ? 0x1f : 0x1;
                 break;
 
             case 0xf8:
-                ret = mystique->pci_regs[0xf8] & 0x1;
+                ret = mystique->pci_regs[0xf8] & ((mystique->type == MGA_G200) ? 0x7 : 0x1);
                 break;
 
             case 0xf9:
@@ -6866,7 +8009,7 @@ mystique_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, voi
         case 0x30:
         case 0x32:
         case 0x33:
-            if (!(mystique->pci_regs[0x43] & 0x40))
+            if (!(mystique->pci_regs[0x43] & 0x40) || !mystique->has_rom)
                 return;
             mystique->pci_regs[addr] = val;
             if (addr == 0x30)
@@ -6884,15 +8027,21 @@ mystique_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, voi
             return;
 
         case 0x40:
-            mystique->pci_regs[0x40] = val & 0x3f;
+            mystique->pci_regs[0x40] = val & ((mystique->type == MGA_G200) ? 0x7f : 0x3f);
             break;
         case 0x41:
             mystique->pci_regs[0x41] = val;
             break;
         case 0x42:
-            mystique->pci_regs[0x42] = val & 0x1f;
+            mystique->pci_regs[0x42] = val & ((mystique->type == MGA_G200) ? 0x5f : 0x1f);
             break;
         case 0x43:
+            if (!mystique->has_rom) {
+                /* Beige: an on-board G200 has no ROM of its own (biosen strapped 0; its BIOS
+                   is the system BIOS's): ROMBASE stays disabled. */
+                mystique->pci_regs[0x43] = val & ~0x40;
+                break;
+            }
             mystique->pci_regs[0x43] = val;
             if (val & 0x40) {
                 if (mystique->pci_regs[0x30] & 0x01) {
@@ -6929,10 +8078,29 @@ mystique_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, voi
             mystique_ctrl_write_b(addr, val, mystique);
             break;
 
+        case 0x50:
+        case 0x51:
+        case 0x52:
+        case 0x53:
+            /* Beige: OPTION2 (G200), its defined bits. */
+            if (mystique->type == MGA_G200) {
+                static const uint8_t option2_mask[4] = { 0x00, 0xf1, 0x3b, 0x00 };
+
+                mystique->pci_regs[addr] = val & option2_mask[addr & 3];
+            }
+            break;
+
+        case 0xe0:
+            /* Beige: PM_CSR powerstate (G200): D0 or D3 only. */
+            if ((mystique->type == MGA_G200) && (((val & 3) == 0) || ((val & 3) == 3)))
+                mystique->pci_regs[0xe0] = val & 3;
+            break;
+
         case 0xf8:
             /* Beige: AGP command DATA_RATE takes 1x only, the one rate the
-               status (F4h) offers (AGP 2.0 6.1.10: unimplemented fields read 0). */
-            mystique->pci_regs[0xf8] = val & 0x1;
+               status (F4h) offers (AGP 2.0 6.1.10: unimplemented fields read 0);
+               1x or 2x on the G200. */
+            mystique->pci_regs[0xf8] = val & ((mystique->type == MGA_G200) ? 0x7 : 0x1);
             break;
 
         case 0xf9:
@@ -6940,7 +8108,7 @@ mystique_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, voi
             break;
 
         case 0xfb:
-            mystique->pci_regs[0xfb] = val;
+            mystique->pci_regs[0xfb] = val & ((mystique->type == MGA_G200) ? 0x1f : 0xff);
             break;
 
         default:
@@ -6986,9 +8154,11 @@ mystique_init(const device_t *info)
     mystique_t *mystique = calloc(1, sizeof(mystique_t));
     const char *romfn = NULL;
 
-    mystique->type   = info->local;
-    mystique->is_agp = !!(info->flags & DEVICE_AGP);
+    mystique->type    = info->local & MGA_TYPE_MASK;
+    mystique->is_agp  = !!(info->flags & DEVICE_AGP);
+    mystique->has_rom = !(info->local & MGA_ONBOARD);
 
+    /* Beige: the G200's pixel PLL runs from 14.31818 MHz. */
     if (mystique->type == MGA_G100)
         mystique->pll_ref_clock = 27000000.0f;
     else
@@ -7002,14 +8172,22 @@ mystique_init(const device_t *info)
         romfn = ROM_MYSTIQUE;
     else if (mystique->type == MGA_G100)
         romfn = ROM_G100;
+    else if (mystique->type == MGA_G200)
+        romfn = ROM_G200_AGP;
     else
         romfn = ROM_MYSTIQUE_220;
 
-    if (mystique->type == MGA_G100)
-        rom_init(&mystique->bios_rom, romfn, 0xc0000, 0x10000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
-    else
-        rom_init(&mystique->bios_rom, romfn, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
-    mem_mapping_disable(&mystique->bios_rom.mapping);
+    /* Beige: an on-board chip's VGA BIOS is part of the system BIOS. */
+    if (!mystique->has_rom)
+        romfn = NULL;
+
+    if (romfn != NULL) {
+        if (mystique->type == MGA_G100)
+            rom_init(&mystique->bios_rom, romfn, 0xc0000, 0x10000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
+        else
+            rom_init(&mystique->bios_rom, romfn, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+        mem_mapping_disable(&mystique->bios_rom.mapping);
+    }
 
     mystique->vram_size   = device_get_config_int("memory");
     mystique->vram_mask   = (mystique->vram_size << 20) - 1;
@@ -7035,15 +8213,15 @@ mystique_init(const device_t *info)
 
         tvp3026_gpio(mystique_tvp3026_gpio_read, mystique_tvp3026_gpio_write, mystique, mystique->svga.ramdac);
     } else {
-        video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_matrox_mystique);
+        video_inform(VIDEO_FLAG_TYPE_SPECIAL, ((mystique->type == MGA_G200) && mystique->is_agp) ? &timing_matrox_mystique_agp : &timing_matrox_mystique);
         svga_init(info, &mystique->svga, mystique, mystique->vram_size << 20,
                   mystique_recalctimings,
                   mystique_in, mystique_out,
-                  mystique_hwcursor_draw,
-                  NULL);
+                  (mystique->type == MGA_G200) ? mystique_g200_hwcursor_draw : mystique_hwcursor_draw,
+                  (mystique->type == MGA_G200) ? mystique_g200_overlay_draw : NULL);
         mystique->svga.clock_gen = mystique;
         mystique->svga.getclock  = mystique_getclock;
-        if (mystique->type == MGA_G100)
+        if (mystique->type >= MGA_G100)
             mystique->svga.decode_mask = 0xffffff;
     }
 
@@ -7066,21 +8244,34 @@ mystique_init(const device_t *info)
                     NULL, 0, mystique);
     mem_mapping_disable(&mystique->iload_mapping);
 
-    if (romfn == NULL)
+    /* Beige: an on-board AGP chip (MiTAC 6110Zu's G200) sits behind the AGP bridge too. */
+    if (info->flags & DEVICE_AGP)
+        pci_add_card(PCI_ADD_AGP, mystique_pci_read, mystique_pci_write, mystique, &mystique->pci_slot);
+    else if (romfn == NULL)
         pci_add_card(PCI_ADD_VIDEO, mystique_pci_read, mystique_pci_write, mystique, &mystique->pci_slot);
     else
-        pci_add_card((info->flags & DEVICE_AGP) ? PCI_ADD_AGP : PCI_ADD_NORMAL, mystique_pci_read, mystique_pci_write, mystique, &mystique->pci_slot);
+        pci_add_card(PCI_ADD_NORMAL, mystique_pci_read, mystique_pci_write, mystique, &mystique->pci_slot);
     mystique->pci_regs[0x06] = 0x80;
     mystique->pci_regs[0x07] = 0 << 1;
-    mystique->pci_regs[0x2c] = mystique->bios_rom.rom[0x7ff8];
-    mystique->pci_regs[0x2d] = mystique->bios_rom.rom[0x7ff9];
-    mystique->pci_regs[0x2e] = mystique->bios_rom.rom[0x7ffa];
-    mystique->pci_regs[0x2f] = mystique->bios_rom.rom[0x7ffb];
+    if (romfn != NULL) {
+        mystique->pci_regs[0x2c] = mystique->bios_rom.rom[0x7ff8];
+        mystique->pci_regs[0x2d] = mystique->bios_rom.rom[0x7ff9];
+        mystique->pci_regs[0x2e] = mystique->bios_rom.rom[0x7ffa];
+        mystique->pci_regs[0x2f] = mystique->bios_rom.rom[0x7ffb];
+    }
 
     mystique->svga.miscout    = 1;
     mystique->svga.adv_flags |= FLAG_PANNING_ATI;
     mystique->pci_regs[0x41]  = 0x01; /* vgaboot = 1 */
-    mystique->pci_regs[0x43]  = 0x40; /* biosen = 1 */
+    mystique->pci_regs[0x43]  = mystique->has_rom ? 0x40 : 0x00; /* biosen = 1 (0 on-board) */
+
+    if (mystique->type == MGA_G200) {
+        /* Beige: G200 reset values. */
+        mystique->pci_regs[0x51]   = 0xb0; /* OPTION2 */
+        mystique->g200.memrdbk     = 0x108;
+        mystique->g200.wvrtxsz     = 0x3f;
+        mystique->g200.xkeyopmode  = XKEYOPMODE_COLKEYEN0;
+    }
 
     for (uint16_t c = 0; c < 256; c++) {
         dither5[c][0][0] = c >> 3;
@@ -7194,6 +8385,12 @@ matrox_g100_available(void)
 }
 #endif
 
+static int
+mga_g200_agp_available(void)
+{
+    return rom_present(ROM_G200_AGP);
+}
+
 static void
 mystique_speed_changed(void *priv)
 {
@@ -7278,6 +8475,28 @@ static const device_config_t g100_config[] = {
   // clang-format on
 };
 #endif
+
+/* Beige: the MGA-G200's boards came with 8 MB (16 MB with the memory module). */
+static const device_config_t g200_config[] = {
+  // clang-format off
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 8,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description =  "8 MB", .value =  8 },
+            { .description = "16 MB", .value = 16 },
+            { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+  // clang-format on
+};
 
 const device_t millennium_device = {
     .name          = "Matrox Millennium",
@@ -7364,3 +8583,35 @@ const device_t productiva_g100_device = {
     .config        = g100_config
 };
 #endif
+
+/* Beige: MGA-G200 AGP, with the VGA BIOS of the MiTAC 6110Zu's on-board G200 (no retail
+   Millennium G200 / Mystique G200 BIOS in the ROM set). */
+const device_t mga_g200_agp_device = {
+    .name          = "Matrox MGA-G200 AGP",
+    .internal_name = "mga_g200_agp",
+    .flags         = DEVICE_AGP,
+    .local         = MGA_G200,
+    .init          = mystique_init,
+    .close         = mystique_close,
+    .reset         = NULL,
+    .available     = mga_g200_agp_available,
+    .speed_changed = mystique_speed_changed,
+    .force_redraw  = mystique_force_redraw,
+    .config        = g200_config
+};
+
+/* Beige: an on-board MGA-G200 on the AGP whose VGA BIOS is in the system BIOS
+   (MiTAC/Trigon 6110Zu). */
+const device_t mga_g200_onboard_device = {
+    .name          = "Matrox MGA-G200 (On-Board)",
+    .internal_name = "mga_g200_onboard",
+    .flags         = DEVICE_AGP,
+    .local         = MGA_G200 | MGA_ONBOARD,
+    .init          = mystique_init,
+    .close         = mystique_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = mystique_speed_changed,
+    .force_redraw  = mystique_force_redraw,
+    .config        = g200_config
+};

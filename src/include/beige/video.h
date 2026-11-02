@@ -543,6 +543,8 @@ extern const device_t millennium_ii_agp_device;
 #ifdef USE_G100
 extern const device_t productiva_g100_device;
 #endif /* USE_G100 */
+extern const device_t mga_g200_agp_device;     /* Beige */
+extern const device_t mga_g200_onboard_device; /* Beige */
 
 /* JEGA */
 extern const device_t if386jega_device;
