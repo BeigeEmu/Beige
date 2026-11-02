@@ -39,6 +39,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vinput.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 #include <beige/bswap.h>
@@ -282,6 +283,16 @@ typedef struct gd54xx_t {
     int countminusone;
     int vblank_irq;
     int vportsync;
+
+    /* Beige: the CL-GD5446 V-Port and its video input source */
+    vinput_t  *vin;
+    pc_timer_t vin_timer;
+    uint64_t   vref_end;  /* VREF reads high until this TSC */
+    int        vport_irq; /* GR17[4] */
+    int        vport_odd; /* the current field is odd (after CR58[6]) */
+    int        vport_cap1; /* CR3F[2]: the capture buffer is video buffer 1 */
+    int        vport_disp2; /* auto-switch: video buffer 2 is displayed */
+    int        vport_alt;  /* alternate-field capture: skip the next one */
 
     uint8_t pci_regs[256];
     uint8_t int_line;
@@ -554,11 +565,42 @@ gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
         x_write = (x_write + 4) & 7;                   \
     } while (0)
 
+/* Beige: 8-bpp AccuPak (CL-GD5446 TRM 9.3.2.4): four pixels in a dword, Y0-Y3
+   5 bits each in 16:12, 21:17, 26:22, 31:27, a shared U in 11:6 and V in 5:0
+   (excess 128), expanded to YUV 4:2:2 before the colour space conversion. */
+#define DECODE_ACCUPAK()                                                                       \
+    do {                                                                                       \
+        const uint32_t pk = src[0] | (src[1] << 8) | (src[2] << 16) | ((uint32_t) src[3] << 24); \
+        const int8_t   U  = (int8_t) (((pk >> 4) & 0xfc) - 0x80);                                \
+        const int8_t   V  = (int8_t) (((pk << 2) & 0xfc) - 0x80);                                \
+        const int      dR = (309 * V) >> 8;                                                    \
+        const int      dG = (100 * U + 208 * V) >> 8;                                          \
+        const int      dB = (516 * U) >> 8;                                                    \
+                                                                                               \
+        src += 4;                                                                              \
+        for (int c = 0; c < 4; c++) {                                                          \
+            const uint8_t yy = ((pk >> (12 + 5 * c)) & 0x1f) << 3;                             \
+            const int     y  = (298 * (yy - 16)) >> 8;                                         \
+                                                                                               \
+            CK_SET(x_write + c, yy, U + 0x80, V + 0x80);                                       \
+            r[x_write + c] = y + dR;                                                           \
+            CLAMP(r[x_write + c]);                                                             \
+            g[x_write + c] = y - dG;                                                           \
+            CLAMP(g[x_write + c]);                                                             \
+            b[x_write + c] = y + dB;                                                           \
+            CLAMP(b[x_write + c]);                                                             \
+        }                                                                                      \
+        x_write = (x_write + 4) & 7;                                                           \
+    } while (0)
+
 #define OVERLAY_SAMPLE()                \
     do {                                \
         switch (gd54xx->overlay.mode) { \
             case 0:                     \
                 DECODE_YUV422();        \
+                break;                  \
+            case 1:                     \
+                DECODE_ACCUPAK();       \
                 break;                  \
             case 2:                     \
                 DECODE_CLUT();          \
@@ -596,7 +638,13 @@ gd54xx_update_irqs(gd54xx_t *gd54xx)
     if (!gd54xx->pci)
         return;
 
-    if ((gd54xx->vblank_irq > 0) && gd54xx_vga_vsync_enabled(gd54xx))
+    /* Beige: CR3F[5] makes the V-Port's VREF the interrupt request (TRM 9.13.2) */
+    if (gd54xx->vin && (gd54xx->svga.crtc[0x3f] & 0x20)) {
+        if (gd54xx->vport_irq && (gd54xx->svga.crtc[0x3f] & 0x02) && gd54xx_interrupt_enabled(gd54xx))
+            pci_set_irq(gd54xx->pci_slot, PCI_INTA, &gd54xx->irq_state);
+        else
+            pci_clear_irq(gd54xx->pci_slot, PCI_INTA, &gd54xx->irq_state);
+    } else if ((gd54xx->vblank_irq > 0) && gd54xx_vga_vsync_enabled(gd54xx))
         pci_set_irq(gd54xx->pci_slot, PCI_INTA, &gd54xx->irq_state);
     else
         pci_clear_irq(gd54xx->pci_slot, PCI_INTA, &gd54xx->irq_state);
@@ -702,6 +750,217 @@ gd54xx_overlay_draw(svga_t *svga, int displine)
     if (svga->overlay_latch.v_acc >= 256) {
         svga->overlay_latch.v_acc -= 256;
         svga->overlay_latch.addr += svga->overlay.pitch << 1;
+    }
+}
+
+/* Beige: the CL-GD5446 V-Port (TRM 9.6, CR50-CR5E, CR3F) fed by the card's
+   video input. At each VREF (a field of the source): the field is decoded
+   (CR58[6] inverts it), the VREF interrupt is raised (CR3F[1], GR17[4]),
+   and, with capture on (CR51[3], CR50[1:0] = 1x), the fields CR50[7]/[2]
+   choose are stored into the capture buffer (CR5E[5:4]: video buffer 2,
+   buffer 1, or the one not displayed when auto-switching, which then shows
+   it) at the video window offset (or 1024 with CR5C[7]), on alternate lines
+   with the odd field one line down when interlaced (CR50[6]). Left (CR54)
+   and top (CR56) clipping, data reduction (CR52/CR53, not with AccuPak) and
+   the maximum height (CR57, CR58[5]) apply; formats YUV16 (U Y V Y), RGB16
+   (5:5:5 when the window shows 5:5:5, else 5:6:5), AccuPak (the input is
+   YUV, so 010 compresses as 011 does) and Y only; luminance-only capture
+   (CR5C[6:5]) stores Y lines at the start of the buffer. Not modelled: the
+   bit-level port options (CR50[5:3]) and AccuPak input. */
+static uint32_t
+gd54xx_vport_buf(const svga_t *svga, int buf2)
+{
+    if (buf2)
+        return (((svga->crtc[0x58] & 0x0f) << 16) | (svga->crtc[0x5a] << 8) | svga->crtc[0x59]) << 2;
+    return (((svga->crtc[0x3c] & 0x0f) << 16) | (svga->crtc[0x3b] << 8) | svga->crtc[0x3a]) << 2;
+}
+
+/* The display buffer CR5E[5:4] chooses (00 and the BitBLT switch: buffer 1). */
+static void
+gd54xx_vport_display(gd54xx_t *gd54xx)
+{
+    svga_t *svga = &gd54xx->svga;
+    int     buf2;
+
+    if (svga->crtc[0x27] != CIRRUS_ID_CLGD5446)
+        return;
+    switch ((svga->crtc[0x5e] >> 4) & 3) {
+        case 1:
+            buf2 = 1;
+            break;
+        case 2:
+            buf2 = gd54xx->vport_disp2;
+            break;
+        default:
+            buf2 = 0;
+            break;
+    }
+    svga->overlay.addr = gd54xx_vport_buf(svga, buf2) >> 2;
+}
+
+static void
+gd54xx_vport_store(gd54xx_t *gd54xx, uint32_t addr, uint8_t val)
+{
+    svga_t *svga = &gd54xx->svga;
+
+    addr &= svga->vram_mask;
+    svga->vram[addr]                = val;
+    svga->changedvram[addr >> 12] = changeframecount;
+}
+
+static void
+gd54xx_vport_capture(gd54xx_t *gd54xx, int buf2)
+{
+    svga_t        *svga    = &gd54xx->svga;
+    const int      fmt     = svga->crtc[0x51] & 7;
+    const int      accupak = (fmt == 2) || (fmt == 3);
+    const int      yonly   = (fmt == 7);
+    const int      rgb555  = (gd54xx->overlay.mode == 4);
+    const int      hred    = accupak ? 0 : (svga->crtc[0x52] & 7);
+    const int      vred    = accupak ? 0 : (svga->crtc[0x53] & 7);
+    const int      hdelay  = svga->crtc[0x54] & 0x1f;
+    const int      vdelay  = svga->crtc[0x56] & 0x1f;
+    const int      lum     = (svga->crtc[0x5c] >> 5) & 3;
+    const int      maxh    = svga->crtc[0x57] | ((svga->crtc[0x58] & 0x20) << 3);
+    const int      inter   = !!(svga->crtc[0x50] & 0x40);
+    const uint32_t offset  = (svga->crtc[0x5c] & 0x80) ? 1024 : (((svga->crtc[0x3c] & 0x20) << 3) | svga->crtc[0x3d]) << 3;
+    const uint32_t step    = inter ? (offset << 1) : offset;
+    const int      width   = vinput_width(gd54xx->vin);
+    const int      lines   = vinput_field_lines(gd54xx->vin);
+    uint32_t       line    = gd54xx_vport_buf(svga, buf2) & ~7;
+    int            stored  = 0;
+    int            kept    = 0;
+
+    if ((fmt >= 4) && (fmt <= 6))
+        return; /* reserved */
+    if (inter && gd54xx->vport_odd)
+        line += offset;
+
+    for (int l = 0; l < lines; l++) {
+        const uint8_t *src = vinput_line(gd54xx->vin, l); /* Y0 U Y1 V */
+        int            y_line;
+
+        /* CR5C[6:5]: 01 a Y line at CR56, 11 Y lines up to CR56, else CR56 clips the top */
+        if (lum == 1) {
+            if (l < vdelay)
+                continue;
+            y_line = (l == vdelay);
+        } else if (lum == 3)
+            y_line = (l < vdelay);
+        else {
+            if (l < vdelay)
+                continue;
+            y_line = 0;
+        }
+        /* reduction and the maximum height count only stored video lines */
+        if (!y_line) {
+            if (vred && ((kept++ & ((1 << vred) - 1)) != 0))
+                continue;
+            if (stored >= maxh)
+                break;
+            stored++;
+        }
+        const int y_only = y_line || yonly;
+
+        uint32_t a  = line;
+        int      dx = 0;
+
+        if (accupak && !y_only) {
+            for (int x = hdelay & ~3; (x + 3) < width; x += 4) {
+                const uint8_t *p  = &src[x * 2];
+                const uint8_t  u  = (p[1] + p[5] + 1) >> 1;
+                const uint8_t  v  = (p[3] + p[7] + 1) >> 1;
+                const uint32_t pk = ((uint32_t) (p[6] >> 3) << 27) | ((uint32_t) (p[4] >> 3) << 22) |
+                                    ((uint32_t) (p[2] >> 3) << 17) | ((uint32_t) (p[0] >> 3) << 12) |
+                                    ((uint32_t) (u >> 2) << 6) | (v >> 2);
+
+                for (int i = 0; i < 4; i++)
+                    gd54xx_vport_store(gd54xx, a++, pk >> (i * 8));
+            }
+        } else {
+            for (int x = hdelay; x < width; x += 1 << hred) {
+                const uint8_t *p = &src[(x & ~1) * 2];
+                const uint8_t  y = p[(x & 1) << 1];
+
+                if (y_only)
+                    gd54xx_vport_store(gd54xx, a++, y);
+                else if (fmt == 1) {
+                    const int      U = p[1] - 128;
+                    const int      V = p[3] - 128;
+                    const int      Y = (298 * (y - 16)) >> 8;
+                    int            r = Y + ((409 * V) >> 8);
+                    int            g = Y - ((100 * U + 208 * V) >> 8);
+                    int            b = Y + ((516 * U) >> 8);
+                    uint16_t       px;
+
+                    r  = (r < 0) ? 0 : ((r > 255) ? 255 : r);
+                    g  = (g < 0) ? 0 : ((g > 255) ? 255 : g);
+                    b  = (b < 0) ? 0 : ((b > 255) ? 255 : b);
+                    px = rgb555 ? (((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)) :
+                                  (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+                    gd54xx_vport_store(gd54xx, a++, px & 0xff);
+                    gd54xx_vport_store(gd54xx, a++, px >> 8);
+                } else {
+                    /* U Y V Y: the stored pixel's own Y, and U or V by its place */
+                    gd54xx_vport_store(gd54xx, a++, (dx & 1) ? p[3] : p[1]);
+                    gd54xx_vport_store(gd54xx, a++, y);
+                }
+                dx++;
+            }
+        }
+        line += step;
+    }
+    svga->fullchange = changeframecount;
+}
+
+static void
+gd54xx_vport_timer(void *priv)
+{
+    gd54xx_t *gd54xx = (gd54xx_t *) priv;
+    svga_t   *svga   = &gd54xx->svga;
+
+    timer_on_auto(&gd54xx->vin_timer, vinput_field_period(gd54xx->vin));
+
+    /* VREF falling: a new field */
+    vinput_next_field(gd54xx->vin);
+    gd54xx->vref_end  = tsc + (uint64_t) (TIMER_USEC * 190.0); /* about three lines */
+    gd54xx->vport_odd = (vinput_field(gd54xx->vin) == 0) ^ !!(svga->crtc[0x58] & 0x40);
+
+    if (svga->crtc[0x3f] & 0x02) {
+        gd54xx->vport_irq = 1;
+        gd54xx_update_irqs(gd54xx);
+    }
+
+    if (!(svga->crtc[0x51] & 0x08) || ((svga->crtc[0x50] & 0x02) != 0x02))
+        return;
+
+    /* which fields: every one, only odd (CR50[7]), every other one (CR50[2]) */
+    if ((svga->crtc[0x50] & 0x80) && !gd54xx->vport_odd)
+        return;
+    if (svga->crtc[0x50] & 0x04) {
+        gd54xx->vport_alt ^= 1;
+        if (!gd54xx->vport_alt)
+            return;
+    }
+
+    int buf2;
+    switch ((svga->crtc[0x5e] >> 4) & 3) {
+        case 1:
+            buf2 = 0;
+            break;
+        case 2:
+            buf2 = !gd54xx->vport_disp2;
+            break;
+        default:
+            buf2 = 1;
+            break;
+    }
+    gd54xx->vport_cap1 = !buf2;
+    gd54xx_vport_capture(gd54xx, buf2);
+
+    if (((svga->crtc[0x5e] >> 4) & 3) == 2) { /* auto-switch: show what was captured */
+        gd54xx->vport_disp2 = buf2;
+        gd54xx_vport_display(gd54xx);
     }
 }
 
@@ -1398,9 +1657,24 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                         gd54xx_update_overlay(gd54xx);
                         break;
 
+                    /* Beige: the V-Port (5446) */
+                    case 0x3f:
+                        if (!(val & 0x02))
+                            gd54xx->vport_irq = 0;
+                        gd54xx_update_irqs(gd54xx);
+                        break;
+                    case 0x58:
+                    case 0x59:
+                    case 0x5a:
+                    case 0x5e:
+                        gd54xx_vport_display(gd54xx);
+                        break;
+
                     default:
                         break;
                 }
+                if ((svga->crtcreg >= 0x3a) && (svga->crtcreg <= 0x3c))
+                    gd54xx_vport_display(gd54xx);
 
                 if (svga->crtcreg < 0xe || svga->crtcreg > 0x10) {
                     if ((svga->crtcreg == 0xc) || (svga->crtcreg == 0xd)) {
@@ -1684,6 +1958,11 @@ gd54xx_in(uint16_t addr, void *priv)
                             ret = gd543x_mmio_read(0xb8007, gd54xx);
                             break;
 
+                        case 0x17: /* Beige: GR17[4], the V-Port interrupt */
+                            if (gd54xx->vin)
+                                ret = (svga->gdcreg[0x17] & ~0x10) | (gd54xx->vport_irq ? 0x10 : 0x00);
+                            break;
+
                         case 0x20:
                             ret = gd543x_mmio_read(0xb8008, gd54xx);
                             break;
@@ -1809,6 +2088,11 @@ gd54xx_in(uint16_t addr, void *priv)
                     case 0x25: /* Part ID */
                         if (svga->crtc[0x27] == CIRRUS_ID_CLGD5434)
                             ret = 0xb0;
+                        break;
+                    case 0x3f: /* Beige: VREF state, field ID, current capture buffer */
+                        if (gd54xx->vin)
+                            ret = (ret & 0x3b) | ((tsc < gd54xx->vref_end) ? 0x80 : 0x00) |
+                                  (gd54xx->vport_odd ? 0x40 : 0x00) | (gd54xx->vport_cap1 ? 0x04 : 0x00);
                         break;
                     case 0x26: /*Attribute controller index readback (R)*/
                         ret = svga->attraddr & 0x3f;
@@ -5484,6 +5768,15 @@ gd54xx_init(const device_t *info)
     else
         gd54xx->crtcreg_mask = 0x3f;
 
+    /* Beige: the 5446's V-Port input; none by default */
+    if (svga->crtc[0x27] == CIRRUS_ID_CLGD5446) {
+        gd54xx->vin = vinput_init();
+        if (gd54xx->vin) {
+            timer_add(&gd54xx->vin_timer, gd54xx_vport_timer, gd54xx, 0);
+            timer_on_auto(&gd54xx->vin_timer, vinput_field_period(gd54xx->vin));
+        }
+    }
+
     gd54xx->overlay.colorkeycompare = 0xff;
 
     svga->local = gd54xx;
@@ -5591,6 +5884,11 @@ void
 gd54xx_close(void *priv)
 {
     gd54xx_t *gd54xx = (gd54xx_t *) priv;
+
+    if (gd54xx->vin) {
+        timer_disable(&gd54xx->vin_timer);
+        vinput_close(gd54xx->vin);
+    }
 
     svga_close(&gd54xx->svga);
 
@@ -6133,6 +6431,7 @@ static const device_config_t gd5446_pci_config[] = {
         },
         .bios           = { { 0 } }
     },
+    VINPUT_CONFIG, /* Beige: the V-Port's video input */
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
