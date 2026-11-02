@@ -2232,6 +2232,11 @@ handle_request(char *line)
             respond_ok_time();
         }
         free(buf);
+    } else if (!strcmp(argv[0], "smi") && (argc == 1)) {
+        /* Beige: an SMI# pulse, as a board's SMI source would give, for testing
+           a CPU's SMM where nothing on the board drives the pin (the 386EX's). */
+        smi_raise();
+        respond_ok_time();
     } else if (!strcmp(argv[0], "regs")) {
         static const char *names[8] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
         resp.len                    = 0;
