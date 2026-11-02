@@ -168,7 +168,7 @@ test_keyboard_descriptors(void)
     n = ctrl_in(0x81, 0x06, 0x2100, 0, 9, buf);
     CHECK((n == 9) && (buf[1] == 0x21), "the HID descriptor");
     n = ctrl_in(0x80, 0x06, 0x0302, 0x0409, 255, buf);
-    CHECK((n == 2 + 2 * 18) && (buf[2] == '8') && (buf[4] == '6'), "product string (%d)", n);
+    CHECK((n == 2 + 2 * 18) && (buf[2] == 'B') && (buf[4] == 'e'), "product string (%d)", n);
     CHECK(ctrl_in(0x80, 0x06, 0x0f00, 0, 255, buf) < 0, "an unknown descriptor stalls");
     CHECK(ctrl_in(0x81, 0x06, 0x2200, 1, 255, buf) < 0, "no interface 1");
 
