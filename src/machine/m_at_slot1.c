@@ -3623,6 +3623,10 @@ machine_at_m747_init(const machine_t *model)
     device_add(&it8661f_device);
     device_add(&winbond_flash_w29c020_device);
 
+    /* Beige: the on-board SiS 6326 on the AGP bus. */
+    if (gfxcard[0] == VID_INTERNAL)
+        device_add(machine_get_vid_device(machine));
+
     return ret;
 }
 

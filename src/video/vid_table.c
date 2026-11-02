@@ -222,6 +222,7 @@ video_cards[] = {
     { .device = &s3_vision868_pci_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_vision968_pci_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &permedia2_stb_glyder_max2_pci_device,          .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &sis6326_pci_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &tgui9440_pci_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &tgui9660_pci_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &tgui9680_pci_device,                           .flags = VIDEO_FLAG_TYPE_SEC       },
@@ -256,6 +257,7 @@ video_cards[] = {
     { .device = &s3_virge_mx_plus_agp_device,                   .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &permedia2_stb_glyder_max2_agp_device,          .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_savage3d_stb_nitro3200_agp_device,          .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &sis6326_agp_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     /* LPT */
     { .device = &hd44780_device,                                .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = NULL,                                           .flags = VIDEO_FLAG_TYPE_NONE      }

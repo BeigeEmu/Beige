@@ -20,6 +20,20 @@
  * the accelerator atomic/event path, the SiS 64x64 two-bit hardware cursor, MMIO cursor
  * positioning, Win9x host-to-VRAM BitBlt staging, and the SiS 6306 3D
  * rendering engine used by the Windows Direct3D driver.
+ *
+ *          Beige: also the SiS 6326 AGP/PCI graphics and video accelerator
+ *          (PCI ID 1039:6326), from its datasheet (Rev. Ax/Bx, 1997).  The
+ *          6306 core grew out of it: the VGA, extended sequencer, cursor,
+ *          video overlay (CR80-CRBD) and the whole 3D register set
+ *          (8800h-8B7Fh) are the same.  What differs is chosen by `chip':
+ *          the 62x5-style 2D engine at 8280h-832Bh (BitBlt, BitBlt with
+ *          mask, colour/font expansion, Bresenham lines, Direct Draw), 1-4 MB,
+ *          24-bpp true colour with the SR0B RGB order, the SR38/SR1E cursor
+ *          address, the MMIO aperture selected by SR0B (A8000h, B8000h or
+ *          BAR1), the overlay's colour/chroma keys and blending, and the PCI
+ *          side (ROM BAR, AGP capability on the AGP parts).  Not emulated:
+ *          the MPEG decoder, TV out, video capture and VMI (registers only),
+ *          and the CPU-driven BitBlt source (no documented data port).
  */
 
 #include <stdint.h>
@@ -30,10 +44,12 @@
 #include "cpu.h"
 #include <beige/beige.h>
 #include <beige/device.h>
+#include <beige/dma.h>
 #include <beige/i2c.h>
 #include <beige/io.h>
 #include <beige/mem.h>
 #include <beige/pci.h>
+#include <beige/rom.h>
 #include <beige/timer.h>
 #include <beige/thread.h>
 #include <beige/video.h>
@@ -57,6 +73,20 @@
 #define SIS6306_HW_QUEUE_UNITS        21U
 #define SIS6306_TIMING_QUEUE_SIZE     32U
 #define SIS6306_TIMING_QUEUE_MASK     (SIS6306_TIMING_QUEUE_SIZE - 1U)
+/* Beige: which chip a device is; device_t.local carries these. */
+#define SIS_CHIP_530             0
+#define SIS_CHIP_6326            1
+#define SIS6326_LOCAL            0x100
+#define SIS6326_LOCAL_AGP        0x200
+#define SIS6326_LOCAL_ONBOARD    0x400
+/* The SiS 6326 VGA BIOS 1.26e: the first 32 KB of the PC Chips M747's BIOS. */
+#define SIS6326_BIOS_PATH        "roms/machines/m747/990521.rom"
+#define SIS6326_2D_CMD           0x82aa
+#define SIS6326_2D_PATTERN       0x82ac
+/* Textures in system memory (TTXINSY) are copied into slots past the end of
+   the frame buffer, where the guest cannot see them. */
+#define SIS6326_TEX_SLOTS        4
+#define SIS6326_TEX_SLOT_SIZE    (512U << 10)
 #define SIS6306_TRIANGLE_SETUP_USEC   4.0
 #define SIS6306_AREA_PIXELS_PER_USEC 15.5
 
@@ -170,7 +200,8 @@ enum {
 typedef struct sis6306_accel_work_t {
     uint8_t  type;
     uint8_t  bpp;
-    uint16_t reserved;
+    uint8_t  sr27;     /* 6326 line drawing: logical screen width */
+    uint8_t  reserved;
     uint32_t command;
     union {
         uint8_t reg2d[SIS6306_2D_REG_SIZE];
@@ -267,6 +298,25 @@ typedef struct sis6306_zwatch_t {
 
 typedef struct sis6306_t {
     svga_t svga;
+    /* Beige: SIS_CHIP_530 (the 6306 core) or SIS_CHIP_6326. */
+    uint8_t chip;
+    uint8_t agp;
+    uint8_t onboard;
+    uint8_t pci_rom[4];          /* 6326 expansion ROM BAR (30h) */
+    uint8_t subsys[4];           /* 6326 subsystem IDs, write once (2Ch) */
+    uint8_t subsys_written;
+    uint8_t tv_regs[0x80];       /* 6326 TV out VR00-VR44, through CRE0/CRE1 */
+    uint32_t vram_size;
+    rom_t   bios_rom;
+    uint32_t tex_shadow_base;    /* 6326: offset of the texture slots in svga.vram */
+    struct {
+        uint32_t base0;
+        uint32_t bytes;
+        uint32_t pitch0;
+        uint8_t  valid;
+    } tex_slot[SIS6326_TEX_SLOTS];
+    uint8_t  tex_slot_next;
+    mem_mapping_t legacy_mmio_mapping; /* 6326 SR0B MMIO at A8000h/B8000h */
     uint8_t gamma_lut[256][3];
     uint8_t gamma_pending[256][3];
     uint16_t gamma_next_index;
@@ -546,6 +596,7 @@ typedef struct sis6306_t {
     ATOMIC_INT           accel_busy;
     volatile int         accel_thread_run;
     uint8_t              accel_bpp;
+    uint8_t              accel_sr27;
     uint8_t              d3_render_threads;
     uint8_t              d2_render_threads;
     uint8_t              d2_active_threads;
@@ -582,9 +633,22 @@ typedef struct sis6306_t {
 } sis6306_t;
 
 static void sis6306_accel_sync(sis6306_t *dev);
+static void sis6306_update_mappings(sis6306_t *dev);
 
 
 static video_timings_t timing_sis6306 = {
+    .type = VIDEO_AGP,
+    .write_b = 2, .write_w = 2, .write_l = 1,
+    .read_b = 10, .read_w = 10, .read_l = 10
+};
+
+static video_timings_t timing_sis6326_pci = {
+    .type = VIDEO_PCI,
+    .write_b = 2, .write_w = 2, .write_l = 1,
+    .read_b = 10, .read_w = 10, .read_l = 10
+};
+
+static video_timings_t timing_sis6326_agp = {
     .type = VIDEO_AGP,
     .write_b = 2, .write_w = 2, .write_l = 1,
     .read_b = 10, .read_w = 10, .read_l = 10
@@ -1022,6 +1086,13 @@ sis6306_configured_vram_size(const sis6306_t *dev)
                           ((dev->ext_seq[0x0c] & 0x06) >> 1);
     uint32_t size;
 
+    if (dev->chip == SIS_CHIP_6326) {
+        /* SR0C D[2:1]: 00 1 MB/1 bank, 01 2 MB, 10 4 MB, 11 1 MB/2 banks. */
+        static const uint32_t sizes[4] = { 1U << 20, 2U << 20, 4U << 20, 1U << 20 };
+        size = sizes[(dev->ext_seq[0x0c] >> 1) & 3];
+        return (size > dev->svga.vram_max) ? dev->svga.vram_max : size;
+    }
+
     switch (code) {
         case 0x0: size = 1U << 20; break;
         case 0x1:
@@ -1043,6 +1114,21 @@ sis6306_cursor_choose_base(sis6306_t *dev)
     const uint32_t mem_size = sis6306_configured_vram_size(dev);
     const uint32_t pat = (dev->ext_seq[0x1e] >> 4) & 0x0f;
     uint32_t base = 0;
+
+    if (dev->chip == SIS_CHIP_6326) {
+        /*
+         * SR38 D[7:4] are cursor address bits 21:18 and SR1E D[7:4] select
+         * one of sixteen 1 KB patterns.  Bits 17:14 are not in any register;
+         * taking them as ones puts the patterns in the last 16 KB of each
+         * 256 KB, the last 16 KB of memory with SR38 at its top.
+         */
+        base = ((uint32_t) (dev->ext_seq[0x38] >> 4) << 18) | (0x0fU << 14) |
+               (pat << 10);
+        base &= dev->svga.vram_mask;
+        dev->cursor_pattern_base  = base;
+        dev->cursor_pattern_valid = (base + 1024U) <= dev->svga.vram_max;
+        return base;
+    }
 
     /*
      * The SiS Win9x driver reserves the final 16 KiB of configured display
@@ -1069,7 +1155,7 @@ sis6306_update_cursor(sis6306_t *dev)
     svga->hwcursor.ena       = !!(dev->ext_seq[0x06] & 0x40);
     svga->hwcursor.cur_xsize = 64;
     svga->hwcursor.cur_ysize = 64;
-    if (dev->ext_seq[0x1b] & 0x80) {
+    if ((dev->chip != SIS_CHIP_6326) && (dev->ext_seq[0x1b] & 0x80)) {
         /*
          * In MMIO cursor mode Win9x updates 32-bit cursor position registers
          * at 85F8h (X) and 85FCh (Y).  Position is in the low 12 bits; upper
@@ -1087,7 +1173,8 @@ sis6306_update_cursor(sis6306_t *dev)
         svga->hwcursor.y = mmio_y & 0x0fff;
     } else {
         svga->hwcursor.x = dev->ext_seq[0x1a] |
-                           ((dev->ext_seq[0x1b] & 0x0f) << 8);
+                           ((dev->ext_seq[0x1b] &
+                             ((dev->chip == SIS_CHIP_6326) ? 0x07 : 0x0f)) << 8);
         svga->hwcursor.y = dev->ext_seq[0x1d] |
                            ((dev->ext_seq[0x1e] & 0x07) << 8);
     }
@@ -1347,6 +1434,172 @@ sis6306_overlay_scanline(svga_t *svga)
     }
 }
 
+/*
+ * Beige: SiS 6326 video playback (datasheet 4.8, 7.9).  The window, frame
+ * buffer, offset and scaling registers are the 6306's, but the display
+ * address is CR8A/CR8B with CR89 D[7:4] as bits 19:16 (dwords), and the
+ * window is overlaid through the colour key (graphics data against
+ * CR95-97/CRA1-A3), the chroma key (video data against CR9A-9C/CRA4-A6, RGB
+ * or YUV by CR9D D2) and the key operation mode in CRA9: a truth table with
+ * bit 0 for colour key and chroma key, bit 1 colour key only, bit 2 chroma
+ * key only and bit 3 neither.  Selected pixels show the blended data:
+ * graphics times CRA7 D[7:4] plus video times CRA8 D[7:4], 15 being the
+ * whole (the Win9x driver's overlay sets F8h for the video and 00h for the
+ * graphics); with both zero the video is shown as it is.
+ */
+static int
+sis6326_key_range(uint32_t v, uint32_t lo, uint32_t hi,
+                  unsigned s0, unsigned w0, unsigned s1, unsigned w1,
+                  unsigned s2, unsigned w2)
+{
+    const uint32_t m0 = (1U << w0) - 1U, m1 = (1U << w1) - 1U, m2 = (1U << w2) - 1U;
+    const uint32_t c0 = (v >> s0) & m0, c1 = (v >> s1) & m1, c2 = (v >> s2) & m2;
+
+    return (c0 >= ((lo >> s0) & m0)) && (c0 <= ((hi >> s0) & m0)) &&
+           (c1 >= ((lo >> s1) & m1)) && (c1 <= ((hi >> s1) & m1)) &&
+           (c2 >= ((lo >> s2) & m2)) && (c2 <= ((hi >> s2) & m2));
+}
+
+static void
+sis6326_overlay_scanline(svga_t *svga, uint32_t line_addr)
+{
+    sis6306_t *dev = (sis6306_t *) svga->priv;
+    const uint8_t *cr = dev->ext_crtc;
+    bitmap_t *dst = svga->monitor->target_buffer;
+    const int y = svga->displine;
+    const unsigned mode = cr[0xa9] & 15;
+    const int xstart = (int) cr[0x81] | ((int) (cr[0x83] & 7) << 8);
+    const int xend   = (int) cr[0x82] | ((int) ((cr[0x83] >> 4) & 7) << 8);
+    const int ystart = (int) cr[0x84] | ((int) (cr[0x86] & 7) << 8);
+    const int yend   = (int) cr[0x85] | ((int) ((cr[0x86] >> 4) & 7) << 8);
+    const uint32_t stride = ((uint32_t) cr[0x8c] | ((uint32_t) (cr[0x8e] & 15) << 8)) << 2;
+    const uint32_t fb_addr = ((((uint32_t) cr[0x89] >> 4) << 16) |
+                              ((uint32_t) cr[0x8b] << 8) | cr[0x8a]) << 2;
+    const int hfactor = ((int) (cr[0x94] & 15) << 6) | (cr[0x92] & 63);
+    const int vfactor = (cr[0x93] & 63) ? (cr[0x93] & 63) : 64;
+    const int format = (cr[0x93] >> 6) & 3;
+    const int yuv = !!(cr[0x98] & 0x40);
+    const int yuv_key = !!(cr[0x9d] & 0x04);
+    const uint32_t ck_lo = cr[0x95] | ((uint32_t) cr[0x96] << 8) | ((uint32_t) cr[0x97] << 16);
+    const uint32_t ck_hi = cr[0xa1] | ((uint32_t) cr[0xa2] << 8) | ((uint32_t) cr[0xa3] << 16);
+    const uint32_t ch_lo = cr[0x9a] | ((uint32_t) cr[0x9b] << 8) | ((uint32_t) cr[0x9c] << 16);
+    const uint32_t ch_hi = cr[0xa4] | ((uint32_t) cr[0xa5] << 8) | ((uint32_t) cr[0xa6] << 16);
+    const unsigned ga = cr[0xa7] >> 4;
+    const unsigned va = cr[0xa8] >> 4;
+    const unsigned gbytes = ((unsigned) svga->bpp + 7) >> 3;
+    int left, right;
+
+    if (!(cr[0x98] & 2) || !mode || !dst || !dst->dat || !svga->vram ||
+        !stride || !hfactor || xend <= xstart || yend <= ystart ||
+        y < ystart || y >= yend ||
+        y + svga->y_add < 0 || y + svga->y_add >= dst->h)
+        return;
+
+    left  = (xstart > 0) ? xstart : 0;
+    right = (xend < svga->hdisp) ? xend : svga->hdisp;
+    if (left + svga->x_add < 0)
+        left = -svga->x_add;
+    if (right + svga->x_add > dst->w)
+        right = dst->w - svga->x_add;
+    if (left >= right)
+        return;
+
+    const uint32_t src_y = (uint32_t) (((uint64_t) (y - ystart) * vfactor) >> 6);
+    const uint64_t base = (uint64_t) fb_addr + (uint64_t) src_y * stride;
+    uint32_t *pixels = dst->line[y + svga->y_add];
+    if (!pixels)
+        return;
+
+    for (int x = left; x < right; x++) {
+        const uint32_t src_x = (uint32_t) (((uint64_t) (x - xstart) * hfactor) >> 6);
+        const uint32_t gaddr = (line_addr + (uint32_t) x * gbytes) & svga->vram_display_mask;
+        uint32_t graw = svga->vram[gaddr];
+        uint32_t rgb, vkey;
+        int ck, chk;
+
+        if (gbytes > 1)
+            graw |= (uint32_t) svga->vram[(gaddr + 1) & svga->vram_display_mask] << 8;
+        if (gbytes > 2)
+            graw |= (uint32_t) svga->vram[(gaddr + 2) & svga->vram_display_mask] << 16;
+
+        if (yuv) {
+            const uint32_t sx = (stride > 3) ? ((src_x < (stride >> 1)) ? src_x : ((stride >> 1) - 1)) : 0;
+            const uint64_t addr = base + ((uint64_t) (sx >> 1) << 2);
+            if (addr + 3 >= svga->vram_max)
+                continue;
+            const uint8_t *sample = svga->vram + (size_t) addr;
+            uint8_t yy, uu, vv;
+            switch (format) {
+                case 0: /* UYVY */
+                    uu = sample[0]; vv = sample[2];
+                    yy = sample[(sx & 1) ? 3 : 1];
+                    break;
+                case 1: /* VYUY */
+                    vv = sample[0]; uu = sample[2];
+                    yy = sample[(sx & 1) ? 3 : 1];
+                    break;
+                case 2: /* YUYV */
+                    yy = sample[(sx & 1) ? 2 : 0];
+                    uu = sample[1]; vv = sample[3];
+                    break;
+                default: /* YVYU */
+                    yy = sample[(sx & 1) ? 2 : 0];
+                    vv = sample[1]; uu = sample[3];
+                    break;
+            }
+            if (cr[0x9d] & 0x02) {
+                /* CR9D D1: two's complement U/V. */
+                uu ^= 0x80;
+                vv ^= 0x80;
+            }
+            rgb  = sis6306_overlay_yuv_to_rgb(yy, uu, vv);
+            /* Y in the low byte, U in the middle, V in the high. */
+            vkey = yy | ((uint32_t) uu << 8) | ((uint32_t) vv << 16);
+        } else {
+            const uint32_t sx = (stride > 1) ? ((src_x < (stride >> 1)) ? src_x : ((stride >> 1) - 1)) : 0;
+            const uint64_t addr = base + (uint64_t) sx * 2;
+            if (addr + 1 >= svga->vram_max)
+                continue;
+            const uint16_t colour = (uint16_t) (svga->vram[addr] |
+                                                ((uint16_t) svga->vram[addr + 1] << 8));
+            rgb  = (format & 1) ? video_16to32[colour] : video_15to32[colour & 0x7fff];
+            vkey = 0;
+        }
+        if (!yuv || !yuv_key) {
+            /* B in the low byte, G in the middle, R in the high. */
+            vkey = rgb & 0xffffff;
+        }
+
+        switch (gbytes) {
+            case 1:
+                ck = ((graw & 0xff) >= (ck_lo & 0xff)) && ((graw & 0xff) <= (ck_hi & 0xff));
+                break;
+            case 2:
+                ck = (svga->bpp == 15) ? sis6326_key_range(graw, ck_lo, ck_hi, 0, 5, 5, 5, 10, 5) :
+                                         sis6326_key_range(graw, ck_lo, ck_hi, 0, 5, 5, 6, 11, 5);
+                break;
+            default:
+                ck = sis6326_key_range(graw, ck_lo, ck_hi, 0, 8, 8, 8, 16, 8);
+                break;
+        }
+        chk = sis6326_key_range(vkey, ch_lo, ch_hi, 0, 8, 8, 8, 16, 8);
+
+        if (!((mode >> (((!ck) << 1) | !chk)) & 1))
+            continue;
+
+        if (ga || va) {
+            const uint32_t g = pixels[x + svga->x_add];
+            uint32_t out = 0;
+            for (int c = 0; c < 24; c += 8) {
+                const unsigned v = (((g >> c) & 0xff) * ga + ((rgb >> c) & 0xff) * va) / 15;
+                out |= (uint32_t) ((v > 255) ? 255 : v) << c;
+            }
+            rgb = out;
+        }
+        pixels[x + svga->x_add] = dev->gamma_active ? sis6306_gamma_rgb(dev, rgb) : rgb;
+    }
+}
+
 static void
 sis6306_render_16bpp_halfdot(svga_t *svga)
 {
@@ -1396,6 +1649,11 @@ sis6306_render_packed_base(svga_t *svga)
         svga->fullchange = svga->monitor->mon_changeframecount;
     const int apply_gamma = dev->gamma_active && (svga->bpp >= 24) &&
                             sis6306_gamma_scanline_dirty(svga);
+    const uint32_t line_addr = svga->memaddr;
+    /* 6326 SR0B D7 clear: true colour is red, green, blue in byte order. */
+    const int swap_rb = (dev->chip == SIS_CHIP_6326) && (svga->bpp == 24) &&
+                        !(dev->ext_seq[0x0b] & 0x80) &&
+                        sis6306_gamma_scanline_dirty(svga);
 
     switch (svga->bpp) {
         case 32:
@@ -1418,6 +1676,15 @@ sis6306_render_packed_base(svga_t *svga)
             break;
     }
 
+    if (swap_rb) {
+        uint32_t *pixels = &svga->monitor->target_buffer->line[
+                            svga->displine + svga->y_add][svga->x_add];
+        const int count = svga->hdisp + svga->scrollcache + 1;
+        for (int x = 0; x < count; x++)
+            pixels[x] = (pixels[x] & 0xff00ff00U) | ((pixels[x] >> 16) & 0xff) |
+                        ((pixels[x] & 0xff) << 16);
+    }
+
     if (apply_gamma) {
         uint32_t *pixels = &svga->monitor->target_buffer->line[
                             svga->displine + svga->y_add][svga->x_add];
@@ -1426,7 +1693,9 @@ sis6306_render_packed_base(svga_t *svga)
             pixels[x] = sis6306_gamma_rgb(dev, pixels[x]);
     }
 
-    if (svga->bpp >= 15)
+    if (dev->chip == SIS_CHIP_6326)
+        sis6326_overlay_scanline(svga, line_addr);
+    else if (svga->bpp >= 15)
         sis6306_overlay_scanline(svga);
 }
 
@@ -1471,7 +1740,8 @@ sis6306_normal_screen_start(const sis6306_t *dev)
      * Keep the value in the generic SVGA core's native start-address units;
      * svga_poll() applies the normal <<2 conversion at frame start.
      */
-    start = ((uint32_t) (dev->ext_seq[0x26] & 0x01) << 20) |
+    /* The 6326's SR26 D0 is reserved: its start address ends at bit 19. */
+    start = ((uint32_t) ((dev->chip == SIS_CHIP_6326) ? 0 : (dev->ext_seq[0x26] & 0x01)) << 20) |
             ((uint32_t) (dev->ext_seq[0x27] & 0x0f) << 16) |
             ((uint32_t) svga->crtc[0x0c] << 8) |
             (uint32_t) svga->crtc[0x0d];
@@ -1632,7 +1902,7 @@ sis6306_recalctimings(svga_t *svga)
      * asserting SR06.D4.  Treat SR09.D7 as the 32-bpp override whenever a
      * packed graphics mode is active.
      */
-    if (packed && (dev->ext_seq[0x09] & 0x80)) {
+    if (packed && (dev->chip != SIS_CHIP_6326) && (dev->ext_seq[0x09] & 0x80)) {
         svga->bpp    = 32;
         svga->render = svga->interlace ? sis6306_render_interlaced_weave : sis6306_render_packed_base;
         svga->rowcount = 0;
@@ -1712,7 +1982,12 @@ sis6306_gamma_dac_entry(sis6306_t *dev, unsigned index)
 {
     const svga_t *svga = &dev->svga;
 
-    if ((svga->bpp < 15) || !(dev->ext_seq[0x07] & 0x04)) {
+    /* SR07 D2 enables the palette for direct colour: set on the 530,
+       clear on the 6326 (datasheet 7.7.4). */
+    const int palette = (dev->chip == SIS_CHIP_6326) ? !(dev->ext_seq[0x07] & 0x04) :
+                                                       !!(dev->ext_seq[0x07] & 0x04);
+
+    if ((svga->bpp < 15) || !palette) {
         dev->gamma_collecting = 0;
         return;
     }
@@ -1825,6 +2100,13 @@ sis6306_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             }
 
+            /* 6326 CRE1: the TV-out register CRE0 selects (VR00-VR44). */
+            if ((dev->chip == SIS_CHIP_6326) && (dev->sis_crtc_index == 0xe1)) {
+                if (dev->ext_crtc_unlocked)
+                    dev->tv_regs[dev->ext_crtc[0xe0] & 0x7f] = val;
+                return;
+            }
+
             if (dev->sis_crtc_index >= 0x20) {
                 if (dev->ext_crtc_unlocked) {
                     const uint8_t index = dev->sis_crtc_index;
@@ -1923,6 +2205,9 @@ sis6306_out(uint16_t addr, uint8_t val, void *priv)
                     if ((index == 0x0b) && (old_ext != val)) {
                         if ((old_ext ^ val) & 0x08)
                             sis6306_update_banks(dev);
+                        /* 6326 SR0B D[6:5]: where the MMIO space is. */
+                        if ((dev->chip == SIS_CHIP_6326) && ((old_ext ^ val) & 0x60))
+                            sis6306_update_mappings(dev);
                     }
 
                     /*
@@ -2022,6 +2307,17 @@ sis6306_in(uint16_t addr, void *priv)
                 return ret;
             }
 
+            /*
+             * 6326 TV out is not emulated: its registers are kept, the TV
+             * DAC sense (VR44) finds nothing connected.
+             */
+            if ((dev->chip == SIS_CHIP_6326) && (dev->sis_crtc_index == 0xe1)) {
+                const uint8_t index = dev->ext_crtc[0xe0] & 0x7f;
+                if (!dev->ext_crtc_unlocked || (index == 0x44))
+                    return 0x00;
+                return dev->tv_regs[index];
+            }
+
             if (dev->sis_crtc_index >= 0x20) {
                 uint8_t ret = dev->ext_crtc_unlocked ?
                               dev->ext_crtc[dev->sis_crtc_index] : 0x00;
@@ -2054,11 +2350,24 @@ sis6306_in(uint16_t addr, void *priv)
                  * VGA BIOS uses the shared/local status when programming the
                  * host bridge's shared-memory control.
                  */
-                if (svga->seqaddr == 0x0d) {
-                    return 0x11;
-                }
-                if (svga->seqaddr == 0x0e) {
-                    return 0x40;
+                if (dev->chip == SIS_CHIP_6326) {
+                    /*
+                     * 6326 power-on straps (MD[31:16]): SR0D D4/D5 AGP bus and
+                     * AGP 2X on the AGP parts; SR0E D[7:5] SGRAM at 100 MHz, D4 VMI off,
+                     * D3 INTA# enabled, D2 clear (BIOS ROM decoding on) on the
+                     * cards, set on board (the BIOS is in the system ROM).
+                     */
+                    if (svga->seqaddr == 0x0d)
+                        return dev->agp ? 0x30 : 0x00;
+                    if (svga->seqaddr == 0x0e)
+                        return 0x98 | (dev->onboard ? 0x04 : 0x00);
+                } else {
+                    if (svga->seqaddr == 0x0d) {
+                        return 0x11;
+                    }
+                    if (svga->seqaddr == 0x0e) {
+                        return 0x40;
+                    }
                 }
 
                 if ((svga->seqaddr == 0x13) || (svga->seqaddr == 0x2a) ||
@@ -2147,12 +2456,32 @@ sis6306_update_mappings(sis6306_t *dev)
         mem_mapping_disable(&dev->svga.mapping);
 
     mem_mapping_disable(&dev->lfb_mapping);
-    if ((dev->pci_command & PCI_COMMAND_MEM) && dev->lfb_base)
-        mem_mapping_set_addr(&dev->lfb_mapping, dev->lfb_base, 8 << 20);
-
     mem_mapping_disable(&dev->mmio_mapping);
-    if ((dev->pci_command & PCI_COMMAND_MEM) && dev->mmio_base)
-        mem_mapping_set_addr(&dev->mmio_mapping, dev->mmio_base, 0x10000);
+
+    if (dev->chip == SIS_CHIP_6326) {
+        /*
+         * BAR0 is a 4 MB frame buffer.  SR0B D[6:5] put the 64 KB MMIO space
+         * at BAR1 (11) or in the A or B segment (01/10): there only its
+         * register page, 8000h-8FFFh, at A8000h/B8000h, over the VGA window.
+         * BAR2 relocates the VGA ports (SR33 D5), as on the 6306 below.
+         */
+        const unsigned sel = (dev->ext_seq[0x0b] >> 5) & 3;
+
+        if ((dev->pci_command & PCI_COMMAND_MEM) && dev->lfb_base)
+            mem_mapping_set_addr(&dev->lfb_mapping, dev->lfb_base, 4 << 20);
+        if ((dev->pci_command & PCI_COMMAND_MEM) && dev->mmio_base && (sel == 3))
+            mem_mapping_set_addr(&dev->mmio_mapping, dev->mmio_base, 0x10000);
+        if ((dev->pci_command & PCI_COMMAND_MEM) && ((sel == 1) || (sel == 2)))
+            mem_mapping_set_addr(&dev->legacy_mmio_mapping,
+                                 (sel == 1) ? 0xa8000 : 0xb8000, 0x1000);
+        else
+            mem_mapping_disable(&dev->legacy_mmio_mapping);
+    } else {
+        if ((dev->pci_command & PCI_COMMAND_MEM) && dev->lfb_base)
+            mem_mapping_set_addr(&dev->lfb_mapping, dev->lfb_base, 8 << 20);
+        if ((dev->pci_command & PCI_COMMAND_MEM) && dev->mmio_base)
+            mem_mapping_set_addr(&dev->mmio_mapping, dev->mmio_base, 0x10000);
+    }
 
     if (dev->io_active_base) {
         io_removehandler(dev->io_active_base, 0x0080,
@@ -3991,6 +4320,71 @@ sis6306_3d_texture_pitch_for_format(unsigned ctl, unsigned tex_fmt)
     return sis6306_3d_texture_pitch_bytes(ctl);
 }
 
+static void sis6306_d3_sync(sis6306_t *dev);
+
+/*
+ * 6326: a texture in system memory (TTX TTXINSY, read by PCI or AGP bus
+ * mastering) is copied, every level of it, into one of the slots past the
+ * frame buffer, and drawn from there.  A slot is used again while the same
+ * level 0 address, size and pitch come back and the texture cache has not
+ * been cleared (TTX D4, TTXCHCL); the render threads finish with a slot
+ * before it is filled again.
+ */
+static int
+sis6326_3d_shadow_texture(sis6306_t *dev, uint32_t *bases, const unsigned *pitches,
+                          const int *heights, unsigned max_level, int clear)
+{
+    uint32_t bytes = 0;
+    unsigned slot;
+
+    if (!dev->tex_shadow_base)
+        return 0;
+
+    if (clear) {
+        for (slot = 0; slot < SIS6326_TEX_SLOTS; slot++)
+            dev->tex_slot[slot].valid = 0;
+    }
+
+    for (unsigned level = 0; level <= max_level; level++)
+        bytes += (uint32_t) pitches[level] * (uint32_t) heights[level];
+    if (!bytes || (bytes > SIS6326_TEX_SLOT_SIZE))
+        return 0;
+
+    for (slot = 0; slot < SIS6326_TEX_SLOTS; slot++) {
+        if (dev->tex_slot[slot].valid && (dev->tex_slot[slot].base0 == bases[0]) &&
+            (dev->tex_slot[slot].bytes == bytes) && (dev->tex_slot[slot].pitch0 == pitches[0]))
+            break;
+    }
+
+    if (slot == SIS6326_TEX_SLOTS) {
+        uint32_t off;
+
+        slot = dev->tex_slot_next;
+        dev->tex_slot_next = (uint8_t) ((slot + 1) % SIS6326_TEX_SLOTS);
+
+        sis6306_d3_sync(dev);
+        off = dev->tex_shadow_base + slot * SIS6326_TEX_SLOT_SIZE;
+        for (unsigned level = 0; level <= max_level; level++) {
+            const uint32_t len = (uint32_t) pitches[level] * (uint32_t) heights[level];
+            dma_bm_read(bases[level], &dev->svga.vram[off], len, 1);
+            off += len;
+        }
+        dev->tex_slot[slot].base0  = bases[0];
+        dev->tex_slot[slot].bytes  = bytes;
+        dev->tex_slot[slot].pitch0 = pitches[0];
+        dev->tex_slot[slot].valid  = 1;
+    }
+
+    {
+        uint32_t off = dev->tex_shadow_base + slot * SIS6326_TEX_SLOT_SIZE;
+        for (unsigned level = 0; level <= max_level; level++) {
+            bases[level] = off;
+            off += (uint32_t) pitches[level] * (uint32_t) heights[level];
+        }
+    }
+    return 1;
+}
+
 static int
 sis6306_3d_prepare(sis6306_t *dev, sis6306_3d_prepared_t *out)
 {
@@ -4053,7 +4447,7 @@ sis6306_3d_prepare(sis6306_t *dev, sis6306_3d_prepared_t *out)
     const unsigned blend_src = (misc2 >> 24) & 0x0f;
     const unsigned tex_pitch0_ctl = (texp01 >> 16) & 0x7ff;
     const unsigned tex_pitch0 = sis6306_3d_texture_pitch_for_format(tex_pitch0_ctl, tex_fmt);
-    const uint32_t mem_size = sis6306_configured_vram_size(dev);
+    uint32_t mem_size = sis6306_configured_vram_size(dev);
     const int changeframe = dev->svga.monitor->mon_changeframecount;
     const int tex_w = 1 << ((texsize >> 28) & 0x0f);
     const int tex_h = 1 << ((texsize >> 24) & 0x0f);
@@ -4143,9 +4537,12 @@ sis6306_3d_prepare(sis6306_t *dev, sis6306_3d_prepared_t *out)
         const int tex8888_modulate_ok = (tex_fmt == 0x73) && (tex_blend == 2) &&
                                         (tex_alpha_blend <= 1);
         const int tex8888_ok = tex8888_replace_ok || tex8888_modulate_ok;
-        if (tex_sysmem || !(tex555_ok || tex565_ok || tex1555_ok ||
-                            tex4444_ok || tex8888_ok) ||
-            !tex_pitch0 || (tex0base >= mem_size) ||
+        /* Only the 6326 takes textures from system memory here. */
+        if ((tex_sysmem && (dev->chip != SIS_CHIP_6326)) ||
+            !(tex555_ok || tex565_ok || tex1555_ok ||
+              tex4444_ok || tex8888_ok) ||
+            !tex_pitch0 || (!tex_sysmem && (tex0base >= mem_size)) ||
+
             (tex_w > 512) || (tex_h > 512) ||
             !tex_map_supported) {
             return 0;
@@ -4176,6 +4573,12 @@ sis6306_3d_prepare(sis6306_t *dev, sis6306_3d_prepared_t *out)
             if (tex_level_h[level] < 1) tex_level_h[level] = 1;
         }
 
+        if (tex_sysmem) {
+            if (!sis6326_3d_shadow_texture(dev, tex_level_base, tex_level_pitch,
+                                           tex_level_h, tex_max_level, !!(tex1 & 0x10)))
+                return 0;
+            mem_size = dev->tex_shadow_base + SIS6326_TEX_SLOTS * SIS6326_TEX_SLOT_SIZE;
+        }
     }
 
     if (dst_fmt == 0x11) {
@@ -5561,6 +5964,7 @@ sis6306_accel_queue_2d(sis6306_t *dev, uint32_t command)
 
     work->type = SIS6306_ACCEL_WORK_2D;
     work->bpp = (uint8_t) dev->svga.bpp;
+    work->sr27 = dev->ext_seq[0x27];
     work->command = command;
     memcpy(work->regs.reg2d, &dev->mmio_regs[SIS6306_2D_REG_BASE],
            SIS6306_2D_REG_SIZE);
@@ -5774,9 +6178,462 @@ sis6306_d2_execute(sis6306_t *dev, uint32_t command)
     sis6306_engine_mark_changed(dev, changed_lo, changed_hi);
 }
 
+/*
+ * Beige: the SiS 6326 2D engine (datasheet 4.1 and 7.8), the 62x5 engine
+ * at 8280h-832Bh.  Addresses are linear byte addresses into the frame
+ * buffer, widths are in bytes less one and heights in lines less one; with
+ * the X or Y direction decreasing the addresses are those of the last byte
+ * and line.  Command 0 (82AAh): D[1:0] source (background, foreground,
+ * video memory, CPU data), D[3:2] pattern (background, foreground, pattern
+ * registers; 11 with a BitBlt is Direct Draw), D4/D5 X/Y increasing, D6
+ * clipping, D7 clipping away the outside rather than the inside.  Command 1
+ * (82ABh): D[1:0] BitBlt, BitBlt with mask, colour/font expansion or line,
+ * D2 X major, D3 no last pixel, D4 font and D5 enhanced colour expansion.
+ * ROPs are the 256 Windows ternary ROPs.  Inferred where the datasheet is
+ * silent: the clipping and pattern position of a byte come from its address
+ * and the destination pitch (the pattern is aligned to the screen), mask
+ * and expansion bits are MSB first with each row starting a new byte, a
+ * mask 1 bit takes the FG ROP with the foreground as pattern and a 0 bit the
+ * BG ROP with the background, the line style is used from D15 down, and
+ * D_Rop is a truth table indexed by (source in key range) * 2 + (destination
+ * in key range), a set bit writing the blended data.  The CPU-driven BitBlt
+ * source has no documented data port: such commands do nothing.
+ */
+typedef struct sis6326_blt_t {
+    sis6306_t *dev;
+    unsigned   bpp;   /* bytes per pixel */
+    unsigned   depth; /* 8, 15, 16 or 24 */
+    uint32_t   pitch; /* destination pitch: clipping and pattern position */
+    int        clip;
+    int        clip_inside;
+    int        cl, ct, cr, cb;
+    uint32_t   lo, hi;
+} sis6326_blt_t;
+
+static inline int
+sis6326_sext14(uint16_t v)
+{
+    return (v & 0x2000) ? ((int) (v & 0x3fff) - 0x4000) : (int) (v & 0x3fff);
+}
+
+static inline uint8_t
+sis6326_byte(uint32_t colour, unsigned bi)
+{
+    return (uint8_t) (colour >> (bi * 8));
+}
+
+static int
+sis6326_clip_ok(const sis6326_blt_t *b, uint32_t addr)
+{
+    int x, y, inside;
+
+    if (!b->clip || !b->pitch)
+        return 1;
+
+    y = (int) (addr / b->pitch);
+    x = (int) ((addr % b->pitch) / b->bpp);
+    inside = (x >= b->cl) && (x <= b->cr) && (y >= b->ct) && (y <= b->cb);
+    return b->clip_inside ? inside : !inside;
+}
+
+static inline void
+sis6326_put(sis6326_blt_t *b, uint32_t addr, uint8_t val)
+{
+    if (addr >= b->dev->svga.vram_max)
+        return;
+    b->dev->svga.vram[addr] = val;
+    if (addr < b->lo)
+        b->lo = addr;
+    if (addr > b->hi)
+        b->hi = addr;
+}
+
+static inline uint8_t
+sis6326_get(const sis6326_blt_t *b, uint32_t addr)
+{
+    return (addr < b->dev->svga.vram_max) ? b->dev->svga.vram[addr] : 0xff;
+}
+
+static uint8_t
+sis6326_pattern_byte(const sis6326_blt_t *b, unsigned patsel, uint32_t addr,
+                     unsigned bi, uint32_t dstreg, uint32_t fg, uint32_t bg)
+{
+    const sis6306_t *dev = b->dev;
+    unsigned px, py, idx;
+
+    switch (patsel) {
+        case 0:
+            return sis6326_byte(bg, bi);
+        case 1:
+            return sis6326_byte(fg, bi);
+        case 2:
+            break;
+        default:
+            return 0;
+    }
+
+    if (b->pitch) {
+        px = ((addr % b->pitch) / b->bpp) & 7;
+        py = (addr / b->pitch) & 7;
+    } else {
+        px = (addr / b->bpp) & 7;
+        py = 0;
+    }
+
+    switch (b->bpp) {
+        case 1:
+            /* 8287h D0 selects patterns 64-127 in 256-colour mode. */
+            idx = ((dstreg & (1U << 24)) ? 64 : 0) + py * 8 + px;
+            break;
+        case 2:
+            /* 8287h D1 extends a high-colour pattern into 64-127. */
+            idx = (py * 8 + px) * 2 + bi;
+            if (!(dstreg & (1U << 25)))
+                idx &= 63;
+            break;
+        default:
+            /* No true-colour pattern: the foreground stands in. */
+            return sis6326_byte(fg, bi);
+    }
+
+    return dev->accel_regs[SIS6326_2D_PATTERN + idx];
+}
+
+static void
+sis6326_engine_bitblt(sis6326_blt_t *b, uint32_t cmd)
+{
+    const sis6306_t *dev = b->dev;
+    const uint32_t src    = sis6306_engine_reg32(dev, 0x8280) & 0x3fffff;
+    const uint32_t dstreg = sis6306_engine_reg32(dev, 0x8284);
+    const uint32_t dst    = dstreg & 0x3fffff;
+    const uint32_t spitch = sis6306_engine_reg16(dev, 0x8288) & 0xfff;
+    const uint32_t dpitch = sis6306_engine_reg16(dev, 0x828a) & 0xfff;
+    const uint32_t width  = (sis6306_engine_reg16(dev, 0x828c) & 0xfff) + 1;
+    const uint32_t height = (sis6306_engine_reg16(dev, 0x828e) & 0xfff) + 1;
+    const uint32_t fg     = sis6306_engine_reg32(dev, 0x8290) & 0xffffff;
+    const uint32_t bg     = sis6306_engine_reg32(dev, 0x8294) & 0xffffff;
+    const uint8_t  fgrop  = dev->accel_regs[0x8293];
+    const uint8_t  bgrop  = dev->accel_regs[0x8297];
+    const unsigned srcsel = cmd & 3;
+    const unsigned patsel = (cmd >> 2) & 3;
+    const int      xinc   = !!(cmd & 0x10);
+    const int      yinc   = !!(cmd & 0x20);
+    const unsigned type   = (cmd >> 8) & 3;
+
+    if (srcsel == 3)
+        return;
+
+    b->pitch = dpitch;
+
+    for (uint32_t r = 0; r < height; r++) {
+        const uint32_t drow = yinc ? (dst + r * dpitch) : (dst - r * dpitch);
+        const uint32_t srow = yinc ? (src + r * spitch) : (src - r * spitch);
+
+        for (uint32_t i = 0; i < width; i++) {
+            const uint32_t da = xinc ? (drow + i) : (drow - i);
+            const uint32_t sa = xinc ? (srow + i) : (srow - i);
+            const unsigned bi = xinc ? (i % b->bpp) : (b->bpp - 1 - (i % b->bpp));
+            uint8_t rop = fgrop;
+            uint8_t s, p;
+
+            if ((da & 0xffc00000U) || !sis6326_clip_ok(b, da))
+                continue;
+
+            switch (srcsel) {
+                case 0:  s = sis6326_byte(bg, bi); break;
+                case 1:  s = sis6326_byte(fg, bi); break;
+                default: s = sis6326_get(b, sa & 0x3fffff); break;
+            }
+
+            if (type == 1) {
+                const unsigned px = b->pitch ? (((da % b->pitch) / b->bpp) & 7) : ((da / b->bpp) & 7);
+                const unsigned py = b->pitch ? ((da / b->pitch) & 7) : 0;
+                if (dev->accel_regs[0x8298 + py] & (0x80 >> px)) {
+                    p = sis6326_byte(fg, bi);
+                } else {
+                    rop = bgrop;
+                    p   = sis6326_byte(bg, bi);
+                }
+            } else
+                p = sis6326_pattern_byte(b, patsel, da, bi, dstreg, fg, bg);
+
+            sis6326_put(b, da, (uint8_t) sis6306_engine_rop_pixel(rop, sis6326_get(b, da),
+                                                                   p, s, 1));
+        }
+    }
+}
+
+static uint32_t
+sis6326_read_pixel(const sis6326_blt_t *b, uint32_t addr)
+{
+    uint32_t v = 0;
+
+    for (unsigned i = 0; i < b->bpp; i++)
+        v |= (uint32_t) sis6326_get(b, (addr + i) & 0x3fffff) << (i * 8);
+    return v;
+}
+
+/* Each colour component of `v' within [lo, hi] (Direct Draw colour keys). */
+static int
+sis6326_in_range(const sis6326_blt_t *b, uint32_t v, uint32_t lo, uint32_t hi)
+{
+    switch (b->depth) {
+        case 8:
+            return ((v & 0xff) >= (lo & 0xff)) && ((v & 0xff) <= (hi & 0xff));
+        case 15:
+            return sis6326_key_range(v, lo, hi, 0, 5, 5, 5, 10, 5);
+        case 16:
+            return sis6326_key_range(v, lo, hi, 0, 5, 5, 6, 11, 5);
+        default:
+            return sis6326_key_range(v, lo, hi, 0, 8, 8, 8, 16, 8);
+    }
+}
+
+static uint32_t
+sis6326_average(const sis6326_blt_t *b, uint32_t s, uint32_t d)
+{
+    static const uint8_t f15[3][2] = { { 0, 5 }, { 5, 5 }, { 10, 5 } };
+    static const uint8_t f16[3][2] = { { 0, 5 }, { 5, 6 }, { 11, 5 } };
+    static const uint8_t f24[3][2] = { { 0, 8 }, { 8, 8 }, { 16, 8 } };
+    const uint8_t (*f)[2] = (b->depth == 15) ? f15 : ((b->depth == 16) ? f16 : f24);
+    uint32_t out = 0;
+
+    if (b->depth == 8)
+        return (((s & 0xff) + (d & 0xff)) >> 1);
+
+    for (int c = 0; c < 3; c++) {
+        const uint32_t m = (1U << f[c][1]) - 1U;
+        out |= ((((s >> f[c][0]) & m) + ((d >> f[c][0]) & m)) >> 1) << f[c][0];
+    }
+    return out;
+}
+
+static void
+sis6326_engine_direct_draw(sis6326_blt_t *b, uint32_t cmd)
+{
+    const sis6306_t *dev = b->dev;
+    const uint32_t src    = sis6306_engine_reg32(dev, 0x8280) & 0x3fffff;
+    const uint32_t dst    = sis6306_engine_reg32(dev, 0x8284) & 0x3fffff;
+    const uint32_t spitch = sis6306_engine_reg16(dev, 0x8288) & 0xfff;
+    const uint32_t dpitch = sis6306_engine_reg16(dev, 0x828a) & 0xfff;
+    const uint32_t width  = (sis6306_engine_reg16(dev, 0x828c) & 0xfff) + 1;
+    const uint32_t height = (sis6306_engine_reg16(dev, 0x828e) & 0xfff) + 1;
+    const uint32_t s_hi   = sis6306_engine_reg32(dev, 0x8290) & 0xffffff;
+    const uint32_t d_hi   = sis6306_engine_reg32(dev, 0x8294) & 0xffffff;
+    const uint32_t s_lo   = sis6306_engine_reg32(dev, 0x8298) & 0xffffff;
+    const uint32_t d_lo   = sis6306_engine_reg32(dev, 0x829c) & 0xffffff;
+    const unsigned s_alpha = dev->accel_regs[0x8293] & 1;
+    const unsigned d_alpha = dev->accel_regs[0x8297] & 1;
+    const unsigned d_rop   = dev->accel_regs[0x829b] & 0x0f;
+    const unsigned srcsel  = cmd & 3;
+    const int      xinc    = !!(cmd & 0x10);
+    const int      yinc    = !!(cmd & 0x20);
+    const uint32_t pixels  = width / b->bpp;
+
+    /* No foreground/background colour registers in this format: the
+       source is video memory (or the undocumented CPU data). */
+    if (srcsel != 2)
+        return;
+
+    b->pitch = dpitch;
+
+    for (uint32_t r = 0; r < height; r++) {
+        const uint32_t drow = yinc ? (dst + r * dpitch) : (dst - r * dpitch);
+        const uint32_t srow = yinc ? (src + r * spitch) : (src - r * spitch);
+
+        for (uint32_t i = 0; i < pixels; i++) {
+            const uint32_t da = xinc ? (drow + i * b->bpp) : (drow - i * b->bpp - (b->bpp - 1));
+            const uint32_t sa = xinc ? (srow + i * b->bpp) : (srow - i * b->bpp - (b->bpp - 1));
+            uint32_t s, d, out;
+            unsigned sin, din;
+
+            if ((da & 0xffc00000U) || !sis6326_clip_ok(b, da))
+                continue;
+
+            s   = sis6326_read_pixel(b, sa);
+            d   = sis6326_read_pixel(b, da);
+            sin = sis6326_in_range(b, s, s_lo, s_hi);
+            din = sis6326_in_range(b, d, d_lo, d_hi);
+            if (!((d_rop >> ((sin << 1) | din)) & 1))
+                continue;
+
+            switch ((s_alpha << 1) | d_alpha) {
+                case 1:  out = d; break;
+                case 3:  out = sis6326_average(b, s, d); break;
+                default: out = s; break;
+            }
+
+            for (unsigned k = 0; k < b->bpp; k++)
+                sis6326_put(b, (da + k) & 0x3fffff, sis6326_byte(out, k));
+        }
+    }
+}
+
+static void
+sis6326_engine_expand(sis6326_blt_t *b, uint32_t cmd)
+{
+    const sis6306_t *dev = b->dev;
+    const uint32_t src    = sis6306_engine_reg32(dev, 0x8280) & 0x3fffff;
+    const uint32_t dstreg = sis6306_engine_reg32(dev, 0x8284);
+    const uint32_t dst    = dstreg & 0x3fffff;
+    const uint32_t spitch = sis6306_engine_reg16(dev, 0x8288) & 0xfff;
+    const uint32_t dpitch = sis6306_engine_reg16(dev, 0x828a) & 0xfff;
+    const uint32_t width  = (sis6306_engine_reg16(dev, 0x828c) & 0xfff) + 1;
+    const uint32_t height = (sis6306_engine_reg16(dev, 0x828e) & 0xfff) + 1;
+    const uint32_t fg     = sis6306_engine_reg32(dev, 0x8290) & 0xffffff;
+    const uint32_t bg     = sis6306_engine_reg32(dev, 0x8294) & 0xffffff;
+    const uint8_t  fgrop  = dev->accel_regs[0x8293];
+    const uint8_t  bgrop  = dev->accel_regs[0x8297];
+    const unsigned patsel = (cmd >> 2) & 3;
+    const int      xinc   = !!(cmd & 0x10);
+    const int      yinc   = !!(cmd & 0x20);
+    const int      font   = !!(cmd & 0x1000);
+    const int      enh    = !!(cmd & 0x2000);
+    const uint32_t npix   = (width + b->bpp - 1) / b->bpp;
+    const uint32_t rowbytes = (npix + 7) >> 3;
+    /* 8287h D2: the mono bitmap may use all 128 pattern registers. */
+    const uint32_t patbytes = (dstreg & (1U << 26)) ? 128 : 64;
+
+    b->pitch = dpitch;
+
+    for (uint32_t r = 0; r < height; r++) {
+        const uint32_t drow = yinc ? (dst + r * dpitch) : (dst - r * dpitch);
+
+        for (uint32_t i = 0; i < width; i++) {
+            const uint32_t da  = xinc ? (drow + i) : (drow - i);
+            const unsigned bi  = xinc ? (i % b->bpp) : (b->bpp - 1 - (i % b->bpp));
+            const uint32_t pix = i / b->bpp;
+            uint8_t mono;
+            int bit;
+
+            if ((da & 0xffc00000U) || !sis6326_clip_ok(b, da))
+                continue;
+
+            if (enh)
+                mono = sis6326_get(b, (src + r * spitch + (pix >> 3)) & 0x3fffff);
+            else if (font)
+                mono = sis6326_get(b, (src + r * rowbytes + (pix >> 3)) & 0x3fffff);
+            else {
+                const uint32_t idx = r * rowbytes + (pix >> 3);
+                mono = (idx < patbytes) ? dev->accel_regs[SIS6326_2D_PATTERN + idx] : 0;
+            }
+            bit = !!(mono & (0x80 >> (pix & 7)));
+
+            sis6326_put(b, da, (uint8_t) sis6306_engine_rop_pixel(
+                                   bit ? fgrop : bgrop, sis6326_get(b, da),
+                                   sis6326_pattern_byte(b, patsel, da, bi, dstreg, fg, bg),
+                                   sis6326_byte(bit ? fg : bg, bi), 1));
+        }
+    }
+}
+
+static void
+sis6326_engine_line(sis6326_blt_t *b, uint32_t cmd)
+{
+    const sis6306_t *dev = b->dev;
+    const uint32_t dstreg = sis6306_engine_reg32(dev, 0x8284);
+    int            x      = sis6306_engine_reg16(dev, 0x8280) & 0xfff;
+    int            y      = sis6306_engine_reg16(dev, 0x8284) & 0xfff;
+    const uint32_t count  = sis6306_engine_reg16(dev, 0x828c) & 0xfff;
+    const uint32_t fg     = sis6306_engine_reg32(dev, 0x8290) & 0xffffff;
+    const uint32_t bg     = sis6306_engine_reg32(dev, 0x8294) & 0xffffff;
+    const uint8_t  fgrop  = dev->accel_regs[0x8293];
+    const uint8_t  bgrop  = dev->accel_regs[0x8297];
+    const int      k1     = sis6326_sext14(sis6306_engine_reg16(dev, 0x8298));
+    const int      k2     = sis6326_sext14(sis6306_engine_reg16(dev, 0x829a));
+    int            err    = sis6326_sext14(sis6306_engine_reg16(dev, 0x829c));
+    const uint16_t style  = sis6306_engine_reg16(dev, 0x829e);
+    const unsigned patsel = (cmd >> 2) & 3;
+    const int      xdir   = (cmd & 0x10) ? 1 : -1;
+    const int      ydir   = (cmd & 0x20) ? 1 : -1;
+    const int      xmajor = !!(cmd & 0x400);
+    const uint32_t total  = count + ((cmd & 0x800) ? 0 : 1);
+    const unsigned width  = (dev->accel_sr27 >> 4) & 3;
+
+    /* SR27 D[5:4]: lines address a logical screen 1, 2 or 4 KB wide. */
+    if (width == 3)
+        return;
+    b->pitch = 1024U << width;
+
+    for (uint32_t k = 0; k < total; k++) {
+        if ((x >= 0) && (y >= 0) && ((uint32_t) x * b->bpp < b->pitch)) {
+            const int on = !!(style & (0x8000 >> (k & 15)));
+            const uint32_t pa = (uint32_t) y * b->pitch + (uint32_t) x * b->bpp;
+
+            if (!(pa & 0xffc00000U) && sis6326_clip_ok(b, pa)) {
+                for (unsigned bi = 0; bi < b->bpp; bi++) {
+                    const uint32_t da = pa + bi;
+                    sis6326_put(b, da, (uint8_t) sis6306_engine_rop_pixel(
+                                           on ? fgrop : bgrop, sis6326_get(b, da),
+                                           sis6326_pattern_byte(b, patsel, da, bi, dstreg, fg, bg),
+                                           sis6326_byte(on ? fg : bg, bi), 1));
+                }
+            }
+        }
+
+        if (xmajor) {
+            x += xdir;
+            if (err >= 0) {
+                y += ydir;
+                err += k2;
+            } else
+                err += k1;
+        } else {
+            y += ydir;
+            if (err >= 0) {
+                x += xdir;
+                err += k2;
+            } else
+                err += k1;
+        }
+    }
+}
+
+static void
+sis6326_engine_execute(sis6306_t *dev, uint32_t cmd)
+{
+    sis6326_blt_t b = { 0 };
+
+    b.dev   = dev;
+    b.depth = dev->accel_bpp;
+    b.bpp   = (b.depth + 7) >> 3;
+    if (!b.bpp || (b.bpp > 3))
+        return;
+    b.clip        = !!(cmd & 0x40);
+    b.clip_inside = !!(cmd & 0x80);
+    b.cl = sis6306_engine_reg16(dev, 0x82a0) & 0xfff;
+    b.ct = sis6306_engine_reg16(dev, 0x82a2) & 0xfff;
+    b.cr = sis6306_engine_reg16(dev, 0x82a4) & 0xfff;
+    b.cb = sis6306_engine_reg16(dev, 0x82a6) & 0xfff;
+    b.lo = 0xffffffffU;
+    b.hi = 0;
+
+    switch ((cmd >> 8) & 3) {
+        case 0:
+            if (((cmd >> 2) & 3) == 3)
+                sis6326_engine_direct_draw(&b, cmd);
+            else
+                sis6326_engine_bitblt(&b, cmd);
+            break;
+        case 1:
+            sis6326_engine_bitblt(&b, cmd);
+            break;
+        case 2:
+            sis6326_engine_expand(&b, cmd);
+            break;
+        default:
+            sis6326_engine_line(&b, cmd);
+            break;
+    }
+
+    if (b.lo <= b.hi)
+        sis6306_engine_mark_changed(dev, b.lo, b.hi);
+}
+
 static void
 sis6306_accel_thread(void *priv)
 {
+
     sis6306_t *dev = (sis6306_t *) priv;
 
     while (dev->accel_thread_run) {
@@ -5796,7 +6653,11 @@ sis6306_accel_thread(void *priv)
                 memcpy(&dev->accel_regs[SIS6306_2D_REG_BASE], work->regs.reg2d,
                        SIS6306_2D_REG_SIZE);
                 dev->accel_bpp = work->bpp;
-                sis6306_d2_execute(dev, work->command);
+                dev->accel_sr27 = work->sr27;
+                if (dev->chip == SIS_CHIP_6326)
+                    sis6326_engine_execute(dev, work->command);
+                else
+                    sis6306_d2_execute(dev, work->command);
             } else if (work->type == SIS6306_ACCEL_WORK_3D) {
                 sis6306_d3_queue_triangle(dev, work);
             }
@@ -5883,6 +6744,18 @@ sis6306_3d_tstatus(sis6306_t *dev)
     available = (depth >= SIS6306_HW_QUEUE_UNITS) ? 0U :
         (SIS6306_HW_QUEUE_UNITS - depth);
 
+    /*
+     * 6326: with the turbo queue on (SR27 D7) the 3D part of it, SR3C
+     * D[1:0] 0/16/24/28 KB, adds its 8-byte entries to the hardware
+     * queue's.  SiS's Direct3D driver waits for room for a whole batch.
+     */
+    if ((dev->chip == SIS_CHIP_6326) && (dev->ext_seq[0x27] & 0x80)) {
+        static const uint32_t tq3d_kb[4] = { 0, 16, 24, 28 };
+        available += (tq3d_kb[dev->ext_seq[0x3c] & 3] << 10) / 8;
+        if (available > 0x0fff)
+            available = 0x0fff;
+    }
+
     idle = (depth == 0U) && !sis6306_accel_pending(dev);
 
     return (available << 16) | (idle ? 0x00000003U : 0U);
@@ -5896,6 +6769,37 @@ sis6306_mmio_readb_raw(uint32_t addr, sis6306_t *dev)
     if ((offset >= 0x89fc) && (offset <= 0x89ff)) {
         const uint32_t status = sis6306_3d_tstatus(dev);
         return (status >> ((offset - 0x89fc) * 8)) & 0xff;
+    }
+
+    if (dev->chip == SIS_CHIP_6326) {
+        if ((offset >= 0x82a8) && (offset <= 0x82ab)) {
+            /* The engine runs each command to its end: once the queue is
+               drained it is idle (82ABh D6 clear) and empty (D7 set). */
+            sis6306_accel_sync(dev);
+            switch (offset) {
+                case 0x82a8:
+                case 0x82a9: {
+                    /*
+                     * Free command queue length: the hardware queue's 31
+                     * entries, or with the turbo queue on (SR27 D7) the whole
+                     * 2D part of it (SR3C D[1:0]: 32, 16, 8 or 4 KB) in 8-byte
+                     * entries, as the 3D status counts them.  SiS's driver
+                     * reads it so, waiting for more than 64 before it queues.
+                     */
+                    const uint16_t q = (dev->ext_seq[0x27] & 0x80) ?
+                                       (uint16_t) ((0x8000U >> (dev->ext_seq[0x3c] & 3)) / 8) : 0x001f;
+                    return (offset == 0x82a8) ? (q & 0xff) : (q >> 8);
+                }
+                case 0x82ab:
+                    return (dev->mmio_regs[offset] & 0x3f) | 0x80;
+                default:
+                    return dev->mmio_regs[offset];
+            }
+        }
+        /* 8287h D7: enhanced colour expansion busy, never seen busy. */
+        if (offset == 0x8287)
+            return dev->mmio_regs[offset] & 0x7f;
+        return dev->mmio_regs[offset];
     }
 
     if ((offset >= 0x8240) && (offset <= 0x8243)) {
@@ -5940,7 +6844,8 @@ sis6306_update_cursor_mmio(sis6306_t *dev)
     uint32_t xraw, yraw;
     int x, y;
 
-    if (!(dev->ext_seq[0x06] & 0x40) || !(dev->ext_seq[0x1b] & 0x80))
+    if ((dev->chip == SIS_CHIP_6326) ||
+        !(dev->ext_seq[0x06] & 0x40) || !(dev->ext_seq[0x1b] & 0x80))
         return;
 
     xraw = (uint32_t) dev->mmio_regs[0x85f8] |
@@ -5975,9 +6880,40 @@ sis6306_mmio_writeb_raw(uint32_t addr, uint8_t val, sis6306_t *dev)
 {
     uint32_t offset = addr & 0xffff;
 
-    if ((offset >= 0x8240) && (offset <= 0x8243))
+    /* The 530's 8240h-8243h status is read-only. */
+    if ((dev->chip != SIS_CHIP_6326) && (offset >= 0x8240) && (offset <= 0x8243))
         return;
     dev->mmio_regs[offset] = val;
+}
+
+/*
+ * 6326: writing Command 1 (82ABh) starts the engine (datasheet 7.8).
+ * 8378h-837Fh are not in the datasheet: SiS's Win9x driver moves the
+ * hardware cursor there when the MMIO space is on, writing what its other
+ * path writes to SR1A-SR1F -- X (word), X preset, Y (word), Y preset.
+ */
+static void
+sis6326_mmio_after_write(sis6306_t *dev, uint32_t addr, unsigned width)
+{
+    const uint32_t off = addr & 0xffff;
+
+    if (dev->chip != SIS_CHIP_6326)
+        return;
+
+    if ((off <= 0x837f) && ((off + width) > 0x8378)) {
+        const uint8_t *r = &dev->mmio_regs[0x8378];
+        dev->ext_seq[0x1a] = r[0];
+        dev->ext_seq[0x1b] = (dev->ext_seq[0x1b] & 0xf8) | (r[1] & 0x07);
+        dev->ext_seq[0x1c] = (dev->ext_seq[0x1c] & 0xc0) | (r[2] & 0x3f);
+        dev->ext_seq[0x1d] = r[4];
+        dev->ext_seq[0x1e] = (dev->ext_seq[0x1e] & 0xf8) | (r[5] & 0x07);
+        dev->ext_seq[0x1f] = (dev->ext_seq[0x1f] & 0xc0) | (r[6] & 0x3f);
+        sis6306_update_cursor(dev);
+    }
+
+    if ((off <= 0x82ab) && ((off + width) > 0x82ab))
+        sis6306_accel_queue_2d(dev, dev->mmio_regs[0x82aa] |
+                                    ((uint32_t) dev->mmio_regs[0x82ab] << 8));
 }
 
 static void
@@ -5986,6 +6922,7 @@ sis6306_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
     sis6306_t *dev = (sis6306_t *) priv;
     sis6306_mmio_writeb_raw(addr, val, dev);
     sis6306_cursor_mmio_after_write(dev, addr);
+    sis6326_mmio_after_write(dev, addr, 1);
 }
 
 static void
@@ -5995,6 +6932,7 @@ sis6306_mmio_writew(uint32_t addr, uint16_t val, void *priv)
     sis6306_mmio_writeb_raw(addr, val, dev);
     sis6306_mmio_writeb_raw(addr + 1, val >> 8, dev);
     sis6306_cursor_mmio_after_write(dev, addr);
+    sis6326_mmio_after_write(dev, addr, 2);
 }
 
 static void
@@ -6007,8 +6945,10 @@ sis6306_mmio_writel(uint32_t addr, uint32_t val, void *priv)
     sis6306_mmio_writeb_raw(addr + 3, val >> 24, dev);
     sis6306_cursor_mmio_after_write(dev, addr);
 
-    if ((addr & 0xffff) == 0x823c)
+    if ((dev->chip != SIS_CHIP_6326) && ((addr & 0xffff) == 0x823c))
         sis6306_accel_queue_2d(dev, val);
+    sis6326_mmio_after_write(dev, addr, 4);
+
 
     sis6306_3d_after_writel(dev, addr & 0xffff);
 }
@@ -6255,10 +7195,203 @@ sis6306_pci_write(int func, int addr, int len, uint8_t val, void *priv)
     }
 }
 
+/*
+ * Beige: the SiS 6326's configuration space (datasheet 7.10, 7.11).  BAR0 a
+ * 4 MB prefetchable frame buffer, BAR1 the 64 KB MMIO space, BAR2 128 I/O
+ * ports (the datasheet has 16 for VMI, but the Win9x driver finds the VGA
+ * ports at BAR2 + 30h-5Fh, as SR33 D5 relocates them); the cards have a
+ * 32 KB expansion ROM, the on-board chip's
+ * BIOS is in the system ROM.  The AGP parts list the AGP capability at 50h
+ * (1X and 2X, no sideband), the PCI part no capabilities.
+ */
+static uint8_t
+sis6326_pci_read(int func, int addr, int len, void *priv)
+{
+    sis6306_t *dev = (sis6306_t *) priv;
+    (void) func;
+    (void) len;
+
+    switch (addr) {
+        case 0x00: return 0x39;
+        case 0x01: return 0x10;
+        case 0x02: return 0x26;
+        case 0x03: return 0x63;
+
+        case 0x04: return (dev->pci_command & 0x23) | PCI_COMMAND_L_BM;
+        case 0x05: return 0x00;
+        case 0x06: return dev->agp ? 0x30 : 0x20; /* 66 MHz; capability list */
+        case 0x07: return 0x02;                   /* medium DEVSEL# */
+
+        case 0x08: return 0xb0;                   /* Rev. Bx */
+        case 0x09: return 0x00;
+        case 0x0a: return 0x00;
+        case 0x0b: return 0x03;
+
+        case 0x10: return 0x08;
+        case 0x11: return 0x00;
+        case 0x12: return (dev->lfb_base >> 16) & 0xc0;
+        case 0x13: return (dev->lfb_base >> 24) & 0xff;
+
+        case 0x14: return 0x00;
+        case 0x15: return 0x00;
+        case 0x16: return (dev->mmio_base >> 16) & 0xff;
+        case 0x17: return (dev->mmio_base >> 24) & 0xff;
+
+        case 0x18: return (dev->io_base & 0x80) | 0x01;
+        case 0x19: return (dev->io_base >> 8) & 0xff;
+        case 0x1a: return (dev->io_base >> 16) & 0xff;
+        case 0x1b: return (dev->io_base >> 24) & 0xff;
+
+        case 0x2c:
+        case 0x2d:
+        case 0x2e:
+        case 0x2f:
+            return dev->subsys[addr & 3];
+
+        case 0x30: return dev->onboard ? 0x00 : (dev->pci_rom[0] & 0x01);
+        case 0x31: return dev->onboard ? 0x00 : (dev->pci_rom[1] & 0x80);
+        case 0x32: return dev->onboard ? 0x00 : dev->pci_rom[2];
+        case 0x33: return dev->onboard ? 0x00 : dev->pci_rom[3];
+
+        case 0x34: return dev->agp ? 0x50 : 0x00;
+
+        case 0x3c: return dev->irq_line;
+        case 0x3d: return 0x01; /* INTA# (SR0E D3) */
+
+        case 0x50: return dev->agp ? 0x02 : 0x00;
+        case 0x51: return dev->agp ? 0x5c : 0x00;
+        case 0x52: return dev->agp ? 0x10 : 0x00;
+        case 0x54: return dev->agp ? 0x03 : 0x00;
+        case 0x57: return dev->agp ? 0x01 : 0x00;
+        case 0x58:
+        case 0x59:
+        case 0x5b:
+            return dev->agp ? dev->agp_cmd[addr & 3] : 0x00;
+
+        default:
+            return 0x00;
+    }
+}
+
+static void
+sis6326_update_rom(sis6306_t *dev)
+{
+    if (dev->onboard)
+        return;
+
+    /* Until the ROM BAR is written the BIOS stays at C0000h, as at power-on. */
+    if (dev->pci_rom[0] & 0x01)
+        mem_mapping_set_addr(&dev->bios_rom.mapping,
+                             ((uint32_t) (dev->pci_rom[1] & 0x80) << 8) |
+                             ((uint32_t) dev->pci_rom[2] << 16) |
+                             ((uint32_t) dev->pci_rom[3] << 24), 0x8000);
+    else
+        mem_mapping_disable(&dev->bios_rom.mapping);
+}
+
+static void
+sis6326_pci_write(int func, int addr, int len, uint8_t val, void *priv)
+{
+    sis6306_t *dev = (sis6306_t *) priv;
+    (void) func;
+    (void) len;
+
+
+    switch (addr) {
+        case 0x04:
+            dev->pci_command = (val & (PCI_COMMAND_IO | PCI_COMMAND_MEM | 0x20)) |
+                               PCI_COMMAND_L_BM;
+            sis6306_update_mappings(dev);
+            break;
+
+        case 0x12:
+            dev->lfb_base = (dev->lfb_base & 0xff000000U) | ((uint32_t) (val & 0xc0) << 16);
+            sis6306_update_mappings(dev);
+            break;
+        case 0x13:
+            dev->lfb_base = (dev->lfb_base & 0x00c00000U) | ((uint32_t) val << 24);
+            sis6306_update_mappings(dev);
+            break;
+
+        case 0x16:
+            dev->mmio_base = (dev->mmio_base & 0xff000000U) | ((uint32_t) val << 16);
+            sis6306_update_mappings(dev);
+            break;
+        case 0x17:
+            dev->mmio_base = (dev->mmio_base & 0x00ff0000U) | ((uint32_t) val << 24);
+            sis6306_update_mappings(dev);
+            break;
+
+        case 0x18:
+        case 0x19:
+        case 0x1a:
+        case 0x1b: {
+            const unsigned shift = (addr - 0x18) * 8;
+            dev->io_base = ((dev->io_base & ~(0xffU << shift)) | ((uint32_t) val << shift)) &
+                           0xffffff80U;
+            sis6306_update_mappings(dev);
+            break;
+        }
+
+        case 0x2c:
+        case 0x2d:
+        case 0x2e:
+        case 0x2f:
+            /* Write once: the BIOS sets the subsystem IDs. */
+            if (!(dev->subsys_written & (1 << (addr & 3)))) {
+                dev->subsys[addr & 3] = val;
+                dev->subsys_written |= (uint8_t) (1 << (addr & 3));
+            }
+            break;
+
+        case 0x30:
+        case 0x31:
+        case 0x32:
+        case 0x33:
+            if (dev->onboard)
+                break;
+            dev->pci_rom[addr & 3] = val;
+            sis6326_update_rom(dev);
+            break;
+
+        case 0x3c:
+            dev->irq_line = val;
+            break;
+
+        case 0x58:
+            if (dev->agp)
+                dev->agp_cmd[0] = val & 0x03; /* 1X / 2X */
+            break;
+        case 0x59:
+            if (dev->agp)
+                dev->agp_cmd[1] = val & 0x01; /* AGP enable; no sideband */
+            break;
+        case 0x5b:
+            if (dev->agp)
+                dev->agp_cmd[3] = val;
+            break;
+
+        default:
+            break;
+    }
+}
+
 static void *
 sis6306_init(const device_t *info)
 {
     sis6306_t *dev = (sis6306_t *) calloc(1, sizeof(sis6306_t));
+
+    if (info->local & SIS6326_LOCAL) {
+        dev->chip    = SIS_CHIP_6326;
+        dev->agp     = !!(info->local & SIS6326_LOCAL_AGP);
+        dev->onboard = !!(info->local & SIS6326_LOCAL_ONBOARD);
+        dev->vram_size = (uint32_t) device_get_config_int("memory") << 20;
+        if ((dev->vram_size != (1 << 20)) && (dev->vram_size != (2 << 20)))
+            dev->vram_size = 4 << 20;
+    } else {
+        dev->chip      = SIS_CHIP_530;
+        dev->vram_size = 8 << 20;
+    }
 
     int render_threads = device_get_config_int("render_threads");
 
@@ -6323,13 +7456,32 @@ sis6306_init(const device_t *info)
                                              "SiS 6306 accelerator");
 
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_sis6306);
+    if (dev->chip == SIS_CHIP_6326) {
+        video_inform(VIDEO_FLAG_TYPE_SPECIAL,
+                     dev->agp ? &timing_sis6326_agp : &timing_sis6326_pci);
+        if (!dev->onboard)
+            rom_init(&dev->bios_rom, SIS6326_BIOS_PATH, 0xc0000, 0x8000, 0x7fff,
+                     0, MEM_MAPPING_EXTERNAL);
+    } else
+        video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_sis6306);
 
 
-    svga_init(info, &dev->svga, dev, 8 << 20,
+    svga_init(info, &dev->svga, dev, dev->vram_size,
               sis6306_recalctimings,
               sis6306_in, sis6306_out,
               sis6306_hwcursor_draw, NULL);
+
+    if (dev->chip == SIS_CHIP_6326) {
+        /* Room for the system memory texture slots past the frame buffer
+           (svga_init() leaves 4 KB of slack after it). */
+        uint8_t *vram = realloc(dev->svga.vram, dev->vram_size + 4096 +
+                                SIS6326_TEX_SLOTS * SIS6326_TEX_SLOT_SIZE);
+        if (vram) {
+            dev->svga.vram       = vram;
+            dev->tex_shadow_base = dev->vram_size + 4096;
+            memset(&vram[dev->tex_shadow_base], 0, SIS6326_TEX_SLOTS * SIS6326_TEX_SLOT_SIZE);
+        }
+    }
 
     dev->svga.conv_16to32 = sis6306_gamma_conv_16to32;
     dev->svga.line_compare = sis6306_line_compare;
@@ -6353,7 +7505,7 @@ sis6306_init(const device_t *info)
 
     dev->pci_command = PCI_COMMAND_L_BM;
 
-    dev->i2c = i2c_gpio_init("ddc_sis6306");
+    dev->i2c = i2c_gpio_init((dev->chip == SIS_CHIP_6326) ? "ddc_sis6326" : "ddc_sis6306");
     if (dev->i2c) {
         dev->ddc = ddc_init(i2c_gpio_get_bus(dev->i2c));
         dev->ext_seq[0x11] = 0x03;
@@ -6370,14 +7522,28 @@ sis6306_init(const device_t *info)
                     sis6306_mmio_writeb, sis6306_mmio_writew, sis6306_mmio_writel,
                     NULL, MEM_MAPPING_EXTERNAL, dev);
 
+    /* The 6326's MMIO register page in the A or B segment (SR0B D[6:5]):
+       added after the VGA window so that it wins where they overlap. */
+    mem_mapping_add(&dev->legacy_mmio_mapping, 0, 0,
+                    sis6306_mmio_readb, sis6306_mmio_readw, sis6306_mmio_readl,
+                    sis6306_mmio_writeb, sis6306_mmio_writew, sis6306_mmio_writel,
+                    NULL, MEM_MAPPING_EXTERNAL, dev);
+
     mem_mapping_disable(&dev->svga.mapping);
     mem_mapping_disable(&dev->lfb_mapping);
     mem_mapping_disable(&dev->mmio_mapping);
+    mem_mapping_disable(&dev->legacy_mmio_mapping);
 
-    /* The SiS 530 exposes this integrated VGA behind its AGP bridge. */
-    pci_add_card(PCI_ADD_AGP,
-                 sis6306_pci_read, sis6306_pci_write,
-                 dev, &dev->pci_slot);
+    if (dev->chip == SIS_CHIP_6326) {
+        pci_add_card(dev->agp ? PCI_ADD_AGP : PCI_ADD_VIDEO,
+                     sis6326_pci_read, sis6326_pci_write,
+                     dev, &dev->pci_slot);
+    } else {
+        /* The SiS 530 exposes this integrated VGA behind its AGP bridge. */
+        pci_add_card(PCI_ADD_AGP,
+                     sis6306_pci_read, sis6306_pci_write,
+                     dev, &dev->pci_slot);
+    }
 
     sis6306_update_mappings(dev);
 
@@ -6479,7 +7645,92 @@ static const device_config_t sis6306_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
+static const device_config_t sis6326_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 4,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1 MB", .value = 1 },
+            { .description = "2 MB", .value = 2 },
+            { .description = "4 MB", .value = 4 },
+            { .description = "" }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "render_threads",
+        .description    = "Render threads",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1", .value = 1 },
+            { .description = "2", .value = 2 },
+            { .description = "4", .value = 4 },
+            { .description = "" }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+static int
+sis6326_available(void)
+{
+    return rom_present(SIS6326_BIOS_PATH);
+}
+
+const device_t sis6326_pci_device = {
+    .name          = "SiS 6326 PCI",
+    .internal_name = "sis6326_pci",
+    .flags         = DEVICE_PCI,
+    .local         = SIS6326_LOCAL,
+    .init          = sis6306_init,
+    .close         = sis6306_close,
+    .reset         = NULL,
+    .available     = sis6326_available,
+    .speed_changed = sis6306_speed_changed,
+    .force_redraw  = sis6306_force_redraw,
+    .config        = sis6326_config
+};
+
+const device_t sis6326_agp_device = {
+    .name          = "SiS 6326 AGP",
+    .internal_name = "sis6326_agp",
+    .flags         = DEVICE_AGP,
+    .local         = SIS6326_LOCAL | SIS6326_LOCAL_AGP,
+    .init          = sis6306_init,
+    .close         = sis6306_close,
+    .reset         = NULL,
+    .available     = sis6326_available,
+    .speed_changed = sis6306_speed_changed,
+    .force_redraw  = sis6306_force_redraw,
+    .config        = sis6326_config
+};
+
+const device_t sis6326_onboard_device = {
+    .name          = "SiS 6326 On-Board AGP",
+    .internal_name = "sis6326_onboard",
+    .flags         = DEVICE_AGP,
+    .local         = SIS6326_LOCAL | SIS6326_LOCAL_AGP | SIS6326_LOCAL_ONBOARD,
+    .init          = sis6306_init,
+    .close         = sis6306_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = sis6306_speed_changed,
+    .force_redraw  = sis6306_force_redraw,
+    .config        = sis6326_config
+};
+
 const device_t sis6306_onboard_device = {
+
     .name          = "SiS 6306 (530/620) On-Board AGP",
     .internal_name = "sis6306_onboard",
     .flags         = DEVICE_AGP,
