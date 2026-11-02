@@ -975,6 +975,11 @@ extern uint32_t custom_nmi_vector;
 extern uint32_t cpu_dhlt_events;
 extern uint8_t  cpu_dhlt_last_event;
 
+/* Beige: wait states the bus inserts for one 808x-core bus cycle at addr
+   (io: an I/O port), on top of the core's own; NULL, the usual case, adds
+   none. The 80186's chip-select unit arms it (intel_8018x.c). */
+extern int (*cpu_808x_bus_wait)(uint32_t addr, int io);
+
 extern void (*cpu_exec)(int32_t cycs);
 extern uint8_t do_translate;
 extern uint8_t do_translate2;

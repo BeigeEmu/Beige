@@ -57,6 +57,24 @@ uint32_t custom_nmi_vector     = 0x00000000;
 uint32_t cpu_dhlt_events     = 0;
 uint8_t  cpu_dhlt_last_event = 0;
 
+/* Beige: per-address wait states (cpu.h); NULL unless an 80186's chip-select
+   unit armed it. pfq_wait holds a code fetch's wait states, which delay the
+   next prefetch slot. */
+int (*cpu_808x_bus_wait)(uint32_t addr, int io) = NULL;
+static int pfq_wait = 0;
+
+/* A data bus cycle's wait states, from the hook. */
+static inline void
+bus_wait(uint32_t addr)
+{
+    if (cpu_808x_bus_wait) {
+        int w = cpu_808x_bus_wait(addr, 0);
+
+        if (w > 0)
+            wait_cycs(w, 1);
+    }
+}
+
 /* The prefetch queue (4 bytes for 8088, 6 bytes for 8086). */
 static uint8_t pfq[6];
 
@@ -314,6 +332,9 @@ cpu_io(int bits, int out, uint16_t port)
              (strcmp(machine_get_internal_name(), "ibmps2_m30") == 0))
         cycs = 8;
 
+    if (cpu_808x_bus_wait)
+        cycs += cpu_808x_bus_wait(port, 1);
+
     if (is_new_biu)
         cpu_io_vx0(bits, out, port);
     else {
@@ -367,6 +388,7 @@ readmemb(uint32_t s, uint32_t a)
         uint8_t ret;
 
         wait_cycs(4, 1);
+        bus_wait(s + a);
         ret = read_mem_b(s + a);
 
         return ret;
@@ -395,10 +417,12 @@ readmemw(uint32_t s, uint16_t a)
         uint16_t ret;
 
         wait_cycs(4, 1);
+        bus_wait(s + a);
         if (is8086 && !(a & 1))
             ret = read_mem_w(s + a);
         else {
             wait_cycs(4, 1);
+            bus_wait(s + a + 1);
             ret = read_mem_b(s + a);
             ret |= read_mem_b(s + ((is186 && !is_nec) ? (a + 1) : (a + 1) & 0xffff)) << 8;
         }
@@ -470,6 +494,7 @@ writememb(uint32_t s, uint32_t a, uint8_t v)
         uint32_t addr = s + a;
 
         wait_cycs(4, 1);
+        bus_wait(addr);
         write_mem_b(addr, v);
 
         if ((addr >= 0xf0000) && (addr <= 0xfffff))
@@ -487,12 +512,14 @@ writememw(uint32_t s, uint32_t a, uint16_t v)
         uint32_t addr = s + a;
 
         wait_cycs(4, 1);
+        bus_wait(addr);
         if (is8086 && !(a & 1))
             write_mem_w(addr, v);
         else {
             write_mem_b(addr, v & 0xff);
             wait_cycs(4, 1);
             addr = s + ((is186 && !is_nec) ? (a + 1) : ((a + 1) & 0xffff));
+            bus_wait(addr);
             write_mem_b(addr, v >> 8);
         }
 
@@ -541,6 +568,9 @@ pfq_write(void)
 {
     uint16_t tempw;
 
+    if (cpu_808x_bus_wait && (is8086 ? (pfq_pos < (pfq_size - 1)) : (pfq_pos < pfq_size)))
+        pfq_wait += cpu_808x_bus_wait(cs + pfq_ip, 0);
+
     if (is8086 && (pfq_pos < (pfq_size - 1))) {
         /* The 8086 fetches 2 bytes at a time, and only if there's at least 2 bytes
            free in the queue. */
@@ -586,8 +616,8 @@ pfq_fetchb_common(void)
         if (pfq_pos == 0) {
             /* Reset prefetch queue internal position. */
             pfq_ip = cpu_state.pc;
-            /* Fill the queue. */
-            wait_cycs(4 - (biu_cycles & 3), 0);
+            /* Fill the queue (Beige: after a pending fetch's wait states). */
+            wait_cycs(pfq_wait + 4 - (biu_cycles & 3), 0);
         }
 
         /* Fetch. */
@@ -651,6 +681,11 @@ pfq_add(int c, int add)
         return;
 
     for (d = 0; d < c; d++) {
+        /* Beige: a code fetch's wait states hold the bus before the next. */
+        if (pfq_wait && add) {
+            pfq_wait--;
+            continue;
+        }
         biu_cycles = (biu_cycles + 1) & 0x03;
         if (prefetching && add && (biu_cycles == 0x00))
             pfq_write();
