@@ -251,7 +251,7 @@ test_cis(void)
     /* The Windows 9x ID is made from the primary chain. */
     char id[128];
     pccard_cis_win9x_id(cis, cis_len, id, sizeof(id));
-    CHECK(!strncmp(id, "PCMCIA\\Beige-MFC_test_card-", 32), "Windows 9x ID %s", id);
+    CHECK(!strncmp(id, "PCMCIA\\Beige-MFC_test_card-", 27), "Windows 9x ID %s", id);
 }
 
 /* RequestConfiguration for one function: COR = index bits 5:3 | function
