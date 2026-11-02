@@ -3152,6 +3152,52 @@ ati8514_in(uint16_t addr, void *priv)
     return temp;
 }
 
+/* Beige: the Mach32's 16-bit weightings 655 (red 15:10, green 9:5, blue 4:0) and 664 (red 15:10,
+   green 9:4, blue 3:0), EXT_GE_CONFIG 16_BIT_COLOR_MODE 2 and 3 (7AEEh). */
+static uint32_t
+mach_16to32_weighted(const mach_t *mach, uint16_t dat)
+{
+    int r = dat >> 10;
+    int g;
+    int b;
+
+    if ((mach->accel.ext_ge_config & 0xc0) == 0xc0) { /* 664 */
+        g = (dat >> 4) & 0x3f;
+        b = dat & 0x0f;
+        return makecol32((r << 2) | (r >> 4), (g << 2) | (g >> 4), (b << 4) | b);
+    }
+
+    g = (dat >> 5) & 0x1f; /* 655 */
+    b = dat & 0x1f;
+    return makecol32((r << 2) | (r >> 4), (g << 3) | (g >> 2), (b << 3) | (b >> 2));
+}
+
+static void
+ati_render_16bpp_weighted(svga_t *svga)
+{
+    const mach_t    *mach = (mach_t *) svga->priv;
+    const ibm8514_t *dev  = (ibm8514_t *) svga->dev8514;
+    int              x;
+    uint32_t        *p;
+
+    if ((svga->displine + svga->y_add) < 0)
+        return;
+
+    if (svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->fullchange) {
+        p = &buffer32->line[svga->displine + svga->y_add][svga->x_add];
+
+        if (svga->firstline_draw == 2000)
+            svga->firstline_draw = svga->displine;
+        svga->lastline_draw = svga->displine;
+
+        for (x = 0; x <= dev->h_disp; x++)
+            *p++ = mach_16to32_weighted(mach, *(uint16_t *) (&svga->vram[(svga->memaddr + (x << 1)) & svga->vram_mask]));
+        x = (x + 7) & ~7; /* as ibm8514_render_16bpp() steps */
+        svga->memaddr += (x << 1);
+        svga->memaddr &= svga->vram_mask;
+    }
+}
+
 static void
 ati_render_24bpp(svga_t *svga)
 {
@@ -4165,7 +4211,10 @@ mach32_recalctimings(svga_t *svga)
                     svga->render8514 = ibm8514_render_15bpp;
                     break;
                 case 16:
-                    svga->render8514 = ibm8514_render_16bpp;
+                    if ((mach->accel.ext_ge_config & 0x80) && ((mach->accel.ext_ge_config & 0x30) == 0x20))
+                        svga->render8514 = ati_render_16bpp_weighted;
+                    else
+                        svga->render8514 = ibm8514_render_16bpp;
                     break;
                 case 24:
                     mach_log(mach->log,"GEConfig24bpp: %03x.\n", mach->accel.ext_ge_config & 0x600);
@@ -5420,9 +5469,8 @@ mach_accel_out_fifo(mach_t *mach, svga_t *svga, ibm8514_t *dev, uint16_t port, u
                                 dev->accel_bpp = 15;
                                 break;
                             case 0x40:
+                            default: /* Beige: 655 and 664 RGB, 16-bit pixels like 565 (rendered by ati_render_16bpp_weighted()) */
                                 dev->accel_bpp = 16;
-                                break;
-                            default: /*TODO: 655RGB and 664RGB*/
                                 break;
                         }
                         break;
@@ -5628,8 +5676,10 @@ mach_accel_out_fifo(mach_t *mach, svga_t *svga, ibm8514_t *dev, uint16_t port, u
             mach_log(mach->log, "C6EE.\n");
             /* Graphics Ultra (measured on a real card; EXT_SHORT_STROKE): two IBM
                short stroke vectors, bits 15:8 first, each drawn as an extended degree-mode line
-               with the DP_CONFIG data path - colour patterns included. A move vector only moves. */
-            if (ATI_GRAPHICS_ULTRA && (len == 2)) {
+               with the DP_CONFIG data path - colour patterns included. A move vector only moves.
+               Beige: the Mach32 too, it has the same register (C6EEh):
+               two SSVs, 15:8 first, colour patterns, LAST_PEL_OFF respected. */
+            if ((ATI_GRAPHICS_ULTRA || ATI_MACH32) && (len == 2)) {
                 uint16_t opt = mach->accel.linedraw_opt;
 
                 for (int i = 0; i < 2; i++) {
@@ -8337,6 +8387,11 @@ mach32_hwcursor_draw(svga_t *svga, int displine)
             color1 = video_15to32[((mach->ext_cur_col_1_r << 16) | (mach->ext_cur_col_1_g << 8) | mach->cursor_col_1) & 0xffff];
             break;
         case 16:
+            if (mach->accel.ext_ge_config & 0x80) {
+                color0 = mach_16to32_weighted(mach, ((mach->ext_cur_col_0_g << 8) | mach->cursor_col_0) & 0xffff);
+                color1 = mach_16to32_weighted(mach, ((mach->ext_cur_col_1_g << 8) | mach->cursor_col_1) & 0xffff);
+                break;
+            }
             color0 = video_16to32[((mach->ext_cur_col_0_r << 16) | (mach->ext_cur_col_0_g << 8) | mach->cursor_col_0) & 0xffff];
             color1 = video_16to32[((mach->ext_cur_col_1_r << 16) | (mach->ext_cur_col_1_g << 8) | mach->cursor_col_1) & 0xffff];
             break;
