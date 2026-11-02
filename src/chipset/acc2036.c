@@ -145,7 +145,14 @@ acc2036_recalc(acc2036_t *dev)
                 master_read   = dev->regs[0x02] & 0x04;
                 bit           = ((i - 8) >> 1);
                 val           = dev->regs[0x0d] & (1 << bit);
+                /*
+                   27h bit 6 puts 0C0000-0C7FFF and bit 7 0C8000-0CFFFF in the /ENROM areas;
+                   the D segment has no such bit (2036 datasheet, p. 27).
+                 */
                 if (i >= 12) {
+                    ew_flag = MEM_WRITE_EXTERNAL;
+                    er_flag = MEM_READ_EXTERNAL;
+                } else if (i >= 10) {
                     ew_flag = (dev->regs[0x07] & 0x80) ? MEM_WRITE_EXTANY : MEM_WRITE_EXTERNAL;
                     er_flag = (dev->regs[0x07] & 0x80) ? MEM_READ_EXTANY : MEM_READ_EXTERNAL;
                 } else {
