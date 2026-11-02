@@ -407,6 +407,14 @@ extern int  mem_bus_unbacked(uint32_t base, uint32_t size);
 
 extern const uint8_t *mem_phys_ptr(uint32_t addr, uint32_t len);
 extern const mem_mapping_t *mem_read_mapping_at(uint32_t addr);
+
+/* Beige: memory access traps (mem_trap.c), the memory counterpart of io_trap. */
+extern int            mem_traps_armed;
+extern void          *mem_trap_add(void (*func)(uint32_t addr, uint8_t size, uint8_t write, void *priv), void *priv);
+extern void           mem_trap_remap(void *handle, uint8_t enable, uint32_t base, uint32_t mask);
+extern void           mem_trap_remove(void *handle);
+extern void           mem_trap_recalc(void);
+extern mem_mapping_t *mem_trap_cpu_mapping(uint32_t addr, int write);
 extern uint32_t       mem_mapping_gen;
 extern size_t         mem_ram_size(void);
 

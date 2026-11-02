@@ -143,6 +143,7 @@ typedef struct _pipc_ {
 
     acpi_t        *acpi;
     pipc_io_trap_t io_traps[TRAP_MAX];
+    pipc_io_trap_t vga_mem_trap; /* Beige: VGA activity on A0000-BFFFF */
 
     pc_timer_t     gp_timer[2];
 
@@ -908,6 +909,31 @@ pipc_trap_update_paden(pipc_t *dev, uint8_t trap_id,
     io_trap_remap(trap->trap, enable, addr, size);
 }
 
+/* Beige: VGA_STS is also set by the memory space A0000-BFFFF (686A datasheet,
+   Primary Activity Detect Status); a memory trap there, armed as the I/O one. */
+static void
+pipc_trap_mem_pact(UNUSED(const uint32_t addr), UNUSED(const uint8_t size), const uint8_t write, void *priv)
+{
+    pipc_io_trap_pact(size, 0, write, 0, priv);
+}
+
+static void
+pipc_trap_update_vga_mem(pipc_t *dev, uint32_t paden_mask)
+{
+    pipc_io_trap_t *trap   = &dev->vga_mem_trap;
+    uint8_t         enable = !!(dev->acpi->regs.paden & paden_mask);
+
+    if (enable && !trap->trap) {
+        trap->dev     = dev;
+        trap->trap    = mem_trap_add(pipc_trap_mem_pact, trap);
+        trap->sts_reg = &dev->acpi->regs.padsts;
+        trap->en_reg  = &dev->acpi->regs.paden;
+        trap->mask    = paden_mask;
+    }
+
+    mem_trap_remap(trap->trap, enable, 0x000a0000, 0x0001ffff);
+}
+
 static void
 pipc_trap_update_586(void *priv)
 {
@@ -920,7 +946,7 @@ pipc_trap_update_586(void *priv)
     pipc_trap_update_paden(dev, TRAP_FLP_MAIN, 0x00000008, 1, 0x3f5, 1);
 
     pipc_trap_update_paden(dev, TRAP_VGA, 0x00000010, 1, 0x3b0, 48);
-    /* [A0000:BFFFF] memory trap not implemented. */
+    pipc_trap_update_vga_mem(dev, 0x00000010);
 
     pipc_trap_update_paden(dev, TRAP_LPT1, 0x00000020, 1, 0x378, 8);
     pipc_trap_update_paden(dev, TRAP_LPT2, 0x00000020, 1, 0x278, 8);
@@ -959,7 +985,7 @@ pipc_trap_update_596(void *priv)
     pipc_trap_update_paden(dev, TRAP_LPT2, 0x00000080, 1, 0x278, 8);
 
     pipc_trap_update_paden(dev, TRAP_VGA, 0x00000100, 1, 0x3b0, 48);
-    /* [A0000:BFFFF] memory trap not implemented. */
+    pipc_trap_update_vga_mem(dev, 0x00000100);
 
     pipc_trap_update_paden(dev, TRAP_KBC, 0x00000200, 1, 0x60, 1);
 
@@ -2219,6 +2245,7 @@ pipc_close(void *priv)
 
     for (uint8_t i = 0; i < TRAP_MAX; i++)
         io_trap_remove(dev->io_traps[i].trap);
+    mem_trap_remove(dev->vga_mem_trap.trap);
 
     io_set_claim(0x60, NULL, NULL);
     io_set_claim(0x64, NULL, NULL);

@@ -22,6 +22,7 @@ add_library(mem OBJECT
     intel_flash.c
     intel_flash_e28f0xx.c
     mem.c
+    mem_trap.c
     mmu_2386.c
     nmc93cxx.c
     rom.c

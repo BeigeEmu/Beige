@@ -142,7 +142,7 @@ agpgart_aperture_readb(uint32_t addr, void *priv)
 int
 agpgart_resolve(uint32_t addr, uint32_t *ram_addr)
 {
-    const mem_mapping_t *map = read_mapping[addr >> MEM_GRANULARITY_BITS];
+    const mem_mapping_t *map = mem_trap_cpu_mapping(addr, 0); /* Beige: through a trap */
 
     if (!map || !map->enable || (map->read_b != agpgart_aperture_readb))
         return 0;

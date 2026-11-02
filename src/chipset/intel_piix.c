@@ -85,6 +85,7 @@ typedef struct _piix_ {
     uint8_t        usb_smi_level;     /* the SLC90E66's OHCI SMI output last seen */
     acpi_t        *acpi;
     piix_io_trap_t io_traps[26];
+    piix_io_trap_t mem_traps[4]; /* Beige: device 11 A/B segments and LFB, devices 12 and 13 */
     port_92_t     *port_92;
     pc_timer_t     fast_off_timer;
 } piix_t;
@@ -330,6 +331,37 @@ piix_trap_update_devctl(piix_t *dev, uint8_t trap_id, uint8_t dev_id,
     io_trap_remap(trap->trap, enable, addr, size);
 }
 
+/* Beige: a device monitor's memory range, trapped like its I/O ranges
+   (PIIX4E datasheet 7.1.17, 7.1.21 and 7.1.23). */
+static void
+piix_trap_mem(UNUSED(const uint32_t addr), UNUSED(const uint8_t size), UNUSED(const uint8_t write), void *priv)
+{
+    piix_trap_io(size, 0, write, 0, priv);
+}
+
+static void
+piix_trap_update_mem(piix_t *dev, uint8_t trap_id, uint8_t dev_id,
+                     uint32_t devctl_mask, uint8_t enable,
+                     uint32_t base, uint32_t mask)
+{
+    piix_io_trap_t *trap = &dev->mem_traps[trap_id];
+    enable               = (dev->acpi->regs.devctl & devctl_mask) && enable;
+
+    if (enable && !trap->trap) {
+        trap->dev      = dev;
+        trap->trap     = mem_trap_add(piix_trap_mem, trap);
+        trap->dev_id   = dev_id;
+        trap->sts_reg  = &dev->acpi->regs.devsts;
+        trap->sts_mask = 0x00010000 << dev_id;
+        trap->en_reg   = &dev->acpi->regs.devctl;
+        trap->en_mask  = devctl_mask;
+    }
+
+    piix_log("PIIX: Mapping memory trap device %d to %08X mask %08X (enable %d)\n", dev_id, base & ~mask, mask, enable);
+
+    mem_trap_remap(trap->trap, enable, base, mask);
+}
+
 static void
 piix_trap_update(void *priv)
 {
@@ -337,6 +369,7 @@ piix_trap_update(void *priv)
     uint8_t        trap_id = 0;
     const uint8_t *fregs   = dev->regs[3];
     uint16_t       temp;
+    uint32_t       mem_base;
 
     piix_trap_update_devctl(dev, trap_id++, 0, 0x00000002, 1, 0x1f0, 8);
     piix_trap_update_devctl(dev, trap_id++, 0, 0x00000002, 1, 0x3f6, 1);
@@ -460,15 +493,26 @@ piix_trap_update(void *priv)
     piix_trap_update_devctl(dev, trap_id++, 11, 0x00800000, fregs[0x5f] & 0x04, 0x3b0, 48);
     piix_trap_update_devctl(dev, trap_id++, 11, 0x00800000, fregs[0x5f] & 0x10, 0x60, 1);
     piix_trap_update_devctl(dev, trap_id++, 11, 0x00800000, fregs[0x5f] & 0x10, 0x64, 1);
-    /* [A0000:BFFFF] memory trap not implemented. */
+    /* Beige: DEVRESA bit 27, the A and B segments; bit 24, the linear frame
+       buffer: base AD31:20 in bits 21:10, mask AD21:20 in bits 23:22. */
+    piix_trap_update_mem(dev, 0, 11, 0x00800000, fregs[0x5f] & 0x08, 0x000a0000, 0x0001ffff);
+    mem_base = (fregs[0x5d] >> 2) | (fregs[0x5e] << 6);
+    piix_trap_update_mem(dev, 1, 11, 0x00800000, fregs[0x5f] & 0x01,
+                         (mem_base & 0xfff) << 20, ((uint32_t) (fregs[0x5e] >> 6) << 20) | 0x000fffff);
 
     temp = fregs[0x6a] & 0x0f;
     piix_trap_update_devctl(dev, trap_id++, 12, 0x01000000, fregs[0x6a] & 0x10, (fregs[0x68] | (fregs[0x69] << 8)) & ~temp, temp + 1);
-    /* Programmable memory trap not implemented. */
+    /* Beige: DEVRESF, base AD31:15 in bits 31:15, enable bit 7, mask AD21:15 in bits 6:0. */
+    mem_base = (fregs[0x6d] << 8) | (fregs[0x6e] << 16) | ((uint32_t) fregs[0x6f] << 24);
+    piix_trap_update_mem(dev, 2, 12, 0x01000000, fregs[0x6c] & 0x80,
+                         mem_base & 0xffff8000, ((uint32_t) (fregs[0x6c] & 0x7f) << 15) | 0x00007fff);
 
     temp = fregs[0x72] & 0x0f;
     piix_trap_update_devctl(dev, trap_id++, 13, 0x02000000, fregs[0x72] & 0x10, (fregs[0x70] | (fregs[0x71] << 8)) & ~temp, temp + 1);
-    /* Programmable memory trap not implemented. */
+    /* Beige: DEVRESH, as DEVRESF. */
+    mem_base = (fregs[0x75] << 8) | (fregs[0x76] << 16) | ((uint32_t) fregs[0x77] << 24);
+    piix_trap_update_mem(dev, 3, 13, 0x02000000, fregs[0x74] & 0x80,
+                         mem_base & 0xffff8000, ((uint32_t) (fregs[0x74] & 0x7f) << 15) | 0x00007fff);
 }
 
 /*
@@ -1286,6 +1330,7 @@ piix_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0x70:
             case 0x71:
             case 0x74:
+            case 0x76:
             case 0x77:
             case 0x78:
             case 0x79:
@@ -1295,7 +1340,10 @@ piix_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0xd4:
             case 0xd5:
                 fregs[addr] = val;
-                if ((addr == 0x5c) || (addr == 0x60) || (addr == 0x61) || (addr == 0x62) || (addr == 0x64) || (addr == 0x65) || (addr == 0x68) || (addr == 0x69) || (addr == 0x70) || (addr == 0x71))
+                if ((addr == 0x5c) || (addr == 0x60) || (addr == 0x61) || (addr == 0x62) || (addr == 0x64) || (addr == 0x65) || (addr == 0x68) || (addr == 0x69) || (addr == 0x70) || (addr == 0x71) ||
+                    /* Beige: DEVRESA's device 11 bits and the memory ranges too. */
+                    (addr == 0x5d) || (addr == 0x5e) || (addr == 0x5f) || (addr == 0x6c) || (addr == 0x6e) || (addr == 0x6f) ||
+                    (addr == 0x74) || (addr == 0x76) || (addr == 0x77))
                     piix_trap_update(dev);
                 break;
             case 0x4a:
@@ -1350,6 +1398,7 @@ piix_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0x6d:
             case 0x75:
                 fregs[addr] = val & 0x80;
+                piix_trap_update(dev); /* Beige: base AD15 */
                 break;
             case 0x90:
                 fregs[0x90] = (val & 0xf0) | 1;
@@ -1771,6 +1820,8 @@ piix_close(void *priv)
 
     for (int i = 0; i < (sizeof(dev->io_traps) / sizeof(dev->io_traps[0])); i++)
         io_trap_remove(dev->io_traps[i].trap);
+    for (int i = 0; i < (sizeof(dev->mem_traps) / sizeof(dev->mem_traps[0])); i++)
+        mem_trap_remove(dev->mem_traps[i].trap);
 
     if (dev->uhci)
         uhci_onboard_close(dev->uhci);

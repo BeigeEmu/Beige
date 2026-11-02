@@ -37,6 +37,10 @@
  *                 pci bus dev fn   the device's 256-byte configuration space (hex), read
  *                                  through configuration mechanism #1
  *                 pciw bus dev fn reg byte   a configuration write of one byte
+ *                 in port          an I/O read of one byte, as the processor makes it
+ *                 out port byte    an I/O write of one byte
+ *                 rdb addr         a byte read at a physical address through the
+ *                                  processor's memory map (memory traps included)
  *                 gt args          Beige Guest Tools: "pointer x y" (0-1, x < 0 = left the
  *                                  display), "clip text" (a stand-in host clipboard; the
  *                                  guest's text is logged), "buttons mask" (1 left, 2 right),
@@ -74,6 +78,7 @@
 #include <beige/timer.h>
 #include <beige/nvr.h>
 #include <beige/acpi.h>
+#include <beige/io.h>
 
 #define DEBUG_CMD_QUEUE 512
 
@@ -497,8 +502,8 @@ static void
 debug_cmd_map(const char *arg)
 {
     uint32_t             phys = strtoul(arg, NULL, 16);
-    const mem_mapping_t *r    = read_mapping[phys >> MEM_GRANULARITY_BITS];
-    const mem_mapping_t *w    = write_mapping[phys >> MEM_GRANULARITY_BITS];
+    const mem_mapping_t *r    = mem_trap_cpu_mapping(phys, 0);
+    const mem_mapping_t *w    = mem_trap_cpu_mapping(phys, 1);
     uint32_t             ram;
 
     always_log("debug_cmd: map %08x: read %s %08x+%08x exec %d, write %s %08x+%08x exec %d\n", phys,
@@ -577,6 +582,29 @@ debug_cmd_pciw(const char *arg)
     pci_write(0x0cfc + (reg & 3), val & 0xff, NULL);
     pci_writel(0x0cf8, saved, NULL);
     always_log("debug_cmd: pciw %02x:%02x.%x %02x = %02x\n", bus, dev, fn, reg & 0xff, val & 0xff);
+}
+
+/* in <port>, out <port> <byte>, rdb <addr>: I/O and memory cycles as the
+   processor makes them (a device monitor or trap sees them). */
+static void
+debug_cmd_io(const char *cmd, const char *arg)
+{
+    unsigned addr = 0;
+    unsigned val  = 0;
+
+    if (!strcmp(cmd, "out")) {
+        if (sscanf(arg, "%x %x", &addr, &val) != 2) {
+            always_log("debug_cmd: out needs port byte\n");
+            return;
+        }
+        outb(addr & 0xffff, val & 0xff);
+        always_log("debug_cmd: out %04x = %02x\n", addr & 0xffff, val & 0xff);
+    } else if (sscanf(arg, "%x", &addr) != 1)
+        always_log("debug_cmd: %s needs an address\n", cmd);
+    else if (!strcmp(cmd, "in"))
+        always_log("debug_cmd: in %04x = %02x\n", addr & 0xffff, inb(addr & 0xffff));
+    else
+        always_log("debug_cmd: rdb %08x = %02x\n", addr, read_mem_b(addr));
 }
 
 static void
@@ -689,6 +717,8 @@ debug_cmd_run(char *line)
         debug_cmd_pci(arg);
     else if (!strcmp(line, "pciw"))
         debug_cmd_pciw(arg);
+    else if (!strcmp(line, "in") || !strcmp(line, "out") || !strcmp(line, "rdb"))
+        debug_cmd_io(line, arg);
     else if (!strcmp(line, "gt"))
         guest_tools_debug(arg);
     else if (!strcmp(line, "acpi")) {
