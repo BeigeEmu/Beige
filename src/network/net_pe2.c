@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Xircom Pocket Ethernet Adapter II (PE2) LPT NIC emulation.
  *
@@ -20,16 +20,16 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/lpt.h>
-#include <86box/thread.h>
-#include <86box/network.h>
-#include <86box/net_dp8390.h>
-#include <86box/log.h>
-#include <86box/plat_unused.h>
-#include <86box/random.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/lpt.h>
+#include <beige/thread.h>
+#include <beige/network.h>
+#include <beige/net_dp8390.h>
+#include <beige/log.h>
+#include <beige/plat_unused.h>
+#include <beige/random.h>
 
 /* Control port bits. */
 #define PE2_CTRL_STROBE   0x01
