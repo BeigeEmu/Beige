@@ -498,6 +498,7 @@ extern float icd2047_getclock(int clock, void *priv);
 
 extern void  icd2061_write(void *priv, int val);
 extern float icd2061_getclock(int clock, void *priv);
+extern float icd2061_getmclk(void *priv);
 extern void  icd2061_set_clocks(void *priv, float ref_clock, float reg0, float reg1, float reg2);
 
 /* The code is the same, the #define's are so that the correct name can be used. */

@@ -24,6 +24,8 @@
 typedef struct icd2061_t {
     float freq[3];
     float ref_clock;
+    float mclk;   /* Beige: MREG */
+    int   pwrdwn; /* Beige: PWRDWN divisor */
 
     int      count;
     int      bit_count;
