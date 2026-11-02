@@ -135,12 +135,12 @@ acc2168_write(uint16_t addr, uint8_t val, void *priv)
                     dev->regs[dev->reg_idx] = val & 0xbb;
                     break;
 
-                case 0x18:
-                    dev->regs[dev->reg_idx] = val & 0x77;
+                case 0x18: /* Bits 7-6 and 3-2 reserved (ACC 2046 datasheet, p. 33) */
+                    dev->regs[dev->reg_idx] = val & 0x33;
                     break;
 
-                case 0x19:
-                    dev->regs[dev->reg_idx] = val & 0xfb;
+                case 0x19: /* Bit 3 reserved (ACC 2046 datasheet, p. 34) */
+                    dev->regs[dev->reg_idx] = val & 0xf7;
                     break;
 
                 case 0x1a:
