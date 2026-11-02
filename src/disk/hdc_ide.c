@@ -847,6 +847,11 @@ ide_hd_identify(const ide_t *ide)
     } else
         ide->buffer[80] = 0x0e; /*ATA-1 to ATA-3 supported*/
 
+    /* Beige: words 82/85 bit 3, the power management feature set (standby,
+       idle, check power mode, sleep, which the disk accepts) supported and
+       enabled (ATA-3 onwards); word 82 read 0. */
+    ide->buffer[82] = 0x0008;
+    ide->buffer[85] = 0x0008;
     ide->buffer[83] = ide->buffer[84] = 0x4000;
     ide->buffer[86] = 0x0000;
     ide->buffer[87] = 0x4000;

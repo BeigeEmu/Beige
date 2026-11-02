@@ -35,6 +35,7 @@ typedef struct opti895_t {
     uint8_t idx;
     uint8_t forced_green;
     uint8_t is_pci;
+    uint8_t is_802g; /* Beige: the 82C802G has indexes 30h-3Fh */
     uint8_t regs[256];
     uint8_t scratch[2];
 
@@ -155,6 +156,14 @@ opti895_write(uint16_t addr, uint8_t val, void *priv)
             }
             break;
         case 0x24:
+            /* Beige: the 82C802G's 30h-3Fh (82C802GP data sheet, Tables 5-18 to 5-31:
+               SMM remap, DRAM banks, shadow and cache control, ROMCS#) are kept and read
+               back; what they select is not applied yet. 3Ch and 3Fh are read-only status. */
+            if (dev->is_802g && (dev->idx >= 0x30) && (dev->idx <= 0x3f)) {
+                if ((dev->idx != 0x3c) && (dev->idx != 0x3f))
+                    dev->regs[dev->idx] = val;
+                break;
+            }
             if (((dev->idx >= 0x20) && (dev->idx <= 0x2f) && (dev->idx != 0x2c)) ||
                 ((dev->idx >= 0xe0) && (dev->idx <= 0xef))) {
                 if (dev->idx > 0x2f)
@@ -165,7 +174,6 @@ opti895_write(uint16_t addr, uint8_t val, void *priv)
                     dev->regs[dev->idx] = val & masks[dev->idx - 0x20];
                 opti895_log("dev->regs[%04x] = %08x\n", dev->idx, val);
 
-                /* TODO: Registers 0x30-0x3F for OPTi 802GP and 898. */
                 switch (dev->idx) {
                     case 0x21:
                         cpu_cache_ext_enabled = !!(dev->regs[0x21] & 0x10);
@@ -245,7 +253,12 @@ opti895_read(uint16_t addr, void *priv)
                 ret = dev->regs[dev->idx];
             break;
         case 0x24:
-            /* TODO: Registers 0x30-0x3F for OPTi 802GP and 898. */
+            /* Beige: the 82C802G's 30h-3Fh; the status at 3Ch and 3Fh still reads FFh
+               (3Fh bit 7: clock detection done) */
+            if (dev->is_802g && (dev->idx >= 0x30) && (dev->idx <= 0x3f)) {
+                ret = ((dev->idx == 0x3c) || (dev->idx == 0x3f)) ? 0xff : dev->regs[dev->idx];
+                break;
+            }
             if (((dev->idx >= 0x20) && (dev->idx <= 0x2f) && (dev->idx != 0x2c)) ||
                 ((dev->idx >= 0xe0) && (dev->idx <= 0xef))) {
                 ret = dev->regs[dev->idx];
@@ -289,7 +302,8 @@ opti895_init(const device_t *info)
 
     io_sethandler(0x0022, 0x0003, opti895_read, NULL, NULL, opti895_write, NULL, NULL, dev);
 
-    dev->is_pci = info->local;
+    dev->is_pci  = info->local & 1;
+    dev->is_802g = !!(info->local & 2);
 
     dev->scratch[0] = dev->scratch[1] = 0xff;
 
@@ -327,7 +341,7 @@ const device_t opti802g_device = {
     .name          = "OPTi 82C802G",
     .internal_name = "opti802g",
     .flags         = 0,
-    .local         = 0,
+    .local         = 2, /* Beige: 802G */
     .init          = opti895_init,
     .close         = opti895_close,
     .reset         = NULL,
@@ -341,7 +355,7 @@ const device_t opti802g_pci_device = {
     .name          = "OPTi 82C802G (PCI)",
     .internal_name = "opti802g_pci",
     .flags         = 0,
-    .local         = 1,
+    .local         = 3, /* Beige: 802G, PCI */
     .init          = opti895_init,
     .close         = opti895_close,
     .reset         = NULL,
