@@ -44,6 +44,7 @@ typedef struct bt48x_ramdac_t {
     uint8_t  type;
     uint8_t  sar_active; /* Beige: the guest has used the signature registers */
     uint32_t sar;        /* Beige: red, green, blue signature analysis registers (bits 7:0, 15:8, 23:16) */
+    uint8_t  test_idx;   /* Beige: ATT20C504/505 TEST register, the next of red, green, blue to read */
 } bt48x_ramdac_t;
 
 enum {
@@ -53,6 +54,16 @@ enum {
     ATT20C505,
     BT485A
 };
+
+/*
+ * Beige: the AT&T 20C504 and 20C505 (datasheet Tables 4, 5, 11, 12 and Test Registers): both
+ * have the extended registers behind CR0 bit 7 -- status (00h), CR3 (01h) and one TEST
+ * register (03h) -- the 20C504 with a 32 x 32 cursor, an 8-bit address counter and no clock
+ * doubler (CR3 bits 3:0 do nothing on it). The Bt484 has none of them: its CR0 bit 7 is
+ * reserved and its status is register 1010 alone.
+ */
+#define BT48X_IS_ATT(t)  (((t) == ATT20C504) || ((t) == ATT20C505))
+#define BT48X_HAS_EXT(t) (((t) >= BT485) || ((t) == ATT20C504))
 
 /* Beige: SR3, SENSE*: 1 while no DAC output exceeds the comparator's reference with a monitor
    attached, judged from palette entry 0 as the VGA's own switch sense (3C2h bit 4) is. */
@@ -81,10 +92,22 @@ bt48x_sar_line(svga_t *svga, UNUSED(uint32_t memaddr))
     const int       phase  = ramdac->cmd_r4 & 0x03;
     uint32_t        sar    = ramdac->sar;
 
-    if (!ramdac->sar_active || (ramdac->type != BT485A) || (svga->monitor->target_buffer == NULL) ||
-        ((svga->displine + svga->y_add) < 0) ||
+    if (!ramdac->sar_active || ((ramdac->type != BT485A) && !BT48X_IS_ATT(ramdac->type)) ||
+        (svga->monitor->target_buffer == NULL) || ((svga->displine + svga->y_add) < 0) ||
         ((line = svga->monitor->target_buffer->line[svga->displine + svga->y_add]) == NULL))
         return;
+
+    /* Beige: the AT&T parts' TEST register, with CR2 bit 6 set, holds the red, green and blue
+       DAC inputs: the last pixel of the line. Their signature analysis LFSR is not given in
+       the datasheet, so in that mode the registers keep the seed. */
+    if (BT48X_IS_ATT(ramdac->type)) {
+        if ((ramdac->cmd_r2 & 0x40) && (svga->hdisp > 0)) {
+            const uint32_t pix = line[svga->x_add + svga->hdisp - 1];
+
+            ramdac->sar = ((pix >> 16) & 0xff) | (pix & 0xff00) | ((pix & 0xff) << 16);
+        }
+        return;
+    }
 
     for (int x = phase; x < svga->hdisp; x += 4) {
         const uint32_t pix = line[svga->x_add + x];
@@ -156,6 +179,7 @@ bt48x_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_
             svga->dac_pos    = 0;
             svga->dac_status = addr & 0x03;
             svga->dac_addr   = val;
+            ramdac->test_idx = 0;
             if (ramdac->type >= BT485)
                 svga->dac_addr |= ((ramdac->cmd_r3 & 0x03) << 8);
             if (svga->dac_status)
@@ -215,18 +239,32 @@ bt48x_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_
             bt48x_set_bpp(ramdac, svga);
             break;
         case 0x0a:
-            if ((ramdac->type >= BT485) && (ramdac->cmd_r0 & 0x80)) {
-                switch (svga->dac_addr & ((ramdac->type >= BT485A) ? 0xff : 0x3f)) {
+            if (BT48X_HAS_EXT(ramdac->type) && (ramdac->cmd_r0 & 0x80)) {
+                switch (svga->dac_addr & (((ramdac->type >= BT485A) || BT48X_IS_ATT(ramdac->type)) ? 0xff : 0x3f)) {
                     case 0x01:
                         /* Command Register 3 (RS value = 1010) */
                         ramdac->cmd_r3 = val;
                         if (ramdac->type >= BT485A)
                             bt48x_set_bpp(ramdac, svga);
+                        if (ramdac->type == ATT20C504) {
+                            /* Beige: 32 x 32 cursor and an 8-bit counter only */
+                            svga_recalctimings(svga);
+                            break;
+                        }
                         svga->dac_hwcursor.cur_xsize = svga->dac_hwcursor.cur_ysize = (val & 4) ? 64 : 32;
                         svga->dac_hwcursor.x                                        = ramdac->hwc_x - svga->dac_hwcursor.cur_xsize;
                         svga->dac_hwcursor.y                                        = ramdac->hwc_y - svga->dac_hwcursor.cur_ysize;
                         svga->dac_addr                                              = (svga->dac_addr & 0x00ff) | ((val & 0x03) << 8);
                         svga_recalctimings(svga);
+                        break;
+                    case 0x03:
+                        /* Beige: the AT&T TEST register; a write seeds red, green and blue alike
+                           (ignored while it shows the DAC inputs). */
+                        if (BT48X_IS_ATT(ramdac->type) && !(ramdac->cmd_r2 & 0x40)) {
+                            ramdac->sar        = val * 0x010101u;
+                            ramdac->sar_active = 1;
+                        }
+                        ramdac->test_idx = 0;
                         break;
                     case 0x02:
                     case 0x20:
@@ -355,15 +393,29 @@ bt48x_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga)
             temp = ramdac->cmd_r2;
             break;
         case 0x0a:
-            if ((ramdac->type >= BT485) && (ramdac->cmd_r0 & 0x80)) {
-                switch (svga->dac_addr & ((ramdac->type >= BT485A) ? 0xff : 0x3f)) {
+            if (BT48X_HAS_EXT(ramdac->type) && (ramdac->cmd_r0 & 0x80)) {
+                switch (svga->dac_addr & (((ramdac->type >= BT485A) || BT48X_IS_ATT(ramdac->type)) ? 0xff : 0x3f)) {
                     default:
                     case 0x00:
                         temp = ramdac->status | bt48x_sense(svga) | (svga->dac_status ? 0x04 : 0x00);
                         break;
                     case 0x01:
+                        if (ramdac->type == ATT20C504) {
+                            temp = ramdac->cmd_r3;
+                            break;
+                        }
                         temp = ramdac->cmd_r3 & 0xfc;
                         temp |= (svga->dac_addr & 0x300) >> 8;
+                        break;
+                    case 0x03:
+                        if (!BT48X_IS_ATT(ramdac->type)) {
+                            temp = ramdac->status | bt48x_sense(svga) | (svga->dac_status ? 0x04 : 0x00);
+                            break;
+                        }
+                        /* Beige: the AT&T TEST register, read red, green, blue in turn. */
+                        temp               = (ramdac->sar >> (ramdac->test_idx << 3)) & 0xff;
+                        ramdac->test_idx   = (ramdac->test_idx + 1) % 3;
+                        ramdac->sar_active = 1;
                         break;
                     case 0x02:
                     case 0x20:
@@ -427,7 +479,7 @@ bt48x_recalctimings(void *priv, svga_t *svga)
     svga->clock_multiplier = 0;
     svga->multiplexing_rate = 0;
     svga->true_color_bypass = 0;
-    if (ramdac->cmd_r3 & 0x08) /* x2 clock multiplier */
+    if ((ramdac->type >= BT485) && (ramdac->cmd_r3 & 0x08)) /* x2 clock multiplier; Beige: not on the 20C504 */
         svga->clock_multiplier = 1;
 
     svga->multiplexing_rate = (ramdac->cmd_r1 & 0x60) >> 5;
