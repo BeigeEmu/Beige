@@ -74,6 +74,7 @@ i8255x_log(const char *fmt, ...)
 #define i82559B     0x82559b
 #define i82559C     0x82559c
 #define i82559ER    0x82559e
+#define i82551ER    0x82551e /* Beige */
 #define i82562      0x82562
 #define i82801      0x82801
 
@@ -274,7 +275,27 @@ typedef struct {
     const e100_device_info_t *info;
 
     uint32_t link_state;
+    uint8_t  pmdr;              /* Beige: Power Management Driver Register */
 } eepro100_t;
+
+/* Beige: PMDR (82559 data sheet 9.1.11): bit 31 link status change, 30
+   Magic Packet, 29 interesting packet, 25 TCO request, 24 PME Status, which
+   mirrors PMCSR's bit 15 (at 0xE1 bit 7 here). */
+static void
+eepro100_pmdr_set(eepro100_t *s, uint8_t bits)
+{
+    s->pmdr |= bits;
+    if (bits & 0x01)
+        s->pci_conf[0xe1] |= 0x80;
+}
+
+static void
+eepro100_pmdr_clear(eepro100_t *s, uint8_t val)
+{
+    s->pmdr &= ~(val & 0xe1);
+    if (val & 0x01)
+        s->pci_conf[0xe1] &= ~0x80;
+}
 
 /* The device variants, indexed by the .local field of the device_t. */
 static const e100_device_info_t eepro100_devices[] = {
@@ -364,6 +385,19 @@ static const e100_device_info_t eepro100_devices[] = {
         .subsystem_vendor_id = 0x8086,
         .subsystem_id = 0x0007,
         .stats_size = 76,
+        .has_extended_tcb_support = true,
+        .power_management = true,
+    },{
+        /* Beige: 82551ER data sheet 7.1.1/7.1.4: device 1209h, revision 0Fh
+           (A-step); the subsystem IDs come from the EEPROM. */
+        .name = "i82551er",
+        .desc = "Intel i82551ER Ethernet",
+        .device = i82551ER,
+        .device_id = 0x1209,
+        .revision = 0x0f,
+        .subsystem_vendor_id = 0x8086,
+        .subsystem_id = 0x0001,
+        .stats_size = 80,
         .has_extended_tcb_support = true,
         .power_management = true,
     }
@@ -1461,7 +1495,8 @@ eepro100_read1(eepro100_t *s, uint32_t addr)
         i8255x_log("addr=0x%02x val=0x%02x\n", addr, val);
         break;
     case SCBpmdr:       /* Power Management Driver Register */
-        val = 0;
+        /* Beige: 82559 data sheet 9.1.11 (none on the 82557). */
+        val = s->info->power_management ? s->pmdr : 0;
         i8255x_log("addr=0x%02x val=0x%02x\n", addr, val);
         break;
     case SCBgctrl:      /* General Control Register */
@@ -1585,8 +1620,15 @@ eepro100_write1(eepro100_t *s, uint32_t addr, uint8_t val)
     case SCBFlow:       /* does not exist on 82557 */
     case SCBFlow + 1:
     case SCBFlow + 2:
-    case SCBpmdr:       /* does not exist on 82557 */
         i8255x_log("addr=0x%02x val=0x%02x\n", addr, val);
+        break;
+    case SCBpmdr:       /* does not exist on 82557 */
+        /* Beige: link status change, Magic Packet, interesting packet and
+           PME Status clear on writing 1 (TCO Request is read-only); PME
+           Status clears PMCSR's too. */
+        i8255x_log("addr=0x%02x val=0x%02x\n", addr, val);
+        if (s->info->power_management)
+            eepro100_pmdr_clear(s, val);
         break;
     case SCBeeprom:
         i8255x_log("addr=0x%02x val=0x%02x\n", addr, val);
@@ -1798,13 +1840,29 @@ eepro100_mem_writel(uint32_t addr, uint32_t val, void *priv)
         eepro100_write4(s, addr & (PCI_MEM_SIZE - 1), val);
 }
 
+/* Beige: a Magic Packet: six FFh, then the station's address sixteen times,
+   anywhere in the frame. */
+static int
+eepro100_is_magic(const eepro100_t *s, const uint8_t *buf, int size)
+{
+    for (int i = 0; i + 102 <= size; i++) {
+        int ok = 1;
+
+        for (int j = 0; ok && (j < 6); j++)
+            ok = (buf[i + j] == 0xff);
+        for (int k = 0; ok && (k < 16); k++)
+            ok = !memcmp(&buf[i + 6 + (k * 6)], s->mac, 6);
+        if (ok)
+            return 1;
+    }
+    return 0;
+}
+
 static int
 eepro100_do_receive(void *priv, uint8_t *buf, int size)
 {
-    /* TODO:
-     * - Magic packets should set bit 30 in power management driver register.
-     * - Interesting packets should set bit 29 in power management driver register.
-     */
+    /* Beige: interesting packets (bit 29) are not flagged: the wake-up
+       packet filters are not emulated. */
     eepro100_t *s = priv;
     uint16_t rfd_status = 0xa000;
     uint8_t min_buf[60];
@@ -1812,6 +1870,12 @@ eepro100_do_receive(void *priv, uint8_t *buf, int size)
         { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 
     i8255x_log("received, len=%d\n", size);
+
+    /* Beige: PMDR bit 30 (Magic Packet) is set whatever the configuration
+       says; a wake-up event, it also sets PME Status (bit 24, and PMCSR's
+       bit 15) (82559 data sheet 9.1.11, 5.3). */
+    if (s->info->power_management && eepro100_is_magic(s, buf, size))
+        eepro100_pmdr_set(s, 0x40 | 0x01);
 
     /* Pad to minimum Ethernet frame length */
     if (size < (int) sizeof(min_buf)) {
@@ -1984,6 +2048,10 @@ eepro100_set_link_status(void *priv, uint32_t link_state)
 {
     eepro100_t *s = priv;
 
+    /* Beige: PMDR bit 31, a link status change. */
+    if (s->info->power_management && ((s->link_state ^ link_state) & NET_LINK_DOWN))
+        eepro100_pmdr_set(s, 0x80);
+
     s->link_state = link_state;
 
     return 1;
@@ -2022,6 +2090,7 @@ e100_pci_reset(eepro100_t *s, const e100_device_info_t *info)
     case i82559A:
     case i82559B:
     case i82559ER:
+    case i82551ER:
     case i82562:
     case i82801:
     case i82559C:
@@ -2201,6 +2270,16 @@ eepro100_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, voi
         case 0x2e:
         case 0x2f:
             break;   /* Subsystem ID registers are read-only */
+        case 0xe1:
+            /* Beige: PMCSR bit 15, PME Status, clears on writing 1, and with
+               it PMDR's; the rest is kept as written. */
+            if (s->info->power_management) {
+                if (val & 0x80)
+                    s->pmdr &= ~0x01;
+                s->pci_conf[0xe1] = (val & 0x7f) | (s->pci_conf[0xe1] & 0x80 & ~val);
+            } else
+                s->pci_conf[addr & 0xFF] = val;
+            break;
         case 0x18 ... 0x27:
         case 0x30 ... 0x33:
             break;   /* Non-existent BARs and expansion ROM */
@@ -2350,6 +2429,7 @@ eepro100_reset(void *priv)
     e100_pci_reset(s, s->info);
 
     memcpy(&s->mdimem[0], &eepro100_mdi_default[0], sizeof(s->mdimem));
+    s->pmdr = 0;
 
     nic_reset(s);
 }
@@ -2454,6 +2534,15 @@ static const device_config_t i8255xp_config[] = {
                 .bios_type     = BIOS_NORMAL,
                 .files_no      = -1,
                 .local         = 6,
+                .size          = 0,
+                .files         = { "" }
+            },
+            {
+                .name          = "GD82551ER",
+                .internal_name = "i82551er",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = -1,
+                .local         = 8,
                 .size          = 0,
                 .files         = { "" }
             },
