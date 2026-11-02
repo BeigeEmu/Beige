@@ -1263,7 +1263,7 @@ ad1816_init(UNUSED(const device_t *info))
     ad1816->iregs[38] = 0xac44;
     ad1816->iregs[39] = 0x8000;
     ad1816->iregs[41] = 0x001b;
-    ad1816->iregs[45] = 0x0000; /* Version/ID */
+    ad1816->iregs[45] = 0x0003; /* Version/ID. Beige: 3 is the AD1816A (Linux ad1816a.c; the data sheet leaves it open), which its PnP ROM (ADS7181) says it is; 0 read as an AD1815 */
 
     ad1816->log = log_open("AD1816");
 
