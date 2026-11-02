@@ -253,6 +253,7 @@ video_cards[] = {
 #ifdef USE_G100
     { .device = &productiva_g100_device,                        .flags = VIDEO_FLAG_TYPE_SEC       },
 #endif /*USE_G100 */
+    { .device = &mga_g200_agp_device,                           .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &s3_trio3d2x_agp_device,                        .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_virge_gx2_agp_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_virge_mx_agp_device,                        .flags = VIDEO_FLAG_TYPE_NONE      },

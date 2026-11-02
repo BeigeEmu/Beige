@@ -3132,6 +3132,10 @@ machine_at_vei8_init(const machine_t *model)
     spd_register(SPD_TYPE_SDRAM, 0x3, 512);
     device_add(&as99127f_device); /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
 
+    /* Beige: the on-board MGA-G200 (on the AGP); its VGA BIOS is in the system BIOS. */
+    if ((gfxcard[0] == VID_INTERNAL) && machine_get_vid_device(machine))
+        device_add(machine_get_vid_device(machine));
+
     return ret;
 }
 

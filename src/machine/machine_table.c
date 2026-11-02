@@ -25561,7 +25561,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
-        .flags     = MACHINE_AGP_INTERNAL | MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_GAMEPORT | MACHINE_USB, /* Machine has internal video: Matrox MGA-G200 and sound: Crystal CS4820 (both not yet implemented) */
+        .flags     = MACHINE_AGP_INTERNAL | MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_GAMEPORT | MACHINE_USB | MACHINE_VIDEO, /* Beige: internal video, Matrox MGA-G200; sound: Crystal CS4820 (not yet implemented) */
         .ram       = {
             .min  = 8192,
             .max  = 524288,
@@ -25582,7 +25582,7 @@ const machine_t machines[] = {
         .device                   = &vei8_device,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
-        .vid_device               = NULL,
+        .vid_device               = &mga_g200_onboard_device, /* Beige */
         .snd_device               = NULL,
         .net_device               = NULL,
         .aliases                  = { "HP Sherwood-B", "HP Vectra VEi8", "HP Brio BA600", "HP Brio BAX", "" }
