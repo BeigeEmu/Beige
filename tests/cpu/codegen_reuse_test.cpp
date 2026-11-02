@@ -5,7 +5,7 @@
 
 extern "C" {
 #include "cpu.h"
-#include <86box/mem.h>
+#include <beige/mem.h>
 #include "../../src/codegen/codegen.h"
 }
 

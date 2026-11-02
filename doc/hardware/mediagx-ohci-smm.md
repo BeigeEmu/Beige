@@ -108,7 +108,7 @@ OHCI board's BIOS):
   driver's ISR then only drains the MPU and never counts the DSP test IRQ
   ("cannot be found with this Interrupt").
 - The model is an SMM-only 16550 subset at the SB base (outside SMM the
-  CS5530 claims those trapped cycles), wired to 86Box MIDI out and in. In
+  CS5530 claims those trapped cycles), wired to Beige MIDI out and in. In
   SMM the CS5530 fast-path OPL status reads at 2x0h-2x3h stand aside so
   they don't AND into the UART's registers.
 - BIOS "Onboard MIDI Port" is hidden unless Serial Port 2 is Disabled.
@@ -132,7 +132,7 @@ OHCI board's BIOS):
 
 ## Debugging tips
 
-- 86Box's pclog collapses identical consecutive lines ("*** N repeats
+- Beige's pclog collapses identical consecutive lines ("*** N repeats
   ***"), so counting log lines undercounts. Static caps on debug logs get
   used up by the BIOS's SMM handler long before Windows starts: sample
   (every Nth event) instead of capping.

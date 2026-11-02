@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Serial port policy: which COM port gets which host device,
  *          when that device is attached or detached, and who owns the
@@ -22,11 +22,11 @@
 #include <string.h>
 #include <stdarg.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/char.h>
-#include <86box/serial.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/char.h>
+#include <beige/serial.h>
 
 ser_port_t com_ports[SERIAL_MAX] = { 0 };
 
@@ -67,10 +67,14 @@ serial_attach_ex(int port,
 {
     /* Make sure this port becomes non-hotunpluggable if a hotunpluggable dropdown
        device and a non-hotunpluggable external device are both trying to claim it. */
-    uint8_t hotunplug         = com_ports[port].hotunplug;
-    com_ports[port].hotunplug = CHAR_PORT_NOHOTUNPLUG;
-    if (hotunplug != CHAR_PORT_DETACHED)
+    /* Beige: only when this device gets the port. A refused attach that marked it anyway
+       left a hot-pluggable device (a modem) on a port that serial_devices_reset() then skips:
+       the device was closed but the port kept calling it, and a soft settings change crashed. */
+    if (com_ports[port].hotunplug != CHAR_PORT_DETACHED) {
+        com_ports[port].hotunplug = (com_ports[port].hotunplug == CHAR_PORT_HOTUNPLUG) ? CHAR_PORT_HOTUNPLUG : CHAR_PORT_NOHOTUNPLUG;
         return NULL;
+    }
+    com_ports[port].hotunplug = CHAR_PORT_NOHOTUNPLUG;
 
     serial_device_t *sd = &serial_devices[port];
 
@@ -94,10 +98,14 @@ serial_attach_ex_2(int port,
 {
     /* Make sure this port becomes non-hotunpluggable if a hotunpluggable dropdown
        device and a non-hotunpluggable external device are both trying to claim it. */
-    uint8_t hotunplug         = com_ports[port].hotunplug;
-    com_ports[port].hotunplug = CHAR_PORT_NOHOTUNPLUG;
-    if (hotunplug != CHAR_PORT_DETACHED)
+    /* Beige: only when this device gets the port. A refused attach that marked it anyway
+       left a hot-pluggable device (a modem) on a port that serial_devices_reset() then skips:
+       the device was closed but the port kept calling it, and a soft settings change crashed. */
+    if (com_ports[port].hotunplug != CHAR_PORT_DETACHED) {
+        com_ports[port].hotunplug = (com_ports[port].hotunplug == CHAR_PORT_HOTUNPLUG) ? CHAR_PORT_HOTUNPLUG : CHAR_PORT_NOHOTUNPLUG;
         return NULL;
+    }
+    com_ports[port].hotunplug = CHAR_PORT_NOHOTUNPLUG;
 
     serial_device_t *sd = &serial_devices[port];
 

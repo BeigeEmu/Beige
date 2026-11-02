@@ -4,10 +4,10 @@
 #include <gtest/gtest.h>
 
 extern "C" {
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
 #include "x86seg_common.h"
-#include <86box/mem.h>
+#include <beige/mem.h>
 
 cpu_state_t cpu_state;
 uint32_t cr2, cr3, cr4, abrt_error, cpu_features;

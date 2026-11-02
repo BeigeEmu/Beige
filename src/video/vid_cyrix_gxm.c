@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the Cyrix MediaGX MMX's graphics: the graphics
  *          pipeline (BitBLT and vector engine), its VGA hardware, and the
@@ -34,15 +34,15 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/plat_unused.h>
-#include <86box/cyrix_gxm.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/plat_unused.h>
+#include <beige/cyrix_gxm.h>
 
 #ifdef ENABLE_GXM_VIDEO_LOG
 int gxm_video_do_log = ENABLE_GXM_VIDEO_LOG;

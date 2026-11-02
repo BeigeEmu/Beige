@@ -6,10 +6,10 @@
 #include <gtest/gtest.h>
 
 extern "C" {
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/mem.h>
-#include <86box/plat_unused.h>
+#include <beige/mem.h>
+#include <beige/plat_unused.h>
 #include "../../src/codegen/codegen.h"
 #include "../../src/codegen/codegen_ir.h"
 #include "../../src/codegen/codegen_ops_shift.h"
