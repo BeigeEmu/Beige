@@ -47,6 +47,7 @@ add_library(snd OBJECT
     snd_cmi8330.c
     snd_cmi8x38.c
     snd_solo1.c
+    snd_ds1.c
     snd_covox.c
     snd_cs423x.c
     snd_imfc.cpp

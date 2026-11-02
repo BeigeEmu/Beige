@@ -427,6 +427,13 @@ extern const device_t ymf711_onboard_device; /* Beige */
 extern const device_t ymf718_device;
 extern const device_t ymf719_device;
 
+/* Beige: Yamaha DS-1 family (PCI) */
+extern const device_t ymf724f_device;
+extern const device_t ymf740c_device;
+extern const device_t ymf744b_device;
+extern const device_t ymf754_device;
+extern const device_t ymf740c_onboard_device;
+
 #ifdef USE_LIBSERIALPORT
 /* External Audio device OPL2Board (Host Connected hardware)*/
 extern const device_t opl2board_device;
