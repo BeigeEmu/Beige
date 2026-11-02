@@ -4774,6 +4774,86 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    /* Beige: the WinChip 3, a WinChip 2A with 64 + 64 KB of L1, model 9 (its
+       stepping varies; IDT errata Table C-1), 2.8 V, rated by performance as
+       the 2A is (WinChip 3 data sheet, April 1999). */
+    {
+        .package       = CPU_PKG_SOCKET5_7,
+        .manufacturer  = "IDT",
+        .name          = "WinChip 3",
+        .internal_name = "winchip3",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "233",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 200000000,
+                .multi              = 3.0,
+                .voltage            = 2800,
+                .edx_reset          = 0x591,
+                .cpuid_model        = 0x591,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 18,
+                .mem_write_cycles   = 18,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 3*8
+            },
+            {
+                .name               = "266",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 233333333,
+                .multi              = 3.5,
+                .voltage            = 2800,
+                .edx_reset          = 0x591,
+                .cpuid_model        = 0x591,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 21,
+                .mem_write_cycles   = 21,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = (7*8)/2
+            },
+            {
+                .name               = "300",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 233333333,
+                .multi              = 7.0/3.0,
+                .voltage            = 2800,
+                .edx_reset          = 0x591,
+                .cpuid_model        = 0x591,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 21,
+                .mem_write_cycles   = 21,
+                .cache_read_cycles  = 7,
+                .cache_write_cycles = 7,
+                .atclk_div          = 28
+            },
+            {
+                .name               = "333",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 250000000,
+                .multi              = 2.5,
+                .voltage            = 2800,
+                .edx_reset          = 0x591,
+                .cpuid_model        = 0x591,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 24,
+                .mem_write_cycles   = 24,
+                .cache_read_cycles  = 8,
+                .cache_write_cycles = 8,
+                .atclk_div          = 30
+            },
+            { .name = "", 0 }
+        }
+    },
 #ifdef USE_AMD_K5
     {
         .package       = CPU_PKG_SOCKET5_7,

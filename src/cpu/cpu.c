@@ -2321,14 +2321,23 @@ cpu_CPUID(void)
                     EAX = 0x20544449; /* IDT WinChip 2 */
                     EBX = 0x436e6957;
                     ECX = 0x20706968;
-                    /* "-3D" only while 3DNow! is enabled (FCR bit 20) */
-                    EDX = (msr.fcr & (1 << 20)) ? 0x44332d32 : 0x00000032;
+                    if ((CPUID & 0xf0) == 0x90)
+                        EDX = 0x00000033; /* Beige: "IDT WinChip 3" */
+                    else
+                        /* "-3D" only while 3DNow! is enabled (FCR bit 20) */
+                        EDX = (msr.fcr & (1 << 20)) ? 0x44332d32 : 0x00000032;
                     break;
 
                 case 0x80000005:      /*Cache information*/
                     EBX = 0x08800880; /*TLBs*/
-                    ECX = 0x20040120; /*L1 data cache*/
-                    EDX = 0x20020120; /*L1 instruction cache*/
+                    if ((CPUID & 0xf0) == 0x90) {
+                        /* Beige: the WinChip 3's 64 KB, 2-way, 32-byte lines each */
+                        ECX = 0x40020120; /*L1 data cache*/
+                        EDX = 0x40020120; /*L1 instruction cache*/
+                    } else {
+                        ECX = 0x20040120; /*L1 data cache*/
+                        EDX = 0x20020120; /*L1 instruction cache*/
+                    }
                     break;
 
                 default:
