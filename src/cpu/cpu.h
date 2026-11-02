@@ -666,6 +666,16 @@ extern int cpu_debug_regs_486;
 extern int cpu_dr_armed;
 extern void cpu_dr7_update(void);
 
+/* Beige: Pentium erratum 81, LOCK CMPXCHG8B with a register operand hangs the
+   machine (386_common.c). cpu_pentium_f00f is the machine's option, off by
+   default; cpu_bus_hung is set by the hang and cleared by a reset, and no
+   instruction or interrupt runs while it is set. */
+extern int  cpu_pentium_f00f;
+extern int  cpu_bus_hung;
+extern int  cpu_family_has_f00f(const cpu_family_t *family, int cpu);
+extern int  x86_f00f_active(void);
+extern void x86_f00f(void);
+
 /* For the Cyrix 6x86(MX) */
 extern uint8_t ccr0;
 extern uint8_t ccr1;

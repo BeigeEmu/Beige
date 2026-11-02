@@ -793,9 +793,15 @@ opLOCK(uint32_t fetchdat)
             return 0;
     }
     if (x86_lock_opcode(is_0f, opcode)) {
-        legal = x86_lock_legal(is_0f, opcode, fastreadb(cs + pc + 1));
+        uint8_t modrm = fastreadb(cs + pc + 1);
         if (cpu_state.abrt)
             return 0;
+        legal = x86_lock_legal(is_0f, opcode, modrm);
+        /* Beige: LOCK CMPXCHG8B with a register operand, the F00F erratum. */
+        if (!legal && is_0f && (opcode == 0xc7) && ((modrm & 0xf8) == 0xc8) && x86_f00f_active()) {
+            x86_f00f();
+            return 1;
+        }
     }
     cpu_state.pc++;
 

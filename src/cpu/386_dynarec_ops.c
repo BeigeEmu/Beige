@@ -94,6 +94,16 @@ fetch_ea_16_long(UNUSED(uint32_t rmdat))
 /*The handler every dynarec table uses for an opcode this CPU doesn't have,
   so the recompiler can leave those to it instead of compiling them*/
 const OpFn dynarec_op_illegal = ILLEGAL;
+
+/*Beige: LOCK CMPXCHG8B with a register operand on a CPU with the F00F
+  erratum (x86_f00f())*/
+static int
+opF00F(UNUSED(uint32_t fetchdat))
+{
+    x86_f00f();
+    return 1;
+}
+const OpFn dynarec_op_f00f = opF00F;
 /*The handlers the FPU tables use for an escape this FPU doesn't have (FUCOM
   and FUCOMPP before the 387, FNSTSW AX on the 8087): #UD on the 486 and
   later, nothing before (x87_ops.h)*/

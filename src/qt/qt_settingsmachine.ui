@@ -523,6 +523,27 @@
       </item>
 
       <item>
+       <layout class="QHBoxLayout" name="pentiumF00FLayout">
+        <item>
+        <widget class="QCheckBox" name="checkBoxPentiumF00F">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
+          <horstretch>2</horstretch>
+           <verstretch>2</verstretch>
+           </sizepolicy>
+          </property>
+          <property name="toolTip">
+           <string>Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it</string>
+          </property>
+          <property name="text">
+           <string>Pentium F00F erratum</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+
+      <item>
        <layout class="QHBoxLayout" name="groupBoxesLayout_2">
         <item>
          <layout class="QVBoxLayout" name="verticalLayoutCPUFrameSize">

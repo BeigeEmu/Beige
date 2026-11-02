@@ -636,7 +636,8 @@ load_machine(void)
     cpu_override             = ini_section_get_int(cat, "cpu_override", 0);
     cpu_override_interpreter = ini_section_get_int(cat, "cpu_override_interpreter", 0);
     cpu_debug_regs_486       = !!ini_section_get_int(cat, "cpu_debug_regs_486", 0);
-    cpu_f                    = NULL;
+    cpu_pentium_f00f         = !!ini_section_get_int(cat, "cpu_pentium_f00f", 0);
+    cpu_f                 = NULL;
     p                        = ini_section_get_string(cat, "cpu_family", NULL);
     if (p) {
         /* Migrate CPU family changes. */
@@ -3151,6 +3152,7 @@ config_load(void)
 
         cpu_override_interpreter = 0;
         cpu_debug_regs_486       = 0;
+        cpu_pentium_f00f         = 0;
 
         fpu_type               = fpu_get_type(cpu_f, cpu, "none");
         gfxcard[0]             = video_get_video_from_internal_name("cga");
@@ -3725,6 +3727,10 @@ save_machine(void)
         ini_section_set_int(cat, "cpu_debug_regs_486", cpu_debug_regs_486);
     else
         ini_section_delete_var(cat, "cpu_debug_regs_486");
+    if (cpu_pentium_f00f)
+        ini_section_set_int(cat, "cpu_pentium_f00f", cpu_pentium_f00f);
+    else
+        ini_section_delete_var(cat, "cpu_pentium_f00f");
 
     /* Downgrade compatibility with the previous CPU model system. */
     ini_section_delete_var(cat, "cpu_manufacturer");

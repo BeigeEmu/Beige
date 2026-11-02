@@ -1050,8 +1050,12 @@ generate_call:
 #endif
     /*A LOCK the instruction can't take is #UD: leave it to the interpreter's*/
     if (in_lock) {
-        if (op_table == x86_dynarec_opcodes_0f)
+        if (op_table == x86_dynarec_opcodes_0f) {
             lock_illegal = !x86_lock_legal(1, opcode, fetchdat & 0xff);
+            /* Beige: LOCK CMPXCHG8B with a register operand, the F00F erratum. */
+            if (lock_illegal && (opcode == 0xc7) && ((fetchdat & 0xf8) == 0xc8) && x86_f00f_active())
+                lock_illegal = 2;
+        }
         else if ((op_table == x86_dynarec_opcodes) || (op_table == x86_dynarec_opcodes_REPE) || (op_table == x86_dynarec_opcodes_REPNE))
             lock_illegal = !x86_lock_legal(0, opcode, fetchdat & 0xff);
         else
@@ -1161,7 +1165,7 @@ generate_call:
 codegen_skip:
 
     if (lock_illegal)
-        op = dynarec_op_illegal;
+        op = (lock_illegal == 2) ? dynarec_op_f00f : dynarec_op_illegal;
     else
         op = op_table[((opcode >> opcode_shift) | op_32) & opcode_mask];
 

@@ -461,6 +461,8 @@ reset_common(int hard)
     cpu_halted = 0;
     /* Beige: RESET and INIT are break events of the clock control. */
     cpu_stpclk = 0;
+    /* Beige: and end the F00F hang. */
+    cpu_bus_hung = 0;
     smi_line = smm_in_hlt = 0;
     smi_block             = 0;
 
