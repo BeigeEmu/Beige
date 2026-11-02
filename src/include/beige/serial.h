@@ -270,6 +270,7 @@ extern uint8_t   serial_read(uint16_t addr, void *priv);
 /* Beige: a UART that is no COM port (a PC Card modem's). */
 extern void      serial_write(uint16_t addr, uint8_t val, void *priv);
 extern serial_t *serial_init_detached(int type, void (*irq_func)(void *priv, int level), void *irq_priv);
+extern void      serial_attach_detached(serial_t *dev);
 extern void      serial_reset_detached(serial_t *dev);
 extern void      serial_close_detached(serial_t *dev);
 extern void      serial_device_timeout(void *priv);

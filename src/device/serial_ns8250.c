@@ -1255,6 +1255,15 @@ serial_init_detached(int type, void (*irq_func)(void *priv, int level), void *ir
     return dev;
 }
 
+/* Beige: the char device its owner put on the detached UART's char_port
+   (char_modem_attach()) becomes the UART's backend, as serial_devices_init()
+   hands a COM port's over through set_host_backend. */
+void
+serial_attach_detached(serial_t *dev)
+{
+    serial_set_host_backend(dev, &dev->char_port);
+}
+
 void
 serial_reset_detached(serial_t *dev)
 {

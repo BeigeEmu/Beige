@@ -10,7 +10,6 @@
 #include <beige/plat.h>
 #include <beige/timer.h>
 #include <beige/ui.h>
-#include "cm153_uart.h"
 #include <beige/cm153_uart.h>
 
 typedef struct cm153 {

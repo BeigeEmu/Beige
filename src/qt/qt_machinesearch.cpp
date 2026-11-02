@@ -128,7 +128,6 @@ MachineSearchDialog::MachineSearchDialog(QWidget *parent)
 
     auto *pmBox  = new QGroupBox(tr("Power management and APIC"));
     auto *pmGrid = new QGridLayout(pmBox);
-    addFlagFilter(pmGrid, tr("APM"), MACHINE_APM, false);
     addFlagFilter(pmGrid, tr("ACPI"), MACHINE_ACPI, false);
     addFlagFilter(pmGrid, tr("APIC"), MACHINE_APIC, false);
     filters->addWidget(pmBox);

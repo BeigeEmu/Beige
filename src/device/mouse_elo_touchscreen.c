@@ -126,7 +126,7 @@ typedef struct mouse_elo_t {
     Fifo8 resp;
 
     /* Serial port. */
-    serial_t *serial;
+    ser_port_t *serial;
     int       baud_rate;
     uint8_t   ser1, ser2; /* raw Parameter bytes, echoed back verbatim */
     bool      in_reset;
@@ -1324,16 +1324,13 @@ elo_write_to_host(void *priv)
 
     if (dev->serial == NULL)
         goto no_write;
-    if ((dev->serial->type >= SERIAL_16550) && dev->serial->fifo_enabled) {
-        if (fifo_get_full(dev->serial->rcvr_fifo))
-            goto no_write;
-    } else if (dev->serial->lsr & 1)
+    if (!serial_port_can_receive(dev->serial))
         goto no_write;
     if (dev->in_reset)
         goto no_write;
 
     if (fifo8_num_used(&dev->resp))
-        serial_write_fifo(dev->serial, fifo8_pop(&dev->resp));
+        serial_port_receive(dev->serial, fifo8_pop(&dev->resp));
     else
         elo_prepare_transmit(dev);
 
@@ -1457,13 +1454,13 @@ elo_init(UNUSED(const device_t *info))
     if (dev->serial) {
         const int irq = device_get_config_int("irq");
 
-        serial_set_cts(dev->serial, 1);
-        serial_set_dsr(dev->serial, 1);
-        serial_set_dcd(dev->serial, 1);
+        serial_port_set_line(dev->serial, CHAR_COM_CTS, 1);
+        serial_port_set_line(dev->serial, CHAR_COM_DSR, 1);
+        serial_port_set_line(dev->serial, CHAR_COM_DCD, 1);
 
         /* Only when asked: -1 leaves the port on whatever IRQ it already has. */
-        if (irq >= 0)
-            serial_irq(dev->serial, (uint8_t) irq);
+        if ((irq >= 0) && dev->serial->serial)
+            serial_irq(dev->serial->serial, (uint8_t) irq);
     }
 
     fifo8_create(&dev->resp, 512);
@@ -1500,8 +1497,8 @@ elo_close(void *priv)
     mouse_elo_t *dev = (mouse_elo_t *) priv;
 
     fifo8_destroy(&dev->resp);
-    if (dev && dev->serial && dev->serial->sd)
-        memset(dev->serial->sd, 0, sizeof(serial_device_t));
+    if (dev && dev->serial)
+        serial_port_detach(dev->serial);
 
     free(dev);
     elo_inst = NULL;

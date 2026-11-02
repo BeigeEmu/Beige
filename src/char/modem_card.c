@@ -189,9 +189,7 @@ supra56i_init(UNUSED(const device_t *info))
 
     dev->uart  = serial_init_detached(SERIAL_16550, supra56i_uart_irq, dev);
     dev->modem = char_modem_attach(&dev->uart->char_port, &supra56i_model, "Internal (ISA)");
-    if (dev->uart->char_port.chardev.control)
-        dev->uart->char_port.chardev.control((dev->uart->mctrl & 0x03) | (dev->uart->lcr & 0x40),
-                                             dev->uart->char_port.chardev.priv);
+    serial_attach_detached(dev->uart);
 
     if ((mode < 0) || (mode >= (int) (sizeof(bases) / sizeof(bases[0]))))
         mode = 0;

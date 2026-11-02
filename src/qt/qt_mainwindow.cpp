@@ -46,10 +46,10 @@
 extern "C" {
 #include <beige/beige.h>
 #include <beige/config.h>
+#include <beige/device.h>
 #include <beige/keyboard.h>
 #include <beige/plat.h>
 #include <beige/ui.h>
-#include <beige/device.h>
 #include <beige/video.h>
 #include <beige/mouse.h>
 #include <beige/machine.h>
