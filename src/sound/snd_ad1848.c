@@ -281,6 +281,12 @@ ad1848_read(uint16_t addr, void *priv)
             break;
 
         case 1:
+            /* Beige: CMI8330 enhanced registers */
+            if (ad1848->cmi8330 && (ad1848->index >= 16)) {
+                ret = ad1848->xregs[ad1848->index];
+                ad1848_log("AD1848: read(CMI I%d) = %02X\n", ad1848->index, ret);
+                return ret;
+            }
             ret = ad1848->regs[ad1848->index];
             switch (ad1848->index) {
                 case 11:
@@ -372,7 +378,7 @@ ad1848_write(uint16_t addr, uint8_t val, void *priv)
 
     switch (addr & 3) {
         case 0: /* Index */
-            if (((ad1848->regs[12] & 0x40) && (ad1848->type >= AD1848_TYPE_CS4231)) || ((ad1848->type == AD1848_TYPE_OPTI930) && (ad1848->opti930_mode2)))
+            if (((ad1848->regs[12] & 0x40) && (ad1848->type >= AD1848_TYPE_CS4231)) || ((ad1848->type == AD1848_TYPE_OPTI930) && (ad1848->opti930_mode2)) || ad1848->cmi8330_mode2)
                 ad1848->index = val & 0x1f; /* cs4231a extended mode enabled */
             else
                 ad1848->index = val & 0x0f; /* ad1848/cs4248 mode TODO: some variants/clones DO NOT mirror, just ignore the writes? */
@@ -383,6 +389,12 @@ ad1848_write(uint16_t addr, uint8_t val, void *priv)
             break;
 
         case 1:
+            /* Beige: CMI8330 enhanced registers (mixer); the card reads them */
+            if (ad1848->cmi8330 && (ad1848->index >= 16)) {
+                ad1848->xregs[ad1848->index] = val;
+                ad1848_log("AD1848: write(CMI I%d, %02X)\n", ad1848->index, val);
+                return;
+            }
             switch (ad1848->index) {
                 case 10:
                     if (ad1848->type < AD1848_TYPE_CS4232)
@@ -460,6 +472,8 @@ ad1848_write(uint16_t addr, uint8_t val, void *priv)
                                 ad1848->fmt_mask &= ~0x80;
                         }
                     }
+                    if (ad1848->cmi8330) /* Beige: MODE2 is write-only, I12 still reads as an AD1848's */
+                        ad1848->cmi8330_mode2 = !!(val & 0x40);
                     if ((ad1848->type == AD1848_TYPE_INTERWAVE) && ((val & 0x60) == 0x60))
                         ad1848->iw_mode3 = 1;
                     else
@@ -1204,12 +1218,13 @@ ad1848_pio_poll(void *priv)
                 break;
         }
 
-        if (ad1848->regs[6] & 0x80)
+        /* Beige: no I6/I7 mute on the CMI8330 (its driver writes 80h and plays) */
+        if ((ad1848->regs[6] & 0x80) && !ad1848->cmi8330)
             ad1848->out_l = 0;
         else
             ad1848->out_l = (int16_t) ((ad1848->out_l * ad1848_vols_7bits[ad1848->regs[6] & ad1848->wave_vol_mask]) >> 16);
 
-        if (ad1848->regs[7] & 0x80)
+        if ((ad1848->regs[7] & 0x80) && !ad1848->cmi8330)
             ad1848->out_r = 0;
         else
             ad1848->out_r = (int16_t) ((ad1848->out_r * ad1848_vols_7bits[ad1848->regs[7] & ad1848->wave_vol_mask]) >> 16);
@@ -1303,12 +1318,13 @@ ad1848_poll(void *priv)
                 break;
         }
 
-        if (ad1848->regs[6] & 0x80)
+        /* Beige: no I6/I7 mute on the CMI8330 (its driver writes 80h and plays) */
+        if ((ad1848->regs[6] & 0x80) && !ad1848->cmi8330)
             ad1848->out_l = 0;
         else
             ad1848->out_l = (int16_t) ((ad1848->out_l * ad1848_vols_7bits[ad1848->regs[6] & ad1848->wave_vol_mask]) >> 16);
 
-        if (ad1848->regs[7] & 0x80)
+        if ((ad1848->regs[7] & 0x80) && !ad1848->cmi8330)
             ad1848->out_r = 0;
         else
             ad1848->out_r = (int16_t) ((ad1848->out_r * ad1848_vols_7bits[ad1848->regs[7] & ad1848->wave_vol_mask]) >> 16);

@@ -255,6 +255,8 @@ extern const device_t azt1605_device;
 extern const device_t aztpr16_device;
 extern const device_t azt2316r_device;
 extern const device_t azt2320_device;
+extern const device_t cmi8330_device;         /* Beige */
+extern const device_t cmi8330_onboard_device; /* Beige */
 
 /* C-Media CMI8x38 */
 extern const device_t cmi8338_device;

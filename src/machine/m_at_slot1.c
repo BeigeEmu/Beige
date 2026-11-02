@@ -71,6 +71,10 @@ machine_at_m729_init(const machine_t *model)
     device_add(&winbond_flash_w29c010_device);
     spd_register(SPD_TYPE_SDRAM, 0x7, 512);
 
+    /* Beige: the on-board C-Media CMI8330, set up by the BIOS as an ISA PnP device */
+    if (sound_card_current[0] == SOUND_INTERNAL)
+        machine_snd = device_add(machine_get_snd_device(machine));
+
     return ret;
 }
 
@@ -3622,6 +3626,10 @@ machine_at_m747_init(const machine_t *model)
     device_add(&sis_5600_device);
     device_add(&it8661f_device);
     device_add(&winbond_flash_w29c020_device);
+
+    /* Beige: the on-board C-Media CMI8330, set up by the BIOS as an ISA PnP device */
+    if (sound_card_current[0] == SOUND_INTERNAL)
+        machine_snd = device_add(machine_get_snd_device(machine));
 
     return ret;
 }

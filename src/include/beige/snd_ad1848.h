@@ -54,6 +54,10 @@ typedef struct ad1848_t {
     uint8_t opti930_mode2;
     uint8_t iw_mode3;
     uint8_t ad1845; /* Beige: an AD1845 (type CS4231) */
+    /* Beige: C-Media CMI8330 -- an AD1848 whose I12 bit 6 (MODE2, write-only)
+       opens enhanced mixer registers 16-31, kept in xregs[] (unused by an AD1848) */
+    uint8_t cmi8330;
+    uint8_t cmi8330_mode2;
 
     int     count;
     int     rec_count;

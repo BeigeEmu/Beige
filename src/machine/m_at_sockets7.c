@@ -245,6 +245,10 @@ machine_at_m579_init(const machine_t *model)
     device_add(&sst_flash_29ee010_device);
     spd_register(SPD_TYPE_SDRAM, 0x7, 512);
 
+    /* Beige: the on-board C-Media CMI8330, set up by the BIOS as an ISA PnP device */
+    if (sound_card_current[0] == SOUND_INTERNAL)
+        machine_snd = device_add(machine_get_snd_device(machine));
+
     return ret;
 }
 
