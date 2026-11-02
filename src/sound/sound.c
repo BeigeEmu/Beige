@@ -198,6 +198,7 @@ static const SOUND_CARD sound_cards[] = {
     { &azt1605_device               },
     { &azt2316a_device              },
     { &azt2316r_device              },
+    { &cmi8330_device               }, /* Beige */
     { &gus_pnp_compaq_device        },
     { &sb_goldfinch_device          },
     { &cs4232_device                },

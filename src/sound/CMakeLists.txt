@@ -44,6 +44,7 @@ add_library(snd OBJECT
     snd_azt2320.c
     snd_cms.c
     snd_csm.c
+    snd_cmi8330.c
     snd_cmi8x38.c
     snd_solo1.c
     snd_covox.c

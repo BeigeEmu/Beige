@@ -289,6 +289,10 @@ extern void sb_put_buffer_sbpro(int16_t *buffer, int len, void *priv);
 extern void sb_get_music_buffer_sbpro(int32_t *buffer, uint16_t len, void *priv);
 extern void sbpro_filter_cd_audio(int channel, double *buffer, void *priv);
 extern void sb16_awe32_filter_cd_audio(int channel, double *buffer, void *priv);
+/* Beige: for the C-Media CMI8330 */
+extern void sb_get_buffer_sb16_awe32(int32_t *buffer, uint16_t len, void *priv);
+extern void sb_put_buffer_sb16_awe32(int16_t *buffer, int len, void *priv);
+extern void sb_get_music_buffer_sb16_awe32(int32_t *buffer, uint16_t len, void *priv);
 extern void sb_close(void *priv);
 extern void sb_speed_changed(void *priv);
 
