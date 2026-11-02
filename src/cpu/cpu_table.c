@@ -4777,6 +4777,71 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    /* Beige: the Rise mP6 (0.25 um), Socket 7, 2.8 V: the P55C core here, with
+       its CPUID (mP6 BIOS Writer's Guide MKTBI6401: "RiseRiseRise", family 5
+       model 0, stepping varies -- 2 taken -- and only FPU, TSC and MMX in EDX;
+       CMPXCHG8B works but is not reported, for Windows NT 4.0's sake). Rated by
+       performance: PR166 2x83, PR233 2x95, PR266 2x100 (Table 4A). */
+    {
+        .package       = CPU_PKG_SOCKET5_7,
+        .manufacturer  = "Rise",
+        .name          = "mP6",
+        .internal_name = "rise_mp6",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "PR166",
+                .cpu_type           = CPU_PENTIUMMMX,
+                .fpus               = fpus_internal,
+                .rspeed             = 166666666,
+                .multi              = 2.0,
+                .voltage            = 2800,
+                .edx_reset          = 0x502,
+                .cpuid_model        = 0x502,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_RISE,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 20
+            },
+            {
+                .name               = "PR233",
+                .cpu_type           = CPU_PENTIUMMMX,
+                .fpus               = fpus_internal,
+                .rspeed             = 190000000,
+                .multi              = 2.0,
+                .voltage            = 2800,
+                .edx_reset          = 0x502,
+                .cpuid_model        = 0x502,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_RISE,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 23
+            },
+            {
+                .name               = "PR266",
+                .cpu_type           = CPU_PENTIUMMMX,
+                .fpus               = fpus_internal,
+                .rspeed             = 200000000,
+                .multi              = 2.0,
+                .voltage            = 2800,
+                .edx_reset          = 0x502,
+                .cpuid_model        = 0x502,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_RISE,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 24
+            },
+            { .name = "", 0 }
+        }
+    },
     /* Beige: the WinChip 3, a WinChip 2A with 64 + 64 KB of L1, model 9 (its
        stepping varies; IDT errata Table C-1), 2.8 V, rated by performance as
        the 2A is (WinChip 3 data sheet, April 1999). */

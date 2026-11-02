@@ -2655,6 +2655,21 @@ cpu_CPUID(void)
             break;
 
         case CPU_PENTIUMMMX:
+            if (cpu_s->cpu_flags & CPU_RISE) {
+                /* Beige: the Rise mP6 (its BIOS Writer's Guide, Tables 1-3) */
+                if (!EAX) {
+                    EAX = 0x00000001;
+                    EBX = 0x65736952; /* RiseRiseRise */
+                    EDX = 0x65736952;
+                    ECX = 0x65736952;
+                } else if (EAX == 1) {
+                    EAX = CPUID;
+                    EBX = ECX = 0;
+                    EDX = CPUID_FPU | CPUID_TSC | CPUID_MMX;
+                } else
+                    EAX = EBX = ECX = EDX = 0;
+                break;
+            }
             if (!EAX) {
                 EAX = 0x00000001;
                 EBX = 0x756e6547; /* GenuineIntel */
