@@ -804,12 +804,29 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   flags give CPUID leaf 2's L2 descriptor (`cpu_l2_descriptor()`); widen it before adding a flag.
   ATA 48-bit LBA only on disks over 2^28 sectors behind a bus-master controller. svga's
   `dac_render_post(svga, memaddr)` runs after `render` per line (TVP3026 colour key, Bt48x
-  signature analysis). Voodoo3 3500 TV: SAA7114/Bt869 stubs on its I2C (`vid_tv_i2c.c`), video-in
-  registers kept but no capture (so Bob, which follows the captured field, changes nothing yet).
-  Left open on purpose (no datasheet answer, or too invasive): M1543C DDMA (73h layout) and CAh beep,
-  PIIX4E/VIA memory traps, 450GX second PCI bridge, OHCI legacy 60h/64h, 80186 chip-select waits,
-  IBTS/XBTS, 82078 FORMAT AND WRITE, Mach64 YUV9, Banshee YUV411, P9100 buffer 1, S3 LPB, CL V-Port,
-  Olivetti EGC, AD1887/YMF752, Headland CR3 and BIOS-written bank layouts.
+  signature analysis). Voodoo3 3500 TV: SAA7114/Bt869 on its I2C (`vid_tv_i2c.c`).
+  Round 2 (same day), each costing nothing unless armed/used: memory traps (`mem_trap.c`: an armed
+  trap proxies the unbacked 4 KB granules it covers, re-added by `mem_mapping_recalc()` only while
+  `mem_traps_armed`; PIIX4/4E device 11-13 ranges, VIA VGA activity A0000-BFFFF); 450GX auxiliary
+  82454GX at 1Ah (`I450_GX_AUX_PB | (bus << 8)` params; no board uses it); M1543C CAh beeps through
+  `speaker_set_beep()` (pitch is ours: counter 2's count, else 896 Hz), `ACPI_HOOK_SOFT_SMI` /
+  `ACPI_HOOK_PWRBTN_CLEARED`; Headland CR3 (memory above it goes to the I/O channel); OHCI legacy
+  emulation (Appendix B; `io_claim_read_value()`, KBC IRQs through `kbc_at_irq_gate`; A20State drives
+  nothing); 82078 FORMAT AND WRITE; 8254 port 43h reads FFh, latch rules; 80186 chip-select waits
+  (`cpu_808x_bus_wait`, NULL without an 80186 PCB) and TDRQ; MSR 79h latches a matching P6 update's
+  revision (8Bh stays FFFFFFFFh without one, 86Box 8f2585140's workaround); debug_cmd `in`, `out`,
+  `rdb`. Video input (`vid_vinput.c`: colour bars or a raw YUYV file, NTSC/PAL; options `vin_source`
+  (default none), `vin_standard`, `vin_file`) feeds the Voodoo3 3500 TV's VMI capture (so Bob
+  works), CL-GD5446 V-Port (and AccuPak display) and the ViRGE LPB (`virge->lpb`, kept out of the
+  reset copy). PGC 3D pipeline, CONVRT, FLAGRD, MATXRD, IMAGEW in lists, TANGLE, TDEFIN, TEXTP,
+  IMAGER (the firmware wins where it differs from the Technical Reference); BUFFER (4Fh) stored only.
+  ATT20C504/505 extended registers and TEST. AC'97 `AC97_NO_MASTER` (AD1887; master volume is 04h);
+  AD198x "jacks" option (default line out: 72h reads 0004h), JSMT muting, MSPLT. The Olivetti EGC
+  is the M24's DEB option (PR 8651).
+  Still open: Headland BIOS-written bank layouts (the BIOSes read CR0's bank bits back), the M7101
+  standby restart of the delayed soft SMI, the AD198x EQ filter and 4:1:1 VMI input (no formula or
+  layout in the datasheets), PGC SCAN (5Fh, undocumented). Not known yet: M1543C DDMA (73h),
+  Mach64 YUV9, Banshee YUV411, P9100 buffer 1, IBTS/XBTS, YMF752 ID, the DEB's BLINK2 rate.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
