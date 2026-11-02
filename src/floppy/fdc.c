@@ -121,6 +121,7 @@ static fdc_cards_t fdc_cards[] = {
     { &fdc_at_smc_device         },
     { &fdc_at_smc_661_device     }, /* TODO: FDC37C66xGT SIO/floppy controller */
     { &fdc_at_winbond_device     },
+    { &fdc_at_i82078_device      },
     { &fdc_xt_device             },
     { &fdc_xt_umc_um8398_device  },
     { NULL                       }
@@ -936,7 +937,7 @@ fdc_pcjx_dor(fdc_t *fdc, uint8_t val)
             fdd_stop(fdc->fdd[drive]);
         fdc_ctrl_reset(fdc, 1);
         fdc->stat = 0;
-        fdc->fintr = fdc->data_ready = fdc->paramstogo = 0;
+        fdc->fintr = fdc->data_ready = fdc->paramstogo = fdc->res_end = 0;
         fdc->tc = fdc->error = fdc->format_state = fdc->reset_stat = 0;
         fdc->interrupt = 0;
     } else {
@@ -1264,7 +1265,7 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
                             fdc->mfm = (fdc->command & 0x40) ? 1 : 0;
                             break;
                         case 0x17: /*Powerdown mode*/
-                            if (!(fdc->flags & FDC_FLAG_ALI)) {
+                            if (!(fdc->flags & (FDC_FLAG_ALI | FDC_FLAG_82078))) {
                                 fdc_bad_command(fdc);
                                 break;
                             }
@@ -1306,8 +1307,8 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
                             fdc->ptot = 2;
                             fdc->stat |= 0x90;
                             break;
-                        case 0x18: /*NSC*/
-                            if (!(fdc->flags & FDC_FLAG_NSC)) {
+                        case 0x18: /*NSC; Beige: the 82078's PART ID*/
+                            if (!(fdc->flags & (FDC_FLAG_NSC | FDC_FLAG_82078))) {
                                 fdc_bad_command(fdc);
                                 break;
                             }
@@ -1340,6 +1341,29 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
                             fdc->ptot = 3;
                             fdc->stat |= 0x90;
                             break;
+                        /* Beige: the 82078's own commands (82078 datasheet
+                           6.3.3, 6.3.16, 6.3.17). */
+                        case 0x2e: /*Save*/
+                            if (!(fdc->flags & FDC_FLAG_82078)) {
+                                fdc_bad_command(fdc);
+                                break;
+                            }
+                            fdc->lastdrive = fdc->drive;
+                            fdc->interrupt = 0x2e;
+                            fdc_callback(fdc);
+                            break;
+                        case 0x4e: /*Restore*/
+                        case 0x8e: /*Drive specification*/
+                            if (!(fdc->flags & FDC_FLAG_82078)) {
+                                fdc_bad_command(fdc);
+                                break;
+                            }
+                            fdc->pnum = 0;
+                            /* Drive specification: bytes until one with DN
+                               (bit 7) set, at most one per drive and DN's. */
+                            fdc->ptot = (fdc->processed_cmd == 0x4e) ? 16 : 5;
+                            fdc->stat |= 0x90;
+                            break;
                         default:
                             fdc_bad_command(fdc);
                             break;
@@ -1347,6 +1371,9 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
                 } else {
                     fdc->stat                = 0x10 | (fdc->stat & 0xf);
                     fdc->params[fdc->pnum++] = val;
+                    /* Beige: the 82078's drive specification ends at DN. */
+                    if ((fdc->processed_cmd == 0x8e) && (val & 0x80))
+                        fdc->ptot = fdc->pnum;
                     if (fdc->pnum == 1) {
                         if (command_has_drivesel[fdc->command & 0x1F]) {
                             if (fdc->flags & FDC_FLAG_PCJR)
@@ -1896,9 +1923,11 @@ fdc_read(uint16_t addr, void *priv)
                     fdc->stat &= ~0x80;
                     fdc_log("%i parameters to go\n", fdc->paramstogo);
                     fdc->paramstogo--;
-                    ret = fdc->res[10 - fdc->paramstogo];
-                    if (!fdc->paramstogo)
-                        fdc->stat = 0x80;
+                    ret = fdc->res[(fdc->res_end ? fdc->res_end : 10) - fdc->paramstogo];
+                    if (!fdc->paramstogo) {
+                        fdc->res_end = 0;
+                        fdc->stat    = 0x80;
+                    }
                     else
                         fdc->stat |= 0xC0;
                 } else if (fdc->dma) {
@@ -2388,11 +2417,88 @@ fdc_callback(void *priv)
         case 0x10: /*Version*/
         case 0x18: /*NSC*/
             fdc->stat       = (fdc->stat & 0xf) | 0xd0;
-            fdc->res[10]    = (fdc->interrupt & 0x08) ? 0x73 : 0x90;
+            /* Beige: 18h is PART ID on the 82078: 41h, its first stepping
+               (82078 datasheet 6.3.14). */
+            if ((fdc->interrupt == 0x18) && (fdc->flags & FDC_FLAG_82078))
+                fdc->res[10] = 0x41;
+            else
+                fdc->res[10] = (fdc->interrupt & 0x08) ? 0x73 : 0x90;
             fdc->paramstogo = 1;
             fdc->interrupt  = 0;
             return;
+        case 0x2e: /*Save (82078)*/
+            /* Beige: 82078 datasheet 6.3.16 and table 6-1: the DSR (data
+               rate, precompensation, PDOSC; SEL3V set, a 5 V part), the
+               OPTION byte (ISO, not emulated: 0), the PCNs of drives 0-1,
+               two reserved bytes, SPECIFY, EOT, LOCK/perpendicular, CONFIGURE,
+               PRETRK, POWERDOWN MODE, the internal disk status and two
+               reserved bytes. */
+            memset(&fdc->res[1], 0x00, 16);
+            fdc->stat       = (fdc->stat & 0xf) | 0xd0;
+            fdc->res[1]     = 0x40 | (fdc->dsr & 0x3c) | (fdc->rate & 0x03);
+            fdc->res[3]     = fdc->pcn[0];
+            fdc->res[4]     = fdc->pcn[1];
+            fdc->res[7]     = fdc->specify[0];
+            fdc->res[8]     = fdc->specify[1];
+            fdc->res[9]     = fdc->eot[fdc->drive];
+            fdc->res[10]    = (fdc->perp & 0x7f) | ((fdc->lock) ? 0x80 : 0);
+            fdc->res[11]    = fdc->config;
+            fdc->res[12]    = fdc->pretrk;
+            fdc->res[13]    = fdc->pd_mode;
+            fdc->res_end    = 16;
+            fdc->paramstogo = 16;
+            fdc->interrupt  = 0;
+            return;
+        case 0x4e: /*Restore (82078)*/
+            /* Beige: 82078 datasheet 6.3.17: the bytes SAVE gave, put back
+               (the PCNs too; the heads are the software's to move). */
+            fdc->dsr        = (fdc->dsr & 0xe0) | (fdc->params[0] & 0x1c); /* not PDOSC */
+            fdc->rate       = fdc->params[0] & 0x03;
+            fdc->pcn[0]     = fdc->params[2];
+            fdc->pcn[1]     = fdc->params[3];
+            fdc->specify[0] = fdc->params[6];
+            fdc->specify[1] = fdc->params[7];
+            fdc->dma        = (fdc->specify[1] & 1) ^ 1;
+            fdc->eot[fdc->drive] = fdc->params[8];
+            fdc->perp       = fdc->params[9] & 0x7f;
+            fdc->lock       = (fdc->params[9] & 0x80) ? 1 : 0;
+            fdc->config     = fdc->params[10];
+            fdc->pretrk     = fdc->params[11];
+            fdc->fifo       = (fdc->config & 0x20) ? 0 : 1;
+            fdc->tfifo      = (fdc->config & 0xf);
+            fifo_reset(fdc->fifo_p);
+            fifo_set_len(fdc->fifo_p, fdc->tfifo + 1);
+            fifo_set_trigger_len(fdc->fifo_p, fdc->tfifo + 1);
+            fdc->pd_mode    = fdc->params[12];
+            fdc_update_rates(fdc);
+            fdc->stat       = 0x80;
+            return;
+        case 0x8e: /*Drive specification (82078)*/
+            /* Beige: 82078 datasheet 6.3.3: each byte before DN gives drive
+               FD1-FD0 its PTS/DRT/DT bits (kept, for the result; DRVDEN
+               follows the existing density logic); NRP skips the result
+               phase, which is drives 0-1 and two zero bytes. */
+            for (int i = 0; i < fdc->ptot; i++) {
+                if (fdc->params[i] & 0x80) {
+                    if (fdc->params[i] & 0x40) {
+                        fdc->stat      = 0x80;
+                        fdc->interrupt = 0;
+                        return;
+                    }
+                    break;
+                }
+                fdc->drive_spec[(fdc->params[i] >> 5) & 3] = fdc->params[i] & 0x1f;
+            }
+            fdc->stat       = (fdc->stat & 0xf) | 0xd0;
+            fdc->res[7]     = fdc->drive_spec[0];
+            fdc->res[8]     = fdc->drive_spec[1];
+            fdc->res[9]     = 0x00;
+            fdc->res[10]    = 0x00;
+            fdc->paramstogo = 4;
+            fdc->interrupt  = 0;
+            return;
         case 0x17: /*Powerdown mode*/
+            fdc->pd_mode    = fdc->params[0];
             fdc->stat       = (fdc->stat & 0xf) | 0xd0;
             fdc->res[10]    = fdc->params[0];
             fdc->paramstogo = 1;
@@ -2979,6 +3085,10 @@ fdc_reset(void *priv)
     fdc->pretrk = 0;
 
     fdc->lock          = 0;
+    fdc->pd_mode       = 0;
+    fdc->res_end       = 0;
+    /* Beige: only a hardware reset clears the 82078's drive specification. */
+    memset(fdc->drive_spec, 0x00, sizeof(fdc->drive_spec));
 
     fdc->swwp          = 0;
     fdc->disable_write = 0;
@@ -3391,6 +3501,21 @@ const device_t fdc_at_ali_device = {
     .internal_name = "fdc_at_ali",
     .flags         = DEVICE_ISA,
     .local         = FDC_FLAG_AT | FDC_FLAG_SUPERIO | FDC_FLAG_ALI,
+    .init          = fdc_init,
+    .close         = fdc_close,
+    .reset         = fdc_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+/* Beige: an Intel 82078 on its own: the 82077AA with the 82078's commands. */
+const device_t fdc_at_i82078_device = {
+    .name          = "PC/AT FDC (Intel 82078)",
+    .internal_name = "fdc_at_i82078",
+    .flags         = DEVICE_ISA,
+    .local         = FDC_FLAG_AT | FDC_FLAG_82078,
     .init          = fdc_init,
     .close         = fdc_close,
     .reset         = fdc_reset,

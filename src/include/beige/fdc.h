@@ -66,6 +66,7 @@
 #define FDC_FLAG_IBM5140        0x2000000 /* Convertible motherboard adapter */
 #define FDC_FLAG_TANDY2K        0x4000000 /* Tandy 2000, no DOR latch on board */
 #define FDC_FLAG_COMPAQ         0x8000000 /* Compaq 386, drive type sense at 3F1 */
+#define FDC_FLAG_82078          0x10000000 /* Beige: Intel 82078 (PART ID, SAVE, RESTORE, DRIVE SPEC) */
 #define FDC_FLAG_PNP            0x80000000 /* FDC is PnP */
 
 typedef struct sector_id_fields_t {
@@ -145,9 +146,12 @@ typedef struct fdc_t {
     uint8_t media_id;
     uint8_t bus;
 
-    uint8_t params[15];
+    uint8_t params[16]; /* Beige: 16, the 82078's RESTORE */
     uint8_t specify[2];
-    uint8_t res[11];
+    uint8_t res[17];    /* Beige: 17, the 82078's SAVE */
+    uint8_t res_end;    /* Beige: the last result's index, 0 = 10 */
+    uint8_t pd_mode;    /* Beige: the POWERDOWN MODE byte (82078 SAVE) */
+    uint8_t drive_spec[4]; /* Beige: the 82078's DRIVE SPECIFICATION */
     uint16_t eot[4];
     uint8_t rwc[4];
 
@@ -305,6 +309,7 @@ extern const device_t fdc_at_smc_661_device;
 extern const device_t fdc_at_smc_device;
 extern const device_t fdc_at_ali_device;
 extern const device_t fdc_at_winbond_device;
+extern const device_t fdc_at_i82078_device;
 extern const device_t fdc_at_nsc_device;
 extern const device_t fdc_at_nsc_pc87310_device;
 extern const device_t fdc_at_nsc_dp8473_device;
