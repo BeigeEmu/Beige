@@ -49,13 +49,14 @@
 #include <beige/machine.h>
 #include <beige/plat_unused.h>
 #include <beige/sound.h>
+#include <beige/weitek.h>
 
 /* ISA */
-/* Bit 3 clear means a Weitek coprocessor is installed, which we do not emulate. */
+/* Bit 3 clear means a Weitek coprocessor is installed, bit 2 clear an 80387. */
 uint8_t
 machine_compaq_p1_handler(void)
 {
-    return machine_generic_p1_handler() | 0x08 | (hasfpu ? 0x00 : 0x04);
+    return machine_generic_p1_handler() | (weitek_fitted() ? 0x00 : 0x08) | (hasfpu ? 0x00 : 0x04);
 }
 
 static const device_config_t deskpro386_config[] = {

@@ -38,6 +38,7 @@ extern "C" {
 #include <beige/beige.h>
 #include <beige/config.h>
 #include <beige/device.h>
+#include <beige/weitek.h>
 #include <beige/machine.h>
 #include <beige/nvr.h>
 }
@@ -183,6 +184,7 @@ SettingsMachine::SettingsMachine(QWidget *parent)
     ui->checkBoxOverrideInterpreter->setChecked(cpu_override_interpreter ? true : false);
     ui->checkBoxDebugRegs486->setChecked(cpu_debug_regs_486 ? true : false);
     ui->checkBoxPentiumF00F->setChecked(cpu_pentium_f00f ? true : false);
+    ui->checkBoxWeitek->setChecked(weitek_3167 ? true : false);
 
 #ifndef USE_DYNAREC
     ui->checkBoxDynamicRecompiler->setEnabled(false);
@@ -214,6 +216,7 @@ SettingsMachine::changed()
     has_changed |= (cpu_override_interpreter   != (ui->checkBoxOverrideInterpreter->isChecked() ? 1 : 0));
     has_changed |= (cpu_debug_regs_486         != (ui->checkBoxDebugRegs486->isChecked() ? 1 : 0));
     has_changed |= (cpu_pentium_f00f           != (ui->checkBoxPentiumF00F->isChecked() ? 1 : 0));
+    has_changed |= (weitek_3167                != (ui->checkBoxWeitek->isChecked() ? 1 : 0));
 #ifdef USE_DYNAREC
     has_changed |= (cpu_use_dynarec            != (ui->checkBoxDynamicRecompiler->isChecked() ? 1 : 0));
     has_changed |= (cpu_dyn_accurate_fpu_env   != (ui->checkBoxAccurateFPUEnvironment->isChecked() ? 1 : 0));
@@ -283,6 +286,7 @@ SettingsMachine::save(int soft)
     cpu_override_interpreter = ui->checkBoxOverrideInterpreter->isChecked() ? 1 : 0;
     cpu_debug_regs_486       = ui->checkBoxDebugRegs486->isChecked() ? 1 : 0;
     cpu_pentium_f00f         = ui->checkBoxPentiumF00F->isChecked() ? 1 : 0;
+    weitek_3167              = ui->checkBoxWeitek->isChecked() ? 1 : 0;
 #ifdef USE_DYNAREC
     cpu_use_dynarec          = ui->checkBoxDynamicRecompiler->isChecked() ? 1 : 0;
     cpu_dyn_accurate_fpu_env = ui->checkBoxAccurateFPUEnvironment->isChecked() ? 1 : 0;
@@ -509,6 +513,8 @@ SettingsMachine::on_comboBoxSpeed_currentIndexChanged(int index)
 
         /* Beige: only the CPUs with the F00F erratum offer it. */
         ui->checkBoxPentiumF00F->setEnabled(cpu_family_has_f00f(cpuFamily, cpuId));
+        /* Beige: the Weitek socket sits beside a 386DX. */
+        ui->checkBoxWeitek->setEnabled(weitek_cpu_family_ok(cpuFamily) && !machine_has_flags(machineId, MACHINE_NO_FPU_SOCKET));
 
         if ((cpuType < CPU_286) || (cpuType == CPU_IBM486SLC) || (cpuType == CPU_IBM486BL) ||
             !strcmp(cpuFamily->manufacturer, "Cyrix") || !strcmp(cpuFamily->manufacturer, "ST") ||
