@@ -2784,6 +2784,10 @@ cpu_CPUID(void)
                                            1st-level data cache: 8 KB, 2-way set associative, 32-byte line size
                                            Data TLB: 4 MB pages, 4-way set associative, 8 entries
                                            1st-level instruction cache: 8 KB, 4-way set associative, 32-byte line size */
+                /* Beige: descriptor 43h, 512 KB, for the parts that had it (the Pentium Pro
+                   specification update's S-spec table) */
+                if (cpu_s->cpu_flags & CPU_L2_512K)
+                    EDX = (EDX & 0xffffff00) | 0x43;
             } else
                 EAX = EBX = ECX = EDX = 0;
             break;
