@@ -43,6 +43,7 @@
 #define AC97_GAIN_3B    (1 << 19) /* registers [1C:1E] (audio) or [46:4A] (modem) bits [8,0] are always 0 (spec violation?) if this is set */
 #define AC97_AD_SRG     (1 << 20) /* Analog Devices sample rate generators: registers 78/7A, selected by 76 */
 #define AC97_AKM_RESET  (1 << 21) /* Beige: AK4540: writing 0000h to 00h does nothing, and its reset leaves 26h alone */
+#define AC97_NO_MASTER  (1 << 22) /* Beige: no register 02: the headphone output (04, +6 to -88.5 dB) is the only output (AD1887) */
 /* Reset bits (reset_flags), register 00. */
 #define AC97_MICPCM    (1 << 0)
 #define AC97_MODEMLINE (1 << 1)
@@ -107,6 +108,7 @@
 #define AC97_CODEC_AD1881   AC97_VENDOR_ID('A', 'D', 'S', 0x40)
 #define AC97_CODEC_AD1881A  AC97_VENDOR_ID('A', 'D', 'S', 0x48) /* Beige: AD188x/AD198x from their data sheets */
 #define AC97_CODEC_AD1885   AC97_VENDOR_ID('A', 'D', 'S', 0x60)
+#define AC97_CODEC_AD1887   AC97_VENDOR_ID('A', 'D', 'S', 0x62)
 #define AC97_CODEC_AD1886A  AC97_VENDOR_ID('A', 'D', 'S', 0x63)
 #define AC97_CODEC_AD1980   AC97_VENDOR_ID('A', 'D', 'S', 0x70)
 #define AC97_CODEC_AD1981A  AC97_VENDOR_ID('A', 'D', 'S', 0x72)
@@ -169,6 +171,7 @@ extern int            ac97_codec_id;
 extern const device_t ad1881_device;
 extern const device_t ad1881a_device;
 extern const device_t ad1885_device;
+extern const device_t ad1887_device;
 extern const device_t ad1886a_device;
 extern const device_t ad1980_device;
 extern const device_t ad1981a_device;

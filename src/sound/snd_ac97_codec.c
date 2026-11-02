@@ -77,6 +77,20 @@ static const struct {
         .pcsr_mask   = 0xff,
         .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x72, 0x0000, 0xfff0}, {0, 0x74, 0x7000, 0xf200}, {0, 0x76, 0x0404, 0xdde5}, {0, 0x78, 48000, 0xffff}, {0, 0x7a, 48000, 0xffff}, {0}}
     },
+    /* Beige: AD1887 (data sheet rev. 0, 2001): a headphone-only codec. It has no Master Volume
+       (02h reads 0000h, writes do nothing): its one output is the headphone amplifier at 04h, 6-bit,
+       +6 dB to -88.5 dB. No mono out, PC beep, phone, video or aux in; 26h has PR6 (headphone).
+       28h reads 0001h (the register map's 0005h would claim S/PDIF, which it has not). */
+    {
+        .device      = &ad1887_device,
+        .min_rate    = 7000,
+        .max_rate    = 48000,
+        .misc_flags  = AC97_AUDIO | AC97_NO_MASTER | AC97_AUXOUT | AC97_AUXOUT_6B | AC97_LPBK | AC97_AD_SRG,
+        .reset_flags = AC97_HPOUT,
+        .extid_flags = AC97_VRA,
+        .pcsr_mask   = 0x7f,
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x74, 0x7000, 0xf000}, {0, 0x76, 0x0404, 0xdde5}, {0, 0x78, 48000, 0xffff}, {0, 0x7a, 48000, 0xffff}, {0}}
+    },
     {
         .device      = &ad1886a_device,
         .min_rate    = 7000,
@@ -315,6 +329,8 @@ ac97_codec_writew(ac97_codec_t *dev, uint8_t reg, uint16_t val)
             return;
 
         case 0x02: /* Master Volume */
+            if (ac97_codecs[dev->model].misc_flags & AC97_NO_MASTER)
+                return;
             val &= 0xbf3f;
 
             /* Convert 1xxxxx to 011111 where unsupported, per specification. */
@@ -712,7 +728,8 @@ ac97_codec_reset_ex(ac97_codec_t *dev, uint8_t flags)
 
     if ((flags & AC97_AUDIO) && (ac97_codecs[dev->model].misc_flags & AC97_AUDIO)) {
         /* Set default level and gain values. */
-        dev->regs[0x02 >> 1] = AC97_MUTE;
+        if (!(ac97_codecs[dev->model].misc_flags & AC97_NO_MASTER))
+            dev->regs[0x02 >> 1] = AC97_MUTE;
         if (ac97_codecs[dev->model].misc_flags & AC97_AUXOUT)
             dev->regs[0x04 >> 1] = AC97_MUTE;
         if (ac97_codecs[dev->model].misc_flags & AC97_MONOOUT)
@@ -800,7 +817,27 @@ void
 ac97_codec_getattn(void *priv, uint8_t reg, int *l, int *r)
 {
     const ac97_codec_t *dev = (ac97_codec_t *) priv;
-    uint16_t            val = dev->regs[reg >> 1];
+    int                 hp_6db = 0;
+
+    /* Beige: a codec without a register has nothing there: silence, not the
+       0000h it reads (which would be an unmuted +12 dB gain). */
+    if (((reg == 0x04) && !(ac97_codecs[dev->model].misc_flags & AC97_AUXOUT)) ||
+        ((reg == 0x06) && !(ac97_codecs[dev->model].misc_flags & AC97_MONOOUT)) ||
+        ((reg == 0x0c) && !(ac97_codecs[dev->model].misc_flags & AC97_PHONE)) ||
+        ((reg == 0x14) && !(ac97_codecs[dev->model].misc_flags & AC97_VIDEO)) ||
+        ((reg == 0x16) && !(ac97_codecs[dev->model].misc_flags & AC97_AUXIN))) {
+        *l = *r = 0;
+        return;
+    }
+
+    /* Beige: without a master volume (AD1887) the controllers' "master" is the
+       headphone output, whose 6-bit scale starts at +6 dB. */
+    if ((reg == 0x02) && (ac97_codecs[dev->model].misc_flags & AC97_NO_MASTER)) {
+        reg    = 0x04;
+        hp_6db = 4;
+    }
+
+    uint16_t val = dev->regs[reg >> 1];
 
     /* Apply full mute and powerdowns. */
     int full_mute = (reg < 0x36);
@@ -814,8 +851,8 @@ ac97_codec_getattn(void *priv, uint8_t reg, int *l, int *r)
         uint8_t l_val = ((reg == 0x06) || (reg == 0x0c) || (reg == 0x0e)) ? val : (val >> 8); /* mono controls only have the right bits */
         uint8_t r_val = val;
         if (reg <= 0x06) { /* 6-bit level */
-            *l = codec_attn[0x3f - (l_val & 0x3f)];
-            *r = codec_attn[0x3f - (r_val & 0x3f)];
+            *l = codec_attn[0x3f + hp_6db - (l_val & 0x3f)];
+            *r = codec_attn[0x3f + hp_6db - (r_val & 0x3f)];
         } else { /* 5-bit gain */
             *l = codec_attn[0x47 - (l_val & 0x1f)];
             *r = codec_attn[0x47 - (r_val & 0x1f)];
@@ -989,6 +1026,7 @@ const device_t ad1881_device = {
 /* Beige */
 AC97_CODEC_DEVICE(ad1881a_device, "Analog Devices AD1881A", "ad1881a", AC97_CODEC_AD1881A);
 AC97_CODEC_DEVICE(ad1885_device, "Analog Devices AD1885", "ad1885", AC97_CODEC_AD1885);
+AC97_CODEC_DEVICE(ad1887_device, "Analog Devices AD1887", "ad1887", AC97_CODEC_AD1887);
 AC97_CODEC_DEVICE(ad1886a_device, "Analog Devices AD1886A", "ad1886a", AC97_CODEC_AD1886A);
 AC97_CODEC_DEVICE(ad1980_device, "Analog Devices AD1980", "ad1980", AC97_CODEC_AD1980);
 AC97_CODEC_DEVICE(ad1981a_device, "Analog Devices AD1981A", "ad1981a", AC97_CODEC_AD1981A);
