@@ -260,6 +260,7 @@ int is_k6;
 int is_p6;
 int is_cxsmm;
 int is_cx6x86;
+int is_cx486slce;
 int is_gxm;
 gxm_t gxm;
 int hasfpu;
@@ -649,7 +650,10 @@ cpu_set(void)
     is_k6      = (cpu_s->cpu_type >= CPU_K6) && !strcmp(cpu_f->manufacturer, "AMD");
     /* The Samuel 2 datasheet claims it's Celeron-compatible. */
     is_p6     = (cpu_isintel && (cpu_s->cpu_type >= CPU_PENTIUMPRO)) || !strcmp(cpu_f->manufacturer, "VIA");
-    is_cxsmm  = (!strcmp(cpu_f->manufacturer, "Cyrix") || !strcmp(cpu_f->manufacturer, "ST")) && (cpu_s->cpu_type >= CPU_Cx486S);
+    /* Beige: the Cx486SLC/e, an SLC with Cyrix SMM (Cx486SLC/e Data Sheet, 2.6). */
+    is_cx486slce = !strcmp(cpu_f->internal_name, "cx486slce");
+    is_cxsmm  = (!strcmp(cpu_f->manufacturer, "Cyrix") || !strcmp(cpu_f->manufacturer, "ST")) &&
+                ((cpu_s->cpu_type >= CPU_Cx486S) || is_cx486slce);
     is_cx6x86 = (cpu_s->cpu_type >= CPU_Cx6x86) && (cpu_s->cpu_type <= CPU_Cx6x86L);
     is_gxm    = (cpu_s->cpu_type == CPU_CxGX1);
 
@@ -1232,10 +1236,18 @@ cpu_set(void)
             break;
 
         case CPU_486SLC:
+            /* Beige: the SLC/e has the Cyrix SMM instructions (SVDC, RSDC,
+               SVLDT, RSLDT, SVTS, RSTS, RSM: its data sheet's Table 2-22). */
 #ifdef USE_DYNAREC
-            x86_setopcodes(ops_386, ops_486_0f, dynarec_ops_386, dynarec_ops_486_0f);
+            if (is_cx486slce)
+                x86_setopcodes(ops_386, ops_c486_0f, dynarec_ops_386, dynarec_ops_c486_0f);
+            else
+                x86_setopcodes(ops_386, ops_486_0f, dynarec_ops_386, dynarec_ops_486_0f);
 #else
-            x86_setopcodes(ops_386, ops_486_0f);
+            if (is_cx486slce)
+                x86_setopcodes(ops_386, ops_c486_0f);
+            else
+                x86_setopcodes(ops_386, ops_486_0f);
 #endif /* USE_DYNAREC */
             x86_setopcodes_2386(ops_2386_386, ops_2386_486_0f);
 

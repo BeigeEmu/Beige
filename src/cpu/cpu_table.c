@@ -1908,6 +1908,66 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    { /* Beige: the SLC with Cyrix SMM; EDX 0411h at reset (Cx486SLC/e Data Sheet, Table A-1) */
+        .package       = CPU_PKG_386SX,
+        .manufacturer  = "Cyrix",
+        .name          = "Cx486SLC/e",
+        .internal_name = "cx486slce",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "20",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 20000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x411,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0000,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 4,
+                .mem_write_cycles   = 4,
+                .cache_read_cycles  = 3,
+                .cache_write_cycles = 3,
+                .atclk_div          = 3
+            },
+            {
+                .name               = "25",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 25000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x411,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0000,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 4,
+                .mem_write_cycles   = 4,
+                .cache_read_cycles  = 3,
+                .cache_write_cycles = 3,
+                .atclk_div          = 3
+            },
+            {
+                .name               = "33",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 33333333,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x411,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0000,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 6,
+                .mem_write_cycles   = 6,
+                .cache_read_cycles  = 3,
+                .cache_write_cycles = 3,
+                .atclk_div          = 4
+            },
+            { .name = "", 0 }
+        }
+    },
     {
         .package       = CPU_PKG_386SX,
         .manufacturer  = "Cyrix",

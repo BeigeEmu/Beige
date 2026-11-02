@@ -1474,7 +1474,9 @@ smram_restore_state_cyrix(uint32_t *saved_state)
 int
 cyrix_smi_enabled(void)
 {
-    if (is_cx6x86)
+    /* Beige: the Cx486SLC/e's SM4 (CCR1 bit 7) is the same bit: clear, "SMI#
+       input ignored" (Cx486SLC/e Data Sheet, Table 2-9). */
+    if (is_cx6x86 || is_cx486slce)
         return ((ccr1 & (CCR1_USE_SMI | CCR1_SMAC | CCR1_SM3)) == (CCR1_USE_SMI | CCR1_SM3)) &&
                (cyrix.arr[3].size > 0);
 
@@ -1586,7 +1588,7 @@ enter_smm(int in_hlt)
         cpl_override = 1;
         if (is_gxm)
             gxm_smm_write_cs(smram_state - 0x20, &cpu_state.seg_cs);
-        else if (is486)
+        else if (cpu_use_exec) /* Beige: the Cx486SLC/e runs on exec386 too */
             cyrix_write_seg_descriptor(smram_state - 0x20, &cpu_state.seg_cs);
         else
             cyrix_write_seg_descriptor_2386(smram_state - 0x20, &cpu_state.seg_cs);
@@ -1766,7 +1768,7 @@ leave_smm(void)
         saved_state[5] = readmeml(0, smram_state - 0x18);
         if (is_gxm)
             gxm_smm_load_cs(smram_state - 0x20, &cpu_state.seg_cs);
-        else if (is486)
+        else if (cpu_use_exec)
             cyrix_load_seg_descriptor(smram_state - 0x20, &cpu_state.seg_cs);
         else
             cyrix_load_seg_descriptor_2386(smram_state - 0x20, &cpu_state.seg_cs);
