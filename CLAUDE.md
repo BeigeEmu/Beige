@@ -9,8 +9,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (sync-upstream.yml is gone; the last merge was 86Box@00341f173, 2026-10-28): port fixes by hand.
   2026-11-02: the PRs merged upstream up to 86Box PR 8670 (2026-11-01) were cherry-picked
   (`git cherry-pick -m 1 -x`), all but 8581/8594/8602/8654 (386EX boards), 8616/8626/8631/8646/8670
-  (memory viewer), 8615 (GDB stub), 8584 (automation views) and 8601 (Celeron 450A); upstream's
-  direct (non-PR) commits after 00341f173 were not taken. Plus Cacodemon345's open PR 8539
+  (memory viewer), 8615 (GDB stub), 8584 (automation views) and 8601 (Celeron 450A). Upstream's
+  direct (non-PR) commits up to 86Box@f1358b1eb were cherry-picked too, but for d97322ace (secondary
+  mono cards: 8586's `video_card_is_secondary()` covers it) and 6615c2c71 (already here). Plus Cacodemon345's open PR 8539
   (Machine > Advanced Search, `qt_machinesearch.cpp`; `MACHINE_APIC`).
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `Xeon3D/Beige`.
