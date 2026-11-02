@@ -105,8 +105,24 @@ typedef struct pgc {
     int32_t  tsize;   /* horizontal spacing */
 
     int32_t x;
-    int32_t y;
-    int32_t z; /* drawing position */
+    int32_t y; /* 2D current point */
+
+    /* Beige: the 3D state (IBM PGC Technical Reference, 3D commands) */
+    int32_t x3;
+    int32_t y3;
+    int32_t z3;         /* 3D current point */
+    double  xf3[3];     /* it in viewing coordinates (FLAGRD 24) */
+    double  md_mat[4][4]; /* modeling matrix [M] */
+    double  vw_mat[4][4]; /* viewing matrix [V] */
+    int32_t md_org[3];  /* MDORG */
+    int32_t vw_rpt[3];  /* VWRPT */
+    int32_t distan;
+    int32_t dist_h;     /* DISTH */
+    int32_t dist_y;     /* DISTY */
+    uint8_t clip_h;     /* CLIPH */
+    uint8_t clip_y;     /* CLIPY */
+    uint8_t projct;     /* PROJCT angle, 0 = parallel */
+    uint8_t buffer_ctl; /* BUFFER: bits 4-7 of the firmware's A001h latch */
 
     thread_t  *pgc_thread;
     event_t   *pgc_wake_thread;
