@@ -32,6 +32,7 @@
 
 static void dp8390_tx(dp8390_t *dev, uint32_t val);
 static int  dp8390_rx_common(void *priv, uint8_t *buf, int io_len);
+static void dp8390_loopback(dp8390_t *dev);
 int         dp8390_rx(void *priv, uint8_t *buf, int io_len);
 
 int dp3890_inst = 0;
@@ -53,6 +54,21 @@ dp8390_log(const char *fmt, ...)
 #else
 #    define dp8390_log(lvl, fmt, ...)
 #endif
+
+/* Beige: the Ethernet FCS (CRC-32, reflected), as the transmitter appends it
+   least significant byte first. */
+static uint32_t
+dp8390_fcs(const uint8_t *buf, int len)
+{
+    uint32_t crc = 0xffffffff;
+
+    for (int i = 0; i < len; i++) {
+        crc ^= buf[i];
+        for (int j = 0; j < 8; j++)
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    return ~crc;
+}
 
 /*
  * Return the 6-bit index into the multicast
@@ -194,15 +210,7 @@ dp8390_write_cr(dp8390_t *dev, uint32_t val)
 
     /* Check for start-tx */
     if ((val & 0x04) && dev->TCR.loop_cntl) {
-        if (dev->TCR.loop_cntl) {
-            dp8390_rx_common(dev, &dev->mem[((dev->tx_page_start * 256) - dev->mem_start) & dev->mem_wrap],
-                             dev->tx_bytes);
-
-            if (dev->IMR.rx_inte && !dev->ISR.pkt_tx && dev->interrupt)
-                dev->interrupt(dev->priv, 1);
-
-            dev->ISR.pkt_tx = 1;
-        }
+        dp8390_loopback(dev);
     } else if (val & 0x04) {
         if (dev->CR.stop || (!dev->CR.start && (dev->flags & DP8390_FLAG_CHECK_CR))) {
             if (dev->tx_bytes == 0) /* njh@bandsman.co.uk */
@@ -220,8 +228,7 @@ dp8390_write_cr(dp8390_t *dev, uint32_t val)
         /* Send the packet to the system driver */
         dev->CR.tx_packet = 1;
 
-        /* TODO: report TX error to the driver ? */
-        if (!(dev->card->link_state & NET_LINK_DOWN))
+        if (!(dev->card->link_state & NET_LINK_DOWN) && !dev->powered_down)
             network_tx(dev->card, &dev->mem[((dev->tx_page_start * 256) - dev->mem_start) & dev->mem_wrap], dev->tx_bytes);
 
         dp8390_tx(dev, val);
@@ -244,7 +251,16 @@ static void
 dp8390_tx(dp8390_t *dev, UNUSED(uint32_t val))
 {
     dev->CR.tx_packet = 0;
+    /* Beige: TSR is cleared when a transmission starts. With the link down
+       (no carrier) the frame still goes, PTX, with Carrier Sense Lost and
+       no CD heartbeat: loss of carrier does not abort a transmission
+       (DP8390D data sheet, TSR). */
+    memset(&dev->TSR, 0x00, sizeof(dev->TSR));
     dev->TSR.tx_ok    = 1;
+    if ((dev->card->link_state & NET_LINK_DOWN) || dev->powered_down) {
+        dev->TSR.no_carrier = 1;
+        dev->TSR.cd_hbeat   = 1;
+    }
 
     /* Generate an interrupt if not masked */
     if (dev->IMR.tx_inte && !dev->ISR.pkt_tx && dev->interrupt)
@@ -409,10 +425,95 @@ dp8390_rx_common(void *priv, uint8_t *buf, int io_len)
     return 1;
 }
 
+/* Beige: the receiver's address filter (physical, multicast hash, broadcast,
+   promiscuous), as dp8390_rx_common() applies it. */
+static int
+dp8390_addr_match(const dp8390_t *dev, const uint8_t *buf)
+{
+    static const uint8_t bcast_addr[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+    int                  idx;
+
+    if (dev->RCR.promisc)
+        return 1;
+    if (!memcmp(buf, bcast_addr, 6))
+        return dev->RCR.broadcast;
+    if (buf[0] & 0x01) {
+        if (!dev->RCR.multicast)
+            return 0;
+        idx = mcast_index(buf);
+        return !!(dev->mchash[idx >> 3] & (1 << (idx & 0x7)));
+    }
+    return !memcmp(buf, dev->physaddr, 6);
+}
+
+/* Beige: loopback (DP8390D data sheet 12.0). The transmitter sends the
+   packet (and its CRC, unless TCR's CRC bit inhibits it) to the receiver,
+   which keeps the last 8 bytes in the FIFO -- the received byte count, low
+   then high twice, written after them, the FIFO wrapping every 8 bytes --
+   and only updates RSR: nothing reaches the receive ring and only PTX is
+   set in ISR. RSR: an address match with the CRC appended reads 02h, with
+   a software CRC 01h if it is right, 02h if not (21h/22h multicast); no
+   match 01h. TSR per the data sheet's loopback tests: 53h through the NIC
+   (CRS, CDH: carrier sense and collision inputs blocked), 43h through the
+   SNI (CDH), 03h to the coax. The frame does not leave the machine. */
+static void
+dp8390_loopback(dp8390_t *dev)
+{
+    const uint8_t *frame = &dev->mem[((dev->tx_page_start * 256) - dev->mem_start) & dev->mem_wrap];
+    const int      len   = dev->tx_bytes;
+    const int      crc   = !dev->TCR.crc_disable;
+    const int      count = len + (crc ? 4 : 0);
+    uint32_t       fcs   = crc ? dp8390_fcs(frame, len) : 0;
+    uint8_t        rsr;
+    int            pos   = 0;
+
+    /* What the receiver gets, byte by byte, into an 8-byte FIFO. */
+    for (int i = 0; i < len; i++)
+        dev->lb_fifo[pos++ & 7] = frame[i];
+    for (int i = 0; i < (crc ? 4 : 0); i++)
+        dev->lb_fifo[pos++ & 7] = (fcs >> (i << 3)) & 0xff;
+    dev->lb_fifo[pos++ & 7] = count & 0xff;
+    dev->lb_fifo[pos++ & 7] = (count >> 8) & 0xff;
+    dev->lb_fifo[pos++ & 7] = (count >> 8) & 0xff;
+    dev->lb_fifo_pos        = 0;
+
+    if ((len >= 6) && dp8390_addr_match(dev, frame)) {
+        if (crc)
+            rsr = 0x02;
+        else
+            rsr = ((len >= 4) && (dp8390_fcs(frame, len - 4) == (uint32_t) (frame[len - 4] | (frame[len - 3] << 8) |
+                                                                           (frame[len - 2] << 16) | ((uint32_t) frame[len - 1] << 24))))
+                      ? 0x01 : 0x02;
+        if (frame[0] & 0x01)
+            rsr |= 0x20;
+    } else
+        rsr = 0x01;
+
+    memset(&dev->RSR, 0x00, sizeof(dev->RSR));
+    dev->RSR.rx_ok    = !!(rsr & 0x01);
+    dev->RSR.bad_crc  = !!(rsr & 0x02);
+    dev->RSR.rx_mbit  = !!(rsr & 0x20);
+
+    memset(&dev->TSR, 0x00, sizeof(dev->TSR));
+    dev->TSR.tx_ok    = 1;
+    dev->TSR.reserved = 1;
+    dev->TSR.cd_hbeat = (dev->TCR.loop_cntl != 3);
+    dev->TSR.no_carrier = (dev->TCR.loop_cntl == 1);
+
+    if (dev->IMR.tx_inte && !dev->ISR.pkt_tx && dev->interrupt)
+        dev->interrupt(dev->priv, 1);
+
+    dev->ISR.pkt_tx = 1;
+}
+
 int
 dp8390_rx(void *priv, uint8_t *buf, int io_len)
 {
     const dp8390_t *dev = (dp8390_t *) priv;
+
+    /* Beige: a powered-down interface hears nothing: the frame is gone. */
+    if (dev->powered_down)
+        return 1;
 
     if ((dev->DCR.loop == 0) || (dev->TCR.loop_cntl != 0))
         return 0;
@@ -455,11 +556,13 @@ dp8390_page0_read(dp8390_t *dev, uint32_t off, unsigned int len)
             break;
 
         case 0x06: /* FIFO */
-                   /* reading FIFO is only valid in loopback mode */
-#ifdef ENABLE_DP8390_LOG
-            dp8390_log("DP8390: reading FIFO not supported yet\n");
-#endif
-            retval = dev->fifo;
+            /* Beige: in loopback, the last 8 bytes the receiver got, one
+               per read (data sheet 12.0); at any other time the data sheet
+               leaves it undefined. */
+            if (dev->TCR.loop_cntl)
+                retval = dev->lb_fifo[dev->lb_fifo_pos++ & 7];
+            else
+                retval = dev->fifo;
             break;
 
         case 0x07: /* ISR */
@@ -619,19 +722,12 @@ dp8390_page0_write(dp8390_t *dev, uint32_t off, uint32_t val, UNUSED(unsigned le
                 dp8390_log("DP8390: TCR write, reserved bits set\n");
 #endif
 
-            /* Test loop mode (not supported) */
-            if (val & 0x06) {
-                dev->TCR.loop_cntl = (val & 0x6) >> 1;
-                dp8390_log("DP8390: TCR write, loop mode %d not supported\n",
-                           dev->TCR.loop_cntl);
-            } else
-                dev->TCR.loop_cntl = 0;
+            /* Loopback mode: 1 through the NIC, 2 the SNI, 3 the coax. */
+            dev->TCR.loop_cntl = (val & 0x6) >> 1;
 
-                /* Inhibit-CRC not supported. */
-#ifdef ENABLE_DP8390_LOG
-            if (val & 0x01)
-                dp8390_log("DP8390: TCR write, inhibit-CRC not supported\n");
-#endif
+            /* Beige: inhibit CRC, kept: loopback appends the CRC unless it
+               is set (the frames sent to the network carry none). */
+            dev->TCR.crc_disable = !!(val & 0x01);
 
                 /* Auto-transmit disable very suspicious */
 #ifdef ENABLE_DP8390_LOG
