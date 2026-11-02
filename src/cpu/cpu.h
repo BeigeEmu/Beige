@@ -300,6 +300,8 @@ typedef struct {
     uint64_t apic_base; /* 0x0000001b */
     uint32_t test_ctl;  /* 0x00000033 */
     uint64_t bios_updt; /* 0x00000079 */
+    uint32_t bios_update_rev;    /* Beige: the loaded BIOS update's revision */
+    uint8_t  bios_update_loaded; /* Beige: a BIOS update is loaded */
 
     uint64_t bbl_cr_dx[4]; /* 0x00000088 - 0x0000008b */
     uint64_t perfctr[2];  /* 0x000000c1, 0x000000c2 */
