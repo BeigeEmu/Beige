@@ -3868,6 +3868,12 @@ mach64gtb_init(const device_t *info)
     mach64->vlb                           = 0;
     mach64->pci_id                        = 0x4755;
     mach64->config_chip_id                = 0x9a004755;   /* "GU", ASIC ID 9Ah */
+    if (info->local & MACH64_FLAG_RAGE2) {
+        /* Beige: the 3D Rage II, the GT-B core under "GT" (4754h), the ID the 3D Rage
+           shares; the on-board Rage II of Intel's and Gateway's 430HX/VX boards. */
+        mach64->pci_id         = 0x4754;
+        mach64->config_chip_id = 0x9a004754;
+    }
     if (info->local & MACH64_FLAG_RAGE2C) {
         /* Beige: the 3D Rage IIC (PCI PQFP), "GV". Midway TouchMaster II's
            kernel only attaches to this ID, and hard-codes the block I/O at D800h. */
@@ -4860,6 +4866,20 @@ const device_t mach64gtb_onboard_device = {
     .internal_name = "mach64_rage2p_onboard",
     .flags         = DEVICE_PCI,
     .local         = MACH64_GTB | MACH64_FLAG_ONBOARD,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = NULL,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64gtb_onboard_config
+};
+
+const device_t mach64rage2_onboard_device = {
+    .name          = "ATI 3D Rage II (On-Board)",
+    .internal_name = "mach64_rage2_onboard",
+    .flags         = DEVICE_PCI,
+    .local         = MACH64_GTB | MACH64_FLAG_RAGE2 | MACH64_FLAG_ONBOARD,
     .init          = mach64gtb_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
