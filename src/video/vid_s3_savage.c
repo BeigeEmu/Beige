@@ -98,10 +98,11 @@ enum {
 /* Status word 0: bits 17-22 are the engine idle flags, bits 0-16 the FIFO count. */
 #define STATUS0_IDLE 0x007e0000
 /* Savage4 Rev. B status word 0: the count is 20:0, BCI/3D/2D/MC idle 25-28,
-   master engine idle 30. The alternate status word (MM48C60) keeps the old
-   layout. */
+   master engine idle 30. The alternate status word (MM48C60), documented as
+   the old layout, has the count in 20:0 too: the Win9x driver waits for bits
+   21-24 and 26 of it, XFree86 for 21 and 23 with 16:0 clear. */
 #define S4_STATUS0_IDLE     0x5e000000
-#define S4_ALT_STATUS0_IDLE 0x00fe0000
+#define S4_ALT_STATUS0_IDLE 0x5fe00000
 
 #define SERIAL_PORT_SCW (1 << 0)
 #define SERIAL_PORT_SDW (1 << 1)
@@ -310,7 +311,9 @@ static video_timings_t timing_savage_pci = { .type = VIDEO_PCI, .write_b = 2, .w
 static void    s3_savage_updatemapping(savage_t *dev);
 static int     savage_bci_log;
 static int     savage_io_log; /* "dev iolog N": the next N register accesses through the VGA ports */
+static int     savage_ap_log; /* "dev aplog N": the next N writes through the tiled apertures */
 static void    s3_savage_bci_write(savage_t *dev, uint32_t val);
+static void    savage4_command_dma(savage_t *dev, uint32_t qwords_m1);
 static uint8_t s3_savage_in(uint16_t addr, void *priv);
 static void    s3_savage_out(uint16_t addr, uint8_t val, void *priv);
 
@@ -453,6 +456,10 @@ s3_savage_aperture_write(uint32_t addr, uint8_t val, void *priv)
     savage_t *dev = (savage_t *) priv;
     uint32_t  va  = savage_aperture_addr(dev, addr - dev->aperture_base);
 
+    if (savage_ap_log > 0) {
+        savage_ap_log--;
+        pclog("Savage aperture b %08x -> %06x = %02x\n", addr - dev->aperture_base, va, val);
+    }
     dev->svga.vram[va]                = val;
     dev->svga.changedvram[va >> 12] = changeframecount;
 }
@@ -473,6 +480,10 @@ s3_savage_aperture_writel(uint32_t addr, uint32_t val, void *priv)
     if ((off & 3) == 0) {
         uint32_t va = savage_aperture_addr(dev, off);
 
+        if (savage_ap_log > 0) {
+            savage_ap_log--;
+            pclog("Savage aperture l %08x -> %06x = %08x\n", off, va, val);
+        }
         *(uint32_t *) &dev->svga.vram[va] = val;
         dev->svga.changedvram[va >> 12] = changeframecount;
     } else {
@@ -1036,7 +1047,7 @@ s3_savage_recalctimings(svga_t *svga)
         /* CR67 20h/40h: the CRTC counts bytes, two clocks a pixel (the BIOS
            doubles the horizontal timings, as for 640x480x16); 30h/50h: one
            clock a pixel (1600x1200x16 uses the 8 bpp timings). */
-        if ((svga->bpp == 15) || (svga->bpp == 16)) {
+        if (((svga->bpp == 15) || (svga->bpp == 16)) && (dev->chip != SAVAGE_4)) {
             if (((svga->crtc[0x67] >> 4) == 0x02) || ((svga->crtc[0x67] >> 4) == 0x04)) {
                 svga->hdisp >>= 1;
                 svga->dots_per_clock >>= 1;
@@ -1680,6 +1691,9 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
             /* Savage4: the 3D registers, BCI 1Eh-39h at MM48584-485F0. */
             if ((dev->chip == SAVAGE_4) && (addr >= 0x48584) && (addr <= 0x485f0))
                 return dev->regs3d[(addr - 0x4850c) >> 2];
+            /* Savage4: the mastered data transfer registers, BCI 50h-57h. */
+            if ((dev->chip == SAVAGE_4) && (addr >= 0x48a00) && (addr <= 0x48a1c))
+                return dev->regs3d[0x50 + ((addr - 0x48a00) >> 2)];
             break;
     }
 
@@ -1749,6 +1763,13 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
         default:
             if ((dev->chip == SAVAGE_4) && (addr >= 0x48584) && (addr <= 0x485f0)) {
                 dev->regs3d[(addr - 0x4850c) >> 2] = val;
+                break;
+            }
+            if ((dev->chip == SAVAGE_4) && (addr >= 0x48a00) && (addr <= 0x48a1c)) {
+                dev->regs3d[0x50 + ((addr - 0x48a00) >> 2)] = val;
+                /* A command DMA started through MMIO (with the BCI off). */
+                if ((addr == 0x48a00) && ((val & 7) == 4))
+                    savage4_command_dma(dev, (val >> 3) & 0x3ffff);
                 break;
             }
             s3_savage_log("MMIO write %05x = %08x\n", addr, val);
@@ -3703,6 +3724,16 @@ s3_savage_bci_write(savage_t *dev, uint32_t val)
             s3_savage_update_shadow(dev);
             break;
 
+        case 0x15: /* Savage4: command DMA, (bits 20:0 + 1) QWords of BCI
+                      commands from the source address register (51h) */
+            if (dev->chip == SAVAGE_4) {
+                savage4_command_dma(dev, val & 0x1fffff);
+                break;
+            }
+            s3_savage_log("BCI unknown command %08x\n", val);
+            dev->bci.state = BCI_SKIP;
+            break;
+
         case 0x14: /* queued page flip: the registers are already set */
         case 0x18: /* wait for idle */
             break;
@@ -3712,6 +3743,26 @@ s3_savage_bci_write(savage_t *dev, uint32_t val)
             dev->bci.state = BCI_SKIP;
             break;
     }
+}
+
+/* Savage4 command DMA: the BCI reads the commands from video or system
+   memory (MM48A04: address 31:5, bit 0 system memory, bit 2 AGP) and runs them
+   as if written to the FIFO. Commands DMA'd from a DMA'd buffer are not
+   nested. */
+static void
+savage4_command_dma(savage_t *dev, uint32_t qwords_m1)
+{
+    static int depth;
+    uint32_t   src  = dev->regs3d[0x51];
+    uint32_t   addr = src & ~0x1f;
+    uint32_t   n    = (qwords_m1 + 1) << 1;
+
+    if (depth)
+        return;
+    depth++;
+    for (uint32_t i = 0; i < n; i++)
+        s3_savage_bci_write(dev, savage_3d_read(dev, src & 1, addr + (i << 2), 4));
+    depth--;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -4070,6 +4121,13 @@ s3_savage_debug_hook(const char *args)
     if (!strncmp(args, "iolog", 5)) {
         savage_io_log = atoi(args + 5);
         pclog("Savage: logging %d port accesses\n", savage_io_log);
+        return;
+    }
+
+    /* "dev aplog N": log the next N writes through the tiled apertures. */
+    if (!strncmp(args, "aplog", 5)) {
+        savage_ap_log = atoi(args + 5);
+        pclog("Savage: logging %d aperture writes\n", savage_ap_log);
         return;
     }
 
