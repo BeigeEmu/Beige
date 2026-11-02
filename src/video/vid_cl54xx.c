@@ -398,6 +398,15 @@ gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
         }                                   \
     } while (0)
 
+/* Beige: the components the chroma key compares (CL-GD5446 TRM 9.5.8.2): Y, U, V for YUV video,
+   red, green, blue (after the palette for 8-bit LUT) for RGB video. */
+#define CK_SET(i, k0, k1, k2)  \
+    do {                        \
+        c0[i] = (k0) & 0xff;    \
+        c1[i] = (k1) & 0xff;    \
+        c2[i] = (k2) & 0xff;    \
+    } while (0)
+
 /*Both YUV formats are untested*/
 #define DECODE_YUV211()                  \
     do {                                 \
@@ -411,6 +420,10 @@ gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
         V  = src[3] - 0x80;              \
         y3 = (298 * (src[4] - 16)) >> 8; \
         y4 = (298 * (src[5] - 16)) >> 8; \
+        CK_SET(x_write, src[1], src[0], src[3]);     \
+        CK_SET(x_write + 1, src[2], src[0], src[3]); \
+        CK_SET(x_write + 2, src[4], src[0], src[3]); \
+        CK_SET(x_write + 3, src[5], src[0], src[3]); \
         src += 6;                        \
                                          \
         dR = (309 * V) >> 8;             \
@@ -461,6 +474,8 @@ gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
             y1 = (298 * (src[1] - 16)) >> 8; \
             V  = src[2] - 0x80;              \
             y2 = (298 * (src[3] - 16)) >> 8; \
+            CK_SET(x_write, src[1], src[0], src[2]);     \
+            CK_SET(x_write + 1, src[3], src[0], src[2]); \
             src += 4;                        \
                                              \
             dR = (309 * V) >> 8;             \
@@ -498,6 +513,7 @@ gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
             r[x_write + c] = ((dat & 0x001f) << 3) | ((dat & 0x001f) >> 2);  \
             g[x_write + c] = ((dat & 0x03e0) >> 2) | ((dat & 0x03e0) >> 7);  \
             b[x_write + c] = ((dat & 0x7c00) >> 7) | ((dat & 0x7c00) >> 12); \
+            CK_SET(x_write + c, b[x_write + c], g[x_write + c], r[x_write + c]); \
         }                                                                    \
         x_write = (x_write + 4) & 7;                                         \
     } while (0)
@@ -515,6 +531,7 @@ gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
             r[x_write + c] = ((dat & 0x001f) << 3) | ((dat & 0x001f) >> 2);  \
             g[x_write + c] = ((dat & 0x07e0) >> 3) | ((dat & 0x07e0) >> 9);  \
             b[x_write + c] = ((dat & 0xf800) >> 8) | ((dat & 0xf800) >> 13); \
+            CK_SET(x_write + c, b[x_write + c], g[x_write + c], r[x_write + c]); \
         }                                                                    \
         x_write = (x_write + 4) & 7;                                         \
     } while (0)
@@ -532,6 +549,7 @@ gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
             r[x_write + c] = svga->pallook[dat] >> 0;  \
             g[x_write + c] = svga->pallook[dat] >> 8;  \
             b[x_write + c] = svga->pallook[dat] >> 16; \
+            CK_SET(x_write + c, b[x_write + c], g[x_write + c], r[x_write + c]); \
         }                                              \
         x_write = (x_write + 4) & 7;                   \
     } while (0)
@@ -613,6 +631,9 @@ gd54xx_overlay_draw(svga_t *svga, int displine)
     int             r[8];
     int             g[8];
     int             b[8];
+    uint8_t         c0[8];
+    uint8_t         c1[8];
+    uint8_t         c2[8];
     int             x_read = 4;
     int             x_write = 4;
     uint32_t       *p;
@@ -631,18 +652,38 @@ gd54xx_overlay_draw(svga_t *svga, int displine)
     for (int x = 0; (x < gd54xx->overlay.region2size) &&
                     ((x + gd54xx->overlay.region1size) < svga->hdisp); x++) {
         if (gd54xx->overlay.occlusion) {
-            occl  = 1;
-            ckval = gd54xx->overlay.ck;
-            if (bytesperpix == 1) {
-                if (*src2 == ckval)
-                    occl = 0;
-            } else if (bytesperpix == 2) {
-                if (*((uint16_t *) src2) == ckval)
-                    occl = 0;
-            } else
-                occl = 0;
+            /* Beige: occlusion keys per CR1D[5:3] (CL-GD5446 TRM 8.22, 9.5.8). */
+            const uint8_t grc = svga->gdcreg[0x0c];
+            const uint8_t grd = svga->gdcreg[0x0d];
+            uint16_t      gpix;
+
+            occl = 0;
+            if (gd54xx->overlay.colorkeymode & 4) {
+                /* Chroma key: video within all three ranges gives way to the graphics. */
+                occl = (c0[x_read] >= grc) && (c0[x_read] <= grd) &&
+                       (c1[x_read] >= svga->gdcreg[0x1c]) && (c1[x_read] <= svga->gdcreg[0x1d]) &&
+                       (c2[x_read] >= svga->gdcreg[0x1e]) && (c2[x_read] <= svga->gdcreg[0x1f]);
+            } else if ((bytesperpix == 1) || (bytesperpix == 2)) {
+                /* Color key: graphics matching it gives way to the video. */
+                gpix = (bytesperpix == 1) ? *src2 : *((uint16_t *) src2);
+                switch (gd54xx->overlay.colorkeymode & 3) {
+                    case 0: /* 8-bit compare under the GRD mask */
+                        occl = ((gpix ^ grc) & ~grd & 0xff) != 0;
+                        break;
+                    case 1: /* 16-bit compare */
+                        ckval = gd54xx->overlay.ck;
+                        occl  = (bytesperpix == 1) ? (gpix != (ckval & 0xff)) : (gpix != ckval);
+                        break;
+                    case 2: /* tag: GRD[7] against pixel bit 15 */
+                        occl = (bytesperpix != 2) || (((gpix >> 15) & 1) != (grd >> 7));
+                        break;
+                    default:
+                        break;
+                }
+            }
             if (!occl)
-                *p++ = r[x_read] | (g[x_read] << 8) | (b[x_read] << 16);
+                *p = r[x_read] | (g[x_read] << 8) | (b[x_read] << 16);
+            p++;
             src2 += bytesperpix;
         } else
             *p++ = r[x_read] | (g[x_read] << 8) | (b[x_read] << 16);
@@ -678,13 +719,10 @@ gd54xx_update_overlay(gd54xx_t *gd54xx)
 
     gd54xx->overlay.occlusion = (svga->crtc[0x3e] & 0x80) != 0 && svga->bpp <= 16;
 
-    /* Mask and chroma key ignored. */
-    if (gd54xx->overlay.colorkeymode == 0)
-        gd54xx->overlay.ck = gd54xx->overlay.colorkeycompare;
-    else if (gd54xx->overlay.colorkeymode == 1)
-        gd54xx->overlay.ck = gd54xx->overlay.colorkeycompare |
-        (gd54xx->overlay.colorkeycomparemask << 8);
-    else
+    /* Beige: the 8-bit mask, the tag bit and the chroma key are worked out in
+       gd54xx_overlay_draw(); CR1D[4:3] = 11 is unused (no keying, the video shows). */
+    gd54xx->overlay.ck = gd54xx->overlay.colorkeycompare | (gd54xx->overlay.colorkeycomparemask << 8);
+    if ((gd54xx->overlay.colorkeymode & 7) == 3)
         gd54xx->overlay.occlusion = 0;
 }
 
