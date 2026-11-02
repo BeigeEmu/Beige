@@ -1344,6 +1344,10 @@ acpi_reg_write_common_regs(UNUSED(int size), uint16_t addr, uint8_t val, void *p
             dev->regs.pmsts &= ~((val << shift16) & 0x8d31);
             if ((addr == 0x01) && (val & 0x04))
                 acpi_rtc_status = 0;
+            /* Beige: a chip whose power button status has a legacy twin (the
+               M7101's 42h bit 2) may clear that too. */
+            if ((addr == 0x01) && (val & 0x01) && (dev->event_hook != NULL))
+                dev->event_hook(dev->event_hook_priv, ACPI_HOOK_PWRBTN_CLEARED);
             acpi_update_irq(dev);
             break;
         case 0x02:
@@ -3170,7 +3174,9 @@ acpi_apm_out(uint16_t port, uint8_t val, void *priv)
 #if 0
             acpi_raise_smi(dev, dev->apm->do_smi);
 #endif
-            if (dev->apm->do_smi)
+            /* Beige: the M7101 may delay it (77h bits 2-0). */
+            if (dev->apm->do_smi &&
+                ((dev->event_hook == NULL) || !dev->event_hook(dev->event_hook_priv, ACPI_HOOK_SOFT_SMI)))
                 smi_raise();
             dev->regs.ali_soft_smi = 1;
         } else if (port == 0x0003)

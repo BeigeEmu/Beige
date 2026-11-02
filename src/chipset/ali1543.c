@@ -44,6 +44,7 @@
 #include <beige/usb.h>
 
 #include <beige/acpi.h>
+#include <beige/snd_speaker.h>
 
 #include <beige/chipset.h>
 #include <beige/flash.h>
@@ -77,6 +78,17 @@ typedef struct ali1543_t {
     usb_t           *usb;
 
     pc_timer_t wdt_timer;
+
+    /* Beige: the write beep (CAh), the periodic 4-beep (B3h), the delayed
+       soft SMI (77h bits 2-0). */
+    pc_timer_t beep_timer;
+    pc_timer_t beep4_timer;
+    pc_timer_t soft_smi_timer;
+    uint8_t    beep_left; /* write beeps still to sound, the one sounding included */
+    uint8_t    beep_on;
+    uint8_t    beep4_phase; /* 0-7: four beeps, on and off; 8: the interval */
+    uint8_t    beep4_on;
+    uint8_t    beep4_wait; /* quarter seconds of the interval still to go */
 } ali1543_t;
 
 int ali1533_irq_routing[16] = { PCI_IRQ_DISABLED, 9, 3, 10, 4, 5, 7, 6,
@@ -1071,6 +1083,139 @@ ali5237_read(int func, int addr, UNUSED(int len), void *priv)
     return ret;
 }
 
+/* Beige: the M7101's beeps (B3h and CAh). B3h bit 6 switches the speak
+   function on. A write to CAh beeps for the time in bits 5-4 (125, 62.5,
+   31.25 or 15.625 ms); the chip takes three such writes at a time, so up to
+   three queue, each followed by as long a silence. Bits 3-2 not 00 start the
+   4-beep function at once: four beeps in 1, 2 or 4 seconds, repeated after
+   the interval in bits 1-0 (60, 30 or 15 seconds; 11 is reserved and taken
+   as 15). The beeps go out on the speaker line (speaker_set_beep(); their
+   tone is not known). */
+static void
+ali7101_beep_out(ali1543_t *dev)
+{
+    speaker_set_beep(dev->beep_on || dev->beep4_on);
+}
+
+static uint64_t
+ali7101_beep_time(const ali1543_t *dev)
+{
+    return (125000ULL >> ((dev->pmu_conf[0xb3] >> 4) & 0x03)) * TIMER_USEC;
+}
+
+static void
+ali7101_beep_timer(void *priv)
+{
+    ali1543_t *dev = (ali1543_t *) priv;
+
+    if (dev->beep_on) {
+        dev->beep_on = 0;
+        if (dev->beep_left)
+            dev->beep_left--;
+        if (dev->beep_left)
+            timer_set_delay_u64(&dev->beep_timer, ali7101_beep_time(dev));
+    } else if (dev->beep_left) {
+        dev->beep_on = 1;
+        timer_set_delay_u64(&dev->beep_timer, ali7101_beep_time(dev));
+    }
+
+    ali7101_beep_out(dev);
+}
+
+static void
+ali7101_beep4_timer(void *priv)
+{
+    ali1543_t       *dev         = (ali1543_t *) priv;
+    static const int period[4]   = { 0, 1000000, 2000000, 4000000 };
+    static const int interval[4] = { 60, 30, 15, 15 };
+    const uint8_t    sc          = dev->pmu_conf[0xb3];
+
+    if (!(sc & 0x40) || !(sc & 0x0c)) {
+        dev->beep4_on = 0;
+        ali7101_beep_out(dev);
+        return;
+    }
+
+    /* The interval goes by in quarter seconds: a timer's delay is under 2^31
+       processor clocks. */
+    if ((dev->beep4_phase == 8) && dev->beep4_wait) {
+        dev->beep4_wait--;
+        timer_set_delay_u64(&dev->beep4_timer, 250000ULL * TIMER_USEC);
+        return;
+    }
+
+    dev->beep4_phase = (dev->beep4_phase + 1) % 9;
+    dev->beep4_on    = (dev->beep4_phase < 8) && !(dev->beep4_phase & 1);
+    if (dev->beep4_phase == 8) {
+        dev->beep4_wait = (interval[sc & 0x03] * 4) - 1;
+        timer_set_delay_u64(&dev->beep4_timer, 250000ULL * TIMER_USEC);
+    } else
+        timer_set_delay_u64(&dev->beep4_timer, (uint64_t) (period[(sc >> 2) & 0x03] / 8) * TIMER_USEC);
+    ali7101_beep_out(dev);
+}
+
+static void
+ali7101_beep_control(ali1543_t *dev, uint8_t old)
+{
+    const uint8_t sc = dev->pmu_conf[0xb3];
+
+    if (!(sc & 0x40)) {
+        /* The speak function off: no beep of either kind. */
+        timer_disable(&dev->beep_timer);
+        timer_disable(&dev->beep4_timer);
+        dev->beep_left = dev->beep_on = dev->beep4_on = 0;
+    } else if ((sc & 0x0c) && (!(old & 0x40) || !(old & 0x0c))) {
+        /* The 4-beep function just started: the first beep at once. */
+        dev->beep4_phase = 8;
+        dev->beep4_wait  = 0;
+        ali7101_beep4_timer(dev);
+    } else if (!(sc & 0x0c)) {
+        timer_disable(&dev->beep4_timer);
+        dev->beep4_on = 0;
+    }
+
+    ali7101_beep_out(dev);
+}
+
+static void
+ali7101_write_beep(ali1543_t *dev)
+{
+    if (!(dev->pmu_conf[0xb3] & 0x40) || (dev->beep_left >= 3))
+        return;
+
+    if (dev->beep_left++ == 0) {
+        dev->beep_on = 1;
+        timer_set_delay_u64(&dev->beep_timer, ali7101_beep_time(dev));
+        ali7101_beep_out(dev);
+    }
+}
+
+/* Beige: a soft SMI (a write to port B1h) waits 125, 250 or 500 ms (77h
+   bits 1-0) when 77h bit 2 enables the delay.
+   The data sheet also restarts the wait on any event the standby timer
+   monitors (60h-63h); those events are not tracked, so it runs once. */
+static void
+ali7101_soft_smi_timer(void *priv)
+{
+    const ali1543_t *dev = (ali1543_t *) priv;
+
+    if (dev->acpi->apm->do_smi)
+        smi_raise();
+}
+
+/* Beige: the power button status is on both sides, ACPI PM1 PWRBTN_STS and
+   the M7101's 42h bit 2; with 77h bit 5 clear, clearing either clears the
+   other. No other common bit is known. */
+static void
+ali7101_pwrbtn_sts_cleared(ali1543_t *dev)
+{
+    if (dev->pmu_conf[0x77] & 0x20)
+        return;
+
+    dev->acpi->regs.pmsts &= ~PWRBTN_STS;
+    acpi_update_irq(dev->acpi);
+}
+
 static void
 ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 {
@@ -1158,6 +1303,8 @@ ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         /* Status registers: write 1 to clear, and with 77h bit 4 set a read
            clears them too. */
         case 0x42:
+            if (val & dev->pmu_conf[addr] & 0x04)
+                ali7101_pwrbtn_sts_cleared(dev);
             dev->pmu_conf[addr] &= ~(val & 0x1f);
             if (val & 0x08)
                 nvr_smi_status_clear(dev->nvr);
@@ -1299,9 +1446,10 @@ ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             uint8_t old = dev->pmu_conf[addr];
 
             /* Bit 7 clear (ACPI mode) sets a status bit whether or not its SMI
-               is enabled, set (M7101 mode) only when it is; bit 5 (clearing one
-               side of a shared status bit) and bits 2-0 (delayed soft SMI) are
-               stored but not modelled. */
+               is enabled, set (M7101 mode) only when it is; bit 5 lets
+               clearing the power button status leave its other side
+               (ali7101_pwrbtn_sts_cleared()); bits 2-0 delay a soft SMI
+               (ali7101_soft_smi_timer()). */
             dev->pmu_conf[addr] = val;
             ali1543_log("PMU77: %02X\n", val);
             nvr_smi_enable((dev->pmu_conf[0x77] & 0x08) && (dev->pmu_conf[0x40] & 0x08), dev->nvr);
@@ -1407,9 +1555,13 @@ ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             dev->pmu_conf[addr] = val & 0x01;
             break;
 
-        case 0xb3:
+        case 0xb3: {
+            const uint8_t old = dev->pmu_conf[addr];
+
             dev->pmu_conf[addr] = val & 0x7f;
+            ali7101_beep_control(dev, old);
             break;
+        }
 
         case 0xb4:
             dev->pmu_conf[addr] = val & 0x7c;
@@ -1477,10 +1629,9 @@ ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             break;
 
         case 0xca:
-            /* A write beeps for the time in B3h bits 5-4 when B3h bit 6 is
-               set; the beep's tone isn't
-               documented, so it isn't sounded. */
-            dev->pmu_conf[addr] = val;
+            /* Write Beep Port: a write beeps (ali7101_write_beep()). Write
+               only; it reads 00h. */
+            ali7101_write_beep(dev);
             break;
 
         case 0xcc:
@@ -1551,6 +1702,15 @@ ali7101_acpi_event(void *priv, int event)
             return 1;
         case ACPI_HOOK_OVERRIDE:
             return !(dev->pmu_conf[0xb4] & 0x04);
+        case ACPI_HOOK_SOFT_SMI:
+            if (!(dev->pmu_conf[0x77] & 0x04) || !(dev->pmu_conf[0x77] & 0x03))
+                return 0;
+            timer_set_delay_u64(&dev->soft_smi_timer, (125000ULL << ((dev->pmu_conf[0x77] & 0x03) - 1)) * TIMER_USEC);
+            return 1;
+        case ACPI_HOOK_PWRBTN_CLEARED:
+            if (!(dev->pmu_conf[0x77] & 0x20))
+                dev->pmu_conf[0x42] &= ~0x04;
+            return 1;
         default:
             return 0;
     }
@@ -1608,6 +1768,8 @@ ali7101_read(int func, int addr, UNUSED(int len), void *priv)
             if (dev->pmu_conf[0x77] & 0x10) {
                 switch (addr) {
                     case 0x42:
+                        if (dev->pmu_conf[addr] & 0x04)
+                            ali7101_pwrbtn_sts_cleared(dev);
                         dev->pmu_conf[addr] &= 0xe0;
                         break;
                     case 0x43:
@@ -1695,6 +1857,11 @@ ali1543_reset(void *priv)
 
     /* M7101 */
     memset(dev->pmu_conf, 0x00, sizeof(dev->pmu_conf));
+    timer_disable(&dev->beep_timer);
+    timer_disable(&dev->beep4_timer);
+    timer_disable(&dev->soft_smi_timer);
+    dev->beep_left = dev->beep_on = dev->beep4_on = 0;
+    ali7101_beep_out(dev);
     ali5237_smi(dev, dev->usb_smi_level);
     dev->pmu_conf[0x00] = 0xb9;
     dev->pmu_conf[0x01] = 0x10;
@@ -1789,6 +1956,9 @@ ali1543_init(const device_t *info)
     acpi_set_event_hook(dev->acpi, ali7101_acpi_event, dev);
     dev->nvr  = device_add_params(&nvr_at_device, (void *) (uintptr_t) NVR_PIIX4);
     timer_add(&dev->wdt_timer, ali7101_wdt_timer, dev, 0);
+    timer_add(&dev->beep_timer, ali7101_beep_timer, dev, 0);
+    timer_add(&dev->beep4_timer, ali7101_beep4_timer, dev, 0);
+    timer_add(&dev->soft_smi_timer, ali7101_soft_smi_timer, dev, 0);
 
     /* DMA */
     dma_alias_set();

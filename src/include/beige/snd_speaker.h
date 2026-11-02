@@ -25,5 +25,7 @@ extern int was_speaker_enable;
 
 extern void speaker_set_count(uint8_t new_m, int new_count);
 extern void speaker_update(void);
+/* Beige: a chipset's own beep on the speaker line (on or off). */
+extern void speaker_set_beep(int on);
 
 #endif /*SOUND_SPEAKER_H*/
