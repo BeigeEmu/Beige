@@ -46,6 +46,7 @@
 #include <beige/vid_ddc.h>
 #include <beige/plat_unused.h>
 #include <beige/debug_cmd.h>
+#include <beige/vid_voodoo_rush.h>
 
 #define BIOS_PM6410_PCPARTNER "roms/video/alliance/pcpartner_pm6410.bin"
 #define BIOS_AT3D_STINGRAY_230 "roms/video/alliance/at3d/hercules_stingray128_3d_v2.30.00-b27.bin"
@@ -55,8 +56,12 @@
 enum {
     PM_6410 = 0, /* "GXX", PCI 1142:3210 */
     PM_6422,     /* "GXS", PCI 1142:6422 */
-    PM_AT3D,     /* ProMotion-AT3D / AT25, PCI 1142:643D (2D only here) */
+    PM_AT3D,     /* ProMotion-AT3D / AT25, PCI 1142:643D */
 };
+
+/* The device's local: the chip, and this flag for a Voodoo Rush board (an
+   AT3D/AT25 with the SST-96 3D chip on its frame buffer). */
+#define PM_RUSH 0x100
 
 /* Extended register block (offsets as the drivers use them). */
 #define XR_CLIP_CTRL   0x030
@@ -93,6 +98,11 @@ typedef struct pm_t {
 
     uint8_t pci_regs[256];
     uint8_t pci_slot;
+
+    /* The Voodoo Rush's 3D chip (NULL on a 2D-only board). */
+    voodoo_rush_t *rush;
+    uint32_t       rush_swaps; /* its swaps seen at the last vsync */
+    int            tile_frame; /* the buffer the tile sequence shows */
 
     uint8_t sr[0x40]; /* SR08 and up */
     uint8_t cr[0x40]; /* CR19 and up */
@@ -840,6 +850,27 @@ pm_v2_tile(pm_t *pm, int i, pm_tile_t *t)
     t->addr   = r[10] | (r[11] << 8) | (r[12] << 16);
 }
 
+/* Which tiles show: all of them; on a Voodoo Rush board the run of the tile
+   sequence (XR8E: base 3:0, length 7:4, 0 = 12) for the buffer shown, which
+   steps on the 3D chip's swaps when XR8E bit 9 says so (Glide's
+   initAT3DUseTiles gives each buffer one tile). */
+static void
+pm_v2_tile_range(pm_t *pm, int *first, int *count)
+{
+    const uint16_t seq = pm_xr16(pm, 0x8e);
+    int            len = (seq >> 4) & 0x0f;
+
+    if (!pm->rush) {
+        *first = 0;
+        *count = PM_V2_TILES;
+        return;
+    }
+    if (!len)
+        len = PM_V2_TILES;
+    *first = (seq & 0x0f) + pm->tile_frame * len;
+    *count = len;
+}
+
 /* Where the second design's video shows: the tiles' bounding box. */
 static void
 pm_update_overlay_v2(pm_t *pm)
@@ -850,9 +881,12 @@ pm_update_overlay_v2(pm_t *pm)
     int       y0   = 0xfff;
     int       x1   = -1;
     int       y1   = -1;
+    int       first;
+    int       count;
     pm_tile_t t;
 
-    for (int i = 0; i < PM_V2_TILES; i++) {
+    pm_v2_tile_range(pm, &first, &count);
+    for (int i = first; (i < PM_V2_TILES) && (i < first + count); i++) {
         pm_v2_tile(pm, i, &t);
         if (!t.ctl)
             break;
@@ -1027,9 +1061,12 @@ pm_overlay_draw_v2(svga_t *svga, pm_t *pm, uint32_t *p)
 {
     const int y   = svga->overlay_latch.y + svga->overlay_latch.cur_ysize - svga->overlay_on;
     int       top = 0;
+    int       first;
+    int       count;
     pm_tile_t t;
 
-    for (int i = 0; i < PM_V2_TILES; i++) {
+    pm_v2_tile_range(pm, &first, &count);
+    for (int i = first; (i < PM_V2_TILES) && (i < first + count); i++) {
         pm_v2_tile(pm, i, &t);
         if (!t.ctl)
             break;
@@ -1217,8 +1254,15 @@ pm_xr_read(pm_t *pm, uint32_t addr)
                 ret |= 0x08;
             break;
         case XR_STATUS + 2:
-            /* The DDC lines: bit 16 SDA, bit 17 SCL. */
+            /* The DDC lines: bit 16 SDA, bit 17 SCL. Bit 22: a 3D swap
+               pending, bit 23: the 3D engine busy (Voodoo Rush). */
             ret = (i2c_gpio_get_sda(pm->i2c) ? 0x01 : 0x00) | (i2c_gpio_get_scl(pm->i2c) ? 0x02 : 0x00);
+            if (pm->rush) {
+                if (voodoo_rush_swap_pending(pm->rush))
+                    ret |= 0x40;
+                if (voodoo_rush_busy(pm->rush))
+                    ret |= 0x80;
+            }
             break;
         case XR_STATUS + 3:
             ret = 0x00;
@@ -1231,12 +1275,22 @@ pm_xr_read(pm_t *pm, uint32_t addr)
         case 0x1f3:
             /* Bit 30 of XR1F0: no Voodoo Rush on the board. Alliance's AT3D
                driver checks it (after XRDB = 4) and otherwise hands
-               DirectDraw the Rush's VG96DD32.DLL, which fails to load. */
-            ret = pm->xr[addr] | ((pm->chip >= PM_AT3D) ? 0x40 : 0x00);
+               DirectDraw the Rush's VG96DD32.DLL. */
+            ret = pm->xr[addr] | (((pm->chip >= PM_AT3D) && !pm->rush) ? 0x40 : 0x00);
             break;
-        case 0x1f4 ... 0x1f7:
-            /* The AT3D's SST status (Voodoo Rush): idle. */
+        case 0x1f4 ... 0x1f5:
+            /* The serial input: the SST-96's status, which it sends the 2D
+               chip (Glide polls it here rather than over PUMA). Idle with
+               no Rush. */
+            ret = pm->rush ? (voodoo_rush_status(pm->rush, !!(pm->svga.cgastat & 0x08)) >> ((addr & 1) << 3)) : 0x00;
+            break;
+        case 0x1f6 ... 0x1f7:
             ret = 0x00;
+            break;
+        case 0x1fa ... 0x1fb:
+            /* The current scanline (Glide waits for the top of the frame
+               before it reprograms the tiles). */
+            ret = pm->rush ? (pm->svga.vc >> ((addr & 1) << 3)) : pm->xr[addr];
             break;
         case 0x190 ... 0x193:
             /* The aperture base: on the PCI chips, BAR 0 (the drivers read
@@ -1270,7 +1324,8 @@ pm_xr_write(pm_t *pm, uint32_t addr, uint8_t val)
         return;
     if ((addr == 0x42) && (pm->chip < PM_AT3D))
         val &= ~0x01;
-    pm->xr[addr] = val;
+    const uint8_t old = pm->xr[addr];
+    pm->xr[addr]      = val;
 
     switch (addr) {
         case 0x43:
@@ -1316,7 +1371,15 @@ pm_xr_write(pm_t *pm, uint32_t addr, uint8_t val)
         case 0x140 ... 0x14f:
             pm_update_cursor(pm);
             break;
-        case 0x82 ... 0x9f:
+        case 0x8e ... 0x8f:
+            /* Tile sequence control: a new buffer count starts the
+               sequence over. */
+            if ((addr == 0x8f) && (((old >> 2) ^ (val >> 2)) & 3))
+                pm->tile_frame = 0;
+            pm_update_overlay(pm);
+            break;
+        case 0x82 ... 0x8d:
+        case 0x90 ... 0x9f:
         case 0xa0 ... 0xa1:
             pm_update_overlay(pm);
             break;
@@ -1461,9 +1524,11 @@ static uint8_t pm_in(uint16_t addr, void *priv);
 
 /* The AT3D's 16 MB aperture (X.org's apm driver): video memory at 0 MB with
    the blit port over its top 32 KB, all of video memory again at 8 MB, the
-   extended registers at FFEC00h and the VGA ports at FFF000h + port.
+   extended registers at FFEC00h and the VGA ports at FFF000h + port; on a
+   Voodoo Rush board the 3D chip's registers and texture memory at 4 MB.
    Returns 1 and the XR offset, 2 for a VGA port, 3 for the blit port, 0 for
-   video memory (*off the video memory address), -1 for nothing. */
+   video memory (*off the video memory address), 4 for the 3D chip (*off
+   its PUMA address), -1 for nothing. */
 static int
 pm_at3d_decode(pm_t *pm, uint32_t addr, uint32_t *off)
 {
@@ -1485,6 +1550,12 @@ pm_at3d_decode(pm_t *pm, uint32_t addr, uint32_t *off)
     }
     if ((addr >= 0x3f8000) && (addr < 0x400000) && ((pm->sr[0x1b - 8] & 0x38) == 0x20))
         return 3;
+    /* XRDB bit 2 opens the 3D chip's space (Glide's initAT3DEnableRegs:
+       "Enabling FBI Jr. Space"). */
+    if (pm->rush && (addr >= VOODOO_RUSH_REGS_BASE) && (addr < VOODOO_RUSH_PUMA_SIZE) && (pm->xr[0xdb] & 0x04)) {
+        *off = addr;
+        return 4;
+    }
     if ((addr < 0x400000) || ((addr >= 0x800000) && (addr < 0xc00000))) {
         *off = addr & 0x3fffff;
         return 0;
@@ -1527,6 +1598,8 @@ pm_lfb_readb(uint32_t addr, void *priv)
                 return pm_blt_port_read(pm);
             case 0:
                 return (off < pm->vram_size) ? svga->vram[off] : 0xff;
+            case 4:
+                return voodoo_rush_readl(pm->rush, off & ~3, !!(svga->cgastat & 0x08)) >> ((off & 3) << 3);
             default:
                 return 0xff;
         }
@@ -1541,15 +1614,37 @@ pm_lfb_readb(uint32_t addr, void *priv)
     return svga->vram[addr];
 }
 
+/* The Voodoo Rush's 3D chip takes whole dwords: returns its PUMA address
+   for an access that reaches it, else 0. */
+static uint32_t
+pm_rush_addr(pm_t *pm, uint32_t addr)
+{
+    uint32_t off = 0;
+
+    if (pm->rush && (pm_at3d_decode(pm, addr - pm->lfb_base, &off) == 4))
+        return off;
+    return 0;
+}
+
 static uint16_t
 pm_lfb_readw(uint32_t addr, void *priv)
 {
+    pm_t          *pm   = (pm_t *) priv;
+    const uint32_t puma = pm_rush_addr(pm, addr);
+
+    if (puma)
+        return voodoo_rush_readl(pm->rush, puma & ~3, !!(pm->svga.cgastat & 0x08)) >> ((puma & 2) << 3);
     return pm_lfb_readb(addr, priv) | (pm_lfb_readb(addr + 1, priv) << 8);
 }
 
 static uint32_t
 pm_lfb_readl(uint32_t addr, void *priv)
 {
+    pm_t          *pm   = (pm_t *) priv;
+    const uint32_t puma = pm_rush_addr(pm, addr);
+
+    if (puma)
+        return voodoo_rush_readl(pm->rush, puma, !!(pm->svga.cgastat & 0x08));
     return pm_lfb_readw(addr, priv) | (pm_lfb_readw(addr + 2, priv) << 16);
 }
 
@@ -1580,6 +1675,8 @@ pm_lfb_write_raw(uint32_t addr, uint8_t val, void *priv)
                     svga->changedvram[off >> 12] = svga->monitor->mon_changeframecount;
                 }
                 return;
+            case 4:
+                /* The 3D chip decodes no byte or word writes. */
             default:
                 return;
         }
@@ -1599,10 +1696,22 @@ pm_lfb_write_raw(uint32_t addr, uint8_t val, void *priv)
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
 }
 
+/* On a Voodoo Rush board, host writes to video memory feed the 3D chip's
+   CMDFIFO when they land in its pages. */
+static void
+pm_rush_fb_written(pm_t *pm, uint32_t addr, int len)
+{
+    uint32_t off = 0;
+
+    if (pm->rush && (pm_at3d_decode(pm, addr - pm->lfb_base, &off) == 0))
+        voodoo_rush_fb_written(pm->rush, off, len);
+}
+
 static void
 pm_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     pm_lfb_write_raw(addr, val, priv);
+    pm_rush_fb_written((pm_t *) priv, addr, 1);
     pm_xr_access_done((pm_t *) priv);
 }
 
@@ -1611,15 +1720,24 @@ pm_lfb_writew(uint32_t addr, uint16_t val, void *priv)
 {
     pm_lfb_write_raw(addr, val & 0xff, priv);
     pm_lfb_write_raw(addr + 1, val >> 8, priv);
+    pm_rush_fb_written((pm_t *) priv, addr, 2);
     pm_xr_access_done((pm_t *) priv);
 }
 
 static void
 pm_lfb_writel(uint32_t addr, uint32_t val, void *priv)
 {
+    pm_t          *pm   = (pm_t *) priv;
+    const uint32_t puma = pm_rush_addr(pm, addr);
+
+    if (puma) {
+        voodoo_rush_writel(pm->rush, puma, val);
+        return;
+    }
     for (int i = 0; i < 4; i++)
         pm_lfb_write_raw(addr + i, val >> (i << 3), priv);
-    pm_xr_access_done((pm_t *) priv);
+    pm_rush_fb_written(pm, addr, 4);
+    pm_xr_access_done(pm);
 }
 
 static void
@@ -2130,6 +2248,15 @@ pm_debug_hook(const char *args)
         pclog("PM: log %i\n", pm_do_log);
         return;
     }
+    if (!strncmp(args, "rush", 4)) {
+        args += 4;
+        while (*args == ' ')
+            args++;
+        if (pm->rush)
+            voodoo_rush_debug(pm->rush, args);
+        pclog("PM: tile frame %i XR8E %04X\n", pm->tile_frame, pm_xr16(pm, 0x8e));
+        return;
+    }
 
     n = 0;
     for (int i = 0x08; i < 0x30; i++)
@@ -2170,6 +2297,28 @@ pm_debug_hook(const char *args)
 /* Device                                                                    */
 /* ------------------------------------------------------------------------- */
 
+/* Vertical sync on a Voodoo Rush board: the 3D chip's pending swap is done
+   now, and with XR8E bit 9 the tile sequence moves on to the next buffer
+   (single, double or triple buffering, bits 11:10). While the 3D chip's
+   space is open the screen is redrawn every frame: the 3D chip writes
+   video memory behind the 2D chip's back. */
+static void
+pm_vsync_callback(svga_t *svga)
+{
+    pm_t          *pm    = (pm_t *) svga->priv;
+    const uint32_t swaps = voodoo_rush_vsync(pm->rush);
+    const uint16_t seq   = pm_xr16(pm, 0x8e);
+    const int      bufs  = ((seq >> 10) & 3) + 1;
+
+    if ((swaps != pm->rush_swaps) && (seq & 0x0200) && (bufs > 1) && (bufs < 4)) {
+        pm->tile_frame = (pm->tile_frame + (swaps - pm->rush_swaps)) % bufs;
+        pm_update_overlay(pm);
+    }
+    pm->rush_swaps = swaps;
+    if (pm->xr[0xdb] & 0x04)
+        svga->fullchange = svga->monitor->mon_changeframecount;
+}
+
 static void
 pm_reset_state(pm_t *pm)
 {
@@ -2177,6 +2326,7 @@ pm_reset_state(pm_t *pm)
     memset(pm->cr, 0, sizeof(pm->cr));
     memset(pm->xr, 0, sizeof(pm->xr));
     pm->xr[XR_PIN_IFACE] = 0x01; /* PCI bus */
+    pm->tile_frame       = 0;
     pm_update_banks(pm);
     /* The BIOS sizes memory before its first mode set and needs writes to
        land: start with all bits of the bit mask enabled. */
@@ -2213,8 +2363,10 @@ pm_init(const device_t *info)
     pm_t   *pm   = calloc(1, sizeof(pm_t));
     svga_t *svga = &pm->svga;
 
-    pm->chip      = info->local;
-    pm->vram_size = device_get_config_int("memory") << 20;
+    pm->chip      = info->local & 0xff;
+    /* A Voodoo Rush board: 4 MB of frame buffer, as the 8 MB PUMA map has
+       it (the 3D chip at 4 MB). */
+    pm->vram_size = (info->local & PM_RUSH) ? (4 << 20) : (device_get_config_int("memory") << 20);
     pm->vram_mask = pm->vram_size - 1;
     pm->lfb_size  = (pm->chip >= PM_AT3D) ? 0x1000000 : 0x400000;
 
@@ -2239,6 +2391,15 @@ pm_init(const device_t *info)
     if (pm->chip == PM_6410)
         pm->ramdac = device_add(&att498_ramdac_device);
     svga->vram_display_mask = pm->vram_mask;
+    if (info->local & PM_RUSH) {
+        /* The renderer indexes a span's pixels from its row's start in
+           video memory: room for 4096 pixels past the last row. */
+        free(svga->vram);
+        svga->vram = calloc(1, pm->vram_size + 16384);
+        pm->rush   = voodoo_rush_init(svga->vram, pm->vram_mask, svga->changedvram,
+                                      device_get_config_int("texture_memory"));
+        svga->vsync_callback = pm_vsync_callback;
+    }
     svga->translate_address = pm_translate_address;
     svga->hwcursor_draw     = pm_hwcursor_draw;
     svga->overlay_draw      = pm_overlay_draw;
@@ -2286,6 +2447,8 @@ pm_reset(void *priv)
 
     pm_init_pci_regs(pm);
     pm_reset_state(pm);
+    if (pm->rush)
+        voodoo_rush_reset(pm->rush);
     pm->pci_regs[PCI_REG_COMMAND] = PCI_COMMAND_IO | PCI_COMMAND_MEM;
     pm_recalc_mappings(pm);
     mem_mapping_disable(&pm->bios_rom.mapping);
@@ -2307,6 +2470,9 @@ pm_close(void *priv)
         debug_cmd_set_device_hook(NULL);
         pm_dbg = NULL;
     }
+    /* The 3D chip's threads render into video memory: stop them first. */
+    if (pm->rush)
+        voodoo_rush_close(pm->rush);
     ddc_close(pm->ddc);
     i2c_gpio_close(pm->i2c);
     svga_close(&pm->svga);
@@ -2441,8 +2607,8 @@ static const device_config_t pm_at3d_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
-/* The AT3D/AT25: the ProMotion 2D core of the Voodoo Rush boards (the 3D
-   side is not emulated). */
+/* The AT3D/AT25: the ProMotion 2D core of the Voodoo Rush boards, here
+   without the 3D chip. */
 const device_t pm_at3d_pci_device = {
     .name          = "Alliance ProMotion AT3D/AT25 PCI",
     .internal_name = "pm_at3d_pci",
@@ -2455,4 +2621,144 @@ const device_t pm_at3d_pci_device = {
     .speed_changed = pm_speed_changed,
     .force_redraw  = pm_force_redraw,
     .config        = pm_at3d_config
+};
+
+/* The same boards' BIOSes, with the 3D chip's options. */
+static const device_config_t voodoo_rush_config[] = {
+    {
+        .name           = "bios",
+        .description    = "Board (BIOS)",
+        .type           = CONFIG_BIOS,
+        .default_string = "stingray_435",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .bios           = {
+            {
+                .name          = "Hercules Stingray 128/3D (AT25, BIOS 4.35.00-B11)",
+                .internal_name = "stingray_435",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { BIOS_AT3D_STINGRAY_435, "" }
+            },
+            {
+                .name          = "Hercules Stingray 128/3D (AT3D, BIOS 2.30.00-B27)",
+                .internal_name = "stingray_230",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { BIOS_AT3D_STINGRAY_230, "" }
+            },
+            {
+                .name          = "Gigabyte GA-RUSH6 (AT25, BIOS 4.350010)",
+                .internal_name = "ga_rush6",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { BIOS_AT3D_GA_RUSH6, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "texture_memory",
+        .description    = "Texture memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "2 MB", .value = 2 },
+            { .description = "4 MB", .value = 4 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "bilinear",
+        .description    = "Bilinear filtering",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "dithersub",
+        .description    = "Dither subtraction",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "dacfilter",
+        .description    = "Screen Filter",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "render_threads",
+        .description    = "Render threads",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1", .value = 1 },
+            { .description = "2", .value = 2 },
+            { .description = "4", .value = 4 },
+            { .description = ""              }
+        },
+        .bios           = { { 0 } }
+    },
+#ifndef NO_CODEGEN
+    {
+        .name           = "recompiler",
+        .description    = "Dynamic recompiler",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+#endif
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+/* A Voodoo Rush board: the AT3D/AT25 with the SST-96 3D chip on its frame
+   buffer (vid_voodoo_rush.c), 4 MB of frame buffer memory. */
+const device_t voodoo_rush_at25_pci_device = {
+    .name          = "3dfx Voodoo Rush (Alliance AT25) PCI",
+    .internal_name = "voodoo_rush_at25_pci",
+    .flags         = DEVICE_PCI,
+    .local         = PM_AT3D | PM_RUSH,
+    .init          = pm_init,
+    .close         = pm_close,
+    .reset         = pm_reset,
+    .available     = NULL,
+    .speed_changed = pm_speed_changed,
+    .force_redraw  = pm_force_redraw,
+    .config        = voodoo_rush_config
 };

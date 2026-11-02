@@ -177,6 +177,7 @@ video_cards[] = {
     { .device = &pm6410_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &pm6422_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &pm_at3d_pci_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &voodoo_rush_at25_pci_device,                   .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mach64gtb_device,                              .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64gtc_device,                              .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mach64ragepro_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
