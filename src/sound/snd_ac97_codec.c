@@ -55,8 +55,11 @@ static const struct {
     },
     /* Beige: the later SoundMAX codecs, from Analog Devices' data sheets (AD1881A 2000, AD1885 2000,
        AD1886A 2001, AD1980 2002, AD1981A 2002, AD1981B 2003). Where a sheet's register map and its
-       register description disagree, the description wins. Not modelled: jack sensing (72h only
-       stores), the AD198x equalizer (60h/62h store) and their MSPLT split mutes. */
+       register description disagree, the description wins. The AD198x's jack sense pins are the
+       codec's "jacks" option, and 72h's JSMT mutes outputs by its data sheet's table; their EQ
+       keeps its coefficients (60h/62h), but the filter is not applied (the sheets give neither
+       the biquad's form nor its fixed-point scale); MSPLT (76h bit 13) splits the mutes. Not
+       modelled: the JS interrupts and timers (the pins never change), down-mix and spread. */
     {
         .device      = &ad1881a_device,
         .min_rate    = 7000,
@@ -106,7 +109,7 @@ static const struct {
         .min_rate    = 7000,
         .max_rate    = 48000,
         /* 02h/04h/06h/36h/38h: 5 bits, D5/D13 saturating (what the 5-bit clamp does) */
-        .misc_flags  = AC97_AUDIO | AC97_AUXOUT | AC97_MONOOUT | AC97_PHONE | AC97_AUXIN | AC97_MS | AC97_LPBK | AC97_DSA,
+        .misc_flags  = AC97_AUDIO | AC97_AUXOUT | AC97_MONOOUT | AC97_PHONE | AC97_AUXIN | AC97_MS | AC97_LPBK | AC97_DSA | AC97_AD_JACK | AC97_AD_6CH | AC97_AD_LODIS,
         .reset_flags = AC97_HPOUT | AC97_DAC_20B,
         .extid_flags = AC97_VRA | AC97_DRA | AC97_SPDIF | AC97_CDAC | AC97_SDAC | AC97_LDAC | AC97_AMAP | AC97_REV_2_2,
         .pcsr_mask   = 0xff,
@@ -117,7 +120,7 @@ static const struct {
         .device      = &ad1981a_device,
         .min_rate    = 7000,
         .max_rate    = 48000,
-        .misc_flags  = AC97_AUDIO | AC97_AUXOUT | AC97_MONOOUT | AC97_PHONE | AC97_AUXIN | AC97_LPBK | AC97_DSA,
+        .misc_flags  = AC97_AUDIO | AC97_AUXOUT | AC97_MONOOUT | AC97_PHONE | AC97_AUXIN | AC97_LPBK | AC97_DSA | AC97_AD_JACK,
         .reset_flags = AC97_HPOUT | AC97_DAC_20B,
         .extid_flags = AC97_VRA | AC97_SPDIF | AC97_AMAP | AC97_REV_2_2,
         .pcsr_mask   = 0xff,
@@ -127,7 +130,7 @@ static const struct {
         .device      = &ad1981b_device,
         .min_rate    = 7000,
         .max_rate    = 48000,
-        .misc_flags  = AC97_AUDIO | AC97_AUXOUT | AC97_MONOOUT | AC97_PHONE | AC97_AUXIN | AC97_MS | AC97_LPBK | AC97_DSA,
+        .misc_flags  = AC97_AUDIO | AC97_AUXOUT | AC97_MONOOUT | AC97_PHONE | AC97_AUXIN | AC97_MS | AC97_LPBK | AC97_DSA | AC97_AD_JACK | AC97_AD_LODIS,
         .reset_flags = AC97_HPOUT | AC97_DAC_20B,
         .extid_flags = AC97_VRA | AC97_SPDIF | AC97_AMAP | AC97_REV_2_2,
         .pcsr_mask   = 0xff,
@@ -270,11 +273,82 @@ static const int32_t codec_attn[] = {
     // clang-format on
 };
 
+/* Beige: AD198x jack sense mute tables, indexed by JSMT[2:0] (72h bits 12:10),
+   JS1 and JS0: the outputs forced to mute (FMUTE). Reserved rows mute nothing.
+   AD1981A Table I and AD1981B Table VIII are the same; AD1980 Table IX. */
+#define AD_FM_HP   0x01
+#define AD_FM_LINE 0x02
+#define AD_FM_MONO 0x04
+#define AD_FM_CLFE 0x08
+static const uint8_t ad1981_jack_fmute[32] = {
+    // clang-format off
+    0, 0, 0, 0,
+    AD_FM_HP | AD_FM_LINE, AD_FM_HP,              AD_FM_LINE,              AD_FM_LINE,
+    AD_FM_HP | AD_FM_LINE, AD_FM_HP,              AD_FM_LINE | AD_FM_MONO, AD_FM_LINE | AD_FM_MONO,
+    0, 0, 0, 0,
+    AD_FM_HP | AD_FM_LINE, AD_FM_HP | AD_FM_MONO, AD_FM_LINE,              AD_FM_MONO,
+    AD_FM_HP | AD_FM_LINE, AD_FM_HP | AD_FM_MONO, AD_FM_LINE,              AD_FM_LINE | AD_FM_MONO,
+    AD_FM_HP | AD_FM_LINE, AD_FM_HP | AD_FM_MONO, AD_FM_LINE | AD_FM_MONO, AD_FM_LINE | AD_FM_MONO,
+    0, 0, 0, 0
+    // clang-format on
+};
+static const uint8_t ad1980_jack_fmute[32] = {
+    // clang-format off
+    0, 0, 0, 0,
+    AD_FM_LINE | AD_FM_CLFE,            AD_FM_LINE | AD_FM_CLFE,                         0,                                    0,
+    AD_FM_HP | AD_FM_CLFE,              AD_FM_HP | AD_FM_CLFE,                           AD_FM_MONO,                           AD_FM_MONO,
+    0, 0, 0, 0,
+    AD_FM_LINE | AD_FM_CLFE,            AD_FM_MONO,                                      AD_FM_LINE | AD_FM_CLFE | AD_FM_MONO, AD_FM_LINE | AD_FM_CLFE | AD_FM_MONO,
+    AD_FM_HP | AD_FM_LINE | AD_FM_CLFE, AD_FM_HP | AD_FM_LINE | AD_FM_CLFE | AD_FM_MONO, AD_FM_MONO,                           AD_FM_MONO,
+    0, 0, 0, 0,
+    0, 0, 0, 0
+    // clang-format on
+};
+
 ac97_codec_t **ac97_codec             = NULL;
 int            ac97_codec_count       = 0;
 int            ac97_codec_id          = 0;
 
 static void ac97_codec_reset_ex(ac97_codec_t *dev, uint8_t flags);
+
+/* Beige: AD198x MSPLT (76h bit 13): bit 7 of these registers becomes a right
+   channel mute of its own and bit 15 mutes the left only; without it bit 7
+   reads 0 and does nothing. */
+static int
+ac97_codec_split_reg(const ac97_codec_t *dev, uint8_t reg)
+{
+    if (!(ac97_codecs[dev->model].misc_flags & AC97_AD_JACK))
+        return 0;
+    switch (reg) {
+        case 0x02:
+        case 0x04:
+        case 0x10:
+        case 0x12:
+        case 0x16:
+        case 0x18:
+        case 0x1c:
+        case 0x64: /* AD1981A/B Mixer ADC Volume */
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int
+ac97_codec_msplt(const ac97_codec_t *dev, uint8_t reg)
+{
+    return ac97_codec_split_reg(dev, reg) && (dev->regs[0x76 >> 1] & 0x2000);
+}
+
+/* Beige: the outputs the AD198x's jack sense forces to mute (AD_FM_*). */
+static uint8_t
+ac97_codec_jack_fmute(const ac97_codec_t *dev)
+{
+    if (!(ac97_codecs[dev->model].misc_flags & AC97_AD_JACK))
+        return 0;
+    const uint8_t idx = ((dev->regs[0x72 >> 1] >> 8) & 0x1c) | (dev->jacks & 0x03);
+    return (ac97_codecs[dev->model].misc_flags & AC97_AD_6CH) ? ad1980_jack_fmute[idx] : ad1981_jack_fmute[idx];
+}
 
 uint16_t
 ac97_codec_readw(ac97_codec_t *dev, uint8_t reg)
@@ -290,6 +364,15 @@ ac97_codec_readw(ac97_codec_t *dev, uint8_t reg)
         ret |= dev->regs[reg >> 1] & dev->regs[0x4c >> 1] & dev->regs[0x50 >> 1]; /* sticky inputs */
     } else {
         ret = dev->regs[reg >> 1];
+
+        if (ac97_codecs[dev->model].misc_flags & AC97_AD_JACK) {
+            if (reg == 0x72) /* JS1ST/JS0ST: the pins */
+                ret = (ret & ~0x000c) | ((dev->jacks & 0x03) << 2);
+            else if (reg == 0x62) /* EQ data: the coefficient BCA and CHS point at */
+                ret = dev->eq[(dev->regs[0x60 >> 1] >> 6) & 1][dev->regs[0x60 >> 1] & 0x3f];
+            else if (ac97_codec_split_reg(dev, reg) && !ac97_codec_msplt(dev, reg))
+                ret &= ~0x0080;
+        }
     }
 
     ac97_codec_log("AC97 Codec %d: readw(%02X) = %04X\n", dev->codec_id, reg, ret);
@@ -303,9 +386,10 @@ ac97_codec_writew(ac97_codec_t *dev, uint8_t reg, uint16_t val)
     ac97_codec_log("AC97 Codec %d: writew(%02X, %04X)\n", dev->codec_id, reg, val);
 
     reg &= 0x7e;
-    uint16_t i    = 0;
-    uint16_t prev = dev->regs[reg >> 1];
-    int      j;
+    uint16_t       i    = 0;
+    uint16_t       prev = dev->regs[reg >> 1];
+    const uint16_t wval = val;
+    int            j;
 
     /* Initial filtering by codec type. */
     if (!(ac97_codecs[dev->model].misc_flags & AC97_AUDIO) && (reg <= 0x3a))
@@ -683,6 +767,11 @@ modem_gain:
                 return;
             }
 
+            /* Beige: AD198x EQ data goes to the coefficient BCA and CHS point
+               at, only while EQM (60h bit 15) holds the equalizer off. */
+            if ((reg == 0x62) && (ac97_codecs[dev->model].misc_flags & AC97_AD_JACK) && (dev->regs[0x60 >> 1] & 0x8000))
+                dev->eq[(dev->regs[0x60 >> 1] >> 6) & 1][dev->regs[0x60 >> 1] & 0x3f] = val;
+
             /* Analog Devices sample rate generators, written with or without VRA
                (the AD1819 has none, and its drivers use these). */
             if ((ac97_codecs[dev->model].misc_flags & AC97_AD_SRG) && ((reg == 0x78) || (reg == 0x7a)))
@@ -696,6 +785,10 @@ modem_gain:
         default:
             break;
     }
+
+    /* Beige: AD198x MSPLT keeps bit 7 as the right channel's own mute. */
+    if (ac97_codec_msplt(dev, reg))
+        val |= wval & 0x0080;
 
     dev->regs[reg >> 1] = val;
 
@@ -837,10 +930,56 @@ ac97_codec_getattn(void *priv, uint8_t reg, int *l, int *r)
         hp_6db = 4;
     }
 
+    /* Beige: AD198x jack sense. The controllers' "master" is what the host
+       hears: Line_out while it plays the mixer and is not forced to mute
+       (nor turned off by LODIS); failing that the headphone output, if it
+       carries the mixer (the AD1981's always does, the AD1980's with HPSEL)
+       and is not forced to mute; else nothing. */
+    if (ac97_codecs[dev->model].misc_flags & AC97_AD_JACK) {
+        const uint8_t  fm   = ac97_codec_jack_fmute(dev);
+        const uint16_t misc = dev->regs[0x76 >> 1];
+        const int      six  = !!(ac97_codecs[dev->model].misc_flags & AC97_AD_6CH);
+        int            off  = 0;
+
+        switch (reg) {
+            case 0x02:
+                if ((fm & AD_FM_LINE) || (six && (misc & 0x0020)) ||
+                    ((ac97_codecs[dev->model].misc_flags & AC97_AD_LODIS) && (misc & 0x1000))) {
+                    if (!(fm & AD_FM_HP) && (!six || (misc & 0x0400)))
+                        reg = 0x04;
+                    else
+                        off = 1;
+                }
+                break;
+            case 0x04:
+                off = !!(fm & AD_FM_HP);
+                break;
+            case 0x06:
+                off = !!(fm & AD_FM_MONO);
+                break;
+            case 0x36:
+                off = !!(fm & AD_FM_CLFE);
+                break;
+            case 0x38: /* AD1980 surround: on the headphone pins unless HPSEL, on Line_out with LOSEL */
+                if (six)
+                    off = !((!(misc & 0x0400) && !(fm & AD_FM_HP)) || ((misc & 0x0020) && !(fm & AD_FM_LINE)));
+                break;
+            default:
+                break;
+        }
+        if (off) {
+            *l = *r = 0;
+            ac97_codec_log("AC97 Codec %d: getattn(%02X) = jack mute\n", dev->codec_id, reg);
+            return;
+        }
+    }
+
     uint16_t val = dev->regs[reg >> 1];
 
-    /* Apply full mute and powerdowns. */
-    int full_mute = (reg < 0x36);
+    /* Apply full mute and powerdowns.
+       Beige: with MSPLT, bit 15 mutes the left channel only and bit 7 the right. */
+    const int split     = ac97_codec_msplt(dev, reg);
+    int       full_mute = (reg < 0x36) && !split;
     if ((full_mute && (val & AC97_MUTE)) ||                     /* full mute */
         (dev->regs[0x26 >> 1] & 0x0e00) ||                      /* DAC powerdown */
         ((reg == 0x38) && (dev->regs[0x2a >> 1] & AC97_PRJ))) { /* surround DAC powerdown */
@@ -859,7 +998,7 @@ ac97_codec_getattn(void *priv, uint8_t reg, int *l, int *r)
         }
 
         /* Apply per-channel mute and center/LFE powerdowns where applicable. */
-        if (!full_mute) {
+        if ((reg >= 0x36) || split) {
             if ((val & AC97_MUTE_L) ||                                /* left mute */
                 ((reg == 0x36) && (dev->regs[0x2a >> 1] & AC97_PRK))) /* LFE DAC powerdown */
                 *l = 0;
@@ -964,6 +1103,10 @@ ac97_codec_init(const device_t *info)
         }
     }
 
+    /* Beige: what is plugged into the AD198x's jacks (JS0 line out, JS1 headphones). */
+    if (ac97_codecs[dev->model].misc_flags & AC97_AD_JACK)
+        dev->jacks = device_get_config_int("jacks") & 0x03;
+
     /* Initialize codec registers. */
     ac97_codec_reset(dev);
 
@@ -1023,14 +1166,54 @@ const device_t ad1881_device = {
         .config        = NULL                               \
     }
 
+/* Beige: the AD198x's jack sense pins. The host's speakers are taken as
+   plugged into the line out unless the user says otherwise. */
+static const device_config_t ad198x_config[] = {
+    // clang-format off
+    {
+        .name           = "jacks",
+        .description    = "Jacks plugged in",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "None",                    .value = 0 },
+            { .description = "Line out",                .value = 1 },
+            { .description = "Headphones",              .value = 2 },
+            { .description = "Line out and headphones", .value = 3 },
+            { .description = ""                                    }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+#define AC97_CODEC_DEVICE_JACKS(dev, dev_name, dev_internal, id) \
+    const device_t dev = {                                        \
+        .name          = dev_name,                                \
+        .internal_name = dev_internal,                            \
+        .flags         = DEVICE_AC97,                             \
+        .local         = id,                                      \
+        .init          = ac97_codec_init,                         \
+        .close         = ac97_codec_close,                        \
+        .reset         = ac97_codec_reset,                        \
+        .available     = NULL,                                    \
+        .speed_changed = NULL,                                    \
+        .force_redraw  = NULL,                                    \
+        .config        = ad198x_config                            \
+    }
+
 /* Beige */
 AC97_CODEC_DEVICE(ad1881a_device, "Analog Devices AD1881A", "ad1881a", AC97_CODEC_AD1881A);
 AC97_CODEC_DEVICE(ad1885_device, "Analog Devices AD1885", "ad1885", AC97_CODEC_AD1885);
 AC97_CODEC_DEVICE(ad1887_device, "Analog Devices AD1887", "ad1887", AC97_CODEC_AD1887);
 AC97_CODEC_DEVICE(ad1886a_device, "Analog Devices AD1886A", "ad1886a", AC97_CODEC_AD1886A);
-AC97_CODEC_DEVICE(ad1980_device, "Analog Devices AD1980", "ad1980", AC97_CODEC_AD1980);
-AC97_CODEC_DEVICE(ad1981a_device, "Analog Devices AD1981A", "ad1981a", AC97_CODEC_AD1981A);
-AC97_CODEC_DEVICE(ad1981b_device, "Analog Devices AD1981B", "ad1981b", AC97_CODEC_AD1981B);
+AC97_CODEC_DEVICE_JACKS(ad1980_device, "Analog Devices AD1980", "ad1980", AC97_CODEC_AD1980);
+AC97_CODEC_DEVICE_JACKS(ad1981a_device, "Analog Devices AD1981A", "ad1981a", AC97_CODEC_AD1981A);
+AC97_CODEC_DEVICE_JACKS(ad1981b_device, "Analog Devices AD1981B", "ad1981b", AC97_CODEC_AD1981B);
 AC97_CODEC_DEVICE(ymf743_device, "Yamaha YMF743", "ymf743", AC97_CODEC_YMF743);
 AC97_CODEC_DEVICE(ymf753_device, "Yamaha YMF753", "ymf753", AC97_CODEC_YMF753);
 

@@ -44,6 +44,9 @@
 #define AC97_AD_SRG     (1 << 20) /* Analog Devices sample rate generators: registers 78/7A, selected by 76 */
 #define AC97_AKM_RESET  (1 << 21) /* Beige: AK4540: writing 0000h to 00h does nothing, and its reset leaves 26h alone */
 #define AC97_NO_MASTER  (1 << 22) /* Beige: no register 02: the headphone output (04, +6 to -88.5 dB) is the only output (AD1887) */
+#define AC97_AD_JACK    (1 << 23) /* Beige: AD198x: jack sense 72, EQ coefficient memory 60/62, MSPLT (76 bit 13); AD1981 mute table */
+#define AC97_AD_6CH     (1 << 24) /* Beige: AD1980: its 6-channel jack sense mute table, HPSEL/LOSEL (76 bits 10/5) */
+#define AC97_AD_LODIS   (1 << 25) /* Beige: AD1980/AD1981B: LODIS (76 bit 12) */
 /* Reset bits (reset_flags), register 00. */
 #define AC97_MICPCM    (1 << 0)
 #define AC97_MODEMLINE (1 << 1)
@@ -143,6 +146,8 @@ typedef struct ac97_codec_t {
     uint16_t                *vendor_reg_pages;
     uint16_t                 gpi;
     uint16_t                 gpo;
+    uint8_t                  jacks;     /* Beige: AD198x jack sense pins: bit 0 JS0 (line out), bit 1 JS1 (headphones) */
+    uint16_t                 eq[2][64]; /* Beige: AD198x EQ coefficient memory, left/right, by BCA */
 } ac97_codec_t;
 
 extern uint16_t        ac97_codec_readw(ac97_codec_t *dev, uint8_t reg);
