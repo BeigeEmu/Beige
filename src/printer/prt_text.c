@@ -59,6 +59,7 @@
 #include <beige/path.h>
 #include <beige/plat.h>
 #include <beige/lpt.h>
+#include <beige/prt_1284.h>
 #include <beige/printer.h>
 #include <beige/prt_devs.h>
 #include "cpu.h"
@@ -131,6 +132,8 @@ typedef struct prnt_t {
     int8_t  error;
     int8_t  autofeed;
     uint8_t ctrl;
+
+    ieee1284_t *p1284; /* Beige: IEEE 1284 Device ID, when configured */
 } prnt_t;
 
 /* Dump the current page into a formatted file. */
@@ -364,6 +367,8 @@ write_data(uint8_t val, void *priv)
         return;
 
     dev->data = val;
+    if (dev->p1284 != NULL)
+        ieee1284_write_data(dev->p1284, val);
 }
 
 static void
@@ -401,6 +406,12 @@ write_ctrl(uint8_t val, void *priv)
 
     if (dev == NULL)
         return;
+
+    /* Beige: IEEE 1284 negotiation and Device ID transfers are not printing. */
+    if ((dev->p1284 != NULL) && ieee1284_write_ctrl(dev->p1284, val)) {
+        dev->ctrl = val;
+        return;
+    }
 
     /* set autofeed value */
     dev->autofeed = (val & 0x02) ? 1 : 0;
@@ -445,6 +456,9 @@ read_status(void *priv)
     const prnt_t *dev = (prnt_t *) priv;
     uint8_t       ret = 0x1f;
 
+    if ((dev->p1284 != NULL) && ieee1284_read_status(dev->p1284, &ret))
+        return ret;
+
     ret |= 0x80;
 
     if (!dev->ack)
@@ -461,6 +475,13 @@ prnt_init(const device_t *info)
 
     dev->ctrl = 0x04;
     dev->lpt  = lpt_attach(write_data, write_ctrl, strobe, read_status, NULL, NULL, NULL, dev);
+
+    /* Beige: the IEEE 1284 Device ID, for Windows' printer detection. */
+    if (device_get_config_int("ieee1284")) {
+        dev->p1284 = (ieee1284_t *) calloc(1, sizeof(ieee1284_t));
+        ieee1284_init(dev->p1284, "MFG:Generic;CMD:TEXT;MDL:Generic / Text Only;CLS:PRINTER;"
+                                  "DES:Generic Text Printer;");
+    }
 
     /* Initialize parameters. */
     reset_printer(dev);
@@ -498,6 +519,7 @@ prnt_close(void *priv)
     timer_disable(&dev->pulse_timer);
     timer_disable(&dev->timeout_timer);
 
+    free(dev->p1284);
     free(dev);
 }
 
@@ -524,6 +546,24 @@ static const device_config_t lpt_prt_text_config[] = {
 #endif
 // clang-format on
 
+// clang-format off
+/* Beige: the only option for now (paper size is not wired up). */
+static const device_config_t lpt_prt_text_1284_config[] = {
+    {
+        .name           = "ieee1284",
+        .description    = "IEEE 1284 Device ID",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+// clang-format on
+
 const device_t lpt_prt_text_device = {
     .name          = "Generic Text Printer",
     .internal_name = "text_prt",
@@ -538,6 +578,6 @@ const device_t lpt_prt_text_device = {
 #if 0
     .config        = lpt_prt_text_config
 #else
-    .config        = NULL
+    .config        = lpt_prt_text_1284_config
 #endif
 };

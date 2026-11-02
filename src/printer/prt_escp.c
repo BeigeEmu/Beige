@@ -33,6 +33,7 @@
 #include <beige/plat.h>
 #include <beige/ui.h>
 #include <beige/lpt.h>
+#include <beige/prt_1284.h>
 #include <beige/video.h>
 #include <beige/png_struct.h>
 #include <beige/printer.h>
@@ -258,6 +259,7 @@ typedef struct escp_t {
     PALETTE palcol;
 
     bool auto_lf;
+    ieee1284_t *p1284; /* Beige: IEEE 1284 Device ID, when configured */
 } escp_t;
 
 /* Codepage table, needed for ESC t ( */
@@ -2163,6 +2165,8 @@ write_data(uint8_t val, void *priv)
         return;
 
     dev->data = val;
+    if (dev->p1284 != NULL)
+        ieee1284_write_data(dev->p1284, val);
 }
 
 static void
@@ -2201,6 +2205,12 @@ write_ctrl(uint8_t val, void *priv)
 
     if (!dev)
         return;
+
+    /* Beige: IEEE 1284 negotiation and Device ID transfers are not printing. */
+    if ((dev->p1284 != NULL) && ieee1284_write_ctrl(dev->p1284, val)) {
+        dev->ctrl = val;
+        return;
+    }
 
     if (val & 0x08) { /* SELECT */
         /* select printer */
@@ -2253,6 +2263,9 @@ read_status(void *priv)
     const escp_t *dev = (escp_t *) priv;
     uint8_t ret = 0x1f;
 
+    if ((dev->p1284 != NULL) && ieee1284_read_status(dev->p1284, &ret))
+        return ret;
+
     ret |= 0x80;
 
     if (!dev->ack)
@@ -2283,11 +2296,23 @@ escp_init(const device_t *info)
 
     dev->lang = device_get_config_int("language");
 
+    /* Beige: the IEEE 1284 Device ID, for Windows' printer detection: an Epson
+       24-pin ESC/P 2 printer, or the 9-pin EX-1000. */
+    if (device_get_config_int("ieee1284")) {
+        dev->p1284 = (ieee1284_t *) calloc(1, sizeof(ieee1284_t));
+        if (dev->lang == LANG_EX1000)
+            ieee1284_init(dev->p1284, "MFG:EPSON;CMD:ESCP9;MDL:EX-1000;CLS:PRINTER;DES:EPSON EX-1000;");
+        else
+            ieee1284_init(dev->p1284, "MFG:EPSON;CMD:ESCPL2,BDC;MDL:LQ-570+;CLS:PRINTER;"
+                                      "DES:EPSON LQ-570+ ESC/P 2;");
+    }
+
     rom_get_full_path(dev->fontpath, "roms/printer/fonts/");
 
     /* Create a full pathname for the font files. */
     if (strlen(dev->fontpath) == 0) {
         ui_msgbox(MBX_ERROR, plat_get_string(STRING_ESCP_ERROR));
+        free(dev->p1284);
         free(dev);
         return(NULL);
     }
@@ -2390,6 +2415,7 @@ escp_close(void *priv)
     timer_disable(&dev->timeout_timer);
 
     FT_Done_Face(dev->fontface);
+    free(dev->p1284);
     free(dev);
 }
 
@@ -2449,6 +2475,17 @@ static const device_config_t lpt_prt_escp_config[] = {
     {
         .name           = "auto_lf",
         .description    = "Auto LF",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "ieee1284",
+        .description    = "IEEE 1284 Device ID",
         .type           = CONFIG_BINARY,
         .default_string = NULL,
         .default_int    = 0,
