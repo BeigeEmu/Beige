@@ -2209,6 +2209,20 @@ cpu_cpuid_name(const char *name, int part)
     EDX = regs[3];
 }
 
+/* Beige: the CPUID leaf 2 descriptor of a P6's L2 cache when the table entry
+   gives its size (43h 512 KB, 44h 1 MB, 45h 2 MB), else the family's own. */
+static uint8_t
+cpu_l2_descriptor(uint8_t dflt)
+{
+    if (cpu_s->cpu_flags & CPU_L2_2M)
+        return 0x45;
+    if (cpu_s->cpu_flags & CPU_L2_1M)
+        return 0x44;
+    if (cpu_s->cpu_flags & CPU_L2_512K)
+        return 0x43;
+    return dflt;
+}
+
 void
 cpu_CPUID(void)
 {
@@ -2801,10 +2815,9 @@ cpu_CPUID(void)
                                            1st-level data cache: 8 KB, 2-way set associative, 32-byte line size
                                            Data TLB: 4 MB pages, 4-way set associative, 8 entries
                                            1st-level instruction cache: 8 KB, 4-way set associative, 32-byte line size */
-                /* Beige: descriptor 43h, 512 KB, for the parts that had it (the Pentium Pro
-                   specification update's S-spec table) */
-                if (cpu_s->cpu_flags & CPU_L2_512K)
-                    EDX = (EDX & 0xffffff00) | 0x43;
+                /* Beige: descriptor 43h (512 KB) or 44h (1 MB) for the parts that had
+                   it (the Pentium Pro specification update's S-spec table) */
+                EDX = (EDX & 0xffffff00) | cpu_l2_descriptor(0x42);
             } else
                 EAX = EBX = ECX = EDX = 0;
             break;
@@ -2862,7 +2875,8 @@ cpu_CPUID(void)
                                      Data TLB: 4 KB pages, 4-way set associative, 64 entries */
                 EBX = ECX = 0;
                 if (cpu_f->package == CPU_PKG_SLOT2) /* Pentium II Xeon Drake */
-                    EDX = 0x0c040844; /* 2nd-level cache: 1 MB, 4-way set associative, 32-byte line size
+                    EDX = 0x0c040800 | cpu_l2_descriptor(0x44); /* 2nd-level cache: 1 MB unless the part says
+                                         otherwise (Beige: 512 KB or 2 MB, the Xeon specification update), 4-way set associative, 32-byte line size
                                          1st-level data cache: 16 KB, 4-way set associative, 32-byte line size
                                          Data TLB: 4 MB pages, 4-way set associative, 8 entries
                                          1st-level instruction cache: 16 KB, 4-way set associative, 32-byte line size */

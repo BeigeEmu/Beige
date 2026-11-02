@@ -7347,6 +7347,76 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    { /* Beige: the sB1 (619h) parts with 512 KB of L2, SL22X/SL2FJ and SL22Z (Pentium Pro
+         Processor Specification Update, identification table) */
+        .package       = CPU_PKG_SOCKET8,
+        .manufacturer  = "Intel",
+        .name          = "Pentium Pro (512 KB)",
+        .internal_name = "pentiumpro_512k",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "166",
+                .cpu_type           = CPU_PENTIUMPRO,
+                .fpus               = fpus_internal,
+                .rspeed             = 166666666,
+                .multi              = 2.5,
+                .voltage            = 3300,
+                .edx_reset          = 0x619,
+                .cpuid_model        = 0x619,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_512K,
+                .mem_read_cycles    = 15,
+                .mem_write_cycles   = 15,
+                .cache_read_cycles  = 7,
+                .cache_write_cycles = 7,
+                .atclk_div          = 20
+            },
+            {
+                .name               = "200",
+                .cpu_type           = CPU_PENTIUMPRO,
+                .fpus               = fpus_internal,
+                .rspeed             = 200000000,
+                .multi              = 3.0,
+                .voltage            = 3300,
+                .edx_reset          = 0x619,
+                .cpuid_model        = 0x619,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_512K,
+                .mem_read_cycles    = 18,
+                .mem_write_cycles   = 18,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 24
+            },
+            { .name = "", 0 }
+        }
+    },
+    { /* Beige: the 1 MB L2 part, SL259/SL25A, sB1 (619h) only (same table) */
+        .package       = CPU_PKG_SOCKET8,
+        .manufacturer  = "Intel",
+        .name          = "Pentium Pro (1 MB)",
+        .internal_name = "pentiumpro_1m",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "200",
+                .cpu_type           = CPU_PENTIUMPRO,
+                .fpus               = fpus_internal,
+                .rspeed             = 200000000,
+                .multi              = 3.0,
+                .voltage            = 3300,
+                .edx_reset          = 0x619,
+                .cpuid_model        = 0x619,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_1M,
+                .mem_read_cycles    = 18,
+                .mem_write_cycles   = 18,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 24
+            },
+            { .name = "", 0 }
+        }
+    },
     {
         .package       = CPU_PKG_SOCKET8,
         .manufacturer  = "Intel",
@@ -8010,7 +8080,8 @@ const cpu_family_t cpu_families[] = {
             },
             { .name = "", 0 }
         }
-    }, {
+    },
+    {
         .package       = CPU_PKG_SLOT2,
         .manufacturer  = "Intel",
         .name          = "Pentium II Xeon",
@@ -8142,10 +8213,80 @@ const cpu_family_t cpu_families[] = {
                 .rspeed             = 450000000,
                 .multi              = 4.5,
                 .voltage            = 2050,
+                .edx_reset          = 0x653, /* Beige: every 450 is B1 (Pentium II Xeon Processor Specification Update) */
+                .cpuid_model        = 0x653,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .mem_read_cycles    = 41,
+                .mem_write_cycles   = 41,
+                .cache_read_cycles  = 14,
+                .cache_write_cycles = 14,
+                .atclk_div          = 54
+            },
+            { .name = "", 0 }
+        }
+    },
+    { /* Beige: the 512 KB L2 parts, 400 (SL2RH, SL34H...) and 450 (SL2XJ, SL33T...)
+         (Pentium II Xeon Processor Specification Update, identification table) */
+        .package       = CPU_PKG_SLOT2,
+        .manufacturer  = "Intel",
+        .name          = "Pentium II Xeon (512 KB)",
+        .internal_name = "pentium2_xeon_512k",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "400",
+                .cpu_type           = CPU_PENTIUM2D,
+                .fpus               = fpus_internal,
+                .rspeed             = 400000000,
+                .multi              = 4.0,
+                .voltage            = 2050,
                 .edx_reset          = 0x652,
                 .cpuid_model        = 0x652,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_512K,
+                .mem_read_cycles    = 36,
+                .mem_write_cycles   = 36,
+                .cache_read_cycles  = 12,
+                .cache_write_cycles = 12,
+                .atclk_div          = 48
+            },
+            {
+                .name               = "450",
+                .cpu_type           = CPU_PENTIUM2D,
+                .fpus               = fpus_internal,
+                .rspeed             = 450000000,
+                .multi              = 4.5,
+                .voltage            = 2050,
+                .edx_reset          = 0x653,
+                .cpuid_model        = 0x653,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_512K,
+                .mem_read_cycles    = 41,
+                .mem_write_cycles   = 41,
+                .cache_read_cycles  = 14,
+                .cache_write_cycles = 14,
+                .atclk_div          = 54
+            },
+            { .name = "", 0 }
+        }
+    },
+    { /* Beige: the 2 MB L2 parts, 450 only (SL2XL, SL33V; same table) */
+        .package       = CPU_PKG_SLOT2,
+        .manufacturer  = "Intel",
+        .name          = "Pentium II Xeon (2 MB)",
+        .internal_name = "pentium2_xeon_2m",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "450",
+                .cpu_type           = CPU_PENTIUM2D,
+                .fpus               = fpus_internal,
+                .rspeed             = 450000000,
+                .multi              = 4.5,
+                .voltage            = 2050,
+                .edx_reset          = 0x653,
+                .cpuid_model        = 0x653,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_2M,
                 .mem_read_cycles    = 41,
                 .mem_write_cycles   = 41,
                 .cache_read_cycles  = 14,
