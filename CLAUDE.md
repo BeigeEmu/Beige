@@ -7,6 +7,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (an old `86box.cfg` is not read), guest-visible hardware IDs (`BEIGE` disks, CD-ROMs...), the exe
   `Beige.exe` -- but for copyright lines and credit to 86Box. Upstream is no longer merged
   (sync-upstream.yml is gone; the last merge was 86Box@00341f173, 2026-10-28): port fixes by hand.
+  2026-11-02: the PRs merged upstream up to 86Box PR 8670 (2026-11-01) were cherry-picked
+  (`git cherry-pick -m 1 -x`), all but 8581/8594/8602/8654 (386EX boards), 8616/8626/8631/8646/8670
+  (memory viewer), 8615 (GDB stub), 8584 (automation views) and 8601 (Celeron 450A); upstream's
+  direct (non-PR) commits after 00341f173 were not taken. Plus Cacodemon345's open PR 8539
+  (Machine > Advanced Search, `qt_machinesearch.cpp`; `MACHINE_APIC`).
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `Xeon3D/Beige`.
 
@@ -43,7 +48,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   I/O base/limit registers, I/O routed by each function's decode, IREQ = OR of the functions),
   CIS with LONGLINK_MFC chains (Windows 9x's ID walk follows function 0's chain); its LAN is
   `net_3c509b.c`'s `threec562_lan_device`, its modem the modem engine on a detached
-  16550 (`serial_init_detached()`, no COM slot) opened with `char_modem_attach()` (its own
+  16550 (`serial_init_detached()`, no COM slot; after `char_modem_attach()` on its `char_port`,
+  `serial_attach_detached()` makes that the UART's backend -- upstream's serial split, PR 8659) opened with `char_modem_attach()` (its own
   `char_modem_model_t`, label "PC Card A/B") in the card's device context, so its line is saved in
   the card's section. Verified in Win98 (NET3C562.INF + MDMGATEW.INF, ping, ATI over ReadFile); caveat:
   Windows tends to give its modem COM4 at 2E8h, which the S3 cards' 8514/A register shadows
@@ -439,7 +445,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   stay hard (the UARTs/ports are made at the hard reset).
 - Status bar icon order (Preferences > Status bar, `qt_preferencesstatusbar.cpp`: a list of the icon groups --
   Sound Canvas, cassette, cartridges, floppy, CD-ROM, removable disk, MO, tape, network, hard
-  disks, PC Card, USB, modems, sound, dynarec -- drag or Move up/down, Default order): saved as
+  disks, PC Card, USB, modems, board LEDs (upstream's `board_led_device`), sound, dynarec -- drag or Move up/down, Default order): saved as
   `status_icon_order` (comma-separated keys from `MachineStatus::iconGroups()`, blank = default;
   unknown keys dropped, missing groups follow in default order) with the other emulator
   preferences; `MachineStatus::refresh()` collects each group's widgets, then adds them in
