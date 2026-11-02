@@ -1539,6 +1539,49 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    { /* Beige: the B0/B1 steppings of 1986-87, ID 0303h (Intel386 DX data sheet, Table 5-10) */
+        .package       = CPU_PKG_386DX | CPU_PKG_386DX_DESKPRO386,
+        .manufacturer  = "Intel",
+        .name          = "i386DX (B1)",
+        .internal_name = "i386dx_b1",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "16",
+                .cpu_type           = CPU_386DX,
+                .fpus               = fpus_80286_80386,
+                .rspeed             = 16000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x0303,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 3,
+                .mem_write_cycles   = 3,
+                .cache_read_cycles  = 2,
+                .cache_write_cycles = 2,
+                .atclk_div          = 2
+            },
+            {
+                .name               = "20",
+                .cpu_type           = CPU_386DX,
+                .fpus               = fpus_80386,
+                .rspeed             = 20000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x0303,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 4,
+                .mem_write_cycles   = 4,
+                .cache_read_cycles  = 2,
+                .cache_write_cycles = 2,
+                .atclk_div          = 3
+            },
+            { .name = "", 0 }
+        }
+    },
     {
         .package       = CPU_PKG_386DX_DESKPRO386,
         .manufacturer  = "Cyrix",
