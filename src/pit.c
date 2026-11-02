@@ -1065,6 +1065,10 @@ ctr_load(ctr_t *ctr)
 static __inline void
 ctr_latch_status(ctr_t *ctr)
 {
+    /* Beige: 8254 datasheet, read-back command: a status latch while one is
+       still unread is ignored -- the first one is what gets read. */
+    if (ctr->do_read_status)
+        return;
     ctr->read_status    = (ctr->ctrl & 0x3f) | (ctr->out ? 0x80 : 0) | (ctr->null_count ? 0x40 : 0);
     ctr->do_read_status = 1;
 }
@@ -1268,14 +1272,14 @@ pit_write(uint16_t addr, uint8_t val, void *priv)
 
             if (t == 3) {
                 if (dev->flags & PIT_8254) {
-                    /* This is 8254-only. */
+                    /* This is 8254-only. Beige: a count still latched and
+                       unread keeps that count (8254 datasheet: all but the
+                       first latch are ignored). */
                     if (!(val & 0x20)) {
-                        if (val & 2)
-                            ctr_latch_count(&dev->counters[0]);
-                        if (val & 4)
-                            ctr_latch_count(&dev->counters[1]);
-                        if (val & 8)
-                            ctr_latch_count(&dev->counters[2]);
+                        for (int i = 0; i < 3; i++) {
+                            if ((val & (2 << i)) && !dev->counters[i].latched)
+                                ctr_latch_count(&dev->counters[i]);
+                        }
                         if ((dev->flags & (PIT_8254 | PIT_EXT_IO))) {
                             pit_log("PIT %i: Initiated readback command\n", t);
                         }
@@ -1294,7 +1298,10 @@ pit_write(uint16_t addr, uint8_t val, void *priv)
                 ctr       = &dev->counters[t];
 
                 if (!(dev->ctrl & 0x30)) {
-                    ctr_latch_count(ctr);
+                    /* Beige: on the 8254 a second Counter Latch Command
+                       before the count is read is ignored. */
+                    if (!(dev->flags & PIT_8254) || !ctr->latched)
+                        ctr_latch_count(ctr);
                     if ((dev->flags & (PIT_8254 | PIT_EXT_IO))) {
                         pit_log("PIT %i: Initiated latched read, %i bytes latched\n",
                             t, ctr->latched);
@@ -1314,6 +1321,13 @@ pit_write(uint16_t addr, uint8_t val, void *priv)
                             pit_log("PIT %i: Reload while counter is latched\n", t);
                         }
                         ctr->rl--;
+                    }
+                    /* Beige: on the 8254 a control word resets the counter's
+                       control logic, a latched count or status included --
+                       with a second latch ignored, a stale one would stay. */
+                    if (dev->flags & PIT_8254) {
+                        ctr->latched        = 0;
+                        ctr->do_read_status = 0;
                     }
 
                     if ((dev->flags & (PIT_8254 | PIT_EXT_IO))) {
@@ -1441,8 +1455,11 @@ pit_read(uint16_t addr, void *priv)
 
     switch (addr & 3) {
         case 3: /* Control. */
-            /* This is 8254-only, 8253 returns 0x00. */
-            ret = (dev->flags & PIT_8254) ? dev->ctrl : 0x00;
+            /* Beige: the 8254's control word register is write-only -- a
+               read of A1/A0 = 11 is a no-operation with the data bus
+               3-stated (8254 datasheet, Figure 14), so it floats (FFh).
+               The 8253 keeps the old 00h. */
+            ret = (dev->flags & PIT_8254) ? 0xff : 0x00;
             break;
 
         case 0:
