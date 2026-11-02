@@ -473,6 +473,8 @@ voodoo_rush_readl(voodoo_rush_t *rush, uint32_t addr, int vsync)
 
     /* Reads spread the registers over pages: the register is in 19:12. */
     reg = (addr >> 12) & 0xff;
+    if (!voodoo->voodoo_busy && !FIFO_EMPTY)
+        voodoo_wake_fifo_thread(voodoo);
     switch (reg) {
         case R_STATUS:
             ret = voodoo_rush_status(rush, vsync);
@@ -623,6 +625,13 @@ voodoo_rush_busy(voodoo_rush_t *rush)
     voodoo_t *voodoo  = rush->voodoo;
     const int written = voodoo->cmd_written + voodoo->cmd_written_fifo + voodoo->cmd_written_fifo_2;
 
+    /* Whoever polls the 3D chip, through PUMA or the 2D chip's status
+       registers, keeps its FIFO thread going: queued writes need not end
+       with a command, and the thread may have gone to sleep just as the
+       last of them came in. */
+    if (!voodoo->voodoo_busy && !FIFO_EMPTY)
+        voodoo_wake_fifo_thread(voodoo);
+
     return (written - voodoo->cmd_read) || !FIFO_EMPTY || voodoo->voodoo_busy || RENDER_VOODOO_BUSY(voodoo, 0) ||
            ((voodoo->render_threads >= 2) && RENDER_VOODOO_BUSY(voodoo, 1)) ||
            ((voodoo->render_threads == 4) && (RENDER_VOODOO_BUSY(voodoo, 2) || RENDER_VOODOO_BUSY(voodoo, 3))) ||
@@ -749,4 +758,8 @@ voodoo_rush_debug(voodoo_rush_t *rush, const char *args)
     pclog("Voodoo Rush: swaps %u pending %i count %i fifo %i packet %i pixels in %u out %u\n", voodoo->rush_swaps,
           voodoo->swap_pending, voodoo->swap_count, (int) FIFO_ENTRIES, rush->pk_state, voodoo->fbiPixelsIn,
           voodoo->fbiPixelsOut);
+    pclog("Voodoo Rush: busy %i render %i %i written %i read %i, next entry %08X %08X\n", voodoo->voodoo_busy,
+          RENDER_VOODOO_BUSY(voodoo, 0), (voodoo->render_threads >= 2) ? RENDER_VOODOO_BUSY(voodoo, 1) : 0,
+          (int) (voodoo->cmd_written + voodoo->cmd_written_fifo + voodoo->cmd_written_fifo_2), (int) voodoo->cmd_read,
+          voodoo->fifo[voodoo->fifo_read_idx & FIFO_MASK].addr_type, voodoo->fifo[voodoo->fifo_read_idx & FIFO_MASK].val);
 }

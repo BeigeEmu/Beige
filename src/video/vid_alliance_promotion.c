@@ -103,6 +103,8 @@ typedef struct pm_t {
     voodoo_rush_t *rush;
     uint32_t       rush_swaps; /* its swaps seen at the last vsync */
     int            tile_frame; /* the buffer the tile sequence shows */
+    int            desktop_swap; /* XR1FC bit 21: 0 idle, 1 waiting for vsync, 2 done */
+    uint32_t       vsyncs;
 
     uint8_t sr[0x40]; /* SR08 and up */
     uint8_t cr[0x40]; /* CR19 and up */
@@ -1254,10 +1256,14 @@ pm_xr_read(pm_t *pm, uint32_t addr)
                 ret |= 0x08;
             break;
         case XR_STATUS + 2:
-            /* The DDC lines: bit 16 SDA, bit 17 SCL. Bit 22: a 3D swap
-               pending, bit 23: the 3D engine busy (Voodoo Rush). */
+            /* The DDC lines: bit 16 SDA, bit 17 SCL. Voodoo Rush: bit 21
+               swap completed on the desktop (a start address taken at
+               vsync; the Rush's DirectDraw flips with it), 22 swap pending
+               on the tiles, 23 the 3D engine busy. */
             ret = (i2c_gpio_get_sda(pm->i2c) ? 0x01 : 0x00) | (i2c_gpio_get_scl(pm->i2c) ? 0x02 : 0x00);
             if (pm->rush) {
+                if (pm->desktop_swap == 2)
+                    ret |= 0x20;
                 if (voodoo_rush_swap_pending(pm->rush))
                     ret |= 0x40;
                 if (voodoo_rush_busy(pm->rush))
@@ -1386,6 +1392,12 @@ pm_xr_write(pm_t *pm, uint32_t addr, uint8_t val)
         case 0x200 ... 0x2bf:
             if (pm->chip >= PM_AT3D)
                 pm_update_overlay(pm);
+            break;
+        case 0x1fc ... 0x1fe:
+            /* A write clears "swap completed on desktop" until the next
+               vsync takes the new start address (Voodoo Rush: its
+               DirectDraw flip writes 0, the start address, then polls). */
+            pm->desktop_swap = 1;
             break;
         case 0x1ff:
             /* Abort. */
@@ -2254,7 +2266,8 @@ pm_debug_hook(const char *args)
             args++;
         if (pm->rush)
             voodoo_rush_debug(pm->rush, args);
-        pclog("PM: tile frame %i XR8E %04X\n", pm->tile_frame, pm_xr16(pm, 0x8e));
+        pclog("PM: tile frame %i XR8E %04X desktop swap %i vsyncs %u\n", pm->tile_frame, pm_xr16(pm, 0x8e),
+              pm->desktop_swap, pm->vsyncs);
         return;
     }
 
@@ -2285,7 +2298,7 @@ pm_debug_hook(const char *args)
     pclog("PM: cursor ena %i x %i y %i xoff %i yoff %i addr %06X latch ena %i y %i draw %p\n",
           svga->hwcursor.ena, svga->hwcursor.x, svga->hwcursor.y, svga->hwcursor.xoff, svga->hwcursor.yoff,
           svga->hwcursor.addr, svga->hwcursor_latch.ena, svga->hwcursor_latch.y, (void *) svga->hwcursor_draw);
-    for (int row = 0; row < 0x200; row += 0x20) {
+    for (int row = 0; row < ((pm->chip >= PM_AT3D) ? 0x2c0 : 0x200); row += 0x20) {
         n = 0;
         for (int i = row; i < row + 0x20; i++)
             n += sprintf(line + n, "%02X", pm->xr[i]);
@@ -2315,6 +2328,11 @@ pm_vsync_callback(svga_t *svga)
         pm_update_overlay(pm);
     }
     pm->rush_swaps = swaps;
+    pm->vsyncs++;
+    if (pm->desktop_swap == 1) {
+        pm->desktop_swap = 2;
+        pm_log("PM: desktop swap done at vc %i, start %06X\n", svga->vc, svga->memaddr_latch);
+    }
     if (pm->xr[0xdb] & 0x04)
         svga->fullchange = svga->monitor->mon_changeframecount;
 }
@@ -2327,6 +2345,7 @@ pm_reset_state(pm_t *pm)
     memset(pm->xr, 0, sizeof(pm->xr));
     pm->xr[XR_PIN_IFACE] = 0x01; /* PCI bus */
     pm->tile_frame       = 0;
+    pm->desktop_swap     = 0;
     pm_update_banks(pm);
     /* The BIOS sizes memory before its first mode set and needs writes to
        land: start with all bits of the bit mask enabled. */
