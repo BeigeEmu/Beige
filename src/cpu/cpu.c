@@ -2237,6 +2237,78 @@ cpu_l2_descriptor(uint8_t dflt)
     return dflt;
 }
 
+/* Beige: the P6 BIOS update (PPro BIOS Writer's Guide v2.0, chapter 8).
+   A real processor decrypts and checks the update data itself; here an
+   update is taken when its 48-byte header (at the linear address in EAX,
+   less 48) has header version 1 and loader revision 1, names this CPU's
+   CPUID signature (and, from the Deschutes on, its platform ID among its
+   processor flags, when it has any) and its 512 double words sum to zero.
+   Its Update Revision is then what CPUID deposits in MSR 8Bh, until the
+   next hard reset. */
+static int
+p6_update_readl(uint32_t lin, uint32_t *val)
+{
+    uint64_t phys = lin;
+
+    if (cr0 >> 31) {
+        phys = mmutranslate_noabrt(lin, 0);
+        if (phys == 0xffffffffffffffffULL)
+            return 0;
+    }
+    *val = mem_readl_phys((uint32_t) phys);
+    return 1;
+}
+
+static void
+p6_bios_update_trigger(uint32_t data)
+{
+    const uint32_t hdr = data - 48;
+    uint32_t       w[12];
+    uint32_t       sum = 0;
+    uint32_t       val;
+
+    for (uint32_t i = 0; i < 512; i++) {
+        if (!p6_update_readl(hdr + (i << 2), &val))
+            return;
+        if (i < 12)
+            w[i] = val;
+        sum += val;
+    }
+
+    /* Header version, processor signature, checksum, loader revision. */
+    if ((w[0] != 1) || (w[3] != CPUID) || (sum != 0) || (w[5] != 1))
+        return;
+
+    /* Processor flags (offset 24), from the processors with a platform ID
+       in MSR 17h bits 52:50. */
+    if ((cpu_s->cpu_type >= CPU_PENTIUM2D) && w[6]) {
+        uint32_t platform = 0;
+
+        if (cpu_f->package == CPU_PKG_SLOT2)
+            platform = 2;
+        else if (cpu_f->package == CPU_PKG_SOCKET370)
+            platform = 4;
+        if (!(w[6] & (1 << platform)))
+            return;
+    }
+
+    msr.bios_update_rev    = w[1];
+    msr.bios_update_loaded = 1;
+}
+
+/* What CPUID leaf 1 leaves in MSR 8Bh (BIOS_SIGN). With no update loaded a
+   real processor leaves it as it was (0 after the usual preload); Beige
+   reports a non-zero revision then, which keeps BIOSes from complaining
+   that no update is loaded (86Box 8f2585140). */
+static void
+p6_cpuid_bios_sign(void)
+{
+    if (msr.bios_update_loaded)
+        msr.bbl_cr_dx[3] = (msr.bbl_cr_dx[3] & 0xffffffffULL) | ((uint64_t) msr.bios_update_rev << 32);
+    else
+        msr.bbl_cr_dx[3] = 0xffffffff00000000ULL;
+}
+
 void
 cpu_CPUID(void)
 {
@@ -2815,11 +2887,9 @@ cpu_CPUID(void)
                 ECX = 0;
                 EDX       = CPUID_FPU | CPUID_VME | CPUID_DE | CPUID_PSE | CPUID_TSC | CPUID_MSR | CPUID_PAE | CPUID_MCE | CPUID_CMPXCHG8B | CPUID_MTRR | CPUID_PGE | CPUID_MCA | CPUID_SEP | CPUID_CMOV;
                 EDX       = cpu_cpuid_apic_probe_flags(EDX);
-                /*
-                   Return anything non-zero in bits 32-63 of the BIOS signature MSR
-                   to indicate there has been an update.
-                 */
-                msr.bbl_cr_dx[3] = 0xffffffff00000000ULL;
+                /* Beige: the loaded update's revision, or the non-zero
+                   stand-in when there is none. */
+                p6_cpuid_bios_sign();
             } else if (EAX == 2) {
                 EAX = 0x03020101; /* Instruction TLB: 4 KB pages, 4-way set associative, 32 entries
                                      Instruction TLB: 4 MB pages, fully associative, 2 entries
@@ -2848,11 +2918,9 @@ cpu_CPUID(void)
                 ECX = 0;
                 EDX       = CPUID_FPU | CPUID_VME | CPUID_DE | CPUID_PSE | CPUID_TSC | CPUID_MSR | CPUID_PAE | CPUID_MCE | CPUID_CMPXCHG8B | CPUID_MMX | CPUID_MTRR | CPUID_PGE | CPUID_MCA | CPUID_SEP | CPUID_CMOV;
                 EDX       = cpu_cpuid_apic_probe_flags(EDX);
-                /*
-                   Return anything non-zero in bits 32-63 of the BIOS signature MSR
-                   to indicate there has been an update.
-                 */
-                msr.bbl_cr_dx[3] = 0xffffffff00000000ULL;
+                /* Beige: the loaded update's revision, or the non-zero
+                   stand-in when there is none. */
+                p6_cpuid_bios_sign();
             } else if (EAX == 2) {
                 EAX = 0x03020101; /* Instruction TLB: 4 KB pages, 4-way set associative, 32 entries
                                      Instruction TLB: 4 MB pages, fully associative, 2 entries
@@ -2878,11 +2946,9 @@ cpu_CPUID(void)
                 ECX = 0;
                 EDX       = CPUID_FPU | CPUID_VME | CPUID_DE | CPUID_PSE | CPUID_TSC | CPUID_MSR | CPUID_PAE | CPUID_MCE | CPUID_CMPXCHG8B | CPUID_MMX | CPUID_MTRR | CPUID_PGE | CPUID_MCA | CPUID_SEP | CPUID_FXSR | CPUID_CMOV | CPUID_PAT | CPUID_PSE36;
                 EDX       = cpu_cpuid_apic_probe_flags(EDX);
-                /*
-                   Return anything non-zero in bits 32-63 of the BIOS signature MSR
-                   to indicate there has been an update.
-                 */
-                msr.bbl_cr_dx[3] = 0xffffffff00000000ULL;
+                /* Beige: the loaded update's revision, or the non-zero
+                   stand-in when there is none. */
+                p6_cpuid_bios_sign();
             } else if (EAX == 2) {
                 EAX = 0x03020101; /* Instruction TLB: 4 KB pages, 4-way set associative, 32 entries
                                      Instruction TLB: 4 MB pages, fully associative, 2 entries
@@ -4555,6 +4621,8 @@ pentium_invalid_wrmsr:
                 /* BIOS_UPDT_TRIG - BIOS Update Trigger */
                 case 0x79:
                     msr.bios_updt = EAX | ((uint64_t) EDX << 32);
+                    /* Beige: the BIOS Update Trigger loads the update at EAX. */
+                    p6_bios_update_trigger(EAX);
                     break;
                 /* BBL_CR_D0 ... BBL_CR_D3 - Chunk 0..3 Data Register
                    8Bh: BIOS_SIGN - BIOS Update Signature */

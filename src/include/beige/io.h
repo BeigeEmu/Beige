@@ -129,5 +129,9 @@ extern void  io_trap_remove(void *handle);
    a claimed read returns FFh. A NULL claim removes the port's claim. */
 extern void  io_set_claim(uint16_t port, int (*claim)(uint16_t port, uint8_t write, uint8_t val, void *priv),
                           void *priv);
+/* Beige: called from a claim function that returns 1 for a read, gives the
+   value that read returns instead of the floating FFh (an OHCI's emulated
+   60h/64h, OHCI Appendix B). */
+extern void  io_claim_read_value(uint8_t val);
 
 #endif /*EMU_IO_H*/

@@ -30,6 +30,12 @@ extern uint32_t fake_mmio_base;
 
 /* ports 60h/64h as the CPU reaches them: returns 1 for a trapped cycle (kept from the KBC) */
 int fake_port_access(uint16_t port, int write, uint8_t val);
+/* a read of 60h/64h: the claim's value, FFh if it gave none, -1 if not claimed */
+int fake_port_read(uint16_t port);
+/* ISA IRQ lines raised through picint_common() (bit n = IRQ n) */
+extern uint16_t fake_pic_lines;
+/* the keyboard controller's IRQ gate (kbc_at.c) */
+extern int (*kbc_at_irq_gate)(uint16_t mask, int set);
 
 /* frame timers: every controller's, in the order they were added */
 void fake_frames(int n);

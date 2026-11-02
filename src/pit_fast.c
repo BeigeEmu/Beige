@@ -410,19 +410,28 @@ pitf_over(ctrf_t *ctr, void *priv)
 static __inline void
 pitf_ctr_latch_count(ctrf_t *ctr)
 {
+    /* Beige: a latch while a latched count is still unread is ignored
+       (8254 datasheet), and the count is read in the counter's own format:
+       forcing rm to 3 left an LSB-only or MSB-only counter reading two
+       bytes from then on. */
+    if (ctr->latched)
+        return;
     ctr->rl = pitf_read_timer(ctr);
 #if 0
     pclog("Timer latch %f %04X %04X\n",pit->c[0],pit->rl[0],pit->l[0]);
     pit->ctrl |= 0x30;
 #endif
     ctr->rereadlatch = 0;
-    ctr->rm          = 3;
+    ctr->rm          = ((ctr->ctrl & 0x30) == 0x30 || !(ctr->ctrl & 0x30)) ? 3 : ((ctr->ctrl >> 4) & 3);
     ctr->latched     = 1;
 }
 
 static __inline void
 pitf_ctr_latch_status(ctrf_t *ctr)
 {
+    /* Beige: a status latch while one is unread is ignored (8254). */
+    if (ctr->do_read_status)
+        return;
     ctr->read_status    = (ctr->ctrl & 0x3f) | (ctr->out ? 0x80 : 0);
     ctr->do_read_status = 1;
 }
@@ -490,6 +499,10 @@ pitf_write(uint16_t addr, uint8_t val, void *priv)
                     else
                         pitf_ctr_set_out(ctr, 1, dev);
                     ctr->disabled = 1;
+                    /* Beige: a control word resets the counter's control
+                       logic, a latched count or status included (8254). */
+                    ctr->latched        = 0;
+                    ctr->do_read_status = 0;
 
                     pit_fast_log("PIT %i: M = %i, RM/WM = %i, Out = %i\n", t, ctr->m, ctr->rm, ctr->out);
                 }
@@ -582,8 +595,9 @@ pitf_read(uint16_t addr, void *priv)
 
     switch (addr & 3) {
         case 3: /* Control. */
-            /* This is 8254-only, 8253 returns 0x00. */
-            ret = (dev->flags & PIT_8254) ? dev->ctrl : 0x00;
+            /* Beige: write-only on the 8254 -- a read 3-states the bus
+               (8254 datasheet, Figure 14), so it floats. The 8253 keeps 00h. */
+            ret = (dev->flags & PIT_8254) ? 0xff : 0x00;
             break;
 
         case 0:

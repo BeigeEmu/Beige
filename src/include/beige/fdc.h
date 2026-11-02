@@ -152,6 +152,7 @@ typedef struct fdc_t {
     uint8_t res_end;    /* Beige: the last result's index, 0 = 10 */
     uint8_t pd_mode;    /* Beige: the POWERDOWN MODE byte (82078 SAVE) */
     uint8_t drive_spec[4]; /* Beige: the 82078's DRIVE SPECIFICATION */
+    uint8_t format_write;  /* Beige: the 82078's FORMAT AND WRITE (ADh/EDh) is running */
     uint16_t eot[4];
     uint8_t rwc[4];
 
@@ -247,6 +248,7 @@ extern int         fdc_get_gap(fdc_t *fdc);
 extern int         fdc_get_gap2(fdc_t *fdc, int drive);
 extern int         fdc_get_dtl(fdc_t *fdc);
 extern int         fdc_get_format_sectors(fdc_t *fdc);
+extern int         fdc_get_format_write(fdc_t *fdc);
 extern uint8_t     fdc_get_swwp(fdc_t *fdc);
 extern void        fdc_set_swwp(fdc_t *fdc, uint8_t new_swwp);
 extern uint8_t     fdc_get_diswr(fdc_t *fdc);

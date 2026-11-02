@@ -51,6 +51,9 @@
 #include <beige/plat_unused.h>
 #include <beige/usb.h>
 #include <beige/usb_next.h>
+#include <beige/io.h>
+#include <beige/pic.h>
+#include <beige/keyboard.h>
 
 /* Operational registers (OpenHCI 1.0a s7). */
 #define REG_REVISION       0x000
@@ -141,11 +144,16 @@
 #define HCE_EE             0x00000001
 #define HCE_EI             0x00000002
 #define HCE_CP             0x00000004
+#define HCE_IRQEN          0x00000008
 #define HCE_EXTIRQEN       0x00000010
+#define HCE_GA20SEQ        0x00000020
 #define HCE_IRQ1ACT        0x00000040
 #define HCE_IRQ12ACT       0x00000080
+#define HCE_A20STATE       0x00000100
 #define HCES_OUTFULL       0x01
 #define HCES_INFULL        0x02
+#define HCES_CMDDATA       0x08
+#define HCES_AUXOUTFULL    0x20
 
 /* Endpoint descriptor (s4.2) and transfer descriptors (s4.3). */
 #define ED_D               0x00001800
@@ -227,6 +235,10 @@ struct ohci_t {
 
     uint32_t hce_control;
     uint8_t  hce_input, hce_output, hce_status;
+    uint8_t  hce_sync;      /* the frame-synchronous emulation interrupt, latched */
+    uint8_t  hce_claiming;  /* 60h/64h are claimed (EmulationEnable) */
+    uint8_t  hce_irq_out;   /* our IRQ1 (1) or IRQ12 (2) output, 0 none */
+    uint32_t kbc_lines;     /* the KBC's IRQ1/IRQ12 as last seen (HCE_IRQ1ACT/12ACT) */
 
     mem_mapping_t mmio;
     uint32_t      mem_base;
@@ -236,17 +248,42 @@ struct ohci_t {
 
 /* ------------------------------------------------------- INT and SMI --- */
 
+static void legacy_update(ohci_t *dev);
+
+/* The emulation interrupt (Appendix B, "Emulation Interrupt Decode"): the
+   asynchronous condition at once, the synchronous one (EmulationEnable,
+   CharacterPending, OutputFull clear) once a frame boundary latched it,
+   until it goes false. */
+static int
+emulation_irq(ohci_t *dev)
+{
+    uint32_t ctl = dev->hce_control;
+
+    if (!((ctl & HCE_EE) && (ctl & HCE_CP) && !(dev->hce_status & HCES_OUTFULL)))
+        dev->hce_sync = 0;
+    if ((ctl & HCE_EE) && (dev->hce_status & HCES_INFULL))
+        return 1;
+    if ((ctl & HCE_EXTIRQEN) && (ctl & (HCE_IRQ1ACT | HCE_IRQ12ACT)))
+        return 1;
+    return dev->hce_sync;
+}
+
 /* An enabled status with MasterInterruptEnable requests an interrupt: on INT
    with InterruptRouting clear, on SMI with it set; OwnershipChange always
-   goes to SMI (s6.5).  With PCI Memory Access off both stay inactive. */
+   goes to SMI (s6.5).  With PCI Memory Access off both stay inactive.  The
+   legacy support's emulation interrupt is steered the same way (Appendix B),
+   and also stays inactive without Memory Access. */
 static void
 ohci_update_irq(ohci_t *dev)
 {
     uint32_t pending = (dev->mem_access && (dev->inten & INT_MIE)) ? (dev->intsts & dev->inten & INT_ALL) : 0;
-    uint8_t  req     = !!(pending & ~INT_OC);
+    uint8_t  emu     = emulation_irq(dev) && dev->mem_access;
+    uint8_t  req     = !!(pending & ~INT_OC) || emu;
     uint8_t  ir      = !!(dev->control & CTL_IR);
     uint8_t  int_lvl = req && !ir;
     uint8_t  smi_lvl = (req && ir) || !!(pending & INT_OC);
+
+    legacy_update(dev);
 
     if (int_lvl != dev->int_level) {
         dev->int_level = int_lvl;
@@ -1071,6 +1108,14 @@ frame_boundary(void *priv)
     if (dev->root)
         usbn_apply(dev);
 
+    /* The synchronous emulation interrupt is sampled at the frame boundary
+       (Appendix B). */
+    if ((dev->hce_control & HCE_EE) && (dev->hce_control & HCE_CP) &&
+        !(dev->hce_status & HCES_OUTFULL) && !dev->hce_sync) {
+        dev->hce_sync = 1;
+        ohci_update_irq(dev);
+    }
+
     if (!dev->frame_running) {
         timer_on_auto(&dev->frame_timer, 1000.0);
         return;
@@ -1186,6 +1231,119 @@ control_write(ohci_t *dev, uint32_t val)
         }
         if ((old & CTL_HCFS) == HCFS_RESET)
             rh_detect_all(dev);
+    }
+}
+
+/* ---------------------------------------------------- legacy support --- */
+
+/* OHCI 1.0a Appendix B. With EmulationEnable the controller decodes 60h and
+   64h itself (io_set_claim(): the keyboard controller never sees them) through
+   HceInput/HceOutput/HceStatus (Table B-3), and drives IRQ1/IRQ12 from
+   OutputFull/AuxOutputFull while IRQEn is set. With ExternalIRQEn the
+   keyboard controller's IRQ1/IRQ12 are held at the controller
+   (kbc_at_irq_gate): a rising one sets IRQ1Active/IRQ12Active and is an
+   emulation interrupt instead. One controller at a time holds the gate. */
+static ohci_t *ohci_kbc_gate_hc = NULL;
+
+static int
+legacy_claim(uint16_t port, uint8_t write, uint8_t val, void *priv)
+{
+    ohci_t *dev = (ohci_t *) priv;
+
+    if (!(dev->hce_control & HCE_EE) || ((port != 0x60) && (port != 0x64)))
+        return 0;
+
+    if (!write) {
+        if (port == 0x60) {
+            io_claim_read_value(dev->hce_output);
+            dev->hce_status &= ~HCES_OUTFULL;
+        } else
+            io_claim_read_value(dev->hce_status);
+    } else {
+        dev->hce_input = val;
+        if (port == 0x60) {
+            /* In a Gate A20 sequence only a write that would change A20
+               asks for the SMM code. */
+            if (!(dev->hce_control & HCE_GA20SEQ) ||
+                (!!(val & 0x02) != !!(dev->hce_control & HCE_A20STATE)))
+                dev->hce_status |= HCES_INFULL;
+            dev->hce_status &= ~HCES_CMDDATA;
+        } else {
+            if (val == 0xd1)
+                dev->hce_control |= HCE_GA20SEQ;
+            else {
+                /* FFh ends a Gate A20 sequence quietly; anything else, and
+                   FFh outside one, is a command for the SMM code. */
+                if (!((dev->hce_control & HCE_GA20SEQ) && (val == 0xff)))
+                    dev->hce_status |= HCES_INFULL;
+                dev->hce_control &= ~HCE_GA20SEQ;
+            }
+            dev->hce_status |= HCES_CMDDATA;
+        }
+    }
+
+    ohci_update_irq(dev);
+    return 1;
+}
+
+static int
+legacy_kbc_gate(uint16_t mask, int set)
+{
+    ohci_t  *dev = ohci_kbc_gate_hc;
+    uint32_t act = 0;
+
+    if (dev == NULL)
+        return 0;
+    if (mask & (1 << 1))
+        act |= HCE_IRQ1ACT;
+    if (mask & (1 << 12))
+        act |= HCE_IRQ12ACT;
+    if (!act)
+        return 0;
+
+    if (set) {
+        dev->hce_control |= act & ~dev->kbc_lines;   /* a positive transition */
+        dev->kbc_lines |= act;
+    } else
+        dev->kbc_lines &= ~act;
+
+    ohci_update_irq(dev);
+    return 1;
+}
+
+/* The claims, the gate and our IRQ1/IRQ12 output follow HceControl and
+   HceStatus; run after every change to them (from ohci_update_irq()). */
+static void
+legacy_update(ohci_t *dev)
+{
+    const uint8_t claim = !!(dev->hce_control & HCE_EE);
+    const int     gate  = !!(dev->hce_control & HCE_EXTIRQEN);
+    uint8_t       out   = 0;
+
+    if (claim != dev->hce_claiming) {
+        dev->hce_claiming = claim;
+        io_set_claim(0x60, claim ? legacy_claim : NULL, dev);
+        io_set_claim(0x64, claim ? legacy_claim : NULL, dev);
+    }
+
+    if (gate && (ohci_kbc_gate_hc == NULL)) {
+        ohci_kbc_gate_hc = dev;
+        dev->kbc_lines   = 0;
+        kbc_at_irq_gate  = legacy_kbc_gate;
+    } else if (!gate && (ohci_kbc_gate_hc == dev)) {
+        ohci_kbc_gate_hc = NULL;
+        kbc_at_irq_gate  = NULL;
+    }
+
+    if (((dev->hce_control & (HCE_EE | HCE_IRQEN)) == (HCE_EE | HCE_IRQEN)) &&
+        (dev->hce_status & HCES_OUTFULL))
+        out = (dev->hce_status & HCES_AUXOUTFULL) ? 2 : 1;
+    if (out != dev->hce_irq_out) {
+        if (dev->hce_irq_out)
+            picintc(1 << ((dev->hce_irq_out == 2) ? 12 : 1));
+        dev->hce_irq_out = out;
+        if (out)
+            picint(1 << ((out == 2) ? 12 : 1));
     }
 }
 
@@ -1527,6 +1685,9 @@ ohci_core_create(void)
 void
 ohci_core_close(ohci_t *dev)
 {
+    dev->hce_control = 0;
+    dev->hce_status  = 0;
+    legacy_update(dev);
     for (int i = 0; i < OHCI_MAX_PORTS; i++)
         timer_disable(&dev->port[i].timer);
     timer_disable(&dev->frame_timer);

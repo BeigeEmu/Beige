@@ -75,6 +75,38 @@ fake_port_access(uint16_t port, int write, uint8_t val)
     return fake_claim && fake_claim(port, write, val, fake_claim_priv);
 }
 
+/* ---- what a claimed read returns, the IRQ lines, the KBC's IRQ gate
+   (an OHCI's legacy support, OpenHCI Appendix B) ---- */
+static int fake_claim_value = -1;
+uint16_t   fake_pic_lines;
+int      (*kbc_at_irq_gate)(uint16_t mask, int set) = NULL;
+
+void
+io_claim_read_value(uint8_t val)
+{
+    fake_claim_value = val;
+}
+
+int
+fake_port_read(uint16_t port)
+{
+    fake_claim_value = -1;
+    if (!fake_port_access(port, 0, 0))
+        return -1;
+    return (fake_claim_value < 0) ? 0xff : fake_claim_value;
+}
+
+void
+picint_common(uint16_t num, int level, int set, uint8_t *irq_state)
+{
+    (void) level;
+    (void) irq_state;
+    if (set)
+        fake_pic_lines |= num;
+    else
+        fake_pic_lines &= ~num;
+}
+
 /* ---- I/O ---- */
 static uint16_t (*io_rw)(uint16_t, void *);
 static void (*io_ww)(uint16_t, uint16_t, void *);

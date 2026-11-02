@@ -287,6 +287,14 @@ fdc_get_format_n(fdc_t *fdc)
     return (int) fdc->format_n;
 }
 
+/* Beige: the 82078's FORMAT AND WRITE: each sector's N data bytes follow
+   its C, H, R, N in the data stream and are written in place of the fill. */
+int
+fdc_get_format_write(fdc_t *fdc)
+{
+    return (int) fdc->format_write;
+}
+
 int
 fdc_is_mfm(fdc_t *fdc)
 {
@@ -1292,6 +1300,11 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
                             fdc->stat |= 0x90;
                             fdc->mfm          = (fdc->command & 0x40) ? 1 : 0;
                             fdc->format_state = 0;
+                            /* Beige: 1 MFM 1 0 1 1 0 1 (ADh/EDh) is the 82078's
+                               FORMAT AND WRITE (82078 datasheet 6.3.18): the same
+                               parameters, D ignored. Elsewhere it stays a format. */
+                            fdc->format_write = (fdc->flags & FDC_FLAG_82078) &&
+                                                ((fdc->command & 0xbf) == 0xad);
                             break;
                         case 0x0e: /*Dump registers*/
                             if (fdc->flags & FDC_FLAG_NEC) {

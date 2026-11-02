@@ -301,6 +301,8 @@ typedef struct {
     uint64_t apic_base; /* 0x0000001b */
     uint32_t test_ctl;  /* 0x00000033 */
     uint64_t bios_updt; /* 0x00000079 */
+    uint32_t bios_update_rev;    /* Beige: the loaded BIOS update's revision */
+    uint8_t  bios_update_loaded; /* Beige: a BIOS update is loaded */
 
     uint64_t bbl_cr_dx[4]; /* 0x00000088 - 0x0000008b */
     uint64_t perfctr[2];  /* 0x000000c1, 0x000000c2 */
@@ -978,6 +980,11 @@ extern uint32_t custom_nmi_vector;
    80186 peripheral control block turns into its DMA halt bit. */
 extern uint32_t cpu_dhlt_events;
 extern uint8_t  cpu_dhlt_last_event;
+
+/* Beige: wait states the bus inserts for one 808x-core bus cycle at addr
+   (io: an I/O port), on top of the core's own; NULL, the usual case, adds
+   none. The 80186's chip-select unit arms it (intel_8018x.c). */
+extern int (*cpu_808x_bus_wait)(uint32_t addr, int io);
 
 extern void (*cpu_exec)(int32_t cycs);
 extern uint8_t do_translate;

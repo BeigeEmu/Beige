@@ -278,6 +278,63 @@ test_disconnect_and_reset(void)
     CHECK(rd(0x18) == 0, "HCCA cleared");
 }
 
+/* Appendix B: 60h/64h decoded through HceInput/HceOutput/HceStatus while
+   EmulationEnable is set, IRQ1/IRQ12 from OutputFull with IRQEn, the
+   emulation interrupt (on INTA: InterruptRouting is clear), the Gate A20
+   sequence and ExternalIRQEn holding the keyboard controller's IRQ1. */
+static void
+test_legacy(void)
+{
+    CHECK(fake_port_read(0x60) == -1, "60h not decoded without EmulationEnable");
+
+    wr(0x108, 0x5a);
+    wr(0x10c, 0x01);
+    wr(0x100, 0x09);   /* EmulationEnable, IRQEn */
+    CHECK(fake_pic_lines & (1 << 1), "IRQ1 while OutputFull");
+    CHECK(fake_port_read(0x64) == 0x01, "64h reads HceStatus");
+    CHECK(fake_port_read(0x60) == 0x5a, "60h reads HceOutput");
+    CHECK(!(rd(0x10c) & 0x01), "a 60h read clears OutputFull (%02X)", rd(0x10c));
+    CHECK(!(fake_pic_lines & (1 << 1)), "and drops IRQ1");
+    wr(0x10c, 0x21);
+    CHECK(fake_pic_lines & (1 << 12), "IRQ12 with AuxOutputFull");
+    fake_port_read(0x60);
+    CHECK(!(fake_pic_lines & (1 << 12)), "IRQ12 drops with OutputFull");
+
+    wr(0x10c, 0x00);
+    CHECK(!fake_irq[1], "no interrupt yet");
+    CHECK(fake_port_access(0x60, 1, 0xab), "a 60h write is kept from the KBC");
+    CHECK((rd(0x104) == 0xab) && ((rd(0x10c) & 0x0a) == 0x02), "60h write: HceInput AB, InputFull, CmdData 0 (%02X)", rd(0x10c));
+    CHECK(rd(0x100) & 0x02, "EmulationInterrupt with InputFull");
+    CHECK(fake_irq[1], "the emulation interrupt on INTA");
+    wr(0x10c, 0x00);
+    CHECK(!fake_irq[1], "gone with InputFull");
+
+    fake_port_access(0x64, 1, 0xd1);
+    CHECK((rd(0x100) & 0x20) && ((rd(0x10c) & 0x0a) == 0x08), "D1h: GateA20Sequence, CmdData, no InputFull");
+    fake_port_access(0x60, 1, 0x00);
+    CHECK(!(rd(0x10c) & 0x02), "same A20 state: no InputFull");
+    fake_port_access(0x64, 1, 0xff);
+    CHECK(!(rd(0x100) & 0x20) && !(rd(0x10c) & 0x02), "FFh ends the sequence quietly");
+    fake_port_access(0x64, 1, 0xd1);
+    fake_port_access(0x60, 1, 0x02);
+    CHECK(rd(0x10c) & 0x02, "an A20 change sets InputFull");
+    fake_port_access(0x64, 1, 0xff);
+    CHECK(rd(0x10c) & 0x02, "and FFh outside a sequence is a command (InputFull)");
+
+    wr(0x10c, 0x00);
+    wr(0x100, 0x10);   /* ExternalIRQEn only */
+    CHECK(fake_port_read(0x60) == -1, "60h back to the KBC");
+    CHECK(kbc_at_irq_gate != NULL, "the KBC's IRQs go through the controller");
+    CHECK(kbc_at_irq_gate(1 << 1, 1) == 1, "the KBC's IRQ1 is held");
+    CHECK((rd(0x100) & 0x42) == 0x42, "IRQ1Active and an emulation interrupt (%08X)", rd(0x100));
+    CHECK(!(fake_pic_lines & (1 << 1)), "IRQ1 not passed on");
+    kbc_at_irq_gate(1 << 1, 0);
+    wr(0x100, 0x50);   /* IRQ1Active is write-1-to-clear */
+    CHECK(!(rd(0x100) & 0x40), "IRQ1Active cleared");
+    wr(0x100, 0x00);
+    CHECK(kbc_at_irq_gate == NULL, "the gate goes with ExternalIRQEn");
+}
+
 int
 main(void)
 {
@@ -294,6 +351,7 @@ main(void)
     test_no_device();
     test_ownership_and_remote_wakeup();
     test_disconnect_and_reset();
+    test_legacy();
     usb_opti_82c861_device.close(dev);
 
     printf("OHCI (OPTi): %d checks, %d failed\n", fake_checks, fake_failures);

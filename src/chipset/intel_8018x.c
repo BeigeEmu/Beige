@@ -9,8 +9,9 @@
  *          8018x integrated peripheral control block: the on-chip peripherals
  *          of the 80186/80188 that the CPU core in 808x.c does not provide.
  *          Relocation, the timers, DMA and the interrupt controller work;
- *          the controller leaves raising the interrupt to the board, the
- *          chip selects are stored only and the refresh unit is not modelled.
+ *          the controller leaves raising the interrupt to the board. The
+ *          chip selects give only their READY generation (wait states); the
+ *          refresh unit is not modelled.
  *
  * Authors: WNT50
  *
@@ -73,8 +74,9 @@
    terminal count. SYN (bits 7-6) is 00 for unsynchronized transfers, which
    the channel runs by itself (i8018x_pcb_dma_unsync()); source and
    destination synchronized ones are run by the requesting device through
-   dma.h. W/B (bit 0) makes every transfer a word. Timer 2 requests (TDRQ)
-   are not modelled. */
+   dma.h. W/B (bit 0) makes every transfer a word. TDRQ makes Timer 2's
+   maximum count the channel's request (i8018x_pcb_dma_tdrq()); P (bit 5)
+   gives a channel priority over the other. */
 #define I8018X_DMA_DST_MIO      0x8000u
 #define I8018X_DMA_DST_DEC      0x4000u
 #define I8018X_DMA_DST_INC      0x2000u
@@ -84,6 +86,7 @@
 #define I8018X_DMA_TC           0x0200u
 #define I8018X_DMA_INT          0x0100u
 #define I8018X_DMA_SYN          0x00C0u
+#define I8018X_DMA_P            0x0020u
 #define I8018X_DMA_TDRQ         0x0010u
 #define I8018X_DMA_CHG          0x0004u /* write only; always reads back as 0 */
 #define I8018X_DMA_ST           0x0002u
@@ -170,13 +173,39 @@ struct i8018x_pcb_t {
     uint8_t  pic_hook;                     /* whether our 8259 line observer is in place */
     ext_ack_t ext_ack[2];                  /* cascade ack for INT0/INT1, NULL = internal */
     void     *ext_ack_priv[2];
+    uint8_t   cs_seen;   /* chip-select registers accessed since reset (I8018X_CS_SEEN_*) */
+    uint8_t   tdrq_req;  /* a Timer 2 DMA request is latched */
+    uint8_t   tdrq_last; /* the channel that ran the last one, for ties */
+    uint8_t   tdrq_busy; /* a timer-requested transfer is running */
 };
+
+/* Chip-select unit (270788-001 chapter 7, Figure 63). Only UCS is active
+   after RESET (UMCS FFFBh: the top 1 KB, 3 wait states plus external
+   READY); LCS once LMCS has been accessed, the mid-range selects once MMCS
+   and MPCS have, the peripheral selects once PACS and MPCS have (a read
+   counts: "a read to an uninitialized chip select register will enable the
+   chip select function"). R1-R0 give 0-3 wait states for every bus cycle in
+   an area; R2 only decides whether external READY is also waited for, which
+   is always ready here. */
+#define I8018X_CS_UMCS          0xA0u
+#define I8018X_CS_LMCS          0xA2u
+#define I8018X_CS_PACS          0xA4u
+#define I8018X_CS_MMCS          0xA6u
+#define I8018X_CS_MPCS          0xA8u
+#define I8018X_CS_SEEN_LMCS     0x01u
+#define I8018X_CS_SEEN_PACS     0x02u
+#define I8018X_CS_SEEN_MMCS     0x04u
+#define I8018X_CS_SEEN_MPCS     0x08u
+#define I8018X_CS_WAITS(r)      ((r) & 0x0003u)
+#define I8018X_MPCS_EX          0x0080u /* PCS5/PCS6 are chip selects, not A1/A2 */
+#define I8018X_MPCS_MS          0x0040u /* peripheral selects in memory space */
 
 static uint8_t  i8018x_pcb_inb(uint16_t port, void *priv);
 static uint16_t i8018x_pcb_inw(uint16_t port, void *priv);
 static void     i8018x_pcb_outb(uint16_t port, uint8_t val, void *priv);
 static void     i8018x_pcb_outw(uint16_t port, uint16_t val, void *priv);
 static void     i8018x_pcb_dma_unsync(struct i8018x_pcb_t *dev);
+static void     i8018x_pcb_dma_tdrq(struct i8018x_pcb_t *dev);
 
 /* Timer control register (270788-001 Figure 56). EN and INH work as a pair: a
    write reaches the ENable bit only when it sets the INHibit bit alongside it,
@@ -266,6 +295,12 @@ i8018x_pcb_tmr_update(struct i8018x_pcb_t *dev)
         if (cyc <= dev->tmr_done[i])
             continue;
 
+        /* Timer 2 reaching its maximum count is a DMA request for a channel
+           with TDRQ set, latched until a transfer runs (270788-001 section
+           8.6); with no such channel nothing is latched. */
+        if ((i == 2) && ((dev->regs[I8018X_DMA_CTRL(0)] | dev->regs[I8018X_DMA_CTRL(1)]) & I8018X_DMA_TDRQ))
+            dev->tdrq_req = 1;
+
         dev->tmr_done[i] = cyc;
 
         /* MC reports the maximum count being reached whether or not the timer
@@ -278,6 +313,9 @@ i8018x_pcb_tmr_update(struct i8018x_pcb_t *dev)
         if (!(con & I8018X_TMR_CON_CONT))
             dev->regs[I8018X_TMR_CON(i) / 2] &= (uint16_t) ~I8018X_TMR_CON_EN;
     }
+
+    if (dev->tdrq_req)
+        i8018x_pcb_dma_tdrq(dev);
 }
 
 /* A source's interrupt type (270788-001 Figure 80 / Table 19) and the bit it
@@ -628,6 +666,106 @@ i8018x_pcb_set_irq_map(struct i8018x_pcb_t *pcb, int pic_irq, int line)
     }
 }
 
+/* Wait states the chip-select unit inserts for one CPU bus cycle
+   (cpu_808x_bus_wait). Overlapping areas must be programmed alike
+   (section 7.4); the larger count is taken. The control block itself gets
+   none (section 5.1). */
+static int
+i8018x_pcb_bus_wait(uint32_t addr, int io)
+{
+    struct i8018x_pcb_t *dev = i8018x_pcb_current;
+    const uint16_t      *r;
+    int                  w = 0;
+
+    if (dev == NULL)
+        return 0;
+
+    r = dev->regs;
+
+    if (((dev->reloc & 0x1000u) != 0) == !io) {
+        uint32_t pcb = io ? dev->base : ((uint32_t) (dev->reloc & 0x0FFFu) << 8);
+
+        if ((addr >= pcb) && (addr < (pcb + I8018X_PCB_SIZE)))
+            return 0;
+    }
+
+    /* PCS0-PCS6: seven 128-byte blocks from the PACS base, in the space MS
+       names; PCS0-3 take PACS's READY bits, PCS4-6 MPCS's. Without EX,
+       PCS5/PCS6 are latched A1/A2, so only five blocks select. */
+    if ((dev->cs_seen & (I8018X_CS_SEEN_PACS | I8018X_CS_SEEN_MPCS)) ==
+        (I8018X_CS_SEEN_PACS | I8018X_CS_SEEN_MPCS)) {
+        uint16_t mpcs = r[I8018X_CS_MPCS / 2];
+
+        if (!(mpcs & I8018X_MPCS_MS) == !!io) {
+            uint32_t base = (uint32_t) (r[I8018X_CS_PACS / 2] & 0xFFC0u) << 4;
+            uint32_t a    = addr;
+
+            if (io) {
+                base &= 0xFFFFu;
+                a &= 0xFFFFu;
+            }
+            if ((a >= base) && (a < (base + ((mpcs & I8018X_MPCS_EX) ? 7u : 5u) * 128u))) {
+                const int pcs = (int) ((a - base) >> 7);
+
+                w = I8018X_CS_WAITS((pcs < 4) ? r[I8018X_CS_PACS / 2] : mpcs);
+            }
+        }
+    }
+
+    if (io)
+        return w;
+
+    addr &= 0xFFFFFu;
+
+    /* UCS: from its programmed start up to FFFFFh. */
+    if (addr >= ((((uint32_t) (r[I8018X_CS_UMCS / 2] & 0x3FC0u)) << 4) | 0xC0000u)) {
+        if (I8018X_CS_WAITS(r[I8018X_CS_UMCS / 2]) > w)
+            w = I8018X_CS_WAITS(r[I8018X_CS_UMCS / 2]);
+    }
+
+    /* LCS: from 00000h up to its programmed end. */
+    if ((dev->cs_seen & I8018X_CS_SEEN_LMCS) &&
+        (addr <= ((((uint32_t) (r[I8018X_CS_LMCS / 2] & 0x3FC0u)) << 4) | 0x3FFu))) {
+        if (I8018X_CS_WAITS(r[I8018X_CS_LMCS / 2]) > w)
+            w = I8018X_CS_WAITS(r[I8018X_CS_LMCS / 2]);
+    }
+
+    /* MCS0-3: a block of 8 KB times M6-M0 from the MMCS base. */
+    if ((dev->cs_seen & (I8018X_CS_SEEN_MMCS | I8018X_CS_SEEN_MPCS)) ==
+        (I8018X_CS_SEEN_MMCS | I8018X_CS_SEEN_MPCS)) {
+        uint32_t base = (uint32_t) (r[I8018X_CS_MMCS / 2] & 0xFE00u) << 4;
+        uint32_t size = (uint32_t) ((r[I8018X_CS_MPCS / 2] >> 8) & 0x7Fu) << 13;
+
+        if ((addr >= base) && (addr < (base + size)) &&
+            (I8018X_CS_WAITS(r[I8018X_CS_MMCS / 2]) > w))
+            w = I8018X_CS_WAITS(r[I8018X_CS_MMCS / 2]);
+    }
+
+    return w;
+}
+
+/* An access to a chip-select register is what turns its function on. */
+static void
+i8018x_pcb_cs_access(struct i8018x_pcb_t *dev, uint16_t off)
+{
+    switch (off) {
+        case I8018X_CS_LMCS:
+            dev->cs_seen |= I8018X_CS_SEEN_LMCS;
+            break;
+        case I8018X_CS_PACS:
+            dev->cs_seen |= I8018X_CS_SEEN_PACS;
+            break;
+        case I8018X_CS_MMCS:
+            dev->cs_seen |= I8018X_CS_SEEN_MMCS;
+            break;
+        case I8018X_CS_MPCS:
+            dev->cs_seen |= I8018X_CS_SEEN_MPCS;
+            break;
+        default:
+            break;
+    }
+}
+
 /* The offsets this block decodes. io.c ANDs the value of every handler on a
    port, so an offset we do not claim has to leave the bus alone rather than
    return a stored zero, which would mask a device sharing the window. */
@@ -651,6 +789,8 @@ i8018x_pcb_read_word(struct i8018x_pcb_t *dev, uint16_t off)
 {
     if (off == I8018X_RELOC_OFF)
         return dev->reloc;
+
+    i8018x_pcb_cs_access(dev, off);
 
     /* The count registers free-run while their timer is enabled (270788-001
        section 6.1: the count resets to zero when it equals the maximum). */
@@ -724,6 +864,8 @@ i8018x_pcb_write_word(struct i8018x_pcb_t *dev, uint16_t off, uint16_t val)
         }
         return;
     }
+
+    i8018x_pcb_cs_access(dev, off);
 
     /* CHG/NOCHG gates the ST/STOP bit: a control word write that leaves it
        clear keeps the channel running as it was (270788-001 section 8.2). */
@@ -832,10 +974,19 @@ i8018x_pcb_write_word(struct i8018x_pcb_t *dev, uint16_t off, uint16_t val)
         }
     }
 
+    /* Clearing TDRQ is the other thing that drops a latched Timer 2 request
+       (270788-001 section 8.6). */
+    if (((off == I8018X_DMA_CTRL_OFF(0)) || (off == I8018X_DMA_CTRL_OFF(1))) &&
+        !((dev->regs[I8018X_DMA_CTRL(0)] | dev->regs[I8018X_DMA_CTRL(1)]) & I8018X_DMA_TDRQ))
+        dev->tdrq_req = 0;
+
     /* An unsynchronized channel starts as it is armed, or as the DMA halt
-       bit lets it go. */
-    if ((off == I8018X_DMA_CTRL_OFF(0)) || (off == I8018X_DMA_CTRL_OFF(1)) || (off == I8018X_ICU_STATUS))
+       bit lets it go; so does a latched Timer 2 request. */
+    if ((off == I8018X_DMA_CTRL_OFF(0)) || (off == I8018X_DMA_CTRL_OFF(1)) || (off == I8018X_ICU_STATUS)) {
         i8018x_pcb_dma_unsync(dev);
+        if (dev->tdrq_req)
+            i8018x_pcb_dma_tdrq(dev);
+    }
 }
 
 /* A byte access addresses the whole 16-bit register (270788-001 section
@@ -1029,6 +1180,49 @@ i8018x_pcb_dma_unsync(struct i8018x_pcb_t *dev)
     }
 }
 
+/* Timer 2 DMA requests (270788-001 section 8.6): the latched request runs one
+   transfer (a fetch and a deposit) on an armed channel with TDRQ set and is
+   cleared by it, so with both channels on Timer 2 only one transfers per
+   timeout -- the one with P set, or turn about when both match. A request no
+   channel can take yet stays latched; a second timeout before it runs is
+   lost. As for unsynchronized transfers, the bus time is not charged. */
+static void
+i8018x_pcb_dma_tdrq(struct i8018x_pcb_t *dev)
+{
+    int slot = -1;
+
+    if (!dev->tdrq_req || dev->tdrq_busy)
+        return;
+
+    for (int i = 0; i < 2; i++) {
+        if (!(dev->regs[I8018X_DMA_CTRL(i)] & I8018X_DMA_TDRQ) || !i8018x_pcb_dma_armed(dev, i))
+            continue;
+
+        if (slot < 0)
+            slot = i;
+        else {
+            uint16_t p0 = dev->regs[I8018X_DMA_CTRL(0)] & I8018X_DMA_P;
+            uint16_t p1 = dev->regs[I8018X_DMA_CTRL(1)] & I8018X_DMA_P;
+
+            slot = (p0 != p1) ? (p1 ? 1 : 0) : (dev->tdrq_last ^ 1);
+        }
+    }
+
+    if (slot < 0)
+        return;
+
+    dev->tdrq_req  = 0;
+    dev->tdrq_busy = 1;
+    dev->tdrq_last = (uint8_t) slot;
+
+    i8018x_pcb_dma_deposit(dev, slot, i8018x_pcb_dma_fetch(dev, slot));
+    i8018x_pcb_dma_step_ptr(dev, slot, 0);
+    i8018x_pcb_dma_step_ptr(dev, slot, 1);
+    (void) i8018x_pcb_dma_count_down(dev, slot);
+
+    dev->tdrq_busy = 0;
+}
+
 /* The 80186 has no transfer mode register, so a channel that is ours is always
    able to move data in either direction; this answers both the readable and the
    writable query. */
@@ -1183,6 +1377,10 @@ i8018x_pcb_reset(void *priv)
         io_removehandler(dev->base, I8018X_PCB_SIZE, i8018x_pcb_inb, i8018x_pcb_inw, NULL, i8018x_pcb_outb, i8018x_pcb_outw, NULL, dev);
 
     memset(dev->regs, 0x00, sizeof(dev->regs));
+    dev->cs_seen   = 0;
+    dev->tdrq_req  = 0;
+    dev->tdrq_last = 0;
+    dev->tdrq_busy = 0;
     dev->icu_latch = 0;
     dev->icu_ext = 0;
     dev->icu_dma = 0;
@@ -1244,6 +1442,7 @@ i8018x_pcb_close(void *priv)
     if (i8018x_pcb_current == dev) {
         i8018x_pcb_current = NULL;
         i8018x_pcb_cascade = 0;
+        cpu_808x_bus_wait  = NULL;
     }
 
     free(dev);
@@ -1267,6 +1466,9 @@ i8018x_pcb_init(const device_t *info)
        i8018x_pcb_icu_int_type(), which have no argument to carry it. */
     i8018x_pcb_current = dev;
     i8018x_pcb_cascade = 0;
+
+    /* The chip-select unit's wait states, for the CPU core's bus cycles. */
+    cpu_808x_bus_wait = i8018x_pcb_bus_wait;
 
     return dev;
 }
