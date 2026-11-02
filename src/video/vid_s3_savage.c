@@ -26,7 +26,8 @@
  *          comes from the tiled surface register, the primary stream stride
  *          register or the bitmap descriptor.
  *
- *          3D is not emulated.
+ *          3D: the GX3 engine (DrawPrimitive/DrawIndexedPrimitive, tiled and
+ *          S3TC textures, blending, fog, Z), the savage_3d_* functions.
  *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *

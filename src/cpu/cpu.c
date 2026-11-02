@@ -4945,26 +4945,28 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
             ccr3 = val;
             break;
 
+        /* Beige: ARR0-ARR3 (C4h-CFh) are reachable whatever MAPEN and ARREN say;
+           ARREN (CCR5 bit 5) only turns the regions on (6x86 data book 2.4.4,
+           Table 2-10). SMI_LOCK alone guards ARR3. ARR4-ARR7 need MAPEN. */
         case 0xc4 ... 0xcc:
-            if (ccr5 & 0x20)
-                arr[cyrix_addr - 0xc4] = val;
+            arr[cyrix_addr - 0xc4] = val;
             break;
         case 0xcd:
-            if ((ccr5 & 0x20) || (!(ccr3 & CCR3_SMI_LOCK) || in_smm)) {
+            if (!(ccr3 & CCR3_SMI_LOCK) || in_smm) {
                 arr[cyrix_addr - 0xc4] = val;
                 cyrix.arr[3].base = (cyrix.arr[3].base & ~0xff000000) | (val << 24);
                 cyrix.smhr &= ~SMHR_VALID;
             }
             break;
         case 0xce:
-            if ((ccr5 & 0x20) || (!(ccr3 & CCR3_SMI_LOCK) || in_smm)) {
+            if (!(ccr3 & CCR3_SMI_LOCK) || in_smm) {
                 arr[cyrix_addr - 0xc4] = val;
                 cyrix.arr[3].base = (cyrix.arr[3].base & ~0x00ff0000) | (val << 16);
                 cyrix.smhr &= ~SMHR_VALID;
             }
             break;
         case 0xcf:
-            if ((ccr5 & 0x20) || (!(ccr3 & CCR3_SMI_LOCK) || in_smm)) {
+            if (!(ccr3 & CCR3_SMI_LOCK) || in_smm) {
                 arr[cyrix_addr - 0xc4] = val;
                 cyrix.arr[3].base = (cyrix.arr[3].base & ~0x0000f000) | ((val & 0xf0) << 8);
                 if ((val & 0xf) == 0xf)
@@ -4977,7 +4979,7 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
             }
             break;
         case 0xd0 ... 0xdb:
-            if (((ccr3 & 0xf0) == 0x10) && (ccr5 & 0x20))
+            if ((ccr3 & 0xf0) == 0x10)
                 arr[cyrix_addr - 0xc4] = val;
             break;
 
@@ -5049,16 +5051,11 @@ cpu_read(uint16_t addr, UNUSED(void *priv))
             ret = ccr3;
             break;
 
-        case 0xc4 ... 0xcc:
-            if (ccr5 & 0x20)
-                ret = arr[cyrix_addr - 0xc4];
-            break;
-        case 0xcd ... 0xcf:
-            if ((ccr5 & 0x20) || (!(ccr3 & CCR3_SMI_LOCK) || in_smm))
-                ret = arr[cyrix_addr - 0xc4];
+        case 0xc4 ... 0xcf: /* Beige: readable whatever ARREN and SMI_LOCK say */
+            ret = arr[cyrix_addr - 0xc4];
             break;
         case 0xd0 ... 0xdb:
-            if (((ccr3 & 0xf0) == 0x10) && (ccr5 & 0x20))
+            if ((ccr3 & 0xf0) == 0x10)
                 ret = arr[cyrix_addr - 0xc4];
             break;
 
