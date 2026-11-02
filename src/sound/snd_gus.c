@@ -341,6 +341,9 @@ typedef struct gus_t {
     uint16_t lmc_dma_conf;
     uint8_t  gus_avoice;
     uint64_t effects_addr[32];
+    /* Beige: the eight effects accumulators, this frame's and the last frame's. */
+    int32_t  effects_acc[8];
+    int32_t  effects_acc_last[8];
 
     /* InterWave LFO processing */
     uint8_t  lfo_cur_voice       : 5;
@@ -2462,6 +2465,12 @@ gus_poll_wave(void *priv)
 
     if ((gus->reset & 3) != 3)
         return;
+
+    /* Beige: InterWave delay-based effects (Programmer's Guide, "Delay-Based Effects"). */
+    const int iw_effects = (gus->type == GUS_INTERWAVE) && gus->iw_enhanced;
+    if (iw_effects)
+        memset(gus->effects_acc, 0, sizeof(gus->effects_acc));
+
     for (uint8_t d = 0; d < 32; d++) {
         uint8_t mulaw = (gus->type == GUS_INTERWAVE && gus->iw_enhanced && (gus->synth_mode[d] & 0x40)) ? 1 : 0;
         if (!(gus->ctrl[d] & 3) && (gus->type != GUS_INTERWAVE || !gus->iw_enhanced || !(gus->synth_mode[d] & 0x02))) {
@@ -2571,6 +2580,8 @@ gus_poll_wave(void *priv)
                     v = 0x0000;
             }
 
+            const int16_t v_raw = v;
+
             int temp_rcur = gus->rcur[d];
             if (gus->type == GUS_INTERWAVE && gus->iw_enhanced && (gus->synth_global & 0x02)) {
                 if (gus->lfo_vol[d] & 0x80)
@@ -2583,6 +2594,44 @@ gus_poll_wave(void *priv)
                 v = (int16_t) (float) (v) *24.0 * vol16bit[4095];
             else
                 v = (int16_t) (float) (v) *24.0 * vol16bit[(temp_rcur >> 10) & 4095];
+
+            if (iw_effects) {
+                /* An effects processor voice (SMSI bit 0) writes its linked accumulator (the voice
+                   number's low 3 bits, Table 7-12) as of the last frame to local memory as 16-bit
+                   data at the effects address, which steps by one per frame and loops between the
+                   voice's start and end. It reads it back as voice data at its own address, later. */
+                if (gus->synth_mode[d] & 0x01) {
+                    const uint32_t waddr = ((uint32_t) (gus->effects_addr[d] >> 9) & 0x7fffff) << 1;
+                    int32_t        s     = (gus->effects_acc_last[d & 7] * 256) / 24;
+
+                    s = (s < -32768) ? -32768 : ((s > 32767) ? 32767 : s);
+                    if (((waddr + 1) & gus_addr_mask) < gus->gus_end_ram) {
+                        gus->ram[waddr & gus_addr_mask]       = s & 0xff;
+                        gus->ram[(waddr + 1) & gus_addr_mask] = (s >> 8) & 0xff;
+                    }
+                    gus->effects_addr[d] += 1 << 9;
+                    if (gus->effects_addr[d] >= gus->end[d])
+                        gus->effects_addr[d] = gus->start[d] + (gus->effects_addr[d] - gus->end[d]);
+                }
+
+                /* The effects path: EVOL-scaled into the accumulators SEASI selects, taken after
+                   the looping and LFO volume, or before them with the alternate path (SMSI bit 4). */
+                if (gus->effects_accum[d]) {
+                    const double  ev_in = (gus->synth_mode[d] & 0x10) ? (v_raw * 24.0 * vol16bit[4095]) : v;
+                    const int32_t ev    = (int32_t) (ev_in * vol16bit[(gus->effects_vol[d] >> 4) & 4095]);
+
+                    for (uint8_t a = 0; a < 8; a++) {
+                        if (gus->effects_accum[d] & (1 << a))
+                            gus->effects_acc[a] += ev;
+                    }
+                }
+
+                /* EVOL moves one step (the LSB of bits 15-4) a frame towards its final value. */
+                if (gus->effects_vol[d] > gus->effects_vol_final[d])
+                    gus->effects_vol[d] = MAX(gus->effects_vol[d] - 16, gus->effects_vol_final[d]);
+                else if (gus->effects_vol[d] < gus->effects_vol_final[d])
+                    gus->effects_vol[d] = MIN(gus->effects_vol[d] + 16, gus->effects_vol_final[d]);
+            }
 
             if (gus->type == GUS_INTERWAVE && (gus->synth_mode[d] & 0x20)) {
                 gus->out_l += (v * vol16bit[gus->pan_l[d]]);
@@ -2689,6 +2738,9 @@ gus_poll_wave(void *priv)
             }
         }
     }
+
+    if (iw_effects)
+        memcpy(gus->effects_acc_last, gus->effects_acc, sizeof(gus->effects_acc));
 
     if (update_irqs)
         gus_update_int_status(gus);
