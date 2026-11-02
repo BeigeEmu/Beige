@@ -1053,9 +1053,10 @@ scat_out(uint16_t port, uint8_t val, void *priv)
                     break;
 
                 case SCAT_POWER_MANAGEMENT:
-                    /* TODO - Only use AUX parity disable bit for this version.
-                              Other bits should be implemented later. */
-                    val &= (dev->regs[SCAT_VERSION] & 0xf0) == 0 ? 0x40 : 0x60;
+                    /* 82C235: bit 7 sleep enable, bit 6 AUX parity disable, bits 3-2 run and
+                       1-0 sleep PROCCLK divisors, the rest reserved (82C235 data book, p. 68).
+                       Stored only: the clock divisors and sleep mode aren't modelled. */
+                    val &= (dev->regs[SCAT_VERSION] & 0xf0) == 0 ? 0xcf : 0x60;
                     reg_valid = 1;
                     break;
 
