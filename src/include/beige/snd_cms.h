@@ -34,6 +34,13 @@ typedef struct cms_s {
     uint16_t noisecount[2][2];
     uint8_t  noisetype[2][2];
 
+    /* Envelope generators (registers 18h/19h), one per chip half, on channels 2 and 5. */
+    uint8_t env_ctrl[2][2];    /* Buffered controls in use: waveform, clock source, inverted right. */
+    uint8_t env_pending[2][2]; /* Buffered controls loaded while an envelope period runs. */
+    uint8_t env_loaded[2][2];  /* env_pending waits for the end of the period. */
+    uint8_t env_step[2][2];    /* Position in the period (16 steps, 32 for the triangles). */
+    uint8_t env_done[2][2];    /* A single envelope has ended: the level stays at zero. */
+
     uint8_t latched_data;
 
     int16_t buffer[SOUNDBUFLEN * 2];

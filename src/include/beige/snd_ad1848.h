@@ -30,7 +30,10 @@ enum {
     AD1848_TYPE_CS4232    = 5,
     AD1848_TYPE_CS4236    = 6,
     AD1848_TYPE_CS4236B   = 7,
-    AD1848_TYPE_CS4235    = 8
+    AD1848_TYPE_CS4235    = 8,
+    /* Beige: only a choice for ad1848_init(), which makes it a CS4231 with ad1845 set:
+       the type comparisons all over the WSS code then hold for it as for the CS4231. */
+    AD1848_TYPE_AD1845    = 9
 };
 
 enum {
@@ -50,6 +53,7 @@ typedef struct ad1848_t {
     uint8_t status; /* 16 original registers + 16 CS4231A extensions + 32 CS4236 extensions */
     uint8_t opti930_mode2;
     uint8_t iw_mode3;
+    uint8_t ad1845; /* Beige: an AD1845 (type CS4231) */
 
     int     count;
     int     rec_count;
