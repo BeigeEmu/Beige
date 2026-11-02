@@ -396,6 +396,7 @@ extern const device_t mach64gtb_onboard_device;
 extern const device_t mach64gtc_device; /* Beige */
 extern const device_t mach64ragepro_device;         /* Beige */
 extern const device_t mach64ragepro_pci_device;     /* Beige */
+extern const device_t mach64ragexl_pci_device;      /* Beige */
 extern const device_t mach64ragepro_onboard_device; /* Beige */
 extern const device_t mach64rage2_onboard_device;   /* Beige */
 extern const device_t mach64rage2c_agp_onboard_device; /* Beige */
