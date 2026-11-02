@@ -116,6 +116,7 @@
 #include <beige/nv/vid_nv_rivatimer.h>
 #include <beige/vfio.h>
 #include <beige/debug_cmd.h>
+#include <beige/weitek.h>
 
 /* Stuff that used to be globally declared in plat.h but is now extern there
    and declared here instead. */
@@ -2036,6 +2037,10 @@ pc_reset_hard_init(void)
 
     /* Reset any ISA RTC cards. */
     isartc_reset();
+
+    /* Beige: the Weitek WTL 3167 in the 386DX's coprocessor socket. */
+    if (weitek_fitted())
+        device_add(&weitek_3167_device);
 
     /* Beige: the arcade I/O board, if one is fitted. */
     io_board_reset();

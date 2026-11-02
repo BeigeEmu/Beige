@@ -544,6 +544,27 @@
       </item>
 
       <item>
+       <layout class="QHBoxLayout" name="weitekLayout">
+        <item>
+        <widget class="QCheckBox" name="checkBoxWeitek">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
+          <horstretch>2</horstretch>
+           <verstretch>2</verstretch>
+           </sizepolicy>
+          </property>
+          <property name="toolTip">
+           <string>The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387</string>
+          </property>
+          <property name="text">
+           <string>Weitek WTL 3167 coprocessor</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+
+      <item>
        <layout class="QHBoxLayout" name="groupBoxesLayout_2">
         <item>
          <layout class="QVBoxLayout" name="verticalLayoutCPUFrameSize">
