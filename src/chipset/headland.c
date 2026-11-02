@@ -113,9 +113,12 @@ typedef struct headland_t {
 /*
    The DRAM type bits (CR0 bits 7:5, CR1 bit 6, Rev C's CR6 bit 0) always read back the
    configuration of the installed memory, by 512 KB: the bank tables of the HT18 (p. 72 Rev
-   A/B, p. 73 Rev C) and HT21 (p. 72) datasheets. A BIOS writing another configuration would
-   need the banks' aliasing, which isn't modelled; CR3 (top of system board memory) is kept
-   but not used either.
+   A/B, p. 73 Rev C) and HT21 (p. 72) datasheets. The BIOSes depend on that: AMI's (AMA-932J,
+   F000:1138) and Phoenix's (Tandy 1000 RSX) read CR0 and write it back with the bank bits
+   they read, never sizing the banks by probing, so the bits cannot read back what was
+   written. A written layout other than the installed one (only CR0 04h, for a moment at
+   POST) would need the banks' aliasing, from the MA multiplexing tables (HT18 p. 69-71),
+   which the scan leaves unreadable; it isn't modelled. CR3: hl_ext_top().
  */
 static const int mem_conf_cr0[41] = {
     0x00, 0x00, 0x20, 0x40, 0x60, 0xA0, 0x40, 0xE0,
@@ -264,6 +267,65 @@ memmap_state_default(headland_t *dev, uint8_t ht_romcs)
     mem_mapping_disable(&dev->shadow_mapping[1]);
 }
 
+/*
+   CR3, the HT18's and HT21's top of system board memory: the start of the
+   expansion RAM on the I/O channel, in 64 KB units (A[23:16]); 0 after reset.
+   Extended memory is system board DRAM only below it, and memory accesses at
+   or above it go to the I/O channel ("a 10H value in CR3 would cause all
+   physical memory accesses above 1MB to be passed on to the I/O bus", HT21
+   p. 78; HT18 p. 78, HT21 p. 68 and 76). EMS and shadow RAM are not affected.
+   Conventional memory is left alone: the data sheets' example and text are
+   about extended memory. The BIOSes set it to the top of the memory they
+   found (Tandy 1000 RSX, AMA-932J: CR3 08h at first, then the size), where
+   the mappings already end. The GC10x have no CR3.
+ */
+static void
+hl_ext_top(headland_t *dev, uint8_t ht_cr0)
+{
+    uint32_t top;
+    uint32_t end;
+
+    if ((dev->revision == 0) || (mem_size <= 640))
+        return;
+
+    top = ((uint32_t) dev->cr[3]) << 16;
+    if (top < 0x100000)
+        top = 0x100000;
+
+    /* Where extended memory ends: after the 384K relocated above 1 MB, if it
+       is, and the memory above 1 MB. */
+    if (ht_cr0 & 0x04)
+        end = (mem_size > 1024) ? (mem_size << 10) : 0x100000;
+    else
+        end = 0x100000 + ((mem_size > 1024) ? (0x60000 + ((mem_size - 1024) << 10)) : ((mem_size - 640) << 10));
+
+    /* FE0000-FFFFFF is the BIOS ROM's (or its shadow), whatever CR3 says. */
+    if (end > 0xfe0000)
+        end = 0xfe0000;
+
+    /* What a lower CR3 gave to the I/O channel before. */
+    if (end > 0x100000)
+        mem_set_mem_state(0x100000, end - 0x100000, MEM_READ_INTERNAL | MEM_WRITE_INTERNAL);
+
+    if (top >= end)
+        return;
+
+    /* The 384K relocated to 1 MB, then the memory above 1 MB. */
+    if (!(ht_cr0 & 0x04)) {
+        if (top <= 0x100000)
+            mem_mapping_disable(&dev->mid_mapping);
+        else if (top < (0x100000 + dev->mid_mapping.size))
+            mem_mapping_set_addr(&dev->mid_mapping, 0x100000, top - 0x100000);
+    }
+    if (mem_size > 1024) {
+        if (top <= dev->high_mapping.base)
+            mem_mapping_disable(&dev->high_mapping);
+        else if (top < (dev->high_mapping.base + dev->high_mapping.size))
+            mem_mapping_set_addr(&dev->high_mapping, dev->high_mapping.base, top - dev->high_mapping.base);
+    }
+    mem_set_mem_state(top, end - top, MEM_READ_EXTANY | MEM_WRITE_EXTANY);
+}
+
 static void
 memmap_state_update(headland_t *dev)
 {
@@ -311,6 +373,8 @@ memmap_state_update(headland_t *dev)
             }
         }
     }
+
+    hl_ext_top(dev, ht_cr0);
 
     headland_log(dev->log, "Headland shadow RAM val = %02X\n", ht_cr0 & 0x18);
     switch (ht_cr0 & 0x18) {
