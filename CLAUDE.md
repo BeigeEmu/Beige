@@ -606,7 +606,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   default Turbo 3.091), "ATI 3D Rage Pro PCI" (`mach64_ragepro_pci`, "GP" 4750h, PQFP,
   `MACH64_FLAG_PQFP`, no capability list, SGRAM, 2/4/8 MB, default 4; BIOS 113-41901-104 BK3.9.0/3.077,
   `roms/video/mach64/ragepro_pci_113-41901-104.bin`, the user's `atirage.vbi`) and the Intel BL440ZX's
-  on-board Rage Pro Turbo (`mach64_ragepro_onboard`). All BIOSes in `F:\Claude\Roms\video\mach64`
+  on-board Rage Pro Turbo (`mach64_ragepro_onboard`; since 2026-11-02 also the Gateway Lucas, Dell
+  OptiPlex GXa/GX1, BCM IN440EX/-D, Acer V66MA and MSI MS-6147 -- a board's init must
+  `device_add(machine_get_vid_device(machine))` while the card is Internal, or there is no chip at all;
+  the 3D Rage II boards (Gateway Mailman, Sony PCV-90, Intel CU430HX) need `mach64_rage2_onboard`, the
+  GT-B under the Rage II's own ID 4754h, as their BIOSes ignore 4755h; the Fujitsu ErgoPro x365 shows
+  nothing with the chip on AGP or on PCI bus 0, though its BIOS holds a 4742h video BIOS: open). All BIOSes in `F:\Claude\Roms\video\mach64`
   (untracked). The formats first came from
   X.Org's mach64 driver (atiregs.h, atimach64render.c), the DRI driver (Mesa mach64_tris.c/texstate.c,
   DRM mach64_dma.c), with ATI3DCIF's semantics. Setup engine
