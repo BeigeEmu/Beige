@@ -2716,8 +2716,6 @@ rtl8139_io_writew(uint32_t addr, uint16_t val, void *priv)
     }
 }
 
-/* TODO: Implement timer. */
-
 static void
 rtl8139_io_writel(uint32_t addr, uint32_t val, void *priv)
 {

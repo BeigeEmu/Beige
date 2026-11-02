@@ -50,6 +50,8 @@
  *         ISA's 16 MB) and the offset to the card address, whose bit 14
  *         selects attribute memory -- clear, the card's common memory -- and
  *         bit 15 write-protects the window
+ *   0x36  I/O window offsets, 16 bits each (0x36-0x39), added to the host port
+ *         to give the card's (bit 0 always 0)
  *   0x16  bit 5, software interrupt: a card detect change on the socket's
  *         status change IRQ, whatever 0x05's enables say, until 0x04 is read
  *         (Linux's i82365 IRQ scan)
@@ -264,12 +266,28 @@ pcic_io_socket(void *priv)
     return sock;
 }
 
+/* The card's address for a host port: plus the window's offset, 36h-37h for
+   window 0, 38h-39h for window 1, bit 0 always 0 (CL-PD6710 data sheet 7.6, 7.7). */
+static uint16_t
+pcic_io_card_port(const pcic_socket_t *sock, uint16_t port)
+{
+    const int s = (sock == &pcic_inst->sock[1]);
+
+    for (int w = 0; w < PCIC_IOWIN; w++) {
+        if (sock->io_len[w] && (port >= sock->io_base[w]) && ((uint32_t) (port - sock->io_base[w]) < sock->io_len[w])) {
+            const uint8_t *off = &pcic_inst->reg[s][0x36 + (w << 1)];
+            return (uint16_t) (port + ((off[0] & 0xfe) | (off[1] << 8)));
+        }
+    }
+    return port;
+}
+
 static uint8_t
 pcic_io_readb(uint16_t port, void *priv)
 {
     const pcic_socket_t *sock = pcic_io_socket(priv);
 
-    return sock ? sock->card->io_read(port, sock->card->priv) : 0xff;
+    return sock ? sock->card->io_read(pcic_io_card_port(sock, port), sock->card->priv) : 0xff;
 }
 
 static uint16_t
@@ -279,6 +297,7 @@ pcic_io_readw(uint16_t port, void *priv)
 
     if (!sock)
         return 0xffff;
+    port = pcic_io_card_port(sock, port);
     if (sock->card->io_readw)
         return sock->card->io_readw(port, sock->card->priv);
     return sock->card->io_read(port, sock->card->priv) | (sock->card->io_read(port + 1, sock->card->priv) << 8);
@@ -290,7 +309,7 @@ pcic_io_writeb(uint16_t port, uint8_t val, void *priv)
     const pcic_socket_t *sock = pcic_io_socket(priv);
 
     if (sock && sock->card->io_write)
-        sock->card->io_write(port, val, sock->card->priv);
+        sock->card->io_write(pcic_io_card_port(sock, port), val, sock->card->priv);
 }
 
 static void
@@ -300,6 +319,7 @@ pcic_io_writew(uint16_t port, uint16_t val, void *priv)
 
     if (!sock || !sock->card->io_write)
         return;
+    port = pcic_io_card_port(sock, port);
     if (sock->card->io_writew)
         sock->card->io_writew(port, val, sock->card->priv);
     else {

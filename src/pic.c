@@ -275,8 +275,13 @@ find_best_interrupt(pic_t *dev)
         j = (i + dev->priority) & 7;
         b = 1 << j;
 
+        /* Beige: an in-service level blocks the lower ones, but for (8259A data
+           sheet) one masked in special mask mode -- on every 8259, not only the
+           5140's -- and, on a master in special fully nested mode (ICW4 bit 4),
+           a slave's cascade input, so the slave's higher levels get through. */
         if ((dev->isr & b) &&
-            !((dev->flags & PIC_IBM5140) && dev->special_mask_mode && (dev->imr & b)))
+            !(dev->special_mask_mode && (dev->imr & b)) &&
+            !(dev->is_master && (dev->icw4 & 0x10) && (dev->icw3 & b) && pic_cascade_mode(dev)))
             break;
         else if ((dev->state == 0) && ((dev->irr & ~dev->imr) & b)) {
 #ifdef USE_VFIO
@@ -452,7 +457,7 @@ pic_reset(void)
         if (is_dual)
             pic_attach_slave(&pic2, is_pc98 ? 7 : 2);
 
-        update_pending = is_at ? pic_update_pending_at : pic_update_pending_xt;
+        update_pending = is_dual ? pic_update_pending_at : pic_update_pending_xt;
         pic.at = pic2.at = is_at;
     }
     pic.zenith = pic2.zenith = is_zenith;

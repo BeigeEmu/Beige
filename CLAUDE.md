@@ -606,7 +606,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `MACH64_FLAG_PQFP`, no capability list, SGRAM, 2/4/8 MB, default 4; BIOS 113-41901-104 BK3.9.0/3.077,
   `roms/video/mach64/ragepro_pci_113-41901-104.bin`, the user's `atirage.vbi`) and the Intel BL440ZX's
   on-board Rage Pro Turbo (`mach64_ragepro_onboard`). All BIOSes in `F:\Claude\Roms\video\mach64`
-  (untracked). No Rage Pro register reference exists among our documents: the formats come from
+  (untracked). The formats first came from
   X.Org's mach64 driver (atiregs.h, atimach64render.c), the DRI driver (Mesa mach64_tris.c/texstate.c,
   DRM mach64_dma.c), with ATI3DCIF's semantics. Setup engine
   (`vid_ati_mach64_3d.c`, "Rage Pro's setup engine"): block 1 MM 190h-1CFh, VERTEX_n_S/T/W (floats),

@@ -50,6 +50,9 @@
 #define PNP_ROM_YMF719 "roms/sound/ymf71x/PnP1.BIN"
 
 #define YMF71X_NO_EEPROM 0x100
+/* Beige: misc register 0Ah VER(2-0), read only: 1 on the OPL3-SA2 (YMF711/718, as Linux's
+   opl3sa2.c expects), 100b on the OPL3-SA3 (YMF715E data sheet: 84h at reset) */
+#define YMF71X_VER(dev) (((dev)->type == 0x02) ? 0x04 : (dev)->type)
 
 #ifdef ENABLE_YMF71X_LOG
 int ymf71x_do_log = ENABLE_YMF71X_LOG;
@@ -315,7 +318,7 @@ ymf71x_reg_write(uint16_t addr, uint8_t val, void *priv)
                         ymf71x->regs[0x09] = val;
                         break;
                     case 0x0A: /* Miscellaneous */
-                        ymf71x->regs[0x0A] = ((val & 0xf0) | ymf71x->type);
+                        ymf71x->regs[0x0A] = ((val & 0xf0) | YMF71X_VER(ymf71x));
                         break;
                     case 0x0B ... 0x0E: /* WSS DMA Base Counter */
                         ymf71x->regs[ymf71x->index] = val;
@@ -883,7 +886,7 @@ ymf71x_init(const device_t *info)
     ymf71x->regs[0x07] = 0x07;
     ymf71x->regs[0x08] = 0x07;
     ymf71x->regs[0x09] = 0x88;
-    ymf71x->regs[0x0A] = (0x80 | ymf71x->type);
+    ymf71x->regs[0x0A] = (0x80 | YMF71X_VER(ymf71x));
     ymf71x->regs[0x0B] = 0xFF;
     ymf71x->regs[0x0C] = 0xFF;
     ymf71x->regs[0x0D] = 0xFF;
@@ -1062,6 +1065,23 @@ const device_t ymf715_onboard_device = {
     .internal_name = "ymf715_onboard",
     .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 0x102,
+    .init          = ymf71x_init,
+    .close         = ymf71x_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = ymf71x_speed_changed,
+    .force_redraw  = NULL,
+    .config        = ymf71x_config
+};
+
+/* Beige: the OPL3-SA2 (YMF711) on a motherboard, configured by the board's
+   BIOS rather than from a PnP EEPROM, as the on-board YMF715 is (the
+   Micronics Dual Fortress). */
+const device_t ymf711_onboard_device = {
+    .name          = "Yamaha YMF711 (OPL3-SA2) (On-Board)",
+    .internal_name = "ymf711_onboard",
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
+    .local         = 0x101,
     .init          = ymf71x_init,
     .close         = ymf71x_close,
     .reset         = NULL,

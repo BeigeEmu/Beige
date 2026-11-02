@@ -282,9 +282,12 @@ serial_receive_loopback_break(serial_t *dev)
     /* In diagnostic loopback the transmitter feeds the receiver internally.
        Asserting Break therefore receives a zero character with the parity,
        framing, and break-error indications set. */
-    if (dev->fifo_enabled)
+    if (dev->fifo_enabled) {
         fifo_write_evt(0x00, dev->rcvr_fifo);
-    else {
+        /* Beige: LSR bit 7, an error character in the receiver FIFO (NS16550A
+           data sheet: set in FIFO mode only, cleared by an LSR read). */
+        dev->lsr |= 0x80;
+    } else {
         if (dev->lsr & 0x01)
             dev->lsr |= 0x02;
         dev->dat = 0x00;
@@ -619,18 +622,22 @@ serial_write(uint16_t addr, uint8_t val, void *priv)
             break;
         case 2:
             if (dev->type >= SERIAL_16550) {
-                if ((val ^ dev->fcr) & 0x01)
+                /* Beige: switching modes empties both FIFOs and clears the LSR
+                   error bits (NS16550A data sheet, FCR bit 0). */
+                if ((val ^ dev->fcr) & 0x01) {
                     serial_reset_fifo(dev);
+                    dev->lsr &= ~0x9e;
+                }
                 dev->fcr          = val & 0xf9;
                 dev->fifo_enabled = val & 0x01;
-                /* TODO: When switching modes, shouldn't we reset the LSR
-                         based on the new conditions? */
                 if (!dev->fifo_enabled) {
                     fifo_reset(dev->xmit_fifo);
                     fifo_reset(dev->rcvr_fifo);
+                    dev->lsr &= ~0x80; /* Beige: no FIFO, no FIFO error */
                     break;
                 }
                 if (val & 0x02) {
+                    dev->lsr &= ~0x80; /* Beige: the error character went with the FIFO */
                     if (dev->fifo_enabled)
                         fifo_reset_evt(dev->rcvr_fifo);
                     else
@@ -849,6 +856,7 @@ serial_read(uint16_t addr, void *priv)
             ret = dev->lsr;
             if (dev->lsr & 0x1f)
                 dev->lsr &= ~0x1e;
+            dev->lsr &= ~0x80; /* Beige: no error is left behind the one reported */
             dev->int_status &= ~SERIAL_INT_LSR;
             serial_update_ints(dev);
             break;

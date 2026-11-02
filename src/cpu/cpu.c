@@ -355,6 +355,7 @@ uint8_t ccr7;
 uint8_t cxpmr;
 
 uint8_t reg_30 = 0x00;
+static uint8_t cx5x86_pcr0; /* Beige: the 5x86's PCR0, index 20h */
 uint8_t arr[24] = { 0 };
 uint8_t rcr[8] = { 0 };
 
@@ -692,6 +693,19 @@ cpu_set(void)
     cpu_dmulti = cpu_s->multi;
     ccr0 = ccr1 = ccr2 = ccr3 = ccr4 = ccr5 = ccr6 = ccr7 = 0;
     ccr4 = 0x85;
+    if (cpu_s->cpu_type == CPU_Cx5x86) {
+        /* Beige: the 5x86 BIOS Writer's Guide 1.12: CCR4 resets to 05h (CPUIDEN
+           clear, 32-clock I/O recovery), PCR0 to 00h, and PMR CLK(1-0) to the
+           CLKMUL strap: 1/1 00, 2/1 01, 3/1 11, 4/1 10. */
+        ccr4        = 0x05;
+        cx5x86_pcr0 = 0x00;
+        switch (cpu_multi) {
+            case 1:  cxpmr = 0x00; break;
+            case 2:  cxpmr = 0x01; break;
+            case 4:  cxpmr = 0x02; break;
+            default: cxpmr = 0x03; break;
+        }
+    }
 
     cpu_update_waitstates();
 
@@ -699,8 +713,10 @@ cpu_set(void)
 
     if (cpu_s->rspeed <= 8000000)
         cpu_rom_prefetch_cycles = cpu_mem_prefetch_cycles;
+    else if (is486)
+        cpu_rom_prefetch_cycles =  (int) (6.0 * ((double) cpu_s->rspeed / (double) cpu_isa_speed));
     else
-        cpu_rom_prefetch_cycles = cpu_s->rspeed / 1000000;
+        cpu_rom_prefetch_cycles =  (int) (8.0 * ((double) cpu_s->rspeed / (double) cpu_isa_speed));
 
     cpu_set_isa_pci_div(0);
     cpu_set_pci_speed(0);
@@ -2077,6 +2093,13 @@ cpu_set_isa_speed(int speed)
     else
         cpu_isa_speed = cpu_busspeed;
 
+    if (cpu_s->rspeed <= 8000000)
+        cpu_rom_prefetch_cycles = cpu_mem_prefetch_cycles;
+    else if (is486)
+        cpu_rom_prefetch_cycles =  (int) (6.0 * ((double) cpu_s->rspeed / (double) cpu_isa_speed));
+    else
+        cpu_rom_prefetch_cycles =  (int) (8.0 * ((double) cpu_s->rspeed / (double) cpu_isa_speed));
+
     pc_speed_changed();
 
     cpu_log("cpu_set_isa_speed(%d) = %d\n", speed, cpu_isa_speed);
@@ -2312,14 +2335,23 @@ cpu_CPUID(void)
                     EAX = 0x20544449; /* IDT WinChip 2 */
                     EBX = 0x436e6957;
                     ECX = 0x20706968;
-                    /* "-3D" only while 3DNow! is enabled (FCR bit 20) */
-                    EDX = (msr.fcr & (1 << 20)) ? 0x44332d32 : 0x00000032;
+                    if ((CPUID & 0xf0) == 0x90)
+                        EDX = 0x00000033; /* Beige: "IDT WinChip 3" */
+                    else
+                        /* "-3D" only while 3DNow! is enabled (FCR bit 20) */
+                        EDX = (msr.fcr & (1 << 20)) ? 0x44332d32 : 0x00000032;
                     break;
 
                 case 0x80000005:      /*Cache information*/
                     EBX = 0x08800880; /*TLBs*/
-                    ECX = 0x20040120; /*L1 data cache*/
-                    EDX = 0x20020120; /*L1 instruction cache*/
+                    if ((CPUID & 0xf0) == 0x90) {
+                        /* Beige: the WinChip 3's 64 KB, 2-way, 32-byte lines each */
+                        ECX = 0x40020120; /*L1 data cache*/
+                        EDX = 0x40020120; /*L1 instruction cache*/
+                    } else {
+                        ECX = 0x20040120; /*L1 data cache*/
+                        EDX = 0x20020120; /*L1 instruction cache*/
+                    }
                     break;
 
                 default:
@@ -2752,6 +2784,10 @@ cpu_CPUID(void)
                                            1st-level data cache: 8 KB, 2-way set associative, 32-byte line size
                                            Data TLB: 4 MB pages, 4-way set associative, 8 entries
                                            1st-level instruction cache: 8 KB, 4-way set associative, 32-byte line size */
+                /* Beige: descriptor 43h, 512 KB, for the parts that had it (the Pentium Pro
+                   specification update's S-spec table) */
+                if (cpu_s->cpu_flags & CPU_L2_512K)
+                    EDX = (EDX & 0xffffff00) | 0x43;
             } else
                 EAX = EBX = ECX = EDX = 0;
             break;
@@ -4909,6 +4945,11 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
                 cpu_log("Writing unimplemented Cyrix register %02X\n", cyrix_addr);
             break;
 
+        case 0x20: /* Beige: PCR0 (Cx5x86), with MAPEN */
+            if ((cpu_s->cpu_type == CPU_Cx5x86) && ((ccr3 & 0xf0) == 0x10))
+                cx5x86_pcr0 = val & 0x87;
+            break;
+
         case 0x30: /* ???? */
             reg_30 = val;
             break;
@@ -4936,26 +4977,28 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
             ccr3 = val;
             break;
 
+        /* Beige: ARR0-ARR3 (C4h-CFh) are reachable whatever MAPEN and ARREN say;
+           ARREN (CCR5 bit 5) only turns the regions on (6x86 data book 2.4.4,
+           Table 2-10). SMI_LOCK alone guards ARR3. ARR4-ARR7 need MAPEN. */
         case 0xc4 ... 0xcc:
-            if (ccr5 & 0x20)
-                arr[cyrix_addr - 0xc4] = val;
+            arr[cyrix_addr - 0xc4] = val;
             break;
         case 0xcd:
-            if ((ccr5 & 0x20) || (!(ccr3 & CCR3_SMI_LOCK) || in_smm)) {
+            if (!(ccr3 & CCR3_SMI_LOCK) || in_smm) {
                 arr[cyrix_addr - 0xc4] = val;
                 cyrix.arr[3].base = (cyrix.arr[3].base & ~0xff000000) | (val << 24);
                 cyrix.smhr &= ~SMHR_VALID;
             }
             break;
         case 0xce:
-            if ((ccr5 & 0x20) || (!(ccr3 & CCR3_SMI_LOCK) || in_smm)) {
+            if (!(ccr3 & CCR3_SMI_LOCK) || in_smm) {
                 arr[cyrix_addr - 0xc4] = val;
                 cyrix.arr[3].base = (cyrix.arr[3].base & ~0x00ff0000) | (val << 16);
                 cyrix.smhr &= ~SMHR_VALID;
             }
             break;
         case 0xcf:
-            if ((ccr5 & 0x20) || (!(ccr3 & CCR3_SMI_LOCK) || in_smm)) {
+            if (!(ccr3 & CCR3_SMI_LOCK) || in_smm) {
                 arr[cyrix_addr - 0xc4] = val;
                 cyrix.arr[3].base = (cyrix.arr[3].base & ~0x0000f000) | ((val & 0xf0) << 8);
                 if ((val & 0xf) == 0xf)
@@ -4968,7 +5011,7 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
             }
             break;
         case 0xd0 ... 0xdb:
-            if (((ccr3 & 0xf0) == 0x10) && (ccr5 & 0x20))
+            if ((ccr3 & 0xf0) == 0x10)
                 arr[cyrix_addr - 0xc4] = val;
             break;
 
@@ -4992,16 +5035,19 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
             if ((ccr3 & 0xf0) == 0x10)
                 ccr5 = val;
             break;
+        /* Beige: CCR6 and CCR7 are the 6x86MX's and MII's (6x86MX BIOS Writer's
+           Guide 1.6); the 6x86, 6x86L, 5x86 and Cx486 have no EAh/EBh. */
         case 0xea: /* CCR6 */
-            if ((ccr3 & 0xf0) == 0x10)
+            if ((cpu_s->cpu_type == CPU_Cx6x86MX) && ((ccr3 & 0xf0) == 0x10))
                 ccr6 = val;
             break;
         case 0xeb: /* CCR7 */
-            ccr7 = val & 5;
+            if (cpu_s->cpu_type == CPU_Cx6x86MX)
+                ccr7 = val & 5;
             break;
-        case 0xf0: /* PMR (Cx5x86) */
-            if (cpu_s->cpu_type == CPU_Cx5x86)
-                cxpmr = val;
+        case 0xf0: /* PMR (Cx5x86), with MAPEN (Beige: the BIOS Writer's Guide's register table) */
+            if ((cpu_s->cpu_type == CPU_Cx5x86) && ((ccr3 & 0xf0) == 0x10))
+                cxpmr = val & 0x07;
             break;
     }
 }
@@ -5023,6 +5069,11 @@ cpu_read(uint16_t addr, UNUSED(void *priv))
                 cpu_log("Reading unimplemented Cyrix register %02X\n", cyrix_addr);
             break;
 
+        case 0x20: /* Beige: PCR0 (Cx5x86), with MAPEN */
+            if ((cpu_s->cpu_type == CPU_Cx5x86) && ((ccr3 & 0xf0) == 0x10))
+                ret = cx5x86_pcr0;
+            break;
+
         case 0x30: /* ???? */
             ret = reg_30;
             break;
@@ -5040,16 +5091,11 @@ cpu_read(uint16_t addr, UNUSED(void *priv))
             ret = ccr3;
             break;
 
-        case 0xc4 ... 0xcc:
-            if (ccr5 & 0x20)
-                ret = arr[cyrix_addr - 0xc4];
-            break;
-        case 0xcd ... 0xcf:
-            if ((ccr5 & 0x20) || (!(ccr3 & CCR3_SMI_LOCK) || in_smm))
-                ret = arr[cyrix_addr - 0xc4];
+        case 0xc4 ... 0xcf: /* Beige: readable whatever ARREN and SMI_LOCK say */
+            ret = arr[cyrix_addr - 0xc4];
             break;
         case 0xd0 ... 0xdb:
-            if (((ccr3 & 0xf0) == 0x10) && (ccr5 & 0x20))
+            if ((ccr3 & 0xf0) == 0x10)
                 ret = arr[cyrix_addr - 0xc4];
             break;
 
@@ -5067,14 +5113,16 @@ cpu_read(uint16_t addr, UNUSED(void *priv))
                 ret = ccr5;
             break;
         case 0xea:
-            if ((ccr3 & 0xf0) == 0x10)
+            if ((cpu_s->cpu_type == CPU_Cx6x86MX) && ((ccr3 & 0xf0) == 0x10))
                 ret = ccr6;
             break;
         case 0xeb:
-            ret = ccr7;
+            if (cpu_s->cpu_type == CPU_Cx6x86MX)
+                ret = ccr7;
             break;
         case 0xf0: /* PMR (Cx5x86) */
-            ret = cxpmr;
+            if ((cpu_s->cpu_type == CPU_Cx5x86) && ((ccr3 & 0xf0) == 0x10))
+                ret = cxpmr;
             break;
         case 0xfe:
             ret = cpu_s->cyrix_id & 0xff;

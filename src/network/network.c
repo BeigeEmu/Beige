@@ -102,6 +102,8 @@ static const NETWORK_CARD net_cards[] = {
     { &wd8013ebt_device           },
     /* LPT */
     { &plip_device                },
+    { &pe1_device                 },
+    { &pe2_device                 },
     { &pe3_device                 },
     /* ISA16 */
     { &pcnet_am79c960_device      },

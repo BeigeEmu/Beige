@@ -293,6 +293,14 @@ test_io_window(void)
     CHECK(inb(0x310) == 0x5a && card_io_port == 0x310, "the card's ports at 0x300 (%04X)", card_io_port);
     outb(0x31f, 0x77);
     CHECK(card_io_last == 0x77, "writes reach the card");
+    /* The card's address is the host port plus the window's offset, bit 0 ignored. */
+    setreg(0, 0x36, 0x01);
+    setreg(0, 0x37, 0xfd);   /* +FD00h: 0x310 is the card's 0x010 */
+    CHECK(inb(0x310) == 0x5a && card_io_port == 0x0010, "the offset moves the card's address (%04X)", card_io_port);
+    outb(0x31f, 0x66);
+    CHECK(card_io_port == 0x001f && card_io_last == 0x66, "writes too (%04X)", card_io_port);
+    setreg(0, 0x36, 0x00);
+    setreg(0, 0x37, 0x00);
     setreg(0, 0x06, 0x01);
     CHECK(inb(0x310) == 0xff, "closing the window unmaps the ports");
     setreg(0, 0x06, 0x41);

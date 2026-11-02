@@ -174,9 +174,14 @@ ct_82c100_out(uint16_t port, uint8_t val, void *priv)
                 /* INTERNAL CONFIGURATION/CONTROL REGISTERS */
                 case 0x40:
                     dev->regs[0x40] = val & 0xc7;
-                    /* TODO: Clock stuff - needs CPU speed change functionality that's
-                             going to be implemented in beige v4.0.
-                             Bit 0 is 0 for 8088/V20 and 1 for 8086/V30. */
+                    /* Beige: bit 7, CLKSEL: the fast clock, once bit 2 (2C) says the
+                       second one is there; else 4.77 MHz (82C100 advance information,
+                       p. 37), as gc100.c switches. Bit 0 is 0 for 8088/V20 and 1 for
+                       8086/V30. */
+                    if ((val & 0x84) == 0x84)
+                        cpu_dynamic_switch(cpu);
+                    else
+                        cpu_dynamic_switch(0);
                     break;
                 case 0x41:
                     dev->regs[0x41] = val & 0xed;

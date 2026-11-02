@@ -669,7 +669,10 @@ banshee_recalctimings(svga_t *svga)
                 svga->bpp    = 32;
                 break;
             default:
-                fatal("Unknown pixel format %08x (vgaInit0=%08x)\n", VIDPROCCFG_DESKTOP_PIX_FORMAT, banshee->vgaInit0);
+                /* Beige: a guest's value, so no fatal(): nothing shown */
+                banshee_log("Unknown pixel format %08x (vgaInit0=%08x)\n", VIDPROCCFG_DESKTOP_PIX_FORMAT, banshee->vgaInit0);
+                svga->render = svga_render_blank;
+                break;
         }
         if (!(banshee->vidProcCfg & VIDPROCCFG_DESKTOP_TILE) && (banshee->vidProcCfg & VIDPROCCFG_HALF_MODE))
             svga->rowcount = 1;
@@ -1398,7 +1401,9 @@ banshee_cmd_read(banshee_t *banshee, uint32_t addr)
             break;
 
         default:
-            fatal("Unknown banshee_cmd_read 0x%08x (reg 0x%03x)\n", addr, addr & 0x1fc);
+            /* Beige: a guest's read, so no fatal() */
+            banshee_log("Unknown banshee_cmd_read 0x%08x (reg 0x%03x)\n", addr, addr & 0x1fc);
+            break;
     }
 
     return ret;
@@ -1852,7 +1857,8 @@ banshee_reg_writel(uint32_t addr, uint32_t val, void *priv)
                     break;
 
                 case SST_userIntrCMD:
-                    fatal("userIntrCMD write %08x\n", val);
+                    /* Beige: not emulated; a guest's write, so no fatal() */
+                    banshee_log("userIntrCMD write %08x\n", val);
                     break;
 
                 case SST_swapbufferCMD:
@@ -2485,8 +2491,10 @@ banshee_hwcursor_draw(svga_t *svga, int displine)
                     DECODE_RGB565(buf);                                          \
                 break;                                                           \
                                                                                  \
-            default:                                                             \
-                fatal("Unknown overlay pix fmt %i\n", banshee->overlay_pix_fmt); \
+            default: /* Beige: e.g. YUV411, not emulated: black, no fatal() */  \
+                for (int c_ = 0; c_ < voodoo->overlay.overlay_bytes; c_ += 2)    \
+                    buf[c_ >> 1] = 0;                                            \
+                break;                                                           \
         }                                                                        \
     } while (0)
 

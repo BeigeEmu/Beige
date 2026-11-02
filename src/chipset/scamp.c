@@ -167,7 +167,7 @@ static const struct {
     { { BANK_256K_INTERLEAVED, BANK_1M },               0},
     { { BANK_256K_INTERLEAVED, BANK_1M_INTERLEAVED },   0},
     { { BANK_1M_INTERLEAVED, BANK_4M },                 0},
-    { { BANK_1M_INTERLEAVED, BANK_4M_INTERLEAVED },     0}, /*Undocumented - probably wrong!*/
+    { { BANK_NONE, BANK_NONE },                         0}, /* Beige: 1111 is no valid map (SCAMP data manual, Tables 1-4) */
 };
 
 #ifdef ENABLE_SCAMP_LOG

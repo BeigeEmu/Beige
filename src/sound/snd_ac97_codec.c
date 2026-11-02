@@ -63,7 +63,9 @@ static const struct {
         .misc_flags  = AC97_AUDIO | AC97_AUXOUT | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_POP | AC97_MS | AC97_LPBK,
         .reset_flags = (22 << AC97_3D_SHIFT),
         .extid_flags = AC97_AMAP,
-        .pcsr_mask   = 0xbf
+        .pcsr_mask   = 0xbf,
+        /* Beige: MX72, extension control 2: bias currents and references, 1199h (ALC100 data sheet 1.1) */
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x72, 0x1199, 0x3cff}, {0}}
     },
     {
         .device      = &cs4297_device,

@@ -167,7 +167,9 @@ opti822_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             dev->pci_regs[addr] = (val & 0xc0) | 0x01;
             break;
         case 0x41:
-            /* TODO: Bit 15th enable the PCI Bridge when 1. */
+            /* Beige: bit 15 enables the PCI bridge and bit 9 lets CFCh be accessed
+               back to back without a CF8h write (82C822 data sheet, Table 5-12);
+               neither is gated here: the bridge always forwards. */
             dev->pci_regs[addr] = val & 0xcf;
             break;
 

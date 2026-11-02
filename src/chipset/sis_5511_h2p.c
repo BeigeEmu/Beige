@@ -38,6 +38,7 @@
 #include <beige/plat.h>
 #include <beige/plat_unused.h>
 #include <beige/port_92.h>
+#include <beige/keyboard.h>
 #include <beige/smram.h>
 #include <beige/spd.h>
 #include <beige/apm.h>
@@ -188,12 +189,11 @@ sis_5511_host_to_pci_write(int addr, uint8_t val, void *priv)
             break;
 
         case 0x5a:
-            /* TODO: Fast Gate A20 Emulation and Fast Reset Emulation on the KBC.
-                     The former (bit 7) means the chipset intercepts D1h to 64h and 00h to 60h.
-                     The latter (bit 6) means the chipset intercepts all odd FXh to 64h.
-                     Bit 5 sets fast reset latency. This should be fixed on the other SiS
-                     chipsets as well. */
+            /* Fast Gate A20 Emulation (bit 7: the chipset intercepts D1h to 64h and
+               00h to 60h; the KBC always does) and Fast Reset Emulation (bit 6: the
+               chipset intercepts all odd FXh to 64h). Bit 5 sets fast reset latency. */
             dev->pci_conf[addr] = val;
+            kbc_at_set_fast_reset(!!(val & 0x40)); /* Beige */
             break;
 
         case 0x5b:
@@ -377,6 +377,7 @@ sis_5511_host_to_pci_reset(void *priv)
     dev->pci_conf[0x55] = dev->pci_conf[0x56] = 0x00;
     dev->pci_conf[0x57] = dev->pci_conf[0x58] = 0x00;
     dev->pci_conf[0x59] = dev->pci_conf[0x5a] = 0x00;
+    kbc_at_set_fast_reset(0); /* Beige */
     dev->pci_conf[0x5b] = dev->pci_conf[0x5c] = 0x00;
     dev->pci_conf[0x5d] = dev->pci_conf[0x5e] = 0x00;
     dev->pci_conf[0x5f] = dev->pci_conf[0x60] = 0x00;
