@@ -39,6 +39,7 @@
 #include <beige/video.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
+#include <beige/vid_tv_i2c.h>
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
@@ -168,6 +169,7 @@ typedef struct banshee_t {
     uint32_t vidInAddr[3], vidInStride;
 
     void *i2c, *i2c_ddc, *ddc;
+    void *saa7114, *bt868; /* Beige: the 3500 TV's decoder and encoder (stubs) */
 } banshee_t;
 
 enum {
@@ -3614,6 +3616,13 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
     banshee->i2c_ddc = i2c_gpio_init("ddc_voodoo_banshee");
     banshee->ddc     = ddc_init(i2c_gpio_get_bus(banshee->i2c_ddc));
 
+    /* Beige: the 3500 TV's SAA7114 video decoder and Bt869 TV encoder on the
+       I2C port (vidSerialParallelPort), so its drivers find them */
+    if ((type == TYPE_V3_3500) || (type == TYPE_V3_3500_COMPAQ) || (type == TYPE_V3_3500_SI)) {
+        banshee->saa7114 = saa7114_init(i2c_gpio_get_bus(banshee->i2c), SAA7114_I2C_ADDR);
+        banshee->bt868   = bt868_init(i2c_gpio_get_bus(banshee->i2c), BT868_I2C_ADDR, BT868_ID_BT869);
+    }
+
     banshee->svga.conv_16to32 = banshee_conv_16to32;
 
     switch (type) {
@@ -3829,6 +3838,10 @@ banshee_close(void *priv)
     voodoo_card_close(banshee->voodoo);
     svga_close(&banshee->svga);
     ddc_close(banshee->ddc);
+    if (banshee->saa7114)
+        saa7114_close(banshee->saa7114);
+    if (banshee->bt868)
+        bt868_close(banshee->bt868);
     i2c_gpio_close(banshee->i2c_ddc);
     i2c_gpio_close(banshee->i2c);
 
