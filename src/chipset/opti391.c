@@ -252,7 +252,8 @@ opti391_write(uint16_t addr, uint8_t val, void *priv)
                         dev->regs[dev->index - dev->reg_base] = val & 0xe3;
                     else {
                         dev->regs[dev->index - dev->reg_base] = val;
-                        cpu_cache_ext_enabled = !!(dev->regs[0x02] & 0x40);
+                        /* 17h bit 6 (82C381 datasheet, p. 37; 11h bit 6 is the ROM at D0000h). */
+                        cpu_cache_ext_enabled = !!(dev->regs[0x08] & 0x40);
                         cpu_update_waitstates();
                     }
                     break;
@@ -342,16 +343,23 @@ opti391_init(const device_t *info)
             dev->regs[0x04] = 0x77;
         dev->regs[0x05] = 0x60;
         dev->regs[0x06] = 0x10;
-        dev->regs[0x07] = 0x50;
+        if (info->local == 1)
+            dev->regs[0x07] = 0x50;
+        else {
+            /* 82C381 datasheet, p. 37: 16h = 00h, 17h = A0h (write-through, NCA# forced low). */
+            dev->regs[0x07] = 0x00;
+            dev->regs[0x08] = 0xa0;
+        }
         if (info->local == 1) {
             /* Guess due to no OPTi 48x datasheet. */
             dev->regs[0x09] = 0x80; /* Non-Cacheable Block 1 */
             dev->regs[0x0b] = 0x80; /* Non-Cacheable Block 2 */
             dev->regs[0x0d] = 0x91; /* Cacheable Area */
         } else {
+            /* 82C381 datasheet, p. 38-40. */
             dev->regs[0x09] = 0xe0; /* Non-Cacheable Block 1 */
-            dev->regs[0x0b] = 0x10; /* Non-Cacheable Block 2 */
-            dev->regs[0x0d] = 0x80; /* Cacheable Area */
+            dev->regs[0x0b] = 0xe0; /* Non-Cacheable Block 2 */
+            dev->regs[0x0d] = 0x08; /* Cacheable Area */
         }
         dev->regs[0x0a] = 0x10;
         dev->regs[0x0c] = 0x10;
