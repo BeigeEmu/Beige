@@ -183,6 +183,8 @@ typedef struct d86f_t {
     uint16_t         cur_track;
     uint16_t         format_id_count;
     d86f_format_id_t format_ids[256];
+    uint8_t *        fw_data; /* Beige: FORMAT AND WRITE data, format_ids' order */
+    uint32_t         fw_size;
     uint16_t         track_encoded_data[2][53048];
     uint16_t *       track_surface_data[2];
     uint16_t         thin_track_encoded_data[2][2][53048];
@@ -1979,6 +1981,61 @@ endian_swap(const uint16_t word)
     return temp;
 }
 
+/* Beige: the 82078's FORMAT AND WRITE. Each sector's data byte comes from
+   the FDC after its ID (82078 datasheet 6.3.18) and is kept, in the order of
+   format_ids, so a backend whose format_track() fills the sectors can have
+   it put back afterwards. */
+static uint8_t
+d86f_format_write_byte(fdd_drive_t *drv, const uint16_t pos, const uint16_t dtl)
+{
+    d86f_t  *dev = (d86f_t *) drv->d86f_priv;
+    int      dat = fdc_getdata(drv->fdc, pos == (dtl - 1));
+    uint8_t  ret = (dat == DMA_NODATA) ? dev->fill : (dat & 0xff);
+    uint32_t off;
+
+    if (dev->format_id_count == 0)
+        return ret;
+
+    off = ((uint32_t) (dev->format_id_count - 1) * dtl) + pos;
+    if (off >= dev->fw_size) {
+        uint32_t size = (uint32_t) dev->format_id_count * dtl;
+        uint8_t *buf  = realloc(dev->fw_data, size);
+        if (buf == NULL)
+            return ret;
+        dev->fw_data = buf;
+        dev->fw_size = size;
+    }
+    dev->fw_data[off] = ret;
+
+    return ret;
+}
+
+/* Beige: after format_track(), write each sector's FORMAT AND WRITE data
+   back through the backend (a raw image's format fills them with D). */
+static void
+d86f_format_write_replay(fdd_drive_t *drv, const int side)
+{
+    const d86f_t  *dev = (d86f_t *) drv->d86f_priv;
+    const uint16_t dtl = 128 << fdc_get_format_n(drv->fdc);
+
+    if (!fdc_get_format_write(drv->fdc) || (dev->fw_data == NULL))
+        return;
+
+    for (uint16_t k = 0; k < dev->format_id_count; k++) {
+        if ((((uint32_t) k + 1) * dtl) > dev->fw_size)
+            break;
+        drv->d86f_handler.set_sector(drv, side, dev->format_ids[k][0], dev->format_ids[k][1],
+                                     dev->format_ids[k][2], dev->format_ids[k][3]);
+        for (uint16_t i = 0; i < dtl; i++)
+            drv->d86f_handler.write_data(drv, side, i, dev->fw_data[(k * dtl) + i]);
+    }
+
+    drv->d86f_handler.writeback(drv);
+    /* Rebuild the track from what was written (a raw image encodes its
+       sectors, CRCs included, when it seeks). */
+    fdd_do_seek(drv, fdd_current_track(drv));
+}
+
 void
 d86f_format_finish(void *priv, const int side, const int mfm, UNUSED(uint16_t sc),
                    const uint16_t gap_fill, const int do_write)
@@ -1999,6 +2056,8 @@ d86f_format_finish(void *priv, const int side, const int mfm, UNUSED(uint16_t sc
 
     if (format_ok && do_write)
         drv->d86f_handler.writeback(drv);
+    if (format_ok)
+        d86f_format_write_replay(drv, side);
 
     dev->error_condition = 0;
     dev->datac           = 0;
@@ -2023,6 +2082,8 @@ d86f_format_turbo_finish(void *priv, const int side, const int do_write)
 
     if (format_ok && do_write)
         drv->d86f_handler.writeback(drv);
+    if (format_ok)
+        d86f_format_write_replay(drv, side);
 
     dev->error_condition = 0;
     dev->datac           = 0;
@@ -2200,14 +2261,19 @@ d86f_format_track(void *priv, const int side, int do_write)
             }
             break;
 
-        case FMT_SECTOR_DATA:
+        case FMT_SECTOR_DATA: {
+            uint8_t data = dev->fill;
             max_len = dtl;
+            /* Beige: FORMAT AND WRITE writes the sector's own data. */
+            if (fdc_get_format_write(drv->fdc))
+                data = d86f_format_write_byte(drv, dev->datac, dtl);
             if (do_write) {
-                d86f_write_direct(drv, side, dev->fill, 0);
-                drv->d86f_handler.write_data(drv, side, dev->datac, dev->fill);
+                d86f_write_direct(drv, side, data, 0);
+                drv->d86f_handler.write_data(drv, side, dev->datac, data);
             }
-            d86f_calccrc(dev, dev->fill);
+            d86f_calccrc(dev, data);
             break;
+        }
 
         case FMT_SECTOR_GAP3:
             max_len = gap_sizes[3];
@@ -2429,7 +2495,14 @@ d86f_turbo_format(void *priv, const int side, int nop)
                                          fdc->format_sector_id.id.r, fdc->format_sector_id.id.n);
         }
     } else if (dev->datac == 4) {
-        if (!nop) {
+        /* Beige: FORMAT AND WRITE takes the sector's data after its ID. */
+        if (fdc_get_format_write(drv->fdc)) {
+            for (uint16_t i = 0; i < dtl; i++) {
+                const uint8_t data = d86f_format_write_byte(drv, i, dtl);
+                if (!nop)
+                    drv->d86f_handler.write_data(drv, side, i, data);
+            }
+        } else if (!nop) {
             for (uint16_t i = 0; i < dtl; i++)
                 drv->d86f_handler.write_data(drv, side, i, dev->fill);
         }
@@ -4087,6 +4160,7 @@ d86f_destroy(void *priv)
     d86f_destroy_linked_lists(drv, 0);
     d86f_destroy_linked_lists(drv, 1);
 
+    free(dev->fw_data);
     free(drv->d86f_priv);
     drv->d86f_priv = NULL;
 
