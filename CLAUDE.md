@@ -610,7 +610,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   OptiPlex GXa/GX1, BCM IN440EX/-D, Acer V66MA and MSI MS-6147 -- a board's init must
   `device_add(machine_get_vid_device(machine))` while the card is Internal, or there is no chip at all;
   the 3D Rage II boards (Gateway Mailman, Sony PCV-90, Intel CU430HX) need `mach64_rage2_onboard`, the
-  GT-B under the Rage II's own ID 4754h, as their BIOSes ignore 4755h; the Fujitsu ErgoPro x365 shows
+  GT-B under the Rage II's own ID 4754h, as their BIOSes ignore 4755h; the Rage IIC AGP boards (TriGem
+  Delhi-III and Como, Dell OptiPlex E1) `mach64_rage2c_agp_onboard`, the IIC under "GW" 4757h on AGP; the Fujitsu ErgoPro x365 shows
   nothing with the chip on AGP or on PCI bus 0, though its BIOS holds a 4742h video BIOS: open). All BIOSes in `F:\Claude\Roms\video\mach64`
   (untracked). The formats first came from
   X.Org's mach64 driver (atiregs.h, atimach64render.c), the DRI driver (Mesa mach64_tris.c/texstate.c,
