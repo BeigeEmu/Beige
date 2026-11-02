@@ -23936,7 +23936,7 @@ const machine_t machines[] = {
             .max_multi   = 5.0
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_USB, /* Machine has internal sound: Yamaha YMF711-S/YMF704C-S (not yet implemented) */
+        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_SOUND, /* Beige: internal sound, the Yamaha YMF711-S (OPL3-SA2); its YMF704C-S (OPL4-ML) wavetable is not yet implemented */
         .ram       = {
             .min  = 40960, /* temporary higher limit set due to a DRB(?) issue that prevents POST with less than this amount */
             .max  = 1048576,
@@ -23958,7 +23958,7 @@ const machine_t machines[] = {
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = NULL,
-        .snd_device               = NULL,
+        .snd_device               = &ymf711_onboard_device, /* Beige */
         .net_device               = NULL,
         .aliases                  = { "Micronics 09-00301-xx", "" }
     },

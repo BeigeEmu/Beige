@@ -372,6 +372,10 @@ machine_at_dualfortress_init(const machine_t *model)
     device_add(&intel_flash_bxt_device);
     device_add(&lm78_device); /* no reporting in BIOS */
 
+    /* Beige: the on-board OPL3-SA2, set up by the BIOS */
+    if (sound_card_current[0] == SOUND_INTERNAL)
+        machine_snd = device_add(machine_get_snd_device(machine));
+
     return ret;
 }
 
