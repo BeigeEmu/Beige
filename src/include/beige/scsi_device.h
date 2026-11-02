@@ -51,6 +51,7 @@
 #define GPCMD_FORMAT_UNIT                             0x04
 #define GPCMD_READ_BLOCK_LIMITS                       0x05
 #define GPCMD_IOMEGA_SENSE                            0x06
+#define GPCMD_REASSIGN_BLOCKS                         0x07 /* Beige: direct access */
 #define GPCMD_READ_6                                  0x08
 #define GPCMD_WRITE_6                                 0x0a
 #define GPCMD_SEEK_6                                  0x0b
@@ -85,6 +86,7 @@
 #define GPCMD_VERIFY_10                               0x2f
 #define GPCMD_READ_POSITION                           0x34
 #define GPCMD_SYNCHRONIZE_CACHE                       0x35
+#define GPCMD_READ_DEFECT_DATA                        0x37 /* Beige: direct access */
 #define GPCMD_READ_BUFFER                             0x3c
 #define GPCMD_WRITE_SAME_10                           0x41
 #define GPCMD_READ_SUBCHANNEL                         0x42
