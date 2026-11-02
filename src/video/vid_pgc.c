@@ -334,6 +334,11 @@ read_command(pgc_t *dev)
             if (!input_char(dev, &ch))
                 return 0;
 
+            /* Beige: separators before a command are skipped (a quoted
+               TEXT string leaves its line end, CR LF leaves the LF). */
+            if (!count && is_whitespace(ch))
+                continue;
+
             if (is_whitespace(ch)) {
                 /* Pad to 6 characters */
                 while (count < 6)
@@ -787,6 +792,154 @@ text_ink(pgc_t *dev, int prim, int x, int y, int pen_w, int pen_h, const uint8_t
     }
 }
 
+/* Beige: one byte as it comes, from the running command list or the ring. */
+static int
+pgc_raw_byte(pgc_t *dev, uint8_t *val)
+{
+    if (dev->clcur)
+        return pgc_clist_byte(dev, val);
+
+    return dev->inputbyte(dev, val);
+}
+
+/*
+ * Beige: the string of TEXT and TEXTP, read byte by byte whatever the mode
+ * (both firmware handlers, F025:B485 and F025:C3A0): separators before it
+ * are skipped, then a " or ' opens a string that runs to the same quote;
+ * any other character starts one that runs to the next separator. Past
+ * PGC_TEXT_MAX characters TEXT stops with "Too long" (the rest is read as
+ * commands), TEXTP raises it once and reads on to the end of the string.
+ * With cl, the bytes are only kept in the command list being built.
+ */
+#define PGC_TEXT_MAX 640
+
+static int
+pgc_text_keep(pgc_t *dev, uint8_t *buf, unsigned *count, uint8_t ch, int stop_long, int *toolong)
+{
+    if (*count < PGC_TEXT_MAX) {
+        buf[(*count)++] = ch;
+        return 1;
+    }
+    if (!*toolong) {
+        pgc_error(dev, PGC_ERROR_TOOLONG);
+        *toolong = 1;
+        if (stop_long)
+            return 0;
+    }
+    return 1;
+}
+
+static int
+pgc_text_string(pgc_t *dev, uint8_t *buf, unsigned *count, int stop_long, pgc_cl_t *cl)
+{
+    uint8_t ch;
+    uint8_t delim;
+    int     toolong = 0;
+
+    *count = 0;
+    do {
+        if (!pgc_raw_byte(dev, &ch))
+            return 0;
+        if (cl && !pgc_cl_append(cl, ch))
+            goto overflow;
+    } while (is_whitespace(ch));
+
+    delim = ((ch == '"') || (ch == '\'')) ? ch : 0;
+    if (!delim && !cl && !pgc_text_keep(dev, buf, count, ch, stop_long, &toolong))
+        return 0;
+
+    for (;;) {
+        if (!pgc_raw_byte(dev, &ch))
+            return 0;
+        if (cl && !pgc_cl_append(cl, ch))
+            goto overflow;
+        if (delim ? (ch == delim) : is_whitespace(ch))
+            return 1;
+        if (!cl && !pgc_text_keep(dev, buf, count, ch, stop_long, &toolong))
+            return 0;
+    }
+
+overflow:
+    pgc_error(dev, PGC_ERROR_OVERFLOW);
+    return 0;
+}
+
+/* Beige: TEXT and TEXTP keep their string in a command list as it came. */
+static int
+parse_text_string(pgc_t *dev, pgc_cl_t *cl, UNUSED(int c))
+{
+    unsigned count;
+
+    return pgc_text_string(dev, NULL, &count, 0, cl);
+}
+
+/*
+ * Beige: TANGLE steps from one character to the next (F025:B1D6, run again
+ * by TSIZE and WINDOW). The step is not a rotation of the advance: up to
+ * 56 degrees from the X axis the X step stays the advance and the Y step is
+ * 1.5 advances (the cell's 12 by 8) times tan/1.5, from a byte table; past
+ * that the Y step stays 1.5 advances and X is its share, 1.5 advances over
+ * the tangent. So the cells always just touch along the axis nearer the
+ * angle. The tables are the ROM's (F025:B050 and F025:B089).
+ */
+static const uint8_t pgc_tan_lo[57] = {
+    0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 43, 46, 49, 52, 55, 59,
+    62, 66, 69, 72, 76, 80, 83, 87, 91, 95, 99, 103, 107, 111, 115, 120, 124, 129, 133, 138,
+    143, 148, 154, 159, 165, 171, 177, 183, 190, 196, 203, 211, 218, 226, 235, 244, 254
+};
+static const uint8_t pgc_tan_hi[35] = {
+    0, 7, 13, 20, 27, 34, 40, 47, 54, 61, 68, 75, 82, 89, 96, 103, 110, 117, 125, 132,
+    140, 147, 155, 163, 171, 179, 187, 196, 204, 213, 222, 231, 240, 249, 255
+};
+
+static int
+text_scale(int v, uint8_t t)
+{
+    return (int) (((uint32_t) (uint16_t) v * ((uint32_t) t << 8) + 0x8000) >> 16);
+}
+
+static void
+text_step(int angle, int adv, int up, int *sx, int *sy)
+{
+    int x = adv;
+    int y = up;
+    int a = angle;
+
+    if (a <= 90) {
+        if (a <= 56)
+            y = text_scale(y, pgc_tan_lo[a]);
+        else
+            x = text_scale(x, pgc_tan_hi[90 - a]);
+    } else if (a <= 180) {
+        a -= 90;
+        if (a <= 34)
+            x = -text_scale(x, pgc_tan_hi[a]);
+        else {
+            y = text_scale(y, pgc_tan_lo[90 - a]);
+            x = -x;
+        }
+    } else if (a <= 270) {
+        a -= 180;
+        if (a <= 56) {
+            y = -text_scale(y, pgc_tan_lo[a]);
+            x = -x;
+        } else {
+            x = -text_scale(x, pgc_tan_hi[90 - a]);
+            y = -y;
+        }
+    } else {
+        a -= 270;
+        if (a <= 34) {
+            x = text_scale(x, pgc_tan_hi[a]);
+            y = -y;
+        } else
+            y = -text_scale(y, pgc_tan_lo[90 - a]);
+    }
+
+    *sx = x;
+    *sy = y;
+}
+
 /*
  * TEXT draws a string in the card's own font, justified about the current
  * point by TJUST and sized by TSIZE. The card holds the face as stroke
@@ -798,35 +951,32 @@ text_ink(pgc_t *dev, int prim, int x, int y, int pen_w, int pen_h, const uint8_t
  * TSIZE is in window coordinates, so every PEL size here is its product
  * with the window scale: the firmware works them out in the TSIZE handler
  * and the WINDOW handler re-runs that block when the mapping moves.
+ *
+ * Beige: each character is placed one TANGLE step on from the last, the
+ * figure itself upright, and TJUST places the box the steps span (F025:B485).
  */
 static void
 hndl_text(pgc_t *dev)
 {
-    uint8_t  buf[640];
+    uint8_t  buf[PGC_TEXT_MAX];
     uint8_t  wtab[49];
-    uint8_t  delim = 0;
-    uint8_t  ch    = 0;
     unsigned count = 0;
     int16_t  x0;
     int16_t  y0;
     double   size;
     int      adv;
+    int      up;
+    int      sx;
+    int      sy;
+    int      span;
     int      pen_x;
     int      pen_y;
     int      fig_w;
     int      fig_h;
     int      width;
 
-    if (!pgc_param_byte(dev, &delim))
+    if (!pgc_text_string(dev, buf, &count, 1, NULL))
         return;
-
-    while (count < sizeof(buf)) {
-        if (!pgc_param_byte(dev, &ch))
-            return;
-        if (ch == delim)
-            break;
-        buf[count++] = ch;
-    }
 
     pgc_log("PGC: TEXT (%i chars)\n", count);
 
@@ -856,17 +1006,49 @@ hndl_text(pgc_t *dev)
         fig_h = pen_y * PGC_ASCENT;
     }
 
-    x0    = dev->x >> 16;
-    y0    = dev->y >> 16;
-    width = (int) (count - 1) * adv + fig_w;
+    /* Beige: the step to the next character, by TANGLE; Y is 1.5 advances
+       in Y PELs, rounded once (F025:B433). */
+    up = (int) floor(size * 1.5 * dev->win_sc_y + 0.5);
+    text_step(dev->tangle, adv, up, &sx, &sy);
+
+    x0 = dev->x >> 16;
+    y0 = dev->y >> 16;
 
     pgc_sto_raster(dev, &x0, &y0);
 
-    if (dev->tjust_h == 2)
-        x0 -= width / 2;
-    else if (dev->tjust_h == 3)
-        x0 -= width - 1;
-    y0 += (dev->tjust_v == 3) ? 0 : (dev->tjust_v == 2) ? (fig_h / 2) : (fig_h - 1);
+    /* x0 is the first character's left edge: the others are to its right
+       when the step goes right, to its left when it goes left. */
+    span  = (int) (count - 1) * abs(sx);
+    width = span + fig_w;
+    if (sx >= 0) {
+        if (dev->tjust_h == 2)
+            x0 -= width / 2;
+        else if (dev->tjust_h == 3)
+            x0 -= width - 1;
+    } else {
+        if (dev->tjust_h == 1)
+            x0 += span;
+        else if (dev->tjust_h == 2)
+            x0 += (width + 1) / 2 - fig_w;
+        else
+            x0 -= fig_w - 1;
+    }
+
+    /* y0 is the first character's top row, the others above or below. */
+    span = (int) (count - 1) * abs(sy);
+    if (sy >= 0) {
+        if (dev->tjust_v == 1)
+            y0 += fig_h - 1;
+        else if (dev->tjust_v == 2)
+            y0 += fig_h - (span + fig_h) / 2;
+        else
+            y0 -= span;
+    } else {
+        if (dev->tjust_v == 1)
+            y0 += span + fig_h - 1;
+        else if (dev->tjust_v == 2)
+            y0 += span + fig_h - (span + fig_h) / 2;
+    }
 
     /* One width per pen row, stepping by x scale / y scale from half a
        step past 1; the card keeps the low byte, and an entry of 0 draws
@@ -887,7 +1069,8 @@ hndl_text(pgc_t *dev)
                 for (int x = 0; x < fig_w; x++)
                     pgc_plot(dev, x0 + x, y0 - y);
 
-            x0 += adv;
+            x0 += sx;
+            y0 += sy;
             continue;
         }
 
@@ -902,8 +1085,238 @@ hndl_text(pgc_t *dev)
             }
         }
 
-        x0 += adv;
+        x0 += sx;
+        y0 += sy;
     }
+}
+
+/* Beige: the shared memory TDEFIN characters and command lists come from. */
+static int
+pgc_tdef_bytes(const pgc_t *dev, int n)
+{
+    if (!dev->tdef[n])
+        return 0;
+
+    return ((dev->tdef_w[n] * dev->tdef_h[n] + 7) >> 3) + 2;
+}
+
+static int32_t
+pgc_free_mem(const pgc_t *dev)
+{
+    int32_t free_mem = 0x6400;
+
+    for (int i = 0; i < 256; i++)
+        free_mem -= dev->clist[i].wrptr + pgc_tdef_bytes(dev, i);
+
+    return free_mem;
+}
+
+/*
+ * Beige: TDEFIN stores a character for TEXTP (F025:C690). Its rows come top
+ * row first, each PEL a bit from the left, most significant bit first; in hex
+ * each row starts a new byte, in ASCII every PEL is a 0 or a 1. The
+ * Technical Reference has the bottom row first and its hex example ('b', 5
+ * wide) right-aligned in each byte; the firmware stores the rows in the
+ * order they come and TEXTP draws the first one on top, from bit 7.
+ * A size of 0 deletes the character. The card keeps it packed, two bytes
+ * of size ahead, in the 6400h bytes it shares with the command lists:
+ * without room (counting what the old shape frees) it raises "Memory",
+ * reads the shape and keeps the old one. A PEL other than 0 or 1 deletes
+ * the character and raises a range error.
+ */
+static int
+tdefin_row_bits(pgc_t *dev, int w, uint8_t *row, int hex)
+{
+    uint8_t v = 0;
+
+    for (int i = 0; i < w; i++) {
+        if (hex) {
+            if (!(i & 7) && !pgc_param_byte(dev, &v))
+                return 0;
+            row[i] = (v >> (7 - (i & 7))) & 1;
+        } else {
+            if (!pgc_param_byte(dev, &v))
+                return 0;
+            if (v > 1)
+                return -1;
+            row[i] = v;
+        }
+    }
+
+    return 1;
+}
+
+static void
+hndl_tdefin(pgc_t *dev)
+{
+    uint8_t  n;
+    uint8_t  w;
+    uint8_t  h;
+    uint8_t *shape;
+    int      keep;
+    int      hex = !dev->ascii_mode || (dev->clcur != NULL);
+
+    if (!pgc_param_byte(dev, &n) || !pgc_param_byte(dev, &w) || !pgc_param_byte(dev, &h))
+        return;
+
+    if (!w || !h) {
+        free(dev->tdef[n]);
+        dev->tdef[n] = NULL;
+        return;
+    }
+
+    keep = (pgc_free_mem(dev) + pgc_tdef_bytes(dev, n)) > (((w * h + 7) >> 3) + 2);
+    if (!keep)
+        pgc_error(dev, PGC_ERROR_MEMORY);
+
+    shape = (uint8_t *) malloc(w * h);
+    if (!shape)
+        return;
+
+    for (int y = 0; y < h; y++) {
+        int ret = tdefin_row_bits(dev, w, &shape[y * w], hex);
+
+        if (ret == 0) {
+            free(shape);
+            return;
+        }
+        if (ret < 0) {
+            free(shape);
+            free(dev->tdef[n]);
+            dev->tdef[n] = NULL;
+            pgc_error(dev, PGC_ERROR_RANGE);
+            return;
+        }
+    }
+
+    if (!keep) {
+        free(shape);
+        return;
+    }
+
+    free(dev->tdef[n]);
+    dev->tdef[n]   = shape;
+    dev->tdef_w[n] = w;
+    dev->tdef_h[n] = h;
+}
+
+/* A command list keeps the shape in the hex form, as the firmware does. */
+static int
+parse_tdefin(pgc_t *dev, pgc_cl_t *cl, UNUSED(int c))
+{
+    uint8_t p[3];
+    uint8_t row[256];
+
+    for (int i = 0; i < 3; i++) {
+        if (!pgc_param_byte(dev, &p[i]))
+            return 0;
+        if (!pgc_cl_append(cl, p[i]))
+            goto overflow;
+    }
+
+    if (!p[1] || !p[2])
+        return 1;
+
+    for (int y = 0; y < p[2]; y++) {
+        int ret = tdefin_row_bits(dev, p[1], row, !dev->ascii_mode);
+
+        if (ret == 0)
+            return 0;
+        if (ret < 0) {
+            pgc_error(dev, PGC_ERROR_RANGE);
+            return 0;
+        }
+        for (int x = 0; x < p[1]; x += 8) {
+            uint8_t v = 0;
+
+            for (int b = 0; (b < 8) && ((x + b) < p[1]); b++)
+                v |= row[x + b] << (7 - b);
+            if (!pgc_cl_append(cl, v))
+                goto overflow;
+        }
+    }
+
+    return 1;
+
+overflow:
+    pgc_error(dev, PGC_ERROR_OVERFLOW);
+    return 0;
+}
+
+/*
+ * Beige: TEXTP draws a string in the TDEFIN characters (F025:C3A0). The
+ * Technical Reference has it sized by TSIZE and turned by TANGLE; the
+ * firmware does neither: each character is drawn PEL for PEL, the next one
+ * starting where it ends, along X. Characters with no shape are left out.
+ * TJUST moves the string left by half or all of its width, and puts each
+ * character's top row its height (bottom), half of it (centre) or nothing
+ * (top) above the current point.
+ */
+static void
+hndl_textp(pgc_t *dev)
+{
+    uint8_t  buf[PGC_TEXT_MAX];
+    unsigned count = 0;
+    int16_t  x0;
+    int16_t  y0;
+    int      total = 0;
+
+    if (!pgc_text_string(dev, buf, &count, 0, NULL))
+        return;
+
+    pgc_log("PGC: TEXTP (%i chars)\n", count);
+
+    for (unsigned i = 0; i < count; i++)
+        if (dev->tdef[buf[i]])
+            total += dev->tdef_w[buf[i]];
+    if (!total)
+        return;
+
+    x0 = dev->x >> 16;
+    y0 = dev->y >> 16;
+    pgc_sto_raster(dev, &x0, &y0);
+
+    if (dev->tjust_h == 2)
+        x0 -= total / 2;
+    else if (dev->tjust_h == 3)
+        x0 -= total;
+
+    for (unsigned i = 0; i < count; i++) {
+        const uint8_t *shape = dev->tdef[buf[i]];
+        int            w     = dev->tdef_w[buf[i]];
+        int            h     = dev->tdef_h[buf[i]];
+        int            top   = y0;
+
+        if (!shape)
+            continue;
+
+        if (dev->tjust_v == 1)
+            top += h;
+        else if (dev->tjust_v == 2)
+            top += h / 2;
+
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                if (shape[y * w + x])
+                    pgc_plot(dev, x0 + x, top - y);
+
+        x0 += w;
+    }
+}
+
+/* Beige: TANGLE takes any angle and keeps it as 0 to 360 (F025:AFDA). */
+static void
+hndl_tangle(pgc_t *dev)
+{
+    int16_t a;
+
+    if (!pgc_param_word(dev, &a))
+        return;
+
+    if (a > 0)
+        dev->tangle = ((a - 1) % 360) + 1;
+    else
+        dev->tangle = ((a % 360) + 360) % 360;
 }
 
 /*
@@ -2660,8 +3073,8 @@ hndl_flagrd(pgc_t *dev)
         case 17: /* PROJCT */
             ok = pgc_result_byte(dev, dev->projct);
             break;
-        case 18: /* TANGLE: not implemented, always 0 */
-            ok = pgc_result_word(dev, 0);
+        case 18: /* TANGLE */
+            ok = pgc_result_word(dev, dev->tangle);
             break;
         case 19: /* TJUST */
             ok = pgc_result_byte(dev, dev->tjust_h) && pgc_result_byte(dev, dev->tjust_v);
@@ -2686,10 +3099,8 @@ hndl_flagrd(pgc_t *dev)
                 ok = pgc_result_real(dev, dev->xf3[i]);
             break;
         case 25: { /* free memory */
-            int32_t free_mem = 0x6400;
+            int32_t free_mem = pgc_free_mem(dev);
 
-            for (int i = 0; i < 256; i++)
-                free_mem -= dev->clist[i].wrptr;
             ok = pgc_result_word(dev, (free_mem < 0) ? 0 : free_mem);
             break;
         }
@@ -2897,6 +3308,154 @@ overflow:
     return 0;
 }
 
+/*
+ * Beige: the run-length packets of IMAGER, as the firmware cuts them
+ * (F025:82DE): two equal PELs open a run at the start of the line or right
+ * after a run, three anywhere else; runs and literal blocks stop at 128
+ * PELs (a literal one closing the line at 127, its last two PELs added).
+ */
+static int
+imager_packet(pgc_t *dev, int literal, const uint8_t *buf, int cnt)
+{
+    if (!cnt)
+        return 1;
+    if (!literal)
+        return output_byte(dev, cnt - 1) && output_byte(dev, buf[0]);
+    if (!output_byte(dev, cnt - 1 + 0x80))
+        return 0;
+    for (int i = 0; i < cnt; i++)
+        if (!output_byte(dev, buf[i]))
+            return 0;
+
+    return 1;
+}
+
+static int
+imager_rle(pgc_t *dev, const uint8_t *pel, int n)
+{
+    uint8_t buf[129];
+    uint8_t a   = 0; /* the newest PEL */
+    uint8_t b   = 0; /* the one before */
+    uint8_t c   = 0; /* and the one before that */
+    int     i   = 0;
+    int     cnt = 0;
+
+#define IMAGER_GET() ((i < n) ? (c = b, b = a, a = pel[i++], 1) : 0)
+    if (!IMAGER_GET())
+        return 1;
+
+start:
+    if (!IMAGER_GET()) {
+        buf[0] = a;
+        return imager_packet(dev, 0, buf, 1);
+    }
+    cnt = 0;
+    if (a == b)
+        goto run;
+
+    for (;;) {
+        if (!IMAGER_GET()) {
+            if (cnt > 0x7d) {
+                if (!imager_packet(dev, 1, buf, cnt))
+                    return 0;
+                cnt = 0;
+            }
+            buf[cnt++] = b;
+            buf[cnt++] = a;
+            return imager_packet(dev, 1, buf, cnt);
+        }
+        if ((a == b) && (b == c)) {
+            if (!imager_packet(dev, 1, buf, cnt))
+                return 0;
+            cnt = 1;
+            goto run;
+        }
+        if (cnt == 128) {
+            if (!imager_packet(dev, 1, buf, cnt))
+                return 0;
+            cnt = 0;
+        }
+        buf[cnt++] = c;
+    }
+
+run:
+    cnt += 2;
+    buf[0] = a;
+    for (;;) {
+        if (!IMAGER_GET())
+            return imager_packet(dev, 0, buf, cnt);
+        if (a != b)
+            break;
+        if (++cnt > 128) {
+            if (!imager_packet(dev, 0, buf, 128))
+                return 0;
+            cnt = 1;
+        }
+    }
+    if (!imager_packet(dev, 0, buf, cnt))
+        return 0;
+    goto start;
+#undef IMAGER_GET
+}
+
+/*
+ * Beige: IMAGER reads a line of PELs back (F025:8100), formatted as the
+ * IMAGEW that would write it: in hex the D9h opcode, the three words and
+ * the run-length packets, PELs read through MASK; in ASCII "IW", the words
+ * and one number for each PEL, comma-separated, and one carriage return at
+ * the end (the Technical Reference has a return after each PEL; the
+ * firmware writes commas, as for every other read-back, and does not mask).
+ */
+static void
+hndl_imager(pgc_t *dev)
+{
+    int16_t  row;
+    int16_t  col1;
+    int16_t  col2;
+    uint8_t *pel;
+    int      n;
+
+    if (!pgc_param_word(dev, &row))
+        return;
+    if (!pgc_param_word(dev, &col1))
+        return;
+    if (!pgc_param_word(dev, &col2))
+        return;
+
+    if ((uint32_t) row >= dev->screenh || (uint32_t) col1 >= dev->maxw || (uint32_t) col2 >= dev->maxw || col2 < col1) {
+        pgc_error(dev, PGC_ERROR_RANGE);
+        return;
+    }
+
+    n   = col2 - col1 + 1;
+    pel = (uint8_t *) malloc(n);
+    if (!pel)
+        return;
+    for (int i = 0; i < n; i++) {
+        const uint8_t *vram = pgc_vram_addr(dev, col1 + i, row);
+
+        pel[i] = vram ? *vram : 0;
+        if (!dev->ascii_mode)
+            pel[i] &= dev->plane_mask;
+    }
+
+    if (!dev->ascii_mode) {
+        if (output_byte(dev, 0xd9) && pgc_result_word(dev, row) && pgc_result_word(dev, col1) && pgc_result_word(dev, col2))
+            imager_rle(dev, pel, n);
+    } else if (output_string(dev, "IW")) {
+        int ok;
+
+        dev->result_count = 1;
+        ok = pgc_result_word(dev, row) && pgc_result_word(dev, col1) && pgc_result_word(dev, col2);
+        for (int i = 0; ok && (i < n); i++)
+            ok = pgc_result_byte(dev, pel[i]);
+        if (ok)
+            pgc_result_eol(dev);
+    }
+
+    free(pel);
+}
+
 /* Select one of the built-in palettes. */
 static void
 init_lut(pgc_t *dev, int param)
@@ -3066,6 +3625,7 @@ pgc_reset_flags(pgc_t *dev)
     dev->tjust_h   = 1;
     dev->tjust_v   = 1;
     dev->tsize     = 8 << 16;
+    dev->tangle    = 0; /* Beige */
 
     /* Current point. */
     dev->x = 0;
@@ -3110,9 +3670,10 @@ hndl_tjust(pgc_t *dev)
 {
     uint8_t param[2];
 
-    if (!dev->inputbyte(dev, &param[0]))
+    /* Beige: parameters as any other byte (ASCII numbers, command lists) */
+    if (!pgc_param_byte(dev, &param[0]))
         return;
-    if (!dev->inputbyte(dev, &param[1]))
+    if (!pgc_param_byte(dev, &param[1]))
         return;
 
     if (param[0] >= 1 && param[0] <= 3 && param[1] >= 1 && param[1] <= 3) {
@@ -3251,8 +3812,8 @@ hndl_window(pgc_t *dev)
  *  Function that parses this command when building a command list
  *  Parameter for the parse function
  *
- * TODO: This list omits the PGC's TANGLE, TDEFIN, TEXTP, IMAGER and its
- *       undocumented SCAN (5Fh).
+ * TODO: This list omits the PGC's undocumented SCAN (5Fh; F025:0200 in the
+ *       firmware's table, not in the Technical Reference).
  *
  * The following ASCII entries have special meaning:
  * ~~~~~~  command is valid only in hex mode
@@ -3339,8 +3900,8 @@ static const pgc_cmd_t pgc_commands[] = {
     { "SECTOR", 0x3d, hndl_sector,  parse_arc,        0 }, /* Beige */
     { "S",      0x3d, hndl_sector,  parse_arc,        0 },
     { "RF",     0x04, hndl_resetf,  NULL,             0 },
-    { "TEXT",   0x80, hndl_text,    NULL,             0 },
-    { "T",      0x80, hndl_text,    NULL,             0 },
+    { "TEXT",   0x80, hndl_text,    parse_text_string, 0 },
+    { "T",      0x80, hndl_text,    parse_text_string, 0 },
     { "TJUST",  0x85, hndl_tjust,   pgc_parse_bytes,  2 },
     { "TJ",     0x85, hndl_tjust,   pgc_parse_bytes,  2 },
     { "TSIZE",  0x81, hndl_tsize,   pgc_parse_coords, 1 },
@@ -3411,6 +3972,16 @@ static const pgc_cmd_t pgc_commands[] = {
     { "VWZ",    0xa5, hndl_vwrotz,  pgc_parse_words,  1 },
     { "VWRPT",  0xa1, hndl_vwrpt,   pgc_parse_coords, 3 },
     { "VWR",    0xa1, hndl_vwrpt,   pgc_parse_coords, 3 },
+
+    /* Beige: text angle, user-defined characters, image read-back */
+    { "IMAGER", 0xd8, hndl_imager,  pgc_parse_words,  3 },
+    { "IR",     0xd8, hndl_imager,  pgc_parse_words,  3 },
+    { "TANGLE", 0x82, hndl_tangle,  pgc_parse_words,  1 },
+    { "TA",     0x82, hndl_tangle,  pgc_parse_words,  1 },
+    { "TDEFIN", 0x84, hndl_tdefin,  parse_tdefin,     0 },
+    { "TD",     0x84, hndl_tdefin,  parse_tdefin,     0 },
+    { "TEXTP",  0x83, hndl_textp,   parse_text_string, 0 },
+    { "TP",     0x83, hndl_textp,   parse_text_string, 0 },
 
     { "@@@@@@", 0x00, NULL,         NULL,             0 }
 };
@@ -3594,6 +4165,12 @@ pgc_reset(pgc_t *dev)
         dev->clist[n].chain  = 0;
     }
     dev->clcur = NULL;
+
+    /* Beige: and no TDEFIN characters. */
+    for (int i = 0; i < 256; i++) {
+        free(dev->tdef[i]);
+        dev->tdef[i] = NULL;
+    }
 
     /* Select CGA display. */
     dev->cga_selected = -1;
@@ -4630,6 +5207,10 @@ pgc_close_common(void *priv)
         free(dev->cga_vram);
     if (dev->vram)
         free(dev->vram);
+    for (int i = 0; i < 256; i++) {
+        free(dev->tdef[i]);
+        dev->tdef[i] = NULL;
+    }
 }
 
 void
