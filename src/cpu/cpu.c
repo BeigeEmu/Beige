@@ -355,6 +355,7 @@ uint8_t ccr7;
 uint8_t cxpmr;
 
 uint8_t reg_30 = 0x00;
+static uint8_t cx5x86_pcr0; /* Beige: the 5x86's PCR0, index 20h */
 uint8_t arr[24] = { 0 };
 uint8_t rcr[8] = { 0 };
 
@@ -692,6 +693,19 @@ cpu_set(void)
     cpu_dmulti = cpu_s->multi;
     ccr0 = ccr1 = ccr2 = ccr3 = ccr4 = ccr5 = ccr6 = ccr7 = 0;
     ccr4 = 0x85;
+    if (cpu_s->cpu_type == CPU_Cx5x86) {
+        /* Beige: the 5x86 BIOS Writer's Guide 1.12: CCR4 resets to 05h (CPUIDEN
+           clear, 32-clock I/O recovery), PCR0 to 00h, and PMR CLK(1-0) to the
+           CLKMUL strap: 1/1 00, 2/1 01, 3/1 11, 4/1 10. */
+        ccr4        = 0x05;
+        cx5x86_pcr0 = 0x00;
+        switch (cpu_multi) {
+            case 1:  cxpmr = 0x00; break;
+            case 2:  cxpmr = 0x01; break;
+            case 4:  cxpmr = 0x02; break;
+            default: cxpmr = 0x03; break;
+        }
+    }
 
     cpu_update_waitstates();
 
@@ -4927,6 +4941,11 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
                 cpu_log("Writing unimplemented Cyrix register %02X\n", cyrix_addr);
             break;
 
+        case 0x20: /* Beige: PCR0 (Cx5x86), with MAPEN */
+            if ((cpu_s->cpu_type == CPU_Cx5x86) && ((ccr3 & 0xf0) == 0x10))
+                cx5x86_pcr0 = val & 0x87;
+            break;
+
         case 0x30: /* ???? */
             reg_30 = val;
             break;
@@ -5019,9 +5038,9 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
         case 0xeb: /* CCR7 */
             ccr7 = val & 5;
             break;
-        case 0xf0: /* PMR (Cx5x86) */
-            if (cpu_s->cpu_type == CPU_Cx5x86)
-                cxpmr = val;
+        case 0xf0: /* PMR (Cx5x86), with MAPEN (Beige: the BIOS Writer's Guide's register table) */
+            if ((cpu_s->cpu_type == CPU_Cx5x86) && ((ccr3 & 0xf0) == 0x10))
+                cxpmr = val & 0x07;
             break;
     }
 }
@@ -5041,6 +5060,11 @@ cpu_read(uint16_t addr, UNUSED(void *priv))
                reach this, so no fatal()) */
             if (cyrix_addr >= 0xc0)
                 cpu_log("Reading unimplemented Cyrix register %02X\n", cyrix_addr);
+            break;
+
+        case 0x20: /* Beige: PCR0 (Cx5x86), with MAPEN */
+            if ((cpu_s->cpu_type == CPU_Cx5x86) && ((ccr3 & 0xf0) == 0x10))
+                ret = cx5x86_pcr0;
             break;
 
         case 0x30: /* ???? */
@@ -5089,7 +5113,8 @@ cpu_read(uint16_t addr, UNUSED(void *priv))
             ret = ccr7;
             break;
         case 0xf0: /* PMR (Cx5x86) */
-            ret = cxpmr;
+            if ((cpu_s->cpu_type == CPU_Cx5x86) && ((ccr3 & 0xf0) == 0x10))
+                ret = cxpmr;
             break;
         case 0xfe:
             ret = cpu_s->cyrix_id & 0xff;
