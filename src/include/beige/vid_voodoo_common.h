@@ -713,6 +713,11 @@ typedef struct voodoo_t {
 
     int y_origin_swap;
 
+    /* Beige: a Voodoo Rush (SST-96) core: vid_voodoo_rush.c */
+    int      rush;
+    void    *rush_priv;
+    uint32_t rush_swaps; /* swaps done, for the 2D chip's tile sequence */
+
     int read_time;
     int write_time;
     int burst_time;
@@ -826,6 +831,7 @@ void voodoo_recalc(voodoo_t *voodoo);
 void voodoo_update_ncc(voodoo_t *voodoo, int tmu);
 
 void *voodoo_2d3d_card_init(int type);
+voodoo_t *voodoo_rush_core_init(uint8_t *fb_mem, uint32_t fb_mask, int texture_mb);
 void  voodoo_card_close(voodoo_t *voodoo);
 
 #endif /*VIDEO_VOODOO_COMMON_H*/

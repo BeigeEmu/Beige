@@ -374,6 +374,7 @@ voodoo_wait_for_swap_complete(voodoo_t *voodoo)
             if (voodoo->swap_count > 0)
                 voodoo->swap_count--;
             voodoo->swap_pending = 0;
+            voodoo->rush_swaps++;
             thread_release_mutex(voodoo->swap_mutex);
             break;
         } else

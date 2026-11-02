@@ -143,7 +143,8 @@ voodoo_recalc(voodoo_t *voodoo)
 {
     uint32_t buffer_offset = ((voodoo->fbiInit2 >> 11) & 511) * 4096;
 
-    if (voodoo->type >= VOODOO_BANSHEE)
+    /* Beige: the Rush's buffers come from its colBufferSetup/auxBufferSetup */
+    if ((voodoo->type >= VOODOO_BANSHEE) || voodoo->rush)
         return;
 
     voodoo->params.front_offset = voodoo->disp_buffer * buffer_offset;
@@ -1445,8 +1446,8 @@ voodoo_card_init(const device_t *info)
     return voodoo;
 }
 
-void *
-voodoo_2d3d_card_init(int type)
+static voodoo_t *
+voodoo_2d3d_core_init(int type, int display_timer)
 {
     int       c;
     voodoo_t *voodoo = calloc(1, sizeof(voodoo_t));
@@ -1477,7 +1478,9 @@ voodoo_2d3d_card_init(int type)
         }
     }
 
-    timer_add(&voodoo->timer, voodoo_callback, voodoo, 1);
+    /* Beige: the Rush has no display of its own (the 2D chip's vsync swaps) */
+    if (display_timer)
+        timer_add(&voodoo->timer, voodoo_callback, voodoo, 1);
 
     voodoo->fbiInit0 = 0;
 
@@ -1603,6 +1606,39 @@ voodoo_2d3d_card_init(int type)
     voodoo->force_blit_count = 0;
     voodoo->can_blit         = 0;
     voodoo->force_blit_mutex = thread_create_mutex();
+
+    return voodoo;
+}
+
+void *
+voodoo_2d3d_card_init(int type)
+{
+    return voodoo_2d3d_core_init(type, 1);
+}
+
+/* Beige: the Voodoo Rush's 3D core (vid_voodoo_rush.c): an SST-1 with one
+   TMU and no display of its own, its frame buffer the 2D chip's memory.
+   The device's configuration holds the renderer options. */
+voodoo_t *
+voodoo_rush_core_init(uint8_t *fb_mem, uint32_t fb_mask, int texture_mb)
+{
+    voodoo_t *voodoo = voodoo_2d3d_core_init(VOODOO_1, 0);
+
+    voodoo->rush          = 1;
+    voodoo->fb_mem        = fb_mem;
+    voodoo->fb_mask       = fb_mask;
+    voodoo->texture_size  = texture_mb;
+    voodoo->texture_mask  = (texture_mb << 20) - 1;
+    voodoo->tex_mem[0]    = calloc(1, texture_mb << 20);
+    voodoo->tex_mem_w[0]  = (uint16_t *) voodoo->tex_mem[0];
+    voodoo->trexInit0[0]  = TREXINIT0_TEXTURE_MEMORY_SECOND_RAS_ADDRESS_18;
+    if (texture_mb >= 4)
+        voodoo->trexInit0[0] |= TREXINIT0_TEXTURE_MEMORY_SECOND_RAS_ENABLE;
+    /* The SST-96 lays its triangle parameters out as the SST-1's alternate
+       map does */
+    voodoo->fbiInit3      = FBIINIT3_REMAP;
+    voodoo->y_origin_swap = 0;
+    voodoo_generate_filter_v1(voodoo);
 
     return voodoo;
 }
@@ -1751,7 +1787,9 @@ voodoo_card_close(voodoo_t *voodoo)
 #ifndef NO_CODEGEN
     voodoo_codegen_close(voodoo);
 #endif
-    if (voodoo->type < VOODOO_BANSHEE && voodoo->fb_mem) {
+    if (voodoo->rush)
+        free(voodoo->tex_mem[0]); /* Beige: its frame buffer is the 2D chip's */
+    else if (voodoo->type < VOODOO_BANSHEE && voodoo->fb_mem) {
         free(voodoo->fb_mem);
         if (voodoo->dual_tmus)
             free(voodoo->tex_mem[1]);
