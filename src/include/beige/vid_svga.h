@@ -213,6 +213,10 @@ typedef struct svga_t {
 
     void (*dac_hwcursor_draw)(struct svga_t *svga, int displine);
 
+    /* Beige: called after the line is rendered, with the display address it started at: a RAMDAC's
+       per-pixel work on the rendered line (the TVP3026's color-key switching). */
+    void (*dac_render_post)(struct svga_t *svga, uint32_t memaddr);
+
     void (*overlay_draw)(struct svga_t *svga, int displine);
 
     void (*vblank_start)(struct svga_t *svga);
