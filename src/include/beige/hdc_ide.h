@@ -111,6 +111,14 @@ typedef struct ide_s {
     uint32_t cfg_spt;
     uint32_t cfg_hpc;
     uint32_t lba_addr;
+    /* Beige: 48-bit address feature set (ATA-6): the previous content of
+       Features, Sector Count, LBA Low/Mid/High (read back with the Device
+       Control HOB bit), whether the command in progress is an EXT one, the
+       sectors it has left, and the sector buffer's size in sectors (0 = 256). */
+    uint8_t  hob[5];
+    uint8_t  ext;
+    uint32_t ext_count;
+    uint32_t sector_buffer_sects;
     uint32_t tracks;
     uint32_t spt;
     uint32_t hpc;
