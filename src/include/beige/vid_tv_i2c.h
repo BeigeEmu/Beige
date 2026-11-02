@@ -21,6 +21,11 @@
 
 extern void *saa7114_init(void *i2c, uint8_t addr);
 extern void  saa7114_close(void *priv);
+#ifdef EMU_VID_VINPUT_H
+extern void saa7114_set_source(void *priv, vinput_t *src);
+#endif
+extern void saa7114_output_size(void *priv, int *w, int *h);
+extern void saa7114_output_line(void *priv, int line, int w, int h, uint8_t *dst);
 
 extern void *bt868_init(void *i2c, uint8_t addr, uint8_t id);
 extern void  bt868_close(void *priv);
