@@ -200,8 +200,9 @@ const uint8_t opf_0f[256]  = {      0,      0,      0,      0,      0,      0,  
                                OP_MRM, OP_MRM, OP_MRM, OP_MRM, OP_MRM, OP_MRM, OP_MRM, OP_MRM,   /* 18 */
                                     0,      0,      0,      0,      0,      0,      0,      0,   /* 20 */
                                OP_MRM,      0, OP_MRM,      0,      0,      0,      0,      0,   /* 28 */
-                               OP_MRM,      0, OP_MRM,      0,      0,      0,      0,      0,   /* 30 */
-                               OP_MRM,      0, OP_MRM,      0,      0,      0,      0,      0,   /* 38 */
+                               /* INS/EXT live at 31/33 (reg8, reg8) and 39/3B (reg8, imm4). */
+                                    0, OP_MRM,      0, OP_MRM,      0,      0,      0,      0,   /* 30 */
+                                    0, OP_MRM,      0, OP_MRM,      0,      0,      0,      0,   /* 38 */
                                     0,      0,      0,      0,      0,      0,      0,      0,   /* 40 */
                                     0,      0,      0,      0,      0,      0,      0,      0,   /* 48 */
                                     0,      0,      0,      0,      0,      0,      0,      0,   /* 50 */
@@ -2057,8 +2058,6 @@ string_op(int bits)
             break;
     }
 }
-
-static int do_print = 1;
 
 static void
 execvx0_0f(void)
@@ -3938,10 +3937,8 @@ execute_instruction(void)
                 new_ip = (cpu_state.pc + rel8) & 0xffff;
                 reljmp(new_ip, 1);
                 jump = 1;
-                do_print = 0;
             } else {
                 do_cycle_i();
-                do_print = 1;
             }
             break;
 
@@ -3958,11 +3955,9 @@ execute_instruction(void)
                 new_ip = (cpu_state.pc + rel8) & 0xffff;
                 reljmp(new_ip, 1);
                 jump = 1;
-                do_print = 0;
             }
             if (!jump) {
                 do_cycle();
-                do_print = 1;
             }
             break;
 

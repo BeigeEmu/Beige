@@ -35,13 +35,17 @@
 /* ------------------------------------------------------------------ */
 /* VGA aperture at A0000. The chip pages the two 32 KB halves of the
    window independently: MEM_VGA_WP_SEL and MEM_VGA_RP_SEL carry a write
-   page and a read page number for each half, in force whenever the extended display path is
-   on or CRTC_EXT_CNTL.VGA_MEM_PS_EN selects them for the VGA core. rage128_update_banking turns
-   the page numbers into the bank_r / bank_w byte offsets used here, so
-   a handler only picks the half, adds its bank and takes the svga
-   core's linear path -- the split-bank shape of vid_ati_mach64.c. The
-   GPU barrier orders the access against the optional GPU backend's
-   pending work on those bytes; synctel is the optional access record.  */
+   page and a read page number for each half, in force whenever the
+   extended display path is on or CRTC_EXT_CNTL.VGA_MEM_PS_EN selects
+   them for the VGA core. rage128_update_banking turns the page numbers
+   into the bank_r / bank_w byte offsets used here, so a handler only
+   picks the half, adds its bank and takes the svga core's linear path
+   -- the split-bank shape of vid_ati_mach64.c. The GPU barrier orders
+   the access against the optional GPU backend's pending work on those
+   bytes; synctel is the optional access record. A store marks every
+   page host-newer for the GPU backend's VRAM mirror: the core's linear
+   path still applies the chain and plane modes, so the byte it stores
+   is not known here. */
 /* ------------------------------------------------------------------ */
 static uint8_t
 rage128_aper_read(uint32_t addr, void *priv)
@@ -93,6 +97,7 @@ rage128_aper_write(uint32_t addr, uint8_t val, void *priv)
     if (dev->gpu)
         rage128_gpu_cpu_barrier(dev, addr, 1, 1);
     svga_write_linear(addr, val, &dev->svga);
+    r128_vram_hnew_all(dev);
 }
 
 static void
@@ -106,6 +111,7 @@ rage128_aper_writew(uint32_t addr, uint16_t val, void *priv)
     if (dev->gpu)
         rage128_gpu_cpu_barrier(dev, addr, 2, 1);
     svga_writew_linear(addr, val, &dev->svga);
+    r128_vram_hnew_all(dev);
 }
 
 static void
@@ -119,6 +125,7 @@ rage128_aper_writel(uint32_t addr, uint32_t val, void *priv)
     if (dev->gpu)
         rage128_gpu_cpu_barrier(dev, addr, 4, 1);
     svga_writel_linear(addr, val, &dev->svga);
+    r128_vram_hnew_all(dev);
 }
 
 /* B0000 / B8000 windows. The svga core resolves these through its
@@ -127,7 +134,8 @@ rage128_aper_writel(uint32_t addr, uint32_t val, void *priv)
    idle engine and an empty texture cache that is two compares; a cached
    texture level that overlaps a text-window store is exactly the case
    the barrier's invalidate exists for. synctel is skipped: its record
-   wants the resolved address, which only the core computes. */
+   wants the resolved address, which only the core computes, and a store
+   marks every page host-newer for the same reason. */
 static uint8_t
 rage128_bwin_read(uint32_t addr, void *priv)
 {
@@ -166,6 +174,7 @@ rage128_bwin_write(uint32_t addr, uint8_t val, void *priv)
     if (dev->gpu)
         rage128_gpu_cpu_barrier(dev, 0, dev->vram_mask + 1u, 1);
     svga_write(addr, val, &dev->svga);
+    r128_vram_hnew_all(dev);
 }
 
 static void
@@ -176,6 +185,7 @@ rage128_bwin_writew(uint32_t addr, uint16_t val, void *priv)
     if (dev->gpu)
         rage128_gpu_cpu_barrier(dev, 0, dev->vram_mask + 1u, 1);
     svga_writew(addr, val, &dev->svga);
+    r128_vram_hnew_all(dev);
 }
 
 static void
@@ -186,6 +196,7 @@ rage128_bwin_writel(uint32_t addr, uint32_t val, void *priv)
     if (dev->gpu)
         rage128_gpu_cpu_barrier(dev, 0, dev->vram_mask + 1u, 1);
     svga_writel(addr, val, &dev->svga);
+    r128_vram_hnew_all(dev);
 }
 
 /* Legacy window placement from VGA graphics controller register 6 bits

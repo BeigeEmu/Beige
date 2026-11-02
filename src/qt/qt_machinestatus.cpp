@@ -43,6 +43,7 @@ extern "C" {
 #include <beige/machine_status.h>
 #include <beige/config.h>
 #include <beige/midi.h>
+#include <beige/board_led.h>
 
 extern volatile int fdcinited;
 extern bool         fast_forward;
@@ -56,6 +57,7 @@ extern int          is_dynarec_active(void);
 #include <QTimer>
 #include <QStatusBar>
 #include <QMenu>
+#include <QPainter>
 #include <QScreen>
 
 #include "qt_mediamenu.hpp"
@@ -335,11 +337,34 @@ PixmapSetEmptyActive::load(const QIcon &icon)
 }
 }
 
+/* A board LED: a lit or dark green lamp. */
+static QPixmap
+boardLedPixmap(bool on)
+{
+    QPixmap  pixmap(pixmap_size);
+    QPainter painter;
+
+    pixmap.fill(Qt::transparent);
+    painter.begin(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(QColor(0x20, 0x20, 0x20), 1));
+    painter.setBrush(on ? QColor(0x40, 0xe0, 0x40) : QColor(0x20, 0x48, 0x20));
+    painter.drawEllipse(QRectF(3.5, 3.5, pixmap_size.width() - 7, pixmap_size.height() - 7));
+    painter.end();
+
+    return pixmap;
+}
+
 struct MachineStatus::States {
     Pixmaps pixmaps;
+    QPixmap board_led_on;
+    QPixmap board_led_off;
 
     States(QObject *parent)
     {
+        board_led_on  = boardLedPixmap(true);
+        board_led_off = boardLedPixmap(false);
+
         pixmaps.cartridge.load(QIcon(":/settings/qt/icons/cartridge.ico"));
         pixmaps.cassette.load(QIcon(":/settings/qt/icons/cassette.ico"));
         pixmaps.floppy_disabled.normal                  = QIcon(":/settings/qt/icons/floppy_disabled.ico").pixmap(pixmap_size);
@@ -418,6 +443,9 @@ struct MachineStatus::States {
     std::unique_ptr<ClickableLabel>            soundCanvas; /* Beige */
     std::unique_ptr<ClickableLabel>            dynarec;
     std::unique_ptr<QLabel>                    text;
+
+    std::array<std::unique_ptr<QLabel>, BOARD_LED_MAX> board_leds;
+    std::array<int, BOARD_LED_MAX>                     board_led_shown;
 };
 
 MachineStatus::MachineStatus(QObject *parent)
@@ -760,6 +788,14 @@ MachineStatus::refreshIcons()
     if (d->sound)
         d->sound->setPixmapIfChanged((sound_muted || fast_forward) ? d->pixmaps.sound.disabled : d->pixmaps.sound.normal);
 
+    /* Board LEDs are part of the machine, so they always show its state. */
+    for (size_t i = 0; i < BOARD_LED_MAX; i++) {
+        if (d->board_leds[i] && (d->board_led_shown[i] != board_led_get(i))) {
+            d->board_led_shown[i] = board_led_get(i);
+            d->board_leds[i]->setPixmap(d->board_led_shown[i] ? d->board_led_on : d->board_led_off);
+        }
+    }
+
     if (d->dynarec) {
         d->dynarec->setVisible(cpu_use_dynarec);
         d->dynarec->setPixmapIfChanged(!is_dynarec_active() ? d->pixmaps.dynarec.disabled : d->pixmaps.dynarec.normal);
@@ -870,7 +906,7 @@ QStringList
 MachineStatus::iconGroups()
 {
     return { "midi", "cassette", "cartridge", "floppy", "cdrom", "rdisk", "mo", "tape",
-             "network", "hdd", "pccard", "usb", "modem", "sound", "dynarec" };
+             "network", "hdd", "pccard", "usb", "modem", "boardled", "sound", "dynarec" };
 }
 
 QStringList
@@ -918,6 +954,8 @@ MachineStatus::iconGroupName(const QString &key)
         return tr("USB");
     if (key == "modem")
         return tr("Modems");
+    if (key == "boardled")
+        return tr("Board LEDs");
     if (key == "sound")
         return tr("Sound");
     if (key == "dynarec")
@@ -995,6 +1033,10 @@ MachineStatus::refresh(QStatusBar *sbar)
         updateSoundCanvasIcon();
     }
 #endif
+    for (size_t i = 0; i < BOARD_LED_MAX; i++) {
+        sbar->removeWidget(d->board_leds[i].get());
+        d->board_leds[i].reset();
+    }
 
     if (cassette_enable) {
         d->cassette.label = std::make_unique<ClickableLabel>();
@@ -1330,6 +1372,14 @@ MachineStatus::refresh(QStatusBar *sbar)
         });
         groups["modem"].append(d->modem.get());
         updateModemIcon();
+    }
+
+    for (int i = 0; i < board_led_count(); i++) {
+        d->board_leds[i]      = std::make_unique<QLabel>();
+        d->board_led_shown[i] = board_led_get(i);
+        d->board_leds[i]->setPixmap(d->board_led_shown[i] ? d->board_led_on : d->board_led_off);
+        d->board_leds[i]->setToolTip((board_led_count() > 1) ? tr("Board LED %1").arg(i + 1) : tr("Board LED"));
+        groups["boardled"].append(d->board_leds[i].get());
     }
 
     d->sound = std::make_unique<ClickableLabel>();

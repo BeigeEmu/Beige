@@ -140,9 +140,7 @@ c562_init(UNUSED(const device_t *info))
     snprintf(label, sizeof(label), "PC Card %c", 'A' + dev->socket);
     dev->uart  = serial_init_detached(SERIAL_16550, c562_modem_irq, dev);
     dev->modem = char_modem_attach(&dev->uart->char_port, &c562_modem_model, label);
-    if (dev->uart->char_port.chardev.control)
-        dev->uart->char_port.chardev.control((dev->uart->mctrl & 0x03) | (dev->uart->lcr & 0x40),
-                                             dev->uart->char_port.chardev.priv);
+    serial_attach_detached(dev->uart);
     dev->modem_fn = (pccard_func_t) {
         .io_len   = 8,
         .io_read  = c562_modem_read,

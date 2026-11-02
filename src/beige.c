@@ -179,7 +179,7 @@ int      video_vsync                            = 0;              /* (C) video *
 int      video_framerate                        = -1;             /* (C) video */
 int      video_vk_device                        = 0;              /* (C) video */
 int      postcard_enabled                       = 0;              /* (C) enable POST card */
-int      guest_tools_enabled                    = 0;              /* (C) enable 86Box Guest Tools */
+int      guest_tools_enabled                    = 0;              /* (C) enable Beige Guest Tools */
 int      softpower_enabled                      = 0;              /* (C) enable PC Convertible-style soft power card */
 int      gameport_type[GAMEPORT_MAX]            = { 0, 0 };       /* (C) enable gameports */
 int      mcamem_type[MCAMEM_MAX]                = { 0, 0, 0, 0 }; /* (C) enable MCA mem cards */
@@ -1683,6 +1683,19 @@ pc_init_modules(void)
             snprintf(temp, sizeof_w(temp), plat_get_string(STRING_HW_NOT_AVAILABLE_DEVICE), tempc);
             ui_msgbox_header(MBX_WARNING, plat_get_string(STRING_HW_NOT_AVAILABLE_TITLE), temp);
             gfxcard[i] = 0;
+        }
+    }
+
+    /* A card that cannot drive a second monitor must not be initialised in a secondary
+       slot, even when an older configuration file still names one. */
+    for (uint8_t i = 1; i < GFXCARD_MAX; i++) {
+        if ((gfxcard[i] == VID_NONE) || (gfxcard[i] == VID_INTERNAL) || (gfxcard[i] == VID_EXTERNAL))
+            continue;
+        if (!video_card_is_secondary(machine, gfxcard[0], gfxcard[i])) {
+            memset(tempc, 0, sizeof(tempc));
+            device_get_name(video_card_getdevice(gfxcard[i]), 0, tempc);
+            pclog("Video card #%i \"%s\" cannot drive a secondary display, disabling it.\n", i + 1, tempc);
+            gfxcard[i] = VID_NONE;
         }
     }
 
