@@ -178,6 +178,7 @@ video_cards[] = {
     { .device = &pm6410_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &pm6422_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &pm_at3d_pci_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &voodoo_rush_at25_pci_device,                   .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mach64gtb_device,                              .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64gtc_device,                              .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mach64ragepro_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
@@ -224,6 +225,7 @@ video_cards[] = {
     { .device = &s3_vision868_pci_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_vision968_pci_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &permedia2_stb_glyder_max2_pci_device,          .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &sis6326_pci_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &tgui9440_pci_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &tgui9660_pci_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &tgui9680_pci_device,                           .flags = VIDEO_FLAG_TYPE_SEC       },
@@ -252,6 +254,7 @@ video_cards[] = {
 #ifdef USE_G100
     { .device = &productiva_g100_device,                        .flags = VIDEO_FLAG_TYPE_SEC       },
 #endif /*USE_G100 */
+    { .device = &mga_g200_agp_device,                           .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &s3_trio3d2x_agp_device,                        .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_virge_gx2_agp_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_virge_mx_agp_device,                        .flags = VIDEO_FLAG_TYPE_NONE      },
@@ -260,6 +263,7 @@ video_cards[] = {
     { .device = &s3_savage3d_stb_nitro3200_agp_device,          .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_savage4_manli_agp_device,                   .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_savage4_manli_dh_agp_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &sis6326_agp_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     /* LPT */
     { .device = &hd44780_device,                                .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = NULL,                                           .flags = VIDEO_FLAG_TYPE_NONE      }

@@ -41,6 +41,7 @@
 #include <beige/vid_voodoo_render.h>
 #include <beige/vid_voodoo_setup.h>
 #include <beige/vid_voodoo_texture.h>
+#include <beige/vid_voodoo_rush.h>
 
 enum {
     CHIP_FBI   = 0x1,
@@ -100,6 +101,11 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
 #if 0
     voodoo_reg_log("voodoo_reg_write_l: addr=%08x val=%08x(%f) chip=%x\n", addr, val, tempif.f, chip);
 #endif
+    /* Beige: the Rush's own registers, queued in order with the rest */
+    if (voodoo->rush && (addr & VOODOO_RUSH_REG)) {
+        voodoo_rush_fifo_reg_writel(voodoo, addr & 0x3fc, val);
+        return;
+    }
     addr &= 0x3fc;
 
     if ((voodoo->fbiInit3 & FBIINIT3_REMAP) && addr < 0x100 && ad21)
@@ -571,7 +577,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
             break;
 
         case SST_clipLeftRight:
-            if (voodoo->type >= VOODOO_2) {
+            if ((voodoo->type >= VOODOO_2) || voodoo->rush) {
                 voodoo->params.clipRight = val & 0xfff;
                 voodoo->params.clipLeft  = (val >> 16) & 0xfff;
             } else {
@@ -580,7 +586,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
             }
             break;
         case SST_clipLowYHighY:
-            if (voodoo->type >= VOODOO_2) {
+            if ((voodoo->type >= VOODOO_2) || voodoo->rush) {
                 voodoo->params.clipHighY = val & 0xfff;
                 voodoo->params.clipLowY  = (val >> 16) & 0xfff;
             } else {
