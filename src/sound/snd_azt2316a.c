@@ -2016,7 +2016,7 @@ azt_init(const device_t *info)
     if (azt2316a->type == SB_SUBTYPE_CLONE_AZTPR16_0X09)
         ad1848_init(&azt2316a->ad1848, AD1848_TYPE_DEFAULT); /* AZTPR16 has an internal AD1848-compatible (non-Mode 2 capable) WSS codec */
     else if (azt2316a->type == SB_SUBTYPE_CLONE_AZT2316R_0X12)
-        ad1848_init(&azt2316a->ad1848, AD1848_TYPE_CS4231); /* AZT2316R only used CS4231A or AD1845 (currently unimplemented) WSS codecs */
+        ad1848_init(&azt2316a->ad1848, device_get_config_int("codec")); /* AZT2316R only used CS4231A or AD1845 WSS codecs */
     else
         ad1848_init(&azt2316a->ad1848, device_get_config_int("codec"));
 
@@ -2484,6 +2484,21 @@ static const device_config_t azt2316a_config[] = {
 
 static const device_config_t azt2316r_config[] = {
   // clang-format off
+    {
+        .name           = "codec",
+        .description    = "Codec",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = AD1848_TYPE_CS4231,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "CS4231", .value = AD1848_TYPE_CS4231 },
+            { .description = "AD1845", .value = AD1848_TYPE_AD1845 },
+            { .description = ""                                    }
+        },
+        .bios           = { { 0 } }
+    },
     {
         .name           = "addr",
         .description    = "SB Address",

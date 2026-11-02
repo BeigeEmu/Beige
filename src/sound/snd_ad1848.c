@@ -253,6 +253,10 @@ ad1848_updatefreq(ad1848_t *ad1848)
             freq = pcs / (16 * (48+ad1848->regs[29]));
         }
         rec_freq = ad1848_get_default_rec_freq(ad1848);
+    } else if (ad1848->ad1845 && (ad1848->regs[12] & 0x40) && (ad1848->regs[27] & 0x08)) {
+        /* Beige: AD1845 MODE2 with FREN (I27 bit 3): the rate in Hz from I22/I23, 1 Hz steps
+           (meant for 4-50 kHz). */
+        freq = (double) MAX((ad1848->regs[22] << 8) | ad1848->regs[23], 1000);
     } else
         freq = ad1848_get_default_freq(ad1848);
 
@@ -447,7 +451,8 @@ ad1848_write(uint16_t addr, uint8_t val, void *priv)
 
                 case 12:
                     if (ad1848->type >= AD1848_TYPE_CS4248) {
-                        ad1848->regs[12] = 0x80 | (val & 0x60) | (ad1848->regs[12] & 0x0f);
+                        /* Beige: the AD1845's bit 5 is reserved and bit 4 is BUF8 (bus drive). */
+                        ad1848->regs[12] = 0x80 | (val & (ad1848->ad1845 ? 0x50 : 0x60)) | (ad1848->regs[12] & 0x0f);
                         if ((ad1848->type >= AD1848_TYPE_CS4231) && (ad1848->type < AD1848_TYPE_CS4235)) {
                             if (val & 0x40)
                                 ad1848->fmt_mask |= 0x80;
@@ -617,6 +622,10 @@ readonly_x:
                         ad1848_log("AD1848: write(X%d, %02X)\n", ad1848->xindex, val);
                         return;
                     }
+                    if (ad1848->ad1845) { /* Beige: AD1845 Lower Frequency Select; writing it updates the rate */
+                        updatefreq = 1;
+                        break;
+                    }
                     if (ad1848->type == AD1848_TYPE_CS4231) /* I23 is reserved and read-only on CS4231 non-A */
                         goto readonly_i;
                     if ((ad1848->type >= AD1848_TYPE_CS4232) && (ad1848->type <= AD1848_TYPE_CS4236)) /* I23 bits 7-1 are read-only on CS4231A/4232/4236 non-B, Win2k relies on this for detection */
@@ -635,6 +644,11 @@ readonly_x:
                     if (ad1848->type != AD1848_TYPE_INTERWAVE)
                         goto readonly_i;
                 case 27:
+                    if (ad1848->ad1845) { /* Beige: AD1845 power-down control, FREN in bit 3 */
+                        val &= 0xe8;
+                        updatefreq = 1;
+                        break;
+                    }
                     if ((ad1848->type != AD1848_TYPE_CS4232) && (ad1848->type != AD1848_TYPE_CS4236) && (ad1848->type != AD1848_TYPE_INTERWAVE))
                         goto readonly_i;
                     break;
@@ -643,6 +657,10 @@ readonly_x:
                         updatefreq = 1;
                     break;
                 case 29:
+                    if (ad1848->ad1845) { /* Beige: AD1845 crystal select (XFS2:0) / total power-down */
+                        val &= 0xe1;
+                        break;
+                    }
                     if ((ad1848->type != AD1848_TYPE_CS4232) && (ad1848->type != AD1848_TYPE_CS4236) && (ad1848->type != AD1848_TYPE_INTERWAVE))
                         goto readonly_i;
                     break;
@@ -1390,6 +1408,14 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
 
     ad1848_log("AD1848: init(%02X)\n", type);
 
+    /* Beige: the AD1845 (Analog Devices AD1845 data sheet, rev. C) is a CS4231 in this code,
+       but for the registers its MODE2 makes different: I22/I23 sample rate in Hz with FREN
+       (I27 bit 3), I23 writable, I27 power-down and I29 crystal select. It reports itself
+       as the CS4231 does (I12 ID 1010b, I25 80h); software tells them apart by I23. */
+    ad1848->ad1845 = (type == AD1848_TYPE_AD1845);
+    if (ad1848->ad1845)
+        type = AD1848_TYPE_CS4231;
+
     ad1848->status = 0xcc;
     ad1848->index = ad1848->trd = 0;
     ad1848->mce                 = 0x40;
@@ -1420,6 +1446,13 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
         ad1848->regs[25]                    = CS4231;
         ad1848->regs[26]                    = 0x80;
         ad1848->regs[29]                    = 0x80;
+        if (ad1848->ad1845) {
+            ad1848->regs[22] = 0x1f; /* 8000 Hz */
+            ad1848->regs[23] = 0x40;
+            ad1848->regs[26] = 0x03; /* "00xx 0011" */
+            ad1848->regs[27] = 0x00;
+            ad1848->regs[29] = 0x00;
+        }
     } else if (type >= AD1848_TYPE_CS4232) {
         ad1848->regs[16] = ad1848->regs[17] = 0;
         ad1848->regs[18] = ad1848->regs[19] = 0;
