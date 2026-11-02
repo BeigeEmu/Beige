@@ -65,26 +65,34 @@
 #define I8018X_DMA_DST_HI(i)    ((I8018X_DMA0_BASE + ((i) * 0x10u) + 6u) / 2)
 #define I8018X_DMA_COUNT(i)     ((I8018X_DMA0_BASE + ((i) * 0x10u) + 8u) / 2)
 #define I8018X_DMA_CTRL(i)      ((I8018X_DMA0_BASE + ((i) * 0x10u) + 10u) / 2)
+#define I8018X_DMA_CTRL_OFF(i)  (I8018X_DMA_CTRL(i) * 2u) /* its byte offset, CAh / DAh */
 
 /* DMA control word (270788-001 Figure 67). The source and destination fields
    are three separate bits each: M/IO selects memory, INC/DEC move the pointer
    after every transfer. INT raises the channel's interrupt request at the
-   terminal count; SYN (bits 7-6) and W/B (bit 0) are not modelled, so
-   every transfer is a byte. */
+   terminal count. SYN (bits 7-6) is 00 for unsynchronized transfers, which
+   the channel runs by itself (i8018x_pcb_dma_unsync()); source and
+   destination synchronized ones are run by the requesting device through
+   dma.h. W/B (bit 0) makes every transfer a word. Timer 2 requests (TDRQ)
+   are not modelled. */
 #define I8018X_DMA_DST_MIO      0x8000u
 #define I8018X_DMA_DST_DEC      0x4000u
 #define I8018X_DMA_DST_INC      0x2000u
+#define I8018X_DMA_SRC_MIO      0x1000u
 #define I8018X_DMA_SRC_DEC      0x0800u
 #define I8018X_DMA_SRC_INC      0x0400u
 #define I8018X_DMA_TC           0x0200u
 #define I8018X_DMA_INT          0x0100u
+#define I8018X_DMA_SYN          0x00C0u
+#define I8018X_DMA_TDRQ         0x0010u
 #define I8018X_DMA_CHG          0x0004u /* write only; always reads back as 0 */
 #define I8018X_DMA_ST           0x0002u
+#define I8018X_DMA_WORD         0x0001u
 
 /* Interrupt controller, master mode (270788-001 section 9.5, Figures 80-87). */
 #define I8018X_ICU_EOI          0x22u /* End of Interrupt Register */
-#define I8018X_ICU_POLL         0x24u /* Poll Register, not modelled */
-#define I8018X_ICU_POLL_STATUS  0x26u /* Poll Status Register, not modelled */
+#define I8018X_ICU_POLL         0x24u /* Poll Register */
+#define I8018X_ICU_POLL_STATUS  0x26u /* Poll Status Register */
 #define I8018X_ICU_MASK         0x28u /* Interrupt Mask Register */
 #define I8018X_ICU_PRIO_MASK    0x2Au /* Priority Mask Register */
 #define I8018X_ICU_INSERVICE    0x2Cu /* In-Service Register */
@@ -123,6 +131,10 @@
    is modelled, not the NMI that sets it and the IRET that clears it
    (section 9.5.2.10). */
 #define I8018X_ICU_DHLT         0x8000u
+
+/* Poll and Poll Status (270788-001 Figure 86): INTREQ in bit 15, the type of
+   the highest priority pending interrupt in bits 4-0. */
+#define I8018X_ICU_POLL_INTREQ  0x8000u
 
 /* EOI register: bit 15 asks for a non-specific acknowledgement, the low
    five bits name an interrupt type (Table 19) for a specific one. */
@@ -164,6 +176,7 @@ static uint8_t  i8018x_pcb_inb(uint16_t port, void *priv);
 static uint16_t i8018x_pcb_inw(uint16_t port, void *priv);
 static void     i8018x_pcb_outb(uint16_t port, uint8_t val, void *priv);
 static void     i8018x_pcb_outw(uint16_t port, uint16_t val, void *priv);
+static void     i8018x_pcb_dma_unsync(struct i8018x_pcb_t *dev);
 
 /* Timer control register (270788-001 Figure 56). EN and INH work as a pair: a
    write reaches the ENable bit only when it sets the INHibit bit alongside it,
@@ -457,18 +470,16 @@ i8018x_pcb_icu_peek(struct i8018x_pcb_t *pcb)
     return i;
 }
 
-/* Interrupt type of the source peeked above, 0 when there is none. That source
-   moves into service so the guest's EOI has something to clear. */
-int
-i8018x_pcb_icu_acknowledge(struct i8018x_pcb_t *pcb)
+/* Move the source peeked above into service, so the guest's EOI has something
+   to clear, and answer its index (-1 when there is none). The cascade
+   acknowledge is the caller's: a read of the poll register runs none. */
+static int
+i8018x_pcb_icu_take(struct i8018x_pcb_t *pcb)
 {
-    if (pcb == NULL)
-        return 0;
-
     int i = i8018x_pcb_icu_peek(pcb);
 
     if (i < 0)
-        return 0;
+        return -1;
 
     pcb->icu_isr |= i8018x_icu_src[i];
 
@@ -485,6 +496,22 @@ i8018x_pcb_icu_acknowledge(struct i8018x_pcb_t *pcb)
         pcb->icu_dma &= (uint16_t) ~I8018X_ICU_SRC_DMA(i - 3);
     else
         pcb->icu_latch &= (uint16_t) ~i8018x_icu_src[i];
+
+    return i;
+}
+
+/* Interrupt type of the source peeked above, 0 when there is none; it moves
+   into service. */
+int
+i8018x_pcb_icu_acknowledge(struct i8018x_pcb_t *pcb)
+{
+    if (pcb == NULL)
+        return 0;
+
+    int i = i8018x_pcb_icu_take(pcb);
+
+    if (i < 0)
+        return 0;
 
     /* Cascade mode: the 8259 supplies the vector on the INTA pair. */
     if (((i == 5) || (i == 6)) &&
@@ -649,13 +676,28 @@ i8018x_pcb_read_word(struct i8018x_pcb_t *dev, uint16_t off)
         return i8018x_pcb_icu_requests(dev);
     if (off == I8018X_ICU_INSERVICE)
         return dev->icu_isr;
+
+    /* Poll Status shows the interrupt that would be taken now; reading Poll
+       also acknowledges it "just as if the processor had started the
+       interrupt vectoring sequence", without INTA cycles or a vector, so a
+       cascaded INT0/INT1 gives its own type (270788-001 section 9.5.2.8). */
+    if (off == I8018X_ICU_POLL_STATUS) {
+        int i = i8018x_pcb_icu_peek(dev);
+
+        return (i < 0) ? 0x0000u : (uint16_t) (I8018X_ICU_POLL_INTREQ | i8018x_icu_type[i]);
+    }
+    if (off == I8018X_ICU_POLL) {
+        int i = i8018x_pcb_icu_take(dev);
+
+        return (i < 0) ? 0x0000u : (uint16_t) (I8018X_ICU_POLL_INTREQ | i8018x_icu_type[i]);
+    }
     if (off == I8018X_ICU_STATUS) {
         i8018x_pcb_dhlt_update(dev);
         return (uint16_t) (dev->regs[off / 2] | (dev->tmr_req & 0x0007u));
     }
 
     /* CHG/NOCHG is write only (270788-001 section 8.2). */
-    if ((off == I8018X_DMA_CTRL(0)) || (off == I8018X_DMA_CTRL(1)))
+    if ((off == I8018X_DMA_CTRL_OFF(0)) || (off == I8018X_DMA_CTRL_OFF(1)))
         return (uint16_t) (dev->regs[off / 2] & ~I8018X_DMA_CHG);
 
     return i8018x_pcb_decoded(off) ? dev->regs[off / 2] : 0xFFFF;
@@ -685,7 +727,7 @@ i8018x_pcb_write_word(struct i8018x_pcb_t *dev, uint16_t off, uint16_t val)
 
     /* CHG/NOCHG gates the ST/STOP bit: a control word write that leaves it
        clear keeps the channel running as it was (270788-001 section 8.2). */
-    if (((off == I8018X_DMA_CTRL(0)) || (off == I8018X_DMA_CTRL(1))) && !(val & I8018X_DMA_CHG))
+    if (((off == I8018X_DMA_CTRL_OFF(0)) || (off == I8018X_DMA_CTRL_OFF(1))) && !(val & I8018X_DMA_CHG))
         val = (uint16_t) ((val & ~I8018X_DMA_ST) | (dev->regs[off / 2] & I8018X_DMA_ST));
 
     /* A timer control register keeps neither its INHibit bit, which is what
@@ -789,6 +831,11 @@ i8018x_pcb_write_word(struct i8018x_pcb_t *dev, uint16_t off, uint16_t val)
                 dev->icu_dma &= (uint16_t) ~I8018X_ICU_SRC_DMA(i);
         }
     }
+
+    /* An unsynchronized channel starts as it is armed, or as the DMA halt
+       bit lets it go. */
+    if ((off == I8018X_DMA_CTRL_OFF(0)) || (off == I8018X_DMA_CTRL_OFF(1)) || (off == I8018X_ICU_STATUS))
+        i8018x_pcb_dma_unsync(dev);
 }
 
 /* A byte access addresses the whole 16-bit register (270788-001 section
@@ -887,11 +934,12 @@ i8018x_pcb_dma_step_ptr(struct i8018x_pcb_t *dev, int slot, int dst)
     uint16_t lo   = (uint16_t) (dst ? I8018X_DMA_DST_LO(slot) : I8018X_DMA_SRC_LO(slot));
     uint16_t hi   = (uint16_t) (dst ? I8018X_DMA_DST_HI(slot) : I8018X_DMA_SRC_HI(slot));
     uint32_t ptr  = i8018x_pcb_dma_ptr(dev, slot, dst);
+    uint32_t step = (ctrl & I8018X_DMA_WORD) ? 2u : 1u; /* "by 1 or 2", section 8.2 */
 
     if ((ctrl & inc) && !(ctrl & dec))
-        ptr++;
+        ptr += step;
     else if ((ctrl & dec) && !(ctrl & inc))
-        ptr--;
+        ptr -= step;
 
     ptr &= 0x000FFFFFu;
 
@@ -901,27 +949,84 @@ i8018x_pcb_dma_step_ptr(struct i8018x_pcb_t *dev, int slot, int dst)
 
 /* Drop the transfer count by one and answer whether this transfer ended the
    channel. A programmed count of zero means 65536 transfers, so the count may
-   wrap; with TC clear it keeps going instead of stopping (270788-001 section
-   8.2). A terminal count raises the channel's request in the interrupt
-   controller when INT is set; taking that request to the CPU is the
-   board's business, the same as for the other sources. */
+   wrap; with TC clear it keeps going instead of stopping, but unsynchronized
+   transfers stop at zero whatever TC says (270788-001 section 8.2). A
+   terminal count raises the channel's request in the interrupt controller
+   when INT is set (and TC: "an interrupt will not be generated to the CPU
+   unless both the INT bit and TC bit are set"); taking that request to the
+   CPU is the board's business, the same as for the other sources. */
 static int
 i8018x_pcb_dma_count_down(struct i8018x_pcb_t *dev, int slot)
 {
+    uint16_t ctrl = dev->regs[I8018X_DMA_CTRL(slot)];
+
     dev->regs[I8018X_DMA_COUNT(slot)]--;
 
     if ((dev->regs[I8018X_DMA_COUNT(slot)] != 0) ||
-        !(dev->regs[I8018X_DMA_CTRL(slot)] & I8018X_DMA_TC))
+        (!(ctrl & I8018X_DMA_TC) && (ctrl & I8018X_DMA_SYN)))
         return 0;
 
     dev->regs[I8018X_DMA_CTRL(slot)] &= (uint16_t) ~I8018X_DMA_ST;
 
-    /* A terminal count with INT set asks the interrupt controller
-       for service (270788-001 Figure 67, section 8.2). */
-    if (dev->regs[I8018X_DMA_CTRL(slot)] & I8018X_DMA_INT)
+    if ((ctrl & (I8018X_DMA_TC | I8018X_DMA_INT)) == (I8018X_DMA_TC | I8018X_DMA_INT))
         dev->icu_dma |= I8018X_ICU_SRC_DMA(slot);
 
     return 1;
+}
+
+/* One fetch or deposit of an unsynchronized transfer, in memory or I/O space
+   as the pointer's M/IO bit says, a byte or a word as W/B says. */
+static uint16_t
+i8018x_pcb_dma_fetch(struct i8018x_pcb_t *dev, int slot)
+{
+    uint16_t ctrl = dev->regs[I8018X_DMA_CTRL(slot)];
+    uint32_t ptr  = i8018x_pcb_dma_ptr(dev, slot, 0);
+
+    if (ctrl & I8018X_DMA_SRC_MIO)
+        return (ctrl & I8018X_DMA_WORD) ? mem_readw_phys(ptr) : mem_readb_phys(ptr);
+
+    return (ctrl & I8018X_DMA_WORD) ? inw((uint16_t) ptr) : inb((uint16_t) ptr);
+}
+
+static void
+i8018x_pcb_dma_deposit(struct i8018x_pcb_t *dev, int slot, uint16_t val)
+{
+    uint16_t ctrl = dev->regs[I8018X_DMA_CTRL(slot)];
+    uint32_t ptr  = i8018x_pcb_dma_ptr(dev, slot, 1);
+
+    if (ctrl & I8018X_DMA_DST_MIO) {
+        if (ctrl & I8018X_DMA_WORD)
+            mem_writew_phys(ptr, val);
+        else
+            mem_writeb_phys(ptr, (uint8_t) val);
+    } else if (ctrl & I8018X_DMA_WORD)
+        outw((uint16_t) ptr, val);
+    else
+        outb((uint16_t) ptr, (uint8_t) val);
+}
+
+/* Unsynchronized transfers: "the DMA channel can be programmed to provide its
+   own DMA requests. In this mode, DMA transfer cycles will run continuously at
+   the maximum bus bandwidth until the preprogrammed number of DMA transfers
+   have occurred" and the CPU gets no bus meanwhile (270788-001 section 8.6),
+   so they all run as the channel is armed, or as the DMA halt bit lets it go.
+   Their bus time is not charged to the CPU. */
+static void
+i8018x_pcb_dma_unsync(struct i8018x_pcb_t *dev)
+{
+    for (int slot = 0; slot < 2; slot++) {
+        uint16_t ctrl = dev->regs[I8018X_DMA_CTRL(slot)];
+
+        if ((ctrl & (I8018X_DMA_SYN | I8018X_DMA_TDRQ)) || !i8018x_pcb_dma_armed(dev, slot))
+            continue;
+
+        do {
+            i8018x_pcb_dma_deposit(dev, slot, i8018x_pcb_dma_fetch(dev, slot));
+            i8018x_pcb_dma_step_ptr(dev, slot, 0);
+            i8018x_pcb_dma_step_ptr(dev, slot, 1);
+        } while (!i8018x_pcb_dma_count_down(dev, slot) &&
+                 !(dev->regs[I8018X_ICU_STATUS / 2] & I8018X_ICU_DHLT));
+    }
 }
 
 /* The 80186 has no transfer mode register, so a channel that is ours is always
@@ -944,6 +1049,8 @@ i8018x_pcb_dma_read_only(int channel, void *priv)
 
     dev->dma_adv_pend[slot] = 1;
 
+    if (dev->regs[I8018X_DMA_CTRL(slot)] & I8018X_DMA_WORD)
+        return mem_readw_phys(i8018x_pcb_dma_ptr(dev, slot, 0));
     return mem_readb_phys(i8018x_pcb_dma_ptr(dev, slot, 0));
 }
 
@@ -972,7 +1079,10 @@ i8018x_pcb_dma_read(int channel, void *priv)
     if ((slot < 0) || !i8018x_pcb_dma_armed(dev, slot))
         return DMA_NODATA;
 
-    ret = mem_readb_phys(i8018x_pcb_dma_ptr(dev, slot, 0));
+    if (dev->regs[I8018X_DMA_CTRL(slot)] & I8018X_DMA_WORD)
+        ret = mem_readw_phys(i8018x_pcb_dma_ptr(dev, slot, 0));
+    else
+        ret = mem_readb_phys(i8018x_pcb_dma_ptr(dev, slot, 0));
     i8018x_pcb_dma_step_ptr(dev, slot, 0);
 
     return ret | (i8018x_pcb_dma_count_down(dev, slot) ? DMA_OVER : 0);
@@ -987,7 +1097,10 @@ i8018x_pcb_dma_write(int channel, uint16_t val, void *priv)
     if ((slot < 0) || !i8018x_pcb_dma_armed(dev, slot))
         return DMA_NODATA;
 
-    mem_writeb_phys(i8018x_pcb_dma_ptr(dev, slot, 1), (uint8_t) val);
+    if (dev->regs[I8018X_DMA_CTRL(slot)] & I8018X_DMA_WORD)
+        mem_writew_phys(i8018x_pcb_dma_ptr(dev, slot, 1), val);
+    else
+        mem_writeb_phys(i8018x_pcb_dma_ptr(dev, slot, 1), (uint8_t) val);
     i8018x_pcb_dma_step_ptr(dev, slot, 1);
 
     return i8018x_pcb_dma_count_down(dev, slot) ? DMA_OVER : 0;

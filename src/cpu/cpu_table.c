@@ -1539,6 +1539,49 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    { /* Beige: the B0/B1 steppings of 1986-87, ID 0303h (Intel386 DX data sheet, Table 5-10) */
+        .package       = CPU_PKG_386DX | CPU_PKG_386DX_DESKPRO386,
+        .manufacturer  = "Intel",
+        .name          = "i386DX (B1)",
+        .internal_name = "i386dx_b1",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "16",
+                .cpu_type           = CPU_386DX,
+                .fpus               = fpus_80286_80386,
+                .rspeed             = 16000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x0303,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 3,
+                .mem_write_cycles   = 3,
+                .cache_read_cycles  = 2,
+                .cache_write_cycles = 2,
+                .atclk_div          = 2
+            },
+            {
+                .name               = "20",
+                .cpu_type           = CPU_386DX,
+                .fpus               = fpus_80386,
+                .rspeed             = 20000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x0303,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 4,
+                .mem_write_cycles   = 4,
+                .cache_read_cycles  = 2,
+                .cache_write_cycles = 2,
+                .atclk_div          = 3
+            },
+            { .name = "", 0 }
+        }
+    },
     {
         .package       = CPU_PKG_386DX_DESKPRO386,
         .manufacturer  = "Cyrix",
@@ -1908,6 +1951,126 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    { /* Beige: DIR0 04h, the 1x retail upgrade (Cyrix CPU Detection Guide, Appendix A) */
+        .package       = CPU_PKG_386SX,
+        .manufacturer  = "Cyrix",
+        .name          = "Cx486SRx",
+        .internal_name = "cx486srx",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "20",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 20000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x404,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0004,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 4,
+                .mem_write_cycles   = 4,
+                .cache_read_cycles  = 3,
+                .cache_write_cycles = 3,
+                .atclk_div          = 3
+            },
+            {
+                .name               = "25",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 25000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x404,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0004,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 4,
+                .mem_write_cycles   = 4,
+                .cache_read_cycles  = 3,
+                .cache_write_cycles = 3,
+                .atclk_div          = 3
+            },
+            {
+                .name               = "33",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 33333333,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x404,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0004,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 6,
+                .mem_write_cycles   = 6,
+                .cache_read_cycles  = 3,
+                .cache_write_cycles = 3,
+                .atclk_div          = 4
+            },
+            { .name = "", 0 }
+        }
+    },
+    { /* Beige: the SLC with Cyrix SMM; EDX 0411h at reset (Cx486SLC/e Data Sheet, Table A-1) */
+        .package       = CPU_PKG_386SX,
+        .manufacturer  = "Cyrix",
+        .name          = "Cx486SLC/e",
+        .internal_name = "cx486slce",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "20",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 20000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x411,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0000,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 4,
+                .mem_write_cycles   = 4,
+                .cache_read_cycles  = 3,
+                .cache_write_cycles = 3,
+                .atclk_div          = 3
+            },
+            {
+                .name               = "25",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 25000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x411,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0000,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 4,
+                .mem_write_cycles   = 4,
+                .cache_read_cycles  = 3,
+                .cache_write_cycles = 3,
+                .atclk_div          = 3
+            },
+            {
+                .name               = "33",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 33333333,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x411,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0000,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 6,
+                .mem_write_cycles   = 6,
+                .cache_read_cycles  = 3,
+                .cache_write_cycles = 3,
+                .atclk_div          = 4
+            },
+            { .name = "", 0 }
+        }
+    },
     {
         .package       = CPU_PKG_386SX,
         .manufacturer  = "Cyrix",
@@ -1958,6 +2121,66 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x406,
                 .cpuid_model        = 0,
                 .cyrix_id           = 0x0006,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 8,
+                .mem_write_cycles   = 8,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 6
+            },
+            { .name = "", 0 }
+        }
+    },
+    { /* Beige: DIR0 02h (Cyrix CPU Detection Guide, Appendix A) */
+        .package       = CPU_PKG_386SX,
+        .manufacturer  = "Cyrix",
+        .name          = "Cx486SLC2",
+        .internal_name = "cx486slc2",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "32",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 32000000,
+                .multi              = 2,
+                .voltage            = 5000,
+                .edx_reset          = 0x402,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0002,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 6,
+                .mem_write_cycles   = 6,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 4
+            },
+            {
+                .name               = "40",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 40000000,
+                .multi              = 2,
+                .voltage            = 5000,
+                .edx_reset          = 0x402,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0002,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 8,
+                .mem_write_cycles   = 8,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 6
+            },
+            {
+                .name               = "50",
+                .cpu_type           = CPU_486SLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 50000000,
+                .multi              = 2,
+                .voltage            = 5000,
+                .edx_reset          = 0x402,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0002,
                 .cpu_flags          = 0,
                 .mem_read_cycles    = 8,
                 .mem_write_cycles   = 8,
@@ -2290,6 +2513,66 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    { /* Beige: DIR0 05h, the 1x retail upgrade (Cyrix CPU Detection Guide, Appendix A) */
+        .package       = CPU_PKG_386DX,
+        .manufacturer  = "Cyrix",
+        .name          = "Cx486DRx",
+        .internal_name = "cx486drx",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "25",
+                .cpu_type           = CPU_486DLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 25000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x405,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0005,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 4,
+                .mem_write_cycles   = 4,
+                .cache_read_cycles  = 2,
+                .cache_write_cycles = 3,
+                .atclk_div          = 3
+            },
+            {
+                .name               = "33",
+                .cpu_type           = CPU_486DLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 33333333,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x405,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0005,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 6,
+                .mem_write_cycles   = 6,
+                .cache_read_cycles  = 2,
+                .cache_write_cycles = 2,
+                .atclk_div          = 4
+            },
+            {
+                .name               = "40",
+                .cpu_type           = CPU_486DLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 40000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x405,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0005,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 7,
+                .mem_write_cycles   = 7,
+                .cache_read_cycles  = 2,
+                .cache_write_cycles = 2,
+                .atclk_div          = 5
+            },
+            { .name = "", 0 }
+        }
+    },
     {
         .package       = CPU_PKG_386DX,
         .manufacturer  = "Cyrix",
@@ -2357,6 +2640,83 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x407,
                 .cpuid_model        = 0,
                 .cyrix_id           = 0x0007,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 8
+            },
+            { .name = "", 0 }
+        }
+    },
+    { /* Beige: DIR0 03h (Cyrix CPU Detection Guide, Appendix A) */
+        .package       = CPU_PKG_386DX,
+        .manufacturer  = "Cyrix",
+        .name          = "Cx486DLC2",
+        .internal_name = "cx486dlc2",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "32",
+                .cpu_type           = CPU_486DLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 32000000,
+                .multi              = 2,
+                .voltage            = 5000,
+                .edx_reset          = 0x403,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0003,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 6,
+                .mem_write_cycles   = 6,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 4
+            },
+            {
+                .name               = "40",
+                .cpu_type           = CPU_486DLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 40000000,
+                .multi              = 2,
+                .voltage            = 5000,
+                .edx_reset          = 0x403,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0003,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 8,
+                .mem_write_cycles   = 8,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 6
+            },
+            {
+                .name               = "50",
+                .cpu_type           = CPU_486DLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 50000000,
+                .multi              = 2,
+                .voltage            = 5000,
+                .edx_reset          = 0x403,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0003,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 8,
+                .mem_write_cycles   = 8,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 6
+            },
+            {
+                .name               = "66",
+                .cpu_type           = CPU_486DLC,
+                .fpus               = fpus_80386,
+                .rspeed             = 66666666,
+                .multi              = 2,
+                .voltage            = 5000,
+                .edx_reset          = 0x403,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0x0003,
                 .cpu_flags          = 0,
                 .mem_read_cycles    = 12,
                 .mem_write_cycles   = 12,
@@ -3294,6 +3654,49 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    { /* Beige: WB/WT strapped high, AMD BIOS Development Guide Table 3-2 */
+        .package       = CPU_PKG_SOCKET3,
+        .manufacturer  = "AMD",
+        .name          = "Am486DX2 (Enhanced, write-back)",
+        .internal_name = "am486dx2_slenh_wb",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "66",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 66666666,
+                .multi              = 2,
+                .voltage            = 3300,
+                .edx_reset          = 0x475,
+                .cpuid_model        = 0x475,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 8
+            },
+            {
+                .name               = "80",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 80000000,
+                .multi              = 2,
+                .voltage            = 3300,
+                .edx_reset          = 0x475,
+                .cpuid_model        = 0x475,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 14,
+                .mem_write_cycles   = 14,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 10
+            },
+            { .name = "", 0 }
+        }
+    },
     {
         .package       = CPU_PKG_SOCKET3,
         .manufacturer  = "AMD",
@@ -3354,6 +3757,66 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    { /* Beige: WB/WT strapped high, AMD BIOS Development Guide Table 3-2 */
+        .package       = CPU_PKG_SOCKET3,
+        .manufacturer  = "AMD",
+        .name          = "Am486DX4 (Enhanced, write-back)",
+        .internal_name = "am486dx4_slenh_wb",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "75",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 75000000,
+                .multi              = 3.0,
+                .voltage            = 3300,
+                .edx_reset          = 0x492,
+                .cpuid_model        = 0x492,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 9
+            },
+            {
+                .name               = "100",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 100000000,
+                .multi              = 3.0,
+                .voltage            = 3300,
+                .edx_reset          = 0x492,
+                .cpuid_model        = 0x492,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 15,
+                .mem_write_cycles   = 15,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 12
+            },
+            {
+                .name               = "120",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 120000000,
+                .multi              = 3.0,
+                .voltage            = 3300,
+                .edx_reset          = 0x492,
+                .cpuid_model        = 0x492,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 21,
+                .mem_write_cycles   = 21,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 15
+            },
+            { .name = "", 0 }
+        }
+    },
     {
         .package       = CPU_PKG_SOCKET3,
         .manufacturer  = "AMD",
@@ -3403,6 +3866,66 @@ const cpu_family_t cpu_families[] = {
                 .voltage            = 3450,
                 .edx_reset          = 0x4e0,
                 .cpuid_model        = 0x4e0,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 28,
+                .mem_write_cycles   = 28,
+                .cache_read_cycles  = 12,
+                .cache_write_cycles = 12,
+                .atclk_div          = 20
+            },
+            { .name = "", 0 }
+        }
+    },
+    { /* Beige: WB/WT strapped high, AMD BIOS Development Guide Table 3-3 */
+        .package       = CPU_PKG_SOCKET3,
+        .manufacturer  = "AMD",
+        .name          = "Am5x86 (write-back)",
+        .internal_name = "am5x86_wb",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "133 (P75)",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 133333333,
+                .multi              = 4.0,
+                .voltage            = 3450,
+                .edx_reset          = 0x4f0,
+                .cpuid_model        = 0x4f0,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 24,
+                .mem_write_cycles   = 24,
+                .cache_read_cycles  = 12,
+                .cache_write_cycles = 12,
+                .atclk_div          = 16
+            },
+            { /*The rare P75+ was indeed a triple-clocked 150 MHz according to research*/
+                .name               = "150 (P75+)",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 150000000,
+                .multi              = 3.0,
+                .voltage            = 3450,
+                .edx_reset          = 0x492,
+                .cpuid_model        = 0x492,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 28,
+                .mem_write_cycles   = 28,
+                .cache_read_cycles  = 12,
+                .cache_write_cycles = 12,
+                .atclk_div          = 20
+            },
+            { /*160 MHz on a 40 MHz bus was a common overclock and "5x86/P90" was used by a number of BIOSes to refer to that configuration*/
+                .name               = "160 (P90)",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 160000000,
+                .multi              = 4.0,
+                .voltage            = 3450,
+                .edx_reset          = 0x4f0,
+                .cpuid_model        = 0x4f0,
                 .cyrix_id           = 0,
                 .cpu_flags          = CPU_SUPPORTS_DYNAREC,
                 .mem_read_cycles    = 28,
@@ -7184,6 +7707,76 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    { /* Beige: the sB1 (619h) parts with 512 KB of L2, SL22X/SL2FJ and SL22Z (Pentium Pro
+         Processor Specification Update, identification table) */
+        .package       = CPU_PKG_SOCKET8,
+        .manufacturer  = "Intel",
+        .name          = "Pentium Pro (512 KB)",
+        .internal_name = "pentiumpro_512k",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "166",
+                .cpu_type           = CPU_PENTIUMPRO,
+                .fpus               = fpus_internal,
+                .rspeed             = 166666666,
+                .multi              = 2.5,
+                .voltage            = 3300,
+                .edx_reset          = 0x619,
+                .cpuid_model        = 0x619,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_512K,
+                .mem_read_cycles    = 15,
+                .mem_write_cycles   = 15,
+                .cache_read_cycles  = 7,
+                .cache_write_cycles = 7,
+                .atclk_div          = 20
+            },
+            {
+                .name               = "200",
+                .cpu_type           = CPU_PENTIUMPRO,
+                .fpus               = fpus_internal,
+                .rspeed             = 200000000,
+                .multi              = 3.0,
+                .voltage            = 3300,
+                .edx_reset          = 0x619,
+                .cpuid_model        = 0x619,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_512K,
+                .mem_read_cycles    = 18,
+                .mem_write_cycles   = 18,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 24
+            },
+            { .name = "", 0 }
+        }
+    },
+    { /* Beige: the 1 MB L2 part, SL259/SL25A, sB1 (619h) only (same table) */
+        .package       = CPU_PKG_SOCKET8,
+        .manufacturer  = "Intel",
+        .name          = "Pentium Pro (1 MB)",
+        .internal_name = "pentiumpro_1m",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "200",
+                .cpu_type           = CPU_PENTIUMPRO,
+                .fpus               = fpus_internal,
+                .rspeed             = 200000000,
+                .multi              = 3.0,
+                .voltage            = 3300,
+                .edx_reset          = 0x619,
+                .cpuid_model        = 0x619,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_1M,
+                .mem_read_cycles    = 18,
+                .mem_write_cycles   = 18,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 24
+            },
+            { .name = "", 0 }
+        }
+    },
     {
         .package       = CPU_PKG_SOCKET8,
         .manufacturer  = "Intel",
@@ -7847,7 +8440,8 @@ const cpu_family_t cpu_families[] = {
             },
             { .name = "", 0 }
         }
-    }, {
+    },
+    {
         .package       = CPU_PKG_SLOT2,
         .manufacturer  = "Intel",
         .name          = "Pentium II Xeon",
@@ -7979,10 +8573,80 @@ const cpu_family_t cpu_families[] = {
                 .rspeed             = 450000000,
                 .multi              = 4.5,
                 .voltage            = 2050,
+                .edx_reset          = 0x653, /* Beige: every 450 is B1 (Pentium II Xeon Processor Specification Update) */
+                .cpuid_model        = 0x653,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .mem_read_cycles    = 41,
+                .mem_write_cycles   = 41,
+                .cache_read_cycles  = 14,
+                .cache_write_cycles = 14,
+                .atclk_div          = 54
+            },
+            { .name = "", 0 }
+        }
+    },
+    { /* Beige: the 512 KB L2 parts, 400 (SL2RH, SL34H...) and 450 (SL2XJ, SL33T...)
+         (Pentium II Xeon Processor Specification Update, identification table) */
+        .package       = CPU_PKG_SLOT2,
+        .manufacturer  = "Intel",
+        .name          = "Pentium II Xeon (512 KB)",
+        .internal_name = "pentium2_xeon_512k",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "400",
+                .cpu_type           = CPU_PENTIUM2D,
+                .fpus               = fpus_internal,
+                .rspeed             = 400000000,
+                .multi              = 4.0,
+                .voltage            = 2050,
                 .edx_reset          = 0x652,
                 .cpuid_model        = 0x652,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_512K,
+                .mem_read_cycles    = 36,
+                .mem_write_cycles   = 36,
+                .cache_read_cycles  = 12,
+                .cache_write_cycles = 12,
+                .atclk_div          = 48
+            },
+            {
+                .name               = "450",
+                .cpu_type           = CPU_PENTIUM2D,
+                .fpus               = fpus_internal,
+                .rspeed             = 450000000,
+                .multi              = 4.5,
+                .voltage            = 2050,
+                .edx_reset          = 0x653,
+                .cpuid_model        = 0x653,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_512K,
+                .mem_read_cycles    = 41,
+                .mem_write_cycles   = 41,
+                .cache_read_cycles  = 14,
+                .cache_write_cycles = 14,
+                .atclk_div          = 54
+            },
+            { .name = "", 0 }
+        }
+    },
+    { /* Beige: the 2 MB L2 parts, 450 only (SL2XL, SL33V; same table) */
+        .package       = CPU_PKG_SLOT2,
+        .manufacturer  = "Intel",
+        .name          = "Pentium II Xeon (2 MB)",
+        .internal_name = "pentium2_xeon_2m",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "450",
+                .cpu_type           = CPU_PENTIUM2D,
+                .fpus               = fpus_internal,
+                .rspeed             = 450000000,
+                .multi              = 4.5,
+                .voltage            = 2050,
+                .edx_reset          = 0x653,
+                .cpuid_model        = 0x653,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_L2_2M,
                 .mem_read_cycles    = 41,
                 .mem_write_cycles   = 41,
                 .cache_read_cycles  = 14,

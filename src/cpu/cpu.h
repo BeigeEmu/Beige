@@ -122,8 +122,10 @@ enum {
 #define CPU_REQUIRES_DYNAREC 2
 #define CPU_ALTERNATE_XTAL   4
 #define CPU_FIXED_MULTIPLIER 8
-#define CPU_L2_512K          16 /* Beige: a Pentium Pro with 512 KB of L2 */
+#define CPU_L2_512K          16 /* Beige: a P6 with 512 KB of L2 (CPUID leaf 2 descriptor 43h) */
 #define CPU_RISE             32 /* Beige: a Rise mP6, on the P55C core */
+#define CPU_L2_1M            64 /* Beige: a P6 with 1 MB of L2 (44h) */
+#define CPU_L2_2M            128 /* Beige: a P6 with 2 MB of L2 (45h) */
 
 #define CCR1_USE_SMI  (1 << 1)
 #define CCR1_SMAC     (1 << 2)
@@ -570,6 +572,7 @@ extern int is_k6;
 extern int is_p6;
 extern int is_cxsmm;
 extern int is_cx6x86;
+extern int is_cx486slce;
 extern int hascache;
 extern int isibm486;
 extern int is_mazovia;
@@ -663,6 +666,16 @@ extern int cpu_debug_regs_486;
    follow every write to DR7. */
 extern int cpu_dr_armed;
 extern void cpu_dr7_update(void);
+
+/* Beige: Pentium erratum 81, LOCK CMPXCHG8B with a register operand hangs the
+   machine (386_common.c). cpu_pentium_f00f is the machine's option, off by
+   default; cpu_bus_hung is set by the hang and cleared by a reset, and no
+   instruction or interrupt runs while it is set. */
+extern int  cpu_pentium_f00f;
+extern int  cpu_bus_hung;
+extern int  cpu_family_has_f00f(const cpu_family_t *family, int cpu);
+extern int  x86_f00f_active(void);
+extern void x86_f00f(void);
 
 /* For the Cyrix 6x86(MX) */
 extern uint8_t ccr0;

@@ -52,6 +52,10 @@ uint32_t dr[8];
 int cpu_debug_regs_486 = 0;
 int cpu_dr_armed       = 0;
 
+/* Beige: the Pentium F00F erratum, see x86_f00f(). */
+int cpu_pentium_f00f = 0;
+int cpu_bus_hung     = 0;
+
 uint32_t use32;
 int      stack32;
 
@@ -1470,7 +1474,9 @@ smram_restore_state_cyrix(uint32_t *saved_state)
 int
 cyrix_smi_enabled(void)
 {
-    if (is_cx6x86)
+    /* Beige: the Cx486SLC/e's SM4 (CCR1 bit 7) is the same bit: clear, "SMI#
+       input ignored" (Cx486SLC/e Data Sheet, Table 2-9). */
+    if (is_cx6x86 || is_cx486slce)
         return ((ccr1 & (CCR1_USE_SMI | CCR1_SMAC | CCR1_SM3)) == (CCR1_USE_SMI | CCR1_SM3)) &&
                (cyrix.arr[3].size > 0);
 
@@ -1582,7 +1588,7 @@ enter_smm(int in_hlt)
         cpl_override = 1;
         if (is_gxm)
             gxm_smm_write_cs(smram_state - 0x20, &cpu_state.seg_cs);
-        else if (is486)
+        else if (cpu_use_exec) /* Beige: the Cx486SLC/e runs on exec386 too */
             cyrix_write_seg_descriptor(smram_state - 0x20, &cpu_state.seg_cs);
         else
             cyrix_write_seg_descriptor_2386(smram_state - 0x20, &cpu_state.seg_cs);
@@ -1762,7 +1768,7 @@ leave_smm(void)
         saved_state[5] = readmeml(0, smram_state - 0x18);
         if (is_gxm)
             gxm_smm_load_cs(smram_state - 0x20, &cpu_state.seg_cs);
-        else if (is486)
+        else if (cpu_use_exec)
             cyrix_load_seg_descriptor(smram_state - 0x20, &cpu_state.seg_cs);
         else
             cyrix_load_seg_descriptor_2386(smram_state - 0x20, &cpu_state.seg_cs);
@@ -2052,6 +2058,52 @@ void
 x86illegal(void)
 {
     x86_int(6);
+}
+
+/* Beige: a CPU with Pentium erratum 81 (Pentium Processor Specification Update):
+   the Pentium, Pentium MMX and their OverDrives, when the machine's "Pentium
+   F00F erratum" option is on. Off by default: the emulator was always free of it. */
+int
+cpu_family_has_f00f(const cpu_family_t *family, int cpu)
+{
+    const CPU *c = &family->cpus[cpu];
+
+    return !strcmp(family->manufacturer, "Intel") && !(c->cpu_flags & CPU_RISE) &&
+           ((c->cpu_type == CPU_P24T) || (c->cpu_type == CPU_PENTIUM) || (c->cpu_type == CPU_PENTIUMMMX));
+}
+
+int
+x86_f00f_active(void)
+{
+    return cpu_pentium_f00f && (cpu_f != NULL) && cpu_family_has_f00f(cpu_f, cpu);
+}
+
+/* LOCK CMPXCHG8B with a register operand (F0 0F C7 C8+): "the processor may not
+   start execution of the invalid opcode exception handler because the bus is
+   locked. This results in a system hang" -- only a reset gets out. The #UD
+   reads IDT entry 6 as a locked read-modify-write, so with paging on, a page
+   holding that entry that can't be written (CR0.WP) or isn't present raises
+   a page fault first and the hang never comes: the operating systems'
+   workarounds. */
+void
+x86_f00f(void)
+{
+    cpu_state.pc = cpu_state.oldpc;
+
+    if ((cr0 & 0x80000001) == 0x80000001) {
+        cpl_override = 1;
+        (void) mmutranslatereal(idt.base + (6 << 3), 1);
+        cpl_override = 0;
+        if (cpu_state.abrt)
+            return;
+    }
+
+    if (!cpu_bus_hung)
+        pclog("[%04X:%08X] LOCK CMPXCHG8B with a register operand: Pentium F00F erratum, the bus stays locked\n",
+              CS, cpu_state.pc);
+    cpu_bus_hung = 1;
+    /* End the block: the execution loop stops here. */
+    CPU_BLOCK_END();
 }
 
 #ifdef OLD_DIVEXCP

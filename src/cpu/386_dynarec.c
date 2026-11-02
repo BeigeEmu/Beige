@@ -258,7 +258,8 @@ cpu_clock_control_check(void)
 }
 
 /* STPCLK# held: time passes to the next timer event (or the end of the
-   slice) without an instruction. */
+   slice) without an instruction. Also the F00F hang (cpu_bus_hung), which
+   is not counted as STPCLK# time. */
 static __inline void
 cpu_stpclk_idle(void)
 {
@@ -271,7 +272,8 @@ cpu_stpclk_idle(void)
 
     cycles -= (int32_t) idle;
     tsc += idle;
-    cpu_stpclk_cycles += idle;
+    if (!cpu_bus_hung)
+        cpu_stpclk_cycles += idle;
 
     if (TIMER_VAL_LESS_THAN_VAL(timer_target, (uint64_t) tsc))
         timer_process();
@@ -1114,6 +1116,12 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
                     continue;
                 }
             }
+            /* Beige: the bus locked by the F00F erratum: nothing runs, not
+               even an NMI or SMI, until a reset. */
+            if (UNLIKELY(cpu_bus_hung)) {
+                cpu_stpclk_idle();
+                continue;
+            }
 
             cpu_halted      = 0;
             oldcs           = CS;
@@ -1509,6 +1517,12 @@ exec386_common(int32_t cycs, const int dbg)
                     cycdiff = oldcyc - cycles;
                     continue;
                 }
+            }
+            /* Beige: the F00F hang, as above. */
+            if (UNLIKELY(cpu_bus_hung)) {
+                cpu_stpclk_idle();
+                cycdiff = oldcyc - cycles;
+                continue;
             }
 
             ins_cycles = cycles;
