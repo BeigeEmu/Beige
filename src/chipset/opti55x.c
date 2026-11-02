@@ -367,6 +367,9 @@ opti55x_sb_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             break;
         case 0x50 ... 0x51: /* 82C558M Trigger Control Register */
             dev->pci_conf_sb[addr] = val;
+            /* Bits 7:0 route PIRQ0#-PIRQ3# to IRQ3/4/7 (Viper data book, Table 5-64). */
+            if (addr == 0x50)
+                opti55x_pci_irq_recalc(dev);
             break;
         case 0x52 ... 0x53: /* 82C558M Interrupt Multiplexing Control Register */
             dev->pci_conf_sb[addr] = val;
@@ -533,7 +536,12 @@ opti55x_isa_write(uint16_t addr, uint8_t val, void *priv)
                     if (dev->regs[0x13] & 0x80) /* 82C557M Byte Merge/Prefetch and Sony Cache Module Control */
                         dev->regs[0x00] = val;
                     else { /* 82C54x-compatible DRAM Config Register 1 */
-                        /* TODO: Implement DRAM rows */
+                        /*
+                         * Bits 4:0 pick one of the fixed 82C546/547 bank layouts (Viper data
+                         * book, Table 5-36, p. 125); with 13h bit 7 set, 13h/14h/19h give each
+                         * bank's size instead (000-111 = 0 to 16Mx36, p. 124-129). Neither is
+                         * modelled: RAM stays contiguous, as the BIOS sizes and programs it.
+                         */
                         dev->regs[0x00] = val;
                     }
                     break;

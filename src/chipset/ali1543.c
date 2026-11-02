@@ -103,7 +103,12 @@ ali1543_log(const char *fmt, ...)
 static void
 ali1533_ddma_handler(UNUSED(ali1543_t *dev))
 {
-    /* TODO: Find any documentation that actually explains the ALi southbridge DDMA mapping. */
+    /*
+       45h bit 1 enables DDMA, 71h bits 7-5 and 3-0 put each DMA channel on PCI, and 73h
+       is "the" DDMA base address (the M1533 and M1543 books say no more): which address
+       bits 73h holds, and where each channel's slave sits from it, isn't known, so no
+       slave is mapped.
+     */
 }
 
 static void ali5229_ide_handler(ali1543_t *dev);
@@ -1150,7 +1155,8 @@ ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             apm_set_do_smi(dev->acpi->apm, (dev->pmu_conf[0x77] & 0x08) && (dev->pmu_conf[0x41] & 0x10));
             break;
 
-        /* TODO: Is the status R/W or R/WC? */
+        /* Status registers: write 1 to clear, and with 77h bit 4 set a read
+           clears them too. */
         case 0x42:
             dev->pmu_conf[addr] &= ~(val & 0x1f);
             if (val & 0x08)
@@ -1172,7 +1178,7 @@ ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             dev->pmu_conf[addr] = val & 0x18;
             break;
 
-        /* TODO: Is the status R/W or R/WC? */
+        /* Write 1 to clear (77h bit 4: a read clears too). */
         case 0x48:
             dev->pmu_conf[addr] &= ~val;
             break;
@@ -1190,7 +1196,7 @@ ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             dev->pmu_conf[addr] = val & 1;
             break;
 
-        /* TODO: Is the status R/W or R/WC? */
+        /* Write 1 to clear (77h bit 4: a read clears too). */
         case 0x4e:
             dev->pmu_conf[addr] &= ~(val & 5);
             break;
@@ -1276,7 +1282,7 @@ ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             dev->pmu_conf[addr] = val & 0x0f;
             break;
 
-        /* TODO: Is the status R/W or R/WC? */
+        /* Write 1 to clear (77h bit 4: a read clears too). */
         case 0x74:
             dev->pmu_conf[addr] &= ~(val & 0x33);
             break;
@@ -1292,7 +1298,10 @@ ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         case 0x77: {
             uint8_t old = dev->pmu_conf[addr];
 
-            /* TODO: If bit 1 is clear, then status bit is set even if SMI is disabled. */
+            /* Bit 7 clear (ACPI mode) sets a status bit whether or not its SMI
+               is enabled, set (M7101 mode) only when it is; bit 5 (clearing one
+               side of a shared status bit) and bits 2-0 (delayed soft SMI) are
+               stored but not modelled. */
             dev->pmu_conf[addr] = val;
             ali1543_log("PMU77: %02X\n", val);
             nvr_smi_enable((dev->pmu_conf[0x77] & 0x08) && (dev->pmu_conf[0x40] & 0x08), dev->nvr);
@@ -1462,8 +1471,15 @@ ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             dev->pmu_conf[addr] = val & 0x01;
             break;
 
+        case 0xc4:
+        case 0xc5:
+            /* GPI input data: read-only. */
+            break;
+
         case 0xca:
-            /* TODO: Write to this port causes a beep. */
+            /* A write beeps for the time in B3h bits 5-4 when B3h bit 6 is
+               set; the beep's tone isn't
+               documented, so it isn't sounded. */
             dev->pmu_conf[addr] = val;
             break;
 
@@ -1522,11 +1538,12 @@ ali7101_acpi_event(void *priv, int event)
 
     switch (event) {
         case ACPI_HOOK_PWRBTN:
-            if (dev->pmu_conf[0x40] & 0x04) {
+            /* In ACPI mode (77h bit 7 clear) the status is set even with the
+               SMI off. */
+            if ((dev->pmu_conf[0x40] & 0x04) || !(dev->pmu_conf[0x77] & 0x80))
                 dev->pmu_conf[0x42] |= 0x04;
-                if (dev->pmu_conf[0x77] & 0x08)
-                    smi_raise();
-            }
+            if ((dev->pmu_conf[0x40] & 0x04) && (dev->pmu_conf[0x77] & 0x08))
+                smi_raise();
             return 1;
         case ACPI_HOOK_SMI:
             if (dev->pmu_conf[0x77] & 0x08)
@@ -1547,10 +1564,16 @@ ali7101_read(int func, int addr, UNUSED(int len), void *priv)
 
     if (dev->pmu_dev_enable && (func == 0)) {
         if (!(dev->pmu_conf[0xc9] & 0x01) || (addr < 0x40) || (addr == 0xc9)) {
-            /* TODO: C4, C5 = GPIREG (masks: 0D, 0E) */
             switch (addr) {
                 default:
                     ret = dev->pmu_conf[addr];
+                    break;
+                case 0xc4:
+                case 0xc5:
+                    /* GPI[11:9] (C5h bits 3-1), GPI[3:2] and GPI[0] (C4h bits 3,
+                       2, 0): no GPI pin is driven, so they read low, as
+                       before. */
+                    ret = 0x00;
                     break;
                 case 0x10 ... 0x13:
                     if (dev->pmu_conf[0x5b] & 0x02)
