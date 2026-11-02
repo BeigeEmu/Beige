@@ -17,9 +17,11 @@
  *          The SB16 and WSS engines are independent and can run together
  *          (C-Media's and Linux's drivers play through one, record through
  *          the other). The enhanced registers (I16-I26, opened by I12 bit 6)
- *          follow the CMI8330A datasheet; the master volume and the WSS/FM
- *          mutes are applied, the rest is stored. Not emulated: 3D surround,
- *          S/PDIF, the external wavetable input.
+ *          follow the CMI8330A datasheet; the master volume (I19) and the
+ *          WSS mute (I23 bit 2) are applied, the rest is stored. The codec's
+ *          I6/I7 mute bit is not a mute here: C-Media's Windows driver writes
+ *          80h there and plays. Not emulated: 3D surround, S/PDIF, the external
+ *          wavetable input.
  *
  * Authors: Beige contributors
  *
@@ -124,10 +126,9 @@ static uint8_t cmi8330_pnp_rom[] = {
 
     /* Logical device 1: @H@0001, MPU-401 */
     0x15, 0x01, 0x00, 0x00, 0x01, 0x00,
-    /* I/O 300h-330h, 16-byte alignment, 2 addresses */
+    /* I/O 300h-330h, 16-byte alignment, 2 addresses; no IRQ (C-Media's INF
+       gives it none: an interrupt-driven MPU would cost the SB16 or WSS theirs) */
     0x47, 0x01, 0x00, 0x03, 0x30, 0x03, 0x10, 0x02,
-    /* IRQ 5, 7, 9, 10, 11, 12 */
-    0x22, 0xa0, 0x1e,
 
     /* Logical device 2: @P@0001, game port */
     0x15, 0x02, 0x00, 0x00, 0x01, 0x00,
@@ -205,8 +206,8 @@ cmi8330_get_music_buffer(int32_t *buffer, uint16_t len, void *priv)
        must be drained) */
     sb_get_music_buffer_sb16_awe32(dev->music_buffer, len, dev->sb);
 
-    if (dev->ad1848.xregs[CMI_REG_MUTE2] & 0x08) /* Fmute */
-        return;
+    /* Not Fmute (I23 bit 3): C-Media's own Windows driver sets it (I23 = 38h)
+       and still plays FM through CMOPL.DRV, so it can't silence the OPL3 */
 
     for (uint16_t c = 0; c < len * 2; c += 2) {
         buffer[c] += (int32_t) (dev->music_buffer[c] * vol_l);

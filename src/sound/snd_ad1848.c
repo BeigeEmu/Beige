@@ -1200,12 +1200,13 @@ ad1848_pio_poll(void *priv)
                 break;
         }
 
-        if (ad1848->regs[6] & 0x80)
+        /* Beige: no I6/I7 mute on the CMI8330 (its driver writes 80h and plays) */
+        if ((ad1848->regs[6] & 0x80) && !ad1848->cmi8330)
             ad1848->out_l = 0;
         else
             ad1848->out_l = (int16_t) ((ad1848->out_l * ad1848_vols_7bits[ad1848->regs[6] & ad1848->wave_vol_mask]) >> 16);
 
-        if (ad1848->regs[7] & 0x80)
+        if ((ad1848->regs[7] & 0x80) && !ad1848->cmi8330)
             ad1848->out_r = 0;
         else
             ad1848->out_r = (int16_t) ((ad1848->out_r * ad1848_vols_7bits[ad1848->regs[7] & ad1848->wave_vol_mask]) >> 16);
@@ -1299,12 +1300,13 @@ ad1848_poll(void *priv)
                 break;
         }
 
-        if (ad1848->regs[6] & 0x80)
+        /* Beige: no I6/I7 mute on the CMI8330 (its driver writes 80h and plays) */
+        if ((ad1848->regs[6] & 0x80) && !ad1848->cmi8330)
             ad1848->out_l = 0;
         else
             ad1848->out_l = (int16_t) ((ad1848->out_l * ad1848_vols_7bits[ad1848->regs[6] & ad1848->wave_vol_mask]) >> 16);
 
-        if (ad1848->regs[7] & 0x80)
+        if ((ad1848->regs[7] & 0x80) && !ad1848->cmi8330)
             ad1848->out_r = 0;
         else
             ad1848->out_r = (int16_t) ((ad1848->out_r * ad1848_vols_7bits[ad1848->regs[7] & ad1848->wave_vol_mask]) >> 16);
