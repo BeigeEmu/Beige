@@ -454,7 +454,7 @@ voodoo_fastfill(voodoo_t *voodoo, voodoo_params_t *params)
     int high_y;
 
     if (params->fbzMode & (1 << 17)) {
-        int y_origin = (voodoo->type >= VOODOO_BANSHEE) ? (voodoo->y_origin_swap + 1) : voodoo->v_disp;
+        int y_origin = ((voodoo->type >= VOODOO_BANSHEE) || voodoo->rush) ? (voodoo->y_origin_swap + 1) : voodoo->v_disp;
 
         high_y = y_origin - params->clipLowY;
         low_y  = y_origin - params->clipHighY;

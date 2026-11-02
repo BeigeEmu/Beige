@@ -718,6 +718,7 @@ enum {
 extern const device_t pm6410_pci_device;
 extern const device_t pm6422_pci_device;
 extern const device_t pm_at3d_pci_device;
+extern const device_t voodoo_rush_at25_pci_device;
 
 /* 3Dlabs / TI Permedia 2 */
 extern const device_t permedia2_stb_glyder_max2_pci_device;
