@@ -60,16 +60,24 @@ i450kx_log(const char *fmt, ...)
 #define I450_KX 0
 #define I450_GX 1
 
-/* TODO: Finish the bus index stuff. */
+/* Beige: a board with the 450GX's second PB (the Auxiliary 82454GX, device
+   1Ah) passes I450_GX_AUX_PB and the index of the bus behind it (bits 15:8)
+   as the device's params, having registered that bus and its slots, and a
+   second PCI_CARD_NORTHBRIDGE_SEC slot at 1Ah after the MC's. */
+#define I450_GX_AUX_PB 0x02
+
 typedef struct i450kx_t {
     smram_t *smram[2];
 
-    uint8_t bus_index;
     uint8_t pb_slot;
     uint8_t mc_slot;
+    uint8_t aux_slot;
     uint8_t gx;
+    uint8_t aux;
+    uint8_t aux_bus;
 
     uint8_t pb_pci_conf[256];
+    uint8_t aux_pci_conf[256];
     uint8_t mc_pci_conf[256];
 
     uint8_t mem_state[2][256];
@@ -152,281 +160,324 @@ i450kx_vid_buf_recalc(i450kx_t *dev, int bus)
     flushmmucache_nopc();
 }
 
+/* Beige: one PB's registers; aux is the 450GX's Auxiliary PB, whose registers
+   are the Compatibility PB's but for DCC (51h, "only available in the
+   Compatibility PB") and the PCI bus it numbers, which is its own. Its PAM,
+   VBAE and SMRAM registers only say what it forwards to that bus, and every
+   PCI device answers on the one memory map here: they are kept, nothing
+   more (and default to disabled). */
+static void
+pb_write_regs(i450kx_t *dev, uint8_t *conf, int aux, int addr, uint8_t val)
+{
+    const int gx  = (dev->gx != I450_KX);
+
+    i450kx_log("[%04X:%08X] i450KX-%s: [W] conf[%02X] = %02X\n", CS, cpu_state.pc,
+               aux ? "AuxPB" : "PB", addr, val);
+
+    if (aux && (addr == 0x51))
+        return;
+
+    switch (addr) {
+        case 0x04: /* PCICMD: bus master (2) hardwired to 1 */
+            conf[addr] = (conf[addr] & 0x04) | (val & 0x53);
+            break;
+        case 0x05:
+            conf[addr] = val & 0x01;
+            break;
+
+        case 0x07: /* PCISTS: R/WC */
+            conf[addr] &= ~(val & 0xf9);
+            break;
+
+        case 0x0d:
+            conf[addr] = val;
+            break;
+
+        /* BIST (0Fh): "Writes to this register have no effect". */
+
+        case 0x40:
+        case 0x41:
+            conf[addr] = val;
+            break;
+        case 0x43:
+            conf[addr] = val & 0x80;
+            break;
+
+        case 0x48:
+            conf[addr] = val & 0x06;
+            break;
+
+        /* PBNUM (4Ah), the number of the PCI bus behind the PB, and PSBNUM
+           (4Bh). The Auxiliary PB's bus answers to its PBNUM from now on;
+           until it is set (both PBs reset to 0) that bus is unreachable,
+           as the data sheet requires it to be changed before configuration
+           accesses reach it. The Compatibility PB's bus stays bus 0: the
+           PB and MC registers are at bus 0 too (devices 14h-19h, 2.3),
+           and here they are cards on the same bus as the PCI devices, so
+           moving its number would take them along (which is why the old
+           remap of bus index 0 was left disabled). BIOSes leave it at 0. */
+        case 0x4a:
+        case 0x4b:
+            conf[addr] = val;
+            if (aux && (addr == 0x4a))
+                pci_remap_bus(dev->aux_bus, val);
+            break;
+
+        case 0x4c:
+            /* PBC. Bits 1:0 are the 82454GX's arbitration mode, and "must
+               be set to 01" on the 82454KX. */
+            if (gx)
+                conf[addr] = val & 0xdb;
+            else
+                conf[addr] = (conf[addr] & 0x01) | (val & 0xd8);
+            break;
+
+        case 0x51:
+            conf[addr] = val;
+            break;
+
+        case 0x53:
+            conf[addr] = val & 0x02;
+            break;
+
+        case 0x54:
+            conf[addr] = val & 0x7b;
+            break;
+        case 0x55:
+            conf[addr] = val & 0x03;
+            break;
+
+        case 0x57:
+            conf[addr] = val & 0x08;
+            if (!aux)
+                i450kx_smram_recalc(dev, 1);
+            break;
+
+        case 0x58:
+            conf[addr] = val & 0x02;
+            if (!aux)
+                i450kx_vid_buf_recalc(dev, 1);
+            break;
+
+        case 0x59: /* PAM0 */
+            if (!aux && (conf[0x59] ^ val) & 0x0f)
+                i450kx_map(dev, 1, 0x80000, 0x20000, val & 0x0f);
+            if (!aux && (conf[0x59] ^ val) & 0xf0) {
+                i450kx_map(dev, 1, 0xf0000, 0x10000, val >> 4);
+                shadowbios = (val & 0x10);
+            }
+            conf[0x59] = val & 0x33;
+            break;
+        case 0x5a: /* PAM1 */
+            if (!aux && (conf[0x5a] ^ val) & 0x0f)
+                i450kx_map(dev, 1, 0xc0000, 0x04000, val & 0xf);
+            if (!aux && (conf[0x5a] ^ val) & 0xf0)
+                i450kx_map(dev, 1, 0xc4000, 0x04000, val >> 4);
+            conf[0x5a] = val & 0x33;
+            break;
+        case 0x5b: /*PAM2 */
+            if (!aux && (conf[0x5b] ^ val) & 0x0f)
+                i450kx_map(dev, 1, 0xc8000, 0x04000, val & 0xf);
+            if (!aux && (conf[0x5b] ^ val) & 0xf0)
+                i450kx_map(dev, 1, 0xcc000, 0x04000, val >> 4);
+            conf[0x5b] = val & 0x33;
+            break;
+        case 0x5c: /*PAM3 */
+            if (!aux && (conf[0x5c] ^ val) & 0x0f)
+                i450kx_map(dev, 1, 0xd0000, 0x04000, val & 0xf);
+            if (!aux && (conf[0x5c] ^ val) & 0xf0)
+                i450kx_map(dev, 1, 0xd4000, 0x04000, val >> 4);
+            conf[0x5c] = val & 0x33;
+            break;
+        case 0x5d: /* PAM4 */
+            if (!aux && (conf[0x5d] ^ val) & 0x0f)
+                i450kx_map(dev, 1, 0xd8000, 0x04000, val & 0xf);
+            if (!aux && (conf[0x5d] ^ val) & 0xf0)
+                i450kx_map(dev, 1, 0xdc000, 0x04000, val >> 4);
+            conf[0x5d] = val & 0x33;
+            break;
+        case 0x5e: /* PAM5 */
+            if (!aux && (conf[0x5e] ^ val) & 0x0f)
+                i450kx_map(dev, 1, 0xe0000, 0x04000, val & 0xf);
+            if (!aux && (conf[0x5e] ^ val) & 0xf0)
+                i450kx_map(dev, 1, 0xe4000, 0x04000, val >> 4);
+            conf[0x5e] = val & 0x33;
+            break;
+        case 0x5f: /* PAM6 */
+            if (!aux && (conf[0x5f] ^ val) & 0x0f)
+                i450kx_map(dev, 1, 0xe8000, 0x04000, val & 0xf);
+            if (!aux && (conf[0x5f] ^ val) & 0xf0)
+                i450kx_map(dev, 1, 0xec000, 0x04000, val >> 4);
+            conf[0x5f] = val & 0x33;
+            break;
+
+        case 0x70:
+            conf[addr] = val & 0xf8;
+            break;
+
+        case 0x71: /* ERRSTS: R/WC */
+            conf[addr] &= ~(val & 0x71);
+            break;
+
+        case 0x78:
+            conf[addr] = val & 0xf0;
+            break;
+        case 0x79:
+            conf[addr] = val & 0xfc;
+            break;
+        case 0x7a:
+            conf[addr] = val;
+            break;
+        case 0x7b:
+            conf[addr] = val & 0x0f;
+            break;
+
+        case 0x7c:
+            conf[addr] = val & 0x9f;
+            break;
+        case 0x7d:
+            conf[addr] = val & 0x1a;
+            break;
+        case 0x7e:
+            conf[addr] = val & 0xf0;
+            break;
+        case 0x7f:
+            conf[addr] = val;
+            break;
+
+        case 0x88:
+        case 0x89:
+            conf[addr] = val;
+            break;
+        case 0x8b:
+            conf[addr] = val & 0x80;
+            break;
+        case 0x8c:
+        case 0x8d:
+            conf[addr] = val;
+            break;
+
+        /* IOSR1 (98h-9Bh) and IOSR2 (A0h-A3h), the 82454GX's: the start
+           address in bits 15:4, the end in bits 31:20, the enable in bit
+           0. Reserved on the 82454KX. */
+        case 0x98:
+        case 0xa0:
+            if (gx)
+                conf[addr] = val & 0xf1;
+            break;
+        case 0x99:
+        case 0xa1:
+        case 0x9b:
+        case 0xa3:
+            if (gx)
+                conf[addr] = val;
+            break;
+        case 0x9a:
+        case 0xa2:
+            if (gx)
+                conf[addr] = val & 0xf0;
+            break;
+
+        case 0x9c:
+            conf[addr] = val & 0x01;
+            break;
+
+        /* APICR: the enable in bit 0, the highest unit ID in bits 7:4,
+           the starting unit ID in bits 11:8, the base in bits 27:12. */
+        case 0xa4:
+            conf[addr] = val & 0xf1;
+            i450kx_apicr_log("PB", conf);
+            break;
+        case 0xa5:
+        case 0xa6:
+            conf[addr] = val;
+            i450kx_apicr_log("PB", conf);
+            break;
+        case 0xa7:
+            conf[addr] = val & 0x0f;
+            i450kx_apicr_log("PB", conf);
+            break;
+
+        case 0xb0:
+            conf[addr] = val & 0xe0;
+            break;
+        case 0xb1: /* CONFVR: bits 10 and 8 the 82454GX's */
+            conf[addr] = val & (gx ? 0x1f : 0x1a);
+            break;
+
+        case 0xb8:
+        case 0xb9:
+            conf[addr] = val;
+            if (!aux)
+                i450kx_smram_recalc(dev, 1);
+            break;
+        case 0xbb:
+            conf[addr] = val & 0xf0;
+            if (!aux)
+                i450kx_smram_recalc(dev, 1);
+            break;
+
+        case 0xbc:
+            conf[addr] = val & 0x11;
+            break;
+
+        /* EXERRCMD: bits 1 and 5 reserved; 11:10 the 82454GX's. */
+        case 0xc0:
+            conf[addr] = val & 0xdd;
+            break;
+        case 0xc1:
+            conf[addr] = val & (gx ? 0x3f : 0x33);
+            break;
+
+        /* EXERRSTS: R/WC; bits 11 and 17 the 82454GX's. */
+        case 0xc4:
+            conf[addr] &= ~(val & 0x0d);
+            break;
+        case 0xc5:
+            conf[addr] &= ~(val & (gx ? 0x0a : 0x02));
+            break;
+        case 0xc6:
+            conf[addr] &= ~(val & (gx ? 0x1f : 0x1d));
+            break;
+
+        case 0xc8:
+            conf[addr] = val & 0x1f;
+            break;
+
+        case 0xca:
+        case 0xcb:
+            conf[addr] = val;
+            break;
+
+        default:
+            break;
+    }
+}
+
 static void
 pb_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 {
     i450kx_t *dev = (i450kx_t *) priv;
-    const int gx  = (dev->gx != I450_KX);
 
-    if (func == 0) {
-        i450kx_log("[%04X:%08X] i450KX-PB: [W] dev->pb_pci_conf[%02X] = %02X\n", CS, cpu_state.pc,
-                   addr, val);
+    if (func == 0)
+        pb_write_regs(dev, dev->pb_pci_conf, 0, addr, val);
+}
 
-        switch (addr) {
-            case 0x04: /* PCICMD: bus master (2) hardwired to 1 */
-                dev->pb_pci_conf[addr] = (dev->pb_pci_conf[addr] & 0x04) | (val & 0x53);
-                break;
-            case 0x05:
-                dev->pb_pci_conf[addr] = val & 0x01;
-                break;
+static void
+aux_pb_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
+{
+    i450kx_t *dev = (i450kx_t *) priv;
 
-            case 0x07: /* PCISTS: R/WC */
-                dev->pb_pci_conf[addr] &= ~(val & 0xf9);
-                break;
+    if (func == 0)
+        pb_write_regs(dev, dev->aux_pci_conf, 1, addr, val);
+}
 
-            case 0x0d:
-                dev->pb_pci_conf[addr] = val;
-                break;
+static uint8_t
+aux_pb_read(int func, int addr, UNUSED(int len), void *priv)
+{
+    const i450kx_t *dev = (i450kx_t *) priv;
 
-            /* BIST (0Fh): "Writes to this register have no effect". */
-
-            case 0x40:
-            case 0x41:
-                dev->pb_pci_conf[addr] = val;
-                break;
-            case 0x43:
-                dev->pb_pci_conf[addr] = val & 0x80;
-                break;
-
-            case 0x48:
-                dev->pb_pci_conf[addr] = val & 0x06;
-                break;
-
-            case 0x4a:
-            case 0x4b:
-                dev->pb_pci_conf[addr] = val;
-#if 0
-                if (addr == 0x4a)
-                    pci_remap_bus(dev->bus_index, val);
-#endif
-                break;
-
-            case 0x4c:
-                /* PBC. Bits 1:0 are the 82454GX's arbitration mode, and "must
-                   be set to 01" on the 82454KX. */
-                if (gx)
-                    dev->pb_pci_conf[addr] = val & 0xdb;
-                else
-                    dev->pb_pci_conf[addr] = (dev->pb_pci_conf[addr] & 0x01) | (val & 0xd8);
-                break;
-
-            case 0x51:
-                dev->pb_pci_conf[addr] = val;
-                break;
-
-            case 0x53:
-                dev->pb_pci_conf[addr] = val & 0x02;
-                break;
-
-            case 0x54:
-                dev->pb_pci_conf[addr] = val & 0x7b;
-                break;
-            case 0x55:
-                dev->pb_pci_conf[addr] = val & 0x03;
-                break;
-
-            case 0x57:
-                dev->pb_pci_conf[addr] = val & 0x08;
-                i450kx_smram_recalc(dev, 1);
-                break;
-
-            case 0x58:
-                dev->pb_pci_conf[addr] = val & 0x02;
-                i450kx_vid_buf_recalc(dev, 1);
-                break;
-
-            case 0x59: /* PAM0 */
-                if ((dev->pb_pci_conf[0x59] ^ val) & 0x0f)
-                    i450kx_map(dev, 1, 0x80000, 0x20000, val & 0x0f);
-                if ((dev->pb_pci_conf[0x59] ^ val) & 0xf0) {
-                    i450kx_map(dev, 1, 0xf0000, 0x10000, val >> 4);
-                    shadowbios = (val & 0x10);
-                }
-                dev->pb_pci_conf[0x59] = val & 0x33;
-                break;
-            case 0x5a: /* PAM1 */
-                if ((dev->pb_pci_conf[0x5a] ^ val) & 0x0f)
-                    i450kx_map(dev, 1, 0xc0000, 0x04000, val & 0xf);
-                if ((dev->pb_pci_conf[0x5a] ^ val) & 0xf0)
-                    i450kx_map(dev, 1, 0xc4000, 0x04000, val >> 4);
-                dev->pb_pci_conf[0x5a] = val & 0x33;
-                break;
-            case 0x5b: /*PAM2 */
-                if ((dev->pb_pci_conf[0x5b] ^ val) & 0x0f)
-                    i450kx_map(dev, 1, 0xc8000, 0x04000, val & 0xf);
-                if ((dev->pb_pci_conf[0x5b] ^ val) & 0xf0)
-                    i450kx_map(dev, 1, 0xcc000, 0x04000, val >> 4);
-                dev->pb_pci_conf[0x5b] = val & 0x33;
-                break;
-            case 0x5c: /*PAM3 */
-                if ((dev->pb_pci_conf[0x5c] ^ val) & 0x0f)
-                    i450kx_map(dev, 1, 0xd0000, 0x04000, val & 0xf);
-                if ((dev->pb_pci_conf[0x5c] ^ val) & 0xf0)
-                    i450kx_map(dev, 1, 0xd4000, 0x04000, val >> 4);
-                dev->pb_pci_conf[0x5c] = val & 0x33;
-                break;
-            case 0x5d: /* PAM4 */
-                if ((dev->pb_pci_conf[0x5d] ^ val) & 0x0f)
-                    i450kx_map(dev, 1, 0xd8000, 0x04000, val & 0xf);
-                if ((dev->pb_pci_conf[0x5d] ^ val) & 0xf0)
-                    i450kx_map(dev, 1, 0xdc000, 0x04000, val >> 4);
-                dev->pb_pci_conf[0x5d] = val & 0x33;
-                break;
-            case 0x5e: /* PAM5 */
-                if ((dev->pb_pci_conf[0x5e] ^ val) & 0x0f)
-                    i450kx_map(dev, 1, 0xe0000, 0x04000, val & 0xf);
-                if ((dev->pb_pci_conf[0x5e] ^ val) & 0xf0)
-                    i450kx_map(dev, 1, 0xe4000, 0x04000, val >> 4);
-                dev->pb_pci_conf[0x5e] = val & 0x33;
-                break;
-            case 0x5f: /* PAM6 */
-                if ((dev->pb_pci_conf[0x5f] ^ val) & 0x0f)
-                    i450kx_map(dev, 1, 0xe8000, 0x04000, val & 0xf);
-                if ((dev->pb_pci_conf[0x5f] ^ val) & 0xf0)
-                    i450kx_map(dev, 1, 0xec000, 0x04000, val >> 4);
-                dev->pb_pci_conf[0x5f] = val & 0x33;
-                break;
-
-            case 0x70:
-                dev->pb_pci_conf[addr] = val & 0xf8;
-                break;
-
-            case 0x71: /* ERRSTS: R/WC */
-                dev->pb_pci_conf[addr] &= ~(val & 0x71);
-                break;
-
-            case 0x78:
-                dev->pb_pci_conf[addr] = val & 0xf0;
-                break;
-            case 0x79:
-                dev->pb_pci_conf[addr] = val & 0xfc;
-                break;
-            case 0x7a:
-                dev->pb_pci_conf[addr] = val;
-                break;
-            case 0x7b:
-                dev->pb_pci_conf[addr] = val & 0x0f;
-                break;
-
-            case 0x7c:
-                dev->pb_pci_conf[addr] = val & 0x9f;
-                break;
-            case 0x7d:
-                dev->pb_pci_conf[addr] = val & 0x1a;
-                break;
-            case 0x7e:
-                dev->pb_pci_conf[addr] = val & 0xf0;
-                break;
-            case 0x7f:
-                dev->pb_pci_conf[addr] = val;
-                break;
-
-            case 0x88:
-            case 0x89:
-                dev->pb_pci_conf[addr] = val;
-                break;
-            case 0x8b:
-                dev->pb_pci_conf[addr] = val & 0x80;
-                break;
-            case 0x8c:
-            case 0x8d:
-                dev->pb_pci_conf[addr] = val;
-                break;
-
-            /* IOSR1 (98h-9Bh) and IOSR2 (A0h-A3h), the 82454GX's: the start
-               address in bits 15:4, the end in bits 31:20, the enable in bit
-               0. Reserved on the 82454KX. */
-            case 0x98:
-            case 0xa0:
-                if (gx)
-                    dev->pb_pci_conf[addr] = val & 0xf1;
-                break;
-            case 0x99:
-            case 0xa1:
-            case 0x9b:
-            case 0xa3:
-                if (gx)
-                    dev->pb_pci_conf[addr] = val;
-                break;
-            case 0x9a:
-            case 0xa2:
-                if (gx)
-                    dev->pb_pci_conf[addr] = val & 0xf0;
-                break;
-
-            case 0x9c:
-                dev->pb_pci_conf[addr] = val & 0x01;
-                break;
-
-            /* APICR: the enable in bit 0, the highest unit ID in bits 7:4,
-               the starting unit ID in bits 11:8, the base in bits 27:12. */
-            case 0xa4:
-                dev->pb_pci_conf[addr] = val & 0xf1;
-                i450kx_apicr_log("PB", dev->pb_pci_conf);
-                break;
-            case 0xa5:
-            case 0xa6:
-                dev->pb_pci_conf[addr] = val;
-                i450kx_apicr_log("PB", dev->pb_pci_conf);
-                break;
-            case 0xa7:
-                dev->pb_pci_conf[addr] = val & 0x0f;
-                i450kx_apicr_log("PB", dev->pb_pci_conf);
-                break;
-
-            case 0xb0:
-                dev->pb_pci_conf[addr] = val & 0xe0;
-                break;
-            case 0xb1: /* CONFVR: bits 10 and 8 the 82454GX's */
-                dev->pb_pci_conf[addr] = val & (gx ? 0x1f : 0x1a);
-                break;
-
-            case 0xb8:
-            case 0xb9:
-                dev->pb_pci_conf[addr] = val;
-                i450kx_smram_recalc(dev, 1);
-                break;
-            case 0xbb:
-                dev->pb_pci_conf[addr] = val & 0xf0;
-                i450kx_smram_recalc(dev, 1);
-                break;
-
-            case 0xbc:
-                dev->pb_pci_conf[addr] = val & 0x11;
-                break;
-
-            /* EXERRCMD: bits 1 and 5 reserved; 11:10 the 82454GX's. */
-            case 0xc0:
-                dev->pb_pci_conf[addr] = val & 0xdd;
-                break;
-            case 0xc1:
-                dev->pb_pci_conf[addr] = val & (gx ? 0x3f : 0x33);
-                break;
-
-            /* EXERRSTS: R/WC; bits 11 and 17 the 82454GX's. */
-            case 0xc4:
-                dev->pb_pci_conf[addr] &= ~(val & 0x0d);
-                break;
-            case 0xc5:
-                dev->pb_pci_conf[addr] &= ~(val & (gx ? 0x0a : 0x02));
-                break;
-            case 0xc6:
-                dev->pb_pci_conf[addr] &= ~(val & (gx ? 0x1f : 0x1d));
-                break;
-
-            case 0xc8:
-                dev->pb_pci_conf[addr] = val & 0x1f;
-                break;
-
-            case 0xca:
-            case 0xcb:
-                dev->pb_pci_conf[addr] = val;
-                break;
-
-            default:
-                break;
-        }
-    }
+    return (func == 0) ? dev->aux_pci_conf[addr] : 0xff;
 }
 
 static uint8_t
@@ -785,9 +836,22 @@ i450kx_reset(void *priv)
     dev->pb_pci_conf[0xca] = 0x00;
     dev->pb_pci_conf[0xcb] = 0x00;
 
-#if 0
-    pci_remap_bus(dev->bus_index, 0x00);
-#endif
+    if (dev->aux) {
+        /* The Auxiliary PB: the Compatibility PB's defaults but for BDNUM (1Ah),
+           PBC (1Ah, the external arbiter mode), IOSR1/2 (FFF0 0000h), HBIOSR
+           (00h), VBAE and the PAMs (disabled), from the data sheet and the
+           specification update's table; its bus has no number until POST
+           gives it one. */
+        memcpy(dev->aux_pci_conf, dev->pb_pci_conf, sizeof(dev->aux_pci_conf));
+        for (i = 0x58; i <= 0x5f; i++)
+            dev->aux_pci_conf[i] = 0x00; /* VBAE and PAM: disabled */
+        dev->aux_pci_conf[0x51] = 0x00;
+        dev->aux_pci_conf[0x49] = 0x1a;
+        dev->aux_pci_conf[0x4c] = 0x1a;
+        dev->aux_pci_conf[0x98] = dev->aux_pci_conf[0xa0] = 0x00;
+        dev->aux_pci_conf[0xbc] = 0x00;
+        pci_remap_bus(dev->aux_bus, 0x00);
+    }
     i450kx_smram_recalc(dev, 1);
     i450kx_vid_buf_recalc(dev, 1);
     pb_write(0, 0x59, 1, 0x30, dev);
@@ -889,10 +953,14 @@ i450kx_init(const device_t *info)
 {
     i450kx_t *dev = (i450kx_t *) calloc(1, sizeof(i450kx_t));
 
-    dev->gx = info->local;
+    dev->gx      = info->local & I450_GX;
+    dev->aux     = (dev->gx != I450_KX) && (info->local & I450_GX_AUX_PB);
+    dev->aux_bus = (info->local >> 8) & 0xff;
 
     pci_add_card(PCI_ADD_NORTHBRIDGE, pb_read, pb_write, dev, &dev->pb_slot);        /* Device 19h: Intel 450KX PCI Bridge PB */
     pci_add_card(PCI_ADD_NORTHBRIDGE_SEC, mc_read, mc_write, dev, &dev->mc_slot);    /* Device 14h: Intel 450KX Memory Controller MC */
+    if (dev->aux)
+        pci_add_card(PCI_ADD_NORTHBRIDGE_SEC, aux_pb_read, aux_pb_write, dev, &dev->aux_slot); /* Device 1Ah: the Auxiliary 82454GX */
 
     dev->smram[0] = smram_add();
     dev->smram[1] = smram_add();
