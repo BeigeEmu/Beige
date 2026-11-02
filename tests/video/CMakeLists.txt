@@ -72,6 +72,7 @@ if(BUILD_TESTING)
         ${PROJECT_BINARY_DIR}/src/include
     )
     add_test(NAME Mach64.3D COMMAND mach64_3d_tests)
+    add_test(NAME Mach64.Palette COMMAND mach64_3d_tests --palette)
 
     # The RIVA TNT 3D test includes the source it tests.
     add_executable(nv4_3d_swizzle_tests nv4_3d_swizzle_test.c)
