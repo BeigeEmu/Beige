@@ -5035,12 +5035,15 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
             if ((ccr3 & 0xf0) == 0x10)
                 ccr5 = val;
             break;
+        /* Beige: CCR6 and CCR7 are the 6x86MX's and MII's (6x86MX BIOS Writer's
+           Guide 1.6); the 6x86, 6x86L, 5x86 and Cx486 have no EAh/EBh. */
         case 0xea: /* CCR6 */
-            if ((ccr3 & 0xf0) == 0x10)
+            if ((cpu_s->cpu_type == CPU_Cx6x86MX) && ((ccr3 & 0xf0) == 0x10))
                 ccr6 = val;
             break;
         case 0xeb: /* CCR7 */
-            ccr7 = val & 5;
+            if (cpu_s->cpu_type == CPU_Cx6x86MX)
+                ccr7 = val & 5;
             break;
         case 0xf0: /* PMR (Cx5x86), with MAPEN (Beige: the BIOS Writer's Guide's register table) */
             if ((cpu_s->cpu_type == CPU_Cx5x86) && ((ccr3 & 0xf0) == 0x10))
@@ -5110,11 +5113,12 @@ cpu_read(uint16_t addr, UNUSED(void *priv))
                 ret = ccr5;
             break;
         case 0xea:
-            if ((ccr3 & 0xf0) == 0x10)
+            if ((cpu_s->cpu_type == CPU_Cx6x86MX) && ((ccr3 & 0xf0) == 0x10))
                 ret = ccr6;
             break;
         case 0xeb:
-            ret = ccr7;
+            if (cpu_s->cpu_type == CPU_Cx6x86MX)
+                ret = ccr7;
             break;
         case 0xf0: /* PMR (Cx5x86) */
             if ((cpu_s->cpu_type == CPU_Cx5x86) && ((ccr3 & 0xf0) == 0x10))

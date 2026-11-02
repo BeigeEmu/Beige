@@ -96,10 +96,20 @@
 #define WIN_WRITE_DMA_ALT              0xcb
 #define WIN_STANDBYNOW1                0xe0
 #define WIN_IDLENOW1                   0xe1
+#define WIN_STANDBY1                   0xe2 /* Beige */
 #define WIN_SETIDLE1                   0xe3
 #define WIN_CHECKPOWERMODE1            0xe5
 #define WIN_SLEEP1                     0xe6
 #define WIN_FLUSH_CACHE                0xe7
+/* Beige: ATA-1's older opcodes for the same power commands (ATA-1 8.x; obsolete
+   from ATA-4): standby immediate, idle immediate, standby, idle, check power
+   mode, sleep. */
+#define WIN_STANDBYNOW2                0x94
+#define WIN_IDLENOW2                   0x95
+#define WIN_STANDBY2                   0x96
+#define WIN_SETIDLE2                   0x97
+#define WIN_CHECKPOWERMODE2            0x98
+#define WIN_SLEEP2                     0x99
 #define WIN_IDENTIFY                   0xec /* Ask drive to identify itself */
 #define WIN_SET_FEATURES               0xef
 #define WIN_READ_NATIVE_MAX            0xf8
@@ -2233,9 +2243,16 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
                 case WIN_NOP:
                 case WIN_STANDBYNOW1:
                 case WIN_IDLENOW1:
+                case WIN_STANDBY1:
                 case WIN_SETIDLE1:          /* Idle */
                 case WIN_CHECKPOWERMODE1:
                 case WIN_SLEEP1:
+                case WIN_STANDBYNOW2:
+                case WIN_IDLENOW2:
+                case WIN_STANDBY2:
+                case WIN_SETIDLE2:
+                case WIN_CHECKPOWERMODE2:
+                case WIN_SLEEP2:
                 case WIN_FLUSH_CACHE:
                     ide->tf->atastat = BSY_STAT;
                     ide_callback(ide);
@@ -2676,7 +2693,12 @@ ide_callback(void *priv)
         case WIN_NOP:
         case WIN_STANDBYNOW1:
         case WIN_IDLENOW1:
+        case WIN_STANDBY1:
         case WIN_SETIDLE1:
+        case WIN_STANDBYNOW2:
+        case WIN_IDLENOW2:
+        case WIN_STANDBY2:
+        case WIN_SETIDLE2:
             ide->tf->atastat = DRDY_STAT | DSC_STAT;
             ide_irq_raise(ide);
             break;
@@ -2692,6 +2714,8 @@ ide_callback(void *priv)
 
         case WIN_CHECKPOWERMODE1:
         case WIN_SLEEP1:
+        case WIN_CHECKPOWERMODE2:
+        case WIN_SLEEP2:
             ide->tf->secount = 0xff;
             ide->tf->atastat = DRDY_STAT | DSC_STAT;
             ide_irq_raise(ide);
