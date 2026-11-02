@@ -38,6 +38,7 @@
 #include <beige/plat.h>
 #include <beige/plat_unused.h>
 #include <beige/port_92.h>
+#include <beige/keyboard.h>
 #include <beige/smram.h>
 #include <beige/spd.h>
 #include <beige/apm.h>
@@ -247,7 +248,10 @@ sis_5571_host_to_pci_write(int addr, uint8_t val, void *priv)
 
         case 0x83: /* CPU to PCI characteristics */
             dev->pci_conf[addr] = val;
-            /* TODO: Implement Fast A20 and Fast reset stuff on the KBC already! */
+            /* Beige: bit 6, fast reset emulation: the chipset takes an odd F0h-FEh
+               written to 64h (the data book); bit 7, fast gate A20 (D1h/xxh), the
+               KBC always does. */
+            kbc_at_set_fast_reset(!!(val & 0x40));
             break;
 
         case 0x84 ... 0x86:
@@ -379,6 +383,7 @@ sis_5571_host_to_pci_reset(void *priv)
     dev->pci_conf[0x81] = 0x00;
     dev->pci_conf[0x82] = 0x00;
     dev->pci_conf[0x83] = 0x00;
+    kbc_at_set_fast_reset(0);
     dev->pci_conf[0x84] = 0x00;
     dev->pci_conf[0x85] = 0x00;
     dev->pci_conf[0x86] = 0x00;

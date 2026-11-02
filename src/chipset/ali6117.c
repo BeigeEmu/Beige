@@ -27,6 +27,7 @@
 #include <beige/timer.h>
 #include <beige/pit.h>
 #include <beige/device.h>
+#include <beige/keyboard.h>
 #include <beige/hdc.h>
 #include <beige/hdc_ide.h>
 #include <beige/plat_fallthrough.h>
@@ -510,8 +511,10 @@ ali6117_reg_write(uint16_t addr, uint8_t val, void *priv)
                     break;
 
                 case 0x31:
-                    /* TODO: fast gate A20 (bit 0) */
+                    /* Beige: bit 0 fast gate A20 (the KBC always does it), bit 5
+                       fast reset (M6117D data sheet, p. 45). */
                     val &= 0x21;
+                    kbc_at_set_fast_reset(!!(val & 0x20));
                     break;
 
                 case 0x32:
@@ -635,6 +638,7 @@ ali6117_reset(void *priv)
     ali6117_log("ALI6117: reset()\n");
 
     memset(dev->regs, 0, sizeof(dev->regs));
+    kbc_at_set_fast_reset(0); /* Beige: 31h bit 5 */
     dev->regs[0x11] = 0xf8;
     dev->regs[0x12] = 0x20;
     dev->regs[0x17] = 0xff;

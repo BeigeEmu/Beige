@@ -622,12 +622,14 @@ serial_write(uint16_t addr, uint8_t val, void *priv)
             break;
         case 2:
             if (dev->type >= SERIAL_16550) {
-                if ((val ^ dev->fcr) & 0x01)
+                /* Beige: switching modes empties both FIFOs and clears the LSR
+                   error bits (NS16550A data sheet, FCR bit 0). */
+                if ((val ^ dev->fcr) & 0x01) {
                     serial_reset_fifo(dev);
+                    dev->lsr &= ~0x9e;
+                }
                 dev->fcr          = val & 0xf9;
                 dev->fifo_enabled = val & 0x01;
-                /* TODO: When switching modes, shouldn't we reset the LSR
-                         based on the new conditions? */
                 if (!dev->fifo_enabled) {
                     fifo_reset(dev->xmit_fifo);
                     fifo_reset(dev->rcvr_fifo);
