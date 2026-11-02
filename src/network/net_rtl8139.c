@@ -1183,7 +1183,8 @@ rtl8139_reset(void *priv)
     switch (s->variant) {
         case RTL8139_VAR_A:
             s->TxConfig |= HW_REVID(1, 1, 1, 0, 0, 0, 0); // RTL-8139A HasHltClk
-            s->clock_enabled = 0;
+            /* Running: this is also the software reset, which keeps the clock. */
+            s->clock_enabled = 1;
             break;
         case RTL8139_VAR_B:
             s->TxConfig |= HW_REVID(1, 1, 1, 1, 0, 0, 0); // RTL-8139B HasLWake
