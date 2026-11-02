@@ -594,6 +594,10 @@ extern uint32_t cpu_features;
 extern int smi_latched;
 extern int smm_in_hlt;
 extern int smi_block;
+/* Beige: called with cpu_smm_change_priv when SMM is entered or left, after
+   SMRAM is remapped (in_smm says which); NULL unless a device arms it. */
+extern void (*cpu_smm_change_hook)(void *priv);
+extern void  *cpu_smm_change_priv;
 /* The processor stopped in HLT, its PC on the HLT (opHLT): an interrupt
    taken from there returns past it. */
 extern int cpu_halted;

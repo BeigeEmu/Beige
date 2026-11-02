@@ -20,8 +20,9 @@
  *          bigger than it.
  *
  *          Bus size, wait states, READY# and pin multiplexing are stored
- *          but not emulated. SMM is not emulated either: a channel that
- *          only responds in SMM is treated as inactive.
+ *          but not emulated. A channel's CASMM/CMSMM bits make it select in
+ *          normal mode, in SMM or in both (Beige: the CPU's SMM hook tells
+ *          the CSU when SMM is entered or left).
  *
  *          The registers keep their contents over a Port 92 CPU-only
  *          reset, so they are only initialised when the device is. They
@@ -43,6 +44,7 @@
 #include <beige/device.h>
 #include <beige/io.h>
 #include <beige/mem.h>
+#include "cpu.h"
 #include <beige/i386ex_csu.h>
 #include <beige/plat_unused.h>
 
@@ -121,8 +123,9 @@ i386ex_csu_decode(const i386ex_csu_channel_t *ch)
 {
     i386ex_csu_decode_t d = { 0 };
 
-    /* A channel that only selects in SMM never does, as SMM is not emulated. */
-    d.active = (ch->regs[REG_MSKL] & MSKL_CSEN) && ((ch->regs[REG_MSKL] & MSKL_CMSMM) || !(ch->regs[REG_ADL] & ADL_CASMM));
+    /* Beige: CASMM is compared with SMIACT as another address line, CMSMM
+       masks it (User's Manual 7.3.4.1): normal mode only, SMM only, or both. */
+    d.active = (ch->regs[REG_MSKL] & MSKL_CSEN) && ((ch->regs[REG_MSKL] & MSKL_CMSMM) || (!(ch->regs[REG_ADL] & ADL_CASMM) == !in_smm));
     d.is_mem = !!(ch->regs[REG_ADL] & ADL_MEM);
     d.addr   = ((ch->regs[REG_ADH] & 0x03ff) << 5) | (ch->regs[REG_ADL] >> 11);
     d.mask   = ((ch->regs[REG_MSKH] & 0x03ff) << 5) | (ch->regs[REG_MSKL] >> 11);
@@ -224,6 +227,16 @@ i386ex_csu_recalc(i386ex_csu_channel_t *ch)
     i386ex_csu_report(ch, &ch->decode, 1, REPORT_FUNC | REPORT_MEM);
 }
 
+/* Beige: SMM was entered or left, so the channels selecting in one mode only change. */
+static void
+i386ex_csu_smm_change(void *priv)
+{
+    i386ex_csu_t *dev = (i386ex_csu_t *) priv;
+
+    for (int i = 0; i < I386EX_CSU_CHANNELS; i++)
+        i386ex_csu_recalc(&dev->ch[i]);
+}
+
 static uint16_t
 i386ex_csu_readw(uint16_t port, void *priv)
 {
@@ -307,6 +320,9 @@ i386ex_csu_init(UNUSED(const device_t *info))
         dev->ch[i].decode = i386ex_csu_decode(&dev->ch[i]);
     }
 
+    cpu_smm_change_hook = i386ex_csu_smm_change;
+    cpu_smm_change_priv = dev;
+
     return dev;
 }
 
@@ -314,6 +330,11 @@ static void
 i386ex_csu_close(void *priv)
 {
     i386ex_csu_t *dev = (i386ex_csu_t *) priv;
+
+    if (cpu_smm_change_priv == dev) {
+        cpu_smm_change_hook = NULL;
+        cpu_smm_change_priv = NULL;
+    }
 
     for (int i = 0; i < I386EX_CSU_CHANNELS; i++) {
         for (int j = 0; j < dev->ch[i].mappings_num; j++)
