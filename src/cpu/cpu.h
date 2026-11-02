@@ -123,6 +123,7 @@ enum {
 #define CPU_ALTERNATE_XTAL   4
 #define CPU_FIXED_MULTIPLIER 8
 #define CPU_L2_512K          16 /* Beige: a Pentium Pro with 512 KB of L2 */
+#define CPU_RISE             32 /* Beige: a Rise mP6, on the P55C core */
 
 #define CCR1_USE_SMI  (1 << 1)
 #define CCR1_SMAC     (1 << 2)

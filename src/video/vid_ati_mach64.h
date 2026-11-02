@@ -119,6 +119,7 @@ enum {
 #define MACH64_FLAG_RAGE2C  (1 << 20) /* Beige: 3D Rage IIC, the GT-B under PCI ID GV (4756h) */
 #define MACH64_FLAG_RAGEPRO (1 << 21) /* Beige: 3D Rage Pro, the GT-B core plus its own setup engine, bus master and AGP */
 #define MACH64_FLAG_PQFP    (1 << 22) /* Beige: the Rage Pro's PCI PQFP package, PCI ID GP (4750h) */
+#define MACH64_FLAG_RAGE2   (1 << 23) /* Beige: 3D Rage II, the GT-B under PCI ID GT (4754h) */
 #define MACH64_PCI_IOCONFIG 0x40        // "User Defined Configuration"
 
 typedef struct mach64_3d_t     mach64_3d_t;

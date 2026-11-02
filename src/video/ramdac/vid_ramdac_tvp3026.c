@@ -49,6 +49,9 @@ typedef struct tvp3026_ramdac_t {
     uint8_t  pll_addr;
     uint8_t  clock_sel;
     uint8_t  color_key_ctrl;
+    uint8_t  color_key[8]; /* Beige: 30h-37h, red/green/blue/overlay low and high */
+    uint8_t  sense_test;   /* Beige: 3Ah bit 7, DIS */
+    uint8_t  crc_bit_sel;  /* Beige: 3Eh */
     struct {
         uint8_t m;
         uint8_t n;
@@ -278,11 +281,20 @@ tvp3026_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svg
                     }
                     ramdac->pll_addr = ((ramdac->pll_addr + 0x10) & 0x30) | (ramdac->pll_addr & 0xcf);
                     break;
+                case 0x30 ... 0x37: /* Color-Key Overlay/Red/Green/Blue Low/High (Beige: kept, TVP3026 data manual Table 2-2) */
+                    ramdac->color_key[ramdac->ind_idx & 7] = val;
+                    break;
                 case 0x38: /* Color-Key Control */
                     ramdac->color_key_ctrl = val;
                     break;
                 case 0x39: /* MCLK/Loop Clock Control */
                     ramdac->mclk = val;
+                    break;
+                case 0x3a: /* Sense Test (Beige): bit 7 disables the comparators */
+                    ramdac->sense_test = val & 0x80;
+                    break;
+                case 0x3e: /* CRC Bit Select (Beige: kept; the CRC is not calculated) */
+                    ramdac->crc_bit_sel = val & 0x1f;
                     break;
 
                 default:
@@ -472,11 +484,18 @@ tvp3026_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga)
                             break;
                     }
                     break;
+                case 0x30 ... 0x37: /* Color-Key registers (Beige) */
+                    temp = ramdac->color_key[ramdac->ind_idx & 7];
+                    break;
                 case 0x38: /* Color-Key Control */
                     temp = ramdac->color_key_ctrl;
                     break;
                 case 0x39: /* MCLK/Loop Clock Control */
                     temp = ramdac->mclk;
+                    break;
+                case 0x3a: /* Sense Test (Beige): with the comparators on, R, G and B above
+                               350 mV, a monitor on every output (it read FFh) */
+                    temp = (ramdac->sense_test & 0x80) ? 0x80 : 0x07;
                     break;
                 case 0x3f: /* ID */
                     temp = 0x26;
