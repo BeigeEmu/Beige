@@ -53,6 +53,72 @@ static const struct {
         .pcsr_mask   = 0xbf,
         .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x74, 0x0000, 0xff07}, {0, 0x76, 0x0404, 0xdde5}, {0, 0x78, 48000, 0xffff}, {0, 0x7a, 48000, 0xffff}, {0}}
     },
+    /* Beige: the later SoundMAX codecs, from Analog Devices' data sheets (AD1881A 2000, AD1885 2000,
+       AD1886A 2001, AD1980 2002, AD1981A 2002, AD1981B 2003). Where a sheet's register map and its
+       register description disagree, the description wins. Not modelled: jack sensing (72h only
+       stores), the AD198x equalizer (60h/62h store) and their MSPLT split mutes. */
+    {
+        .device      = &ad1881a_device,
+        .min_rate    = 7000,
+        .max_rate    = 48000,
+        .misc_flags  = AC97_AUDIO | AC97_MASTER_6B | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_POP | AC97_MS | AC97_LPBK | AC97_AD_SRG,
+        .reset_flags = (1 << AC97_3D_SHIFT), /* reads 0410h, but has no 04h: as the AD1881 */
+        .extid_flags = AC97_VRA,
+        .pcsr_mask   = 0xbf,
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x74, 0x0000, 0xff07}, {0, 0x76, 0x0404, 0xdde5}, {0, 0x78, 48000, 0xffff}, {0, 0x7a, 48000, 0xffff}, {0}}
+    },
+    {
+        .device      = &ad1885_device,
+        .min_rate    = 7000,
+        .max_rate    = 48000,
+        .misc_flags  = AC97_AUDIO | AC97_MASTER_6B | AC97_AUXOUT | AC97_AUXOUT_6B | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_POP | AC97_MS | AC97_LPBK | AC97_AD_SRG,
+        .reset_flags = AC97_HPOUT | (1 << AC97_3D_SHIFT),
+        .extid_flags = AC97_VRA,
+        .pcsr_mask   = 0xff,
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x72, 0x0000, 0xfff0}, {0, 0x74, 0x7000, 0xf200}, {0, 0x76, 0x0404, 0xdde5}, {0, 0x78, 48000, 0xffff}, {0, 0x7a, 48000, 0xffff}, {0}}
+    },
+    {
+        .device      = &ad1886a_device,
+        .min_rate    = 7000,
+        .max_rate    = 48000,
+        .misc_flags  = AC97_AUDIO | AC97_MASTER_6B | AC97_AUXOUT | AC97_AUXOUT_6B | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_POP | AC97_MS | AC97_LPBK | AC97_AD_SRG,
+        .reset_flags = AC97_HPOUT | (1 << AC97_3D_SHIFT),
+        .extid_flags = AC97_VRA | AC97_SPDIF,
+        .pcsr_mask   = 0x7f,
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x72, 0x0000, 0xf770}, {0, 0x74, 0x7000, 0xf200}, {0, 0x76, 0x0404, 0xdde5}, {0, 0x78, 48000, 0xffff}, {0, 0x7a, 48000, 0xffff}, {0}}
+    },
+    {
+        .device      = &ad1980_device,
+        .min_rate    = 7000,
+        .max_rate    = 48000,
+        /* 02h/04h/06h/36h/38h: 5 bits, D5/D13 saturating (what the 5-bit clamp does) */
+        .misc_flags  = AC97_AUDIO | AC97_AUXOUT | AC97_MONOOUT | AC97_PHONE | AC97_AUXIN | AC97_MS | AC97_LPBK | AC97_DSA,
+        .reset_flags = AC97_HPOUT | AC97_DAC_20B,
+        .extid_flags = AC97_VRA | AC97_DRA | AC97_SPDIF | AC97_CDAC | AC97_SDAC | AC97_LDAC | AC97_AMAP | AC97_REV_2_2,
+        .pcsr_mask   = 0xff,
+        .eascr_mask  = 0x07,
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x60, 0x8080, 0x80ff}, {0, 0x62, 0x0000, 0xffff}, {0, 0x72, 0x0000, 0xfff3}, {0, 0x74, 0x1001, 0xfd77}, {0, 0x76, 0x0000, 0xffff}, {0}}
+    },
+    {
+        .device      = &ad1981a_device,
+        .min_rate    = 7000,
+        .max_rate    = 48000,
+        .misc_flags  = AC97_AUDIO | AC97_AUXOUT | AC97_MONOOUT | AC97_PHONE | AC97_AUXIN | AC97_LPBK | AC97_DSA,
+        .reset_flags = AC97_HPOUT | AC97_DAC_20B,
+        .extid_flags = AC97_VRA | AC97_SPDIF | AC97_AMAP | AC97_REV_2_2,
+        .pcsr_mask   = 0xff,
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x60, 0x8080, 0xc0ff}, {0, 0x62, 0x0000, 0xffff}, {0, 0x64, 0x8000, 0x8f8f}, {0, 0x72, 0x0000, 0x1ff3}, {0, 0x74, 0x7001, 0xf117}, {0, 0x76, 0x0000, 0xaa4f}, {0}}
+    },
+    {
+        .device      = &ad1981b_device,
+        .min_rate    = 7000,
+        .max_rate    = 48000,
+        .misc_flags  = AC97_AUDIO | AC97_AUXOUT | AC97_MONOOUT | AC97_PHONE | AC97_AUXIN | AC97_MS | AC97_LPBK | AC97_DSA,
+        .reset_flags = AC97_HPOUT | AC97_DAC_20B,
+        .extid_flags = AC97_VRA | AC97_SPDIF | AC97_AMAP | AC97_REV_2_2,
+        .pcsr_mask   = 0xff,
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x60, 0x8080, 0xc0ff}, {0, 0x62, 0x0000, 0xffff}, {0, 0x64, 0x8000, 0x8f8f}, {0, 0x72, 0x0000, 0x1ff3}, {0, 0x74, 0x7001, 0xf117}, {0, 0x76, 0x0000, 0xbacf}, {0}}
+    },
     {
         .device      = &ak4540_device,
         .misc_flags  = AC97_AUDIO | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_MS | AC97_LPBK,
@@ -123,6 +189,25 @@ static const struct {
         .misc_flags  = AC97_AUDIO | AC97_AUXOUT | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_MS | AC97_LPBK,
         .reset_flags = AC97_DAC_18B | AC97_ADC_18B,
         .pcsr_mask   = 0x3f
+    },
+    /* Beige: Yamaha YMF743 and YMF753 (data sheets 2000-12-18 and 2001-03-06; the latter is filed as
+       "YMF743 v2.2" in Specs). Both run at 48 kHz only (no VRA). 00h reads 0040h: no tone or 3D bits,
+       so 08h and 22h (which they have) stay unwritable here. 02h/06h saturate D5 as a 5-bit clamp. */
+    {
+        .device      = &ymf743_device,
+        .misc_flags  = AC97_AUDIO | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_POP | AC97_MS | AC97_LPBK,
+        .reset_flags = AC97_DAC_18B,
+        .extid_flags = AC97_AMAP,
+        .pcsr_mask   = 0xbf,
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x62, 0x0224, 0x000c}, {0, 0x64, 0x8848, 0x9f9f}, {0, 0x66, 0x0000, 0xffff}, {0, 0x68, 0x0c00, 0x0c00}, {0}}
+    },
+    {
+        .device      = &ymf753_device,
+        .misc_flags  = AC97_AUDIO | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_POP | AC97_MS | AC97_LPBK,
+        .reset_flags = AC97_DAC_18B,
+        .extid_flags = AC97_SPDIF | AC97_AMAP | AC97_REV_2_2,
+        .pcsr_mask   = 0xbf,
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x62, 0x0224, 0x000c}, {0, 0x64, 0x8808, 0x9f9f}, {0, 0x66, 0x0040, 0x002f}, {0, 0x68, 0x0c00, 0x0c00}, {0}}
     },
 #ifdef USE_SOFTMODEM
     {
@@ -875,6 +960,31 @@ const device_t ad1881_device = {
     .force_redraw  = NULL,
     .config        = NULL
 };
+
+#define AC97_CODEC_DEVICE(dev, dev_name, dev_internal, id) \
+    const device_t dev = {                                  \
+        .name          = dev_name,                          \
+        .internal_name = dev_internal,                      \
+        .flags         = DEVICE_AC97,                       \
+        .local         = id,                                \
+        .init          = ac97_codec_init,                   \
+        .close         = ac97_codec_close,                  \
+        .reset         = ac97_codec_reset,                  \
+        .available     = NULL,                              \
+        .speed_changed = NULL,                              \
+        .force_redraw  = NULL,                              \
+        .config        = NULL                               \
+    }
+
+/* Beige */
+AC97_CODEC_DEVICE(ad1881a_device, "Analog Devices AD1881A", "ad1881a", AC97_CODEC_AD1881A);
+AC97_CODEC_DEVICE(ad1885_device, "Analog Devices AD1885", "ad1885", AC97_CODEC_AD1885);
+AC97_CODEC_DEVICE(ad1886a_device, "Analog Devices AD1886A", "ad1886a", AC97_CODEC_AD1886A);
+AC97_CODEC_DEVICE(ad1980_device, "Analog Devices AD1980", "ad1980", AC97_CODEC_AD1980);
+AC97_CODEC_DEVICE(ad1981a_device, "Analog Devices AD1981A", "ad1981a", AC97_CODEC_AD1981A);
+AC97_CODEC_DEVICE(ad1981b_device, "Analog Devices AD1981B", "ad1981b", AC97_CODEC_AD1981B);
+AC97_CODEC_DEVICE(ymf743_device, "Yamaha YMF743", "ymf743", AC97_CODEC_YMF743);
+AC97_CODEC_DEVICE(ymf753_device, "Yamaha YMF753", "ymf753", AC97_CODEC_YMF753);
 
 const device_t ak4540_device = {
     .name          = "Asahi Kasei AK4540",

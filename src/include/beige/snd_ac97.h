@@ -42,7 +42,6 @@
 #define AC97_SURR_6B    (1 << 18) /* register 38 bits [13,5] (LSR5/RSR5) */
 #define AC97_GAIN_3B    (1 << 19) /* registers [1C:1E] (audio) or [46:4A] (modem) bits [8,0] are always 0 (spec violation?) if this is set */
 #define AC97_AD_SRG     (1 << 20) /* Analog Devices sample rate generators: registers 78/7A, selected by 76 */
-
 /* Reset bits (reset_flags), register 00. */
 #define AC97_MICPCM    (1 << 0)
 #define AC97_MODEMLINE (1 << 1)
@@ -105,6 +104,14 @@
 
 /* Codec IDs. */
 #define AC97_CODEC_AD1881   AC97_VENDOR_ID('A', 'D', 'S', 0x40)
+#define AC97_CODEC_AD1881A  AC97_VENDOR_ID('A', 'D', 'S', 0x48) /* Beige: AD188x/AD198x from their data sheets */
+#define AC97_CODEC_AD1885   AC97_VENDOR_ID('A', 'D', 'S', 0x60)
+#define AC97_CODEC_AD1886A  AC97_VENDOR_ID('A', 'D', 'S', 0x63)
+#define AC97_CODEC_AD1980   AC97_VENDOR_ID('A', 'D', 'S', 0x70)
+#define AC97_CODEC_AD1981A  AC97_VENDOR_ID('A', 'D', 'S', 0x72)
+#define AC97_CODEC_AD1981B  AC97_VENDOR_ID('A', 'D', 'S', 0x74)
+#define AC97_CODEC_YMF743   AC97_VENDOR_ID('Y', 'M', 'H', 0x00) /* Beige: Yamaha */
+#define AC97_CODEC_YMF753   AC97_VENDOR_ID('Y', 'M', 'H', 0x03)
 #define AC97_CODEC_AK4540   AC97_VENDOR_ID('A', 'K', 'M', 0x00) /* Beige: was the AD1881's ADS40h */
 #define AC97_CODEC_ALC100   AC97_VENDOR_ID('A', 'L', 'C', 0x20)
 #define AC97_CODEC_CS4297   AC97_VENDOR_ID('C', 'R', 'Y', 0x03)
@@ -159,6 +166,14 @@ extern int            ac97_codec_id;
 
 #ifdef EMU_DEVICE_H
 extern const device_t ad1881_device;
+extern const device_t ad1881a_device;
+extern const device_t ad1885_device;
+extern const device_t ad1886a_device;
+extern const device_t ad1980_device;
+extern const device_t ad1981a_device;
+extern const device_t ad1981b_device;
+extern const device_t ymf743_device;
+extern const device_t ymf753_device;
 extern const device_t ak4540_device;
 extern const device_t alc100_device;
 extern const device_t cs4297_device;
