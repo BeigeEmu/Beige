@@ -9,7 +9,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (sync-upstream.yml is gone; the last merge was 86Box@00341f173, 2026-10-28): port fixes by hand.
   2026-11-02: the PRs merged upstream up to 86Box PR 8670 (2026-11-01) were cherry-picked
   (`git cherry-pick -m 1 -x`), all but 8581/8594/8602/8654 (386EX boards), 8616/8626/8631/8646/8670
-  (memory viewer), 8615 (GDB stub), 8584 (automation views) and 8601 (Celeron 450A). Upstream's
+  (memory viewer), 8615 (GDB stub) and 8601 (Celeron 450A). 8584 (automation: `memr`/`memw` views
+  and widths, `ior`/`iow`, `pcir`/`pciw`; `mem_view_read/write()`, `pci_config_read/write()`) was
+  taken later the same day: it only extends the automation protocol Beige already shares with
+  upstream (old `memr`/`memw` requests mean what they did) and needs nothing from the memory viewer.
+  The Tandy 2000's hard disk controller is upstream's `hdc_st506_wd10.c` (`st506_tandy2k_wd1010_device`,
+  added when Internal is the controller), taken with those PRs; Beige never had one of its own. Upstream's
   direct (non-PR) commits up to 86Box@f1358b1eb were cherry-picked too, but for d97322ace (secondary
   mono cards: 8586's `video_card_is_secondary()` covers it) and 6615c2c71 (already here). Plus Cacodemon345's open PR 8539
   (Machine > Advanced Search, `qt_machinesearch.cpp`; `MACHINE_APIC`).
