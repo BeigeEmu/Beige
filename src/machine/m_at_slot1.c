@@ -3627,6 +3627,10 @@ machine_at_m747_init(const machine_t *model)
     device_add(&it8661f_device);
     device_add(&winbond_flash_w29c020_device);
 
+    /* Beige: the on-board SiS 6326 on the AGP bus. */
+    if (gfxcard[0] == VID_INTERNAL)
+        device_add(machine_get_vid_device(machine));
+
     /* Beige: the on-board C-Media CMI8330, set up by the BIOS as an ISA PnP device */
     if (sound_card_current[0] == SOUND_INTERNAL)
         machine_snd = device_add(machine_get_snd_device(machine));
