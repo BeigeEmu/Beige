@@ -12,6 +12,7 @@
  *
  *          Copyright 2008-2020 Sarah Walker.
  */
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -887,6 +888,25 @@ mystique_in(uint16_t addr, void *priv)
     }
 
     return temp;
+}
+
+/* Beige: a drawing mode or DMA mode the guest asked for that is not emulated
+   (or not legal): logged, the first few times, and ignored -- it used to
+   mystique_unsupported(), ending the emulator on a guest's register value. */
+static void
+mystique_unsupported(const char *fmt, ...)
+{
+    static int count = 0;
+    char       buf[256];
+    va_list    ap;
+
+    if (count >= 32)
+        return;
+    count++;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    pclog("MGA: not emulated: %s", buf);
 }
 
 static int
@@ -3026,7 +3046,9 @@ run_dma(mystique_t *mystique)
                         break;
 
                     default:
-                        fatal("MGA_DMA_STATE_PRI: mode %i\n", mystique->dma.primaddress & DMA_MODE_MASK);
+                        mystique_unsupported("MGA_DMA_STATE_PRI: mode %i\n", mystique->dma.primaddress & DMA_MODE_MASK);
+                        mystique->dma.state = MGA_DMA_STATE_IDLE;
+                        break;
                 }
                 break;
 
@@ -3139,7 +3161,9 @@ run_dma(mystique_t *mystique)
                         break;
 
                     default:
-                        fatal("MGA_DMA_STATE_SEC: mode %i\n", mystique->dma.secaddress & DMA_MODE_MASK);
+                        mystique_unsupported("MGA_DMA_STATE_SEC: mode %i\n", mystique->dma.secaddress & DMA_MODE_MASK);
+                        mystique->dma.state = MGA_DMA_STATE_IDLE;
+                        break;
                 }
                 break;
 
@@ -3497,18 +3521,18 @@ blit_idump_idump(mystique_t *mystique)
                             break;
 
                         default:
-                            fatal("IDUMP DWGCTRL_BLTMOD_BU32RGB %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->maccess_running);
+                            mystique_unsupported("IDUMP DWGCTRL_BLTMOD_BU32RGB %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->maccess_running);
                     }
                     break;
 
                 default:
-                    fatal("IDUMP DWGCTRL_ATYPE_RPL %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
+                    mystique_unsupported("IDUMP DWGCTRL_ATYPE_RPL %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
                     break;
             }
             break;
 
         default:
-            fatal("Unknown IDUMP atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
+            mystique_unsupported("Unknown IDUMP atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
     }
 
     return val;
@@ -3584,7 +3608,7 @@ blit_fbitblt(mystique_t *mystique)
                         break;
 
                     default:
-                        fatal("BITBLT RPL BFCOL PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
+                        mystique_unsupported("BITBLT RPL BFCOL PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
                 }
             }
 
@@ -3796,7 +3820,7 @@ blit_iload_iload(mystique_t *mystique, uint32_t data, int size)
                                 break;
 
                             default:
-                                fatal("ILOAD RSTR/RPL BFCOL pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
+                                mystique_unsupported("ILOAD RSTR/RPL BFCOL pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
                         }
 
                         if (mystique->dwgreg.xdst == mystique->dwgreg.fxright) {
@@ -3866,7 +3890,7 @@ blit_iload_iload(mystique_t *mystique, uint32_t data, int size)
                                     break;
 
                                 default:
-                                    fatal("ILOAD RSTR/RPL BMONOWF pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
+                                    mystique_unsupported("ILOAD RSTR/RPL BMONOWF pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
                             }
                         }
 
@@ -3928,7 +3952,7 @@ blit_iload_iload(mystique_t *mystique, uint32_t data, int size)
                                     break;
 
                                 default:
-                                    fatal("ILOAD RSTR/RPL BU24RGB pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
+                                    mystique_unsupported("ILOAD RSTR/RPL BU24RGB pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
                             }
                         }
 
@@ -4090,7 +4114,7 @@ blit_iload_iload(mystique_t *mystique, uint32_t data, int size)
                                     break;
 
                                 default:
-                                    fatal("ILOAD RSTR/RPL BU32RGB pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
+                                    mystique_unsupported("ILOAD RSTR/RPL BU32RGB pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
                             }
                         }
 
@@ -4113,13 +4137,13 @@ blit_iload_iload(mystique_t *mystique, uint32_t data, int size)
                     break;
 
                 default:
-                    fatal("ILOAD DWGCTRL_ATYPE_RPL\n");
+                    mystique_unsupported("ILOAD DWGCTRL_ATYPE_RPL\n");
                     break;
             }
             break;
 
         default:
-            fatal("Unknown ILOAD iload atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
+            mystique_unsupported("Unknown ILOAD iload atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
     }
 }
 
@@ -4179,12 +4203,12 @@ blit_iload_iload_scale(mystique_t *mystique, uint32_t data, int size)
                     break;
 
                 default:
-                    fatal("blit_iload_iload_scale BUYUV pwidth %i\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
+                    mystique_unsupported("blit_iload_iload_scale BUYUV pwidth %i\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
             }
             break;
 
         default:
-            fatal("blit_iload_iload_scale bltmod %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK);
+            mystique_unsupported("blit_iload_iload_scale bltmod %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK);
             break;
     }
 
@@ -4258,7 +4282,7 @@ blit_iload_iload_scale(mystique_t *mystique, uint32_t data, int size)
             break;
 
         default:
-            fatal("ILOAD_SCALE pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
+            mystique_unsupported("ILOAD_SCALE pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
     }
 }
 
@@ -4325,7 +4349,7 @@ blit_iload_iload_high(mystique_t *mystique, uint32_t data, int size)
             break;
 
         default:
-            fatal("blit_iload_iload_high bltmod %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK);
+            mystique_unsupported("blit_iload_iload_high bltmod %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK);
             break;
     }
 
@@ -4355,7 +4379,7 @@ blit_iload_iload_high(mystique_t *mystique, uint32_t data, int size)
                     break;
 
                 default:
-                    fatal("ILOAD_SCALE_HIGH RSTR/RPL BUYUV pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
+                    mystique_unsupported("ILOAD_SCALE_HIGH RSTR/RPL BUYUV pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
             }
         }
 
@@ -4418,7 +4442,7 @@ blit_iload_iload_highv(mystique_t *mystique, uint32_t data, UNUSED(int size))
             break;
 
         default:
-            fatal("blit_iload_iload_highv bltmod %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK);
+            mystique_unsupported("blit_iload_iload_highv bltmod %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK);
             break;
     }
 }
@@ -4444,7 +4468,7 @@ blit_iload_write(mystique_t *mystique, uint32_t data, int size)
             break;
 
         default:
-            fatal("blit_iload_write: bad opcode %08x\n", mystique->dwgreg.dwgctrl_running);
+            mystique_unsupported("blit_iload_write: bad opcode %08x\n", mystique->dwgreg.dwgctrl_running);
     }
 }
 
@@ -4584,7 +4608,7 @@ blit_line(mystique_t *mystique, int closed, int autoline)
                             break;
 
                         default:
-                            fatal("LINE RSTR/RPL PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
+                            mystique_unsupported("LINE RSTR/RPL PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
                     }
                 }
 
@@ -4698,7 +4722,7 @@ blit_line(mystique_t *mystique, int closed, int autoline)
                                 break;
 
                             default:
-                                fatal("LINE I/ZI PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
+                                mystique_unsupported("LINE I/ZI PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
                         }
                     }
                 }
@@ -4858,7 +4882,7 @@ blit_trap(mystique_t *mystique)
                                 break;
 
                             default:
-                                fatal("TRAP BLK/RPL PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
+                                mystique_unsupported("TRAP BLK/RPL PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
                         }
                     }
                     len--;
@@ -4941,7 +4965,7 @@ blit_trap(mystique_t *mystique)
                                 break;
 
                             default:
-                                fatal("TRAP RSTR PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
+                                mystique_unsupported("TRAP RSTR PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
                         }
                     }
                     x_l++;
@@ -5046,7 +5070,7 @@ blit_trap(mystique_t *mystique)
                                     break;
 
                                 default:
-                                    fatal("TRAP BLK/RPL PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
+                                    mystique_unsupported("TRAP BLK/RPL PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
                             }
                         }
                     }
@@ -5201,7 +5225,7 @@ static uint16_t texture_texel_fetch(mystique_t *mystique, int *tex_r, int *tex_g
             *atransp = 0;
             break;
         default:
-            fatal("Unknown texture format %i\n", mystique->dwgreg.texctl & TEXCTL_TEXFORMAT_MASK);
+            mystique_unsupported("Unknown texture format %i\n", mystique->dwgreg.texctl & TEXCTL_TEXFORMAT_MASK);
             break;
     }
     return src;
@@ -5504,7 +5528,7 @@ blit_texture_trap(mystique_t *mystique)
                                     break;
 
                                 default:
-                                    fatal("Bad TEXCTL %08x %08x\n", mystique->dwgreg.texctl, mystique->dwgreg.texctl & (TEXCTL_TMODULATE | TEXCTL_STRANS | TEXCTL_ITRANS | TEXCTL_DECALCKEY));
+                                    mystique_unsupported("Bad TEXCTL %08x %08x\n", mystique->dwgreg.texctl, mystique->dwgreg.texctl & (TEXCTL_TMODULATE | TEXCTL_STRANS | TEXCTL_ITRANS | TEXCTL_DECALCKEY));
                             }
 
                             if (mystique->type >= MGA_G100 && (mystique->maccess_running & MACCESS_FOGEN))
@@ -5626,7 +5650,7 @@ skip_pixel:
             break;
 
         default:
-            fatal("Unknown atype %03x %08x TEXTURE_TRAP\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
+            mystique_unsupported("Unknown atype %03x %08x TEXTURE_TRAP\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
     }
 
     mystique->blitter_complete_refcount++;
@@ -5711,7 +5735,7 @@ blit_bitblt(mystique_t *mystique)
                                         break;
 
                                     default:
-                                        fatal("BITBLT DWGCTRL_ATYPE_BLK unknown MACCESS %i\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
+                                        mystique_unsupported("BITBLT DWGCTRL_ATYPE_BLK unknown MACCESS %i\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
                                 }
                             }
 
@@ -5742,7 +5766,7 @@ blit_bitblt(mystique_t *mystique)
                     break;
 
                 default:
-                    fatal("BITBLT BLK %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK);
+                    mystique_unsupported("BITBLT BLK %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK);
                     break;
             }
             break;
@@ -5770,7 +5794,7 @@ blit_bitblt(mystique_t *mystique)
                 /* TODO: This isn't exactly perfect. */
                 case DWGCTRL_BLTMOD_BPLAN:
                     if (mystique->dwgreg.dwgctrl_running & DWGCTRL_PATTERN)
-                        fatal("BITBLT RPL/RSTR BPLAN with pattern\n");
+                        mystique_unsupported("BITBLT RPL/RSTR BPLAN with pattern\n");
 
                     src_addr = mystique->dwgreg.ar[3];
 
@@ -5824,7 +5848,7 @@ blit_bitblt(mystique_t *mystique)
                                         break;
 
                                     default:
-                                        fatal("BITBLT RPL BPLAN PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
+                                        mystique_unsupported("BITBLT RPL BPLAN PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
                                 }
                             }
 
@@ -5856,7 +5880,7 @@ blit_bitblt(mystique_t *mystique)
                 case DWGCTRL_BLTMOD_BMONOLEF:
                 case DWGCTRL_BLTMOD_BMONOWF:
                     if (mystique->dwgreg.dwgctrl_running & DWGCTRL_PATTERN)
-                        fatal("BITBLT RPL/RSTR BMONOLEF with pattern\n");
+                        mystique_unsupported("BITBLT RPL/RSTR BMONOLEF with pattern\n");
 
                     src_addr = mystique->dwgreg.ar[3];
 
@@ -5911,7 +5935,7 @@ blit_bitblt(mystique_t *mystique)
                                         break;
 
                                     default:
-                                        fatal("BITBLT RPL BMONOLEF PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
+                                        mystique_unsupported("BITBLT RPL BMONOLEF PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
                                 }
                             }
 
@@ -6006,7 +6030,7 @@ blit_bitblt(mystique_t *mystique)
                                         break;
 
                                     default:
-                                        fatal("BITBLT RPL BFCOL PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
+                                        mystique_unsupported("BITBLT RPL BFCOL PWIDTH %x %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK, mystique->dwgreg.dwgctrl_running);
                                 }
                             }
 
@@ -6047,7 +6071,7 @@ blit_bitblt(mystique_t *mystique)
                     break;
 
                 default:
-                    fatal("BITBLT DWGCTRL_ATYPE_RPL unknown BLTMOD %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
+                    mystique_unsupported("BITBLT DWGCTRL_ATYPE_RPL unknown BLTMOD %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
             }
             break;
 
@@ -6090,13 +6114,13 @@ blit_iload(mystique_t *mystique)
                     break;
 
                 default:
-                    fatal("ILOAD DWGCTRL_ATYPE_RPL %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
+                    mystique_unsupported("ILOAD DWGCTRL_ATYPE_RPL %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
                     break;
             }
             break;
 
         default:
-            fatal("Unknown ILOAD atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
+            mystique_unsupported("Unknown ILOAD atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
     }
 }
 
@@ -6119,7 +6143,7 @@ blit_idump(mystique_t *mystique)
             break;
 
         default:
-            fatal("Unknown IDUMP atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
+            mystique_unsupported("Unknown IDUMP atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
     }
 }
 
@@ -6140,13 +6164,13 @@ blit_iload_scale(mystique_t *mystique)
                     break;
 
                 default:
-                    fatal("ILOAD_SCALE DWGCTRL_ATYPE_RPL %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
+                    mystique_unsupported("ILOAD_SCALE DWGCTRL_ATYPE_RPL %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
                     break;
             }
             break;
 
         default:
-            fatal("Unknown ILOAD_SCALE atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
+            mystique_unsupported("Unknown ILOAD_SCALE atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
     }
 }
 
@@ -6168,13 +6192,13 @@ blit_iload_high(mystique_t *mystique)
                     break;
 
                 default:
-                    fatal("ILOAD_HIGH DWGCTRL_ATYPE_RPL %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
+                    mystique_unsupported("ILOAD_HIGH DWGCTRL_ATYPE_RPL %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
                     break;
             }
             break;
 
         default:
-            fatal("Unknown ILOAD_HIGH atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
+            mystique_unsupported("Unknown ILOAD_HIGH atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
     }
 }
 
@@ -6199,13 +6223,13 @@ blit_iload_highv(mystique_t *mystique)
                     break;
 
                 default:
-                    fatal("ILOAD_HIGHV DWGCTRL_ATYPE_RPL %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
+                    mystique_unsupported("ILOAD_HIGHV DWGCTRL_ATYPE_RPL %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
                     break;
             }
             break;
 
         default:
-            fatal("Unknown ILOAD_HIGHV atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
+            mystique_unsupported("Unknown ILOAD_HIGHV atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
     }
 }
 
@@ -6281,7 +6305,7 @@ mystique_start_blit(mystique_t *mystique)
             break;
 
         default:
-            fatal("mystique_start_blit: unknown blit %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK);
+            mystique_unsupported("mystique_start_blit: unknown blit %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK);
             break;
     }
 
