@@ -8,11 +8,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `Beige.exe` -- but for copyright lines and credit to 86Box. Upstream is no longer merged
   (sync-upstream.yml is gone; the last merge was 86Box@00341f173, 2026-10-28): port fixes by hand.
   2026-11-02: the PRs merged upstream up to 86Box PR 8670 (2026-11-01) were cherry-picked
-  (`git cherry-pick -m 1 -x`), all but 8581/8594/8602/8654 (386EX boards), 8616/8626/8631/8646/8670
+  (`git cherry-pick -m 1 -x`), all but 8616/8626/8631/8646/8670
   (memory viewer), 8615 (GDB stub), 8584 (automation views) and 8601 (Celeron 450A). Upstream's
   direct (non-PR) commits up to 86Box@f1358b1eb were cherry-picked too, but for d97322ace (secondary
   mono cards: 8586's `video_card_is_secondary()` covers it) and 6615c2c71 (already here). Plus Cacodemon345's open PR 8539
-  (Machine > Advanced Search, `qt_machinesearch.cpp`; `MACHINE_APIC`).
+  (Machine > Advanced Search, `qt_machinesearch.cpp`; `MACHINE_APIC`). The 386EX PRs 8581/8594/8602/8654
+  (the CPU, `intel_386ex*.c`, the TS-3100/3200/3400 in `m_at_386ex.c`) were cherry-picked later the same
+  day, without needing the memory viewer; then the reset ID made 2309h and SMM added (User's Manual ch. 7:
+  SMRAM fixed at 38000h, the P5-layout dump, HALT/I/O restart slots, revision 10000h; the CSU's
+  CASMM/CMSMM through `cpu_smm_change_hook`). Upstream's later 386EX commits came in PRs 8671-8673
+  (flash split, UART interrupts as INTCFG says, 1.8519 MHz COMCLK) and are not taken.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `Xeon3D/Beige`.
 
