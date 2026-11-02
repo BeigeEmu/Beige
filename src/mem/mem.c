@@ -2874,6 +2874,10 @@ mem_mapping_recalc(uint64_t base, uint64_t size, uint32_t base_ignore)
         }
     }
 
+    /* Beige: memory traps put their proxies back over what was rebuilt. */
+    if (mem_traps_armed)
+        mem_trap_recalc();
+
     flushmmucache_nopc();
 
 #ifdef ENABLE_MEM_LOG

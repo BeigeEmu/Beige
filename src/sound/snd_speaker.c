@@ -27,6 +27,13 @@ int was_speaker_enable = 0;
 
 int speakon;
 
+/* Beige: a chipset's beep (the ALi M7101's write beep and 4-beep), ORed onto
+   the speaker line. Its tone is not documented: it sounds at the frequency
+   counter 2 was last loaded with, 896 Hz (the BIOS beep's count, 1331) while
+   that holds no count. */
+static int    speaker_beep;
+static double speaker_beep_phase;
+
 typedef struct speaker_t {
     int32_t buffer[MUSICBUFLEN];
     int     pos;
@@ -76,10 +83,31 @@ speaker_update(void)
                 if (!speaker_enable)
                     was_speaker_enable = 0;
 
+                if (speaker_beep) {
+                    double count = ((speaker->count >= 2.0) && (speaker->count < 65535.0)) ? speaker->count : 1331.0;
+
+                    speaker_beep_phase += (1193181.666 / count) / (double) MUSIC_FREQ;
+                    speaker_beep_phase -= (int) speaker_beep_phase;
+                    if (speaker_beep_phase < 0.5)
+                        val = 0x1400;
+                }
+
                 speaker->buffer[speaker->pos] = val;
             }
         }
     }
+}
+
+void
+speaker_set_beep(int on)
+{
+    on = !!on;
+    if (on == speaker_beep)
+        return;
+
+    /* What was played so far, at the old level. */
+    speaker_update();
+    speaker_beep = on;
 }
 
 void
@@ -129,6 +157,7 @@ speaker_init(const device_t *info)
     speaker_gated      = 0;
     speaker_enable     = 0;
     was_speaker_enable = 0;
+    speaker_beep       = 0;
 
     dev->count         = 65535.0;
 
