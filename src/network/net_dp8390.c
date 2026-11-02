@@ -548,7 +548,7 @@ dp8390_page0_read(dp8390_t *dev, uint32_t off, unsigned int len)
             break;
 
         case 0x04: /* TSR */
-            retval = ((dev->TSR.ow_coll << 7) | (dev->TSR.cd_hbeat << 6) | (dev->TSR.fifo_ur << 5) | (dev->TSR.no_carrier << 4) | (dev->TSR.aborted << 3) | (dev->TSR.collided << 2) | (dev->TSR.tx_ok));
+            retval = ((dev->TSR.ow_coll << 7) | (dev->TSR.cd_hbeat << 6) | (dev->TSR.fifo_ur << 5) | (dev->TSR.no_carrier << 4) | (dev->TSR.aborted << 3) | (dev->TSR.collided << 2) | (dev->TSR.reserved << 1) | (dev->TSR.tx_ok));
             break;
 
         case 0x05: /* NCR */
