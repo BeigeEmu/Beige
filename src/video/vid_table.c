@@ -148,7 +148,8 @@ video_cards[] = {
     { .device = &mach32_vlb_device,                             .flags = VIDEO_FLAG_TYPE_8514      },
     { .device = &mach64gx_vlb_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &mach64gx_xpression_vlb_device,                 .flags = VIDEO_FLAG_TYPE_NONE      },
-    { .device = &gd5424_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &chips_65545_vlb_device,                        .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &gd5424_vlb_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5426_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5428_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5429_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
@@ -187,7 +188,8 @@ video_cards[] = {
     { .device = &mach64vt2_device,                              .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &ati_xpert128_pci_device,                       .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &bochs_svga_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
-    { .device = &chips_65554_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &chips_65548_pci_device,                        .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &chips_65554_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &chips_69000_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5430_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5434_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
