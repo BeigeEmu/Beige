@@ -304,6 +304,8 @@ static uint32_t tr_cache_tag[256][4];     /* Tag (bits 31-11) and valid bit (bit
 static uint32_t tr_cache_data[256][4][4];
 static uint32_t tr_cache_fill_buf[4];
 static uint32_t tr_cache_read_buf[4];
+static uint8_t  tr_cache_mesi[256][4];    /* Am486 write-back mode: 0 invalid, 1 E, 2 M, 3 S. */
+static uint32_t tr_cache_ext;             /* TR4 as read with TR5.EXT set, from the last look-up. */
 
 /* An 8087's or 80187's error output, when the board routes it to a 8259 */
 void (*fpu_int_line)(int level) = NULL;
@@ -5230,15 +5232,38 @@ cpu_tr_reset(void)
     memset(tr_cache_data, 0x00, sizeof(tr_cache_data));
     memset(tr_cache_fill_buf, 0x00, sizeof(tr_cache_fill_buf));
     memset(tr_cache_read_buf, 0x00, sizeof(tr_cache_read_buf));
+    memset(tr_cache_mesi, 0x00, sizeof(tr_cache_mesi));
+    tr_cache_ext = 0;
+}
+
+/* The 16 kB caches: the IntelDX4 and the Am5x86 (AMD BIOS Development Guide,
+   Tables 7-2/7-4). Their tag is TR4 bits 31-12, bit 11 being unused. */
+static int
+cpu_tr_cache_16k(void)
+{
+    return !strcmp(cpu_f->internal_name, "idx4") || !strncmp(cpu_f->internal_name, "am5x86", 6);
 }
 
 /* TR5 bits 1-0 = CTL, bits 3-2 = ENT, bits 10-4 = SET (bits 11-4 on the
-   16 kB cache of the IntelDX4). */
+   16 kB caches). */
 static uint32_t
 cpu_tr_cache_set_mask(void)
 {
     /* 256 lines on the MediaGX (TR5[11:4]), as on the IDT's. */
-    return (is_gxm || !strcmp(cpu_f->internal_name, "idx4")) ? 0xff0 : 0x7f0;
+    return (is_gxm || cpu_tr_cache_16k()) ? 0xff0 : 0x7f0;
+}
+
+/* An Enhanced Am486 or Am5x86 strapped write-back (WB/WT high at reset), told
+   by its ID: models 7 (DX2), 9 (DX4, 5x86-150) and Fh (5x86-133/160) (AMD
+   BIOS Development Guide, Tables 3-2/3-3). TR5 then has the EXT bit (19) and
+   the Set State field (18-17), and EXT=1 makes TR4 read as the MESI states of
+   the set looked up (Tables 7-1..7-4). */
+static int
+cpu_tr_cache_wb(void)
+{
+    const uint8_t model = (CPUID >> 4) & 0x0f;
+
+    return is_am486 && ((model == 0x7) || (model == 0x9) || (model == 0xf));
 }
 
 uint32_t
@@ -5246,6 +5271,8 @@ cpu_tr_read(int reg)
 {
     if (reg == 3)
         _tr[3] = tr_cache_read_buf[(_tr[5] >> 2) & 3];
+    else if ((reg == 4) && cpu_tr_cache_wb() && (_tr[5] & (1 << 19)))
+        return tr_cache_ext;
 
     return _tr[reg];
 }
@@ -5289,6 +5316,14 @@ cpu_tr_write(int reg, uint32_t val)
                     /* The MediaGX keeps the four dirty bits too (TR4[6:3]),
                        written as they are given. */
                     tr_cache_tag[set][ent] = _tr[4] & (is_gxm ? 0xfffff478 : 0xfffffc00);
+                    /* In write-back mode the line's MESI state is TR5's Set
+                       State field, and TR4's valid bit is ignored (AMD BIOS
+                       Development Guide, "Writing the Cache"). */
+                    if (cpu_tr_cache_wb()) {
+                        tr_cache_mesi[set][ent] = (_tr[5] >> 17) & 3;
+                        tr_cache_tag[set][ent]  = (tr_cache_tag[set][ent] & ~(1 << 10)) |
+                                                 (tr_cache_mesi[set][ent] ? (1 << 10) : 0);
+                    }
                     memcpy(tr_cache_data[set][ent], tr_cache_fill_buf, sizeof(tr_cache_fill_buf));
 
                     /* A valid line is returned on reads of its address, which
@@ -5296,7 +5331,7 @@ cpu_tr_write(int reg, uint32_t val)
                        BIOS runs its CPU clock measurement that way). The on-chip
                        cache is not otherwise emulated, so put the line in memory.
                        Invalid lines (as written by cache tests) are never seen. */
-                    if (_tr[4] & (1 << 10)) {
+                    if (tr_cache_tag[set][ent] & (1 << 10)) {
                         addr = (_tr[4] & ~(set_mask | 0x7ff)) | (set << 4);
                         for (int i = 0; i < 4; i++)
                             mem_writel_phys(addr + (i << 2), tr_cache_fill_buf[i]);
@@ -5315,6 +5350,16 @@ cpu_tr_write(int reg, uint32_t val)
                         for (int i = 0; i < 4; i++)
                             valid |= ((tr_cache_tag[set][i] >> 10) & 1) << i;
                         _tr[4] = tr_cache_tag[set][ent] | (valid << 3);
+                        /* Bit 11 is not part of a 16 kB cache's tag: it reads 0
+                           on a look-up, which is how BIOSes tell the cache size
+                           (AMD BIOS Development Guide, Figure 5-1). */
+                        if (cpu_tr_cache_16k())
+                            _tr[4] &= ~(1 << 11);
+                        /* TR4 as read with EXT set: STn (30-29), ST3-ST0 (27-20),
+                           and the valid bits as above (Table 7-1). */
+                        tr_cache_ext = ((uint32_t) tr_cache_mesi[set][ent] << 29) | (_tr[4] & 0x000007f8);
+                        for (int i = 0; i < 4; i++)
+                            tr_cache_ext |= (uint32_t) tr_cache_mesi[set][i] << (20 + (i << 1));
                     }
                     memcpy(tr_cache_read_buf, tr_cache_data[set][ent], sizeof(tr_cache_read_buf));
                     break;
@@ -5324,6 +5369,7 @@ cpu_tr_write(int reg, uint32_t val)
                     for (int i = 0; i < 256; i++)
                         for (int j = 0; j < 4; j++)
                             tr_cache_tag[i][j] &= ~(1 << 10);
+                    memset(tr_cache_mesi, 0x00, sizeof(tr_cache_mesi));
                     break;
             }
             break;

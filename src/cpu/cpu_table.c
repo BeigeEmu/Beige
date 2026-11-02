@@ -3294,6 +3294,49 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    { /* Beige: WB/WT strapped high, AMD BIOS Development Guide Table 3-2 */
+        .package       = CPU_PKG_SOCKET3,
+        .manufacturer  = "AMD",
+        .name          = "Am486DX2 (Enhanced, write-back)",
+        .internal_name = "am486dx2_slenh_wb",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "66",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 66666666,
+                .multi              = 2,
+                .voltage            = 3300,
+                .edx_reset          = 0x475,
+                .cpuid_model        = 0x475,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 8
+            },
+            {
+                .name               = "80",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 80000000,
+                .multi              = 2,
+                .voltage            = 3300,
+                .edx_reset          = 0x475,
+                .cpuid_model        = 0x475,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 14,
+                .mem_write_cycles   = 14,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 10
+            },
+            { .name = "", 0 }
+        }
+    },
     {
         .package       = CPU_PKG_SOCKET3,
         .manufacturer  = "AMD",
@@ -3354,6 +3397,66 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    { /* Beige: WB/WT strapped high, AMD BIOS Development Guide Table 3-2 */
+        .package       = CPU_PKG_SOCKET3,
+        .manufacturer  = "AMD",
+        .name          = "Am486DX4 (Enhanced, write-back)",
+        .internal_name = "am486dx4_slenh_wb",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "75",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 75000000,
+                .multi              = 3.0,
+                .voltage            = 3300,
+                .edx_reset          = 0x492,
+                .cpuid_model        = 0x492,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 9
+            },
+            {
+                .name               = "100",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 100000000,
+                .multi              = 3.0,
+                .voltage            = 3300,
+                .edx_reset          = 0x492,
+                .cpuid_model        = 0x492,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 15,
+                .mem_write_cycles   = 15,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 12
+            },
+            {
+                .name               = "120",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 120000000,
+                .multi              = 3.0,
+                .voltage            = 3300,
+                .edx_reset          = 0x492,
+                .cpuid_model        = 0x492,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 21,
+                .mem_write_cycles   = 21,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 15
+            },
+            { .name = "", 0 }
+        }
+    },
     {
         .package       = CPU_PKG_SOCKET3,
         .manufacturer  = "AMD",
@@ -3403,6 +3506,66 @@ const cpu_family_t cpu_families[] = {
                 .voltage            = 3450,
                 .edx_reset          = 0x4e0,
                 .cpuid_model        = 0x4e0,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 28,
+                .mem_write_cycles   = 28,
+                .cache_read_cycles  = 12,
+                .cache_write_cycles = 12,
+                .atclk_div          = 20
+            },
+            { .name = "", 0 }
+        }
+    },
+    { /* Beige: WB/WT strapped high, AMD BIOS Development Guide Table 3-3 */
+        .package       = CPU_PKG_SOCKET3,
+        .manufacturer  = "AMD",
+        .name          = "Am5x86 (write-back)",
+        .internal_name = "am5x86_wb",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "133 (P75)",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 133333333,
+                .multi              = 4.0,
+                .voltage            = 3450,
+                .edx_reset          = 0x4f0,
+                .cpuid_model        = 0x4f0,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 24,
+                .mem_write_cycles   = 24,
+                .cache_read_cycles  = 12,
+                .cache_write_cycles = 12,
+                .atclk_div          = 16
+            },
+            { /*The rare P75+ was indeed a triple-clocked 150 MHz according to research*/
+                .name               = "150 (P75+)",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 150000000,
+                .multi              = 3.0,
+                .voltage            = 3450,
+                .edx_reset          = 0x492,
+                .cpuid_model        = 0x492,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .mem_read_cycles    = 28,
+                .mem_write_cycles   = 28,
+                .cache_read_cycles  = 12,
+                .cache_write_cycles = 12,
+                .atclk_div          = 20
+            },
+            { /*160 MHz on a 40 MHz bus was a common overclock and "5x86/P90" was used by a number of BIOSes to refer to that configuration*/
+                .name               = "160 (P90)",
+                .cpu_type           = CPU_ENH_Am486DX,
+                .fpus               = fpus_internal,
+                .rspeed             = 160000000,
+                .multi              = 4.0,
+                .voltage            = 3450,
+                .edx_reset          = 0x4f0,
+                .cpuid_model        = 0x4f0,
                 .cyrix_id           = 0,
                 .cpu_flags          = CPU_SUPPORTS_DYNAREC,
                 .mem_read_cycles    = 28,
