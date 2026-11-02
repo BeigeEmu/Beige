@@ -121,7 +121,7 @@ static const struct {
     },
     {
         .device      = &ak4540_device,
-        .misc_flags  = AC97_AUDIO | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_MS | AC97_LPBK,
+        .misc_flags  = AC97_AUDIO | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_MS | AC97_LPBK | AC97_AKM_RESET,
         .pcsr_mask   = 0x1f
     },
     {
@@ -301,6 +301,16 @@ ac97_codec_writew(ac97_codec_t *dev, uint8_t reg, uint16_t val)
 
     switch (reg) {
         case 0x00: /* Reset / ID code */
+            /* Beige: the AK4540 ignores a write of 0000h, and its register reset keeps the
+               powerdown register (26h) as it was (AK4540 data sheet, "Reset Register"). */
+            if (ac97_codecs[dev->model].misc_flags & AC97_AKM_RESET) {
+                if (val == 0x0000)
+                    return;
+                const uint16_t pcsr = dev->regs[0x26 >> 1];
+                ac97_codec_reset_ex(dev, AC97_AUDIO);
+                dev->regs[0x26 >> 1] = pcsr;
+                return;
+            }
             ac97_codec_reset_ex(dev, AC97_AUDIO);
             return;
 
