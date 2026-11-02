@@ -52,6 +52,9 @@
 
 #define HEFRAS     (dev->regs[0x16] & 1)
 
+/* Beige: the W83877TF, whose registers go on to CR45. */
+#define W83877_IS_TF(dev) (((dev)->reg_init & 0xff00) == W83877TF)
+
 #define PRTIQS     (dev->regs[0x27] & 0x0f)
 #define ECPIRQ     ((dev->regs[0x27] >> 5) & 0x07)
 
@@ -361,6 +364,28 @@ w83877_write(uint16_t port, uint8_t val, void *priv)
             if (valxor & 0x20)
                 w83877_remap(dev);
             break;
+        /* Beige: the W83877TF's CR2D (datasheet 8.2.35): DRTA1-0 and DRTB1-0,
+           the drive rate tables of FDD A and B (the W83977's, so the FDC's
+           drvrate); DIS_PRECOMP0/1 are kept. */
+        case 0x2d:
+            if (W83877_IS_TF(dev)) {
+                if (valxor & 0x03)
+                    fdc_update_drvrate(dev->fdc, 0, val & 0x03);
+                if (valxor & 0x18)
+                    fdc_update_drvrate(dev->fdc, 1, (val >> 3) & 0x03);
+            }
+            break;
+        /* Beige: CR41's trap status bits are cleared by writing 1 (bits 7-4
+           fixed 0) and CR42 is read-only (8.2.48, 8.2.49). No power
+           management runs, so no device ever sleeps or traps. */
+        case 0x41:
+            if (W83877_IS_TF(dev))
+                dev->regs[0x41] = ((val ^ valxor) & ~val) & 0x0f;
+            break;
+        case 0x42:
+            if (W83877_IS_TF(dev))
+                dev->regs[0x42] = val ^ valxor;
+            break;
         case 0x16:
             if (machines[machine].init == machine_at_in530_init) {
                 if (valxor & 0x04) {
@@ -469,6 +494,11 @@ w83877_read(uint16_t port, void *priv)
         else if ((port == 0x3f1) || (port == 0x252)) {
             if (dev->cur_reg == 7)
                 ret = (fdc_get_rwc(dev->fdc, 0) | (fdc_get_rwc(dev->fdc, 1) << 2) | (fdc_get_rwc(dev->fdc, 2) << 4) | (fdc_get_rwc(dev->fdc, 3) << 6));
+            else if ((dev->cur_reg == 0x42) && W83877_IS_TF(dev))
+                /* Beige: CR42, the IRQ pins of the printer port, FDC, UART A
+                   and UART B (8.2.49). */
+                ret = ((dev->lpt->irq_state ? 1 : 0) << 3) | ((dev->fdc->fintr ? 1 : 0) << 2) |
+                      ((dev->uart[0]->irq_state ? 1 : 0) << 1) | (dev->uart[1]->irq_state ? 1 : 0);
             else if ((dev->cur_reg >= 0x18) || !dev->rw_locked)
                 ret = dev->regs[dev->cur_reg];
         }
