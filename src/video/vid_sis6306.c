@@ -7535,7 +7535,7 @@ sis6306_init(const device_t *info)
     mem_mapping_disable(&dev->legacy_mmio_mapping);
 
     if (dev->chip == SIS_CHIP_6326) {
-        pci_add_card(dev->agp ? PCI_ADD_AGP : PCI_ADD_VIDEO,
+        pci_add_card(dev->agp ? PCI_ADD_AGP : PCI_ADD_NORMAL,
                      sis6326_pci_read, sis6326_pci_write,
                      dev, &dev->pci_slot);
     } else {
