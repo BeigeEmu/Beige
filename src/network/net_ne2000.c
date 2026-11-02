@@ -98,6 +98,7 @@ typedef struct nic_t {
     uint8_t     config2;
     uint8_t     config3;
     uint8_t     res;
+    uint8_t     clk_halted; /* Beige: RTL8019AS power down mode 2 (HLTCLK 'H') */
 
     uint8_t     pci_regs[PCI_REGSIZE];
 
@@ -177,6 +178,22 @@ nic_interrupt(void *priv, int set)
     }
 }
 
+/* Beige: the RTL8019AS's power down (CONFIG3 bit 1): the network interface
+   and transceiver off, so nothing is sent or received; mode 2 (HLTCLK 'H')
+   also stops the clock, leaving only HLTCLK (and the command register, to
+   reach it) to the host. Leaving power down starts the clock again.
+   SLEEP (bit 2) only turns the LEDs off. RTL8019AS data sheet 5.1. */
+static void
+nic_power_update(nic_t *dev)
+{
+    const int pwrdn = (dev->board == NE2K_RTL8019AS_PNP) && (dev->config3 & 0x02);
+
+    if (dev->dp8390 != NULL)
+        dev->dp8390->powered_down = pwrdn;
+    if (!pwrdn)
+        dev->clk_halted = 0;
+}
+
 static void
 nic_config_reset(void *priv)
 {
@@ -188,6 +205,7 @@ nic_config_reset(void *priv)
     dev->config2           = (data[0x01] & 0xdf);
     dev->config3           = (data[0x02] & 0xf7);
     dev->irq_level         = 0x02;
+    nic_power_update(dev);
 
     if (dev->pnp_card != NULL)
         isapnp_set_normal(dev->pnp_card, !!(dev->config3 & 0x80));
@@ -470,6 +488,7 @@ page3_write(nic_t *dev, uint32_t off, uint32_t val, UNUSED(unsigned len))
                     dev->config2           = (data[0x01] & 0xdf);
                     dev->config3           = (data[0x02] & 0xf7);
                     dev->_9346cr           = 0x21;
+                    nic_power_update(dev);
 
                     isapnp_set_normal(dev->pnp_card, !!(dev->config3 & 0x80));
                 }
@@ -503,6 +522,7 @@ page3_write(nic_t *dev, uint32_t off, uint32_t val, UNUSED(unsigned len))
                         dev->config3 = (dev->config3 & 0xf9) | (val & 0x06);
                     else
                         dev->config3 = (val & 0x46);
+                    nic_power_update(dev);
                 }
                 break;
 
@@ -512,6 +532,20 @@ page3_write(nic_t *dev, uint32_t off, uint32_t val, UNUSED(unsigned len))
                 break;
 
             case 0x09: /* HLTCLK  */
+                /* Beige: 'R' power down with the clock running, 'H' with it
+                   halted; only while powered down, other values ignored. */
+                if ((dev->board == NE2K_RTL8019AS_PNP) && (dev->config3 & 0x02)) {
+                    if (val == 0x52)
+                        dev->clk_halted = 0;
+                    else if (val == 0x48)
+                        dev->clk_halted = 1;
+                }
+                break;
+
+            case 0x0c: /* FMWP */
+                /* Beige: the flash write unlock (57h, A8h) needs a flash
+                   boot ROM; the boot ROM here is a ROM, so it unlocks
+                   nothing. */
                 break;
 
             default:
@@ -530,6 +564,10 @@ nic_read(nic_t *dev, uint32_t addr, unsigned len)
     int      off    = addr - dev->base_address;
 
     nelog(3, "%s: read addr %x, len %d\n", dev->name, addr, len);
+
+    /* Beige: the clock halted, the registers do not answer. */
+    if (dev->clk_halted)
+        return (len == 1) ? 0xff : ((len == 2) ? 0xffff : 0xffffffff);
 
     if (off >= 0x10)
         retval = asic_read(dev, off - 0x10, len);
@@ -582,6 +620,11 @@ nic_write(nic_t *dev, uint32_t addr, uint32_t val, unsigned len)
     int off = addr - dev->base_address;
 
     nelog(3, "%s: write addr %x, value %x len %d\n", dev->name, addr, val, len);
+
+    /* Beige: the clock halted, only HLTCLK and the command register that
+       pages to it take writes. */
+    if (dev->clk_halted && (off != 0x00) && !((dev->dp8390->CR.pgsel == 0x03) && (off == 0x09)))
+        return;
 
     /* The high 16 bytes of i/o space are for the ne2000 asic -
        the low 16 bytes are for the DS8390, with the current
