@@ -1112,26 +1112,6 @@ hndl_draw(pgc_t *dev)
     dev->y = y;
 }
 
-/* Set the 3D drawing position. */
-static void
-hndl_move3(pgc_t *dev)
-{
-    int32_t x = 0;
-    int32_t y = 0;
-    int32_t z = 0;
-
-    if (!pgc_param_coord(dev, &x))
-        return;
-    if (!pgc_param_coord(dev, &y))
-        return;
-    if (!pgc_param_coord(dev, &z))
-        return;
-
-    dev->x = x;
-    dev->y = y;
-    dev->z = z;
-}
-
 /* Relative move (2D). */
 static void
 hndl_mover(pgc_t *dev)
@@ -1146,26 +1126,6 @@ hndl_mover(pgc_t *dev)
 
     dev->x += x;
     dev->y += y;
-}
-
-/* Relative move (3D). */
-static void
-hndl_mover3(pgc_t *dev)
-{
-    int32_t x = 0;
-    int32_t y = 0;
-    int32_t z = 0;
-
-    if (!pgc_param_coord(dev, &x))
-        return;
-    if (!pgc_param_coord(dev, &y))
-        return;
-    if (!pgc_param_coord(dev, &z))
-        return;
-
-    dev->x += x;
-    dev->y += y;
-    dev->z += z;
 }
 
 /* Given raster coordinates, find the matching address in PGC video RAM. */
@@ -1833,6 +1793,936 @@ parse_poly(pgc_t *dev, pgc_cl_t *cl, UNUSED(int c))
     return pgc_parse_coords(dev, cl, 2 * count);
 }
 
+/*
+ * Beige: the 3D pipeline (IBM PGC Technical Reference, "Three-Dimensional
+ * Transformation" and the 3D command pages). Points are row vectors:
+ * [x y z 1] x [M] x [VRP] x [V]. [M] and [V] are identity at power-on and
+ * change only through their own commands, each new matrix multiplied on the
+ * right of the old one; MDROTx and MDSCAL work about the MDORG origin. [VRP]
+ * takes the viewing reference point to the origin, and the projection puts
+ * that at the centre of the window. The eye is DISTAN out along +Z: PROJCT 0
+ * projects in parallel, any other angle in perspective,
+ *   X2dvir = DISTAN / (DISTAN - Z) x Xview x diag / (2 x DISTAN x tan(PROJCT / 2))
+ * with diag the window's diagonal. DISTH and DISTY are measured from the
+ * reference point away from the eye; CLIPH drops what is nearer than DISTH,
+ * CLIPY what is farther than DISTY. Nothing at or behind the eye is drawn in
+ * perspective.
+ */
+#define PGC_3D_EYE_GAP (1.0 / 256.0)
+
+static void
+pgc_mat_identity(double m[4][4])
+{
+    memset(m, 0, 16 * sizeof(double));
+    for (int i = 0; i < 4; i++)
+        m[i][i] = 1.0;
+}
+
+/* m = m x t */
+static void
+pgc_mat_mul(double m[4][4], const double t[4][4])
+{
+    double r[4][4];
+
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            r[i][j] = (m[i][0] * t[0][j]) + (m[i][1] * t[1][j]) + (m[i][2] * t[2][j]) + (m[i][3] * t[3][j]);
+    memcpy(m, r, sizeof(r));
+}
+
+/* A matrix entry must fit the 16.16 form MATXRD gives it back in. */
+static int
+pgc_mat_fits(const double m[4][4])
+{
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            if ((m[i][j] >= 32768.0) || (m[i][j] < -32768.0) || isnan(m[i][j]))
+                return 0;
+    return 1;
+}
+
+/*
+ * Multiply a modeling (mat == md_mat) or viewing step onto its matrix; a
+ * modeling rotation or scale runs about MDORG. Arithmetic overflow leaves
+ * the matrix as it was.
+ */
+static void
+pgc_mat_apply(pgc_t *dev, double mat[4][4], const double t[4][4], int about_org)
+{
+    double r[4][4];
+    double c[4][4];
+
+    pgc_mat_identity(c);
+    if (about_org) {
+        double back[4][4];
+
+        pgc_mat_identity(back);
+        for (int i = 0; i < 3; i++) {
+            c[3][i]    = -dev->md_org[i] / 65536.0;
+            back[3][i] = dev->md_org[i] / 65536.0;
+        }
+        pgc_mat_mul(c, t);
+        pgc_mat_mul(c, back);
+    } else
+        memcpy(c, t, sizeof(c));
+
+    memcpy(r, mat, sizeof(r));
+    pgc_mat_mul(r, c);
+    if (!pgc_mat_fits(r)) {
+        pgc_error(dev, PGC_ERROR_OVERFLOW);
+        return;
+    }
+    memcpy(mat, r, sizeof(r));
+}
+
+/* The rotation matrices of the Technical Reference (right-hand rule). */
+static void
+pgc_mat_rotate(double t[4][4], int axis, int16_t deg)
+{
+    double a = (deg % 360) * M_PI / 180.0;
+    double c = cos(a);
+    double s = sin(a);
+
+    pgc_mat_identity(t);
+    switch (axis) {
+        case 0:
+            t[1][1] = c;
+            t[1][2] = s;
+            t[2][1] = -s;
+            t[2][2] = c;
+            break;
+        case 1:
+            t[0][0] = c;
+            t[0][2] = -s;
+            t[2][0] = s;
+            t[2][2] = c;
+            break;
+        default:
+            t[0][0] = c;
+            t[0][1] = s;
+            t[1][0] = -s;
+            t[1][1] = c;
+            break;
+    }
+}
+
+/* A world point (16.16) to viewing coordinates. */
+static void
+pgc_xform3(pgc_t *dev, const int32_t p[3], double v[3])
+{
+    double w[4] = { p[0] / 65536.0, p[1] / 65536.0, p[2] / 65536.0, 1.0 };
+    double m[4];
+    double r[4];
+
+    for (int j = 0; j < 4; j++)
+        m[j] = (w[0] * dev->md_mat[0][j]) + (w[1] * dev->md_mat[1][j]) + (w[2] * dev->md_mat[2][j]) + (w[3] * dev->md_mat[3][j]);
+    for (int j = 0; j < 3; j++)
+        m[j] -= m[3] * (dev->vw_rpt[j] / 65536.0);
+    for (int j = 0; j < 4; j++)
+        r[j] = (m[0] * dev->vw_mat[0][j]) + (m[1] * dev->vw_mat[1][j]) + (m[2] * dev->vw_mat[2][j]) + (m[3] * dev->vw_mat[3][j]);
+
+    /* [Xview, Yview, Zview, Q]: divided down by Q unless it is 1 (or 0). */
+    if ((r[3] != 0.0) && (r[3] != 1.0)) {
+        r[0] /= r[3];
+        r[1] /= r[3];
+        r[2] /= r[3];
+    }
+    v[0] = r[0];
+    v[1] = r[1];
+    v[2] = r[2];
+}
+
+/* The Z range left by the clip planes and the eye. */
+static void
+pgc_clip_range(pgc_t *dev, double *zmin, double *zmax)
+{
+    *zmin = -HUGE_VAL;
+    *zmax = HUGE_VAL;
+    if (dev->clip_h)
+        *zmax = -dev->dist_h / 65536.0;
+    if (dev->clip_y)
+        *zmin = -dev->dist_y / 65536.0;
+    if (dev->projct && (*zmax > (dev->distan / 65536.0) - PGC_3D_EYE_GAP))
+        *zmax = (dev->distan / 65536.0) - PGC_3D_EYE_GAP;
+}
+
+/* Cut a viewing-space segment to the Z range; 0 if nothing is left. */
+static int
+pgc_clip3(pgc_t *dev, double a[3], double b[3])
+{
+    double zmin;
+    double zmax;
+    double t0 = 0.0;
+    double t1 = 1.0;
+    double dz = b[2] - a[2];
+    double na[3];
+
+    pgc_clip_range(dev, &zmin, &zmax);
+    if (dz == 0.0) {
+        if ((a[2] < zmin) || (a[2] > zmax))
+            return 0;
+    } else {
+        double tl = (zmin - a[2]) / dz;
+        double th = (zmax - a[2]) / dz;
+
+        if (tl > th) {
+            double t = tl;
+            tl       = th;
+            th       = t;
+        }
+        if (tl > t0)
+            t0 = tl;
+        if (th < t1)
+            t1 = th;
+        if (t0 > t1)
+            return 0;
+    }
+
+    for (int i = 0; i < 3; i++) {
+        na[i] = a[i] + ((b[i] - a[i]) * t0);
+        b[i]  = a[i] + ((b[i] - a[i]) * t1);
+    }
+    memcpy(a, na, sizeof(na));
+    return 1;
+}
+
+/* Viewing coordinates to 2D virtual coordinates. */
+static void
+pgc_project3(pgc_t *dev, const double v[3], double *x, double *y)
+{
+    double k = 1.0;
+
+    if (dev->projct) {
+        double diag = hypot((double) dev->win_x2 - dev->win_x1, (double) dev->win_y2 - dev->win_y1);
+
+        k = diag / (2.0 * ((dev->distan / 65536.0) - v[2]) * tan(dev->projct * M_PI / 360.0));
+    }
+    *x = (v[0] * k) + ((dev->win_x1 + dev->win_x2) / 2.0);
+    *y = (v[1] * k) + ((dev->win_y1 + dev->win_y2) / 2.0);
+}
+
+/*
+ * A line in 2D virtual coordinates (doubles), cut to the viewport in raster
+ * space first: a projection near the eye can give coordinates far off the
+ * screen, which the PEL loop would otherwise walk.
+ */
+static uint16_t
+pgc_draw_line_d(pgc_t *dev, double x0, double y0, double x1, double y1, uint16_t linemask)
+{
+    double t0 = 0.0;
+    double t1 = 1.0;
+    double dx;
+    double dy;
+    double p[4];
+    double q[4];
+
+    pgc_dto_raster(dev, &x0, &y0);
+    pgc_dto_raster(dev, &x1, &y1);
+
+    dx   = x1 - x0;
+    dy   = y1 - y0;
+    p[0] = -dx;
+    q[0] = x0 - dev->vp_x1;
+    p[1] = dx;
+    q[1] = dev->vp_x2 - x0;
+    p[2] = -dy;
+    q[2] = y0 - dev->vp_y1;
+    p[3] = dy;
+    q[3] = dev->vp_y2 - y0;
+    for (int i = 0; i < 4; i++) {
+        if (p[i] == 0.0) {
+            if (q[i] < 0.0)
+                return linemask;
+        } else {
+            double t = q[i] / p[i];
+
+            if (p[i] < 0.0) {
+                if (t > t0)
+                    t0 = t;
+            } else if (t < t1)
+                t1 = t;
+        }
+    }
+    if (t0 > t1)
+        return linemask;
+
+    return pgc_draw_line_r(dev,
+                           (int32_t) floor(x0 + (dx * t0) + 0.5), (int32_t) floor(y0 + (dy * t0) + 0.5),
+                           (int32_t) floor(x0 + (dx * t1) + 0.5), (int32_t) floor(y0 + (dy * t1) + 0.5),
+                           linemask);
+}
+
+/* A 3D vector between two world points (16.16). */
+static uint16_t
+pgc_draw_line3(pgc_t *dev, const int32_t p0[3], const int32_t p1[3], uint16_t linemask)
+{
+    double a[3];
+    double b[3];
+    double x0;
+    double y0;
+    double x1;
+    double y1;
+
+    pgc_xform3(dev, p0, a);
+    pgc_xform3(dev, p1, b);
+    if (!pgc_clip3(dev, a, b))
+        return linemask;
+
+    pgc_project3(dev, a, &x0, &y0);
+    pgc_project3(dev, b, &x1, &y1);
+
+    return pgc_draw_line_d(dev, x0, y0, x1, y1, linemask);
+}
+
+/* A virtual coordinate as 16.16, clamped to the coordinate space. */
+static int32_t
+pgc_fixed(double v)
+{
+    if (v >= 32767.99998)
+        return 0x7fffffff;
+    if (v <= -32768.0)
+        return (int32_t) 0x80000000;
+    return (int32_t) floor(v * 65536.0 + 0.5);
+}
+
+/* Move the 3D current point; FLAGRD 24 reads it back transformed. */
+static void
+pgc_set_point3(pgc_t *dev, int32_t x, int32_t y, int32_t z)
+{
+    int32_t p[3] = { x, y, z };
+
+    dev->x3 = x;
+    dev->y3 = y;
+    dev->z3 = z;
+    pgc_xform3(dev, p, dev->xf3);
+}
+
+/* Read a 3D point (three coordinates); 0 if the PGC was reset meanwhile. */
+static int
+pgc_param_point3(pgc_t *dev, int32_t p[3])
+{
+    for (int i = 0; i < 3; i++)
+        if (!pgc_param_coord(dev, &p[i]))
+            return 0;
+    return 1;
+}
+
+static void
+hndl_move3(pgc_t *dev)
+{
+    int32_t p[3];
+
+    if (pgc_param_point3(dev, p))
+        pgc_set_point3(dev, p[0], p[1], p[2]);
+}
+
+static void
+hndl_mover3(pgc_t *dev)
+{
+    int32_t p[3];
+
+    if (pgc_param_point3(dev, p))
+        pgc_set_point3(dev, dev->x3 + p[0], dev->y3 + p[1], dev->z3 + p[2]);
+}
+
+static void
+pgc_draw3_to(pgc_t *dev, int32_t x, int32_t y, int32_t z)
+{
+    int32_t p0[3] = { dev->x3, dev->y3, dev->z3 };
+    int32_t p1[3] = { x, y, z };
+
+    pgc_draw_line3(dev, p0, p1, dev->line_pattern);
+    pgc_set_point3(dev, x, y, z);
+}
+
+static void
+hndl_draw3(pgc_t *dev)
+{
+    int32_t p[3];
+
+    if (pgc_param_point3(dev, p))
+        pgc_draw3_to(dev, p[0], p[1], p[2]);
+}
+
+static void
+hndl_drawr3(pgc_t *dev)
+{
+    int32_t p[3];
+
+    if (pgc_param_point3(dev, p))
+        pgc_draw3_to(dev, dev->x3 + p[0], dev->y3 + p[1], dev->z3 + p[2]);
+}
+
+/* POINT3: the current color at the 3D current point, if it is not clipped. */
+static void
+hndl_point3(pgc_t *dev)
+{
+    double  zmin;
+    double  zmax;
+    double  x;
+    double  y;
+    int32_t px;
+    int32_t py;
+
+    pgc_clip_range(dev, &zmin, &zmax);
+    if ((dev->xf3[2] < zmin) || (dev->xf3[2] > zmax))
+        return;
+
+    pgc_project3(dev, dev->xf3, &x, &y);
+    pgc_dto_raster(dev, &x, &y);
+    if ((x < dev->vp_x1) || (x > dev->vp_x2) || (y < dev->vp_y1) || (y > dev->vp_y2))
+        return;
+    px = (int32_t) x;
+    py = (int32_t) y;
+    pgc_plot(dev, px, py);
+}
+
+/*
+ * CONVRT: the 3D current point projected becomes the 2D current point. A
+ * point outside the 16.16 space, or clipped away by the eye, is an
+ * arithmetic overflow.
+ */
+static void
+hndl_convrt(pgc_t *dev)
+{
+    double x;
+    double y;
+
+    if (dev->projct && (dev->xf3[2] > (dev->distan / 65536.0) - PGC_3D_EYE_GAP)) {
+        pgc_error(dev, PGC_ERROR_OVERFLOW);
+        return;
+    }
+
+    pgc_project3(dev, dev->xf3, &x, &y);
+    if ((x >= 32768.0) || (x < -32768.0) || (y >= 32768.0) || (y < -32768.0)) {
+        pgc_error(dev, PGC_ERROR_OVERFLOW);
+        return;
+    }
+    dev->x = pgc_fixed(x);
+    dev->y = pgc_fixed(y);
+}
+
+/*
+ * POLY3 and POLYR3: filled under PRMFIL (the polygon cut to the Z range,
+ * then projected), outlined edge by edge; the current point stays.
+ */
+static void
+pgc_draw_poly3(pgc_t *dev, unsigned count, int32_t (*pt)[3])
+{
+    uint16_t linemask = dev->line_pattern;
+
+    if (!count)
+        return;
+
+    if (dev->fill_mode && (count > 2)) {
+        double  (*in)[3]  = calloc(count, sizeof(*in));
+        double  (*out)[3] = calloc(2 * count + 2, sizeof(*out));
+        double  (*tmp)[3] = calloc(2 * count + 2, sizeof(*tmp));
+        int32_t *fx       = calloc(2 * count + 2, sizeof(int32_t));
+        int32_t *fy       = calloc(2 * count + 2, sizeof(int32_t));
+
+        if (in && out && tmp && fx && fy) {
+            double   zmin;
+            double   zmax;
+            unsigned n = count;
+
+            for (unsigned i = 0; i < count; i++)
+                pgc_xform3(dev, pt[i], in[i]);
+            memcpy(tmp, in, count * sizeof(*in));
+
+            /* Sutherland-Hodgman against the two Z planes. */
+            pgc_clip_range(dev, &zmin, &zmax);
+            for (int plane = 0; plane < 2; plane++) {
+                double   lim = plane ? zmax : zmin;
+                unsigned m   = 0;
+
+                for (unsigned i = 0; i < n; i++) {
+                    const double *a   = tmp[i];
+                    const double *b   = tmp[(i + 1) % n];
+                    int           ain = plane ? (a[2] <= lim) : (a[2] >= lim);
+                    int           bin = plane ? (b[2] <= lim) : (b[2] >= lim);
+
+                    if (ain)
+                        memcpy(out[m++], a, sizeof(out[0]));
+                    if (ain != bin) {
+                        double t = (lim - a[2]) / (b[2] - a[2]);
+
+                        for (int k = 0; k < 3; k++)
+                            out[m][k] = a[k] + ((b[k] - a[k]) * t);
+                        m++;
+                    }
+                }
+                n = m;
+                memcpy(tmp, out, n * sizeof(*out));
+            }
+
+            for (unsigned i = 0; i < n; i++) {
+                double x;
+                double y;
+
+                pgc_project3(dev, tmp[i], &x, &y);
+                fx[i] = pgc_fixed(x);
+                fy[i] = pgc_fixed(y);
+            }
+            if (n > 2)
+                pgc_fill_polygon(dev, n, fx, fy);
+        }
+        free(in);
+        free(out);
+        free(tmp);
+        free(fx);
+        free(fy);
+    }
+
+    for (unsigned n = 0; n < count; n++)
+        linemask = pgc_draw_line3(dev, pt[n], pt[(n + 1) % count], linemask);
+}
+
+static void
+pgc_poly3(pgc_t *dev, int relative)
+{
+    uint8_t count;
+    int32_t pt[256][3];
+
+    if (!pgc_param_byte(dev, &count))
+        return;
+
+    for (unsigned n = 0; n < count; n++) {
+        if (!pgc_param_point3(dev, pt[n]))
+            return;
+        if (relative) {
+            pt[n][0] += dev->x3;
+            pt[n][1] += dev->y3;
+            pt[n][2] += dev->z3;
+        }
+    }
+
+    pgc_draw_poly3(dev, count, pt);
+}
+
+static void
+hndl_poly3(pgc_t *dev)
+{
+    pgc_poly3(dev, 0);
+}
+
+static void
+hndl_polyr3(pgc_t *dev)
+{
+    pgc_poly3(dev, 1);
+}
+
+/* Parse but don't execute a POLY3/POLYR3 (a count, then three coordinates a point). */
+static int
+parse_poly3(pgc_t *dev, pgc_cl_t *cl, UNUSED(int c))
+{
+    uint8_t count;
+
+    if (!pgc_param_byte(dev, &count))
+        return 0;
+    if (!pgc_cl_append(cl, count)) {
+        pgc_error(dev, PGC_ERROR_OVERFLOW);
+        return 0;
+    }
+
+    return pgc_parse_coords(dev, cl, 3 * count);
+}
+
+/* The transformation commands. */
+static void
+hndl_mdiden(pgc_t *dev)
+{
+    pgc_mat_identity(dev->md_mat);
+}
+
+static void
+hndl_vwiden(pgc_t *dev)
+{
+    pgc_mat_identity(dev->vw_mat);
+}
+
+/* MDMATX and VWMATX load a whole matrix, row by row. */
+static void
+pgc_load_matrix(pgc_t *dev, double mat[4][4])
+{
+    int32_t v[16];
+
+    for (int i = 0; i < 16; i++)
+        if (!pgc_param_coord(dev, &v[i]))
+            return;
+    for (int i = 0; i < 16; i++)
+        mat[i >> 2][i & 3] = v[i] / 65536.0;
+}
+
+static void
+hndl_mdmatx(pgc_t *dev)
+{
+    pgc_load_matrix(dev, dev->md_mat);
+}
+
+static void
+hndl_vwmatx(pgc_t *dev)
+{
+    pgc_load_matrix(dev, dev->vw_mat);
+}
+
+static void
+hndl_mdorg(pgc_t *dev)
+{
+    int32_t p[3];
+
+    if (pgc_param_point3(dev, p))
+        memcpy(dev->md_org, p, sizeof(p));
+}
+
+static void
+hndl_vwrpt(pgc_t *dev)
+{
+    int32_t p[3];
+
+    if (pgc_param_point3(dev, p))
+        memcpy(dev->vw_rpt, p, sizeof(p));
+}
+
+static void
+pgc_rotate(pgc_t *dev, int model, int axis)
+{
+    int16_t deg;
+    double  t[4][4];
+
+    if (!pgc_param_word(dev, &deg))
+        return;
+
+    pgc_mat_rotate(t, axis, deg);
+    pgc_mat_apply(dev, model ? dev->md_mat : dev->vw_mat, t, model);
+}
+
+static void
+hndl_mdrotx(pgc_t *dev)
+{
+    pgc_rotate(dev, 1, 0);
+}
+
+static void
+hndl_mdroty(pgc_t *dev)
+{
+    pgc_rotate(dev, 1, 1);
+}
+
+static void
+hndl_mdrotz(pgc_t *dev)
+{
+    pgc_rotate(dev, 1, 2);
+}
+
+static void
+hndl_vwrotx(pgc_t *dev)
+{
+    pgc_rotate(dev, 0, 0);
+}
+
+static void
+hndl_vwroty(pgc_t *dev)
+{
+    pgc_rotate(dev, 0, 1);
+}
+
+static void
+hndl_vwrotz(pgc_t *dev)
+{
+    pgc_rotate(dev, 0, 2);
+}
+
+static void
+hndl_mdscal(pgc_t *dev)
+{
+    int32_t p[3];
+    double  t[4][4];
+
+    if (!pgc_param_point3(dev, p))
+        return;
+
+    pgc_mat_identity(t);
+    for (int i = 0; i < 3; i++)
+        t[i][i] = p[i] / 65536.0;
+    pgc_mat_apply(dev, dev->md_mat, t, 1);
+}
+
+static void
+hndl_mdtran(pgc_t *dev)
+{
+    int32_t p[3];
+    double  t[4][4];
+
+    if (!pgc_param_point3(dev, p))
+        return;
+
+    pgc_mat_identity(t);
+    for (int i = 0; i < 3; i++)
+        t[3][i] = p[i] / 65536.0;
+    pgc_mat_apply(dev, dev->md_mat, t, 0);
+}
+
+/* CLIPH and CLIPY: odd turns the clipping on. */
+static void
+hndl_cliph(pgc_t *dev)
+{
+    uint8_t flag;
+
+    if (pgc_param_byte(dev, &flag))
+        dev->clip_h = flag & 1;
+}
+
+static void
+hndl_clipy(pgc_t *dev)
+{
+    uint8_t flag;
+
+    if (pgc_param_byte(dev, &flag))
+        dev->clip_y = flag & 1;
+}
+
+static void
+hndl_distan(pgc_t *dev)
+{
+    int32_t d;
+
+    if (pgc_param_coord(dev, &d))
+        dev->distan = d;
+}
+
+static void
+hndl_disth(pgc_t *dev)
+{
+    int32_t d;
+
+    if (pgc_param_coord(dev, &d))
+        dev->dist_h = d;
+}
+
+static void
+hndl_disty(pgc_t *dev)
+{
+    int32_t d;
+
+    if (pgc_param_coord(dev, &d))
+        dev->dist_y = d;
+}
+
+/* PROJCT: 0 parallel, 1-179 the perspective view angle. */
+static void
+hndl_projct(pgc_t *dev)
+{
+    uint8_t angle;
+
+    if (!pgc_param_byte(dev, &angle))
+        return;
+    if (angle > 179)
+        pgc_error(dev, PGC_ERROR_RANGE);
+    else
+        dev->projct = angle;
+}
+
+/*
+ * Beige: read-back values end with a carriage return in ASCII mode
+ * (Technical Reference, "Read-Back Commands"); reals are 16.16, four bytes
+ * in hex mode as the commands take them.
+ */
+static int
+pgc_result_eol(pgc_t *dev)
+{
+    if (!dev->ascii_mode)
+        return 1;
+    dev->result_count = 0;
+    return output_byte(dev, '\r');
+}
+
+int
+pgc_result_coord(pgc_t *dev, int32_t val)
+{
+    char buf[32];
+    int  len;
+
+    if (!dev->ascii_mode) {
+        return output_byte(dev, (val >> 16) & 0xff) && output_byte(dev, (val >> 24) & 0xff) &&
+               output_byte(dev, val & 0xff) && output_byte(dev, (val >> 8) & 0xff);
+    }
+
+    if (dev->result_count) {
+        if (!output_byte(dev, ','))
+            return 0;
+    }
+    len = sprintf(buf, "%.5f", val / 65536.0);
+    while ((len > 0) && (buf[len - 1] == '0'))
+        buf[--len] = 0;
+    if ((len > 0) && (buf[len - 1] == '.'))
+        buf[--len] = 0;
+    dev->result_count++;
+
+    return output_string(dev, buf);
+}
+
+static int
+pgc_result_real(pgc_t *dev, double v)
+{
+    return pgc_result_coord(dev, pgc_fixed(v));
+}
+
+/* MATXRD: 1 the modeling matrix, 2 the viewing matrix, a row a line. */
+static void
+hndl_matxrd(pgc_t *dev)
+{
+    uint8_t which;
+    double (*mat)[4];
+
+    if (!pgc_param_byte(dev, &which))
+        return;
+    if ((which != 1) && (which != 2)) {
+        pgc_error(dev, PGC_ERROR_RANGE);
+        return;
+    }
+
+    mat = (which == 1) ? dev->md_mat : dev->vw_mat;
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++)
+            if (!pgc_result_real(dev, mat[i][j]))
+                return;
+        if (!pgc_result_eol(dev))
+            return;
+    }
+}
+
+/*
+ * FLAGRD: one flag, its values in the order its command takes them. The
+ * free memory (25) is what the firmware counts down from 6400h, less what
+ * the command lists hold.
+ */
+static void
+hndl_flagrd(pgc_t *dev)
+{
+    uint8_t flag;
+    int     ok = 1;
+
+    if (!pgc_param_byte(dev, &flag))
+        return;
+
+    switch (flag) {
+        case 1: /* AREAPT */
+            for (int i = 0; ok && (i < 16); i++)
+                ok = pgc_result_word(dev, dev->fill_pattern[i]);
+            break;
+        case 2: /* CLIPH */
+            ok = pgc_result_byte(dev, dev->clip_h);
+            break;
+        case 3: /* CLIPY */
+            ok = pgc_result_byte(dev, dev->clip_y);
+            break;
+        case 4: /* COLOR */
+            ok = pgc_result_byte(dev, dev->color);
+            break;
+        case 5: /* DISPLA */
+            ok = pgc_result_byte(dev, dev->cga_selected ? 1 : 0);
+            break;
+        case 6: /* DISTAN */
+            ok = pgc_result_coord(dev, dev->distan);
+            break;
+        case 7: /* DISTH */
+            ok = pgc_result_coord(dev, dev->dist_h);
+            break;
+        case 8: /* DISTY */
+            ok = pgc_result_coord(dev, dev->dist_y);
+            break;
+        case 9: /* FILMSK */
+            ok = pgc_result_byte(dev, dev->fill_mask);
+            break;
+        case 10: /* LINFUN */
+            ok = pgc_result_byte(dev, dev->draw_mode);
+            break;
+        case 11: /* LINPAT */
+            ok = pgc_result_word(dev, dev->line_pattern);
+            break;
+        case 12: /* MASK */
+            ok = pgc_result_byte(dev, dev->plane_mask);
+            break;
+        case 13: /* MDORG */
+            for (int i = 0; ok && (i < 3); i++)
+                ok = pgc_result_coord(dev, dev->md_org[i]);
+            break;
+        case 14: /* 2D current point */
+            ok = pgc_result_coord(dev, dev->x) && pgc_result_coord(dev, dev->y);
+            break;
+        case 15: /* 3D current point */
+            ok = pgc_result_coord(dev, dev->x3) && pgc_result_coord(dev, dev->y3) && pgc_result_coord(dev, dev->z3);
+            break;
+        case 16: /* PRMFIL */
+            ok = pgc_result_byte(dev, dev->fill_mode);
+            break;
+        case 17: /* PROJCT */
+            ok = pgc_result_byte(dev, dev->projct);
+            break;
+        case 18: /* TANGLE: not implemented, always 0 */
+            ok = pgc_result_word(dev, 0);
+            break;
+        case 19: /* TJUST */
+            ok = pgc_result_byte(dev, dev->tjust_h) && pgc_result_byte(dev, dev->tjust_v);
+            break;
+        case 20: /* TSIZE */
+            ok = pgc_result_coord(dev, dev->tsize);
+            break;
+        case 21: /* VWPORT */
+            ok = pgc_result_word(dev, dev->vp_x1) && pgc_result_word(dev, dev->vp_x2) &&
+                 pgc_result_word(dev, dev->vp_y1) && pgc_result_word(dev, dev->vp_y2);
+            break;
+        case 22: /* VWRPT */
+            for (int i = 0; ok && (i < 3); i++)
+                ok = pgc_result_coord(dev, dev->vw_rpt[i]);
+            break;
+        case 23: /* WINDOW */
+            ok = pgc_result_coord(dev, dev->win_x1 * 65536) && pgc_result_coord(dev, dev->win_x2 * 65536) &&
+                 pgc_result_coord(dev, dev->win_y1 * 65536) && pgc_result_coord(dev, dev->win_y2 * 65536);
+            break;
+        case 24: /* the 3D current point in viewing coordinates */
+            for (int i = 0; ok && (i < 3); i++)
+                ok = pgc_result_real(dev, dev->xf3[i]);
+            break;
+        case 25: { /* free memory */
+            int32_t free_mem = 0x6400;
+
+            for (int i = 0; i < 256; i++)
+                free_mem -= dev->clist[i].wrptr;
+            ok = pgc_result_word(dev, (free_mem < 0) ? 0 : free_mem);
+            break;
+        }
+        default:
+            pgc_error(dev, PGC_ERROR_RANGE);
+            return;
+    }
+
+    if (ok)
+        pgc_result_eol(dev);
+}
+
+/*
+ * BUFFER (4Fh) is in the firmware's command table but not in the Technical
+ * Reference. Its handler (F025:4CB2; the command table is at F025:0000) takes two
+ * bytes and puts their low two bits in bits 4-5 and 6-7 of its control latch
+ * at A001h, keeping bits 0-3; no other routine sets those bits and the
+ * Technical Reference does not describe the latch, so the value is only kept.
+ */
+static void
+hndl_buffer(pgc_t *dev)
+{
+    uint8_t a;
+    uint8_t b;
+
+    if (!pgc_param_byte(dev, &a))
+        return;
+    if (!pgc_param_byte(dev, &b))
+        return;
+
+    dev->buffer_ctl = ((a & 3) << 4) | ((b & 3) << 6);
+}
+
 /* Handle the DISPLAY command. */
 static void
 hndl_display(pgc_t *dev)
@@ -1882,6 +2772,7 @@ hndl_imagew(pgc_t *dev)
     int16_t col2;
     uint8_t v1;
     uint8_t v2;
+    int     rle = !dev->ascii_mode || (dev->clcur != NULL); /* Beige: a command list holds it run-length encoded */
 
     if (!pgc_param_word(dev, &row))
         return;
@@ -1896,7 +2787,7 @@ hndl_imagew(pgc_t *dev)
     }
 
     /* In ASCII mode, what is written is a stream of bytes. */
-    if (dev->ascii_mode) {
+    if (!rle) {
         while (col1 <= col2) {
             if (!pgc_param_byte(dev, &v1))
                 return;
@@ -1935,6 +2826,75 @@ hndl_imagew(pgc_t *dev)
             }
         }
     }
+}
+
+/*
+ * Beige: parse but don't execute an IMAGEW. The list keeps the line in the
+ * hex form (run-length encoded, Technical Reference "Run-Length Encoding"),
+ * so ASCII PELs become literal packets; a line out of range keeps only its
+ * three words, and raises its range error when the list runs.
+ */
+static int
+parse_imagew(pgc_t *dev, pgc_cl_t *cl, UNUSED(int c))
+{
+    int16_t  w[3];
+    int32_t  left;
+    uint8_t  v;
+    uint8_t  run[128];
+    unsigned n;
+
+    for (int i = 0; i < 3; i++) {
+        if (!pgc_param_word(dev, &w[i]))
+            return 0;
+        if (!pgc_cl_append(cl, w[i] & 0xff) || !pgc_cl_append(cl, (w[i] >> 8) & 0xff)) {
+            pgc_error(dev, PGC_ERROR_OVERFLOW);
+            return 0;
+        }
+    }
+
+    if ((uint32_t) w[0] >= dev->screenh || (uint32_t) w[1] >= dev->maxw || (uint32_t) w[2] >= dev->maxw)
+        return 1;
+
+    left = w[2] - w[1] + 1;
+    while (left > 0) {
+        if (dev->ascii_mode) {
+            for (n = 0; (n < 128) && (left > 0); n++, left--)
+                if (!pgc_param_byte(dev, &run[n]))
+                    return 0;
+            if (!pgc_cl_append(cl, 0x7f + n))
+                goto overflow;
+            for (unsigned i = 0; i < n; i++)
+                if (!pgc_cl_append(cl, run[i]))
+                    goto overflow;
+            continue;
+        }
+
+        if (!pgc_param_byte(dev, &v))
+            return 0;
+        if (!pgc_cl_append(cl, v))
+            goto overflow;
+        if (v & 0x80) {
+            /* Literal run: only the PELs the line still takes are read. */
+            for (n = v - 0x7f; (n > 0) && (left > 0); n--, left--) {
+                if (!pgc_param_byte(dev, &v))
+                    return 0;
+                if (!pgc_cl_append(cl, v))
+                    goto overflow;
+            }
+        } else {
+            left -= v + 1;
+            if (!pgc_param_byte(dev, &v))
+                return 0;
+            if (!pgc_cl_append(cl, v))
+                goto overflow;
+        }
+    }
+
+    return 1;
+
+overflow:
+    pgc_error(dev, PGC_ERROR_OVERFLOW);
+    return 0;
 }
 
 /* Select one of the built-in palettes. */
@@ -2110,7 +3070,18 @@ pgc_reset_flags(pgc_t *dev)
     /* Current point. */
     dev->x = 0;
     dev->y = 0;
-    dev->z = 0;
+
+    /* Beige: the 3D flags (RESETF table); the matrices are left alone. */
+    dev->x3 = dev->y3 = dev->z3 = 0;
+    dev->xf3[0] = dev->xf3[1] = dev->xf3[2] = 0.0;
+    memset(dev->md_org, 0, sizeof(dev->md_org));
+    memset(dev->vw_rpt, 0, sizeof(dev->vw_rpt));
+    dev->clip_h = 0;
+    dev->clip_y = 0;
+    dev->distan = 500 << 16;
+    dev->dist_h = -30000 * 65536;
+    dev->dist_y = 30000 << 16;
+    dev->projct = 60;
 
     /* Viewport = the whole native screen. */
     dev->vp_x1 = 0;
@@ -2280,9 +3251,8 @@ hndl_window(pgc_t *dev)
  *  Function that parses this command when building a command list
  *  Parameter for the parse function
  *
- * TODO: This list omits commands present in a genuine PGC (BUFFER,
- *       CONVRT, the 3D drawing and transformation commands, ...).
- * TODO: Some commands don't have a parse function (for example, IMAGEW)
+ * TODO: This list omits the PGC's TANGLE, TDEFIN, TEXTP, IMAGER and its
+ *       undocumented SCAN (5Fh).
  *
  * The following ASCII entries have special meaning:
  * ~~~~~~  command is valid only in hex mode
@@ -2308,6 +3278,7 @@ static const pgc_cmd_t pgc_commands[] = {
     { "CLDEL",  0x74, hndl_cldel,   pgc_parse_bytes,  1 },
     { "CD",     0x74, hndl_cldel,   pgc_parse_bytes,  1 },
     { "CLEND",  0x71, hndl_clend,   NULL,             0 },
+    { "CE",     0x71, hndl_clend,   NULL,             0 }, /* Beige: CLEND's short form was missing */
     { "CLRUN",  0x72, hndl_clrun,   pgc_parse_bytes,  1 },
     { "CR",     0x72, hndl_clrun,   pgc_parse_bytes,  1 },
     { "CLRD",   0x75, hndl_clread,  pgc_parse_bytes,  1 },
@@ -2331,8 +3302,8 @@ static const pgc_cmd_t pgc_commands[] = {
     { "EL",     0x39, hndl_ellipse, pgc_parse_coords, 2 },
     { "FLOOD",  0x07, hndl_flood,   pgc_parse_bytes,  1 },
     { "F",      0x07, hndl_flood,   pgc_parse_bytes,  1 },
-    { "IMAGEW", 0xd9, hndl_imagew,  NULL,             0 },
-    { "IW",     0xd9, hndl_imagew,  NULL,             0 },
+    { "IMAGEW", 0xd9, hndl_imagew,  parse_imagew,     0 },
+    { "IW",     0xd9, hndl_imagew,  parse_imagew,     0 },
     { "LINFUN", 0xeb, hndl_linfun,  pgc_parse_bytes,  1 },
     { "LF",     0xeb, hndl_linfun,  pgc_parse_bytes,  1 },
     { "LINPAT", 0xea, hndl_linpat,  pgc_parse_words,  1 },
@@ -2380,6 +3351,66 @@ static const pgc_cmd_t pgc_commands[] = {
     { "W",      0x05, hndl_wait,    pgc_parse_words,  1 },
     { "WINDOW", 0xb3, hndl_window,  pgc_parse_coords, 4 },
     { "WI",     0xb3, hndl_window,  pgc_parse_coords, 4 },
+
+    /* Beige: the 3D, transformation and read-back commands, and BUFFER */
+    { "BUFFER", 0x4f, hndl_buffer,  pgc_parse_bytes,  2 },
+    { "BU",     0x4f, hndl_buffer,  pgc_parse_bytes,  2 },
+    { "CLIPH",  0xaa, hndl_cliph,   pgc_parse_bytes,  1 },
+    { "CH",     0xaa, hndl_cliph,   pgc_parse_bytes,  1 },
+    { "CLIPY",  0xab, hndl_clipy,   pgc_parse_bytes,  1 },
+    { "CY",     0xab, hndl_clipy,   pgc_parse_bytes,  1 },
+    { "CONVRT", 0xaf, hndl_convrt,  NULL,             0 },
+    { "CV",     0xaf, hndl_convrt,  NULL,             0 },
+    { "DISTAN", 0xb1, hndl_distan,  pgc_parse_coords, 1 },
+    { "DS",     0xb1, hndl_distan,  pgc_parse_coords, 1 },
+    { "DISTH",  0xa8, hndl_disth,   pgc_parse_coords, 1 },
+    { "DH",     0xa8, hndl_disth,   pgc_parse_coords, 1 },
+    { "DISTY",  0xa9, hndl_disty,   pgc_parse_coords, 1 },
+    { "DY",     0xa9, hndl_disty,   pgc_parse_coords, 1 },
+    { "DRAW3",  0x2a, hndl_draw3,   pgc_parse_coords, 3 },
+    { "D3",     0x2a, hndl_draw3,   pgc_parse_coords, 3 },
+    { "DRAWR3", 0x2b, hndl_drawr3,  pgc_parse_coords, 3 },
+    { "DR3",    0x2b, hndl_drawr3,  pgc_parse_coords, 3 },
+    { "FLAGRD", 0x51, hndl_flagrd,  pgc_parse_bytes,  1 },
+    { "FRD",    0x51, hndl_flagrd,  pgc_parse_bytes,  1 },
+    { "MATXRD", 0x52, hndl_matxrd,  pgc_parse_bytes,  1 },
+    { "MRD",    0x52, hndl_matxrd,  pgc_parse_bytes,  1 },
+    { "MDIDEN", 0x90, hndl_mdiden,  NULL,             0 },
+    { "MDI",    0x90, hndl_mdiden,  NULL,             0 },
+    { "MDMATX", 0x97, hndl_mdmatx,  pgc_parse_coords, 16 },
+    { "MDM",    0x97, hndl_mdmatx,  pgc_parse_coords, 16 },
+    { "MDORG",  0x91, hndl_mdorg,   pgc_parse_coords, 3 },
+    { "MDO",    0x91, hndl_mdorg,   pgc_parse_coords, 3 },
+    { "MDROTX", 0x93, hndl_mdrotx,  pgc_parse_words,  1 },
+    { "MDX",    0x93, hndl_mdrotx,  pgc_parse_words,  1 },
+    { "MDROTY", 0x94, hndl_mdroty,  pgc_parse_words,  1 },
+    { "MDY",    0x94, hndl_mdroty,  pgc_parse_words,  1 },
+    { "MDROTZ", 0x95, hndl_mdrotz,  pgc_parse_words,  1 },
+    { "MDZ",    0x95, hndl_mdrotz,  pgc_parse_words,  1 },
+    { "MDSCAL", 0x92, hndl_mdscal,  pgc_parse_coords, 3 },
+    { "MDS",    0x92, hndl_mdscal,  pgc_parse_coords, 3 },
+    { "MDTRAN", 0x96, hndl_mdtran,  pgc_parse_coords, 3 },
+    { "MDT",    0x96, hndl_mdtran,  pgc_parse_coords, 3 },
+    { "POINT3", 0x09, hndl_point3,  NULL,             0 },
+    { "PT3",    0x09, hndl_point3,  NULL,             0 },
+    { "POLY3",  0x32, hndl_poly3,   parse_poly3,      0 },
+    { "P3",     0x32, hndl_poly3,   parse_poly3,      0 },
+    { "POLYR3", 0x33, hndl_polyr3,  parse_poly3,      0 },
+    { "PR3",    0x33, hndl_polyr3,  parse_poly3,      0 },
+    { "PROJCT", 0xb0, hndl_projct,  pgc_parse_bytes,  1 },
+    { "PRO",    0xb0, hndl_projct,  pgc_parse_bytes,  1 },
+    { "VWIDEN", 0xa0, hndl_vwiden,  NULL,             0 },
+    { "VWI",    0xa0, hndl_vwiden,  NULL,             0 },
+    { "VWMATX", 0xa7, hndl_vwmatx,  pgc_parse_coords, 16 },
+    { "VWM",    0xa7, hndl_vwmatx,  pgc_parse_coords, 16 },
+    { "VWROTX", 0xa3, hndl_vwrotx,  pgc_parse_words,  1 },
+    { "VWX",    0xa3, hndl_vwrotx,  pgc_parse_words,  1 },
+    { "VWROTY", 0xa4, hndl_vwroty,  pgc_parse_words,  1 },
+    { "VWY",    0xa4, hndl_vwroty,  pgc_parse_words,  1 },
+    { "VWROTZ", 0xa5, hndl_vwrotz,  pgc_parse_words,  1 },
+    { "VWZ",    0xa5, hndl_vwrotz,  pgc_parse_words,  1 },
+    { "VWRPT",  0xa1, hndl_vwrpt,   pgc_parse_coords, 3 },
+    { "VWR",    0xa1, hndl_vwrpt,   pgc_parse_coords, 3 },
 
     { "@@@@@@", 0x00, NULL,         NULL,             0 }
 };
@@ -2544,6 +3575,9 @@ pgc_reset(pgc_t *dev)
     dev->mapram[0x3fe] = 0x5a; /* } */
 
     dev->ascii_mode = 1; /* start off in ASCII mode */
+    pgc_mat_identity(dev->md_mat); /* Beige: RESETF leaves the matrices alone */
+    pgc_mat_identity(dev->vw_mat);
+    dev->buffer_ctl = 0;
     pgc_reset_flags(dev);
 
     /* Reset panning: the screen shows the framebuffer from its top left. */
