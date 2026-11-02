@@ -3132,6 +3132,10 @@ machine_at_vei8_init(const machine_t *model)
     spd_register(SPD_TYPE_SDRAM, 0x3, 512);
     device_add(&as99127f_device); /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
 
+    /* Beige: the on-board MGA-G200 (on the AGP); its VGA BIOS is in the system BIOS. */
+    if ((gfxcard[0] == VID_INTERNAL) && machine_get_vid_device(machine))
+        device_add(machine_get_vid_device(machine));
+
     return ret;
 }
 
@@ -3626,6 +3630,10 @@ machine_at_m747_init(const machine_t *model)
     device_add(&sis_5600_device);
     device_add(&it8661f_device);
     device_add(&winbond_flash_w29c020_device);
+
+    /* Beige: the on-board SiS 6326 on the AGP bus. */
+    if (gfxcard[0] == VID_INTERNAL)
+        device_add(machine_get_vid_device(machine));
 
     /* Beige: the on-board C-Media CMI8330, set up by the BIOS as an ISA PnP device */
     if (sound_card_current[0] == SOUND_INTERNAL)

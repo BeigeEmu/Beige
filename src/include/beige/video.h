@@ -548,6 +548,8 @@ extern const device_t millennium_ii_agp_device;
 #ifdef USE_G100
 extern const device_t productiva_g100_device;
 #endif /* USE_G100 */
+extern const device_t mga_g200_agp_device;     /* Beige */
+extern const device_t mga_g200_onboard_device; /* Beige */
 
 /* JEGA */
 extern const device_t if386jega_device;
@@ -643,6 +645,9 @@ extern const device_t sigma_device;
 
 /* SiS */
 extern const device_t sis6306_onboard_device;
+extern const device_t sis6326_pci_device;
+extern const device_t sis6326_agp_device;
+extern const device_t sis6326_onboard_device;
 
 /* Trident TGUI 94x0 */
 extern const device_t tgui9400cxi_device;
@@ -714,6 +719,7 @@ enum {
 extern const device_t pm6410_pci_device;
 extern const device_t pm6422_pci_device;
 extern const device_t pm_at3d_pci_device;
+extern const device_t voodoo_rush_at25_pci_device;
 
 /* 3Dlabs / TI Permedia 2 */
 extern const device_t permedia2_stb_glyder_max2_pci_device;
