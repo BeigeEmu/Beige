@@ -110,8 +110,13 @@ typedef struct headland_t {
     void * log; /* New logging system */
 } headland_t;
 
-/* TODO - Headland chipset's memory address mapping emulation isn't fully implemented yet,
-          so memory configuration is hardcoded now. */
+/*
+   The DRAM type bits (CR0 bits 7:5, CR1 bit 6, Rev C's CR6 bit 0) always read back the
+   configuration of the installed memory, by 512 KB: the bank tables of the HT18 (p. 72 Rev
+   A/B, p. 73 Rev C) and HT21 (p. 72) datasheets. A BIOS writing another configuration would
+   need the banks' aliasing, which isn't modelled; CR3 (top of system board memory) is kept
+   but not used either.
+ */
 static const int mem_conf_cr0[41] = {
     0x00, 0x00, 0x20, 0x40, 0x60, 0xA0, 0x40, 0xE0,
     0xA0, 0xC0, 0xE0, 0xE0, 0xC0, 0xE0, 0xE0, 0xE0,
@@ -153,23 +158,23 @@ get_addr(headland_t *dev, uint32_t addr, headland_mr_t *mr)
 
     headland_log(dev->log, "Headland shift values: shift = %i, other_shift = %i\n", shift, other_shift);
 
-    /* Bank size = 1 << (bank shift + 2) . */
+    /* Bank size = 1 << bank shift (a 16-bit bank of 256K, 1M or 4M devices). */
     bank_shift[0] = bank_shift[1] = shift;
 
-    bank_base[0] = 0x00000000;
-    bank_base[1] = bank_base[0] + (1 << shift);
-
-    if ((dev->revision > 0) && (dev->cr[1] & 0x40)) {
+    if ((dev->revision > 0) && (dev->cr[1] & 0x40))
         bank_shift[2] = bank_shift[3] = other_shift;
-        bank_base[2]                  = bank_base[1] + (1 << other_shift);
-        bank_base[3]                  = bank_base[2] + (1 << other_shift);
-        /* First address after the memory is bank_base[3] + (1 << other_shift) */
-    } else {
+    else
         bank_shift[2] = bank_shift[3] = shift;
-        bank_base[2]                  = bank_base[1] + (1 << shift);
-        bank_base[3]                  = bank_base[2] + (1 << shift);
-        /* First address after the memory is bank_base[3] + (1 << shift) */
-    }
+
+    /* Rev C, CR6 bit 0 set, CR1 bit 6 clear, CR0 bit 7 set: 1M in bank 1, 4M in the
+       others (HT18 datasheet, p. 73). */
+    if ((dev->revision == 8) && (dev->cr[6] & 0x01) && !(dev->cr[1] & 0x40) && (dev->cr[0] & 0x80))
+        bank_shift[1] = bank_shift[2] = bank_shift[3] = 23;
+
+    /* Each bank follows the one before it. */
+    bank_base[0] = 0x00000000;
+    for (uint8_t i = 1; i < 4; i++)
+        bank_base[i] = bank_base[i - 1] + (1 << bank_shift[i - 1]);
 
     if (mr && mr->valid && (dev->cr[0] & 2) && (mr->mr & 0x200)) {
         addr = (addr & 0x3fff) | ((mr->mr & 0x1F) << 14);
