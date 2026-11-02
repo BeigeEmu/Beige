@@ -115,7 +115,8 @@ enum {
     CPU_PKG_SLOT1            = (1 << 25),
     CPU_PKG_SLOT2            = (1 << 26),
     CPU_PKG_SOCKET370        = (1 << 27),
-    CPU_PKG_GXM              = (1 << 29)
+    CPU_PKG_GXM              = (1 << 29),
+    CPU_PKG_386EX            = (1 << 30)
 };
 
 #define CPU_SUPPORTS_DYNAREC 1
@@ -562,6 +563,7 @@ extern int is186;
 extern int is286;
 extern int is386;
 extern int is6117;
+extern int is386ex;
 extern int is486;
 extern int is586;
 extern int is_am486;
@@ -595,6 +597,10 @@ extern uint32_t cpu_features;
 extern int smi_latched;
 extern int smm_in_hlt;
 extern int smi_block;
+/* Beige: called with cpu_smm_change_priv when SMM is entered or left, after
+   SMRAM is remapped (in_smm says which); NULL unless a device arms it. */
+extern void (*cpu_smm_change_hook)(void *priv);
+extern void  *cpu_smm_change_priv;
 /* The processor stopped in HLT, its PC on the HLT (opHLT): an interrupt
    taken from there returns past it. */
 extern int cpu_halted;

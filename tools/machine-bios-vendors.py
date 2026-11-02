@@ -36,6 +36,7 @@ OVERRIDES = {
     "to16": "Thomson", "xi8088": "Xi8088 BIOS", "znic": None,
     "zdsz151": "Zenith", "zdsz159": "Zenith", "zdsupers": "Zenith",
     "v20xt": "c't V20-BIOS",
+    "ts3100": "General Software", "ts3200": "General Software", "ts3400": "General Software",
     "pc1512": "Amstrad", "pc1640": "Amstrad", "pc2086": "Amstrad",
     "pc3086": "Amstrad", "pc200": "Amstrad", "ppc512": "Amstrad",
     "pc5086": "Chips and Technologies", "pc5286": "Chips and Technologies",

@@ -101,6 +101,16 @@ uint64_t cpu_throttle_cycles = 0;
 /* RSM restarted a HLT and a latched SMI is about to be entered. */
 static int smm_rsm_restart = 0;
 
+/* Beige: the Intel386 EX's I/O trap restart: the SMI came on this IN or OUT,
+   which RSM re-executes when the handler put 0FFh in the restart slot. */
+static int      smm_io_restart     = 0;
+static uint32_t smm_io_restart_eip = 0;
+
+/* Beige: told when SMM is entered or left, after SMRAM is remapped (NULL
+   unless a device arms it: the Intel386 EX's chip-select unit). */
+void (*cpu_smm_change_hook)(void *priv) = NULL;
+void  *cpu_smm_change_priv              = NULL;
+
 int prefetch_prefixes = 0;
 int rf_flag_no_clear = 0;
 
@@ -907,6 +917,50 @@ smram_restore_state_p5(uint32_t *saved_state)
     }
 }
 
+/* Beige: the Intel386 EX (User's Manual chapter 7). Its state map is the
+   386-to-P5 one: the manual documents CR0 at 3FFFCh down to ES at 3FFA8h,
+   and the rest, reserved, keeps the descriptor caches as the P5 map does.
+   Its own: SMRAM fixed at 38000h-3FFFFh (no relocation, so no SMBASE slot),
+   the HALT restart slot the word at 3FF02h (bit 0), the I/O trap restart
+   slot the word at 3FF00h (00h on entry, 0FFh makes RSM re-execute the
+   trapped I/O instruction), and SMM revision identifier 10000h (I/O restart,
+   bit 16; no relocation, bit 17). Called after smram_save_state_p5(), op
+   the I/O instruction as cyrix_smm_decode_op() read it before SMRAM was
+   mapped in. */
+static void
+smram_save_state_386ex(uint32_t *saved_state, int in_hlt, uint8_t op)
+{
+    saved_state[SMRAM_FIELD_P5_SMM_REVISION_ID]  = SMM_IO_INSTRUCTION_RESTART;
+    saved_state[SMRAM_FIELD_P5_SMBASE_OFFSET]    = 0x00000000;
+    saved_state[SMRAM_FIELD_P5_AUTOHALT_RESTART] = in_hlt ? 0x00010000 : 0x00000000;
+
+    /* Only an IN or OUT is restarted: a string I/O instruction would need its
+       ESI/EDI/ECX from before the trapped iteration. */
+    smm_io_restart = 0;
+    if (io_cycle_smi && !in_hlt) {
+        if (((op >= 0xe4) && (op <= 0xe7)) || ((op >= 0xec) && (op <= 0xef))) {
+            smm_io_restart     = 1;
+            smm_io_restart_eip = cpu_state.oldpc;
+        }
+    }
+    io_cycle_smi = 0;
+}
+
+/* Beige: the Intel386 EX's slots, made into what smram_restore_state_p5()
+   reads. Returns whether RSM re-executes the trapped I/O instruction. */
+static int
+smram_restore_slots_386ex(uint32_t *saved_state)
+{
+    const uint32_t slots = saved_state[SMRAM_FIELD_P5_AUTOHALT_RESTART];
+    const int      io    = smm_io_restart && ((slots & 0xff) == 0xff);
+
+    saved_state[SMRAM_FIELD_P5_AUTOHALT_RESTART] = io ? 0 : ((slots >> 16) & 1);
+    saved_state[SMRAM_FIELD_P5_SMBASE_OFFSET]    = smbase;
+    smm_io_restart                               = 0;
+
+    return io;
+}
+
 static void
 smram_save_state_p6(uint32_t *saved_state, int in_hlt)
 {
@@ -1091,7 +1145,7 @@ smram_restore_state_p6(uint32_t *saved_state)
     smm_seg_load(&cpu_state.seg_gs);
 
     rammask     = cpu_16bitbus ? 0xFFFFFF : 0xFFFFFFFF;
-    if (is6117)
+    if (is6117 || is386ex)
         rammask |= 0x3000000;
 
     if (saved_state[SMRAM_FIELD_P6_A20M] & 0x01)
@@ -1493,7 +1547,7 @@ enter_smm(int in_hlt)
     const int nested = is_gxm && in_smm;
 
     /* If it's a CPU on which SMM is not supported, do nothing. */
-    if (!is_am486 && !is_pentium && !is_k5 && !is_k6 && !is_p6 && !is_cxsmm)
+    if (!is_am486 && !is_pentium && !is_k5 && !is_k6 && !is_p6 && !is_cxsmm && !is386ex)
         return;
 
     if (smm_rsm_restart) {
@@ -1539,7 +1593,7 @@ enter_smm(int in_hlt)
        for a nested SMI, the map does not change). */
     int     cyrix_rep = 0;
     uint8_t cyrix_op  = 0x00;
-    if (is_cxsmm && io_cycle_smi)
+    if ((is_cxsmm || is386ex) && io_cycle_smi)
         cyrix_op = cyrix_smm_decode_op(&cyrix_rep);
 
     flags_rebuild();
@@ -1547,6 +1601,8 @@ enter_smm(int in_hlt)
         in_smm = 1;
         smram_backup_all();
         smram_recalc_all(0);
+        if (cpu_smm_change_hook != NULL)
+            cpu_smm_change_hook(cpu_smm_change_priv);
     }
 
     if (is_cxsmm) {
@@ -1559,9 +1615,11 @@ enter_smm(int in_hlt)
 
     if (is_cxsmm) /* Cx6x86 */
         smram_save_state_cyrix(saved_state, in_hlt, cyrix_op, cyrix_rep);
-    else if (is_pentium || is_am486) /* Am486 / 5x86 / Intel P5 (Pentium) */
+    else if (is_pentium || is_am486 || is386ex) { /* Am486 / 5x86 / Intel P5 (Pentium) / Intel386 EX */
         smram_save_state_p5(saved_state, in_hlt);
-    else if (is_k5 || is_k6) /* AMD K5 and K6 */
+        if (is386ex)
+            smram_save_state_386ex(saved_state, in_hlt, cyrix_op);
+    } else if (is_k5 || is_k6) /* AMD K5 and K6 */
         smram_save_state_amd_k(saved_state, in_hlt);
     else if (is_p6) /* Intel P6 (Pentium Pro, Pentium II, Celeron) */
         smram_save_state_p6(saved_state, in_hlt);
@@ -1683,7 +1741,7 @@ enter_smm(int in_hlt)
     if (unmask_a20_in_smm && !nested) {
         old_rammask = rammask;
         rammask     = cpu_16bitbus ? 0xFFFFFF : 0xFFFFFFFF;
-        if (is6117)
+        if (is6117 || is386ex)
             rammask |= 0x3000000;
 
         flushmmucache();
@@ -1752,7 +1810,7 @@ leave_smm(void)
     int      nested      = 0;
 
     /* If it's a CPU on which SMM is not supported (or not implemented in Beige), do nothing. */
-    if (!is_am486 && !is_pentium && !is_k5 && !is_k6 && !is_p6 && !is_cxsmm)
+    if (!is_am486 && !is_pentium && !is_k5 && !is_k6 && !is_p6 && !is_cxsmm && !is386ex)
         return;
 
     memset(saved_state, 0x00, SMM_SAVE_STATE_MAP_SIZE * sizeof(uint32_t));
@@ -1801,9 +1859,13 @@ leave_smm(void)
     x386_common_log("New SMBASE: %08X (%08X)\n", saved_state[SMRAM_FIELD_P5_SMBASE_OFFSET], saved_state[66]);
     if (is_cxsmm) /* Cx6x86 */
         smram_restore_state_cyrix(saved_state);
-    else if (is_pentium || is_am486) { /* Am486 / 5x86 / Intel P5 (Pentium) */
+    else if (is_pentium || is_am486 || is386ex) { /* Am486 / 5x86 / Intel P5 (Pentium) / Intel386 EX */
+        const int io_restart = is386ex && smram_restore_slots_386ex(saved_state);
+
         smram_restore_state_p5(saved_state);
         restart = saved_state[SMRAM_FIELD_P5_AUTOHALT_RESTART] & 0xffff;
+        if (io_restart)
+            cpu_state.pc = smm_io_restart_eip;
     } else if (is_k5 || is_k6) { /* AMD K5 and K6 */
         smram_restore_state_amd_k(saved_state);
         restart = saved_state[SMRAM_FIELD_AMD_K_AUTOHALT_RESTART] & 0xffff;
@@ -1828,6 +1890,8 @@ leave_smm(void)
     if (!nested) {
         in_smm = 0;
         smram_recalc_all(1);
+        if (cpu_smm_change_hook != NULL)
+            cpu_smm_change_hook(cpu_smm_change_priv);
 
         /* SMI# never went high: the next SMI, as RSM finishes. */
         if (is_gxm && gxm.smi_pin && gxm.smi_pin()) {
