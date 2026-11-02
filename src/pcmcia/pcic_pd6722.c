@@ -45,6 +45,8 @@
  *   0x05  status change interrupt: bits 7:4 the IRQ, bits 3:0 which changes
  *         raise it (the same bits as 0x04)
  *   0x06  window enables: memory windows 0-4 (bits 0-4), I/O 0-1 (bits 6-7)
+ *   0x07  I/O window control: 16-bit data path (bit 0/4) or the card's
+ *         -IOIS16 (bit 1/5) per window; else word cycles are split in two
  *   0x08  I/O windows: start and stop, 16 bits each (0x08-0x0F)
  *   0x10  memory windows, eight registers apart: start, stop (4 KB units,
  *         ISA's 16 MB) and the offset to the card address, whose bit 14
@@ -100,6 +102,7 @@
 #define REG_CSC       0x04
 #define REG_CSCINT    0x05
 #define REG_WINEN     0x06
+#define REG_IOCTL     0x07 /* I/O window control: data size per window  */
 #define REG_IO_BASE   0x08 /* four registers per I/O window            */
 #define REG_MEM_BASE  0x10 /* eight registers per memory window        */
 #define REG_MISC1     0x16 /* 82365 "general control"                  */
@@ -186,10 +189,13 @@ pcic_log(const char *fmt, ...)
 
 /* --- Interrupts ----------------------------------------------------------- */
 
+/* The IRQ pins there are: 3, 4, 5, 7, 9, 10, 11, 12, 14 and 15; codes 1, 2,
+   6, 8 and 13 are reserved (CL-PD6710/'22 data sheet 6.4 and 6.6, i82365SL
+   p. 21-22). */
 static int
 pcic_irq_valid(int irq)
 {
-    return (irq > 2) && (irq < 16);
+    return (irq > 2) && (irq < 16) && (irq != 6) && (irq != 8) && (irq != 13);
 }
 
 /* Every IRQ line from everything that may drive one: each socket's status
@@ -282,6 +288,25 @@ pcic_io_card_port(const pcic_socket_t *sock, uint16_t port)
     return port;
 }
 
+/* Whether a 16-bit host cycle reaches the card as one 16-bit cycle: I/O
+   Window Control (07h) bit 0/4 the window's data size, or with bit 1/5 the
+   card's -IOIS16 (a card with 16-bit I/O asserts it); an 8-bit path splits
+   it into two 8-bit cycles (CL-PD6710 data sheet 7.1, i82365SL p. 26). */
+static int
+pcic_io_wide(const pcic_socket_t *sock, uint16_t port, int card_16)
+{
+    const int s = (sock == &pcic_inst->sock[1]);
+
+    for (int w = 0; w < PCIC_IOWIN; w++) {
+        if (sock->io_len[w] && (port >= sock->io_base[w]) && ((uint32_t) (port - sock->io_base[w]) < sock->io_len[w])) {
+            const uint8_t ctl = pcic_inst->reg[s][REG_IOCTL] >> (w << 2);
+
+            return card_16 && ((ctl & 0x02) || (ctl & 0x01));
+        }
+    }
+    return card_16;
+}
+
 static uint8_t
 pcic_io_readb(uint16_t port, void *priv)
 {
@@ -297,9 +322,9 @@ pcic_io_readw(uint16_t port, void *priv)
 
     if (!sock)
         return 0xffff;
+    if (pcic_io_wide(sock, port, sock->card->io_readw != NULL))
+        return sock->card->io_readw(pcic_io_card_port(sock, port), sock->card->priv);
     port = pcic_io_card_port(sock, port);
-    if (sock->card->io_readw)
-        return sock->card->io_readw(port, sock->card->priv);
     return sock->card->io_read(port, sock->card->priv) | (sock->card->io_read(port + 1, sock->card->priv) << 8);
 }
 
@@ -319,10 +344,10 @@ pcic_io_writew(uint16_t port, uint16_t val, void *priv)
 
     if (!sock || !sock->card->io_write)
         return;
-    port = pcic_io_card_port(sock, port);
-    if (sock->card->io_writew)
-        sock->card->io_writew(port, val, sock->card->priv);
+    if (pcic_io_wide(sock, port, sock->card->io_writew != NULL))
+        sock->card->io_writew(pcic_io_card_port(sock, port), val, sock->card->priv);
     else {
+        port = pcic_io_card_port(sock, port);
         sock->card->io_write(port, val & 0xff, sock->card->priv);
         sock->card->io_write(port + 1, val >> 8, sock->card->priv);
     }

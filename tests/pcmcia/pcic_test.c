@@ -50,18 +50,22 @@ device_add(const device_t *d)
 /* I/O space: one handler set per port. */
 static struct {
     uint8_t (*inb)(uint16_t, void *);
+    uint16_t (*inw)(uint16_t, void *);
     void (*outb)(uint16_t, uint8_t, void *);
+    void (*outw)(uint16_t, uint16_t, void *);
     void *priv;
 } port[0x10000];
 
 void
-io_sethandler(uint16_t base, uint16_t size, uint8_t (*inb)(uint16_t, void *), UNUSED(uint16_t (*inw)(uint16_t, void *)),
+io_sethandler(uint16_t base, uint16_t size, uint8_t (*inb)(uint16_t, void *), uint16_t (*inw)(uint16_t, void *),
               UNUSED(uint32_t (*inl)(uint16_t, void *)), void (*outb)(uint16_t, uint8_t, void *),
-              UNUSED(void (*outw)(uint16_t, uint16_t, void *)), UNUSED(void (*outl)(uint16_t, uint32_t, void *)), void *priv)
+              void (*outw)(uint16_t, uint16_t, void *), UNUSED(void (*outl)(uint16_t, uint32_t, void *)), void *priv)
 {
     for (int i = 0; i < size; i++) {
         port[base + i].inb  = inb;
+        port[base + i].inw  = inw;
         port[base + i].outb = outb;
+        port[base + i].outw = outw;
         port[base + i].priv = priv;
     }
 }
@@ -86,6 +90,19 @@ outb(uint16_t p, uint8_t v)
 {
     if (port[p].outb)
         port[p].outb(p, v, port[p].priv);
+}
+
+uint16_t
+inw(uint16_t p)
+{
+    return port[p].inw ? port[p].inw(p, port[p].priv) : 0xffff;
+}
+
+void
+outw(uint16_t p, uint16_t v)
+{
+    if (port[p].outw)
+        port[p].outw(p, v, port[p].priv);
 }
 
 /* The memory map: the mappings the controller made. */
@@ -192,6 +209,10 @@ static void    card_attr_write(uint32_t a, uint8_t v, UNUSED(void *p)) { if (a <
 static uint8_t card_io_read(uint16_t p, UNUSED(void *x)) { card_io_port = p; return 0x5a; }
 static void    card_io_write(uint16_t p, uint8_t v, UNUSED(void *x)) { card_io_port = p; card_io_last = v; }
 static void    card_reset(UNUSED(void *p)) { card_resets++; }
+/* 16-bit I/O: the card asserts -IOIS16. */
+static int      card_io_words;
+static uint16_t card_io_readw(uint16_t p, UNUSED(void *x)) { card_io_port = p; card_io_words++; return 0x1234; }
+static void     card_io_writew(uint16_t p, UNUSED(uint16_t v), UNUSED(void *x)) { card_io_port = p; card_io_words++; }
 
 /* Common memory: 8 KB, as on a memory card. */
 static uint8_t card_common[0x2000];
@@ -206,6 +227,8 @@ static const pccard_t card = {
     .attr_write = card_attr_write,
     .io_read    = card_io_read,
     .io_write   = card_io_write,
+    .io_readw   = card_io_readw,
+    .io_writew  = card_io_writew,
     .reset      = card_reset,
 };
 
@@ -301,6 +324,23 @@ test_io_window(void)
     CHECK(card_io_port == 0x001f && card_io_last == 0x66, "writes too (%04X)", card_io_port);
     setreg(0, 0x36, 0x00);
     setreg(0, 0x37, 0x00);
+
+    /* I/O window control (07h): an 8-bit window splits a word cycle in two,
+       a 16-bit one or one sized by the card's -IOIS16 does not. */
+    card_io_words = 0;
+    setreg(0, 0x07, 0x00);
+    CHECK((inw(0x310) == 0x5a5a) && (card_io_words == 0) && (card_io_port == 0x311), "8-bit window: two byte reads");
+    outw(0x312, 0xbeef);
+    CHECK((card_io_words == 0) && (card_io_port == 0x313) && (card_io_last == 0xbe), "8-bit window: two byte writes");
+    setreg(0, 0x07, 0x01);
+    CHECK((inw(0x310) == 0x1234) && (card_io_words == 1), "16-bit window: one word read");
+    setreg(0, 0x07, 0x02);
+    outw(0x312, 0xbeef);
+    CHECK(card_io_words == 2, "auto-sized by -IOIS16: one word write");
+    setreg(0, 0x07, 0x10);
+    CHECK(inw(0x310) == 0x5a5a, "window 1's size bit is not window 0's");
+    setreg(0, 0x07, 0x00);
+
     setreg(0, 0x06, 0x01);
     CHECK(inb(0x310) == 0xff, "closing the window unmaps the ports");
     setreg(0, 0x06, 0x41);
@@ -318,6 +358,15 @@ test_card_irq(void)
     CHECK(!irq_up[5] && irq_up[9], "steered to IRQ 9 when the driver says so");
     setreg(0, 0x03, 0x40 | 9);
     CHECK(!irq_up[9], "a memory-only card raises no IRQ");
+    /* IRQ 6, 8 and 13 are reserved codes: no pin. */
+    setreg(0, 0x03, 0x40 | 0x20 | 6);
+    CHECK(!irq_up[6], "no IRQ 6");
+    setreg(0, 0x03, 0x40 | 0x20 | 8);
+    CHECK(!irq_up[8], "no IRQ 8");
+    setreg(0, 0x03, 0x40 | 0x20 | 13);
+    CHECK(!irq_up[13], "no IRQ 13");
+    setreg(0, 0x03, 0x40 | 0x20 | 14);
+    CHECK(irq_up[14], "IRQ 14 is there");
     pcmcia_card_irq(0, 0);
     setreg(0, 0x03, 0x40 | 0x20 | 5);
 }

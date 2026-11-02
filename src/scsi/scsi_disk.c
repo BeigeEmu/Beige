@@ -52,6 +52,7 @@ const uint8_t scsi_disk_command_flags[0x100] = {
     [0x01]          = IMPLEMENTED | ALLOW_UA | SCSI_ONLY,
     [0x03]          = IMPLEMENTED | ALLOW_UA,
     [0x04]          = IMPLEMENTED | CHECK_READY | ALLOW_UA | SCSI_ONLY,
+    [0x07]          = IMPLEMENTED | CHECK_READY | SCSI_ONLY,
     [0x08]          = IMPLEMENTED | CHECK_READY,
     [0x0a ... 0x0b] = IMPLEMENTED | CHECK_READY,
     [0x12]          = IMPLEMENTED | ALLOW_UA,
@@ -67,6 +68,8 @@ const uint8_t scsi_disk_command_flags[0x100] = {
     [0x2a ... 0x2b] = IMPLEMENTED | CHECK_READY,
     [0x2e]          = IMPLEMENTED | CHECK_READY,
     [0x2f]          = IMPLEMENTED | CHECK_READY | SCSI_ONLY,
+    [0x35]          = IMPLEMENTED | CHECK_READY,
+    [0x37]          = IMPLEMENTED | CHECK_READY | SCSI_ONLY,
     [0x41]          = IMPLEMENTED | CHECK_READY,
     [0x55]          = IMPLEMENTED,
     [0x5a]          = IMPLEMENTED,
@@ -1489,6 +1492,68 @@ atapi_out:
             scsi_disk_command_complete(dev);
             break;
 
+        /* Beige: SYNCHRONIZE CACHE (SCSI-2 9.2.18). Every write reaches the
+           image at once, so there is nothing to write back: the range is
+           checked (0 blocks = to the end), RelAdr refused (no linked
+           commands), Immed taken as it comes. */
+        case GPCMD_SYNCHRONIZE_CACHE:
+            dev->sector_pos = (((uint32_t) cdb[2]) << 24) | (((uint32_t) cdb[3]) << 16) |
+                              (((uint32_t) cdb[4]) << 8) | ((uint32_t) cdb[5]);
+            dev->sector_len = (cdb[7] << 8) | cdb[8];
+
+            if (cdb[1] & 0x01)
+                scsi_disk_invalid_field(dev, cdb[1]);
+            else if ((dev->sector_pos > last_sector) ||
+                     (dev->sector_len && (((uint64_t) dev->sector_pos + dev->sector_len - 1) > last_sector)))
+                scsi_disk_lba_out_of_range(dev);
+            else {
+                scsi_disk_set_phase(dev, SCSI_PHASE_STATUS);
+                scsi_disk_command_complete(dev);
+            }
+            break;
+
+        /* Beige: REASSIGN BLOCKS (SCSI-2 9.2.10). An image has no bad blocks
+           to move: the defect list (a 4-byte header and 4-byte LBAs; its
+           length is not in the CDB, so the host adapter's transfer length
+           is taken, or the header alone when it gives none) is read and
+           the blocks stay where they are, data kept. */
+        case GPCMD_REASSIGN_BLOCKS:
+            scsi_disk_set_phase(dev, SCSI_PHASE_DATA_OUT);
+
+            len = (*BufLen == -1) ? 4 : MIN(*BufLen, 65536);
+            scsi_disk_buf_alloc(dev, 65536);
+            scsi_disk_set_buf_len(dev, BufLen, &len);
+            dev->total_length = len;
+            scsi_disk_data_command_finish(dev, len, len, len, 1);
+            break;
+
+        /* Beige: READ DEFECT DATA (SCSI-2 9.2.8): the header of an empty
+           list, with the Plist/Glist bits asked for and the format asked
+           for (block, bytes from index or physical sector; empty either
+           way), or physical sector for a reserved format. */
+        case GPCMD_READ_DEFECT_DATA:
+            scsi_disk_set_phase(dev, SCSI_PHASE_DATA_IN);
+            len = (cdb[7] << 8) | cdb[8];
+
+            scsi_disk_buf_alloc(dev, 4);
+            scsi_disk_set_buf_len(dev, BufLen, &len);
+
+            memset(dev->temp_buffer, 0, 4);
+            dev->temp_buffer[1] = cdb[2] & 0x18;
+            switch (cdb[2] & 0x07) {
+                case 0x00:
+                case 0x04:
+                case 0x05:
+                    dev->temp_buffer[1] |= cdb[2] & 0x07;
+                    break;
+                default:
+                    dev->temp_buffer[1] |= 0x05;
+                    break;
+            }
+
+            scsi_disk_data_command_finish(dev, 4, 4, len, 0);
+            break;
+
         case GPCMD_SEEK_6:
         case GPCMD_SEEK_10:
             switch (cdb[0]) {
@@ -1581,6 +1646,7 @@ scsi_disk_phase_data_out(scsi_common_t *sc)
         case GPCMD_VERIFY_6:
         case GPCMD_VERIFY_10:
         case GPCMD_VERIFY_12:
+        case GPCMD_REASSIGN_BLOCKS:
             break;
         case GPCMD_WRITE_6:
         case GPCMD_WRITE_10:

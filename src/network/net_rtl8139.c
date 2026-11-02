@@ -350,6 +350,18 @@ enum chip_flags {
     (b30 << 30 | b29 << 29 | b28 << 28 | b27 << 27 | b26 << 26 | b23 << 23 | b22 << 22)
 #define HW_REVID_MASK               HW_REVID(1, 1, 1, 1, 1, 1, 1)
 
+/* Beige: the chips (device local bits 15:8): the C+ (0, the original
+   device), the 8139A, 8139B and 8139C. Their TCR HWVERID bits come from the
+   RTL8139C(L) data sheet's table (the C+'s from its own); all four read PCI
+   revision 10h. Only the C+ has the C+ command register and descriptor
+   mode; only the 8139A has HltClk (Linux 8139too's HasHltClk). */
+enum {
+    RTL8139_VAR_CPLUS = 0,
+    RTL8139_VAR_A,
+    RTL8139_VAR_B,
+    RTL8139_VAR_C
+};
+
 #define RTL8139_PCI_REVID_8139      0x10
 #define RTL8139_PCI_REVID_8139CPLUS 0x20
 
@@ -416,6 +428,7 @@ struct RTL8139State {
 
     uint8_t clock_enabled;
     uint8_t bChipCmdState;
+    uint8_t variant; /* Beige: RTL8139_VAR_* */
 
     uint16_t MultiIntr;
 
@@ -576,6 +589,10 @@ rtl8139_timerint_write(RTL8139State *s, uint32_t val)
 static void
 rtl8139_set_clock(RTL8139State *s, uint8_t val)
 {
+    /* Beige: HltClk is the 8139A's (the C+ kept taking it, as before). */
+    if ((s->variant == RTL8139_VAR_B) || (s->variant == RTL8139_VAR_C))
+        return;
+
     rtl8139_sync_tctr(s);
     if (val == 'R')
         s->clock_enabled = 1;
@@ -1163,13 +1180,25 @@ rtl8139_reset(void *priv)
     /* ACK the reset */
     s->TxConfig = 0;
 
-#if 0
-//    s->TxConfig |= HW_REVID(1, 0, 0, 0, 0, 0, 0); // RTL-8139  HasHltClk
-    s->clock_enabled = 0;
-#else
-    s->TxConfig |= HW_REVID(1, 1, 1, 0, 1, 1, 0); // RTL-8139C+ HasLWake
-    s->clock_enabled = 1;
-#endif
+    switch (s->variant) {
+        case RTL8139_VAR_A:
+            s->TxConfig |= HW_REVID(1, 1, 1, 0, 0, 0, 0); // RTL-8139A HasHltClk
+            /* Running: this is also the software reset, which keeps the clock. */
+            s->clock_enabled = 1;
+            break;
+        case RTL8139_VAR_B:
+            s->TxConfig |= HW_REVID(1, 1, 1, 1, 0, 0, 0); // RTL-8139B HasLWake
+            s->clock_enabled = 1;
+            break;
+        case RTL8139_VAR_C:
+            s->TxConfig |= HW_REVID(1, 1, 1, 0, 1, 0, 0); // RTL-8139C HasLWake
+            s->clock_enabled = 1;
+            break;
+        default:
+            s->TxConfig |= HW_REVID(1, 1, 1, 0, 1, 1, 0); // RTL-8139C+ HasLWake
+            s->clock_enabled = 1;
+            break;
+    }
 
     s->bChipCmdState = CmdReset; /* RxBufEmpty bit is calculated on read from ChipCmd */
 
@@ -1288,6 +1317,10 @@ rtl8139_ChipCmd_read(RTL8139State *s)
 static void
 rtl8139_CpCmd_write(RTL8139State *s, uint32_t val)
 {
+    /* Beige: the C+ command register is the C+'s alone. */
+    if (s->variant != RTL8139_VAR_CPLUS)
+        return;
+
     val &= 0xffff;
 
     rtl8139_log("C+ command register write(w) val=0x%04x\n", val);
@@ -3357,8 +3390,9 @@ nic_init(const device_t *info)
                     rtl8139_io_readb_mem, rtl8139_io_readw_mem, rtl8139_io_readl_mem,
                     rtl8139_io_writeb_mem, rtl8139_io_writew_mem, rtl8139_io_writel_mem,
                     NULL, MEM_MAPPING_EXTERNAL, s);
-    pci_add_card(info->local ? PCI_ADD_NETWORK : PCI_ADD_NORMAL, rtl8139_pci_read, rtl8139_pci_write, s, &s->pci_slot);
-    s->inst = device_get_instance();
+    pci_add_card((info->local & 0xff) ? PCI_ADD_NETWORK : PCI_ADD_NORMAL, rtl8139_pci_read, rtl8139_pci_write, s, &s->pci_slot);
+    s->inst    = device_get_instance();
+    s->variant = (info->local >> 8) & 0xff;
 
     eep_data = (uint16_t *) s->eeprom_data;
 
@@ -3450,6 +3484,48 @@ const device_t rtl8139c_plus_device = {
     .internal_name = "rtl8139c+",
     .flags         = DEVICE_PCI,
     .local         = 0,
+    .init          = nic_init,
+    .close         = nic_close,
+    .reset         = rtl8139_pci_reset,
+    .available     = NULL,
+    .speed_changed = rtl8139_speed_changed,
+    .force_redraw  = NULL,
+    .config        = rtl8139c_config
+};
+
+const device_t rtl8139a_device = {
+    .name          = "Realtek RTL8139A",
+    .internal_name = "rtl8139a",
+    .flags         = DEVICE_PCI,
+    .local         = RTL8139_VAR_A << 8,
+    .init          = nic_init,
+    .close         = nic_close,
+    .reset         = rtl8139_pci_reset,
+    .available     = NULL,
+    .speed_changed = rtl8139_speed_changed,
+    .force_redraw  = NULL,
+    .config        = rtl8139c_config
+};
+
+const device_t rtl8139b_device = {
+    .name          = "Realtek RTL8139B",
+    .internal_name = "rtl8139b",
+    .flags         = DEVICE_PCI,
+    .local         = RTL8139_VAR_B << 8,
+    .init          = nic_init,
+    .close         = nic_close,
+    .reset         = rtl8139_pci_reset,
+    .available     = NULL,
+    .speed_changed = rtl8139_speed_changed,
+    .force_redraw  = NULL,
+    .config        = rtl8139c_config
+};
+
+const device_t rtl8139c_device = {
+    .name          = "Realtek RTL8139C",
+    .internal_name = "rtl8139c",
+    .flags         = DEVICE_PCI,
+    .local         = RTL8139_VAR_C << 8,
     .init          = nic_init,
     .close         = nic_close,
     .reset         = rtl8139_pci_reset,

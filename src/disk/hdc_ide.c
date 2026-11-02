@@ -113,6 +113,16 @@
 #define WIN_IDENTIFY                   0xec /* Ask drive to identify itself */
 #define WIN_SET_FEATURES               0xef
 #define WIN_READ_NATIVE_MAX            0xf8
+/* Beige: the 48-bit address feature set (ATA-6). */
+#define WIN_READ_EXT                   0x24
+#define WIN_READ_DMA_EXT               0x25
+#define WIN_READ_NATIVE_MAX_EXT        0x27
+#define WIN_READ_MULTIPLE_EXT          0x29
+#define WIN_WRITE_EXT                  0x34
+#define WIN_WRITE_DMA_EXT              0x35
+#define WIN_WRITE_MULTIPLE_EXT         0x39
+#define WIN_VERIFY_EXT                 0x42
+#define WIN_FLUSH_CACHE_EXT            0xea
 #define WIN_INVALID                    0xff
 
 #define FEATURE_SET_TRANSFER_MODE      0x03
@@ -721,6 +731,23 @@ ide_get_timings(const ide_t *ide, const int type)
 /**
  * Fill in ide->buffer with the output of the "IDENTIFY DEVICE" command
  */
+/* Beige: the disk's size in sectors. */
+static uint64_t
+ide_hd_sectors(const ide_t *ide)
+{
+    return ((uint64_t) hdd[ide->hdd_num].tracks) * hdd[ide->hdd_num].hpc * hdd[ide->hdd_num].spt;
+}
+
+/* Beige: whether the disk implements the 48-bit address feature set (ATA-6):
+   a disk claiming ATA-6 (word 80, as ide_hd_identify() decides it) that holds
+   more than 28 bits of sectors. Smaller disks keep what they had. */
+static int
+ide_lba48(const ide_t *ide)
+{
+    return (ide->type == IDE_HDD) && ide_is_ata4(ide_boards[ide->board]) &&
+           (ide_hd_sectors(ide) > 0x0fffffffULL);
+}
+
 static void
 ide_hd_identify(const ide_t *ide)
 {
@@ -805,8 +832,10 @@ ide_hd_identify(const ide_t *ide)
         ide->buffer[49] = (1 << 9);
         ide_log("LBA supported\n");
 
-        ide->buffer[60] = full_size & 0xFFFF; /* Total addressable sectors (LBA) */
-        ide->buffer[61] = (full_size >> 16) & 0x0FFF;
+        /* Total addressable sectors (LBA); 0FFFFFFFh past 28 bits (ATA-6
+           words 60-61), the full size is in words 100-103 then. */
+        ide->buffer[60] = (full_size > 0x0fffffffULL) ? 0xffff : (full_size & 0xFFFF);
+        ide->buffer[61] = (full_size > 0x0fffffffULL) ? 0x0fff : ((full_size >> 16) & 0x0FFF);
         ide_log("Full size: %" PRIu64 "\n", full_size);
 
         /*
@@ -860,6 +889,20 @@ ide_hd_identify(const ide_t *ide)
     if (ata4) {
         ide->buffer[83] |= 0x1000;
         ide->buffer[86] |= 0x1000;
+    }
+
+    /* Beige: the 48-bit address feature set and FLUSH CACHE EXT, supported
+       and enabled (words 83/86 bits 10 and 13), and the maximum user LBA + 1
+       in words 100-103 (ATA-6). */
+    if (ide_lba48(ide)) {
+        uint64_t sectors = ide_hd_sectors(ide);
+
+        ide->buffer[83] |= 0x2400;
+        ide->buffer[86] |= 0x2400;
+        ide->buffer[100] = sectors & 0xffff;
+        ide->buffer[101] = (sectors >> 16) & 0xffff;
+        ide->buffer[102] = (sectors >> 32) & 0xffff;
+        ide->buffer[103] = (sectors >> 48) & 0xffff;
     }
 }
 
@@ -965,6 +1008,77 @@ ide_identify(ide_t *ide)
     }
 }
 
+/* Beige: the sectors the command in progress has left: the Sector Count
+   register (0 = 256), or an EXT command's 16-bit count (0 = 65536). */
+static uint32_t
+ide_xfer_count(const ide_t *ide)
+{
+    if (ide->ext)
+        return ide->ext_count;
+
+    return ide->tf->secount ? ide->tf->secount : 256;
+}
+
+/* Beige: one sector done; returns what is left. */
+static uint32_t
+ide_xfer_dec(ide_t *ide)
+{
+    if (ide->ext)
+        return --ide->ext_count;
+
+    ide->tf->secount--;
+    return ide->tf->secount;
+}
+
+/* Beige: make the sector buffer hold count sectors (an EXT command's). */
+static int
+ide_buffer_fit(ide_t *ide, uint32_t count)
+{
+    const uint32_t have = ide->sector_buffer_sects ? ide->sector_buffer_sects : 256;
+    uint8_t       *buf;
+
+    if (count <= have)
+        return 1;
+
+    ide_async_read_discard(ide);
+    buf = (uint8_t *) realloc(ide->sector_buffer, (size_t) count * 512);
+    if (buf == NULL)
+        return 0;
+
+    ide->sector_buffer       = buf;
+    ide->sector_buffer_sects = count;
+
+    return 1;
+}
+
+/* Beige: the 28-bit command an EXT one runs as, or 00h. */
+static uint8_t
+ide_ext_base(uint8_t cmd)
+{
+    switch (cmd) {
+        case WIN_READ_EXT:
+            return WIN_READ;
+        case WIN_READ_DMA_EXT:
+            return WIN_READ_DMA;
+        case WIN_READ_NATIVE_MAX_EXT:
+            return WIN_READ_NATIVE_MAX;
+        case WIN_READ_MULTIPLE_EXT:
+            return WIN_READ_MULTIPLE;
+        case WIN_WRITE_EXT:
+            return WIN_WRITE;
+        case WIN_WRITE_DMA_EXT:
+            return WIN_WRITE_DMA;
+        case WIN_WRITE_MULTIPLE_EXT:
+            return WIN_WRITE_MULTIPLE;
+        case WIN_VERIFY_EXT:
+            return WIN_VERIFY;
+        case WIN_FLUSH_CACHE_EXT:
+            return WIN_FLUSH_CACHE;
+        default:
+            return 0x00;
+    }
+}
+
 /*
  * Return the sector offset for the current register values
  */
@@ -974,7 +1088,7 @@ ide_get_sector(ide_t *ide)
     uint32_t heads;
     uint32_t sectors;
 
-    if (ide->tf->lba)
+    if (ide->tf->lba || ide->ext)
         return (off64_t) ide->lba_addr;
     else {
         heads   = ide->cfg_hpc;
@@ -995,9 +1109,9 @@ ide_get_last_sector(ide_t *ide)
 {
     uint32_t heads;
     uint32_t sectors;
-    uint32_t add     = (ide->tf->secount ? ide->tf->secount : 256) - 1;
+    uint32_t add     = ide_xfer_count(ide) - 1;
 
-    if (ide->tf->lba)
+    if (ide->tf->lba || ide->ext)
         return (off64_t) ide->lba_addr + (off64_t) add;
     else {
         heads   = ide->cfg_hpc;
@@ -1026,7 +1140,7 @@ ide_async_read_start_current(ide_t *ide)
         (ide_get_last_sector(ide) > hdd_image_get_last_sector(ide->hdd_num)))
         return;
 
-    count = ide->tf->secount ? ide->tf->secount : 256;
+    count = ide_xfer_count(ide);
     ide_async_read_start(ide, (uint32_t) sector, count);
 }
 
@@ -1055,7 +1169,7 @@ ide_next_sector(ide_t *ide)
     uint32_t sector = ide->tf->sector;
     uint32_t head   = ide->tf->head;
 
-    if (ide->tf->lba)
+    if (ide->tf->lba || ide->ext)
         ide->lba_addr++;
     else {
         sector++;
@@ -1680,7 +1794,7 @@ ide_write_data(ide_t *ide, const uint16_t val)
                     if (hdd[ide->hdd_num].speed_preset == 0) {
                         ide->pending_delay = 0;
                         ide_callback(ide);
-                    } else if ((ide->blockcount + 1) >= ide->blocksize || ide->tf->secount == 1) {
+                    } else if ((ide->blockcount + 1) >= ide->blocksize || ide_xfer_count(ide) == 1) {
                         ide_set_callback(ide, seek_time + xfer_time + ide->pending_delay);
                         ide->pending_delay = 0;
                     } else {
@@ -1936,6 +2050,9 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
 
     addr &= 0x7;
 
+    /* Beige: a write to a Command Block register clears HOB (ATA-6). */
+    dev->devctl &= ~0x80;
+
     if ((ide->type != IDE_NONE) || ((addr != 0x0) && (addr != 0x7)))  switch (addr) {
         case 0x0: /* Data */
             ide_write_data(ide, val | (val << 8));
@@ -1944,29 +2061,38 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
         /* Note to self: for ATAPI, bit 0 of this is DMA if set, PIO if clear. */
         case 0x1: /* Features */
             if (!(ide->tf->atastat & (BSY_STAT | DRQ_STAT))) {
+                ide->hob[0]         = ide->tf->cylprecomp;
                 ide->tf->cylprecomp = val;
                 if (ide->type == IDE_ATAPI)
                     ide_log("ATAPI transfer mode: %s\n", (val & 1) ? "DMA" : "PIO");
             }
 
-            if (!(ide_other->tf->atastat & (BSY_STAT | DRQ_STAT)))
+            if (!(ide_other->tf->atastat & (BSY_STAT | DRQ_STAT))) {
+                ide_other->hob[0]         = ide_other->tf->cylprecomp;
                 ide_other->tf->cylprecomp = val;
+            }
             break;
 
         case 0x2: /* Sector count */
-            if (!(ide->tf->atastat & (BSY_STAT | DRQ_STAT)))
+            if (!(ide->tf->atastat & (BSY_STAT | DRQ_STAT))) {
+                ide->hob[1]            = ide->tf->secount;
                 ide->tf->secount       = val;
-            if (!(ide_other->tf->atastat & (BSY_STAT | DRQ_STAT)))
+            }
+            if (!(ide_other->tf->atastat & (BSY_STAT | DRQ_STAT))) {
+                ide_other->hob[1]      = ide_other->tf->secount;
                 ide_other->tf->secount = val;
+            }
             break;
 
         case 0x3: /* Sector */
             if (!(ide->tf->atastat & (BSY_STAT | DRQ_STAT))) {
+                ide->hob[2]            = ide->tf->sector;
                 ide->tf->sector        = val;
                 ide->lba_addr          = (ide->lba_addr & 0xfffff00) | val;
             }
 
             if (!(ide_other->tf->atastat & (BSY_STAT | DRQ_STAT))) {
+                ide_other->hob[2]      = ide_other->tf->sector;
                 ide_other->tf->sector  = val;
                 ide_other->lba_addr    = (ide_other->lba_addr & 0xfffff00) | val;
             }
@@ -1974,11 +2100,13 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
 
         case 0x4: /* Cylinder low */
             if (!(ide->type & IDE_SHADOW) && !(ide->tf->atastat & (BSY_STAT | DRQ_STAT))) {
+                ide->hob[3]       = ide->tf->cylinder & 0xff;
                 ide->tf->cylinder = (ide->tf->cylinder & 0xff00) | val;
                 ide->lba_addr     = (ide->lba_addr & 0xfff00ff) | (val << 8);
             }
 
             if (!(ide_other->type & IDE_SHADOW) && !(ide_other->tf->atastat & (BSY_STAT | DRQ_STAT))) {
+                ide_other->hob[3]       = ide_other->tf->cylinder & 0xff;
                 ide_other->tf->cylinder = (ide_other->tf->cylinder & 0xff00) | val;
                 ide_other->lba_addr     = (ide_other->lba_addr & 0xfff00ff) | (val << 8);
             }
@@ -1986,11 +2114,13 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
 
         case 0x5: /* Cylinder high */
             if (!(ide->type & IDE_SHADOW) && !(ide->tf->atastat & (BSY_STAT | DRQ_STAT))) {
+                ide->hob[4]       = ide->tf->cylinder >> 8;
                 ide->tf->cylinder = (ide->tf->cylinder & 0xff) | (val << 8);
                 ide->lba_addr     = (ide->lba_addr & 0xf00ffff) | (val << 16);
             }
 
             if (!(ide_other->type & IDE_SHADOW) && !(ide_other->tf->atastat & (BSY_STAT | DRQ_STAT))) {
+                ide_other->hob[4]       = ide_other->tf->cylinder >> 8;
                 ide_other->tf->cylinder = (ide_other->tf->cylinder & 0xff) | (val << 8);
                 ide_other->lba_addr     = (ide_other->lba_addr & 0xf00ffff) | (val << 16);
             }
@@ -2056,6 +2186,29 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
                 break;
 
             ide_irq_lower(ide);
+
+            /* Beige: an EXT command (48-bit address feature set) runs as its
+               28-bit counterpart, with the 48-bit LBA and the 16-bit count
+               (0 = 65536) from the registers and their previous content. A
+               disk without the feature set aborts it (default below). */
+            ide->ext = 0;
+            if ((ide_ext_base(val) != 0x00) && ide_lba48(ide)) {
+                const uint64_t lba = ((uint64_t) ide->hob[4] << 40) | ((uint64_t) ide->hob[3] << 32) |
+                                     ((uint64_t) ide->hob[2] << 24) | ((uint64_t) ide->tf->cylinder << 8) |
+                                     ide->tf->sector;
+
+                ide->ext       = 1;
+                ide->ext_count = (ide->hob[1] << 8) | ide->tf->secount;
+                if (ide->ext_count == 0)
+                    ide->ext_count = 65536;
+                /* Past 32 bits is past any image: IDNF from the range checks. */
+                ide->lba_addr  = (lba > 0xffffffffULL) ? 0xffffffff : (uint32_t) lba;
+                val            = ide_ext_base(val);
+                if (((val == WIN_READ) || (val == WIN_READ_DMA) || (val == WIN_READ_MULTIPLE) ||
+                     (val == WIN_WRITE_DMA)) && !ide_buffer_fit(ide, ide->ext_count))
+                    val = WIN_INVALID;
+            }
+
             ide->command = val;
 
             ide->tf->error = 0;
@@ -2122,7 +2275,7 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
                             break;
                         } else if ((val == WIN_READ_DMA) || (val == WIN_READ_DMA_ALT)) {
                             /* TODO: Make DMA timing more accurate. */
-                            sec_count        = ide->tf->secount ? ide->tf->secount : 256;
+                            sec_count        = ide_xfer_count(ide);
                             double seek_time = ide_timing_read(&hdd[ide->hdd_num],
                                                                ide_get_sector(ide), sec_count);
                             double xfer_time = ide_get_xfer_time(ide, 512 * sec_count);
@@ -2133,7 +2286,7 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
                             ide_async_read_start_current(ide);
                             break;
                         } else if ((val == WIN_READ_MULTIPLE) && (ide->blocksize > 0)) {
-                            sec_count = ide->tf->secount ? ide->tf->secount : 256;
+                            sec_count = ide_xfer_count(ide);
                             if (sec_count > ide->blocksize)
                                 sec_count = ide->blocksize;
                             double seek_time = ide_timing_read(&hdd[ide->hdd_num],
@@ -2183,14 +2336,14 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
                         ide->sc->callback = 200.0 * IDE_TIME;
 
                     if ((ide->type == IDE_HDD) && ((val == WIN_WRITE_DMA) || (val == WIN_WRITE_DMA_ALT))) {
-                        uint32_t sec_count = ide->tf->secount ? ide->tf->secount : 256;
+                        uint32_t sec_count = ide_xfer_count(ide);
                         double   seek_time = ide_timing_read(&hdd[ide->hdd_num],
                                                              ide_get_sector(ide), sec_count);
                         double   xfer_time = ide_get_xfer_time(ide, 512 * sec_count);
                         ide_set_callback(ide, ide_dma_wait_time(seek_time, xfer_time));
                     } else if ((ide->type == IDE_HDD) && ((val == WIN_VERIFY) ||
                                (val == WIN_VERIFY_ONCE))) {
-                        uint32_t sec_count = ide->tf->secount ? ide->tf->secount : 256;
+                        uint32_t sec_count = ide_xfer_count(ide);
                         double   seek_time = ide_timing_read(&hdd[ide->hdd_num],
                                                              ide_get_sector(ide), sec_count);
                         ide_set_callback(ide, seek_time + ide_get_xfer_time(ide, 2));
@@ -2332,17 +2485,14 @@ ide_read_data(ide_t *ide)
                 (ide->command == WIN_READ_NORETRY) ||
                 (ide->command == WIN_READ_MULTIPLE)) {
 
-                ide->tf->secount--;
-
-                if (ide->tf->secount) {
+                if (ide_xfer_dec(ide)) {
                     ide_next_sector(ide);
                     ide->tf->atastat = BSY_STAT | READY_STAT | DSC_STAT;
                     if (ide->command == WIN_READ_MULTIPLE) {
                         if (hdd[ide->hdd_num].speed_preset == 0)
                             ide_callback(ide);
                         else if (!ide->blockcount) {
-                            uint32_t cnt = ide->tf->secount ?
-                                           ide->tf->secount : 256;
+                            uint32_t cnt = ide_xfer_count(ide);
                             if (cnt > ide->blocksize)
                                 cnt = ide->blocksize;
                             const double seek_us = ide_timing_read(&hdd[ide->hdd_num],
@@ -2444,9 +2594,13 @@ ide_readb(uint16_t addr, void *priv)
                 1       1       0       Data to host
                 0       1       0       Data from host
                 1       0       1       Status. */
+        /* Beige: with Device Control HOB set, 2-5 read the previous content
+           (ATA-6, the 48-bit address feature set). */
         case 0x2: /* Sector count */
             if (ide->type == IDE_NONE)
                 ret = 0x7f;
+            else if (dev->devctl & 0x80)
+                ret = ide->hob[1];
             else
                 ret = ide->tf->secount;
             break;
@@ -2454,6 +2608,8 @@ ide_readb(uint16_t addr, void *priv)
         case 0x3: /* Sector */
             if (ide->type == IDE_NONE)
                 ret = 0x7f;
+            else if (dev->devctl & 0x80)
+                ret = ide->hob[2];
             else
                 ret = (uint8_t) ide->tf->sector;
             break;
@@ -2463,6 +2619,8 @@ ide_readb(uint16_t addr, void *priv)
                 ret = 0x7f;
             else if (ide->type == IDE_ATAPI_SHADOW)
                 ret = 0x00;
+            else if (dev->devctl & 0x80)
+                ret = ide->hob[3];
             else
                 ret = ide->tf->cylinder & 0xff;
 #if defined(ENABLE_IDE_LOG) && (ENABLE_IDE_LOG == 2)
@@ -2476,6 +2634,8 @@ ide_readb(uint16_t addr, void *priv)
                 ret = 0x7f;
             else if (ide->type == IDE_ATAPI_SHADOW)
                 ret = 0x00;
+            else if (dev->devctl & 0x80)
+                ret = ide->hob[4];
             else
                 ret = ide->tf->cylinder >> 8;
 #if defined(ENABLE_IDE_LOG) && (ENABLE_IDE_LOG == 2)
@@ -2742,7 +2902,7 @@ ide_callback(void *priv)
                     ide->sector_pos      = 0;
                     if (!ide_async_read_finish(ide, &ret))
                         ret = hdd_image_read(ide->hdd_num, ide_get_sector(ide),
-                                             ide->tf->secount ? ide->tf->secount : 256, ide->sector_buffer);
+                                             ide_xfer_count(ide), ide->sector_buffer);
                 } else
                     ret = 0;
 
@@ -2774,11 +2934,7 @@ ide_callback(void *priv)
                 ide_log("IDE %i: DMA read aborted (SPECIFY failed)\n", ide->channel);
                 err = IDNF_ERR;
             } else {
-                ide->sector_pos = 0;
-                if (ide->tf->secount)
-                    ide->sector_pos = ide->tf->secount;
-                else
-                    ide->sector_pos = 256;
+                ide->sector_pos = ide_xfer_count(ide);
 
                 ide->tf->pos = 0;
 
@@ -2839,7 +2995,7 @@ ide_callback(void *priv)
                     ide->sector_pos      = 0;
                     if (!ide_async_read_finish(ide, &ret))
                         ret = hdd_image_read(ide->hdd_num, ide_get_sector(ide),
-                                             ide->tf->secount ? ide->tf->secount : 256, ide->sector_buffer);
+                                             ide_xfer_count(ide), ide->sector_buffer);
                 } else {
                     ret = 0;
                 }
@@ -2877,8 +3033,7 @@ ide_callback(void *priv)
                 ui_sb_update_icon_write(SB_HDD | hdd[ide->hdd_num].bus_type, 1);
                 ret = hdd_image_write(ide->hdd_num, ide_get_sector(ide), 1, (uint8_t *) ide->buffer);
                 ide_irq_raise(ide);
-                ide->tf->secount--;
-                if (ide->tf->secount) {
+                if (ide_xfer_dec(ide)) {
                     ide->tf->atastat = DRQ_STAT | DRDY_STAT | DSC_STAT;
                     ide->tf->pos     = 0;
                     ide_next_sector(ide);
@@ -2905,10 +3060,7 @@ ide_callback(void *priv)
                 err = IDNF_ERR;
             } else {
                 if (!ide_boards[ide->board]->force_ata3 && bm->dma) {
-                    if (ide->tf->secount)
-                        ide->sector_pos = ide->tf->secount;
-                    else
-                        ide->sector_pos = 256;
+                    ide->sector_pos = ide_xfer_count(ide);
 
                     ret = bm->dma(ide->sector_buffer, ide->sector_pos * 512, 0, 1, bm->priv);
 
@@ -2958,12 +3110,11 @@ ide_callback(void *priv)
             else {
                 ret = hdd_image_write(ide->hdd_num, ide_get_sector(ide), 1, (uint8_t *) ide->buffer);
                 ide->blockcount++;
-                if (ide->blockcount >= ide->blocksize || ide->tf->secount == 1) {
+                if (ide->blockcount >= ide->blocksize || ide_xfer_count(ide) == 1) {
                     ide->blockcount = 0;
                     ide_irq_raise(ide);
                 }
-                ide->tf->secount--;
-                if (ide->tf->secount) {
+                if (ide_xfer_dec(ide)) {
                     ide->tf->atastat = DRQ_STAT | DRDY_STAT | DSC_STAT;
                     ide->tf->pos     = 0;
                     ide_next_sector(ide);
@@ -3063,10 +3214,18 @@ ide_callback(void *priv)
 
         case WIN_READ_NATIVE_MAX:
             if (ide->type == IDE_HDD) {
-                int snum = hdd[ide->hdd_num].spt;
-                snum *= hdd[ide->hdd_num].hpc;
-                snum *= hdd[ide->hdd_num].tracks;
-                ide_set_sector(ide, snum - 1);
+                /* Beige: the 64-bit size (the int overflowed past 2^31). EXT:
+                   LBA 23:0 in the registers, 47:24 in their previous content;
+                   28-bit: at most 0FFFFFFFh (ATA-6). */
+                uint64_t snum = ide_hd_sectors(ide) - 1;
+                if (ide->ext) {
+                    ide->tf->sector   = snum & 0xff;
+                    ide->tf->cylinder = (snum >> 8) & 0xffff;
+                    ide->hob[2]       = (snum >> 24) & 0xff;
+                    ide->hob[3]       = (snum >> 32) & 0xff;
+                    ide->hob[4]       = (snum >> 40) & 0xff;
+                } else
+                    ide_set_sector(ide, (snum > 0x0fffffffULL) ? 0x0fffffff : snum);
                 ide->tf->atastat = DRDY_STAT | DSC_STAT;
                 ide_irq_raise(ide);
             } else

@@ -131,6 +131,9 @@ typedef struct dp8390_t {
     uint8_t  num_coll;      /* 05h read  ; number-of-collisions reg */
     uint16_t tx_bytes;      /* 05,06h write ; transmit byte-count reg */
     uint8_t  fifo;          /* 06h read  ; FIFO */
+    uint8_t  lb_fifo[8];    /* Beige: the receive FIFO after a loopback */
+    uint8_t  lb_fifo_pos;   /* Beige: its read pointer */
+    uint8_t  powered_down;  /* Beige: network interface off (RTL8019AS PWRDN) */
     uint16_t remote_dma;    /* 08,09h read ; current remote DMA addr */
     uint16_t remote_start;  /* 08,09h write ; remote start address reg */
     uint16_t remote_bytes;  /* 0a,0bh write ; remote byte-count reg */

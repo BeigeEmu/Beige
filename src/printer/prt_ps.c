@@ -25,6 +25,7 @@
 #include <beige/device.h>
 #include <beige/timer.h>
 #include <beige/lpt.h>
+#include <beige/prt_1284.h>
 #include <beige/pit.h>
 #include <beige/path.h>
 #include <beige/plat.h>
@@ -81,6 +82,8 @@ typedef struct ps_t {
     int         lang;
 
     size_t      buffer_pos;
+
+    ieee1284_t *p1284; /* Beige: IEEE 1284 Device ID, when configured */
 } ps_t;
 
 typedef struct gsapi_revision_s {
@@ -292,6 +295,8 @@ ps_write_data(uint8_t val, void *priv)
         return;
 
     dev->data = val;
+    if (dev->p1284 != NULL)
+        ieee1284_write_data(dev->p1284, val);
 }
 
 static int
@@ -450,6 +455,12 @@ ps_write_ctrl(uint8_t val, void *priv)
     if (dev == NULL)
         return;
 
+    /* Beige: IEEE 1284 negotiation and Device ID transfers are not printing. */
+    if ((dev->p1284 != NULL) && ieee1284_write_ctrl(dev->p1284, val)) {
+        dev->ctrl = val;
+        return;
+    }
+
     dev->autofeed = val & 0x02 ? true : false;
 
     if (val & 0x08)
@@ -488,6 +499,9 @@ ps_read_status(void *priv)
     const ps_t   *dev = (ps_t *) priv;
     uint8_t       ret = 0x9f;
 
+    if ((dev->p1284 != NULL) && ieee1284_read_status(dev->p1284, &ret))
+        return ret;
+
     if (!dev->ack)
         ret |= 0x40;
 
@@ -505,6 +519,13 @@ ps_init(const device_t *info)
 
     dev->lpt  = lpt_attach(ps_write_data, ps_write_ctrl, ps_strobe, ps_read_status, NULL, NULL, NULL, dev);
     dev->lang = device_get_config_int("language");
+
+    /* Beige: the IEEE 1284 Device ID, for Windows' printer detection. */
+    if (device_get_config_int("ieee1284")) {
+        dev->p1284 = (ieee1284_t *) calloc(1, sizeof(ieee1284_t));
+        ieee1284_init(dev->p1284, "MFG:Generic;CMD:POSTSCRIPT;MDL:PostScript Printer;CLS:PRINTER;"
+                                  "DES:Generic PostScript Printer;");
+    }
 
     if (dev->lang != LANG_RAW) {
         /* Try loading the DLL. */
@@ -560,6 +581,14 @@ pcl_init(const device_t *info)
 
     dev->lpt  = lpt_attach(ps_write_data, ps_write_ctrl, ps_strobe, ps_read_status, NULL, NULL, NULL, dev);
     dev->lang = device_get_config_int("language");
+
+    /* Beige: the IEEE 1284 Device ID, for Windows' printer detection: a PCL 5e
+       LaserJet. */
+    if (device_get_config_int("ieee1284")) {
+        dev->p1284 = (ieee1284_t *) calloc(1, sizeof(ieee1284_t));
+        ieee1284_init(dev->p1284, "MFG:Hewlett-Packard;CMD:PJL,PCL;MDL:HP LaserJet 4;CLS:PRINTER;"
+                                  "DES:Hewlett-Packard LaserJet 4;");
+    }
 
     if (dev->lang != LANG_RAW) {
         /* Try loading the DLL. */
@@ -623,6 +652,7 @@ ps_close(void *priv)
     timer_disable(&dev->pulse_timer);
     timer_disable(&dev->timeout_timer);
 
+    free(dev->p1284);
     free(dev);
 }
 
@@ -641,6 +671,17 @@ static const device_config_t lpt_prt_ps_config[] = {
             { .description = "PDF (PostScript)", .value = LANG_PS  },
             { .description = ""                                    }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "ieee1284",
+        .description    = "IEEE 1284 Device ID",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }
@@ -665,6 +706,17 @@ static const device_config_t lpt_prt_pcl_config[] = {
             { .description = "PDF (PCL 6)",  .value = LANG_PCL_6  },
             { .description = ""                                   }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "ieee1284",
+        .description    = "IEEE 1284 Device ID",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }
