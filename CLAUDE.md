@@ -782,6 +782,24 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `.build-number` to B+1, keep the release's packages and notes in `F:\Claude\Beige\Versions\`
   (one per release, never overwritten) and stage its exes in the rigs.
   `tools/make-release.sh N` still makes a local Windows-only release.
+- Datasheet "shared gaps" (2026-11-02; `F:\Claude\Beige\Info\Datasheet review - Beige.md`). New
+  options, all off/old behaviour by default: `[Machine] cpu_pentium_f00f` (LOCK CMPXCHG8B reg hangs
+  the bus, `cpu_bus_hung`; Intel Pentium/MMX/OverDrives only), the serial mice's "pnp" (PnP COM ID,
+  DSR follows DTR; `beige/serial_pnp.h`, shared with `modem_pnp_string()`), the printers' IEEE 1284
+  Device ID (`prt_1284.c`), the GUS's 16-bit daughter card (`daughter`, `codec_base/irq/dma`), the
+  AZT2316R's `codec` (CS4231 3, AD1845 9). New devices: write-back Enhanced Am486/Am5x86 families,
+  PPro 512 KB/1 MB (619h), PII Xeon 512 KB/2 MB, Cx486SLC/e (Cyrix SMM) / SLC2 / DLC2 / SRx / DRx,
+  i386DX B1; `fdc_at_i82078`; RTL8139A/B/C; PRO/100 GD82551ER (last in its table); AC'97 AD1881A,
+  AD1885, AD1886A, AD1980, AD1981A/B, YMF743, YMF753. `cpu_flags` (uint8_t) is full: the `CPU_L2_*`
+  flags give CPUID leaf 2's L2 descriptor (`cpu_l2_descriptor()`); widen it before adding a flag.
+  ATA 48-bit LBA only on disks over 2^28 sectors behind a bus-master controller. svga's
+  `dac_render_post(svga, memaddr)` runs after `render` per line (TVP3026 colour key, Bt48x
+  signature analysis). Voodoo3 3500 TV: SAA7114/Bt869 stubs on its I2C (`vid_tv_i2c.c`), video-in
+  registers kept but no capture (so Bob, which follows the captured field, changes nothing yet).
+  Left open on purpose (no datasheet answer, or too invasive): M1543C DDMA (73h layout) and CAh beep,
+  PIIX4E/VIA memory traps, 450GX second PCI bridge, OHCI legacy 60h/64h, 80186 chip-select waits,
+  IBTS/XBTS, 82078 FORMAT AND WRITE, Mach64 YUV9, Banshee YUV411, P9100 buffer 1, S3 LPB, CL V-Port,
+  Olivetti EGC, AD1887/YMF752, Headland CR3 and BIOS-written bank layouts.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
