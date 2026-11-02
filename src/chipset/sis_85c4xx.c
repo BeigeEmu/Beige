@@ -602,7 +602,15 @@ sis_85c4xx_out(uint16_t port, uint8_t val, void *priv)
                         break;
 
                     case 0x01:
-                        cpu_cache_ext_enabled = ((val & 0x84) == 0x84);
+                        /*
+                           Bit 7 enables the cache; the 85C460/471 also have a cache on/off bit 2
+                           (85C471 datasheet, p. 24), which on the 85C401/402 is DRAM interleave
+                           (85C401/402 datasheet, p. 13).
+                         */
+                        if (dev->reg_base == 0x60)
+                            cpu_cache_ext_enabled = !!(val & 0x80);
+                        else
+                            cpu_cache_ext_enabled = ((val & 0x84) == 0x84);
                         cpu_update_waitstates();
                         break;
 
@@ -635,13 +643,13 @@ sis_85c4xx_out(uint16_t port, uint8_t val, void *priv)
                                 case 0x00:
                                      bus_clk = 7159091.0;
                                      break;
-                                case 0x02:
+                                case 0x20:
                                      bus_clk = cpu_busspeed / 10.0;
                                      break;
-                                case 0x04:
+                                case 0x40:
                                      bus_clk = cpu_busspeed / 8.0;
                                      break;
-                                case 0x06:
+                                case 0x60:
                                      bus_clk = cpu_busspeed / 6.0;
                                      break;
                                 case 0x80:
