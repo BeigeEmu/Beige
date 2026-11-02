@@ -38,8 +38,8 @@
 #define EXTENDED_GRANULARITY_ENABLED (dev->regs[0x2c] & 0x01)
 #define GRANULARITY_RECALC           ((dev->regs[0x2e] & (1 << (i + 8))) ? ((dev->regs[0x2e] & (1 << i)) ? RO_SHADOW : RW_SHADOW) : DISABLED_SHADOW)
 
-/* R/W operator for the Video RAM region */
-#define DETERMINE_VIDEO_RAM_WRITE_ACCESS ((dev->regs[0x22] & (0x08 << 8)) ? RW_SHADOW : RO_SHADOW)
+/* R/W operator for the Video RAM region: bit 11 (VRO) set = read-only (82335 datasheet, p. 20-21) */
+#define DETERMINE_VIDEO_RAM_WRITE_ACCESS ((dev->regs[0x22] & (0x08 << 8)) ? RO_SHADOW : RW_SHADOW)
 
 /* Base System 512/640KB switch */
 #define ENABLE_TOP_128KB  (MEM_READ_INTERNAL | MEM_WRITE_INTERNAL)
@@ -89,9 +89,9 @@ intel_82335_write(uint16_t addr, uint16_t val, void *priv)
     uint32_t       rc1_remap = 0;
     uint32_t       rc2_remap = 0;
 
-    dev->regs[addr] = val;
-
+    /* Once LOCK is set, the registers can't be written until a reset (82335 datasheet, p. 21-22). */
     if (!dev->cfg_locked) {
+        dev->regs[addr] = val;
 
         intel_82335_log("Register %02x: Write %04x\n", addr, val);
 
@@ -142,10 +142,10 @@ intel_82335_write(uint16_t addr, uint16_t val, void *priv)
             default:
                 break;
         }
-    }
 
-    /* Unlock/Lock configuration registers */
-    dev->cfg_locked = LOCK_STATUS;
+        /* Lock the configuration registers */
+        dev->cfg_locked = LOCK_STATUS;
+    }
 }
 
 static uint16_t
