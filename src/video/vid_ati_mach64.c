@@ -3880,6 +3880,12 @@ mach64gtb_init(const device_t *info)
         mach64->pci_id         = 0x4756;
         mach64->config_chip_id = 0x9a004756;
         mach64->fixed_io       = device_get_config_hex16("fixed_io") & 0xff00;
+        if (info->flags & DEVICE_AGP) {
+            /* Beige: the AGP Rage IIC, "GW" (0x4757), on boards' AGP buses */
+            mach64->pci_id         = 0x4757;
+            mach64->config_chip_id = 0x9a000000 | 0x4757;
+            mach64->fixed_io       = 0;
+        }
     }
     mach64->dac_cntl                      = 1 << 16;      /*Internal 24-bit DAC*/
     mach64->config_stat0                  = 5 | (1 << 4); /* CFG_MEM_TYPE 5, SGRAM on the GT-B, and the CFG_VGA_EN strap */
@@ -4866,6 +4872,20 @@ const device_t mach64gtb_onboard_device = {
     .internal_name = "mach64_rage2p_onboard",
     .flags         = DEVICE_PCI,
     .local         = MACH64_GTB | MACH64_FLAG_ONBOARD,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = NULL,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64gtb_onboard_config
+};
+
+const device_t mach64rage2c_agp_onboard_device = {
+    .name          = "ATI 3D Rage IIC AGP (On-Board)",
+    .internal_name = "mach64_rage2c_agp_onboard",
+    .flags         = DEVICE_AGP,
+    .local         = MACH64_GTB | MACH64_FLAG_RAGE2C | MACH64_FLAG_ONBOARD,
     .init          = mach64gtb_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
