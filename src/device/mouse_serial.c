@@ -26,6 +26,8 @@
 #include <beige/device.h>
 #include <beige/timer.h>
 #include <beige/serial.h>
+#include <beige/serial_pnp.h>
+#include <beige/char.h>
 #include <beige/mouse.h>
 #include <beige/plat.h>
 #include <beige/version.h>
@@ -79,6 +81,7 @@ typedef struct mouse_t {
     uint8_t id_len;
     uint8_t buf_pos;
     uint8_t rev;
+    uint8_t pnp; /* Beige: sends a PnP COM ID after its own, DSR follows DTR */
 
     int8_t type; /* type of this device */
     int8_t port;
@@ -834,6 +837,61 @@ ltsermouse_write(UNUSED(struct serial_s *serial), void *priv, uint8_t data)
     }
 }
 
+/* Beige: a Plug and Play COM device echoes DTR on DSR (PnP External COM
+   Device Specification 2.3 a): the COM enumerator gives up on a port whose
+   DSR stays low. */
+static void
+sermouse_dtr(UNUSED(struct serial_s *serial), int status, void *priv)
+{
+    mouse_t *dev = (mouse_t *) priv;
+
+    serial_port_set_line(dev->serial, CHAR_COM_DSR, status);
+}
+
+/* Beige: the PnP COM ID after the mouse's own ID (its "Other ID"), 6-bit
+   as a mouse-compatible device's must be (3.1), with the generic Microsoft
+   IDs Windows' MSMOUSE.INF knows as its compatible ID. */
+static void
+sermouse_pnp_id(mouse_t *dev)
+{
+    const char *id;
+    const char *name;
+    uint8_t     other[16];
+    int         n;
+
+    switch (dev->type) {
+        case MOUSE_TYPE_MICROSOFT:
+            id   = "PNP0F01";
+            name = "Microsoft Serial Mouse";
+            break;
+        case MOUSE_TYPE_MS3BUTTON:
+            id   = "PNP0F0C";
+            name = "3-Button Serial Mouse";
+            break;
+        case MOUSE_TYPE_MSWHEEL:
+            id   = "PNP0F0C";
+            name = "Serial Wheel Mouse";
+            break;
+        case MOUSE_TYPE_LOGITECH:
+        case MOUSE_TYPE_LT3BUTTON:
+            id   = "PNP0F08";
+            name = "Logitech Serial Mouse";
+            break;
+        case MOUSE_TYPE_MSBPOINT:
+            id   = "PNP0F09";
+            name = "Microsoft BallPoint";
+            break;
+        default:
+            return;
+    }
+
+    memcpy(other, dev->id, dev->id_len);
+    n = serial_pnp_string((char *) dev->id, sizeof(dev->id), (const char *) other, dev->id_len,
+                          id, "MOUSE", id, name, 1);
+    if (n > 0)
+        dev->id_len = n;
+}
+
 /* Callback from serial driver: RTS was toggled. */
 static void
 sermouse_callback(UNUSED(struct serial_s *serial), void *priv)
@@ -940,6 +998,13 @@ sermouse_init(const device_t *info)
         }
     }
 
+    dev->pnp = 0;
+    if ((info->local == 0) || (info->local == 1) || (info->local == MOUSE_TYPE_MSBPOINT)) {
+        dev->pnp = device_get_config_int("pnp");
+        if (dev->pnp)
+            sermouse_pnp_id(dev);
+    }
+
     dev->port = (info->local == MOUSE_TYPE_MSYSTEMSB) ? (SERIAL_MAX - 1) : device_get_config_int("port");
 
     /* Attach a serial port to the mouse. */
@@ -949,6 +1014,8 @@ sermouse_init(const device_t *info)
 
     dev->serial = serial_attach_ex(dev->port, rcr_callback, dev_write,
                                    transmit_period_callback, NULL, dev);
+    if (dev->pnp)
+        serial_attach_dtr(dev->port, sermouse_dtr, dev);
 
     mouse_serial_log("%s: port=COM%d\n", dev->name, dev->port + 1);
 
@@ -982,6 +1049,21 @@ sermouse_init(const device_t *info)
             { .description = "COM4", .value = 3 }, \
             { .description = ""                 }  \
         },                                         \
+        .bios           = { { 0 } }                \
+    }
+
+/* Beige: off by default, so a machine's mouse stays the legacy one
+   Windows already found. */
+#define SERMOUSE_PNP_CONFIG                        \
+    {                                              \
+        .name           = "pnp",                   \
+        .description    = "Plug and Play ID",      \
+        .type           = CONFIG_BINARY,           \
+        .default_string = NULL,                    \
+        .default_int    = 0,                       \
+        .file_filter    = NULL,                    \
+        .spinner        = { 0 },                   \
+        .selection      = { { 0 } },               \
         .bios           = { { 0 } }                \
     }
 
@@ -1109,6 +1191,7 @@ static const device_config_t mssermouse_config[] = {
         },
         .bios           = { { 0 } }
     },
+    SERMOUSE_PNP_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -1116,6 +1199,7 @@ static const device_config_t mssermouse_config[] = {
 static const device_config_t msballpoint_config[] = {
     // clang-format off
     SERMOUSE_PORT_CONFIG_COMMON,
+    SERMOUSE_PNP_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -1183,6 +1267,7 @@ static const device_config_t ltsermouse_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    SERMOUSE_PNP_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };

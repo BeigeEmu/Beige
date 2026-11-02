@@ -239,6 +239,11 @@ extern ser_port_t *serial_attach_ex_2(int port,
                                   void (*dtr_callback)(struct serial_s *serial, int status, void *priv),
                                   void *priv);
 
+/* Beige: DTR changes too, for a device attached with serial_attach_ex(). */
+extern void serial_attach_dtr(int port,
+                              void (*dtr_callback)(struct serial_s *serial, int status, void *priv),
+                              void *priv);
+
 #define serial_attach(port, rcr_callback, dev_write, priv) \
         serial_attach_ex(port, rcr_callback, dev_write, NULL, NULL, priv);
 

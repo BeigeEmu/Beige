@@ -68,6 +68,7 @@
 #include <beige/snd_mic.h>
 #include <beige/thread.h>
 #include <beige/char_modem.h>
+#include <beige/serial_pnp.h>
 
 #ifdef ENABLE_CHAR_MODEM_LOG
 int char_modem_do_log = ENABLE_CHAR_MODEM_LOG;
@@ -2439,20 +2440,11 @@ modem_arg(const char **p)
 static int
 modem_pnp_string(const modem_t *dev, char *buf, size_t size)
 {
-    unsigned sum = 0;
-    int      n;
-
     if (dev->model->pnp_id == NULL)
         return 0;
-    n = snprintf(buf, size, "(%c%c%s\\\\MODEM\\\\%s", 0x01, 0x24, dev->model->pnp_id,
-                 dev->model->pnp_name ? dev->model->pnp_name : "");
-    if ((n < 0) || ((size_t) (n + 4) > size))
-        return 0;
-    for (int i = 0; i < n; i++)
-        sum += (uint8_t) buf[i];
-    sum += ')';
-    n += snprintf(buf + n, size - n, "%02X)", sum & 0xff);
-    return n;
+    /* Beige: the string is serial_pnp.h's, shared with the serial mice. */
+    return serial_pnp_string(buf, size, NULL, 0, dev->model->pnp_id, "MODEM", NULL,
+                             dev->model->pnp_name, 0);
 }
 
 /* The `ATIn` responses.  Every one of these is load-bearing: this is how the

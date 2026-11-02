@@ -89,6 +89,20 @@ serial_attach_ex(int port,
     return (com_ports[port].chip != NULL) ? &com_ports[port] : NULL;
 }
 
+/* Beige: DTR changes too, for a device attached with serial_attach_ex()
+   (which has no DTR callback); only for the device that holds the port. */
+void
+serial_attach_dtr(int port,
+                  void (*dtr_callback)(struct serial_s *serial, int status, void *priv),
+                  void *priv)
+{
+    if ((port < 0) || (port >= SERIAL_MAX) || (serial_devices[port].priv != priv))
+        return;
+
+    serial_devices[port].dtr_callback = dtr_callback;
+    serial_device_attach(port);
+}
+
 ser_port_t *
 serial_attach_ex_2(int port,
                    void (*rcr_callback)(struct serial_s *serial, void *priv),
