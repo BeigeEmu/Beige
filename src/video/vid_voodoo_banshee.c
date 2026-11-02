@@ -39,6 +39,7 @@
 #include <beige/video.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
+#include <beige/vid_tv_i2c.h>
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
@@ -160,7 +161,15 @@ typedef struct banshee_t {
 
     bool chroma_key_enabled;
 
+    /* Beige: video-in / TV-out registers, held; no VMI capture or TV-out timing is emulated */
+    uint32_t vidInFormat;
+    uint32_t vidTvOutBlankHCount, vidTvOutBlankVCount;
+    uint32_t vidInXDecimDeltas, vidInDecimInitErrs, vidInYDecimDeltas;
+    uint32_t vidPixelBufThold;
+    uint32_t vidInAddr[3], vidInStride;
+
     void *i2c, *i2c_ddc, *ddc;
+    void *saa7114, *bt868; /* Beige: the 3500 TV's decoder and encoder (stubs) */
 } banshee_t;
 
 enum {
@@ -192,9 +201,17 @@ enum {
     Video_hwCurLoc                     = 0x64,
     Video_hwCurC0                      = 0x68,
     Video_hwCurC1                      = 0x6c,
+    Video_vidTvOutBlankVCount          = 0x3c, /* Voodoo3 */
+    Video_vidInFormat                  = 0x70,
+    Video_vidInStatus                  = 0x74, /* Banshee: vidInStatus (read only); Voodoo3: vidTvOutBlankHCount */
     Video_vidSerialParallelPort        = 0x78,
+    Video_vidInXDecimDeltas            = 0x7c,
+    Video_vidInDecimInitErrs           = 0x80,
+    Video_vidInYDecimDeltas            = 0x84,
+    Video_vidPixelBufThold             = 0x88,
     Video_vidChromaKeyMin              = 0x8c,
     Video_vidChromaKeyMax              = 0x90,
+    Video_vidCurrentLine               = 0x94, /* Voodoo3: vidInStatusCurrentLine */
     Video_vidScreenSize                = 0x98,
     Video_vidOverlayStartCoords        = 0x9c,
     Video_vidOverlayEndScreenCoords    = 0xa0,
@@ -204,7 +221,29 @@ enum {
     Video_vidOverlayDvdyOffset         = 0xe0,
     Video_vidDesktopStartAddr          = 0xe4,
     Video_vidDesktopOverlayStride      = 0xe8,
+    Video_vidInAddr0                   = 0xec,
+    Video_vidInAddr1                   = 0xf0,
+    Video_vidInAddr2                   = 0xf4,
+    Video_vidInStride                  = 0xf8,
+    Video_vidCurrOverlayStartAddr      = 0xfc,
 };
+
+/* Beige: vidInStatus (Banshee 0x74 bits 2:0, Voodoo3 0x94 bits 18:16): the
+   buffer VMI last finished (3 = none ready yet) and that frame's field (1 = even).
+   No VMI device delivers frames, so it always says none ready, odd field. */
+#define VIDIN_STATUS_NONE_READY 3
+
+static inline int
+banshee_vidin_field_even(UNUSED(const banshee_t *banshee))
+{
+    return 0;
+}
+
+static inline uint32_t
+banshee_vidin_status(const banshee_t *banshee)
+{
+    return VIDIN_STATUS_NONE_READY | (banshee_vidin_field_even(banshee) << 2);
+}
 
 enum {
     cmdBaseAddr0  = 0x20,
@@ -264,6 +303,7 @@ enum {
 #define VIDPROCCFG_OVERLAY_TILE             (1 << 25)
 #define VIDPROCCFG_2X_MODE                  (1 << 26)
 #define VIDPROCCFG_HWCURSOR_ENA             (1 << 27)
+#define VIDPROCCFG_BOB_DEINTERLACE          (1u << 31)
 
 #define OVERLAY_FMT_565                     (1)
 #define OVERLAY_FMT_YUYV422                 (5)
@@ -961,6 +1001,38 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
             banshee->vidChromaKeyMax = val;
             break;
 
+        /* Beige: video-in / TV-out registers, held */
+        case Video_vidTvOutBlankVCount:
+            banshee->vidTvOutBlankVCount = val;
+            break;
+        case Video_vidInFormat:
+            banshee->vidInFormat = val;
+            break;
+        case Video_vidInStatus: /* read only on the Banshee */
+            if (banshee->type != TYPE_BANSHEE)
+                banshee->vidTvOutBlankHCount = val;
+            break;
+        case Video_vidInXDecimDeltas:
+            banshee->vidInXDecimDeltas = val;
+            break;
+        case Video_vidInDecimInitErrs:
+            banshee->vidInDecimInitErrs = val;
+            break;
+        case Video_vidInYDecimDeltas:
+            banshee->vidInYDecimDeltas = val;
+            break;
+        case Video_vidPixelBufThold:
+            banshee->vidPixelBufThold = val & 0x3ffff;
+            break;
+        case Video_vidInAddr0:
+        case Video_vidInAddr1:
+        case Video_vidInAddr2:
+            banshee->vidInAddr[((addr & 0xff) - Video_vidInAddr0) >> 2] = val & 0xffffff;
+            break;
+        case Video_vidInStride:
+            banshee->vidInStride = val & 0x7fff;
+            break;
+
         case Video_vidScreenSize:
             banshee->vidScreenSize = val;
             voodoo->h_disp         = (val & 0xfff) + 1;
@@ -1236,6 +1308,49 @@ banshee_ext_inl(uint16_t addr, void *priv)
         case Video_vidChromaKeyMax:
             ret = banshee->vidChromaKeyMax;
             break;
+
+        /* Beige: video-in / TV-out registers */
+        case Video_vidTvOutBlankVCount:
+            ret = banshee->vidTvOutBlankVCount;
+            break;
+        case Video_vidInFormat:
+            ret = banshee->vidInFormat;
+            break;
+        case Video_vidInStatus:
+            if (banshee->type == TYPE_BANSHEE)
+                ret = banshee_vidin_status(banshee);
+            else
+                ret = banshee->vidTvOutBlankHCount;
+            break;
+        case Video_vidInXDecimDeltas:
+            ret = banshee->vidInXDecimDeltas;
+            break;
+        case Video_vidInDecimInitErrs:
+            ret = banshee->vidInDecimInitErrs;
+            break;
+        case Video_vidInYDecimDeltas:
+            ret = banshee->vidInYDecimDeltas;
+            break;
+        case Video_vidPixelBufThold:
+            ret = banshee->vidPixelBufThold;
+            break;
+        case Video_vidCurrentLine:
+            ret = svga->vc & 0x7ff;
+            if (banshee->type != TYPE_BANSHEE)
+                ret |= banshee_vidin_status(banshee) << 16;
+            break;
+        case Video_vidInAddr0:
+        case Video_vidInAddr1:
+        case Video_vidInAddr2:
+            ret = banshee->vidInAddr[((addr & 0xff) - Video_vidInAddr0) >> 2];
+            break;
+        case Video_vidInStride:
+            ret = banshee->vidInStride;
+            break;
+        case Video_vidCurrOverlayStartAddr:
+            ret = svga->overlay.addr & 0xffffff;
+            break;
+
         case Video_vidScreenSize:
             ret = banshee->vidScreenSize;
             break;
@@ -3028,7 +3143,16 @@ banshee_vsync_callback(svga_t *svga)
     } else
         thread_release_mutex(voodoo->swap_mutex);
 
+    /* Beige: with vertical scaling the scaler starts at the initial dvdy offset
+       (vidOverlayDvdyOffset, 0.19; src_y is 0.20). Bob deinterlacing (vidProcCfg
+       bit 31) adds 0.5 to it while the even field is shown -- the field VMI last delivered, and with no VMI device the
+       video-in status stays on odd, so Bob adds nothing here */
     voodoo->overlay.src_y = 0;
+    if (banshee->vidProcCfg & VIDPROCCFG_V_SCALE_ENABLE) {
+        voodoo->overlay.src_y = (voodoo->overlay.vidOverlayDvdyOffset & 0x7ffff) << 1;
+        if ((banshee->vidProcCfg & VIDPROCCFG_BOB_DEINTERLACE) && banshee_vidin_field_even(banshee))
+            voodoo->overlay.src_y += 1 << 19;
+    }
     banshee->desktop_addr = banshee->vidDesktopStartAddr;
     banshee->desktop_y    = 0;
 }
@@ -3492,6 +3616,13 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
     banshee->i2c_ddc = i2c_gpio_init("ddc_voodoo_banshee");
     banshee->ddc     = ddc_init(i2c_gpio_get_bus(banshee->i2c_ddc));
 
+    /* Beige: the 3500 TV's SAA7114 video decoder and Bt869 TV encoder on the
+       I2C port (vidSerialParallelPort), so its drivers find them */
+    if ((type == TYPE_V3_3500) || (type == TYPE_V3_3500_COMPAQ) || (type == TYPE_V3_3500_SI)) {
+        banshee->saa7114 = saa7114_init(i2c_gpio_get_bus(banshee->i2c), SAA7114_I2C_ADDR);
+        banshee->bt868   = bt868_init(i2c_gpio_get_bus(banshee->i2c), BT868_I2C_ADDR, BT868_ID_BT869);
+    }
+
     banshee->svga.conv_16to32 = banshee_conv_16to32;
 
     switch (type) {
@@ -3707,6 +3838,10 @@ banshee_close(void *priv)
     voodoo_card_close(banshee->voodoo);
     svga_close(&banshee->svga);
     ddc_close(banshee->ddc);
+    if (banshee->saa7114)
+        saa7114_close(banshee->saa7114);
+    if (banshee->bt868)
+        bt868_close(banshee->bt868);
     i2c_gpio_close(banshee->i2c_ddc);
     i2c_gpio_close(banshee->i2c);
 

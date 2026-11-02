@@ -56,6 +56,9 @@ add_library(vid OBJECT
     vid_ddc.c
     vid_ddc_edid_custom.c
 
+    # I2C TV decoder/encoder register stubs (Voodoo3 3500 TV)
+    vid_tv_i2c.c
+
     # CARDS start here
 
     # CGA / Super CGA
