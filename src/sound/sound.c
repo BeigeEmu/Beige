@@ -270,6 +270,7 @@ static const SOUND_CARD sound_cards[] = {
     { &ad1881_device                },
     { &ad1881a_device               }, /* Beige */
     { &ad1885_device                },
+    { &ad1887_device                },
     { &ad1886a_device               },
     { &ad1980_device                },
     { &ad1981a_device               },

@@ -58,6 +58,7 @@ add_library(vid OBJECT
 
     # I2C TV decoder/encoder register stubs (Voodoo3 3500 TV)
     vid_tv_i2c.c
+    vid_vinput.c
 
     # CARDS start here
 

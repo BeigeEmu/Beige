@@ -6,15 +6,23 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          Register stubs of the I2C TV chips of TV-in/TV-out boards
- *          (the Voodoo3 3500 TV's): enough for drivers to find them.
- *          Nothing is captured or encoded.
+ *          The I2C TV chips of TV-in/TV-out boards (the Voodoo3 3500
+ *          TV's): register stubs, enough for drivers to find them, and
+ *          the decoder's output of the card's video input source.
  *
  *          Philips SAA7114 video decoder (datasheet rev 03, 2006):
  *          slave 42h/43h, a subaddress byte then data, auto-increment;
  *          00h chip version (read only), 1Fh decoder status (read only),
- *          60h-62h slicer status (read only). With no video source the
- *          status says both loops unlocked, not ready for capture.
+ *          60h-62h slicer status, 8Fh scaler status (read only). With no
+ *          video source the status says both loops unlocked, not ready
+ *          for capture; with one, interlaced, locked, ready for capture,
+ *          50 or 60 Hz as the source is. Its image port gives the field
+ *          scaled to the active task's output window (task A 9Ch-9Fh if
+ *          80h TEA, else task B CCh-CFh if TEB; the whole 720-pixel field
+ *          when neither is set), in the byte order 85h ISWP says. The
+ *          scaler takes the whole active field: the input window offsets
+ *          (94h-9Bh), the FIR filters and the colour controls are kept
+ *          but not applied.
  *
  *          Conexant Bt868/Bt869 video encoder (100123B, Sep 2000):
  *          slave 88h/89h, write-only registers by subaddress; a read
@@ -34,6 +42,7 @@
 #include <beige/beige.h>
 #include <beige/i2c.h>
 #include <beige/plat_unused.h>
+#include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
 
 #ifdef ENABLE_TV_I2C_LOG
@@ -63,6 +72,8 @@ typedef struct saa7114_t {
     uint8_t sub;
     uint8_t sub_pending; /* next write byte is the subaddress */
     uint8_t id_index;
+
+    vinput_t *src; /* Beige: the card's video input, NULL for none */
 } saa7114_t;
 
 /* Register 00h's low nibble, indexed by the last value written to 00h:
@@ -78,8 +89,14 @@ saa7114_reg_read(saa7114_t *dev, uint8_t reg)
     switch (reg) {
         case 0x00: /* chip version CV3-CV0 in 7:4 */
             return 0x10 | saa7114_id_nibbles[dev->id_index & 0x0f];
-        case 0x1f: /* decoder status: HLVLN (loops unlocked), not ready for capture */
-            return 0x40;
+        case 0x1f: /* decoder status */
+            if (!dev->src) /* HLVLN (loops unlocked), not ready for capture */
+                return 0x40;
+            /* INTL, loops locked (HLVLN/HLCK 0), FIDT 60 Hz, RDCAP/CODE */
+            return 0x81 | (vinput_is_pal(dev->src) ? 0x00 : 0x20);
+        case 0x8f: /* scaler status: PRDON copies DPROG (88h bit 4); FIDSCI/FIDSCO the field */
+            return ((dev->regs[0x88] & 0x10) >> 1) |
+                   ((dev->src && vinput_field(dev->src)) ? 0x03 : 0x00);
         case 0x60: /* slicer status bytes: nothing sliced */
         case 0x61:
         case 0x62:
@@ -124,7 +141,7 @@ saa7114_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
     tv_i2c_log("SAA7114: write(%02X, %02X)\n", dev->sub, data);
     if (dev->sub == 0x00)
         dev->id_index = data;
-    else if ((dev->sub != 0x1f) && ((dev->sub < 0x60) || (dev->sub > 0x62)))
+    else if ((dev->sub != 0x1f) && (dev->sub != 0x8f) && ((dev->sub < 0x60) || (dev->sub > 0x62)))
         dev->regs[dev->sub] = data;
     dev->sub++;
     return 1;
@@ -148,6 +165,85 @@ saa7114_init(void *i2c, uint8_t addr)
     i2c_sethandler(dev->i2c, dev->addr, 1, saa7114_start, saa7114_read, saa7114_write, saa7114_stop, dev);
 
     return dev;
+}
+
+void
+saa7114_set_source(void *priv, vinput_t *src)
+{
+    saa7114_t *dev = (saa7114_t *) priv;
+
+    dev->src = src;
+}
+
+/* The active task's register set: 90h (A) or C0h (B); 0 for none. */
+static uint8_t
+saa7114_task(const saa7114_t *dev)
+{
+    if (dev->regs[0x80] & 0x10)
+        return 0x90;
+    if (dev->regs[0x80] & 0x20)
+        return 0xc0;
+    return 0;
+}
+
+void
+saa7114_output_size(void *priv, int *w, int *h)
+{
+    const saa7114_t *dev  = (saa7114_t *) priv;
+    const uint8_t    task = saa7114_task(dev);
+
+    *w = 0;
+    *h = 0;
+    if (!dev->src)
+        return;
+    if (task) {
+        *w = dev->regs[task + 0x0c] | ((dev->regs[task + 0x0d] & 0x0f) << 8);
+        *h = dev->regs[task + 0x0e] | ((dev->regs[task + 0x0f] & 0x0f) << 8);
+    }
+    if (!*w || !*h) {
+        *w = vinput_width(dev->src);
+        *h = vinput_field_lines(dev->src);
+    }
+    if (*w > 1024)
+        *w = 1024;
+    if (*h > 1024)
+        *h = 1024;
+    *w &= ~1;
+}
+
+/* Line <line> of the scaled field, <w> pixels: 4:2:2 in the 85h ISWP order
+   (00 Cb Y0 Cr Y1, 01 Y0 Cb Y1 Cr, 10 Cr Y1 Cb Y0, 11 Y1 Cr Y0 Cb). */
+void
+saa7114_output_line(void *priv, int line, int w, int h, uint8_t *dst)
+{
+    const saa7114_t *dev = (saa7114_t *) priv;
+    const int        sw  = vinput_width(dev->src);
+    const uint8_t   *src = vinput_line(dev->src, (line * vinput_field_lines(dev->src)) / h);
+    const int        swp = dev->regs[0x85] >> 6;
+
+    for (int x = 0; x < w; x += 2) {
+        const uint8_t *p  = &src[(((x * sw) / w) & ~1) * 2]; /* Y0 U Y1 V */
+        const uint8_t  y0 = p[0];
+        const uint8_t  cb = p[1];
+        const uint8_t  y1 = p[2];
+        const uint8_t  cr = p[3];
+
+        switch (swp) {
+            case 0:
+                dst[0] = cb, dst[1] = y0, dst[2] = cr, dst[3] = y1;
+                break;
+            case 1:
+                dst[0] = y0, dst[1] = cb, dst[2] = y1, dst[3] = cr;
+                break;
+            case 2:
+                dst[0] = cr, dst[1] = y1, dst[2] = cb, dst[3] = y0;
+                break;
+            default:
+                dst[0] = y1, dst[1] = cr, dst[2] = y0, dst[3] = cb;
+                break;
+        }
+        dst += 4;
+    }
 }
 
 void
