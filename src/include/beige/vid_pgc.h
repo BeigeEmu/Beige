@@ -103,6 +103,10 @@ typedef struct pgc {
     uint8_t  tjust_h; /* hor alignment 1=left 2=ctr 3=right*/
     uint8_t  tjust_v; /* vert alignment 1=bottom 2=ctr 3=top*/
     int32_t  tsize;   /* horizontal spacing */
+    int16_t  tangle;  /* Beige: TANGLE, 0 to 360 */
+    uint8_t *tdef[256];   /* Beige: TDEFIN characters, a byte a PEL, top row first */
+    uint8_t  tdef_w[256];
+    uint8_t  tdef_h[256];
 
     int32_t x;
     int32_t y; /* 2D current point */
