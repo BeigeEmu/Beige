@@ -430,6 +430,7 @@
 #define DMA_MODE_REG                  0
 #define DMA_MODE_BLIT                 1
 #define DMA_MODE_VECTOR               2
+#define DMA_MODE_VERTEX               3 /* Beige: G200, vertices for the WARP engine */
 
 #define STATUS_SOFTRAPEN              (1 << 0)
 #define STATUS_VSYNCPEN               (1 << 4)
@@ -4080,6 +4081,16 @@ run_dma(mystique_t *mystique)
                         }
                         break;
 
+                    case DMA_MODE_VERTEX:
+                        if (mystique->type == MGA_G200) {
+                            /* Beige: vertices for the WARP setup engine, which is not
+                               emulated: the list is read to its end and dropped. */
+                            mystique->dma.primaddress     = (mystique->dma.primend & DMA_ADDR_MASK) | (mystique->dma.primaddress & DMA_MODE_MASK);
+                            mystique->endprdmasts_pending = 1;
+                            mystique->dma.state           = MGA_DMA_STATE_IDLE;
+                            break;
+                        }
+                        fallthrough;
                     default:
                         mystique_unsupported("MGA_DMA_STATE_PRI: mode %i\n", mystique->dma.primaddress & DMA_MODE_MASK);
                         mystique->dma.state = MGA_DMA_STATE_IDLE;
@@ -4195,6 +4206,22 @@ run_dma(mystique_t *mystique)
                         }
                         break;
 
+                    case DMA_MODE_VERTEX:
+                        if (mystique->type == MGA_G200) {
+                            /* Beige: vertices for the WARP setup engine, which is not
+                               emulated: the list is read to its end and dropped, and the
+                               primary channel goes on. */
+                            mystique->dma.secaddress = (mystique->dma.secend & DMA_ADDR_MASK) | (mystique->dma.secaddress & DMA_MODE_MASK);
+                            if ((mystique->dma.primaddress & DMA_ADDR_MASK) == (mystique->dma.primend & DMA_ADDR_MASK)) {
+                                mystique->endprdmasts_pending = 1;
+                                mystique->dma.state           = MGA_DMA_STATE_IDLE;
+                            } else
+                                mystique->dma.state = MGA_DMA_STATE_PRI;
+                            mystique->dma.words_expected = 0;
+                            mystique->dma.pri_state      = 0;
+                            break;
+                        }
+                        fallthrough;
                     default:
                         mystique_unsupported("MGA_DMA_STATE_SEC: mode %i\n", mystique->dma.secaddress & DMA_MODE_MASK);
                         mystique->dma.state = MGA_DMA_STATE_IDLE;
@@ -7435,6 +7462,135 @@ blit_iload_highv(mystique_t *mystique)
     }
 }
 
+/* Beige: G200 blits to or from system memory (DSTORG/SRCORG: dstmap/srcmap = 1,
+   the surface's origin a physical address reached by bus mastering). The Windows driver
+   saves the screen under its menus this way. Done here a line at a time between the frame
+   buffer and memory (dma_bm_read/write), with the clipper, the plane mask and the raster
+   operation; the colour key of a transparent blit too. Other primitives with a surface in
+   system memory are not emulated, and draw nothing. Returns 1 when it took the primitive. */
+static int
+mystique_g200_sysmem_blit(mystique_t *mystique)
+{
+    svga_t        *svga   = &mystique->svga;
+    const uint32_t op     = mystique->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK;
+    const int      dstsys = mystique->g200.dstorg & 1;
+    const int      srcsys = mystique->g200.srcorg & 1;
+    const uint32_t dstorg = mystique->g200.dstorg & ~7;
+    const uint32_t srcorg = mystique->g200.srcorg & ~7;
+    const int      x_dir  = mystique->dwgreg.sgn.scanleft ? -1 : 1;
+    const int16_t  x_start = mystique->dwgreg.sgn.scanleft ? mystique->dwgreg.fxright : mystique->dwgreg.fxleft;
+    const int16_t  x_end   = mystique->dwgreg.sgn.scanleft ? mystique->dwgreg.fxleft : mystique->dwgreg.fxright;
+    uint32_t       bltckey = mystique->dwgreg.fcol;
+    uint32_t       bltcmsk = mystique->dwgreg.bcol;
+    uint32_t       pmask;
+    int            bpp;
+    int            count;
+    uint8_t       *sbuf;
+    uint8_t       *dbuf;
+
+    if ((mystique->type != MGA_G200) || !(dstsys || srcsys))
+        return 0;
+
+    if ((op != DWGCTRL_OPCODE_BITBLT) && (op != DWGCTRL_OPCODE_FBITBLT)) {
+        mystique_unsupported("G200 primitive %08x with a surface in system memory (DSTORG %08x, SRCORG %08x)\n",
+                             mystique->dwgreg.dwgctrl_running, mystique->g200.dstorg, mystique->g200.srcorg);
+        mystique->blitter_complete_refcount++;
+        return 1;
+    }
+
+    switch (mystique->maccess_running & MACCESS_PWIDTH_MASK) {
+        case MACCESS_PWIDTH_16:
+            bpp   = 2;
+            pmask = 0xffff;
+            break;
+        case MACCESS_PWIDTH_32:
+            bpp   = 4;
+            pmask = 0xffffffff;
+            break;
+        case MACCESS_PWIDTH_24:
+            bpp   = 3;
+            pmask = 0xffffff;
+            break;
+        default:
+            bpp   = 1;
+            pmask = 0xff;
+            break;
+    }
+    bltckey &= pmask;
+    bltcmsk &= pmask;
+
+    count = ((x_end - x_start) * x_dir) + 1;
+    if (count <= 0) {
+        mystique->blitter_complete_refcount++;
+        return 1;
+    }
+    sbuf = malloc(count * bpp);
+    dbuf = malloc(count * bpp);
+
+    for (int y = 0; y < mystique->dwgreg.length; y++) {
+        uint32_t src_pix = mystique->dwgreg.ar[3];
+        uint32_t dst_pix = mystique->dwgreg.ydst_lin + x_start;
+        int      ydst_in = (mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop) && (mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot);
+        /* The line's first pixel, wherever it is in memory: scanning left, the rightmost. */
+        uint32_t src_first = (x_dir < 0) ? (src_pix - (count - 1)) : src_pix;
+        uint32_t dst_first = (x_dir < 0) ? (dst_pix - (count - 1)) : dst_pix;
+        uint32_t src_addr  = srcorg + src_first * bpp;
+        uint32_t dst_addr  = dstorg + dst_first * bpp;
+
+        if (srcsys)
+            dma_bm_read(src_addr, sbuf, count * bpp, 4);
+        else {
+            for (int i = 0; i < count * bpp; i++)
+                sbuf[i] = svga->vram[(src_addr + i) & mystique->vram_mask];
+        }
+        if (dstsys)
+            dma_bm_read(dst_addr, dbuf, count * bpp, 4);
+        else {
+            for (int i = 0; i < count * bpp; i++)
+                dbuf[i] = svga->vram[(dst_addr + i) & mystique->vram_mask];
+        }
+
+        for (int i = 0; i < count; i++) {
+            int      x   = (x_dir < 0) ? (x_end + i) : (x_start + i);
+            uint32_t src = 0;
+            uint32_t dst = 0;
+
+            if (!ydst_in || (x < mystique->dwgreg.cxleft) || (x > mystique->dwgreg.cxright))
+                continue;
+
+            memcpy(&src, &sbuf[i * bpp], bpp);
+            memcpy(&dst, &dbuf[i * bpp], bpp);
+            if ((mystique->dwgreg.dwgctrl_running & DWGCTRL_TRANSC) && ((src & bltcmsk) == bltckey))
+                continue;
+
+            dst = MGA_PLNWT(bitop(src, dst, mystique->dwgreg.dwgctrl_running) & pmask, dst);
+            memcpy(&dbuf[i * bpp], &dst, bpp);
+        }
+
+        if (dstsys)
+            dma_bm_write(dst_addr, dbuf, count * bpp, 4);
+        else {
+            for (int i = 0; i < count * bpp; i++) {
+                svga->vram[(dst_addr + i) & mystique->vram_mask]               = dbuf[i];
+                svga->changedvram[((dst_addr + i) & mystique->vram_mask) >> 12] = changeframecount;
+            }
+        }
+
+        mystique->dwgreg.ar[0] += mystique->dwgreg.ar[5];
+        mystique->dwgreg.ar[3] += mystique->dwgreg.ar[5];
+        if (mystique->dwgreg.sgn.sdy)
+            mystique->dwgreg.ydst_lin -= (mystique->dwgreg.pitch & PITCH_MASK);
+        else
+            mystique->dwgreg.ydst_lin += (mystique->dwgreg.pitch & PITCH_MASK);
+    }
+
+    free(sbuf);
+    free(dbuf);
+
+    mystique->blitter_complete_refcount++;
+    return 1;
+}
+
 static void
 mystique_start_blit(mystique_t *mystique)
 {
@@ -7451,6 +7607,11 @@ mystique_start_blit(mystique_t *mystique)
 
     mystique->dwgreg.dwgctrl_running = mystique->dwgreg.dwgctrl;
     mystique->maccess_running        = mystique->maccess;
+
+    if (mystique_g200_sysmem_blit(mystique)) {
+        mystique->blitter_time += plat_timer_read() - start_time;
+        return;
+    }
 
     mystique_g200_org_apply(mystique);
 
@@ -8258,6 +8419,17 @@ mystique_init(const device_t *info)
         mystique->pci_regs[0x2d] = mystique->bios_rom.rom[0x7ff9];
         mystique->pci_regs[0x2e] = mystique->bios_rom.rom[0x7ffa];
         mystique->pci_regs[0x2f] = mystique->bios_rom.rom[0x7ffb];
+
+        /* Beige: the G200 AGP card's BIOS comes from a board whose system BIOS writes
+           SUBSYSID itself (its 7FF8h is 0): the card gets Matrox's own ID for an
+           "MGA-G200 AGP", FF00h:102Bh (as Matrox's INF names it). */
+        if ((mystique->type == MGA_G200) && !mystique->pci_regs[0x2c] && !mystique->pci_regs[0x2d] &&
+            !mystique->pci_regs[0x2e] && !mystique->pci_regs[0x2f]) {
+            mystique->pci_regs[0x2c] = 0x2b;
+            mystique->pci_regs[0x2d] = 0x10;
+            mystique->pci_regs[0x2e] = 0x00;
+            mystique->pci_regs[0x2f] = 0xff;
+        }
     }
 
     mystique->svga.miscout    = 1;
