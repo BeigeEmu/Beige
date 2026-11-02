@@ -913,32 +913,15 @@ hndl_text(pgc_t *dev)
  * where a written pixel does not come back as the fill color.
  */
 static void
-hndl_areabc(pgc_t *dev)
+pgc_area_fill(pgc_t *dev, int16_t x0, int16_t y0, int to_boundary, uint8_t ref)
 {
     static const int nx[4] = { 1, -1, 0, 0 };
     static const int ny[4] = { 0, 0, 1, -1 };
-    uint8_t          bcolor = 0;
     uint8_t         *seen;
     uint32_t        *stack;
     uint32_t         sp  = 0;
     uint32_t         cap = 4096;
     uint32_t         cells;
-    int16_t          x0 = dev->x >> 16;
-    int16_t          y0 = dev->y >> 16;
-
-    if (!pgc_param_byte(dev, &bcolor))
-        return;
-
-    pgc_log("PGC: AREABC(%i)\n", bcolor);
-
-    if (bcolor == dev->color) {
-        pgc_error(dev, PGC_ERROR_AREA);
-        return;
-    }
-
-    pgc_sto_raster(dev, &x0, &y0);
-    if (x0 < dev->vp_x1 || x0 > dev->vp_x2 || y0 < dev->vp_y1 || y0 > dev->vp_y2)
-        return;
 
     cells = (uint32_t) dev->maxw * dev->maxh;
     seen  = (uint8_t *) calloc(cells, 1);
@@ -968,8 +951,10 @@ hndl_areabc(pgc_t *dev)
             if (px < dev->vp_x1 || px > dev->vp_x2 || py < dev->vp_y1 || py > dev->vp_y2)
                 continue;
 
+            /* Beige: PELs are read under FILMSK and MASK; AREABC stops at the boundary color,
+               AREA at any color but the one it started on. */
             idx = (uint32_t) py * dev->maxw + px;
-            if (seen[idx] || pgc_read_pixel(dev, px, py) == bcolor)
+            if (seen[idx] || (((pgc_read_pixel(dev, px, py) & dev->fill_mask) == ref) == !!to_boundary))
                 continue;
 
             if (sp == cap) {
@@ -993,6 +978,30 @@ hndl_areabc(pgc_t *dev)
 
     free(stack);
     free(seen);
+}
+
+static void
+hndl_areabc(pgc_t *dev)
+{
+    uint8_t bcolor = 0;
+    int16_t x0     = dev->x >> 16;
+    int16_t y0     = dev->y >> 16;
+
+    if (!pgc_param_byte(dev, &bcolor))
+        return;
+
+    pgc_log("PGC: AREABC(%i)\n", bcolor);
+
+    if (bcolor == dev->color) {
+        pgc_error(dev, PGC_ERROR_AREA);
+        return;
+    }
+
+    pgc_sto_raster(dev, &x0, &y0);
+    if (x0 < dev->vp_x1 || x0 > dev->vp_x2 || y0 < dev->vp_y1 || y0 > dev->vp_y2)
+        return;
+
+    pgc_area_fill(dev, x0, y0, 1, bcolor & dev->fill_mask & dev->plane_mask);
 }
 
 /* Select drawing color. */
@@ -1198,7 +1207,7 @@ pgc_write_pixel(pgc_t *dev, uint16_t x, uint16_t y, uint8_t ink)
 
     vram = pgc_vram_addr(dev, x, y);
     if (vram)
-        *vram = ink;
+        *vram = (*vram & ~dev->plane_mask) | (ink & dev->plane_mask); /* Beige: MASK */
 }
 
 /* Read a screen pixel (x and y are raster coordinates). */
@@ -1213,7 +1222,7 @@ pgc_read_pixel(pgc_t *dev, uint16_t x, uint16_t y)
 
     vram = pgc_vram_addr(dev, x, y);
     if (vram)
-        return *vram;
+        return *vram & dev->plane_mask; /* Beige: masked planes read 0 */
 
     return 0;
 }
@@ -1228,6 +1237,7 @@ void
 pgc_plot(pgc_t *dev, uint16_t x, uint16_t y)
 {
     uint8_t *vram;
+    uint8_t  ink;
 
     /* Only allow plotting within the current viewport. */
     if (x < dev->vp_x1 || x > dev->vp_x2 || x >= dev->maxw || y < dev->vp_y1 || y > dev->vp_y2 || y >= dev->maxh) {
@@ -1243,27 +1253,28 @@ pgc_plot(pgc_t *dev, uint16_t x, uint16_t y)
     if (!vram)
         return;
 
-    /* TODO: Does not implement the PGC plane mask (set by MASK). */
+    /* Beige: only the planes MASK enables are written. */
     switch (dev->draw_mode) {
         default:
         case 0: /* WRITE */
-            *vram = dev->color;
+            ink = dev->color;
             break;
 
         case 1: /* INVERT */
-            *vram ^= 0xff;
+            ink = *vram ^ 0xff;
             break;
 
         case 2: /* XOR color */
             // FIXME: see notes
-            *vram ^= dev->color;
+            ink = *vram ^ dev->color;
             break;
 
         case 3: /* AND color */
             // FIXME: see notes
-            *vram &= dev->color;
+            ink = *vram & dev->color;
             break;
     }
+    *vram = (*vram & ~dev->plane_mask) | (ink & dev->plane_mask);
 }
 
 /*
@@ -1536,6 +1547,248 @@ hndl_ellipse(pgc_t *dev)
     pgc_draw_ellipse(dev, x, y);
 }
 
+/* Beige: MASK sets the bit-plane mask: planes with a 0 are neither written nor read (they read 0). */
+static void
+hndl_mask(pgc_t *dev)
+{
+    uint8_t param = 0;
+
+    if (!pgc_param_byte(dev, &param))
+        return;
+
+    pgc_log("PGC: MASK(0x%02x)\n", param);
+    dev->plane_mask = param;
+}
+
+/* Beige: FILMSK sets the mask the area fills AND the PELs they read with (as well as MASK). */
+static void
+hndl_filmsk(pgc_t *dev)
+{
+    uint8_t param = 0;
+
+    if (!pgc_param_byte(dev, &param))
+        return;
+
+    pgc_log("PGC: FILMSK(0x%02x)\n", param);
+    dev->fill_mask = param;
+}
+
+/* Beige: POINT writes the current color at the 2D current point. */
+static void
+hndl_point(pgc_t *dev)
+{
+    int32_t x = dev->x >> 16;
+    int32_t y = dev->y >> 16;
+
+    pgc_ito_raster(dev, &x, &y);
+    if ((x >= 0) && (y >= 0))
+        pgc_plot(dev, x, y);
+}
+
+/* Beige: DRAWR draws to the point dx,dy from the current point and moves there. */
+static void
+hndl_drawr(pgc_t *dev)
+{
+    int32_t x = 0;
+    int32_t y = 0;
+
+    if (!pgc_param_coord(dev, &x))
+        return;
+    if (!pgc_param_coord(dev, &y))
+        return;
+
+    pgc_draw_line(dev, dev->x, dev->y, dev->x + x, dev->y + y, dev->line_pattern);
+
+    dev->x += x;
+    dev->y += y;
+}
+
+/*
+ * Beige: a polygon of count points (PGC fixed point), filled under PRMFIL,
+ * outlined in the line pattern; the current point is not changed.
+ */
+static void
+pgc_draw_polygon(pgc_t *dev, unsigned count, int32_t *x, int32_t *y)
+{
+    uint16_t linemask = dev->line_pattern;
+
+    if (!count)
+        return;
+
+    if (dev->fill_mode && (count > 2))
+        pgc_fill_polygon(dev, count, x, y);
+
+    for (unsigned n = 0; n < count; n++) {
+        unsigned m = (n + 1) % count;
+
+        linemask = pgc_draw_line(dev, x[n], y[n], x[m], y[m], linemask);
+    }
+}
+
+/* Beige: POLYR - POLY with each point an offset from the current point. */
+static void
+hndl_polyr(pgc_t *dev)
+{
+    uint8_t count;
+    int32_t x[256];
+    int32_t y[256];
+
+    if (!pgc_param_byte(dev, &count))
+        return;
+
+    for (uint8_t n = 0; n < count; n++) {
+        if (!pgc_param_coord(dev, &x[n]))
+            return;
+        if (!pgc_param_coord(dev, &y[n]))
+            return;
+        x[n] += dev->x;
+        y[n] += dev->y;
+    }
+
+    pgc_draw_polygon(dev, count, x, y);
+}
+
+/* Beige: is the angle (degrees, 0 to 360) on the arc from a0 counterclockwise to a1? */
+static int
+pgc_angle_on_arc(double a, double a0, double a1)
+{
+    double span = fmod(a1 - a0 + 360.0, 360.0);
+
+    if (span == 0.0)
+        return 1; /* a full circle */
+    return fmod(a - a0 + 360.0, 360.0) <= span;
+}
+
+/*
+ * Beige: ARC and SECTOR (IBM PGC Technical Reference). The center is the 2D
+ * current point; the radius is taken in PELs as CIRCLE takes it; the angles
+ * are degrees counterclockwise from +X, modulo 360, 180 added to both for a
+ * negative radius. SECTOR adds the two radii and is filled under PRMFIL.
+ */
+static void
+pgc_draw_arc(pgc_t *dev, int sector)
+{
+    int32_t  radius = 0;
+    int16_t  deg0   = 0;
+    int16_t  deg1   = 0;
+    double   cx     = dev->x / 65536.0;
+    double   cy     = dev->y / 65536.0;
+    double   r;
+    double   a0;
+    double   a1;
+    double   span;
+    int      steps;
+    int32_t  px;
+    int32_t  py;
+    int32_t  qx;
+    int32_t  qy;
+    uint16_t linemask = dev->line_pattern;
+
+    if (!pgc_param_coord(dev, &radius))
+        return;
+    if (!pgc_param_word(dev, &deg0))
+        return;
+    if (!pgc_param_word(dev, &deg1))
+        return;
+
+    pgc_log("PGC: %s %i %i %i\n", sector ? "SECTOR" : "ARC", radius >> 16, deg0, deg1);
+
+    if (radius > (8191 << 16) || radius < -(8191 << 16)) {
+        pgc_error(dev, PGC_ERROR_RANGE);
+        return;
+    }
+
+    a0 = deg0 % 360;
+    a1 = deg1 % 360;
+    if (radius < 0) {
+        radius = -radius;
+        a0 += 180.0;
+        a1 += 180.0;
+    }
+    a0   = fmod(a0 + 360.0, 360.0);
+    a1   = fmod(a1 + 360.0, 360.0);
+    span = fmod(a1 - a0 + 360.0, 360.0);
+    if (span == 0.0)
+        span = 360.0;
+    r = radius / 65536.0;
+
+    pgc_dto_raster(dev, &cx, &cy);
+
+    if (sector && dev->fill_mode) {
+        for (int y = (int) (cy - r); y <= (int) (cy + r); y++) {
+            double dy = y - cy;
+
+            if (y < 0)
+                continue;
+            for (int x = (int) (cx - r); x <= (int) (cx + r); x++) {
+                double dx = x - cx;
+                double a;
+
+                if ((x < 0) || ((dx * dx) + (dy * dy) > (r * r)))
+                    continue;
+                a = ((dx == 0.0) && (dy == 0.0)) ? a0 : fmod(atan2(dy, dx) * 180.0 / M_PI + 360.0, 360.0);
+                if (pgc_angle_on_arc(a, a0, a1) && (dev->fill_pattern[y & 0x0f] & (0x8000 >> (x & 0x0f))))
+                    pgc_plot(dev, x, y);
+            }
+        }
+    }
+
+    /* The arc as short chords, a step about a PEL long. */
+    steps = (int) ((span * M_PI / 180.0) * r) + 1;
+    if (steps < 4)
+        steps = 4;
+    px = (int32_t) floor(cx + r * cos(a0 * M_PI / 180.0) + 0.5);
+    py = (int32_t) floor(cy + r * sin(a0 * M_PI / 180.0) + 0.5);
+    if (sector)
+        linemask = pgc_draw_line_r(dev, (int32_t) cx, (int32_t) cy, px, py, linemask);
+    for (int n = 1; n <= steps; n++) {
+        double a = (a0 + (span * n) / steps) * M_PI / 180.0;
+
+        qx       = (int32_t) floor(cx + r * cos(a) + 0.5);
+        qy       = (int32_t) floor(cy + r * sin(a) + 0.5);
+        linemask = pgc_draw_line_r(dev, px, py, qx, qy, linemask);
+        px       = qx;
+        py       = qy;
+    }
+    if (sector)
+        pgc_draw_line_r(dev, px, py, (int32_t) cx, (int32_t) cy, linemask);
+}
+
+static void
+hndl_arc(pgc_t *dev)
+{
+    pgc_draw_arc(dev, 0);
+}
+
+static void
+hndl_sector(pgc_t *dev)
+{
+    pgc_draw_arc(dev, 1);
+}
+
+/* Beige: ARC and SECTOR take a radius and two angles. */
+static int
+parse_arc(pgc_t *dev, pgc_cl_t *cl, UNUSED(int c))
+{
+    return pgc_parse_coords(dev, cl, 1) && pgc_parse_words(dev, cl, 2);
+}
+
+/* Beige: AREA fills the region of the current point's color around it (read under FILMSK and MASK). */
+static void
+hndl_area(pgc_t *dev)
+{
+    int16_t x0 = dev->x >> 16;
+    int16_t y0 = dev->y >> 16;
+
+    pgc_log("PGC: AREA\n");
+
+    pgc_sto_raster(dev, &x0, &y0);
+    if (x0 < dev->vp_x1 || x0 > dev->vp_x2 || y0 < dev->vp_y1 || y0 > dev->vp_y2)
+        return;
+
+    pgc_area_fill(dev, x0, y0, 0, pgc_read_pixel(dev, x0, y0) & dev->fill_mask);
+}
+
 /* Handle the POLY command. */
 static void
 hndl_poly(pgc_t *dev)
@@ -1554,6 +1807,8 @@ hndl_poly(pgc_t *dev)
         if (!pgc_param_coord(dev, &y[n]))
             return;
     }
+
+    pgc_draw_polygon(dev, count, x, y); /* Beige: it read the points and drew nothing */
 }
 
 /* Parse but don't execute a POLY command (for adding to a command list) */
@@ -1846,6 +2101,8 @@ pgc_reset_flags(pgc_t *dev)
     dev->color     = 0xff;
     dev->draw_mode = 0;
     dev->fill_mode = 0;
+    dev->plane_mask = 0xff; /* Beige: all planes enabled (RESETF table) */
+    dev->fill_mask  = 0xff;
     dev->tjust_h   = 1;
     dev->tjust_v   = 1;
     dev->tsize     = 8 << 16;
@@ -2023,8 +2280,8 @@ hndl_window(pgc_t *dev)
  *  Function that parses this command when building a command list
  *  Parameter for the parse function
  *
- * TODO: This list omits numerous commands present in a genuine PGC
- *       (ARC, AREA, AREABC, BUFFER, CIRCLE etc etc).
+ * TODO: This list omits commands present in a genuine PGC (BUFFER,
+ *       CONVRT, the 3D drawing and transformation commands, ...).
  * TODO: Some commands don't have a parse function (for example, IMAGEW)
  *
  * The following ASCII entries have special meaning:
@@ -2034,6 +2291,10 @@ hndl_window(pgc_t *dev)
  *
  */
 static const pgc_cmd_t pgc_commands[] = {
+    { "ARC",    0x3c, hndl_arc,     parse_arc,        0 }, /* Beige */
+    { "AR",     0x3c, hndl_arc,     parse_arc,        0 },
+    { "AREA",   0xc0, hndl_area,    NULL,             0 },
+    { "A",      0xc0, hndl_area,    NULL,             0 },
     {"AREABC",  0xc1, hndl_areabc,  pgc_parse_bytes,  1 },
     { "AB",     0xc1, hndl_areabc,  pgc_parse_bytes,  1 },
     { "AREAPT", 0xe7, hndl_areapt,  pgc_parse_words,  16},
@@ -2062,6 +2323,10 @@ static const pgc_cmd_t pgc_commands[] = {
     { "DI",     0xd0, hndl_display, pgc_parse_bytes,  1 },
     { "DRAW",   0x28, hndl_draw,    pgc_parse_coords, 2 },
     { "D",      0x28, hndl_draw,    pgc_parse_coords, 2 },
+    { "DRAWR",  0x29, hndl_drawr,   pgc_parse_coords, 2 }, /* Beige */
+    { "DR",     0x29, hndl_drawr,   pgc_parse_coords, 2 },
+    { "FILMSK", 0xef, hndl_filmsk,  pgc_parse_bytes,  1 },
+    { "FM",     0xef, hndl_filmsk,  pgc_parse_bytes,  1 },
     { "ELIPSE", 0x39, hndl_ellipse, pgc_parse_coords, 2 },
     { "EL",     0x39, hndl_ellipse, pgc_parse_coords, 2 },
     { "FLOOD",  0x07, hndl_flood,   pgc_parse_bytes,  1 },
@@ -2077,6 +2342,8 @@ static const pgc_cmd_t pgc_commands[] = {
     { "LUTRD",  0x50, hndl_lutrd,   pgc_parse_bytes,  1 },
     { "LUTSAV", 0xed, hndl_lutsav,  NULL,             0 },
     { "LUT",    0xee, hndl_lut,     pgc_parse_bytes,  4 },
+    { "MASK",   0xe8, hndl_mask,    pgc_parse_bytes,  1 }, /* Beige */
+    { "MK",     0xe8, hndl_mask,    pgc_parse_bytes,  1 },
     { "MOVE",   0x10, hndl_move,    pgc_parse_coords, 2 },
     { "M",      0x10, hndl_move,    pgc_parse_coords, 2 },
     { "MOVE3",  0x12, hndl_move3,   pgc_parse_coords, 3 },
@@ -2087,13 +2354,19 @@ static const pgc_cmd_t pgc_commands[] = {
     { "MR3",    0x13, hndl_mover3,  pgc_parse_coords, 3 },
     { "PRMFIL", 0xe9, hndl_prmfil,  pgc_parse_bytes,  1 },
     { "PF",     0xe9, hndl_prmfil,  pgc_parse_bytes,  1 },
+    { "POINT",  0x08, hndl_point,   NULL,             0 }, /* Beige */
+    { "PT",     0x08, hndl_point,   NULL,             0 },
     { "POLY",   0x30, hndl_poly,    parse_poly,       0 },
     { "P",      0x30, hndl_poly,    parse_poly,       0 },
+    { "POLYR",  0x31, hndl_polyr,   parse_poly,       0 }, /* Beige */
+    { "PR",     0x31, hndl_polyr,   parse_poly,       0 },
     { "RECT",   0x34, hndl_rect,    pgc_parse_coords, 2 },
     { "R",      0x34, hndl_rect,    pgc_parse_coords, 2 },
     { "RECTR",  0x35, hndl_rectr,   pgc_parse_coords, 2 },
     { "RR",     0x35, hndl_rectr,   pgc_parse_coords, 2 },
     { "RESETF", 0x04, hndl_resetf,  NULL,             0 },
+    { "SECTOR", 0x3d, hndl_sector,  parse_arc,        0 }, /* Beige */
+    { "S",      0x3d, hndl_sector,  parse_arc,        0 },
     { "RF",     0x04, hndl_resetf,  NULL,             0 },
     { "TEXT",   0x80, hndl_text,    NULL,             0 },
     { "T",      0x80, hndl_text,    NULL,             0 },

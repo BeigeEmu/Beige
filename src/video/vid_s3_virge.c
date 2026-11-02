@@ -3788,6 +3788,34 @@ tex_ARGB1555_nowrap(s3d_state_t *state, s3d_texture_state_t *texture_state, rgba
     out->a = (val & 0x8000) ? 0xff : 0;
 }
 
+/* Beige: 8 bpp palettized texels (Texel Color Format 110b), for an 8 bpp palettized destination:
+   the index passes through as it is (data book 15.4.8.1: decal only, never lit, fogged or blended),
+   in every channel. */
+static void
+tex_PAL8(s3d_state_t *state, s3d_texture_state_t *texture_state, rgba_t *out)
+{
+    int offset = ((texture_state->u & 0x7fc0000) >> texture_state->texture_shift) +
+                 (((texture_state->v & 0x7fc0000) >> texture_state->texture_shift) << texture_state->level);
+    uint8_t val = ((uint8_t *) state->texture[texture_state->level])[offset];
+
+    out->r = out->g = out->b = val;
+    out->a = 0xff;
+}
+
+static void
+tex_PAL8_nowrap(s3d_state_t *state, s3d_texture_state_t *texture_state, rgba_t *out)
+{
+    int offset = ((texture_state->u & 0x7fc0000) >> texture_state->texture_shift) +
+                 (((texture_state->v & 0x7fc0000) >> texture_state->texture_shift) << texture_state->level);
+    uint8_t val = ((uint8_t *) state->texture[texture_state->level])[offset];
+
+    if (((texture_state->u | texture_state->v) & 0xf8000000) == 0xf8000000)
+        val = state->tex_bdr_clr & 0xff;
+
+    out->r = out->g = out->b = val;
+    out->a = 0xff;
+}
+
 static void
 tex_ARGB4444(s3d_state_t *state, s3d_texture_state_t *texture_state, rgba_t *out)
 {
@@ -4525,16 +4553,14 @@ tri(virge_t *virge, s3d_t *s3d_tri, s3d_state_t *state, int yc, int32_t dx1, int
                         state->dest_rgba.b = ((state->dest_rgba.b * a) + (s3d_tri->fog_b * (255 - a))) / 255;
                     }
 
-                    if (s3d_tri->cmd_set & CMD_SET_ABC_ENABLE) {
+                    /* Beige: no blending into an 8 bpp palettized destination (data book 15.4.8.1). */
+                    if ((s3d_tri->cmd_set & CMD_SET_ABC_ENABLE) && (bpp != 0)) {
                         uint32_t src_col;
                         int      src_r = 0;
                         uint32_t src_g = 0;
                         uint32_t src_b = 0;
 
                         switch (bpp) {
-                            case 0: /*8 bpp*/
-                                /*Not implemented yet*/
-                                break;
                             case 1: /*16 bpp*/
                                 src_col = *(uint16_t *) &vram[dest_addr & virge->vram_mask];
                                 RGB15_TO_24(src_col, src_r, src_g, src_b);
@@ -4552,7 +4578,10 @@ tri(virge_t *virge, s3d_t *s3d_tri, s3d_state_t *state, int yc, int32_t dx1, int
 
                     switch (bpp) {
                         case 0: /*8 bpp*/
-                            /*Not implemented yet*/
+                            /* Beige: palettized - the index, which a palettized texel in decal mode
+                               gives in every channel; other sources give their low (blue) byte, as
+                               the colour registers hold the CLUT index in 8 bpp. */
+                            vram[dest_addr] = state->dest_rgba.b;
                             break;
                         case 1: /*16 bpp*/
                             RGB15(state->dest_rgba.r, state->dest_rgba.g, state->dest_rgba.b, dest_col, x, state->y);
@@ -4958,6 +4987,13 @@ s3_virge_triangle(virge_t *virge, s3d_t *s3d_tri, int render_lane, int render_la
             state.tex_read = (s3d_tri->cmd_set & CMD_SET_TWE) ? tex_ARGB4444 : tex_ARGB4444_nowrap;
             break;
         case 2:
+            state.tex_read = (s3d_tri->cmd_set & CMD_SET_TWE) ? tex_ARGB1555 : tex_ARGB1555_nowrap;
+            break;
+        case 6: /* Beige: palettized, as indexes only into an 8 bpp destination */
+            if (((s3d_tri->cmd_set >> 2) & 7) == 0) {
+                state.tex_read = (s3d_tri->cmd_set & CMD_SET_TWE) ? tex_PAL8 : tex_PAL8_nowrap;
+                break;
+            }
             state.tex_read = (s3d_tri->cmd_set & CMD_SET_TWE) ? tex_ARGB1555 : tex_ARGB1555_nowrap;
             break;
         default:

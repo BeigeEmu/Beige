@@ -293,7 +293,7 @@
 #define DWGCTRL_OPCODE_FBITBLT        (0xc << 0)
 #define DWGCTRL_OPCODE_ILOAD_SCALE    (0xd << 0)
 #define DWGCTRL_OPCODE_ILOAD_HIGHV    (0xe << 0)
-#define DWGCTRL_OPCODE_ILOAD_FILTER   (0xf << 0) /* Not implemented. */
+#define DWGCTRL_OPCODE_ILOAD_FILTER   (0xf << 0)
 #define DWGCTRL_ATYPE_MASK            (7 << 4)
 #define DWGCTRL_ATYPE_RPL             (0 << 4)
 #define DWGCTRL_ATYPE_RSTR            (1 << 4)
@@ -505,7 +505,8 @@ typedef struct mystique_t {
         int xoff, yoff, selline, ydst,
             length_cur, iload_rem_count, idump_end_of_line, words,
             ta_key, ta_mask, lastpix_r, lastpix_g,
-            lastpix_b, highv_line, beta, dither, err, k1, k2;
+            lastpix_b, highv_line, beta, dither, err, k1, k2,
+            filter_have_prev;
 
         bool pattern[8][16];
 
@@ -4447,6 +4448,132 @@ blit_iload_iload_highv(mystique_t *mystique, uint32_t data, UNUSED(int size))
     }
 }
 
+/* ILOAD_FILTER: horizontal up-scaling (2x or more) with simple filtering. A
+   source line of n pixels is first filtered to 2n-1 pixels (between each two neighbours, their
+   average), and that line is then replicated as in ILOAD_SCALE: ar2 = 2n-1, ar6 = (2n-1) - dst. */
+static int
+blit_iload_filter_pixel(mystique_t *mystique, int r, int g, int b)
+{
+    svga_t  *svga = &mystique->svga;
+    uint32_t addr;
+    uint32_t dst;
+
+    while (1) {
+        if (mystique->dwgreg.xdst >= mystique->dwgreg.cxleft && mystique->dwgreg.xdst <= mystique->dwgreg.cxright && mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop && mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot) {
+            switch (mystique->maccess_running & MACCESS_PWIDTH_MASK) {
+                case MACCESS_PWIDTH_16:
+                    addr                            = (mystique->dwgreg.ydst_lin + mystique->dwgreg.xdst) & mystique->vram_mask_w;
+                    dst                             = bitop((b >> 3) | ((g >> 2) << 5) | ((r >> 3) << 11), ((uint16_t *) svga->vram)[addr], mystique->dwgreg.dwgctrl_running);
+                    ((uint16_t *) svga->vram)[addr] = MGA_PLNWT(dst, ((uint16_t *) svga->vram)[addr]);
+                    svga->changedvram[addr >> 11]   = changeframecount;
+                    break;
+                case MACCESS_PWIDTH_32:
+                    addr                            = (mystique->dwgreg.ydst_lin + mystique->dwgreg.xdst) & mystique->vram_mask_l;
+                    dst                             = bitop(b | (g << 8) | (r << 16), ((uint32_t *) svga->vram)[addr], mystique->dwgreg.dwgctrl_running);
+                    ((uint32_t *) svga->vram)[addr] = MGA_PLNWT(dst, ((uint32_t *) svga->vram)[addr]);
+                    svga->changedvram[addr >> 10]   = changeframecount;
+                    break;
+
+                default:
+                    mystique_unsupported("ILOAD_FILTER pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
+                    break;
+            }
+        }
+
+        mystique->dwgreg.ar[6] += mystique->dwgreg.ar[2];
+        mystique->dwgreg.xdst = (mystique->dwgreg.xdst + 1) & 0xffff;
+        if (mystique->dwgreg.xdst == mystique->dwgreg.fxright) {
+            /* End of the line: the rest of its data is padding. */
+            mystique->dwgreg.xdst = mystique->dwgreg.fxleft;
+            mystique->dwgreg.ydst_lin += (mystique->dwgreg.pitch & PITCH_MASK);
+            mystique->dwgreg.ar[0] += mystique->dwgreg.ar[5];
+            mystique->dwgreg.ar[3] += mystique->dwgreg.ar[5];
+            mystique->dwgreg.ar[6]            = mystique->dwgreg.ar[2] - (mystique->dwgreg.fxright - mystique->dwgreg.fxleft);
+            mystique->dwgreg.filter_have_prev = 0;
+            mystique->dwgreg.length_cur--;
+            if (!mystique->dwgreg.length_cur) {
+                mystique->busy = 0;
+                mystique->blitter_complete_refcount++;
+            }
+            return 1;
+        }
+        if ((int32_t) mystique->dwgreg.ar[6] >= 0) {
+            mystique->dwgreg.ar[6] -= (mystique->dwgreg.fxright - mystique->dwgreg.fxleft);
+            return 0;
+        }
+    }
+}
+
+/* One source pixel: the filtered pixel between it and the previous one first, then itself.
+   Returns 1 at the end of a line. */
+static int
+blit_iload_filter_source(mystique_t *mystique, int r, int g, int b)
+{
+    if (mystique->dwgreg.filter_have_prev) {
+        if (blit_iload_filter_pixel(mystique, (mystique->dwgreg.lastpix_r + r) >> 1, (mystique->dwgreg.lastpix_g + g) >> 1, (mystique->dwgreg.lastpix_b + b) >> 1))
+            return 1;
+    }
+    mystique->dwgreg.lastpix_r        = r;
+    mystique->dwgreg.lastpix_g        = g;
+    mystique->dwgreg.lastpix_b        = b;
+    mystique->dwgreg.filter_have_prev = 1;
+    return blit_iload_filter_pixel(mystique, r, g, b);
+}
+
+static void
+blit_iload_iload_filter(mystique_t *mystique, uint32_t data)
+{
+    int y0;
+    int y1;
+    int u;
+    int v;
+    int dR;
+    int dG;
+    int dB;
+    int r;
+    int g;
+    int b;
+
+    switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK) {
+        case DWGCTRL_BLTMOD_BUYUV:
+            y0 = (298 * ((int) (data & 0xff) - 16)) >> 8;
+            u  = ((data >> 8) & 0xff) - 0x80;
+            y1 = (298 * ((int) ((data >> 16) & 0xff) - 16)) >> 8;
+            v  = ((data >> 24) & 0xff) - 0x80;
+
+            dR = (309 * v) >> 8;
+            dG = (100 * u + 208 * v) >> 8;
+            dB = (516 * u) >> 8;
+
+            r = y0 + dR;
+            CLAMP(r);
+            g = y0 - dG;
+            CLAMP(g);
+            b = y0 + dB;
+            CLAMP(b);
+            if (blit_iload_filter_source(mystique, r, g, b) || !mystique->busy)
+                break;
+
+            r = y1 + dR;
+            CLAMP(r);
+            g = y1 - dG;
+            CLAMP(g);
+            b = y1 + dB;
+            CLAMP(b);
+            blit_iload_filter_source(mystique, r, g, b);
+            break;
+
+        case DWGCTRL_BLTMOD_BU32BGR:
+        case DWGCTRL_BLTMOD_BU32RGB:
+            blit_iload_filter_source(mystique, (data >> 16) & 0xff, (data >> 8) & 0xff, data & 0xff);
+            break;
+
+        default:
+            mystique_unsupported("blit_iload_iload_filter bltmod %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK);
+            break;
+    }
+}
+
 static void
 blit_iload_write(mystique_t *mystique, uint32_t data, int size)
 {
@@ -4465,6 +4592,10 @@ blit_iload_write(mystique_t *mystique, uint32_t data, int size)
 
         case DWGCTRL_OPCODE_ILOAD_HIGHV:
             blit_iload_iload_highv(mystique, data, size);
+            break;
+
+        case DWGCTRL_OPCODE_ILOAD_FILTER:
+            blit_iload_iload_filter(mystique, data);
             break;
 
         default:
@@ -6175,6 +6306,35 @@ blit_iload_scale(mystique_t *mystique)
 }
 
 static void
+blit_iload_filter(mystique_t *mystique)
+{
+    switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK) {
+        case DWGCTRL_ATYPE_RPL:
+            switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK) {
+                case DWGCTRL_BLTMOD_BUYUV:
+                case DWGCTRL_BLTMOD_BU32BGR:
+                case DWGCTRL_BLTMOD_BU32RGB:
+                    mystique->dwgreg.length_cur       = mystique->dwgreg.length;
+                    mystique->dwgreg.xdst             = mystique->dwgreg.fxleft;
+                    mystique->dwgreg.iload_rem_data   = 0;
+                    mystique->dwgreg.iload_rem_count  = 0;
+                    mystique->dwgreg.filter_have_prev = 0;
+                    mystique->busy                    = 1;
+                    mystique->dwgreg.words            = 0;
+                    break;
+
+                default:
+                    mystique_unsupported("ILOAD_FILTER DWGCTRL_ATYPE_RPL %08x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK, mystique->dwgreg.dwgctrl_running);
+                    break;
+            }
+            break;
+
+        default:
+            mystique_unsupported("Unknown ILOAD_FILTER atype %03x %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK, mystique->dwgreg.dwgctrl_running);
+    }
+}
+
+static void
 blit_iload_high(mystique_t *mystique)
 {
     switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK) {
@@ -6301,7 +6461,7 @@ mystique_start_blit(mystique_t *mystique)
             break;
 
         case DWGCTRL_OPCODE_ILOAD_FILTER:
-            /* TODO: Actually implement this. */
+            blit_iload_filter(mystique);
             break;
 
         default:

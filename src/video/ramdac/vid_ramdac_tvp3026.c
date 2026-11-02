@@ -101,6 +101,98 @@ tvp3026_set_bpp(tvp3026_ramdac_t *ramdac, svga_t *svga)
     svga_recalctimings(svga);
 }
 
+/* Beige: the 16-bit CRC of the data on one of the 24 DAC inputs (3Eh: 0-7 blue, 8-15 green, 16-23
+   red) over the active display (data manual 2.11.1, Figure 2-11): fed LSB first, taps at 10 and 3
+   counted from the MSB end, x^16 + x^12 + x^5 + 1 reflected. Worked out from the last frame drawn. */
+static uint16_t
+tvp3026_crc(const tvp3026_ramdac_t *ramdac, svga_t *svga)
+{
+    const bitmap_t *buf = svga->monitor->target_buffer;
+    const int       bit = ramdac->crc_bit_sel;
+    uint16_t        crc = 0;
+
+    if ((bit > 23) || (buf == NULL))
+        return 0;
+
+    for (int y = 0; y < svga->dispend; y++) {
+        const uint32_t *line;
+
+        if (((y + svga->y_add) < 0) || ((y + svga->y_add) >= buf->h) || ((line = buf->line[y + svga->y_add]) == NULL))
+            break;
+        for (int x = 0; (x < svga->hdisp) && ((x + svga->x_add) < buf->w); x++) {
+            const int fb = ((line[x + svga->x_add] >> bit) & 1) ^ (crc & 1);
+
+            crc >>= 1;
+            if (fb)
+                crc ^= 0x8408;
+        }
+    }
+
+    return crc;
+}
+
+/* Beige: color-key switching (data manual 2.8.2, equation 12) in the 32-bit direct-color modes with
+   overlay (O-R-G-B 06h, B-G-R-O 07h) and true-color modes (46h, 47h), pixel by pixel on the rendered
+   line: where palette graphics win -- the key, or the port select (MSC5 = 0, PSEL taken as low) --
+   the overlay through the palette or the gamma-corrected true color shows, else the direct color.
+   Only while a comparator is on (CKC3-0); otherwise the renderers' whole-screen choice stands. */
+static void
+tvp3026_color_key_line(svga_t *svga, uint32_t memaddr)
+{
+    const tvp3026_ramdac_t *ramdac = (tvp3026_ramdac_t *) svga->ramdac;
+    const uint8_t           ckc    = ramdac->color_key_ctrl;
+    const uint8_t           mode   = ramdac->true_color;
+    uint32_t               *p;
+
+    if (!(ckc & 0x0f) || (svga->bpp != 32) || svga->remap_required || svga->force_old_addr)
+        return;
+    if ((mode != 0x06) && (mode != 0x07) && (mode != 0x46) && (mode != 0x47))
+        return;
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+    if (!svga->changedvram[(memaddr & svga->vram_display_mask) >> 12] && !svga->changedvram[((memaddr & svga->vram_display_mask) >> 12) + 1] && !svga->fullchange)
+        return;
+
+    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+
+    for (int x = 0; x <= (svga->hdisp + svga->scrollcache); x++) {
+        const uint32_t dat = *(uint32_t *) &svga->vram[(memaddr + (x << 2)) & svga->vram_display_mask];
+        uint8_t        ol;
+        uint8_t        r;
+        uint8_t        g;
+        uint8_t        b;
+        int            key;
+
+        if (mode & 0x01) { /* B-G-R-O */
+            b  = dat >> 24;
+            g  = dat >> 16;
+            r  = dat >> 8;
+            ol = dat;
+        } else { /* O-R-G-B */
+            ol = dat >> 24;
+            r  = dat >> 16;
+            g  = dat >> 8;
+            b  = dat;
+        }
+        ol &= svga->dac_mask;
+
+        key = ((!(ckc & 0x01) || ((ol >= ramdac->color_key[0]) && (ol <= ramdac->color_key[1]))) &&
+               (!(ckc & 0x02) || ((r >= ramdac->color_key[2]) && (r <= ramdac->color_key[3]))) &&
+               (!(ckc & 0x04) || ((g >= ramdac->color_key[4]) && (g <= ramdac->color_key[5]))) &&
+               (!(ckc & 0x08) || ((b >= ramdac->color_key[6]) && (b <= ramdac->color_key[7]))));
+        key ^= !(ckc & 0x10);
+
+        if (key || !(ramdac->misc & 0x20)) {
+            if (mode & 0x40)
+                p[x] = makecol32(getcolr(svga->pallook[r]), getcolg(svga->pallook[g]), getcolb(svga->pallook[b]));
+            else
+                p[x] = svga->pallook[ol];
+        } else
+            p[x] = makecol32(r, g, b);
+    }
+}
+
 void
 tvp3026_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_t *svga)
 {
@@ -283,9 +375,11 @@ tvp3026_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svg
                     break;
                 case 0x30 ... 0x37: /* Color-Key Overlay/Red/Green/Blue Low/High (Beige: kept, TVP3026 data manual Table 2-2) */
                     ramdac->color_key[ramdac->ind_idx & 7] = val;
+                    svga->fullchange = svga->monitor->mon_changeframecount;
                     break;
                 case 0x38: /* Color-Key Control */
                     ramdac->color_key_ctrl = val;
+                    svga->fullchange = svga->monitor->mon_changeframecount;
                     break;
                 case 0x39: /* MCLK/Loop Clock Control */
                     ramdac->mclk = val;
@@ -293,7 +387,7 @@ tvp3026_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svg
                 case 0x3a: /* Sense Test (Beige): bit 7 disables the comparators */
                     ramdac->sense_test = val & 0x80;
                     break;
-                case 0x3e: /* CRC Bit Select (Beige: kept; the CRC is not calculated) */
+                case 0x3e: /* CRC Bit Select (Beige) */
                     ramdac->crc_bit_sel = val & 0x1f;
                     break;
 
@@ -497,6 +591,12 @@ tvp3026_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga)
                                350 mV, a monitor on every output (it read FFh) */
                     temp = (ramdac->sense_test & 0x80) ? 0x80 : 0x07;
                     break;
+                case 0x3c: /* CRC Remainder LSB (Beige) */
+                    temp = tvp3026_crc(ramdac, svga) & 0xff;
+                    break;
+                case 0x3d: /* CRC Remainder MSB (Beige) */
+                    temp = tvp3026_crc(ramdac, svga) >> 8;
+                    break;
                 case 0x3f: /* ID */
                     temp = 0x26;
                     break;
@@ -542,6 +642,7 @@ tvp3026_recalctimings(void *priv, svga_t *svga)
     svga->lut_map = !!(((svga->bpp >= 15) && (svga->bpp != 24)) && (ramdac->true_color & 0xf0) != 0x00);
     svga->clock_multiplier = 0;
     svga->multiplexing_rate = 0;
+    svga->dac_render_post  = tvp3026_color_key_line;
 
     if (ramdac->mcr != 0x98) {
         switch (svga->bpp) {

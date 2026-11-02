@@ -103,19 +103,29 @@ icd2061_write(void *priv, int val)
                 a = ((icd2061->data >> 22) & 0x07); /* A  */
                 icd2061_log("A = %01X\n", a);
 
-                if (a < 3) {
+                if (a <= 3) {
                     pa = ((icd2061->data >> 11) & 0x7f); /* P' (ICD2061) / N' (ICS9161) */
                     m  = ((icd2061->data >> 8) & 0x07);  /* M  (ICD2061) / R  (ICS9161) */
                     qa = ((icd2061->data >> 1) & 0x7f);  /* Q' (ICD2061) / M' (ICS9161) */
 
                     p_ = pa + 3; /* P  (ICD2061) / N  (ICS9161) */
                     m  = 1 << m;
-                    q  = qa + 2;                             /* Q  (ICD2061) / M  (ICS9161) */
-                    ps = (icd2061->ctrl & (1 << a)) ? 4 : 2; /* Prescale */
+                    q  = qa + 2;                                          /* Q  (ICD2061) / M  (ICS9161) */
+                    ps = ((a < 3) && (icd2061->ctrl & (1 << a))) ? 4 : 2; /* Prescale (REG0-2 only) */
 
-                    icd2061->freq[a] = ((float) (p_ * ps) / (float) (q * m)) * icd2061->ref_clock;
-
-                    icd2061_log("P = %02X, M = %01X, Q = %02X, freq[%i] = %f\n", p_, m, q, a, icd2061->freq[a]);
+                    if (a == 3) {
+                        /* Beige: MREG, the memory clock (datasheet Table 1); it was dropped. */
+                        icd2061->mclk = ((float) (p_ * ps) / (float) (q * m)) * icd2061->ref_clock;
+                        icd2061_log("P = %02X, M = %01X, Q = %02X, MREG = %f\n", p_, m, q, icd2061->mclk);
+                    } else {
+                        icd2061->freq[a] = ((float) (p_ * ps) / (float) (q * m)) * icd2061->ref_clock;
+                        icd2061_log("P = %02X, M = %01X, Q = %02X, freq[%i] = %f\n", p_, m, q, a, icd2061->freq[a]);
+                    }
+                } else if (a == 4) {
+                    /* Beige: PWRDWN, the MCLKOUT divisor in power-down mode 1 (P3-P0 in data bits
+                       20:17); kept, as the pin is not modelled. */
+                    icd2061->pwrdwn = ((icd2061->data >> 18) & 0x0f);
+                    icd2061_log("PWRDWN = %01X\n", icd2061->pwrdwn);
                 } else if (a == 6) {
                     icd2061->ctrl = ((icd2061->data >> 13) & 0xff);
                     icd2061_log("ctrl = %02X\n", icd2061->ctrl);
@@ -141,6 +151,15 @@ icd2061_getclock(int clock, void *priv)
     return icd2061->freq[clock];
 }
 
+/* Beige: MCLKOUT, the MREG clock. */
+float
+icd2061_getmclk(void *priv)
+{
+    const icd2061_t *icd2061 = (icd2061_t *) priv;
+
+    return icd2061->mclk;
+}
+
 void
 icd2061_set_clocks(void *priv, float ref_clock, float reg0, float reg1, float reg2)
 {
@@ -163,6 +182,7 @@ icd2061_init(UNUSED(const device_t *info))
     icd2061->freq[0] = 25175000.0;
     icd2061->freq[1] = 28322000.0;
     icd2061->freq[2] = 28322000.0;
+    icd2061->mclk    = 32500000.0; /* Beige: MREG for INIT1/INIT0 = 00 (Table 2) */
 
     return icd2061;
 }

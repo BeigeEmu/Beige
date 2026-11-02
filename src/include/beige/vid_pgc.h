@@ -97,6 +97,8 @@ typedef struct pgc {
     int16_t  line_pattern;
     uint8_t  draw_mode;
     uint8_t  fill_mode;
+    uint8_t  plane_mask; /* Beige: MASK */
+    uint8_t  fill_mask;  /* Beige: FILMSK */
     uint8_t  color;
     uint8_t  tjust_h; /* hor alignment 1=left 2=ctr 3=right*/
     uint8_t  tjust_v; /* vert alignment 1=bottom 2=ctr 3=top*/

@@ -26,6 +26,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/plat_unused.h>
 
 typedef struct bt48x_ramdac_t {
     PALETTE  extpal;
@@ -41,6 +42,8 @@ typedef struct bt48x_ramdac_t {
     uint8_t  cmd_r4;
     uint8_t  status;
     uint8_t  type;
+    uint8_t  sar_active; /* Beige: the guest has used the signature registers */
+    uint32_t sar;        /* Beige: red, green, blue signature analysis registers (bits 7:0, 15:8, 23:16) */
 } bt48x_ramdac_t;
 
 enum {
@@ -50,6 +53,51 @@ enum {
     ATT20C505,
     BT485A
 };
+
+/* Beige: SR3, SENSE*: 1 while no DAC output exceeds the comparator's reference with a monitor
+   attached, judged from palette entry 0 as the VGA's own switch sense (3C2h bit 4) is. */
+static uint8_t
+bt48x_sense(const svga_t *svga)
+{
+    if (!svga->cable_connected)
+        return 0x00;
+    if (((svga->vgapal[0].r + svga->vgapal[0].g + svga->vgapal[0].b) >= 0x4e) ||
+        (svga->vgapal[0].r >= 0x26) || (svga->vgapal[0].g >= 0x26) || (svga->vgapal[0].b >= 0x26))
+        return 0x00;
+    return 0x08;
+}
+
+/* Beige: the Bt485A's signature analysis registers (datasheet, Signature Analysis Register and
+   Figure 9), fed the pixels sent to the DACs during the active display of each line: a 24-bit
+   LFSR, red bits 0-7, green 8-15, blue 16-23, each stage D(n) XOR Q(n-1), red 0 fed by the XOR of
+   bits 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22 and 23. Only the pixel phase CR4[1:0] selects (of
+   four) is taken; in data strobe mode (CR42) the registers hold that pixel instead. Run only once
+   the guest has used them; the hardware cursor is drawn after this and is not included. */
+static void
+bt48x_sar_line(svga_t *svga, UNUSED(uint32_t memaddr))
+{
+    bt48x_ramdac_t *ramdac = (bt48x_ramdac_t *) svga->ramdac;
+    const uint32_t *line;
+    const int       phase  = ramdac->cmd_r4 & 0x03;
+    uint32_t        sar    = ramdac->sar;
+
+    if (!ramdac->sar_active || (ramdac->type != BT485A) || (svga->monitor->target_buffer == NULL) ||
+        ((svga->displine + svga->y_add) < 0) ||
+        ((line = svga->monitor->target_buffer->line[svga->displine + svga->y_add]) == NULL))
+        return;
+
+    for (int x = phase; x < svga->hdisp; x += 4) {
+        const uint32_t pix = line[svga->x_add + x];
+        const uint32_t d   = ((pix >> 16) & 0xff) | (pix & 0xff00) | ((pix & 0xff) << 16);
+
+        if (ramdac->cmd_r4 & 0x04)
+            sar = d;
+        else
+            sar = ((((sar << 1) & 0xffffff) | __builtin_parity(sar & 0xd55554)) ^ d);
+    }
+
+    ramdac->sar = sar;
+}
 
 static void
 bt48x_set_bpp(bt48x_ramdac_t *ramdac, svga_t *svga)
@@ -189,6 +237,13 @@ bt48x_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_
                         else if (svga->dac_addr == 2) {
                             ramdac->cmd_r4 = val;
                             break;
+                        } else if (!(ramdac->cmd_r4 & 0x04)) {
+                            /* Beige: Red, Green and Blue Signature Analysis Registers: the seed
+                               (ignored in data strobe mode). */
+                            const int shift = ((svga->dac_addr & 0xff) - 0x20) << 3;
+
+                            ramdac->sar        = (ramdac->sar & ~(0xffu << shift)) | ((uint32_t) val << shift);
+                            ramdac->sar_active = 1;
                         }
                         break;
 
@@ -304,7 +359,7 @@ bt48x_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga)
                 switch (svga->dac_addr & ((ramdac->type >= BT485A) ? 0xff : 0x3f)) {
                     default:
                     case 0x00:
-                        temp = ramdac->status | (svga->dac_status ? 0x04 : 0x00);
+                        temp = ramdac->status | bt48x_sense(svga) | (svga->dac_status ? 0x04 : 0x00);
                         break;
                     case 0x01:
                         temp = ramdac->cmd_r3 & 0xfc;
@@ -320,13 +375,14 @@ bt48x_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga)
                             temp = ramdac->cmd_r4;
                             break;
                         } else {
-                            /* TODO: Red, Green, and Blue Signature Analysis Registers */
-                            temp = 0xff;
+                            /* Beige: Red, Green and Blue Signature Analysis Registers. */
+                            temp               = (ramdac->sar >> (((svga->dac_addr & 0xff) - 0x20) << 3)) & 0xff;
+                            ramdac->sar_active = 1;
                             break;
                         }
                 }
             } else
-                temp = ramdac->status | (svga->dac_status ? 0x04 : 0x00);
+                temp = ramdac->status | bt48x_sense(svga) | (svga->dac_status ? 0x04 : 0x00);
             break;
         case 0x0b: /* Cursor RAM Data Register (RS value = 1011) */
             index = (svga->dac_addr - 1) & da_mask;
@@ -367,6 +423,7 @@ bt48x_recalctimings(void *priv, svga_t *svga)
     bt48x_ramdac_t *ramdac = (bt48x_ramdac_t *) priv;
 
     svga->interlace = !!(ramdac->cmd_r2 & 0x08);
+    svga->dac_render_post = bt48x_sar_line;
     svga->clock_multiplier = 0;
     svga->multiplexing_rate = 0;
     svga->true_color_bypass = 0;

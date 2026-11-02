@@ -23,8 +23,9 @@
  *          (quad, blit, pixel1, pixel8 and next_pixels), based on the
  *          FMT-3631/FMT-3632 emulation in Tsugaru by CaptainYS and the
  *          Power 9100 data book. Drawing completes immediately, so the
- *          engine never reports busy. Pick mode, buffer 1 and the video
- *          coprocessor are not emulated.
+ *          engine never reports busy. Pick mode is emulated; buffer 1
+ *          (double buffering, whose place in VRAM the data book does not
+ *          give) and the video coprocessor are not.
  *
  * Authors: Cacodemon345
  *          Soji Yamakawa (CaptainYS)
@@ -1286,6 +1287,18 @@ p9100_write_byte(p9100_t *p9100, uint32_t addr, uint8_t p, uint8_t s, uint8_t pm
     svga_t *svga = &p9100->svga;
     uint8_t d;
 
+    /* Beige: pick mode (draw_mode bit 2, data book 4.5.3): every write is
+       suppressed, and one that falls within the window (the engine has
+       already clipped to it) sets picked in the interrupt register, which
+       the status register's bit 7 copies. */
+    if (p9100->draw_mode & 0x04) {
+        if (!(p9100->interrupt & 0x04)) {
+            p9100->interrupt |= 0x04;
+            p9100_update_irq(p9100);
+        }
+        return;
+    }
+
     /* The address bits above the fitted memory are ignored, as for the
        blit source. */
     addr &= p9100->vram_mask;
@@ -1921,18 +1934,18 @@ p9100_reg_read(p9100_t *p9100, uint32_t addr)
         /* No video coprocessor: a P9130 here ('VP' in the top half) makes the BIOS sign on as a Viper Pro. */
         ret = 0;
     } else if (addr == 0x2000) {
-        ret = p9100->status | p9100_clip_status(p9100);
+        ret = p9100->status | p9100_clip_status(p9100) | ((p9100->interrupt & 0x04) ? 0x80 : 0x00);
     } else if (addr == 0x2004) {
         /* Reading the command addresses starts the operation and returns the status. */
         p9100->status = 0;
         p9100_cmd_blit(p9100);
         p9100_engine_done(p9100);
-        ret = p9100->status | p9100_clip_status(p9100);
+        ret = p9100->status | p9100_clip_status(p9100) | ((p9100->interrupt & 0x04) ? 0x80 : 0x00);
     } else if (addr == 0x2008) {
         p9100->status = 0;
         p9100_cmd_quad(p9100);
         p9100_engine_done(p9100);
-        ret = p9100->status | p9100_clip_status(p9100);
+        ret = p9100->status | p9100_clip_status(p9100) | ((p9100->interrupt & 0x04) ? 0x80 : 0x00);
     } else if ((addr & 0x7f80) == 0x2180) {
         ret = p9100_param_read(p9100, idx);
     } else if ((addr & 0x7e00) == 0x2200) {

@@ -213,6 +213,10 @@ typedef struct svga_t {
 
     void (*dac_hwcursor_draw)(struct svga_t *svga, int displine);
 
+    /* Beige: called after the line is rendered, with the display address it started at: a RAMDAC's
+       per-pixel work on the rendered line (the TVP3026's color-key switching). */
+    void (*dac_render_post)(struct svga_t *svga, uint32_t memaddr);
+
     void (*overlay_draw)(struct svga_t *svga, int displine);
 
     void (*vblank_start)(struct svga_t *svga);
@@ -494,6 +498,7 @@ extern float icd2047_getclock(int clock, void *priv);
 
 extern void  icd2061_write(void *priv, int val);
 extern float icd2061_getclock(int clock, void *priv);
+extern float icd2061_getmclk(void *priv);
 extern void  icd2061_set_clocks(void *priv, float ref_clock, float reg0, float reg1, float reg2);
 
 /* The code is the same, the #define's are so that the correct name can be used. */
