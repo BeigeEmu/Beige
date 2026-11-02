@@ -274,7 +274,11 @@ lfb_y_origin_flip(const voodoo_t *voodoo, int y)
 /*Colour combine for LFB writes with the pixel pipeline enabled. This isn't
   obviously documented in any 3dfx/Glide documentation, but has been verified
   on hardware. It functions as in normal rendering, except the written colour
-  data is unconditionally used as Cother/Aother.*/
+  data is unconditionally used as Cother/Aother.
+  Beige: an LFB write has no iterated values, so the pixel's own colour and
+  alpha stand in for iterated RGB and A (lfbMode: a format without
+  alpha or depth takes them from zaColor, which write_data already carries),
+  and iterated Z(27:20) is the top of the pixel's 16-bit depth.*/
 static inline void
 voodoo_fb_cca_process(const voodoo_params_t *params, rgba8_t *write_data, uint16_t new_depth)
 {
@@ -306,20 +310,20 @@ voodoo_fb_cca_process(const voodoo_params_t *params, rgba8_t *write_data, uint16
         clocal_g = (params->color0 >> 8) & 0xff;
         clocal_b = params->color0 & 0xff;
     } else {
-        clocal_r = 0; /*FIXME*/
-        clocal_g = 0;
-        clocal_b = 0;
+        clocal_r = cother_r;
+        clocal_g = cother_g;
+        clocal_b = cother_b;
     }
 
     switch (cca_localselect) {
         case CCA_LOCALSELECT_ITER_A:
-            alocal = 0; /*FIXME*/
+            alocal = aother;
             break;
         case CCA_LOCALSELECT_COLOR0:
             alocal = (params->color0 >> 24) & 0xff;
             break;
         case CCA_LOCALSELECT_ITER_Z:
-            alocal = new_depth >> 8; /*FIXME*/
+            alocal = new_depth >> 8;
             break;
         default:
             voodoo_fb_log("Bad cca_localselect %i\n", cca_localselect);

@@ -1506,7 +1506,8 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                         }
                         ALPHA_BLEND(src_r, src_g, src_b, src_a);
 
-                        // TODO: Implement proper alpha blending support here for alpha values.
+                        /* The alpha channel has only AZERO (0) and AONE (4);
+                           Glide 3 grAlphaBlendFunction takes only GR_BLEND_ZERO/ONE for alpha */
                         src_a = (((dest_aafunc == 4) ? dest_a * 256 : 0) + ((src_aafunc == 4) ? src_a * 256 : 0)) >> 8;
                     }
 
