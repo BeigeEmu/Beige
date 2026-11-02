@@ -102,17 +102,17 @@ ddma_slave_is_real(uint16_t addr)
     return 0;
 }
 
-static uint8_t
-ddma_reg_read(uint16_t addr, void *priv)
+/* Beige: a DDMA slave's registers for 8237 channel ch, as the stand-in
+   below answers them; also for devices that decode a slave of their own
+   (the Yamaha DS-1) and keep the channel itself in the 8237. */
+uint8_t
+ddma_slave_read(uint8_t ch, uint16_t addr)
 {
-    const ddma_channel_t *dev  = (ddma_channel_t *) priv;
-    uint8_t               ret  = 0xff;
-    uint8_t               ch   = dev->channel;
-    uint8_t               dmab = (ch >= 4) ? 0xc0 : 0x00;
-    uint8_t               dmas = (ch >= 4) ? 0x01 : 0x00;
+    uint8_t ret  = 0xff;
+    uint8_t dmab = (ch >= 4) ? 0xc0 : 0x00;
+    uint8_t dmas = (ch >= 4) ? 0x01 : 0x00;
 
-    if (ddma_slave_is_real(addr))
-        return 0xff; /* Beige: the device's own slave answers */
+    ch &= 7;
 
     switch (addr & 0x0f) {
         case 0x00:
@@ -141,17 +141,25 @@ ddma_reg_read(uint16_t addr, void *priv)
     return ret;
 }
 
-static void
-ddma_reg_write(uint16_t addr, uint8_t val, void *priv)
+static uint8_t
+ddma_reg_read(uint16_t addr, void *priv)
 {
-    const ddma_channel_t *dev          = (ddma_channel_t *) priv;
-    uint8_t               ch           = dev->channel;
-    uint8_t               page_regs[4] = { 7, 3, 1, 2 };
-    uint8_t               dmab = (ch >= 4) ? 0xc0 : 0x00;
-    uint8_t               dmas = (ch >= 4) ? 0x01 : 0x00;
+    const ddma_channel_t *dev = (ddma_channel_t *) priv;
 
     if (ddma_slave_is_real(addr))
-        return; /* Beige: for the device's own slave only */
+        return 0xff; /* Beige: the device's own slave answers */
+
+    return ddma_slave_read(dev->channel, addr);
+}
+
+void
+ddma_slave_write(uint8_t ch, uint16_t addr, uint8_t val)
+{
+    uint8_t page_regs[4] = { 7, 3, 1, 2 };
+    uint8_t dmab         = (ch >= 4) ? 0xc0 : 0x00;
+    uint8_t dmas         = (ch >= 4) ? 0x01 : 0x00;
+
+    ch &= 7;
 
     switch (addr & 0x0f) {
         case 0x00:
@@ -201,6 +209,17 @@ ddma_reg_write(uint16_t addr, uint8_t val, void *priv)
         default:
             break;
     }
+}
+
+static void
+ddma_reg_write(uint16_t addr, uint8_t val, void *priv)
+{
+    const ddma_channel_t *dev = (ddma_channel_t *) priv;
+
+    if (ddma_slave_is_real(addr))
+        return; /* Beige: for the device's own slave only */
+
+    ddma_slave_write(dev->channel, addr, val);
 }
 
 void
