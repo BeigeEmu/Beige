@@ -137,6 +137,9 @@ static const NETWORK_CARD net_cards[] = {
     { &i82558_device              },
     { &nec_pk_ug_x006_device      },
     { &rtl8029as_device           },
+    { &rtl8139a_device            },
+    { &rtl8139b_device            },
+    { &rtl8139c_device            },
     { &rtl8139c_plus_device       },
     { &smc_epic100_device         },
     { NULL                        }
