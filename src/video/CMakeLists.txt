@@ -179,6 +179,7 @@ add_library(vid OBJECT
 
     # Alliance Semiconductor
     vid_alliance_promotion.c
+    vid_alliance_3d.c
 
     # Trident
     vid_tvga.c 

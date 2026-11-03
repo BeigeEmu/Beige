@@ -47,6 +47,7 @@
 #include <beige/plat_unused.h>
 #include <beige/debug_cmd.h>
 #include <beige/vid_voodoo_rush.h>
+#include <beige/vid_alliance_3d.h>
 
 #define BIOS_PM6410_PCPARTNER "roms/video/alliance/pcpartner_pm6410.bin"
 #define BIOS_AT3D_STINGRAY_230 "roms/video/alliance/at3d/hercules_stingray128_3d_v2.30.00-b27.bin"
@@ -105,6 +106,10 @@ typedef struct pm_t {
     int            tile_frame; /* the buffer the tile sequence shows */
     int            desktop_swap; /* XR1FC bit 21: 0 idle, 1 waiting for vsync, 2 done */
     uint32_t       vsyncs;
+
+    /* The AT3D's own 3D engine (vid_alliance_3d.c; NULL on the 6410/6422
+       and on a Voodoo Rush board, whose AT25 has none). */
+    pm3d_t *p3d;
 
     uint8_t sr[0x40]; /* SR08 and up */
     uint8_t cr[0x40]; /* CR19 and up */
@@ -1303,6 +1308,9 @@ pm_xr_read(pm_t *pm, uint32_t addr)
                it here). The BIOS writes a VL-bus address of its choosing. */
             ret = pm->pci_regs[0x10 + (addr & 3)];
             break;
+        case PM3D_REG_BASE ... PM3D_REG_END - 1:
+            ret = pm->p3d ? pm3d_read(pm->p3d, addr) : pm->xr[addr];
+            break;
         case 0x194 ... 0x195:
             /* The XR I/O window's base (6422): PCI BAR 1. The BIOS copies it
                into SR1E/SR1F. */
@@ -1330,6 +1338,10 @@ pm_xr_write(pm_t *pm, uint32_t addr, uint8_t val)
         return;
     if ((addr == 0x42) && (pm->chip < PM_AT3D))
         val &= ~0x01;
+    if (pm->p3d && (addr >= PM3D_REG_BASE) && (addr < PM3D_REG_END)) {
+        pm3d_write(pm->p3d, addr, val);
+        return;
+    }
     const uint8_t old = pm->xr[addr];
     pm->xr[addr]      = val;
 
@@ -1422,6 +1434,8 @@ pm_xr_access_done(pm_t *pm)
         pm->qs_written  = 0;
         pm_blt_start(pm);
     }
+    if (pm->p3d)
+        pm3d_access_done(pm->p3d);
 }
 
 /* The 6422's XR I/O window: four ports at SR1F:SR1E, SR1D the dword index. */
@@ -1540,7 +1554,8 @@ static uint8_t pm_in(uint16_t addr, void *priv);
    Voodoo Rush board the 3D chip's registers and texture memory at 4 MB.
    Returns 1 and the XR offset, 2 for a VGA port, 3 for the blit port, 0 for
    video memory (*off the video memory address), 4 for the 3D chip (*off
-   its PUMA address), -1 for nothing. */
+   its PUMA address), 5 for the AT3D's texture look-up table, -1 for
+   nothing. */
 static int
 pm_at3d_decode(pm_t *pm, uint32_t addr, uint32_t *off)
 {
@@ -1548,6 +1563,12 @@ pm_at3d_decode(pm_t *pm, uint32_t addr, uint32_t *off)
     if ((addr >= 0xffec00) && (addr < 0xfff000)) {
         *off = addr - 0xffec00;
         return 1;
+    }
+    /* The texture look-up table at FFF400h, after the VGA ports' 1 KB
+       (Alliance's Direct3D driver loads palettes there). */
+    if (pm->p3d && (addr >= 0xfff400) && (addr < 0xfff800)) {
+        *off = addr - 0xfff400;
+        return 5;
     }
     if (addr >= 0xfff000) {
         *off = addr & 0x3ff;
@@ -1612,6 +1633,8 @@ pm_lfb_readb(uint32_t addr, void *priv)
                 return (off < pm->vram_size) ? svga->vram[off] : 0xff;
             case 4:
                 return voodoo_rush_readl(pm->rush, off & ~3, !!(svga->cgastat & 0x08)) >> ((off & 3) << 3);
+            case 5:
+                return pm3d_tlut_read(pm->p3d, off);
             default:
                 return 0xff;
         }
@@ -1686,6 +1709,9 @@ pm_lfb_write_raw(uint32_t addr, uint8_t val, void *priv)
                     svga->vram[off]               = val;
                     svga->changedvram[off >> 12] = svga->monitor->mon_changeframecount;
                 }
+                return;
+            case 5:
+                pm3d_tlut_write(pm->p3d, off, val);
                 return;
             case 4:
                 /* The 3D chip decodes no byte or word writes. */
@@ -2270,6 +2296,13 @@ pm_debug_hook(const char *args)
               pm->desktop_swap, pm->vsyncs);
         return;
     }
+    if (!strncmp(args, "3d", 2)) {
+        if (pm->p3d)
+            pm3d_debug(pm->p3d, args + 2);
+        else
+            pclog("PM: no 3D engine on this card\n");
+        return;
+    }
 
     n = 0;
     for (int i = 0x08; i < 0x30; i++)
@@ -2418,7 +2451,8 @@ pm_init(const device_t *info)
         pm->rush   = voodoo_rush_init(svga->vram, pm->vram_mask, svga->changedvram,
                                       device_get_config_int("texture_memory"));
         svga->vsync_callback = pm_vsync_callback;
-    }
+    } else if (pm->chip == PM_AT3D)
+        pm->p3d = pm3d_init(svga, pm->vram_mask);
     svga->translate_address = pm_translate_address;
     svga->hwcursor_draw     = pm_hwcursor_draw;
     svga->overlay_draw      = pm_overlay_draw;
@@ -2468,6 +2502,8 @@ pm_reset(void *priv)
     pm_reset_state(pm);
     if (pm->rush)
         voodoo_rush_reset(pm->rush);
+    if (pm->p3d)
+        pm3d_reset(pm->p3d);
     pm->pci_regs[PCI_REG_COMMAND] = PCI_COMMAND_IO | PCI_COMMAND_MEM;
     pm_recalc_mappings(pm);
     mem_mapping_disable(&pm->bios_rom.mapping);
@@ -2492,6 +2528,8 @@ pm_close(void *priv)
     /* The 3D chip's threads render into video memory: stop them first. */
     if (pm->rush)
         voodoo_rush_close(pm->rush);
+    if (pm->p3d)
+        pm3d_close(pm->p3d);
     ddc_close(pm->ddc);
     i2c_gpio_close(pm->i2c);
     svga_close(&pm->svga);
