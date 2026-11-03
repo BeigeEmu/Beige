@@ -868,6 +868,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     colour stored G,R,B; cursor not drawn) and on it the Weitek Power 9000 Diamond Viper VLB (`viper_vlb`;
     `p9000_core_*` in `vid_p9100.c`; sequencer 12h shows the P9000, 3CDh pages it at A0000h; the BIOS image's
     A7-A9 unscrambled; the Win3.1 drivers take every mode from `C:\VIPER\VIPER.INI`).
+  - NVIDIA RIVA 128 (section 3): PME is a register file (an idle media port); PMC INTR_EN_0
+    is a 0/1/2 field resetting to 0, the INTR_0 SOFTWARE bit is read/write, INTR_READ_0 at 160h; NV_USER reads
+    only FREE (10h) and zeros. RAMRO reason codes stay unverified (no document covers PFIFO/RAMRO).
   - Capture: Brooktree Bt848/848A/849A and Fusion 878A (`vid_bt848.c`, RISC DMA engine, picture from
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
