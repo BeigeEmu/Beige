@@ -39,6 +39,7 @@
 #include <beige/rom.h>
 #include <beige/pci.h>
 #include <beige/pic.h>
+#include "cpu.h"
 #include <beige/random.h>
 #include <beige/device.h>
 #include <beige/isapnp.h>
@@ -92,12 +93,12 @@ typedef struct RTNETETHERHDR {
 #define BCR_SWCONFIG  8
 #define BCR_FDC       9
 /* 10 - 15 = reserved */
-#define BCR_IOBASEL 16 /* Reserved */
-#define BCR_IOBASEU 16 /* Reserved */
+#define BCR_IOBASEL 16 /* Reserved but on the Am79C965A */
+#define BCR_IOBASEU 17 /* Reserved but on the Am79C965A (Beige: was 16) */
 #define BCR_BSBC    18
 #define BCR_EECAS   19
 #define BCR_SWS     20
-#define BCR_INTCON  21 /* Reserved */
+#define BCR_INTCON  21 /* Reserved but on the Am79C965A */
 #define BCR_PLAT    22
 #define BCR_PCISVID 23
 #define BCR_PCISID  24
@@ -343,6 +344,13 @@ typedef struct {
     uint16_t pmcsr;
     uint8_t  pmr[64][5];
     uint8_t  pmr_wr[5];
+    /* Beige: the PCnet-32 (Am79C965A): where its 32 bytes of I/O are decoded (-1: nowhere),
+       the interrupt mode last driven (BCR2 INTLEVEL), and Software Relocatable Mode (no
+       I/O decode; the position in the 378h write sequence that ends it). */
+    int     vlb_io_base;
+    int     irq_level;
+    int     srm;
+    uint8_t srm_pos;
 } nic_t;
 
 /** @todo All structs: big endian? */
@@ -527,6 +535,8 @@ static uint16_t pcnet_bcr_readw(nic_t *dev, uint16_t rap);
 static void     pcnet_bcr_writew(nic_t *dev, uint16_t rap, uint16_t val);
 static void     pcnet_csr_writew(nic_t *dev, uint16_t rap, uint16_t val);
 static int      pcnetCanReceive(nic_t *dev);
+static void     pcnet_vlb_io_update(nic_t *dev);
+static void     pcnet_vlb_bsbc_fix(nic_t *dev);
 
 #ifdef ENABLE_PCNET_LOG
 int pcnet_do_log = ENABLE_PCNET_LOG;
@@ -558,7 +568,24 @@ pcnet_do_irq(nic_t *dev, int issue)
         else
             pci_clear_irq(dev->pci_slot, pin, &dev->irq_state);
     } else {
-        if (issue)
+        /* Beige: the PCnet-32's BCR2 INTLEVEL (Am79C965A, BCR2 bit 7): 0 drives its interrupt
+           pin high while asserted (edge, not shareable), 1 low and floats it otherwise (level,
+           shareable). A mode change first releases what the old mode drove. */
+        int level = dev->is_vlb && (dev->aBCR[BCR_MC] & 0x0080);
+
+        if (level != dev->irq_level) {
+            if (dev->irq_level)
+                picintclevel(1 << dev->base_irq, &dev->irq_state);
+            else
+                picintc(1 << dev->base_irq);
+            dev->irq_level = level;
+        }
+        if (level) {
+            if (issue)
+                picintlevel(1 << dev->base_irq, &dev->irq_state);
+            else
+                picintclevel(1 << dev->base_irq, &dev->irq_state);
+        } else if (issue)
             picint(1 << dev->base_irq);
         else
             picintc(1 << dev->base_irq);
@@ -1050,6 +1077,13 @@ pcnetSoftReset(nic_t *dev)
     CSR_RCVRL(dev) = 1;
     CSR_XMTRL(dev) = 1;
     dev->aCSR[80]  = 0x1410;
+    /* Beige: the Am79C965A's CSR80 is E810h (bits 15:14 read as ones, RCVFW and XMTSP 64
+       bytes, XMTFW 8 cycles, DMACR 16) and its CSR82 (bus activity timer) 0000h after
+       H_RESET or S_RESET (register summary). */
+    if (dev->is_vlb) {
+        dev->aCSR[80] = 0xe810;
+        dev->aCSR[82] = 0x0000;
+    }
 
     /* Beige: CSR89:CSR88 is the JTAG ID, version << 28 | part number << 12 | 003h (AMD), as each
        chip's data sheet gives it: Am79C960 0003h, Am79C961 2260h, Am79C965A 2430h (version 3),
@@ -1908,6 +1942,9 @@ pcnetBcrDefaults(nic_t *dev)
     if (dev->board == DEV_AM79C961A)
         dev->aBCR[BCR_FDC] = dev->isa2_dup & 0x0003;
     dev->aBCR[BCR_BSBC]  = 0x9001;
+    /* Beige: the Am79C965A's BCR18 is 2101h: CLL 00100b, bit 8 reads one, LINBC 001. */
+    if (dev->is_vlb)
+        dev->aBCR[BCR_BSBC] = 0x2101;
     dev->aBCR[BCR_EECAS] = 0x0002;
     dev->aBCR[BCR_STVAL] = 0xffff;
     dev->aCSR[58] = dev->aBCR[BCR_SWS] = 0x0200; /* CSR58 is an alias for BCR20 */
@@ -1978,6 +2015,20 @@ pcnet_eeprom_load(nic_t *dev)
 
     /* EEDET: an EEPROM is there; PVALID: its contents passed the checksum. */
     dev->aBCR[BCR_EECAS] = valid ? 0xa000 : 0x2000;
+
+    /* Beige: the Am79C965A. ESK is one after H_RESET (BCR19). BCR16/17 hold the I/O base in
+       use (the configured one, see pcnet_ee_regs_965). A failed checksum puts it in Software
+       Relocatable Mode: it stops decoding I/O and waits for the 378h sequence ("Software
+       Relocatable Mode", "EEPROM-Programmable Registers"). */
+    if (dev->is_vlb) {
+        dev->aBCR[BCR_EECAS] |= 0x0002;
+        dev->aBCR[16] = dev->base_address & 0xffe0;
+        dev->aBCR[17] = 0x0000;
+        dev->srm      = !valid;
+        dev->srm_pos  = 0;
+        pcnet_vlb_bsbc_fix(dev);
+        pcnet_vlb_io_update(dev);
+    }
 
     pcnet_log(1, "%s: EEPROM read, checksum %s\n", dev->name, valid ? "good" : "bad");
 }
@@ -2181,6 +2232,14 @@ pcnet_csr_writew(nic_t *dev, uint16_t rap, uint16_t val)
         case 58: /* Software Style */
             pcnet_bcr_writew(dev, BCR_SWS, val);
             break;
+        case 80:  /* Beige: the Am79C965A's CSR80 (burst and FIFO thresholds; 15:14 read ones), */
+        case 82:  /* CSR82 (bus activity timer) and CSR100 (bus timeout) are setup registers, */
+        case 100: /* written while stopped. */
+            if (!dev->is_vlb || !CSR_STOP(dev))
+                return;
+            if (rap == 80)
+                val |= 0xc000;
+            break;
         case 116: /* Beige: OnNow Power Mode (Am79C972/973/975) */
             if (!pcnet_has_pm(dev))
                 return;
@@ -2312,7 +2371,36 @@ pcnet_bcr_writew(nic_t *dev, uint16_t rap, uint16_t val)
             /* Beige: the PCnet-ISA II's ISACSR9 has only AUIFD and FDEN (bits 1:0). */
             if ((rap == BCR_FDC) && (dev->board == DEV_AM79C961A))
                 val &= 0x0003;
+            /* Beige: the Am79C965A's BCR2 keeps T-MAULOOP, IESRWE, INTLEVEL, EADISEL, AWAKE,
+               ASEL and bit 0, the rest reads zero; INTLEVEL changes the interrupt pin's mode. */
+            if (dev->is_vlb && (rap == BCR_MC)) {
+                dev->aBCR[rap] = val & 0x418f;
+                pcnetUpdateIrq(dev);
+                break;
+            }
+            /* Beige: in its BCR18 DWIO (bit 7) is read only -- set by a double word write to
+               RDP -- and TSTSHDW (4:3) only the EEPROM sets; bit 8 reads one. */
+            if (dev->is_vlb && (rap == BCR_BSBC)) {
+                dev->aBCR[rap] = (dev->aBCR[rap] & 0x0098) | (val & 0xfe67);
+                pcnet_vlb_bsbc_fix(dev);
+                break;
+            }
             dev->aBCR[rap] = val;
+            break;
+
+        case BCR_IOBASEL: /* Beige: the Am79C965A's I/O base, BCR16/17, moves its I/O space */
+        case BCR_IOBASEU:
+            if (!dev->is_vlb)
+                break;
+            dev->aBCR[rap] = (rap == BCR_IOBASEL) ? (val & 0xffe0) : val;
+            pcnet_vlb_io_update(dev);
+            break;
+
+        case BCR_INTCON: /* Beige: Am79C965A BCR21: IOAW24, REJECTDIS, INTSEL; only while stopped */
+            if (!dev->is_vlb || !CSR_STOP(dev))
+                break;
+            dev->aBCR[rap] = val & 0x0183;
+            pcnet_vlb_io_update(dev); /* IOAW24 */
             break;
 
         case BCR_MIICAS:
@@ -2374,7 +2462,8 @@ pcnet_bcr_writew(nic_t *dev, uint16_t rap, uint16_t val)
                 pcnet_eeprom_load(dev);
                 break;
             }
-            dev->aBCR[rap] = (dev->aBCR[rap] & 0xa000) | (val & 0x0017);
+            /* Beige: the Am79C965A also keeps EBUSY (bit 3, its SHFBUSY pin). */
+            dev->aBCR[rap] = (dev->aBCR[rap] & 0xa000) | (val & (dev->is_vlb ? 0x001f : 0x0017));
             if (val & 0x0010)
                 nmc93cxx_eeprom_write(dev->eeprom, !!(val & 0x0004), !!(val & 0x0002), !!(val & 0x0001));
             else
@@ -2715,7 +2804,7 @@ pcnet_dword_write(nic_t *dev, uint32_t addr, uint32_t val)
         }
     } else if ((addr & 0x0f) == 0) {
         /* switch device to dword i/o mode */
-        pcnet_bcr_writew(dev, BCR_BSBC, pcnet_bcr_readw(dev, BCR_BSBC) | 0x0080);
+        dev->aBCR[BCR_BSBC] |= 0x0080; /* Beige: not through BCR18, where DWIO is read only */
         pcnet_log(3, "%s: device switched into dword i/o mode\n", dev->name);
     }
 }
@@ -2731,6 +2820,10 @@ pcnet_dword_read(nic_t *dev, uint32_t addr)
                 if (!CSR_DPOLL(dev))
                     timer_set_delay_u64(&dev->timer, 2000 * TIMER_USEC);
                 val = pcnet_csr_readw(dev, dev->u32RAP);
+                /* Beige: in DWIO mode CSR88 reads the whole 32-bit chip ID (Am79C965A,
+                   "RDP Access": the upper halves of all CSRs but CSR88 are reserved). */
+                if (dev->is_vlb && (dev->u32RAP == 88))
+                    val |= (uint32_t) dev->aCSR[89] << 16;
                 if (dev->u32RAP == 0)
                     goto skip_update_irq;
                 break;
@@ -2761,7 +2854,8 @@ static void
 pcnet_aprom_writeb(nic_t *dev, uint32_t addr, uint32_t val)
 {
     /* Check APROMWE bit to enable write access */
-    if (pcnet_bcr_readw(dev, 2) & 0x80)
+    /* Beige: on the Am79C965A it is IESRWE, BCR2 bit 8 (bit 7 is INTLEVEL there). */
+    if (pcnet_bcr_readw(dev, 2) & (dev->is_vlb ? 0x0100 : 0x0080))
         dev->aPROM[addr & 0x0f] = val & 0xff;
 }
 
@@ -2781,7 +2875,8 @@ pcnet_write(nic_t *dev, uint32_t addr, uint32_t val, int len)
     pcnet_log(3, "%s: write addr %x, val %x, off %x, len %d\n", dev->name, addr, val, off, len);
 
     if (off < 0x10) {
-        if (!BCR_DWIO(dev) && len == 1)
+        /* Beige: the Am79C965A's shadow RAM never takes byte writes ("APROM Access"). */
+        if (!BCR_DWIO(dev) && len == 1 && !dev->is_vlb)
             pcnet_aprom_writeb(dev, addr, val);
         else if (!BCR_DWIO(dev) && ((addr & 1) == 0) && len == 2) {
             pcnet_aprom_writeb(dev, addr, val);
@@ -2972,6 +3067,82 @@ pcnet_ioset(nic_t *dev, uint16_t addr, int len)
                       pcnet_readb, pcnet_readw, NULL,
                       pcnet_writeb, pcnet_writew, NULL, dev);
     }
+}
+
+/* Beige: the Am79C965A's Software Relocatable Mode (data sheet, "Software Relocation of I/O
+   Resources", Table 34). It snoops byte writes to 378h: "AMD" and 01h, then IOBASEL, IOBASEU,
+   BCR2 and BCR21, low byte first. A wrong byte in the first four starts the match again. */
+static const uint8_t pcnet_srm_key[4]  = { 0x41, 0x4d, 0x44, 0x01 };
+static const uint8_t pcnet_srm_regs[4] = { BCR_IOBASEL, BCR_IOBASEU, BCR_MC, BCR_INTCON };
+
+static void
+pcnet_srm_write(UNUSED(uint16_t addr), uint8_t val, void *priv)
+{
+    nic_t *dev = (nic_t *) priv;
+    int    reg;
+
+    if (!dev->srm)
+        return;
+
+    if (dev->srm_pos < 4) {
+        if (val == pcnet_srm_key[dev->srm_pos])
+            dev->srm_pos++;
+        else
+            dev->srm_pos = (val == pcnet_srm_key[0]) ? 1 : 0;
+        return;
+    }
+
+    reg = pcnet_srm_regs[(dev->srm_pos - 4) >> 1];
+    if (dev->srm_pos & 1)
+        dev->aBCR[reg] = (dev->aBCR[reg] & 0x00ff) | (val << 8);
+    else
+        dev->aBCR[reg] = (dev->aBCR[reg] & 0xff00) | val;
+
+    if (++dev->srm_pos == 12) {
+        dev->aBCR[BCR_IOBASEL] &= 0xffe0;
+        dev->aBCR[BCR_MC] &= 0x418f;
+        dev->aBCR[BCR_INTCON] &= 0x0183;
+        dev->srm     = 0;
+        dev->srm_pos = 0;
+        pcnet_log(1, "%s: left Software Relocatable Mode, I/O at %04X%04X\n", dev->name,
+                  dev->aBCR[BCR_IOBASEU], dev->aBCR[BCR_IOBASEL]);
+        pcnet_vlb_io_update(dev);
+        pcnetUpdateIrq(dev);
+    }
+}
+
+/* Beige: where the Am79C965A decodes its 32 bytes of I/O: at BCR17:BCR16, compared on all 32
+   address bits (only the low 24 with BCR21 IOAW24) -- a 486's I/O cycles drive A31-A16 low,
+   so an upper half the bus never carries leaves it unreachable -- and nowhere in Software
+   Relocatable Mode, which snoops 378h instead. */
+static void
+pcnet_vlb_io_update(nic_t *dev)
+{
+    const uint16_t upper = dev->aBCR[BCR_IOBASEU] & ((dev->aBCR[BCR_INTCON] & 0x0100) ? 0x00ff : 0xffff);
+    const int      base  = (dev->srm || upper) ? -1 : (dev->aBCR[BCR_IOBASEL] & 0xffe0);
+
+    if (base != dev->vlb_io_base) {
+        if (dev->vlb_io_base >= 0)
+            pcnet_ioremove(dev, dev->vlb_io_base, 0x20);
+        if (base >= 0)
+            pcnet_ioset(dev, base, 0x20);
+        dev->vlb_io_base = base;
+    }
+
+    io_removehandler(0x0378, 1, NULL, NULL, NULL, pcnet_srm_write, NULL, NULL, dev);
+    if (dev->srm)
+        io_sethandler(0x0378, 1, NULL, NULL, NULL, pcnet_srm_write, NULL, NULL, dev);
+}
+
+/* Beige: Am79C965A BCR18. Bit 8 reads one. In VESA VL-Bus mode BREADE and BWRITE are forced to
+   zero while VLBEN is low, which a VL-Bus card wires from the slot's ID lines so that it is low
+   above 33 MHz, where linear bursts are not allowed. */
+static void
+pcnet_vlb_bsbc_fix(nic_t *dev)
+{
+    dev->aBCR[BCR_BSBC] |= 0x0100;
+    if (cpu_busspeed > 33333334.0)
+        dev->aBCR[BCR_BSBC] &= ~0x0060;
 }
 
 /* Beige: PCI power management and wake-up (Am79C972/973/975 data sheets, "Power
@@ -3629,6 +3800,7 @@ pcnet_init(const device_t *info)
         else
             dev->dma_channel = device_get_config_int("dma");
         pcnet_ioset(dev, dev->base_address, 0x20);
+        dev->vlb_io_base = dev->base_address;
     }
 
     /* Beige: the PCnet-32, PCnet-PCI II and PCnet-FAST family load their Address PROM and some
@@ -3728,6 +3900,9 @@ pcnet_close(void *priv)
     nic_t *dev = (nic_t *) priv;
 
     pcnet_log(1, "%s: closed\n", dev->name);
+
+    if (dev->is_vlb && dev->srm) /* Beige: stop snooping 378h */
+        io_removehandler(0x0378, 1, NULL, NULL, NULL, pcnet_srm_write, NULL, NULL, dev);
 
     netcard_close(dev->netcard);
 
