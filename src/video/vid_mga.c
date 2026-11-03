@@ -8719,8 +8719,8 @@ mga_athena_ctrl_read_w(uint32_t addr, void *priv)
 
     addr &= 0x3fff;
     ATHENA_DBG(mystique, "readw %04x\n", addr);
-    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bff))
-        return *(uint16_t *) &mystique->svga.vram[mga_athena_vram_addr(mystique, addr) & ~1];
+    if (mga_athena_vramwin(mystique, addr) && !(addr & 1) && ((addr & 0x1fff) < 0x1bff))
+        return *(uint16_t *) &mystique->svga.vram[mga_athena_vram_addr(mystique, addr)];
 
     return mga_athena_ctrl_read_b(addr, priv) | (mga_athena_ctrl_read_b(addr + 1, priv) << 8);
 }
@@ -8732,8 +8732,13 @@ mga_athena_ctrl_read_l(uint32_t addr, void *priv)
 
     addr &= 0x3fff;
     ATHENA_DBG(mystique, "readl %04x\n", addr);
-    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bfd))
-        return *(uint32_t *) &mystique->svga.vram[mga_athena_vram_addr(mystique, addr) & ~3];
+    if (mga_athena_vramwin(mystique, addr)) {
+        /* The host's own byte lanes: a misaligned double word is two bus cycles. */
+        if (!(addr & 3) && ((addr & 0x1fff) < 0x1bfd))
+            return *(uint32_t *) &mystique->svga.vram[mga_athena_vram_addr(mystique, addr)];
+        return mga_athena_ctrl_read_b(addr, priv) | (mga_athena_ctrl_read_b(addr + 1, priv) << 8) |
+               (mga_athena_ctrl_read_b(addr + 2, priv) << 16) | ((uint32_t) mga_athena_ctrl_read_b(addr + 3, priv) << 24);
+    }
     if ((addr < 0x1c00) && !mga_athena_vgaen(mystique))
         return mystique_iload_read_l(addr, priv);
     if ((addr >= 0x1e00) && (addr < 0x1f00))
@@ -8794,8 +8799,8 @@ mga_athena_ctrl_write_w(uint32_t addr, uint16_t val, void *priv)
 
     addr &= 0x3fff;
     ATHENA_DBG(mystique, "writew %04x %04x\n", addr, val);
-    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bff)) {
-        vaddr                              = mga_athena_vram_addr(mystique, addr) & ~1;
+    if (mga_athena_vramwin(mystique, addr) && !(addr & 1) && ((addr & 0x1fff) < 0x1bff)) {
+        vaddr                              = mga_athena_vram_addr(mystique, addr);
         *(uint16_t *) &svga->vram[vaddr]   = val;
         svga->changedvram[vaddr >> 12]     = changeframecount;
         return;
@@ -8813,8 +8818,18 @@ mga_athena_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
 
     addr &= 0x3fff;
     ATHENA_DBG(mystique, "writel %04x %08x\n", addr, val);
-    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bfd)) {
-        vaddr                              = mga_athena_vram_addr(mystique, addr) & ~3;
+    if (mga_athena_vramwin(mystique, addr)) {
+        /* The host's own byte lanes: a misaligned double word (the Matrox Windows 95
+           drivers update their font cache so) is two bus cycles, each byte where it
+           was addressed. */
+        if ((addr & 3) || ((addr & 0x1fff) >= 0x1bfd)) {
+            mga_athena_ctrl_write_b(addr, val & 0xff, priv);
+            mga_athena_ctrl_write_b(addr + 1, (val >> 8) & 0xff, priv);
+            mga_athena_ctrl_write_b(addr + 2, (val >> 16) & 0xff, priv);
+            mga_athena_ctrl_write_b(addr + 3, (val >> 24) & 0xff, priv);
+            return;
+        }
+        vaddr                              = mga_athena_vram_addr(mystique, addr);
         *(uint32_t *) &svga->vram[vaddr]   = val;
         svga->changedvram[vaddr >> 12]     = changeframecount;
         return;
