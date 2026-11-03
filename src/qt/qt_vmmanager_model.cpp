@@ -14,7 +14,7 @@
  */
 #include <QDebug>
 #include "qt_vmmanager_model.hpp"
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include <QDir>
 #include <QFileInfo>
 #include <QDirIterator>
