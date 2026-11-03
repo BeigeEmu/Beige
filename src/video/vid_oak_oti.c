@@ -536,7 +536,7 @@ static uint8_t oti087_in(uint16_t addr, void *priv);
  * logic snoops sequencer index 12h, which Weitek's Windows NT miniport (viper.c) programs:
  * bits 1-0 place the Power 9000's 4 MB (1 = A0000000h, 2 = 20000000h, 3 = 80000000h, 0 =
  * none), bit 4 shows its video rather than the VGA's, bits 6-5 are the sync polarities
- * (not modelled). Port 3CDh (from the BIOS, which reaches the Power 9000 only so) shows
+ * (not modelled; the BIOS also sets bit 5 when its VRAM test finds only 1 MB). Port 3CDh (from the BIOS, which reaches the Power 9000 only so) shows
  * a 64 KB page of its space at A0000h over the VGA's memory: bits 5-0 are its address
  * bits 21-16, the BIOS using 10h (registers), 18h (coprocessor) and 20h-3Fh (frame
  * buffer); a page in the first megabyte, where the Power 9000 has nothing, leaves the VGA.
@@ -546,6 +546,24 @@ static uint8_t oti087_in(uint16_t addr, void *priv);
 #define BIOS_VIPER_VLB_PATH "roms/video/oti/Diamond VIPER VLB (OTI087X) 3.13.bin"
 
 static const uint32_t viper_bases[4] = { 0x00000000, 0xa0000000, 0x20000000, 0x80000000 };
+
+/* The image is the EPROM as a programmer reads it; the board wires its address lines
+   so that the bus's A7, A8 and A9 reach the chip's A9, A7 and A8 (worked out from the
+   code: only so do its near calls land on routines and its entry point on the
+   initialisation code). */
+static void
+viper_bios_unscramble(rom_t *rom)
+{
+    uint8_t *raw = malloc(0x8000);
+
+    memcpy(raw, rom->rom, 0x8000);
+    for (uint32_t a = 0; a < 0x8000; a++) {
+        uint32_t c = (a & 0x7c7f) | ((a & 0x0080) << 2) | ((a & 0x0300) >> 1);
+
+        rom->rom[a] = raw[c];
+    }
+    free(raw);
+}
 
 static void
 viper_ctl_write(oti_t *oti, uint8_t val)
@@ -1426,6 +1444,8 @@ oti087_init(oti_t *oti, const device_t *info)
 
     rom_init(&oti->bios_rom, (oti->chip_id == OTI_087_VIPER) ? BIOS_VIPER_VLB_PATH : BIOS_087_PATH,
              0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+    if (oti->chip_id == OTI_087_VIPER)
+        viper_bios_unscramble(&oti->bios_rom);
 
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, oti->vlb ? &timing_oti087_vlb : &timing_oti087_isa);
 
