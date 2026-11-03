@@ -21,7 +21,8 @@
  *          planar 4:2:2 / 4:1:1, raw 8x), byte/word swapped, and put into
  *          the FIFO as lines bounded by the FIFO status codes (FM1/FM3 at
  *          the start, SOL..EOL per line, VRO/VRE at the end) -- a whole
- *          field at a time, at the end of the field. VBI line capture
+ *          field at a time, at the end of its active video; FIELD changes
+ *          a vertical blanking interval later. VBI line capture
  *          gives blank raw lines. Temporal decimation drops fields or
  *          frames.
  *
@@ -194,7 +195,8 @@ typedef struct bt848_t {
     bt_risc_t audio;
 
     vinput_t  *vin;
-    int        field;  /* 0 odd, 1 even: the field now being decoded */
+    int        field;    /* 0 odd, 1 even: the field now being decoded */
+    int        blanking; /* in the vertical blanking after the field */
     int        dec_acc;
     int        dec_drop;
     pc_timer_t field_timer;
@@ -417,6 +419,8 @@ bt_risc_run(bt_risc_t *r)
         n      = bt_op_dwords(op);
         for (int i = 1; i < n; i++)
             ins[i] = mem_readl_phys(r->pc + (i << 2));
+        bt848_log("Bt848: RISC %i %08X: %08X %08X %08X (q %i, line %i)\n", r->func, r->pc, ins[0], (n > 1) ? ins[1] : 0,
+                  (n > 2) ? ins[2] : 0, r->qcount, r->line_open);
 
         switch (op) {
             case OP_JUMP:
@@ -976,7 +980,7 @@ bt_capture_field(bt848_t *dev, int odd)
         const int planar = bt_fmt_planar(g.fmt);
         const int hd_nom = pal ? 186 : 135;
         const int ha_nom = pal ? 922 : 754;
-        const int vd_nom = pal ? 0x20 : 0x16;
+        const int vd_nom = pal ? 0x20 : 0x1a; /* the drivers' usual VDELAY */
 
         p.contrast = R8(0x030) | ((g.control & 0x04) << 6);
         p.sat_u    = R8(0x034) | ((g.control & 0x02) << 7);
@@ -1036,19 +1040,36 @@ bt_capture_field(bt848_t *dev, int odd)
     bt_risc_feed(r);
 }
 
+/* Vertical blanking: the lines after a field's active video before FIELD
+   changes (and the next field's VRESET). */
+static double
+bt_vblank_period(const bt848_t *dev)
+{
+    return bt_is_pal(dev) ? (25 * 64.0) : (21 * 63.556);
+}
+
+/* Two phases a field: at the end of its active video the field goes into the
+   FIFO and to the program (FIELD still says this field, as the ISR reading
+   it then would see); a blanking interval later the next field begins. */
 static void
 bt_field_timer(void *priv)
 {
     bt848_t  *dev = (bt848_t *) priv;
     const int odd = !dev->field;
 
-    timer_on_auto(&dev->field_timer, bt_field_period(dev));
-
-    /* the field now ending */
-    if (!(R8(0x068) & 0x08)) /* CLK_SLEEP stops the decoder */
-        bt_capture_field(dev, odd);
+    if (!dev->blanking) {
+        /* the field's active video ends */
+        dev->blanking = 1;
+        timer_on_auto(&dev->field_timer, bt_vblank_period(dev));
+        if (!(R8(0x068) & 0x08)) /* CLK_SLEEP stops the decoder */
+            bt_capture_field(dev, odd);
+        bt_update_irq(dev);
+        return;
+    }
 
     /* the next one */
+    dev->blanking = 0;
+    timer_on_auto(&dev->field_timer, bt_field_period(dev) - bt_vblank_period(dev));
     if (dev->vin) {
         vinput_next_field(dev->vin);
         dev->field = vinput_field(dev->vin);
@@ -1394,12 +1415,16 @@ bt_audio_write(bt848_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
 static uint32_t
 bt_mmio_readl_f(bt848_t *dev, int func, uint32_t addr)
 {
-    return func ? bt_audio_read(dev, addr) : bt_video_read(dev, addr);
+    const uint32_t ret = func ? bt_audio_read(dev, addr) : bt_video_read(dev, addr);
+
+    bt848_log("Bt848: %i read  %03X = %08X\n", func, addr & 0xfff, ret);
+    return ret;
 }
 
 static void
 bt_mmio_write_f(bt848_t *dev, int func, uint32_t addr, uint32_t val, uint32_t mask)
 {
+    bt848_log("Bt848: %i write %03X = %08X (%08X)\n", func, addr & 0xfff, val, mask);
     if (func)
         bt_audio_write(dev, addr, val, mask);
     else
@@ -1480,6 +1505,7 @@ bt_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
     if (func >= bt_funcs(dev))
         return;
     p = dev->pci[func];
+    bt848_log("Bt848: PCI %i write %02X = %02X\n", func, addr, val);
 
     switch (addr) {
         case 0x04:
@@ -1687,7 +1713,7 @@ bt_init(const device_t *info)
 
     bt_reset(dev);
 
-    timer_on_auto(&dev->field_timer, bt_field_period(dev));
+    timer_on_auto(&dev->field_timer, bt_field_period(dev) - bt_vblank_period(dev));
     if (bt_is878(dev))
         timer_on_auto(&dev->audio_timer, 1000.0);
 
