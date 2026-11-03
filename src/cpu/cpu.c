@@ -3059,8 +3059,14 @@ cpu_CPUID(void)
                     /* Beige: the Samuel 2 and the Ezras add leaf 80000006h
                        (their datasheets' Table 3-4) */
                     EAX = (via_c3_core() == VIA_C3_SAMUEL) ? 0x80000005 : 0x80000006;
+                    /* Beige: their reserved registers read 0 here and in
+                       80000001h and 80000005h */
+                    if (via_c3_core() != VIA_C3_SAMUEL)
+                        EBX = ECX = EDX = 0;
                     break;
                 case 0x80000001:
+                    if (via_c3_core() != VIA_C3_SAMUEL)
+                        EBX = ECX = 0;
                     EAX = CPUID;
                     EDX = CPUID_FPU | CPUID_DE | CPUID_TSC | CPUID_MSR | CPUID_MCE | CPUID_MMX | CPUID_MTRR | CPUID_3DNOW;
                     /* Beige: "if FCR[20]=0 then 3DNow! instructions are not
@@ -3093,6 +3099,8 @@ cpu_CPUID(void)
                     }
                     break;
                 case 0x80000005:      /* Cache information */
+                    if (via_c3_core() != VIA_C3_SAMUEL)
+                        EAX = 0;
                     EBX = 0x08800880; /* TLBs */
                     ECX = 0x40040120; /* L1 data cache */
                     EDX = 0x40040120; /* L1 instruction cache: 64 KB, 4-way (Table 3-5) */
