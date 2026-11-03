@@ -24,7 +24,11 @@ enum {
     DEV_AM79C960_VLB = 3, /* PCnet-VLB (VLB, 10 Mbps, NE2100/NE1500T compatible) */
     DEV_AM79C961     = 4, /* PCnet-ISA+ (ISA, 10 Mbps, NE2100/NE1500T compatible, Plug and Play) */
     DEV_AM79C970A    = 5, /* PCnet-PCI II (PCI, 10 Mbps) */
-    DEV_AM79C973     = 6  /* PCnet-FAST III (PCI, 10/100 Mbps) */
+    DEV_AM79C973     = 6, /* PCnet-FAST III (PCI, 10/100 Mbps) */
+    DEV_AM79C970     = 7, /* Beige: PCnet-PCI (PCI, 10 Mbps, the 1994 original) */
+    DEV_AM79C971     = 8, /* Beige: PCnet-FAST (PCI, 10/100 Mbps, external MII PHY) */
+    DEV_AM79C972     = 9, /* Beige: PCnet-FAST+ (PCI, 10/100 Mbps, external MII PHY, OnNow) */
+    DEV_AM79C975     = 10 /* Beige: PCnet-FAST III Am79C975 (the Am79C973 with the SMIU) */
 };
 
 #endif /*NET_PCNET_H*/
