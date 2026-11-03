@@ -249,7 +249,8 @@ extern const device_config_t nv3t_config[];                             // Confi
 #define NV3_PMC_INTERRUPT_SOFTWARE_PENDING              0x1
 #define NV3_PMC_INTR_EN                        0x140       // Controls global interrupt enable state
 #define NV3_PMC_INTR_EN_HARDWARE               0x1         // Determines if hardware interrupts are enabled
-#define NV3_PMC_INTR_EN_SOFTWARE               0x2         // Determinse if software interrupts were enabled
+#define NV3_PMC_INTR_EN_SOFTWARE               0x2         // Determines if software interrupts are enabled
+#define NV3_PMC_INTR_READ                               0x160       // INTA pin level (0 = low = asserted)
 #define NV3_PMC_ENABLE                                  0x200       // Determines which gpu subsystems were enabled
 #define NV3_PMC_ENABLE_PAUDIO                           0           // UNUSED - PAudio removed in NV3 Stepping B0 
 #define NV3_PMC_ENABLE_PAUDIO_ENABLED                   0x1         // UNUSED - PAudio removed in NV3 Stepping B0
