@@ -513,7 +513,8 @@ enum {
     FIFO_INVALID          = (0x00 << 24),
     FIFO_WRITE_CTRL_BYTE  = (0x01 << 24),
     FIFO_WRITE_CTRL_LONG  = (0x02 << 24),
-    FIFO_WRITE_ILOAD_LONG = (0x03 << 24)
+    FIFO_WRITE_ILOAD_LONG = (0x03 << 24),
+    FIFO_WRITE_ATHENA_LONG = (0x04 << 24) /* Beige: a drawing register write, or ILOAD data (MGA-Athena) */
 };
 
 enum {
@@ -4257,6 +4258,8 @@ run_dma(mystique_t *mystique)
     thread_release_mutex(mystique->dma.lock);
 }
 
+static void mga_athena_fifo_write_l(mystique_t *mystique, uint32_t addr, uint32_t val); /* Beige */
+
 static void
 mach64_fifo_thread(void *priv)
 {
@@ -4282,6 +4285,9 @@ mach64_fifo_thread(void *priv)
                         break;
                     case FIFO_WRITE_ILOAD_LONG:
                         mystique_accel_iload_write_l(fifo->addr_type & FIFO_ADDR, fifo->val, mystique);
+                        break;
+                    case FIFO_WRITE_ATHENA_LONG: /* Beige */
+                        mga_athena_fifo_write_l(mystique, fifo->addr_type & FIFO_ADDR, fifo->val);
                         break;
 
                     default:
@@ -8547,19 +8553,32 @@ mga_athena_dwgctl(uint32_t val)
     return (val & 0x7eff008f) | (atype << 4);
 }
 
+/* No ZORG, PAT0/1 (DST1-0 is read-only there) nor ZMSK on these chips. */
+static inline int
+mga_athena_no_reg(uint32_t addr)
+{
+    uint32_t reg = (addr & 0x3fff) & ~0x100;
+
+    return (reg >= 0x1c0c) && (reg < 0x1c1c);
+}
+
 static void
 mga_athena_queue_drawing(mystique_t *mystique, uint32_t addr, uint32_t val, int is_long)
 {
     uint32_t reg = (addr & 0x3fff) & ~0x100;
 
-    /* No ZORG, PAT0/1 (DST1-0 is read-only there) nor ZMSK on these chips. */
-    if ((reg >= 0x1c0c) && (reg < 0x1c1c))
+    if (is_long) {
+        /* Double words go through the bus FIFO as they are: the drawing engine decides
+           whether each is a register write or ILOAD data (mga_athena_fifo_write_l()). */
+        if (mystique_starts_blit(mystique, addr))
+            mystique->blitter_submit_refcount++;
+        mystique_queue(mystique, addr & 0x3fff, val, FIFO_WRITE_ATHENA_LONG);
         return;
+    }
 
-    if (is_long && (reg == REG_DWGCTL)) {
-        mystique->athena.dwgctl = val;
-        val = mga_athena_dwgctl(val);
-    } else if (!is_long && ((reg & ~3) == REG_DWGCTL)) {
+    if (mga_athena_no_reg(addr))
+        return;
+    if ((reg & ~3) == REG_DWGCTL) {
         /* a byte-wise write: kept until its last byte */
         WRITE8(addr, mystique->athena.dwgctl, val);
         if ((addr & 3) != 3)
@@ -8572,6 +8591,44 @@ mga_athena_queue_drawing(mystique_t *mystique, uint32_t addr, uint32_t val, int 
     if (mystique_starts_blit(mystique, addr))
         mystique->blitter_submit_refcount++;
     mystique_queue(mystique, addr & 0x3fff, val, is_long ? FIFO_WRITE_CTRL_LONG : FIFO_WRITE_CTRL_BYTE);
+}
+
+/* A double word the bus FIFO hands the drawing engine. Once an ILOAD has started, the next
+   FIFO locations are its data whatever their address (the Athena's bus FIFO, like the
+   2064W's): the Matrox 24-bit Windows driver (MGA24.DRV) sends its
+   character and pattern ILOADs to the drawing registers at 1C00h, not through the
+   pseudo-DMA window. */
+static void
+mga_athena_fifo_write_l(mystique_t *mystique, uint32_t addr, uint32_t val)
+{
+    uint32_t reg = addr & ~0x100;
+
+    if (mystique->busy) {
+        switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK) {
+            case DWGCTRL_OPCODE_ILOAD:
+            case DWGCTRL_OPCODE_ILOAD_SCALE:
+            case DWGCTRL_OPCODE_ILOAD_HIGH:
+            case DWGCTRL_OPCODE_ILOAD_HIGHV:
+            case DWGCTRL_OPCODE_ILOAD_FILTER:
+                blit_iload_write(mystique, val, 32);
+                if (mystique_starts_blit(mystique, addr))
+                    mystique->blitter_complete_refcount++; /* data, not a start */
+                return;
+            default:
+                break;
+        }
+    }
+
+    if (mga_athena_no_reg(addr)) {
+        if (mystique_starts_blit(mystique, addr))
+            mystique->blitter_complete_refcount++;
+        return;
+    }
+    if (reg == REG_DWGCTL) {
+        mystique->athena.dwgctl = val;
+        val                     = mga_athena_dwgctl(val);
+    }
+    mystique_accel_ctrl_write_l(addr, val, mystique);
 }
 
 static inline uint32_t
