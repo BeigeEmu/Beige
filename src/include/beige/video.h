@@ -431,6 +431,7 @@ extern const device_t chips_65548_pci_onboard_device;
 extern const device_t chips_65554_device;
 extern const device_t chips_69000_device;
 extern const device_t chips_69000_onboard_device;
+extern const device_t chips_69030_onboard_device;
 extern const device_t chips_82c450_device;
 extern const device_t chips_82c451_device;
 extern const device_t chips_82c452_device;
