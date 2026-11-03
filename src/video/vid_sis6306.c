@@ -34,6 +34,14 @@
  *          side (ROM BAR, AGP capability on the AGP parts).  Not emulated:
  *          the MPEG decoder, TV out, video capture and VMI (registers only),
  *          and the CPU-driven BitBlt source (no documented data port).
+ *
+ *          Beige: also the VGA integrated in the SiS 5597/5598 chipset
+ *          (PCI ID 1039:0200, device 13h), from the chipset's data sheet
+ *          (Preliminary V2.0, April 1997): the 6326's register set less the
+ *          3D engine, MPEG, TV out and AGP -- the same VGA and extended
+ *          sequencer, cursor, 62x5 2D engine and video overlay -- with up to
+ *          4 MB of frame buffer shared with system memory (host bridge 6Ch,
+ *          SR24/SR2F).
  */
 
 #include <stdint.h>
@@ -79,6 +87,9 @@
 #define SIS6326_LOCAL            0x100
 #define SIS6326_LOCAL_AGP        0x200
 #define SIS6326_LOCAL_ONBOARD    0x400
+/* The SiS 5597/5598's integrated VGA (PCI ID 1039:0200): the 6326 without
+   its 3D engine, MPEG decoder, TV out and AGP, in shared system memory. */
+#define SIS6326_LOCAL_5597       0x800
 /* The SiS 6326 VGA BIOS 1.26e: the first 32 KB of the PC Chips M747's BIOS. */
 #define SIS6326_BIOS_PATH        "roms/machines/m747/990521.rom"
 #define SIS6326_2D_CMD           0x82aa
@@ -302,6 +313,7 @@ typedef struct sis6306_t {
     uint8_t chip;
     uint8_t agp;
     uint8_t onboard;
+    uint8_t sis5597;             /* the 5597/5598's VGA (a 6326 subset) */
     uint8_t pci_rom[4];          /* 6326 expansion ROM BAR (30h) */
     uint8_t subsys[4];           /* 6326 subsystem IDs, write once (2Ch) */
     uint8_t subsys_written;
@@ -643,6 +655,12 @@ static video_timings_t timing_sis6306 = {
 };
 
 static video_timings_t timing_sis6326_pci = {
+    .type = VIDEO_PCI,
+    .write_b = 2, .write_w = 2, .write_l = 1,
+    .read_b = 10, .read_w = 10, .read_l = 10
+};
+
+static video_timings_t timing_sis5597 = {
     .type = VIDEO_PCI,
     .write_b = 2, .write_w = 2, .write_l = 1,
     .read_b = 10, .read_w = 10, .read_l = 10
@@ -1085,6 +1103,13 @@ sis6306_configured_vram_size(const sis6306_t *dev)
     const unsigned code = ((dev->ext_seq[0x0c] & 0x10) >> 2) |
                           ((dev->ext_seq[0x0c] & 0x06) >> 1);
     uint32_t size;
+
+    if (dev->sis5597 && (dev->ext_seq[0x2f] & 0x08)) {
+        /* 5597 SR2F D3: the extended frame buffer size, D[2:0] in 512 KB
+           steps on the 64-bit memory bus the 5597/5598 boards use. */
+        size = ((dev->ext_seq[0x2f] & 0x07) + 1U) << 19;
+        return (size > dev->svga.vram_max) ? dev->svga.vram_max : size;
+    }
 
     if (dev->chip == SIS_CHIP_6326) {
         /* SR0C D[2:1]: 00 1 MB/1 bank, 01 2 MB, 10 4 MB, 11 1 MB/2 banks. */
@@ -2350,7 +2375,16 @@ sis6306_in(uint16_t addr, void *priv)
                  * VGA BIOS uses the shared/local status when programming the
                  * host bridge's shared-memory control.
                  */
-                if (dev->chip == SIS_CHIP_6326) {
+                if (dev->sis5597) {
+                    /*
+                     * 5597/5598 straps: SR0D D2 the internal clock generator
+                     * (MD22), SR0E D3 INTA# enabled (MD27).
+                     */
+                    if (svga->seqaddr == 0x0d)
+                        return 0x04;
+                    if (svga->seqaddr == 0x0e)
+                        return 0x08;
+                } else if (dev->chip == SIS_CHIP_6326) {
                     /*
                      * 6326 power-on straps (MD[31:16]): SR0D D4/D5 AGP bus and
                      * AGP 2X on the AGP parts; SR0E D[7:5] SGRAM at 100 MHz, D4 VMI off,
@@ -6766,6 +6800,10 @@ sis6306_mmio_readb_raw(uint32_t addr, sis6306_t *dev)
 {
     uint32_t offset = addr & 0xffff;
 
+    /* The 5597 has no 3D engine: nothing answers at 8800h-8BFFh. */
+    if (dev->sis5597 && (offset >= 0x8800) && (offset < 0x8c00))
+        return 0x00;
+
     if ((offset >= 0x89fc) && (offset <= 0x89ff)) {
         const uint32_t status = sis6306_3d_tstatus(dev);
         return (status >> ((offset - 0x89fc) * 8)) & 0xff;
@@ -6883,6 +6921,8 @@ sis6306_mmio_writeb_raw(uint32_t addr, uint8_t val, sis6306_t *dev)
     /* The 530's 8240h-8243h status is read-only. */
     if ((dev->chip != SIS_CHIP_6326) && (offset >= 0x8240) && (offset <= 0x8243))
         return;
+    if (dev->sis5597 && (offset >= 0x8800) && (offset < 0x8c00))
+        return;
     dev->mmio_regs[offset] = val;
 }
 
@@ -6950,7 +6990,8 @@ sis6306_mmio_writel(uint32_t addr, uint32_t val, void *priv)
     sis6326_mmio_after_write(dev, addr, 4);
 
 
-    sis6306_3d_after_writel(dev, addr & 0xffff);
+    if (!dev->sis5597)
+        sis6306_3d_after_writel(dev, addr & 0xffff);
 }
 
 static int
@@ -7214,15 +7255,16 @@ sis6326_pci_read(int func, int addr, int len, void *priv)
     switch (addr) {
         case 0x00: return 0x39;
         case 0x01: return 0x10;
-        case 0x02: return 0x26;
-        case 0x03: return 0x63;
+        case 0x02: return dev->sis5597 ? 0x00 : 0x26;
+        case 0x03: return dev->sis5597 ? 0x02 : 0x63;
 
         case 0x04: return (dev->pci_command & 0x23) | PCI_COMMAND_L_BM;
         case 0x05: return 0x00;
-        case 0x06: return dev->agp ? 0x30 : 0x20; /* 66 MHz; capability list */
-        case 0x07: return 0x02;                   /* medium DEVSEL# */
+        case 0x06: return dev->sis5597 ? 0x00 :     /* 5597: neither */
+                          (dev->agp ? 0x30 : 0x20); /* 66 MHz; capability list */
+        case 0x07: return 0x02;                     /* medium DEVSEL# */
 
-        case 0x08: return 0xb0;                   /* Rev. Bx */
+        case 0x08: return dev->sis5597 ? 0x65 : 0xb0; /* 6326 Rev. Bx */
         case 0x09: return 0x00;
         case 0x0a: return 0x00;
         case 0x0b: return 0x03;
@@ -7381,7 +7423,14 @@ sis6306_init(const device_t *info)
 {
     sis6306_t *dev = (sis6306_t *) calloc(1, sizeof(sis6306_t));
 
-    if (info->local & SIS6326_LOCAL) {
+    if (info->local & SIS6326_LOCAL_5597) {
+        /* The frame buffer is up to 4 MB of system memory; the chipset's
+           host bridge takes what the BIOS shares (6Ch) from the RAM. */
+        dev->chip      = SIS_CHIP_6326;
+        dev->sis5597   = 1;
+        dev->onboard   = 1;
+        dev->vram_size = 4 << 20;
+    } else if (info->local & SIS6326_LOCAL) {
         dev->chip    = SIS_CHIP_6326;
         dev->agp     = !!(info->local & SIS6326_LOCAL_AGP);
         dev->onboard = !!(info->local & SIS6326_LOCAL_ONBOARD);
@@ -7456,7 +7505,9 @@ sis6306_init(const device_t *info)
                                              "SiS 6306 accelerator");
 
 
-    if (dev->chip == SIS_CHIP_6326) {
+    if (dev->sis5597)
+        video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_sis5597);
+    else if (dev->chip == SIS_CHIP_6326) {
         video_inform(VIDEO_FLAG_TYPE_SPECIAL,
                      dev->agp ? &timing_sis6326_agp : &timing_sis6326_pci);
         if (!dev->onboard)
@@ -7471,7 +7522,7 @@ sis6306_init(const device_t *info)
               sis6306_in, sis6306_out,
               sis6306_hwcursor_draw, NULL);
 
-    if (dev->chip == SIS_CHIP_6326) {
+    if ((dev->chip == SIS_CHIP_6326) && !dev->sis5597) {
         /* Room for the system memory texture slots past the frame buffer
            (svga_init() leaves 4 KB of slack after it). */
         uint8_t *vram = realloc(dev->svga.vram, dev->vram_size + 4096 +
@@ -7505,7 +7556,8 @@ sis6306_init(const device_t *info)
 
     dev->pci_command = PCI_COMMAND_L_BM;
 
-    dev->i2c = i2c_gpio_init((dev->chip == SIS_CHIP_6326) ? "ddc_sis6326" : "ddc_sis6306");
+    dev->i2c = i2c_gpio_init(dev->sis5597 ? "ddc_sis5597" :
+                             ((dev->chip == SIS_CHIP_6326) ? "ddc_sis6326" : "ddc_sis6306"));
     if (dev->i2c) {
         dev->ddc = ddc_init(i2c_gpio_get_bus(dev->i2c));
         dev->ext_seq[0x11] = 0x03;
@@ -7534,7 +7586,11 @@ sis6306_init(const device_t *info)
     mem_mapping_disable(&dev->mmio_mapping);
     mem_mapping_disable(&dev->legacy_mmio_mapping);
 
-    if (dev->chip == SIS_CHIP_6326) {
+    if (dev->sis5597) {
+        /* IDSEL AD30 (MD34 pulled up): device 13h. */
+        pci_add_card(PCI_ADD_VIDEO, sis6326_pci_read, sis6326_pci_write,
+                     dev, &dev->pci_slot);
+    } else if (dev->chip == SIS_CHIP_6326) {
         pci_add_card(dev->agp ? PCI_ADD_AGP : PCI_ADD_NORMAL,
                      sis6326_pci_read, sis6326_pci_write,
                      dev, &dev->pci_slot);
@@ -7735,6 +7791,20 @@ const device_t sis6306_onboard_device = {
     .internal_name = "sis6306_onboard",
     .flags         = DEVICE_AGP,
     .local         = 1,
+    .init          = sis6306_init,
+    .close         = sis6306_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = sis6306_speed_changed,
+    .force_redraw  = sis6306_force_redraw,
+    .config        = sis6306_config
+};
+
+const device_t sis5597_onboard_device = {
+    .name          = "SiS 5597/5598 On-Board VGA",
+    .internal_name = "sis5597_onboard",
+    .flags         = DEVICE_PCI,
+    .local         = SIS6326_LOCAL_5597,
     .init          = sis6306_init,
     .close         = sis6306_close,
     .reset         = NULL,

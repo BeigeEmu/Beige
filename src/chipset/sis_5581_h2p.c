@@ -8,6 +8,10 @@
  *
  *          Implementation of the SiS 5581 Host to PCI bridge.
  *
+ *          Beige: also the SiS 5597/5598's, the same host bridge with the
+ *          integrated VGA's shared memory (6Ch-6Eh, from the 5597/5598 data
+ *          sheet, Preliminary V2.0, April 1997, p. 151).
+ *
  * Authors: Miran Grca, <mgrca8@gmail.com>
  *
  *          Copyright 2024 Miran Grca.
@@ -48,6 +52,7 @@
 #include <beige/sis_55xx.h>
 #include <beige/chipset.h>
 #include <beige/usb.h>
+#include <beige/video.h>
 
 #ifdef ENABLE_SIS_5581_HOST_TO_PCI_LOG
 int sis_5581_host_to_pci_do_log = ENABLE_SIS_5581_HOST_TO_PCI_LOG;
@@ -90,6 +95,9 @@ typedef struct sis_5581_host_to_pci_t {
     sis_5581_io_trap_t io_traps[10];
 
     uint8_t            usb_smi_level; /* last level of the OHCI's SMI output */
+
+    uint8_t            sis5597;       /* the 5597/5598, with 6Ch-6Eh */
+    uint8_t            vga_present;   /* its integrated VGA is on (strap MD33) */
 
     sis_55xx_common_t *sis;
 
@@ -142,6 +150,50 @@ sis_5581_shadow_recalc(sis_5581_host_to_pci_t *dev)
     }
 
     flushmmucache_nopc();
+}
+
+/*
+ * 5597/5598 6Ch: D7 enables the integrated VGA, D[6:3] give the shared memory
+ * size in 512 KB steps (1-8: 0.5-4 MB).  That much of the top of the DRAM
+ * becomes the VGA's frame buffer, which the CPU no longer sees as memory.
+ */
+static uint32_t
+sis_5597_shared_size(const sis_5581_host_to_pci_t *dev)
+{
+    const uint8_t code = (dev->pci_conf[0x6c] >> 3) & 0x0f;
+
+    if (!dev->sis5597 || !dev->vga_present || !(dev->pci_conf[0x6c] & 0x80) ||
+        (code < 1) || (code > 8))
+        return 0;
+
+    return (uint32_t) code << 19;
+}
+
+static void
+sis_5597_shared_recalc(sis_5581_host_to_pci_t *dev)
+{
+    const uint32_t total = mem_size << 10;
+    uint32_t       reserve = sis_5597_shared_size(dev);
+    uint32_t       visible;
+
+    if (!dev->sis5597)
+        return;
+
+    if (reserve >= total)
+        reserve = 0;
+    visible = total - reserve;
+
+    if (visible > 0x00100000) {
+        mem_mapping_set_addr(&ram_high_mapping, 0x00100000, visible - 0x00100000);
+        mem_mapping_set_exec(&ram_high_mapping, ram + 0x00100000);
+    } else
+        mem_mapping_disable(&ram_high_mapping);
+
+    flushmmucache();
+
+    sis_5581_host_to_pci_log("SiS 5597 H2P: shared memory %u KB, RAM seen %u KB
+",
+                             reserve >> 10, visible >> 10);
 }
 
 static void
@@ -330,6 +382,22 @@ sis_5581_host_to_pci_write(int addr, uint8_t val, void *priv)
                                   (dev->ram_banks[2].installed << 2);
             break;
 
+        case 0x6c: /* 5597: integrated VGA control */
+            if (dev->sis5597) {
+                dev->pci_conf[addr] = val;
+                if ((old ^ val) & 0xf8)
+                    sis_5597_shared_recalc(dev);
+            }
+            break;
+        case 0x6d: /* 5597: shared memory hole HA[28:23], VGA grant width */
+            if (dev->sis5597)
+                dev->pci_conf[addr] = val & 0xfe;
+            break;
+        case 0x6e: /* 5597: VGA request to grant delay */
+            if (dev->sis5597)
+                dev->pci_conf[addr] = val & 0xc0;
+            break;
+
         case 0x70 ... 0x75:
             dev->pci_conf[addr] = val & 0xee;
             sis_5581_shadow_recalc(dev);
@@ -467,6 +535,8 @@ sis_5581_host_to_pci_reset(void *priv)
     dev->pci_conf[0x60] = dev->pci_conf[0x61] = 0x00;
     dev->pci_conf[0x62] = 0x00;
     dev->pci_conf[0x63] = 0xff;
+    dev->pci_conf[0x6c] = dev->pci_conf[0x6d] = 0x00;
+    dev->pci_conf[0x6e] = 0x00;
     dev->pci_conf[0x70] = dev->pci_conf[0x71] = 0x00;
     dev->pci_conf[0x72] = dev->pci_conf[0x73] = 0x00;
     dev->pci_conf[0x74] = dev->pci_conf[0x75] = 0x00;
@@ -501,6 +571,8 @@ sis_5581_host_to_pci_reset(void *priv)
     sis_5581_trap_update(dev);
 
     sis_5581_smram_recalc(dev);
+
+    sis_5597_shared_recalc(dev);
 }
 
 static void
@@ -528,11 +600,15 @@ sis_5581_host_to_pci_usb_smi(void *priv, int level)
 }
 
 static void *
-sis_5581_host_to_pci_init(UNUSED(const device_t *info))
+sis_5581_host_to_pci_init(const device_t *info)
 {
     sis_5581_host_to_pci_t *dev = (sis_5581_host_to_pci_t *) calloc(1, sizeof(sis_5581_host_to_pci_t));
     uint32_t total_mem = mem_size << 10;
     ram_bank_t *rb;
+
+    /* The 5597/5598's VGA is strapped off when the board's video is not used. */
+    dev->sis5597     = !!info->local;
+    dev->vga_present = dev->sis5597 && (gfxcard[0] == VID_INTERNAL);
 
     dev->sis = device_get_common_priv();
     dev->sis->usb_smi      = sis_5581_host_to_pci_usb_smi;
@@ -573,6 +649,20 @@ const device_t sis_5581_h2p_device = {
     .internal_name = "sis_5581_host_to_pci",
     .flags         = DEVICE_PCI,
     .local         = 0x00,
+    .init          = sis_5581_host_to_pci_init,
+    .close         = sis_5581_host_to_pci_close,
+    .reset         = sis_5581_host_to_pci_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t sis_5597_h2p_device = {
+    .name          = "SiS 5597/5598 Host to PCI bridge",
+    .internal_name = "sis_5597_host_to_pci",
+    .flags         = DEVICE_PCI,
+    .local         = 0x01,
     .init          = sis_5581_host_to_pci_init,
     .close         = sis_5581_host_to_pci_close,
     .reset         = sis_5581_host_to_pci_reset,

@@ -159,6 +159,7 @@ const machine_filter_t machine_chipsets[] = {
     { "SiS 530",                    MACHINE_CHIPSET_SIS_530             },
     { "SiS 620",                    MACHINE_CHIPSET_SIS_620             },
     { "SiS 5581",                   MACHINE_CHIPSET_SIS_5581            },
+    { "SiS 5597/5598",              MACHINE_CHIPSET_SIS_5597            },
     { "SiS 5591",                   MACHINE_CHIPSET_SIS_5591            },
     { "SiS (5)600",                 MACHINE_CHIPSET_SIS_5600            },
     { "SMSC VictoryBX-66",          MACHINE_CHIPSET_SMSC_VICTORYBX_66   },
@@ -21735,12 +21736,13 @@ const machine_t machines[] = {
     },
 
     /* SiS 5581 */
-    /* Has the SiS 5581 chipset with on-chip KBC. */
+    /* Beige: the SiS 5598 (its BIOS is 03/18/99-SiS-5598-SP97_XV, with the
+       integrated VGA's BIOS), the 5581/5582 with the VGA, on-chip KBC. */
     {
-        .name              = "[SiS 5581] ASUS SP97-XV",
+        .name              = "[SiS 5598] ASUS SP97-XV",
         .internal_name     = "sp97xv",
         .type              = MACHINE_TYPE_SOCKET7,
-        .chipset           = MACHINE_CHIPSET_SIS_5581,
+        .chipset           = MACHINE_CHIPSET_SIS_5597,
         .init              = machine_at_sp97xv_init,
         .p1_handler        = machine_generic_p1_handler,
         .gpio_handler      = NULL,
@@ -21757,7 +21759,7 @@ const machine_t machines[] = {
             .max_multi   = 3.0
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_USB,
+        .flags     = MACHINE_VIDEO | MACHINE_IDE_DUAL | MACHINE_USB, /* Machine has internal video: SiS 5598 VGA */
         .ram       = {
             .min  = 8192,
             .max  = 1572864,
@@ -21778,7 +21780,7 @@ const machine_t machines[] = {
         .device                   = NULL,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
-        .vid_device               = NULL,
+        .vid_device               = &sis5597_onboard_device,
         .snd_device               = NULL,
         .net_device               = NULL,
         .aliases                  = { "" }

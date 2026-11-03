@@ -66,6 +66,7 @@ extern uint8_t sis_5595_pmu_read(int addr, void *priv);
 extern const device_t sis_5511_h2p_device;
 extern const device_t sis_5571_h2p_device;
 extern const device_t sis_5581_h2p_device;
+extern const device_t sis_5597_h2p_device;
 extern const device_t sis_5591_h2p_device;
 extern const device_t sis_530_h2p_device;
 extern const device_t sis_620_h2p_device;
