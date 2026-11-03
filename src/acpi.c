@@ -3060,6 +3060,10 @@ acpi_gpe_event(int source)
     if (dev == NULL)
         return;
 
+    /* Beige: the ALi M7101 also counts the ring as a standby-monitored event. */
+    if ((source == ACPI_GPE_RI) && (dev->event_hook != NULL))
+        dev->event_hook(dev->event_hook_priv, ACPI_HOOK_RING);
+
     if ((source == ACPI_GPE_USB) &&
         ((dev->vendor == VEN_SIS_5582) || (dev->vendor == VEN_SIS_5595_1997) || (dev->vendor == VEN_SIS_5595))) {
         acpi_sis_usb_event(dev);
