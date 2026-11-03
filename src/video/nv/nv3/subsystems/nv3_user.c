@@ -31,39 +31,38 @@
 #include <beige/nv/vid_nv3.h>
 
 // PIO Method Submission
-// 128 channels conceptually supported - a hangover from nv1 where multiple windows all directly programming the gpu were supported? total lunacy. 
+// 128 channels conceptually supported - a hangover from nv1 where multiple windows all directly programming the gpu were supported? total lunacy.
+/* Reads: each subchannel's first 256 bytes are the control area. FREE is a 16-bit
+   count at 10h (NVIDIA's NV_USER_FREE016: bits 9:2 are the count, 1:0 and 15:10 zero) and
+   12h-1Fh read zero (NV_USER_ZERO016/ZERO032). Everything else in a subchannel is a method,
+   write only: it reads 0 here. */
 uint32_t nv3_user_read(uint32_t address)
 {
-    // Get the address within the subchannel
-    //todo: print out the subchannel 
     uint16_t method_offset = (address & 0x1FFC);
 
-    //nv_log_verbose_only("User Submission Area PIO Channel %d.%d method_offset=0x%04x\n",
-    //    (address - NV3_USER_START) / 0x10000, (address - NV3_USER_START) / 0x2000 % NV3_DMA_SUBCHANNELS_PER_CHANNEL, method_offset);
-
-    // 0x10 is free CACHE1 object
-    // TODO: THERE ARE OTHER STUFF!
     switch (method_offset)
     {
         case NV3_SUBCHANNEL_PIO_IS_PFIFO_FREE:
-            return nv3_pfifo_cache1_num_free_spaces();
-        case NV3_SUBCHANNEL_PIO_ALWAYS_ZERO_START ... NV3_SUBCHANNEL_PIO_ALWAYS_ZERO_END:
+            return nv3_pfifo_cache1_num_free_spaces() & 0x3FC;
+        case 0x14:
+        case 0x18:
+        case 0x1C:
             return 0x00;
-        
     }
 
-    nv_log("NV_USER READ: Channel FIELD NOT IMPLEMENTED!!!! offset=0x%04x\n", method_offset);
+    nv_log_verbose_only("NV_USER read of write-only offset 0x%04x (channel %d subchannel %d)\n", method_offset,
+                        (address >> NV3_OBJECT_SUBMIT_CHANNEL) & 0x7F, (address >> NV3_OBJECT_SUBMIT_SUBCHANNEL) & 7);
 
     return 0x00;
-}; 
+}
 
 // Although NV3 doesn't have DMA mode unlike NV4 and later, it's conceptually similar to a "pusher" that pushes graphics commands that you write into CACHE1 that are then pulled out.
 // So we send the writes here. This might do other stuff, so we keep this function
-void nv3_user_write(uint32_t address, uint32_t value) 
+void nv3_user_write(uint32_t address, uint32_t value)
 {
     nv3_pfifo_cache1_push(address, value);
 
     // This isn't ideal, but otherwise, the dynarec causes the GPU to write so many objects into CACHE1, it starts overwriting the old objects
-    // This basically makes the fifo not a fifo, but oh well 
+    // This basically makes the fifo not a fifo, but oh well
     nv3_pfifo_cache1_pull();
 }
