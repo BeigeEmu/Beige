@@ -219,6 +219,7 @@ extern void w83877_in530_master_reset(void);
 #define W83977F             0x977100
 #define W83977TF            0x977300
 #define W83977EF            0x52f000
+#define W83627HF            0x521700    /* Beige: the W83977EF's registers, at 2Eh/4Eh, with a hardware monitor */
 #define W83977_TYPE         0xffff00
 #define W83977_TYPE_SHIFT          8
 

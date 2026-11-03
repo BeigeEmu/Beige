@@ -39,6 +39,7 @@
 #define LM78_P5A                0x200000
 #define LM78_AL440LX            0x400000
 #define LM78_SIS5595            0x800000
+#define LM78_W83627HF           0x1000000 /* Beige: the W83782D's registers, chip ID 21h, ISA at the Super I/O's base */
 #define LM78_AS99127F           (LM78_AS99127F_REV1 | LM78_AS99127F_REV2)     /* mask covering both _REV1 and _REV2 */
 #define LM78_WINBOND            (LM78_W83781D | LM78_AS99127F | LM78_W83782D) /* mask covering all Winbond variants */
 #define LM78_WINBOND_VENDOR_ID  ((dev->local & LM78_AS99127F_REV1) ? 0x12c3 : 0x5ca3)
@@ -79,6 +80,8 @@ typedef struct lm78_t {
     uint8_t i2c_enabled : 1;
 
     uint8_t dxp;
+
+    uint16_t isa_base;
 } lm78_t;
 
 static void lm78_remap(lm78_t *dev, uint8_t addr);
@@ -323,6 +326,8 @@ lm78_reset(void *priv)
             dev->as99127f.regs[2][0x60] = 0xf0;
         } else if (dev->local & LM78_W83781D) {
             dev->regs[0x58] = 0x10;
+        } else if (dev->local & LM78_W83627HF) {
+            dev->regs[0x58] = 0x21;
         } else if (dev->local & LM78_W83782D) {
             dev->regs[0x58] = 0x30;
         }
@@ -838,14 +843,27 @@ lm78_close(void *priv)
 {
     lm78_t *dev = (lm78_t *) priv;
 
-    uint16_t isa_io = dev->local & 0xffff;
-    if (isa_io)
-        io_removehandler(isa_io, 8, lm78_isa_read, NULL, NULL, lm78_isa_write, NULL, NULL, dev);
+    if (dev->isa_base)
+        io_removehandler(dev->isa_base, 8, lm78_isa_read, NULL, NULL, lm78_isa_write, NULL, NULL, dev);
 
     if (dev->as99127f.nvram_updated)
         lm78_nvram(dev, 1);
 
     free(dev);
+}
+
+/* Beige: the W83627HF's monitor sits wherever its Super I/O's logical
+   device Bh says (CR60/CR61, enabled by CR30). */
+void
+lm78_set_isa_base(void *priv, uint16_t base)
+{
+    lm78_t *dev = (lm78_t *) priv;
+
+    if (dev->isa_base)
+        io_removehandler(dev->isa_base, 8, lm78_isa_read, NULL, NULL, lm78_isa_write, NULL, NULL, dev);
+    dev->isa_base = base & 0xfff8;
+    if (dev->isa_base)
+        io_sethandler(dev->isa_base, 8, lm78_isa_read, NULL, NULL, lm78_isa_write, NULL, NULL, dev);
 }
 
 static void *
@@ -906,15 +924,22 @@ lm78_init(const device_t *info)
 
     /* Initialize secondary/tertiary LM75 sensors on Winbond. */
     if (dev->local & LM78_WINBOND) {
-        for (uint8_t i = 0; i <= 1; i++)
-            dev->lm75[i] = device_add_inst_params(&lm75_w83781d_device, i + 1, (void *) (uintptr_t) (((i + 1) << 8) | 0x48 | i));
+        for (uint8_t i = 0; i <= 1; i++) {
+            /* Beige: the W83627HF's temperatures 2 and 3 are its own, with no
+               SMBus interface: instances of their own, off the bus. */
+            if (dev->local & LM78_W83627HF) {
+                dev->lm75[i] = device_add_inst_params(&lm75_w83781d_device, i + 3, (void *) (uintptr_t) (((i + 1) << 8) | 0x48 | i));
+                lm75_remap(dev->lm75[i], 0x80);
+            } else
+                dev->lm75[i] = device_add_inst_params(&lm75_w83781d_device, i + 1, (void *) (uintptr_t) (((i + 1) << 8) | 0x48 | i));
+        }
     }
 
     lm78_reset(dev);
 
-    uint16_t isa_io = dev->local & 0xffff;
-    if (isa_io)
-        io_sethandler(isa_io, 8, lm78_isa_read, NULL, NULL, lm78_isa_write, NULL, NULL, dev);
+    dev->isa_base = dev->local & 0xffff;
+    if (dev->isa_base)
+        io_sethandler(dev->isa_base, 8, lm78_isa_read, NULL, NULL, lm78_isa_write, NULL, NULL, dev);
 
     return dev;
 }
@@ -1008,6 +1033,21 @@ const device_t w83781d_p5a_device = {
 
 /* The AS99127F is an ASIC manufactured by Holtek for ASUS, containing an
    I2C-only W83781D clone with additional voltages, GPIOs and fan control. */
+/* Beige: the Winbond W83627HF's hardware monitor (its logical device Bh). */
+const device_t w83627hf_hwm_device = {
+    .name          = "Winbond W83627HF Hardware Monitor",
+    .internal_name = "w83627hf_hwm",
+    .flags         = DEVICE_ISA,
+    .local         = LM78_W83782D | LM78_W83627HF,
+    .init          = lm78_init,
+    .close         = lm78_close,
+    .reset         = lm78_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
 const device_t as99127f_device = {
     .name          = "ASUS AS99127F Rev. 1 Hardware Monitor",
     .internal_name = "as99137f",

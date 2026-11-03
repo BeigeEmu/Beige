@@ -27,6 +27,12 @@
 #include <beige/nvr.h>
 #include <beige/plat_unused.h>
 #include <beige/sio.h>
+#include <beige/hwm.h>
+
+/* Beige: the W83627HF is the W83977EF's register set (its chip ID is the
+   same, 52h) plus a hardware monitor, logical device Bh, with the
+   configuration ports at 2Eh/4Eh. */
+#define W83977_IS_EF(dev) (((dev)->type == W83977EF) || ((dev)->type == W83627HF))
 
 typedef struct w83977_gpio_t {
     uint8_t       id;
@@ -47,7 +53,7 @@ typedef struct w83977_t {
     uint8_t       tries;
     uint8_t       lockreg;
     uint8_t       regs[48];
-    uint8_t       ld_regs[11][256];
+    uint8_t       ld_regs[12][256];
     uint16_t      kbc_type;
     uint16_t      superio_base;
     uint16_t      fdc_base;
@@ -63,6 +69,7 @@ typedef struct w83977_t {
     void         *kbc;
     serial_t     *uart[2];
     lpt_t        *lpt;
+    void         *hwm;
 } w83977_t;
 
 static int next_id = 0;
@@ -330,6 +337,16 @@ w83977_gpio_write(UNUSED(uint16_t port), const uint8_t val, void *priv)
         w83977_write_gp(dev, i, val & (1 << i));
 }
 
+/* Beige: the W83627HF's hardware monitor, logical device Bh. */
+static void
+w83977_hwm_handler(w83977_t *dev)
+{
+    const uint16_t base = make_port(dev, 0x0b);
+
+    if (dev->hwm)
+        lm78_set_isa_base(dev->hwm, (dev->ld_regs[0x0b][0x30] & 0x01) ? base : 0x0000);
+}
+
 static void
 w83977_superio_handler(w83977_t *dev)
 {
@@ -338,7 +355,10 @@ w83977_superio_handler(w83977_t *dev)
                          w83977_read, NULL, NULL,
                          w83977_write, NULL, NULL, dev);
 
-    dev->superio_base = (dev->regs[0x26] & 0x40) ? 0x0370 : 0x03f0;
+    if (dev->type == W83627HF)
+        dev->superio_base = (dev->regs[0x26] & 0x40) ? 0x004e : 0x002e;
+    else
+        dev->superio_base = (dev->regs[0x26] & 0x40) ? 0x0370 : 0x03f0;
 
     io_sethandler(dev->superio_base, 0x0002,
                   w83977_read, NULL, NULL,
@@ -657,7 +677,23 @@ w83977_write(uint16_t port, uint8_t val, void *priv)
         } else {
             valxor = val ^ dev->ld_regs[dev->regs[7]][dev->cur_reg];
 
-            if (dev->regs[7] <= 0x0a)  switch (dev->regs[7]) {
+            if ((dev->regs[7] == 0x0b) && (dev->type == W83627HF)) {
+                /* Hardware monitor: enable (30h), base (60h-61h), IRQ (70h). */
+                switch (dev->cur_reg) {
+                    case 0x30:
+                    case 0x60:
+                    case 0x61:
+                    case 0x70:
+                        dev->ld_regs[0x0b][dev->cur_reg] = (dev->cur_reg == 0x61) ? (val & 0xf8) : val;
+                        w83977_hwm_handler(dev);
+                        break;
+                    case 0xf0:
+                        dev->ld_regs[0x0b][dev->cur_reg] = val;
+                        break;
+                    default:
+                        break;
+                }
+            } else if (dev->regs[7] <= 0x0a)  switch (dev->regs[7]) {
                 default:
                     break;
                 case 0x00:    /* FDD */
@@ -995,65 +1031,65 @@ w83977_write(uint16_t port, uint8_t val, void *priv)
                             /* Bit 2 is documented as reserved, but the ASUS CUBX SMM
                                handler writes 04h and spins until it reads back as 04h
                                before it will enter S1, so it must be read/write. */
-                            if (dev->type == W83977EF)
+                            if (W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0xf4;
                             else
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val;
                             break;
                         case 0xe5:
-                            if (dev->type == W83977EF)
+                            if (W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0x7f;
                             break;
                         case 0xe7:
-                            if (dev->type == W83977EF)
+                            if (W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0x03;
                             break;
                         case 0xf0:
-                            if (dev->type == W83977EF)
+                            if (W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0xcf;
                             else
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0x8f;
                             break;
                         case 0xf1:
-                            if (dev->type == W83977EF)
+                            if (W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] &= ~(val & 0xcf);
                             else
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] &= ~(val & 0x0f);
                             break;
                         case 0xf2:
-                            if (dev->type != W83977EF)
+                            if (!W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] &= ~(val & 0x0f);
                             break;
                         case 0xf3:
-                            if (dev->type == W83977EF)
+                            if (W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] &= ~(val & 0x7f);
                             else
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] &= ~(val & 0x3f);
                             break;
                         case 0xf4:
-                            if (dev->type == W83977EF)
+                            if (W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] &= ~(val & 0x17);
                             else
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0x0f;
                             break;
                         case 0xf5:
-                            if (dev->type != W83977EF)
+                            if (!W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0x0f;
                             break;
                         case 0xf6:
-                            if (dev->type == W83977EF)
+                            if (W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0x7f;
                             else
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0x3f;
                             break;
                         case 0xf7:
-                            if (dev->type == W83977EF)
+                            if (W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0x17;
                             else
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0x01;
                             break;
                         case 0xf9:
-                            if (dev->type == W83977EF)
+                            if (W83977_IS_EF(dev))
                                 dev->ld_regs[dev->regs[7]][dev->cur_reg] = val & 0x07;
                             break;
                     }
@@ -1083,11 +1119,11 @@ w83977_read(const uint16_t port, void *priv)
                     ret = dev->regs[dev->cur_reg];
             } else if ((dev->regs[7] == 0x0a) && (dev->cur_reg == 0xe3)) {
                 ret = dev->ld_regs[dev->regs[7]][dev->cur_reg];
-                if (dev->type == W83977EF)
+                if (W83977_IS_EF(dev))
                     dev->ld_regs[dev->regs[7]][dev->cur_reg] &= ~0x17;
                 else
                     dev->ld_regs[dev->regs[7]][dev->cur_reg] &= ~0x07;
-            } else if (dev->regs[7] <= 0x0a) {
+            } else if ((dev->regs[7] <= 0x0a) || ((dev->regs[7] == 0x0b) && (dev->type == W83627HF))) {
                 if ((dev->regs[7] == 0x00) && (dev->cur_reg == 0xf2))
                     ret = (fdc_get_rwc(dev->fdc, 0) | (fdc_get_rwc(dev->fdc, 1) << 2) |
                           (fdc_get_rwc(dev->fdc, 2) << 4) | (fdc_get_rwc(dev->fdc, 3) << 6));
@@ -1117,7 +1153,7 @@ w83977_reset(void *priv)
     dev->regs[0x24] = 0x80;
     dev->regs[0x26] = dev->hefras << 6;
 
-    for (uint8_t i = 0; i <= 0x0a; i++)
+    for (uint8_t i = 0; i <= 0x0b; i++)
         memset(dev->ld_regs[i], 0x00, 256);
 
     /* Logical device 0: FDD */
@@ -1225,7 +1261,7 @@ w83977_reset(void *priv)
     }
 
     /* Logical device A: ACPI - not on W83977F */
-    if (dev->type == W83977EF)
+    if (W83977_IS_EF(dev))
         dev->ld_regs[0x0a][0xe3] = 0x10;
 
     w83977_lpt_handler(dev);
@@ -1256,6 +1292,9 @@ w83977_reset(void *priv)
     }
 
     w83977_superio_handler(dev);
+
+    if (dev->hwm)
+        w83977_hwm_handler(dev);
 
     for (int i = 0; i < 3; i++) {
         dev->gpio[i].reg    = 0xff;
@@ -1310,6 +1349,9 @@ w83977_init(const device_t *info)
 
     dev->has_nvr   = !(info->local & W83977_NO_NVR);
 
+    if (dev->type == W83627HF)
+        dev->hwm = device_add(&w83627hf_hwm_device);
+
     if (dev->has_nvr && (dev->id != 1)) {
         dev->nvr = device_add_params(&nvr_at_device, (void *) (uintptr_t) NVR_AT_ZERO_DEFAULT);
         /* The NVR installs itself at 70h. */
@@ -1349,7 +1391,7 @@ w83977_init(const device_t *info)
 }
 
 const device_t w83977_device = {
-    .name          = "Winbond W83977F/TF/EF Super I/O",
+    .name          = "Winbond W83977F/TF/EF / W83627HF Super I/O",
     .internal_name = "w83977",
     .flags         = 0,
     .local         = 0,

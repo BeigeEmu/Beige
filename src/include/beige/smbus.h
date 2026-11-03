@@ -26,7 +26,8 @@
 
 enum {
     SMBUS_PIIX4 = 0,
-    SMBUS_VIA   = 1
+    SMBUS_VIA   = 1,
+    SMBUS_ICH   = 2  /* Beige: the ICH2's (D31:F3) */
 };
 
 typedef struct smbus_piix4_t {
@@ -36,6 +37,13 @@ typedef struct smbus_piix4_t {
     double     bit_period;
     uint8_t    stat;
     uint8_t    next_stat;
+    uint8_t    inuse;   /* ICH: INUSE_STS, the software semaphore */
+    uint8_t    aux_sts; /* ICH: AUX_STS (0Ch) */
+    uint8_t    aux_ctl; /* ICH: AUX_CTL (0Dh) */
+    uint8_t    block_db;     /* ICH: BLOCK_DB in byte-by-byte mode (E32B clear) */
+    uint8_t    block_active; /* ICH: a byte-by-byte block transfer is open: 1 write, 2 read */
+    uint8_t    block_left;   /* ICH: its bytes still to move */
+    uint8_t    block_addr;   /* ICH: its device */
     uint8_t    ctl;
     uint8_t    cmd;
     uint8_t    addr;
@@ -100,6 +108,7 @@ extern void    smbus_sis5595_write_data(void *priv, uint8_t val);
 #ifdef EMU_DEVICE_H
 extern const device_t piix4_smbus_device;
 extern const device_t via_smbus_device;
+extern const device_t ich_smbus_device;
 
 extern const device_t ali7101_smbus_device;
 
