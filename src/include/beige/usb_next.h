@@ -168,6 +168,8 @@ extern uhci_t *uhci_companion_create(uint8_t *card_slot, const usbn_pci_id_t *id
 extern uhci_t *uhci_onboard_create(const usbn_pci_id_t *id, void (*legacy_smi)(void *priv, int event), void *priv);
 extern void    uhci_onboard_close(uhci_t *dev);
 extern void    uhci_onboard_reset(uhci_t *dev);
+/* Its interrupt on the southbridge's own slot's INTx pin instead of PIRQD. */
+extern void    uhci_onboard_set_irq(uhci_t *dev, uint8_t *slotp, int pin);
 extern void    uhci_companion_close(uhci_t *dev);
 extern void    uhci_companion_reset(uhci_t *dev);
 extern void    uhci_route_port(uhci_t *dev, int port, usbn_device_t *d);   /* NULL: not ours now */

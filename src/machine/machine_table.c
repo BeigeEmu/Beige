@@ -128,6 +128,7 @@ const machine_filter_t machine_chipsets[] = {
     { "Intel 440BX",                MACHINE_CHIPSET_INTEL_440BX         },
     { "Intel 440ZX",                MACHINE_CHIPSET_INTEL_440ZX         },
     { "Intel 440GX",                MACHINE_CHIPSET_INTEL_440GX         },
+    { "Intel 815EP",                MACHINE_CHIPSET_INTEL_I815EP        },
     { "OPTi 283",                   MACHINE_CHIPSET_OPTI_283            },
     { "OPTi 291",                   MACHINE_CHIPSET_OPTI_291            },
     { "OPTi 381",                   MACHINE_CHIPSET_OPTI_381            },
@@ -26944,6 +26945,160 @@ const machine_t machines[] = {
         .snd_device               = NULL,
         .net_device               = NULL,
         .aliases                  = { "Soltek SL-63A", "Magic-Pro MP-6ZX", "" }
+    },
+
+    /* Intel 815EP */
+    /* Has the Intel 82815EP and 82801BA (ICH2), a Winbond W83627HF Super I/O and an
+       ASUS AS99127F hardware monitor; on-board AC'97 audio (AD1885 SoundMAX). */
+    {
+        .name              = "[Intel 815EP] ASUS CUSL2-C",
+        .internal_name     = "cusl2c",
+        .type              = MACHINE_TYPE_SOCKET370,
+        .chipset           = MACHINE_CHIPSET_INTEL_I815EP,
+        .init              = machine_at_cusl2c_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET370,
+            .block       = CPU_BLOCK(CPU_PENTIUM2D), /* FC-PGA only: no Mendocino Celerons */
+            .min_bus     = 66666667,
+            .max_bus     = 133333333,
+            .min_voltage = 1050,
+            .max_voltage = 1850,
+            .min_multi   = MACHINE_MULTIPLIER_FIXED,
+            .max_multi   = MACHINE_MULTIPLIER_FIXED
+        },
+        .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_ACPI | MACHINE_USB,
+        .ram       = {
+            .min  = 32768,
+            .max  = 524288,
+            .step = 32768
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = NULL,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = &ad1885_device,
+        .net_device               = NULL,
+        .aliases                  = { "" }
+    },
+
+    /* Has the Intel 82815EP and 82801BA (ICH2) and a Winbond W83627HF Super I/O
+       with its hardware monitor; on-board AC'97 audio (a Realtek codec). */
+    {
+        .name              = "[Intel 815EP] Jetway J-815EPDA",
+        .internal_name     = "j815epda",
+        .type              = MACHINE_TYPE_SOCKET370,
+        .chipset           = MACHINE_CHIPSET_INTEL_I815EP,
+        .init              = machine_at_j815epda_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET370,
+            .block       = CPU_BLOCK(CPU_PENTIUM2D), /* FC-PGA only: no Mendocino Celerons */
+            .min_bus     = 66666667,
+            .max_bus     = 133333333,
+            .min_voltage = 1050,
+            .max_voltage = 1850,
+            .min_multi   = MACHINE_MULTIPLIER_FIXED,
+            .max_multi   = MACHINE_MULTIPLIER_FIXED
+        },
+        .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_ACPI | MACHINE_USB,
+        .ram       = {
+            .min  = 32768,
+            .max  = 524288,
+            .step = 32768
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = NULL,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = &alc100_device,
+        .net_device               = NULL,
+        .aliases                  = { "" }
+    },
+
+    /* Has the Intel 82815EP and 82801BA (ICH2) and a Winbond W83627HF Super I/O
+       with its hardware monitor. The BIOS (Award 6.00PG, "6A815EQ BIOS
+       Ver:2.2") does not name the board's maker, and has its "AC97 Audio"
+       item fixed at Disabled (the item's flags in the ROM): it always turns
+       the ICH2's audio function off, so no on-board sound here. */
+    {
+        .name              = "[Intel 815EP] 6A815EPQ",
+        .internal_name     = "6a815epq",
+        .type              = MACHINE_TYPE_SOCKET370,
+        .chipset           = MACHINE_CHIPSET_INTEL_I815EP,
+        .init              = machine_at_6a815epq_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET370,
+            .block       = CPU_BLOCK(CPU_PENTIUM2D), /* FC-PGA only: no Mendocino Celerons */
+            .min_bus     = 66666667,
+            .max_bus     = 133333333,
+            .min_voltage = 1050,
+            .max_voltage = 1850,
+            .min_multi   = MACHINE_MULTIPLIER_FIXED,
+            .max_multi   = MACHINE_MULTIPLIER_FIXED
+        },
+        .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB,
+        .ram       = {
+            .min  = 32768,
+            .max  = 524288,
+            .step = 32768
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = NULL,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = NULL,
+        .net_device               = NULL,
+        .aliases                  = { "" }
     },
 
     /* SiS (5)600 */

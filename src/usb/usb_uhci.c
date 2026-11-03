@@ -165,6 +165,7 @@ typedef struct uhci_t {
     uint8_t *slotp;          /* the card's slot: our own, or the EHCI card's */
     uint8_t  irq_pin;        /* INTA on a card; 0 onboard (slotp: PIRQD)     */
     uint8_t  iirq;           /* onboard: the chipset's PIRQD                 */
+    uint8_t  int_pin;        /* onboard: the Interrupt Pin register (3Dh)    */
     int      companion;      /* function 0 of an EHCI card                   */
     int      onboard;        /* a southbridge's function: LEGSUP works       */
     uint8_t  irq_state;
@@ -1255,7 +1256,7 @@ uhci_onboard_init_conf(uhci_t *dev, const usbn_pci_id_t *id)
     c[0x07] = 0x02;   /* medium DEVSEL */
     c[0x0d] = 0x00;   /* MLT */
     c[0x0e] = 0x00;   /* function 0's HEDT says multi-function */
-    c[0x3d] = 0x04;   /* INTD: PIRQD */
+    c[0x3d] = dev->int_pin ? dev->int_pin : 0x04;   /* INTD: PIRQD */
     if (UHCI_IS_PIIX3(dev))
         c[0x6a] = 0x01;   /* MSTAT: 48 MHz USB clock */
     else
@@ -1281,6 +1282,18 @@ uhci_onboard_create(const usbn_pci_id_t *id, void (*legacy_smi)(void *priv, int 
     if (usbn_set_root(&uhci_root_ops, dev, 0))
         usbn_restore_ports();
     return dev;
+}
+
+/* Beige: an onboard UHCI raising another of its southbridge's INTx pins,
+   through the southbridge's own slot and that slot's routing: the ICH2's
+   second UHCI is on INTC, which its board routes to PIRQH. */
+void
+uhci_onboard_set_irq(uhci_t *dev, uint8_t *slotp, int pin)
+{
+    dev->slotp          = slotp;
+    dev->irq_pin        = pin;
+    dev->int_pin        = pin;
+    dev->pci_conf[0x3d] = pin;
 }
 
 void

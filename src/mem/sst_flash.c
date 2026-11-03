@@ -607,6 +607,22 @@ sst_flash_create(const device_t *model, const sst_flash_cfg_t *cfg)
     dev->id           = (model->local >> 8) & 0xff;
     dev->has_bbp      = (dev->manufacturer == WINBOND) && ((model->local & 0xff00) >= W29C020);
     dev->is_39        = (dev->manufacturer == SST) && ((model->local & 0xff00) >= SST39SF512);
+    /* Beige: the 49LF firmware hubs program a byte at a time (A0h) and erase
+       4 KB sectors (30h), as the 39 series does; taken for the 29 series'
+       page writes, an Award BIOS's ESCD update wrote its command bytes into
+       the BIOS code. Only the Intel 815 boards have one. */
+    if (dev->manufacturer == SST) {
+        switch (model->local & 0xff00) {
+            case SST49LF002: case SST49LF020: case SST49LF020A: case SST49LF003:
+            case SST49LF004: case SST49LF004C: case SST49LF040: case SST49LF008:
+            case SST49LF008C: case SST49LF080: case SST49LF030: case SST49LF160:
+            case SST49LF016:
+                dev->is_39 = 1;
+                break;
+            default:
+                break;
+        }
+    }
     if (dev->manufacturer == AMD)
         dev->is_39 = 1;
 

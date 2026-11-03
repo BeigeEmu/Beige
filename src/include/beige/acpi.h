@@ -70,6 +70,7 @@ extern "C" {
 
 #define VEN_ALI              0x010b9
 #define VEN_INTEL            0x08086
+#define VEN_INTEL_ICH2       0x18086
 #define VEN_SIS_5582         0x01039
 #define VEN_SIS_5595_1997    0x11039
 #define VEN_SIS_5595         0x21039
@@ -156,6 +157,8 @@ typedef struct acpi_regs_t {
     uint32_t gpe_pin;
     uint32_t gpe_io;
     uint32_t gpe_pol;
+    uint32_t mon_smi;   /* ICH2: MON_SMI (40h) */
+    uint8_t  tco[32];   /* ICH2: the TCO registers (60h-7Fh) */
 } acpi_regs_t;
 
 typedef struct acpi_t {
@@ -186,6 +189,12 @@ typedef struct acpi_t {
     int         gp_count;      /* SiS general purpose timer: its count, */
     uint64_t    gp_last_clock; /* and the ACPI clock when it started */
     int         piix4_ab;      /* PIIX4 before the PIIX4E: its throttling */
+    int         ich_smi_free;  /* ICH2: no SMI# asserted since reset (the first needs no EOS) */
+    int         ich_usb_legacy; /* ICH2: the UHCIs' legacy SMI levels, bit 0 USB1, bit 1 USB2 */
+    double      ich_swsmi_us;  /* ICH2: the software SMI timer's period (GEN_PMCON_3) */
+    double      ich_per_us;    /* ICH2: the periodic SMI's period (GEN_PMCON_1) */
+    pc_timer_t  ich_swsmi_timer;
+    pc_timer_t  ich_per_timer;
     pc_timer_t  timer;
     pc_timer_t  resume_timer;
     pc_timer_t  pwrbtn_timer;
@@ -221,6 +230,7 @@ extern int        acpi_sleeping;
 
 extern const device_t acpi_ali_device;
 extern const device_t acpi_intel_device;
+extern const device_t acpi_intel_ich2_device;
 extern const device_t acpi_smc_device;
 extern const device_t acpi_via_device;
 extern const device_t acpi_via_596b_device;
@@ -279,6 +289,11 @@ extern void    acpi_sis5595_smbus_event(void *priv);
 extern void    acpi_sis5595_usb_smi(void *priv, int level);
 extern void    acpi_sis_usb_event(acpi_t *dev);
 extern void    acpi_sis5595_software_smi(void *priv);
+/* ICH2: a UHCI's legacy keyboard/mouse SMI level (LEGSUP status AND enables),
+   ctrl 0 = USB1 (SMI_STS bit 3), 1 = USB2 (bit 17). */
+extern void    acpi_ich_usb_legacy(acpi_t *dev, int ctrl, int level);
+/* ICH2: GEN_PMCON_1 PER_SMI_SEL and GEN_PMCON_3 SWSMI_RATE_SEL. */
+extern void    acpi_ich_set_rates(acpi_t *dev, int per_smi_sel, int swsmi_rate_sel);
 
 #ifdef __cplusplus
 }

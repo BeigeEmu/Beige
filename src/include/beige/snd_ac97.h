@@ -200,6 +200,15 @@ extern const device_t si3036_device;
 #endif
 
 extern const device_t ac97_via_device;
+
+/* Beige: the ICH2's AC'97 audio (func 0) and modem (func 1) controllers,
+   its device 31 functions 5 and 6 (intel_ich2.c hands their configuration
+   space over). */
+extern uint8_t ac97_ich_pci_read(void *priv, int func, int addr);
+extern void    ac97_ich_pci_write(void *priv, int func, int addr, uint8_t val);
+extern void    ac97_ich_set_slot(void *priv, uint8_t *slotp, int pin);
+extern void    ac97_ich_set_disabled(void *priv, int audio, int modem);
+extern const device_t ac97_ich_device;
 #endif
 
 #endif /*SOUND_AC97_H*/

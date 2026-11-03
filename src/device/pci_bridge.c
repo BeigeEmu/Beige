@@ -37,6 +37,10 @@
 #define AGP_BRIDGE_INTEL_440LX 0x80867181
 #define AGP_BRIDGE_INTEL_440BX 0x80867191
 #define AGP_BRIDGE_INTEL_440GX 0x808671a1
+#define AGP_BRIDGE_INTEL_I815  0x80861131
+/* Beige: the ICH2's hub interface to PCI bridge (82801BA D30:F0): a plain
+   PCI-to-PCI bridge, not an AGP one, despite its Intel vendor ID. */
+#define PCI_BRIDGE_INTEL_ICH2  0x8086244e
 #define AGP_BRIDGE_VIA_597     0x11068597
 #define AGP_BRIDGE_VIA_598     0x11068598
 #define AGP_BRIDGE_VIA_691     0x11068691
@@ -44,10 +48,10 @@
 #define AGP_BRIDGE_SIS_5XXX    0x10390001
 
 #define AGP_BRIDGE_ALI(x)      (((x) >> 16) == 0x10b9)
-#define AGP_BRIDGE_INTEL(x)    (((x) >> 16) == 0x8086)
+#define AGP_BRIDGE_INTEL(x)    ((((x) >> 16) == 0x8086) && ((x) != PCI_BRIDGE_INTEL_ICH2))
 #define AGP_BRIDGE_VIA(x)      (((x) >> 16) == 0x1106)
 #define AGP_BRIDGE_SIS(x)      (((x) >> 16) == 0x1039)
-#define AGP_BRIDGE(x)          ((x) >= AGP_BRIDGE_SIS_5XXX)
+#define AGP_BRIDGE(x)          (((x) >= AGP_BRIDGE_SIS_5XXX) && ((x) != PCI_BRIDGE_INTEL_ICH2))
 
 typedef struct pci_bridge_t {
     uint32_t local;
@@ -139,7 +143,8 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         case 0x04:
             if (AGP_BRIDGE_INTEL(dev->local)) {
                 /* Beige: the 440GX's PCICMD1 is the 440BX's (82443GX datasheet). */
-                if ((dev->local == AGP_BRIDGE_INTEL_440BX) || (dev->local == AGP_BRIDGE_INTEL_440GX))
+                if ((dev->local == AGP_BRIDGE_INTEL_440BX) || (dev->local == AGP_BRIDGE_INTEL_440GX) ||
+                    (dev->local == AGP_BRIDGE_INTEL_I815))
                     val &= 0x1f;
             } else if (dev->local == AGP_BRIDGE_ALI_M5243)
                 val |= 0x02;
@@ -498,6 +503,21 @@ pci_bridge_reset(void *priv)
             dev->regs[0x3e] = 0x80;
             break;
 
+        case AGP_BRIDGE_INTEL_I815:
+            /* Beige: 82815 GMCH datasheet 3.5: PCISTS1 0020h, RID1 02h. */
+            dev->regs[0x06] = 0x20;
+            dev->regs[0x08] = 0x02;
+            break;
+
+        case PCI_BRIDGE_INTEL_ICH2:
+            /* Beige: the 82801BA's D30:F0, as the ICH4 datasheet's (8.1,
+               the same bridge): PCICMD 0001h, PCISTS 0080h, secondary
+               status 0280h; revision 05h (the ICH2's B1 stepping). */
+            dev->regs[0x04] = 0x01;
+            dev->regs[0x06] = 0x80;
+            dev->regs[0x08] = 0x05;
+            break;
+
         case AGP_BRIDGE_VIA_597:
         case AGP_BRIDGE_VIA_598:
         case AGP_BRIDGE_VIA_691:
@@ -571,6 +591,9 @@ pci_bridge_init(const device_t *info)
         add_type   = PCI_ADD_NORMAL;
     } else if (info->local == PCI_BRIDGE_DEC_21152) {
         slot_count = 0; /* 4 bus masters, but slots are added by the Dell machines */
+        add_type   = PCI_ADD_BRIDGE;
+    } else if (info->local == PCI_BRIDGE_INTEL_ICH2) {
+        slot_count = 0; /* the board adds its slots */
         add_type   = PCI_ADD_BRIDGE;
     } else {
         slot_count = 1; /* AGP bridges always have 1 slot */
@@ -684,6 +707,34 @@ const device_t i440bx_agp_device = {
     .internal_name = "i440bx_agp",
     .flags         = DEVICE_PCI,
     .local         = AGP_BRIDGE_INTEL_440BX,
+    .init          = pci_bridge_init,
+    .close         = NULL,
+    .reset         = pci_bridge_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t ich2_hub_bridge_device = {
+    .name          = "Intel 82801BA Hub Interface to PCI Bridge",
+    .internal_name = "ich2_hub_bridge",
+    .flags         = DEVICE_PCI,
+    .local         = PCI_BRIDGE_INTEL_ICH2,
+    .init          = pci_bridge_init,
+    .close         = NULL,
+    .reset         = pci_bridge_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t i815_agp_device = {
+    .name          = "Intel 82815 AGP Bridge",
+    .internal_name = "i815_agp",
+    .flags         = DEVICE_PCI,
+    .local         = AGP_BRIDGE_INTEL_I815,
     .init          = pci_bridge_init,
     .close         = NULL,
     .reset         = pci_bridge_reset,

@@ -1219,3 +1219,115 @@ machine_at_m790mr_init(const machine_t *model)
 
     return ret;
 }
+
+/* Beige: the Intel 815EP + ICH2 boards (intel_i815.c, intel_ich2.c). The
+   GMCH is device 0 with its AGP bridge at device 1 (bus 1), the ICH2's LPC
+   bridge and functions device 31 and its hub interface to PCI bridge device
+   30, the PCI slots behind it (bus 2). Each board's PCI IRQ routing table
+   ($PIR) gives the wiring: the ICH2's own INTA/INTB/INTC/INTD on PIRQA, B,
+   H and D, the slots on PIRQA-H (1-8 here). */
+static void
+machine_at_i815_common_init(const machine_t *model, const uint8_t (*slots)[5], int nslots)
+{
+    uint8_t bus;
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 3, 4);
+    pci_register_slot(0x1E, PCI_CARD_BRIDGE,      0, 0, 0, 0);
+    pci_register_slot(0x1F, PCI_CARD_SOUTHBRIDGE, 1, 2, 8, 4);
+
+    device_add(&i815ep_device);
+    device_add(&ich2_device);
+    bus = pci_bridge_get_bus_index(device_add(&ich2_hub_bridge_device));
+    for (int i = 0; i < nslots; i++)
+        pci_register_bus_slot(bus, slots[i][0], PCI_CARD_NORMAL, slots[i][1], slots[i][2], slots[i][3], slots[i][4]);
+
+    /* The CK815 clock synthesizer: the BIOSes program it at the start of
+       POST, a 25-byte SMBus block write, and stop if it does not answer. */
+    device_add(ics9xxx_get(ICS9250_08));
+    device_add(&sst_flash_49lf002_device);
+    spd_register(SPD_TYPE_SDRAM, 0x7, 512);
+}
+
+int
+machine_at_cusl2c_init(const machine_t *model)
+{
+    /* $PIR: devices 09h-0Dh on PIRQE-H, 0Eh on PIRQC/D/A/B. */
+    static const uint8_t slots[6][5] = {
+        { 0x09, 6, 7, 8, 5 }, { 0x0a, 7, 8, 5, 6 }, { 0x0b, 8, 5, 6, 7 },
+        { 0x0c, 5, 6, 7, 8 }, { 0x0d, 6, 7, 8, 5 }, { 0x0e, 3, 4, 1, 2 }
+    };
+    int ret;
+
+    ret = bios_load_linear("roms/machines/cusl2c/1014c.001",
+                           0x000c0000, 262144, 0);
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_i815_common_init(model, slots, 6);
+
+    device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
+    /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU. The BIOS
+       reports a hardware monitor error unless Vcore matches the VID. */
+    lm78_set_cpu_vid(device_add(&as99127f_device));
+
+    if (sound_card_current[0] == SOUND_INTERNAL)
+        device_add(machine_get_snd_device(machine));
+
+    return ret;
+}
+
+int
+machine_at_j815epda_init(const machine_t *model)
+{
+    /* $PIR (as the BIOS completes it): devices 07h, 09h-0Bh on PIRQA-D,
+       0Dh and 0Ch on PIRQE-H. */
+    static const uint8_t slots[6][5] = {
+        { 0x07, 1, 2, 3, 4 }, { 0x09, 2, 3, 4, 1 }, { 0x0a, 3, 4, 1, 2 },
+        { 0x0b, 4, 1, 2, 3 }, { 0x0d, 5, 6, 7, 8 }, { 0x0c, 6, 7, 8, 5 }
+    };
+    int ret;
+
+    ret = bios_load_linear("roms/machines/j815epda/815EPAA2.BIN",
+                           0x000c0000, 262144, 0);
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_i815_common_init(model, slots, 6);
+
+    device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
+
+    if (sound_card_current[0] == SOUND_INTERNAL)
+        device_add(machine_get_snd_device(machine));
+
+    return ret;
+}
+
+int
+machine_at_6a815epq_init(const machine_t *model)
+{
+    /* $PIR (as the BIOS completes it): devices 00h-04h and 07h, all on
+       PIRQA-D. */
+    static const uint8_t slots[6][5] = {
+        { 0x00, 1, 2, 3, 4 }, { 0x01, 2, 3, 4, 1 }, { 0x02, 3, 4, 1, 2 },
+        { 0x03, 4, 1, 2, 3 }, { 0x04, 1, 2, 3, 4 }, { 0x07, 1, 2, 3, 4 }
+    };
+    int ret;
+
+    ret = bios_load_linear("roms/machines/6a815epq/epqv22.bin",
+                           0x000c0000, 262144, 0);
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_i815_common_init(model, slots, 6);
+
+    device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
+
+    return ret;
+}
