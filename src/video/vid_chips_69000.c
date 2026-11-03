@@ -161,9 +161,13 @@ typedef struct chips_69000_t {
 
     uint8_t st01;
 
-    uint8_t  chip;      /* CHIPS_69000 or CHIPS_65554 */
-    uint16_t device_id; /* PCI device ID: 00C0h (69000), 00E4h (65554) */
+    uint8_t  chip;      /* CHIPS_69000, CHIPS_65554 or CHIPS_69030 */
+    uint16_t device_id; /* PCI device ID: 00C0h (69000), 00E4h (65554), 0C30h (69030) */
     uint8_t  rev;       /* XR04 */
+    /* 69030: I/O and memory space shadowing (3CDh, 3CBh) and pipeline B's
+       FR, MR, XR, GR and SR indices. */
+    uint8_t  ioss, mss;
+    uint8_t  b_index[5];
     /* Video playback (overlay) engine state, derived from the multimedia registers. */
     struct {
         int      video;
@@ -180,7 +184,8 @@ static chips_69000_t *reset_state = NULL;
 /* device_t local: bit 0 = on-board, bits 15-8 = the chip. */
 enum {
     CHIPS_69000 = 0,
-    CHIPS_65554 = 1 /* 6555x HiQV: the 69000's core with external DRAM (1-4 MB) */
+    CHIPS_65554 = 1, /* 6555x HiQV: the 69000's core with external DRAM (1-4 MB) */
+    CHIPS_69030 = 2  /* dual-pipeline 69000 with 4 MB embedded; only pipeline A is emulated */
 };
 
 #define ROM_CHIPS_69000         "roms/video/chips/69000.ROM"
@@ -376,7 +381,8 @@ chips_69000_read_flat_panel(chips_69000_t* chips)
 {
     switch (chips->flat_panel_index) {
         case 0:
-            return 1;
+            /* 69030 pipeline A: flat panel, CRT, cursor (B would read 13h). */
+            return (chips->chip == CHIPS_69030) ? 0x31 : 0x01;
         default:
             return chips->flat_panel_regs[chips->flat_panel_index];
     }
@@ -1307,8 +1313,9 @@ chips_69000_recalctimings(svga_t *svga)
         /* The Monocle's BIOS and Windows' 65554 driver run the flat panel path
            (FR01 = 2, with the DAC on: simultaneous display) although no panel is
            attached; what is emulated is its CRT connector, so it shows the CRTC
-           timing rather than the picture cut to the panel size. */
-        if ((chips->flat_panel_regs[0x01] & 0x2) && (chips->chip != CHIPS_65554)) {
+           timing rather than the picture cut to the panel size. The EM440's 69030
+           BIOS does the same (FR01 = 0Ah, FR02 = 30h: an 800x600 panel and the CRT). */
+        if ((chips->flat_panel_regs[0x01] & 0x2) && (chips->chip != CHIPS_65554) && (chips->chip != CHIPS_69030)) {
             /* TODO: Fix horizontal parameter calculations. */
             if (svga->hdisp > (((chips->flat_panel_regs[0x20] | ((chips->flat_panel_regs[0x25] & 0xF) << 8)) + 1) << 3)) {
                 svga->hdisp = ((chips->flat_panel_regs[0x20] | ((chips->flat_panel_regs[0x25] & 0xF) << 8)) + 1) << 3;
@@ -2145,8 +2152,8 @@ chips_69000_write_ext_reg(chips_69000_t* chips, uint8_t val)
     }
 }
 
-void
-chips_69000_out(uint16_t addr, uint8_t val, void *priv)
+static void
+chips_69000_vga_out(uint16_t addr, uint8_t val, void *priv)
 {
     chips_69000_t  *chips  = (chips_69000_t *) priv;
     svga_t *svga = &chips->svga;
@@ -2252,8 +2259,8 @@ chips_69000_out(uint16_t addr, uint8_t val, void *priv)
     svga_out(addr, val, svga);
 }
 
-uint8_t
-chips_69000_in(uint16_t addr, void *priv)
+static uint8_t
+chips_69000_vga_in(uint16_t addr, void *priv)
 {
     chips_69000_t  *chips  = (chips_69000_t *) priv;
     svga_t *svga = &chips->svga;
@@ -2343,6 +2350,129 @@ chips_69000_in(uint16_t addr, void *priv)
     return temp;
 }
 
+/* The 69030's two display pipelines share the VGA ports, as IOSS (3CDh) says:
+   bits 1-0 enable writes to pipeline A's and/or B's registers, bit 2 reads B's,
+   bit 3 picks B's indices for the FR, MR, XR, GR and SR groups and bit 4 lets those
+   indices be written. Only pipeline A (the CRT) is emulated: a write meant only for
+   B's own registers is dropped, B's registers read as A's, and B's indices are kept
+   apart. The memory-mapped registers at 400000h are always pipeline A's. */
+static int
+chips_69030_pipe_reg(chips_69000_t *chips, uint16_t addr)
+{
+    uint8_t idx;
+
+    switch (addr) {
+        case 0x3c0 ... 0x3c2: /* AR, MSR */
+        case 0x3c6 ... 0x3c9: /* DAC */
+        case 0x3d4 ... 0x3d5: /* CR */
+        case 0x3da:           /* FCR */
+            return 1;
+        case 0x3c5:
+            return chips->svga.seqaddr == 0x01;
+        case 0x3d1:
+            return (chips->flat_panel_index < 0x02) || (chips->flat_panel_index >= 0x07);
+        case 0x3d3:
+            idx = chips->mm_index;
+            return ((idx >= 0x1e) && (idx <= 0x44)) || ((idx >= 0x9e) && (idx <= 0xc2));
+        case 0x3d7:
+            idx = chips->ext_index;
+            return (idx == 0x09) || (idx == 0x40) || ((idx >= 0x80) && (idx <= 0x82)) ||
+                   ((idx >= 0xa0) && (idx <= 0xa7)) || ((idx >= 0xc8) && (idx <= 0xcb)) ||
+                   ((idx >= 0xe0) && (idx <= 0xe3));
+        default:
+            return 0;
+    }
+}
+
+static void
+chips_69030_swap_index(chips_69000_t *chips)
+{
+    uint8_t *a[5] = { &chips->flat_panel_index, &chips->mm_index, &chips->ext_index,
+                      &chips->svga.gdcaddr, &chips->svga.seqaddr };
+
+    for (int i = 0; i < 5; i++) {
+        uint8_t t          = *a[i];
+        *a[i]              = chips->b_index[i];
+        chips->b_index[i]  = t;
+    }
+}
+
+static uint16_t
+chips_69030_port(chips_69000_t *chips, uint16_t addr)
+{
+    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(chips->svga.miscout & 1))
+        addr ^= 0x60;
+    if ((addr == 0x3b6) || (addr == 0x3b7))
+        addr += 0x20;
+
+    return addr;
+}
+
+void
+chips_69000_out(uint16_t addr, uint8_t val, void *priv)
+{
+    chips_69000_t *chips = (chips_69000_t *) priv;
+    uint16_t       port;
+    int            write;
+
+    if (chips->chip != CHIPS_69030) {
+        chips_69000_vga_out(addr, val, priv);
+        return;
+    }
+
+    if (addr == 0x3cd) {
+        chips->ioss = val & 0x1f;
+        return;
+    }
+    if (addr == 0x3cb) {
+        chips->mss = val & 0x0f;
+        return;
+    }
+
+    if (chips->ioss & 0x08)
+        chips_69030_swap_index(chips);
+    port = chips_69030_port(chips, addr);
+    switch (port) {
+        case 0x3c4:
+        case 0x3ce:
+        case 0x3d0:
+        case 0x3d2:
+        case 0x3d6:
+            write = !!(chips->ioss & 0x10);
+            break;
+        default:
+            write = chips_69030_pipe_reg(chips, port) ? (chips->ioss & 0x01) : (chips->ioss & 0x03);
+            break;
+    }
+    if (write)
+        chips_69000_vga_out(addr, val, priv);
+    if (chips->ioss & 0x08)
+        chips_69030_swap_index(chips);
+}
+
+uint8_t
+chips_69000_in(uint16_t addr, void *priv)
+{
+    chips_69000_t *chips = (chips_69000_t *) priv;
+    uint8_t        ret;
+
+    if (chips->chip != CHIPS_69030)
+        return chips_69000_vga_in(addr, priv);
+
+    if (addr == 0x3cd)
+        return chips->ioss;
+    if (addr == 0x3cb)
+        return chips->mss;
+
+    if (chips->ioss & 0x08)
+        chips_69030_swap_index(chips);
+    ret = chips_69000_vga_in(addr, priv);
+    if (chips->ioss & 0x08)
+        chips_69030_swap_index(chips);
+
+    return ret;
+}
+
 static uint8_t
 chips_69000_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
 {
@@ -2376,6 +2506,10 @@ chips_69000_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             ret = chips->pci_regs[addr] | 0x02;
             break;
 
+        case 0x08:
+            if (chips->chip == CHIPS_69030)
+                ret = chips->rev;
+            break;
         case 0x0b:
             ret = 0x03;
             break;
@@ -2516,55 +2650,55 @@ chips_69000_readb_mmio(uint32_t addr, chips_69000_t* chips)
         case 0x600 ... 0x60F:
             return chips->mem_regs_b[addr & 0xF];
         case 0x768:
-            return chips_69000_in(0x3b4, chips);
+            return chips_69000_vga_in(0x3b4, chips);
         case 0x769:
-            return chips_69000_in(0x3b5, chips);
+            return chips_69000_vga_in(0x3b5, chips);
         case 0x774:
-            return chips_69000_in(0x3ba, chips);
+            return chips_69000_vga_in(0x3ba, chips);
         case 0x780:
-            return chips_69000_in(0x3c0, chips);
+            return chips_69000_vga_in(0x3c0, chips);
         case 0x781:
-            return chips_69000_in(0x3c1, chips);
+            return chips_69000_vga_in(0x3c1, chips);
         case 0x784:
-            return chips_69000_in(0x3c2, chips);
+            return chips_69000_vga_in(0x3c2, chips);
         case 0x788:
-            return chips_69000_in(0x3c4, chips);
+            return chips_69000_vga_in(0x3c4, chips);
         case 0x789:
-            return chips_69000_in(0x3c5, chips);
+            return chips_69000_vga_in(0x3c5, chips);
         case 0x78C:
-            return chips_69000_in(0x3c6, chips);
+            return chips_69000_vga_in(0x3c6, chips);
         case 0x78D:
-            return chips_69000_in(0x3c7, chips);
+            return chips_69000_vga_in(0x3c7, chips);
         case 0x790:
-            return chips_69000_in(0x3c8, chips);
+            return chips_69000_vga_in(0x3c8, chips);
         case 0x791:
-            return chips_69000_in(0x3c9, chips);
+            return chips_69000_vga_in(0x3c9, chips);
         case 0x794:
-            return chips_69000_in(0x3ca, chips);
+            return chips_69000_vga_in(0x3ca, chips);
         case 0x798:
-            return chips_69000_in(0x3cc, chips);
+            return chips_69000_vga_in(0x3cc, chips);
         case 0x79C:
-            return chips_69000_in(0x3ce, chips);
+            return chips_69000_vga_in(0x3ce, chips);
         case 0x79D:
-            return chips_69000_in(0x3cf, chips);
+            return chips_69000_vga_in(0x3cf, chips);
         case 0x7A0:
-            return chips_69000_in(0x3d0, chips);
+            return chips_69000_vga_in(0x3d0, chips);
         case 0x7A1:
-            return chips_69000_in(0x3d1, chips);
+            return chips_69000_vga_in(0x3d1, chips);
         case 0x7A4:
-            return chips_69000_in(0x3d2, chips);
+            return chips_69000_vga_in(0x3d2, chips);
         case 0x7A5:
-            return chips_69000_in(0x3d3, chips);
+            return chips_69000_vga_in(0x3d3, chips);
         case 0x7A8:
-            return chips_69000_in(0x3d4, chips);
+            return chips_69000_vga_in(0x3d4, chips);
         case 0x7A9:
-            return chips_69000_in(0x3d5, chips);
+            return chips_69000_vga_in(0x3d5, chips);
         case 0x7AC:
-            return chips_69000_in(0x3d6, chips);
+            return chips_69000_vga_in(0x3d6, chips);
         case 0x7AD:
-            return chips_69000_in(0x3d7, chips);
+            return chips_69000_vga_in(0x3d7, chips);
         case 0x7B4:
-            return chips_69000_in(0x3da, chips);
+            return chips_69000_vga_in(0x3da, chips);
     }
     return 0x00;
 }
@@ -2644,55 +2778,55 @@ chips_69000_writeb_mmio(uint32_t addr, uint8_t val, chips_69000_t* chips)
             chips->mem_regs_b[addr & 0xF] = val;
             break;
         case 0x768:
-            chips_69000_out(0x3b4, val, chips); break;
+            chips_69000_vga_out(0x3b4, val, chips); break;
         case 0x769:
-            chips_69000_out(0x3b5, val, chips); break;
+            chips_69000_vga_out(0x3b5, val, chips); break;
         case 0x774:
-            chips_69000_out(0x3ba, val, chips); break;
+            chips_69000_vga_out(0x3ba, val, chips); break;
         case 0x780:
-            chips_69000_out(0x3c0, val, chips); break;
+            chips_69000_vga_out(0x3c0, val, chips); break;
         case 0x781:
-            chips_69000_out(0x3c1, val, chips); break;
+            chips_69000_vga_out(0x3c1, val, chips); break;
         case 0x784:
-            chips_69000_out(0x3c2, val, chips); break;
+            chips_69000_vga_out(0x3c2, val, chips); break;
         case 0x788:
-            chips_69000_out(0x3c4, val, chips); break;
+            chips_69000_vga_out(0x3c4, val, chips); break;
         case 0x789:
-            chips_69000_out(0x3c5, val, chips); break;
+            chips_69000_vga_out(0x3c5, val, chips); break;
         case 0x78C:
-            chips_69000_out(0x3c6, val, chips); break;
+            chips_69000_vga_out(0x3c6, val, chips); break;
         case 0x78D:
-            chips_69000_out(0x3c7, val, chips); break;
+            chips_69000_vga_out(0x3c7, val, chips); break;
         case 0x790:
-            chips_69000_out(0x3c8, val, chips); break;
+            chips_69000_vga_out(0x3c8, val, chips); break;
         case 0x791:
-            chips_69000_out(0x3c9, val, chips); break;
+            chips_69000_vga_out(0x3c9, val, chips); break;
         case 0x794:
-            chips_69000_out(0x3ca, val, chips); break;
+            chips_69000_vga_out(0x3ca, val, chips); break;
         case 0x798:
-            chips_69000_out(0x3cc, val, chips); break;
+            chips_69000_vga_out(0x3cc, val, chips); break;
         case 0x79C:
-            chips_69000_out(0x3ce, val, chips); break;
+            chips_69000_vga_out(0x3ce, val, chips); break;
         case 0x79D:
-            chips_69000_out(0x3cf, val, chips); break;
+            chips_69000_vga_out(0x3cf, val, chips); break;
         case 0x7A0:
-            chips_69000_out(0x3d0, val, chips); break;
+            chips_69000_vga_out(0x3d0, val, chips); break;
         case 0x7A1:
-            chips_69000_out(0x3d1, val, chips); break;
+            chips_69000_vga_out(0x3d1, val, chips); break;
         case 0x7A4:
-            chips_69000_out(0x3d2, val, chips); break;
+            chips_69000_vga_out(0x3d2, val, chips); break;
         case 0x7A5:
-            chips_69000_out(0x3d3, val, chips); break;
+            chips_69000_vga_out(0x3d3, val, chips); break;
         case 0x7A8:
-            chips_69000_out(0x3d4, val, chips); break;
+            chips_69000_vga_out(0x3d4, val, chips); break;
         case 0x7A9:
-            chips_69000_out(0x3d5, val, chips); break;
+            chips_69000_vga_out(0x3d5, val, chips); break;
         case 0x7AC:
-            chips_69000_out(0x3d6, val, chips); break;
+            chips_69000_vga_out(0x3d6, val, chips); break;
         case 0x7AD:
-            chips_69000_out(0x3d7, val, chips); break;
+            chips_69000_vga_out(0x3d7, val, chips); break;
         case 0x7B4:
-            chips_69000_out(0x3da, val, chips); break;
+            chips_69000_vga_out(0x3da, val, chips); break;
     }
 }
 
@@ -3282,6 +3416,10 @@ chips_69000_init(const device_t *info)
         vram_size        = device_get_config_int("memory") << 20;
         chips->device_id = 0x00e4;
         chips->rev       = 0x00;
+    } else if (chips->chip == CHIPS_69030) {
+        vram_size        = 1 << 22; /* 4 MB embedded */
+        chips->device_id = 0x0c30;
+        chips->rev       = 0x61;
     } else {
         vram_size        = 1 << 21; /*2048kb*/
         chips->device_id = 0x00c0;
@@ -3429,6 +3567,21 @@ const device_t chips_69000_onboard_device = {
     .close         = chips_69000_close,
     .reset         = chips_69000_reset,
     .available     = chips_69000_available,
+    .speed_changed = chips_69000_speed_changed,
+    .force_redraw  = chips_69000_force_redraw,
+    .config        = NULL
+};
+
+/* RadiSys Endura EM440: the system BIOS carries the 69030's video BIOS. */
+const device_t chips_69030_onboard_device = {
+    .name          = "Chips & Technologies 69030 On-Board",
+    .internal_name = "chips_69030_onboard",
+    .flags         = DEVICE_PCI,
+    .local         = (CHIPS_69030 << 8) | 1,
+    .init          = chips_69000_init,
+    .close         = chips_69000_close,
+    .reset         = chips_69000_reset,
+    .available     = NULL,
     .speed_changed = chips_69000_speed_changed,
     .force_redraw  = chips_69000_force_redraw,
     .config        = NULL
