@@ -61,6 +61,7 @@ static const machine_bios_vendor_t machine_bios_vendors[] = {
     { "europc",              { "Schneider" } },
     { "pcxt",                { "Turbo XT BIOS" } },
     { "tandy1000sx",         { "Phoenix" } },
+    { "tandy1000ex",         { "Phoenix" } },
     { "tandy1000hx",         { "Phoenix" } },
     { "to16",                { "Thomson" } },
     { "t1000",               { "Award" } },

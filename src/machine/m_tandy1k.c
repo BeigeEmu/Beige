@@ -6,7 +6,7 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          Emulation of Tandy models 1000, 1000HX and 1000SL2.
+ *          Emulation of Tandy models 1000 SX, 1000 EX, 1000HX and 1000SL2.
  *
  * Authors: Sarah Walker, <https://pcem-emulator.co.uk/>
  *          Miran Grca, <mgrca8@gmail.com>
@@ -49,7 +49,8 @@ enum {
     TYPE_TANDY = 0,
     TYPE_TANDY1000SX,
     TYPE_TANDY1000HX,
-    TYPE_TANDY1000SL2
+    TYPE_TANDY1000SL2,
+    TYPE_TANDY1000EX
 };
 
 enum {
@@ -949,6 +950,7 @@ machine_tandy1k_init(const machine_t *model, int type)
     switch (type) {
         case TYPE_TANDY:
         case TYPE_TANDY1000SX:
+        case TYPE_TANDY1000EX:
             keyboard_set_table(scancode_tandy);
             io_sethandler(0x00a0, 1,
                           tandy_read, NULL, NULL, tandy_write, NULL, NULL, dev);
@@ -1013,6 +1015,30 @@ machine_tandy1000sx_init(const machine_t *model)
         return ret;
 
     machine_tandy1k_init(model, TYPE_TANDY1000SX);
+
+    return ret;
+}
+
+/*
+ * Beige: the 1000 EX (25-1050) is the SX's logic in a keyboard case, with
+ * the same 128K-bit BIOS ROM, part 8040328 (EX Technical Reference p. 66:
+ * U17; SX p. 51: U41) -- BIOS 01.02.00 of 07/14/86 -- and an SN76496
+ * (8040496) for sound, as the original 1000. 256K on board; the optional
+ * DMA/RAM PLUS board brings it to 384K or 640K (and is where its DMA
+ * controller lives: emulated as always fitted, as on the HX).
+ */
+int
+machine_tandy1000ex_init(const machine_t *model)
+{
+    int ret;
+
+    ret = bios_load_linearr("roms/machines/tandy/tandy1t1.020",
+                            0x000f0000, 131072, 0);
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_tandy1k_init(model, TYPE_TANDY1000EX);
 
     return ret;
 }
