@@ -2815,7 +2815,9 @@ static const device_config_t pm_at3d_config[] = {
         .name           = "bios",
         .description    = "Board (BIOS)",
         .type           = CONFIG_BIOS,
-        .default_string = "stingray_435",
+        /* Beige: Alliance's own BIOS by default (owner, 2026-11-03): with an AT25 BIOS such as Stingray 4.35
+           the driver turns Direct3D off. */
+        .default_string = "alliance_430",
         .default_int    = 0,
         .file_filter    = NULL,
         .spinner        = { 0 },

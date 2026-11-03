@@ -911,8 +911,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     read 0 when idle; any register/status read wakes the FIFO thread; debug_cmd `dev pm rush`). Alliance
     AT3D 3D engine (`vid_alliance_3d.c`, `pm3d_*`, AT3D card only: XR300-3FF, texture LUT at aperture +
     FFF400h; Gouraud colours R=W, G=U, B=V as the driver loads them; debug_cmd `dev pm 3d`). Alliance's
-    Direct3D needs an AT3D BIOS (`stingray_230`): it asks INT 10h AX=3006h for 643Dh, and the AT25 BIOSes
-    (the default Stingray 4.35, GA-RUSH6) answer 6425h, so the driver turns 3D off. XRE0 colour correction
+    Direct3D needs an AT3D BIOS: it asks INT 10h AX=3006h for 643Dh, and the AT25 BIOSes (Stingray 4.35,
+    GA-RUSH6) answer 6425h, so the driver turns 3D off. The AT3D card defaults to Alliance's own
+    `alliance_430` (owner, 2026-11-03; it was `stingray_435`, so a saved config without a `bios` key now
+    gets 4.30); the Voodoo Rush card keeps `stingray_435`. XRE0 colour correction
     and the 32-entry secondary palette (3C7-3C9 with XRE0 bit 5) are applied in `dac_render_post`. Alliance's
     own AT3D BIOSes (`alliance_430`, 4.30.00 Build 29; `alliance_230`) give Direct3D too; on the AT3D, XRD0
     bit 6 drives SCL at bit 3's level and bit 5 SDA at bit 4's, bits 3/4 read the pins. SR28
