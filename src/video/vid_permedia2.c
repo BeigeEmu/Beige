@@ -388,6 +388,7 @@ typedef struct p2_t {
     uint32_t    delta_cmd;       /* The last DrawTriangle/DrawLine, for the Repeat commands. */
     int         delta_line10;    /* The last line ran from vertex 1 to 0. */
     int         suspended;       /* SuspendUntilFrameBlank: waiting for the next blank. */
+    int         base_pending;    /* A host ScreenBase not yet in use (BypassPending). */
     uint32_t    suspend_base;
     uint32_t fifo_hdr_count;     /* Data words still owed to the current header. */
     uint32_t fifo_hdr_tag;
@@ -478,6 +479,9 @@ p2_vsync_callback(svga_t *svga)
     /* The border follows the palette entry, which the BIOS loads after AR11. */
     svga->overscan_color = p2_vtg_active(p2) ? 0x000000 : svga->pallook[svga->attrregs[0x11]];
 
+    /* A ScreenBase the host wrote is in use from this frame on. */
+    p2->base_pending = 0;
+
     if (p2->suspended) {
         /* SuspendUntilFrameBlank: the new frame is shown from this blank on,
            and the graphics processor goes on with what was held back. */
@@ -500,6 +504,17 @@ p2_vsync_callback(svga_t *svga)
     }
 
     p2_raise_int(p2, INT_VRETRACE);
+}
+
+/* InterruptLine (VTG 3060h): the scanline interrupt at the start of that
+   line, counted as LineCount counts. */
+static void
+p2_line_callback(svga_t *svga)
+{
+    p2_t *p2 = (p2_t *) svga->priv;
+
+    if (p2_vtg_active(p2) && (svga->vc == (int) (p2->vtg[VTG_INTERRUPT_LINE] & 0x7ff)))
+        p2_raise_int(p2, INT_SCANLINE);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -2304,8 +2319,14 @@ p2_ctrl_write_int(p2_t *p2, uint32_t addr, uint32_t val)
             return;
 
         case 0x3000:
-            if (!(addr & 7) && ((addr & 0xfff) >> 3) < VTG_NUM)
+            if (!(addr & 7) && ((addr & 0xfff) >> 3) < VTG_NUM) {
                 p2_vtg_write(p2, (addr & 0xfff) >> 3, val);
+                /* BypassPending until the frame blank takes the new base
+                   (BufferSwapCtl SyncOnFrameBlank or LimitToFrameRate). */
+                if ((((addr & 0xfff) >> 3) == VTG_SCREEN_BASE) && p2_vtg_active(p2) &&
+                    (((p2->vtg[VTG_VIDEO_CONTROL] >> 9) & 3) != 1))
+                    p2->base_pending = 1;
+            }
             return;
 
         case 0x4000:
@@ -2460,6 +2481,11 @@ p2_ctrl_read_int(p2_t *p2, uint32_t addr)
                     return svga->vc;
                 if (((addr & 0xfff) >> 3) == VTG_DISPLAY_DATA)
                     return p2_i2c_read(p2->i2c_ddc, p2->vtg[VTG_DISPLAY_DATA]);
+                if (((addr & 0xfff) >> 3) == VTG_VIDEO_CONTROL)
+                    /* BypassPending, GPPending (a SuspendUntilFrameBlank's
+                       base waiting); RightFrame stays 0 (no stereo). */
+                    return (p2->vtg[VTG_VIDEO_CONTROL] & 0x00011e7f) | (p2->base_pending ? 0x80 : 0) |
+                           (p2->suspended ? 0x100 : 0);
                 return p2->vtg[(addr & 0xfff) >> 3];
             }
             return 0;
@@ -5720,6 +5746,7 @@ p2_reset_state(p2_t *p2)
     p2->mem_config    = 0xe6002021;
     memset(p2->vtg, 0, sizeof(p2->vtg));
     p2->vtg[VTG_FIFO_CONTROL] = 0x00001010; /* its reset value */
+    p2->base_pending          = 0;
     p2_vs_reset(p2);
     p2_i2c_reset(p2);
     memset(p2->gp, 0, sizeof(p2->gp));
@@ -5932,6 +5959,7 @@ p2_init(const device_t *info)
               NULL);
     svga->dac_hwcursor_draw = p2_hwcursor_draw;
     svga->vsync_callback    = p2_vsync_callback;
+    svga->line_callback     = p2_line_callback;
     svga->force_old_addr    = 1;
     svga->decode_mask       = p2->vram_mask;
     svga->vram_display_mask = p2->vram_mask;
