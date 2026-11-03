@@ -564,6 +564,8 @@ extern const device_t oti077_acer100t_device;
 extern const device_t oti077_pb400_device;
 extern const device_t oti077_pcs44c_device;
 extern const device_t oti077_device;
+extern const device_t oti087_isa_device; /* Beige */
+extern const device_t oti087_vlb_device; /* Beige */
 
 /* Paradise/WD (S)VGA */
 extern const device_t paradise_pvga1a_pc2086_device;

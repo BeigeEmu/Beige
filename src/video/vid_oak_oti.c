@@ -6,7 +6,7 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          Oak OTI037C/67/077 emulation.
+ *          Oak OTI037C/67/077/087 emulation.
  *
  * Authors: Sarah Walker, <https://pcem-emulator.co.uk/>
  *          Miran Grca, <mgrca8@gmail.com>
@@ -48,7 +48,9 @@ enum {
     OTI_077          = 5,
     OTI_077_ACER100T = 6,
     OTI_077_PCS44C   = 7,
-    OTI_077_PB400    = 8
+    OTI_077_PB400    = 8,
+    OTI_087_VLB      = 9, /* Beige */
+    OTI_087_ISA      = 10 /* Beige */
 };
 
 typedef struct {
@@ -58,7 +60,7 @@ typedef struct {
 
     int     index;
     int     en_map;
-    uint8_t regs[32];
+    uint8_t regs[256];
 
     uint8_t chip_id;
     uint8_t pos;
@@ -67,9 +69,21 @@ typedef struct {
 
     uint32_t vram_size;
     uint32_t vram_mask;
+
+    /* Beige: OTI-087 */
+    uint8_t       is_087;
+    uint8_t       vlb;
+    uint8_t       reg_102;
+    uint8_t       io_on;
+    void         *ramdac;
+    uint32_t      linear_base;
+    uint32_t      linear_size;
+    mem_mapping_t linear_mapping;
 } oti_t;
 
 static video_timings_t timing_oti = { .type = VIDEO_ISA, .write_b = 6, .write_w = 8, .write_l = 16, .read_b = 6, .read_w = 8, .read_l = 16 };
+static video_timings_t timing_oti087_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
+static video_timings_t timing_oti087_vlb = { .type = VIDEO_BUS, .write_b = 2, .write_w = 2, .write_l = 4, .read_b = 8, .read_w = 8, .read_l = 16 };
 
 static void
 oti_out(uint16_t addr, uint8_t val, void *priv)
@@ -469,6 +483,864 @@ oti_recalctimings(svga_t *svga)
     }
 }
 
+/*
+ * Beige: Oak OTI-087 / OTI-087X local bus VGA controller (Oak databook, February 1993,
+ * with the OTI-087X addendum; the undocumented index 2 memory size field comes from the
+ * Oak VGA87 BIOS).
+ *
+ * The extended registers sit behind 3DEh (an 8-bit index, read back as written: no chip ID
+ * in its top bits as on the OTI-067/077) and 3DFh. What is emulated: the add-on enables
+ * (46E8h, 102h), the memory size (index 2, bits 2-1), the linear aperture (5), the 16 clock
+ * selects (6, with the OTI-068 frequencies), the configuration straps (7, 8, 10h), the
+ * 21-bit read/write segments (11h, 23h-25h), the CRTC overflows and start address (14h,
+ * 17h), hi-colour/true colour and packed pixel mode select (21h), and the drawing
+ * assists: the 64-bit graphics latch (22h bit 4, 35h/36h), the foreground/background colour
+ * expansion with the pattern register and the pixel mask (30h-34h). The card is the
+ * OTI-068 clock chip variant (dip switch bit 4 set: the VGA87 BIOS then leaves its
+ * clock-synthesizer DAC code alone) with a Sierra SC15025 hi-colour/true colour DAC,
+ * which Oak's Windows drivers know.
+ *
+ * Not emulated: the hardware cursor (40h-4Ch are kept, nothing is drawn: the databook gives
+ * no layout for its 64x64 2-bit map and no Oak driver uses it), the EEPROM (18h), the read
+ * and write caches and the bus timing registers (3, 4, 13h, 20h: kept, no effect).
+ */
+#define BIOS_087_PATH "roms/video/oti/oakoti087wdparadise.BIN"
+
+static const float oti087_clocks[16] = {
+    25175000.0, 28322000.0, 65000000.0, 44900000.0,
+    28322000.0, 36000000.0, 40000000.0, 36000000.0,
+    25175000.0, 28322000.0, 18000000.0, 65000000.0,
+    63000000.0, 12000000.0, 40000000.0, 50000000.0
+};
+
+static void    oti087_out(uint16_t addr, uint8_t val, void *priv);
+static uint8_t oti087_in(uint16_t addr, void *priv);
+
+/* Packed pixel mode: the extended mode selection (21h bits 3-2) is 01b. */
+static int
+oti087_packed(const oti_t *oti)
+{
+    return (oti->regs[0x21] & 0x0c) == 0x04;
+}
+
+/* The drawing assists that turn a CPU access into an 8-pixel one. */
+static int
+oti087_assist(const oti_t *oti)
+{
+    return (oti->regs[0x22] & 0x10) || (oti->regs[0x30] & 0x09);
+}
+
+static void oti087_update_linear(oti_t *oti);
+
+static void
+oti087_update_io(oti_t *oti)
+{
+    int on = (oti->pos & 0x08) && (oti->reg_102 & 0x01);
+
+    if (on == oti->io_on)
+        return;
+
+    if (on) {
+        io_sethandler(0x03a0, 64, oti087_in, NULL, NULL, oti087_out, NULL, NULL, oti);
+        if (oti->en_map)
+            mem_mapping_enable(&oti->svga.mapping);
+    } else {
+        io_removehandler(0x03a0, 64, oti087_in, NULL, NULL, oti087_out, NULL, NULL, oti);
+        oti->en_map = oti->svga.mapping.enable;
+        mem_mapping_disable(&oti->svga.mapping);
+    }
+    oti->io_on = on;
+    oti087_update_linear(oti);
+}
+
+static void
+oti087_pos_out(uint16_t addr, uint8_t val, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    if (addr == 0x46e8)
+        oti->pos = val;
+    else if (oti->pos & 0x10) /* 102h answers only in setup */
+        oti->reg_102 = val & 0x01;
+
+    oti087_update_io(oti);
+}
+
+static uint8_t
+oti087_pos_in(uint16_t addr, void *priv)
+{
+    const oti_t *oti = (oti_t *) priv;
+
+    if ((addr == 0x0102) && (oti->pos & 0x10))
+        return oti->reg_102 | 0xfe;
+
+    return 0xff;
+}
+
+/* Index 2 bits 2-1: the memory the chip is set up for (256 KB << n). Accesses past the
+   memory fitted find nothing, which is how the BIOS sizes it. */
+static void
+oti087_update_memsize(oti_t *oti)
+{
+    svga_t  *svga = &oti->svga;
+    uint32_t size = 0x40000 << ((oti->regs[0x02] >> 1) & 3);
+
+    svga->vram_mask         = size - 1;
+    svga->vram_display_mask = MIN(size, oti->vram_size << 10) - 1;
+    svga->fullchange        = changeframecount;
+}
+
+static void
+oti087_update_linear(oti_t *oti)
+{
+    uint8_t  val = oti->regs[0x05];
+    uint32_t base = (val >> 4) << 20;
+    uint32_t size = 0x40000 << ((val >> 2) & 3);
+
+    if ((val & 0x01) && base && oti->io_on) {
+        if (size == 0x200000)
+            base &= ~0x1fffff;
+        oti->linear_base = base;
+        oti->linear_size = size;
+        mem_mapping_set_addr(&oti->linear_mapping, base, size);
+    } else
+        mem_mapping_disable(&oti->linear_mapping);
+}
+
+static void
+oti087_update_banks(oti_t *oti)
+{
+    oti->svga.read_bank  = (oti->regs[0x23] & 0x1f) << 16;
+    oti->svga.write_bank = (oti->regs[0x24] & 0x1f) << 16;
+}
+
+static void
+oti087_ext_write(oti_t *oti, uint8_t idx, uint8_t val)
+{
+    svga_t *svga = &oti->svga;
+
+    switch (idx) {
+        case 0x02:
+            oti->regs[idx] = val;
+            oti087_update_memsize(oti);
+            break;
+
+        case 0x05:
+            oti->regs[idx] = val;
+            oti087_update_linear(oti);
+            break;
+
+        case 0x06: /* bits 1-0 are images of 3C2h bits 3-2 */
+            oti->regs[idx] = val & 0x0f;
+            svga_recalctimings(svga);
+            break;
+
+        case 0x00: /* revision, read only */
+        case 0x07: /* configuration straps: read only */
+        case 0x08:
+        case 0x10:
+            break;
+
+        case 0x0d: /* compatibility image of 20h, 21h and 6 */
+            oti->regs[0x20] = (oti->regs[0x20] & ~0x07) | (val & 0x07);
+            oti->regs[0x21] = (oti->regs[0x21] & ~0x0c) | ((val >> 1) & 0x0c);
+            oti->regs[0x06] = (oti->regs[0x06] & ~0x04) | ((val >> 3) & 0x04);
+            svga_recalctimings(svga);
+            break;
+
+        case 0x11: /* compatibility image of 23h/24h bits 3-0 */
+            oti->regs[0x23] = (oti->regs[0x23] & 0x10) | (val & 0x0f);
+            oti->regs[0x24] = (oti->regs[0x24] & 0x10) | (val >> 4);
+            oti087_update_banks(oti);
+            break;
+
+        case 0x14:
+            oti->regs[idx]  = val;
+            oti->regs[0x17] = (oti->regs[0x17] & ~0x01) | ((val >> 3) & 0x01);
+            svga_recalctimings(svga);
+            break;
+
+        case 0x17:
+            oti->regs[idx]  = val & 0x07;
+            oti->regs[0x14] = (oti->regs[0x14] & ~0x08) | ((val & 0x01) << 3);
+            svga_recalctimings(svga);
+            break;
+
+        case 0x15:
+        case 0x21:
+            oti->regs[idx] = val;
+            svga_recalctimings(svga);
+            break;
+
+        case 0x20:
+            oti->regs[idx] = val & 0x07;
+            break;
+
+        case 0x23:
+        case 0x24:
+            oti->regs[idx] = val & 0x1f;
+            oti087_update_banks(oti);
+            break;
+
+        case 0x25:
+            oti->regs[0x23] = oti->regs[0x24] = val & 0x1f;
+            oti087_update_banks(oti);
+            break;
+
+        case 0x35:
+            oti->regs[idx] = val & 0x07;
+            break;
+
+        case 0x36: /* CPU latch data, the index steps on */
+            svga->latch.b[oti->regs[0x35] & 7] = val;
+            oti->regs[0x35]                    = (oti->regs[0x35] + 1) & 0x07;
+            break;
+
+        default:
+            oti->regs[idx] = val;
+            break;
+    }
+}
+
+static uint8_t
+oti087_ext_read(oti_t *oti, uint8_t idx)
+{
+    svga_t *svga = &oti->svga;
+    uint8_t ret;
+
+    switch (idx) {
+        case 0x06:
+            ret = (oti->regs[0x06] & 0x0c) | ((svga->miscout >> 2) & 0x03);
+            break;
+
+        case 0x0d:
+            ret = (oti->regs[0x20] & 0x07) | ((oti->regs[0x21] & 0x0c) << 1) | ((oti->regs[0x06] & 0x04) << 3);
+            break;
+
+        case 0x10:
+            ret = oti->dipswitch_val;
+            break;
+
+        case 0x11:
+            ret = (oti->regs[0x23] & 0x0f) | (oti->regs[0x24] << 4);
+            break;
+
+        case 0x25:
+            ret = oti->regs[0x24];
+            break;
+
+        case 0x36:
+            ret             = svga->latch.b[oti->regs[0x35] & 7];
+            oti->regs[0x35] = (oti->regs[0x35] + 1) & 0x07;
+            break;
+
+        default:
+            ret = oti->regs[idx];
+            break;
+    }
+
+    return ret;
+}
+
+static void
+oti087_out(uint16_t addr, uint8_t val, void *priv)
+{
+    oti_t  *oti  = (oti_t *) priv;
+    svga_t *svga = &oti->svga;
+    uint8_t old;
+    uint8_t idx;
+
+    if (((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && (addr < 0x3de)) &&
+        !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    switch (addr) {
+        case 0x3c2:
+            svga_out(addr, val, svga);
+            svga_recalctimings(svga);
+            return;
+
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            sc1502x_ramdac_out(addr, val, oti->ramdac, svga);
+            return;
+
+        case 0x3d4:
+            svga->crtcreg = val & 0x3f;
+            return;
+
+        case 0x3d5:
+            if (svga->crtcreg & 0x20)
+                return;
+            idx = svga->crtcreg;
+            if ((idx < 7) && (svga->crtc[0x11] & 0x80))
+                return;
+            if ((idx == 7) && (svga->crtc[0x11] & 0x80))
+                val = (svga->crtc[7] & ~0x10) | (val & 0x10);
+            old             = svga->crtc[idx];
+            svga->crtc[idx] = val;
+            if (old != val) {
+                if ((idx < 0x0e) || (idx > 0x10)) {
+                    if ((idx == 0x0c) || (idx == 0x0d)) {
+                        svga->fullchange    = 3;
+                        svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) +
+                                              ((svga->crtc[8] & 0x60) >> 5) +
+                                              ((oti->regs[0x17] & 0x07) << 16);
+                    } else {
+                        svga->fullchange = changeframecount;
+                        svga_recalctimings(svga);
+                    }
+                }
+            }
+            return;
+
+        case 0x3de:
+            oti->index = val;
+            return;
+
+        case 0x3df:
+            oti087_ext_write(oti, oti->index, val);
+            return;
+
+        default:
+            break;
+    }
+
+    svga_out(addr, val, svga);
+}
+
+static uint8_t
+oti087_in(uint16_t addr, void *priv)
+{
+    oti_t  *oti  = (oti_t *) priv;
+    svga_t *svga = &oti->svga;
+    uint8_t temp;
+
+    if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && (addr < 0x3de) &&
+        !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    switch (addr) {
+        case 0x3c2:
+            if ((svga->vgapal[0].r + svga->vgapal[0].g + svga->vgapal[0].b) >= 0x50)
+                temp = 0;
+            else
+                temp = 0x10;
+            break;
+
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            temp = sc1502x_ramdac_in(addr, oti->ramdac, svga);
+            break;
+
+        case 0x3cf:
+            temp = svga->gdcreg[svga->gdcaddr & 0xf];
+            break;
+
+        case 0x3d4:
+            temp = svga->crtcreg;
+            break;
+
+        case 0x3d5:
+            if (svga->crtcreg & 0x20)
+                temp = 0xff;
+            else
+                temp = svga->crtc[svga->crtcreg];
+            break;
+
+        case 0x3de:
+            temp = oti->index;
+            break;
+
+        case 0x3df:
+            temp = oti087_ext_read(oti, oti->index);
+            break;
+
+        default:
+            temp = svga_in(addr, svga);
+            break;
+    }
+
+    return temp;
+}
+
+/* True colour through the chip's x3 mode: G, R, B bytes per pixel. */
+static void
+oti087_render_24bpp_grb(svga_t *svga)
+{
+    uint32_t *p;
+    uint32_t  addr;
+
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+
+    if (!svga->changedvram[svga->memaddr >> 12] && !svga->changedvram[(svga->memaddr >> 12) + 1] &&
+        !svga->fullchange)
+        return;
+
+    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+
+    if (svga->firstline_draw == 2000)
+        svga->firstline_draw = svga->displine;
+    svga->lastline_draw = svga->displine;
+
+    for (int x = 0; x <= (svga->hdisp + svga->scrollcache); x++) {
+        addr   = svga->memaddr;
+        *p++   = svga_lookup_lut_ram(svga, (svga->vram[addr & svga->vram_display_mask] << 8) |
+                                        (svga->vram[(addr + 1) & svga->vram_display_mask] << 16) |
+                                        svga->vram[(addr + 2) & svga->vram_display_mask]);
+        svga->memaddr += 3;
+    }
+    svga->memaddr &= svga->vram_display_mask;
+}
+
+static void
+oti087_recalctimings(svga_t *svga)
+{
+    const oti_t *oti     = (oti_t *) svga->priv;
+    int          clk_sel = ((svga->miscout >> 2) & 3) | (oti->regs[0x06] & 0x0c);
+
+    svga->clock = (cpuclock * (double) (1ULL << 32)) / oti087_clocks[clk_sel];
+
+    svga->memaddr_latch |= (oti->regs[0x17] & 0x07) << 16;
+
+    if (oti->regs[0x14] & 0x01)
+        svga->vtotal += 0x400;
+    if (oti->regs[0x14] & 0x02)
+        svga->dispend += 0x400;
+    if (oti->regs[0x14] & 0x04)
+        svga->vsyncstart += 0x400;
+
+    svga->interlace = !!(oti->regs[0x14] & 0x80);
+
+    if (!oti087_packed(oti) || !(svga->gdcreg[6] & 1) || svga->scrblank || !(svga->crtc[0x17] & 0x80))
+        return;
+
+    /* Oak packed pixel mode: a character clock is eight pixels whatever the halved dot
+       clock (3C4h index 1 bit 3) does to the timing, and the offset counts 16 bytes. */
+    if (svga->seqregs[1] & 0x08) {
+        svga->hdisp >>= 1;
+        svga->dots_per_clock >>= 1;
+    }
+    svga->rowoffset <<= 1;
+
+    /* Hi-colour and true colour (21h bits 0/1) multiply the horizontal timings by 2 or 3
+       inside the chip, so the CRTC is programmed in pixels; without them the CRTC counts
+       bytes and the DAC (the SC15025's own mode) makes the pixels. */
+    switch (svga->bpp) {
+        case 15:
+        case 16:
+            svga->render = (svga->bpp == 16) ? svga_render_16bpp_highres : svga_render_15bpp_highres;
+            if (!(oti->regs[0x21] & 0x03)) {
+                svga->hdisp >>= 1;
+                svga->dots_per_clock >>= 1;
+            }
+            break;
+        case 24:
+            if (oti->regs[0x21] & 0x02) {
+                /* The chip's own true colour mode: pixels are G, R, B in memory (as Oak's
+                   true colour driver writes them: found from its system colours and
+                   desktop, not documented), and the BIOS's CRTC display end is one
+                   character short of the width (mode 5Fh: 4Eh for 640 pixels). */
+                svga->render = oti087_render_24bpp_grb;
+                svga->hdisp  = (svga->crtc[1] + 2) * 8;
+            } else if (oti->regs[0x21] & 0x01)
+                svga->render = svga_render_24bpp_highres;
+            else {
+                svga->render = svga_render_24bpp_highres;
+                svga->hdisp /= 3;
+                svga->dots_per_clock /= 3;
+            }
+            break;
+        case 32:
+            svga->render = svga_render_32bpp_highres;
+            if (!(oti->regs[0x21] & 0x03)) {
+                svga->hdisp >>= 2;
+                svga->dots_per_clock >>= 2;
+            }
+            break;
+        default:
+            svga->render = svga_render_8bpp_highres;
+            break;
+    }
+}
+
+/*
+ * The drawing assists, in packed pixel mode. With the 64-bit latch (22h bit 4), colour
+ * expansion (30h bit 0) or the pixel mask (30h bit 3) on, a CPU byte at address A reaches
+ * the eight pixels A & ~7 .. A | 7: each is written with the VGA write mode, logical
+ * function and bit mask against its byte of the 64-bit latch. Without the pixel mask only
+ * pixel A & 7 is written (the address masking of packed pixel mode) unless the byte is
+ * expanded, which writes all eight. A read loads the 64-bit latch from the eight pixels.
+ * In planar modes the colour expansion makes each plane's byte from the foreground and
+ * background colours, and the pixel mask stands in for the map mask (low nibble at odd
+ * addresses, high nibble at even ones).
+ */
+static uint8_t
+oti087_alu(svga_t *svga, uint8_t val, uint8_t latch)
+{
+    uint8_t mask = svga->gdcreg[8];
+
+    switch (svga->gdcreg[3] & 0x18) {
+        default:
+        case 0x00:
+            return (val & mask) | (latch & ~mask);
+        case 0x08:
+            return (val | ~mask) & latch;
+        case 0x10:
+            return (val & mask) | latch;
+        case 0x18:
+            return (val & mask) ^ latch;
+    }
+}
+
+static uint8_t
+oti087_bitrev(uint8_t val)
+{
+    val = ((val & 0xf0) >> 4) | ((val & 0x0f) << 4);
+    val = ((val & 0xcc) >> 2) | ((val & 0x33) << 2);
+    return ((val & 0xaa) >> 1) | ((val & 0x55) << 1);
+}
+
+static void
+oti087_write_packed(oti_t *oti, uint32_t addr, uint8_t val)
+{
+    svga_t  *svga = &oti->svga;
+    uint8_t  ctl  = oti->regs[0x30];
+    uint8_t  pmask;
+    uint8_t  src;
+    uint8_t  data;
+    uint32_t base;
+
+    addr &= svga->decode_mask;
+    base = addr & ~7;
+    if (base >= svga->vram_max)
+        return;
+    base &= svga->vram_mask;
+
+    if (ctl & 0x08)
+        pmask = (ctl & 0x10) ? oti087_bitrev(oti->regs[0x34]) : oti->regs[0x34];
+    else if (ctl & 0x01)
+        pmask = 0xff;
+    else
+        pmask = 1 << (addr & 7);
+
+    /* Expansion source, made bit i = pixel i: bit 7 is the first pixel, of the pattern
+       register as of the CPU byte. */
+    src = oti087_bitrev((ctl & 0x04) ? oti->regs[0x33] : val);
+
+    if (svga->writemode == 0)
+        val = (val >> (svga->gdcreg[3] & 7)) | (val << (8 - (svga->gdcreg[3] & 7)));
+
+    svga->changedvram[base >> 12] = svga->monitor->mon_changeframecount;
+
+    for (int i = 0; i < 8; i++) {
+        if (!(pmask & (1 << i)))
+            continue;
+        if (ctl & 0x01)
+            data = (src & (1 << i)) ? oti->regs[0x31] : oti->regs[0x32];
+        else
+            data = val;
+        switch (svga->writemode) {
+            case 1:
+                svga->vram[base | i] = svga->latch.b[i];
+                break;
+            case 2:
+                svga->vram[base | i] = oti087_alu(svga, (data & (1 << i)) ? 0xff : 0x00, svga->latch.b[i]);
+                break;
+            default:
+                svga->vram[base | i] = oti087_alu(svga, data, svga->latch.b[i]);
+                break;
+        }
+    }
+}
+
+static uint8_t
+oti087_read_packed(oti_t *oti, uint32_t addr)
+{
+    svga_t  *svga = &oti->svga;
+    uint32_t base;
+
+    addr &= svga->decode_mask;
+    if (addr >= svga->vram_max)
+        return 0xff;
+    addr &= svga->vram_mask;
+    base = addr & ~7;
+    for (int i = 0; i < 8; i++)
+        svga->latch.b[i] = svga->vram[base | i];
+
+    return svga->vram[addr];
+}
+
+static void
+oti087_write_planar(oti_t *oti, uint32_t addr, uint8_t val)
+{
+    svga_t *svga = &oti->svga;
+    uint8_t ctl  = oti->regs[0x30];
+    uint8_t planes;
+    uint8_t data;
+
+    if (ctl & 0x08)
+        planes = (addr & 1) ? (oti->regs[0x34] & 0x0f) : (oti->regs[0x34] >> 4);
+    else
+        planes = svga->seqregs[2] & 0x0f;
+
+    addr = (addr << 2) & svga->decode_mask;
+    if (addr >= svga->vram_max)
+        return;
+    addr &= svga->vram_mask;
+
+    svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
+
+    for (int p = 0; p < 4; p++) {
+        if (!(planes & (1 << p)))
+            continue;
+        if (ctl & 0x01)
+            data = (((oti->regs[0x31] >> p) & 1) ? val : 0x00) | (((oti->regs[0x32] >> p) & 1) ? ~val : 0x00);
+        else
+            data = val;
+        if (svga->writemode == 1)
+            svga->vram[addr | p] = svga->latch.b[p];
+        else
+            svga->vram[addr | p] = oti087_alu(svga, data, svga->latch.b[p]);
+    }
+}
+
+static void
+oti087_write_common(oti_t *oti, uint32_t addr, uint8_t val, int linear)
+{
+    svga_t *svga = &oti->svga;
+
+    if (!oti087_assist(oti) || (svga->writemode > 3) ||
+        (!oti087_packed(oti) && (svga->chain4 || svga->chain2_write || !(oti->regs[0x30] & 0x09)))) {
+        if (linear)
+            svga_write_linear(addr, val, svga);
+        else
+            svga_write(addr, val, svga);
+        return;
+    }
+
+    cycles -= svga->monitor->mon_video_timing_write_b;
+
+    if (!linear) {
+        addr = svga_decode_addr(svga, addr, 1);
+        if (addr == 0xffffffff)
+            return;
+    }
+
+    if (oti087_packed(oti))
+        oti087_write_packed(oti, addr, val);
+    else
+        oti087_write_planar(oti, addr, val);
+}
+
+static uint8_t
+oti087_read_common(oti_t *oti, uint32_t addr, int linear)
+{
+    svga_t *svga = &oti->svga;
+
+    if (!(oti->regs[0x22] & 0x10) || !oti087_packed(oti))
+        return linear ? svga_read_linear(addr, svga) : svga_read(addr, svga);
+
+    cycles -= svga->monitor->mon_video_timing_read_b;
+
+    if (!linear) {
+        addr = svga_decode_addr(svga, addr, 0);
+        if (addr == 0xffffffff)
+            return 0xff;
+    }
+
+    return oti087_read_packed(oti, addr);
+}
+
+static void
+oti087_write(uint32_t addr, uint8_t val, void *priv)
+{
+    oti087_write_common((oti_t *) priv, addr, val, 0);
+}
+
+static void
+oti087_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    if (!oti087_assist(oti)) {
+        svga_writew(addr, val, &oti->svga);
+        return;
+    }
+    oti087_write_common(oti, addr, val & 0xff, 0);
+    oti087_write_common(oti, addr + 1, val >> 8, 0);
+}
+
+static void
+oti087_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    if (!oti087_assist(oti)) {
+        svga_writel(addr, val, &oti->svga);
+        return;
+    }
+    oti087_writew(addr, val & 0xffff, priv);
+    oti087_writew(addr + 2, val >> 16, priv);
+}
+
+static uint8_t
+oti087_read(uint32_t addr, void *priv)
+{
+    return oti087_read_common((oti_t *) priv, addr, 0);
+}
+
+static uint16_t
+oti087_readw(uint32_t addr, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    if (!(oti->regs[0x22] & 0x10))
+        return svga_readw(addr, &oti->svga);
+
+    return oti087_read_common(oti, addr, 0) | (oti087_read_common(oti, addr + 1, 0) << 8);
+}
+
+static uint32_t
+oti087_readl(uint32_t addr, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    if (!(oti->regs[0x22] & 0x10))
+        return svga_readl(addr, &oti->svga);
+
+    return oti087_readw(addr, priv) | (oti087_readw(addr + 2, priv) << 16);
+}
+
+static void
+oti087_write_linear(uint32_t addr, uint8_t val, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    oti087_write_common(oti, addr - oti->linear_base, val, 1);
+}
+
+static void
+oti087_writew_linear(uint32_t addr, uint16_t val, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    addr -= oti->linear_base;
+    if (!oti087_assist(oti)) {
+        svga_writew_linear(addr, val, &oti->svga);
+        return;
+    }
+    oti087_write_common(oti, addr, val & 0xff, 1);
+    oti087_write_common(oti, addr + 1, val >> 8, 1);
+}
+
+static void
+oti087_writel_linear(uint32_t addr, uint32_t val, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    if (!oti087_assist(oti)) {
+        svga_writel_linear(addr - oti->linear_base, val, &oti->svga);
+        return;
+    }
+    oti087_writew_linear(addr, val & 0xffff, priv);
+    oti087_writew_linear(addr + 2, val >> 16, priv);
+}
+
+static uint8_t
+oti087_read_linear(uint32_t addr, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    return oti087_read_common(oti, addr - oti->linear_base, 1);
+}
+
+static uint16_t
+oti087_readw_linear(uint32_t addr, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    if (!(oti->regs[0x22] & 0x10))
+        return svga_readw_linear(addr - oti->linear_base, &oti->svga);
+
+    return oti087_read_linear(addr, priv) | (oti087_read_linear(addr + 1, priv) << 8);
+}
+
+static uint32_t
+oti087_readl_linear(uint32_t addr, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    if (!(oti->regs[0x22] & 0x10))
+        return svga_readl_linear(addr - oti->linear_base, &oti->svga);
+
+    return oti087_readw_linear(addr, priv) | (oti087_readw_linear(addr + 2, priv) << 16);
+}
+
+static void
+oti087_init(oti_t *oti, const device_t *info)
+{
+    svga_t *svga = &oti->svga;
+
+    oti->is_087    = 1;
+    oti->vlb       = !!(info->flags & DEVICE_VLB);
+    oti->vram_size = device_get_config_int("memory");
+
+    rom_init(&oti->bios_rom, BIOS_087_PATH, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+
+    video_inform(VIDEO_FLAG_TYPE_SPECIAL, oti->vlb ? &timing_oti087_vlb : &timing_oti087_isa);
+
+    /* The full 2 MB the chip addresses; vram_max is what is fitted. */
+    svga_init(info, svga, oti, 0x200000,
+              oti087_recalctimings, oti087_in, oti087_out, NULL, NULL);
+    svga->vram_max = oti->vram_size << 10;
+
+    mem_mapping_set_handler(&svga->mapping, oti087_read, oti087_readw, oti087_readl,
+                            oti087_write, oti087_writew, oti087_writel);
+    mem_mapping_set_p(&svga->mapping, oti);
+    mem_mapping_add(&oti->linear_mapping, 0, 0,
+                    oti087_read_linear, oti087_readw_linear, oti087_readl_linear,
+                    oti087_write_linear, oti087_writew_linear, oti087_writel_linear,
+                    NULL, MEM_MAPPING_EXTERNAL, oti);
+    mem_mapping_disable(&oti->linear_mapping);
+
+    oti->ramdac = device_add(&sc1502x_ramdac_device);
+
+    /* Straps. Configuration register 1: 16-bit BIOS, add-on card (the VGA87 BIOS takes
+       bit 2 for add-on), AT bus on the ISA card, 512Kx8 DRAM, VL-Bus CPU clock on the VLB
+       card. Configuration register 2: 486 local bus on the VLB card. */
+    /* Index 0 is not in the databook: Oak's Windows drivers take a value of 1 to 3 there
+       for an OTI-087 ("This is not a(n) OTI-087 or -043 VGA adapter" otherwise). */
+    oti->regs[0x00]    = 0x02;
+    oti->regs[0x07]    = 0x01 | 0x04 | 0x18 | (oti->vlb ? 0x80 : 0x02);
+    oti->regs[0x08]    = oti->vlb ? 0x02 : 0x00;
+    oti->regs[0x02]    = (oti->vram_size >= 2048) ? 0x06 : ((oti->vram_size >= 1024) ? 0x04 : ((oti->vram_size >= 512) ? 0x02 : 0x00));
+    oti->regs[0x04]    = 0x0f;
+    oti->regs[0x19]    = 0x04;
+    oti->regs[0x20]    = 0x01;
+    oti->regs[0x4c]    = 0x10;
+    oti->dipswitch_val = 0x18;
+    oti->vram_mask     = (oti->vram_size << 10) - 1;
+    oti087_update_memsize(oti);
+
+    /* Add-on mode: 46E8h and 102h, both on after reset. */
+    oti->pos     = 0x08;
+    oti->reg_102 = 0x01;
+    oti->en_map  = 1;
+    io_sethandler(0x46e8, 1, oti087_pos_in, NULL, NULL, oti087_pos_out, NULL, NULL, oti);
+    io_sethandler(0x0102, 1, oti087_pos_in, NULL, NULL, oti087_pos_out, NULL, NULL, oti);
+    oti087_update_io(oti);
+
+    svga->miscout       = 1;
+    svga->packed_chain4 = 1;
+}
+
 static void *
 oti_init(const device_t *info)
 {
@@ -476,6 +1348,11 @@ oti_init(const device_t *info)
     const char *romfn = NULL;
 
     oti->chip_id = info->local;
+
+    if (oti->chip_id >= OTI_087_VLB) {
+        oti087_init(oti, info);
+        return oti;
+    }
 
     oti->dipswitch_val = 0x18;
 
@@ -703,6 +1580,28 @@ static const device_config_t oti077_acer100t_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
+/* Beige */
+static const device_config_t oti087_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 1024,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "256 KB", .value =  256 },
+            { .description = "512 KB", .value =  512 },
+            { .description = "1 MB",   .value = 1024 },
+            { .description = "2 MB",   .value = 2048 },
+            { .description = ""                      }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
 static const device_config_t oti077_config[] = {
     {
         .name           = "memory",
@@ -852,4 +1751,39 @@ const device_t oti077_pb400_device = {
     .speed_changed = oti_speed_changed,
     .force_redraw  = oti_force_redraw,
     .config        = oti077_acer100t_config
+};
+
+/* Beige: OTI-087 cards, with Oak's VGA87 BIOS (sign-on "Paradise SVGA BIOS Rev. TBv1.01B"). */
+static int
+oti087_available(void)
+{
+    return rom_present(BIOS_087_PATH);
+}
+
+const device_t oti087_isa_device = {
+    .name          = "Oak OTI-087 (ISA)",
+    .internal_name = "oti087_isa",
+    .flags         = DEVICE_ISA16,
+    .local         = OTI_087_ISA,
+    .init          = oti_init,
+    .close         = oti_close,
+    .reset         = NULL,
+    .available     = oti087_available,
+    .speed_changed = oti_speed_changed,
+    .force_redraw  = oti_force_redraw,
+    .config        = oti087_config
+};
+
+const device_t oti087_vlb_device = {
+    .name          = "Oak OTI-087 (VLB)",
+    .internal_name = "oti087_vlb",
+    .flags         = DEVICE_VLB,
+    .local         = OTI_087_VLB,
+    .init          = oti_init,
+    .close         = oti_close,
+    .reset         = NULL,
+    .available     = oti087_available,
+    .speed_changed = oti_speed_changed,
+    .force_redraw  = oti_force_redraw,
+    .config        = oti087_config
 };
