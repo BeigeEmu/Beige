@@ -108,6 +108,7 @@ static const NETWORK_CARD net_cards[] = {
     /* ISA16 */
     { &pcnet_am79c960_device      },
     { &pcnet_am79c961_device      },
+    { &pcnet_am79c961a_device     },
     { &de220p_device              },
     { &ne2000_compat_device       },
     { &pcnet_am79c960_eb_device   },
