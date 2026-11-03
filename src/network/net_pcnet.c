@@ -525,6 +525,22 @@ pcnet_has_pm(const nic_t *dev)
     return c && c->pm;
 }
 
+/* Beige: the chips with a full-duplex control register (BCR9): the PCnet-ISA II, PCnet-PCI II
+   and the FAST family. The PCnet-ISA, ISA+, PCnet-32, PCnet-PCI and PCnet-SCSI have none. */
+static __inline int
+pcnet_has_bcr9(const nic_t *dev)
+{
+    return (dev->board == DEV_AM79C961A) || (dev->board == DEV_AM79C970A) || pcnet_is_fast(dev);
+}
+
+/* Beige: the chips whose setup registers (CSR80/82/100) may be written while suspended (SPND)
+   as well as stopped; the older ones have no SPND and take them only while stopped. */
+static __inline int
+pcnet_has_spnd(const nic_t *dev)
+{
+    return pcnet_has_bcr9(dev);
+}
+
 static int  pcnet_pm_receive(nic_t *dev, const uint8_t *buf, int size);
 static void pcnet_pm_link_change(nic_t *dev);
 
@@ -2232,12 +2248,18 @@ pcnet_csr_writew(nic_t *dev, uint16_t rap, uint16_t val)
         case 58: /* Software Style */
             pcnet_bcr_writew(dev, BCR_SWS, val);
             break;
-        case 80:  /* Beige: the Am79C965A's CSR80 (burst and FIFO thresholds; 15:14 read ones), */
-        case 82:  /* CSR82 (bus activity timer) and CSR100 (bus timeout) are setup registers, */
-        case 100: /* written while stopped. */
-            if (!dev->is_vlb || !CSR_STOP(dev))
+        case 80:  /* Beige: CSR80 (burst and FIFO thresholds), CSR82 (bus activity timer) */
+        case 82:  /* and CSR100 (bus timeout) are setup registers, written only while stopped */
+        case 100: /* (or suspended, on the chips with SPND), as each chip's data sheet has it. */
+            if (!CSR_STOP(dev) && !(pcnet_has_spnd(dev) && CSR_SPND(dev)))
                 return;
-            if (rap == 80)
+            /* The FAST family's CSR82 is TXDAPL, the transmit descriptor address, written only
+               through CSR60; the ISA chips have no CSR100. */
+            if ((rap == 82) && pcnet_is_fast(dev))
+                return;
+            if ((rap == 100) && !dev->is_pci && !dev->is_vlb)
+                return;
+            if ((rap == 80) && dev->is_vlb) /* the Am79C965A's 15:14 read ones */
                 val |= 0xc000;
             break;
         case 116: /* Beige: OnNow Power Mode (Am79C972/973/975) */
@@ -2368,6 +2390,9 @@ pcnet_bcr_writew(nic_t *dev, uint16_t rap, uint16_t val)
         case BCR_BSBC:
         case BCR_PLAT:
         case BCR_MIIADDR:
+            /* Beige: a chip without BCR9 ignores writes to it. */
+            if ((rap == BCR_FDC) && !pcnet_has_bcr9(dev))
+                break;
             /* Beige: the PCnet-ISA II's ISACSR9 has only AUIFD and FDEN (bits 1:0). */
             if ((rap == BCR_FDC) && (dev->board == DEV_AM79C961A))
                 val &= 0x0003;
@@ -2619,6 +2644,10 @@ pcnet_bcr_readw(nic_t *dev, uint16_t rap)
     uint16_t val;
     rap &= 0x7f;
     switch (rap) {
+        case BCR_FDC: /* Beige: zero on the chips without one */
+            val = pcnet_has_bcr9(dev) ? dev->aBCR[rap] : 0x0000;
+            break;
+
         case BCR_LNKST:
         case BCR_LED1:
         case BCR_LED2:
@@ -2854,8 +2883,10 @@ static void
 pcnet_aprom_writeb(nic_t *dev, uint32_t addr, uint32_t val)
 {
     /* Check APROMWE bit to enable write access */
-    /* Beige: on the Am79C965A it is IESRWE, BCR2 bit 8 (bit 7 is INTLEVEL there). */
-    if (pcnet_bcr_readw(dev, 2) & (dev->is_vlb ? 0x0100 : 0x0080))
+    /* Beige: it is BCR2 bit 8 on every chip that has one (APROMWE on the PCnet-PCI II and the
+       FAST family, IESRWE on the PCnet-PCI and PCnet-32); bit 7 was the C-LANCE's numbering. The
+       ISA chips read their address from an external PROM or the EEPROM, which writes never reach. */
+    if ((dev->is_pci || dev->is_vlb) && (pcnet_bcr_readw(dev, 2) & 0x0100))
         dev->aPROM[addr & 0x0f] = val & 0xff;
 }
 
