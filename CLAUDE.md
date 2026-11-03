@@ -880,6 +880,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   - NVIDIA RIVA 128 (section 3): PME is a register file (an idle media port); PMC INTR_EN_0
     is a 0/1/2 field resetting to 0, the INTR_0 SOFTWARE bit is read/write, INTR_READ_0 at 160h; NV_USER reads
     only FREE (10h) and zeros. RAMRO reason codes stay unverified (no document covers PFIFO/RAMRO).
+  - NVIDIA RIVA TNT/TNT2 (section 3): PME is `nv4_pme.c` (was `nv4_stubs.c`), an idle media port as on the NV3;
+    its INTR_0/INTR_EN_0 feed PMC's PMEDIA bit. The NV5 straps are laid out
+    differently (bit 0 PCI pinout, 10:9 AGP 4x/sideband -- the AGP status register follows them -- 14 32 MB BAR1, 15 set);
+    the TNT's already matched. No Vanta card: no 10DE:002C BIOS. DxDiag on Win98 SE hangs after its windowed
+    DirectDraw test (before this change too).
   - Capture: Brooktree Bt848/848A/849A and Fusion 878A (`vid_bt848.c`, RISC DMA engine, picture from
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
