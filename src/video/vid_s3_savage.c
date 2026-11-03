@@ -363,12 +363,14 @@ savage_block_off(int bytespp, uint32_t px, uint32_t y)
 static inline uint32_t
 savage_tiled_addr(uint32_t base, int tiles_per_row, uint32_t xb, uint32_t y, int bytespp)
 {
+    /* The tile sizes are powers of two: shifts, not divisions (this runs for
+       every pixel the display, the 2D and the 3D engines touch). */
     int      shift = (bytespp == 4) ? 2 : (bytespp - 1);
     uint32_t px    = xb >> shift;
-    int      tw    = savage_tile_w(bytespp);
-    int      th    = savage_tile_h(bytespp);
-    uint32_t tile  = (y / th) * tiles_per_row + px / tw;
-    uint32_t blk   = (((y % th) >> 3) * (tw >> 3)) + ((px % tw) >> 3);
+    int      tws   = (bytespp == 4) ? 5 : 6;
+    int      ths   = (bytespp == 1) ? 5 : 4;
+    uint32_t tile  = (y >> ths) * tiles_per_row + (px >> tws);
+    uint32_t blk   = (((y & ((1 << ths) - 1)) >> 3) << (tws - 3)) + ((px & ((1 << tws) - 1)) >> 3);
 
     return base + (tile << 11) + blk * (bytespp << 6) + savage_block_off(bytespp, px, y) + (xb & (bytespp - 1));
 }
@@ -2307,6 +2309,23 @@ savage_rect(savage_t *dev)
     int          sbpp    = sbd ? savage_bd_bytespp(sbd) : bytespp;
 
     s3_savage_log("BCI rect %08x src %08x dst %08x wh %08x\n", cmd, dev->bci.p[P_SRC_XY], dev->bci.p[P_DST_XY], dev->bci.p[P_WH]);
+
+    /* A solid fill (the Direct3D driver's clears): what savage_put would
+       do, without the pattern, ROP and read of every pixel. */
+    if (!sbd && !savage_pat_type(cmd) && (((cmd >> 16) & 0xff) == 0xcc) && ((dev->write_mask & cmask) == cmask)) {
+        uint32_t s = dev->bci.p[P_COLOR0] & cmask;
+
+        for (int yy = 0; yy < h; yy++) {
+            for (int xx = 0; xx < w; xx++) {
+                int x = dx + xx * xdir;
+                int y = dy + yy * ydir;
+
+                if ((x >= 0) && (y >= 0) && !savage_clipped(dev, x, y))
+                    savage_write_pixel(dev, savage_bd_addr(dev, dbd, x, y, bytespp), s, bytespp);
+            }
+        }
+        return;
+    }
 
     for (int yy = 0; yy < h; yy++) {
         for (int xx = 0; xx < w; xx++) {
