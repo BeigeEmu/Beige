@@ -2206,6 +2206,11 @@ sb_exec_command(sb_dsp_t *dsp)
             sb_add_data(dsp, ~dsp->sb_data[0]);
             break;
         case 0xE1: /* Get DSP version */
+            if (dsp->version_override) { /* Beige */
+                sb_add_data(dsp, dsp->version_override >> 8);
+                sb_add_data(dsp, dsp->version_override & 0xff);
+                break;
+            }
             if (IS_MV201(dsp)) {
                 if (dsp->sb_last_command == 0xE1) {
                     sb_add_data(dsp, 0x01);
