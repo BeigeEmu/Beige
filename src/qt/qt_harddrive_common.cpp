@@ -33,6 +33,8 @@ extern "C" {
 #include <beige/hdc_ide.h>
 #include <beige/sound.h>
 #include <beige/machine.h>
+#include <beige/thread.h>
+#include <beige/network.h>
 }
 
 #include "qt_settings.hpp"
@@ -380,9 +382,12 @@ Harddrives::scsiPlan(bus_owner_t *owners)
     int snd[SOUND_CARD_MAX];
     int scsi[SCSI_CARD_MAX];
     int pccard[PCMCIA_SOCKETS];
+    int net[NET_CARD_MAX];
 
     for (int i = 0; i < SOUND_CARD_MAX; i++)
         snd[i] = sound_card_current[i];
+    for (int i = 0; i < NET_CARD_MAX; i++)
+        net[i] = net_cards_conf[i].device_num;
     for (int i = 0; i < SCSI_CARD_MAX; i++)
         scsi[i] = scsi_card_current[i];
     for (int s = 0; s < PCMCIA_SOCKETS; s++)
@@ -396,9 +401,11 @@ Harddrives::scsiPlan(bus_owner_t *owners)
             scsi[i] = Settings::settings->currentScsiCard(i);
         for (int s = 0; s < PCMCIA_SOCKETS; s++)
             pccard[s] = Settings::settings->currentPcmciaCard(s);
+        for (int i = 0; i < NET_CARD_MAX; i++)
+            net[i] = Settings::settings->currentNetCard(i);
     }
 
-    return scsi_plan(owners, mach, snd, scsi, pccard);
+    return scsi_plan(owners, mach, snd, net, scsi, pccard);
 }
 
 /* A device's label: its short name, with "(Onboard)" for a chip on the

@@ -129,6 +129,7 @@ static const NETWORK_CARD net_cards[] = {
     /* PCI */
     { &pcnet_am79c973_device      },
     { &pcnet_am79c970a_device     },
+    { &pcnet_am79c974_device      },
     { &dec_tulip_21040_device     },
     { &dec_tulip_21140_device     },
     { &dec_tulip_device           },

@@ -40,7 +40,7 @@ extern const device_t *scsi_card_getdevice(int card);
    and the PC Cards in its sockets (pccard: pcmcia.c's card types, all 0 with
    no PCMCIA controller), handed out as they start; the return is the number
    of buses. */
-extern int  scsi_plan(bus_owner_t owners[SCSI_BUS_MAX], int mach, const int snd[], const int scsi[], const int pccard[]);
+extern int  scsi_plan(bus_owner_t owners[SCSI_BUS_MAX], int mach, const int snd[], const int net[], const int scsi[], const int pccard[]);
 #endif
 extern void scsi_plan_check(void);
 extern int             scsi_card_has_config(int card);

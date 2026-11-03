@@ -46,6 +46,7 @@
 #include <beige/thread.h>
 #include <beige/network.h>
 #include <beige/net_pcnet.h>
+#include <beige/scsi_pcscsi.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 #include <beige/bswap.h>
@@ -414,10 +415,13 @@ static void
 pcnet_do_irq(nic_t *dev, int issue)
 {
     if (dev->is_pci) {
+        /* Beige: the Am79C974's Ethernet interrupts on INTB (its SCSI on INTA). */
+        const uint8_t pin = (dev->board == DEV_AM79C974) ? PCI_INTB : PCI_INTA;
+
         if (issue)
-            pci_set_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
+            pci_set_irq(dev->pci_slot, pin, &dev->irq_state);
         else
-            pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
+            pci_clear_irq(dev->pci_slot, pin, &dev->irq_state);
     } else {
         if (issue)
             picint(1 << dev->base_irq);
@@ -861,6 +865,12 @@ pcnetSoftReset(nic_t *dev)
         case DEV_AM79C973:
             dev->aCSR[88] = 0x5003;
             dev->aCSR[89] = 0x0262;
+            break;
+        case DEV_AM79C974:
+            /* Beige: part number 2420h, the PCnet-PCI one Linux's lance.c
+               gives "79C970 or 79C974 PCnet-SCSI"; version 0. */
+            dev->aCSR[88] = 0x0003;
+            dev->aCSR[89] = 0x0242;
             break;
         case DEV_AM79C960:
         case DEV_AM79C960_EB:
@@ -2695,6 +2705,8 @@ pcnet_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x07:
             return 2;
         case 0x08:
+            if (dev->board == DEV_AM79C974)
+                return 0x00; /* Beige: Am79C974 data sheet, Ethernet configuration registers */
             return (dev->board == DEV_AM79C973) ? 0x40 : 0x10; /*Revision ID*/
         case 0x09:
             return 0; /*Programming interface*/
@@ -2723,21 +2735,22 @@ pcnet_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x17:
             return pcnet_pci_bar[1].addr_regs[3];
         case 0x2C:
-            return 0x22;
+            return (dev->board == DEV_AM79C974) ? 0x00 : 0x22;
         case 0x2D:
-            return 0x10;
+            return (dev->board == DEV_AM79C974) ? 0x00 : 0x10;
         case 0x2E:
             return 0x00;
         case 0x2F:
-            return 0x20;
+            return (dev->board == DEV_AM79C974) ? 0x00 : 0x20;
         case 0x3C:
             return dev->base_irq;
         case 0x3D:
-            return PCI_INTA;
+            /* Beige: the Am79C974's Ethernet is on INTB (data sheet amendment: 02h). */
+            return (dev->board == DEV_AM79C974) ? PCI_INTB : PCI_INTA;
         case 0x3E:
-            return 0x06;
+            return (dev->board == DEV_AM79C974) ? 0x00 : 0x06;
         case 0x3F:
-            return 0xff;
+            return (dev->board == DEV_AM79C974) ? 0x00 : 0xff;
 
         default:
             break;
@@ -3023,6 +3036,10 @@ pcnet_init(const device_t *info)
             pci_add_card(PCI_ADD_NETWORK, pcnet_pci_read, pcnet_pci_write, dev, &dev->pci_slot);
         else
             pci_add_card(PCI_ADD_NORMAL, pcnet_pci_read, pcnet_pci_write, dev, &dev->pci_slot);
+
+        /* Beige: the Am79C974 answers a second IDSEL as the Am53C974. */
+        if (dev->board == DEV_AM79C974)
+            am79c974_scsi_add(device_get_config_int("bios"));
     } else if (dev->board == DEV_AM79C961) {
         dev->dma_channel = -1;
 
@@ -3226,7 +3243,41 @@ static const device_config_t pcnet_vlb_config[] = {
     },
     { .name = "", .description = "", .type = CONFIG_END }
 };
+
+/* Beige: the PCnet-SCSI's MAC and its SCSI side's BIOS. */
+static const device_config_t pcnet_scsi_config[] = {
+    {
+        .name           = "mac",
+        .description    = "MAC Address",
+        .type           = CONFIG_MAC,
+        .default_string = NULL,
+        .default_int    = -1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "bios",
+        .description    = "Enable SCSI BIOS",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
 // clang-format on
+
+/* Beige: its SCSI controller takes a bus, planned with the network cards'. */
+static uint32_t
+pcnet_scsi_buses(UNUSED(const device_t *info))
+{
+    return 1;
+}
 
 const device_t pcnet_am79c960_device = {
     .name          = "AMD PCnet-ISA",
@@ -3342,4 +3393,22 @@ const device_t pcnet_am79c973_onboard_device = {
     .speed_changed = NULL,
     .force_redraw  = NULL,
     .config        = pcnet_pci_config
+};
+
+/* Beige: the AMD PCnet-SCSI (Am79C974). Its Ethernet side here; the chip's
+   SCSI side, a second single-function device on its own IDSEL, is the
+   Am53C974 of scsi_pcscsi.c (am79c974_scsi_add()). */
+const device_t pcnet_am79c974_device = {
+    .name          = "AMD PCnet-SCSI (Am79C974)",
+    .internal_name = "pcnetscsi",
+    .flags         = DEVICE_PCI,
+    .local         = DEV_AM79C974,
+    .init          = pcnet_init,
+    .close         = pcnet_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = pcnet_scsi_config,
+    .scsi_buses    = pcnet_scsi_buses
 };

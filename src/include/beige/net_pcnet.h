@@ -24,7 +24,8 @@ enum {
     DEV_AM79C960_VLB = 3, /* PCnet-VLB (VLB, 10 Mbps, NE2100/NE1500T compatible) */
     DEV_AM79C961     = 4, /* PCnet-ISA+ (ISA, 10 Mbps, NE2100/NE1500T compatible, Plug and Play) */
     DEV_AM79C970A    = 5, /* PCnet-PCI II (PCI, 10 Mbps) */
-    DEV_AM79C973     = 6  /* PCnet-FAST III (PCI, 10/100 Mbps) */
+    DEV_AM79C973     = 6, /* PCnet-FAST III (PCI, 10/100 Mbps) */
+    DEV_AM79C974     = 7  /* Beige: PCnet-SCSI's Ethernet (PCI, 10 Mbps; the SCSI is scsi_pcscsi.c's) */
 };
 
 #endif /*NET_PCNET_H*/
