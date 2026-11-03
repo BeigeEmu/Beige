@@ -158,6 +158,7 @@ video_cards[] = {
     { .device = &gd5434_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &oti087_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &ht216_32_standalone_device,                    .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &mga_ultima_vlb_device,                         .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &paradise_wd90c33_vlb_device,                   .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_86c928_vlb_device,                          .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_86c805_vlb_device,                          .flags = VIDEO_FLAG_TYPE_NONE      },
