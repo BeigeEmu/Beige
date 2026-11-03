@@ -945,8 +945,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   - NVIDIA RIVA TNT/TNT2 (section 3): PME is `nv4_pme.c` (was `nv4_stubs.c`), an idle media port as on the NV3;
     its INTR_0/INTR_EN_0 feed PMC's PMEDIA bit. The NV5 straps are laid out
     differently (bit 0 PCI pinout, 10:9 AGP 4x/sideband -- the AGP status register follows them -- 14 32 MB BAR1, 15 set);
-    the TNT's already matched. No Vanta card: no 10DE:002C BIOS. DxDiag on Win98 SE hangs after its windowed
-    DirectDraw test (before this change too).
+    the TNT's already matched. Vanta cards `nv5_vanta_pci`/`_agp` (10DE:002C rev 15h, 64-bit, 8/16/32 MB;
+    BIOS models Inno3D 3.05.00.10 (default), Gainward 2.05.13, Sparkle Vanta LT, from TheRetroWeb). The
+    TNT2/Vanta second serial port (CR37 out, CR36 in) reads back as driven with nothing on it -- BIOSes that
+    bit-bang it waited ~1.5 s per SCL edge (ELSA TNT2 first frame 13.5 s, now 2.5 s); the TNT has one port.
+    `nv4_pfifo_kick()`: PFIFO writes and PGRAPH writes that resume the pipeline restart the pullers 2 us later,
+    not inside the write -- the resman's context-switch handler turns CACHE1 pulling on and then acknowledges
+    PGRAPH_INTR as read, so a NOTIFY completed inside that write was acknowledged unserviced and DirectDraw
+    spun on its notifier (the old DxDiag hang); DMA PUT writes still run at once. debug_cmd `dev regs N r`
+    logs reads too. RIVA 128: RAMRO entries per envytools' rnndb (`nv1_pfifo.xml`, local zip in
+    Specs\Video\NVIDIA), one reason each (0 FREE write, 5 reserved, then 1/2/3; the order is inferred,
+    "caught lying" not modelled); reading an NV_USER method leaves an illegal-access read entry, returns 0.
   - Capture: Brooktree Bt848/848A/849A and Fusion 878A (`vid_bt848.c`, RISC DMA engine, picture from
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
