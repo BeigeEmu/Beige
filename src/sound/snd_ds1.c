@@ -198,6 +198,7 @@ typedef struct ds1_t {
     int        engine_on;
     uint32_t   status;
     uint32_t   bank;
+    uint32_t   next_bank; /* where this frame's state goes */
     uint32_t   sample_count;
     int        frame_len;
     double     rec_pos[2];
@@ -217,9 +218,9 @@ static void ds1_engine_update(ds1_t *dev);
 static int
 ds1_native_irq(const ds1_t *dev)
 {
-    if ((dev->status & 0x80000000) && (dev->mmio[REG_MODE] & 0x02))
+    if (dev->status & 0x80000000) /* frame */
         return 1;
-    if (dev->mmio[REG_INTFLAG] & 0x01)
+    if (dev->mmio[REG_INTFLAG] & 0x01) /* timer */
         return 1;
     return 0;
 }
@@ -671,7 +672,7 @@ ds1_play_voice(ds1_t *dev, uint32_t bank_addr, int len)
 {
     uint32_t b[DS1_PLAY_BANK_SIZE];
     uint32_t cur  = bank_addr + (dev->bank * DS1_PLAY_BANK_SIZE * 4);
-    uint32_t next = bank_addr + ((dev->bank ^ 1) * DS1_PLAY_BANK_SIZE * 4);
+    uint32_t next = bank_addr + (dev->next_bank * DS1_PLAY_BANK_SIZE * 4);
 
     dma_bm_read(cur, (uint8_t *) b, sizeof(b), 4);
 
@@ -733,7 +734,7 @@ ds1_play_voice(ds1_t *dev, uint32_t bank_addr, int len)
     b[PB_EFF2_GAIN] = b[PB_EFF2_GAIN_END];
     b[PB_EFF3_GAIN] = b[PB_EFF3_GAIN_END];
 
-    /* The state goes on in the other bank, which the next frame plays. */
+    /* The state goes on in the bank the next frame plays. */
     dma_bm_write(next + (PB_STATUS * 4), (uint8_t *) &b[PB_STATUS],
                  (DS1_PLAY_BANK_SIZE - PB_STATUS) * 4, 4);
 }
@@ -747,7 +748,7 @@ ds1_capture(ds1_t *dev, int slot, int len)
     uint32_t       c[DS1_REC_BANK_SIZE];
     const uint32_t table = ds1_reg32(dev, REG_RECCTRLBASE);
     const uint32_t cur   = table + ((slot * 2 + dev->bank) * DS1_REC_BANK_SIZE * 4);
-    const uint32_t next  = table + ((slot * 2 + (dev->bank ^ 1)) * DS1_REC_BANK_SIZE * 4);
+    const uint32_t next  = table + ((slot * 2 + dev->next_bank) * DS1_REC_BANK_SIZE * 4);
     const uint32_t sr    = ds1_reg32(dev, slot ? REG_ADCSLOTSR : REG_RECSLOTSR) & 0xffff;
     const uint32_t fmt   = ds1_reg32(dev, slot ? REG_ADCFORMAT : REG_RECFORMAT);
     const double   step  = 4096.0 / (double) (sr + 1); /* captured frames per 48 kHz sample */
@@ -816,6 +817,16 @@ ds1_frame(void *priv)
 
     memset(dev->mix, 0, len * 2 * sizeof(int32_t));
 
+    /* MODE bit 1 asks for the end of this frame: the banks switch, the bit
+       clears itself and the frame interrupt (STATUS bit 31) is raised. The
+       frame plays the current bank and leaves its state in the other one,
+       which the next frame plays; unasked, the state goes back in the current
+       bank and nothing is raised. Every driver asks again in its interrupt
+       handler (Linux ORs bit 1 in, Yamaha's Windows driver and SETUPDS write
+       MODE whole), and the Windows driver waits for the bit to clear before
+       it changes MAPOFEFFECT. */
+    dev->next_bank = (dev->mmio[REG_MODE] & 0x02) ? (dev->bank ^ 1) : dev->bank;
+
     table = ds1_reg32(dev, REG_PLAYCTRLBASE);
     if (table != 0) {
         voices = mem_readl_phys(table);
@@ -846,10 +857,13 @@ ds1_frame(void *priv)
         dev->ring_level++;
     }
 
-    dev->bank ^= 1;
     dev->sample_count += len;
-    dev->status |= 0x80000000;
-    ds1_update_irqs(dev);
+    if (dev->next_bank != dev->bank) {
+        dev->bank = dev->next_bank;
+        dev->mmio[REG_MODE] &= ~0x02;
+        dev->status |= 0x80000000;
+        ds1_update_irqs(dev);
+    }
 }
 
 /* Starts or stops the engine as CONFIG, MODE, CRST and bus mastering say. */
@@ -994,6 +1008,12 @@ ds1_mmio_write(ds1_t *dev, uint32_t addr, uint32_t val, int n)
                     dev->status &= ~0x80000000;
                 irq = 1;
                 break;
+            case REG_SAMPLECOUNT: /* the drivers zero it at each frame */
+            case REG_SAMPLECOUNT + 1:
+            case REG_SAMPLECOUNT + 2:
+            case REG_SAMPLECOUNT + 3:
+                dev->sample_count = (dev->sample_count & ~(0xffu << ((a & 3) << 3))) | ((uint32_t) v << ((a & 3) << 3));
+                break;
             case REG_STATUS:
             case REG_STATUS + 1:
             case REG_STATUS + 2:
@@ -1001,10 +1021,6 @@ ds1_mmio_write(ds1_t *dev, uint32_t addr, uint32_t val, int n)
             case REG_CTRLSELECT + 1:
             case REG_CTRLSELECT + 2:
             case REG_CTRLSELECT + 3:
-            case REG_SAMPLECOUNT:
-            case REG_SAMPLECOUNT + 1:
-            case REG_SAMPLECOUNT + 2:
-            case REG_SAMPLECOUNT + 3:
             case REG_PRISTATUSDATA:
             case REG_PRISTATUSDATA + 1:
             case REG_PRISTATUSADR:
