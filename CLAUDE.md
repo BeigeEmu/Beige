@@ -910,6 +910,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
     host with a 109-form test floppy, in Win98 SE and Win2000 (`Work-Rigs\new-devices\pentium3\sse-test`).
   - Machines: Tandy 1000 EX (`tandy1000ex`, the SX's BIOS 01.02.00); the 1000, TX, TL and SL have no BIOS.
+    Intel 815EP + ICH2 (owner's go-ahead, 2026-11-03): the ICH2's ACPI/SMI, SMBus, two UHCIs (on any pin),
+    IDE without an interrupt pin, write-once subsystem IDs, SST 49LF firmware hubs, the W83627HF and
+    AS99127F; its AC'97 controller `snd_ac97_ich.c` (NAMBAR and MMBAR reach the same codecs, 00h-7Fh primary,
+    80h-FFh secondary; a read of a missing codec sets RCS, which Avance's ALCICH takes as its own timeout:
+    Code 10). Boards: ASUS CUSL2-C (`cusl2c`, AD1885), Jetway J-815EPDA (`j815epda`, ALC100: Win98 SE plays
+    with ALCICH from the ICH2 driver ISO), 6A815EPQ (`6a815epq`, no on-board sound: its BIOS 2.2 locks AC97
+    Audio to Disabled). Award 6.00PG there reports a CMOS checksum error at every cold boot until setup is
+    saved. Open: Win2000 (needs 8086:244B in CriticalDeviceDatabase), CUSL2-C sound (no ICH2 SoundMAX
+    driver in the library), the J815EPDA's 800 MHz CPU shown as "533E MHz".
   - Test guests: the "Windows 98 SE 2" source image already has six TCP/IP-bound adapters (a new NIC needs
     old ones removed); the MS-DOS and WfW 3.11 images use the US keyboard layout, not PT.
 
