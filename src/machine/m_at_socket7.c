@@ -2587,7 +2587,7 @@ machine_at_r534f_init(const machine_t *model)
     return ret;
 }
 
-/* SiS 5581 */
+/* SiS 5597/5598 */
 int
 machine_at_sp97xv_init(const machine_t *model)
 {
@@ -2608,11 +2608,14 @@ machine_at_sp97xv_init(const machine_t *model)
     pci_register_slot(0x0B, PCI_CARD_NORMAL,      2, 3, 4, 1);
     pci_register_slot(0x0A, PCI_CARD_NORMAL,      3, 4, 1, 2);
     pci_register_slot(0x09, PCI_CARD_NORMAL,      4, 1, 2, 3);
-    pci_register_slot(0x13, PCI_CARD_VIDEO,       1, 2, 3, 4);    /* On-chip SiS graphics, absent here. */
+    pci_register_slot(0x13, PCI_CARD_VIDEO,       1, 2, 3, 4);    /* On-chip SiS 5598 VGA */
 
-    device_add(&sis_5581_device);
+    device_add(&sis_5597_device);
     device_add_params(&w83877_device, (void *) (W83877F | W83877_3F0));
     device_add(&sst_flash_29ee010_device);
+
+    if (gfxcard[0] == VID_INTERNAL)
+        device_add(machine_get_vid_device(machine));
 
     return ret;
 }

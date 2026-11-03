@@ -8,6 +8,9 @@
  *
  *          Implementation of the SiS 5581/5582 Pentium PCI/ISA Chipset.
  *
+ *          Beige: also the SiS 5597/5598, the same chipset with an
+ *          integrated VGA (the machine adds it, vid_sis6306.c).
+ *
  * Authors: Miran Grca, <mgrca8@gmail.com>
  *
  *          Copyright 2024 Miran Grca.
@@ -151,7 +154,7 @@ sis_5581_close(void *priv)
 }
 
 static void *
-sis_5581_init(UNUSED(const device_t *info))
+sis_5581_init(const device_t *info)
 {
     sis_5581_t *dev = (sis_5581_t *) calloc(1, sizeof(sis_5581_t));
 
@@ -163,7 +166,8 @@ sis_5581_init(UNUSED(const device_t *info))
     dev->sis = device_add(&sis_55xx_common_device);
 
     dev->p2i = device_add_linked(&sis_5582_p2i_device, dev->sis);
-    dev->h2p = device_add_linked(&sis_5581_h2p_device, dev->sis);
+    dev->h2p = device_add_linked(info->local ? &sis_5597_h2p_device : &sis_5581_h2p_device,
+                                 dev->sis);
     dev->ide = device_add_linked(&sis_5582_ide_device, dev->sis);
     dev->usb = device_add_linked(&sis_5582_usb_device, dev->sis);
 
@@ -177,6 +181,20 @@ const device_t sis_5581_device = {
     .internal_name = "sis_5581",
     .flags         = DEVICE_PCI,
     .local         = 0,
+    .init          = sis_5581_init,
+    .close         = sis_5581_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t sis_5597_device = {
+    .name          = "SiS 5597/5598",
+    .internal_name = "sis_5597",
+    .flags         = DEVICE_PCI,
+    .local         = 1,
     .init          = sis_5581_init,
     .close         = sis_5581_close,
     .reset         = NULL,

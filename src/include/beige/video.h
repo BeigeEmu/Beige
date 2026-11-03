@@ -653,6 +653,7 @@ extern const device_t sis6306_onboard_device;
 extern const device_t sis6326_pci_device;
 extern const device_t sis6326_agp_device;
 extern const device_t sis6326_onboard_device;
+extern const device_t sis5597_onboard_device;
 
 /* Trident TGUI 94x0 */
 extern const device_t tgui9400cxi_device;
