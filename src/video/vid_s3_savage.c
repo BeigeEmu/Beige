@@ -164,6 +164,20 @@ typedef struct savage_bd_t {
     uint32_t hi; /* stride (pixels) 15:0, bpp 23:16, tile format 25:24 */
 } savage_bd_t;
 
+/* A texture as the 3D engine samples it (the Savage3D's one, the Savage4's two). */
+typedef struct savage_tex_t {
+    int      fmt;           /* TexDescr format (the Savage4's numbering, 0-7 as the Savage3D's) */
+    int      wlog, hlog;    /* log2 of the size */
+    uint32_t addr;          /* bit 0: system memory */
+    uint32_t pal, xpr;      /* palette address, transparent colour */
+    int      umode, vmode;  /* 0 wrap, 1 clamp, 2 mirror */
+    int      filter;        /* 0 point, 1 bilinear, 3 trilinear */
+    int      mip, bias;     /* mipmapping on, LOD bias in 1/16 */
+    int      key, transp;   /* colour-key compare, texture transparency */
+    int      levels;
+    uint32_t mip_off[12];
+} savage_tex_t;
+
 typedef struct savage_t {
     svga_t svga;
 
@@ -228,7 +242,7 @@ typedef struct savage_t {
     uint32_t shadow_ctrl;  /* MM48C0C */
     uint32_t buf_thresh;   /* MM48C10 */
     uint32_t cob;          /* MM48C14 */
-    uint32_t event_tag;
+    uint32_t event_tag;    /* tag 0 15:0, the Savage4's tag 1 31:16 */
     uint32_t tiled_surf[6];
     uint32_t regs3d[256];
 
@@ -270,7 +284,7 @@ typedef struct savage_t {
         uint32_t prim_cmd;
         int      prim_vert_dwords;
         int      prim_dword;
-        uint32_t prim_buf[8];
+        uint32_t prim_buf[10];
     } bci;
 
     /* 3D: the vertices of the triangle being assembled (strips and fans carry
@@ -279,12 +293,12 @@ typedef struct savage_t {
         float    x, y, z, w;
         uint32_t diff, spec;
         float    u, v;
+        float    u1, v1; /* Savage4: texture 1 */
     } vtx[4];
     int strip_odd;
     int      nvtx;
     int      prim_count;
-    int      mip_levels;
-    uint32_t mip_off[12];
+    savage_tex_t tex[2];
 } savage_t;
 
 #ifdef ENABLE_S3_SAVAGE_LOG
@@ -1664,7 +1678,7 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
         case 0x48c60: /* Savage4: alternate status words */
             return (dev->chip == SAVAGE_4) ? S4_ALT_STATUS0_IDLE : 0;
         case 0x48c64:
-            return (dev->chip == SAVAGE_4) ? dev->event_tag : 0;
+            return (dev->chip == SAVAGE_4) ? (dev->event_tag & 0xffff) : 0;
         case 0x48c20:
             return dev->regs3d[0x3e];
         case 0x48c04:
@@ -2720,6 +2734,24 @@ savage_set_register(savage_t *dev, int index, uint32_t val)
 #define R3D_SCISSOR_TL   0x35
 #define R3D_SCISSOR_BR   0x36
 
+/* Savage4 3D register indices (BCI; MMIO 4850Ch + 4 x index). */
+#define S4_DRAW_LOCAL   0x1e
+#define S4_TEX_PAL      0x1f
+#define S4_TEX_CTRL0    0x20 /* 21h: texture 1 */
+#define S4_TEX_ADDR0    0x22 /* 23h: texture 1 */
+#define S4_TEX_BLEND0   0x24 /* 25h: stage 1 */
+#define S4_TEX_XPR      0x26
+#define S4_TEX_DESCR    0x27
+#define S4_FOG_TABLE    0x28 /* 28h-2Fh */
+#define S4_FOG_CTRL     0x30
+#define S4_STENCIL      0x31
+#define S4_ZBUF_CTRL    0x32
+#define S4_ZBUF_OFFSET  0x33
+#define S4_DST_CTRL     0x34
+#define S4_DRAW_CTRL0   0x35
+#define S4_DRAW_CTRL1   0x36
+#define S4_TEX_COLOR    0x39
+
 static inline float
 savage_float(uint32_t val)
 {
@@ -2782,27 +2814,85 @@ savage_3d_read(savage_t *dev, int sys, uint32_t addr, int bytes)
     }
 }
 
+/* Bytes a texel of a format takes (S3TC: 0), and the bytes of an 8x8 block. */
+static int
+savage_tex_bytespp(int fmt)
+{
+    switch (fmt) {
+        case 3:
+            return 4;
+        case 4:
+        case 5:
+        case 6:
+            return 2;
+        case 0:
+        case 8:
+        case 9:
+        case 10:
+            return 0;
+        default:
+            return 1;
+    }
+}
+
+static int
+savage_tex_block(int fmt)
+{
+    switch (fmt) {
+        case 0:
+        case 10:
+            return 32;
+        case 8:
+        case 9:
+            return 64;
+        default:
+            return savage_tex_bytespp(fmt) << 6;
+    }
+}
+
 /* Mip levels follow each other, each taking whole 8x8 blocks (32 bytes for
    S3TC); levels of 4x4 and smaller share the last block. */
 static void
-savage_3d_mip_setup(savage_t *dev)
+savage_tex_mip_setup(savage_tex_t *t)
 {
-    static const int blk[8] = { 32, 64, 64, 256, 128, 128, 128, 64 };
-    uint32_t         descr  = dev->regs3d[R3D_TEX_DESCR];
-    int              wlog   = descr & 0x0f;
-    int              hlog   = (descr >> 8) & 0x0f;
-    int              w      = 1 << wlog;
-    int              h      = 1 << hlog;
-    uint32_t         off    = 0;
+    int      w   = 1 << t->wlog;
+    int      h   = 1 << t->hlog;
+    uint32_t off = 0;
 
-    dev->mip_levels = MIN(MAX(wlog, hlog) + 1, 12);
-    for (int i = 0; i < dev->mip_levels; i++) {
-        dev->mip_off[i] = off;
+    t->levels = MIN(MAX(t->wlog, t->hlog) + 1, 12);
+    for (int i = 0; i < t->levels; i++) {
+        t->mip_off[i] = off;
         if ((w > 4) || (h > 4))
-            off += ((w + 7) >> 3) * ((h + 7) >> 3) * blk[(descr >> 16) & 7];
+            off += ((w + 7) >> 3) * ((h + 7) >> 3) * savage_tex_block(t->fmt);
         w = MAX(1, w >> 1);
         h = MAX(1, h >> 1);
     }
+}
+
+/* The Savage3D's one texture: TexDescr (width 3:0, height 11:8, format
+   18:16), TexAddr, TexPalAddr, TexCtrl (filter 1:0, bit 2 mipmapping off,
+   LOD bias 11:3, wrap 15:14, colour key compare 18, transparency 20). */
+static void
+savage3d_tex_setup(savage_t *dev, savage_tex_t *t)
+{
+    uint32_t descr = dev->regs3d[R3D_TEX_DESCR];
+    uint32_t tex   = dev->regs3d[R3D_TEX_CTRL];
+    uint32_t bias  = (tex >> 3) & 0x1ff;
+
+    t->wlog   = descr & 0x0f;
+    t->hlog   = (descr >> 8) & 0x0f;
+    t->fmt    = (descr >> 16) & 7;
+    t->addr   = dev->regs3d[R3D_TEX_ADDR];
+    t->pal    = dev->regs3d[R3D_TEX_PAL_ADDR] & ~7;
+    t->xpr    = dev->regs3d[R3D_TEX_XPR_CLR] & 0xffff;
+    t->umode  = (tex >> 14) & 3;
+    t->vmode  = t->umode;
+    t->filter = tex & 3;
+    t->mip    = !(tex & 4);
+    t->bias   = (bias & 0x100) ? ((int) (bias & 0xff) - 256) : (int) (bias & 0xff);
+    t->key    = !!(tex & 0x40000);
+    t->transp = !!(tex & 0x100000);
+    savage_tex_mip_setup(t);
 }
 
 /* Offset of texel (u, v) in a w x h level. A level filling whole tiles is
@@ -2854,7 +2944,7 @@ savage_s3tc_off(int w, int h, int u, int v)
 /* DXT1: two 565 colours, then 2-bit indices row by row; with colour 0 <=
    colour 1 index 3 is transparent black. */
 static uint32_t
-savage_dxt1_texel(uint32_t colors, uint32_t indices, int u, int v)
+savage_dxt1_texel(uint32_t colors, uint32_t indices, int u, int v, int four)
 {
     uint32_t c0 = colors & 0xffff;
     uint32_t c1 = colors >> 16;
@@ -2869,14 +2959,14 @@ savage_dxt1_texel(uint32_t colors, uint32_t indices, int u, int v)
         case 1:
             return b;
         default:
-            if ((c0 <= c1) && (i == 3))
+            if ((c0 <= c1) && !four && (i == 3))
                 return 0;
             for (int sh = 0; sh < 24; sh += 8) {
                 uint32_t ca = (a >> sh) & 0xff;
                 uint32_t cb = (b >> sh) & 0xff;
                 uint32_t c;
 
-                if (c0 > c1)
+                if ((c0 > c1) || four)
                     c = (i == 2) ? ((2 * ca + cb) / 3) : ((ca + 2 * cb) / 3);
                 else
                     c = (ca + cb) / 2;
@@ -2886,31 +2976,61 @@ savage_dxt1_texel(uint32_t colors, uint32_t indices, int u, int v)
     }
 }
 
-/* A texel of mip level 'level' of the texture in TexDescr/TexAddr as
-   ARGB8888; *raw gets the 16-bit colour the transparency compare looks at.
-   TexAddr bit 0 puts the texture in system memory (bit 1: through AGP); a
-   palette address past video memory is a bus address too. */
+/* The alpha half of an 8-bit S3TC block: 4-bit explicit alphas (format 8,
+   DXT3) or two alphas and 3-bit indices (format 9, DXT5). */
 static uint32_t
-savage_3d_texel(savage_t *dev, int level, int u, int v, uint32_t *raw)
+savage_s3tc_alpha(savage_t *dev, int sys, uint32_t off, int fmt, int u, int v)
 {
-    uint32_t descr  = dev->regs3d[R3D_TEX_DESCR];
-    int      w      = MAX(1, (1 << (descr & 0x0f)) >> level);
-    int      h      = MAX(1, (1 << ((descr >> 8) & 0x0f)) >> level);
-    uint32_t taddr  = dev->regs3d[R3D_TEX_ADDR];
-    int      sys    = taddr & 1;
-    uint32_t base   = (taddr & ~7) + dev->mip_off[level];
-    uint32_t pal    = dev->regs3d[R3D_TEX_PAL_ADDR] & ~7;
-    int      palsys = pal > dev->svga.vram_mask;
+    int i = ((v & 3) << 2) + (u & 3);
+
+    if (fmt == 8) {
+        uint32_t a = (savage_3d_read(dev, sys, off + (i >> 1), 1) >> ((i & 1) << 2)) & 0x0f;
+
+        return a * 0x11;
+    } else {
+        uint32_t a0  = savage_3d_read(dev, sys, off, 1);
+        uint32_t a1  = savage_3d_read(dev, sys, off + 1, 1);
+        uint64_t idx = (uint64_t) savage_3d_read(dev, sys, off + 2, 2) | ((uint64_t) savage_3d_read(dev, sys, off + 4, 4) << 16);
+        int      k   = (idx >> (i * 3)) & 7;
+
+        if (k == 0)
+            return a0;
+        if (k == 1)
+            return a1;
+        if (a0 > a1)
+            return ((8 - k) * a0 + (k - 1) * a1) / 7;
+        if (k == 6)
+            return 0;
+        if (k == 7)
+            return 255;
+        return ((6 - k) * a0 + (k - 1) * a1) / 5;
+    }
+}
+
+/* A texel of mip level 'level' as ARGB8888; *raw gets the 16-bit colour the
+   transparency compare looks at. Bit 0 of the address puts the texture in
+   system memory (bit 1: through AGP); a palette address past video memory
+   is a bus address too. The Savage3D has formats 0-7; the Savage4 adds 8-15:
+   8-bit S3TC with explicit (8) or interpolated (9) alpha, 4-bit S3TC
+   luminance (10), and A4L4 (11, 13), L8 (12), I8 (14), A8 (15). */
+static uint32_t
+savage_3d_texel(savage_t *dev, const savage_tex_t *t, int level, int u, int v, uint32_t *raw)
+{
+    int      w      = MAX(1, (1 << t->wlog) >> level);
+    int      h      = MAX(1, (1 << t->hlog) >> level);
+    int      sys    = t->addr & 1;
+    uint32_t base   = (t->addr & ~7) + t->mip_off[level];
+    int      palsys = t->pal > dev->svga.vram_mask;
     uint32_t c;
 
-    switch ((descr >> 16) & 7) {
+    switch (t->fmt) {
         case 1: /* palettized, 565 palette */
         case 2: /* palettized, 1555 palette */
         case 7: /* palettized, 4444 palette */
             c    = savage_3d_read(dev, sys, base + savage_tex_off(1, w, h, u, v), 1);
-            c    = savage_3d_read(dev, palsys, pal + (c << 1), 2);
+            c    = savage_3d_read(dev, palsys, t->pal + (c << 1), 2);
             *raw = c;
-            switch ((descr >> 16) & 7) {
+            switch (t->fmt) {
                 case 1:
                     return savage_565_to_argb(c);
                 case 2:
@@ -2929,17 +3049,53 @@ savage_3d_texel(savage_t *dev, int level, int u, int v, uint32_t *raw)
         case 6: /* RGB565 */
             c    = savage_3d_read(dev, sys, base + savage_tex_off(2, w, h, u, v), 2);
             *raw = c;
-            if (((descr >> 16) & 7) == 4)
+            if (t->fmt == 4)
                 return savage_1555_to_argb(c);
-            if (((descr >> 16) & 7) == 5)
+            if (t->fmt == 5)
                 return savage_4444_to_argb(c);
             return savage_565_to_argb(c);
 
-        default: /* S3TC (DXT1) */
+        case 11: /* A4L4 */
+        case 12: /* L8 */
+        case 13: /* A4L4 */
+        case 14: /* I8 */
+        case 15: /* A8 */
+            c = savage_3d_read(dev, sys, base + savage_tex_off(1, w, h, u, v), 1);
+            switch (t->fmt) {
+                case 12:
+                    c = 0xff000000 | (c * 0x010101);
+                    break;
+                case 14:
+                    c = c * 0x01010101;
+                    break;
+                case 15:
+                    c = (c << 24) | 0xffffff;
+                    break;
+                default:
+                    c = (((c >> 4) * 0x11) << 24) | (((c & 0x0f) * 0x11) * 0x010101);
+                    break;
+            }
+            *raw = ((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f);
+            return c;
+
+        case 8:
+        case 9: /* 8-bit S3TC: the alpha half, then a DXT1 colour block */
+            {
+                uint32_t off = base + (savage_s3tc_off(w, h, u, v) << 1);
+
+                c    = savage_dxt1_texel(savage_3d_read(dev, sys, off + 8, 4), savage_3d_read(dev, sys, off + 12, 4), u, v, 1);
+                c    = (c & 0xffffff) | (savage_s3tc_alpha(dev, sys, off, t->fmt, u, v) << 24);
+                *raw = ((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f);
+                return c;
+            }
+
+        default: /* S3TC (DXT1); 10: as luminance */
             {
                 uint32_t off = base + savage_s3tc_off(w, h, u, v);
 
-                c    = savage_dxt1_texel(savage_3d_read(dev, sys, off, 4), savage_3d_read(dev, sys, off + 4, 4), u, v);
+                c = savage_dxt1_texel(savage_3d_read(dev, sys, off, 4), savage_3d_read(dev, sys, off + 4, 4), u, v, 0);
+                if (t->fmt == 10)
+                    c = (c & 0xff000000) | (((c >> 8) & 0xff) * 0x010101);
                 *raw = ((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f);
                 return c;
             }
@@ -2952,7 +3108,7 @@ savage_mul8(uint32_t a, uint32_t b)
     return (a * b + 127) / 255;
 }
 
-/* Texture addressing (TexCtrl 15:14): 0 wrap, 1 clamp, 2 mirror. */
+/* Texture addressing: 0 wrap, 1 clamp, 2 mirror. */
 static inline int
 savage_3d_wrap(int t, int size, int mode)
 {
@@ -2969,20 +3125,17 @@ savage_3d_wrap(int t, int size, int mode)
 
 /* Sample one mip level, point or bilinear. */
 static uint32_t
-savage_3d_sample_level(savage_t *dev, int level, float u, float v, int bilinear, uint32_t *raw, uint32_t *near_a)
+savage_3d_sample_level(savage_t *dev, const savage_tex_t *tx, int level, float u, float v, int bilinear, uint32_t *raw, uint32_t *near_a)
 {
-    uint32_t tex   = dev->regs3d[R3D_TEX_CTRL];
-    uint32_t descr = dev->regs3d[R3D_TEX_DESCR];
-    int      tw    = MAX(1, (1 << (descr & 0x0f)) >> level);
-    int      th    = MAX(1, (1 << ((descr >> 8) & 0x0f)) >> level);
-    int      mode  = (tex >> 14) & 3;
-    float    fu    = u * (float) tw;
-    float    fv    = v * (float) th;
+    int      tw = MAX(1, (1 << tx->wlog) >> level);
+    int      th = MAX(1, (1 << tx->hlog) >> level);
+    float    fu = u * (float) tw;
+    float    fv = v * (float) th;
     uint32_t t[4], dummy, out;
     int      u0, v0;
     uint32_t a, b;
 
-    out     = savage_3d_texel(dev, level, savage_3d_wrap((int) floorf(fu), tw, mode), savage_3d_wrap((int) floorf(fv), th, mode), raw);
+    out     = savage_3d_texel(dev, tx, level, savage_3d_wrap((int) floorf(fu), tw, tx->umode), savage_3d_wrap((int) floorf(fv), th, tx->vmode), raw);
     *near_a = out >> 24;
     if (!bilinear)
         return out;
@@ -2995,10 +3148,10 @@ savage_3d_sample_level(savage_t *dev, int level, float u, float v, int bilinear,
     a  = (uint32_t) ((fu - (float) u0) * 256.0f);
     b  = (uint32_t) ((fv - (float) v0) * 256.0f);
 
-    t[0] = savage_3d_texel(dev, level, savage_3d_wrap(u0, tw, mode), savage_3d_wrap(v0, th, mode), &dummy);
-    t[1] = savage_3d_texel(dev, level, savage_3d_wrap(u0 + 1, tw, mode), savage_3d_wrap(v0, th, mode), &dummy);
-    t[2] = savage_3d_texel(dev, level, savage_3d_wrap(u0, tw, mode), savage_3d_wrap(v0 + 1, th, mode), &dummy);
-    t[3] = savage_3d_texel(dev, level, savage_3d_wrap(u0 + 1, tw, mode), savage_3d_wrap(v0 + 1, th, mode), &dummy);
+    t[0] = savage_3d_texel(dev, tx, level, savage_3d_wrap(u0, tw, tx->umode), savage_3d_wrap(v0, th, tx->vmode), &dummy);
+    t[1] = savage_3d_texel(dev, tx, level, savage_3d_wrap(u0 + 1, tw, tx->umode), savage_3d_wrap(v0, th, tx->vmode), &dummy);
+    t[2] = savage_3d_texel(dev, tx, level, savage_3d_wrap(u0, tw, tx->umode), savage_3d_wrap(v0 + 1, th, tx->vmode), &dummy);
+    t[3] = savage_3d_texel(dev, tx, level, savage_3d_wrap(u0 + 1, tw, tx->umode), savage_3d_wrap(v0 + 1, th, tx->vmode), &dummy);
 
     for (int sh = 0; sh < 32; sh += 8) {
         uint32_t c0 = (t[0] >> sh) & 0xff, c1 = (t[1] >> sh) & 0xff;
@@ -3013,36 +3166,34 @@ savage_3d_sample_level(savage_t *dev, int level, float u, float v, int bilinear,
 }
 
 /* Sample the texture at (u, v) with level of detail lod (log2 of texels per
-   pixel). TexCtrl: filter 1:0 (0 point, 1 bilinear, 3 trilinear), bit 2
-   mipmapping off, LOD bias 11:3 in 1/16 (bit 8 of it: negative). *raw is the
-   nearest texel's colour for the colour-key compare, *near_a its alpha. */
+   pixel): filter 0 point, 1 bilinear, 3 trilinear, the LOD bias in 1/16.
+   *raw is the nearest texel's colour for the colour-key compare, *near_a its
+   alpha. */
 static uint32_t
-savage_3d_sample(savage_t *dev, float u, float v, float lod, uint32_t *raw, uint32_t *near_a)
+savage_3d_sample(savage_t *dev, const savage_tex_t *tx, float u, float v, float lod, uint32_t *raw, uint32_t *near_a)
 {
-    uint32_t tex    = dev->regs3d[R3D_TEX_CTRL];
-    int      filter = tex & 3;
-    uint32_t dbias  = (tex >> 3) & 0x1ff;
+    int      filter = tx->filter;
     int      level;
     float    frac;
     uint32_t t0, t1, dummy, out = 0;
 
-    if ((tex & 4) || (dev->mip_levels <= 1))
-        return savage_3d_sample_level(dev, 0, u, v, filter != 0, raw, near_a);
+    if (!tx->mip || (tx->levels <= 1))
+        return savage_3d_sample_level(dev, tx, 0, u, v, filter != 0, raw, near_a);
 
-    lod += (float) ((dbias & 0x100) ? ((int) (dbias & 0xff) - 256) : (int) (dbias & 0xff)) / 16.0f;
+    lod += (float) tx->bias / 16.0f;
     if (lod <= 0.0f)
-        return savage_3d_sample_level(dev, 0, u, v, filter != 0, raw, near_a);
-    if (lod >= (float) (dev->mip_levels - 1))
-        return savage_3d_sample_level(dev, dev->mip_levels - 1, u, v, filter != 0, raw, near_a);
+        return savage_3d_sample_level(dev, tx, 0, u, v, filter != 0, raw, near_a);
+    if (lod >= (float) (tx->levels - 1))
+        return savage_3d_sample_level(dev, tx, tx->levels - 1, u, v, filter != 0, raw, near_a);
 
     if (filter != 3)
-        return savage_3d_sample_level(dev, (int) (lod + 0.5f), u, v, filter != 0, raw, near_a);
+        return savage_3d_sample_level(dev, tx, (int) (lod + 0.5f), u, v, filter != 0, raw, near_a);
 
     /* Trilinear: blend the two nearest levels. */
     level = (int) lod;
     frac  = lod - (float) level;
-    t0    = savage_3d_sample_level(dev, level, u, v, 1, raw, near_a);
-    t1    = savage_3d_sample_level(dev, level + 1, u, v, 1, &dummy, &dummy);
+    t0    = savage_3d_sample_level(dev, tx, level, u, v, 1, raw, near_a);
+    t1    = savage_3d_sample_level(dev, tx, level + 1, u, v, 1, &dummy, &dummy);
     for (int sh = 0; sh < 32; sh += 8) {
         float c = (float) ((t0 >> sh) & 0xff) * (1.0f - frac) + (float) ((t1 >> sh) & 0xff) * frac;
 
@@ -3158,7 +3309,7 @@ savage_3d_pixel(savage_t *dev, int x, int y, float z, float u, float v, float lo
         uint32_t raw, near_a;
         uint32_t t, ta, tr, tg, tb;
 
-        t = savage_3d_sample(dev, u, v, lod, &raw, &near_a);
+        t = savage_3d_sample(dev, &dev->tex[0], u, v, lod, &raw, &near_a);
 
         /* Texture transparency (TexCtrl bit 20): texels with alpha 0, or with
            the colour key when the compare (bit 18) is on, are not drawn. */
@@ -3376,9 +3527,9 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
     }
 
     if (tex & 0x10000) {
-        savage_3d_mip_setup(dev);
-        tw = (float) (1 << (dev->regs3d[R3D_TEX_DESCR] & 0x0f));
-        th = (float) (1 << ((dev->regs3d[R3D_TEX_DESCR] >> 8) & 0x0f));
+        savage3d_tex_setup(dev, &dev->tex[0]);
+        tw = (float) (1 << dev->tex[0].wlog);
+        th = (float) (1 << dev->tex[0].hlog);
     }
 
     /* Edge function steps one pixel right and one down. */
@@ -3455,6 +3606,533 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
     }
 }
 
+/* ------------------------------------------------------------------------ */
+/* Savage4 3D engine                                                        */
+/* ------------------------------------------------------------------------ */
+
+/* Texture n (0 or 1): TexDescr 27h (width/height/format 11:0 for texture 0,
+   23:12 for texture 1), TexCtrl 20h/21h (filter 1:0, mipmapping 2, LOD bias
+   11:3, U/V address modes 17:16/19:18, colour compare 20, transparency 21),
+   TexAddr 22h/23h, the palette 1Fh and the transparent colours 26h. */
+static void
+savage4_tex_setup(savage_t *dev, int n, savage_tex_t *t)
+{
+    uint32_t descr = dev->regs3d[S4_TEX_DESCR] >> (n ? 12 : 0);
+    uint32_t ctrl  = dev->regs3d[S4_TEX_CTRL0 + n];
+    uint32_t bias  = (ctrl >> 3) & 0x1ff;
+
+    t->wlog   = descr & 0x0f;
+    t->hlog   = (descr >> 4) & 0x0f;
+    t->fmt    = (descr >> 8) & 0x0f;
+    t->addr   = dev->regs3d[S4_TEX_ADDR0 + n];
+    t->pal    = dev->regs3d[S4_TEX_PAL] & ~7;
+    t->xpr    = (dev->regs3d[S4_TEX_XPR] >> (n << 4)) & 0xffff;
+    t->umode  = (ctrl >> 16) & 3;
+    t->vmode  = (ctrl >> 18) & 3;
+    t->filter = ctrl & 3;
+    t->mip    = !!(ctrl & 4);
+    t->bias   = (bias & 0x100) ? ((int) (bias & 0xff) - 256) : (int) (bias & 0xff);
+    t->key    = !!(ctrl & 0x100000);
+    t->transp = !!(ctrl & 0x200000);
+    savage_tex_mip_setup(t);
+}
+
+static inline int
+savage_clamp255(int v)
+{
+    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+}
+
+/* Texture blending stage n (TexBlendCtrl 24h/25h with TexCtrl's argument
+   modifiers), D3D-like: result = Mod1 x Mod2 + Add, where Mod1 is argument 1
+   (or zero), Mod2 argument 2, the blend alpha, 255 or the pre-modulate value,
+   and Add zero, argument 2 or the blend alpha -- scaled by 1 - blend alpha
+   when the stage blends, subtracted for "2's complement", less 128 with the
+   add bias; then times the diffuse colour, shifted left and clamped.
+   Arguments: 1 texture/diffuse/factor/current, 2 current/diffuse/factor/
+   specular/texture; the factor is TexBlendColor (39h). */
+static uint32_t
+savage4_blend_stage(savage_t *dev, int n, uint32_t tex, uint32_t cur, uint32_t diff, uint32_t spec)
+{
+    uint32_t ctrl  = dev->regs3d[S4_TEX_CTRL0 + n];
+    uint32_t tbc   = dev->regs3d[S4_TEX_BLEND0 + n];
+    uint32_t fac   = dev->regs3d[S4_TEX_COLOR];
+    uint32_t arg1[4] = { tex, diff, fac, cur };
+    uint32_t arg2[8] = { cur, diff, fac, spec, tex, 0, 0, 0 };
+    uint32_t c1    = arg1[tbc & 3];
+    uint32_t c2    = arg2[(tbc >> 2) & 7];
+    int      a1    = arg1[(tbc >> 16) & 3] >> 24;
+    int      a2    = arg2[(tbc >> 18) & 7] >> 24;
+    int      ca    = arg1[(ctrl >> 22) & 3] >> 24;
+    int      aa    = arg1[(ctrl >> 28) & 3] >> 24;
+    int      shift = (tbc >> 30) & 3;
+    uint32_t out   = 0;
+    int      m1, m2, add, v;
+
+    if (shift == 3)
+        shift = 0;
+    if (tbc & 0x20) /* invert the blend alpha */
+        ca = 255 - ca;
+    if (ctrl & 0x01000000) /* copy alpha into argument 1 */
+        c1 = (c1 & 0xff000000) | ((c1 >> 24) * 0x010101);
+    if (ctrl & 0x02000000)
+        c2 = (c2 & 0xff000000) | ((c2 >> 24) * 0x010101);
+    if (ctrl & 0x04000000) /* invert the arguments */
+        c1 ^= 0x00ffffff;
+    if (ctrl & 0x08000000)
+        c2 ^= 0x00ffffff;
+    if (ctrl & 0x40000000)
+        a1 = 255 - a1;
+    if (ctrl & 0x80000000)
+        a2 = 255 - a2;
+
+    for (int sh = 0; sh < 24; sh += 8) {
+        int x1 = (c1 >> sh) & 0xff;
+        int x2 = (c2 >> sh) & 0xff;
+
+        m1 = (tbc & 0x100) ? 0 : x1;
+        switch ((tbc >> 9) & 3) {
+            case 0:
+                m2 = (tbc & 0x40) ? (255 - x2) : x2;
+                break;
+            case 1:
+                m2 = ca;
+                break;
+            case 2:
+                m2 = 255;
+                break;
+            default:
+                m2 = (tbc & 0x80) ? (int) (c1 >> 24) : x1;
+                break;
+        }
+        switch ((tbc >> 11) & 3) {
+            case 1:
+                add = x2;
+                break;
+            case 3:
+                add = ca;
+                break;
+            default:
+                add = 0;
+                break;
+        }
+        if (tbc & 0x2000)
+            add = (add * (255 - ca) + 127) / 255;
+        v = (m1 * m2 + 127) / 255;
+        v = (tbc & 0x4000) ? (v - add) : (v + add);
+        if (tbc & 0x8000)
+            v -= 128;
+        if (tbc & 0x20000000)
+            v = (savage_clamp255(v) * (int) ((diff >> sh) & 0xff) + 127) / 255;
+        out |= (uint32_t) savage_clamp255(v << shift) << sh;
+    }
+
+    m1 = (tbc & 0x200000) ? 0 : a1;
+    switch ((tbc >> 22) & 3) {
+        case 0:
+            m2 = a2;
+            break;
+        case 1:
+            m2 = aa;
+            break;
+        case 2:
+            m2 = 255;
+            break;
+        default:
+            m2 = a1;
+            break;
+    }
+    add = (tbc & 0x1000000) ? a2 : 0;
+    if (tbc & 0x2000000)
+        add = (add * (255 - aa) + 127) / 255;
+    v = (m1 * m2 + 127) / 255;
+    v = (tbc & 0x4000000) ? (v - add) : (v + add);
+
+    return out | ((uint32_t) savage_clamp255(v) << 24);
+}
+
+/* Stencil operations (StencilCtrl: fail 22:20, Z fail 25:23, Z pass 28:26). */
+static uint32_t
+savage4_stencil_op(int op, uint32_t s, uint32_t ref)
+{
+    switch (op) {
+        case 1:
+            return 0;
+        case 2:
+            return ref;
+        case 3:
+            return (s < 255) ? (s + 1) : 255;
+        case 4:
+            return s ? (s - 1) : 0;
+        case 5:
+            return ~s & 0xff;
+        case 6:
+            return (s + 1) & 0xff;
+        case 7:
+            return (s - 1) & 0xff;
+        default:
+            return s;
+    }
+}
+
+static inline uint32_t
+savage4_pack(const float *c)
+{
+    return ((uint32_t) savage_clamp255((int) c[0]) << 24) | ((uint32_t) savage_clamp255((int) c[1]) << 16) |
+           ((uint32_t) savage_clamp255((int) c[2]) << 8) | (uint32_t) savage_clamp255((int) c[3]);
+}
+
+/* Shade, test, blend and write one pixel. DrawLocalCtrl (1Eh): destination
+   and source blend factors 2:0/6:4 (D3DBLEND - 1), destination minus source
+   3, draw update 26, Z update 27, flat shading 28, specular 29. */
+static void
+savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, const float *lod, const float *cd, const float *spc)
+{
+    uint32_t dlc   = dev->regs3d[S4_DRAW_LOCAL];
+    uint32_t descr = dev->regs3d[S4_TEX_DESCR];
+    uint32_t zctrl = dev->regs3d[S4_ZBUF_CTRL];
+    uint32_t dst   = dev->regs3d[S4_DST_CTRL];
+    uint32_t dc0   = dev->regs3d[S4_DRAW_CTRL0];
+    uint32_t dc1   = dev->regs3d[S4_DRAW_CTRL1];
+    uint32_t sten  = dev->regs3d[S4_STENCIL];
+    uint32_t diff  = savage4_pack(cd);
+    uint32_t spec  = savage4_pack(spc);
+    uint32_t cur   = diff;
+    uint32_t sr, sg, sb, sa;
+    uint32_t zaddr = 0, zval = 0, zcur = 0, scur = 0;
+    int      zbuf  = !!(zctrl & 0x20);
+    int      z32   = !!(dev->regs3d[S4_ZBUF_OFFSET] & 0x80000000);
+    int      sen   = z32 && (sten & 0x08);
+    int      zpass = 1;
+
+    /* The texture stages: stage 0 with texture 0, stage 1 with texture 1 (or
+       texture 0 again with the blending loop). */
+    for (int n = 0; n < 2; n++) {
+        int      ti = n;
+        uint32_t t, raw, near_a;
+
+        if (n == 0) {
+            if (!(descr & 0x02000000))
+                continue;
+        } else {
+            if (!(descr & 0x04000000)) {
+                if (!(descr & 0x03000000) || !(descr & 0x02000000))
+                    break;
+                ti = 0;
+            }
+        }
+
+        t = savage_3d_sample(dev, &dev->tex[ti], uv[ti * 2], uv[ti * 2 + 1], lod[ti], &raw, &near_a);
+        if (dev->tex[ti].transp && (dev->tex[ti].key ? (raw == dev->tex[ti].xpr) : (near_a == 0)))
+            return;
+        cur = savage4_blend_stage(dev, n, t, cur, diff, spec);
+    }
+
+    sa = cur >> 24;
+    sr = (cur >> 16) & 0xff;
+    sg = (cur >> 8) & 0xff;
+    sb = cur & 0xff;
+
+    if (dlc & 0x20000000) { /* specular */
+        sr = MIN(sr + (uint32_t) spc[1], 255);
+        sg = MIN(sg + (uint32_t) spc[2], 255);
+        sb = MIN(sb + (uint32_t) spc[3], 255);
+    }
+
+    /* Fog (FogCtrl 30h as the Savage3D's, a 32-entry table at 28h-2Fh). */
+    {
+        uint32_t fog = dev->regs3d[S4_FOG_CTRL];
+
+        if (fog & 0x10000000) {
+            uint32_t f;
+
+            if (fog & 0x20000000)
+                f = (uint32_t) savage_clamp255((int) spc[0]);
+            else {
+                float start = 1.0f - 1.0f / (float) (1 << ((fog >> 24) & 7));
+                float pos   = (z - start) / (1.0f - start) * 32.0f;
+                int   idx   = (pos < 0.0f) ? 0 : ((pos > 31.0f) ? 31 : (int) pos);
+
+                f = (dev->regs3d[S4_FOG_TABLE + (idx >> 2)] >> ((idx & 3) << 3)) & 0xff;
+            }
+            sr = (sr * f + ((fog >> 16) & 0xff) * (255 - f) + 127) / 255;
+            sg = (sg * f + ((fog >> 8) & 0xff) * (255 - f) + 127) / 255;
+            sb = (sb * f + (fog & 0xff) * (255 - f) + 127) / 255;
+        }
+    }
+
+    /* Alpha test (DrawCtrl1: function 30:28, enable 31; reference DrawCtrl0 31:24). */
+    if ((dc1 & 0x80000000) && !savage_3d_compare((dc1 >> 28) & 7, sa, dc0 >> 24))
+        return;
+
+    /* Z and stencil. ZBufCtrl 32h: compare 2:0, enable 5, stencil reference
+       23:16, float Z 30, Z (not W) buffering 31; ZBufOffset 33h: base 13:0
+       (2 KB), width in tiles 30:25, 24-bit Z 31 (stencil in the top byte). */
+    if (zbuf) {
+        uint32_t zoff   = dev->regs3d[S4_ZBUF_OFFSET];
+        int      ztiles = (zoff >> 25) & 0x3f;
+        float    depth  = z;
+        float    zc;
+
+        /* W buffering: the depth from the vertices' 1/W, nearer smaller as
+           with Z. */
+        if (!(zctrl & 0x80000000))
+            depth = (rhw > 0.0f) ? (1.0f - MIN(rhw, 1.0f)) : 1.0f;
+        zc = (depth < 0.0f) ? 0.0f : ((depth > 1.0f) ? 1.0f : depth);
+
+        if (z32) {
+            if (zctrl & 0x40000000) {
+                uint32_t bits;
+
+                memcpy(&bits, &zc, 4);
+                zval = bits >> 8;
+            } else
+                zval = (uint32_t) (zc * 16777215.0f);
+            zaddr = savage_tiled_addr((zoff & 0x3fff) << 11, ztiles ? ztiles : 1, x << 2, y, 4) & dev->svga.vram_mask & ~3;
+            zcur  = *(uint32_t *) &dev->svga.vram[zaddr];
+            scur  = zcur >> 24;
+            zcur &= 0xffffff;
+        } else {
+            zval  = (uint32_t) (zc * 65535.0f);
+            zaddr = savage_tiled_addr((zoff & 0x3fff) << 11, ztiles ? ztiles : 1, x << 1, y, 2) & dev->svga.vram_mask & ~1;
+            zcur  = *(uint16_t *) &dev->svga.vram[zaddr];
+        }
+
+        if (sen) {
+            uint32_t ref  = (zctrl >> 16) & 0xff;
+            uint32_t rmsk = (sten >> 4) & 0xff;
+            uint32_t wmsk = (sten >> 12) & 0xff;
+
+            if (!savage_3d_compare(sten & 7, ref & rmsk, scur & rmsk)) {
+                scur = (scur & ~wmsk) | (savage4_stencil_op((sten >> 20) & 7, scur, ref) & wmsk);
+                *(uint32_t *) &dev->svga.vram[zaddr] = (scur << 24) | zcur;
+                dev->svga.changedvram[zaddr >> 12]   = changeframecount;
+                return;
+            }
+            zpass = savage_3d_compare(zctrl & 7, zval, zcur);
+            scur  = (scur & ~wmsk) | (savage4_stencil_op((sten >> (zpass ? 26 : 23)) & 7, scur, ref) & wmsk);
+        } else
+            zpass = savage_3d_compare(zctrl & 7, zval, zcur);
+
+        if (!zpass) {
+            if (sen) {
+                *(uint32_t *) &dev->svga.vram[zaddr] = (scur << 24) | zcur;
+                dev->svga.changedvram[zaddr >> 12]   = changeframecount;
+            }
+            return;
+        }
+    }
+
+    /* DestCtrl 34h: width in tiles 6:0, base 21:8 (2 KB), 32 bpp 31. */
+    if (dlc & 0x04000000) {
+        uint32_t dbase    = ((dst >> 8) & 0x3fff) << 11;
+        int      dtile    = (dst & 0x7f) ? (dst & 0x7f) : 1;
+        int      d32      = !!(dst & 0x80000000);
+        int      dst_mode = dlc & 7;
+        int      src_mode = (dlc >> 4) & 7;
+        uint32_t daddr;
+
+        if (d32)
+            daddr = savage_tiled_addr(dbase, dtile, x << 2, y, 4) & dev->svga.vram_mask & ~3;
+        else
+            daddr = savage_tiled_addr(dbase, dtile, x << 1, y, 2) & dev->svga.vram_mask & ~1;
+
+        if ((dst_mode != 0) || (dlc & 0x08) || !((src_mode == 1) || ((src_mode == 4) && (sa == 255)))) {
+            uint32_t d  = d32 ? *(uint32_t *) &dev->svga.vram[daddr] : savage_565_to_argb(*(uint16_t *) &dev->svga.vram[daddr]);
+            uint32_t da = d32 ? (d >> 24) : 255;
+            uint32_t dr = (d >> 16) & 0xff, dg = (d >> 8) & 0xff, db = d & 0xff;
+            uint32_t s4[4] = { sr, sg, sb, sa };
+            uint32_t d4[4] = { dr, dg, db, da };
+            uint32_t r4[4];
+
+            for (int k = 0; k < 4; k++) {
+                int fs = savage_mul8(s4[k], savage_blend_factor(src_mode, s4[k], d4[k], sa, da, 1));
+                int fd = savage_mul8(d4[k], savage_blend_factor(dst_mode, s4[k], d4[k], sa, da, 0));
+
+                r4[k] = savage_clamp255((dlc & 0x08) ? (fd - fs) : (fs + fd));
+            }
+            sr = r4[0];
+            sg = r4[1];
+            sb = r4[2];
+            sa = r4[3];
+        }
+
+        if (d32)
+            *(uint32_t *) &dev->svga.vram[daddr] = (sa << 24) | (sr << 16) | (sg << 8) | sb;
+        else
+            *(uint16_t *) &dev->svga.vram[daddr] = ((sr >> 3) << 11) | ((sg >> 2) << 5) | (sb >> 3);
+        dev->svga.changedvram[daddr >> 12] = changeframecount;
+    }
+
+    if (zbuf && ((dlc & 0x08000000) || sen)) {
+        if (z32)
+            *(uint32_t *) &dev->svga.vram[zaddr] = (sen ? (scur << 24) : (*(uint32_t *) &dev->svga.vram[zaddr] & 0xff000000)) |
+                                                   ((dlc & 0x08000000) ? zval : zcur);
+        else
+            *(uint16_t *) &dev->svga.vram[zaddr] = zval;
+        dev->svga.changedvram[zaddr >> 12] = changeframecount;
+    }
+}
+
+/* Perspective-correct texture coordinates of texture n at screen barycentrics. */
+static void
+savage4_uv_at(savage_t *dev, int n, int i0, int i1, int i2, const float *w, double l0, double l1, double l2, float *u, float *v)
+{
+    double b0 = l0 * w[0], b1 = l1 * w[1], b2 = l2 * w[2];
+    double q  = b0 + b1 + b2;
+
+    if (q == 0.0)
+        q = 1.0;
+    if (n) {
+        *u = (float) ((b0 * dev->vtx[i0].u1 + b1 * dev->vtx[i1].u1 + b2 * dev->vtx[i2].u1) / q);
+        *v = (float) ((b0 * dev->vtx[i0].v1 + b1 * dev->vtx[i1].v1 + b2 * dev->vtx[i2].v1) / q);
+    } else {
+        *u = (float) ((b0 * dev->vtx[i0].u + b1 * dev->vtx[i1].u + b2 * dev->vtx[i2].u) / q);
+        *v = (float) ((b0 * dev->vtx[i0].v + b1 * dev->vtx[i1].v + b2 * dev->vtx[i2].v) / q);
+    }
+}
+
+/* DrawCtrl0 (35h): scissor left 10:0, top 23:12; DrawCtrl1 (36h): right
+   10:0, bottom 23:12, cull mode 27:26 (1 none, 2 clockwise, 3 counter-
+   clockwise). Flat shading takes the third vertex's colours. */
+static void
+savage4_triangle(savage_t *dev, int i0, int i1, int i2)
+{
+    uint32_t dlc   = dev->regs3d[S4_DRAW_LOCAL];
+    uint32_t dc0   = dev->regs3d[S4_DRAW_CTRL0];
+    uint32_t dc1   = dev->regs3d[S4_DRAW_CTRL1];
+    uint32_t descr = dev->regs3d[S4_TEX_DESCR];
+    double   x0 = dev->vtx[i0].x, y0 = dev->vtx[i0].y;
+    double   x1 = dev->vtx[i1].x, y1 = dev->vtx[i1].y;
+    double   x2 = dev->vtx[i2].x, y2 = dev->vtx[i2].y;
+    double   area = savage_edge(x0, y0, x1, y1, x2, y2);
+    int      cull = (dc1 >> 26) & 3;
+    int      flat = i2;
+    int      minx, miny, maxx, maxy;
+    int      tl0, tl1, tl2;
+    float    cd[3][4], spc[3][4];
+    float    w[3];
+    int      used[2];
+    float    tw[2] = { 1.0f, 1.0f }, th[2] = { 1.0f, 1.0f };
+    double   dx0, dx1, dx2, dy0, dy1, dy2;
+
+    if (area == 0.0)
+        return;
+    if (((cull == 2) && (area > 0.0)) || ((cull == 3) && (area < 0.0)))
+        return;
+
+    if (area < 0.0) {
+        int t = i1;
+
+        i1   = i2;
+        i2   = t;
+        x1   = dev->vtx[i1].x;
+        y1   = dev->vtx[i1].y;
+        x2   = dev->vtx[i2].x;
+        y2   = dev->vtx[i2].y;
+        area = -area;
+    }
+
+    for (int i = 0; i < 3; i++) {
+        int n = (i == 0) ? i0 : ((i == 1) ? i1 : i2);
+
+        savage_3d_unpack_color(dev->vtx[(dlc & 0x10000000) ? flat : n].diff, cd[i]);
+        savage_3d_unpack_color(dev->vtx[(dlc & 0x10000000) ? flat : n].spec, spc[i]);
+        w[i] = (dev->vtx[n].w > 0.0f) ? dev->vtx[n].w : 1.0f;
+    }
+
+    used[0] = !!(descr & 0x02000000);
+    used[1] = !!(descr & 0x04000000);
+    for (int n = 0; n < 2; n++) {
+        if (!used[n])
+            continue;
+        savage4_tex_setup(dev, n, &dev->tex[n]);
+        tw[n] = (float) (1 << dev->tex[n].wlog);
+        th[n] = (float) (1 << dev->tex[n].hlog);
+    }
+
+    dx0 = -(y2 - y1);
+    dx1 = -(y0 - y2);
+    dx2 = -(y1 - y0);
+    dy0 = x2 - x1;
+    dy1 = x0 - x2;
+    dy2 = x1 - x0;
+
+    minx = MAX((int) floor(MIN(x0, MIN(x1, x2))), (int) (dc0 & 0x7ff));
+    maxx = MIN((int) ceil(MAX(x0, MAX(x1, x2))), (int) (dc1 & 0x7ff));
+    miny = MAX((int) floor(MIN(y0, MIN(y1, y2))), (int) ((dc0 >> 12) & 0xfff));
+    maxy = MIN((int) ceil(MAX(y0, MAX(y1, y2))), (int) ((dc1 >> 12) & 0xfff));
+
+    tl0 = savage_edge_top_left(x1, y1, x2, y2);
+    tl1 = savage_edge_top_left(x2, y2, x0, y0);
+    tl2 = savage_edge_top_left(x0, y0, x1, y1);
+
+    for (int y = miny; y <= maxy; y++) {
+        double py = y + 0.5;
+
+        for (int x = minx; x <= maxx; x++) {
+            double px = x + 0.5;
+            double e0 = savage_edge(x1, y1, x2, y2, px, py);
+            double e1 = savage_edge(x2, y2, x0, y0, px, py);
+            double e2 = savage_edge(x0, y0, x1, y1, px, py);
+            float  uv[4] = { 0.0f, 0.0f, 0.0f, 0.0f }, lod[2] = { 0.0f, 0.0f };
+            float  z, rhw, c[4], s[4];
+
+            if ((e0 < 0.0) || (e1 < 0.0) || (e2 < 0.0))
+                continue;
+            if (((e0 == 0.0) && !tl0) || ((e1 == 0.0) && !tl1) || ((e2 == 0.0) && !tl2))
+                continue;
+
+            {
+                float b0 = (float) (e0 / area) * w[0];
+                float b1 = (float) (e1 / area) * w[1];
+                float b2 = (float) (e2 / area) * w[2];
+                float q  = b0 + b1 + b2;
+
+                b0 /= q;
+                b1 /= q;
+                b2 /= q;
+                for (int k = 0; k < 4; k++) {
+                    c[k] = b0 * cd[0][k] + b1 * cd[1][k] + b2 * cd[2][k];
+                    s[k] = b0 * spc[0][k] + b1 * spc[1][k] + b2 * spc[2][k];
+                }
+            }
+
+            for (int n = 0; n < 2; n++) {
+                float du, dv, dudy, dvdy, rho;
+
+                if (!used[n])
+                    continue;
+                savage4_uv_at(dev, n, i0, i1, i2, w, e0 / area, e1 / area, e2 / area, &uv[n * 2], &uv[n * 2 + 1]);
+                if (!dev->tex[n].mip)
+                    continue;
+                savage4_uv_at(dev, n, i0, i1, i2, w, (e0 + dx0) / area, (e1 + dx1) / area, (e2 + dx2) / area, &du, &dv);
+                savage4_uv_at(dev, n, i0, i1, i2, w, (e0 + dy0) / area, (e1 + dy1) / area, (e2 + dy2) / area, &dudy, &dvdy);
+                du   = (du - uv[n * 2]) * tw[n];
+                dv   = (dv - uv[n * 2 + 1]) * th[n];
+                dudy = (dudy - uv[n * 2]) * tw[n];
+                dvdy = (dvdy - uv[n * 2 + 1]) * th[n];
+                rho  = MAX(du * du + dv * dv, dudy * dudy + dvdy * dvdy);
+                lod[n] = (rho > 0.0f) ? (0.5f * log2f(rho)) : 0.0f;
+            }
+
+            z   = (float) ((e0 * dev->vtx[i0].z + e1 * dev->vtx[i1].z + e2 * dev->vtx[i2].z) / area);
+            rhw = (float) ((e0 * w[0] + e1 * w[1] + e2 * w[2]) / area);
+
+            savage4_pixel(dev, x, y, z, rhw, uv, lod, c, s);
+        }
+    }
+}
+
+static void
+savage_triangle(savage_t *dev, int i0, int i1, int i2)
+{
+    if (dev->chip == SAVAGE_4)
+        savage4_triangle(dev, i0, i1, i2);
+    else
+        savage_3d_triangle(dev, i0, i1, i2);
+}
+
 /* A complete vertex: assemble triangles by the primitive type. */
 static void
 savage_3d_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
@@ -3480,6 +4158,9 @@ savage_3d_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
         uint32_t        s = (cmd & 0x08) ? 0x00000000 : p[n++];
         float           u = (cmd & 0x10) ? 0.0f : savage_float(p[n++]);
         float           v = (cmd & 0x20) ? 0.0f : savage_float(p[n++]);
+        /* The Savage4's second texture's coordinates (skip bits 6, 7). */
+        float           u1 = ((dev->chip != SAVAGE_4) || (cmd & 0x40)) ? 0.0f : savage_float(p[n++]);
+        float           v1 = ((dev->chip != SAVAGE_4) || (cmd & 0x80)) ? 0.0f : savage_float(p[n++]);
 
         if ((dev->nvtx >= 3) && (type != 3)) {
             /* Strip: drop the oldest; fan: keep the centre. */
@@ -3499,15 +4180,17 @@ savage_3d_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
         dev->vtx[slot].spec = s;
         dev->vtx[slot].u  = u;
         dev->vtx[slot].v  = v;
+        dev->vtx[slot].u1 = u1;
+        dev->vtx[slot].v1 = v1;
     }
 
     /* Quad list (the Win9x OpenGL ICD's quads): 0-1-2, then 0-2-3. */
     if (type == 3) {
         if (++dev->nvtx == 3) {
-            savage_3d_triangle(dev, 0, 1, 2);
+            savage_triangle(dev, 0, 1, 2);
             dev->prim_count++;
         } else if (dev->nvtx >= 4) {
-            savage_3d_triangle(dev, 0, 2, 3);
+            savage_triangle(dev, 0, 2, 3);
             dev->prim_count++;
             dev->nvtx = 0;
         }
@@ -3525,9 +4208,9 @@ savage_3d_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
        which is where flat shading takes the colour from: the Win9x OpenGL
        ICD sends a quad as a 4-vertex strip with colours in vertices 0 and 3. */
     if ((type == 1) && dev->strip_odd)
-        savage_3d_triangle(dev, 2, 1, 0);
+        savage_triangle(dev, 2, 1, 0);
     else
-        savage_3d_triangle(dev, 0, 1, 2);
+        savage_triangle(dev, 0, 1, 2);
     dev->strip_odd ^= 1;
     dev->prim_count++;
 
@@ -3557,7 +4240,11 @@ savage_3d_start(savage_t *dev, uint32_t cmd)
     int count = (cmd >> 16) & 0xff;
 
     dev->bci.prim_cmd         = cmd;
-    dev->bci.prim_vert_dwords = 8 - __builtin_popcount(cmd & 0x3f);
+    /* The Savage4 has U1/V1 too, switched off by bits 6 and 7. */
+    if (dev->chip == SAVAGE_4)
+        dev->bci.prim_vert_dwords = 10 - __builtin_popcount(cmd & 0xff);
+    else
+        dev->bci.prim_vert_dwords = 8 - __builtin_popcount(cmd & 0x3f);
     dev->bci.prim_dword       = 0;
     dev->bci.skip_count       = count;
 
@@ -3575,11 +4262,21 @@ static void
 savage_3d_index(savage_t *dev, uint32_t index)
 {
     uint32_t vb   = dev->regs3d[0x3e];
-    uint32_t addr = (vb & ~3) + (index << 5);
-    uint32_t v[8];
+    uint32_t v[10];
+
+    /* Savage4: vertices as the command's skip flags make them. */
+    if (dev->chip == SAVAGE_4) {
+        int      n    = 10 - __builtin_popcount(dev->bci.prim_cmd & 0xff);
+        uint32_t addr = (vb & ~0x1f) + index * (n << 2);
+
+        for (int i = 0; i < n; i++)
+            v[i] = savage_3d_read(dev, vb & 1, addr + (i << 2), 4);
+        savage_3d_vertex(dev, v, dev->bci.prim_cmd);
+        return;
+    }
 
     for (int i = 0; i < 8; i++)
-        v[i] = savage_3d_read(dev, vb & 1, addr + (i << 2), 4);
+        v[i] = savage_3d_read(dev, vb & 1, (vb & ~3) + (index << 5) + (i << 2), 4);
 
     savage_3d_vertex(dev, v, 0);
 }
@@ -3611,6 +4308,12 @@ savage_3d_start_indexed(savage_t *dev, uint32_t cmd)
 
     if (!count)
         return;
+
+    /* Savage4: bits 7:0 are skip flags, every index follows the command. */
+    if (dev->chip == SAVAGE_4) {
+        dev->bci.state = BCI_3DIDX;
+        return;
+    }
 
     savage_3d_index(dev, cmd & 0xffff);
     if (--dev->bci.skip_count > 0)
@@ -3720,7 +4423,13 @@ s3_savage_bci_write(savage_t *dev, uint32_t val)
             break;
 
         case 0x13: /* update the event tag */
-            dev->event_tag = val & 0xffff;
+            /* The Savage4 has two (status word 1 15:0 and 31:16); bit 22
+               picks tag 1, which its Direct3D driver uses to know which
+               of its command DMA buffers the engine is done with. */
+            if ((dev->chip == SAVAGE_4) && (val & 0x400000))
+                dev->event_tag = (dev->event_tag & 0xffff) | ((val & 0xffff) << 16);
+            else
+                dev->event_tag = (dev->event_tag & 0xffff0000) | (val & 0xffff);
             s3_savage_update_shadow(dev);
             break;
 
@@ -3735,6 +4444,14 @@ s3_savage_bci_write(savage_t *dev, uint32_t val)
             break;
 
         case 0x14: /* queued page flip: the registers are already set */
+            /* The Savage4's parser holds the commands after it until the
+               flip is taken at the next frame; this BCI runs them at once,
+               so the Direct3D driver's clear of the old front buffer would
+               show on the screen being scanned. Take the flip now. */
+            if (dev->chip == SAVAGE_4)
+                dev->disp_base = savage_primary_start(dev);
+            break;
+
         case 0x18: /* wait for idle */
             break;
 
@@ -4048,6 +4765,7 @@ s3_savage_reset_regs(savage_t *dev)
         svga->crtc[0x84] = dev->bios_rom.rom[0x43];
         svga->crtc[0x59] = dev->bar1 >> 24;
         dev->pci_regs[0x40] = 0x03;
+        dev->regs3d[S4_DRAW_CTRL1] = 0x05000000; /* dither on, no culling */
     } else {
         /* CR36: 8 MB, bits 7:6 are set by the BIOS memory test. */
         svga->crtc[0x36] = 0x00;
@@ -4081,15 +4799,23 @@ s3_savage_debug_hook(const char *args)
         char     path[512] = "";
 
         if (sscanf(args + 7, "%x %x %511s", &taddr, &descr, path) == 3) {
-            uint32_t save_addr  = dev->regs3d[R3D_TEX_ADDR];
-            uint32_t save_descr = dev->regs3d[R3D_TEX_DESCR];
-            int      w          = 1 << (descr & 0x0f);
-            int      h          = 1 << ((descr >> 8) & 0x0f);
-            FILE    *f          = plat_fopen(path, "wb");
+            /* Savage4: texture 0's address and description registers. */
+            int          ra         = (dev->chip == SAVAGE_4) ? S4_TEX_ADDR0 : R3D_TEX_ADDR;
+            int          rd         = (dev->chip == SAVAGE_4) ? S4_TEX_DESCR : R3D_TEX_DESCR;
+            uint32_t     save_addr  = dev->regs3d[ra];
+            uint32_t     save_descr = dev->regs3d[rd];
+            savage_tex_t t;
+            int          w, h;
+            FILE        *f = plat_fopen(path, "wb");
 
-            dev->regs3d[R3D_TEX_ADDR]  = taddr;
-            dev->regs3d[R3D_TEX_DESCR] = descr;
-            savage_3d_mip_setup(dev);
+            dev->regs3d[ra] = taddr;
+            dev->regs3d[rd] = descr;
+            if (dev->chip == SAVAGE_4)
+                savage4_tex_setup(dev, 0, &t);
+            else
+                savage3d_tex_setup(dev, &t);
+            w = 1 << t.wlog;
+            h = 1 << t.hlog;
             if (f) {
                 uint8_t hdr[54] = { 'B', 'M' };
                 uint32_t size   = 54 + w * h * 4;
@@ -4104,14 +4830,14 @@ s3_savage_debug_hook(const char *args)
                 fwrite(hdr, 1, 54, f);
                 for (int y = h - 1; y >= 0; y--)
                     for (int x = 0; x < w; x++) {
-                        uint32_t raw, c = savage_3d_texel(dev, 0, x, y, &raw);
+                        uint32_t raw, c = savage_3d_texel(dev, &t, 0, x, y, &raw);
 
                         fwrite(&c, 1, 4, f);
                     }
                 fclose(f);
             }
-            dev->regs3d[R3D_TEX_ADDR]  = save_addr;
-            dev->regs3d[R3D_TEX_DESCR] = save_descr;
+            dev->regs3d[ra] = save_addr;
+            dev->regs3d[rd] = save_descr;
             pclog("Savage: texture %08x/%08x (%dx%d) to %s\n", taddr, descr, w, h, path);
         }
         return;
@@ -4147,6 +4873,12 @@ s3_savage_debug_hook(const char *args)
     pclog("Savage 3D: %d triangles, TexAddr %08x TexDescr %08x TexCtrl %08x DrawCtrl %08x ZBufCtrl %08x ZBufOffset %08x DstCtrl %08x FogCtrl %08x\n",
           dev->prim_count, dev->regs3d[0x1a], dev->regs3d[0x1b], dev->regs3d[0x1c], dev->regs3d[0x31],
           dev->regs3d[0x32], dev->regs3d[0x33], dev->regs3d[0x34], dev->regs3d[0x30]);
+    if (dev->chip == SAVAGE_4)
+        pclog("Savage4 3D: DrawLocal %08x TexDescr %08x TexCtrl %08x/%08x TexAddr %08x/%08x TexBlend %08x/%08x ZBufCtrl %08x ZBufOffset %08x DestCtrl %08x DrawCtrl %08x/%08x Stencil %08x VB %08x\n",
+              dev->regs3d[S4_DRAW_LOCAL], dev->regs3d[S4_TEX_DESCR], dev->regs3d[S4_TEX_CTRL0], dev->regs3d[S4_TEX_CTRL0 + 1],
+              dev->regs3d[S4_TEX_ADDR0], dev->regs3d[S4_TEX_ADDR0 + 1], dev->regs3d[S4_TEX_BLEND0], dev->regs3d[S4_TEX_BLEND0 + 1],
+              dev->regs3d[S4_ZBUF_CTRL], dev->regs3d[S4_ZBUF_OFFSET], dev->regs3d[S4_DST_CTRL], dev->regs3d[S4_DRAW_CTRL0],
+              dev->regs3d[S4_DRAW_CTRL1], dev->regs3d[S4_STENCIL], dev->regs3d[0x3e]);
     pclog("Savage overlay: %dx%d at %d,%d from %dx%d fmt %d base %06x stride %d hstep %05x vstep %05x filter %d/%d blend %08x key %08x-%08x adj %08x; IRQ stat %02x enable %02x CR32 %02x line %d\n",
           dev->ov.w, dev->ov.h, dev->ov.x, dev->ov.y, dev->ov.src_w, dev->ov.lines, dev->ov.fmt, dev->ov.base,
           dev->ov.stride, dev->ov.hstep, dev->ov.vstep, dev->ov.hfilter, dev->ov.vfilter, SREG(dev, SS_BLEND),
