@@ -832,8 +832,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   ATT20C504/505 extended registers and TEST. AC'97 `AC97_NO_MASTER` (AD1887; master volume is 04h);
   AD198x "jacks" option (default line out: 72h reads 0004h), JSMT muting, MSPLT. The Olivetti EGC
   is the M24's DEB option (PR 8651).
-  Still open: Headland BIOS-written bank layouts (the BIOSes read CR0's bank bits back), the M7101
-  standby restart of the delayed soft SMI, the AD198x EQ filter and 4:1:1 VMI input (no formula or
+  2026-11-03: the M7101's 77h soft-SMI delay restarts on the 60h-63h standby events, watched only while
+  it counts (I/O and memory traps, `pic_set_irq_callback`, `ACPI_HOOK_RING` from `acpi_gpe_event()`; C8h
+  bit 0 masks them; USB, PCI_REQ/PHOLD, BUS_ACT, DRQ, GPI, NMI, INIT and SMIJ not tracked). AD198x jack
+  pins change at run time (debug_cmd and automation `ac97 jacks <0-3> [codec]` / `ac97 state`,
+  `ac97_codec_set_jacks()`): JS timers (278 ms, 250 on the AD1981A; a low counts at once), JSxST, JSxINT
+  (status only: no Beige controller reads slot 12/6), AD1980 spread (forces LOSEL 0 / HPSEL 1) and
+  down-mix as state only; controllers re-read volumes through `ac97_codec_update`/`_priv`, set beside
+  `ac97_codec` (NULL on the CS5530, which reads them per buffer).
+  Still open: Headland BIOS-written bank layouts (the BIOSes read CR0's bank bits back; under way with
+  the owner's transcribed MA tables), the AD198x EQ filter and 4:1:1 VMI input (no formula or
   layout in the datasheets), PGC SCAN (5Fh, undocumented). Not known yet: M1543C DDMA (73h),
   Mach64 YUV9, Banshee YUV411, P9100 buffer 1, IBTS/XBTS, YMF752 ID, the DEB's BLINK2 rate.
 - Datasheet new devices (2026-11-02/03, section 4 of the same report; details, guest tests and what is
