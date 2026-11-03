@@ -60,6 +60,10 @@ add_library(vid OBJECT
     vid_tv_i2c.c
     vid_vinput.c
 
+    # Video capture cards (Bt848/848A/849A, Fusion 878A)
+    vid_capture.c
+    vid_bt848.c
+
     # CARDS start here
 
     # CGA / Super CGA

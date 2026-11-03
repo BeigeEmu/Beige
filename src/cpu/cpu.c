@@ -602,6 +602,29 @@ SF_FPU_reset(void)
     }
 }
 
+/* Beige: the cores behind CPU_CYRIX3S, by the signature they reset with
+   (VIA C3 Samuel 2 Processor Datasheet v1.12, 3.3.5; VIA C3 in EBGA
+   Datasheet v1.90, 3.3.5): family 6 model 6 the Cyrix III (Samuel), model 7
+   steppings 0-7 the Samuel 2 and 8-F the Ezra, model 8 the Ezra-T. */
+enum {
+    VIA_C3_SAMUEL = 0,
+    VIA_C3_SAMUEL2,
+    VIA_C3_EZRA,
+    VIA_C3_EZRA_T
+};
+
+static int
+via_c3_core(void)
+{
+    const uint32_t sig = cpu_s->cpuid_model;
+
+    if ((sig & 0xff0) == 0x680)
+        return VIA_C3_EZRA_T;
+    if ((sig & 0xff0) == 0x670)
+        return (sig & 0x8) ? VIA_C3_EZRA : VIA_C3_SAMUEL2;
+    return VIA_C3_SAMUEL;
+}
+
 void
 cpu_set(void)
 {
@@ -2018,7 +2041,11 @@ cpu_set(void)
             timing_misaligned = 2;
 
             cpu_features = CPU_FEATURE_RDTSC | CPU_FEATURE_MMX | CPU_FEATURE_MSR | CPU_FEATURE_CR4 | CPU_FEATURE_3DNOW;
-            msr.fcr      = (1 << 7) | (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21);
+            if (via_c3_core() == VIA_C3_SAMUEL)
+                msr.fcr = (1 << 7) | (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21);
+            else /* Beige: the Samuel 2's and the EBGA parts' defaults (Table A-3) */
+                msr.fcr = (1 << 7) | (1 << 9) | (1 << 12) | (1 << 15) | (1 << 16) | (1 << 17) | (1 << 19) |
+                          (1 << 20) | (1 << 21) | (1 << 28) | (1u << 31);
             cpu_CR4_mask = CR4_TSD | CR4_DE | CR4_MCE | CR4_PCE | CR4_PGE;
             /* VME, PVI and PSE are always 0, and setting them is no #GP */
             cpu_CR4_ignore = CR4_VME | CR4_PVI | CR4_PSE;
@@ -2307,6 +2334,40 @@ p6_cpuid_bios_sign(void)
         msr.bbl_cr_dx[3] = (msr.bbl_cr_dx[3] & 0xffffffffULL) | ((uint64_t) msr.bios_update_rev << 32);
     else
         msr.bbl_cr_dx[3] = 0xffffffff00000000ULL;
+}
+
+/* Beige: EBL_CR_POWERON (2Ah) of the Samuel 2 and the Ezras: 31:27 11000b
+   (31:28 1100b and BF_High in 27 on the EBGA parts), LowPowerEn (26) 1, the
+   multiplier in BF (25:22), BSEL (19:18) 01b at 133 MHz and 10b at 100 MHz.
+   The Samuel 2's ratio table (its datasheet, A.2) and the EBGA one agree but
+   for BF 0001b, 0111b and 1110b, and only the EBGA table has BF_High. */
+static uint32_t
+via_c3_ebl_cr_poweron(void)
+{
+    static const double samuel2_bf[16] = { 5.0, 0.0, 4.0, 10.0, 5.5, 3.5, 4.5, 11.0,
+                                           9.0, 7.0, 8.0, 6.0, 12.0, 7.5, 13.0, 6.5 };
+    static const double ebga_bf[32]    = { 5.0, 3.0, 4.0, 10.0, 5.5, 3.5, 4.5, 9.5,
+                                           9.0, 7.0, 8.0, 6.0, 12.0, 7.5, 8.5, 6.5,
+                                           0.0, 11.0, 12.0, 0.0, 13.5, 11.5, 12.5, 10.5,
+                                           13.0, 15.0, 16.0, 14.0, 0.0, 15.5, 0.0, 14.5 };
+    const int     samuel2 = (via_c3_core() == VIA_C3_SAMUEL2);
+    const double *bf      = samuel2 ? samuel2_bf : ebga_bf;
+    const int     n       = samuel2 ? 16 : 32;
+    uint32_t      ret     = 0xc4000000;
+
+    for (int i = 0; i < n; i++) {
+        if (bf[i] == cpu_dmulti) {
+            ret |= ((i & 0x0f) << 22) | ((i & 0x10) << 23);
+            break;
+        }
+    }
+
+    if (cpu_busspeed >= 120000000)
+        ret |= (1 << 18);
+    else if (cpu_busspeed >= 84000000)
+        ret |= (1 << 19);
+
+    return ret;
 }
 
 void
@@ -2995,26 +3056,60 @@ cpu_CPUID(void)
                         EDX |= CPUID_PGE;
                     break;
                 case 0x80000000:
-                    EAX = 0x80000005;
+                    /* Beige: the Samuel 2 and the Ezras add leaf 80000006h
+                       (their datasheets' Table 3-4) */
+                    EAX = (via_c3_core() == VIA_C3_SAMUEL) ? 0x80000005 : 0x80000006;
+                    /* Beige: their reserved registers read 0 here and in
+                       80000001h and 80000005h */
+                    if (via_c3_core() != VIA_C3_SAMUEL)
+                        EBX = ECX = EDX = 0;
                     break;
                 case 0x80000001:
+                    if (via_c3_core() != VIA_C3_SAMUEL)
+                        EBX = ECX = 0;
                     EAX = CPUID;
                     EDX = CPUID_FPU | CPUID_DE | CPUID_TSC | CPUID_MSR | CPUID_MCE | CPUID_MMX | CPUID_MTRR | CPUID_3DNOW;
+                    /* Beige: "if FCR[20]=0 then 3DNow! instructions are not
+                       supported and EDX[31] will be 0" (Samuel 2 and EBGA
+                       datasheets, 3.3.3) */
+                    if ((via_c3_core() != VIA_C3_SAMUEL) && !(msr.fcr & (1 << 20)))
+                        EDX &= ~CPUID_3DNOW;
                     if (cpu_has_feature(CPU_FEATURE_CX8))
                         EDX |= CPUID_CMPXCHG8B;
                     if (msr.fcr & (1 << 7))
                         EDX |= CPUID_PGE;
                     break;
                 case 0x80000002:      /* Processor name string */
-                    EAX = 0x20414956; /* VIA Samuel */
-                    EBX = 0x756d6153;
-                    ECX = 0x00006c65;
+                    EAX = 0x20414956; /* "VIA " */
                     EDX = 0x00000000;
+                    switch (via_c3_core()) {
+                        default:
+                            EBX = 0x756d6153; /* VIA Samuel */
+                            ECX = 0x00006c65;
+                            break;
+                        case VIA_C3_SAMUEL2:
+                            EBX = 0x756d6153; /* VIA Samuel 2 (Samuel 2 datasheet, 3.3.3) */
+                            ECX = 0x32206c65;
+                            break;
+                        case VIA_C3_EZRA:
+                        case VIA_C3_EZRA_T:
+                            EBX = 0x61727a45; /* VIA Ezra (EBGA datasheet, 3.3.3) */
+                            ECX = 0x00000000;
+                            break;
+                    }
                     break;
                 case 0x80000005:      /* Cache information */
+                    if (via_c3_core() != VIA_C3_SAMUEL)
+                        EAX = 0;
                     EBX = 0x08800880; /* TLBs */
                     ECX = 0x40040120; /* L1 data cache */
                     EDX = 0x40040120; /* L1 instruction cache: 64 KB, 4-way (Table 3-5) */
+                    break;
+                case 0x80000006: /* Beige: L2 cache information */
+                    EAX = EBX = ECX = EDX = 0;
+                    /* 64 KB, 4-way, 1 line per tag, 32-byte lines (Table 3-6) */
+                    if (via_c3_core() != VIA_C3_SAMUEL)
+                        ECX = 0x40040120;
                     break;
                 default:
                     EAX = EBX = ECX = EDX = 0;
@@ -3111,8 +3206,12 @@ cpu_ven_reset(void)
             break;
 
         case CPU_CYRIX3S:
-            msr.fcr = (1 << 7) | (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 18) | (1 << 19) |
-                      (1 << 20) | (1 << 21);
+            if (via_c3_core() == VIA_C3_SAMUEL)
+                msr.fcr = (1 << 7) | (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 18) | (1 << 19) |
+                          (1 << 20) | (1 << 21);
+            else /* Beige: the Samuel 2's and the EBGA parts' defaults (Table A-3) */
+                msr.fcr = (1 << 7) | (1 << 9) | (1 << 12) | (1 << 15) | (1 << 16) | (1 << 17) | (1 << 19) |
+                          (1 << 20) | (1 << 21) | (1 << 28) | (1u << 31);
             break;
     }
 }
@@ -3232,6 +3331,10 @@ cpu_RDMSR(void)
                     break;
                 /* EBL_CR_POWERON - Processor Hard Power-On Configuration */
                 case 0x2a:
+                    if (via_c3_core() != VIA_C3_SAMUEL) {
+                        EAX = via_c3_ebl_cr_poweron();
+                        break;
+                    }
                     EAX = 0xc4000000;
                     EDX = 0;
                     if (cpu_dmulti == 3)
@@ -3288,6 +3391,11 @@ cpu_RDMSR(void)
                 case 0x1108:
                     EAX = msr.fcr2 & 0xffffffff;
                     EDX = msr.fcr2 >> 32;
+                    break;
+                /* Beige: BCR2 - Bus Control Register 2 (Samuel 2 datasheet, A.3) */
+                case 0x1147:
+                    if (via_c3_core() == VIA_C3_SAMUEL2)
+                        EAX = msr.bcr2;
                     break;
                 /* ECX & 0: MTRRphysBase0 ... MTRRphysBase7
                    ECX & 1: MTRRphysMask0 ... MTRRphysMask7 */
@@ -4205,6 +4313,14 @@ cpu_WRMSR(void)
                 /* Feature Control Register 3 */
                 case 0x1109:
                     msr.fcr3 = EAX | ((uint64_t) EDX << 32);
+                    break;
+                /* Beige: BCR2 - Bus Control Register 2 (Samuel 2 datasheet,
+                   A.3). Its software clock multiplier (ESOFTBF, CLOCKMUL)
+                   would take effect at the next AUTOHALT; the emulated clock
+                   does not change, so it is only stored. */
+                case 0x1147:
+                    if (via_c3_core() == VIA_C3_SAMUEL2)
+                        msr.bcr2 = EAX;
                     break;
                 /* ECX & 0: MTRRphysBase0 ... MTRRphysBase7
                    ECX & 1: MTRRphysMask0 ... MTRRphysMask7 */

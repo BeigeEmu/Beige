@@ -234,6 +234,10 @@ typedef struct sb_dsp_t {
     /* OPL3-SA switchable DSP version */
     uint8_t   opl3sa_dsp_ver;
 
+    /* Beige: when nonzero, what E1h answers (major << 8 | minor) -- the
+       Yamaha DS-1's SBVER, which changes nothing but the version. */
+    uint16_t  version_override;
+
     /* ESS ES188x IRQ mode */
     uint8_t  es188x_irq_mode;
 

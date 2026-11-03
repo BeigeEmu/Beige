@@ -260,6 +260,7 @@ typedef struct {
     uint64_t fcr3;     /* 0x00000108 (IDT), 0x00001108 (VIA) */
     uint64_t mcr[8];   /* 0x00000110 - 0x00000117 (IDT) */
     uint32_t mcr_ctrl; /* 0x00000120 (IDT) */
+    uint32_t bcr2;     /* Beige: 0x00001147 (VIA C3 Samuel 2) */
 
     /* AMD K5/K6 MSRs */
     uint64_t amd_aar;    /* 0x00000082 - all K5 */
