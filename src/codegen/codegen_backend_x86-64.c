@@ -1370,6 +1370,10 @@ build_link_routine(codeblock_t *block)
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_force_interpreter);
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_override_dynarec);
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_dr_armed);
+    /* Beige: STPCLK# (a P_LVL2/P_LVL3 read) and the F00F bus hang stop the
+       processor in the loop, so neither may run on into a linked block. */
+    lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_stpclk);
+    lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_bus_hung);
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
 
     /*NMI_TAKEABLE(): nmi here, the rest out of line*/
