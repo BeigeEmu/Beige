@@ -295,6 +295,14 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                     val = (old & ~0x10) | (val & 0x10);
             }
             svga->crtc[svga->crtcreg] = val;
+            /* Beige: on the Rage LT Pro the VGA's vertical display end
+               (CR12) is the accelerator's too, CRTC_V_DISP 7:0 (CRTC_V_TOTAL_DISP
+               23:16): its BIOS's mode set writes CR12 and reads it back
+               there to tell a working VGA, and only then turns the
+               accelerator display (CRTC_EXT_DISP_EN) off -- without it,
+               mode 3 after a Windows driver's mode stayed 1024x768. */
+            if (mach64->ragelt && (svga->crtcreg == 0x12))
+                mach64->crtc_v_total_disp = (mach64->crtc_v_total_disp & ~0x00ff0000) | ((uint32_t) val << 16);
 
             if (old != val) {
                 if (svga->crtcreg < 0xe || svga->crtcreg > 0x10) {
@@ -1295,23 +1303,26 @@ mach64_gtb_gp_io_pin(uint32_t gp_io, uint32_t data, uint32_t dir)
     return !(gp_io & dir) || (gp_io & data);
 }
 
-/* Beige: the Rage XL's DDC is on MONID1/MONID2, GPIO_15 and GPIO_16 of
-   LT_GIO (LCD index 7, XL/XC; MONID(3:0) are GPIO(17:14), Controller
-   Specifications table 3-11): data bits 13/14, directions 29/30. MONID1 is
-   the data, MONID2 the clock. GP_IO's pins carry no DDC there. */
+/* Beige: the Rage XL's DDC is on MONID1/MONID2, GPIO_15 and GPIO_16 of LT_GIO
+   (LCD index 7; MONID(3:0) are GPIO(17:14)): data bits 13/14, directions
+   29/30. MONID1 is the data, MONID2 the clock. GP_IO's pins carry no DDC
+   there. The Rage LT Pro card has them the other way round: its BIOS's VBE
+   4F15h starts with GPIO_16 falling while GPIO_15 is high, and clocks GPIO_15.
+   */
 #define RAGEXL_LCD_LT_GIO      7
-#define RAGEXL_LT_GIO_SDA      (1u << 13)
-#define RAGEXL_LT_GIO_SCL      (1u << 14)
-#define RAGEXL_LT_GIO_DIR_SDA  (1u << 29)
-#define RAGEXL_LT_GIO_DIR_SCL  (1u << 30)
+#define RAGEXL_LT_GIO_15       (1u << 13)
+#define RAGEXL_LT_GIO_16       (1u << 14)
+#define RAGEXL_LT_GIO_SDA(m)   ((m)->ragelt ? RAGEXL_LT_GIO_16 : RAGEXL_LT_GIO_15)
+#define RAGEXL_LT_GIO_SCL(m)   ((m)->ragelt ? RAGEXL_LT_GIO_15 : RAGEXL_LT_GIO_16)
 
 static void
 mach64_ragexl_lt_gio_drive(mach64_t *mach64)
 {
     const uint32_t gio = mach64->lcd_regs[RAGEXL_LCD_LT_GIO];
 
-    i2c_gpio_set(mach64->i2c, mach64_gtb_gp_io_pin(gio, RAGEXL_LT_GIO_SCL, RAGEXL_LT_GIO_DIR_SCL),
-                 mach64_gtb_gp_io_pin(gio, RAGEXL_LT_GIO_SDA, RAGEXL_LT_GIO_DIR_SDA));
+    /* A pin's direction bit is its data bit's plus 16. */
+    i2c_gpio_set(mach64->i2c, mach64_gtb_gp_io_pin(gio, RAGEXL_LT_GIO_SCL(mach64), RAGEXL_LT_GIO_SCL(mach64) << 16),
+                 mach64_gtb_gp_io_pin(gio, RAGEXL_LT_GIO_SDA(mach64), RAGEXL_LT_GIO_SDA(mach64) << 16));
 }
 
 static void
@@ -1438,6 +1449,69 @@ mach64_update_dpms(mach64_t *mach64)
     svga->dpms = !!(mach64->crtc_gen_cntl & 0x0c) || (mach64->ragelt && mach64_lt_pm_status(mach64));
 }
 
+/*
+ * Beige: the Rage LT Pro's hardware I2C engine, I2C_CNTL_0 (block 0 0Fh)
+ * and I2C_CNTL_1 (2Fh). The registers are known ("Hardware Assisted
+ * I2C", 2-8) but not their bits; these are as ATI's Win9x driver
+ * (ATI2VXAE.VXD 4.12.2632) uses them, a byte at a time:
+ *   I2C_CNTL_0  3:0  status: 0 DONE, 1 NACK, 2 and 3 errors (written as
+ *                    0 to clear); 4 a reset, self-clearing; 5 set before
+ *                    each transfer; 8 START, 9 STOP, 10 GO (reads 1 while
+ *                    busy), 11 RECEIVE; 31:16 the prescaler.
+ *   I2C_CNTL_1  7:0  the data byte, sent or received; 15:8 the byte count
+ *                    (1); 20 enable; 31:24 the time limit.
+ * A transfer with START sends the address byte; one with RECEIVE reads a
+ * byte. The engine is on the card's DDC bus (the monitor's EDID at A0h);
+ * a transfer completes at once.
+ */
+#define RAGELT_I2C_DONE    0x01
+#define RAGELT_I2C_NACK    0x02
+#define RAGELT_I2C_RESET   0x10
+#define RAGELT_I2C_START   0x01 /* I2C_CNTL_0 byte 1 */
+#define RAGELT_I2C_STOP    0x02
+#define RAGELT_I2C_GO      0x04
+#define RAGELT_I2C_RECEIVE 0x08
+
+static void
+mach64_ragelt_i2c(mach64_t *mach64, uint32_t reg)
+{
+    void   *bus = i2c_gpio_get_bus(mach64->i2c);
+    uint8_t cmd = mach64->gtb_regs[0x3d];
+    uint8_t ack = 1;
+
+    if (reg == 0x3c) {
+        if (mach64->gtb_regs[0x3c] & RAGELT_I2C_RESET) {
+            if (mach64->lt_i2c_active)
+                i2c_stop(bus, mach64->lt_i2c_addr >> 1);
+            mach64->lt_i2c_active  = 0;
+            mach64->gtb_regs[0x3c] &= ~(RAGELT_I2C_RESET | 0x0f);
+            mach64->gtb_regs[0x3d] &= ~RAGELT_I2C_GO;
+        }
+        return;
+    }
+    if (!(cmd & RAGELT_I2C_GO))
+        return;
+
+    if (cmd & RAGELT_I2C_RECEIVE) {
+        mach64->gtb_regs[0xbc] = mach64->lt_i2c_active ? i2c_read(bus, mach64->lt_i2c_addr >> 1) : 0xff;
+    } else if (cmd & RAGELT_I2C_START) {
+        if (mach64->lt_i2c_active)
+            i2c_stop(bus, mach64->lt_i2c_addr >> 1);
+        mach64->lt_i2c_addr   = mach64->gtb_regs[0xbc];
+        ack                   = i2c_start(bus, mach64->lt_i2c_addr >> 1, mach64->lt_i2c_addr & 1);
+        mach64->lt_i2c_active = ack;
+    } else
+        ack = mach64->lt_i2c_active && i2c_write(bus, mach64->lt_i2c_addr >> 1, mach64->gtb_regs[0xbc]);
+    if (cmd & RAGELT_I2C_STOP) {
+        if (mach64->lt_i2c_active)
+            i2c_stop(bus, mach64->lt_i2c_addr >> 1);
+        mach64->lt_i2c_active = 0;
+    }
+    mach64_log("Rage LT Pro I2C: cmd %02X data %02X ack %d\n", cmd, mach64->gtb_regs[0xbc], ack);
+    mach64->gtb_regs[0x3c] = (mach64->gtb_regs[0x3c] & ~0x0f) | RAGELT_I2C_DONE | (ack ? 0 : RAGELT_I2C_NACK);
+    mach64->gtb_regs[0x3d] &= ~RAGELT_I2C_GO;
+}
+
 /* The GT-B's own registers in block 0: returns 0 for those of the core. */
 static int
 mach64_gtb_readb(mach64_t *mach64, uint32_t addr, uint8_t *val)
@@ -1465,11 +1539,11 @@ mach64_gtb_readb(mach64_t *mach64, uint32_t addr, uint8_t *val)
 
         if ((mach64->gtb_regs[0xa4] & 0x3f) == RAGEXL_LCD_LT_GIO) {
             /* The pins read back as the DDC lines are. */
-            lcd &= ~(RAGEXL_LT_GIO_SDA | RAGEXL_LT_GIO_SCL);
+            lcd &= ~(RAGEXL_LT_GIO_15 | RAGEXL_LT_GIO_16);
             if (i2c_gpio_get_sda(mach64->i2c))
-                lcd |= RAGEXL_LT_GIO_SDA;
+                lcd |= RAGEXL_LT_GIO_SDA(mach64);
             if (i2c_gpio_get_scl(mach64->i2c))
-                lcd |= RAGEXL_LT_GIO_SCL;
+                lcd |= RAGEXL_LT_GIO_SCL(mach64);
         }
         *val = lcd >> ((addr & 3) * 8);
     } else if (mach64_gtb_latched(reg))
@@ -1497,9 +1571,11 @@ mach64_gtb_writeb(mach64_t *mach64, uint32_t addr, uint8_t val)
             mach64_ragexl_lt_gio_drive(mach64);
         if (mach64->ragelt && ((mach64->gtb_regs[0xa4] & 0x3f) == RAGELT_LCD_POWER_MANAGEMENT))
             mach64_update_dpms(mach64);
-    } else if (mach64_gtb_latched(reg))
+    } else if (mach64_gtb_latched(reg)) {
         mach64->gtb_regs[reg] = val;
-    else
+        if (mach64->ragelt && ((reg == 0x3c) || (reg == 0x3d)))
+            mach64_ragelt_i2c(mach64, reg);
+    } else
         return 0;
     return 1;
 }
