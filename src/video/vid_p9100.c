@@ -27,6 +27,23 @@
  *          (double buffering, whose place in VRAM the data book does not
  *          give) and the video coprocessor are not.
  *
+ *          Beige: the Power 9000, the P9100's predecessor, is the same
+ *          parameter and drawing engine without the SVGA unit, the PCI
+ *          and VL bus logic and the RAMDAC port (p9000_core_*, used by the
+ *          Diamond Viper VLB in vid_oak_oti.c, whose OTI-087X is the VGA).
+ *          What the P9100 data book's list of differences and Weitek's
+ *          Windows NT drivers for both chips tell apart: a 4 MB address
+ *          space (registers at 100000h, the coprocessor at 180000h, the
+ *          frame buffer at 200000h), eight-bit pixels only (no pixel size
+ *          field in sysconfig, an eight-bit plane mask), foreground and
+ *          background registers in place of color[0] and color[1], a
+ *          16x16 pattern held as sixteen-bit rows in pattern[0-7], one
+ *          clipping window for every operation and 16 four-input minterms
+ *          (foreground, background, source, destination) in the raster
+ *          register, the pattern standing in for the source when bit 17
+ *          asks for it. Its 32-bit frame buffer bus gives one CRTC clock
+ *          per doubleword.
+ *
  * Authors: Cacodemon345
  *          Soji Yamakawa (CaptainYS)
  *
@@ -90,6 +107,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/plat_unused.h>
+#include <beige/vid_p9000.h>
 #include "cpu.h"
 
 #define BIOS_VIPER_SE_PCI_PATH "roms/video/weitek/viper_pci_1.05.bin"
@@ -97,8 +115,12 @@
 
 enum {
     P9100_VIPER_SE = 0,
-    P9100_PAPILIO
+    P9100_PAPILIO,
+    P9000_CORE /* Beige */
 };
+
+/* Beige: Power 9000 raster register */
+#define P9000_RASTER_PATTERN 0x20000 /* The pattern is the source of quads */
 
 /* CONFIG[65] */
 #define CFG65_MODESELECT 0x02 /* 1 = VGA emulation mode, 0 = native mode */
@@ -189,6 +211,17 @@ typedef struct p9100_t {
     uint32_t b_w_min;
     uint32_t b_w_max;
     uint32_t pattern[8];
+
+    /* Beige: the native frame buffer and the svga showing it: the P9100's own,
+       or for the Power 9000 VRAM of its own shown through the VGA chip's svga. */
+    uint8_t *fb;
+    uint8_t *fb_changed;
+    svga_t  *disp;
+    uint8_t  p9000;
+    uint8_t  p9000_on;
+    uint32_t p9000_base;
+    uint32_t p9000_window;
+    mem_mapping_t window_mapping;
 } p9100_t;
 
 static video_timings_t timing_p9100_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 10, .read_w = 10, .read_l = 10 };
@@ -1155,6 +1188,10 @@ p9100_swap(uint32_t val, int h, int b, int bit)
 static void
 p9100_update_irq(p9100_t *p9100)
 {
+    /* Beige: the Viper VLB leaves the Power 9000's INTR- unconnected. */
+    if (p9100->p9000)
+        return;
+
     /* Master enable, then the vblank, pick and idle enables. */
     if ((p9100->interrupt_en & 0x40) && (p9100->interrupt & p9100->interrupt_en & 0x15))
         pci_set_irq(p9100->pci_slot, PCI_INTA, &p9100->irq_state);
@@ -1194,6 +1231,10 @@ typedef struct p9100_draw_t {
 static int
 p9100_bytes_pp(const p9100_t *p9100)
 {
+    /* Beige: the Power 9000 draws eight-bit pixels only. */
+    if (p9100->p9000)
+        return 1;
+
     switch ((p9100->sysconfig >> 26) & 7) {
         case 3:
             return 2;
@@ -1228,8 +1269,9 @@ p9100_pitch(const p9100_t *p9100)
 static void
 p9100_draw_setup(const p9100_t *p9100, p9100_draw_t *d, int bytes)
 {
-    uint32_t wmin = bytes ? p9100->b_w_min : p9100->p_w_min;
-    uint32_t wmax = bytes ? p9100->b_w_max : p9100->p_w_max;
+    /* Beige: the Power 9000 has one window, pixels being bytes. */
+    uint32_t wmin = (bytes && !p9100->p9000) ? p9100->b_w_min : p9100->p_w_min;
+    uint32_t wmax = (bytes && !p9100->p9000) ? p9100->b_w_max : p9100->p_w_max;
 
     d->pitch = p9100_pitch(p9100);
     d->bpp   = p9100_bytes_pp(p9100);
@@ -1281,31 +1323,93 @@ p9100_rop(uint8_t m, uint8_t p, uint8_t s, uint8_t d)
     return r;
 }
 
+/* Beige: a frame buffer byte changed. */
+static void
+p9100_fb_dirty(p9100_t *p9100, uint32_t addr)
+{
+    p9100->fb_changed[addr >> 12] = p9100->disp->monitor->mon_changeframecount;
+}
+
+/* Beige: pick mode (draw_mode bit 2, data book 4.5.3): every write is
+   suppressed, and one that falls within the window (the engine has already
+   clipped to it) sets picked in the interrupt register, which the status
+   register's bit 7 copies. */
+static int
+p9100_picked(p9100_t *p9100)
+{
+    if (!(p9100->draw_mode & 0x04))
+        return 0;
+
+    if (!(p9100->interrupt & 0x04)) {
+        p9100->interrupt |= 0x04;
+        p9100_update_irq(p9100);
+    }
+    return 1;
+}
+
 static void
 p9100_write_byte(p9100_t *p9100, uint32_t addr, uint8_t p, uint8_t s, uint8_t pm)
 {
-    svga_t *svga = &p9100->svga;
     uint8_t d;
 
-    /* Beige: pick mode (draw_mode bit 2, data book 4.5.3): every write is
-       suppressed, and one that falls within the window (the engine has
-       already clipped to it) sets picked in the interrupt register, which
-       the status register's bit 7 copies. */
-    if (p9100->draw_mode & 0x04) {
-        if (!(p9100->interrupt & 0x04)) {
-            p9100->interrupt |= 0x04;
-            p9100_update_irq(p9100);
-        }
+    if (p9100_picked(p9100))
         return;
-    }
 
     /* The address bits above the fitted memory are ignored, as for the
        blit source. */
     addr &= p9100->vram_mask;
 
-    d                             = svga->vram[addr];
-    svga->vram[addr]              = (p9100_rop(p9100->raster, p, s, d) & pm) | (d & ~pm);
-    svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
+    d               = p9100->fb[addr];
+    p9100->fb[addr] = (p9100_rop(p9100->raster, p, s, d) & pm) | (d & ~pm);
+    p9100_fb_dirty(p9100, addr);
+}
+
+/* Beige: Power 9000 minterm bit (foreground << 3 | background << 2 | source << 1 |
+   destination) gives the result. Weitek's drivers use the masks F = FF00h,
+   B = F0F0h, S = CCCCh and D = AAAAh. */
+static uint8_t
+p9000_rop(uint16_t m, uint8_t f, uint8_t b, uint8_t s, uint8_t d)
+{
+    uint8_t r = 0;
+
+    for (int i = 0; i < 16; i++) {
+        if (m & (1 << i))
+            r |= ((i & 8) ? f : ~f) & ((i & 4) ? b : ~b) & ((i & 2) ? s : ~s) & ((i & 1) ? d : ~d);
+    }
+    return r;
+}
+
+/* Beige: one Power 9000 pixel, the foreground and background coming from
+   their registers and the plane mask being eight bits. */
+static void
+p9000_write_byte(p9100_t *p9100, uint32_t addr, uint8_t s)
+{
+    uint8_t pm = p9100->pmask;
+    uint8_t d;
+
+    if (p9100_picked(p9100))
+        return;
+
+    addr &= p9100->vram_mask;
+
+    d               = p9100->fb[addr];
+    p9100->fb[addr] = (p9000_rop(p9100->raster, p9100->color[0], p9100->color[1], s, d) & pm) | (d & ~pm);
+    p9100_fb_dirty(p9100, addr);
+}
+
+/* Beige: Power 9000 pattern bit at pixel (x, y). Pattern register n holds row
+   2n in bits 31-16 and row 2n + 1 in bits 15-0, the leftmost pixel in the top
+   bit; the origin is the pixel that pattern bit (0, 0) falls on (the NT driver
+   loads the brush origin as it is, where the P9100 one negates it). */
+static uint8_t
+p9000_pattern(const p9100_t *p9100, int x, int y)
+{
+    int      px  = (x - (int32_t) p9100->pat_originx) & 15;
+    int      py  = (y - (int32_t) p9100->pat_originy) & 15;
+    uint32_t reg = p9100->pattern[py >> 1];
+    uint16_t row = (py & 1) ? (reg & 0xffff) : (reg >> 16);
+
+    return (row & (0x8000 >> px)) ? 0xff : 0x00;
 }
 
 /* Pattern colour at pixel (x, y), 0 if a transparent pattern leaves the
@@ -1360,6 +1464,18 @@ p9100_pixel(p9100_t *p9100, const p9100_draw_t *d, int x, int y, uint32_t src)
     for (int i = 0; i < d->bpp; i++)
         p9100_write_byte(p9100, addr + i, p9100_reg_byte(d, pat, addr, i),
                          p9100_reg_byte(d, src, addr, i), p9100_reg_byte(d, p9100->pmask, addr, i));
+}
+
+/* Beige: one pixel of a quad. The P9100's source is color[1]; the Power 9000
+   has no source but the pattern, all ones unless the raster asks for it. */
+static void
+p9100_quad_pixel(p9100_t *p9100, const p9100_draw_t *d, int x, int y)
+{
+    if (p9100->p9000)
+        p9000_write_byte(p9100, (y * d->pitch) + x,
+                         (p9100->raster & P9000_RASTER_PATTERN) ? p9000_pattern(p9100, x, y) : 0xff);
+    else
+        p9100_pixel(p9100, d, x, y, p9100->color[1]);
 }
 
 #define P9100_MAX_LINES 8192
@@ -1563,7 +1679,7 @@ p9100_cmd_quad(p9100_t *p9100)
         if (xe > d.xmax)
             xe = d.xmax;
         for (int x = xs; x <= xe; x++)
-            p9100_pixel(p9100, &d, x, y, p9100->color[1]);
+            p9100_quad_pixel(p9100, &d, x, y);
     }
 }
 
@@ -1616,10 +1732,14 @@ p9100_cmd_blit(p9100_t *p9100)
 
             if ((tx < d.xmin) || (tx > d.xmax))
                 continue;
+            if (p9100->p9000) {
+                p9000_write_byte(p9100, addr, p9100->fb[src]);
+                continue;
+            }
             if (pat && !p9100_pattern(p9100, tx / d.bpp, ty, &pcol))
                 continue;
 
-            p9100_write_byte(p9100, addr, p9100_reg_byte(&d, pcol, addr - i, i), p9100->svga.vram[src],
+            p9100_write_byte(p9100, addr, p9100_reg_byte(&d, pcol, addr - i, i), p9100->fb[src],
                              p9100_reg_byte(&d, p9100->pmask, addr - i, i));
         }
     }
@@ -1642,7 +1762,10 @@ p9100_cmd_pixel8(p9100_t *p9100, uint32_t val)
         uint32_t pcol = p9100->color[0];
         int      i    = (x >= 0) ? (x % d.bpp) : 0;
 
-        if (!p9100_clipped(&d, x, y) && p9100_pattern(p9100, x / d.bpp, y, &pcol))
+        if (p9100->p9000) {
+            if (!p9100_clipped(&d, x, y))
+                p9000_write_byte(p9100, addr, val >> (24 - (b << 3)));
+        } else if (!p9100_clipped(&d, x, y) && p9100_pattern(p9100, x / d.bpp, y, &pcol))
             p9100_write_byte(p9100, addr, p9100_reg_byte(&d, pcol, addr - i, i), val >> (24 - (b << 3)),
                              p9100_reg_byte(&d, p9100->pmask, addr - i, i));
 
@@ -1673,7 +1796,12 @@ p9100_cmd_pixel1(p9100_t *p9100, uint32_t val, int count)
         int x   = p9100->x[1];
         int y   = p9100->y[1];
 
-        if ((bit || !(p9100->raster & RASTER_PIX1_TRANSP)) && !p9100_clipped(&d, x, y) &&
+        /* Beige: on the Power 9000 the bit is the source, the minterms
+           doing the rest (bit 15 is one of them). */
+        if (p9100->p9000) {
+            if (!p9100_clipped(&d, x, y))
+                p9000_write_byte(p9100, (y * d.pitch) + x, bit ? 0xff : 0x00);
+        } else if ((bit || !(p9100->raster & RASTER_PIX1_TRANSP)) && !p9100_clipped(&d, x, y) &&
             !p9100_clipped(&db, x * d.bpp, y) && !p9100_clipped(&db, (x * d.bpp) + d.bpp - 1, y))
             p9100_pixel(p9100, &d, x, y, p9100->color[bit]);
 
@@ -1818,6 +1946,10 @@ p9100_param_read(p9100_t *p9100, int idx)
 static uint32_t *
 p9100_draw_reg(p9100_t *p9100, int idx)
 {
+    /* Beige: the Power 9000 has neither color[2]/color[3] nor the byte window. */
+    if (p9100->p9000 && ((idx == 0x0e) || (idx == 0x0f) || (idx == 0x28) || (idx == 0x29)))
+        return NULL;
+
     switch (idx) {
         case 0x00:
             return &p9100->color[0];
@@ -1854,10 +1986,20 @@ p9100_draw_reg(p9100_t *p9100, int idx)
     }
 }
 
+/* Beige: the native timing generator drives the display. */
+static int
+p9100_native_shown(const p9100_t *p9100)
+{
+    if (p9100->p9000)
+        return p9100->p9000_on;
+
+    return !(p9100->config65 & CFG65_MODESELECT);
+}
+
 static uint32_t
 p9100_video_read(p9100_t *p9100, int idx)
 {
-    svga_t *svga = &p9100->svga;
+    svga_t *svga = p9100->disp;
 
     switch (idx) {
         case 0x01: {
@@ -1874,7 +2016,7 @@ p9100_video_read(p9100_t *p9100, int idx)
         }
         case 0x07:
             /* The svga line counter starts at the end of vertical blanking. */
-            if (!(p9100->config65 & CFG65_MODESELECT) && p9100->video_regs[0x08])
+            if (p9100_native_shown(p9100) && p9100->video_regs[0x08])
                 return (svga->vc + p9100->video_regs[0x0a]) % (p9100->video_regs[0x08] & 0xfff);
             return svga->vc & 0xfff;
         default:
@@ -1897,8 +2039,9 @@ p9100_reg_read(p9100_t *p9100, uint32_t addr)
     if (addr < 0x0080) {
         switch (idx) {
             case 0x01:
-                /* Bits 2-0 are the chip version. */
-                ret = (p9100->sysconfig & ~0x07) | 0x02;
+                /* Bits 2-0 are the chip version (Beige: taken as 0 on the
+                   Power 9000, whose data book is not at hand). */
+                ret = (p9100->sysconfig & ~0x07) | (p9100->p9000 ? 0x00 : 0x02);
                 break;
             case 0x02:
                 ret = p9100->interrupt | 0x2a;
@@ -1926,6 +2069,10 @@ p9100_reg_read(p9100_t *p9100, uint32_t addr)
             ret = p9100->vram_regs[idx];
     } else if (addr < 0x0400) {
         uint8_t rs = (addr >> 2) & 0x07;
+
+        /* Beige: the Viper VLB's RAMDAC is on the VGA ports, not on the Power 9000. */
+        if (p9100->p9000)
+            return 0;
 
         /* RS 0-3 are the VGA DAC ports 3C8, 3C9, 3C6 and 3C7. */
         ret = ibm_rgb528_ramdac_in(0x03c6 + ((rs + 2) & 3), !!(rs & 4), svga->ramdac, svga);
@@ -1977,7 +2124,7 @@ p9100_reg_read(p9100_t *p9100, uint32_t addr)
 static void
 p9100_reg_write(p9100_t *p9100, uint32_t addr, uint32_t val, uint32_t mask)
 {
-    svga_t   *svga = &p9100->svga;
+    svga_t   *svga = p9100->disp;
     uint32_t *reg  = NULL;
     uint8_t   idx  = (addr >> 2) & 0x1f;
 
@@ -2015,7 +2162,7 @@ p9100_reg_write(p9100_t *p9100, uint32_t addr, uint32_t val, uint32_t mask)
                 return;
         }
         *reg = (*reg & ~mask) | (val & mask);
-        if (idx == 0x01)
+        if ((idx == 0x01) && (!p9100->p9000 || p9100->p9000_on))
             svga_recalctimings(svga);
         return;
     }
@@ -2023,7 +2170,7 @@ p9100_reg_write(p9100_t *p9100, uint32_t addr, uint32_t val, uint32_t mask)
     if ((addr >= 0x0100) && (addr < 0x0180)) {
         reg  = &p9100->video_regs[idx];
         *reg = (*reg & ~mask) | (val & mask);
-        if (!(p9100->config65 & CFG65_MODESELECT))
+        if (p9100_native_shown(p9100))
             svga_recalctimings(svga);
         return;
     }
@@ -2036,6 +2183,10 @@ p9100_reg_write(p9100_t *p9100, uint32_t addr, uint32_t val, uint32_t mask)
         /* The RAMDAC hangs off frame buffer data bits 23-16. */
         uint8_t rs = (addr >> 2) & 0x07;
         uint8_t dat;
+
+        /* Beige: not on the Viper VLB's Power 9000. */
+        if (p9100->p9000)
+            return;
 
         if (mask & 0x00ff0000)
             dat = val >> 16;
@@ -2078,6 +2229,10 @@ p9100_reg_write(p9100_t *p9100, uint32_t addr, uint32_t val, uint32_t mask)
         reg = p9100_draw_reg(p9100, i);
         if (reg)
             *reg = (*reg & ~mask) | (val & mask);
+        /* Beige: the Power 9000's window registers keep 13 bits a coordinate
+           (Weitek's NT driver finds the chip by reading back 1FFF1FFFh). */
+        if (p9100->p9000 && ((i == 0x08) || (i == 0x09)))
+            *reg &= 0x1fff1fff;
     } else if ((addr & 0x7f00) == 0x3000) {
         /* Device coordinates, window relative ones offset by w_off. */
         int32_t ox = 0;
@@ -2126,6 +2281,17 @@ p9100_fb_offset(const p9100_t *p9100, uint32_t addr)
     uint32_t col;
     uint32_t row;
 
+    /* Beige: the Power 9000's mem_config 2 is two banks interleaved by
+       doubleword, 0 and 1 a single bank (Weitek's NT driver sizes a Viper so:
+       with one bank fitted, the odd doublewords of the first are missing). */
+    if (p9100->p9000) {
+        if (((p9100->vram_regs[0x01] & 0x03) != 0x02) || (p9100->vram_size > 0x100000))
+            return addr & p9100->vram_mask;
+        if (addr & 0x04)
+            return -1;
+        return (((addr >> 1) & ~3) | (addr & 3)) & p9100->vram_mask;
+    }
+
     switch (cfg) {
         case 0x4:
             banks = 1;
@@ -2166,32 +2332,79 @@ p9100_fb_offset(const p9100_t *p9100, uint32_t addr)
 static uint32_t
 p9100_fb_readl(p9100_t *p9100, uint32_t addr)
 {
-    svga_t  *svga = &p9100->svga;
-    int32_t  off  = p9100_fb_offset(p9100, addr & 0x7ffffc);
+    int32_t  off = p9100_fb_offset(p9100, addr & 0x7ffffc);
     uint32_t val;
 
     /* An empty bank leaves the bus to the power-up pull-ups. */
     if (off < 0)
-        val = PU_CONFIG_DEFAULT;
+        val = p9100->p9000 ? 0xffffffff : PU_CONFIG_DEFAULT;
     else
-        val = p9100_bswap(*(uint32_t *) &svga->vram[off]);
+        val = p9100_bswap(*(uint32_t *) &p9100->fb[off]);
     return p9100_swap(val, !!(p9100->sysconfig & 0x2000), !!(p9100->sysconfig & 0x1000), !!(p9100->sysconfig & 0x0800));
 }
 
 static void
 p9100_fb_writel(p9100_t *p9100, uint32_t addr, uint32_t val, uint32_t mask)
 {
-    svga_t  *svga = &p9100->svga;
-    int32_t  off  = p9100_fb_offset(p9100, addr & 0x7ffffc);
+    int32_t  off = p9100_fb_offset(p9100, addr & 0x7ffffc);
     uint32_t old;
 
     if (off < 0)
         return;
     val  = p9100_bswap(p9100_swap(val, !!(p9100->sysconfig & 0x2000), !!(p9100->sysconfig & 0x1000), !!(p9100->sysconfig & 0x0800)));
     mask = p9100_bswap(p9100_swap(mask, !!(p9100->sysconfig & 0x2000), !!(p9100->sysconfig & 0x1000), 0));
-    old  = *(uint32_t *) &svga->vram[off];
-    *(uint32_t *) &svga->vram[off] = (old & ~mask) | (val & mask);
-    svga->changedvram[off >> 12]   = svga->monitor->mon_changeframecount;
+    old  = *(uint32_t *) &p9100->fb[off];
+    *(uint32_t *) &p9100->fb[off] = (old & ~mask) | (val & mask);
+    p9100_fb_dirty(p9100, off);
+}
+
+/* Beige: the Power 9000's 4 MB: nothing in the first megabyte, the
+   registers in the second (the coprocessor in its upper half, address bits
+   18-16 swapping halfwords, bytes and bits as on the P9100), the frame buffer
+   in the upper two. Returns the P9100 register address, or -1. */
+static int32_t
+p9000_reg_addr(uint32_t addr)
+{
+    uint32_t r = addr & 0xfffff;
+
+    /* The bits between the register offset and the swap bits are not decoded:
+       the Viper VLB's BIOS polls the status register at 18C000h. */
+    if (r & 0x80000)
+        return 0x2000 | (r & 0x1fff);
+    return r & 0x03ff;
+}
+
+static uint32_t
+p9000_native_readl(p9100_t *p9100, uint32_t addr)
+{
+    int32_t reg;
+
+    if (addr & 0x200000)
+        return p9100_fb_readl(p9100, addr & 0x1fffff);
+
+    reg = p9000_reg_addr(addr);
+    if (!(addr & 0x100000) || (reg < 0))
+        return 0xffffffff;
+
+    return p9100_swap(p9100_reg_read(p9100, reg), !!(addr & 0x40000), !!(addr & 0x20000), !!(addr & 0x10000));
+}
+
+static void
+p9000_native_writel(p9100_t *p9100, uint32_t addr, uint32_t val, uint32_t mask)
+{
+    int32_t reg;
+
+    if (addr & 0x200000) {
+        p9100_fb_writel(p9100, addr & 0x1fffff, val, mask);
+        return;
+    }
+
+    reg = p9000_reg_addr(addr);
+    if (!(addr & 0x100000) || (reg < 0))
+        return;
+
+    p9100_reg_write(p9100, reg, p9100_swap(val, !!(addr & 0x40000), !!(addr & 0x20000), !!(addr & 0x10000)),
+                    p9100_swap(mask, !!(addr & 0x40000), !!(addr & 0x20000), 0));
 }
 
 /* Native accesses arrive here as a 32-bit lane: the offset within the
@@ -2202,6 +2415,9 @@ p9100_native_readl(p9100_t *p9100, uint32_t addr, int indirect)
     int h;
     int b;
     int bit;
+
+    if (p9100->p9000)
+        return p9000_native_readl(p9100, addr);
 
     if (indirect) {
         if (!(p9100->config65 & CFG65_NA_SELECT)) {
@@ -2229,6 +2445,11 @@ p9100_native_writel(p9100_t *p9100, uint32_t addr, uint32_t val, uint32_t mask, 
     int h;
     int b;
     int bit;
+
+    if (p9100->p9000) {
+        p9000_native_writel(p9100, addr, val, mask);
+        return;
+    }
 
     if (indirect) {
         if (!(p9100->config65 & CFG65_NA_SELECT)) {
@@ -2676,6 +2897,10 @@ p9100_init(const device_t *info)
               NULL,
               NULL);
 
+    p9100->fb         = svga->vram;
+    p9100->fb_changed = svga->changedvram;
+    p9100->disp       = svga;
+
     svga->ramdac    = device_add(&ibm_rgb525_ramdac_device);
     svga->clock_gen = svga->ramdac;
     svga->getclock  = ibm_rgb528_getclock;
@@ -2767,6 +2992,347 @@ p9100_force_redraw(void *priv)
     p9100_t *p9100 = (p9100_t *) priv;
 
     p9100->svga.fullchange = p9100->svga.monitor->mon_changeframecount;
+}
+
+/* Beige: the Power 9000 core, for a card that puts a VGA chip beside it. */
+static uint8_t
+p9000_mem_read(uint32_t addr, void *priv)
+{
+    return p9100_native_read_n((p9100_t *) priv, addr & 0x3fffff, 1, 0);
+}
+
+static uint16_t
+p9000_mem_readw(uint32_t addr, void *priv)
+{
+    return p9100_native_read_n((p9100_t *) priv, addr & 0x3fffff, 2, 0);
+}
+
+static uint32_t
+p9000_mem_readl(uint32_t addr, void *priv)
+{
+    return p9100_native_read_n((p9100_t *) priv, addr & 0x3fffff, 4, 0);
+}
+
+static void
+p9000_mem_write(uint32_t addr, uint8_t val, void *priv)
+{
+    p9100_native_write_n((p9100_t *) priv, addr & 0x3fffff, val, 1, 0);
+}
+
+static void
+p9000_mem_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    p9100_native_write_n((p9100_t *) priv, addr & 0x3fffff, val, 2, 0);
+}
+
+static void
+p9000_mem_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    p9100_native_write_n((p9100_t *) priv, addr & 0x3fffff, val, 4, 0);
+}
+
+/* A 64 KB window of the Power 9000's space at A0000h. */
+static uint8_t
+p9000_win_read(uint32_t addr, void *priv)
+{
+    const p9100_t *p9000 = (p9100_t *) priv;
+
+    return p9000_mem_read(p9000->p9000_window | (addr & 0xffff), priv);
+}
+
+static uint16_t
+p9000_win_readw(uint32_t addr, void *priv)
+{
+    const p9100_t *p9000 = (p9100_t *) priv;
+
+    return p9000_mem_readw(p9000->p9000_window | (addr & 0xffff), priv);
+}
+
+static uint32_t
+p9000_win_readl(uint32_t addr, void *priv)
+{
+    const p9100_t *p9000 = (p9100_t *) priv;
+
+    return p9000_mem_readl(p9000->p9000_window | (addr & 0xffff), priv);
+}
+
+static void
+p9000_win_write(uint32_t addr, uint8_t val, void *priv)
+{
+    const p9100_t *p9000 = (p9100_t *) priv;
+
+    p9000_mem_write(p9000->p9000_window | (addr & 0xffff), val, priv);
+}
+
+static void
+p9000_win_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    const p9100_t *p9000 = (p9100_t *) priv;
+
+    p9000_mem_writew(p9000->p9000_window | (addr & 0xffff), val, priv);
+}
+
+static void
+p9000_win_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    const p9100_t *p9000 = (p9100_t *) priv;
+
+    p9000_mem_writel(p9000->p9000_window | (addr & 0xffff), val, priv);
+}
+
+void *
+p9000_core_init(svga_t *disp, uint32_t vram_size)
+{
+    p9100_t *p9000 = calloc(1, sizeof(p9100_t));
+
+    p9000->type       = P9000_CORE;
+    p9000->p9000      = 1;
+    p9000->disp       = disp;
+    p9000->vram_size  = vram_size;
+    p9000->vram_mask  = vram_size - 1;
+    p9000->fb         = calloc(1, vram_size);
+    p9000->fb_changed = calloc(1, (vram_size >> 12) + 1);
+
+    mem_mapping_add(&p9000->native_mapping, 0, 0,
+                    p9000_mem_read, p9000_mem_readw, p9000_mem_readl,
+                    p9000_mem_write, p9000_mem_writew, p9000_mem_writel,
+                    NULL, MEM_MAPPING_EXTERNAL, p9000);
+    mem_mapping_disable(&p9000->native_mapping);
+    mem_mapping_add(&p9000->window_mapping, 0, 0,
+                    p9000_win_read, p9000_win_readw, p9000_win_readl,
+                    p9000_win_write, p9000_win_writew, p9000_win_writel,
+                    NULL, MEM_MAPPING_EXTERNAL, p9000);
+    mem_mapping_disable(&p9000->window_mapping);
+
+    /* Drawing engine idle, window and plane mask open. */
+    p9000->interrupt = 0x01;
+    p9000->pmask     = 0xff;
+    p9000->p_w_max   = p9100_window_reg(0x1fff, 0x1fff);
+    p9000->raster    = 0xcccc;
+
+    return p9000;
+}
+
+void
+p9000_core_close(void *priv)
+{
+    p9100_t *p9000 = (p9100_t *) priv;
+
+    free(p9000->fb);
+    free(p9000->fb_changed);
+    free(p9000);
+}
+
+/* The 4 MB the card decodes for it, at base, or none. */
+void
+p9000_core_set_base(void *priv, uint32_t base)
+{
+    p9100_t *p9000 = (p9100_t *) priv;
+
+    if (base == p9000->p9000_base)
+        return;
+
+    p9000->p9000_base = base;
+    if (base)
+        mem_mapping_set_addr(&p9000->native_mapping, base, 0x400000);
+    else
+        mem_mapping_disable(&p9000->native_mapping);
+}
+
+/* The 64 KB of its space at offset shown at A0000h, over the VGA's memory, or
+   none (offset 0: the first megabyte holds nothing of the Power 9000's). */
+void
+p9000_core_set_window(void *priv, uint32_t offset)
+{
+    p9100_t *p9000 = (p9100_t *) priv;
+
+    p9000->p9000_window = offset & 0x3f0000;
+    if (p9000->p9000_window)
+        mem_mapping_set_addr(&p9000->window_mapping, 0xa0000, 0x10000);
+    else
+        mem_mapping_disable(&p9000->window_mapping);
+}
+
+/* Whether the card shows the Power 9000's video rather than the VGA's. */
+void
+p9000_core_set_shown(void *priv, int shown)
+{
+    p9100_t *p9000 = (p9100_t *) priv;
+
+    p9000->p9000_on = !!shown;
+}
+
+int
+p9000_core_shown(void *priv)
+{
+    const p9100_t *p9000 = (p9100_t *) priv;
+
+    return p9000->p9000_on;
+}
+
+void
+p9000_core_vblank(void *priv)
+{
+    p9100_t *p9000 = (p9100_t *) priv;
+
+    p9000->interrupt |= 0x10;
+}
+
+static int
+p9000_render_start(svga_t *svga, const p9100_t *p9000, uint32_t bytes, uint32_t **p)
+{
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return 0;
+
+    if (!svga->fullchange) {
+        uint32_t first = svga->memaddr >> 12;
+        uint32_t last  = (svga->memaddr + bytes) >> 12;
+        int      dirty = 0;
+
+        for (uint32_t i = first; i <= last; i++) {
+            if (p9000->fb_changed[i & (p9000->vram_mask >> 12)]) {
+                dirty = 1;
+                break;
+            }
+        }
+        if (!dirty) {
+            svga->memaddr = (svga->memaddr + bytes) & p9000->vram_mask;
+            return 0;
+        }
+    }
+
+    *p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+
+    if (svga->firstline_draw == 2000)
+        svga->firstline_draw = svga->displine;
+    svga->lastline_draw = svga->displine;
+    return 1;
+}
+
+/* The frame buffer scanned linearly, the Bt485 making the pixels. */
+static void
+p9000_render(svga_t *svga)
+{
+    const p9100_t *p9000 = (p9100_t *) svga->local;
+    const uint8_t *fb    = p9000->fb;
+    uint32_t       mask  = p9000->vram_mask;
+    uint32_t       addr  = svga->memaddr;
+    uint32_t      *p;
+
+    switch (svga->bpp) {
+        case 15:
+        case 16:
+            if (!p9000_render_start(svga, p9000, svga->hdisp << 1, &p))
+                return;
+            for (int x = 0; x < svga->hdisp; x++) {
+                p[x] = svga->conv_16to32(svga, fb[addr] | (fb[(addr + 1) & mask] << 8), svga->bpp);
+                addr = (addr + 2) & mask;
+            }
+            break;
+        case 32:
+            if (!p9000_render_start(svga, p9000, svga->hdisp << 2, &p))
+                return;
+            for (int x = 0; x < svga->hdisp; x++) {
+                p[x] = svga_lookup_lut_ram(svga, fb[addr] | (fb[(addr + 1) & mask] << 8) | (fb[(addr + 2) & mask] << 16));
+                addr = (addr + 4) & mask;
+            }
+            break;
+        default:
+            if (!p9000_render_start(svga, p9000, svga->hdisp, &p))
+                return;
+            for (int x = 0; x < svga->hdisp; x++) {
+                p[x] = svga->map8[fb[addr] & svga->dac_mask];
+                addr = (addr + 1) & mask;
+            }
+            break;
+    }
+    svga->memaddr = addr;
+}
+
+/* The native timing in place of the VGA's, while the card shows the Power
+   9000; pixclock is the dot clock reaching the RAMDAC. The CRTC counts
+   doublewords, so it runs at a quarter of the dot clock at eight bits a
+   pixel (the Bt485's 4:1 multiplexing), half of it at 16 and all of it at
+   32. Returns 0 while the VGA is shown. */
+int
+p9000_core_recalctimings(void *priv, svga_t *svga, double pixclock)
+{
+    p9100_t        *p9000  = (p9100_t *) priv;
+    const uint32_t *v      = p9000->video_regs;
+    int             htotal = (v[0x02] & 0xfff) + 1;
+    int             hdisp  = (v[0x05] & 0xfff) - (v[0x04] & 0xfff);
+    int             vtotal = v[0x08] & 0xfff;
+    int             vdisp  = (v[0x0b] & 0xfff) - (v[0x0a] & 0xfff);
+    int             bpp;
+    double          freq;
+
+    if (!p9000->p9000_on)
+        return 0;
+
+    switch (svga->bpp) {
+        case 15:
+        case 16:
+            bpp = 2;
+            break;
+        case 32:
+            bpp = 4;
+            break;
+        default:
+            svga->bpp  = 8;
+            svga->map8 = svga->pallook;
+            bpp        = 1;
+            break;
+    }
+
+    if (pixclock < 1000000.0)
+        pixclock = 25175000.0;
+    freq = (pixclock * bpp) / 4.0;
+
+    svga->local          = p9000;
+    svga->hoverride      = 1;
+    svga->clock          = (cpuclock * (double) (1ULL << 32)) / freq;
+    svga->char_width     = 1;
+    svga->dots_per_clock = 1;
+    svga->htotal         = htotal;
+    svga->hdisp_time     = hdisp;
+    svga->hdisp          = (hdisp * 4) / bpp;
+    svga->vtotal         = vtotal;
+    svga->dispend        = vdisp;
+    svga->vblankstart    = vdisp;
+    svga->vsyncstart     = vdisp;
+    svga->split          = 0xffffff;
+
+    svga->rowoffset         = p9100_pitch(p9000);
+    svga->adv_flags        |= FLAG_NO_SHIFT3;
+    svga->memaddr_latch     = 0;
+    svga->rowcount          = 0;
+    svga->linedbl           = 0;
+    svga->lowres            = 0;
+    svga->interlace         = 0;
+    svga->vram_display_mask = p9000->vram_mask;
+
+    svga->monitor->mon_overscan_x = 16;
+    svga->monitor->mon_overscan_y = 16;
+
+    p9100_log("P9000 %ix%i, %i bytes per pixel, pitch %i, total %ix%i, %f MHz\n",
+              svga->hdisp, vdisp, bpp, svga->rowoffset, htotal, vtotal, pixclock / 1000000.0);
+
+    if (!(v[0x0e] & 0x20) || (hdisp <= 0) || (vdisp <= 0) || (vtotal <= vdisp)) {
+        svga->render = svga_render_blank;
+        if ((hdisp <= 0) || (vdisp <= 0) || (vtotal <= vdisp)) {
+            /* Not programmed yet, keep the timer sane. */
+            svga->hdisp      = 640;
+            svga->hdisp_time = 160;
+            svga->htotal     = 200;
+            svga->dispend = svga->vblankstart = svga->vsyncstart = 480;
+            svga->vtotal                                         = 525;
+        }
+        return 1;
+    }
+
+    svga->render = p9000_render;
+    return 1;
 }
 
 static const device_config_t p9100_config[] = {

@@ -169,6 +169,7 @@ video_cards[] = {
     { .device = &s3_vision968_vlb_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &tgui9400cxi_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &tgui9440_vlb_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &p9000_viper_vlb_device,                        .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &et4000w32_vlb_device,                          .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &et4000w32i_vlb_device,                         .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &et4000w32p_vlb_device,                         .flags = VIDEO_FLAG_TYPE_NONE      },

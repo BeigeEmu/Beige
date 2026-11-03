@@ -8,6 +8,9 @@
  *
  *          Oak OTI037C/67/077/087 emulation.
  *
+ *          Beige: also the Diamond Viper VLB, an OTI-087X VGA beside a
+ *          Weitek Power 9000 (vid_p9100.c).
+ *
  * Authors: Sarah Walker, <https://pcem-emulator.co.uk/>
  *          Miran Grca, <mgrca8@gmail.com>
  *
@@ -28,6 +31,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/plat_unused.h>
+#include <beige/vid_p9000.h>
 #include "cpu.h"
 
 #define BIOS_037C_PATH        "roms/video/oti/bios.bin"
@@ -49,8 +53,9 @@ enum {
     OTI_077_ACER100T = 6,
     OTI_077_PCS44C   = 7,
     OTI_077_PB400    = 8,
-    OTI_087_VLB      = 9, /* Beige */
-    OTI_087_ISA      = 10 /* Beige */
+    OTI_087_VLB      = 9,  /* Beige */
+    OTI_087_ISA      = 10, /* Beige */
+    OTI_087_VIPER    = 11  /* Beige: Diamond Viper VLB */
 };
 
 typedef struct {
@@ -79,6 +84,11 @@ typedef struct {
     uint32_t      linear_base;
     uint32_t      linear_size;
     mem_mapping_t linear_mapping;
+
+    /* Beige: Diamond Viper VLB */
+    void   *p9000;
+    uint8_t viper_ctl;
+    uint8_t viper_page;
 } oti_t;
 
 static video_timings_t timing_oti = { .type = VIDEO_ISA, .write_b = 6, .write_w = 8, .write_l = 16, .read_b = 6, .read_w = 8, .read_l = 16 };
@@ -516,6 +526,65 @@ static const float oti087_clocks[16] = {
 static void    oti087_out(uint16_t addr, uint8_t val, void *priv);
 static uint8_t oti087_in(uint16_t addr, void *priv);
 
+/*
+ * Beige: Diamond Viper VLB. The OTI-087X, with 256 KB of DRAM, is the VGA; beside it are a
+ * Weitek Power 9000 with 1 or 2 MB of VRAM, a Bt485 RAMDAC whose VGA port takes the
+ * OTI-087X's pixels and whose 32-bit pixel port the Power 9000's, and an ICD2061A clock
+ * synthesizer: its clock selects and serial clock/data lines are the miscellaneous output
+ * register's clock select bits (3C2h bits 3-2), so it makes the VGA's dot clocks too (REG0
+ * and REG1 power up as 25.175 and 28.322 MHz) and the Power 9000's dot clock is REG2. Board
+ * logic snoops sequencer index 12h, which Weitek's Windows NT miniport (viper.c) programs:
+ * bits 1-0 place the Power 9000's 4 MB (1 = A0000000h, 2 = 20000000h, 3 = 80000000h, 0 =
+ * none), bit 4 shows its video rather than the VGA's, bits 6-5 are the sync polarities
+ * (not modelled). Port 3CDh (from the BIOS, which reaches the Power 9000 only so) shows
+ * a 64 KB page of its space at A0000h over the VGA's memory: bits 5-0 are its address
+ * bits 21-16, the BIOS using 10h (registers), 18h (coprocessor) and 20h-3Fh (frame
+ * buffer); a page in the first megabyte, where the Power 9000 has nothing, leaves the VGA.
+ * The Bt485's RS2 and RS3 are I/O address bits 14 and 15 (43C6h-43C9h, 83C6h-83C9h,
+ * C3C6h-C3C9h). The Power 9000's interrupt line is not connected.
+ */
+#define BIOS_VIPER_VLB_PATH "roms/video/oti/Diamond VIPER VLB (OTI087X) 3.13.bin"
+
+static const uint32_t viper_bases[4] = { 0x00000000, 0xa0000000, 0x20000000, 0x80000000 };
+
+static void
+viper_ctl_write(oti_t *oti, uint8_t val)
+{
+    uint8_t old = oti->viper_ctl;
+
+    oti->viper_ctl = val;
+    p9000_core_set_base(oti->p9000, viper_bases[val & 0x03]);
+    if ((old ^ val) & 0x10) {
+        p9000_core_set_shown(oti->p9000, !!(val & 0x10));
+        oti->svga.fullchange = changeframecount;
+        svga_recalctimings(&oti->svga);
+    }
+}
+
+static void
+viper_dac_out(uint16_t addr, uint8_t val, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    bt48x_ramdac_out(addr, !!(addr & 0x4000), !!(addr & 0x8000), val, oti->svga.ramdac, &oti->svga);
+}
+
+static uint8_t
+viper_dac_in(uint16_t addr, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    return bt48x_ramdac_in(addr, !!(addr & 0x4000), !!(addr & 0x8000), oti->svga.ramdac, &oti->svga);
+}
+
+static void
+viper_vblank_start(svga_t *svga)
+{
+    const oti_t *oti = (oti_t *) svga->priv;
+
+    p9000_core_vblank(oti->p9000);
+}
+
 /* Packed pixel mode: the extended mode selection (21h bits 3-2) is 01b. */
 static int
 oti087_packed(const oti_t *oti)
@@ -754,6 +823,35 @@ oti087_out(uint16_t addr, uint8_t val, void *priv)
         !(svga->miscout & 1))
         addr ^= 0x60;
 
+    /* Beige: Diamond Viper VLB board logic */
+    if (oti->p9000) {
+        switch (addr) {
+            case 0x3c2:
+                svga_out(addr, val, svga);
+                icd2061_write(svga->clock_gen, (val >> 2) & 0x03);
+                svga_recalctimings(svga);
+                return;
+            case 0x3c5:
+                if (svga->seqaddr == 0x12) {
+                    viper_ctl_write(oti, val);
+                    return;
+                }
+                break;
+            case 0x3cd:
+                oti->viper_page = val;
+                p9000_core_set_window(oti->p9000, (val & 0x30) ? ((val & 0x3f) << 16) : 0);
+                return;
+            case 0x3c6:
+            case 0x3c7:
+            case 0x3c8:
+            case 0x3c9:
+                bt48x_ramdac_out(addr, 0, 0, val, svga->ramdac, svga);
+                return;
+            default:
+                break;
+        }
+    }
+
     switch (addr) {
         case 0x3c2:
             svga_out(addr, val, svga);
@@ -830,11 +928,27 @@ oti087_in(uint16_t addr, void *priv)
                 temp = 0x10;
             break;
 
+        case 0x3c5:
+            /* Beige: the Viper VLB's board control register */
+            if (oti->p9000 && (svga->seqaddr == 0x12))
+                temp = oti->viper_ctl;
+            else
+                temp = svga_in(addr, svga);
+            break;
+
+        case 0x3cd:
+            /* Beige: the Viper VLB's Power 9000 page */
+            temp = oti->p9000 ? oti->viper_page : svga_in(addr, svga);
+            break;
+
         case 0x3c6:
         case 0x3c7:
         case 0x3c8:
         case 0x3c9:
-            temp = sc1502x_ramdac_in(addr, oti->ramdac, svga);
+            if (oti->p9000)
+                temp = bt48x_ramdac_in(addr, 0, 0, svga->ramdac, svga);
+            else
+                temp = sc1502x_ramdac_in(addr, oti->ramdac, svga);
             break;
 
         case 0x3cf:
@@ -905,7 +1019,24 @@ oti087_recalctimings(svga_t *svga)
     const oti_t *oti     = (oti_t *) svga->priv;
     int          clk_sel = ((svga->miscout >> 2) & 3) | (oti->regs[0x06] & 0x0c);
 
-    svga->clock = (cpuclock * (double) (1ULL << 32)) / oti087_clocks[clk_sel];
+    if (oti->p9000) {
+        /* Beige: Viper VLB: the ICD2061A makes the dot clock, which the Bt485 may double;
+           the Power 9000 takes the screen over while it is shown. */
+        double   clk  = icd2061_getclock((svga->miscout >> 2) & 3, svga->clock_gen);
+        uint32_t size = 0x40000 << ((oti->regs[0x02] >> 1) & 3);
+
+        bt48x_recalctimings(svga->ramdac, svga);
+        if (svga->clock_multiplier)
+            clk *= 2.0;
+        if (p9000_core_recalctimings(oti->p9000, svga, clk))
+            return;
+
+        svga->hoverride         = 0;
+        svga->adv_flags        &= ~FLAG_NO_SHIFT3;
+        svga->vram_display_mask = MIN(size, oti->vram_size << 10) - 1;
+        svga->clock             = (cpuclock * (double) (1ULL << 32)) / clk;
+    } else
+        svga->clock = (cpuclock * (double) (1ULL << 32)) / oti087_clocks[clk_sel];
 
     svga->memaddr_latch |= (oti->regs[0x17] & 0x07) << 16;
 
@@ -1290,9 +1421,11 @@ oti087_init(oti_t *oti, const device_t *info)
 
     oti->is_087    = 1;
     oti->vlb       = !!(info->flags & DEVICE_VLB);
-    oti->vram_size = device_get_config_int("memory");
+    /* Beige: the Viper VLB's memory option is the Power 9000's VRAM. */
+    oti->vram_size = (oti->chip_id == OTI_087_VIPER) ? 256 : device_get_config_int("memory");
 
-    rom_init(&oti->bios_rom, BIOS_087_PATH, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+    rom_init(&oti->bios_rom, (oti->chip_id == OTI_087_VIPER) ? BIOS_VIPER_VLB_PATH : BIOS_087_PATH,
+             0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
 
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, oti->vlb ? &timing_oti087_vlb : &timing_oti087_isa);
 
@@ -1310,7 +1443,17 @@ oti087_init(oti_t *oti, const device_t *info)
                     NULL, MEM_MAPPING_EXTERNAL, oti);
     mem_mapping_disable(&oti->linear_mapping);
 
-    oti->ramdac = device_add(&sc1502x_ramdac_device);
+    if (oti->chip_id == OTI_087_VIPER) {
+        svga->ramdac            = device_add(&bt485_ramdac_device);
+        svga->clock_gen         = device_add(&icd2061_device);
+        svga->dac_hwcursor_draw = bt48x_hwcursor_draw;
+        svga->vblank_start      = viper_vblank_start;
+        oti->ramdac             = svga->ramdac;
+        oti->p9000              = p9000_core_init(svga, device_get_config_int("memory") << 20);
+        for (int i = 1; i < 4; i++)
+            io_sethandler(0x03c6 | (i << 14), 4, viper_dac_in, NULL, NULL, viper_dac_out, NULL, NULL, oti);
+    } else
+        oti->ramdac = device_add(&sc1502x_ramdac_device);
 
     /* Straps. Configuration register 1: 16-bit BIOS, add-on card (the VGA87 BIOS takes
        bit 2 for add-on), AT bus on the ISA card, 512Kx8 DRAM, VL-Bus CPU clock on the VLB
@@ -1454,6 +1597,9 @@ static void
 oti_close(void *priv)
 {
     oti_t *oti = (oti_t *) priv;
+
+    if (oti->p9000)
+        p9000_core_close(oti->p9000);
 
     svga_close(&oti->svga);
 
@@ -1786,4 +1932,44 @@ const device_t oti087_vlb_device = {
     .speed_changed = oti_speed_changed,
     .force_redraw  = oti_force_redraw,
     .config        = oti087_config
+};
+
+/* Beige: Diamond Viper VLB (Weitek Power 9000 + OTI-087X), BIOS 3.13. */
+static int
+viper_vlb_available(void)
+{
+    return rom_present(BIOS_VIPER_VLB_PATH);
+}
+
+static const device_config_t viper_vlb_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1 MB", .value = 1 },
+            { .description = "2 MB", .value = 2 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+const device_t p9000_viper_vlb_device = {
+    .name          = "Weitek Power 9000 (Diamond Viper VLB)",
+    .internal_name = "viper_vlb",
+    .flags         = DEVICE_VLB,
+    .local         = OTI_087_VIPER,
+    .init          = oti_init,
+    .close         = oti_close,
+    .reset         = NULL,
+    .available     = viper_vlb_available,
+    .speed_changed = oti_speed_changed,
+    .force_redraw  = oti_force_redraw,
+    .config        = viper_vlb_config
 };
