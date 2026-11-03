@@ -976,7 +976,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `x86_opcodes_0f_f3` / `x86_dynarec_opcodes_0f_f3`, NULL on every other CPU, via `opREPE_0F`; the
     recompiler never compiles SSE: it calls the handlers, `opcode_0f_modrm_sse` in `codegen.c` decoding the
     ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
-    host with a 109-form test floppy, in Win98 SE and Win2000 (`Work-Rigs\new-devices\pentium3\sse-test`).
+    host with a 109-form test floppy, in Win98 SE and Win2000 (`Test-Programs\new-devices\pentium3\sse-test`).
   - Machines: Tandy 1000 EX (`tandy1000ex`, the SX's BIOS 01.02.00); the 1000, TX, TL and SL have no BIOS.
     Intel 815EP + ICH2 (owner's go-ahead, 2026-11-03): the ICH2's ACPI/SMI, SMBus, two UHCIs (on any pin),
     IDE without an interrupt pin, write-once subsystem IDs, SST 49LF firmware hubs, the W83627HF and
@@ -995,7 +995,8 @@ The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude
 The owner's ground rules, `F:\Claude\Beige\Instructions\ground-rules.md`, take precedence over
 anything here. Beside the repository:
 - `Rigs\` holds the owner's test rigs, one folder per machine; `Work-Rigs\` the rigs made for a
-  piece of work under way. New rigs are made from `Source Images\` (disk images, a `Beige.cfg` and
+  piece of work under way (emptied after Release 0.2; test programs and test disks the work rigs
+  held are kept in `Test-Programs\`, under their old `Work-Rigs\` paths). New rigs are made from `Source Images\` (disk images, a `Beige.cfg` and
   an `nvr\` folder per OS; the originals stay untouched): copy the disk image and its `nvr\`
   together, or the machine stops at boot with an invalid CMOS. New rigs get a 3-button mouse with a
   wheel where the machine and guest allow it.
