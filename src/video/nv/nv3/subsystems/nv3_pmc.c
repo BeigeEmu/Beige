@@ -38,10 +38,11 @@ void nv3_pmc_init(void)
         nv3->pmc.boot = NV3_BOOT_REG_REV_A00;
     else if (nv3->nvbase.gpu_revision == NV3_PCI_CFG_REVISION_B00)
         nv3->pmc.boot = NV3_BOOT_REG_REV_B00;
-    else 
+    else
         nv3->pmc.boot = NV3_BOOT_REG_REV_C00;
 
-    nv3->pmc.intr_en = NV3_PMC_INTR_EN_HARDWARE | NV3_PMC_INTR_EN_SOFTWARE;
+    /* INTR_EN_0 resets to INTA_DISABLED; the resman turns it on */
+    nv3->pmc.intr_en = 0;
 
     nv_log("Initialising PMC: Done\n");
 }
@@ -52,18 +53,27 @@ void nv3_pmc_clear_interrupts(void)
     pci_clear_irq(nv3->nvbase.pci_slot, PCI_INTA, &nv3->nvbase.pci_irq_state);
 }
 
+/* INTA is driven by the ORed hardware interrupts (bits 30:0 of INTR_0) when INTR_EN_0 is
+   INTA_HARDWARE (1), by the SOFTWARE bit (31) when it is INTA_SOFTWARE (2), and not at all when it
+   is INTA_DISABLED (0). The field is taken bit by bit (envytools: bit 0 hardware, bit 1 software). */
+static bool nv3_pmc_inta_asserted(void)
+{
+    uint32_t intr = (uint32_t) nv3->pmc.intr;
+
+    return ((nv3->pmc.intr_en & NV3_PMC_INTR_EN_HARDWARE) && (intr & 0x7FFFFFFF))
+        || ((nv3->pmc.intr_en & NV3_PMC_INTR_EN_SOFTWARE) && (intr & 0x80000000));
+}
+
 // Handle hardware interrupts
 // We only clear when we need to, in other functions...
 uint32_t nv3_pmc_handle_interrupts(bool send_now)
 {
-    // TODO:
-    // PGRAPH DMA INTR_EN (there is no DMA engine yet)
-    // Real-Mode Compatibility Interrupts
+    // TODO: Real-Mode Compatibility Interrupts
 
     uint32_t new_intr_value = 0x00;
 
     // set the new interrupt value
-    
+
     // the registers are designed to line up so you can enable specific interrupts
 
     // Check Mediaport interrupts
@@ -98,53 +108,22 @@ uint32_t nv3_pmc_handle_interrupts(bool send_now)
     if (nv3->pbus.intr & nv3->pbus.intr_en)
         new_intr_value |= (NV3_PMC_INTERRUPT_PBUS_PENDING << NV3_PMC_INTERRUPT_PBUS);
 
-    // check SW interrupts
-    if (nv3->pmc.intr & (1 << NV3_PMC_INTERRUPT_SOFTWARE))
-        new_intr_value |= (NV3_PMC_INTERRUPT_SOFTWARE_PENDING << NV3_PMC_INTERRUPT_SOFTWARE);
+    /* SOFTWARE (31) is a plain register bit: it stays as the host last wrote it */
+    new_intr_value |= (uint32_t) nv3->pmc.intr & 0x80000000;
 
     nv3->pmc.intr = new_intr_value;
 
-    // ***TODO: DOes INTR still change if INTR_EN=0???***
-    // If interrupts are disabled don't bother
-
-    if (!nv3->pmc.intr_en)
-    {
-        nv3_pmc_clear_interrupts();
-        return nv3->pmc.intr;
-    }
-        
-
-    // if we actually need to send the interrupt (i.e. this is a write) send it now
+    /* INTR_0 shows what is pending whatever INTR_EN_0 says; the pin follows INTR_EN_0. A read
+       (send_now false) only refreshes the value. */
     if (send_now)
     {
-        // no interrupts to send
-        if (!(nv3->pmc.intr)
-         || nv3->pmc.intr & 0x80000000) // software interrupt
+        if (nv3_pmc_inta_asserted())
         {
+            nv_log_verbose_only("Firing interrupt NV3_PMC_INTR_0=0x%08x (INTR_EN_0=%d)\n", nv3->pmc.intr, nv3->pmc.intr_en);
+            pci_set_irq(nv3->nvbase.pci_slot, PCI_INTA, &nv3->nvbase.pci_irq_state);
+        }
+        else
             nv3_pmc_clear_interrupts();
-            return nv3->pmc.intr;
-        }
-            
-        if ((nv3->pmc.intr & 0x7FFFFFFF))
-        {
-            if (nv3->pmc.intr_en & NV3_PMC_INTR_EN_HARDWARE)
-            {
-                nv_log_verbose_only("Firing hardware-originated interrupt NV3_PMC_INTR_0=0x%08x\n", nv3->pmc.intr);
-                pci_set_irq(nv3->nvbase.pci_slot, PCI_INTA, &nv3->nvbase.pci_irq_state);
-            }
-            else
-                nv_log_verbose_only("NOT firing hardware-originated interrupt NV3_PMC_INTR_0=0x%08x, BECAUSE HARDWARE INTERRUPTS ARE DISABLED\n", nv3->pmc.intr);      
-        }
-        else   
-        {
-            if (nv3->pmc.intr_en & NV3_PMC_INTR_EN_SOFTWARE)
-            {
-                nv_log_verbose_only("Firing software-originated interrupt NV3_PMC_INTR_0=0x%08x\n", nv3->pmc.intr);
-                pci_set_irq(nv3->nvbase.pci_slot, PCI_INTA, &nv3->nvbase.pci_irq_state);
-            }
-            else
-                nv_log_verbose_only("NOT firing software-originated interrupt NV3_PMC_INTR_0=0x%08x, BECAUSE SOFTWARE INTERRUPTS ARE DISABLED\n", nv3->pmc.intr); 
-        }
     }
 
     return nv3->pmc.intr;
@@ -154,13 +133,13 @@ uint32_t nv3_pmc_handle_interrupts(bool send_now)
 // ****** Read/Write functions start ******
 //
 
-uint32_t nv3_pmc_read(uint32_t address) 
-{ 
+uint32_t nv3_pmc_read(uint32_t address)
+{
     uint32_t ret = 0x00;
 
     switch (address)
     {
-        case NV3_PMC_BOOT:          
+        case NV3_PMC_BOOT:
             ret = nv3->pmc.boot;
             break;
         case NV3_PMC_INTR:
@@ -168,36 +147,34 @@ uint32_t nv3_pmc_read(uint32_t address)
             ret = nv3_pmc_handle_interrupts(false);
             break;
         case NV3_PMC_INTR_EN:
-            //TODO: ACTUALLY CHANGE THE INTERRUPT STATE
             ret = nv3->pmc.intr_en;
+            break;
+        /* INTR_READ_0: the INTA pin's level. It is active low: 0 (LOW) while the interrupt is asserted. */
+        case NV3_PMC_INTR_READ:
+            nv3_pmc_handle_interrupts(false);
+            ret = nv3_pmc_inta_asserted() ? 0 : 1;
             break;
         case NV3_PMC_ENABLE:
             ret = nv3->pmc.enable;
             break;
     }
 
-    return ret; 
+    return ret;
 }
 
-void nv3_pmc_write(uint32_t address, uint32_t value) 
+void nv3_pmc_write(uint32_t address, uint32_t value)
 {
     switch (address)
     {
+        /* Bits 30:0 are read only (each comes from its unit's INTR/INTR_EN); SOFTWARE (31) is
+           read/write and asserts INTA when INTR_EN_0 is INTA_SOFTWARE */
         case NV3_PMC_INTR:
-            // This can only be done by software interrupts...
-            if (!(nv3->pmc.intr & 0x7FFFFFFF))
-            {
-                nv_warning("Huh? This is a hardware interrupt...Please use the INTR_EN registers of the GPU subsystem you want to trigger "
-                " an interrupt on, rather than writing to NV3_PMC_INTR (Or this is a bug)...NV3_PMC_INTR=0x%08x)\n", nv3->pmc.intr_en);
-                return; 
-            }
-            
+            nv3->pmc.intr = (nv3->pmc.intr & 0x7FFFFFFF) | (value & 0x80000000);
             nv3_pmc_handle_interrupts(true);
-            nv3->pmc.intr = value;
             break;
         case NV3_PMC_INTR_EN:
             nv3->pmc.intr_en = value & 0x03;
-            nv3_pmc_handle_interrupts(value != 0);
+            nv3_pmc_handle_interrupts(true);
             break;
         case NV3_PMC_ENABLE:
             nv3->pmc.enable = value;
