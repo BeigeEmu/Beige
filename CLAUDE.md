@@ -871,7 +871,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   - CPU: Weitek WTL 3167 (`cpu/weitek3167.c`, `[Machine] weitek_3167`, off; C0000000h-C1FFFFFFh, softfloat,
     IRQ 13 ORed with the 387's; 386DX boards with an FPU socket). VIA C3 Samuel 2 / Ezra / Ezra-T
     (CYRIX3S 670h/678h/680h, CPUID to 80000006h, reserved registers 0; BCR2 stored, its clock change not
-    emulated). Pentium III / Coppermine Celeron with SSE (in progress).
+    emulated). Pentium III Katmai/Coppermine and the Coppermine Celeron (`CPU_PENTIUM3`, a Deschutes plus
+    SSE in `x86_ops_sse.h`; `cpu_sse` holds XMM0-7/MXCSR, reset in `cpu_ven_reset()`; FXSAVE/FXRSTOR with
+    XMM state; softfloat with MXCSR rounding/flags, FTZ only while underflow is masked, no DAZ; #XM or #UD by
+    CR4.OSXMMEXCPT; RCP/RSQRT within the documented error, not bit-exact; scalar F3 0F forms through
+    `x86_opcodes_0f_f3` / `x86_dynarec_opcodes_0f_f3`, NULL on every other CPU, via `opREPE_0F`; the
+    recompiler never compiles SSE: it calls the handlers, `opcode_0f_modrm_sse` in `codegen.c` decoding the
+    ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
+    host with a 109-form test floppy, in Win98 SE and Win2000 (`Work-Rigs\new-devices\pentium3\sse-test`).
   - Machines: Tandy 1000 EX (`tandy1000ex`, the SX's BIOS 01.02.00); the 1000, TX, TL and SL have no BIOS.
   - Test guests: the "Windows 98 SE 2" source image already has six TCP/IP-bound adapters (a new NIC needs
     old ones removed); the MS-DOS and WfW 3.11 images use the US keyboard layout, not PT.
