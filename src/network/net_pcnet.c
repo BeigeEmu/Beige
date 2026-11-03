@@ -43,6 +43,8 @@
 #include <beige/device.h>
 #include <beige/isapnp.h>
 #include <beige/timer.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
 #include <beige/thread.h>
 #include <beige/network.h>
 #include <beige/net_pcnet.h>
@@ -263,6 +265,15 @@ typedef struct {
     uint8_t    maclocal[6]; /* configured MAC (local) address */
     pc_timer_t timer, timer_soft_int, timer_restore;
     netcard_t *netcard;
+
+    /* Beige: PCI configuration space, per card (it was shared by all PCI cards). */
+    uint8_t   pci_regs[PCI_REGSIZE];
+    pci_bar_t pci_bar[2];
+    /* Beige: PCI power management (Am79C972/973/975): PMCSR and the OnNow Pattern
+       Match RAM (64 words of 40 bits, BCR45-47) with its pending write. */
+    uint16_t pmcsr;
+    uint8_t  pmr[64][5];
+    uint8_t  pmr_wr[5];
 } nic_t;
 
 /** @todo All structs: big endian? */
@@ -381,8 +392,60 @@ typedef struct RMD {
     } rmd3;
 } RMD;
 
-static bar_t   pcnet_pci_bar[3];
-static uint8_t pcnet_pci_regs[PCI_REGSIZE];
+/* Beige: what each PCI chip reports, from AMD's data sheets: PCI revision ID, the
+   chip ID in CSR88/89 (part number 2420h/2621h/2623h/2624h/2625h/2627h, version 0),
+   whether it has the PCI power management capability (PCI PM 1.0 on the Am79C972, 1.1
+   on the Am79C973/975), and the address and identifier of the PHY on its MII (-1 none). */
+typedef struct pcnet_chip_t {
+    int      board;
+    uint8_t  rev;
+    uint16_t csr88, csr89;
+    int      fast;   /* 10/100 Mbps, MII, STINT */
+    int      magic;  /* Magic Packet (CSR5 MPMODE) */
+    int      pm;     /* PCI power management + OnNow (CSR116, BCR36-47) */
+    uint16_t pmc;    /* PMC as an EEPROM would load it into BCR36 */
+    int      phyad;
+    uint16_t phyid1, phyid2;
+} pcnet_chip_t;
+
+static const pcnet_chip_t pcnet_chips[] = {
+    /* The 1994 data sheet: revision 00h, no Magic Packet. */
+    { DEV_AM79C970,  0x00, 0x0003, 0x0242, 0, 0, 0, 0x0000, -1,   0,      0      },
+    { DEV_AM79C970A, 0x10, 0x1003, 0x0262, 0, 1, 0, 0x0000, -1,   0,      0      },
+    /* "The initial revision value will be 21h." External PHY: an Am79C874 NetPHY-1. */
+    { DEV_AM79C971,  0x21, 0x3003, 0x0262, 1, 1, 0, 0x0000, 0x00, 0x0022, 0x561b },
+    /* PME from D0-D3hot, D1/D2 supported, PM 1.0 (EEPROM-loaded; a constant here). */
+    { DEV_AM79C972,  0x30, 0x4003, 0x0262, 1, 1, 1, 0x7e01, 0x00, 0x0022, 0x561b },
+    /* Internal PHY at 1Eh, identifier 0000h/6B60h (ANR2/ANR3); PM 1.1. */
+    { DEV_AM79C973,  0x40, 0x5003, 0x0262, 1, 1, 1, 0x7e02, 0x1e, 0x0000, 0x6b60 },
+    { DEV_AM79C975,  0x40, 0x7003, 0x0262, 1, 1, 1, 0x7e02, 0x1e, 0x0000, 0x6b60 },
+};
+
+static const pcnet_chip_t *
+pcnet_chip(const nic_t *dev)
+{
+    for (size_t i = 0; i < (sizeof(pcnet_chips) / sizeof(pcnet_chips[0])); i++)
+        if (pcnet_chips[i].board == dev->board)
+            return &pcnet_chips[i];
+    return NULL;
+}
+
+static __inline int
+pcnet_is_fast(const nic_t *dev)
+{
+    const pcnet_chip_t *c = pcnet_chip(dev);
+    return c && c->fast;
+}
+
+static __inline int
+pcnet_has_pm(const nic_t *dev)
+{
+    const pcnet_chip_t *c = pcnet_chip(dev);
+    return c && c->pm;
+}
+
+static int  pcnet_pm_receive(nic_t *dev, const uint8_t *buf, int size);
+static void pcnet_pm_link_change(nic_t *dev);
 
 static void     pcnetAsyncTransmit(nic_t *dev);
 static void     pcnetPollRxTx(nic_t *dev);
@@ -854,13 +917,14 @@ pcnetSoftReset(nic_t *dev)
     dev->aCSR[80]  = 0x1410;
 
     switch (dev->board) {
+        case DEV_AM79C970:
         case DEV_AM79C970A:
-            dev->aCSR[88] = 0x1003;
-            dev->aCSR[89] = 0x0262;
-            break;
+        case DEV_AM79C971:
+        case DEV_AM79C972:
         case DEV_AM79C973:
-            dev->aCSR[88] = 0x5003;
-            dev->aCSR[89] = 0x0262;
+        case DEV_AM79C975:
+            dev->aCSR[88] = pcnet_chip(dev)->csr88;
+            dev->aCSR[89] = pcnet_chip(dev)->csr89;
             break;
         case DEV_AM79C960:
         case DEV_AM79C960_EB:
@@ -1220,6 +1284,10 @@ pcnetReceiveNoSync(void *priv, uint8_t *buf, int size)
     int      cbPacket;
     uint8_t  buf1[60];
     RMD      rmd      = { 0 };
+
+    /* Beige: Magic Packet mode flushes every frame; OnNow pattern matching watches them. */
+    if (size && pcnet_pm_receive(dev, buf, size))
+        return 1;
 
     if (CSR_DRX(dev) || CSR_STOP(dev) || CSR_SPND(dev) || !size)
         return 0;
@@ -1731,10 +1799,22 @@ pcnetHardReset(nic_t *dev)
     dev->iLog2DescSize                 = 3;
     dev->aBCR[BCR_PLAT]                = 0xff06;
     dev->aBCR[BCR_MIICAS]              = 0x20; /* Auto-negotiation on. */
-    dev->aBCR[BCR_MIIADDR]             = 0;    /* Internal PHY on Am79C973 would be (0x1e << 5) */
+    dev->aBCR[BCR_MIIADDR]             = 0;
+    /* Beige: the Am79C973/975's internal PHY is at 1Eh; an EEPROM sets PHYAD so. */
+    if (pcnet_chip(dev) && (pcnet_chip(dev)->phyad > 0))
+        dev->aBCR[BCR_MIIADDR] = pcnet_chip(dev)->phyad << 5;
+    if (pcnet_has_pm(dev)) {
+        dev->aBCR[BCR_PMC_A] = pcnet_chip(dev)->pmc;
+        dev->aCSR[116] &= 0x3800; /* the D3cold bits are reset only at power-on */
+        dev->aBCR[BCR_PMR1] &= ~0x0080;
+    }
     dev->aBCR[BCR_PCIVID]              = 0x1022;
     dev->aBCR[BCR_PCISID]              = 0x0020;
     dev->aBCR[BCR_PCISVID]             = 0x1022;
+    /* Beige: the chips whose PCI subsystem ID is BCR24 report AMD's own 2000h, as
+       AMD's reference EEPROMs do (a constant here, until the EEPROM loads it). */
+    if ((dev->board == DEV_AM79C971) || (dev->board == DEV_AM79C972) || (dev->board == DEV_AM79C975))
+        dev->aBCR[BCR_PCISID] = 0x2000;
 
     /* Reset the error counter. */
     dev->uCntBadRMD = 0;
@@ -1899,6 +1979,19 @@ pcnet_csr_writew(nic_t *dev, uint16_t rap, uint16_t val)
         case 58: /* Software Style */
             pcnet_bcr_writew(dev, BCR_SWS, val);
             break;
+        case 116: /* Beige: OnNow Power Mode (Am79C972/973/975) */
+            if (!pcnet_has_pm(dev))
+                return;
+            /* LCMODE_D3C/MPPEN_D3C/PMAT_MODE_D3C, EMPPLBA, LCDET and MPMAT always;
+               PME_EN_OVR, LCMODE, MPPEN and the RWU bits only while stopped or
+               suspended. PMAT is read only. */
+            {
+                uint16_t mask = 0x3a60;
+                if (CSR_STOP(dev) || CSR_SPND(dev))
+                    mask |= 0x051e;
+                val = (dev->aCSR[116] & ~mask) | (val & mask);
+            }
+            break;
         /*
          * Registers 76 and 78 aren't stored correctly (see todos), but I'm don't dare
          * try fix that right now. So, as a quick hack for 'alt init' I'll just correct them here.
@@ -2015,19 +2108,50 @@ pcnet_bcr_writew(nic_t *dev, uint16_t rap, uint16_t val)
             break;
 
         case BCR_MIICAS:
-            dev->netcard->byte_period = (dev->board == DEV_AM79C973 && (val & 0x28)) ? NET_PERIOD_100M : NET_PERIOD_10M;
+            dev->netcard->byte_period = (pcnet_is_fast(dev) && (val & 0x28)) ? NET_PERIOD_100M : NET_PERIOD_10M;
             dev->aBCR[rap]            = val;
             break;
 
         case BCR_STVAL:
             val &= 0xffff;
             dev->aBCR[BCR_STVAL] = val;
-            if (dev->board == DEV_AM79C973)
+            if (pcnet_is_fast(dev))
                 timer_set_delay_u64(&dev->timer_soft_int, (12.8 * val) * TIMER_USEC);
             break;
 
         case BCR_MIIMDR:
-            dev->aMII[dev->aBCR[BCR_MIIADDR] & 0x1f] = val;
+            /* Beige: only the PHY at its own address takes the write; a soft reset
+               (BMCR bit 15) completes at once. */
+            if (pcnet_chip(dev) && (pcnet_chip(dev)->phyad >= 0) &&
+                (((dev->aBCR[BCR_MIIADDR] >> 5) & 0x1f) == pcnet_chip(dev)->phyad)) {
+                if ((dev->aBCR[BCR_MIIADDR] & 0x1f) == 0) {
+                    if (val & 0x8000)
+                        val = 0x3000;
+                    val &= 0x7fff;
+                }
+                dev->aMII[dev->aBCR[BCR_MIIADDR] & 0x1f] = val;
+            }
+            break;
+
+        case BCR_PMR1: /* Beige: OnNow Pattern Match RAM access */
+            if (!pcnet_has_pm(dev))
+                break;
+            if (!(val & 0x0080))
+                dev->pmr_wr[0] = val >> 8;
+            dev->aBCR[rap] = val & 0xffff;
+            break;
+        case BCR_PMR2:
+            if (!pcnet_has_pm(dev) || (dev->aBCR[BCR_PMR1] & 0x0080))
+                break;
+            dev->pmr_wr[1] = val & 0xff;
+            dev->pmr_wr[2] = val >> 8;
+            break;
+        case BCR_PMR3:
+            if (!pcnet_has_pm(dev) || (dev->aBCR[BCR_PMR1] & 0x0080))
+                break;
+            dev->pmr_wr[3] = val & 0xff;
+            dev->pmr_wr[4] = val >> 8;
+            memcpy(dev->pmr[dev->aBCR[BCR_PMR1] & 0x3f], dev->pmr_wr, 5);
             break;
 
         default:
@@ -2104,12 +2228,12 @@ pcnet_mii_readw(nic_t *dev, uint16_t miiaddr)
 
         case 2:
             /* PHY identifier 1. */
-            val = 0x22; /* Am79C874/AC101 PHY */
+            val = pcnet_chip(dev)->phyid1; /* Beige: Am79C874 on the MII, 0000h inside the Am79C973 */
             break;
 
         case 3:
             /* PHY identifier 2. */
-            val = 0x561b; /* Am79C874/AC101 PHY */
+            val = pcnet_chip(dev)->phyid2;
             break;
 
         case 4:
@@ -2193,11 +2317,26 @@ pcnet_bcr_readw(nic_t *dev, uint16_t rap)
             break;
 
         case BCR_MIIMDR:
-            if ((dev->board == DEV_AM79C973) && (((dev->aBCR[BCR_MIIADDR] >> 5) & 0x1f) == 0)) {
+            /* Beige: the PHY answers at its own address only (1Eh inside the Am79C973/975). */
+            if (pcnet_chip(dev) && (pcnet_chip(dev)->phyad >= 0) &&
+                (((dev->aBCR[BCR_MIIADDR] >> 5) & 0x1f) == pcnet_chip(dev)->phyad)) {
                 uint16_t miiaddr = dev->aBCR[BCR_MIIADDR] & 0x1f;
                 val              = pcnet_mii_readw(dev, miiaddr);
             } else
                 val = 0xffff;
+            break;
+
+        case BCR_PMR1: /* Beige: only PMAT_MODE reads back while matching */
+            if (dev->aBCR[BCR_PMR1] & 0x0080)
+                val = 0x0080;
+            else
+                val = (dev->pmr[dev->aBCR[BCR_PMR1] & 0x3f][0] << 8) | (dev->aBCR[BCR_PMR1] & 0x7f);
+            break;
+        case BCR_PMR2:
+            val = dev->pmr[dev->aBCR[BCR_PMR1] & 0x3f][1] | (dev->pmr[dev->aBCR[BCR_PMR1] & 0x3f][2] << 8);
+            break;
+        case BCR_PMR3:
+            val = dev->pmr[dev->aBCR[BCR_PMR1] & 0x3f][3] | (dev->pmr[dev->aBCR[BCR_PMR1] & 0x3f][4] << 8);
             break;
 
         case BCR_SWCONFIG:
@@ -2587,6 +2726,135 @@ pcnet_ioset(nic_t *dev, uint16_t addr, int len)
     }
 }
 
+/* Beige: PCI power management and wake-up (Am79C972/973/975 data sheets, "Power
+   Savings Mode"). A wake-up event sets PME_STATUS; PME is asserted while PME_EN (or,
+   for Magic Packet and link change, CSR116 PME_EN_OVR) is set too. PME reaches the
+   board's ACPI GPE wake path as the general-purpose input (VIA PME#, PIIX4 GPI). */
+static void
+pcnet_pm_wake(nic_t *dev, int override)
+{
+    if (!pcnet_has_pm(dev))
+        return;
+
+    dev->pmcsr |= 0x8000; /* PME_STATUS */
+    if ((dev->pmcsr & 0x0100) || (override && (dev->aCSR[116] & 0x0400))) {
+        pcnet_log(1, "%s: PME\n", dev->name);
+        acpi_gpe_event(ACPI_GPE_GPI);
+    }
+}
+
+/* Magic Packet mode: MPMODE (or MPPEN/MPPEN_D3C) with MPEN (CSR5 bit 2) set, or PG
+   deasserted. PG has no line of its own here: the function's D3 state stands for it
+   (the system takes PCI power away only after putting the card in D3). */
+static int
+pcnet_pm_magic_mode(const nic_t *dev)
+{
+    const pcnet_chip_t *c = pcnet_chip(dev);
+    int                 mode;
+    int                 pg_low;
+
+    if (!c || !c->magic)
+        return 0;
+
+    mode   = !!(dev->aCSR[5] & 0x0002);
+    pg_low = c->pm && ((dev->pmcsr & 0x0003) == 0x0003);
+    if (c->pm && (dev->aCSR[116] & 0x1010))
+        mode = 1;
+    return mode && ((dev->aCSR[5] & 0x0004) || pg_low);
+}
+
+static int
+pcnet_pm_is_magic(const nic_t *dev, const uint8_t *buf, int size)
+{
+    const uint8_t *padr = (const uint8_t *) &dev->aCSR[12];
+    int            run  = 0;
+
+    /* The destination must be the physical address unless MPPLBA/EMPPLBA. */
+    if (!(dev->aCSR[5] & 0x0020) && !(pcnet_has_pm(dev) && (dev->aCSR[116] & 0x0040)) &&
+        memcmp(buf, padr, 6))
+        return 0;
+
+    /* Sixteen consecutive copies of PADR anywhere after the length/type field. */
+    for (int i = 14; (i + 6) <= size;) {
+        if (!memcmp(&buf[i], padr, 6)) {
+            if (++run == 16)
+                return 1;
+            i += 6;
+        } else {
+            i -= run * 6 - 1;
+            run = 0;
+        }
+    }
+    return 0;
+}
+
+/* OnNow pattern match: PMR word 0 byte 0 enables patterns 0-7, bytes 1-4 of words 0
+   and 1 point to their first words. Each pattern word skips SKIP dwords of the frame,
+   compares the bytes MASK selects and moves on a dword; EOP ends the pattern. */
+static int
+pcnet_pm_pattern(const nic_t *dev, const uint8_t *buf, int size)
+{
+    for (int p = 0; p < 8; p++) {
+        int w;
+        int off = 0;
+        int ok  = 1;
+
+        if (!(dev->pmr[0][0] & (1 << p)))
+            continue;
+        w = dev->pmr[p >> 2][1 + (p & 3)];
+        if ((w < 2) || (w > 63))
+            continue;
+        for (; w < 64; w++) {
+            const uint8_t ctl = dev->pmr[w][0];
+
+            off += ((ctl >> 4) & 7) * 4;
+            for (int b = 0; b < 4; b++)
+                if ((ctl & (1 << b)) && (((off + b) >= size) || (buf[off + b] != dev->pmr[w][1 + b])))
+                    ok = 0;
+            off += 4;
+            if (!ok || (ctl & 0x80))
+                break;
+        }
+        if (ok && (w < 64))
+            return 1;
+    }
+    return 0;
+}
+
+/* Called for every received frame: 1 if it was taken (Magic Packet mode flushes all). */
+static int
+pcnet_pm_receive(nic_t *dev, const uint8_t *buf, int size)
+{
+    if (pcnet_has_pm(dev) && ((dev->aBCR[BCR_PMR1] & 0x0080) || (dev->aCSR[116] & 0x0800)) &&
+        !(dev->aCSR[116] & 0x0080) && pcnet_pm_pattern(dev, buf, size)) {
+        pcnet_log(1, "%s: OnNow pattern matched\n", dev->name);
+        dev->aCSR[116] |= 0x0080; /* PMAT */
+        pcnet_pm_wake(dev, 0);
+    }
+
+    if (!pcnet_pm_magic_mode(dev))
+        return 0;
+
+    if (pcnet_pm_is_magic(dev, buf, size)) {
+        pcnet_log(1, "%s: Magic Packet\n", dev->name);
+        dev->aCSR[5] |= 0x0010; /* MPINT */
+        if (pcnet_has_pm(dev))
+            dev->aCSR[116] |= 0x0020; /* MPMAT */
+        pcnetUpdateIrq(dev);
+        pcnet_pm_wake(dev, 1);
+    }
+    return 1;
+}
+
+static void
+pcnet_pm_link_change(nic_t *dev)
+{
+    if (pcnet_has_pm(dev) && (dev->aCSR[116] & 0x2100)) {
+        dev->aCSR[116] |= 0x0200; /* LCDET */
+        pcnet_pm_wake(dev, 1);
+    }
+}
+
 static void
 pcnet_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *priv)
 {
@@ -2597,7 +2865,7 @@ pcnet_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
 
     switch (addr) {
         case 0x04:
-            valxor = (val & 0x57) ^ pcnet_pci_regs[addr];
+            valxor = (val & 0x57) ^ dev->pci_regs[addr];
             if (valxor & PCI_COMMAND_IO) {
                 pcnet_ioremove(dev, dev->PCIBase, 32);
                 if ((dev->PCIBase != 0) && (val & PCI_COMMAND_IO))
@@ -2608,15 +2876,15 @@ pcnet_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
                 if ((dev->MMIOBase != 0) && (val & PCI_COMMAND_MEM))
                     pcnet_mem_set_addr(dev, dev->MMIOBase);
             }
-            pcnet_pci_regs[addr] = val & 0x57;
+            dev->pci_regs[addr] = val & 0x57;
             break;
 
         case 0x05:
-            pcnet_pci_regs[addr] = val & 0x01;
+            dev->pci_regs[addr] = val & 0x01;
             break;
 
         case 0x0D:
-            pcnet_pci_regs[addr] = val;
+            dev->pci_regs[addr] = val;
             break;
 
         case 0x10:
@@ -2627,14 +2895,14 @@ pcnet_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
             /* First, remove the old I/O. */
             pcnet_ioremove(dev, dev->PCIBase, 32);
             /* Then let's set the PCI regs. */
-            pcnet_pci_bar[0].addr_regs[addr & 3] = val;
+            dev->pci_bar[0].addr_regs[addr & 3] = val;
             /* Then let's calculate the new I/O base. */
-            pcnet_pci_bar[0].addr &= 0xffe0;
-            dev->PCIBase = pcnet_pci_bar[0].addr;
+            dev->pci_bar[0].addr &= 0xffe0;
+            dev->PCIBase = dev->pci_bar[0].addr;
             /* Log the new base. */
             pcnet_log(4, "%s: New I/O base is %04X\n", dev->name, dev->PCIBase);
             /* We're done, so get out of the here. */
-            if (pcnet_pci_regs[4] & PCI_COMMAND_IO) {
+            if (dev->pci_regs[4] & PCI_COMMAND_IO) {
                 if (dev->PCIBase != 0)
                     pcnet_ioset(dev, dev->PCIBase, 32);
             }
@@ -2647,14 +2915,14 @@ pcnet_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
             /* First, remove the old I/O. */
             pcnet_mem_disable(dev);
             /* Then let's set the PCI regs. */
-            pcnet_pci_bar[1].addr_regs[addr & 3] = val;
+            dev->pci_bar[1].addr_regs[addr & 3] = val;
             /* Then let's calculate the new I/O base. */
-            pcnet_pci_bar[1].addr &= 0xffffc000;
-            dev->MMIOBase = pcnet_pci_bar[1].addr & 0xffffc000;
+            dev->pci_bar[1].addr &= 0xffffc000;
+            dev->MMIOBase = dev->pci_bar[1].addr & 0xffffc000;
             /* Log the new base. */
             pcnet_log(4, "%s: New MMIO base is %08X\n", dev->name, dev->MMIOBase);
             /* We're done, so get out of the here. */
-            if (pcnet_pci_regs[4] & PCI_COMMAND_MEM) {
+            if (dev->pci_regs[4] & PCI_COMMAND_MEM) {
                 if (dev->MMIOBase != 0)
                     pcnet_mem_set_addr(dev, dev->MMIOBase);
             }
@@ -2662,7 +2930,20 @@ pcnet_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
 
         case 0x3C:
             dev->base_irq        = val;
-            pcnet_pci_regs[addr] = val;
+            dev->pci_regs[addr] = val;
+            return;
+
+        /* Beige: PMCSR. PowerState and DATA_SEL are stored (the power state has no
+           effect on the chip, per the data sheet); PME_STATUS is write-1-to-clear. */
+        case 0x44:
+            if (pcnet_has_pm(dev))
+                dev->pmcsr = (dev->pmcsr & ~0x0003) | (val & 0x03);
+            return;
+        case 0x45:
+            if (pcnet_has_pm(dev)) {
+                dev->pmcsr = (dev->pmcsr & ~0x1f00) | ((val << 8) & 0x1f00);
+                dev->pmcsr &= ~((val << 8) & 0x8000);
+            }
             return;
 
         default:
@@ -2687,15 +2968,15 @@ pcnet_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x03:
             return 0x20;
         case 0x04:
-            return pcnet_pci_regs[0x04] & 0x57; /*Respond to IO and memory accesses*/
+            return dev->pci_regs[0x04] & 0x57; /*Respond to IO and memory accesses*/
         case 0x05:
-            return pcnet_pci_regs[0x05] & 0x01;
+            return dev->pci_regs[0x05] & 0x01;
         case 0x06:
-            return 0x80;
+            return pcnet_has_pm(dev) ? 0x90 : 0x80; /* Beige: bit 4, capabilities list */
         case 0x07:
             return 2;
         case 0x08:
-            return (dev->board == DEV_AM79C973) ? 0x40 : 0x10; /*Revision ID*/
+            return pcnet_chip(dev)->rev; /* Beige: per chip, from the data sheets */
         case 0x09:
             return 0; /*Programming interface*/
         case 0x0A:
@@ -2703,41 +2984,76 @@ pcnet_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x0B:
             return 2; /*Class code*/
         case 0x0D:
-            return pcnet_pci_regs[addr];
+            return dev->pci_regs[addr];
         case 0x0E:
             return 0; /*Header type */
         case 0x10:
-            return pcnet_pci_bar[0].addr_regs[0] | 1; /*I/O space*/
+            return dev->pci_bar[0].addr_regs[0] | 1; /*I/O space*/
         case 0x11:
-            return pcnet_pci_bar[0].addr_regs[1];
+            return dev->pci_bar[0].addr_regs[1];
         case 0x12:
-            return pcnet_pci_bar[0].addr_regs[2];
+            return dev->pci_bar[0].addr_regs[2];
         case 0x13:
-            return pcnet_pci_bar[0].addr_regs[3];
+            return dev->pci_bar[0].addr_regs[3];
         case 0x14:
             return 0; /*Memory space*/
         case 0x15:
-            return pcnet_pci_bar[1].addr_regs[1];
+            return dev->pci_bar[1].addr_regs[1];
         case 0x16:
-            return pcnet_pci_bar[1].addr_regs[2];
+            return dev->pci_bar[1].addr_regs[2];
         case 0x17:
-            return pcnet_pci_bar[1].addr_regs[3];
+            return dev->pci_bar[1].addr_regs[3];
+        /* Beige: the Am79C970 has no subsystem IDs; the Am79C971/972/975 read
+           BCR23/BCR24 (EEPROM-loaded). The Am79C970A and 973 keep the 1022h:2000h
+           they always reported, so installed guests see the same device. */
         case 0x2C:
-            return 0x22;
         case 0x2D:
-            return 0x10;
+            if (dev->board == DEV_AM79C970)
+                return 0x00;
+            if ((dev->board == DEV_AM79C970A) || (dev->board == DEV_AM79C973))
+                return (addr & 1) ? 0x10 : 0x22;
+            return dev->aBCR[BCR_PCISVID] >> ((addr & 1) * 8);
         case 0x2E:
-            return 0x00;
         case 0x2F:
-            return 0x20;
+            if (dev->board == DEV_AM79C970)
+                return 0x00;
+            if ((dev->board == DEV_AM79C970A) || (dev->board == DEV_AM79C973))
+                return (addr & 1) ? 0x20 : 0x00;
+            return dev->aBCR[BCR_PCISID] >> ((addr & 1) * 8);
+        case 0x34:
+            return pcnet_has_pm(dev) ? 0x40 : 0x00;
         case 0x3C:
             return dev->base_irq;
         case 0x3D:
             return PCI_INTA;
+        /* Beige: MIN_GNT/MAX_LAT are BCR22 (PCI Latency, FF06h) on the FAST family. */
         case 0x3E:
-            return 0x06;
+            return pcnet_is_fast(dev) ? (dev->aBCR[BCR_PLAT] & 0xff) : 0x06;
         case 0x3F:
-            return 0xff;
+            return pcnet_is_fast(dev) ? (dev->aBCR[BCR_PLAT] >> 8) : 0xff;
+
+        /* Beige: the PCI power management capability. */
+        case 0x40:
+            return pcnet_has_pm(dev) ? 0x01 : 0x00;
+        case 0x41:
+            return 0x00;
+        case 0x42:
+        case 0x43:
+            return pcnet_has_pm(dev) ? (dev->aBCR[BCR_PMC_A] >> ((addr & 1) * 8)) : 0x00;
+        case 0x44:
+            return pcnet_has_pm(dev) ? (dev->pmcsr & 0xff) : 0x00;
+        case 0x45:
+            if (!pcnet_has_pm(dev))
+                return 0x00;
+            /* DATA_SCALE from BCR37-44 bits 9:8 as DATA_SEL picks them. */
+            if (((dev->pmcsr >> 9) & 0x0f) < 8)
+                return ((dev->pmcsr >> 8) & 0x9f) |
+                       (((dev->aBCR[BCR_DATA0 + ((dev->pmcsr >> 9) & 0x0f)] >> 8) & 3) << 5);
+            return (dev->pmcsr >> 8) & 0x9f;
+        case 0x47:
+            if (pcnet_has_pm(dev) && (((dev->pmcsr >> 9) & 0x0f) < 8))
+                return dev->aBCR[BCR_DATA0 + ((dev->pmcsr >> 9) & 0x0f)] & 0xff;
+            return 0x00;
 
         default:
             break;
@@ -2869,6 +3185,7 @@ pcnetSetLinkState(void *priv, uint32_t link_state)
     bool link_up = !(link_state & NET_LINK_DOWN);
     if (dev->fLinkUp != link_up) {
         dev->fLinkUp = link_up;
+        pcnet_pm_link_change(dev);
         if (link_up) {
             dev->fLinkTempDown     = 1;
             dev->cLinkDownReported = 0;
@@ -3014,9 +3331,9 @@ pcnet_init(const device_t *info)
          */
 
         /* Enable our address space in PCI. */
-        pcnet_pci_bar[0].addr_regs[0] = 1;
-        pcnet_pci_bar[1].addr_regs[0] = 0;
-        pcnet_pci_regs[0x04]          = 3;
+        dev->pci_bar[0].addr_regs[0] = 1;
+        dev->pci_bar[1].addr_regs[0] = 0;
+        dev->pci_regs[0x04]          = 3;
 
         /* Add device to the PCI bus, keep its slot number. */
         if (info->local & 0x0100)
@@ -3058,11 +3375,11 @@ pcnet_init(const device_t *info)
 
     /* Attach ourselves to the network module. */
     dev->netcard              = network_attach(dev, dev->aPROM, pcnetReceiveNoSync, pcnetSetLinkState);
-    dev->netcard->byte_period = (dev->board == DEV_AM79C973) ? NET_PERIOD_100M : NET_PERIOD_10M;
+    dev->netcard->byte_period = pcnet_is_fast(dev) ? NET_PERIOD_100M : NET_PERIOD_10M;
 
     timer_add(&dev->timer, pcnetPollTimer, dev, 0);
 
-    if (dev->board == DEV_AM79C973)
+    if (pcnet_is_fast(dev))
         timer_add(&dev->timer_soft_int, pcnetTimerSoftInt, dev, 0);
 
     timer_add(&dev->timer_restore, pcnetTimerRestore, dev, 0);
@@ -3335,6 +3652,63 @@ const device_t pcnet_am79c973_onboard_device = {
     .internal_name = "pcnetfast_onboard",
     .flags         = DEVICE_PCI,
     .local         = DEV_AM79C973 | 0x0100,
+    .init          = pcnet_init,
+    .close         = pcnet_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = pcnet_pci_config
+};
+
+/* Beige: the PCI chips the code base did not have. */
+const device_t pcnet_am79c970_device = {
+    .name          = "AMD PCnet-PCI",
+    .internal_name = "pcnetpci_970",
+    .flags         = DEVICE_PCI,
+    .local         = DEV_AM79C970,
+    .init          = pcnet_init,
+    .close         = pcnet_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = pcnet_pci_config
+};
+
+const device_t pcnet_am79c971_device = {
+    .name          = "AMD PCnet-FAST",
+    .internal_name = "pcnetfast_971",
+    .flags         = DEVICE_PCI,
+    .local         = DEV_AM79C971,
+    .init          = pcnet_init,
+    .close         = pcnet_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = pcnet_pci_config
+};
+
+const device_t pcnet_am79c972_device = {
+    .name          = "AMD PCnet-FAST+",
+    .internal_name = "pcnetfastplus",
+    .flags         = DEVICE_PCI,
+    .local         = DEV_AM79C972,
+    .init          = pcnet_init,
+    .close         = pcnet_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = pcnet_pci_config
+};
+
+const device_t pcnet_am79c975_device = {
+    .name          = "AMD PCnet-FAST III (Am79C975)",
+    .internal_name = "pcnetfast_975",
+    .flags         = DEVICE_PCI,
+    .local         = DEV_AM79C975,
     .init          = pcnet_init,
     .close         = pcnet_close,
     .reset         = NULL,
