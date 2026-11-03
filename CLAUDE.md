@@ -976,7 +976,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `am79c974_scsi_add()`), PCnet-ISA II (Am79C961A, `pcnetisa2`, ISA PnP ADV2100 with a serial from the MAC).
     The Am79C961's PnP resources follow its data sheet's sample record. Guest-tested (`Work-Rigs\pcnet\merged`):
     every PCI chip and the PCnet-SCSI get a DHCP lease in Windows 2000, the PCnet-ISA+ and ISA II in Windows 95
-    (AMD's Am2100/PCNET-ISA driver), the PCnet-PCI II in Windows 98 SE.
+    (AMD's Am2100/PCNET-ISA driver), the PCnet-PCI II in Windows 98 SE. Later the same day: the ISA II's
+    full-duplex control (ISACSR9 FDEN/AUIFD, port from ISACSR2 MEDSEL / CSR15, FDLSE LEDs, BCR4 read-only, no
+    LCAR/CERR in full duplex on AUI/GPSI; option `duplex` = the EEPROM's word 10h); the PCnet-32's VL-Bus side
+    (BCR18 2101h, DWIO read only, bursts off above 33 MHz; BCR2 mask 418Fh, IESRWE gates APROM writes, INTLEVEL
+    edge/level; BCR16/17 move the I/O space, IOAW24; BCR21 while stopped; Software Relocatable Mode at 378h after a
+    bad EEPROM; CSR80 E810h, CSR80/82/100 writable; DWIO CSR88 reads the 32-bit ID; `BCR_IOBASEU` is 17), tested in
+    Windows 95 on the PVI-486AP4. A frame gathered from several transmit descriptors was sent with a gap of stale
+    bytes after the first buffer (86Box issue 5602: NetWare's ODI drivers); each buffer now follows the last.
   - PC Card: Intel 82092AA (`pcic_i82092aa.c`, 2 or 4 sockets, on the PD6722 socket logic now shared through
     `pcmcia/pcic.h`; `[PCMCIA] controller_type`, absent = PD6722; `PCMCIA_SOCKETS` 4; IDE function not done).
   - CPU: Weitek WTL 3167 (`cpu/weitek3167.c`, `[Machine] weitek_3167`, off; C0000000h-C1FFFFFFh, softfloat,
