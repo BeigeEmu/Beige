@@ -26766,7 +26766,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB, 
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_VIDEO | MACHINE_USB, 
         .ram       = {
             .min  = 32768, /* temporary higher limit set due to a DRB(?) issue that prevents POST with less than this amount */
             .max  = 524288,
@@ -26787,7 +26787,7 @@ const machine_t machines[] = {
         .device                   = &em440_device,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
-        .vid_device               = NULL,
+        .vid_device               = &chips_69030_onboard_device,
         .snd_device               = NULL,
         .net_device               = NULL, 
         .aliases                  = { "" }
