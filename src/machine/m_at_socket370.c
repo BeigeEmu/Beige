@@ -1271,7 +1271,9 @@ machine_at_cusl2c_init(const machine_t *model)
     machine_at_i815_common_init(model, slots, 6);
 
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
-    device_add(&as99127f_device); /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
+    /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU. The BIOS
+       reports a hardware monitor error unless Vcore matches the VID. */
+    lm78_set_cpu_vid(device_add(&as99127f_device));
 
     if (sound_card_current[0] == SOUND_INTERNAL)
         device_add(machine_get_snd_device(machine));

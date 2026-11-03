@@ -80,6 +80,7 @@ typedef struct lm78_t {
     uint8_t i2c_enabled : 1;
 
     uint8_t dxp;
+    uint8_t vid; /* Beige: VID3-0 inputs (VID0-3 in 47h); 0 unless lm78_set_cpu_vid() */
 
     uint16_t isa_base;
 } lm78_t;
@@ -267,7 +268,7 @@ lm78_reset(void *priv)
 
     dev->regs[0x40] = 0x08;
     dev->regs[0x46] = 0x40;
-    dev->regs[0x47] = 0x50;
+    dev->regs[0x47] = 0x50 | dev->vid;
     if (dev->local & LM78_I2C) {
         if (!initialization) { /* don't reset main I2C address if the reset was triggered by the INITIALIZATION bit */
             if (dev->local & LM78_AL440LX)
@@ -942,6 +943,19 @@ lm78_init(const device_t *info)
         io_sethandler(dev->isa_base, 8, lm78_isa_read, NULL, NULL, lm78_isa_write, NULL, NULL, dev);
 
     return dev;
+}
+
+/* Beige: drive the VID inputs from the CPU's core voltage, VRM 8.4 coded
+   (2.05 V down to 1.30 V in 50 mV steps), for boards whose BIOS checks the
+   measured Vcore against it (ASUS CUSL2-C). The others keep VID 0. */
+void
+lm78_set_cpu_vid(void *priv)
+{
+    lm78_t  *dev   = (lm78_t *) priv;
+    uint16_t vcore = CLAMP(hwm_get_vcore(), 1300, 2050);
+
+    dev->vid        = ((2050 - vcore) + 25) / 50;
+    dev->regs[0x47] = (dev->regs[0x47] & 0xf0) | dev->vid;
 }
 
 void
