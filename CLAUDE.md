@@ -964,6 +964,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `ENABLE_BT848_LOG`.
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
+  - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in
+    CSR88/89 per chip, CSR72-78 two's complement, NNRD (CSR36/37). Per-chip PCI table `pcnet_chips[]` (revision,
+    ID, FAST family, Magic Packet, PM, PHY address/ID); configuration space per card. The 93C46 EEPROM
+    (`pcnet_eeprom_map_t` per chip: 965A, 970A, 971, 972, 973/975; `nmc93cxx_eeprom_<card>_<n>.nvr`, defaults
+    = H_RESET values, the Settings MAC wins) loads at H_RESET and BCR19 PREAD, PVALID on a good checksum; BCR19
+    EEN bit-bangs it. PCI PM capability at 40h, CSR116, OnNow pattern RAM (BCR45-47), Magic Packet / pattern /
+    link-change wake through `acpi_gpe_event(ACPI_GPE_GPI)`. New cards: PCnet-PCI (Am79C970, `pcnetpci_970`),
+    PCnet-FAST (`pcnetfast_971`), FAST+ (`pcnetfastplus`), FAST III Am79C975 (`pcnetfast_975`), PCnet-SCSI
+    (Am79C974, `pcnetscsi`: the Ethernet here on INTB, the Am53C974 of `scsi_pcscsi.c` on a second IDSEL,
+    `am79c974_scsi_add()`), PCnet-ISA II (Am79C961A, `pcnetisa2`, ISA PnP ADV2100 with a serial from the MAC).
+    The Am79C961's PnP resources follow its data sheet's sample record. Guest-tested (`Work-Rigs\pcnet\merged`):
+    every PCI chip and the PCnet-SCSI get a DHCP lease in Windows 2000, the PCnet-ISA+ and ISA II in Windows 95
+    (AMD's Am2100/PCNET-ISA driver), the PCnet-PCI II in Windows 98 SE.
   - PC Card: Intel 82092AA (`pcic_i82092aa.c`, 2 or 4 sockets, on the PD6722 socket logic now shared through
     `pcmcia/pcic.h`; `[PCMCIA] controller_type`, absent = PD6722; `PCMCIA_SOCKETS` 4; IDE function not done).
   - CPU: Weitek WTL 3167 (`cpu/weitek3167.c`, `[Machine] weitek_3167`, off; C0000000h-C1FFFFFFh, softfloat,
