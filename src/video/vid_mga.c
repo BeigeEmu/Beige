@@ -687,7 +687,7 @@ typedef struct mystique_t {
             vrampage, rev, dwgctl, isa_base;
         uint32_t dst[2];
         uint8_t  isa, ramdac, ien, status,
-            aux_idx, vss, pos102, mapsel;
+            aux_idx, vss, pos102, mapsel, dac_cr0;
         uint8_t  aux[16];
     } athena;
 } mystique_t;
@@ -8151,6 +8151,14 @@ mga_athena_ramdac_out(mystique_t *mystique, int rs, uint8_t val)
 {
     svga_t *svga = &mystique->svga;
 
+    /* The Matrox drivers write index/data pairs to the address and pixel mask registers
+       while command register 0 holds the RAMDAC powered down (bit 0): registers of some
+       other part of the board, never the pixel mask, which they keep at FFh otherwise. */
+    if ((rs & 0x0f) == 0x06)
+        mystique->athena.dac_cr0 = val;
+    else if (((rs & 0x0f) == 0x02) && (mystique->athena.dac_cr0 & 0x01))
+        return;
+
     bt48x_ramdac_out(athena_rs_ports[rs & 3], rs & 4, rs & 8, val, svga->ramdac, svga);
 }
 
@@ -8341,9 +8349,27 @@ mga_athena_vss_in(uint16_t addr, void *priv)
     return 0xff;
 }
 
+/* The double words an IDUMP still has to hand over. */
+static int
+mga_athena_idump_left(const mystique_t *mystique)
+{
+    static const int shift[4] = { 0, 1, 2, 0 }; /* PW8, PW16, PW32; PW24 is not used */
+    int              s        = shift[mystique->maccess_running & MACCESS_PWIDTH_MASK];
+    int              width    = ((mystique->dwgreg.fxright - mystique->dwgreg.fxleft) & 0xffff) + 1;
+    int              left     = ((mystique->dwgreg.fxright - mystique->dwgreg.xdst) & 0xffff) + 1;
+
+    return (((left << s) + 3) >> 2) + (mystique->dwgreg.length_cur - 1) * (((width << s) + 3) >> 2);
+}
+
 static int
 mga_athena_busy(mystique_t *mystique)
 {
+    /* An IDUMP's engine is done once the rest of its data fits in the bus FIFO: the
+       drivers read all but the last double word of a line and then expect dwgengsts
+       clear (a set bit makes them drain the window and dump the line again). */
+    if (mystique->busy && FIFO_EMPTY && ((mystique->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK) == DWGCTRL_OPCODE_IDUMP))
+        return mga_athena_idump_left(mystique) > 32;
+
     return mystique->busy || ((mystique->blitter_submit_refcount + mystique->blitter_submit_dma_refcount) != mystique->blitter_complete_refcount) ||
            !FIFO_EMPTY;
 }
