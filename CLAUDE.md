@@ -913,7 +913,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     FFF400h; Gouraud colours R=W, G=U, B=V as the driver loads them; debug_cmd `dev pm 3d`). Alliance's
     Direct3D needs an AT3D BIOS (`stingray_230`): it asks INT 10h AX=3006h for 643Dh, and the AT25 BIOSes
     (the default Stingray 4.35, GA-RUSH6) answer 6425h, so the driver turns 3D off. XRE0 colour correction
-    and the 32-entry secondary palette (3C7-3C9 with XRE0 bit 5) are applied in `dac_render_post`. S3 Savage4
+    and the 32-entry secondary palette (3C7-3C9 with XRE0 bit 5) are applied in `dac_render_post`. Alliance's
+    own AT3D BIOSes (`alliance_430`, 4.30.00 Build 29; `alliance_230`) give Direct3D too; on the AT3D, XRD0
+    bit 6 drives SCL at bit 3's level and bit 5 SDA at bit 4's, bits 3/4 read the pins. SR28
+    gives PMPOINTER bits 17:10 (the I/O window reaches XR400-7FF); autoreset covers table 16.2.6; 3D jitter
+    (XR300 bit 5) and dithering (6/7) use our own patterns (the manual names them only); MIP maps are not
+    done (no layout documented, the driver never enables them). S3 Savage4
     (`vid_s3_savage.c`, `savage4_manli_agp`/`_dh_agp`; its own 3D register set at BCI 1Eh-39h, event tag 1
     = BCI 98h bit 22 into status word 1 bits 31:16, the queued flip taken at once). ATI Rage XL (4752h on
     the Rage Pro core, extended VPLL, DDC on LT_GIO) and Rage LT Pro AGP (`mach64_ragelt_agp`, 4C42h,
