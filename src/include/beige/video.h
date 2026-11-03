@@ -544,6 +544,8 @@ extern const device_t pgc_device;
 /* Matrox MGA */
 extern const device_t millennium_device;
 extern const device_t mga_ultima_vlb_device;      /* Beige */
+extern const device_t mga_ultima_pci_device;      /* Beige */
+extern const device_t mga_ultima_plus_pci_device; /* Beige */
 extern const device_t mystique_device;
 extern const device_t mystique_220_device;
 extern const device_t millennium_ii_device;
