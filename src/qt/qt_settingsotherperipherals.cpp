@@ -21,6 +21,7 @@
 #include <QVBoxLayout>
 #include <QGroupBox>
 #include <QLabel>
+#include <QPushButton>
 #include <QScrollArea>
 #include <QTabWidget>
 #ifdef USE_VFIO
@@ -46,6 +47,7 @@ extern "C" {
 #include <beige/isartc.h>
 #include <beige/io_board.h>
 #include <beige/modem_card.h>
+#include <beige/vid_capture.h>
 #include <beige/usb_next.h>
 #include <beige/pci.h>
 #include <beige/guest_tools.h>
@@ -277,6 +279,28 @@ SettingsOtherPeripherals::SettingsOtherPeripherals(QWidget *parent)
         arcadeLayout->addWidget(ui->labelIOBoardHint);
         arcadeLayout->addStretch(1);
 
+        /* Capture: the video capture card (PCI). */
+        auto *captureTab    = new QWidget();
+        auto *captureLayout = new QVBoxLayout(captureTab);
+        auto *captureRow    = new QHBoxLayout();
+        captureBox          = new QComboBox();
+        captureConfigure    = new QPushButton(tr("Configure"));
+        captureHint         = new QLabel();
+        captureHint->setWordWrap(true);
+        captureRow->addWidget(new QLabel(tr("Video capture card:")));
+        captureRow->addWidget(captureBox, 1);
+        captureRow->addWidget(captureConfigure);
+        captureLayout->addLayout(captureRow);
+        captureLayout->addWidget(captureHint);
+        captureLayout->addStretch(1);
+        connect(captureBox, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) {
+            if (index >= 0)
+                updateCaptureRow();
+        });
+        connect(captureConfigure, &QPushButton::clicked, this, [this]() {
+            capture_cfg_changed |= DeviceConfig::ConfigureDevice(capture_card_get_device(captureBox->currentData().toInt()));
+        });
+
         /* The pages of their own. */
         modems             = new QWidget();
         auto *modemsLayout = new QVBoxLayout(modems);
@@ -300,6 +324,7 @@ SettingsOtherPeripherals::SettingsOtherPeripherals(QWidget *parent)
         tabs->insertTab(1, pcmcia, QIcon(":/settings/qt/icons/pcmcia.ico"), tr("PCMCIA"));
         tabs->insertTab(2, isaTab, QIcon(":/settings/qt/icons/isa_memory.ico"), tr("ISA"));
         tabs->insertTab(3, arcadeTab, QIcon(":/settings/qt/icons/other_peripherals.ico"), tr("Arcade IO"));
+        tabs->insertTab(4, captureTab, QIcon(":/settings/qt/icons/display.ico"), tr("Capture"));
         tabs->setCurrentIndex(0);
     }
 
@@ -512,6 +537,22 @@ SettingsOtherPeripherals::onCurrentMachineChanged(int machineId)
     }
     updateUSBHint();
 
+    // Beige: the video capture card, one PCI card per machine.
+    captureBox->blockSignals(true);
+    captureBox->clear();
+    int captureRow = 0;
+    for (int i = 0; i < CAPTURE_CARD_COUNT; i++) {
+        const device_t *dev = capture_card_get_device(i);
+        if ((i != CAPTURE_CARD_NONE) && !device_is_valid(dev, machineId))
+            continue;
+        captureBox->addItem((i == CAPTURE_CARD_NONE) ? tr("None") : DeviceConfig::DeviceName(dev, capture_card_get_internal_name(i), 0), i);
+        if (i == capture_card_type)
+            captureRow = captureBox->count() - 1;
+    }
+    captureBox->setCurrentIndex(captureRow);
+    captureBox->blockSignals(false);
+    updateCaptureRow();
+
     // Memory Expansion Cards (shared UI: ISA or MCA boards depending on
     // the machine bus).  The isamem/mcamem databases and their config
     // globals remain separate; only the four dropdown slots are shared.
@@ -608,6 +649,8 @@ SettingsOtherPeripherals::changed()
     has_changed |= io_board_cfg_changed;
     has_changed |= (modem_card_type        != ui->comboBoxModemCard->currentData().toInt());
     has_changed |= modem_card_cfg_changed;
+    has_changed |= (capture_card_type      != captureBox->currentData().toInt());
+    has_changed |= capture_cfg_changed;
     for (int c = 0; c < USBN_CARDS; c++)
         has_changed |= (usbn_card_get(c) != usbCard(c));
     has_changed |= (postcard_enabled       != (ui->checkBoxPOSTCard->isChecked() ? 1 : 0));
@@ -660,6 +703,7 @@ SettingsOtherPeripherals::save(int soft)
     isartc_type            = ui->comboBoxRTC->currentData().toInt();
     io_board_type          = hasIsaOrSidecarBus(machineId) ? ui->comboBoxIOBoard->currentData().toInt() : IO_BOARD_NONE;
     modem_card_type        = hasIsaOrSidecarBus(machineId) ? ui->comboBoxModemCard->currentData().toInt() : MODEM_CARD_NONE;
+    capture_card_type      = machine_has_bus(machineId, MACHINE_BUS_PCI) ? captureBox->currentData().toInt() : CAPTURE_CARD_NONE;
     for (int c = 0; c < USBN_CARDS; c++)
         usbn_card_set(c, usbCard(c));
     postcard_enabled       = ui->checkBoxPOSTCard->isChecked() ? 1 : 0;
@@ -767,6 +811,21 @@ SettingsOtherPeripherals::updateUSBHint()
     const QString tip = text.isEmpty() ? tr("The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host.") : text;
     ui->comboBoxUSB->setToolTip(tip);
     ui->labelUSB->setToolTip(tip);
+}
+
+/* The capture card row: greyed out without PCI; what the card takes. */
+void
+SettingsOtherPeripherals::updateCaptureRow()
+{
+    const bool pci  = machine_has_bus(machineId, MACHINE_BUS_PCI) > 0;
+    const int  card = captureBox->currentData().toInt();
+
+    captureBox->setEnabled(pci);
+    captureConfigure->setEnabled(pci && (card != CAPTURE_CARD_NONE) && capture_card_has_config(card));
+    if (!pci)
+        captureHint->setText(QString("<small>&#9432; %1</small>").arg(tr("A video capture card is a PCI card, and this machine has no PCI slot.").toHtmlEscaped()));
+    else
+        captureHint->setText(QString("<small>&#9432; %1</small>").arg(tr("A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file.").toHtmlEscaped()));
 }
 
 /* What each board is, for its dropdown entry and the Configure button. */
