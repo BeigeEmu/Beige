@@ -332,6 +332,8 @@ typedef struct {
     nmc93cxx_eeprom_t        *eeprom;
     const pcnet_eeprom_map_t *eeprom_map;
     uint16_t                  eeprom_default[64];
+    /* Beige: the PCnet-ISA II's EEPROM word 10h, MISC Config 2 (ISACSR9), loaded at RESET. */
+    uint16_t isa2_dup;
 
     /* Beige: PCI configuration space, per card (it was shared by all PCI cards). */
     uint8_t   pci_regs[PCI_REGSIZE];
@@ -572,6 +574,65 @@ static __inline int
 pcnetIsLinkUp(nic_t *dev)
 {
     return !dev->fLinkTempDown && dev->fLinkUp;
+}
+
+/* Beige: the PCnet-ISA II's (Am79C961A) network port and full duplex. The port is ISACSR2
+   (BCR2) MEDSEL: 00 software select by CSR15 PORTSEL (00 AUI, 01 10BASE-T, 10 GPSI), 01
+   10BASE-T, 10 auto selection (the default: 10BASE-T while its link passes, else AUI), 11 AUI. */
+#define PCNET_PORT_AUI  0
+#define PCNET_PORT_10BT 1
+#define PCNET_PORT_GPSI 2
+
+static int
+pcnet_isa2_port(nic_t *dev)
+{
+    switch (dev->aBCR[BCR_MC] & 0x0003) {
+        default:
+        case 0:
+            switch ((dev->aCSR[15] >> 7) & 0x0003) {
+                case 1:
+                    return PCNET_PORT_10BT;
+                case 2:
+                    return PCNET_PORT_GPSI;
+                default: /* 11 is reserved */
+                    return PCNET_PORT_AUI;
+            }
+        case 1:
+            return PCNET_PORT_10BT;
+        case 2:
+            return pcnetIsLinkUp(dev) ? PCNET_PORT_10BT : PCNET_PORT_AUI;
+        case 3:
+            return PCNET_PORT_AUI;
+    }
+}
+
+/* ISACSR9 (BCR9): FDEN (bit 0) gives full duplex on the 10BASE-T and GPSI ports, on the AUI
+   port only with AUIFD (bit 1) too; never on 10BASE-T while CSR15 DLNKTST is set. */
+static int
+pcnet_isa2_full_duplex(nic_t *dev)
+{
+    if ((dev->board != DEV_AM79C961A) || !(dev->aBCR[BCR_FDC] & 0x0001))
+        return 0;
+
+    switch (pcnet_isa2_port(dev)) {
+        case PCNET_PORT_AUI:
+            return !!(dev->aBCR[BCR_FDC] & 0x0002);
+        case PCNET_PORT_10BT:
+            return !(dev->aCSR[15] & 0x1000);
+        default:
+            return 1;
+    }
+}
+
+/* The FDLSE LED function (ISACSR5-7 bit 8): a link pass state with full duplex capability --
+   on 10BASE-T link pass with FDEN, on AUI FDEN and AUIFD, on GPSI FDEN. */
+static int
+pcnet_isa2_fd_link(nic_t *dev)
+{
+    if (!pcnet_isa2_full_duplex(dev))
+        return 0;
+
+    return (pcnet_isa2_port(dev) != PCNET_PORT_10BT) || pcnetIsLinkUp(dev);
 }
 
 /**
@@ -1560,6 +1621,11 @@ pcnetXmitFailTMDLinkDown(nic_t *dev, TMD *pTmd)
 {
     /* make carrier error - hope this is correct. */
     dev->cLinkDownReported++;
+    /* Beige: in full duplex on the AUI or GPSI port the PCnet-ISA II reports neither Loss of
+       Carrier nor the SQE test's CERR (Am79C961A data sheet, Full Duplex Operation, MAC Engine
+       changes 2 and 4); on 10BASE-T in Link Fail it still reports both. */
+    if (pcnet_isa2_full_duplex(dev) && (pcnet_isa2_port(dev) != PCNET_PORT_10BT))
+        return;
     pTmd->tmd2.lcar = pTmd->tmd1.err = 1;
     dev->aCSR[0] |= 0x8000 | 0x2000; /* ERR | CERR */
 }
@@ -1837,6 +1903,10 @@ pcnetBcrDefaults(nic_t *dev)
     dev->aBCR[BCR_LED3]  = 0x0090;
 
     dev->aBCR[BCR_FDC]   = 0x0000;
+    /* Beige: the PCnet-ISA II loads ISACSR9 from its EEPROM's word 10h at RESET (data sheet,
+       EEPROM byte map); 0000h, half duplex, is its default without one. */
+    if (dev->board == DEV_AM79C961A)
+        dev->aBCR[BCR_FDC] = dev->isa2_dup & 0x0003;
     dev->aBCR[BCR_BSBC]  = 0x9001;
     dev->aBCR[BCR_EECAS] = 0x0002;
     dev->aBCR[BCR_STVAL] = 0xffff;
@@ -2239,6 +2309,9 @@ pcnet_bcr_writew(nic_t *dev, uint16_t rap, uint16_t val)
         case BCR_BSBC:
         case BCR_PLAT:
         case BCR_MIIADDR:
+            /* Beige: the PCnet-ISA II's ISACSR9 has only AUIFD and FDEN (bits 1:0). */
+            if ((rap == BCR_FDC) && (dev->board == DEV_AM79C961A))
+                val &= 0x0003;
             dev->aBCR[rap] = val;
             break;
 
@@ -2468,6 +2541,20 @@ pcnet_bcr_readw(nic_t *dev, uint16_t rap)
                 val &= ~0x40;
             }
             val |= (val & 0x017f & dev->u32Lnkst) ? 0x8000 : 0;
+            if (dev->board == DEV_AM79C961A) {
+                /* Beige: on the PCnet-ISA II, LEDOUT also shows FDLSE (bit 8, full duplex
+                   link status). ISACSR4 is not programmable: bit 15 is LNKST alone, masked
+                   while 10BASE-T runs full duplex with AUIFD clear and an LED has FDLSE. */
+                if ((rap != BCR_LNKST) && (val & 0x0100) && pcnet_isa2_fd_link(dev))
+                    val |= 0x8000;
+                if (rap == BCR_LNKST) {
+                    val = pcnetIsLinkUp(dev) ? 0x8000 : 0x0000;
+                    if (pcnet_isa2_full_duplex(dev) && (pcnet_isa2_port(dev) == PCNET_PORT_10BT) &&
+                        !(dev->aBCR[BCR_FDC] & 0x0002) &&
+                        ((dev->aBCR[BCR_LED1] | dev->aBCR[BCR_LED2] | dev->aBCR[BCR_LED3]) & 0x0100))
+                        val = 0x0000;
+                }
+            }
             break;
 
         case BCR_MIIMDR:
@@ -3522,6 +3609,8 @@ pcnet_init(const device_t *info)
         dev->aPROM[51] = checksum;
 
         if (dev->board == DEV_AM79C961A) {
+            /* Beige: the duplex setting its EEPROM holds for ISACSR9. */
+            dev->isa2_dup = device_get_config_int("duplex");
             memcpy(&dev->aPROM[0x40], am79c961a_pnp_rom, sizeof(am79c961a_pnp_rom));
             /* Beige: serial number from the MAC address, so two cards isolate apart. */
             dev->aPROM[0x44] = dev->maclocal[5];
@@ -3659,6 +3748,38 @@ static const device_config_t pcnet_pci_config[] = {
         .file_filter    = NULL,
         .spinner        = { 0 },
         .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+/* Beige: the PCnet-ISA II's EEPROM word 10h, ISACSR9 at RESET (FDEN bit 0, AUIFD bit 1). */
+static const device_config_t pcnet_isa2_config[] = {
+    {
+        .name           = "mac",
+        .description    = "MAC Address",
+        .type           = CONFIG_MAC,
+        .default_string = NULL,
+        .default_int    = -1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "duplex",
+        .description    = "Duplex (EEPROM)",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Half duplex",                    .value = 0 },
+            { .description = "Full duplex (10BASE-T)",         .value = 1 },
+            { .description = "Full duplex (10BASE-T and AUI)", .value = 3 },
+            { .description = ""                                           }
+        },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }
@@ -3896,7 +4017,7 @@ const device_t pcnet_am79c961a_device = {
     .available     = NULL,
     .speed_changed = NULL,
     .force_redraw  = NULL,
-    .config        = pcnet_pci_config
+    .config        = pcnet_isa2_config
 };
 
 const device_t pcnet_am79c970a_device = {
