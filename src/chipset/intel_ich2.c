@@ -476,6 +476,13 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 fregs[0x20] = (val & 0xf0) | 0x01;
                 ich2_ide_bm_handlers(dev);
                 break;
+            case 0x2c ... 0x2f:
+                /* Subsystem IDs, write-once (bit 0 of FFh remembers). */
+                if (!(fregs[0xff] & 0x01))
+                    fregs[addr] = val;
+                if (addr == 0x2f)
+                    fregs[0xff] |= 0x01;
+                break;
             case 0x21:
                 fregs[0x21] = val;
                 ich2_ide_bm_handlers(dev);
@@ -531,6 +538,12 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 smbus_piix4_remap(dev->smbus, (fregs[0x21] << 8) | (fregs[0x20] & 0xf0),
                                   (fregs[0x04] & 0x01) && (fregs[0x40] & 0x01));
                 break;
+            case 0x2c ... 0x2f:
+                if (!(fregs[0xff] & 0x01))
+                    fregs[addr] = val;
+                if (addr == 0x2f)
+                    fregs[0xff] |= 0x01;
+                break;
             case 0x3c:
                 fregs[0x3c] = val;
                 break;
@@ -558,6 +571,8 @@ ich2_read(int func, int addr, UNUSED(int len), void *priv)
         ret = dev->ac97 ? ac97_ich_pci_read(dev->ac97, func - 5, addr) : 0xff;
     else if ((func == 2) || (func == 4))
         ret = uhci_pci_read(0, addr, 1, dev->uhci[func >> 2]);
+    else if (((func == 1) || (func == 3)) && (addr == 0xff))
+        ret = 0x00; /* reserved; it holds the subsystem IDs' write-once flag */
     else
         ret = dev->regs[func][addr];
 
@@ -607,7 +622,10 @@ ich2_reset_regs(ich2_t *dev)
     fregs[0xef]  = 0x56;
     fregs[0xf0]  = 0x0f;
 
-    /* Function 1: IDE, legacy mode only (programming interface 80h). */
+    /* Function 1: IDE, legacy mode only (programming interface 80h), with
+       no interrupt line or pin (new with the ICH3, the IDE PRM's 4.1.1):
+       Windows 98 gave the secondary channel no resources while the
+       function asked for a PCI interrupt. */
     fregs        = dev->regs[1];
     fregs[0x06]  = 0x80;
     fregs[0x07]  = 0x02;
@@ -615,7 +633,6 @@ ich2_reset_regs(ich2_t *dev)
     fregs[0x0a]  = 0x01;
     fregs[0x0b]  = 0x01;
     fregs[0x20]  = 0x01;
-    fregs[0x3d]  = 0x01;
 
     /* Function 3: SMBus. */
     fregs        = dev->regs[3];
