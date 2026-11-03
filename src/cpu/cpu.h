@@ -459,6 +459,15 @@ typedef struct {
        permanent register of the recompiler, for the division helper
        (x87_dyn_fdiv, 386_dynarec.c) */
     double x87_operand;
+
+    /* The second page's walk a hand-over's op makes where its fetch_ea
+       would read the displacement (386_dynarec_ops.c), 0 for none: stored
+       by the compiled code before the call, which reaches no global
+       outside cpu_state. The page's first byte, with bit 0 set and bit 1
+       for an x87 op whose data pointer was recorded (codegen_skip); the
+       part is what the displacement's bytes on that page add to eaaddr */
+    uint32_t handover_walk;
+    uint32_t handover_walk_part;
 #endif
 } cpu_state_t;
 
@@ -489,6 +498,18 @@ typedef struct {
 #define CPU_STATUS_NOTFLATDS (1 << 8)
 #define CPU_STATUS_NOTFLATSS (1 << 9)
 #define CPU_STATUS_NOTFLATES (1 << 10)
+/* DS (SS) not "wide": wide is a limit_high of 0xffffffff, which an
+   expand-down segment with B set has (Win9x's Win32 DS and SS), and for DS
+   a writable data segment that is not null as well. The compiled limit check of a wide
+   segment needs only its low bound, and a wide DS needs no null or
+   writable check (CHECK_SEG_LIMITS, codegen_check_seg_read/write). */
+#define CPU_STATUS_NOTWIDEDS (1 << 11)
+#define CPU_STATUS_NOTWIDESS (1 << 12)
+/* Some segment register (CS, DS, ES, SS, FS or GS) has limits other than
+   0..0xffff. Clear, a V86 block leaves out the limit checks of accesses
+   that can't pass 0xffff (CHECK_SEG_LIMITS). Every write of other limits
+   sets it (cpu_mark_64k_status); only cpu_update_64k_status clears it. */
+#define CPU_STATUS_NOT64K    (1 << 13)
 #define CPU_STATUS_MASK      0xff00
 
 
@@ -607,9 +628,6 @@ extern int smi_block;
    SMRAM is remapped (in_smm says which); NULL unless a device arms it. */
 extern void (*cpu_smm_change_hook)(void *priv);
 extern void  *cpu_smm_change_priv;
-/* The processor stopped in HLT, its PC on the HLT (opHLT): an interrupt
-   taken from there returns past it. */
-extern int cpu_halted;
 /* Beige: the chipset's ACPI clock control (acpi.c).  cpu_stpclk: STPCLK#
    held by a P_LVL2/P_LVL3 read (C2/C3), no instruction runs until a break
    event (an interrupt request, NMI or SMI).  cpu_throttle_run: STPCLK#
@@ -624,10 +642,56 @@ extern int      cpu_throttle_break;
 extern uint32_t cpu_stpclk_count[2];
 extern uint64_t cpu_stpclk_cycles;
 extern uint64_t cpu_throttle_cycles;
+/* cpu_halted, cpu_init, new_ne, x86_was_reset, cpu_flush_pending,
+   cpu_force_interpreter, cpu_override_dynarec and cpu_dr_armed: the flags
+   the loop tests between two blocks, kept together in cpu_events */
+#include <beige/cpu_events.h>
+
 extern int cpu_is_p5(void);
 extern int cpu_init_keeps_state(void);
 
 extern uint16_t cpu_cur_status;
+
+/* The NOTWIDEDS/NOTWIDESS bit of a segment just loaded, set wherever its
+   NOTFLAT bit is */
+static inline void
+cpu_set_wide_status(const x86seg *s)
+{
+    if (s == &cpu_state.seg_ds) {
+        /*A base of 0xffffffff is the null selector's mark, faulted on
+          every access (SEG_CHECK_READ/WRITE) whatever the descriptor*/
+        if ((s->limit_high == 0xffffffff) && ((s->access & 0x0a) == 0x02) && (s->base != 0xffffffff))
+            cpu_cur_status &= ~CPU_STATUS_NOTWIDEDS;
+        else
+            cpu_cur_status |= CPU_STATUS_NOTWIDEDS;
+    } else if (s == &cpu_state.seg_ss) {
+        if (s->limit_high == 0xffffffff)
+            cpu_cur_status &= ~CPU_STATUS_NOTWIDESS;
+        else
+            cpu_cur_status |= CPU_STATUS_NOTWIDESS;
+    }
+}
+
+/* A segment's limits were just written: other than 0..0xffff, NOT64K is
+   set. Any descriptor may be passed; one that is not a segment register
+   only sets the bit when it needn't */
+static inline void
+cpu_mark_64k_status(const x86seg *s)
+{
+    if (s->limit_low || (s->limit_high != 0xffff))
+        cpu_cur_status |= CPU_STATUS_NOT64K;
+}
+
+/* NOT64K from the six segment registers themselves */
+static inline void
+cpu_update_64k_status(void)
+{
+    if (cpu_state.seg_cs.limit_low || (cpu_state.seg_cs.limit_high != 0xffff) || cpu_state.seg_ds.limit_low || (cpu_state.seg_ds.limit_high != 0xffff) || cpu_state.seg_es.limit_low || (cpu_state.seg_es.limit_high != 0xffff) || cpu_state.seg_ss.limit_low || (cpu_state.seg_ss.limit_high != 0xffff) || cpu_state.seg_fs.limit_low || (cpu_state.seg_fs.limit_high != 0xffff) || cpu_state.seg_gs.limit_low || (cpu_state.seg_gs.limit_high != 0xffff))
+        cpu_cur_status |= CPU_STATUS_NOT64K;
+    else
+        cpu_cur_status &= ~CPU_STATUS_NOT64K;
+}
+
 extern uint64_t cpu_CR4_mask;
 extern uint64_t cpu_CR4_ignore;
 extern uint64_t tsc;
@@ -674,9 +738,7 @@ extern uint32_t _tr[8];
    effect on a hard reset. */
 extern int cpu_debug_regs_486;
 /* cpu_debug_regs_486 and an enabled breakpoint in DR7: the per-access checks
-   are made only while this is set. Kept by cpu_dr7_update(), which must
-   follow every write to DR7. */
-extern int cpu_dr_armed;
+   are made only while cpu_dr_armed (cpu_events) is set. */
 extern void cpu_dr7_update(void);
 
 /* Beige: Pentium erratum 81, LOCK CMPXCHG8B with a register operand hangs the
@@ -735,7 +797,6 @@ extern int cpu_rom_prefetch_cycles;
 extern int cpu_waitstates;
 extern int io_waitstates;
 extern int reg_op_waitstates;
-extern int cpu_flush_pending;
 extern int cpu_old_paging;
 extern int cpu_cache_int_enabled;
 extern int cpu_cache_ext_enabled;
@@ -904,6 +965,11 @@ typedef struct {
 } cyrix_t;
 
 #define x87_op cpu_state.x87_op
+/* Or'd into x87_op by an x87 instruction left unexecuted (#NM, a pending
+   exception reported at it, an undefined escape's #UD): its escape wrapper
+   then leaves the FPU pointers as they were. Every escape stores x87_op
+   afresh, and its readers take the low 11 bits. */
+#define X87_OP_NOT_EXECUTED 0x80000000
 
 extern uint32_t addr64;
 extern uint32_t addr64_2;
@@ -1194,9 +1260,6 @@ extern uint16_t *MMEP[8];
 
 extern int  cpu_block_end;
 
-extern int  cpu_force_interpreter;
-extern int  cpu_override_dynarec;
-
 extern int  inrecomp;
 
 extern void mmx_init(void);
@@ -1212,7 +1275,6 @@ extern int lock_legal_80[8];
 extern int lock_legal_f6[8];
 extern int lock_legal_fe[8];
 
-extern int new_ne;
 extern int fpu_ignne;
 
 /* When an unmasked x87 exception asserts FERR# with CR0.NE clear */

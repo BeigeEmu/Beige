@@ -20,6 +20,9 @@
 #define EMU_MEM_H
 
 #include <stdint.h>
+#ifndef __cplusplus
+#include <stdatomic.h>
+#endif
 
 #define MEM_MAP_TO_SHADOW_RAM_MASK 1
 #define MEM_MAP_TO_RAM_ADDR_MASK   2
@@ -399,6 +402,8 @@ extern void mem_mapping_set_mask(mem_mapping_t *, uint32_t mask);
 extern void mem_mapping_disable(mem_mapping_t *);
 extern void mem_mapping_enable(mem_mapping_t *);
 extern void mem_mapping_recalc(uint64_t base, uint64_t size, uint32_t base_ignore);
+extern void mem_mapping_lock(void);
+extern void mem_mapping_unlock(void);
 
 extern void mem_set_wp(uint64_t base, uint64_t size, uint8_t flags, uint8_t wp);
 extern void mem_set_access(uint8_t bitmap, int mode, uint32_t base, uint32_t size, uint16_t access);
@@ -415,7 +420,10 @@ extern void           mem_trap_remap(void *handle, uint8_t enable, uint32_t base
 extern void           mem_trap_remove(void *handle);
 extern void           mem_trap_recalc(void);
 extern mem_mapping_t *mem_trap_cpu_mapping(uint32_t addr, int write);
-extern uint32_t       mem_mapping_gen;
+#ifndef __cplusplus
+/* C11's _Atomic is not C++'s std::atomic; no C++ source reads it. */
+extern _Atomic uint32_t mem_mapping_gen;
+#endif
 extern size_t         mem_ram_size(void);
 
 extern uint8_t  mem_readb_phys(uint32_t addr);
@@ -495,7 +503,8 @@ get_phys(uint32_t addr)
 {
     uint64_t pa64;
 
-    if (!((addr ^ get_phys_virt) & ~0xfff))
+    /*A page-unaligned get_phys_phys is codegen_flush()'s tag: no entry*/
+    if (!((addr ^ get_phys_virt) & ~0xfff) && !(get_phys_phys & 0xfff))
         return get_phys_phys | (addr & 0xfff);
 
     get_phys_virt = addr;
