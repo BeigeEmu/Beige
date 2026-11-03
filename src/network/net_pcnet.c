@@ -258,8 +258,17 @@ static const int16_t pcnet_ee_regs_973[] = { 2, 4, 5, 6, 7, 9, 18, 22, 23, 24, 2
                                              36, 37, 38, 39, 40, 41, 42, 43, 44,
                                              48, 49, 50, 51, 52, 53, 54, 55 };
 
+/* Am79C971 Table 13 (words 18h-1Fh reserved; byte 3Fh the checksum adjust). */
+static const int16_t pcnet_ee_regs_971[] = { 2, 4, 5, 6, 7, 9, 18, 22, 23, 24, 25, 26, 27, 32, 33, 35 };
+/* Am79C972 Table 10 (word 21h: reserved byte + checksum adjust). */
+static const int16_t pcnet_ee_regs_972[] = { 2, 4, 5, 6, 7, 9, 18, 22, 23, 24, 25, 26, 27, 32, 33, 35,
+                                             36, 37, 38, 39, 40, 41, 42, 43, 44 };
+
 static const pcnet_eeprom_map_t pcnet_ee_map_965  = { 36, 0x1f, 8, 5, -1, pcnet_ee_regs_965 };
 static const pcnet_eeprom_map_t pcnet_ee_map_970a = { 36, 0x1f, 8, 9, -1, pcnet_ee_regs_970a };
+static const pcnet_eeprom_map_t pcnet_ee_map_971  = { 64, 0x3f, 8, 16, -1, pcnet_ee_regs_971 };
+static const pcnet_eeprom_map_t pcnet_ee_map_972  = { 68, 0x43, 8, 25, 3, pcnet_ee_regs_972 };
+/* The Am79C975's (Table 14) is the same: it loads BCR48-55 into its SMIU. */
 static const pcnet_eeprom_map_t pcnet_ee_map_973  = { 82, 0x51, 8, 33, 3, pcnet_ee_regs_973 };
 
 typedef struct {
@@ -473,7 +482,7 @@ static const pcnet_chip_t pcnet_chips[] = {
     { DEV_AM79C970A, 0x10, 0x1003, 0x6262, 0, 1, 0, 0x0000, -1,   0,      0      },
     /* "The initial revision value will be 21h." External PHY: an Am79C874 NetPHY-1. */
     { DEV_AM79C971,  0x21, 0x3003, 0x0262, 1, 1, 0, 0x0000, 0x00, 0x0022, 0x561b },
-    /* PME from D0-D3hot, D1/D2 supported, PM 1.0 (EEPROM-loaded; a constant here). */
+    /* PME from D0-D3hot, D1/D2 supported, PM 1.0 (BCR36: the EEPROM default). */
     { DEV_AM79C972,  0x30, 0x4003, 0x0262, 1, 1, 1, 0x7e01, 0x00, 0x0022, 0x561b },
     /* Internal PHY at 1Eh, identifier 0000h/6B60h (ANR2/ANR3); PM 1.1. */
     { DEV_AM79C973,  0x40, 0x5003, 0x0262, 1, 1, 1, 0x7e02, 0x1e, 0x0000, 0x6b60 },
@@ -1887,13 +1896,10 @@ pcnetBcrDefaults(nic_t *dev)
         dev->aBCR[BCR_PMR1] &= ~0x0080;
     }
     dev->aBCR[BCR_PCIVID]              = 0x1022;
-    /* Beige: on the Am79C973 BCR23/24 are what PCI configuration space 2Ch-2Fh shows. */
-    dev->aBCR[BCR_PCISID]              = (dev->board == DEV_AM79C973) ? 0x2000 : 0x0020;
+    /* Beige: on the FAST family BCR23/24 are what PCI configuration space 2Ch-2Fh shows;
+       they default to AMD's own 1022h:2000h, as AMD's reference EEPROMs have it. */
+    dev->aBCR[BCR_PCISID]              = pcnet_is_fast(dev) ? 0x2000 : 0x0020;
     dev->aBCR[BCR_PCISVID]             = 0x1022;
-    /* Beige: the chips whose PCI subsystem ID is BCR24 report AMD's own 2000h, as
-       AMD's reference EEPROMs do. */
-    if ((dev->board == DEV_AM79C971) || (dev->board == DEV_AM79C972) || (dev->board == DEV_AM79C975))
-        dev->aBCR[BCR_PCISID] = 0x2000;
 }
 
 static uint8_t
@@ -1940,7 +1946,7 @@ pcnet_eeprom_load(nic_t *dev)
         dev->aCSR[116] = words[map->csr116_word];
 
     if (dev->netcard)
-        dev->netcard->byte_period = (dev->board == DEV_AM79C973 && (dev->aBCR[BCR_MIICAS] & 0x28)) ? NET_PERIOD_100M : NET_PERIOD_10M;
+        dev->netcard->byte_period = (pcnet_is_fast(dev) && (dev->aBCR[BCR_MIICAS] & 0x28)) ? NET_PERIOD_100M : NET_PERIOD_10M;
 
     /* EEDET: an EEPROM is there; PVALID: its contents passed the checksum. */
     dev->aBCR[BCR_EECAS] = valid ? 0xa000 : 0x2000;
@@ -3578,14 +3584,18 @@ pcnet_init(const device_t *info)
         pcnet_ioset(dev, dev->base_address, 0x20);
     }
 
-    /* Beige: the PCnet-32, PCnet-PCI II and PCnet-FAST III load their Address PROM and some
+    /* Beige: the PCnet-32, PCnet-PCI II and PCnet-FAST family load their Address PROM and some
        registers from a 93C46 serial EEPROM, kept in nmc93cxx_eeprom_<card>_<n>.nvr. Its default
        contents are the configured MAC and the H_RESET register values. */
     if (dev->board == DEV_AM79C960_VLB)
         dev->eeprom_map = &pcnet_ee_map_965;
     else if (dev->board == DEV_AM79C970A)
         dev->eeprom_map = &pcnet_ee_map_970a;
-    else if (dev->board == DEV_AM79C973)
+    else if (dev->board == DEV_AM79C971)
+        dev->eeprom_map = &pcnet_ee_map_971;
+    else if (dev->board == DEV_AM79C972)
+        dev->eeprom_map = &pcnet_ee_map_972;
+    else if ((dev->board == DEV_AM79C973) || (dev->board == DEV_AM79C975))
         dev->eeprom_map = &pcnet_ee_map_973;
     if (dev->eeprom_map) {
         const pcnet_eeprom_map_t *map = dev->eeprom_map;
