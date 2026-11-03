@@ -45,6 +45,10 @@
 #define ROM_MYSTIQUE          "roms/video/matrox/MYSTIQUE.VBI"
 #define ROM_MYSTIQUE_220      "roms/video/matrox/Myst220_66-99mhz.vbi"
 #define ROM_G100              "roms/video/matrox/productiva8mbsdr.BIN"
+/* Beige: MGA-Atlas / MGA-Athena boards (Matrox VC-004 VGA BIOS). */
+#define ROM_ULTIMA_VLB        "roms/video/matrox/mga-ultima_vlb_athena_v3.4e.bin"
+#define ROM_ULTIMA_PLUS_PCI   "roms/video/matrox/mga-ultima-plus_pci_0d10_v3.4b.bin"
+#define ROM_ULTIMA_PCI        "roms/video/matrox/mga-ultima_pci_0518_v3.1b.bin"
 /* Beige: the MGA-G200 AGP VGA BIOS V1.7 (12/23/98), the on-board one of the MiTAC 6110Zu,
    taken out of its system BIOS (r804.bin's LHA module MITAC1_7.bin). */
 #define ROM_G200_AGP          "roms/video/matrox/mga-g200_agp_v1.7_mitac6110zu.bin"
@@ -491,7 +495,11 @@
 #define MGA_TYPE_MASK 0xff
 #define MGA_ONBOARD   0x100
 
+/* Beige: the MGA-Atlas and MGA-Athena come first, so the type comparisons below
+   (type >= MGA_1064SG...) treat them as the earliest chips, as the 2064W path does. */
 enum {
+    MGA_ATLAS,  /*Ultima (Beige)*/
+    MGA_ATHENA, /*Ultima, Ultima Plus, Impression (Beige)*/
     MGA_2064W,  /*Millennium*/
     MGA_1064SG, /*Mystique*/
     MGA_1164SG, /*Mystique 220*/
@@ -672,6 +680,16 @@ typedef struct mystique_t {
         void (*render)(struct svga_t *svga); /* the primary renderer the BES wraps */
         uint32_t line_addr;                  /* first byte of the line being displayed */
     } g200;
+
+    /* Beige: MGA-Atlas / MGA-Athena state (host interface, VGA auxiliary registers). */
+    struct {
+        uint32_t config, opmode, crtc_ctrl, test, rst,
+            vrampage, rev, dwgctl, isa_base;
+        uint32_t dst[2];
+        uint8_t  isa, ramdac, ien, status,
+            aux_idx, vss, pos102, mapsel;
+        uint8_t  aux[16];
+    } athena;
 } mystique_t;
 
 static inline int
@@ -794,6 +812,7 @@ static double bayer_mat[4][4] =
 static video_timings_t timing_matrox_millennium     = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 10, .read_w = 10, .read_l = 10 };
 static video_timings_t timing_matrox_mystique       = { .type = VIDEO_PCI, .write_b = 4, .write_w = 4, .write_l = 4, .read_b = 10, .read_w = 10, .read_l = 10 };
 static video_timings_t timing_matrox_mystique_agp   = { .type = VIDEO_AGP, .write_b = 4, .write_w = 4, .write_l = 4, .read_b = 10, .read_w = 10, .read_l = 10 };
+static video_timings_t timing_matrox_athena_vlb     = { .type = VIDEO_BUS, .write_b = 4, .write_w = 4, .write_l = 4, .read_b = 10, .read_w = 10, .read_l = 10 }; /* Beige */
 
 static void mystique_start_blit(mystique_t *mystique);
 static void mystique_update_irqs(mystique_t *mystique);
@@ -7826,11 +7845,1052 @@ mystique_tvp3026_gpio_write(uint8_t cntl, uint8_t data, void *priv)
     i2c_gpio_set(mystique->i2c_ddc, !(cntl & 0x10) || (data & 0x10), !(cntl & 0x04) || (data & 0x04));
 }
 
+/* ---------------------------------------------------------------------------------------
+   Beige: MGA-Atlas and MGA-Athena (Matrox Ultima, Ultima Plus, Impression). The chip is a
+   VGA (Matrox VC-004 core, with auxiliary registers at 3DEh/3DFh) and a "Power Graphic"
+   drawing engine behind a 16 KB window: the 2064W's ancestor -- the same drawing register
+   map at 1C00h, the host registers at 1E00h, the VGA registers at 1F00h -- but with no
+   linear frame buffer: a 7 KB VRAM window (VRAMPAGE) at 0000h, or the pseudo-DMA window
+   when OPMODE says so. The RAMDAC and the clock generator are external devices at 3C00h
+   and 3D80h of the window, one per double word, byte 0 only. On ISA and VL-Bus the window
+   sits where the mapsel straps put it and the PCI configuration space shows at 2000h
+   while the VGA is on (the VGA BIOS scans for it there); on PCI TERMBASE places it.
+   ------------------------------------------------------------------------------------- */
+
+#define ATHENA_CONFIG_BIOSEN      (1 << 9)
+#define ATHENA_CONFIG_VGAEN       (1 << 10)
+#define ATHENA_CONFIG_EXPDEV      (1 << 16)
+#define ATHENA_OPMODE_PSEUDODMA   (1 << 0)
+#define ATHENA_TEST_ROBITWREN     (1 << 8)
+#define ATHENA_STATUS_VSYNCSTS    (1 << 3)
+#define ATHENA_IEN_VSYNCIEN       (1 << 3)
+
+enum {
+    ATHENA_RAMDAC_BT485 = 0
+};
+
+/* A trace of the Power Graphic window and VGA port accesses made with the VGA off. */
+#ifdef ENABLE_MGA_ATHENA_LOG
+static int athena_dbg_count = 0;
+#    define ATHENA_DBG(m, ...)                                           \
+        do {                                                             \
+            if (!mga_athena_vgaen(m) && (athena_dbg_count++ < 300000)) { \
+                pclog("MGA Athena: @%04X:%08X ", CS, cpu_state.pc);      \
+                pclog(__VA_ARGS__);                                      \
+            }                                                            \
+        } while (0)
+#else
+#    define ATHENA_DBG(m, ...)
+#endif
+
+static const uint32_t athena_isa_bases[8] = { 0, 0xac000, 0xc8000, 0xcc000, 0xd0000, 0xd4000, 0xd8000, 0xdc000 };
+
+static void    mga_athena_recalc_mapping(mystique_t *mystique);
+static void    mga_athena_out(uint16_t addr, uint8_t val, void *priv);
+static uint8_t mga_athena_in(uint16_t addr, void *priv);
+static uint8_t mystique_pci_read(int func, int addr, int len, void *priv);
+static void    mystique_pci_write(int func, int addr, int len, uint8_t val, void *priv);
+
+static inline int
+mga_is_athena(const mystique_t *mystique)
+{
+    return (mystique->type == MGA_ATLAS) || (mystique->type == MGA_ATHENA);
+}
+
+static inline int
+mga_athena_vgaen(const mystique_t *mystique)
+{
+    return !!(mystique->athena.config & ATHENA_CONFIG_VGAEN);
+}
+
+/* The strapping read back from DST1-0: what the board's pull-ups put on the
+   VD bus at reset. */
+static void
+mga_athena_straps(mystique_t *mystique)
+{
+    uint64_t vd = 0;
+    uint32_t rambank;
+
+    /* The memory straps as the Matrox drivers decode them (SXCIEXT's MTXCHECKHWALL): an
+       Atlas or Athena board is one of two memory configurations, rambank<1> alone (the
+       2 MB boards) or with rambank<8> (4 MB); any other value is refused. */
+    rambank = (mystique->vram_size >= 4) ? 0x102 : 0x002;
+
+    vd |= 0x19;                                       /* internal */
+    vd |= (uint64_t) (mystique->athena.isa ? 1 : 0) << 5; /* vgaen0: the 46E8h feature on ISA */
+    vd |= (uint64_t) 0x027 << 6;                      /* internal */
+    vd |= (uint64_t) 1 << 19;                         /* block8/: 4-bit block mode */
+    vd |= (uint64_t) (mystique->athena.isa ? 0xa : 0x6) << 20; /* product: VL-Bus / PCI */
+    vd |= (uint64_t) 1 << 24;                         /* vgabank0: boot in bank 0 */
+    vd |= (uint64_t) (rambank & 0xff) << 25;          /* rambank<7:0> */
+    vd |= (uint64_t) 3 << 33;                         /* ramspeed: -80 */
+    vd |= (uint64_t) ((rambank >> 8) & 1) << 35;      /* rambank<8> */
+    vd |= (uint64_t) (mystique->athena.isa ? 0 : 1) << 37; /* vgaen1: PCI */
+    vd |= (uint64_t) 1 << 38;                         /* testwren pulled up */
+    vd |= (uint64_t) 1 << 39;
+    vd |= (uint64_t) 0xdf << 40;                      /* internal */
+    vd |= (uint64_t) 1 << 48;                         /* 200MHz/: regular RAMDAC */
+    vd |= (uint64_t) 1 << 49;                         /* nodubic<1>/: no DUBIC... */
+    /* nodubic<0> (VD50) low: ...external multiplexers on the VRAM serial outputs */
+    vd |= (uint64_t) 1 << 54;                         /* tram/ */
+    vd |= (uint64_t) (mystique->athena.isa ? 1 : 0) << 55; /* isa */
+    vd |= (uint64_t) (mystique->athena.isa ? 1 : 0) << 56; /* pci/ */
+    vd |= (uint64_t) 1 << 57;                         /* above1meg/ */
+    vd |= (uint64_t) (mystique->athena.isa ? mystique->athena.mapsel : 2) << 59;
+    vd |= (uint64_t) (mystique->athena.isa ? 1 : 0) << 62; /* config: 16-bit BIOS */
+
+    mystique->athena.dst[0] = (uint32_t) vd;
+    mystique->athena.dst[1] = (uint32_t) (vd >> 32);
+
+    /* The hard bits loaded into the host registers. */
+    mystique->athena.config = ((vd >> 62) & 3) |                       /* config */
+                              (((~vd >> 50) & 1) << 4) |                /* nodubic<0> */
+                              (((~vd >> 58) & 1) << 8) |                /* driverdy */
+                              (ATHENA_CONFIG_BIOSEN | ATHENA_CONFIG_VGAEN) |
+                              (((~vd >> 57) & 1) << 12) |               /* above1meg */
+                              (((vd >> 59) & 7) << 24) |                /* mapsel */
+                              (((~vd >> 56) & 1) << 27) |               /* pci */
+                              (((vd >> 55) & 1) << 28);                 /* isa */
+    mystique->athena.opmode = (((vd >> 24) & 1) << 11);                /* vgabank0 */
+}
+
+static void
+mga_athena_update_irq(mystique_t *mystique)
+{
+    int irq = !!(mystique->athena.status & mystique->athena.ien & 0x0f);
+
+    if (mystique->athena.isa)
+        return; /* the VL-Bus board's interrupt jumper is not modelled */
+
+    if (irq)
+        pci_set_irq(mystique->pci_slot, PCI_INTA, &mystique->irq_state);
+    else
+        pci_clear_irq(mystique->pci_slot, PCI_INTA, &mystique->irq_state);
+}
+
+/* The configuration space: PCI's, or the window's copy at 2000h on ISA/VL-Bus. */
+static uint8_t
+mga_athena_cfg_read(mystique_t *mystique, int addr)
+{
+    switch (addr) {
+        case 0x00:
+            return 0x2b;
+        case 0x01:
+            return 0x10;
+        case 0x02:
+            return (mystique->type == MGA_ATLAS) ? 0x18 : 0x10;
+        case 0x03:
+            return (mystique->type == MGA_ATLAS) ? 0x05 : 0x0d;
+        case 0x04:
+            return (mystique->pci_regs[0x04] & 0x23) | 0x80; /* waitcycle reads 1 */
+        case 0x07:
+            return 0x02; /* devseltim 01 */
+        case 0x0a:
+            return mga_athena_vgaen(mystique) ? 0x00 : 0x80;
+        case 0x0b:
+            return 0x03;
+        case 0x11:
+            return (mystique->ctrl_base >> 8) & 0xc0;
+        case 0x12:
+            return (mystique->ctrl_base >> 16) & 0xff;
+        case 0x13:
+            return mystique->ctrl_base >> 24;
+        case 0x30:
+        case 0x31:
+        case 0x32:
+        case 0x33:
+            if (!(mystique->athena.config & ATHENA_CONFIG_BIOSEN))
+                return 0x00;
+            return mystique->pci_regs[addr];
+        case 0x3c:
+            return mystique->int_line;
+        case 0x3d:
+            return 0x01;
+        case 0x40:
+            return mystique->pci_regs[0x40] & 3;
+        default:
+            return 0x00;
+    }
+}
+
+static void
+mga_athena_cfg_write(mystique_t *mystique, int addr, uint8_t val)
+{
+    switch (addr) {
+        case 0x04:
+            mystique->pci_regs[0x04] = val & 0x23;
+            mga_athena_recalc_mapping(mystique);
+            break;
+        case 0x11:
+            mystique->ctrl_base = (mystique->ctrl_base & 0xffff0000) | ((val & 0xc0) << 8);
+            mga_athena_recalc_mapping(mystique);
+            break;
+        case 0x12:
+            mystique->ctrl_base = (mystique->ctrl_base & 0xff00c000) | (val << 16);
+            mga_athena_recalc_mapping(mystique);
+            break;
+        case 0x13:
+            mystique->ctrl_base = (mystique->ctrl_base & 0x00ffc000) | ((uint32_t) val << 24);
+            mga_athena_recalc_mapping(mystique);
+            break;
+        case 0x30:
+        case 0x31:
+        case 0x32:
+        case 0x33:
+            if (!(mystique->athena.config & ATHENA_CONFIG_BIOSEN) || !mystique->has_rom)
+                break;
+            mystique->pci_regs[addr] = val & ((addr == 0x30) ? 0x01 : ((addr == 0x31) ? 0x80 : 0xff));
+            mga_athena_recalc_mapping(mystique);
+            break;
+        case 0x3c:
+            mystique->int_line = val;
+            break;
+        case 0x40:
+            mystique->pci_regs[0x40] = val & 3;
+            break;
+        default:
+            break;
+    }
+}
+
+static void
+mga_athena_recalc_banks(mystique_t *mystique)
+{
+    svga_t  *svga = &mystique->svga;
+    uint32_t bank = 0;
+
+    /* CPU page select (aux 09h): in effect with HR256 (aux 01h bit 3) or a 256-colour
+       shift mode (GR05 bit 6); CPU A16 select (aux 01h bit 2) replaces its bit 0. */
+    if ((mystique->athena.aux[1] & 0x08) || (svga->gdcreg[5] & 0x40)) {
+        bank = (mystique->athena.aux[9] & 0x0f) << 16;
+        if (mystique->athena.aux[1] & 0x04)
+            bank &= ~0x10000;
+    }
+    svga->read_bank  = bank;
+    svga->write_bank = bank;
+}
+
+static void
+mga_athena_recalc_mapping(mystique_t *mystique)
+{
+    svga_t *svga   = &mystique->svga;
+    int     vgaen  = mga_athena_vgaen(mystique);
+    int     memen  = mystique->athena.isa || (mystique->pci_regs[0x04] & PCI_COMMAND_MEM);
+    int     ioen   = mystique->athena.isa || (mystique->pci_regs[0x04] & PCI_COMMAND_IO);
+    uint32_t base;
+
+    /* The VGA's registers stay at their ports in Power Graphic mode: the drivers program
+       the CRTC, sequencer and auxiliary registers there with the VGA off. */
+    io_removehandler(0x03b0, 0x0030, mga_athena_in, NULL, NULL, mga_athena_out, NULL, NULL, mystique);
+    if (ioen)
+        io_sethandler(0x03b0, 0x0030, mga_athena_in, NULL, NULL, mga_athena_out, NULL, NULL, mystique);
+
+    /* The VGA frame buffer. */
+    if (vgaen && memen) {
+        switch (svga->gdcreg[6] & 0x0c) {
+            case 0x0: /*128k at A0000*/
+                mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x20000);
+                svga->banked_mask = 0xffff;
+                break;
+            case 0x4: /*64k at A0000*/
+                mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
+                svga->banked_mask = 0xffff;
+                break;
+            case 0x8: /*32k at B0000*/
+                mem_mapping_set_addr(&svga->mapping, 0xb0000, 0x08000);
+                svga->banked_mask = 0x7fff;
+                break;
+            default: /*32k at B8000*/
+                mem_mapping_set_addr(&svga->mapping, 0xb8000, 0x08000);
+                svga->banked_mask = 0x7fff;
+                break;
+        }
+    } else
+        mem_mapping_disable(&svga->mapping);
+    mga_athena_recalc_banks(mystique);
+
+    /* The 16 KB Power Graphic window. MAPSEL1 (ACxxxh) is decoded only while the VGA is
+       off or maps itself at B0000h (VMAPSEL, GR06 bit 3). */
+    if (mystique->athena.isa) {
+        int mapsel = (mystique->athena.config >> 24) & 7;
+
+        base = athena_isa_bases[mapsel];
+        if ((mapsel == 1) && vgaen && !(svga->gdcreg[6] & 0x08))
+            base = 0;
+    } else
+        base = memen ? (mystique->ctrl_base & 0xffffc000) : 0;
+    mystique->athena.isa_base = base;
+    if (base)
+        mem_mapping_set_addr(&mystique->ctrl_mapping, base, 0x4000);
+    else
+        mem_mapping_disable(&mystique->ctrl_mapping);
+
+    /* The BIOS: at C0000h on ISA while biosen is on; through ROMBASE on PCI. */
+    if (!mystique->has_rom)
+        return;
+    if (!(mystique->athena.config & ATHENA_CONFIG_BIOSEN))
+        mem_mapping_disable(&mystique->bios_rom.mapping);
+    else if (mystique->athena.isa)
+        mem_mapping_set_addr(&mystique->bios_rom.mapping, 0xc0000, 0x8000);
+    else if ((mystique->pci_regs[0x30] & 0x01) && memen)
+        mem_mapping_set_addr(&mystique->bios_rom.mapping,
+                             ((mystique->pci_regs[0x31] & 0x80) << 8) | (mystique->pci_regs[0x32] << 16) |
+                             ((uint32_t) mystique->pci_regs[0x33] << 24), 0x8000);
+    else if (vgaen && memen)
+        mem_mapping_set_addr(&mystique->bios_rom.mapping, 0xc0000, 0x8000);
+    else
+        mem_mapping_disable(&mystique->bios_rom.mapping);
+}
+
+/* The RAMDAC, at 3C00h of the window: RS3-RS0 are address bits 5-2. RS1-RS0 as the VGA
+   palette port they stand for (the RAMDAC code passes palette accesses on to the VGA's). */
+static const uint16_t athena_rs_ports[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
+
+static void
+mga_athena_ramdac_out(mystique_t *mystique, int rs, uint8_t val)
+{
+    svga_t *svga = &mystique->svga;
+
+    bt48x_ramdac_out(athena_rs_ports[rs & 3], rs & 4, rs & 8, val, svga->ramdac, svga);
+}
+
+static uint8_t
+mga_athena_ramdac_in(mystique_t *mystique, int rs)
+{
+    svga_t *svga = &mystique->svga;
+
+    return bt48x_ramdac_in(athena_rs_ports[rs & 3], rs & 4, rs & 8, svga->ramdac, svga);
+}
+
+static void
+mga_athena_aux_write(mystique_t *mystique, int idx, uint8_t val)
+{
+    svga_t *svga = &mystique->svga;
+    uint8_t old  = mystique->athena.aux[idx];
+
+    switch (idx) {
+        case 0x05: /* trap flag */
+        case 0x06: /* CRTC FIFO read */
+        case 0x07: /* auxiliary inputs */
+        case 0x08:
+            return;
+        default:
+            break;
+    }
+    mystique->athena.aux[idx] = val;
+    if (old == val)
+        return;
+
+    switch (idx) {
+        case 0x01: /* extended function */
+        case 0x09: /* CPU page select */
+            mga_athena_recalc_banks(mystique);
+            svga_recalctimings(svga);
+            break;
+        case 0x0a: /* CRTC extended address */
+        case 0x0d: /* interlace support */
+            svga->fullchange = changeframecount;
+            svga_recalctimings(svga);
+            break;
+        default:
+            break;
+    }
+}
+
+static uint8_t
+mga_athena_aux_read(mystique_t *mystique, int idx)
+{
+    switch (idx) {
+        case 0x05:
+        case 0x06:
+        case 0x07: /* monitor sense, panel and DIP switch inputs: always 0 */
+            return 0x00;
+        case 0x08: /* revision 0, memory configuration 00, display type inputs 111 */
+            return 0x07;
+        case 0x0a:
+            return mystique->athena.aux[0x0a] | 0x20; /* auxiliary clock status */
+        default:
+            return mystique->athena.aux[idx];
+    }
+}
+
+static void
+mga_athena_out(uint16_t addr, uint8_t val, void *priv)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+    svga_t     *svga     = &mystique->svga;
+    uint8_t     old;
+
+    ATHENA_DBG(mystique, "io out %03x %02x\n", addr, val);
+
+    if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && (addr < 0x3de) && !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    switch (addr) {
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            mga_athena_ramdac_out(mystique, addr - 0x3c8 + ((addr < 0x3c8) ? 4 : 0), val);
+            return;
+
+        case 0x3cf:
+            old = svga->gdcreg[svga->gdcaddr & 15];
+            svga_out(addr, val, svga);
+            if (((svga->gdcaddr & 15) == 6) && (old != val))
+                mga_athena_recalc_mapping(mystique);
+            else if ((svga->gdcaddr & 15) == 5)
+                mga_athena_recalc_banks(mystique);
+            return;
+
+        case 0x3c2:
+            /* The ICD2061A's serial interface is on the clock select lines: bit 2 clock,
+               bit 3 data. */
+            svga_out(addr, val, svga);
+            icd2061_write(svga->clock_gen, (val >> 2) & 3);
+            svga_recalctimings(svga);
+            return;
+
+        case 0x3d4:
+            svga->crtcreg = val & 0x3f;
+            return;
+        case 0x3d5:
+            if (((svga->crtcreg & 0x3f) < 7) && (svga->crtc[0x11] & 0x80))
+                return;
+            if (((svga->crtcreg & 0x3f) == 7) && (svga->crtc[0x11] & 0x80))
+                val = (svga->crtc[7] & ~0x10) | (val & 0x10);
+            old                              = svga->crtc[svga->crtcreg & 0x3f];
+            svga->crtc[svga->crtcreg & 0x3f] = val;
+            if (old != val) {
+                if (((svga->crtcreg & 0x3f) < 0x0e) || ((svga->crtcreg & 0x3f) > 0x10)) {
+                    if (((svga->crtcreg & 0x3f) == 0x0c) || ((svga->crtcreg & 0x3f) == 0x0d)) {
+                        svga->fullchange = 3;
+                        svga_recalctimings(svga);
+                    } else {
+                        svga->fullchange = changeframecount;
+                        svga_recalctimings(svga);
+                    }
+                }
+            }
+            return;
+
+        case 0x3de:
+            mystique->athena.aux_idx = val & 0x0f;
+            return;
+        case 0x3df:
+            mga_athena_aux_write(mystique, mystique->athena.aux_idx, val);
+            return;
+
+        default:
+            break;
+    }
+
+    svga_out(addr, val, svga);
+}
+
+static uint8_t
+mga_athena_in(uint16_t addr, void *priv)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+    svga_t     *svga     = &mystique->svga;
+
+    if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && (addr < 0x3de) && !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    switch (addr) {
+        case 0x3c1:
+            /* The attribute registers read back. */
+            return (svga->attraddr >= 0x15) ? 0x00 : svga->attrregs[svga->attraddr];
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            return mga_athena_ramdac_in(mystique, addr - 0x3c8 + ((addr < 0x3c8) ? 4 : 0));
+        case 0x3d4:
+            return svga->crtcreg;
+        case 0x3d5:
+            return svga->crtc[svga->crtcreg & 0x3f];
+        case 0x3de:
+            return mystique->athena.aux_idx;
+        case 0x3df:
+            return mga_athena_aux_read(mystique, mystique->athena.aux_idx);
+        default:
+            return svga_in(addr, svga);
+    }
+}
+
+/* 46E8h and 102h (ISA, VGAEN0): the video subsystem setup, kept and read back. */
+static void
+mga_athena_vss_out(uint16_t addr, uint8_t val, void *priv)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+
+    if (addr == 0x46e8)
+        mystique->athena.vss = val & 0x18;
+    else if (mystique->athena.vss & 0x10)
+        mystique->athena.pos102 = val;
+}
+
+static uint8_t
+mga_athena_vss_in(uint16_t addr, void *priv)
+{
+    const mystique_t *mystique = (mystique_t *) priv;
+
+    if ((addr == 0x102) && (mystique->athena.vss & 0x10))
+        return mystique->athena.pos102;
+    return 0xff;
+}
+
+static int
+mga_athena_busy(mystique_t *mystique)
+{
+    return mystique->busy || ((mystique->blitter_submit_refcount + mystique->blitter_submit_dma_refcount) != mystique->blitter_complete_refcount) ||
+           !FIFO_EMPTY;
+}
+
+static uint32_t
+mga_athena_host_read(mystique_t *mystique, uint32_t addr)
+{
+    svga_t *svga = &mystique->svga;
+    int     fifocount;
+
+    switch (addr & 0xfc) {
+        case 0x00: /* VRAMPAGE */
+            return mystique->athena.vrampage;
+        case 0x10: /* FIFOSTATUS */
+            fifocount = FIFO_SIZE - FIFO_ENTRIES;
+            if (fifocount > 32)
+                fifocount = 32;
+            return 0x21000000 | fifocount | (FIFO_EMPTY ? 0x200 : ((FIFO_ENTRIES >= 32) ? 0x100 : 0));
+        case 0x14: /* STATUS */
+            return (mystique->athena.status & 0x07) | ((svga->cgastat & 8) ? ATHENA_STATUS_VSYNCSTS : 0) |
+                   (mga_athena_busy(mystique) ? STATUS_DWGENGSTS : 0);
+        case 0x1c: /* IEN */
+            return mystique->athena.ien;
+        case 0x28: /* INTSTS (PCI): tirqsts low while the chip interrupts */
+            return mystique->athena.isa ? 0 : ((mystique->athena.status & mystique->athena.ien & 0x0f) ? 0x00 : 0x01);
+        case 0x40: /* RST */
+            return mystique->athena.rst;
+        case 0x44: /* TEST */
+            return mystique->athena.test;
+        case 0x48: /* REV */
+            return mystique->athena.rev;
+        case 0x50: /* CONFIG */
+            return mystique->athena.config;
+        case 0x54: /* OPMODE */
+            return mystique->athena.opmode;
+        case 0x5c: /* CRTC_CTRL */
+            return mystique->athena.crtc_ctrl;
+        default:
+            return 0;
+    }
+}
+
+static void
+mga_athena_soft_reset(mystique_t *mystique)
+{
+    wait_fifo_idle(mystique);
+    mystique->busy                        = 0;
+    mystique->blitter_submit_refcount     = 0;
+    mystique->blitter_submit_dma_refcount = 0;
+    mystique->blitter_complete_refcount   = 0;
+    mystique->dwgreg.iload_rem_count      = 0;
+    mystique->dma.iload_state             = 0;
+    mystique->athena.status               = 0;
+    mga_athena_update_irq(mystique);
+}
+
+static void
+mga_athena_host_write(mystique_t *mystique, uint32_t addr, uint8_t val)
+{
+    svga_t  *svga = &mystique->svga;
+    uint32_t old;
+    int      wren = !!(mystique->athena.test & ATHENA_TEST_ROBITWREN);
+
+    switch (addr & 0xff) {
+        case 0x00:
+        case 0x01:
+        case 0x02:
+        case 0x03: /* VRAMPAGE */
+            WRITE8(addr, mystique->athena.vrampage, val);
+            mystique->athena.vrampage &= 0x00ffffe0;
+            break;
+
+        case 0x18: /* ICLEAR */
+            mystique->athena.status &= ~(val & 0x07);
+            mga_athena_update_irq(mystique);
+            break;
+        case 0x1c: /* IEN */
+            mystique->athena.ien = val & 0x0f;
+            mga_athena_update_irq(mystique);
+            break;
+
+        case 0x40: /* RST */
+            if ((val & 1) && !(mystique->athena.rst & 1))
+                mga_athena_soft_reset(mystique);
+            mystique->athena.rst = val & 1;
+            break;
+
+        case 0x47: /* TEST: 10001101b in byte 3 opens the strap bits of CONFIG */
+            mystique->athena.test = (mystique->athena.test & ~ATHENA_TEST_ROBITWREN) | ((val == 0x8d) ? ATHENA_TEST_ROBITWREN : 0);
+            break;
+
+        case 0x50:
+        case 0x51:
+        case 0x52:
+        case 0x53: /* CONFIG */
+            {
+                static const uint8_t mask[4] = { 0x3f, 0x0e, 0x01, 0x00 };
+                uint8_t              m       = mask[addr & 3];
+                int                  shift   = (addr & 3) << 3;
+
+                if (wren)
+                    m |= ((addr & 3) == 1) ? 0x10 : (((addr & 3) == 3) ? 0x1f : 0x00);
+                old = mystique->athena.config;
+                mystique->athena.config = (old & ~((uint32_t) m << shift)) | ((uint32_t) (val & m) << shift);
+                if ((old ^ mystique->athena.config) & (ATHENA_CONFIG_BIOSEN | ATHENA_CONFIG_VGAEN | (7 << 24))) {
+                    mga_athena_recalc_mapping(mystique);
+                    svga->fullchange = changeframecount;
+                    svga_recalctimings(svga);
+                }
+            }
+            break;
+
+        case 0x54: /* OPMODE: the DMA mode goes to the drawing engine through the FIFO */
+            mystique->athena.opmode = (mystique->athena.opmode & ~0x1f) | (val & 0x1f) | (mystique->athena.opmode & 0x02);
+            mystique->dmamod        = (val >> 2) & 3;
+            mystique_queue(mystique, REG_OPMODE, val, FIFO_WRITE_CTRL_BYTE);
+            break;
+        case 0x55:
+            mystique->athena.opmode = (mystique->athena.opmode & ~0xb00) | ((val & 0x0b) << 8);
+            break;
+        case 0x56:
+            mystique->athena.opmode = (mystique->athena.opmode & ~0xff0000) | (val << 16);
+            break;
+        case 0x57:
+            mystique->athena.opmode = (mystique->athena.opmode & 0x00ffffff) | ((uint32_t) (val & 0x0f) << 24);
+            break;
+
+        case 0x5c:
+        case 0x5d:
+        case 0x5e:
+        case 0x5f: /* CRTC_CTRL */
+            old = mystique->athena.crtc_ctrl;
+            WRITE8(addr, mystique->athena.crtc_ctrl, val);
+            mystique->athena.crtc_ctrl &= 0x000f07ff;
+            if (old != mystique->athena.crtc_ctrl) {
+                svga->fullchange = changeframecount;
+                svga_recalctimings(svga);
+            }
+            break;
+
+        default:
+            break;
+    }
+}
+
+/* The Athena's DWGCTL in the 2064W's terms: atype is 2 bits with blockm beside it (the
+   2064W's BLK is atype 4), bits 15-8 are reserved (no zmode/solid/arzero/sgnzero/shftzero),
+   and bltmod/hbgr/hcprs (28-25) line up with the 2064W's 4-bit bltmod. Anti-aliasing
+   (atype 2) is not emulated and draws as RPL. */
+static uint32_t
+mga_athena_dwgctl(uint32_t val)
+{
+    uint32_t atype = (val >> 4) & 3;
+
+    if (atype == 2)
+        atype = 0;
+    if (val & 0x40)
+        atype |= 4;
+    return (val & 0x7eff008f) | (atype << 4);
+}
+
+static void
+mga_athena_queue_drawing(mystique_t *mystique, uint32_t addr, uint32_t val, int is_long)
+{
+    uint32_t reg = (addr & 0x3fff) & ~0x100;
+
+    /* No ZORG, PAT0/1 (DST1-0 is read-only there) nor ZMSK on these chips. */
+    if ((reg >= 0x1c0c) && (reg < 0x1c1c))
+        return;
+
+    if (is_long && (reg == REG_DWGCTL)) {
+        mystique->athena.dwgctl = val;
+        val = mga_athena_dwgctl(val);
+    } else if (!is_long && ((reg & ~3) == REG_DWGCTL)) {
+        /* a byte-wise write: kept until its last byte */
+        WRITE8(addr, mystique->athena.dwgctl, val);
+        if ((addr & 3) != 3)
+            return;
+        addr    = addr & ~3;
+        val     = mga_athena_dwgctl(mystique->athena.dwgctl);
+        is_long = 1;
+    }
+
+    if (mystique_starts_blit(mystique, addr))
+        mystique->blitter_submit_refcount++;
+    mystique_queue(mystique, addr & 0x3fff, val, is_long ? FIFO_WRITE_CTRL_LONG : FIFO_WRITE_CTRL_BYTE);
+}
+
+static inline uint32_t
+mga_athena_vram_addr(const mystique_t *mystique, uint32_t addr)
+{
+    return (mystique->athena.vrampage + (addr & 0x1fff)) & mystique->vram_mask;
+}
+
+/* 0000h-1BFFh, and its copy at 2000h-3BFFh: the VRAM window, or the pseudo-DMA window.
+   On ISA and VL-Bus the configuration space keeps 2000h-20FFh (the drivers read DEVID
+   there in Power Graphic mode too). */
+static int
+mga_athena_vramwin(const mystique_t *mystique, uint32_t addr)
+{
+    if (mga_athena_vgaen(mystique) || (mystique->athena.opmode & ATHENA_OPMODE_PSEUDODMA))
+        return 0;
+    if (mystique->athena.isa && ((addr & 0x3f00) == 0x2000))
+        return 0;
+    return (addr < 0x1c00) || ((addr >= 0x2000) && (addr < 0x3c00));
+}
+
+static uint8_t
+mga_athena_ctrl_read_b(uint32_t addr, void *priv)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+    uint32_t    ret;
+
+    addr &= 0x3fff;
+    ATHENA_DBG(mystique, "readb %04x\n", addr);
+
+    if (mga_athena_vramwin(mystique, addr))
+        return mystique->svga.vram[mga_athena_vram_addr(mystique, addr)];
+    if (addr < 0x1c00) {
+        if (!mga_athena_vgaen(mystique))
+            return mystique_iload_read_b(addr, priv); /* IDUMP through the pseudo-DMA window */
+        return 0xff;
+    }
+    if (addr < 0x1e00) {
+        /* DST1-0 */
+        if (((addr & 0xff) >= 0x10) && ((addr & 0xff) < 0x18))
+            return mystique->athena.dst[((addr & 0xff) - 0x10) >> 2] >> ((addr & 3) << 3);
+        return 0xff;
+    }
+    if (addr < 0x1f00) {
+        ret = mga_athena_host_read(mystique, addr);
+        return ret >> ((addr & 3) << 3);
+    }
+    if (addr < 0x2000) {
+        if ((addr >= 0x1fb0) && (addr <= 0x1fdf))
+            return mga_athena_in(0x300 | (addr & 0xff), mystique);
+        return 0xff;
+    }
+    if (addr < 0x2100) {
+        if (mystique->athena.isa)
+            return mga_athena_cfg_read(mystique, addr & 0xff);
+        return 0xff;
+    }
+    if ((addr >= 0x3c00) && (addr < 0x3c80))
+        return mga_athena_ramdac_in(mystique, (addr >> 2) & 0x0f);
+
+    return 0xff;
+}
+
+static uint16_t
+mga_athena_ctrl_read_w(uint32_t addr, void *priv)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+
+    addr &= 0x3fff;
+    ATHENA_DBG(mystique, "readw %04x\n", addr);
+    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bff))
+        return *(uint16_t *) &mystique->svga.vram[mga_athena_vram_addr(mystique, addr) & ~1];
+
+    return mga_athena_ctrl_read_b(addr, priv) | (mga_athena_ctrl_read_b(addr + 1, priv) << 8);
+}
+
+static uint32_t
+mga_athena_ctrl_read_l(uint32_t addr, void *priv)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+
+    addr &= 0x3fff;
+    ATHENA_DBG(mystique, "readl %04x\n", addr);
+    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bfd))
+        return *(uint32_t *) &mystique->svga.vram[mga_athena_vram_addr(mystique, addr) & ~3];
+    if ((addr < 0x1c00) && !mga_athena_vgaen(mystique))
+        return mystique_iload_read_l(addr, priv);
+    if ((addr >= 0x1e00) && (addr < 0x1f00))
+        return mga_athena_host_read(mystique, addr);
+
+    return mga_athena_ctrl_read_b(addr, priv) | (mga_athena_ctrl_read_b(addr + 1, priv) << 8) |
+           (mga_athena_ctrl_read_b(addr + 2, priv) << 16) | ((uint32_t) mga_athena_ctrl_read_b(addr + 3, priv) << 24);
+}
+
+static void
+mga_athena_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+    svga_t     *svga     = &mystique->svga;
+    uint32_t    vaddr;
+
+    addr &= 0x3fff;
+    ATHENA_DBG(mystique, "writeb %04x %02x\n", addr, val);
+
+    if (mga_athena_vramwin(mystique, addr)) {
+        vaddr             = mga_athena_vram_addr(mystique, addr);
+        svga->vram[vaddr] = val;
+        svga->changedvram[vaddr >> 12] = changeframecount;
+        return;
+    }
+    if (addr < 0x1c00)
+        return; /* the pseudo-DMA window takes double words */
+    if (addr < 0x1e00) {
+        mga_athena_queue_drawing(mystique, addr, val, 0);
+        return;
+    }
+    if (addr < 0x1f00) {
+        mga_athena_host_write(mystique, addr, val);
+        return;
+    }
+    if (addr < 0x2000) {
+        if ((addr >= 0x1fb0) && (addr <= 0x1fdf))
+            mga_athena_out(0x300 | (addr & 0xff), val, mystique);
+        return;
+    }
+    if (addr < 0x2100) {
+        if (mystique->athena.isa)
+            mga_athena_cfg_write(mystique, addr & 0xff, val);
+        return;
+    }
+    if ((addr >= 0x3c00) && (addr < 0x3c80)) {
+        mga_athena_ramdac_out(mystique, (addr >> 2) & 0x0f, val);
+        return;
+    }
+}
+
+static void
+mga_athena_ctrl_write_w(uint32_t addr, uint16_t val, void *priv)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+    svga_t     *svga     = &mystique->svga;
+    uint32_t    vaddr;
+
+    addr &= 0x3fff;
+    ATHENA_DBG(mystique, "writew %04x %04x\n", addr, val);
+    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bff)) {
+        vaddr                              = mga_athena_vram_addr(mystique, addr) & ~1;
+        *(uint16_t *) &svga->vram[vaddr]   = val;
+        svga->changedvram[vaddr >> 12]     = changeframecount;
+        return;
+    }
+    mga_athena_ctrl_write_b(addr, val & 0xff, priv);
+    mga_athena_ctrl_write_b(addr + 1, val >> 8, priv);
+}
+
+static void
+mga_athena_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+    svga_t     *svga     = &mystique->svga;
+    uint32_t    vaddr;
+
+    addr &= 0x3fff;
+    ATHENA_DBG(mystique, "writel %04x %08x\n", addr, val);
+    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bfd)) {
+        vaddr                              = mga_athena_vram_addr(mystique, addr) & ~3;
+        *(uint32_t *) &svga->vram[vaddr]   = val;
+        svga->changedvram[vaddr >> 12]     = changeframecount;
+        return;
+    }
+    if (addr < 0x1c00) {
+        if (!mga_athena_vgaen(mystique))
+            mystique_iload_write_l(addr, val, priv); /* the pseudo-DMA window */
+        return;
+    }
+    if (addr < 0x1e00) {
+        mga_athena_queue_drawing(mystique, addr, val, 1);
+        return;
+    }
+    mga_athena_ctrl_write_b(addr, val & 0xff, priv);
+    mga_athena_ctrl_write_b(addr + 1, (val >> 8) & 0xff, priv);
+    mga_athena_ctrl_write_b(addr + 2, (val >> 16) & 0xff, priv);
+    mga_athena_ctrl_write_b(addr + 3, (val >> 24) & 0xff, priv);
+}
+
+static float
+mga_athena_getclock(int clock, void *priv)
+{
+    return icd2061_getclock(clock, priv);
+}
+
+static void
+mga_athena_recalctimings(svga_t *svga)
+{
+    mystique_t *mystique = (mystique_t *) svga->priv;
+    int         clk_sel  = (svga->miscout >> 2) & 3;
+
+    svga->clock = (cpuclock * (double) (1ULL << 32)) / svga->getclock(clk_sel, svga->clock_gen);
+
+    bt48x_recalctimings(svga->ramdac, svga);
+
+    if (mga_athena_vgaen(mystique)) {
+        /* VGA mode: the auxiliary registers' extensions. */
+        if (mystique->athena.aux[0x0a] & 0x10)
+            svga->memaddr_latch |= (mystique->athena.aux[0x0a] & 0x03) << 16;
+        if (mystique->athena.aux[0x0d] & 0x40)
+            svga->interlace = 1;
+
+        /* Extended page enable: chain-4 memory is linear past 64 KB. */
+        svga->packed_chain4 = !!(mystique->athena.aux[1] & 0x01);
+        svga->fb_only       = 0;
+
+        /* HR256: 256 colours at the full dot clock. */
+        if ((mystique->athena.aux[1] & 0x08) && (svga->render == svga_render_8bpp_lowres))
+            svga->render = svga_render_8bpp_highres;
+    } else {
+        /* Power Graphic mode: the CRTC counts 8-pixel units of the video clock, and the
+           VRAM's serial port feeds the RAMDAC. */
+        svga->lowres         = 0;
+        svga->packed_chain4  = 1;
+        svga->fb_only        = 1;
+        svga->char_width     = 8;
+        svga->dots_per_clock = 8;
+        svga->hdisp          = (svga->crtc[1] + 1) << 3;
+        svga->hdisp_time     = svga->hdisp;
+        svga->memaddr_latch  = ((mystique->athena.aux[0x0a] & 0x03) << 16) | (svga->crtc[0x0c] << 8) | svga->crtc[0x0d];
+        svga->memaddr_latch <<= 1;
+        svga->rowoffset      = svga->crtc[0x13] << 1;
+        if ((mystique->athena.crtc_ctrl >> 3) & 3)
+            svga->interlace = 1;
+
+        switch (svga->bpp) {
+            case 4:
+                svga->render = svga_render_4bpp_highres;
+                break;
+            case 15:
+                svga->render = svga_render_15bpp_highres;
+                break;
+            case 16:
+                svga->render = svga_render_16bpp_highres;
+                break;
+            case 24:
+                svga->render = svga_render_24bpp_highres;
+                break;
+            case 32:
+                svga->render = svga_render_32bpp_highres;
+                break;
+            default:
+                svga->render = svga_render_8bpp_highres;
+                break;
+        }
+    }
+
+    svga->disable_blink = (svga->bpp > 4);
+}
+
+static void *
+mga_athena_init(const device_t *info)
+{
+    mystique_t *mystique = calloc(1, sizeof(mystique_t));
+    const char *romfn;
+
+    mystique->type    = info->local & MGA_TYPE_MASK;
+    mystique->has_rom = 1;
+    mystique->athena.isa    = !(info->flags & DEVICE_PCI);
+    mystique->athena.ramdac = ATHENA_RAMDAC_BT485;
+    mystique->athena.rev    = (mystique->type == MGA_ATLAS) ? 0xa2681701 : 0xa2681702;
+
+    if (mystique->type == MGA_ATLAS)
+        romfn = ROM_ULTIMA_PCI;
+    else if (mystique->athena.isa)
+        romfn = ROM_ULTIMA_VLB;
+    else
+        romfn = ROM_ULTIMA_PLUS_PCI;
+    rom_init(&mystique->bios_rom, romfn, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+    mem_mapping_disable(&mystique->bios_rom.mapping);
+
+    mystique->vram_size   = device_get_config_int("memory");
+    mystique->vram_mask   = (mystique->vram_size << 20) - 1;
+    mystique->vram_mask_w = mystique->vram_mask >> 1;
+    mystique->vram_mask_l = mystique->vram_mask >> 2;
+    mystique->athena.mapsel = mystique->athena.isa ? device_get_config_int("mapsel") : 2;
+
+    video_inform(VIDEO_FLAG_TYPE_SPECIAL, mystique->athena.isa ? &timing_matrox_athena_vlb : &timing_matrox_millennium);
+    svga_init(info, &mystique->svga, mystique, mystique->vram_size << 20,
+              mga_athena_recalctimings,
+              mga_athena_in, mga_athena_out,
+              NULL,
+              NULL);
+    mystique->svga.dac_hwcursor_draw = bt48x_hwcursor_draw;
+    mystique->svga.ramdac            = device_add(&bt485_ramdac_device);
+    mystique->svga.clock_gen         = device_add(&icd2061_device);
+    mystique->svga.getclock          = mga_athena_getclock;
+    icd2061_set_clocks(mystique->svga.clock_gen, 14318184.0f, 25175000.0f, 28322000.0f, 28322000.0f);
+    mystique->svga.miscout           = 1;
+
+    /* The VGA's I/O handlers (3B0h-3DFh) are placed by mga_athena_recalc_mapping(). */
+    if (mystique->athena.isa) {
+        io_sethandler(0x46e8, 0x0001, mga_athena_vss_in, NULL, NULL, mga_athena_vss_out, NULL, NULL, mystique);
+        io_sethandler(0x0102, 0x0001, mga_athena_vss_in, NULL, NULL, mga_athena_vss_out, NULL, NULL, mystique);
+    }
+
+    mem_mapping_add(&mystique->ctrl_mapping, 0, 0,
+                    mga_athena_ctrl_read_b, mga_athena_ctrl_read_w, mga_athena_ctrl_read_l,
+                    mga_athena_ctrl_write_b, mga_athena_ctrl_write_w, mga_athena_ctrl_write_l,
+                    NULL, MEM_MAPPING_EXTERNAL, mystique);
+    mem_mapping_disable(&mystique->ctrl_mapping);
+    mem_mapping_add(&mystique->lfb_mapping, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, mystique);
+    mem_mapping_disable(&mystique->lfb_mapping);
+    mem_mapping_add(&mystique->iload_mapping, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, mystique);
+    mem_mapping_disable(&mystique->iload_mapping);
+
+    if (!mystique->athena.isa) {
+        pci_add_card(PCI_ADD_NORMAL, mystique_pci_read, mystique_pci_write, mystique, &mystique->pci_slot);
+        mystique->pci_regs[0x04] = 0x00;
+    } else
+        mystique->pci_regs[0x04] = PCI_COMMAND_IO | PCI_COMMAND_MEM;
+    mystique->int_line = 0xff;
+
+    mga_athena_straps(mystique);
+    mga_athena_recalc_mapping(mystique);
+
+    for (uint16_t c = 0; c < 256; c++) {
+        dither5[c][0][0] = c >> 3;
+        dither5[c][1][1] = MIN((c + 2) >> 3, 31);
+        dither5[c][1][0] = MIN((c + 4) >> 3, 31);
+        dither5[c][0][1] = MIN((c + 6) >> 3, 31);
+        dither6[c][0][0] = c >> 2;
+        dither6[c][1][1] = MIN((c + 1) >> 2, 63);
+        dither6[c][1][0] = MIN((c + 2) >> 2, 63);
+        dither6[c][0][1] = MIN((c + 3) >> 2, 63);
+    }
+
+    mystique->wake_fifo_thread    = thread_create_event();
+    mystique->fifo_not_full_event = thread_create_event();
+    mystique->thread_run          = 1;
+    mystique->fifo_thread         = thread_create(mach64_fifo_thread, mystique);
+    mystique->dma.lock            = thread_create_mutex();
+
+    timer_add(&mystique->wake_timer, mystique_wake_timer, (void *) mystique, 0);
+    timer_add(&mystique->softrap_pending_timer, mystique_softrap_pending_timer, (void *) mystique, 1);
+
+    mystique->softrap_status_read = 1;
+
+    mystique->i2c     = i2c_gpio_init("i2c_mga");
+    mystique->i2c_ddc = i2c_gpio_init("ddc_mga");
+    mystique->ddc     = ddc_init(i2c_gpio_get_bus(mystique->i2c_ddc));
+
+    mystique->dwgreg.plnwt = 0xffffffff;
+
+    return mystique;
+}
+
 static uint8_t
 mystique_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
 {
     mystique_t *mystique = (mystique_t *) priv;
     uint8_t     ret      = 0x00;
+
+    if (mga_is_athena(mystique))
+        return mga_athena_cfg_read(mystique, addr);
 
     if ((addr >= 0x30) && (addr <= 0x33) && !(mystique->pci_regs[0x43] & 0x40))
         ret = 0x00;
@@ -8085,6 +9145,11 @@ static void
 mystique_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *priv)
 {
     mystique_t *mystique = (mystique_t *) priv;
+
+    if (mga_is_athena(mystique)) {
+        mga_athena_cfg_write(mystique, addr, val);
+        return;
+    }
 
     switch (addr) {
         case PCI_REG_COMMAND:
@@ -8668,6 +9733,69 @@ static const device_config_t g200_config[] = {
     },
     { .name = "", .description = "", .type = CONFIG_END }
   // clang-format on
+};
+
+/* Beige: the MGA-Athena boards' memory: 2 MB (banks 0 and 1), or 4 MB. */
+static const device_config_t mga_athena_vlb_config[] = {
+  // clang-format off
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "2 MB", .value = 2 },
+            { .description = "4 MB", .value = 4 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "mapsel",
+        .description    = "Memory address",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "AC000h", .value = 1 },
+            { .description = "C8000h", .value = 2 },
+            { .description = "CC000h", .value = 3 },
+            { .description = "D0000h", .value = 4 },
+            { .description = "D4000h", .value = 5 },
+            { .description = "D8000h", .value = 6 },
+            { .description = "DC000h", .value = 7 },
+            { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+  // clang-format on
+};
+
+static int
+mga_ultima_vlb_available(void)
+{
+    return rom_present(ROM_ULTIMA_VLB);
+}
+
+/* Beige: Matrox Ultima VLB (503-01): MGA-Athena, Bt485, ICD2061A. */
+const device_t mga_ultima_vlb_device = {
+    .name          = "Matrox Ultima VLB (MGA-Athena)",
+    .internal_name = "mga_ultima_vlb",
+    .flags         = DEVICE_VLB,
+    .local         = MGA_ATHENA,
+    .init          = mga_athena_init,
+    .close         = mystique_close,
+    .reset         = NULL,
+    .available     = mga_ultima_vlb_available,
+    .speed_changed = mystique_speed_changed,
+    .force_redraw  = mystique_force_redraw,
+    .config        = mga_athena_vlb_config
 };
 
 const device_t millennium_device = {
