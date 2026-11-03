@@ -1329,8 +1329,5 @@ machine_at_6a815epq_init(const machine_t *model)
 
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
 
-    if (sound_card_current[0] == SOUND_INTERNAL)
-        device_add(machine_get_snd_device(machine));
-
     return ret;
 }

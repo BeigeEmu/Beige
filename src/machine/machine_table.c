@@ -27049,8 +27049,10 @@ const machine_t machines[] = {
     },
 
     /* Has the Intel 82815EP and 82801BA (ICH2) and a Winbond W83627HF Super I/O
-       with its hardware monitor; on-board AC'97 audio. The BIOS (Award 6.00PG,
-       "6A815EQ BIOS Ver:2.2") does not name the board's maker. */
+       with its hardware monitor. The BIOS (Award 6.00PG, "6A815EQ BIOS
+       Ver:2.2") does not name the board's maker, and has its "AC97 Audio"
+       item fixed at Disabled (the item's flags in the ROM): it always turns
+       the ICH2's audio function off, so no on-board sound here. */
     {
         .name              = "[Intel 815EP] 6A815EPQ",
         .internal_name     = "6a815epq",
@@ -27072,7 +27074,7 @@ const machine_t machines[] = {
             .max_multi   = MACHINE_MULTIPLIER_FIXED
         },
         .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_ACPI | MACHINE_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB,
         .ram       = {
             .min  = 32768,
             .max  = 524288,
@@ -27094,7 +27096,7 @@ const machine_t machines[] = {
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = NULL,
-        .snd_device               = &alc100_device,
+        .snd_device               = NULL,
         .net_device               = NULL,
         .aliases                  = { "" }
     },
