@@ -18,9 +18,10 @@
  *          primary codec's registers, the secondary's at 80h) and the bus
  *          master (NABMBAR, 64 bytes) with PCM in, PCM out (2, 4 or 6
  *          channels) and mic in, each walking a 32-entry buffer descriptor
- *          list. The modem function has no codec on these boards: its
- *          registers answer, its codec reads time out, and a BIOS finding no
- *          secondary codec turns it off.
+ *          list. The modem function has no modem codec on these boards: its
+ *          registers answer, its codec space reaches the same codecs (the
+ *          audio codec's extended modem ID reads 0), and a BIOS finding no
+ *          modem codec turns it off.
  *
  *          The codec is a machine's (snd_ac97_codec.c), attached as the
  *          primary codec on ACZ_SDIN0. PCM out plays its front channels;
@@ -626,19 +627,18 @@ ac97_ich_update_codec(ac97_ich_t *dev)
 
 /* -------------------------------------------------------------- mixer --- */
 
-/* NAMBAR: the primary codec's registers at 00h-7Fh, the secondary's at
-   80h-FFh, 16 bits wide; a read of a missing codec times out (RCS) and
-   returns FFFFh. Any access completes at once, so CAS clears. */
+/* NAMBAR and MMBAR alike: the primary codec's registers at 00h-7Fh, the
+   secondary's at 80h-FFh (the modem function reaches the same codecs: its
+   00h-7Fh are the primary codec's too), 16 bits wide; a read of a missing
+   codec times out (RCS) and returns FFFFh. Any access completes at once, so
+   CAS clears. */
 static uint16_t
-ac97_ich_codec_readw(ac97_ich_t *dev, int modem, uint16_t addr)
+ac97_ich_codec_readw(ac97_ich_t *dev, uint16_t addr)
 {
     ac97_codec_t *codec = dev->codec[(addr >> 7) & 1];
     uint16_t      ret   = 0xffff;
 
     dev->cas = 0;
-
-    if (modem)
-        codec = dev->codec[1];
 
     if (codec && (dev->glob_cnt & 0x00000002))
         ret = ac97_codec_readw(codec, addr & 0x7e);
@@ -649,14 +649,11 @@ ac97_ich_codec_readw(ac97_ich_t *dev, int modem, uint16_t addr)
 }
 
 static void
-ac97_ich_codec_writew(ac97_ich_t *dev, int modem, uint16_t addr, uint16_t val)
+ac97_ich_codec_writew(ac97_ich_t *dev, uint16_t addr, uint16_t val)
 {
     ac97_codec_t *codec = dev->codec[(addr >> 7) & 1];
 
     dev->cas = 0;
-
-    if (modem)
-        codec = dev->codec[1];
 
     if (!codec || !(dev->glob_cnt & 0x00000002))
         return;
@@ -678,7 +675,7 @@ ac97_ich_mixer_read(uint16_t addr, void *priv)
 {
     ac97_ich_t    *dev   = (ac97_ich_t *) priv;
     const uint16_t reg   = addr - dev->nambar;
-    const uint16_t val   = ac97_ich_codec_readw(dev, 0, reg & 0xfe);
+    const uint16_t val   = ac97_ich_codec_readw(dev, reg & 0xfe);
 
     return (reg & 1) ? (val >> 8) : (val & 0xff);
 }
@@ -688,7 +685,7 @@ ac97_ich_mixer_readw(uint16_t addr, void *priv)
 {
     ac97_ich_t *dev = (ac97_ich_t *) priv;
 
-    return ac97_ich_codec_readw(dev, 0, (addr - dev->nambar) & 0xfe);
+    return ac97_ich_codec_readw(dev, (addr - dev->nambar) & 0xfe);
 }
 
 static uint32_t
@@ -702,7 +699,7 @@ ac97_ich_mixer_writew(uint16_t addr, uint16_t val, void *priv)
 {
     ac97_ich_t *dev = (ac97_ich_t *) priv;
 
-    ac97_ich_codec_writew(dev, 0, (addr - dev->nambar) & 0xfe, val);
+    ac97_ich_codec_writew(dev, (addr - dev->nambar) & 0xfe, val);
 }
 
 /* A byte write completes a word with the register's other half. */
@@ -717,9 +714,9 @@ ac97_ich_mixer_write(uint16_t addr, uint8_t val, void *priv)
         old = ac97_codec_readw(dev->codec[(reg >> 7) & 1], reg & 0x7e);
 
     if ((addr - dev->nambar) & 1)
-        ac97_ich_codec_writew(dev, 0, reg, (old & 0x00ff) | (val << 8));
+        ac97_ich_codec_writew(dev, reg, (old & 0x00ff) | (val << 8));
     else
-        ac97_ich_codec_writew(dev, 0, reg, (old & 0xff00) | val);
+        ac97_ich_codec_writew(dev, reg, (old & 0xff00) | val);
 }
 
 static void
@@ -729,13 +726,13 @@ ac97_ich_mixer_writel(uint16_t addr, uint32_t val, void *priv)
     ac97_ich_mixer_writew(addr + 2, val >> 16, priv);
 }
 
-/* The modem function's codec space: the secondary codec's registers. */
+/* The modem function's codec space (MMBAR). */
 static uint8_t
 ac97_ich_mmixer_read(uint16_t addr, void *priv)
 {
     ac97_ich_t    *dev = (ac97_ich_t *) priv;
     const uint16_t reg = addr - dev->mmbar;
-    const uint16_t val = ac97_ich_codec_readw(dev, 1, reg & 0xfe);
+    const uint16_t val = ac97_ich_codec_readw(dev, reg & 0xfe);
 
     return (reg & 1) ? (val >> 8) : (val & 0xff);
 }
@@ -745,7 +742,7 @@ ac97_ich_mmixer_readw(uint16_t addr, void *priv)
 {
     ac97_ich_t *dev = (ac97_ich_t *) priv;
 
-    return ac97_ich_codec_readw(dev, 1, (addr - dev->mmbar) & 0xfe);
+    return ac97_ich_codec_readw(dev, (addr - dev->mmbar) & 0xfe);
 }
 
 static void
@@ -753,7 +750,7 @@ ac97_ich_mmixer_writew(uint16_t addr, uint16_t val, void *priv)
 {
     ac97_ich_t *dev = (ac97_ich_t *) priv;
 
-    ac97_ich_codec_writew(dev, 1, (addr - dev->mmbar) & 0xfe, val);
+    ac97_ich_codec_writew(dev, (addr - dev->mmbar) & 0xfe, val);
 }
 
 static void
