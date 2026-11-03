@@ -25,8 +25,9 @@
  *                    (bit 2s) and its card's (2s + 1) on INTA# instead of
  *                    the ISA IRQ the socket registers choose
  *
- *             Windows 95 OSR2 and 98 know the chip (PCMCIA.INF, "Intel 82092AA
- *             PCI to PCMCIA Bridge", the PCIC socket services) and Linux has
+ *             Windows 98 knows the chip (PCMCIA.INF, "Intel 82092AA PCI to
+ *             PCMCIA Bridge", the PCIC socket services: verified, a 3C589D in
+ *             socket B (two sockets) or C (four) works with its in-box driver) and Linux has
  *             i82092.c.  A card's ISA IRQs are driven as the chip drives its
  *             ten IRQ pins (on an add-in card, through its IRQ cable).
  *
