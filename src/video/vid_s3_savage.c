@@ -30,6 +30,11 @@
  *          3D: the GX3 engine (DrawPrimitive/DrawIndexedPrimitive, tiled and
  *          S3TC textures, blending, fog, Z), the savage_3d_* functions.
  *
+ *          Savage3D video: the Local Peripheral Bus (Video 8 and
+ *          VIP capture from vid_vinput.c, savage_lpb_*), mastered image
+ *          transfers; motion compensation and the video scaling engine are
+ *          registers that read idle, the TV encoder registers with no TV.
+ *
  *          The Savage4 keeps the BCI, the streams processor and
  *          the tiling, with Rev. B's address map 0 (CRB0_7 = 1): BAR 0 is the
  *          512 KB MMIO window above, BAR 1 a 128 MB window with the frame
@@ -65,6 +70,7 @@
 #include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vinput.h>
 #include <beige/debug_cmd.h>
 
 #define lookup_lut(val) svga_lookup_lut_ram(svga, val)
@@ -170,6 +176,7 @@ typedef struct savage_tex_t {
     int      wlog, hlog;    /* log2 of the size */
     uint32_t addr;          /* bit 0: system memory */
     uint32_t pal, xpr;      /* palette address, transparent colour */
+    int      palsys;        /* the palette is in system memory */
     int      umode, vmode;  /* 0 wrap, 1 clamp, 2 mirror */
     int      filter;        /* 0 point, 1 bilinear, 3 trilinear */
     int      mip, bias;     /* mipmapping on, LOD bias in 1/16 */
@@ -231,9 +238,26 @@ typedef struct savage_t {
         int      fmt, hfilter, vfilter;
     } ov;
 
-    /* MM8504: interrupt status 7:0 (bit 0 vertical sync), enables 15:8. */
+    /* MM8504: interrupt status 7:0 (bit 0 vertical sync), enables 14:8;
+       the Savage3D's command overflow buffer threshold enables 25:24. */
     uint8_t subsys_stat;
     uint8_t subsys_cntl;
+    uint8_t cob_cntl;
+
+    /* Savage3D status word 1 31:16: TexAddr writes; status word 2 18:11:
+       vertical retraces. */
+    uint16_t tex_tag;
+    uint8_t  vretrace_count;
+
+    struct savage_lpb_t *lpb; /* Savage3D: the Local Peripheral Bus (kept out of the reset) */
+
+    /* Savage3D: a BCI wait for a scan line holds the commands after it in
+       the command buffer until the display gets there; a page flip (MM81C0)
+       is pending until the next frame takes it (status word 0 bit 23). */
+    int       bci_stall;      /* 0, or the line waited for + 1 */
+    int       flip_pending;
+    uint32_t *bci_queue;
+    uint32_t  bci_q_size, bci_q_head, bci_q_count;
 
     /* BCI / memory port interface. */
     uint32_t write_mask;
@@ -301,6 +325,89 @@ typedef struct savage_t {
     savage_tex_t tex[2];
 } savage_t;
 
+/* The Savage3D's Local Peripheral Bus: a digitizer (Video 8: Philips 8-bit
+   YUV) or a VIP device writes
+   fields into the frame buffer, picture from vid_vinput.c. The registers at
+   MMFF00-FFB8 are kept as words, index (address - FF00h) / 4. There is no VIP
+   device: its register and FIFO transactions time out, the output FIFO is
+   always empty. */
+#define LPB_MODE      0x00 /* FF00 */
+#define LPB_STATUS    0x01 /* FF04 */
+#define LPB_INTR      0x02 /* FF08: status 9:0, masks 25:16 */
+#define LPB_FB0       0x03 /* FF0C */
+#define LPB_FB1       0x04 /* FF10 */
+#define LPB_VIP_CTRL  0x05 /* FF14 */
+#define LPB_VIP_DATA  0x06 /* FF18 */
+#define LPB_GPIO      0x07 /* FF1C */
+#define LPB_SERIAL    0x08 /* FF20: CRA0 */
+#define LPB_WINDOW    0x09 /* FF24 */
+#define LPB_OFFSETS   0x0a /* FF28 */
+#define LPB_HMASK     0x0b /* FF2C */
+#define LPB_VMASK     0x0c /* FF30 */
+#define LPB_STRIDE    0x0d /* FF34 */
+#define LPB_FB2       0x0e /* FF38 */
+#define LPB_CAP_VMASK 0x0f /* FF3C */
+#define LPB_CAP_START 0x18 /* FF60 */
+#define LPB_CAP_MID   0x19 /* FF64 */
+#define LPB_CAP_END   0x1a /* FF68 */
+#define LPB_BILIN1    0x1c /* FF70: Ws 11:0, Wd 23:12 */
+#define LPB_BILIN2    0x1d /* FF74: Ws/Wd, 12.12 */
+#define LPB_BILIN3    0x1e /* FF78: start offset 11:0 (fraction), quadlinear 31 */
+#define LPB_DSP_HSCL  0x1f /* FF7C: display field Ws/Wd 4.12 */
+#define LPB_DSP_VSCL  0x20 /* FF80: display field Hs/Hd 4.12 */
+#define LPB_DSP_DIM   0x21 /* FF84: display field Wd - 1, Hd - 1 */
+#define LPB_VBI_SEL   0x23 /* FF8C: bit 0 VBI capture */
+#define LPB_VIP_XFER  0x28 /* FFA0 */
+#define LPB_SKIP      0x2b /* FFAC: display skip 3:0, capture skip 19:16 */
+#define LPB_CAP_HSCL  0x2c /* FFB0: capture field Ws/Wd 4.12 */
+#define LPB_CAP_VSCL  0x2d /* FFB4: capture field Hs/Hd 4.11 */
+#define LPB_CAP_DIM   0x2e /* FFB8 */
+#define LPB_NREGS     0x30
+
+/* FF00 */
+#define LPBM_ENABLE  (1u << 0)
+#define LPBM_RESET   (1u << 4)
+#define LPBM_SKIP    (1u << 5)  /* every other frame */
+#define LPBM_CBS     (1u << 6)  /* the input is Y, Cb, Y, Cr: no byte swap */
+#define LPBM_CHD     (1u << 7)  /* Trio64V2-type decimation: the mask per Y */
+#define LPBM_OSA     (1u << 8)  /* no stride: lines follow each other */
+#define LPBM_LBA     (1u << 13) /* write only */
+#define LPBM_EVD     (1u << 14) /* the video scaling engine decimates */
+#define LPBM_HDT     (1u << 15) /* bilinear/quadlinear decimation (FF70-FF78) */
+#define LPBM_VCI     (1u << 18) /* capture the even field, display the odd */
+#define LPBM_VCE     (1u << 19) /* video capture (conferencing) */
+#define LPBM_OEI     (1u << 28) /* read only: the field being processed is even */
+#define LPBM_OEII    (1u << 29)
+#define LPBM_RIE     (1u << 30) /* reinterlace: both fields into one frame */
+#define LPBM_VDM     (1u << 31) /* mirror each line */
+
+/* FF08 status bits (masks 16 above), bit 31 VSYNC */
+#define LPBI_FIFO_EMPTY (1u << 0)
+#define LPBI_LINE       (1u << 1)
+#define LPBI_FRAME      (1u << 2)
+#define LPBI_EB0        (1u << 5)
+#define LPBI_EB1        (1u << 6)
+#define LPBI_VBI        (1u << 7)
+#define LPBI_VIP_TIMEOUT (1u << 9)
+#define LPBI_STATUS     0x2ffu
+
+typedef struct savage_lpb_t {
+    uint32_t regs[LPB_NREGS];
+
+    int      sel;         /* LPB input buffer in use: 0, 1, 2 (FF0C, FF10, FF38) */
+    int      sel_pending; /* MM81CC LSL: take the select bits at the next frame end */
+    int      fields;      /* fields received, for the skip patterns */
+    int      frames;      /* frames received, for Skip Frames */
+    int      skip_frame;  /* Skip Frames drops this one */
+    int      second;      /* reinterlacing: the frame's first field is in */
+    uint32_t cap_ptr;     /* the capture ring's write pointer */
+
+    vinput_t  *vin;
+    pc_timer_t timer;
+    uint8_t    line[2048 * 2];
+    uint8_t    out[2048 * 2];
+} savage_lpb_t;
+
 #ifdef ENABLE_S3_SAVAGE_LOG
 int s3_savage_do_log = ENABLE_S3_SAVAGE_LOG;
 
@@ -328,6 +435,8 @@ static int     savage_io_log; /* "dev iolog N": the next N register accesses thr
 static int     savage_ap_log; /* "dev aplog N": the next N writes through the tiled apertures */
 static void    s3_savage_bci_write(savage_t *dev, uint32_t val);
 static void    savage4_command_dma(savage_t *dev, uint32_t qwords_m1);
+static void    savage3d_reg_written(savage_t *dev, int index, uint32_t val);
+static inline uint32_t savage_3d_read(savage_t *dev, int sys, uint32_t addr, int bytes);
 static uint8_t s3_savage_in(uint16_t addr, void *priv);
 static void    s3_savage_out(uint16_t addr, uint8_t val, void *priv);
 
@@ -548,7 +657,7 @@ savage_render_tiled(svga_t *svga, int bytespp)
 
     /* The streams processor takes a new start address (a page flip) at the
        start of a frame, not in the middle of one. */
-    if (svga->displine == 0)
+    if ((svga->displine == 0) && (dev->chip == SAVAGE_4))
         dev->disp_base = savage_primary_start(dev);
     base = dev->disp_base;
 
@@ -618,7 +727,61 @@ savage_render_tiled_32bpp(svga_t *svga)
 #define SS_XY        0x81f8 /* x + 1 26:16, y + 1 10:0 */
 #define SS_WH        0x81fc /* width - 1 26:16, height 10:0 */
 
+#define SS_ADDR2     0x8308
+
 #define SREG(dev, a) ((dev)->streams[((a) - 0x8180) >> 2])
+
+/* MM81CC: the LPB input buffer the select bits name (double buffering bit 4;
+   triple bits 4:3, 00 = 0, 10 = 1, 01 = 2). */
+static int
+savage_lpb_sel_bits(uint32_t ctrl)
+{
+    if (!(ctrl & 0x80))
+        return (ctrl >> 4) & 1;
+    switch ((ctrl >> 3) & 3) {
+        case 1:
+            return 2;
+        case 2:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/* MM81CC: the secondary stream's buffer, 0-2 (MM81D0, 81D4, 8308). With the
+   LPB, it is the buffer the LPB writes into or the one before it. */
+static uint32_t
+savage_ss_buffer_addr(savage_t *dev)
+{
+    static const uint32_t addr[3] = { SS_ADDR0, SS_ADDR1, SS_ADDR2 };
+    uint32_t              ctrl    = SREG(dev, SS_DBL_BUF);
+    int                   lpb     = dev->lpb ? dev->lpb->sel : 0;
+    int                   n;
+
+    if (ctrl & 0x80) { /* triple buffering, bits 2:0 */
+        if (ctrl & 4)
+            n = (ctrl & 2) ? ((lpb + 2) % 3) : lpb;
+        else
+            n = (ctrl & 1) ? 2 : ((ctrl >> 1) & 1);
+    } else { /* double buffering, bits 2:1 */
+        switch ((ctrl >> 1) & 3) {
+            case 1:
+                n = 1;
+                break;
+            case 2:
+                n = lpb & 1;
+                break;
+            case 3:
+                n = (lpb & 1) ^ 1;
+                break;
+            default:
+                n = 0;
+                break;
+        }
+    }
+
+    return SREG(dev, addr[n]);
+}
 
 /* Take the overlay registers for the frame about to be shown. */
 static void
@@ -641,7 +804,7 @@ savage_overlay_latch(savage_t *dev)
     dev->ov.vstep   = SREG(dev, SS_VSCALE) & 0x1ffff;
     dev->ov.vinit   = SREG(dev, SS_VINIT) & 0x7fff;
     dev->ov.stride  = SREG(dev, SS_STRIDE) & 0x1fff;
-    dev->ov.base    = SREG(dev, (((SREG(dev, SS_DBL_BUF) >> 1) & 3) == 1) ? SS_ADDR1 : SS_ADDR0) & dev->svga.vram_mask & ~7;
+    dev->ov.base    = savage_ss_buffer_addr(dev) & dev->svga.vram_mask & ~7;
 
     if (!dev->ov.src_w)
         dev->ov.src_w = dev->ov.w;
@@ -931,24 +1094,483 @@ savage_render_streams(svga_t *svga)
 /* MM8504: S3's mini-VDD enables bit 8 for DirectDraw's vertical
    sync interrupt, with CR32 bit 4 as the master enable, reads status bit 0
    and acknowledges by writing the status bits back. Nothing for the GX3
-   uses the ViRGE's other sources there (the BCI reports through 48C00). */
+   uses the ViRGE's other sources there (the BCI reports through 48C00).
+   The Savage3D's LPB interrupts (MMFF08, status and masks) show as bit 7
+   and raise INTA by themselves. */
 #define SUBSYS_VSY 0x01
+#define SUBSYS_LPB 0x80
+
+static int
+savage_lpb_irq(const savage_t *dev)
+{
+    return dev->lpb && (dev->lpb->regs[LPB_INTR] & (dev->lpb->regs[LPB_INTR] >> 16) & LPBI_STATUS);
+}
 
 static void
 s3_savage_update_irq(savage_t *dev)
 {
-    if ((dev->svga.crtc[0x32] & 0x10) && (dev->subsys_stat & dev->subsys_cntl))
+    if ((dev->svga.crtc[0x32] & 0x10) && ((dev->subsys_stat & dev->subsys_cntl) || savage_lpb_irq(dev)))
         pci_set_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
     else
         pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
 }
+
+static void     savage_bci_drain(savage_t *dev);
+static uint32_t savage_primary_start(savage_t *dev);
 
 static void
 s3_savage_vblank_start(svga_t *svga)
 {
     savage_t *dev = (savage_t *) svga->priv;
 
+    dev->vretrace_count++;
     dev->subsys_stat |= SUBSYS_VSY;
+    s3_savage_update_irq(dev);
+
+    if (dev->chip == SAVAGE_3D) {
+        /* The display is past its last line: a wait for a line ends. Then
+           the next frame takes the primary stream's start (a page flip),
+           and a wait for line 0 ends. */
+        if (dev->bci_stall > 1) {
+            dev->bci_stall = 0;
+            savage_bci_drain(dev);
+        }
+        dev->disp_base    = savage_primary_start(dev);
+        dev->flip_pending = 0;
+        if (dev->bci_stall == 1) {
+            dev->bci_stall = 0;
+            savage_bci_drain(dev);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Savage3D Local Peripheral Bus                                            */
+/* ------------------------------------------------------------------------ */
+
+static uint32_t savage_ss_buffer_addr(savage_t *dev);
+
+static uint32_t
+savage_lpb_buffer(const savage_lpb_t *lpb)
+{
+    static const int reg[3] = { LPB_FB0, LPB_FB1, LPB_FB2 };
+
+    return lpb->regs[reg[lpb->sel]] & 0x7ffff8;
+}
+
+/* MM81CC written: the LPB input buffer select takes effect now, or at the
+   next frame end (LSL, bit 5). */
+static void
+savage_lpb_select(savage_t *dev, uint32_t ctrl)
+{
+    if (!dev->lpb)
+        return;
+    if (ctrl & 0x20)
+        dev->lpb->sel_pending = 1;
+    else {
+        dev->lpb->sel         = savage_lpb_sel_bits(ctrl);
+        dev->lpb->sel_pending = 0;
+    }
+}
+
+/* A frame is in the frame buffer: a pending select is taken, or with LST
+   (bit 6) the select moves on to the next buffer, in MM81CC too. */
+static void
+savage_lpb_frame_done(savage_t *dev)
+{
+    savage_lpb_t *lpb  = dev->lpb;
+    uint32_t     *ctrl = &SREG(dev, SS_DBL_BUF);
+
+    if (lpb->sel_pending)
+        lpb->sel_pending = 0;
+    else if ((*ctrl & 0x40) && (!(*ctrl & 0x80) || (*ctrl & 0x20))) {
+        if (*ctrl & 0x80) {
+            static const uint32_t bits[3] = { 0x00, 0x10, 0x08 };
+
+            *ctrl = (*ctrl & ~0x18) | bits[(lpb->sel + 1) % 3];
+        } else
+            *ctrl ^= 0x10;
+    }
+    lpb->sel = savage_lpb_sel_bits(*ctrl);
+    dev->svga.fullchange = changeframecount;
+}
+
+/* One byte to the frame buffer. */
+static inline void
+savage_lpb_put(savage_t *dev, uint32_t addr, uint8_t val)
+{
+    addr &= dev->svga.vram_mask;
+    dev->svga.vram[addr]               = val;
+    dev->svga.changedvram[addr >> 12] = changeframecount;
+}
+
+/* The U (odd = 0) or V (odd = 1) of pixel x's pair in a YUYV line. */
+static inline uint8_t
+savage_lpb_chroma(const uint8_t *src, int bytes, int x, int odd)
+{
+    int i = ((x & ~1) << 1) + (odd ? 3 : 1);
+
+    return (i < bytes) ? src[i] : 0x80;
+}
+
+/* Decimate one input line (YUYV, bytes of it from src) into lpb->line in
+   the order the LPB receives it; the byte count. Display fields go through the horizontal
+   mask (MMFF2C, per byte, or per Y with CHD), the bilinear/quadlinear
+   decimator (HDT) or the video scaling engine (EVD, Ws/Wd 4.12 in hscale,
+   Wd in dst_w). */
+static int
+savage_lpb_decimate(savage_lpb_t *lpb, const uint8_t *src, int bytes, uint32_t hscale, int dst_w)
+{
+    uint32_t mode = lpb->regs[LPB_MODE];
+    uint8_t *out  = lpb->line;
+    int      n    = 0;
+    int      pix  = bytes >> 1;
+
+    if ((mode & (LPBM_EVD | LPBM_HDT)) && (pix >= 2)) {
+        double step, pos = 0.0;
+        int    w;
+
+        if (mode & LPBM_EVD) {
+            step = (double) (hscale & 0xffff) / 4096.0;
+            w    = dst_w;
+        } else {
+            uint32_t b2 = lpb->regs[LPB_BILIN2];
+
+            step = (double) ((b2 >> 12) & 0xfff) + (double) (b2 & 0xfff) / 4096.0;
+            if (lpb->regs[LPB_BILIN3] & 0x80000000)
+                step *= 2.0; /* quadlinear: the factor is (Ws/Wd)/2 */
+            pos = (double) (lpb->regs[LPB_BILIN3] & 0xfff) / 4096.0;
+            w   = (lpb->regs[LPB_BILIN1] >> 12) & 0xfff;
+        }
+        if (step <= 0.0)
+            step = 1.0;
+        w &= ~1;
+        for (int x = 0; (x < w) && (n < (int) sizeof(lpb->line) - 1); x++, pos += step) {
+            int   sx = (int) pos;
+            float f  = (float) (pos - sx);
+            int   p0, p1, y;
+
+            if (sx >= pix - 1) {
+                sx = pix - 1;
+                f  = 0.0f;
+            }
+            p0 = sx;
+            p1 = MIN(sx + 1, pix - 1);
+            y  = (int) (src[p0 << 1] * (1.0f - f) + src[p1 << 1] * f + 0.5f);
+            /* Y, then the U (even pixels) or V (odd) of the source pair. */
+            out[n++] = y;
+            out[n++] = savage_lpb_chroma(src, bytes, p0, x & 1);
+        }
+        return n;
+    }
+
+    if (mode & LPBM_CHD) {
+        /* A bit per Y of each 32: kept Y's are paired, each pair taking the
+           U and V of its first Y. */
+        uint32_t mask = lpb->regs[LPB_HMASK];
+        int      kept = 0, first = 0;
+
+        for (int x = 0; (x < pix) && (n < (int) sizeof(lpb->line) - 1); x++) {
+            if ((mask >> (x & 31)) & 1)
+                continue;
+            if (!(kept & 1))
+                first = x;
+            out[n++] = src[x << 1];
+            out[n++] = savage_lpb_chroma(src, bytes, first, kept & 1);
+            kept++;
+        }
+        return n;
+    }
+
+    for (int b = 0; (b < bytes) && (n < (int) sizeof(lpb->line)); b++) {
+        if (!((lpb->regs[LPB_HMASK] >> (b & 31)) & 1))
+            out[n++] = src[b];
+    }
+    return n;
+}
+
+/* The decimated line as it goes to memory, into lpb->out: mirrored (VDM:
+   pixel pairs in reverse order, each pair's Y's swapped), then the bytes of
+   each pair swapped unless the input is Y-first (CBS). */
+static int
+savage_lpb_order(savage_lpb_t *lpb, int n)
+{
+    uint32_t mode = lpb->regs[LPB_MODE];
+
+    if (mode & LPBM_VDM) {
+        n &= ~3;
+        for (int g = 0; g < n; g += 4) {
+            const uint8_t *s = &lpb->line[g];
+            uint8_t       *d = &lpb->out[n - 4 - g];
+
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+            d[3] = s[3];
+        }
+    } else
+        memcpy(lpb->out, lpb->line, n);
+
+    if (!(mode & LPBM_CBS)) {
+        for (int i = 0; i + 1 < n; i += 2) {
+            uint8_t t      = lpb->out[i];
+            lpb->out[i]     = lpb->out[i + 1];
+            lpb->out[i + 1] = t;
+        }
+    }
+
+    return n;
+}
+
+/* A field of the video input: the display field into the LPB buffer (with
+   reinterlacing, field 1 on the lines between field 0's), the capture field
+   into the capture ring at MMFF60-FF68 (EB0 at its midpoint, EB1 at its end).
+   The window (MMFF24) starts at the offsets (MMFF28) into the picture;
+   lines are dropped by the vertical mask (MMFF30, MMFF3C for the capture
+   field), or with the scaling engine (EVD) taken Hs/Hd apart, Hd of them. */
+static void
+savage_lpb_field(savage_t *dev, int capture, int field)
+{
+    savage_lpb_t *lpb     = dev->lpb;
+    uint32_t      mode    = lpb->regs[LPB_MODE];
+    uint32_t      win     = lpb->regs[LPB_WINDOW];
+    uint32_t      offs    = lpb->regs[LPB_OFFSETS];
+    int           bytes   = (int) (win & 0xfff) + 1;
+    int           height  = (int) ((win >> 16) & 0xfff) + 1;
+    int           hoff    = (int) (offs & 0xfff);
+    int           voff    = (int) ((offs >> 16) & 0xfff);
+    int           lines   = vinput_field_lines(lpb->vin);
+    int           linelen = vinput_width(lpb->vin) * 2;
+    uint32_t      vmask   = lpb->regs[capture ? LPB_CAP_VMASK : LPB_VMASK];
+    uint32_t      dim     = lpb->regs[capture ? LPB_CAP_DIM : LPB_DSP_DIM];
+    uint32_t      hscale  = lpb->regs[capture ? LPB_CAP_HSCL : LPB_DSP_HSCL];
+    uint32_t      vscale  = lpb->regs[capture ? LPB_CAP_VSCL : LPB_DSP_VSCL];
+    int           dst_w   = (int) (dim & 0x7ff) + 1;
+    int           evd     = !!(mode & LPBM_EVD);
+    int           total   = evd ? ((int) ((dim >> 16) & 0x7ff) + 1) : height;
+    double        vstep   = evd ? ((double) (vscale & (capture ? 0x7fff : 0xffff)) / (capture ? 2048.0 : 4096.0)) : 1.0;
+    uint32_t      stride  = lpb->regs[LPB_STRIDE] & 0xfff;
+    uint32_t      beg     = lpb->regs[LPB_CAP_START] & 0x7ffff8;
+    uint32_t      mid     = lpb->regs[LPB_CAP_MID] & 0x7ffff8;
+    uint32_t      end     = lpb->regs[LPB_CAP_END] & 0x7ffff8;
+    uint32_t      addr;
+    int           written = 0;
+
+    if (voff)
+        voff--; /* the HSYNCs from VSYNC to the first line: at least 1 */
+    if (hoff + bytes > linelen)
+        bytes = linelen - hoff;
+    if ((bytes <= 0) || (vstep <= 0.0))
+        return;
+
+    if (capture)
+        addr = lpb->cap_ptr;
+    else {
+        addr = savage_lpb_buffer(lpb);
+        if (mode & LPBM_RIE) {
+            if (field)
+                addr += stride;
+            stride <<= 1;
+        }
+    }
+
+    for (int i = 0; i < total; i++) {
+        int l = voff + (evd ? (int) (i * vstep) : i);
+        int n;
+
+        if (l >= lines)
+            break;
+        if (!evd && ((vmask >> (i & 31)) & 1))
+            continue; /* the mask counts from the first line */
+
+        n = savage_lpb_decimate(lpb, vinput_line(lpb->vin, l) + hoff, bytes, hscale, dst_w);
+        n = savage_lpb_order(lpb, n);
+
+        if (capture) {
+            for (int k = 0; k < n; k++) {
+                if ((addr < beg) || (addr >= end))
+                    addr = beg;
+                savage_lpb_put(dev, addr++, lpb->out[k]);
+                if (addr == mid)
+                    lpb->regs[LPB_INTR] |= LPBI_EB0;
+                if (addr == end) {
+                    lpb->regs[LPB_INTR] |= LPBI_EB1;
+                    addr = beg;
+                }
+            }
+        } else {
+            /* Mirrored, the address is the end of the line. */
+            uint32_t a = (mode & LPBM_VDM) ? (addr - (uint32_t) n) : addr;
+
+            for (int k = 0; k < n; k++)
+                savage_lpb_put(dev, a + k, lpb->out[k]);
+            addr += ((mode & LPBM_OSA) || !stride) ? (uint32_t) ((n + 7) & ~7) : stride;
+        }
+        written++;
+    }
+
+    if (written)
+        lpb->regs[LPB_INTR] |= LPBI_LINE;
+    if (capture)
+        lpb->cap_ptr = addr;
+}
+
+/* A field of the video input arrives (VSYNC): Video 8 or VIP mode. A frame
+   is a field, or two with reinterlacing; Skip Frames and the skip patterns
+   (MMFFAC: every #th field) drop some. */
+static void
+savage_lpb_timer(void *priv)
+{
+    savage_t     *dev  = (savage_t *) priv;
+    savage_lpb_t *lpb  = dev->lpb;
+    uint32_t      mode = lpb->regs[LPB_MODE];
+    uint32_t      skip = lpb->regs[LPB_SKIP];
+    int           field;
+
+    timer_on_auto(&lpb->timer, vinput_field_period(lpb->vin));
+    vinput_next_field(lpb->vin);
+
+    if (!(mode & LPBM_ENABLE) || ((((mode >> 1) & 7) != 2) && (((mode >> 1) & 7) != 6)))
+        return;
+
+    field = vinput_field(lpb->vin) ^ !!(mode & LPBM_OEII);
+    lpb->fields++;
+    lpb->regs[LPB_INTR] |= LPBI_FRAME;
+    if (lpb->regs[LPB_VBI_SEL] & 1)
+        lpb->regs[LPB_INTR] |= LPBI_VBI; /* live video starts after the VBI lines */
+
+    if ((mode & LPBM_VCE) && (field == !!(mode & LPBM_VCI))) {
+        /* The capture field (VCI picks it); the other one is displayed. */
+        int n = (skip >> 17) & 7;
+
+        if (!((skip & 0x10000) && n && !(lpb->fields % n)))
+            savage_lpb_field(dev, 1, field);
+    } else {
+        int n = (skip >> 1) & 7;
+
+        if (!((skip & 1) && n && !(lpb->fields % n))) {
+            if (!(mode & LPBM_RIE) || !lpb->second)
+                lpb->skip_frame = (mode & LPBM_SKIP) && (lpb->frames++ & 1);
+            if (!lpb->skip_frame)
+                savage_lpb_field(dev, 0, (mode & LPBM_RIE) ? lpb->second : field);
+            if ((mode & LPBM_RIE) && !lpb->second)
+                lpb->second = 1;
+            else {
+                lpb->second = 0;
+                if (!lpb->skip_frame)
+                    savage_lpb_frame_done(dev);
+            }
+        }
+    }
+
+    s3_savage_update_irq(dev);
+}
+
+static void
+savage_lpb_reset(savage_t *dev)
+{
+    savage_lpb_t *lpb = dev->lpb;
+
+    memset(lpb->regs, 0, sizeof(lpb->regs));
+    lpb->regs[LPB_VIP_XFER] = 0x0000000f;
+    lpb->sel                = 0;
+    lpb->sel_pending        = 0;
+    lpb->fields             = 0;
+    lpb->frames             = 0;
+    lpb->skip_frame         = 0;
+    lpb->second             = 0;
+    lpb->cap_ptr            = 0;
+}
+
+static uint32_t
+savage_lpb_read(savage_t *dev, uint32_t addr)
+{
+    savage_lpb_t *lpb = dev->lpb;
+    int           r   = (addr - 0xff00) >> 2;
+    uint32_t      ret;
+
+    if (r >= LPB_NREGS)
+        return 0;
+
+    switch (r) {
+        case LPB_MODE:
+            ret = lpb->regs[r] & ~LPBM_LBA & ~LPBM_OEI;
+            if (lpb->vin && (vinput_field(lpb->vin) ^ !!(ret & LPBM_OEII)))
+                ret |= LPBM_OEI;
+            return ret;
+        case LPB_STATUS:
+            /* Output FIFO empty with all 8 slots free; no VIP device. */
+            return 0x00001008;
+        case LPB_INTR:
+            ret = lpb->regs[r];
+            /* VSYNC: the first lines of each field are its vertical blanking. */
+            if (lpb->vin && (lpb->regs[LPB_MODE] & LPBM_ENABLE) &&
+                (timer_get_remaining_us(&lpb->timer) > vinput_field_period(lpb->vin) * 0.92))
+                ret |= 0x80000000;
+            return ret;
+        case LPB_GPIO: /* the input port's lines are pulled up */
+            return (lpb->regs[r] & 0x0f) | 0xf0;
+        case LPB_SERIAL: /* CRA0: nothing on the bus, released lines read high */
+            ret = dev->svga.crtc[0xa0] & 0x13;
+            if (ret & 0x10)
+                ret |= ((ret & 1) ? 0x04 : 0) | ((ret & 2) ? 0x08 : 0);
+            return ret;
+        default:
+            if ((r >= 0x10) && (r < 0x18)) /* the output FIFO */
+                return 0;
+            return lpb->regs[r];
+    }
+}
+
+static void
+savage_lpb_write(savage_t *dev, uint32_t addr, uint32_t val)
+{
+    savage_lpb_t *lpb = dev->lpb;
+    int           r   = (addr - 0xff00) >> 2;
+
+    if (r >= LPB_NREGS)
+        return;
+
+    switch (r) {
+        case LPB_MODE:
+            if (val & LPBM_RESET) {
+                lpb->fields  = 0;
+                lpb->frames  = 0;
+                lpb->second  = 0;
+                lpb->regs[LPB_INTR] &= ~LPBI_STATUS;
+            }
+            if (val & LPBM_LBA)
+                lpb->second = 0;
+            lpb->regs[r] = val & ~(LPBM_LBA | LPBM_OEI);
+            break;
+        case LPB_STATUS:
+            break;
+        case LPB_INTR:
+            lpb->regs[r] = (lpb->regs[r] & LPBI_STATUS & ~val) | (val & 0x03ff0000);
+            break;
+        case LPB_VIP_DATA:
+            /* No VIP device answers: the transaction times out. Reads
+               (VIP_CTRL 13:12 = 1x) latch nothing. */
+            lpb->regs[r] = (lpb->regs[LPB_VIP_CTRL] & 0x2000) ? 0xffffffff : val;
+            lpb->regs[LPB_INTR] |= LPBI_VIP_TIMEOUT;
+            break;
+        case LPB_SERIAL:
+            dev->svga.crtc[0xa0] = (dev->svga.crtc[0xa0] & ~0x1f) | (val & 0x13);
+            break;
+        case LPB_CAP_START:
+            lpb->regs[r] = val & 0x7ffff8;
+            lpb->cap_ptr = lpb->regs[r];
+            break;
+        default:
+            if ((r >= 0x10) && (r < 0x18)) {
+                /* The output FIFO drains to nowhere at once. */
+                lpb->regs[LPB_INTR] |= LPBI_FIFO_EMPTY;
+                break;
+            }
+            lpb->regs[r] = val;
+            break;
+    }
+
     s3_savage_update_irq(dev);
 }
 
@@ -1461,7 +2083,20 @@ s3_savage_in(uint16_t addr, void *priv)
             break;
 
         case 0x3c5:
-            if (svga->seqaddr >= 8)
+            if ((dev->chip == SAVAGE_3D) && (svga->seqaddr == 0x1b)) {
+                /* The TV DAC sense (SR19 bit 4, the levels in SR79/SR7A on
+                   AY/AC with CR3D bit 0): no TV is attached, so a level
+                   drives an unterminated line and senses high. */
+                ret = svga->seqregs[0x1b] & ~0x06;
+                if (((svga->seqregs[0x19] & 0x50) == 0x10) && (svga->crtc[0x3d] & 0x01)) {
+                    if (svga->seqregs[0x79])
+                        ret |= 0x02;
+                    if (svga->seqregs[0x7a])
+                        ret |= 0x04;
+                }
+            } else if ((dev->chip == SAVAGE_3D) && (svga->seqaddr == 0x95))
+                ret = 0x00; /* the TV read FIFO: no TV output, nothing queued */
+            else if (svga->seqaddr >= 8)
                 ret = svga->seqregs[svga->seqaddr];
             else if (svga->seqaddr <= 4)
                 ret = svga_in(addr, svga);
@@ -1519,11 +2154,12 @@ s3_savage_in(uint16_t addr, void *priv)
                     ret = (dev->chip == SAVAGE_4) ? s3_savage_serialport_read(dev, svga->crtc[0xb1]) : svga->crtc[0xb1];
                     break;
                 case 0xa0:
-                    /* Savage4: serial port 1, an I2C bus with nothing on it (the
-                       BIOS looks for TV encoders there): the lines read back as
-                       driven, pulled up while released. */
+                    /* Serial port 1, an I2C bus with nothing on it (the Savage4
+                       BIOS looks for TV encoders there; on the Savage3D it is
+                       the LPB's, MMFF20): the lines read back as driven,
+                       pulled up while released. */
                     ret = svga->crtc[0xa0];
-                    if ((dev->chip == SAVAGE_4) && (ret & 0x10))
+                    if (ret & 0x10)
                         ret = (ret & ~(SERIAL_PORT_SCR | SERIAL_PORT_SDR)) | ((ret & SERIAL_PORT_SCW) ? SERIAL_PORT_SCR : 0) |
                               ((ret & SERIAL_PORT_SDW) ? SERIAL_PORT_SDR : 0);
                     break;
@@ -1644,6 +2280,67 @@ s3_savage_updatemapping(savage_t *dev)
 /* MMIO                                                                     */
 /* ------------------------------------------------------------------------ */
 
+/* Status word 1: the event tag 15:0; on the Savage3D the texture surface
+   tag (TexAddr writes) 31:16, on the Savage4 event tag 1. */
+static uint32_t
+savage_status1(const savage_t *dev)
+{
+    if (dev->chip == SAVAGE_3D)
+        return (dev->event_tag & 0xffff) | ((uint32_t) dev->tex_tag << 16);
+    return dev->event_tag;
+}
+
+/* Status word 2: the scan line 10:0, the vertical retrace count 18:11 (the
+   Savage4's, still reads 0: untried with its drivers). */
+static uint32_t
+savage_status2(const savage_t *dev)
+{
+    if (dev->chip != SAVAGE_3D)
+        return 0;
+    return (dev->svga.vc & 0x7ff) | ((uint32_t) dev->vretrace_count << 11);
+}
+
+/* Savage3D: the BCI index of a register at MM48500-48CFF other than the
+   status registers, or -1: the 3D engine (00h-38h), motion compensation
+   (40h-50h), mastered image transfer (58h-5Eh), the video scaling engine
+   (60h-71h, its control again at 48A50), its DVD colours (80h-93h) and the
+   BCI power management (5Fh). */
+static int
+savage3d_mmio_index(uint32_t addr)
+{
+    if ((addr >= 0x48500) && (addr <= 0x485e0))
+        return (addr - 0x48500) >> 2;
+    if ((addr >= 0x48900) && (addr <= 0x48940))
+        return 0x40 + ((addr - 0x48900) >> 2);
+    if ((addr >= 0x48980) && (addr <= 0x48998))
+        return 0x58 + ((addr - 0x48980) >> 2);
+    if (addr == 0x48a50)
+        return 0x6f;
+    if ((addr >= 0x48a00) && (addr <= 0x48a44))
+        return 0x60 + ((addr - 0x48a00) >> 2);
+    if ((addr >= 0x48a80) && (addr <= 0x48acc))
+        return 0x80 + ((addr - 0x48a80) >> 2);
+    if (addr == 0x48c24)
+        return 0x5f;
+    return -1;
+}
+
+/* Status word 0: on the Savage3D the command buffer's fill 16:0, BCI idle
+   (17) only while it is empty, page flip pending (23). */
+static uint32_t
+savage_status0(const savage_t *dev)
+{
+    uint32_t ret = dev->status0_idle;
+
+    if (dev->chip != SAVAGE_3D)
+        return ret;
+    if (dev->bci_q_count)
+        ret = (ret & ~0x00020000) | MIN(dev->bci_q_count, 0x1ffff);
+    if (dev->flip_pending)
+        ret |= 0x00800000;
+    return ret;
+}
+
 static void
 s3_savage_update_shadow(savage_t *dev)
 {
@@ -1652,9 +2349,9 @@ s3_savage_update_shadow(savage_t *dev)
     if (!(dev->shadow_ctrl & 1) || !addr)
         return;
 
-    mem_writel_phys(addr, dev->status0_idle);
-    mem_writel_phys(addr + 4, dev->event_tag);
-    mem_writel_phys(addr + 8, 0);
+    mem_writel_phys(addr, savage_status0(dev));
+    mem_writel_phys(addr + 4, savage_status1(dev));
+    mem_writel_phys(addr + 8, savage_status2(dev));
 }
 
 static uint32_t
@@ -1671,12 +2368,14 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
         case 0x8168:
             return dev->gbd.offset;
         case 0x8504:
-            return dev->subsys_stat | (dev->subsys_cntl << 8);
+            return dev->subsys_stat | (savage_lpb_irq(dev) ? SUBSYS_LPB : 0) | (dev->subsys_cntl << 8);
+        case 0x8508: /* Savage3D: FIFO status, every buffer empty */
+            return (dev->chip == SAVAGE_3D) ? 0x1f : 0;
         case 0x816c:
             return dev->gbd.hi;
 
         case 0x48c00:
-            return dev->status0_idle;
+            return savage_status0(dev);
         case 0x48c60: /* Savage4: alternate status words */
             return (dev->chip == SAVAGE_4) ? S4_ALT_STATUS0_IDLE : 0;
         case 0x48c64:
@@ -1684,17 +2383,22 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
         case 0x48c20:
             return dev->regs3d[0x3e];
         case 0x48c04:
-            return dev->event_tag;
+            return savage_status1(dev);
         case 0x48c08:
-            return 0;
+            return savage_status2(dev);
         case 0x48c0c:
             return dev->shadow_ctrl;
         case 0x48c10:
             return dev->buf_thresh;
         case 0x48c14:
-            return dev->cob;
+            /* Savage3D: 28:12 count the entries in the command buffer, none
+               here (the BCI runs each command as it arrives). */
+            return (dev->chip == SAVAGE_3D) ? (dev->cob & 0xe0000fff) : dev->cob;
         case 0x48c18:
-            return dev->bci_ctrl;
+            /* Savage3D: BE 3, OQE 2; CSU 1 is set by a threshold
+               status update, which never happens with an empty buffer; the
+               bus FIFO and overflow buffer counts 13:4 read 0. */
+            return (dev->chip == SAVAGE_3D) ? (dev->bci_ctrl & 0x0c) : dev->bci_ctrl;
         case 0x48c40:
         case 0x48c44:
         case 0x48c48:
@@ -1704,6 +2408,18 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
             return dev->tiled_surf[(addr - 0x48c40) >> 2];
 
         default:
+            if (dev->chip == SAVAGE_3D) {
+                int idx;
+
+                if ((addr >= 0xff00) && (addr < 0xffc0) && dev->lpb)
+                    return savage_lpb_read(dev, addr);
+                idx = savage3d_mmio_index(addr);
+                if (idx == 0x4e) /* CP 31: no macroblock waits in the first stage */
+                    return dev->regs3d[idx] & 0x7fffffff;
+                if (idx >= 0)
+                    return dev->regs3d[idx];
+                break;
+            }
             /* Savage4: the 3D registers, BCI 1Eh-39h at MM48584-485F0. */
             if ((dev->chip == SAVAGE_4) && (addr >= 0x48584) && (addr <= 0x485f0))
                 return dev->regs3d[(addr - 0x4850c) >> 2];
@@ -1726,6 +2442,10 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
 
     if ((addr >= 0x8180) && (addr < 0x8380)) {
         dev->streams[(addr - 0x8180) >> 2] = val;
+        if (addr == SS_DBL_BUF)
+            savage_lpb_select(dev, val);
+        if ((dev->chip == SAVAGE_3D) && ((addr == 0x81c0) || (addr == 0x81c4) || (addr == SS_DBL_BUF)))
+            dev->flip_pending = (savage_primary_start(dev) != dev->disp_base);
         svga->fullchange                   = changeframecount;
         svga_recalctimings(svga);
         return;
@@ -1743,7 +2463,16 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             break;
         case 0x8504: /* status bits written as 1 are acknowledged; 15:8 are the enables */
             dev->subsys_stat &= ~(val & 0xff);
-            dev->subsys_cntl = (val >> 8) & 0xff;
+            if (dev->chip == SAVAGE_3D) {
+                /* Bit 15 is the 2D engine's software reset, not an enable;
+                   bit 7 clears the LPB's interrupts; 25:24 enable those of
+                   the overflow buffer thresholds (17:16), never reached. */
+                if ((val & SUBSYS_LPB) && dev->lpb)
+                    dev->lpb->regs[LPB_INTR] &= ~LPBI_STATUS;
+                dev->subsys_cntl = (val >> 8) & 0x7f;
+                dev->cob_cntl    = (val >> 24) & 3;
+            } else
+                dev->subsys_cntl = (val >> 8) & 0xff;
             s3_savage_update_irq(dev);
             break;
         case 0x816c:
@@ -1762,7 +2491,7 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             dev->cob = val;
             break;
         case 0x48c18:
-            dev->bci_ctrl = val;
+            dev->bci_ctrl = (dev->chip == SAVAGE_3D) ? (val & 0x0c) : val;
             break;
         case 0x48c40:
         case 0x48c44:
@@ -1777,6 +2506,22 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             break;
 
         default:
+            if (dev->chip == SAVAGE_3D) {
+                int idx;
+
+                if ((addr >= 0xff00) && (addr < 0xffc0) && dev->lpb) {
+                    savage_lpb_write(dev, addr, val);
+                    break;
+                }
+                idx = savage3d_mmio_index(addr);
+                if (idx >= 0) {
+                    dev->regs3d[idx] = val;
+                    savage3d_reg_written(dev, idx, val);
+                    break;
+                }
+                s3_savage_log("MMIO write %05x = %08x\n", addr, val);
+                break;
+            }
             if ((dev->chip == SAVAGE_4) && (addr >= 0x48584) && (addr <= 0x485f0)) {
                 dev->regs3d[(addr - 0x4850c) >> 2] = val;
                 break;
@@ -1856,8 +2601,18 @@ s3_savage_mmio_write_off(savage_t *dev, uint32_t addr, uint8_t val)
         return;
     }
     if (addr == 0x8505) {
-        dev->subsys_cntl = val;
+        dev->subsys_cntl = (dev->chip == SAVAGE_3D) ? (val & 0x7f) : val;
         s3_savage_update_irq(dev);
+        return;
+    }
+    if ((addr >= 0xff08) && (addr < 0xff0c) && dev->lpb) {
+        /* The LPB status bits are written 1 to clear, the masks as they are. */
+        int      shift = (addr & 3) << 3;
+        uint32_t masks = dev->lpb->regs[LPB_INTR] & 0x03ff0000;
+
+        if (shift >= 16)
+            masks &= ~(0xffu << shift);
+        savage_lpb_write(dev, 0xff08, masks | ((uint32_t) val << shift));
         return;
     }
 
@@ -2729,11 +3484,70 @@ savage_set_register(savage_t *dev, int index, uint32_t val)
                 return;
             default: /* 3D registers (texture, Z, destination, scissors) */
                 dev->regs3d[index & 0xff] = val;
+                if (dev->chip == SAVAGE_3D)
+                    savage3d_reg_written(dev, index & 0xff, val);
                 return;
         }
     }
 
     s3_savage_mmio_writel_reg(dev, addr, val);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Savage3D: mastered image transfer, motion compensation, scaling engine   */
+/* ------------------------------------------------------------------------ */
+
+/* Mastered image transfer: the control register (5Eh)
+   starts it. TD (bit 31) 0 copies system memory to the frame buffer, 1 the
+   frame buffer to system memory; 22:3 count QWords less one, as S3's VxD
+   programs it (MIT copies of LPB fields to system memory). The addresses
+   are QWord-aligned: an offset in the frame buffer, a bus address in system
+   (PCI or AGP) memory. */
+static void
+savage3d_mit(savage_t *dev)
+{
+    uint32_t ctrl  = dev->regs3d[0x5e];
+    uint32_t src   = dev->regs3d[0x58] & ~7;
+    uint32_t dst   = dev->regs3d[0x59] & ~7;
+    int      tofb  = !(ctrl & 0x80000000);
+    uint32_t count = (((ctrl >> 3) & 0xfffff) + 1) << 1;
+
+    for (uint32_t i = 0; i < count; i++, src += 4, dst += 4) {
+        uint32_t v = savage_3d_read(dev, tofb, src, 4);
+
+        if (tofb) {
+            uint32_t a = dst & dev->svga.vram_mask & ~3;
+
+            *(uint32_t *) &dev->svga.vram[a] = v;
+            dev->svga.changedvram[a >> 12]   = changeframecount;
+        } else
+            mem_writel_phys(dst, v);
+    }
+}
+
+/* A Savage3D register written by the BCI or through MMIO. Motion compensation
+   (40h-50h: a macroblock starts with 4Eh) and the video scaling engine
+   (60h-93h: a scaled image transfer starts with 6Fh) are registers only:
+   their engines are not emulated, and read idle in status word 0. */
+static void
+savage3d_reg_written(savage_t *dev, int index, uint32_t val)
+{
+    switch (index) {
+        case 0x1a: /* TexAddr: the texture surface tag, status word 1 31:16 */
+            dev->tex_tag++;
+            break;
+        case 0x5e:
+            savage3d_mit(dev);
+            break;
+        case 0x4e:
+            s3_savage_log("Savage3D: macroblock %08x (motion compensation not emulated)\n", val);
+            break;
+        case 0x6f:
+            s3_savage_log("Savage3D: scaled image transfer %08x (scaling engine not emulated)\n", val);
+            break;
+        default:
+            break;
+    }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -2890,7 +3704,8 @@ savage_tex_mip_setup(savage_tex_t *t)
 
 /* The Savage3D's one texture: TexDescr (width 3:0, height 11:8, format
    18:16), TexAddr, TexPalAddr, TexCtrl (filter 1:0, bit 2 mipmapping off,
-   LOD bias 11:3, wrap 15:14, colour key compare 18, transparency 20). */
+   LOD bias 11:3, wrap 15:14, colour key compare 18, transparency 20). The
+   palette is in the texture's memory (MM48560). */
 static void
 savage3d_tex_setup(savage_t *dev, savage_tex_t *t)
 {
@@ -2903,6 +3718,7 @@ savage3d_tex_setup(savage_t *dev, savage_tex_t *t)
     t->fmt    = (descr >> 16) & 7;
     t->addr   = dev->regs3d[R3D_TEX_ADDR];
     t->pal    = dev->regs3d[R3D_TEX_PAL_ADDR] & ~7;
+    t->palsys = t->addr & 1;
     t->xpr    = dev->regs3d[R3D_TEX_XPR_CLR] & 0xffff;
     t->umode  = (tex >> 14) & 3;
     t->vmode  = t->umode;
@@ -3039,7 +3855,7 @@ savage_3d_texel(savage_t *dev, const savage_tex_t *t, int level, int u, int v, u
     int      h      = MAX(1, (1 << t->hlog) >> level);
     int      sys    = t->addr & 1;
     uint32_t base   = (t->addr & ~7) + t->mip_off[level];
-    int      palsys = t->pal > dev->svga.vram_mask;
+    int      palsys = t->palsys;
     uint32_t c;
 
     switch (t->fmt) {
@@ -3307,7 +4123,7 @@ savage_3d_pixel(savage_t *dev, int x, int y, float z, float u, float v, float lo
     uint32_t dst   = dev->regs3d[R3D_DST_CTRL];
     uint32_t dbase = ((dst >> 8) & 0x1fff) << 11;
     int      dtile = dst & 0x7f;
-    int      d32   = ((dst >> 29) & 3) != 0;
+    int      d32   = ((dst >> 28) & 3) == 2; /* DPF: 00 RGB565, 10 XRGB8888 */
     uint32_t daddr;
     uint32_t sr, sg, sb, sa;
     uint32_t dr, dg, db, da;
@@ -3383,8 +4199,16 @@ savage_3d_pixel(savage_t *dev, int x, int y, float z, float u, float v, float lo
 
     savage_3d_fog(dev, z, spc, &sr, &sg, &sb);
 
-    /* Alpha test. */
-    if ((draw & 0x20000) && !savage_3d_compare((draw >> 14) & 7, sa, (draw >> 18) & 0xff))
+    /* D fraction for alpha (TexCtrl bit 17): the second pass of OpenGL-style
+       trilinear filtering blends by the LOD's fraction. */
+    if ((tex & 0x30000) == 0x30000) {
+        float d = lod + (float) dev->tex[0].bias / 16.0f;
+
+        sa = (d > 0.0f) ? (uint32_t) ((d - floorf(d)) * 255.0f) : 0;
+    }
+
+    /* Alpha test: only the 5 MSBs of the reference are used. */
+    if ((draw & 0x20000) && !savage_3d_compare((draw >> 14) & 7, sa, (draw >> 18) & 0xf8))
         return;
 
     /* Z test. ZBufOffset bit 31 selects 32-bit Z: GX3 "1.8.15" floats, the
@@ -3516,6 +4340,7 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
     uint32_t tex    = dev->regs3d[R3D_TEX_CTRL];
     int      do_lod = (tex & 0x10000) && !(tex & 4);
     float    tw = 1.0f, th = 1.0f;
+    float    save_uv[3][2];
     double   dx0, dx1, dx2, dy0, dy1, dy2;
 
     if (area == 0.0)
@@ -3549,6 +4374,21 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
         savage3d_tex_setup(dev, &dev->tex[0]);
         tw = (float) (1 << dev->tex[0].wlog);
         th = (float) (1 << dev->tex[0].hlog);
+
+        /* Direct3D texture wrap (TexCtrl 12 U, 13 V): coordinates go the
+           short way round, each within half the texture of vertex 0's. */
+        if (tex & 0x3000) {
+            for (int i = 0; i < 3; i++) {
+                int n = (i == 0) ? i0 : ((i == 1) ? i1 : i2);
+
+                save_uv[i][0] = dev->vtx[n].u;
+                save_uv[i][1] = dev->vtx[n].v;
+                if ((tex & 0x1000) && (n != i0))
+                    dev->vtx[n].u -= floorf(dev->vtx[n].u - dev->vtx[i0].u + 0.5f);
+                if ((tex & 0x2000) && (n != i0))
+                    dev->vtx[n].v -= floorf(dev->vtx[n].v - dev->vtx[i0].v + 0.5f);
+            }
+        }
     }
 
     /* Edge function steps one pixel right and one down. */
@@ -3560,8 +4400,8 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
     dy2 = x1 - x0;
 
     sx0 = sc_tl & 0x7ff;
-    sy0 = (sc_tl >> 16) & 0xfff;
-    sx1 = sc_br & 0x7ff;
+    sy0 = (sc_tl >> 16) & 0x7ff;
+    sx1 = sc_br & 0xfff;
     sy1 = (sc_br >> 16) & 0xfff;
 
     minx = MAX((int) floor(MIN(x0, MIN(x1, x2))), sx0);
@@ -3623,6 +4463,15 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
             savage_3d_pixel(dev, x, y, z, u, v, lod, c, s);
         }
     }
+
+    if ((tex & 0x10000) && (tex & 0x3000)) {
+        for (int i = 0; i < 3; i++) {
+            int n = (i == 0) ? i0 : ((i == 1) ? i1 : i2);
+
+            dev->vtx[n].u = save_uv[i][0];
+            dev->vtx[n].v = save_uv[i][1];
+        }
+    }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -3645,6 +4494,7 @@ savage4_tex_setup(savage_t *dev, int n, savage_tex_t *t)
     t->fmt    = (descr >> 8) & 0x0f;
     t->addr   = dev->regs3d[S4_TEX_ADDR0 + n];
     t->pal    = dev->regs3d[S4_TEX_PAL] & ~7;
+    t->palsys = t->pal > dev->svga.vram_mask;
     t->xpr    = (dev->regs3d[S4_TEX_XPR] >> (n << 4)) & 0xffff;
     t->umode  = (ctrl >> 16) & 3;
     t->vmode  = (ctrl >> 18) & 3;
@@ -4340,7 +5190,7 @@ savage_3d_start_indexed(savage_t *dev, uint32_t cmd)
 }
 
 static void
-s3_savage_bci_write(savage_t *dev, uint32_t val)
+savage_bci_exec(savage_t *dev, uint32_t val)
 {
     dev->bci_hist[dev->bci_hist_pos & 255] = val;
     dev->bci_hist_state[dev->bci_hist_pos & 255] = dev->bci.state;
@@ -4471,7 +5321,17 @@ s3_savage_bci_write(savage_t *dev, uint32_t val)
                 dev->disp_base = savage_primary_start(dev);
             break;
 
-        case 0x18: /* wait for idle */
+        case 0x18: /* wait */
+            /* Bit 25 (the Savage3D's Win9x driver around page flips, C20001DFh
+               then C2000000h at 640x480): wait for the display to reach the
+               scan line in 10:0; line 0 is the next frame's start. The rest
+               (2D/3D idle) is always met here. */
+            if ((dev->chip == SAVAGE_3D) && (val & 0x02000000)) {
+                int line = val & 0x7ff;
+
+                if (!line || (dev->svga.vc < line))
+                    dev->bci_stall = line + 1;
+            }
             break;
 
         default:
@@ -4479,6 +5339,54 @@ s3_savage_bci_write(savage_t *dev, uint32_t val)
             dev->bci.state = BCI_SKIP;
             break;
     }
+}
+
+/* Savage3D: run queued commands until a wait holds them again. */
+static void
+savage_bci_drain(savage_t *dev)
+{
+    while (!dev->bci_stall && dev->bci_q_count) {
+        uint32_t val = dev->bci_queue[dev->bci_q_head];
+
+        dev->bci_q_head = (dev->bci_q_head + 1) & (dev->bci_q_size - 1);
+        dev->bci_q_count--;
+        savage_bci_exec(dev, val);
+    }
+    if (!dev->bci_q_count && (dev->shadow_ctrl & 1))
+        s3_savage_update_shadow(dev);
+}
+
+/* A dword written to the BCI: queued behind a wait, or run now. The queue
+   (the on-chip FIFO plus the overflow buffer, as the driver sees it in
+   status word 0) grows as needed; past 4M dwords the wait gives up. */
+static void
+s3_savage_bci_write(savage_t *dev, uint32_t val)
+{
+    if (!dev->bci_stall && !dev->bci_q_count) {
+        savage_bci_exec(dev, val);
+        return;
+    }
+
+    if (dev->bci_q_count == dev->bci_q_size) {
+        uint32_t  size = dev->bci_q_size ? (dev->bci_q_size << 1) : 4096;
+        uint32_t *q;
+
+        if (size > (4u << 20)) {
+            dev->bci_stall = 0;
+            savage_bci_drain(dev);
+            savage_bci_exec(dev, val);
+            return;
+        }
+        q = (uint32_t *) malloc(size * sizeof(uint32_t));
+        for (uint32_t i = 0; i < dev->bci_q_count; i++)
+            q[i] = dev->bci_queue[(dev->bci_q_head + i) & (dev->bci_q_size - 1)];
+        free(dev->bci_queue);
+        dev->bci_queue  = q;
+        dev->bci_q_size = size;
+        dev->bci_q_head = 0;
+    }
+    dev->bci_queue[(dev->bci_q_head + dev->bci_q_count) & (dev->bci_q_size - 1)] = val;
+    dev->bci_q_count++;
 }
 
 /* Savage4 command DMA: the BCI reads the commands from video or system
@@ -4767,6 +5675,14 @@ s3_savage_reset_regs(savage_t *dev)
     dev->ma_ext      = 0;
     dev->subsys_stat = 0;
     dev->subsys_cntl = 0;
+    dev->cob_cntl    = 0;
+    dev->bci_stall    = 0;
+    dev->bci_q_count  = 0;
+    dev->flip_pending = 0;
+    dev->tex_tag     = 0;
+    dev->vretrace_count = 0;
+    if (dev->lpb)
+        savage_lpb_reset(dev);
 
     if (dev->chip == SAVAGE_4) {
         /* CR36 straps: memory size 7:5, the rest 1 (INTA claimed, internal
@@ -4903,6 +5819,19 @@ s3_savage_debug_hook(const char *args)
           dev->ov.stride, dev->ov.hstep, dev->ov.vstep, dev->ov.hfilter, dev->ov.vfilter, SREG(dev, SS_BLEND),
           SREG(dev, SS_CKEY_LOW), SREG(dev, SS_CKEY_HI), SREG(dev, SS_COLOR_ADJ), dev->subsys_stat, dev->subsys_cntl,
           dev->svga.crtc[0x32], dev->pci_regs[0x3c]);
+    if (dev->chip == SAVAGE_3D) {
+        pclog("Savage3D status: tag %04x tex tag %04x retraces %u COB %08x BCI ctrl %08x; MIT %08x %08x %08x; MC MB %08x data %08x blocks %08x; VSE ctrl %08x\n",
+              dev->event_tag & 0xffff, dev->tex_tag, dev->vretrace_count, dev->cob, dev->bci_ctrl,
+              dev->regs3d[0x58], dev->regs3d[0x59], dev->regs3d[0x5e], dev->regs3d[0x4e], dev->regs3d[0x4f],
+              dev->regs3d[0x50], dev->regs3d[0x6f]);
+        if (dev->lpb)
+            pclog("Savage3D LPB: mode %08x intr %08x fb %06x/%06x/%06x sel %d window %08x offsets %08x stride %03x masks %08x/%08x capture %06x-%06x-%06x at %06x source %s\n",
+                  dev->lpb->regs[LPB_MODE], dev->lpb->regs[LPB_INTR], dev->lpb->regs[LPB_FB0], dev->lpb->regs[LPB_FB1],
+                  dev->lpb->regs[LPB_FB2], dev->lpb->sel, dev->lpb->regs[LPB_WINDOW], dev->lpb->regs[LPB_OFFSETS],
+                  dev->lpb->regs[LPB_STRIDE], dev->lpb->regs[LPB_HMASK], dev->lpb->regs[LPB_VMASK],
+                  dev->lpb->regs[LPB_CAP_START], dev->lpb->regs[LPB_CAP_MID], dev->lpb->regs[LPB_CAP_END],
+                  dev->lpb->cap_ptr, dev->lpb->vin ? "on" : "none");
+    }
     for (uint32_t i = 0; i < 256; i++) {
         uint32_t n = dev->bci_hist_pos - 256 + i;
 
@@ -4990,6 +5919,15 @@ s3_savage_init(const device_t *info)
 
     io_sethandler(0x03c0, 0x0020, s3_savage_in, NULL, NULL, s3_savage_out, NULL, NULL, dev);
 
+    if (dev->chip == SAVAGE_3D) {
+        dev->lpb = (savage_lpb_t *) calloc(1, sizeof(savage_lpb_t));
+        dev->lpb->vin = vinput_init();
+        if (dev->lpb->vin) {
+            timer_add(&dev->lpb->timer, savage_lpb_timer, dev, 0);
+            timer_on_auto(&dev->lpb->timer, vinput_field_period(dev->lpb->vin));
+        }
+    }
+
     s3_savage_reset_regs(dev);
 
     pci_add_card(dev->is_agp ? PCI_ADD_AGP : PCI_ADD_NORMAL, s3_savage_pci_read, s3_savage_pci_write, dev, &dev->pci_slot);
@@ -5017,6 +5955,15 @@ s3_savage_close(void *priv)
 
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
+
+    free(dev->bci_queue);
+    if (dev->lpb) {
+        if (dev->lpb->vin) {
+            timer_disable(&dev->lpb->timer);
+            vinput_close(dev->lpb->vin);
+        }
+        free(dev->lpb);
+    }
 
     free(dev);
 }
@@ -5064,6 +6011,13 @@ s3_savage_force_redraw(void *priv)
     dev->svga.fullchange = changeframecount;
 }
 
+static const device_config_t s3_savage3d_config[] = {
+    // clang-format off
+    VINPUT_CONFIG, /* the LPB's video input */
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
 const device_t s3_savage3d_stb_nitro3200_agp_device = {
     .name          = "S3 Savage3D (STB Nitro 3200) AGP",
     .internal_name = "stb_nitro3200_agp",
@@ -5075,7 +6029,7 @@ const device_t s3_savage3d_stb_nitro3200_agp_device = {
     .available     = s3_savage_available,
     .speed_changed = s3_savage_speed_changed,
     .force_redraw  = s3_savage_force_redraw,
-    .config        = NULL
+    .config        = s3_savage3d_config
 };
 
 const device_t s3_savage3d_stb_nitro3200_pci_device = {
@@ -5089,7 +6043,7 @@ const device_t s3_savage3d_stb_nitro3200_pci_device = {
     .available     = s3_savage_available,
     .speed_changed = s3_savage_speed_changed,
     .force_redraw  = s3_savage_force_redraw,
-    .config        = NULL
+    .config        = s3_savage3d_config
 };
 
 static const device_config_t s3_savage4_config[] = {
