@@ -182,6 +182,9 @@ typedef struct ds1_t {
     int      mpu_pending;
     uint16_t isa_irqs; /* legacy IRQ lines driven */
     uint8_t  scan_ctrl;
+    uint8_t  fm_index;      /* current FM index and array (F2h, F3h) */
+    uint8_t  fm_array;
+    uint8_t  fm_regs[2][256]; /* the FM registers read back */
 
     /* AC'97. */
     ac97_codec_t *codec;
@@ -304,6 +307,18 @@ ds1_sb_mixer_read(uint16_t addr, void *priv)
                 return (dev->scan_ctrl & 0x0f) | ((dev->scan_ctrl & 0x01) << 7);
             case 0xf1:
                 return 0x00;
+            case 0xf2: /* DS-1S/1E */
+                if (DS1_IS_1S(dev))
+                    return dev->fm_index;
+                break;
+            case 0xf3:
+                if (DS1_IS_1S(dev))
+                    return dev->fm_array;
+                break;
+            case 0xf4: /* FIFO empty; MPU-401 in UART mode */
+                if (DS1_IS_1S(dev))
+                    return 0x80 | ((dev->mpu->mode == M_UART) ? 0x01 : 0x00);
+                break;
             case 0xf8:
                 return dev->sb->dsp.sb_irq8 ? 0x01 : 0x00;
             default:
@@ -328,6 +343,12 @@ ds1_sb_mixer_write(uint16_t addr, uint8_t val, void *priv)
             case 0xf1:
             case 0xf8:
                 return;
+            case 0xf2:
+            case 0xf3:
+            case 0xf4:
+                if (DS1_IS_1S(dev))
+                    return;
+                break;
             default:
                 break;
         }
@@ -336,10 +357,54 @@ ds1_sb_mixer_write(uint16_t addr, uint8_t val, void *priv)
     sb_ct1345_mixer_write(addr, val, dev->sb);
 }
 
+/* The bits that exist in each FM register (data sheet 2-1-2; the rest read
+   0, as do the registers that do not exist). */
+static uint8_t
+ds1_fm_mask(int array, uint8_t reg)
+{
+    const uint8_t slot = reg & 0x1f;
+
+    if ((reg >= 0x20) && (reg < 0xa0)) /* operators: 6, 7, Eh, Fh and 16h- do not exist */
+        return ((slot & 7) >= 6 || slot >= 0x16) ? 0x00 : 0xff;
+    if ((reg >= 0xe0) && (reg < 0xf6))
+        return ((slot & 7) >= 6 || slot >= 0x16) ? 0x00 : 0x07;
+    if ((reg >= 0xa0) && (reg <= 0xa8))
+        return 0xff;
+    if ((reg >= 0xb0) && (reg <= 0xb8))
+        return 0x3f;
+    if ((reg >= 0xc0) && (reg <= 0xc8))
+        return 0xff;
+
+    switch (reg) {
+        case 0x00:
+        case 0x01:
+            return 0xff; /* LSI test */
+        case 0x02:
+        case 0x03:
+            return array ? 0x00 : 0xff;
+        case 0x04:
+            return array ? 0x3f : 0xe3;
+        case 0x05:
+            return array ? 0x07 : 0x00;
+        case 0x08:
+            return array ? 0x00 : 0x40;
+        case 0xbd:
+            return array ? 0x00 : 0xff;
+        default:
+            return 0x00;
+    }
+}
+
+/* The FM: the data ports read back the registers written (the data sheets'
+   "R/W" data ports; Yamaha's SETUPDS finds the FM that way), the address
+   ports read the status. */
 static uint8_t
 ds1_opl_read(uint16_t addr, void *priv)
 {
     ds1_t *dev = (ds1_t *) priv;
+
+    if (addr & 1)
+        return dev->fm_regs[dev->fm_array][dev->fm_index];
 
     return dev->sb->opl.read(addr, dev->sb->opl.priv);
 }
@@ -348,6 +413,13 @@ static void
 ds1_opl_write(uint16_t addr, uint8_t val, void *priv)
 {
     ds1_t *dev = (ds1_t *) priv;
+
+    if (addr & 1)
+        dev->fm_regs[dev->fm_array][dev->fm_index] = val & ds1_fm_mask(dev->fm_array, dev->fm_index);
+    else {
+        dev->fm_index = val;
+        dev->fm_array = (addr >> 1) & 1;
+    }
 
     dev->sb->opl.write(addr, val, dev->sb->opl.priv);
 }
@@ -507,10 +579,10 @@ ds1_update_volumes(ds1_t *dev)
     ac97_codec_getattn(dev->codec, 0x12, &dev->cd_l, &dev->cd_r);
 }
 
-/* A write of AC97CMDADR (62h, its high byte) starts a command: bit 15 set reads the
-   register in bits 6:0 into PRISTATUSDATA (64h), clear writes AC97CMDDATA
-   (60h) to it. Commands complete at once (PRISTATUSADR bit 15, busy, never
-   reads set). There is no secondary codec. */
+/* An AC'97 command: AC97CMDADR (62h) bit 15 set reads the register in bits
+   6:0 into PRISTATUSDATA (64h), clear writes AC97CMDDATA (60h) to it.
+   Commands complete at once (PRISTATUSADR bit 15, busy, never reads set).
+   There is no secondary codec. */
 static void
 ds1_ac97_command(ds1_t *dev)
 {
@@ -902,6 +974,9 @@ ds1_mmio_write(ds1_t *dev, uint32_t addr, uint32_t val, int n)
 
     addr &= DS1_MMIO_SIZE - 1;
 
+    if (addr < 0x1000)
+        ds1_log("DS-1: MMIO %04X <- %0*X\n", addr, n * 2, val);
+
     for (int i = 0; i < n; i++, val >>= 8) {
         uint32_t a = (addr + i) & (DS1_MMIO_SIZE - 1);
         uint8_t  v = val & 0xff;
@@ -939,9 +1014,14 @@ ds1_mmio_write(ds1_t *dev, uint32_t addr, uint32_t val, int n)
             case REG_SECSTATUSADR:
             case REG_SECSTATUSADR + 1:
                 break; /* read only */
-            case REG_AC97CMDADR + 1: /* the command goes with the high byte */
+            case REG_AC97CMDADR + 1:
                 dev->mmio[a] = v;
-                ac97      = 1;
+                ac97 |= 1;
+                break;
+            case REG_AC97CMDDATA:
+            case REG_AC97CMDDATA + 1:
+                dev->mmio[a] = v;
+                ac97 |= 2;
                 break;
             case REG_TIMERCTRL:
             case REG_TIMERCOUNT:
@@ -970,8 +1050,14 @@ ds1_mmio_write(ds1_t *dev, uint32_t addr, uint32_t val, int n)
         }
     }
 
-    if (ac97)
-        ds1_ac97_command(dev);
+    /* A read goes with the address (62h, its high byte, bit 15 set), a write
+       with the data (60h): Linux writes both in one dword, Yamaha's SETUPDS
+       the address first. */
+    if (ac97) {
+        const int rd = !!(dev->mmio[REG_AC97CMDADR + 1] & 0x80);
+        if ((rd && (ac97 & 1)) || (!rd && (ac97 & 2)))
+            ds1_ac97_command(dev);
+    }
     if (timer)
         ds1_hw_timer_update(dev);
     if (engine)
@@ -1325,6 +1411,8 @@ ds1_reset(void *priv)
 
     dev->sb_pending = dev->mpu_pending = 0;
     dev->scan_ctrl  = 0;
+    dev->fm_index = dev->fm_array = 0;
+    memset(dev->fm_regs, 0, sizeof(dev->fm_regs));
 
     if (dev->codec != NULL)
         ac97_codec_reset(dev->codec);
