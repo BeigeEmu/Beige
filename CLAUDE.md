@@ -855,7 +855,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     read 0 when idle; any register/status read wakes the FIFO thread; debug_cmd `dev pm rush`). S3 Savage4
     (`vid_s3_savage.c`, `savage4_manli_agp`/`_dh_agp`; its own 3D register set at BCI 1Eh-39h, event tag 1
     = BCI 98h bit 22 into status word 1 bits 31:16, the queued flip taken at once). ATI Rage XL (4752h on
-    the Rage Pro core, extended VPLL, DDC on LT_GIO) and Rage LT Pro (in progress). Oak OTI-087
+    the Rage Pro core, extended VPLL, DDC on LT_GIO) and Rage LT Pro AGP (`mach64_ragelt_agp`, 4C42h,
+    `MACH64_FLAG_RAGELT`; `MACH64_LT_REGS()` covers both chips' LCD index/data, VPLL and 4Ch alias; PLL
+    reference 29.498928 MHz; the hardware I2C engine's bits from ATI2VXAE.VXD, undocumented; DDC clock on
+    GPIO_15, data on GPIO_16 -- the XL's reverse; VGA CR12 aliased into CRTC_V_TOTAL_DISP 23:16; the
+    TheRetroWeb BIOS dump's last byte is fixed at load (its upper half sums to 06h and Award skips it)). Oak OTI-087
     (`oti087_vlb/isa` in `vid_oak_oti.c`; index 0 reads revision 2 for Oak's drivers; SC15025 DAC; true
     colour stored G,R,B; cursor not drawn) and on it the Weitek Power 9000 Diamond Viper VLB (`viper_vlb`;
     `p9000_core_*` in `vid_p9100.c`; sequencer 12h shows the P9000, 3CDh pages it at A0000h; the BIOS image's
