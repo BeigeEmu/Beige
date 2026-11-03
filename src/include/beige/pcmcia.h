@@ -133,7 +133,10 @@ extern netcard_t *pcmcia_network_attach(int socket, void *card_drv, uint8_t *mac
                   function decodes the I/O range its I/O base registers name,
                   bit 0 function enable
      +0x02  CCSR  bit 1 interrupt pending (the function's interrupt request),
-                  bit 0 interrupt acknowledge mode; the rest kept
+                  bit 0 interrupt acknowledge mode (IntrReset: bit 1 then
+                  holds a request until the host writes it 0, and a
+                  function still requesting interrupts again -- National
+                  AN-975); the rest kept
      +0x04  PRR, +0x06 SCR, +0x08 ESR: kept
      +0x0A..+0x10  I/O base 0-3 (bytes, low first)
      +0x12  I/O limit: the number of ports minus one
@@ -167,6 +170,7 @@ typedef struct pccard_mfc_t {
     uint16_t             cfg_rmask[PCCARD_MFC_MAX];  /* which are there (CONFIG's mask) */
     uint8_t              reg[PCCARD_MFC_MAX][10];    /* COR, CCSR, PRR, SCR, ESR, I/O base 0-3, limit */
     int                  intr[PCCARD_MFC_MAX];       /* the function's interrupt request */
+    int                  latch[PCCARD_MFC_MAX];      /* with IntrReset: Intr until acknowledged */
     int                  ireq;                       /* the card's IREQ, as last told */
     uint8_t             *cis;      /* attribute memory's even bytes from 0 */
     int                  cis_len;

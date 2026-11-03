@@ -41,6 +41,18 @@
 #define COR_ENABLE 0x01
 
 #define CCSR_INTR  0x02
+#define CCSR_ACK   0x01   /* IntrReset: interrupts acknowledged by the host */
+
+/* A function's Intr: its request, or -- with IntrReset set in its CCSR --
+   the request latched until the host acknowledges it by writing Intr 0
+   (National's Application Note 975, "Designing Multiple Function PC Cards",
+   the interrupt sharing protocol of the PC Card 95 multi-function
+   extension). */
+static int
+mfc_intr(const pccard_mfc_t *m, int f)
+{
+    return (m->reg[f][REG_CCSR] & CCSR_ACK) ? m->latch[f] : m->intr[f];
+}
 
 /* The card's IREQ: any function enabled to interrupt that has a request. */
 static void
@@ -50,7 +62,7 @@ mfc_update_irq(pccard_mfc_t *m)
 
     for (int f = 0; f < m->nfunc; f++) {
         const uint8_t cor = m->reg[f][REG_COR];
-        if (m->intr[f] && (cor & COR_ENABLE) && (cor & COR_IREQ))
+        if (mfc_intr(m, f) && (cor & COR_ENABLE) && (cor & COR_IREQ))
             ireq = 1;
     }
     if (ireq != m->ireq) {
@@ -65,7 +77,8 @@ mfc_func_reset(pccard_mfc_t *m, int f)
     const int was = m->reg[f][REG_COR] & COR_ENABLE;
 
     memset(m->reg[f], 0, NREGS);
-    m->intr[f] = 0;
+    m->intr[f]  = 0;
+    m->latch[f] = 0;
     if (m->func[f]->reset)
         m->func[f]->reset(m->func[f]->priv);
     if (was && m->func[f]->enable)
@@ -95,7 +108,7 @@ mfc_attr_read(uint32_t addr, void *priv)
 
     if (f >= 0) {
         if (r == REG_CCSR)
-            return (uint8_t) ((m->reg[f][r] & ~CCSR_INTR) | (m->intr[f] ? CCSR_INTR : 0));
+            return (uint8_t) ((m->reg[f][r] & ~CCSR_INTR) | (mfc_intr(m, f) ? CCSR_INTR : 0));
         return m->reg[f][r];
     }
     if (!(addr & 1) && ((addr >> 1) < (uint32_t) m->cis_len))
@@ -125,8 +138,26 @@ mfc_attr_write(uint32_t addr, uint8_t val, void *priv)
         mfc_update_irq(m);
         return;
     }
-    if (r == REG_CCSR)
-        val &= ~CCSR_INTR;   /* the request is the function's to drop */
+    if (r == REG_CCSR) {
+        /* The request is the function's to drop -- but with IntrReset the
+           host acknowledges it by writing Intr 0, and a function still
+           requesting interrupts again: IREQ drops and comes back, a new
+           edge.  Setting IntrReset latches a request already there. */
+        const int ack     = val & CCSR_ACK;
+        const int was_ack = m->reg[f][r] & CCSR_ACK;
+
+        if (ack && !was_ack)
+            m->latch[f] = m->intr[f];
+        else if (ack && !(val & CCSR_INTR))
+            m->latch[f] = 0;
+        m->reg[f][r] = val & ~CCSR_INTR;
+        mfc_update_irq(m);
+        if (ack && m->intr[f] && !m->latch[f]) {
+            m->latch[f] = 1;
+            mfc_update_irq(m);
+        }
+        return;
+    }
     m->reg[f][r] = val;
 }
 
@@ -254,6 +285,8 @@ pccard_mfc_irq(pccard_mfc_t *m, int func, int level)
 {
     if ((func < 0) || (func >= m->nfunc))
         return;
+    if (level && !m->intr[func])
+        m->latch[func] = 1;   /* a new request: Intr until acknowledged */
     m->intr[func] = !!level;
     mfc_update_irq(m);
 }
