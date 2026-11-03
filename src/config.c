@@ -2920,7 +2920,11 @@ load_other_peripherals(void)
     /* Beige: the PC Card controller and the card in each socket. */
     {
         ini_section_t pc = ini_find_section(config, "PCMCIA");
-        pcmcia_enabled   = !!ini_section_get_int(pc, "controller", 0);
+        /* controller = 1 is fitted; which one, controller_type (none:
+           the CL-PD6722, as before there was a choice). */
+        pcmcia_enabled   = PCMCIA_CONTROLLER_NONE;
+        if (ini_section_get_int(pc, "controller", 0))
+            pcmcia_enabled = pcmcia_controller_get_from_internal_name(ini_section_get_string(pc, "controller_type", "pcic_pd6722"));
         for (int s = 0; s < PCMCIA_SOCKETS; s++) {
             char key[32];
             sprintf(key, "socket_%c", 'a' + s);
@@ -2930,6 +2934,9 @@ load_other_peripherals(void)
             pcmcia_net_type[s] = !strcmp(t, "pcap") ? NET_TYPE_PCAP : (!strcmp(t, "none") ? NET_TYPE_NONE : NET_TYPE_SLIRP);
             sprintf(key, "socket_%c_net_host", 'a' + s);
             snprintf(pcmcia_net_host[s], sizeof(pcmcia_net_host[s]), "%s", ini_section_get_string(pc, key, ""));
+            /* A socket the controller lacks holds nothing. */
+            if (s >= pcmcia_controller_sockets(pcmcia_enabled))
+                pcmcia_card_type[s] = 0;
         }
     }
 
@@ -4595,6 +4602,10 @@ save_other_peripherals(void)
             ini_section_set_int(pc, "controller", 1);
         else
             ini_section_delete_var(pc, "controller");
+        if (pcmcia_enabled > PCMCIA_CONTROLLER_PD6722)
+            ini_section_set_string(pc, "controller_type", (char *) pcmcia_controller_get_internal_name(pcmcia_enabled));
+        else
+            ini_section_delete_var(pc, "controller_type");
         for (int s = 0; s < PCMCIA_SOCKETS; s++) {
             char key[32], key_type[32], key_host[32];
             sprintf(key, "socket_%c", 'a' + s);

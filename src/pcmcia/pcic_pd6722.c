@@ -71,6 +71,18 @@
  * emulation thread; a card going in or out latches a card detect change, and
  * a card gone stops answering in its windows.
  *
+ * ---------------------------------------------------------------------------
+ *
+ * The socket core here is also the Intel 82092AA's (pcic_i82092aa.c, pcic.h):
+ * the same 82365SL register set, for up to four sockets (index 80h-BFh socket
+ * C, C0h-FFh D), with the 82092AA's own differences where its data sheet
+ * (82092AA PCI to PCMCIA/Enhanced-IDE Controller, 1993-12, section 3.2) says
+ * so -- see pcic_reg_read_i82092() and pcic_reg_write_i82092().  Its
+ * index/data ports are wherever its PCI base address puts them, its memory
+ * windows are in PCI memory (a 16 MB page per socket, 26h) and answer only
+ * with memory space enabled, and each socket's two interrupts go to an ISA
+ * IRQ or to INTA# as its PPIRR says.
+ *
  *             Released under the GNU General Public License version 2 or
  *             later.  See COPYING for more information.
  */
@@ -89,9 +101,10 @@
 #include <beige/timer.h>
 #include <beige/pcmcia.h>
 #include <beige/plat_unused.h>
+#include "pcic.h"
 
 #define PCIC_BASE     0x3e0
-#define PCIC_SOCKETS  2
+#define PCIC_SOCKETS  PCMCIA_SOCKETS /* the most a controller has */
 #define PCIC_MEMWIN   5
 #define PCIC_IOWIN    2
 
@@ -106,8 +119,11 @@
 #define REG_IO_BASE   0x08 /* four registers per I/O window            */
 #define REG_MEM_BASE  0x10 /* eight registers per memory window        */
 #define REG_MISC1     0x16 /* 82365 "general control"                  */
+#define REG_GCTRL     0x1e /* 82092AA global control (one for all)     */
 #define REG_CHIP_INFO 0x1f
+#define REG_CPAGE     0x26 /* 82092AA card memory page: A31-A24        */
 #define REG_EXT_INDEX 0x2e
+#define REG_GSCTRL    0x2e /* 82092AA global security control          */
 #define REG_EXT_DATA  0x2f
 
 #define STATUS_BVD    0x03 /* BVD1/BVD2: battery good (STSCHG/SPKR idle) */
@@ -116,6 +132,7 @@
 #define STATUS_POWER  0x40
 
 #define POWER_VCC     0x10
+#define POWER_AUTO    0x20 /* 82092AA: VCC follows card detect           */
 #define POWER_OUT     0x80
 
 #define INTCTL_IRQ    0x0f
@@ -128,12 +145,15 @@
 
 #define MISC1_SW_IRQ  0x20
 
+#define GCTRL_EXPLICIT_ACK 0x04 /* 82092AA: changes cleared by writing 1s */
+
 #define PD6722_IDENT  0x83
 #define PD6722_INFO   0x20 /* dual socket, revision 0 */
 
-#define POLL_US       10000.0   /* hot-plug requests, every 10 ms */
+#define I82092_IDENT  0x84 /* memory and I/O cards, 82365SL revision 4 */
+#define I82092_SMSTH  0xa0 /* memory window stop high: timing 101      */
 
-struct pcic_t;
+#define POLL_US       10000.0   /* hot-plug requests, every 10 ms */
 
 typedef struct {
     struct pcic_t *pcic;
@@ -143,6 +163,7 @@ typedef struct {
 
 typedef struct {
     const pccard_t *card;    /* what the socket holds now                  */
+    int             s;       /* which socket this is                       */
     int             live;    /* powered, outputs on and out of RESET       */
     int             ireq;    /* the card's interrupt request line          */
     int             sw_irq;  /* a software interrupt is pending            */
@@ -153,6 +174,18 @@ typedef struct {
 } pcic_socket_t;
 
 typedef struct pcic_t {
+    int           chip;       /* PCIC_CHIP_*                           */
+    int           nsock;      /* the sockets it has                    */
+    uint16_t      base;       /* index port; data at base + 1          */
+    int           ports_on;
+    int           mem_on;     /* the memory windows answer             */
+    uint8_t       route;      /* 82092AA PPIRR: to INTA# instead       */
+    void        (*inta)(void *priv, int level);
+    void         *inta_priv;
+    int           inta_level;
+    int           enh_timing; /* 82092AA PCICON bit 5                  */
+    uint8_t       gctrl;      /* 82092AA 1Eh and 2Eh, one for all      */
+    uint8_t       gsctrl;
     uint8_t       index;
     uint8_t       reg[PCIC_SOCKETS][0x40];
     uint8_t       ext[PCIC_SOCKETS][0x40];
@@ -191,7 +224,7 @@ pcic_log(const char *fmt, ...)
 
 /* The IRQ pins there are: 3, 4, 5, 7, 9, 10, 11, 12, 14 and 15; codes 1, 2,
    6, 8 and 13 are reserved (CL-PD6710/'22 data sheet 6.4 and 6.6, i82365SL
-   p. 21-22). */
+   p. 21-22, 82092AA 3.2.2). */
 static int
 pcic_irq_valid(int irq)
 {
@@ -200,20 +233,28 @@ pcic_irq_valid(int irq)
 
 /* Every IRQ line from everything that may drive one: each socket's status
    changes on its status change IRQ, each card's IREQ on the IRQ it is
-   steered to.  Only the lines that change are told to the PIC. */
+   steered to -- or, where the 82092AA's PPIRR says so, on INTA#.  Only the
+   lines that change are told to the PIC. */
 static void
 pcic_irq_refresh(pcic_t *dev)
 {
     uint16_t want = 0;
+    int      inta = 0;
 
-    for (int s = 0; s < PCIC_SOCKETS; s++) {
+    for (int s = 0; s < dev->nsock; s++) {
         const pcic_socket_t *sock = &dev->sock[s];
         const uint8_t        ctl  = dev->reg[s][REG_INTCTL];
         const int            cirq = dev->reg[s][REG_CSCINT] >> 4;
+        const int            csc  = sock->sw_irq || (dev->reg[s][REG_CSC] & dev->reg[s][REG_CSCINT] & CSC_EVENTS);
+        const int            card = sock->card && sock->live && sock->ireq && (ctl & INTCTL_IOCARD);
 
-        if (pcic_irq_valid(cirq) && (sock->sw_irq || (dev->reg[s][REG_CSC] & dev->reg[s][REG_CSCINT] & CSC_EVENTS)))
+        if (dev->route & (1 << (s << 1)))
+            inta |= csc;
+        else if (csc && pcic_irq_valid(cirq))
             want |= 1 << cirq;
-        if (sock->card && sock->live && sock->ireq && (ctl & INTCTL_IOCARD) && pcic_irq_valid(ctl & INTCTL_IRQ))
+        if (dev->route & (2 << (s << 1)))
+            inta |= card;
+        else if (card && pcic_irq_valid(ctl & INTCTL_IRQ))
             want |= 1 << (ctl & INTCTL_IRQ);
     }
 
@@ -227,6 +268,10 @@ pcic_irq_refresh(pcic_t *dev)
         }
     }
     dev->irq_lines = want;
+
+    if (dev->inta && (inta != dev->inta_level))
+        dev->inta(dev->inta_priv, inta);
+    dev->inta_level = inta;
 }
 
 /* A status change on a socket: latched in 0x04, an interrupt if 0x05
@@ -238,6 +283,18 @@ pcic_status_change(pcic_t *dev, int s, uint8_t bits)
     pcic_irq_refresh(dev);
 }
 
+/* VCC is on: Power Control bit 4 (5 V or 3.3 V); on the 82092AA also with
+   automatic power switching (bit 5, 3.2.1.3) and a card in the socket. */
+static int
+pcic_vcc_on(const pcic_t *dev, int s)
+{
+    const uint8_t power = dev->reg[s][REG_POWER];
+
+    if (power & POWER_VCC)
+        return 1;
+    return (dev->chip == PCIC_CHIP_I82092AA) && (power & POWER_AUTO) && dev->sock[s].card;
+}
+
 /* The card is live when powered, its outputs enabled and RESET released;
    going live or dropping out of it resets the card.  Live, its READY comes
    up: a ready change. */
@@ -245,7 +302,7 @@ static void
 pcic_card_power_update(pcic_t *dev, int s)
 {
     pcic_socket_t *sock = &dev->sock[s];
-    const int      live = sock->card && ((dev->reg[s][REG_POWER] & (POWER_VCC | POWER_OUT)) == (POWER_VCC | POWER_OUT)) &&
+    const int      live = sock->card && pcic_vcc_on(dev, s) && (dev->reg[s][REG_POWER] & POWER_OUT) &&
                          (dev->reg[s][REG_INTCTL] & INTCTL_NRESET);
 
     if (live != sock->live) {
@@ -265,23 +322,24 @@ static pcic_socket_t *
 pcic_io_socket(void *priv)
 {
     pcic_socket_t *sock = (pcic_socket_t *) priv;
-    const int      s    = (sock == &pcic_inst->sock[1]);
 
-    if (!sock->card || !sock->live || !(pcic_inst->reg[s][REG_INTCTL] & INTCTL_IOCARD) || !sock->card->io_read)
+    if (!sock->card || !sock->live || !(pcic_inst->reg[sock->s][REG_INTCTL] & INTCTL_IOCARD) || !sock->card->io_read)
         return NULL;
     return sock;
 }
 
-/* The card's address for a host port: plus the window's offset, 36h-37h for
-   window 0, 38h-39h for window 1, bit 0 always 0 (CL-PD6710 data sheet 7.6, 7.7). */
+/* The card's address for a host port: on the CL-PD6722 plus the window's
+   offset, 36h-37h for window 0, 38h-39h for window 1, bit 0 always 0
+   (CL-PD6710 data sheet 7.6, 7.7).  The 82092AA has no offsets (its I/O
+   mapping registers are 07h-0Fh, 3.2.3): the host port is the card's. */
 static uint16_t
 pcic_io_card_port(const pcic_socket_t *sock, uint16_t port)
 {
-    const int s = (sock == &pcic_inst->sock[1]);
-
+    if (pcic_inst->chip != PCIC_CHIP_PD6722)
+        return port;
     for (int w = 0; w < PCIC_IOWIN; w++) {
         if (sock->io_len[w] && (port >= sock->io_base[w]) && ((uint32_t) (port - sock->io_base[w]) < sock->io_len[w])) {
-            const uint8_t *off = &pcic_inst->reg[s][0x36 + (w << 1)];
+            const uint8_t *off = &pcic_inst->reg[sock->s][0x36 + (w << 1)];
             return (uint16_t) (port + ((off[0] & 0xfe) | (off[1] << 8)));
         }
     }
@@ -289,18 +347,20 @@ pcic_io_card_port(const pcic_socket_t *sock, uint16_t port)
 }
 
 /* Whether a 16-bit host cycle reaches the card as one 16-bit cycle: I/O
-   Window Control (07h) bit 0/4 the window's data size, or with bit 1/5 the
-   card's -IOIS16 (a card with 16-bit I/O asserts it); an 8-bit path splits
-   it into two 8-bit cycles (CL-PD6710 data sheet 7.1, i82365SL p. 26). */
+   Window Control (07h) bit 0/4 the window's data size, or on the CL-PD6722
+   with bit 1/5 the card's -IOIS16 (a card with 16-bit I/O asserts it); an
+   8-bit path splits it into two 8-bit cycles (CL-PD6710 data sheet 7.1,
+   i82365SL p. 26; 82092AA 3.2.3.1: the data size only, the other bits are
+   reserved). */
 static int
 pcic_io_wide(const pcic_socket_t *sock, uint16_t port, int card_16)
 {
-    const int s = (sock == &pcic_inst->sock[1]);
-
     for (int w = 0; w < PCIC_IOWIN; w++) {
         if (sock->io_len[w] && (port >= sock->io_base[w]) && ((uint32_t) (port - sock->io_base[w]) < sock->io_len[w])) {
-            const uint8_t ctl = pcic_inst->reg[s][REG_IOCTL] >> (w << 2);
+            const uint8_t ctl = pcic_inst->reg[sock->s][REG_IOCTL] >> (w << 2);
 
+            if (pcic_inst->chip != PCIC_CHIP_PD6722)
+                return card_16 && (ctl & 0x01);
             return card_16 && ((ctl & 0x02) || (ctl & 0x01));
         }
     }
@@ -451,17 +511,21 @@ pcic_mem_writew(uint32_t addr, uint16_t val, void *priv)
     pcic_mem_writeb(addr + 1, val >> 8, priv);
 }
 
+/* A window from its start to its stop, 4 KB granules within a 16 MB page:
+   ISA's on the CL-PD6722, the socket's Card Memory Page (26h, A31-A24) on
+   the 82092AA (3.2.1.9), which also needs memory space enabled. */
 static void
 pcic_mem_remap(pcic_t *dev, int s, int w)
 {
     pcic_socket_t *sock  = &dev->sock[s];
     const uint8_t *r     = &dev->reg[s][REG_MEM_BASE + (w << 3)];
-    const uint32_t start = (r[0] | ((r[1] & 0x0f) << 8)) << 12;
-    const uint32_t stop  = ((r[2] | ((r[3] & 0x0f) << 8)) << 12) | 0xfff;
+    const uint32_t page  = (dev->chip == PCIC_CHIP_I82092AA) ? ((uint32_t) dev->reg[s][REG_CPAGE] << 24) : 0;
+    const uint32_t start = page | ((uint32_t) (r[0] | ((r[1] & 0x0f) << 8)) << 12);
+    const uint32_t stop  = page | ((uint32_t) (r[2] | ((r[3] & 0x0f) << 8)) << 12) | 0xfff;
 
-    if (sock->card && (dev->reg[s][REG_WINEN] & (1 << w)) && (stop > start)) {
+    if (sock->card && dev->mem_on && (dev->reg[s][REG_WINEN] & (1 << w)) && (stop > start)) {
         mem_mapping_set_addr(&sock->mem[w], start, stop - start + 1);
-        pcic_log("PCIC: socket %c memory window %d = %06X-%06X, %s memory\n", 'A' + s, w, start, stop,
+        pcic_log("PCIC: socket %c memory window %d = %08X-%08X, %s memory\n", 'A' + s, w, start, stop,
                  (r[5] & 0x40) ? "attribute" : "common");
     } else
         mem_mapping_disable(&sock->mem[w]);
@@ -479,25 +543,79 @@ pcic_remap_all(pcic_t *dev, int s)
 /* --- Registers ------------------------------------------------------------ */
 
 static uint8_t
-pcic_reg_read(pcic_t *dev, int s, int r)
+pcic_status_read(const pcic_t *dev, int s)
 {
     const pcic_socket_t *sock = &dev->sock[s];
     uint8_t              ret;
+
+    /* No card: both card-detect bits clear, no power, not ready. */
+    if (!sock->card)
+        return 0x00;
+    ret = STATUS_CD | STATUS_BVD;
+    if (pcic_vcc_on(dev, s))
+        ret |= STATUS_POWER;
+    if (sock->live)
+        ret |= STATUS_READY;
+    return ret;
+}
+
+/* The 82092AA's reads where they differ from the CL-PD6722's (data sheet
+   3.2); -1 for the others. */
+static int
+pcic_reg_read_i82092(pcic_t *dev, int s, int r)
+{
+    uint8_t ret;
+
+    switch (r) {
+        /* Card Status Change (3.2.1.4): a bit reads 0 while 05h does not
+           enable it; a read clears them all, unless they are acknowledged
+           by writing 1s (Global Control bit 2). */
+        case REG_CSC:
+            ret = dev->reg[s][r] & dev->reg[s][REG_CSCINT] & CSC_EVENTS;
+            if (!(dev->gctrl & GCTRL_EXPLICIT_ACK)) {
+                dev->reg[s][r] = 0x00;
+                pcic_irq_refresh(dev);
+            }
+            return ret;
+
+        /* One Global Control and one Global Security Control, whichever
+           socket's index reaches them (3.2.1.6, 3.2.1.7); HOLDLED (bit 0)
+           is inactive. */
+        case REG_GCTRL:
+            return dev->gctrl;
+        case REG_GSCTRL:
+            return dev->gsctrl | 0x01;
+
+        /* Card Detect and General Control (3.2.1.8): VS1/VS2 read high, as
+           with a 5 V card or none; the software interrupt bit reads 0. */
+        case REG_MISC1:
+            return (dev->reg[s][r] & 0x02) | 0xc0;
+
+        case REG_STATUS:
+            return pcic_status_read(dev, s);
+
+        default:
+            return -1;
+    }
+}
+
+static uint8_t
+pcic_reg_read(pcic_t *dev, int s, int r)
+{
+    uint8_t ret;
+
+    if (dev->chip == PCIC_CHIP_I82092AA) {
+        const int v = pcic_reg_read_i82092(dev, s, r);
+
+        return (v >= 0) ? v : dev->reg[s][r];
+    }
 
     switch (r) {
         case REG_IDENT:
             return PD6722_IDENT;
 
         case REG_STATUS:
-            /* No card: both card-detect bits clear, no power, not ready. */
-            if (!sock->card)
-                return 0x00;
-            ret = STATUS_CD | STATUS_BVD;
-            if (dev->reg[s][REG_POWER] & POWER_VCC)
-                ret |= STATUS_POWER;
-            if (sock->live)
-                ret |= STATUS_READY;
-            return ret;
+            return pcic_status_read(dev, s);
 
         case REG_CSC:
             ret                       = dev->reg[s][r];
@@ -519,9 +637,81 @@ pcic_reg_read(pcic_t *dev, int s, int r)
     }
 }
 
+/* The windows a write to register r changes. */
+static void
+pcic_reg_remap(pcic_t *dev, int s, int r)
+{
+    if ((r >= REG_IO_BASE) && (r < REG_MEM_BASE))
+        pcic_io_remap(dev, s, (r - REG_IO_BASE) >> 2);
+    else if ((r >= REG_MEM_BASE) && (r < (REG_MEM_BASE + (PCIC_MEMWIN << 3))) && (((r - REG_MEM_BASE) & 7) < 6))
+        pcic_mem_remap(dev, s, (r - REG_MEM_BASE) >> 3);
+}
+
+/* The 82092AA's writes where they differ from the CL-PD6722's (data sheet
+   3.2): 1 when done here. */
+static int
+pcic_reg_write_i82092(pcic_t *dev, int s, int r, uint8_t val)
+{
+    switch (r) {
+        /* Identification (3.2.1.1): the interface type (memory and I/O) is
+           fixed, the 82365SL revision bits are the software's. */
+        case REG_IDENT:
+            dev->reg[s][r] = 0x80 | (val & 0x3f);
+            return 1;
+
+        /* Explicit write-back acknowledge: a 1 clears that change. */
+        case REG_CSC:
+            if (dev->gctrl & GCTRL_EXPLICIT_ACK) {
+                dev->reg[s][r] &= ~val;
+                pcic_irq_refresh(dev);
+            }
+            return 1;
+
+        case REG_GCTRL:
+            dev->gctrl = val & 0x7e;
+            return 1;
+        case REG_GSCTRL:
+            dev->gsctrl = val & 0x06;
+            return 1;
+
+        /* The software card detect interrupt: a card detect change like a
+           card going in or out, only while 05h enables those (3.2.1.8).
+           Bit 1 (reset the card's configuration registers when it goes) is
+           kept: a card taken out here is gone anyway. */
+        case REG_MISC1:
+            dev->reg[s][r] = val & 0x02;
+            if ((val & MISC1_SW_IRQ) && (dev->reg[s][REG_CSCINT] & CSC_DETECT)) {
+                pcic_log("PCIC: socket %c software interrupt\n", 'A' + s);
+                pcic_status_change(dev, s, CSC_DETECT);
+            }
+            return 1;
+
+        case REG_CPAGE:
+            dev->reg[s][r] = val;
+            for (int w = 0; w < PCIC_MEMWIN; w++)
+                pcic_mem_remap(dev, s, w);
+            return 1;
+
+        default:
+            /* Memory window stop high (3.2.4.4): the timing bits stay 101
+               until PCICON enables the enhanced timing. */
+            if ((r >= REG_MEM_BASE) && (r < (REG_MEM_BASE + (PCIC_MEMWIN << 3))) && (((r - REG_MEM_BASE) & 7) == 3)) {
+                if (!dev->enh_timing)
+                    val = (val & 0x1f) | (dev->reg[s][r] & 0xe0);
+                dev->reg[s][r] = val;
+                pcic_mem_remap(dev, s, (r - REG_MEM_BASE) >> 3);
+                return 1;
+            }
+            return 0;
+    }
+}
+
 static void
 pcic_reg_write(pcic_t *dev, int s, int r, uint8_t val)
 {
+    if ((dev->chip == PCIC_CHIP_I82092AA) && pcic_reg_write_i82092(dev, s, r, val))
+        return;
+
     switch (r) {
         case REG_IDENT:
         case REG_STATUS:
@@ -529,11 +719,17 @@ pcic_reg_write(pcic_t *dev, int s, int r, uint8_t val)
             break;
 
         case REG_CHIP_INFO:
-            dev->info_toggle = 0;
+            if (dev->chip == PCIC_CHIP_PD6722)
+                dev->info_toggle = 0;
+            else
+                dev->reg[s][r] = val;
             break;
 
         case REG_EXT_DATA:
-            dev->ext[s][dev->reg[s][REG_EXT_INDEX] & 0x3f] = val;
+            if (dev->chip == PCIC_CHIP_PD6722)
+                dev->ext[s][dev->reg[s][REG_EXT_INDEX] & 0x3f] = val;
+            else
+                dev->reg[s][r] = val;
             break;
 
         case REG_MISC1:
@@ -567,10 +763,7 @@ pcic_reg_write(pcic_t *dev, int s, int r, uint8_t val)
 
         default:
             dev->reg[s][r] = val;
-            if ((r >= REG_IO_BASE) && (r < REG_MEM_BASE))
-                pcic_io_remap(dev, s, (r - REG_IO_BASE) >> 2);
-            else if ((r >= REG_MEM_BASE) && (r < (REG_MEM_BASE + (PCIC_MEMWIN << 3))) && (((r - REG_MEM_BASE) & 7) < 6))
-                pcic_mem_remap(dev, s, (r - REG_MEM_BASE) >> 3);
+            pcic_reg_remap(dev, s, r);
             break;
     }
 }
@@ -582,7 +775,7 @@ pcic_read(uint16_t port, void *priv)
 
     if (!(port & 1))
         return dev->index;
-    if ((dev->index >> 6) >= PCIC_SOCKETS)
+    if ((dev->index >> 6) >= dev->nsock)
         return 0xff;
     return pcic_reg_read(dev, dev->index >> 6, dev->index & 0x3f);
 }
@@ -596,7 +789,7 @@ pcic_write(uint16_t port, uint8_t val, void *priv)
         dev->index = val;
         return;
     }
-    if ((dev->index >> 6) < PCIC_SOCKETS)
+    if ((dev->index >> 6) < dev->nsock)
         pcic_reg_write(dev, dev->index >> 6, dev->index & 0x3f, val);
 }
 
@@ -630,7 +823,7 @@ pcmcia_insert(int socket, const pccard_t *card)
     if ((socket < 0) || (socket >= PCIC_SOCKETS))
         return;
     pcic_fitted[socket] = card;
-    if (pcic_inst)
+    if (pcic_inst && (socket < pcic_inst->nsock))
         pcic_socket_set(pcic_inst, socket);
 }
 
@@ -639,7 +832,7 @@ pcmcia_card_irq(int socket, int level)
 {
     pcic_t *dev = pcic_inst;
 
-    if (!dev || (socket < 0) || (socket >= PCIC_SOCKETS))
+    if (!dev || (socket < 0) || (socket >= dev->nsock))
         return;
     dev->sock[socket].ireq = !!level;
     pcic_irq_refresh(dev);
@@ -659,7 +852,13 @@ pcmcia_controller_present(void)
     return pcic_inst != NULL;
 }
 
-/* --- Device --------------------------------------------------------------- */
+int
+pcmcia_controller_socket_count(void)
+{
+    return pcic_inst ? pcic_inst->nsock : 0;
+}
+
+/* --- The core ------------------------------------------------------------- */
 
 /* The UI's hot-plug requests, on the emulation thread. */
 static void
@@ -672,18 +871,25 @@ pcic_poll(void *priv)
     pcmcia_slots_poll();
 }
 
-static void
-pcic_reset(void *priv)
+void
+pcic_regs_reset(pcic_t *dev)
 {
-    pcic_t *dev = (pcic_t *) priv;
-
     memset(dev->reg, 0, sizeof(dev->reg));
     memset(dev->ext, 0, sizeof(dev->ext));
     dev->index       = 0;
     dev->info_toggle = 0;
+    dev->gctrl       = 0;
+    dev->gsctrl      = 0;
+    if (dev->chip == PCIC_CHIP_I82092AA) {
+        for (int s = 0; s < dev->nsock; s++) {
+            dev->reg[s][REG_IDENT] = I82092_IDENT;
+            for (int w = 0; w < PCIC_MEMWIN; w++)
+                dev->reg[s][REG_MEM_BASE + (w << 3) + 3] = I82092_SMSTH;
+        }
+    }
 
     /* Power off, RESET asserted, every window closed, nothing pending. */
-    for (int s = 0; s < PCIC_SOCKETS; s++) {
+    for (int s = 0; s < dev->nsock; s++) {
         dev->sock[s].ireq   = 0;
         dev->sock[s].sw_irq = 0;
         pcic_remap_all(dev, s);
@@ -692,14 +898,60 @@ pcic_reset(void *priv)
     pcic_irq_refresh(dev);
 }
 
-static void *
-pcic_init(UNUSED(const device_t *info))
+void
+pcic_set_ports(pcic_t *dev, uint16_t base, int on)
 {
-    pcic_t *dev = (pcic_t *) calloc(1, sizeof(pcic_t));
+    on = !!on;
+    if (dev->ports_on && (!on || (base != dev->base)))
+        io_removehandler(dev->base, 2, pcic_read, NULL, NULL, pcic_write, NULL, NULL, dev);
+    if (on && (!dev->ports_on || (base != dev->base)))
+        io_sethandler(base, 2, pcic_read, NULL, NULL, pcic_write, NULL, NULL, dev);
+    dev->base     = base;
+    dev->ports_on = on;
+}
 
-    for (int s = 0; s < PCIC_SOCKETS; s++) {
+void
+pcic_set_mem_enable(pcic_t *dev, int on)
+{
+    if (dev->mem_on == !!on)
+        return;
+    dev->mem_on = !!on;
+    for (int s = 0; s < dev->nsock; s++)
+        for (int w = 0; w < PCIC_MEMWIN; w++)
+            pcic_mem_remap(dev, s, w);
+}
+
+void
+pcic_set_pci_route(pcic_t *dev, uint8_t route, void (*inta)(void *priv, int level), void *priv)
+{
+    dev->route     = route;
+    dev->inta      = inta;
+    dev->inta_priv = priv;
+    pcic_irq_refresh(dev);
+}
+
+void
+pcic_set_enhanced_timing(pcic_t *dev, int on)
+{
+    dev->enh_timing = !!on;
+}
+
+pcic_t *
+pcic_create(int chip, int sockets)
+{
+    pcic_t *dev;
+
+    if (pcic_inst)
+        return NULL;
+    dev         = (pcic_t *) calloc(1, sizeof(pcic_t));
+    dev->chip   = chip;
+    dev->nsock  = (sockets < 1) ? 1 : ((sockets > PCIC_SOCKETS) ? PCIC_SOCKETS : sockets);
+    dev->mem_on = 1;
+
+    for (int s = 0; s < dev->nsock; s++) {
         /* A card fitted at power-on is simply there: no change to report. */
         dev->sock[s].card = pcic_fitted[s];
+        dev->sock[s].s    = s;
         for (int w = 0; w < PCIC_MEMWIN; w++) {
             dev->sock[s].mem_win[w] = (pcic_win_t) { .pcic = dev, .socket = s, .win = w };
             mem_mapping_add(&dev->sock[s].mem[w], 0, 0,
@@ -712,20 +964,19 @@ pcic_init(UNUSED(const device_t *info))
             pcic_log("PCIC: socket %c holds a card\n", 'A' + s);
     }
 
-    io_sethandler(PCIC_BASE, 2, pcic_read, NULL, NULL, pcic_write, NULL, NULL, dev);
     timer_add(&dev->poll_timer, pcic_poll, dev, 1);
     timer_on_auto(&dev->poll_timer, POLL_US);
     pcic_inst = dev;
+    pcic_regs_reset(dev);
     return dev;
 }
 
-static void
-pcic_close(void *priv)
+void
+pcic_destroy(pcic_t *dev)
 {
-    pcic_t *dev = (pcic_t *) priv;
-
     timer_stop(&dev->poll_timer);
-    for (int s = 0; s < PCIC_SOCKETS; s++) {
+    pcic_set_ports(dev, dev->base, 0);
+    for (int s = 0; s < dev->nsock; s++) {
         /* Close the windows before the card goes away. */
         dev->sock[s].card   = NULL;
         dev->sock[s].sw_irq = 0;
@@ -737,14 +988,37 @@ pcic_close(void *priv)
     free(dev);
 }
 
+/* --- The CL-PD6722 -------------------------------------------------------- */
+
+static void
+pd6722_reset(void *priv)
+{
+    pcic_regs_reset((pcic_t *) priv);
+}
+
+static void *
+pd6722_init(UNUSED(const device_t *info))
+{
+    pcic_t *dev = pcic_create(PCIC_CHIP_PD6722, 2);
+
+    pcic_set_ports(dev, PCIC_BASE, 1);
+    return dev;
+}
+
+static void
+pd6722_close(void *priv)
+{
+    pcic_destroy((pcic_t *) priv);
+}
+
 static const device_t pcic_pd6722_device = {
     .name          = "Cirrus Logic CL-PD6722 PC Card controller",
     .internal_name = "pcic_pd6722",
     .flags         = DEVICE_ISA,
     .local         = 0,
-    .init          = pcic_init,
-    .close         = pcic_close,
-    .reset         = pcic_reset,
+    .init          = pd6722_init,
+    .close         = pd6722_close,
+    .reset         = pd6722_reset,
     .available     = NULL,
     .speed_changed = NULL,
     .force_redraw  = NULL,

@@ -1,0 +1,44 @@
+/*
+ * Beige  A fork of 86Box with extra features.
+ *
+ *             The 82365SL-compatible (ExCA) socket core of pcic_pd6722.c, as
+ *             the controllers built on it use it: the Cirrus CL-PD6722 on ISA
+ *             (pcic_pd6722.c itself) and the Intel 82092AA on PCI
+ *             (pcic_i82092aa.c).  One controller per machine.
+ *
+ *             Released under the GNU General Public License version 2 or
+ *             later.  See COPYING for more information.
+ */
+#ifndef PCMCIA_PCIC_H
+#define PCMCIA_PCIC_H
+
+#include <stdint.h>
+
+#define PCIC_CHIP_PD6722   0
+#define PCIC_CHIP_I82092AA 1
+
+typedef struct pcic_t pcic_t;
+
+/* A controller of the chip with that many sockets (1-4), its index/data
+   ports not decoded yet (pcic_set_ports()) and its memory windows answering.
+   NULL when there already is one. */
+extern pcic_t *pcic_create(int chip, int sockets);
+extern void    pcic_destroy(pcic_t *dev);
+/* Every socket register to its reset value: power off, RESET asserted,
+   every window closed, nothing pending. */
+extern void    pcic_regs_reset(pcic_t *dev);
+
+/* The index port at base, data at base + 1, while on. */
+extern void    pcic_set_ports(pcic_t *dev, uint16_t base, int on);
+/* Whether the memory windows answer (the PCI command register's memory
+   space enable). */
+extern void    pcic_set_mem_enable(pcic_t *dev, int on);
+/* 82092AA: which interrupts go to INTA# instead of an ISA IRQ -- its PPIRR,
+   bit 2s socket s's status change, bit 2s + 1 its card's IREQ -- and the
+   function that drives INTA#. */
+extern void    pcic_set_pci_route(pcic_t *dev, uint8_t route, void (*inta)(void *priv, int level), void *priv);
+/* 82092AA: PCICON bit 5, which lets the memory windows' timing bits be
+   written. */
+extern void    pcic_set_enhanced_timing(pcic_t *dev, int on);
+
+#endif /*PCMCIA_PCIC_H*/

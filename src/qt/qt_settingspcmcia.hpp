@@ -16,7 +16,6 @@ extern "C" {
 #include <beige/pcmcia.h>
 }
 
-class QCheckBox;
 class QComboBox;
 class QGroupBox;
 class QLabel;
@@ -49,11 +48,13 @@ private:
 
     void updateSocket(int s);
     void updateState();
+    int  controller() const;   /* the one chosen, if this machine takes it */
+    bool fits(int type) const;
     int  hostIndex(int s) const;
     bool cardSettingsChanged(int s) const;
 
     int        machineId { 0 };
-    QCheckBox *enable;
+    QComboBox *enable;
     QLabel    *hint;
     Socket     sock[PCMCIA_SOCKETS];
 };
