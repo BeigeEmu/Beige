@@ -808,66 +808,70 @@ void nv3_pfifo_context_switch(uint32_t new_channel)
     nv3->pfifo.cache1_settings.channel = new_channel;
 }
 
+/* An NV_USER access the pusher refuses goes to RAMRO as an 8-byte entry (envytools rnndb
+   nv1_pfifo.xml, NV1_RAMRO): the access's offset in USER (method 12:2,
+   subchannel 15:13, channel 22:16), bit 23 set for a read, the bytes NOT accessed in 27:24 (a
+   dword: 0), the reason in 31:28, then the data. RUNOUT, or RUNOUT_OVERFLOW once RAMRO is full. */
+void nv3_pfifo_runout(uint32_t addr, uint32_t param, nv3_ramin_ramro_reason reason, bool read)
+{
+    uint32_t entry = (addr & 0x7FFFFC) | ((uint32_t) reason << NV3_PFIFO_RUNOUT_RAMIN_ERR);
+
+    if (read)
+        entry |= 1u << 23;
+
+    {
+        static int runout_logs;
+        if (runout_logs < 30) {
+            runout_logs++;
+            always_log("nv3: runout reason %d %s chan %d subch %d mthd %04x data %08x (push0 %d free %d get %x put %x)%c", reason,
+                       read ? "read" : "write", (addr >> NV3_OBJECT_SUBMIT_CHANNEL) & 0x7F,
+                       (addr >> NV3_OBJECT_SUBMIT_SUBCHANNEL) & (NV3_DMA_CHANNELS - 1), addr & 0x1FFC, param,
+                       nv3->pfifo.cache1_settings.push0, nv3_pfifo_cache1_num_free_spaces(),
+                       nv3->pfifo.cache1_settings.get_address, nv3->pfifo.cache1_settings.put_address, 10);
+        }
+    }
+
+    nv3_ramin_write32(nv3->pfifo.ramro_location + nv3->pfifo.runout_put, entry, nv3);
+    nv3_ramin_write32(nv3->pfifo.ramro_location + nv3->pfifo.runout_put + 4, param, nv3);
+
+    nv3->pfifo.runout_put = (nv3->pfifo.runout_put + 0x08) & nv3_pfifo_ramro_ptr_mask();
+
+    if (nv3->pfifo.runout_get == nv3->pfifo.runout_put)
+        nv3_pfifo_interrupt(NV3_PFIFO_INTR_RUNOUT_OVERFLOW, true);
+    else
+        nv3_pfifo_interrupt(NV3_PFIFO_INTR_RUNOUT, true);
+}
+
 // NV_USER writes go here!
 // Pushes graphics objects into cache1
 void nv3_pfifo_cache1_push(uint32_t addr, uint32_t param)
 {
-    bool oh_shit = false;   // RAMRO needed
-    nv3_ramin_ramro_reason oh_shit_reason = 0x00; // It's all good for now
-
-    // bit 23 of a ramin dword means it's a write...
-    uint32_t new_address = 0;
+    /* Why the access is refused, if it is: one reason per entry. envytools gives the codes, not
+       which wins when several apply; the address is decoded first (FREE written: illegal access;
+       another control-area offset: reserved access), then whether a cache can take it (push
+       access, channel), then whether RAMRO already holds this channel's earlier writes, then the
+       free count. They used to be ORed together (5 | 2 = 7, which is no reason). */
+    bool                   no_cache = false;
+    int                    reason;
 
     uint32_t method_offset = (addr & 0x1FFC); // size of dma object is 0x2000 and some universal methods are implemented at this point, like free
-    
+
     // Up to 128 per envytools?
     uint32_t channel = (addr >> NV3_OBJECT_SUBMIT_CHANNEL) & 0x7F;
     uint32_t subchannel = (addr >> NV3_OBJECT_SUBMIT_SUBCHANNEL) & (NV3_DMA_CHANNELS - 1);
 
     // first make sure there is even any cache available (PUSH0 gates the CPU's writes, not the DMA pusher's)
     if (!nv3->pfifo.cache1_settings.push0 && !nv3_pfifo_dma_pusher_active)
-    {
-        oh_shit = true; 
-        oh_shit_reason = nv3_runout_reason_no_cache_available;
-        new_address |= (nv3_runout_reason_no_cache_available << NV3_PFIFO_RUNOUT_RAMIN_ERR);
-    }
-    
-    // Check if runout is full
-    if (nv3->pfifo.runout_get != nv3->pfifo.runout_put)
-    {
-        oh_shit = true;
-        oh_shit_reason = nv3_runout_reason_cache_ran_out; // ? really ? I guess this means we already ran out..
-        new_address |= (nv3_runout_reason_cache_ran_out << NV3_PFIFO_RUNOUT_RAMIN_ERR);
-    }
-
-    // no space left
-    if (!nv3_pfifo_cache1_num_free_spaces())
-    {
-        oh_shit = true;
-        oh_shit_reason = nv3_runout_reason_free_count_overrun;
-        new_address |= (nv3_runout_reason_free_count_overrun << NV3_PFIFO_RUNOUT_RAMIN_ERR);
-    }
-
-    // 0x0 is used for creating the object. The rest are reserved nvidia methods
-    if (method_offset > 0 && method_offset < 0x100)
-    {
-        oh_shit = true; 
-        oh_shit_reason = nv3_runout_reason_reserved_access;
-        new_address |= (nv3_runout_reason_reserved_access << NV3_PFIFO_RUNOUT_RAMIN_ERR);
-    }
+        no_cache = true;
 
     // Now check for context switching
 
     if (channel != nv3->pfifo.cache1_settings.channel)
     {
         // Cache reassignment required
-        if (!nv3->pfifo.cache_reassignment 
+        if (!nv3->pfifo.cache_reassignment
         || (nv3->pfifo.cache1_settings.get_address != nv3->pfifo.cache1_settings.put_address))
-        {
-            oh_shit = true;
-            oh_shit_reason = nv3_runout_reason_no_cache_available;
-            new_address |= (nv3_runout_reason_no_cache_available << NV3_PFIFO_RUNOUT_RAMIN_ERR);
-        }
+            no_cache = true;
         else if (nv3->pfifo.cache1_settings.push0)
             /* CACHE1 follows the channel even when this write itself runs out (a reserved
                offset): the Win9x D3D driver writes one to move CACHE1 to its channel before
@@ -875,34 +879,23 @@ void nv3_pfifo_cache1_push(uint32_t addr, uint32_t param)
             nv3_pfifo_context_switch(channel);
     }
 
-    // Did we fuck up?
-    if (oh_shit)
+    // 0x0 is used for creating the object, 0x10 is FREE (read only); the rest of the control area is reserved
+    if (method_offset == NV3_SUBCHANNEL_PIO_IS_PFIFO_FREE)
+        reason = nv3_runout_reason_illegal_access;
+    else if (method_offset > 0 && method_offset < 0x100)
+        reason = nv3_runout_reason_reserved_access;
+    else if (no_cache)
+        reason = nv3_runout_reason_no_cache_available;
+    else if (nv3->pfifo.runout_get != nv3->pfifo.runout_put)
+        reason = nv3_runout_reason_cache_ran_out; /* RAMRO holds earlier writes: keep the order */
+    else if (!nv3_pfifo_cache1_num_free_spaces())
+        reason = nv3_runout_reason_free_count_overrun;
+    else
+        reason = -1;
+
+    if (reason >= 0)
     {
-        {
-            static int runout_logs;
-            if (runout_logs < 30) {
-                runout_logs++;
-                always_log("nv3: runout reason %d chan %d subch %d mthd %04x data %08x (push0 %d free %d get %x put %x)%c", oh_shit_reason,
-                           channel, subchannel, method_offset, param, nv3->pfifo.cache1_settings.push0,
-                           nv3_pfifo_cache1_num_free_spaces(), nv3->pfifo.cache1_settings.get_address,
-                           nv3->pfifo.cache1_settings.put_address, 10);
-            }
-        }
-         
-        /* the entry: the access's offset in USER (method 12:2, subchannel 15:13, channel 22:16),
-           a write (bit 23 clear), all bytes enabled (27:24, inverted: 0) and the reason (31:28) */
-        new_address |= addr & 0x7FFFFC;
-        nv3_ramin_write32(nv3->pfifo.ramro_location + nv3->pfifo.runout_put, new_address, nv3);
-        nv3_ramin_write32(nv3->pfifo.ramro_location + nv3->pfifo.runout_put + 4, param, nv3);
-
-        nv3->pfifo.runout_put = (nv3->pfifo.runout_put + 0x08) & nv3_pfifo_ramro_ptr_mask();
-
-        //Fire the interrupt. Also the very bad interrupt...
-        if (nv3->pfifo.runout_get == nv3->pfifo.runout_put)
-            nv3_pfifo_interrupt(NV3_PFIFO_INTR_RUNOUT_OVERFLOW, true);
-        else    
-            nv3_pfifo_interrupt(NV3_PFIFO_INTR_RUNOUT, true);
-
+        nv3_pfifo_runout(addr, param, (nv3_ramin_ramro_reason) reason, false);
         return;
     }
 
