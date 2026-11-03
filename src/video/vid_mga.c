@@ -495,6 +495,7 @@
    system BIOS's. */
 #define MGA_TYPE_MASK 0xff
 #define MGA_ONBOARD   0x100
+#define MGA_TVP3020   0x200 /* Beige: an MGA-Athena board with a TI TVP3020 RAMDAC */
 
 /* Beige: the MGA-Atlas and MGA-Athena come first, so the type comparisons below
    (type >= MGA_1064SG...) treat them as the earliest chips, as the 2064W path does. */
@@ -513,7 +514,8 @@ enum {
     FIFO_INVALID          = (0x00 << 24),
     FIFO_WRITE_CTRL_BYTE  = (0x01 << 24),
     FIFO_WRITE_CTRL_LONG  = (0x02 << 24),
-    FIFO_WRITE_ILOAD_LONG = (0x03 << 24)
+    FIFO_WRITE_ILOAD_LONG = (0x03 << 24),
+    FIFO_WRITE_ATHENA_LONG = (0x04 << 24) /* Beige: a drawing register write, or ILOAD data (MGA-Athena) */
 };
 
 enum {
@@ -4257,6 +4259,8 @@ run_dma(mystique_t *mystique)
     thread_release_mutex(mystique->dma.lock);
 }
 
+static void mga_athena_fifo_write_l(mystique_t *mystique, uint32_t addr, uint32_t val); /* Beige */
+
 static void
 mach64_fifo_thread(void *priv)
 {
@@ -4282,6 +4286,9 @@ mach64_fifo_thread(void *priv)
                         break;
                     case FIFO_WRITE_ILOAD_LONG:
                         mystique_accel_iload_write_l(fifo->addr_type & FIFO_ADDR, fifo->val, mystique);
+                        break;
+                    case FIFO_WRITE_ATHENA_LONG: /* Beige */
+                        mga_athena_fifo_write_l(mystique, fifo->addr_type & FIFO_ADDR, fifo->val);
                         break;
 
                     default:
@@ -7884,7 +7891,8 @@ mystique_tvp3026_gpio_write(uint8_t cntl, uint8_t data, void *priv)
 #define ATHENA_IEN_VSYNCIEN       (1 << 3)
 
 enum {
-    ATHENA_RAMDAC_BT485 = 0
+    ATHENA_RAMDAC_BT485 = 0,
+    ATHENA_RAMDAC_TVP3020
 };
 
 /* A trace of the Power Graphic window and VGA port accesses made with the VGA off. */
@@ -8169,7 +8177,23 @@ mga_athena_ramdac_out(mystique_t *mystique, int rs, uint8_t val)
 {
     svga_t *svga = &mystique->svga;
 
+    /* The TVP3020 has three select lines (RS3 is not connected to it). */
+    if (mystique->athena.ramdac == ATHENA_RAMDAC_TVP3020) {
+        tvp3020_ramdac_out(rs & 7, val, svga->ramdac, svga);
+        return;
+    }
     bt48x_ramdac_out(athena_rs_ports[rs & 3], rs & 4, rs & 8, val, svga->ramdac, svga);
+}
+
+/* The Ultima Plus wires the TVP3020's I/O0 terminal to its 8/6 input: the Matrox drivers
+   make I/O0 an output at 1 for their 8-bit palettes (index 2Ah = 03h, 2Bh = 01h); at reset
+   the terminal is an input and the DAC is the VGA's 6-bit one. */
+static void
+mga_athena_tvp3020_gpio(uint8_t oe, uint8_t data, void *priv)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+
+    svga_set_ramdac_type(&mystique->svga, ((oe & data) & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT);
 }
 
 static uint8_t
@@ -8177,6 +8201,8 @@ mga_athena_ramdac_in(mystique_t *mystique, int rs)
 {
     svga_t *svga = &mystique->svga;
 
+    if (mystique->athena.ramdac == ATHENA_RAMDAC_TVP3020)
+        return tvp3020_ramdac_in(rs & 7, svga->ramdac, svga);
     return bt48x_ramdac_in(athena_rs_ports[rs & 3], rs & 4, rs & 8, svga->ramdac, svga);
 }
 
@@ -8547,19 +8573,32 @@ mga_athena_dwgctl(uint32_t val)
     return (val & 0x7eff008f) | (atype << 4);
 }
 
+/* No ZORG, PAT0/1 (DST1-0 is read-only there) nor ZMSK on these chips. */
+static inline int
+mga_athena_no_reg(uint32_t addr)
+{
+    uint32_t reg = (addr & 0x3fff) & ~0x100;
+
+    return (reg >= 0x1c0c) && (reg < 0x1c1c);
+}
+
 static void
 mga_athena_queue_drawing(mystique_t *mystique, uint32_t addr, uint32_t val, int is_long)
 {
     uint32_t reg = (addr & 0x3fff) & ~0x100;
 
-    /* No ZORG, PAT0/1 (DST1-0 is read-only there) nor ZMSK on these chips. */
-    if ((reg >= 0x1c0c) && (reg < 0x1c1c))
+    if (is_long) {
+        /* Double words go through the bus FIFO as they are: the drawing engine decides
+           whether each is a register write or ILOAD data (mga_athena_fifo_write_l()). */
+        if (mystique_starts_blit(mystique, addr))
+            mystique->blitter_submit_refcount++;
+        mystique_queue(mystique, addr & 0x3fff, val, FIFO_WRITE_ATHENA_LONG);
         return;
+    }
 
-    if (is_long && (reg == REG_DWGCTL)) {
-        mystique->athena.dwgctl = val;
-        val = mga_athena_dwgctl(val);
-    } else if (!is_long && ((reg & ~3) == REG_DWGCTL)) {
+    if (mga_athena_no_reg(addr))
+        return;
+    if ((reg & ~3) == REG_DWGCTL) {
         /* a byte-wise write: kept until its last byte */
         WRITE8(addr, mystique->athena.dwgctl, val);
         if ((addr & 3) != 3)
@@ -8572,6 +8611,44 @@ mga_athena_queue_drawing(mystique_t *mystique, uint32_t addr, uint32_t val, int 
     if (mystique_starts_blit(mystique, addr))
         mystique->blitter_submit_refcount++;
     mystique_queue(mystique, addr & 0x3fff, val, is_long ? FIFO_WRITE_CTRL_LONG : FIFO_WRITE_CTRL_BYTE);
+}
+
+/* A double word the bus FIFO hands the drawing engine. Once an ILOAD has started, the next
+   FIFO locations are its data whatever their address (the Athena's bus FIFO, like the
+   2064W's): the Matrox 24-bit Windows driver (MGA24.DRV) sends its
+   character and pattern ILOADs to the drawing registers at 1C00h, not through the
+   pseudo-DMA window. */
+static void
+mga_athena_fifo_write_l(mystique_t *mystique, uint32_t addr, uint32_t val)
+{
+    uint32_t reg = addr & ~0x100;
+
+    if (mystique->busy) {
+        switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK) {
+            case DWGCTRL_OPCODE_ILOAD:
+            case DWGCTRL_OPCODE_ILOAD_SCALE:
+            case DWGCTRL_OPCODE_ILOAD_HIGH:
+            case DWGCTRL_OPCODE_ILOAD_HIGHV:
+            case DWGCTRL_OPCODE_ILOAD_FILTER:
+                blit_iload_write(mystique, val, 32);
+                if (mystique_starts_blit(mystique, addr))
+                    mystique->blitter_complete_refcount++; /* data, not a start */
+                return;
+            default:
+                break;
+        }
+    }
+
+    if (mga_athena_no_reg(addr)) {
+        if (mystique_starts_blit(mystique, addr))
+            mystique->blitter_complete_refcount++;
+        return;
+    }
+    if (reg == REG_DWGCTL) {
+        mystique->athena.dwgctl = val;
+        val                     = mga_athena_dwgctl(val);
+    }
+    mystique_accel_ctrl_write_l(addr, val, mystique);
 }
 
 static inline uint32_t
@@ -8642,8 +8719,8 @@ mga_athena_ctrl_read_w(uint32_t addr, void *priv)
 
     addr &= 0x3fff;
     ATHENA_DBG(mystique, "readw %04x\n", addr);
-    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bff))
-        return *(uint16_t *) &mystique->svga.vram[mga_athena_vram_addr(mystique, addr) & ~1];
+    if (mga_athena_vramwin(mystique, addr) && !(addr & 1) && ((addr & 0x1fff) < 0x1bff))
+        return *(uint16_t *) &mystique->svga.vram[mga_athena_vram_addr(mystique, addr)];
 
     return mga_athena_ctrl_read_b(addr, priv) | (mga_athena_ctrl_read_b(addr + 1, priv) << 8);
 }
@@ -8655,8 +8732,13 @@ mga_athena_ctrl_read_l(uint32_t addr, void *priv)
 
     addr &= 0x3fff;
     ATHENA_DBG(mystique, "readl %04x\n", addr);
-    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bfd))
-        return *(uint32_t *) &mystique->svga.vram[mga_athena_vram_addr(mystique, addr) & ~3];
+    if (mga_athena_vramwin(mystique, addr)) {
+        /* The host's own byte lanes: a misaligned double word is two bus cycles. */
+        if (!(addr & 3) && ((addr & 0x1fff) < 0x1bfd))
+            return *(uint32_t *) &mystique->svga.vram[mga_athena_vram_addr(mystique, addr)];
+        return mga_athena_ctrl_read_b(addr, priv) | (mga_athena_ctrl_read_b(addr + 1, priv) << 8) |
+               (mga_athena_ctrl_read_b(addr + 2, priv) << 16) | ((uint32_t) mga_athena_ctrl_read_b(addr + 3, priv) << 24);
+    }
     if ((addr < 0x1c00) && !mga_athena_vgaen(mystique))
         return mystique_iload_read_l(addr, priv);
     if ((addr >= 0x1e00) && (addr < 0x1f00))
@@ -8717,8 +8799,8 @@ mga_athena_ctrl_write_w(uint32_t addr, uint16_t val, void *priv)
 
     addr &= 0x3fff;
     ATHENA_DBG(mystique, "writew %04x %04x\n", addr, val);
-    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bff)) {
-        vaddr                              = mga_athena_vram_addr(mystique, addr) & ~1;
+    if (mga_athena_vramwin(mystique, addr) && !(addr & 1) && ((addr & 0x1fff) < 0x1bff)) {
+        vaddr                              = mga_athena_vram_addr(mystique, addr);
         *(uint16_t *) &svga->vram[vaddr]   = val;
         svga->changedvram[vaddr >> 12]     = changeframecount;
         return;
@@ -8736,8 +8818,18 @@ mga_athena_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
 
     addr &= 0x3fff;
     ATHENA_DBG(mystique, "writel %04x %08x\n", addr, val);
-    if (mga_athena_vramwin(mystique, addr) && ((addr & 0x1fff) < 0x1bfd)) {
-        vaddr                              = mga_athena_vram_addr(mystique, addr) & ~3;
+    if (mga_athena_vramwin(mystique, addr)) {
+        /* The host's own byte lanes: a misaligned double word (the Matrox Windows 95
+           drivers update their font cache so) is two bus cycles, each byte where it
+           was addressed. */
+        if ((addr & 3) || ((addr & 0x1fff) >= 0x1bfd)) {
+            mga_athena_ctrl_write_b(addr, val & 0xff, priv);
+            mga_athena_ctrl_write_b(addr + 1, (val >> 8) & 0xff, priv);
+            mga_athena_ctrl_write_b(addr + 2, (val >> 16) & 0xff, priv);
+            mga_athena_ctrl_write_b(addr + 3, (val >> 24) & 0xff, priv);
+            return;
+        }
+        vaddr                              = mga_athena_vram_addr(mystique, addr);
         *(uint32_t *) &svga->vram[vaddr]   = val;
         svga->changedvram[vaddr >> 12]     = changeframecount;
         return;
@@ -8771,7 +8863,10 @@ mga_athena_recalctimings(svga_t *svga)
 
     svga->clock = (cpuclock * (double) (1ULL << 32)) / svga->getclock(clk_sel, svga->clock_gen);
 
-    bt48x_recalctimings(svga->ramdac, svga);
+    if (mystique->athena.ramdac == ATHENA_RAMDAC_TVP3020)
+        tvp3020_recalctimings(svga->ramdac, svga);
+    else
+        bt48x_recalctimings(svga->ramdac, svga);
 
     if (mga_athena_vgaen(mystique)) {
         /* VGA mode: the auxiliary registers' extensions. */
@@ -8844,7 +8939,7 @@ mga_athena_init(const device_t *info)
     mystique->type    = info->local & MGA_TYPE_MASK;
     mystique->has_rom = 1;
     mystique->athena.isa    = !(info->flags & DEVICE_PCI);
-    mystique->athena.ramdac = ATHENA_RAMDAC_BT485;
+    mystique->athena.ramdac = (info->local & MGA_TVP3020) ? ATHENA_RAMDAC_TVP3020 : ATHENA_RAMDAC_BT485;
     mystique->athena.rev    = (mystique->type == MGA_ATLAS) ? 0xa2681701 : 0xa2681702;
 
     if (mystique->type == MGA_ATLAS)
@@ -8868,12 +8963,19 @@ mga_athena_init(const device_t *info)
               mga_athena_in, mga_athena_out,
               NULL,
               NULL);
-    mystique->svga.dac_hwcursor_draw = bt48x_hwcursor_draw;
-    mystique->svga.ramdac            = device_add(&bt485_ramdac_device);
-    /* The Matrox drivers (SXCIEXT's RAMDAC probe) take a Bt485 for one only if its status
-       register's identification bits read 10b, as the parts did (the data sheet says 01b,
-       which they take for another RAMDAC, and then drive it as a Bt482). */
-    bt48x_set_id(mystique->svga.ramdac, 0x80);
+    if (mystique->athena.ramdac == ATHENA_RAMDAC_TVP3020) {
+        mystique->svga.dac_hwcursor_draw = tvp3020_hwcursor_draw;
+        mystique->svga.ramdac            = device_add(&tvp3020_ramdac_device);
+        mystique->svga.dac_hwcursor.cur_xsize = mystique->svga.dac_hwcursor.cur_ysize = 64;
+        tvp3020_set_gpio(mystique->svga.ramdac, mga_athena_tvp3020_gpio, mystique);
+    } else {
+        mystique->svga.dac_hwcursor_draw = bt48x_hwcursor_draw;
+        mystique->svga.ramdac            = device_add(&bt485_ramdac_device);
+        /* The Matrox drivers (SXCIEXT's RAMDAC probe) take a Bt485 for one only if its status
+           register's identification bits read 10b, as the parts did (the data sheet says 01b,
+           which they take for another RAMDAC, and then drive it as a Bt482). */
+        bt48x_set_id(mystique->svga.ramdac, 0x80);
+    }
     mystique->svga.clock_gen         = device_add(&icd2061_device);
     mystique->svga.getclock          = mga_athena_getclock;
     icd2061_set_clocks(mystique->svga.clock_gen, 14318184.0f, 25175000.0f, 28322000.0f, 28322000.0f);
@@ -9830,11 +9932,75 @@ static const device_config_t mga_athena_vlb_config[] = {
   // clang-format on
 };
 
+static const device_config_t mga_athena_pci_config[] = {
+  // clang-format off
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "2 MB", .value = 2 },
+            { .description = "4 MB", .value = 4 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+  // clang-format on
+};
+
 static int
 mga_ultima_vlb_available(void)
 {
     return rom_present(ROM_ULTIMA_VLB);
 }
+
+static int
+mga_ultima_pci_available(void)
+{
+    return rom_present(ROM_ULTIMA_PCI);
+}
+
+/* Beige: Matrox Ultima PCI (513-01): MGA-Atlas, Cirrus CL-PX2085 MediaDAC (driven as the
+   Bt485 it is compatible with), ICD2061A. */
+const device_t mga_ultima_pci_device = {
+    .name          = "Matrox Ultima PCI (MGA-Atlas)",
+    .internal_name = "mga_ultima_pci",
+    .flags         = DEVICE_PCI,
+    .local         = MGA_ATLAS,
+    .init          = mga_athena_init,
+    .close         = mystique_close,
+    .reset         = NULL,
+    .available     = mga_ultima_pci_available,
+    .speed_changed = mystique_speed_changed,
+    .force_redraw  = mystique_force_redraw,
+    .config        = mga_athena_pci_config
+};
+
+static int
+mga_ultima_plus_pci_available(void)
+{
+    return rom_present(ROM_ULTIMA_PLUS_PCI);
+}
+
+/* Beige: Matrox Ultima Plus PCI (507-01): MGA-Athena, TI TVP3020 Viewpoint, ICD2061A. */
+const device_t mga_ultima_plus_pci_device = {
+    .name          = "Matrox Ultima Plus PCI (MGA-Athena)",
+    .internal_name = "mga_ultima_plus_pci",
+    .flags         = DEVICE_PCI,
+    .local         = MGA_ATHENA | MGA_TVP3020,
+    .init          = mga_athena_init,
+    .close         = mystique_close,
+    .reset         = NULL,
+    .available     = mga_ultima_plus_pci_available,
+    .speed_changed = mystique_speed_changed,
+    .force_redraw  = mystique_force_redraw,
+    .config        = mga_athena_pci_config
+};
 
 /* Beige: Matrox Ultima VLB (503-01): MGA-Athena, Bt485, ICD2061A. */
 const device_t mga_ultima_vlb_device = {

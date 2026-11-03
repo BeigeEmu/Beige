@@ -543,6 +543,13 @@ extern float   stg_getclock(int clock, void *priv);
 extern void    tkd8001_ramdac_out(uint16_t addr, uint8_t val, void *priv, svga_t *svga);
 extern uint8_t tkd8001_ramdac_in(uint16_t addr, void *priv, svga_t *svga);
 
+extern void    tvp3020_ramdac_out(int rs, uint8_t val, void *priv, svga_t *svga); /* Beige */
+extern uint8_t tvp3020_ramdac_in(int rs, void *priv, svga_t *svga);              /* Beige */
+extern int     tvp3020_vga_passthrough(void *priv);                              /* Beige */
+extern void    tvp3020_recalctimings(void *priv, svga_t *svga);                  /* Beige */
+extern void    tvp3020_hwcursor_draw(svga_t *svga, int displine);                /* Beige */
+extern void    tvp3020_set_gpio(void *priv, void (*gpio)(uint8_t oe, uint8_t data, void *priv), void *gpio_priv); /* Beige */
+
 extern void     tvp3026_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_t *svga);
 extern uint8_t  tvp3026_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga);
 extern uint32_t tvp3026_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp);
@@ -602,6 +609,7 @@ extern const device_t stg1703_ramdac_device;
 extern const device_t tkd8001_ramdac_device;
 extern const device_t tseng_ics5301_ramdac_device;
 extern const device_t tseng_ics5341_ramdac_device;
+extern const device_t tvp3020_ramdac_device; /* Beige */
 extern const device_t tvp3026_ramdac_device;
 #    endif
 

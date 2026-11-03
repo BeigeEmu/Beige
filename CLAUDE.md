@@ -849,17 +849,28 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `mystique_g200_sysmem_blit`; BES through `svga->overlay` and `mystique_g200_render`; card BIOS taken
     from the MiTAC 6110Zu (`vei8`) system BIOS, which now has it on board). Matrox Ultima VLB (MGA-Athena,
     `mga_ultima_vlb`; Matrox's SXCIEXT probe needs the Bt485 status ID 10b: `bt48x_set_id()`, this card
-    only; Athena display mode counts start/offset in pixels). 3dfx Voodoo Rush (`vid_voodoo_rush.c` +
+    only; Athena display mode counts start/offset in pixels; ILOAD data may come through the drawing
+    registers -- `FIFO_WRITE_ATHENA_LONG`, as MGA24.DRV's REP MOVSD to 1C00h; misaligned VRAM-window accesses
+    are split into bytes), Ultima PCI (`mga_ultima_pci`, Atlas 102B:0518; its CL-PX2085 taken as a Bt485,
+    inferred) and Ultima Plus PCI (`mga_ultima_plus_pci`, 102B:0D10, `MGA_TVP3020` with
+    `vid_ramdac_tvp3020.c`; its I/O0 drives the 8/6 input through `tvp3020_set_gpio()`). 3dfx Voodoo Rush (`vid_voodoo_rush.c` +
     `voodoo_rush_core_init()`, one TMU, CMDFIFO in frame-buffer memory, swaps on the AT25's vsync; card
     `voodoo_rush_at25_pci` in `vid_alliance_promotion.c`; DirectDraw flips poll XR1FC bit 21, which must
     read 0 when idle; any register/status read wakes the FIFO thread; debug_cmd `dev pm rush`). S3 Savage4
     (`vid_s3_savage.c`, `savage4_manli_agp`/`_dh_agp`; its own 3D register set at BCI 1Eh-39h, event tag 1
     = BCI 98h bit 22 into status word 1 bits 31:16, the queued flip taken at once). ATI Rage XL (4752h on
-    the Rage Pro core, extended VPLL, DDC on LT_GIO) and Rage LT Pro (in progress). Oak OTI-087
+    the Rage Pro core, extended VPLL, DDC on LT_GIO) and Rage LT Pro AGP (`mach64_ragelt_agp`, 4C42h,
+    `MACH64_FLAG_RAGELT`; `MACH64_LT_REGS()` covers both chips' LCD index/data, VPLL and 4Ch alias; PLL
+    reference 29.498928 MHz; the hardware I2C engine's bits from ATI2VXAE.VXD, undocumented; DDC clock on
+    GPIO_15, data on GPIO_16 -- the XL's reverse; VGA CR12 aliased into CRTC_V_TOTAL_DISP 23:16; the
+    TheRetroWeb BIOS dump's last byte is fixed at load (its upper half sums to 06h and Award skips it)). Oak OTI-087
     (`oti087_vlb/isa` in `vid_oak_oti.c`; index 0 reads revision 2 for Oak's drivers; SC15025 DAC; true
     colour stored G,R,B; cursor not drawn) and on it the Weitek Power 9000 Diamond Viper VLB (`viper_vlb`;
     `p9000_core_*` in `vid_p9100.c`; sequencer 12h shows the P9000, 3CDh pages it at A0000h; the BIOS image's
     A7-A9 unscrambled; the Win3.1 drivers take every mode from `C:\VIPER\VIPER.INI`).
+  - NVIDIA RIVA 128 (section 3): PME is a register file (an idle media port); PMC INTR_EN_0
+    is a 0/1/2 field resetting to 0, the INTR_0 SOFTWARE bit is read/write, INTR_READ_0 at 160h; NV_USER reads
+    only FREE (10h) and zeros. RAMRO reason codes stay unverified (no document covers PFIFO/RAMRO).
   - Capture: Brooktree Bt848/848A/849A and Fusion 878A (`vid_bt848.c`, RISC DMA engine, picture from
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;

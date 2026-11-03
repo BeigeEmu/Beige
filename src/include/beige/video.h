@@ -397,6 +397,7 @@ extern const device_t mach64gtc_device; /* Beige */
 extern const device_t mach64ragepro_device;         /* Beige */
 extern const device_t mach64ragepro_pci_device;     /* Beige */
 extern const device_t mach64ragexl_pci_device;      /* Beige */
+extern const device_t mach64ragelt_agp_device;      /* Beige */
 extern const device_t mach64ragepro_onboard_device; /* Beige */
 extern const device_t mach64rage2_onboard_device;   /* Beige */
 extern const device_t mach64rage2c_agp_onboard_device; /* Beige */
@@ -543,6 +544,8 @@ extern const device_t pgc_device;
 /* Matrox MGA */
 extern const device_t millennium_device;
 extern const device_t mga_ultima_vlb_device;      /* Beige */
+extern const device_t mga_ultima_pci_device;      /* Beige */
+extern const device_t mga_ultima_plus_pci_device; /* Beige */
 extern const device_t mystique_device;
 extern const device_t mystique_220_device;
 extern const device_t millennium_ii_device;
