@@ -161,8 +161,9 @@ typedef struct chips_69000_t {
 
     uint8_t st01;
 
-    uint8_t  chip;      /* CHIPS_69000, CHIPS_65554 or CHIPS_69030 */
-    uint16_t device_id; /* PCI device ID: 00C0h (69000), 00E4h (65554), 0C30h (69030) */
+    uint8_t  chip;      /* CHIPS_69000, CHIPS_65554, CHIPS_69030 or CHIPS_65550 */
+    uint16_t device_id; /* PCI device ID: 00C0h (69000), 00E4h (65554), 0C30h (69030), 00E0h (65550) */
+    uint8_t  vlb;       /* 65550 on the VL-Bus: no PCI, linear space at XR06/XR05 */
     uint8_t  rev;       /* XR04 */
     /* 69030: I/O and memory space shadowing (3CDh, 3CBh) and pipeline B's
        FR, MR, XR, GR and SR indices. */
@@ -185,14 +186,21 @@ static chips_69000_t *reset_state = NULL;
 enum {
     CHIPS_69000 = 0,
     CHIPS_65554 = 1, /* 6555x HiQV: the 69000's core with external DRAM (1-4 MB) */
-    CHIPS_69030 = 2  /* dual-pipeline 69000 with 4 MB embedded; only pipeline A is emulated */
+    CHIPS_69030 = 2, /* dual-pipeline 69000 with 4 MB embedded; only pipeline A is emulated */
+    CHIPS_65550 = 3  /* the first HiQV: 32-bit external DRAM (1-2 MB), PCI or VL-Bus */
 };
+
+/* device_t local bit 1: the 65550's VL-Bus card. */
+#define CHIPS_LOCAL_VLB 0x02
 
 #define ROM_CHIPS_69000         "roms/video/chips/69000.ROM"
 #define ROM_STB_MONOCLE_65554   "roms/video/chips/stb_monocle_65554_110.bin"
+/* CHIPS 65550 PCI & VL Accelerated VGA BIOS 2.5.5, from the NEC Versa 6200's system BIOS. */
+#define ROM_CHIPS_65550         "roms/video/chips/ct65550_nec_versa6200_v2.5.5.bin"
 
 /* TODO: Probe timings on real hardware. */
 static video_timings_t timing_chips = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 10, .read_w = 10, .read_l = 10 };
+static video_timings_t timing_chips_vlb = { .type = VIDEO_BUS, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 10, .read_w = 10, .read_l = 10 };
 
 uint8_t chips_69000_readb_linear(uint32_t addr, void *priv);
 uint16_t chips_69000_readw_linear(uint32_t addr, void *priv);
@@ -200,6 +208,8 @@ uint32_t chips_69000_readl_linear(uint32_t addr, void *priv);
 void chips_69000_writeb_linear(uint32_t addr, uint8_t val, void *priv);
 void chips_69000_writew_linear(uint32_t addr, uint16_t val, void *priv);
 void chips_69000_writel_linear(uint32_t addr, uint32_t val, void *priv);
+void chips_69000_out(uint16_t addr, uint8_t val, void *priv);
+uint8_t chips_69000_in(uint16_t addr, void *priv);
 
 /* Playback memory pointer currently selected by MR20. */
 static uint32_t
@@ -1315,7 +1325,8 @@ chips_69000_recalctimings(svga_t *svga)
            attached; what is emulated is its CRT connector, so it shows the CRTC
            timing rather than the picture cut to the panel size. The EM440's 69030
            BIOS does the same (FR01 = 0Ah, FR02 = 30h: an 800x600 panel and the CRT). */
-        if ((chips->flat_panel_regs[0x01] & 0x2) && (chips->chip != CHIPS_65554) && (chips->chip != CHIPS_69030)) {
+        if ((chips->flat_panel_regs[0x01] & 0x2) && (chips->chip != CHIPS_65554) && (chips->chip != CHIPS_69030) &&
+            (chips->chip != CHIPS_65550)) {
             /* TODO: Fix horizontal parameter calculations. */
             if (svga->hdisp > (((chips->flat_panel_regs[0x20] | ((chips->flat_panel_regs[0x25] & 0xF) << 8)) + 1) << 3)) {
                 svga->hdisp = ((chips->flat_panel_regs[0x20] | ((chips->flat_panel_regs[0x25] & 0xF) << 8)) + 1) << 3;
@@ -1387,6 +1398,31 @@ chips_69000_recalc_banking(chips_69000_t *chips)
     } else {
         svga->decode_mask = (1 << 21) - 1;
     }*/
+}
+
+/* The 65550 on the VL-Bus: an 8 MB space (frame buffer, BitBLT registers at 4 MB,
+   the BitBLT data port at 4 MB + 64 KB; no big-endian half) whose A31-A23 are
+   XR06[7:0], XR05[7], decoded while XR0A bit 1 enables linear mapping. */
+static void
+chips_65550_vlb_recalc_linear(chips_69000_t *chips)
+{
+    uint32_t base = (chips->ext_regs[0x06] << 24) | ((chips->ext_regs[0x05] & 0x80) << 16);
+
+    if ((chips->ext_regs[0x0a] & 0x02) && (base != 0))
+        mem_mapping_set_addr(&chips->linear_mapping, base, 0x800000);
+    else
+        mem_mapping_disable(&chips->linear_mapping);
+}
+
+/* On the VL-Bus nothing gates the 65550: its VGA ports, the VGA window and its
+   40 KB BIOS at C0000h are decoded from reset, the linear space once XR0A says so. */
+static void
+chips_65550_vlb_enable(chips_69000_t *chips)
+{
+    io_sethandler(0x03a0, 0x0040, chips_69000_in, NULL, NULL, chips_69000_out, NULL, NULL, chips);
+    mem_mapping_enable(&chips->svga.mapping);
+    mem_mapping_set_addr(&chips->bios_rom.mapping, 0xc0000, 0xa000);
+    chips_65550_vlb_recalc_linear(chips);
 }
 
 void
@@ -1626,7 +1662,9 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
     chips->bitblt_running.mono_bits_skip_left = 0;
     int orig_cycles = cycles;
 
-    if (chips->bitblt.bitblt_control & (1 << 23)) {
+    /* BR04 bits 23-25 (a per-BitBLT colour depth) are the 69000's; on the 65550 they
+       are reserved and XR20 alone sets the depth. */
+    if ((chips->bitblt.bitblt_control & (1 << 23)) && (chips->chip != CHIPS_65550)) {
         chips->bitblt_running.bytes_per_pixel = 1 + ((chips->bitblt.bitblt_control >> 24) & 3);
     } else {
         chips->bitblt_running.bytes_per_pixel = 1 + ((chips->ext_regs[0x20] >> 4) & 3);
@@ -1989,13 +2027,18 @@ chips_69000_read_ext_reg(chips_69000_t* chips)
             val = chips->rev;
             break;
         case 0x05:
-            val = 0x00;
+            /* 65550 on VL: XR06[7:0] and XR05[7] are A31-A23 of the linear space. */
+            val = chips->vlb ? (chips->ext_regs[index] & 0x80) : 0x00;
             break;
         case 0x06:
-            val = chips->linear_mapping.base >> 24;
+            val = chips->vlb ? chips->ext_regs[index] : (chips->linear_mapping.base >> 24);
             break;
         case 0x08:
-            val = 0x02;
+            /* 65550: bit 1 PCI VGA decode (the AA1 strap), bit 0 the bus (1 = PCI). */
+            if (chips->chip == CHIPS_65550)
+                val = chips->vlb ? 0x02 : 0x03;
+            else
+                val = 0x02;
             break;
         case 0x0A:
             val = chips->ext_regs[index] & 0x37;
@@ -2017,7 +2060,11 @@ chips_69000_read_ext_reg(chips_69000_t* chips)
                 break;
             }
         case 0x70:
-            val = 0x3;
+            /* 65550 straps AA7-AA0, pulled high but AA0 on PCI (0 = PCI, 1 = VL). */
+            if (chips->chip == CHIPS_65550)
+                val = chips->vlb ? 0xff : 0xfe;
+            else
+                val = 0x3;
             break;
         case 0x71:
             val = 0b01101000;
@@ -2036,6 +2083,14 @@ chips_69000_write_ext_reg(chips_69000_t* chips, uint8_t val)
         case 0xA:
             chips->ext_regs[chips->ext_index] = val & 0x37;
             chips_69000_recalc_banking(chips);
+            if (chips->vlb)
+                chips_65550_vlb_recalc_linear(chips);
+            break;
+        case 0x5:
+        case 0x6:
+            chips->ext_regs[chips->ext_index] = (chips->ext_index == 0x5) ? (val & 0x80) : val;
+            if (chips->vlb)
+                chips_65550_vlb_recalc_linear(chips);
             break;
         case 0xB:
             chips->ext_regs[chips->ext_index] = val & 0xD;
@@ -2507,7 +2562,7 @@ chips_69000_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             break;
 
         case 0x08:
-            if (chips->chip == CHIPS_69030)
+            if ((chips->chip == CHIPS_69030) || (chips->chip == CHIPS_65550))
                 ret = chips->rev;
             break;
         case 0x0b:
@@ -2878,6 +2933,8 @@ chips_69000_readb_linear(uint32_t addr, void *priv)
     svga_t *svga = (svga_t *) priv;
     chips_69000_t  *chips  = (chips_69000_t *) svga->priv;
 
+    addr -= chips->linear_mapping.base; /* the VL-Bus 65550's space may start at 8 MB */
+
     if (addr & 0x400000)
         return chips_69000_readb_mmio(addr, chips);
 
@@ -2889,6 +2946,8 @@ chips_69000_readw_linear(uint32_t addr, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
     chips_69000_t  *chips  = (chips_69000_t *) svga->priv;
+
+    addr -= chips->linear_mapping.base; /* the VL-Bus 65550's space may start at 8 MB */
 
     if (addr & 0x800000) {
         if (addr & 0x400000)
@@ -2909,6 +2968,8 @@ chips_69000_readl_linear(uint32_t addr, void *priv)
     svga_t *svga = (svga_t *) priv;
     chips_69000_t  *chips  = (chips_69000_t *) svga->priv;
 
+    addr -= chips->linear_mapping.base; /* the VL-Bus 65550's space may start at 8 MB */
+
     if (addr & 0x800000) {
         if (addr & 0x400000)
             return bswap32(chips_69000_readl_mmio(addr, chips));
@@ -2928,6 +2989,8 @@ chips_69000_writeb_linear(uint32_t addr, uint8_t val, void *priv)
     svga_t *svga = (svga_t *) priv;
     chips_69000_t  *chips  = (chips_69000_t *) svga->priv;
 
+    addr -= chips->linear_mapping.base; /* the VL-Bus 65550's space may start at 8 MB */
+
     if (addr & 0x400000)
         return chips_69000_writeb_mmio(addr, val, chips);
 
@@ -2939,6 +3002,8 @@ chips_69000_writew_linear(uint32_t addr, uint16_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
     chips_69000_t  *chips  = (chips_69000_t *) svga->priv;
+
+    addr -= chips->linear_mapping.base; /* the VL-Bus 65550's space may start at 8 MB */
 
     if (addr & 0x800000)
         val = bswap16(val);
@@ -2954,6 +3019,8 @@ chips_69000_writel_linear(uint32_t addr, uint32_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
     chips_69000_t  *chips  = (chips_69000_t *) svga->priv;
+
+    addr -= chips->linear_mapping.base; /* the VL-Bus 65550's space may start at 8 MB */
 
     if (addr & 0x800000)
         val = bswap32(val);
@@ -3361,6 +3428,9 @@ chips_69000_reset(void *priv)
         reset_state->slot = chips->slot;
 
         *chips = *reset_state;
+
+        if (chips->vlb)
+            chips_65550_vlb_enable(chips);
     }
 }
 
@@ -3416,6 +3486,13 @@ chips_69000_init(const device_t *info)
         vram_size        = device_get_config_int("memory") << 20;
         chips->device_id = 0x00e4;
         chips->rev       = 0x00;
+    } else if (chips->chip == CHIPS_65550) {
+        /* External DRAM on a 32-bit bus, 1 or 2 MB, sized by the BIOS the same way.
+           The data sheet leaves the revision open ("??h"). */
+        vram_size        = device_get_config_int("memory") << 20;
+        chips->device_id = 0x00e0;
+        chips->rev       = 0x00;
+        chips->vlb       = !!(info->local & CHIPS_LOCAL_VLB);
     } else if (chips->chip == CHIPS_69030) {
         vram_size        = 1 << 22; /* 4 MB embedded */
         chips->device_id = 0x0c30;
@@ -3430,12 +3507,14 @@ chips_69000_init(const device_t *info)
         /* The 69000 appears to have an odd VBIOS size; the 65554's is 32 KB. */
         if (chips->chip == CHIPS_65554)
             rom_init(&chips->bios_rom, ROM_STB_MONOCLE_65554, 0xc0000, 0x8000, 0x7fff, 0x0000, MEM_MAPPING_EXTERNAL);
+        else if (chips->chip == CHIPS_65550)
+            rom_init(&chips->bios_rom, ROM_CHIPS_65550, 0xc0000, 0x10000, 0xffff, 0x0000, MEM_MAPPING_EXTERNAL);
         else
             rom_init(&chips->bios_rom, ROM_CHIPS_69000, 0xc0000, 0x10000, 0xffff, 0x0000, MEM_MAPPING_EXTERNAL);
         mem_mapping_disable(&chips->bios_rom.mapping);
     }
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_chips);
+    video_inform(VIDEO_FLAG_TYPE_SPECIAL, chips->vlb ? &timing_chips_vlb : &timing_chips);
 
     svga_init(info, &chips->svga, chips, vram_size,
               chips_69000_recalctimings,
@@ -3444,12 +3523,13 @@ chips_69000_init(const device_t *info)
               chips_69000_overlay_draw);
 
     /* Addresses past the DRAM wrap around; the 65554's BIOS sizes its memory by that. */
-    if (chips->chip == CHIPS_65554)
+    if ((chips->chip == CHIPS_65554) || (chips->chip == CHIPS_65550))
         chips->svga.decode_mask = vram_size - 1;
 
     io_sethandler(0x03a0, 0x0040, chips_69000_in, NULL, NULL, chips_69000_out, NULL, NULL, chips);
 
-    pci_add_card(chips->on_board ? PCI_ADD_VIDEO : PCI_ADD_NORMAL, chips_69000_pci_read, chips_69000_pci_write, chips, &chips->slot);
+    if (!chips->vlb)
+        pci_add_card(chips->on_board ? PCI_ADD_VIDEO : PCI_ADD_NORMAL, chips_69000_pci_read, chips_69000_pci_write, chips, &chips->slot);
 
     chips->svga.bpp              = 8;
     chips->svga.miscout          = 1;
@@ -3489,6 +3569,9 @@ chips_69000_init(const device_t *info)
     debug_cmd_set_device_hook(chips_69000_debug_hook);
 
     *reset_state = *chips;
+
+    if (chips->vlb)
+        chips_65550_vlb_enable(chips);
 
     return chips;
 }
@@ -3607,6 +3690,63 @@ static const device_config_t chips_65554_config[] = {
     },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
+};
+
+static const device_config_t chips_65550_config[] = {
+    // clang-format off
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1 MB", .value = 1 },
+            { .description = "2 MB", .value = 2 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+static int
+chips_65550_available(void)
+{
+    return rom_present(ROM_CHIPS_65550);
+}
+
+/* The 65550's PCI and VL-Bus cards both run CHIPS' 65550 BIOS 2.5.5 (a notebook BIOS:
+   it runs the panel path and Beige shows the CRT timing, as on the 65554). */
+const device_t chips_65550_pci_device = {
+    .name          = "Chips & Technologies 65550 (PCI)",
+    .internal_name = "chips_65550_pci",
+    .flags         = DEVICE_PCI,
+    .local         = CHIPS_65550 << 8,
+    .init          = chips_69000_init,
+    .close         = chips_69000_close,
+    .reset         = chips_69000_reset,
+    .available     = chips_65550_available,
+    .speed_changed = chips_69000_speed_changed,
+    .force_redraw  = chips_69000_force_redraw,
+    .config        = chips_65550_config
+};
+
+const device_t chips_65550_vlb_device = {
+    .name          = "Chips & Technologies 65550 (VLB)",
+    .internal_name = "chips_65550_vlb",
+    .flags         = DEVICE_VLB,
+    .local         = (CHIPS_65550 << 8) | CHIPS_LOCAL_VLB,
+    .init          = chips_69000_init,
+    .close         = chips_69000_close,
+    .reset         = chips_69000_reset,
+    .available     = chips_65550_available,
+    .speed_changed = chips_69000_speed_changed,
+    .force_redraw  = chips_69000_force_redraw,
+    .config        = chips_65550_config
 };
 
 const device_t chips_65554_device = {
