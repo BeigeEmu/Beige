@@ -42,6 +42,7 @@
 #include <beige/random.h>
 #include <beige/device.h>
 #include <beige/isapnp.h>
+#include <beige/nmc93cxx.h>
 #include <beige/timer.h>
 #include <beige/thread.h>
 #include <beige/network.h>
@@ -65,7 +66,7 @@ typedef struct RTNETETHERHDR {
 } RTNETETHERHDR;
 #pragma pack()
 
-#define BCR_MAX_RAP 50
+#define BCR_MAX_RAP 56
 #define MII_MAX_REG 32
 #define CSR_MAX_REG 128
 
@@ -207,6 +208,35 @@ static const uint8_t am79c961_pnp_rom[] = {
     0x79, 0x00 /* end tag, dummy checksum (filled in by isapnp_add_card) */
 };
 
+/* Beige: the serial EEPROM's map (93C46, auto-loaded after H_RESET and on BCR19 PREAD): bytes
+   00h-0Fh are the Address PROM image, then from word `first` one register per word (`regs`: a
+   BCR, PCNET_EE_CSR | n a CSR, PCNET_EE_SKIP a word that is not loaded). The 8-bit sum of the
+   first `bytes` bytes must be FFh; `adjust` is the checksum adjust byte. */
+#define PCNET_EE_CSR  0x100
+#define PCNET_EE_SKIP -1
+
+typedef struct pcnet_eeprom_map_t {
+    uint8_t        bytes;
+    uint8_t        adjust;
+    uint8_t        first;
+    uint8_t        nregs;
+    int8_t         csr116_word; /* word 03h: CSR116 on the Am79C973, -1 elsewhere */
+    const int16_t *regs;
+} pcnet_eeprom_map_t;
+
+/* Am79C965A Table 39: BCR16/17 (I/O base) are not loaded -- Beige: the configured base wins. */
+static const int16_t pcnet_ee_regs_965[] = { PCNET_EE_SKIP, PCNET_EE_SKIP, 18, 2, 21 };
+/* Am79C970A Table 11 (word 0Fh: reserved byte + checksum adjust). */
+static const int16_t pcnet_ee_regs_970a[] = { 4, 5, 18, 2, 6, 7, 9, PCNET_EE_SKIP, 22 };
+/* Am79C973 Table 13 (word 28h: BCR55[7:0] + checksum adjust). */
+static const int16_t pcnet_ee_regs_973[] = { 2, 4, 5, 6, 7, 9, 18, 22, 23, 24, 25, 26, 27, 32, 33, 35,
+                                             36, 37, 38, 39, 40, 41, 42, 43, 44,
+                                             48, 49, 50, 51, 52, 53, 54, 55 };
+
+static const pcnet_eeprom_map_t pcnet_ee_map_965  = { 36, 0x1f, 8, 5, -1, pcnet_ee_regs_965 };
+static const pcnet_eeprom_map_t pcnet_ee_map_970a = { 36, 0x1f, 8, 9, -1, pcnet_ee_regs_970a };
+static const pcnet_eeprom_map_t pcnet_ee_map_973  = { 82, 0x51, 8, 33, 3, pcnet_ee_regs_973 };
+
 typedef struct {
     mem_mapping_t mmio_mapping;
     const char   *name;
@@ -263,6 +293,11 @@ typedef struct {
     uint8_t    maclocal[6]; /* configured MAC (local) address */
     pc_timer_t timer, timer_soft_int, timer_restore;
     netcard_t *netcard;
+    /* Beige: the serial EEPROM (NULL on chips without one), its map, and its default contents --
+       the H_RESET register values, also loaded when the checksum fails. */
+    nmc93cxx_eeprom_t        *eeprom;
+    const pcnet_eeprom_map_t *eeprom_map;
+    uint16_t                  eeprom_default[64];
 } nic_t;
 
 /** @todo All structs: big endian? */
@@ -853,19 +888,29 @@ pcnetSoftReset(nic_t *dev)
     CSR_XMTRL(dev) = 1;
     dev->aCSR[80]  = 0x1410;
 
+    /* Beige: CSR89:CSR88 is the JTAG ID, version << 28 | part number << 12 | 003h (AMD), as each
+       chip's data sheet gives it: Am79C960 0003h, Am79C961 2260h, Am79C965A 2430h (version 3),
+       Am79C970A 2621h (version 6), Am79C973 2625h. The Am79C961 and Am79C965 reported the
+       Am79C960's ID before. */
     switch (dev->board) {
         case DEV_AM79C970A:
             dev->aCSR[88] = 0x1003;
-            dev->aCSR[89] = 0x0262;
+            dev->aCSR[89] = 0x6262;
             break;
         case DEV_AM79C973:
             dev->aCSR[88] = 0x5003;
             dev->aCSR[89] = 0x0262;
             break;
+        case DEV_AM79C960_VLB:
+            dev->aCSR[88] = 0x0003;
+            dev->aCSR[89] = 0x3243;
+            break;
+        case DEV_AM79C961:
+            dev->aCSR[88] = 0x0003;
+            dev->aCSR[89] = 0x0226;
+            break;
         case DEV_AM79C960:
         case DEV_AM79C960_EB:
-        case DEV_AM79C960_VLB:
-        case DEV_AM79C961:
             dev->aCSR[88] = 0x3003;
             dev->aCSR[89] = 0x0000;
             break;
@@ -875,7 +920,8 @@ pcnetSoftReset(nic_t *dev)
     }
 
     dev->aCSR[94]  = 0x0000;
-    dev->aCSR[100] = 0x0200;
+    /* Beige: the PCnet-PCI II and PCnet-FAST III reset the bus timeout to 0600h (their larger FIFOs). */
+    dev->aCSR[100] = dev->is_pci ? 0x0600 : 0x0200;
     dev->aCSR[103] = 0x0105;
     CSR_MISSC(dev) = 0;
     dev->aCSR[114] = 0x0000;
@@ -930,8 +976,6 @@ pcnetInit(nic_t *dev)
 {
     pcnet_log(3, "%s: pcnetInit: init_addr=%#010x\n", dev->name, PHYSADDR(dev, CSR_IADR(dev)));
 
-    /** @todo Documentation says that RCVRL and XMTRL are stored as two's complement!
-     *        Software is allowed to write these registers directly. */
 #define PCNET_INIT()                                                            \
     do {                                                                        \
         dma_bm_read(PHYSADDR(dev, CSR_IADR(dev)),                               \
@@ -1114,9 +1158,12 @@ pcnetRdtePoll(nic_t *dev)
             return;
         }
 
-        /**
-         * @todo NNRD
-         */
+        /* Beige: NNRD (CSR36/37) holds the address of the descriptor after the next one. The
+           chip only uses it to read that descriptor ahead; here the ring is polled again for
+           each frame, so the address is all there is to it. */
+        if (--i < 1)
+            i = CSR_RCVRL(dev);
+        CSR_NNRD(dev) = pcnetRdraAddr(dev, i);
     } else {
         CSR_CRDA(dev) = CSR_CRBA(dev) = CSR_NRDA(dev) = CSR_NRBA(dev) = 0;
         CSR_CRBC(dev) = CSR_NRBC(dev) = CSR_CRST(dev) = 0;
@@ -1706,15 +1753,10 @@ pcnetPollTimer(void *priv)
         pcnetPollRxTx(dev);
 }
 
+/* The H_RESET values of the BCRs (the EEPROM-programmable ones included). */
 static void
-pcnetHardReset(nic_t *dev)
+pcnetBcrDefaults(nic_t *dev)
 {
-    pcnet_log(2, "%s: pcnetHardReset\n", dev->name);
-
-    dev->iISR = 0;
-    pcnet_do_irq(dev, 0);
-
-    /* Many of the BCR values would normally be read from the EEPROM. */
     dev->aBCR[BCR_MSRDA] = 0x0005;
     dev->aBCR[BCR_MSWRA] = 0x0005;
     dev->aBCR[BCR_MC]    = 0x0002;
@@ -1733,8 +1775,94 @@ pcnetHardReset(nic_t *dev)
     dev->aBCR[BCR_MIICAS]              = 0x20; /* Auto-negotiation on. */
     dev->aBCR[BCR_MIIADDR]             = 0;    /* Internal PHY on Am79C973 would be (0x1e << 5) */
     dev->aBCR[BCR_PCIVID]              = 0x1022;
-    dev->aBCR[BCR_PCISID]              = 0x0020;
+    /* Beige: on the Am79C973 BCR23/24 are what PCI configuration space 2Ch-2Fh shows. */
+    dev->aBCR[BCR_PCISID]              = (dev->board == DEV_AM79C973) ? 0x2000 : 0x0020;
     dev->aBCR[BCR_PCISVID]             = 0x1022;
+}
+
+static uint8_t
+pcnet_eeprom_byte(const uint16_t *words, int b)
+{
+    return (words[b >> 1] >> ((b & 1) << 3)) & 0xff;
+}
+
+/* Beige: the automatic EEPROM read (after H_RESET, or BCR19 PREAD). A good checksum loads the
+   Address PROM and the EEPROM-programmable registers and sets PVALID; a bad one puts those
+   registers back to their H_RESET values and leaves the Address PROM alone. */
+static void
+pcnet_eeprom_load(nic_t *dev)
+{
+    const pcnet_eeprom_map_t *map   = dev->eeprom_map;
+    const uint16_t           *words = nmc93cxx_eeprom_data(dev->eeprom);
+    uint8_t                   sum   = 0;
+    int                       valid;
+
+    for (int b = 0; b < map->bytes; b++)
+        sum += pcnet_eeprom_byte(words, b);
+    valid = (sum == 0xff);
+
+    if (valid) {
+        for (int b = 0; b < 16; b++)
+            dev->aPROM[b] = pcnet_eeprom_byte(words, b);
+    } else
+        words = dev->eeprom_default;
+
+    for (int i = 0; i < map->nregs; i++) {
+        int      w = map->first + i;
+        uint16_t v = words[w];
+
+        if (map->regs[i] == PCNET_EE_SKIP)
+            continue;
+        if ((w << 1) + 1 == map->adjust)
+            v &= 0x00ff;
+        if (map->regs[i] & PCNET_EE_CSR)
+            dev->aCSR[map->regs[i] & 0xff] = v;
+        else
+            dev->aBCR[map->regs[i]] = v;
+    }
+    if (map->csr116_word >= 0)
+        dev->aCSR[116] = words[map->csr116_word];
+
+    if (dev->netcard)
+        dev->netcard->byte_period = (dev->board == DEV_AM79C973 && (dev->aBCR[BCR_MIICAS] & 0x28)) ? NET_PERIOD_100M : NET_PERIOD_10M;
+
+    /* EEDET: an EEPROM is there; PVALID: its contents passed the checksum. */
+    dev->aBCR[BCR_EECAS] = valid ? 0xa000 : 0x2000;
+
+    pcnet_log(1, "%s: EEPROM read, checksum %s\n", dev->name, valid ? "good" : "bad");
+}
+
+/* Recompute the station address checksum (bytes 0Ch/0Dh) and the checksum adjust byte. */
+static void
+pcnet_eeprom_checksums(const pcnet_eeprom_map_t *map, uint16_t *words)
+{
+    uint16_t sum16 = 0;
+    uint8_t  sum   = 0;
+
+    for (int b = 0; b < 16; b++)
+        if ((b != 12) && (b != 13))
+            sum16 += pcnet_eeprom_byte(words, b);
+    words[6] = sum16;
+
+    words[map->adjust >> 1] &= (map->adjust & 1) ? 0x00ff : 0xff00;
+    for (int b = 0; b < map->bytes; b++)
+        sum += pcnet_eeprom_byte(words, b);
+    words[map->adjust >> 1] |= (uint8_t) (0xff - sum) << ((map->adjust & 1) << 3);
+}
+
+static void
+pcnetHardReset(nic_t *dev)
+{
+    pcnet_log(2, "%s: pcnetHardReset\n", dev->name);
+
+    dev->iISR = 0;
+    pcnet_do_irq(dev, 0);
+
+    pcnetBcrDefaults(dev);
+    if (dev->eeprom) {
+        nmc93cxx_eeprom_write(dev->eeprom, 0, 0, 0);
+        pcnet_eeprom_load(dev);
+    }
 
     /* Reset the error counter. */
     dev->uCntBadRMD = 0;
@@ -1823,12 +1951,16 @@ pcnet_csr_writew(nic_t *dev, uint16_t rap, uint16_t val)
         case 45:               /* NRBCU */
         case 46:               /* POLL */
         case 47:               /* POLLINT */
-        case 72:               /* RCVRC */
-        case 74:               /* XMTRC */
         case 112:              /* MISSC */
             if (CSR_STOP(dev) || CSR_SPND(dev))
                 break;
             return;
+        case 72: /* RCVRC */
+        case 74: /* XMTRC */
+            if (!CSR_STOP(dev) && !CSR_SPND(dev))
+                return;
+            val = -val;
+            break;
         case 3: /* Interrupt Mask and Deferral Control */
             break;
         case 4: /* Test and Features Control */
@@ -1900,24 +2032,22 @@ pcnet_csr_writew(nic_t *dev, uint16_t rap, uint16_t val)
             pcnet_bcr_writew(dev, BCR_SWS, val);
             break;
         /*
-         * Registers 76 and 78 aren't stored correctly (see todos), but I'm don't dare
-         * try fix that right now. So, as a quick hack for 'alt init' I'll just correct them here.
+         * Beige: the chip keeps RCVRC/XMTRC (CSR72/74) and RCVRL/XMTRL (CSR76/78) as two's
+         * complement numbers; internally they are kept positive (the ring code counts the
+         * descriptors down from the length to 1), so they are negated on the way in and out.
+         * A new ring length also points the ring counter at the first descriptor, so the
+         * counter never lies outside the new ring.
          */
-        case 76: /* RCVRL */ /** @todo call pcnetUpdateRingHandlers */
-                             /** @todo receive ring length is stored in two's complement! */
-        case 78: /* XMTRL */ /** @todo call pcnetUpdateRingHandlers */
-                             /** @todo transmit ring length is stored in two's complement! */
+        case 76: /* RCVRL */
+        case 78: /* XMTRL */
             if (!CSR_STOP(dev) && !CSR_SPND(dev)) {
                 pcnet_log(3, "%s: WRITE CSR%d, %#06x !!\n", dev->name, rap, val);
                 return;
             }
-            pcnet_log(3, "%s: WRITE CSR%d, %#06x (hacked %#06x) (alt init)\n", dev->name,
-                      rap, val, 1 + ~val);
-            val = 1 + ~val;
-
-            /*
-             * HACK ALERT! Set the counter registers too.
-             */
+            val = -val;
+            if (val == 0) /* 0 is a ring of 65536: not usable */
+                return;
+            pcnet_log(3, "%s: WRITE CSR%d => length %d (alt init)\n", dev->name, rap, val);
             dev->aCSR[rap - 4] = val;
             break;
         default:
@@ -1962,6 +2092,12 @@ pcnet_csr_readw(nic_t *dev, uint16_t rap)
             return pcnet_bcr_readw(dev, BCR_SWS);
         case 68: /* Custom register to pass link speed to driver */
             return pcnetLinkSpd(dev->u32LinkSpeed);
+        case 72: /* RCVRC */
+        case 74: /* XMTRC */
+        case 76: /* RCVRL */
+        case 78: /* XMTRL */
+            val = -dev->aCSR[rap]; /* Beige: two's complement, see pcnet_csr_writew() */
+            break;
         default:
             val = dev->aCSR[rap];
             break;
@@ -2008,7 +2144,6 @@ pcnet_bcr_writew(nic_t *dev, uint16_t rap, uint16_t val)
         case BCR_MC:
         case BCR_FDC:
         case BCR_BSBC:
-        case BCR_EECAS:
         case BCR_PLAT:
         case BCR_MIIADDR:
             dev->aBCR[rap] = val;
@@ -2028,6 +2163,25 @@ pcnet_bcr_writew(nic_t *dev, uint16_t rap, uint16_t val)
 
         case BCR_MIIMDR:
             dev->aMII[dev->aBCR[BCR_MIIADDR] & 0x1f] = val;
+            break;
+
+        case BCR_EECAS:
+            if (!dev->eeprom) {
+                dev->aBCR[rap] = val;
+                break;
+            }
+            /* Beige: PREAD (only while stopped or suspended) re-reads the EEPROM at once;
+               otherwise EEN drives ECS/ESK/EDI onto the Microwire pins. */
+            if ((val & 0x4000) && (CSR_STOP(dev) || CSR_SPND(dev))) {
+                nmc93cxx_eeprom_write(dev->eeprom, 0, 0, 0);
+                pcnet_eeprom_load(dev);
+                break;
+            }
+            dev->aBCR[rap] = (dev->aBCR[rap] & 0xa000) | (val & 0x0017);
+            if (val & 0x0010)
+                nmc93cxx_eeprom_write(dev->eeprom, !!(val & 0x0004), !!(val & 0x0002), !!(val & 0x0001));
+            else
+                nmc93cxx_eeprom_write(dev->eeprom, 0, 0, 0);
             break;
 
         default:
@@ -2198,6 +2352,13 @@ pcnet_bcr_readw(nic_t *dev, uint16_t rap)
                 val              = pcnet_mii_readw(dev, miiaddr);
             } else
                 val = 0xffff;
+            break;
+
+        case BCR_EECAS:
+            val = dev->aBCR[rap];
+            /* Beige: with EEN set, bit 0 reads the EEDO pin. */
+            if (dev->eeprom && (val & 0x0010))
+                val = (val & ~0x0001) | nmc93cxx_eeprom_read(dev->eeprom);
             break;
 
         case BCR_SWCONFIG:
@@ -2723,13 +2884,13 @@ pcnet_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x17:
             return pcnet_pci_bar[1].addr_regs[3];
         case 0x2C:
-            return 0x22;
+            return (dev->board == DEV_AM79C973) ? (dev->aBCR[BCR_PCISVID] & 0xff) : 0x22;
         case 0x2D:
-            return 0x10;
+            return (dev->board == DEV_AM79C973) ? (dev->aBCR[BCR_PCISVID] >> 8) : 0x10;
         case 0x2E:
-            return 0x00;
+            return (dev->board == DEV_AM79C973) ? (dev->aBCR[BCR_PCISID] & 0xff) : 0x00;
         case 0x2F:
-            return 0x20;
+            return (dev->board == DEV_AM79C973) ? (dev->aBCR[BCR_PCISID] >> 8) : 0x20;
         case 0x3C:
             return dev->base_irq;
         case 0x3D:
@@ -3043,6 +3204,68 @@ pcnet_init(const device_t *info)
         else
             dev->dma_channel = device_get_config_int("dma");
         pcnet_ioset(dev, dev->base_address, 0x20);
+    }
+
+    /* Beige: the PCnet-32, PCnet-PCI II and PCnet-FAST III load their Address PROM and some
+       registers from a 93C46 serial EEPROM, kept in nmc93cxx_eeprom_<card>_<n>.nvr. Its default
+       contents are the configured MAC and the H_RESET register values. */
+    if (dev->board == DEV_AM79C960_VLB)
+        dev->eeprom_map = &pcnet_ee_map_965;
+    else if (dev->board == DEV_AM79C970A)
+        dev->eeprom_map = &pcnet_ee_map_970a;
+    else if (dev->board == DEV_AM79C973)
+        dev->eeprom_map = &pcnet_ee_map_973;
+    if (dev->eeprom_map) {
+        const pcnet_eeprom_map_t *map = dev->eeprom_map;
+        nmc93cxx_eeprom_params_t  params;
+        char                      filename[1024] = { 0 };
+        uint16_t                 *words;
+        int                       changed = 0;
+
+        if (dev->is_vlb) {
+            /* Am79C965A: byte 8 is the IRQ for AMD's drivers. */
+            dev->aPROM[8] = dev->base_irq;
+            for (c = 0, checksum = 0; c < 16; c++)
+                if ((c != 12) && (c != 13))
+                    checksum += dev->aPROM[c];
+            *(uint16_t *) &dev->aPROM[12] = cpu_to_le16(checksum);
+        }
+
+        pcnetBcrDefaults(dev);
+        for (c = 0; c < 8; c++)
+            dev->eeprom_default[c] = dev->aPROM[c << 1] | (dev->aPROM[(c << 1) + 1] << 8);
+        for (c = 0; c < map->nregs; c++) {
+            int16_t r = map->regs[c];
+
+            if (r == PCNET_EE_SKIP)
+                dev->eeprom_default[map->first + c] = 0;
+            else if (r & PCNET_EE_CSR)
+                dev->eeprom_default[map->first + c] = dev->aCSR[r & 0xff];
+            else
+                dev->eeprom_default[map->first + c] = dev->aBCR[r];
+        }
+        if (dev->is_vlb)
+            dev->eeprom_default[8] = dev->base_address; /* BCR16, as programmed */
+        pcnet_eeprom_checksums(map, dev->eeprom_default);
+
+        params.type            = NMC_93C46_x16_64;
+        params.default_content = dev->eeprom_default;
+        params.filename        = filename;
+        snprintf(filename, sizeof(filename), "nmc93cxx_eeprom_%s_%d.nvr", info->internal_name, device_get_instance());
+        dev->eeprom = device_add_inst_params(&nmc93cxx_device, device_get_instance(), &params);
+
+        /* The MAC address (and the PCnet-32's IRQ byte) in Settings win over the stored ones. */
+        words = (uint16_t *) nmc93cxx_eeprom_data(dev->eeprom);
+        for (c = 0; c < 16; c++) {
+            if ((c < 6) || (dev->is_vlb && (c == 8))) {
+                if (pcnet_eeprom_byte(words, c) != dev->aPROM[c]) {
+                    words[c >> 1] = (words[c >> 1] & ((c & 1) ? 0x00ff : 0xff00)) | (dev->aPROM[c] << ((c & 1) << 3));
+                    changed = 1;
+                }
+            }
+        }
+        if (changed)
+            pcnet_eeprom_checksums(map, words);
     }
 
     pcnet_log(2, "%s: I/O=%04x, IRQ=%d, MAC=%02x:%02x:%02x:%02x:%02x:%02x\n",
