@@ -580,6 +580,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     pixel. SciTech VBETest draws those modes with planar writes (it resets GR05), so its 4-bit
     "Banked+Linear" tests look wrong -- VBETest's doing, not the card's. Win98 SE's built-in
     "Chips & Technologies 65554 PCI" driver works; its 1024x600 entry fails.
+  - C&T 65550, the first HiQV (`CHIPS_65550` in `vid_chips_69000.c`, 102C:00E0, revision 00h
+    assumed: the data sheet says "??h"): 1/2 MB of wrapping DRAM; BIOS 2.5.5 from the NEC Versa
+    6200 (`video/chips/ct65550_nec_versa6200_v2.5.5.bin`), a notebook BIOS on the panel path, so the
+    CRTC timing is shown as on the 65554. `chips_65550_pci` uses the 69000's 16 MB PCI space;
+    `chips_65550_vlb` (`CHIPS_LOCAL_VLB`) has no PCI space: VGA and BIOS decode from reset, the 8 MB
+    linear space sits at XR06/XR05[7] while XR0A bit 1 is set (the linear handlers subtract the
+    mapping base). BR04 bits 23-25 are ignored; XR20 alone sets the BitBLT depth. Win98 SE's
+    inbox "Chips & Technologies 65550 PCI" driver works at 8 and 16 bpp up to 1024x768x8; the VLB
+    card is untested with a guest driver.
   - `debug_cmd dev` dumps both cards' registers.
 - S3 Savage3D, the STB Nitro 3200 (`src/video/vid_s3_savage.c`, AGP and PCI, 5333:8A21, 8 MB;
   BIOS `roms/video/s3savage/n32_110.rom` in `Roms`): ViRGE-style VGA
@@ -856,7 +865,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `vid_ramdac_tvp3020.c`; its I/O0 drives the 8/6 input through `tvp3020_set_gpio()`). 3dfx Voodoo Rush (`vid_voodoo_rush.c` +
     `voodoo_rush_core_init()`, one TMU, CMDFIFO in frame-buffer memory, swaps on the AT25's vsync; card
     `voodoo_rush_at25_pci` in `vid_alliance_promotion.c`; DirectDraw flips poll XR1FC bit 21, which must
-    read 0 when idle; any register/status read wakes the FIFO thread; debug_cmd `dev pm rush`). S3 Savage4
+    read 0 when idle; any register/status read wakes the FIFO thread; debug_cmd `dev pm rush`). Alliance
+    AT3D 3D engine (`vid_alliance_3d.c`, `pm3d_*`, AT3D card only: XR300-3FF, texture LUT at aperture +
+    FFF400h; Gouraud colours R=W, G=U, B=V as the driver loads them; debug_cmd `dev pm 3d`). Alliance's
+    Direct3D needs an AT3D BIOS (`stingray_230`): it asks INT 10h AX=3006h for 643Dh, and the AT25 BIOSes
+    (the default Stingray 4.35, GA-RUSH6) answer 6425h, so the driver turns 3D off. XRE0 colour correction
+    and the 32-entry secondary palette (3C7-3C9 with XRE0 bit 5) are applied in `dac_render_post`. S3 Savage4
     (`vid_s3_savage.c`, `savage4_manli_agp`/`_dh_agp`; its own 3D register set at BCI 1Eh-39h, event tag 1
     = BCI 98h bit 22 into status word 1 bits 31:16, the queued flip taken at once). ATI Rage XL (4752h on
     the Rage Pro core, extended VPLL, DDC on LT_GIO) and Rage LT Pro AGP (`mach64_ragelt_agp`, 4C42h,
@@ -871,6 +885,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   - NVIDIA RIVA 128 (section 3): PME is a register file (an idle media port); PMC INTR_EN_0
     is a 0/1/2 field resetting to 0, the INTR_0 SOFTWARE bit is read/write, INTR_READ_0 at 160h; NV_USER reads
     only FREE (10h) and zeros. RAMRO reason codes stay unverified (no document covers PFIFO/RAMRO).
+  - NVIDIA RIVA TNT/TNT2 (section 3): PME is `nv4_pme.c` (was `nv4_stubs.c`), an idle media port as on the NV3;
+    its INTR_0/INTR_EN_0 feed PMC's PMEDIA bit. The NV5 straps are laid out
+    differently (bit 0 PCI pinout, 10:9 AGP 4x/sideband -- the AGP status register follows them -- 14 32 MB BAR1, 15 set);
+    the TNT's already matched. No Vanta card: no 10DE:002C BIOS. DxDiag on Win98 SE hangs after its windowed
+    DirectDraw test (before this change too).
   - Capture: Brooktree Bt848/848A/849A and Fusion 878A (`vid_bt848.c`, RISC DMA engine, picture from
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
