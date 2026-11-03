@@ -865,7 +865,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `vid_ramdac_tvp3020.c`; its I/O0 drives the 8/6 input through `tvp3020_set_gpio()`). 3dfx Voodoo Rush (`vid_voodoo_rush.c` +
     `voodoo_rush_core_init()`, one TMU, CMDFIFO in frame-buffer memory, swaps on the AT25's vsync; card
     `voodoo_rush_at25_pci` in `vid_alliance_promotion.c`; DirectDraw flips poll XR1FC bit 21, which must
-    read 0 when idle; any register/status read wakes the FIFO thread; debug_cmd `dev pm rush`). S3 Savage4
+    read 0 when idle; any register/status read wakes the FIFO thread; debug_cmd `dev pm rush`). Alliance
+    AT3D 3D engine (`vid_alliance_3d.c`, `pm3d_*`, AT3D card only: XR300-3FF, texture LUT at aperture +
+    FFF400h; Gouraud colours R=W, G=U, B=V as the driver loads them; debug_cmd `dev pm 3d`). Alliance's
+    Direct3D needs an AT3D BIOS (`stingray_230`): it asks INT 10h AX=3006h for 643Dh, and the AT25 BIOSes
+    (the default Stingray 4.35, GA-RUSH6) answer 6425h, so the driver turns 3D off. XRE0 colour correction
+    and the 32-entry secondary palette (3C7-3C9 with XRE0 bit 5) are applied in `dac_render_post`. S3 Savage4
     (`vid_s3_savage.c`, `savage4_manli_agp`/`_dh_agp`; its own 3D register set at BCI 1Eh-39h, event tag 1
     = BCI 98h bit 22 into status word 1 bits 31:16, the queued flip taken at once). ATI Rage XL (4752h on
     the Rage Pro core, extended VPLL, DDC on LT_GIO) and Rage LT Pro AGP (`mach64_ragelt_agp`, 4C42h,
