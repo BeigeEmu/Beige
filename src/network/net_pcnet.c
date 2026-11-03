@@ -197,6 +197,9 @@ typedef struct RTNETETHERHDR {
 /** Calculates the full physical address.  */
 #define PHYSADDR(S, A) ((A) | (S)->GCUpperPhys)
 
+/* Beige: resources as in the Am79C961 data sheet's sample configuration record (Appendix C):
+   DMA 3/5/6/7 16-bit bus master, IRQ 3/4/5/9/10/11/12/15 high true edge. The card and logical
+   device IDs and the vendor register flags stay as they were, so installed guests keep their driver. */
 static const uint8_t am79c961_pnp_rom[] = {
     0x04, 0x96, 0x55, 0xaa, 0x00, 0x00, 0x00, 0x00, 0x00,                                                                                                         /* ADV55AA, dummy checksum (filled in by isapnp_add_card) */
     0x0a, 0x10, 0x00,                                                                                                                                             /* PnP version 1.0, vendor version 0.0 */
@@ -205,7 +208,26 @@ static const uint8_t am79c961_pnp_rom[] = {
     0x16, 0x04, 0x96, 0x55, 0xaa, 0x00, 0xbd,       /* logical device ADV55AA, supports vendor-specific registers 0x38/0x3A/0x3B/0x3C/0x3D/0x3F */
     0x1c, 0x41, 0xd0, 0x82, 0x8c,                   /* compatible device PNP828C */
     0x47, 0x00, 0x00, 0x02, 0xe0, 0x03, 0x20, 0x18, /* I/O 0x200-0x3E0, decodes 10-bit, 32-byte alignment, 24 addresses */
-    0x2a, 0xe8, 0x02,                               /* DMA 3/5/6/7, compatibility, no count by word, no count by byte, not bus master, 16-bit only */
+    0x2a, 0xe8, 0x06,                               /* DMA 3/5/6/7, compatibility, bus master, 16-bit only */
+    0x23, 0x38, 0x9e, 0x01,                         /* IRQ 3/4/5/9/10/11/12/15, high true edge sensitive */
+
+    0x79, 0x00 /* end tag, dummy checksum (filled in by isapnp_add_card) */
+};
+
+/* Beige: the PCnet-ISA II (Am79C961A), from its data sheet's sample configuration record
+   (Appendix C): card ADV2100, logical device ADV55AA (I/O range check) compatible with PNP828C,
+   DMA 8/16-bit bus master, IRQ high true edge or low true level. The serial number (bytes 4-7)
+   is set from the MAC address at init. */
+static const uint8_t am79c961a_pnp_rom[] = {
+    0x04, 0x96, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /* ADV2100, serial, dummy checksum (filled in by isapnp_add_card) */
+    0x0a, 0x10, 0x00,                                     /* PnP version 1.0, vendor version 0.0 */
+    0x82, 0x29, 0x00, 'A', 'M', 'D', ' ', 'P', 'C', 'n', 'e', 't', '-', 'I', 'S', 'A', ' ', 'I', 'I', ' ',
+    'E', 't', 'h', 'e', 'r', 'n', 'e', 't', ' ', 'N', 'e', 't', 'w', 'o', 'r', 'k', ' ', 'A', 'd', 'a', 'p', 't', 'e', 'r', /* ANSI identifier */
+
+    0x15, 0x04, 0x96, 0x55, 0xaa, 0x02,             /* logical device ADV55AA, I/O range check */
+    0x1c, 0x41, 0xd0, 0x82, 0x8c,                   /* compatible device PNP828C */
+    0x47, 0x00, 0x00, 0x02, 0xe0, 0x03, 0x20, 0x18, /* I/O 0x200-0x3E0, decodes 10-bit, 32-byte alignment, 24 addresses */
+    0x2a, 0xe8, 0x05,                               /* DMA 3/5/6/7, compatibility, bus master, 8- and 16-bit */
     0x23, 0x38, 0x9e, 0x09,                         /* IRQ 3/4/5/9/10/11/12/15, low true level sensitive, high true edge sensitive */
 
     0x79, 0x00 /* end tag, dummy checksum (filled in by isapnp_add_card) */
@@ -986,6 +1008,11 @@ pcnetSoftReset(nic_t *dev)
         case DEV_AM79C960_EB:
             dev->aCSR[88] = 0x3003;
             dev->aCSR[89] = 0x0000;
+            break;
+        /* Beige: the Am79C961A's data sheet gives 32261003h (part 2261h, version 3). */
+        case DEV_AM79C961A:
+            dev->aCSR[88] = 0x1003;
+            dev->aCSR[89] = 0x3226;
             break;
 
         default:
@@ -2510,7 +2537,7 @@ pcnet_bcr_readw(nic_t *dev, uint16_t rap)
             break;
 
         case BCR_SWCONFIG:
-            if (dev->board == DEV_AM79C961)
+            if ((dev->board == DEV_AM79C961) || (dev->board == DEV_AM79C961A))
                 val = ((dev->base_irq & 0x0f) << 4) | (dev->dma_channel & 0x07);
             else
                 val = 0xffff;
@@ -3246,14 +3273,14 @@ pcnet_pnp_config_changed(uint8_t ld, isapnp_device_config_t *config, void *priv)
 
     nic_t *dev = (nic_t *) priv;
 
+    /* Beige: remove the old I/O range before forgetting it (it was cleared first, so a
+       reconfigured card kept answering at its old address too). */
+    if (dev->base_address && (dev->base_address != ISAPNP_IO_DISABLED))
+        pcnet_ioremove(dev, dev->base_address, 0x20);
+
     dev->base_address = 0;
     dev->base_irq     = 0;
     dev->dma_channel  = -1;
-
-    if (dev->base_address) {
-        pcnet_ioremove(dev, dev->base_address, 0x20);
-        dev->base_address = 0;
-    }
 
     if (config->activate) {
         dev->base_address = config->io[0].base;
@@ -3473,7 +3500,7 @@ pcnet_init(const device_t *info)
         dev->aPROM[9] = 0x11;
     else if (dev->is_vlb)
         dev->aPROM[9] = 0x10;
-    else if (dev->board == DEV_AM79C961)
+    else if ((dev->board == DEV_AM79C961) || (dev->board == DEV_AM79C961A))
         dev->aPROM[9] = 0x01;
     else
         dev->aPROM[9] = 0x00;
@@ -3520,7 +3547,7 @@ pcnet_init(const device_t *info)
         /* Beige: the Am79C974 answers a second IDSEL as the Am53C974. */
         if (dev->board == DEV_AM79C974)
             am79c974_scsi_add(device_get_config_int("bios"));
-    } else if (dev->board == DEV_AM79C961) {
+    } else if ((dev->board == DEV_AM79C961) || (dev->board == DEV_AM79C961A)) {
         dev->dma_channel = -1;
 
         /* Weird secondary checksum. The datasheet isn't clear on what
@@ -3530,8 +3557,17 @@ pcnet_init(const device_t *info)
 
         dev->aPROM[51] = checksum;
 
-        memcpy(&dev->aPROM[0x40], am79c961_pnp_rom, sizeof(am79c961_pnp_rom));
-        isapnp_add_card(&dev->aPROM[0x40], sizeof(am79c961_pnp_rom), pcnet_pnp_config_changed, NULL, pcnet_pnp_read_vendor_reg, pcnet_pnp_write_vendor_reg, dev);
+        if (dev->board == DEV_AM79C961A) {
+            memcpy(&dev->aPROM[0x40], am79c961a_pnp_rom, sizeof(am79c961a_pnp_rom));
+            /* Beige: serial number from the MAC address, so two cards isolate apart. */
+            dev->aPROM[0x44] = dev->maclocal[5];
+            dev->aPROM[0x45] = dev->maclocal[4];
+            dev->aPROM[0x46] = dev->maclocal[3];
+            isapnp_add_card(&dev->aPROM[0x40], sizeof(am79c961a_pnp_rom), pcnet_pnp_config_changed, NULL, pcnet_pnp_read_vendor_reg, pcnet_pnp_write_vendor_reg, dev);
+        } else {
+            memcpy(&dev->aPROM[0x40], am79c961_pnp_rom, sizeof(am79c961_pnp_rom));
+            isapnp_add_card(&dev->aPROM[0x40], sizeof(am79c961_pnp_rom), pcnet_pnp_config_changed, NULL, pcnet_pnp_read_vendor_reg, pcnet_pnp_write_vendor_reg, dev);
+        }
     } else {
         dev->base_address = device_get_config_hex16("base");
         dev->base_irq     = device_get_config_int("irq");
@@ -3872,6 +3908,20 @@ const device_t pcnet_am79c961_device = {
     .internal_name = "pcnetisaplus",
     .flags         = DEVICE_ISA16,
     .local         = DEV_AM79C961,
+    .init          = pcnet_init,
+    .close         = pcnet_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = pcnet_pci_config
+};
+
+const device_t pcnet_am79c961a_device = {
+    .name          = "AMD PCnet-ISA II",
+    .internal_name = "pcnetisa2",
+    .flags         = DEVICE_ISA16,
+    .local         = DEV_AM79C961A,
     .init          = pcnet_init,
     .close         = pcnet_close,
     .reset         = NULL,

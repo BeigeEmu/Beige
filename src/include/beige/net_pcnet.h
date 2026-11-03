@@ -29,7 +29,8 @@ enum {
     DEV_AM79C971     = 8,  /* Beige: PCnet-FAST (PCI, 10/100 Mbps, external MII PHY) */
     DEV_AM79C972     = 9,  /* Beige: PCnet-FAST+ (PCI, 10/100 Mbps, external MII PHY, OnNow) */
     DEV_AM79C975     = 10, /* Beige: PCnet-FAST III Am79C975 (the Am79C973 with the SMIU) */
-    DEV_AM79C974     = 11  /* Beige: PCnet-SCSI's Ethernet (PCI, 10 Mbps; the SCSI is scsi_pcscsi.c's) */
+    DEV_AM79C974     = 11, /* Beige: PCnet-SCSI's Ethernet (PCI, 10 Mbps; the SCSI is scsi_pcscsi.c's) */
+    DEV_AM79C961A    = 12  /* Beige: PCnet-ISA II (ISA, 10 Mbps, full duplex, Plug and Play) */
 };
 
 #endif /*NET_PCNET_H*/
