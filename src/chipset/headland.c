@@ -830,15 +830,15 @@ hl_write(uint16_t addr, uint8_t val, void *priv)
 
                 case 2:
                 case 3:
-                    dev->cr[dev->cri] = val;
+                    dev->cr[dev->cri & 0x07] = val;
                     memmap_state_update(dev);
                     break;
 
                 case 5:
                     if (dev->has_sleep)
-                        dev->cr[dev->cri] = val;
+                        dev->cr[dev->cri & 0x07] = val;
                     else
-                        dev->cr[dev->cri] = val & 0x0f;
+                        dev->cr[dev->cri & 0x07] = val & 0x0f;
                     memmap_state_update(dev);
                     break;
 
@@ -931,7 +931,7 @@ hl_read(uint16_t addr, void *priv)
                     break;
 
                 default:
-                    ret = dev->cr[dev->cri];
+                    ret = dev->cr[dev->cri & 0x07];
                     break;
             }
             break;
