@@ -22,11 +22,21 @@
  *          driver (PROMDD32, 4.10.01.2072); they are noted where they are
  *          used.
  *
- *          Not emulated (the manual gives no layout or formula): MIP map
- *          levels (the base map is used), texture dithering and address
- *          jitter, the Gouraud overlap and FIFO timing fields, gradient
- *          re-interpolation (every value is computed exactly per pixel, so
- *          the internal registers XR310/XR314 are only stored).
+ *          Texture data dithering (XR300 bits 6/7) and address jitter
+ *          (bit 5) are done with patterns of our own: the chip's are not
+ *          known. Alliance's driver sets jitter for
+ *          linear filtering and dithering for D3DRENDERSTATE_DITHERENABLE.
+ *
+ *          Not emulated: MIP map levels (XR300 bit 19; the level layout and
+ *          selection rule are not known and Alliance's driver never sets
+ *          the bit, so the base map is used). Nothing to emulate: the
+ *          Gouraud overlap timing, 3D FIFO watermark, hidden spanlet skip
+ *          and U/V monotonicity clamp fields of XR304 and gradient
+ *          re-interpolation (XR300 bit 23, XR304 bit 7, XR3C8) set the
+ *          hardware's timing and the accuracy of its incremental
+ *          interpolators; here every value is computed exactly per pixel,
+ *          so they are stored only (as are the internal registers
+ *          XR310/XR314).
  *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *
@@ -81,6 +91,9 @@
 #define C0_QUICK_STRIP (3u << 1)
 #define C0_TLUT_LOAD   (1u << 3)
 #define C0_TEXTURE     (1u << 4)
+#define C0_JITTER      (1u << 5)
+#define C0_DITHER      (1u << 6)
+#define C0_DITHER_FF   (1u << 7)
 #define C0_XPARENT     (1u << 8)
 #define C0_GOURAUD     (1u << 9)
 #define C0_LIGHT       (1u << 10)
@@ -238,6 +251,57 @@ dst_pack(int fmt, int r, int g, int b)
     }
 }
 
+/* Texture data dithering (XR300 bit 6): the texel's colour, after lighting
+   and fog, is rounded to the destination's depth with a threshold that
+   changes from pixel to pixel instead of being truncated. Random mode
+   (bit 7 clear, what Alliance's driver sets for D3DRENDERSTATE_DITHERENABLE)
+   takes the threshold from a hash of the pixel's position, standing in for
+   the chip's undocumented generator; feed-forward mode (bit 7) carries
+   each pixel's rounding error on to the next pixel of the span. */
+static int
+dst_steps(int fmt, int c)
+{
+    switch (fmt) {
+        case 4:
+            return 8;
+        case 5:
+            return (c == 1) ? 4 : 8;
+        case 3:
+            return (c == 2) ? 64 : 32;
+        default:
+            return 1;
+    }
+}
+
+static void
+dither_rgb(int fmt, int ff, int x, int y, int *rgb, int *err)
+{
+    uint32_t h = ((uint32_t) x * 0x9e3779b1u) ^ ((uint32_t) y * 0x85ebca77u);
+
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12;
+    for (int c = 0; c < 3; c++) {
+        const int step = dst_steps(fmt, c);
+        int       v;
+
+        if (step == 1)
+            continue;
+        if (ff) {
+            int q;
+
+            v      = rgb[c] + err[c];
+            v      = (v < 0) ? 0 : ((v > 255) ? 255 : v);
+            q      = MIN((v + step / 2) & ~(step - 1), 255 & ~(step - 1));
+            err[c] = v - q;
+            rgb[c] = q;
+        } else {
+            v      = rgb[c] + (int) ((h >> (c * 8)) & 0xff) * step / 256;
+            rgb[c] = (v > 255) ? 255 : v;
+        }
+    }
+}
+
 /* ------------------------------------------------------------------------- */
 /* Texture                                                                   */
 /* ------------------------------------------------------------------------- */
@@ -259,15 +323,16 @@ tex_coord(const pm3d_t *p3d, double t, int n)
 
 /* The texel at (s, t), in texture widths and heights (U and V after the
    texture scale registers): its colour, alpha and, for the indexed formats,
-   the index; returns 0 when texel transparency drops it. */
+   the index; returns 0 when texel transparency drops it. jx/jy move the
+   sample by that many texels (address jitter). */
 static int
-tex_fetch(const pm3d_t *p3d, double s, double t, int *r, int *g, int *b, int *a, int *index)
+tex_fetch(const pm3d_t *p3d, double s, double t, double jx, double jy, int *r, int *g, int *b, int *a, int *index)
 {
     const uint16_t fmt  = r16(p3d, R_TEX_FMT);
     const int      w    = 8 << MIN((fmt >> 5) & 7, 5);
     const int      h    = 8 << MIN((fmt >> 8) & 7, 5);
-    const int      x    = tex_coord(p3d, s * w, w);
-    const int      y    = tex_coord(p3d, t * h, h);
+    const int      x    = tex_coord(p3d, s * w + jx, w);
+    const int      y    = tex_coord(p3d, t * h + jy, h);
     const uint32_t base = r32(p3d, R_TEX_BASE) & 0xffffff;
     const uint32_t key  = r32(p3d, R_XPARENT) & 0xffffff;
     uint32_t       texel;
@@ -492,7 +557,8 @@ pm3d_triangle(pm3d_t *p3d, int check)
     }
 
     for (int y = y0; y < y1; y++) {
-        const double py = y + 0.5;
+        const double py     = y + 0.5;
+        int          err[3] = { 0, 0, 0 }; /* feed-forward dither, per span */
 
         for (int x = x0; x < x1; x++) {
             const double px = x + 0.5;
@@ -543,7 +609,16 @@ pm3d_triangle(pm3d_t *p3d, int check)
                     s /= w;
                     t /= w;
                 }
-                if (!tex_fetch(p3d, s, t, &r, &g, &b, &a, &index))
+                /* Address jitter (XR300 bit 5; Alliance's driver sets it
+                   for linear filtering, the chip having no bilinear
+                   unit): each pixel of a 2x2 block samples a quarter of a
+                   texel away in its own direction, so neighbouring pixels
+                   mix neighbouring texels. The chip's pattern is not
+                   known; this one is ours. */
+                static const double jit[4][2] = { { -0.25, -0.25 }, { 0.25, 0.25 }, { 0.25, -0.25 }, { -0.25, 0.25 } };
+                const int           j        = (c0 & C0_JITTER) ? (((y & 1) << 1) | (x & 1)) : -1;
+
+                if (!tex_fetch(p3d, s, t, (j >= 0) ? jit[j][0] : 0.0, (j >= 0) ? jit[j][1] : 0.0, &r, &g, &b, &a, &index))
                     continue;
                 if (!((c1 & C1_SRC_ALPHA) && (p3d->regs[R_TEX_FMT] & 0x08)))
                     a = 0xff;
@@ -584,6 +659,14 @@ pm3d_triangle(pm3d_t *p3d, int check)
                     r = (r * a + dr * (255 - a)) / 255;
                     g = (g * a + dg * (255 - a)) / 255;
                     b = (b * a + db * (255 - a)) / 255;
+                }
+                if (textured && (c0 & C0_DITHER) && (index < 0)) {
+                    int rgb[3] = { r, g, b };
+
+                    dither_rgb(fmt, !!(c0 & C0_DITHER_FF), x, y, rgb, err);
+                    r = rgb[0];
+                    g = rgb[1];
+                    b = rgb[2];
                 }
                 /* An 8-bit indexed destination takes a texel's index as it
                    is. */
