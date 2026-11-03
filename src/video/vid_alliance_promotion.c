@@ -47,6 +47,7 @@
 #include <beige/plat_unused.h>
 #include <beige/debug_cmd.h>
 #include <beige/vid_voodoo_rush.h>
+#include <beige/vid_alliance_3d.h>
 
 #define BIOS_PM6410_PCPARTNER "roms/video/alliance/pcpartner_pm6410.bin"
 #define BIOS_AT3D_STINGRAY_230 "roms/video/alliance/at3d/hercules_stingray128_3d_v2.30.00-b27.bin"
@@ -105,6 +106,19 @@ typedef struct pm_t {
     int            tile_frame; /* the buffer the tile sequence shows */
     int            desktop_swap; /* XR1FC bit 21: 0 idle, 1 waiting for vsync, 2 done */
     uint32_t       vsyncs;
+
+    /* The AT3D's own 3D engine (vid_alliance_3d.c; NULL on the 6410/6422
+       and on a Voodoo Rush board, whose AT25 has none). */
+    pm3d_t *p3d;
+
+    /* The AT3D's secondary palette (32 entries, gamma
+       correction; 3C7-3C9 reach it with XRE0 bit 5) and its host access. */
+    uint32_t sec_pal[32];
+    uint8_t  sec_widx;
+    uint8_t  sec_ridx;
+    uint8_t  sec_wcomp;
+    uint8_t  sec_rcomp;
+    uint8_t  sec_rgb[3];
 
     uint8_t sr[0x40]; /* SR08 and up */
     uint8_t cr[0x40]; /* CR19 and up */
@@ -951,6 +965,50 @@ pm_yuv_rgb(int y, int u, int v)
            pm_clamp8((c + 516 * d + 128) >> 8);
 }
 
+static int pm_ext_bpp(pm_t *pm);
+
+/* Colour correction (XRE0, AT3D): 1 looks each channel up in
+   the primary palette, 2 its five high-order bits in the secondary one. */
+static uint32_t
+pm_correct(const pm_t *pm, int mode, uint32_t c)
+{
+    const uint32_t *pal = pm->svga.pallook;
+
+    switch (mode) {
+        case 1:
+            return (pal[(c >> 16) & 0xff] & 0xff0000) | (pal[(c >> 8) & 0xff] & 0x00ff00) | (pal[c & 0xff] & 0x0000ff);
+        case 2:
+            return (pm->sec_pal[(c >> 19) & 0x1f] & 0xff0000) | (pm->sec_pal[(c >> 11) & 0x1f] & 0x00ff00) |
+                   (pm->sec_pal[(c >> 3) & 0x1f] & 0x0000ff);
+        default:
+            return c;
+    }
+}
+
+/* The desktop's correction in the high-colour modes, after each line the
+   renderer drew (the 8-bit modes go through the palette anyway). */
+static void
+pm_correct_line(svga_t *svga, uint32_t memaddr)
+{
+    pm_t     *pm   = (pm_t *) svga->priv;
+    const int mode = pm->xr[0xe0] & 0x03;
+    uint32_t *p;
+
+    if (!mode || (mode == 3) || (pm_ext_bpp(pm) <= 8))
+        return;
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+    /* Only a line the renderer drew again (its own test). */
+    if (!svga->changedvram[(memaddr & svga->vram_display_mask) >> 12] &&
+        !svga->changedvram[((memaddr & svga->vram_display_mask) >> 12) + 1] && !svga->fullchange)
+        return;
+
+    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    for (int x = 0; x < svga->hdisp; x++)
+        p[x] = pm_correct(pm, mode, p[x]);
+}
+
 static uint32_t
 pm_overlay_pixel(pm_t *pm, uint16_t ctl, uint32_t line, int sx)
 {
@@ -1108,7 +1166,7 @@ pm_overlay_draw_v2(svga_t *svga, pm_t *pm, uint32_t *p)
                         c2 = pm_blend(c2, pm_overlay_pixel(pm, ctl, line2, sx2), fx);
                     c = pm_blend(c, c2, fy);
                 }
-                p[x] = c;
+                p[x] = pm_correct(pm, (pm->xr[0xe0] >> 2) & 0x03, c);
             }
         }
 next:
@@ -1303,6 +1361,9 @@ pm_xr_read(pm_t *pm, uint32_t addr)
                it here). The BIOS writes a VL-bus address of its choosing. */
             ret = pm->pci_regs[0x10 + (addr & 3)];
             break;
+        case PM3D_REG_BASE ... PM3D_REG_END - 1:
+            ret = pm->p3d ? pm3d_read(pm->p3d, addr) : pm->xr[addr];
+            break;
         case 0x194 ... 0x195:
             /* The XR I/O window's base (6422): PCI BAR 1. The BIOS copies it
                into SR1E/SR1F. */
@@ -1330,6 +1391,10 @@ pm_xr_write(pm_t *pm, uint32_t addr, uint8_t val)
         return;
     if ((addr == 0x42) && (pm->chip < PM_AT3D))
         val &= ~0x01;
+    if (pm->p3d && (addr >= PM3D_REG_BASE) && (addr < PM3D_REG_END)) {
+        pm3d_write(pm->p3d, addr, val);
+        return;
+    }
     const uint8_t old = pm->xr[addr];
     pm->xr[addr]      = val;
 
@@ -1368,6 +1433,15 @@ pm_xr_write(pm_t *pm, uint32_t addr, uint8_t val)
         case 0xc0:
         case 0xc1:
             pm_update_banks(pm);
+            break;
+        case 0xe0:
+            /* Host RAM data width (bit 4): 8-bit palette data. The
+               correction bits take effect from the next frame drawn. */
+            if (pm->chip >= PM_AT3D) {
+                svga_set_ramdac_type(&pm->svga, (val & 0x10) ? RAMDAC_8BIT : RAMDAC_6BIT);
+                if ((old ^ val) & 0x0f)
+                    pm->svga.fullchange = pm->svga.monitor->mon_changeframecount;
+            }
             break;
         case 0xd0:
             /* DDC: bits 5/6 drive SCL/SDA with the levels in bits 3/4;
@@ -1422,6 +1496,8 @@ pm_xr_access_done(pm_t *pm)
         pm->qs_written  = 0;
         pm_blt_start(pm);
     }
+    if (pm->p3d)
+        pm3d_access_done(pm->p3d);
 }
 
 /* The 6422's XR I/O window: four ports at SR1F:SR1E, SR1D the dword index. */
@@ -1540,7 +1616,8 @@ static uint8_t pm_in(uint16_t addr, void *priv);
    Voodoo Rush board the 3D chip's registers and texture memory at 4 MB.
    Returns 1 and the XR offset, 2 for a VGA port, 3 for the blit port, 0 for
    video memory (*off the video memory address), 4 for the 3D chip (*off
-   its PUMA address), -1 for nothing. */
+   its PUMA address), 5 for the AT3D's texture look-up table, -1 for
+   nothing. */
 static int
 pm_at3d_decode(pm_t *pm, uint32_t addr, uint32_t *off)
 {
@@ -1548,6 +1625,12 @@ pm_at3d_decode(pm_t *pm, uint32_t addr, uint32_t *off)
     if ((addr >= 0xffec00) && (addr < 0xfff000)) {
         *off = addr - 0xffec00;
         return 1;
+    }
+    /* The texture look-up table at FFF400h, after the VGA ports' 1 KB
+       (Alliance's Direct3D driver loads palettes there). */
+    if (pm->p3d && (addr >= 0xfff400) && (addr < 0xfff800)) {
+        *off = addr - 0xfff400;
+        return 5;
     }
     if (addr >= 0xfff000) {
         *off = addr & 0x3ff;
@@ -1612,6 +1695,8 @@ pm_lfb_readb(uint32_t addr, void *priv)
                 return (off < pm->vram_size) ? svga->vram[off] : 0xff;
             case 4:
                 return voodoo_rush_readl(pm->rush, off & ~3, !!(svga->cgastat & 0x08)) >> ((off & 3) << 3);
+            case 5:
+                return pm3d_tlut_read(pm->p3d, off);
             default:
                 return 0xff;
         }
@@ -1686,6 +1771,9 @@ pm_lfb_write_raw(uint32_t addr, uint8_t val, void *priv)
                     svga->vram[off]               = val;
                     svga->changedvram[off >> 12] = svga->monitor->mon_changeframecount;
                 }
+                return;
+            case 5:
+                pm3d_tlut_write(pm->p3d, off, val);
                 return;
             case 4:
                 /* The 3D chip decodes no byte or word writes. */
@@ -1826,6 +1914,48 @@ pm_sr_present(pm_t *pm, uint8_t idx)
     return 1;
 }
 
+/* The secondary palette's host access (XRE0 bit 5): 3C7/3C8 the read/write
+   index, 3C9 red, green, blue in turn, 6 or 8 bits wide as XRE0 bit 4 says. */
+static void
+pm_sec_pal_out(pm_t *pm, uint16_t addr, uint8_t val)
+{
+    switch (addr) {
+        case 0x3c7:
+            pm->sec_ridx  = val;
+            pm->sec_rcomp = 0;
+            break;
+        case 0x3c8:
+            pm->sec_widx  = val;
+            pm->sec_wcomp = 0;
+            break;
+        default:
+            if (!(pm->xr[0xe0] & 0x10))
+                val = ((val & 0x3f) << 2) | ((val & 0x30) >> 4);
+            pm->sec_rgb[pm->sec_wcomp++] = val;
+            if (pm->sec_wcomp == 3) {
+                pm->sec_pal[pm->sec_widx & 0x1f] = (pm->sec_rgb[0] << 16) | (pm->sec_rgb[1] << 8) | pm->sec_rgb[2];
+                pm->sec_widx++;
+                pm->sec_wcomp = 0;
+                pm->svga.fullchange = pm->svga.monitor->mon_changeframecount;
+            }
+            break;
+    }
+}
+
+static uint8_t
+pm_sec_pal_in(pm_t *pm)
+{
+    uint8_t ret = pm->sec_pal[pm->sec_ridx & 0x1f] >> (16 - (pm->sec_rcomp << 3));
+
+    if (!(pm->xr[0xe0] & 0x10))
+        ret >>= 2;
+    if (++pm->sec_rcomp == 3) {
+        pm->sec_ridx++;
+        pm->sec_rcomp = 0;
+    }
+    return ret;
+}
+
 static void
 pm_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -1881,6 +2011,10 @@ pm_out(uint16_t addr, uint8_t val, void *priv)
                 att498_ramdac_out(addr, 0, val, pm->ramdac, svga);
                 return;
             }
+            if ((pm->chip >= PM_AT3D) && (pm->xr[0xe0] & 0x20) && (addr != 0x3c6)) {
+                pm_sec_pal_out(pm, addr, val);
+                return;
+            }
             break;
 
         case 0x3cf:
@@ -1915,6 +2049,14 @@ pm_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
                 val = (svga->crtc[7] & ~0x10) | (val & 0x10);
+            /* Autoreset (CR1E bit 0 clear): a write to CR00 puts XRE0 back
+               to its default, the 6-bit palette without correction. The
+               other registers the manual lists stay as they are here. */
+            if ((svga->crtcreg == 0x00) && (pm->chip >= PM_AT3D) && !(pm->cr[0x1e] & 0x01) && pm->xr[0xe0]) {
+                pm->xr[0xe0] = 0x00;
+                svga_set_ramdac_type(svga, RAMDAC_6BIT);
+                svga->fullchange = svga->monitor->mon_changeframecount;
+            }
             old                       = svga->crtc[svga->crtcreg];
             svga->crtc[svga->crtcreg] = val;
             if (old != val) {
@@ -1975,6 +2117,8 @@ pm_in(uint16_t addr, void *priv)
         case 0x3c9:
             if (pm->ramdac)
                 return att498_ramdac_in(addr, 0, pm->ramdac, svga);
+            if ((pm->chip >= PM_AT3D) && (pm->xr[0xe0] & 0x20) && (addr == 0x3c9))
+                return pm_sec_pal_in(pm);
             break;
 
         case 0x3cf:
@@ -2270,6 +2414,13 @@ pm_debug_hook(const char *args)
               pm->desktop_swap, pm->vsyncs);
         return;
     }
+    if (!strncmp(args, "3d", 2)) {
+        if (pm->p3d)
+            pm3d_debug(pm->p3d, args + 2);
+        else
+            pclog("PM: no 3D engine on this card\n");
+        return;
+    }
 
     n = 0;
     for (int i = 0x08; i < 0x30; i++)
@@ -2346,6 +2497,10 @@ pm_reset_state(pm_t *pm)
     pm->xr[XR_PIN_IFACE] = 0x01; /* PCI bus */
     pm->tile_frame       = 0;
     pm->desktop_swap     = 0;
+    pm->sec_wcomp        = 0;
+    pm->sec_rcomp        = 0;
+    if (pm->chip >= PM_AT3D)
+        svga_set_ramdac_type(&pm->svga, RAMDAC_6BIT);
     pm_update_banks(pm);
     /* The BIOS sizes memory before its first mode set and needs writes to
        land: start with all bits of the bit mask enabled. */
@@ -2418,10 +2573,13 @@ pm_init(const device_t *info)
         pm->rush   = voodoo_rush_init(svga->vram, pm->vram_mask, svga->changedvram,
                                       device_get_config_int("texture_memory"));
         svga->vsync_callback = pm_vsync_callback;
-    }
+    } else if (pm->chip == PM_AT3D)
+        pm->p3d = pm3d_init(svga, pm->vram_mask);
     svga->translate_address = pm_translate_address;
     svga->hwcursor_draw     = pm_hwcursor_draw;
     svga->overlay_draw      = pm_overlay_draw;
+    if ((pm->chip >= PM_AT3D) && !pm->ramdac)
+        svga->dac_render_post = pm_correct_line;
 
     mem_mapping_add(&pm->lfb_mapping, 0, 0,
                     pm_lfb_readb, pm_lfb_readw, pm_lfb_readl,
@@ -2468,6 +2626,8 @@ pm_reset(void *priv)
     pm_reset_state(pm);
     if (pm->rush)
         voodoo_rush_reset(pm->rush);
+    if (pm->p3d)
+        pm3d_reset(pm->p3d);
     pm->pci_regs[PCI_REG_COMMAND] = PCI_COMMAND_IO | PCI_COMMAND_MEM;
     pm_recalc_mappings(pm);
     mem_mapping_disable(&pm->bios_rom.mapping);
@@ -2492,6 +2652,8 @@ pm_close(void *priv)
     /* The 3D chip's threads render into video memory: stop them first. */
     if (pm->rush)
         voodoo_rush_close(pm->rush);
+    if (pm->p3d)
+        pm3d_close(pm->p3d);
     ddc_close(pm->ddc);
     i2c_gpio_close(pm->i2c);
     svga_close(&pm->svga);
