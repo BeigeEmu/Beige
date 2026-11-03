@@ -24,6 +24,14 @@
  *          (https://github.com/ES40-Emu/es40, src/graphics/Permedia2.cpp,
  *          Copyright (C) 2026 gdwnldsKSC, BSD-1-Clause).
  *
+ *          Video streams unit: Stream A capture from a video decoder and
+ *          Stream B output to a TV encoder, with their buffers, windows,
+ *          scaling and interrupts; both serial buses' monitors. A board
+ *          can have the decoder and encoder of the Voodoo3 3500 TV
+ *          (option "vivo"), the decoder seeing Beige's video input
+ *          source; by default the bus is empty and the streams are never
+ *          clocked, as on the boards emulated.
+ *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *
  *          Copyright 2026 Marcos Alves.
@@ -50,6 +58,8 @@
 #include <beige/vid_svga_render.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
+#include <beige/vid_vinput.h>
+#include <beige/vid_tv_i2c.h>
 #include <beige/plat_unused.h>
 #include <beige/debug_cmd.h>
 
@@ -123,6 +133,66 @@ enum {
 #define P2_I2C_CLK_IN    0x02
 #define P2_I2C_DATA_OUT  0x04
 #define P2_I2C_CLK_OUT   0x08
+/* The bus monitor: what the bus did, for a second master. */
+#define P2_I2C_LATCHED   0x10
+#define P2_I2C_VALID     0x20 /* LatchedData holds a bit; write 1 to clear. */
+#define P2_I2C_START     0x40 /* Passed through a start; write 1 to clear. */
+#define P2_I2C_STOP      0x80 /* Passed through a stop; write 1 to clear. */
+#define P2_I2C_WAIT      0x100
+
+/* Video streams unit: 5000h-57FFh the GP bus, 5800h-5FFFh its registers.
+   Stream A (5900h) takes digital video in, Stream B (5A00h) sends it out;
+   both are slaves of the external chips' timing. */
+#define P2_VS_CONFIG 0x5800
+#define P2_VS_STATUS 0x5808
+#define P2_VSA_BASE  0x5900
+#define P2_VSB_BASE  0x5a00
+
+/* A stream's registers, from its base. The VBI set is the video set + 50h. */
+#define VS_CONTROL     0x00
+#define VS_INTERRUPT   0x08
+#define VS_CURRENT     0x10
+#define VS_HOST        0x18
+#define VS_INDEX       0x20
+#define VS_ADDRESS     0x28 /* 0-2, 8 bytes apart */
+#define VS_STRIDE      0x40
+#define VS_START_LINE  0x48
+#define VS_END_LINE    0x50
+#define VS_START_DATA  0x58
+#define VS_END_DATA    0x60
+#define VS_VBI         0x50
+#define VS_FIFO        0xb8
+
+/* VSConfiguration. */
+#define VSCFG_UNIT_MODE     0x00000007
+#define VSCFG_USE_FIELD_A   0x00001000
+#define VSCFG_VACTIVE_VBI_A 0x00008000
+#define VSCFG_INTERLACE_A   0x00010000
+#define VSCFG_REVERSE_A     0x00020000
+#define VSCFG_USE_FIELD_B   0x00200000
+#define VSCFG_VACTIVE_VBI_B 0x01000000
+#define VSCFG_INTERLACE_B   0x02000000
+#define VSCFG_DOUBLE_EDGE_B 0x10000000
+
+/* VSAControl / VSBControl. */
+#define VSC_VIDEO   0x0001
+#define VSC_VBI     0x0002
+#define VSC_TRIPLE  0x0004
+#define VSAC_MIRROR_X 0x0080
+#define VSAC_MIRROR_Y 0x0100
+#define VSAC_COMBINE  0x0800
+#define VSAC_LOCK     0x1000
+#define VSBC_COMBINE  0x0008
+#define VSBC_RGB      0x0800
+#define VSBC_LOCK     0x2000
+
+/* The decoder and encoder of a video in/out board (the Voodoo3 3500 TV's
+   pair): an ITU-R BT.601 field, VRef at its first line, active video (and
+   VActive) from line 22 (NTSC) or 24 (PAL). */
+#define P2_VS_ACTIVE_NTSC 22
+#define P2_VS_ACTIVE_PAL  24
+#define P2_TV_WIDTH       720
+#define P2_TV_HEIGHT      576
 
 #define VC_ENABLE      0x00000001
 #define VC_LINE_DOUBLE 0x00000004
@@ -135,6 +205,10 @@ enum {
 #define INT_SCANLINE 0x20
 #define INT_TEX_INVALID 0x40
 #define INT_BYPASS_DMA  0x80
+#define INT_VS_B        0x100
+#define INT_VS_A        0x200
+#define INT_VS_SERIAL   0x400
+#define INT_DDC         0x800
 
 /* TVP4020 indexed registers. */
 #define TVP_CURSOR_CONTROL 0x06
@@ -206,6 +280,20 @@ typedef struct p2_raster_t {
     int      rel_offset; /* Last: kept from one primitive to the next. */
 } p2_raster_t;
 
+/* A video stream's timing, as its external chip clocks it. */
+typedef struct p2_vs_stream_t {
+    pc_timer_t timer;
+    int        running; /* The unit mode has the stream out of reset. */
+    int        pal;
+    double     line_period; /* microseconds */
+    int        line;        /* Of the field, from VRef. */
+    int        field;       /* 0 field one, 1 field two. */
+    int        width;       /* Active pixels a line. */
+    int        height;      /* Active (VActive) lines a field. */
+    int        rows[2];     /* Video and VBI lines met this field. */
+    int        vrows;       /* Video rows the field stores (MirrorY). */
+} p2_vs_stream_t;
+
 typedef struct p2_t {
     svga_t svga;
 
@@ -261,7 +349,18 @@ typedef struct p2_t {
 
     void *i2c_ddc; /* DisplayData: the monitor's EDID. */
     void *ddc;
-    void *i2c_vs;  /* VSSerialBusControl: nothing on it. */
+    void *i2c_vs;  /* VSSerialBusControl: the video in/out board's chips, if any. */
+    uint8_t bus_lines[2]; /* Monitor: SCL (bit 1) and SDA (bit 0) of DDC, VS. */
+
+    /* Video streams unit. */
+    int            vivo;    /* A video in/out board: decoder and encoder fitted. */
+    void          *saa7114; /* Its decoder (Stream A) and encoder (Stream B). */
+    void          *bt869;
+    vinput_t      *vin;     /* What the decoder digitizes (NULL: no signal). */
+    p2_vs_stream_t vsa;
+    p2_vs_stream_t vsb;
+    uint8_t        vs_line[2048 * 2];
+    uint32_t      *tv_frame; /* What Stream B sent the encoder (debug "dev p2 tv"). */
 
     /* TVP4020 RAMDAC. */
     uint8_t  dac_index;
@@ -340,6 +439,7 @@ static void     p2_out_space(p2_t *p2);
 static void     p2_vtg_write(p2_t *p2, int idx, uint32_t val);
 static int      p2_gp_stalled(p2_t *p2);
 static int      p2_lb_upload_cmd(p2_t *p2, uint32_t command);
+static void     p2_vs_rom_access(p2_t *p2);
 
 /* ------------------------------------------------------------------------- */
 /* Interrupts                                                                */
@@ -1182,6 +1282,34 @@ p2_ap_rom(const p2_t *p2, int n)
     return (p2->aperture[n] & 0x200) && (p2->bios_rom.rom != NULL);
 }
 
+/* The expansion ROM BAR: a ROM access, as through an aperture. */
+static uint8_t
+p2_exp_rom_readb(uint32_t addr, void *priv)
+{
+    p2_t *p2 = (p2_t *) priv;
+
+    p2_vs_rom_access(p2);
+    return rom_read(addr, &p2->bios_rom);
+}
+
+static uint16_t
+p2_exp_rom_readw(uint32_t addr, void *priv)
+{
+    p2_t *p2 = (p2_t *) priv;
+
+    p2_vs_rom_access(p2);
+    return rom_readw(addr, &p2->bios_rom);
+}
+
+static uint32_t
+p2_exp_rom_readl(uint32_t addr, void *priv)
+{
+    p2_t *p2 = (p2_t *) priv;
+
+    p2_vs_rom_access(p2);
+    return rom_readl(addr, &p2->bios_rom);
+}
+
 static uint8_t
 p2_ap_rom_readb(const p2_t *p2, uint32_t addr)
 {
@@ -1229,6 +1357,7 @@ p2_ap_read(p2_t *p2, int n, uint32_t addr, int size)
         }
     }
 
+    p2_vs_rom_access(p2);
     for (int i = 0; i < size; i++)
         ret |= (uint32_t) p2_ap_rom_readb(p2, addr + i) << (i << 3);
     return ret;
@@ -1256,6 +1385,7 @@ p2_ap_write(p2_t *p2, int n, uint32_t addr, uint32_t val, int size)
         return;
     }
 
+    p2_vs_rom_access(p2);
     for (int i = 0; i < size; i++)
         p2_ap_rom_writeb(p2, addr + i, val >> (i << 3));
 }
@@ -1539,10 +1669,37 @@ p2_dma_run(p2_t *p2)
         p2_raise_int(p2, INT_DMA);
 }
 
-static void
-p2_i2c_write(void *i2c, uint32_t val)
+/* A write to DisplayData (bus 0, the DDC) or VSSerialBusControl (bus 1):
+   DataOut/ClkOut drive the lines, and the bus monitor records what the bus
+   then did -- a start (which raises the bus's interrupt), a stop, and the
+   data bit at each rising clock. Its status bits clear by writing 1; Wait
+   (and the DDC's monitor ID bits) are kept. */
+static uint32_t
+p2_i2c_write(p2_t *p2, int bus, uint32_t old, uint32_t val)
 {
+    void          *i2c    = bus ? p2->i2c_vs : p2->i2c_ddc;
+    const uint32_t keep   = bus ? P2_I2C_WAIT : 0xe300; /* DDC: also UseMonitorID, MonitorIDOut */
+    const uint32_t status = P2_I2C_VALID | P2_I2C_START | P2_I2C_STOP;
+    const uint8_t  prev   = p2->bus_lines[bus];
+    uint32_t       reg;
+    uint8_t        lines;
+
+    reg = (old & (P2_I2C_LATCHED | status)) & ~(val & status);
+    reg |= val & (P2_I2C_CLK_OUT | P2_I2C_DATA_OUT | keep);
     i2c_gpio_set(i2c, !!(val & P2_I2C_CLK_OUT), !!(val & P2_I2C_DATA_OUT));
+
+    lines = (i2c_gpio_get_scl(i2c) ? 2 : 0) | (i2c_gpio_get_sda(i2c) ? 1 : 0);
+    if ((lines & 2) && (prev & 2)) {
+        if ((prev & 1) && !(lines & 1)) {
+            reg |= P2_I2C_START;
+            p2_raise_int(p2, bus ? INT_VS_SERIAL : INT_DDC);
+        } else if (!(prev & 1) && (lines & 1))
+            reg |= P2_I2C_STOP;
+    } else if ((lines & 2) && !(prev & 2))
+        reg = (reg & ~P2_I2C_LATCHED) | ((lines & 1) ? P2_I2C_LATCHED : 0) | P2_I2C_VALID;
+    p2->bus_lines[bus] = lines;
+
+    return reg;
 }
 
 static uint32_t
@@ -1560,10 +1717,545 @@ p2_i2c_read(void *i2c, uint32_t val)
 static void
 p2_i2c_reset(p2_t *p2)
 {
-    p2->vtg[VTG_DISPLAY_DATA]                    = P2_I2C_CLK_OUT | P2_I2C_DATA_OUT;
-    p2->vs_regs[(P2_VS_SERIAL_BUS & 0xfff) >> 2] = P2_I2C_CLK_OUT | P2_I2C_DATA_OUT;
-    p2_i2c_write(p2->i2c_ddc, p2->vtg[VTG_DISPLAY_DATA]);
-    p2_i2c_write(p2->i2c_vs, p2->vs_regs[(P2_VS_SERIAL_BUS & 0xfff) >> 2]);
+    p2->bus_lines[0] = p2->bus_lines[1] = 3;
+    p2->vtg[VTG_DISPLAY_DATA] = p2_i2c_write(p2, 0, 0, P2_I2C_CLK_OUT | P2_I2C_DATA_OUT);
+    p2->vs_regs[(P2_VS_SERIAL_BUS & 0xfff) >> 2] = p2_i2c_write(p2, 1, 0, P2_I2C_CLK_OUT | P2_I2C_DATA_OUT);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Video streams unit                                                        */
+/* ------------------------------------------------------------------------- */
+
+static uint32_t p2_yuv_to_rgb(uint32_t c);
+static void     p2_unpack(uint32_t v, int fmt, int rgb, int shift_color, int shift_alpha, uint32_t c[4]);
+
+#define VSR(p2, a) ((p2)->vs_regs[((a) & 0xfff) >> 2])
+
+static int
+p2_vs_unit_mode(const p2_t *p2)
+{
+    const int mode = VSR(p2, P2_VS_CONFIG) & VSCFG_UNIT_MODE;
+
+    return (mode > 4) ? 0 : mode; /* 5-7: mode 0 */
+}
+
+/* Stream A runs in modes 1 (with the GP bus), 3 and 4 (16 bits wide);
+   Stream B in modes 2 (16 bits wide) and 3. Otherwise it is held in
+   reset. */
+static int
+p2_vs_enabled(const p2_t *p2, int b)
+{
+    const int mode = p2_vs_unit_mode(p2);
+
+    return b ? ((mode == 2) || (mode == 3)) : ((mode == 1) || (mode == 3) || (mode == 4));
+}
+
+static void
+p2_vs_vram_write(p2_t *p2, uint32_t addr, const uint8_t *src, int n)
+{
+    for (int i = 0; i < n; i++) {
+        const uint32_t a = (addr + i) & p2->vram_mask;
+
+        p2->svga.vram[a] = src[i];
+        p2_vram_changed(p2, a);
+    }
+}
+
+/* The address of a stream's buffer row: the base and stride registers count
+   64-bit words. */
+static uint32_t
+p2_vs_row_addr(const p2_t *p2, uint32_t base, int kind, int row)
+{
+    const uint32_t idx  = VSR(p2, base + kind + VS_INDEX) & 3;
+    const uint32_t addr = (VSR(p2, base + kind + VS_ADDRESS + 8 * MIN(idx, 2)) & 0xfffff) << 3;
+
+    return addr + (uint32_t) row * ((VSR(p2, base + kind + VS_STRIDE) & 0xfffff) << 3);
+}
+
+/* After a frame the stream moves to its next buffer, but never onto the one
+   the host holds -- or, locked to the other stream, the one that stream is
+   using. */
+static void
+p2_vs_next_buffer(p2_t *p2, uint32_t base, int kind, int lock)
+{
+    const uint32_t ctl   = VSR(p2, base + VS_CONTROL);
+    const uint32_t nbuf  = (ctl & VSC_TRIPLE) ? 3 : 2;
+    const uint32_t other = (base == P2_VSA_BASE) ? P2_VSB_BASE : P2_VSA_BASE;
+    const uint32_t limit = lock ? VSR(p2, other + kind + VS_INDEX) : VSR(p2, base + kind + VS_HOST);
+    const uint32_t next  = ((VSR(p2, base + kind + VS_INDEX) & 3) + 1) % nbuf;
+
+    if (next != (limit & 3))
+        VSR(p2, base + kind + VS_INDEX) = next;
+}
+
+/* VSStatus FieldOne0-2: the last three fields, newest in bit 0. */
+static void
+p2_vs_field_status(p2_t *p2, int b, int field_one)
+{
+    const int      shift = b ? 17 : 9;
+    const uint32_t mask  = 7 << shift;
+    uint32_t       st    = VSR(p2, P2_VS_STATUS);
+    uint32_t       f     = (st & mask) >> shift;
+
+    f  = ((f << 1) | !!field_one) & 7;
+    st = (st & ~mask) | (f << shift);
+    VSR(p2, P2_VS_STATUS) = st;
+}
+
+/* Lines of a field: NTSC 263 + 262, PAL 313 + 312. */
+static int
+p2_vs_field_lines(const p2_vs_stream_t *s)
+{
+    return (s->pal ? 313 : 263) - s->field;
+}
+
+static int
+p2_vs_active_first(const p2_vs_stream_t *s)
+{
+    return s->pal ? P2_VS_ACTIVE_PAL : P2_VS_ACTIVE_NTSC;
+}
+
+static int
+p2_vs_line_active(const p2_vs_stream_t *s, int line)
+{
+    const int first = p2_vs_active_first(s);
+
+    return (line >= first) && (line < (first + s->height));
+}
+
+/* A line is VBI data when it is in the VBI window; the video window then
+   does not see it. */
+static int
+p2_vs_line_is_vbi(const p2_t *p2, uint32_t base, int line)
+{
+    return (line >= (int) (VSR(p2, base + VS_VBI + VS_START_LINE) & 0x7ff)) &&
+           (line < (int) (VSR(p2, base + VS_VBI + VS_END_LINE) & 0x7ff));
+}
+
+static int
+p2_vs_line_is_video(const p2_t *p2, uint32_t base, const p2_vs_stream_t *s, int line)
+{
+    return p2_vs_line_active(s, line) && !p2_vs_line_is_vbi(p2, base, line) &&
+           (line >= (int) (VSR(p2, base + VS_START_LINE) & 0x7ff)) &&
+           (line < (int) (VSR(p2, base + VS_END_LINE) & 0x7ff));
+}
+
+/* The bytes of a line's data window. Each clock carries a byte, or two in
+   the 16-bit wide modes; a 4:2:2 pixel pair is 4 bytes. */
+static void
+p2_vs_window(const p2_t *p2, uint32_t base, int kind, int wide, int len, int *start, int *end)
+{
+    const int bpc = wide ? 2 : 1;
+
+    *start = (int) (VSR(p2, base + kind + VS_START_DATA) & 0x7ff) * bpc;
+    *end   = (int) (VSR(p2, base + kind + VS_END_DATA) & 0x7ff) * bpc;
+    *end   = MIN(*end, len) & ~3;
+    *start &= ~3;
+}
+
+/* Stream A: one line of the decoder's field into memory. */
+static void
+p2_vsa_line(p2_t *p2)
+{
+    p2_vs_stream_t *s     = &p2->vsa;
+    const uint32_t  cfg   = VSR(p2, P2_VS_CONFIG);
+    const uint32_t  ctl   = VSR(p2, P2_VSA_BASE + VS_CONTROL);
+    const int       wide  = (p2_vs_unit_mode(p2) == 4);
+    const int       inter = !!(cfg & (VSCFG_INTERLACE_A | VSCFG_USE_FIELD_A));
+    const int       field = inter ? s->field : 0;
+    const int       line  = s->line;
+    const int       act   = p2_vs_line_active(s, line);
+    uint8_t        *buf   = p2->vs_line;
+    uint8_t         out[2048 * 2];
+    int             start;
+    int             end;
+    int             row;
+
+    /* The decoder sends the picture on active lines and black on the rest. */
+    if (act)
+        saa7114_output_line(p2->saa7114, line - p2_vs_active_first(s), s->width, s->height, buf);
+    else {
+        for (int i = 0; i < (s->width * 2); i += 2) {
+            buf[i]     = 0x80;
+            buf[i + 1] = 0x10;
+        }
+    }
+
+    if (p2_vs_line_is_vbi(p2, P2_VSA_BASE, line)) {
+        /* VBI data: neither scaled nor mirrored. */
+        if (!(ctl & VSC_VBI) || (!act && (cfg & VSCFG_VACTIVE_VBI_A)))
+            return;
+        row = s->rows[1]++;
+        if ((ctl & VSAC_COMBINE) && inter)
+            row = (row << 1) + field;
+        p2_vs_window(p2, P2_VSA_BASE, VS_VBI, wide, s->width * 2, &start, &end);
+        if (end > start)
+            p2_vs_vram_write(p2, p2_vs_row_addr(p2, P2_VSA_BASE, VS_VBI, row), &buf[start], end - start);
+        return;
+    }
+
+    if (!(ctl & VSC_VIDEO) || !p2_vs_line_is_video(p2, P2_VSA_BASE, s, line))
+        return;
+    if (inter && ((((ctl >> 9) & 3) == 1 && !field) || (((ctl >> 9) & 3) == 2 && field)))
+        return; /* Discard FieldOne / FieldTwo */
+
+    {
+        const int sx = (ctl >> 3) & 3;
+        const int sy = (ctl >> 5) & 3;
+        const int n  = s->rows[0]++;
+        int       pairs;
+
+        if (n & ((1 << sy) - 1))
+            return; /* Y scaling drops lines. */
+        row = n >> sy;
+        if (ctl & VSAC_MIRROR_Y)
+            row = s->vrows - 1 - row;
+        if ((ctl & VSAC_COMBINE) && inter)
+            row = (row << 1) + ((ctl & VSAC_MIRROR_Y) ? !field : field);
+
+        p2_vs_window(p2, P2_VSA_BASE, 0, wide, s->width * 2, &start, &end);
+        pairs = ((end - start) >> 2) >> sx;
+        for (int i = 0; i < pairs; i++) {
+            /* X scaling averages: Y of the pixels of each output pixel, U and
+               V of the pairs of each output pair. The stored order is YUYV
+               (ReverseDataA takes UYVY in). */
+            const int span = 1 << sx;
+            const int rev  = !!(cfg & VSCFG_REVERSE_A);
+            int       y[2] = { 0, 0 };
+            int       u    = 0;
+            int       v    = 0;
+            const int o    = (ctl & VSAC_MIRROR_X) ? (pairs - 1 - i) : i;
+            uint8_t  *d    = &out[o << 2];
+
+            for (int j = 0; j < span; j++) {
+                const uint8_t *p = &buf[start + ((i * span + j) << 2)];
+
+                /* Pixels 2j and 2j + 1 of the span feed output pixel
+                   (2j) / span and (2j + 1) / span. */
+                y[(j << 1) / span] += p[rev];
+                y[((j << 1) + 1) / span] += p[2 + rev];
+                u += p[!rev];
+                v += p[2 + !rev];
+            }
+            y[0] /= span;
+            y[1] /= span;
+            u /= span;
+            v /= span;
+            if (ctl & VSAC_MIRROR_X) {
+                const int t = y[0];
+
+                y[0] = y[1];
+                y[1] = t;
+            }
+            d[0] = y[0];
+            d[1] = u;
+            d[2] = y[1];
+            d[3] = v;
+        }
+        if (pairs > 0)
+            p2_vs_vram_write(p2, p2_vs_row_addr(p2, P2_VSA_BASE, 0, row), out, pairs << 2);
+    }
+}
+
+/* Stream B: one line of video from memory to the encoder, in any of the
+   stream's colour formats (or YUV 4:2:2), 8, 16 or 32 bits a pixel. A TV is
+   not shown anywhere: the picture is kept for "dev p2 tv". GammaCorrect is
+   kept but not applied (its curve is not known), and VBI lines are read by
+   nothing. */
+static void
+p2_vsb_line(p2_t *p2)
+{
+    p2_vs_stream_t *s     = &p2->vsb;
+    const uint32_t  cfg   = VSR(p2, P2_VS_CONFIG);
+    const uint32_t  ctl   = VSR(p2, P2_VSB_BASE + VS_CONTROL);
+    const int       inter = !!(cfg & (VSCFG_INTERLACE_B | VSCFG_USE_FIELD_B));
+    const int       field = inter ? s->field : 0;
+    const int       line  = s->line;
+    const int       fmt   = (ctl >> 4) & 31;
+    const int       rgb   = !!(ctl & VSBC_RGB);
+    const int       bpp   = 1 << ((ctl >> 9) & 3); /* bytes */
+    /* Clocks a pixel: 4:2:2 or 565 on 8 bits takes two, unless both edges
+       carry data or the port is 16 bits wide (mode 2). */
+    const int cpp = ((p2_vs_unit_mode(p2) == 2) || (cfg & VSCFG_DOUBLE_EDGE_B)) ? 1 : 2;
+    uint32_t  addr;
+    int       first;
+    int       last;
+    int       tv_row;
+    int       row;
+
+    if (p2_vs_line_is_vbi(p2, P2_VSB_BASE, line)) {
+        if ((ctl & VSC_VBI) && (p2_vs_line_active(s, line) || !(cfg & VSCFG_VACTIVE_VBI_B)))
+            s->rows[1]++;
+        return;
+    }
+    if (!(ctl & VSC_VIDEO) || !p2_vs_line_is_video(p2, P2_VSB_BASE, s, line))
+        return;
+
+    row = s->rows[0]++;
+    if ((ctl & VSBC_COMBINE) && inter)
+        row = (row << 1) + field;
+    addr   = p2_vs_row_addr(p2, P2_VSB_BASE, 0, row);
+    tv_row = ((line - p2_vs_active_first(s)) << 1) + s->field;
+    first  = (int) (VSR(p2, P2_VSB_BASE + VS_START_DATA) & 0x7ff) / cpp;
+    last   = MIN((int) (VSR(p2, P2_VSB_BASE + VS_END_DATA) & 0x7ff) / cpp, P2_TV_WIDTH);
+    if (!p2->tv_frame || (tv_row >= P2_TV_HEIGHT))
+        return;
+
+    for (int x = first; x < last; x++) {
+        const int i = x - first;
+        uint32_t  v = 0;
+        uint32_t  c[4];
+
+        for (int b = 0; b < bpp; b++)
+            v |= (uint32_t) p2->svga.vram[(addr + i * bpp + b) & p2->vram_mask] << (b << 3);
+        if (fmt == 19) {
+            /* YUV 4:2:2: Y in each pixel's low byte, U with the even pixel
+               and V with the odd one. */
+            const uint32_t w = p2->svga.vram[(addr + (i ^ 1) * bpp + 1) & p2->vram_mask];
+            const uint32_t u = (i & 1) ? w : ((v >> 8) & 0xff);
+            const uint32_t r = (i & 1) ? ((v >> 8) & 0xff) : w;
+            const uint32_t q = p2_yuv_to_rgb((v & 0xff) | (u << 8) | (r << 16));
+
+            p2->tv_frame[tv_row * P2_TV_WIDTH + x] = ((q & 0xff) << 16) | (q & 0xff00) | ((q >> 16) & 0xff);
+            continue;
+        }
+        if ((fmt == 11) || (fmt == 12)) {
+            /* The Offset formats are 64 above the value. */
+            v = (((v >> ((fmt == 12) ? 8 : 0)) & 0xff) - 64) & 0xff;
+            p2_unpack(v, 11, rgb, 0, 0, c);
+        } else
+            p2_unpack(v, fmt, rgb, 0, 0, c);
+        p2->tv_frame[tv_row * P2_TV_WIDTH + x] = (c[0] << 16) | (c[1] << 8) | c[2];
+    }
+}
+
+static void
+p2_vs_field_start(p2_t *p2, int b)
+{
+    p2_vs_stream_t *s    = b ? &p2->vsb : &p2->vsa;
+    const uint32_t  base = b ? P2_VSB_BASE : P2_VSA_BASE;
+    const uint32_t  ctl  = VSR(p2, base + VS_CONTROL);
+    const int       inter = !!(VSR(p2, P2_VS_CONFIG) &
+                         (b ? (VSCFG_INTERLACE_B | VSCFG_USE_FIELD_B) : (VSCFG_INTERLACE_A | VSCFG_USE_FIELD_A)));
+    int             n    = 0;
+
+    if (!b) {
+        s->field = vinput_field(p2->vin);
+        saa7114_output_size(p2->saa7114, &s->width, &s->height);
+        s->width  = MIN(s->width, 2048);
+        s->height = MIN(s->height, vinput_field_lines(p2->vin));
+    }
+    /* Without a field signal or interlace timing every field is field one. */
+    p2_vs_field_status(p2, b, !inter || !s->field);
+    s->rows[0] = s->rows[1] = 0;
+
+    for (int l = 0; l < p2_vs_field_lines(s); l++)
+        n += p2_vs_line_is_video(p2, base, s, l);
+    s->vrows = b ? n : ((n + (1 << ((ctl >> 5) & 3)) - 1) >> ((ctl >> 5) & 3));
+}
+
+/* VRef: the field is over. A frame is a field, or both fields of an
+   interlaced frame being combined. */
+static void
+p2_vs_field_end(p2_t *p2, int b)
+{
+    p2_vs_stream_t *s       = b ? &p2->vsb : &p2->vsa;
+    const uint32_t  base    = b ? P2_VSB_BASE : P2_VSA_BASE;
+    const uint32_t  ctl     = VSR(p2, base + VS_CONTROL);
+    const int       inter   = !!(VSR(p2, P2_VS_CONFIG) &
+                            (b ? (VSCFG_INTERLACE_B | VSCFG_USE_FIELD_B) : (VSCFG_INTERLACE_A | VSCFG_USE_FIELD_A)));
+    const int       combine = inter && (ctl & (b ? VSBC_COMBINE : VSAC_COMBINE));
+    const int       lock    = !!(ctl & (b ? VSBC_LOCK : VSAC_LOCK));
+    const int       discard = b ? 0 : ((ctl >> 9) & 3);
+
+    if (combine && !s->field)
+        return;
+    if (ctl & VSC_VIDEO) {
+        /* A field Stream A discarded is no frame. */
+        if (combine || !inter || !(((discard == 1) && !s->field) || ((discard == 2) && s->field)))
+            p2_vs_next_buffer(p2, base, 0, lock);
+    }
+    if (ctl & VSC_VBI)
+        p2_vs_next_buffer(p2, base, VS_VBI, lock);
+}
+
+/* A stream's line clock, from its decoder or encoder. */
+static void
+p2_vs_timer(p2_t *p2, int b)
+{
+    p2_vs_stream_t *s    = b ? &p2->vsb : &p2->vsa;
+    const uint32_t  base = b ? P2_VSB_BASE : P2_VSA_BASE;
+
+    timer_on_auto(&s->timer, s->line_period);
+
+    if (!s->line)
+        p2_vs_field_start(p2, b);
+    VSR(p2, base + VS_CURRENT) = s->line;
+    if (s->line == (int) (VSR(p2, base + VS_INTERRUPT) & 0x7ff))
+        p2_raise_int(p2, b ? INT_VS_B : INT_VS_A);
+    if (b)
+        p2_vsb_line(p2);
+    else
+        p2_vsa_line(p2);
+
+    if (++s->line >= p2_vs_field_lines(s)) {
+        p2_vs_field_end(p2, b);
+        s->line = 0;
+        if (b)
+            s->field ^= 1;
+        else
+            vinput_next_field(p2->vin);
+    }
+}
+
+static void
+p2_vsa_timer(void *priv)
+{
+    p2_vs_timer((p2_t *) priv, 0);
+}
+
+static void
+p2_vsb_timer(void *priv)
+{
+    p2_vs_timer((p2_t *) priv, 1);
+}
+
+/* A stream runs while it is out of reset and its chip clocks it: Stream A
+   with the decoder seeing a source, Stream B with an encoder. Leaving reset
+   it waits for the next field. */
+static void
+p2_vs_update(p2_t *p2)
+{
+    for (int b = 0; b < 2; b++) {
+        p2_vs_stream_t *s   = b ? &p2->vsb : &p2->vsa;
+        const int       run = p2_vs_enabled(p2, b) && (b ? (p2->bt869 != NULL) : (p2->vin != NULL));
+
+        if (run == s->running)
+            continue;
+        s->running = run;
+        if (run) {
+            s->line  = 0;
+            s->field = 0;
+            timer_on_auto(&s->timer, s->line_period);
+        } else
+            timer_disable(&s->timer);
+    }
+}
+
+/* A ROM access takes the pins over: mode 0, both streams in reset until the
+   host sets the mode again. */
+static void
+p2_vs_rom_access(p2_t *p2)
+{
+    if (p2_vs_unit_mode(p2)) {
+        VSR(p2, P2_VS_CONFIG) &= ~VSCFG_UNIT_MODE;
+        p2_vs_update(p2);
+    }
+}
+
+/* Register write masks, by offset from the stream's base. */
+static uint32_t
+p2_vs_mask(uint32_t off, int b)
+{
+    switch (off) {
+        case VS_CONTROL:
+            return b ? 0x3fff : 0x1fff;
+        case VS_INTERRUPT:
+        case VS_CURRENT:
+        case VS_START_LINE:
+        case VS_END_LINE:
+        case VS_START_DATA:
+        case VS_END_DATA:
+        case VS_VBI + VS_START_LINE:
+        case VS_VBI + VS_END_LINE:
+        case VS_VBI + VS_START_DATA:
+        case VS_VBI + VS_END_DATA:
+            return 0x7ff;
+        case VS_HOST:
+        case VS_INDEX:
+        case VS_VBI + VS_HOST:
+        case VS_VBI + VS_INDEX:
+            return 3;
+        case VS_ADDRESS:
+        case VS_ADDRESS + 8:
+        case VS_ADDRESS + 16:
+        case VS_STRIDE:
+        case VS_VBI + VS_ADDRESS:
+        case VS_VBI + VS_ADDRESS + 8:
+        case VS_VBI + VS_ADDRESS + 16:
+        case VS_VBI + VS_STRIDE:
+            return 0xfffff;
+        case VS_FIFO:
+            return 0xffff;
+        default:
+            return 0;
+    }
+}
+
+static void
+p2_vs_write(p2_t *p2, uint32_t addr, uint32_t val)
+{
+    if (addr < P2_VS_CONFIG) {
+        /* The GP bus (mode 1): no device answers, so the access times
+           out. Outside mode 1 the bus is off. */
+        if (p2_vs_unit_mode(p2) == 1)
+            VSR(p2, P2_VS_STATUS) |= 1;
+        return;
+    }
+
+    switch (addr) {
+        case P2_VS_CONFIG:
+            VSR(p2, addr) = val & 0x1fffffff;
+            p2_vs_update(p2);
+            return;
+        case P2_VS_STATUS:
+            /* GPBusTimeOut, FifoOverflowA, FifoUnderflowB: write 1 to clear. */
+            VSR(p2, addr) &= ~(val & 0x00010101);
+            return;
+        case P2_VS_SERIAL_BUS:
+            VSR(p2, addr) = p2_i2c_write(p2, 1, VSR(p2, addr), val);
+            return;
+        default:
+            break;
+    }
+
+    if ((addr >= P2_VSA_BASE) && (addr <= (P2_VSB_BASE + VS_FIFO))) {
+        const int      b    = addr >= P2_VSB_BASE;
+        const uint32_t off  = addr - (b ? P2_VSB_BASE : P2_VSA_BASE);
+        const uint32_t mask = p2_vs_mask(off, b);
+
+        if (mask)
+            VSR(p2, addr) = val & mask;
+    }
+}
+
+static uint32_t
+p2_vs_read(p2_t *p2, uint32_t addr)
+{
+    if (addr < P2_VS_CONFIG) {
+        if (p2_vs_unit_mode(p2) == 1)
+            VSR(p2, P2_VS_STATUS) |= 1;
+        return 0;
+    }
+    if (addr == P2_VS_SERIAL_BUS)
+        return p2_i2c_read(p2->i2c_vs, VSR(p2, addr));
+    if ((addr == P2_VS_CONFIG) || (addr == P2_VS_STATUS) ||
+        ((addr >= P2_VSA_BASE) && (addr <= (P2_VSB_BASE + VS_FIFO))))
+        return VSR(p2, addr);
+    return 0;
+}
+
+static void
+p2_vs_reset(p2_t *p2)
+{
+    memset(p2->vs_regs, 0, sizeof(p2->vs_regs));
+    VSR(p2, P2_VS_CONFIG) = 0x000001f0; /* ROMPulse 31 */
+    /* The host index starts at 2 for Stream A, the stream's own at 2 for B. */
+    VSR(p2, P2_VSA_BASE + VS_HOST)          = 2;
+    VSR(p2, P2_VSA_BASE + VS_VBI + VS_HOST) = 2;
+    VSR(p2, P2_VSB_BASE + VS_INDEX)          = 2;
+    VSR(p2, P2_VSB_BASE + VS_VBI + VS_INDEX) = 2;
+    p2_vs_update(p2);
 }
 
 static void
@@ -1575,8 +2267,7 @@ p2_vtg_write(p2_t *p2, int idx, uint32_t val)
         case VTG_LINE_COUNT:
             return;
         case VTG_DISPLAY_DATA:
-            p2->vtg[idx] = val;
-            p2_i2c_write(p2->i2c_ddc, val);
+            p2->vtg[idx] = p2_i2c_write(p2, 0, p2->vtg[idx], val);
             return;
         case VTG_SCREEN_BASE:
             p2->vtg[idx] = val;
@@ -1628,9 +2319,7 @@ p2_ctrl_write_int(p2_t *p2, uint32_t addr, uint32_t val)
             return;
 
         case 0x5000:
-            p2->vs_regs[(addr & 0xfff) >> 2] = val;
-            if (addr == P2_VS_SERIAL_BUS)
-                p2_i2c_write(p2->i2c_vs, val);
+            p2_vs_write(p2, addr, val);
             return;
 
         case 0x6000:
@@ -1779,9 +2468,7 @@ p2_ctrl_read_int(p2_t *p2, uint32_t addr)
             return (addr & 7) ? 0 : p2_dac_read(p2, (addr >> 3) & 0x0f);
 
         case 0x5000:
-            if (addr == P2_VS_SERIAL_BUS)
-                return p2_i2c_read(p2->i2c_vs, p2->vs_regs[(addr & 0xfff) >> 2]);
-            return p2->vs_regs[(addr & 0xfff) >> 2];
+            return p2_vs_read(p2, addr);
 
         case 0x6000:
             if ((addr & 0xffe0) == 0x63c0)
@@ -4909,6 +5596,48 @@ p2_debug_hook(const char *args)
         return;
     }
 
+    if (!strncmp(args, "vs", 2)) {
+        /* The video streams unit. */
+        pclog("P2: vs config %08X status %08X serial %08X vivo %i vin %i | A run %i line %i field %i %ix%i | B run %i line %i field %i\n",
+              VSR(p2, P2_VS_CONFIG), VSR(p2, P2_VS_STATUS), p2_vs_read(p2, P2_VS_SERIAL_BUS), p2->vivo, p2->vin != NULL,
+              p2->vsa.running, p2->vsa.line, p2->vsa.field, p2->vsa.width, p2->vsa.height,
+              p2->vsb.running, p2->vsb.line, p2->vsb.field);
+        for (int b = 0; b < 2; b++) {
+            const uint32_t base = b ? P2_VSB_BASE : P2_VSA_BASE;
+
+            n = 0;
+            for (uint32_t off = 0; off <= VS_FIFO; off += 8)
+                n += sprintf(line + n, "%X ", VSR(p2, base + off));
+            pclog("P2: vs%c %s\n", b ? 'B' : 'A', line);
+        }
+        return;
+    }
+
+    if (!strncmp(args, "tv ", 3)) {
+        /* What Stream B last sent the encoder, as a 24-bit BMP. */
+        FILE   *f = p2->tv_frame ? plat_fopen(args + 3, "wb") : NULL;
+        uint8_t hdr[54] = { 'B', 'M' };
+
+        if (f) {
+            const uint32_t img = P2_TV_WIDTH * P2_TV_HEIGHT * 3;
+
+            *(uint32_t *) &hdr[2]  = 54 + img;
+            hdr[10]                = 54;
+            hdr[14]                = 40;
+            *(int32_t *) &hdr[18]  = P2_TV_WIDTH;
+            *(int32_t *) &hdr[22]  = -P2_TV_HEIGHT;
+            hdr[26]                = 1;
+            hdr[28]                = 24;
+            *(uint32_t *) &hdr[34] = img;
+            fwrite(hdr, 1, sizeof(hdr), f);
+            for (int i = 0; i < (P2_TV_WIDTH * P2_TV_HEIGHT); i++)
+                fwrite(&p2->tv_frame[i], 1, 3, f);
+            fclose(f);
+        }
+        pclog("P2: TV picture to %s %s\n", args + 3, f ? "done" : "failed (no encoder?)");
+        return;
+    }
+
     if (!strncmp(args, "modes", 5)) {
         /* Start (again) logging every new combination of 3D unit modes. */
         p2->mode_log   = 1;
@@ -4990,6 +5719,8 @@ p2_reset_state(p2_t *p2)
     p2->chip_config   = 0x00000006 | (p2->is_agp ? 0x00000200 : 0);
     p2->mem_config    = 0xe6002021;
     memset(p2->vtg, 0, sizeof(p2->vtg));
+    p2->vtg[VTG_FIFO_CONTROL] = 0x00001010; /* its reset value */
+    p2_vs_reset(p2);
     p2_i2c_reset(p2);
     memset(p2->gp, 0, sizeof(p2->gp));
     memset(&p2->raster, 0, sizeof(p2->raster));
@@ -5181,6 +5912,11 @@ p2_init(const device_t *info)
         p2->revision = device_get_bios_local(info, bios);
         rom_init(&p2->bios_rom, device_get_bios_file(info, bios, 0), 0xc0000, size, size - 1, 0, MEM_MAPPING_EXTERNAL);
     }
+    if (p2->bios_rom.rom) {
+        mem_mapping_set_handler(&p2->bios_rom.mapping, p2_exp_rom_readb, p2_exp_rom_readw, p2_exp_rom_readl,
+                                NULL, NULL, NULL);
+        mem_mapping_set_p(&p2->bios_rom.mapping, p2);
+    }
     p2_elsa_id_block(p2);
     p2->tdlabs_id = device_get_config_int("chip_id");
     if (p2->tdlabs_id)
@@ -5220,6 +5956,30 @@ p2_init(const device_t *info)
     p2->ddc     = ddc_init(i2c_gpio_get_bus(p2->i2c_ddc));
     p2->i2c_vs  = i2c_gpio_init("i2c_permedia2_vs");
 
+    /* A video in/out board: its decoder and encoder on the video streams'
+       serial bus, as on the Voodoo3 3500 TV. The decoder feeds Stream A
+       while it has a source; the encoder clocks Stream B in the standard
+       the board was set for. Without one the bus is empty and both streams
+       sit unclocked. */
+    p2->vivo = device_get_config_int("vivo");
+    timer_add(&p2->vsa.timer, p2_vsa_timer, p2, 0);
+    timer_add(&p2->vsb.timer, p2_vsb_timer, p2, 0);
+    if (p2->vivo) {
+        p2->saa7114 = saa7114_init(i2c_gpio_get_bus(p2->i2c_vs), SAA7114_I2C_ADDR);
+        p2->bt869   = bt868_init(i2c_gpio_get_bus(p2->i2c_vs), BT868_I2C_ADDR, BT868_ID_BT869);
+        p2->vin     = vinput_init();
+        if (p2->vin) {
+            saa7114_set_source(p2->saa7114, p2->vin);
+            p2->vsa.pal         = vinput_is_pal(p2->vin);
+            p2->vsa.line_period = vinput_field_period(p2->vin) * 2.0 / (p2->vsa.pal ? 625.0 : 525.0);
+        }
+        p2->vsb.pal         = device_get_config_int("vin_standard");
+        p2->vsb.line_period = p2->vsb.pal ? 64.0 : (1000000.0 / (525.0 * 30000.0 / 1001.0));
+        p2->vsb.width       = P2_TV_WIDTH;
+        p2->vsb.height      = p2->vsb.pal ? 288 : 240;
+        p2->tv_frame        = calloc(P2_TV_WIDTH * P2_TV_HEIGHT, sizeof(uint32_t));
+    }
+
     p2_init_pci_regs(p2);
     p2_reset_state(p2);
 
@@ -5257,6 +6017,14 @@ p2_close(void *priv)
         debug_cmd_set_device_hook(NULL);
         p2_dbg = NULL;
     }
+    timer_disable(&p2->vsa.timer);
+    timer_disable(&p2->vsb.timer);
+    if (p2->saa7114)
+        saa7114_close(p2->saa7114);
+    if (p2->bt869)
+        bt868_close(p2->bt869);
+    vinput_close(p2->vin);
+    free(p2->tv_frame);
     svga_close(&p2->svga);
     ddc_close(p2->ddc);
     i2c_gpio_close(p2->i2c_ddc);
@@ -5387,6 +6155,22 @@ static const device_config_t p2_pci_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "vivo",
+        .description    = "Video in/out (TV out in the video input standard)",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "None",                                     .value = 0 },
+            { .description = "SAA7114 video decoder, Bt869 TV encoder", .value = 1 },
+            { .description = ""                                                     }
+        },
+        .bios           = { { 0 } }
+    },
+    VINPUT_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -5485,6 +6269,22 @@ static const device_config_t p2_agp_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "vivo",
+        .description    = "Video in/out (TV out in the video input standard)",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "None",                                     .value = 0 },
+            { .description = "SAA7114 video decoder, Bt869 TV encoder", .value = 1 },
+            { .description = ""                                                     }
+        },
+        .bios           = { { 0 } }
+    },
+    VINPUT_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
