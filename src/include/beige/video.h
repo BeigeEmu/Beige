@@ -564,6 +564,8 @@ extern const device_t oti077_acer100t_device;
 extern const device_t oti077_pb400_device;
 extern const device_t oti077_pcs44c_device;
 extern const device_t oti077_device;
+extern const device_t oti087_isa_device; /* Beige */
+extern const device_t oti087_vlb_device; /* Beige */
 
 /* Paradise/WD (S)VGA */
 extern const device_t paradise_pvga1a_pc2086_device;
@@ -639,6 +641,8 @@ extern const device_t s3_trio3d2x_agp_device;
 /* S3 Savage3D */
 extern const device_t s3_savage3d_stb_nitro3200_pci_device;
 extern const device_t s3_savage3d_stb_nitro3200_agp_device;
+extern const device_t s3_savage4_manli_agp_device;
+extern const device_t s3_savage4_manli_dh_agp_device;
 
 /* Sigma Color 400 */
 extern const device_t sigma_device;

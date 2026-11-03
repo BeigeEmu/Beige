@@ -6,7 +6,8 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          S3 Savage3D (86C390/86C391) emulation: the STB Nitro 3200.
+ *          S3 Savage3D (86C390/86C391) emulation: the STB Nitro 3200;
+ *          S3 Savage4 (86C394-397): Manli S3 Savage4 and DH-Savage4.
  *
  *          The VGA core and the S3 extended CRTC/sequencer registers follow
  *          the ViRGE line; the 2D engine is the Burst Command Interface (BCI):
@@ -28,6 +29,14 @@
  *
  *          3D: the GX3 engine (DrawPrimitive/DrawIndexedPrimitive, tiled and
  *          S3TC textures, blending, fog, Z), the savage_3d_* functions.
+ *
+ *          The Savage4 keeps the BCI, the streams processor and
+ *          the tiling, with Rev. B's address map 0 (CRB0_7 = 1): BAR 0 is the
+ *          512 KB MMIO window above, BAR 1 a 128 MB window with the frame
+ *          buffer (32 MB), five tiled apertures at +32 MB and the BCI at
+ *          +112 MB. Its 3D engine has its own register set (MM48500-485F0,
+ *          BCI 00h-39h): two textures, a texture blending stage each, W or Z
+ *          buffering and stencil (the savage4_* functions).
  *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *
@@ -60,10 +69,25 @@
 
 #define lookup_lut(val) svga_lookup_lut_ram(svga, val)
 
-#define ROM_STB_NITRO_3200 "roms/video/s3savage/n32_110.rom"
+#define ROM_STB_NITRO_3200   "roms/video/s3savage/n32_110.rom"
+#define ROM_MANLI_SAVAGE4    "roms/video/s3savage/savage4_manli_v2.1d11.bin"
+#define ROM_MANLI_DH_SAVAGE4 "roms/video/s3savage/savage4_manli_dh_v2.1d32.bin"
 
 #define SAVAGE_VRAM_SIZE   (8 << 20)
-#define SAVAGE_VRAM_MASK   (SAVAGE_VRAM_SIZE - 1)
+
+enum {
+    SAVAGE_3D = 0,
+    SAVAGE_4
+};
+
+/* Savage4, address map 0: BAR 1's windows. */
+#define S4_BAR0_SIZE       0x00080000
+#define S4_BAR1_SIZE       0x08000000
+#define S4_LFB_SIZE        0x02000000
+#define S4_APERTURE        0x02000000
+#define S4_APERTURE_SIZE   0x05000000
+#define S4_BCI             0x07000000
+#define S4_BCI_SIZE        0x00020000
 
 #define BAR0_SIZE          0x08000000
 #define BAR0_MMIO          0x01000000
@@ -73,6 +97,12 @@
 
 /* Status word 0: bits 17-22 are the engine idle flags, bits 0-16 the FIFO count. */
 #define STATUS0_IDLE 0x007e0000
+/* Savage4 Rev. B status word 0: the count is 20:0, BCI/3D/2D/MC idle 25-28,
+   master engine idle 30. The alternate status word (MM48C60), documented as
+   the old layout, has the count in 20:0 too: the Win9x driver waits for bits
+   21-24 and 26 of it, XFree86 for 21 and 23 with 16:0 clear. */
+#define S4_STATUS0_IDLE     0x5e000000
+#define S4_ALT_STATUS0_IDLE 0x5fe00000
 
 #define SERIAL_PORT_SCW (1 << 0)
 #define SERIAL_PORT_SDW (1 << 1)
@@ -134,6 +164,20 @@ typedef struct savage_bd_t {
     uint32_t hi; /* stride (pixels) 15:0, bpp 23:16, tile format 25:24 */
 } savage_bd_t;
 
+/* A texture as the 3D engine samples it (the Savage3D's one, the Savage4's two). */
+typedef struct savage_tex_t {
+    int      fmt;           /* TexDescr format (the Savage4's numbering, 0-7 as the Savage3D's) */
+    int      wlog, hlog;    /* log2 of the size */
+    uint32_t addr;          /* bit 0: system memory */
+    uint32_t pal, xpr;      /* palette address, transparent colour */
+    int      umode, vmode;  /* 0 wrap, 1 clamp, 2 mirror */
+    int      filter;        /* 0 point, 1 bilinear, 3 trilinear */
+    int      mip, bias;     /* mipmapping on, LOD bias in 1/16 */
+    int      key, transp;   /* colour-key compare, texture transparency */
+    int      levels;
+    uint32_t mip_off[12];
+} savage_tex_t;
+
 typedef struct savage_t {
     svga_t svga;
 
@@ -147,10 +191,17 @@ typedef struct savage_t {
     uint8_t  pci_slot;
     uint8_t  irq_state;
     int      is_agp;
+    int      chip;
     uint16_t device_id;
     uint32_t bar0;
+    uint32_t bar1;        /* Savage4 */
+    uint32_t mmio_base;   /* where MMIO offset 0 is */
+    uint32_t mmio_size;
+    uint32_t aperture_base;
+    uint32_t status0_idle;
+    mem_mapping_t bci_mapping; /* Savage4: BAR 1's BCI window */
 
-    uint8_t bank;
+    uint16_t bank; /* 64 KB page: 7 bits on the Savage3D, 9 on the Savage4 (CR6A, CR92 bit 5) */
     uint8_t ma_ext;
 
     int      hwc_fg_col;
@@ -191,7 +242,7 @@ typedef struct savage_t {
     uint32_t shadow_ctrl;  /* MM48C0C */
     uint32_t buf_thresh;   /* MM48C10 */
     uint32_t cob;          /* MM48C14 */
-    uint32_t event_tag;
+    uint32_t event_tag;    /* tag 0 15:0, the Savage4's tag 1 31:16 */
     uint32_t tiled_surf[6];
     uint32_t regs3d[256];
 
@@ -233,7 +284,7 @@ typedef struct savage_t {
         uint32_t prim_cmd;
         int      prim_vert_dwords;
         int      prim_dword;
-        uint32_t prim_buf[8];
+        uint32_t prim_buf[10];
     } bci;
 
     /* 3D: the vertices of the triangle being assembled (strips and fans carry
@@ -242,12 +293,12 @@ typedef struct savage_t {
         float    x, y, z, w;
         uint32_t diff, spec;
         float    u, v;
+        float    u1, v1; /* Savage4: texture 1 */
     } vtx[4];
     int strip_odd;
     int      nvtx;
     int      prim_count;
-    int      mip_levels;
-    uint32_t mip_off[12];
+    savage_tex_t tex[2];
 } savage_t;
 
 #ifdef ENABLE_S3_SAVAGE_LOG
@@ -273,7 +324,10 @@ static video_timings_t timing_savage_pci = { .type = VIDEO_PCI, .write_b = 2, .w
 
 static void    s3_savage_updatemapping(savage_t *dev);
 static int     savage_bci_log;
+static int     savage_io_log; /* "dev iolog N": the next N register accesses through the VGA ports */
+static int     savage_ap_log; /* "dev aplog N": the next N writes through the tiled apertures */
 static void    s3_savage_bci_write(savage_t *dev, uint32_t val);
+static void    savage4_command_dma(savage_t *dev, uint32_t qwords_m1);
 static uint8_t s3_savage_in(uint16_t addr, void *priv);
 static void    s3_savage_out(uint16_t addr, uint8_t val, void *priv);
 
@@ -309,14 +363,60 @@ savage_block_off(int bytespp, uint32_t px, uint32_t y)
 static inline uint32_t
 savage_tiled_addr(uint32_t base, int tiles_per_row, uint32_t xb, uint32_t y, int bytespp)
 {
+    /* The tile sizes are powers of two: shifts, not divisions (this runs for
+       every pixel the display, the 2D and the 3D engines touch). */
     int      shift = (bytespp == 4) ? 2 : (bytespp - 1);
     uint32_t px    = xb >> shift;
-    int      tw    = savage_tile_w(bytespp);
-    int      th    = savage_tile_h(bytespp);
-    uint32_t tile  = (y / th) * tiles_per_row + px / tw;
-    uint32_t blk   = (((y % th) >> 3) * (tw >> 3)) + ((px % tw) >> 3);
+    int      tws   = (bytespp == 4) ? 5 : 6;
+    int      ths   = (bytespp == 1) ? 5 : 4;
+    uint32_t tile  = (y >> ths) * tiles_per_row + (px >> tws);
+    uint32_t blk   = (((y & ((1 << ths) - 1)) >> 3) << (tws - 3)) + ((px & ((1 << tws) - 1)) >> 3);
 
     return base + (tile << 11) + blk * (bytespp << 6) + savage_block_off(bytespp, px, y) + (xb & (bytespp - 1));
+}
+
+/* Savage4 tiled surface registers (MM48C40-48C50, apertures 0-4): offset in
+   32-byte units 19:0, width in tiles 25:20, YF 29, bits per pixel 31:30 (0 =
+   4, 1 = 8, 2 = 16, 3 = 32). The line is in aperture address bits 23:13 for 8
+   and 32 bpp, 23:12 for 16 bpp and 23:14 for 4 bpp; with YF 23:12 for 32 bpp
+   and 23:11 for 16 bpp. A 4 bpp surface (S3TC) is taken as plain rows. */
+static uint32_t
+savage4_aperture_addr(savage_t *dev, uint32_t addr)
+{
+    uint32_t surf  = addr >> 24;
+    uint32_t reg   = (surf < 5) ? dev->tiled_surf[surf] : 0;
+    uint32_t base  = (reg & 0xfffff) << 5;
+    int      tiles = (reg >> 20) & 0x3f;
+    int      fmt   = reg >> 30;
+    int      yf    = !!(reg & 0x20000000);
+    int      shift;
+    uint32_t y, xb;
+
+    if (!tiles)
+        tiles = 1;
+
+    switch (fmt) {
+        case 0:
+            shift = 14;
+            break;
+        case 2:
+            shift = yf ? 11 : 12;
+            break;
+        case 3:
+            shift = yf ? 12 : 13;
+            break;
+        default:
+            shift = 13;
+            break;
+    }
+
+    y  = (addr & 0xffffff) >> shift;
+    xb = addr & ((1 << shift) - 1);
+
+    if (fmt == 0)
+        return (base + y * (tiles << 5) + xb) & dev->svga.vram_mask;
+
+    return savage_tiled_addr(base, tiles, xb, y, (fmt == 1) ? 1 : ((fmt == 2) ? 2 : 4)) & dev->svga.vram_mask;
 }
 
 /* Tiled surface registers (MM48C40-48C54): base 23:0, width in tiles 29:24,
@@ -331,10 +431,13 @@ savage_aperture_addr(savage_t *dev, uint32_t addr)
     uint32_t         y      = (addr >> 13) & 0x7ff;
     uint32_t         xb     = addr & 0x1fff;
 
+    if (dev->chip == SAVAGE_4)
+        return savage4_aperture_addr(dev, addr);
+
     if (!tiles)
         tiles = 1;
 
-    return savage_tiled_addr(reg & 0xffffff, tiles, xb, y, bpp[reg >> 30]) & SAVAGE_VRAM_MASK;
+    return savage_tiled_addr(reg & 0xffffff, tiles, xb, y, bpp[reg >> 30]) & dev->svga.vram_mask;
 }
 
 static uint8_t
@@ -342,7 +445,7 @@ s3_savage_aperture_read(uint32_t addr, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
 
-    return dev->svga.vram[savage_aperture_addr(dev, (addr - dev->bar0 - BAR0_APERTURE))];
+    return dev->svga.vram[savage_aperture_addr(dev, (addr - dev->aperture_base))];
 }
 
 static uint16_t
@@ -355,7 +458,7 @@ static uint32_t
 s3_savage_aperture_readl(uint32_t addr, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
-    uint32_t  off = addr - dev->bar0 - BAR0_APERTURE;
+    uint32_t  off = addr - dev->aperture_base;
 
     if ((off & 3) == 0)
         return *(uint32_t *) &dev->svga.vram[savage_aperture_addr(dev, off)];
@@ -367,8 +470,12 @@ static void
 s3_savage_aperture_write(uint32_t addr, uint8_t val, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
-    uint32_t  va  = savage_aperture_addr(dev, addr - dev->bar0 - BAR0_APERTURE);
+    uint32_t  va  = savage_aperture_addr(dev, addr - dev->aperture_base);
 
+    if (savage_ap_log > 0) {
+        savage_ap_log--;
+        pclog("Savage aperture b %08x -> %06x = %02x\n", addr - dev->aperture_base, va, val);
+    }
     dev->svga.vram[va]                = val;
     dev->svga.changedvram[va >> 12] = changeframecount;
 }
@@ -384,11 +491,15 @@ static void
 s3_savage_aperture_writel(uint32_t addr, uint32_t val, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
-    uint32_t  off = addr - dev->bar0 - BAR0_APERTURE;
+    uint32_t  off = addr - dev->aperture_base;
 
     if ((off & 3) == 0) {
         uint32_t va = savage_aperture_addr(dev, off);
 
+        if (savage_ap_log > 0) {
+            savage_ap_log--;
+            pclog("Savage aperture l %08x -> %06x = %08x\n", off, va, val);
+        }
         *(uint32_t *) &dev->svga.vram[va] = val;
         dev->svga.changedvram[va >> 12] = changeframecount;
     } else {
@@ -413,6 +524,18 @@ savage_primary_stride(savage_t *dev)
     return dev->streams[(0x81c8 - 0x8180) >> 2];
 }
 
+/* The primary stream's start: buffer 0 or 1 (MM81C0/81C4), chosen by MM81CC
+   bit 0 on the Savage3D and by MM81C0 bit 25 on the Savage4, whose addresses
+   take 25 bits. */
+static uint32_t
+savage_primary_start(savage_t *dev)
+{
+    if (dev->chip == SAVAGE_4)
+        return dev->streams[((dev->streams[0x10] & 0x02000000) ? 0x11 : 0x10)] & 0x1fffff8;
+
+    return dev->streams[((dev->streams[(0x81cc - 0x8180) >> 2] & 1) ? (0x81c4 - 0x8180) : (0x81c0 - 0x8180)) >> 2] & 0x7ffff8;
+}
+
 static void
 savage_render_tiled(svga_t *svga, int bytespp)
 {
@@ -426,7 +549,7 @@ savage_render_tiled(svga_t *svga, int bytespp)
     /* The streams processor takes a new start address (a page flip) at the
        start of a frame, not in the middle of one. */
     if (svga->displine == 0)
-        dev->disp_base = dev->streams[((dev->streams[(0x81cc - 0x8180) >> 2] & 1) ? (0x81c4 - 0x8180) : (0x81c0 - 0x8180)) >> 2] & 0x7ffff8;
+        dev->disp_base = savage_primary_start(dev);
     base = dev->disp_base;
 
     if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
@@ -446,7 +569,7 @@ savage_render_tiled(svga_t *svga, int bytespp)
     svga->lastline_draw = svga->displine;
 
     for (int x = 0; x <= (svga->hdisp + svga->scrollcache); x++) {
-        uint32_t va = savage_tiled_addr(base, tiles, x * bytespp, y, bytespp) & SAVAGE_VRAM_MASK;
+        uint32_t va = savage_tiled_addr(base, tiles, x * bytespp, y, bytespp) & svga->vram_mask;
 
         /* Past the tile row's end the next tile row would show; past the
            display width, the padding beyond it. */
@@ -518,7 +641,7 @@ savage_overlay_latch(savage_t *dev)
     dev->ov.vstep   = SREG(dev, SS_VSCALE) & 0x1ffff;
     dev->ov.vinit   = SREG(dev, SS_VINIT) & 0x7fff;
     dev->ov.stride  = SREG(dev, SS_STRIDE) & 0x1fff;
-    dev->ov.base    = SREG(dev, (((SREG(dev, SS_DBL_BUF) >> 1) & 3) == 1) ? SS_ADDR1 : SS_ADDR0) & SAVAGE_VRAM_MASK & ~7;
+    dev->ov.base    = SREG(dev, (((SREG(dev, SS_DBL_BUF) >> 1) & 3) == 1) ? SS_ADDR1 : SS_ADDR0) & dev->svga.vram_mask & ~7;
 
     if (!dev->ov.src_w)
         dev->ov.src_w = dev->ov.w;
@@ -539,7 +662,7 @@ savage_clamp8(int v)
 static inline uint8_t
 savage_ov_byte(savage_t *dev, uint32_t addr)
 {
-    return dev->svga.vram[addr & SAVAGE_VRAM_MASK];
+    return dev->svga.vram[addr & dev->svga.vram_mask];
 }
 
 /* Pixel x of the source line at addr as RGB888. *key gets what a source key
@@ -902,7 +1025,7 @@ s3_savage_recalctimings(svga_t *svga)
 
     /* DCLK PLL: SR12 = R[1:0] N[5:0], SR13 = M[7:0], SR29 bit 2 = R[2]. */
     if (((svga->miscout >> 2) & 3) == 3) {
-        dev->clock.n    = svga->seqregs[0x12] & 0x3f;
+        dev->clock.n    = (svga->seqregs[0x12] & 0x3f) | ((dev->chip == SAVAGE_4) ? ((svga->seqregs[0x29] & 0x10) << 2) : 0);
         dev->clock.r    = ((svga->seqregs[0x12] >> 6) & 3) | (svga->seqregs[0x29] & 0x04);
         dev->clock.m    = svga->seqregs[0x13] | ((svga->seqregs[0x29] & 0x08) << 5);
         dev->clock.freq = (((double) dev->clock.m + 2) / (((double) dev->clock.n + 2) * (double) (1 << dev->clock.r))) * 14318184.0;
@@ -920,7 +1043,7 @@ s3_savage_recalctimings(svga_t *svga)
     else if (svga->crtc[0x43] & 0x04)
         svga->rowoffset |= 0x100;
 
-    svga->vram_display_mask = SAVAGE_VRAM_MASK;
+    svga->vram_display_mask = svga->vram_mask;
 
     if ((svga->gdcreg[5] & 0x40) && (svga->crtc[0x3a] & 0x10)) {
         int tiled = 0;
@@ -929,9 +1052,9 @@ s3_savage_recalctimings(svga_t *svga)
 
         if (savage_primary_mmio(dev)) {
             uint32_t stride = savage_primary_stride(dev);
-            uint32_t start  = dev->streams[((dev->streams[(0x81cc - 0x8180) >> 2] & 1) ? (0x81c4 - 0x8180) : (0x81c0 - 0x8180)) >> 2];
+            uint32_t start  = savage_primary_start(dev);
 
-            svga->memaddr_latch = (start & 0x7ffff8) >> 2;
+            svga->memaddr_latch = start >> 2;
             if (stride & 0x1fff)
                 svga->rowoffset = (stride & 0x1fff) >> 3;
             tiled = !!(stride & 0x80000000);
@@ -940,7 +1063,7 @@ s3_savage_recalctimings(svga_t *svga)
         /* CR67 20h/40h: the CRTC counts bytes, two clocks a pixel (the BIOS
            doubles the horizontal timings, as for 640x480x16); 30h/50h: one
            clock a pixel (1600x1200x16 uses the 8 bpp timings). */
-        if ((svga->bpp == 15) || (svga->bpp == 16)) {
+        if (((svga->bpp == 15) || (svga->bpp == 16)) && (dev->chip != SAVAGE_4)) {
             if (((svga->crtc[0x67] >> 4) == 0x02) || ((svga->crtc[0x67] >> 4) == 0x04)) {
                 svga->hdisp >>= 1;
                 svga->dots_per_clock >>= 1;
@@ -1015,10 +1138,10 @@ s3_savage_hwcursor_draw(svga_t *svga, int displine)
     }
 
     for (int x = 0; x < 64; x += 16) {
-        uint32_t a = svga->hwcursor_latch.addr & SAVAGE_VRAM_MASK;
+        uint32_t a = svga->hwcursor_latch.addr & svga->vram_mask;
 
-        dat[0] = (svga->vram[a] << 8) | svga->vram[(a + 1) & SAVAGE_VRAM_MASK];
-        dat[1] = (svga->vram[(a + 2) & SAVAGE_VRAM_MASK] << 8) | svga->vram[(a + 3) & SAVAGE_VRAM_MASK];
+        dat[0] = (svga->vram[a] << 8) | svga->vram[(a + 1) & svga->vram_mask];
+        dat[1] = (svga->vram[(a + 2) & svga->vram_mask] << 8) | svga->vram[(a + 3) & svga->vram_mask];
 
         for (int xx = 0; xx < 16; xx++) {
             if (offset >= svga->hwcursor_latch.x) {
@@ -1095,6 +1218,13 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
+    if (savage_io_log > 0) {
+        savage_io_log--;
+        pclog("Savage out %03x[%02x] <- %02x @%04x:%08x\n", addr,
+              (addr == 0x3d5) ? svga->crtcreg : ((addr == 0x3c5) ? svga->seqaddr : ((addr == 0x3cf) ? svga->gdcaddr : 0)),
+              val, CS, cpu_state.pc);
+    }
+
     switch (addr) {
         case 0x3c5:
             if (svga->seqaddr >= 0x08) {
@@ -1164,8 +1294,17 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                     dev->ma_ext = val & 0x7f;
                     break;
                 case 0x6a:
-                    dev->bank = val & 0x7f;
+                    if (dev->chip == SAVAGE_4)
+                        dev->bank = val | ((svga->crtc[0x92] & 0x20) << 3);
+                    else
+                        dev->bank = val & 0x7f;
                     s3_savage_update_bank(dev);
+                    break;
+                case 0x92:
+                    if (dev->chip == SAVAGE_4) {
+                        dev->bank = (dev->bank & 0xff) | ((val & 0x20) << 3);
+                        s3_savage_update_bank(dev);
+                    }
                     break;
 
                 case 0x3a:
@@ -1258,7 +1397,16 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                     break;
 
                 case 0xaa:
-                    s3_savage_serialport_write(dev, &svga->crtc[0xaa], val);
+                    if (dev->chip != SAVAGE_4)
+                        s3_savage_serialport_write(dev, &svga->crtc[0xaa], val);
+                    break;
+                case 0xb1: /* Savage4: serial port 2, the DDC port */
+                    if (dev->chip == SAVAGE_4)
+                        s3_savage_serialport_write(dev, &svga->crtc[0xb1], val);
+                    break;
+                case 0xb0: /* Savage4: the address map strap (bit 7) stays map 0 */
+                    if (dev->chip == SAVAGE_4)
+                        svga->crtc[0xb0] |= 0x80;
                     break;
 
                 default:
@@ -1334,7 +1482,7 @@ s3_savage_in(uint16_t addr, void *priv)
                     ret = dev->device_id & 0xff;
                     break;
                 case 0x2f:
-                    ret = 0x00; /* revision */
+                    ret = (dev->chip == SAVAGE_4) ? 0x04 : 0x00; /* revision (Savage4: E step) */
                     break;
                 case 0x30:
                     ret = (((svga->crtc[0x38] & 0xcc) == 0x48) || ((svga->crtc[0x39] & 0xe0) == 0xa0)) ? 0xe1 : 0xff;
@@ -1359,10 +1507,25 @@ s3_savage_in(uint16_t addr, void *priv)
                     ret = (svga->crtc[0x69] & 0x80) | (dev->ma_ext & 0x7f);
                     break;
                 case 0x6a:
-                    ret = dev->bank;
+                    ret = dev->bank & 0xff;
+                    break;
+                case 0x92: /* Savage4: bit 4 0 only on a Savage4 LT */
+                    ret = svga->crtc[0x92] | ((dev->chip == SAVAGE_4) ? 0x10 : 0x00);
                     break;
                 case 0xaa:
-                    ret = s3_savage_serialport_read(dev, svga->crtc[0xaa]);
+                    ret = (dev->chip == SAVAGE_4) ? svga->crtc[0xaa] : s3_savage_serialport_read(dev, svga->crtc[0xaa]);
+                    break;
+                case 0xb1:
+                    ret = (dev->chip == SAVAGE_4) ? s3_savage_serialport_read(dev, svga->crtc[0xb1]) : svga->crtc[0xb1];
+                    break;
+                case 0xa0:
+                    /* Savage4: serial port 1, an I2C bus with nothing on it (the
+                       BIOS looks for TV encoders there): the lines read back as
+                       driven, pulled up while released. */
+                    ret = svga->crtc[0xa0];
+                    if ((dev->chip == SAVAGE_4) && (ret & 0x10))
+                        ret = (ret & ~(SERIAL_PORT_SCR | SERIAL_PORT_SDR)) | ((ret & SERIAL_PORT_SCW) ? SERIAL_PORT_SCR : 0) |
+                              ((ret & SERIAL_PORT_SDW) ? SERIAL_PORT_SDR : 0);
                     break;
                 default:
                     ret = svga->crtc[svga->crtcreg];
@@ -1373,6 +1536,13 @@ s3_savage_in(uint16_t addr, void *priv)
         default:
             ret = svga_in(addr, svga);
             break;
+    }
+
+    if (savage_io_log > 0) {
+        savage_io_log--;
+        pclog("Savage in  %03x[%02x] -> %02x @%04x:%08x\n", addr,
+              (addr == 0x3d5) ? svga->crtcreg : ((addr == 0x3c5) ? svga->seqaddr : ((addr == 0x3cf) ? svga->gdcaddr : 0)),
+              ret, CS, cpu_state.pc);
     }
 
     return ret;
@@ -1393,6 +1563,7 @@ s3_savage_updatemapping(savage_t *dev)
         mem_mapping_disable(&dev->mmio_mapping);
         mem_mapping_disable(&dev->aperture_mapping);
         mem_mapping_disable(&dev->old_mmio_mapping);
+        mem_mapping_disable(&dev->bci_mapping);
         return;
     }
 
@@ -1423,7 +1594,27 @@ s3_savage_updatemapping(savage_t *dev)
     }
 
     /* The PCI aperture is always decoded; CR58 bit 4 only turns the A0000 window off. */
-    if (dev->bar0) {
+    if (dev->chip == SAVAGE_4) {
+        /* Address map 0: BAR 0 the MMIO registers, BAR 1 the frame buffer,
+           the tiled apertures and the BCI. */
+        dev->mmio_base     = dev->bar0;
+        dev->aperture_base = dev->bar1 + S4_APERTURE;
+        if (dev->bar0)
+            mem_mapping_set_addr(&dev->mmio_mapping, dev->bar0, S4_BAR0_SIZE);
+        else
+            mem_mapping_disable(&dev->mmio_mapping);
+        if (dev->bar1) {
+            mem_mapping_set_addr(&dev->linear_mapping, dev->bar1, S4_LFB_SIZE);
+            mem_mapping_set_addr(&dev->aperture_mapping, dev->bar1 + S4_APERTURE, S4_APERTURE_SIZE);
+            mem_mapping_set_addr(&dev->bci_mapping, dev->bar1 + S4_BCI, S4_BCI_SIZE);
+        } else {
+            mem_mapping_disable(&dev->linear_mapping);
+            mem_mapping_disable(&dev->aperture_mapping);
+            mem_mapping_disable(&dev->bci_mapping);
+        }
+    } else if (dev->bar0) {
+        dev->mmio_base     = dev->bar0 + BAR0_MMIO;
+        dev->aperture_base = dev->bar0 + BAR0_APERTURE;
         mem_mapping_set_addr(&dev->linear_mapping, dev->bar0, BAR0_MMIO);
         mem_mapping_set_addr(&dev->mmio_mapping, dev->bar0 + BAR0_MMIO, BAR0_MMIO_SIZE);
         mem_mapping_set_addr(&dev->aperture_mapping, dev->bar0 + BAR0_APERTURE, BAR0_APERTURE_SIZE);
@@ -1461,7 +1652,7 @@ s3_savage_update_shadow(savage_t *dev)
     if (!(dev->shadow_ctrl & 1) || !addr)
         return;
 
-    mem_writel_phys(addr, STATUS0_IDLE);
+    mem_writel_phys(addr, dev->status0_idle);
     mem_writel_phys(addr + 4, dev->event_tag);
     mem_writel_phys(addr + 8, 0);
 }
@@ -1485,7 +1676,13 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
             return dev->gbd.hi;
 
         case 0x48c00:
-            return STATUS0_IDLE;
+            return dev->status0_idle;
+        case 0x48c60: /* Savage4: alternate status words */
+            return (dev->chip == SAVAGE_4) ? S4_ALT_STATUS0_IDLE : 0;
+        case 0x48c64:
+            return (dev->chip == SAVAGE_4) ? (dev->event_tag & 0xffff) : 0;
+        case 0x48c20:
+            return dev->regs3d[0x3e];
         case 0x48c04:
             return dev->event_tag;
         case 0x48c08:
@@ -1507,6 +1704,12 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
             return dev->tiled_surf[(addr - 0x48c40) >> 2];
 
         default:
+            /* Savage4: the 3D registers, BCI 1Eh-39h at MM48584-485F0. */
+            if ((dev->chip == SAVAGE_4) && (addr >= 0x48584) && (addr <= 0x485f0))
+                return dev->regs3d[(addr - 0x4850c) >> 2];
+            /* Savage4: the mastered data transfer registers, BCI 50h-57h. */
+            if ((dev->chip == SAVAGE_4) && (addr >= 0x48a00) && (addr <= 0x48a1c))
+                return dev->regs3d[0x50 + ((addr - 0x48a00) >> 2)];
             break;
     }
 
@@ -1569,8 +1772,22 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
         case 0x48c54:
             dev->tiled_surf[(addr - 0x48c40) >> 2] = val;
             break;
+        case 0x48c20:
+            dev->regs3d[0x3e] = val;
+            break;
 
         default:
+            if ((dev->chip == SAVAGE_4) && (addr >= 0x48584) && (addr <= 0x485f0)) {
+                dev->regs3d[(addr - 0x4850c) >> 2] = val;
+                break;
+            }
+            if ((dev->chip == SAVAGE_4) && (addr >= 0x48a00) && (addr <= 0x48a1c)) {
+                dev->regs3d[0x50 + ((addr - 0x48a00) >> 2)] = val;
+                /* A command DMA started through MMIO (with the BCI off). */
+                if ((addr == 0x48a00) && ((val & 7) == 4))
+                    savage4_command_dma(dev, (val >> 3) & 0x3ffff);
+                break;
+            }
             s3_savage_log("MMIO write %05x = %08x\n", addr, val);
             break;
     }
@@ -1592,7 +1809,7 @@ s3_savage_mmio_read(uint32_t addr, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
 
-    return s3_savage_mmio_read_off(dev, (addr - dev->bar0 - BAR0_MMIO) & (BAR0_MMIO_SIZE - 1));
+    return s3_savage_mmio_read_off(dev, (addr - dev->mmio_base) & (dev->mmio_size - 1));
 }
 
 static uint16_t
@@ -1616,7 +1833,7 @@ s3_savage_mmio_readl(uint32_t addr, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
 
-    return s3_savage_mmio_readl_off(dev, (addr - dev->bar0 - BAR0_MMIO) & (BAR0_MMIO_SIZE - 1));
+    return s3_savage_mmio_readl_off(dev, (addr - dev->mmio_base) & (dev->mmio_size - 1));
 }
 
 static void
@@ -1675,14 +1892,14 @@ s3_savage_mmio_write(uint32_t addr, uint8_t val, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
 
-    s3_savage_mmio_write_off(dev, (addr - dev->bar0 - BAR0_MMIO) & (BAR0_MMIO_SIZE - 1), val);
+    s3_savage_mmio_write_off(dev, (addr - dev->mmio_base) & (dev->mmio_size - 1), val);
 }
 
 static void
 s3_savage_mmio_writew(uint32_t addr, uint16_t val, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
-    uint32_t  off = (addr - dev->bar0 - BAR0_MMIO) & (BAR0_MMIO_SIZE - 1);
+    uint32_t  off = (addr - dev->mmio_base) & (dev->mmio_size - 1);
 
     if ((off >= 0x10000) && (off < 0x30000)) {
         if (savage_bci_log)
@@ -1699,7 +1916,42 @@ s3_savage_mmio_writel(uint32_t addr, uint32_t val, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
 
-    s3_savage_mmio_writel_off(dev, (addr - dev->bar0 - BAR0_MMIO) & (BAR0_MMIO_SIZE - 1), val);
+    s3_savage_mmio_writel_off(dev, (addr - dev->mmio_base) & (dev->mmio_size - 1), val);
+}
+
+/* Savage4: BAR 1's BCI window takes dwords only. */
+static uint8_t
+s3_savage_bci_window_read(UNUSED(uint32_t addr), UNUSED(void *priv))
+{
+    return 0xff;
+}
+
+static uint16_t
+s3_savage_bci_window_readw(UNUSED(uint32_t addr), UNUSED(void *priv))
+{
+    return 0xffff;
+}
+
+static uint32_t
+s3_savage_bci_window_readl(UNUSED(uint32_t addr), UNUSED(void *priv))
+{
+    return 0xffffffff;
+}
+
+static void
+s3_savage_bci_window_write(UNUSED(uint32_t addr), UNUSED(uint8_t val), UNUSED(void *priv))
+{
+}
+
+static void
+s3_savage_bci_window_writew(UNUSED(uint32_t addr), UNUSED(uint16_t val), UNUSED(void *priv))
+{
+}
+
+static void
+s3_savage_bci_window_writel(UNUSED(uint32_t addr), uint32_t val, void *priv)
+{
+    s3_savage_bci_write((savage_t *) priv, val);
 }
 
 /* The old MMIO window: A0000-AFFFF = MMIO 0000-FFFF, B8000-BFFFF = MMIO 8000-FFFF. */
@@ -1790,7 +2042,7 @@ savage_bd_bytespp(const savage_bd_t *bd)
 }
 
 static inline uint32_t
-savage_bd_addr(const savage_bd_t *bd, int x, int y, int bytespp)
+savage_bd_addr(const savage_t *dev, const savage_bd_t *bd, int x, int y, int bytespp)
 {
     uint32_t stride = bd->hi & 0xffff;
     uint32_t tile   = (bd->hi >> 24) & 3;
@@ -1798,10 +2050,10 @@ savage_bd_addr(const savage_bd_t *bd, int x, int y, int bytespp)
     if (tile >= 2) {
         int tiles = (int) ((stride + savage_tile_w(bytespp) - 1) / savage_tile_w(bytespp));
 
-        return savage_tiled_addr(bd->offset, tiles, x * bytespp, y, bytespp) & SAVAGE_VRAM_MASK;
+        return savage_tiled_addr(bd->offset, tiles, x * bytespp, y, bytespp) & dev->svga.vram_mask;
     }
 
-    return (bd->offset + (y * stride + x) * bytespp) & SAVAGE_VRAM_MASK;
+    return (bd->offset + (y * stride + x) * bytespp) & dev->svga.vram_mask;
 }
 
 static inline uint32_t
@@ -1971,14 +2223,14 @@ savage_pattern(savage_t *dev, int px, int py, int bytespp, int *opaque)
         savage_bd_t *bd = savage_bd(dev, (pat >= 8) ? BD_SBD : BD_PBD);
 
         if (savage_pat_is_mono(pat)) {
-            uint8_t row = dev->svga.vram[(bd->offset + py) & SAVAGE_VRAM_MASK];
+            uint8_t row = dev->svga.vram[(bd->offset + py) & dev->svga.vram_mask];
             int     bit = (row >> (7 - px)) & 1;
 
             if (!bit && (cmd & BCI_PAT_TRANSP))
                 *opaque = 0;
             return bit ? dev->bci.p[P_COLOR0] : dev->bci.p[P_COLOR1];
         } else {
-            uint32_t c = savage_read_pixel(dev, savage_bd_addr(bd, px, py, bytespp), bytespp);
+            uint32_t c = savage_read_pixel(dev, savage_bd_addr(dev, bd, px, py, bytespp), bytespp);
 
             if ((cmd & BCI_PAT_TRANSP) && (c == (dev->bci.p[P_COLOR0] & (bytespp == 4 ? 0xffffffff : ((1u << (bytespp * 8)) - 1)))))
                 *opaque = 0;
@@ -2021,7 +2273,7 @@ savage_put(savage_t *dev, savage_bd_t *dbd, int bytespp, int x, int y, uint32_t 
     if (!pat_opaque)
         return;
 
-    addr = savage_bd_addr(dbd, x, y, bytespp);
+    addr = savage_bd_addr(dev, dbd, x, y, bytespp);
     d    = savage_read_pixel(dev, addr, bytespp);
     r    = savage_rop(rop, pat, src, d);
     r    = (r & dev->write_mask) | (d & ~dev->write_mask);
@@ -2058,6 +2310,23 @@ savage_rect(savage_t *dev)
 
     s3_savage_log("BCI rect %08x src %08x dst %08x wh %08x\n", cmd, dev->bci.p[P_SRC_XY], dev->bci.p[P_DST_XY], dev->bci.p[P_WH]);
 
+    /* A solid fill (the Direct3D driver's clears): what savage_put would
+       do, without the pattern, ROP and read of every pixel. */
+    if (!sbd && !savage_pat_type(cmd) && (((cmd >> 16) & 0xff) == 0xcc) && ((dev->write_mask & cmask) == cmask)) {
+        uint32_t s = dev->bci.p[P_COLOR0] & cmask;
+
+        for (int yy = 0; yy < h; yy++) {
+            for (int xx = 0; xx < w; xx++) {
+                int x = dx + xx * xdir;
+                int y = dy + yy * ydir;
+
+                if ((x >= 0) && (y >= 0) && !savage_clipped(dev, x, y))
+                    savage_write_pixel(dev, savage_bd_addr(dev, dbd, x, y, bytespp), s, bytespp);
+            }
+        }
+        return;
+    }
+
     for (int yy = 0; yy < h; yy++) {
         for (int xx = 0; xx < w; xx++) {
             int      x      = dx + xx * xdir;
@@ -2071,14 +2340,14 @@ savage_rect(savage_t *dev)
 
                 if (savage_src_is_mono(src)) {
                     uint32_t stride_bytes = ((sbd->hi & 0xffff) + 7) >> 3;
-                    uint8_t  byte         = dev->svga.vram[(sbd->offset + ssy * stride_bytes + (ssx >> 3)) & SAVAGE_VRAM_MASK];
+                    uint8_t  byte         = dev->svga.vram[(sbd->offset + ssy * stride_bytes + (ssx >> 3)) & dev->svga.vram_mask];
                     int      bit          = (byte >> (7 - (ssx & 7))) & 1;
 
                     s = (bit ? dev->bci.p[P_COLOR0] : dev->bci.p[P_COLOR1]) & cmask;
                     if (!bit && (cmd & BCI_SRC_TRANSP))
                         opaque = 0;
                 } else {
-                    s = savage_read_pixel(dev, savage_bd_addr(sbd, ssx, ssy, sbpp), sbpp) & cmask;
+                    s = savage_read_pixel(dev, savage_bd_addr(dev, sbd, ssx, ssy, sbpp), sbpp) & cmask;
                     if ((cmd & BCI_SRC_TRANSP) && (s == (dev->bci.p[P_COLOR0] & cmask)))
                         opaque = 0;
                 }
@@ -2484,6 +2753,24 @@ savage_set_register(savage_t *dev, int index, uint32_t val)
 #define R3D_SCISSOR_TL   0x35
 #define R3D_SCISSOR_BR   0x36
 
+/* Savage4 3D register indices (BCI; MMIO 4850Ch + 4 x index). */
+#define S4_DRAW_LOCAL   0x1e
+#define S4_TEX_PAL      0x1f
+#define S4_TEX_CTRL0    0x20 /* 21h: texture 1 */
+#define S4_TEX_ADDR0    0x22 /* 23h: texture 1 */
+#define S4_TEX_BLEND0   0x24 /* 25h: stage 1 */
+#define S4_TEX_XPR      0x26
+#define S4_TEX_DESCR    0x27
+#define S4_FOG_TABLE    0x28 /* 28h-2Fh */
+#define S4_FOG_CTRL     0x30
+#define S4_STENCIL      0x31
+#define S4_ZBUF_CTRL    0x32
+#define S4_ZBUF_OFFSET  0x33
+#define S4_DST_CTRL     0x34
+#define S4_DRAW_CTRL0   0x35
+#define S4_DRAW_CTRL1   0x36
+#define S4_TEX_COLOR    0x39
+
 static inline float
 savage_float(uint32_t val)
 {
@@ -2535,7 +2822,7 @@ savage_3d_read(savage_t *dev, int sys, uint32_t addr, int bytes)
         }
     }
 
-    addr &= SAVAGE_VRAM_MASK;
+    addr &= dev->svga.vram_mask;
     switch (bytes) {
         case 1:
             return dev->svga.vram[addr];
@@ -2546,27 +2833,85 @@ savage_3d_read(savage_t *dev, int sys, uint32_t addr, int bytes)
     }
 }
 
+/* Bytes a texel of a format takes (S3TC: 0), and the bytes of an 8x8 block. */
+static int
+savage_tex_bytespp(int fmt)
+{
+    switch (fmt) {
+        case 3:
+            return 4;
+        case 4:
+        case 5:
+        case 6:
+            return 2;
+        case 0:
+        case 8:
+        case 9:
+        case 10:
+            return 0;
+        default:
+            return 1;
+    }
+}
+
+static int
+savage_tex_block(int fmt)
+{
+    switch (fmt) {
+        case 0:
+        case 10:
+            return 32;
+        case 8:
+        case 9:
+            return 64;
+        default:
+            return savage_tex_bytespp(fmt) << 6;
+    }
+}
+
 /* Mip levels follow each other, each taking whole 8x8 blocks (32 bytes for
    S3TC); levels of 4x4 and smaller share the last block. */
 static void
-savage_3d_mip_setup(savage_t *dev)
+savage_tex_mip_setup(savage_tex_t *t)
 {
-    static const int blk[8] = { 32, 64, 64, 256, 128, 128, 128, 64 };
-    uint32_t         descr  = dev->regs3d[R3D_TEX_DESCR];
-    int              wlog   = descr & 0x0f;
-    int              hlog   = (descr >> 8) & 0x0f;
-    int              w      = 1 << wlog;
-    int              h      = 1 << hlog;
-    uint32_t         off    = 0;
+    int      w   = 1 << t->wlog;
+    int      h   = 1 << t->hlog;
+    uint32_t off = 0;
 
-    dev->mip_levels = MIN(MAX(wlog, hlog) + 1, 12);
-    for (int i = 0; i < dev->mip_levels; i++) {
-        dev->mip_off[i] = off;
+    t->levels = MIN(MAX(t->wlog, t->hlog) + 1, 12);
+    for (int i = 0; i < t->levels; i++) {
+        t->mip_off[i] = off;
         if ((w > 4) || (h > 4))
-            off += ((w + 7) >> 3) * ((h + 7) >> 3) * blk[(descr >> 16) & 7];
+            off += ((w + 7) >> 3) * ((h + 7) >> 3) * savage_tex_block(t->fmt);
         w = MAX(1, w >> 1);
         h = MAX(1, h >> 1);
     }
+}
+
+/* The Savage3D's one texture: TexDescr (width 3:0, height 11:8, format
+   18:16), TexAddr, TexPalAddr, TexCtrl (filter 1:0, bit 2 mipmapping off,
+   LOD bias 11:3, wrap 15:14, colour key compare 18, transparency 20). */
+static void
+savage3d_tex_setup(savage_t *dev, savage_tex_t *t)
+{
+    uint32_t descr = dev->regs3d[R3D_TEX_DESCR];
+    uint32_t tex   = dev->regs3d[R3D_TEX_CTRL];
+    uint32_t bias  = (tex >> 3) & 0x1ff;
+
+    t->wlog   = descr & 0x0f;
+    t->hlog   = (descr >> 8) & 0x0f;
+    t->fmt    = (descr >> 16) & 7;
+    t->addr   = dev->regs3d[R3D_TEX_ADDR];
+    t->pal    = dev->regs3d[R3D_TEX_PAL_ADDR] & ~7;
+    t->xpr    = dev->regs3d[R3D_TEX_XPR_CLR] & 0xffff;
+    t->umode  = (tex >> 14) & 3;
+    t->vmode  = t->umode;
+    t->filter = tex & 3;
+    t->mip    = !(tex & 4);
+    t->bias   = (bias & 0x100) ? ((int) (bias & 0xff) - 256) : (int) (bias & 0xff);
+    t->key    = !!(tex & 0x40000);
+    t->transp = !!(tex & 0x100000);
+    savage_tex_mip_setup(t);
 }
 
 /* Offset of texel (u, v) in a w x h level. A level filling whole tiles is
@@ -2618,7 +2963,7 @@ savage_s3tc_off(int w, int h, int u, int v)
 /* DXT1: two 565 colours, then 2-bit indices row by row; with colour 0 <=
    colour 1 index 3 is transparent black. */
 static uint32_t
-savage_dxt1_texel(uint32_t colors, uint32_t indices, int u, int v)
+savage_dxt1_texel(uint32_t colors, uint32_t indices, int u, int v, int four)
 {
     uint32_t c0 = colors & 0xffff;
     uint32_t c1 = colors >> 16;
@@ -2633,14 +2978,14 @@ savage_dxt1_texel(uint32_t colors, uint32_t indices, int u, int v)
         case 1:
             return b;
         default:
-            if ((c0 <= c1) && (i == 3))
+            if ((c0 <= c1) && !four && (i == 3))
                 return 0;
             for (int sh = 0; sh < 24; sh += 8) {
                 uint32_t ca = (a >> sh) & 0xff;
                 uint32_t cb = (b >> sh) & 0xff;
                 uint32_t c;
 
-                if (c0 > c1)
+                if ((c0 > c1) || four)
                     c = (i == 2) ? ((2 * ca + cb) / 3) : ((ca + 2 * cb) / 3);
                 else
                     c = (ca + cb) / 2;
@@ -2650,31 +2995,61 @@ savage_dxt1_texel(uint32_t colors, uint32_t indices, int u, int v)
     }
 }
 
-/* A texel of mip level 'level' of the texture in TexDescr/TexAddr as
-   ARGB8888; *raw gets the 16-bit colour the transparency compare looks at.
-   TexAddr bit 0 puts the texture in system memory (bit 1: through AGP); a
-   palette address past video memory is a bus address too. */
+/* The alpha half of an 8-bit S3TC block: 4-bit explicit alphas (format 8,
+   DXT3) or two alphas and 3-bit indices (format 9, DXT5). */
 static uint32_t
-savage_3d_texel(savage_t *dev, int level, int u, int v, uint32_t *raw)
+savage_s3tc_alpha(savage_t *dev, int sys, uint32_t off, int fmt, int u, int v)
 {
-    uint32_t descr  = dev->regs3d[R3D_TEX_DESCR];
-    int      w      = MAX(1, (1 << (descr & 0x0f)) >> level);
-    int      h      = MAX(1, (1 << ((descr >> 8) & 0x0f)) >> level);
-    uint32_t taddr  = dev->regs3d[R3D_TEX_ADDR];
-    int      sys    = taddr & 1;
-    uint32_t base   = (taddr & ~7) + dev->mip_off[level];
-    uint32_t pal    = dev->regs3d[R3D_TEX_PAL_ADDR] & ~7;
-    int      palsys = pal >= SAVAGE_VRAM_SIZE;
+    int i = ((v & 3) << 2) + (u & 3);
+
+    if (fmt == 8) {
+        uint32_t a = (savage_3d_read(dev, sys, off + (i >> 1), 1) >> ((i & 1) << 2)) & 0x0f;
+
+        return a * 0x11;
+    } else {
+        uint32_t a0  = savage_3d_read(dev, sys, off, 1);
+        uint32_t a1  = savage_3d_read(dev, sys, off + 1, 1);
+        uint64_t idx = (uint64_t) savage_3d_read(dev, sys, off + 2, 2) | ((uint64_t) savage_3d_read(dev, sys, off + 4, 4) << 16);
+        int      k   = (idx >> (i * 3)) & 7;
+
+        if (k == 0)
+            return a0;
+        if (k == 1)
+            return a1;
+        if (a0 > a1)
+            return ((8 - k) * a0 + (k - 1) * a1) / 7;
+        if (k == 6)
+            return 0;
+        if (k == 7)
+            return 255;
+        return ((6 - k) * a0 + (k - 1) * a1) / 5;
+    }
+}
+
+/* A texel of mip level 'level' as ARGB8888; *raw gets the 16-bit colour the
+   transparency compare looks at. Bit 0 of the address puts the texture in
+   system memory (bit 1: through AGP); a palette address past video memory
+   is a bus address too. The Savage3D has formats 0-7; the Savage4 adds 8-15:
+   8-bit S3TC with explicit (8) or interpolated (9) alpha, 4-bit S3TC
+   luminance (10), and A4L4 (11, 13), L8 (12), I8 (14), A8 (15). */
+static uint32_t
+savage_3d_texel(savage_t *dev, const savage_tex_t *t, int level, int u, int v, uint32_t *raw)
+{
+    int      w      = MAX(1, (1 << t->wlog) >> level);
+    int      h      = MAX(1, (1 << t->hlog) >> level);
+    int      sys    = t->addr & 1;
+    uint32_t base   = (t->addr & ~7) + t->mip_off[level];
+    int      palsys = t->pal > dev->svga.vram_mask;
     uint32_t c;
 
-    switch ((descr >> 16) & 7) {
+    switch (t->fmt) {
         case 1: /* palettized, 565 palette */
         case 2: /* palettized, 1555 palette */
         case 7: /* palettized, 4444 palette */
             c    = savage_3d_read(dev, sys, base + savage_tex_off(1, w, h, u, v), 1);
-            c    = savage_3d_read(dev, palsys, pal + (c << 1), 2);
+            c    = savage_3d_read(dev, palsys, t->pal + (c << 1), 2);
             *raw = c;
-            switch ((descr >> 16) & 7) {
+            switch (t->fmt) {
                 case 1:
                     return savage_565_to_argb(c);
                 case 2:
@@ -2693,17 +3068,53 @@ savage_3d_texel(savage_t *dev, int level, int u, int v, uint32_t *raw)
         case 6: /* RGB565 */
             c    = savage_3d_read(dev, sys, base + savage_tex_off(2, w, h, u, v), 2);
             *raw = c;
-            if (((descr >> 16) & 7) == 4)
+            if (t->fmt == 4)
                 return savage_1555_to_argb(c);
-            if (((descr >> 16) & 7) == 5)
+            if (t->fmt == 5)
                 return savage_4444_to_argb(c);
             return savage_565_to_argb(c);
 
-        default: /* S3TC (DXT1) */
+        case 11: /* A4L4 */
+        case 12: /* L8 */
+        case 13: /* A4L4 */
+        case 14: /* I8 */
+        case 15: /* A8 */
+            c = savage_3d_read(dev, sys, base + savage_tex_off(1, w, h, u, v), 1);
+            switch (t->fmt) {
+                case 12:
+                    c = 0xff000000 | (c * 0x010101);
+                    break;
+                case 14:
+                    c = c * 0x01010101;
+                    break;
+                case 15:
+                    c = (c << 24) | 0xffffff;
+                    break;
+                default:
+                    c = (((c >> 4) * 0x11) << 24) | (((c & 0x0f) * 0x11) * 0x010101);
+                    break;
+            }
+            *raw = ((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f);
+            return c;
+
+        case 8:
+        case 9: /* 8-bit S3TC: the alpha half, then a DXT1 colour block */
+            {
+                uint32_t off = base + (savage_s3tc_off(w, h, u, v) << 1);
+
+                c    = savage_dxt1_texel(savage_3d_read(dev, sys, off + 8, 4), savage_3d_read(dev, sys, off + 12, 4), u, v, 1);
+                c    = (c & 0xffffff) | (savage_s3tc_alpha(dev, sys, off, t->fmt, u, v) << 24);
+                *raw = ((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f);
+                return c;
+            }
+
+        default: /* S3TC (DXT1); 10: as luminance */
             {
                 uint32_t off = base + savage_s3tc_off(w, h, u, v);
 
-                c    = savage_dxt1_texel(savage_3d_read(dev, sys, off, 4), savage_3d_read(dev, sys, off + 4, 4), u, v);
+                c = savage_dxt1_texel(savage_3d_read(dev, sys, off, 4), savage_3d_read(dev, sys, off + 4, 4), u, v, 0);
+                if (t->fmt == 10)
+                    c = (c & 0xff000000) | (((c >> 8) & 0xff) * 0x010101);
                 *raw = ((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f);
                 return c;
             }
@@ -2716,7 +3127,7 @@ savage_mul8(uint32_t a, uint32_t b)
     return (a * b + 127) / 255;
 }
 
-/* Texture addressing (TexCtrl 15:14): 0 wrap, 1 clamp, 2 mirror. */
+/* Texture addressing: 0 wrap, 1 clamp, 2 mirror. */
 static inline int
 savage_3d_wrap(int t, int size, int mode)
 {
@@ -2733,20 +3144,17 @@ savage_3d_wrap(int t, int size, int mode)
 
 /* Sample one mip level, point or bilinear. */
 static uint32_t
-savage_3d_sample_level(savage_t *dev, int level, float u, float v, int bilinear, uint32_t *raw, uint32_t *near_a)
+savage_3d_sample_level(savage_t *dev, const savage_tex_t *tx, int level, float u, float v, int bilinear, uint32_t *raw, uint32_t *near_a)
 {
-    uint32_t tex   = dev->regs3d[R3D_TEX_CTRL];
-    uint32_t descr = dev->regs3d[R3D_TEX_DESCR];
-    int      tw    = MAX(1, (1 << (descr & 0x0f)) >> level);
-    int      th    = MAX(1, (1 << ((descr >> 8) & 0x0f)) >> level);
-    int      mode  = (tex >> 14) & 3;
-    float    fu    = u * (float) tw;
-    float    fv    = v * (float) th;
+    int      tw = MAX(1, (1 << tx->wlog) >> level);
+    int      th = MAX(1, (1 << tx->hlog) >> level);
+    float    fu = u * (float) tw;
+    float    fv = v * (float) th;
     uint32_t t[4], dummy, out;
     int      u0, v0;
     uint32_t a, b;
 
-    out     = savage_3d_texel(dev, level, savage_3d_wrap((int) floorf(fu), tw, mode), savage_3d_wrap((int) floorf(fv), th, mode), raw);
+    out     = savage_3d_texel(dev, tx, level, savage_3d_wrap((int) floorf(fu), tw, tx->umode), savage_3d_wrap((int) floorf(fv), th, tx->vmode), raw);
     *near_a = out >> 24;
     if (!bilinear)
         return out;
@@ -2759,10 +3167,10 @@ savage_3d_sample_level(savage_t *dev, int level, float u, float v, int bilinear,
     a  = (uint32_t) ((fu - (float) u0) * 256.0f);
     b  = (uint32_t) ((fv - (float) v0) * 256.0f);
 
-    t[0] = savage_3d_texel(dev, level, savage_3d_wrap(u0, tw, mode), savage_3d_wrap(v0, th, mode), &dummy);
-    t[1] = savage_3d_texel(dev, level, savage_3d_wrap(u0 + 1, tw, mode), savage_3d_wrap(v0, th, mode), &dummy);
-    t[2] = savage_3d_texel(dev, level, savage_3d_wrap(u0, tw, mode), savage_3d_wrap(v0 + 1, th, mode), &dummy);
-    t[3] = savage_3d_texel(dev, level, savage_3d_wrap(u0 + 1, tw, mode), savage_3d_wrap(v0 + 1, th, mode), &dummy);
+    t[0] = savage_3d_texel(dev, tx, level, savage_3d_wrap(u0, tw, tx->umode), savage_3d_wrap(v0, th, tx->vmode), &dummy);
+    t[1] = savage_3d_texel(dev, tx, level, savage_3d_wrap(u0 + 1, tw, tx->umode), savage_3d_wrap(v0, th, tx->vmode), &dummy);
+    t[2] = savage_3d_texel(dev, tx, level, savage_3d_wrap(u0, tw, tx->umode), savage_3d_wrap(v0 + 1, th, tx->vmode), &dummy);
+    t[3] = savage_3d_texel(dev, tx, level, savage_3d_wrap(u0 + 1, tw, tx->umode), savage_3d_wrap(v0 + 1, th, tx->vmode), &dummy);
 
     for (int sh = 0; sh < 32; sh += 8) {
         uint32_t c0 = (t[0] >> sh) & 0xff, c1 = (t[1] >> sh) & 0xff;
@@ -2777,36 +3185,34 @@ savage_3d_sample_level(savage_t *dev, int level, float u, float v, int bilinear,
 }
 
 /* Sample the texture at (u, v) with level of detail lod (log2 of texels per
-   pixel). TexCtrl: filter 1:0 (0 point, 1 bilinear, 3 trilinear), bit 2
-   mipmapping off, LOD bias 11:3 in 1/16 (bit 8 of it: negative). *raw is the
-   nearest texel's colour for the colour-key compare, *near_a its alpha. */
+   pixel): filter 0 point, 1 bilinear, 3 trilinear, the LOD bias in 1/16.
+   *raw is the nearest texel's colour for the colour-key compare, *near_a its
+   alpha. */
 static uint32_t
-savage_3d_sample(savage_t *dev, float u, float v, float lod, uint32_t *raw, uint32_t *near_a)
+savage_3d_sample(savage_t *dev, const savage_tex_t *tx, float u, float v, float lod, uint32_t *raw, uint32_t *near_a)
 {
-    uint32_t tex    = dev->regs3d[R3D_TEX_CTRL];
-    int      filter = tex & 3;
-    uint32_t dbias  = (tex >> 3) & 0x1ff;
+    int      filter = tx->filter;
     int      level;
     float    frac;
     uint32_t t0, t1, dummy, out = 0;
 
-    if ((tex & 4) || (dev->mip_levels <= 1))
-        return savage_3d_sample_level(dev, 0, u, v, filter != 0, raw, near_a);
+    if (!tx->mip || (tx->levels <= 1))
+        return savage_3d_sample_level(dev, tx, 0, u, v, filter != 0, raw, near_a);
 
-    lod += (float) ((dbias & 0x100) ? ((int) (dbias & 0xff) - 256) : (int) (dbias & 0xff)) / 16.0f;
+    lod += (float) tx->bias / 16.0f;
     if (lod <= 0.0f)
-        return savage_3d_sample_level(dev, 0, u, v, filter != 0, raw, near_a);
-    if (lod >= (float) (dev->mip_levels - 1))
-        return savage_3d_sample_level(dev, dev->mip_levels - 1, u, v, filter != 0, raw, near_a);
+        return savage_3d_sample_level(dev, tx, 0, u, v, filter != 0, raw, near_a);
+    if (lod >= (float) (tx->levels - 1))
+        return savage_3d_sample_level(dev, tx, tx->levels - 1, u, v, filter != 0, raw, near_a);
 
     if (filter != 3)
-        return savage_3d_sample_level(dev, (int) (lod + 0.5f), u, v, filter != 0, raw, near_a);
+        return savage_3d_sample_level(dev, tx, (int) (lod + 0.5f), u, v, filter != 0, raw, near_a);
 
     /* Trilinear: blend the two nearest levels. */
     level = (int) lod;
     frac  = lod - (float) level;
-    t0    = savage_3d_sample_level(dev, level, u, v, 1, raw, near_a);
-    t1    = savage_3d_sample_level(dev, level + 1, u, v, 1, &dummy, &dummy);
+    t0    = savage_3d_sample_level(dev, tx, level, u, v, 1, raw, near_a);
+    t1    = savage_3d_sample_level(dev, tx, level + 1, u, v, 1, &dummy, &dummy);
     for (int sh = 0; sh < 32; sh += 8) {
         float c = (float) ((t0 >> sh) & 0xff) * (1.0f - frac) + (float) ((t1 >> sh) & 0xff) * frac;
 
@@ -2922,7 +3328,7 @@ savage_3d_pixel(savage_t *dev, int x, int y, float z, float u, float v, float lo
         uint32_t raw, near_a;
         uint32_t t, ta, tr, tg, tb;
 
-        t = savage_3d_sample(dev, u, v, lod, &raw, &near_a);
+        t = savage_3d_sample(dev, &dev->tex[0], u, v, lod, &raw, &near_a);
 
         /* Texture transparency (TexCtrl bit 20): texels with alpha 0, or with
            the colour key when the compare (bit 18) is on, are not drawn. */
@@ -2995,11 +3401,11 @@ savage_3d_pixel(savage_t *dev, int x, int y, float z, float u, float v, float lo
 
             memcpy(&bits, &zc, 4);
             zval  = bits >> 8;
-            zaddr = savage_tiled_addr((zoff & 0x1fff) << 11, ztiles ? ztiles : 1, x << 2, y, 4) & SAVAGE_VRAM_MASK & ~3;
+            zaddr = savage_tiled_addr((zoff & 0x1fff) << 11, ztiles ? ztiles : 1, x << 2, y, 4) & dev->svga.vram_mask & ~3;
             zcur  = *(uint32_t *) &dev->svga.vram[zaddr] & 0xffffff;
         } else {
             zval  = (uint32_t) (zc * 65535.0f);
-            zaddr = savage_tiled_addr((zoff & 0x1fff) << 11, ztiles ? ztiles : 1, x << 1, y, 2) & SAVAGE_VRAM_MASK & ~1;
+            zaddr = savage_tiled_addr((zoff & 0x1fff) << 11, ztiles ? ztiles : 1, x << 1, y, 2) & dev->svga.vram_mask & ~1;
             zcur  = *(uint16_t *) &dev->svga.vram[zaddr];
         }
         if (!savage_3d_compare(zctrl & 7, zval, zcur))
@@ -3011,9 +3417,9 @@ savage_3d_pixel(savage_t *dev, int x, int y, float z, float u, float v, float lo
         int dst_mode = (draw >> 7) & 7;
 
         if (d32)
-            daddr = savage_tiled_addr(dbase, dtile, x << 2, y, 4) & SAVAGE_VRAM_MASK & ~3;
+            daddr = savage_tiled_addr(dbase, dtile, x << 2, y, 4) & dev->svga.vram_mask & ~3;
         else
-            daddr = savage_tiled_addr(dbase, dtile, x << 1, y, 2) & SAVAGE_VRAM_MASK & ~1;
+            daddr = savage_tiled_addr(dbase, dtile, x << 1, y, 2) & dev->svga.vram_mask & ~1;
 
         /* Anything but "source x 1 (or x its own opaque alpha) + destination x 0" reads the destination. */
         if ((dst_mode != 0) || !((src_mode == 1) || ((src_mode == 4) && (sa == 255)))) {
@@ -3140,9 +3546,9 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
     }
 
     if (tex & 0x10000) {
-        savage_3d_mip_setup(dev);
-        tw = (float) (1 << (dev->regs3d[R3D_TEX_DESCR] & 0x0f));
-        th = (float) (1 << ((dev->regs3d[R3D_TEX_DESCR] >> 8) & 0x0f));
+        savage3d_tex_setup(dev, &dev->tex[0]);
+        tw = (float) (1 << dev->tex[0].wlog);
+        th = (float) (1 << dev->tex[0].hlog);
     }
 
     /* Edge function steps one pixel right and one down. */
@@ -3219,6 +3625,533 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
     }
 }
 
+/* ------------------------------------------------------------------------ */
+/* Savage4 3D engine                                                        */
+/* ------------------------------------------------------------------------ */
+
+/* Texture n (0 or 1): TexDescr 27h (width/height/format 11:0 for texture 0,
+   23:12 for texture 1), TexCtrl 20h/21h (filter 1:0, mipmapping 2, LOD bias
+   11:3, U/V address modes 17:16/19:18, colour compare 20, transparency 21),
+   TexAddr 22h/23h, the palette 1Fh and the transparent colours 26h. */
+static void
+savage4_tex_setup(savage_t *dev, int n, savage_tex_t *t)
+{
+    uint32_t descr = dev->regs3d[S4_TEX_DESCR] >> (n ? 12 : 0);
+    uint32_t ctrl  = dev->regs3d[S4_TEX_CTRL0 + n];
+    uint32_t bias  = (ctrl >> 3) & 0x1ff;
+
+    t->wlog   = descr & 0x0f;
+    t->hlog   = (descr >> 4) & 0x0f;
+    t->fmt    = (descr >> 8) & 0x0f;
+    t->addr   = dev->regs3d[S4_TEX_ADDR0 + n];
+    t->pal    = dev->regs3d[S4_TEX_PAL] & ~7;
+    t->xpr    = (dev->regs3d[S4_TEX_XPR] >> (n << 4)) & 0xffff;
+    t->umode  = (ctrl >> 16) & 3;
+    t->vmode  = (ctrl >> 18) & 3;
+    t->filter = ctrl & 3;
+    t->mip    = !!(ctrl & 4);
+    t->bias   = (bias & 0x100) ? ((int) (bias & 0xff) - 256) : (int) (bias & 0xff);
+    t->key    = !!(ctrl & 0x100000);
+    t->transp = !!(ctrl & 0x200000);
+    savage_tex_mip_setup(t);
+}
+
+static inline int
+savage_clamp255(int v)
+{
+    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+}
+
+/* Texture blending stage n (TexBlendCtrl 24h/25h with TexCtrl's argument
+   modifiers), D3D-like: result = Mod1 x Mod2 + Add, where Mod1 is argument 1
+   (or zero), Mod2 argument 2, the blend alpha, 255 or the pre-modulate value,
+   and Add zero, argument 2 or the blend alpha -- scaled by 1 - blend alpha
+   when the stage blends, subtracted for "2's complement", less 128 with the
+   add bias; then times the diffuse colour, shifted left and clamped.
+   Arguments: 1 texture/diffuse/factor/current, 2 current/diffuse/factor/
+   specular/texture; the factor is TexBlendColor (39h). */
+static uint32_t
+savage4_blend_stage(savage_t *dev, int n, uint32_t tex, uint32_t cur, uint32_t diff, uint32_t spec)
+{
+    uint32_t ctrl  = dev->regs3d[S4_TEX_CTRL0 + n];
+    uint32_t tbc   = dev->regs3d[S4_TEX_BLEND0 + n];
+    uint32_t fac   = dev->regs3d[S4_TEX_COLOR];
+    uint32_t arg1[4] = { tex, diff, fac, cur };
+    uint32_t arg2[8] = { cur, diff, fac, spec, tex, 0, 0, 0 };
+    uint32_t c1    = arg1[tbc & 3];
+    uint32_t c2    = arg2[(tbc >> 2) & 7];
+    int      a1    = arg1[(tbc >> 16) & 3] >> 24;
+    int      a2    = arg2[(tbc >> 18) & 7] >> 24;
+    int      ca    = arg1[(ctrl >> 22) & 3] >> 24;
+    int      aa    = arg1[(ctrl >> 28) & 3] >> 24;
+    int      shift = (tbc >> 30) & 3;
+    uint32_t out   = 0;
+    int      m1, m2, add, v;
+
+    if (shift == 3)
+        shift = 0;
+    if (tbc & 0x20) /* invert the blend alpha */
+        ca = 255 - ca;
+    if (ctrl & 0x01000000) /* copy alpha into argument 1 */
+        c1 = (c1 & 0xff000000) | ((c1 >> 24) * 0x010101);
+    if (ctrl & 0x02000000)
+        c2 = (c2 & 0xff000000) | ((c2 >> 24) * 0x010101);
+    if (ctrl & 0x04000000) /* invert the arguments */
+        c1 ^= 0x00ffffff;
+    if (ctrl & 0x08000000)
+        c2 ^= 0x00ffffff;
+    if (ctrl & 0x40000000)
+        a1 = 255 - a1;
+    if (ctrl & 0x80000000)
+        a2 = 255 - a2;
+
+    for (int sh = 0; sh < 24; sh += 8) {
+        int x1 = (c1 >> sh) & 0xff;
+        int x2 = (c2 >> sh) & 0xff;
+
+        m1 = (tbc & 0x100) ? 0 : x1;
+        switch ((tbc >> 9) & 3) {
+            case 0:
+                m2 = (tbc & 0x40) ? (255 - x2) : x2;
+                break;
+            case 1:
+                m2 = ca;
+                break;
+            case 2:
+                m2 = 255;
+                break;
+            default:
+                m2 = (tbc & 0x80) ? (int) (c1 >> 24) : x1;
+                break;
+        }
+        switch ((tbc >> 11) & 3) {
+            case 1:
+                add = x2;
+                break;
+            case 3:
+                add = ca;
+                break;
+            default:
+                add = 0;
+                break;
+        }
+        if (tbc & 0x2000)
+            add = (add * (255 - ca) + 127) / 255;
+        v = (m1 * m2 + 127) / 255;
+        v = (tbc & 0x4000) ? (v - add) : (v + add);
+        if (tbc & 0x8000)
+            v -= 128;
+        if (tbc & 0x20000000)
+            v = (savage_clamp255(v) * (int) ((diff >> sh) & 0xff) + 127) / 255;
+        out |= (uint32_t) savage_clamp255(v << shift) << sh;
+    }
+
+    m1 = (tbc & 0x200000) ? 0 : a1;
+    switch ((tbc >> 22) & 3) {
+        case 0:
+            m2 = a2;
+            break;
+        case 1:
+            m2 = aa;
+            break;
+        case 2:
+            m2 = 255;
+            break;
+        default:
+            m2 = a1;
+            break;
+    }
+    add = (tbc & 0x1000000) ? a2 : 0;
+    if (tbc & 0x2000000)
+        add = (add * (255 - aa) + 127) / 255;
+    v = (m1 * m2 + 127) / 255;
+    v = (tbc & 0x4000000) ? (v - add) : (v + add);
+
+    return out | ((uint32_t) savage_clamp255(v) << 24);
+}
+
+/* Stencil operations (StencilCtrl: fail 22:20, Z fail 25:23, Z pass 28:26). */
+static uint32_t
+savage4_stencil_op(int op, uint32_t s, uint32_t ref)
+{
+    switch (op) {
+        case 1:
+            return 0;
+        case 2:
+            return ref;
+        case 3:
+            return (s < 255) ? (s + 1) : 255;
+        case 4:
+            return s ? (s - 1) : 0;
+        case 5:
+            return ~s & 0xff;
+        case 6:
+            return (s + 1) & 0xff;
+        case 7:
+            return (s - 1) & 0xff;
+        default:
+            return s;
+    }
+}
+
+static inline uint32_t
+savage4_pack(const float *c)
+{
+    return ((uint32_t) savage_clamp255((int) c[0]) << 24) | ((uint32_t) savage_clamp255((int) c[1]) << 16) |
+           ((uint32_t) savage_clamp255((int) c[2]) << 8) | (uint32_t) savage_clamp255((int) c[3]);
+}
+
+/* Shade, test, blend and write one pixel. DrawLocalCtrl (1Eh): destination
+   and source blend factors 2:0/6:4 (D3DBLEND - 1), destination minus source
+   3, draw update 26, Z update 27, flat shading 28, specular 29. */
+static void
+savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, const float *lod, const float *cd, const float *spc)
+{
+    uint32_t dlc   = dev->regs3d[S4_DRAW_LOCAL];
+    uint32_t descr = dev->regs3d[S4_TEX_DESCR];
+    uint32_t zctrl = dev->regs3d[S4_ZBUF_CTRL];
+    uint32_t dst   = dev->regs3d[S4_DST_CTRL];
+    uint32_t dc0   = dev->regs3d[S4_DRAW_CTRL0];
+    uint32_t dc1   = dev->regs3d[S4_DRAW_CTRL1];
+    uint32_t sten  = dev->regs3d[S4_STENCIL];
+    uint32_t diff  = savage4_pack(cd);
+    uint32_t spec  = savage4_pack(spc);
+    uint32_t cur   = diff;
+    uint32_t sr, sg, sb, sa;
+    uint32_t zaddr = 0, zval = 0, zcur = 0, scur = 0;
+    int      zbuf  = !!(zctrl & 0x20);
+    int      z32   = !!(dev->regs3d[S4_ZBUF_OFFSET] & 0x80000000);
+    int      sen   = z32 && (sten & 0x08);
+    int      zpass = 1;
+
+    /* The texture stages: stage 0 with texture 0, stage 1 with texture 1 (or
+       texture 0 again with the blending loop). */
+    for (int n = 0; n < 2; n++) {
+        int      ti = n;
+        uint32_t t, raw, near_a;
+
+        if (n == 0) {
+            if (!(descr & 0x02000000))
+                continue;
+        } else {
+            if (!(descr & 0x04000000)) {
+                if (!(descr & 0x03000000) || !(descr & 0x02000000))
+                    break;
+                ti = 0;
+            }
+        }
+
+        t = savage_3d_sample(dev, &dev->tex[ti], uv[ti * 2], uv[ti * 2 + 1], lod[ti], &raw, &near_a);
+        if (dev->tex[ti].transp && (dev->tex[ti].key ? (raw == dev->tex[ti].xpr) : (near_a == 0)))
+            return;
+        cur = savage4_blend_stage(dev, n, t, cur, diff, spec);
+    }
+
+    sa = cur >> 24;
+    sr = (cur >> 16) & 0xff;
+    sg = (cur >> 8) & 0xff;
+    sb = cur & 0xff;
+
+    if (dlc & 0x20000000) { /* specular */
+        sr = MIN(sr + (uint32_t) spc[1], 255);
+        sg = MIN(sg + (uint32_t) spc[2], 255);
+        sb = MIN(sb + (uint32_t) spc[3], 255);
+    }
+
+    /* Fog (FogCtrl 30h as the Savage3D's, a 32-entry table at 28h-2Fh). */
+    {
+        uint32_t fog = dev->regs3d[S4_FOG_CTRL];
+
+        if (fog & 0x10000000) {
+            uint32_t f;
+
+            if (fog & 0x20000000)
+                f = (uint32_t) savage_clamp255((int) spc[0]);
+            else {
+                float start = 1.0f - 1.0f / (float) (1 << ((fog >> 24) & 7));
+                float pos   = (z - start) / (1.0f - start) * 32.0f;
+                int   idx   = (pos < 0.0f) ? 0 : ((pos > 31.0f) ? 31 : (int) pos);
+
+                f = (dev->regs3d[S4_FOG_TABLE + (idx >> 2)] >> ((idx & 3) << 3)) & 0xff;
+            }
+            sr = (sr * f + ((fog >> 16) & 0xff) * (255 - f) + 127) / 255;
+            sg = (sg * f + ((fog >> 8) & 0xff) * (255 - f) + 127) / 255;
+            sb = (sb * f + (fog & 0xff) * (255 - f) + 127) / 255;
+        }
+    }
+
+    /* Alpha test (DrawCtrl1: function 30:28, enable 31; reference DrawCtrl0 31:24). */
+    if ((dc1 & 0x80000000) && !savage_3d_compare((dc1 >> 28) & 7, sa, dc0 >> 24))
+        return;
+
+    /* Z and stencil. ZBufCtrl 32h: compare 2:0, enable 5, stencil reference
+       23:16, float Z 30, Z (not W) buffering 31; ZBufOffset 33h: base 13:0
+       (2 KB), width in tiles 30:25, 24-bit Z 31 (stencil in the top byte). */
+    if (zbuf) {
+        uint32_t zoff   = dev->regs3d[S4_ZBUF_OFFSET];
+        int      ztiles = (zoff >> 25) & 0x3f;
+        float    depth  = z;
+        float    zc;
+
+        /* W buffering: the depth from the vertices' 1/W, nearer smaller as
+           with Z. */
+        if (!(zctrl & 0x80000000))
+            depth = (rhw > 0.0f) ? (1.0f - MIN(rhw, 1.0f)) : 1.0f;
+        zc = (depth < 0.0f) ? 0.0f : ((depth > 1.0f) ? 1.0f : depth);
+
+        if (z32) {
+            if (zctrl & 0x40000000) {
+                uint32_t bits;
+
+                memcpy(&bits, &zc, 4);
+                zval = bits >> 8;
+            } else
+                zval = (uint32_t) (zc * 16777215.0f);
+            zaddr = savage_tiled_addr((zoff & 0x3fff) << 11, ztiles ? ztiles : 1, x << 2, y, 4) & dev->svga.vram_mask & ~3;
+            zcur  = *(uint32_t *) &dev->svga.vram[zaddr];
+            scur  = zcur >> 24;
+            zcur &= 0xffffff;
+        } else {
+            zval  = (uint32_t) (zc * 65535.0f);
+            zaddr = savage_tiled_addr((zoff & 0x3fff) << 11, ztiles ? ztiles : 1, x << 1, y, 2) & dev->svga.vram_mask & ~1;
+            zcur  = *(uint16_t *) &dev->svga.vram[zaddr];
+        }
+
+        if (sen) {
+            uint32_t ref  = (zctrl >> 16) & 0xff;
+            uint32_t rmsk = (sten >> 4) & 0xff;
+            uint32_t wmsk = (sten >> 12) & 0xff;
+
+            if (!savage_3d_compare(sten & 7, ref & rmsk, scur & rmsk)) {
+                scur = (scur & ~wmsk) | (savage4_stencil_op((sten >> 20) & 7, scur, ref) & wmsk);
+                *(uint32_t *) &dev->svga.vram[zaddr] = (scur << 24) | zcur;
+                dev->svga.changedvram[zaddr >> 12]   = changeframecount;
+                return;
+            }
+            zpass = savage_3d_compare(zctrl & 7, zval, zcur);
+            scur  = (scur & ~wmsk) | (savage4_stencil_op((sten >> (zpass ? 26 : 23)) & 7, scur, ref) & wmsk);
+        } else
+            zpass = savage_3d_compare(zctrl & 7, zval, zcur);
+
+        if (!zpass) {
+            if (sen) {
+                *(uint32_t *) &dev->svga.vram[zaddr] = (scur << 24) | zcur;
+                dev->svga.changedvram[zaddr >> 12]   = changeframecount;
+            }
+            return;
+        }
+    }
+
+    /* DestCtrl 34h: width in tiles 6:0, base 21:8 (2 KB), 32 bpp 31. */
+    if (dlc & 0x04000000) {
+        uint32_t dbase    = ((dst >> 8) & 0x3fff) << 11;
+        int      dtile    = (dst & 0x7f) ? (dst & 0x7f) : 1;
+        int      d32      = !!(dst & 0x80000000);
+        int      dst_mode = dlc & 7;
+        int      src_mode = (dlc >> 4) & 7;
+        uint32_t daddr;
+
+        if (d32)
+            daddr = savage_tiled_addr(dbase, dtile, x << 2, y, 4) & dev->svga.vram_mask & ~3;
+        else
+            daddr = savage_tiled_addr(dbase, dtile, x << 1, y, 2) & dev->svga.vram_mask & ~1;
+
+        if ((dst_mode != 0) || (dlc & 0x08) || !((src_mode == 1) || ((src_mode == 4) && (sa == 255)))) {
+            uint32_t d  = d32 ? *(uint32_t *) &dev->svga.vram[daddr] : savage_565_to_argb(*(uint16_t *) &dev->svga.vram[daddr]);
+            uint32_t da = d32 ? (d >> 24) : 255;
+            uint32_t dr = (d >> 16) & 0xff, dg = (d >> 8) & 0xff, db = d & 0xff;
+            uint32_t s4[4] = { sr, sg, sb, sa };
+            uint32_t d4[4] = { dr, dg, db, da };
+            uint32_t r4[4];
+
+            for (int k = 0; k < 4; k++) {
+                int fs = savage_mul8(s4[k], savage_blend_factor(src_mode, s4[k], d4[k], sa, da, 1));
+                int fd = savage_mul8(d4[k], savage_blend_factor(dst_mode, s4[k], d4[k], sa, da, 0));
+
+                r4[k] = savage_clamp255((dlc & 0x08) ? (fd - fs) : (fs + fd));
+            }
+            sr = r4[0];
+            sg = r4[1];
+            sb = r4[2];
+            sa = r4[3];
+        }
+
+        if (d32)
+            *(uint32_t *) &dev->svga.vram[daddr] = (sa << 24) | (sr << 16) | (sg << 8) | sb;
+        else
+            *(uint16_t *) &dev->svga.vram[daddr] = ((sr >> 3) << 11) | ((sg >> 2) << 5) | (sb >> 3);
+        dev->svga.changedvram[daddr >> 12] = changeframecount;
+    }
+
+    if (zbuf && ((dlc & 0x08000000) || sen)) {
+        if (z32)
+            *(uint32_t *) &dev->svga.vram[zaddr] = (sen ? (scur << 24) : (*(uint32_t *) &dev->svga.vram[zaddr] & 0xff000000)) |
+                                                   ((dlc & 0x08000000) ? zval : zcur);
+        else
+            *(uint16_t *) &dev->svga.vram[zaddr] = zval;
+        dev->svga.changedvram[zaddr >> 12] = changeframecount;
+    }
+}
+
+/* Perspective-correct texture coordinates of texture n at screen barycentrics. */
+static void
+savage4_uv_at(savage_t *dev, int n, int i0, int i1, int i2, const float *w, double l0, double l1, double l2, float *u, float *v)
+{
+    double b0 = l0 * w[0], b1 = l1 * w[1], b2 = l2 * w[2];
+    double q  = b0 + b1 + b2;
+
+    if (q == 0.0)
+        q = 1.0;
+    if (n) {
+        *u = (float) ((b0 * dev->vtx[i0].u1 + b1 * dev->vtx[i1].u1 + b2 * dev->vtx[i2].u1) / q);
+        *v = (float) ((b0 * dev->vtx[i0].v1 + b1 * dev->vtx[i1].v1 + b2 * dev->vtx[i2].v1) / q);
+    } else {
+        *u = (float) ((b0 * dev->vtx[i0].u + b1 * dev->vtx[i1].u + b2 * dev->vtx[i2].u) / q);
+        *v = (float) ((b0 * dev->vtx[i0].v + b1 * dev->vtx[i1].v + b2 * dev->vtx[i2].v) / q);
+    }
+}
+
+/* DrawCtrl0 (35h): scissor left 10:0, top 23:12; DrawCtrl1 (36h): right
+   10:0, bottom 23:12, cull mode 27:26 (1 none, 2 clockwise, 3 counter-
+   clockwise). Flat shading takes the third vertex's colours. */
+static void
+savage4_triangle(savage_t *dev, int i0, int i1, int i2)
+{
+    uint32_t dlc   = dev->regs3d[S4_DRAW_LOCAL];
+    uint32_t dc0   = dev->regs3d[S4_DRAW_CTRL0];
+    uint32_t dc1   = dev->regs3d[S4_DRAW_CTRL1];
+    uint32_t descr = dev->regs3d[S4_TEX_DESCR];
+    double   x0 = dev->vtx[i0].x, y0 = dev->vtx[i0].y;
+    double   x1 = dev->vtx[i1].x, y1 = dev->vtx[i1].y;
+    double   x2 = dev->vtx[i2].x, y2 = dev->vtx[i2].y;
+    double   area = savage_edge(x0, y0, x1, y1, x2, y2);
+    int      cull = (dc1 >> 26) & 3;
+    int      flat = i2;
+    int      minx, miny, maxx, maxy;
+    int      tl0, tl1, tl2;
+    float    cd[3][4], spc[3][4];
+    float    w[3];
+    int      used[2];
+    float    tw[2] = { 1.0f, 1.0f }, th[2] = { 1.0f, 1.0f };
+    double   dx0, dx1, dx2, dy0, dy1, dy2;
+
+    if (area == 0.0)
+        return;
+    if (((cull == 2) && (area > 0.0)) || ((cull == 3) && (area < 0.0)))
+        return;
+
+    if (area < 0.0) {
+        int t = i1;
+
+        i1   = i2;
+        i2   = t;
+        x1   = dev->vtx[i1].x;
+        y1   = dev->vtx[i1].y;
+        x2   = dev->vtx[i2].x;
+        y2   = dev->vtx[i2].y;
+        area = -area;
+    }
+
+    for (int i = 0; i < 3; i++) {
+        int n = (i == 0) ? i0 : ((i == 1) ? i1 : i2);
+
+        savage_3d_unpack_color(dev->vtx[(dlc & 0x10000000) ? flat : n].diff, cd[i]);
+        savage_3d_unpack_color(dev->vtx[(dlc & 0x10000000) ? flat : n].spec, spc[i]);
+        w[i] = (dev->vtx[n].w > 0.0f) ? dev->vtx[n].w : 1.0f;
+    }
+
+    used[0] = !!(descr & 0x02000000);
+    used[1] = !!(descr & 0x04000000);
+    for (int n = 0; n < 2; n++) {
+        if (!used[n])
+            continue;
+        savage4_tex_setup(dev, n, &dev->tex[n]);
+        tw[n] = (float) (1 << dev->tex[n].wlog);
+        th[n] = (float) (1 << dev->tex[n].hlog);
+    }
+
+    dx0 = -(y2 - y1);
+    dx1 = -(y0 - y2);
+    dx2 = -(y1 - y0);
+    dy0 = x2 - x1;
+    dy1 = x0 - x2;
+    dy2 = x1 - x0;
+
+    minx = MAX((int) floor(MIN(x0, MIN(x1, x2))), (int) (dc0 & 0x7ff));
+    maxx = MIN((int) ceil(MAX(x0, MAX(x1, x2))), (int) (dc1 & 0x7ff));
+    miny = MAX((int) floor(MIN(y0, MIN(y1, y2))), (int) ((dc0 >> 12) & 0xfff));
+    maxy = MIN((int) ceil(MAX(y0, MAX(y1, y2))), (int) ((dc1 >> 12) & 0xfff));
+
+    tl0 = savage_edge_top_left(x1, y1, x2, y2);
+    tl1 = savage_edge_top_left(x2, y2, x0, y0);
+    tl2 = savage_edge_top_left(x0, y0, x1, y1);
+
+    for (int y = miny; y <= maxy; y++) {
+        double py = y + 0.5;
+
+        for (int x = minx; x <= maxx; x++) {
+            double px = x + 0.5;
+            double e0 = savage_edge(x1, y1, x2, y2, px, py);
+            double e1 = savage_edge(x2, y2, x0, y0, px, py);
+            double e2 = savage_edge(x0, y0, x1, y1, px, py);
+            float  uv[4] = { 0.0f, 0.0f, 0.0f, 0.0f }, lod[2] = { 0.0f, 0.0f };
+            float  z, rhw, c[4], s[4];
+
+            if ((e0 < 0.0) || (e1 < 0.0) || (e2 < 0.0))
+                continue;
+            if (((e0 == 0.0) && !tl0) || ((e1 == 0.0) && !tl1) || ((e2 == 0.0) && !tl2))
+                continue;
+
+            {
+                float b0 = (float) (e0 / area) * w[0];
+                float b1 = (float) (e1 / area) * w[1];
+                float b2 = (float) (e2 / area) * w[2];
+                float q  = b0 + b1 + b2;
+
+                b0 /= q;
+                b1 /= q;
+                b2 /= q;
+                for (int k = 0; k < 4; k++) {
+                    c[k] = b0 * cd[0][k] + b1 * cd[1][k] + b2 * cd[2][k];
+                    s[k] = b0 * spc[0][k] + b1 * spc[1][k] + b2 * spc[2][k];
+                }
+            }
+
+            for (int n = 0; n < 2; n++) {
+                float du, dv, dudy, dvdy, rho;
+
+                if (!used[n])
+                    continue;
+                savage4_uv_at(dev, n, i0, i1, i2, w, e0 / area, e1 / area, e2 / area, &uv[n * 2], &uv[n * 2 + 1]);
+                if (!dev->tex[n].mip)
+                    continue;
+                savage4_uv_at(dev, n, i0, i1, i2, w, (e0 + dx0) / area, (e1 + dx1) / area, (e2 + dx2) / area, &du, &dv);
+                savage4_uv_at(dev, n, i0, i1, i2, w, (e0 + dy0) / area, (e1 + dy1) / area, (e2 + dy2) / area, &dudy, &dvdy);
+                du   = (du - uv[n * 2]) * tw[n];
+                dv   = (dv - uv[n * 2 + 1]) * th[n];
+                dudy = (dudy - uv[n * 2]) * tw[n];
+                dvdy = (dvdy - uv[n * 2 + 1]) * th[n];
+                rho  = MAX(du * du + dv * dv, dudy * dudy + dvdy * dvdy);
+                lod[n] = (rho > 0.0f) ? (0.5f * log2f(rho)) : 0.0f;
+            }
+
+            z   = (float) ((e0 * dev->vtx[i0].z + e1 * dev->vtx[i1].z + e2 * dev->vtx[i2].z) / area);
+            rhw = (float) ((e0 * w[0] + e1 * w[1] + e2 * w[2]) / area);
+
+            savage4_pixel(dev, x, y, z, rhw, uv, lod, c, s);
+        }
+    }
+}
+
+static void
+savage_triangle(savage_t *dev, int i0, int i1, int i2)
+{
+    if (dev->chip == SAVAGE_4)
+        savage4_triangle(dev, i0, i1, i2);
+    else
+        savage_3d_triangle(dev, i0, i1, i2);
+}
+
 /* A complete vertex: assemble triangles by the primitive type. */
 static void
 savage_3d_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
@@ -3244,6 +4177,9 @@ savage_3d_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
         uint32_t        s = (cmd & 0x08) ? 0x00000000 : p[n++];
         float           u = (cmd & 0x10) ? 0.0f : savage_float(p[n++]);
         float           v = (cmd & 0x20) ? 0.0f : savage_float(p[n++]);
+        /* The Savage4's second texture's coordinates (skip bits 6, 7). */
+        float           u1 = ((dev->chip != SAVAGE_4) || (cmd & 0x40)) ? 0.0f : savage_float(p[n++]);
+        float           v1 = ((dev->chip != SAVAGE_4) || (cmd & 0x80)) ? 0.0f : savage_float(p[n++]);
 
         if ((dev->nvtx >= 3) && (type != 3)) {
             /* Strip: drop the oldest; fan: keep the centre. */
@@ -3263,15 +4199,17 @@ savage_3d_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
         dev->vtx[slot].spec = s;
         dev->vtx[slot].u  = u;
         dev->vtx[slot].v  = v;
+        dev->vtx[slot].u1 = u1;
+        dev->vtx[slot].v1 = v1;
     }
 
     /* Quad list (the Win9x OpenGL ICD's quads): 0-1-2, then 0-2-3. */
     if (type == 3) {
         if (++dev->nvtx == 3) {
-            savage_3d_triangle(dev, 0, 1, 2);
+            savage_triangle(dev, 0, 1, 2);
             dev->prim_count++;
         } else if (dev->nvtx >= 4) {
-            savage_3d_triangle(dev, 0, 2, 3);
+            savage_triangle(dev, 0, 2, 3);
             dev->prim_count++;
             dev->nvtx = 0;
         }
@@ -3289,9 +4227,9 @@ savage_3d_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
        which is where flat shading takes the colour from: the Win9x OpenGL
        ICD sends a quad as a 4-vertex strip with colours in vertices 0 and 3. */
     if ((type == 1) && dev->strip_odd)
-        savage_3d_triangle(dev, 2, 1, 0);
+        savage_triangle(dev, 2, 1, 0);
     else
-        savage_3d_triangle(dev, 0, 1, 2);
+        savage_triangle(dev, 0, 1, 2);
     dev->strip_odd ^= 1;
     dev->prim_count++;
 
@@ -3321,7 +4259,11 @@ savage_3d_start(savage_t *dev, uint32_t cmd)
     int count = (cmd >> 16) & 0xff;
 
     dev->bci.prim_cmd         = cmd;
-    dev->bci.prim_vert_dwords = 8 - __builtin_popcount(cmd & 0x3f);
+    /* The Savage4 has U1/V1 too, switched off by bits 6 and 7. */
+    if (dev->chip == SAVAGE_4)
+        dev->bci.prim_vert_dwords = 10 - __builtin_popcount(cmd & 0xff);
+    else
+        dev->bci.prim_vert_dwords = 8 - __builtin_popcount(cmd & 0x3f);
     dev->bci.prim_dword       = 0;
     dev->bci.skip_count       = count;
 
@@ -3339,11 +4281,21 @@ static void
 savage_3d_index(savage_t *dev, uint32_t index)
 {
     uint32_t vb   = dev->regs3d[0x3e];
-    uint32_t addr = (vb & ~3) + (index << 5);
-    uint32_t v[8];
+    uint32_t v[10];
+
+    /* Savage4: vertices as the command's skip flags make them. */
+    if (dev->chip == SAVAGE_4) {
+        int      n    = 10 - __builtin_popcount(dev->bci.prim_cmd & 0xff);
+        uint32_t addr = (vb & ~0x1f) + index * (n << 2);
+
+        for (int i = 0; i < n; i++)
+            v[i] = savage_3d_read(dev, vb & 1, addr + (i << 2), 4);
+        savage_3d_vertex(dev, v, dev->bci.prim_cmd);
+        return;
+    }
 
     for (int i = 0; i < 8; i++)
-        v[i] = savage_3d_read(dev, vb & 1, addr + (i << 2), 4);
+        v[i] = savage_3d_read(dev, vb & 1, (vb & ~3) + (index << 5) + (i << 2), 4);
 
     savage_3d_vertex(dev, v, 0);
 }
@@ -3375,6 +4327,12 @@ savage_3d_start_indexed(savage_t *dev, uint32_t cmd)
 
     if (!count)
         return;
+
+    /* Savage4: bits 7:0 are skip flags, every index follows the command. */
+    if (dev->chip == SAVAGE_4) {
+        dev->bci.state = BCI_3DIDX;
+        return;
+    }
 
     savage_3d_index(dev, cmd & 0xffff);
     if (--dev->bci.skip_count > 0)
@@ -3484,11 +4442,35 @@ s3_savage_bci_write(savage_t *dev, uint32_t val)
             break;
 
         case 0x13: /* update the event tag */
-            dev->event_tag = val & 0xffff;
+            /* The Savage4 has two (status word 1 15:0 and 31:16); bit 22
+               picks tag 1, which its Direct3D driver uses to know which
+               of its command DMA buffers the engine is done with. */
+            if ((dev->chip == SAVAGE_4) && (val & 0x400000))
+                dev->event_tag = (dev->event_tag & 0xffff) | ((val & 0xffff) << 16);
+            else
+                dev->event_tag = (dev->event_tag & 0xffff0000) | (val & 0xffff);
             s3_savage_update_shadow(dev);
             break;
 
+        case 0x15: /* Savage4: command DMA, (bits 20:0 + 1) QWords of BCI
+                      commands from the source address register (51h) */
+            if (dev->chip == SAVAGE_4) {
+                savage4_command_dma(dev, val & 0x1fffff);
+                break;
+            }
+            s3_savage_log("BCI unknown command %08x\n", val);
+            dev->bci.state = BCI_SKIP;
+            break;
+
         case 0x14: /* queued page flip: the registers are already set */
+            /* The Savage4's parser holds the commands after it until the
+               flip is taken at the next frame; this BCI runs them at once,
+               so the Direct3D driver's clear of the old front buffer would
+               show on the screen being scanned. Take the flip now. */
+            if (dev->chip == SAVAGE_4)
+                dev->disp_base = savage_primary_start(dev);
+            break;
+
         case 0x18: /* wait for idle */
             break;
 
@@ -3497,6 +4479,26 @@ s3_savage_bci_write(savage_t *dev, uint32_t val)
             dev->bci.state = BCI_SKIP;
             break;
     }
+}
+
+/* Savage4 command DMA: the BCI reads the commands from video or system
+   memory (MM48A04: address 31:5, bit 0 system memory, bit 2 AGP) and runs them
+   as if written to the FIFO. Commands DMA'd from a DMA'd buffer are not
+   nested. */
+static void
+savage4_command_dma(savage_t *dev, uint32_t qwords_m1)
+{
+    static int depth;
+    uint32_t   src  = dev->regs3d[0x51];
+    uint32_t   addr = src & ~0x1f;
+    uint32_t   n    = (qwords_m1 + 1) << 1;
+
+    if (depth)
+        return;
+    depth++;
+    for (uint32_t i = 0; i < n; i++)
+        s3_savage_bci_write(dev, savage_3d_read(dev, src & 1, addr + (i << 2), 4));
+    depth--;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -3526,15 +4528,15 @@ s3_savage_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case PCI_REG_COMMAND:
             ret = dev->pci_regs[PCI_REG_COMMAND] & 0x27;
             break;
-        case 0x06:
-            ret = PCI_STATUS_L_CAPAB;
-            break;
         case 0x07:
             ret = dev->pci_regs[0x07] & 0x36;
             break;
 
+        case 0x06:
+            ret = PCI_STATUS_L_CAPAB | ((dev->chip == SAVAGE_4) ? 0x20 : 0x00); /* Savage4: 66 MHz */
+            break;
         case 0x08:
-            ret = 0x00; /* revision */
+            ret = (dev->chip == SAVAGE_4) ? 0x04 : 0x00; /* revision */
             break;
         case 0x0b:
             ret = 0x03; /* display controller */
@@ -3544,23 +4546,33 @@ s3_savage_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             break;
 
         case 0x10:
-            ret = 0x08; /* memory, prefetchable */
+            ret = (dev->chip == SAVAGE_4) ? 0x00 : 0x08; /* memory, prefetchable on the Savage3D */
+            break;
+        case 0x12:
+            ret = (dev->chip == SAVAGE_4) ? ((dev->bar0 >> 16) & 0xf8) : 0x00;
             break;
         case 0x13:
             ret = dev->bar0 >> 24;
             break;
+        case 0x14:
+            ret = (dev->chip == SAVAGE_4) ? 0x08 : 0x00; /* Savage4 BAR 1: memory, prefetchable */
+            break;
+        case 0x17:
+            ret = (dev->chip == SAVAGE_4) ? (dev->bar1 >> 24) : 0x00;
+            break;
 
+        /* The Savage4's subsystem IDs shadow CR81-CR84. */
         case 0x2c:
-            ret = 0x33;
+            ret = (dev->chip == SAVAGE_4) ? dev->svga.crtc[0x81] : 0x33;
             break;
         case 0x2d:
-            ret = 0x53;
+            ret = (dev->chip == SAVAGE_4) ? dev->svga.crtc[0x82] : 0x53;
             break;
         case 0x2e:
-            ret = dev->device_id & 0xff;
+            ret = (dev->chip == SAVAGE_4) ? dev->svga.crtc[0x83] : (dev->device_id & 0xff);
             break;
         case 0x2f:
-            ret = dev->device_id >> 8;
+            ret = (dev->chip == SAVAGE_4) ? dev->svga.crtc[0x84] : (dev->device_id >> 8);
             break;
 
         case 0x30:
@@ -3581,23 +4593,27 @@ s3_savage_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             ret = dev->pci_regs[0x3c];
             break;
         case 0x3d:
-            ret = PCI_INTA;
+            /* Savage4: no interrupt pin unless CR36 bit 0 (strap). */
+            ret = ((dev->chip == SAVAGE_4) && !(dev->svga.crtc[0x36] & 0x01)) ? 0x00 : PCI_INTA;
             break;
         case 0x3e:
-            ret = 0x04;
+            ret = (dev->chip == SAVAGE_4) ? 0x40 : 0x04;
             break;
         case 0x3f:
             ret = 0xff;
+            break;
+        case 0x40:
+            ret = (dev->chip == SAVAGE_4) ? dev->pci_regs[0x40] : 0x00;
             break;
 
         case 0x80:
             ret = 0x02; /* AGP capability */
             break;
         case 0x82:
-            ret = 0x10; /* AGP 1.0 */
+            ret = (dev->chip == SAVAGE_4) ? 0x20 : 0x10; /* AGP 2.0 / 1.0 */
             break;
         case 0x84:
-            ret = 0x03; /* 1x and 2x */
+            ret = (dev->chip == SAVAGE_4) ? 0x07 : 0x03; /* 1x and 2x; the Savage4 also 4x */
             break;
         case 0x87:
             ret = 0x1f;
@@ -3617,6 +4633,9 @@ s3_savage_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             break;
         case 0xde:
             ret = 0x21;
+            break;
+        case 0xdf:
+            ret = (dev->chip == SAVAGE_4) ? 0x06 : 0x00; /* Savage4: D1 and D2 */
             break;
         case 0xe0:
         case 0xe1:
@@ -3653,10 +4672,31 @@ s3_savage_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, vo
             dev->pci_regs[0x0d] = val & 0xf8;
             break;
 
+        case 0x12:
+            if (dev->chip == SAVAGE_4) {
+                dev->bar0 = (dev->bar0 & 0xff000000) | ((val & 0xf8) << 16);
+                s3_savage_updatemapping(dev);
+            }
+            break;
         case 0x13:
-            dev->bar0        = (val & 0xf8) << 24;
-            svga->crtc[0x59] = val & 0xf8;
+            if (dev->chip == SAVAGE_4)
+                dev->bar0 = (dev->bar0 & 0x00f80000) | (val << 24);
+            else {
+                dev->bar0        = (val & 0xf8) << 24;
+                svga->crtc[0x59] = val & 0xf8;
+            }
             s3_savage_updatemapping(dev);
+            break;
+        case 0x17:
+            if (dev->chip == SAVAGE_4) {
+                dev->bar1        = (val & 0xf8) << 24;
+                svga->crtc[0x59] = val & 0xf8;
+                s3_savage_updatemapping(dev);
+            }
+            break;
+        case 0x40:
+            if (dev->chip == SAVAGE_4)
+                dev->pci_regs[0x40] = val & 0x0f;
             break;
 
         case 0x30:
@@ -3679,7 +4719,7 @@ s3_savage_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, vo
            register offers (AGP 2.0 6.1.10: reserved and unimplemented fields
            read 0) -- 1x and 2x; no 4G (5) nor sideband (9). */
         case 0x88:
-            dev->pci_regs[0x88] = val & 0x03;
+            dev->pci_regs[0x88] = val & ((dev->chip == SAVAGE_4) ? 0x07 : 0x03);
             break;
         case 0x89:
             dev->pci_regs[0x89] = val & 0x01;
@@ -3728,12 +4768,31 @@ s3_savage_reset_regs(savage_t *dev)
     dev->subsys_stat = 0;
     dev->subsys_cntl = 0;
 
-    /* CR36: 8 MB, bits 7:6 are set by the BIOS memory test. */
-    svga->crtc[0x36] = 0x00;
-    /* CR37 bit 6: AGP bus. */
-    svga->crtc[0x37] = 0x01 | (dev->is_agp ? 0x40 : 0x00) | 0x80;
+    if (dev->chip == SAVAGE_4) {
+        /* CR36 straps: memory size 7:5, the rest 1 (INTA claimed, internal
+           MCLK, I/O enabled). */
+        svga->crtc[0x36] = ((svga->vram_max >= (32 << 20)) ? 0xa0 : ((svga->vram_max >= (16 << 20)) ? 0x80 : 0x40)) | 0x1f;
+        /* CR37: add-in card (AI 0), AGP bus, internal clocks. */
+        svga->crtc[0x37] = 0x9f | (dev->is_agp ? 0x40 : 0x00);
+        /* CRB0: address map 0, Savage4 Pro, parallel ROM, no panel or TV. */
+        svga->crtc[0xb0] = 0xff;
+        /* The subsystem IDs the hardware fetches from ROM C0040-C0043 at the
+           first configuration read (CR37 SIDS). */
+        svga->crtc[0x81] = dev->bios_rom.rom[0x40];
+        svga->crtc[0x82] = dev->bios_rom.rom[0x41];
+        svga->crtc[0x83] = dev->bios_rom.rom[0x42];
+        svga->crtc[0x84] = dev->bios_rom.rom[0x43];
+        svga->crtc[0x59] = dev->bar1 >> 24;
+        dev->pci_regs[0x40] = 0x03;
+        dev->regs3d[S4_DRAW_CTRL1] = 0x05000000; /* dither on, no culling */
+    } else {
+        /* CR36: 8 MB, bits 7:6 are set by the BIOS memory test. */
+        svga->crtc[0x36] = 0x00;
+        /* CR37 bit 6: AGP bus. */
+        svga->crtc[0x37] = 0x01 | (dev->is_agp ? 0x40 : 0x00) | 0x80;
+        svga->crtc[0x59] = dev->bar0 >> 24;
+    }
     svga->crtc[0x53] = 0x00;
-    svga->crtc[0x59] = dev->bar0 >> 24;
 
     dev->pci_regs[PCI_REG_COMMAND] = 0x07;
     dev->pci_regs[0x07]            = 0x02;
@@ -3759,15 +4818,23 @@ s3_savage_debug_hook(const char *args)
         char     path[512] = "";
 
         if (sscanf(args + 7, "%x %x %511s", &taddr, &descr, path) == 3) {
-            uint32_t save_addr  = dev->regs3d[R3D_TEX_ADDR];
-            uint32_t save_descr = dev->regs3d[R3D_TEX_DESCR];
-            int      w          = 1 << (descr & 0x0f);
-            int      h          = 1 << ((descr >> 8) & 0x0f);
-            FILE    *f          = plat_fopen(path, "wb");
+            /* Savage4: texture 0's address and description registers. */
+            int          ra         = (dev->chip == SAVAGE_4) ? S4_TEX_ADDR0 : R3D_TEX_ADDR;
+            int          rd         = (dev->chip == SAVAGE_4) ? S4_TEX_DESCR : R3D_TEX_DESCR;
+            uint32_t     save_addr  = dev->regs3d[ra];
+            uint32_t     save_descr = dev->regs3d[rd];
+            savage_tex_t t;
+            int          w, h;
+            FILE        *f = plat_fopen(path, "wb");
 
-            dev->regs3d[R3D_TEX_ADDR]  = taddr;
-            dev->regs3d[R3D_TEX_DESCR] = descr;
-            savage_3d_mip_setup(dev);
+            dev->regs3d[ra] = taddr;
+            dev->regs3d[rd] = descr;
+            if (dev->chip == SAVAGE_4)
+                savage4_tex_setup(dev, 0, &t);
+            else
+                savage3d_tex_setup(dev, &t);
+            w = 1 << t.wlog;
+            h = 1 << t.hlog;
             if (f) {
                 uint8_t hdr[54] = { 'B', 'M' };
                 uint32_t size   = 54 + w * h * 4;
@@ -3782,16 +4849,30 @@ s3_savage_debug_hook(const char *args)
                 fwrite(hdr, 1, 54, f);
                 for (int y = h - 1; y >= 0; y--)
                     for (int x = 0; x < w; x++) {
-                        uint32_t raw, c = savage_3d_texel(dev, 0, x, y, &raw);
+                        uint32_t raw, c = savage_3d_texel(dev, &t, 0, x, y, &raw);
 
                         fwrite(&c, 1, 4, f);
                     }
                 fclose(f);
             }
-            dev->regs3d[R3D_TEX_ADDR]  = save_addr;
-            dev->regs3d[R3D_TEX_DESCR] = save_descr;
+            dev->regs3d[ra] = save_addr;
+            dev->regs3d[rd] = save_descr;
             pclog("Savage: texture %08x/%08x (%dx%d) to %s\n", taddr, descr, w, h, path);
         }
+        return;
+    }
+
+    /* "dev iolog N": log the next N accesses to the VGA ports. */
+    if (!strncmp(args, "iolog", 5)) {
+        savage_io_log = atoi(args + 5);
+        pclog("Savage: logging %d port accesses\n", savage_io_log);
+        return;
+    }
+
+    /* "dev aplog N": log the next N writes through the tiled apertures. */
+    if (!strncmp(args, "aplog", 5)) {
+        savage_ap_log = atoi(args + 5);
+        pclog("Savage: logging %d aperture writes\n", savage_ap_log);
         return;
     }
 
@@ -3811,6 +4892,12 @@ s3_savage_debug_hook(const char *args)
     pclog("Savage 3D: %d triangles, TexAddr %08x TexDescr %08x TexCtrl %08x DrawCtrl %08x ZBufCtrl %08x ZBufOffset %08x DstCtrl %08x FogCtrl %08x\n",
           dev->prim_count, dev->regs3d[0x1a], dev->regs3d[0x1b], dev->regs3d[0x1c], dev->regs3d[0x31],
           dev->regs3d[0x32], dev->regs3d[0x33], dev->regs3d[0x34], dev->regs3d[0x30]);
+    if (dev->chip == SAVAGE_4)
+        pclog("Savage4 3D: DrawLocal %08x TexDescr %08x TexCtrl %08x/%08x TexAddr %08x/%08x TexBlend %08x/%08x ZBufCtrl %08x ZBufOffset %08x DestCtrl %08x DrawCtrl %08x/%08x Stencil %08x VB %08x\n",
+              dev->regs3d[S4_DRAW_LOCAL], dev->regs3d[S4_TEX_DESCR], dev->regs3d[S4_TEX_CTRL0], dev->regs3d[S4_TEX_CTRL0 + 1],
+              dev->regs3d[S4_TEX_ADDR0], dev->regs3d[S4_TEX_ADDR0 + 1], dev->regs3d[S4_TEX_BLEND0], dev->regs3d[S4_TEX_BLEND0 + 1],
+              dev->regs3d[S4_ZBUF_CTRL], dev->regs3d[S4_ZBUF_OFFSET], dev->regs3d[S4_DST_CTRL], dev->regs3d[S4_DRAW_CTRL0],
+              dev->regs3d[S4_DRAW_CTRL1], dev->regs3d[S4_STENCIL], dev->regs3d[0x3e]);
     pclog("Savage overlay: %dx%d at %d,%d from %dx%d fmt %d base %06x stride %d hstep %05x vstep %05x filter %d/%d blend %08x key %08x-%08x adj %08x; IRQ stat %02x enable %02x CR32 %02x line %d\n",
           dev->ov.w, dev->ov.h, dev->ov.x, dev->ov.y, dev->ov.src_w, dev->ov.lines, dev->ov.fmt, dev->ov.base,
           dev->ov.stride, dev->ov.hstep, dev->ov.vstep, dev->ov.hfilter, dev->ov.vfilter, SREG(dev, SS_BLEND),
@@ -3830,19 +4917,46 @@ s3_savage_init(const device_t *info)
 {
     savage_t *dev = (savage_t *) calloc(1, sizeof(savage_t));
 
-    dev->is_agp    = !!(info->flags & DEVICE_AGP);
-    dev->device_id = 0x8a21; /* 86C390 (the BIOS looks itself up by this ID) */
+    const char *rom;
+    uint32_t    vram;
 
-    rom_init(&dev->bios_rom, ROM_STB_NITRO_3200, 0xc0000, 0x10000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
+    dev->is_agp = !!(info->flags & DEVICE_AGP);
+    dev->chip   = (info->local == 0) ? SAVAGE_3D : SAVAGE_4;
+
+    switch (info->local) {
+        case 1:
+            rom = ROM_MANLI_SAVAGE4;
+            break;
+        case 2:
+            rom = ROM_MANLI_DH_SAVAGE4;
+            break;
+        default:
+            rom = ROM_STB_NITRO_3200;
+            break;
+    }
+
+    if (dev->chip == SAVAGE_4) {
+        dev->device_id    = 0x8a22; /* 86C394-397 */
+        vram              = device_get_config_int("memory") << 20;
+        dev->mmio_size    = S4_BAR0_SIZE;
+        dev->status0_idle = S4_STATUS0_IDLE;
+    } else {
+        dev->device_id    = 0x8a21; /* 86C390 (the BIOS looks itself up by this ID) */
+        vram              = SAVAGE_VRAM_SIZE;
+        dev->mmio_size    = BAR0_MMIO_SIZE;
+        dev->status0_idle = STATUS0_IDLE;
+    }
+
+    rom_init(&dev->bios_rom, rom, 0xc0000, 0x10000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
     mem_mapping_disable(&dev->bios_rom.mapping);
 
-    svga_init(info, &dev->svga, dev, SAVAGE_VRAM_SIZE,
+    svga_init(info, &dev->svga, dev, vram,
               s3_savage_recalctimings,
               s3_savage_in, s3_savage_out,
               s3_savage_hwcursor_draw,
               NULL);
     dev->svga.hwcursor.cur_ysize = 64;
-    dev->svga.decode_mask        = BAR0_MMIO - 1;
+    dev->svga.decode_mask        = ((dev->chip == SAVAGE_4) ? S4_LFB_SIZE : BAR0_MMIO) - 1;
     dev->svga.force_old_addr     = 1;
     dev->svga.vblank_start       = s3_savage_vblank_start;
 
@@ -3864,10 +4978,15 @@ s3_savage_init(const device_t *info)
                     s3_savage_old_mmio_read, s3_savage_old_mmio_readw, s3_savage_old_mmio_readl,
                     s3_savage_old_mmio_write, s3_savage_old_mmio_writew, s3_savage_old_mmio_writel,
                     NULL, MEM_MAPPING_EXTERNAL, dev);
+    mem_mapping_add(&dev->bci_mapping, 0, 0,
+                    s3_savage_bci_window_read, s3_savage_bci_window_readw, s3_savage_bci_window_readl,
+                    s3_savage_bci_window_write, s3_savage_bci_window_writew, s3_savage_bci_window_writel,
+                    NULL, MEM_MAPPING_EXTERNAL, dev);
     mem_mapping_disable(&dev->linear_mapping);
     mem_mapping_disable(&dev->mmio_mapping);
     mem_mapping_disable(&dev->aperture_mapping);
     mem_mapping_disable(&dev->old_mmio_mapping);
+    mem_mapping_disable(&dev->bci_mapping);
 
     io_sethandler(0x03c0, 0x0020, s3_savage_in, NULL, NULL, s3_savage_out, NULL, NULL, dev);
 
@@ -3917,6 +5036,18 @@ s3_savage_available(void)
     return rom_present(ROM_STB_NITRO_3200);
 }
 
+static int
+s3_savage4_manli_available(void)
+{
+    return rom_present(ROM_MANLI_SAVAGE4);
+}
+
+static int
+s3_savage4_manli_dh_available(void)
+{
+    return rom_present(ROM_MANLI_DH_SAVAGE4);
+}
+
 static void
 s3_savage_speed_changed(void *priv)
 {
@@ -3959,4 +5090,53 @@ const device_t s3_savage3d_stb_nitro3200_pci_device = {
     .speed_changed = s3_savage_speed_changed,
     .force_redraw  = s3_savage_force_redraw,
     .config        = NULL
+};
+
+static const device_config_t s3_savage4_config[] = {
+    // clang-format off
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_int    = 16,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "8 MB",  .value = 8  },
+            { .description = "16 MB", .value = 16 },
+            { .description = "32 MB", .value = 32 },
+            { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t s3_savage4_manli_agp_device = {
+    .name          = "S3 Savage4 (Manli) AGP",
+    .internal_name = "savage4_manli_agp",
+    .flags         = DEVICE_AGP,
+    .local         = 1,
+    .init          = s3_savage_init,
+    .close         = s3_savage_close,
+    .reset         = s3_savage_reset,
+    .available     = s3_savage4_manli_available,
+    .speed_changed = s3_savage_speed_changed,
+    .force_redraw  = s3_savage_force_redraw,
+    .config        = s3_savage4_config
+};
+
+const device_t s3_savage4_manli_dh_agp_device = {
+    .name          = "S3 Savage4 (Manli DH-Savage4) AGP",
+    .internal_name = "savage4_manli_dh_agp",
+    .flags         = DEVICE_AGP,
+    .local         = 2,
+    .init          = s3_savage_init,
+    .close         = s3_savage_close,
+    .reset         = s3_savage_reset,
+    .available     = s3_savage4_manli_dh_available,
+    .speed_changed = s3_savage_speed_changed,
+    .force_redraw  = s3_savage_force_redraw,
+    .config        = s3_savage4_config
 };

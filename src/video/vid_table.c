@@ -100,6 +100,7 @@ video_cards[] = {
     { .device = &oti037c_device,                                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &oti067_device,                                 .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &oti077_device,                                 .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &oti087_isa_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &paradise_pvga1a_device,                        .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &paradise_wd90c11_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &paradise_wd90c30_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
@@ -155,6 +156,7 @@ video_cards[] = {
     { .device = &gd5429_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5430_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5434_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &oti087_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &ht216_32_standalone_device,                    .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &paradise_wd90c33_vlb_device,                   .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_86c928_vlb_device,                          .flags = VIDEO_FLAG_TYPE_NONE      },
@@ -262,6 +264,8 @@ video_cards[] = {
     { .device = &s3_virge_mx_plus_agp_device,                   .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &permedia2_stb_glyder_max2_agp_device,          .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_savage3d_stb_nitro3200_agp_device,          .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &s3_savage4_manli_agp_device,                   .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &s3_savage4_manli_dh_agp_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &sis6326_agp_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     /* LPT */
     { .device = &hd44780_device,                                .flags = VIDEO_FLAG_TYPE_SEC       },
