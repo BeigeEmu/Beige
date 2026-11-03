@@ -1760,6 +1760,7 @@ extern int tandy1k_eeprom_read(void);
 extern const device_t  tandy_1000sx_video_device;
 #endif
 extern int             machine_tandy1000sx_init(const machine_t *);
+extern int             machine_tandy1000ex_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  tandy_1000hx_video_device;
 #endif
