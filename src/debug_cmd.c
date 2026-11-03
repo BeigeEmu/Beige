@@ -54,6 +54,8 @@
  *                                  "gpe ring|usb|lid|thermal|gpi" (an event on that
  *                                  input), "state"; read about ten times a second even
  *                                  while the machine is paused
+ *                 ac97 args        an AD198x codec's jack sense pins: "jacks <0-3> [codec]"
+ *                                  (bit 0 JS0 line out, bit 1 JS1 headphones), "state [codec]"
  *
  *               Each command is logged ("debug_cmd: ..."), so a test can wait
  *               for the file to vanish and then read the log.
@@ -78,6 +80,7 @@
 #include <beige/timer.h>
 #include <beige/nvr.h>
 #include <beige/acpi.h>
+#include <beige/snd_ac97.h>
 #include <beige/io.h>
 
 #define DEBUG_CMD_QUEUE 512
@@ -737,6 +740,11 @@ debug_cmd_run(char *line)
             acpi_command(arg, out, sizeof(out));
             always_log("debug_cmd: acpi %s: %s\n", arg, out);
         }
+    } else if (!strcmp(line, "ac97")) {
+        char out[320];
+
+        ac97_codec_command(arg, out, sizeof(out));
+        always_log("debug_cmd: ac97 %s: %s\n", arg, out);
     } else if (!strcmp(line, "log"))
         always_log("debug_cmd: %s\n", arg);
     else if (!strcmp(line, "cstate"))

@@ -244,6 +244,13 @@ ac97_via_update_codec(ac97_via_t *dev)
     ac97_via_speed_changed(dev);
 }
 
+/* Beige: a codec's volumes changed by themselves (AD198x jacks). */
+static void
+ac97_via_codec_changed(void *priv)
+{
+    ac97_via_update_codec((ac97_via_t *) priv);
+}
+
 static uint8_t
 ac97_via_sgd_read(uint16_t addr, void *priv)
 {
@@ -1209,9 +1216,11 @@ ac97_via_init(UNUSED(const device_t *info))
     ac97_via_log("AC97 VIA: init()\n");
 
     /* Set up codecs. */
-    ac97_codec       = &dev->codec[0];
-    ac97_codec_count = sizeof(dev->codec) / sizeof(dev->codec[0]);
-    ac97_codec_id    = 0;
+    ac97_codec             = &dev->codec[0];
+    ac97_codec_count       = sizeof(dev->codec) / sizeof(dev->codec[0]);
+    ac97_codec_id          = 0;
+    ac97_codec_update      = ac97_via_codec_changed;
+    ac97_codec_update_priv = dev;
 
     /* Set up SGD channels. */
     for (uint8_t i = 0; i < (sizeof(dev->sgd) / sizeof(dev->sgd[0])); i++) {

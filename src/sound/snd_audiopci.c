@@ -382,6 +382,22 @@ es137x_write_fifo(es137x_t *dev, uint8_t val)
     }
 }
 
+/* The volumes the codec's registers give. Beige: also when they change by
+   themselves (AD198x jacks, ac97_codec_update). */
+static void
+es137x_codec_volumes(void *priv)
+{
+    es137x_t *dev = (es137x_t *) priv;
+
+    if (dev->codec == NULL)
+        return;
+
+    ac97_codec_getattn(dev->codec, 0x02, &dev->master_vol_l, &dev->master_vol_r);
+    ac97_codec_getattn(dev->codec, 0x18, &dev->pcm_vol_l, &dev->pcm_vol_r);
+    ac97_codec_getattn(dev->codec, 0x38, &dev->pcm_rear_vol_l, &dev->pcm_rear_vol_r);
+    ac97_codec_getattn(dev->codec, 0x12, &dev->cd_vol_l, &dev->cd_vol_r);
+}
+
 static void
 es137x_reset_fifo(es137x_t *dev)
 {
@@ -1592,10 +1608,7 @@ es137x_outl(uint16_t port, uint32_t val, void *priv)
                 dev->codec_ctrl = val & 0x00ffffff;
                 ac97_codec_writew(dev->codec, val >> 16, val);
 
-                ac97_codec_getattn(dev->codec, 0x02, &dev->master_vol_l, &dev->master_vol_r);
-                ac97_codec_getattn(dev->codec, 0x18, &dev->pcm_vol_l, &dev->pcm_vol_r);
-                ac97_codec_getattn(dev->codec, 0x38, &dev->pcm_rear_vol_l, &dev->pcm_rear_vol_r);
-                ac97_codec_getattn(dev->codec, 0x12, &dev->cd_vol_l, &dev->cd_vol_r);
+                es137x_codec_volumes(dev);
             }
             break;
 
@@ -2951,9 +2964,11 @@ es1371_init(const device_t *info)
 
     generate_es137x_filter();
 
-    ac97_codec       = &dev->codec;
-    ac97_codec_count = 1;
-    ac97_codec_id    = 0;
+    ac97_codec             = &dev->codec;
+    ac97_codec_count       = 1;
+    ac97_codec_id          = 0;
+    ac97_codec_update      = es137x_codec_volumes;
+    ac97_codec_update_priv = dev;
     /* Let the machine decide the codec on onboard implementations. */
     if (!(info->local & 1)) {
         int codec = device_get_config_int("codec");
