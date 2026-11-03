@@ -849,7 +849,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `mystique_g200_sysmem_blit`; BES through `svga->overlay` and `mystique_g200_render`; card BIOS taken
     from the MiTAC 6110Zu (`vei8`) system BIOS, which now has it on board). Matrox Ultima VLB (MGA-Athena,
     `mga_ultima_vlb`; Matrox's SXCIEXT probe needs the Bt485 status ID 10b: `bt48x_set_id()`, this card
-    only; Athena display mode counts start/offset in pixels). 3dfx Voodoo Rush (`vid_voodoo_rush.c` +
+    only; Athena display mode counts start/offset in pixels; ILOAD data may come through the drawing
+    registers -- `FIFO_WRITE_ATHENA_LONG`, as MGA24.DRV's REP MOVSD to 1C00h; misaligned VRAM-window accesses
+    are split into bytes), Ultima PCI (`mga_ultima_pci`, Atlas 102B:0518; its CL-PX2085 taken as a Bt485,
+    inferred) and Ultima Plus PCI (`mga_ultima_plus_pci`, 102B:0D10, `MGA_TVP3020` with
+    `vid_ramdac_tvp3020.c`; its I/O0 drives the 8/6 input through `tvp3020_set_gpio()`). 3dfx Voodoo Rush (`vid_voodoo_rush.c` +
     `voodoo_rush_core_init()`, one TMU, CMDFIFO in frame-buffer memory, swaps on the AT25's vsync; card
     `voodoo_rush_at25_pci` in `vid_alliance_promotion.c`; DirectDraw flips poll XR1FC bit 21, which must
     read 0 when idle; any register/status read wakes the FIFO thread; debug_cmd `dev pm rush`). S3 Savage4
