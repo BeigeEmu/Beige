@@ -580,6 +580,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     pixel. SciTech VBETest draws those modes with planar writes (it resets GR05), so its 4-bit
     "Banked+Linear" tests look wrong -- VBETest's doing, not the card's. Win98 SE's built-in
     "Chips & Technologies 65554 PCI" driver works; its 1024x600 entry fails.
+  - C&T 65550, the first HiQV (`CHIPS_65550` in `vid_chips_69000.c`, 102C:00E0, revision 00h
+    assumed: the data sheet says "??h"): 1/2 MB of wrapping DRAM; BIOS 2.5.5 from the NEC Versa
+    6200 (`video/chips/ct65550_nec_versa6200_v2.5.5.bin`), a notebook BIOS on the panel path, so the
+    CRTC timing is shown as on the 65554. `chips_65550_pci` uses the 69000's 16 MB PCI space;
+    `chips_65550_vlb` (`CHIPS_LOCAL_VLB`) has no PCI space: VGA and BIOS decode from reset, the 8 MB
+    linear space sits at XR06/XR05[7] while XR0A bit 1 is set (the linear handlers subtract the
+    mapping base). BR04 bits 23-25 are ignored; XR20 alone sets the BitBLT depth. Win98 SE's
+    inbox "Chips & Technologies 65550 PCI" driver works at 8 and 16 bpp up to 1024x768x8; the VLB
+    card is untested with a guest driver.
   - `debug_cmd dev` dumps both cards' registers.
 - S3 Savage3D, the STB Nitro 3200 (`src/video/vid_s3_savage.c`, AGP and PCI, 5333:8A21, 8 MB;
   BIOS `roms/video/s3savage/n32_110.rom` in `Roms`): ViRGE-style VGA
