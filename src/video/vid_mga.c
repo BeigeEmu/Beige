@@ -9887,11 +9887,54 @@ static const device_config_t mga_athena_vlb_config[] = {
   // clang-format on
 };
 
+static const device_config_t mga_athena_pci_config[] = {
+  // clang-format off
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "2 MB", .value = 2 },
+            { .description = "4 MB", .value = 4 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+  // clang-format on
+};
+
 static int
 mga_ultima_vlb_available(void)
 {
     return rom_present(ROM_ULTIMA_VLB);
 }
+
+static int
+mga_ultima_pci_available(void)
+{
+    return rom_present(ROM_ULTIMA_PCI);
+}
+
+/* Beige: Matrox Ultima PCI (513-01): MGA-Atlas, Cirrus CL-PX2085 MediaDAC (driven as the
+   Bt485 it is compatible with), ICD2061A. */
+const device_t mga_ultima_pci_device = {
+    .name          = "Matrox Ultima PCI (MGA-Atlas)",
+    .internal_name = "mga_ultima_pci",
+    .flags         = DEVICE_PCI,
+    .local         = MGA_ATLAS,
+    .init          = mga_athena_init,
+    .close         = mystique_close,
+    .reset         = NULL,
+    .available     = mga_ultima_pci_available,
+    .speed_changed = mystique_speed_changed,
+    .force_redraw  = mystique_force_redraw,
+    .config        = mga_athena_pci_config
+};
 
 /* Beige: Matrox Ultima VLB (503-01): MGA-Athena, Bt485, ICD2061A. */
 const device_t mga_ultima_vlb_device = {
