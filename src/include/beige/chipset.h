@@ -107,6 +107,7 @@ extern const device_t i440bx_device;
 extern const device_t i440bx_no_agp_device;
 extern const device_t i440gx_device;
 extern const device_t i440zx_device;
+extern const device_t i815ep_device;
 extern const device_t i450kx_device;
 extern const device_t i450gx_device;
 
@@ -133,6 +134,10 @@ extern const device_t piix3_ioapic_device;
 extern const device_t piix4_device;
 extern const device_t piix4e_device;
 extern const device_t slc90e66_device;
+
+/* Intel ICH2 */
+extern const device_t ich2_device;
+extern const device_t ich2_hub_bridge_device; /* pci_bridge.c */
 
 /* APIC devices are board-wiring entry points; chip/LAPIC internals stay opaque. */
 extern const device_t ioapic_device;

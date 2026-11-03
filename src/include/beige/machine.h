@@ -262,6 +262,7 @@ enum {
     MACHINE_CHIPSET_INTEL_440BX,
     MACHINE_CHIPSET_INTEL_440ZX,
     MACHINE_CHIPSET_INTEL_440GX,
+    MACHINE_CHIPSET_INTEL_I815EP,
     MACHINE_CHIPSET_OPTI_283,
     MACHINE_CHIPSET_OPTI_291,
     MACHINE_CHIPSET_OPTI_381,
@@ -1661,6 +1662,9 @@ extern int             machine_at_p6bap_init(const machine_t *);
 /* VIA Apollo Pro 133A */
 extern int             machine_at_6via90ap_init(const machine_t *);
 extern int             machine_at_cuv4xls_init(const machine_t *);
+extern int             machine_at_cusl2c_init(const machine_t *);
+extern int             machine_at_j815epda_init(const machine_t *);
+extern int             machine_at_6a815epq_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  cairo5_device;
 #endif
