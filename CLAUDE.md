@@ -21,8 +21,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (the CPU, `intel_386ex*.c`, the TS-3100/3200/3400 in `m_at_386ex.c`) were cherry-picked later the same
   day, without needing the memory viewer; then the reset ID made 2309h and SMM added (User's Manual ch. 7:
   SMRAM fixed at 38000h, the P5-layout dump, HALT/I/O restart slots, revision 10000h; the CSU's
-  CASMM/CMSMM through `cpu_smm_change_hook`). Upstream's later 386EX commits came in PRs 8671-8673
-  (flash split, UART interrupts as INTCFG says, 1.8519 MHz COMCLK) and are not taken.
+  CASMM/CMSMM through `cpu_smm_change_hook`). 2026-11-03: upstream up to 86Box@e6740efa8 (PR 8689)
+  was cherry-picked the same way -- PRs 8671 (flash chips split from the BIOS ROM), 8672 (serial
+  OUT2 gate bypass: i386EX, PCjr), 8673 (serial IRQ retarget), 8683 (CI downloads), 8685 (VM
+  Manager background scans), 8688 (recompiler: more instructions compiled, block linking,
+  `cpu_events`), 8690 (ATI 18800 = VGA Wonder 16), 8689 (Sidewinder pad) and 0d245c23e -- but for
+  8682 (AGP GART, not wanted) and Xeon3D's 8675-8677 (ported from here). 8688's block linking
+  (`codegen_backend_x86-64.c`) also misses while `cpu_stpclk` or `cpu_bus_hung` is set (Beige).
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `Xeon3D/Beige`.
 
