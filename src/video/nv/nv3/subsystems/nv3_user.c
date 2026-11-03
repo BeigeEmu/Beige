@@ -34,8 +34,9 @@
 // 128 channels conceptually supported - a hangover from nv1 where multiple windows all directly programming the gpu were supported? total lunacy.
 /* Reads: each subchannel's first 256 bytes are the control area. FREE is a 16-bit
    count at 10h (NVIDIA's NV_USER_FREE016: bits 9:2 are the count, 1:0 and 15:10 zero) and
-   12h-1Fh read zero (NV_USER_ZERO016/ZERO032). Everything else in a subchannel is a method,
-   write only: it reads 0 here. */
+   12h-1Fh read zero (NV_USER_ZERO016/ZERO032). Anything else is a method, write only: reading
+   one is an illegal access, which the pusher puts in RAMRO as a read (envytools' NV1_RAMRO,
+   reason ILLEGAL_ACCESS "you tried to read a normal method"); the data read is unknown, 0 here. */
 uint32_t nv3_user_read(uint32_t address)
 {
     uint16_t method_offset = (address & 0x1FFC);
@@ -53,6 +54,7 @@ uint32_t nv3_user_read(uint32_t address)
     nv_log_verbose_only("NV_USER read of write-only offset 0x%04x (channel %d subchannel %d)\n", method_offset,
                         (address >> NV3_OBJECT_SUBMIT_CHANNEL) & 0x7F, (address >> NV3_OBJECT_SUBMIT_SUBCHANNEL) & 7);
 
+    nv3_pfifo_runout(address, 0, nv3_runout_reason_illegal_access, true);
     return 0x00;
 }
 

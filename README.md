@@ -23,7 +23,7 @@ Extra features
   * 2D acceleration, DirectDraw and Direct3D with NVIDIA's own Windows drivers;
   * the video overlay (YUY2/UYVY, scaled, colour-keyed) used by video players;
   * VGA, VESA and NVIDIA's extended modes up to 1600x1200, and the RAMDAC's checksum, so NVIDIA's manufacturing test passes.
-* **RIVA TNT, TNT2 and TNT2 Ultra** (NV4/NV5), PCI and AGP, with 18 boards' own BIOSes as the card's Model: ELSA ERAZOR II/III/III Pro/III LT/III ULTRA and Synergy II-32, Diamond Viper V550/V770, Creative Graphics Blaster RIVA TNT, STB Velocity 4400, ASUS AGP-V3400TNT and Leadtek WinFast 3D S320 II:
+* **RIVA TNT, TNT2, TNT2 Ultra and Vanta** (NV4/NV5), PCI and AGP, with 21 boards' own BIOSes as the card's Model: ELSA ERAZOR II/III/III Pro/III LT/III ULTRA and Synergy II-32, Diamond Viper V550/V770, Creative Graphics Blaster RIVA TNT, STB Velocity 4400, ASUS AGP-V3400TNT, Leadtek WinFast 3D S320 II, and the Vanta's Inno3D Tornado, Gainward CARDEXpert and Sparkle SP5200 (Vanta LT):
   * 2D acceleration up to 1600x1200 in 32-bit colour;
   * Direct3D (DirectX 5 and 6 triangles, multitexturing) and the **OpenGL ICD**: 3DMark 99 and 2000, Unreal Tournament and Quake III Arena run on NVIDIA's Windows 98 driver;
   * the 3D is drawn on worker threads (1 to 8), or on the **host's GPU** through Vulkan ("Draw 3D on the host GPU" in the card's settings), with the same pixels either way.
@@ -34,6 +34,7 @@ Guests ran on Pentium II-class machines (ASUS P6BAP, Celeron 233-266, or a Penti
 
 | OS | NVIDIA driver | Cards | Works | Does not work / not tested |
 |---|---|---|---|---|
+| Windows 98 SE | 4.12.01.0522 (2000) | TNT, TNT2, Vanta | 1024x768 desktop; DxDiag: DirectDraw (windowed and fullscreen), Direct3D 7, 8 and 9, AGP texturing; **3DMark 99 MAX 2215 Vanta** (Pentium MMX 233) | |
 | Windows 98 SE | 4.11.01.0115 (reference, 1999) | TNT, TNT2 (not Ultra/M64: the driver does not list them) | 2D up to 1600x1200x32; DirectDraw and its overlay; Direct3D: DxDiag, **3DMark 99 MAX 2620**, **3DMark 2000 1050**, Unreal Tournament demo; OpenGL: **Quake III Arena** (39 fps timedemo), **GLQuake 85 fps**, **Quake II 38.5 fps** | Alt+Tab out of a fullscreen OpenGL game and back crashes the driver (its own 1999 bug, as far as we can tell) |
 | Windows 98 SE | 8.05 | TNT, TNT2, TNT2 Ultra, TNT2 M64 | 2D, Direct3D (**3DMark 99: 2714 Ultra, 2717 M64**), overlay and DVD subpicture: Media Player plays MPEG-1 and Indeo 4/5 through the overlay in real time | |
 | Windows 98 SE | 71.84 (2005) | TNT, TNT2 Ultra | Desktop, resolution and colour-depth changes, DirectDraw | **Direct3D draws nothing**: the driver's TNT path never sets up a 3D colour/depth buffer (found by disassembling it), and real TNT2s fail 3DMark 99/2000 with it too ([VOGONS](https://www.vogons.org/viewtopic.php?t=28336)). Use 8.05 or older |
@@ -43,7 +44,7 @@ Guests ran on Pentium II-class machines (ASUS P6BAP, Celeron 233-266, or a Penti
 | Windows 2000 | built-in NVIDIA driver | TNT (PCI) | 1024x768x32 desktop, overlay, Media Player MPEG-1, restart | 3D not tested |
 | Windows 2000 | 71.84 | TNT2 (PCI) | Installs, desktop | 3D not tested |
 | Windows NT 4.0 SP6a | 28.32, 43.45 | TNT (AGP) | 800x600x16 and 1024x768x32 desktops, mode change without reboot, OpenGL (3D Pipes), DirectDraw overlay | Direct3D: NT4 has none |
-| DOS | card BIOS (VBE 3.0) | all 18 boards POST; tested in depth: ERAZOR II PCI on a Socket 7 board (Intel TC430HX, Pentium 200) | Text and VGA modes; SciTech VBETest: banked and linear framebuffer, double buffering, virtual-screen scrolling (640x480 and 1600x1200, 16-bit); **Quake 1.01 and 1.06** in every VESA mode from 320x200 to 1280x1024, **timedemo 22 fps at 640x480** | Most boards' BIOSes report a fixed amount of memory to VESA programs, as on the real cards (NVIDIA's reference BIOS hard-codes it): ELSA TNT 8 MB, ELSA TNT2 / Creative / ASUS / Leadtek 4 MB, STB / Diamond V770 16 MB; the Diamond V550 reports what is fitted |
+| DOS | card BIOS (VBE 3.0) | all 21 boards POST; tested in depth: ERAZOR II PCI on a Socket 7 board (Intel TC430HX, Pentium 200) | Text and VGA modes; SciTech VBETest: banked and linear framebuffer, double buffering, virtual-screen scrolling (640x480 and 1600x1200, 16-bit); **Quake 1.01 and 1.06** in every VESA mode from 320x200 to 1280x1024, **timedemo 22 fps at 640x480** | Most boards' BIOSes report a fixed amount of memory to VESA programs, as on the real cards (NVIDIA's reference BIOS hard-codes it): ELSA TNT 8 MB, ELSA TNT2 / Creative / ASUS / Leadtek 4 MB, STB / Diamond V770 16 MB; the Diamond V550 reports what is fitted |
 | Linux | XFree86 `nv`, `rivafb` | | | Not tested |
 
 Not emulated: the TV encoders and video capture (PME), the DirectX 3 triangle class (0x48), 3D drawn into a swizzled surface. Nothing found so far needs them.
