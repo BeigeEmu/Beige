@@ -854,9 +854,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `ac97_codec_set_jacks()`): JS timers (278 ms, 250 on the AD1981A; a low counts at once), JSxST, JSxINT
   (status only: no Beige controller reads slot 12/6), AD1980 spread (forces LOSEL 0 / HPSEL 1) and
   down-mix as state only; controllers re-read volumes through `ac97_codec_update`/`_priv`, set beside
-  `ac97_codec` (NULL on the CS5530, which reads them per buffer).
-  Still open: Headland BIOS-written bank layouts (the BIOSes read CR0's bank bits back; under way with
-  the owner's transcribed MA tables), the AD198x EQ filter and 4:1:1 VMI input (no formula or
+  `ac97_codec` (NULL on the CS5530, which reads them per buffer). Headland HT18/HT21 bank layouts: CR0
+  bits 7:5, CR1 bit 6 and Rev C's CR6 bit 0 still read the installed memory, but the written values are
+  kept and an address goes through `hl_alias()` -- the written layout's bank and RAS/CAS from the HT18
+  pp. 69-71 MA tables (the owner's transcription, `Info\registers.xlsx`; C95 "BL0" is BK0, the Rev A/B
+  4-way 256K row's T21/T22 are BK0/BK1, Rev C's 18M row taken as not interleaved), the installed devices
+  keeping only the address lines they have; EMS pages carry the map register's bank and T14-T22 straight
+  through (T = the translated address, HT21 pp. 79-80). Only `dev->alias` on the normal path; code runs
+  from RAM (`hl_exec()`) only while written equals installed. Both BIOSes do probe (CR0 04h, CR1/CR6
+  cleared, EMS pages past a bank's size): the AMA-932J's and Tandy 1000 RSX's mixed 3 MB now size in full.
+  Still open: the AD198x EQ filter and 4:1:1 VMI input (no formula or
   layout in the datasheets), PGC SCAN (5Fh, undocumented). Not known yet: M1543C DDMA (73h),
   Mach64 YUV9, Banshee YUV411, P9100 buffer 1, IBTS/XBTS, YMF752 ID, the DEB's BLINK2 rate.
 - Datasheet new devices (2026-11-02/03, section 4 of the same report; details, guest tests and what is
@@ -905,7 +912,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     colour stored G,R,B; cursor not drawn) and on it the Weitek Power 9000 Diamond Viper VLB (`viper_vlb`;
     `p9000_core_*` in `vid_p9100.c`; sequencer 12h shows the P9000, 3CDh pages it at A0000h; the BIOS image's
     A7-A9 unscrambled; the Win3.1 drivers take every mode from `C:\VIPER\VIPER.INI`).
-  - NVIDIA RIVA 128 (section 3): PME is a register file (an idle media port); PMC INTR_EN_0
+  - 3Dlabs Permedia 2 (report section 2): the video streams unit -- VSConfiguration
+    modes (a ROM access drops it to mode 0), Stream A capture (VRef/HRef windows, double/triple buffers
+    that never take the host's, 2:1-8:1 scaling, mirror, field discard/combine, line interrupt bit 9),
+    Stream B TV out (encoder timing, every colour format, interrupt bit 8; `dev p2 tv <file.bmp>`
+    saves it, GammaCorrect stored only), the GP bus timing out, the DDC/VS serial-bus monitors (Start/
+    Stop/LatchedData/DataValid, interrupts 11/10). Option `vivo` (default None) puts the Voodoo3 TV's
+    SAA7114/Bt869 (`vid_tv_i2c.c`) on the VS bus: the decoder feeds `vid_vinput.c` into Stream A. VTG
+    InterruptLine raises bit 5; VideoControl reads BypassPending/GPPending. `dev p2 vs` dumps the unit.
+    Win2000's perm2 driver passes DxDiag; no Win9x driver fits these boards (Creative's checks its own).
+  - NVIDIA RIVA 128 (report section 2): PME is a register file (an idle media port); PMC INTR_EN_0
     is a 0/1/2 field resetting to 0, the INTR_0 SOFTWARE bit is read/write, INTR_READ_0 at 160h; NV_USER reads
     only FREE (10h) and zeros. RAMRO reason codes stay unverified (no document covers PFIFO/RAMRO).
   - NVIDIA RIVA TNT/TNT2 (section 3): PME is `nv4_pme.c` (was `nv4_stubs.c`), an idle media port as on the NV3;
