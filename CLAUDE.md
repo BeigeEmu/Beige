@@ -83,6 +83,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   device instance #1/#2 (socket A/B); a PC network card links through
   `net_cards_conf[NET_CARD_MAX + socket]` (`NET_CONF_MAX`). Tests: `tests/pcmcia/` (controller;
   CIS parsed by pcmcia-cs cistpl.c's rules, Windows IDs pinned to ones Windows 98 produced).
+  2026-11-03 (datasheet work): the PD6722's extensions take effect -- timing sets 3Ah-3Fh (reset 01/06/03,
+  01/0F/03; I/O windows pick a set by 07h bit 3/7, memory windows by stop-high 7:6; a card cycle is
+  (prescaler x value + 1) x 3 clocks of 40 ns, 70 ns with Misc Control 2 bit 0; beyond an ISA cycle it holds
+  the CPU through `sub_cycles`; memory writes go through the FIFO; Win98's PCIC driver selects set 1, 07h =
+  0Bh), Misc Control 1 (pulse IRQs; bit 5 stays the software interrupt Linux's IRQ scan relies on), Misc
+  Control 2 (suspend, LED/ring/DMA pins taking IRQ12/15/9-10, 3F7h/377h bit 7 float), FIFO, ATA mode, Data
+  Masks, Extension Control 1 (VCC lock, auto power clear), VS sense. No DMA data path, speaker, LED or GPSTB
+  (nothing drives them). Controller `i82365sl` (`PCMCIA_CONTROLLER_I82365SL`, ID 82h, no Cirrus
+  registers, ISA-clock wait states). `pccard_mfc.c`: CCSR IntrReset, AN-975's positive acknowledge.
+  debug_cmd `pccard <a-d> <card | none>` hot-plugs a card. The single-socket PD6710 is not wanted (owner).
 - USB (`src/usb/`, Settings > Other peripherals > USB, PCI): UHCI USB 1.1 cards (VIA
   VT83C572, Intel PIIX4) and USB 2.0 cards (EHCI + UHCI companion: VIA VT6202, Intel
   ICH4 layout with EHCI at function 7), ports in `usb_bus.c`, host passthrough via
