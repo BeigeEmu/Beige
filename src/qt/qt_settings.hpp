@@ -28,6 +28,7 @@ public:
     int currentHdc(int i) const;
     int currentSoundCard(int i) const;
     int currentScsiCard(int i) const;
+    int currentNetCard(int i) const;
     int currentPcmciaCard(int s) const;
     int currentUsbCard(int i = 0) const;
     void currentUsbCards(int *cards) const;   /* USBN_CARDS of them */

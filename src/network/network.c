@@ -133,6 +133,7 @@ static const NETWORK_CARD net_cards[] = {
     { &pcnet_am79c971_device      },
     { &pcnet_am79c972_device      },
     { &pcnet_am79c975_device      },
+    { &pcnet_am79c974_device      },
     { &dec_tulip_21040_device     },
     { &dec_tulip_21140_device     },
     { &dec_tulip_device           },

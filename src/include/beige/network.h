@@ -259,6 +259,7 @@ extern const device_t pcnet_am79c971_device;
 extern const device_t pcnet_am79c972_device;
 extern const device_t pcnet_am79c975_device;
 extern const device_t pcnet_am79c973_onboard_device;
+extern const device_t pcnet_am79c974_device;
 
 /* Modem */
 

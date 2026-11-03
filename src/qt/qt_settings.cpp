@@ -46,6 +46,8 @@ extern "C" {
 #include <beige/lpt.h>
 #include <beige/serial.h>
 #include <beige/midi.h>
+#include <beige/thread.h>
+#include <beige/network.h>
 }
 
 #include <QStackedWidget>
@@ -363,6 +365,13 @@ int
 Settings::currentScsiCard(int i) const
 {
     return (storageControllers != nullptr) ? storageControllers->scsiCard(i) : scsi_card_current[i];
+}
+
+/* Beige: the network card in slot i (the PCnet-SCSI takes a SCSI bus). */
+int
+Settings::currentNetCard(int i) const
+{
+    return (network != nullptr) ? network->netCard(i) : net_cards_conf[i].device_num;
 }
 
 /* The PC Card in socket s, 0 with no PCMCIA controller. */
