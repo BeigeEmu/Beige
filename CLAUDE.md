@@ -633,7 +633,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   INTA. DDC2 on CRAA, as the BIOS's VBE 4F15 and both drivers use it. Tests:
   OVTEST.EXE modes 1-7 and IRQTEST.COM (savage3d-tools in the notes folder). "dev" in the debug
   command file dumps the BCI parser, 3D, overlay and interrupt state; "dev bcilog 1|0" logs every BCI dword and MMIO register write; "dev texdump <TexAddr>
-  <TexDescr> <file.bmp>" decodes a texture as the 3D engine reads it.
+  <TexDescr> <file.bmp>" decodes a texture as the 3D engine reads it. (The debug command file is read every
+  100 ms of emulated time and then deleted: a command written too soon after another overwrites it.)
+  2026-11-03 (datasheet work): BCI `C2xxxxxx` waits for a scan line now hold the commands behind them,
+  released at `vblank_start` in the order line waits, flip latch, line-0 waits -- S3's driver flips with
+  "wait for the last line", the flip, "wait for line 0", and without them Direct3D drew into the shown
+  buffer (DxDiag's cube in 8-line bands at ~6% speed); status word 0 shows the queue count and flip-pending
+  bit 23 (MM81C0 latched at vblank). Status word 1 bits 31:16 count TexAddr writes; word 2 is the scan line
+  plus the retrace count (Savage3D only; the Savage4 reads 0). LPB/VIP fed from `vid_vinput.c` (`vin_*`
+  options, default none; Video 8/VIP capture, decimation, mirror, capture ring, MM81CC buffers the overlay
+  can follow; no VIP device, so its transactions time out); mastered image transfers both ways (length is
+  QWords - 1); motion compensation and the video scaling engine are idle register files (formats and the
+  scaling destination undocumented); SR1B senses no TV; CRA0 an empty I2C bus. 3D bits fixed
+  (DPF 29:28, scissor widths, alpha reference 5 MSBs, palette location; TexCtrl bit 17 and
+  12/13 added). Verified: Win98 SE 4.11.01.4005 DxDiag DDraw/D3D7/D3D8 and overlay; NT4 OpenGL 3D Pipes.
 - ATI 3D Rage Pro (Mach64 GT-B family, `MACH64_FLAG_RAGEPRO`): the GT-B's 2D/3D engines and
   scaler (`vid_ati_mach64_accel.c`, `vid_ati_mach64_3d.c`) plus what the Rage Pro adds. Cards: "ATI
   3D Rage Pro AGP" (`mach64_ragepro`, "GB" 4742h, BGA, AGP capability at 50h, 2/4/8 MB, four BIOSes,
