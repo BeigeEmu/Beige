@@ -34,6 +34,8 @@
  *                                  and where the AGP aperture sends it
  *                 cdrom n path     put an image in CD-ROM drive n (0 = the first); no path
  *                                  empties the drive
+ *                 pccard s name    a PC Card (pcmcia.c's internal name) into socket s (a-d),
+ *                                  "none" out of it: hot plugging, as the status bar's menu
  *                 pci bus dev fn   the device's 256-byte configuration space (hex), read
  *                                  through configuration mechanism #1
  *                 pciw bus dev fn reg byte   a configuration write of one byte
@@ -79,6 +81,7 @@
 #include <beige/nvr.h>
 #include <beige/acpi.h>
 #include <beige/io.h>
+#include <beige/pcmcia.h>
 
 #define DEBUG_CMD_QUEUE 512
 
@@ -712,6 +715,22 @@ debug_cmd_run(char *line)
         else {
             always_log("debug_cmd: cdrom %ld \"%s\"\n", id, path);
             plat_cdrom_mount_queued((uint8_t) id, path);
+        }
+    } else if (!strcmp(line, "pccard")) {
+        /* pccard a|b|c|d name: a card from pcmcia.c's list into the socket,
+           or "none" out of it, as the PC Card status bar menu does */
+        char sock = 0;
+        char name[64];
+        int  type;
+
+        if ((sscanf(arg, " %c %63s", &sock, name) != 2) || (tolower(sock) < 'a') ||
+            (tolower(sock) >= ('a' + pcmcia_sockets())))
+            always_log("debug_cmd: pccard: no socket \"%s\"\n", arg);
+        else if (((type = pcmcia_card_get_from_internal_name(name)) == 0) && strcmp(name, "none"))
+            always_log("debug_cmd: pccard: no card \"%s\"\n", name);
+        else {
+            always_log("debug_cmd: pccard %c %s\n", tolower(sock), name);
+            pcmcia_request_card(tolower(sock) - 'a', type);
         }
     } else if (!strcmp(line, "pci"))
         debug_cmd_pci(arg);
