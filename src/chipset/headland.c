@@ -84,10 +84,34 @@ typedef struct headland_mr_t {
     struct headland_t *headland;
 } headland_mr_t;
 
+/* Beige: a DRAM bank layout (HT18 p. 69-73, HT21 p. 69-71): what MA0-MA10 carry on RAS
+   and CAS for each bank, as the chip drives them or as the installed DRAM decodes them. */
+#define HL_BK0 (-1) /* The bank's own number, bit 0 (BK0) */
+#define HL_BK1 (-2) /* and bit 1 (BK1) */
+
+typedef struct hl_ma_t {
+    int8_t cas[11]; /* For each MA line: the address bit (A1-A13, T14-T22), BK0/BK1 or 0 */
+    int8_t ras[11];
+    int8_t sel[2];  /* The address bits that pick the bank within an interleave */
+} hl_ma_t;
+
+typedef struct hl_layout_t {
+    uint8_t        banks;
+    uint8_t        bits[4]; /* Device address bits: 8 = 64K, 9 = 256K, 10 = 1M, 11 = 4M */
+    uint8_t        il[4];   /* Interleave of the bank: 0, 2 or 4 */
+    uint32_t       base[4];
+    uint32_t       size[4];
+    const hl_ma_t *ma[4];
+} hl_layout_t;
+
 typedef struct headland_t {
     uint8_t revision;
     uint8_t has_cri;
     uint8_t  has_sleep;
+
+    uint8_t     alias;     /* The written bank layout is not the installed one */
+    hl_layout_t written;   /* The layout CR0/CR1/CR6 select */
+    hl_layout_t installed; /* The DRAM on the board */
 
     uint8_t cri;
     uint8_t cr[7];
@@ -114,11 +138,16 @@ typedef struct headland_t {
    The DRAM type bits (CR0 bits 7:5, CR1 bit 6, Rev C's CR6 bit 0) always read back the
    configuration of the installed memory, by 512 KB: the bank tables of the HT18 (p. 72 Rev
    A/B, p. 73 Rev C) and HT21 (p. 72) datasheets. The BIOSes depend on that: AMI's (AMA-932J,
-   F000:1138) and Phoenix's (Tandy 1000 RSX) read CR0 and write it back with the bank bits
-   they read, never sizing the banks by probing, so the bits cannot read back what was
-   written. A written layout other than the installed one (only CR0 04h, for a moment at
-   POST) would need the banks' aliasing, from the MA multiplexing tables (HT18 p. 69-71),
-   which the scan leaves unreadable; it isn't modelled. CR3: hl_ext_top().
+   F000:1138) and Phoenix's (Tandy 1000 RSX, F000:F184) read CR0 and keep its bank count and
+   type, so the bits cannot read back what was written. What is written is used, though
+   (HT18/HT21; the GC10x keep the installed layout): a layout other than the installed one
+   makes the chip address the DRAM as if that were installed, and the CPU then sees the
+   installed DRAM through it, aliased -- hl_alias(). Both BIOSes write one: CR0 04h (one
+   256K bank) for a moment, then, with CR1 bit 6 (and the Tandy's CR6 bit 0) clear, they
+   map EMS pages beyond the banks' 256K/1M size and look for aliasing to decide those bits
+   -- so a mixed board (3 MB: 256K, 256K, 1M; the Tandy's 9 MB: 256K, 256K, 4M) is sized
+   by the aliasing (it came up as 1.5 MB at 3 MB before). The written bits start as the
+   installed ones, as they read. CR3: hl_ext_top().
  */
 static const int mem_conf_cr0[41] = {
     0x00, 0x00, 0x20, 0x40, 0x60, 0xA0, 0x40, 0xE0,
@@ -137,6 +166,326 @@ static const int mem_conf_cr1[41] = {
     0x40
 };
 
+#define HL_NO_DRAM 0xffffffff
+
+/*
+   The MA multiplexing tables: what each of MA0-MA10 carries on RAS and on CAS, by DRAM
+   type and interleave. Rev A/B (and the HT21, its p. 69-70): word interleave (HT18 p. 69)
+   or page interleave (p. 70) by CR4 bit 1; Rev C: page interleave only (p. 71), where the
+   RASA column is the address bit that picks the bank of an interleaved pair and RASB
+   (BK1) the pair. A bit missing from a table picks the bank of an interleave (A1/A2 word,
+   A11/A12 page). BK0/BK1 are the bank's number (in an interleave the bank the address
+   would fall in without it, as A[19:23] decode it). Datasheet errors taken as meant: Rev
+   C's "BL0" is BK0, and the Rev A/B page 4-way 256K row's T21/T22 are BK0/BK1 (as T21/T22
+   they would leave T19/T20 on MA9 only, which 256K devices do not have, and the four
+   banks fall within 2 MB).
+ */
+static const hl_ma_t hl_ma_word[3][3] = {
+    { /* 256K (mixed with 1M or not) */
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 19 }, { 10, 11, 12, 13, 14, 15, 16, 17, 18, 20 }, { 0, 0 } },
+      { { 10, 2, 3, 4, 5, 6, 7, 8, 9, 19 }, { HL_BK0, 11, 12, 13, 14, 15, 16, 17, 18, 20 }, { 1, 0 } },
+      { { 10, 11, 3, 4, 5, 6, 7, 8, 9, 19 }, { HL_BK0, HL_BK1, 12, 13, 14, 15, 16, 17, 18, 20 }, { 1, 2 } } },
+    { /* 1M */
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, { 19, 11, 12, 13, 14, 15, 16, 17, 18, 20 }, { 0, 0 } },
+      { { 11, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, { HL_BK0, 19, 12, 13, 14, 15, 16, 17, 18, 20 }, { 1, 0 } },
+      { { 11, 12, 3, 4, 5, 6, 7, 8, 9, 10 }, { HL_BK0, HL_BK1, 19, 13, 14, 15, 16, 17, 18, 20 }, { 1, 2 } } },
+    { /* 256K with 64K (640K): no interleave */
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 17, 19 }, { 10, 11, 12, 13, 14, 15, 16, 9, 18, 20 }, { 0, 0 } } }
+};
+
+static const hl_ma_t hl_ma_page[2][3] = {
+    { /* 256K (mixed with 1M) */
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 19 }, { 10, 11, 12, 13, 14, 15, 16, 17, 18, 20 }, { 0, 0 } },
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 19 }, { 10, HL_BK0, 12, 13, 14, 15, 16, 17, 18, 20 }, { 11, 0 } },
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 19 }, { 10, HL_BK0, HL_BK1, 13, 14, 15, 16, 17, 18, 20 }, { 11, 12 } } },
+    { /* 1M */
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, { 19, 11, 12, 13, 14, 15, 16, 17, 18, 20 }, { 0, 0 } },
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, { 19, HL_BK0, 12, 13, 14, 15, 16, 17, 18, 20 }, { 11, 0 } },
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, { 19, HL_BK0, HL_BK1, 13, 14, 15, 16, 17, 18, 20 }, { 11, 12 } } }
+};
+
+static const hl_ma_t hl_ma_rev_c[3][2] = {
+    { /* 256K */
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 19, 21 }, { 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22 }, { 0, 0 } },
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 19, 21 }, { HL_BK0, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22 }, { 10, 0 } } },
+    { /* 1M */
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 21 }, { 19, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22 }, { 0, 0 } },
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 21 }, { 19, HL_BK0, 12, 13, 14, 15, 16, 17, 18, 20, 22 }, { 11, 0 } } },
+    { /* 4M */
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }, { 19, 21, 12, 13, 14, 15, 16, 17, 18, 20, 22 }, { 0, 0 } },
+      { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }, { 19, 21, HL_BK0, 13, 14, 15, 16, 17, 18, 20, 22 }, { 12, 0 } } }
+};
+
+/*
+   The bank layout CR0 bits 7:5, CR1 bit 6 and (Rev C) CR6 bit 0 select: the tables of
+   HT18 p. 72 (Rev A/B, and HT21 p. 71) and p. 73 (Rev C). Combinations those tables leave
+   out follow the same rules (the type bit for banks 1-2, CR1 bit 6 the other type for
+   banks 3-4, Rev C's CR6 bit 0 4M for them). Rev A/B interleave 2 banks 2-way and 4 banks
+   4-way (2-way when the types are mixed); Rev C 2-way pairs of banks 1-2 and 3-4, a pair
+   only of one type (its 18M row says 2-way, with 1M in bank 1).
+ */
+static void
+hl_layout_decode(const headland_t *dev, hl_layout_t *l, uint8_t r0, uint8_t r1, uint8_t r6)
+{
+    uint8_t n    = ((r0 >> 5) & 3) + 1;
+    uint8_t mix  = !!(r1 & 0x40);
+    uint8_t lo   = (r0 & 0x80) ? 10 : 9;
+    uint8_t hi   = mix ? (19 - lo) : lo;
+    uint8_t page = !!(dev->cr[4] & 0x02);
+
+    memset(l, 0, sizeof(hl_layout_t));
+    l->banks = n;
+
+    if (dev->revision == 8) {
+        if (r6 & 0x01) {
+            hi = 11;
+            if (!mix)
+                lo = (r0 & 0x80) ? 10 : 11;
+        }
+        for (uint8_t b = 0; b < n; b++)
+            l->bits[b] = (b < 2) ? lo : hi;
+        /* 1M then 4M (the 10M and 18M rows). */
+        if ((r6 & 0x01) && !mix && (r0 & 0x80))
+            l->bits[1] = l->bits[2] = l->bits[3] = 11;
+        for (uint8_t b = 0; b < n; b++) {
+            if ((b ^ 1) < n && (l->bits[b] == l->bits[b ^ 1]))
+                l->il[b] = 2;
+            l->ma[b] = &hl_ma_rev_c[l->bits[b] - 9][l->il[b] ? 1 : 0];
+        }
+    } else if (mix && !(r0 & 0x80) && (n == 1)) {
+        /* 256K in bank 1, 64K in bank 2: 640K. */
+        l->banks   = 2;
+        l->bits[0] = 9;
+        l->bits[1] = 8;
+        l->ma[0] = l->ma[1] = &hl_ma_word[2][0];
+    } else {
+        for (uint8_t b = 0; b < n; b++) {
+            l->bits[b] = (b < 2) ? lo : hi;
+            if (n == 2)
+                l->il[b] = 2;
+            else if (n == 4)
+                l->il[b] = mix ? 2 : 4;
+            if (page)
+                l->ma[b] = &hl_ma_page[l->bits[b] - 9][l->il[b] >> 1];
+            else
+                l->ma[b] = &hl_ma_word[l->bits[b] - 9][l->il[b] >> 1];
+        }
+    }
+
+    /* Each bank follows the one before it; a 16-bit bank is 2^(2 * device bits + 1). */
+    for (uint8_t b = 0; b < l->banks; b++) {
+        l->size[b] = 1 << ((l->bits[b] << 1) + 1);
+        if (b > 0)
+            l->base[b] = l->base[b - 1] + l->size[b - 1];
+    }
+}
+
+static uint32_t
+hl_ma_src(int8_t src, uint32_t addr, uint8_t bank)
+{
+    if (src == HL_BK0)
+        return bank & 1;
+    if (src == HL_BK1)
+        return (bank >> 1) & 1;
+    if (src > 0)
+        return (addr >> src) & 1;
+    return 0;
+}
+
+/*
+   Which bank (RAS) and row and column (MA0-MA10) the chip drives for an address (A1-A13
+   and T14-T22) in bank b, as A[19:23] or an EMS map register's bank bits pick it.
+ */
+static void
+hl_layout_cell(const hl_layout_t *l, uint8_t b, uint32_t addr, uint8_t *ras, uint32_t *row, uint32_t *col)
+{
+    const hl_ma_t *ma = l->ma[b];
+
+    if (l->il[b] == 4)
+        *ras = ((addr >> ma->sel[0]) & 1) | (((addr >> ma->sel[1]) & 1) << 1);
+    else if (l->il[b] == 2)
+        *ras = (b & 2) | ((addr >> ma->sel[0]) & 1);
+    else
+        *ras = b;
+
+    *row = *col = 0;
+    for (uint8_t i = 0; i < 11; i++) {
+        *col |= hl_ma_src(ma->cas[i], addr, b) << i;
+        *row |= hl_ma_src(ma->ras[i], addr, b) << i;
+    }
+}
+
+/* The same for a DRAM address, its bank by the layout's bank boundaries. */
+static int
+hl_layout_fwd(const hl_layout_t *l, uint32_t addr, uint8_t *ras, uint32_t *row, uint32_t *col)
+{
+    for (uint8_t b = 0; b < l->banks; b++) {
+        if ((addr - l->base[b]) < l->size[b]) {
+            hl_layout_cell(l, b, addr, ras, row, col);
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+/*
+   The DRAM address whose cell is the given bank, row and column in a layout (the row and
+   column as wide as its device): the inverse of hl_layout_fwd().
+ */
+static uint32_t
+hl_layout_inv(const hl_layout_t *l, uint8_t ras, uint32_t row, uint32_t col, uint32_t a0)
+{
+    const hl_ma_t *ma;
+    uint32_t       addr;
+    uint32_t       mask;
+    uint32_t       r;
+    uint32_t       c;
+    uint8_t        p;
+    uint8_t        ok;
+    uint8_t        w;
+
+    for (uint8_t b = 0; b < l->banks; b++) {
+        if ((l->il[b] == 0) && (b != ras))
+            continue;
+        if ((l->il[b] == 2) && ((b & 2) != (ras & 2)))
+            continue;
+
+        ma   = l->ma[b];
+        w    = l->bits[b];
+        addr = a0;
+        ok   = 1;
+        for (uint8_t i = 0; i < w; i++) {
+            const int8_t  src[2] = { ma->cas[i], ma->ras[i] };
+            const uint8_t val[2] = { (col >> i) & 1, (row >> i) & 1 };
+
+            for (uint8_t j = 0; j < 2; j++) {
+                if (src[j] > 0)
+                    addr |= ((uint32_t) val[j]) << src[j];
+                else if (src[j] == HL_BK0)
+                    ok &= (val[j] == (b & 1));
+                else if (src[j] == HL_BK1)
+                    ok &= (val[j] == ((b >> 1) & 1));
+            }
+        }
+        if (!ok)
+            continue;
+        if (l->il[b])
+            addr |= (ras & 1) << ma->sel[0];
+        if (l->il[b] == 4)
+            addr |= ((ras >> 1) & 1) << ma->sel[1];
+
+        /* The bits above the bank are its own. */
+        addr = l->base[b] + ((addr - l->base[b]) & (l->size[b] - 1));
+
+        mask = (1 << w) - 1;
+        if (hl_layout_fwd(l, addr, &p, &r, &c) && (p == ras) && ((r & mask) == row) && ((c & mask) == col))
+            return addr;
+    }
+
+    return HL_NO_DRAM;
+}
+
+/*
+   A DRAM address as the written layout addresses it, to the installed DRAM it reaches,
+   as an address of the installed layout (the one RAM is kept in): no bank there, or no
+   DRAM in the bank, is no DRAM (the reads float); devices smaller than the layout's drop
+   the high MA lines, so their DRAM shows more than once; larger ones see what the chip
+   drives on them.
+ */
+static uint32_t
+hl_alias_cell(headland_t *dev, uint8_t ras, uint32_t row, uint32_t col, uint32_t a0)
+{
+    uint32_t mask;
+
+    if (ras >= dev->installed.banks)
+        return HL_NO_DRAM;
+
+    mask = (1 << dev->installed.bits[ras]) - 1;
+    return hl_layout_inv(&dev->installed, ras, row & mask, col & mask, a0);
+}
+
+static uint32_t
+hl_alias(headland_t *dev, uint32_t addr)
+{
+    uint32_t row;
+    uint32_t col;
+    uint8_t  ras;
+
+    if (!hl_layout_fwd(&dev->written, addr, &ras, &row, &col))
+        return HL_NO_DRAM;
+
+    return hl_alias_cell(dev, ras, row, col, addr & 1);
+}
+
+static uint8_t
+hl_conf_idx(void)
+{
+    return (mem_size > 640 ? mem_size : mem_size - 128) >> 9;
+}
+
+/* The written and installed layouts; whether they differ. */
+static void
+hl_layout_update(headland_t *dev)
+{
+    uint8_t idx = hl_conf_idx();
+    uint8_t cr6 = (mem_size > 8192) ? 1 : 0;
+
+    if (dev->revision == 0) {
+        dev->alias = 0;
+        return;
+    }
+
+    hl_layout_decode(dev, &dev->installed, mem_conf_cr0[idx], mem_conf_cr1[idx], cr6);
+    hl_layout_decode(dev, &dev->written, dev->cr[0], dev->cr[1], dev->cr[6]);
+
+    dev->alias = ((dev->cr[0] & 0xe0) != mem_conf_cr0[idx]) || ((dev->cr[1] & 0x40) != mem_conf_cr1[idx]) ||
+                 ((dev->revision == 8) && ((dev->cr[6] & 0x01) != cr6));
+
+    headland_log(dev->log, "Headland: written bank layout %s\n", dev->alias ? "differs, aliased" : "is the installed one");
+}
+
+/* Code runs straight from RAM only while the CPU's addresses reach it unaliased. */
+static uint8_t *
+hl_exec(headland_t *dev, uint32_t addr)
+{
+    if (dev->alias || (addr >= (mem_size << 10)))
+        return NULL;
+
+    return ram + addr;
+}
+
+static uint32_t
+get_addr_alias(headland_t *dev, uint32_t addr, headland_mr_t *mr)
+{
+    uint32_t row;
+    uint32_t col;
+    uint8_t  bank;
+    uint8_t  ras;
+
+    if ((addr >= 0x0e0000) && (addr <= 0x0fffff))
+        return hl_alias(dev, addr);
+    else if ((addr >= 0xfe0000) && (addr <= 0xffffff))
+        return hl_alias(dev, addr & 0x0fffff);
+
+    if (mr && mr->valid && (dev->cr[0] & 2) && (mr->mr & 0x200)) {
+        /* The map register gives the bank (D[8:7]) and T14-T20 (D[6:0]; Rev C's D[11:10]
+           T21-T22), all of them on the MA lines whatever the bank's size: a BIOS sizes
+           the banks by mapping pages beyond what the layout it wrote holds. */
+        bank = (mr->mr >> 7) & 3;
+        if (bank >= dev->written.banks)
+            return HL_NO_DRAM;
+        addr = (addr & 0x3fff) | ((mr->mr & 0x7f) << 14);
+        if (dev->revision == 8)
+            addr |= (mr->mr & 0xc00) << 11;
+        hl_layout_cell(&dev->written, bank, addr, &ras, &row, &col);
+        return hl_alias_cell(dev, ras, row, col, addr & 1);
+    } else if (((mr == NULL) || !mr->valid) && (mem_size >= 1024) && (addr >= 0x100000) && ((dev->cr[0] & 4) == 0))
+        addr -= 0x60000;
+
+    return hl_alias(dev, addr);
+}
+
 static uint32_t
 get_addr(headland_t *dev, uint32_t addr, headland_mr_t *mr)
 {
@@ -145,6 +494,9 @@ get_addr(headland_t *dev, uint32_t addr, headland_mr_t *mr)
     uint32_t shift;
     uint32_t other_shift;
     uint32_t bank;
+
+    if (dev->alias)
+        return get_addr_alias(dev, addr, mr);
 
     if ((addr >= 0x0e0000) && (addr <= 0x0fffff))
         return addr;
@@ -201,7 +553,7 @@ static void
 hl_ems_disable(headland_t *dev, uint8_t mar, uint32_t base_addr, uint8_t indx)
 {
     if (base_addr < (mem_size << 10))
-        mem_mapping_set_exec(&dev->ems_mapping[mar & 0x3f], ram + base_addr);
+        mem_mapping_set_exec(&dev->ems_mapping[mar & 0x3f], hl_exec(dev, base_addr));
     else
         mem_mapping_set_exec(&dev->ems_mapping[mar & 0x3f], NULL);
     mem_mapping_disable(&dev->ems_mapping[mar & 0x3f]);
@@ -233,7 +585,7 @@ hl_ems_update(headland_t *dev, uint8_t mar)
         if (indx < 24)
             mem_mapping_disable(&dev->upper_mapping[indx]);
         if (virt_addr < (mem_size << 10))
-            mem_mapping_set_exec(&dev->ems_mapping[mar & 0x3f], ram + virt_addr);
+            mem_mapping_set_exec(&dev->ems_mapping[mar & 0x3f], hl_exec(dev, virt_addr));
         else
             mem_mapping_set_exec(&dev->ems_mapping[mar & 0x3f], NULL);
         mem_mapping_enable(&dev->ems_mapping[mar & 0x3f]);
@@ -337,9 +689,12 @@ memmap_state_update(headland_t *dev)
     if (!(dev->cr[0] & 0x04))
         ht_cr0 &= ~0x18;
 
+    hl_layout_update(dev);
+    mem_mapping_set_exec(&dev->low_mapping, hl_exec(dev, 0x00000));
+
     for (uint8_t i = 0; i < 24; i++) {
         addr = get_addr(dev, 0x40000 + (i << 14), NULL);
-        mem_mapping_set_exec(&dev->upper_mapping[i], addr < (mem_size << 10) ? ram + addr : NULL);
+        mem_mapping_set_exec(&dev->upper_mapping[i], hl_exec(dev, addr));
     }
 
     memmap_state_default(dev, ht_romcs);
@@ -348,12 +703,12 @@ memmap_state_update(headland_t *dev)
     if (mem_size > 640) {
         if (ht_cr0 & 0x04) {
             mem_mapping_set_addr(&dev->mid_mapping, 0xA0000, 0x40000);
-            mem_mapping_set_exec(&dev->mid_mapping, ram + 0xA0000);
+            mem_mapping_set_exec(&dev->mid_mapping, hl_exec(dev, 0xA0000));
             mem_mapping_disable(&dev->mid_mapping);
             if (mem_size > 1024) {
                 mem_set_mem_state((mem_size << 10), 0x60000, MEM_READ_EXTANY | MEM_WRITE_EXTANY);
                 mem_mapping_set_addr(&dev->high_mapping, 0x100000, (mem_size - 1024) << 10);
-                mem_mapping_set_exec(&dev->high_mapping, ram + 0x100000);
+                mem_mapping_set_exec(&dev->high_mapping, hl_exec(dev, 0x100000));
             } else if ((mem_size > 640) && (mem_size <=1024)) {
                 mem_set_mem_state(0x100000, (mem_size - 640) << 10, MEM_READ_EXTANY | MEM_WRITE_EXTANY);
             }
@@ -362,12 +717,12 @@ memmap_state_update(headland_t *dev)
                     1 MB + 384k: Any ram pointing 1 MB onwards. */
             /* First, do the addresses above 1 MB. */
             mem_mapping_set_addr(&dev->mid_mapping, 0x100000, mem_size > 1024 ? 0x60000 : (mem_size - 640) << 10);
-            mem_mapping_set_exec(&dev->mid_mapping, ram + 0xA0000);
+            mem_mapping_set_exec(&dev->mid_mapping, hl_exec(dev, 0xA0000));
             if (mem_size > 1024) {
                 /* We have ram above 1 MB, we need to relocate that. */
                 mem_set_mem_state((mem_size << 10), 0x60000, MEM_READ_INTERNAL | MEM_WRITE_INTERNAL);
                 mem_mapping_set_addr(&dev->high_mapping, 0x160000, (mem_size - 1024) << 10);
-                mem_mapping_set_exec(&dev->high_mapping, ram + 0x100000);
+                mem_mapping_set_exec(&dev->high_mapping, hl_exec(dev, 0x100000));
             } else if ((mem_size > 640) && (mem_size <=1024)) {
                 mem_set_mem_state(0x100000, (mem_size - 640) << 10, MEM_READ_INTERNAL | MEM_WRITE_INTERNAL);
             }
@@ -384,9 +739,9 @@ memmap_state_update(headland_t *dev)
                 mem_set_mem_state(0xfe0000, 0x20000, MEM_READ_INTERNAL | MEM_WRITE_DISABLED);
 
                 mem_mapping_set_addr(&dev->shadow_mapping[0], 0x0e0000, 0x20000);
-                mem_mapping_set_exec(&dev->shadow_mapping[0], ram + 0xe0000);
+                mem_mapping_set_exec(&dev->shadow_mapping[0], hl_exec(dev, 0xe0000));
                 mem_mapping_set_addr(&dev->shadow_mapping[1], 0xfe0000, 0x20000);
-                mem_mapping_set_exec(&dev->shadow_mapping[1], ram + 0xe0000);
+                mem_mapping_set_exec(&dev->shadow_mapping[1], hl_exec(dev, 0xe0000));
             } else {
                 mem_mapping_disable(&dev->shadow_mapping[0]);
                 mem_mapping_disable(&dev->shadow_mapping[1]);
@@ -398,9 +753,9 @@ memmap_state_update(headland_t *dev)
                 mem_set_mem_state(0xff0000, 0x10000, MEM_READ_INTERNAL | MEM_WRITE_DISABLED);
 
                 mem_mapping_set_addr(&dev->shadow_mapping[0], 0x0f0000, 0x10000);
-                mem_mapping_set_exec(&dev->shadow_mapping[0], ram + 0xf0000);
+                mem_mapping_set_exec(&dev->shadow_mapping[0], hl_exec(dev, 0xf0000));
                 mem_mapping_set_addr(&dev->shadow_mapping[1], 0xff0000, 0x10000);
-                mem_mapping_set_exec(&dev->shadow_mapping[1], ram + 0xf0000);
+                mem_mapping_set_exec(&dev->shadow_mapping[1], hl_exec(dev, 0xf0000));
             } else {
                 mem_mapping_disable(&dev->shadow_mapping[0]);
                 mem_mapping_disable(&dev->shadow_mapping[1]);
@@ -412,9 +767,9 @@ memmap_state_update(headland_t *dev)
                 mem_set_mem_state(0xfe0000, 0x10000, MEM_READ_INTERNAL | MEM_WRITE_DISABLED);
 
                 mem_mapping_set_addr(&dev->shadow_mapping[0], 0x0e0000, 0x10000);
-                mem_mapping_set_exec(&dev->shadow_mapping[0], ram + 0xe0000);
+                mem_mapping_set_exec(&dev->shadow_mapping[0], hl_exec(dev, 0xe0000));
                 mem_mapping_set_addr(&dev->shadow_mapping[1], 0xfe0000, 0x10000);
-                mem_mapping_set_exec(&dev->shadow_mapping[1], ram + 0xe0000);
+                mem_mapping_set_exec(&dev->shadow_mapping[1], hl_exec(dev, 0xe0000));
             } else {
                 mem_mapping_disable(&dev->shadow_mapping[0]);
                 mem_mapping_disable(&dev->shadow_mapping[1]);
@@ -456,13 +811,20 @@ hl_write(uint16_t addr, uint8_t val, void *priv)
 
         case 0x01ef:
             switch (dev->cri & 0x07) {
+                /* The bank bits as written on the HT18/HT21 (hl_alias()). */
                 case 0:
-                    dev->cr[0] = (val & 0x1f) | mem_conf_cr0[(mem_size > 640 ? mem_size : mem_size - 128) >> 9];
+                    if (dev->revision > 0)
+                        dev->cr[0] = val;
+                    else
+                        dev->cr[0] = (val & 0x1f) | mem_conf_cr0[hl_conf_idx()];
                     memmap_state_update(dev);
                     break;
 
                 case 1:
-                    dev->cr[1] = (val & 0xbf) | mem_conf_cr1[(mem_size > 640 ? mem_size : mem_size - 128) >> 9];
+                    if (dev->revision > 0)
+                        dev->cr[1] = val;
+                    else
+                        dev->cr[1] = (val & 0xbf) | mem_conf_cr1[hl_conf_idx()];
                     memmap_state_update(dev);
                     break;
 
@@ -487,7 +849,7 @@ hl_write(uint16_t addr, uint8_t val, void *priv)
 
                 case 6:
                     if (dev->revision == 8) {
-                        dev->cr[dev->cri] = (val & 0xfe) | (mem_size > 8192 ? 1 : 0);
+                        dev->cr[6] = val;
                         memmap_state_update(dev);
                     }
                     break;
@@ -554,11 +916,11 @@ hl_read(uint16_t addr, void *priv)
         case 0x01ef:
             switch (dev->cri & 0x07) {
                 case 0:
-                    ret = (dev->cr[0] & 0x1f) | mem_conf_cr0[(mem_size > 640 ? mem_size : mem_size - 128) >> 9];
+                    ret = (dev->cr[0] & 0x1f) | mem_conf_cr0[hl_conf_idx()];
                     break;
 
                 case 1:
-                    ret = (dev->cr[1] & 0xbf) | mem_conf_cr1[(mem_size > 640 ? mem_size : mem_size - 128) >> 9];
+                    ret = (dev->cr[1] & 0xbf) | mem_conf_cr1[hl_conf_idx()];
                     break;
 
                 case 6:
@@ -721,6 +1083,14 @@ headland_init(const device_t *info)
 
     dev->cr[0] = 0x04;
     dev->cr[4] = dev->revision << 4;
+
+    /* The bank bits start as the installed layout, as they read. */
+    if (dev->revision > 0) {
+        dev->cr[0] |= mem_conf_cr0[hl_conf_idx()];
+        dev->cr[1] = mem_conf_cr1[hl_conf_idx()];
+        if (dev->revision == 8)
+            dev->cr[6] = (mem_size > 8192) ? 1 : 0;
+    }
 
     if (ht386)
         device_add(&port_92_inv_device);
