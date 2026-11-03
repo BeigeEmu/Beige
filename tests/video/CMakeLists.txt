@@ -77,6 +77,8 @@ if(BUILD_TESTING)
     add_test(NAME Mach64.Mip COMMAND mach64_3d_tests --mip)
     add_test(NAME Mach64.Dither COMMAND mach64_3d_tests --dither)
     add_test(NAME Mach64.Composite COMMAND mach64_3d_tests --composite)
+    add_test(NAME Mach64.Bilinear COMMAND mach64_3d_tests --bilinear)
+    add_test(NAME Mach64.Modulate COMMAND mach64_3d_tests --modulate)
 
     # The RIVA TNT 3D test includes the source it tests.
     add_executable(nv4_3d_swizzle_tests nv4_3d_swizzle_test.c)
