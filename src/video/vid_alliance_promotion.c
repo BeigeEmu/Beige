@@ -53,6 +53,9 @@
 #define BIOS_AT3D_STINGRAY_230 "roms/video/alliance/at3d/hercules_stingray128_3d_v2.30.00-b27.bin"
 #define BIOS_AT3D_STINGRAY_435 "roms/video/alliance/at3d/hercules_stingray128_3d_v4.35.00-b11.bin"
 #define BIOS_AT3D_GA_RUSH6     "roms/video/alliance/at3d/gigabyte_ga-rush6_v4.350010.bin"
+/* Alliance's own AT3D BIOSes (the 4.30 file holds its 32 KB image twice). */
+#define BIOS_AT3D_ALLIANCE_430 "roms/video/alliance/Alliance AT3D 4MB (Advanced 3D MMUI Accelerator) 4.30.00 Build 29.bin"
+#define BIOS_AT3D_ALLIANCE_230 "roms/video/alliance/Alliance AT3D 4MB (Advanced 3D MMUI Accelerator) 2.30.00 Build 29.vbi"
 
 enum {
     PM_6410 = 0, /* "GXX", PCI 1142:3210 */
@@ -1336,6 +1339,14 @@ pm_xr_read(pm_t *pm, uint32_t addr)
                1142h here before it accepts the card). */
             ret = pm->pci_regs[addr & 3];
             break;
+        case 0xd0:
+            /* AT3D: bits 3 and 4 read the SCL and SDA pins
+               (Alliance's 4.30 BIOS reads the lines only here). Bits 5/6 read
+               as written, so a read-modify-write keeps the drive enables. */
+            ret = pm->xr[addr];
+            if (pm->chip >= PM_AT3D)
+                ret = (ret & ~0x18) | (i2c_gpio_get_scl(pm->i2c) ? 0x08 : 0x00) | (i2c_gpio_get_sda(pm->i2c) ? 0x10 : 0x00);
+            break;
         case 0x1f3:
             /* Bit 30 of XR1F0: no Voodoo Rush on the board. Alliance's AT3D
                driver checks it (after XRDB = 4) and otherwise hands
@@ -1444,9 +1455,16 @@ pm_xr_write(pm_t *pm, uint32_t addr, uint8_t val)
             }
             break;
         case 0xd0:
-            /* DDC: bits 5/6 drive SCL/SDA with the levels in bits 3/4;
-               released, a line floats high. */
-            i2c_gpio_set(pm->i2c, !(val & 0x20) || (val & 0x08), !(val & 0x40) || (val & 0x10));
+            /* DDC: released, a line floats high. The AT3D (as both
+               of its BIOS families' DDC code has it) drives SCL with bit 6
+               at the level in bit 3 and SDA with bit 5 at the level in
+               bit 4. On the older chips bits 5/6 are taken the other way
+               round, as before (X.org sets both together, so it cannot
+               tell). */
+            if (pm->chip >= PM_AT3D)
+                i2c_gpio_set(pm->i2c, !(val & 0x40) || (val & 0x08), !(val & 0x20) || (val & 0x10));
+            else
+                i2c_gpio_set(pm->i2c, !(val & 0x20) || (val & 0x08), !(val & 0x40) || (val & 0x10));
             break;
         case 0x140 ... 0x14f:
             pm_update_cursor(pm);
@@ -1500,21 +1518,37 @@ pm_xr_access_done(pm_t *pm)
         pm3d_access_done(pm->p3d);
 }
 
-/* The 6422's XR I/O window: four ports at SR1F:SR1E, SR1D the dword index. */
+/* The 6422's XR I/O window: four ports at SR1F:SR1E, SR1D the dword index
+   (PMPOINTER bits 9:2). On the AT3D, SR28 holds PMPOINTER bits 17:10,
+   so the window reaches past XR3FF: the register block is 2 KB (XR_SIZE,
+   as SR1B maps it); beyond it nothing answers. */
+static uint32_t
+pm_xr_io_addr(pm_t *pm, uint16_t port)
+{
+    uint32_t ptr = pm->sr[0x1d - 8];
+
+    if (pm->chip >= PM_AT3D)
+        ptr |= pm->sr[0x28 - 8] << 8;
+    return (ptr << 2) + (port & 3);
+}
+
 static uint8_t
 pm_xr_io_read(uint16_t port, void *priv)
 {
-    pm_t *pm = (pm_t *) priv;
+    pm_t          *pm   = (pm_t *) priv;
+    const uint32_t addr = pm_xr_io_addr(pm, port);
 
-    return pm_xr_read(pm, (pm->sr[0x1d - 8] << 2) + (port & 3));
+    return (addr < XR_SIZE) ? pm_xr_read(pm, addr) : 0xff;
 }
 
 static void
 pm_xr_io_write(uint16_t port, uint8_t val, void *priv)
 {
-    pm_t *pm = (pm_t *) priv;
+    pm_t          *pm   = (pm_t *) priv;
+    const uint32_t addr = pm_xr_io_addr(pm, port);
 
-    pm_xr_write(pm, (pm->sr[0x1d - 8] << 2) + (port & 3), val);
+    if (addr < XR_SIZE)
+        pm_xr_write(pm, addr, val);
     pm_xr_access_done(pm);
 }
 
@@ -1522,10 +1556,12 @@ static void
 pm_xr_io_writew(uint16_t port, uint16_t val, void *priv)
 {
     pm_t          *pm   = (pm_t *) priv;
-    const uint32_t addr = (pm->sr[0x1d - 8] << 2) + (port & 3);
+    const uint32_t addr = pm_xr_io_addr(pm, port);
 
-    pm_xr_write(pm, addr, val & 0xff);
-    pm_xr_write(pm, addr + 1, val >> 8);
+    for (int i = 0; i < 2; i++) {
+        if ((addr + i) < XR_SIZE)
+            pm_xr_write(pm, addr + i, val >> (i << 3));
+    }
     pm_xr_access_done(pm);
 }
 
@@ -1533,10 +1569,12 @@ static void
 pm_xr_io_writel(uint16_t port, uint32_t val, void *priv)
 {
     pm_t          *pm   = (pm_t *) priv;
-    const uint32_t addr = (pm->sr[0x1d - 8] << 2) + (port & 3);
+    const uint32_t addr = pm_xr_io_addr(pm, port);
 
-    for (int i = 0; i < 4; i++)
-        pm_xr_write(pm, addr + i, val >> (i << 3));
+    for (int i = 0; i < 4; i++) {
+        if ((addr + i) < XR_SIZE)
+            pm_xr_write(pm, addr + i, val >> (i << 3));
+    }
     pm_xr_access_done(pm);
 }
 
@@ -1956,6 +1994,53 @@ pm_sec_pal_in(pm_t *pm)
     return ret;
 }
 
+/* Autoreset (AT3D, CR1E bit 0 clear): a write to CR00 puts the extended
+   CRTC and mode registers listed here back to their defaults, so
+   legacy software that programs the VGA CRTC gets a VGA mode: CR19-CR1D,
+   XR80 bits 6:0, both video windows' enables (XR82/XR92 bit 0), the bank
+   (XRC0 bits 9:0), interlace (XRD2 bit 0), colour correction (XRE0), the
+   DAC control (XRE4 bits 3:0) and the cursor enables (XR140 bits 1:0). */
+static void
+pm_autoreset(pm_t *pm)
+{
+    svga_t       *svga = &pm->svga;
+    const uint8_t xr80 = pm->xr[0x80];
+    const uint8_t xre0 = pm->xr[0xe0];
+    const int     ovl  = (pm->xr[0x82] | pm->xr[0x92]) & 0x01;
+    const int     bank = pm->xr[0xc0] | (pm->xr[0xc1] & 0x03);
+    int           crs  = 0;
+
+    for (int i = 0x19; i <= 0x1d; i++) {
+        crs |= pm->cr[i];
+        pm->cr[i] = 0x00;
+    }
+    pm->xr[0x80] &= 0x80;
+    pm->xr[0x82] &= ~0x01;
+    pm->xr[0x92] &= ~0x01;
+    pm->xr[0xc0] = 0x00;
+    pm->xr[0xc1] &= ~0x03;
+    pm->xr[0xd2] &= ~0x01;
+    pm->xr[0xe0] = 0x00;
+    pm->xr[0xe4] &= ~0x0f;
+
+    if (bank)
+        pm_update_banks(pm);
+    if (ovl)
+        pm_update_overlay(pm);
+    if (pm->xr[0x140] & 0x03) {
+        pm->xr[0x140] &= ~0x03;
+        pm_update_cursor(pm);
+    }
+    if (xre0) {
+        svga_set_ramdac_type(svga, RAMDAC_6BIT);
+        svga->fullchange = svga->monitor->mon_changeframecount;
+    }
+    if (crs || (xr80 != pm->xr[0x80])) {
+        svga->fullchange = svga->monitor->mon_changeframecount;
+        svga_recalctimings(svga);
+    }
+}
+
 static void
 pm_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -2049,14 +2134,8 @@ pm_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
                 val = (svga->crtc[7] & ~0x10) | (val & 0x10);
-            /* Autoreset (CR1E bit 0 clear): a write to CR00 puts XRE0 back
-               to its default, the 6-bit palette without correction. The
-               other registers the manual lists stay as they are here. */
-            if ((svga->crtcreg == 0x00) && (pm->chip >= PM_AT3D) && !(pm->cr[0x1e] & 0x01) && pm->xr[0xe0]) {
-                pm->xr[0xe0] = 0x00;
-                svga_set_ramdac_type(svga, RAMDAC_6BIT);
-                svga->fullchange = svga->monitor->mon_changeframecount;
-            }
+            if ((svga->crtcreg == 0x00) && (pm->chip >= PM_AT3D) && !(pm->cr[0x1e] & 0x01))
+                pm_autoreset(pm);
             old                       = svga->crtc[svga->crtcreg];
             svga->crtc[svga->crtcreg] = val;
             if (old != val) {
@@ -2440,6 +2519,10 @@ pm_debug_hook(const char *args)
     pclog("PM: hdisp %i htotal %i dispend %i vtotal %i rowoff %i ma %06X bpp %i lfb %08X\n",
           svga->hdisp, svga->htotal, svga->dispend, svga->vtotal, svga->rowoffset, svga->memaddr_latch,
           svga->bpp, pm->lfb_base);
+    pclog("PM: ext bpp %i render %p dots/clk %i x_add %i y_add %i overscan %i,%i size %ix%i vblank %i-%i vsync %i scrblank %i\n",
+          pm_ext_bpp(pm), (void *) svga->render, svga->dots_per_clock, svga->x_add, svga->y_add,
+          svga->monitor->mon_overscan_x, svga->monitor->mon_overscan_y, svga->monitor->mon_xsize,
+          svga->monitor->mon_ysize, svga->vblankstart, svga->vblankend, svga->vsyncstart, svga->scrblank);
     if (svga->clock > 0.0) {
         const double f = (cpuclock * (double) (1ULL << 32)) / svga->clock;
 
@@ -2766,6 +2849,26 @@ static const device_config_t pm_at3d_config[] = {
                 .size          = 32768,
                 .flags         = 0,
                 .files         = { BIOS_AT3D_GA_RUSH6, "" }
+            },
+            {
+                .name          = "Alliance AT3D (BIOS 4.30.00 Build 29)",
+                .internal_name = "alliance_430",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { BIOS_AT3D_ALLIANCE_430, "" }
+            },
+            {
+                .name          = "Alliance AT3D (BIOS 2.30.00 Build 29)",
+                .internal_name = "alliance_230",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { BIOS_AT3D_ALLIANCE_230, "" }
             },
             { .files_no = 0 }
         }
