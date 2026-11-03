@@ -131,6 +131,8 @@ extern const device_t      lpt_opl3_device;
 extern const device_t      lpt_cms_device;
 extern const device_t      lpt_tnd_device;
 extern const device_t      lpt_epat_device;
+extern const device_t      lpt_zip_device;
+extern const device_t      lpt_zip250_device;
 
 extern const device_t      lpt_bpck_device;
 extern const device_t      lpt_ditto_device;
