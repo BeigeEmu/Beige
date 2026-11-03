@@ -176,6 +176,7 @@ typedef struct savage_tex_t {
     int      wlog, hlog;    /* log2 of the size */
     uint32_t addr;          /* bit 0: system memory */
     uint32_t pal, xpr;      /* palette address, transparent colour */
+    int      palsys;        /* the palette is in system memory */
     int      umode, vmode;  /* 0 wrap, 1 clamp, 2 mirror */
     int      filter;        /* 0 point, 1 bilinear, 3 trilinear */
     int      mip, bias;     /* mipmapping on, LOD bias in 1/16 */
@@ -3703,7 +3704,8 @@ savage_tex_mip_setup(savage_tex_t *t)
 
 /* The Savage3D's one texture: TexDescr (width 3:0, height 11:8, format
    18:16), TexAddr, TexPalAddr, TexCtrl (filter 1:0, bit 2 mipmapping off,
-   LOD bias 11:3, wrap 15:14, colour key compare 18, transparency 20). */
+   LOD bias 11:3, wrap 15:14, colour key compare 18, transparency 20). The
+   palette is in the texture's memory (MM48560). */
 static void
 savage3d_tex_setup(savage_t *dev, savage_tex_t *t)
 {
@@ -3716,6 +3718,7 @@ savage3d_tex_setup(savage_t *dev, savage_tex_t *t)
     t->fmt    = (descr >> 16) & 7;
     t->addr   = dev->regs3d[R3D_TEX_ADDR];
     t->pal    = dev->regs3d[R3D_TEX_PAL_ADDR] & ~7;
+    t->palsys = t->addr & 1;
     t->xpr    = dev->regs3d[R3D_TEX_XPR_CLR] & 0xffff;
     t->umode  = (tex >> 14) & 3;
     t->vmode  = t->umode;
@@ -3852,7 +3855,7 @@ savage_3d_texel(savage_t *dev, const savage_tex_t *t, int level, int u, int v, u
     int      h      = MAX(1, (1 << t->hlog) >> level);
     int      sys    = t->addr & 1;
     uint32_t base   = (t->addr & ~7) + t->mip_off[level];
-    int      palsys = t->pal > dev->svga.vram_mask;
+    int      palsys = t->palsys;
     uint32_t c;
 
     switch (t->fmt) {
@@ -4120,7 +4123,7 @@ savage_3d_pixel(savage_t *dev, int x, int y, float z, float u, float v, float lo
     uint32_t dst   = dev->regs3d[R3D_DST_CTRL];
     uint32_t dbase = ((dst >> 8) & 0x1fff) << 11;
     int      dtile = dst & 0x7f;
-    int      d32   = ((dst >> 29) & 3) != 0;
+    int      d32   = ((dst >> 28) & 3) == 2; /* DPF: 00 RGB565, 10 XRGB8888 */
     uint32_t daddr;
     uint32_t sr, sg, sb, sa;
     uint32_t dr, dg, db, da;
@@ -4196,8 +4199,16 @@ savage_3d_pixel(savage_t *dev, int x, int y, float z, float u, float v, float lo
 
     savage_3d_fog(dev, z, spc, &sr, &sg, &sb);
 
-    /* Alpha test. */
-    if ((draw & 0x20000) && !savage_3d_compare((draw >> 14) & 7, sa, (draw >> 18) & 0xff))
+    /* D fraction for alpha (TexCtrl bit 17): the second pass of OpenGL-style
+       trilinear filtering blends by the LOD's fraction. */
+    if ((tex & 0x30000) == 0x30000) {
+        float d = lod + (float) dev->tex[0].bias / 16.0f;
+
+        sa = (d > 0.0f) ? (uint32_t) ((d - floorf(d)) * 255.0f) : 0;
+    }
+
+    /* Alpha test: only the 5 MSBs of the reference are used. */
+    if ((draw & 0x20000) && !savage_3d_compare((draw >> 14) & 7, sa, (draw >> 18) & 0xf8))
         return;
 
     /* Z test. ZBufOffset bit 31 selects 32-bit Z: GX3 "1.8.15" floats, the
@@ -4329,6 +4340,7 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
     uint32_t tex    = dev->regs3d[R3D_TEX_CTRL];
     int      do_lod = (tex & 0x10000) && !(tex & 4);
     float    tw = 1.0f, th = 1.0f;
+    float    save_uv[3][2];
     double   dx0, dx1, dx2, dy0, dy1, dy2;
 
     if (area == 0.0)
@@ -4362,6 +4374,21 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
         savage3d_tex_setup(dev, &dev->tex[0]);
         tw = (float) (1 << dev->tex[0].wlog);
         th = (float) (1 << dev->tex[0].hlog);
+
+        /* Direct3D texture wrap (TexCtrl 12 U, 13 V): coordinates go the
+           short way round, each within half the texture of vertex 0's. */
+        if (tex & 0x3000) {
+            for (int i = 0; i < 3; i++) {
+                int n = (i == 0) ? i0 : ((i == 1) ? i1 : i2);
+
+                save_uv[i][0] = dev->vtx[n].u;
+                save_uv[i][1] = dev->vtx[n].v;
+                if ((tex & 0x1000) && (n != i0))
+                    dev->vtx[n].u -= floorf(dev->vtx[n].u - dev->vtx[i0].u + 0.5f);
+                if ((tex & 0x2000) && (n != i0))
+                    dev->vtx[n].v -= floorf(dev->vtx[n].v - dev->vtx[i0].v + 0.5f);
+            }
+        }
     }
 
     /* Edge function steps one pixel right and one down. */
@@ -4373,8 +4400,8 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
     dy2 = x1 - x0;
 
     sx0 = sc_tl & 0x7ff;
-    sy0 = (sc_tl >> 16) & 0xfff;
-    sx1 = sc_br & 0x7ff;
+    sy0 = (sc_tl >> 16) & 0x7ff;
+    sx1 = sc_br & 0xfff;
     sy1 = (sc_br >> 16) & 0xfff;
 
     minx = MAX((int) floor(MIN(x0, MIN(x1, x2))), sx0);
@@ -4436,6 +4463,15 @@ savage_3d_triangle(savage_t *dev, int i0, int i1, int i2)
             savage_3d_pixel(dev, x, y, z, u, v, lod, c, s);
         }
     }
+
+    if ((tex & 0x10000) && (tex & 0x3000)) {
+        for (int i = 0; i < 3; i++) {
+            int n = (i == 0) ? i0 : ((i == 1) ? i1 : i2);
+
+            dev->vtx[n].u = save_uv[i][0];
+            dev->vtx[n].v = save_uv[i][1];
+        }
+    }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -4458,6 +4494,7 @@ savage4_tex_setup(savage_t *dev, int n, savage_tex_t *t)
     t->fmt    = (descr >> 8) & 0x0f;
     t->addr   = dev->regs3d[S4_TEX_ADDR0 + n];
     t->pal    = dev->regs3d[S4_TEX_PAL] & ~7;
+    t->palsys = t->pal > dev->svga.vram_mask;
     t->xpr    = (dev->regs3d[S4_TEX_XPR] >> (n << 4)) & 0xffff;
     t->umode  = (ctrl >> 16) & 3;
     t->vmode  = (ctrl >> 18) & 3;
