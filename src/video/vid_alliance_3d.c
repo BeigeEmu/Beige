@@ -16,7 +16,7 @@
  *          fog (F towards the fog colour), vertex and texture alpha against
  *          the back buffer, a 16-bit Z buffer (eight compare modes, front and
  *          back planes, a 64x64 tiled layout) and a clip rectangle. Without
- *          texture, Gouraud shading takes R/G/B from the U/V/W registers.
+ *          texture, Gouraud shading takes R/G/B from the W/U/V registers.
  *
  *          Some number formats are taken from Alliance's Windows 95 Direct3D
  *          driver (PROMDD32, 4.10.01.2072); they are noted where they are
@@ -257,16 +257,17 @@ tex_coord(const pm3d_t *p3d, double t, int n)
     return i & (n - 1);
 }
 
-/* The texel at (s, t): its colour, alpha and, for the indexed formats, the
-   index; returns 0 when texel transparency drops it. */
+/* The texel at (s, t), in texture widths and heights (U and V after the
+   texture scale registers): its colour, alpha and, for the indexed formats,
+   the index; returns 0 when texel transparency drops it. */
 static int
 tex_fetch(const pm3d_t *p3d, double s, double t, int *r, int *g, int *b, int *a, int *index)
 {
     const uint16_t fmt  = r16(p3d, R_TEX_FMT);
     const int      w    = 8 << MIN((fmt >> 5) & 7, 5);
     const int      h    = 8 << MIN((fmt >> 8) & 7, 5);
-    const int      x    = tex_coord(p3d, s, w);
-    const int      y    = tex_coord(p3d, t, h);
+    const int      x    = tex_coord(p3d, s * w, w);
+    const int      y    = tex_coord(p3d, t * h, h);
     const uint32_t base = r32(p3d, R_TEX_BASE) & 0xffffff;
     const uint32_t key  = r32(p3d, R_XPARENT) & 0xffffff;
     uint32_t       texel;
@@ -344,8 +345,9 @@ vtx_get(const pm3d_t *p3d, int n, pm3d_vtx_t *v)
     v->l = p3d->regs[g + 0x10];
     v->a = p3d->regs[g + 0x13];
     v->f = p3d->regs[g + 0x14];
-    /* U and V: 8.16 (the documented 0.8 in XR35A/XR35E); in Gouraud mode,
-       red and green. */
+    /* U and V: 0.8 in XR35A/XR35E with 16 more bits of fraction below, a
+       fraction of the texture's size (texels / 256 here); in Gouraud mode
+       green and blue, W red, as Alliance's Direct3D driver loads them. */
     v->u = (double) (r32(p3d, g + 0x18) & 0xffffff) / 65536.0;
     v->v = (double) (r32(p3d, g + 0x1c) & 0xffffff) / 65536.0;
 }
@@ -424,10 +426,12 @@ pm3d_triangle(pm3d_t *p3d, int check)
     const uint16_t zback    = r16(p3d, R_Z_BACK);
     const int      textured = !!(c0 & C0_TEXTURE);
     const int      gouraud  = !textured && (c0 & C0_GOURAUD);
-    const double   ufac     = r16(p3d, R_U_FACTOR) / 256.0;
-    const double   vfac     = r16(p3d, R_V_FACTOR) / 256.0;
-    const double   uoff     = r16(p3d, R_U_OFFSET);
-    const double   voff     = r16(p3d, R_V_OFFSET);
+    /* Texture scale (16.17): U (0.8) * factor (8.8) + offset (1.8), in
+       texture sizes. */
+    const double   ufac     = r16(p3d, R_U_FACTOR) / 65536.0;
+    const double   vfac     = r16(p3d, R_V_FACTOR) / 65536.0;
+    const double   uoff     = (r16(p3d, R_U_OFFSET) & 0x1ff) / 256.0;
+    const double   voff     = (r16(p3d, R_V_OFFSET) & 0x1ff) / 256.0;
     const uint32_t fog      = r32(p3d, R_FOG);
     pm3d_vtx_t     v[3];
     double         val[3];
@@ -466,9 +470,9 @@ pm3d_triangle(pm3d_t *p3d, int check)
         PLANE(puw, (v[i].u * ufac + uoff) * (persp ? v[i].w : 1.0));
         PLANE(pvw, (v[i].v * vfac + voff) * (persp ? v[i].w : 1.0));
     } else {
-        PLANE(pr, gouraud ? v[i].u : v[2].u);
-        PLANE(pg, gouraud ? v[i].v : v[2].v);
-        PLANE(pb, gouraud ? v[i].w : v[2].w);
+        PLANE(pr, gouraud ? v[i].w : v[2].w);
+        PLANE(pg, gouraud ? v[i].u : v[2].u);
+        PLANE(pb, gouraud ? v[i].v : v[2].v);
     }
 #undef PLANE
 
