@@ -50,6 +50,17 @@
 #include <beige/flash.h>
 #include <beige/machine.h>
 
+#define ALI7101_SE_IO_MAX 40
+
+struct ali1543_t;
+
+/* Beige: an I/O trap for one standby-monitored event's range. */
+typedef struct ali7101_se_trap_t {
+    struct ali1543_t *dev;
+    uint32_t          event; /* its 60h-63h bit */
+    void             *trap;
+} ali7101_se_trap_t;
+
 typedef struct ali1543_t {
     uint8_t mirq_states[8];
     uint8_t pci_conf[256];
@@ -89,6 +100,15 @@ typedef struct ali1543_t {
     uint8_t    beep4_phase; /* 0-7: four beeps, on and off; 8: the interval */
     uint8_t    beep4_on;
     uint8_t    beep4_wait; /* quarter seconds of the interval still to go */
+
+    /* Beige: the events the standby timer monitors (60h-63h), watched only
+       while the delayed soft SMI waits (ali7101_se_arm()). */
+    uint64_t          soft_smi_delay;
+    uint8_t           se_armed;
+    uint8_t           se_irq_cb;
+    int               se_io_used;
+    ali7101_se_trap_t se_io[ALI7101_SE_IO_MAX];
+    void             *se_mem[2];
 } ali1543_t;
 
 int ali1533_irq_routing[16] = { PCI_IRQ_DISABLED, 9, 3, 10, 4, 5, 7, 6,
@@ -1191,16 +1211,210 @@ ali7101_write_beep(ali1543_t *dev)
 }
 
 /* Beige: a soft SMI (a write to port B1h) waits 125, 250 or 500 ms (77h
-   bits 1-0) when 77h bit 2 enables the delay.
-   The data sheet also restarts the wait on any event the standby timer
-   monitors (60h-63h); those events are not tracked, so it runs once. */
+   bits 1-0) when 77h bit 2 enables the delay. Any event the standby timer
+   monitors (60h-63h) restarts the wait (ali7101_se_event()). */
+static void ali7101_se_arm(ali1543_t *dev, int arm);
+
 static void
 ali7101_soft_smi_timer(void *priv)
 {
-    const ali1543_t *dev = (ali1543_t *) priv;
+    ali1543_t *dev = (ali1543_t *) priv;
+
+    ali7101_se_arm(dev, 0);
 
     if (dev->acpi->apm->do_smi)
         smi_raise();
+}
+
+/* Beige: a standby-monitored event while the delayed soft SMI waits: every
+   event 60h-63h enable sets the timer back to its start. C8h bit 0 masks
+   every monitored event. */
+static void
+ali7101_se_event(ali1543_t *dev, uint32_t event)
+{
+    uint32_t sem = dev->pmu_conf[0x60] | (dev->pmu_conf[0x61] << 8) |
+                   (dev->pmu_conf[0x62] << 16) | ((uint32_t) dev->pmu_conf[0x63] << 24);
+
+    if (!dev->se_armed || !(sem & event) || (dev->pmu_conf[0xc8] & 0x01) ||
+        !timer_is_enabled(&dev->soft_smi_timer))
+        return;
+
+    ali1543_log("M7101: standby event %08X restarts the soft SMI delay\n", event);
+    timer_set_delay_u64(&dev->soft_smi_timer, dev->soft_smi_delay);
+}
+
+static void
+ali7101_se_io(UNUSED(uint16_t size), UNUSED(uint16_t port), UNUSED(uint8_t write), UNUSED(uint8_t val), void *priv)
+{
+    const ali7101_se_trap_t *t = (ali7101_se_trap_t *) priv;
+
+    ali7101_se_event(t->dev, t->event);
+}
+
+/* Video A0000h-BFFFFh (se_mem[0]) and memory group A (se_mem[1]). */
+static void
+ali7101_se_video_mem(UNUSED(uint32_t addr), UNUSED(uint8_t size), UNUSED(uint8_t write), void *priv)
+{
+    ali7101_se_event((ali1543_t *) priv, 0x00000008);
+}
+
+static void
+ali7101_se_mga_mem(UNUSED(uint32_t addr), UNUSED(uint8_t size), UNUSED(uint8_t write), void *priv)
+{
+    ali7101_se_event((ali1543_t *) priv, 0x00001000);
+}
+
+/* IRQ0 (bit 22), IRQ1/IRQ12 (bit 23; with 6Fh bits 4-3 also keyboard events,
+   bit 6), IRQ8 (RTC, bit 8), IRQ3-7/IRQ9-15 (bit 24): an IRQ line going
+   active. */
+static void
+ali7101_se_irq(uint16_t num, int set, void *priv)
+{
+    ali1543_t *dev   = (ali1543_t *) priv;
+    uint32_t   event = 0;
+
+    if (!set)
+        return;
+
+    if (num & 0x0001)
+        event |= 0x00400000;
+    if (num & 0x1002)
+        event |= 0x00800000;
+    if (((num & 0x0002) && (dev->pmu_conf[0x6f] & 0x08)) || ((num & 0x1000) && (dev->pmu_conf[0x6f] & 0x10)))
+        event |= 0x00000040;
+    if (num & 0x0100)
+        event |= 0x00000100;
+    if (num & 0xfef8)
+        event |= 0x01000000;
+
+    ali7101_se_event(dev, event);
+}
+
+static void
+ali7101_se_io_add(ali1543_t *dev, uint32_t event, uint16_t base, uint16_t size)
+{
+    ali7101_se_trap_t *t;
+
+    if (dev->se_io_used >= ALI7101_SE_IO_MAX)
+        return;
+
+    t = &dev->se_io[dev->se_io_used++];
+    t->dev   = dev;
+    t->event = event;
+    if (t->trap == NULL)
+        t->trap = io_trap_add(ali7101_se_io, t);
+    io_trap_remap(t->trap, 1, base, size);
+}
+
+/* Watch the monitored events while the delayed soft SMI waits, and nothing
+   otherwise: no trap, IRQ callback or memory proxy is in place unless 60h-63h
+   enables an event that needs it. The ranges: 1F0h-1F7h/3F6h and 170h-177h/376h
+   (D8h bit 7 or the M5229 enabled); audio (6Dh-6Ch bits 15-2); video
+   3B0h-3DFh (6Fh bit 1) and A0000h-BFFFFh (6Eh bit 7); floppy 3F0h-3F7h or
+   370h-377h (68h bit 0); serial (70h bits 7-0); keyboard 60h/64h; parallel
+   (71h bits 2-0); I/O group C, 62h/66h (71h bit 4) and A5h-A4h (71h bit 5);
+   memory group A (97h-94h); the IRQs (ali7101_se_irq()); the power button
+   and ring (ali7101_acpi_event()). Not tracked: bits 20 (USB), 25
+   (PCI_REQJ/PHOLDJ) and 26 (BUS_ACT), and the DRQ, GPI, NMI, INIT and SMIJ
+   sources. */
+static void
+ali7101_se_arm(ali1543_t *dev, int arm)
+{
+    static const uint16_t audio[14][2] = {
+        { 0x200, 8 }, { 0x338, 4 }, { 0x300, 4 }, { 0x310, 4 }, { 0x320, 4 }, { 0x330, 4 },
+        { 0x220, 0x14 }, { 0x240, 0x14 }, { 0x260, 0x14 }, { 0x280, 0x14 },
+        { 0x530, 8 }, { 0x604, 8 }, { 0xe80, 8 }, { 0xf40, 8 }
+    };
+    static const uint16_t serial[8] = { 0x3f8, 0x2f8, 0x3e8, 0x2e8, 0x220, 0x228, 0x238, 0x338 };
+    static const uint16_t par[3][2] = { { 0x378, 8 }, { 0x278, 8 }, { 0x3bc, 3 } };
+    uint32_t sem = dev->pmu_conf[0x60] | (dev->pmu_conf[0x61] << 8) |
+                   (dev->pmu_conf[0x62] << 16) | ((uint32_t) dev->pmu_conf[0x63] << 24);
+    uint16_t sed2 = dev->pmu_conf[0x6c] | (dev->pmu_conf[0x6d] << 8);
+    int      ide  = (dev->pmu_conf[0xd8] & 0x80) || dev->ide_dev_enable;
+
+    if (!dev->se_armed && !arm)
+        return;
+
+    for (int i = 0; i < dev->se_io_used; i++)
+        io_trap_remap(dev->se_io[i].trap, 0, 0, 0);
+    dev->se_io_used = 0;
+    for (int i = 0; i < 2; i++)
+        if (dev->se_mem[i] != NULL)
+            mem_trap_remap(dev->se_mem[i], 0, 0, 0);
+    if (dev->se_irq_cb) {
+        pic_set_irq_callback(NULL, NULL);
+        dev->se_irq_cb = 0;
+    }
+
+    dev->se_armed = arm;
+    if (!arm || !sem || (dev->pmu_conf[0xc8] & 0x01))
+        return;
+
+    if ((sem & 0x00000001) && ide) {
+        ali7101_se_io_add(dev, 0x00000001, 0x01f0, 8);
+        ali7101_se_io_add(dev, 0x00000001, 0x03f6, 1);
+    }
+    if ((sem & 0x00000002) && ide) {
+        ali7101_se_io_add(dev, 0x00000002, 0x0170, 8);
+        ali7101_se_io_add(dev, 0x00000002, 0x0376, 1);
+    }
+    if (sem & 0x00000004) {
+        for (int i = 0; i < 14; i++)
+            if (sed2 & (1 << (i + 2)))
+                ali7101_se_io_add(dev, 0x00000004, audio[i][0], audio[i][1]);
+    }
+    if ((sem & 0x00000008) && (dev->pmu_conf[0x6f] & 0x02))
+        ali7101_se_io_add(dev, 0x00000008, 0x03b0, 0x30);
+    if (sem & 0x00000010)
+        ali7101_se_io_add(dev, 0x00000010, (dev->pmu_conf[0x68] & 0x01) ? 0x0370 : 0x03f0, 8);
+    if (sem & 0x00000020) {
+        for (int i = 0; i < 8; i++)
+            if (dev->pmu_conf[0x70] & (1 << i))
+                ali7101_se_io_add(dev, 0x00000020, serial[i], 8);
+    }
+    if (sem & 0x00000040) {
+        ali7101_se_io_add(dev, 0x00000040, 0x0060, 1);
+        ali7101_se_io_add(dev, 0x00000040, 0x0064, 1);
+    }
+    if (sem & 0x00000080) {
+        for (int i = 0; i < 3; i++)
+            if (dev->pmu_conf[0x71] & (1 << i))
+                ali7101_se_io_add(dev, 0x00000080, par[i][0], par[i][1]);
+    }
+    if (sem & 0x00010000) {
+        if (dev->pmu_conf[0x71] & 0x10) {
+            ali7101_se_io_add(dev, 0x00010000, 0x0062, 1);
+            ali7101_se_io_add(dev, 0x00010000, 0x0066, 1);
+        }
+        if (dev->pmu_conf[0x71] & 0x20) {
+            /* A15-A2, with A3-A2 masked by bits 1-0: up to four dwords. */
+            uint16_t iogc = dev->pmu_conf[0xa4] | (dev->pmu_conf[0xa5] << 8);
+            uint16_t mask = (iogc & 0x03) << 2;
+
+            for (uint16_t a = 0; a < 0x10; a += 4)
+                if (!(a & ~mask))
+                    ali7101_se_io_add(dev, 0x00010000, ((iogc & 0xfffc) & ~mask) | a, 4);
+        }
+    }
+
+    if ((sem & 0x00000008) && (dev->pmu_conf[0x6e] & 0x80)) {
+        if (dev->se_mem[0] == NULL)
+            dev->se_mem[0] = mem_trap_add(ali7101_se_video_mem, dev);
+        mem_trap_remap(dev->se_mem[0], 1, 0x000a0000, 0x0001ffff);
+    }
+    if (sem & 0x00001000) {
+        uint32_t mga = dev->pmu_conf[0x94] | (dev->pmu_conf[0x95] << 8) |
+                       (dev->pmu_conf[0x96] << 16) | ((uint32_t) dev->pmu_conf[0x97] << 24);
+
+        if (dev->se_mem[1] == NULL)
+            dev->se_mem[1] = mem_trap_add(ali7101_se_mga_mem, dev);
+        mem_trap_remap(dev->se_mem[1], 1, mga & 0xffffc000, (((mga >> 4) & 0x3ff) << 14) | 0x3fff);
+    }
+
+    if (sem & 0x01c00140) {
+        pic_set_irq_callback(ali7101_se_irq, dev);
+        dev->se_irq_cb = 1;
+    }
 }
 
 /* Beige: the power button status is on both sides, ACPI PM1 PWRBTN_STS and
@@ -1675,6 +1889,11 @@ ali7101_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             dev->pmu_conf[addr] = val;
             break;
     }
+
+    /* Beige: the monitored events changed while the delayed soft SMI waits. */
+    if (dev->se_armed && (((addr >= 0x60) && (addr <= 0x71)) || ((addr >= 0x94) && (addr <= 0x97)) ||
+                          (addr == 0xa4) || (addr == 0xa5) || (addr == 0xc8) || (addr == 0xd8)))
+        ali7101_se_arm(dev, 1);
 }
 
 /* Beige: the M7101's side of the ACPI events (acpi.c):
@@ -1689,6 +1908,7 @@ ali7101_acpi_event(void *priv, int event)
 
     switch (event) {
         case ACPI_HOOK_PWRBTN:
+            ali7101_se_event(dev, 0x00200000);
             /* In ACPI mode (77h bit 7 clear) the status is set even with the
                SMI off. */
             if ((dev->pmu_conf[0x40] & 0x04) || !(dev->pmu_conf[0x77] & 0x80))
@@ -1705,7 +1925,12 @@ ali7101_acpi_event(void *priv, int event)
         case ACPI_HOOK_SOFT_SMI:
             if (!(dev->pmu_conf[0x77] & 0x04) || !(dev->pmu_conf[0x77] & 0x03))
                 return 0;
-            timer_set_delay_u64(&dev->soft_smi_timer, (125000ULL << ((dev->pmu_conf[0x77] & 0x03) - 1)) * TIMER_USEC);
+            dev->soft_smi_delay = (125000ULL << ((dev->pmu_conf[0x77] & 0x03) - 1)) * TIMER_USEC;
+            timer_set_delay_u64(&dev->soft_smi_timer, dev->soft_smi_delay);
+            ali7101_se_arm(dev, 1);
+            return 1;
+        case ACPI_HOOK_RING:
+            ali7101_se_event(dev, 0x00000200);
             return 1;
         case ACPI_HOOK_PWRBTN_CLEARED:
             if (!(dev->pmu_conf[0x77] & 0x20))
@@ -1860,6 +2085,7 @@ ali1543_reset(void *priv)
     timer_disable(&dev->beep_timer);
     timer_disable(&dev->beep4_timer);
     timer_disable(&dev->soft_smi_timer);
+    ali7101_se_arm(dev, 0);
     dev->beep_left = dev->beep_on = dev->beep4_on = 0;
     ali7101_beep_out(dev);
     ali5237_smi(dev, dev->usb_smi_level);
@@ -1930,6 +2156,14 @@ static void
 ali1543_close(void *priv)
 {
     ali1543_t *dev = (ali1543_t *) priv;
+
+    ali7101_se_arm(dev, 0);
+    for (int i = 0; i < ALI7101_SE_IO_MAX; i++)
+        if (dev->se_io[i].trap != NULL)
+            io_trap_remove(dev->se_io[i].trap);
+    for (int i = 0; i < 2; i++)
+        if (dev->se_mem[i] != NULL)
+            mem_trap_remove(dev->se_mem[i]);
 
     free(dev);
 }

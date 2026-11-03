@@ -82,6 +82,7 @@ typedef int sock_t;
 #include <beige/version.h>
 #include <beige/nvr.h>
 #include <beige/acpi.h>
+#include <beige/snd_ac97.h>
 #include <beige/char.h>
 #include <beige/serial.h>
 #include <beige/automation.h>
@@ -2598,6 +2599,17 @@ handle_request(char *line)
         if (acpi_command(rest[1], out, sizeof(out))) {
             resp.len = 0;
             sb_printf(&resp, "{\"ok\":true,\"sleep\":%d,\"acpi\":", acpi_sleep_state());
+            sb_json_string(&resp, out);
+            sb_printf(&resp, "}");
+        } else
+            respond_error(out);
+    } else if (!strcmp(argv[0], "ac97") && (argc >= 2)) {
+        /* Beige: ac97 jacks <0-3> [codec] | state [codec] (ac97_codec_command()). */
+        char out[320];
+
+        if (ac97_codec_command(rest[1], out, sizeof(out))) {
+            resp.len = 0;
+            sb_printf(&resp, "{\"ok\":true,\"ac97\":");
             sb_json_string(&resp, out);
             sb_printf(&resp, "}");
         } else

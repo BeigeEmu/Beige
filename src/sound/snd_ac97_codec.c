@@ -22,6 +22,7 @@
 #include <beige/beige.h>
 #include <beige/device.h>
 #include <beige/io.h>
+#include <beige/timer.h>
 #include <beige/snd_ac97.h>
 #include <beige/plat_fallthrough.h>
 
@@ -58,8 +59,10 @@ static const struct {
        register description disagree, the description wins. The AD198x's jack sense pins are the
        codec's "jacks" option, and 72h's JSMT mutes outputs by its data sheet's table; their EQ
        keeps its coefficients (60h/62h), but the filter is not applied (the sheets give neither
-       the biquad's form nor its fixed-point scale); MSPLT (76h bit 13) splits the mutes. Not
-       modelled: the JS interrupts and timers (the pins never change), down-mix and spread. */
+       the biquad's form nor its fixed-point scale); MSPLT (76h bit 13) splits the mutes. The
+       pins change at run time (ac97_codec_set_jacks(), the "ac97" command), with the JS timers
+       and interrupt status (ac97_codec_jack_eval()); the AD1980's down-mix and spread follow
+       76h and the pins (ac97_codec_ad_downmix(), ac97_codec_ad_spread()). */
     {
         .device      = &ad1881a_device,
         .min_rate    = 7000,
@@ -309,7 +312,125 @@ ac97_codec_t **ac97_codec             = NULL;
 int            ac97_codec_count       = 0;
 int            ac97_codec_id          = 0;
 
+void (*ac97_codec_update)(void *priv) = NULL;
+void  *ac97_codec_update_priv         = NULL;
+
+/* Beige: a codec and the AD198x's JS0/JS1 timers. */
+typedef struct ac97_codec_priv_t {
+    ac97_codec_t codec; /* first: the controllers hold an ac97_codec_t * */
+    pc_timer_t   js_timer[2];
+} ac97_codec_priv_t;
+
+/* Beige: the AD198x codecs, for the "ac97" command. */
+#define AD_JACK_CODECS 4
+static ac97_codec_t *ad_jack_codecs[AD_JACK_CODECS];
+
 static void ac97_codec_reset_ex(ac97_codec_t *dev, uint8_t flags);
+
+/* Beige: AD198x jack sense (72h; AD1980 p. 24, AD1981A p. 18, AD1981B p. 23). A
+   pin is recognized at once or, with its JSxTMR, once it has been high for 278 ms
+   (250 ms on the AD1981A); a pin going low is taken at once (the sheets time only
+   the high level). In interrupt mode (JSxMD) a recognized change, either way, sets
+   JSxINT (inferred: the sheets say only that the pin "has generated an
+   interrupt"). The interrupt, JS0INT | JS1INT, goes out in slot 12 bit 0 or as
+   slot 6's valid bit (INTS, 74h bit 4); no AC'97 controller here reads either, so
+   software sees it by reading 72h. The recognized state drives the mutes, down-mix
+   and spread in either mode (the sheets give no other use of the mode). */
+static void
+ac97_codec_jack_recognize(ac97_codec_t *dev, int pin, int state)
+{
+    const uint8_t bit = 1 << pin;
+    const int     irq = !!(dev->regs[0x72 >> 1] & 0x0003);
+
+    if (!!(dev->jacks & bit) == !!state)
+        return;
+
+    dev->jacks = (dev->jacks & ~bit) | (state ? bit : 0);
+    ac97_codec_log("AC97 Codec %d: JS%d %s\n", dev->codec_id, pin, state ? "high" : "low");
+
+    if (dev->regs[0x72 >> 1] & (0x0010 << pin)) /* JSxMD */
+        dev->regs[0x72 >> 1] |= bit;            /* JSxINT */
+    if (!irq && (dev->regs[0x72 >> 1] & 0x0003))
+        ac97_codec_log("AC97 Codec %d: JS interrupt (%s)\n", dev->codec_id,
+                       (dev->regs[0x74 >> 1] & 0x0010) ? "slot 6 valid" : "slot 12 bit 0");
+
+    if (dev->update)
+        dev->update(dev->update_priv);
+}
+
+static void
+ac97_codec_jack_eval(ac97_codec_t *dev, int pin)
+{
+    ac97_codec_priv_t *priv = (ac97_codec_priv_t *) dev;
+    const uint8_t      bit  = 1 << pin;
+
+    if (!(dev->jack_pins & bit) || (dev->jacks & bit) || !(dev->regs[0x72 >> 1] & (0x0040 << pin))) {
+        timer_disable(&priv->js_timer[pin]);
+        ac97_codec_jack_recognize(dev, pin, dev->jack_pins & bit);
+    } else if (!timer_is_enabled(&priv->js_timer[pin]))
+        timer_set_delay_u64(&priv->js_timer[pin],
+                            ((ac97_codecs[dev->model].device == &ad1981a_device) ? 250000ULL : 278000ULL) * TIMER_USEC);
+}
+
+static void
+ac97_codec_js0_timer(void *priv)
+{
+    ac97_codec_t *dev = (ac97_codec_t *) priv;
+
+    ac97_codec_jack_recognize(dev, 0, dev->jack_pins & 0x01);
+}
+
+static void
+ac97_codec_js1_timer(void *priv)
+{
+    ac97_codec_t *dev = (ac97_codec_t *) priv;
+
+    ac97_codec_jack_recognize(dev, 1, dev->jack_pins & 0x02);
+}
+
+void
+ac97_codec_set_jacks(ac97_codec_t *dev, uint8_t pins)
+{
+    if (!(ac97_codecs[dev->model].misc_flags & AC97_AD_JACK))
+        return;
+
+    dev->jack_pins = pins & 0x03;
+    ac97_codec_jack_eval(dev, 0);
+    ac97_codec_jack_eval(dev, 1);
+}
+
+/* Beige: AD1980 down-mix (76h DMIX[1:0], p. 28; 72h JS0DMX/JS1DMX): 0 off, 1
+   6-to-4 (centre and LFE summed into the mixer's left and right), 2 6-to-2 (the
+   surround channels too). DMIX1 forces it; else JS0DMX with JS0 high or JS1DMX
+   with JS1 high starts it (JS1DMX's text in the sheet repeats JSSPRD's: taken as
+   JS0DMX's for JS1). No AC'97 controller here sends centre, LFE or surround
+   samples, so there is nothing to mix into the front: it is state only. */
+static int
+ac97_codec_ad_downmix(const ac97_codec_t *dev)
+{
+    if (!(ac97_codecs[dev->model].misc_flags & AC97_AD_6CH))
+        return 0;
+
+    const uint16_t js   = dev->regs[0x72 >> 1];
+    const uint16_t misc = dev->regs[0x76 >> 1];
+
+    if (!(misc & 0x0200) && !((js & 0x2000) && (dev->jacks & 0x01)) && !((js & 0x4000) && (dev->jacks & 0x02)))
+        return 0;
+
+    return (misc & 0x0100) ? 2 : 1;
+}
+
+/* Beige: AD1980 spread (76h SPRD, p. 27; 72h JSSPRD with both jacks in): the
+   centre/LFE outputs play MONO_OUT, and the selectors are forced to LOSEL = 0 and
+   HPSEL = 1, so Line_out and SURR/HP_OUT both play the mixer. */
+static int
+ac97_codec_ad_spread(const ac97_codec_t *dev)
+{
+    if (!(ac97_codecs[dev->model].misc_flags & AC97_AD_6CH))
+        return 0;
+
+    return (dev->regs[0x76 >> 1] & 0x0080) || ((dev->regs[0x72 >> 1] & 0x8000) && ((dev->jacks & 0x03) == 0x03));
+}
 
 /* Beige: AD198x MSPLT (76h bit 13): bit 7 of these registers becomes a right
    channel mute of its own and bit 15 mutes the left only; without it bit 7
@@ -792,6 +913,12 @@ modem_gain:
 
     dev->regs[reg >> 1] = val;
 
+    /* Beige: the AD198x's JS timers may have been turned on or off. */
+    if ((reg == 0x72) && (ac97_codecs[dev->model].misc_flags & AC97_AD_JACK)) {
+        ac97_codec_jack_eval(dev, 0);
+        ac97_codec_jack_eval(dev, 1);
+    }
+
     /* Analog Devices: generator 1 (7A) is the DAC rate at 2C, generator 0 (78)
        the ADC rate at 32; 76 says which one each converter runs from. */
     if (ac97_codecs[dev->model].misc_flags & AC97_AD_SRG) {
@@ -904,6 +1031,12 @@ ac97_codec_reset_ex(ac97_codec_t *dev, uint8_t flags)
 
     if (flags & AC97_MODEM)
         dev->gpi = dev->gpo = 0;
+
+    /* Beige: 72h is clear, so the AD198x's JS timers are off. */
+    if (ac97_codecs[dev->model].misc_flags & AC97_AD_JACK) {
+        ac97_codec_jack_eval(dev, 0);
+        ac97_codec_jack_eval(dev, 1);
+    }
 }
 
 void
@@ -934,12 +1067,16 @@ ac97_codec_getattn(void *priv, uint8_t reg, int *l, int *r)
        hears: Line_out while it plays the mixer and is not forced to mute
        (nor turned off by LODIS); failing that the headphone output, if it
        carries the mixer (the AD1981's always does, the AD1980's with HPSEL)
-       and is not forced to mute; else nothing. */
+       and is not forced to mute; else nothing. The AD1980's spread forces
+       LOSEL = 0 and HPSEL = 1 (ac97_codec_ad_spread()). */
     if (ac97_codecs[dev->model].misc_flags & AC97_AD_JACK) {
-        const uint8_t  fm   = ac97_codec_jack_fmute(dev);
-        const uint16_t misc = dev->regs[0x76 >> 1];
-        const int      six  = !!(ac97_codecs[dev->model].misc_flags & AC97_AD_6CH);
-        int            off  = 0;
+        const uint8_t fm   = ac97_codec_jack_fmute(dev);
+        uint16_t      misc = dev->regs[0x76 >> 1];
+        const int     six  = !!(ac97_codecs[dev->model].misc_flags & AC97_AD_6CH);
+        int           off  = 0;
+
+        if (ac97_codec_ad_spread(dev))
+            misc = (misc & ~0x0020) | 0x0400;
 
         switch (reg) {
             case 0x02:
@@ -1058,7 +1195,7 @@ ac97_codec_setgpo(void *priv, uint16_t gpo)
 static void *
 ac97_codec_init(const device_t *info)
 {
-    ac97_codec_t *dev = calloc(1, sizeof(ac97_codec_t));
+    ac97_codec_t *dev = calloc(1, sizeof(ac97_codec_priv_t));
 
     for (; dev->model < (sizeof(ac97_codecs) / sizeof(ac97_codecs[0])); dev->model++) {
         if (ac97_codecs[dev->model].device->local == info->local)
@@ -1084,7 +1221,9 @@ ac97_codec_init(const device_t *info)
         ac97_codec = NULL;
     else
         ac97_codec++;
-    dev->codec_id = ac97_codec_id++;
+    dev->codec_id    = ac97_codec_id++;
+    dev->update      = ac97_codec_update;
+    dev->update_priv = ac97_codec_update_priv;
 
     /* Allocate vendor-specific register pages if required. */
     if (ac97_codecs[dev->model].vendor_regs) {
@@ -1104,8 +1243,17 @@ ac97_codec_init(const device_t *info)
     }
 
     /* Beige: what is plugged into the AD198x's jacks (JS0 line out, JS1 headphones). */
-    if (ac97_codecs[dev->model].misc_flags & AC97_AD_JACK)
-        dev->jacks = device_get_config_int("jacks") & 0x03;
+    if (ac97_codecs[dev->model].misc_flags & AC97_AD_JACK) {
+        dev->jacks = dev->jack_pins = device_get_config_int("jacks") & 0x03;
+        timer_add(&((ac97_codec_priv_t *) dev)->js_timer[0], ac97_codec_js0_timer, dev, 0);
+        timer_add(&((ac97_codec_priv_t *) dev)->js_timer[1], ac97_codec_js1_timer, dev, 0);
+        for (int i = 0; i < AD_JACK_CODECS; i++) {
+            if (ad_jack_codecs[i] == NULL) {
+                ad_jack_codecs[i] = dev;
+                break;
+            }
+        }
+    }
 
     /* Initialize codec registers. */
     ac97_codec_reset(dev);
@@ -1122,9 +1270,68 @@ ac97_codec_close(void *priv)
 
     ac97_codec_log("AC97 Codec %d: close()\n", dev->codec_id);
 
+    if (ac97_codecs[dev->model].misc_flags & AC97_AD_JACK) {
+        timer_disable(&((ac97_codec_priv_t *) dev)->js_timer[0]);
+        timer_disable(&((ac97_codec_priv_t *) dev)->js_timer[1]);
+        for (int i = 0; i < AD_JACK_CODECS; i++) {
+            if (ad_jack_codecs[i] == dev)
+                ad_jack_codecs[i] = NULL;
+        }
+    }
+
     if (dev->vendor_reg_pages)
         free(dev->vendor_reg_pages);
     free(dev);
+}
+
+/* Beige: debug_cmd / automation "ac97": "jacks <0-3> [n]" sets the JS pins of
+   the n-th AD198x codec (bit 0 JS0, line out; bit 1 JS1, headphones), "state
+   [n]" says what it has. Returns 0 with the reason in out on an error. */
+int
+ac97_codec_command(const char *args, char *out, int out_len)
+{
+    char          verb[16] = "";
+    unsigned int  a        = 0;
+    unsigned int  b        = 0;
+    int           n        = sscanf(args, "%15s %u %u", verb, &a, &b);
+    unsigned int  idx      = 0;
+    ac97_codec_t *dev;
+
+    if (!strcmp(verb, "jacks") && (n >= 2)) {
+        if (a > 3) {
+            snprintf(out, out_len, "jacks takes 0-3 (bit 0 JS0, bit 1 JS1)");
+            return 0;
+        }
+        idx = (n >= 3) ? b : 0;
+    } else if (!strcmp(verb, "state"))
+        idx = (n >= 2) ? a : 0;
+    else {
+        snprintf(out, out_len, "ac97 jacks <0-3> [codec] | state [codec]");
+        return 0;
+    }
+
+    if ((idx >= AD_JACK_CODECS) || ((dev = ad_jack_codecs[idx]) == NULL)) {
+        snprintf(out, out_len, "no AD198x codec %u", idx);
+        return 0;
+    }
+
+    if (!strcmp(verb, "jacks"))
+        ac97_codec_set_jacks(dev, a);
+
+    const uint8_t fm = ac97_codec_jack_fmute(dev);
+    const int     dm = ac97_codec_ad_downmix(dev);
+
+    snprintf(out, out_len,
+             "%s: pins %u, recognized %u, 72h %04X, 74h %04X, 76h %04X, interrupt %s, forced mute%s%s%s%s%s, "
+             "down-mix %s, spread %s",
+             ac97_codecs[dev->model].device->name, dev->jack_pins, dev->jacks, ac97_codec_readw(dev, 0x72),
+             dev->regs[0x74 >> 1], dev->regs[0x76 >> 1],
+             (dev->regs[0x72 >> 1] & 0x0003) ? ((dev->regs[0x74 >> 1] & 0x0010) ? "on (slot 6 valid)" : "on (slot 12 bit 0)") : "off",
+             fm ? "" : " none", (fm & AD_FM_HP) ? " hp" : "", (fm & AD_FM_LINE) ? " line" : "",
+             (fm & AD_FM_MONO) ? " mono" : "", (fm & AD_FM_CLFE) ? " c/lfe" : "",
+             (dm == 2) ? "6-to-2" : ((dm == 1) ? "6-to-4" : "off"), ac97_codec_ad_spread(dev) ? "on" : "off");
+
+    return 1;
 }
 
 const device_t *

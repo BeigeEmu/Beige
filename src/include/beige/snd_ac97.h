@@ -146,8 +146,11 @@ typedef struct ac97_codec_t {
     uint16_t                *vendor_reg_pages;
     uint16_t                 gpi;
     uint16_t                 gpo;
-    uint8_t                  jacks;     /* Beige: AD198x jack sense pins: bit 0 JS0 (line out), bit 1 JS1 (headphones) */
+    uint8_t                  jacks;     /* Beige: AD198x jack sense as recognized: bit 0 JS0 (line out), bit 1 JS1 (headphones) */
     uint16_t                 eq[2][64]; /* Beige: AD198x EQ coefficient memory, left/right, by BCA */
+    uint8_t                  jack_pins; /* Beige: AD198x JS0/JS1 pins (ac97_codec_set_jacks()) */
+    void                   (*update)(void *priv); /* Beige: the controller re-reads its volumes */
+    void                    *update_priv;
 } ac97_codec_t;
 
 extern uint16_t        ac97_codec_readw(ac97_codec_t *dev, uint8_t reg);
@@ -171,6 +174,16 @@ extern void    ac97_via_remap_modem_codec(void *priv, uint16_t new_io_base, uint
 extern ac97_codec_t **ac97_codec;
 extern int            ac97_codec_count;
 extern int            ac97_codec_id;
+
+/* Beige: set beside ac97_codec by a controller: called when a codec's
+   volumes change without a register write (AD198x jacks), else NULL. */
+extern void (*ac97_codec_update)(void *priv);
+extern void  *ac97_codec_update_priv;
+
+/* Beige: the AD198x's jack pins at run time, and the debug_cmd / automation
+   "ac97" command ("jacks <0-3> [codec]", "state"). */
+extern void ac97_codec_set_jacks(ac97_codec_t *dev, uint8_t pins);
+extern int  ac97_codec_command(const char *args, char *out, int out_len);
 
 #ifdef EMU_DEVICE_H
 extern const device_t ad1881_device;

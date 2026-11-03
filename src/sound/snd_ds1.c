@@ -580,6 +580,13 @@ ds1_update_volumes(ds1_t *dev)
     ac97_codec_getattn(dev->codec, 0x12, &dev->cd_l, &dev->cd_r);
 }
 
+/* Beige: the codec's volumes changed by themselves (AD198x jacks). */
+static void
+ds1_codec_changed(void *priv)
+{
+    ds1_update_volumes((ds1_t *) priv);
+}
+
 /* An AC'97 command: AC97CMDADR (62h) bit 15 set reads the register in bits
    6:0 into PRISTATUSDATA (64h), clear writes AC97CMDDATA (60h) to it.
    Commands complete at once (PRISTATUSADR bit 15, busy, never reads set).
@@ -1496,9 +1503,11 @@ ds1_init(const device_t *info)
     pci_add_card(dev->onboard ? PCI_ADD_SOUND : PCI_ADD_NORMAL, ds1_pci_read, ds1_pci_write, dev, &dev->pci_slot);
 
     /* The AC'97 codec: the card's own; an on-board one is the machine's. */
-    ac97_codec       = &dev->codec;
-    ac97_codec_count = 1;
-    ac97_codec_id    = 0;
+    ac97_codec             = &dev->codec;
+    ac97_codec_count       = 1;
+    ac97_codec_id          = 0;
+    ac97_codec_update      = ds1_codec_changed;
+    ac97_codec_update_priv = dev;
     if (!dev->onboard)
         device_add(ac97_codec_get(device_get_config_int("codec")));
 

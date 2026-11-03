@@ -64,6 +64,7 @@ extern "C" {
 #define ACPI_HOOK_OVERRIDE 2 /* may a 4 s press force soft off? (returns 0 if not) */
 #define ACPI_HOOK_SOFT_SMI 3 /* ALi: a soft SMI (APM port); 1 if the hook delays it */
 #define ACPI_HOOK_PWRBTN_CLEARED 4 /* software cleared PM1 PWRBTN_STS */
+#define ACPI_HOOK_RING     5 /* the ring indicator (RI#) went active */
 
 #define ACPI_ENABLE     0xf1
 #define ACPI_DISABLE    0xf0
