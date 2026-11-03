@@ -642,6 +642,16 @@ bt48x_ramdac_init(const device_t *info)
     return ramdac;
 }
 
+/* Beige: the identification bits of the status register (SR7-SR4), for a board whose parts
+   read otherwise than the default. */
+void
+bt48x_set_id(void *priv, uint8_t id)
+{
+    bt48x_ramdac_t *ramdac = (bt48x_ramdac_t *) priv;
+
+    ramdac->status = id & 0xf0;
+}
+
 static void
 bt48x_ramdac_close(void *priv)
 {

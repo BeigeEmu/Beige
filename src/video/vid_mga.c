@@ -402,6 +402,7 @@
 #define DWGCTRL_BLTMOD_BU32BGR        (0x3 << 25)
 #define DWGCTRL_BLTMOD_BMONOWF        (0x4 << 25)
 #define DWGCTRL_BLTMOD_BU32RGB        (0x7 << 25)
+#define DWGCTRL_BLTMOD_BU24BGR        (0xb << 25) /* Beige */
 #define DWGCTRL_BLTMOD_BUYUV          (0xe << 25)
 #define DWGCTRL_BLTMOD_BU24RGB        (0xf << 25)
 #define DWGCTRL_PATTERN               (1 << 29)
@@ -687,7 +688,7 @@ typedef struct mystique_t {
             vrampage, rev, dwgctl, isa_base;
         uint32_t dst[2];
         uint8_t  isa, ramdac, ien, status,
-            aux_idx, vss, pos102, mapsel, dac_cr0;
+            aux_idx, vss, pos102, mapsel;
         uint8_t  aux[16];
     } athena;
 } mystique_t;
@@ -4461,6 +4462,8 @@ blit_idump_idump(mystique_t *mystique)
     switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK) {
         case DWGCTRL_ATYPE_RPL:
             switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK) {
+                case DWGCTRL_BLTMOD_BU32BGR: /* Beige: as ILOAD BU32BGR stores it back (the Matrox
+                                                24-bit drivers save what is under a window so) */
                 case DWGCTRL_BLTMOD_BU32RGB:
                 case DWGCTRL_BLTMOD_BFCOL:
                     switch (mystique->maccess_running & MACCESS_PWIDTH_MASK) {
@@ -4999,6 +5002,9 @@ blit_iload_iload(mystique_t *mystique, uint32_t data, int size)
                     }
                     break;
 
+                case DWGCTRL_BLTMOD_BU24BGR: /* Beige: packed 24-bit, blue in the first byte (the
+                                                MGA-Athena's BUCOL ILOAD with hcprs, as the Matrox
+                                                24-bit drivers load their icons) */
                 case DWGCTRL_BLTMOD_BU24RGB:
                     size += mystique->dwgreg.iload_rem_count;
                     data64 = mystique->dwgreg.iload_rem_data | ((uint64_t) data << mystique->dwgreg.iload_rem_count);
@@ -5034,6 +5040,17 @@ blit_iload_iload(mystique_t *mystique, uint32_t data, int size)
                                     ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + mystique->dwgreg.xdst) & mystique->vram_mask_l] = MGA_PLNWT(dst, ((uint32_t *) svga->vram)[(mystique->dwgreg.ydst_lin + mystique->dwgreg.xdst) & mystique->vram_mask_l]);
                                     svga->changedvram[((mystique->dwgreg.ydst_lin + mystique->dwgreg.xdst) & mystique->vram_mask_l) >> 10] = changeframecount;
                                     break;
+
+                                case MACCESS_PWIDTH_24: /* Beige */
+                                {
+                                    uint32_t old_dst = *(uint32_t *) &svga->vram[((mystique->dwgreg.ydst_lin + mystique->dwgreg.xdst) * 3) & mystique->vram_mask];
+
+                                    dst = bitop(data64 & 0xffffff, old_dst, mystique->dwgreg.dwgctrl_running);
+
+                                    *(uint32_t *) &svga->vram[((mystique->dwgreg.ydst_lin + mystique->dwgreg.xdst) * 3) & mystique->vram_mask] = MGA_PLNWT((dst & 0xffffff) | (old_dst & 0xff000000), old_dst);
+                                    svga->changedvram[(((mystique->dwgreg.ydst_lin + mystique->dwgreg.xdst) * 3) & mystique->vram_mask) >> 12] = changeframecount;
+                                    break;
+                                }
 
                                 default:
                                     mystique_unsupported("ILOAD RSTR/RPL BU24RGB pwidth %08x\n", mystique->maccess_running & MACCESS_PWIDTH_MASK);
@@ -7318,6 +7335,7 @@ blit_iload(mystique_t *mystique)
                 case DWGCTRL_BLTMOD_BFCOL:
                 case DWGCTRL_BLTMOD_BMONOLEF:
                 case DWGCTRL_BLTMOD_BMONOWF:
+                case DWGCTRL_BLTMOD_BU24BGR:
                 case DWGCTRL_BLTMOD_BU24RGB:
                 case DWGCTRL_BLTMOD_BU32RGB:
                 case DWGCTRL_BLTMOD_BUYUV:
@@ -8151,14 +8169,6 @@ mga_athena_ramdac_out(mystique_t *mystique, int rs, uint8_t val)
 {
     svga_t *svga = &mystique->svga;
 
-    /* The Matrox drivers write index/data pairs to the address and pixel mask registers
-       while command register 0 holds the RAMDAC powered down (bit 0): registers of some
-       other part of the board, never the pixel mask, which they keep at FFh otherwise. */
-    if ((rs & 0x0f) == 0x06)
-        mystique->athena.dac_cr0 = val;
-    else if (((rs & 0x0f) == 0x02) && (mystique->athena.dac_cr0 & 0x01))
-        return;
-
     bt48x_ramdac_out(athena_rs_ports[rs & 3], rs & 4, rs & 8, val, svga->ramdac, svga);
 }
 
@@ -8382,6 +8392,7 @@ mga_athena_host_read(mystique_t *mystique, uint32_t addr)
 
     switch (addr & 0xfc) {
         case 0x00: /* VRAMPAGE */
+        case 0x04: /* VRAMPAGE again: the Matrox drivers write it here (the TITAN's DSTPAGE) */
             return mystique->athena.vrampage;
         case 0x10: /* FIFOSTATUS */
             fifocount = FIFO_SIZE - FIFO_ENTRIES;
@@ -8438,6 +8449,11 @@ mga_athena_host_write(mystique_t *mystique, uint32_t addr, uint8_t val)
         case 0x01:
         case 0x02:
         case 0x03: /* VRAMPAGE */
+        case 0x04:
+        case 0x05:
+        case 0x06:
+        case 0x07: /* VRAMPAGE again (address bit 2 not decoded): the Matrox drivers set the
+                      page for their font cache uploads here, the TITAN's DSTPAGE */
             WRITE8(addr, mystique->athena.vrampage, val);
             mystique->athena.vrampage &= 0x00ffffe0;
             break;
@@ -8767,6 +8783,7 @@ mga_athena_recalctimings(svga_t *svga)
         /* Extended page enable: chain-4 memory is linear past 64 KB. */
         svga->packed_chain4 = !!(mystique->athena.aux[1] & 0x01);
         svga->fb_only       = 0;
+        svga->hoverride     = 0;
 
         /* HR256: 256 colours at the full dot clock. */
         if ((mystique->athena.aux[1] & 0x08) && (svga->render == svga_render_8bpp_lowres))
@@ -8779,11 +8796,17 @@ mga_athena_recalctimings(svga_t *svga)
         svga->fb_only        = 1;
         svga->char_width     = 8;
         svga->dots_per_clock = 8;
+        /* The blanking the drivers program ends in the next line (CR03 = 0), which the VGA
+           blanking logic would take as a character cut from the display: the display end
+           alone gives the width here. */
+        svga->hoverride      = 1;
         svga->hdisp          = (svga->crtc[1] + 1) << 3;
         svga->hdisp_time     = svga->hdisp;
         svga->memaddr_latch  = ((mystique->athena.aux[0x0a] & 0x03) << 16) | (svga->crtc[0x0c] << 8) | svga->crtc[0x0d];
-        svga->memaddr_latch <<= 1;
-        svga->rowoffset      = svga->crtc[0x13] << 1;
+        /* The start address and offset count pixels whatever the depth (panning goes by
+           16 pixels at every depth). */
+        svga->memaddr_latch *= ((svga->bpp + 7) >> 3) << 1;
+        svga->rowoffset      = (svga->crtc[0x13] << 1) * ((svga->bpp + 7) >> 3);
         if ((mystique->athena.crtc_ctrl >> 3) & 3)
             svga->interlace = 1;
 
@@ -8847,6 +8870,10 @@ mga_athena_init(const device_t *info)
               NULL);
     mystique->svga.dac_hwcursor_draw = bt48x_hwcursor_draw;
     mystique->svga.ramdac            = device_add(&bt485_ramdac_device);
+    /* The Matrox drivers (SXCIEXT's RAMDAC probe) take a Bt485 for one only if its status
+       register's identification bits read 10b, as the parts did (the data sheet says 01b,
+       which they take for another RAMDAC, and then drive it as a Bt482). */
+    bt48x_set_id(mystique->svga.ramdac, 0x80);
     mystique->svga.clock_gen         = device_add(&icd2061_device);
     mystique->svga.getclock          = mga_athena_getclock;
     icd2061_set_clocks(mystique->svga.clock_gen, 14318184.0f, 25175000.0f, 28322000.0f, 28322000.0f);
