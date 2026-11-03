@@ -803,7 +803,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `NEW_DYNAREC=OFF` must be reconfigured. Releases up to 2.1.5.1 (Xeon3D/86Box-Next) used the old one.
 - Upstream's CI workflow files are still here (`cmake_*`, `codeql_*`...); `release.yml` runs when
   run by hand.
-- Title bar: a release build reads "Beige v0.1"; a development build "Beige pos-v0.1
+- Title bar: a release build reads "Beige v0.2"; a development build "Beige pos-v0.2
   rev.dc49b10c8" -- the last version released before its commit (the newest `v<version>` tag the
   commit contains, or the project VERSION while no release is tagged) and the commit, `-dirty`
   with uncommitted changes (`cmake/NextBuildNumber.cmake`, every build; `next_version()`). So
@@ -815,7 +815,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   on Linux and static Qt builds on Windows) replaces `Beige-<os>.tar.gz|zip` and
   `beigeisp-<os>.tar.gz|zip` (stripped exe + COPYING) and writes `BUILD.txt` (build number, commits).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
-  "Beige v0.1". It is read from the environment on every build, so the next build without it
+  "Beige v0.2". It is read from the environment on every build, so the next build without it
   is a development build again. Every release (since 3.1, all platforms upstream releases for):
   commit, tag `release-N` and `v<version>` (what development builds count from) and push them
   (only when the owner says so), then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>

@@ -36,7 +36,7 @@ if(NOT DEFINED OPENAL OR OPENAL)
 endif()
 
 project(Beige
-    VERSION 0.1
+    VERSION 0.2
     DESCRIPTION "Emulator of x86-based systems"
     HOMEPAGE_URL "https://beige.net"
     LANGUAGES C CXX)
