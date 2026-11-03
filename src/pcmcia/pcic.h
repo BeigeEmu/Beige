@@ -2,9 +2,10 @@
  * Beige  A fork of 86Box with extra features.
  *
  *             The 82365SL-compatible (ExCA) socket core of pcic_pd6722.c, as
- *             the controllers built on it use it: the Cirrus CL-PD6722 on ISA
- *             (pcic_pd6722.c itself) and the Intel 82092AA on PCI
- *             (pcic_i82092aa.c).  One controller per machine.
+ *             the controllers built on it use it: the Cirrus CL-PD6722 and
+ *             a plain Intel 82365SL (revision 0) on ISA (pcic_pd6722.c
+ *             itself) and the Intel 82092AA on PCI (pcic_i82092aa.c).  One
+ *             controller per machine.
  *
  *             Released under the GNU General Public License version 2 or
  *             later.  See COPYING for more information.
@@ -16,6 +17,7 @@
 
 #define PCIC_CHIP_PD6722   0
 #define PCIC_CHIP_I82092AA 1
+#define PCIC_CHIP_I82365SL 2 /* the plain 82365SL, ID 82h: no extensions */
 
 typedef struct pcic_t pcic_t;
 

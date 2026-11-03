@@ -318,6 +318,26 @@ test_registers(void)
     CHECK(ireq_level == 1, "IREQ enable on again: IREQ");
     pccard_mfc_irq(&card, 1, 0);
 
+    /* IntrReset (CCSR bit 0, AN-975): Intr holds until the host writes it
+       0; a function still requesting then interrupts again. */
+    card.card.attr_write(UART_CFG + 2, 0x01, card.card.priv);
+    CHECK(ireq_level == 0 && !(attr(UART_CFG + 2) & 0x02), "IntrReset with nothing pending: no Intr");
+    pccard_mfc_irq(&card, 1, 1);
+    pccard_mfc_irq(&card, 1, 0);
+    CHECK(ireq_level == 1 && (attr(UART_CFG + 2) & 0x03) == 0x03, "a request gone again stays latched until acknowledged");
+    card.card.attr_write(UART_CFG + 2, 0x03, card.card.priv);
+    CHECK(ireq_level == 1, "writing Intr 1 acknowledges nothing");
+    card.card.attr_write(UART_CFG + 2, 0x01, card.card.priv);
+    CHECK(ireq_level == 0 && !(attr(UART_CFG + 2) & 0x02), "writing it 0 does");
+    pccard_mfc_irq(&card, 1, 1);
+    const int calls = ireq_calls;
+    card.card.attr_write(UART_CFG + 2, 0x01, card.card.priv);
+    CHECK(ireq_level == 1 && ireq_calls == calls + 2, "still requesting when acknowledged: IREQ drops and comes back");
+    card.card.attr_write(UART_CFG + 2, 0x00, card.card.priv);
+    CHECK(ireq_level == 1 && (attr(UART_CFG + 2) & 0x02), "IntrReset off: Intr is the request again");
+    pccard_mfc_irq(&card, 1, 0);
+    CHECK(ireq_level == 0, "and goes with it");
+
     /* No address decode: the low lines select the register. */
     card.card.attr_write(LAN_CFG, 0x45, card.card.priv);   /* enable + IREQ, no decode */
     card.card.io_write(0x2fc, 0x11, card.card.priv);        /* function 0 is asked first */

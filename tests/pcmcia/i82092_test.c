@@ -41,6 +41,11 @@ static int checks, failures;
 void pclog_ex(UNUSED(const char *f), UNUSED(va_list a)) { }
 void pclog(UNUSED(const char *f), ...) { }
 
+/* Card cycle timing: the 82092AA charges none. */
+double cpuclock = 100000000.0;
+double isa_timing = 12.0;
+void   sub_cycles(UNUSED(int c)) { }
+
 static int inits;
 void *
 device_add(const device_t *d)
