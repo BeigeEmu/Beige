@@ -72,8 +72,10 @@ enum {
     CPUID_CMOV      = (1 << 15), /* Conditional move instructions */
     CPUID_PAT       = (1 << 16), /* Page Attribute Table */
     CPUID_PSE36     = (1 << 17), /* 36-bit Page Size Extension */
+    CPUID_PSN       = (1 << 18), /* Beige: Processor serial number (Pentium III) */
     CPUID_MMX       = (1 << 23), /* MMX technology */
-    CPUID_FXSR      = (1 << 24)  /* FXSAVE and FXRSTOR instructions */
+    CPUID_FXSR      = (1 << 24), /* FXSAVE and FXRSTOR instructions */
+    CPUID_SSE       = (1 << 25)  /* Beige: Streaming SIMD Extensions */
 };
 
 /* Additional flags returned by CPUID function 0x80000001 */
@@ -123,6 +125,7 @@ const OpFn *x86_dynarec_opcodes_df_a32;
 const OpFn *x86_dynarec_opcodes_REPE;
 const OpFn *x86_dynarec_opcodes_REPNE;
 const OpFn *x86_dynarec_opcodes_3DNOW;
+const OpFn *x86_dynarec_opcodes_0f_f3;
 #endif /* USE_DYNAREC */
 
 const OpFn *x86_opcodes;
@@ -148,6 +151,17 @@ const OpFn *x86_opcodes_REPNE_286;
 const OpFn *x86_opcodes_REPE;
 const OpFn *x86_opcodes_REPNE;
 const OpFn *x86_opcodes_3DNOW;
+const OpFn *x86_opcodes_0f_f3;
+
+/* Beige: the Pentium III's XMM registers and MXCSR */
+cpu_sse_t cpu_sse;
+
+void
+cpu_sse_reset(void)
+{
+    memset(&cpu_sse, 0, sizeof(cpu_sse));
+    cpu_sse.mxcsr = 0x1f80; /* every exception masked, round to nearest */
+}
 
 const OpFn *x86_2386_opcodes;
 const OpFn *x86_2386_opcodes_0f;
@@ -769,10 +783,12 @@ cpu_set(void)
     x86_2386_opcodes_REPE      = ops_2386_REPE;
     x86_2386_opcodes_REPNE     = ops_2386_REPNE;
     x86_opcodes_3DNOW          = ops_3DNOW;
+    x86_opcodes_0f_f3          = NULL;
 #ifdef USE_DYNAREC
     x86_dynarec_opcodes_REPE   = dynarec_ops_REPE;
     x86_dynarec_opcodes_REPNE  = dynarec_ops_REPNE;
     x86_dynarec_opcodes_3DNOW  = dynarec_ops_3DNOW;
+    x86_dynarec_opcodes_0f_f3  = NULL;
 #endif /* USE_DYNAREC */
 
     if (hasfpu) {
@@ -1911,10 +1927,17 @@ cpu_set(void)
         case CPU_PENTIUMPRO:
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
+        case CPU_PENTIUM3:
 #ifdef USE_DYNAREC
             /* TODO: Perhaps merge the three opcode tables with some instructions UD#'ing depending on
                      CPU type. */
-            if (cpu_s->cpu_type == CPU_PENTIUM2D)
+            if (cpu_s->cpu_type == CPU_PENTIUM3) {
+                /* Beige: the SSE instructions are interpreted (the recompiler
+                   calls them as it does any it does not compile) */
+                x86_setopcodes(ops_386, ops_pentium3_0f, dynarec_ops_386, dynarec_ops_pentium3_0f);
+                x86_opcodes_0f_f3         = ops_pentium3_0f_f3;
+                x86_dynarec_opcodes_0f_f3 = dynarec_ops_pentium3_0f_f3;
+            } else if (cpu_s->cpu_type == CPU_PENTIUM2D)
                 x86_setopcodes(ops_386, ops_pentium2d_0f, dynarec_ops_386, dynarec_ops_pentium2d_0f);
             else if (cpu_s->cpu_type == CPU_PENTIUM2)
                 x86_setopcodes(ops_386, ops_pentium2_0f, dynarec_ops_386, dynarec_ops_pentium2_0f);
@@ -1936,7 +1959,10 @@ cpu_set(void)
                 x86_dynarec_opcodes_df_a32 = dynarec_ops_fpu_686_df_a32;
             }
 #else
-            if (cpu_s->cpu_type == CPU_PENTIUM2D)
+            if (cpu_s->cpu_type == CPU_PENTIUM3) {
+                x86_setopcodes(ops_386, ops_pentium3_0f);
+                x86_opcodes_0f_f3 = ops_pentium3_0f_f3;
+            } else if (cpu_s->cpu_type == CPU_PENTIUM2D)
                 x86_setopcodes(ops_386, ops_pentium2d_0f);
             else
                 x86_setopcodes(ops_386, ops_pentium2_0f);
@@ -1993,9 +2019,14 @@ cpu_set(void)
             if (cpu_s->cpu_type >= CPU_PENTIUM2)
                 cpu_features |= CPU_FEATURE_MMX;
             cpu_CR4_mask = CR4_VME | CR4_PVI | CR4_TSD | CR4_DE | CR4_PSE | CR4_MCE | CR4_PAE | CR4_PCE | CR4_PGE;
-            if (cpu_s->cpu_type == CPU_PENTIUM2D) {
+            if (cpu_s->cpu_type >= CPU_PENTIUM2D) {
                 cpu_CR4_mask |= CR4_OSFXSR;
                 cpu_features |= CPU_FEATURE_PSE36;
+            }
+            /* Beige: SSE on the Pentium III only */
+            if (cpu_s->cpu_type == CPU_PENTIUM3) {
+                cpu_CR4_mask |= CR4_OSXMMEXCPT;
+                cpu_features |= CPU_FEATURE_SSE;
             }
 
 #ifdef USE_DYNAREC
@@ -2284,6 +2315,41 @@ p6_update_readl(uint32_t lin, uint32_t *val)
     }
     *val = mem_readl_phys((uint32_t) phys);
     return 1;
+}
+
+/* Beige: the Pentium III's identification. The Coppermine Celeron (its
+   family's internal name starts with "celeron") has no serial number. */
+static int
+p3_is_celeron(void)
+{
+    return !strncmp(cpu_f->internal_name, "celeron", 7);
+}
+
+static int
+p3_psn_enabled(void)
+{
+    return !p3_is_celeron() && !(msr.bbl_cr_ctl & (1ULL << 21));
+}
+
+/* Brand ID: from model 8 on, 1 the Celeron, 2 the Pentium III */
+static uint32_t
+p3_brand_id(void)
+{
+    if (((CPUID >> 4) & 0xf) < 8)
+        return 0;
+    return p3_is_celeron() ? 1 : 2;
+}
+
+/* The serial number's low 64 bits: the machine's own, from its
+   configuration's path, the same at every start */
+static uint64_t
+p3_serial(void)
+{
+    uint64_t h = 0xcbf29ce484222325ULL;
+
+    for (const char *c = cfg_path; *c; c++)
+        h = (h ^ (uint8_t) *c) * 0x00000100000001b3ULL;
+    return h;
 }
 
 static void
@@ -3032,6 +3098,51 @@ cpu_CPUID(void)
                 EAX = EBX = ECX = EDX = 0;
             break;
 
+        /* Beige: the Pentium III (Katmai, model 7; Coppermine, model 8) and the
+           Coppermine Celeron (model 8): the Deschutes' features and SSE, the
+           processor serial number but on the Celeron (leaf 3; BBL_CR_CTL bit
+           21 turns it off until RESET, SDM 2001 vol. 3 B-23), the brand ID on
+           model 8 (AP-485 Table 9) and the L2 descriptors of the
+           specification updates (Pentium III 43h 512 KB / 82h 256 KB 8-way,
+           Celeron 41h 128 KB) */
+        case CPU_PENTIUM3:
+            if (!EAX) {
+                EAX = p3_psn_enabled() ? 0x00000003 : 0x00000002;
+                EBX = 0x756e6547; /* GenuineIntel */
+                EDX = 0x49656e69;
+                ECX = 0x6c65746e;
+            } else if (EAX == 1) {
+                EAX = CPUID;
+                EBX = cpu_cpuid_apic_id_ebx() | p3_brand_id();
+                ECX = 0;
+                EDX       = CPUID_FPU | CPUID_VME | CPUID_DE | CPUID_PSE | CPUID_TSC | CPUID_MSR | CPUID_PAE | CPUID_MCE | CPUID_CMPXCHG8B | CPUID_MMX | CPUID_MTRR | CPUID_PGE | CPUID_MCA | CPUID_SEP | CPUID_FXSR | CPUID_CMOV | CPUID_PAT | CPUID_PSE36 | CPUID_SSE;
+                if (p3_psn_enabled())
+                    EDX |= CPUID_PSN;
+                EDX       = cpu_cpuid_apic_probe_flags(EDX);
+                p6_cpuid_bios_sign();
+            } else if (EAX == 2) {
+                EAX = 0x03020101; /* Instruction TLB: 4 KB pages, 4-way set associative, 32 entries
+                                     Instruction TLB: 4 MB pages, fully associative, 2 entries
+                                     Data TLB: 4 KB pages, 4-way set associative, 64 entries */
+                EBX = ECX = 0;
+                if (p3_is_celeron())
+                    EDX = 0x0c040841; /* 2nd-level cache: 128 KB, 4-way set associative, 32-byte line size */
+                else if (((CPUID >> 4) & 0xf) >= 8)
+                    EDX = 0x0c040882; /* 2nd-level cache: 256 KB, 8-way set associative, 32-byte line size */
+                else
+                    EDX = 0x0c040843; /* 2nd-level cache: 512 KB, 4-way set associative, 32-byte line size */
+                /* 1st-level data cache: 16 KB, 4-way set associative, 32-byte line size
+                   Data TLB: 4 MB pages, 4-way set associative, 8 entries
+                   1st-level instruction cache: 16 KB, 4-way set associative, 32-byte line size */
+            } else if ((EAX == 3) && p3_psn_enabled()) {
+                /* The serial number's low 64 bits (the signature is the high 32) */
+                EAX = EBX = 0;
+                ECX = (uint32_t) p3_serial();
+                EDX = (uint32_t) (p3_serial() >> 32);
+            } else
+                EAX = EBX = ECX = EDX = 0;
+            break;
+
         case CPU_CYRIX3S:
             switch (EAX) {
                 case 0:
@@ -3144,6 +3255,8 @@ void
 cpu_ven_reset(void)
 {
     memset(&msr, 0, sizeof(msr));
+    /* Beige: RESET's XMM registers and MXCSR */
+    cpu_sse_reset();
     /* Vendor reset resyncs CPU-owned LAPIC mirrors before model-specific MSRs. */
     cpu_lapic_ven_reset();
 
@@ -3195,6 +3308,7 @@ cpu_ven_reset(void)
         case CPU_PENTIUMPRO:
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
+        case CPU_PENTIUM3:
             msr.mtrr_cap = 0x00000508ULL;
             msr.ebl_cr_poweron = 0x04000000; /* Low Power Mode Enable */
 
@@ -3790,6 +3904,7 @@ pentium_invalid_rdmsr:
         case CPU_PENTIUMPRO:
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
+        case CPU_PENTIUM3:
             EAX = EDX = 0;
             /* Per RichardG's probing of a real Deschutes using my RDMSR tool,
                we have discovered that the top 18 bits are filtered out. */
@@ -3870,6 +3985,14 @@ pentium_invalid_rdmsr:
                         EAX |= ((1 << 25) | (1 << 24) | (0 << 23) | (1 << 22));
                     else if (cpu_dmulti == 8)
                         EAX |= ((1 << 25) | (0 << 24) | (1 << 23) | (0 << 22));
+                    /* Beige: the Pentium III's past 8, with bit 27 (not in our
+                       documents: the encoding Linux's speedstep-lib decodes) */
+                    else if ((cpu_s->cpu_type == CPU_PENTIUM3) && (cpu_dmulti == 8.5))
+                        EAX |= ((1 << 27) | (0 << 25) | (1 << 24) | (1 << 23) | (0 << 22));
+                    else if ((cpu_s->cpu_type == CPU_PENTIUM3) && (cpu_dmulti == 9))
+                        EAX |= ((1 << 27) | (0 << 25) | (0 << 24) | (0 << 23) | (0 << 22));
+                    else if ((cpu_s->cpu_type == CPU_PENTIUM3) && (cpu_dmulti == 10))
+                        EAX |= ((1 << 27) | (1 << 25) | (0 << 24) | (1 << 23) | (1 << 22));
                     else
                         EAX |= ((0 << 25) | (1 << 24) | (1 << 23) | (1 << 22));
                     if (cpu_s->cpu_type != CPU_PENTIUMPRO) {
@@ -4678,6 +4801,7 @@ pentium_invalid_wrmsr:
         case CPU_PENTIUMPRO:
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
+        case CPU_PENTIUM3:
             /* Per RichardG's probing of a real Deschutes using my RDMSR tool,
                we have discovered that the top 18 bits are filtered out. */
             switch (p6_msr) {
@@ -4768,7 +4892,12 @@ pentium_invalid_wrmsr:
                     break;
                 /* BBL_CR_CTL - L2 Cache Control Register */
                 case 0x119:
-                    msr.bbl_cr_ctl = EAX | ((uint64_t) EDX << 32);
+                    /* Beige: on the Pentium III bit 21, the serial number's
+                       disable, is set once until RESET (SDM 2001 vol. 3, B-23) */
+                    if (cpu_s->cpu_type == CPU_PENTIUM3)
+                        msr.bbl_cr_ctl = (EAX | ((uint64_t) EDX << 32)) | (msr.bbl_cr_ctl & (1ULL << 21));
+                    else
+                        msr.bbl_cr_ctl = EAX | ((uint64_t) EDX << 32);
                     break;
                 /* BBL_CR_TRIG - L2 Cache Trigger Register */
                 case 0x11a:

@@ -52,6 +52,14 @@ sf_fx_save_stor_common(uint32_t fetchdat, int bits)
         fetch_ea_16(fetchdat);
     }
 
+    /* Beige: LDMXCSR, STMXCSR and SFENCE beside them on the Pentium III */
+    if (cpu_has_feature(CPU_FEATURE_SSE)) {
+        const int ret = sse_0fae();
+
+        if (ret >= 0)
+            return ret;
+    }
+
     if (cpu_state.eaaddr & 0xf) {
         x386_dynarec_log("Effective address %08X not on 16-byte boundary\n", cpu_state.eaaddr);
         x86gpf(NULL, 0);
@@ -71,6 +79,9 @@ sf_fx_save_stor_common(uint32_t fetchdat, int bits)
         /* FXRSTOR */
         CHECK_READ_EA(512);
         PROBE_READ_EA(512);
+        /* Beige: a reserved MXCSR bit in the image is #GP(0), before anything changes */
+        if (sse_fx_active() && sse_fxrstor_check(cpu_state.eaaddr))
+            return 1;
         const int sf_was_es = fpu_state.swd & FPU_SW_Summary;
 
         fpu_state.cwd = readmemw(easeg, cpu_state.eaaddr);
@@ -120,6 +131,10 @@ sf_fx_save_stor_common(uint32_t fetchdat, int bits)
                 fpu_state.swd &= ~(FPU_SW_Summary | FPU_SW_Backward);
             x87_ferr_loaded(sf_was_es, !!unmasked);
         }
+
+        /* Beige: MXCSR and the XMM registers */
+        if (sse_fx_active())
+            sse_fxrstor(cpu_state.eaaddr);
 
         CLOCK_CYCLES(1);
     } else {
@@ -183,6 +198,10 @@ sf_fx_save_stor_common(uint32_t fetchdat, int bits)
             writememq(easeg, cpu_state.eaaddr + (index * 16) + 32, fp.signif);
             writememw(easeg, cpu_state.eaaddr + (index * 16) + 40, fp.signExp);
         }
+
+        /* Beige: MXCSR and the XMM registers */
+        if (sse_fx_active())
+            sse_fxsave(cpu_state.eaaddr);
 
         CLOCK_CYCLES(1);
     }
@@ -295,12 +314,23 @@ fx_save_stor_common(uint32_t fetchdat, int bits)
     if (CPUID < 0x650)
         return ILLEGAL(fetchdat);
 
-    FP_ENTER();
+    /* Beige: on the Pentium III, after the group's other members (sse_0fae),
+       which take CR0.TS their own way */
+    if (!cpu_has_feature(CPU_FEATURE_SSE))
+        FP_ENTER();
 
     if (bits == 32) {
         fetch_ea_32(fetchdat);
     } else {
         fetch_ea_16(fetchdat);
+    }
+
+    if (cpu_has_feature(CPU_FEATURE_SSE)) {
+        const int ret = sse_0fae();
+
+        if (ret >= 0)
+            return ret;
+        FP_ENTER();
     }
 
     if (cpu_state.eaaddr & 0xf) {
@@ -322,6 +352,9 @@ fx_save_stor_common(uint32_t fetchdat, int bits)
         /* FXRSTOR */
         CHECK_READ_EA(512);
         PROBE_READ_EA(512);
+        /* Beige: a reserved MXCSR bit in the image is #GP(0), before anything changes */
+        if (sse_fx_active() && sse_fxrstor_check(cpu_state.eaaddr))
+            return 1;
         fpus = readmemw(easeg, cpu_state.eaaddr + 2);
         x87_set_control_word((readmemw(easeg, cpu_state.eaaddr) & ~FPU_CW_Reserved_Bits) | 0x0040);
         cpu_state.TOP = (fpus >> 11) & 7;
@@ -429,6 +462,11 @@ fx_save_stor_common(uint32_t fetchdat, int bits)
                 cpu_state.tag[i] = exact_tag[i];
         }
 
+        /* Beige: MXCSR and the XMM registers */
+        if (sse_fx_active())
+            sse_fxrstor(old_eaaddr);
+        cpu_state.eaaddr = old_eaaddr;
+
         CLOCK_CYCLES(1);
     } else {
         /* FXSAVE */
@@ -514,6 +552,10 @@ fx_save_stor_common(uint32_t fetchdat, int bits)
                 x87_st_fsave(i);
             }
         }
+
+        /* Beige: MXCSR and the XMM registers */
+        if (sse_fx_active())
+            sse_fxsave(old_eaaddr);
 
         /* The exact tags and MMX state, beside the image (fx_exact) */
         if (!cpu_state.abrt) {
