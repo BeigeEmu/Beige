@@ -450,6 +450,31 @@ static uint8_t opcode_0f_modrm[256] = {
     0, 1, 1, 0,  0, 1, 0, 0,  1, 1, 0, 1,  1, 1, 0, 1, /*e0*/
     0, 1, 1, 1,  0, 1, 0, 0,  1, 1, 1, 0,  1, 1, 1, 0  /*f0*/
 };
+
+/* Beige: what the Pentium III's SSE adds to it (0F 10-17, 28-2F, 50-5F, 70,
+   C2, C4-C6, D7, DA, DE, E0, E3, E4, E7, EA, EE, F6, F7); its F3 0F forms
+   all have one */
+static uint8_t opcode_0f_modrm_sse[256] = {
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*00*/
+    1, 1, 1, 1,  1, 1, 1, 1,  0, 0, 0, 0,  0, 0, 0, 0, /*10*/
+    0, 0, 0, 0,  0, 0, 0, 0,  1, 1, 1, 1,  1, 1, 1, 1, /*20*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*30*/
+
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*40*/
+    1, 1, 1, 1,  1, 1, 1, 1,  1, 1, 1, 1,  1, 1, 1, 1, /*50*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*60*/
+    1, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*70*/
+
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*80*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*90*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*a0*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*b0*/
+
+    0, 0, 1, 0,  1, 1, 1, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*c0*/
+    0, 0, 0, 0,  0, 0, 0, 1,  0, 0, 1, 0,  0, 0, 1, 0, /*d0*/
+    1, 0, 0, 1,  1, 0, 0, 1,  0, 0, 1, 0,  0, 0, 1, 0, /*e0*/
+    0, 0, 0, 0,  0, 0, 1, 1,  0, 0, 0, 0,  0, 0, 0, 0  /*f0*/
+};
 // clang-format on
 
 /* ES set: an unmasked exception of the legacy FPU is pending, taken before
@@ -732,6 +757,7 @@ codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t new_p
     uint16_t     op87               = 0x0000;
     uint32_t     fetchdat_pc;
     int          jump_cycles        = 0;
+    int          rep_f3             = 0;
 #ifdef DEBUG_EXTRA
     uint8_t last_prefix = 0;
 #endif
@@ -918,6 +944,7 @@ codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t new_p
                 op_table        = x86_dynarec_opcodes_REPNE;
                 recomp_op_table = recomp_opcodes_REPNE;
                 is_fpu          = 0;
+                rep_f3          = 0;
                 break;
             case 0xf3: /*REPE*/
 #ifdef DEBUG_EXTRA
@@ -926,6 +953,7 @@ codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t new_p
                 op_table        = x86_dynarec_opcodes_REPE;
                 recomp_op_table = recomp_opcodes_REPE;
                 is_fpu          = 0;
+                rep_f3          = 1;
                 break;
 
             default:
@@ -950,6 +978,13 @@ generate_call:
     if ((op_table == x86_dynarec_opcodes_REPNE || op_table == x86_dynarec_opcodes_REPE) && !op_table[opcode | op_32]) {
         op_table        = x86_dynarec_opcodes;
         recomp_op_table = recomp_opcodes;
+    }
+    /* Beige: F3 0F on the Pentium III, the SSE scalar forms: never compiled,
+       called as the interpreter has them. Any other F3 0F is the plain 0F
+       instruction, as on every other processor. */
+    if ((op_table == x86_dynarec_opcodes_0f) && rep_f3 && x86_dynarec_opcodes_0f_f3 && x86_dynarec_opcodes_0f_f3[(opcode | op_32) & 0x3ff]) {
+        op_table        = x86_dynarec_opcodes_0f_f3;
+        recomp_op_table = NULL;
     }
 
     fetchdat_pc = op_pc + pc_off;
@@ -1169,7 +1204,9 @@ codegen_skip:
     else
         op = op_table[((opcode >> opcode_shift) | op_32) & opcode_mask];
 
-    if (!test_modrm || (op_table == x86_dynarec_opcodes && opcode_modrm[opcode]) || (op_table == x86_dynarec_opcodes_0f && opcode_0f_modrm[opcode]) || (op_table == x86_dynarec_opcodes_3DNOW)) {
+    if (!test_modrm || (op_table == x86_dynarec_opcodes && opcode_modrm[opcode]) ||
+        (op_table == x86_dynarec_opcodes_0f && (opcode_0f_modrm[opcode] || (cpu_has_feature(CPU_FEATURE_SSE) && opcode_0f_modrm_sse[opcode]))) ||
+        (op_table == x86_dynarec_opcodes_3DNOW) || (op_table == x86_dynarec_opcodes_0f_f3)) {
         int stack_offset = 0;
 
         if (op_table == x86_dynarec_opcodes && opcode == 0x8f) /*POP*/

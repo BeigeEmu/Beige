@@ -82,7 +82,8 @@ enum {
     CPU_CYRIX3S,
     CPU_PENTIUMPRO, /* 686 class CPUs */
     CPU_PENTIUM2,
-    CPU_PENTIUM2D
+    CPU_PENTIUM2D,
+    CPU_PENTIUM3 /* Beige: the Pentium III and its Celeron, with SSE */
 };
 
 enum {
@@ -208,6 +209,7 @@ typedef struct {
 #define CR4_PGE    (1 << 7) /* Page Global Enabled */
 #define CR4_PCE    (1 << 8) /* Performance-Monitoring Counter enable */
 #define CR4_OSFXSR (1 << 9) /* Operating system support for FXSAVE and FXRSTOR instructions */
+#define CR4_OSXMMEXCPT (1 << 10) /* Beige: Operating system support for unmasked SIMD floating-point exceptions */
 
 #define CPL        ((cpu_state.seg_cs.access >> 5) & 3)
 
@@ -594,6 +596,7 @@ extern int hasfpu;
 #define CPU_FEATURE_SYSCALL (1 << 7)
 #define CPU_FEATURE_3DNOWE  (1 << 8)
 #define CPU_FEATURE_PSE36   (1 << 9)
+#define CPU_FEATURE_SSE     (1 << 10) /* Beige: Streaming SIMD Extensions */
 
 extern uint32_t cpu_features;
 
@@ -1169,6 +1172,24 @@ extern void cpu_nmi_raise_core(int apic);
 #define NMI_TAKEABLE() (nmi && nmi_enable && (nmi_mask || (nmi & 2)))
 
 extern MMX_REG  *MMP[8];
+
+/* Beige: the Streaming SIMD Extensions' registers (Pentium III): XMM0-7 and
+   MXCSR, 1F80h at RESET; INIT leaves them */
+typedef union {
+    uint64_t q[2];
+    uint32_t l[4];
+    int32_t  sl[4];
+    uint16_t w[8];
+    uint8_t  b[16];
+} XMM_REG;
+
+typedef struct {
+    XMM_REG  xmm[8];
+    uint32_t mxcsr;
+} cpu_sse_t;
+
+extern cpu_sse_t cpu_sse;
+extern void      cpu_sse_reset(void);
 extern uint16_t *MMEP[8];
 
 extern int  cpu_block_end;
