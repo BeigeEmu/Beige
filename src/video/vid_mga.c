@@ -495,6 +495,7 @@
    system BIOS's. */
 #define MGA_TYPE_MASK 0xff
 #define MGA_ONBOARD   0x100
+#define MGA_TVP3020   0x200 /* Beige: an MGA-Athena board with a TI TVP3020 RAMDAC */
 
 /* Beige: the MGA-Atlas and MGA-Athena come first, so the type comparisons below
    (type >= MGA_1064SG...) treat them as the earliest chips, as the 2064W path does. */
@@ -7890,7 +7891,8 @@ mystique_tvp3026_gpio_write(uint8_t cntl, uint8_t data, void *priv)
 #define ATHENA_IEN_VSYNCIEN       (1 << 3)
 
 enum {
-    ATHENA_RAMDAC_BT485 = 0
+    ATHENA_RAMDAC_BT485 = 0,
+    ATHENA_RAMDAC_TVP3020
 };
 
 /* A trace of the Power Graphic window and VGA port accesses made with the VGA off. */
@@ -8175,7 +8177,23 @@ mga_athena_ramdac_out(mystique_t *mystique, int rs, uint8_t val)
 {
     svga_t *svga = &mystique->svga;
 
+    /* The TVP3020 has three select lines (RS3 is not connected to it). */
+    if (mystique->athena.ramdac == ATHENA_RAMDAC_TVP3020) {
+        tvp3020_ramdac_out(rs & 7, val, svga->ramdac, svga);
+        return;
+    }
     bt48x_ramdac_out(athena_rs_ports[rs & 3], rs & 4, rs & 8, val, svga->ramdac, svga);
+}
+
+/* The Ultima Plus wires the TVP3020's I/O0 terminal to its 8/6 input: the Matrox drivers
+   make I/O0 an output at 1 for their 8-bit palettes (index 2Ah = 03h, 2Bh = 01h); at reset
+   the terminal is an input and the DAC is the VGA's 6-bit one. */
+static void
+mga_athena_tvp3020_gpio(uint8_t oe, uint8_t data, void *priv)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+
+    svga_set_ramdac_type(&mystique->svga, ((oe & data) & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT);
 }
 
 static uint8_t
@@ -8183,6 +8201,8 @@ mga_athena_ramdac_in(mystique_t *mystique, int rs)
 {
     svga_t *svga = &mystique->svga;
 
+    if (mystique->athena.ramdac == ATHENA_RAMDAC_TVP3020)
+        return tvp3020_ramdac_in(rs & 7, svga->ramdac, svga);
     return bt48x_ramdac_in(athena_rs_ports[rs & 3], rs & 4, rs & 8, svga->ramdac, svga);
 }
 
@@ -8828,7 +8848,10 @@ mga_athena_recalctimings(svga_t *svga)
 
     svga->clock = (cpuclock * (double) (1ULL << 32)) / svga->getclock(clk_sel, svga->clock_gen);
 
-    bt48x_recalctimings(svga->ramdac, svga);
+    if (mystique->athena.ramdac == ATHENA_RAMDAC_TVP3020)
+        tvp3020_recalctimings(svga->ramdac, svga);
+    else
+        bt48x_recalctimings(svga->ramdac, svga);
 
     if (mga_athena_vgaen(mystique)) {
         /* VGA mode: the auxiliary registers' extensions. */
@@ -8901,7 +8924,7 @@ mga_athena_init(const device_t *info)
     mystique->type    = info->local & MGA_TYPE_MASK;
     mystique->has_rom = 1;
     mystique->athena.isa    = !(info->flags & DEVICE_PCI);
-    mystique->athena.ramdac = ATHENA_RAMDAC_BT485;
+    mystique->athena.ramdac = (info->local & MGA_TVP3020) ? ATHENA_RAMDAC_TVP3020 : ATHENA_RAMDAC_BT485;
     mystique->athena.rev    = (mystique->type == MGA_ATLAS) ? 0xa2681701 : 0xa2681702;
 
     if (mystique->type == MGA_ATLAS)
@@ -8925,12 +8948,19 @@ mga_athena_init(const device_t *info)
               mga_athena_in, mga_athena_out,
               NULL,
               NULL);
-    mystique->svga.dac_hwcursor_draw = bt48x_hwcursor_draw;
-    mystique->svga.ramdac            = device_add(&bt485_ramdac_device);
-    /* The Matrox drivers (SXCIEXT's RAMDAC probe) take a Bt485 for one only if its status
-       register's identification bits read 10b, as the parts did (the data sheet says 01b,
-       which they take for another RAMDAC, and then drive it as a Bt482). */
-    bt48x_set_id(mystique->svga.ramdac, 0x80);
+    if (mystique->athena.ramdac == ATHENA_RAMDAC_TVP3020) {
+        mystique->svga.dac_hwcursor_draw = tvp3020_hwcursor_draw;
+        mystique->svga.ramdac            = device_add(&tvp3020_ramdac_device);
+        mystique->svga.dac_hwcursor.cur_xsize = mystique->svga.dac_hwcursor.cur_ysize = 64;
+        tvp3020_set_gpio(mystique->svga.ramdac, mga_athena_tvp3020_gpio, mystique);
+    } else {
+        mystique->svga.dac_hwcursor_draw = bt48x_hwcursor_draw;
+        mystique->svga.ramdac            = device_add(&bt485_ramdac_device);
+        /* The Matrox drivers (SXCIEXT's RAMDAC probe) take a Bt485 for one only if its status
+           register's identification bits read 10b, as the parts did (the data sheet says 01b,
+           which they take for another RAMDAC, and then drive it as a Bt482). */
+        bt48x_set_id(mystique->svga.ramdac, 0x80);
+    }
     mystique->svga.clock_gen         = device_add(&icd2061_device);
     mystique->svga.getclock          = mga_athena_getclock;
     icd2061_set_clocks(mystique->svga.clock_gen, 14318184.0f, 25175000.0f, 28322000.0f, 28322000.0f);
@@ -9931,6 +9961,27 @@ const device_t mga_ultima_pci_device = {
     .close         = mystique_close,
     .reset         = NULL,
     .available     = mga_ultima_pci_available,
+    .speed_changed = mystique_speed_changed,
+    .force_redraw  = mystique_force_redraw,
+    .config        = mga_athena_pci_config
+};
+
+static int
+mga_ultima_plus_pci_available(void)
+{
+    return rom_present(ROM_ULTIMA_PLUS_PCI);
+}
+
+/* Beige: Matrox Ultima Plus PCI (507-01): MGA-Athena, TI TVP3020 Viewpoint, ICD2061A. */
+const device_t mga_ultima_plus_pci_device = {
+    .name          = "Matrox Ultima Plus PCI (MGA-Athena)",
+    .internal_name = "mga_ultima_plus_pci",
+    .flags         = DEVICE_PCI,
+    .local         = MGA_ATHENA | MGA_TVP3020,
+    .init          = mga_athena_init,
+    .close         = mystique_close,
+    .reset         = NULL,
+    .available     = mga_ultima_plus_pci_available,
     .speed_changed = mystique_speed_changed,
     .force_redraw  = mystique_force_redraw,
     .config        = mga_athena_pci_config

@@ -39,7 +39,8 @@ add_library(vid OBJECT
     ramdac/vid_ramdac_sdac.c 
     ramdac/vid_ramdac_stg1702.c 
     ramdac/vid_ramdac_tkd8001.c 
-    ramdac/vid_ramdac_tvp3026.c 
+    ramdac/vid_ramdac_tvp3020.c
+    ramdac/vid_ramdac_tvp3026.c
 
     # Clock generator chips 
     clockgen/vid_clockgen_av9194.c 

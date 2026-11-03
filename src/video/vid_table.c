@@ -208,6 +208,7 @@ video_cards[] = {
     { .device = &mystique_device,                               .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mystique_220_device,                           .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mga_ultima_pci_device,                         .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &mga_ultima_plus_pci_device,                    .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &nv3_device_pci,                                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &nv3t_device_pci,                               .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &nv4_tnt_pci_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
