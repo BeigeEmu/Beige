@@ -2,8 +2,9 @@
  * Beige  A fork of 86Box with extra features.
  *
  *             The PCMCIA settings: which PC Card controller is fitted --
- *             none, the CL-PD6722 on ISA (pcic_pd6722.c) or the Intel 82092AA
- *             on PCI with two or four sockets (pcic_i82092aa.c) -- and the
+ *             none, the CL-PD6722 or a plain Intel 82365SL on ISA
+ *             (pcic_pd6722.c) or the Intel 82092AA on PCI with two or four
+ *             sockets (pcic_i82092aa.c) -- and the
  *             card in each of its sockets, with a network card's link.
  *
  *             In beige.cfg:
@@ -72,6 +73,7 @@ extern const device_t pccard_accura56k_device;
 extern const device_t apa1460_device;
 extern const device_t i82092aa_device;
 extern const device_t i82092aa_4_device;
+extern const device_t pcic_i82365sl_device;
 
 int  pcmcia_enabled;
 int  pcmcia_card_type[PCMCIA_SOCKETS];
@@ -108,6 +110,7 @@ static const struct {
     { "Cirrus Logic CL-PD6722 (ISA, 2 sockets)",         "pcic_pd6722", NULL,               2, 0 },
     { "Intel 82092AA (PCI, 2 sockets)",                  "i82092aa",    &i82092aa_device,   2, 1 },
     { "Intel 82092AA (PCI, 4 sockets)",                  "i82092aa_4",  &i82092aa_4_device, 4, 1 },
+    { "Intel 82365SL (ISA, 2 sockets)",                  "i82365sl",    &pcic_i82365sl_device, 2, 0 },
     { NULL,                                              NULL,          NULL,               0, 0 }
     // clang-format on
 };
@@ -200,7 +203,7 @@ pcmcia_reset(void)
     if (controllers[pcmcia_enabled].dev == NULL)
         pcmcia_controller_add();
     else if (!pcmcia_controller_present()) {
-        if (!machine_has_bus(machine, MACHINE_BUS_PCI))
+        if (controllers[pcmcia_enabled].pci && !machine_has_bus(machine, MACHINE_BUS_PCI))
             return;
         device_add(controllers[pcmcia_enabled].dev);
     }

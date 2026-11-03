@@ -30,6 +30,7 @@ extern "C" {
 #define PCMCIA_CONTROLLER_PD6722     1 /* Cirrus CL-PD6722, ISA, 2 sockets       */
 #define PCMCIA_CONTROLLER_I82092AA   2 /* Intel 82092AA, PCI, 2 sockets (mode 0) */
 #define PCMCIA_CONTROLLER_I82092AA_4 3 /* Intel 82092AA, PCI, 4 sockets (mode 1) */
+#define PCMCIA_CONTROLLER_I82365SL   4 /* Intel 82365SL rev. 0, ISA, 2 sockets   */
 
 /* A 16-bit PC Card as the socket sees it.  Addresses are card addresses:
    attribute and common memory from 0, I/O as the host port (a card decodes

@@ -39,12 +39,23 @@ static int checks, failures;
 void pclog_ex(UNUSED(const char *f), UNUSED(va_list a)) { }
 void pclog(UNUSED(const char *f), ...) { }
 
-static int inits;
+/* Card cycle timing: the CPU cycles the controller held the CPU for, at
+   100 MHz with an ISA clock of 12 CPU clocks. */
+double cpuclock   = 100000000.0;
+double isa_timing = 12.0;
+static int held;
+void sub_cycles(int c) { held += c; }
+
+static int             inits;
+static const device_t *last_dev;
+static void           *last_priv;
 void *
 device_add(const device_t *d)
 {
     inits++;
-    return d->init(d);
+    last_dev  = d;
+    last_priv = d->init(d);
+    return last_priv;
 }
 
 /* I/O space: one handler set per port. */
@@ -479,6 +490,298 @@ test_unplug(void)
     CHECK(inb(0x310) == 0xff, "and no ports");
 }
 
+/* ---- the CL-PD6722's own registers ------------------------------------ */
+
+/* Socket A live again with the test card: powered, out of RESET, an I/O
+   card on IRQ 5, I/O window 0 at 300h-31Fh, memory window 0 at D0000h on
+   its attribute memory. */
+static void
+socket_a_live(void)
+{
+    const uint16_t off = (0x4000000 - 0xd0000) >> 12;
+
+    pcmcia_insert(0, &card);
+    reg(0, 0x04);
+    setreg(0, 0x02, 0x90);
+    setreg(0, 0x03, 0x40 | 0x20 | 5);
+    setreg(0, 0x07, 0x00);
+    setreg(0, 0x08, 0x00);
+    setreg(0, 0x09, 0x03);
+    setreg(0, 0x0a, 0x1f);
+    setreg(0, 0x0b, 0x03);
+    setreg(0, 0x10, 0xd0);
+    setreg(0, 0x11, 0x00);
+    setreg(0, 0x12, 0xd0);
+    setreg(0, 0x13, 0x00);
+    setreg(0, 0x14, off & 0xff);
+    setreg(0, 0x15, ((off >> 8) & 0x3f) | 0x40);
+    setreg(0, 0x06, 0x41);
+}
+
+static void
+setext(int s, int x, uint8_t v)
+{
+    setreg(s, 0x2e, x);
+    setreg(s, 0x2f, v);
+}
+
+static uint8_t
+ext(int s, int x)
+{
+    setreg(s, 0x2e, x);
+    return reg(s, 0x2f);
+}
+
+static void
+test_pd67_reset_values(void)
+{
+    static const uint8_t timing[6] = { 0x01, 0x06, 0x03, 0x01, 0x0f, 0x03 };
+
+    for (int i = 0; i < 6; i++) {
+        CHECK(reg(0, 0x3a + i) == timing[i], "timing register %02X resets to %02X (%02X)", 0x3a + i, timing[i], reg(0, 0x3a + i));
+        CHECK(reg(1, 0x3a + i) == timing[i], "socket B's too");
+    }
+    CHECK(reg(0, 0x1e) == 0x02, "Misc Control 2 resets to 02h, low-power dynamic mode (%02X)", reg(0, 0x1e));
+    setreg(1, 0x1e, 0x03);
+    CHECK(reg(0, 0x1e) == 0x03, "one Misc Control 2 for the chip, whichever socket writes it");
+    setreg(0, 0x1e, 0x02);
+    CHECK(reg(0, 0x17) & 0x80, "FIFO Control: the write FIFO is empty");
+    setreg(0, 0x17, 0xff);
+    CHECK(reg(0, 0x17) == 0xff, "its scratchpad bits read back");
+    setreg(0, 0x17, 0x00);
+    CHECK(reg(0, 0x17) == 0x80, "bit 7 still says empty");
+    CHECK(reg(0, 0x16) & 0x01, "Misc Control 1: a 5 V card");
+    CHECK((ext(1, 0x0a) & 0x0f) == 0x0f, "socket B's External Data: VS1#/VS2# high on both sockets");
+    setext(1, 0x0a, 0xa0);
+    CHECK(ext(1, 0x0a) == 0xaf, "its upper nibble is scratchpad (%02X)", ext(1, 0x0a));
+    setext(0, 0x0a, 0x5a);
+    CHECK(ext(0, 0x0a) == 0x5a, "socket A's External Data reads back");
+}
+
+static void
+test_pd67_timing(void)
+{
+    socket_a_live();
+    held = 0;
+    inb(0x310);
+    outb(0x310, 0);
+    memrb(0xd0000);
+    CHECK(held == 0, "timing set 0 as it resets: an ISA bus cycle, nothing more (%d)", held);
+
+    setreg(0, 0x07, 0x08);   /* window 0: timing set 1 */
+    held = 0;
+    inb(0x310);
+    CHECK(held == 35, "set 1 as it resets: 9 clocks more, 359 ns (%d)", held);
+    held = 0;
+    inw(0x310);
+    CHECK(held == 70, "an 8-bit window: a word is two card cycles (%d)", held);
+    setreg(0, 0x07, 0x09);
+    held = 0;
+    inw(0x310);
+    CHECK(held == 35, "a 16-bit window: one (%d)", held);
+    setreg(0, 0x07, 0x80);
+    held = 0;
+    inb(0x310);
+    CHECK(held == 0, "window 1's timing select is not window 0's");
+
+    setreg(0, 0x07, 0x08);
+    setreg(0, 0x3d, 0x00);
+    setreg(0, 0x3e, 0x41);   /* 16 x 1 + 1 */
+    setreg(0, 0x3f, 0x00);
+    held = 0;
+    outb(0x310, 0);
+    CHECK(held == 23, "setup 1, command 17, recovery 1 clocks: 6 more (%d)", held);
+    setreg(0, 0x3d, 0x01);
+    setreg(0, 0x3e, 0x0f);
+    setreg(0, 0x3f, 0x03);
+    setreg(0, 0x07, 0x00);
+
+    setreg(0, 0x13, 0x40);   /* memory window 0: timing set 1 */
+    held = 0;
+    memrb(0xd0000);
+    CHECK(held == 35, "a memory window's timing set (%d)", held);
+    held = 0;
+    memwb(0xd0400, 0);
+    CHECK(held == 0, "a memory write goes through the write FIFO at once");
+    setreg(0, 0x13, 0x00);
+
+    setreg(0, 0x1e, 0x03);   /* bypass the synthesizer: 70 ns clocks */
+    held = 0;
+    inb(0x310);
+    CHECK(held == 38, "the clock synthesizer bypassed: set 0 is slower too (%d)", held);
+    setreg(0, 0x1e, 0x02);
+}
+
+static void
+test_pd67_data_mask(void)
+{
+    setext(0, 0x01, 0x0f);
+    CHECK(inb(0x310) == 0x5f, "Data Mask 0: the masked bits are not driven (%02X)", inb(0x310));
+    setreg(0, 0x07, 0x01);
+    card_io_words = 0;
+    CHECK(inw(0x310) == 0x5f5f && card_io_words == 0, "and the window is 8-bit on the ISA side");
+    setext(0, 0x01, 0x00);
+    CHECK(inw(0x310) == 0x1234, "without the mask, 16-bit again");
+    setext(0, 0x02, 0xff);
+    CHECK(inb(0x310) == 0x5a, "Data Mask 1 is window 1's");
+    setext(0, 0x02, 0x00);
+    setreg(0, 0x07, 0x00);
+
+    /* Bit 7 at 3F7h/377h not driven: window 1 at 370h-377h. */
+    setreg(0, 0x0c, 0x70);
+    setreg(0, 0x0d, 0x03);
+    setreg(0, 0x0e, 0x77);
+    setreg(0, 0x0f, 0x03);
+    setreg(0, 0x06, 0xc1);
+    CHECK(inb(0x377) == 0x5a, "377h reads the card");
+    setreg(0, 0x1e, 0x22);
+    CHECK(inb(0x377) == 0xda && inb(0x376) == 0x5a, "Three-State Bit 7: bit 7 at 377h floats, not at 376h");
+    setreg(0, 0x1e, 0x02);
+    setreg(0, 0x06, 0x41);
+}
+
+static void
+test_pd67_suspend_ata(void)
+{
+    setreg(0, 0x1e, 0x06);
+    CHECK(inb(0x310) == 0xff && memrb(0xd0000) == 0xff, "suspended: no card cycles");
+    CHECK(reg(0, 0x01) & 0x0c, "but the registers answer");
+    setreg(0, 0x1e, 0x02);
+    CHECK(inb(0x310) == 0x5a && memrb(0xd0000) == card_attr[0], "resumed");
+    setreg(0, 0x26, 0x01);
+    CHECK(memrb(0xd0000) == 0xff && inb(0x310) == 0x5a, "ATA mode: I/O but no memory cycles");
+    setreg(0, 0x26, 0x00);
+    CHECK(memrb(0xd0000) == card_attr[0], "normal mode: memory again");
+}
+
+static void
+test_pd67_irq_pins(void)
+{
+    static const struct {
+        int         irq;
+        uint8_t     misc2;
+        const char *what;
+    } pins[] = {
+        { 12, 0x12, "IRQ12 is the LED output" },
+        { 15, 0x82, "IRQ15 is the ring indicate output" },
+        {  9, 0x42, "IRQ9 is the DMA acknowledge" },
+        { 10, 0x42, "IRQ10 is the DMA request" },
+    };
+
+    for (unsigned i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
+        setreg(0, 0x03, 0x40 | 0x20 | pins[i].irq);
+        pcmcia_card_irq(0, 1);
+        CHECK(irq_up[pins[i].irq], "the card on IRQ %d", pins[i].irq);
+        setreg(0, 0x1e, pins[i].misc2);
+        CHECK(!irq_up[pins[i].irq], "%s: no interrupt on it", pins[i].what);
+        setreg(0, 0x1e, 0x02);
+        CHECK(irq_up[pins[i].irq], "back to an IRQ");
+        pcmcia_card_irq(0, 0);
+    }
+    setreg(0, 0x03, 0x40 | 0x20 | 5);
+
+    /* Pulsed interrupts: an edge each time the interrupt comes, the line
+       never held. */
+    setreg(0, 0x16, 0x08);
+    pcmcia_card_irq(0, 1);
+    CHECK(irq_up[5], "pulse mode: the card's interrupt pulses IRQ 5");
+    irq_up[5] = 0;   /* the PIC took the edge */
+    pcmcia_card_irq(0, 1);
+    CHECK(!irq_up[5], "no second pulse while it stays requested");
+    pcmcia_card_irq(0, 0);
+    pcmcia_card_irq(0, 1);
+    CHECK(irq_up[5], "the next request, the next pulse");
+    pcmcia_card_irq(0, 0);
+    irq_up[5] = 0;
+    setreg(0, 0x16, 0x04);   /* status changes pulsed */
+    setreg(0, 0x05, 0x38);
+    pcmcia_insert(0, NULL);
+    CHECK(irq_up[3], "a card detect change pulses IRQ 3");
+    irq_up[3] = 0;
+    reg(0, 0x04);
+    CHECK(!irq_up[3], "nothing to lower when it is read");
+    setreg(0, 0x05, 0x00);
+    setreg(0, 0x16, 0x00);
+}
+
+static void
+test_pd67_power(void)
+{
+    /* The card was taken out with VCC on: VCC Power cleared. */
+    CHECK(!(reg(0, 0x02) & 0x10), "VCC Power cleared when the card went (%02X)", reg(0, 0x02));
+    socket_a_live();
+    setext(0, 0x03, 0x02);
+    pcmcia_insert(0, NULL);
+    CHECK(reg(0, 0x02) & 0x10, "Auto Power Clear Disable: kept");
+    socket_a_live();
+    setext(0, 0x03, 0x01);
+    setreg(0, 0x02, 0x80);
+    CHECK(reg(0, 0x02) == 0x90 && (reg(0, 0x01) & 0x40), "VCC Power Lock: a driver cannot turn VCC off");
+    setext(0, 0x03, 0x00);
+    setreg(0, 0x02, 0x80);
+    CHECK(reg(0, 0x02) == 0x80 && !(reg(0, 0x01) & 0x40), "unlocked: it can");
+    setreg(0, 0x02, 0x90);
+}
+
+/* ---- the plain 82365SL ------------------------------------------------- */
+
+extern const device_t pcic_i82365sl_device;
+
+static void
+test_i82365sl(void)
+{
+    const uint16_t off = (0x4000000 - 0xd0000) >> 12;
+
+    last_dev->close(last_priv);
+    n_maps = 0;   /* its memory mappings went with it (a hard reset's) */
+    CHECK(inb(0x3e1) == 0xff, "the CL-PD6722 is gone");
+    device_add(&pcic_i82365sl_device);
+
+    CHECK(reg(0, 0x00) == 0x82, "82365SL revision 0: 82h (%02X)", reg(0, 0x00));
+    setreg(0, 0x1f, 0);
+    CHECK(reg(0, 0x1f) == 0x00 && reg(0, 0x1f) == 0x00, "no Cirrus signature");
+    setreg(0, 0x2e, 0x0a);
+    CHECK(reg(0, 0x2e) == 0x00, "2Eh is reserved");
+    CHECK(reg(0, 0x3b) == 0x00 && reg(0, 0x1e) == 0x00, "no timing sets, no Misc Control 2");
+    setreg(0, 0x05, 0x30);
+    setreg(0, 0x16, 0x20);
+    CHECK(!irq_up[3] && reg(0, 0x16) == 0x00, "16h is reserved: no software interrupt");
+    setreg(0, 0x05, 0x00);
+
+    socket_a_live();
+    CHECK((reg(0, 0x01) & 0x6c) == 0x6c, "the card powered and ready");
+    setreg(0, 0x36, 0x01);
+    setreg(0, 0x37, 0xfd);
+    CHECK(inb(0x310) == 0x5a && card_io_port == 0x310, "no I/O window offsets (%04X)", card_io_port);
+
+    held = 0;
+    inw(0x310);
+    CHECK(held == 0, "an 8-bit window: no wait states");
+    setreg(0, 0x07, 0x09);   /* 16-bit, one wait state */
+    held = 0;
+    card_io_words = 0;
+    CHECK(inw(0x310) == 0x1234 && card_io_words == 1, "a 16-bit window");
+    CHECK(held == 12, "one more wait state, an ISA clock (%d)", held);
+    setreg(0, 0x07, 0x03);   /* -IOIS16 as the IOCS16 source */
+    held = 0;
+    CHECK(inw(0x310) == 0x1234 && held == 0, "sized by -IOIS16, no wait state");
+
+    setreg(0, 0x11, 0x80);   /* memory window 0: 16-bit */
+    setreg(0, 0x13, 0xc0);   /* three wait states */
+    setreg(0, 0x14, off & 0xff);
+    setreg(0, 0x15, ((off >> 8) & 0x3f) | 0x40);
+    held = 0;
+    CHECK(memrb(0xd0000) == card_attr[0], "the CIS through a 16-bit window");
+    CHECK(held == 36, "three wait states (%d)", held);
+    held = 0;
+    memwb(0xd0400, 0);
+    CHECK(held == 36, "writes too: no write FIFO (%d)", held);
+    setreg(0, 0x11, 0x00);
+    held = 0;
+    memrb(0xd0000);
+    CHECK(held == 0, "an 8-bit window: none");
+}
+
 int
 main(void)
 {
@@ -499,6 +802,13 @@ main(void)
     test_power_off();
     test_card_events();
     test_unplug();
+    test_pd67_reset_values();
+    test_pd67_timing();
+    test_pd67_data_mask();
+    test_pd67_suspend_ata();
+    test_pd67_irq_pins();
+    test_pd67_power();
+    test_i82365sl();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
