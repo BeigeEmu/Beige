@@ -23,13 +23,13 @@ extern "C" {
 #include <beige/pcmcia.h>
 }
 
-#include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QStandardItemModel>
 #include <QVBoxLayout>
 
 #include "qt_settingspcmcia.hpp"
@@ -42,17 +42,32 @@ hasIsaBus(int machineId)
     return machine_has_bus(machineId, MACHINE_BUS_ISA | MACHINE_BUS_SIDECAR) > 0;
 }
 
+static bool
+hasPciBus(int machineId)
+{
+    return machine_has_bus(machineId, MACHINE_BUS_PCI) > 0;
+}
+
 SettingsPcmcia::SettingsPcmcia(QWidget *parent)
     : QWidget(parent)
 {
     auto *layout = new QVBoxLayout(this);
 
-    enable = new QCheckBox(tr("PC Card controller (Cirrus Logic CL-PD6722, ISA, ports 3E0h-3E1h)"));
-    enable->setChecked(pcmcia_enabled);
-    enable->setToolTip(tr("An Intel 82365SL-compatible PC Card (PCMCIA) controller with two sockets, "
-                          "as found in laptops and on PC Card adapter cards.\n"
-                          "DOS card and socket services, Windows 95/98 and Linux (i82365) find it."));
-    layout->addWidget(enable);
+    /* Beige: the controller, a card of its own: the CL-PD6722 on ISA or the
+       Intel 82092AA on PCI. */
+    auto *ctlRow = new QHBoxLayout;
+    enable       = new QComboBox;
+    for (int c = 0; c < pcmcia_controller_count(); c++)
+        enable->addItem((c == PCMCIA_CONTROLLER_NONE) ? tr("None") : tr(pcmcia_controller_get_name(c)), c);
+    enable->setCurrentIndex(qMax(0, enable->findData(pcmcia_enabled)));
+    enable->setToolTip(tr("An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on "
+                          "PC Card adapter cards:\n"
+                          "the Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\n"
+                          "the Intel 82092AA, a PCI card with two or four sockets.\n"
+                          "DOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."));
+    ctlRow->addWidget(new QLabel(tr("PC Card controller:")));
+    ctlRow->addWidget(enable, 1);
+    layout->addLayout(ctlRow);
 
     hint = new QLabel;
     hint->setWordWrap(true);
@@ -119,7 +134,7 @@ SettingsPcmcia::SettingsPcmcia(QWidget *parent)
     }
     layout->addStretch();
 
-    connect(enable, &QCheckBox::toggled, this, [this](bool) { updateState(); });
+    connect(enable, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { updateState(); });
     onCurrentMachineChanged(::machine);
 }
 
@@ -130,27 +145,58 @@ SettingsPcmcia::onCurrentMachineChanged(int machineId)
     updateState();
 }
 
+/* Whether this machine has a slot for that controller. */
+bool
+SettingsPcmcia::fits(int type) const
+{
+    if (type == PCMCIA_CONTROLLER_NONE)
+        return true;
+    return pcmcia_controller_is_pci(type) ? hasPciBus(machineId) : hasIsaBus(machineId);
+}
+
+int
+SettingsPcmcia::controller() const
+{
+    const int type = enable->currentData().toInt();
+
+    return fits(type) ? type : PCMCIA_CONTROLLER_NONE;
+}
+
 /* Greyed out: say why, and what to do about it. */
 void
 SettingsPcmcia::updateState()
 {
-    const bool isa = hasIsaBus(machineId);
+    const int  type  = enable->currentData().toInt();
+    const bool isa   = hasIsaBus(machineId);
+    const bool pci   = hasPciBus(machineId);
+    const int  n     = pcmcia_controller_sockets(controller());
+    auto      *model = qobject_cast<QStandardItemModel *>(enable->model());
     QString    why;
     QString    fix;
 
-    enable->setEnabled(isa);
-    if (!isa) {
-        why = tr("The PC Card controller is an ISA card, and this machine has no ISA slot.");
-        fix = tr("Choose a machine with ISA slots on the Machine page to fit one.");
-    } else if (!enable->isChecked()) {
-        why = tr("The sockets are unavailable while the controller is not fitted.");
-        fix = tr("Tick the box above to fit it.");
+    /* Only the controllers this machine has a slot for can be chosen. */
+    for (int c = 1; model && (c < enable->count()); c++)
+        model->item(c)->setEnabled(fits(enable->itemData(c).toInt()));
+    enable->setEnabled(isa || pci);
+    if (!isa && !pci) {
+        why = tr("The PC Card controllers are ISA and PCI cards, and this machine has neither slot.");
+        fix = tr("Choose a machine with ISA or PCI slots on the Machine page to fit one.");
+    } else if (!fits(type)) {
+        why = pcmcia_controller_is_pci(type) ? tr("This PC Card controller is a PCI card, and this machine has no PCI slot.")
+                                             : tr("This PC Card controller is an ISA card, and this machine has no ISA slot.");
+        fix = tr("Choose another controller above, or another machine on the Machine page.");
+    } else if (type == PCMCIA_CONTROLLER_NONE) {
+        why = tr("The sockets are unavailable while no controller is fitted.");
+        fix = tr("Choose one above to fit it.");
     }
     hint->setVisible(!why.isEmpty());
     hint->setText(QString("<small>&#9432; %1 %2</small>").arg(why.toHtmlEscaped(), fix.toHtmlEscaped()));
 
+    /* The controller's sockets; without one, the two every controller has,
+       greyed out. */
     for (int s = 0; s < PCMCIA_SOCKETS; s++) {
-        sock[s].group->setEnabled(isa && enable->isChecked());
+        sock[s].group->setVisible(s < qMax(n, 2));
+        sock[s].group->setEnabled(s < n);
         updateSocket(s);
     }
 }
@@ -199,19 +245,20 @@ SettingsPcmcia::cardSettingsChanged(int s) const
 /* Beige: PC Cards are hot-pluggable, so with the controller fitted
    before and after, a card put in, taken out, swapped or reconfigured is a
    soft change: save() hands it to the sockets as the PC Card icon does.
-   Fitting or removing the controller (an ISA card) takes a hard reset. */
+   Fitting, removing or changing the controller (an ISA or PCI card) takes
+   a hard reset. */
 int
 SettingsPcmcia::changed()
 {
-    const bool on = hasIsaBus(machineId) && enable->isChecked();
+    const int type = controller();
 
-    if (on != !!pcmcia_enabled)
+    if (type != pcmcia_enabled)
         return SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET;
-    if (!on)
+    if (type == PCMCIA_CONTROLLER_NONE)
         return 0;
 
     bool changed = false;
-    for (int s = 0; s < PCMCIA_SOCKETS; s++)
+    for (int s = 0; s < pcmcia_controller_sockets(type); s++)
         changed |= (sock[s].card->currentData().toInt() != pcmcia_card_type[s]) || cardSettingsChanged(s);
     if (!changed)
         return 0;
@@ -224,7 +271,7 @@ SettingsPcmcia::changed()
 int
 SettingsPcmcia::socketCard(int s) const
 {
-    return (hasIsaBus(machineId) && enable->isChecked()) ? sock[s].card->currentData().toInt() : 0;
+    return (s < pcmcia_controller_sockets(controller())) ? sock[s].card->currentData().toInt() : 0;
 }
 
 void
@@ -235,11 +282,11 @@ SettingsPcmcia::save(int soft)
     int  type[PCMCIA_SOCKETS];
     bool again[PCMCIA_SOCKETS];
     for (int s = 0; s < PCMCIA_SOCKETS; s++) {
-        type[s]  = sock[s].card->currentData().toInt();
+        type[s]  = socketCard(s);   /* a socket the controller lacks holds nothing */
         again[s] = (type[s] == pcmcia_card_type[s]) && (type[s] > 0) && cardSettingsChanged(s);
     }
 
-    pcmcia_enabled = hasIsaBus(machineId) && enable->isChecked();
+    pcmcia_enabled = controller();
     for (int s = 0; s < PCMCIA_SOCKETS; s++) {
         if (soft && (type[s] != pcmcia_card_type[s]))
             pcmcia_request_card(s, type[s]);

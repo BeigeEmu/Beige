@@ -72,6 +72,7 @@ add_library(dev OBJECT
     merit_io.c
     ../pcmcia/pcmcia.c
     ../pcmcia/pcic_pd6722.c
+    ../pcmcia/pcic_i82092aa.c
     ../pcmcia/net_te100pc16.c
     ../pcmcia/pccard_cis.c
     ../pcmcia/pccard_mfc.c

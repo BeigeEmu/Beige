@@ -1,15 +1,18 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             The PCMCIA settings: whether the PC Card controller
- *             (pcic_pd6722.c) is fitted, and the card in each of its two
- *             sockets, with a network card's link.
+ *             The PCMCIA settings: which PC Card controller is fitted --
+ *             none, the CL-PD6722 on ISA (pcic_pd6722.c) or the Intel 82092AA
+ *             on PCI with two or four sockets (pcic_i82092aa.c) -- and the
+ *             card in each of its sockets, with a network card's link.
  *
  *             In beige.cfg:
  *
  *               [PCMCIA]
  *               controller = 1
- *               socket_a = te100pc16          card internal names
+ *               controller_type = i82092aa_4  none: pcic_pd6722
+ *               socket_a = te100pc16          card internal names, socket_a
+ *                                             to socket_d
  *               socket_a_net_type = slirp     none, slirp or pcap
  *               socket_a_net_host = ...       the pcap host interface
  *
@@ -54,6 +57,7 @@
 #include <wchar.h>
 #include <beige/beige.h>
 #include <beige/device.h>
+#include <beige/machine.h>
 #include <beige/thread.h>
 #include <beige/timer.h>
 #include <beige/network.h>
@@ -66,6 +70,8 @@ extern const device_t threec589d_device;
 extern const device_t pccard_3c562d_device;
 extern const device_t pccard_accura56k_device;
 extern const device_t apa1460_device;
+extern const device_t i82092aa_device;
+extern const device_t i82092aa_4_device;
 
 int  pcmcia_enabled;
 int  pcmcia_card_type[PCMCIA_SOCKETS];
@@ -85,6 +91,24 @@ static const struct {
     { &apa1460_device,          0, 1 },
     { &pccard_accura56k_device, 0, 0 },
     { NULL,                     0, 0 }
+    // clang-format on
+};
+
+/* The controllers, by PCMCIA_CONTROLLER_* number; the CL-PD6722's device is
+   pcic_pd6722.c's own (pcmcia_controller_add()). */
+static const struct {
+    const char     *name;
+    const char     *internal_name;
+    const device_t *dev;
+    int             sockets;
+    int             pci;
+} controllers[] = {
+    // clang-format off
+    { "None",                                            "none",        NULL,               0, 0 },
+    { "Cirrus Logic CL-PD6722 (ISA, 2 sockets)",         "pcic_pd6722", NULL,               2, 0 },
+    { "Intel 82092AA (PCI, 2 sockets)",                  "i82092aa",    &i82092aa_device,   2, 1 },
+    { "Intel 82092AA (PCI, 4 sockets)",                  "i82092aa_4",  &i82092aa_4_device, 4, 1 },
+    { NULL,                                              NULL,          NULL,               0, 0 }
     // clang-format on
 };
 
@@ -124,6 +148,10 @@ static void *
 slots_init(UNUSED(const device_t *info))
 {
     slots_running = 1;
+    /* A socket the controller lacks holds nothing (an I/O board's CL-PD6722
+       may have come first, with fewer sockets than the one chosen). */
+    for (int s = pcmcia_sockets(); s < PCMCIA_SOCKETS; s++)
+        pcmcia_card_type[s] = 0;
     for (int s = 0; s < PCMCIA_SOCKETS; s++) {
         scsi_bus[s] = 0xff;
         if (pcmcia_card_is_scsi(pcmcia_card_type[s]))
@@ -164,11 +192,70 @@ static const device_t pcmcia_slots_device = {
 void
 pcmcia_reset(void)
 {
-    if (!pcmcia_enabled)
+    if ((pcmcia_enabled <= PCMCIA_CONTROLLER_NONE) || (pcmcia_enabled >= pcmcia_controller_count()))
         return;
 
-    pcmcia_controller_add();
+    /* A PCI controller only where there is PCI; whoever came first (an I/O
+       board's CL-PD6722) stays. */
+    if (controllers[pcmcia_enabled].dev == NULL)
+        pcmcia_controller_add();
+    else if (!pcmcia_controller_present()) {
+        if (!machine_has_bus(machine, MACHINE_BUS_PCI))
+            return;
+        device_add(controllers[pcmcia_enabled].dev);
+    }
     device_add(&pcmcia_slots_device);
+}
+
+int
+pcmcia_controller_count(void)
+{
+    int n = 0;
+
+    while (controllers[n].internal_name)
+        n++;
+    return n;
+}
+
+const char *
+pcmcia_controller_get_name(int type)
+{
+    return ((type >= 0) && (type < pcmcia_controller_count())) ? controllers[type].name : "None";
+}
+
+const char *
+pcmcia_controller_get_internal_name(int type)
+{
+    return ((type >= 0) && (type < pcmcia_controller_count())) ? controllers[type].internal_name : "none";
+}
+
+int
+pcmcia_controller_get_from_internal_name(const char *s)
+{
+    for (int c = 0; controllers[c].internal_name; c++)
+        if (!strcmp(controllers[c].internal_name, s))
+            return c;
+    return PCMCIA_CONTROLLER_NONE;
+}
+
+int
+pcmcia_controller_sockets(int type)
+{
+    return ((type >= 0) && (type < pcmcia_controller_count())) ? controllers[type].sockets : 0;
+}
+
+int
+pcmcia_controller_is_pci(int type)
+{
+    return ((type >= 0) && (type < pcmcia_controller_count())) ? controllers[type].pci : 0;
+}
+
+int
+pcmcia_sockets(void)
+{
+    if (pcmcia_controller_present())
+        return pcmcia_controller_socket_count();
+    return pcmcia_controller_sockets(pcmcia_enabled);
 }
 
 int
@@ -182,7 +269,7 @@ pcmcia_slots_active(void)
 void
 pcmcia_request_card(int s, int type)
 {
-    if ((s < 0) || (s >= PCMCIA_SOCKETS) || (type < 0) || (type >= pcmcia_card_count()))
+    if ((s < 0) || (s >= pcmcia_sockets()) || (type < 0) || (type >= pcmcia_card_count()))
         return;
     pcmcia_card_type[s] = type;
     want_type[s]        = type;
@@ -195,7 +282,7 @@ pcmcia_request_card(int s, int type)
 void
 pcmcia_request_reinsert(int s)
 {
-    if ((s < 0) || (s >= PCMCIA_SOCKETS))
+    if ((s < 0) || (s >= pcmcia_sockets()))
         return;
     want_type[s]    = pcmcia_card_type[s];
     want_again[s]   = 1;

@@ -12,6 +12,18 @@ if(BUILD_TESTING)
     )
     add_test(NAME Pcmcia.pcic COMMAND pcmcia_pcic_tests)
 
+    # The Intel 82092AA: its PCI function on the same socket core.
+    add_executable(pcmcia_i82092_tests
+        i82092_test.c
+        ../../src/pcmcia/pcic_pd6722.c
+        ../../src/pcmcia/pcic_i82092aa.c
+    )
+    target_include_directories(pcmcia_i82092_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Pcmcia.i82092 COMMAND pcmcia_i82092_tests)
+
     # The cards' CIS: parsed by Linux cistpl.c's rules, Windows 9x IDs.
     add_executable(pcmcia_cis_tests
         cis_test.c

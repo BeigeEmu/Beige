@@ -52,6 +52,12 @@ int  device_has_config(const device_t *dev) { return dev->config != NULL; }
 const char *device_get_internal_name(const device_t *dev) { return dev->internal_name; }
 
 void    pcmcia_controller_add(void) { }
+int     pcmcia_controller_present(void) { return 0; }
+int     pcmcia_controller_socket_count(void) { return 0; }
+int     machine;
+int     machine_has_bus(UNUSED(int m), UNUSED(uintptr_t f)) { return 1; }
+const device_t i82092aa_device   = { .name = "i82092aa", .internal_name = "i82092aa" };
+const device_t i82092aa_4_device = { .name = "i82092aa_4", .internal_name = "i82092aa_4" };
 uint8_t scsi_get_bus(void) { return 2; }
 
 netcard_conf_t net_cards_conf[NET_CONF_MAX];

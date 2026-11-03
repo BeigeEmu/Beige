@@ -1,12 +1,13 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             PC Card (PCMCIA) support: the socket controller (pcic_pd6722.c),
- *             the cards that go in its sockets, their Card Information
- *             Structures (pccard_cis.c), and the PCMCIA settings (pcmcia.c).
- *             The controller and the TRENDnet TE100-PC16 card come from
- *             MegaPPBox, where they are the PC Card slots of the Merit MAXX
- *             I/O board.
+ *             PC Card (PCMCIA) support: the socket controller (pcic_pd6722.c,
+ *             the CL-PD6722 on ISA; pcic_i82092aa.c, the Intel 82092AA on
+ *             PCI, on the same socket core), the cards that go in its
+ *             sockets, their Card Information Structures (pccard_cis.c), and
+ *             the PCMCIA settings (pcmcia.c).  The CL-PD6722 and the TRENDnet
+ *             TE100-PC16 card come from MegaPPBox, where they are the PC Card
+ *             slots of the Merit MAXX I/O board.
  *
  *             Released under the GNU General Public License version 2 or
  *             later.  See COPYING for more information.
@@ -20,7 +21,15 @@
 extern "C" {
 #endif
 
-#define PCMCIA_SOCKETS 2
+/* The most sockets a controller has (the 82092AA's four); the CL-PD6722 has
+   two.  A socket the controller lacks never holds a card. */
+#define PCMCIA_SOCKETS 4
+
+/* The controllers the PCMCIA settings fit (pcmcia_enabled's values). */
+#define PCMCIA_CONTROLLER_NONE       0
+#define PCMCIA_CONTROLLER_PD6722     1 /* Cirrus CL-PD6722, ISA, 2 sockets       */
+#define PCMCIA_CONTROLLER_I82092AA   2 /* Intel 82092AA, PCI, 2 sockets (mode 0) */
+#define PCMCIA_CONTROLLER_I82092AA_4 3 /* Intel 82092AA, PCI, 4 sockets (mode 1) */
 
 /* A 16-bit PC Card as the socket sees it.  Addresses are card addresses:
    attribute and common memory from 0, I/O as the host port (a card decodes
@@ -42,11 +51,24 @@ typedef struct pccard_t {
 } pccard_t;
 
 /* The controller: added once, by the PCMCIA settings or by an I/O board that
-   carries PC Card slots (the Merit MAXX), whichever comes first. */
+   carries PC Card slots (the Merit MAXX, a CL-PD6722), whichever comes
+   first. */
 extern void pcmcia_controller_add(void);
 extern int  pcmcia_controller_present(void);
+extern int  pcmcia_controller_socket_count(void);   /* the one there is; 0: none */
 
-/* A card device plugs itself into its socket (0 = A, 1 = B) when it is
+/* The controller list (pcmcia.c), by PCMCIA_CONTROLLER_* number. */
+extern int         pcmcia_controller_count(void);
+extern const char *pcmcia_controller_get_name(int type);
+extern const char *pcmcia_controller_get_internal_name(int type);
+extern int         pcmcia_controller_get_from_internal_name(const char *s);
+extern int         pcmcia_controller_sockets(int type);
+extern int         pcmcia_controller_is_pci(int type);
+/* The sockets there are: the controller's, or while there is none the
+   chosen one's. */
+extern int         pcmcia_sockets(void);
+
+/* A card device plugs itself into its socket (0 = A ... 3 = D) when it is
    created, and takes itself out (NULL) when it is closed.  A card may
    arrive before the controller does; it is picked up when the controller
    is created. */
@@ -69,7 +91,8 @@ extern const char *pcmcia_socket_card_name(int socket);   /* NULL: an empty sock
 extern void pcmcia_card_irq(int socket, int level);
 
 /* The PCMCIA settings (beige.cfg, [PCMCIA]). */
-extern int  pcmcia_enabled;                      /* the controller is fitted   */
+extern int  pcmcia_enabled;                      /* the controller fitted: a
+                                                    PCMCIA_CONTROLLER_*, 0 none */
 extern int  pcmcia_card_type[PCMCIA_SOCKETS];    /* the card in each socket    */
 extern int  pcmcia_net_type[PCMCIA_SOCKETS];     /* a network card's link      */
 extern char pcmcia_net_host[PCMCIA_SOCKETS][128]; /* and its host interface    */
