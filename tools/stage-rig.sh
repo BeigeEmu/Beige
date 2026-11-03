@@ -43,7 +43,9 @@
 #        (run from the repo root, Git Bash)
 set -e
 BUILD=${1:-build-static}
-WS=$(cd .. && pwd)  # the workspace, F:\Claude\Beige
+# The workspace, F:\Claude\Beige: the main checkout's parent, also from a
+# git worktree (.claude\worktrees\<name>), whose own parent is not it.
+WS=$(cd "$(git rev-parse --git-common-dir)/../.." && pwd)
 RIG_ROOTS=${BEIGE_RIGS:-$WS/Rigs;$WS/Work-Rigs}
 ROMS=${BEIGE_ROMS:-/f/Claude/Beige-roms/GitHub/Roms}
 NEW_LOG="$ROMS/../new-roms.log"  # beside the clone, not in it

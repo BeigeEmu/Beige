@@ -827,6 +827,54 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   standby restart of the delayed soft SMI, the AD198x EQ filter and 4:1:1 VMI input (no formula or
   layout in the datasheets), PGC SCAN (5Fh, undocumented). Not known yet: M1543C DDMA (73h),
   Mach64 YUV9, Banshee YUV411, P9100 buffer 1, IBTS/XBTS, YMF752 ID, the DEB's BLINK2 rate.
+- Datasheet new devices (2026-11-02/03, section 4 of the same report; details, guest tests and what is
+  still open per device are in its Completed list). Every one is new or only on boards that listed it as
+  "not yet implemented"; existing machines and saved configs are unchanged.
+  - Sound: C-Media CMI8330 (`snd_cmi8330.c`; ISA PnP CMI0001 -- WSS+OPL3, MPU-401 without an IRQ, game,
+    SB16 -- card and on-board on the PC Chips M579/M729/M747; the `ad1848` `cmi8330` flag: I12 bit 6 opens
+    I16-I31 in `xregs`, the FM-mute and I6/I7 mute bits ignored as C-Media's driver needs). Yamaha DS-1
+    YMF724F/740C/744B/754 (`snd_ds1.c`; legacy SB Pro/OPL3/MPU/joystick with D-DMA and PC/PCI, the native
+    engine switching banks only on MODE bit 1; PCI card, on-board YMF740C on the SE440BX-2 -- the MA30D's
+    BIOS is the OTI-610 one, left alone).
+  - Video: C&T 65545/65548 (`vid_chips_6554x.c`, not the HiQV 65554 code; `vid_chips.h` shares the XR15
+    mask with the 82C45x; extended modes from XR28 bit 4 and XR06, the CRTC counts bytes; DR registers at
+    83D0h, on PCI also at MBASE + 2 MB; on-board OP47 (BIOS in the system BIOS) and AR-B1476 (the
+    ProX-1330's C&T BIOS 293)). C&T 69030 (`CHIPS_69030` in `vid_chips_69000.c`, pipeline A only;
+    on-board on the RadiSys EM440). SiS 6326 (`vid_sis6306.c` `chip`; 62x5-style 2D, overlay, 3D;
+    `sis6326_pci/agp/onboard` (M747); from SiS's driver: BAR2 relocated VGA, cursor mirror 8378h, turbo
+    queue room in 82A8h, texture slots after the frame buffer) and the SiS 5597/5598 VGA (the 6326 minus
+    3D/MPEG/TV/AGP, 1039:0200) with its chipset (`MACHINE_CHIPSET_SIS_5597` on `sis_5581*.c`, frame buffer
+    carved from the top of RAM; the ASUS SP97-XV). Matrox G200 (`vid_mga.c` G100 path; WARP is an idle
+    stand-in that drops setup/vertex DMA; DSTORG/SRCORG folded in by `mystique_g200_org_apply/undo`;
+    `mystique_g200_sysmem_blit`; BES through `svga->overlay` and `mystique_g200_render`; card BIOS taken
+    from the MiTAC 6110Zu (`vei8`) system BIOS, which now has it on board). Matrox Ultima VLB (MGA-Athena,
+    `mga_ultima_vlb`; Matrox's SXCIEXT probe needs the Bt485 status ID 10b: `bt48x_set_id()`, this card
+    only; Athena display mode counts start/offset in pixels). 3dfx Voodoo Rush (`vid_voodoo_rush.c` +
+    `voodoo_rush_core_init()`, one TMU, CMDFIFO in frame-buffer memory, swaps on the AT25's vsync; card
+    `voodoo_rush_at25_pci` in `vid_alliance_promotion.c`; DirectDraw flips poll XR1FC bit 21, which must
+    read 0 when idle; any register/status read wakes the FIFO thread; debug_cmd `dev pm rush`). S3 Savage4
+    (`vid_s3_savage.c`, `savage4_manli_agp`/`_dh_agp`; its own 3D register set at BCI 1Eh-39h, event tag 1
+    = BCI 98h bit 22 into status word 1 bits 31:16, the queued flip taken at once). ATI Rage XL (4752h on
+    the Rage Pro core, extended VPLL, DDC on LT_GIO) and Rage LT Pro (in progress). Oak OTI-087
+    (`oti087_vlb/isa` in `vid_oak_oti.c`; index 0 reads revision 2 for Oak's drivers; SC15025 DAC; true
+    colour stored G,R,B; cursor not drawn) and on it the Weitek Power 9000 Diamond Viper VLB (`viper_vlb`;
+    `p9000_core_*` in `vid_p9100.c`; sequencer 12h shows the P9000, 3CDh pages it at A0000h; the BIOS image's
+    A7-A9 unscrambled; the Win3.1 drivers take every mode from `C:\VIPER\VIPER.INI`).
+  - Capture: Brooktree Bt848/848A/849A and Fusion 878A (`vid_bt848.c`, RISC DMA engine, picture from
+    `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
+    peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
+    `ENABLE_BT848_LOG`.
+  - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
+    -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
+  - PC Card: Intel 82092AA (`pcic_i82092aa.c`, 2 or 4 sockets, on the PD6722 socket logic now shared through
+    `pcmcia/pcic.h`; `[PCMCIA] controller_type`, absent = PD6722; `PCMCIA_SOCKETS` 4; IDE function not done).
+  - CPU: Weitek WTL 3167 (`cpu/weitek3167.c`, `[Machine] weitek_3167`, off; C0000000h-C1FFFFFFh, softfloat,
+    IRQ 13 ORed with the 387's; 386DX boards with an FPU socket). VIA C3 Samuel 2 / Ezra / Ezra-T
+    (CYRIX3S 670h/678h/680h, CPUID to 80000006h, reserved registers 0; BCR2 stored, its clock change not
+    emulated). Pentium III / Coppermine Celeron with SSE (in progress).
+  - Machines: Tandy 1000 EX (`tandy1000ex`, the SX's BIOS 01.02.00); the 1000, TX, TL and SL have no BIOS.
+  - Test guests: the "Windows 98 SE 2" source image already has six TCP/IP-bound adapters (a new NIC needs
+    old ones removed); the MS-DOS and WfW 3.11 images use the US keyboard layout, not PT.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
@@ -845,7 +893,8 @@ anything here. Beside the repository:
 
 **Never delete anything in a rig** but the exe being replaced -- `beige.cfg`, `nvr/` and disk images
 are its own. Beige reads only `beige.cfg`: a rig holding only an `86box.cfg` starts blank until the
-owner renames it. `tools/stage-rig.sh [build-dir]` (from the repo root; restage after every change)
+owner renames it. `tools/stage-rig.sh [build-dir]` (from the repo root or a worktree's root -- it finds
+the workspace through `git rev-parse --git-common-dir`; restage after every change)
 puts the build's `Beige.exe` in every rig of `Rigs\` and `Work-Rigs\`, and in the rigs of a folder
 there that is not a rig itself (`Work-Rigs\<work>\<rig>`) (`$BEIGE_RIGS` overrides; a
 rig's `.stage-branch` keeps it for that branch's builds), `beigeisp.exe` in `Rigs\` itself, and
