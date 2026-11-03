@@ -33,6 +33,11 @@ class SettingsOtherPeripherals : public QWidget {
     class QComboBox *usbMore[USBN_CARDS] {};       /* cards 2 to 4 (index 1-3) */
     class QLabel    *usbMoreLabel[USBN_CARDS] {};
     class QComboBox *usbBox(int i) const;
+    class QComboBox   *captureBox       = nullptr; /* Beige: the Capture tab */
+    class QPushButton *captureConfigure = nullptr;
+    class QLabel      *captureHint      = nullptr;
+    int                capture_cfg_changed = 0;
+    void               updateCaptureRow();
 
 public:
     explicit SettingsOtherPeripherals(QWidget *parent = nullptr);
