@@ -853,19 +853,29 @@ pcnetSoftReset(nic_t *dev)
     CSR_XMTRL(dev) = 1;
     dev->aCSR[80]  = 0x1410;
 
+    /* Beige: CSR89:CSR88 is the JTAG ID, version << 28 | part number << 12 | 003h (AMD), as each
+       chip's data sheet gives it: Am79C960 0003h, Am79C961 2260h, Am79C965A 2430h (version 3),
+       Am79C970A 2621h (version 6), Am79C973 2625h. The Am79C961 and Am79C965 reported the
+       Am79C960's ID before. */
     switch (dev->board) {
         case DEV_AM79C970A:
             dev->aCSR[88] = 0x1003;
-            dev->aCSR[89] = 0x0262;
+            dev->aCSR[89] = 0x6262;
             break;
         case DEV_AM79C973:
             dev->aCSR[88] = 0x5003;
             dev->aCSR[89] = 0x0262;
             break;
+        case DEV_AM79C960_VLB:
+            dev->aCSR[88] = 0x0003;
+            dev->aCSR[89] = 0x3243;
+            break;
+        case DEV_AM79C961:
+            dev->aCSR[88] = 0x0003;
+            dev->aCSR[89] = 0x0226;
+            break;
         case DEV_AM79C960:
         case DEV_AM79C960_EB:
-        case DEV_AM79C960_VLB:
-        case DEV_AM79C961:
             dev->aCSR[88] = 0x3003;
             dev->aCSR[89] = 0x0000;
             break;
@@ -875,7 +885,8 @@ pcnetSoftReset(nic_t *dev)
     }
 
     dev->aCSR[94]  = 0x0000;
-    dev->aCSR[100] = 0x0200;
+    /* Beige: the PCnet-PCI II and PCnet-FAST III reset the bus timeout to 0600h (their larger FIFOs). */
+    dev->aCSR[100] = dev->is_pci ? 0x0600 : 0x0200;
     dev->aCSR[103] = 0x0105;
     CSR_MISSC(dev) = 0;
     dev->aCSR[114] = 0x0000;
@@ -930,8 +941,6 @@ pcnetInit(nic_t *dev)
 {
     pcnet_log(3, "%s: pcnetInit: init_addr=%#010x\n", dev->name, PHYSADDR(dev, CSR_IADR(dev)));
 
-    /** @todo Documentation says that RCVRL and XMTRL are stored as two's complement!
-     *        Software is allowed to write these registers directly. */
 #define PCNET_INIT()                                                            \
     do {                                                                        \
         dma_bm_read(PHYSADDR(dev, CSR_IADR(dev)),                               \
@@ -1114,9 +1123,12 @@ pcnetRdtePoll(nic_t *dev)
             return;
         }
 
-        /**
-         * @todo NNRD
-         */
+        /* Beige: NNRD (CSR36/37) holds the address of the descriptor after the next one. The
+           chip only uses it to read that descriptor ahead; here the ring is polled again for
+           each frame, so the address is all there is to it. */
+        if (--i < 1)
+            i = CSR_RCVRL(dev);
+        CSR_NNRD(dev) = pcnetRdraAddr(dev, i);
     } else {
         CSR_CRDA(dev) = CSR_CRBA(dev) = CSR_NRDA(dev) = CSR_NRBA(dev) = 0;
         CSR_CRBC(dev) = CSR_NRBC(dev) = CSR_CRST(dev) = 0;
@@ -1823,12 +1835,16 @@ pcnet_csr_writew(nic_t *dev, uint16_t rap, uint16_t val)
         case 45:               /* NRBCU */
         case 46:               /* POLL */
         case 47:               /* POLLINT */
-        case 72:               /* RCVRC */
-        case 74:               /* XMTRC */
         case 112:              /* MISSC */
             if (CSR_STOP(dev) || CSR_SPND(dev))
                 break;
             return;
+        case 72: /* RCVRC */
+        case 74: /* XMTRC */
+            if (!CSR_STOP(dev) && !CSR_SPND(dev))
+                return;
+            val = -val;
+            break;
         case 3: /* Interrupt Mask and Deferral Control */
             break;
         case 4: /* Test and Features Control */
@@ -1900,24 +1916,22 @@ pcnet_csr_writew(nic_t *dev, uint16_t rap, uint16_t val)
             pcnet_bcr_writew(dev, BCR_SWS, val);
             break;
         /*
-         * Registers 76 and 78 aren't stored correctly (see todos), but I'm don't dare
-         * try fix that right now. So, as a quick hack for 'alt init' I'll just correct them here.
+         * Beige: the chip keeps RCVRC/XMTRC (CSR72/74) and RCVRL/XMTRL (CSR76/78) as two's
+         * complement numbers; internally they are kept positive (the ring code counts the
+         * descriptors down from the length to 1), so they are negated on the way in and out.
+         * A new ring length also points the ring counter at the first descriptor, so the
+         * counter never lies outside the new ring.
          */
-        case 76: /* RCVRL */ /** @todo call pcnetUpdateRingHandlers */
-                             /** @todo receive ring length is stored in two's complement! */
-        case 78: /* XMTRL */ /** @todo call pcnetUpdateRingHandlers */
-                             /** @todo transmit ring length is stored in two's complement! */
+        case 76: /* RCVRL */
+        case 78: /* XMTRL */
             if (!CSR_STOP(dev) && !CSR_SPND(dev)) {
                 pcnet_log(3, "%s: WRITE CSR%d, %#06x !!\n", dev->name, rap, val);
                 return;
             }
-            pcnet_log(3, "%s: WRITE CSR%d, %#06x (hacked %#06x) (alt init)\n", dev->name,
-                      rap, val, 1 + ~val);
-            val = 1 + ~val;
-
-            /*
-             * HACK ALERT! Set the counter registers too.
-             */
+            val = -val;
+            if (val == 0) /* 0 is a ring of 65536: not usable */
+                return;
+            pcnet_log(3, "%s: WRITE CSR%d => length %d (alt init)\n", dev->name, rap, val);
             dev->aCSR[rap - 4] = val;
             break;
         default:
@@ -1962,6 +1976,12 @@ pcnet_csr_readw(nic_t *dev, uint16_t rap)
             return pcnet_bcr_readw(dev, BCR_SWS);
         case 68: /* Custom register to pass link speed to driver */
             return pcnetLinkSpd(dev->u32LinkSpeed);
+        case 72: /* RCVRC */
+        case 74: /* XMTRC */
+        case 76: /* RCVRL */
+        case 78: /* XMTRL */
+            val = -dev->aCSR[rap]; /* Beige: two's complement, see pcnet_csr_writew() */
+            break;
         default:
             val = dev->aCSR[rap];
             break;
