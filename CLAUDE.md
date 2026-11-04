@@ -819,8 +819,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and the OverDrives are not offered. SMI#: the board's (chipset, APM, ACPI: `smi_raise()`) reaches every running
   processor, an SMI IPI or LVT SMI only its target (`cpu_smp_smi_to()`); INIT keeps an AP's SMBASE
   (only RESET sets 30000h), so the BIOS's POST relocation (the P65UP5 BIOSes: CPU 1 to B0000h)
-  survives the OS starting it. Not yet: NMI IPIs to an AP (they go to the BSP), MSR 2Ah agent IDs,
-  the 54TDP's dual BIOS 1.51 (not in the ROM set; The Retro Web has it). Linux: Tiny Core 15 (6.6
+  survives the OS starting it. Not yet: NMI IPIs to an AP (they go to the BSP), MSR 2Ah agent IDs.
+  The AIR 54TDP has a BIOS choice (`[AIR 54TDP] bios`): `54tdp103` (default, one processor) and
+  `54tdp151` (AIR's dual build, from The Retro Web, ID ...-1MW_15_AIR54TDP); with two Pentium MMX
+  200s, 1.51 lists both in its MP table and Tiny Core runs both at 100% (CD on the on-board AIC-7880).
+  With two processors every I/O APIC device turns the local APICs on (`ioapic_init()`: the board's
+  one-processor default, like the 54TDP's, left them off, and 1.51 then found one CPU). Linux: Tiny Core 15 (6.6
   kernel) brings up both CPUs from the MP table and keeps both busy (local timer, reschedule and
   call-function IPIs on each); its "[Firmware Bug]: CPU1: APIC id mismatch" is the P6's: CPUID 1's
   EBX is reserved, 0, on it. A halted AP with nothing in its local APIC skips its turn (no switch,
