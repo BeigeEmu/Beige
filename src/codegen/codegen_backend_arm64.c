@@ -1036,7 +1036,7 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*ele
   of addresses after the routine's code: one instruction each, whatever the
   address, so the routine fits its allocator block either way.*/
 static const void *const link_globals[] = {
-    &cpu_events, &nmi, &nmi_enable, &nmi_mask, &pic, &cpu_cur_status, &tsc, &tsc_old, &cycles_old,
+    &cpu_events, &nmi, &nmi_enable, &nmi_mask, &pic, &cpu_cur_status, &tsc, &cpu_state._tsc_old, &cpu_state._cycles_old,
     &timer_target, &get_phys_virt, &get_phys_phys, &oldcs, &oldcpl, &cpu_fetch_device, &rammask,
     readlookup2, &ram, &ioapic_irq_path_active, &cpu_lapic_irr_live, cpu_lapic_extint_live
 };
@@ -1280,10 +1280,10 @@ build_link_routine(codeblock_t *block)
 
     /*The TSC. If it moved, update_tsc() ran inside the block and the C loop
       does the rest of that arithmetic. X3 = tsc's page, X11 = new tsc,
-      X4 = tsc_old's page, X5 = cycles_old's page (kept for the stores)*/
+      X4 = cpu_state._tsc_old's page, X5 = cpu_state._cycles_old's page (kept for the stores)*/
     off_tsc        = link_addr(block, REG_X3, &tsc);
-    off_tsc_old    = link_addr(block, REG_X4, &tsc_old);
-    off_cycles_old = link_addr(block, REG_X5, &cycles_old);
+    off_tsc_old    = link_addr(block, REG_X4, &cpu_state._tsc_old);
+    off_cycles_old = link_addr(block, REG_X5, &cpu_state._cycles_old);
     host_arm64_LDR_IMM_X(block, REG_X11, REG_X3, off_tsc);
     host_arm64_LDR_IMM_X(block, REG_X7, REG_X4, off_tsc_old);
     host_arm64_CMPX_REG(block, REG_X11, REG_X7);

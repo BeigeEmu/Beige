@@ -24,6 +24,7 @@
 #include <wchar.h>
 #include <beige/beige.h>
 #include <beige/nmi.h>
+#include "cpu.h"
 #include <beige/timer.h>
 #include <beige/pit.h>
 #include <beige/mem.h>

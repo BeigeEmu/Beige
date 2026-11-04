@@ -39,7 +39,6 @@ extern uint8_t znptable8[256];
 
 extern uint16_t  last_addr;
 extern uint16_t  zero;
-extern uint16_t  oldcs;
 extern uint16_t  lastcs;
 extern uint16_t  lastpc;
 extern uint16_t *mod1add[2][8];
@@ -57,9 +56,7 @@ extern int keyboardtimer;
 extern int trap;
 extern int optype;
 extern int stack32;
-extern int oldcpl;
 extern int cpl_override;
-extern int nmi_enable;
 extern int oddeven;
 extern int inttype;
 

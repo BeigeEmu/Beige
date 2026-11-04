@@ -64,7 +64,6 @@ uint32_t  rmdat;
 uint64_t xt_cpu_multi;
 
 /* Variables for handling the non-maskable interrupts. */
-int nmi            = 0;
 int nmi_auto_clear = 0;
 
 int soft_reset_pci = 0;
@@ -313,6 +312,9 @@ reset_common(int hard)
        NMI mask (port 70h) is not, and stays where it is. */
     nmi_enable     = 1;
     nmi            = 0;
+    /* Beige: the block link routine's IRR bit, this processor's (cpu_smp.c
+       sets an AP's at each switch). */
+    cpu_lapic_irr_link_mask = 1u << cpu_smp_current;
     nmi_auto_clear = 0;
 
     use32          = 0;

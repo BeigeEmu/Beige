@@ -48,7 +48,6 @@
 #include <beige/nmi.h>
 #include "cpu_smp.h"
 
-extern uint32_t cpu_lapic_irr_link_mask; /* cpu_lapic.c, x86_interrupt.h */
 
 #ifdef ENABLE_CPU_SMP_LOG
 int cpu_smp_do_log = ENABLE_CPU_SMP_LOG;
@@ -78,8 +77,6 @@ typedef struct cpu_smp_ctx_t {
     fpu_state_t  fpu;
     cpu_sse_t    sse;
     msr_t        msr;
-    cpu_events_t events;
-    uint16_t     cur_status;
 
     uint32_t cr2;
     uint32_t cr3;
@@ -97,8 +94,6 @@ typedef struct cpu_smp_ctx_t {
     int      cgate16;
     int      cgate32;
     int      trap;
-    int      nmi;
-    int      nmi_enable;
     int      smi_latched;
     int      smm_in_hlt;
     int      smi_block;
@@ -140,8 +135,6 @@ cpu_smp_save(cpu_smp_ctx_t *c)
     c->fpu        = fpu_state;
     c->sse        = cpu_sse;
     c->msr        = msr;
-    c->events     = cpu_events;
-    c->cur_status = cpu_cur_status;
 
     c->cr2 = cr2;
     c->cr3 = cr3;
@@ -159,8 +152,6 @@ cpu_smp_save(cpu_smp_ctx_t *c)
     c->cgate16           = cgate16;
     c->cgate32           = cgate32;
     c->trap              = trap;
-    c->nmi               = nmi;
-    c->nmi_enable        = nmi_enable;
     c->smi_latched       = smi_latched;
     c->smm_in_hlt        = smm_in_hlt;
     c->smi_block         = smi_block;
@@ -187,8 +178,6 @@ cpu_smp_load(const cpu_smp_ctx_t *c)
     fpu_state      = c->fpu;
     cpu_sse        = c->sse;
     msr            = c->msr;
-    cpu_events     = c->events;
-    cpu_cur_status = c->cur_status;
 
     cpu_force_interpreter = force_interpreter;
     cpu_override_dynarec  = override_dynarec;
@@ -209,8 +198,6 @@ cpu_smp_load(const cpu_smp_ctx_t *c)
     cgate16               = c->cgate16;
     cgate32               = c->cgate32;
     trap                  = c->trap;
-    nmi                   = c->nmi;
-    nmi_enable            = c->nmi_enable;
     smi_latched           = c->smi_latched;
     smm_in_hlt            = c->smm_in_hlt;
     smi_block             = c->smi_block;
@@ -302,8 +289,8 @@ cpu_smp_halted(int n)
         return 0;
 
     c = &cpu_smp_ctx[n];
-    return c->events.halted && !c->events.init && !c->smi_latched && !c->state._smi_line &&
-           !(c->nmi && c->nmi_enable);
+    return c->state._events.halted && !c->state._events.init && !c->smi_latched && !c->state._smi_line &&
+           !(c->state._nmi && c->state._nmi_enable);
 }
 
 /* NMI to processor n: the APIC's (LINT1, an LVT, an NMI IPI or an I/O APIC
@@ -319,7 +306,7 @@ cpu_smp_nmi_to(int n, int apic)
     if ((n < 0) || (n >= cpu_smp_count) || (cpu_smp_ctx[n].run_state != CPU_SMP_RUNNING))
         return;
 
-    cpu_smp_ctx[n].nmi |= apic ? 3 : 1;
+    cpu_smp_ctx[n].state._nmi |= apic ? 3 : 1;
 }
 
 /* SMI# to processor n. Its line is in its own state, in the globals while
@@ -547,7 +534,7 @@ cpu_smp_turn_done(int n, int halted, int took_int)
             else if ((now - wall_last) >= 5000) {
                 always_log("CPU: 5 s of host time: CPU 0 at %04X:%08X, CPU 1 at %04X:%08X%s, %llu blocks made\n",
                            CS, cpu_state.pc, cpu_smp_ctx[1].state.seg_cs.seg, cpu_smp_ctx[1].state.pc,
-                           cpu_smp_ctx[1].events.halted ? " (halted)" : "",
+                           cpu_smp_ctx[1].state._events.halted ? " (halted)" : "",
                            (unsigned long long) (codegen_blocks_made - wall_blocks));
                 wall_last   = now;
                 wall_blocks = codegen_blocks_made;

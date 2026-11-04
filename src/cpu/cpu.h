@@ -348,6 +348,8 @@ typedef struct {
                        like a real Deschutes does. */
 } msr_t;
 
+#include <beige/cpu_events.h>
+
 typedef struct {
     x86reg regs[8];
 
@@ -469,12 +471,39 @@ typedef struct {
     uint32_t handover_walk;
     uint32_t handover_walk_part;
 #endif
+
+    /* Beige: per-processor state beyond the registers that the compiled
+       code reaches. Here it is RBP-relative there, like the registers, and
+       part of each processor's context (Info\MTTCG plan, phase 1); each
+       keeps its old name through a macro below, but for _cycles_old and
+       _tsc_old (the dispatch loop's, named in full: opcode handlers have
+       locals called cycles_old). */
+    cpu_events_t _events __attribute__((aligned(16)));
+    uint16_t     _cur_status;
+    uint16_t     _oldcs;
+    int          _oldcpl;
+    int          _nmi;
+    int          _nmi_enable;
+    int          _fetch_device;
+    int32_t      _cycles_old;
+    uint64_t     _tsc_old;
+    uint32_t     _irr_link_mask;
 } cpu_state_t;
 
 #define in_smm   cpu_state._in_smm
 #define smi_line cpu_state._smi_line
 
 #define smbase   cpu_state._smbase
+
+/* Beige: per-processor state kept in cpu_state (above). */
+#define cpu_events              cpu_state._events
+#define cpu_cur_status          cpu_state._cur_status
+#define oldcs                   cpu_state._oldcs
+#define oldcpl                  cpu_state._oldcpl
+#define nmi                     cpu_state._nmi
+#define nmi_enable              cpu_state._nmi_enable
+#define cpu_fetch_device        cpu_state._fetch_device
+#define cpu_lapic_irr_link_mask cpu_state._irr_link_mask
 
 /*The cpu_state.flags below must match in both cpu_cur_status and block->status for a block
   to be valid*/
@@ -650,7 +679,6 @@ extern uint64_t cpu_throttle_cycles;
 extern int cpu_is_p5(void);
 extern int cpu_init_keeps_state(void);
 
-extern uint16_t cpu_cur_status;
 
 /* The NOTWIDEDS/NOTWIDESS bit of a segment just loaded, set wherever its
    NOTFLAT bit is */

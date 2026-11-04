@@ -53,7 +53,6 @@ uint32_t dr[8];
 int cpu_debug_regs_486 = 0;
 
 /* One cache line, read as two words by the block-to-block transfer */
-cpu_events_t cpu_events __attribute__((aligned(64)));
 
 /* Beige: the Pentium F00F erratum, see x86_f00f(). */
 int cpu_pentium_f00f = 0;
@@ -65,12 +64,10 @@ int      stack32;
 uint32_t *eal_r;
 uint32_t *eal_w;
 
-int nmi_enable = 1;
 
 int alt_access;
 int cpl_override = 0;
 
-uint16_t cpu_cur_status = 0;
 
 extern uint8_t *pccache2;
 
@@ -114,13 +111,11 @@ int prefetch_prefixes = 0;
 int rf_flag_no_clear = 0;
 
 int tempc;
-int oldcpl;
 int optype;
 int inttype;
 int oddeven = 0;
 int timetolive;
 
-uint16_t oldcs;
 
 uint32_t oldds;
 uint32_t oldss;

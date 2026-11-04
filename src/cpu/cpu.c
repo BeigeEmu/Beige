@@ -2159,6 +2159,20 @@ cpu_set(void)
     }
 }
 
+/* Beige: Force interpretation (Action menu), for the UI, which does not
+   include cpu.h: the setting lives in cpu_state's cpu_events. */
+int
+cpu_get_force_interpreter(void)
+{
+    return cpu_force_interpreter;
+}
+
+void
+cpu_toggle_force_interpreter(void)
+{
+    cpu_force_interpreter ^= 1;
+}
+
 /* The P54C or P55C, the Pentiums with an INIT pin and an on-chip APIC. */
 int
 cpu_is_p5(void)

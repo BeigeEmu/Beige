@@ -31,6 +31,7 @@
 #include <beige/snd_sb_dsp.h>
 #include <beige/gameport.h>
 #include <beige/nmi.h>
+#include "cpu.h"
 #include <beige/ui.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>

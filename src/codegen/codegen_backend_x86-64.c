@@ -1428,10 +1428,10 @@ build_link_routine(codeblock_t *block)
     /*The TSC. If it moved, update_tsc() ran inside the block and the C loop
       does the rest of that arithmetic. R10 = new tsc, R14D = cycles*/
     lx_abs(block, 0, 1, 0x8b, REG_R10, &tsc);
-    lx_abs(block, 0, 1, 0x3b, REG_R10, &tsc_old);
+    lx_abs(block, 0, 1, 0x3b, REG_R10, &cpu_state._tsc_old);
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
     rx_rm(block, 0, 0, 0x8b, REG_R14, REG_RBP, rx_state(&cpu_state._cycles));
-    lx_abs(block, 0, 0, 0x8b, REG_R9, &cycles_old);
+    lx_abs(block, 0, 0, 0x8b, REG_R9, &cpu_state._cycles_old);
     rx_rr(block, 0, 0, 0x29, REG_R14, REG_R9); /*SUB R9D, R14D*/
     rx_rr(block, 0, 0, 0x85, REG_R9, REG_R9);
     miss[nr_miss++] = rx_jcc(block, LX_CC_LE);
@@ -1484,8 +1484,8 @@ build_link_routine(codeblock_t *block)
 
     /*Every check passed: the C loop's stores, then the next block*/
     lx_abs(block, 0, 1, 0x89, REG_R10, &tsc);
-    lx_abs(block, 0, 1, 0x89, REG_R10, &tsc_old);
-    lx_abs(block, 0, 0, 0x89, REG_R14, &cycles_old);
+    lx_abs(block, 0, 1, 0x89, REG_R10, &cpu_state._tsc_old);
+    lx_abs(block, 0, 0, 0x89, REG_R14, &cpu_state._cycles_old);
     rx_rm(block, 0, 0, 0x0fb7, REG_RCX, REG_RBP, rx_state(&cpu_state.seg_cs.seg));
     lx_abs(block, 1, 0, 0x89, REG_RCX, &oldcs);
     rx_rm(block, 0, 0, 0x0fb6, REG_RCX, REG_RBP, rx_state(&cpu_state.seg_cs.access));

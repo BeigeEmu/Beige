@@ -89,6 +89,7 @@
 #include <beige/io.h>
 #include <beige/timer.h>
 #include <beige/nmi.h>
+#include "cpu.h"
 #include <beige/mem.h>
 #include <beige/pit.h>
 #include <beige/rom.h>

@@ -61,7 +61,6 @@ static uint32_t              cpu_lapic_irrs[IOAPIC_STATE_MAX_LAPICS][IOAPIC_STAT
 /* Kept beside IRR for the interrupt check's fast path; see
    cpu_lapic_irr_live_sync(). */
 uint32_t                     cpu_lapic_irr_live;
-uint32_t                     cpu_lapic_irr_link_mask = 1;
 uint8_t                      cpu_lapic_extint_live[IOAPIC_STATE_MAX_LAPICS];
 static uint32_t              cpu_lapic_isrs[IOAPIC_STATE_MAX_LAPICS][IOAPIC_STATE_LAPIC_BIT_WORDS];
 static uint32_t              cpu_lapic_tmrs[IOAPIC_STATE_MAX_LAPICS][IOAPIC_STATE_LAPIC_BIT_WORDS];

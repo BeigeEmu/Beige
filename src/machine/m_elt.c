@@ -44,6 +44,7 @@
 #include <beige/machine.h>
 #include <beige/mem.h>
 #include <beige/nmi.h>
+#include "cpu.h"
 #include <beige/nvr.h>
 #include <beige/pit.h>
 #include <beige/rom.h>
