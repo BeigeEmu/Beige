@@ -294,7 +294,52 @@ cpu_smp_halted(int n)
         return 0;
 
     c = &cpu_smp_ctx[n];
-    return c->events.halted && !c->events.init && !c->smi_latched;
+    return c->events.halted && !c->events.init && !c->smi_latched && !c->state._smi_line;
+}
+
+/* SMI# to processor n. Its line is in its own state, in the globals while
+   it runs and in its context while it does not; an AP waiting for a
+   STARTUP takes none. With one processor, the processor's. */
+void
+cpu_smp_smi_to(int n)
+{
+    if ((cpu_smp_count < 2) || (n == cpu_smp_current)) {
+        cpu_smi_raise_direct();
+        return;
+    }
+    if ((n < 0) || (n >= cpu_smp_count) || (cpu_smp_ctx[n].run_state != CPU_SMP_RUNNING))
+        return;
+
+    cpu_smp_ctx[n].state._smi_line = 1;
+}
+
+/* BEIGE_SMP_STATS: each processor's first SMM entries, and its SMBASE
+   whenever it changes (the BIOS relocating it). */
+void
+cpu_smp_smm_entered(uint32_t base)
+{
+    static uint32_t last_base[CPU_SMP_MAX] = { 0xffffffff, 0xffffffff };
+    static uint32_t entries[CPU_SMP_MAX];
+    int             n = cpu_smp_current;
+
+    if ((getenv("BEIGE_SMP_STATS") == NULL) || (n < 0) || (n >= CPU_SMP_MAX))
+        return;
+
+    entries[n]++;
+    if ((base != last_base[n]) || (entries[n] <= 4) || !(entries[n] & (entries[n] - 1))) {
+        always_log("CPU %i: SMI #%u, SMBASE %08X\n", n, entries[n], base);
+        last_base[n] = base;
+    }
+}
+
+/* The board's SMI# (chipset, APM, ACPI): one line to every processor's pin,
+   so each enters SMM, at its own SMBASE (Pentium Pro Vol. 3, 11.5; MP spec
+   1.4, B.2: the BIOS relocates each processor's SMBASE at POST). */
+void
+cpu_smp_smi_board(void)
+{
+    for (int n = 0; n < cpu_smp_count; n++)
+        cpu_smp_smi_to(n);
 }
 
 /* Puts processor n's state in the globals. */
@@ -325,17 +370,25 @@ cpu_smp_switch(int n)
     }
 }
 
-/* Processor n out of RESET or INIT: the reset state, waiting for a
+/* Processor n out of RESET (hard) or INIT: the reset state, waiting for a
    STARTUP. Its local APIC went through the reset on its own side
-   (lapic.c). */
+   (lapic.c). INIT leaves SMBASE as it was (Pentium Pro Vol. 3, 11.11: only
+   RESET sets it to 30000h), as the BSP's soft reset does (reset_common):
+   the BIOS relocates it once at POST, and the operating system's INIT and
+   STARTUP must not undo that, or the next SMI would enter SMM in ordinary
+   memory at 38000h. */
 static void
-cpu_smp_ap_reset(int n)
+cpu_smp_ap_reset(int n, int hard)
 {
+    uint32_t base = cpu_smp_ctx[n].state._smbase;
+
     if (!cpu_smp_reset_valid)
         return;
 
     cpu_smp_ctx[n]           = cpu_smp_reset_ctx;
     cpu_smp_ctx[n].run_state = CPU_SMP_WAIT_SIPI;
+    if (!hard)
+        cpu_smp_ctx[n].state._smbase = base;
     cpu_smp_log("CPU: AP %i waits for a STARTUP\n", n);
 }
 
@@ -357,7 +410,7 @@ cpu_smp_board_reset(int hard)
 
     cpu_smp_pending_reset = 0;
     for (int n = 1; n < cpu_smp_count; n++) {
-        cpu_smp_ap_reset(n);
+        cpu_smp_ap_reset(n, hard);
         lapic_index_board_reset((uint8_t) n);
     }
 }
@@ -374,13 +427,14 @@ cpu_smp_init_signal(int n)
         /* An AP sending itself INIT: the rest of its turn would run on
            from the state about to go. Its context is written at the
            switch back, so take the reset state in place. */
-        cpu_smp_ap_reset(n);
+        cpu_smp_ctx[n].state._smbase = smbase;
+        cpu_smp_ap_reset(n, 0);
         cpu_smp_load(&cpu_smp_ctx[n]);
         flushmmucache();
         return;
     }
 
-    cpu_smp_ap_reset(n);
+    cpu_smp_ap_reset(n, 0);
 }
 
 /* A STARTUP IPI to processor n, waiting for one: real mode, CS = vector
