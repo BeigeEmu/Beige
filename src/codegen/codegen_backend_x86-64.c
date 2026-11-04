@@ -1841,6 +1841,14 @@ codegen_backend_prologue(codeblock_t *block)
     host_x86_PUSH(block, REG_R13);
     host_x86_PUSH(block, REG_R14);
     host_x86_PUSH(block, REG_R15);
+    /*Beige (MTTCG): RBP = the running processor's &cpu_state + 128, the
+      caller's first argument (exec386_dynarec_dyn()): the code is shared by
+      every processor, each with a cpu_state of its own*/
+#ifdef _WIN64
+    host_x86_MOV64_REG_REG(block, REG_RBP, REG_RCX);
+#else
+    host_x86_MOV64_REG_REG(block, REG_RBP, REG_RDI);
+#endif
 #ifdef _WIN64
     host_x86_SUB64_REG_IMM(block, REG_RSP, CODEGEN_WIN64_FRAME);
     host_x86_MOVDQU_BASE_OFFSET_XREG(block, REG_RSP, CODEGEN_XMM6_SAVE, REG_XMM6);
@@ -1853,7 +1861,6 @@ codegen_backend_prologue(codeblock_t *block)
         fatal("codegen_backend_prologue - link entry at %i\n", block_pos);
     link_site = 0;
 #    endif
-    host_x86_MOV64_REG_IMM(block, REG_RBP, ((uintptr_t) &cpu_state) + 128);
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     /*The slot of the block's end, which the link routine reads first when
       the block is done: start loading each of its lines now, as the slots

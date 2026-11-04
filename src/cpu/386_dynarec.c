@@ -828,7 +828,8 @@ exec386_dynarec_dyn(const int dbg)
     if (valid_block && (block->flags & CODEBLOCK_WAS_RECOMPILED))
     {
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
-        codegen_link_slot_t *(*code)(void) = (void *) &block->data[BLOCK_START];
+        /* The running processor's &cpu_state + 128: the x86-64 code's RBP. */
+        codegen_link_slot_t *(*code)(void *) = (void *) &block->data[BLOCK_START];
         /* Only codegen_init() and codegen_reset() change it. */
         const int link = codegen_block_link;
 
@@ -836,7 +837,7 @@ exec386_dynarec_dyn(const int dbg)
         if ((from != NULL) && link)
             codegen_link_patch(from, block, phys_addr);
 #    else
-        void (*code)(void) = (void *) &block->data[BLOCK_START];
+        void (*code)(void *) = (void *) &block->data[BLOCK_START];
 #    endif
 
         block->used   = 1; /* run: the eviction sweep passes it over once */
@@ -850,11 +851,11 @@ exec386_dynarec_dyn(const int dbg)
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
         /* A block compiled without links returns nothing. */
         if (link)
-            link_from = code();
+            link_from = code((uint8_t *) &cpu_state + 128);
         else
-            code();
+            code((uint8_t *) &cpu_state + 128);
 #    else
-        code();
+        code((uint8_t *) &cpu_state + 128);
 #    endif
         inrecomp = 0;
         codegen_lock();
