@@ -109,6 +109,11 @@ SettingsMachine::SettingsMachine(QWidget *parent)
         waitStatesModel->setData(idx, i + 1, Qt::UserRole);
     }
 
+    /* Beige: one processor or two, on the boards with a second socket
+       (cpu_smp.c). */
+    ui->comboBoxProcessors->addItem(tr("1"), 1);
+    ui->comboBoxProcessors->addItem(tr("2"), 2);
+
     auto *pitModeModel = ui->comboBoxPitMode->model();
     pitModeModel->insertRows(0, 3);
     idx = pitModeModel->index(0, 0);
@@ -247,6 +252,9 @@ SettingsMachine::changed()
         temp = 0;
     has_changed |= (cpu_waitstates             != temp);
 
+    temp = ui->comboBoxProcessors->isEnabled() ? ui->comboBoxProcessors->currentData().toInt() : 1;
+    has_changed |= (cpu_smp_requested          != temp);
+
     has_changed |= (pit_mode                   !=  ui->comboBoxPitMode->currentData().toInt());
 
     int sync;
@@ -315,6 +323,8 @@ SettingsMachine::save(int soft)
         cpu_waitstates = ui->comboBoxWaitStates->currentData().toInt();
     else
         cpu_waitstates = 0;
+
+    cpu_smp_requested = ui->comboBoxProcessors->isEnabled() ? ui->comboBoxProcessors->currentData().toInt() : 1;
 
     pit_mode = ui->comboBoxPitMode->currentData().toInt();
 
@@ -510,6 +520,16 @@ SettingsMachine::on_comboBoxSpeed_currentIndexChanged(int index)
 
         ui->checkBoxAccurateFPUEnvironment->setChecked(cpu_dyn_accurate_fpu_env);
         ui->checkBoxBlockLinking->setChecked(cpu_dyn_block_link);
+
+        /* Beige: a second processor where the board has its socket and the
+           processor can share a bus. */
+        if (machine_has_flags_64(machineId, MACHINE_DUAL) && cpu_smp_cpu_type_capable(cpuFamily, cpuId)) {
+            ui->comboBoxProcessors->setEnabled(true);
+            ui->comboBoxProcessors->setCurrentIndex((cpu_smp_requested > 1) ? 1 : 0);
+        } else {
+            ui->comboBoxProcessors->setCurrentIndex(0);
+            ui->comboBoxProcessors->setEnabled(false);
+        }
 
         /* Beige: only the CPUs with the F00F erratum offer it. */
         ui->checkBoxPentiumF00F->setEnabled(cpu_family_has_f00f(cpuFamily, cpuId));

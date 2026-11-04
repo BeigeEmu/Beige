@@ -217,16 +217,28 @@ cpu_smp_load(const cpu_smp_ctx_t *c)
     fpu_ignne  = c->fpu_ignne;
 }
 
-/* Two processors only where the board has the second socket and the
-   processor can share a bus with another: the P54C and P55C (dual
-   processor mode, Pentium Vol. 1, 18.3) and the P6 family, Intel's own. */
+/* Two processors only where the processor can share a bus with another:
+   Intel's P54C and P55C (dual processor mode, Pentium Vol. 1, 18.3) and
+   its P6 family. Settings asks this too, for a family and speed row. */
+int
+cpu_smp_cpu_type_capable(const cpu_family_t *family, int cpu)
+{
+    uint32_t type;
+
+    if ((family == NULL) || strcmp(family->manufacturer, "Intel"))
+        return 0;
+
+    type = family->cpus[cpu].cpu_type;
+    return (type == CPU_PENTIUM) || (type == CPU_PENTIUMMMX) || (type >= CPU_PENTIUMPRO);
+}
+
 static int
 cpu_smp_cpu_capable(void)
 {
-    if ((cpu_s == NULL) || !cpu_isintel)
+    if ((cpu_f == NULL) || (cpu_s == NULL))
         return 0;
 
-    return is_p6 || (is_pentium && cpu_has_feature(CPU_FEATURE_MSR));
+    return cpu_smp_cpu_type_capable(cpu_f, (int) (cpu_s - cpu_f->cpus));
 }
 
 /* At each hard reset: what the settings ask for, what the machine and its
