@@ -497,6 +497,16 @@ typedef struct {
     uintptr_t       *_readlookup2;
     uintptr_t       *_writelookup2;
     struct page_t  **_page_lookup;
+    /* Beige (MTTCG phase 4): more per-processor state the compiled code
+       reaches, under its old names through the macros below */
+    uint32_t _cr2;
+    uint32_t _cr3;
+    uint32_t _cr4;
+    uint32_t _mem_logical_addr; /* the last linear address of a slow access (mem.c) */
+    int      _fpu_ferr;         /* FERR#, up from an unmasked exception until a new one begins (x87.c) */
+    int      _fpu_ignne;        /* IGNNE#, asserted by a write to port F0h while FERR# is active */
+    int      _in_recompile;     /* codegen_in_recompile: this processor is compiling a block */
+    uint8_t  _high_page;        /* a high (> 4 GB) page was detected (mem.c) */
 } cpu_state_t;
 
 #define in_smm   cpu_state._in_smm
@@ -518,6 +528,14 @@ typedef struct {
 #define readlookup2             cpu_state._readlookup2
 #define writelookup2            cpu_state._writelookup2
 #define page_lookup             cpu_state._page_lookup
+#define cr2                     cpu_state._cr2
+#define cr3                     cpu_state._cr3
+#define cr4                     cpu_state._cr4
+#define mem_logical_addr        cpu_state._mem_logical_addr
+#define fpu_ferr                cpu_state._fpu_ferr
+#define fpu_ignne               cpu_state._fpu_ignne
+#define codegen_in_recompile    cpu_state._in_recompile
+#define high_page               cpu_state._high_page
 
 /*The cpu_state.flags below must match in both cpu_cur_status and block->status for a block
   to be valid*/
@@ -769,9 +787,6 @@ extern uint64_t star;
 
 #define cr0                  cpu_state.CR0.l
 #define msw                  cpu_state.CR0.w
-extern uint32_t cr2;
-extern uint32_t cr3;
-extern uint32_t cr4;
 extern uint32_t dr[8];
 extern uint32_t _tr[8];
 
@@ -1321,7 +1336,7 @@ extern int lock_legal_80[8];
 extern int lock_legal_f6[8];
 extern int lock_legal_fe[8];
 
-extern int fpu_ignne;
+/* fpu_ignne and fpu_ferr are in cpu_state (above). */
 
 /* When an unmasked x87 exception asserts FERR# with CR0.NE clear */
 enum {
@@ -1331,8 +1346,6 @@ enum {
     FPU_FERR_P5            /* by the instruction and the exception, the Pentium's */
 };
 extern int fpu_ferr_timing;
-/* FERR#, up from an unmasked exception until a new one begins (x87.c) */
-extern int fpu_ferr;
 
 /* Where an 8087's or 80187's error output goes: a machine whose board wires
    it to a 8259 installs this, and NULL leaves it on the CPU's NMI input. */

@@ -1630,10 +1630,10 @@ codegen_LOAD_SEG(codeblock_t *block, uop_t *uop)
 #    endif
 #    if _WIN64
     host_x86_MOV16_REG_REG(block, REG_CX, src_reg);
-    host_x86_MOV64_REG_IMM(block, REG_EDX, (uint64_t) uop->p);
+    host_x86_MOV64_REG_ADDR(block, REG_EDX, uop->p); /*the running processor's segment*/
 #    else
     host_x86_MOV16_REG_REG(block, REG_DI, src_reg);
-    host_x86_MOV64_REG_IMM(block, REG_ESI, (uint64_t) uop->p);
+    host_x86_MOV64_REG_ADDR(block, REG_ESI, uop->p);
 #    endif
     host_x86_CALL(block, (void *) loadseg);
     host_x86_TEST32_REG(block, REG_EAX, REG_EAX);
@@ -2217,7 +2217,8 @@ codegen_MOV_IMM(codeblock_t *block, uop_t *uop)
 static int
 codegen_MOV_PTR(codeblock_t *block, uop_t *uop)
 {
-    host_x86_MOV64_REG_IMM(block, uop->dest_reg_a_real, (uint64_t) uop->p);
+    /*In cpu_state, from RBP: the running processor's*/
+    host_x86_MOV64_REG_ADDR(block, uop->dest_reg_a_real, uop->p);
     return 0;
 }
 static int
@@ -2230,7 +2231,7 @@ codegen_MOV_REG_PTR(codeblock_t *block, uop_t *uop)
         host_x86_MOV32_REG_ABS(block, dest_reg, uop->p);
     } else if (REG_IS_Q(dest_size) || REG_IS_D(dest_size)) {
         /*The pointer may be anywhere in the address space*/
-        host_x86_MOV64_REG_IMM(block, REG_ECX, (uint64_t) (uintptr_t) uop->p);
+        host_x86_MOV64_REG_ADDR(block, REG_ECX, uop->p);
         host_x86_MOVQ_XREG_BASE_OFFSET(block, dest_reg, REG_ECX, 0);
     } else
         fatal("MOV_REG_PTR %02x\n", uop->dest_reg_a_real);

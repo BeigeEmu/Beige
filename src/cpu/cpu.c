@@ -339,12 +339,8 @@ void (*fpu_int_line)(int level) = NULL;
 uint64_t cpu_CR4_mask;
 /* CR4 bits a write may set without #GP, but which always read 0 */
 uint64_t cpu_CR4_ignore;
-/* IGNNE#, asserted by a write to port F0h while FERR# is active */
-int fpu_ignne;
 /* When an unmasked x87 exception asserts FERR# (FPU_FERR_*) */
 int fpu_ferr_timing;
-/* FERR# asserted for the error ES holds (x87_ferr_assert) */
-int fpu_ferr;
 
 void
 fpu_int_set(int level)

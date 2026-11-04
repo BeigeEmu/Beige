@@ -127,7 +127,6 @@ codegen_timing_set(codegen_timing_t *timing)
     codegen_timing_load        = timing->load;
 }
 
-int codegen_in_recompile;
 
 static int      last_op_ssegs;
 static x86seg  *last_op_ea_seg;
