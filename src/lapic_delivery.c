@@ -288,11 +288,8 @@ lapic_lint_deliver(lapic_state_t *lapic, uint32_t lint_reg)
             /* LINT1 is the board's NMI line, which port 70h bit 7 gates
                before it reaches the pin (in the model at the processor,
                NMI_TAKEABLE); LINT0 carries INTR, which port 70h does not
-               gate. */
-            if (lint_reg == LAPIC_REG_LVT_LINT1)
-                cpu_nmi_raise_core(0);
-            else
-                cpu_nmi_raise_core(1);
+               gate. Beige: to this local APIC's processor (cpu_smp.c). */
+            cpu_smp_nmi_to(lapic->index, lint_reg != LAPIC_REG_LVT_LINT1);
             return 1;
 
         case CPU_LAPIC_LINT_ACTION_INIT:
@@ -351,7 +348,8 @@ lapic_lvt_source_deliver(lapic_state_t *lapic, uint32_t lvt_reg)
             return 1;
 
         case CPU_LAPIC_LINT_ACTION_NMI:
-            cpu_nmi_raise_core(1);
+            /* Beige: this local APIC's processor (cpu_smp.c). */
+            cpu_smp_nmi_to(lapic->index, 1);
             return 1;
 
         default:
@@ -531,7 +529,8 @@ lapic_icr_nmi_write(lapic_state_t *lapic, const lapic_target_info_t *targets,
     filtered = *targets;
     lapic_targets_keep_interruptible(&filtered, route_parked);
     for (uint8_t i = 0; i < filtered.count; i++) {
-        cpu_nmi_raise_core(1);
+        /* Beige: each target's own processor (cpu_smp.c). */
+        cpu_smp_nmi_to(filtered.indices[i], 1);
         delivered = 1;
     }
     if (!delivered)

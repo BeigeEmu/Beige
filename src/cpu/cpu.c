@@ -4050,6 +4050,11 @@ pentium_invalid_rdmsr:
                         if (cpu_busspeed >= 84000000)
                             EAX |= (1 << 19);
                     }
+                    /* Beige: bits 21:20, the symmetric arbitration ID, which
+                       the processor takes at reset and its local APIC ID
+                       follows: 0 for the BSP, 1 for the second (cpu_smp.c). */
+                    if (cpu_smp_count > 1)
+                        EAX |= (cpu_smp_current & 3) << 20;
                     break;
                 /* Unknown */
                 case 0x32:

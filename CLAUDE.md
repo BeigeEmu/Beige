@@ -807,7 +807,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   in the same stretch with time frozen (`cpu_smp_ap_turn`: no TSC or timer movement), TLB flushed at
   each switch, block linking off. RESET/board INIT reset the AP to wait for a STARTUP IPI; INIT and
   STARTUP IPIs reach it through `lapic_delivery.c`; the current local APIC is the running processor;
-  an AP takes only its own APIC's interrupts, NMI and the 8259 are the BSP's. With two processors the
+  an AP takes only its own APIC's interrupts; the 8259 is the BSP's. With two processors the
   BIOS's MP table stays as built. Verified on the P65UP5 C-P6ND with two Pentium Pro 200s: its BIOS
   reports two processors; BeOS R5 runs both (each at about half the one-processor speed); Windows NT
   4.0 (RTM) and 2000 (SP4) boot the MPS multiprocessor HAL and kernel, show two CPUs in Task Manager
@@ -819,7 +819,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and the OverDrives are not offered. SMI#: the board's (chipset, APM, ACPI: `smi_raise()`) reaches every running
   processor, an SMI IPI or LVT SMI only its target (`cpu_smp_smi_to()`); INIT keeps an AP's SMBASE
   (only RESET sets 30000h), so the BIOS's POST relocation (the P65UP5 BIOSes: CPU 1 to B0000h)
-  survives the OS starting it. Not yet: NMI IPIs to an AP (they go to the BSP), MSR 2Ah agent IDs.
+  survives the OS starting it. NMI is each processor's own too (`nmi` in the context,
+  `cpu_smp_nmi_to()`): an NMI IPI, LVT/LINT NMI or I/O APIC NMI entry reaches its target, the board's
+  pin without an APIC the BSP (Linux's SysRq-l NMI backtrace answers from both CPUs). MSR 2Ah bits
+  21:20 read the processor's agent ID (0, 1).
   The AIR 54TDP has a BIOS choice (`[AIR 54TDP] bios`): `54tdp103` (default, one processor) and
   `54tdp151` (AIR's dual build, from The Retro Web, ID ...-1MW_15_AIR54TDP); with two Pentium MMX
   200s, 1.51 lists both in its MP table and Tiny Core runs both at 100% (CD on the on-board AIC-7880).

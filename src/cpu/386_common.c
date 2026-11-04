@@ -2721,7 +2721,12 @@ nmi_raise(void)
     if (ioapic_lint1_raise())
         return;
 
-    cpu_nmi_raise_direct();
+    /* Beige: with two processors and no APIC to route it, the pin is the
+       BSP's (cpu_smp.c), whichever processor is running. */
+    if (cpu_smp_count > 1)
+        cpu_smp_nmi_to(0, 0);
+    else
+        cpu_nmi_raise_direct();
 }
 
 #ifndef USE_DYNAREC

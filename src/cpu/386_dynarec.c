@@ -1236,9 +1236,9 @@ exec386_dynarec_turn(const int dbg)
                 enter_smm_check(0);
                 if (in_smm != before)
                     cpu_halted = 0;
-            } else if (!cpu_smp_current && NMI_TAKEABLE()) {
-                /* Beige: the NMI pin and LINT1's virtual wire are the
-                   BSP's (cpu_smp.c). */
+            } else if (NMI_TAKEABLE()) {
+                /* Beige: each processor's own pending NMI (cpu_smp.c):
+                   the board's pin reaches the BSP, an APIC's its own. */
                 /* Out of a HLT that left pc on itself: "the saved CS:IP (or
                    CS:EIP) value points to the instruction following the HLT
                    instruction" (Pentium Vol. 3, HLT), NMI included. */
