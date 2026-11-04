@@ -817,8 +817,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the P65UP5 C-P55T2D's BIOS reports two Pentium MMX 200s and Windows 2000 runs both at 100%; the
   second P54C/P55C reports CPUID type 10b (dual processor, `cpu_p5_dual_type()`); the 60/66 MHz P5
   and the OverDrives are not offered. Not yet: SMI# to both processors (it goes to whichever runs),
-  MSR 2Ah agent IDs, the 54TDP's dual BIOS 1.51 (not in the ROM set), Linux tested. BEIGE_SMP_STATS logs each AP's
-  turns every 2 s.
+  MSR 2Ah agent IDs, the 54TDP's dual BIOS 1.51 (not in the ROM set). Linux: Tiny Core 15 (6.6
+  kernel) brings up both CPUs from the MP table and keeps both busy (local timer, reschedule and
+  call-function IPIs on each); its "[Firmware Bug]: CPU1: APIC id mismatch" is the P6's: CPUID 1's
+  EBX is reserved, 0, on it. A halted AP with nothing in its local APIC skips its turn (no switch,
+  no TLB flush). BEIGE_SMP_STATS logs each AP's turns every 2 s, and every 5 s of host time both
+  processors' positions and how many blocks the recompiler made.
+- Recompiler block lookup (2026-11-04): `codeblock_tree_find()` matches the linear address too.
+  Blocks of one physical address and CS base but different linear addresses (a shared library
+  placed elsewhere in another process) share a tree key; the walk stopped at the first and missed
+  the rest, so each hash-slot miss compiled again. With two processors alternating between two
+  processes every 5 us that was every turn: Tiny Core's start-up took 170-250 s instead of 12 s.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with

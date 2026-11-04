@@ -728,7 +728,7 @@ exec386_dynarec_dyn(const int dbg)
                 ((page->mem != page_ff) && (page->byte_code_present_mask[byte_offset] & byte_mask)))
             {
                 /* Walk page tree to see if we find the correct block */
-                codeblock_t *new_block = codeblock_tree_find(phys_addr, cs);
+                codeblock_t *new_block = codeblock_tree_find(phys_addr, cs, cs + cpu_state.pc);
                 if (new_block) {
                     valid_block = (new_block->pc == cs + cpu_state.pc) && (new_block->_cs == cs) && (new_block->phys == phys_addr) && !((new_block->status ^ cpu_cur_status) & CPU_STATUS_FLAGS) && ((new_block->status & cpu_cur_status & CPU_STATUS_MASK) == (cpu_cur_status & CPU_STATUS_MASK));
                     if (valid_block) {
@@ -1304,6 +1304,22 @@ exec386_dynarec_turn(const int dbg)
     return 0;
 }
 
+/* Whether AP n's local APIC holds an interrupt for it, asked from the BSP:
+   the APIC code answers for the current processor (cpu_current_lapic_index()),
+   and every APIC register it reads is kept per processor, not in the
+   globals the switch swaps, so naming n current for the question is enough. */
+static int
+exec386_dynarec_ap_wakeable(int n)
+{
+    int pending;
+
+    cpu_smp_current = n;
+    pending         = x86_ap_interrupt_pending(n);
+    cpu_smp_current = 0;
+
+    return pending;
+}
+
 /* Beige: the other processors' turns, each as long as the BSP's was
    (ran cycles), in the same stretch of time (cpu_smp.c). */
 __attribute__((always_inline)) static inline void
@@ -1315,6 +1331,13 @@ exec386_dynarec_ap_turns(int32_t ran, const int dbg)
 
         if (cpu_smp_state(n) != CPU_SMP_RUNNING)
             continue;
+        /* Halted with nothing to wake it: the turn would run HLT and
+           nothing else, so it is skipped, and with it two switches and
+           their TLB flushes. */
+        if (cpu_smp_halted(n) && !exec386_dynarec_ap_wakeable(n)) {
+            cpu_smp_turn_done(n, 1, 0);
+            continue;
+        }
 
         cpu_smp_switch(n);
         cpu_smp_ap_turn   = 1;

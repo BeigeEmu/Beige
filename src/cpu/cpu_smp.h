@@ -39,6 +39,7 @@ extern int  cpu_smp_active(void);
 extern void cpu_smp_config(void);
 extern void cpu_smp_switch(int n);
 extern int  cpu_smp_state(int n);
+extern int  cpu_smp_halted(int n);
 extern void cpu_smp_board_reset(int hard);
 extern void cpu_smp_init_signal(int n);
 extern int  cpu_smp_startup(int n, uint8_t vector);
