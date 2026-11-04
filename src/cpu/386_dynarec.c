@@ -1322,6 +1322,8 @@ exec386_dynarec_ap_wakeable(int n)
 
 /* Beige: the other processors' turns, each as long as the BSP's was
    (ran cycles), in the same stretch of time (cpu_smp.c). */
+extern pc_timer_t *timer_head; /* timer.c */
+
 __attribute__((always_inline)) static inline void
 exec386_dynarec_ap_turns(int32_t ran, const int dbg)
 {
@@ -1347,9 +1349,15 @@ exec386_dynarec_ap_turns(int32_t ran, const int dbg)
         cpu_smp_ap_turn   = 1;
         cpu_smp_turn_ints = 0;
         frozen            = tsc;
+        /* No timer runs in an AP's turn, so none is due in it: with the
+           next timer's time in timer_target, the block link routine missed
+           at every exit once the AP's TSC passed it. A timer set during the
+           turn puts its own time there (timer_enable), as before. */
+        timer_target      = frozen + (1ULL << 62);
         cycles += ran;
         (void) exec386_dynarec_turn(dbg);
         tsc             = frozen;
+        timer_target    = timer_head ? timer_head->ts_integer : 0;
         cpu_smp_ap_turn = 0;
         cpu_smp_turn_done(n, cpu_halted, cpu_smp_turn_ints);
         cpu_smp_switch(0);
