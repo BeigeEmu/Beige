@@ -17,6 +17,7 @@
 #include "lapic_internal.h"
 #include "lapic_policy.h"
 #include "cpu_smp.h"
+#include <beige/cpu_lock.h>
 
 /* Model-only tie cursor for lowest-priority ICR delivery, not LAPIC register state. */
 static uint8_t lapic_icr_lowest_priority_next;
@@ -34,6 +35,7 @@ lapic_accept_fixed_interrupt(lapic_state_t *lapic,
                              const apic_bus_message_t *message,
                              uint32_t invalid_error)
 {
+    BQL_ASSERT("lapic_accept_fixed_interrupt");
     uint8_t error_vector;
     int     action;
 
@@ -722,6 +724,7 @@ lapic_icr_write(lapic_state_t *lapic, lapic_state_t *lapics, uint8_t count,
                 uint8_t current_index, uint32_t val, int route_parked,
                 lapic_icr_startup_handler_t startup_handler, void *startup_priv)
 {
+    BQL_ASSERT("lapic_icr_write");
     cpu_lapic_icr_delivery_t icr;
     lapic_target_info_t      targets;
     int                      delivered = 0;

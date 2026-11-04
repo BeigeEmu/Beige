@@ -36,6 +36,7 @@
 #include <beige/config.h>
 #include <beige/io.h>
 #include <beige/mem.h>
+#include <beige/cpu_lock.h>
 #include <beige/plat.h>
 #include <beige/rom.h>
 #include <beige/gdbstub.h>
@@ -879,6 +880,7 @@ getpccache(uint32_t a)
 uint8_t
 read_mem_b(uint32_t addr)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     uint8_t        ret        = 0xff;
 
@@ -895,6 +897,7 @@ read_mem_b(uint32_t addr)
 uint16_t
 read_mem_w(uint32_t addr)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     uint16_t       ret        = 0xffff;
 
@@ -918,6 +921,7 @@ read_mem_w(uint32_t addr)
 void
 write_mem_b(uint32_t addr, uint8_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
 
     mem_logical_addr = addr;
@@ -931,6 +935,7 @@ write_mem_b(uint32_t addr, uint8_t val)
 void
 write_mem_w(uint32_t addr, uint16_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
 
     mem_logical_addr = addr;
@@ -955,6 +960,7 @@ write_mem_w(uint32_t addr, uint16_t val)
 uint8_t
 readmembl(uint32_t addr)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     uint64_t       a;
 
@@ -986,6 +992,7 @@ readmembl(uint32_t addr)
 void
 writemembl(uint32_t addr, uint8_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     uint64_t       a;
 
@@ -1021,6 +1028,7 @@ writemembl(uint32_t addr, uint8_t val)
 uint8_t
 readmembl_no_mmut(uint32_t addr, uint32_t a64)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
 
     GDBSTUB_MEM_ACCESS(addr, GDBSTUB_MEM_READ, 1);
@@ -1046,6 +1054,7 @@ readmembl_no_mmut(uint32_t addr, uint32_t a64)
 void
 writemembl_no_mmut(uint32_t addr, uint32_t a64, uint8_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
 
     GDBSTUB_MEM_ACCESS(addr, GDBSTUB_MEM_WRITE, 1);
@@ -1073,6 +1082,7 @@ writemembl_no_mmut(uint32_t addr, uint32_t a64, uint8_t val)
 uint16_t
 readmemwl(uint32_t addr)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     uint64_t       a;
 
@@ -1136,6 +1146,7 @@ readmemwl(uint32_t addr)
 void
 writememwl(uint32_t addr, uint16_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     uint64_t       a;
 
@@ -1217,6 +1228,7 @@ writememwl(uint32_t addr, uint16_t val)
 uint16_t
 readmemwl_no_mmut(uint32_t addr, uint32_t *a64)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
 
     GDBSTUB_MEM_ACCESS(addr, GDBSTUB_MEM_READ, 2);
@@ -1264,6 +1276,7 @@ readmemwl_no_mmut(uint32_t addr, uint32_t *a64)
 void
 writememwl_no_mmut(uint32_t addr, uint32_t *a64, uint16_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
 
     GDBSTUB_MEM_ACCESS(addr, GDBSTUB_MEM_WRITE, 2);
@@ -1318,6 +1331,7 @@ writememwl_no_mmut(uint32_t addr, uint32_t *a64, uint16_t val)
 uint32_t
 readmemll(uint32_t addr)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     int            i;
     uint64_t       a = 0x0000000000000000ULL;
@@ -1396,6 +1410,7 @@ readmemll(uint32_t addr)
 void
 writememll(uint32_t addr, uint32_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     int            i;
     uint64_t       a = 0x0000000000000000ULL;
@@ -1495,6 +1510,7 @@ writememll(uint32_t addr, uint32_t val)
 uint32_t
 readmemll_no_mmut(uint32_t addr, uint32_t *a64)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
 
     GDBSTUB_MEM_ACCESS(addr, GDBSTUB_MEM_READ, 4);
@@ -1544,6 +1560,7 @@ readmemll_no_mmut(uint32_t addr, uint32_t *a64)
 void
 writememll_no_mmut(uint32_t addr, uint32_t *a64, uint32_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
 
     GDBSTUB_MEM_ACCESS(addr, GDBSTUB_MEM_WRITE, 4);
@@ -1604,6 +1621,7 @@ writememll_no_mmut(uint32_t addr, uint32_t *a64, uint32_t val)
 uint64_t
 readmemql(uint32_t addr)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     int            i;
     uint64_t       a = 0x0000000000000000ULL;
@@ -1692,6 +1710,7 @@ readmemql(uint32_t addr)
 void
 writememql(uint32_t addr, uint64_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     int            i;
     uint64_t       a = 0x0000000000000000ULL;
@@ -1891,6 +1910,7 @@ mem_read_mapping_at(uint32_t addr)
 uint8_t
 mem_readb_phys(uint32_t addr)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map = read_mapping_bus[addr >> MEM_GRANULARITY_BITS];
     uint8_t        ret = 0xff;
 
@@ -1911,6 +1931,7 @@ mem_readb_phys(uint32_t addr)
 uint16_t
 mem_readw_phys(uint32_t addr)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t  *map = read_mapping_bus[addr >> MEM_GRANULARITY_BITS];
     uint16_t        ret;
     const uint16_t *p;
@@ -1932,6 +1953,7 @@ mem_readw_phys(uint32_t addr)
 uint32_t
 mem_readl_phys(uint32_t addr)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t  *map = read_mapping_bus[addr >> MEM_GRANULARITY_BITS];
     uint32_t        ret;
     const uint32_t *p;
@@ -1953,6 +1975,7 @@ mem_readl_phys(uint32_t addr)
 void
 mem_read_phys(void *dest, uint32_t addr, int transfer_size)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     uint8_t  *pb;
     uint16_t *pw;
     uint32_t *pl;
@@ -1974,6 +1997,7 @@ mem_read_phys(void *dest, uint32_t addr, int transfer_size)
 uint32_t
 mem_read_phys_block(void *dest, uint32_t addr, uint32_t len)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     uint8_t *p    = (uint8_t *) dest;
     uint32_t done = 0;
 
@@ -2036,6 +2060,7 @@ mem_phys_written(uint32_t addr, uint32_t len)
 void
 mem_writeb_phys(uint32_t addr, uint8_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map = write_mapping_bus[addr >> MEM_GRANULARITY_BITS];
 
     mem_logical_addr = 0xffffffff;
@@ -2054,6 +2079,7 @@ mem_writeb_phys(uint32_t addr, uint8_t val)
 void
 mem_writew_phys(uint32_t addr, uint16_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map = write_mapping_bus[addr >> MEM_GRANULARITY_BITS];
     uint16_t      *p;
 
@@ -2074,6 +2100,7 @@ mem_writew_phys(uint32_t addr, uint16_t val)
 void
 mem_writel_phys(uint32_t addr, uint32_t val)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map = write_mapping_bus[addr >> MEM_GRANULARITY_BITS];
     uint32_t      *p;
 
@@ -2153,6 +2180,7 @@ mem_view_mapping(int view, uint32_t addr, int write)
 uint32_t
 mem_view_read(int view, uint32_t addr, int width)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     const mem_mapping_t *map = mem_view_mapping(view, addr, 0);
     uint32_t             off = addr & MEM_GRANULARITY_MASK;
 
@@ -2182,6 +2210,7 @@ mem_view_read(int view, uint32_t addr, int width)
 void
 mem_view_write(int view, uint32_t addr, uint32_t val, int width)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     const mem_mapping_t *map = mem_view_mapping(view, addr, 1);
     uint32_t             off = addr & MEM_GRANULARITY_MASK;
 
@@ -2215,6 +2244,7 @@ mem_view_write(int view, uint32_t addr, uint32_t val, int width)
 void
 mem_write_phys(void *src, uint32_t addr, int transfer_size)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     const uint8_t  *pb;
     const uint16_t *pw;
     const uint32_t *pl;
@@ -2236,6 +2266,7 @@ mem_write_phys(void *src, uint32_t addr, int transfer_size)
 uint32_t
 mem_write_phys_block(const void *src, uint32_t addr, uint32_t len)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     const uint8_t *p    = (const uint8_t *) src;
     uint32_t       done = 0;
 
@@ -2852,6 +2883,7 @@ mem_mapping_past_4g(uint64_t base, uint64_t size, uint32_t aliases)
 void
 mem_mapping_recalc(uint64_t base, uint64_t size, uint32_t base_ignore)
 {
+    BQL_ASSERT("mem_mapping_recalc");
     mem_mapping_t *map;
     int            n;
     uint64_t       c;

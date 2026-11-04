@@ -30,6 +30,7 @@
 #include <beige/io.h>
 #include <beige/pci.h>
 #include <beige/pic.h>
+#include <beige/cpu_lock.h>
 #include <beige/timer.h>
 #include <beige/pit.h>
 #include <beige/device.h>
@@ -1299,6 +1300,7 @@ picint_lines(uint16_t num, int level, int set, uint8_t *irq_state, int to_ioapic
 void
 picint_common(uint16_t num, int level, int set, uint8_t *irq_state)
 {
+    BQL_SCOPE(); /* Beige: also raised and cleared from a processor's turn (IRQ13, x87) */
     picint_lines(num, level, set, irq_state, 1);
 }
 
@@ -1311,6 +1313,7 @@ picint_common(uint16_t num, int level, int set, uint8_t *irq_state)
 void
 picint_steered(uint16_t num, int level, int set, uint8_t *irq_state)
 {
+    BQL_SCOPE(); /* Beige: also raised and cleared from a processor's turn (IRQ13, x87) */
     picint_lines(num, level, set, irq_state, 0);
 }
 
@@ -1412,6 +1415,7 @@ pic_irq_ack(void)
 int
 picinterrupt(void)
 {
+    BQL_ASSERT("picinterrupt");
     int ret = -1;
 
     if (pic.int_pending) {

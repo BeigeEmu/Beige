@@ -29,6 +29,7 @@
 #define HAVE_STDARG_H
 #include <beige/beige.h>
 #include "cpu.h"
+#include <beige/cpu_lock.h>
 #include "cpu_smp.h"
 #include "x86.h"
 #include "x87_sf.h"
@@ -3387,6 +3388,7 @@ tsc_msr_sync(void)
 void
 cpu_RDMSR(void)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     const uint32_t old_eax = EAX;
     const uint32_t old_edx = EDX;
     /* P6: the top 18 bits of the number are ignored (see below); every
@@ -4338,6 +4340,7 @@ mtrr_fixed_valid(uint32_t lo, uint32_t hi)
 void
 cpu_WRMSR(void)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     uint64_t temp;
     /* P6: the top 18 bits of the number are ignored (see below); every
        lookup on that path uses this, never the raw ECX */

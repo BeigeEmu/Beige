@@ -15,6 +15,7 @@
 #define HAVE_STDARG_H
 #include <beige/beige.h>
 #include "cpu.h"
+#include <beige/cpu_lock.h>
 #include "cpu_smp.h"
 #include "x86.h"
 #include "x86_ops.h"
@@ -500,8 +501,13 @@ update_tsc(void)
         tsc += cycdiff;
 
     if (cycdiff > 0) {
-        if (TIMER_VAL_LESS_THAN_VAL(timer_target, (uint64_t) tsc))
+        /* Beige: RDTSC and device reads come here from a processor's turn,
+           which runs without the big lock (cpu_lock.h). */
+        if (TIMER_VAL_LESS_THAN_VAL(timer_target, (uint64_t) tsc)) {
+            bql_lock();
             timer_process();
+            bql_unlock();
+        }
     }
 }
 
@@ -688,6 +694,10 @@ exec386_dynarec_dyn(const int dbg)
     }
     cpu_fetch_device = 0;
 
+    /* Beige: the lookup, the checks and a compile are made under the code
+       lock (cpu_lock.h), let go only while the block runs. */
+    codegen_lock();
+
     /* Refresh before the lookup AND before a fresh compile: the old
        dynarec skips the lookup on an empty hash slot, and the new block
        still takes its key from cpu_cur_status. */
@@ -746,6 +756,7 @@ exec386_dynarec_dyn(const int dbg)
             (((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_IN_DIRTY_LIST)) != CODEBLOCK_WAS_RECOMPILED) ||
              (block->page_mask & *block->dirty_mask) ||
              (block->page_mask2 && (block->page_mask2 & *block->dirty_mask2)))) {
+            codegen_unlock();
             exec386_dynarec_int();
             return;
         }
@@ -834,6 +845,7 @@ exec386_dynarec_dyn(const int dbg)
            left the flag set; the instructions that test it in the block
            (RDTSC, RDMSR, OUT) must see only a reset raised by this one. */
         x86_was_reset = 0;
+        codegen_unlock();
         inrecomp = 1;
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
         /* A block compiled without links returns nothing. */
@@ -845,10 +857,14 @@ exec386_dynarec_dyn(const int dbg)
         code();
 #    endif
         inrecomp = 0;
+        codegen_lock();
         /* Only a reset raised inside the block defers, and it sets
            x86_was_reset as it does (reset_common()). */
-        if (x86_was_reset)
+        if (x86_was_reset) {
+            bql_lock();
             x86_reset_deferred();
+            bql_unlock();
+        }
         /* An op that ends the block with its answer (INT n through a task
            gate) leaves before its after-op RF handling (dynarec_rf_after_op),
            with RF already as that leaves it: its rf_flag_no_clear is
@@ -1125,6 +1141,7 @@ exec386_dynarec_dyn(const int dbg)
     } else
         cpu_state.oldpc = cpu_state.pc;
 
+    codegen_unlock();
 }
 
 /* As exec386_dynarec_int_common(): dbg is cpu_debug_regs_486, a constant, and
@@ -1145,16 +1162,21 @@ exec386_dynarec_turn(const int dbg)
         while (cycles > 0) {
             /* Beige: STPCLK# held (C2/C3), no instruction runs. */
             if (cpu_stpclk) {
+                bql_lock();
                 cpu_clock_control_check();
                 if (cpu_stpclk) {
                     cpu_stpclk_idle();
+                    bql_unlock();
                     continue;
                 }
+                bql_unlock();
             }
             /* Beige: the bus locked by the F00F erratum: nothing runs, not
                even an NMI or SMI, until a reset. */
             if (UNLIKELY(cpu_bus_hung)) {
+                bql_lock();
                 cpu_stpclk_idle();
+                bql_unlock();
                 continue;
             }
 
@@ -1185,9 +1207,15 @@ exec386_dynarec_turn(const int dbg)
                     cpu_flush_pending++;
             }
 
+            /* Beige: a reset reaches the machine and the recompiler: the
+               code lock, then the big lock (cpu_lock.h). */
             if (cpu_init) {
                 cpu_init = 0;
+                codegen_lock();
+                bql_lock();
                 resetx86();
+                bql_unlock();
+                codegen_unlock();
             }
 
             if (cpu_state.abrt) {
@@ -1202,7 +1230,11 @@ exec386_dynarec_turn(const int dbg)
                     x86_fault_in_delivery(tempi, second_abrt);
                     if (cpu_state.abrt) {
                         cpu_state.abrt = 0;
+                        codegen_lock();
+                        bql_lock();
                         softresetx86();
+                        bql_unlock();
+                        codegen_unlock();
                         cpu_set_edx();
 #    ifdef ENABLE_386_DYNAREC_LOG
                         x386_dynarec_log("Triple fault - reset\n");
@@ -1222,14 +1254,18 @@ exec386_dynarec_turn(const int dbg)
                stall is for everything since the loop top (oldcyc2): linked
                blocks run on without coming back here, and moved oldcyc. */
             if (cpu_stpclk || cpu_throttle_run) {
+                bql_lock();
                 cpu_clock_control_check();
                 cpu_throttle_stall(oldcyc2 - cycles);
+                bql_unlock();
             }
 
             if (smi_line) {
                 const int before = in_smm;
 
+                bql_lock();
                 enter_smm_check(0);
+                bql_unlock();
                 if (in_smm != before)
                     cpu_halted = 0;
             } else if (NMI_TAKEABLE()) {
@@ -1254,7 +1290,11 @@ exec386_dynarec_turn(const int dbg)
                 nmi = 0;
 #    endif
             } else if ((cpu_state.flags & I_FLAG) && x86_external_interrupt_pending()) {
+                /* Beige: asked without the big lock, acknowledged with it
+                   (the PIC or the APICs answer -1 when it went meanwhile). */
+                bql_lock();
                 vector = x86_external_interrupt_vector();
+                bql_unlock();
                 if (vector != -1) {
                     cpu_smp_turn_ints++;
                     /* An interrupt that came after the HLT looked: past the
@@ -1287,17 +1327,40 @@ exec386_dynarec_turn(const int dbg)
             }
 
             if (cycdiff > 0) {
-                if (TIMER_VAL_LESS_THAN_VAL(timer_target, (uint64_t) tsc))
+                if (TIMER_VAL_LESS_THAN_VAL(timer_target, (uint64_t) tsc)) {
+                    bql_lock();
                     timer_process();
+                    bql_unlock();
+                }
             }
 
 #    ifdef USE_GDBSTUB
-            if (gdbstub_instruction())
+            bql_lock();
+            if (gdbstub_instruction()) {
+                bql_unlock();
                 return 1;
+            }
+            bql_unlock();
 #    endif
         }
 
     return 0;
+}
+
+/* Beige: a processor's turn runs guest code without the big lock, which the
+   emulation thread holds everywhere else (cpu_lock.h). */
+__attribute__((always_inline)) static inline int
+exec386_dynarec_turn_unlocked(const int dbg)
+{
+    const int depth = bql_drop();
+    int       ret;
+
+    cpu_lock_in_turn = 1;
+    ret              = exec386_dynarec_turn(dbg);
+    cpu_lock_in_turn = 0;
+    bql_retake(depth);
+
+    return ret;
 }
 
 /* Whether AP n's local APIC holds an interrupt for it, asked from the BSP:
@@ -1351,7 +1414,7 @@ exec386_dynarec_ap_turns(int32_t ran, const int dbg)
            turn puts its own time there (timer_enable), as before. */
         timer_target      = frozen + (1ULL << 62);
         cycles += ran;
-        (void) exec386_dynarec_turn(dbg);
+        (void) exec386_dynarec_turn_unlocked(dbg);
         tsc             = frozen;
         timer_target    = timer_head ? timer_head->ts_integer : 0;
         cpu_smp_ap_turn = 0;
@@ -1383,7 +1446,7 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
         cycles += cyc_period;
         cycles_start = cycles;
 
-        if (exec386_dynarec_turn(dbg))
+        if (exec386_dynarec_turn_unlocked(dbg))
             return;
 
         ran = cycles_start - cycles;
@@ -1751,7 +1814,11 @@ block_ended:
                     x86_fault_in_delivery(tempi, second_abrt);
                     if (cpu_state.abrt) {
                         cpu_state.abrt = 0;
+                        codegen_lock();
+                        bql_lock();
                         softresetx86();
+                        bql_unlock();
+                        codegen_unlock();
                         cpu_set_edx();
 #ifdef ENABLE_386_LOG
                         x386_dynarec_log("Triple fault - reset\n");

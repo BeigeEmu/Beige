@@ -11,6 +11,7 @@
 #define HAVE_STDARG_H
 #include <beige/beige.h>
 #include "cpu.h"
+#include <beige/cpu_lock.h>
 #include <beige/timer.h>
 #include "x86.h"
 #include "x86seg_common.h"
@@ -1536,6 +1537,7 @@ cyrix_smi_enabled(void)
 void
 enter_smm(int in_hlt)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     uint32_t saved_state[SMM_SAVE_STATE_MAP_SIZE];
     uint32_t smram_state = smbase + 0x10000;
     /* A MediaGX SMI taken in SMM, with SMI_NEST set: the state of SMM stays,
@@ -1803,6 +1805,7 @@ enter_smm_check(int in_hlt)
 void
 leave_smm(void)
 {
+    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     uint32_t saved_state[SMM_SAVE_STATE_MAP_SIZE];
     uint32_t smram_state = smbase + 0x10000;
     uint32_t restart     = 0;

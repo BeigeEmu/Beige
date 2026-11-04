@@ -814,7 +814,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   every processor at once (as `resetreadlookup()` and `mem_reset()` do) walks `mem_tlbs[]`. Generated
   code never holds a table's address: the backends load the pointer from `cpu_state` (x86-64
   `MOV64_REG_TABLE_INDEX`/`MOV64_REG_ABS`, arm64 `tlb_table()`), and a link slot keeps its
-  `readlookup2` entry as an offset (`xlat`). Per-processor state the compiled code reaches lives in `cpu_state` (MTTCG
+  `readlookup2` entry as an offset (`xlat`). Two locks (MTTCG phase 3, `cpu_lock.h`/`cpu_lock.c`):
+  the big lock (BQL) for everything that is not a processor, and the code lock for the recompiler's
+  blocks. A processor's turn runs guest code without the BQL (`exec386_dynarec_turn_unlocked()`; the
+  emulation thread holds it everywhere else, from `pc_run()`); `inb`..`outl`, the CPU and physical
+  access functions of `mem.c`, `cpu_RDMSR/WRMSR`, `enter/leave_smm`, `picint_common/steered` and the
+  loop's machine-wide steps (timers, `update_tsc()`'s timer run, interrupt acknowledge, SMI,
+  STPCLK, resets) take it. The block dispatcher (`exec386_dynarec_dyn()`) holds the code lock for
+  the lookup and a compile, let go while the block runs; compiling runs instructions that do I/O, so
+  the order is always the code lock, then the BQL. Both are recursive TLS counts, really taken only
+  with two or more processors (`cpu_lock_active`; `BEIGE_NO_CPU_LOCKS=1` keeps them off, for
+  measurements). `BQL_ASSERT()`/`CODEGEN_LOCK_ASSERT()` at the timer, PIC, APIC, memory-map and block
+  entry points log a "CPU lock:" line, once per site, when a turn reaches them without the lock: a
+  new device entry point that CPU code calls directly takes `BQL_SCOPE()`. Per-processor state the compiled code reaches lives in `cpu_state` (MTTCG
   phase 1): `cpu_events` (whole: the arm64 link routine loads it as two pairs of words), `cpu_cur_status`,
   `oldcs`, `oldcpl`, `nmi`, `nmi_enable`, `cpu_fetch_device`, `cpu_lapic_irr_link_mask`, `get_phys_virt`/`get_phys_phys`
   (get_phys()'s cache) as macros onto `cpu_state._*` (so no local or member may be called that), and `cpu_state._cycles_old`/`_tsc_old` named in
