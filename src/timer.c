@@ -5,6 +5,7 @@
 #include <beige/beige.h>
 #include "cpu.h"
 #include <beige/timer.h>
+#include <beige/cpu_lock.h>
 #include <beige/nv/vid_nv_rivatimer.h>
 
 uint64_t TIMER_USEC;
@@ -22,6 +23,7 @@ static void timer_advance_ex(pc_timer_t *timer, int start);
 void
 timer_enable(pc_timer_t *timer)
 {
+    BQL_ASSERT("timer_enable");
     pc_timer_t *timer_node = timer_head;
 
     if (timer->flags & TIMER_ENABLED)
@@ -77,6 +79,7 @@ timer_enable(pc_timer_t *timer)
 void
 timer_disable(pc_timer_t *timer)
 {
+    BQL_ASSERT("timer_disable");
     if (!timer_inited || (timer == NULL) || !(timer->flags & TIMER_ENABLED))
         return;
 
@@ -114,6 +117,7 @@ timer_remove_head(void)
 void
 timer_process(void)
 {
+    BQL_ASSERT("timer_process");
     if (!timer_head)
         return;
 

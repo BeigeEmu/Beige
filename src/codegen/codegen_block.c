@@ -4,6 +4,7 @@
 #include <string.h>
 #include <beige/beige.h>
 #include "cpu.h"
+#include <beige/cpu_lock.h>
 #include <beige/mem.h>
 #include <beige/plat_unused.h>
 #include <beige/timer.h>
@@ -381,6 +382,7 @@ link_slots_clear(codeblock_t *block)
 void
 codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
 {
+    CODEGEN_LOCK_ASSERT("codegen_link_patch");
     const uint32_t       virt     = cs + cpu_state.pc;
     uintptr_t            xlat     = 0;
     uintptr_t            xlat_val = 0;
@@ -626,6 +628,7 @@ codegen_init(void)
 void
 codegen_reset(void)
 {
+    CODEGEN_LOCK_ASSERT("codegen_reset");
     int c;
 
     for (c = 1; c < BLOCK_SIZE; c++) {
@@ -885,6 +888,7 @@ delete_dirty_block(codeblock_t *block)
 void
 codegen_delete_block(codeblock_t *block)
 {
+    CODEGEN_LOCK_ASSERT("codegen_delete_block");
     if (block->valid)
         delete_block(block);
 }
@@ -925,6 +929,7 @@ codegen_delete_random_block(int required_mem_block)
 void
 codegen_check_flush(page_t *page, UNUSED(uint64_t mask), UNUSED(uint32_t phys_addr))
 {
+    CODEGEN_LOCK_ASSERT("codegen_check_flush");
     uint32_t block_nr               = page->block;
     int      remove_from_evict_list = 0;
 
@@ -977,6 +982,7 @@ codegen_check_flush(page_t *page, UNUSED(uint64_t mask), UNUSED(uint32_t phys_ad
 void
 codegen_block_init(uint32_t phys_addr)
 {
+    CODEGEN_LOCK_ASSERT("codegen_block_init");
     codeblock_t *block;
     page_t      *page = &pages[phys_addr >> 12];
 
@@ -1027,6 +1033,7 @@ codegen_get_ir_data(void)
 void
 codegen_block_start_recompile(codeblock_t *block)
 {
+    CODEGEN_LOCK_ASSERT("codegen_block_start_recompile");
     page_t *page = &pages[block->phys >> 12];
 
     if (!page->block)

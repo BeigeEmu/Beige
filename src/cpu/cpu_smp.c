@@ -47,6 +47,7 @@
 #include <beige/smram.h>
 #include <beige/nmi.h>
 #include "cpu_smp.h"
+#include <beige/cpu_lock.h>
 
 
 #ifdef ENABLE_CPU_SMP_LOG
@@ -251,6 +252,8 @@ cpu_smp_config(void)
     if (count != cpu_smp_count)
         always_log("CPU: %i processor%s\n", count, (count > 1) ? "s" : "");
     cpu_smp_count = count;
+    /* The locks are taken with two processors or more (cpu_lock.h). */
+    cpu_lock_active = (count > 1) && !getenv("BEIGE_NO_CPU_LOCKS"); /* the second: for measurements */
 }
 
 int

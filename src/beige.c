@@ -56,6 +56,7 @@
 #include <beige/dma.h>
 #include <beige/pci.h>
 #include <beige/timer.h>
+#include <beige/cpu_lock.h>
 #include <beige/device.h>
 #include <beige/pit.h>
 #include <beige/random.h>
@@ -2232,6 +2233,10 @@ ack_pause(void)
 void
 pc_run(void)
 {
+    /* Beige: the emulation thread holds the big lock, but while a
+       processor's turn runs guest code (cpu_lock.h). */
+    BQL_SCOPE();
+
     /* Trigger a hard reset if one is pending. */
     if (hard_reset_pending) {
         hard_reset_pending = 0;
