@@ -1011,6 +1011,7 @@ extern uint64_t cpu_throttle_cycles;
 
 extern int cpu_is_p5(void);
 extern int cpu_init_keeps_state(void);
+extern int cpu_soft_reset_keeps_fpu(void);
 
 
 /* The NOTWIDEDS/NOTWIDESS bit of a segment just loaded, set wherever its
