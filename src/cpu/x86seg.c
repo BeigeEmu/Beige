@@ -1151,7 +1151,7 @@ loadcscall(uint16_t seg, uint32_t old_pc)
                         case 0x1a00:
                         case 0x1b00: /* Non-conforming code */
                             if (DPL < CPL) {
-                                uint16_t oldcs = CS;
+                                uint16_t cs_saved = CS;
                                 oaddr = addr;
                                 /* Load new stack */
                                 oldss = SS;
@@ -1244,7 +1244,7 @@ loadcscall(uint16_t seg, uint32_t old_pc)
                                     if (cpu_state.abrt) {
                                         SS  = oldss;
                                         ESP = oldsp2;
-                                        CS = oldcs;
+                                        CS = cs_saved;
                                         return;
                                     }
                                     if (count) {

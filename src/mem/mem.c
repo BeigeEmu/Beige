@@ -83,7 +83,6 @@ uint32_t biosaddr;
 
 uint32_t pccache;
 uint8_t *pccache2;
-int      cpu_fetch_device;
 
 int        readlnext[2];
 int        readlookup[512];

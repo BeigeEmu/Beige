@@ -59,8 +59,6 @@ typedef struct codegen_link_slot_t {
 } codegen_link_slot_t;
 
 /*Loop-top state of exec386_dynarec(), stored by the link routine.*/
-extern int32_t  cycles_old;
-extern uint64_t tsc_old;
 
 /*Indexed by the number of the block whose exit uses them.*/
 extern codegen_link_slot_t codegen_link_slots[BLOCK_SIZE][CODEGEN_LINK_SLOTS];

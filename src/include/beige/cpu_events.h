@@ -34,7 +34,7 @@ typedef struct cpu_events_t {
     int32_t halted;
 } cpu_events_t;
 
-extern cpu_events_t cpu_events;
+/* cpu_events itself is a member of cpu_state (cpu.h). */
 
 #define x86_was_reset         cpu_events.was_reset
 #define cpu_flush_pending     cpu_events.flush_pending

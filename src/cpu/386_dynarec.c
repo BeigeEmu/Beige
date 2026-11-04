@@ -338,11 +338,7 @@ int32_t         cycles_main = 0;
 static int cpu_smp_turn_ints;
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
 /* The block link routine does the loop-top stores itself. */
-int32_t  cycles_old = 0;
-uint64_t tsc_old    = 0;
 #    else
-static int32_t  cycles_old  = 0;
-static uint64_t tsc_old     = 0;
 #    endif
 
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
@@ -491,9 +487,9 @@ update_tsc(void)
     if (cpu_smp_ap_turn)
         return;
 
-    cycdiff = cycles_old - cycles;
+    cycdiff = cpu_state._cycles_old - cycles;
 
-    delta = tsc - tsc_old;
+    delta = tsc - cpu_state._tsc_old;
     if (delta > 0) {
         /* TSC has changed, this means interim timer processing has happened,
            see how much we still need to add. */
@@ -1166,9 +1162,9 @@ exec386_dynarec_turn(const int dbg)
             oldcs           = CS;
             oldcpl          = CPL;
             oldcyc = oldcyc2 = cycles;
-            cycles_old       = cycles;
+            cpu_state._cycles_old       = cycles;
             oldtsc           = tsc;
-            tsc_old          = tsc;
+            cpu_state._tsc_old          = tsc;
             if (cpu_force_interpreter || cpu_override_dynarec || cpu_flush_pending || (!CACHE_ON_DBG(dbg))) /*Interpret block*/
             {
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
@@ -1180,8 +1176,8 @@ exec386_dynarec_turn(const int dbg)
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
                 /* Linked blocks moved the loop-top state on; time is counted
                    from the last link. */
-                oldcyc = cycles_old;
-                oldtsc = tsc_old;
+                oldcyc = cpu_state._cycles_old;
+                oldtsc = cpu_state._tsc_old;
 #    endif
                 /* A CR0 paging toggle ends the block it is in, so it was the
                    last instruction executed. */

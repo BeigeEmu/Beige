@@ -808,7 +808,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   its own TLB: a switch saves the outgoing one's entries (`mem_tlb_save()`) and puts the incoming one's
   back (`mem_tlb_load()`), unless `mem_tlb_gen` moved since (every flush, `mem_flush_write_page()` and
   `resetreadlookup()` bump it; filling entries does not), when it starts empty. A new invalidation path
-  in `mem.c` must bump it too. Block linking stays on with two processors on x86-64 hosts (elsewhere off): the link
+  in `mem.c` must bump it too. Per-processor state the compiled code reaches lives in `cpu_state` (MTTCG
+  phase 1): `cpu_events` (whole: the arm64 link routine loads it as two pairs of words), `cpu_cur_status`,
+  `oldcs`, `oldcpl`, `nmi`, `nmi_enable`, `cpu_fetch_device`, `cpu_lapic_irr_link_mask` as macros onto
+  `cpu_state._*` (so no local or member may be called that), and `cpu_state._cycles_old`/`_tsc_old` named in
+  full (opcode handlers have locals `cycles_old`). The UI reaches Force interpretation through
+  `cpu_get/toggle_force_interpreter()`. Block linking stays on with two processors on x86-64 hosts (elsewhere off): the link
   routine tests the running processor's IRR bit (`cpu_lapic_irr_link_mask`, set at each switch), and
   an AP's turn puts back the TSC its linked blocks moved. An AP's turn also lifts `timer_target` out of
   reach (no timer runs in it; put back from `timer_head` after), or every link missed once the AP's TSC

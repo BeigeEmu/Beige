@@ -28,6 +28,7 @@
 #include <beige/pic.h>
 #include <beige/pit.h>
 #include <beige/nmi.h>
+#include "cpu.h"
 #include <beige/mem.h>
 #include <beige/rom.h>
 #include <beige/device.h>

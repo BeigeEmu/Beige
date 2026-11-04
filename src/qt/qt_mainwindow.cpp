@@ -75,6 +75,8 @@ extern int qt_nvr_save(void);
 
 /* to avoid including the entire cpu.h */
 extern void nmi_raise(void);
+extern int  cpu_get_force_interpreter(void);
+extern void cpu_toggle_force_interpreter(void);
 
 extern bool cpu_thread_running;
 extern bool fast_forward;
@@ -179,7 +181,6 @@ keyb_filter(BMessage *message, BHandler **target, BMessageFilter *filter)
 static BMessageFilter *filter;
 #endif
 
-#include <beige/cpu_events.h>
 
 extern void     qt_mouse_capture(int);
 extern "C" void qt_blit(int x, int y, int w, int h, int monitor_index);
@@ -369,14 +370,14 @@ MainWindow::MainWindow(QWidget *parent)
     this->setWindowTitle(QString("%1 - %2 %3").arg(vmname, EMU_DISPLAY_NAME, next_version()));
 
     connect(this, &MainWindow::forceInterpretationCompleted, this, [this]() {
-        const auto fi_icon      = cpu_force_interpreter ? QIcon(":/menuicons/qt/icons/recompiler.ico") : QIcon(":/menuicons/qt/icons/interpreter.ico");
-        const auto tooltip_text = cpu_force_interpreter ? QString(tr("Allow recompilation")) : QString(tr("Force interpretation"));
-        const auto menu_text    = cpu_force_interpreter ? QString(tr("&Allow recompilation")) : QString(tr("&Force interpretation"));
+        const auto fi_icon      = cpu_get_force_interpreter() ? QIcon(":/menuicons/qt/icons/recompiler.ico") : QIcon(":/menuicons/qt/icons/interpreter.ico");
+        const auto tooltip_text = cpu_get_force_interpreter() ? QString(tr("Allow recompilation")) : QString(tr("Force interpretation"));
+        const auto menu_text    = cpu_get_force_interpreter() ? QString(tr("&Allow recompilation")) : QString(tr("&Force interpretation"));
 
         ui->actionForce_interpretation->setIcon(fi_icon);
         ui->actionForce_interpretation->setToolTip(tooltip_text);
         ui->actionForce_interpretation->setText(menu_text);
-        ui->actionForce_interpretation->setChecked(cpu_force_interpreter);
+        ui->actionForce_interpretation->setChecked(cpu_get_force_interpreter());
         ui->actionForce_interpretation->setEnabled(cpu_use_dynarec);
     });
 
@@ -2136,7 +2137,7 @@ video_toggle_option(QAction *action, int *val)
 void
 MainWindow::on_actionForce_interpretation_triggered()
 {
-    cpu_force_interpreter ^= 1;
+    cpu_toggle_force_interpreter();
     ui_update_force_interpreter();
 }
 

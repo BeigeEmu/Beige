@@ -7,6 +7,7 @@
 #include <wchar.h>
 #include <beige/io.h>
 #include <beige/nmi.h>
+#include "cpu.h"
 #include <beige/plat_unused.h>
 
 int nmi_mask;

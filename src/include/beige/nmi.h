@@ -5,7 +5,7 @@
 #define EMU_NMI_H
 
 extern int nmi_mask;
-extern int nmi;
+/* nmi (pending) is per processor, in cpu_state (cpu.h). */
 extern int nmi_auto_clear;
 
 /* Told when the NMI enable (port 70h bit 7 on an AT) changes, for a board
