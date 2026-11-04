@@ -406,6 +406,21 @@ ioapic_deliver_current_lapic_direct(const lapic_target_info_t *targets,
     return apic_bus_result(APIC_BUS_ACCEPTED);
 }
 
+/* Beige: an NMI entry with two processors goes to every processor it
+   names (cpu_smp.c), not only the one running. */
+static apic_bus_result_t
+ioapic_deliver_nmi(const lapic_target_info_t *targets)
+{
+    if ((cpu_smp_count < 2) || (targets == NULL))
+        return ioapic_deliver_current_lapic_direct(targets, ioapic_nmi_apic);
+    if (!targets->count)
+        return apic_bus_result_no_target();
+
+    for (uint8_t i = 0; i < targets->count; i++)
+        cpu_smp_nmi_to(targets->indices[i], 1);
+    return apic_bus_result(APIC_BUS_ACCEPTED);
+}
+
 static int
 ioapic_pin_delivery_pending(const ioapic_t *dev, uint8_t pin)
 {
@@ -657,8 +672,7 @@ ioapic_deliver_pin(ioapic_t *dev, uint8_t pin, int asserted)
     }
 
     if (delivery == IOAPIC_DELIVERY_NMI) {
-        apic_bus_result_t result =
-            ioapic_deliver_current_lapic_direct(&targets, ioapic_nmi_apic);
+        apic_bus_result_t result = ioapic_deliver_nmi(&targets);
 
         if (!apic_bus_result_accepted(result)) {
             ioapic_clear_pin_delivery_pending(dev, pin);

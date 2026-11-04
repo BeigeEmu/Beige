@@ -45,6 +45,7 @@
 #include <beige/machine.h>
 #include <beige/mem.h>
 #include <beige/smram.h>
+#include <beige/nmi.h>
 #include "cpu_smp.h"
 
 #ifdef ENABLE_CPU_SMP_LOG
@@ -94,6 +95,7 @@ typedef struct cpu_smp_ctx_t {
     int      cgate16;
     int      cgate32;
     int      trap;
+    int      nmi;
     int      nmi_enable;
     int      smi_latched;
     int      smm_in_hlt;
@@ -153,6 +155,7 @@ cpu_smp_save(cpu_smp_ctx_t *c)
     c->cgate16           = cgate16;
     c->cgate32           = cgate32;
     c->trap              = trap;
+    c->nmi               = nmi;
     c->nmi_enable        = nmi_enable;
     c->smi_latched       = smi_latched;
     c->smm_in_hlt        = smm_in_hlt;
@@ -202,6 +205,7 @@ cpu_smp_load(const cpu_smp_ctx_t *c)
     cgate16               = c->cgate16;
     cgate32               = c->cgate32;
     trap                  = c->trap;
+    nmi                   = c->nmi;
     nmi_enable            = c->nmi_enable;
     smi_latched           = c->smi_latched;
     smm_in_hlt            = c->smm_in_hlt;
@@ -294,7 +298,24 @@ cpu_smp_halted(int n)
         return 0;
 
     c = &cpu_smp_ctx[n];
-    return c->events.halted && !c->events.init && !c->smi_latched && !c->state._smi_line;
+    return c->events.halted && !c->events.init && !c->smi_latched && !c->state._smi_line &&
+           !(c->nmi && c->nmi_enable);
+}
+
+/* NMI to processor n: the APIC's (LINT1, an LVT, an NMI IPI or an I/O APIC
+   NMI entry, apic set: port 70h does not gate it) or, with apic clear, the
+   board's pin, which is the BSP's. Pending in its own state, as SMI is. */
+void
+cpu_smp_nmi_to(int n, int apic)
+{
+    if ((cpu_smp_count < 2) || (n == cpu_smp_current)) {
+        cpu_nmi_raise_core(apic);
+        return;
+    }
+    if ((n < 0) || (n >= cpu_smp_count) || (cpu_smp_ctx[n].run_state != CPU_SMP_RUNNING))
+        return;
+
+    cpu_smp_ctx[n].nmi |= apic ? 3 : 1;
 }
 
 /* SMI# to processor n. Its line is in its own state, in the globals while
