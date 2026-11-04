@@ -28,4 +28,4 @@ In order to accept a request for new emulated hardware, the following criteria m
 
 ## Questions
 
-If you're unsure about any aspect of contributing, don't hesitate to get in touch via any of our official communities linked in our [readme](README.md#community) or [GitHub Discussions](https://github.com/Xeon3D/Beige/discussions).
+If you're unsure about any aspect of contributing, don't hesitate to get in touch via any of our official communities linked in our [readme](README.md#community) or [GitHub Discussions](https://github.com/BeigeEmu/Beige/discussions).

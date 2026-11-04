@@ -11,7 +11,7 @@
 # cfg files, nvr/, disk images and whatever else is there are left alone.
 #
 # ROMs: no rig keeps a copy.  Every rig's roms is a directory junction to the
-# shared set, F:\Claude\Beige-roms\GitHub\Roms (the Xeon3D/Beige-roms clone;
+# shared set, F:\Claude\Beige-roms\GitHub\Roms (the BeigeEmu/Beige-roms clone;
 # $BEIGE_ROMS overrides).  A rig without roms gets the junction.  A rig whose
 # roms is still a real folder gives the shared set every file it lacks
 # (copied in, never committed: that repository's session does that), and,

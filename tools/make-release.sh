@@ -64,4 +64,4 @@ echo
 echo "To publish:"
 echo "  git tag -a release-$N -m \"Beige Release $N\" && git tag -a v$VERSION -m \"Beige v$VERSION\""
 echo "  git push origin release-$N v$VERSION   (only when the owner says so)"
-echo "  gh release create release-$N \"$ZIP\" -R Xeon3D/Beige --title \"Beige Release $N\" --notes-file <notes.md> --verify-tag"
+echo "  gh release create release-$N \"$ZIP\" -R BeigeEmu/Beige --title \"Beige Release $N\" --notes-file <notes.md> --verify-tag"

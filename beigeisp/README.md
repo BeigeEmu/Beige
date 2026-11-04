@@ -1,7 +1,7 @@
 # Beige ISP
 
 The virtual dial-up ISP and telephone exchange for
-[Beige](https://github.com/Xeon3D/Beige)'s emulated modems. A guest
+[Beige](https://github.com/BeigeEmu/Beige)'s emulated modems. A guest
 dials in over its modem and gets PPP, an address, DNS and NAT to the
 Internet; modems on the "Telephone network" line get phone numbers and can
 call each other. It runs on its own: on the same PC as the emulator, or

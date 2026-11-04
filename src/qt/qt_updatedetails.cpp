@@ -105,7 +105,7 @@ UpdateDetails::visitDownloadPage(const UpdateCheck::UpdateChannel &channel)
 {
     switch (channel) {
         case UpdateCheck::UpdateChannel::Stable:
-            QDesktopServices::openUrl(QUrl("https://github.com/Xeon3D/Beige/releases/latest"));
+            QDesktopServices::openUrl(QUrl("https://github.com/BeigeEmu/Beige/releases/latest"));
             break;
         case UpdateCheck::UpdateChannel::CI:
             QDesktopServices::openUrl(QUrl("https://beige.net/builds#"

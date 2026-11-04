@@ -262,7 +262,7 @@ iconBaseUrl()
 #else
     const auto ref = QStringLiteral("master");
 #endif
-    return QString("https://raw.githubusercontent.com/Xeon3D/Beige/%1/src/qt/assets/systemicons/").arg(ref);
+    return QString("https://raw.githubusercontent.com/BeigeEmu/Beige/%1/src/qt/assets/systemicons/").arg(ref);
 }
 
 QString

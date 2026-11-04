@@ -2,7 +2,9 @@
 
 A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 
-- Its repository is `Xeon3D/Beige` (remote `origin`, the only one).
+- Its repository is `BeigeEmu/Beige` (remote `origin`, the only one; private). It and the ROM set's
+  `Beige-roms` moved from the owner's account (`Xeon3D/...`) to the BeigeEmu organization on 2026-11-04;
+  older notes and commits still say `Xeon3D/Beige`. The users' ROM set `Xeon3D/roms` did not move.
 - Every "86Box" became "Beige" on 2026-10-30 -- names, paths (`src/include/beige/`), `beige.cfg`
   (an old `86box.cfg` is not read), guest-visible hardware IDs (`BEIGE` disks, CD-ROMs...), the exe
   `Beige.exe` -- but for copyright lines and credit to 86Box. Upstream is no longer merged
@@ -29,7 +31,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   8682 (AGP GART, not wanted) and Xeon3D's 8675-8677 (ported from here). 8688's block linking
   (`codegen_backend_x86-64.c`) also misses while `cpu_stpclk` or `cpu_bus_hung` is set (Beige).
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
-  explicitly asks for that specific submission. All PRs target `Xeon3D/Beige`.
+  explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
 ## Fork additions
 - Elo TouchSystems SmartSet serial touchscreen (`src/device/mouse_elo_touchscreen.c`),
@@ -1021,7 +1023,7 @@ anything here. Beside the repository:
   together, or the machine stops at boot with an invalid CMOS. New rigs get a 3-button mouse with a
   wheel where the machine and guest allow it.
 - A rig's `roms` is a directory junction to the shared ROM set, `F:\Claude\Beige-roms\GitHub\Roms`
-  (a clone of Xeon3D/Beige-roms), never a copy: `mklink /J "<rig>\roms" "F:\Claude\Beige-roms\GitHub\Roms"`.
+  (a clone of BeigeEmu/Beige-roms), never a copy: `mklink /J "<rig>\roms" "F:\Claude\Beige-roms\GitHub\Roms"`.
   New ROMs go into that set, never into a rig only.
 - `Versions\` keeps every released version; none is ever overwritten (`tools/make-release.sh N`
   writes its zip there).

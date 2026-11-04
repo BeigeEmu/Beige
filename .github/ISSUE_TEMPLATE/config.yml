@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Machine Request
-    url:  https://github.com/Xeon3D/Beige/discussions/4823#issue-comment-box
+    url:  https://github.com/BeigeEmu/Beige/discussions/4823#issue-comment-box
     about: Please submit machine addition requests in this discussion thread.
   - name: Feature Request or Question
-    url:  https://github.com/Xeon3D/Beige/discussions
+    url:  https://github.com/BeigeEmu/Beige/discussions
     about: Please submit feature requests and ask questions here.
