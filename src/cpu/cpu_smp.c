@@ -170,17 +170,10 @@ cpu_smp_save(cpu_smp_ctx_t *c)
 static void
 cpu_smp_load(const cpu_smp_ctx_t *c)
 {
-    /* The settings are the machine's, not the processor's. */
-    const int32_t force_interpreter = cpu_force_interpreter;
-    const int32_t override_dynarec  = cpu_override_dynarec;
-
     cpu_state      = c->state;
     fpu_state      = c->fpu;
     cpu_sse        = c->sse;
     msr            = c->msr;
-
-    cpu_force_interpreter = force_interpreter;
-    cpu_override_dynarec  = override_dynarec;
 
     cr2 = c->cr2;
     cr3 = c->cr3;

@@ -278,8 +278,8 @@ extern page_t *page_lookup[1048576];
 extern uintptr_t readlookup2[2097152];
 extern uintptr_t writelookup2[1048576];
 
-extern uint32_t get_phys_virt;
-extern uint32_t get_phys_phys;
+/* get_phys_virt and get_phys_phys, get_phys()'s cache, are in cpu_state
+   (cpu.h). */
 
 extern int shadowbios;
 extern int shadowbios_write;

@@ -1036,7 +1036,7 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*ele
   of addresses after the routine's code: one instruction each, whatever the
   address, so the routine fits its allocator block either way.*/
 static const void *const link_globals[] = {
-    &cpu_events, &nmi, &nmi_enable, &nmi_mask, &pic, &cpu_cur_status, &tsc, &cpu_state._tsc_old, &cpu_state._cycles_old,
+    &cpu_events, &cpu_settings, &nmi, &nmi_enable, &nmi_mask, &pic, &cpu_cur_status, &tsc, &cpu_state._tsc_old, &cpu_state._cycles_old,
     &timer_target, &get_phys_virt, &get_phys_phys, &oldcs, &oldcpl, &cpu_fetch_device, &rammask,
     readlookup2, &ram, &ioapic_irq_path_active, &cpu_lapic_irr_live, cpu_lapic_extint_live
 };
@@ -1104,13 +1104,15 @@ link_addr_exact(codeblock_t *block, int reg, const void *ptr)
         host_arm64_ADDX_IMM(block, reg, reg, offset);
 }
 
-/*The event flags are read as two 64-bit words and OR-ed into one test;
-  halted is the top half of the last word and is shifted out of it*/
+/*The event flags are read as two pairs of 64-bit words and OR-ed into one
+  test, with the machine's settings as one more word; halted is the top
+  half of the last word and is shifted out of it*/
 _Static_assert(offsetof(cpu_events_t, flush_pending) == 4 && offsetof(cpu_events_t, init) == 8
-                   && offsetof(cpu_events_t, ne) == 12 && offsetof(cpu_events_t, force_interpreter) == 16
-                   && offsetof(cpu_events_t, override_dynarec) == 20 && offsetof(cpu_events_t, dr_armed) == 24
+                   && offsetof(cpu_events_t, ne) == 12 && offsetof(cpu_events_t, spare) == 16
+                   && offsetof(cpu_events_t, dr_armed) == 24
                    && offsetof(cpu_events_t, halted) == 28 && sizeof(cpu_events_t) == 32,
                "cpu_events is loaded as two pairs of 64-bit words");
+_Static_assert(sizeof(cpu_settings_t) == 8, "cpu_settings is loaded as one 64-bit word");
 
 /*Fields the routine loads together, with LDP or one wider load*/
 _Static_assert(offsetof(codegen_link_slot_t, exit_cs) == offsetof(codegen_link_slot_t, exit_pc) + 4
@@ -1222,18 +1224,22 @@ build_link_routine(codeblock_t *block)
 
     /*Nothing pending for the loop, and the loop would pick the recompiler.
       An armed debug breakpoint is a miss, so the loop makes its per-block
-      check (dr_blocks_cache()). The seven event flags are the two pairs
-      loaded from cpu_events, with halted shifted out of the last word;
-      W7 = abrt and smi_line in its top half, W14 = cycles*/
+      check (dr_blocks_cache()). The event flags are the two pairs loaded
+      from cpu_events, with halted shifted out of the last word, and the
+      machine's settings one word from cpu_settings; W7 = abrt and smi_line
+      in its top half, W14 = cycles*/
     host_arm64_LDP_IMM_W(block, REG_W7, REG_W14, REG_CPUSTATE, rep_state_offset(&cpu_state.abrt) - 2);
     link_addr_exact(block, REG_X9, &cpu_events);
     host_arm64_LDP_IMM_X(block, REG_X3, REG_X4, REG_X9, 0);
     host_arm64_LDP_IMM_X(block, REG_X5, REG_X8, REG_X9, 16);
+    offset = link_addr(block, REG_X9, &cpu_settings);
+    host_arm64_LDR_IMM_X(block, REG_X9, REG_X9, offset);
     offset = link_addr(block, REG_X12, &nmi);
     host_arm64_LDR_IMM_W(block, REG_W12, REG_X12, offset);
     host_arm64_AND_IMM(block, REG_W7, REG_W7, 0xffff0000);
     host_arm64_ORRX_REG(block, REG_X3, REG_X3, REG_X4, 0);
     host_arm64_ORRX_REG(block, REG_X5, REG_X5, REG_X7, 0);
+    host_arm64_ORRX_REG(block, REG_X3, REG_X3, REG_X9, 0);
     host_arm64_ORRX_REG(block, REG_X3, REG_X3, REG_X8, 32);
     host_arm64_ORRX_REG(block, REG_X3, REG_X3, REG_X5, 0);
     miss[nr_miss++] = host_arm64_CBNZ_SHORT_(block, REG_X3);

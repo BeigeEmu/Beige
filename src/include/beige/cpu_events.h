@@ -17,32 +17,46 @@
    block-to-block transfer reads them as two words. Each keeps its old name
    through a macro, so a writer anywhere lands here without change. The
    loop reads: x86_was_reset (resetx86), cpu_flush_pending (a CR0 paging
-   toggle), cpu_init (a reset asked for), new_ne (a new numeric exception),
-   cpu_force_interpreter and cpu_override_dynarec (the settings), and
-   cpu_dr_armed (an enabled breakpoint in DR7, kept by cpu_dr7_update(),
+   toggle), cpu_init (a reset asked for), new_ne (a new numeric exception)
+   and cpu_dr_armed (an enabled breakpoint in DR7, kept by cpu_dr7_update(),
    which must follow every write to DR7). cpu_halted says the processor
    stopped in HLT, its PC on the HLT (opHLT): an interrupt taken from there
-   returns past it; the loop clears it before every block. */
+   returns past it; the loop clears it before every block. The two spare
+   words keep the layout the arm64 link routine loads as two pairs; they
+   stay 0. */
 typedef struct cpu_events_t {
     int32_t was_reset;
     int32_t flush_pending;
     int32_t init;
     int32_t ne;
-    int32_t force_interpreter;
-    int32_t override_dynarec;
+    int32_t spare[2];
     int32_t dr_armed;
     int32_t halted;
 } cpu_events_t;
 
-/* cpu_events itself is a member of cpu_state (cpu.h). */
+/* cpu_events itself is a member of cpu_state (cpu.h): one per processor. */
 
 #define x86_was_reset         cpu_events.was_reset
 #define cpu_flush_pending     cpu_events.flush_pending
 #define cpu_init              cpu_events.init
 #define new_ne                cpu_events.ne
-#define cpu_force_interpreter cpu_events.force_interpreter
-#define cpu_override_dynarec  cpu_events.override_dynarec
 #define cpu_dr_armed          cpu_events.dr_armed
 #define cpu_halted            cpu_events.halted
+
+/* The machine's settings the loop reads with them: cpu_force_interpreter
+   (the Action menu, debug_cmd) and cpu_override_dynarec (a board that
+   needs the interpreter for a while). They are the machine's, not a
+   processor's, and the UI thread writes them, so they are kept apart from
+   the per-processor flags (Info\MTTCG plan, phase 1); one 64-bit word, for
+   the arm64 link routine's load. */
+typedef struct cpu_settings_t {
+    int32_t force_interpreter;
+    int32_t override_dynarec;
+} cpu_settings_t;
+
+extern cpu_settings_t cpu_settings __attribute__((aligned(8)));
+
+#define cpu_force_interpreter cpu_settings.force_interpreter
+#define cpu_override_dynarec  cpu_settings.override_dynarec
 
 #endif /*EMU_CPU_EVENTS_H*/

@@ -107,8 +107,6 @@ int readlnum  = 0;
 int writelnum = 0;
 int cachesize = 256;
 
-uint32_t get_phys_virt;
-uint32_t get_phys_phys;
 
 int mem_a20_key     = 0;
 int mem_a20_alt     = 0;

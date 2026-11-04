@@ -1363,8 +1363,7 @@ build_link_routine(codeblock_t *block)
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_flush_pending);
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_init);
     lx_abs(block, 0, 0, 0x0b, REG_R9, &new_ne);
-    lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_force_interpreter);
-    lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_override_dynarec);
+    lx_abs(block, 0, 1, 0x0b, REG_R9, &cpu_settings); /*both settings, one OR R9, qword*/
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_dr_armed);
     /* Beige: STPCLK# (a P_LVL2/P_LVL3 read) and the F00F bus hang stop the
        processor in the loop, so neither may run on into a linked block. */

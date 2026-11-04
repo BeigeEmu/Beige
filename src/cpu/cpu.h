@@ -488,6 +488,10 @@ typedef struct {
     int32_t      _cycles_old;
     uint64_t     _tsc_old;
     uint32_t     _irr_link_mask;
+    /* get_phys()'s one-entry cache (mem.h): the linear page last
+       translated and its physical page */
+    uint32_t     _get_phys_virt;
+    uint32_t     _get_phys_phys;
 } cpu_state_t;
 
 #define in_smm   cpu_state._in_smm
@@ -504,6 +508,8 @@ typedef struct {
 #define nmi_enable              cpu_state._nmi_enable
 #define cpu_fetch_device        cpu_state._fetch_device
 #define cpu_lapic_irr_link_mask cpu_state._irr_link_mask
+#define get_phys_virt           cpu_state._get_phys_virt
+#define get_phys_phys           cpu_state._get_phys_phys
 
 /*The cpu_state.flags below must match in both cpu_cur_status and block->status for a block
   to be valid*/
@@ -671,9 +677,10 @@ extern int      cpu_throttle_break;
 extern uint32_t cpu_stpclk_count[2];
 extern uint64_t cpu_stpclk_cycles;
 extern uint64_t cpu_throttle_cycles;
-/* cpu_halted, cpu_init, new_ne, x86_was_reset, cpu_flush_pending,
-   cpu_force_interpreter, cpu_override_dynarec and cpu_dr_armed: the flags
-   the loop tests between two blocks, kept together in cpu_events */
+/* cpu_halted, cpu_init, new_ne, x86_was_reset, cpu_flush_pending and
+   cpu_dr_armed: the flags the loop tests between two blocks, kept together
+   in cpu_events; cpu_force_interpreter and cpu_override_dynarec, the
+   machine's settings, in cpu_settings */
 #include <beige/cpu_events.h>
 
 extern int cpu_is_p5(void);

@@ -2159,8 +2159,11 @@ cpu_set(void)
     }
 }
 
+/* Beige: the machine's interpreter settings (cpu_events.h). */
+cpu_settings_t cpu_settings __attribute__((aligned(8)));
+
 /* Beige: Force interpretation (Action menu), for the UI, which does not
-   include cpu.h: the setting lives in cpu_state's cpu_events. */
+   include cpu.h. */
 int
 cpu_get_force_interpreter(void)
 {
