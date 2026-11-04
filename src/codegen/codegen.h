@@ -482,7 +482,7 @@ extern int codegen_mmx_entered;
 extern int codegen_fpu_loaded_iq[8];
 extern int codegen_reg_loaded[8];
 
-extern int codegen_in_recompile;
+/* codegen_in_recompile is in cpu_state (cpu.h). */
 
 void codegen_generate_reset(void);
 

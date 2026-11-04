@@ -79,9 +79,6 @@ typedef struct cpu_smp_ctx_t {
     cpu_sse_t    sse;
     msr_t        msr;
 
-    uint32_t cr2;
-    uint32_t cr3;
-    uint32_t cr4;
     uint32_t dr[8];
     uint32_t tr_regs[8];
     x86seg   gdt;
@@ -106,8 +103,6 @@ typedef struct cpu_smp_ctx_t {
     uint32_t x87_op_off;
     uint16_t x87_pc_seg;
     uint16_t x87_op_seg;
-    int      fpu_ferr;
-    int      fpu_ignne;
 
     int run_state;
 } cpu_smp_ctx_t;
@@ -135,9 +130,6 @@ cpu_smp_save(cpu_smp_ctx_t *c)
     c->sse        = cpu_sse;
     c->msr        = msr;
 
-    c->cr2 = cr2;
-    c->cr3 = cr3;
-    c->cr4 = cr4;
     memcpy(c->dr, dr, sizeof(c->dr));
     memcpy(c->tr_regs, _tr, sizeof(c->tr_regs));
     c->gdt = gdt;
@@ -162,8 +154,6 @@ cpu_smp_save(cpu_smp_ctx_t *c)
     c->x87_op_off = x87_op_off;
     c->x87_pc_seg = x87_pc_seg;
     c->x87_op_seg = x87_op_seg;
-    c->fpu_ferr   = fpu_ferr;
-    c->fpu_ignne  = fpu_ignne;
 }
 
 static void
@@ -174,9 +164,6 @@ cpu_smp_load(const cpu_smp_ctx_t *c)
     cpu_sse        = c->sse;
     msr            = c->msr;
 
-    cr2 = c->cr2;
-    cr3 = c->cr3;
-    cr4 = c->cr4;
     memcpy(dr, c->dr, sizeof(c->dr));
     memcpy(_tr, c->tr_regs, sizeof(c->tr_regs));
     gdt = c->gdt;
@@ -201,8 +188,6 @@ cpu_smp_load(const cpu_smp_ctx_t *c)
     x87_op_off = c->x87_op_off;
     x87_pc_seg = c->x87_pc_seg;
     x87_op_seg = c->x87_op_seg;
-    fpu_ferr   = c->fpu_ferr;
-    fpu_ignne  = c->fpu_ignne;
 }
 
 /* Two processors only where the processor can share a bus with another:

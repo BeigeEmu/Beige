@@ -123,7 +123,6 @@ static mem_tlb_t *mem_tlb               = &mem_tlbs[0]; /* the running processor
 #define writel_used (mem_tlb->wl_used)
 
 
-uint32_t mem_logical_addr;
 
 int shadowbios = 0;
 int shadowbios_write;
@@ -146,7 +145,6 @@ uint64_t *byte_code_present_mask;
 uint32_t purgable_page_list_head = 0;
 int      purgeable_page_count    = 0;
 
-uint8_t high_page = 0; /* if a high (> 4 gb) page was detected */
 
 mem_mapping_t        *read_mapping[MEM_MAPPINGS_NO];
 mem_mapping_t        *write_mapping[MEM_MAPPINGS_NO];

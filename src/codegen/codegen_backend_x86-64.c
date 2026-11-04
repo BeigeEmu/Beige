@@ -1032,9 +1032,11 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*ele
     /*Cycle count at which the loop stops: one element only with the trap flag set*/
     rx_rr(block, 0, 0, 0x89, RX_CYCLES, RX_END);
     rx_rr(block, 0, 0, 0x29, REG_RCX, RX_END);
-    rx_mov_ri64(block, REG_RAX, (uint64_t) (uintptr_t) &trap);
-    rx_rm(block, 0, 0, 0x8b, REG_RAX, REG_RAX, 0);
-    rx_rr(block, 0, 0, 0x85, REG_RAX, REG_RAX);
+    /*The trap flag as the instruction began (trap): the REP does not
+      change it, so the flags say the same, from the running processor's
+      cpu_state*/
+    rx_rm(block, 0, 0, 0x0fb7, REG_RAX, REG_RBP, rx_state(&cpu_state.flags));
+    rx_test_ri(block, REG_RAX, T_FLAG);
     branch = rx_jcc(block, RX_CC_Z);
     rx_rr(block, 0, 0, 0x89, RX_CYCLES, RX_END);
     rx_alu_ri(block, 0, 0, RX_END, 1);
@@ -1051,8 +1053,7 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*ele
     /*Conditions that send every element down the slow path: an armed debug
       breakpoint, which the interpreter's translate check looks at, and a
       segment that would fault*/
-    rx_mov_ri64(block, REG_RAX, (uint64_t) (uintptr_t) &cpu_dr_armed);
-    rx_rm(block, 0, 0, 0x8b, RX_SLOW, REG_RAX, 0);
+    rx_rm(block, 0, 0, 0x8b, RX_SLOW, REG_RBP, rx_state(&cpu_dr_armed));
     rx_alu_ri(block, 0, 4, RX_SLOW, 0xff);
     rx_rm(block, 0, 0, 0x0fb7, REG_RDX, REG_RBP, rx_state(&cpu_state.CR0.w));
     rx_alu_ri(block, 0, 4, REG_RDX, 1);
@@ -1840,6 +1841,14 @@ codegen_backend_prologue(codeblock_t *block)
     host_x86_PUSH(block, REG_R13);
     host_x86_PUSH(block, REG_R14);
     host_x86_PUSH(block, REG_R15);
+    /*Beige (MTTCG): RBP = the running processor's &cpu_state + 128, the
+      caller's first argument (exec386_dynarec_dyn()): the code is shared by
+      every processor, each with a cpu_state of its own*/
+#ifdef _WIN64
+    host_x86_MOV64_REG_REG(block, REG_RBP, REG_RCX);
+#else
+    host_x86_MOV64_REG_REG(block, REG_RBP, REG_RDI);
+#endif
 #ifdef _WIN64
     host_x86_SUB64_REG_IMM(block, REG_RSP, CODEGEN_WIN64_FRAME);
     host_x86_MOVDQU_BASE_OFFSET_XREG(block, REG_RSP, CODEGEN_XMM6_SAVE, REG_XMM6);
@@ -1852,7 +1861,6 @@ codegen_backend_prologue(codeblock_t *block)
         fatal("codegen_backend_prologue - link entry at %i\n", block_pos);
     link_site = 0;
 #    endif
-    host_x86_MOV64_REG_IMM(block, REG_RBP, ((uintptr_t) &cpu_state) + 128);
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     /*The slot of the block's end, which the link routine reads first when
       the block is done: start loading each of its lines now, as the slots

@@ -46,9 +46,6 @@ x86seg ldt;
 x86seg idt;
 x86seg tr;
 
-uint32_t cr2;
-uint32_t cr3;
-uint32_t cr4;
 uint32_t dr[8];
 
 int cpu_debug_regs_486 = 0;

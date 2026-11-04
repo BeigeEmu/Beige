@@ -2341,7 +2341,7 @@ task_eip_check(void)
 
 /* The dynamic part of a TSS, and the fields a task switch reads */
 typedef struct task_image_t {
-    uint32_t cr3;
+    uint32_t cr3_val;
     uint32_t pc;
     uint32_t flags;
     uint32_t regs[8]; /* EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI */
@@ -2360,7 +2360,7 @@ task_read_image(uint32_t base, int is32, task_image_t *t)
 {
     memset(t, 0, sizeof(task_image_t));
     if (is32) {
-        t->cr3   = readmeml(base, 0x1c);
+        t->cr3_val = readmeml(base, 0x1c);
         t->pc    = readmeml(base, 0x20);
         t->flags = readmeml(base, 0x24);
         for (int i = 0; i < 8; i++)
@@ -2890,7 +2890,7 @@ taskswitch286(uint16_t seg, uint16_t *segdat, int is32)
         cpu_cur_status &= ~CPU_STATUS_V86;
 
     if (is32) {
-        cr3 = img.cr3;
+        cr3 = img.cr3_val;
         pae_load_pdptes(); /* used only with PAE paging */
         flushmmucache();
     }
