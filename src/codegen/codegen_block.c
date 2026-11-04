@@ -255,6 +255,12 @@ const int codegen_has_block_link = 1;
   compiled for: a block compiled without links returns garbage.*/
 int codegen_block_link = 1;
 
+#if defined(__x86_64__) || defined(_M_X64)
+#    define CODEGEN_LINK_SMP 1
+#else
+#    define CODEGEN_LINK_SMP 0
+#endif
+
 /*Last link_gen handed out. Values only grow between wraps, so a block never
   gets back a value a slot may still hold for it.*/
 static uint32_t link_gen_last = 0;
@@ -595,9 +601,10 @@ codegen_init(void)
     codegen_check_regs();
     codegen_allocator_init();
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
-    /* Beige: not with two processors: a linked block keeps time itself
-       (cpu_smp.c freezes it for an AP's turn). */
-    codegen_block_link = cpu_dyn_block_link && (cpu_smp_count < 2);
+    /* Beige: with two processors only where the link routine tests the
+       running processor's own IRR (x86-64: cpu_lapic_irr_link_mask). An AP's
+       turn puts back the TSC its linked blocks moved (cpu_smp.c). */
+    codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP);
 #endif
 
     codegen_backend_init();
@@ -641,9 +648,10 @@ codegen_reset(void)
     }
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     codegen_link_reset();
-    /* Beige: not with two processors: a linked block keeps time itself
-       (cpu_smp.c freezes it for an AP's turn). */
-    codegen_block_link = cpu_dyn_block_link && (cpu_smp_count < 2);
+    /* Beige: with two processors only where the link routine tests the
+       running processor's own IRR (x86-64: cpu_lapic_irr_link_mask). An AP's
+       turn puts back the TSC its linked blocks moved (cpu_smp.c). */
+    codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP);
 #endif
 }
 

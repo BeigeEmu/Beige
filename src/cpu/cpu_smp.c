@@ -48,6 +48,8 @@
 #include <beige/nmi.h>
 #include "cpu_smp.h"
 
+extern uint32_t cpu_lapic_irr_link_mask; /* cpu_lapic.c, x86_interrupt.h */
+
 #ifdef ENABLE_CPU_SMP_LOG
 int cpu_smp_do_log = ENABLE_CPU_SMP_LOG;
 
@@ -376,6 +378,8 @@ cpu_smp_switch(int n)
     cpu_smp_save(&cpu_smp_ctx[cpu_smp_current]);
     cpu_smp_load(&cpu_smp_ctx[n]);
     cpu_smp_current = n;
+    /* The block link routine's interrupt test: this processor's IRR. */
+    cpu_lapic_irr_link_mask = 1u << n;
 
     /* The TLB, the fetch cache and the recompiler's translation cache
        follow the outgoing processor's CR3 and segments. */

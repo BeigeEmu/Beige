@@ -19,6 +19,9 @@ extern int ioapic_pic_fallback_allowed(void);
 extern uint8_t ioapic_irq_path_active;
 
 extern uint32_t cpu_lapic_irr_live;
+/* Beige: the running processor's bit of cpu_lapic_irr_live, for the block
+   link routine (cpu_smp.c sets it at each switch). */
+extern uint32_t cpu_lapic_irr_link_mask;
 extern int      cpu_lapic_highest_deliverable_irr_index(uint8_t lapic_index, int started);
 extern uint8_t  cpu_lapic_extint_live[];
 extern int      cpu_smp_current; /* cpu_smp.c */

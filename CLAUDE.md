@@ -805,7 +805,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   thread: each processor's state is a context swapped into the globals between 5 us turns
   (`exec386_dynarec_turn()` / `exec386_dynarec_ap_turns()`); the BSP's turn moves time, an AP's runs
   in the same stretch with time frozen (`cpu_smp_ap_turn`: no TSC or timer movement), TLB flushed at
-  each switch, block linking off. RESET/board INIT reset the AP to wait for a STARTUP IPI; INIT and
+  each switch. Block linking stays on with two processors on x86-64 hosts (elsewhere off): the link
+  routine tests the running processor's IRR bit (`cpu_lapic_irr_link_mask`, set at each switch), and
+  an AP's turn puts back the TSC its linked blocks moved; Linux with both CPUs busy ran 13% faster,
+  Windows 2000 the same. Longer turns (20-100 us) gained little: the limit is the one host thread. RESET/board INIT reset the AP to wait for a STARTUP IPI; INIT and
   STARTUP IPIs reach it through `lapic_delivery.c`; the current local APIC is the running processor;
   an AP takes only its own APIC's interrupts; the 8259 is the BSP's. With two processors the
   BIOS's MP table stays as built. Verified on the P65UP5 C-P6ND with two Pentium Pro 200s: its BIOS
