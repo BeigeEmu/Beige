@@ -27,6 +27,7 @@
 #include <beige/beige.h>
 #include <beige/version.h>
 #include "cpu.h"
+#include "cpu_smp.h"
 #include "x86_ops.h"
 #include "x86.h"
 #include "x86seg_common.h"
@@ -84,19 +85,41 @@ uint32_t biosaddr;
 uint32_t pccache;
 uint8_t *pccache2;
 
-int        readlnext[2];
-int        readlookup[512];
 uintptr_t  old_rl2;
-int        writelnext;
-int        writelookup[256];
-/* Slots filled since the last flush; the rings restart at 0 after a flush. */
-static int readl_used[2];
-static int writel_used;
 
-/* The lookup tables. */
-page_t *page_lookup[1048576] = { 0 };
-uintptr_t readlookup2[2097152] = { 0 };
-uintptr_t writelookup2[1048576] = { 0 };
+/* Beige: each processor's TLB (Info\MTTCG plan, phase 2): its lookup tables
+   (readlookup2, writelookup2, page_lookup: pointers in cpu_state, macros in
+   cpu.h, so C code and the compiled code reach the running processor's)
+   and the rings of the entries filled in them. The BSP's tables are static;
+   an AP's are allocated when it first runs. A switch is a pointer change
+   (mem_tlb_select()). */
+typedef struct mem_tlb_t {
+    uintptr_t *read;       /* readlookup2: 2 << 20 entries, set 1 from 1048576 */
+    uintptr_t *write;      /* writelookup2 */
+    page_t   **page;       /* page_lookup */
+    int        rl[512];    /* readlookup: the read ring, 256 a set */
+    int        rl_next[2]; /* readlnext */
+    int        rl_used[2]; /* readl_used: slots filled since the last flush */
+    int        wl[256];    /* writelookup */
+    int        wl_next;    /* writelnext */
+    int        wl_used;    /* writel_used */
+    uint32_t   gen;        /* mem_tlb_gen when the processor last ran */
+    int        stale;      /* to be emptied before it runs again */
+} mem_tlb_t;
+
+static uintptr_t mem_tlb0_read[2097152];
+static uintptr_t mem_tlb0_write[1048576];
+static page_t   *mem_tlb0_page[1048576];
+
+static mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_page } };
+static mem_tlb_t *mem_tlb               = &mem_tlbs[0]; /* the running processor's */
+
+#define readlookup  (mem_tlb->rl)
+#define readlnext   (mem_tlb->rl_next)
+#define readl_used  (mem_tlb->rl_used)
+#define writelookup (mem_tlb->wl)
+#define writelnext  (mem_tlb->wl_next)
+#define writel_used (mem_tlb->wl_used)
 
 
 uint32_t mem_logical_addr;
@@ -107,8 +130,6 @@ int readlnum  = 0;
 int writelnum = 0;
 int cachesize = 256;
 
-uint32_t get_phys_virt;
-uint32_t get_phys_phys;
 
 int mem_a20_key     = 0;
 int mem_a20_alt     = 0;
@@ -185,41 +206,54 @@ mem_addr_is_ram(uint32_t addr)
            (mapping == &ram_mid_mapping2) || (mapping == &ram_remapped_mapping);
 }
 
+/* Beige: one processor's TLB emptied whole, tables and rings. */
+static void
+mem_tlb_reset(mem_tlb_t *t)
+{
+    memset(t->page, 0x00, (1 << 20) * sizeof(page_t *));
+    memset(t->read, 0xff, (2 << 20) * sizeof(uintptr_t));
+    memset(t->write, 0xff, (1 << 20) * sizeof(uintptr_t));
+    for (uint16_t c = 0; c < 512; c++) {
+        t->rl[c] = 0xffffffff;
+        if (c < 256)
+            t->wl[c] = 0xffffffff;
+    }
+    t->rl_next[0] = t->rl_next[1] = 0;
+    t->rl_used[0] = t->rl_used[1] = 0;
+    t->wl_next = t->wl_used = 0;
+    t->stale   = 0;
+}
+
+/* Beige: the running processor's tables in cpu_state, where the C code's
+   macros (cpu.h) and the compiled code find them. */
+static void
+mem_tlb_point(void)
+{
+    cpu_state._readlookup2  = mem_tlb->read;
+    cpu_state._writelookup2 = mem_tlb->write;
+    cpu_state._page_lookup  = mem_tlb->page;
+}
+
 void
 resetreadlookup(void)
 {
     mem_tlb_gen++;
-    /* Initialize the page lookup table. */
-    memset(page_lookup, 0x00, (1 << 20) * sizeof(page_t *));
-
-    /* Initialize the tables for lower (<= 1024K) RAM. */
-    for (uint16_t c = 0; c < 512; c++) {
-        readlookup[c]  = 0xffffffff;
-
-        if (c < 256)
-            writelookup[c] = 0xffffffff;
+    /* Every processor's TLB: an AP's tables, once allocated, too. */
+    for (int n = 0; n < CPU_SMP_MAX; n++) {
+        if (mem_tlbs[n].read != NULL)
+            mem_tlb_reset(&mem_tlbs[n]);
     }
+    mem_tlb_point();
 
-    /* Initialize the tables for high (> 1024K) RAM. */
-    memset(readlookup2, 0xff, (2 << 20) * sizeof(uintptr_t));
-
-    memset(writelookup2, 0xff, (1 << 20) * sizeof(uintptr_t));
-
-    readlnext[0]  = 0;
-    readlnext[1]  = 0;
-    writelnext    = 0;
-    readl_used[0] = 0;
-    readl_used[1] = 0;
-    writel_used   = 0;
     pccache       = 0xffffffff;
     high_page     = 0;
 }
 
 /* Beige: bumped by every invalidation of TLB entries (the flushes,
-   mem_flush_write_page(), resetreadlookup()), so a processor's TLB saved at
-   a switch (mem_tlb_save()) is put back only if nothing was invalidated
-   since. Filling entries (addreadlookup(), addwritelookup()) does not bump
-   it: that only evicts the running processor's own. */
+   mem_flush_write_page(), resetreadlookup()), so a processor's TLB is kept
+   at a switch (mem_tlb_select()) only if nothing was invalidated since it
+   last ran. Filling entries (addreadlookup(), addwritelookup()) does not
+   bump it: that only evicts the running processor's own. */
 uint32_t mem_tlb_gen;
 
 static void
@@ -266,86 +300,51 @@ flush_write_lookup(void)
     mem_tlb_gen++;
 }
 
-/* Beige: the running processor's TLB into t, leaving the tables empty, at a
-   switch to another processor (cpu_smp.c). One pass: each entry is read and
-   cleared together, in the half of readlookup2 its set fills (set 1, at
-   1048576 up, is is_compare's). */
+/* Beige: processor n's TLB becomes the running one, at a switch
+   (cpu_smp.c, after its cpu_state is in place). The outgoing processor's
+   tables are left as they are: every invalidation made while it ran was
+   made in them, so they are current as of mem_tlb_gen. The incoming one's
+   are emptied if anything invalidated entries since it last ran
+   (mem_tlb_gen moved: a flush or a page written to that holds code, by the
+   other processor) or it was reset; its tables are allocated the first time
+   it runs. */
 void
-mem_tlb_save(mem_tlb_t *t)
+mem_tlb_select(int n)
 {
-    t->gen = mem_tlb_gen;
-    for (int set = 0; set < 2; set++) {
-        const uint32_t off = set ? 1048576 : 0;
+    mem_tlb_t *t = &mem_tlbs[n];
 
-        t->rused[set] = readl_used[set];
-        t->rnext[set] = readlnext[set];
-        for (int c = set << 8; c < ((set << 8) + readl_used[set]); c++) {
-            const int e = readlookup[c];
-
-            t->ridx[c] = e;
-            if (e != (int) 0xffffffff) {
-                t->rval[c][0]            = readlookup2[off | e];
-                readlookup2[off | e]     = LOOKUP_INV;
-                readlookup[c]            = 0xffffffff;
-            }
-        }
-        readl_used[set] = 0;
-        readlnext[set]  = 0;
+    mem_tlb->gen = mem_tlb_gen;
+    if (t->read == NULL) {
+        t->read  = (uintptr_t *) malloc((2 << 20) * sizeof(uintptr_t));
+        t->write = (uintptr_t *) malloc((1 << 20) * sizeof(uintptr_t));
+        t->page  = (page_t **) malloc((1 << 20) * sizeof(page_t *));
+        if ((t->read == NULL) || (t->write == NULL) || (t->page == NULL))
+            fatal("mem_tlb_select: no memory for processor %i's TLB\n", n);
+        mem_tlb_reset(t);
+        t->gen = mem_tlb_gen;
     }
-    t->wused = writel_used;
-    t->wnext = writelnext;
-    for (int c = 0; c < writel_used; c++) {
-        const int e = writelookup[c];
-
-        t->widx[c] = e;
-        if (e != (int) 0xffffffff) {
-            t->wval[c]      = writelookup2[e];
-            t->wpage[c]     = page_lookup[e];
-            writelookup2[e] = LOOKUP_INV;
-            page_lookup[e]  = NULL;
-            writelookup[c]  = 0xffffffff;
-        }
+    mem_tlb = t;
+    mem_tlb_point();
+    if (t->stale || (t->gen != mem_tlb_gen)) {
+        clear_read_lookup();
+        clear_write_lookup();
+        t->stale = 0;
+        t->gen   = mem_tlb_gen;
     }
-    writel_used = 0;
-    writelnext  = 0;
-    t->valid    = 1;
 }
 
-/* Beige: a TLB mem_tlb_save() took back into the (empty) tables, unless an
-   invalidation since makes it stale; then the processor starts empty, as
-   after a flush. */
+/* Beige: processor n's TLB is emptied before it next runs (a reset of the
+   processor, the end of a machine). */
 void
-mem_tlb_load(mem_tlb_t *t)
+mem_tlb_invalidate(int n)
 {
-    if (!t->valid || (t->gen != mem_tlb_gen)) {
-        t->valid = 0;
-        return;
-    }
-    for (int set = 0; set < 2; set++) {
-        const uint32_t off = set ? 1048576 : 0;
+    mem_tlb_t *t = &mem_tlbs[n];
 
-        readl_used[set] = t->rused[set];
-        readlnext[set]  = t->rnext[set];
-        for (int c = set << 8; c < ((set << 8) + t->rused[set]); c++) {
-            const int e = t->ridx[c];
-
-            readlookup[c] = e;
-            if (e != (int) 0xffffffff)
-                readlookup2[off | e] = t->rval[c][0];
-        }
-    }
-    writel_used = t->wused;
-    writelnext  = t->wnext;
-    for (int c = 0; c < t->wused; c++) {
-        const int e = t->widx[c];
-
-        writelookup[c] = e;
-        if (e != (int) 0xffffffff) {
-            writelookup2[e] = t->wval[c];
-            page_lookup[e]  = t->wpage[c];
-        }
-    }
-    t->valid = 0;
+    if (t == mem_tlb) {
+        clear_read_lookup();
+        clear_write_lookup();
+    } else
+        t->stale = 1;
 }
 
 void
@@ -3519,7 +3518,12 @@ mem_reset(void)
     pages_sz = m;
     pages    = (page_t *) calloc(m, sizeof(page_t));
 
-    memset(page_lookup, 0x00, (1 << 20) * sizeof(page_t *));
+    /* Every processor's page_lookup pointed into the old pages. */
+    for (int n = 0; n < CPU_SMP_MAX; n++) {
+        if (mem_tlbs[n].page != NULL)
+            memset(mem_tlbs[n].page, 0x00, (1 << 20) * sizeof(page_t *));
+    }
+    mem_tlb_gen++;
 
     byte_dirty_mask = calloc(1, ((size_t) mem_size * 1024) / 8);
 

@@ -597,14 +597,12 @@ host_x86_MOV64_REG_BASE_INDEX_SHIFT(codeblock_t *block, int dst_reg, int base_re
   one load relative to RBP when the table is in reach, else its address in
   tmp_reg first*/
 void
-host_x86_MOV64_REG_TABLE_INDEX(codeblock_t *block, int dst_reg, int tmp_reg, void *table, int index_reg)
+host_x86_MOV64_REG_TABLE_INDEX(codeblock_t *block, int dst_reg, int tmp_reg, void *table_ptr, int index_reg)
 {
-    if (x86_in_cpu_state(table))
-        emit_mem(block, 0, 1, 0, 1, 0x8b, dst_reg, REG_RBP, index_reg, 3, x86_state_disp(table), DISP_32, 0, 0); /*MOV dst_reg, Q[RBP + index_reg * 8 + offset]*/
-    else {
-        host_x86_MOV64_REG_ADDR(block, tmp_reg, table);
-        host_x86_MOV64_REG_BASE_INDEX_SHIFT(block, dst_reg, tmp_reg, index_reg, 3);
-    }
+    /*table_ptr is where the table's address is (a TLB table's pointer in
+      cpu_state: each processor has its own); tmp_reg is clobbered*/
+    host_x86_MOV64_REG_ABS(block, tmp_reg, table_ptr);                         /*MOV tmp_reg, [table_ptr]*/
+    host_x86_MOV64_REG_BASE_INDEX_SHIFT(block, dst_reg, tmp_reg, index_reg, 3); /*MOV dst_reg, Q[tmp_reg + index_reg * 8]*/
 }
 /*reg = p, from RBP when p is in reach*/
 void
