@@ -816,13 +816,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `sector-patch.py` for the files Setup stripped of lock prefixes, else STOP c0000249). Socket 7:
   the P65UP5 C-P55T2D's BIOS reports two Pentium MMX 200s and Windows 2000 runs both at 100%; the
   second P54C/P55C reports CPUID type 10b (dual processor, `cpu_p5_dual_type()`); the 60/66 MHz P5
-  and the OverDrives are not offered. Not yet: SMI# to both processors (it goes to whichever runs),
-  MSR 2Ah agent IDs, the 54TDP's dual BIOS 1.51 (not in the ROM set). Linux: Tiny Core 15 (6.6
+  and the OverDrives are not offered. SMI#: the board's (chipset, APM, ACPI: `smi_raise()`) reaches every running
+  processor, an SMI IPI or LVT SMI only its target (`cpu_smp_smi_to()`); INIT keeps an AP's SMBASE
+  (only RESET sets 30000h), so the BIOS's POST relocation (the P65UP5 BIOSes: CPU 1 to B0000h)
+  survives the OS starting it. Not yet: NMI IPIs to an AP (they go to the BSP), MSR 2Ah agent IDs,
+  the 54TDP's dual BIOS 1.51 (not in the ROM set; The Retro Web has it). Linux: Tiny Core 15 (6.6
   kernel) brings up both CPUs from the MP table and keeps both busy (local timer, reschedule and
   call-function IPIs on each); its "[Firmware Bug]: CPU1: APIC id mismatch" is the P6's: CPUID 1's
   EBX is reserved, 0, on it. A halted AP with nothing in its local APIC skips its turn (no switch,
-  no TLB flush). BEIGE_SMP_STATS logs each AP's turns every 2 s, and every 5 s of host time both
-  processors' positions and how many blocks the recompiler made.
+  no TLB flush). BEIGE_SMP_STATS logs each AP's turns every 2 s, every 5 s of host time both
+  processors' positions and how many blocks the recompiler made, and each processor's SMM entries.
 - Recompiler block lookup (2026-11-04): `codeblock_tree_find()` matches the linear address too.
   Blocks of one physical address and CS base but different linear addresses (a shared library
   placed elsewhere in another process) share a tree key; the walk stopped at the first and missed

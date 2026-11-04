@@ -30,6 +30,7 @@
 #include "x86seg.h"
 #include "386_common.h"
 #include "x86_flags.h"
+#include "cpu_smp.h"
 #include <beige/plat_unused.h>
 
 #ifdef USE_DYNAREC
@@ -1550,6 +1551,9 @@ enter_smm(int in_hlt)
     if (!is_am486 && !is_pentium && !is_k5 && !is_k6 && !is_p6 && !is_cxsmm && !is386ex)
         return;
 
+    if (cpu_smp_count > 1)
+        cpu_smp_smm_entered(smbase);
+
     if (smm_rsm_restart) {
         cpu_state.pc++;
         in_hlt          = 1;
@@ -2703,7 +2707,11 @@ cpu_nmi_raise_core(int apic)
 void
 smi_raise(void)
 {
-    cpu_smi_raise_direct();
+    /* Beige: with two processors, the line reaches both (cpu_smp.c). */
+    if (cpu_smp_count > 1)
+        cpu_smp_smi_board();
+    else
+        cpu_smi_raise_direct();
 }
 
 /* Public NMI wrapper gives IOAPIC LINT1 first claim before legacy NMI line. */
