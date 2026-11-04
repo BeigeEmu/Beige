@@ -14,9 +14,11 @@
 #    include "386_common.h"
 #    include "codegen.h"
 #    include "codegen_backend.h"
+#    include "codegen_allocator.h"
 #    include "codegen_backend_x86-64_defs.h"
 #    include "codegen_backend_x86-64_ops.h"
 #    include "codegen_backend_x86-64_ops_sse.h"
+#    include "codegen_backend_x86-64_ops_helpers.h"
 #    include "codegen_ir_defs.h"
 
 #    define STACK_ARG0        (0)
@@ -4617,7 +4619,7 @@ codegen_direct_read_double(codeblock_t *block, int host_reg, void *p)
 void
 codegen_direct_read_st_8(codeblock_t *block, int host_reg, void *base, int reg_idx)
 {
-    int offset = (uintptr_t) base - (((uintptr_t) &cpu_state) + 128);
+    int offset = x86_state_disp(base);
 
     host_x86_MOV32_REG_BASE_OFFSET(block, REG_ECX, REG_RSP, IREG_TOP_diff_stack_offset);
     host_x86_ADD32_REG_IMM(block, REG_ECX, reg_idx);
@@ -4627,7 +4629,7 @@ codegen_direct_read_st_8(codeblock_t *block, int host_reg, void *base, int reg_i
 void
 codegen_direct_read_st_64(codeblock_t *block, int host_reg, void *base, int reg_idx)
 {
-    int offset = (uintptr_t) base - (((uintptr_t) &cpu_state) + 128);
+    int offset = x86_state_disp(base);
 
     host_x86_MOV32_REG_BASE_OFFSET(block, REG_ECX, REG_RSP, IREG_TOP_diff_stack_offset);
     host_x86_ADD32_REG_IMM(block, REG_ECX, reg_idx);
@@ -4637,7 +4639,7 @@ codegen_direct_read_st_64(codeblock_t *block, int host_reg, void *base, int reg_
 void
 codegen_direct_read_st_double(codeblock_t *block, int host_reg, void *base, int reg_idx)
 {
-    int offset = (uintptr_t) base - (((uintptr_t) &cpu_state) + 128);
+    int offset = x86_state_disp(base);
 
     host_x86_MOV32_REG_BASE_OFFSET(block, REG_ECX, REG_RSP, IREG_TOP_diff_stack_offset);
     host_x86_ADD32_REG_IMM(block, REG_ECX, reg_idx);
@@ -4678,7 +4680,7 @@ codegen_direct_write_double(codeblock_t *block, void *p, int host_reg)
 void
 codegen_direct_write_st_8(codeblock_t *block, void *base, int reg_idx, int host_reg)
 {
-    int offset = (uintptr_t) base - (((uintptr_t) &cpu_state) + 128);
+    int offset = x86_state_disp(base);
 
     host_x86_MOV32_REG_BASE_OFFSET(block, REG_ECX, REG_RSP, IREG_TOP_diff_stack_offset);
     host_x86_ADD32_REG_IMM(block, REG_ECX, reg_idx);
@@ -4688,7 +4690,7 @@ codegen_direct_write_st_8(codeblock_t *block, void *base, int reg_idx, int host_
 void
 codegen_direct_write_st_64(codeblock_t *block, void *base, int reg_idx, int host_reg)
 {
-    int offset = (uintptr_t) base - (((uintptr_t) &cpu_state) + 128);
+    int offset = x86_state_disp(base);
 
     host_x86_MOV32_REG_BASE_OFFSET(block, REG_ECX, REG_RSP, IREG_TOP_diff_stack_offset);
     host_x86_ADD32_REG_IMM(block, REG_ECX, reg_idx);
@@ -4698,7 +4700,7 @@ codegen_direct_write_st_64(codeblock_t *block, void *base, int reg_idx, int host
 void
 codegen_direct_write_st_double(codeblock_t *block, void *base, int reg_idx, int host_reg)
 {
-    int offset = (uintptr_t) base - (((uintptr_t) &cpu_state) + 128);
+    int offset = x86_state_disp(base);
 
     host_x86_MOV32_REG_BASE_OFFSET(block, REG_ECX, REG_RSP, IREG_TOP_diff_stack_offset);
     host_x86_ADD32_REG_IMM(block, REG_ECX, reg_idx);

@@ -79,4 +79,8 @@ bool codegen_allocator_can_branch_imm26(const uint8_t *src_insn_addr, const void
 
 extern int codegen_allocator_usage;
 
+/*The code memory's bounds (codegen_allocator_init())*/
+extern uint8_t *codegen_code_start;
+extern uint8_t *codegen_code_end;
+
 #endif

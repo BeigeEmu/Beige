@@ -97,6 +97,59 @@ int codegen_allocator_usage = 0;
 #    define CODEGEN_ALLOCATOR_MAX_POOL_BYTES (2ull * 1024 * 1024 * 1024)
 #endif
 
+uint8_t *codegen_code_start = NULL;
+uint8_t *codegen_code_end   = NULL;
+
+#if defined(__amd64__) || defined(_M_X64)
+/* Beige (MTTCG): the x86-64 backend reaches the executable's globals
+   RIP-relative, [RBP + disp] being only for the running processor's
+   cpu_state, so the code memory goes within +/- 2 GB of the executable's data:
+   tried below cpu_state first (where Windows leaves room under the image),
+   then above, 64 MB apart. NULL if nothing in reach was free. */
+static uint8_t *
+codegen_mmap_near(size_t size, uint8_t *large)
+{
+    const intptr_t anchor = (intptr_t) &cpu_state;
+    const intptr_t step   = 64 << 20;
+    const intptr_t reach  = 0x60000000; /*1.5 GB: room for the image itself*/
+
+    for (int pass = 0; pass < 2; pass++) {
+        for (intptr_t d = step; d + (intptr_t) size <= reach; d += step) {
+            intptr_t base = pass ? ((anchor + d) & ~(step - 1)) : ((anchor - d - (intptr_t) size) & ~(step - 1));
+            void    *p    = NULL;
+
+            if (base <= 0)
+                continue;
+#    if defined(_WIN32)
+            const size_t lp = GetLargePageMinimum();
+            if (lp && !(base & (intptr_t) (lp - 1))) {
+                p = VirtualAlloc((void *) base, (size + lp - 1) & ~(lp - 1), MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES, PAGE_EXECUTE_READWRITE);
+                if (p) {
+                    *large = 1;
+                    return p;
+                }
+            }
+            p = VirtualAlloc((void *) base, size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+            if (p)
+                return p;
+#    elif defined(__unix__) || defined(__APPLE__) || defined(__HAIKU__)
+            p = mmap((void *) base, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE, -1, 0);
+            if (p == MAP_FAILED)
+                continue;
+            if ((intptr_t) p == base) {
+#        ifdef MADV_HUGEPAGE
+                *large = !madvise(p, size, MADV_HUGEPAGE);
+#        endif
+                return p;
+            }
+            munmap(p, size); /*placed elsewhere: only a hint*/
+#    endif
+        }
+    }
+    return NULL;
+}
+#endif
+
 void
 codegen_allocator_init(void)
 {
@@ -104,7 +157,19 @@ codegen_allocator_init(void)
                     "MEM_BLOCK_NR * MEM_BLOCK_SIZE exceeds this architecture's direct-branch range");
 
     uint8_t large = 0;
+#if defined(__amd64__) || defined(_M_X64)
+    /*BEIGE_CODEGEN_FAR=1 tests the fallback: code memory wherever the OS puts it*/
+    mem_block_alloc = getenv("BEIGE_CODEGEN_FAR") ? NULL : codegen_mmap_near(MEM_BLOCK_NR * MEM_BLOCK_SIZE, &large);
+    if (!mem_block_alloc) {
+        pclog("Recompiled code memory is out of reach of the executable: its globals go through a register\n");
+        mem_block_alloc = plat_mmap(MEM_BLOCK_NR * MEM_BLOCK_SIZE, 1, &large);
+    }
+#else
     mem_block_alloc = plat_mmap(MEM_BLOCK_NR * MEM_BLOCK_SIZE, 1, &large);
+#endif
+    codegen_code_start = mem_block_alloc;
+    codegen_code_end   = mem_block_alloc + (size_t) MEM_BLOCK_NR * MEM_BLOCK_SIZE;
+    pclog("Recompiled code memory at %p-%p, cpu_state at %p\n", (void *) codegen_code_start, (void *) codegen_code_end, (void *) &cpu_state);
 
     if (large)
         pclog("Allocated %u bytes of large pages of recompiled code memory\n", MEM_BLOCK_NR * MEM_BLOCK_SIZE);

@@ -251,6 +251,104 @@ emit_abs32(codeblock_t *block, uint8_t prefix, int w, int is_byte, int op_len, u
              NO_BASE, NO_INDEX, 0, (int32_t) addr, DISP_32, imm_len, imm);
 }
 
+/* Beige (MTTCG): how compiled code reaches a host address. RBP points 128
+   bytes into the running processor's cpu_state, so [RBP + disp] is for
+   cpu_state alone: each processor will have its own, and code is shared. Any
+   other global of the executable is reached RIP-relative (the code memory is
+   allocated within reach of it, codegen_allocator_init()); anything else
+   (the heap) needs the address in a register, which the caller does when
+   emit_global() returns 0. */
+static inline int
+x86_in_cpu_state(const void *p)
+{
+    return ((uintptr_t) p - (uintptr_t) &cpu_state) < sizeof(cpu_state);
+}
+
+/*[RBP + disp] of a cpu_state field; fatal for anything else*/
+static inline int32_t
+x86_state_disp(const void *p)
+{
+    if (!x86_in_cpu_state(p))
+        fatal("x86-64 codegen: %p is not in cpu_state\n", p);
+    return (int32_t) ((uintptr_t) p - (uintptr_t) &cpu_state) - 128;
+}
+
+/*p is in reach of a RIP-relative disp32 from anywhere in the code memory*/
+static inline int
+x86_rip_reachable(const void *p)
+{
+    const int64_t lo = (int64_t) ((intptr_t) p - (intptr_t) codegen_code_start);
+    const int64_t hi = (int64_t) ((intptr_t) p - (intptr_t) codegen_code_end);
+
+    return (lo > -0x7fff0000LL) && (lo < 0x7fff0000LL) && (hi > -0x7fff0000LL) && (hi < 0x7fff0000LL);
+}
+
+/*op [RIP + disp32] = p; the displacement counts from the end of the
+  instruction, immediate included, once emit_head() has placed it*/
+static inline void
+emit_rip(codeblock_t *block, uint8_t prefix, int w, int is_byte, int op_len, uint32_t op, int reg,
+         const void *p, int imm_len, uint32_t imm)
+{
+    uint8_t rex = rex_prefix(w, reg, 0, 0);
+    int64_t disp;
+
+    if (is_byte)
+        check_byte_reg(rex, reg);
+    emit_head(block, prefix, rex, op_len, op, 1 + 4 + imm_len);
+    codegen_addbyte(block, ((reg & 7) << 3) | 5);
+    disp = (int64_t) ((intptr_t) p - (intptr_t) &block_write_data[block_pos + 4 + imm_len]);
+    if (disp != (int32_t) disp)
+        fatal("x86-64 codegen: %p out of RIP-relative reach\n", p);
+    codegen_addlong(block, (uint32_t) (int32_t) disp);
+    emit_imm(block, imm_len, imm);
+}
+
+/*op [p] without a register: [RBP + disp] in cpu_state, else RIP-relative.
+  0 when neither reaches p.*/
+static inline int
+emit_global(codeblock_t *block, uint8_t prefix, int w, int is_byte, int op_len, uint32_t op, int reg,
+            const void *p, int imm_len, uint32_t imm)
+{
+    if (x86_in_cpu_state(p)) {
+        emit_mem(block, prefix, w, is_byte, op_len, op, reg, REG_RBP, NO_INDEX, 0,
+                 (int32_t) ((uintptr_t) p - (uintptr_t) &cpu_state) - 128, DISP_AUTO, imm_len, imm);
+        return 1;
+    }
+    if (x86_rip_reachable(p)) {
+        emit_rip(block, prefix, w, is_byte, op_len, op, reg, p, imm_len, imm);
+        return 1;
+    }
+    return 0;
+}
+
+/*op [p] where emit_global() could not reach p: a 32-bit absolute address
+  below 4 GB, else the address in R9 (R10 when R9 is the operand). For a
+  global of the executable (within 2 GB of cpu_state), which the code memory
+  is only out of reach of when its placement failed, R9 is saved and put back
+  around it: code that holds R9 across a global's access, as the store
+  routines do with page->mem, had those in reach of RBP before. The heap
+  (RAM) clobbers R9, as it always did.*/
+static inline void
+emit_far(codeblock_t *block, uint8_t prefix, int w, int is_byte, int op_len, uint32_t op, int reg,
+         const void *p, int imm_len, uint32_t imm)
+{
+    int tmp = (reg == REG_R9) ? REG_R10 : REG_R9;
+
+    if (!((uintptr_t) p >> 32)) {
+        emit_abs32(block, prefix, w, is_byte, op_len, op, reg, (uint32_t) (uintptr_t) p, imm_len, imm);
+        return;
+    }
+    const int64_t exe = (int64_t) ((intptr_t) p - (intptr_t) &cpu_state);
+    const int     save = (exe > -0x7fff0000LL) && (exe < 0x7fff0000LL);
+
+    if (save)
+        host_x86_PUSH(block, tmp);
+    host_x86_MOV64_REG_IMM(block, tmp, (uint64_t) (uintptr_t) p);
+    emit_mem(block, prefix, w, is_byte, op_len, op, reg, tmp, NO_INDEX, 0, 0, DISP_AUTO, imm_len, imm);
+    if (save)
+        host_x86_POP(block, tmp);
+}
+
 /*Opcode with the register in its low three bits (MOV reg, imm).*/
 static inline void
 emit_opreg(codeblock_t *block, uint8_t prefix, int w, int is_byte, uint8_t op, int reg, int imm_len, uint32_t imm)
