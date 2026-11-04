@@ -30,6 +30,7 @@
 #include <beige/pci.h>
 #include <beige/plat_unused.h>
 #include "cpu.h"
+#include "cpu_smp.h"
 #include "apic_platform.h"
 #include "ioapic_82093aa.h"
 #include "lapic.h"
@@ -1592,6 +1593,13 @@ ioapic_init(UNUSED(const device_t *info))
          !device_get_config_int("disable_apic") &&
          !machine_get_config_int("disable_apic") &&
          cpu_apic_model_capable());
+    /* Beige: two processors find each other through their local APICs,
+       so with two (cpu_smp.c) they are there whatever the board's
+       one-processor default. Without this the 54TDP's BIOS 1.51 saw no
+       APIC, never started the second processor and left the MP table's
+       address 0. */
+    if (cpu_smp_count > 1)
+        dev->uniprocessor_apic = 1;
     dev->post_trigger = (local & IOAPIC_POST_TRIGGER_AMI) ? 0x00 : 0xff;
     dev->is_esc       = !!(local & IOAPIC_VARIANT_ESC);
     dev->lapic_only   = !!(local & IOAPIC_VARIANT_NONE);

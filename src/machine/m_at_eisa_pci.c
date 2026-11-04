@@ -58,6 +58,42 @@
 
 static const device_config_t at_54tdp_config[] = {
     // clang-format off
+    /* Beige: AIR built the same AMI BIOS twice, 1.03 for one processor
+       and 1.51 for two (POST IDs ...-1MW_10_AIR54TDP and
+       ...-1MW_15_AIR54TDP, both dated 07/15/95). AIR's download page gives
+       1.51 for PCB revisions 1.1 and 1.2. 1.03 stays the default, so a
+       saved machine keeps the BIOS it had. */
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "54tdp103",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "AMIBIOS 1.03 (one processor)",
+                .internal_name = "54tdp103",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 131072,
+                .files         = { "roms/machines/54tdp/54tdp103.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 1.51 (dual processor)",
+                .internal_name = "54tdp151",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 131072,
+                .files         = { "roms/machines/54tdp/54tdp151.rom", "" }
+            },
+            { .files_no = 0 }
+        }
+    },
     /* Whether a machine that has never had the configuration utility run
        on it starts with an empty but well formed EISA store, the way one
        off a factory line does, or with nothing at all, the way one whose
@@ -95,13 +131,18 @@ const device_t at_54tdp_device = {
 int
 machine_at_54tdp_init(const machine_t *model)
 {
-    int ret;
+    int         ret = 0;
+    const char *fn;
 
-    /* Two builds of the same BIOS exist: 1.03 for one processor and 1.51
-       for two. This machine is the uniprocessor one, so it gets 1.03;
-       nothing here would know what to do with the second socket. */
-    ret = bios_load_linear("roms/machines/54tdp/54tdp103.rom",
-                           0x000e0000, 131072, 0);
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    /* Beige: 1.03 for one processor, 1.51 for two (the config above). */
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000e0000, 131072, 0);
+    device_context_restore();
 
     if (bios_only || !ret)
         return ret;
