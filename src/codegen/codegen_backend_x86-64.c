@@ -151,7 +151,7 @@ build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule)
     */
     host_x86_MOV32_REG_REG(block, REG_ECX, REG_ESI);
     host_x86_SHR32_IMM(block, REG_ESI, 12);
-    host_x86_MOV64_REG_IMM(block, REG_RDI, (uint64_t) (uintptr_t) readlookup2);
+    host_x86_MOV64_REG_ABS(block, REG_RDI, &readlookup2); /*the running processor's table*/
     host_x86_MOV64_REG_BASE_INDEX_SHIFT(block, REG_RSI, REG_RDI, REG_RSI, 3);
     if (ea_rule) {
         host_x86_MOV32_REG_REG(block, REG_EDI, REG_ECX);
@@ -270,7 +270,7 @@ build_store_tracked(codeblock_t *block, int size, uint32_t **to_c)
     /*RSI = page*/
     host_x86_MOV32_REG_REG(block, REG_ESI, REG_EDI);
     host_x86_SHR32_IMM(block, REG_ESI, 12);
-    host_x86_MOV64_REG_IMM(block, REG_R8, (uint64_t) (uintptr_t) page_lookup);
+    host_x86_MOV64_REG_ABS(block, REG_R8, &page_lookup);
     host_x86_MOV64_REG_BASE_INDEX_SHIFT(block, REG_RSI, REG_R8, REG_RSI, 3);
     host_x86_CMP64_REG_IMM(block, REG_RSI, 0);
     to_c[nr_to_c++] = host_x86_JZ_long(block);
@@ -400,7 +400,7 @@ build_store_routine(codeblock_t *block, int size, int is_float)
     */
     host_x86_MOV32_REG_REG(block, REG_EDI, REG_ESI);
     host_x86_SHR32_IMM(block, REG_ESI, 12);
-    host_x86_MOV64_REG_IMM(block, REG_R8, (uint64_t) (uintptr_t) writelookup2);
+    host_x86_MOV64_REG_ABS(block, REG_R8, &writelookup2);
     host_x86_MOV64_REG_BASE_INDEX_SHIFT(block, REG_RSI, REG_R8, REG_RSI, 3);
     if (size != 1) {
         host_x86_TEST32_REG_IMM(block, REG_EDI, size - 1);
@@ -937,13 +937,13 @@ rx_step_offset(codeblock_t *block, int off_reg, int delta_reg, int a32)
 /*host = lookup[lin >> 12] + lin for the linear address in lin_reg (RSI or
   RDI), branching to the slow path when the entry is -1. Uses ECX and RDX.*/
 static void
-rx_lookup(codeblock_t *block, int lin_reg, uintptr_t *lookup, int32_t **slow, int *nr_slow)
+rx_lookup(codeblock_t *block, int lin_reg, uintptr_t **lookup, int32_t **slow, int *nr_slow)
 {
     static const uint8_t load[4] = { 0x48, 0x8b, 0x14, 0xca }; /*MOV RDX, [RDX + RCX*8]*/
 
     rx_rr(block, 0, 0, 0x89, lin_reg, REG_RCX);
     rx_shift_ri(block, 5, REG_RCX, 12);
-    rx_mov_ri64(block, REG_RDX, (uint64_t) (uintptr_t) lookup);
+    rx_rm(block, 0, 1, 0x8b, REG_RDX, REG_RBP, rx_state(lookup)); /*the running processor's table*/
     rx_bytes(block, load, 4);
     rx_alu_ri(block, 1, 7, REG_RDX, 0xffffffff);
     slow[(*nr_slow)++] = rx_jcc(block, RX_CC_Z);
@@ -1118,8 +1118,8 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*ele
 
     /*Direct lookups for both pages, RSI and RDI become host pointers*/
     if (!is_stos)
-        rx_lookup(block, REG_RSI, readlookup2, slow, &nr_slow);
-    rx_lookup(block, REG_RDI, writelookup2, slow, &nr_slow);
+        rx_lookup(block, REG_RSI, &readlookup2, slow, &nr_slow);
+    rx_lookup(block, REG_RDI, &writelookup2, slow, &nr_slow);
 
     /*Limit the run to offsets that do not wrap*/
     rx_rr(block, 0, 0, 0x85, RX_STEP, RX_STEP);
@@ -1555,6 +1555,7 @@ build_link_routine(codeblock_t *block)
     rx_rr(block, 0, 0, 0x85, REG_R9, REG_R9);
     no_paging = rx_jcc(block, RX_CC_NS);
     rx_rm(block, 0, 1, 0x8b, REG_RDX, REG_RBX, LINK_SLOT(xlat));
+    rx_rm(block, 0, 1, 0x03, REG_RDX, REG_RBP, rx_state(&readlookup2)); /*the running processor's table*/
     rx_rm(block, 0, 1, 0x8b, REG_RDX, REG_RDX, 0);
     rx_rm(block, 0, 1, 0x3b, REG_RDX, REG_RBX, LINK_SLOT(xlat_val));
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
@@ -1591,7 +1592,7 @@ build_link_routine(codeblock_t *block)
     no_paging_2 = rx_jcc(block, RX_CC_NS);
     rx_rr(block, 0, 0, 0x89, REG_RCX, REG_RDX); /*MOV EDX, ECX*/
     rx_shift_ri(block, 5, REG_RDX, 12);
-    rx_mov_ri64(block, REG_R11, (uint64_t) (uintptr_t) readlookup2);
+    rx_rm(block, 0, 1, 0x8b, REG_R11, REG_RBP, rx_state(&readlookup2));
     rx_bytes(block, load_xlat, 4);
     rx_alu_ri(block, 0, 7, REG_RDX, 0xffffffff);
     miss[nr_miss++] = rx_jcc(block, RX_CC_Z);

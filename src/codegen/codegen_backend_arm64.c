@@ -114,6 +114,17 @@ host_reg_def_t codegen_host_fp_reg_list[CODEGEN_HOST_FP_REGS] = {
     { REG_V15, 0}
 };
 
+/*X<reg> = the running processor's TLB table, from its pointer in cpu_state
+  (readlookup2, writelookup2, page_lookup: mem.c, mem_tlb_select())*/
+_Static_assert(!(offsetof(cpu_state_t, _readlookup2) & 7) && !(offsetof(cpu_state_t, _writelookup2) & 7)
+                   && !(offsetof(cpu_state_t, _page_lookup) & 7) && (offsetof(cpu_state_t, _page_lookup) < 32768),
+               "the TLB table pointers are loaded with LDR X, [cpu_state, #imm]");
+static void
+tlb_table(codeblock_t *block, int reg, void *table_ptr)
+{
+    host_arm64_LDR_IMM_X(block, reg, REG_CPUSTATE, (int) ((uintptr_t) table_ptr - (uintptr_t) &cpu_state));
+}
+
 /*ea_rule: take the direct load whenever the address is at most 0xffc into
   its page, aligned or not, as the interpreter's eal_r path does; readmemwl
   and readmemll charge timing_misaligned only on the slow path.*/
@@ -141,7 +152,7 @@ build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule)
     */
     codegen_alloc(block, 80);
     host_arm64_MOV_REG_LSR(block, REG_W1, REG_W0, 12);
-    host_arm64_MOVX_IMM(block, REG_X2, (uint64_t) readlookup2);
+    tlb_table(block, REG_X2, &readlookup2);
     host_arm64_LDRX_REG_LSL3(block, REG_X1, REG_X2, REG_X1);
     if (ea_rule) {
         host_arm64_AND_IMM(block, REG_W2, REG_W0, 0xfff);
@@ -230,7 +241,7 @@ build_store_tracked(codeblock_t *block, int size, uint32_t **to_c)
 
     /*X4 = page*/
     host_arm64_MOV_REG_LSR(block, REG_W2, REG_W0, 12);
-    host_arm64_MOVX_IMM(block, REG_X3, (uint64_t) page_lookup);
+    tlb_table(block, REG_X3, &page_lookup);
     host_arm64_LDRX_REG_LSL3(block, REG_X4, REG_X3, REG_X2);
     host_arm64_CMPX_IMM(block, REG_X4, 0);
     to_c[nr_to_c++] = host_arm64_BEQ_(block);
@@ -343,7 +354,7 @@ build_store_routine(codeblock_t *block, int size, int is_float)
     */
     codegen_alloc(block, 80);
     host_arm64_MOV_REG_LSR(block, REG_W2, REG_W0, 12);
-    host_arm64_MOVX_IMM(block, REG_X3, (uint64_t) writelookup2);
+    tlb_table(block, REG_X3, &writelookup2);
     host_arm64_LDRX_REG_LSL3(block, REG_X2, REG_X3, REG_X2);
     if (size != 1) {
         host_arm64_TST_IMM(block, REG_W0, size - 1);
@@ -751,8 +762,8 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*ele
 
     /*Lookup tables, and the value to store*/
     if (!is_stos)
-        host_arm64_MOVX_IMM(block, REP_RL, (uint64_t) readlookup2);
-    host_arm64_MOVX_IMM(block, REP_WL, (uint64_t) writelookup2);
+        tlb_table(block, REP_RL, &readlookup2);
+    tlb_table(block, REP_WL, &writelookup2);
     if (is_stos) {
         if (size == 1) {
             host_arm64_LDRB_IMM_W(block, REG_W11, REG_CPUSTATE, rep_state_offset(&AL));
@@ -1038,7 +1049,7 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*ele
 static const void *const link_globals[] = {
     &cpu_events, &cpu_settings, &nmi, &nmi_enable, &nmi_mask, &pic, &cpu_cur_status, &tsc, &cpu_state._tsc_old, &cpu_state._cycles_old,
     &timer_target, &get_phys_virt, &get_phys_phys, &oldcs, &oldcpl, &cpu_fetch_device, &rammask,
-    readlookup2, &ram, &ioapic_irq_path_active, &cpu_lapic_irr_live, cpu_lapic_extint_live
+    &ram, &ioapic_irq_path_active, &cpu_lapic_irr_live, cpu_lapic_extint_live
 };
 static int link_adrp;
 
@@ -1425,7 +1436,8 @@ build_link_routine(codeblock_t *block)
     host_arm64_short_branch_set_offset(uncached, &block_write_data[block_pos]);
     no_paging = host_arm64_TBZ_SHORT_(block, REG_W9, 31);
     host_arm64_LDP_IMM_X(block, REG_X10, REG_X13, REG_X1, LINK_SLOT(xlat));
-    host_arm64_LDR_IMM_X(block, REG_X10, REG_X10, 0);
+    tlb_table(block, REG_X16, &readlookup2);
+    host_arm64_LDR_REG_X(block, REG_X10, REG_X16, REG_X10); /*the entry, by its offset*/
     host_arm64_CMPX_REG(block, REG_X10, REG_X13);
     miss[nr_miss++] = host_arm64_BNE_SHORT_(block);
     host_arm64_B(block, xlat_done);
@@ -1460,7 +1472,7 @@ build_link_routine(codeblock_t *block)
     host_arm64_short_branch_set_offset(byte_mask, &block_write_data[block_pos]);
     host_arm64_LDR_IMM_W(block, REG_W13, REG_X1, LINK_SLOT(cr0_bits));
     no_paging_2 = host_arm64_TBZ_SHORT_(block, REG_W13, 31);
-    link_addr_exact(block, REG_X13, readlookup2);
+    tlb_table(block, REG_X13, &readlookup2);
     host_arm64_UBFX(block, REG_W16, REG_W10, 12, 20);
     host_arm64_LDRX_REG_LSL3(block, REG_X13, REG_X13, REG_X16);
     host_arm64_CMN_IMM(block, REG_W13, 1);

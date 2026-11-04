@@ -492,6 +492,11 @@ typedef struct {
        translated and its physical page */
     uint32_t     _get_phys_virt;
     uint32_t     _get_phys_phys;
+    /* The processor's TLB tables (mem.c, mem_tlb_select()): readlookup2,
+       writelookup2 and page_lookup */
+    uintptr_t       *_readlookup2;
+    uintptr_t       *_writelookup2;
+    struct page_t  **_page_lookup;
 } cpu_state_t;
 
 #define in_smm   cpu_state._in_smm
@@ -510,6 +515,9 @@ typedef struct {
 #define cpu_lapic_irr_link_mask cpu_state._irr_link_mask
 #define get_phys_virt           cpu_state._get_phys_virt
 #define get_phys_phys           cpu_state._get_phys_phys
+#define readlookup2             cpu_state._readlookup2
+#define writelookup2            cpu_state._writelookup2
+#define page_lookup             cpu_state._page_lookup
 
 /*The cpu_state.flags below must match in both cpu_cur_status and block->status for a block
   to be valid*/

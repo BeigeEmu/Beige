@@ -382,7 +382,7 @@ void
 codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
 {
     const uint32_t       virt     = cs + cpu_state.pc;
-    uintptr_t           *xlat     = NULL;
+    uintptr_t            xlat     = 0;
     uintptr_t            xlat_val = 0;
     codegen_link_slot_t *slot;
 
@@ -392,11 +392,12 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     if (codeblock_hash[HASH(phys)] != get_block_nr(block))
         return;
     if (cr0 >> 31) {
-        /*The routine can only redo the translation from readlookup2.*/
-        xlat = &readlookup2[virt >> 12];
-        if ((int) *xlat == -1)
+        /*The routine can only redo the translation from readlookup2: the
+          running processor's, so the slot keeps the entry's offset in it*/
+        xlat     = (uintptr_t) (virt >> 12) * sizeof(uintptr_t);
+        xlat_val = readlookup2[virt >> 12];
+        if ((int) xlat_val == -1)
             return;
-        xlat_val = *xlat;
     }
     /*phys may have come from get_phys()'s one-entry cache, which can be
       stale. Only fill if a fresh translation gives the same page.*/

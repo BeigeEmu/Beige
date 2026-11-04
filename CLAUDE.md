@@ -804,11 +804,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   cpu_count = 2` (Settings > Machine > Processors; recompiler on). Both run in turns on the emulation
   thread: each processor's state is a context swapped into the globals between 5 us turns
   (`exec386_dynarec_turn()` / `exec386_dynarec_ap_turns()`); the BSP's turn moves time, an AP's runs
-  in the same stretch with time frozen (`cpu_smp_ap_turn`: no TSC or timer movement). Each processor keeps
-  its own TLB: a switch saves the outgoing one's entries (`mem_tlb_save()`) and puts the incoming one's
-  back (`mem_tlb_load()`), unless `mem_tlb_gen` moved since (every flush, `mem_flush_write_page()` and
-  `resetreadlookup()` bump it; filling entries does not), when it starts empty. A new invalidation path
-  in `mem.c` must bump it too. Per-processor state the compiled code reaches lives in `cpu_state` (MTTCG
+  in the same stretch with time frozen (`cpu_smp_ap_turn`: no TSC or timer movement). Each processor has
+  its own TLB tables (MTTCG phase 2, `mem_tlb_t` in `mem.c`): `readlookup2`, `writelookup2` and
+  `page_lookup` are macros onto pointers in `cpu_state` (so no local or member may be called that), the
+  rings static to `mem.c` behind `mem_tlb`; an AP's tables are allocated when it first runs. A switch
+  points them at the incoming processor's (`mem_tlb_select()`), emptied first if `mem_tlb_gen` moved
+  since it last ran (every flush, `mem_flush_write_page()` and `resetreadlookup()` bump it; filling
+  entries does not). A new invalidation path in `mem.c` must bump it too, and one that must reach
+  every processor at once (as `resetreadlookup()` and `mem_reset()` do) walks `mem_tlbs[]`. Generated
+  code never holds a table's address: the backends load the pointer from `cpu_state` (x86-64
+  `MOV64_REG_TABLE_INDEX`/`MOV64_REG_ABS`, arm64 `tlb_table()`), and a link slot keeps its
+  `readlookup2` entry as an offset (`xlat`). Per-processor state the compiled code reaches lives in `cpu_state` (MTTCG
   phase 1): `cpu_events` (whole: the arm64 link routine loads it as two pairs of words), `cpu_cur_status`,
   `oldcs`, `oldcpl`, `nmi`, `nmi_enable`, `cpu_fetch_device`, `cpu_lapic_irr_link_mask`, `get_phys_virt`/`get_phys_phys`
   (get_phys()'s cache) as macros onto `cpu_state._*` (so no local or member may be called that), and `cpu_state._cycles_old`/`_tsc_old` named in

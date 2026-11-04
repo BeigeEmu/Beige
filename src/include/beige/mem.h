@@ -253,12 +253,7 @@ extern uint8_t *rom;
 extern uint32_t biosmask;
 extern uint32_t biosaddr;
 
-extern int        readlookup[512];
 extern uintptr_t  old_rl2;
-extern int        readlnext[2];
-extern int        writelookup[256];
-
-extern int        writelnext;
 extern uint32_t   ram_mapped_addr[64];
 extern uint8_t    page_ff[4096];
 
@@ -273,10 +268,9 @@ extern uint32_t mem_logical_addr;
 
 extern page_t  *pages;
 
-/* The lookup tables. */
-extern page_t *page_lookup[1048576];
-extern uintptr_t readlookup2[2097152];
-extern uintptr_t writelookup2[1048576];
+/* The lookup tables, readlookup2, writelookup2 and page_lookup, are the
+   running processor's: pointers in cpu_state, reached through macros in
+   cpu.h (mem.c, mem_tlb_select()). */
 
 /* get_phys_virt and get_phys_phys, get_phys()'s cache, are in cpu_state
    (cpu.h). */
@@ -466,24 +460,10 @@ extern void mem_write_ramw_page(uint32_t addr, uint16_t val, page_t *page);
 extern void mem_write_raml_page(uint32_t addr, uint32_t val, page_t *page);
 extern void mem_flush_write_page(uint32_t addr, uint32_t virt);
 
-/* Beige: one processor's TLB entries, kept while another runs (cpu_smp.c). */
-typedef struct mem_tlb_t {
-    uint32_t  gen;
-    int       valid;
-    int       rused[2];
-    int       rnext[2];
-    int       ridx[512];
-    uintptr_t rval[512][1];
-    int       wused;
-    int       wnext;
-    int       widx[256];
-    uintptr_t wval[256];
-    page_t   *wpage[256];
-} mem_tlb_t;
-
+/* Beige: each processor's TLB, switched at a switch of processors (cpu_smp.c). */
 extern uint32_t mem_tlb_gen;
-extern void     mem_tlb_save(mem_tlb_t *t);
-extern void     mem_tlb_load(mem_tlb_t *t);
+extern void     mem_tlb_select(int n);
+extern void     mem_tlb_invalidate(int n);
 
 extern void mem_reset_page_blocks(void);
 

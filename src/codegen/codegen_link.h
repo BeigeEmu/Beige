@@ -32,7 +32,7 @@ typedef struct codegen_link_slot_t {
     uint32_t     virt;        /*exit_cs + exit_pc*/
     uint32_t     phys_page;   /*get_phys(virt) & ~0xfff*/
     uint32_t     rammask;     /*rammask, compared when paging is off*/
-    uintptr_t   *xlat;        /*&readlookup2[virt >> 12], compared when paging is on*/
+    uintptr_t    xlat;        /*(virt >> 12) * 8, the entry's offset in readlookup2, compared when paging is on*/
     uintptr_t    xlat_val;    /*readlookup2[virt >> 12], never (int)-1*/
     uint8_t    **mem_exec;    /*&_mem_exec[phys >> MEM_GRANULARITY_BITS]*/
     uint32_t    *hash;        /*&codeblock_hash[HASH(phys)]*/

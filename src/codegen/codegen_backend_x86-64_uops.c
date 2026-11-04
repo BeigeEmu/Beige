@@ -1856,7 +1856,7 @@ codegen_mem_load(codeblock_t *block, uop_t *uop, int kind, int dest_reg, void *r
 
     host_x86_MOV32_REG_REG(block, REG_ECX, REG_ESI);
     host_x86_SHR32_IMM(block, REG_ESI, 12);
-    host_x86_MOV64_REG_TABLE_INDEX(block, REG_RSI, REG_RDI, readlookup2, REG_RSI);
+    host_x86_MOV64_REG_TABLE_INDEX(block, REG_RSI, REG_RDI, &readlookup2, REG_RSI);
     if (mem_access_size(kind) != 1) {
         host_x86_TEST8_REG_IMM(block, REG_ECX, mem_access_size(kind) - 1);
         misaligned_p = host_x86_JNZ_long(block);
@@ -1891,7 +1891,7 @@ codegen_mem_store(codeblock_t *block, uop_t *uop, int kind, void *rout)
 
     host_x86_MOV32_REG_REG(block, REG_EDI, REG_ESI);
     host_x86_SHR32_IMM(block, REG_ESI, 12);
-    host_x86_MOV64_REG_TABLE_INDEX(block, REG_RSI, REG_R8, writelookup2, REG_RSI);
+    host_x86_MOV64_REG_TABLE_INDEX(block, REG_RSI, REG_R8, &writelookup2, REG_RSI);
     if (mem_access_size(kind) != 1) {
         host_x86_TEST8_REG_IMM(block, REG_EDI, mem_access_size(kind) - 1);
         misaligned_p = host_x86_JNZ_long(block);
