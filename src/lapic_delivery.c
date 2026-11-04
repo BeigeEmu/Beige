@@ -16,6 +16,7 @@
 #include "lapic.h"
 #include "lapic_internal.h"
 #include "lapic_policy.h"
+#include "cpu_smp.h"
 
 /* Model-only tie cursor for lowest-priority ICR delivery, not LAPIC register state. */
 static uint8_t lapic_icr_lowest_priority_next;
@@ -560,6 +561,19 @@ lapic_icr_startup_state_write(lapic_state_t *target, uint32_t delivery, uint8_t 
     return LAPIC_STARTUP_ACTION_NONE;
 }
 
+/* Beige: an AP the STARTUP set running (cpu_smp.c). */
+static void
+lapic_startup_mark_running(lapic_state_t *lapic)
+{
+    if (lapic == NULL)
+        return;
+
+    lapic->started       = 1;
+    lapic->wait_for_sipi = 0;
+    lapic->init_asserted = 0;
+    lapic->parked        = 0;
+}
+
 void
 lapic_startup_mark_parked(lapic_state_t *lapic)
 {
@@ -663,11 +677,17 @@ lapic_icr_startup_write(lapic_state_t *lapic, const lapic_target_info_t *targets
 
         action = lapic_icr_startup_state_write(target, delivery, vector);
         if (action == LAPIC_STARTUP_ACTION_INIT) {
+            /* Beige: INIT resets the processor behind it as well, back to
+               waiting for a STARTUP (cpu_smp.c). */
+            if (!target->is_bsp)
+                cpu_smp_init_signal(target_index);
             updated = 1;
         } else if (action == LAPIC_STARTUP_ACTION_SIPI) {
+            /* Beige: a processor that started runs, and takes interrupts
+               like any other: started, not parked. */
             if ((startup_handler != NULL) &&
                 startup_handler(startup_priv, target_index, vector))
-                lapic_startup_mark_parked(target);
+                lapic_startup_mark_running(target);
             updated = 1;
         }
     }

@@ -17,6 +17,7 @@
 #include <beige/mem.h>
 #include <beige/plat_unused.h>
 #include "apic_platform.h"
+#include "cpu_smp.h"
 
 #define APIC_MP_FP_SIGNATURE   0x5f504d5f
 #define APIC_MP_PCMP_SIGNATURE 0x504d4350
@@ -142,11 +143,12 @@ apic_platform_set_lapic_policy(apic_platform_t *platform, int uniprocessor_apic)
     platform->uniprocessor_apic = !!uniprocessor_apic;
 }
 
-/* One processor, and its local APIC. */
+/* One local APIC for each processor: one, or two on a board running both
+   its sockets (cpu_smp.c). */
 uint8_t
 apic_platform_requested_lapic_count(UNUSED(apic_platform_t *platform))
 {
-    return APIC_UP_LAPIC_COUNT;
+    return (cpu_smp_count > 1) ? (uint8_t) cpu_smp_count : APIC_UP_LAPIC_COUNT;
 }
 
 void
@@ -170,7 +172,7 @@ apic_platform_lapic_state_load(apic_platform_t *platform,
 {
     /* Load through current machine policy so saved LAPIC IDs/counts stay bounded. */
     return local_apic_state_load(platform->lapic, state,
-                                 APIC_UP_LAPIC_COUNT,
+                                 apic_platform_requested_lapic_count(platform),
                                  apic_platform_reset_lapic_id, platform);
 }
 
@@ -207,11 +209,19 @@ apic_platform_set_external_ioapic(apic_platform_t *platform,
                                    external_eoi);
 }
 
+/* Beige: a STARTUP starts the processor behind the target local APIC
+   (cpu_smp.c); with one processor there is none to start. */
+static int
+apic_platform_startup(UNUSED(void *priv), uint8_t target_index, uint8_t vector)
+{
+    return cpu_smp_startup(target_index, vector);
+}
+
 void
 apic_platform_lapic_icr_write(apic_platform_t *platform, uint32_t val)
 {
-    /* A STARTUP has no processor to start: there is only the one. */
-    local_apic_icr_write(platform->lapic, val, 0, NULL, NULL);
+    local_apic_icr_write(platform->lapic, val, 0,
+                         (cpu_smp_count > 1) ? apic_platform_startup : NULL, NULL);
 }
 
 uint8_t
@@ -472,6 +482,9 @@ apic_platform_mp_fixup_processor_lapic_ids(
 
     /* Compatibility fixups mutate guest MP tables only under UP APIC policy. */
     if (!platform->uniprocessor_apic)
+        return;
+    /* Beige: with two processors the table the BIOS built is the truth. */
+    if (cpu_smp_count > 1)
         return;
 
     if (!apic_platform_bsp_lapic_id(platform, &bsp_id))
@@ -1008,7 +1021,8 @@ apic_platform_mp_table_post(apic_platform_t *platform, uint8_t val,
         apic_platform_log(platform, "IOAPIC: MP table already logged, suppressing repeated POST decode\n");
         *policy->mp_table_skip_logged = 1;
     }
-    if (policy->expose_mp_tables) {
+    /* Beige: two processors need the table that lists them (cpu_smp.c). */
+    if (policy->expose_mp_tables || (cpu_smp_count > 1)) {
         if ((policy->mp_table_skip_logged != NULL) && !*policy->mp_table_skip_logged)
             apic_platform_log(platform, "IOAPIC: Leaving _MP_ [%08x] and PCMP [%08x] tables visible\n", fps, pcmp);
         apic_platform_mp_remember(platform, fps, pcmp);

@@ -23,6 +23,7 @@
 
 #include <beige/beige.h>
 #include "cpu.h"
+#include "cpu_smp.h"
 #include <beige/device.h>
 #include <beige/machine.h>
 #include <beige/nmi.h>
@@ -190,6 +191,11 @@ cpu_apic_feature_enabled(void)
 static uint8_t
 cpu_current_lapic_index(void)
 {
+    /* Beige: with two processors the one whose state is in the globals
+       (cpu_smp.c): every context lives at &cpu_state in turn. */
+    if (cpu_smp_count > 1)
+        return (uint8_t) cpu_smp_current;
+
     /* Only registered CPU contexts map directly; clamped callers use slot 0 fallback. */
     cpu_state_t *current = &cpu_state;
 

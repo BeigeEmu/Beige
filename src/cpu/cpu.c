@@ -29,6 +29,7 @@
 #define HAVE_STDARG_H
 #include <beige/beige.h>
 #include "cpu.h"
+#include "cpu_smp.h"
 #include "x86.h"
 #include "x87_sf.h"
 #include <beige/device.h>
@@ -2138,6 +2139,15 @@ cpu_set(void)
         cpu_exec = execx86;
     mmx_init();
     gdbstub_cpu_init();
+
+    /* Beige: one processor or two (cpu_smp.c), before the board's devices
+       (the APIC sizes itself by it). Two need the recompiler's loop. */
+    cpu_smp_close();
+    cpu_smp_config();
+    if ((cpu_smp_count > 1) && (cpu_exec != exec386_dynarec)) {
+        always_log("CPU: a second processor needs the dynamic recompiler on; running one\n");
+        cpu_smp_count = 1;
+    }
 }
 
 /* The P54C or P55C, the Pentiums with an INIT pin and an on-chip APIC. */

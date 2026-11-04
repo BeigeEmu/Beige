@@ -19538,7 +19538,7 @@ const machine_t machines[] = {
             .max_multi   = 3.5
         },
         .bus_flags = MACHINE_PCIE | MACHINE_BUS_PS2,
-        .flags     = MACHINE_SCSI | MACHINE_APIC,
+        .flags     = MACHINE_SCSI | MACHINE_APIC | MACHINE_DUAL,
         .ram       = {
             .min  = 2048,
             .max  = 786432,
@@ -19635,7 +19635,7 @@ const machine_t machines[] = {
             .max_multi   = 3.5
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB, /* Machine has AMB */
-        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_APIC,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_APIC | MACHINE_DUAL,
         .ram       = {
             .min  = 4096,
             .max  = 524288,
@@ -23391,7 +23391,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB, /* Machine has AMB */
-        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_APIC,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_APIC | MACHINE_DUAL,
         .ram       = {
             .min  = 8192,
             .max  = 1048576,
@@ -23984,7 +23984,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_APIC,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_APIC | MACHINE_DUAL,
         .ram       = {
             .min  = 8192,
             .max  = 1048576,
@@ -24130,7 +24130,7 @@ const machine_t machines[] = {
             .max_multi   = 5.0
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_SOUND, /* Beige: internal sound, the Yamaha YMF711-S (OPL3-SA2); its YMF704C-S (OPL4-ML) wavetable is not yet implemented */
+        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_SOUND | MACHINE_DUAL, /* Beige: internal sound, the Yamaha YMF711-S (OPL3-SA2); its YMF704C-S (OPL4-ML) wavetable is not yet implemented */
         .ram       = {
             .min  = 40960, /* temporary higher limit set due to a DRB(?) issue that prevents POST with less than this amount */
             .max  = 1048576,
@@ -26517,7 +26517,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB | MACHINE_APIC,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB | MACHINE_APIC | MACHINE_DUAL,
         .ram       = {
             .min  = 16384,
             .max  = 2097152,
