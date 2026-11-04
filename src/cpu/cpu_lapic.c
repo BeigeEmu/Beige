@@ -78,7 +78,7 @@ typedef struct cpu_lapic_context_t {
 } cpu_lapic_context_t;
 
 static cpu_lapic_context_t cpu_lapic_contexts[IOAPIC_STATE_MAX_LAPICS] = {
-    { &cpu_state, 0 }
+    { &cpu_states[0], 0 }
 };
 
 /* Constants below match the CPU-owned mirror format exposed through LAPIC MMIO. */

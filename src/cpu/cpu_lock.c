@@ -93,6 +93,45 @@ codegen_lock_release(void)
     spin_release(&codegen_word);
 }
 
+#ifdef _WIN32
+/* Beige: TLS slot `slot` of every thread's TEB taken for this process
+   (cpu_cur, cpu.h), before any other thread runs: TlsAlloc() hands out the
+   lowest free slot, so the ones below it are taken on the way and given
+   back. 1 when it is ours. */
+int
+cpu_tls_slot_reserve(int slot)
+{
+    DWORD taken[TLS_MINIMUM_AVAILABLE];
+    int   nr  = 0;
+    int   got = 0;
+
+    while (nr < TLS_MINIMUM_AVAILABLE) {
+        const DWORD i = TlsAlloc();
+
+        if (i == TLS_OUT_OF_INDEXES)
+            break;
+        if (i == (DWORD) slot) {
+            got = 1;
+            break;
+        }
+        taken[nr++] = i;
+        if (i > (DWORD) slot)
+            break;
+    }
+    while (nr > 0)
+        TlsFree(taken[--nr]);
+    if (got)
+        TlsSetValue(slot, NULL);
+    return got;
+}
+
+void
+cpu_tls_slot_set(int slot, uintptr_t value)
+{
+    TlsSetValue(slot, (void *) value);
+}
+#endif
+
 /* Once per site: what a processor's turn reached without its lock. */
 void
 cpu_lock_report(int *reported, const char *what, const char *file, int line)

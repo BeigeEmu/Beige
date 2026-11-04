@@ -509,6 +509,49 @@ typedef struct {
     uint8_t  _high_page;        /* a high (> 4 GB) page was detected (mem.c) */
 } cpu_state_t;
 
+#ifndef CPU_TLS /* beige.h's, for a file that includes this one first */
+#    ifdef __cplusplus
+#        define CPU_TLS thread_local
+#    else
+#        define CPU_TLS _Thread_local
+#    endif
+#endif
+
+/* Beige (MTTCG phase 4): every processor's state, in cpu_states[] (cpu.c).
+   cpu_cur, one per host thread, is the one that thread runs, and cpu_state
+   is *cpu_cur: every thread starts on the BSP's, so code on a thread that
+   runs no processor (the GUI's, which sets the machine up, the
+   automation's, the emulation thread itself) sees the BSP, and an AP's
+   thread sets its own (cpu_cur_set()) to its processor.
+
+   It is read in every function that touches cpu_state, so it must be cheap:
+   on 64-bit Windows with GCC it is one read of a TLS slot of the thread's
+   TEB reserved at startup (cpu_cur_reserve()), holding the processor's
+   offset in cpu_states[] (0, the BSP, in a thread that never set it). The
+   native TLS of MinGW is four dependent loads, which cost the interpreter
+   about 6%. Elsewhere it is a __thread pointer. The value is only set when
+   a thread starts running a processor: the compiler may keep it in a
+   register across a call. */
+extern cpu_state_t cpu_states[];
+extern void        cpu_cur_reserve(void);
+extern void        cpu_cur_set(int n);
+#if defined(_WIN64) && defined(__GNUC__)
+#    define CPU_CUR_TEB_SLOT 63 /* TEB TlsSlots[63], at gs:0x1480 + 63 * 8 */
+static inline cpu_state_t *
+cpu_cur_get(void)
+{
+    uintptr_t off;
+
+    __asm__("movq %%gs:%c1, %0" : "=r"(off) : "i"(0x1480 + CPU_CUR_TEB_SLOT * 8));
+    return (cpu_state_t *) ((uint8_t *) cpu_states + off);
+}
+#    define cpu_cur (cpu_cur_get())
+#else
+extern CPU_TLS cpu_state_t *cpu_cur_tls;
+#    define cpu_cur cpu_cur_tls
+#endif
+#define cpu_state (*cpu_cur)
+
 #define in_smm   cpu_state._in_smm
 #define smi_line cpu_state._smi_line
 
@@ -619,8 +662,7 @@ COMPILE_TIME_ASSERT(sizeof(cpu_state_t) <= 128)
 #define cpu_mod cpu_state.rm_data.rm_mod_reg.mod
 #define cpu_reg cpu_state.rm_data.rm_mod_reg.reg
 
-/* Global variables. */
-extern cpu_state_t cpu_state;
+/* Global variables. cpu_state is above, with its type. */
 
 extern const cpu_family_t         cpu_families[];
 extern cpu_family_t              *cpu_f;

@@ -107,8 +107,40 @@ cpu_p5_dual_type(void)
    operation on 486 and later CPUs enabled. */
 #define CPUID_DE (cpu_debug_regs_486 ? (1 << 2) : 0)
 
-/* Make sure this is as low as possible. */
-cpu_state_t cpu_state;
+/* Beige: every processor's state; cpu_state is *cpu_cur (cpu.h). */
+cpu_state_t cpu_states[CPU_SMP_MAX] __attribute__((aligned(64)));
+#if defined(_WIN64) && defined(__GNUC__)
+/* TEB slot CPU_CUR_TEB_SLOT for cpu_cur, taken before any other thread runs
+   (cpu_lock.c, which has windows.h). */
+extern int  cpu_tls_slot_reserve(int slot);
+extern void cpu_tls_slot_set(int slot, uintptr_t value);
+
+void
+cpu_cur_reserve(void)
+{
+    if (!cpu_tls_slot_reserve(CPU_CUR_TEB_SLOT))
+        fatal("CPU: TLS slot %i is not free for the processor pointer\n", CPU_CUR_TEB_SLOT);
+}
+
+void
+cpu_cur_set(int n)
+{
+    cpu_tls_slot_set(CPU_CUR_TEB_SLOT, (uintptr_t) n * sizeof(cpu_state_t));
+}
+#else
+CPU_TLS cpu_state_t *cpu_cur_tls = &cpu_states[0];
+
+void
+cpu_cur_reserve(void)
+{
+}
+
+void
+cpu_cur_set(int n)
+{
+    cpu_cur_tls = &cpu_states[n];
+}
+#endif
 fpu_state_t fpu_state;
 
 /* Place this immediately after. */

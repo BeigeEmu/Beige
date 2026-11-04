@@ -918,6 +918,9 @@ pc_init(int argc, char *argv[])
     int lang_init = 0;
 
     /* Grab the executable's full path. */
+    /* Beige: the processor pointer's TLS slot, before any other thread (cpu.h). */
+    cpu_cur_reserve();
+
     plat_get_exe_name(exe_path, sizeof(exe_path) - 1);
     p  = path_get_filename(exe_path);
     *p = '\0';

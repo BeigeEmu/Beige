@@ -92,6 +92,15 @@
 #define AS_FLOAT(x)  (*((float *) &(x)))
 #define AS_DOUBLE(x) (*((double *) &(x)))
 
+/* Beige (MTTCG): one copy per host thread (Info\MTTCG plan, phase 4). */
+#ifndef CPU_TLS
+#    ifdef __cplusplus
+#        define CPU_TLS thread_local
+#    else
+#        define CPU_TLS _Thread_local
+#    endif
+#endif
+
 #if defined(__GNUC__) || defined(__clang__)
 #    define UNLIKELY(x) __builtin_expect(!!(x), 0)
 #    define LIKELY(x)   __builtin_expect(!!(x), 1)

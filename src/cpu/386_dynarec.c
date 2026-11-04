@@ -16,6 +16,7 @@
 #include <beige/beige.h>
 #include "cpu.h"
 #include <beige/cpu_lock.h>
+#include <beige/thread.h>
 #include "cpu_smp.h"
 #include "x86.h"
 #include "x86_ops.h"
@@ -1384,12 +1385,121 @@ exec386_dynarec_ap_wakeable(int n)
    (ran cycles), in the same stretch of time (cpu_smp.c). */
 extern pc_timer_t *timer_head; /* timer.c */
 
+/* AP n's turn, ran cycles long, in the stretch of time the BSP's just
+   covered: on the emulation thread, or on AP n's own host thread. */
+__attribute__((always_inline)) static inline void
+exec386_dynarec_ap_turn(int n, int32_t ran, const int dbg)
+{
+    uint64_t frozen;
+
+    cpu_smp_switch(n);
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+    /* A link is from the block the running processor left last. */
+    link_from = NULL;
+#    endif
+    cpu_smp_ap_turn   = 1;
+    cpu_smp_turn_ints = 0;
+    frozen            = tsc;
+    /* No timer runs in an AP's turn, so none is due in it: with the
+       next timer's time in timer_target, the block link routine missed
+       at every exit once the AP's TSC passed it. A timer set during the
+       turn puts its own time there (timer_enable), as before. */
+    timer_target      = frozen + (1ULL << 62);
+    cycles += ran;
+    (void) exec386_dynarec_turn_unlocked(dbg);
+    tsc             = frozen;
+    timer_target    = timer_head ? timer_head->ts_integer : 0;
+    cpu_smp_ap_turn = 0;
+    cpu_smp_turn_done(n, cpu_halted, cpu_smp_turn_ints);
+    cpu_smp_switch(0);
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+    link_from = NULL;
+#    endif
+}
+
+/* Beige (MTTCG phase 4, step 4a): BEIGE_SMP_THREADS=1 runs each AP's turns
+   on a host thread of its own, still strictly in turns with the BSP: the
+   emulation thread hands its turn over (smp_pass()) and waits for it back
+   (smp_await()), the big lock let go meanwhile, so the AP's I/O takes it for
+   real. The AP's thread makes the same switch a turn makes on one thread
+   (cpu_state and the per-processor globals copied in and out), so nothing
+   the processors share changes yet; what it tries is the handover, the
+   locks and the host's per-thread state. A waiting thread spins for a
+   while, then sleeps on its event, the passer waking it. */
+static int      smp_threads = -1;
+static int      smp_baton;                    /* the thread to run: 0 the emulation thread's, n AP n's */
+static int      smp_sleeping[CPU_SMP_MAX];
+static event_t *smp_wake[CPU_SMP_MAX];
+static int32_t  smp_job_ran;
+static int      smp_job_dbg;
+
+static void
+smp_pass(int to)
+{
+    __atomic_store_n(&smp_baton, to, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&smp_sleeping[to], __ATOMIC_SEQ_CST))
+        thread_set_event(smp_wake[to]);
+}
+
+static void
+smp_await(int me)
+{
+    int spins = 0;
+
+    while (__atomic_load_n(&smp_baton, __ATOMIC_ACQUIRE) != me) {
+        if (++spins < 20000) {
+#    if defined(__x86_64__) || defined(__i386__)
+            __builtin_ia32_pause();
+#    endif
+            continue;
+        }
+        __atomic_store_n(&smp_sleeping[me], 1, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&smp_baton, __ATOMIC_SEQ_CST) != me)
+            (void) thread_wait_event(smp_wake[me], 1);
+        __atomic_store_n(&smp_sleeping[me], 0, __ATOMIC_SEQ_CST);
+    }
+}
+
+static void
+smp_ap_thread(void *priv)
+{
+    const int n = (int) (intptr_t) priv;
+
+    for (;;) {
+        smp_await(n);
+        if (smp_job_dbg)
+            exec386_dynarec_ap_turn(n, smp_job_ran, 1);
+        else
+            exec386_dynarec_ap_turn(n, smp_job_ran, 0);
+        smp_pass(0);
+    }
+}
+
+static int
+smp_threads_on(void)
+{
+    if (smp_threads < 0) {
+        smp_threads = (getenv("BEIGE_SMP_THREADS") != NULL) && (atoi(getenv("BEIGE_SMP_THREADS")) > 0);
+        if (smp_threads) {
+            char name[16];
+
+            smp_wake[0] = thread_create_event();
+            for (int n = 1; n < CPU_SMP_MAX; n++) {
+                smp_wake[n] = thread_create_event();
+                snprintf(name, sizeof(name), "cpu%i", n);
+                (void) thread_create_named(smp_ap_thread, (void *) (intptr_t) n, name);
+            }
+            always_log("CPU: each AP runs on a host thread of its own, in turns (BEIGE_SMP_THREADS)\n");
+        }
+    }
+    return smp_threads;
+}
+
 __attribute__((always_inline)) static inline void
 exec386_dynarec_ap_turns(int32_t ran, const int dbg)
 {
     for (int n = 1; n < cpu_smp_count; n++) {
-        uint64_t frozen;
-        int      reset;
+        int reset;
 
         if (cpu_smp_state(n) != CPU_SMP_RUNNING)
             continue;
@@ -1401,29 +1511,16 @@ exec386_dynarec_ap_turns(int32_t ran, const int dbg)
             continue;
         }
 
-        cpu_smp_switch(n);
-#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
-        /* A link is from the block the running processor left last. */
-        link_from = NULL;
-#    endif
-        cpu_smp_ap_turn   = 1;
-        cpu_smp_turn_ints = 0;
-        frozen            = tsc;
-        /* No timer runs in an AP's turn, so none is due in it: with the
-           next timer's time in timer_target, the block link routine missed
-           at every exit once the AP's TSC passed it. A timer set during the
-           turn puts its own time there (timer_enable), as before. */
-        timer_target      = frozen + (1ULL << 62);
-        cycles += ran;
-        (void) exec386_dynarec_turn_unlocked(dbg);
-        tsc             = frozen;
-        timer_target    = timer_head ? timer_head->ts_integer : 0;
-        cpu_smp_ap_turn = 0;
-        cpu_smp_turn_done(n, cpu_halted, cpu_smp_turn_ints);
-        cpu_smp_switch(0);
-#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
-        link_from = NULL;
-#    endif
+        if (UNLIKELY(smp_threads_on())) {
+            const int depth = bql_drop();
+
+            smp_job_ran = ran;
+            smp_job_dbg = dbg;
+            smp_pass(n);
+            smp_await(0);
+            bql_retake(depth);
+        } else
+            exec386_dynarec_ap_turn(n, ran, dbg);
 
         /* A reset the AP's turn raised is the board's. */
         reset = cpu_smp_take_pending_reset();
