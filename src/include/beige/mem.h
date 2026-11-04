@@ -467,6 +467,25 @@ extern void mem_write_ramw_page(uint32_t addr, uint16_t val, page_t *page);
 extern void mem_write_raml_page(uint32_t addr, uint32_t val, page_t *page);
 extern void mem_flush_write_page(uint32_t addr, uint32_t virt);
 
+/* Beige: one processor's TLB entries, kept while another runs (cpu_smp.c). */
+typedef struct mem_tlb_t {
+    uint32_t  gen;
+    int       valid;
+    int       rused[2];
+    int       rnext[2];
+    int       ridx[512];
+    uintptr_t rval[512][1];
+    int       wused;
+    int       wnext;
+    int       widx[256];
+    uintptr_t wval[256];
+    page_t   *wpage[256];
+} mem_tlb_t;
+
+extern uint32_t mem_tlb_gen;
+extern void     mem_tlb_save(mem_tlb_t *t);
+extern void     mem_tlb_load(mem_tlb_t *t);
+
 extern void mem_reset_page_blocks(void);
 
 extern void flushmmucache(void);

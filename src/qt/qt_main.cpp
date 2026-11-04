@@ -100,6 +100,7 @@ extern MainWindow   *main_window;
 extern "C" {
 #include <beige/keyboard.h>
 #include "cpu.h"
+#include "cpu_profile.h"
 #include <beige/timer.h>
 #include <beige/io.h>
 #include <beige/nvr.h>
@@ -477,6 +478,7 @@ main_thread_fn()
     frames                   = 0;
     debt_ns                  = 0;
     is_cpu_thread            = 1;
+    cpu_profile_start(); /* BEIGE_PROFILE (cpu_profile.c) */
     while (!is_quit && cpu_thread_run) {
         /* See if it is time to run a frame of code. */
         const qint64 new_ns = elapsed_timer.nsecsElapsed();
@@ -558,6 +560,7 @@ main_thread_fn()
         }
     }
 
+    cpu_profile_stop();
     cpu_thread_running = false;
     is_quit            = 1;
     for (uint8_t i = 1; i < GFXCARD_MAX; i++) {

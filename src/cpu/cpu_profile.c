@@ -1,0 +1,149 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM PC
+ *          systems and compatibles.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          A sampling profiler for the emulation thread, for development:
+ *          with BEIGE_PROFILE=<file> set, a thread samples the emulation
+ *          thread's instruction pointer every millisecond and writes
+ *          "<address> <count>" lines to <file> at exit, for
+ *          tools/profile-report.py to map to function names. Debuggers can
+ *          not always attach to a running Beige (gdb: error 87), hence this.
+ *          Windows only; elsewhere it does nothing.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cpu_profile.h"
+
+#ifdef _WIN32
+#    define WIN32_LEAN_AND_MEAN
+#    include <windows.h>
+#    include <mmsystem.h>
+
+#    define PROF_SLOTS (1u << 20)
+
+typedef struct prof_slot_t {
+    uint64_t addr;
+    uint32_t count;
+} prof_slot_t;
+
+static prof_slot_t  *prof_table;
+static HANDLE        prof_target;
+static HANDLE        prof_thread;
+static volatile LONG prof_stop;
+static char         *prof_file;
+static uint64_t      prof_samples;
+static uint64_t      prof_lost;
+
+static void
+prof_add(uint64_t addr)
+{
+    uint32_t h = (uint32_t) ((addr * 0x9e3779b97f4a7c15ULL) >> 44) & (PROF_SLOTS - 1);
+
+    for (uint32_t n = 0; n < 64; n++) {
+        prof_slot_t *s = &prof_table[(h + n) & (PROF_SLOTS - 1)];
+
+        if (s->addr == addr) {
+            s->count++;
+            return;
+        }
+        if (!s->addr) {
+            s->addr  = addr;
+            s->count = 1;
+            return;
+        }
+    }
+    prof_lost++;
+}
+
+static DWORD WINAPI
+prof_main(LPVOID arg)
+{
+    CONTEXT ctx;
+
+    (void) arg;
+    timeBeginPeriod(1);
+    while (!prof_stop) {
+        Sleep(1);
+        if (SuspendThread(prof_target) == (DWORD) -1)
+            break;
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.ContextFlags = CONTEXT_CONTROL;
+        if (GetThreadContext(prof_target, &ctx)) {
+#    if defined(_M_X64) || defined(__x86_64__)
+            prof_add(ctx.Rip);
+#    elif defined(_M_ARM64) || defined(__aarch64__)
+            prof_add(ctx.Pc);
+#    endif
+            prof_samples++;
+        }
+        ResumeThread(prof_target);
+    }
+    timeEndPeriod(1);
+    return 0;
+}
+
+static void
+prof_write(void)
+{
+    FILE *f;
+
+    if (prof_thread == NULL)
+        return;
+    InterlockedExchange(&prof_stop, 1);
+    WaitForSingleObject(prof_thread, 1000);
+    prof_thread = NULL;
+
+    f = fopen(prof_file, "w");
+    if (f == NULL)
+        return;
+    fprintf(f, "# samples %llu lost %llu\n", (unsigned long long) prof_samples,
+            (unsigned long long) prof_lost);
+    fprintf(f, "# base %016llx\n", (unsigned long long) (uintptr_t) GetModuleHandleA(NULL));
+    for (uint32_t i = 0; i < PROF_SLOTS; i++) {
+        if (prof_table[i].addr)
+            fprintf(f, "%016llx %u\n", (unsigned long long) prof_table[i].addr, prof_table[i].count);
+    }
+    fclose(f);
+}
+
+void
+cpu_profile_start(void)
+{
+    const char *file = getenv("BEIGE_PROFILE");
+
+    if ((file == NULL) || !*file || (prof_thread != NULL))
+        return;
+    prof_table = calloc(PROF_SLOTS, sizeof(prof_slot_t));
+    prof_file  = strdup(file);
+    if ((prof_table == NULL) || (prof_file == NULL))
+        return;
+    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &prof_target,
+                         THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0))
+        return;
+    prof_thread = CreateThread(NULL, 0, prof_main, NULL, 0, NULL);
+    if (prof_thread != NULL)
+        atexit(prof_write);
+}
+
+void
+cpu_profile_stop(void)
+{
+    prof_write();
+}
+#else
+void
+cpu_profile_start(void)
+{
+}
+
+void
+cpu_profile_stop(void)
+{
+}
+#endif
