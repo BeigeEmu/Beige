@@ -227,6 +227,10 @@ cpu_smp_cpu_type_capable(const cpu_family_t *family, int cpu)
 
     if ((family == NULL) || strcmp(family->manufacturer, "Intel"))
         return 0;
+    /* The 60/66 MHz P5 has no local APIC, and the OverDrives have no dual
+       processor mode. */
+    if (!strcmp(family->internal_name, "pentium_p5") || strstr(family->internal_name, "_od"))
+        return 0;
 
     type = family->cpus[cpu].cpu_type;
     return (type == CPU_PENTIUM) || (type == CPU_PENTIUMMMX) || (type >= CPU_PENTIUMPRO);

@@ -93,6 +93,15 @@ cpu_cpuid_apic_probe_flags(uint32_t edx)
     return edx;
 }
 
+/* A P54C or P55C wired as the second processor of a pair (CPUTYP high) is
+   the "dual processor": CPUID reports its type as 10b in EAX bits 13:12
+   (Pentium Vol. 1, CPUID; AP-485). The primary, and every P6, reports 00b. */
+static uint32_t
+cpu_p5_dual_type(void)
+{
+    return (cpu_smp_count > 1 && cpu_smp_current != 0) ? 0x00002000 : 0;
+}
+
 /* Report the Debugging Extensions CPUID flag only with debug register
    operation on 486 and later CPUs enabled. */
 #define CPUID_DE (cpu_debug_regs_486 ? (1 << 2) : 0)
@@ -2613,6 +2622,8 @@ cpu_CPUID(void)
                     EDX |= CPUID_MCE;
                 if (cpu_s->cpu_type == CPU_PENTIUM)
                     EDX = cpu_cpuid_apic_probe_flags(EDX);
+                if (cpu_s->cpu_type == CPU_PENTIUM)
+                    EAX |= cpu_p5_dual_type();
             } else
                 EAX = EBX = ECX = EDX = 0;
             break;
@@ -2918,6 +2929,7 @@ cpu_CPUID(void)
                 EBX = ECX = 0;
                 EDX       = CPUID_FPU | CPUID_VME | CPUID_DE | CPUID_PSE | CPUID_TSC | CPUID_MSR | CPUID_MCE | CPUID_CMPXCHG8B | CPUID_MMX;
                 EDX       = cpu_cpuid_apic_probe_flags(EDX);
+                EAX |= cpu_p5_dual_type();
             } else
                 EAX = EBX = ECX = EDX = 0;
             break;
