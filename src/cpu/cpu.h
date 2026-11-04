@@ -565,6 +565,7 @@ typedef struct {
     uint32_t    pc_easeg;
     int         pc_fpu_cycles;
     int         pc_reset_deferred;
+    int         pc_reset_deferred_src; /* the SOFT_RESET_* sources of a deferred soft reset */
     int         pc_reset_init;
     uint32_t    pc_abrt_error;
     int         pc_inrecomp;
@@ -749,6 +750,7 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define easeg                   cpu_state.pc_easeg
 #define fpu_cycles              cpu_state.pc_fpu_cycles
 #define reset_deferred          cpu_state.pc_reset_deferred
+#define reset_deferred_src      cpu_state.pc_reset_deferred_src
 #define reset_init              cpu_state.pc_reset_init
 #define abrt_error              cpu_state.pc_abrt_error
 #define inrecomp                cpu_state.pc_inrecomp
@@ -1247,6 +1249,7 @@ extern void refreshread(void);
 extern void refreshread_vx0(void);
 extern void resetreadlookup(void);
 extern void softresetx86(void);
+extern void softresetx86_from(int src);
 extern void x86_reset_deferred(void);
 extern void hardresetx86(void);
 extern void x86_int(int num);
@@ -1313,6 +1316,13 @@ typedef struct {
 
 
 extern int soft_reset_pci;
+
+/* The sources of a soft reset, for a board whose reset logic also resets
+   the 387 on them (soft_reset_387, set by its chipset) */
+#define SOFT_RESET_KBC      0x01 /* the 8042's reset pulse */
+#define SOFT_RESET_SHUTDOWN 0x02 /* a shutdown (triple fault) */
+#define SOFT_RESET_PORT92   0x04 /* port 92h's fast reset */
+extern int soft_reset_387;
 
 extern int reset_on_hlt;
 extern int hlt_reset_pending;

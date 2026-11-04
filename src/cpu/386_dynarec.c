@@ -1557,7 +1557,7 @@ exec386_dynarec_turn(const int dbg)
                         cpu_state.abrt = 0;
                         codegen_lock();
                         bql_lock();
-                        softresetx86();
+                        softresetx86_from(SOFT_RESET_SHUTDOWN);
                         bql_unlock();
                         codegen_unlock();
                         cpu_set_edx();
@@ -2478,7 +2478,7 @@ block_ended:
                         cpu_state.abrt = 0;
                         codegen_lock();
                         bql_lock();
-                        softresetx86();
+                        softresetx86_from(SOFT_RESET_SHUTDOWN);
                         bql_unlock();
                         codegen_unlock();
                         cpu_set_edx();
