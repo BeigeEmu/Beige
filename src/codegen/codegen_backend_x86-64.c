@@ -1540,13 +1540,16 @@ build_link_routine(codeblock_t *block)
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
     rx_patch(rx_jmp(block), nmi_done);
 
-    /*APIC path on: an ExtINT or an IRR vector at local APIC 0 is a miss*/
+    /*APIC path on: an ExtINT at local APIC 0 or an IRR vector at the running
+      processor's local APIC (Beige: cpu_lapic_irr_link_mask, 1 with one
+      processor) is a miss. An AP's ExtINT (LINT0 in virtual wire mode on an
+      AP: no OS does it) waits for the end of its turn*/
     rx_patch(apic_set, rx_here());
     lx_abs(block, 0, 0, 0x0fb6, REG_R9, cpu_lapic_extint_live);
     rx_rr(block, 0, 0, 0x85, REG_R9, REG_R9);
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
     lx_abs(block, 0, 0, 0x8b, REG_R9, &cpu_lapic_irr_live);
-    rx_test_ri(block, REG_R9, 1);
+    lx_abs(block, 0, 0, 0x23, REG_R9, &cpu_lapic_irr_link_mask); /*AND R9D, mask*/
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
     rx_patch(rx_jmp(block), irq_done);
 

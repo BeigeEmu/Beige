@@ -1340,6 +1340,10 @@ exec386_dynarec_ap_turns(int32_t ran, const int dbg)
         }
 
         cpu_smp_switch(n);
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+        /* A link is from the block the running processor left last. */
+        link_from = NULL;
+#    endif
         cpu_smp_ap_turn   = 1;
         cpu_smp_turn_ints = 0;
         frozen            = tsc;
@@ -1349,6 +1353,9 @@ exec386_dynarec_ap_turns(int32_t ran, const int dbg)
         cpu_smp_ap_turn = 0;
         cpu_smp_turn_done(n, cpu_halted, cpu_smp_turn_ints);
         cpu_smp_switch(0);
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+        link_from = NULL;
+#    endif
 
         /* A reset the AP's turn raised is the board's. */
         reset = cpu_smp_take_pending_reset();
