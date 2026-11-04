@@ -36,6 +36,7 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 #include <beige/beige.h>
+#include <beige/plat.h>
 #include "cpu.h"
 #include "x86.h"
 #include "x86seg_common.h"
@@ -281,6 +282,21 @@ cpu_smp_state(int n)
     return cpu_smp_ctx[n].run_state;
 }
 
+/* Whether AP n, switched out, stopped in HLT with no SMI or INIT waiting:
+   its turn would only run HLT again unless its local APIC has an interrupt
+   for it (the caller asks that). */
+int
+cpu_smp_halted(int n)
+{
+    const cpu_smp_ctx_t *c;
+
+    if ((n <= 0) || (n >= cpu_smp_count))
+        return 0;
+
+    c = &cpu_smp_ctx[n];
+    return c->events.halted && !c->events.init && !c->smi_latched;
+}
+
 /* Puts processor n's state in the globals. */
 void
 cpu_smp_switch(int n)
@@ -408,7 +424,10 @@ cpu_smp_reset_from_ap(int hard)
 }
 
 /* BEIGE_SMP_STATS set: every 2 s of emulated time, what each AP did with
-   its turns (the BSP's turns count the time). */
+   its turns (the BSP's turns count the time); and every 5 s of host time
+   where each processor is and how many blocks the recompiler made, which
+   shows where a slow stretch is spent. */
+extern uint64_t codegen_blocks_made;
 static int      cpu_smp_stats = -1;
 static uint64_t cpu_smp_stat_turns[CPU_SMP_MAX];
 static uint64_t cpu_smp_stat_halted[CPU_SMP_MAX];
@@ -428,6 +447,23 @@ cpu_smp_turn_done(int n, int halted, int took_int)
         return;
 
     if (n == 0) {
+        static uint32_t wall_last;
+        static uint64_t wall_blocks;
+
+        if (!(bsp_turns & 4095)) {
+            uint32_t now = plat_get_ticks();
+
+            if (!wall_last)
+                wall_last = now;
+            else if ((now - wall_last) >= 5000) {
+                always_log("CPU: 5 s of host time: CPU 0 at %04X:%08X, CPU 1 at %04X:%08X%s, %llu blocks made\n",
+                           CS, cpu_state.pc, cpu_smp_ctx[1].state.seg_cs.seg, cpu_smp_ctx[1].state.pc,
+                           cpu_smp_ctx[1].events.halted ? " (halted)" : "",
+                           (unsigned long long) (codegen_blocks_made - wall_blocks));
+                wall_last   = now;
+                wall_blocks = codegen_blocks_made;
+            }
+        }
         if (++bsp_turns < 400000)
             return;
         bsp_turns = 0;

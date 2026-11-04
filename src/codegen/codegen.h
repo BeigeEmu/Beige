@@ -135,8 +135,16 @@ get_block_nr(codeblock_t *block)
 }
 
 static inline codeblock_t *
-codeblock_tree_find(uint32_t phys, uint32_t _cs)
+codeblock_tree_find(uint32_t phys, uint32_t _cs, uint32_t pc)
 {
+    /* Beige: blocks of one physical address and CS base can differ in their
+       linear address (a shared library mapped at another place in another
+       process): the key is the same, so codeblock_tree_add() puts each later
+       one to the right, and the walk goes on past a key that matches until
+       the linear address matches too. Stopping at the first, as it did,
+       never found the later ones: every lookup that missed the hash slot
+       compiled the code again -- a few times on one processor, at every
+       turn with two processors alternating between two processes. */
     codeblock_t *block;
     uint64_t     a = _cs | ((uint64_t) phys << 32);
 
@@ -147,7 +155,7 @@ codeblock_tree_find(uint32_t phys, uint32_t _cs)
     while (block) {
         uint64_t block_cmp = block->_cs | ((uint64_t) block->phys << 32);
         if (a == block_cmp) {
-            if (!((block->status ^ cpu_cur_status) & CPU_STATUS_FLAGS) && ((block->status & cpu_cur_status & CPU_STATUS_MASK) == (cpu_cur_status & CPU_STATUS_MASK)))
+            if ((block->pc == pc) && !((block->status ^ cpu_cur_status) & CPU_STATUS_FLAGS) && ((block->status & cpu_cur_status & CPU_STATUS_MASK) == (cpu_cur_status & CPU_STATUS_MASK)))
                 break;
         }
         if (a < block_cmp)

@@ -26,6 +26,9 @@
 #include "codegen_link.h"
 #include "codegen_reg.h"
 
+/*Blocks made since start: BEIGE_SMP_STATS shows the rate (cpu_smp.c).*/
+uint64_t codegen_blocks_made;
+
 uint8_t *block_write_data = NULL;
 
 int      codegen_flat_ds;
@@ -967,6 +970,8 @@ codegen_block_init(uint32_t phys_addr)
 {
     codeblock_t *block;
     page_t      *page = &pages[phys_addr >> 12];
+
+    codegen_blocks_made++;
 
     if (!page->block)
         mem_flush_write_page(phys_addr, cs + cpu_state.pc);
