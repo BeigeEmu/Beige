@@ -122,6 +122,8 @@ int cpu_smp_current   = 0;
 int cpu_smp_ap_turn   = 0;
 
 static cpu_smp_ctx_t cpu_smp_ctx[CPU_SMP_MAX];
+/* Each processor's TLB while another runs (mem_tlb_save()). */
+static mem_tlb_t cpu_smp_tlb[CPU_SMP_MAX];
 /* Every processor's state as RESET leaves it: the BSP's, taken at the end
    of each hard reset, before the BSP runs a single instruction. */
 static cpu_smp_ctx_t cpu_smp_reset_ctx;
@@ -376,14 +378,21 @@ cpu_smp_switch(int n)
 
     was_in_smm = in_smm;
     cpu_smp_save(&cpu_smp_ctx[cpu_smp_current]);
+    /* Each processor keeps its own TLB: the outgoing one's entries are put
+       aside and the incoming one's back, unless anything invalidated TLB
+       entries meanwhile (mem_tlb_gen), when it starts empty. Refilling it
+       at every switch was the largest cost of two processors (page walks,
+       about a tenth of the host time with both busy). */
+    mem_tlb_save(&cpu_smp_tlb[cpu_smp_current]);
     cpu_smp_load(&cpu_smp_ctx[n]);
     cpu_smp_current = n;
     /* The block link routine's interrupt test: this processor's IRR. */
     cpu_lapic_irr_link_mask = 1u << n;
+    mem_tlb_load(&cpu_smp_tlb[n]);
 
-    /* The TLB, the fetch cache and the recompiler's translation cache
-       follow the outgoing processor's CR3 and segments. */
-    flushmmucache();
+    /* The fetch cache and the recompiler's translation cache follow the
+       outgoing processor's CR3 and segments. */
+    flushmmucache_pc();
 
     /* SMRAM is visible to the processor in SMM: one going in while the
        other is out (the BIOS relocating each processor's SMBASE in turn)
@@ -412,6 +421,7 @@ cpu_smp_ap_reset(int n, int hard)
 
     cpu_smp_ctx[n]           = cpu_smp_reset_ctx;
     cpu_smp_ctx[n].run_state = CPU_SMP_WAIT_SIPI;
+    cpu_smp_tlb[n].valid     = 0;
     if (!hard)
         cpu_smp_ctx[n].state._smbase = base;
     cpu_smp_log("CPU: AP %i waits for a STARTUP\n", n);
@@ -582,4 +592,6 @@ cpu_smp_close(void)
 
     cpu_smp_reset_valid   = 0;
     cpu_smp_pending_reset = 0;
+    for (int i = 0; i < CPU_SMP_MAX; i++)
+        cpu_smp_tlb[i].valid = 0;
 }

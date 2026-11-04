@@ -804,13 +804,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   cpu_count = 2` (Settings > Machine > Processors; recompiler on). Both run in turns on the emulation
   thread: each processor's state is a context swapped into the globals between 5 us turns
   (`exec386_dynarec_turn()` / `exec386_dynarec_ap_turns()`); the BSP's turn moves time, an AP's runs
-  in the same stretch with time frozen (`cpu_smp_ap_turn`: no TSC or timer movement), TLB flushed at
-  each switch. Block linking stays on with two processors on x86-64 hosts (elsewhere off): the link
+  in the same stretch with time frozen (`cpu_smp_ap_turn`: no TSC or timer movement). Each processor keeps
+  its own TLB: a switch saves the outgoing one's entries (`mem_tlb_save()`) and puts the incoming one's
+  back (`mem_tlb_load()`), unless `mem_tlb_gen` moved since (every flush, `mem_flush_write_page()` and
+  `resetreadlookup()` bump it; filling entries does not), when it starts empty. A new invalidation path
+  in `mem.c` must bump it too. Block linking stays on with two processors on x86-64 hosts (elsewhere off): the link
   routine tests the running processor's IRR bit (`cpu_lapic_irr_link_mask`, set at each switch), and
   an AP's turn puts back the TSC its linked blocks moved. An AP's turn also lifts `timer_target` out of
   reach (no timer runs in it; put back from `timer_head` after), or every link missed once the AP's TSC
-  passed the next timer. Linux, both CPUs busy, 20 emulated s: 22.6 s wall before, 16.7 s now; one CPU
-  6.3 s. Longer turns (20-100 us) gained little and switches take 4% of host time: the rest is two
+  passed the next timer. Linux, both CPUs busy, 20 emulated s: 22.6 s wall before, 16.7 s with these two,
+  about 14.5 s with the per-CPU TLBs; one CPU 6.3 s. Longer turns (20-100 us) gained little and switches take 4% of host time: the rest is two
   CPUs on one host thread (`Info\MTTCG plan - Beige.md`, threads per CPU, is the next step). RESET/board INIT reset the AP to wait for a STARTUP IPI; INIT and
   STARTUP IPIs reach it through `lapic_delivery.c`; the current local APIC is the running processor;
   an AP takes only its own APIC's interrupts; the 8259 is the BSP's. With two processors the
@@ -839,6 +842,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   EBX is reserved, 0, on it. A halted AP with nothing in its local APIC skips its turn (no switch,
   no TLB flush). BEIGE_SMP_STATS logs each AP's turns every 2 s, every 5 s of host time both
   processors' positions and how many blocks the recompiler made, and each processor's SMM entries.
+- Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
+  emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
+  base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code
+  shows as "outside Beige.exe"). gdb cannot always attach to a running Beige (error 87, notably one
+  started from Python's subprocess), hence this.
 - Recompiler block lookup (2026-11-04): `codeblock_tree_find()` matches the linear address too.
   Blocks of one physical address and CS base but different linear addresses (a shared library
   placed elsewhere in another process) share a tree key; the walk stopped at the first and missed

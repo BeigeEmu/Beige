@@ -189,6 +189,7 @@ mem_addr_is_ram(uint32_t addr)
 void
 resetreadlookup(void)
 {
+    mem_tlb_gen++;
     /* Initialize the page lookup table. */
     memset(page_lookup, 0x00, (1 << 20) * sizeof(page_t *));
 
@@ -215,8 +216,15 @@ resetreadlookup(void)
     high_page     = 0;
 }
 
+/* Beige: bumped by every invalidation of TLB entries (the flushes,
+   mem_flush_write_page(), resetreadlookup()), so a processor's TLB saved at
+   a switch (mem_tlb_save()) is put back only if nothing was invalidated
+   since. Filling entries (addreadlookup(), addwritelookup()) does not bump
+   it: that only evicts the running processor's own. */
+uint32_t mem_tlb_gen;
+
 static void
-flush_read_lookup(void)
+clear_read_lookup(void)
 {
     for (int set = 0; set < 2; set++) {
         for (int c = set << 8; c < ((set << 8) + readl_used[set]); c++) {
@@ -232,7 +240,7 @@ flush_read_lookup(void)
 }
 
 static void
-flush_write_lookup(void)
+clear_write_lookup(void)
 {
     for (int c = 0; c < writel_used; c++) {
         if (writelookup[c] != (int) 0xffffffff) {
@@ -243,6 +251,102 @@ flush_write_lookup(void)
     }
     writel_used = 0;
     writelnext  = 0;
+}
+
+static void
+flush_read_lookup(void)
+{
+    clear_read_lookup();
+    mem_tlb_gen++;
+}
+
+static void
+flush_write_lookup(void)
+{
+    clear_write_lookup();
+    mem_tlb_gen++;
+}
+
+/* Beige: the running processor's TLB into t, leaving the tables empty, at a
+   switch to another processor (cpu_smp.c). One pass: each entry is read and
+   cleared together, in the half of readlookup2 its set fills (set 1, at
+   1048576 up, is is_compare's). */
+void
+mem_tlb_save(mem_tlb_t *t)
+{
+    t->gen = mem_tlb_gen;
+    for (int set = 0; set < 2; set++) {
+        const uint32_t off = set ? 1048576 : 0;
+
+        t->rused[set] = readl_used[set];
+        t->rnext[set] = readlnext[set];
+        for (int c = set << 8; c < ((set << 8) + readl_used[set]); c++) {
+            const int e = readlookup[c];
+
+            t->ridx[c] = e;
+            if (e != (int) 0xffffffff) {
+                t->rval[c][0]            = readlookup2[off | e];
+                readlookup2[off | e]     = LOOKUP_INV;
+                readlookup[c]            = 0xffffffff;
+            }
+        }
+        readl_used[set] = 0;
+        readlnext[set]  = 0;
+    }
+    t->wused = writel_used;
+    t->wnext = writelnext;
+    for (int c = 0; c < writel_used; c++) {
+        const int e = writelookup[c];
+
+        t->widx[c] = e;
+        if (e != (int) 0xffffffff) {
+            t->wval[c]      = writelookup2[e];
+            t->wpage[c]     = page_lookup[e];
+            writelookup2[e] = LOOKUP_INV;
+            page_lookup[e]  = NULL;
+            writelookup[c]  = 0xffffffff;
+        }
+    }
+    writel_used = 0;
+    writelnext  = 0;
+    t->valid    = 1;
+}
+
+/* Beige: a TLB mem_tlb_save() took back into the (empty) tables, unless an
+   invalidation since makes it stale; then the processor starts empty, as
+   after a flush. */
+void
+mem_tlb_load(mem_tlb_t *t)
+{
+    if (!t->valid || (t->gen != mem_tlb_gen)) {
+        t->valid = 0;
+        return;
+    }
+    for (int set = 0; set < 2; set++) {
+        const uint32_t off = set ? 1048576 : 0;
+
+        readl_used[set] = t->rused[set];
+        readlnext[set]  = t->rnext[set];
+        for (int c = set << 8; c < ((set << 8) + t->rused[set]); c++) {
+            const int e = t->ridx[c];
+
+            readlookup[c] = e;
+            if (e != (int) 0xffffffff)
+                readlookup2[off | e] = t->rval[c][0];
+        }
+    }
+    writel_used = t->wused;
+    writelnext  = t->wnext;
+    for (int c = 0; c < t->wused; c++) {
+        const int e = t->widx[c];
+
+        writelookup[c] = e;
+        if (e != (int) 0xffffffff) {
+            writelookup2[e] = t->wval[c];
+            page_lookup[e]  = t->wpage[c];
+        }
+    }
+    t->valid = 0;
 }
 
 void
@@ -294,6 +398,8 @@ mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
     /* Where the page is stored, if not at ram[addr] (remapped RAM). */
     const uint8_t *mem        = ((page_target->mem != NULL) && (page_target->mem != page_ff)) ? page_target->mem : NULL;
 
+    /* Beige: another processor's saved TLB may map the page too. */
+    mem_tlb_gen++;
     for (uint16_t c = 0; c < 256; c++) {
         if (writelookup[c] != (int) 0xffffffff) {
             /* Match every virtual alias of the physical page, not only the
