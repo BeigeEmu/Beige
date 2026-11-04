@@ -15,6 +15,7 @@
 #define HAVE_STDARG_H
 #include <beige/beige.h>
 #include "cpu.h"
+#include "cpu_smp.h"
 #include "x86.h"
 #include "x86_ops.h"
 #include "x86seg_common.h"
@@ -269,6 +270,9 @@ cpu_stpclk_idle(void)
         idle = 1;
 
     cycles -= (int32_t) idle;
+    /* Beige: time does not move in an AP's turn (cpu_smp.c). */
+    if (cpu_smp_ap_turn)
+        return;
     tsc += idle;
     if (!cpu_bus_hung)
         cpu_stpclk_cycles += idle;
@@ -330,6 +334,8 @@ dr_blocks_cache(void)
 
 #ifdef USE_DYNAREC
 int32_t         cycles_main = 0;
+/* Beige: interrupts an AP took in its turn (cpu_smp_turn_done). */
+static int cpu_smp_turn_ints;
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
 /* The block link routine does the loop-top stores itself. */
 int32_t  cycles_old = 0;
@@ -480,6 +486,10 @@ update_tsc(void)
 {
     int      cycdiff;
     uint64_t delta;
+
+    /* Beige: time does not move in an AP's turn (cpu_smp.c). */
+    if (cpu_smp_ap_turn)
+        return;
 
     cycdiff = cycles_old - cycles;
 
@@ -1123,8 +1133,10 @@ exec386_dynarec_dyn(const int dbg)
 
 /* As exec386_dynarec_int_common(): dbg is cpu_debug_regs_486, a constant, and
    the copy without it carries no debug register test per block. */
-__attribute__((always_inline)) static inline void
-exec386_dynarec_common(int32_t cycs, const int dbg)
+/* One processor's turn: blocks until its cycles run out. 1 when the GDB
+   stub asked to stop. */
+__attribute__((always_inline)) static inline int
+exec386_dynarec_turn(const int dbg)
 {
     int      vector;
     int      tempi;
@@ -1133,15 +1145,6 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
     int32_t  oldcyc2;
     uint64_t oldtsc;
     uint64_t delta;
-
-    int32_t cyc_period = cycs / (force_10ms ? 2000 : 200); /*5us*/
-
-    cycles_main += cycs;
-    while (cycles_main > 0) {
-        int32_t cycles_start;
-
-        cycles += cyc_period;
-        cycles_start = cycles;
 
         while (cycles > 0) {
             /* Beige: STPCLK# held (C2/C3), no instruction runs. */
@@ -1233,7 +1236,9 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
                 enter_smm_check(0);
                 if (in_smm != before)
                     cpu_halted = 0;
-            } else if (NMI_TAKEABLE()) {
+            } else if (!cpu_smp_current && NMI_TAKEABLE()) {
+                /* Beige: the NMI pin and LINT1's virtual wire are the
+                   BSP's (cpu_smp.c). */
                 /* Out of a HLT that left pc on itself: "the saved CS:IP (or
                    CS:EIP) value points to the instruction following the HLT
                    instruction" (Pentium Vol. 3, HLT), NMI included. */
@@ -1255,6 +1260,7 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
             } else if ((cpu_state.flags & I_FLAG) && x86_external_interrupt_pending()) {
                 vector = x86_external_interrupt_vector();
                 if (vector != -1) {
+                    cpu_smp_turn_ints++;
                     /* An interrupt that came after the HLT looked: past the
                        HLT, as above. */
                     if (cpu_halted)
@@ -1265,6 +1271,11 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
                     cpu_halted = 0; /* out of HLT, into the handler */
                 }
             }
+
+            /* Beige: an AP's turn runs in the stretch of time the BSP's
+               turn just covered: time stays where it is (cpu_smp.c). */
+            if (UNLIKELY(cpu_smp_ap_turn))
+                continue;
 
             cycdiff = oldcyc - cycles;
             delta   = tsc - oldtsc;
@@ -1286,11 +1297,68 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
 
 #    ifdef USE_GDBSTUB
             if (gdbstub_instruction())
-                return;
+                return 1;
 #    endif
         }
 
-        cycles_main -= (cycles_start - cycles);
+    return 0;
+}
+
+/* Beige: the other processors' turns, each as long as the BSP's was
+   (ran cycles), in the same stretch of time (cpu_smp.c). */
+__attribute__((always_inline)) static inline void
+exec386_dynarec_ap_turns(int32_t ran, const int dbg)
+{
+    for (int n = 1; n < cpu_smp_count; n++) {
+        uint64_t frozen;
+        int      reset;
+
+        if (cpu_smp_state(n) != CPU_SMP_RUNNING)
+            continue;
+
+        cpu_smp_switch(n);
+        cpu_smp_ap_turn   = 1;
+        cpu_smp_turn_ints = 0;
+        frozen            = tsc;
+        cycles += ran;
+        (void) exec386_dynarec_turn(dbg);
+        tsc             = frozen;
+        cpu_smp_ap_turn = 0;
+        cpu_smp_turn_done(n, cpu_halted, cpu_smp_turn_ints);
+        cpu_smp_switch(0);
+
+        /* A reset the AP's turn raised is the board's. */
+        reset = cpu_smp_take_pending_reset();
+        if (reset == 2)
+            resetx86();
+        else if (reset == 1)
+            softresetx86();
+    }
+}
+
+__attribute__((always_inline)) static inline void
+exec386_dynarec_common(int32_t cycs, const int dbg)
+{
+    int32_t cyc_period = cycs / (force_10ms ? 2000 : 200); /*5us*/
+
+    cycles_main += cycs;
+    while (cycles_main > 0) {
+        int32_t cycles_start;
+        int32_t ran;
+
+        cycles += cyc_period;
+        cycles_start = cycles;
+
+        if (exec386_dynarec_turn(dbg))
+            return;
+
+        ran = cycles_start - cycles;
+        cycles_main -= ran;
+
+        if (UNLIKELY(cpu_smp_count > 1)) {
+            cpu_smp_turn_done(0, 0, 0);
+            exec386_dynarec_ap_turns(ran, dbg);
+        }
     }
 }
 

@@ -584,13 +584,17 @@ block_free_list_get(void)
     return block;
 }
 
+extern int cpu_smp_count; /* cpu_smp.c */
+
 void
 codegen_init(void)
 {
     codegen_check_regs();
     codegen_allocator_init();
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
-    codegen_block_link = cpu_dyn_block_link;
+    /* Beige: not with two processors: a linked block keeps time itself
+       (cpu_smp.c freezes it for an AP's turn). */
+    codegen_block_link = cpu_dyn_block_link && (cpu_smp_count < 2);
 #endif
 
     codegen_backend_init();
@@ -634,7 +638,9 @@ codegen_reset(void)
     }
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     codegen_link_reset();
-    codegen_block_link = cpu_dyn_block_link;
+    /* Beige: not with two processors: a linked block keeps time itself
+       (cpu_smp.c freezes it for an AP's turn). */
+    codegen_block_link = cpu_dyn_block_link && (cpu_smp_count < 2);
 #endif
 }
 

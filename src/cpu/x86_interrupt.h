@@ -21,11 +21,31 @@ extern uint8_t ioapic_irq_path_active;
 extern uint32_t cpu_lapic_irr_live;
 extern int      cpu_lapic_highest_deliverable_irr_index(uint8_t lapic_index, int started);
 extern uint8_t  cpu_lapic_extint_live[];
+extern int      cpu_smp_current; /* cpu_smp.c */
+
+/* Beige: an AP takes what its own local APIC holds and nothing else: the
+   8259's INTR is the BSP's LINT0 (virtual wire), and an AP whose APIC is
+   off has no INTR at all. */
+static inline int
+x86_ap_interrupt_pending(int n)
+{
+    if (!ioapic_irq_path_active)
+        return 0;
+    if (!(cpu_lapic_irr_live & (1u << n)) && !cpu_lapic_extint_live[n])
+        return 0;
+    if (cpu_lapic_highest_deliverable_irr_index((uint8_t) n, 1) < 0 && !cpu_lapic_extint_live[n])
+        return 0;
+
+    return ioapic_external_interrupt_pending();
+}
 
 /* IOAPIC arbitrates first; PIC remains only while platform allows fallback. */
 static inline int
 x86_external_interrupt_pending(void)
 {
+    if (UNLIKELY(cpu_smp_current))
+        return x86_ap_interrupt_pending(cpu_smp_current);
+
     if (!ioapic_irq_path_active) {
         /* In cascade mode only the master's output reaches the CPU. */
         if (cascade)
@@ -60,6 +80,9 @@ x86_external_interrupt_pending(void)
 static inline int
 x86_external_interrupt_vector(void)
 {
+    if (UNLIKELY(cpu_smp_current))
+        return ioapic_irq_path_active ? ioapic_external_interrupt_vector() : -1;
+
     if (!ioapic_irq_path_active)
         return picinterrupt();
 

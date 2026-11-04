@@ -290,6 +290,20 @@
             </property>
            </widget>
           </item>
+          <item row="3" column="0">
+           <widget class="QLabel" name="labelProcessors">
+            <property name="text">
+             <string>Processors:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="1">
+           <widget class="QComboBox" name="comboBoxProcessors">
+            <property name="toolTip">
+             <string>Boards with a second processor socket can run two Intel Pentium, Pentium MMX or P6-family processors. Two processors need the dynamic recompiler, and each runs at about half the speed of one.</string>
+            </property>
+           </widget>
+          </item>
 
          </layout>
         </widget>
@@ -841,6 +855,7 @@
   <tabstop>comboBoxSpeed</tabstop>
   <tabstop>comboBoxFPU</tabstop>
   <tabstop>comboBoxWaitStates</tabstop>
+  <tabstop>comboBoxProcessors</tabstop>
   <tabstop>spinBoxRAM</tabstop>
   <tabstop>checkBoxDynamicRecompiler</tabstop>
   <tabstop>checkBoxAccurateFPUEnvironment</tabstop>

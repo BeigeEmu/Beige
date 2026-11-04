@@ -43,6 +43,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/merit_io.h>
+#include "cpu_smp.h"
 
 /* The opcode of the instruction currently being executed. */
 uint8_t opcode;
@@ -263,6 +264,10 @@ reset_common(int hard)
         return;
     }
 #endif
+    /* Beige: a reset raised while an AP runs its turn is the board's: done
+       on the BSP at the end of the turn (cpu_smp.c). */
+    if (cpu_smp_reset_from_ap(hard))
+        return;
     automation_reset(hard);
     /* A soft reset is the INIT pin: on the P54C, the P55C and the P6 family
        it leaves the FPU, the caches and the MSRs (cpu_init_keeps_state). */
@@ -497,6 +502,9 @@ reset_common(int hard)
     cpu_cpurst_on_sr = 0;
 
     cpu_force_interpreter = 0;
+
+    /* Beige: RESET, and the board's INIT, reach the other processor too. */
+    cpu_smp_board_reset(hard);
 }
 
 /* Hard reset. */
@@ -540,6 +548,10 @@ softresetx86(void)
 void
 hardresetx86(void)
 {
+    /* Beige: how many processors this time (cpu_smp.c). */
+    cpu_smp_close();
+    cpu_smp_config();
+
     dma_reset();
     /* TODO: Hack, but will do for time being, because all AT machines currently are 286+,
        and vice-versa. */

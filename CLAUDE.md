@@ -799,6 +799,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (a sleeping or paused machine), `acpi state|press|hold|wake|gpe <source>`, `status` `sleep`;
   debug_cmd `acpi ...` (also `acpi resume`, read while paused too). The 596B takes SLP_TYP 3 (the
   P3V4X's S1) as Power On Suspend. Verified in the Debian 12 installer on the AX6BC and P3V4X rigs.
+- Two processors (2026-11-04, `src/cpu/cpu_smp.c`): boards with `MACHINE_DUAL` (the P/I-P65UP5 with
+  each CPU card, Dual Fortress, S2DGE, 54TDP) run two Intel P54C/P55C/P6 processors with `[Machine]
+  cpu_count = 2` (Settings > Machine > Processors; recompiler on). Both run in turns on the emulation
+  thread: each processor's state is a context swapped into the globals between 5 us turns
+  (`exec386_dynarec_turn()` / `exec386_dynarec_ap_turns()`); the BSP's turn moves time, an AP's runs
+  in the same stretch with time frozen (`cpu_smp_ap_turn`: no TSC or timer movement), TLB flushed at
+  each switch, block linking off. RESET/board INIT reset the AP to wait for a STARTUP IPI; INIT and
+  STARTUP IPIs reach it through `lapic_delivery.c`; the current local APIC is the running processor;
+  an AP takes only its own APIC's interrupts, NMI and the 8259 are the BSP's. With two processors the
+  BIOS's MP table stays as built. Verified: the P65UP5 C-P6ND's BIOS reports two processors, BeOS R5
+  runs both (each at about half the one-processor speed). Not yet: SMI# to both processors (it goes to
+  whichever runs), MSR 2Ah agent IDs, the P54C's CPUID dual-processor type, the 54TDP's dual BIOS
+  1.51, NT/2000/Linux tested. BEIGE_SMP_STATS logs each AP's turns every 2 s.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
