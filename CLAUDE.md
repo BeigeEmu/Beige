@@ -813,9 +813,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   4.0 (RTM) and 2000 (SP4) boot the MPS multiprocessor HAL and kernel, show two CPUs in Task Manager
   and keep both at 100% under load (NT4: about 385% of real time with both busy). One-processor NT
   installs are converted with `tools/smp/` (`nt-mp-cd.py` for the HAL, kernel and boot.ini,
-  `sector-patch.py` for the files Setup stripped of lock prefixes, else STOP c0000249). Not yet:
-  SMI# to both processors (it goes to whichever runs), MSR 2Ah agent IDs, the P54C's CPUID
-  dual-processor type, the 54TDP's dual BIOS 1.51, Linux tested. BEIGE_SMP_STATS logs each AP's
+  `sector-patch.py` for the files Setup stripped of lock prefixes, else STOP c0000249). Socket 7:
+  the P65UP5 C-P55T2D's BIOS reports two Pentium MMX 200s and Windows 2000 runs both at 100%; the
+  second P54C/P55C reports CPUID type 10b (dual processor, `cpu_p5_dual_type()`); the 60/66 MHz P5
+  and the OverDrives are not offered. Not yet: SMI# to both processors (it goes to whichever runs),
+  MSR 2Ah agent IDs, the 54TDP's dual BIOS 1.51 (not in the ROM set), Linux tested. BEIGE_SMP_STATS logs each AP's
   turns every 2 s.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
