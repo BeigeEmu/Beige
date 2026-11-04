@@ -551,6 +551,7 @@ typedef struct {
     uint32_t    pc_x87_op_off;
     uint16_t    pc_x87_pc_seg;
     uint16_t    pc_x87_op_seg;
+    uint8_t     pc_x87_sf_written; /* x87.h */
     uint16_t    pc_mme[8];         /* the MMX registers' exponents, without softfloat */
     uint32_t    pc_pccache;        /* the fetch cache (pccache, pccache2) */
     uint8_t    *pc_pccache2;
@@ -742,6 +743,7 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define x87_op_off            cpu_state.pc_x87_op_off
 #define x87_pc_seg            cpu_state.pc_x87_pc_seg
 #define x87_op_seg            cpu_state.pc_x87_op_seg
+#define x87_sf_written        cpu_state.pc_x87_sf_written
 #define pccache               cpu_state.pc_pccache
 #define pccache2              cpu_state.pc_pccache2
 #define cpu_smp_current       cpu_state.pc_index
