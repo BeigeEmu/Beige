@@ -808,10 +808,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   each switch, block linking off. RESET/board INIT reset the AP to wait for a STARTUP IPI; INIT and
   STARTUP IPIs reach it through `lapic_delivery.c`; the current local APIC is the running processor;
   an AP takes only its own APIC's interrupts, NMI and the 8259 are the BSP's. With two processors the
-  BIOS's MP table stays as built. Verified: the P65UP5 C-P6ND's BIOS reports two processors, BeOS R5
-  runs both (each at about half the one-processor speed). Not yet: SMI# to both processors (it goes to
-  whichever runs), MSR 2Ah agent IDs, the P54C's CPUID dual-processor type, the 54TDP's dual BIOS
-  1.51, NT/2000/Linux tested. BEIGE_SMP_STATS logs each AP's turns every 2 s.
+  BIOS's MP table stays as built. Verified on the P65UP5 C-P6ND with two Pentium Pro 200s: its BIOS
+  reports two processors; BeOS R5 runs both (each at about half the one-processor speed); Windows NT
+  4.0 (RTM) and 2000 (SP4) boot the MPS multiprocessor HAL and kernel, show two CPUs in Task Manager
+  and keep both at 100% under load (NT4: about 385% of real time with both busy). One-processor NT
+  installs are converted with `tools/smp/` (`nt-mp-cd.py` for the HAL, kernel and boot.ini,
+  `sector-patch.py` for the files Setup stripped of lock prefixes, else STOP c0000249). Not yet:
+  SMI# to both processors (it goes to whichever runs), MSR 2Ah agent IDs, the P54C's CPUID
+  dual-processor type, the 54TDP's dual BIOS 1.51, Linux tested. BEIGE_SMP_STATS logs each AP's
+  turns every 2 s.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
