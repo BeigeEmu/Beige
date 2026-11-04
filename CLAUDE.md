@@ -813,7 +813,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `oldcs`, `oldcpl`, `nmi`, `nmi_enable`, `cpu_fetch_device`, `cpu_lapic_irr_link_mask` as macros onto
   `cpu_state._*` (so no local or member may be called that), and `cpu_state._cycles_old`/`_tsc_old` named in
   full (opcode handlers have locals `cycles_old`). The UI reaches Force interpretation through
-  `cpu_get/toggle_force_interpreter()`. Block linking stays on with two processors on x86-64 hosts (elsewhere off): the link
+  `cpu_get/toggle_force_interpreter()`. The x86-64 backend reaches `cpu_state` alone through RBP (`x86_state_disp()`, fatal for anything else) and the executable's other globals RIP-relative (`emit_global()` in `codegen_backend_x86-64_ops_helpers.h`): the code memory is allocated within 2 GB of the image (`codegen_mmap_near()`, logged as "Recompiled code memory at ..."); if that fails, or with `BEIGE_CODEGEN_FAR=1`, globals go through R9/R10 saved around the access (`emit_far()`). Block linking stays on with two processors on x86-64 hosts (elsewhere off): the link
   routine tests the running processor's IRR bit (`cpu_lapic_irr_link_mask`, set at each switch), and
   an AP's turn puts back the TSC its linked blocks moved. An AP's turn also lifts `timer_target` out of
   reach (no timer runs in it; put back from `timer_head` after), or every link missed once the AP's TSC

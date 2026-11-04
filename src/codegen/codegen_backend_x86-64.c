@@ -750,7 +750,7 @@ rx_here(void)
 static int32_t
 rx_state(void *p)
 {
-    return (int32_t) ((uintptr_t) p - (uintptr_t) &cpu_state) - 128;
+    return x86_state_disp(p);
 }
 
 static void
@@ -1274,19 +1274,15 @@ _Static_assert((uint32_t) (13u * 0xc4ec4ec5u) == 1 && (uint64_t) sizeof(codegen_
 _Static_assert(CODEGEN_LINK_SET_ONE >= CODEGEN_LINK_SETS, "the set lookup takes CODEGEN_LINK_SET_ONE for no set");
 #        define LINK_SET_E(n) ((int32_t) offsetof(codegen_link_set_t, e[n]))
 
-/*op reg, [p] for a global p: RBP-relative when in reach, as globals in the
-  image next to cpu_state are, otherwise through R11*/
+/*op reg, [p] for a global p: RBP-relative in cpu_state, RIP-relative for the
+  executable's other globals (emit_global()), otherwise through R11*/
 static void
 lx_abs(codeblock_t *block, int p66, int w, uint16_t op, int reg, void *p)
 {
-    intptr_t disp = (intptr_t) p - ((intptr_t) &cpu_state + 128);
-
-    if (disp == (int32_t) disp)
-        rx_rm(block, p66, w, op, reg, REG_RBP, (int32_t) disp);
-    else {
-        rx_mov_ri64(block, REG_R11, (uint64_t) (uintptr_t) p);
-        rx_rm(block, p66, w, op, reg, REG_R11, 0);
-    }
+    if (emit_global(block, p66 ? 0x66 : 0, w, 0, (op > 0xff) ? 2 : 1, op, reg, p, 0, 0))
+        return;
+    rx_mov_ri64(block, REG_R11, (uint64_t) (uintptr_t) p);
+    rx_rm(block, p66, w, op, reg, REG_R11, 0);
 }
 
 /*Entered by a jump from the end of a block, with RAX = the exit's slot and
