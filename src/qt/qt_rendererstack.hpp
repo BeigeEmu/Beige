@@ -95,6 +95,8 @@ public:
         None = -1
     };
     void switchRenderer(Renderer renderer);
+    /* Beige: the renderer last created (Software after a failed fallback) */
+    Renderer activeRenderer() const { return active_renderer; }
 
     /* Does current renderer implement options dialog */
     bool hasOptions() const { return rendererWindow ? rendererWindow->hasOptions() : false; }
@@ -157,6 +159,7 @@ private:
 
     RendererCommon          *rendererWindow { nullptr };
     std::unique_ptr<QWidget> current;
+    Renderer                 active_renderer { Renderer::None };
 
     std::atomic_bool rendererTakesScreenshots;
     std::atomic_bool switchInProgress { false };

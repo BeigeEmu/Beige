@@ -1378,15 +1378,9 @@ VulkanWindowRenderer::initialize()
     try {
 #ifdef LIBRA_RUNTIME_VULKAN
 #ifndef LIBRASHADER_STATIC
-        static bool not_found_msg_disp = false;
-        if (!ensure_librashader_instance()) {
-            if (!not_found_msg_disp) {
-                auto msgBox = new QMessageBox(QMessageBox::Critical, tr("Error"), tr("librashader not found. Shaders will not be available."), QMessageBox::Ok);
-                msgBox->setAttribute(Qt::WA_DeleteOnClose);
-                msgBox->show();
-            }
-            not_found_msg_disp = true;
-        }
+        /* Beige: no message box when librashader is missing; the View menu
+           shows a disabled "Librashader not available" item instead. */
+        ensure_librashader_instance();
 #endif
 #endif
         window_surface = vk_resources.vk_instance->surfaceForWindow(this);

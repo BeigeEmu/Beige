@@ -226,6 +226,7 @@
     <addaction name="separator"/>
     <addaction name="menuRenderer"/>
     <addaction name="actionRenderer_options"/>
+    <addaction name="actionLibrashader_not_available"/>
     <addaction name="menuOpenGL_input_stretch_mode"/>
     <addaction name="menuOpenGL_input_scale"/>
    </widget>
@@ -802,6 +803,20 @@
   <action name="actionRenderer_options">
    <property name="text">
     <string>Renderer &amp;options…</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
+   </property>
+  </action>
+  <action name="actionLibrashader_not_available">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="visible">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>Librashader not available</string>
    </property>
    <property name="menuRole">
     <enum>QAction::NoRole</enum>

@@ -564,6 +564,7 @@ void
 RendererStack::createRenderer(Renderer renderer)
 {
     rendererTakesScreenshots = false;
+    active_renderer          = renderer;
     switch (renderer) {
         default:
         case Renderer::Software:
@@ -607,6 +608,7 @@ RendererStack::createRenderer(Renderer renderer)
                     msgBox->setAttribute(Qt::WA_DeleteOnClose);
                     msgBox->show();
                     imagebufs = {};
+                    active_renderer = Renderer::Software;
                     QTimer::singleShot(0, this, [this]() { switchRenderer(Renderer::Software); });
                     current.reset(nullptr);
                     break;

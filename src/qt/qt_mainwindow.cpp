@@ -37,6 +37,7 @@
 #include "qt_mcadevicelist.hpp"
 
 #include "qt_rendererstack.hpp"
+extern bool librashader_available(); /* qt_vulkanshaderconfig.cpp */
 #include "qt_renderercommon.hpp"
 
 #include "qt_cgasettingsdialog.hpp"
@@ -670,6 +671,10 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(ui->stackedWidget, &RendererStack::rendererChanged, [this]() {
         ui->actionRenderer_options->setEnabled(ui->stackedWidget->hasOptions());
+        /* Beige: a disabled note under Renderer options while Vulkan runs
+           without librashader (it used to be a message box). */
+        ui->actionLibrashader_not_available->setVisible(ui->stackedWidget->activeRenderer() == RendererStack::Renderer::Vulkan
+                                                        && !librashader_available());
     });
 
     /* Trigger initial renderer switch */

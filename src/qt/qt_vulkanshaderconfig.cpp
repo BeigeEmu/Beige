@@ -38,6 +38,20 @@ bool ensure_librashader_instance()
 }
 #endif
 
+/* Beige: whether shaders can be used with the Vulkan renderer (the View menu
+   shows "Librashader not available" while they cannot). */
+bool
+librashader_available()
+{
+#if !defined(LIBRA_RUNTIME_VULKAN)
+    return false;
+#elif defined(LIBRASHADER_STATIC)
+    return true;
+#else
+    return ensure_librashader_instance();
+#endif
+}
+
 void
 slangp_write_shader_config(slang_shader& shader)
 {
