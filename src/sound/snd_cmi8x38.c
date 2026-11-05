@@ -1185,23 +1185,34 @@ cmi8x38_dma_process(void *priv)
             cmi8x38_log("CMI8x38: Starting DMA %d at %08X (count %04X fragment %04X)\n", dma->id, dma->sample_ptr, dma->frame_count_dma, dma->frame_count_fragment);
         }
 
-        if (dma_status & 0x01) {
-            /* Write channel: read data from FIFO. */
-            mem_writel_phys(dma->sample_ptr, AS_U32(dma->fifo[dma->fifo_end & (sizeof(dma->fifo) - 1)]));
-        } else {
-            /* Read channel: write data to FIFO. */
-            AS_U32(dma->fifo[dma->fifo_end & (sizeof(dma->fifo) - 1)]) = mem_readl_phys(dma->sample_ptr);
-        }
-        dma->fifo_end += 4;
-        dma->sample_ptr += 4;
-
         /* Beige: the counts are in sample frames (the drivers program the
            buffer's bytes shifted right once for 16-bit and once for stereo;
            multi-channel counts stereo 16-bit frames), so a longword holds 4
            of them for 8-bit mono, 2 for 8-bit stereo or 16-bit mono. Counting
-           longwords played 8-bit and mono buffers past their end. */
+           longwords played 8-bit and mono buffers past their end.
+           Upstream PR 8705: the buffer need not be a whole number of longwords
+           (ALSA hands out 22050-frame buffers for 8-bit mono at 44100 Hz), so
+           the last longword may be only partly in it: only the frames left are
+           taken, a byte at a time, as the FIFO pointers are then unaligned. */
         const uint8_t fmt    = (dev->io_regs[0x08] >> (dma->id << 1)) & 0x03;
-        const int     frames = 4 >> ((fmt & 0x01) + (fmt >> 1));
+        const int     shift  = (fmt & 0x01) + (fmt >> 1);
+        int           frames = 4 >> shift;
+        if (frames > dma->frame_count_dma)
+            frames = dma->frame_count_dma;
+        const int bytes = frames << shift;
+
+        if (dma_status & 0x01) {
+            /* Write channel: read data from FIFO. */
+            for (int i = 0; i < bytes; i++)
+                mem_writeb_phys(dma->sample_ptr + i, dma->fifo[(dma->fifo_end + i) & (sizeof(dma->fifo) - 1)]);
+        } else {
+            /* Read channel: write data to FIFO. */
+            const uint32_t val = mem_readl_phys(dma->sample_ptr);
+            for (int i = 0; i < bytes; i++)
+                dma->fifo[(dma->fifo_end + i) & (sizeof(dma->fifo) - 1)] = val >> (i << 3);
+        }
+        dma->fifo_end += bytes;
+        dma->sample_ptr += bytes;
 
         /* Beige: the bus master's count (the low word of the frame register)
            wraps to the base as soon as the buffer's last longword is read, so
