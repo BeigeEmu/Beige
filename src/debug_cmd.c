@@ -248,7 +248,6 @@ static uint32_t debug_cmd_bp_addr[DEBUG_CMD_BPS];
 static uint32_t debug_cmd_bp_left[DEBUG_CMD_BPS];
 static uint8_t  debug_cmd_bp_phys[DEBUG_CMD_BPS]; /* 1: physical address, 2: selector:offset */
 static uint16_t debug_cmd_bp_sel[DEBUG_CMD_BPS];
-extern int      stack32;
 
 static uint32_t
 debug_cmd_lin_read32(uint32_t lin)

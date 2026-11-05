@@ -212,7 +212,7 @@ static int op0F00_common(uint32_t fetchdat, UNUSED(int ea32))
         case 0x08: /*STR*/
             if (cpu_mod != 3)
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
-            seteaw(tr.seg);
+            seteaw(cpu_tr.seg);
             CLOCK_CYCLES(4);
             PREFETCH_RUN(4, 2, rmdat, 0, 0, (cpu_mod == 3) ? 0 : 1, 0, ea32);
             break;
@@ -334,15 +334,15 @@ static int op0F00_common(uint32_t fetchdat, UNUSED(int ea32))
             if (cpu_state.abrt)
                 return 1;
             access |= 2;
-            tr.seg     = sel;
-            tr.limit   = limit;
-            tr.access  = access;
-            tr.ar_high = ar_high;
+            cpu_tr.seg     = sel;
+            cpu_tr.limit   = limit;
+            cpu_tr.access  = access;
+            cpu_tr.ar_high = ar_high;
             if (granularity) {
-                tr.limit <<= 12;
-                tr.limit |= 0xFFF;
+                cpu_tr.limit <<= 12;
+                cpu_tr.limit |= 0xFFF;
             }
-            tr.base = base;
+            cpu_tr.base = base;
             CLOCK_CYCLES(20);
             PREFETCH_RUN(20, 2, rmdat, (cpu_mod == 3) ? 0 : 1, 2, 0, 0, ea32);
             break;

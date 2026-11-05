@@ -1157,13 +1157,13 @@ loadcscall(uint16_t seg, uint32_t old_pc)
                                 oldss = SS;
                                 oldsp = oldsp2 = ESP;
                                 /* SS:ESP for the new level must lie inside the TSS */
-                                if ((tr.access & 8) ? ((4 + (DPL << 3) + 7) > tr.limit) : ((2 + (DPL << 2) + 3) > tr.limit)) {
-                                    x86ts("Call gate: new stack past the TSS limit", tr.seg & 0xfffc);
+                                if ((cpu_tr.access & 8) ? ((4 + (DPL << 3) + 7) > cpu_tr.limit) : ((2 + (DPL << 2) + 3) > cpu_tr.limit)) {
+                                    x86ts("Call gate: new stack past the TSS limit", cpu_tr.seg & 0xfffc);
                                     return;
                                 }
                                 cpl_override   = 1;
-                                if (tr.access & 8) {
-                                    addr  = 4 + tr.base + (DPL << 3);
+                                if (cpu_tr.access & 8) {
+                                    addr  = 4 + cpu_tr.base + (DPL << 3);
                                     newss = readmemw(0, addr + 4);
                                     if (cpu_16bitbus) {
                                         newsp = readmemw(0, addr);
@@ -1171,7 +1171,7 @@ loadcscall(uint16_t seg, uint32_t old_pc)
                                     } else
                                         newsp = readmeml(0, addr);
                                 } else {
-                                    addr  = 2 + tr.base + (DPL * 4);
+                                    addr  = 2 + cpu_tr.base + (DPL * 4);
                                     newss = readmemw(0, addr + 2);
                                     newsp = readmemw(0, addr);
                                 }
@@ -1763,17 +1763,17 @@ pmodeint(int num, int soft)
                         oldss        = SS;
                         oldsp        = ESP;
                         /* SS:ESP for the new level must lie inside the TSS */
-                        if ((tr.access & 8) ? ((4 + (DPL2 << 3) + 7) > tr.limit) : ((2 + (DPL2 << 2) + 3) > tr.limit)) {
-                            x86ts("pmodeint(): new stack past the TSS limit", (tr.seg & 0xfffc) + !soft);
+                        if ((cpu_tr.access & 8) ? ((4 + (DPL2 << 3) + 7) > cpu_tr.limit) : ((2 + (DPL2 << 2) + 3) > cpu_tr.limit)) {
+                            x86ts("pmodeint(): new stack past the TSS limit", (cpu_tr.seg & 0xfffc) + !soft);
                             return;
                         }
                         cpl_override = 1;
-                        if (tr.access & 8) {
-                            addr  = 4 + tr.base + (DPL2 << 3);
+                        if (cpu_tr.access & 8) {
+                            addr  = 4 + cpu_tr.base + (DPL2 << 3);
                             newss = readmemw(0, addr + 4);
                             newsp = readmeml(0, addr);
                         } else {
-                            addr  = 2 + tr.base + (DPL2 << 2);
+                            addr  = 2 + cpu_tr.base + (DPL2 << 2);
                             newss = readmemw(0, addr + 2);
                             newsp = readmemw(0, addr);
                         }
@@ -2051,7 +2051,7 @@ pmodeiret(int is32)
            SDM Documentation Changes (252046-001, item 3); Win4Lin's monitor
            runs the Windows VMM with NT set and relies on that #TS. */
         cpl_override = 1;
-        seg  = readmemw(tr.base, 0);
+        seg  = readmemw(cpu_tr.base, 0);
         cpl_override = 0;
         if (cpu_state.abrt)
             return;
@@ -2392,26 +2392,26 @@ task_read_image(uint32_t base, int is32, task_image_t *t)
 static void
 task_save(uint32_t flags)
 {
-    if (tr.access & 8) {
-        writememl(tr.base, 0x20, cpu_state.pc);
-        writememl(tr.base, 0x24, flags);
+    if (cpu_tr.access & 8) {
+        writememl(cpu_tr.base, 0x20, cpu_state.pc);
+        writememl(cpu_tr.base, 0x24, flags);
         for (int i = 0; i < 8; i++)
-            writememl(tr.base, 0x28 + (i << 2), cpu_state.regs[i].l);
-        writememl(tr.base, 0x48, ES);
-        writememl(tr.base, 0x4c, CS);
-        writememl(tr.base, 0x50, SS);
-        writememl(tr.base, 0x54, DS);
-        writememl(tr.base, 0x58, FS);
-        writememl(tr.base, 0x5c, GS);
+            writememl(cpu_tr.base, 0x28 + (i << 2), cpu_state.regs[i].l);
+        writememl(cpu_tr.base, 0x48, ES);
+        writememl(cpu_tr.base, 0x4c, CS);
+        writememl(cpu_tr.base, 0x50, SS);
+        writememl(cpu_tr.base, 0x54, DS);
+        writememl(cpu_tr.base, 0x58, FS);
+        writememl(cpu_tr.base, 0x5c, GS);
     } else {
-        writememw(tr.base, 0x0e, cpu_state.pc);
-        writememw(tr.base, 0x10, flags);
+        writememw(cpu_tr.base, 0x0e, cpu_state.pc);
+        writememw(cpu_tr.base, 0x10, flags);
         for (int i = 0; i < 8; i++)
-            writememw(tr.base, 0x12 + (i << 1), cpu_state.regs[i].w);
-        writememw(tr.base, 0x22, ES);
-        writememw(tr.base, 0x24, CS);
-        writememw(tr.base, 0x26, SS);
-        writememw(tr.base, 0x28, DS);
+            writememw(cpu_tr.base, 0x12 + (i << 1), cpu_state.regs[i].w);
+        writememw(cpu_tr.base, 0x22, ES);
+        writememw(cpu_tr.base, 0x24, CS);
+        writememw(cpu_tr.base, 0x26, SS);
+        writememw(cpu_tr.base, 0x28, DS);
     }
 }
 
@@ -2783,7 +2783,7 @@ taskswitch286(uint16_t seg, uint16_t *segdat, int is32)
            busy first; the current TSS must hold the state saved */
         if ((optype != IRET) && !x86seg_tss_busy(gdt.base, seg, 1))
             return;
-        if (tr.limit < 41) {
+        if (cpu_tr.limit < 41) {
             x86ts("taskswitch286(): current TSS limit < 41", (seg & 0xfffc) | ext);
             return;
         }
@@ -2813,21 +2813,21 @@ taskswitch286(uint16_t seg, uint16_t *segdat, int is32)
 
     /* Busy bits (TSS descriptors live only in the GDT) and the link */
     if ((optype == JMP) || (optype == IRET)) {
-        if (!x86seg_tss_busy(gdt.base, tr.seg, 0))
+        if (!x86seg_tss_busy(gdt.base, cpu_tr.seg, 0))
             return;
     }
     if ((optype == OPTYPE_INT) || (optype == CALL)) {
-        writememw(base, 0, tr.seg);
+        writememw(base, 0, cpu_tr.seg);
         if (cpu_state.abrt)
             return;
     }
 
     /* Commit: from here a fault is taken in the new task */
-    tr.seg     = seg;
-    tr.base    = base;
-    tr.limit   = limit;
-    tr.access  = (segdat[2] >> 8) | 0x02; /* now busy */
-    tr.ar_high = is386 ? (segdat[3] & 0xff) : 0;
+    cpu_tr.seg     = seg;
+    cpu_tr.base    = base;
+    cpu_tr.limit   = limit;
+    cpu_tr.access  = (segdat[2] >> 8) | 0x02; /* now busy */
+    cpu_tr.ar_high = is386 ? (segdat[3] & 0xff) : 0;
 
     if (!is386 && (limit < 43)) {
         /* The 80286 checks the new TSS's limit after loading TR */
@@ -2858,7 +2858,7 @@ taskswitch286(uint16_t seg, uint16_t *segdat, int is32)
         cpu_state.regs[i].l = is32 ? img.regs[i] : (img.regs[i] | 0xffff0000);
 
     if (cpu_debug_regs_486 || !cpu_use_exec) {
-        dr[7] &= 0xFFFFFFAA;
+        cpu_dr[7] &= 0xFFFFFFAA;
         cpu_dr7_update();
     }
 
@@ -2914,9 +2914,9 @@ taskswitch286(uint16_t seg, uint16_t *segdat, int is32)
 
     if (img.t_bit) {
         if (cpu_use_exec && !cpu_debug_regs_486)
-            trap = 2;
+            cpu_trap = 2;
         else
-            trap |= 2;
+            cpu_trap |= 2;
 #ifdef USE_DYNAREC
         cpu_block_end = 1;
 #endif

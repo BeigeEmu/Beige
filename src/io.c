@@ -368,7 +368,6 @@ io_handler_interleaved(uint8_t set, uint16_t base, uint16_t size,
     io_handler_common(set, base, size, inb, inw, inl, outb, outw, outl, priv, 2);
 }
 
-extern int trap;
 /* Set trap for I/O address breakpoints. */
 static void
 io_debug_check_addr(uint16_t port)
@@ -379,9 +378,9 @@ io_debug_check_addr(uint16_t port)
         return; /* No I/O debug trap. */
 
     for (uint8_t i = 0; i < 4; i++) {
-        uint16_t dr_addr = dr[i] & 0xFFFF;
-        uint8_t  breakpoint_enabled = !!(dr[7] & (0x3 << (2 * i)));
-        int len_type_pair = ((dr[7] >> 16) & (0xF << (4 * i))) >> (4 * i);
+        uint16_t dr_addr = cpu_dr[i] & 0xFFFF;
+        uint8_t  breakpoint_enabled = !!(cpu_dr[7] & (0x3 << (2 * i)));
+        int len_type_pair = ((cpu_dr[7] >> 16) & (0xF << (4 * i))) >> (4 * i);
         if (!breakpoint_enabled)
             continue;
         if ((len_type_pair & 3) != 2)
@@ -391,26 +390,26 @@ io_debug_check_addr(uint16_t port)
             case 0x00:
                 if (dr_addr == port) {
                     set_trap = 1;
-                    dr[6] |= (1 << i);
+                    cpu_dr[6] |= (1 << i);
                 }
                 break;
             case 0x01:
                 if ((dr_addr & ~1) == port || ((dr_addr & ~1) + 1) == (port + 1)) {
                     set_trap = 1;
-                    dr[6] |= (1 << i);
+                    cpu_dr[6] |= (1 << i);
                 }
                 break;
             case 0x03:
                 dr_addr &= ~3;
                 if (port >= dr_addr && port < (dr_addr + 4)) {
                     set_trap = 1;
-                    dr[6] |= (1 << i);
+                    cpu_dr[6] |= (1 << i);
                 }
                 break;
         }
     }
     if (set_trap)
-        trap |= 4;
+        cpu_trap |= 4;
 }
 
 uint8_t

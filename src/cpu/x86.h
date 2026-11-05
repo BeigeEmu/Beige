@@ -45,7 +45,6 @@ extern uint16_t *mod1add[2][8];
 extern uint16_t  znptable16[65536];
 
 extern int pfq_pos;
-extern int trap;
 extern int codegen_flat_ss;
 extern int codegen_flat_ds;
 extern int codegen_wide_ss;
@@ -53,14 +52,10 @@ extern int codegen_wide_ds;
 extern int codegen_flat_es;
 extern int timetolive;
 extern int keyboardtimer;
-extern int trap;
 extern int optype;
-extern int stack32;
-extern int cpl_override;
 extern int oddeven;
 extern int inttype;
 
-extern uint32_t  use32;
 extern uint32_t  rmdat;
 extern uint32_t  easeg;
 extern uint32_t  oxpc;

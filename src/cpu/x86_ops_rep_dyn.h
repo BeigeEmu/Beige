@@ -200,7 +200,7 @@
     {                                                                                                             \
         int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                      \
         addr64 = addr64_2 = 0x00000000;                                                                           \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         while (CNT_REG > 0) {                                                                                     \
             uint8_t temp;                                                                                         \
@@ -246,7 +246,7 @@
         int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                      \
         addr64a[0] = addr64a[1] = 0x00000000;                                                                     \
         addr64a_2[0] = addr64a_2[1] = 0x00000000;                                                                 \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         while (CNT_REG > 0) {                                                                                     \
             uint16_t temp;                                                                                        \
@@ -292,7 +292,7 @@
         int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                      \
         addr64a[0] = addr64a[1] = addr64a[2] = addr64a[3] = 0x00000000;                                           \
         addr64a_2[0] = addr64a_2[1] = addr64a_2[2] = addr64a_2[3] = 0x00000000;                                   \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         while (CNT_REG > 0) {                                                                                     \
             uint32_t temp;                                                                                        \
@@ -337,7 +337,7 @@
     static int opREP_STOSB_##size(UNUSED(uint32_t fetchdat))                                                      \
     {                                                                                                             \
         int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                      \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         while (CNT_REG > 0) {                                                                                     \
                                                                                                                   \
@@ -366,7 +366,7 @@
     static int opREP_STOSW_##size(UNUSED(uint32_t fetchdat))                                                      \
     {                                                                                                             \
         int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                      \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         while (CNT_REG > 0) {                                                                                     \
                                                                                                                   \
@@ -395,7 +395,7 @@
     static int opREP_STOSL_##size(UNUSED(uint32_t fetchdat))                                                      \
     {                                                                                                             \
         int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                      \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         while (CNT_REG > 0) {                                                                                     \
                                                                                                                   \
@@ -425,7 +425,7 @@
     static int opREP_LODSB_##size(UNUSED(uint32_t fetchdat))                                                      \
     {                                                                                                             \
         int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                      \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         while (CNT_REG > 0) {                                                                                     \
             SEG_CHECK_READ_REP(cpu_state.ea_seg);                                                                 \
@@ -455,7 +455,7 @@
     static int opREP_LODSW_##size(UNUSED(uint32_t fetchdat))                                                      \
     {                                                                                                             \
         int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                      \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         while (CNT_REG > 0) {                                                                                     \
             SEG_CHECK_READ_REP(cpu_state.ea_seg);                                                                 \
@@ -485,7 +485,7 @@
     static int opREP_LODSL_##size(UNUSED(uint32_t fetchdat))                                                      \
     {                                                                                                             \
         int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                      \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         while (CNT_REG > 0) {                                                                                     \
             SEG_CHECK_READ_REP(cpu_state.ea_seg);                                                                 \
@@ -662,7 +662,7 @@
     {                                                                                                             \
         int tempz;                                                                                                \
         int cycles_end = cycles - 1000;                                                                           \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         tempz = FV;                                                                                               \
         while ((CNT_REG > 0) && (FV == tempz)) {                                                                  \
@@ -694,7 +694,7 @@
     {                                                                                                             \
         int tempz;                                                                                                \
         int cycles_end = cycles - 1000;                                                                           \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         tempz = FV;                                                                                               \
         while ((CNT_REG > 0) && (FV == tempz)) {                                                                  \
@@ -726,7 +726,7 @@
     {                                                                                                             \
         int tempz;                                                                                                \
         int cycles_end = cycles - 1000;                                                                           \
-        if (trap)                                                                                                 \
+        if (cpu_trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         tempz = FV;                                                                                               \
         while ((CNT_REG > 0) && (FV == tempz)) {                                                                  \

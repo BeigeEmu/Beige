@@ -23,7 +23,6 @@ extern uint32_t cpu_lapic_irr_live;
    cpu_lapic_irr_live for the block link routine, is in cpu_state (cpu.h). */
 extern int      cpu_lapic_highest_deliverable_irr_index(uint8_t lapic_index, int started);
 extern uint8_t  cpu_lapic_extint_live[];
-extern int      cpu_smp_current; /* cpu_smp.c */
 
 /* Beige: an AP takes what its own local APIC holds and nothing else: the
    8259's INTR is the BSP's LINT0 (virtual wire), and an AP whose APIC is

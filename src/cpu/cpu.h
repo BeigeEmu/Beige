@@ -350,6 +350,23 @@ typedef struct {
 
 #include <beige/cpu_events.h>
 
+#include "x87_state.h"
+
+/* Beige: the Streaming SIMD Extensions' registers (Pentium III): XMM0-7 and
+   MXCSR, 1F80h at RESET; INIT leaves them */
+typedef union {
+    uint64_t q[2];
+    uint32_t l[4];
+    int32_t  sl[4];
+    uint16_t w[8];
+    uint8_t  b[16];
+} XMM_REG;
+
+typedef struct {
+    XMM_REG  xmm[8];
+    uint32_t mxcsr;
+} cpu_sse_t;
+
 typedef struct {
     x86reg regs[8];
 
@@ -507,6 +524,40 @@ typedef struct {
     int      _fpu_ignne;        /* IGNNE#, asserted by a write to port F0h while FERR# is active */
     int      _in_recompile;     /* codegen_in_recompile: this processor is compiling a block */
     uint8_t  _high_page;        /* a high (> 4 GB) page was detected (mem.c) */
+    /* Beige (MTTCG phase 4): the rest of the processor's own state, which
+       C code reaches under the old names (macros below): one per
+       processor, so that each thread runs on its own (cpu_cur) */
+    fpu_state_t pc_fpu;            /* fpu_state, the softfloat FPU's registers */
+    cpu_sse_t   pc_sse;            /* cpu_sse */
+    msr_t       pc_msr;            /* cpu_msr (was msr) */
+    uint32_t    pc_dr[8];          /* cpu_dr (was dr): DR0-DR7 */
+    uint32_t    pc_tr_regs[8];     /* _tr: the 386/486 test registers */
+    x86seg      pc_gdt;
+    x86seg      pc_ldt;
+    x86seg      pc_idt;
+    x86seg      pc_tr;             /* cpu_tr (was tr) */
+    uint32_t    pc_use32;
+    int         pc_stack32;
+    int         pc_cpl_override;
+    int         pc_cgate16;
+    int         pc_cgate32;
+    int         pc_trap;           /* cpu_trap (was trap) */
+    int         pc_smi_latched;
+    int         pc_smm_in_hlt;
+    int         pc_smi_block;
+    int         pc_cache_int_enabled;
+    int         pc_old_paging;
+    uint32_t    pc_x87_pc_off;
+    uint32_t    pc_x87_op_off;
+    uint16_t    pc_x87_pc_seg;
+    uint16_t    pc_x87_op_seg;
+    uint16_t    pc_mme[8];         /* the MMX registers' exponents, without softfloat */
+    uint32_t    pc_pccache;        /* the fetch cache (pccache, pccache2) */
+    uint8_t    *pc_pccache2;
+    void       *pc_link_from;      /* the block link the last block returned (386_dynarec.c) */
+    int         pc_index;          /* the processor's number: cpu_smp_current */
+    int         pc_ap_turn;        /* cpu_smp_ap_turn */
+    int         pc_turn_ints;      /* interrupts taken in the turn (386_dynarec.c) */
 } cpu_state_t;
 
 #ifndef CPU_TLS /* beige.h's, for a file that includes this one first */
@@ -550,6 +601,37 @@ cpu_cur_get(void)
 extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #    define cpu_cur cpu_cur_tls
 #endif
+/* Beige (MTTCG phase 4): the processor's state beyond the registers, in
+   cpu_state (above), under its old names; msr, dr, tr and trap are
+   cpu_msr, cpu_dr, cpu_tr and cpu_trap, those names being taken elsewhere. */
+#define fpu_state             cpu_state.pc_fpu
+#define cpu_sse               cpu_state.pc_sse
+#define cpu_msr               cpu_state.pc_msr
+#define cpu_dr                cpu_state.pc_dr
+#define _tr                   cpu_state.pc_tr_regs
+#define gdt                   cpu_state.pc_gdt
+#define ldt                   cpu_state.pc_ldt
+#define idt                   cpu_state.pc_idt
+#define cpu_tr                cpu_state.pc_tr
+#define use32                 cpu_state.pc_use32
+#define stack32               cpu_state.pc_stack32
+#define cpl_override          cpu_state.pc_cpl_override
+#define cgate16               cpu_state.pc_cgate16
+#define cgate32               cpu_state.pc_cgate32
+#define cpu_trap              cpu_state.pc_trap
+#define smi_latched           cpu_state.pc_smi_latched
+#define smm_in_hlt            cpu_state.pc_smm_in_hlt
+#define smi_block             cpu_state.pc_smi_block
+#define cpu_cache_int_enabled cpu_state.pc_cache_int_enabled
+#define cpu_old_paging        cpu_state.pc_old_paging
+#define x87_pc_off            cpu_state.pc_x87_pc_off
+#define x87_op_off            cpu_state.pc_x87_op_off
+#define x87_pc_seg            cpu_state.pc_x87_pc_seg
+#define x87_op_seg            cpu_state.pc_x87_op_seg
+#define pccache               cpu_state.pc_pccache
+#define pccache2              cpu_state.pc_pccache2
+#define cpu_smp_current       cpu_state.pc_index
+#define cpu_smp_ap_turn       cpu_state.pc_ap_turn
 #define cpu_state (*cpu_cur)
 
 #define in_smm   cpu_state._in_smm
@@ -724,9 +806,6 @@ extern int hasfpu;
 
 extern uint32_t cpu_features;
 
-extern int smi_latched;
-extern int smm_in_hlt;
-extern int smi_block;
 /* Beige: called with cpu_smm_change_priv when SMM is entered or left, after
    SMRAM is remapped (in_smm says which); NULL unless a device arms it. */
 extern void (*cpu_smm_change_hook)(void *priv);
@@ -798,9 +877,7 @@ cpu_update_64k_status(void)
 extern uint64_t cpu_CR4_mask;
 extern uint64_t cpu_CR4_ignore;
 extern uint64_t tsc;
-extern msr_t    msr;
 extern uint8_t  opcode;
-extern int      cpl_override;
 extern int      CPUID;
 extern uint64_t xt_cpu_multi;
 extern int      isa_cycles;
@@ -811,8 +888,6 @@ extern uint32_t olddslimit;
 extern uint32_t oldsslimit;
 extern uint32_t olddslimitw;
 extern uint32_t oldsslimitw;
-extern uint32_t pccache;
-extern uint8_t *pccache2;
 
 extern double   bus_timing;
 extern double   isa_timing;
@@ -829,8 +904,6 @@ extern uint64_t star;
 
 #define cr0                  cpu_state.CR0.l
 #define msw                  cpu_state.CR0.w
-extern uint32_t dr[8];
-extern uint32_t _tr[8];
 
 /* Debug register operation (breakpoints, single-step DR6 status, RF) on the
    processors run by the 486 interpreter and the recompiler; the 386
@@ -869,10 +942,6 @@ extern uint8_t cxpmr;
   _cs,_ds,_es,_ss are the segment structures
   CS,DS,ES,SS is the 16-bit data
   cs,ds,es,ss are defines to the bases*/
-extern x86seg gdt;
-extern x86seg ldt;
-extern x86seg idt;
-extern x86seg tr;
 extern x86seg _oldds;
 #define CS            cpu_state.seg_cs.seg
 #define DS            cpu_state.seg_ds.seg
@@ -900,8 +969,6 @@ extern int cpu_rom_prefetch_cycles;
 extern int cpu_waitstates;
 extern int io_waitstates;
 extern int reg_op_waitstates;
-extern int cpu_old_paging;
-extern int cpu_cache_int_enabled;
 extern int cpu_cache_ext_enabled;
 extern int cpu_isa_speed;
 extern int cpu_pci_speed;
@@ -1340,26 +1407,9 @@ extern void cpu_nmi_raise_core(int apic);
    APIC bus. */
 #define NMI_TAKEABLE() (nmi && nmi_enable && (nmi_mask || (nmi & 2)))
 
-extern MMX_REG  *MMP[8];
 
-/* Beige: the Streaming SIMD Extensions' registers (Pentium III): XMM0-7 and
-   MXCSR, 1F80h at RESET; INIT leaves them */
-typedef union {
-    uint64_t q[2];
-    uint32_t l[4];
-    int32_t  sl[4];
-    uint16_t w[8];
-    uint8_t  b[16];
-} XMM_REG;
 
-typedef struct {
-    XMM_REG  xmm[8];
-    uint32_t mxcsr;
-} cpu_sse_t;
-
-extern cpu_sse_t cpu_sse;
 extern void      cpu_sse_reset(void);
-extern uint16_t *MMEP[8];
 
 extern int  cpu_block_end;
 

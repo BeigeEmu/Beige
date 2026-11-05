@@ -83,8 +83,6 @@ uint8_t *rom; /* the virtual ROM */
 uint32_t biosmask;
 uint32_t biosaddr;
 
-uint32_t pccache;
-uint8_t *pccache2;
 
 uintptr_t  old_rl2;
 
@@ -113,7 +111,8 @@ static uintptr_t mem_tlb0_write[1048576];
 static page_t   *mem_tlb0_page[1048576];
 
 static mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_page } };
-static mem_tlb_t *mem_tlb               = &mem_tlbs[0]; /* the running processor's */
+/* The running processor's: its number is in cpu_state (phase 4). */
+#define mem_tlb (&mem_tlbs[cpu_state.pc_index])
 
 #define readlookup  (mem_tlb->rl)
 #define readlnext   (mem_tlb->rl_next)
@@ -308,11 +307,18 @@ flush_write_lookup(void)
    other processor) or it was reset; its tables are allocated the first time
    it runs. */
 void
+mem_tlb_leave(void)
+{
+    mem_tlb->gen = mem_tlb_gen;
+}
+
+void
 mem_tlb_select(int n)
 {
     mem_tlb_t *t = &mem_tlbs[n];
 
-    mem_tlb->gen = mem_tlb_gen;
+    if (t != mem_tlb)
+        fatal("mem_tlb_select: processor %i's TLB entered from processor %i's state\n", n, cpu_state.pc_index);
     if (t->read == NULL) {
         t->read  = (uintptr_t *) malloc((2 << 20) * sizeof(uintptr_t));
         t->write = (uintptr_t *) malloc((1 << 20) * sizeof(uintptr_t));
@@ -322,7 +328,6 @@ mem_tlb_select(int n)
         mem_tlb_reset(t);
         t->gen = mem_tlb_gen;
     }
-    mem_tlb = t;
     mem_tlb_point();
     if (t->stale || (t->gen != mem_tlb_gen)) {
         clear_read_lookup();

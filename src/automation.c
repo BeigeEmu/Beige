@@ -1756,8 +1756,8 @@ fpu_reg80(int r, uint16_t *se, uint64_t *signif)
         *se     = fpu_state.st_space[r].signExp;
         *signif = fpu_state.st_space[r].signif;
     } else if (cpu_state.ismmx) {
-        *se     = *MMEP[r];
-        *signif = MMP[r]->q;
+        *se     = fpu_softfloat ? fpu_state.st_space[r].signExp : cpu_state.pc_mme[r];
+        *signif = (fpu_softfloat ? ((MMX_REG *) &fpu_state.st_space[r].signif) : &cpu_state.MM[r])->q;
     } else if (cpu_state.tag[r] & TAG_UINT64) {
         /* An integer FILD loaded, kept exactly beside its double. */
         int64_t  i = (int64_t) cpu_state.MM[r].q;
@@ -2449,14 +2449,14 @@ handle_request(char *line)
             sb_seg(&resp, "gdtr", &gdt, 0, 0);
             sb_seg(&resp, "idtr", &idt, 0, 0);
             sb_seg(&resp, "ldtr", &ldt, 1, 1);
-            sb_seg(&resp, "tr", &tr, 1, 1);
+            sb_seg(&resp, "tr", &cpu_tr, 1, 1);
             sb_printf(&resp, ",\"cpl\":%u", (cr0 & 1) ? ((cpu_state.eflags & VM_FLAG) ? 3 : CPL) : 0);
         }
         if (is386) {
             sb_printf(&resp, ",\"cr2\":%u,\"cr3\":%u", cr2, cr3);
             for (int i = 0; i < 8; i++) {
                 if ((i != 4) && (i != 5))
-                    sb_printf(&resp, ",\"dr%d\":%u", i, dr[i]);
+                    sb_printf(&resp, ",\"dr%d\":%u", i, cpu_dr[i]);
             }
             sb_printf(&resp, ",\"smm\":%d", !!in_smm);
         }

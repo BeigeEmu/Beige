@@ -273,11 +273,11 @@ exec386_2386(int32_t cycs)
                pending BS is always stale here - trap's TF bit is only set further
                down, once an instruction is about to retire - so it is dropped. */
             if ((cpu_state.abrt == 0) && is386 && cpu_386_check_instruction_fault()) {
-                if (trap & 2)
-                    dr[6] |= 0x8000;
-                if (trap & 16)
-                    dr[6] |= 0x2000;
-                trap = 0;
+                if (cpu_trap & 2)
+                    cpu_dr[6] |= 0x8000;
+                if (cpu_trap & 16)
+                    cpu_dr[6] |= 0x2000;
+                cpu_trap = 0;
                 /* RF must be set in the EFLAGS image x86gen() pushes, so the
                 handler's IRET resumes the instruction instead of faulting on it
                 again; delivery itself leaves RF clear for the handler. */
@@ -304,7 +304,7 @@ exec386_2386(int32_t cycs)
 #endif
                 opcode = fetchdat & 0xFF;
                 fetchdat >>= 8;
-                trap = (trap & ~1) | (!!(cpu_state.flags & T_FLAG));
+                cpu_trap = (cpu_trap & ~1) | (!!(cpu_state.flags & T_FLAG));
 
                 cpu_state.pc++;
                 if (opcode == 0xf0)
@@ -358,12 +358,12 @@ exec386_2386(int32_t cycs)
                 oldcs = CS;
                 cpu_state.oldpc = cpu_state.pc;
                 x86_int(16);
-            } else if (trap) {
+            } else if (cpu_trap) {
                 flags_rebuild();
-                if (trap & 2) dr[6] |= 0x8000;
-                if (trap & 1) dr[6] |= 0x4000;
-                if (trap & 16) dr[6] |= 0x2000;
-                trap = 0;
+                if (cpu_trap & 2) cpu_dr[6] |= 0x8000;
+                if (cpu_trap & 1) cpu_dr[6] |= 0x4000;
+                if (cpu_trap & 16) cpu_dr[6] |= 0x2000;
+                cpu_trap = 0;
                 oldcs = CS;
                 cpu_state.oldpc = cpu_state.pc;
                 x86_int(1);

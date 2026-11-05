@@ -55,10 +55,10 @@ mem_debug_check_addr(uint32_t addr, int flags)
     if (cpu_state.abrt || ((flags == 1) && (cpu_state.eflags & RF_FLAG)))
         return;
 
-    if (dr[7] & 0x000000ff)  for (uint8_t i = 0; i < 4; i++) {
-        bp_addr = dr[i];
-        bp_enabled = (dr[7] >> (i << 1)) & 0x03;
-        len_type_pair = (dr[7] >> (16 + (i << 2))) & 0x0f;
+    if (cpu_dr[7] & 0x000000ff)  for (uint8_t i = 0; i < 4; i++) {
+        bp_addr = cpu_dr[i];
+        bp_enabled = (cpu_dr[7] >> (i << 1)) & 0x03;
+        len_type_pair = (cpu_dr[7] >> (16 + (i << 2))) & 0x0f;
         bp_mask = ~((len_type_pair >> 2) & 0x03);
 
         if ((flags & match_flags[len_type_pair & 0x03]) && ((bp_addr & bp_mask) == (addr & bp_mask))) {
@@ -70,9 +70,9 @@ mem_debug_check_addr(uint32_t addr, int flags)
                the breakpoint trap occurs due to an enabled condition other than n, Bn may
                be set, even though neither Gn nor Ln is set.)
              */
-            dr[6] |= (1 << i);
+            cpu_dr[6] |= (1 << i);
             if (bp_enabled)
-                trap |= (read_type == 1) ? 8 : 4;
+                cpu_trap |= (read_type == 1) ? 8 : 4;
         }
     }
 }

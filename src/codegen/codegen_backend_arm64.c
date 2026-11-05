@@ -733,7 +733,7 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*ele
     /*Cycle count at which the loop stops: one element only with the trap flag set*/
     host_arm64_SUB_REG(block, REP_END, REP_CYCLES, REG_W1, 0);
     host_arm64_ADD_IMM(block, REG_W5, REP_CYCLES, 1);
-    host_arm64_MOVX_IMM(block, REG_X2, (uint64_t) &trap);
+    host_arm64_MOVX_IMM(block, REG_X2, (uint64_t) &cpu_trap);
     host_arm64_LDR_IMM_W(block, REG_W2, REG_X2, 0);
     host_arm64_CMP_IMM(block, REG_W2, 0);
     host_arm64_CSEL_EQ(block, REP_END, REP_END, REG_W5);

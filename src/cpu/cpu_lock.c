@@ -143,7 +143,7 @@ cpu_lock_report(int *reported, const char *what, const char *file, int line)
         if ((*p == '/') || (*p == '\\'))
             base = p + 1;
     }
-    pclog("CPU lock: %s (%s:%i, processor %i)\n", what, base, line, cpu_smp_current);
+    pclog("CPU lock: %s (%s:%i, processor %i)\n", what, base, line, cpu_smp_running());
 }
 
 /* The code lock taken with the big lock held, in a processor's turn: the

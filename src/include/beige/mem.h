@@ -461,6 +461,7 @@ extern void mem_flush_write_page(uint32_t addr, uint32_t virt);
 
 /* Beige: each processor's TLB, switched at a switch of processors (cpu_smp.c). */
 extern uint32_t mem_tlb_gen;
+extern void     mem_tlb_leave(void);
 extern void     mem_tlb_select(int n);
 extern void     mem_tlb_invalidate(int n);
 

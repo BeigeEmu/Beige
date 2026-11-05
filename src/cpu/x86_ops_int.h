@@ -45,15 +45,15 @@ opINT(uint32_t fetchdat)
             uint8_t  d;
 
             cpl_override = 1;
-            t            = readmemw(tr.base, 0x66) - 32;
+            t            = readmemw(cpu_tr.base, 0x66) - 32;
             cpl_override = 0;
             if (cpu_state.abrt)
                 return 1;
 
             t += (temp >> 3);
-            if (t <= tr.limit) {
+            if (t <= cpu_tr.limit) {
                 cpl_override = 1;
-                d            = readmemb(tr.base, t); // + (temp >> 3));
+                d            = readmemb(cpu_tr.base, t); // + (temp >> 3));
                 cpl_override = 0;
                 if (cpu_state.abrt)
                     return 1;

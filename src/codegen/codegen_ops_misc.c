@@ -1477,7 +1477,7 @@ rop0F01_32(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t f
   (dr) then raise general detect's #DB with DR6.BD under the 486 debug
   registers option, before the EA.*/
 static void
-rop0F20_23_head(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t *op_pc, int dr)
+rop0F20_23_head(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t *op_pc, int is_dr)
 {
     codegen_mark_code_present(block, cs + *op_pc, 1);
     uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
@@ -1485,7 +1485,7 @@ rop0F20_23_head(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t o
     if (cr0 & 1) {
         uop_MOVZX_REG_PTR_8(ir, IREG_temp0, &cpu_state.seg_cs.access);
         uop_AND_IMM(ir, IREG_temp0, IREG_temp0, 0x60);
-        if (!dr) {
+        if (!is_dr) {
             uop_MOVZX(ir, IREG_temp1, IREG_eflags);
             uop_AND_IMM(ir, IREG_temp1, IREG_temp1, VM_FLAG);
             uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp1);
@@ -1493,7 +1493,7 @@ rop0F20_23_head(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t o
         uop_MOV_IMM(ir, IREG_temp1, 0);
         uop_CMP_JNBE(ir, IREG_temp0, IREG_temp1, codegen_gpf_rout);
     }
-    if (dr && cpu_debug_regs_486) {
+    if (is_dr && cpu_debug_regs_486) {
         uop_CALL_FUNC_RESULT(ir, IREG_temp0, dynarec_mov_drx_gd);
         uop_CMP_IMM_JZ(ir, IREG_temp0, 1, codegen_exit_rout);
     }

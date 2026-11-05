@@ -74,43 +74,13 @@ cpu_smp_log(const char *fmt, ...)
    a switch comes between blocks. The fetch cache and the TLB are flushed
    at each switch instead (they follow CR3 and the code segment). */
 typedef struct cpu_smp_ctx_t {
-    cpu_state_t  state;
-    fpu_state_t  fpu;
-    cpu_sse_t    sse;
-    msr_t        msr;
-
-    uint32_t dr[8];
-    uint32_t tr_regs[8];
-    x86seg   gdt;
-    x86seg   ldt;
-    x86seg   idt;
-    x86seg   tr;
-
-    uint32_t use32;
-    int      stack32;
-    int      cpl_override;
-    int      cgate16;
-    int      cgate32;
-    int      trap;
-    int      smi_latched;
-    int      smm_in_hlt;
-    int      smi_block;
-    int      cache_int_enabled;
-    int      old_paging;
-
-
-    uint32_t x87_pc_off;
-    uint32_t x87_op_off;
-    uint16_t x87_pc_seg;
-    uint16_t x87_op_seg;
+    cpu_state_t state; /* all of the processor's own (MTTCG phase 4) */
 
     int run_state;
 } cpu_smp_ctx_t;
 
 int cpu_smp_count     = 1;
 int cpu_smp_requested = 1;
-int cpu_smp_current   = 0;
-int cpu_smp_ap_turn   = 0;
 
 static cpu_smp_ctx_t cpu_smp_ctx[CPU_SMP_MAX];
 /* Every processor's state as RESET leaves it: the BSP's, taken at the end
@@ -125,69 +95,59 @@ static int cpu_smp_pending_reset;
 static void
 cpu_smp_save(cpu_smp_ctx_t *c)
 {
-    c->state      = cpu_state;
-    c->fpu        = fpu_state;
-    c->sse        = cpu_sse;
-    c->msr        = msr;
+    c->state = cpu_state;
+}
 
-    memcpy(c->dr, dr, sizeof(c->dr));
-    memcpy(c->tr_regs, _tr, sizeof(c->tr_regs));
-    c->gdt = gdt;
-    c->ldt = ldt;
-    c->idt = idt;
-    c->tr  = tr;
+/* Beige (MTTCG phase 4): BEIGE_SMP_THREADS, decided with the machine's
+   configuration (cpu_smp_config()): each AP runs on a host thread of its
+   own (386_dynarec.c), and every processor's state stays at home in
+   cpu_states[n]. Without it the running processor's state is in place
+   (cpu_state) and the others' in their contexts. */
+int cpu_smp_threads;
 
-    c->use32             = use32;
-    c->stack32           = stack32;
-    c->cpl_override      = cpl_override;
-    c->cgate16           = cgate16;
-    c->cgate32           = cgate32;
-    c->trap              = trap;
-    c->smi_latched       = smi_latched;
-    c->smm_in_hlt        = smm_in_hlt;
-    c->smi_block         = smi_block;
-    c->cache_int_enabled = cpu_cache_int_enabled;
-    c->old_paging        = cpu_old_paging;
+/* Where processor n's state is now. */
+static cpu_state_t *
+cpu_smp_home(int n)
+{
+    if (cpu_smp_threads)
+        return &cpu_states[n];
+    return (n == cpu_smp_current) ? &cpu_state : &cpu_smp_ctx[n].state;
+}
 
+/* A state copied from another processor's (the reset state is the BSP's):
+   what in it belongs to the processor it came from is put right. */
+static void
+cpu_smp_fix_copied(cpu_state_t *s, int n)
+{
+    /* ea_seg points at one of the state's own segment registers: at the
+       copy's, where the processor runs (its home on its own thread, the
+       BSP's place when the processors take turns there). Copies come from
+       the state at cpu_states[0]. */
+    {
+        cpu_state_t    *runs_at = cpu_smp_threads ? &cpu_states[n] : &cpu_states[0];
+        const uintptr_t off     = (uintptr_t) s->ea_seg - (uintptr_t) &cpu_states[0];
 
-    c->x87_pc_off = x87_pc_off;
-    c->x87_op_off = x87_op_off;
-    c->x87_pc_seg = x87_pc_seg;
-    c->x87_op_seg = x87_op_seg;
+        if (off < sizeof(cpu_state_t))
+            s->ea_seg = (x86seg *) ((uint8_t *) runs_at + off);
+        else
+            s->ea_seg = &runs_at->seg_ds;
+    }
+    s->pc_index       = n;
+    s->_irr_link_mask = 1u << n;
+    s->pc_link_from   = NULL;
+    s->pc_pccache     = 0xffffffff;
+    s->pc_pccache2    = (uint8_t *) 0xffffffff;
+    s->_get_phys_phys = 0xffffffff;
+    /* Its TLB tables are put back by mem_tlb_select(n) before it runs. */
+    s->_readlookup2   = NULL;
+    s->_writelookup2  = NULL;
+    s->_page_lookup   = NULL;
 }
 
 static void
 cpu_smp_load(const cpu_smp_ctx_t *c)
 {
-    cpu_state      = c->state;
-    fpu_state      = c->fpu;
-    cpu_sse        = c->sse;
-    msr            = c->msr;
-
-    memcpy(dr, c->dr, sizeof(c->dr));
-    memcpy(_tr, c->tr_regs, sizeof(c->tr_regs));
-    gdt = c->gdt;
-    ldt = c->ldt;
-    idt = c->idt;
-    tr  = c->tr;
-
-    use32                 = c->use32;
-    stack32               = c->stack32;
-    cpl_override          = c->cpl_override;
-    cgate16               = c->cgate16;
-    cgate32               = c->cgate32;
-    trap                  = c->trap;
-    smi_latched           = c->smi_latched;
-    smm_in_hlt            = c->smm_in_hlt;
-    smi_block             = c->smi_block;
-    cpu_cache_int_enabled = c->cache_int_enabled;
-    cpu_old_paging        = c->old_paging;
-
-
-    x87_pc_off = c->x87_pc_off;
-    x87_op_off = c->x87_op_off;
-    x87_pc_seg = c->x87_pc_seg;
-    x87_op_seg = c->x87_op_seg;
+    cpu_state = c->state;
 }
 
 /* Two processors only where the processor can share a bus with another:
@@ -237,8 +197,19 @@ cpu_smp_config(void)
     if (count != cpu_smp_count)
         always_log("CPU: %i processor%s\n", count, (count > 1) ? "s" : "");
     cpu_smp_count = count;
+    cpu_smp_threads = (count > 1) && (getenv("BEIGE_SMP_THREADS") != NULL) && (atoi(getenv("BEIGE_SMP_THREADS")) > 0);
+    for (int n = 0; n < CPU_SMP_MAX; n++) {
+        cpu_states[n].pc_index        = n;
+        cpu_smp_ctx[n].state.pc_index = n;
+    }
     /* The locks are taken with two processors or more (cpu_lock.h). */
     cpu_lock_active = (count > 1) && !getenv("BEIGE_NO_CPU_LOCKS"); /* the second: for measurements */
+}
+
+int
+cpu_smp_running(void)
+{
+    return cpu_smp_current;
 }
 
 int
@@ -262,14 +233,15 @@ cpu_smp_state(int n)
 int
 cpu_smp_halted(int n)
 {
-    const cpu_smp_ctx_t *c;
-
     if ((n <= 0) || (n >= cpu_smp_count))
         return 0;
 
-    c = &cpu_smp_ctx[n];
-    return c->state._events.halted && !c->state._events.init && !c->smi_latched && !c->state._smi_line &&
-           !(c->state._nmi && c->state._nmi_enable);
+    {
+        const cpu_state_t *s = cpu_smp_home(n);
+
+        return s->_events.halted && !s->_events.init && !s->pc_smi_latched && !s->_smi_line &&
+               !(s->_nmi && s->_nmi_enable);
+    }
 }
 
 /* NMI to processor n: the APIC's (LINT1, an LVT, an NMI IPI or an I/O APIC
@@ -285,7 +257,7 @@ cpu_smp_nmi_to(int n, int apic)
     if ((n < 0) || (n >= cpu_smp_count) || (cpu_smp_ctx[n].run_state != CPU_SMP_RUNNING))
         return;
 
-    cpu_smp_ctx[n].state._nmi |= apic ? 3 : 1;
+    cpu_smp_home(n)->_nmi |= apic ? 3 : 1;
 }
 
 /* SMI# to processor n. Its line is in its own state, in the globals while
@@ -301,7 +273,7 @@ cpu_smp_smi_to(int n)
     if ((n < 0) || (n >= cpu_smp_count) || (cpu_smp_ctx[n].run_state != CPU_SMP_RUNNING))
         return;
 
-    cpu_smp_ctx[n].state._smi_line = 1;
+    cpu_smp_home(n)->_smi_line = 1;
 }
 
 /* BEIGE_SMP_STATS: each processor's first SMM entries, and its SMBASE
@@ -343,6 +315,8 @@ cpu_smp_switch(int n)
         return;
 
     was_in_smm = in_smm;
+    /* The outgoing TLB is current as of now (mem_tlb_gen). */
+    mem_tlb_leave();
     cpu_smp_save(&cpu_smp_ctx[cpu_smp_current]);
     cpu_smp_load(&cpu_smp_ctx[n]);
     cpu_smp_current = n;
@@ -370,6 +344,48 @@ cpu_smp_switch(int n)
     }
 }
 
+/* Beige (MTTCG phase 4): the start and end of processor n's turn on a
+   thread that runs it (cpu_cur is n there; BEIGE_SMP_THREADS): its own
+   TLB, emptied if anything was invalidated since it ran, the fetch cache
+   flushed, and SMRAM as it sees it. The big lock is taken for the memory
+   map, if it changes. */
+static int cpu_smp_view_smm; /* in_smm of the processor the SMRAM mapping follows */
+
+void
+cpu_smp_thread_enter(int n)
+{
+    /* ea_seg must point at this processor's own segment registers: a state
+       copied before the mode was known (the reset state) points at the
+       BSP's. */
+    {
+        const uintptr_t at = (uintptr_t) cpu_state.ea_seg - (uintptr_t) cpu_states;
+
+        if (((uintptr_t) cpu_state.ea_seg - (uintptr_t) &cpu_state) >= sizeof(cpu_state_t)) {
+            if (at < CPU_SMP_MAX * sizeof(cpu_state_t))
+                cpu_state.ea_seg = (x86seg *) ((uint8_t *) &cpu_state + (at % sizeof(cpu_state_t)));
+            else
+                cpu_state.ea_seg = &cpu_state.seg_ds;
+        }
+    }
+    mem_tlb_select(n);
+    cpu_lapic_irr_link_mask = 1u << n;
+    flushmmucache_pc();
+    if (in_smm != cpu_smp_view_smm) {
+        bql_lock();
+        smram_recalc_all(!in_smm);
+        if (cpu_smm_change_hook != NULL)
+            cpu_smm_change_hook(cpu_smm_change_priv);
+        cpu_smp_view_smm = in_smm;
+        bql_unlock();
+    }
+}
+
+void
+cpu_smp_thread_leave(void)
+{
+    mem_tlb_leave();
+}
+
 /* Processor n out of RESET (hard) or INIT: the reset state, waiting for a
    STARTUP. Its local APIC went through the reset on its own side
    (lapic.c). INIT leaves SMBASE as it was (Pentium Pro Vol. 3, 11.11: only
@@ -380,16 +396,18 @@ cpu_smp_switch(int n)
 static void
 cpu_smp_ap_reset(int n, int hard)
 {
-    uint32_t base = cpu_smp_ctx[n].state._smbase;
+    cpu_state_t   *s    = cpu_smp_home(n);
+    const uint32_t base = s->_smbase;
 
     if (!cpu_smp_reset_valid)
         return;
 
-    cpu_smp_ctx[n]           = cpu_smp_reset_ctx;
+    *s = cpu_smp_reset_ctx.state;
+    cpu_smp_fix_copied(s, n); /* the reset state is the BSP's */
     cpu_smp_ctx[n].run_state = CPU_SMP_WAIT_SIPI;
     mem_tlb_invalidate(n);
     if (!hard)
-        cpu_smp_ctx[n].state._smbase = base;
+        s->_smbase = base;
     cpu_smp_log("CPU: AP %i waits for a STARTUP\n", n);
 }
 
@@ -428,9 +446,8 @@ cpu_smp_init_signal(int n)
         /* An AP sending itself INIT: the rest of its turn would run on
            from the state about to go. Its context is written at the
            switch back, so take the reset state in place. */
-        cpu_smp_ctx[n].state._smbase = smbase;
-        cpu_smp_ap_reset(n, 0);
-        cpu_smp_load(&cpu_smp_ctx[n]);
+        cpu_smp_ap_reset(n, 0); /* in place: its home is cpu_state */
+        mem_tlb_select(n);
         flushmmucache();
         return;
     }
@@ -453,10 +470,10 @@ cpu_smp_startup(int n, uint8_t vector)
     if (c->run_state != CPU_SMP_WAIT_SIPI)
         return 0;
 
-    seg          = &c->state.seg_cs;
+    seg          = &cpu_smp_home(n)->seg_cs;
     seg->seg     = (uint16_t) (vector << 8);
     seg->base    = (uint32_t) vector << 12;
-    c->state.pc  = 0;
+    cpu_smp_home(n)->pc = 0;
     c->run_state = CPU_SMP_RUNNING;
     always_log("CPU: processor %i started at %04X:0000\n", n, vector << 8);
 
@@ -512,8 +529,8 @@ cpu_smp_turn_done(int n, int halted, int took_int)
                 wall_last = now;
             else if ((now - wall_last) >= 5000) {
                 always_log("CPU: 5 s of host time: CPU 0 at %04X:%08X, CPU 1 at %04X:%08X%s, %llu blocks made\n",
-                           CS, cpu_state.pc, cpu_smp_ctx[1].state.seg_cs.seg, cpu_smp_ctx[1].state.pc,
-                           cpu_smp_ctx[1].state._events.halted ? " (halted)" : "",
+                           CS, cpu_state.pc, cpu_smp_home(1)->seg_cs.seg, cpu_smp_home(1)->pc,
+                           cpu_smp_home(1)->_events.halted ? " (halted)" : "",
                            (unsigned long long) (codegen_blocks_made - wall_blocks));
                 wall_last   = now;
                 wall_blocks = codegen_blocks_made;
@@ -530,7 +547,7 @@ cpu_smp_turn_done(int n, int halted, int took_int)
                        (unsigned long long) cpu_smp_stat_turns[i],
                        cpu_smp_stat_turns[i] ? (unsigned long long) (cpu_smp_stat_halted[i] * 100 / cpu_smp_stat_turns[i]) : 0ULL,
                        (unsigned long long) cpu_smp_stat_ints[i],
-                       c->state.seg_cs.seg, c->state.pc, (c->state.CR0.l & 1) ? " (protected)" : "");
+                       cpu_smp_home(i)->seg_cs.seg, cpu_smp_home(i)->pc, (cpu_smp_home(i)->CR0.l & 1) ? " (protected)" : "");
             cpu_smp_stat_turns[i] = cpu_smp_stat_halted[i] = cpu_smp_stat_ints[i] = 0;
         }
         return;
