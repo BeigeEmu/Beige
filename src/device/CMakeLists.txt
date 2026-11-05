@@ -51,6 +51,8 @@ add_library(dev OBJECT
     keyboard_xt.c
     lpt.c
     lpt_bpck.c
+    lpt_bpck_link.c
+    lpt_bpfdd.c
     lpt_ditto.c
     lpt_epat.c
     io_board.c
