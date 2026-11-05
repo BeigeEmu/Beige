@@ -489,6 +489,9 @@ msgstr "XGA-grafik"
 msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55 bildskärmsadapter"
 
+msgid "PowerVR PCX1/PCX2 Graphics"
+msgstr ""
+
 msgid "SCSI:"
 msgstr "SCSI:"
 
@@ -3666,7 +3669,7 @@ msgstr ""
 
 msgid "VFIO: Administrator rights are required to give Beige access to the passed-through devices. Continue?"
 msgstr ""
-"VFIO: Administratörsrättigheter krävs för att ge 86Box tillgång till "
+"VFIO: Administratörsrättigheter krävs för att ge Beige tillgång till "
 "vidarebefordrade enheter. Fortsätt?"
 
 msgid "These devices were not selected, but share an IOMMU group with a selected device, so they will be bound as well:"
@@ -3848,4 +3851,22 @@ msgstr ""
 msgid "Advanced Search..."
 msgstr ""
 "Autentisering krävs för att förbereda PCI-enheter för vidarebefordring till "
-"86Box."
+"Beige."
+
+msgid "Disabled"
+msgstr ""
+
+msgid "Unlimited capacity"
+msgstr ""
+
+msgid "CD speed:"
+msgstr ""
+
+msgid "DVD speed:"
+msgstr ""
+
+msgid "HD/BD speed:"
+msgstr ""
+
+msgid "Software-initiated poweroff device (IBM 5140)"
+msgstr ""
