@@ -36,6 +36,8 @@ extern int cpu_smp_requested;
 extern int  cpu_smp_threads; /* each AP on a host thread of its own (BEIGE_SMP_THREADS) */
 extern void cpu_smp_thread_enter(int n);
 extern void cpu_smp_thread_leave(void);
+extern int  cpu_smp_any_smm(void);
+extern void cpu_smp_park(int n); /* 386_dynarec.c */
 extern int  cpu_smp_active(void);
 extern int  cpu_smp_running(void); /* cpu_smp_current, for files without cpu.h */
 extern void cpu_smp_config(void);

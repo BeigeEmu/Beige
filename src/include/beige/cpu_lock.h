@@ -134,4 +134,71 @@ codegen_unlock(void)
             cpu_lock_report(&code_rep_, "code lock not held: " what, __FILE__, __LINE__); \
     } while (0)
 
+/* Beige (MTTCG phase 4b): with processors at the same time
+   (BEIGE_SMP_THREADS=2, cpu_atomic_active), a LOCK'd instruction, and XCHG
+   with memory, runs inside one machine-wide atomic section, so two
+   processors' locked read-modify-writes never interleave. The interpreter
+   and the compiled code enter it as the instruction starts; it is left when
+   the block (or the interpreted run) returns to the loop, faults included,
+   and before the dispatcher takes the code lock again: the order is the code
+   lock, then the atomic section, then the big lock. */
+extern int              cpu_atomic_active;
+typedef struct {
+    int v;
+    int pad[15];
+} __attribute__((aligned(64))) codegen_mark_t; /* one cache line each */
+extern codegen_mark_t   codegen_in_block[];
+extern int              codegen_mutating;
+extern CPU_LOCK_TLS int cpu_atomic_depth;
+extern void             cpu_atomic_enter(void);
+extern void             cpu_atomic_release_all(void);
+
+static inline int
+cpu_atomic_opcode(uint8_t op, uint32_t fetchdat)
+{
+    switch (op) {
+        case 0xf0:
+            return 1;
+        case 0x86:
+        case 0x87:
+            return (fetchdat & 0xc0) != 0xc0;
+        case 0x26: case 0x2e: case 0x36: case 0x3e:
+        case 0x64: case 0x65: case 0x66: case 0x67:
+            /* one prefix before the LOCK or the XCHG */
+            return ((fetchdat & 0xff) == 0xf0) || (((fetchdat & 0xfe) == 0x86) && ((fetchdat & 0xc000) != 0xc000));
+        default:
+            return 0;
+    }
+}
+
+/* The instruction's operand made atomic with a host compare-and-swap, while
+   processors run at the same time (cpu_atomic_run(), 386_dynarec.c) */
+extern int cpu_atomic_run(int (*op)(uint32_t), uint32_t fetchdat);
+extern int cpu_atomic_op_index(int (*op)(uint32_t));
+extern int cpu_atomic_call(uint32_t fetchdat);
+typedef struct {
+    uint64_t runs, retries, plain;
+} __attribute__((aligned(64))) cpu_atomic_count_t;
+extern cpu_atomic_count_t cpu_atomic_count[]; /* per processor: no shared line */
+
+#define CPU_DISPATCH(handler, op, fetchdat)                                       \
+    do {                                                                          \
+        if (UNLIKELY(cpu_atomic_active) && cpu_atomic_opcode((uint8_t) (op), (fetchdat))) \
+            cpu_atomic_run((handler), (fetchdat));                                \
+        else                                                                      \
+            (handler)(fetchdat);                                                  \
+    } while (0)
+
+#define CPU_ATOMIC_BEGIN(op, fetchdat)                                           \
+    do {                                                                         \
+        if (cpu_atomic_active && cpu_atomic_opcode((uint8_t) (op), (fetchdat))) \
+            cpu_atomic_enter();                                                  \
+    } while (0)
+
+#define CPU_ATOMIC_END()          \
+    do {                          \
+        if (cpu_atomic_depth)     \
+            cpu_atomic_release_all(); \
+    } while (0)
+
 #endif /*EMU_CPU_LOCK_H*/

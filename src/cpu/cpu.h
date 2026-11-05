@@ -621,6 +621,21 @@ typedef struct {
     uint64_t   *pc_timer_targetp;
     uint64_t    pc_tsc_own;
     uint64_t    pc_timer_target_own;
+    /* Beige (MTTCG phase 4b): a LOCK'd instruction's memory operand while
+       processors run at the same time (mem_atomic_*() in mem.c): the
+       instruction works on a copy of the aligned quadword holding it, put
+       back with one host compare-and-swap */
+    int              pc_atomic_rmw;   /* the operand goes through the copy */
+    int              pc_atomic_state; /* 0 nothing yet, 1 the copy taken, 2 given up */
+    int              pc_atomic_wr;    /* translated for writing */
+    uint32_t         pc_atomic_lin;   /* the quadword's linear address */
+    uint32_t         pc_atomic_phys;  /* and physical one */
+    uint64_t         pc_atomic_old;   /* its value as taken */
+    uint64_t         pc_atomic_cur;   /* and as the instruction left it */
+    uintptr_t       *pc_atomic_save_read;
+    uintptr_t       *pc_atomic_save_write;
+    struct page_t  **pc_atomic_save_page;
+    uint32_t         pc_atomic_op;    /* the handler a compiled hand-over runs (cpu_atomic_call()) */
 } cpu_state_t;
 
 #ifndef CPU_TLS /* beige.h's, for a file that includes this one first */

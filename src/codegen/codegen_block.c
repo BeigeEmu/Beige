@@ -592,7 +592,8 @@ block_free_list_get(void)
     return block;
 }
 
-extern int cpu_smp_count; /* cpu_smp.c */
+extern int cpu_smp_count;   /* cpu_smp.c */
+extern int cpu_smp_threads; /* cpu_smp.c */
 
 void
 codegen_init(void)
@@ -603,7 +604,7 @@ codegen_init(void)
     /* Beige: with two processors only where the link routine tests the
        running processor's own IRR (x86-64: cpu_lapic_irr_link_mask). An AP's
        turn puts back the TSC its linked blocks moved (cpu_smp.c). */
-    codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP);
+    codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP) && (cpu_smp_threads != 2); /* Beige: not yet with processors at the same time (the guest faults with it: open) */
 #endif
 
     codegen_backend_init();
@@ -651,7 +652,7 @@ codegen_reset(void)
     /* Beige: with two processors only where the link routine tests the
        running processor's own IRR (x86-64: cpu_lapic_irr_link_mask). An AP's
        turn puts back the TSC its linked blocks moved (cpu_smp.c). */
-    codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP);
+    codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP) && (cpu_smp_threads != 2); /* Beige: not yet with processors at the same time (the guest faults with it: open) */
 #endif
 }
 

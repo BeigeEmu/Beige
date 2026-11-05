@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <beige/beige.h>
 #include "cpu.h"
+#include <beige/cpu_lock.h>
 #include <beige/mem.h>
 #include <beige/pic.h>
 #include <beige/plat_unused.h>
@@ -1210,6 +1211,7 @@ codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t new_p
     int          test_modrm         = 1;
     int          pc_off             = 0;
     int          in_lock            = 0;
+    int          atomic_call        = -1; /* Beige: cpu_atomic_op_index() of a handler run through cpu_atomic_run() */
     int          lock_illegal       = 0;
     int          is_fpu             = 0;
     uint32_t     next_pc            = 0;
@@ -1509,6 +1511,11 @@ generate_call:
     codegen_instructions[block->ins].op_32     = last_op_32;
     codegen_instructions[block->ins].TOP       = cpu_state.TOP;
     codegen_instructions[block->ins].first_uop = ir->wr_pos;
+    /* Beige (MTTCG phase 4b): a locked instruction, or XCHG with memory,
+       while processors run at the same time is not compiled: its handler
+       runs through cpu_atomic_run(), which makes its operand atomic. */
+    if (cpu_atomic_active && !lock_illegal && (in_lock || ((op_table == x86_dynarec_opcodes) && ((opcode & 0xfe) == 0x86) && ((fetchdat & 0xc0) != 0xc0))))
+        atomic_call = cpu_atomic_op_index(op_table[((opcode >> opcode_shift) | op_32) & opcode_mask]);
     /*The interpreter reads from the second page before this instruction does
       anything; what it reads later, the handlers' marks walk for. A LOCK
       reads on to the opcode it applies to (14 bytes past it at most), and
@@ -1701,7 +1708,7 @@ generate_call:
         uop_set_jump_dest(ir, jump_uop);
     }
 
-    if (recomp_op_table && recomp_op_table[(opcode | op_32) & recomp_opcode_mask]) {
+    if ((atomic_call < 0) && recomp_op_table && recomp_op_table[(opcode | op_32) & recomp_opcode_mask]) {
         uint32_t new_pc;
 
         if (is_fpu)
@@ -1838,7 +1845,11 @@ codegen_skip:
                                        fpu_softfloat && hasfpu && (op != dynarec_fpu_illegal_a16) && (op != dynarec_fpu_illegal_a32));
     if (held_cycles)
         codegen_accumulate(ir, ACCREG_cycles, held_cycles);
-    uop_CALL_INSTRUCTION_FUNC(ir, op, fetchdat);
+    if (atomic_call >= 0) {
+        uop_STORE_PTR_IMM(ir, &cpu_state.pc_atomic_op, atomic_call);
+        uop_CALL_INSTRUCTION_FUNC(ir, cpu_atomic_call, fetchdat);
+    } else
+        uop_CALL_INSTRUCTION_FUNC(ir, op, fetchdat);
     /*The interpreted loop's RF handling after the op (RSM and LOADALL386
       load RF, which it then clears). An op that ends the block with its
       answer leaves before this, and the dispatch loop consumes what it

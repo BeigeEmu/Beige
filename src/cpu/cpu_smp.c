@@ -106,6 +106,26 @@ cpu_smp_save(cpu_smp_ctx_t *c)
    (cpu_state) and the others' in their contexts. */
 int cpu_smp_threads;
 
+/* Whether the processors may run at the same time (BEIGE_SMP_THREADS=2):
+   none in SMM (SMRAM's visibility follows the running processor), and every
+   running one with paging on, so an operating system runs them. The BIOS's
+   start-up of the APs, in real mode, stays in turns: its code shares memory
+   between the processors in ways only a fixed order of turns has kept
+   apart so far. */
+int
+cpu_smp_any_smm(void)
+{
+    for (int n = 0; n < cpu_smp_count; n++) {
+        const cpu_state_t *s = cpu_smp_threads ? &cpu_states[n] : ((n == cpu_smp_current) ? &cpu_state : &cpu_smp_ctx[n].state);
+
+        if (s->_in_smm)
+            return 1;
+        if ((cpu_smp_ctx[n].run_state == CPU_SMP_RUNNING) && !(s->CR0.l & 0x80000000))
+            return 1;
+    }
+    return 0;
+}
+
 /* Where processor n's state is now. */
 static cpu_state_t *
 cpu_smp_home(int n)
@@ -200,7 +220,12 @@ cpu_smp_config(void)
     if (count != cpu_smp_count)
         always_log("CPU: %i processor%s\n", count, (count > 1) ? "s" : "");
     cpu_smp_count = count;
-    cpu_smp_threads = (count > 1) && (getenv("BEIGE_SMP_THREADS") != NULL) && (atoi(getenv("BEIGE_SMP_THREADS")) > 0);
+    cpu_smp_threads = ((count > 1) && (getenv("BEIGE_SMP_THREADS") != NULL)) ? atoi(getenv("BEIGE_SMP_THREADS")) : 0;
+    if ((cpu_smp_threads < 0) || (cpu_smp_threads > 2))
+        cpu_smp_threads = 0;
+    cpu_atomic_active = (cpu_smp_threads == 2);
+    if (cpu_atomic_active)
+        mem_atomic_init();
     for (int n = 0; n < CPU_SMP_MAX; n++) {
         cpu_states[n].pc_index        = n;
         cpu_smp_ctx[n].state.pc_index = n;
@@ -399,11 +424,14 @@ cpu_smp_thread_leave(void)
 static void
 cpu_smp_ap_reset(int n, int hard)
 {
-    cpu_state_t   *s    = cpu_smp_home(n);
-    const uint32_t base = s->_smbase;
+    cpu_state_t   *s;
+    uint32_t       base;
 
     if (!cpu_smp_reset_valid)
         return;
+    cpu_smp_park(n); /* not while its own thread runs it */
+    s    = cpu_smp_home(n);
+    base = s->_smbase;
 
     *s = cpu_smp_reset_ctx.state;
     cpu_smp_fix_copied(s, n); /* the reset state is the BSP's */
@@ -473,6 +501,7 @@ cpu_smp_startup(int n, uint8_t vector)
     if (c->run_state != CPU_SMP_WAIT_SIPI)
         return 0;
 
+    cpu_smp_park(n);
     seg          = &cpu_smp_home(n)->seg_cs;
     seg->seg     = (uint16_t) (vector << 8);
     seg->base    = (uint32_t) vector << 12;
@@ -535,6 +564,12 @@ cpu_smp_turn_done(int n, int halted, int took_int)
                            CS, cpu_state.pc, cpu_smp_home(1)->seg_cs.seg, cpu_smp_home(1)->pc,
                            cpu_smp_home(1)->_events.halted ? " (halted)" : "",
                            (unsigned long long) (codegen_blocks_made - wall_blocks));
+                if (cpu_atomic_active) {
+                    for (int i = 0; i < cpu_smp_count; i++)
+                        always_log("CPU %i: %llu locked instructions made atomic, %llu run again, %llu run plainly\n", i,
+                                   (unsigned long long) cpu_atomic_count[i].runs, (unsigned long long) cpu_atomic_count[i].retries,
+                                   (unsigned long long) cpu_atomic_count[i].plain);
+                }
                 wall_last   = now;
                 wall_blocks = codegen_blocks_made;
             }

@@ -203,6 +203,21 @@ mem_addr_is_ram(uint32_t addr)
            (mapping == &ram_mid_mapping2) || (mapping == &ram_remapped_mapping);
 }
 
+/* Beige (MTTCG phase 4b): an invalidation of TLB entries, made in the
+   running processor's own tables, reaches the others' as a flag each
+   honours when it next enters a turn (mem_tlb_select()): with processors
+   on threads of their own, a counter compared at a switch would miss one
+   made while the other ran. */
+static void
+mem_tlb_others_stale(void)
+{
+    mem_tlb_gen++;
+    for (int n = 0; n < CPU_SMP_MAX; n++) {
+        if (n != cpu_state.pc_index)
+            __atomic_store_n(&mem_tlbs[n].stale, 1, __ATOMIC_RELEASE);
+    }
+}
+
 /* Beige: one processor's TLB emptied whole, tables and rings. */
 static void
 mem_tlb_reset(mem_tlb_t *t)
@@ -234,7 +249,7 @@ mem_tlb_point(void)
 void
 resetreadlookup(void)
 {
-    mem_tlb_gen++;
+    mem_tlb_others_stale();
     /* Every processor's TLB: an AP's tables, once allocated, too. */
     for (int n = 0; n < CPU_SMP_MAX; n++) {
         if (mem_tlbs[n].read != NULL)
@@ -287,14 +302,14 @@ static void
 flush_read_lookup(void)
 {
     clear_read_lookup();
-    mem_tlb_gen++;
+    mem_tlb_others_stale();
 }
 
 static void
 flush_write_lookup(void)
 {
     clear_write_lookup();
-    mem_tlb_gen++;
+    mem_tlb_others_stale();
 }
 
 /* Beige: processor n's TLB becomes the running one, at a switch
@@ -328,11 +343,30 @@ mem_tlb_select(int n)
         t->gen = mem_tlb_gen;
     }
     mem_tlb_point();
-    if (t->stale || (t->gen != mem_tlb_gen)) {
+    if (__atomic_exchange_n(&t->stale, 0, __ATOMIC_ACQ_REL)) {
         clear_read_lookup();
         clear_write_lookup();
-        t->stale = 0;
-        t->gen   = mem_tlb_gen;
+    }
+    t->gen = mem_tlb_gen;
+}
+
+/* Beige (MTTCG phase 4b): with processors at the same time, an
+   invalidation another made (a flush, a page that now holds code) reaches
+   the running processor's TLB at its next block, not its next turn: a
+   write through a stale entry to a code page would go unseen. */
+void
+mem_tlb_check_stale(void)
+{
+    mem_tlb_t *t = mem_tlb;
+
+    if (__atomic_load_n(&t->stale, __ATOMIC_ACQUIRE) && __atomic_exchange_n(&t->stale, 0, __ATOMIC_ACQ_REL)) {
+        clear_read_lookup();
+        clear_write_lookup();
+        pccache  = 0xffffffff;
+        pccache2 = (uint8_t *) 0xffffffff;
+#ifdef USE_DYNAREC
+        codegen_flush();
+#endif
     }
 }
 
@@ -347,7 +381,7 @@ mem_tlb_invalidate(int n)
         clear_read_lookup();
         clear_write_lookup();
     } else
-        t->stale = 1;
+        __atomic_store_n(&t->stale, 1, __ATOMIC_RELEASE);
 }
 
 void
@@ -400,7 +434,7 @@ mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
     const uint8_t *mem        = ((page_target->mem != NULL) && (page_target->mem != page_ff)) ? page_target->mem : NULL;
 
     /* Beige: another processor's saved TLB may map the page too. */
-    mem_tlb_gen++;
+    mem_tlb_others_stale();
     for (uint16_t c = 0; c < 256; c++) {
         if (writelookup[c] != (int) 0xffffffff) {
             /* Match every virtual alias of the physical page, not only the
@@ -958,9 +992,148 @@ write_mem_w(uint32_t addr, uint16_t val)
     }
 }
 
+/* Beige (MTTCG phase 4b): LOCK'd instructions with processors at the same
+   time (BEIGE_SMP_THREADS=2). Each runs as the interpreter has it, but with
+   its processor's TLB tables swapped for empty ones (mem_atomic_begin()), so
+   every access to its operand comes here: the first takes a copy of the
+   aligned quadword holding it with one atomic load, the instruction reads
+   and writes that copy, and mem_atomic_end() puts it back with one host
+   compare-and-swap. If another processor stored into the quadword meanwhile
+   (a plain MOV releasing a spinlock, say) the swap fails and the
+   instruction runs again (cpu_atomic_run(), 386_dynarec.c). What cannot be
+   done so -- an operand that crosses its quadword, memory that is not plain
+   RAM, a page that holds code, debug registers armed -- gives up, and the
+   instruction runs as before, without the guarantee. */
+static uintptr_t *mem_atomic_inv_lookup; /* 2M entries of LOOKUP_INV, for both read and write */
+static page_t   **mem_atomic_inv_page;   /* 1M NULLs */
+
+void
+mem_atomic_init(void)
+{
+    if (!mem_atomic_inv_lookup) {
+        mem_atomic_inv_lookup = (uintptr_t *) malloc((2 << 20) * sizeof(uintptr_t));
+        memset(mem_atomic_inv_lookup, 0xff, (2 << 20) * sizeof(uintptr_t));
+        mem_atomic_inv_page = (page_t **) calloc(1 << 20, sizeof(page_t *));
+    }
+}
+
+void
+mem_atomic_begin(void)
+{
+    cpu_state.pc_atomic_save_read  = readlookup2;
+    cpu_state.pc_atomic_save_write = writelookup2;
+    cpu_state.pc_atomic_save_page  = page_lookup;
+    readlookup2                    = mem_atomic_inv_lookup;
+    writelookup2                   = mem_atomic_inv_lookup;
+    page_lookup                    = mem_atomic_inv_page;
+    cpu_state.pc_atomic_state      = 0;
+    cpu_state.pc_atomic_wr         = 0;
+    cpu_state.pc_atomic_rmw        = 1;
+}
+
+/* The quadword's code marks, as mem_write_raml_page() makes them */
+static void
+mem_atomic_mark(uint32_t phys)
+{
+    page_t *page = &pages[phys >> 12];
+
+    for (uint32_t addr = phys; addr < (phys + 8); addr += 4) {
+        uint64_t mask        = (uint64_t) 1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
+        int      byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
+        uint64_t byte_mask   = (uint64_t) 0xf << (addr & PAGE_BYTE_MASK_MASK);
+
+        __atomic_fetch_or(&page->dirty_mask, mask, __ATOMIC_RELAXED);
+        __atomic_fetch_or(&page->byte_dirty_mask[byte_offset], byte_mask, __ATOMIC_RELAXED);
+        if (!page_in_evict_list(page) && ((page->code_present_mask & mask) || (page->byte_code_present_mask[byte_offset] & byte_mask)))
+            page_add_to_evict_list(page);
+    }
+}
+
+/* 0 committed (or nothing to write, or the instruction faulted), 1 another
+   processor's store came between: run it again, 2 given up: run it plainly */
+int
+mem_atomic_end(void)
+{
+    readlookup2             = cpu_state.pc_atomic_save_read;
+    writelookup2            = cpu_state.pc_atomic_save_write;
+    page_lookup             = cpu_state.pc_atomic_save_page;
+    cpu_state.pc_atomic_rmw = 0;
+    if (cpu_state.pc_atomic_state == 2)
+        return 2;
+    if (cpu_state.abrt || (cpu_state.pc_atomic_state != 1) || (cpu_state.pc_atomic_cur == cpu_state.pc_atomic_old))
+        return 0;
+    uint64_t expected = cpu_state.pc_atomic_old;
+    if (!__atomic_compare_exchange_n((uint64_t *) &ram[cpu_state.pc_atomic_phys], &expected, cpu_state.pc_atomic_cur, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+        return 1;
+    mem_atomic_mark(cpu_state.pc_atomic_phys);
+    return 0;
+}
+
+static uint64_t
+mem_atomic_give_up(void)
+{
+    cpu_state.pc_atomic_state = 2;
+    return 0;
+}
+
+static uint64_t
+mem_atomic_access(uint32_t addr, int n, int write, uint64_t val)
+{
+    const uint32_t lin = addr & ~7;
+    const int      off = addr & 7;
+    uint64_t       r   = 0;
+
+    if ((cpu_state.pc_atomic_state == 2) || cpu_state.abrt)
+        return 0;
+    if ((off + n) > 8)
+        return mem_atomic_give_up();
+    if (cpu_state.pc_atomic_state == 0) {
+        uint64_t       a = addr;
+        mem_mapping_t *rm;
+        mem_mapping_t *wm;
+
+        if (cpu_dr_armed)
+            return mem_atomic_give_up();
+        if (cr0 >> 31) {
+            a = mmutranslatereal(addr, write);
+            if (cpu_state.abrt)
+                return 0;
+            if (a > 0xffffffffULL)
+                return mem_atomic_give_up();
+        }
+        a &= rammask;
+        rm = read_mapping[a >> MEM_GRANULARITY_BITS];
+        wm = write_mapping[a >> MEM_GRANULARITY_BITS];
+        if (!rm || !wm || (rm->read_l != mem_read_raml) || (wm->write_l != mem_write_raml) || ((a >> 12) >= pages_sz))
+            return mem_atomic_give_up();
+        cpu_state.pc_atomic_lin   = lin;
+        cpu_state.pc_atomic_phys  = (uint32_t) a & ~7;
+        cpu_state.pc_atomic_old   = __atomic_load_n((uint64_t *) &ram[cpu_state.pc_atomic_phys], __ATOMIC_SEQ_CST);
+        cpu_state.pc_atomic_cur   = cpu_state.pc_atomic_old;
+        cpu_state.pc_atomic_wr    = write;
+        cpu_state.pc_atomic_state = 1;
+    } else if (lin != cpu_state.pc_atomic_lin)
+        return mem_atomic_give_up();
+    if (write && !cpu_state.pc_atomic_wr) {
+        if (cr0 >> 31) {
+            mmutranslatereal(addr, 1);
+            if (cpu_state.abrt)
+                return 0;
+        }
+        cpu_state.pc_atomic_wr = 1;
+    }
+    if (write)
+        memcpy(((uint8_t *) &cpu_state.pc_atomic_cur) + off, &val, n);
+    else
+        memcpy(&r, ((uint8_t *) &cpu_state.pc_atomic_cur) + off, n);
+    return r;
+}
+
 uint8_t
 readmembl(uint32_t addr)
 {
+    if (UNLIKELY(cpu_state.pc_atomic_rmw))
+        return (uint8_t) mem_atomic_access(addr, 1, 0, 0);
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     uint64_t       a;
@@ -993,6 +1166,10 @@ readmembl(uint32_t addr)
 void
 writemembl(uint32_t addr, uint8_t val)
 {
+    if (UNLIKELY(cpu_state.pc_atomic_rmw)) {
+        mem_atomic_access(addr, 1, 1, val);
+        return;
+    }
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     uint64_t       a;
@@ -1083,6 +1260,8 @@ writemembl_no_mmut(uint32_t addr, uint32_t a64, uint8_t val)
 uint16_t
 readmemwl(uint32_t addr)
 {
+    if (UNLIKELY(cpu_state.pc_atomic_rmw))
+        return (uint16_t) mem_atomic_access(addr, 2, 0, 0);
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     uint64_t       a;
@@ -1147,6 +1326,10 @@ readmemwl(uint32_t addr)
 void
 writememwl(uint32_t addr, uint16_t val)
 {
+    if (UNLIKELY(cpu_state.pc_atomic_rmw)) {
+        mem_atomic_access(addr, 2, 1, val);
+        return;
+    }
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     uint64_t       a;
@@ -1332,6 +1515,8 @@ writememwl_no_mmut(uint32_t addr, uint32_t *a64, uint16_t val)
 uint32_t
 readmemll(uint32_t addr)
 {
+    if (UNLIKELY(cpu_state.pc_atomic_rmw))
+        return (uint32_t) mem_atomic_access(addr, 4, 0, 0);
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     int            i;
@@ -1411,6 +1596,10 @@ readmemll(uint32_t addr)
 void
 writememll(uint32_t addr, uint32_t val)
 {
+    if (UNLIKELY(cpu_state.pc_atomic_rmw)) {
+        mem_atomic_access(addr, 4, 1, val);
+        return;
+    }
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     int            i;
@@ -1622,6 +1811,8 @@ writememll_no_mmut(uint32_t addr, uint32_t *a64, uint32_t val)
 uint64_t
 readmemql(uint32_t addr)
 {
+    if (UNLIKELY(cpu_state.pc_atomic_rmw))
+        return mem_atomic_access(addr, 8, 0, 0);
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     int            i;
@@ -1711,6 +1902,10 @@ readmemql(uint32_t addr)
 void
 writememql(uint32_t addr, uint64_t val)
 {
+    if (UNLIKELY(cpu_state.pc_atomic_rmw)) {
+        mem_atomic_access(addr, 8, 1, val);
+        return;
+    }
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     int            i;
@@ -2050,8 +2245,8 @@ mem_phys_written(uint32_t addr, uint32_t len)
             uint64_t mask  = (uint64_t) 1 << c;
             uint64_t bytes = (((uint64_t) 1 << len) - 1) << lo;
 
-            page->dirty_mask |= mask;
-            page->byte_dirty_mask[c] |= bytes;
+            __atomic_fetch_or(&page->dirty_mask, mask, __ATOMIC_RELAXED);
+            __atomic_fetch_or(&page->byte_dirty_mask[c], bytes, __ATOMIC_RELAXED);
             if (((page->code_present_mask & mask) || (page->byte_code_present_mask[c] & bytes)) && !page_in_evict_list(page))
                 page_add_to_evict_list(page);
         }
@@ -2390,10 +2585,10 @@ mem_write_ramb_page(uint32_t addr, uint8_t val, page_t *page)
         uint64_t byte_mask   = (uint64_t) 1 << (addr & PAGE_BYTE_MASK_MASK);
 
         page->mem[addr & 0xfff] = val;
-        page->dirty_mask |= mask;
+        __atomic_fetch_or(&page->dirty_mask, mask, __ATOMIC_RELAXED);
         if ((page->code_present_mask & mask) && !page_in_evict_list(page))
             page_add_to_evict_list(page);
-        page->byte_dirty_mask[byte_offset] |= byte_mask;
+        __atomic_fetch_or(&page->byte_dirty_mask[byte_offset], byte_mask, __ATOMIC_RELAXED);
         if ((page->byte_code_present_mask[byte_offset] & byte_mask) && !page_in_evict_list(page))
             page_add_to_evict_list(page);
     }
@@ -2417,17 +2612,17 @@ mem_write_ramw_page(uint32_t addr, uint16_t val, page_t *page)
         if ((addr & PAGE_BYTE_MASK_MASK) == PAGE_BYTE_MASK_MASK)
             mask |= (mask << 1);
         *(uint16_t *) &page->mem[addr & 0xfff] = val;
-        page->dirty_mask |= mask;
+        __atomic_fetch_or(&page->dirty_mask, mask, __ATOMIC_RELAXED);
         if ((page->code_present_mask & mask) && !page_in_evict_list(page))
             page_add_to_evict_list(page);
         if ((addr & PAGE_BYTE_MASK_MASK) == PAGE_BYTE_MASK_MASK) {
-            page->byte_dirty_mask[byte_offset + 1] |= 1;
+            __atomic_fetch_or(&page->byte_dirty_mask[byte_offset + 1], 1, __ATOMIC_RELAXED);
             if ((page->byte_code_present_mask[byte_offset + 1] & 1) && !page_in_evict_list(page))
                 page_add_to_evict_list(page);
         } else
             byte_mask |= (byte_mask << 1);
 
-        page->byte_dirty_mask[byte_offset] |= byte_mask;
+        __atomic_fetch_or(&page->byte_dirty_mask[byte_offset], byte_mask, __ATOMIC_RELAXED);
 
         if ((page->byte_code_present_mask[byte_offset] & byte_mask) && !page_in_evict_list(page))
             page_add_to_evict_list(page);
@@ -2452,14 +2647,14 @@ mem_write_raml_page(uint32_t addr, uint32_t val, page_t *page)
         if ((addr & PAGE_BYTE_MASK_MASK) > (PAGE_BYTE_MASK_MASK - 3))
             mask |= (mask << 1);
         *(uint32_t *) &page->mem[addr & 0xfff] = val;
-        page->dirty_mask |= mask;
-        page->byte_dirty_mask[byte_offset] |= byte_mask;
+        __atomic_fetch_or(&page->dirty_mask, mask, __ATOMIC_RELAXED);
+        __atomic_fetch_or(&page->byte_dirty_mask[byte_offset], byte_mask, __ATOMIC_RELAXED);
         if (!page_in_evict_list(page) && ((page->code_present_mask & mask) || (page->byte_code_present_mask[byte_offset] & byte_mask)))
             page_add_to_evict_list(page);
         if ((addr & PAGE_BYTE_MASK_MASK) > (PAGE_BYTE_MASK_MASK - 3)) {
             uint32_t byte_mask_2 = 0xf >> (4 - (addr & 3));
 
-            page->byte_dirty_mask[byte_offset + 1] |= byte_mask_2;
+            __atomic_fetch_or(&page->byte_dirty_mask[byte_offset + 1], byte_mask_2, __ATOMIC_RELAXED);
             if ((page->byte_code_present_mask[byte_offset + 1] & byte_mask_2) && !page_in_evict_list(page))
                 page_add_to_evict_list(page);
         }
@@ -2493,8 +2688,8 @@ mem_phys_written_range(uint32_t addr, uint32_t len)
                     uint64_t bytes = (UINT64_MAX >> (PAGE_BYTE_MASK_MASK - hi)) & (UINT64_MAX << lo);
                     uint64_t mask  = (uint64_t) 1 << c;
 
-                    page->dirty_mask |= mask;
-                    page->byte_dirty_mask[c] |= bytes;
+                    __atomic_fetch_or(&page->dirty_mask, mask, __ATOMIC_RELAXED);
+                    __atomic_fetch_or(&page->byte_dirty_mask[c], bytes, __ATOMIC_RELAXED);
                     if ((page->code_present_mask & mask) || (page->byte_code_present_mask[c] & bytes))
                         code = 1;
                 }
@@ -3556,7 +3751,7 @@ mem_reset(void)
         if (mem_tlbs[n].page != NULL)
             memset(mem_tlbs[n].page, 0x00, (1 << 20) * sizeof(page_t *));
     }
-    mem_tlb_gen++;
+    mem_tlb_others_stale();
 
     byte_dirty_mask = calloc(1, ((size_t) mem_size * 1024) / 8);
 
