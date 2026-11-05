@@ -108,7 +108,11 @@ cpu_p5_dual_type(void)
 #define CPUID_DE (cpu_debug_regs_486 ? (1 << 2) : 0)
 
 /* Beige: every processor's state; cpu_state is *cpu_cur (cpu.h). */
-cpu_state_t cpu_states[CPU_SMP_MAX] __attribute__((aligned(64))) = { [0 ... CPU_SMP_MAX - 1] = { .pc_read_type = 4 } };
+_Static_assert(CPU_SMP_MAX == 2, "cpu_states[]'s initializer names each processor");
+cpu_state_t cpu_states[CPU_SMP_MAX] __attribute__((aligned(64))) = {
+    [0] = { .pc_read_type = 4, .pc_index = 0, .pc_tscp = &tsc, .pc_timer_targetp = &timer_target },
+    [1] = { .pc_read_type = 4, .pc_index = 1, .pc_tscp = &cpu_states[1].pc_tsc_own, .pc_timer_targetp = &cpu_states[1].pc_timer_target_own }
+};
 #if defined(_WIN64) && defined(__GNUC__)
 /* TEB slot CPU_CUR_TEB_SLOT for cpu_cur, taken before any other thread runs
    (cpu_lock.c, which has windows.h). */

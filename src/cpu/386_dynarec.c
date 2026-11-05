@@ -488,7 +488,7 @@ update_tsc(void)
 
     cycdiff = cpu_state._cycles_old - cycles;
 
-    delta = tsc - cpu_state._tsc_old;
+    delta = cpu_tsc - cpu_state._tsc_old;
     if (delta > 0) {
         /* TSC has changed, this means interim timer processing has happened,
            see how much we still need to add. */
@@ -1184,8 +1184,8 @@ exec386_dynarec_turn(const int dbg)
             oldcpl          = CPL;
             oldcyc = oldcyc2 = cycles;
             cpu_state._cycles_old       = cycles;
-            oldtsc           = tsc;
-            cpu_state._tsc_old          = tsc;
+            oldtsc           = cpu_tsc;
+            cpu_state._tsc_old          = cpu_tsc;
             if (cpu_force_interpreter || cpu_override_dynarec || cpu_flush_pending || (!CACHE_ON_DBG(dbg))) /*Interpret block*/
             {
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
@@ -1387,7 +1387,7 @@ extern pc_timer_t *timer_head; /* timer.c */
 __attribute__((always_inline)) static inline void
 exec386_dynarec_ap_turn(int n, int32_t ran, const int dbg)
 {
-    uint64_t frozen;
+    uint64_t frozen = 0;
 
     /* On its own thread the processor's state is at home already. */
     if (cpu_smp_threads)
@@ -1400,16 +1400,16 @@ exec386_dynarec_ap_turn(int n, int32_t ran, const int dbg)
 #    endif
     cpu_smp_ap_turn   = 1;
     cpu_smp_turn_ints = 0;
-    frozen            = tsc;
-    /* No timer runs in an AP's turn, so none is due in it: with the
-       next timer's time in timer_target, the block link routine missed
-       at every exit once the AP's TSC passed it. A timer set during the
-       turn puts its own time there (timer_enable), as before. */
-    timer_target      = frozen + (1ULL << 62);
+    /* The AP runs on a TSC of its own (cpu_tsc), from the machine's at the
+       turn's start, and no timer runs in its turn, so its block links
+       check a timer target of their own, out of reach (the link routine
+       missed at every exit once the TSC passed the next timer). The
+       machine's tsc and timer_target are the BSP's alone. */
+    cpu_tsc           = tsc;
+    cpu_timer_target  = cpu_tsc + (1ULL << 62);
+    (void) frozen;
     cycles += ran;
     (void) exec386_dynarec_turn_unlocked(dbg);
-    tsc             = frozen;
-    timer_target    = timer_head ? timer_head->ts_integer : 0;
     cpu_smp_ap_turn = 0;
     cpu_smp_turn_done(n, cpu_halted, cpu_smp_turn_ints);
     if (cpu_smp_threads)

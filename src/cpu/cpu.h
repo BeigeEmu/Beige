@@ -614,6 +614,13 @@ typedef struct {
     int         pc_prefetch_bytes;
     uint16_t    pc_x87_ferr_store_unmasked;
     int         pc_x87_ferr_store_was_es;
+    /* The TSC the processor runs on and the timer target its block links
+       check: the BSP's are the machine's (tsc, timer_target), an AP's its
+       own below (cpu_tsc, cpu_timer_target; MTTCG phase 4b) */
+    uint64_t   *pc_tscp;
+    uint64_t   *pc_timer_targetp;
+    uint64_t    pc_tsc_own;
+    uint64_t    pc_timer_target_own;
 } cpu_state_t;
 
 #ifndef CPU_TLS /* beige.h's, for a file that includes this one first */
@@ -741,6 +748,8 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define prefetch_bytes          cpu_state.pc_prefetch_bytes
 #define x87_ferr_store_unmasked cpu_state.pc_x87_ferr_store_unmasked
 #define x87_ferr_store_was_es   cpu_state.pc_x87_ferr_store_was_es
+#define cpu_tsc                 (*cpu_state.pc_tscp)
+#define cpu_timer_target        (*cpu_state.pc_timer_targetp)
 #define cpu_state (*cpu_cur)
 
 /* Beige (MTTCG phase 4): the 16-bit addressing forms by R/M -- the base and

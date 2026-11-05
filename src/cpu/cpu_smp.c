@@ -45,6 +45,7 @@
 #include <beige/machine.h>
 #include <beige/mem.h>
 #include <beige/smram.h>
+#include <beige/timer.h>
 #include <beige/nmi.h>
 #include "cpu_smp.h"
 #include <beige/cpu_lock.h>
@@ -132,8 +133,10 @@ cpu_smp_fix_copied(cpu_state_t *s, int n)
         else
             s->ea_seg = &runs_at->seg_ds;
     }
-    s->pc_index       = n;
-    s->_irr_link_mask = 1u << n;
+    s->pc_index         = n;
+    s->pc_tscp          = n ? &cpu_states[n].pc_tsc_own : &tsc;
+    s->pc_timer_targetp = n ? &cpu_states[n].pc_timer_target_own : &timer_target;
+    s->_irr_link_mask   = 1u << n;
     s->pc_link_from   = NULL;
     s->pc_pccache     = 0xffffffff;
     s->pc_pccache2    = (uint8_t *) 0xffffffff;
