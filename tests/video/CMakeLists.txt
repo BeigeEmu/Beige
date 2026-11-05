@@ -80,6 +80,13 @@ if(BUILD_TESTING)
     add_test(NAME Mach64.Bilinear COMMAND mach64_3d_tests --bilinear)
     add_test(NAME Mach64.Modulate COMMAND mach64_3d_tests --modulate)
 
+    add_executable(nv4_2d_sync_tests nv4_2d_sync_test.c)
+    target_include_directories(nv4_2d_sync_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME NV4.Sync2D COMMAND nv4_2d_sync_tests)
+
     # The RIVA TNT 3D test includes the source it tests.
     add_executable(nv4_3d_swizzle_tests nv4_3d_swizzle_test.c)
     target_include_directories(nv4_3d_swizzle_tests PRIVATE

@@ -15,6 +15,12 @@ Tests:
 
 Try to match your code's filename and append the type of test it is.
 
+## RIVA TNT 2D synchronization
+
+`NV4.Sync2D` checks rectangle dependency ranges, conservative synchronization
+for VRAM wrapping, and M2MF bulk input against byte reads with pitches,
+strides and truncated DMA limits. Run with `ctest --test-dir build -R NV4.Sync2D`.
+
 ## Summary of current tests
 
 # CPU external interrupt polling
