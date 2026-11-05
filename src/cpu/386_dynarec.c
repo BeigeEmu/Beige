@@ -599,6 +599,11 @@ cpu_atomic_call(uint32_t fetchdat)
 __attribute__((always_inline)) static inline void
 exec386_dynarec_int_common(const int dbg)
 {
+    /* Beige (MTTCG): the instruction's bytes are this processor's own. Without
+       a local, fetchdat is x86.h's machine-wide rmdat, and with processors at
+       the same time one decoded its instruction with the other's ModR/M. */
+    uint32_t fetchdat;
+
     cpu_block_end = 0;
     x86_was_reset = 0;
 
@@ -755,6 +760,7 @@ __attribute__((always_inline)) static inline void
 #endif
 exec386_dynarec_dyn(const int dbg)
 {
+    uint32_t fetchdat; /* this processor's own: see exec386_dynarec_int_common() */
     uint32_t start_pc  = 0;
     uint32_t phys_addr = get_phys(cs + cpu_state.pc);
     int      hash      = HASH(phys_addr);
@@ -2117,6 +2123,7 @@ inboard_post_fixups(void)
 __attribute__((always_inline)) static inline void
 exec386_common(int32_t cycs, const int dbg)
 {
+    uint32_t fetchdat; /* this processor's own: see exec386_dynarec_int_common() */
     int      vector;
     int      tempi;
     int32_t  cycdiff;
