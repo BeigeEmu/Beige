@@ -110,6 +110,18 @@ typedef struct mem_tlb_t {
     int        wl_used;    /* writel_used */
     uint32_t   gen;        /* mem_tlb_gen when the processor last ran */
     int        stale;      /* to be emptied before it runs again */
+    /* Upstream PR 8707 (flushmmucache_ring3()), per processor here: whether
+       ring 3 may use each entry, the slots of those it may not use added
+       since the last flush (one more than the size: overflowed), and the
+       page and user/writable bits of this processor's last page walk. */
+    uint8_t    rl_ring3[512];
+    uint8_t    wl_ring3[256];
+    uint16_t   rl_ring0[512];
+    int        rl_ring0_num;
+    uint8_t    wl_ring0[256];
+    int        wl_ring0_num;
+    uint32_t   walk_page;
+    uint32_t   walk_flags;
 } mem_tlb_t;
 
 #ifdef CPU_FX
@@ -132,6 +144,14 @@ mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_p
 #define writelookup (mem_tlb->wl)
 #define writelnext  (mem_tlb->wl_next)
 #define writel_used (mem_tlb->wl_used)
+#define readlookup_ring3      (mem_tlb->rl_ring3)
+#define writelookup_ring3     (mem_tlb->wl_ring3)
+#define readlookup_ring0      (mem_tlb->rl_ring0)
+#define readlookup_ring0_num  (mem_tlb->rl_ring0_num)
+#define writelookup_ring0     (mem_tlb->wl_ring0)
+#define writelookup_ring0_num (mem_tlb->wl_ring0_num)
+#define mmu_walk_page         (mem_tlb->walk_page)
+#define mmu_walk_flags        (mem_tlb->walk_flags)
 
 #ifndef CPU_FX
 
@@ -248,6 +268,8 @@ mem_tlb_reset(mem_tlb_t *t)
     t->rl_used[0] = t->rl_used[1] = 0;
     t->wl_next = t->wl_used = 0;
     t->stale   = 0;
+    t->rl_ring0_num = t->wl_ring0_num = 0;
+    t->walk_page    = 0xffffffff;
 }
 
 /* Beige: the running processor's tables in cpu_state, where the C code's
@@ -285,6 +307,11 @@ uint32_t mem_tlb_gen;
 static void
 clear_read_lookup(void)
 {
+    /* The page tables may have changed (CR3 load, INVLPG), so the last walk
+       no longer describes them. */
+    mmu_walk_page        = 0xffffffff;
+    readlookup_ring0_num = 0;
+
     for (int set = 0; set < 2; set++) {
         for (int c = set << 8; c < ((set << 8) + readl_used[set]); c++) {
             if (readlookup[c] != (int) 0xffffffff) {
@@ -301,6 +328,8 @@ clear_read_lookup(void)
 static void
 clear_write_lookup(void)
 {
+    writelookup_ring0_num = 0;
+
     for (int c = 0; c < writel_used; c++) {
         if (writelookup[c] != (int) 0xffffffff) {
             page_lookup[writelookup[c]]  = NULL;
@@ -446,6 +475,59 @@ flushmmucache_nopc(void)
     flush_write_lookup();
 }
 
+static void
+drop_ring0_read_entry(int c)
+{
+    if ((readlookup[c] != (int) 0xffffffff) && !readlookup_ring3[c]) {
+        readlookup2[readlookup[c]]           = LOOKUP_INV;
+        readlookup2[readlookup[c] | 1048576] = LOOKUP_INV;
+        readlookup[c]                        = 0xffffffff;
+    }
+}
+
+static void
+drop_ring0_write_entry(int c)
+{
+    if ((writelookup[c] != (int) 0xffffffff) && !writelookup_ring3[c]) {
+        page_lookup[writelookup[c]]  = NULL;
+        writelookup2[writelookup[c]] = LOOKUP_INV;
+        writelookup[c]               = 0xffffffff;
+    }
+}
+
+/* Entering ring 3. The lookup tables carry no user/supervisor bit, and an
+   entry added in ring 0 skipped the ring 3 checks of the page walk, so it
+   must not be used from ring 3 unless the page allows it: user, and also
+   writable for a write entry. Those entries stay. A processor's TLB keeps
+   them as well and checks the cached bits on each access.
+   Windows 9x maps nearly everything as user pages and enters ring 3 for
+   every V86 call, every return to an application and every CLI or STI a
+   DOS extender traps on, so flushing all entries there made each switch
+   start from empty tables. */
+void
+flushmmucache_ring3(void)
+{
+    if (readlookup_ring0_num > 512) {
+        for (int set = 0; set < 2; set++) {
+            for (int c = set << 8; c < ((set << 8) + readl_used[set]); c++)
+                drop_ring0_read_entry(c);
+        }
+    } else {
+        for (int i = 0; i < readlookup_ring0_num; i++)
+            drop_ring0_read_entry(readlookup_ring0[i]);
+    }
+    readlookup_ring0_num = 0;
+
+    if (writelookup_ring0_num > 256) {
+        for (int c = 0; c < writel_used; c++)
+            drop_ring0_write_entry(c);
+    } else {
+        for (int i = 0; i < writelookup_ring0_num; i++)
+            drop_ring0_write_entry(writelookup_ring0[i]);
+    }
+    writelookup_ring0_num = 0;
+}
+
 void
 mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
 {
@@ -567,6 +649,15 @@ pae_load_pdptes(void)
         pae_pdpte[i] = rammap64((cr3 & ~0x1f) + (i << 3));
 }
 
+/* Whether ring 3 may use a lookup entry for virt, needing the bits in need.
+   Without paging there is nothing to check. With paging, only a walk of
+   this very page tells; any other entry is treated as supervisor only. */
+static __inline uint8_t
+mmu_ring3_may_use(uint32_t virt, uint32_t need)
+{
+    return !(cr0 & 0x80000000) || ((mmu_walk_page == (virt >> 12)) && ((mmu_walk_flags & need) == need));
+}
+
 static __inline uint64_t
 mmutranslatereal_normal(uint32_t addr, int rw)
 {
@@ -609,6 +700,8 @@ mmutranslatereal_normal(uint32_t addr, int rw)
 
         if (!mmu_set_bits32(&rammap(addr2), temp, rw ? 0x60 : 0x20))
             return MMU_WALK_AGAIN;
+        mmu_walk_page  = addr >> 12;
+        mmu_walk_flags = temp & 6;
 
         uint64_t page = temp & ~0x3fffff;
         if (cpu_features & CPU_FEATURE_PSE36)
@@ -633,6 +726,8 @@ mmutranslatereal_normal(uint32_t addr, int rw)
 
     if (!mmu_set_bits32(&rammap(addr2), temp2, 0x20) || !mmu_set_bits32(&rammap(addr_pte), temp, rw ? 0x60 : 0x20))
         return MMU_WALK_AGAIN;
+    mmu_walk_page  = addr >> 12;
+    mmu_walk_flags = temp3 & 6;
 
     return (uint64_t) ((temp & ~0xfff) + (addr & 0xfff));
 }
@@ -696,6 +791,8 @@ mmutranslatereal_pae(uint32_t addr, int rw)
         }
         if (!mmu_set_bits64(&rammap64(addr3), raw3, rw ? 0x60 : 0x20))
             return MMU_WALK_AGAIN;
+        mmu_walk_page  = addr >> 12;
+        mmu_walk_flags = (uint32_t) (temp & 6);
 
         return ((temp & ~0x1fffffULL) + (addr & 0x1fffffULL)) & 0x000000ffffffffffULL;
     }
@@ -718,6 +815,8 @@ mmutranslatereal_pae(uint32_t addr, int rw)
 
     if (!mmu_set_bits64(&rammap64(addr3), raw3, 0x20) || !mmu_set_bits64(&rammap64(addr4), raw4, rw ? 0x60 : 0x20))
         return MMU_WALK_AGAIN;
+    mmu_walk_page  = addr >> 12;
+    mmu_walk_flags = (uint32_t) (temp3 & 6);
 
     return ((temp & ~0xfffULL) + ((uint64_t) (addr & 0xfff))) & 0x000000ffffffffffULL;
 }
@@ -887,7 +986,13 @@ addreadlookup(uint32_t virt, uint32_t phys)
 
     readlookup2[index] = (uintptr_t) &ram[(uintptr_t) (phys & ~0xFFF) - (uintptr_t) (virt & ~0xfff)];
 
-    readlookup[cur_rln] = virt >> 12;
+    readlookup[cur_rln]       = virt >> 12;
+    readlookup_ring3[cur_rln] = mmu_ring3_may_use(virt, 4);
+    if (!readlookup_ring3[cur_rln] && (readlookup_ring0_num <= 512)) {
+        if (readlookup_ring0_num < 512)
+            readlookup_ring0[readlookup_ring0_num] = cur_rln;
+        readlookup_ring0_num++;
+    }
     *rln                = (*rln + 1) & (cachesize - 1);
     if (readl_used[is_compare] < cachesize)
         readl_used[is_compare]++;
@@ -936,6 +1041,12 @@ addwritelookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
     } else
         writelookup2[virt >> 12] = (uintptr_t) &ram[(uintptr_t) (ram_addr & ~0xFFF) - (uintptr_t) (virt & ~0xfff)];
 
+    writelookup_ring3[writelnext] = mmu_ring3_may_use(virt, 6);
+    if (!writelookup_ring3[writelnext] && (writelookup_ring0_num <= 256)) {
+        if (writelookup_ring0_num < 256)
+            writelookup_ring0[writelookup_ring0_num] = writelnext;
+        writelookup_ring0_num++;
+    }
     writelookup[writelnext++] = virt >> 12;
     writelnext &= (cachesize - 1);
     if (writel_used < cachesize)
