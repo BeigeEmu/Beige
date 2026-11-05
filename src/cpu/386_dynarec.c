@@ -61,9 +61,6 @@
 
 #define CPU_BLOCK_END() cpu_block_end = 1
 
-int inrecomp                = 0;
-int cpu_block_end           = 0;
-int cpu_end_block_after_ins = 0;
 
 #ifdef ENABLE_386_DYNAREC_LOG
 int x386_dynarec_do_log = ENABLE_386_DYNAREC_LOG;
@@ -238,7 +235,6 @@ fetch_ea_16_long(uint32_t rmdat)
 
 /* ES flat at the block's start, while no ES load has been compiled: its
    limit checks are left out (both recompilers) */
-int codegen_flat_es;
 
 /* Beige: ACPI clock control (cpu.h, acpi.c).  A break event, which returns
    the processor from C2/C3 to C0, is a request on INTR whether or not IF is
@@ -351,7 +347,6 @@ int32_t         cycles_main = 0;
    nothing else since; NULL otherwise. */
 #    endif
 
-extern int codegen_record_faulted; /* 386_common.c */
 
 int
 codegen_mmx_enter(void)

@@ -71,13 +71,11 @@ int soft_reset_pci = 0;
 /* Is the TRAP flag on? */
 
 /* The current effective address's segment. */
-uint32_t easeg;
 
 /* This is for the OPTI 283 special reset handling mode. */
 int reset_on_hlt;
 int hlt_reset_pending;
 
-int fpu_cycles = 0;
 
 int in_lock = 0;
 
@@ -241,12 +239,10 @@ extern void lapic_index_board_reset(uint8_t index);
 /* A soft reset on a processor with an INIT pin: what INIT keeps rather
    than what RESET sets (Pentium Vol. 3, Table 16-1; 16.2: the INIT pin
    resets "without altering the FPU state"). */
-static int reset_init;
 
 /* Common reset function. */
 /* 1 soft, 2 hard: a reset raised inside a recompiled block, done once the
    block has returned (x86_reset_deferred) */
-static int reset_deferred;
 
 static void
 reset_common(int hard)

@@ -136,7 +136,6 @@ int mem_a20_chipset = 0;
 int mem_a20_state   = 0;
 
 int mmuflush        = 0;
-int is_compare      = 0;
 
 uint64_t *byte_dirty_mask;
 uint64_t *byte_code_present_mask;
@@ -443,7 +442,6 @@ static uint8_t mem_unbacked_pt_page[MEM_GRANULARITY_SIZE];
 
 /* The PAE page-directory-pointer table entries, loaded with CR3 and kept
    until CR3 is loaded again (Pentium Pro vol. 3, 3.8). */
-uint64_t pae_pdpte[4];
 
 /* A CR3 load with PAE on: #GP(0) for a present entry with reserved bits
    set (answers 1), otherwise the four entries are loaded. */

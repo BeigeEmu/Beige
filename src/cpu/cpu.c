@@ -143,7 +143,6 @@ cpu_cur_set(int n)
 #endif
 
 /* Place this immediately after. */
-uint32_t abrt_error;
 
 #ifdef USE_DYNAREC
 const OpFn *x86_dynarec_opcodes;
@@ -265,7 +264,6 @@ int cpu_isa_speed;
 int cpu_pci_speed;
 int cpu_isa_pci_div;
 int cpu_agp_speed;
-int cpu_alt_reset;
 
 int cpu_dyn_accurate_fpu_env;
 int cpu_dyn_block_link = 1;

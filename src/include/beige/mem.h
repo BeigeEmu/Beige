@@ -296,7 +296,6 @@ extern void (*mem_a20_trap)(int state, void *priv);
 extern void  *mem_a20_trap_priv;
 extern int    mem_a20_gate;
 
-extern int is_compare;
 
 extern uint8_t  read_mem_b(uint32_t addr);
 extern uint16_t read_mem_w(uint32_t addr);
@@ -468,7 +467,6 @@ extern void     mem_tlb_invalidate(int n);
 extern void mem_reset_page_blocks(void);
 
 extern void flushmmucache(void);
-extern uint64_t pae_pdpte[4];
 extern int      pae_check_load(uint32_t cr3_val);
 extern void     pae_load_pdptes(void);
 extern void flushmmucache_write(void);

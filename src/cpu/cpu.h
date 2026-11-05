@@ -558,6 +558,53 @@ typedef struct {
     int         pc_index;          /* the processor's number: cpu_smp_current */
     int         pc_ap_turn;        /* cpu_smp_ap_turn */
     int         pc_turn_ints;      /* interrupts taken in the turn (386_dynarec.c) */
+    /* Beige (MTTCG phase 4b): what instructions keep between their steps
+       (the effective address and its segment, the ends of the block,
+       the I/O cycle an SMI trap restarts, the translation scratch, the
+       task-switch state...), per processor, under the old names */
+    uint32_t    pc_easeg;
+    int         pc_fpu_cycles;
+    int         pc_reset_deferred;
+    int         pc_reset_init;
+    uint32_t    pc_abrt_error;
+    int         pc_inrecomp;
+    int         pc_cpu_block_end;
+    int         pc_cpu_end_block_after_ins;
+    int         pc_rf_flag_no_clear;
+    int         pc_prefetch_prefixes;
+    int         pc_tempc;
+    int         pc_optype;
+    int         pc_timetolive;
+    uint32_t    pc_oldss;
+    uint8_t     pc_rep_op;
+    uint8_t     pc_is_smint;
+    int         pc_in_sys;
+    int         pc_smm_rsm_restart;
+    uint16_t    pc_io_port;
+    uint32_t    pc_io_val;
+    uint8_t     pc_io_cycle;
+    uint8_t     pc_io_cycle_smi;
+    uint32_t    pc_addr64;
+    uint32_t    pc_addr64_2;
+    uint32_t    pc_addr64a[8];
+    uint32_t    pc_addr64a_2[8];
+    uint32_t *  pc_eal_r;
+    uint32_t *  pc_eal_w;
+    int         pc_x86_int_sw_iopl_exempt;
+    uint64_t    pc_pae_pdpte[4];
+    int         pc_is_compare;
+    int         pc_cgate_task;
+    int         pc_intgatesize;
+    int         pc_task_ext;
+    int         pc_task_error_follows;
+    int         pc_task_eip_pending;
+    int         pc_cpu_alt_reset;
+    int         pc_codegen_flat_es;
+    int         pc_codegen_flat_ds;
+    int         pc_codegen_flat_ss;
+    int         pc_codegen_wide_ds;
+    int         pc_codegen_wide_ss;
+    int         pc_codegen_record_faulted;
 } cpu_state_t;
 
 #ifndef CPU_TLS /* beige.h's, for a file that includes this one first */
@@ -632,6 +679,50 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define pccache2              cpu_state.pc_pccache2
 #define cpu_smp_current       cpu_state.pc_index
 #define cpu_smp_ap_turn       cpu_state.pc_ap_turn
+/* Beige (MTTCG phase 4b): the instructions' working state, per processor. */
+#define easeg                   cpu_state.pc_easeg
+#define fpu_cycles              cpu_state.pc_fpu_cycles
+#define reset_deferred          cpu_state.pc_reset_deferred
+#define reset_init              cpu_state.pc_reset_init
+#define abrt_error              cpu_state.pc_abrt_error
+#define inrecomp                cpu_state.pc_inrecomp
+#define cpu_block_end           cpu_state.pc_cpu_block_end
+#define cpu_end_block_after_ins cpu_state.pc_cpu_end_block_after_ins
+#define rf_flag_no_clear        cpu_state.pc_rf_flag_no_clear
+#define prefetch_prefixes       cpu_state.pc_prefetch_prefixes
+#define cpu_tempc               cpu_state.pc_tempc
+#define optype                  cpu_state.pc_optype
+#define timetolive              cpu_state.pc_timetolive
+#define oldss                   cpu_state.pc_oldss
+#define rep_op                  cpu_state.pc_rep_op
+#define is_smint                cpu_state.pc_is_smint
+#define in_sys                  cpu_state.pc_in_sys
+#define smm_rsm_restart         cpu_state.pc_smm_rsm_restart
+#define io_port                 cpu_state.pc_io_port
+#define io_val                  cpu_state.pc_io_val
+#define io_cycle                cpu_state.pc_io_cycle
+#define io_cycle_smi            cpu_state.pc_io_cycle_smi
+#define addr64                  cpu_state.pc_addr64
+#define addr64_2                cpu_state.pc_addr64_2
+#define addr64a                 cpu_state.pc_addr64a
+#define addr64a_2               cpu_state.pc_addr64a_2
+#define eal_r                   cpu_state.pc_eal_r
+#define eal_w                   cpu_state.pc_eal_w
+#define x86_int_sw_iopl_exempt  cpu_state.pc_x86_int_sw_iopl_exempt
+#define pae_pdpte               cpu_state.pc_pae_pdpte
+#define is_compare              cpu_state.pc_is_compare
+#define cgate_task              cpu_state.pc_cgate_task
+#define intgatesize             cpu_state.pc_intgatesize
+#define task_ext                cpu_state.pc_task_ext
+#define task_error_follows      cpu_state.pc_task_error_follows
+#define task_eip_pending        cpu_state.pc_task_eip_pending
+#define cpu_alt_reset           cpu_state.pc_cpu_alt_reset
+#define codegen_flat_es         cpu_state.pc_codegen_flat_es
+#define codegen_flat_ds         cpu_state.pc_codegen_flat_ds
+#define codegen_flat_ss         cpu_state.pc_codegen_flat_ss
+#define codegen_wide_ds         cpu_state.pc_codegen_wide_ds
+#define codegen_wide_ss         cpu_state.pc_codegen_wide_ss
+#define codegen_record_faulted  cpu_state.pc_codegen_record_faulted
 #define cpu_state (*cpu_cur)
 
 /* Beige (MTTCG phase 4): the 16-bit addressing forms by R/M -- the base and
@@ -894,7 +985,6 @@ extern uint64_t xt_cpu_multi;
 extern int      isa_cycles;
 extern int      cpu_inited;
 extern uint32_t oldds;
-extern uint32_t oldss;
 extern uint32_t olddslimit;
 extern uint32_t oldsslimit;
 extern uint32_t olddslimitw;
@@ -1015,7 +1105,6 @@ extern int timing_jmp_pm;
 extern int timing_jmp_pm_gate;
 extern int timing_misaligned;
 
-extern int      in_sys;
 extern int      unmask_a20_in_smm;
 extern int      cycles_main;
 extern uint32_t old_rammask;
@@ -1024,7 +1113,6 @@ extern int pic_pending;
 extern int is_vpc;
 extern int soft_reset_mask;
 extern int alt_access;
-extern int cpu_end_block_after_ins;
 
 extern uint16_t cpu_fast_off_count;
 extern uint16_t cpu_fast_off_val;
@@ -1100,7 +1188,6 @@ extern void x87_reset(void);
 #endif
 
 extern int  cpu_effective;
-extern int  cpu_alt_reset;
 extern void cpu_dynamic_switch(int new_cpu);
 
 extern void cpu_ven_reset(void);
@@ -1152,10 +1239,6 @@ typedef struct {
    afresh, and its readers take the low 11 bits. */
 #define X87_OP_NOT_EXECUTED 0x80000000
 
-extern uint32_t addr64;
-extern uint32_t addr64_2;
-extern uint32_t addr64a[8];
-extern uint32_t addr64a_2[8];
 
 extern int soft_reset_pci;
 
@@ -1221,7 +1304,6 @@ extern void cpu_gxm_smi_mem(uint32_t addr, int size, uint32_t val);
 extern void cpu_gxm_smi_pin_check(int was_enabled);
 extern int  cyrix_smi_enabled(void);
 
-extern int prefetch_prefixes;
 extern int cpu_use_exec;
 
 extern uint8_t  use_custom_nmi_vector;
@@ -1422,9 +1504,7 @@ extern void cpu_nmi_raise_core(int apic);
 
 extern void      cpu_sse_reset(void);
 
-extern int  cpu_block_end;
 
-extern int  inrecomp;
 
 extern void mmx_init(void);
 extern void prefetch_flush(void);

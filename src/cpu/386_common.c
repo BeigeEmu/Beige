@@ -52,18 +52,14 @@ int cpu_pentium_f00f = 0;
 int cpu_bus_hung     = 0;
 
 
-uint32_t *eal_r;
-uint32_t *eal_w;
 
 
 int alt_access;
 
 
 
-extern int      optype;
 extern int      ioapic_lint1_raise(void);
 
-int      in_sys            = 0;
 int      unmask_a20_in_smm = 0;
 uint32_t old_rammask       = 0xffffffff;
 
@@ -80,7 +76,6 @@ uint64_t cpu_stpclk_cycles   = 0;
 uint64_t cpu_throttle_cycles = 0;
 
 /* RSM restarted a HLT and a latched SMI is about to be entered. */
-static int smm_rsm_restart = 0;
 
 /* Beige: the Intel386 EX's I/O trap restart: the SMI came on this IN or OUT,
    which RSM re-executes when the handler put 0FFh in the restart slot. */
@@ -92,18 +87,12 @@ static uint32_t smm_io_restart_eip = 0;
 void (*cpu_smm_change_hook)(void *priv) = NULL;
 void  *cpu_smm_change_priv              = NULL;
 
-int prefetch_prefixes = 0;
-int rf_flag_no_clear = 0;
 
-int tempc;
-int optype;
 int inttype;
 int oddeven = 0;
-int timetolive;
 
 
 uint32_t oldds;
-uint32_t oldss;
 uint32_t olddslimit;
 uint32_t oldsslimit;
 uint32_t olddslimitw;
@@ -114,15 +103,9 @@ uint32_t backupregs[16];
 
 x86seg _oldds;
 
-uint8_t rep_op = 0x00;
-uint8_t is_smint = 0;
 
-uint16_t io_port = 0x0000;
-uint32_t io_val  = 0x00000000;
 uint8_t  io_size  = 1;
 uint8_t  io_write = 0;
-uint8_t  io_cycle     = 0;
-uint8_t  io_cycle_smi = 0;
 
 int opcode_has_modrm[256] = {
     1, 1, 1, 1,  0, 0, 0, 0,  1, 1, 1, 1,  0, 0, 0, 0, /*00*/
@@ -235,10 +218,6 @@ int lock_legal_f6[8]   = { 0, 0, 1, 1, 0, 0, 0, 0 };
 /* Also applies to FF */
 int lock_legal_fe[8]   = { 1, 1, 0, 0, 0, 0, 0, 0 };
 
-uint32_t addr64;
-uint32_t addr64_2;
-uint32_t addr64a[8];
-uint32_t addr64a_2[8];
 
 static pc_timer_t *cpu_fast_off_timer  = NULL;
 static double      cpu_fast_off_period = 0.0;
@@ -1949,7 +1928,6 @@ leave_smm(void)
    Any other exception belongs to the code -- #UD from the ARPL Windows 9x
    uses as a V86 breakpoint, #DE, #BR -- and the block ends there for good,
    as it always did: discarding those recorded them afresh on every run. */
-int codegen_record_faulted;
 
 void
 x86_int(int num)
@@ -2013,7 +1991,6 @@ x86_int(int num)
 
 /* INT3 and INTO: software interrupts, but not IOPL-sensitive in V86 mode
    (only INT n is) */
-int x86_int_sw_iopl_exempt = 0;
 
 void
 x86_int_sw(int num)

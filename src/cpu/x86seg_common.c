@@ -38,9 +38,7 @@
 
 uint8_t opcode2;
 
-int cgate_task;
 
-int intgatesize;
 
 static void
 seg_reset(x86seg *s)

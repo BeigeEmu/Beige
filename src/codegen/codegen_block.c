@@ -32,10 +32,6 @@ uint64_t codegen_blocks_made;
 
 uint8_t *block_write_data = NULL;
 
-int      codegen_flat_ds;
-int      codegen_flat_ss;
-int      codegen_wide_ds;
-int      codegen_wide_ss;
 int      codegen_v86_64k;
 int      mmx_ebx_ecx_loaded;
 int      codegen_flags_changed = 0;

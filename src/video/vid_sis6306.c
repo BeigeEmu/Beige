@@ -3827,13 +3827,13 @@ sis6306_3d_texel565_resolved(const sis6306_t *dev, uint32_t mem_size,
                              uint32_t base, unsigned pitch, int x, int y, int bgr,
                              uint8_t *r, uint8_t *g, uint8_t *b)
 {
-    const uint64_t addr64 = (uint64_t) base + ((uint64_t) y * pitch) + ((uint64_t) x << 1);
+    const uint64_t addr_64 = (uint64_t) base + ((uint64_t) y * pitch) + ((uint64_t) x << 1);
     uint16_t p;
 
-    if (addr64 + 1 >= mem_size)
+    if (addr_64 + 1 >= mem_size)
         return 0;
 
-    p = sis6306_3d_read16(dev, (uint32_t) addr64);
+    p = sis6306_3d_read16(dev, (uint32_t) addr_64);
     if (!bgr) {
         *r = (uint8_t) (((p >> 11) & 0x1f) * 255 / 31);
         *g = (uint8_t) (((p >> 5)  & 0x3f) * 255 / 63);
@@ -3966,13 +3966,13 @@ sis6306_3d_texel555x_resolved(const sis6306_t *dev, uint32_t mem_size,
                               int has_alpha,
                               uint8_t *a, uint8_t *r, uint8_t *g, uint8_t *b)
 {
-    const uint64_t addr64 = (uint64_t) base + ((uint64_t) y * pitch) + ((uint64_t) x << 1);
+    const uint64_t addr_64 = (uint64_t) base + ((uint64_t) y * pitch) + ((uint64_t) x << 1);
     uint16_t p;
 
-    if (addr64 + 1 >= mem_size)
+    if (addr_64 + 1 >= mem_size)
         return 0;
 
-    p = sis6306_3d_read16(dev, (uint32_t) addr64);
+    p = sis6306_3d_read16(dev, (uint32_t) addr_64);
     *a = has_alpha ? ((p & 0x8000) ? 255 : 0) : 255;
     *r = (uint8_t) (((p >> 10) & 0x1f) * 255 / 31);
     *g = (uint8_t) (((p >> 5)  & 0x1f) * 255 / 31);
@@ -4057,13 +4057,13 @@ sis6306_3d_texel4444_resolved(const sis6306_t *dev, uint32_t mem_size,
                               uint32_t base, unsigned pitch, int x, int y,
                               uint8_t *a, uint8_t *r, uint8_t *g, uint8_t *b)
 {
-    const uint64_t addr64 = (uint64_t) base + ((uint64_t) y * pitch) + ((uint64_t) x << 1);
+    const uint64_t addr_64 = (uint64_t) base + ((uint64_t) y * pitch) + ((uint64_t) x << 1);
     uint16_t p;
 
-    if (addr64 + 1 >= mem_size)
+    if (addr_64 + 1 >= mem_size)
         return 0;
 
-    p = sis6306_3d_read16(dev, (uint32_t) addr64);
+    p = sis6306_3d_read16(dev, (uint32_t) addr_64);
 
     /* TTXFM=53h: RGB-order ARGB4444, A:R:G:B = 4:4:4:4. */
     *a = (uint8_t) (((p >> 12) & 0x0f) * 17);
@@ -4184,15 +4184,15 @@ sis6306_3d_texel8888_resolved(const sis6306_t *dev, uint32_t mem_size,
                               uint32_t base, unsigned pitch, int x, int y,
                               uint8_t *a, uint8_t *r, uint8_t *g, uint8_t *b)
 {
-    const uint64_t addr64 = (uint64_t) base + ((uint64_t) y * pitch) + ((uint64_t) x << 2);
+    const uint64_t addr_64 = (uint64_t) base + ((uint64_t) y * pitch) + ((uint64_t) x << 2);
 
-    if (addr64 + 3 >= mem_size)
+    if (addr_64 + 3 >= mem_size)
         return 0;
 
-    *b = dev->svga.vram[(uint32_t) addr64];
-    *g = dev->svga.vram[(uint32_t) addr64 + 1];
-    *r = dev->svga.vram[(uint32_t) addr64 + 2];
-    *a = dev->svga.vram[(uint32_t) addr64 + 3];
+    *b = dev->svga.vram[(uint32_t) addr_64];
+    *g = dev->svga.vram[(uint32_t) addr_64 + 1];
+    *r = dev->svga.vram[(uint32_t) addr_64 + 2];
+    *a = dev->svga.vram[(uint32_t) addr_64 + 3];
     return 1;
 }
 

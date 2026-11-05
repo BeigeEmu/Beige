@@ -442,7 +442,6 @@ get_ram_ptr(uint32_t a)
 extern int opcode_has_modrm[256];
 extern int opcode_length[256];
 extern int opcode_min_length[256];
-extern int x86_int_sw_iopl_exempt;
 
 #ifdef OPS_286_386
 static __inline uint16_t
@@ -967,6 +966,5 @@ x86_lock_legal(int is_0f, uint8_t opcode, uint8_t modrm)
 #endif
 
 /* Resume Flag handling. */
-extern int rf_flag_no_clear;
 
 int cpu_386_check_instruction_fault(void);

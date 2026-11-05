@@ -64,13 +64,10 @@
    task gate delivers a hardware interrupt or an exception, "an event
    external to the program" (SDM Vol. 3, Interrupt 10, Exception Error
    Code). */
-static int task_ext;
 /* Set while x86_doabrt() delivers an exception that pushes an error code:
    a task gate's EIP check follows the push ("Push(error code); FI; IF EIP
    not within code segment limit THEN #GP(0)", SDM Vol. 2, INT), so the
    switch leaves it pending. */
-static int task_error_follows;
-static int task_eip_pending;
 
 static void task_eip_check(void);
 
@@ -126,7 +123,6 @@ x86seg_log(const char *fmt, ...)
 #endif
 
 #ifdef USE_DYNAREC
-extern int cpu_block_end;
 #endif
 
 /* A data segment register loaded with a null selector */
@@ -1017,7 +1013,7 @@ loadcscall(uint16_t seg, uint32_t old_pc)
     uint32_t     *segdat232 = (uint32_t *) segdat2;
     int           count;
     int           type;
-    uint32_t      oldss;
+    uint32_t      old_ss;
     uint32_t      oldsp;
     uint32_t      newsp;
     uint32_t      oldsp2;
@@ -1154,7 +1150,7 @@ loadcscall(uint16_t seg, uint32_t old_pc)
                                 uint16_t cs_saved = CS;
                                 oaddr = addr;
                                 /* Load new stack */
-                                oldss = SS;
+                                old_ss = SS;
                                 oldsp = oldsp2 = ESP;
                                 /* SS:ESP for the new level must lie inside the TSS */
                                 if ((cpu_tr.access & 8) ? ((4 + (DPL << 3) + 7) > cpu_tr.limit) : ((2 + (DPL << 2) + 3) > cpu_tr.limit)) {
@@ -1239,10 +1235,10 @@ loadcscall(uint16_t seg, uint32_t old_pc)
 
                                 x86seg_log("Type %04X\n", type);
                                 if (type == 0x0c00) {
-                                    is586 ? PUSHL(oldss) : PUSHL_SEL(oldss);
+                                    is586 ? PUSHL(old_ss) : PUSHL_SEL(old_ss);
                                     PUSHL(oldsp2);
                                     if (cpu_state.abrt) {
-                                        SS  = oldss;
+                                        SS  = old_ss;
                                         ESP = oldsp2;
                                         CS = cs_saved;
                                         return;
@@ -1275,7 +1271,7 @@ loadcscall(uint16_t seg, uint32_t old_pc)
                                                     break;
                                             }
                                             if (cpu_state.abrt) {
-                                                SS  = oldss;
+                                                SS  = old_ss;
                                                 ESP = oldsp2;
                                                 CS = oldcs;
                                                 return;
@@ -1284,11 +1280,11 @@ loadcscall(uint16_t seg, uint32_t old_pc)
                                     }
                                 } else {
                                     x86seg_log("Stack %04X\n", SP);
-                                    PUSHW(oldss);
+                                    PUSHW(old_ss);
                                     x86seg_log("Write SS to %04X:%04X\n", SS, SP);
                                     PUSHW(oldsp2);
                                     if (cpu_state.abrt) {
-                                        SS  = oldss;
+                                        SS  = old_ss;
                                         ESP = oldsp2;
                                         CS = oldcs;
                                         return;
@@ -1311,7 +1307,7 @@ loadcscall(uint16_t seg, uint32_t old_pc)
                                                     break;
                                             }
                                             if (cpu_state.abrt) {
-                                                SS  = oldss;
+                                                SS  = old_ss;
                                                 ESP = oldsp2;
                                                 CS = oldcs;
                                                 return;
@@ -1654,7 +1650,7 @@ pmodeint(int num, int soft)
     int           new_cpl;
     uint32_t      addr;
     uint32_t      oaddr;
-    uint32_t      oldss;
+    uint32_t      old_ss;
     uint32_t      oldsp;
     uint32_t      newsp;
     uint32_t     *segdat32  = (uint32_t *) segdat;
@@ -1760,7 +1756,7 @@ pmodeint(int num, int soft)
                             return;
                         }
                         /* Load new stack */
-                        oldss        = SS;
+                        old_ss        = SS;
                         oldsp        = ESP;
                         /* SS:ESP for the new level must lie inside the TSS */
                         if ((cpu_tr.access & 8) ? ((4 + (DPL2 << 3) + 7) > cpu_tr.limit) : ((2 + (DPL2 << 2) + 3) > cpu_tr.limit)) {
@@ -1851,7 +1847,7 @@ pmodeint(int num, int soft)
                                 null_data_seg(&cpu_state.seg_fs);
                                 null_data_seg(&cpu_state.seg_gs);
                             }
-                            is586 ? PUSHL(oldss) : PUSHL_SEL(oldss);
+                            is586 ? PUSHL(old_ss) : PUSHL_SEL(old_ss);
                             PUSHL(oldsp);
                             PUSHL(cpu_state.flags | (cpu_state.eflags << 16));
                             is586 ? PUSHL(CS) : PUSHL_SEL(CS);
@@ -1859,7 +1855,7 @@ pmodeint(int num, int soft)
                             if (cpu_state.abrt)
                                 return;
                         } else {
-                            PUSHW(oldss);
+                            PUSHW(old_ss);
                             PUSHW(oldsp);
                             PUSHW(cpu_state.flags);
                             PUSHW(CS);
