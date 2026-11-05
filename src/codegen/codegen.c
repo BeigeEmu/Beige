@@ -300,7 +300,7 @@ codegen_generate_ea_16_long(ir_data_t *ir, x86seg *op_ea_seg, uint32_t fetchdat,
 
         uop_AND_IMM(ir, IREG_eaaddr, IREG_eaaddr, 0xffff);
 
-        if (mod1seg[cpu_rm] == &ss && !op_ssegs) {
+        if (mod1_ss[cpu_rm] && !op_ssegs) {
             op_ea_seg = &cpu_state.seg_ss;
         }
     }

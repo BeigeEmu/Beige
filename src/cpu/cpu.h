@@ -634,6 +634,17 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define cpu_smp_ap_turn       cpu_state.pc_ap_turn
 #define cpu_state (*cpu_cur)
 
+/* Beige (MTTCG phase 4): the 16-bit addressing forms by R/M -- the base and
+   index registers (regs[] numbers, 8 for none) and whether SS is the
+   default segment -- as numbers rather than pointers, which would be into
+   one processor's cpu_state (makemod1table()'s mod1add/mod1seg, kept for
+   the 8086-class cores, which run one processor). */
+static const uint8_t mod1_base[8]  = { 3, 3, 5, 5, 6, 7, 5, 3 }; /* BX BX BP BP SI DI BP BX */
+static const uint8_t mod1_index[8] = { 6, 7, 6, 7, 8, 8, 8, 8 }; /* SI DI SI DI -  -  -  -  */
+static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
+#define MOD1_REG(r) ((uint16_t) (((r) < 8) ? cpu_state.regs[(r)].w : 0))
+#define MOD1_EA(rm) (MOD1_REG(mod1_base[(rm)]) + MOD1_REG(mod1_index[(rm)]))
+
 #define in_smm   cpu_state._in_smm
 #define smi_line cpu_state._smi_line
 

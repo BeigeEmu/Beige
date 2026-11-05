@@ -146,8 +146,8 @@ fetch_ea_16_long(uint32_t rmdat)
                 cpu_state.eaaddr = getword();
                 break;
         }
-        cpu_state.eaaddr += (*mod1add[0][cpu_rm]) + (*mod1add[1][cpu_rm]);
-        if (mod1seg[cpu_rm] == &ss && !cpu_state.ssegs) {
+        cpu_state.eaaddr += MOD1_EA(cpu_rm);
+        if (mod1_ss[cpu_rm] && !cpu_state.ssegs) {
             easeg            = ss;
             cpu_state.ea_seg = &cpu_state.seg_ss;
         }
