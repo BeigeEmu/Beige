@@ -1656,9 +1656,10 @@ exec386_dynarec_ap_turn(int n, int32_t ran, const int dbg)
    (cpu_cur_set()), so nothing is copied. A waiting thread spins for a
    while, then sleeps on its event, the passer waking it. */
 static int      smp_threads = -1;
-static int      smp_go[CPU_SMP_MAX];          /* 1 while AP n runs a turn smp_job_ran[n] long */
+static int      smp_go[CPU_SMP_MAX];          /* AP n's turns to run, each smp_job_ran[n] long; 0: idle */
 static int32_t  smp_job_ran[CPU_SMP_MAX];
 static int      smp_job_dbg;
+static int      smp_primed[CPU_SMP_MAX];      /* AP n was given its turns ahead (smp_ahead()) */
 static int      smp_sleeping[CPU_SMP_MAX];    /* [0]: the emulation thread waiting for an AP */
 static event_t *smp_wake[CPU_SMP_MAX];
 
@@ -1670,33 +1671,44 @@ smp_pause(void)
 #    endif
 }
 
-/* AP n's turn starts on its thread. */
+/* One more turn for AP n, run on its thread. Every turn queued is as long
+   (a period) and from the same loop, so the length and dbg are the same. */
 static void
 smp_start(int n, int32_t ran, int dbg)
 {
     smp_job_ran[n] = ran;
     smp_job_dbg    = dbg;
-    __atomic_store_n(&smp_go[n], 1, __ATOMIC_SEQ_CST);
+    __atomic_add_fetch(&smp_go[n], 1, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&smp_sleeping[n], __ATOMIC_SEQ_CST))
         thread_set_event(smp_wake[n]);
 }
 
-/* The emulation thread waits for AP n's turn to end. */
+/* The emulation thread waits until AP n has at most `left` turns to run:
+   0 for its turns to end, more to let it lag behind by that many. */
 static void
-smp_wait(int n)
+smp_wait_bound(int n, int left)
 {
     int spins = 0;
 
-    while (__atomic_load_n(&smp_go[n], __ATOMIC_ACQUIRE)) {
+    while (__atomic_load_n(&smp_go[n], __ATOMIC_ACQUIRE) > left) {
         if (++spins < 20000) {
             smp_pause();
             continue;
         }
         __atomic_store_n(&smp_sleeping[0], 1, __ATOMIC_SEQ_CST);
-        if (__atomic_load_n(&smp_go[n], __ATOMIC_SEQ_CST))
+        if (__atomic_load_n(&smp_go[n], __ATOMIC_SEQ_CST) > left)
             (void) thread_wait_event(smp_wake[0], 1);
         __atomic_store_n(&smp_sleeping[0], 0, __ATOMIC_SEQ_CST);
     }
+}
+
+/* The emulation thread waits for AP n's turns to end: the turns it was
+   given ahead are spent too, and given again when it next runs. */
+static void
+smp_wait(int n)
+{
+    smp_wait_bound(n, 0);
+    __atomic_store_n(&smp_primed[n], 0, __ATOMIC_RELEASE);
 }
 
 /* Beige (MTTCG phase 4b): AP n parked: with processors at the same time, a
@@ -1744,7 +1756,7 @@ smp_ap_thread_run(int n)
             exec386_dynarec_ap_turn(n, smp_job_ran[n], 1);
         else
             exec386_dynarec_ap_turn(n, smp_job_ran[n], 0);
-        __atomic_store_n(&smp_go[n], 0, __ATOMIC_SEQ_CST);
+        __atomic_sub_fetch(&smp_go[n], 1, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(&smp_sleeping[0], __ATOMIC_SEQ_CST))
             thread_set_event(smp_wake[0]);
     }
@@ -1759,6 +1771,55 @@ smp_ap_thread(void *priv)
     if (n == 1)
         cpu_profile_start_ap();
     smp_ap_thread_run(n);
+}
+
+/* How many periods an AP may lag behind the BSP with the processors at the
+   same time: each period the BSP queues one more turn for it and waits only
+   while more than this many are left, instead of for every turn's end (that
+   barrier had each thread waiting about a fifth of the time: whichever was
+   faster that period). 8 and 8 ahead (smp_ahead()): Linux with both
+   processors busy, 30.8 s per 60 s against 33.2 s with the barrier.
+   BEIGE_SMP_LAG / BEIGE_SMP_AHEAD set them, for measurements. */
+static int
+smp_lag(void)
+{
+    static int lag = -1;
+
+    if (lag < 0)
+        lag = getenv("BEIGE_SMP_LAG") ? atoi(getenv("BEIGE_SMP_LAG")) : 8;
+    return lag;
+}
+
+/* How many periods an AP may run ahead of the BSP: the turns it is given
+   when it starts running at the same time, on top of one a period. Its own
+   TSC then leads the machine's by up to that much (it only goes forward),
+   and an interrupt sent to it lands that much later in its time. */
+static int
+smp_ahead(void)
+{
+    static int ahead = -1;
+
+    if (ahead < 0)
+        ahead = getenv("BEIGE_SMP_AHEAD") ? atoi(getenv("BEIGE_SMP_AHEAD")) : 8;
+    return ahead;
+}
+
+/* Every AP's queued turns end (the big lock let go while waiting). */
+static void
+smp_drain(void)
+{
+    int busy = 0;
+
+    for (int n = 1; n < cpu_smp_count; n++)
+        busy |= __atomic_load_n(&smp_go[n], __ATOMIC_ACQUIRE);
+    if (busy) {
+        const int depth = bql_drop();
+
+        for (int n = 1; n < cpu_smp_count; n++)
+            smp_wait(n);
+        bql_retake(depth);
+        cpu_smp_thread_enter(0);
+    }
 }
 
 static int
@@ -1847,6 +1908,11 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
                     cpu_smp_turn_done(n, 1, 0);
                     continue;
                 }
+                if (!__atomic_load_n(&smp_primed[n], __ATOMIC_ACQUIRE)) {
+                    __atomic_store_n(&smp_primed[n], 1, __ATOMIC_RELEASE);
+                    for (int i = 0; i < smp_ahead(); i++)
+                        smp_start(n, cyc_period, dbg);
+                }
                 smp_start(n, cyc_period, dbg);
                 started |= 1 << n;
             }
@@ -1856,7 +1922,7 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
 
                 for (int n = 1; n < cpu_smp_count; n++) {
                     if (started & (1 << n))
-                        smp_wait(n);
+                        smp_wait_bound(n, smp_lag() + smp_ahead());
                 }
                 bql_retake(depth);
                 /* What the APs invalidated meanwhile reaches the BSP's TLB. */
@@ -1877,6 +1943,11 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
                 return;
             continue;
         }
+
+        /* Turns in turn again (a processor in SMM): the APs' queued turns
+           end first. */
+        if (UNLIKELY(cpu_smp_count > 1) && (cpu_smp_threads == 2) && (smp_threads > 0))
+            smp_drain();
 
         if (exec386_dynarec_turn_unlocked(dbg))
             return;
