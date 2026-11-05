@@ -604,7 +604,7 @@ codegen_init(void)
     /* Beige: with two processors only where the link routine tests the
        running processor's own IRR (x86-64: cpu_lapic_irr_link_mask). An AP's
        turn puts back the TSC its linked blocks moved (cpu_smp.c). */
-    codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP) && (cpu_smp_threads != 2); /* Beige: not yet with processors at the same time (the guest faults with it: open) */
+    codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP);
 #endif
 
     codegen_backend_init();
@@ -652,7 +652,7 @@ codegen_reset(void)
     /* Beige: with two processors only where the link routine tests the
        running processor's own IRR (x86-64: cpu_lapic_irr_link_mask). An AP's
        turn puts back the TSC its linked blocks moved (cpu_smp.c). */
-    codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP) && (cpu_smp_threads != 2); /* Beige: not yet with processors at the same time (the guest faults with it: open) */
+    codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP);
 #endif
 }
 
@@ -923,18 +923,45 @@ codegen_delete_random_block(int required_mem_block)
     }
 }
 
+/* Beige (MTTCG phase 4b): the dirty mark a block's dirty_mask points to (the
+   page's coarse mask or one of its byte masks), as codegen_check_flush() took
+   it */
+static inline uint64_t
+check_flush_snap(const page_t *page, const uint64_t *p, uint64_t dirty, const uint64_t *bsnap)
+{
+    if (p == &page->dirty_mask)
+        return dirty;
+    if (bsnap && (p >= page->byte_dirty_mask) && (p < (page->byte_dirty_mask + 64)))
+        return bsnap[p - page->byte_dirty_mask];
+    return *p;
+}
+
+/* Beige (MTTCG phase 4b): the page's dirty marks are taken (and cleared) at
+   once with atomic exchanges before its blocks are looked at: another
+   processor writing to the page meanwhile sets them again, for the next
+   check. Clearing them after the walk, as before, lost a mark set between
+   the walk and the clear, and with it the invalidation: the block went on
+   running the old code. */
 void
 codegen_check_flush(page_t *page, UNUSED(uint64_t mask), UNUSED(uint32_t phys_addr))
 {
     CODEGEN_LOCK_ASSERT("codegen_check_flush");
-    uint32_t block_nr               = page->block;
-    int      remove_from_evict_list = 0;
+    uint32_t       block_nr               = page->block;
+    int            remove_from_evict_list = 0;
+    const int      has_bytes              = (page->mem != page_ff) && (page->byte_dirty_mask != NULL);
+    uint64_t       bsnap[64];
+    const uint64_t dirty                  = __atomic_exchange_n(&page->dirty_mask, 0, __ATOMIC_ACQ_REL);
+
+    if (has_bytes) {
+        for (uint8_t c = 0; c < 64; c++)
+            bsnap[c] = __atomic_exchange_n(&page->byte_dirty_mask[c], 0, __ATOMIC_ACQ_REL);
+    }
 
     while (block_nr) {
         codeblock_t *block      = &codeblock[block_nr];
         uint32_t     next_block = block->next;
 
-        if (*block->dirty_mask & block->page_mask) {
+        if (check_flush_snap(page, block->dirty_mask, dirty, has_bytes ? bsnap : NULL) & block->page_mask) {
             invalidate_block(block);
         }
 #ifndef RELEASE_BUILD
@@ -950,7 +977,7 @@ codegen_check_flush(page_t *page, UNUSED(uint64_t mask), UNUSED(uint32_t phys_ad
         codeblock_t *block      = &codeblock[block_nr];
         uint32_t     next_block = block->next_2;
 
-        if (*block->dirty_mask2 & block->page_mask2) {
+        if (check_flush_snap(page, block->dirty_mask2, dirty, has_bytes ? bsnap : NULL) & block->page_mask2) {
             invalidate_block(block);
         }
 #ifndef RELEASE_BUILD
@@ -960,17 +987,15 @@ codegen_check_flush(page_t *page, UNUSED(uint64_t mask), UNUSED(uint32_t phys_ad
         block_nr = next_block;
     }
 
-    if (page->code_present_mask & page->dirty_mask)
+    if (page->code_present_mask & dirty)
         remove_from_evict_list = 1;
-    page->code_present_mask &= ~page->dirty_mask;
-    page->dirty_mask = 0;
+    page->code_present_mask &= ~dirty;
 
     /* A page with no RAM behind it has no byte masks of its own */
-    for (uint8_t c = 0; (c < 64) && (page->mem != page_ff); c++) {
-        if (page->byte_code_present_mask[c] & page->byte_dirty_mask[c])
+    for (uint8_t c = 0; (c < 64) && has_bytes; c++) {
+        if (page->byte_code_present_mask[c] & bsnap[c])
             remove_from_evict_list = 0;
-        page->byte_code_present_mask[c] &= ~page->byte_dirty_mask[c];
-        page->byte_dirty_mask[c] = 0;
+        page->byte_code_present_mask[c] &= ~bsnap[c];
     }
     if (remove_from_evict_list)
         page_remove_from_evict_list(page);

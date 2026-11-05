@@ -23,6 +23,7 @@
 
 #include <beige/thread.h>
 #include "cpu_smp.h"
+#include "cpu_profile.h"
 #include "x86.h"
 #include "x86_ops.h"
 #include "x86seg_common.h"
@@ -273,9 +274,13 @@ cpu_stpclk_idle(void)
         idle = 1;
 
     cycles -= (int32_t) idle;
-    /* Beige: time does not move in an AP's turn (cpu_smp.c). */
-    if (cpu_smp_ap_turn)
+    /* Beige: time does not move in an AP's turn (cpu_smp.c) -- but for its
+       own TSC with the processors at the same time (no timer runs there). */
+    if (cpu_smp_ap_turn) {
+        if (cpu_atomic_active)
+            cpu_tsc += idle;
         return;
+    }
     tsc += idle;
     if (!cpu_bus_hung)
         cpu_stpclk_cycles += idle;
@@ -483,9 +488,20 @@ update_tsc(void)
     int      cycdiff;
     uint64_t delta;
 
-    /* Beige: time does not move in an AP's turn (cpu_smp.c). */
-    if (cpu_smp_ap_turn)
+    /* Beige: time does not move in an AP's turn (cpu_smp.c) -- but for its
+       own TSC with the processors at the same time, which its cycles move
+       on (no timer runs there: they are the BSP's). */
+    if (cpu_smp_ap_turn) {
+        if (cpu_atomic_active) {
+            cycdiff = cpu_state._cycles_old - cycles;
+            delta   = cpu_tsc - cpu_state._tsc_old;
+            if (delta > 0)
+                cycdiff -= delta;
+            if (cycdiff > 0)
+                cpu_tsc += cycdiff;
+        }
         return;
+    }
 
     cycdiff = cpu_state._cycles_old - cycles;
 
@@ -792,11 +808,6 @@ exec386_dynarec_dyn(const int dbg)
         int *const mark = &codegen_in_block[cpu_state.pc_index].v;
 
         for (int tries = 0; tries < 4; tries++) {
-#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
-            /* a link to patch: under the lock */
-            if (from != NULL)
-                break;
-#    endif
             __atomic_store_n(mark, 1, __ATOMIC_SEQ_CST);
             if (__atomic_load_n(&codegen_mutating, __ATOMIC_SEQ_CST)) {
                 int spins = 0;
@@ -835,6 +846,18 @@ exec386_dynarec_dyn(const int dbg)
                     break;
                 }
             }
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+            /* The block left by an empty link slot, or one whose target is
+               this cs:pc but another block: patched under the lock. A slot
+               that leads elsewhere (an exit with several targets: a
+               return, an indirect jump) is left as it is -- the link
+               routine's sets, which keep several, are not used in this
+               mode -- and so is one that already leads here (it missed
+               for another reason: time up, an interrupt). */
+            if ((from != NULL) && ((from->entry == NULL) ||
+                                   ((from->exit_pc == cpu_state.pc) && (from->exit_cs == cs) && (from->block != block))))
+                break;
+#    endif
             {
                 void (*fast_code)(void *) = (void (*)(void *)) & block->data[BLOCK_START];
 
@@ -1487,9 +1510,20 @@ exec386_dynarec_turn(const int dbg)
             }
 
             /* Beige: an AP's turn runs in the stretch of time the BSP's
-               turn just covered: time stays where it is (cpu_smp.c). */
-            if (UNLIKELY(cpu_smp_ap_turn))
+               turn just covered: time stays where it is (cpu_smp.c). With
+               the processors at the same time its own TSC goes on with its
+               cycles, as the BSP's does below, without the timers. */
+            if (UNLIKELY(cpu_smp_ap_turn)) {
+                if (cpu_atomic_active) {
+                    cycdiff = oldcyc - cycles;
+                    delta   = cpu_tsc - oldtsc;
+                    if (delta > 0)
+                        cycdiff -= delta;
+                    if (cycdiff > 0)
+                        cpu_tsc += cycdiff;
+                }
                 continue;
+            }
 
             cycdiff = oldcyc - cycles;
             delta   = tsc - oldtsc;
@@ -1584,7 +1618,15 @@ exec386_dynarec_ap_turn(int n, int32_t ran, const int dbg)
        check a timer target of their own, out of reach (the link routine
        missed at every exit once the TSC passed the next timer). The
        machine's tsc and timer_target are the BSP's alone. */
-    cpu_tsc           = tsc;
+    {
+        /* With the processors at the same time its own TSC ran on with it
+           (update_tsc(), the loop, its links): it only goes forward, to the
+           machine's time if that is further on. */
+        const uint64_t m = tsc + cpu_state.pc_tsc_offset;
+
+        if (!cpu_atomic_active || ((int64_t) (m - cpu_tsc) > 0))
+            cpu_tsc = m;
+    }
     cpu_timer_target  = cpu_tsc + (1ULL << 62);
     (void) frozen;
     cycles += ran;
@@ -1708,6 +1750,8 @@ smp_ap_thread(void *priv)
     const int n = (int) (intptr_t) priv;
 
     cpu_cur_set(n);
+    if (n == 1)
+        cpu_profile_start_ap();
     smp_ap_thread_run(n);
 }
 

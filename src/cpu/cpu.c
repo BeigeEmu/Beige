@@ -237,13 +237,6 @@ uint16_t temp_seg_data[4] = { 0, 0, 0, 0 };
 int isa_cycles;
 int cpu_inited;
 
-int cpu_cycles_read;
-int cpu_cycles_read_l;
-int cpu_cycles_write;
-int cpu_cycles_write_l;
-int cpu_prefetch_cycles;
-int cpu_prefetch_width;
-int cpu_mem_prefetch_cycles;
 int cpu_rom_prefetch_cycles;
 int cpu_waitstates;
 int io_waitstates; /* Extra cycles added to IN/OUT instruction timing (x86_ops_io.h) -
@@ -3409,6 +3402,32 @@ tsc_msr_sync(void)
     return 0;
 }
 
+/* Beige (MTTCG phase 4b): WRMSR 10h. The BSP's TSC is the machine's time,
+   which the timers follow (timer_set_new_tsc()); an AP keeps an offset to it
+   of its own, so that its write moves neither the machine's time nor its
+   own TSC only from the next turn on. A BSP write leaves the APs' TSCs where
+   they were, as on the real thing. */
+static void
+cpu_tsc_write(uint64_t v)
+{
+    if (cpu_smp_current) {
+        cpu_state.pc_tsc_offset = v - tsc;
+        cpu_tsc                 = v;
+        return;
+    }
+#ifdef USE_DYNAREC
+    if (cpu_use_dynarec)
+        update_tsc();
+#endif
+    {
+        const uint64_t old = tsc;
+
+        timer_set_new_tsc(v);
+        for (int n = 1; n < cpu_smp_count; n++)
+            cpu_smp_state_of(n)->pc_tsc_offset -= v - old;
+    }
+}
+
 void
 cpu_RDMSR(void)
 {
@@ -3468,8 +3487,8 @@ cpu_RDMSR(void)
                 case 0x10:
                     if (tsc_msr_sync())
                         break;
-                    EAX = tsc & 0xffffffff;
-                    EDX = tsc >> 32;
+                    EAX = cpu_tsc & 0xffffffff;
+                    EDX = cpu_tsc >> 32;
                     break;
                 /* Performance Monitor - Control and Event Select */
                 case 0x11:
@@ -3524,8 +3543,8 @@ cpu_RDMSR(void)
                 case 0x10:
                     if (tsc_msr_sync())
                         break;
-                    EAX = tsc & 0xffffffff;
-                    EDX = tsc >> 32;
+                    EAX = cpu_tsc & 0xffffffff;
+                    EDX = cpu_tsc >> 32;
                     break;
                 /* EBL_CR_POWERON - Processor Hard Power-On Configuration */
                 case 0x2a:
@@ -3562,7 +3581,7 @@ cpu_RDMSR(void)
                 case 0xc1:
                     if (tsc_msr_sync())
                         break;
-                    EAX = tsc & 0xffffffff;
+                    EAX = cpu_tsc & 0xffffffff;
                     EDX = (tsc >> 32) & 0xff;
                     break;
                 /* PERFCTR1 - Performance Counter Register 1 */
@@ -3671,8 +3690,8 @@ cpu_RDMSR(void)
                 case 0x00000010:
                     if (tsc_msr_sync())
                         break;
-                    EAX = tsc & 0xffffffff;
-                    EDX = tsc >> 32;
+                    EAX = cpu_tsc & 0xffffffff;
+                    EDX = cpu_tsc >> 32;
                     break;
                 /* Array Access Register */
                 case 0x00000082:
@@ -3858,8 +3877,8 @@ amd_k_invalid_rdmsr:
                 case 0x80000010:
                     if (tsc_msr_sync())
                         break;
-                    EAX = tsc & 0xffffffff;
-                    EDX = tsc >> 32;
+                    EAX = cpu_tsc & 0xffffffff;
+                    EDX = cpu_tsc >> 32;
                     break;
                 /* Performance Monitor - Control and Event Select */
                 case 0x00000011:
@@ -3943,8 +3962,8 @@ pentium_invalid_rdmsr:
                vendor string in 70000001h-70000003h, and the BIOS then writes
                "CyrixInstead" there. Other MSRs do not fault. */
             if (ECX == 0x10) {
-                EAX = tsc & 0xffffffff;
-                EDX = tsc >> 32;
+                EAX = cpu_tsc & 0xffffffff;
+                EDX = cpu_tsc >> 32;
             } else if ((ECX >= 0x70000001) && (ECX <= 0x70000003)) {
                 EAX = gxm.vendor_msr[ECX - 0x70000001];
                 EDX = 0x00000000;
@@ -3972,8 +3991,8 @@ pentium_invalid_rdmsr:
                 case 0x10:
                     if (tsc_msr_sync())
                         break;
-                    EAX = tsc & 0xffffffff;
-                    EDX = tsc >> 32;
+                    EAX = cpu_tsc & 0xffffffff;
+                    EDX = cpu_tsc >> 32;
                     break;
                 /* Performance Monitor - Control and Event Select */
                 case 0x11:
@@ -4010,8 +4029,8 @@ pentium_invalid_rdmsr:
                 case 0x10:
                     if (tsc_msr_sync())
                         break;
-                    EAX = tsc & 0xffffffff;
-                    EDX = tsc >> 32;
+                    EAX = cpu_tsc & 0xffffffff;
+                    EDX = cpu_tsc >> 32;
                     break;
                 /* IA32_PLATFORM_ID - Platform ID */
                 case 0x17:
@@ -4414,7 +4433,7 @@ cpu_WRMSR(void)
                     break;
                 /* Time Stamp Counter */
                 case 0x10:
-                    timer_set_new_tsc(EAX | ((uint64_t) EDX << 32));
+                    cpu_tsc_write(EAX | ((uint64_t) EDX << 32));
                     break;
                 /* Performance Monitor - Control and Event Select */
                 case 0x11:
@@ -4491,7 +4510,7 @@ cpu_WRMSR(void)
                 /* Time Stamp Counter */
                 case 0x10:
                     /* A write clears the upper 32 bits (datasheet 5.9) */
-                    timer_set_new_tsc(EAX);
+                    cpu_tsc_write(EAX);
                     break;
                 /* PERFCTR0 - Performance Counter Register 0 - aliased to TSC */
                 case 0xc1:
@@ -4607,7 +4626,7 @@ cpu_WRMSR(void)
                     break;
                 /* Time Stamp Counter */
                 case 0x00000010:
-                    timer_set_new_tsc(EAX | ((uint64_t) EDX << 32));
+                    cpu_tsc_write(EAX | ((uint64_t) EDX << 32));
                     break;
                 /* Array Access Register */
                 case 0x00000082:
@@ -4787,7 +4806,7 @@ amd_k_invalid_wrmsr:
                 /* Time Stamp Counter */
                 case 0x00000010:
                 case 0x80000010:
-                    timer_set_new_tsc(EAX | ((uint64_t) EDX << 32));
+                    cpu_tsc_write(EAX | ((uint64_t) EDX << 32));
                     break;
                 /* Performance Monitor - Control and Event Select */
                 case 0x00000011:
@@ -4857,7 +4876,7 @@ pentium_invalid_wrmsr:
         case CPU_CxGX1:
             cpu_log("WRMSR: ECX = %08X, val = %08X%08X\n", ECX, EDX, EAX);
             if (ECX == 0x10)
-                timer_set_new_tsc(EAX | ((uint64_t) EDX << 32));
+                cpu_tsc_write(EAX | ((uint64_t) EDX << 32));
             else if ((ECX >= 0x70000001) && (ECX <= 0x70000003))
                 gxm.vendor_msr[ECX - 0x70000001] = EAX;
             break;
@@ -4881,7 +4900,7 @@ pentium_invalid_wrmsr:
                     break;
                 /* Time Stamp Counter */
                 case 0x10:
-                    timer_set_new_tsc(EAX | ((uint64_t) EDX << 32));
+                    cpu_tsc_write(EAX | ((uint64_t) EDX << 32));
                     break;
                 /* Performance Monitor - Control and Event Select */
                 case 0x11:
@@ -4914,7 +4933,7 @@ pentium_invalid_wrmsr:
                     break;
                 /* Time Stamp Counter */
                 case 0x10: /* Only the low 32 bits are written; the high 32 clear (Pentium Pro vol. 3) */
-                    timer_set_new_tsc(EAX);
+                    cpu_tsc_write(EAX);
                     break;
                 /* Unknown */
                 case 0x18:
@@ -5618,47 +5637,64 @@ x86_setopcodes_2386(const OpFn *opcodes, const OpFn *opcodes_0f)
     x86_2386_opcodes_0f = opcodes_0f;
 }
 
+/* Beige (MTTCG phase 4b): one processor's timings, from its own cache switch
+   (pc_cache_int_enabled) and the machine's settings. */
+static void
+cpu_update_waitstates_of(cpu_state_t *st)
+{
+    int prefetch;
+
+    if (is486)
+        st->pc_prefetch_width = 16;
+    else
+        st->pc_prefetch_width = cpu_16bitbus ? 2 : 4;
+
+    if (st->pc_cache_int_enabled) {
+        /* Disable prefetch emulation */
+        prefetch = 0;
+    } else if (cpu_cache_ext_enabled) {
+        /* Use cache timings */
+        prefetch                = cpu_s->cache_read_cycles;
+        st->pc_cycles_read      = cpu_s->cache_read_cycles;
+        st->pc_cycles_read_l    = (cpu_16bitbus ? 2 : 1) * cpu_s->cache_read_cycles;
+        st->pc_cycles_write     = cpu_s->cache_write_cycles;
+        st->pc_cycles_write_l   = (cpu_16bitbus ? 2 : 1) * cpu_s->cache_write_cycles;
+    } else if (cpu_waitstates && (cpu_s->cpu_type >= CPU_286 && cpu_s->cpu_type <= CPU_386DX)) {
+        /* Waitstates override */
+        prefetch                = cpu_waitstates + 1;
+        st->pc_cycles_read      = cpu_waitstates + 1;
+        st->pc_cycles_read_l    = (cpu_16bitbus ? 2 : 1) * (cpu_waitstates + 1);
+        st->pc_cycles_write     = cpu_waitstates + 1;
+        st->pc_cycles_write_l   = (cpu_16bitbus ? 2 : 1) * (cpu_waitstates + 1);
+    } else {
+        /* Use memory timings */
+        prefetch                = cpu_s->mem_read_cycles;
+        st->pc_cycles_read      = cpu_s->mem_read_cycles;
+        st->pc_cycles_read_l    = (cpu_16bitbus ? 2 : 1) * cpu_s->mem_read_cycles;
+        st->pc_cycles_write     = cpu_s->mem_write_cycles;
+        st->pc_cycles_write_l   = (cpu_16bitbus ? 2 : 1) * cpu_s->mem_write_cycles;
+    }
+
+    if (is486)
+        prefetch = (prefetch * 11) / 16;
+
+    st->pc_prefetch_cycles     = prefetch;
+    st->pc_mem_prefetch_cycles = prefetch;
+}
+
+/* Every processor's, as a machine setting it follows may have changed;
+   the running processor's from its cache switch just set. */
 void
 cpu_update_waitstates(void)
 {
     if (cpu_f != NULL) {
         cpu_s = (CPU *) &cpu_f->cpus[cpu_effective];
 
-        if (is486)
-            cpu_prefetch_width = 16;
-        else
-            cpu_prefetch_width = cpu_16bitbus ? 2 : 4;
-
-        if (cpu_cache_int_enabled) {
-            /* Disable prefetch emulation */
-            cpu_prefetch_cycles = 0;
-        } else if (cpu_cache_ext_enabled) {
-            /* Use cache timings */
-            cpu_prefetch_cycles = cpu_s->cache_read_cycles;
-            cpu_cycles_read     = cpu_s->cache_read_cycles;
-            cpu_cycles_read_l   = (cpu_16bitbus ? 2 : 1) * cpu_s->cache_read_cycles;
-            cpu_cycles_write    = cpu_s->cache_write_cycles;
-            cpu_cycles_write_l  = (cpu_16bitbus ? 2 : 1) * cpu_s->cache_write_cycles;
-        } else if (cpu_waitstates && (cpu_s->cpu_type >= CPU_286 && cpu_s->cpu_type <= CPU_386DX)) {
-            /* Waitstates override */
-            cpu_prefetch_cycles = cpu_waitstates + 1;
-            cpu_cycles_read     = cpu_waitstates + 1;
-            cpu_cycles_read_l   = (cpu_16bitbus ? 2 : 1) * (cpu_waitstates + 1);
-            cpu_cycles_write    = cpu_waitstates + 1;
-            cpu_cycles_write_l  = (cpu_16bitbus ? 2 : 1) * (cpu_waitstates + 1);
-        } else {
-            /* Use memory timings */
-            cpu_prefetch_cycles = cpu_s->mem_read_cycles;
-            cpu_cycles_read     = cpu_s->mem_read_cycles;
-            cpu_cycles_read_l   = (cpu_16bitbus ? 2 : 1) * cpu_s->mem_read_cycles;
-            cpu_cycles_write    = cpu_s->mem_write_cycles;
-            cpu_cycles_write_l  = (cpu_16bitbus ? 2 : 1) * cpu_s->mem_write_cycles;
+        cpu_update_waitstates_of(&cpu_state);
+        for (int n = 0; n < cpu_smp_count; n++) {
+            if (n != cpu_smp_current)
+                cpu_update_waitstates_of(cpu_smp_state_of(n));
         }
-
-        if (is486)
-            cpu_prefetch_cycles = (cpu_prefetch_cycles * 11) / 16;
-
-        cpu_mem_prefetch_cycles = cpu_prefetch_cycles;
 
         if (cpu_s->rspeed <= 8000000)
             cpu_rom_prefetch_cycles = cpu_mem_prefetch_cycles;

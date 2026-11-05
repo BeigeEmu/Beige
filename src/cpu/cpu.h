@@ -621,6 +621,7 @@ typedef struct {
     uint64_t   *pc_timer_targetp;
     uint64_t    pc_tsc_own;
     uint64_t    pc_timer_target_own;
+    uint64_t    pc_tsc_offset;     /* an AP's TSC less the machine's (its own WRMSR 10h), added at each turn's start */
     /* Beige (MTTCG phase 4b): a LOCK'd instruction's memory operand while
        processors run at the same time (mem_atomic_*() in mem.c): the
        instruction works on a copy of the aligned quadword holding it, put
@@ -636,6 +637,16 @@ typedef struct {
     uintptr_t       *pc_atomic_save_write;
     struct page_t  **pc_atomic_save_page;
     uint32_t         pc_atomic_op;    /* the handler a compiled hand-over runs (cpu_atomic_call()) */
+    /* The memory timings the interpreter charges (cpu_update_waitstates()):
+       they follow the processor's own cache switch (CR0.CD), so two
+       processors in different states must not share them */
+    int              pc_cycles_read;
+    int              pc_cycles_read_l;
+    int              pc_cycles_write;
+    int              pc_cycles_write_l;
+    int              pc_prefetch_cycles;
+    int              pc_prefetch_width;
+    int              pc_mem_prefetch_cycles;
 } cpu_state_t;
 
 #ifndef CPU_TLS /* beige.h's, for a file that includes this one first */
@@ -701,6 +712,13 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define smm_in_hlt            cpu_state.pc_smm_in_hlt
 #define smi_block             cpu_state.pc_smi_block
 #define cpu_cache_int_enabled cpu_state.pc_cache_int_enabled
+#define cpu_cycles_read         cpu_state.pc_cycles_read
+#define cpu_cycles_read_l       cpu_state.pc_cycles_read_l
+#define cpu_cycles_write        cpu_state.pc_cycles_write
+#define cpu_cycles_write_l      cpu_state.pc_cycles_write_l
+#define cpu_prefetch_cycles     cpu_state.pc_prefetch_cycles
+#define cpu_prefetch_width      cpu_state.pc_prefetch_width
+#define cpu_mem_prefetch_cycles cpu_state.pc_mem_prefetch_cycles
 #define cpu_old_paging        cpu_state.pc_old_paging
 #define x87_pc_off            cpu_state.pc_x87_pc_off
 #define x87_op_off            cpu_state.pc_x87_op_off
@@ -1101,14 +1119,8 @@ extern x86seg _oldds;
 
 #define ISA_CYCLES(x) (x * isa_cycles)
 
-extern int cpu_cycles_read;
-extern int cpu_cycles_read_l;
-extern int cpu_cycles_write;
-extern int cpu_cycles_write_l;
-extern int cpu_prefetch_cycles;
-extern int cpu_prefetch_width;
-extern int cpu_mem_prefetch_cycles;
 extern int cpu_rom_prefetch_cycles;
+extern cpu_state_t *cpu_smp_state_of(int n); /* processor n's state, wherever it is now (cpu_smp.c) */
 extern int cpu_waitstates;
 extern int io_waitstates;
 extern int reg_op_waitstates;

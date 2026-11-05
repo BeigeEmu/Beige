@@ -560,23 +560,27 @@ prefetch_run(int instr_cycles, int bytes, int modrm, int reads, int reads_l, int
         }
     }
 
-    int pc = cpu_prefetch_cycles;
+    /* Beige: each read once. A loop that re-read them could run for ever if
+       they changed under it to a step of 0. */
+    const int pfc   = cpu_prefetch_cycles;
+    const int width = cpu_prefetch_width;
+    int       pc    = pfc;
     if (!(machine_has_bus(machine, MACHINE_BUS_MCA | MACHINE_BUS_MCA32)) &&
-        (cpu_prefetch_cycles == cpu_rom_prefetch_cycles) &&
+        (pfc == cpu_rom_prefetch_cycles) &&
         (!is486 || !cpu_cache_int_enabled || (is_p6 && !(cpu_msr.mtrr_deftype & 0x800))))
-        pc *= cpu_prefetch_width;
+        pc *= width;
 
     /* Fill up prefetch queue */
-    while (prefetch_bytes < 0) {
-        prefetch_bytes += cpu_prefetch_width;
+    while ((prefetch_bytes < 0) && (width > 0)) {
+        prefetch_bytes += width;
         cycles -= pc;
     }
 
     /* Subtract cycles used for memory access by instruction */
     instr_cycles -= mem_cycles;
 
-    while (instr_cycles >= cpu_prefetch_cycles) {
-        prefetch_bytes += cpu_prefetch_width;
+    while ((pc > 0) && (instr_cycles >= pfc)) {
+        prefetch_bytes += width;
         instr_cycles -= pc;
     }
 

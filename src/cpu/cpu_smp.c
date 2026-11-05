@@ -135,6 +135,12 @@ cpu_smp_home(int n)
     return (n == cpu_smp_current) ? &cpu_state : &cpu_smp_ctx[n].state;
 }
 
+cpu_state_t *
+cpu_smp_state_of(int n)
+{
+    return cpu_smp_home(n);
+}
+
 /* A state copied from another processor's (the reset state is the BSP's):
    what in it belongs to the processor it came from is put right. */
 static void

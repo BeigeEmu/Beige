@@ -112,8 +112,8 @@ prof_write(void)
     fclose(f);
 }
 
-void
-cpu_profile_start(void)
+static void
+cpu_profile_start_this(void)
 {
     const char *file = getenv("BEIGE_PROFILE");
 
@@ -131,6 +131,22 @@ cpu_profile_start(void)
         atexit(prof_write);
 }
 
+/* The emulation thread, unless BEIGE_PROFILE_AP=1 asks for the first AP's
+   thread instead (BEIGE_SMP_THREADS, cpu_profile_start_ap()) */
+void
+cpu_profile_start(void)
+{
+    if (!getenv("BEIGE_PROFILE_AP"))
+        cpu_profile_start_this();
+}
+
+void
+cpu_profile_start_ap(void)
+{
+    if (getenv("BEIGE_PROFILE_AP"))
+        cpu_profile_start_this();
+}
+
 void
 cpu_profile_stop(void)
 {
@@ -139,6 +155,11 @@ cpu_profile_stop(void)
 #else
 void
 cpu_profile_start(void)
+{
+}
+
+void
+cpu_profile_start_ap(void)
 {
 }
 

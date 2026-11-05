@@ -27,6 +27,7 @@
 #        include <beige/pic.h>
 #        include <beige/timer.h>
 #        include "x86_interrupt.h"
+#        include <beige/cpu_lock.h>
 #    endif
 
 #    if defined(__linux__) || defined(__APPLE__)
@@ -1370,6 +1371,10 @@ build_link_routine(codeblock_t *block)
        processor in the loop, so neither may run on into a linked block. */
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_stpclk);
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_bus_hung);
+    /* Beige (MTTCG phase 4b): a holder of the code lock waits for every
+       processor in a block: a chain of linked blocks stops for it at the
+       next one (always 0 with the processors in turns) */
+    lx_abs(block, 0, 0, 0x0b, REG_R9, &codegen_mutating);
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
 
     /*NMI_TAKEABLE(): nmi here, the rest out of line*/
@@ -1624,6 +1629,13 @@ build_link_routine(codeblock_t *block)
       from one store.*/
     rx_patch(key_miss[0], rx_here());
     rx_patch(key_miss[1], rx_here());
+    /*Beige (MTTCG phase 4b): with processors at the same time the trade
+      below would rewrite records another processor may be reading or
+      trading at once: a miss instead, and the C loop patches the slot
+      under the code lock, which no processor holds while one runs here*/
+    lx_abs(block, 0, 0, 0x8b, REG_R9, &cpu_atomic_active);
+    rx_rr(block, 0, 0, 0x85, REG_R9, REG_R9);
+    miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
     /*R8 = pc | cs << 32, as a record holds them*/
     rx_rr(block, 0, 1, 0x89, REG_RDX, REG_R8); /*MOV R8, RDX*/
     host_x86_SHL64_IMM(block, REG_R8, 32);

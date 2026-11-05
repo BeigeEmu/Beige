@@ -474,6 +474,45 @@ static uint8_t mem_unbacked_pt_page[MEM_GRANULARITY_SIZE];
 #define rammap(x)                ((uint32_t *) rammap_backing(x))[((x) >> 2) & MEM_GRANULARITY_QMASK]
 #define rammap64(x)              ((uint64_t *) rammap_backing(x))[((x) >> 3) & MEM_GRANULARITY_PMASK]
 
+/* Beige (MTTCG phase 4b): the Accessed/Dirty bits a walk sets, as the
+   processor sets them, with a locked read-modify-write of the entry it read
+   (`seen`): another processor may rewrite a paging entry between the walk's
+   read and this write (an OS unmapping or remapping a page), and a plain
+   `|=` would put the old entry back. Nothing is written when the bits are
+   already set. 0 when the entry changed in more than those bits: the walk
+   is made again (MMU_WALK_AGAIN). */
+#define MMU_WALK_AGAIN 0xfffffffffffffffeULL
+
+static inline int
+mmu_set_bits32(uint32_t *p, uint32_t seen, uint32_t bits)
+{
+    uint32_t cur = __atomic_load_n(p, __ATOMIC_ACQUIRE);
+
+    for (;;) {
+        if ((cur & ~0x60u) != (seen & ~0x60u))
+            return 0;
+        if ((cur & bits) == bits)
+            return 1;
+        if (__atomic_compare_exchange_n(p, &cur, cur | bits, 0, __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE))
+            return 1;
+    }
+}
+
+static inline int
+mmu_set_bits64(uint64_t *p, uint64_t seen, uint64_t bits)
+{
+    uint64_t cur = __atomic_load_n(p, __ATOMIC_ACQUIRE);
+
+    for (;;) {
+        if ((cur & ~0x60ull) != (seen & ~0x60ull))
+            return 0;
+        if ((cur & bits) == bits)
+            return 1;
+        if (__atomic_compare_exchange_n(p, &cur, cur | bits, 0, __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE))
+            return 1;
+    }
+}
+
 /* The PAE page-directory-pointer table entries, loaded with CR3 and kept
    until CR3 is loaded again (Pentium Pro vol. 3, 3.8). */
 
@@ -541,7 +580,8 @@ mmutranslatereal_normal(uint32_t addr, int rw)
             return 0xffffffffffffffffULL;
         }
 
-        rammap(addr2) |= (rw ? 0x60 : 0x20);
+        if (!mmu_set_bits32(&rammap(addr2), temp, rw ? 0x60 : 0x20))
+            return MMU_WALK_AGAIN;
 
         uint64_t page = temp & ~0x3fffff;
         if (cpu_features & CPU_FEATURE_PSE36)
@@ -549,7 +589,8 @@ mmutranslatereal_normal(uint32_t addr, int rw)
         return page + (addr & 0x3fffff);
     }
 
-    temp  = rammap((temp & ~0xfff) + ((addr >> 10) & 0xffc));
+    const uint32_t addr_pte = (temp & ~0xfff) + ((addr >> 10) & 0xffc);
+    temp  = rammap(addr_pte);
     temp3 = temp & temp2;
     if (!(temp & 1) || ((CPL == 3) && !(temp3 & 4) && !cpl_override) || (rw && !cpl_override && !(temp3 & 2) && (((CPL == 3) && !cpl_override) || ((is486 || isibm486) && (cr0 & WP_FLAG))))) {
         cr2 = addr;
@@ -563,8 +604,8 @@ mmutranslatereal_normal(uint32_t addr, int rw)
         return 0xffffffffffffffffULL;
     }
 
-    rammap(addr2) |= 0x20;
-    rammap((temp2 & ~0xfff) + ((addr >> 10) & 0xffc)) |= (rw ? 0x60 : 0x20);
+    if (!mmu_set_bits32(&rammap(addr2), temp2, 0x20) || !mmu_set_bits32(&rammap(addr_pte), temp, rw ? 0x60 : 0x20))
+        return MMU_WALK_AGAIN;
 
     return (uint64_t) ((temp & ~0xfff) + (addr & 0xfff));
 }
@@ -597,7 +638,8 @@ mmutranslatereal_pae(uint32_t addr, int rw)
     }
 
     addr3 = (temp & ~0xfffULL) + ((addr >> 18) & 0xff8);
-    temp = temp4 = rammap64(addr3) & 0x000000ffffffffffULL;
+    const uint64_t raw3 = rammap64(addr3);
+    temp = temp4 = raw3 & 0x000000ffffffffffULL;
     temp3        = temp & temp2;
     if (!(temp & 1)) {
         cr2 = addr;
@@ -625,13 +667,15 @@ mmutranslatereal_pae(uint32_t addr, int rw)
 
             return 0xffffffffffffffffULL;
         }
-        rammap64(addr3) |= (rw ? 0x60 : 0x20);
+        if (!mmu_set_bits64(&rammap64(addr3), raw3, rw ? 0x60 : 0x20))
+            return MMU_WALK_AGAIN;
 
         return ((temp & ~0x1fffffULL) + (addr & 0x1fffffULL)) & 0x000000ffffffffffULL;
     }
 
     addr4 = (temp & ~0xfffULL) + ((addr >> 9) & 0xff8);
-    temp  = rammap64(addr4) & 0x000000ffffffffffULL;
+    const uint64_t raw4 = rammap64(addr4);
+    temp  = raw4 & 0x000000ffffffffffULL;
     temp3 = temp & temp4;
     if (!(temp & 1) || ((CPL == 3) && !(temp3 & 4) && !cpl_override) || (rw && !cpl_override && !(temp3 & 2) && (((CPL == 3) && !cpl_override) || (cr0 & WP_FLAG)))) {
         cr2 = addr;
@@ -645,8 +689,8 @@ mmutranslatereal_pae(uint32_t addr, int rw)
         return 0xffffffffffffffffULL;
     }
 
-    rammap64(addr3) |= 0x20;
-    rammap64(addr4) |= (rw ? 0x60 : 0x20);
+    if (!mmu_set_bits64(&rammap64(addr3), raw3, 0x20) || !mmu_set_bits64(&rammap64(addr4), raw4, rw ? 0x60 : 0x20))
+        return MMU_WALK_AGAIN;
 
     return ((temp & ~0xfffULL) + ((uint64_t) (addr & 0xfff))) & 0x000000ffffffffffULL;
 }
@@ -658,10 +702,13 @@ mmutranslatereal(uint32_t addr, int rw)
     if (cpu_state.abrt)
         return 0xffffffffffffffffULL;
 
-    if (cr4 & CR4_PAE)
-        return mmutranslatereal_pae(addr, rw);
-    else
-        return mmutranslatereal_normal(addr, rw);
+    for (;;) {
+        const uint64_t a = (cr4 & CR4_PAE) ? mmutranslatereal_pae(addr, rw) : mmutranslatereal_normal(addr, rw);
+
+        /* Another processor changed an entry the walk read: walk again */
+        if (a != MMU_WALK_AGAIN)
+            return a;
+    }
 }
 
 /* This is needed because the old recompiler calls this to check for page fault. */
@@ -1069,9 +1116,16 @@ mem_atomic_end(void)
     return 0;
 }
 
+/* The first few are logged: a locked instruction that runs plainly is a
+   race with the other processors (a lost increment, a broken lock). */
 static uint64_t
-mem_atomic_give_up(void)
+mem_atomic_give_up(uint32_t addr, const char *why)
 {
+    static int logged;
+
+    if (__atomic_fetch_add(&logged, 1, __ATOMIC_RELAXED) < 32)
+        always_log("CPU %i: a locked instruction at %04X:%08X runs plainly (%s, address %08X)\n",
+                   cpu_state.pc_index, CS, cpu_state.oldpc, why, addr);
     cpu_state.pc_atomic_state = 2;
     return 0;
 }
@@ -1086,26 +1140,26 @@ mem_atomic_access(uint32_t addr, int n, int write, uint64_t val)
     if ((cpu_state.pc_atomic_state == 2) || cpu_state.abrt)
         return 0;
     if ((off + n) > 8)
-        return mem_atomic_give_up();
+        return mem_atomic_give_up(addr, "crosses its quadword");
     if (cpu_state.pc_atomic_state == 0) {
         uint64_t       a = addr;
         mem_mapping_t *rm;
         mem_mapping_t *wm;
 
         if (cpu_dr_armed)
-            return mem_atomic_give_up();
+            return mem_atomic_give_up(addr, "debug registers armed");
         if (cr0 >> 31) {
             a = mmutranslatereal(addr, write);
             if (cpu_state.abrt)
                 return 0;
             if (a > 0xffffffffULL)
-                return mem_atomic_give_up();
+                return mem_atomic_give_up(addr, "translates above 4 GB");
         }
         a &= rammask;
         rm = read_mapping[a >> MEM_GRANULARITY_BITS];
         wm = write_mapping[a >> MEM_GRANULARITY_BITS];
         if (!rm || !wm || (rm->read_l != mem_read_raml) || (wm->write_l != mem_write_raml) || ((a >> 12) >= pages_sz))
-            return mem_atomic_give_up();
+            return mem_atomic_give_up(addr, "not plain RAM");
         cpu_state.pc_atomic_lin   = lin;
         cpu_state.pc_atomic_phys  = (uint32_t) a & ~7;
         cpu_state.pc_atomic_old   = __atomic_load_n((uint64_t *) &ram[cpu_state.pc_atomic_phys], __ATOMIC_SEQ_CST);
@@ -1113,7 +1167,7 @@ mem_atomic_access(uint32_t addr, int n, int write, uint64_t val)
         cpu_state.pc_atomic_wr    = write;
         cpu_state.pc_atomic_state = 1;
     } else if (lin != cpu_state.pc_atomic_lin)
-        return mem_atomic_give_up();
+        return mem_atomic_give_up(addr, "a second quadword");
     if (write && !cpu_state.pc_atomic_wr) {
         if (cr0 >> 31) {
             mmutranslatereal(addr, 1);
