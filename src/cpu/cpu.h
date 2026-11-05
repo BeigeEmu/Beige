@@ -605,6 +605,15 @@ typedef struct {
     int         pc_codegen_wide_ds;
     int         pc_codegen_wide_ss;
     int         pc_codegen_record_faulted;
+    uint8_t     pc_opcode;
+    uint8_t     pc_io_size;
+    uint8_t     pc_io_write;
+    int         pc_read_type;
+    int         pc_smm_io_restart;
+    uint32_t    pc_smm_io_restart_eip;
+    int         pc_prefetch_bytes;
+    uint16_t    pc_x87_ferr_store_unmasked;
+    int         pc_x87_ferr_store_was_es;
 } cpu_state_t;
 
 #ifndef CPU_TLS /* beige.h's, for a file that includes this one first */
@@ -723,6 +732,15 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define codegen_wide_ds         cpu_state.pc_codegen_wide_ds
 #define codegen_wide_ss         cpu_state.pc_codegen_wide_ss
 #define codegen_record_faulted  cpu_state.pc_codegen_record_faulted
+#define cpu_opcode              cpu_state.pc_opcode
+#define cpu_io_size             cpu_state.pc_io_size
+#define cpu_io_write            cpu_state.pc_io_write
+#define cpu_read_type           cpu_state.pc_read_type
+#define smm_io_restart          cpu_state.pc_smm_io_restart
+#define smm_io_restart_eip      cpu_state.pc_smm_io_restart_eip
+#define prefetch_bytes          cpu_state.pc_prefetch_bytes
+#define x87_ferr_store_unmasked cpu_state.pc_x87_ferr_store_unmasked
+#define x87_ferr_store_was_es   cpu_state.pc_x87_ferr_store_was_es
 #define cpu_state (*cpu_cur)
 
 /* Beige (MTTCG phase 4): the 16-bit addressing forms by R/M -- the base and

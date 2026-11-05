@@ -40,7 +40,6 @@
 #include <beige/gdbstub.h>
 
 /* As below, 1 = exec, 4 = read. */
-int    read_type = 4;
 
 /* Set trap for data address breakpoints - 1 = exec, 2 = write, 4 = read. */
 void
@@ -72,7 +71,7 @@ mem_debug_check_addr(uint32_t addr, int flags)
              */
             cpu_dr[6] |= (1 << i);
             if (bp_enabled)
-                cpu_trap |= (read_type == 1) ? 8 : 4;
+                cpu_trap |= (cpu_read_type == 1) ? 8 : 4;
         }
     }
 }
@@ -280,7 +279,7 @@ readmembl_2386(uint32_t addr)
 
     GDBSTUB_MEM_ACCESS(addr, GDBSTUB_MEM_READ, 1);
 
-    mem_debug_check_addr(addr, read_type);
+    mem_debug_check_addr(addr, cpu_read_type);
     addr64           = (uint64_t) addr;
     mem_logical_addr = addr;
 
@@ -390,8 +389,8 @@ readmemwl_2386(uint32_t addr)
 
     addr64a[0] = addr;
     addr64a[1] = addr + 1;
-    mem_debug_check_addr(addr, read_type);
-    mem_debug_check_addr(addr + 1, read_type);
+    mem_debug_check_addr(addr, cpu_read_type);
+    mem_debug_check_addr(addr + 1, cpu_read_type);
     GDBSTUB_MEM_ACCESS_FAST(addr64a, GDBSTUB_MEM_READ, 2);
 
     mem_logical_addr = addr;
@@ -610,7 +609,7 @@ readmemll_2386(uint32_t addr)
 
     for (i = 0; i < 4; i++) {
         addr64a[i] = (uint64_t) (addr + i);
-        mem_debug_check_addr(addr + i, read_type);
+        mem_debug_check_addr(addr + i, cpu_read_type);
     }
     GDBSTUB_MEM_ACCESS_FAST(addr64a, GDBSTUB_MEM_READ, 4);
 
@@ -872,7 +871,7 @@ readmemql_2386(uint32_t addr)
 
     for (i = 0; i < 8; i++) {
         addr64a[i] = (uint64_t) (addr + i);
-        mem_debug_check_addr(addr + i, read_type);
+        mem_debug_check_addr(addr + i, cpu_read_type);
     }
     GDBSTUB_MEM_ACCESS_FAST(addr64a, GDBSTUB_MEM_READ, 8);
 
@@ -1047,7 +1046,7 @@ do_mmutranslate_2386(uint32_t addr, uint32_t *a64, int num, int write)
 
     for (i = 0; i < num; i++) {
         a64[i] = (uint64_t) (addr + i);
-        mem_debug_check_addr(addr + i, write ? 2 : read_type);
+        mem_debug_check_addr(addr + i, write ? 2 : cpu_read_type);
     }
 
     if (temp_cr0 >> 31)  for (i = 0; i < num; i++) {

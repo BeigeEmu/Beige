@@ -88,8 +88,6 @@ extern void x86illegal(void);
 
 /* The size (1, 2 or 4) and direction of the last I/O cycle, for an SMM
    header that reports it. */
-extern uint8_t  io_size;
-extern uint8_t  io_write;
 /* Set while an I/O cycle's handlers run, and once SMI# is asserted during
    it: only then is the SMM header's I/O information about that cycle. */
 

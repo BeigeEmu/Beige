@@ -79,8 +79,6 @@ uint64_t cpu_throttle_cycles = 0;
 
 /* Beige: the Intel386 EX's I/O trap restart: the SMI came on this IN or OUT,
    which RSM re-executes when the handler put 0FFh in the restart slot. */
-static int      smm_io_restart     = 0;
-static uint32_t smm_io_restart_eip = 0;
 
 /* Beige: told when SMM is entered or left, after SMRAM is remapped (NULL
    unless a device arms it: the Intel386 EX's chip-select unit). */
@@ -104,8 +102,6 @@ uint32_t backupregs[16];
 x86seg _oldds;
 
 
-uint8_t  io_size  = 1;
-uint8_t  io_write = 0;
 
 int opcode_has_modrm[256] = {
     1, 1, 1, 1,  0, 0, 0, 0,  1, 1, 1, 1,  0, 0, 0, 0, /*00*/
@@ -528,7 +524,6 @@ is_lock_legal(uint32_t fetchdat)
   Note that this is only used for 286 / 386 systems. It is disabled when the
   internal cache on 486+ CPUs is enabled.
 */
-static int prefetch_bytes = 0;
 
 void
 prefetch_run(int instr_cycles, int bytes, int modrm, int reads, int reads_l, int writes, int writes_l, int ea32)
@@ -1416,9 +1411,9 @@ smram_save_state_cyrix(uint32_t *saved_state, int in_hlt, uint8_t op, int is_rep
 
     /* The I/O cycle the SMI came in, as the bus saw it: size codes 01h, 03h
        and 0Fh, the data valid for a write alone. */
-    saved_state[7] = (((1 << io_size) - 1) << 16) | io_port;
+    saved_state[7] = (((1 << cpu_io_size) - 1) << 16) | io_port;
     saved_state[8] = io_val;
-    if (io_write)
+    if (cpu_io_write)
         saved_state[6] |= CYRIX_SMM_I;
     if (rep)
         saved_state[6] |= CYRIX_SMM_P;

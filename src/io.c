@@ -427,8 +427,8 @@ inb(uint16_t port)
     io_port = port;
     io_cycle = 1;
     io_cycle_smi = 0;
-    io_size = 1;
-    io_write = 0;
+    cpu_io_size = 1;
+    cpu_io_write = 0;
 
     if (cpu_dr_armed)
         io_debug_check_addr(port);
@@ -505,8 +505,8 @@ outb(uint16_t port, uint8_t val)
     io_port = port;
     io_cycle = 1;
     io_cycle_smi = 0;
-    io_size = 1;
-    io_write = 1;
+    cpu_io_size = 1;
+    cpu_io_write = 1;
     io_val  = val;
 
     if (cpu_dr_armed)
@@ -572,8 +572,8 @@ inw(uint16_t port)
     io_port = port;
     io_cycle = 1;
     io_cycle_smi = 0;
-    io_size = 2;
-    io_write = 0;
+    cpu_io_size = 2;
+    cpu_io_write = 0;
 
     if (cpu_dr_armed)
         io_debug_check_addr(port);
@@ -664,8 +664,8 @@ outw(uint16_t port, uint16_t val)
     io_port = port;
     io_cycle = 1;
     io_cycle_smi = 0;
-    io_size = 2;
-    io_write = 1;
+    cpu_io_size = 2;
+    cpu_io_write = 1;
     io_val  = val;
 
     if (cpu_dr_armed)
@@ -749,8 +749,8 @@ inl(uint16_t port)
     io_port = port;
     io_cycle = 1;
     io_cycle_smi = 0;
-    io_size = 4;
-    io_write = 0;
+    cpu_io_size = 4;
+    cpu_io_write = 0;
 
     if (cpu_dr_armed)
         io_debug_check_addr(port);
@@ -872,8 +872,8 @@ outl(uint16_t port, uint32_t val)
     io_port = port;
     io_cycle = 1;
     io_cycle_smi = 0;
-    io_size = 4;
-    io_write = 1;
+    cpu_io_size = 4;
+    cpu_io_write = 1;
     io_val  = val;
 
     if (cpu_dr_armed)

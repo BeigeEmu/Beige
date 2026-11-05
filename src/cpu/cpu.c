@@ -108,7 +108,7 @@ cpu_p5_dual_type(void)
 #define CPUID_DE (cpu_debug_regs_486 ? (1 << 2) : 0)
 
 /* Beige: every processor's state; cpu_state is *cpu_cur (cpu.h). */
-cpu_state_t cpu_states[CPU_SMP_MAX] __attribute__((aligned(64)));
+cpu_state_t cpu_states[CPU_SMP_MAX] __attribute__((aligned(64))) = { [0 ... CPU_SMP_MAX - 1] = { .pc_read_type = 4 } };
 #if defined(_WIN64) && defined(__GNUC__)
 /* TEB slot CPU_CUR_TEB_SLOT for cpu_cur, taken before any other thread runs
    (cpu_lock.c, which has windows.h). */

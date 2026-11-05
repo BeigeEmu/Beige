@@ -967,7 +967,7 @@ readmembl(uint32_t addr)
 
     GDBSTUB_MEM_ACCESS(addr, GDBSTUB_MEM_READ, 1);
     if (cpu_dr_armed)
-        mem_debug_check_addr(addr, read_type);
+        mem_debug_check_addr(addr, cpu_read_type);
 
     addr64           = (uint64_t) addr;
     mem_logical_addr = addr;
@@ -1090,8 +1090,8 @@ readmemwl(uint32_t addr)
     addr64a[0] = addr;
     addr64a[1] = addr + 1;
     if (cpu_dr_armed) {
-        mem_debug_check_addr(addr, read_type);
-        mem_debug_check_addr(addr + 1, read_type);
+        mem_debug_check_addr(addr, cpu_read_type);
+        mem_debug_check_addr(addr + 1, cpu_read_type);
     }
     GDBSTUB_MEM_ACCESS_FAST(addr64a, GDBSTUB_MEM_READ, 2);
 
@@ -1341,7 +1341,7 @@ readmemll(uint32_t addr)
         addr64a[i] = (uint64_t) (addr + i);
     if (cpu_dr_armed)
         for (i = 0; i < 4; i++)
-            mem_debug_check_addr(addr + i, read_type);
+            mem_debug_check_addr(addr + i, cpu_read_type);
     GDBSTUB_MEM_ACCESS_FAST(addr64a, GDBSTUB_MEM_READ, 4);
 
     mem_logical_addr = addr;
@@ -1631,7 +1631,7 @@ readmemql(uint32_t addr)
         addr64a[i] = (uint64_t) (addr + i);
     if (cpu_dr_armed)
         for (i = 0; i < 8; i++)
-            mem_debug_check_addr(addr + i, read_type);
+            mem_debug_check_addr(addr + i, cpu_read_type);
     GDBSTUB_MEM_ACCESS_FAST(addr64a, GDBSTUB_MEM_READ, 8);
 
     mem_logical_addr = addr;
@@ -1824,7 +1824,7 @@ do_mmutranslate(uint32_t addr, uint32_t *a64, int num, int write)
         a64[i] = (uint64_t) (addr + i);
     if (cpu_dr_armed)
         for (i = 0; i < num; i++)
-            mem_debug_check_addr(addr + i, write ? 2 : read_type);
+            mem_debug_check_addr(addr + i, write ? 2 : cpu_read_type);
 
     if (cr0 >> 31)  for (i = 0; i < num; i++) {
         if (write && ((i == 0) || !(addr & 0xfff)))

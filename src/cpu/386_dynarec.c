@@ -568,7 +568,7 @@ exec386_dynarec_int_common(const int dbg)
             cpu_state.temp_cs = cs;
             cpu_state.temp_pc = cpu_state.pc;
 
-            opcode = fetchdat & 0xFF;
+            cpu_opcode = fetchdat & 0xFF;
             fetchdat >>= 8;
 
             if (dbg)
@@ -579,7 +579,7 @@ exec386_dynarec_int_common(const int dbg)
             cpu_state.pc++;
             if (dbg)
                 cpu_state.eflags &= ~(RF_FLAG);
-            x86_opcodes[(opcode | cpu_state.op32) & 0x3ff](fetchdat);
+            x86_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff](fetchdat);
         }
 
         if (cpu_flush_pending == 1)
@@ -915,17 +915,17 @@ exec386_dynarec_dyn(const int dbg)
                 cpu_state.temp_cs = cs;
                 cpu_state.temp_pc = cpu_state.pc;
 
-                opcode = fetchdat & 0xFF;
+                cpu_opcode = fetchdat & 0xFF;
                 fetchdat >>= 8;
 
                 cpu_state.pc++;
 
-                codegen_generate_call(opcode, x86_opcodes[(opcode | cpu_state.op32) & 0x3ff], fetchdat, cpu_state.pc, cpu_state.pc - 1);
+                codegen_generate_call(cpu_opcode, x86_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff], fetchdat, cpu_state.pc, cpu_state.pc - 1);
                 codegen_block_version_check_ins(cs + cpu_state.oldpc);
 
                 if (dbg)
                     cpu_state.eflags &= ~(RF_FLAG);
-                x86_opcodes[(opcode | cpu_state.op32) & 0x3ff](fetchdat);
+                x86_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff](fetchdat);
 
                 if (x86_was_reset)
                     break;
@@ -1052,14 +1052,14 @@ exec386_dynarec_dyn(const int dbg)
                 cpu_state.temp_cs = cs;
                 cpu_state.temp_pc = cpu_state.pc;
 
-                opcode = fetchdat & 0xFF;
+                cpu_opcode = fetchdat & 0xFF;
                 fetchdat >>= 8;
 
                 cpu_state.pc++;
 
                 if (dbg)
                     cpu_state.eflags &= ~(RF_FLAG);
-                x86_opcodes[(opcode | cpu_state.op32) & 0x3ff](fetchdat);
+                x86_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff](fetchdat);
 
                 if (x86_was_reset)
                     break;
@@ -1879,7 +1879,7 @@ exec386_common(int32_t cycs, const int dbg)
                 if (in_smm)
                     x386_dynarec_log("[%04X:%08X] %08X\n", CS, cpu_state.pc, fetchdat);
 #endif
-                opcode = fetchdat & 0xFF;
+                cpu_opcode = fetchdat & 0xFF;
                 fetchdat >>= 8;
                 if (dbg)
                     cpu_trap = (cpu_trap & ~1) | (!!(cpu_state.flags & T_FLAG));
@@ -1889,7 +1889,7 @@ exec386_common(int32_t cycs, const int dbg)
                 cpu_state.pc++;
                 if (dbg)
                     cpu_state.eflags &= ~(RF_FLAG);
-                x86_opcodes[(opcode | cpu_state.op32) & 0x3ff](fetchdat);
+                x86_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff](fetchdat);
                 if (x86_was_reset)
                     break;
             }
@@ -1911,7 +1911,7 @@ exec386_common(int32_t cycs, const int dbg)
 block_ended:
             if (cpu_state.abrt) {
 #ifdef ENABLE_386_LOG
-                uint8_t oop    = opcode;
+                uint8_t oop    = cpu_opcode;
 #endif
                 flags_rebuild();
                 tempi          = cpu_state.abrt & ABRT_MASK;

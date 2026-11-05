@@ -179,8 +179,6 @@ x87_ferr_nowait(uint16_t op)
 
 /* A softfloat store's exception, held until its write is done
    (FPU_exception, FPU_store_done): a faulting write raises nothing */
-static uint16_t x87_ferr_store_unmasked;
-static int      x87_ferr_store_was_es;
 
 void
 x87_ferr_store_hold(int was_es, uint16_t unmasked)
