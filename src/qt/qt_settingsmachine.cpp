@@ -114,12 +114,18 @@ SettingsMachine::SettingsMachine(QWidget *parent)
        (cpu_smp.c). */
     ui->comboBoxProcessors->addItem(tr("1"), 1);
     ui->comboBoxProcessors->addItem(tr("2"), 2);
-    /* Beige (MTTCG): how the two run on the host (cpu_smp_mode). */
-    ui->comboBoxProcessorThreads->addItem(tr("One thread, in turns"), CPU_SMP_MODE_TURNS);
-    ui->comboBoxProcessorThreads->addItem(tr("Separate threads, in turns"), CPU_SMP_MODE_LOCKSTEP);
-    ui->comboBoxProcessorThreads->addItem(tr("At the same time, barrier every period"), CPU_SMP_MODE_BARRIER);
-    ui->comboBoxProcessorThreads->addItem(tr("At the same time, up to 4 periods apart"), CPU_SMP_MODE_CONCURRENT_4);
-    ui->comboBoxProcessorThreads->addItem(tr("At the same time, up to 8 periods apart"), CPU_SMP_MODE_CONCURRENT_8);
+    /* Beige (MTTCG): how the two run on the host (cpu_smp_mode). Modes 1
+       (separate threads in turns) and 2 (a barrier every period) are not
+       offered (owner, 2026-11-06): they stay for measurements, through
+       BEIGE_SMP_THREADS or the config, and a machine already set to one
+       shows it, so opening Settings does not change it. */
+    ui->comboBoxProcessorThreads->addItem(tr("CPUs on the same Host CPU Core (Slow)"), CPU_SMP_MODE_TURNS);
+    if (cpu_smp_mode == CPU_SMP_MODE_LOCKSTEP)
+        ui->comboBoxProcessorThreads->addItem(tr("Separate threads, in turns"), CPU_SMP_MODE_LOCKSTEP);
+    if (cpu_smp_mode == CPU_SMP_MODE_BARRIER)
+        ui->comboBoxProcessorThreads->addItem(tr("At the same time, barrier every period"), CPU_SMP_MODE_BARRIER);
+    ui->comboBoxProcessorThreads->addItem(tr("CPUs on Multiple Host Cores (80µs - Fast)"), CPU_SMP_MODE_CONCURRENT_4);
+    ui->comboBoxProcessorThreads->addItem(tr("CPUs on Multiple Host Cores (160µs - Faster)"), CPU_SMP_MODE_CONCURRENT_8);
     {
         const int idx = ui->comboBoxProcessorThreads->findData(cpu_smp_mode);
         ui->comboBoxProcessorThreads->setCurrentIndex((idx >= 0) ? idx : 0);

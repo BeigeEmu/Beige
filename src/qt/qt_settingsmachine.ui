@@ -314,7 +314,7 @@
           <item row="4" column="1">
            <widget class="QComboBox" name="comboBoxProcessorThreads">
             <property name="toolTip">
-             <string>How two processors run on the host. One thread: in turns on the emulation thread (the most tested). Separate threads in turns: each on a host thread of its own, still one at a time. At the same time: both run at once on their own host cores, much faster; with a barrier the second processor stops at the end of every period, with 4 or 8 it may lag or run ahead that many periods (20 us each) -- 8 is the fastest, 4 keeps the processors' clocks closer.</string>
+             <string>How two processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: both run at once on cores of their own, much faster; one may run up to 80 µs or 160 µs ahead of the other before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer.</string>
             </property>
            </widget>
           </item>
