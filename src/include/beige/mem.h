@@ -497,14 +497,12 @@ extern mem_mapping_t *read_mapping[MEM_MAPPINGS_NO];
 extern mem_mapping_t *write_mapping[MEM_MAPPINGS_NO];
 
 #ifdef EMU_CPU_H
-static __inline uint32_t
-get_phys(uint32_t addr)
+/* Beige: the miss out of line, the hit inlined (the dispatch loop's every
+   block lookup). */
+static __attribute__((noinline, unused)) uint32_t
+get_phys_miss(uint32_t addr)
 {
     uint64_t pa64;
-
-    /*A page-unaligned get_phys_phys is codegen_flush()'s tag: no entry*/
-    if (!((addr ^ get_phys_virt) & ~0xfff) && !(get_phys_phys & 0xfff))
-        return get_phys_phys | (addr & 0xfff);
 
     get_phys_virt = addr;
 
@@ -527,6 +525,15 @@ get_phys(uint32_t addr)
     }
 
     return get_phys_phys | (addr & 0xfff);
+}
+
+__attribute__((always_inline)) static __inline uint32_t
+get_phys(uint32_t addr)
+{
+    /*A page-unaligned get_phys_phys is codegen_flush()'s tag: no entry*/
+    if (!((addr ^ get_phys_virt) & ~0xfff) && !(get_phys_phys & 0xfff))
+        return get_phys_phys | (addr & 0xfff);
+    return get_phys_miss(addr);
 }
 
 static __inline uint32_t

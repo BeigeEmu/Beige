@@ -87,6 +87,7 @@ if(DYNAREC)
         x87.c
         x86_ops_mmx.c
         ${CMAKE_CURRENT_SOURCE_DIR}/../mem/mem.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../codegen/codegen_ops_jit_wrappers.c
     )
     set(CPU_FX_NAMES ${CMAKE_CURRENT_BINARY_DIR}/cpu_fx_names.h)
     set(CPU_FX_LIST ${CMAKE_CURRENT_BINARY_DIR}/cpu_fx_list.h)

@@ -657,6 +657,7 @@ codegen_reset(void)
 #ifdef CODEGEN_BACKEND_HAS_FX
     /* No block is left: the calls they make may change (cpu_fx.c). */
     codegen_backend_fx_update();
+    codegen_backend_link_select();
 #endif
 }
 

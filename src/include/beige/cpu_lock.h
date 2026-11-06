@@ -99,7 +99,10 @@ bql_unlock_scope(int *unused)
 #define BQL_SCOPE() \
     int bql_scope_ __attribute__((cleanup(bql_unlock_scope), unused)) = (bql_lock(), 0)
 
-static inline void
+/* Both forced inline: every block run not linked takes and lets go of the
+   code lock, and GCC kept them out of line in the large dispatch loop (a
+   call each, 1% of a one-processor machine's time). */
+__attribute__((always_inline)) static inline void
 codegen_lock_at(const char *file, int line)
 {
     if (!codegen_lock_depth++) {
@@ -111,7 +114,7 @@ codegen_lock_at(const char *file, int line)
 }
 #define codegen_lock() codegen_lock_at(__FILE__, __LINE__)
 
-static inline void
+__attribute__((always_inline)) static inline void
 codegen_unlock(void)
 {
     if (!--codegen_lock_depth && codegen_lock_owned)

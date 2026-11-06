@@ -24,6 +24,7 @@
    copy or back (cpu_fx.c), at each codegen_reset(). */
 #define CODEGEN_BACKEND_HAS_FX
 void       codegen_backend_fx_update(void);
+void       codegen_backend_link_select(void);
 extern int codegen_fx_recording;
 /* The integer uops of the SETcc, BSWAP, BSF/BSR, CMPXCHG and multiply
    handlers: CMP_SET, TEST_SET, BSF, BSR, BSWAP, IMUL, IMUL_HI, IMUL_OV and

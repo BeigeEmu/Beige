@@ -28,6 +28,7 @@
 #        include <beige/timer.h>
 #        include "x86_interrupt.h"
 #        include <beige/cpu_lock.h>
+#        include "cpu_smp.h"
 #    endif
 
 #    if defined(__linux__) || defined(__APPLE__)
@@ -77,6 +78,12 @@ static void *codegen_ss_charged[EXIT_CHARGED_SS];
 codegen_link_slot_t codegen_link_slots[BLOCK_SIZE][CODEGEN_LINK_SLOTS];
 
 static void *codegen_link_rout;
+/* Beige (MTTCG phase 4b): the link routine in two builds -- for one
+   processor (its TSC and timer target the globals, nobody else holding the
+   code lock) and for several -- picked at each codegen_reset()
+   (codegen_backend_fx_update()). */
+static void *codegen_link_rout_one;
+static void *codegen_link_rout_smp;
 /*Exits emitted so far for the block being compiled; each gets its own slot*/
 static int link_site;
 #    endif
@@ -1299,7 +1306,7 @@ lx_abs(codeblock_t *block, int p66, int w, uint16_t op, int reg, void *p)
   back, and a miss restores the saved ones from the frame. All branches are
   rel32, so the routine may run across code chunks.*/
 static void
-build_link_routine(codeblock_t *block)
+build_link_routine(codeblock_t *block, const int one)
 {
     static const uint8_t jmp_r15[3]   = { 0x41, 0xff, 0xe7 };       /*JMP R15*/
     static const uint8_t load_xlat[4] = { 0x49, 0x8b, 0x14, 0xd3 }; /*MOV RDX, [R11 + RDX*8]*/
@@ -1328,7 +1335,10 @@ build_link_routine(codeblock_t *block)
 
     /*Start in a fresh chunk, so the hit path has no chunk-linking jumps*/
     codegen_alloc(block, BLOCK_MAX - JMP_LEN_BYTES);
-    codegen_link_rout = rx_here();
+    if (one)
+        codegen_link_rout_one = rx_here();
+    else
+        codegen_link_rout = codegen_link_rout_smp = rx_here();
 
     /*RBX = the exit's slot, whose exit_pc and exit_cs must match cpu_state.pc
       and the CS base and whose entry must be set; R15 = its entry;
@@ -1374,7 +1384,8 @@ build_link_routine(codeblock_t *block)
     /* Beige (MTTCG phase 4b): a holder of the code lock waits for every
        processor in a block: a chain of linked blocks stops for it at the
        next one (always 0 with the processors in turns) */
-    lx_abs(block, 0, 0, 0x0b, REG_R9, &codegen_mutating);
+    if (!one)
+        lx_abs(block, 0, 0, 0x0b, REG_R9, &codegen_mutating);
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
 
     /*NMI_TAKEABLE(): nmi here, the rest out of line*/
@@ -1428,8 +1439,12 @@ build_link_routine(codeblock_t *block)
 
     /*The TSC. If it moved, update_tsc() ran inside the block and the C loop
       does the rest of that arithmetic. R10 = new tsc, R14D = cycles*/
-    rx_rm(block, 0, 1, 0x8b, REG_R10, REG_RBP, rx_state(&cpu_state.pc_tscp)); /*the running processor's TSC*/
-    rx_rm(block, 0, 1, 0x8b, REG_R10, REG_R10, 0);
+    if (one)
+        lx_abs(block, 0, 1, 0x8b, REG_R10, &tsc);
+    else {
+        rx_rm(block, 0, 1, 0x8b, REG_R10, REG_RBP, rx_state(&cpu_state.pc_tscp)); /*the running processor's TSC*/
+        rx_rm(block, 0, 1, 0x8b, REG_R10, REG_R10, 0);
+    }
     lx_abs(block, 0, 1, 0x3b, REG_R10, &cpu_state._tsc_old);
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
     rx_rm(block, 0, 0, 0x8b, REG_R14, REG_RBP, rx_state(&cpu_state._cycles));
@@ -1439,8 +1454,12 @@ build_link_routine(codeblock_t *block)
     miss[nr_miss++] = rx_jcc(block, LX_CC_LE);
     rx_rr(block, 0, 1, 0x01, REG_R9, REG_R10); /*ADD R10, R9: R9 is positive and zero-extended*/
     /*No timer due at the new TSC*/
-    rx_rm(block, 0, 1, 0x8b, REG_R9, REG_RBP, rx_state(&cpu_state.pc_timer_targetp));
-    rx_rm(block, 0, 1, 0x8b, REG_R9, REG_R9, 0);
+    if (one)
+        lx_abs(block, 0, 1, 0x8b, REG_R9, &timer_target);
+    else {
+        rx_rm(block, 0, 1, 0x8b, REG_R9, REG_RBP, rx_state(&cpu_state.pc_timer_targetp));
+        rx_rm(block, 0, 1, 0x8b, REG_R9, REG_R9, 0);
+    }
     rx_rr(block, 0, 1, 0x29, REG_R10, REG_R9); /*SUB R9, R10*/
     rx_rr(block, 0, 1, 0x85, REG_R9, REG_R9);
     miss[nr_miss++] = rx_jcc(block, LX_CC_LE);
@@ -1486,8 +1505,12 @@ build_link_routine(codeblock_t *block)
     two_page_done = rx_here();
 
     /*Every check passed: the C loop's stores, then the next block*/
-    rx_rm(block, 0, 1, 0x8b, REG_R11, REG_RBP, rx_state(&cpu_state.pc_tscp));
-    rx_rm(block, 0, 1, 0x89, REG_R10, REG_R11, 0);
+    if (one)
+        lx_abs(block, 0, 1, 0x89, REG_R10, &tsc);
+    else {
+        rx_rm(block, 0, 1, 0x8b, REG_R11, REG_RBP, rx_state(&cpu_state.pc_tscp));
+        rx_rm(block, 0, 1, 0x89, REG_R10, REG_R11, 0);
+    }
     lx_abs(block, 0, 1, 0x89, REG_R10, &cpu_state._tsc_old);
     lx_abs(block, 0, 0, 0x89, REG_R14, &cpu_state._cycles_old);
     rx_rm(block, 0, 0, 0x0fb7, REG_RCX, REG_RBP, rx_state(&cpu_state.seg_cs.seg));
@@ -1646,9 +1669,11 @@ build_link_routine(codeblock_t *block)
       below would rewrite records another processor may be reading or
       trading at once: a miss instead, and the C loop patches the slot
       under the code lock, which no processor holds while one runs here*/
-    lx_abs(block, 0, 0, 0x8b, REG_R9, &cpu_atomic_active);
-    rx_rr(block, 0, 0, 0x85, REG_R9, REG_R9);
-    miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
+    if (!one) {
+        lx_abs(block, 0, 0, 0x8b, REG_R9, &cpu_atomic_active);
+        rx_rr(block, 0, 0, 0x85, REG_R9, REG_R9);
+        miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
+    }
     /*R8 = pc | cs << 32, as a record holds them*/
     rx_rr(block, 0, 1, 0x89, REG_RDX, REG_R8); /*MOV R8, RDX*/
     host_x86_SHL64_IMM(block, REG_R8, 32);
@@ -1717,6 +1742,17 @@ build_link_routine(codeblock_t *block)
         fatal("build_link_routine - too many miss branches\n");
     for (int c = 0; c < nr_miss; c++)
         rx_patch(miss[c], miss_dest);
+}
+#    endif
+
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+/* At each codegen_reset(), with no block left: the link routine new blocks
+   jump to. */
+void
+codegen_backend_link_select(void)
+{
+    if (codegen_link_rout_one && codegen_link_rout_smp)
+        codegen_link_rout = (cpu_smp_count < 2) ? codegen_link_rout_one : codegen_link_rout_smp;
 }
 #    endif
 
@@ -1838,7 +1874,8 @@ codegen_backend_init(void)
     }
 
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
-    build_link_routine(block);
+    build_link_routine(block, 0);
+    build_link_routine(block, 1);
 #    endif
 
     codegen_fx_recording = 0;
