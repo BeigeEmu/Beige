@@ -80,6 +80,18 @@ if(BUILD_TESTING)
     add_test(NAME Mach64.Bilinear COMMAND mach64_3d_tests --bilinear)
     add_test(NAME Mach64.Modulate COMMAND mach64_3d_tests --modulate)
 
+    add_executable(nv3_image_tests
+        nv3_image_test.c
+        ../../src/video/nv/nv3/render/nv3_render_core.c
+        ../../src/video/nv/nv3/render/nv3_render_blit.c
+    )
+    target_include_directories(nv3_image_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME NV3.Image COMMAND nv3_image_tests)
+
     add_executable(nv4_2d_upload_tests nv4_2d_upload_test.c)
     target_include_directories(nv4_2d_upload_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
