@@ -100,7 +100,7 @@ if(DYNAREC)
         OUTPUT ${CPU_FX_NAMES} ${CPU_FX_LIST}
         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} "-DOBJS=$<JOIN:$<TARGET_OBJECTS:cpu_fx_scan>,|>"
                 -DOUT_NAMES=${CPU_FX_NAMES} -DOUT_LIST=${CPU_FX_LIST}
-                -DALLOW=${CMAKE_CURRENT_SOURCE_DIR}/cpu_fx_static.txt
+                -DALLOW=${CMAKE_CURRENT_SOURCE_DIR}/cpu_fx_static.txt -DMACHO=$<BOOL:${APPLE}>
                 -P ${PROJECT_SOURCE_DIR}/cmake/CpuFxNames.cmake
         DEPENDS cpu_fx_scan $<TARGET_OBJECTS:cpu_fx_scan>
                 ${PROJECT_SOURCE_DIR}/cmake/CpuFxNames.cmake ${CMAKE_CURRENT_SOURCE_DIR}/cpu_fx_static.txt

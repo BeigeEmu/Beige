@@ -12,7 +12,9 @@
 #ifndef EMU_X87_STATE_H
 #define EMU_X87_STATE_H
 
-#include "softfloat3e/softfloat_types.h"
+/* The 80-bit type alone: the rest of softfloat_types.h clashes with
+   arm_neon.h in C++ files on ARM hosts (Qt includes it). */
+#include "softfloat3e/softfloat_ext80.h"
 
 typedef struct {
     uint16_t      cwd;

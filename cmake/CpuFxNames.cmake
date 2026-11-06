@@ -23,6 +23,15 @@
 #          or list it in ALLOW when a copy of its own is harmless).
 #
 
+# Policies of a 3.16 project (IN_LIST, CMP0057, among them): a -P script has
+# none set by default.
+cmake_minimum_required(VERSION 3.16)
+
+# MACHO: Mach-O objects (macOS), whose C names nm shows with a leading
+# underscore, and whose read-only tables of pointers are in __DATA,__const
+# ("S"): those are taken as the copy's tables, and static data is not checked
+# there (nm cannot tell writable from constant in other sections; the other
+# platforms' builds check it).
 if(NOT NM OR NOT OBJS OR NOT OUT_NAMES OR NOT OUT_LIST)
     message(FATAL_ERROR "CpuFxNames.cmake: NM, OBJS, OUT_NAMES and OUT_LIST are needed")
 endif()
@@ -69,17 +78,27 @@ foreach(obj IN LISTS OBJS)
         endif()
         set(type "${CMAKE_MATCH_1}")
         set(name "${CMAKE_MATCH_2}")
+        if(MACHO)
+            if(NOT name MATCHES "^_")
+                continue()
+            endif()
+            string(SUBSTRING "${name}" 1 -1 name)
+        endif()
         if(name MATCHES "^\\.")
             continue()
         endif()
         if(type STREQUAL "T")
             list(APPEND fns "${name}")
-        elseif(type STREQUAL "R")
+        elseif(type STREQUAL "R" OR (MACHO AND type STREQUAL "S"))
             list(APPEND tabs "${name}")
+        elseif(MACHO AND type MATCHES "^[bds]$")
+            continue()
         elseif(type MATCHES "^[BDC]$")
             list(APPEND errors "${src}: ${name} (global data: #ifndef CPU_FX around its definition)")
         elseif(type MATCHES "^[bd]$")
+            # GCC names a function's static "name.N", clang "function.name"
             string(REGEX REPLACE "\\.[0-9]+$" "" base "${name}")
+            string(REGEX REPLACE "^.*\\." "" base "${base}")
             if(NOT ("${src}:${base}" IN_LIST allowed) AND NOT ("${base}" IN_LIST allowed))
                 list(APPEND errors "${src}: ${name} (static data: share it, or list ${src}:${base} in ${ALLOW})")
             endif()

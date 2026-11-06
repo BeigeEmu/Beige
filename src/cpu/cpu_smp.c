@@ -244,6 +244,16 @@ cpu_smp_config(void)
         cpu_smp_ahead = atoi(getenv("BEIGE_SMP_AHEAD"));
     if ((count < 2) || (cpu_smp_threads < 0) || (cpu_smp_threads > 2))
         cpu_smp_threads = 0;
+#if !(defined(__x86_64__) || defined(_M_X64))
+    /* Only the x86-64 backend reaches the running processor's state from
+       the block's caller (codegen_backend_arm64.c keeps cpu_states[0]):
+       elsewhere the processors take turns on the emulation thread. */
+    if (cpu_smp_threads) {
+        always_log("CPU: processors on host threads of their own need an x86-64 host; taking turns
+");
+        cpu_smp_threads = 0;
+    }
+#endif
     if (cpu_smp_lag < 0)
         cpu_smp_lag = 0;
     if (cpu_smp_ahead < 0)

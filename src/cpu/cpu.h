@@ -680,9 +680,14 @@ typedef struct {
 extern cpu_state_t cpu_states[];
 extern void        cpu_cur_reserve(void);
 extern void        cpu_cur_set(int n);
+/* The TEB slot is reached with an x86-64 gs: read (Windows on ARM64 has the
+   generic __thread pointer below). */
+#if defined(_WIN64) && defined(__GNUC__) && (defined(__x86_64__) || defined(__amd64__))
+#    define CPU_CUR_TEB
+#endif
 #if defined(CPU_FX)
 #    define cpu_cur (&cpu_states[0])
-#elif defined(_WIN64) && defined(__GNUC__)
+#elif defined(CPU_CUR_TEB)
 #    define CPU_CUR_TEB_SLOT 63 /* TEB TlsSlots[63], at gs:0x1480 + 63 * 8 */
 static inline cpu_state_t *
 cpu_cur_get(void)

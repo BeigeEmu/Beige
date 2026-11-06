@@ -40,6 +40,15 @@
 #    endif
 #    include <string.h>
 
+/* Beige (MTTCG phase 4): cpu_state is the running processor's (*cpu_cur), with
+   no constant address. On arm64 hosts the processors only ever take turns on
+   the emulation thread (cpu_smp_config()), which always runs cpu_states[0]
+   (an AP's state is swapped into it), so this backend keeps the addresses it
+   was written for: the link routine's table of globals is a constant
+   initializer. */
+#undef cpu_state
+#define cpu_state cpu_states[0]
+
 void *codegen_mem_load_byte;
 void *codegen_mem_load_word;
 void *codegen_mem_load_long;

@@ -30,6 +30,7 @@
 
 #include "ymfm_opq.h"
 #include "ymfm_fm.ipp"
+#include <cstdlib> // abs(): newer clang no longer pulls it in through <cmath>
 
 #define TEMPORARY_DEBUG_PRINTS (0)
 

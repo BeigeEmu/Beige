@@ -113,7 +113,7 @@ cpu_state_t cpu_states[CPU_SMP_MAX] __attribute__((aligned(64))) = {
     [0] = { .pc_read_type = 4, .pc_index = 0, .pc_tscp = &tsc, .pc_timer_targetp = &timer_target },
     [1] = { .pc_read_type = 4, .pc_index = 1, .pc_tscp = &cpu_states[1].pc_tsc_own, .pc_timer_targetp = &cpu_states[1].pc_timer_target_own }
 };
-#if defined(_WIN64) && defined(__GNUC__)
+#if defined(CPU_CUR_TEB)
 /* TEB slot CPU_CUR_TEB_SLOT for cpu_cur, taken before any other thread runs
    (cpu_lock.c, which has windows.h). */
 extern int  cpu_tls_slot_reserve(int slot);
