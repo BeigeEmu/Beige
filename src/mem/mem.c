@@ -1049,8 +1049,9 @@ write_mem_w(uint32_t addr, uint16_t val)
    (a plain MOV releasing a spinlock, say) the swap fails and the
    instruction runs again (cpu_atomic_run(), 386_dynarec.c). What cannot be
    done so -- an operand that crosses its quadword, memory that is not plain
-   RAM, a page that holds code, debug registers armed -- gives up, and the
-   instruction runs as before, without the guarantee. */
+   RAM, debug registers armed -- gives up, and the instruction runs as
+   before, but alone: the other processors kept out of guest code meanwhile
+   (cpu_exclusive_begin(), cpu_lock.c). */
 static uintptr_t *mem_atomic_inv_lookup; /* 2M entries of LOOKUP_INV, for both read and write */
 static page_t   **mem_atomic_inv_page;   /* 1M NULLs */
 
@@ -1116,15 +1117,15 @@ mem_atomic_end(void)
     return 0;
 }
 
-/* The first few are logged: a locked instruction that runs plainly is a
-   race with the other processors (a lost increment, a broken lock). */
+/* The first few are logged: a locked instruction that runs alone stops the
+   other processors meanwhile (slow if frequent). */
 static uint64_t
 mem_atomic_give_up(uint32_t addr, const char *why)
 {
     static int logged;
 
     if (__atomic_fetch_add(&logged, 1, __ATOMIC_RELAXED) < 32)
-        always_log("CPU %i: a locked instruction at %04X:%08X runs plainly (%s, address %08X)\n",
+        always_log("CPU %i: a locked instruction at %04X:%08X runs alone (%s, address %08X)\n",
                    cpu_state.pc_index, CS, cpu_state.oldpc, why, addr);
     cpu_state.pc_atomic_state = 2;
     return 0;
@@ -2598,21 +2599,57 @@ page_index(page_t *page)
     return ((uintptr_t) page - (uintptr_t) pages) / sizeof(page_t);
 }
 
+/* Beige (MTTCG phase 4b): with processors at the same time both add pages
+   to the evict list from their RAM writes (generated code too), without
+   the code lock, and its holder takes them off: the list's own lock. Its
+   callers test page_in_evict_list() first, without it, so an add tests
+   again under it (two processors' stores to one page met both "not in the
+   list" and put it on twice). */
+static int evict_lock;
+
+static inline void
+evict_list_lock(void)
+{
+    if (cpu_atomic_active) {
+        while (__atomic_exchange_n(&evict_lock, 1, __ATOMIC_ACQUIRE)) {
+            while (__atomic_load_n(&evict_lock, __ATOMIC_RELAXED)) {
+#if defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#endif
+            }
+        }
+    }
+}
+
+static inline void
+evict_list_unlock(void)
+{
+    if (cpu_atomic_active)
+        __atomic_store_n(&evict_lock, 0, __ATOMIC_RELEASE);
+}
+
 void
 page_add_to_evict_list(page_t *page)
 {
-    pages[purgable_page_list_head].evict_prev = page_index(page);
-    page->evict_next                          = purgable_page_list_head;
-    page->evict_prev                          = 0;
-    purgable_page_list_head                   = pages[purgable_page_list_head].evict_prev;
-    purgeable_page_count++;
+    evict_list_lock();
+    if (!page_in_evict_list(page)) {
+        pages[purgable_page_list_head].evict_prev = page_index(page);
+        page->evict_next                          = purgable_page_list_head;
+        page->evict_prev                          = 0;
+        purgable_page_list_head                   = pages[purgable_page_list_head].evict_prev;
+        purgeable_page_count++;
+    }
+    evict_list_unlock();
 }
 
 void
 page_remove_from_evict_list(page_t *page)
 {
-    if (!page_in_evict_list(page))
+    evict_list_lock();
+    if (!page_in_evict_list(page)) {
+        evict_list_unlock();
         fatal("page_remove_from_evict_list: not in evict list!\n");
+    }
     if (page->evict_prev)
         pages[page->evict_prev].evict_next = page->evict_next;
     else
@@ -2621,6 +2658,7 @@ page_remove_from_evict_list(page_t *page)
         pages[page->evict_next].evict_prev = page->evict_prev;
     page->evict_prev = EVICT_NOT_IN_LIST;
     purgeable_page_count--;
+    evict_list_unlock();
 }
 
 void

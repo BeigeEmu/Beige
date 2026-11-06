@@ -136,12 +136,12 @@ codegen_unlock(void)
 
 /* Beige (MTTCG phase 4b): with processors at the same time
    (BEIGE_SMP_THREADS=2, cpu_atomic_active), a LOCK'd instruction, and XCHG
-   with memory, runs inside one machine-wide atomic section, so two
-   processors' locked read-modify-writes never interleave. The interpreter
-   and the compiled code enter it as the instruction starts; it is left when
-   the block (or the interpreted run) returns to the loop, faults included,
-   and before the dispatcher takes the code lock again: the order is the code
-   lock, then the atomic section, then the big lock. */
+   with memory, makes its operand atomic with a host compare-and-swap
+   (cpu_atomic_run()); one that cannot runs alone instead
+   (cpu_exclusive_begin()). codegen_in_block[n] is set while processor n runs
+   guest code without the code lock (a compiled block, or an interpreted
+   stretch); codegen_mutating counts who keeps the others out of that (code
+   lock holders, a processor running alone). */
 extern int              cpu_atomic_active;
 typedef struct {
     int v;
@@ -149,9 +149,10 @@ typedef struct {
 } __attribute__((aligned(64))) codegen_mark_t; /* one cache line each */
 extern codegen_mark_t   codegen_in_block[];
 extern int              codegen_mutating;
-extern CPU_LOCK_TLS int cpu_atomic_depth;
-extern void             cpu_atomic_enter(void);
-extern void             cpu_atomic_release_all(void);
+extern int              cpu_exclusive_begin(void);
+extern void             cpu_exclusive_end(int began);
+extern int              cpu_exclusive_drop(void);
+extern void             cpu_exclusive_retake(int held);
 
 static inline int
 cpu_atomic_opcode(uint8_t op, uint32_t fetchdat)
@@ -187,18 +188,6 @@ extern cpu_atomic_count_t cpu_atomic_count[]; /* per processor: no shared line *
             cpu_atomic_run((handler), (fetchdat));                                \
         else                                                                      \
             (handler)(fetchdat);                                                  \
-    } while (0)
-
-#define CPU_ATOMIC_BEGIN(op, fetchdat)                                           \
-    do {                                                                         \
-        if (cpu_atomic_active && cpu_atomic_opcode((uint8_t) (op), (fetchdat))) \
-            cpu_atomic_enter();                                                  \
-    } while (0)
-
-#define CPU_ATOMIC_END()          \
-    do {                          \
-        if (cpu_atomic_depth)     \
-            cpu_atomic_release_all(); \
     } while (0)
 
 #endif /*EMU_CPU_LOCK_H*/

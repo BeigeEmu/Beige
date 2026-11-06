@@ -562,8 +562,13 @@ cpu_atomic_run(int (*op)(uint32_t), uint32_t fetchdat)
             cpu_state._in_smm   = keep_smm;
         }
         if ((r == 2) || (tries >= 1000)) {
+            /* with the other processors out of guest code meanwhile */
+            const int excl = cpu_exclusive_begin();
+
             cpu_atomic_count[cpu_state.pc_index].plain++;
-            return op(fetchdat);
+            ret = op(fetchdat);
+            cpu_exclusive_end(excl);
+            return ret;
         }
         cpu_atomic_count[cpu_state.pc_index].retries++;
     }
@@ -748,6 +753,33 @@ exec386_dynarec_int(void)
         exec386_dynarec_int_common(0);
 }
 
+/* Beige (MTTCG phase 4b): with processors at the same time an interpreted
+   stretch runs inside the processor's mark, as a block does, so whoever
+   keeps the others out of guest code (the code lock, a locked instruction
+   run alone: cpu_exclusive_begin()) waits for it too. */
+static void
+exec386_dynarec_int_marked(void)
+{
+    if (UNLIKELY(cpu_atomic_active)) {
+        int *const mark = &codegen_in_block[cpu_state.pc_index].v;
+
+        for (;;) {
+            __atomic_store_n(mark, 1, __ATOMIC_SEQ_CST);
+            if (!__atomic_load_n(&codegen_mutating, __ATOMIC_SEQ_CST))
+                break;
+            __atomic_store_n(mark, 0, __ATOMIC_RELEASE);
+            while (__atomic_load_n(&codegen_mutating, __ATOMIC_ACQUIRE)) {
+#    if defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#    endif
+            }
+        }
+        exec386_dynarec_int();
+        __atomic_store_n(mark, 0, __ATOMIC_RELEASE);
+    } else
+        exec386_dynarec_int();
+}
+
 /* dbg is the dispatch loop's constant: with the option on, the mark and
    compile passes clear RF before each instruction and after it unless the
    op keeps it (rf_flag_no_clear), as the interpreted loop does; compiled
@@ -777,7 +809,7 @@ exec386_dynarec_dyn(const int dbg)
        fetched through the device's read handlers, and nothing tracks writes
        there, so it is interpreted every time rather than kept in a block. */
     if (!cpu_state.abrt && (_mem_exec[phys_addr >> MEM_GRANULARITY_BITS] == NULL)) {
-        exec386_dynarec_int();
+        exec386_dynarec_int_marked();
         return;
     }
     cpu_fetch_device = 0;
@@ -949,8 +981,13 @@ exec386_dynarec_dyn(const int dbg)
             (((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_IN_DIRTY_LIST)) != CODEBLOCK_WAS_RECOMPILED) ||
              (block->page_mask & *block->dirty_mask) ||
              (block->page_mask2 && (block->page_mask2 & *block->dirty_mask2)))) {
+            /* inside the mark, set while the lock is held, as a block */
+            if (UNLIKELY(cpu_atomic_active))
+                __atomic_store_n(&codegen_in_block[cpu_state.pc_index].v, 1, __ATOMIC_SEQ_CST);
             codegen_unlock();
             exec386_dynarec_int();
+            if (UNLIKELY(cpu_atomic_active))
+                __atomic_store_n(&codegen_in_block[cpu_state.pc_index].v, 0, __ATOMIC_RELEASE);
             return;
         }
 
@@ -1063,7 +1100,6 @@ exec386_dynarec_dyn(const int dbg)
         code((uint8_t *) &cpu_state + 128);
 #    endif
         inrecomp = 0;
-        CPU_ATOMIC_END(); /* before the code lock: the order is code lock, atomic section */
         codegen_lock();
         /* Only a reset raised inside the block defers, and it sets
            x86_was_reset as it does (reset_common()). */
@@ -1403,11 +1439,9 @@ exec386_dynarec_turn(const int dbg)
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
                 link_from = NULL;
 #    endif
-                exec386_dynarec_int();
-                CPU_ATOMIC_END();
+                exec386_dynarec_int_marked();
             } else {
                 exec386_dynarec_dyn(dbg);
-                CPU_ATOMIC_END();
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
                 /* Linked blocks moved the loop-top state on; time is counted
                    from the last link. */
@@ -1725,17 +1759,14 @@ void
 cpu_smp_park(int n)
 {
     if ((cpu_smp_threads == 2) && (n > 0) && (n < CPU_SMP_MAX) && (n != cpu_smp_current) && __atomic_load_n(&smp_go[n], __ATOMIC_ACQUIRE)) {
+        /* the turn may be waiting for this processor to stop running alone
+           (an INIT sent by a locked instruction run so) */
+        const int excl  = cpu_exclusive_drop();
         const int depth = bql_drop();
-        const int atomic = cpu_atomic_depth;
 
-        if (atomic)
-            cpu_atomic_release_all();
         smp_wait(n);
         bql_retake(depth);
-        if (atomic) {
-            for (int i = 0; i < atomic; i++)
-                cpu_atomic_enter();
-        }
+        cpu_exclusive_retake(excl);
     }
 }
 
