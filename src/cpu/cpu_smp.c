@@ -249,8 +249,7 @@ cpu_smp_config(void)
        the block's caller (codegen_backend_arm64.c keeps cpu_states[0]):
        elsewhere the processors take turns on the emulation thread. */
     if (cpu_smp_threads) {
-        always_log("CPU: processors on host threads of their own need an x86-64 host; taking turns
-");
+        always_log("CPU: processors on host threads of their own need an x86-64 host; taking turns\n");
         cpu_smp_threads = 0;
     }
 #endif

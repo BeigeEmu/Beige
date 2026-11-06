@@ -94,7 +94,12 @@
 
 /* Beige (MTTCG): one copy per host thread (Info\MTTCG plan, phase 4). */
 #ifndef CPU_TLS
-#    ifdef __cplusplus
+#    if defined(__cplusplus) && defined(__GNUC__)
+/* __thread, not thread_local: the variables are defined in C, and C++'s
+   thread_local makes every reader call a wrapper function that the defining
+   C file never provides on macOS (the link fails). */
+#        define CPU_TLS __thread
+#    elif defined(__cplusplus)
 #        define CPU_TLS thread_local
 #    else
 #        define CPU_TLS _Thread_local
