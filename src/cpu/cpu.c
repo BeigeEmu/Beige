@@ -2171,7 +2171,11 @@ cpu_set(void)
        (the APIC sizes itself by it). Two need the recompiler's loop. */
     cpu_smp_close();
     cpu_smp_config();
+#ifdef USE_DYNAREC
     if ((cpu_smp_count > 1) && (cpu_exec != exec386_dynarec)) {
+#else
+    if (cpu_smp_count > 1) {
+#endif
         always_log("CPU: a second processor needs the dynamic recompiler on; running one\n");
         cpu_smp_count = 1;
     }

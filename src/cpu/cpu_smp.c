@@ -567,7 +567,20 @@ cpu_smp_reset_from_ap(int hard)
    its turns (the BSP's turns count the time); and every 5 s of host time
    where each processor is and how many blocks the recompiler made, which
    shows where a slow stretch is spent. */
+#ifdef USE_DYNAREC
 extern uint64_t codegen_blocks_made;
+#else
+/* Without the recompiler there is one processor (cpu_set()): what the
+   recompiler's files define for two, empty. */
+uint64_t           codegen_blocks_made;
+cpu_atomic_count_t cpu_atomic_count[CPU_SMP_MAX];
+
+void
+cpu_smp_park(int n)
+{
+    (void) n;
+}
+#endif
 static int      cpu_smp_stats = -1;
 static uint64_t cpu_smp_stat_turns[CPU_SMP_MAX];
 static uint64_t cpu_smp_stat_halted[CPU_SMP_MAX];
