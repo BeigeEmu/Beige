@@ -24,6 +24,7 @@
 #include <beige/thread.h>
 #include "cpu_smp.h"
 #include "cpu_profile.h"
+#include "cpu_fx.h"
 #include "x86.h"
 #include "x86_ops.h"
 #include "x86seg_common.h"
@@ -341,7 +342,9 @@ dr_blocks_cache(void)
 #define CACHE_ON()        CACHE_ON_DBG(cpu_debug_regs_486)
 
 #ifdef USE_DYNAREC
+#    ifndef CPU_FX /* the CPU_FX copy shares the data (cpu_fx.c) */
 int32_t         cycles_main = 0;
+#    endif
 /* Beige: interrupts an AP took in its turn (cpu_smp_turn_done). */
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
 /* The block link routine does the loop-top stores itself. */
@@ -533,7 +536,9 @@ update_tsc(void)
    _smbase field are kept, and put back if the swap finds another
    processor's store came between, before the instruction runs again; a
    case the copy cannot take runs plainly. */
+#    ifndef CPU_FX
 cpu_atomic_count_t cpu_atomic_count[CPU_SMP_MAX];
+#    endif
 
 int
 cpu_atomic_run(int (*op)(uint32_t), uint32_t fetchdat)
@@ -575,8 +580,12 @@ cpu_atomic_run(int (*op)(uint32_t), uint32_t fetchdat)
 }
 
 /* The compiled code's hand-over of such an instruction: the handler is the
-   one the compiler registered, its index stored in cpu_state just before. */
-static int (*cpu_atomic_ops[512])(uint32_t);
+   one the compiler registered, its index stored in cpu_state just before.
+   One table for both copies of the CPU core (cpu_fx.c). */
+#    ifdef CPU_FX
+extern int (*cpu_atomic_ops[])(uint32_t);
+#    else
+int (*cpu_atomic_ops[512])(uint32_t);
 static int cpu_atomic_nops;
 
 int
@@ -591,6 +600,7 @@ cpu_atomic_op_index(int (*op)(uint32_t))
     __atomic_store_n(&cpu_atomic_ops[cpu_atomic_nops], op, __ATOMIC_RELEASE);
     return cpu_atomic_nops++;
 }
+#    endif
 
 int
 cpu_atomic_call(uint32_t fetchdat)
@@ -1694,14 +1704,28 @@ exec386_dynarec_ap_turn(int n, int32_t ran, const int dbg)
    it back (smp_await()), the big lock let go meanwhile, so the AP's I/O
    takes it for real. Each thread runs on its own processor's state
    (cpu_cur_set()), so nothing is copied. A waiting thread spins for a
-   while, then sleeps on its event, the passer waking it. */
-static int      smp_threads = -1;
-static int      smp_go[CPU_SMP_MAX];          /* AP n's turns to run, each smp_job_ran[n] long; 0: idle */
-static int32_t  smp_job_ran[CPU_SMP_MAX];
-static int      smp_job_dbg;
-static int      smp_primed[CPU_SMP_MAX];      /* AP n was given its turns ahead (smp_ahead()) */
-static int      smp_sleeping[CPU_SMP_MAX];    /* [0]: the emulation thread waiting for an AP */
-static event_t *smp_wake[CPU_SMP_MAX];
+   while, then sleeps on its event, the passer waking it.
+
+   Shared by both copies of the CPU core (cpu_fx.c): the emulation thread
+   runs the CPU_FX copy, the APs' threads this one. */
+#    ifdef CPU_FX
+extern int      smp_threads;
+extern int      smp_go[CPU_SMP_MAX];
+extern int32_t  smp_job_ran[CPU_SMP_MAX];
+extern int      smp_job_dbg;
+extern int      smp_primed[CPU_SMP_MAX];
+extern int      smp_sleeping[CPU_SMP_MAX];
+extern event_t *smp_wake[CPU_SMP_MAX];
+extern int      smp_threads_on(void);
+#    else
+int      smp_threads = -1;
+int      smp_go[CPU_SMP_MAX];          /* AP n's turns to run, each smp_job_ran[n] long; 0: idle */
+int32_t  smp_job_ran[CPU_SMP_MAX];
+int      smp_job_dbg;
+int      smp_primed[CPU_SMP_MAX];      /* AP n was given its turns ahead (smp_ahead()) */
+int      smp_sleeping[CPU_SMP_MAX];    /* [0]: the emulation thread waiting for an AP */
+event_t *smp_wake[CPU_SMP_MAX];
+#    endif
 
 static inline void
 smp_pause(void)
@@ -1751,6 +1775,7 @@ smp_wait(int n)
     __atomic_store_n(&smp_primed[n], 0, __ATOMIC_RELEASE);
 }
 
+#    ifndef CPU_FX /* the APs' threads run this copy, never CPU_FX's */
 /* Beige (MTTCG phase 4b): AP n parked: with processors at the same time, a
    change to its whole state (INIT, STARTUP, a reset) waits for the end of
    the turn it runs, with the big lock let go meanwhile (the turn may be
@@ -1809,6 +1834,7 @@ smp_ap_thread(void *priv)
         cpu_profile_start_ap();
     smp_ap_thread_run(n);
 }
+#    endif
 
 /* How many periods an AP may lag behind the BSP with the processors at the
    same time: each period the BSP queues one more turn for it and waits only
@@ -1853,6 +1879,7 @@ smp_drain(void)
     }
 }
 
+#    ifndef CPU_FX
 /* Before a hard reset (hardresetx86()): the APs' queued turns end, so none
    runs while the machine is rebuilt or the mode changes. The emulation
    thread is not in the CPU loop then; the calling thread keeps its own
@@ -1871,7 +1898,9 @@ cpu_smp_threads_drain(void)
     }
 }
 
-static int
+/* Not static: the CPU_FX copy starts the threads through this one, so that
+   they run this copy. */
+int
 smp_threads_on(void)
 {
     if ((smp_threads < 0) && cpu_smp_threads) {
@@ -1890,6 +1919,7 @@ smp_threads_on(void)
     }
     return cpu_smp_threads;
 }
+#    endif
 
 __attribute__((always_inline)) static inline void
 exec386_dynarec_ap_turns(int32_t ran, const int dbg)
@@ -2020,6 +2050,15 @@ exec386_dynarec_dbg(int32_t cycs)
 void
 exec386_dynarec(int32_t cycs)
 {
+#    ifndef CPU_FX
+    /* The emulation thread's processor is cpu_states[0]: the copy with it at
+       a fixed address runs it (cpu_fx.c). */
+    if (LIKELY(cpu_fx_on)) {
+        cpu_fx_sync();
+        exec386_dynarec_fx(cycs);
+        return;
+    }
+#    endif
     if (UNLIKELY(cpu_debug_regs_486))
         exec386_dynarec_dbg(cycs);
     else
@@ -2027,6 +2066,8 @@ exec386_dynarec(int32_t cycs)
 }
 #endif
 
+/* The rest is not hot enough for a second copy (cpu_fx.c). */
+#ifndef CPU_FX
 int
 is_dynarec_active(void)
 {
@@ -2484,3 +2525,4 @@ exec386(int32_t cycs)
     else
         exec386_common(cycs, 0);
 }
+#endif /* CPU_FX */

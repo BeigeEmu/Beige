@@ -1774,6 +1774,7 @@ codegen_backend_init(void)
     codeblock[block_current].head_mem_block = codegen_allocator_allocate(NULL, block_current);
     codeblock[block_current].data           = codeblock_allocator_get_ptr(codeblock[block_current].head_mem_block);
     block_write_data                        = codeblock[block_current].data;
+    codegen_fx_recording                    = 1; /* the shared routines' calls (codegen_backend_fx_update()) */
     build_loadstore_routines(&codeblock[block_current]);
 
     codegen_gpf_rout = routine_start(block);
@@ -1840,6 +1841,7 @@ codegen_backend_init(void)
     build_link_routine(block);
 #    endif
 
+    codegen_fx_recording = 0;
     block_write_data = NULL;
 
     asm(

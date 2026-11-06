@@ -671,11 +671,18 @@ typedef struct {
    native TLS of MinGW is four dependent loads, which cost the interpreter
    about 6%. Elsewhere it is a __thread pointer. The value is only set when
    a thread starts running a processor: the compiler may keep it in a
-   register across a call. */
+   register across a call.
+
+   Even so it cost every one-processor machine 4-7%. So the hot CPU code is
+   compiled twice (cpu_fx.c): the second copy, CPU_FX, has cpu_cur fixed at
+   the BSP's state, which is what the emulation thread always runs (in turns
+   on one thread an AP's state is swapped into it). */
 extern cpu_state_t cpu_states[];
 extern void        cpu_cur_reserve(void);
 extern void        cpu_cur_set(int n);
-#if defined(_WIN64) && defined(__GNUC__)
+#if defined(CPU_FX)
+#    define cpu_cur (&cpu_states[0])
+#elif defined(_WIN64) && defined(__GNUC__)
 #    define CPU_CUR_TEB_SLOT 63 /* TEB TlsSlots[63], at gs:0x1480 + 63 * 8 */
 static inline cpu_state_t *
 cpu_cur_get(void)

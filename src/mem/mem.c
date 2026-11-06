@@ -52,6 +52,11 @@
 #    define BLOCK_INVALID    0
 #endif
 
+/* Beige (MTTCG phase 4b): the processor's side of the memory -- paging and the
+   guest's accesses through it -- is compiled a second time, with cpu_state at
+   a fixed address (CPU_FX, cpu_fx.c). The rest, and all the data, is not:
+   the copy uses this one's. */
+#ifndef CPU_FX
 mem_mapping_t ram_low_mapping;       /* 0..640K mapping */
 mem_mapping_t ram_mid_mapping;       /* 640..1024K mapping */
 mem_mapping_t ram_mid_mapping2;      /* 640..1024K mapping, second part, for SiS 471 in relocate mode  */
@@ -70,7 +75,7 @@ uint8_t  page_ff[4096];
 uint32_t rammask;
 
 /* IN530 INIT reset path. */
-static int mem_a20_reset_vector_bypass = 0;
+int mem_a20_reset_vector_bypass = 0;
 
 void
 mem_a20_reset_vector_bypass_once(void)
@@ -85,6 +90,7 @@ uint32_t biosaddr;
 
 
 uintptr_t  old_rl2;
+#endif /* CPU_FX */
 
 /* Beige: each processor's TLB (Info\MTTCG plan, phase 2): its lookup tables
    (readlookup2, writelookup2, page_lookup: pointers in cpu_state, macros in
@@ -106,11 +112,17 @@ typedef struct mem_tlb_t {
     int        stale;      /* to be emptied before it runs again */
 } mem_tlb_t;
 
+#ifdef CPU_FX
+extern mem_tlb_t mem_tlbs[CPU_SMP_MAX];
+extern int       mem_a20_reset_vector_bypass;
+extern int       cachesize;
+#else
 static uintptr_t mem_tlb0_read[2097152];
 static uintptr_t mem_tlb0_write[1048576];
 static page_t   *mem_tlb0_page[1048576];
 
-static mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_page } };
+mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_page } };
+#endif
 /* The running processor's: its number is in cpu_state (phase 4). */
 #define mem_tlb (&mem_tlbs[cpu_state.pc_index])
 
@@ -120,6 +132,8 @@ static mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem
 #define writelookup (mem_tlb->wl)
 #define writelnext  (mem_tlb->wl_next)
 #define writel_used (mem_tlb->wl_used)
+
+#ifndef CPU_FX
 
 
 
@@ -451,8 +465,11 @@ mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
     }
 }
 
+#endif /* CPU_FX */
+
 #define mmutranslate_read(addr)  mmutranslatereal(addr, 0)
 #define mmutranslate_write(addr) mmutranslatereal(addr, 1)
+
 /* A page-table walk can legitimately land on a physical page with no RAM behind it:
    `_mem_exec[]` is explicitly NULL both for addresses beyond installed RAM and for
    MMIO-style mappings that have no exec pointer. The old macros cast that NULL and
@@ -468,7 +485,11 @@ mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
    and are discarded, which is correct for memory that is not there - and the page stays
    all-ones because the only writes are ORs of a few bits, so it cannot drift into
    handing back a bogus present entry later. */
-static uint8_t mem_unbacked_pt_page[MEM_GRANULARITY_SIZE];
+#ifdef CPU_FX
+extern uint8_t mem_unbacked_pt_page[MEM_GRANULARITY_SIZE];
+#else
+uint8_t mem_unbacked_pt_page[MEM_GRANULARITY_SIZE];
+#endif
 
 #define rammap_backing(x)        (_mem_exec[(x) >> MEM_GRANULARITY_BITS] ? _mem_exec[(x) >> MEM_GRANULARITY_BITS] : mem_unbacked_pt_page)
 #define rammap(x)                ((uint32_t *) rammap_backing(x))[((x) >> 2) & MEM_GRANULARITY_QMASK]
@@ -1052,8 +1073,12 @@ write_mem_w(uint32_t addr, uint16_t val)
    RAM, debug registers armed -- gives up, and the instruction runs as
    before, but alone: the other processors kept out of guest code meanwhile
    (cpu_exclusive_begin(), cpu_lock.c). */
-static uintptr_t *mem_atomic_inv_lookup; /* 2M entries of LOOKUP_INV, for both read and write */
-static page_t   **mem_atomic_inv_page;   /* 1M NULLs */
+#ifdef CPU_FX
+extern uintptr_t *mem_atomic_inv_lookup;
+extern page_t   **mem_atomic_inv_page;
+#else
+uintptr_t *mem_atomic_inv_lookup; /* 2M entries of LOOKUP_INV, for both read and write */
+page_t   **mem_atomic_inv_page;   /* 1M NULLs */
 
 void
 mem_atomic_init(void)
@@ -1064,6 +1089,7 @@ mem_atomic_init(void)
         mem_atomic_inv_page = (page_t **) calloc(1 << 20, sizeof(page_t *));
     }
 }
+#endif
 
 void
 mem_atomic_begin(void)
@@ -2111,6 +2137,8 @@ do_mmutranslate(uint32_t addr, uint32_t *a64, int num, int write)
         addr++;
     }
 }
+
+#ifndef CPU_FX
 
 /* The len bytes at addr in a mapping's exec memory, for the physical
    paths, or NULL where they would fall past the RAM allocated: a mapping
@@ -4139,3 +4167,4 @@ mem_a20_recalc(void)
 
     mem_a20_state = state;
 }
+#endif /* CPU_FX */

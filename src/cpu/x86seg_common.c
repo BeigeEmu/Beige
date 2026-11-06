@@ -36,7 +36,9 @@
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 
+#ifndef CPU_FX /* shared with the CPU_FX copy (cpu_fx.c) */
 uint8_t opcode2;
+#endif
 
 
 

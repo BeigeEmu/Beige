@@ -1,0 +1,18 @@
+# Beige (MTTCG phase 4b): static data the CPU core's second copy (CPU_FX,
+# cpu_fx.c) may hold a copy of its own: each entry <file>:<name> or <name>,
+# with why a copy is harmless. Everything else is shared (cmake/CpuFxNames.cmake).
+
+# Already one per file that includes the header defining it (a dummy word
+# read where no memory is: 386_common.h).
+get_ram_ptr_none
+# The x87 opcode of the last FPU instruction and FXSAVE's exact-tag cache:
+# static in the opcode headers (386_ops.h, x86_ops_i686.h), so already one
+# per file holding handlers; a copy that misses only loses exactness.
+fopcode
+fx_exact
+# cpu_throttle_stall()'s remainder: each copy runs on its own threads (the
+# emulation thread the CPU_FX copy, the APs' this one).
+386_dynarec:rem
+# How many locked instructions that ran alone were logged (mem_atomic_give_up()):
+# each copy logs its own first few.
+mem:logged

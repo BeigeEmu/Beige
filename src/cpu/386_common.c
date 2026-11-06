@@ -41,8 +41,9 @@
 #    define CPU_BLOCK_END()
 #endif
 
-
-
+/* Beige (MTTCG phase 4b): the data is defined once; the second copy of the
+   CPU core (CPU_FX, cpu_fx.c) uses it. */
+#ifndef CPU_FX
 int cpu_debug_regs_486 = 0;
 
 /* One cache line, read as two words by the block-to-block transfer */
@@ -57,8 +58,6 @@ int cpu_bus_hung     = 0;
 int alt_access;
 
 
-
-extern int      ioapic_lint1_raise(void);
 
 int      unmask_a20_in_smm = 0;
 uint32_t old_rammask       = 0xffffffff;
@@ -217,6 +216,9 @@ int lock_legal_fe[8]   = { 1, 1, 0, 0, 0, 0, 0, 0 };
 
 static pc_timer_t *cpu_fast_off_timer  = NULL;
 static double      cpu_fast_off_period = 0.0;
+#endif
+
+extern int ioapic_lint1_raise(void);
 
 #define AMD_SYSCALL_EIP (cpu_msr.amd_star & 0xFFFFFFFF)
 #define AMD_SYSCALL_SB  ((cpu_msr.amd_star >> 32) & 0xFFFF)
@@ -2545,6 +2547,7 @@ sysret(UNUSED(uint32_t fetchdat))
     return 1;
 }
 
+#ifndef CPU_FX /* the timer above is the slot copy's alone */
 void
 cpu_register_fast_off_handler(void *timer)
 {
@@ -2573,6 +2576,7 @@ cpu_fast_off_reset(void)
     cpu_fast_off_period = 0.0;
     cpu_fast_off_advance();
 }
+#endif
 
 void
 cpu_smi_raise_direct(void)

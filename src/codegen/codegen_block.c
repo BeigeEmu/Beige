@@ -654,6 +654,10 @@ codegen_reset(void)
        turn puts back the TSC its linked blocks moved (cpu_smp.c). */
     codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP);
 #endif
+#ifdef CODEGEN_BACKEND_HAS_FX
+    /* No block is left: the calls they make may change (cpu_fx.c). */
+    codegen_backend_fx_update();
+#endif
 }
 
 void
