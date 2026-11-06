@@ -1033,8 +1033,14 @@ exec386_dynarec_dyn(const int dbg)
         void (*code)(void *) = (void *) &block->data[BLOCK_START];
 #    endif
 
-        block->used   = 1; /* run: the eviction sweep passes it over once */
-        block->runs_left >>= 1; /* reached via block->data */
+        /* Run: the eviction sweep passes it over once; reached via
+           block->data. Written only when that changes them: with processors
+           at the same time a store on every run keeps the block's line
+           moving between their cores. */
+        if (!block->used)
+            block->used = 1;
+        if (block->runs_left)
+            block->runs_left >>= 1;
         /* A reset the slice's timer run raised after the previous block
            left the flag set; the instructions that test it in the block
            (RDTSC, RDMSR, OUT) must see only a reset raised by this one. */

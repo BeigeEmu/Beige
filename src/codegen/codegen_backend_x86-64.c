@@ -1505,10 +1505,23 @@ build_link_routine(codeblock_t *block)
     rx_rr(block, 0, 0, 0x31, REG_RCX, REG_RCX);
     lx_abs(block, 0, 0, 0x89, REG_RCX, &cpu_halted);
     lx_abs(block, 0, 0, 0x89, REG_RCX, &cpu_fetch_device);
-    rx_rr(block, 0, 0, 0xff, 0, REG_RCX);                       /*INC ECX*/
-    rx_rm(block, 0, 0, 0x88, REG_RCX, REG_RDI, LINK_BLOCK(used)); /*MOV block->used, CL*/
-    /*Linked entries bypass the dispatcher's SMC reuse countdown.*/
-    rx_rm(block, 0, 0, 0xd0, 5, REG_RDI, LINK_BLOCK(runs_left)); /*SHR byte, 1*/
+    /*block->used = 1 and runs_left >>= 1 (linked entries bypass the
+      dispatcher's SMC reuse countdown), written only when that changes
+      them, as the C loop does: with processors at the same time both run
+      the same blocks, and a store on every entry kept the block's line
+      moving between their cores (about a third of each thread's time in
+      a Linux busy loop).*/
+    _Static_assert(offsetof(codeblock_t, runs_left) == offsetof(codeblock_t, used) + 1, "used, runs_left adjacent");
+    rx_rm(block, 0, 0, 0x0fb7, REG_R9, REG_RDI, LINK_BLOCK(used)); /*MOVZX R9D, word: used | runs_left << 8*/
+    rx_alu_ri(block, 0, 7, REG_R9, 1);                              /*CMP R9D, 1: used, nothing left*/
+    {
+        int32_t *unchanged = rx_jcc(block, RX_CC_Z);
+
+        rx_rr(block, 0, 0, 0xff, 0, REG_RCX);                         /*INC ECX*/
+        rx_rm(block, 0, 0, 0x88, REG_RCX, REG_RDI, LINK_BLOCK(used)); /*MOV block->used, CL*/
+        rx_rm(block, 0, 0, 0xd0, 5, REG_RDI, LINK_BLOCK(runs_left));  /*SHR byte, 1*/
+        rx_patch(unchanged, rx_here());
+    }
     rx_bytes(block, jmp_r15, 3);
 
     /*Miss: the block's own epilogue, RAX still the slots*/
