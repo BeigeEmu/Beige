@@ -6,7 +6,7 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          ATI 28800 emulation (VGA Charger and Korean VGA)
+ *          ATI 28800 emulation.
  *
  * Authors: Sarah Walker, <https://pcem-emulator.co.uk/>
  *          Miran Grca, <mgrca8@gmail.com>
@@ -36,12 +36,8 @@
 
 enum {
     VGAWONDERXL = 1,
-    VGAWONDERXLPLUS
-#ifdef USE_XL24
-    ,
-    VGAWONDERXL24
-#endif /* USE_XL24 */
-    ,
+    VGAWONDERXLPLUS,
+    VGAWONDERXL24,
     USE_CONFIG_BIOS
 };
 
@@ -53,13 +49,8 @@ enum {
 #define FONT_ATIKOR_4620P_PATH   "roms/machines/spc4620p/svb6120a_font.rom"
 #define FONT_ATIKOR_6033P_PATH   "roms/machines/spc6033p/svb6120a_font.rom"
 
-#define BIOS_VGAXL_EVEN_PATH     "roms/video/ati28800/xleven.bin"
-#define BIOS_VGAXL_ODD_PATH      "roms/video/ati28800/xlodd.bin"
-
-#ifdef USE_XL24
-#    define BIOS_XL24_EVEN_PATH "roms/video/ati28800/112-14318-102.bin"
-#    define BIOS_XL24_ODD_PATH  "roms/video/ati28800/112-14319-102.bin"
-#endif /* USE_XL24 */
+#define BIOS_XL24_EVEN_PATH      "roms/video/ati28800/112-14318-102.bin"
+#define BIOS_XL24_ODD_PATH       "roms/video/ati28800/112-14319-102.bin"
 
 #define BIOS_ROM_PATH            "roms/video/ati28800/bios.bin"
 #define BIOS_VGAXL_ROM_PATH      "roms/video/ati28800/ATI_VGAWonder_XL.bin"
@@ -256,10 +247,8 @@ ati28800_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3C9:
             if ((ati28800->type == VGAWONDERXL) || (ati28800->type == VGAWONDERXLPLUS))
                 sc1148x_ramdac_out(addr, 0, val, svga->ramdac, svga);
-#ifdef USE_XL24
             else if (ati28800->type == VGAWONDERXL24) /* RS2 is bit 2 of ATI register B3 */
-                bt481_ramdac_out(addr, ati28800->regs[0xb3] & 0x04, val, svga->ramdac, svga);
-#endif /* USE_XL24 */
+                bt481_ramdac_out(addr, !!(ati28800->regs[0xb3] & 0x04), val, svga->ramdac, svga);
             else
                 svga_out(addr, val, svga);
             return;
@@ -416,10 +405,9 @@ ati28800_in(uint16_t addr, void *priv)
         case 0x3C9:
             if ((ati28800->type == VGAWONDERXL) || (ati28800->type == VGAWONDERXLPLUS))
                 return sc1148x_ramdac_in(addr, 0, svga->ramdac, svga);
-#ifdef USE_XL24
             if (ati28800->type == VGAWONDERXL24)
-                return bt481_ramdac_in(addr, ati28800->regs[0xb3] & 0x04, svga->ramdac, svga);
-#endif /* USE_XL24 */
+                return bt481_ramdac_in(addr, !!(ati28800->regs[0xb3] & 0x04), svga->ramdac, svga);
+
             return svga_in(addr, svga);
 
         case 0x3D4:
@@ -486,16 +474,17 @@ ati28800_recalctimings(svga_t *svga)
     ati28800_t       *ati28800 = (ati28800_t *) svga->priv;
     int               clock_sel = 0x00;
 
-    if (ati28800->regs[0xad] & 0x08)
-        svga->hblankstart    = ((ati28800->regs[0x0d] >> 2) << 8) + svga->crtc[2];
-
+    if (ati28800->id == 6) {
+        if (ati28800->regs[0xad] & 0x01)
+            svga->htotal += 0x100;
+    }
     if (svga->miscout & 0x04)
         clock_sel |= 0x01;
     if (svga->miscout & 0x08)
         clock_sel |= 0x02;
-    if (ati28800->regs[0xb9] & 0x02)
-        clock_sel |= 0x04;
     if (ati28800->regs[0xbe] & 0x10)
+        clock_sel |= 0x04;
+    if (ati28800->regs[0xb9] & 0x02)
         clock_sel |= 0x08;
 
     svga->interlace = !!(ati28800->regs[0xbe] & 0x02);
@@ -534,8 +523,9 @@ ati28800_recalctimings(svga_t *svga)
         svga->ati_4color = 0;
 
     if (!svga->scrblank && svga->attr_palette_enable) {
-        svga->clock = (cpuclock * (double) (1ULL << 32)) / svga->getclock(clock_sel ^ 0x08, svga->clock_gen);
+        svga->clock = (cpuclock * (double) (1ULL << 32)) / svga->getclock(clock_sel, svga->clock_gen);
 
+        ati28800_log("ClockSel=%02x, htotal bit8=%02x.\n", clock_sel, ati28800->regs[0xad] & 0x01);
         switch ((ati28800->regs[0xb8] >> 6) & 0x03) {
             case 0x01:
                 svga->clock *= 2.0;
@@ -753,7 +743,6 @@ ati28800_init(const device_t *info)
             ati28800->memory = 1024;
             break;
 
-#ifdef USE_XL24
         case VGAWONDERXL24:
             ati28800->id = 6;
             rom_init_interleaved(&ati28800->bios_rom,
@@ -764,7 +753,6 @@ ati28800_init(const device_t *info)
             ati28800_rom_paging_init(ati28800);
             ati28800->svga.ramdac = device_add(&bt481_ramdac_device);
             break;
-#endif /* USE_XL24 */
 
         default:
             ati28800->id = 5;
@@ -780,7 +768,7 @@ ati28800_init(const device_t *info)
               ati28800_in, ati28800_out,
               NULL,
               NULL);
-    ati28800->svga.clock_gen = device_add(&ati18811_1_mach32_device);
+    ati28800->svga.clock_gen = device_add(&ati18811_0_28800_device);
     ati28800->svga.getclock  = ics2494_getclock;
 
     io_sethandler(0x01ce, 2,
@@ -803,11 +791,9 @@ ati28800_init(const device_t *info)
             ati_eeprom_load(&ati28800->eeprom, "ati28800_wonder1024d_xl_plus.nvr", 0);
             break;
 
-#ifdef USE_XL24
         case VGAWONDERXL24:
             ati_eeprom_load(&ati28800->eeprom, "ati28800xl24.nvr", 0);
             break;
-#endif /* USE_XL24 */
 
         default:
             ati_eeprom_load(&ati28800->eeprom, "ati28800.nvr", 0);
@@ -829,13 +815,11 @@ ati28800_wonder1024d_xl_plus_available(void)
     return (rom_present(BIOS_VGAXL_PLUS_ROM_PATH));
 }
 
-#ifdef USE_XL24
 static int
 ati28800_wonderxl24_available(void)
 {
     return (rom_present(BIOS_XL24_EVEN_PATH) && rom_present(BIOS_XL24_ODD_PATH));
 }
-#endif /* USE_XL24 */
 
 static void
 ati28800_close(void *priv)
@@ -936,7 +920,6 @@ static const device_config_t ati28800_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
-#ifdef USE_XL24
 static const device_config_t ati28800_wonderxl_config[] = {
     {
         .name           = "memory",
@@ -956,7 +939,6 @@ static const device_config_t ati28800_wonderxl_config[] = {
     },
     { .name = "", .description = "", .type = CONFIG_END }
 };
-#endif /* USE_XL24 */
 // clang-format on
 
 const device_t ati28800_5_device = {
@@ -1018,7 +1000,7 @@ const device_t ati28800k_spc6033p_device = {
 };
 
 const device_t ati28800_wonder1024d_xl_plus_device = {
-    .name          = "ATI 28800-6",
+    .name          = "ATI 28800-6 (VGA Wonder 1024D XL Plus)",
     .internal_name = "ati28800_wonder1024d_xl_plus",
     .flags         = DEVICE_ISA,
     .local         = VGAWONDERXLPLUS,
@@ -1032,9 +1014,8 @@ const device_t ati28800_wonder1024d_xl_plus_device = {
     .config        = NULL
 };
 
-#ifdef USE_XL24
 const device_t ati28800_wonderxl24_device = {
-    .name          = "ATI-28800 (VGA Wonder XL24)",
+    .name          = "ATI 28800-6 (VGA Wonder XL24)",
     .internal_name = "ati28800w",
     .flags         = DEVICE_ISA,
     .local         = VGAWONDERXL24,
@@ -1046,4 +1027,3 @@ const device_t ati28800_wonderxl24_device = {
     .force_redraw  = ati28800_force_redraw,
     .config        = ati28800_wonderxl_config
 };
-#endif /* USE_XL24 */
