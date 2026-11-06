@@ -105,6 +105,9 @@ cpu_smp_save(cpu_smp_ctx_t *c)
    cpu_states[n]. Without it the running processor's state is in place
    (cpu_state) and the others' in their contexts. */
 int cpu_smp_threads;
+int cpu_smp_mode  = CPU_SMP_MODE_TURNS;
+int cpu_smp_lag   = 8;
+int cpu_smp_ahead = 8;
 
 /* Whether the processors may run at the same time (BEIGE_SMP_THREADS=2):
    none in SMM (SMRAM's visibility follows the running processor), and every
@@ -226,9 +229,27 @@ cpu_smp_config(void)
     if (count != cpu_smp_count)
         always_log("CPU: %i processor%s\n", count, (count > 1) ? "s" : "");
     cpu_smp_count = count;
-    cpu_smp_threads = ((count > 1) && (getenv("BEIGE_SMP_THREADS") != NULL)) ? atoi(getenv("BEIGE_SMP_THREADS")) : 0;
-    if ((cpu_smp_threads < 0) || (cpu_smp_threads > 2))
+    /* The configured mode; BEIGE_SMP_THREADS, BEIGE_SMP_LAG and
+       BEIGE_SMP_AHEAD override it, for measurements. */
+    if ((cpu_smp_mode < 0) || (cpu_smp_mode > CPU_SMP_MODE_MAX))
+        cpu_smp_mode = CPU_SMP_MODE_TURNS;
+    cpu_smp_threads = (cpu_smp_mode >= CPU_SMP_MODE_BARRIER) ? 2 : cpu_smp_mode;
+    cpu_smp_lag     = (cpu_smp_mode == CPU_SMP_MODE_BARRIER) ? 0 : ((cpu_smp_mode == CPU_SMP_MODE_CONCURRENT_4) ? 4 : 8);
+    cpu_smp_ahead   = cpu_smp_lag;
+    if (getenv("BEIGE_SMP_THREADS") != NULL)
+        cpu_smp_threads = atoi(getenv("BEIGE_SMP_THREADS"));
+    if (getenv("BEIGE_SMP_LAG") != NULL)
+        cpu_smp_lag = atoi(getenv("BEIGE_SMP_LAG"));
+    if (getenv("BEIGE_SMP_AHEAD") != NULL)
+        cpu_smp_ahead = atoi(getenv("BEIGE_SMP_AHEAD"));
+    if ((count < 2) || (cpu_smp_threads < 0) || (cpu_smp_threads > 2))
         cpu_smp_threads = 0;
+    if (cpu_smp_lag < 0)
+        cpu_smp_lag = 0;
+    if (cpu_smp_ahead < 0)
+        cpu_smp_ahead = 0;
+    if (count > 1)
+        always_log("CPU: processor threads mode %i (threads %i, lag %i, ahead %i)\n", cpu_smp_mode, cpu_smp_threads, cpu_smp_lag, cpu_smp_ahead);
     cpu_atomic_active = (cpu_smp_threads == 2);
     if (cpu_atomic_active)
         mem_atomic_init();

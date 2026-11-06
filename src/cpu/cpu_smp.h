@@ -34,6 +34,22 @@ extern int cpu_smp_requested;
    it), so the TSC and the timers stay where the BSP left them. */
 
 extern int  cpu_smp_threads; /* each AP on a host thread of its own (BEIGE_SMP_THREADS) */
+/* How two processors run ([Machine] cpu_smp_mode, Settings > Machine >
+   Processor threads): in turns on one host thread, on host threads in turns,
+   or at the same time -- with a barrier every period, or the AP allowed 4 or
+   8 periods behind and ahead (cpu_smp_lag, cpu_smp_ahead). */
+enum {
+    CPU_SMP_MODE_TURNS      = 0,
+    CPU_SMP_MODE_LOCKSTEP   = 1,
+    CPU_SMP_MODE_BARRIER    = 2,
+    CPU_SMP_MODE_CONCURRENT_4 = 3,
+    CPU_SMP_MODE_CONCURRENT_8 = 4,
+    CPU_SMP_MODE_MAX        = 4
+};
+extern int  cpu_smp_mode;
+extern int  cpu_smp_lag;   /* periods an AP may lag behind (BEIGE_SMP_LAG overrides) */
+extern int  cpu_smp_ahead; /* periods an AP may run ahead (BEIGE_SMP_AHEAD overrides) */
+extern void cpu_smp_threads_drain(void); /* 386_dynarec.c */
 extern void cpu_smp_thread_enter(int n);
 extern void cpu_smp_thread_leave(void);
 extern int  cpu_smp_any_smm(void);

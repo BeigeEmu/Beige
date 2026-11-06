@@ -49,6 +49,7 @@ private slots:
     void on_radioButtonFixedYear_toggled(bool checked);
 
 private:
+    void updateProcessorThreads();
     void updateGuestYearLabel();
     void updateTimeControlsEnabled();
     void timeSyncSettings(int &sync, int &offset_years, int &fixed_year, int &keep_date) const;

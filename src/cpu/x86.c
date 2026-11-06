@@ -545,7 +545,11 @@ softresetx86(void)
 void
 hardresetx86(void)
 {
-    /* Beige: how many processors this time (cpu_smp.c). */
+    /* Beige: how many processors this time (cpu_smp.c), once the APs'
+       queued turns are over (386_dynarec.c). */
+#ifdef USE_DYNAREC
+    cpu_smp_threads_drain();
+#endif
     cpu_smp_close();
     cpu_smp_config();
 

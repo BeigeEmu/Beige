@@ -1779,15 +1779,13 @@ smp_ap_thread(void *priv)
    barrier had each thread waiting about a fifth of the time: whichever was
    faster that period). 8 and 8 ahead (smp_ahead()): Linux with both
    processors busy, 30.8 s per 60 s against 33.2 s with the barrier.
-   BEIGE_SMP_LAG / BEIGE_SMP_AHEAD set them, for measurements. */
+   4 and 4: 31.0 s, at half the skew between the processors. Settings >
+   Machine > Processor threads picks them (cpu_smp_mode, cpu_smp_config());
+   BEIGE_SMP_LAG / BEIGE_SMP_AHEAD override them, for measurements. */
 static int
 smp_lag(void)
 {
-    static int lag = -1;
-
-    if (lag < 0)
-        lag = getenv("BEIGE_SMP_LAG") ? atoi(getenv("BEIGE_SMP_LAG")) : 8;
-    return lag;
+    return cpu_smp_lag;
 }
 
 /* How many periods an AP may run ahead of the BSP: the turns it is given
@@ -1797,11 +1795,7 @@ smp_lag(void)
 static int
 smp_ahead(void)
 {
-    static int ahead = -1;
-
-    if (ahead < 0)
-        ahead = getenv("BEIGE_SMP_AHEAD") ? atoi(getenv("BEIGE_SMP_AHEAD")) : 8;
-    return ahead;
+    return cpu_smp_ahead;
 }
 
 /* Every AP's queued turns end (the big lock let go while waiting). */
@@ -1822,6 +1816,24 @@ smp_drain(void)
     }
 }
 
+/* Before a hard reset (hardresetx86()): the APs' queued turns end, so none
+   runs while the machine is rebuilt or the mode changes. The emulation
+   thread is not in the CPU loop then; the calling thread keeps its own
+   processor. */
+void
+cpu_smp_threads_drain(void)
+{
+    if (smp_threads <= 0)
+        return;
+    {
+        const int depth = bql_drop();
+
+        for (int n = 1; n < CPU_SMP_MAX; n++)
+            smp_wait(n);
+        bql_retake(depth);
+    }
+}
+
 static int
 smp_threads_on(void)
 {
@@ -1836,7 +1848,7 @@ smp_threads_on(void)
                 snprintf(name, sizeof(name), "cpu%i", n);
                 (void) thread_create_named(smp_ap_thread, (void *) (intptr_t) n, name);
             }
-            always_log("CPU: each AP runs on a host thread of its own, %s (BEIGE_SMP_THREADS=%i)\n", (cpu_smp_threads == 2) ? "at the same time as the BSP" : "in turns", cpu_smp_threads);
+            always_log("CPU: each AP runs on a host thread of its own, %s (threads %i)\n", (cpu_smp_threads == 2) ? "at the same time as the BSP" : "in turns", cpu_smp_threads);
         }
     }
     return cpu_smp_threads;
