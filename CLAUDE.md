@@ -867,6 +867,35 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   EBX is reserved, 0, on it. A halted AP with nothing in its local APIC skips its turn (no switch,
   no TLB flush). BEIGE_SMP_STATS logs each AP's turns every 2 s, every 5 s of host time both
   processors' positions and how many blocks the recompiler made, and each processor's SMM entries.
+- Processors on host threads (MTTCG phase 4, 2026-11-06, merged for Release 0.3; the full story, measurements
+  and how to test are in `F:\Claude\Beige\smp.md` and `Info\MTTCG plan - Beige.md`). `cpu_state` is
+  `(*cpu_cur)`: every processor's state lives in `cpu_states[]` (`CPU_SMP_MAX` 2) and `cpu_cur` is per
+  thread (Win64/GCC: TEB TLS slot 63, the offset into `cpu_states`, `cpu_cur_set(n)`; never in a function
+  that uses `cpu_state`, as the asm is not volatile). Every former per-processor global is a `pc_*`/`_*`
+  field behind a macro (`cpu_msr`, `cpu_dr`, `cpu_tr`, `cpu_trap`, `cpu_tempc`, `cpu_opcode`...): a pointer
+  into `cpu_state` kept outside a function is a bug. Settings > Machine > Processor threads (`[Machine]
+  cpu_smp_mode`, shown with two processors) offers "CPUs on the same Host CPU Core (Slow)" (0, the
+  default: in turns as above), "CPUs on Multiple Host Cores (80µs - Fast)" (3) and "... (160µs - Faster)"
+  (4): each AP runs on a host thread of its own at the same time as the BSP, in 20 us periods, lagging or
+  running ahead up to 4 or 8 of them; modes 1 (threads in turns) and 2 (a barrier every period) remain for
+  measurements (`BEIGE_SMP_THREADS`, `BEIGE_SMP_LAG`, `BEIGE_SMP_AHEAD`) and show in Settings only on a
+  machine set to them. A period runs in turns while any processor is in SMM or has paging off. At the same
+  time: LOCK'd instructions and XCHG with memory are host compare-and-swaps on the operand's quadword
+  (`cpu_atomic_run()`, `mem_atomic_begin/end()`), else run alone (`cpu_exclusive_begin/end()`); compiled
+  blocks are found and run without the code lock inside the processor's `codegen_in_block[]` mark, a lock
+  holder setting `codegen_mutating` and waiting for the marks; the link routine's set trade is a miss;
+  TLB invalidations mark the other processors stale (checked at every block); dirty marks, A/D bits and the
+  evict list are atomic or locked; each AP has its own TSC and timer target (`pc_tscp`,
+  `pc_timer_targetp`, an offset for its WRMSR 10h). Shared hot lines sit on cache lines of their own and
+  blocks' `used`/`runs_left` are written only on change. The hot CPU core is compiled twice (`cpu_fx.c`,
+  `CPU_FX`, `cmake/CpuFxNames.cmake`): the emulation thread runs a copy with `cpu_state` fixed at
+  `cpu_states[0]` (renamed `_fx`; the copy may hold no data of its own -- the build stops), compiled code
+  calls it while no AP has a thread (`cpu_fx_call_target()`, `codegen_backend_fx_update()`), and
+  `codegen_reset()` picks a one-processor link routine (`codegen_backend_link_select()`); `BEIGE_NO_FX=1`
+  turns it off. One processor runs as fast as before the threads work; Linux with two busy processors,
+  60 emulated s: 22-23 s at 160 us against 42-43 s in turns. Open: BeOS SMP's `dhcp_client` crash with no
+  network card and a rare NT4 `win32k.sys` stop, both in the threaded modes and most likely the guests' own
+  races; halted APs spin; no save states with two processors tested.
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
   base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code
@@ -883,7 +912,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `NEW_DYNAREC=OFF` must be reconfigured. Releases up to 2.1.5.1 (Xeon3D/86Box-Next) used the old one.
 - Upstream's CI workflow files are still here (`cmake_*`, `codeql_*`...); `release.yml` runs when
   run by hand.
-- Title bar: a release build reads "Beige v0.2"; a development build "Beige pos-v0.2
+- Title bar: a release build reads "Beige v0.3"; a development build "Beige pos-v0.3
   rev.dc49b10c8" -- the last version released before its commit (the newest `v<version>` tag the
   commit contains, or the project VERSION while no release is tagged) and the commit, `-dirty`
   with uncommitted changes (`cmake/NextBuildNumber.cmake`, every build; `next_version()`). So
@@ -895,7 +924,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   on Linux and static Qt builds on Windows) replaces `Beige-<os>.tar.gz|zip` and
   `beigeisp-<os>.tar.gz|zip` (stripped exe + COPYING) and writes `BUILD.txt` (build number, commits).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
-  "Beige v0.2". It is read from the environment on every build, so the next build without it
+  "Beige v0.3". It is read from the environment on every build, so the next build without it
   is a development build again. Every release (since 3.1, all platforms upstream releases for):
   commit, tag `release-N` and `v<version>` (what development builds count from) and push them
   (only when the owner says so), then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>
