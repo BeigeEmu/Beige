@@ -322,9 +322,9 @@ static __inline uint8_t
 fastreadb(uint32_t a)
 {
     uint8_t ret;
-    read_type = 1;
+    cpu_read_type = 1;
     ret = readmembl_2386(a);
-    read_type = 4;
+    cpu_read_type = 4;
     if (cpu_state.abrt)
         return 0;
     return ret;
@@ -334,9 +334,9 @@ static __inline uint16_t
 fastreadw(uint32_t a)
 {
     uint16_t ret;
-    read_type = 1;
+    cpu_read_type = 1;
     ret = readmemwl_2386(a);
-    read_type = 4;
+    cpu_read_type = 4;
     if (cpu_state.abrt)
         return 0;
     return ret;
@@ -346,9 +346,9 @@ static __inline uint32_t
 fastreadl(uint32_t a)
 {
     uint32_t ret;
-    read_type = 1;
+    cpu_read_type = 1;
     ret = readmemll_2386(a);
-    read_type = 4;
+    cpu_read_type = 4;
     if (cpu_state.abrt)
         return 0;
     return ret;
@@ -442,7 +442,6 @@ get_ram_ptr(uint32_t a)
 extern int opcode_has_modrm[256];
 extern int opcode_length[256];
 extern int opcode_min_length[256];
-extern int x86_int_sw_iopl_exempt;
 
 #ifdef OPS_286_386
 static __inline uint16_t
@@ -458,9 +457,9 @@ fastreadw_fetch(uint32_t a)
     } else if (cpu_state.abrt)
         ret = 0;
     else {
-        read_type = 1;
+        cpu_read_type = 1;
         ret = readmemwl_2386(a);
-        read_type = 4;
+        cpu_read_type = 4;
     }
     cpu_old_paging = 0;
 
@@ -479,11 +478,11 @@ fastreadl_fetch(uint32_t a)
     } else if (cpu_state.abrt)
         ret = 0;
     else {
-        read_type = 1;
+        cpu_read_type = 1;
         cpu_old_paging = (cpu_flush_pending == 2);
         ret = readmemll_2386(a);
         cpu_old_paging = 0;
-        read_type = 4;
+        cpu_read_type = 4;
     }
 
     return ret;
@@ -967,6 +966,5 @@ x86_lock_legal(int is_0f, uint8_t opcode, uint8_t modrm)
 #endif
 
 /* Resume Flag handling. */
-extern int rf_flag_no_clear;
 
 int cpu_386_check_instruction_fault(void);

@@ -17,27 +17,18 @@
 #ifndef CODEGEN_OPS_JIT_WRAPPERS_H
 #define CODEGEN_OPS_JIT_WRAPPERS_H
 
-#define JIT_WRAPPER __attribute__((noinline, used))
-
-/* --- flags_rebuild family (void → void) --- */
-
-static JIT_WRAPPER void
-jit_flags_rebuild(void)
-{
-    flags_rebuild();
-}
-
-static JIT_WRAPPER void
-jit_flags_rebuild_c(void)
-{
-    flags_rebuild_c();
-}
-
-static JIT_WRAPPER void
-jit_flags_rebuild_zpna(void)
-{
-    flags_rebuild_zpna();
-}
+/* Beige (MTTCG phase 4b): defined once, in codegen_ops_jit_wrappers.c, which
+   the CPU core's fixed-address copy builds too (src/cpu/CMakeLists.txt): the
+   blocks then call the copy's (cpu_fx.c), and it reaches cpu_state without
+   the per-thread pointer. */
+extern void jit_flags_rebuild(void);
+extern void jit_flags_rebuild_c(void);
+extern void jit_flags_rebuild_zpna(void);
+extern int  jit_CF_SET(void);
+extern int  jit_NF_SET(void);
+extern int  jit_PF_SET(void);
+extern int  jit_VF_SET(void);
+extern int  jit_ZF_SET(void);
 
 /*flags_rebuild() and flags_rebuild_zpna() write only flags and flags_op, which they leave at
   FLAGS_UNKNOWN. On arm64 and x86-64 they are called with the cached registers written back but
@@ -54,38 +45,6 @@ call_flags_rebuild(ir_data_t *ir, void (*rebuild)(void))
 #else
     uop_CALL_FUNC(ir, rebuild);
 #endif
-}
-
-/* --- individual flag test functions (void → int) --- */
-
-static JIT_WRAPPER int
-jit_CF_SET(void)
-{
-    return CF_SET();
-}
-
-static JIT_WRAPPER int
-jit_NF_SET(void)
-{
-    return NF_SET();
-}
-
-static JIT_WRAPPER int
-jit_PF_SET(void)
-{
-    return PF_SET();
-}
-
-static JIT_WRAPPER int
-jit_VF_SET(void)
-{
-    return VF_SET();
-}
-
-static JIT_WRAPPER int
-jit_ZF_SET(void)
-{
-    return ZF_SET();
 }
 
 #endif /* CODEGEN_OPS_JIT_WRAPPERS_H */

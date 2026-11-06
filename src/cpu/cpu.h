@@ -350,6 +350,23 @@ typedef struct {
 
 #include <beige/cpu_events.h>
 
+#include "x87_state.h"
+
+/* Beige: the Streaming SIMD Extensions' registers (Pentium III): XMM0-7 and
+   MXCSR, 1F80h at RESET; INIT leaves them */
+typedef union {
+    uint64_t q[2];
+    uint32_t l[4];
+    int32_t  sl[4];
+    uint16_t w[8];
+    uint8_t  b[16];
+} XMM_REG;
+
+typedef struct {
+    XMM_REG  xmm[8];
+    uint32_t mxcsr;
+} cpu_sse_t;
+
 typedef struct {
     x86reg regs[8];
 
@@ -507,7 +524,284 @@ typedef struct {
     int      _fpu_ignne;        /* IGNNE#, asserted by a write to port F0h while FERR# is active */
     int      _in_recompile;     /* codegen_in_recompile: this processor is compiling a block */
     uint8_t  _high_page;        /* a high (> 4 GB) page was detected (mem.c) */
+    /* Beige (MTTCG phase 4): the rest of the processor's own state, which
+       C code reaches under the old names (macros below): one per
+       processor, so that each thread runs on its own (cpu_cur) */
+    fpu_state_t pc_fpu;            /* fpu_state, the softfloat FPU's registers */
+    cpu_sse_t   pc_sse;            /* cpu_sse */
+    msr_t       pc_msr;            /* cpu_msr (was msr) */
+    uint32_t    pc_dr[8];          /* cpu_dr (was dr): DR0-DR7 */
+    uint32_t    pc_tr_regs[8];     /* _tr: the 386/486 test registers */
+    x86seg      pc_gdt;
+    x86seg      pc_ldt;
+    x86seg      pc_idt;
+    x86seg      pc_tr;             /* cpu_tr (was tr) */
+    uint32_t    pc_use32;
+    int         pc_stack32;
+    int         pc_cpl_override;
+    int         pc_cgate16;
+    int         pc_cgate32;
+    int         pc_trap;           /* cpu_trap (was trap) */
+    int         pc_smi_latched;
+    int         pc_smm_in_hlt;
+    int         pc_smi_block;
+    int         pc_cache_int_enabled;
+    int         pc_old_paging;
+    uint32_t    pc_x87_pc_off;
+    uint32_t    pc_x87_op_off;
+    uint16_t    pc_x87_pc_seg;
+    uint16_t    pc_x87_op_seg;
+    uint16_t    pc_mme[8];         /* the MMX registers' exponents, without softfloat */
+    uint32_t    pc_pccache;        /* the fetch cache (pccache, pccache2) */
+    uint8_t    *pc_pccache2;
+    void       *pc_link_from;      /* the block link the last block returned (386_dynarec.c) */
+    int         pc_index;          /* the processor's number: cpu_smp_current */
+    int         pc_ap_turn;        /* cpu_smp_ap_turn */
+    int         pc_turn_ints;      /* interrupts taken in the turn (386_dynarec.c) */
+    /* Beige (MTTCG phase 4b): what instructions keep between their steps
+       (the effective address and its segment, the ends of the block,
+       the I/O cycle an SMI trap restarts, the translation scratch, the
+       task-switch state...), per processor, under the old names */
+    uint32_t    pc_easeg;
+    int         pc_fpu_cycles;
+    int         pc_reset_deferred;
+    int         pc_reset_init;
+    uint32_t    pc_abrt_error;
+    int         pc_inrecomp;
+    int         pc_cpu_block_end;
+    int         pc_cpu_end_block_after_ins;
+    int         pc_rf_flag_no_clear;
+    int         pc_prefetch_prefixes;
+    int         pc_tempc;
+    int         pc_optype;
+    int         pc_timetolive;
+    uint32_t    pc_oldss;
+    uint8_t     pc_rep_op;
+    uint8_t     pc_is_smint;
+    int         pc_in_sys;
+    int         pc_smm_rsm_restart;
+    uint16_t    pc_io_port;
+    uint32_t    pc_io_val;
+    uint8_t     pc_io_cycle;
+    uint8_t     pc_io_cycle_smi;
+    uint32_t    pc_addr64;
+    uint32_t    pc_addr64_2;
+    uint32_t    pc_addr64a[8];
+    uint32_t    pc_addr64a_2[8];
+    uint32_t *  pc_eal_r;
+    uint32_t *  pc_eal_w;
+    int         pc_x86_int_sw_iopl_exempt;
+    uint64_t    pc_pae_pdpte[4];
+    int         pc_is_compare;
+    int         pc_cgate_task;
+    int         pc_intgatesize;
+    int         pc_task_ext;
+    int         pc_task_error_follows;
+    int         pc_task_eip_pending;
+    int         pc_cpu_alt_reset;
+    int         pc_codegen_flat_es;
+    int         pc_codegen_flat_ds;
+    int         pc_codegen_flat_ss;
+    int         pc_codegen_wide_ds;
+    int         pc_codegen_wide_ss;
+    int         pc_codegen_record_faulted;
+    uint8_t     pc_opcode;
+    uint8_t     pc_io_size;
+    uint8_t     pc_io_write;
+    int         pc_read_type;
+    int         pc_smm_io_restart;
+    uint32_t    pc_smm_io_restart_eip;
+    int         pc_prefetch_bytes;
+    uint16_t    pc_x87_ferr_store_unmasked;
+    int         pc_x87_ferr_store_was_es;
+    /* The TSC the processor runs on and the timer target its block links
+       check: the BSP's are the machine's (tsc, timer_target), an AP's its
+       own below (cpu_tsc, cpu_timer_target; MTTCG phase 4b) */
+    uint64_t   *pc_tscp;
+    uint64_t   *pc_timer_targetp;
+    uint64_t    pc_tsc_own;
+    uint64_t    pc_timer_target_own;
+    uint64_t    pc_tsc_offset;     /* an AP's TSC less the machine's (its own WRMSR 10h), added at each turn's start */
+    /* Beige (MTTCG phase 4b): a LOCK'd instruction's memory operand while
+       processors run at the same time (mem_atomic_*() in mem.c): the
+       instruction works on a copy of the aligned quadword holding it, put
+       back with one host compare-and-swap */
+    int              pc_atomic_rmw;   /* the operand goes through the copy */
+    int              pc_atomic_state; /* 0 nothing yet, 1 the copy taken, 2 given up */
+    int              pc_atomic_wr;    /* translated for writing */
+    uint32_t         pc_atomic_lin;   /* the quadword's linear address */
+    uint32_t         pc_atomic_phys;  /* and physical one */
+    uint64_t         pc_atomic_old;   /* its value as taken */
+    uint64_t         pc_atomic_cur;   /* and as the instruction left it */
+    uintptr_t       *pc_atomic_save_read;
+    uintptr_t       *pc_atomic_save_write;
+    struct page_t  **pc_atomic_save_page;
+    uint32_t         pc_atomic_op;    /* the handler a compiled hand-over runs (cpu_atomic_call()) */
+    /* The memory timings the interpreter charges (cpu_update_waitstates()):
+       they follow the processor's own cache switch (CR0.CD), so two
+       processors in different states must not share them */
+    int              pc_cycles_read;
+    int              pc_cycles_read_l;
+    int              pc_cycles_write;
+    int              pc_cycles_write_l;
+    int              pc_prefetch_cycles;
+    int              pc_prefetch_width;
+    int              pc_mem_prefetch_cycles;
 } cpu_state_t;
+
+#ifndef CPU_TLS /* beige.h's, for a file that includes this one first */
+#    ifdef __cplusplus
+#        define CPU_TLS thread_local
+#    else
+#        define CPU_TLS _Thread_local
+#    endif
+#endif
+
+/* Beige (MTTCG phase 4): every processor's state, in cpu_states[] (cpu.c).
+   cpu_cur, one per host thread, is the one that thread runs, and cpu_state
+   is *cpu_cur: every thread starts on the BSP's, so code on a thread that
+   runs no processor (the GUI's, which sets the machine up, the
+   automation's, the emulation thread itself) sees the BSP, and an AP's
+   thread sets its own (cpu_cur_set()) to its processor.
+
+   It is read in every function that touches cpu_state, so it must be cheap:
+   on 64-bit Windows with GCC it is one read of a TLS slot of the thread's
+   TEB reserved at startup (cpu_cur_reserve()), holding the processor's
+   offset in cpu_states[] (0, the BSP, in a thread that never set it). The
+   native TLS of MinGW is four dependent loads, which cost the interpreter
+   about 6%. Elsewhere it is a __thread pointer. The value is only set when
+   a thread starts running a processor: the compiler may keep it in a
+   register across a call.
+
+   Even so it cost every one-processor machine 4-7%. So the hot CPU code is
+   compiled twice (cpu_fx.c): the second copy, CPU_FX, has cpu_cur fixed at
+   the BSP's state, which is what the emulation thread always runs (in turns
+   on one thread an AP's state is swapped into it). */
+extern cpu_state_t cpu_states[];
+extern void        cpu_cur_reserve(void);
+extern void        cpu_cur_set(int n);
+#if defined(CPU_FX)
+#    define cpu_cur (&cpu_states[0])
+#elif defined(_WIN64) && defined(__GNUC__)
+#    define CPU_CUR_TEB_SLOT 63 /* TEB TlsSlots[63], at gs:0x1480 + 63 * 8 */
+static inline cpu_state_t *
+cpu_cur_get(void)
+{
+    uintptr_t off;
+
+    __asm__("movq %%gs:%c1, %0" : "=r"(off) : "i"(0x1480 + CPU_CUR_TEB_SLOT * 8));
+    return (cpu_state_t *) ((uint8_t *) cpu_states + off);
+}
+#    define cpu_cur (cpu_cur_get())
+#else
+extern CPU_TLS cpu_state_t *cpu_cur_tls;
+#    define cpu_cur cpu_cur_tls
+#endif
+/* Beige (MTTCG phase 4): the processor's state beyond the registers, in
+   cpu_state (above), under its old names; msr, dr, tr and trap are
+   cpu_msr, cpu_dr, cpu_tr and cpu_trap, those names being taken elsewhere. */
+#define fpu_state             cpu_state.pc_fpu
+#define cpu_sse               cpu_state.pc_sse
+#define cpu_msr               cpu_state.pc_msr
+#define cpu_dr                cpu_state.pc_dr
+#define _tr                   cpu_state.pc_tr_regs
+#define gdt                   cpu_state.pc_gdt
+#define ldt                   cpu_state.pc_ldt
+#define idt                   cpu_state.pc_idt
+#define cpu_tr                cpu_state.pc_tr
+#define use32                 cpu_state.pc_use32
+#define stack32               cpu_state.pc_stack32
+#define cpl_override          cpu_state.pc_cpl_override
+#define cgate16               cpu_state.pc_cgate16
+#define cgate32               cpu_state.pc_cgate32
+#define cpu_trap              cpu_state.pc_trap
+#define smi_latched           cpu_state.pc_smi_latched
+#define smm_in_hlt            cpu_state.pc_smm_in_hlt
+#define smi_block             cpu_state.pc_smi_block
+#define cpu_cache_int_enabled cpu_state.pc_cache_int_enabled
+#define cpu_cycles_read         cpu_state.pc_cycles_read
+#define cpu_cycles_read_l       cpu_state.pc_cycles_read_l
+#define cpu_cycles_write        cpu_state.pc_cycles_write
+#define cpu_cycles_write_l      cpu_state.pc_cycles_write_l
+#define cpu_prefetch_cycles     cpu_state.pc_prefetch_cycles
+#define cpu_prefetch_width      cpu_state.pc_prefetch_width
+#define cpu_mem_prefetch_cycles cpu_state.pc_mem_prefetch_cycles
+#define cpu_old_paging        cpu_state.pc_old_paging
+#define x87_pc_off            cpu_state.pc_x87_pc_off
+#define x87_op_off            cpu_state.pc_x87_op_off
+#define x87_pc_seg            cpu_state.pc_x87_pc_seg
+#define x87_op_seg            cpu_state.pc_x87_op_seg
+#define pccache               cpu_state.pc_pccache
+#define pccache2              cpu_state.pc_pccache2
+#define cpu_smp_current       cpu_state.pc_index
+#define cpu_smp_ap_turn       cpu_state.pc_ap_turn
+/* Beige (MTTCG phase 4b): the instructions' working state, per processor. */
+#define easeg                   cpu_state.pc_easeg
+#define fpu_cycles              cpu_state.pc_fpu_cycles
+#define reset_deferred          cpu_state.pc_reset_deferred
+#define reset_init              cpu_state.pc_reset_init
+#define abrt_error              cpu_state.pc_abrt_error
+#define inrecomp                cpu_state.pc_inrecomp
+#define cpu_block_end           cpu_state.pc_cpu_block_end
+#define cpu_end_block_after_ins cpu_state.pc_cpu_end_block_after_ins
+#define rf_flag_no_clear        cpu_state.pc_rf_flag_no_clear
+#define prefetch_prefixes       cpu_state.pc_prefetch_prefixes
+#define cpu_tempc               cpu_state.pc_tempc
+#define optype                  cpu_state.pc_optype
+#define timetolive              cpu_state.pc_timetolive
+#define oldss                   cpu_state.pc_oldss
+#define rep_op                  cpu_state.pc_rep_op
+#define is_smint                cpu_state.pc_is_smint
+#define in_sys                  cpu_state.pc_in_sys
+#define smm_rsm_restart         cpu_state.pc_smm_rsm_restart
+#define io_port                 cpu_state.pc_io_port
+#define io_val                  cpu_state.pc_io_val
+#define io_cycle                cpu_state.pc_io_cycle
+#define io_cycle_smi            cpu_state.pc_io_cycle_smi
+#define addr64                  cpu_state.pc_addr64
+#define addr64_2                cpu_state.pc_addr64_2
+#define addr64a                 cpu_state.pc_addr64a
+#define addr64a_2               cpu_state.pc_addr64a_2
+#define eal_r                   cpu_state.pc_eal_r
+#define eal_w                   cpu_state.pc_eal_w
+#define x86_int_sw_iopl_exempt  cpu_state.pc_x86_int_sw_iopl_exempt
+#define pae_pdpte               cpu_state.pc_pae_pdpte
+#define is_compare              cpu_state.pc_is_compare
+#define cgate_task              cpu_state.pc_cgate_task
+#define intgatesize             cpu_state.pc_intgatesize
+#define task_ext                cpu_state.pc_task_ext
+#define task_error_follows      cpu_state.pc_task_error_follows
+#define task_eip_pending        cpu_state.pc_task_eip_pending
+#define cpu_alt_reset           cpu_state.pc_cpu_alt_reset
+#define codegen_flat_es         cpu_state.pc_codegen_flat_es
+#define codegen_flat_ds         cpu_state.pc_codegen_flat_ds
+#define codegen_flat_ss         cpu_state.pc_codegen_flat_ss
+#define codegen_wide_ds         cpu_state.pc_codegen_wide_ds
+#define codegen_wide_ss         cpu_state.pc_codegen_wide_ss
+#define codegen_record_faulted  cpu_state.pc_codegen_record_faulted
+#define cpu_opcode              cpu_state.pc_opcode
+#define cpu_io_size             cpu_state.pc_io_size
+#define cpu_io_write            cpu_state.pc_io_write
+#define cpu_read_type           cpu_state.pc_read_type
+#define smm_io_restart          cpu_state.pc_smm_io_restart
+#define smm_io_restart_eip      cpu_state.pc_smm_io_restart_eip
+#define prefetch_bytes          cpu_state.pc_prefetch_bytes
+#define x87_ferr_store_unmasked cpu_state.pc_x87_ferr_store_unmasked
+#define x87_ferr_store_was_es   cpu_state.pc_x87_ferr_store_was_es
+#define cpu_tsc                 (*cpu_state.pc_tscp)
+#define cpu_timer_target        (*cpu_state.pc_timer_targetp)
+#define cpu_state (*cpu_cur)
+
+/* Beige (MTTCG phase 4): the 16-bit addressing forms by R/M -- the base and
+   index registers (regs[] numbers, 8 for none) and whether SS is the
+   default segment -- as numbers rather than pointers, which would be into
+   one processor's cpu_state (makemod1table()'s mod1add/mod1seg, kept for
+   the 8086-class cores, which run one processor). */
+static const uint8_t mod1_base[8]  = { 3, 3, 5, 5, 6, 7, 5, 3 }; /* BX BX BP BP SI DI BP BX */
+static const uint8_t mod1_index[8] = { 6, 7, 6, 7, 8, 8, 8, 8 }; /* SI DI SI DI -  -  -  -  */
+static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
+#define MOD1_REG(r) ((uint16_t) (((r) < 8) ? cpu_state.regs[(r)].w : 0))
+#define MOD1_EA(rm) (MOD1_REG(mod1_base[(rm)]) + MOD1_REG(mod1_index[(rm)]))
 
 #define in_smm   cpu_state._in_smm
 #define smi_line cpu_state._smi_line
@@ -619,8 +913,7 @@ COMPILE_TIME_ASSERT(sizeof(cpu_state_t) <= 128)
 #define cpu_mod cpu_state.rm_data.rm_mod_reg.mod
 #define cpu_reg cpu_state.rm_data.rm_mod_reg.reg
 
-/* Global variables. */
-extern cpu_state_t cpu_state;
+/* Global variables. cpu_state is above, with its type. */
 
 extern const cpu_family_t         cpu_families[];
 extern cpu_family_t              *cpu_f;
@@ -682,9 +975,6 @@ extern int hasfpu;
 
 extern uint32_t cpu_features;
 
-extern int smi_latched;
-extern int smm_in_hlt;
-extern int smi_block;
 /* Beige: called with cpu_smm_change_priv when SMM is entered or left, after
    SMRAM is remapped (in_smm says which); NULL unless a device arms it. */
 extern void (*cpu_smm_change_hook)(void *priv);
@@ -756,21 +1046,16 @@ cpu_update_64k_status(void)
 extern uint64_t cpu_CR4_mask;
 extern uint64_t cpu_CR4_ignore;
 extern uint64_t tsc;
-extern msr_t    msr;
 extern uint8_t  opcode;
-extern int      cpl_override;
 extern int      CPUID;
 extern uint64_t xt_cpu_multi;
 extern int      isa_cycles;
 extern int      cpu_inited;
 extern uint32_t oldds;
-extern uint32_t oldss;
 extern uint32_t olddslimit;
 extern uint32_t oldsslimit;
 extern uint32_t olddslimitw;
 extern uint32_t oldsslimitw;
-extern uint32_t pccache;
-extern uint8_t *pccache2;
 
 extern double   bus_timing;
 extern double   isa_timing;
@@ -787,8 +1072,6 @@ extern uint64_t star;
 
 #define cr0                  cpu_state.CR0.l
 #define msw                  cpu_state.CR0.w
-extern uint32_t dr[8];
-extern uint32_t _tr[8];
 
 /* Debug register operation (breakpoints, single-step DR6 status, RF) on the
    processors run by the 486 interpreter and the recompiler; the 386
@@ -827,10 +1110,6 @@ extern uint8_t cxpmr;
   _cs,_ds,_es,_ss are the segment structures
   CS,DS,ES,SS is the 16-bit data
   cs,ds,es,ss are defines to the bases*/
-extern x86seg gdt;
-extern x86seg ldt;
-extern x86seg idt;
-extern x86seg tr;
 extern x86seg _oldds;
 #define CS            cpu_state.seg_cs.seg
 #define DS            cpu_state.seg_ds.seg
@@ -847,19 +1126,11 @@ extern x86seg _oldds;
 
 #define ISA_CYCLES(x) (x * isa_cycles)
 
-extern int cpu_cycles_read;
-extern int cpu_cycles_read_l;
-extern int cpu_cycles_write;
-extern int cpu_cycles_write_l;
-extern int cpu_prefetch_cycles;
-extern int cpu_prefetch_width;
-extern int cpu_mem_prefetch_cycles;
 extern int cpu_rom_prefetch_cycles;
+extern cpu_state_t *cpu_smp_state_of(int n); /* processor n's state, wherever it is now (cpu_smp.c) */
 extern int cpu_waitstates;
 extern int io_waitstates;
 extern int reg_op_waitstates;
-extern int cpu_old_paging;
-extern int cpu_cache_int_enabled;
 extern int cpu_cache_ext_enabled;
 extern int cpu_isa_speed;
 extern int cpu_pci_speed;
@@ -895,7 +1166,6 @@ extern int timing_jmp_pm;
 extern int timing_jmp_pm_gate;
 extern int timing_misaligned;
 
-extern int      in_sys;
 extern int      unmask_a20_in_smm;
 extern int      cycles_main;
 extern uint32_t old_rammask;
@@ -904,7 +1174,6 @@ extern int pic_pending;
 extern int is_vpc;
 extern int soft_reset_mask;
 extern int alt_access;
-extern int cpu_end_block_after_ins;
 
 extern uint16_t cpu_fast_off_count;
 extern uint16_t cpu_fast_off_val;
@@ -980,7 +1249,6 @@ extern void x87_reset(void);
 #endif
 
 extern int  cpu_effective;
-extern int  cpu_alt_reset;
 extern void cpu_dynamic_switch(int new_cpu);
 
 extern void cpu_ven_reset(void);
@@ -1032,10 +1300,6 @@ typedef struct {
    afresh, and its readers take the low 11 bits. */
 #define X87_OP_NOT_EXECUTED 0x80000000
 
-extern uint32_t addr64;
-extern uint32_t addr64_2;
-extern uint32_t addr64a[8];
-extern uint32_t addr64a_2[8];
 
 extern int soft_reset_pci;
 
@@ -1101,7 +1365,6 @@ extern void cpu_gxm_smi_mem(uint32_t addr, int size, uint32_t val);
 extern void cpu_gxm_smi_pin_check(int was_enabled);
 extern int  cyrix_smi_enabled(void);
 
-extern int prefetch_prefixes;
 extern int cpu_use_exec;
 
 extern uint8_t  use_custom_nmi_vector;
@@ -1298,30 +1561,11 @@ extern void cpu_nmi_raise_core(int apic);
    APIC bus. */
 #define NMI_TAKEABLE() (nmi && nmi_enable && (nmi_mask || (nmi & 2)))
 
-extern MMX_REG  *MMP[8];
 
-/* Beige: the Streaming SIMD Extensions' registers (Pentium III): XMM0-7 and
-   MXCSR, 1F80h at RESET; INIT leaves them */
-typedef union {
-    uint64_t q[2];
-    uint32_t l[4];
-    int32_t  sl[4];
-    uint16_t w[8];
-    uint8_t  b[16];
-} XMM_REG;
 
-typedef struct {
-    XMM_REG  xmm[8];
-    uint32_t mxcsr;
-} cpu_sse_t;
-
-extern cpu_sse_t cpu_sse;
 extern void      cpu_sse_reset(void);
-extern uint16_t *MMEP[8];
 
-extern int  cpu_block_end;
 
-extern int  inrecomp;
 
 extern void mmx_init(void);
 extern void prefetch_flush(void);

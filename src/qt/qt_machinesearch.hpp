@@ -44,6 +44,7 @@ private:
     QLineEdit   *lineEditName;
     QComboBox   *comboBoxType;
     QComboBox   *comboBoxChipset;
+    QComboBox   *comboBoxProcessors;
     QComboBox   *comboBoxVideo;
     QComboBox   *comboBoxSound;
     QComboBox   *comboBoxNet;

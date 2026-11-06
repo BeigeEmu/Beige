@@ -77,6 +77,11 @@ enum {
     REG_VOLATILE = 1
 };
 
+/* Beige (MTTCG phase 4): cpu_state is the running processor's (*cpu_cur),
+   which has no constant address. The table points into the BSP's,
+   cpu_states[0], and ireg_p() turns that into the running one's field. */
+#undef cpu_state
+#define cpu_state cpu_states[0]
 struct
 {
     int   native_size;
@@ -207,6 +212,17 @@ struct
     [IREG_temp1d] = { REG_DOUBLE,        (void *) (48 + CODEGEN_TEMP_BASE),  REG_FP,      REG_VOLATILE },
     [IREG_temp2d] = { REG_DOUBLE,        (void *) (56 + CODEGEN_TEMP_BASE),  REG_FP,      REG_VOLATILE },
 };
+#undef cpu_state
+#define cpu_state (*cpu_cur)
+
+static inline void *
+ireg_p(int ireg)
+{
+    const uintptr_t p   = (uintptr_t) ireg_data[ireg].p;
+    const uintptr_t off = p - (uintptr_t) &cpu_states[0];
+
+    return (off < sizeof(cpu_state_t)) ? (void *) ((uint8_t *) cpu_cur + off) : (void *) p;
+}
 
 static const uint8_t native_requested_sizes[9][8] = 
 {
@@ -304,7 +320,7 @@ codegen_check_regs(void)
         if (ireg_data[i].is_volatile == REG_VOLATILE)
             continue;
 
-        if (ireg_data[i].p && ((uintptr_t)ireg_data[i].p - (uintptr_t)&cpu_state) >= sizeof(cpu_state)) {
+        if (ireg_p(i) && ((uintptr_t)ireg_p(i) - (uintptr_t)&cpu_state) >= sizeof(cpu_state)) {
             fatal("Register number %d outside cpu_state!\n", i);
         }
     }
@@ -390,10 +406,10 @@ codegen_reg_load(host_reg_set_t *reg_set, codeblock_t *block, int c, ir_reg_t ir
             if (ireg_data[IREG_GET_REG(ir_reg.reg)].type != REG_INTEGER)
                 fatal("codegen_reg_load - REG_WORD !REG_INTEGER\n");
 #endif
-            if ((uintptr_t) ireg_data[IREG_GET_REG(ir_reg.reg)].p < 256)
-                codegen_direct_read_16_stack(block, reg_set->reg_list[c].reg, (intptr_t) ireg_data[IREG_GET_REG(ir_reg.reg)].p);
+            if ((uintptr_t) ireg_p(IREG_GET_REG(ir_reg.reg)) < 256)
+                codegen_direct_read_16_stack(block, reg_set->reg_list[c].reg, (intptr_t) ireg_p(IREG_GET_REG(ir_reg.reg)));
             else
-                codegen_direct_read_16(block, reg_set->reg_list[c].reg, ireg_data[IREG_GET_REG(ir_reg.reg)].p);
+                codegen_direct_read_16(block, reg_set->reg_list[c].reg, ireg_p(IREG_GET_REG(ir_reg.reg)));
             break;
 
         case REG_DWORD:
@@ -401,10 +417,10 @@ codegen_reg_load(host_reg_set_t *reg_set, codeblock_t *block, int c, ir_reg_t ir
             if (ireg_data[IREG_GET_REG(ir_reg.reg)].type != REG_INTEGER)
                 fatal("codegen_reg_load - REG_DWORD !REG_INTEGER\n");
 #endif
-            if ((uintptr_t) ireg_data[IREG_GET_REG(ir_reg.reg)].p < 256)
-                codegen_direct_read_32_stack(block, reg_set->reg_list[c].reg, (intptr_t) ireg_data[IREG_GET_REG(ir_reg.reg)].p);
+            if ((uintptr_t) ireg_p(IREG_GET_REG(ir_reg.reg)) < 256)
+                codegen_direct_read_32_stack(block, reg_set->reg_list[c].reg, (intptr_t) ireg_p(IREG_GET_REG(ir_reg.reg)));
             else
-                codegen_direct_read_32(block, reg_set->reg_list[c].reg, ireg_data[IREG_GET_REG(ir_reg.reg)].p);
+                codegen_direct_read_32(block, reg_set->reg_list[c].reg, ireg_p(IREG_GET_REG(ir_reg.reg)));
             break;
 
         case REG_QWORD:
@@ -412,10 +428,10 @@ codegen_reg_load(host_reg_set_t *reg_set, codeblock_t *block, int c, ir_reg_t ir
             if (ireg_data[IREG_GET_REG(ir_reg.reg)].type != REG_FP)
                 fatal("codegen_reg_load - REG_QWORD !REG_FP\n");
 #endif
-            if ((uintptr_t) ireg_data[IREG_GET_REG(ir_reg.reg)].p < 256)
-                codegen_direct_read_64_stack(block, reg_set->reg_list[c].reg, (intptr_t) ireg_data[IREG_GET_REG(ir_reg.reg)].p);
+            if ((uintptr_t) ireg_p(IREG_GET_REG(ir_reg.reg)) < 256)
+                codegen_direct_read_64_stack(block, reg_set->reg_list[c].reg, (intptr_t) ireg_p(IREG_GET_REG(ir_reg.reg)));
             else
-                codegen_direct_read_64(block, reg_set->reg_list[c].reg, ireg_data[IREG_GET_REG(ir_reg.reg)].p);
+                codegen_direct_read_64(block, reg_set->reg_list[c].reg, ireg_p(IREG_GET_REG(ir_reg.reg)));
             break;
 
         case REG_POINTER:
@@ -423,10 +439,10 @@ codegen_reg_load(host_reg_set_t *reg_set, codeblock_t *block, int c, ir_reg_t ir
             if (ireg_data[IREG_GET_REG(ir_reg.reg)].type != REG_INTEGER)
                 fatal("codegen_reg_load - REG_POINTER !REG_INTEGER\n");
 #endif
-            if ((uintptr_t) ireg_data[IREG_GET_REG(ir_reg.reg)].p < 256)
-                codegen_direct_read_pointer_stack(block, reg_set->reg_list[c].reg, (intptr_t) ireg_data[IREG_GET_REG(ir_reg.reg)].p);
+            if ((uintptr_t) ireg_p(IREG_GET_REG(ir_reg.reg)) < 256)
+                codegen_direct_read_pointer_stack(block, reg_set->reg_list[c].reg, (intptr_t) ireg_p(IREG_GET_REG(ir_reg.reg)));
             else
-                codegen_direct_read_pointer(block, reg_set->reg_list[c].reg, ireg_data[IREG_GET_REG(ir_reg.reg)].p);
+                codegen_direct_read_pointer(block, reg_set->reg_list[c].reg, ireg_p(IREG_GET_REG(ir_reg.reg)));
             break;
 
         case REG_DOUBLE:
@@ -434,10 +450,10 @@ codegen_reg_load(host_reg_set_t *reg_set, codeblock_t *block, int c, ir_reg_t ir
             if (ireg_data[IREG_GET_REG(ir_reg.reg)].type != REG_FP)
                 fatal("codegen_reg_load - REG_DOUBLE !REG_FP\n");
 #endif
-            if ((uintptr_t) ireg_data[IREG_GET_REG(ir_reg.reg)].p < 256)
-                codegen_direct_read_double_stack(block, reg_set->reg_list[c].reg, (intptr_t) ireg_data[IREG_GET_REG(ir_reg.reg)].p);
+            if ((uintptr_t) ireg_p(IREG_GET_REG(ir_reg.reg)) < 256)
+                codegen_direct_read_double_stack(block, reg_set->reg_list[c].reg, (intptr_t) ireg_p(IREG_GET_REG(ir_reg.reg)));
             else
-                codegen_direct_read_double(block, reg_set->reg_list[c].reg, ireg_data[IREG_GET_REG(ir_reg.reg)].p);
+                codegen_direct_read_double(block, reg_set->reg_list[c].reg, ireg_p(IREG_GET_REG(ir_reg.reg)));
             break;
 
         case REG_FPU_ST_BYTE:
@@ -484,7 +500,7 @@ static void
 codegen_reg_writeback(host_reg_set_t *reg_set, codeblock_t *block, int c, int invalidate)
 {
     int   ir_reg = IREG_GET_REG(reg_set->regs[c].reg);
-    void *p      = ireg_data[ir_reg].p;
+    void *p      = ireg_p(ir_reg);
 
     if (!reg_version[ir_reg][reg_set->regs[c].version].refcount && ireg_data[ir_reg].is_volatile)
         return;
@@ -619,7 +635,7 @@ void
 codegen_reg_write_imm(codeblock_t *block, ir_reg_t ir_reg, uint32_t imm_data)
 {
     int   reg_idx = IREG_GET_REG(ir_reg.reg);
-    void *p       = ireg_data[reg_idx].p;
+    void *p       = ireg_p(reg_idx);
 
     switch (ireg_data[reg_idx].native_size) {
         case REG_BYTE:
@@ -683,8 +699,8 @@ ireg_mem_size(int ireg)
 static int
 ireg_mem_overlaps(int ireg_a, int ireg_b)
 {
-    uintptr_t a = (uintptr_t) ireg_data[ireg_a].p;
-    uintptr_t b = (uintptr_t) ireg_data[ireg_b].p;
+    uintptr_t a = (uintptr_t) ireg_p(ireg_a);
+    uintptr_t b = (uintptr_t) ireg_p(ireg_b);
 
     if (a < 256 || b < 256)
         return 0;
@@ -750,7 +766,7 @@ codegen_reg_defer_imm(codeblock_t *block, ir_reg_t ir_reg, uint32_t imm_data)
 {
     int ireg = IREG_GET_REG(ir_reg.reg);
 
-    if (ireg_data[ireg].is_volatile || ((uintptr_t) ireg_data[ireg].p < 256)) {
+    if (ireg_data[ireg].is_volatile || ((uintptr_t) ireg_p(ireg) < 256)) {
         codegen_reg_write_imm(block, ir_reg, imm_data);
         return;
     }
@@ -765,7 +781,7 @@ codegen_reg_defer_imm(codeblock_t *block, ir_reg_t ir_reg, uint32_t imm_data)
 static void
 lazy_store_host(codeblock_t *block, int ireg, int host_reg)
 {
-    void *p = ireg_data[ireg].p;
+    void *p = ireg_p(ireg);
 
     switch (ireg_data[ireg].native_size) {
         case REG_BYTE:
@@ -1147,7 +1163,7 @@ lazy_can_defer(const host_reg_set_t *reg_set, int c)
         case REG_WORD:
         case REG_DWORD:
         case REG_POINTER:
-            return (uintptr_t) ireg_data[ireg].p >= 256;
+            return (uintptr_t) ireg_p(ireg) >= 256;
         default:
             return 0;
     }

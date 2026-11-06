@@ -34,6 +34,7 @@
 
 extern "C" {
 #include "../cpu/cpu.h"
+#include "../cpu/cpu_smp.h"
 
 #include <beige/beige.h>
 #include <beige/config.h>
@@ -113,6 +114,23 @@ SettingsMachine::SettingsMachine(QWidget *parent)
        (cpu_smp.c). */
     ui->comboBoxProcessors->addItem(tr("1"), 1);
     ui->comboBoxProcessors->addItem(tr("2"), 2);
+    /* Beige (MTTCG): how the two run on the host (cpu_smp_mode). Modes 1
+       (separate threads in turns) and 2 (a barrier every period) are not
+       offered (owner, 2026-11-06): they stay for measurements, through
+       BEIGE_SMP_THREADS or the config, and a machine already set to one
+       shows it, so opening Settings does not change it. */
+    ui->comboBoxProcessorThreads->addItem(tr("CPUs on the same Host CPU Core (Slow)"), CPU_SMP_MODE_TURNS);
+    if (cpu_smp_mode == CPU_SMP_MODE_LOCKSTEP)
+        ui->comboBoxProcessorThreads->addItem(tr("Separate threads, in turns"), CPU_SMP_MODE_LOCKSTEP);
+    if (cpu_smp_mode == CPU_SMP_MODE_BARRIER)
+        ui->comboBoxProcessorThreads->addItem(tr("At the same time, barrier every period"), CPU_SMP_MODE_BARRIER);
+    ui->comboBoxProcessorThreads->addItem(tr("CPUs on Multiple Host Cores (80µs - Fast)"), CPU_SMP_MODE_CONCURRENT_4);
+    ui->comboBoxProcessorThreads->addItem(tr("CPUs on Multiple Host Cores (160µs - Faster)"), CPU_SMP_MODE_CONCURRENT_8);
+    {
+        const int idx = ui->comboBoxProcessorThreads->findData(cpu_smp_mode);
+        ui->comboBoxProcessorThreads->setCurrentIndex((idx >= 0) ? idx : 0);
+    }
+    connect(ui->comboBoxProcessors, &QComboBox::currentIndexChanged, this, [this](int) { updateProcessorThreads(); });
 
     auto *pitModeModel = ui->comboBoxPitMode->model();
     pitModeModel->insertRows(0, 3);
@@ -254,6 +272,7 @@ SettingsMachine::changed()
 
     temp = ui->comboBoxProcessors->isEnabled() ? ui->comboBoxProcessors->currentData().toInt() : 1;
     has_changed |= (cpu_smp_requested          != temp);
+    has_changed |= (cpu_smp_mode               != ui->comboBoxProcessorThreads->currentData().toInt());
 
     has_changed |= (pit_mode                   !=  ui->comboBoxPitMode->currentData().toInt());
 
@@ -325,6 +344,7 @@ SettingsMachine::save(int soft)
         cpu_waitstates = 0;
 
     cpu_smp_requested = ui->comboBoxProcessors->isEnabled() ? ui->comboBoxProcessors->currentData().toInt() : 1;
+    cpu_smp_mode      = ui->comboBoxProcessorThreads->currentData().toInt();
 
     pit_mode = ui->comboBoxPitMode->currentData().toInt();
 
@@ -530,6 +550,7 @@ SettingsMachine::on_comboBoxSpeed_currentIndexChanged(int index)
             ui->comboBoxProcessors->setCurrentIndex(0);
             ui->comboBoxProcessors->setEnabled(false);
         }
+        updateProcessorThreads();
 
         /* Beige: only the CPUs with the F00F erratum offer it. */
         ui->checkBoxPentiumF00F->setEnabled(cpu_family_has_f00f(cpuFamily, cpuId));
@@ -651,6 +672,17 @@ SettingsMachine::on_checkBoxDebugRegs486_stateChanged(int state)
 {
     ui->debugRegs486WarningIcon->setVisible(state == Qt::Checked);
     ui->debugRegs486WarningText->setVisible(state == Qt::Checked);
+}
+
+/* Beige (MTTCG): the processor threads mode means something only with two
+   processors; it keeps its choice while greyed out. */
+void
+SettingsMachine::updateProcessorThreads()
+{
+    const bool two = ui->comboBoxProcessors->isEnabled() && (ui->comboBoxProcessors->currentData().toInt() > 1);
+
+    ui->comboBoxProcessorThreads->setEnabled(two);
+    ui->labelProcessorThreads->setEnabled(two);
 }
 
 void

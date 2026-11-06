@@ -99,7 +99,10 @@ bql_unlock_scope(int *unused)
 #define BQL_SCOPE() \
     int bql_scope_ __attribute__((cleanup(bql_unlock_scope), unused)) = (bql_lock(), 0)
 
-static inline void
+/* Both forced inline: every block run not linked takes and lets go of the
+   code lock, and GCC kept them out of line in the large dispatch loop (a
+   call each, 1% of a one-processor machine's time). */
+__attribute__((always_inline)) static inline void
 codegen_lock_at(const char *file, int line)
 {
     if (!codegen_lock_depth++) {
@@ -111,7 +114,7 @@ codegen_lock_at(const char *file, int line)
 }
 #define codegen_lock() codegen_lock_at(__FILE__, __LINE__)
 
-static inline void
+__attribute__((always_inline)) static inline void
 codegen_unlock(void)
 {
     if (!--codegen_lock_depth && codegen_lock_owned)
@@ -132,6 +135,62 @@ codegen_unlock(void)
         static int code_rep_;                                                             \
         if (cpu_lock_in_turn && !codegen_lock_depth && !code_rep_)                        \
             cpu_lock_report(&code_rep_, "code lock not held: " what, __FILE__, __LINE__); \
+    } while (0)
+
+/* Beige (MTTCG phase 4b): with processors at the same time
+   (BEIGE_SMP_THREADS=2, cpu_atomic_active), a LOCK'd instruction, and XCHG
+   with memory, makes its operand atomic with a host compare-and-swap
+   (cpu_atomic_run()); one that cannot runs alone instead
+   (cpu_exclusive_begin()). codegen_in_block[n] is set while processor n runs
+   guest code without the code lock (a compiled block, or an interpreted
+   stretch); codegen_mutating counts who keeps the others out of that (code
+   lock holders, a processor running alone). */
+extern int              cpu_atomic_active;
+typedef struct {
+    int v;
+    int pad[15];
+} __attribute__((aligned(64))) codegen_mark_t; /* one cache line each */
+extern codegen_mark_t   codegen_in_block[];
+extern int              codegen_mutating;
+extern int              cpu_exclusive_begin(void);
+extern void             cpu_exclusive_end(int began);
+extern int              cpu_exclusive_drop(void);
+extern void             cpu_exclusive_retake(int held);
+
+static inline int
+cpu_atomic_opcode(uint8_t op, uint32_t fetchdat)
+{
+    switch (op) {
+        case 0xf0:
+            return 1;
+        case 0x86:
+        case 0x87:
+            return (fetchdat & 0xc0) != 0xc0;
+        case 0x26: case 0x2e: case 0x36: case 0x3e:
+        case 0x64: case 0x65: case 0x66: case 0x67:
+            /* one prefix before the LOCK or the XCHG */
+            return ((fetchdat & 0xff) == 0xf0) || (((fetchdat & 0xfe) == 0x86) && ((fetchdat & 0xc000) != 0xc000));
+        default:
+            return 0;
+    }
+}
+
+/* The instruction's operand made atomic with a host compare-and-swap, while
+   processors run at the same time (cpu_atomic_run(), 386_dynarec.c) */
+extern int cpu_atomic_run(int (*op)(uint32_t), uint32_t fetchdat);
+extern int cpu_atomic_op_index(int (*op)(uint32_t));
+extern int cpu_atomic_call(uint32_t fetchdat);
+typedef struct {
+    uint64_t runs, retries, plain;
+} __attribute__((aligned(64))) cpu_atomic_count_t;
+extern cpu_atomic_count_t cpu_atomic_count[]; /* per processor: no shared line */
+
+#define CPU_DISPATCH(handler, op, fetchdat)                                       \
+    do {                                                                          \
+        if (UNLIKELY(cpu_atomic_active) && cpu_atomic_opcode((uint8_t) (op), (fetchdat))) \
+            cpu_atomic_run((handler), (fetchdat));                                \
+        else                                                                      \
+            (handler)(fetchdat);                                                  \
     } while (0)
 
 #endif /*EMU_CPU_LOCK_H*/

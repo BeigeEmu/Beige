@@ -20,6 +20,12 @@
 #define BLOCK_MAX   0x3c0
 
 #define CODEGEN_BACKEND_HAS_MOV_IMM
+/* Beige (MTTCG phase 4b): calls re-pointed at the CPU core's fixed-address
+   copy or back (cpu_fx.c), at each codegen_reset(). */
+#define CODEGEN_BACKEND_HAS_FX
+void       codegen_backend_fx_update(void);
+void       codegen_backend_link_select(void);
+extern int codegen_fx_recording;
 /* The integer uops of the SETcc, BSWAP, BSF/BSR, CMPXCHG and multiply
    handlers: CMP_SET, TEST_SET, BSF, BSR, BSWAP, IMUL, IMUL_HI, IMUL_OV and
    MUL_HI. A backend without them leaves those instructions to the

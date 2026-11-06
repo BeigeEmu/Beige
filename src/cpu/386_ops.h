@@ -217,7 +217,7 @@ checkio(uint32_t port, int mask)
 {
     uint32_t t;
 
-    if (!(tr.access & 0x08)) {
+    if (!(cpu_tr.access & 0x08)) {
         if ((CPL) > (IOPL))
             return 1;
 
@@ -228,8 +228,8 @@ checkio(uint32_t port, int mask)
 
     addr64a_2[0] = addr64a_2[1] = 0x00000000;
 
-    do_mmut_rw(tr.base, 0x66, addr64a_2);
-    t            = readmemw_n(tr.base, 0x66, addr64a_2);
+    do_mmut_rw(cpu_tr.base, 0x66, addr64a_2);
+    t            = readmemw_n(cpu_tr.base, 0x66, addr64a_2);
 
     if (UNLIKELY(cpu_state.abrt)) {
         cpl_override = 0;
@@ -247,14 +247,14 @@ checkio(uint32_t port, int mask)
 
     mask <<= (port & 7);
     if (UNLIKELY(mask & 0xff00)) {
-        if (LIKELY(t < tr.limit)) {
-            do_mmut_rw(tr.base, t, addr64a_2);
-            mask &= readmemw_n(tr.base, t, addr64a_2);
+        if (LIKELY(t < cpu_tr.limit)) {
+            do_mmut_rw(cpu_tr.base, t, addr64a_2);
+            mask &= readmemw_n(cpu_tr.base, t, addr64a_2);
         }
     } else {
-        if (LIKELY(t <= tr.limit)) {
-            do_mmut_rb(tr.base, t, addr64a_2);
-            mask &= readmemb_n(tr.base, t, addr64a_2[0]);
+        if (LIKELY(t <= cpu_tr.limit)) {
+            do_mmut_rb(cpu_tr.base, t, addr64a_2);
+            mask &= readmemb_n(cpu_tr.base, t, addr64a_2[0]);
         }
     }
     cpl_override = 0;

@@ -41,13 +41,9 @@
 #    define CPU_BLOCK_END()
 #endif
 
-x86seg gdt;
-x86seg ldt;
-x86seg idt;
-x86seg tr;
-
-uint32_t dr[8];
-
+/* Beige (MTTCG phase 4b): the data is defined once; the second copy of the
+   CPU core (CPU_FX, cpu_fx.c) uses it. */
+#ifndef CPU_FX
 int cpu_debug_regs_486 = 0;
 
 /* One cache line, read as two words by the block-to-block transfer */
@@ -56,32 +52,18 @@ int cpu_debug_regs_486 = 0;
 int cpu_pentium_f00f = 0;
 int cpu_bus_hung     = 0;
 
-uint32_t use32;
-int      stack32;
 
-uint32_t *eal_r;
-uint32_t *eal_w;
 
 
 int alt_access;
-int cpl_override = 0;
 
 
-extern uint8_t *pccache2;
 
-extern int      optype;
-extern uint32_t pccache;
-extern int      ioapic_lint1_raise(void);
-
-int      in_sys            = 0;
 int      unmask_a20_in_smm = 0;
 uint32_t old_rammask       = 0xffffffff;
 
 int soft_reset_mask = 0;
 
-int smi_latched = 0;
-int smm_in_hlt  = 0;
-int smi_block   = 0;
 
 /* Beige: ACPI clock control, see cpu.h. */
 int      cpu_stpclk          = 0;
@@ -93,30 +75,21 @@ uint64_t cpu_stpclk_cycles   = 0;
 uint64_t cpu_throttle_cycles = 0;
 
 /* RSM restarted a HLT and a latched SMI is about to be entered. */
-static int smm_rsm_restart = 0;
 
 /* Beige: the Intel386 EX's I/O trap restart: the SMI came on this IN or OUT,
    which RSM re-executes when the handler put 0FFh in the restart slot. */
-static int      smm_io_restart     = 0;
-static uint32_t smm_io_restart_eip = 0;
 
 /* Beige: told when SMM is entered or left, after SMRAM is remapped (NULL
    unless a device arms it: the Intel386 EX's chip-select unit). */
 void (*cpu_smm_change_hook)(void *priv) = NULL;
 void  *cpu_smm_change_priv              = NULL;
 
-int prefetch_prefixes = 0;
-int rf_flag_no_clear = 0;
 
-int tempc;
-int optype;
 int inttype;
 int oddeven = 0;
-int timetolive;
 
 
 uint32_t oldds;
-uint32_t oldss;
 uint32_t olddslimit;
 uint32_t oldsslimit;
 uint32_t olddslimitw;
@@ -127,15 +100,7 @@ uint32_t backupregs[16];
 
 x86seg _oldds;
 
-uint8_t rep_op = 0x00;
-uint8_t is_smint = 0;
 
-uint16_t io_port = 0x0000;
-uint32_t io_val  = 0x00000000;
-uint8_t  io_size  = 1;
-uint8_t  io_write = 0;
-uint8_t  io_cycle     = 0;
-uint8_t  io_cycle_smi = 0;
 
 int opcode_has_modrm[256] = {
     1, 1, 1, 1,  0, 0, 0, 0,  1, 1, 1, 1,  0, 0, 0, 0, /*00*/
@@ -248,17 +213,16 @@ int lock_legal_f6[8]   = { 0, 0, 1, 1, 0, 0, 0, 0 };
 /* Also applies to FF */
 int lock_legal_fe[8]   = { 1, 1, 0, 0, 0, 0, 0, 0 };
 
-uint32_t addr64;
-uint32_t addr64_2;
-uint32_t addr64a[8];
-uint32_t addr64a_2[8];
 
 static pc_timer_t *cpu_fast_off_timer  = NULL;
 static double      cpu_fast_off_period = 0.0;
+#endif
 
-#define AMD_SYSCALL_EIP (msr.amd_star & 0xFFFFFFFF)
-#define AMD_SYSCALL_SB  ((msr.amd_star >> 32) & 0xFFFF)
-#define AMD_SYSRET_SB   ((msr.amd_star >> 48) & 0xFFFF)
+extern int ioapic_lint1_raise(void);
+
+#define AMD_SYSCALL_EIP (cpu_msr.amd_star & 0xFFFFFFFF)
+#define AMD_SYSCALL_SB  ((cpu_msr.amd_star >> 32) & 0xFFFF)
+#define AMD_SYSRET_SB   ((cpu_msr.amd_star >> 48) & 0xFFFF)
 
 /* These #define's and enum have been borrowed from Bochs. */
 /* SMM feature masks */
@@ -562,7 +526,6 @@ is_lock_legal(uint32_t fetchdat)
   Note that this is only used for 286 / 386 systems. It is disabled when the
   internal cache on 486+ CPUs is enabled.
 */
-static int prefetch_bytes = 0;
 
 void
 prefetch_run(int instr_cycles, int bytes, int modrm, int reads, int reads_l, int writes, int writes_l, int ea32)
@@ -599,23 +562,27 @@ prefetch_run(int instr_cycles, int bytes, int modrm, int reads, int reads_l, int
         }
     }
 
-    int pc = cpu_prefetch_cycles;
+    /* Beige: each read once. A loop that re-read them could run for ever if
+       they changed under it to a step of 0. */
+    const int pfc   = cpu_prefetch_cycles;
+    const int width = cpu_prefetch_width;
+    int       pc    = pfc;
     if (!(machine_has_bus(machine, MACHINE_BUS_MCA | MACHINE_BUS_MCA32)) &&
-        (cpu_prefetch_cycles == cpu_rom_prefetch_cycles) &&
-        (!is486 || !cpu_cache_int_enabled || (is_p6 && !(msr.mtrr_deftype & 0x800))))
-        pc *= cpu_prefetch_width;
+        (pfc == cpu_rom_prefetch_cycles) &&
+        (!is486 || !cpu_cache_int_enabled || (is_p6 && !(cpu_msr.mtrr_deftype & 0x800))))
+        pc *= width;
 
     /* Fill up prefetch queue */
-    while (prefetch_bytes < 0) {
-        prefetch_bytes += cpu_prefetch_width;
+    while ((prefetch_bytes < 0) && (width > 0)) {
+        prefetch_bytes += width;
         cycles -= pc;
     }
 
     /* Subtract cycles used for memory access by instruction */
     instr_cycles -= mem_cycles;
 
-    while (instr_cycles >= cpu_prefetch_cycles) {
-        prefetch_bytes += cpu_prefetch_width;
+    while ((pc > 0) && (instr_cycles >= pfc)) {
+        prefetch_bytes += width;
         instr_cycles -= pc;
     }
 
@@ -726,14 +693,14 @@ smram_save_state_p5(uint32_t *saved_state, int in_hlt)
     saved_state[SMRAM_FIELD_P5_CR0] = cr0;
     saved_state[SMRAM_FIELD_P5_CR3] = cr3;
     saved_state[SMRAM_FIELD_P5_CR4] = cr4;
-    saved_state[SMRAM_FIELD_P5_DR6] = dr[6];
-    saved_state[SMRAM_FIELD_P5_DR7] = dr[7];
+    saved_state[SMRAM_FIELD_P5_DR6] = cpu_dr[6];
+    saved_state[SMRAM_FIELD_P5_DR7] = cpu_dr[7];
 
     /* TR */
-    saved_state[SMRAM_FIELD_P5_TR_SELECTOR] = tr.seg;
-    saved_state[SMRAM_FIELD_P5_TR_BASE]     = tr.base;
-    saved_state[SMRAM_FIELD_P5_TR_LIMIT]    = tr.limit;
-    saved_state[SMRAM_FIELD_P5_TR_ACCESS]   = (tr.ar_high << 16) | (tr.access << 8);
+    saved_state[SMRAM_FIELD_P5_TR_SELECTOR] = cpu_tr.seg;
+    saved_state[SMRAM_FIELD_P5_TR_BASE]     = cpu_tr.base;
+    saved_state[SMRAM_FIELD_P5_TR_LIMIT]    = cpu_tr.limit;
+    saved_state[SMRAM_FIELD_P5_TR_ACCESS]   = (cpu_tr.ar_high << 16) | (cpu_tr.access << 8);
 
     /* LDTR */
     saved_state[SMRAM_FIELD_P5_LDTR_SELECTOR] = ldt.seg;
@@ -790,10 +757,10 @@ smram_save_state_p5(uint32_t *saved_state, int in_hlt)
     /* Am486/5x86 stuff */
     if (!is_pentium) {
         saved_state[SMRAM_FIELD_AM486_CR2] = cr2;
-        saved_state[SMRAM_FIELD_AM486_DR0] = dr[0];
-        saved_state[SMRAM_FIELD_AM486_DR1] = dr[1];
-        saved_state[SMRAM_FIELD_AM486_DR2] = dr[2];
-        saved_state[SMRAM_FIELD_AM486_DR3] = dr[3];
+        saved_state[SMRAM_FIELD_AM486_DR0] = cpu_dr[0];
+        saved_state[SMRAM_FIELD_AM486_DR1] = cpu_dr[1];
+        saved_state[SMRAM_FIELD_AM486_DR2] = cpu_dr[2];
+        saved_state[SMRAM_FIELD_AM486_DR3] = cpu_dr[3];
     }
 }
 
@@ -815,17 +782,17 @@ smram_restore_state_p5(uint32_t *saved_state)
     cr3   = saved_state[SMRAM_FIELD_P5_CR3];
     pae_load_pdptes(); /* used only with PAE paging */
     cr4   = saved_state[SMRAM_FIELD_P5_CR4];
-    dr[6] = saved_state[SMRAM_FIELD_P5_DR6];
-    dr[7] = saved_state[SMRAM_FIELD_P5_DR7];
+    cpu_dr[6] = saved_state[SMRAM_FIELD_P5_DR6];
+    cpu_dr[7] = saved_state[SMRAM_FIELD_P5_DR7];
     cpu_dr7_update();
 
     /* TR */
-    tr.seg     = saved_state[SMRAM_FIELD_P5_TR_SELECTOR];
-    tr.base    = saved_state[SMRAM_FIELD_P5_TR_BASE];
-    tr.limit   = saved_state[SMRAM_FIELD_P5_TR_LIMIT];
-    tr.access  = (saved_state[SMRAM_FIELD_P5_TR_ACCESS] >> 8) & 0xff;
-    tr.ar_high = (saved_state[SMRAM_FIELD_P5_TR_ACCESS] >> 16) & 0xff;
-    smm_seg_load(&tr);
+    cpu_tr.seg     = saved_state[SMRAM_FIELD_P5_TR_SELECTOR];
+    cpu_tr.base    = saved_state[SMRAM_FIELD_P5_TR_BASE];
+    cpu_tr.limit   = saved_state[SMRAM_FIELD_P5_TR_LIMIT];
+    cpu_tr.access  = (saved_state[SMRAM_FIELD_P5_TR_ACCESS] >> 8) & 0xff;
+    cpu_tr.ar_high = (saved_state[SMRAM_FIELD_P5_TR_ACCESS] >> 16) & 0xff;
+    smm_seg_load(&cpu_tr);
 
     /* LDTR */
     ldt.seg     = saved_state[SMRAM_FIELD_P5_LDTR_SELECTOR];
@@ -904,10 +871,10 @@ smram_restore_state_p5(uint32_t *saved_state)
     /* Am486/5x86 stuff */
     if (!is_pentium) {
         cr2   = saved_state[SMRAM_FIELD_AM486_CR2];
-        dr[0] = saved_state[SMRAM_FIELD_AM486_DR0];
-        dr[1] = saved_state[SMRAM_FIELD_AM486_DR1];
-        dr[2] = saved_state[SMRAM_FIELD_AM486_DR2];
-        dr[3] = saved_state[SMRAM_FIELD_AM486_DR3];
+        cpu_dr[0] = saved_state[SMRAM_FIELD_AM486_DR0];
+        cpu_dr[1] = saved_state[SMRAM_FIELD_AM486_DR1];
+        cpu_dr[2] = saved_state[SMRAM_FIELD_AM486_DR2];
+        cpu_dr[3] = saved_state[SMRAM_FIELD_AM486_DR3];
     }
 }
 
@@ -975,16 +942,16 @@ smram_save_state_p6(uint32_t *saved_state, int in_hlt)
     saved_state[SMRAM_FIELD_P6_CR0]  = cr0;
     saved_state[SMRAM_FIELD_P6_CR3]  = cr3;
     saved_state[SMRAM_FIELD_P6_CR4]  = cr4;
-    saved_state[SMRAM_FIELD_P6_DR6]  = dr[6];
-    saved_state[SMRAM_FIELD_P6_DR7]  = dr[7];
+    saved_state[SMRAM_FIELD_P6_DR6]  = cpu_dr[6];
+    saved_state[SMRAM_FIELD_P6_DR7]  = cpu_dr[7];
     saved_state[SMRAM_FIELD_P6_CPL]  = CPL;
     saved_state[SMRAM_FIELD_P6_A20M] = !mem_a20_state;
 
     /* TR */
-    saved_state[SMRAM_FIELD_P6_TR_SELECTOR]    = tr.seg;
-    saved_state[SMRAM_FIELD_P6_TR_BASE]        = tr.base;
-    saved_state[SMRAM_FIELD_P6_TR_LIMIT]       = tr.limit;
-    saved_state[SMRAM_FIELD_P6_TR_SELECTOR_AR] = (tr.ar_high << 24) | (tr.access << 16) | tr.seg;
+    saved_state[SMRAM_FIELD_P6_TR_SELECTOR]    = cpu_tr.seg;
+    saved_state[SMRAM_FIELD_P6_TR_BASE]        = cpu_tr.base;
+    saved_state[SMRAM_FIELD_P6_TR_LIMIT]       = cpu_tr.limit;
+    saved_state[SMRAM_FIELD_P6_TR_SELECTOR_AR] = (cpu_tr.ar_high << 24) | (cpu_tr.access << 16) | cpu_tr.seg;
 
     /* LDTR */
     saved_state[SMRAM_FIELD_P6_LDTR_SELECTOR]    = ldt.seg;
@@ -1057,17 +1024,17 @@ smram_restore_state_p6(uint32_t *saved_state)
     cr3   = saved_state[SMRAM_FIELD_P6_CR3];
     pae_load_pdptes(); /* used only with PAE paging */
     cr4   = saved_state[SMRAM_FIELD_P6_CR4];
-    dr[6] = saved_state[SMRAM_FIELD_P6_DR6];
-    dr[7] = saved_state[SMRAM_FIELD_P6_DR7];
+    cpu_dr[6] = saved_state[SMRAM_FIELD_P6_DR6];
+    cpu_dr[7] = saved_state[SMRAM_FIELD_P6_DR7];
     cpu_dr7_update();
 
     /* TR */
-    tr.seg     = saved_state[SMRAM_FIELD_P6_TR_SELECTOR];
-    tr.base    = saved_state[SMRAM_FIELD_P6_TR_BASE];
-    tr.limit   = saved_state[SMRAM_FIELD_P6_TR_LIMIT];
-    tr.access  = (saved_state[SMRAM_FIELD_P6_TR_SELECTOR_AR] >> 16) & 0xff;
-    tr.ar_high = (saved_state[SMRAM_FIELD_P6_TR_SELECTOR_AR] >> 24) & 0xff;
-    smm_seg_load(&tr);
+    cpu_tr.seg     = saved_state[SMRAM_FIELD_P6_TR_SELECTOR];
+    cpu_tr.base    = saved_state[SMRAM_FIELD_P6_TR_BASE];
+    cpu_tr.limit   = saved_state[SMRAM_FIELD_P6_TR_LIMIT];
+    cpu_tr.access  = (saved_state[SMRAM_FIELD_P6_TR_SELECTOR_AR] >> 16) & 0xff;
+    cpu_tr.ar_high = (saved_state[SMRAM_FIELD_P6_TR_SELECTOR_AR] >> 24) & 0xff;
+    smm_seg_load(&cpu_tr);
 
     /* LDTR */
     ldt.seg     = saved_state[SMRAM_FIELD_P6_LDTR_SELECTOR];
@@ -1173,14 +1140,14 @@ smram_save_state_amd_k(uint32_t *saved_state, int in_hlt)
     saved_state[SMRAM_FIELD_AMD_K_CR2] = cr2;
     saved_state[SMRAM_FIELD_AMD_K_CR3] = cr3;
     saved_state[SMRAM_FIELD_AMD_K_CR4] = cr4;
-    saved_state[SMRAM_FIELD_AMD_K_DR6] = dr[6];
-    saved_state[SMRAM_FIELD_AMD_K_DR7] = dr[7];
+    saved_state[SMRAM_FIELD_AMD_K_DR6] = cpu_dr[6];
+    saved_state[SMRAM_FIELD_AMD_K_DR7] = cpu_dr[7];
 
     /* TR */
-    saved_state[SMRAM_FIELD_AMD_K_TR_SELECTOR] = tr.seg;
-    saved_state[SMRAM_FIELD_AMD_K_TR_BASE]     = tr.base;
-    saved_state[SMRAM_FIELD_AMD_K_TR_LIMIT]    = tr.limit;
-    saved_state[SMRAM_FIELD_AMD_K_TR_ACCESS]   = (tr.ar_high << 16) | (tr.access << 8);
+    saved_state[SMRAM_FIELD_AMD_K_TR_SELECTOR] = cpu_tr.seg;
+    saved_state[SMRAM_FIELD_AMD_K_TR_BASE]     = cpu_tr.base;
+    saved_state[SMRAM_FIELD_AMD_K_TR_LIMIT]    = cpu_tr.limit;
+    saved_state[SMRAM_FIELD_AMD_K_TR_ACCESS]   = (cpu_tr.ar_high << 16) | (cpu_tr.access << 8);
 
     /* LDTR */
     saved_state[SMRAM_FIELD_AMD_K_LDTR_SELECTOR] = ldt.seg;
@@ -1253,17 +1220,17 @@ smram_restore_state_amd_k(uint32_t *saved_state)
     cr3   = saved_state[SMRAM_FIELD_AMD_K_CR3];
     pae_load_pdptes(); /* used only with PAE paging */
     cr4   = saved_state[SMRAM_FIELD_AMD_K_CR4];
-    dr[6] = saved_state[SMRAM_FIELD_AMD_K_DR6];
-    dr[7] = saved_state[SMRAM_FIELD_AMD_K_DR7];
+    cpu_dr[6] = saved_state[SMRAM_FIELD_AMD_K_DR6];
+    cpu_dr[7] = saved_state[SMRAM_FIELD_AMD_K_DR7];
     cpu_dr7_update();
 
     /* TR */
-    tr.seg     = saved_state[SMRAM_FIELD_AMD_K_TR_SELECTOR];
-    tr.base    = saved_state[SMRAM_FIELD_AMD_K_TR_BASE];
-    tr.limit   = saved_state[SMRAM_FIELD_AMD_K_TR_LIMIT];
-    tr.access  = (saved_state[SMRAM_FIELD_AMD_K_TR_ACCESS] >> 8) & 0xff;
-    tr.ar_high = (saved_state[SMRAM_FIELD_AMD_K_TR_ACCESS] >> 16) & 0xff;
-    smm_seg_load(&tr);
+    cpu_tr.seg     = saved_state[SMRAM_FIELD_AMD_K_TR_SELECTOR];
+    cpu_tr.base    = saved_state[SMRAM_FIELD_AMD_K_TR_BASE];
+    cpu_tr.limit   = saved_state[SMRAM_FIELD_AMD_K_TR_LIMIT];
+    cpu_tr.access  = (saved_state[SMRAM_FIELD_AMD_K_TR_ACCESS] >> 8) & 0xff;
+    cpu_tr.ar_high = (saved_state[SMRAM_FIELD_AMD_K_TR_ACCESS] >> 16) & 0xff;
+    smm_seg_load(&cpu_tr);
 
     /* LDTR */
     ldt.seg   = saved_state[SMRAM_FIELD_AMD_K_LDTR_SELECTOR];
@@ -1432,7 +1399,7 @@ smram_save_state_cyrix(uint32_t *saved_state, int in_hlt, uint8_t op, int is_rep
        handler told P would take it for a trapped cycle to repeat. */
     const int rep = io_cycle_smi && is_rep && (op >= 0x6c) && (op <= 0x6f);
 
-    saved_state[0] = dr[7];
+    saved_state[0] = cpu_dr[7];
     saved_state[1] = cpu_state.flags | (cpu_state.eflags << 16);
     saved_state[2] = cr0;
     /* Out of a HLT, CURRENT_IP and NEXT_IP both point past it (Cyrix SMM
@@ -1450,9 +1417,9 @@ smram_save_state_cyrix(uint32_t *saved_state, int in_hlt, uint8_t op, int is_rep
 
     /* The I/O cycle the SMI came in, as the bus saw it: size codes 01h, 03h
        and 0Fh, the data valid for a write alone. */
-    saved_state[7] = (((1 << io_size) - 1) << 16) | io_port;
+    saved_state[7] = (((1 << cpu_io_size) - 1) << 16) | io_port;
     saved_state[8] = io_val;
-    if (io_write)
+    if (cpu_io_write)
         saved_state[6] |= CYRIX_SMM_I;
     if (rep)
         saved_state[6] |= CYRIX_SMM_P;
@@ -1496,7 +1463,7 @@ smram_save_state_cyrix(uint32_t *saved_state, int in_hlt, uint8_t op, int is_rep
 static void
 smram_restore_state_cyrix(uint32_t *saved_state)
 {
-    dr[7]            = saved_state[0];
+    cpu_dr[7]            = saved_state[0];
     cpu_dr7_update();
     cpu_state.flags  = saved_state[1] & 0xffff;
     cpu_state.eflags = saved_state[1] >> 16;
@@ -1574,14 +1541,14 @@ enter_smm(int in_hlt)
                     cpu_state.seg_ss.seg, cpu_state.seg_ss.base, cpu_state.seg_ss.limit, cpu_state.seg_ss.limit_low,
                     cpu_state.seg_ss.limit_high, cpu_state.seg_ss.access, cpu_state.seg_ss.ar_high);
     x386_common_log("TR : seg = %04X, base = %08X, limit = %08X, limit_low = %08X, limit_high = %08X, access = %02X, ar_high = %02X\n",
-                    tr.seg, tr.base, tr.limit, tr.limit_low, tr.limit_high, tr.access, tr.ar_high);
+                    cpu_tr.seg, cpu_tr.base, cpu_tr.limit, cpu_tr.limit_low, cpu_tr.limit_high, cpu_tr.access, cpu_tr.ar_high);
     x386_common_log("LDT: seg = %04X, base = %08X, limit = %08X, limit_low = %08X, limit_high = %08X, access = %02X, ar_high = %02X\n",
                     ldt.seg, ldt.base, ldt.limit, ldt.limit_low, ldt.limit_high, ldt.access, ldt.ar_high);
     x386_common_log("GDT: seg = %04X, base = %08X, limit = %08X, limit_low = %08X, limit_high = %08X, access = %02X, ar_high = %02X\n",
                     gdt.seg, gdt.base, gdt.limit, gdt.limit_low, gdt.limit_high, gdt.access, gdt.ar_high);
     x386_common_log("IDT: seg = %04X, base = %08X, limit = %08X, limit_low = %08X, limit_high = %08X, access = %02X, ar_high = %02X\n",
                     idt.seg, idt.base, idt.limit, idt.limit_low, idt.limit_high, idt.access, idt.ar_high);
-    x386_common_log("CR0 = %08X, CR3 = %08X, CR4 = %08X, DR6 = %08X, DR7 = %08X\n", cr0, cr3, cr4, dr[6], dr[7]);
+    x386_common_log("CR0 = %08X, CR3 = %08X, CR4 = %08X, DR6 = %08X, DR7 = %08X\n", cr0, cr3, cr4, cpu_dr[6], cpu_dr[7]);
     x386_common_log("EIP = %08X, EFLAGS = %04X%04X\n", cpu_state.pc, cpu_state.eflags, cpu_state.flags);
     x386_common_log("EAX = %08X, EBX = %08X, ECX = %08X, EDX = %08X, ESI = %08X, EDI = %08X, ESP = %08X, EBP = %08X\n",
                     EAX, EBX, ECX, EDX, ESI, EDI, ESP, EBP);
@@ -1636,7 +1603,7 @@ enter_smm(int in_hlt)
 
     cr4 = 0;
 
-    dr[7] = 0x400;
+    cpu_dr[7] = 0x400;
     cpu_dr7_update();
 
     if (is_cxsmm) {
@@ -1942,14 +1909,14 @@ leave_smm(void)
                     cpu_state.seg_ss.seg, cpu_state.seg_ss.base, cpu_state.seg_ss.limit, cpu_state.seg_ss.limit_low,
                     cpu_state.seg_ss.limit_high, cpu_state.seg_ss.access, cpu_state.seg_ss.ar_high);
     x386_common_log("TR : seg = %04X, base = %08X, limit = %08X, limit_low = %08X, limit_high = %08X, access = %02X, ar_high = %02X\n",
-                    tr.seg, tr.base, tr.limit, tr.limit_low, tr.limit_high, tr.access, tr.ar_high);
+                    cpu_tr.seg, cpu_tr.base, cpu_tr.limit, cpu_tr.limit_low, cpu_tr.limit_high, cpu_tr.access, cpu_tr.ar_high);
     x386_common_log("LDT: seg = %04X, base = %08X, limit = %08X, limit_low = %08X, limit_high = %08X, access = %02X, ar_high = %02X\n",
                     ldt.seg, ldt.base, ldt.limit, ldt.limit_low, ldt.limit_high, ldt.access, ldt.ar_high);
     x386_common_log("GDT: seg = %04X, base = %08X, limit = %08X, limit_low = %08X, limit_high = %08X, access = %02X, ar_high = %02X\n",
                     gdt.seg, gdt.base, gdt.limit, gdt.limit_low, gdt.limit_high, gdt.access, gdt.ar_high);
     x386_common_log("IDT: seg = %04X, base = %08X, limit = %08X, limit_low = %08X, limit_high = %08X, access = %02X, ar_high = %02X\n",
                     idt.seg, idt.base, idt.limit, idt.limit_low, idt.limit_high, idt.access, idt.ar_high);
-    x386_common_log("CR0 = %08X, CR3 = %08X, CR4 = %08X, DR6 = %08X, DR7 = %08X\n", cr0, cr3, cr4, dr[6], dr[7]);
+    x386_common_log("CR0 = %08X, CR3 = %08X, CR4 = %08X, DR6 = %08X, DR7 = %08X\n", cr0, cr3, cr4, cpu_dr[6], cpu_dr[7]);
     x386_common_log("EIP = %08X, EFLAGS = %04X%04X\n", cpu_state.pc, cpu_state.eflags, cpu_state.flags);
     x386_common_log("EAX = %08X, EBX = %08X, ECX = %08X, EDX = %08X, ESI = %08X, EDI = %08X, ESP = %08X, EBP = %08X\n",
                     EAX, EBX, ECX, EDX, ESI, EDI, ESP, EBP);
@@ -1962,7 +1929,6 @@ leave_smm(void)
    Any other exception belongs to the code -- #UD from the ARPL Windows 9x
    uses as a V86 breakpoint, #DE, #BR -- and the block ends there for good,
    as it always did: discarding those recorded them afresh on every run. */
-int codegen_record_faulted;
 
 void
 x86_int(int num)
@@ -1972,7 +1938,7 @@ x86_int(int num)
     /* A fault did not retire the instruction being stepped. Drop its
        pending debug trap before entering the handler; a task switch may
        establish a new task-switch trap during delivery. */
-    trap = 0;
+    cpu_trap = 0;
 #ifdef USE_DYNAREC
     if (codegen_in_recompile && (num == 7))
         codegen_record_faulted = 1;
@@ -1983,7 +1949,7 @@ x86_int(int num)
     /* Entering the debug exception handler clears DR7.GD, so the handler
        can reach the debug registers */
     if (num == 1)
-        dr[7] &= ~0x2000;
+        cpu_dr[7] &= ~0x2000;
 
     if (msw & 1)
         cpu_use_exec ? pmodeint(num, 0) : pmodeint_2386(num, 0);
@@ -2026,7 +1992,6 @@ x86_int(int num)
 
 /* INT3 and INTO: software interrupts, but not IOPL-sensitive in V86 mode
    (only INT n is) */
-int x86_int_sw_iopl_exempt = 0;
 
 void
 x86_int_sw(int num)
@@ -2067,9 +2032,9 @@ x86_int_sw(int num)
     }
 
     if (cpu_use_exec && !cpu_debug_regs_486)
-        trap = 0;
+        cpu_trap = 0;
     else
-        trap &= ~1;
+        cpu_trap &= ~1;
     CPU_BLOCK_END();
 }
 
@@ -2110,9 +2075,9 @@ x86_int_sw_rm(int num)
 
     cycles -= timing_int_rm;
     if (cpu_use_exec && !cpu_debug_regs_486)
-        trap = 0;
+        cpu_trap = 0;
     else
-        trap &= ~1;
+        cpu_trap &= ~1;
     CPU_BLOCK_END();
 
     return 0;
@@ -2266,7 +2231,7 @@ cpu_386_flags_rebuild(void)
 void
 cpu_dr7_update(void)
 {
-    int armed = cpu_debug_regs_486 && is386 && (dr[7] & 0xff);
+    int armed = cpu_debug_regs_486 && is386 && (cpu_dr[7] & 0xff);
 
     if (armed && !cpu_dr_armed) {
         cpu_dr_armed = 1;
@@ -2286,19 +2251,19 @@ cpu_386_check_instruction_fault(void)
         return 0;
 
     /* Make sure breakpoints are enabled. */
-    if (!(dr[7] & 0xFF))
+    if (!(cpu_dr[7] & 0xFF))
         return 0;
 
     for (i = 0; i < 4; i++) {
-        int breakpoint_enabled = !!(dr[7] & (0x3 << (2 * i))) && !(dr[7] & (0x30000 << (4 * i)));
+        int breakpoint_enabled = !!(cpu_dr[7] & (0x3 << (2 * i))) && !(cpu_dr[7] & (0x30000 << (4 * i)));
         uint32_t translated_addr = 0xffffffff;
         if (!breakpoint_enabled)
             continue;
 
-        translated_addr = dr[i];
+        translated_addr = cpu_dr[i];
 
         if ((cs + cpu_state.pc) == (uint32_t)translated_addr) {
-            dr[6] |= (1 << i);
+            cpu_dr[6] |= (1 << i);
             fault = 1;
         }
     }
@@ -2321,7 +2286,7 @@ sysenter(UNUSED(uint32_t fetchdat))
         return cpu_state.abrt;
     }
 
-    if (!msr.sysenter_cs) { /* #GP only if the MSR is zero (Intel SDM 1999, SYSENTER/SYSEXIT) */
+    if (!cpu_msr.sysenter_cs) { /* #GP only if the MSR is zero (Intel SDM 1999, SYSENTER/SYSEXIT) */
 #ifdef ENABLE_386_COMMON_LOG
         x386_common_log("SYSENTER: CS MSR is zero");
 #endif
@@ -2333,8 +2298,8 @@ sysenter(UNUSED(uint32_t fetchdat))
     x386_common_log("SYSENTER started:\n");
     x386_common_log("    CS %04X/%i: b=%08X l=%08X (%08X-%08X) a=%02X%02X; EIP=%08X\n", cpu_state.seg_cs.seg, !!cpu_state.seg_cs.checked, cpu_state.seg_cs.base, cpu_state.seg_cs.limit, cpu_state.seg_cs.limit_low, cpu_state.seg_cs.limit_high, cpu_state.seg_cs.ar_high, cpu_state.seg_cs.access, cpu_state.pc);
     x386_common_log("    SS %04X/%i: b=%08X l=%08X (%08X-%08X) a=%02X%02X; ESP=%08X\n", cpu_state.seg_ss.seg, !!cpu_state.seg_ss.checked, cpu_state.seg_ss.base, cpu_state.seg_ss.limit, cpu_state.seg_ss.limit_low, cpu_state.seg_ss.limit_high, cpu_state.seg_ss.ar_high, cpu_state.seg_ss.access, ESP);
-    x386_common_log("    Misc.  : MSR (CS/ESP/EIP)=%04X/%08X/%08X pccache=%08X/%08X\n", msr.sysenter_cs, msr.sysenter_esp, msr.sysenter_eip, pccache, pccache2);
-    x386_common_log("             EFLAGS=%04X%04X/%i 32=%i/%i ECX=%08X EDX=%08X abrt=%02X\n", cpu_state.eflags, cpu_state.flags, !!trap, !!use32, !!stack32, ECX, EDX, cpu_state.abrt);
+    x386_common_log("    Misc.  : MSR (CS/ESP/EIP)=%04X/%08X/%08X pccache=%08X/%08X\n", cpu_msr.sysenter_cs, cpu_msr.sysenter_esp, cpu_msr.sysenter_eip, pccache, pccache2);
+    x386_common_log("             EFLAGS=%04X%04X/%i 32=%i/%i ECX=%08X EDX=%08X abrt=%02X\n", cpu_state.eflags, cpu_state.flags, !!cpu_trap, !!use32, !!stack32, ECX, EDX, cpu_state.abrt);
 #endif
 
     /* Set VM, RF, and IF to 0. */
@@ -2343,10 +2308,10 @@ sysenter(UNUSED(uint32_t fetchdat))
 
     oldcs = CS;
     cpu_state.oldpc = cpu_state.pc;
-    ESP             = msr.sysenter_esp;
-    cpu_state.pc    = msr.sysenter_eip;
+    ESP             = cpu_msr.sysenter_esp;
+    cpu_state.pc    = cpu_msr.sysenter_eip;
 
-    cpu_state.seg_cs.seg        = (msr.sysenter_cs & 0xfffc);
+    cpu_state.seg_cs.seg        = (cpu_msr.sysenter_cs & 0xfffc);
     cpu_state.seg_cs.base       = 0;
     cpu_state.seg_cs.limit_low  = 0;
     cpu_state.seg_cs.limit      = 0xffffffff;
@@ -2356,7 +2321,7 @@ sysenter(UNUSED(uint32_t fetchdat))
     cpu_state.seg_cs.checked    = 1;
     oldcpl                      = 0;
 
-    cpu_state.seg_ss.seg        = ((msr.sysenter_cs + 8) & 0xfffc);
+    cpu_state.seg_ss.seg        = ((cpu_msr.sysenter_cs + 8) & 0xfffc);
     cpu_state.seg_ss.base       = 0;
     cpu_state.seg_ss.limit_low  = 0;
     cpu_state.seg_ss.limit      = 0xffffffff;
@@ -2379,8 +2344,8 @@ sysenter(UNUSED(uint32_t fetchdat))
     x386_common_log("SYSENTER completed:\n");
     x386_common_log("    CS %04X/%i: b=%08X l=%08X (%08X-%08X) a=%02X%02X; EIP=%08X\n", cpu_state.seg_cs.seg, !!cpu_state.seg_cs.checked, cpu_state.seg_cs.base, cpu_state.seg_cs.limit, cpu_state.seg_cs.limit_low, cpu_state.seg_cs.limit_high, cpu_state.seg_cs.ar_high, cpu_state.seg_cs.access, cpu_state.pc);
     x386_common_log("    SS %04X/%i: b=%08X l=%08X (%08X-%08X) a=%02X%02X; ESP=%08X\n", cpu_state.seg_ss.seg, !!cpu_state.seg_ss.checked, cpu_state.seg_ss.base, cpu_state.seg_ss.limit, cpu_state.seg_ss.limit_low, cpu_state.seg_ss.limit_high, cpu_state.seg_ss.ar_high, cpu_state.seg_ss.access, ESP);
-    x386_common_log("    Misc.  : MSR (CS/ESP/EIP)=%04X/%08X/%08X pccache=%08X/%08X\n", msr.sysenter_cs, msr.sysenter_esp, msr.sysenter_eip, pccache, pccache2);
-    x386_common_log("             EFLAGS=%04X%04X/%i 32=%i/%i ECX=%08X EDX=%08X abrt=%02X\n", cpu_state.eflags, cpu_state.flags, !!trap, !!use32, !!stack32, ECX, EDX, cpu_state.abrt);
+    x386_common_log("    Misc.  : MSR (CS/ESP/EIP)=%04X/%08X/%08X pccache=%08X/%08X\n", cpu_msr.sysenter_cs, cpu_msr.sysenter_esp, cpu_msr.sysenter_eip, pccache, pccache2);
+    x386_common_log("             EFLAGS=%04X%04X/%i 32=%i/%i ECX=%08X EDX=%08X abrt=%02X\n", cpu_state.eflags, cpu_state.flags, !!cpu_trap, !!use32, !!stack32, ECX, EDX, cpu_state.abrt);
 #endif
 
     return 1;
@@ -2393,7 +2358,7 @@ sysexit(UNUSED(uint32_t fetchdat))
     x386_common_log("SYSEXIT called\n");
 #endif
 
-    if (!msr.sysenter_cs) { /* #GP only if the MSR is zero (Intel SDM 1999, SYSENTER/SYSEXIT) */
+    if (!cpu_msr.sysenter_cs) { /* #GP only if the MSR is zero (Intel SDM 1999, SYSENTER/SYSEXIT) */
 #ifdef ENABLE_386_COMMON_LOG
         x386_common_log("SYSEXIT: CS MSR is zero");
 #endif
@@ -2421,8 +2386,8 @@ sysexit(UNUSED(uint32_t fetchdat))
     x386_common_log("SYSEXIT start:\n");
     x386_common_log("    CS %04X/%i: b=%08X l=%08X (%08X-%08X) a=%02X%02X; EIP=%08X\n", cpu_state.seg_cs.seg, !!cpu_state.seg_cs.checked, cpu_state.seg_cs.base, cpu_state.seg_cs.limit, cpu_state.seg_cs.limit_low, cpu_state.seg_cs.limit_high, cpu_state.seg_cs.ar_high, cpu_state.seg_cs.access, cpu_state.pc);
     x386_common_log("    SS %04X/%i: b=%08X l=%08X (%08X-%08X) a=%02X%02X; ESP=%08X\n", cpu_state.seg_ss.seg, !!cpu_state.seg_ss.checked, cpu_state.seg_ss.base, cpu_state.seg_ss.limit, cpu_state.seg_ss.limit_low, cpu_state.seg_ss.limit_high, cpu_state.seg_ss.ar_high, cpu_state.seg_ss.access, ESP);
-    x386_common_log("    Misc.  : MSR (CS/ESP/EIP)=%04X/%08X/%08X pccache=%08X/%08X\n", msr.sysenter_cs, msr.sysenter_esp, msr.sysenter_eip, pccache, pccache2);
-    x386_common_log("             EFLAGS=%04X%04X/%i 32=%i/%i ECX=%08X EDX=%08X abrt=%02X\n", cpu_state.eflags, cpu_state.flags, !!trap, !!use32, !!stack32, ECX, EDX, cpu_state.abrt);
+    x386_common_log("    Misc.  : MSR (CS/ESP/EIP)=%04X/%08X/%08X pccache=%08X/%08X\n", cpu_msr.sysenter_cs, cpu_msr.sysenter_esp, cpu_msr.sysenter_eip, pccache, pccache2);
+    x386_common_log("             EFLAGS=%04X%04X/%i 32=%i/%i ECX=%08X EDX=%08X abrt=%02X\n", cpu_state.eflags, cpu_state.flags, !!cpu_trap, !!use32, !!stack32, ECX, EDX, cpu_state.abrt);
 #endif
 
     oldcs = CS;
@@ -2430,7 +2395,7 @@ sysexit(UNUSED(uint32_t fetchdat))
     ESP             = ECX;
     cpu_state.pc    = EDX;
 
-    cpu_state.seg_cs.seg        = (((msr.sysenter_cs + 16) & 0xfffc) | 3);
+    cpu_state.seg_cs.seg        = (((cpu_msr.sysenter_cs + 16) & 0xfffc) | 3);
     cpu_state.seg_cs.base       = 0;
     cpu_state.seg_cs.limit_low  = 0;
     cpu_state.seg_cs.limit      = 0xffffffff;
@@ -2441,7 +2406,7 @@ sysexit(UNUSED(uint32_t fetchdat))
     oldcpl                      = 3;
 
     cpu_cur_status |= CPU_STATUS_NOT64K;
-    cpu_state.seg_ss.seg        = (((msr.sysenter_cs + 24) & 0xfffc) | 3);
+    cpu_state.seg_ss.seg        = (((cpu_msr.sysenter_cs + 24) & 0xfffc) | 3);
     cpu_state.seg_ss.base       = 0;
     cpu_state.seg_ss.limit_low  = 0;
     cpu_state.seg_ss.limit      = 0xffffffff;
@@ -2465,8 +2430,8 @@ sysexit(UNUSED(uint32_t fetchdat))
     x386_common_log("SYSEXIT completed:\n");
     x386_common_log("    CS %04X/%i: b=%08X l=%08X (%08X-%08X) a=%02X%02X; EIP=%08X\n", cpu_state.seg_cs.seg, !!cpu_state.seg_cs.checked, cpu_state.seg_cs.base, cpu_state.seg_cs.limit, cpu_state.seg_cs.limit_low, cpu_state.seg_cs.limit_high, cpu_state.seg_cs.ar_high, cpu_state.seg_cs.access, cpu_state.pc);
     x386_common_log("    SS %04X/%i: b=%08X l=%08X (%08X-%08X) a=%02X%02X; ESP=%08X\n", cpu_state.seg_ss.seg, !!cpu_state.seg_ss.checked, cpu_state.seg_ss.base, cpu_state.seg_ss.limit, cpu_state.seg_ss.limit_low, cpu_state.seg_ss.limit_high, cpu_state.seg_ss.ar_high, cpu_state.seg_ss.access, ESP);
-    x386_common_log("    Misc.  : MSR (CS/ESP/EIP)=%04X/%08X/%08X pccache=%08X/%08X\n", msr.sysenter_cs, msr.sysenter_esp, msr.sysenter_eip, pccache, pccache2);
-    x386_common_log("             EFLAGS=%04X%04X/%i 32=%i/%i ECX=%08X EDX=%08X abrt=%02X\n", cpu_state.eflags, cpu_state.flags, !!trap, !!use32, !!stack32, ECX, EDX, cpu_state.abrt);
+    x386_common_log("    Misc.  : MSR (CS/ESP/EIP)=%04X/%08X/%08X pccache=%08X/%08X\n", cpu_msr.sysenter_cs, cpu_msr.sysenter_esp, cpu_msr.sysenter_eip, pccache, pccache2);
+    x386_common_log("             EFLAGS=%04X%04X/%i 32=%i/%i ECX=%08X EDX=%08X abrt=%02X\n", cpu_state.eflags, cpu_state.flags, !!cpu_trap, !!use32, !!stack32, ECX, EDX, cpu_state.abrt);
 #endif
 
     return 1;
@@ -2582,6 +2547,7 @@ sysret(UNUSED(uint32_t fetchdat))
     return 1;
 }
 
+#ifndef CPU_FX /* the timer above is the slot copy's alone */
 void
 cpu_register_fast_off_handler(void *timer)
 {
@@ -2610,6 +2576,7 @@ cpu_fast_off_reset(void)
     cpu_fast_off_period = 0.0;
     cpu_fast_off_advance();
 }
+#endif
 
 void
 cpu_smi_raise_direct(void)

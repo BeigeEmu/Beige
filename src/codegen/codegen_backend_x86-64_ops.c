@@ -2,6 +2,7 @@
 
 #    include <stdint.h>
 #    include <inttypes.h>
+#    include <string.h>
 #    include <beige/beige.h>
 #    include "cpu.h"
 #    include <beige/mem.h>
@@ -13,6 +14,7 @@
 #    include "codegen_backend_x86-64_defs.h"
 #    include "codegen_backend_x86-64_ops.h"
 #    include "codegen_backend_x86-64_ops_helpers.h"
+#    include "cpu_fx.h"
 
 #    define RM_OP_ADD 0x00
 #    define RM_OP_OR  0x08
@@ -35,12 +37,30 @@ codegen_alloc(codeblock_t *block, int size)
     codegen_alloc_bytes(block, size);
 }
 
+/* Beige (MTTCG phase 4b): the calls in the routines codegen_backend_init()
+   builds once, shared by every block: re-pointed at the CPU core's CPU_FX
+   copy or back at each hard reset (codegen_backend_fx_update(), cpu_fx.c).
+   A block's own calls are mapped as it is compiled. */
+#    define CODEGEN_FX_SITES 512
+static struct {
+    uint8_t  *at;
+    uintptr_t func;
+    int       far;
+} codegen_fx_sites[CODEGEN_FX_SITES];
+static int codegen_fx_nsites;
+int        codegen_fx_recording;
+
 static inline void
 call(codeblock_t *block, uintptr_t func)
 {
-    intptr_t diff;
+    const uintptr_t orig = func;
+    intptr_t        diff;
+    uint8_t        *at;
+    int             far = 0;
 
+    func = (uintptr_t) cpu_fx_call_target((void *) func);
     codegen_alloc_bytes(block, 5);
+    at   = &block_write_data[block_pos];
     diff = (intptr_t) (func - (uintptr_t) &block_write_data[block_pos + 5]);
 
     if (diff >= -0x80000000LL && diff < 0x7fffffffLL) {
@@ -48,10 +68,50 @@ call(codeblock_t *block, uintptr_t func)
         codegen_addlong(block, (uint32_t) diff);
     } else {
         codegen_alloc_bytes(block, 13);
+        at  = &block_write_data[block_pos];
+        far = 1;
         codegen_addbyte2(block, 0x49, 0xb9); /*MOV R9, func*/
         codegen_addquad(block, func);
         codegen_addbyte3(block, 0x41, 0xff, 0xd1); /*CALL R9*/
     }
+    if (codegen_fx_recording) {
+        if (codegen_fx_nsites >= CODEGEN_FX_SITES)
+            fatal("codegen: too many calls in the shared routines\n");
+        codegen_fx_sites[codegen_fx_nsites].at   = at;
+        codegen_fx_sites[codegen_fx_nsites].func = orig;
+        codegen_fx_sites[codegen_fx_nsites].far  = far;
+        codegen_fx_nsites++;
+    }
+}
+
+/* At each hard reset (codegen_reset(): no block is left, no processor runs
+   guest code): whether blocks call the CPU_FX copy, and the shared routines'
+   calls re-pointed to match. */
+void
+codegen_backend_fx_update(void)
+{
+    const int want = cpu_fx_blocks_wanted();
+
+    if (want == cpu_fx_blocks)
+        return;
+    cpu_fx_blocks = want;
+    for (int i = 0; i < codegen_fx_nsites; i++) {
+        uint8_t        *at     = codegen_fx_sites[i].at;
+        const uintptr_t target = (uintptr_t) cpu_fx_call_target((void *) codegen_fx_sites[i].func);
+
+        if (codegen_fx_sites[i].far)
+            memcpy(at + 2, &target, sizeof(target));
+        else {
+            const intptr_t diff = (intptr_t) (target - (uintptr_t) (at + 5));
+            const int32_t  rel  = (int32_t) diff;
+
+            if ((intptr_t) rel != diff)
+                fatal("codegen: a shared routine's call is out of reach of %p\n", (void *) target);
+            memcpy(at + 1, &rel, sizeof(rel));
+        }
+    }
+    pclog("CPU_FX: compiled code calls the %s copy of the CPU core (%i shared calls)\n",
+          cpu_fx_blocks ? "fixed-address" : "per-thread", codegen_fx_nsites);
 }
 
 static inline void

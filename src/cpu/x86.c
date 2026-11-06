@@ -69,16 +69,13 @@ int nmi_auto_clear = 0;
 int soft_reset_pci = 0;
 
 /* Is the TRAP flag on? */
-int trap = 0;
 
 /* The current effective address's segment. */
-uint32_t easeg;
 
 /* This is for the OPTI 283 special reset handling mode. */
 int reset_on_hlt;
 int hlt_reset_pending;
 
-int fpu_cycles = 0;
 
 int in_lock = 0;
 
@@ -131,7 +128,7 @@ dumpregs(int force)
         x86_log("GDT : base=%06X limit=%04X\n", gdt.base, gdt.limit);
         x86_log("LDT : base=%06X limit=%04X\n", ldt.base, ldt.limit);
         x86_log("IDT : base=%06X limit=%04X\n", idt.base, idt.limit);
-        x86_log("TR  : base=%06X limit=%04X\n", tr.base, tr.limit);
+        x86_log("TR  : base=%06X limit=%04X\n", cpu_tr.base, cpu_tr.limit);
         x86_log("386 in %s mode: %i-bit data, %-i-bit stack\n",
                 (msw & 1) ? ((cpu_state.eflags & VM_FLAG) ? "V86" : "protected") : "real",
                 (use32) ? 32 : 16, (stack32) ? 32 : 16);
@@ -242,12 +239,10 @@ extern void lapic_index_board_reset(uint8_t index);
 /* A soft reset on a processor with an INIT pin: what INIT keeps rather
    than what RESET sets (Pentium Vol. 3, Table 16-1; 16.2: the INIT pin
    resets "without altering the FPU state"). */
-static int reset_init;
 
 /* Common reset function. */
 /* 1 soft, 2 hard: a reset raised inside a recompiled block, done once the
    block has returned (x86_reset_deferred) */
-static int reset_deferred;
 
 static void
 reset_common(int hard)
@@ -321,7 +316,7 @@ reset_common(int hard)
     cpu_cur_status = 0;
     stack32        = 0;
     if (!reset_init)
-        msr.fcr    = (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 19) | (1 << 21);
+        cpu_msr.fcr    = (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 19) | (1 << 21);
     msw            = 0;
     new_ne         = 0;
     fpu_ignne      = 0;
@@ -376,9 +371,9 @@ reset_common(int hard)
     cgate32          = 0;
     if (is386 && (cpu_debug_regs_486 || !is486)) {
         for (uint8_t i = 0; i < 4; i++)
-            dr[i] = 0x00000000;
-        dr[6] = is586 ? 0xffff0ff0 : 0xffff1ff0;
-        dr[7] = 0x00000400;
+            cpu_dr[i] = 0x00000000;
+        cpu_dr[6] = is586 ? 0xffff0ff0 : 0xffff1ff0;
+        cpu_dr[7] = 0x00000400;
     }
     /* The Pentium's RESET and INIT columns alike: CR2 and CR3 0, DR0-3 0,
        DR6 FFFF0FF0h, DR7 400h (Vol. 3, Table 16-1). */
@@ -386,9 +381,9 @@ reset_common(int hard)
         cr2 = 0;
         cr3 = 0;
         for (uint8_t i = 0; i < 4; i++)
-            dr[i] = 0x00000000;
-        dr[6] = 0xffff0ff0;
-        dr[7] = 0x00000400;
+            cpu_dr[i] = 0x00000000;
+        cpu_dr[6] = 0xffff0ff0;
+        cpu_dr[7] = 0x00000400;
     }
     cpu_dr7_update();
     if (is286) {
@@ -406,7 +401,7 @@ reset_common(int hard)
     }
     idt.base        = 0;
     cpu_state.flags = 2;
-    trap            = 0;
+    cpu_trap            = 0;
 
     idt.limit = is386 ? 0x03ff : 0xffff;
     if (is586) {
@@ -418,9 +413,9 @@ reset_common(int hard)
         ldt.seg   = 0;
         ldt.base  = 0;
         ldt.limit = 0xffff;
-        tr.seg    = 0;
-        tr.base   = 0;
-        tr.limit  = 0xffff;
+        cpu_tr.seg    = 0;
+        cpu_tr.base   = 0;
+        cpu_tr.limit  = 0xffff;
     }
     if (is386 || hard)
         EAX = EBX = ECX = EDX = ESI = EDI = EBP = ESP = 0;
@@ -550,7 +545,11 @@ softresetx86(void)
 void
 hardresetx86(void)
 {
-    /* Beige: how many processors this time (cpu_smp.c). */
+    /* Beige: how many processors this time (cpu_smp.c), once the APs'
+       queued turns are over (386_dynarec.c). */
+#ifdef USE_DYNAREC
+    cpu_smp_threads_drain();
+#endif
     cpu_smp_close();
     cpu_smp_config();
 

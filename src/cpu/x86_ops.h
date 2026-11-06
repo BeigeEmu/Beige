@@ -189,6 +189,25 @@ extern const OpFn dynarec_ops_fpu_686_db_a32[256];
 extern const OpFn dynarec_ops_fpu_686_df_a16[256];
 extern const OpFn dynarec_ops_fpu_686_df_a32[256];
 
+/* Beige: defined (x87_ops.h) though cpu_set() points at the interpreter's
+   Cyrix tables; declared for cpu_fx.c. */
+extern const OpFn dynarec_ops_sf_fpu_cyrix_d9_a16[256];
+extern const OpFn dynarec_ops_sf_fpu_cyrix_d9_a32[256];
+extern const OpFn dynarec_ops_sf_fpu_cyrix_dd_a16[256];
+extern const OpFn dynarec_ops_sf_fpu_cyrix_dd_a32[256];
+extern const OpFn dynarec_ops_sf_fpu_cyrix_686_db_a16[256];
+extern const OpFn dynarec_ops_sf_fpu_cyrix_686_db_a32[256];
+extern const OpFn dynarec_ops_sf_fpu_cyrix_686_df_a16[256];
+extern const OpFn dynarec_ops_sf_fpu_cyrix_686_df_a32[256];
+extern const OpFn dynarec_ops_fpu_cyrix_d9_a16[256];
+extern const OpFn dynarec_ops_fpu_cyrix_d9_a32[256];
+extern const OpFn dynarec_ops_fpu_cyrix_dd_a16[256];
+extern const OpFn dynarec_ops_fpu_cyrix_dd_a32[256];
+extern const OpFn dynarec_ops_fpu_cyrix_686_db_a16[256];
+extern const OpFn dynarec_ops_fpu_cyrix_686_db_a32[256];
+extern const OpFn dynarec_ops_fpu_cyrix_686_df_a16[256];
+extern const OpFn dynarec_ops_fpu_cyrix_686_df_a32[256];
+
 extern const OpFn dynarec_ops_REPE[1024];
 extern const OpFn dynarec_ops_REPNE[1024];
 extern const OpFn dynarec_ops_3DNOW[256];

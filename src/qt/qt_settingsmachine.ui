@@ -304,6 +304,20 @@
             </property>
            </widget>
           </item>
+          <item row="4" column="0">
+           <widget class="QLabel" name="labelProcessorThreads">
+            <property name="text">
+             <string>Processor threads:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="1">
+           <widget class="QComboBox" name="comboBoxProcessorThreads">
+            <property name="toolTip">
+             <string>How two processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: both run at once on cores of their own, much faster; one may run up to 80 µs or 160 µs ahead of the other before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer.</string>
+            </property>
+           </widget>
+          </item>
 
          </layout>
         </widget>
@@ -856,6 +870,7 @@
   <tabstop>comboBoxFPU</tabstop>
   <tabstop>comboBoxWaitStates</tabstop>
   <tabstop>comboBoxProcessors</tabstop>
+  <tabstop>comboBoxProcessorThreads</tabstop>
   <tabstop>spinBoxRAM</tabstop>
   <tabstop>checkBoxDynamicRecompiler</tabstop>
   <tabstop>checkBoxAccurateFPUEnvironment</tabstop>

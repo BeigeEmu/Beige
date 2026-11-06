@@ -36,13 +36,11 @@
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 
+#ifndef CPU_FX /* shared with the CPU_FX copy (cpu_fx.c) */
 uint8_t opcode2;
+#endif
 
-int cgate16;
-int cgate32;
-int cgate_task;
 
-int intgatesize;
 
 static void
 seg_reset(x86seg *s)

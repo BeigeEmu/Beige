@@ -747,6 +747,7 @@ load_machine(void)
     cpu_dyn_block_link = !!ini_section_get_int(cat, "cpu_dyn_block_link", 1);
     /* Beige: processors on a board with a second socket (cpu_smp.c). */
     cpu_smp_requested = ini_section_get_int(cat, "cpu_count", 1);
+    cpu_smp_mode      = ini_section_get_int(cat, "cpu_smp_mode", CPU_SMP_MODE_TURNS);
 }
 
 /* A card that became a BIOS choice of another device: its settings move to
@@ -3237,6 +3238,7 @@ config_load(void)
         cpu_dyn_accurate_fpu_env = 0;
         cpu_dyn_block_link       = 1;
         cpu_smp_requested        = 1;
+        cpu_smp_mode             = CPU_SMP_MODE_TURNS;
 
         gdbstub_port          = 12345;
 
@@ -3826,6 +3828,11 @@ save_machine(void)
         ini_section_delete_var(cat, "cpu_count");
     else
         ini_section_set_int(cat, "cpu_count", cpu_smp_requested);
+
+    if (cpu_smp_mode == CPU_SMP_MODE_TURNS)
+        ini_section_delete_var(cat, "cpu_smp_mode");
+    else
+        ini_section_set_int(cat, "cpu_smp_mode", cpu_smp_mode);
 
     ini_delete_section_if_empty(config, cat);
 }

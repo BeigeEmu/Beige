@@ -39,6 +39,7 @@ static volatile LONG prof_stop;
 static char         *prof_file;
 static uint64_t      prof_samples;
 static uint64_t      prof_lost;
+static volatile LONG prof_reset_req; /* cpu_profile_reset(): the sampler empties the table */
 
 static void
 prof_add(uint64_t addr)
@@ -70,6 +71,11 @@ prof_main(LPVOID arg)
     timeBeginPeriod(1);
     while (!prof_stop) {
         Sleep(1);
+        if (InterlockedExchange(&prof_reset_req, 0)) {
+            memset(prof_table, 0, PROF_SLOTS * sizeof(prof_slot_t));
+            prof_samples = 0;
+            prof_lost    = 0;
+        }
         if (SuspendThread(prof_target) == (DWORD) -1)
             break;
         memset(&ctx, 0, sizeof(ctx));
@@ -112,8 +118,16 @@ prof_write(void)
     fclose(f);
 }
 
+/* Forget the samples so far (debug_cmd "profile reset"): a profile of what
+   follows only, e.g. a benchmark after the guest's boot. */
 void
-cpu_profile_start(void)
+cpu_profile_reset(void)
+{
+    InterlockedExchange(&prof_reset_req, 1);
+}
+
+static void
+cpu_profile_start_this(void)
 {
     const char *file = getenv("BEIGE_PROFILE");
 
@@ -131,6 +145,22 @@ cpu_profile_start(void)
         atexit(prof_write);
 }
 
+/* The emulation thread, unless BEIGE_PROFILE_AP=1 asks for the first AP's
+   thread instead (BEIGE_SMP_THREADS, cpu_profile_start_ap()) */
+void
+cpu_profile_start(void)
+{
+    if (!getenv("BEIGE_PROFILE_AP"))
+        cpu_profile_start_this();
+}
+
+void
+cpu_profile_start_ap(void)
+{
+    if (getenv("BEIGE_PROFILE_AP"))
+        cpu_profile_start_this();
+}
+
 void
 cpu_profile_stop(void)
 {
@@ -143,7 +173,17 @@ cpu_profile_start(void)
 }
 
 void
+cpu_profile_start_ap(void)
+{
+}
+
+void
 cpu_profile_stop(void)
+{
+}
+
+void
+cpu_profile_reset(void)
 {
 }
 #endif

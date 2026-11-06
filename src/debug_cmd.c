@@ -13,6 +13,7 @@
  *                 log text         a line in the Beige log
  *                 dev args         passed to the device that registered a hook
  *                 cpu              CS:EIP, registers and the code bytes there
+ *                 profile reset    forget BEIGE_PROFILE's samples so far (profile what follows)
  *                 peek addr        the physical address and 16 bytes at a linear address
  *                 peekp addr [n]   n (16) bytes at a physical address, 16 a line
  *                 peekr addr [n]   as peekp, straight from system RAM: past the memory
@@ -79,6 +80,7 @@
 #include <beige/pci.h>
 #include <beige/plat.h>
 #include "cpu.h"
+#include "cpu_profile.h"
 #include <beige/timer.h>
 #include <beige/nvr.h>
 #include <beige/acpi.h>
@@ -248,7 +250,6 @@ static uint32_t debug_cmd_bp_addr[DEBUG_CMD_BPS];
 static uint32_t debug_cmd_bp_left[DEBUG_CMD_BPS];
 static uint8_t  debug_cmd_bp_phys[DEBUG_CMD_BPS]; /* 1: physical address, 2: selector:offset */
 static uint16_t debug_cmd_bp_sel[DEBUG_CMD_BPS];
-extern int      stack32;
 
 static uint32_t
 debug_cmd_lin_read32(uint32_t lin)
@@ -664,6 +665,10 @@ debug_cmd_run(char *line)
             always_log("debug_cmd: dev: no device hook\n");
     } else if (!strcmp(line, "cpu"))
         debug_cmd_cpu();
+    else if (!strcmp(line, "profile") && !strcmp(arg, "reset")) {
+        cpu_profile_reset();
+        always_log("debug_cmd: profile reset\n");
+    }
     else if (!strcmp(line, "wpr")) {
         debug_cmd_wp_raw = 1;
         debug_cmd_wp(arg, 0);

@@ -407,9 +407,9 @@ dynarec_mov_cr4(uint32_t rm)
 int
 dynarec_mov_drx_gd(void)
 {
-    if (!(dr[7] & 0x2000))
+    if (!(cpu_dr[7] & 0x2000))
         return 0;
-    dr[6] |= 0x2000;
+    cpu_dr[6] |= 0x2000;
     x86gen();
     return 1;
 }
@@ -433,20 +433,20 @@ dynarec_mov_drx(uint32_t op)
     }
     if (op & 0x40) {
         if (dr_nr < 4)
-            dr[dr_nr] = cpu_state.regs[rm].l;
+            cpu_dr[dr_nr] = cpu_state.regs[rm].l;
         else if ((dr_nr == 4) || (dr_nr == 6))
-            dr[6] = (dr[6] & 0xffff0ff0) | (cpu_state.regs[rm].l & (is586 ? 0x0000e00f : 0x0000f00f));
+            cpu_dr[6] = (cpu_dr[6] & 0xffff0ff0) | (cpu_state.regs[rm].l & (is586 ? 0x0000e00f : 0x0000f00f));
         else {
-            dr[7] = (cpu_state.regs[rm].l | 0x00000400) & (is586 ? ~0x0000d800 : ~0);
+            cpu_dr[7] = (cpu_state.regs[rm].l | 0x00000400) & (is586 ? ~0x0000d800 : ~0);
             cpu_dr7_update();
         }
     } else {
         if (dr_nr < 4)
-            cpu_state.regs[rm].l = dr[dr_nr];
+            cpu_state.regs[rm].l = cpu_dr[dr_nr];
         else if ((dr_nr == 4) || (dr_nr == 6))
-            cpu_state.regs[rm].l = dr[6];
+            cpu_state.regs[rm].l = cpu_dr[6];
         else
-            cpu_state.regs[rm].l = dr[7];
+            cpu_state.regs[rm].l = cpu_dr[7];
     }
 
     return 0;

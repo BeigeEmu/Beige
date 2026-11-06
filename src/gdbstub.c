@@ -559,7 +559,7 @@ gdbstub_client_write_reg(int index, uint8_t *buf)
             break;
 
         case GDB_REG_EFER:
-            msr.amd_efer = *((uint64_t *) buf);
+            cpu_msr.amd_efer = *((uint64_t *) buf);
             break;
 
         case GDB_REG_ST0 ... GDB_REG_ST7:
@@ -691,7 +691,7 @@ gdbstub_client_read_reg(int index, uint8_t *buf)
             break;
 
         case GDB_REG_EFER:
-            *((uint64_t *) buf) = msr.amd_efer;
+            *((uint64_t *) buf) = cpu_msr.amd_efer;
             break;
 
         case GDB_REG_ST0 ... GDB_REG_ST7:

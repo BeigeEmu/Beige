@@ -1,4 +1,5 @@
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,7 +17,14 @@
 #include <beige/beige.h>
 #include "cpu.h"
 #include <beige/cpu_lock.h>
+/* Beige (MTTCG phase 4): per processor, in cpu_state. */
+#define cpu_smp_turn_ints cpu_state.pc_turn_ints
+#define link_from         (*(codegen_link_slot_t **) &cpu_state.pc_link_from)
+
+#include <beige/thread.h>
 #include "cpu_smp.h"
+#include "cpu_profile.h"
+#include "cpu_fx.h"
 #include "x86.h"
 #include "x86_ops.h"
 #include "x86seg_common.h"
@@ -56,9 +64,6 @@
 
 #define CPU_BLOCK_END() cpu_block_end = 1
 
-int inrecomp                = 0;
-int cpu_block_end           = 0;
-int cpu_end_block_after_ins = 0;
 
 #ifdef ENABLE_386_DYNAREC_LOG
 int x386_dynarec_do_log = ENABLE_386_DYNAREC_LOG;
@@ -155,8 +160,8 @@ fetch_ea_16_long(uint32_t rmdat)
                 cpu_state.eaaddr = getword();
                 break;
         }
-        cpu_state.eaaddr += (*mod1add[0][cpu_rm]) + (*mod1add[1][cpu_rm]);
-        if (mod1seg[cpu_rm] == &ss && !cpu_state.ssegs) {
+        cpu_state.eaaddr += MOD1_EA(cpu_rm);
+        if (mod1_ss[cpu_rm] && !cpu_state.ssegs) {
             easeg            = ss;
             cpu_state.ea_seg = &cpu_state.seg_ss;
         }
@@ -233,7 +238,6 @@ fetch_ea_16_long(uint32_t rmdat)
 
 /* ES flat at the block's start, while no ES load has been compiled: its
    limit checks are left out (both recompilers) */
-int codegen_flat_es;
 
 /* Beige: ACPI clock control (cpu.h, acpi.c).  A break event, which returns
    the processor from C2/C3 to C0, is a request on INTR whether or not IF is
@@ -271,9 +275,13 @@ cpu_stpclk_idle(void)
         idle = 1;
 
     cycles -= (int32_t) idle;
-    /* Beige: time does not move in an AP's turn (cpu_smp.c). */
-    if (cpu_smp_ap_turn)
+    /* Beige: time does not move in an AP's turn (cpu_smp.c) -- but for its
+       own TSC with the processors at the same time (no timer runs there). */
+    if (cpu_smp_ap_turn) {
+        if (cpu_atomic_active)
+            cpu_tsc += idle;
         return;
+    }
     tsc += idle;
     if (!cpu_bus_hung)
         cpu_stpclk_cycles += idle;
@@ -314,14 +322,14 @@ dr_blocks_cache(void)
 
     for (uint8_t i = 0; i < 4; i++) {
         /* Neither Ln nor Gn set - slot is disabled. */
-        if (!((dr[7] >> (i << 1)) & 0x03))
+        if (!((cpu_dr[7] >> (i << 1)) & 0x03))
             continue;
 
         /* RW 00 is execution; DR0-3 and cs + pc are both linear. */
-        if ((dr[7] >> (16 + (i << 2))) & 0x03)
+        if ((cpu_dr[7] >> (16 + (i << 2))) & 0x03)
             return 1;
 
-        if (((dr[i] >> 12) == page) || ((dr[i] >> 12) == (page + 1)))
+        if (((cpu_dr[i] >> 12) == page) || ((cpu_dr[i] >> 12) == (page + 1)))
             return 1;
     }
 
@@ -334,9 +342,10 @@ dr_blocks_cache(void)
 #define CACHE_ON()        CACHE_ON_DBG(cpu_debug_regs_486)
 
 #ifdef USE_DYNAREC
+#    ifndef CPU_FX /* the CPU_FX copy shares the data (cpu_fx.c) */
 int32_t         cycles_main = 0;
+#    endif
 /* Beige: interrupts an AP took in its turn (cpu_smp_turn_done). */
-static int cpu_smp_turn_ints;
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
 /* The block link routine does the loop-top stores itself. */
 #    else
@@ -345,10 +354,8 @@ static int cpu_smp_turn_ints;
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
 /* Slot pair returned by the last compiled block, while the loop has run
    nothing else since; NULL otherwise. */
-static codegen_link_slot_t *link_from = NULL;
 #    endif
 
-extern int codegen_record_faulted; /* 386_common.c */
 
 int
 codegen_mmx_enter(void)
@@ -484,13 +491,24 @@ update_tsc(void)
     int      cycdiff;
     uint64_t delta;
 
-    /* Beige: time does not move in an AP's turn (cpu_smp.c). */
-    if (cpu_smp_ap_turn)
+    /* Beige: time does not move in an AP's turn (cpu_smp.c) -- but for its
+       own TSC with the processors at the same time, which its cycles move
+       on (no timer runs there: they are the BSP's). */
+    if (cpu_smp_ap_turn) {
+        if (cpu_atomic_active) {
+            cycdiff = cpu_state._cycles_old - cycles;
+            delta   = cpu_tsc - cpu_state._tsc_old;
+            if (delta > 0)
+                cycdiff -= delta;
+            if (cycdiff > 0)
+                cpu_tsc += cycdiff;
+        }
         return;
+    }
 
     cycdiff = cpu_state._cycles_old - cycles;
 
-    delta = tsc - cpu_state._tsc_old;
+    delta = cpu_tsc - cpu_state._tsc_old;
     if (delta > 0) {
         /* TSC has changed, this means interim timer processing has happened,
            see how much we still need to add. */
@@ -511,16 +529,100 @@ update_tsc(void)
     }
 }
 
+/* Beige (MTTCG phase 4b): a LOCK'd instruction, or XCHG with memory, while
+   processors run at the same time: its operand goes through a copy put
+   back with a host compare-and-swap (mem_atomic_begin/end(), mem.c). The
+   registers, flags, EIP and the rest of the state before the
+   _smbase field are kept, and put back if the swap finds another
+   processor's store came between, before the instruction runs again; a
+   case the copy cannot take runs plainly. */
+#    ifndef CPU_FX
+cpu_atomic_count_t cpu_atomic_count[CPU_SMP_MAX];
+#    endif
+
+int
+cpu_atomic_run(int (*op)(uint32_t), uint32_t fetchdat)
+{
+    uint8_t snap[offsetof(cpu_state_t, _smbase)];
+    int     ret;
+
+    memcpy(snap, &cpu_state, sizeof(snap));
+    for (int tries = 0;; tries++) {
+        int r;
+
+        mem_atomic_begin();
+        ret = op(fetchdat);
+        r   = mem_atomic_end();
+        if (r == 0) {
+            cpu_atomic_count[cpu_state.pc_index].runs++;
+            return ret;
+        }
+        {
+            /* what other processors set meanwhile stays */
+            const uint8_t keep_smi = cpu_state._smi_line;
+            const int     keep_smm = cpu_state._in_smm;
+
+            memcpy(&cpu_state, snap, sizeof(snap));
+            cpu_state._smi_line = keep_smi;
+            cpu_state._in_smm   = keep_smm;
+        }
+        if ((r == 2) || (tries >= 1000)) {
+            /* with the other processors out of guest code meanwhile */
+            const int excl = cpu_exclusive_begin();
+
+            cpu_atomic_count[cpu_state.pc_index].plain++;
+            ret = op(fetchdat);
+            cpu_exclusive_end(excl);
+            return ret;
+        }
+        cpu_atomic_count[cpu_state.pc_index].retries++;
+    }
+}
+
+/* The compiled code's hand-over of such an instruction: the handler is the
+   one the compiler registered, its index stored in cpu_state just before.
+   One table for both copies of the CPU core (cpu_fx.c). */
+#    ifdef CPU_FX
+extern int (*cpu_atomic_ops[])(uint32_t);
+#    else
+int (*cpu_atomic_ops[512])(uint32_t);
+static int cpu_atomic_nops;
+
+int
+cpu_atomic_op_index(int (*op)(uint32_t))
+{
+    for (int i = 0; i < cpu_atomic_nops; i++) {
+        if (cpu_atomic_ops[i] == op)
+            return i;
+    }
+    if (cpu_atomic_nops >= (int) (sizeof(cpu_atomic_ops) / sizeof(cpu_atomic_ops[0])))
+        return -1;
+    __atomic_store_n(&cpu_atomic_ops[cpu_atomic_nops], op, __ATOMIC_RELEASE);
+    return cpu_atomic_nops++;
+}
+#    endif
+
+int
+cpu_atomic_call(uint32_t fetchdat)
+{
+    return cpu_atomic_run(__atomic_load_n(&cpu_atomic_ops[cpu_state.pc_atomic_op], __ATOMIC_ACQUIRE), fetchdat);
+}
+
 /* dbg is a constant, cpu_debug_regs_486 as the block starts: each caller below
    gets a copy of the loop, and with the option off the debug register
    handling is not compiled in at all. */
 __attribute__((always_inline)) static inline void
 exec386_dynarec_int_common(const int dbg)
 {
+    /* Beige (MTTCG): the instruction's bytes are this processor's own. Without
+       a local, fetchdat is x86.h's machine-wide rmdat, and with processors at
+       the same time one decoded its instruction with the other's ModR/M. */
+    uint32_t fetchdat;
+
     cpu_block_end = 0;
     x86_was_reset = 0;
 
-    if (trap == 2) {
+    if (cpu_trap == 2) {
         /* Handle the T bit in the new TSS first. */
         CPU_BLOCK_END();
         goto block_ended;
@@ -541,11 +643,11 @@ exec386_dynarec_int_common(const int dbg)
            pending BS is always stale here - trap's TF bit is only set further
            down, once an instruction is about to retire - so it is dropped. */
         if (dbg && cpu_dr_armed && (cpu_state.abrt == 0) && is386 && cpu_386_check_instruction_fault()) {
-            if (trap & 2)
-                dr[6] |= 0x8000;
-            if (trap & 16)
-                dr[6] |= 0x2000;
-            trap = 0;
+            if (cpu_trap & 2)
+                cpu_dr[6] |= 0x8000;
+            if (cpu_trap & 16)
+                cpu_dr[6] |= 0x2000;
+            cpu_trap = 0;
             /* RF must be set in the EFLAGS image x86gen() pushes, so the
                handler's IRET resumes the instruction instead of faulting on it
                again; delivery itself leaves RF clear for the handler. */
@@ -570,18 +672,18 @@ exec386_dynarec_int_common(const int dbg)
             cpu_state.temp_cs = cs;
             cpu_state.temp_pc = cpu_state.pc;
 
-            opcode = fetchdat & 0xFF;
+            cpu_opcode = fetchdat & 0xFF;
             fetchdat >>= 8;
 
             if (dbg)
-                trap = (trap & ~1) | (!!(cpu_state.flags & T_FLAG));
+                cpu_trap = (cpu_trap & ~1) | (!!(cpu_state.flags & T_FLAG));
             else
-                trap = cpu_state.flags & T_FLAG;
+                cpu_trap = cpu_state.flags & T_FLAG;
 
             cpu_state.pc++;
             if (dbg)
                 cpu_state.eflags &= ~(RF_FLAG);
-            x86_opcodes[(opcode | cpu_state.op32) & 0x3ff](fetchdat);
+            CPU_DISPATCH(x86_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff], cpu_opcode, fetchdat);
         }
 
         if (cpu_flush_pending == 1)
@@ -618,7 +720,7 @@ exec386_dynarec_int_common(const int dbg)
             CPU_BLOCK_END();
         else if (new_ne)
             CPU_BLOCK_END();
-        else if (trap)
+        else if (cpu_trap)
             CPU_BLOCK_END();
         else if (NMI_TAKEABLE())
             CPU_BLOCK_END();
@@ -630,12 +732,12 @@ exec386_dynarec_int_common(const int dbg)
     }
 
 block_ended:
-    if (!cpu_state.abrt && !new_ne && trap) {
-        if (trap & 2) dr[6] |= 0x8000;
-        if (trap & 1) dr[6] |= 0x4000;
-        if (trap & 16) dr[6] |= 0x2000;
+    if (!cpu_state.abrt && !new_ne && cpu_trap) {
+        if (cpu_trap & 2) cpu_dr[6] |= 0x8000;
+        if (cpu_trap & 1) cpu_dr[6] |= 0x4000;
+        if (cpu_trap & 16) cpu_dr[6] |= 0x2000;
 
-        trap = 0;
+        cpu_trap = 0;
         oldcs = CS;
         cpu_state.oldpc = cpu_state.pc;
         x86_int(1);
@@ -661,6 +763,33 @@ exec386_dynarec_int(void)
         exec386_dynarec_int_common(0);
 }
 
+/* Beige (MTTCG phase 4b): with processors at the same time an interpreted
+   stretch runs inside the processor's mark, as a block does, so whoever
+   keeps the others out of guest code (the code lock, a locked instruction
+   run alone: cpu_exclusive_begin()) waits for it too. */
+static void
+exec386_dynarec_int_marked(void)
+{
+    if (UNLIKELY(cpu_atomic_active)) {
+        int *const mark = &codegen_in_block[cpu_state.pc_index].v;
+
+        for (;;) {
+            __atomic_store_n(mark, 1, __ATOMIC_SEQ_CST);
+            if (!__atomic_load_n(&codegen_mutating, __ATOMIC_SEQ_CST))
+                break;
+            __atomic_store_n(mark, 0, __ATOMIC_RELEASE);
+            while (__atomic_load_n(&codegen_mutating, __ATOMIC_ACQUIRE)) {
+#    if defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#    endif
+            }
+        }
+        exec386_dynarec_int();
+        __atomic_store_n(mark, 0, __ATOMIC_RELEASE);
+    } else
+        exec386_dynarec_int();
+}
+
 /* dbg is the dispatch loop's constant: with the option on, the mark and
    compile passes clear RF before each instruction and after it unless the
    op keeps it (rf_flag_no_clear), as the interpreted loop does; compiled
@@ -673,6 +802,7 @@ __attribute__((always_inline)) static inline void
 #endif
 exec386_dynarec_dyn(const int dbg)
 {
+    uint32_t fetchdat; /* this processor's own: see exec386_dynarec_int_common() */
     uint32_t start_pc  = 0;
     uint32_t phys_addr = get_phys(cs + cpu_state.pc);
     int      hash      = HASH(phys_addr);
@@ -689,14 +819,10 @@ exec386_dynarec_dyn(const int dbg)
        fetched through the device's read handlers, and nothing tracks writes
        there, so it is interpreted every time rather than kept in a block. */
     if (!cpu_state.abrt && (_mem_exec[phys_addr >> MEM_GRANULARITY_BITS] == NULL)) {
-        exec386_dynarec_int();
+        exec386_dynarec_int_marked();
         return;
     }
     cpu_fetch_device = 0;
-
-    /* Beige: the lookup, the checks and a compile are made under the code
-       lock (cpu_lock.h), let go only while the block runs. */
-    codegen_lock();
 
     /* Refresh before the lookup AND before a fresh compile: the old
        dynarec skips the lookup on an empty hash slot, and the new block
@@ -716,6 +842,115 @@ exec386_dynarec_dyn(const int dbg)
         cpu_cur_status &= ~CPU_STATUS_NOTFLATES;
     else
         cpu_cur_status |= CPU_STATUS_NOTFLATES;
+
+    /* Beige (MTTCG phase 4b): with processors at the same time, a block
+       that is compiled and clean is found and run without the code lock,
+       inside this processor's codegen_in_block[] mark: whoever takes the lock
+       keeps such lookups out (codegen_mutating) and waits for the ones under
+       way (cpu_lock.c), so nothing read here changes meanwhile. A holder
+       met is waited for a while rather than queued behind: its work is
+       short, and joining it would stop this processor's lookups too.
+       Anything else takes the lock below. Block linking is off in this
+       mode. */
+    if (UNLIKELY(cpu_atomic_active) && !cpu_state.abrt) {
+        int *const mark = &codegen_in_block[cpu_state.pc_index].v;
+
+        for (int tries = 0; tries < 4; tries++) {
+            __atomic_store_n(mark, 1, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&codegen_mutating, __ATOMIC_SEQ_CST)) {
+                int spins = 0;
+
+                __atomic_store_n(mark, 0, __ATOMIC_RELEASE);
+                while (__atomic_load_n(&codegen_mutating, __ATOMIC_ACQUIRE) && (++spins < 4000)) {
+#    if defined(__x86_64__) || defined(__i386__)
+                    __builtin_ia32_pause();
+#    endif
+                }
+                continue;
+            }
+            if (!((block->pc == cs + cpu_state.pc) && (block->_cs == cs) && (block->phys == phys_addr) &&
+                  !((block->status ^ cpu_cur_status) & CPU_STATUS_FLAGS) && ((block->status & cpu_cur_status & CPU_STATUS_MASK) == (cpu_cur_status & CPU_STATUS_MASK)))) {
+                const page_t *page        = &pages[phys_addr >> 12];
+                const uint64_t mask       = (uint64_t) 1 << ((phys_addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
+                const int      byte_off   = (phys_addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
+                const uint64_t byte_mask  = 1ULL << (phys_addr & PAGE_BYTE_MASK_MASK);
+                codeblock_t   *new_block  = NULL;
+
+                if ((page->code_present_mask & mask) || ((page->mem != page_ff) && (page->byte_code_present_mask[byte_off] & byte_mask)))
+                    new_block = codeblock_tree_find(phys_addr, cs, cs + cpu_state.pc);
+                if (!new_block || !((new_block->pc == cs + cpu_state.pc) && (new_block->_cs == cs) && (new_block->phys == phys_addr)))
+                    break;
+                block                = new_block;
+                codeblock_hash[hash] = get_block_nr(block);
+            }
+            if (((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_IN_DIRTY_LIST)) != CODEBLOCK_WAS_RECOMPILED) ||
+                (block->page_mask & *block->dirty_mask) ||
+                ((block->flags & CODEBLOCK_STATIC_TOP) && (block->TOP != (cpu_state.TOP & 7))))
+                break;
+            if (block->page_mask2) {
+                const uint32_t phys_addr_2 = get_phys_noabrt(block->pc + ((block->flags & CODEBLOCK_BYTE_MASK) ? 0x40 : 0x400));
+
+                if (((block->phys_2 ^ phys_addr_2) & ~0xfff) || (block->page_mask2 & *block->dirty_mask2)) {
+                    break;
+                }
+            }
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+            /* The block left by an empty link slot, or one whose target is
+               this cs:pc but another block: patched under the lock. A slot
+               that leads elsewhere (an exit with several targets: a
+               return, an indirect jump) is left as it is -- the link
+               routine's sets, which keep several, are not used in this
+               mode -- and so is one that already leads here (it missed
+               for another reason: time up, an interrupt). */
+            if ((from != NULL) && ((from->entry == NULL) ||
+                                   ((from->exit_pc == cpu_state.pc) && (from->exit_cs == cs) && (from->block != block))))
+                break;
+#    endif
+            {
+                void (*fast_code)(void *) = (void (*)(void *)) & block->data[BLOCK_START];
+
+                /* written only when they change: both processors run the
+                   same blocks, and a store would bounce the line between them */
+                if (!block->used)
+                    block->used = 1;
+                if (block->runs_left)
+                    block->runs_left >>= 1;
+                x86_was_reset = 0;
+                inrecomp      = 1;
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+                /* A link the block left by is patched at the next lookup,
+                   under the lock; a processor in a chain of linked blocks
+                   keeps its mark the whole way, so no holder of the lock
+                   changes any of them meanwhile. */
+                if (codegen_block_link)
+                    link_from = ((codegen_link_slot_t * (*) (void *) ) fast_code)((uint8_t *) &cpu_state + 128);
+                else
+#    endif
+                    fast_code((uint8_t *) &cpu_state + 128);
+                inrecomp = 0;
+                __atomic_store_n(mark, 0, __ATOMIC_RELEASE);
+                if (x86_was_reset) {
+                    codegen_lock();
+                    bql_lock();
+                    x86_reset_deferred();
+                    bql_unlock();
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+                    link_from = NULL;
+#    endif
+                    codegen_reset();
+                    codegen_unlock();
+                }
+                if (dbg && !cpu_state.abrt)
+                    rf_flag_no_clear = 0;
+                return;
+            }
+        }
+        __atomic_store_n(mark, 0, __ATOMIC_RELEASE);
+    }
+
+    /* Beige: the lookup, the checks and a compile are made under the code
+       lock (cpu_lock.h), let go only while the block runs. */
+    codegen_lock();
 
     if (!cpu_state.abrt)
     {
@@ -756,8 +991,13 @@ exec386_dynarec_dyn(const int dbg)
             (((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_IN_DIRTY_LIST)) != CODEBLOCK_WAS_RECOMPILED) ||
              (block->page_mask & *block->dirty_mask) ||
              (block->page_mask2 && (block->page_mask2 & *block->dirty_mask2)))) {
+            /* inside the mark, set while the lock is held, as a block */
+            if (UNLIKELY(cpu_atomic_active))
+                __atomic_store_n(&codegen_in_block[cpu_state.pc_index].v, 1, __ATOMIC_SEQ_CST);
             codegen_unlock();
             exec386_dynarec_int();
+            if (UNLIKELY(cpu_atomic_active))
+                __atomic_store_n(&codegen_in_block[cpu_state.pc_index].v, 0, __ATOMIC_RELEASE);
             return;
         }
 
@@ -840,12 +1080,24 @@ exec386_dynarec_dyn(const int dbg)
         void (*code)(void *) = (void *) &block->data[BLOCK_START];
 #    endif
 
-        block->used   = 1; /* run: the eviction sweep passes it over once */
-        block->runs_left >>= 1; /* reached via block->data */
+        /* Run: the eviction sweep passes it over once; reached via
+           block->data. Written only when that changes them: with processors
+           at the same time a store on every run keeps the block's line
+           moving between their cores. */
+        if (!block->used)
+            block->used = 1;
+        if (block->runs_left)
+            block->runs_left >>= 1;
         /* A reset the slice's timer run raised after the previous block
            left the flag set; the instructions that test it in the block
            (RDTSC, RDMSR, OUT) must see only a reset raised by this one. */
         x86_was_reset = 0;
+        /* Beige (MTTCG phase 4b): the block runs inside this processor's
+           mark, set while the lock is still held, so no holder of the lock
+           changes or frees it meanwhile (cpu_lock.c); taking the lock again
+           below lets it go. */
+        if (UNLIKELY(cpu_atomic_active))
+            __atomic_store_n(&codegen_in_block[cpu_state.pc_index].v, 1, __ATOMIC_SEQ_CST);
         codegen_unlock();
         inrecomp = 1;
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
@@ -917,17 +1169,17 @@ exec386_dynarec_dyn(const int dbg)
                 cpu_state.temp_cs = cs;
                 cpu_state.temp_pc = cpu_state.pc;
 
-                opcode = fetchdat & 0xFF;
+                cpu_opcode = fetchdat & 0xFF;
                 fetchdat >>= 8;
 
                 cpu_state.pc++;
 
-                codegen_generate_call(opcode, x86_opcodes[(opcode | cpu_state.op32) & 0x3ff], fetchdat, cpu_state.pc, cpu_state.pc - 1);
+                codegen_generate_call(cpu_opcode, x86_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff], fetchdat, cpu_state.pc, cpu_state.pc - 1);
                 codegen_block_version_check_ins(cs + cpu_state.oldpc);
 
                 if (dbg)
                     cpu_state.eflags &= ~(RF_FLAG);
-                x86_opcodes[(opcode | cpu_state.op32) & 0x3ff](fetchdat);
+                CPU_DISPATCH(x86_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff], cpu_opcode, fetchdat);
 
                 if (x86_was_reset)
                     break;
@@ -951,7 +1203,7 @@ exec386_dynarec_dyn(const int dbg)
 
             if (new_ne)
                 CPU_BLOCK_END();
-            if ((cpu_state.flags & T_FLAG) || (trap == 2))
+            if ((cpu_state.flags & T_FLAG) || (cpu_trap == 2))
                 CPU_BLOCK_END();
             if (smi_line)
                 CPU_BLOCK_END();
@@ -1054,14 +1306,14 @@ exec386_dynarec_dyn(const int dbg)
                 cpu_state.temp_cs = cs;
                 cpu_state.temp_pc = cpu_state.pc;
 
-                opcode = fetchdat & 0xFF;
+                cpu_opcode = fetchdat & 0xFF;
                 fetchdat >>= 8;
 
                 cpu_state.pc++;
 
                 if (dbg)
                     cpu_state.eflags &= ~(RF_FLAG);
-                x86_opcodes[(opcode | cpu_state.op32) & 0x3ff](fetchdat);
+                CPU_DISPATCH(x86_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff], cpu_opcode, fetchdat);
 
                 if (x86_was_reset)
                     break;
@@ -1181,19 +1433,23 @@ exec386_dynarec_turn(const int dbg)
                 continue;
             }
 
+            /* Beige: other processors' invalidations, at each block while
+               they run at the same time (mem_tlb_check_stale()). */
+            if (UNLIKELY(cpu_atomic_active))
+                mem_tlb_check_stale();
             cpu_halted      = 0;
             oldcs           = CS;
             oldcpl          = CPL;
             oldcyc = oldcyc2 = cycles;
             cpu_state._cycles_old       = cycles;
-            oldtsc           = tsc;
-            cpu_state._tsc_old          = tsc;
+            oldtsc           = cpu_tsc;
+            cpu_state._tsc_old          = cpu_tsc;
             if (cpu_force_interpreter || cpu_override_dynarec || cpu_flush_pending || (!CACHE_ON_DBG(dbg))) /*Interpret block*/
             {
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
                 link_from = NULL;
 #    endif
-                exec386_dynarec_int();
+                exec386_dynarec_int_marked();
             } else {
                 exec386_dynarec_dyn(dbg);
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
@@ -1310,9 +1566,20 @@ exec386_dynarec_turn(const int dbg)
             }
 
             /* Beige: an AP's turn runs in the stretch of time the BSP's
-               turn just covered: time stays where it is (cpu_smp.c). */
-            if (UNLIKELY(cpu_smp_ap_turn))
+               turn just covered: time stays where it is (cpu_smp.c). With
+               the processors at the same time its own TSC goes on with its
+               cycles, as the BSP's does below, without the timers. */
+            if (UNLIKELY(cpu_smp_ap_turn)) {
+                if (cpu_atomic_active) {
+                    cycdiff = oldcyc - cycles;
+                    delta   = cpu_tsc - oldtsc;
+                    if (delta > 0)
+                        cycdiff -= delta;
+                    if (cycdiff > 0)
+                        cpu_tsc += cycdiff;
+                }
                 continue;
+            }
 
             cycdiff = oldcyc - cycles;
             delta   = tsc - oldtsc;
@@ -1384,12 +1651,281 @@ exec386_dynarec_ap_wakeable(int n)
    (ran cycles), in the same stretch of time (cpu_smp.c). */
 extern pc_timer_t *timer_head; /* timer.c */
 
+/* AP n's turn, ran cycles long, in the stretch of time the BSP's just
+   covered: on the emulation thread, or on AP n's own host thread. */
+__attribute__((always_inline)) static inline void
+exec386_dynarec_ap_turn(int n, int32_t ran, const int dbg)
+{
+    uint64_t frozen = 0;
+
+    /* On its own thread the processor's state is at home already. */
+    if (cpu_smp_threads)
+        cpu_smp_thread_enter(n);
+    else
+        cpu_smp_switch(n);
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+    /* A link is from the block the running processor left last. */
+    link_from = NULL;
+#    endif
+    cpu_smp_ap_turn   = 1;
+    cpu_smp_turn_ints = 0;
+    /* The AP runs on a TSC of its own (cpu_tsc), from the machine's at the
+       turn's start, and no timer runs in its turn, so its block links
+       check a timer target of their own, out of reach (the link routine
+       missed at every exit once the TSC passed the next timer). The
+       machine's tsc and timer_target are the BSP's alone. */
+    {
+        /* With the processors at the same time its own TSC ran on with it
+           (update_tsc(), the loop, its links): it only goes forward, to the
+           machine's time if that is further on. */
+        const uint64_t m = tsc + cpu_state.pc_tsc_offset;
+
+        if (!cpu_atomic_active || ((int64_t) (m - cpu_tsc) > 0))
+            cpu_tsc = m;
+    }
+    cpu_timer_target  = cpu_tsc + (1ULL << 62);
+    (void) frozen;
+    cycles += ran;
+    (void) exec386_dynarec_turn_unlocked(dbg);
+    cpu_smp_ap_turn = 0;
+    cpu_smp_turn_done(n, cpu_halted, cpu_smp_turn_ints);
+    if (cpu_smp_threads)
+        cpu_smp_thread_leave();
+    else
+        cpu_smp_switch(0);
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+    link_from = NULL;
+#    endif
+}
+
+/* Beige (MTTCG phase 4): BEIGE_SMP_THREADS=1 (cpu_smp_threads) runs each
+   AP's turns on a host thread of its own, still strictly in turns with the
+   BSP: the emulation thread hands its turn over (smp_pass()) and waits for
+   it back (smp_await()), the big lock let go meanwhile, so the AP's I/O
+   takes it for real. Each thread runs on its own processor's state
+   (cpu_cur_set()), so nothing is copied. A waiting thread spins for a
+   while, then sleeps on its event, the passer waking it.
+
+   Shared by both copies of the CPU core (cpu_fx.c): the emulation thread
+   runs the CPU_FX copy, the APs' threads this one. */
+#    ifdef CPU_FX
+extern int      smp_threads;
+extern int      smp_go[CPU_SMP_MAX];
+extern int32_t  smp_job_ran[CPU_SMP_MAX];
+extern int      smp_job_dbg;
+extern int      smp_primed[CPU_SMP_MAX];
+extern int      smp_sleeping[CPU_SMP_MAX];
+extern event_t *smp_wake[CPU_SMP_MAX];
+extern int      smp_threads_on(void);
+#    else
+int      smp_threads = -1;
+int      smp_go[CPU_SMP_MAX];          /* AP n's turns to run, each smp_job_ran[n] long; 0: idle */
+int32_t  smp_job_ran[CPU_SMP_MAX];
+int      smp_job_dbg;
+int      smp_primed[CPU_SMP_MAX];      /* AP n was given its turns ahead (smp_ahead()) */
+int      smp_sleeping[CPU_SMP_MAX];    /* [0]: the emulation thread waiting for an AP */
+event_t *smp_wake[CPU_SMP_MAX];
+#    endif
+
+static inline void
+smp_pause(void)
+{
+#    if defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#    endif
+}
+
+/* One more turn for AP n, run on its thread. Every turn queued is as long
+   (a period) and from the same loop, so the length and dbg are the same. */
+static void
+smp_start(int n, int32_t ran, int dbg)
+{
+    smp_job_ran[n] = ran;
+    smp_job_dbg    = dbg;
+    __atomic_add_fetch(&smp_go[n], 1, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&smp_sleeping[n], __ATOMIC_SEQ_CST))
+        thread_set_event(smp_wake[n]);
+}
+
+/* The emulation thread waits until AP n has at most `left` turns to run:
+   0 for its turns to end, more to let it lag behind by that many. */
+static void
+smp_wait_bound(int n, int left)
+{
+    int spins = 0;
+
+    while (__atomic_load_n(&smp_go[n], __ATOMIC_ACQUIRE) > left) {
+        if (++spins < 20000) {
+            smp_pause();
+            continue;
+        }
+        __atomic_store_n(&smp_sleeping[0], 1, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&smp_go[n], __ATOMIC_SEQ_CST) > left)
+            (void) thread_wait_event(smp_wake[0], 1);
+        __atomic_store_n(&smp_sleeping[0], 0, __ATOMIC_SEQ_CST);
+    }
+}
+
+/* The emulation thread waits for AP n's turns to end: the turns it was
+   given ahead are spent too, and given again when it next runs. */
+static void
+smp_wait(int n)
+{
+    smp_wait_bound(n, 0);
+    __atomic_store_n(&smp_primed[n], 0, __ATOMIC_RELEASE);
+}
+
+#    ifndef CPU_FX /* the APs' threads run this copy, never CPU_FX's */
+/* Beige (MTTCG phase 4b): AP n parked: with processors at the same time, a
+   change to its whole state (INIT, STARTUP, a reset) waits for the end of
+   the turn it runs, with the big lock let go meanwhile (the turn may be
+   waiting for it). Called on another processor's thread. */
+void
+cpu_smp_park(int n)
+{
+    if ((cpu_smp_threads == 2) && (n > 0) && (n < CPU_SMP_MAX) && (n != cpu_smp_current) && __atomic_load_n(&smp_go[n], __ATOMIC_ACQUIRE)) {
+        /* the turn may be waiting for this processor to stop running alone
+           (an INIT sent by a locked instruction run so) */
+        const int excl  = cpu_exclusive_drop();
+        const int depth = bql_drop();
+
+        smp_wait(n);
+        bql_retake(depth);
+        cpu_exclusive_retake(excl);
+    }
+}
+
+/* Not inlined into smp_ap_thread(): cpu_cur is read with an asm the compiler
+   may move, so nothing that uses cpu_state may share a function with the
+   cpu_cur_set() that changes it (cpu.h). */
+static __attribute__((noinline)) void
+smp_ap_thread_run(int n)
+{
+    for (;;) {
+        int spins = 0;
+
+        while (!__atomic_load_n(&smp_go[n], __ATOMIC_ACQUIRE)) {
+            if (++spins < 20000) {
+                smp_pause();
+                continue;
+            }
+            __atomic_store_n(&smp_sleeping[n], 1, __ATOMIC_SEQ_CST);
+            if (!__atomic_load_n(&smp_go[n], __ATOMIC_SEQ_CST))
+                (void) thread_wait_event(smp_wake[n], 1);
+            __atomic_store_n(&smp_sleeping[n], 0, __ATOMIC_SEQ_CST);
+        }
+        if (smp_job_dbg)
+            exec386_dynarec_ap_turn(n, smp_job_ran[n], 1);
+        else
+            exec386_dynarec_ap_turn(n, smp_job_ran[n], 0);
+        __atomic_sub_fetch(&smp_go[n], 1, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&smp_sleeping[0], __ATOMIC_SEQ_CST))
+            thread_set_event(smp_wake[0]);
+    }
+}
+
+static void
+smp_ap_thread(void *priv)
+{
+    const int n = (int) (intptr_t) priv;
+
+    cpu_cur_set(n);
+    if (n == 1)
+        cpu_profile_start_ap();
+    smp_ap_thread_run(n);
+}
+#    endif
+
+/* How many periods an AP may lag behind the BSP with the processors at the
+   same time: each period the BSP queues one more turn for it and waits only
+   while more than this many are left, instead of for every turn's end (that
+   barrier had each thread waiting about a fifth of the time: whichever was
+   faster that period). 8 and 8 ahead (smp_ahead()): Linux with both
+   processors busy, 30.8 s per 60 s against 33.2 s with the barrier.
+   4 and 4: 31.0 s, at half the skew between the processors. Settings >
+   Machine > Processor threads picks them (cpu_smp_mode, cpu_smp_config());
+   BEIGE_SMP_LAG / BEIGE_SMP_AHEAD override them, for measurements. */
+static int
+smp_lag(void)
+{
+    return cpu_smp_lag;
+}
+
+/* How many periods an AP may run ahead of the BSP: the turns it is given
+   when it starts running at the same time, on top of one a period. Its own
+   TSC then leads the machine's by up to that much (it only goes forward),
+   and an interrupt sent to it lands that much later in its time. */
+static int
+smp_ahead(void)
+{
+    return cpu_smp_ahead;
+}
+
+/* Every AP's queued turns end (the big lock let go while waiting). */
+static void
+smp_drain(void)
+{
+    int busy = 0;
+
+    for (int n = 1; n < cpu_smp_count; n++)
+        busy |= __atomic_load_n(&smp_go[n], __ATOMIC_ACQUIRE);
+    if (busy) {
+        const int depth = bql_drop();
+
+        for (int n = 1; n < cpu_smp_count; n++)
+            smp_wait(n);
+        bql_retake(depth);
+        cpu_smp_thread_enter(0);
+    }
+}
+
+#    ifndef CPU_FX
+/* Before a hard reset (hardresetx86()): the APs' queued turns end, so none
+   runs while the machine is rebuilt or the mode changes. The emulation
+   thread is not in the CPU loop then; the calling thread keeps its own
+   processor. */
+void
+cpu_smp_threads_drain(void)
+{
+    if (smp_threads <= 0)
+        return;
+    {
+        const int depth = bql_drop();
+
+        for (int n = 1; n < CPU_SMP_MAX; n++)
+            smp_wait(n);
+        bql_retake(depth);
+    }
+}
+
+/* Not static: the CPU_FX copy starts the threads through this one, so that
+   they run this copy. */
+int
+smp_threads_on(void)
+{
+    if ((smp_threads < 0) && cpu_smp_threads) {
+        smp_threads = 1;
+        {
+            char name[16];
+
+            smp_wake[0] = thread_create_event();
+            for (int n = 1; n < CPU_SMP_MAX; n++) {
+                smp_wake[n] = thread_create_event();
+                snprintf(name, sizeof(name), "cpu%i", n);
+                (void) thread_create_named(smp_ap_thread, (void *) (intptr_t) n, name);
+            }
+            always_log("CPU: each AP runs on a host thread of its own, %s (threads %i)\n", (cpu_smp_threads == 2) ? "at the same time as the BSP" : "in turns", cpu_smp_threads);
+        }
+    }
+    return cpu_smp_threads;
+}
+#    endif
+
 __attribute__((always_inline)) static inline void
 exec386_dynarec_ap_turns(int32_t ran, const int dbg)
 {
     for (int n = 1; n < cpu_smp_count; n++) {
-        uint64_t frozen;
-        int      reset;
+        int reset;
 
         if (cpu_smp_state(n) != CPU_SMP_RUNNING)
             continue;
@@ -1401,29 +1937,16 @@ exec386_dynarec_ap_turns(int32_t ran, const int dbg)
             continue;
         }
 
-        cpu_smp_switch(n);
-#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
-        /* A link is from the block the running processor left last. */
-        link_from = NULL;
-#    endif
-        cpu_smp_ap_turn   = 1;
-        cpu_smp_turn_ints = 0;
-        frozen            = tsc;
-        /* No timer runs in an AP's turn, so none is due in it: with the
-           next timer's time in timer_target, the block link routine missed
-           at every exit once the AP's TSC passed it. A timer set during the
-           turn puts its own time there (timer_enable), as before. */
-        timer_target      = frozen + (1ULL << 62);
-        cycles += ran;
-        (void) exec386_dynarec_turn_unlocked(dbg);
-        tsc             = frozen;
-        timer_target    = timer_head ? timer_head->ts_integer : 0;
-        cpu_smp_ap_turn = 0;
-        cpu_smp_turn_done(n, cpu_halted, cpu_smp_turn_ints);
-        cpu_smp_switch(0);
-#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
-        link_from = NULL;
-#    endif
+        if (UNLIKELY(smp_threads_on())) {
+            const int depth = bql_drop();
+
+            cpu_smp_thread_leave();
+            smp_start(n, ran, dbg);
+            smp_wait(n);
+            bql_retake(depth);
+            cpu_smp_thread_enter(0);
+        } else
+            exec386_dynarec_ap_turn(n, ran, dbg);
 
         /* A reset the AP's turn raised is the board's. */
         reset = cpu_smp_take_pending_reset();
@@ -1437,7 +1960,9 @@ exec386_dynarec_ap_turns(int32_t ran, const int dbg)
 __attribute__((always_inline)) static inline void
 exec386_dynarec_common(int32_t cycs, const int dbg)
 {
-    int32_t cyc_period = cycs / (force_10ms ? 2000 : 200); /*5us*/
+    /* 5 us; 20 us with processors at the same time, where each period
+       ends with the BSP waiting for the APs (BEIGE_SMP_THREADS=2) */
+    int32_t cyc_period = cycs / (force_10ms ? 2000 : ((cpu_smp_threads == 2) ? 50 : 200));
 
     cycles_main += cycs;
     while (cycles_main > 0) {
@@ -1446,6 +1971,62 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
 
         cycles += cyc_period;
         cycles_start = cycles;
+
+        /* Beige (MTTCG phase 4b): BEIGE_SMP_THREADS=2 runs the APs' turns,
+           each a period long, on their threads while the BSP runs its own,
+           and waits for them at the end: outside SMM, whose memory view
+           follows one running processor. */
+        if (UNLIKELY(cpu_smp_count > 1) && (cpu_smp_threads == 2) && smp_threads_on() && !cpu_smp_any_smm()) {
+            int started = 0;
+            int ret;
+
+            for (int n = 1; n < cpu_smp_count; n++) {
+                if (cpu_smp_state(n) != CPU_SMP_RUNNING)
+                    continue;
+                if (cpu_smp_halted(n) && !exec386_dynarec_ap_wakeable(n)) {
+                    cpu_smp_turn_done(n, 1, 0);
+                    continue;
+                }
+                if (!__atomic_load_n(&smp_primed[n], __ATOMIC_ACQUIRE)) {
+                    __atomic_store_n(&smp_primed[n], 1, __ATOMIC_RELEASE);
+                    for (int i = 0; i < smp_ahead(); i++)
+                        smp_start(n, cyc_period, dbg);
+                }
+                smp_start(n, cyc_period, dbg);
+                started |= 1 << n;
+            }
+            ret = exec386_dynarec_turn_unlocked(dbg);
+            if (started) {
+                const int depth = bql_drop();
+
+                for (int n = 1; n < cpu_smp_count; n++) {
+                    if (started & (1 << n))
+                        smp_wait_bound(n, smp_lag() + smp_ahead());
+                }
+                bql_retake(depth);
+                /* What the APs invalidated meanwhile reaches the BSP's TLB. */
+                cpu_smp_thread_enter(0);
+            }
+            ran = cycles_start - cycles;
+            cycles_main -= ran;
+            cpu_smp_turn_done(0, 0, 0);
+            {
+                const int reset = cpu_smp_take_pending_reset();
+
+                if (reset == 2)
+                    resetx86();
+                else if (reset == 1)
+                    softresetx86();
+            }
+            if (ret)
+                return;
+            continue;
+        }
+
+        /* Turns in turn again (a processor in SMM): the APs' queued turns
+           end first. */
+        if (UNLIKELY(cpu_smp_count > 1) && (cpu_smp_threads == 2) && (smp_threads > 0))
+            smp_drain();
 
         if (exec386_dynarec_turn_unlocked(dbg))
             return;
@@ -1469,6 +2050,15 @@ exec386_dynarec_dbg(int32_t cycs)
 void
 exec386_dynarec(int32_t cycs)
 {
+#    ifndef CPU_FX
+    /* The emulation thread's processor is cpu_states[0]: the copy with it at
+       a fixed address runs it (cpu_fx.c). */
+    if (LIKELY(cpu_fx_on)) {
+        cpu_fx_sync();
+        exec386_dynarec_fx(cycs);
+        return;
+    }
+#    endif
     if (UNLIKELY(cpu_debug_regs_486))
         exec386_dynarec_dbg(cycs);
     else
@@ -1476,6 +2066,8 @@ exec386_dynarec(int32_t cycs)
 }
 #endif
 
+/* The rest is not hot enough for a second copy (cpu_fx.c). */
+#ifndef CPU_FX
 int
 is_dynarec_active(void)
 {
@@ -1692,6 +2284,7 @@ inboard_post_fixups(void)
 __attribute__((always_inline)) static inline void
 exec386_common(int32_t cycs, const int dbg)
 {
+    uint32_t fetchdat; /* this processor's own: see exec386_dynarec_int_common() */
     int      vector;
     int      tempi;
     int32_t  cycdiff;
@@ -1768,17 +2361,17 @@ exec386_common(int32_t cycs, const int dbg)
                 if (in_smm)
                     x386_dynarec_log("[%04X:%08X] %08X\n", CS, cpu_state.pc, fetchdat);
 #endif
-                opcode = fetchdat & 0xFF;
+                cpu_opcode = fetchdat & 0xFF;
                 fetchdat >>= 8;
                 if (dbg)
-                    trap = (trap & ~1) | (!!(cpu_state.flags & T_FLAG));
+                    cpu_trap = (cpu_trap & ~1) | (!!(cpu_state.flags & T_FLAG));
                 else
-                    trap = cpu_state.flags & T_FLAG;
+                    cpu_trap = cpu_state.flags & T_FLAG;
 
                 cpu_state.pc++;
                 if (dbg)
                     cpu_state.eflags &= ~(RF_FLAG);
-                x86_opcodes[(opcode | cpu_state.op32) & 0x3ff](fetchdat);
+                x86_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff](fetchdat);
                 if (x86_was_reset)
                     break;
             }
@@ -1800,7 +2393,7 @@ exec386_common(int32_t cycs, const int dbg)
 block_ended:
             if (cpu_state.abrt) {
 #ifdef ENABLE_386_LOG
-                uint8_t oop    = opcode;
+                uint8_t oop    = cpu_opcode;
 #endif
                 flags_rebuild();
                 tempi          = cpu_state.abrt & ABRT_MASK;
@@ -1836,14 +2429,14 @@ block_ended:
                 oldcs = CS;
                 cpu_state.oldpc = cpu_state.pc;
                 x86_int(16);
-            } else if (trap) {
+            } else if (cpu_trap) {
                 flags_rebuild();
                 if (dbg) {
-                    if (trap & 2) dr[6] |= 0x8000;
-                    if (trap & 1) dr[6] |= 0x4000;
-                    if (trap & 16) dr[6] |= 0x2000;
+                    if (cpu_trap & 2) cpu_dr[6] |= 0x8000;
+                    if (cpu_trap & 1) cpu_dr[6] |= 0x4000;
+                    if (cpu_trap & 16) cpu_dr[6] |= 0x2000;
                 }
-                trap = 0;
+                cpu_trap = 0;
                 oldcs = CS;
                 cpu_state.oldpc = cpu_state.pc;
                 x86_int(1);
@@ -1932,3 +2525,4 @@ exec386(int32_t cycs)
     else
         exec386_common(cycs, 0);
 }
+#endif /* CPU_FX */

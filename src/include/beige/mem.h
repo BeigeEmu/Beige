@@ -286,7 +286,6 @@ extern int memspeed[11];
 extern uint8_t *_mem_exec[MEM_MAPPINGS_NO];
 
 extern uint32_t pages_sz; /* #pages in table */
-extern int      read_type;
 
 extern int mem_a20_state;
 extern int mem_a20_alt;
@@ -296,7 +295,6 @@ extern void (*mem_a20_trap)(int state, void *priv);
 extern void  *mem_a20_trap_priv;
 extern int    mem_a20_gate;
 
-extern int is_compare;
 
 extern uint8_t  read_mem_b(uint32_t addr);
 extern uint16_t read_mem_w(uint32_t addr);
@@ -461,13 +459,17 @@ extern void mem_flush_write_page(uint32_t addr, uint32_t virt);
 
 /* Beige: each processor's TLB, switched at a switch of processors (cpu_smp.c). */
 extern uint32_t mem_tlb_gen;
+extern void     mem_tlb_leave(void);
+extern void     mem_tlb_check_stale(void);
+extern void     mem_atomic_init(void);
+extern void     mem_atomic_begin(void);
+extern int      mem_atomic_end(void);
 extern void     mem_tlb_select(int n);
 extern void     mem_tlb_invalidate(int n);
 
 extern void mem_reset_page_blocks(void);
 
 extern void flushmmucache(void);
-extern uint64_t pae_pdpte[4];
 extern int      pae_check_load(uint32_t cr3_val);
 extern void     pae_load_pdptes(void);
 extern void flushmmucache_write(void);
@@ -495,14 +497,12 @@ extern mem_mapping_t *read_mapping[MEM_MAPPINGS_NO];
 extern mem_mapping_t *write_mapping[MEM_MAPPINGS_NO];
 
 #ifdef EMU_CPU_H
-static __inline uint32_t
-get_phys(uint32_t addr)
+/* Beige: the miss out of line, the hit inlined (the dispatch loop's every
+   block lookup). */
+static __attribute__((noinline, unused)) uint32_t
+get_phys_miss(uint32_t addr)
 {
     uint64_t pa64;
-
-    /*A page-unaligned get_phys_phys is codegen_flush()'s tag: no entry*/
-    if (!((addr ^ get_phys_virt) & ~0xfff) && !(get_phys_phys & 0xfff))
-        return get_phys_phys | (addr & 0xfff);
 
     get_phys_virt = addr;
 
@@ -525,6 +525,15 @@ get_phys(uint32_t addr)
     }
 
     return get_phys_phys | (addr & 0xfff);
+}
+
+__attribute__((always_inline)) static __inline uint32_t
+get_phys(uint32_t addr)
+{
+    /*A page-unaligned get_phys_phys is codegen_flush()'s tag: no entry*/
+    if (!((addr ^ get_phys_virt) & ~0xfff) && !(get_phys_phys & 0xfff))
+        return get_phys_phys | (addr & 0xfff);
+    return get_phys_miss(addr);
 }
 
 static __inline uint32_t

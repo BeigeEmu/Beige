@@ -28,9 +28,9 @@
                     if (is486)                                                                                                   \
                         CLOCK_CYCLES_ALWAYS(c);                                                                                  \
                     while (c > 0) {                                                                                              \
-                        tempc = temp2 ? 1 : 0;                                                                                   \
+                        tempc_l = temp2 ? 1 : 0;                                                                                   \
                         temp2 = temp & 0x80;                                                                                     \
-                        temp  = (temp << 1) | tempc;                                                                             \
+                        temp  = (temp << 1) | tempc_l;                                                                             \
                         c--;                                                                                                     \
                     }                                                                                                            \
                     seteab(temp);                                                                                                \
@@ -49,9 +49,9 @@
                     if (is486)                                                                                                   \
                         CLOCK_CYCLES_ALWAYS(c);                                                                                  \
                     while (c > 0) {                                                                                              \
-                        tempc = temp2 ? 0x80 : 0;                                                                                \
+                        tempc_l = temp2 ? 0x80 : 0;                                                                                \
                         temp2 = temp & 1;                                                                                        \
-                        temp  = (temp >> 1) | tempc;                                                                             \
+                        temp  = (temp >> 1) | tempc_l;                                                                             \
                         c--;                                                                                                     \
                     }                                                                                                            \
                     seteab(temp);                                                                                                \
@@ -124,9 +124,9 @@
                     if (is486)                                                                                                   \
                         CLOCK_CYCLES_ALWAYS(c);                                                                                  \
                     while (c > 0) {                                                                                              \
-                        tempc = temp2 ? 1 : 0;                                                                                   \
+                        tempc_l = temp2 ? 1 : 0;                                                                                   \
                         temp2 = temp & 0x8000;                                                                                   \
-                        temp  = (temp << 1) | tempc;                                                                             \
+                        temp  = (temp << 1) | tempc_l;                                                                             \
                         c--;                                                                                                     \
                     }                                                                                                            \
                     seteaw(temp);                                                                                                \
@@ -145,9 +145,9 @@
                     if (is486)                                                                                                   \
                         CLOCK_CYCLES_ALWAYS(c);                                                                                  \
                     while (c > 0) {                                                                                              \
-                        tempc = temp2 ? 0x8000 : 0;                                                                              \
+                        tempc_l = temp2 ? 0x8000 : 0;                                                                              \
                         temp2 = temp & 1;                                                                                        \
-                        temp  = (temp >> 1) | tempc;                                                                             \
+                        temp  = (temp >> 1) | tempc_l;                                                                             \
                         c--;                                                                                                     \
                     }                                                                                                            \
                     seteaw(temp);                                                                                                \
@@ -220,9 +220,9 @@
                     if (is486)                                                                                                   \
                         CLOCK_CYCLES_ALWAYS(c);                                                                                  \
                     while (c > 0) {                                                                                              \
-                        tempc = temp2 ? 1 : 0;                                                                                   \
+                        tempc_l = temp2 ? 1 : 0;                                                                                   \
                         temp2 = temp & 0x80000000;                                                                               \
-                        temp  = (temp << 1) | tempc;                                                                             \
+                        temp  = (temp << 1) | tempc_l;                                                                             \
                         c--;                                                                                                     \
                     }                                                                                                            \
                     seteal(temp);                                                                                                \
@@ -241,9 +241,9 @@
                     if (is486)                                                                                                   \
                         CLOCK_CYCLES_ALWAYS(c);                                                                                  \
                     while (c > 0) {                                                                                              \
-                        tempc = temp2 ? 0x80000000 : 0;                                                                          \
+                        tempc_l = temp2 ? 0x80000000 : 0;                                                                          \
                         temp2 = temp & 1;                                                                                        \
-                        temp  = (temp >> 1) | tempc;                                                                             \
+                        temp  = (temp >> 1) | tempc_l;                                                                             \
                         c--;                                                                                                     \
                     }                                                                                                            \
                     seteal(temp);                                                                                                \
@@ -290,7 +290,7 @@ static int
 opC0_a16(uint32_t fetchdat)
 {
     int     c;
-    int     tempc;
+    int     tempc_l;
     uint8_t temp;
     uint8_t temp2 = 0;
 
@@ -310,7 +310,7 @@ static int
 opC0_a32(uint32_t fetchdat)
 {
     int     c;
-    int     tempc;
+    int     tempc_l;
     uint8_t temp;
     uint8_t temp2 = 0;
 
@@ -330,7 +330,7 @@ static int
 opC1_w_a16(uint32_t fetchdat)
 {
     int      c;
-    int      tempc;
+    int      tempc_l;
     uint16_t temp;
     uint16_t temp2 = 0;
 
@@ -350,7 +350,7 @@ static int
 opC1_w_a32(uint32_t fetchdat)
 {
     int      c;
-    int      tempc;
+    int      tempc_l;
     uint16_t temp;
     uint16_t temp2 = 0;
 
@@ -370,7 +370,7 @@ static int
 opC1_l_a16(uint32_t fetchdat)
 {
     int      c;
-    int      tempc;
+    int      tempc_l;
     uint32_t temp;
     uint32_t temp2 = 0;
 
@@ -390,7 +390,7 @@ static int
 opC1_l_a32(uint32_t fetchdat)
 {
     int      c;
-    int      tempc;
+    int      tempc_l;
     uint32_t temp;
     uint32_t temp2 = 0;
 
@@ -411,7 +411,7 @@ static int
 opD0_a16(uint32_t fetchdat)
 {
     int     c = 1;
-    int     tempc;
+    int     tempc_l;
     uint8_t temp;
     uint8_t temp2 = 0;
 
@@ -428,7 +428,7 @@ static int
 opD0_a32(uint32_t fetchdat)
 {
     int     c = 1;
-    int     tempc;
+    int     tempc_l;
     uint8_t temp;
     uint8_t temp2 = 0;
 
@@ -445,7 +445,7 @@ static int
 opD1_w_a16(uint32_t fetchdat)
 {
     int      c = 1;
-    int      tempc;
+    int      tempc_l;
     uint16_t temp;
     uint16_t temp2 = 0;
 
@@ -462,7 +462,7 @@ static int
 opD1_w_a32(uint32_t fetchdat)
 {
     int      c = 1;
-    int      tempc;
+    int      tempc_l;
     uint16_t temp;
     uint16_t temp2 = 0;
 
@@ -479,7 +479,7 @@ static int
 opD1_l_a16(uint32_t fetchdat)
 {
     int      c = 1;
-    int      tempc;
+    int      tempc_l;
     uint32_t temp;
     uint32_t temp2 = 0;
 
@@ -496,7 +496,7 @@ static int
 opD1_l_a32(uint32_t fetchdat)
 {
     int      c = 1;
-    int      tempc;
+    int      tempc_l;
     uint32_t temp;
     uint32_t temp2 = 0;
 
@@ -514,7 +514,7 @@ static int
 opD2_a16(uint32_t fetchdat)
 {
     int     c;
-    int     tempc;
+    int     tempc_l;
     uint8_t temp;
     uint8_t temp2 = 0;
 
@@ -532,7 +532,7 @@ static int
 opD2_a32(uint32_t fetchdat)
 {
     int     c;
-    int     tempc;
+    int     tempc_l;
     uint8_t temp;
     uint8_t temp2 = 0;
 
@@ -550,7 +550,7 @@ static int
 opD3_w_a16(uint32_t fetchdat)
 {
     int      c;
-    int      tempc;
+    int      tempc_l;
     uint16_t temp;
     uint16_t temp2 = 0;
 
@@ -568,7 +568,7 @@ static int
 opD3_w_a32(uint32_t fetchdat)
 {
     int      c;
-    int      tempc;
+    int      tempc_l;
     uint16_t temp;
     uint16_t temp2 = 0;
 
@@ -586,7 +586,7 @@ static int
 opD3_l_a16(uint32_t fetchdat)
 {
     int      c;
-    int      tempc;
+    int      tempc_l;
     uint32_t temp;
     uint32_t temp2 = 0;
 
@@ -604,7 +604,7 @@ static int
 opD3_l_a32(uint32_t fetchdat)
 {
     int      c;
-    int      tempc;
+    int      tempc_l;
     uint32_t temp;
     uint32_t temp2 = 0;
 

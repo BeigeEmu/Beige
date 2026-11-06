@@ -94,7 +94,7 @@ opBT_l_r_a32(uint32_t fetchdat)
 #define opBT(name, operation)                                             \
     static int opBT##name##_w_r_a16(uint32_t fetchdat)                    \
     {                                                                     \
-        int      tempc;                                                   \
+        int      tempc_l;                                                   \
         uint16_t temp;                                                    \
                                                                           \
         fetch_ea_16(fetchdat);                                            \
@@ -105,13 +105,13 @@ opBT_l_r_a32(uint32_t fetchdat)
         temp          = geteaw();                                         \
         if (cpu_state.abrt)                                               \
             return 1;                                                     \
-        tempc = (temp & (1 << (cpu_state.regs[cpu_reg].w & 15))) ? 1 : 0; \
+        tempc_l = (temp & (1 << (cpu_state.regs[cpu_reg].w & 15))) ? 1 : 0; \
         temp operation(1 << (cpu_state.regs[cpu_reg].w & 15));            \
         seteaw(temp);                                                     \
         if (cpu_state.abrt)                                               \
             return 1;                                                     \
         flags_rebuild();                                                  \
-        if (tempc)                                                        \
+        if (tempc_l)                                                        \
             cpu_state.flags |= C_FLAG;                                    \
         else                                                              \
             cpu_state.flags &= ~C_FLAG;                                   \
@@ -122,7 +122,7 @@ opBT_l_r_a32(uint32_t fetchdat)
     }                                                                     \
     static int opBT##name##_w_r_a32(uint32_t fetchdat)                    \
     {                                                                     \
-        int      tempc;                                                   \
+        int      tempc_l;                                                   \
         uint16_t temp;                                                    \
                                                                           \
         fetch_ea_32(fetchdat);                                            \
@@ -133,13 +133,13 @@ opBT_l_r_a32(uint32_t fetchdat)
         temp          = geteaw();                                         \
         if (cpu_state.abrt)                                               \
             return 1;                                                     \
-        tempc = (temp & (1 << (cpu_state.regs[cpu_reg].w & 15))) ? 1 : 0; \
+        tempc_l = (temp & (1 << (cpu_state.regs[cpu_reg].w & 15))) ? 1 : 0; \
         temp operation(1 << (cpu_state.regs[cpu_reg].w & 15));            \
         seteaw(temp);                                                     \
         if (cpu_state.abrt)                                               \
             return 1;                                                     \
         flags_rebuild();                                                  \
-        if (tempc)                                                        \
+        if (tempc_l)                                                        \
             cpu_state.flags |= C_FLAG;                                    \
         else                                                              \
             cpu_state.flags &= ~C_FLAG;                                   \
@@ -150,7 +150,7 @@ opBT_l_r_a32(uint32_t fetchdat)
     }                                                                     \
     static int opBT##name##_l_r_a16(uint32_t fetchdat)                    \
     {                                                                     \
-        int      tempc;                                                   \
+        int      tempc_l;                                                   \
         uint32_t temp;                                                    \
                                                                           \
         fetch_ea_16(fetchdat);                                            \
@@ -161,13 +161,13 @@ opBT_l_r_a32(uint32_t fetchdat)
         temp          = geteal();                                         \
         if (cpu_state.abrt)                                               \
             return 1;                                                     \
-        tempc = (temp & (1u << (cpu_state.regs[cpu_reg].l & 31))) ? 1 : 0; \
+        tempc_l = (temp & (1u << (cpu_state.regs[cpu_reg].l & 31))) ? 1 : 0; \
         temp operation(1u << (cpu_state.regs[cpu_reg].l & 31));            \
         seteal(temp);                                                     \
         if (cpu_state.abrt)                                               \
             return 1;                                                     \
         flags_rebuild();                                                  \
-        if (tempc)                                                        \
+        if (tempc_l)                                                        \
             cpu_state.flags |= C_FLAG;                                    \
         else                                                              \
             cpu_state.flags &= ~C_FLAG;                                   \
@@ -178,7 +178,7 @@ opBT_l_r_a32(uint32_t fetchdat)
     }                                                                     \
     static int opBT##name##_l_r_a32(uint32_t fetchdat)                    \
     {                                                                     \
-        int      tempc;                                                   \
+        int      tempc_l;                                                   \
         uint32_t temp;                                                    \
                                                                           \
         fetch_ea_32(fetchdat);                                            \
@@ -189,13 +189,13 @@ opBT_l_r_a32(uint32_t fetchdat)
         temp          = geteal();                                         \
         if (cpu_state.abrt)                                               \
             return 1;                                                     \
-        tempc = (temp & (1u << (cpu_state.regs[cpu_reg].l & 31))) ? 1 : 0; \
+        tempc_l = (temp & (1u << (cpu_state.regs[cpu_reg].l & 31))) ? 1 : 0; \
         temp operation(1u << (cpu_state.regs[cpu_reg].l & 31));            \
         seteal(temp);                                                     \
         if (cpu_state.abrt)                                               \
             return 1;                                                     \
         flags_rebuild();                                                  \
-        if (tempc)                                                        \
+        if (tempc_l)                                                        \
             cpu_state.flags |= C_FLAG;                                    \
         else                                                              \
             cpu_state.flags &= ~C_FLAG;                                   \
@@ -214,7 +214,7 @@ opBT(S, |=)
 static int
 opBA_w_a16(uint32_t fetchdat)
 {
-    int      tempc;
+    int      tempc_l;
     int      count;
     uint16_t temp;
 
@@ -231,11 +231,11 @@ opBA_w_a16(uint32_t fetchdat)
     count = getbyte() & 15; /*the bit offset is modulo the operand size*/
     if (cpu_state.abrt)
         return 1;
-    tempc = temp & (1 << count);
+    tempc_l = temp & (1 << count);
     flags_rebuild();
     switch (rmdat & 0x38) {
         case 0x20: /*BT w,imm*/
-            if (tempc)
+            if (tempc_l)
                 cpu_state.flags |= C_FLAG;
             else
                 cpu_state.flags &= ~C_FLAG;
@@ -258,7 +258,7 @@ opBA_w_a16(uint32_t fetchdat)
     seteaw(temp);
     if (cpu_state.abrt)
         return 1;
-    if (tempc)
+    if (tempc_l)
         cpu_state.flags |= C_FLAG;
     else
         cpu_state.flags &= ~C_FLAG;
@@ -269,7 +269,7 @@ opBA_w_a16(uint32_t fetchdat)
 static int
 opBA_w_a32(uint32_t fetchdat)
 {
-    int      tempc;
+    int      tempc_l;
     int      count;
     uint16_t temp;
 
@@ -286,11 +286,11 @@ opBA_w_a32(uint32_t fetchdat)
     count = getbyte() & 15;
     if (cpu_state.abrt)
         return 1;
-    tempc = temp & (1 << count);
+    tempc_l = temp & (1 << count);
     flags_rebuild();
     switch (rmdat & 0x38) {
         case 0x20: /*BT w,imm*/
-            if (tempc)
+            if (tempc_l)
                 cpu_state.flags |= C_FLAG;
             else
                 cpu_state.flags &= ~C_FLAG;
@@ -313,7 +313,7 @@ opBA_w_a32(uint32_t fetchdat)
     seteaw(temp);
     if (cpu_state.abrt)
         return 1;
-    if (tempc)
+    if (tempc_l)
         cpu_state.flags |= C_FLAG;
     else
         cpu_state.flags &= ~C_FLAG;
@@ -325,7 +325,7 @@ opBA_w_a32(uint32_t fetchdat)
 static int
 opBA_l_a16(uint32_t fetchdat)
 {
-    int      tempc;
+    int      tempc_l;
     int      count;
     uint32_t temp;
 
@@ -342,11 +342,11 @@ opBA_l_a16(uint32_t fetchdat)
     count = getbyte() & 31; /*the bit offset is modulo the operand size*/
     if (cpu_state.abrt)
         return 1;
-    tempc = (temp & (1u << count)) != 0;
+    tempc_l = (temp & (1u << count)) != 0;
     flags_rebuild();
     switch (rmdat & 0x38) {
         case 0x20: /*BT w,imm*/
-            if (tempc)
+            if (tempc_l)
                 cpu_state.flags |= C_FLAG;
             else
                 cpu_state.flags &= ~C_FLAG;
@@ -369,7 +369,7 @@ opBA_l_a16(uint32_t fetchdat)
     seteal(temp);
     if (cpu_state.abrt)
         return 1;
-    if (tempc)
+    if (tempc_l)
         cpu_state.flags |= C_FLAG;
     else
         cpu_state.flags &= ~C_FLAG;
@@ -380,7 +380,7 @@ opBA_l_a16(uint32_t fetchdat)
 static int
 opBA_l_a32(uint32_t fetchdat)
 {
-    int      tempc;
+    int      tempc_l;
     int      count;
     uint32_t temp;
 
@@ -397,11 +397,11 @@ opBA_l_a32(uint32_t fetchdat)
     count = getbyte() & 31;
     if (cpu_state.abrt)
         return 1;
-    tempc = (temp & (1u << count)) != 0;
+    tempc_l = (temp & (1u << count)) != 0;
     flags_rebuild();
     switch (rmdat & 0x38) {
         case 0x20: /*BT w,imm*/
-            if (tempc)
+            if (tempc_l)
                 cpu_state.flags |= C_FLAG;
             else
                 cpu_state.flags &= ~C_FLAG;
@@ -424,7 +424,7 @@ opBA_l_a32(uint32_t fetchdat)
     seteal(temp);
     if (cpu_state.abrt)
         return 1;
-    if (tempc)
+    if (tempc_l)
         cpu_state.flags |= C_FLAG;
     else
         cpu_state.flags &= ~C_FLAG;
