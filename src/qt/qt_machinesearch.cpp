@@ -85,6 +85,12 @@ MachineSearchDialog::MachineSearchDialog(QWidget *parent)
     spinBoxRAM->setSuffix(tr(" MB"));
     spinBoxRAM->setSpecialValueText(tr("Any"));
     form->addRow(tr("Supports at least:"), spinBoxRAM);
+    /* Beige: one processor socket or two (MACHINE_DUAL); no board takes more. */
+    comboBoxProcessors = new QComboBox;
+    comboBoxProcessors->addItem(tr("Any"), 0);
+    comboBoxProcessors->addItem(tr("1"), 1);
+    comboBoxProcessors->addItem(tr("2"), 2);
+    form->addRow(tr("Processors:"), comboBoxProcessors);
     filters->addLayout(form);
 
     auto *legend = new QLabel(tr("Checked: must have. Filled: may have. Empty: must not have."));
@@ -179,7 +185,7 @@ MachineSearchDialog::MachineSearchDialog(QWidget *parent)
 
     connect(lineEditName, &QLineEdit::textChanged, this, &MachineSearchDialog::updateResults);
     connect(spinBoxRAM, QOverload<int>::of(&QSpinBox::valueChanged), this, &MachineSearchDialog::updateResults);
-    for (auto *cb : { comboBoxType, comboBoxChipset, comboBoxVideo, comboBoxSound, comboBoxNet, comboBoxSCSI })
+    for (auto *cb : { comboBoxType, comboBoxChipset, comboBoxProcessors, comboBoxVideo, comboBoxSound, comboBoxNet, comboBoxSCSI })
         connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MachineSearchDialog::updateResults);
     for (const auto &f : flagFilters)
         connect(f.checkBox, &QCheckBox::stateChanged, this, &MachineSearchDialog::updateResults);
@@ -346,6 +352,10 @@ MachineSearchDialog::matches(int m) const
     if ((spinBoxRAM->value() != 0) && (mach->ram.max < ((uint32_t) spinBoxRAM->value() << 10)))
         return false;
 
+    const int processors = comboBoxProcessors->currentData().toInt();
+    if ((processors != 0) && ((machine_has_flags_64(m, MACHINE_DUAL) ? 2 : 1) != processors))
+        return false;
+
     for (const auto &f : flagFilters) {
         const Qt::CheckState state = f.checkBox->checkState();
         if (state == Qt::PartiallyChecked)
@@ -415,7 +425,7 @@ MachineSearchDialog::reset()
         const QSignalBlocker b2(spinBoxRAM);
         lineEditName->clear();
         spinBoxRAM->setValue(0);
-        for (auto *cb : { comboBoxType, comboBoxChipset, comboBoxVideo, comboBoxSound, comboBoxNet, comboBoxSCSI }) {
+        for (auto *cb : { comboBoxType, comboBoxChipset, comboBoxProcessors, comboBoxVideo, comboBoxSound, comboBoxNet, comboBoxSCSI }) {
             const QSignalBlocker b(cb);
             cb->setCurrentIndex(0);
         }
