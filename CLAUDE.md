@@ -958,7 +958,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   converted Advanced Server disk with `aic78xx` set boot-start and a CDD entry for 9004:8078) boots from the
   first 7880 and keeps four CPUs busy. From IDE its NTFS boot fails ("A disk read error occurred"): this BIOS's
   INT 13h 41h reports only CX bit 2 (no extended reads), so the 16 GB volume's loader cannot be read past
-  8 GB. Open: ECU text garbled in EGA mode on the 264VT. Found on the way, for every SMP board:
+  8 GB. The ECU's EGA splash (mode 10h) shows garbled text on the 264VT, as on every Mach64 from the CT
+  on (the GX is right): ATI's BIOSes have no 8x14 font, and in mode 10h point INT 43h at their 8x16 one
+  (C000:2363 on the X3's, C000:23B5 on the CT's) with 14 in 40:85h; INT 10h 1130h BH=2 returns the same
+  table (hard-coded). The ECU draws its own text from INT 43h, 14 bytes a glyph: the ROM's doing, not the
+  emulation's. Its text-mode screens are right. Found on the way, for every SMP board:
   `mem_tlb_invalidate()` re-points the running processor's tables before emptying them (an AP INITing itself
   crashed Beige), and an SMI IPI wakes an AP waiting for a STARTUP, which goes back to waiting at RSM
   (`cpu_smp_smi_wake()`, `cpu_smp_smm_left()`: P6 BIOSes relocate APs' SMBASE that way; the board's SMI still
