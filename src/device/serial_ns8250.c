@@ -1249,6 +1249,9 @@ serial_init_detached(int type, void (*irq_func)(void *priv, int level), void *ir
     dev->irq_func       = irq_func;
     dev->irq_priv       = irq_priv;
     dev->char_port.type = CHAR_PORT_COM;
+    serial_endpoint_init(&dev->ep, dev, &serial_chip_ops);
+    dev->ep.on_attach   = serial_backend_changed;
+    dev->ep.serial      = dev;
     dev->dlab           = 96;
     dev->fcr            = 0x06;
     dev->clock_src      = 1843200.0;
@@ -1278,11 +1281,11 @@ serial_init_detached(int type, void (*irq_func)(void *priv, int level), void *ir
 
 /* Beige: the char device its owner put on the detached UART's char_port
    (char_modem_attach()) becomes the UART's backend, as serial_devices_init()
-   hands a COM port's over through set_host_backend. */
+   hands a COM port's over to its endpoint. */
 void
 serial_attach_detached(serial_t *dev)
 {
-    serial_set_host_backend(dev, &dev->char_port);
+    serial_endpoint_attach_chardev(&dev->ep, &dev->char_port);
 }
 
 void

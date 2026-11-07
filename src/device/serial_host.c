@@ -192,10 +192,10 @@ serial_attach_dtr(int port,
                   void (*dtr_callback)(struct serial_s *serial, int status, void *priv),
                   void *priv)
 {
-    if ((port < 0) || (port >= SERIAL_MAX) || (serial_devices[port].priv != priv))
+    if ((port < 0) || (port >= SERIAL_MAX) || (pending[port].priv != priv))
         return;
 
-    serial_devices[port].dtr_callback = dtr_callback;
+    pending[port].dtr_callback = dtr_callback;
     serial_device_attach(port);
 }
 
