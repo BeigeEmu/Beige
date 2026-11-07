@@ -1760,12 +1760,16 @@ const device_t ioapic_ami_device = {
 
 /* The I/O APIC inside the 82374 ESC. The ESC keeps the configuration side
    (APICBASE, PAC) and hands the register window over while the APIC path
-   is on. */
+   is on. Its boards are P6 multiprocessor ones (the Acer X3), whose BIOS
+   reaches the local APIC at FEE00000h whatever the processor count -- a
+   Pentium Pro's is enabled out of RESET -- so the APIC path is on with one
+   processor too (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT): without it the X3's
+   BIOS waited for ever at POST E0h on an ICR that read FFFFFFFFh. */
 const device_t ioapic_esc_device = {
     .name          = "I/O Advanced Programmable Interrupt Controller (82374 ESC)",
     .internal_name = "ioapic_esc",
     .flags         = DEVICE_ISA16,
-    .local         = IOAPIC_VARIANT_ESC,
+    .local         = IOAPIC_VARIANT_ESC | IOAPIC_TOPOLOGY_UP_APIC_DEFAULT,
     .init          = ioapic_init,
     .close         = ioapic_close,
     .reset         = ioapic_device_reset,
