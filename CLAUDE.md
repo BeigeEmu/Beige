@@ -962,8 +962,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   8 GB. The ECU's EGA splash (mode 10h) shows garbled text on the 264VT, as on every Mach64 from the CT
   on (the GX is right): ATI's BIOSes have no 8x14 font, and in mode 10h point INT 43h at their 8x16 one
   (C000:2363 on the X3's, C000:23B5 on the CT's) with 14 in 40:85h; INT 10h 1130h BH=2 returns the same
-  table (hard-coded). The ECU draws its own text from INT 43h, 14 bytes a glyph: the ROM's doing, not the
-  emulation's. Its text-mode screens are right. Found on the way, for every SMP board:
+  table (hard-coded). ATI's convention: the word before that font is 0010h, and with a height of 14 the
+  BIOS's own character code (AH=08/09 in planar modes, CT BIOS C000:6695, 69CA, 6A95) then skips each
+  glyph's first row and steps 16 bytes. The ECU knows nothing of it: after setting mode 10h it calls 1130h
+  BH=2 five times and draws every character itself (no AH=09/0Eh), 14 bytes a glyph (an INT 10h trace
+  with debug_cmd's bp on the BIOS's entry, C000:12A3). So it comes out the same on real ATI cards: the
+  ROM's doing, not the emulation's. Its text-mode screens are right. Found on the way, for every SMP board:
   `mem_tlb_invalidate()` re-points the running processor's tables before emptying them (an AP INITing itself
   crashed Beige), and an SMI IPI wakes an AP waiting for a STARTUP, which goes back to waiting at RSM
   (`cpu_smp_smi_wake()`, `cpu_smp_smm_left()`: P6 BIOSes relocate APs' SMBASE that way; the board's SMI still
