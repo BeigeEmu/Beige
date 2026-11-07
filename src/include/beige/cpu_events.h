@@ -59,4 +59,11 @@ extern cpu_settings_t cpu_settings __attribute__((aligned(8)));
 #define cpu_force_interpreter cpu_settings.force_interpreter
 #define cpu_override_dynarec  cpu_settings.override_dynarec
 
+/* cpu_override_dynarec holds a bit per writer, so that one clearing its own
+   does not end another's: the board's (the PS/2 cache disable, the PIIX4
+   SMBus transfer) and the 486's first fetch after RESET while its line is
+   read past the A20 gate (mem_a20_reset_line). */
+#define CPU_OVERRIDE_BOARD      1
+#define CPU_OVERRIDE_RESET_LINE 2
+
 #endif /*EMU_CPU_EVENTS_H*/

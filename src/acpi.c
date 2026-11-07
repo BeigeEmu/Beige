@@ -166,7 +166,10 @@ void
 acpi_sis5595_smi_raise(void *priv)
 {
     acpi_t *dev = (acpi_t *) priv;
-    if (dev->regs.leg_en & 0x20) {
+
+    /* SMI_STS remains set until acknowledged by the SMI handler.
+       Do not queue another SMI while the previous one is pending. */
+    if ((dev->regs.leg_en & 0x20) && !(dev->regs.leg_sts & 0x20)) {
         dev->regs.leg_sts |= 0x20;
         smi_raise();
     }
@@ -178,12 +181,10 @@ acpi_gp_timer(void *priv)
     acpi_t *dev = (acpi_t *) priv;
     if (dev->vendor == VEN_SIS_5595_1997) {
         dev->regs.gpe_sts |= 0x20000000;
-        dev->regs.leg_sts |= 0x20;
         acpi_gp_timer_update(dev, (dev->regs.gpe_en & 0x20000000), dev->gp_count);
         acpi_sis5595_smi_raise(dev);
     } else if (dev->vendor == VEN_SIS_5595) {
         dev->regs.gpe_sts |= 0x00000400;
-        dev->regs.leg_sts |= 0x20;
         acpi_gp_timer_update(dev, (dev->regs.gpe_en & 0x00000400), dev->gp_count);
         acpi_sis5595_smi_raise(dev);
     } else {
@@ -3696,7 +3697,12 @@ acpi_reset(void *priv)
         dev->regs.gpireg[2] = 0xcd;
         /* Bit 5 must be set at reset to disable the A17 xor for the Flash. */
         dev->regs.gporeg[3] |= 0x20;
-    }
+    } else if (machines[machine].init == machine_at_bx6_init)
+        /*
+           Bit 3 must be cleared to enable the CPU Soft Menu on the ABIT AB-BX6
+           BIOS revision EG.
+         */
+        dev->regs.gpireg[2] = 0xd5;
     if (dev->vendor == VEN_VIA_596B) {
         dev->regs.gpo_val = 0x7fffffff;
         /*
@@ -3736,12 +3742,19 @@ acpi_reset(void *priv)
     }
 
     if (dev->power_on) {
-        /* Power on always generates a resume event, except on the SiS 5582.
-           There only the RTC and the APC that powers the board up run from
-           RTCVDD; the ACPI registers are in the 3.3V OVDD well, which is off
-           until power-up, so they come up cleared (SiS 5581/5582 p. 39 and
-           41 / PDF 39 and 41). */
-        if (dev->vendor != VEN_SIS_5582)
+        /* Power on always generates a resume event, except on the SiS 5582
+           and 5595. There only the RTC and the APC that powers the board up
+           run from RTCVDD; the ACPI registers are powered with the rest of the
+           board, so they come up cleared (SiS 5581/5582 p. 39 and 41 / PDF 39
+           and 41, where they are in the 3.3V OVDD well; SiS 5595 3.6.1.3,
+           p. 44, and PM1_STS, p. 134). The press that powers the board up
+           goes to the APC, and the ACPI block sees presses only once PWRGD is
+           high (SiS 5595 3.7.2.2, p. 47). A PWRBTN_STS set here becomes an
+           SMI# as soon as the BIOS sets PWRBTN_EN in legacy mode, which the
+           Compaq Mustang-S BIOS does early in POST, before it has installed
+           an SMI handler. */
+        if ((dev->vendor != VEN_SIS_5582) && (dev->vendor != VEN_SIS_5595_1997) &&
+            (dev->vendor != VEN_SIS_5595))
             dev->regs.pmsts |= 0x8100;
         dev->power_on = 0;
     }

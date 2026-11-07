@@ -233,6 +233,19 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x3c0:
         case 0x3c1:
+            /* The VGA palette address source also controls display blanking.
+               ATI's Windows 95 driver blanks through CRTC_DISPLAY_DIS before
+               a mode switch, then enables the display through ATTRX bit 5
+               (upstream PR 8704). */
+            if (!svga->attrff) {
+                uint32_t old_cntl = mach64->crtc_gen_cntl;
+
+                mach64->crtc_gen_cntl = (old_cntl & ~0x40u) | ((val & 0x20) ? 0 : 0x40);
+                if (mach64->crtc_gen_cntl != old_cntl) {
+                    svga_recalctimings(svga);
+                    svga->fullchange = svga->monitor->mon_changeframecount;
+                }
+            }
             /* ATI38 bits 0 and 1 write-protect the palette registers ATTR00-0F
                and the overscan register ATTR11. */
             if ((mach64->type == MACH64_GX) && svga->attrff &&
@@ -295,13 +308,16 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                     val = (old & ~0x10) | (val & 0x10);
             }
             svga->crtc[svga->crtcreg] = val;
-            /* Beige: on the Rage LT Pro the VGA's vertical display end
-               (CR12) is the accelerator's too, CRTC_V_DISP 7:0 (CRTC_V_TOTAL_DISP
-               23:16): its BIOS's mode set writes CR12 and reads it back
-               there to tell a working VGA, and only then turns the
-               accelerator display (CRTC_EXT_DISP_EN) off -- without it,
-               mode 3 after a Windows driver's mode stayed 1024x768. */
-            if (mach64->ragelt && (svga->crtcreg == 0x12))
+            /* On the Rage LT Pro and Rage XL the VGA's vertical display
+               end (CR12) is the accelerator's too, CRTC_V_DISP 7:0
+               (CRTC_V_TOTAL_DISP 23:16): their BIOSes' mode set writes CR12
+               and reads it back there to tell a working VGA, and only then
+               turns the accelerator display (CRTC_EXT_DISP_EN) off. On a
+               mismatch the XL BIOS sets SCRATCH_REG1 bit 18 and leaves it on
+               at the next mode set (113-72301-101 at 16A6h, tested at 15E8h)
+               -- without it, mode 3 after a Windows driver's mode stayed in
+               the driver's mode (a full-screen DOS box stayed blank). */
+            if (MACH64_LT_REGS(mach64) && (svga->crtcreg == 0x12))
                 mach64->crtc_v_total_disp = (mach64->crtc_v_total_disp & ~0x00ff0000) | ((uint32_t) val << 16);
 
             if (old != val) {
@@ -895,10 +911,10 @@ mach64_crtc_int_en(const mach64_t *mach64)
 {
     if (mach64->type == MACH64_GX)
         return 0x0000000a;
-    if ((mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2))
+    if ((mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2) || (mach64->type == MACH64_GT))
         return 0x0055000a;
-    /* Beige: the Rage Pro's bus master end of list, BUSMASTER_EOL_INT_EN (24). */
-    if (mach64->ragepro)
+    /* The IIC/Pro bus master end of list, BUSMASTER_EOL_INT_EN (24). */
+    if (mach64_has_busmaster(mach64))
         return 0x0155028a;
     return 0x0055028a;
 }
@@ -1261,7 +1277,6 @@ mach64_gtb_latched(uint32_t reg)
         case 0x94: /* CONFIG_STAT1 */
         case 0x98: /* CONFIG_STAT2 */
         case 0x9c:
-        case 0xa0: /* BUS_CNTL */
         case 0xa4:
         case 0xa8:
         case 0xac: /* EXT_MEM_CNTL */
@@ -1449,69 +1464,6 @@ mach64_update_dpms(mach64_t *mach64)
     svga->dpms = !!(mach64->crtc_gen_cntl & 0x0c) || (mach64->ragelt && mach64_lt_pm_status(mach64));
 }
 
-/*
- * Beige: the Rage LT Pro's hardware I2C engine, I2C_CNTL_0 (block 0 0Fh)
- * and I2C_CNTL_1 (2Fh). The registers are known ("Hardware Assisted
- * I2C", 2-8) but not their bits; these are as ATI's Win9x driver
- * (ATI2VXAE.VXD 4.12.2632) uses them, a byte at a time:
- *   I2C_CNTL_0  3:0  status: 0 DONE, 1 NACK, 2 and 3 errors (written as
- *                    0 to clear); 4 a reset, self-clearing; 5 set before
- *                    each transfer; 8 START, 9 STOP, 10 GO (reads 1 while
- *                    busy), 11 RECEIVE; 31:16 the prescaler.
- *   I2C_CNTL_1  7:0  the data byte, sent or received; 15:8 the byte count
- *                    (1); 20 enable; 31:24 the time limit.
- * A transfer with START sends the address byte; one with RECEIVE reads a
- * byte. The engine is on the card's DDC bus (the monitor's EDID at A0h);
- * a transfer completes at once.
- */
-#define RAGELT_I2C_DONE    0x01
-#define RAGELT_I2C_NACK    0x02
-#define RAGELT_I2C_RESET   0x10
-#define RAGELT_I2C_START   0x01 /* I2C_CNTL_0 byte 1 */
-#define RAGELT_I2C_STOP    0x02
-#define RAGELT_I2C_GO      0x04
-#define RAGELT_I2C_RECEIVE 0x08
-
-static void
-mach64_ragelt_i2c(mach64_t *mach64, uint32_t reg)
-{
-    void   *bus = i2c_gpio_get_bus(mach64->i2c);
-    uint8_t cmd = mach64->gtb_regs[0x3d];
-    uint8_t ack = 1;
-
-    if (reg == 0x3c) {
-        if (mach64->gtb_regs[0x3c] & RAGELT_I2C_RESET) {
-            if (mach64->lt_i2c_active)
-                i2c_stop(bus, mach64->lt_i2c_addr >> 1);
-            mach64->lt_i2c_active  = 0;
-            mach64->gtb_regs[0x3c] &= ~(RAGELT_I2C_RESET | 0x0f);
-            mach64->gtb_regs[0x3d] &= ~RAGELT_I2C_GO;
-        }
-        return;
-    }
-    if (!(cmd & RAGELT_I2C_GO))
-        return;
-
-    if (cmd & RAGELT_I2C_RECEIVE) {
-        mach64->gtb_regs[0xbc] = mach64->lt_i2c_active ? i2c_read(bus, mach64->lt_i2c_addr >> 1) : 0xff;
-    } else if (cmd & RAGELT_I2C_START) {
-        if (mach64->lt_i2c_active)
-            i2c_stop(bus, mach64->lt_i2c_addr >> 1);
-        mach64->lt_i2c_addr   = mach64->gtb_regs[0xbc];
-        ack                   = i2c_start(bus, mach64->lt_i2c_addr >> 1, mach64->lt_i2c_addr & 1);
-        mach64->lt_i2c_active = ack;
-    } else
-        ack = mach64->lt_i2c_active && i2c_write(bus, mach64->lt_i2c_addr >> 1, mach64->gtb_regs[0xbc]);
-    if (cmd & RAGELT_I2C_STOP) {
-        if (mach64->lt_i2c_active)
-            i2c_stop(bus, mach64->lt_i2c_addr >> 1);
-        mach64->lt_i2c_active = 0;
-    }
-    mach64_log("Rage LT Pro I2C: cmd %02X data %02X ack %d\n", cmd, mach64->gtb_regs[0xbc], ack);
-    mach64->gtb_regs[0x3c] = (mach64->gtb_regs[0x3c] & ~0x0f) | RAGELT_I2C_DONE | (ack ? 0 : RAGELT_I2C_NACK);
-    mach64->gtb_regs[0x3d] &= ~RAGELT_I2C_GO;
-}
-
 /* The GT-B's own registers in block 0: returns 0 for those of the core. */
 static int
 mach64_gtb_readb(mach64_t *mach64, uint32_t addr, uint8_t *val)
@@ -1525,6 +1477,8 @@ mach64_gtb_readb(mach64_t *mach64, uint32_t addr, uint8_t *val)
         *val = dword >> ((addr & 3) * 8);
     } else if ((reg & 0xfc) == 0x78)
         *val = mach64_gtb_gp_io_read(mach64, addr);
+    else if (mach64->ragepro && (((reg & 0xfc) == 0x3c) || ((reg & 0xfc) == 0xbc)))
+        *val = mach64_ragepro_i2c_readb(mach64, reg);
     else if (mach64->ragelt && (reg < 0x50) && mach64_lt_crtc_reg(mach64, reg))
         *val = *mach64_lt_crtc_reg(mach64, reg) >> ((addr & 3) * 8);
     else if (MACH64_LT_REGS(mach64) && ((reg & 0xfc) == 0xa8))
@@ -1561,6 +1515,8 @@ mach64_gtb_writeb(mach64_t *mach64, uint32_t addr, uint8_t val)
     if ((reg & 0xfc) == 0x78) {
         WRITE8(addr, mach64->gp_io, val);
         mach64_gtb_gp_io_drive(mach64);
+    } else if (mach64->ragepro && (((reg & 0xfc) == 0x3c) || ((reg & 0xfc) == 0xbc))) {
+        mach64_ragepro_i2c_writeb(mach64, reg, val);
     } else if (mach64->ragelt && (reg < 0x50) && mach64_lt_crtc_reg(mach64, reg)) {
         uint32_t *crtc = mach64_lt_crtc_reg(mach64, reg);
 
@@ -1573,8 +1529,6 @@ mach64_gtb_writeb(mach64_t *mach64, uint32_t addr, uint8_t val)
             mach64_update_dpms(mach64);
     } else if (mach64_gtb_latched(reg)) {
         mach64->gtb_regs[reg] = val;
-        if (mach64->ragelt && ((reg == 0x3c) || (reg == 0x3d)))
-            mach64_ragelt_i2c(mach64, reg);
     } else
         return 0;
     return 1;
@@ -1625,7 +1579,7 @@ mach64_gtb_genena_out(UNUSED(uint16_t port), uint8_t val, void *priv)
 static int
 mach64_is_vt(const mach64_t *mach64)
 {
-    return (mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2);
+    return (mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2) || (mach64->type == MACH64_GT);
 }
 
 static uint8_t
@@ -1639,9 +1593,9 @@ mach64_ext_readb_reg(uint32_t addr, void *priv)
     if ((addr >= 0x000a0000) && (addr < 0x000bf800))
         ret = svga->mapping.read_b(addr, svga->mapping.priv);
     else if ((addr < 0x000a0000) || ((addr >= 0x000bf800) && (addr <= 0x000bffff)) || (addr >= 0x00100000)) {
-        if ((mach64->type == MACH64_GTB) && (addr & 0x400) && mach64_gtb_readb(mach64, addr, &ret))
+        if (((mach64->type == MACH64_GTB) || (mach64->gt3d && ((addr & 0x3ff) >= 0x100))) && (addr & 0x400) && mach64_gtb_readb(mach64, addr, &ret))
             return ret;
-        if (mach64->ragepro && !(addr & 0x400)) {
+        if (mach64_has_busmaster(mach64) && !(addr & 0x400)) {
             uint32_t dword;
 
             if (mach64_ragepro_blk1_read(mach64, addr & 0x3ff, &dword))
@@ -1702,6 +1656,18 @@ mach64_ext_readb_reg(uint32_t addr, void *priv)
                     break;
                 case 0x4b:
                     ret = mach64->scaler_yuv_aper;
+                    break;
+                case 0x40 ... 0x49:
+                case 0x4c ... 0x57:
+                case 0x60 ... 0x8f:
+                    /* The GT-B's capture registers (CAPTURE_START_END to
+                       ONESHOT_BUF_OFFSET): read back as
+                       written. ATI's Rage Pro VxD (macxw4 4.11) reads
+                       CAPTURE_CONFIG back for the buffer mode and field. */
+                    if (mach64->type >= MACH64_GTB) {
+                        READ8(addr, mach64->gtb_capture[((addr & 0x3ff) - 0x40) >> 2]);
+                    } else
+                        ret = 0xff;
                     break;
                 default:
                     ret = 0xff;
@@ -1852,8 +1818,8 @@ mach64_ext_readb_reg(uint32_t addr, void *priv)
                     /* DAC_CMP_OUTPUT (7): 1 when all three comparators are below
                        0.28 V, the same comparators the VGA's
                        switch sense (3C2h bit 4) reads. */
-                    if (((addr & 3) == 0) && mach64_is_vt(mach64) && (svga_in(0x3c2, svga) & 0x10))
-                        ret |= 0x80;
+                    if ((addr & 3) == 0)
+                        ret = mach64_dac_cntl_low(mach64);
                     break;
                 case 0xc7:
                     READ8(addr, mach64->dac_cntl);
@@ -2196,7 +2162,7 @@ mach64_ext_readw(uint32_t addr, void *priv)
         /* A 3D register in one read, not two halves. */
         if (mach64->gt3d && (addr & 0x400) && (addr & 0x300) && ((addr & 3) <= 2) && mach64_3d_read(mach64, addr, &dword))
             return dword >> ((addr & 3) * 8);
-        if (mach64->ragepro && !(addr & 0x400) && ((addr & 3) <= 2) && mach64_ragepro_blk1_read(mach64, addr & 0x3ff, &dword))
+        if (mach64_has_busmaster(mach64) && !(addr & 0x400) && ((addr & 3) <= 2) && mach64_ragepro_blk1_read(mach64, addr & 0x3ff, &dword))
             return dword >> ((addr & 3) * 8);
         if (!(addr & 0x400)) {
             mach64_log("mach64_ext_readw: addr=%04x\n", addr);
@@ -2234,7 +2200,7 @@ mach64_ext_readl(uint32_t addr, void *priv)
         /* A 3D register in one read, not four bytes. */
         if (mach64->gt3d && (addr & 0x400) && (addr & 0x300) && !(addr & 3) && mach64_3d_read(mach64, addr, &ret))
             return ret;
-        if (mach64->ragepro && !(addr & 0x400) && !(addr & 3) && mach64_ragepro_blk1_read(mach64, addr & 0x3ff, &ret))
+        if (mach64_has_busmaster(mach64) && !(addr & 0x400) && !(addr & 3) && mach64_ragepro_blk1_read(mach64, addr & 0x3ff, &ret))
             return ret;
         if (!(addr & 0x400)) {
             mach64_log("mach64_ext_readl: addr=%04x\n", addr);
@@ -2276,7 +2242,7 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
 
         if ((mach64->type == MACH64_GTB) && ((addr & 0x700) == 0x400) && mach64_gtb_writeb(mach64, addr, val))
             return;
-        if (mach64->ragepro && !(addr & 0x400) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 1))
+        if (mach64_has_busmaster(mach64) && !(addr & 0x400) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 1))
             return;
         if (!(addr & 0x400) && mach64_is_vt(mach64)) {
             const int      reg   = (addr & 0x3ff) >> 2;
@@ -2287,6 +2253,8 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
             mach64->vt_blk1[reg] = (mach64->vt_blk1[reg] & ~(0xffu << shift)) | ((uint32_t) val << shift);
         }
         if (!(addr & 0x400)) {
+            if ((mach64->type >= MACH64_GTB) && ((addr & 0x3ff) >= 0x40) && ((addr & 0x3ff) < 0x90))
+                WRITE8(addr, mach64->gtb_capture[((addr & 0x3ff) - 0x40) >> 2], val);
             switch (addr & 0x3ff) {
                 case 0x00 ... 0x03:
                     WRITE8(addr, mach64->overlay_y_x_start, val);
@@ -2654,7 +2622,7 @@ mach64_ext_writew(uint32_t addr, uint16_t val, void *priv)
         svga->mapping.write_w(addr, val, svga->mapping.priv);
     else if ((addr < 0x000a0000) || ((addr >= 0x000bf800) && (addr <= 0x000bffff)) || (addr >= 0x00100000)) {
         mach64_log("mach64_ext_writew : addr %08X val %04X\n", addr, val);
-        if (mach64->ragepro && !(addr & 0x400) && ((addr & 3) <= 2) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 2))
+        if (mach64_has_busmaster(mach64) && !(addr & 0x400) && ((addr & 3) <= 2) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 2))
             return;
         if (!(addr & 0x400)) {
             mach64_log("mach64_ext_writew: addr=%04x val=%04x\n", addr, val);
@@ -2691,7 +2659,7 @@ mach64_ext_writel(uint32_t addr, uint32_t val, void *priv)
     else if ((addr < 0x000a0000) || ((addr >= 0x000bf800) && (addr <= 0x000bffff)) || (addr >= 0x00100000)) {
         if ((addr & 0x3c0) != 0x200)
             mach64_log("mach64_ext_writel : addr %08X val %08X\n", addr, val);
-        if (mach64->ragepro && !(addr & 0x400) && !(addr & 3) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 4))
+        if (mach64_has_busmaster(mach64) && !(addr & 0x400) && !(addr & 3) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 4))
             return;
         if (!(addr & 0x400)) {
             mach64_log("mach64_ext_writel: addr=%04x val=%08x\n", addr, val);
@@ -3467,6 +3435,40 @@ mach64_writel_linear(uint32_t addr, uint32_t val, void *priv)
 }
 
 /*
+ * A read of the registers through memory takes the bus as long as one of
+ * the frame buffer does. Without it a guest polling GUI_STAT spun about
+ * fifty times for each read real hardware could have made, and the polling
+ * took most of the emulation thread's time. The read is charged once, here,
+ * as mach64_ext_readl reads in words and mach64_ext_readw in bytes.
+ */
+static uint8_t
+mach64_reg_readb(uint32_t addr, void *priv)
+{
+    const mach64_t *mach64 = (mach64_t *) priv;
+
+    cycles -= mach64->svga.monitor->mon_video_timing_read_b;
+    return mach64_ext_readb(addr, priv);
+}
+
+static uint16_t
+mach64_reg_readw(uint32_t addr, void *priv)
+{
+    const mach64_t *mach64 = (mach64_t *) priv;
+
+    cycles -= mach64->svga.monitor->mon_video_timing_read_w;
+    return mach64_ext_readw(addr, priv);
+}
+
+static uint32_t
+mach64_reg_readl(uint32_t addr, void *priv)
+{
+    const mach64_t *mach64 = (mach64_t *) priv;
+
+    cycles -= mach64->svga.monitor->mon_video_timing_read_l;
+    return mach64_ext_readl(addr, priv);
+}
+
+/*
  * The 3D Rage II+ has its registers in the top 4K of the big-endian
  * aperture too, as they are, and ATI's Windows 95 driver uses them there:
  * with that window read as memory, it rejects the card ("The adapter type
@@ -3493,7 +3495,7 @@ mach64_readb_be(uint32_t addr, void *priv)
     mach64_t *mach64 = mach64_be_regs(addr, priv);
 
     if (mach64)
-        return mach64_ext_readb(addr, mach64);
+        return mach64_reg_readb(addr, mach64);
     return mach64_read_linear(addr, priv);
 }
 
@@ -3503,7 +3505,7 @@ mach64_readw_be(uint32_t addr, void *priv)
     mach64_t *mach64 = mach64_be_regs(addr, priv);
 
     if (mach64)
-        return mach64_ext_readw(addr, mach64);
+        return mach64_reg_readw(addr, mach64);
     return bswap16(mach64_readw_linear(addr, priv));
 }
 
@@ -3513,7 +3515,7 @@ mach64_readl_be(uint32_t addr, void *priv)
     mach64_t *mach64 = mach64_be_regs(addr, priv);
 
     if (mach64)
-        return mach64_ext_readl(addr, mach64);
+        return mach64_reg_readl(addr, mach64);
     return bswap32(mach64_readl_linear(addr, priv));
 }
 
@@ -3563,12 +3565,14 @@ mach64_writel_be(uint32_t addr, uint32_t val, void *priv)
 #define RAGEPRO_AGP_CAP    0x50
 #define RAGEPRO_AGP_STATUS 0x07000203
 
-/* Beige: the Rage LT Pro's PCI power management capability:
-   ID 01h, the end of the list, D1 and D2 supported, no PME; version 1 (PCI
-   PM 1.0: no version field is known, 2:0 are taken as that). The
-   control/status register keeps the power state, 1:0. */
+/* The Rage LT Pro's and Rage XL's PCI power management capability: ID 01h, the
+   end of the list, D1 and D2 supported (D2 not on the XC), no PME. As for the
+   version field (2:0), the LT Pro's is taken as 1 (PCI PM 1.0), the XL's as 2
+   (PCI PM 1.1), what PCI Rage XL boards report. The control/status register
+   keeps the power state, 1:0, the only writable field. */
 #define RAGELT_PM_CAP 0x5c
 #define RAGELT_PMC    0x0601
+#define RAGEXL_PMC    0x0602
 
 static uint8_t
 mach64_ragelt_pm_read(const mach64_t *mach64, int off)
@@ -3577,7 +3581,7 @@ mach64_ragelt_pm_read(const mach64_t *mach64, int off)
         case 0:
             return 0x01; /* CAP_ID: power management */
         case 2 ... 3:
-            return (RAGELT_PMC >> ((off - 2) * 8)) & 0xff;
+            return ((mach64->ragexl ? RAGEXL_PMC : RAGELT_PMC) >> ((off - 2) * 8)) & 0xff;
         case 4:
             return mach64->lt_pmcsr;
         default:
@@ -3627,9 +3631,13 @@ mach64_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case PCI_REG_COMMAND:
             return mach64->pci_regs[PCI_REG_COMMAND]; /*Respond to IO and memory accesses*/
         case PCI_REG_STATUS_L:
-            /* Beige: the Rage Pro has a capability list (the AGP one)
-               and, an AGP device, is 66 MHz capable. */
-            return mach64->agp ? 0x30 : 0x00;
+            /* Both AGP boards are 66 MHz capable. Only the Pro has an AGP
+               capability list; the IIC uses PCI transfers on the AGP bus.
+               The Rage XL has a capability list and is fast back-to-back
+               capable. */
+            if (mach64->ragexl)
+                return 0x90;
+            return mach64->agp ? (mach64->ragepro ? 0x30 : 0x20) : 0x00;
         case PCI_REG_STATUS_H:
             return 1 << 1; /*Medium DEVSEL timing*/
         case PCI_REG_REVISION:
@@ -3703,13 +3711,18 @@ mach64_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
                 return mach64->pci_regs[MACH64_PCI_IOCONFIG];
             return mach64->use_block_decoded_io | mach64->io_base;
         case PCI_REG_CAPS_PTR:
-            return mach64->agp ? RAGEPRO_AGP_CAP : 0x00;
+            /* The AGP parts' list is AGP at
+               50h, then power management at 5Ch. The PCI XL has no AGP
+               capability: its list starts at power management. */
+            if (mach64->ragexl)
+                return RAGELT_PM_CAP;
+            return (mach64->agp && mach64->ragepro) ? RAGEPRO_AGP_CAP : 0x00;
         case RAGEPRO_AGP_CAP ... (RAGEPRO_AGP_CAP + 0x0b):
-            if (mach64->agp)
+            if (mach64->agp && mach64->ragepro)
                 return mach64_ragepro_agp_read(mach64, addr - RAGEPRO_AGP_CAP);
             return 0x00;
         case RAGELT_PM_CAP ... (RAGELT_PM_CAP + 7):
-            if (mach64->ragelt)
+            if (MACH64_LT_REGS(mach64))
                 return mach64_ragelt_pm_read(mach64, addr - RAGELT_PM_CAP);
             return 0x00;
         default:
@@ -3796,13 +3809,13 @@ mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
                 mach64->gtb_regs[0x94 + ((addr + 2) & 3)] = val;
             break;
         case RAGELT_PM_CAP + 4:
-            /* Beige: the LT Pro's power state (D0-D3). */
-            if (mach64->ragelt)
+            /* The LT Pro's and XL's power state (D0-D3). */
+            if (MACH64_LT_REGS(mach64))
                 mach64->lt_pmcsr = val & 0x03;
             break;
         case (RAGEPRO_AGP_CAP + 8) ... (RAGEPRO_AGP_CAP + 0x0b):
-            /* Beige: the Rage Pro's AGP command register. */
-            if (mach64->agp)
+            /* The Rage Pro's AGP command register. */
+            if (mach64->agp && mach64->ragepro)
                 mach64->pci_regs[addr] = val & ragepro_agp_cmd_mask[addr - RAGEPRO_AGP_CAP - 8];
             break;
         case MACH64_PCI_IOCONFIG:
@@ -3872,6 +3885,7 @@ mach64_reset(void *priv)
         reset_state[dev->svga.monitor_index]->pci_slot = dev->pci_slot;
 
         *dev = *reset_state[dev->svga.monitor_index];
+        mach64_idct_reset(dev);
         mach64_io_map(dev);
         memset(dev->svga.vram, 0, dev->svga.vram_max);
         memset(dev->svga.changedvram, 0, (dev->svga.vram_max >> 12) + 1);
@@ -3922,17 +3936,17 @@ mach64_common_init(const device_t *info)
 
     mem_mapping_add(&mach64->linear_mapping, 0, 0, mach64_read_linear, mach64_readw_linear, mach64_readl_linear, mach64_write_linear, mach64_writew_linear, mach64_writel_linear, NULL, MEM_MAPPING_EXTERNAL, svga);
     mem_mapping_add(&mach64->linear_mapping_big_endian, 0, 0, mach64_readb_be, mach64_readw_be, mach64_readl_be, mach64_writeb_be, mach64_writew_be, mach64_writel_be, NULL, MEM_MAPPING_EXTERNAL, svga);
-    mem_mapping_add(&mach64->mmio_linear_mapping, 0, 0, mach64_ext_readb, mach64_ext_readw, mach64_ext_readl, mach64_ext_writeb, mach64_ext_writew, mach64_ext_writel, NULL, MEM_MAPPING_EXTERNAL, mach64);
+    mem_mapping_add(&mach64->mmio_linear_mapping, 0, 0, mach64_reg_readb, mach64_reg_readw, mach64_reg_readl, mach64_ext_writeb, mach64_ext_writew, mach64_ext_writel, NULL, MEM_MAPPING_EXTERNAL, mach64);
     /* The registers in the VGA window, 1K at BFC00 and on the VT family 2K
        at BF800 while block 1 is on (mach64_reg_window); the video memory
        below them stays in the window. */
-    mem_mapping_add(&mach64->mmio_mapping, 0xbfc00, 0x400, mach64_ext_readb, mach64_ext_readw, mach64_ext_readl, mach64_ext_writeb, mach64_ext_writew, mach64_ext_writel, NULL, MEM_MAPPING_EXTERNAL, mach64);
+    mem_mapping_add(&mach64->mmio_mapping, 0xbfc00, 0x400, mach64_reg_readb, mach64_reg_readw, mach64_reg_readl, mach64_ext_writeb, mach64_ext_writew, mach64_ext_writel, NULL, MEM_MAPPING_EXTERNAL, mach64);
     if (mach64->isa_8bit) {
         /* An 8-bit slot wires SA0-SA19 and SD0-SD7 only. The card decodes
            the address lines it has, so its window and register block answer
            at every 1 MB alias; LA17-LA23 are missing, so the linear aperture
            cannot exist (below). The word and dword handlers go with SD8-15. */
-        mem_mapping_set_handler(&mach64->mmio_mapping, mach64_ext_readb, NULL, NULL, mach64_ext_writeb, NULL, NULL);
+        mem_mapping_set_handler(&mach64->mmio_mapping, mach64_reg_readb, NULL, NULL, mach64_ext_writeb, NULL, NULL);
         mem_mapping_set_base_ignore(&mach64->mmio_mapping, 0xfff00000);
         mem_mapping_set_base_ignore(&svga->mapping, 0xfff00000);
     }
@@ -4166,6 +4180,9 @@ mach64gtb_init(const device_t *info)
 {
     mach64_t *mach64 = mach64_common_init(info);
     svga_t   *svga   = &mach64->svga;
+    /* Upstream PR 8704: the original 3D Rage (GT-A2), and the Rage II add-in card. */
+    const int original = mach64->type == MACH64_GT;
+    const int rage2    = !!(info->local & MACH64_FLAG_RAGE2) && !(info->local & MACH64_FLAG_ONBOARD);
 
     svga->dac_hwcursor_draw = NULL;
 
@@ -4184,14 +4201,26 @@ mach64gtb_init(const device_t *info)
         mach64->pci_id         = 0x4754;
         mach64->config_chip_id = 0x9a004754;
     }
+    if (original) {
+        /* "GT" as well, ASIC ID 40h */
+        mach64->pci_id         = 0x4754;
+        mach64->config_chip_id = 0x40004754;
+    }
     if (info->local & MACH64_FLAG_RAGE2C) {
         /* Beige: the 3D Rage IIC (PCI PQFP), "GV". Midway TouchMaster II's
            kernel only attaches to this ID, and hard-codes the block I/O at D800h. */
-        mach64->pci_id         = 0x4756;
-        mach64->config_chip_id = 0x9a004756;
+        mach64->rage2c        = 1;
+        mach64->agp           = !!(info->flags & DEVICE_AGP);
+        mach64->pci_id        = mach64->agp ? 0x475a : 0x4756;
+        /* BIOS ASIC code 473Ah: IIC, not II+ (479Ah).
+           The AGP IIC is PCI-66/FRAME only (AMD article 18872), so it has
+           neither the Pro's AGP capability nor its texture/setup engine. */
+        mach64->config_chip_id = 0x3a000000 | mach64->pci_id;
         mach64->fixed_io       = device_get_config_hex16("fixed_io") & 0xff00;
-        if (info->flags & DEVICE_AGP) {
-            /* Beige: the AGP Rage IIC, "GW" (0x4757), on boards' AGP buses */
+        mach64_ragepro_reset(mach64);
+        if ((info->flags & DEVICE_AGP) && (info->local & MACH64_FLAG_ONBOARD)) {
+            /* Beige: the on-board AGP Rage IIC, "GW" (0x4757), on boards' AGP buses;
+               upstream's add-in AGP card keeps "GZ" (475Ah) above. */
             mach64->pci_id         = 0x4757;
             mach64->config_chip_id = 0x9a000000 | 0x4757;
             mach64->fixed_io       = 0;
@@ -4200,6 +4229,13 @@ mach64gtb_init(const device_t *info)
     mach64->dac_cntl                      = 1 << 16;      /*Internal 24-bit DAC*/
     mach64->config_stat0                  = 5 | (1 << 4); /* CFG_MEM_TYPE 5, SGRAM on the GT-B, and the CFG_VGA_EN strap */
     mach64->mem_cntl                      = 7;            /* MEM_SIZE, 4 bits from the VT-B on: 4 MB */
+    if (original || rage2) {
+        /* EDO DRAM. The GT encodes 2/4 MiB as 2/3; the GT-B counts 512 KiB units minus one. */
+        mach64->config_stat0 = 4 | (1 << 4);
+        mach64->mem_cntl     = original ? ((mach64->vram_size == 2) ? 2 : 3) : (mach64->vram_size * 2 - 1);
+    }
+    if (mach64->rage2c && !(info->local & MACH64_FLAG_ONBOARD) && device_get_bios_local(info, device_get_config_bios("bios_ver")))
+        mach64->config_stat0 = device_get_bios_local(info, device_get_config_bios("bios_ver")) | (1 << 4);
     if (info->local & MACH64_FLAG_RAGEPRO) {
         /* Beige: the 3D Rage Pro: the GT-B's 2D and 3D engines and
            front-end scaler with its own setup engine, second texture, bus
@@ -4218,12 +4254,10 @@ mach64gtb_init(const device_t *info)
         mach64->config_chip_id = 0x5c000000 | mach64->pci_id;
         if (!(info->local & (MACH64_FLAG_RAGEXL | MACH64_FLAG_RAGELT)))
             mach64->fixed_io = device_get_config_hex16("fixed_io") & 0xff00;
-        if (info->local & MACH64_FLAG_PQFP)
-            mach64->config_stat0 = 5 | (1 << 4);
-        else if (!(info->local & MACH64_FLAG_ONBOARD) && !strcmp(device_get_config_bios("bios_ver"), "113_40212_103"))
-            mach64->config_stat0 = 5 | (1 << 4);
-        else
+        if (info->local & MACH64_FLAG_ONBOARD)
             mach64->config_stat0 = 4 | (1 << 4);
+        else
+            mach64->config_stat0 = device_get_bios_local(info, device_get_config_bios("bios_ver")) | (1 << 4);
         if (info->local & MACH64_FLAG_RAGEXL) {
             /* Beige: the Rage XL, "GR" (4752h), the PCI-33 BGA part,
                ASIC ID 27h (TSMC B41, the last of its revisions). SDRAM,
@@ -4266,8 +4300,11 @@ mach64gtb_init(const device_t *info)
 
     if (info->local & MACH64_FLAG_ONBOARD)
         /* On-board: the video BIOS is part of the system BIOS. */
-        ati_eeprom_load(&mach64->eeprom, (info->local & MACH64_FLAG_RAGEPRO) ? "mach64ragepro_onboard.nvr" : "mach64rage2p_onboard.nvr", 1);
-    else if (info->local & MACH64_FLAG_RAGEXL) {
+        ati_eeprom_load(&mach64->eeprom, (info->local & MACH64_FLAG_RAGEPRO) ? "mach64ragepro_onboard.nvr" : original ? "mach64rage_onboard.nvr" : "mach64rage2p_onboard.nvr", 1);
+    else if (original || rage2) {
+        ati_eeprom_load(&mach64->eeprom, original ? "mach64rage.nvr" : "mach64rage2.nvr", 1);
+        rom_init(&mach64->bios_rom, original ? BIOS_ROMGT_PATH : BIOS_ROMRAGE2_PATH, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+    } else if (info->local & MACH64_FLAG_RAGEXL) {
         /* Beige: the Rage XL card's BIOS, 36K (48h blocks by its PCI data
            structure) in the 64K ROM BAR. */
         ati_eeprom_load(&mach64->eeprom, "mach64ragexl.nvr", 1);
@@ -4283,36 +4320,19 @@ mach64gtb_init(const device_t *info)
             mach64->gtb_regs[0x95] = mach64->bios_rom.rom[0x4d];
         }
     } else if (info->local & MACH64_FLAG_RAGELT) {
-        /* Beige: the Rage LT Pro card's BIOS, 64K (80h blocks by its ROM
-           header and PCI data structure). */
+        /* Use the full 64K flash image: the shorter shadow dump has already
+           removed its one-shot power-on initialization calls. */
         ati_eeprom_load(&mach64->eeprom, "mach64ragelt.nvr", 1);
         rom_init(&mach64->bios_rom, (char *) device_get_bios_file(info, device_get_config_bios("bios_ver"), 0),
                  0xc0000, 0x10000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
-        if (mach64->bios_rom.rom) {
-            /* The only dump of it sums to 06h over its 64K: the first 32K
-               (the VGA BIOS) sum to 00h, the upper half (VESA and panel code,
-               the "MACH64LPOEM INFO" panel tables an OEM tool edits) does
-               not, and an Award BIOS (AX6BC) then skips the option ROM: no
-               picture. Its last byte is taken as the upper half's checksum
-               and made good again here. */
-            uint8_t sum = 0;
-
-            for (int i = 0; i < 0xffff; i++)
-                sum += mach64->bios_rom.rom[i];
-            if ((uint8_t) (sum + mach64->bios_rom.rom[0xffff]) != 0x00) {
-                pclog("Rage LT Pro: BIOS image checksum %02X, last byte set to %02X\n",
-                      (uint8_t) (sum + mach64->bios_rom.rom[0xffff]), (uint8_t) -sum);
-                mach64->bios_rom.rom[0xffff] = (uint8_t) -sum;
-            }
-        }
     } else if (info->local & MACH64_FLAG_RAGEPRO) {
         /* Beige: the Rage Pro card's own BIOS, 32K. */
         ati_eeprom_load(&mach64->eeprom, (info->local & MACH64_FLAG_PQFP) ? "mach64ragepro_pci.nvr" : "mach64ragepro.nvr", 1);
         rom_init(&mach64->bios_rom, (char *) device_get_bios_file(info, device_get_config_bios("bios_ver"), 0),
                  0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
     } else if (info->local & MACH64_FLAG_RAGE2C) {
-        /* Beige: the Rage IIC's own BIOS, 32K at the bottom of a 27C512. */
-        ati_eeprom_load(&mach64->eeprom, "mach64rage2c.nvr", 1);
+        /* The Rage IIC's own BIOS, 32K at the bottom of a 27C512. */
+        ati_eeprom_load(&mach64->eeprom, mach64->agp ? "mach64rage2c_agp.nvr" : "mach64rage2c.nvr", 1);
         rom_init(&mach64->bios_rom, (char *) device_get_bios_file(info, device_get_config_bios("bios_ver"), 0),
                  0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
     } else {
@@ -4322,7 +4342,7 @@ mach64gtb_init(const device_t *info)
     }
     mem_mapping_disable(&mach64->bios_rom.mapping);
 
-    mem_mapping_add(&mach64->aux_mapping, 0, 0, mach64_ext_readb, mach64_ext_readw, mach64_ext_readl, mach64_ext_writeb, mach64_ext_writew, mach64_ext_writel, NULL, MEM_MAPPING_EXTERNAL, mach64);
+    mem_mapping_add(&mach64->aux_mapping, 0, 0, mach64_reg_readb, mach64_reg_readw, mach64_reg_readl, mach64_ext_writeb, mach64_ext_writew, mach64_ext_writel, NULL, MEM_MAPPING_EXTERNAL, mach64);
     mem_mapping_disable(&mach64->aux_mapping);
     io_sethandler(0x0102, 0x0001, mach64_gtb_genvs_in, NULL, NULL, mach64_gtb_genvs_out, NULL, NULL, mach64);
     io_sethandler(0x46e8, 0x0001, mach64_gtb_genena_in, NULL, NULL, mach64_gtb_genena_out, NULL, NULL, mach64);
@@ -4331,6 +4351,8 @@ mach64gtb_init(const device_t *info)
     mach64->render_threads = device_get_config_int("render_threads");
     mach64->gt3d           = mach64_3d_init(mach64);
     mach64->timing         = mach64_timing_init();
+    if (mach64->ragexl)
+        mach64->idct = mach64_idct_init();
 
     svga->vblank_start = mach64_vblank_start;
     svga->adv_flags   |= FLAG_PANNING_ATI;
@@ -4396,6 +4418,18 @@ mach64vt_available(void)
     return rom_present(BIOS_ROMVT_PATH);
 }
 static int
+mach64gt_available(void)
+{
+    return rom_present(BIOS_ROMGT_PATH);
+}
+
+static int
+mach64rage2_available(void)
+{
+    return rom_present(BIOS_ROMRAGE2_PATH);
+}
+
+static int
 mach64gtb_available(void)
 {
     return rom_present(BIOS_ROMGTB_PATH);
@@ -4426,11 +4460,12 @@ mach64_close(void *priv)
     thread_close_mutex(mach64->dma.lock);
 #endif
 
-    if (mach64->type == MACH64_GTB) {
+    if (mach64->gt3d) {
         io_removehandler(0x0102, 0x0001, mach64_gtb_genvs_in, NULL, NULL, mach64_gtb_genvs_out, NULL, NULL, mach64);
         io_removehandler(0x46e8, 0x0001, mach64_gtb_genena_in, NULL, NULL, mach64_gtb_genena_out, NULL, NULL, mach64);
         mach64_3d_close(mach64->gt3d);
         mach64_timing_close(mach64->timing);
+        mach64_idct_close(mach64->idct);
     }
 
     svga_close(&mach64->svga);
@@ -4713,7 +4748,7 @@ static const device_config_t mach64gtc_config[] = {
                 .internal_name = "113_61801_101",
                 .bios_type     = BIOS_NORMAL,
                 .files_no      = 1,
-                .local         = 0,
+                .local         = 4,
                 .size          = 65536,
                 .files         = { BIOS_RAGE2C_61801_PATH, "" }
             },
@@ -4722,9 +4757,164 @@ static const device_config_t mach64gtc_config[] = {
                 .internal_name = "113_38816_100",
                 .bios_type     = BIOS_NORMAL,
                 .files_no      = 1,
-                .local         = 0,
+                .local         = 5,
                 .size          = 65536,
                 .files         = { BIOS_RAGE2C_38816_PATH, "" }
+            },
+            {
+                .name          = "113-40605-102 (1998/10/27, BK3.10.1, EDO)",
+                .internal_name = "113_40605_102",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 2,
+                .size          = 65536,
+                .files         = { BIOS_RAGE2C_40605_PATH, "" }
+            },
+            {
+                .name          = "113-40606-102 (1998/10/29, BK3.10.1, EDO)",
+                .internal_name = "113_40606_102",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 2,
+                .size          = 32768,
+                .files         = { BIOS_RAGE2C_40606_PATH, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 8, /* Midway TouchMaster II 3.0x keeps images above 4 MB */
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "2 MB", .value = 2 },
+            { .description = "4 MB", .value = 4 },
+            { .description = "8 MB", .value = 8 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "render_threads",
+        .description    = "Render threads",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1", .value = 1 },
+            { .description = "2", .value = 2 },
+            { .description = "4", .value = 4 },
+            { .description = ""              }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "fixed_io",
+        .description    = "I/O base",
+        .type           = CONFIG_HEX16,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Assigned by the BIOS",          .value = 0x0000 },
+            { .description = "D800h (Midway TouchMaster II)", .value = 0xd800 },
+            { .description = ""                                               }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+/* Rage IIC PQFP on the AGP connector, using PCI-66 transfers. */
+static const device_config_t mach64gtc_agp_config[] = {
+    {
+        .name           = "bios_ver",
+        .description    = "BIOS Revision",
+        .type           = CONFIG_BIOS,
+        .default_string = "113_52805_101",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "113-52805-101 (1999/11/23, BK3.11, SDRAM)",
+                .internal_name = "113_52805_101",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 4,
+                .size          = 65536,
+                .files         = { BIOS_RAGE2C_52805_PATH, "" }
+            },
+            {
+                .name          = "113-48301-100 (1998/02/19, BK3.10.0, EDO)",
+                .internal_name = "113_48301_100",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 2,
+                .size          = 65536,
+                .files         = { BIOS_RAGE2C_48301_PATH, "" }
+            },
+            {
+                .name          = "113-48301-100 alternate (1998/02/19, BK3.10.0, EDO)",
+                .internal_name = "113_48301_100_alt",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 2,
+                .size          = 65536,
+                .files         = { BIOS_RAGE2C_48301_ALT_PATH, "" }
+            },
+            {
+                .name          = "113-48303-100 (1998/03/04, BK3.10.0, EDO)",
+                .internal_name = "113_48303_100",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 2,
+                .size          = 65536,
+                .files         = { BIOS_RAGE2C_48303_PATH, "" }
+            },
+            {
+                .name          = "113-49302-100 (1998/09/08, BK3.10.1, SDRAM)",
+                .internal_name = "113_49302_100",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 4,
+                .size          = 32768,
+                .files         = { BIOS_RAGE2C_49302_PATH, "" }
+            },
+            {
+                .name          = "113-EV200-H00 evaluation (1998/06/11, BK3.10.1, EDO)",
+                .internal_name = "113_ev200_h00",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 2,
+                .size          = 32768,
+                .files         = { BIOS_RAGE2C_EV200_PATH, "" }
+            },
+            {
+                .name          = "113-EV205-S00 evaluation (1998/07/29, BK3.10.1, SDRAM)",
+                .internal_name = "113_ev205_s00",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 4,
+                .size          = 65536,
+                .files         = { BIOS_RAGE2C_EV205_PATH, "" }
+            },
+            {
+                .name          = "EDO single cycle (1998/09/23, BK3.10.1/3.096)",
+                .internal_name = "edo_3096",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 2,
+                .size          = 32768,
+                .files         = { BIOS_RAGE2C_EDO_3096_PATH, "" }
             },
             { .files_no = 0 }
         }
@@ -4796,7 +4986,7 @@ static const device_config_t mach64ragepro_config[] = {
                 .internal_name = "turbo_3_091",
                 .bios_type     = BIOS_NORMAL,
                 .files_no      = 1,
-                .local         = 0,
+                .local         = 4,
                 .size          = 32768,
                 .files         = { BIOS_RAGEPRO_TURBO_PATH, "" }
             },
@@ -4805,7 +4995,7 @@ static const device_config_t mach64ragepro_config[] = {
                 .internal_name = "113_49801_101_2000",
                 .bios_type     = BIOS_NORMAL,
                 .files_no      = 1,
-                .local         = 0,
+                .local         = 4,
                 .size          = 32768,
                 .files         = { BIOS_RAGEPRO_49801_2000_PATH, "" }
             },
@@ -4814,7 +5004,7 @@ static const device_config_t mach64ragepro_config[] = {
                 .internal_name = "113_49801_101_1998",
                 .bios_type     = BIOS_NORMAL,
                 .files_no      = 1,
-                .local         = 0,
+                .local         = 4,
                 .size          = 32768,
                 .files         = { BIOS_RAGEPRO_49801_1998_PATH, "" }
             },
@@ -4823,7 +5013,7 @@ static const device_config_t mach64ragepro_config[] = {
                 .internal_name = "113_40212_103",
                 .bios_type     = BIOS_NORMAL,
                 .files_no      = 1,
-                .local         = 0,
+                .local         = 5,
                 .size          = 32768,
                 .files         = { BIOS_RAGEPRO_40212_PATH, "" }
             },
@@ -4897,7 +5087,7 @@ static const device_config_t mach64ragepro_pci_config[] = {
                 .internal_name = "113_41901_104",
                 .bios_type     = BIOS_NORMAL,
                 .files_no      = 1,
-                .local         = 0,
+                .local         = 5,
                 .size          = 32768,
                 .files         = { BIOS_RAGEPRO_PCI_41901_PATH, "" }
             },
@@ -4957,7 +5147,7 @@ static const device_config_t mach64ragexl_config[] = {
                 .internal_name = "113_72307_100",
                 .bios_type     = BIOS_NORMAL,
                 .files_no      = 1,
-                .local         = 0,
+                .local         = 4,
                 .size          = 36864,
                 .files         = { BIOS_RAGEXL_72307_PATH, "" }
             },
@@ -5017,7 +5207,7 @@ static const device_config_t mach64ragelt_config[] = {
                 .internal_name = "113_55702_100",
                 .bios_type     = BIOS_NORMAL,
                 .files_no      = 1,
-                .local         = 0,
+                .local         = 4,
                 .size          = 65536,
                 .files         = { BIOS_RAGELT_55702_PATH, "" }
             },
@@ -5304,6 +5494,48 @@ const device_t mach64vt2_device = {
     .config        = mach64vt2_config
 };
 
+/* Upstream PR 8704 */
+const device_t mach64gt_device = {
+    .name          = "ATI 3D Rage",
+    .internal_name = "mach64_rage",
+    .flags         = DEVICE_PCI,
+    .local         = MACH64_GT,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = mach64gt_available,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64gtb_onboard_config
+};
+
+const device_t mach64gt_onboard_device = {
+    .name          = "ATI 3D Rage (On-Board)",
+    .internal_name = "mach64_rage_onboard",
+    .flags         = DEVICE_PCI,
+    .local         = MACH64_GT | MACH64_FLAG_ONBOARD,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64gtb_onboard_config
+};
+
+const device_t mach64rage2_device = {
+    .name          = "ATI 3D Rage II",
+    .internal_name = "mach64_rage2",
+    .flags         = DEVICE_PCI,
+    .local         = MACH64_GTB | MACH64_FLAG_RAGE2,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = mach64rage2_available,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64gtb_config
+};
+
 const device_t mach64gtb_device = {
     .name          = "ATI 3D Rage II+ DVD",
     .internal_name = "mach64_rage2p",
@@ -5321,7 +5553,7 @@ const device_t mach64gtb_device = {
 
 /* Beige: the 3D Rage IIC (PCI). */
 const device_t mach64gtc_device = {
-    .name          = "ATI 3D Rage IIC",
+    .name          = "ATI Rage IIc PCI",
     .internal_name = "mach64_rage2c",
     .flags         = DEVICE_PCI,
     .local         = MACH64_GTB | MACH64_FLAG_RAGE2C,
@@ -5334,7 +5566,22 @@ const device_t mach64gtc_device = {
     .config        = mach64gtc_config
 };
 
-/* Beige: the 3D Rage Pro (AGP). */
+/* The 3D Rage IIC (AGP FRAME/PCI-66). */
+const device_t mach64gtc_agp_device = {
+    .name          = "ATI 3D Rage IIC AGP",
+    .internal_name = "mach64_rage2c_agp",
+    .flags         = DEVICE_AGP,
+    .local         = MACH64_GTB | MACH64_FLAG_RAGE2C,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = NULL,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64gtc_agp_config
+};
+
+/* The 3D Rage Pro (AGP). */
 const device_t mach64ragepro_device = {
     .name          = "ATI 3D Rage Pro AGP",
     .internal_name = "mach64_ragepro",
@@ -5347,7 +5594,7 @@ const device_t mach64ragepro_device = {
     .speed_changed = mach64_speed_changed,
     .force_redraw  = mach64_force_redraw,
     .config        = mach64ragepro_config,
-    .alias         = "ATI 3D Rage Pro Turbo AGP"
+    .alias         = "ATI Rage Pro Turbo AGP"
 };
 
 /* Beige: the 3D Rage Pro (PCI). */
@@ -5396,7 +5643,7 @@ const device_t mach64ragelt_agp_device = {
 };
 
 const device_t mach64ragepro_onboard_device = {
-    .name          = "ATI 3D Rage Pro Turbo AGP (On-Board)",
+    .name          = "ATI Rage Pro Turbo AGP (On-Board)",
     .internal_name = "mach64_ragepro_onboard",
     .flags         = DEVICE_AGP,
     .local         = MACH64_GTB | MACH64_FLAG_RAGEPRO | MACH64_FLAG_ONBOARD,

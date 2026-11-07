@@ -30,11 +30,26 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `cpu_events`), 8690 (ATI 18800 = VGA Wonder 16), 8689 (Sidewinder pad) and 0d245c23e -- but for
   8682 (AGP GART, not wanted) and Xeon3D's 8675-8677 (ported from here). 2026-11-07: 8737 (Mach64 trapezoid
   edge fields; its doc file dropped), 8695 (VGA Wonder XL24's Bt481, built only with `XL24`/`DEV_BRANCH`) and
-  8772 (VGA Wonder XL/XL24 BIOS paging) the same way. The Mach64 3D test links Beige's Rage Pro calls through
-  `tests/video/mach64_3d_test_stubs.c`; its "signed/empty scissor" checks (54) fail against Beige's scissor
-  handling, as before 8737 (which took the total from 262 to 54). The Mach64 accel test does not build against
-  Beige's timing code (`mach64_timing_pll_clocks`, `TIMING_FIFO_DEPTH`). 8688's block linking
+  8772 (VGA Wonder XL/XL24 BIOS paging) the same way. The Mach64 3D test links Beige's Rage Pro GUI-master call
+  through `tests/video/mach64_3d_test_stubs.c`, the bus master test the debug_cmd hook through
+  `mach64_busmaster_test_stubs.c`; with 8661 every Mach64 test passes (the 3D test's 54 scissor failures are
+  gone) but the accel test, which does not build against Beige's timing code (`mach64_timing_pll_clocks`). 8688's block linking
   (`codegen_backend_x86-64.c`) also misses while `cpu_stpclk` or `cpu_bus_hung` is set (Beige).
+  2026-11-07, later: the PRs merged upstream 2026-11-03..07 (8693-8775, 8389, 6913) and the direct
+  commits of those days, the same way -- but for ebc39714b (CMI8x38 clean-ups of code Beige rewrote),
+  ba7fbf6c6 in part (its IS_TEST guards and test fixes; the tests upstream deleted as not building on
+  Windows are kept), 8773 without c13214c09 and 1b241729c (the per-block event gate and the clean-block
+  fast test: Beige's MTTCG dispatch, per-processor events and NMI), 8716 (Beige's 3da946204 already),
+  8712 (it came with 8728), 8704, 8705 and 8751 adapted. Upstream's 91c2df102 (fdc build fix) came with 8766.
+  `mem_a20_reset_line` and its opening sit outside mem.c's CPU_FX copy; `reset_deferred_src` and
+  `x87_sf_written` are per processor, in `cpu_state`. 8661 (upstream's Rage Pro/IIC/XL/LT Pro work, much
+  of it Beige's own sent upstream) was taken commit by commit: the owner's commits (Beige's, already
+  here) left out, the others taken but for 086b14b35 (Beige keeps the debug_cmd "dev" hook),
+  5f7106edf/1c6b0f087 (already here) and af55ceaec/42377b571 (XL BIOS images the ROM set lacks: the XL
+  keeps 113-72307-100, `XL_5219.bin`). Upstream's tiled textures and I2C engine replace Beige's own
+  (the I2C engine now serves the LT Pro and XL too); the LT Pro BIOS is upstream's full 64K image,
+  `ragelt_agp_113-55702-100.bin`; Beige's on-board AGP IIC keeps 4757h, upstream's add-in AGP IIC is
+  475Ah.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 

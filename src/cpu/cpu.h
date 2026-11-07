@@ -551,6 +551,7 @@ typedef struct {
     uint32_t    pc_x87_op_off;
     uint16_t    pc_x87_pc_seg;
     uint16_t    pc_x87_op_seg;
+    uint8_t     pc_x87_sf_written; /* x87.h */
     uint16_t    pc_mme[8];         /* the MMX registers' exponents, without softfloat */
     uint32_t    pc_pccache;        /* the fetch cache (pccache, pccache2) */
     uint8_t    *pc_pccache2;
@@ -565,6 +566,7 @@ typedef struct {
     uint32_t    pc_easeg;
     int         pc_fpu_cycles;
     int         pc_reset_deferred;
+    int         pc_reset_deferred_src; /* the SOFT_RESET_* sources of a deferred soft reset */
     int         pc_reset_init;
     uint32_t    pc_abrt_error;
     int         pc_inrecomp;
@@ -741,6 +743,7 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define x87_op_off            cpu_state.pc_x87_op_off
 #define x87_pc_seg            cpu_state.pc_x87_pc_seg
 #define x87_op_seg            cpu_state.pc_x87_op_seg
+#define x87_sf_written        cpu_state.pc_x87_sf_written
 #define pccache               cpu_state.pc_pccache
 #define pccache2              cpu_state.pc_pccache2
 #define cpu_smp_current       cpu_state.pc_index
@@ -749,6 +752,7 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define easeg                   cpu_state.pc_easeg
 #define fpu_cycles              cpu_state.pc_fpu_cycles
 #define reset_deferred          cpu_state.pc_reset_deferred
+#define reset_deferred_src      cpu_state.pc_reset_deferred_src
 #define reset_init              cpu_state.pc_reset_init
 #define abrt_error              cpu_state.pc_abrt_error
 #define inrecomp                cpu_state.pc_inrecomp
@@ -1011,6 +1015,7 @@ extern uint64_t cpu_throttle_cycles;
 
 extern int cpu_is_p5(void);
 extern int cpu_init_keeps_state(void);
+extern int cpu_soft_reset_keeps_fpu(void);
 
 
 /* The NOTWIDEDS/NOTWIDESS bit of a segment just loaded, set wherever its
@@ -1246,6 +1251,7 @@ extern void refreshread(void);
 extern void refreshread_vx0(void);
 extern void resetreadlookup(void);
 extern void softresetx86(void);
+extern void softresetx86_from(int src);
 extern void x86_reset_deferred(void);
 extern void hardresetx86(void);
 extern void x86_int(int num);
@@ -1312,6 +1318,13 @@ typedef struct {
 
 
 extern int soft_reset_pci;
+
+/* The sources of a soft reset, for a board whose reset logic also resets
+   the 387 on them (soft_reset_387, set by its chipset) */
+#define SOFT_RESET_KBC      0x01 /* the 8042's reset pulse */
+#define SOFT_RESET_SHUTDOWN 0x02 /* a shutdown (triple fault) */
+#define SOFT_RESET_PORT92   0x04 /* port 92h's fast reset */
+extern int soft_reset_387;
 
 extern int reset_on_hlt;
 extern int hlt_reset_pending;

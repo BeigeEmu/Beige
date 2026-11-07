@@ -60,18 +60,16 @@ video_cards[] = {
     { .device = &device_internal,                               .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &device_external,                               .flags = VIDEO_FLAG_TYPE_SEC       },
     /* ISA */
-    { .device = &ati18800_wonder_device,                        .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &ati18800_vga88_device,                         .flags = VIDEO_FLAG_TYPE_NONE      },
-#ifdef USE_XL24
-    { .device = &ati28800_wonderxl24_device,                    .flags = VIDEO_FLAG_TYPE_NONE      },
-#endif /* USE_XL24 */
     { .device = &ati28800_5_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &ati28800_wonder1024d_xl_plus_device,           .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &ati28800_wonderxl24_device,                    .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &atiega800p_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &ati28800k_device,                              .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &mach8_vga_isa_device,                          .flags = VIDEO_FLAG_TYPE_8514      },
     { .device = &mach32_isa_device,                             .flags = VIDEO_FLAG_TYPE_8514      },
-    { .device = &ati28800k_device,                              .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &ati18800_device,                               .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &ati18800_wonder_device,                        .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &sega_device,                                   .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &chips_82c450_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &chips_82c451_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
@@ -184,6 +182,8 @@ video_cards[] = {
     { .device = &pm6422_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &pm_at3d_pci_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &voodoo_rush_at25_pci_device,                   .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &mach64gt_device,                               .flags = VIDEO_FLAG_TYPE_SEC       },
+    { .device = &mach64rage2_device,                            .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64gtb_device,                              .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64gtc_device,                              .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mach64ragepro_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
@@ -243,11 +243,12 @@ video_cards[] = {
     { .device = &p9100_viper_se_pci_device,                     .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &p9100_papilio_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      },
     /* AGP */
+    { .device = &mach64gtc_agp_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64ragepro_device,                          .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mach64ragelt_agp_device,                       .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
-    { .device = &voodoo_banshee_agp_device,                     .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &velocity_100_agp_device,                       .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &velocity_200_agp_device,                       .flags = VIDEO_FLAG_TYPE_SEC       },
+    { .device = &voodoo_banshee_agp_device,                     .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &voodoo_3_1000_agp_device,                      .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &voodoo_3_2000_agp_device,                      .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &voodoo_3_3000_agp_device,                      .flags = VIDEO_FLAG_TYPE_SEC       },

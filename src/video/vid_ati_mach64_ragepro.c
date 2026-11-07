@@ -65,7 +65,9 @@
 /* SRC_CNTL */
 #define SRC_BM_ENABLE    (1u << 8)
 #define SRC_BM_OP_SHIFT  10
-#define SRC_BM_OP_TO_REG 3 /* system memory to the bus master host data register */
+#define SRC_BM_OP_TO_HOST 0 /* frame buffer to system memory */
+#define SRC_BM_OP_TO_FB   1 /* system memory to frame buffer */
+#define SRC_BM_OP_TO_REG  3 /* system memory to the bus master host data register */
 
 /* BUS_CNTL */
 #define BUS_MASTER_DIS (1u << 6)
@@ -87,11 +89,16 @@
    and coefficients, the command FIFO, the bus master, the planar scaler
    buffers and the setup engine. */
 static int
-mach64_ragepro_blk1_reg(uint32_t addr)
+mach64_ragepro_blk1_reg(const mach64_t *mach64, uint32_t addr)
 {
+    /* The IIC shares descriptor DMA, without the Pro-only registers. */
+    if (mach64->rage2c)
+        return ((addr >= RP1_BM_FRAME_BUF_OFFSET) && (addr <= RP1_BM_STATUS)) ||
+               (addr == RP1_BM_GUI_TABLE) || (addr == RP1_BM_SYSTEM_TABLE);
     return ((addr >= RP1_MPP_CONFIG) && (addr <= RP1_MPP_DATA)) || ((addr >= RP1_AGP_BASE) && (addr <= RP1_SCALER_H_COEFF4)) || ((addr >= RP1_GUI_CMDFIFO_DEBUG) && (addr <= RP1_BM_STATUS)) ||
            (addr == RP1_BM_GUI_TABLE) || (addr == RP1_BM_SYSTEM_TABLE) ||
-           ((addr >= RP1_SCALER_BUF0_OFFSET_U) && (addr <= RP1_SCALER_BUF1_OFFSET_V)) || ((addr >= RP1_SETUP_FIRST) && (addr <= RP1_SETUP_LAST));
+           ((addr >= RP1_SCALER_BUF0_OFFSET_U) && (addr <= RP1_SCALER_BUF1_OFFSET_V)) || ((addr >= RP1_SETUP_FIRST) && (addr <= RP1_SETUP_LAST)) ||
+           mach64_idct_reg(mach64, addr);
 }
 
 void
@@ -100,16 +107,176 @@ mach64_ragepro_reset(mach64_t *mach64)
     memset(&mach64->rp, 0, sizeof(mach64->rp));
 }
 
+/*
+ * The Rage Pro's I2C engine: I2C_CNTL_0 (block 0, 3Ch) and I2C_CNTL_1 (BCh),
+ * bits as atiregs.h names them. Bytes written to I2C_CNTL_1's 7:0 go into a
+ * FIFO. A write of I2C_CNTL_0's control byte (15:8) with START (8), STOP
+ * (9), GO (10) or RECEIVE (11) runs a step of a transfer: START sends a start
+ * and the FIFO's first byte as the slave's address and read bit, then the
+ * rest of the ADDR_COUNT (18:16) address bytes go out, then DATA_COUNT
+ * (15:8) bytes are written from the FIFO or, with RECEIVE, read into it;
+ * STOP ends it. Without START the step goes on with the slave addressed
+ * last. It sets DONE (0), or NACK (1) for a byte nobody acknowledged. SEL
+ * (22) picks the bus: the monitor's DDC lines, or the GP_IO lines of the
+ * TV-out's I2C.
+ *
+ * ATI's Windows 9x driver (macxw4.vxd 5.30) sets bit 4 (an enable), resets
+ * the FIFO with HPTR_RST, pushes 71h with DATA_COUNT 1 and ADDR_COUNT 0 and
+ * writes START alone to probe for a TV encoder at 38h, then waits on the
+ * status nibble with no time limit.
+ */
+#define I2C_STAT       0x0000000f
+#define I2C_DONE       0x00000001
+#define I2C_NACK       0x00000002
+#define I2C_HPTR_RST   0x00000020
+#define I2C_START      0x00000100
+#define I2C_STOP       0x00000200
+#define I2C_GO         0x00000400
+#define I2C_RECEIVE    0x00000800
+#define I2C_ABORT      0x00001000
+#define I2C_DATA_COUNT(c1) (((c1) >> 8) & 0xff)
+#define I2C_ADDR_COUNT(c1) (((c1) >> 16) & 7)
+#define I2C_SEL        0x00400000
+
+static void
+mach64_ragepro_i2c_step(mach64_t *mach64)
+{
+    void    *bus     = i2c_gpio_get_bus((mach64->rp.i2c_cntl1 & I2C_SEL) ? mach64->i2c_tv : mach64->i2c);
+    uint32_t cntl0   = mach64->rp.i2c_cntl0;
+    int      receive = !!(cntl0 & I2C_RECEIVE);
+    int      naddr   = I2C_ADDR_COUNT(mach64->rp.i2c_cntl1);
+    int      ndata   = I2C_DATA_COUNT(mach64->rp.i2c_cntl1);
+    int      nout    = naddr + (receive ? 0 : ndata);
+    int      ack     = 1;
+    int      p       = 0;
+
+    if (cntl0 & I2C_START) {
+        mach64->rp.i2c_slave = mach64->rp.i2c_fifo[0];
+        ack                  = i2c_start(bus, mach64->rp.i2c_slave >> 1, mach64->rp.i2c_slave & 1);
+        p                    = 1;
+    }
+    for (; ack && (p < nout); p++)
+        ack = i2c_write(bus, mach64->rp.i2c_slave >> 1, mach64->rp.i2c_fifo[p & 15]);
+    mach64->rp.i2c_rptr = 0;
+    if (receive) {
+        mach64->rp.i2c_wptr = 0;
+        for (int i = 0; ack && (i < ndata); i++)
+            mach64->rp.i2c_fifo[mach64->rp.i2c_wptr++ & 15] = i2c_read(bus, mach64->rp.i2c_slave >> 1);
+    }
+    if ((cntl0 & I2C_STOP) || !ack)
+        i2c_stop(bus, mach64->rp.i2c_slave >> 1);
+
+    mach64->rp.i2c_cntl0 = (cntl0 & ~(I2C_GO | I2C_STAT)) | (ack ? I2C_DONE : I2C_NACK);
+    mach64_log("Rage Pro I2C: bus %d slave %02X%s%s%s, %d out, %d in: %s\n", !!(mach64->rp.i2c_cntl1 & I2C_SEL), mach64->rp.i2c_slave,
+               (cntl0 & I2C_START) ? " start" : "", receive ? " receive" : "", (cntl0 & I2C_STOP) ? " stop" : "", nout,
+               receive ? ndata : 0, ack ? "done" : "no acknowledge");
+}
+
+/* reg is the byte's offset in block 0, 3Ch-3Fh or BCh-BFh. */
+uint8_t
+mach64_ragepro_i2c_readb(mach64_t *mach64, uint32_t reg)
+{
+    if ((reg & 0xfc) == 0x3c)
+        return mach64->rp.i2c_cntl0 >> ((reg & 3) * 8);
+    if (!(reg & 3))
+        return mach64->rp.i2c_fifo[mach64->rp.i2c_rptr++ & 15];
+    return mach64->rp.i2c_cntl1 >> ((reg & 3) * 8);
+}
+
+void
+mach64_ragepro_i2c_writeb(mach64_t *mach64, uint32_t reg, uint8_t val)
+{
+    const int shift = (reg & 3) * 8;
+
+    if ((reg & 0xfc) == 0xbc) {
+        if (!shift)
+            mach64->rp.i2c_fifo[mach64->rp.i2c_wptr++ & 15] = val;
+        else
+            mach64->rp.i2c_cntl1 = (mach64->rp.i2c_cntl1 & ~(0xffu << shift)) | ((uint32_t) val << shift);
+        return;
+    }
+
+    if (!shift) {
+        /* The status bits clear where a 1 is written; HPTR_RST resets the
+           FIFO's pointers and does not stay set. */
+        mach64->rp.i2c_cntl0 = (mach64->rp.i2c_cntl0 & ~0xffu & ~(uint32_t) (val & I2C_STAT)) |
+                               (mach64->rp.i2c_cntl0 & I2C_STAT & ~(uint32_t) val) | (val & ~(I2C_STAT | I2C_HPTR_RST));
+        if (val & I2C_HPTR_RST)
+            mach64->rp.i2c_wptr = mach64->rp.i2c_rptr = 0;
+        return;
+    }
+    mach64->rp.i2c_cntl0 = (mach64->rp.i2c_cntl0 & ~(0xffu << shift)) | ((uint32_t) val << shift);
+    if (shift != 8)
+        return;
+    if (val & (I2C_ABORT >> 8)) {
+        i2c_stop(i2c_gpio_get_bus((mach64->rp.i2c_cntl1 & I2C_SEL) ? mach64->i2c_tv : mach64->i2c), mach64->rp.i2c_slave >> 1);
+        mach64->rp.i2c_cntl0 &= ~(I2C_GO | I2C_ABORT | I2C_START | I2C_STOP | I2C_RECEIVE | I2C_STAT);
+    } else if (val & ((I2C_START | I2C_STOP | I2C_GO | I2C_RECEIVE) >> 8))
+        mach64_ragepro_i2c_step(mach64);
+}
+
 /* A register write from the bus master: idx is ATI's MM index, block 0 in
-   00h-FFh, block 1 in 100h-1FFh. It goes in as the CPU's would. */
+   00h-FFh, block 1 in 100h-1FFh. It goes in as the CPU's would, but only to
+   what BM_ADDR's packets are for: the command FIFO's draw
+   engine (block 0 from 100h on) and the 3D setup engine and IDCT (block 1
+   from 240h, VERTEX_1_S, on). The rest -- the bus master's own registers among them -- is
+   not reached that way: a stream out of step with its headers would
+   otherwise rewrite BM_SYSTEM_TABLE and BM_GUI_TABLE and start transfers
+   from whatever its data says. */
 static void
 mach64_ragepro_bm_reg_write(mach64_t *mach64, uint32_t idx, uint32_t val)
 {
-    idx &= 0x1ff;
+    /* GUIREG_ADR is not a wrapping register address. In particular, an
+       invalid coefficient-as-header must not alias back into GUI state. */
+    if ((idx > 0x1ff) || (idx < 0x40) || ((idx >= 0x100) && (idx < (0x100 | (RP1_SETUP_FIRST >> 2)))))
+        return;
     if (idx < 0x100)
         mach64_ext_writel(0x400 | (idx << 2), val, mach64);
+    else if (mach64->idct && mach64->rp.pkt_triplets >= 0 && (idx == 0x1e0 || idx == 0x1e1))
+        mach64_queue(mach64, FIFO_ADDR_IDCT | FIFO_ADDR_IDCT_BM | ((idx & 0xff) << 2), val, FIFO_WRITE_DWORD);
     else
         mach64_ext_writel((idx & 0xff) << 2, val, mach64);
+}
+
+/* BM_ADDR's IDCT packets (Rage XL/XC). */
+#define BM_ADDR_IDCT          (1u << 31)
+#define BM_ADDR_IDCT_FLAGS(v) (((v) >> 29) & 3)
+#define IDCT_FLAGS_END        0 /* end of block, no data */
+#define IDCT_FLAGS_TRIPLETS   1 /* RUN, LEVEL, LEVEL ... to IDCT_RUNS and IDCT_LEVELS */
+/* A BM_ADDR header: the packet it starts. */
+static void
+mach64_ragepro_bm_header(mach64_t *mach64, uint32_t val)
+{
+    uint32_t counter = (val >> 16) & (mach64->idct ? 0x1f : 0xffff);
+
+    mach64->rp.pkt_reg      = val & 0xffff;
+    mach64->rp.pkt_triplets = -1;
+    if (!mach64->idct || !(val & BM_ADDR_IDCT)) {
+        mach64->rp.pkt_count = counter + 1;
+        return;
+    }
+
+    /* The Rage XL's IDCT: GUIREG_COUNTER is 5 bits there (20:16), the
+       IDCT flags above it. */
+    counter &= 0x1f;
+    switch (BM_ADDR_IDCT_FLAGS(val)) {
+        case IDCT_FLAGS_END:
+            mach64_queue(mach64, FIFO_ADDR_IDCT_END, 0, FIFO_WRITE_DWORD);
+            mach64->rp.pkt_count = 0;
+            break;
+        case IDCT_FLAGS_TRIPLETS:
+            /* GUIREG_ADR is IDCT_RUNS; the two LEVELs go to the register
+               after it. The count is 3T-1, but ATI's command player
+               (atimcrae.dll @b010c400) sends 0 for one triplet. */
+            mach64->rp.pkt_triplets = 0;
+            mach64->rp.pkt_count    = (counter / 3 + 1) * 3;
+            break;
+        default:
+            /* 10, IDCT register writes, auto-incremented as a GUI packet's;
+               11 is reserved and taken the same way. */
+            mach64->rp.pkt_count = counter + 1;
+            break;
+    }
 }
 
 /* A dword of a GUI transfer to the aperture offset target. */
@@ -118,8 +285,27 @@ mach64_ragepro_bm_gui_dword(mach64_t *mach64, uint32_t target, uint32_t val)
 {
     svga_t  *svga = &mach64->svga;
     uint32_t reg;
+    /* Optional raw command capture for diagnosing decoder packet framing. */
+    static FILE *trace;
+    static int trace_init, trace_count;
+    if (!trace_init) {
+        const char *path = getenv("MACH64_BM_TRACE");
+        trace_init = 1;
+        if (path && *path)
+            trace = fopen(path, "w");
+    }
+    if (trace && trace_count++ < 500000) {
+        fprintf(trace, "%08x %08x %d %03x %d %llu %08x\n", target, val,
+                mach64->rp.pkt_count, mach64->rp.pkt_reg, mach64->rp.pkt_triplets,
+                (unsigned long long) mach64->rp.descriptors, mach64->rp.command);
+        if (!(trace_count & 4095))
+            fflush(trace);
+    }
 
-    if ((target & 0xfff800) != BM_APERTURE_REGS) {
+    /* The registers are told by bits 22:11 alone: ATI's DirectDraw driver
+       (macxdd32 4.11, its MPEG motion compensation) sends its register
+       packets to 7FFFE48h, its Direct3D driver to 7FFE48h. */
+    if ((target & 0x7ff800) != BM_APERTURE_REGS) {
         /* A run into the frame buffer. */
         target &= mach64->vram_mask & ~3;
         *(uint32_t *) &svga->vram[target]   = val;
@@ -133,13 +319,29 @@ mach64_ragepro_bm_gui_dword(mach64_t *mach64, uint32_t target, uint32_t val)
            with the count less one in 31:16 (GUIREG_COUNTER), then the
            data of that many registers in a row. The packet carries on
            across descriptors. */
+        /* CINMST32's native XL stream can leave a preallocated triplet
+           header immediately before its IDCT_CONTROL synchronization
+           packet (captured with MMC 6.2). C00001EF is not a legal clear
+           RUNS word: its C0/EF bytes exceed 63 and are not FF. Accept the
+           explicit synchronization header at that RUN boundary instead
+           of feeding subsequent GUI state to the coefficient port. The
+           A00201E0 triplet header is also impossible as a clear run word
+           or MPEG level pair, and allows recovery after a malformed tail.
+           This recovery must not examine an authenticated ciphertext word. */
+        if (mach64->idct && !mach64_idct_authenticated(mach64) &&
+            (val == 0xa00201e0 || (mach64->rp.pkt_triplets == 0 &&
+             mach64->rp.pkt_reg == 0x1e0 && val == 0xc00001ef)))
+            mach64->rp.pkt_count = 0;
         if (!mach64->rp.pkt_count) {
-            mach64->rp.pkt_reg   = val & 0xffff;
-            mach64->rp.pkt_count = ((val >> 16) & 0xffff) + 1;
+            mach64_ragepro_bm_header(mach64, val);
             return;
         }
-        mach64_ragepro_bm_reg_write(mach64, mach64->rp.pkt_reg, val);
-        mach64->rp.pkt_reg++;
+        if (mach64->rp.pkt_triplets >= 0) {
+            /* RUN to GUIREG_ADR, LEVEL and LEVEL to the next register. */
+            mach64_ragepro_bm_reg_write(mach64, mach64->rp.pkt_reg + !!mach64->rp.pkt_triplets, val);
+            mach64->rp.pkt_triplets = (mach64->rp.pkt_triplets + 1) % 3;
+        } else
+            mach64_ragepro_bm_reg_write(mach64, mach64->rp.pkt_reg++, val);
         mach64->rp.pkt_count--;
         return;
     }
@@ -171,6 +373,27 @@ mach64_ragepro_bm_count(uint32_t command)
     uint32_t count = command & BM_CMD_COUNT;
 
     return (count > 4096) ? 4096 : count;
+}
+
+/* A descriptor aimed at the register aperture is a register transfer,
+   including when submitted through BM_SYSTEM_TABLE. ATIMIAAE's native
+   authentication helper uses precisely that route (7FFFE48, C0000008). */
+static void
+mach64_ragepro_bm_register_transfer(mach64_t *mach64)
+{
+    uint32_t count = mach64_ragepro_bm_count(mach64->rp.command);
+    uint32_t target = mach64->rp.frame_buf_offset & 0x00ffffff;
+    uint8_t buf[4096];
+    if (!count)
+        return;
+    dma_bm_read(mach64->rp.system_mem_addr & ~3u, buf, (count + 3) & ~3u, 4);
+    for (uint32_t i = 0; i < count; i += 4) {
+        uint32_t value;
+        memcpy(&value, buf + i, 4);
+        mach64_ragepro_bm_gui_dword(mach64, target, value);
+        if (!(mach64->rp.command & BM_CMD_HOLD_OFFSET))
+            target += 4;
+    }
 }
 
 /*
@@ -225,52 +448,96 @@ mach64_ragepro_gui_master(mach64_t *mach64)
 }
 
 /*
+ * The current descriptor's block between the frame buffer and system
+ * memory, to the host or from it. The source's low two address bits give
+ * the alignment.
+ */
+static void
+mach64_ragepro_bm_copy(mach64_t *mach64, int to_host)
+{
+    svga_t  *svga  = &mach64->svga;
+    uint32_t count = mach64_ragepro_bm_count(mach64->rp.command);
+    uint32_t fb    = mach64->rp.frame_buf_offset & 0x00ffffff;
+    uint32_t sys   = mach64->rp.system_mem_addr;
+    uint8_t  buf[4096];
+
+    if (!count)
+        return;
+    /* The framebuffer aperture includes the register window. ATIMIAAE
+       submits its authentication packets with BUS_MASTER_OP=1, not 3:
+       copying those bytes into backing VRAM loses the register writes. */
+    if (!to_host && ((fb & 0x7ff800) == BM_APERTURE_REGS)) {
+        mach64_ragepro_bm_register_transfer(mach64);
+        return;
+    }
+    if (to_host) {
+        sys = (sys & ~3) | (fb & 3);
+        for (uint32_t i = 0; i < count; i++)
+            buf[i] = svga->vram[(fb + i) & mach64->vram_mask];
+        dma_bm_write(sys, buf, count, 1);
+    } else {
+        fb = (fb & ~3) | (sys & 3);
+        dma_bm_read(sys, buf, count, 1);
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t a = (fb + i) & mach64->vram_mask;
+
+            svga->vram[a]              = buf[i];
+            svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+        }
+    }
+}
+
+/*
  * A system transfer (8.10.3), started by a write of BM_SYSTEM_TABLE: the
  * table's address in 31:4, SYSTEM_TRIGGER in 2:0. Trigger 0 copies system
  * memory to the frame buffer, as the guide's example has it; 1 is taken as
- * the other way. The source's low two address bits give the alignment.
+ * the other way.
  */
 static void
 mach64_ragepro_system_master(mach64_t *mach64, uint32_t table)
 {
-    svga_t  *svga    = &mach64->svga;
     uint32_t addr    = table & ~0x0f;
     int      to_host = table & 1;
-    uint8_t  buf[4096];
 
     mach64_wait_fifo_idle(mach64);
     mach64->rp.running = 1;
     for (int n = 0; n < BM_MAX_DESCRIPTORS; n++) {
-        uint32_t count;
-        uint32_t fb;
-        uint32_t sys;
-
         mach64_ragepro_bm_descriptor(mach64, addr);
         addr += 16;
-
-        count = mach64_ragepro_bm_count(mach64->rp.command);
-        fb    = mach64->rp.frame_buf_offset & 0x00ffffff;
-        sys   = mach64->rp.system_mem_addr;
-        if (to_host)
-            sys = (sys & ~3) | (fb & 3);
+        if (!to_host && ((mach64->rp.frame_buf_offset & 0x7ff800) == BM_APERTURE_REGS))
+            mach64_ragepro_bm_register_transfer(mach64);
         else
-            fb = (fb & ~3) | (sys & 3);
+            mach64_ragepro_bm_copy(mach64, to_host);
+        if (mach64->rp.command & BM_CMD_EOL)
+            break;
+    }
+    mach64->rp.running = 0;
+    mach64_ragepro_bm_eol(mach64);
+}
 
-        if (count) {
-            if (to_host) {
-                for (uint32_t i = 0; i < count; i++)
-                    buf[i] = svga->vram[(fb + i) & mach64->vram_mask];
-                dma_bm_write(sys, buf, count, 1);
-            } else {
-                dma_bm_read(sys, buf, count, 1);
-                for (uint32_t i = 0; i < count; i++) {
-                    uint32_t a = (fb + i) & mach64->vram_mask;
+/*
+ * A GUI bus master copy: SRC_CNTL's BUS_MASTER_OP 0 (frame buffer to system
+ * memory) or 1 (system memory to frame buffer), started like
+ * the GUI master by a DST_WIDTH or DST_HEIGHT_WIDTH write, over the
+ * descriptors from BM_GUI_TABLE on in its circular buffer to the
+ * end of the list. ATI's Windows 98 drivers test the bus master this way at
+ * start: one 256-byte descriptor to frame buffer offset 0, checked there,
+ * and they set BUS_MASTER_DIS for good when it does not arrive.
+ */
+static void
+mach64_ragepro_gui_copy(mach64_t *mach64, int to_host)
+{
+    uint32_t size  = 16384u << (mach64->rp.gui_table & 3);
+    uint32_t base  = mach64->rp.gui_table & ~(size - 1);
+    uint32_t addr  = mach64->rp.gui_table & ~0x0f;
+    int      limit = size / 16;
 
-                    svga->vram[a]          = buf[i];
-                    svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
-                }
-            }
-        }
+    mach64->rp.running = 1;
+    for (int n = 0; n < limit; n++) {
+        mach64_ragepro_bm_descriptor(mach64, addr);
+        addr                 = base | ((addr + 16) & (size - 1));
+        mach64->rp.gui_table = addr | (mach64->rp.gui_table & 3);
+        mach64_ragepro_bm_copy(mach64, to_host);
         if (mach64->rp.command & BM_CMD_EOL)
             break;
     }
@@ -299,9 +566,9 @@ mach64_ragepro_blk1_write(mach64_t *mach64, uint32_t addr, uint32_t val, int byt
 
     if (mach64->rp.wlog > 0) {
         mach64->rp.wlog--;
-        pclog("Rage Pro write: 1:%03X = %08X (%d)%s\n", addr & 0x3ff, val, bytes, mach64_ragepro_blk1_reg(reg) ? "" : " ignored");
+        pclog("Rage Pro write: 1:%03X = %08X (%d)%s\n", addr & 0x3ff, val, bytes, mach64_ragepro_blk1_reg(mach64, reg) ? "" : " ignored");
     }
-    if (!mach64_ragepro_blk1_reg(reg))
+    if (!mach64_ragepro_blk1_reg(mach64, reg))
         return 0;
 
     if (reg <= RP1_MPP_DATA) {
@@ -315,7 +582,17 @@ mach64_ragepro_blk1_write(mach64_t *mach64, uint32_t addr, uint32_t val, int byt
         return 1;
 
     if ((reg >= RP1_SETUP_FIRST) && (reg <= RP1_SETUP_LAST)) {
-        mach64_3d_setup_write(mach64, reg >> 2, v);
+        mach64_queue(mach64, FIFO_ADDR_SETUP | reg, v, FIFO_WRITE_DWORD);
+        return 1;
+    }
+    if (mach64_idct_reg(mach64, reg)) {
+        if (reg == 0x388 || reg == 0x38c) {
+            mach64_wait_fifo_idle(mach64);
+            mach64_idct_auth_write(mach64, reg, v);
+            return 1;
+        }
+        /* The IDCT takes its data in order with the draws that use it. */
+        mach64_queue(mach64, FIFO_ADDR_IDCT | reg, v, FIFO_WRITE_DWORD);
         return 1;
     }
 
@@ -327,7 +604,8 @@ mach64_ragepro_blk1_write(mach64_t *mach64, uint32_t addr, uint32_t val, int byt
             mach64->rp.agp_cntl = v;
             break;
         case RP1_GUI_CNTL:
-            mach64->rp.gui_cntl = v & 0x3;
+            /* The XL's: IDCT_PRSR_MODE (16), BLOCK_GUI_INITIATOR (17). */
+            mach64->rp.gui_cntl = v & (mach64->idct ? 0x30003 : 0x3);
             break;
         case RP1_BM_GUI_TABLE:
             mach64->rp.gui_table = v & ~0x0c;
@@ -348,7 +626,12 @@ mach64_ragepro_blk1_read(mach64_t *mach64, uint32_t addr, uint32_t *val)
 {
     uint32_t reg = addr & 0x3fc;
 
-    if (!mach64_ragepro_blk1_reg(reg))
+    if (mach64->idct && (reg == 0x388 || reg == 0x38c)) {
+        mach64_wait_fifo_idle(mach64);
+        return mach64_idct_auth_read(mach64, reg, val);
+    }
+
+    if (!mach64_ragepro_blk1_reg(mach64, reg))
         return 0;
 
     if (reg <= RP1_MPP_DATA) {
@@ -357,6 +640,7 @@ mach64_ragepro_blk1_read(mach64_t *mach64, uint32_t addr, uint32_t *val)
     }
 
     if ((reg >= RP1_SETUP_FIRST) && (reg <= RP1_SETUP_LAST)) {
+        mach64_wait_fifo_idle(mach64);
         if (!mach64_3d_setup_read(mach64, reg >> 2, val))
             *val = mach64->rp.blk1[reg >> 2];
         return 1;
@@ -451,11 +735,22 @@ mach64_ragepro_gui_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t
         case RP0_DST_HEIGHT_WIDTH:
             if (!done || mach64->rp.running)
                 return 0;
-            if (!(mach64->rp.src_cntl & SRC_BM_ENABLE) || (((mach64->rp.src_cntl >> SRC_BM_OP_SHIFT) & 3) != SRC_BM_OP_TO_REG) ||
-                !mach64_ragepro_bm_enabled(mach64))
+            if (!(mach64->rp.src_cntl & SRC_BM_ENABLE) || !mach64_ragepro_bm_enabled(mach64))
                 return 0;
-            mach64_ragepro_gui_master(mach64);
-            return 1;
+            switch ((mach64->rp.src_cntl >> SRC_BM_OP_SHIFT) & 3) {
+                case SRC_BM_OP_TO_FB:
+                    mach64_ragepro_gui_copy(mach64, 0);
+                    return 1;
+                case SRC_BM_OP_TO_HOST:
+                    mach64_ragepro_gui_copy(mach64, 1);
+                    return 1;
+                case SRC_BM_OP_TO_REG:
+                    mach64_ragepro_gui_master(mach64);
+                    return 1;
+                default:
+                    /* 2, foreground register to system memory: not done. */
+                    return 0;
+            }
         default:
             return 0;
     }

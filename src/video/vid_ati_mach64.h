@@ -60,11 +60,23 @@
 #define BIOS_ROMCT_PATH               "roms/video/mach64/mach64-68b110b8cddfd546595673.bin"
 #define BIOS_ROMVT_PATH               "roms/video/mach64/mach64vt-660c60c135839345779942.bin"
 #define BIOS_ROMVT2_PATH              "roms/video/mach64/atimach64vt2pci.bin"
+#define BIOS_ROMGT_PATH               "roms/video/mach64/Champion-First GCP-001 (Mach64 GT) 113-34003-101.BIN" /* "ATI-264GT EDO BIOS": the original 3D Rage */
+#define BIOS_ROMRAGE2_PATH            "roms/video/mach64/3d_rage_ii.bin"
 #define BIOS_ROMGTB_PATH              "roms/video/mach64/ARS2D.bin"
-/* Beige: 3D Rage IIC PCI BIOSes (PCI ID 4756h), dumped from 27C512 EPROMs. */
+/* 3D Rage IIC BIOSes: 32K images, some with 32K of EPROM padding. */
 #define BIOS_RAGE2C_61801_PATH        "roms/video/mach64/rage2c_pci_113-61801-101.bin"
 #define BIOS_RAGE2C_38816_PATH        "roms/video/mach64/rage2c_pci_113-38816-100.bin"
-/* Beige: 3D Rage Pro (AGP, PCI ID GB, 4742h) BIOSes: 32K images, two from
+#define BIOS_RAGE2C_40605_PATH "roms/video/mach64/rage2c_pci_113-40605-102.bin"
+#define BIOS_RAGE2C_40606_PATH "roms/video/mach64/rage2c_pci_113-40606-102.bin"
+#define BIOS_RAGE2C_52805_PATH "roms/video/mach64/rage2c_agp_113-52805-101.bin"
+#define BIOS_RAGE2C_48301_PATH "roms/video/mach64/rage2c_agp_113-48301-100.bin"
+#define BIOS_RAGE2C_48301_ALT_PATH "roms/video/mach64/rage2c_agp_113-48301-100_alt.bin"
+#define BIOS_RAGE2C_48303_PATH "roms/video/mach64/rage2c_agp_113-48303-100.bin"
+#define BIOS_RAGE2C_49302_PATH "roms/video/mach64/rage2c_agp_113-49302-100.bin"
+#define BIOS_RAGE2C_EV200_PATH "roms/video/mach64/rage2c_agp_113-ev200-h00.bin"
+#define BIOS_RAGE2C_EV205_PATH "roms/video/mach64/rage2c_agp_113-ev205-s00.bin"
+#define BIOS_RAGE2C_EDO_3096_PATH "roms/video/mach64/rage2c_agp_edo_3.096.bin"
+/* 3D Rage Pro (AGP, PCI ID GB, 4742h) BIOSes: 32K images, two from
    27C512 EPROMs (lower half), two read out as 32K. */
 #define BIOS_RAGEPRO_TURBO_PATH       "roms/video/mach64/ragepro_agp_turbo_3.091.bin"
 #define BIOS_RAGEPRO_49801_2000_PATH  "roms/video/mach64/ragepro_agp_113-49801-101_2000.bin"
@@ -76,9 +88,10 @@
 /* Beige: Rage XL PCI (BGA, PCI ID GR, 4752h), 8 MB SDRAM: ATI 113-72307-100,
    BK4.3.04/4.330, 2000/12/18 ("MACH64GRPCIMTSDUN8"), 36K (48h blocks). */
 #define BIOS_RAGEXL_72307_PATH        "roms/video/mach64/XL_5219.bin"
-/* Beige: Rage LT Pro AGP (BGA-312, PCI ID LB, 4C42h), SDRAM: ATI 113-55702-100,
-   BK4.1.3/4.154T, 1999/04/13 ("MACH64LBPCIMTSDU"), board 109-55700-01, 64K. */
-#define BIOS_RAGELT_55702_PATH        "roms/video/mach64/ATI Rage LT Pro AGP (109-55700-01) 113-55702-100 4.154T.bin"
+/* Rage LT Pro AGP (BGA-312, PCI ID LB, 4C42h), SDRAM: ATI 113-55702-100,
+   BK4.1.3/4.154T, 1999/04/13 ("MACH64LBPCIMTSDU"), board 109-55700-01:
+   the full 64K flash image, with its cold-start initialization intact. */
+#define BIOS_RAGELT_55702_PATH        "roms/video/mach64/ragelt_agp_113-55702-100.bin"
 
 #define FIFO_SIZE         65536
 #define FIFO_MASK         (FIFO_SIZE - 1)
@@ -90,6 +103,11 @@
 
 #define FIFO_TYPE         0xff000000
 #define FIFO_ADDR         0x00ffffff
+#define FIFO_ADDR_SETUP   0x00000800 /* a dword of the Rage Pro's setup engine, block 1 */
+#define FIFO_ADDR_IDCT    0x00001000 /* a dword of the Rage XL's IDCT registers, block 1 */
+#define FIFO_ADDR_IDCT_END 0x00002000 /* the Rage XL's IDCT end-of-block request */
+#define FIFO_ADDR_IDCT_BM 0x00004000 /* IDCT data lane, bypasses the PIO initiator gate */
+#define FIFO_ADDR_BLK1    (FIFO_ADDR_SETUP | FIFO_ADDR_IDCT | FIFO_ADDR_IDCT_END)
 
 enum {
     FIFO_INVALID     = (0x00 << 24),
@@ -116,6 +134,7 @@ enum {
     MACH64_CT,
     MACH64_VT,
     MACH64_VT2,
+    MACH64_GT,  /* Original 3D Rage (GT-A2), VT-style overlay (upstream PR 8704) */
     MACH64_GTB, /* 3D Rage II+; before the VT3, whose GP_IO DDC it does not have */
     MACH64_VT3
 };
@@ -141,6 +160,7 @@ enum {
 
 typedef struct mach64_3d_t     mach64_3d_t;
 typedef struct mach64_timing_t mach64_timing_t;
+typedef struct mach64_idct_t   mach64_idct_t;
 
 typedef struct mach64_t {
     mem_mapping_t linear_mapping;
@@ -169,6 +189,7 @@ typedef struct mach64_t {
 
     uint8_t on_board;
     uint8_t no_int; /* Beige: MACH64_FLAG_NO_INT */
+    uint8_t rage2c;  /* Rage IIC: shared bus master, without Pro setup/AGP textures */
     uint8_t ragepro; /* Beige: 3D Rage Pro identity, setup engine and bus master */
     uint8_t agp;     /* Beige: on the AGP: its capability and timings */
     uint8_t ragexl;  /* Beige: Rage XL: extended VPLL, LCD_INDEX/LCD_DATA, subsystem IDs */
@@ -405,6 +426,7 @@ typedef struct mach64_t {
     uint32_t scaler_buf_offset[2];
     uint32_t scaler_buf_pitch;
     uint32_t overlay_exclusive_horz, overlay_exclusive_vert;
+    uint32_t gtb_capture[0x50 >> 2]; /* GT-B and later: block 1 40h-8Fh, the capture registers, kept as written */
 
     uint32_t vga_dsp_config;
     uint32_t vga_dsp_on_off;
@@ -425,6 +447,7 @@ typedef struct mach64_t {
     /* 3D Rage II+ (GT-B) */
     mach64_3d_t     *gt3d;        /* 3D engine and scaler, vid_ati_mach64_3d.c */
     mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_accel.c */
+    mach64_idct_t   *idct;        /* the Rage XL's MPEG IDCT, vid_ati_mach64_idct.c */
     int              render_threads; /* threads drawing a large trapezoid's rows */
     mem_mapping_t    aux_mapping; /* the register aperture at BAR2 */
     uint32_t         aux_base;
@@ -435,8 +458,6 @@ typedef struct mach64_t {
     uint32_t         lt_crtc2[0x50 / 4]; /* the second CRTC's registers, by block 0 dword (00h-4Ch) */
     uint8_t          lt_vga_shadow[0x18]; /* the shadowed VGA CRTC registers (3?5 00h-17h) */
     uint8_t          lt_pmcsr;           /* PCI 60h: the power state */
-    uint8_t          lt_i2c_active;      /* the I2C engine has a transfer open */
-    uint8_t          lt_i2c_addr;        /* ...with this address byte */
     uint8_t          genena;        /* 46E8h */
     uint8_t          genvs;         /* 102h */
 
@@ -457,6 +478,7 @@ typedef struct mach64_t {
         uint32_t gui_cntl;
         int      pkt_count;     /* GUI master register packet: the writes left */
         uint32_t pkt_reg;       /*   and the next register, as a MM offset index */
+        int      pkt_triplets;  /*   a Rage XL IDCT packet of RUN, LEVEL, LEVEL triplets: the next dword's place */
         int      running;       /* a bus master transfer is being run */
         uint64_t descriptors;   /* run since reset, for the debug dump */
         uint64_t triangles;     /* setup engine triangles drawn */
@@ -469,6 +491,12 @@ typedef struct mach64_t {
         uint32_t tiledump_seen[64][2]; /* its offset and TEX_SIZE_PITCH | format << 28 */
         uint32_t last_dst;      /* the last triangle's destination base and pitch, bytes */
         uint32_t last_pitch;
+        uint32_t i2c_cntl0;     /* I2C_CNTL_0 but for GO, which the engine clears */
+        uint32_t i2c_cntl1;     /* I2C_CNTL_1; its 7:0 are the data FIFO's port */
+        uint8_t  i2c_fifo[16];  /* the I2C engine's data FIFO */
+        int      i2c_wptr;      /* where the next byte written goes */
+        int      i2c_rptr;      /* and where the next one read comes from */
+        uint8_t  i2c_slave;     /* the address byte of the transfer's last start */
     } rp;
 } mach64_t;
 
@@ -587,6 +615,8 @@ int      mach64_ragepro_gui_write(mach64_t *mach64, uint32_t addr, uint32_t val,
 void     mach64_ragepro_bm_eol(mach64_t *mach64);   /* in vid_ati_mach64.c: BUSMASTER_EOL_INT */
 void     mach64_ragepro_dump(mach64_t *mach64);
 void     mach64_ragepro_debug_attach(mach64_t *mach64, int attach);
+uint8_t  mach64_ragepro_i2c_readb(mach64_t *mach64, uint32_t reg);
+void     mach64_ragepro_i2c_writeb(mach64_t *mach64, uint32_t reg, uint8_t val);
 void     mach64_timing_dump(mach64_t *mach64);
 
 /* The setup engine, in vid_ati_mach64_3d.c. reg is the dword index of the
@@ -594,6 +624,25 @@ void     mach64_timing_dump(mach64_t *mach64);
 int      mach64_3d_setup_write(mach64_t *mach64, int reg, uint32_t val);
 int      mach64_3d_setup_read(mach64_t *mach64, int reg, uint32_t *val);
 void     mach64_3d_ragepro_dump(mach64_t *mach64);
+
+/* The Rage XL's IDCT engine, in vid_ati_mach64_idct.c. reg is the byte
+   offset in block 1. The writes and the draws reach it through the FIFO. */
+mach64_idct_t *mach64_idct_init(void);
+void           mach64_idct_close(mach64_idct_t *idct);
+void           mach64_idct_reset(mach64_t *mach64);
+int            mach64_idct_auth_read(mach64_t *mach64, uint32_t reg, uint32_t *val);
+int            mach64_idct_auth_write(mach64_t *mach64, uint32_t reg, uint32_t val);
+int            mach64_idct_authenticated(const mach64_t *mach64);
+int            mach64_idct_intra(const mach64_t *mach64);
+int            mach64_idct_defer(mach64_t *mach64, void *state, unsigned blocks,
+                                void (*render)(mach64_t *, const void *));
+int            mach64_idct_reg(const mach64_t *mach64, uint32_t reg);
+void           mach64_idct_write(mach64_t *mach64, uint32_t reg, uint32_t val);
+void           mach64_idct_bm_write(mach64_t *mach64, uint32_t reg, uint32_t val);
+void           mach64_idct_end_block(mach64_t *mach64);
+void           mach64_idct_draw_begin(mach64_t *mach64, int width, int height);
+int            mach64_idct_residual(const mach64_t *mach64, int dx, int dy);
+void           mach64_idct_draw_end(mach64_t *mach64);
 
 uint8_t  mach64_readb_be(uint32_t addr, void *priv);
 void     mach64_writeb_be(uint32_t addr, uint8_t val, void *priv);
@@ -633,13 +682,22 @@ extern mach64_t* reset_state[2];
 
 
 
-/* Beige: the command FIFO's entries. The GT-B has 48; the Rage Pro's
+/* The IIC and Pro share a descriptor bus master. */
+static inline int
+mach64_has_busmaster(const mach64_t *mach64)
+{
+    return mach64->rage2c || mach64->ragepro;
+}
+
+/* The command FIFO's entries. The II+ has 48, the IIC has 128; the Pro's
    GUI_CNTL CMDFIFO_SIZE_MODE (1:0) makes it 192 (0, the default), 128 or 64
    (the DRI driver's mach64_drv.h), and its Direct3D HAL waits for 128 free
    in GUI_STAT. */
 static inline uint32_t
 mach64_fifo_depth(const mach64_t *mach64)
 {
+    if (mach64->rage2c)
+        return 128;
     if (!mach64->ragepro)
         return 48;
     switch (mach64->rp.gui_cntl & 3) {
@@ -733,3 +791,19 @@ mach64_mpp_writeb(mach64_t *mach64, uint32_t addr, uint8_t val)
             var = (var & 0x00ffffff) | ((val) << 24); \
             break;                                    \
     }
+
+/* The on-chip DAC's comparator is present from CT onward, including
+ * Rage Pro/XL/LT Pro. Their BIOS uses it to detect the attached CRT before
+ * programming a display mode. Bit 7 is read-only. */
+static inline uint8_t
+mach64_dac_cntl_low(mach64_t *mach64)
+{
+    uint8_t value = mach64->dac_cntl;
+
+    if (mach64->type >= MACH64_CT) {
+        value &= ~0x80;
+        if (svga_in(0x3c2, &mach64->svga) & 0x10)
+            value |= 0x80;
+    }
+    return value;
+}

@@ -1430,6 +1430,7 @@ voodoo_card_init(const device_t *info)
 #ifndef NO_CODEGEN
     voodoo_codegen_init(voodoo);
 #endif
+    voodoo_lod_table_init();
 
     voodoo->disp_buffer = 0;
     voodoo->draw_buffer = 1;
@@ -1594,6 +1595,7 @@ voodoo_2d3d_core_init(int type, int display_timer)
 #ifndef NO_CODEGEN
     voodoo_codegen_init(voodoo);
 #endif
+    voodoo_lod_table_init();
 
     voodoo->disp_buffer = 0;
     voodoo->draw_buffer = 1;

@@ -106,13 +106,17 @@ fdiv_divide(ir_data_t *ir, uint32_t next_pc, uint32_t imm)
         uop_AND_IMM(ir, IREG_temp2, IREG_temp2, 0x300);
         jump_pc = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp2, 0x200);
     }
+    /* An empty register or an extended denormal (TAG_DENORMAL, DE) goes to
+       the call */
     if (!(imm & FDIV_MEM_NUM)) {
         uop_MOVZX(ir, IREG_temp2, IREG_tag_B((imm >> 3) & 7));
-        jump_num = uop_CMP_IMM_JZ_DEST(ir, IREG_temp2, TAG_EMPTY);
+        uop_AND_IMM(ir, IREG_temp2, IREG_temp2, TAG_VALID | TAG_DENORMAL);
+        jump_num = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp2, TAG_VALID);
     }
     if (!(imm & FDIV_MEM_DEN)) {
         uop_MOVZX(ir, IREG_temp2, IREG_tag_B((imm >> 6) & 7));
-        jump_den = uop_CMP_IMM_JZ_DEST(ir, IREG_temp2, TAG_EMPTY);
+        uop_AND_IMM(ir, IREG_temp2, IREG_temp2, TAG_VALID | TAG_DENORMAL);
+        jump_den = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp2, TAG_VALID);
     }
     uop_FDIV(ir, IREG_temp0_D, num, den);
     jump_slow  = uop_FDIV_JSLOW_DEST(ir, num, den, IREG_temp0_D, imm);
@@ -290,6 +294,20 @@ ropFDIVRr(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uin
 
     return op_pc;
 }
+/* The pop after a divide, whose ST(0) operand no guard kept from being an
+   extended denormal (the call takes one): tagged empty, it keeps
+   TAG_DENORMAL with its value (80387 PRM 1987, 4.3.3; x87.h) */
+static void
+fdiv_pop(codeblock_t *block, ir_data_t *ir)
+{
+    uop_MOV(ir, IREG_temp0, IREG_tag(0));
+    uop_AND_IMM(ir, IREG_temp0, IREG_temp0, TAG_DENORMAL);
+    uop_MOV(ir, IREG_tag(0), IREG_temp0);
+    if (block->flags & CODEBLOCK_STATIC_TOP)
+        uop_MOV_IMM(ir, IREG_FPU_TOP, cpu_state.TOP + 1);
+    else
+        uop_ADD_IMM(ir, IREG_FPU_TOP, IREG_FPU_TOP, 1);
+}
 uint32_t
 ropFDIVP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
 {
@@ -299,7 +317,7 @@ ropFDIVP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
         return 0;
     uop_FP_ENTER(ir);
     fdiv_divide(ir, op_pc, FDIV_REGS(dest_reg, dest_reg, 0));
-    fpu_POP(block, ir);
+    fdiv_pop(block, ir);
 
     return op_pc;
 }
@@ -312,7 +330,7 @@ ropFDIVRP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fe
         return 0;
     uop_FP_ENTER(ir);
     fdiv_divide(ir, op_pc, FDIV_REGS(dest_reg, 0, dest_reg));
-    fpu_POP(block, ir);
+    fdiv_pop(block, ir);
 
     return op_pc;
 }

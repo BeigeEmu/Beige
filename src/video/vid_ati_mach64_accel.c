@@ -514,25 +514,66 @@ mach64_fifo_run_one(mach64_t *mach64)
     uint64_t      start_time = plat_timer_read();
     fifo_entry_t *fifo       = &mach64->fifo[mach64->fifo_read_idx & FIFO_MASK];
     uint32_t      val        = fifo->val;
+    uint32_t      addr       = fifo->addr_type & FIFO_ADDR;
+    uint32_t      type       = fifo->addr_type & FIFO_TYPE;
 
-    switch (fifo->addr_type & FIFO_TYPE) {
-        case FIFO_WRITE_BYTE:
-            mach64_accel_write_fifo(mach64, fifo->addr_type & FIFO_ADDR, val);
-            break;
-        case FIFO_WRITE_WORD:
-            mach64_accel_write_fifo_w(mach64, fifo->addr_type & FIFO_ADDR, val);
-            break;
-        case FIFO_WRITE_DWORD:
-            mach64_accel_write_fifo_l(mach64, fifo->addr_type & FIFO_ADDR, val);
-            break;
-        default:
-            break;
+    /* The 3D engine's registers, the setup engine's among them, are taken
+       here in turn with the 2D ones: a triangle is drawn by whichever thread
+       runs the write that starts it. */
+    if (mach64->gt3d && (addr & FIFO_ADDR_SETUP))
+        mach64_3d_setup_write(mach64, (addr & 0x3fc) >> 2, val);
+    else if (addr & FIFO_ADDR_IDCT_BM)
+        mach64_idct_bm_write(mach64, addr & 0x3fc, val);
+    else if (addr & FIFO_ADDR_IDCT)
+        mach64_idct_write(mach64, addr & 0x3fc, val);
+    else if (addr & FIFO_ADDR_IDCT_END)
+        mach64_idct_end_block(mach64);
+    else if (!mach64->gt3d || (type == FIFO_INVALID) || !mach64_3d_write(mach64, addr, val, type)) {
+        switch (type) {
+            case FIFO_WRITE_BYTE:
+                mach64_accel_write_fifo(mach64, addr, val);
+                break;
+            case FIFO_WRITE_WORD:
+                mach64_accel_write_fifo_w(mach64, addr, val);
+                break;
+            case FIFO_WRITE_DWORD:
+                mach64_accel_write_fifo_l(mach64, addr, val);
+                break;
+            default:
+                break;
+        }
     }
 
     fifo->addr_type = FIFO_INVALID;
     mach64->fifo_read_idx++;
 
     mach64->blitter_time += plat_timer_read() - start_time;
+}
+
+/* A short wait in a spin loop. */
+static inline void
+mach64_pause(void)
+{
+#if defined(__i386__) || defined(__x86_64__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#endif
+}
+
+/*
+ * Waits until the engine thread has run FIFO entry idx, or the FIFO has
+ * emptied under it, running nothing itself: the CPU needs only that entry
+ * done, and the engine thread goes on with those after it while the CPU
+ * runs again.
+ */
+static void
+mach64_wait_fifo_entry(mach64_t *mach64, int idx)
+{
+    while (!FIFO_EMPTY && ((int) ((unsigned) mach64->fifo_read_idx - (unsigned) idx) <= 0)) {
+        mach64_wake_fifo_thread(mach64);
+        mach64_pause();
+    }
 }
 
 /* The emulated CPU needs the engine to have taken every queued write (a
@@ -649,7 +690,6 @@ struct mach64_timing_t {
     uint32_t               tail;
     uint64_t               free_at;              /* the engine is busy until then */
     double                 fifo_ns[TIMING_RING]; /* by draw engine FIFO index */
-    double                 pending_ns;           /* 3D drawn by this write */
     uint64_t               floor;                /* time already charged */
     uint32_t               clock_key;
     mach64_timing_clocks_t clocks;
@@ -1015,7 +1055,7 @@ mach64_timing_before_write(mach64_t *mach64)
         if (timing->head == timing->fold) {
             /* The oldest entry's cost is known only once the engine thread
                has run it. */
-            mach64_wait_fifo_idle(mach64);
+            mach64_wait_fifo_entry(mach64, timing->ring[timing->head & TIMING_RING_MASK].fifo_idx);
             mach64_timing_fold(mach64);
             if (timing->head == timing->fold) {
                 /* The 2D FIFO was reset under these entries. */
@@ -1028,8 +1068,8 @@ mach64_timing_before_write(mach64_t *mach64)
     }
 }
 
-/* After it: the write as an entry. A 3D one costs the engine a clock to
-   take it and the time of anything it drew. */
+/* After it: the write as an entry. One the engine never sees, a bus master
+   setting, costs it a clock; a queued one's cost is known once it has run. */
 static void
 mach64_timing_after_write(mach64_t *mach64, int queued, int fifo_idx)
 {
@@ -1039,10 +1079,9 @@ mach64_timing_after_write(mach64_t *mach64, int queued, int fifo_idx)
 
     e->arrival         = mach64_timing_now(timing);
     e->start           = 0;
-    e->cost            = queued ? 0 : mach64_timing_ticks(take_ns + timing->pending_ns);
+    e->cost            = queued ? 0 : mach64_timing_ticks(take_ns);
     e->fifo_idx        = fifo_idx;
     e->queued          = queued;
-    timing->pending_ns = 0.0;
     timing->tail++;
 }
 
@@ -1117,13 +1156,18 @@ mach64_timing_op(mach64_t *mach64, int op)
     timing->fifo_ns[mach64->fifo_read_idx & TIMING_RING_MASK] += mach64_timing_seconds(&work, &clocks) * 1000000000.0;
 }
 
-/* A 3D draw, done at once on the CPU thread. */
+/* The cost of a 3D draw, added to the FIFO entry that started it, as a 2D
+   operation's is. */
 void
 mach64_timing_3d(mach64_t *mach64, const mach64_3d_work_t *work)
 {
-    mach64_timing_work_t engine = mach64_timing_3d_work(work);
+    mach64_timing_work_t   engine = mach64_timing_3d_work(work);
+    mach64_timing_clocks_t clocks;
 
-    mach64->timing->pending_ns += mach64_timing_seconds(&engine, mach64_timing_clocks(mach64)) * 1000000000.0;
+    if (!mach64->timing)
+        return;
+    clocks = mach64_timing_measure(mach64);
+    mach64->timing->fifo_ns[mach64->fifo_read_idx & TIMING_RING_MASK] += mach64_timing_seconds(&engine, &clocks) * 1000000000.0;
 }
 
 /* The modeled FIFO's entries in use and whether the engine is busy, for
@@ -1139,6 +1183,12 @@ mach64_timing_status(mach64_t *mach64, uint32_t *used, int *busy)
     /* A guest polling the FIFO waits for entries the engine has yet to run. */
     if ((mach64->fifo_write_idx != mach64->fifo_read_idx) && !mach64->blitter_busy)
         mach64_wake_fifo_thread(mach64);
+    /* The next entry to leave has no cost until the engine thread has run
+       it. That wait is the host's: spent in polls, which take emulated time,
+       it would make the engine seem slower the slower the host is. */
+    mach64_timing_fold(mach64);
+    if ((timing->head == timing->fold) && (timing->fold != timing->tail) && timing->ring[timing->fold & TIMING_RING_MASK].queued)
+        mach64_wait_fifo_entry(mach64, timing->ring[timing->fold & TIMING_RING_MASK].fifo_idx);
     now   = mach64_timing_update(mach64);
     *used = timing->tail - timing->head;
     *busy = (timing->tail != timing->head) || (timing->free_at > now);
@@ -1181,7 +1231,6 @@ mach64_reset_engine(mach64_t *mach64)
 
         timing->head = timing->fold = timing->tail;
         timing->free_at    = mach64_timing_now(timing);
-        timing->pending_ns = 0.0;
     }
 }
 
@@ -1242,22 +1291,27 @@ mach64_queue_fifo(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
         mach64_wake_fifo_thread(mach64);
 }
 
-/* A register write to the draw engine. The 3D Rage II+'s 3D and scaler
-   registers go to its 3D engine at once, the rest through the FIFO; its
-   timing model sees each as an entry of the chip's own FIFO. */
+/*
+ * A register write to the draw engine, through the FIFO: the 2D and 3D
+ * registers alike, and with FIFO_ADDR_SETUP a dword of the Rage Pro's setup
+ * engine. The Rage Pro's bus master settings are followed here, ahead of
+ * the FIFO, and a GUI master operation starts here
+ * (mach64_ragepro_gui_write). The timing model sees each write as an entry
+ * of the chip's own FIFO.
+ */
 void
 mach64_queue(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
 {
     int idx;
 
     if (!mach64->timing) {
-        if (!mach64->gt3d || !mach64_3d_write(mach64, addr, val, type))
+        if (!mach64_has_busmaster(mach64) || (addr & FIFO_ADDR_BLK1) || !mach64_ragepro_gui_write(mach64, addr, val, type))
             mach64_queue_fifo(mach64, addr, val, type);
         return;
     }
 
     mach64_timing_before_write(mach64);
-    if (mach64->gt3d && mach64_3d_write(mach64, addr, val, type)) {
+    if (mach64_has_busmaster(mach64) && !(addr & FIFO_ADDR_BLK1) && mach64_ragepro_gui_write(mach64, addr, val, type)) {
         mach64_timing_after_write(mach64, 0, 0);
         return;
     }
@@ -1528,12 +1582,37 @@ mach64_host_pixels(mach64_t *mach64, uint32_t val, int bits, uint32_t *out, uint
     return n;
 }
 
+/* The standard engine treats Y8/RGB8 intensity/RGB332 as
+   raw bytes and YUV422 as raw dwords. Do not truncate the extended pixel
+   format nibble and accidentally select mono/4-bit or 16-bit access. */
+static int
+mach64_draw_width(const mach64_t *mach64, unsigned format)
+{
+    if (mach64->ragepro) {
+        switch (format & 15) {
+            case 7:
+            case 8:
+            case 9:
+                return 2;
+            case 11:
+            case 12:
+            case 14:
+                return 6;
+            case 15:
+                return 4;
+            default:
+                break;
+        }
+    }
+    return format & 7;
+}
+
 static void
 mach64_accel_common(mach64_t *mach64)
 {
-    mach64->accel.dst_pix_width  = mach64->dp_pix_width & 7;
-    mach64->accel.src_pix_width  = (mach64->dp_pix_width >> 8) & 7;
-    mach64->accel.host_pix_width = (mach64->dp_pix_width >> 16) & 7;
+    mach64->accel.dst_pix_width  = mach64_draw_width(mach64, mach64->dp_pix_width);
+    mach64->accel.src_pix_width  = mach64_draw_width(mach64, mach64->dp_pix_width >> 8);
+    mach64->accel.host_pix_width = mach64_draw_width(mach64, mach64->dp_pix_width >> 16);
 
     mach64->accel.dst_size  = mach64_width[mach64->accel.dst_pix_width];
     mach64->accel.src_size  = mach64_width[mach64->accel.src_pix_width];
@@ -2258,6 +2337,15 @@ mach64_overlay_mask888(uint16_t mask, int format)
     return expanded;
 }
 
+/* XL's native DVD surfaces program independent chroma-plane addresses.
+   Leave the older packed YUV12 path in use when those are not supplied. */
+static int
+mach64_overlay_planar(const mach64_t *m)
+{
+    return m->idct && m->scaler_format == 0xa &&
+           (m->rp.blk1[0x1d4 >> 2] || m->rp.blk1[0x1d8 >> 2]);
+}
+
 /* One line of the source: RGB widened to 24 bits, YUV as decoded. */
 static void
 mach64_overlay_decode(mach64_t *mach64, uint32_t *out, uint8_t *src, uint8_t *uvsrc, int src_w)
@@ -2275,7 +2363,20 @@ mach64_overlay_decode(mach64_t *mach64, uint32_t *out, uint8_t *src, uint8_t *uv
             DECODE_ARGB8888();
             break;
         case 0xa:
-            DECODE_YUV12_PACKED();
+            if (mach64_overlay_planar(mach64)) {
+                const uint8_t *vram = mach64->svga.vram;
+                uint32_t mask = mach64->vram_mask;
+                uint32_t pitch = mach64->svga.overlay.pitch;
+                uint32_t y = pitch ? ((uint32_t) (src - vram) - mach64->overlay_base) / pitch : 0;
+                uint32_t u = mach64->rp.blk1[0x1d4 >> 2] + (y >> 1) * (pitch >> 1);
+                uint32_t v = mach64->rp.blk1[0x1d8 >> 2] + (y >> 1) * (pitch >> 1);
+                for (x = 0; x < src_w; x++)
+                    out[x] = vram[((uint32_t) (src - vram) + x) & mask] |
+                             ((uint32_t) vram[(u + (x >> 1)) & mask] << 8) |
+                             ((uint32_t) vram[(v + (x >> 1)) & mask] << 16);
+            } else {
+                DECODE_YUV12_PACKED();
+            }
             break;
         case 0xb:
             DECODE_VYUY422();
@@ -2394,7 +2495,7 @@ mach64_overlay_draw(svga_t *svga, int displine)
     int       v_acc      = mach64->overlay_v_acc;
     int       v_next     = MIN(v_acc + v_inc, v_max << 12);
     int       v_alpha    = vert_blend ? mach64_overlay_alpha(v_acc, v_next) : 0;
-    uint32_t  line_bytes = svga->overlay.pitch * ((mach64->scaler_format == 6) ? 4 : 2);
+    uint32_t  line_bytes = svga->overlay.pitch * (mach64_overlay_planar(mach64) ? 1 : ((mach64->scaler_format == 6) ? 4 : 2));
     uint32_t *line       = mach64->overlay_dat;
     uint32_t  blended[2048];
     uint32_t  scaled[2048];
