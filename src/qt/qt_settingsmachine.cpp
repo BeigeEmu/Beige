@@ -110,10 +110,9 @@ SettingsMachine::SettingsMachine(QWidget *parent)
         waitStatesModel->setData(idx, i + 1, Qt::UserRole);
     }
 
-    /* Beige: one processor or two, on the boards with a second socket
-       (cpu_smp.c). */
+    /* Beige: 1 up to what the board takes (cpu_smp_machine_max()); the
+       rows are made again for each machine and processor. */
     ui->comboBoxProcessors->addItem(tr("1"), 1);
-    ui->comboBoxProcessors->addItem(tr("2"), 2);
     /* Beige (MTTCG): how the two run on the host (cpu_smp_mode). Modes 1
        (separate threads in turns) and 2 (a barrier every period) are not
        offered (owner, 2026-11-06): they stay for measurements, through
@@ -541,14 +540,26 @@ SettingsMachine::on_comboBoxSpeed_currentIndexChanged(int index)
         ui->checkBoxAccurateFPUEnvironment->setChecked(cpu_dyn_accurate_fpu_env);
         ui->checkBoxBlockLinking->setChecked(cpu_dyn_block_link);
 
-        /* Beige: a second processor where the board has its socket and the
-           processor can share a bus. */
-        if (machine_has_flags_64(machineId, MACHINE_DUAL) && cpu_smp_cpu_type_capable(cpuFamily, cpuId)) {
-            ui->comboBoxProcessors->setEnabled(true);
-            ui->comboBoxProcessors->setCurrentIndex((cpu_smp_requested > 1) ? 1 : 0);
-        } else {
-            ui->comboBoxProcessors->setCurrentIndex(0);
-            ui->comboBoxProcessors->setEnabled(false);
+        /* Beige: more processors where the board has the sockets and the
+           processor can share a bus: 1 up to the board's count. The choice
+           made in the combo is kept while the machine or CPU changes. */
+        {
+            const int maxCpus = cpu_smp_cpu_type_capable(cpuFamily, cpuId) ? cpu_smp_machine_max(machineId) : 1;
+            int       want    = ui->comboBoxProcessors->currentData().toInt();
+
+            if (!processorsShown) {
+                want            = cpu_smp_requested;
+                processorsShown = true;
+            }
+            ui->comboBoxProcessors->blockSignals(true);
+            ui->comboBoxProcessors->clear();
+            for (int n = 1; n <= maxCpus; n++)
+                ui->comboBoxProcessors->addItem(QString::number(n), n);
+            if (want > maxCpus)
+                want = maxCpus;
+            ui->comboBoxProcessors->setCurrentIndex(qMax(0, ui->comboBoxProcessors->findData(qMax(want, 1))));
+            ui->comboBoxProcessors->setEnabled(maxCpus > 1);
+            ui->comboBoxProcessors->blockSignals(false);
         }
         updateProcessorThreads();
 

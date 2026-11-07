@@ -719,7 +719,14 @@ x87_legacy_pending(void)
         return 1;
     }
     if (!fpu_ignne) {
-        cpu_state.pc = cpu_state.oldpc;
+        /* Frozen until IGNNE# or an interrupt: the block ends and time goes
+           on meanwhile, so the turn ends -- the block loop restarted the
+           instruction for ever without looking at the cycles, and an AP's
+           turn (its IRQ 13 goes to the BSP) never ended, the BSP that would
+           answer it waiting for that turn. */
+        cpu_state.pc  = cpu_state.oldpc;
+        cycles       -= 4;
+        cpu_block_end = 1;
         x87_ferr_assert();
         return 1;
     }

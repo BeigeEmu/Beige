@@ -316,6 +316,8 @@ FPU_save_regi_tag(extFloat80_t reg, int tag, int stnr)
             return 1;                          \
         } else if (!fpu_ignne) {               \
             cpu_state.pc = cpu_state.oldpc;    \
+            cycles -= 4; /* frozen: time goes on */ \
+            cpu_block_end = 1; /* x87_legacy_pending() */ \
             x87_ferr_assert();                 \
             x87_op |= X87_OP_NOT_EXECUTED;     \
             return 1;                          \

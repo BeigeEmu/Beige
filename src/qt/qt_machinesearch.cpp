@@ -85,11 +85,14 @@ MachineSearchDialog::MachineSearchDialog(QWidget *parent)
     spinBoxRAM->setSuffix(tr(" MB"));
     spinBoxRAM->setSpecialValueText(tr("Any"));
     form->addRow(tr("Supports at least:"), spinBoxRAM);
-    /* Beige: one processor socket or two (MACHINE_DUAL); no board takes more. */
+    /* Beige: the processors a board takes (machine_max_cpus(): MACHINE_DUAL,
+       _QUAD, _HEX). */
     comboBoxProcessors = new QComboBox;
     comboBoxProcessors->addItem(tr("Any"), 0);
     comboBoxProcessors->addItem(tr("1"), 1);
     comboBoxProcessors->addItem(tr("2"), 2);
+    comboBoxProcessors->addItem(tr("4"), 4);
+    comboBoxProcessors->addItem(tr("6"), 6);
     form->addRow(tr("Processors:"), comboBoxProcessors);
     filters->addLayout(form);
 
@@ -353,7 +356,7 @@ MachineSearchDialog::matches(int m) const
         return false;
 
     const int processors = comboBoxProcessors->currentData().toInt();
-    if ((processors != 0) && ((machine_has_flags_64(m, MACHINE_DUAL) ? 2 : 1) != processors))
+    if ((processors != 0) && (machine_max_cpus(m) != processors))
         return false;
 
     for (const auto &f : flagFilters) {

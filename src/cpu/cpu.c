@@ -108,11 +108,16 @@ cpu_p5_dual_type(void)
 #define CPUID_DE (cpu_debug_regs_486 ? (1 << 2) : 0)
 
 /* Beige: every processor's state; cpu_state is *cpu_cur (cpu.h). */
-_Static_assert(CPU_SMP_MAX == 2, "cpu_states[]'s initializer names each processor");
+_Static_assert(CPU_SMP_MAX == 8, "cpu_states[]'s initializer names each processor");
+/* An AP keeps its own TSC and timer target (phase 4b). */
+#define CPU_STATE_AP(n) [n] = { .pc_read_type = 4, .pc_index = n, .pc_tscp = &cpu_states[n].pc_tsc_own, \
+                                .pc_timer_targetp = &cpu_states[n].pc_timer_target_own }
 cpu_state_t cpu_states[CPU_SMP_MAX] __attribute__((aligned(64))) = {
     [0] = { .pc_read_type = 4, .pc_index = 0, .pc_tscp = &tsc, .pc_timer_targetp = &timer_target },
-    [1] = { .pc_read_type = 4, .pc_index = 1, .pc_tscp = &cpu_states[1].pc_tsc_own, .pc_timer_targetp = &cpu_states[1].pc_timer_target_own }
+    CPU_STATE_AP(1), CPU_STATE_AP(2), CPU_STATE_AP(3), CPU_STATE_AP(4),
+    CPU_STATE_AP(5), CPU_STATE_AP(6), CPU_STATE_AP(7)
 };
+#undef CPU_STATE_AP
 #if defined(_WIN64) && defined(__GNUC__)
 /* TEB slot CPU_CUR_TEB_SLOT for cpu_cur, taken before any other thread runs
    (cpu_lock.c, which has windows.h). */
@@ -5405,9 +5410,16 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
         if (is286) {
             picintc(1 << 13);
             /* The board's IGNNE# latch: set only while FERR# is up, which
-               clears it as it goes down (x87_ferr_clear) */
-            if (fpu_ferr)
-                fpu_ignne = 1;
+               clears it as it goes down (x87_ferr_clear). Beige: one latch
+               for the board, wired to every processor, and FERR# the OR of
+               theirs: an AP frozen at a waiting instruction (CR0.NE clear)
+               goes on once the BSP's IRQ 13 handler writes here, or it
+               waited for ever (an AP's error raised IRQ 13 at the BSP's
+               8259, and only the writer's own latch was set). */
+            for (int n = 0; n < cpu_smp_count; n++) {
+                if (cpu_states[n]._fpu_ferr)
+                    cpu_states[n]._fpu_ignne = 1;
+            }
         } else
             nmi = 0;
     } else if ((addr < 0xf1) && !(addr & 1))

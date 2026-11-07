@@ -60,6 +60,9 @@ private:
     int                  original_fixed_year = 0;
     bool                 years_offset_manipulated = false;
     bool                 fixed_year_manipulated = false;
+    /* Beige: the Processors combo took cpu_smp_requested once; after that
+       it keeps the dialog's own choice across machine and CPU changes. */
+    bool                 processorsShown = false;
 
     SettingsCompleter *  sc;
 };

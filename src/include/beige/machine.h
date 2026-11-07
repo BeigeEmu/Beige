@@ -123,6 +123,8 @@
 #define MACHINE_IDE_INTERNAL      0x0000000800000000ULL /* sys int IDE only with the Internal controller */
 /* Beige: a second processor socket (cpu_smp.c: [Machine] cpu_count). */
 #define MACHINE_DUAL              0x0000002000000000ULL /* sys takes two processors */
+#define MACHINE_QUAD              0x0000004000000000ULL /* sys takes four processors */
+#define MACHINE_HEX               0x0000008000000000ULL /* sys takes six processors */
 /* Combined flags. */
 #define MACHINE_LPT               (MACHINE_LPT_PRI | MACHINE_LPT_SEC | MACHINE_LPT_TER)
 #define MACHINE_UART              (MACHINE_UART_PRI | MACHINE_UART_SEC | \
@@ -457,6 +459,7 @@ extern const char *    machine_get_nvr_name_ex(int m);
 extern int             machine_get_nvrmask(int m);
 extern int             machine_has_flags(int m, uintptr_t flags);
 extern uintptr_t       machine_has_flags_64(int m, uintptr_t flags);
+extern int             machine_max_cpus(int m); /* Beige: 1, 2, 4 or 6 */
 extern void            machine_set_ps2(void);
 extern void            machine_force_ps2(int is_ps2);
 extern int             machine_has_flags_ex(uintptr_t flags);
