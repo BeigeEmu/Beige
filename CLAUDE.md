@@ -954,7 +954,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   EISA configuration (Acer ECU 3.02, `Driver ISOs`) gives it an IRQ. Tiny Core boots from the 7880's CD and
   keeps all four busy, in turns and threaded (no lab option). One to four processors POST and boot: the ESC's
   I/O APIC (`ioapic_esc_device`) has the APIC path on with one processor too (`IOAPIC_TOPOLOGY_UP_APIC_DEFAULT`;
-  with fewer than four the BIOS used to wait for ever at POST E0h on an ICR reading FFFFFFFFh). Settings >
+  with one the BIOS used to wait for ever at POST E0h on an ICR reading FFFFFFFFh). Settings >
   Machine > Processors keeps the count while its lists fill (it used to save 1). Both 7880s are modelled (bus 1, 0Bh/0Ch, links
   8/9, each on a SCSI bus of its own), the 264VT reports no interrupt pin (`MACH64_FLAG_NO_INT` on
   `mach64vt_onboard`: the BIOS stops at "IRQ Setting Error" for a device with a pin and no link), and the
