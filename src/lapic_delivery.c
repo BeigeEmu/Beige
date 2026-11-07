@@ -512,6 +512,14 @@ lapic_icr_smi_write(lapic_state_t *lapic, const lapic_target_info_t *targets,
         cpu_smp_smi_to(filtered.indices[i]);
         delivered = 1;
     }
+    /* Beige: and an AP waiting for a STARTUP takes it too, back to waiting
+       after RSM (cpu_smp_smi_wake). */
+    for (uint8_t i = 0; i < targets->count; i++) {
+        const lapic_state_t *t = targets->lapics[i];
+
+        if ((t != NULL) && !t->started && t->wait_for_sipi && cpu_smp_smi_wake(targets->indices[i]))
+            delivered = 1;
+    }
     if (!delivered)
         lapic_error(lapic, apic_bus_result_no_target().source_esr);
 

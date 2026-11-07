@@ -70,6 +70,8 @@ extern void cpu_smp_switch(int n);
 extern int  cpu_smp_state(int n);
 extern int  cpu_smp_halted(int n);
 extern void cpu_smp_smi_to(int n);
+extern int  cpu_smp_smi_wake(int n);
+extern void cpu_smp_smm_left(void);
 extern void cpu_smp_nmi_to(int n, int apic);
 extern void cpu_smp_smi_board(void);
 extern void cpu_smp_smm_entered(uint32_t base);

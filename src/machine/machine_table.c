@@ -23318,6 +23318,57 @@ const machine_t machines[] = {
         .ide_device               = &ide_cmd646_device,
         .aliases                  = { "" }
     },
+    /* Beige: four Pentium Pros, both 82454GX bridges, PCEB/ESC EISA, two
+       AIC-7880s and an ATI 264VT on board, an SMC FDC37C935; Acer's own
+       BIOS. Phase 1 of Info\Multi-CPU boards - feasibility report.md. */
+    {
+        .name              = "[i450GX] Acer AcerAltos 19000Pro4",
+        .internal_name     = "acerx3",
+        .type              = MACHINE_TYPE_SOCKET8,
+        .chipset           = MACHINE_CHIPSET_INTEL_450GX,
+        .init              = machine_at_acerx3_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET8,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 60000000,
+            .max_bus     = 66666667,
+            .min_voltage = 2100,
+            .max_voltage = 3500,
+            .min_multi   = 2.5,
+            .max_multi   = 3.0
+        },
+        .bus_flags = MACHINE_PCIE | MACHINE_BUS_PS2,
+        .flags     = MACHINE_IDE | MACHINE_SCSI | MACHINE_VIDEO | MACHINE_APIC | MACHINE_QUAD,
+        .ram       = {
+            .min  = 32768,
+            .max  = 1048576,
+            .step = 32768
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = &acerx3_device,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = &mach64vt_onboard_device,
+        .snd_device               = NULL,
+        .net_device               = NULL,
+        .scsi_device              = &aic7880_pci_device,
+        .aliases                  = { "Acer X3", "" }
+    },
 
     /* 440FX */
     /* Has a SM(S)C FDC37C935 Super I/O chip with on-chip KBC with Phoenix

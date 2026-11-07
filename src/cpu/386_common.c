@@ -1856,6 +1856,8 @@ leave_smm(void)
     if (!nested) {
         in_smm = 0;
         smram_recalc_all(1);
+        /* Beige: an AP an SMI woke from waiting for a STARTUP waits again. */
+        cpu_smp_smm_left();
         if (cpu_smm_change_hook != NULL)
             cpu_smm_change_hook(cpu_smm_change_priv);
 

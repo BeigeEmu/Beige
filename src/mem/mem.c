@@ -392,6 +392,12 @@ mem_tlb_invalidate(int n)
     mem_tlb_t *t = &mem_tlbs[n];
 
     if (t == mem_tlb) {
+        /* The running processor's own: an AP that sent itself INIT
+           (cpu_smp_init_signal) has just taken the reset state in place,
+           whose table pointers cpu_smp_fix_copied() cleared. They point at
+           this TLB again before it is emptied through them (the Acer X3's
+           BIOS, at POST checkpoint 8Dh). */
+        mem_tlb_point();
         clear_read_lookup();
         clear_write_lookup();
     } else

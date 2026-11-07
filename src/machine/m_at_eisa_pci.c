@@ -50,6 +50,10 @@
 #include <beige/esc.h>
 #include <beige/scsi_aic7xxx.h>
 #include <beige/machine.h>
+#include <beige/video.h>
+#include <beige/hwm.h>
+#include <beige/plat_unused.h>
+#include <stdlib.h>
 #include <beige/rom.h>
 #include <beige/keyboard.h>
 #include <beige/thread.h>
@@ -432,6 +436,338 @@ machine_at_td3_init(const machine_t *model)
 
     if ((net_cards_conf[0].device_num == NET_INTERNAL) && machine_get_net_device(machine))
         device_add(machine_get_net_device(machine));
+
+    return ret;
+}
+
+/* Beige: the Acer AcerAltos 19000Pro4's "X3" system board -- four Pentium
+   Pros on an Intel 450GX with both 82454GX PCI bridges, an 82375SB PCEB and
+   82374SB ESC (EISA), two AIC-7880s and an ATI 264VT on board, an SMC
+   FDC37C935 and Acer's ASM Pro / RDM server management at 4A0h-4AFh. From
+   its service guide (Info\Multi-CPU Boards\Acer X3 Motherboard): PCI slots
+   1-4, the 264VT and the PCEB behind the compatibility PB (bus 0), slots 5-7
+   and the SCSI behind the auxiliary PB. The device numbers are the BIOS's,
+   which addresses the PCEB, the 264VT and the two 7880s by number (the
+   guide's schematics are not legible enough for their IDSELs). The BIOS (256 KB, Acer's own)
+   holds the video and SCSI BIOSes and builds its MP table at POST, "ACER"
+   "X3", PCI interrupts as EISA level IRQs. */
+
+/* Beige: the X3's server management as its BIOS uses it. 4A0h is "on board
+   peripherals control" (service guide Table 1-10), a latch the BIOS
+   read-modify-writes. Two LM78 hardware monitors sit at 4A8h and 4B0h
+   (their address and data ports at base + 5 and + 6: the BIOS programs
+   registers 40h, 48h and 49h there and halts with POST code 78h while
+   either one's busy bit stays up). The front panel's LCD microcontroller
+   is at 4B1h (status: bits 0 and 3 set when it can take a byte, bit 2 when
+   it has one for the host) and 4B7h (data); the BIOS writes each POST code
+   to it as A0h, "Check Point XX", 00h and waits for 06h, and after code B0h
+   sends AFh and waits for 06h again. The rest of ASM Pro and the RDM
+   module (4A1h-4A7h) read 00h: the RDM handshake at 4A6h then times out,
+   as with no RDM fitted. BEIGE_ACERX3_LOG=1 logs the panel's messages and
+   every access to the ports nothing else models. 4A0h bit 5 swaps the
+   flash's halves (below); bit 6 is set while the BIOS sets the 264VT up
+   and tested afterwards (E000:3101h). */
+typedef struct acerx3_asm_t {
+    uint8_t       latch;
+    /* 4A0h bit 5 swaps the flash's halves: while it is set, E0000h-FFFFFh
+       shows the lower 128 KB (the compressed video BIOS at offset 8000h,
+       the SCSI BIOS at 10000h) instead of the upper. The BIOS copies its
+       own code to RAM first (2000:30ADh), sets the bit, decompresses the
+       video BIOS from E800:0000h into shadow RAM at C000:0000h, clears it
+       and jumps back (POST checkpoint 50h, E000:3065h). */
+    mem_mapping_t low_half;
+    uint8_t msg[64];
+    uint8_t msg_len;
+    uint8_t in_msg;
+    uint8_t out;
+    uint8_t out_full;
+    int     log;
+} acerx3_asm_t;
+
+static void
+acerx3_asm_byte(acerx3_asm_t *dev, uint8_t val)
+{
+    if (dev->in_msg) {
+        if (val == 0x00) {
+            dev->msg[dev->msg_len] = 0;
+            if (dev->log)
+                pclog("X3 LCD: %s\n", (char *) dev->msg);
+            dev->in_msg   = 0;
+            dev->out      = 0x06;
+            dev->out_full = 1;
+        } else if (dev->msg_len < (sizeof(dev->msg) - 1))
+            dev->msg[dev->msg_len++] = val;
+        return;
+    }
+    if (val == 0xa0) {
+        dev->in_msg  = 1;
+        dev->msg_len = 0;
+        return;
+    }
+    if (dev->log)
+        pclog("X3 LCD: command %02X\n", val);
+    dev->out      = 0x06;
+    dev->out_full = 1;
+}
+
+static uint8_t
+acerx3_low_half_read(uint32_t addr, UNUSED(void *priv))
+{
+    return rom[(addr - 0x000e0000) & 0x0001ffff];
+}
+
+static uint16_t
+acerx3_low_half_readw(uint32_t addr, void *priv)
+{
+    return acerx3_low_half_read(addr, priv) | (acerx3_low_half_read(addr + 1, priv) << 8);
+}
+
+static uint32_t
+acerx3_low_half_readl(uint32_t addr, void *priv)
+{
+    return acerx3_low_half_readw(addr, priv) | (acerx3_low_half_readw(addr + 2, priv) << 16);
+}
+
+static void
+acerx3_latch_write(acerx3_asm_t *dev, uint8_t val)
+{
+    if ((dev->latch ^ val) & 0x20) {
+        if (val & 0x20)
+            mem_mapping_enable(&dev->low_half);
+        else
+            mem_mapping_disable(&dev->low_half);
+        flushmmucache_nopc();
+    }
+    dev->latch = val;
+}
+
+static uint8_t
+acerx3_asm_read(uint16_t port, void *priv)
+{
+    acerx3_asm_t *dev = (acerx3_asm_t *) priv;
+    uint8_t       ret = 0x00;
+
+    switch (port) {
+        case 0x4a0:
+            ret = dev->latch;
+            break;
+        case 0x4b1:
+            ret = 0x09 | (dev->out_full ? 0x04 : 0x00);
+            break;
+        case 0x4b7:
+            ret           = dev->out;
+            dev->out_full = 0;
+            break;
+        default:
+            if (dev->log)
+                pclog("X3 ASM: read %03X = %02X (%04X:%08X)\n", port, ret, CS, cpu_state.pc);
+            break;
+    }
+    return ret;
+}
+
+static void
+acerx3_asm_write(uint16_t port, uint8_t val, void *priv)
+{
+    acerx3_asm_t *dev = (acerx3_asm_t *) priv;
+
+    switch (port) {
+        case 0x4a0:
+            acerx3_latch_write(dev, val);
+            break;
+        case 0x4b1: /* the strobes around each byte */
+            break;
+        case 0x4b7:
+            acerx3_asm_byte(dev, val);
+            break;
+        default:
+            if (dev->log)
+                pclog("X3 ASM: write %03X = %02X (%04X:%08X)\n", port, val, CS, cpu_state.pc);
+            break;
+    }
+}
+
+static void *
+acerx3_asm_init(UNUSED(const device_t *info))
+{
+    acerx3_asm_t *dev = (acerx3_asm_t *) calloc(1, sizeof(acerx3_asm_t));
+    const char   *env = getenv("BEIGE_ACERX3_LOG");
+
+    dev->log = (env != NULL) && (env[0] == '1');
+    /* 4A0h-4A7h; 4ADh/4AEh and 4B5h/4B6h are the LM78s'. */
+    io_sethandler(0x04a0, 0x0008, acerx3_asm_read, NULL, NULL, acerx3_asm_write, NULL, NULL, dev);
+    io_sethandler(0x04b1, 0x0001, acerx3_asm_read, NULL, NULL, acerx3_asm_write, NULL, NULL, dev);
+    io_sethandler(0x04b7, 0x0001, acerx3_asm_read, NULL, NULL, acerx3_asm_write, NULL, NULL, dev);
+
+    mem_mapping_add(&dev->low_half, 0x000e0000, 0x20000,
+                    acerx3_low_half_read, acerx3_low_half_readw, acerx3_low_half_readl,
+                    NULL, NULL, NULL, rom, MEM_MAPPING_EXTERNAL | MEM_MAPPING_ROM | MEM_MAPPING_ROMCS, dev);
+    /* The direct pointer too, or reads that take the fast path (and code
+       fetches) keep finding the upper half the flash maps there. */
+    mem_mapping_disable(&dev->low_half);
+    return dev;
+}
+
+static void
+acerx3_asm_close(void *priv)
+{
+    free(priv);
+}
+
+static const device_t acerx3_asm_device = {
+    .name          = "Acer X3 server management",
+    .internal_name = "acerx3_asm",
+    .flags         = DEVICE_ISA16,
+    .local         = 0,
+    .init          = acerx3_asm_init,
+    .close         = acerx3_asm_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+static const device_config_t acerx3_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "x3r1b3",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Acer R1B3 (07/07/98)",
+                .internal_name = "x3r1b3",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/acerx3/X3_R1B3.BIN", "" }
+            },
+            {
+                .name          = "Acer R1B1 (03/26/98)",
+                .internal_name = "x3r1b1",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/acerx3/X3R1B1.BIN", "" }
+            },
+            {
+                .name          = "Acer R03A3 RDM5 (09/25/97)",
+                .internal_name = "x3r03a3",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/acerx3/X3_R03A3_RDM5.BIN", "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "auto_eisa_config",
+        .description    = "Initialize EISA configuration store",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t acerx3_device = {
+    .name          = "Acer AcerAltos 19000Pro4",
+    .internal_name = "acerx3_device",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = acerx3_config
+};
+
+int
+machine_at_acerx3_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+    uint8_t     bus;
+
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    /* Bus 0, behind the compatibility PB (19h); the MC at 14h and the
+       auxiliary PB at 1Ah answer there too. */
+    pci_register_slot(0x19, PCI_CARD_NORTHBRIDGE,     0, 0, 0, 0);
+    pci_register_slot(0x14, PCI_CARD_NORTHBRIDGE_SEC, 0, 0, 0, 0);
+    pci_register_slot(0x1a, PCI_CARD_NORTHBRIDGE_SEC, 0, 0, 0, 0);
+    /* The PCEB is device 0: the BIOS writes its MEMCS and region registers
+       (44h, 54h-56h, 60h-6Fh) there by number. */
+    pci_register_slot(0x00, PCI_CARD_SOUTHBRIDGE,     0, 0, 0, 0);
+    /* The BIOS looks for the 264VT at bus 0, device 0Ch (devfn 60h) by
+       number and decompresses its video BIOS for it there. */
+    pci_register_slot(0x0c, PCI_CARD_VIDEO,           4, 0, 0, 0);
+    pci_register_slot(0x06, PCI_CARD_NORMAL,          1, 2, 3, 4); /* Slot 1 */
+    pci_register_slot(0x07, PCI_CARD_NORMAL,          2, 3, 4, 1); /* Slot 2 */
+    pci_register_slot(0x08, PCI_CARD_NORMAL,          3, 4, 1, 2); /* Slot 3 */
+    pci_register_slot(0x09, PCI_CARD_NORMAL,          4, 1, 2, 3); /* Slot 4, shared with EISA */
+    /* The bus behind the auxiliary PB: the on-board SCSI and slots 5-7. */
+    bus = pci_register_bus();
+    /* The BIOS starts its AIC-7880 BIOS for bus PBNUM, devices 0Bh and 0Ch
+       (E000:5890h, E000:58E6h): the two 7880s. One is modelled. */
+    pci_register_bus_slot(bus, 0x0b, PCI_CARD_SCSI,   1, 0, 0, 0);
+    pci_register_bus_slot(bus, 0x06, PCI_CARD_NORMAL, 2, 3, 4, 1); /* Slot 5 */
+    pci_register_bus_slot(bus, 0x07, PCI_CARD_NORMAL, 3, 4, 1, 2); /* Slot 6 */
+    pci_register_bus_slot(bus, 0x08, PCI_CARD_NORMAL, 4, 1, 2, 3); /* Slot 7 */
+
+    /* Three EISA slots, the third shared with PCI slot 4. */
+    eisa_init(3);
+
+    /* I450_GX | I450_GX_AUX_PB, and the index of the auxiliary PB's bus. */
+    device_add_params(&i450gx_device, (void *) (uintptr_t) (0x03 | (bus << 8)));
+    device_add(&pceb_device);
+    device_add(&esc_device);
+    esc_set_ioapic(device_add(&ioapic_esc_device));
+    esc_set_board_id("ACR", 0x1d51, 0);
+    esc_set_embedded_id("ADP", 0x7880, 0);
+
+    device_add_params(&fdc37c93x_device, (void *) (FDC37XXX5 | FDC37C93X_NORMAL));
+
+    if (gfxcard[0] == VID_INTERNAL)
+        device_add(machine_get_vid_device(machine));
+
+    /* The AIC-7880 is soldered on, and the system BIOS carries its BIOS. */
+    device_add(machine_get_scsi_device(machine));
+
+    device_add(&intel_flash_bxt_device);
+
+    device_add(&acerx3_asm_device);
+    device_add_inst_params(&lm78_isa_device, 1, (void *) (uintptr_t) 0x04a8);
+    device_add_inst_params(&lm78_isa_device, 2, (void *) (uintptr_t) 0x04b0);
 
     return ret;
 }
