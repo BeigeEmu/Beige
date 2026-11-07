@@ -88,6 +88,11 @@
 /* Beige: Rage XL PCI (BGA, PCI ID GR, 4752h), 8 MB SDRAM: ATI 113-72307-100,
    BK4.3.04/4.330, 2000/12/18 ("MACH64GRPCIMTSDUN8"), 36K (48h blocks). */
 #define BIOS_RAGEXL_72307_PATH        "roms/video/mach64/XL_5219.bin"
+/* Rage XL PCI (BGA, PCI ID GR, 4752h), 8 MB SDRAM: ATI 113-72301-101,
+   BK4.3.04/4.330, 2001/01/04 ("MACH64GRPCIMTSDUN8"). The image is a copy
+   from shadow RAM after POST with its initialisation entry restored: 32K,
+   the size the BIOS leaves itself once it has run (upstream PR 8661). */
+#define BIOS_RAGEXL_72301_PATH        "roms/video/mach64/ragexl_pci_113-72301-101.bin"
 /* Rage LT Pro AGP (BGA-312, PCI ID LB, 4C42h), SDRAM: ATI 113-55702-100,
    BK4.1.3/4.154T, 1999/04/13 ("MACH64LBPCIMTSDU"), board 109-55700-01:
    the full 64K flash image, with its cold-start initialization intact. */

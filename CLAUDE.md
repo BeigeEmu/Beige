@@ -45,8 +45,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `x87_sf_written` are per processor, in `cpu_state`. 8661 (upstream's Rage Pro/IIC/XL/LT Pro work, much
   of it Beige's own sent upstream) was taken commit by commit: the owner's commits (Beige's, already
   here) left out, the others taken but for 086b14b35 (Beige keeps the debug_cmd "dev" hook),
-  5f7106edf/1c6b0f087 (already here) and af55ceaec/42377b571 (XL BIOS images the ROM set lacks: the XL
-  keeps 113-72307-100, `XL_5219.bin`). Upstream's tiled textures and I2C engine replace Beige's own
+  5f7106edf/1c6b0f087 (already here); af55ceaec/42377b571 came later the same day, once upstream's ROMs
+  were fetched from 86Box/roms: the XL's default BIOS is upstream's 113-72301-101, Beige's 113-72307-100
+  (`XL_5219.bin`) the other choice (the AMI 4.333 image is not in 86Box/roms). Upstream's tiled textures and I2C engine replace Beige's own
   (the I2C engine now serves the LT Pro and XL too); the LT Pro BIOS is upstream's full 64K image,
   `ragelt_agp_113-55702-100.bin`; Beige's on-board AGP IIC keeps 4757h, upstream's add-in AGP IIC is
   475Ah.
