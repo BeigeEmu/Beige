@@ -1081,7 +1081,12 @@ machine_at_alr6x6_init(const machine_t *model)
        known; its two channels at the legacy addresses for now. */
     device_add(&ide_isa_2ch_device);
 
-    device_add_inst(machine_get_scsi_device(machine), 1);
+    /* The AIC-7880 reads its BIOS, through its expansion ROM BAR, from the
+       system flash at 10000h, where the image holds it uncompressed: the
+       BIOS sizes and maps the BAR and copies what it finds there. */
+    /* Its serial EEPROM is a 93C46: the BIOS clocks six address bits. */
+    aic7xxx_onboard_seeprom_93c46();
+    aic7xxx_set_board_rom(device_add_inst(machine_get_scsi_device(machine), 1), fn, 0x10000);
 
     device_add(&intel_flash_bxt_device);
 

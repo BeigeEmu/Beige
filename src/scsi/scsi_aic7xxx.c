@@ -668,6 +668,8 @@ typedef struct aic7xxx_t {
     mem_mapping_t     mmio;
     rom_t             bios;
     uint8_t           has_bios;
+    uint8_t           rom_bar_empty; /* Beige: the expansion ROM BAR of a chip with no ROM behind it */
+    uint8_t           seeprom_c46;   /* Beige: an on-board chip with a 93C46, not a 93C56 */
     uint32_t          rom_reads;
     uint32_t          rom_writes;
     uint32_t          busl_reads;
@@ -4931,9 +4933,50 @@ aic_seeprom_2940(uint16_t *nvr, int wide)
     nvr[31] = sum;
 }
 
+/* Beige: the on-board chip's part where the board carries a 93C46 rather
+   than the 54TDP's 93C56: the ALR 6X6, whose Adaptec BIOS 1.32S4_B1 clocks
+   out six address bits and, given the larger part, read every word two bits
+   out of place -- and took "boot from adapter 3" from the rubbish. The 54TDP's
+   settings in a card's layout: thirty-two words, the sum of the first
+   thirty-one in the last. */
+static void
+aic_seeprom_onboard_c46(uint16_t *nvr)
+{
+    uint16_t sum = 0;
+
+    for (uint16_t i = 0; i < 128; i++)
+        nvr[i] = 0xffff;
+
+    for (uint8_t i = 0; i < 16; i++)
+        nvr[i] = 0x0238;
+
+    nvr[16] = 0x18b6; /* bios_control */
+    nvr[17] = 0x005c; /* adapter_control */
+    nvr[18] = 0x2807; /* bus release time, and our SCSI ID is seven */
+    nvr[19] = 0x0010;
+    nvr[20] = 0xff00;
+
+    for (uint8_t i = 0; i < 31; i++)
+        sum = (uint16_t) (sum + nvr[i]);
+    nvr[31] = sum;
+}
+
+/* Set by a machine's init just before it adds its on-board chip. */
+static int aic_next_onboard_c46;
+
+void
+aic7xxx_onboard_seeprom_93c46(void)
+{
+    aic_next_onboard_c46 = 1;
+}
+
 static void
 aic_seeprom_build(const aic7xxx_t *dev, uint16_t *nvr)
 {
+    if ((dev->board == BOARD_7880) && dev->seeprom_c46) {
+        aic_seeprom_onboard_c46(nvr);
+        return;
+    }
     if (dev->board == BOARD_7880) {
         aic_seeprom_onboard(nvr);
         return;
@@ -5371,6 +5414,28 @@ aic_rom_readl(uint32_t addr, void *priv)
     return aic_rom_readw(addr, priv) | ((uint32_t) aic_rom_readw(addr + 2, priv) << 16);
 }
 
+/* Beige: a system board whose AIC-78xx reads its BIOS from part of the
+   system flash, through its own expansion ROM BAR: the ALR 6X6, whose
+   Phoenix BIOS maps the BAR and copies the AIC-7880 BIOS it finds there,
+   uncompressed at flash offset 10000h. The 64 KiB at offset in fn. */
+void
+aic7xxx_set_board_rom(void *priv, const char *fn, uint32_t offset)
+{
+    aic7xxx_t *dev = (aic7xxx_t *) priv;
+
+    if ((dev == NULL) || dev->has_bios || (fn == NULL))
+        return;
+    dev->rom_size = 0x10000;
+    if (rom_init(&dev->bios, fn, 0xd0000, 0x10000, 0xffff, offset, MEM_MAPPING_EXTERNAL) < 0)
+        return;
+    dev->has_bios      = 1;
+    dev->rom_bar_empty = 0;
+    mem_mapping_set_handler(&dev->bios.mapping, aic_rom_readb, aic_rom_readw,
+                            aic_rom_readl, NULL, NULL, NULL);
+    mem_mapping_set_p(&dev->bios.mapping, dev);
+    mem_mapping_disable(&dev->bios.mapping);
+}
+
 static uint8_t
 aic_pci_read(int func, int addr, UNUSED(int len), void *priv)
 {
@@ -5441,7 +5506,7 @@ aic_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             break;
 
         case 0x30:
-            if (dev->has_bios) {
+            if (dev->has_bios || dev->rom_bar_empty) {
                 dev->pci_regs[0x30] = val & 0x01;
                 aic_bios_update(dev);
             }
@@ -5450,7 +5515,7 @@ aic_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             break;
         case 0x32:
         case 0x33:
-            if (dev->has_bios) {
+            if (dev->has_bios || dev->rom_bar_empty) {
                 dev->pci_regs[addr] = val;
                 aic_bios_update(dev);
             }
@@ -5756,17 +5821,28 @@ aic_init(const device_t *info)
         }
     }
 
+    /* Beige: the chip on a system board has no BIOS ROM of its own, but
+       its expansion ROM BAR is there all the same (a 64 KiB window, 31:16
+       and the enable bit), with nothing behind it: the system BIOS carries
+       the SCSI BIOS. ALR's Phoenix BIOS for the 6X6 sizes the BAR and,
+       reading 0 (no BAR), never installed the AIC-7880 BIOS it carries. */
+    dev->rom_bar_empty = !dev->has_bios && !dev->eisa;
+
     /* An EISA board has no serial EEPROM: the configuration chip at the
        top of scratch is where its settings live. */
     if (!dev->eisa) {
+        if (dev->board == BOARD_7880) {
+            dev->seeprom_c46     = aic_next_onboard_c46;
+            aic_next_onboard_c46 = 0;
+        }
         aic_seeprom_build(dev, nvr);
-        snprintf(fn, sizeof(fn), "nmc93cxx_eeprom_%s_%d.nvr", info->internal_name,
-                 device_get_instance());
+        snprintf(fn, sizeof(fn), dev->seeprom_c46 ? "nmc93cxx_eeprom_%s_%d_93c46.nvr" : "nmc93cxx_eeprom_%s_%d.nvr",
+                 info->internal_name, device_get_instance());
         /* The cards carry a 93C46. The chip on this motherboard has a 93C56,
            which is eight address bits rather than six, and a driver that
            clocks out the wrong number of them reads rubbish. */
-        params.type            = (dev->board == BOARD_7880) ? NMC_93C56_x16_128
-                                                            : NMC_93C46_x16_64;
+        params.type            = ((dev->board == BOARD_7880) && !dev->seeprom_c46) ? NMC_93C56_x16_128
+                                                                                : NMC_93C46_x16_64;
         params.default_content = nvr;
         params.filename        = fn;
         dev->eeprom            = (nmc93cxx_eeprom_t *) device_add_inst_params(&nmc93cxx_device,
