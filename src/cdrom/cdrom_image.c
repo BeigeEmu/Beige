@@ -34,18 +34,6 @@
 #ifndef _WIN32
 #    include <libgen.h>
 #endif
-<<<<<<< HEAD
-#include <beige/beige.h>
-#include <beige/log.h>
-#include <beige/nvr.h>
-#include <beige/path.h>
-#include <beige/plat.h>
-#include <beige/bswap.h>
-#include <beige/ini.h>
-#include <beige/cdrom.h>
-#include <beige/cdrom_image.h>
-#include <beige/cdrom_image_viso.h>
-=======
 #include <beige/beige.h>
 #ifndef IS_TEST
 #include <beige/log.h>
@@ -58,7 +46,6 @@
 #include <beige/cdrom.h>
 #include <beige/cdrom_image.h>
 #include <beige/cdrom_image_viso.h>
->>>>>>> ba7fbf6c6 (Test clean-ups - they now all build correctly on Windows.)
 
 #include <sndfile.h>
 

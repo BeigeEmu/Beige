@@ -22,34 +22,6 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
-<<<<<<< HEAD
-#include <beige/beige.h>
-#include <beige/device.h>
-#include <beige/config.h>
-/* lpt.h declares lpt_t only if timer.h has been seen first. */
-#include <beige/timer.h>
-#include <beige/lpt.h>
-#include <beige/hdd.h>
-#include <beige/cdrom.h>
-#include <beige/cdrom_image.h>
-#include <beige/cdrom_interface.h>
-#include <beige/cdrom_mitsumi.h>
-#include <beige/cdrom_hitachi.h>
-#include <beige/cdrom_philips.h>
-#include <beige/cdrom_sony.h>
-#include <beige/cdrom_cm153.h>
-#include <beige/cdrom_mke.h>
-#include <beige/crc.h>
-#include <beige/log.h>
-#include <beige/plat.h>
-#include <beige/plat_cdrom_ioctl.h>
-#include <beige/bswap.h>
-#include <beige/scsi.h>
-#include <beige/scsi_device.h>
-#include <beige/scsi_cdrom.h>
-#include <beige/sound.h>
-#include <beige/ui.h>
-=======
 #include <beige/beige.h>
 #include <beige/device.h>
 #ifndef IS_TEST
@@ -84,7 +56,6 @@
 #include <beige/sound.h>
 #endif
 #include <beige/ui.h>
->>>>>>> ba7fbf6c6 (Test clean-ups - they now all build correctly on Windows.)
 
 #define RAW_SECTOR_SIZE    2352
 
@@ -1602,15 +1573,10 @@ cdrom_get_from_name(const char *s)
     }
 
     if (!found) {
-<<<<<<< HEAD
-        if (strcmp(s, "none"))
-            warning("WARNING: CD-ROM \"%s\" not found - contact Beige support\n", s);
-=======
 #ifndef IS_TEST
         if (strcmp(s, "none") != 0)
             warning("WARNING: CD-ROM \"%s\" not found - contact Beige support\n", s);
 #endif
->>>>>>> ba7fbf6c6 (Test clean-ups - they now all build correctly on Windows.)
         c = -1;
     }
 

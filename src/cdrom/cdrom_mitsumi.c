@@ -25,18 +25,6 @@
 #include <stdlib.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-<<<<<<< HEAD
-#include <beige/beige.h>
-#include <beige/device.h>
-#include <beige/io.h>
-#include <beige/pic.h>
-#include <beige/dma.h>
-#include <beige/cdrom.h>
-#include <beige/cdrom_mitsumi.h>
-#include <beige/plat.h>
-#include <beige/ui.h>
-#include <beige/timer.h>
-=======
 #include <beige/beige.h>
 #ifndef IS_TEST
 #include <beige/device.h>
@@ -49,7 +37,6 @@
 #include <beige/plat.h>
 #include <beige/ui.h>
 #include <beige/timer.h>
->>>>>>> ba7fbf6c6 (Test clean-ups - they now all build correctly on Windows.)
 
 #define RAW_SECTOR_SIZE    2352
 #define COOKED_SECTOR_SIZE 2048
