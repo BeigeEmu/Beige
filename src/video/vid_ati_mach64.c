@@ -3697,7 +3697,7 @@ mach64_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case PCI_REG_INT_LINE:
             return mach64->int_line;
         case PCI_REG_INT_PIN:
-            return PCI_INTA;
+            return mach64->no_int ? 0x00 : PCI_INTA;
         case MACH64_PCI_IOCONFIG:
             if (mach64->type >= MACH64_GTB)
                 return mach64->pci_regs[MACH64_PCI_IOCONFIG];
@@ -3969,6 +3969,7 @@ mach64_common_init(const device_t *info)
     mach64->fifo_mutex = thread_create_mutex();
     mach64->fifo_thread = thread_create(mach64_fifo_thread, mach64);
     mach64->on_board = !!(info->local & MACH64_FLAG_ONBOARD);
+    mach64->no_int   = !!(info->local & MACH64_FLAG_NO_INT);
 
     mach64->i2c = i2c_gpio_init("ddc_ati_mach64");
     mach64->i2c_tv = i2c_gpio_init("tv_ati_mach64");
@@ -5273,12 +5274,13 @@ const device_t mach64vt_device = {
 };
 
 /* Beige: the 264VT soldered to a board whose system BIOS holds its video
-   BIOS (the Acer X3). */
+   BIOS (the Acer X3, whose routing table gives it no interrupt: its BIOS
+   reports "IRQ Setting Error" for a device with a pin and no link). */
 const device_t mach64vt_onboard_device = {
     .name          = "ATI Mach64VT (On-Board)",
     .internal_name = "mach64vt_onboard",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_VT | MACH64_FLAG_ONBOARD,
+    .local         = MACH64_VT | MACH64_FLAG_ONBOARD | MACH64_FLAG_NO_INT,
     .init          = mach64vt_init,
     .close         = mach64_close,
     .reset         = mach64_reset,

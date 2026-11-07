@@ -799,8 +799,9 @@ machine_at_acerx3_init(const machine_t *model)
     /* The bus behind the auxiliary PB: the on-board SCSI and slots 5-7. */
     bus = pci_register_bus();
     /* The BIOS starts its AIC-7880 BIOS for bus PBNUM, devices 0Bh and 0Ch
-       (E000:5890h, E000:58E6h): the two 7880s. One is modelled. */
+       (E000:5890h, E000:58E6h): the two 7880s, on links 8 and 9. */
     pci_register_bus_slot(bus, 0x0b, PCI_CARD_SCSI,   8, 0, 0, 0);
+    pci_register_bus_slot(bus, 0x0c, PCI_CARD_SCSI,   9, 0, 0, 0);
     pci_register_bus_slot(bus, 0x04, PCI_CARD_NORMAL, 5, 6, 7, 8); /* Slot 5 */
     pci_register_bus_slot(bus, 0x05, PCI_CARD_NORMAL, 6, 7, 8, 5); /* Slot 6 */
     pci_register_bus_slot(bus, 0x06, PCI_CARD_NORMAL, 7, 8, 5, 6); /* Slot 7 */
@@ -817,12 +818,17 @@ machine_at_acerx3_init(const machine_t *model)
     esc_set_embedded_id("ADP", 0x7880, 0);
 
     device_add_params(&fdc37c93x_device, (void *) (FDC37XXX5 | FDC37C93X_NORMAL));
+    /* The board's one IDE channel, at the primary address (the CFG's "IDE HDD
+       Interface", 1F0h-1F7h and 3F6h-3F7h). */
+    device_add(&ide_isa_device);
 
     if (gfxcard[0] == VID_INTERNAL)
         device_add(machine_get_vid_device(machine));
 
-    /* The AIC-7880 is soldered on, and the system BIOS carries its BIOS. */
-    device_add(machine_get_scsi_device(machine));
+    /* The two AIC-7880s are soldered on, and the system BIOS carries their
+       BIOS. Each has a SCSI bus of its own (the first and the second). */
+    device_add_inst(machine_get_scsi_device(machine), 1);
+    device_add_inst(machine_get_scsi_device(machine), 2);
 
     device_add(&intel_flash_bxt_device);
 
