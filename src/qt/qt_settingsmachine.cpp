@@ -129,7 +129,13 @@ SettingsMachine::SettingsMachine(QWidget *parent)
         const int idx = ui->comboBoxProcessorThreads->findData(cpu_smp_mode);
         ui->comboBoxProcessorThreads->setCurrentIndex((idx >= 0) ? idx : 0);
     }
-    connect(ui->comboBoxProcessors, &QComboBox::currentIndexChanged, this, [this](int) { updateProcessorThreads(); });
+    /* The choice the user makes (the rows are made again with signals
+       blocked, so only a user's change lands here). */
+    connect(ui->comboBoxProcessors, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (ui->comboBoxProcessors->currentIndex() >= 0)
+            processorsWanted = ui->comboBoxProcessors->currentData().toInt();
+        updateProcessorThreads();
+    });
 
     auto *pitModeModel = ui->comboBoxPitMode->model();
     pitModeModel->insertRows(0, 3);
@@ -542,15 +548,12 @@ SettingsMachine::on_comboBoxSpeed_currentIndexChanged(int index)
 
         /* Beige: more processors where the board has the sockets and the
            processor can share a bus: 1 up to the board's count. The choice
-           made in the combo is kept while the machine or CPU changes. */
+           made in the combo is kept while the machine or CPU changes, and
+           the count in the settings until one is made, whatever boards the
+           lists pass through while they fill. */
         {
             const int maxCpus = cpu_smp_cpu_type_capable(cpuFamily, cpuId) ? cpu_smp_machine_max(machineId) : 1;
-            int       want    = ui->comboBoxProcessors->currentData().toInt();
-
-            if (!processorsShown) {
-                want            = cpu_smp_requested;
-                processorsShown = true;
-            }
+            int       want    = (processorsWanted > 0) ? processorsWanted : cpu_smp_requested;
             ui->comboBoxProcessors->blockSignals(true);
             ui->comboBoxProcessors->clear();
             for (int n = 1; n <= maxCpus; n++)
