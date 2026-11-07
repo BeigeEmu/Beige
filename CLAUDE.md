@@ -975,6 +975,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   crashed Beige), and an SMI IPI wakes an AP waiting for a STARTUP, which goes back to waiting at RSM
   (`cpu_smp_smi_wake()`, `cpu_smp_smm_left()`: P6 BIOSes relocate APs' SMBASE that way; the board's SMI still
   passes a waiting AP by).
+- ALR Revolution 6X6 tower, system board 10140 (2026-11-07, `alr6x6` in `m_at_eisa_pci.c`; Phase 3 of the
+  multi-CPU feasibility report, spec in `Info\Multi-CPU Boards\ALR 6X6 - emulation spec.md`; `MACHINE_HEX`):
+  six Pentium Pros on two TRI-P6 cards, APIC IDs 0-2 and 4-6 (`cpu_smp_set_apic_ids()`, the boot processor the
+  highest present), the 450GX with both PBs (bus 1 behind the auxiliary one), PCEB/ESC (board ID ALRA441) with
+  the ESC's I/O APIC, slots 0Ch-0Fh on both buses (the BIOS's routing table), the AIC-7880 on bus 1 at 0Bh, a
+  PC87306 at 398h (`PCX730X_BASE_STRAP`), the PCI IDE ("SONATA", chip unknown) as two legacy channels for now,
+  video on a card. ALR's board controller (PIC16C74) answers the BIOS's handshake at C10h/C11h (02 55 AA 01),
+  105h reads 00h (`alr6x6_pic`). BIOSes ALR 5.10.13 (default), 5.10.11, Unisys HS6 5.16.11
+  (`roms/machines/alr6x6`). POST finds "6 Processor(s) Installed" -- for that the P6 got Remote Read and
+  WBINVD a cost by cache use (`smp.md` 5d). Not yet: an ECU run (ECU 3.20 with `!ALRA441.CFG`), an OS.
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
   base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code

@@ -224,7 +224,8 @@ cpu_lapic_index_source(void)
 static uint8_t
 cpu_lapic_id_reset_value(uint8_t lapic_index)
 {
-    return lapic_index;
+    /* Beige: the board's map, where it has one (cpu_smp_apic_id()). */
+    return cpu_smp_apic_id(lapic_index);
 }
 
 static void

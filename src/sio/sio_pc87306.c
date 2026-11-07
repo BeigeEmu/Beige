@@ -525,8 +525,17 @@ pc87306_init(UNUSED(const device_t *info))
 
     pc87306_reset_common(dev);
 
-    io_sethandler(0x02e, 0x0002,
-                  pc87306_read, NULL, NULL, pc87306_write, NULL, NULL, dev);
+    /* Beige: the base the BADDR straps choose (PC87306 data sheet, the
+       configuration registers' index/data pair: 398h, 26Eh, 15Ch or 2Eh)
+       where the board asks for it (PCX730X_BASE_STRAP); 2Eh otherwise. */
+    {
+        static const uint16_t bases[4] = { 0x398, 0x26e, 0x15c, 0x02e };
+        const uint16_t        base     = (info->local & PCX730X_BASE_STRAP) ?
+                                         bases[(info->local & PCX730X_BADDR) >> PCX730X_BADDR_SHIFT] : 0x02e;
+
+        io_sethandler(base, 0x0002,
+                      pc87306_read, NULL, NULL, pc87306_write, NULL, NULL, dev);
+    }
 
     return dev;
 }

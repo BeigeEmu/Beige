@@ -41,6 +41,7 @@ lapic_reg_valid(uint32_t reg)
 }
 
 extern int cpu_is_p5(void);
+extern int cpu_apic_has_remote_read(void);
 
 int
 lapic_mmio_reg_defined(uint32_t reg)
@@ -69,9 +70,11 @@ lapic_mmio_reg_defined(uint32_t reg)
         case LAPIC_REG_ICR_HI:
             return 1;
         case LAPIC_REG_RRR:
-            /* The Remote Read register is the P54C's; the P6 lists FEE0
-               00C0H as Reserved (Pentium Pro Vol. 3, Table 7-1). */
-            return cpu_is_p5();
+            /* The Remote Read register: the P54C's and the P6 family's
+               (cpu_apic_has_remote_read(); the Pentium Pro's Table 7-1
+               lists FEE0 00C0H as Reserved, but the ALR 6X6's BIOS reads
+               it there). */
+            return cpu_apic_has_remote_read();
         case LAPIC_REG_LVT_THERMAL:
             /* FEE0 0330H is Reserved on the P54C and on the P6 family
                (Pentium Pro Vol. 3, Table 7-1; IA SDM Vol. 3, 243192-002):

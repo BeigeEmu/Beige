@@ -2292,6 +2292,22 @@ cpu_is_p5(void)
     return (cpu_s != NULL) && ((cpu_s->cpu_type == CPU_PENTIUM) || (cpu_s->cpu_type == CPU_PENTIUMMMX));
 }
 
+/* Beige: the local APICs that answer a Remote Read (ICR delivery mode 011,
+   the Remote Read register at FEE000C0h): the P54C's, and the P6 family's,
+   which talk on the same three-wire APIC bus. The Pentium Pro's manual lists
+   the delivery mode as Reserved (Vol. 3, 7.4.9, ICR) but describes the
+   remote read bus message (7.4.13.1) and an APIC that still takes remote
+   reads while software disabled (7.4.14); ALR's Phoenix BIOS for the 6X6
+   (5.10.13) counts its processors only by remote reads of their APIC ID
+   registers, and found one without them. */
+int
+cpu_apic_has_remote_read(void)
+{
+    return cpu_is_p5() ||
+           ((cpu_s != NULL) && ((cpu_s->cpu_type == CPU_PENTIUMPRO) || (cpu_s->cpu_type == CPU_PENTIUM2) ||
+                                (cpu_s->cpu_type == CPU_PENTIUM2D) || (cpu_s->cpu_type == CPU_PENTIUM3)));
+}
+
 void
 cpu_close(void)
 {
@@ -4213,11 +4229,16 @@ pentium_invalid_rdmsr:
                         if (cpu_busspeed >= 84000000)
                             EAX |= (1 << 19);
                     }
-                    /* Beige: bits 21:20, the symmetric arbitration ID, which
-                       the processor takes at reset and its local APIC ID
-                       follows: 0 for the BSP, 1 for the second (cpu_smp.c). */
-                    if (cpu_smp_count > 1)
-                        EAX |= (cpu_smp_current & 3) << 20;
+                    /* Beige: bits 21:20, the symmetric arbitration (agent)
+                       ID, and 17:16, the APIC cluster ID, both taken at
+                       reset, which the local APIC ID is made of (cluster
+                       3:2, agent 1:0): processor n's from the board's map
+                       (cpu_smp_apic_id(), n = n unless the board has one). */
+                    if (cpu_smp_count > 1) {
+                        const uint8_t id = cpu_smp_apic_id(cpu_smp_current);
+
+                        EAX |= ((uint32_t) (id & 3) << 20) | ((uint32_t) ((id >> 2) & 3) << 16);
+                    }
                     break;
                 /* Unknown */
                 case 0x32:

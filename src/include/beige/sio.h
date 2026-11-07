@@ -137,6 +137,9 @@ extern const device_t pc87310_device;
 #define PCX730X_02E          0x03000
 #define PCX730X_BADDR        0x03000
 #define PCX730X_BADDR_SHIFT       12
+/* Beige: the index/data pair at the strapped base above (BADDR), not 2Eh,
+   which every board without this flag keeps. */
+#define PCX730X_BASE_STRAP   0x04000
 
 #define PCX7307_RTC          0x04000    /* The chip's RTC is the board's NVR (the PC97317's always is). */
 

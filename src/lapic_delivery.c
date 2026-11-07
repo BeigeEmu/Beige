@@ -770,9 +770,8 @@ lapic_icr_write(lapic_state_t *lapic, lapic_state_t *lapics, uint8_t count,
                                                     route_parked);
     } else if (icr.delivery == LAPIC_ICR_DELIV_SMI) {
         delivered = lapic_icr_smi_write(lapic, &targets, route_parked);
-    } else if ((icr.delivery == LAPIC_ICR_DELIV_REMOTE_READ) && cpu_is_p5()) {
-        /* The P6 has no Remote Read: delivery mode "011 (Reserved)"
-           (Pentium Pro Vol. 3, 7.4.9). */
+    } else if ((icr.delivery == LAPIC_ICR_DELIV_REMOTE_READ) && cpu_apic_has_remote_read()) {
+        /* The P5's and the P6 family's (cpu_apic_has_remote_read()). */
         cpu_lapic_icr_remote_read_in_progress_index(lapic->index);
         delivered = lapic_icr_remote_read_write(lapic, &targets, icr.vector);
         if (!delivered)

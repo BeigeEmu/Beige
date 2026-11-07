@@ -36,6 +36,11 @@ enum {
 extern int cpu_smp_count;
 /* The configured count as the settings asked for it, before the checks. */
 extern int cpu_smp_requested;
+/* The local APIC ID processor n takes at RESET: n, unless the machine's init
+   gave a map (cpu_smp_set_apic_ids(); NULL goes back to n). Its bits 1:0 are
+   the processor's agent ID and 3:2 its APIC cluster (MSR 2Ah 21:20, 17:16). */
+extern void    cpu_smp_set_apic_ids(const uint8_t *ids, int n);
+extern uint8_t cpu_smp_apic_id(int n);
 /* The processor whose state is in the globals now: 0 is the BSP. It is 0
    whenever the CPU loop is not running, so everything outside it (the
    debugger, automation, save states) sees the BSP. */

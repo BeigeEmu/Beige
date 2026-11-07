@@ -444,6 +444,9 @@ reset_common(int hard, int src)
     /* A soft reset is the INIT pin: on the P54C, the P55C and the P6 family
        it leaves the FPU, the caches and the MSRs (cpu_init_keeps_state). */
     reset_init = !hard && cpu_init_keeps_state();
+    /* Beige: RESET empties the caches; INIT keeps them (opWBINVD). */
+    if (hard)
+        cache_flush_tsc = cpu_tsc;
 
 #ifdef ENABLE_X86_LOG
     if (hard)

@@ -59,6 +59,7 @@
 #include <beige/thread.h>
 #include <beige/network.h>
 #include "cpu.h"
+#include "cpu_smp.h"
 
 static const device_config_t at_54tdp_config[] = {
     // clang-format off
@@ -835,6 +836,256 @@ machine_at_acerx3_init(const machine_t *model)
     device_add(&acerx3_asm_device);
     device_add_inst_params(&lm78_isa_device, 1, (void *) (uintptr_t) 0x04a8);
     device_add_inst_params(&lm78_isa_device, 2, (void *) (uintptr_t) 0x04b0);
+
+    return ret;
+}
+
+/*
+ * Beige: the ALR Revolution 6X6 tower, system board 10140 (Phase 3 of
+ * Info\Multi-CPU boards - feasibility report.md; the board as wired is in
+ * Info\Multi-CPU Boards\ALR 6X6 - emulation spec.md).
+ *
+ * The board's own logic that software sees: the mailbox to its PIC16C74
+ * (InforManager, the LCD panel, ActiveCPR) at C10h (data) and C11h (status,
+ * bit 0 busy), and a board register at 105h. The BIOS (main module, 4856h-
+ * 48D3h) waits for C11h bit 0 clear before each transfer and finds the
+ * controller by writing 00h, 00h and reading back 02h, 55h, AAh, 01h;
+ * InforManager for NetWare uses the same two ports. Nothing more of the
+ * controller is known: it answers that, and reads 00h after. 105h reads 00h
+ * (its bit 0 and bits 7:4, a revision or ID, are tested; meaning unknown).
+ */
+typedef struct alr6x6_pic_t {
+    uint8_t zeros; /* 00h bytes written in a row */
+    uint8_t out[32];
+    int     out_n;
+    int     out_pos;
+} alr6x6_pic_t;
+
+static void
+alr6x6_pic_write(uint16_t port, uint8_t val, void *priv)
+{
+    alr6x6_pic_t        *dev      = (alr6x6_pic_t *) priv;
+    static const uint8_t hello[4] = { 0x02, 0x55, 0xaa, 0x01 };
+
+    if (port != 0x0c10)
+        return;
+    if (val == 0x00) {
+        if (++dev->zeros == 2) {
+            memcpy(dev->out, hello, sizeof(hello));
+            dev->out_n   = sizeof(hello);
+            dev->out_pos = 0;
+            dev->zeros   = 0;
+        }
+    } else
+        dev->zeros = 0;
+}
+
+static uint8_t
+alr6x6_pic_read(uint16_t port, void *priv)
+{
+    alr6x6_pic_t *dev = (alr6x6_pic_t *) priv;
+
+    switch (port) {
+        case 0x0c10:
+            if (dev->out_pos < dev->out_n)
+                return dev->out[dev->out_pos++];
+            return 0x00;
+        case 0x0c11:
+            return 0x00; /* not busy */
+        case 0x0105:
+            return 0x00;
+        default:
+            return 0xff;
+    }
+}
+
+static void
+alr6x6_pic_close(void *priv)
+{
+    free(priv);
+}
+
+static void *
+alr6x6_pic_init(UNUSED(const device_t *info))
+{
+    alr6x6_pic_t *dev = (alr6x6_pic_t *) calloc(1, sizeof(alr6x6_pic_t));
+
+    io_sethandler(0x0c10, 2, alr6x6_pic_read, NULL, NULL, alr6x6_pic_write, NULL, NULL, dev);
+    io_sethandler(0x0105, 1, alr6x6_pic_read, NULL, NULL, NULL, NULL, NULL, dev);
+    return dev;
+}
+
+static const device_t alr6x6_pic_device = {
+    .name          = "ALR 6X6 system board controller",
+    .internal_name = "alr6x6_pic",
+    .flags         = 0,
+    .local         = 0,
+    .init          = alr6x6_pic_init,
+    .close         = alr6x6_pic_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+static const device_config_t alr6x6_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "alr51013",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "ALR 5.10.13 (11/09/98)",
+                .internal_name = "alr51013",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/alr6x6/10140_51013.BIN", "" }
+            },
+            {
+                .name          = "ALR 5.10.11 (05/19/98)",
+                .internal_name = "alr51011",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/alr6x6/10140_51011.BIN", "" }
+            },
+            {
+                .name          = "Unisys Aquanta HS6 5.16.11 (05/19/98)",
+                .internal_name = "hs651611",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/alr6x6/10140-02_51611.BIN", "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "auto_eisa_config",
+        .description    = "Initialize EISA configuration store",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t alr6x6_device = {
+    .name          = "ALR Revolution 6X6",
+    .internal_name = "alr6x6_device",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = alr6x6_config
+};
+
+int
+machine_at_alr6x6_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+    uint8_t     bus;
+    int         n;
+    uint8_t     ids[6];
+    int         k = 0;
+
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    /* The local APIC IDs: two TRI-P6 cards of three, each card's sockets C,
+       B, A agents 0-2; card B (filled once card A is) on APIC cluster 1
+       through the board's own A11# line for card A (EPM7032 U35), so 4-6.
+       "The highest ID is assigned to the sixth processor", which, the
+       highest present, is the boot processor: processor 0 here. */
+    n = cpu_smp_requested;
+    if (n < 1)
+        n = 1;
+    if (n > 6)
+        n = 6;
+    ids[k++] = (n > 3) ? (uint8_t) (4 + n - 4) : (uint8_t) (n - 1);
+    for (int i = 0; i < n; i++) {
+        const uint8_t id = (i < 3) ? (uint8_t) i : (uint8_t) (4 + i - 3);
+
+        if (id != ids[0])
+            ids[k++] = id;
+    }
+    cpu_smp_set_apic_ids(ids, n);
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    /* Bus 0, behind the compatibility PB (19h); the MC at 14h and the
+       auxiliary PB at 1Ah answer there too. */
+    pci_register_slot(0x19, PCI_CARD_NORTHBRIDGE,     0, 0, 0, 0);
+    pci_register_slot(0x14, PCI_CARD_NORTHBRIDGE_SEC, 0, 0, 0, 0);
+    pci_register_slot(0x1a, PCI_CARD_NORTHBRIDGE_SEC, 0, 0, 0, 0);
+    /* The PCEB: its device number is not known yet (a free one). */
+    pci_register_slot(0x02, PCI_CARD_SOUTHBRIDGE,     0, 0, 0, 0);
+    /* The BIOS's routing table (main module FA2Eh): primary slots 1-4 at
+       devices 0Fh-0Ch, INTA on PIRQ0-3 rotating; the same on bus 1. */
+    pci_register_slot(0x0f, PCI_CARD_NORMAL,          1, 2, 3, 4); /* Primary slot 1 */
+    pci_register_slot(0x0e, PCI_CARD_NORMAL,          2, 3, 4, 1); /* Primary slot 2 */
+    pci_register_slot(0x0d, PCI_CARD_NORMAL,          3, 4, 1, 2); /* Primary slot 3 */
+    pci_register_slot(0x0c, PCI_CARD_NORMAL,          4, 1, 2, 3); /* Primary slot 4 */
+    bus = pci_register_bus();
+    /* The on-board AIC-7880 on the auxiliary bus, device 0Bh, INTA on PIRQ3. */
+    pci_register_bus_slot(bus, 0x0b, PCI_CARD_SCSI,   4, 0, 0, 0);
+    pci_register_bus_slot(bus, 0x0f, PCI_CARD_NORMAL, 1, 2, 3, 4); /* Secondary slot 1 */
+    pci_register_bus_slot(bus, 0x0e, PCI_CARD_NORMAL, 2, 3, 4, 1); /* Secondary slot 2 */
+    pci_register_bus_slot(bus, 0x0d, PCI_CARD_NORMAL, 3, 4, 1, 2); /* Secondary slot 3 */
+    pci_register_bus_slot(bus, 0x0c, PCI_CARD_NORMAL, 4, 1, 2, 3); /* Secondary slot 4 */
+
+    /* Five EISA slots, one shared with a PCI slot. */
+    eisa_init(5);
+
+    /* I450_GX | I450_GX_AUX_PB, and the index of the auxiliary PB's bus. */
+    device_add_params(&i450gx_device, (void *) (uintptr_t) (0x03 | (bus << 8)));
+    device_add(&pceb_device);
+    device_add(&esc_device);
+    esc_set_ioapic(device_add(&ioapic_esc_device));
+    esc_set_board_id("ALR", 0xa441, 0);
+
+    /* The PC87306 has the FDC, the UARTs, the parallel port, the keyboard
+       controller and the RTC; its index/data pair at 398h. */
+    device_add_params(&pc87306_device, (void *) (uintptr_t) (PCX730X_PHOENIX_42I | PCX730X_398 | PCX730X_BASE_STRAP));
+    /* The PCI IDE ("SONATA", bus 0 device 03h, IRQ14/15): which chip is not
+       known; its two channels at the legacy addresses for now. */
+    device_add(&ide_isa_2ch_device);
+
+    device_add_inst(machine_get_scsi_device(machine), 1);
+
+    device_add(&intel_flash_bxt_device);
+
+    device_add(&alr6x6_pic_device);
 
     return ret;
 }

@@ -624,6 +624,7 @@ typedef struct {
     uint64_t    pc_tsc_own;
     uint64_t    pc_timer_target_own;
     uint64_t    pc_tsc_offset;     /* an AP's TSC less the machine's (its own WRMSR 10h), added at each turn's start */
+    uint64_t    pc_cache_flush_tsc; /* the processor's TSC when its caches were last empty (opWBINVD) */
     /* Beige (MTTCG phase 4b): a LOCK'd instruction's memory operand while
        processors run at the same time (mem_atomic_*() in mem.c): the
        instruction works on a copy of the aligned quadword holding it, put
@@ -803,6 +804,9 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define x87_ferr_store_unmasked cpu_state.pc_x87_ferr_store_unmasked
 #define x87_ferr_store_was_es   cpu_state.pc_x87_ferr_store_was_es
 #define cpu_tsc                 (*cpu_state.pc_tscp)
+#define cache_flush_tsc         cpu_state.pc_cache_flush_tsc
+/* pc_cache_flush_tsc of an AP out of RESET: empty caches, nothing run yet */
+#define CPU_CACHE_EMPTY         0xffffffffffffffffULL
 #define cpu_timer_target        (*cpu_state.pc_timer_targetp)
 #define cpu_state (*cpu_cur)
 
@@ -1014,6 +1018,7 @@ extern uint64_t cpu_throttle_cycles;
 #include <beige/cpu_events.h>
 
 extern int cpu_is_p5(void);
+extern int cpu_apic_has_remote_read(void);
 extern int cpu_init_keeps_state(void);
 extern int cpu_soft_reset_keeps_fpu(void);
 

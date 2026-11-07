@@ -933,6 +933,7 @@ opINVD(UNUSED(uint32_t fetchdat))
     }
     cpu_car_invalidate();
     CLOCK_CYCLES(1000);
+    cache_flush_tsc = cpu_tsc; /* Beige: the caches are empty (opWBINVD) */
     CPU_BLOCK_END();
     return 0;
 }
@@ -944,7 +945,20 @@ opWBINVD(UNUSED(uint32_t fetchdat))
         return 1;
     }
     cpu_car_invalidate();
-    CLOCK_CYCLES(10000);
+    /* Beige: the write-back takes what the caches can hold dirty, which is
+       no more than they took in since they were last empty -- RESET (for
+       an AP, from its first STARTUP after it: waiting, it runs nothing),
+       INVD or WBINVD; INIT keeps them: the elapsed cycles, at most 10000
+       (none before an AP's first STARTUP: CPU_CACHE_EMPTY). A processor just started flushes
+       caches it has barely used: ALR's 6X6 BIOS gives each AP a short
+       while from its STARTUP to report, with a WBINVD on the way, and at
+       a flat 10000 cycles none made it in time ("1 Processor(s)"). */
+    {
+        const uint64_t since = (cache_flush_tsc == CPU_CACHE_EMPTY) ? 0 : (cpu_tsc - cache_flush_tsc);
+
+        CLOCK_CYCLES((since < 10000) ? (int) since : 10000);
+    }
+    cache_flush_tsc = cpu_tsc;
     CPU_BLOCK_END();
     return 0;
 }
