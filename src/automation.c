@@ -2458,6 +2458,7 @@ handle_request(char *line)
         int                n        = atoi(argv[1]);
         if ((n < 0) || (n >= cpu_smp_count)) {
             respond_error("no such processor");
+            complete(); /* Beige: the reply goes out like any other */
             return;
         }
         const cpu_state_t *st = cpu_smp_state_of(n);
@@ -2474,6 +2475,7 @@ handle_request(char *line)
         int n = atoi(argv[1]);
         if ((n < 0) || (n >= cpu_smp_count)) {
             respond_error("no such processor");
+            complete(); /* Beige: the reply goes out like any other */
             return;
         }
         const uint32_t *irr = cpu_lapic_irr_words_index(n);
