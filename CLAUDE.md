@@ -869,7 +869,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   processors' positions and how many blocks the recompiler made, and each processor's SMM entries.
 - Processors on host threads (MTTCG phase 4, 2026-11-06, merged for Release 0.3; the full story, measurements
   and how to test are in `F:\Claude\Beige\smp.md` and `Info\MTTCG plan - Beige.md`). `cpu_state` is
-  `(*cpu_cur)`: every processor's state lives in `cpu_states[]` (`CPU_SMP_MAX` 2) and `cpu_cur` is per
+  `(*cpu_cur)`: every processor's state lives in `cpu_states[]` (`CPU_SMP_MAX` 8 since 2026-11-07, below) and `cpu_cur` is per
   thread (Win64/GCC: TEB TLS slot 63, the offset into `cpu_states`, `cpu_cur_set(n)`; never in a function
   that uses `cpu_state`, as the asm is not volatile). Every former per-processor global is a `pc_*`/`_*`
   field behind a macro (`cpu_msr`, `cpu_dr`, `cpu_tr`, `cpu_trap`, `cpu_tempc`, `cpu_opcode`...): a pointer
@@ -896,6 +896,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   60 emulated s: 22-23 s at 160 us against 42-43 s in turns. Open: BeOS SMP's `dhcp_client` crash with no
   network card and a rare NT4 `win32k.sys` stop, both in the threaded modes and most likely the guests' own
   races; halted APs spin; no save states with two processors tested.
+- More than two processors (2026-11-07, Phase 0 of `F:\Claude\Beige\Info\Multi-CPU boards - feasibility
+  report.md`; details in `F:\Claude\Beige\smp.md` 5b): `CPU_SMP_MAX` 8, a board's maximum from its flags --
+  `MACHINE_DUAL` 2, `MACHINE_QUAD` 4, `MACHINE_HEX` 6 (`machine_max_cpus()`; no board has QUAD/HEX yet) --
+  and Settings > Machine > Processors / Advanced Search follow it (`cpu_smp_machine_max()`). Lab only:
+  `BEIGE_SMP_ANY_MACHINE=1` lets any board that takes two run up to 8; the BIOS's MP table then gets the
+  extra processor entries (`apic_platform_mp_lab_add_cpus()`: in place or moved to free shadow RAM, a
+  clashing I/O APIC ID renumbered), and until it is built only the board's own processors answer a
+  STARTUP (`cpu_smp_startup()`, `cpu_smp_lab_open()`): the P65UP5's BIOS runs every AP it starts on one
+  stack. The P65UP5 C-P6ND with four Pentium Pro 200s runs Tiny Core on all four in turns and in the
+  threaded modes. For every SMP board: a waiting x87 instruction frozen by a pending error (CR0.NE clear)
+  ends its block and uses time (an AP's turn never ended), and the port F0h IGNNE# latch reaches every
+  processor whose FERR# is up. Still two-only: MSR 2Ah's agent ID (6-way boards need cluster bits).
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
   base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code

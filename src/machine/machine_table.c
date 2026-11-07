@@ -28139,6 +28139,21 @@ machine_has_flags_64(int m, uintptr_t flags)
     return ret;
 }
 
+/* Beige: the processors board m takes (MACHINE_DUAL, _QUAD, _HEX). */
+int
+machine_max_cpus(int m)
+{
+    if ((m < 0) || (m >= machine_count()))
+        return 1;
+    if (machines[m].flags & MACHINE_HEX)
+        return 6;
+    if (machines[m].flags & MACHINE_QUAD)
+        return 4;
+    if (machines[m].flags & MACHINE_DUAL)
+        return 2;
+    return 1;
+}
+
 void
 machine_set_ps2(void)
 {

@@ -6,15 +6,24 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          A second processor, run in turns with the first on the one
- *          emulation thread (cpu_smp.c).
+ *          More processors, up to CPU_SMP_MAX (cpu_smp.c): in turns with
+ *          the first on the one emulation thread, or each AP on a host
+ *          thread of its own (386_dynarec.c).
  */
 #ifndef EMU_CPU_SMP_H
 #define EMU_CPU_SMP_H
 
 #include <stdint.h>
 
-#define CPU_SMP_MAX 2
+/* The most processors any board takes is 6 (MACHINE_HEX, machine_max_cpus());
+   8 leaves room. cpu.c names each one's state in cpu_states[]'s initializer. */
+#define CPU_SMP_MAX 8
+
+/* The processors board m may run: machine_max_cpus(), or CPU_SMP_MAX for any
+   board that takes two or more with BEIGE_SMP_ANY_MACHINE=1 in the
+   environment -- for testing the scheduler beyond what a board in the table
+   takes (cpu_smp_config(), Settings > Machine > Processors). */
+extern int cpu_smp_machine_max(int m);
 
 /* What a processor is doing between two of its turns. */
 enum {
@@ -70,6 +79,10 @@ extern int  cpu_smp_startup(int n, uint8_t vector);
 extern int  cpu_smp_reset_from_ap(int hard);
 extern int  cpu_smp_take_pending_reset(void);
 extern void cpu_smp_close(void);
+/* BEIGE_SMP_ANY_MACHINE: the BIOS has listed every processor (the lab MP
+   table, apic_platform.c), so the ones beyond what the board takes may be
+   started from now on (cpu_smp_startup()). */
+extern void cpu_smp_lab_open(void);
 extern void cpu_smp_turn_done(int n, int halted, int took_int);
 
 #endif /*EMU_CPU_SMP_H*/

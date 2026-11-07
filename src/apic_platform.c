@@ -15,6 +15,7 @@
 #include <beige/beige.h>
 
 #include <beige/mem.h>
+#include <beige/machine.h>
 #include <beige/plat_unused.h>
 #include "apic_platform.h"
 #include "cpu_smp.h"
@@ -941,6 +942,155 @@ apic_platform_mp_remember(apic_platform_t *platform, uint32_t fps, uint32_t pcmp
     platform->mp_seen_gen      = mem_mapping_gen;
 }
 
+/* Beige: whether len bytes at addr are unused: all 00h or all FFh. */
+static int
+apic_platform_mp_lab_free(uint32_t addr, uint32_t len)
+{
+    const uint8_t first = mem_readb_phys(addr);
+
+    if ((first != 0x00) && (first != 0xff))
+        return 0;
+    for (uint32_t i = 1; i < len; i++) {
+        if (mem_readb_phys(addr + i) != first)
+            return 0;
+    }
+    return 1;
+}
+
+/* Beige: BEIGE_SMP_ANY_MACHINE (cpu_smp_machine_max()) runs more processors
+   than the board takes, and its BIOS's table lists only the board's. For
+   testing, the table in RAM gets a processor entry for each processor it
+   does not list -- a copy of its last one, enabled, not the BSP, with the
+   next local APIC IDs -- placed after the processor entries; the rest of the
+   base table and the extended table move up. Where the bytes after the table
+   are in use, the table moves to unused shadow RAM in E0000h-FFFFFh (the
+   BIOS's, which no operating system takes) and the floating pointer follows;
+   nothing in use is overwritten. The table's address, moved or not. */
+static uint32_t
+apic_platform_mp_lab_add_cpus(uint32_t fps, uint32_t pcmp)
+{
+    const uint16_t base_len = mem_readw_phys(pcmp + 4);
+    const uint16_t ext_len  = apic_platform_mp_ext_len(pcmp);
+    const uint16_t count    = mem_readw_phys(pcmp + 34);
+    uint32_t       pos      = pcmp + 44;
+    uint32_t       cpu_end  = 0;
+    uint32_t       last_cpu = 0;
+    int            cpus     = 0;
+    int            need;
+    uint32_t       add;
+    uint32_t       total;
+    uint32_t       dst;
+    uint8_t        top_id = 0;
+
+    if ((machine < 0) || (cpu_smp_count <= machine_max_cpus(machine)) || (base_len < 44))
+        return pcmp;
+    for (uint16_t i = 0; i < count; i++) {
+        const uint8_t type = mem_readb_phys(pos);
+
+        if (type == 0) {
+            cpus++;
+            last_cpu = pos - pcmp;
+            if (mem_readb_phys(pos + 1) > top_id)
+                top_id = mem_readb_phys(pos + 1);
+            pos += 20;
+            cpu_end = pos - pcmp;
+        } else if (type <= 4)
+            pos += 8;
+        else
+            return pcmp; /* an entry this does not know: leave the table alone */
+        if (pos > (pcmp + base_len))
+            return pcmp;
+    }
+    need = cpu_smp_count - cpus;
+    if ((need <= 0) || !last_cpu)
+        return pcmp;
+    add   = (uint32_t) need * 20;
+    total = base_len + ext_len; /* the extended part included */
+
+    /* In place, or a copy somewhere unused. */
+    dst = 0;
+    if (apic_platform_mp_writable(pcmp, total + add) && apic_platform_mp_lab_free(pcmp + total, add))
+        dst = pcmp;
+    /* FFh first (the image's padding), then 00h (which may be the BIOS's
+       data, zeroed). */
+    for (int pass = 0; !dst && (pass < 2); pass++) {
+        for (uint32_t a = 0xe0000; !dst && ((a + total + add) <= 0x100000); a += 16) {
+            if ((mem_readb_phys(a) == (pass ? 0x00 : 0xff)) && apic_platform_mp_writable(a, total + add) &&
+                apic_platform_mp_lab_free(a, total + add) && (((a + total + add) <= fps) || (a >= (fps + 16))))
+                dst = a;
+        }
+    }
+    if (!dst || !apic_platform_mp_writable(fps, 16)) {
+        always_log("IOAPIC: BEIGE_SMP_ANY_MACHINE: PCMP [%08x] lists %i of %i processors, and there is no room for %u more bytes: left as it is\n",
+                   pcmp, cpus, cpu_smp_count, add);
+        return pcmp;
+    }
+    if (dst != pcmp) {
+        for (uint32_t i = 0; i < total; i++)
+            *apic_platform_mp_at(dst + i) = *apic_platform_mp_at(pcmp + i);
+    }
+
+    /* Move what follows the processor entries up, last byte first. */
+    for (uint32_t a = total; a-- > cpu_end;)
+        *apic_platform_mp_at(dst + a + add) = *apic_platform_mp_at(dst + a);
+    for (int n = 0; n < need; n++) {
+        const uint32_t e = dst + cpu_end + (uint32_t) n * 20;
+
+        for (int i = 0; i < 20; i++)
+            *apic_platform_mp_at(e + i) = *apic_platform_mp_at(dst + last_cpu + i);
+        *apic_platform_mp_at(e + 1) = (uint8_t) (top_id + 1 + n); /* local APIC ID */
+        *apic_platform_mp_at(e + 3) = 0x01;                        /* enabled, not the BSP */
+    }
+    /* An I/O APIC whose ID one of the new processors now has moves above them
+       all, and so do the interrupt entries sent to it: the IDs share one
+       APIC bus, and Linux renumbers such an I/O APIC while its interrupts
+       still name the old ID (no timer pin: a NULL dereference in
+       check_timer()). The I/O APIC's own ID register is the operating
+       system's to set from the table (Linux does). */
+    {
+        uint8_t  next_id = (uint8_t) (top_id + need + 1);
+        uint32_t e       = dst + 44;
+
+        for (uint16_t i = 0; i < (uint16_t) (count + need); i++) {
+            const uint8_t type = mem_readb_phys(e);
+
+            if ((type == 2) && (mem_readb_phys(e + 1) > top_id) && (mem_readb_phys(e + 1) <= (top_id + need))) {
+                const uint8_t old_id = mem_readb_phys(e + 1);
+                uint32_t      f      = dst + 44;
+
+                for (uint16_t j = 0; j < (uint16_t) (count + need); j++) {
+                    const uint8_t t = mem_readb_phys(f);
+
+                    if ((t == 3) && (mem_readb_phys(f + 6) == old_id))
+                        *apic_platform_mp_at(f + 6) = next_id;
+                    f += t ? 8 : 20;
+                }
+                *apic_platform_mp_at(e + 1) = next_id;
+                always_log("IOAPIC: BEIGE_SMP_ANY_MACHINE: the table's I/O APIC %u is now %u\n", old_id, next_id);
+                next_id++;
+            }
+            e += type ? 8 : 20;
+        }
+    }
+    *apic_platform_mp_at(dst + 4)  = (uint8_t) (base_len + add);
+    *apic_platform_mp_at(dst + 5)  = (uint8_t) ((base_len + add) >> 8);
+    *apic_platform_mp_at(dst + 34) = (uint8_t) (count + need);
+    *apic_platform_mp_at(dst + 35) = (uint8_t) ((count + need) >> 8);
+    *apic_platform_mp_at(dst + 7)  = 0x00;
+    *apic_platform_mp_at(dst + 7)  = (uint8_t) (0x00 - apic_platform_mp_checksum(dst, base_len + add));
+    if (dst != pcmp) {
+        const uint32_t fps_len = (uint32_t) mem_readb_phys(fps + 8) * 16;
+
+        for (int i = 0; i < 4; i++)
+            *apic_platform_mp_at(fps + 4 + i) = (uint8_t) (dst >> (8 * i));
+        *apic_platform_mp_at(fps + 10) = 0x00;
+        *apic_platform_mp_at(fps + 10) = (uint8_t) (0x00 - apic_platform_mp_checksum(fps, fps_len ? fps_len : 16));
+    }
+    always_log("IOAPIC: BEIGE_SMP_ANY_MACHINE: %i processor entr%s added to PCMP [%08x]%s (local APIC IDs %u-%u)\n",
+               need, (need == 1) ? "y" : "ies", dst, (dst != pcmp) ? ", moved there" : "", top_id + 1, top_id + need);
+    return dst;
+}
+
 int
 apic_platform_mp_table_post(apic_platform_t *platform, uint8_t val,
                             const apic_platform_mp_table_policy_t *policy)
@@ -1023,6 +1173,10 @@ apic_platform_mp_table_post(apic_platform_t *platform, uint8_t val,
     }
     /* Beige: two processors need the table that lists them (cpu_smp.c). */
     if (policy->expose_mp_tables || (cpu_smp_count > 1)) {
+        if (in_ram && (cpu_smp_count > 1)) {
+            pcmp = apic_platform_mp_lab_add_cpus(fps, pcmp);
+            cpu_smp_lab_open(); /* the table lists them all now */
+        }
         if ((policy->mp_table_skip_logged != NULL) && !*policy->mp_table_skip_logged)
             apic_platform_log(platform, "IOAPIC: Leaving _MP_ [%08x] and PCMP [%08x] tables visible\n", fps, pcmp);
         apic_platform_mp_remember(platform, fps, pcmp);

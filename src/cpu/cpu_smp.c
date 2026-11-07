@@ -6,7 +6,8 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          A second processor, run in turns with the first.
+ *          More processors (up to CPU_SMP_MAX), run in turns with the
+ *          first or on host threads of their own.
  *
  *          The CPU core keeps one processor's state in its globals
  *          (cpu_state and the rest). Each processor here has a context
@@ -210,21 +211,38 @@ cpu_smp_cpu_capable(void)
     return cpu_smp_cpu_type_capable(cpu_f, (int) (cpu_s - cpu_f->cpus));
 }
 
+int
+cpu_smp_machine_max(int m)
+{
+    const int max = machine_max_cpus(m);
+
+    if ((max > 1) && (getenv("BEIGE_SMP_ANY_MACHINE") != NULL) && atoi(getenv("BEIGE_SMP_ANY_MACHINE")))
+        return CPU_SMP_MAX;
+    return max;
+}
+
 /* At each hard reset: what the settings ask for, what the machine and its
    processor allow. */
 void
 cpu_smp_config(void)
 {
     int count = cpu_smp_requested;
+    int max;
 
     if ((count < 1) || (machine < 0))
         count = 1;
     if (count > CPU_SMP_MAX)
         count = CPU_SMP_MAX;
-    if ((count > 1) && (!machine_has_flags_64(machine, MACHINE_DUAL) || !cpu_smp_cpu_capable())) {
-        always_log("CPU: %i processors asked for; this machine or processor takes one\n", count);
+    max = (machine < 0) ? 1 : cpu_smp_machine_max(machine);
+    if ((count > 1) && !cpu_smp_cpu_capable()) {
+        always_log("CPU: %i processors asked for; this processor takes one\n", count);
         count = 1;
+    } else if (count > max) {
+        always_log("CPU: %i processors asked for; this machine takes %i\n", count, max);
+        count = max;
     }
+    if ((max > machine_max_cpus(machine)) && (count > 1))
+        always_log("CPU: BEIGE_SMP_ANY_MACHINE: up to %i processors on any board that takes two\n", CPU_SMP_MAX);
 
     if (count != cpu_smp_count)
         always_log("CPU: %i processor%s\n", count, (count > 1) ? "s" : "");
@@ -345,7 +363,7 @@ cpu_smp_smi_to(int n)
 void
 cpu_smp_smm_entered(uint32_t base)
 {
-    static uint32_t last_base[CPU_SMP_MAX] = { 0xffffffff, 0xffffffff };
+    static uint32_t last_base[CPU_SMP_MAX]; /* the SMBASE last logged, plus one */
     static uint32_t entries[CPU_SMP_MAX];
     int             n = cpu_smp_current;
 
@@ -353,9 +371,9 @@ cpu_smp_smm_entered(uint32_t base)
         return;
 
     entries[n]++;
-    if ((base != last_base[n]) || (entries[n] <= 4) || !(entries[n] & (entries[n] - 1))) {
+    if (((base + 1) != last_base[n]) || (entries[n] <= 4) || !(entries[n] & (entries[n] - 1))) {
         always_log("CPU %i: SMI #%u, SMBASE %08X\n", n, entries[n], base);
-        last_base[n] = base;
+        last_base[n] = base + 1;
     }
 }
 
@@ -483,6 +501,10 @@ cpu_smp_ap_reset(int n, int hard)
    controller, port 92h): on these boards INIT# is common to both. */
 extern void lapic_index_board_reset(uint8_t index);
 
+/* The processors the BIOS may start now: cpu_smp_lab_open(), below. */
+static int cpu_smp_bios_max = CPU_SMP_MAX;
+static int cpu_smp_bios_logged;
+
 void
 cpu_smp_board_reset(int hard)
 {
@@ -495,10 +517,27 @@ cpu_smp_board_reset(int hard)
     }
 
     cpu_smp_pending_reset = 0;
+    cpu_smp_bios_max      = machine_max_cpus(machine);
+    cpu_smp_bios_logged   = 0;
     for (int n = 1; n < cpu_smp_count; n++) {
         cpu_smp_ap_reset(n, hard);
         lapic_index_board_reset((uint8_t) n);
     }
+}
+
+/* BEIGE_SMP_ANY_MACHINE: from each reset until the BIOS has built its MP
+   table, only the processors the board takes answer a STARTUP. A BIOS made
+   for one AP starts its APs with a broadcast and runs them all on one stack
+   (the P/I-P65UP5's: SS = CS = 5000h, SP = 0200h): three at once, as they
+   run with the processors on host threads, overwrote each other's return
+   addresses, and one went off into stray code. The others wait for the
+   operating system, which starts each from the lab MP table on a stack of
+   its own. */
+
+void
+cpu_smp_lab_open(void)
+{
+    cpu_smp_bios_max = CPU_SMP_MAX;
 }
 
 /* An INIT IPI to processor n (lapic_delivery.c). The BSP's INIT is the
@@ -536,6 +575,13 @@ cpu_smp_startup(int n, uint8_t vector)
     c = &cpu_smp_ctx[n];
     if (c->run_state != CPU_SMP_WAIT_SIPI)
         return 0;
+    if (n >= cpu_smp_bios_max) {
+        if (!(cpu_smp_bios_logged & (1 << n))) {
+            cpu_smp_bios_logged |= 1 << n;
+            always_log("CPU: processor %i is beyond the %i the board takes: not started until the BIOS lists it (BEIGE_SMP_ANY_MACHINE)\n", n, cpu_smp_bios_max);
+        }
+        return 0;
+    }
 
     cpu_smp_park(n);
     seg          = &cpu_smp_home(n)->seg_cs;
@@ -609,10 +655,11 @@ cpu_smp_turn_done(int n, int halted, int took_int)
             if (!wall_last)
                 wall_last = now;
             else if ((now - wall_last) >= 5000) {
-                always_log("CPU: 5 s of host time: CPU 0 at %04X:%08X, CPU 1 at %04X:%08X%s, %llu blocks made\n",
-                           CS, cpu_state.pc, cpu_smp_home(1)->seg_cs.seg, cpu_smp_home(1)->pc,
-                           cpu_smp_home(1)->_events.halted ? " (halted)" : "",
-                           (unsigned long long) (codegen_blocks_made - wall_blocks));
+                always_log("CPU: 5 s of host time: CPU 0 at %04X:%08X, %llu blocks made\n",
+                           CS, cpu_state.pc, (unsigned long long) (codegen_blocks_made - wall_blocks));
+                for (int i = 1; i < cpu_smp_count; i++)
+                    always_log("CPU %i at %04X:%08X%s\n", i, cpu_smp_home(i)->seg_cs.seg, cpu_smp_home(i)->pc,
+                               cpu_smp_home(i)->_events.halted ? " (halted)" : "");
                 if (cpu_atomic_active) {
                     for (int i = 0; i < cpu_smp_count; i++)
                         always_log("CPU %i: %llu locked instructions made atomic, %llu run again, %llu run plainly\n", i,

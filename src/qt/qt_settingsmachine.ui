@@ -300,7 +300,7 @@
           <item row="3" column="1">
            <widget class="QComboBox" name="comboBoxProcessors">
             <property name="toolTip">
-             <string>Boards with a second processor socket can run two Intel Pentium, Pentium MMX or P6-family processors. Two processors need the dynamic recompiler, and each runs at about half the speed of one.</string>
+             <string>Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board&apos;s count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one.</string>
             </property>
            </widget>
           </item>
@@ -314,7 +314,7 @@
           <item row="4" column="1">
            <widget class="QComboBox" name="comboBoxProcessorThreads">
             <property name="toolTip">
-             <string>How two processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: both run at once on cores of their own, much faster; one may run up to 80 µs or 160 µs ahead of the other before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer.</string>
+             <string>How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer.</string>
             </property>
            </widget>
           </item>
