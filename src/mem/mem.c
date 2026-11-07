@@ -553,6 +553,28 @@ mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
     }
 }
 
+/* The 486's reset line window (mem_a20_reset_line_close() and the comment
+   above it, below): Beige keeps its data and its opening here, out of the
+   CPU_FX copy, which may hold no data of its own. */
+int mem_a20_reset_line       = 0;
+int mem_a20_reset_line_fetch = 0;
+
+void
+mem_a20_reset_line_arm(int open)
+{
+    if (open) {
+        mem_a20_reset_line = 1;
+        cpu_override_dynarec |= CPU_OVERRIDE_RESET_LINE;
+        /* No translation made before may serve the line. */
+        flush_read_lookup();
+        pccache = (uint32_t) 0xffffffff;
+    } else if (mem_a20_reset_line) {
+        mem_a20_reset_line = 0;
+        cpu_override_dynarec &= ~CPU_OVERRIDE_RESET_LINE;
+        pccache = (uint32_t) 0xffffffff;
+    }
+}
+
 #endif /* CPU_FX */
 
 #define mmutranslate_read(addr)  mmutranslatereal(addr, 0)
@@ -1079,28 +1101,12 @@ addwritelookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
    - the CPU loop interprets (CPU_OVERRIDE_RESET_LINE in
      cpu_override_dynarec), so no block is compiled or looked up under the
      masked physical address, even if the code clears CR0.CD. */
-int mem_a20_reset_line       = 0;
-int mem_a20_reset_line_fetch = 0;
-
 static void
 mem_a20_reset_line_close(void)
 {
     mem_a20_reset_line = 0;
     cpu_override_dynarec &= ~CPU_OVERRIDE_RESET_LINE;
     pccache = (uint32_t) 0xffffffff;
-}
-
-void
-mem_a20_reset_line_arm(int open)
-{
-    if (open) {
-        mem_a20_reset_line = 1;
-        cpu_override_dynarec |= CPU_OVERRIDE_RESET_LINE;
-        /* No translation made before may serve the line. */
-        flush_read_lookup();
-        pccache = (uint32_t) 0xffffffff;
-    } else if (mem_a20_reset_line)
-        mem_a20_reset_line_close();
 }
 
 /* rammask for a read of linear address addr. */
