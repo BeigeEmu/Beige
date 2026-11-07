@@ -476,6 +476,12 @@ typedef struct acerx3_asm_t {
        video BIOS from E800:0000h into shadow RAM at C000:0000h, clears it
        and jumps back (POST checkpoint 50h, E000:3065h). */
     mem_mapping_t low_half;
+    /* The interrupt steering of the bus behind the auxiliary PB: links 5-9
+       of the BIOS's routing table (E000:9500h), a nibble each -- 4ABh bits
+       7:4 and 3:0, 4AFh bits 7:4 and 3:0, 4A9h bits 3:0 -- holding 8h-Fh for
+       IRQ 3, 4, 9, 10, 11, 12, 14, 15 (E000:94C4h) or 0 for none. Links 1-4
+       are the ESC's PIRQ A-D. */
+    uint8_t steer[3]; /* 4A9h, 4ABh, 4AFh */
     uint8_t msg[64];
     uint8_t msg_len;
     uint8_t in_msg;
@@ -541,6 +547,42 @@ acerx3_latch_write(acerx3_asm_t *dev, uint8_t val)
     dev->latch = val;
 }
 
+static int
+acerx3_steer_irq(uint8_t code)
+{
+    static const int8_t irqs[16] = { -1, -1, -1, -1, -1, -1, -1, -1, 3, 4, 9, 10, 11, 12, 14, 15 };
+
+    return irqs[code & 0x0f];
+}
+
+static void
+acerx3_steer_update(acerx3_asm_t *dev)
+{
+    const uint8_t codes[5] = { dev->steer[1] >> 4, dev->steer[1] & 0x0f, dev->steer[2] >> 4,
+                               dev->steer[2] & 0x0f, dev->steer[0] & 0x0f };
+
+    for (int i = 0; i < 5; i++) {
+        const int irq = acerx3_steer_irq(codes[i]);
+
+        pci_set_irq_routing(PCI_INTA + 4 + i, (irq < 0) ? PCI_IRQ_DISABLED : irq);
+    }
+}
+
+static int
+acerx3_steer_index(uint16_t port)
+{
+    switch (port) {
+        case 0x4a9:
+            return 0;
+        case 0x4ab:
+            return 1;
+        case 0x4af:
+            return 2;
+        default:
+            return -1;
+    }
+}
+
 static uint8_t
 acerx3_asm_read(uint16_t port, void *priv)
 {
@@ -550,6 +592,11 @@ acerx3_asm_read(uint16_t port, void *priv)
     switch (port) {
         case 0x4a0:
             ret = dev->latch;
+            break;
+        case 0x4a9:
+        case 0x4ab:
+        case 0x4af:
+            ret = dev->steer[acerx3_steer_index(port)];
             break;
         case 0x4b1:
             ret = 0x09 | (dev->out_full ? 0x04 : 0x00);
@@ -575,6 +622,12 @@ acerx3_asm_write(uint16_t port, uint8_t val, void *priv)
         case 0x4a0:
             acerx3_latch_write(dev, val);
             break;
+        case 0x4a9:
+        case 0x4ab:
+        case 0x4af:
+            dev->steer[acerx3_steer_index(port)] = val;
+            acerx3_steer_update(dev);
+            break;
         case 0x4b1: /* the strobes around each byte */
             break;
         case 0x4b7:
@@ -596,6 +649,11 @@ acerx3_asm_init(UNUSED(const device_t *info))
     dev->log = (env != NULL) && (env[0] == '1');
     /* 4A0h-4A7h; 4ADh/4AEh and 4B5h/4B6h are the LM78s'. */
     io_sethandler(0x04a0, 0x0008, acerx3_asm_read, NULL, NULL, acerx3_asm_write, NULL, NULL, dev);
+    /* 4A9h, 4ABh and 4AFh share the first LM78's block (it answers at
+       4ADh/4AEh alone; reads are ANDed with its FFh). */
+    io_sethandler(0x04a9, 0x0001, acerx3_asm_read, NULL, NULL, acerx3_asm_write, NULL, NULL, dev);
+    io_sethandler(0x04ab, 0x0001, acerx3_asm_read, NULL, NULL, acerx3_asm_write, NULL, NULL, dev);
+    io_sethandler(0x04af, 0x0001, acerx3_asm_read, NULL, NULL, acerx3_asm_write, NULL, NULL, dev);
     io_sethandler(0x04b1, 0x0001, acerx3_asm_read, NULL, NULL, acerx3_asm_write, NULL, NULL, dev);
     io_sethandler(0x04b7, 0x0001, acerx3_asm_read, NULL, NULL, acerx3_asm_write, NULL, NULL, dev);
 
@@ -730,19 +788,22 @@ machine_at_acerx3_init(const machine_t *model)
     pci_register_slot(0x00, PCI_CARD_SOUTHBRIDGE,     0, 0, 0, 0);
     /* The BIOS looks for the 264VT at bus 0, device 0Ch (devfn 60h) by
        number and decompresses its video BIOS for it there. */
-    pci_register_slot(0x0c, PCI_CARD_VIDEO,           4, 0, 0, 0);
-    pci_register_slot(0x06, PCI_CARD_NORMAL,          1, 2, 3, 4); /* Slot 1 */
-    pci_register_slot(0x07, PCI_CARD_NORMAL,          2, 3, 4, 1); /* Slot 2 */
-    pci_register_slot(0x08, PCI_CARD_NORMAL,          3, 4, 1, 2); /* Slot 3 */
-    pci_register_slot(0x09, PCI_CARD_NORMAL,          4, 1, 2, 3); /* Slot 4, shared with EISA */
+    pci_register_slot(0x0c, PCI_CARD_VIDEO,           0, 0, 0, 0);
+    /* The slots and their interrupt links are the BIOS's routing table's
+       (E000:9410h): links 1-4 the ESC's PIRQs, 5-9 the board's steering
+       (acerx3_asm). The 264VT has no interrupt. */
+    pci_register_slot(0x04, PCI_CARD_NORMAL,          1, 2, 3, 4); /* Slot 1 */
+    pci_register_slot(0x05, PCI_CARD_NORMAL,          2, 3, 4, 1); /* Slot 2 */
+    pci_register_slot(0x06, PCI_CARD_NORMAL,          3, 4, 1, 2); /* Slot 3 */
+    pci_register_slot(0x07, PCI_CARD_NORMAL,          4, 1, 2, 3); /* Slot 4, shared with EISA */
     /* The bus behind the auxiliary PB: the on-board SCSI and slots 5-7. */
     bus = pci_register_bus();
     /* The BIOS starts its AIC-7880 BIOS for bus PBNUM, devices 0Bh and 0Ch
        (E000:5890h, E000:58E6h): the two 7880s. One is modelled. */
-    pci_register_bus_slot(bus, 0x0b, PCI_CARD_SCSI,   1, 0, 0, 0);
-    pci_register_bus_slot(bus, 0x06, PCI_CARD_NORMAL, 2, 3, 4, 1); /* Slot 5 */
-    pci_register_bus_slot(bus, 0x07, PCI_CARD_NORMAL, 3, 4, 1, 2); /* Slot 6 */
-    pci_register_bus_slot(bus, 0x08, PCI_CARD_NORMAL, 4, 1, 2, 3); /* Slot 7 */
+    pci_register_bus_slot(bus, 0x0b, PCI_CARD_SCSI,   8, 0, 0, 0);
+    pci_register_bus_slot(bus, 0x04, PCI_CARD_NORMAL, 5, 6, 7, 8); /* Slot 5 */
+    pci_register_bus_slot(bus, 0x05, PCI_CARD_NORMAL, 6, 7, 8, 5); /* Slot 6 */
+    pci_register_bus_slot(bus, 0x06, PCI_CARD_NORMAL, 7, 8, 5, 6); /* Slot 7 */
 
     /* Three EISA slots, the third shared with PCI slot 4. */
     eisa_init(3);
