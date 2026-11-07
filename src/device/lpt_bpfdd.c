@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Micro Solutions BackPack parallel port floppy drive.
  *
@@ -12,7 +12,7 @@
  *          wire protocol (lpt_bpck_link.c), a 128 KB buffer the host reaches
  *          over the wire, and a 765 floppy controller of its own that moves
  *          sectors between the drive and that buffer. The controller here is
- *          86Box's own, hosted behind the pod, with the floppy drives of its
+ *          Beige's own, hosted behind the pod, with the floppy drives of its
  *          bus behind it - floppy drive 5 when the machine has one controller
  *          of its own.
  *
@@ -31,15 +31,15 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/timer.h>
-#include <86box/dma.h>
-#include <86box/lpt.h>
-#include <86box/lpt_bpck_link.h>
-#include <86box/fdd.h>
-#include <86box/fdc.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/dma.h>
+#include <beige/lpt.h>
+#include <beige/lpt_bpck_link.h>
+#include <beige/fdd.h>
+#include <beige/fdc.h>
+#include <beige/plat_unused.h>
 
 #ifdef ENABLE_LPT_BPFDD_LOG
 static void
@@ -388,7 +388,7 @@ static const bpck_link_ops_t bpfdd_link_ops = {
 };
 
 /* --------------------------------------------------------------------- */
-/* 86Box device plumbing                                                 */
+/* Beige device plumbing                                                 */
 /* --------------------------------------------------------------------- */
 
 static void *

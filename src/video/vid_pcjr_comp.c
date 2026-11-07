@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          IBM PCjr composite artifact colour emulation for the 320x200x4
  *          and 640x200x2 graphics modes, ported from DOSBox Staging's
@@ -21,7 +21,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
-#include <86box/vid_pcjr_comp.h>
+#include <beige/vid_pcjr_comp.h>
 
 static float
 clampf(float v, float lo, float hi)

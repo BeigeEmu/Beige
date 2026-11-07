@@ -780,7 +780,7 @@ static const bpck_link_ops_t bpck_link_ops = {
 static void
 bpck_ee_hard_disk(bpck_t *dev, const hard_disk_t *hd)
 {
-    static const char name[BPCK_EE_NAME_LEN * 2 + 1] = "86BOX HARD DISK             ";
+    static const char name[BPCK_EE_NAME_LEN * 2 + 1] = "BEIGE HARD DISK             ";
 
     dev->ee.data[BPCK_EE_TYPE] = BPCK_EE_TYPE_HD;
     for (int i = 0; i < BPCK_EE_NAME_LEN; i++)

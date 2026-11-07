@@ -1,5 +1,5 @@
 /*
- * 86Box     A hypervisor and IBM PC system emulator.
+ * Beige     A hypervisor and IBM PC system emulator.
  *
  *           Iomega ZIP parallel-port drives: ZIP 100 (PPA) and ZIP 250 (IMM).
  *
@@ -40,16 +40,16 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/timer.h>
-#include <86box/device.h>
-#include <86box/lpt.h>
-#include <86box/scsi.h>
-#include <86box/scsi_device.h>
-#include <86box/hdc_ide.h>
-#include <86box/rdisk.h>
-#include <86box/log.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/timer.h>
+#include <beige/device.h>
+#include <beige/lpt.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/hdc_ide.h>
+#include <beige/rdisk.h>
+#include <beige/log.h>
+#include <beige/plat_unused.h>
 
 #ifdef ENABLE_LPT_ZIP_LOG
 int lpt_zip_do_log = ENABLE_LPT_ZIP_LOG;
