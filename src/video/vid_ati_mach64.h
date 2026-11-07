@@ -127,6 +127,7 @@ enum {
 #define MACH64_FLAG_PQFP    (1 << 22) /* Beige: the Rage Pro's PCI PQFP package, PCI ID GP (4750h) */
 #define MACH64_FLAG_RAGE2   (1 << 23) /* Beige: 3D Rage II, the GT-B under PCI ID GT (4754h) */
 #define MACH64_FLAG_RAGEXL  (1 << 24) /* Beige: Rage XL, the Rage Pro core with the LT Pro's PLL and LCD registers */
+#define MACH64_FLAG_NO_INT  (1 << 26) /* Beige: interrupt pin 0, the board does not wire INTA (the Acer X3's 264VT) */
 #define MACH64_FLAG_RAGELT  (1 << 25) /* Beige: Rage LT Pro, the mobile Rage Pro: LCD registers, shadow and second CRTC, power management */
 #define MACH64_PCI_IOCONFIG 0x40        // "User Defined Configuration"
 
@@ -167,6 +168,7 @@ typedef struct mach64_t {
     int     isa_irq_raised;
 
     uint8_t on_board;
+    uint8_t no_int; /* Beige: MACH64_FLAG_NO_INT */
     uint8_t ragepro; /* Beige: 3D Rage Pro identity, setup engine and bus master */
     uint8_t agp;     /* Beige: on the AGP: its capability and timings */
     uint8_t ragexl;  /* Beige: Rage XL: extended VPLL, LCD_INDEX/LCD_DATA, subsystem IDs */
