@@ -23609,6 +23609,58 @@ const machine_t machines[] = {
         .scsi_device              = &aic7880_pci_device,
         .aliases                  = { "Acer X3", "" }
     },
+    /* Beige: six Pentium Pros on two TRI-P6 cards (APIC IDs 0-2 and 4-6),
+       both 82454GX bridges, PCEB/ESC EISA, an AIC-7880 and a PC87306 on
+       board, video on a card; ALR's Phoenix BIOS. Phase 3 of
+       Info\Multi-CPU boards - feasibility report.md. */
+    {
+        .name              = "[i450GX] ALR Revolution 6X6",
+        .internal_name     = "alr6x6",
+        .type              = MACHINE_TYPE_SOCKET8,
+        .chipset           = MACHINE_CHIPSET_INTEL_450GX,
+        .init              = machine_at_alr6x6_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET8,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 60000000,
+            .max_bus     = 66666667,
+            .min_voltage = 2100,
+            .max_voltage = 3500,
+            .min_multi   = 2.5,
+            .max_multi   = 3.0
+        },
+        .bus_flags = MACHINE_PCIE | MACHINE_BUS_PS2,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_SCSI | MACHINE_APIC | MACHINE_HEX,
+        .ram       = {
+            .min  = 32768,
+            .max  = 2097152,
+            .step = 32768
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = &alr6x6_device,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = NULL,
+        .net_device               = NULL,
+        .scsi_device              = &aic7880_pci_device,
+        .aliases                  = { "ALR 6X6", "Gateway ALR 9000", "Unisys Aquanta HS6", "" }
+    },
 
     /* 440FX */
     /* Has a SM(S)C FDC37C935 Super I/O chip with on-chip KBC with Phoenix

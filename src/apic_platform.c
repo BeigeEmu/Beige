@@ -90,9 +90,9 @@ apic_platform_reset_lapic_id(void *priv, uint8_t index)
 
     /* Beige policy: BSP ID follows UP APIC mode; AP slots keep their slot index. */
     if (index == 0)
-        return ((platform != NULL) && platform->uniprocessor_apic) ? 0 : 15;
+        return ((platform != NULL) && platform->uniprocessor_apic) ? cpu_smp_apic_id(0) : 15;
 
-    return index;
+    return cpu_smp_apic_id(index);
 }
 
 apic_platform_t *

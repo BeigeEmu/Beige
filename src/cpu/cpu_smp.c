@@ -87,6 +87,33 @@ typedef struct cpu_smp_ctx_t {
 int cpu_smp_count     = 1;
 int cpu_smp_requested = 1;
 
+/* Beige: the local APIC ID each processor takes at RESET, where the board
+   wires it otherwise than processor n = ID n (the ALR 6X6: two cards of
+   three, the second on APIC cluster 1). Set by the machine's init
+   (cpu_smp_set_apic_ids()); machine_init_ex() goes back to n = n. */
+static uint8_t cpu_smp_apic_ids[CPU_SMP_MAX];
+static int     cpu_smp_apic_ids_n;
+
+void
+cpu_smp_set_apic_ids(const uint8_t *ids, int n)
+{
+    if ((ids == NULL) || (n < 0))
+        n = 0;
+    if (n > CPU_SMP_MAX)
+        n = CPU_SMP_MAX;
+    for (int i = 0; i < n; i++)
+        cpu_smp_apic_ids[i] = ids[i];
+    cpu_smp_apic_ids_n = n;
+}
+
+uint8_t
+cpu_smp_apic_id(int n)
+{
+    if ((n >= 0) && (n < cpu_smp_apic_ids_n))
+        return cpu_smp_apic_ids[n];
+    return (uint8_t) n;
+}
+
 static cpu_smp_ctx_t cpu_smp_ctx[CPU_SMP_MAX];
 /* Every processor's state as RESET leaves it: the BSP's, taken at the end
    of each hard reset, before the BSP runs a single instruction. */
@@ -521,15 +548,19 @@ cpu_smp_ap_reset(int n, int hard)
 {
     cpu_state_t   *s;
     uint32_t       base;
+    uint64_t       flushed;
 
     if (!cpu_smp_reset_valid)
         return;
     cpu_smp_park(n); /* not while its own thread runs it */
-    s    = cpu_smp_home(n);
-    base = s->_smbase;
+    s       = cpu_smp_home(n);
+    base    = s->_smbase;
+    flushed = s->pc_cache_flush_tsc;
 
     *s = cpu_smp_reset_ctx.state;
     cpu_smp_fix_copied(s, n); /* the reset state is the BSP's */
+    /* RESET empties its caches, INIT keeps them (opWBINVD). */
+    s->pc_cache_flush_tsc = hard ? CPU_CACHE_EMPTY : flushed;
     cpu_smp_ctx[n].run_state     = CPU_SMP_WAIT_SIPI;
     cpu_smp_ctx[n].smi_from_wait = 0;
     mem_tlb_invalidate(n);
@@ -630,6 +661,10 @@ cpu_smp_startup(int n, uint8_t vector)
     seg->seg     = (uint16_t) (vector << 8);
     seg->base    = (uint32_t) vector << 12;
     cpu_smp_home(n)->pc = 0;
+    /* Out of RESET its caches are empty from here on, as it ran nothing
+       waiting (opWBINVD); its TSC is the machine's plus its offset. */
+    if (cpu_smp_home(n)->pc_cache_flush_tsc == CPU_CACHE_EMPTY)
+        cpu_smp_home(n)->pc_cache_flush_tsc = tsc + cpu_smp_home(n)->pc_tsc_offset;
     c->run_state     = CPU_SMP_RUNNING;
     c->smi_from_wait = 0;
     always_log("CPU: processor %i started at %04X:0000\n", n, vector << 8);

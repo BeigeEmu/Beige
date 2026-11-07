@@ -34,6 +34,7 @@
 #include <beige/serial.h>
 #include <beige/gameport.h>
 #include "cpu.h"
+#include "cpu_smp.h"
 #include <beige/video.h>
 #include <beige/machine.h>
 #include <beige/isamem.h>
@@ -91,6 +92,10 @@ machine_init_ex(int m)
         AT = IS_AT(machine);
         PCI = IS_ARCH(machine, MACHINE_BUS_PCI);
 #endif
+
+        /* Beige: processor n is local APIC n unless the board says
+           otherwise in its init (cpu_smp_set_apic_ids()). */
+        cpu_smp_set_apic_ids(NULL, 0);
 
         cpu_set();
         pc_speed_changed();
