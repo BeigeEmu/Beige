@@ -933,7 +933,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   message vector with interrupts off, hung at the splash on four). BeOS reaches its desktop on four in
   both modes; Windows 2000 Professional boots there but, licensed for two, starts two. Automation
   `regs <n>` / `apic <n>` read any processor's registers and IRR/ISR (a processor past the last answers
-  "no such processor"; until 2026-11-08 that reply was never sent and the client read the next one). Still two-only: MSR 2Ah's agent
+  "no such processor"; until 2026-11-07 that reply was never sent and the client read the next one). Still two-only: MSR 2Ah's agent
   ID (6-way boards need cluster bits).
 - Acer AcerAltos 19000Pro4, the "X3" board (2026-11-07, `acerx3` in `m_at_eisa_pci.c`; Phase 1 of the multi-CPU
   feasibility report; `MACHINE_QUAD`): four Pentium Pros on the 450GX with its auxiliary PB (bus 1), PCEB/ESC
