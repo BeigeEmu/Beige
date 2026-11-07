@@ -59,6 +59,7 @@ typedef int sock_t;
 #define HAVE_STDARG_H
 #include <beige/beige.h>
 #include "cpu.h"
+#include "cpu_smp.h"
 #include "x87_sf.h"
 #include "x87.h"
 #include "x87_ops_conv.h"
@@ -2423,6 +2424,42 @@ handle_request(char *line)
            a CPU's SMM where nothing on the board drives the pin (the 386EX's). */
         smi_raise();
         respond_ok_time();
+    } else if (!strcmp(argv[0], "regs") && (argc > 1)) {
+        /* Beige: "regs <n>": processor n's general registers, EIP, EFLAGS, CS,
+           CR0/CR2/CR3 and whether it is in SMM, from its saved state (an AP's
+           state while the machine is held). */
+        static const char *names[8] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
+        int                n        = atoi(argv[1]);
+        if ((n < 0) || (n >= cpu_smp_count)) {
+            respond_error("no such processor");
+            return;
+        }
+        const cpu_state_t *st = cpu_smp_state_of(n);
+        resp.len              = 0;
+        sb_printf(&resp, "{\"ok\":true,\"cpu\":%d", n);
+        for (int i = 0; i < 8; i++)
+            sb_printf(&resp, ",\"%s\":%u", names[i], st->regs[i].l);
+        sb_printf(&resp, ",\"eip\":%u,\"eflags\":%u,\"cs\":%u,\"cs_base\":%u,\"cr0\":%u,\"cr2\":%u,\"cr3\":%u,\"smm\":%d}",
+                  st->pc, ((uint32_t) st->eflags << 16) | st->flags, st->seg_cs.seg,
+                  st->seg_cs.base, st->CR0.l, st->_cr2, st->_cr3, !!st->_in_smm);
+    } else if (!strcmp(argv[0], "apic") && (argc == 2)) {
+        /* Beige: "apic <n>": local APIC n's IRR and ISR, vector 0 first,
+           as eight 32-bit words each. */
+        int n = atoi(argv[1]);
+        if ((n < 0) || (n >= cpu_smp_count)) {
+            respond_error("no such processor");
+            return;
+        }
+        const uint32_t *irr = cpu_lapic_irr_words_index(n);
+        const uint32_t *isr = cpu_lapic_isr_words_index(n);
+        resp.len            = 0;
+        sb_printf(&resp, "{\"ok\":true,\"cpu\":%d,\"irr\":\"", n);
+        for (int i = 0; i < 8; i++)
+            sb_printf(&resp, "%s%08x", i ? " " : "", irr[i]);
+        sb_printf(&resp, "\",\"isr\":\"");
+        for (int i = 0; i < 8; i++)
+            sb_printf(&resp, "%s%08x", i ? " " : "", isr[i]);
+        sb_printf(&resp, "\"}");
     } else if (!strcmp(argv[0], "regs")) {
         static const char *names[8] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
         resp.len                    = 0;

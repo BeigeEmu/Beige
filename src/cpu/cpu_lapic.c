@@ -1484,9 +1484,17 @@ cpu_lapic_eoi_index(uint8_t lapic_index, int *level)
    not available, the IAU will put 'retry' status on the bus" (Intel, US
    5,555,420); "the IRR and ISR registers can queue no more than two ...
    and will reject other interrupts" (IA SDM 10.8.4, P6 family and
-   Pentium). Counted over IRR and ISR in the vector's class. The IRR holds
-   one of each vector, so a vector already pending finds no slot either:
-   it is retried rather than merged and lost. */
+   Pentium). Counted over IRR and ISR in the vector's class. A vector
+   already pending is accepted and merged into its IRR bit, taking no
+   slot: "an in-service entry and a holding entry for each priority level.
+   To avoid losing interrupts, software should allocate no more than 2
+   interrupt vectors per priority" (Intel Architecture SDM 1997 Vol. 3,
+   7.4.4) -- a second one of the vector held is lost, not retried (the
+   Pentium 4's are "collapsed into the single bit in the IRR"). BeOS spins
+   with interrupts off, reading its inter-processor messages from memory,
+   and sends the same message vector again and again: refused, it kept
+   the sender's Delivery Status at Send Pending for ever on four
+   processors. */
 int
 cpu_lapic_slot_free_index(uint8_t lapic_index, uint8_t vector)
 {
@@ -1497,7 +1505,7 @@ cpu_lapic_slot_free_index(uint8_t lapic_index, uint8_t vector)
     if (lapic_index >= IOAPIC_STATE_MAX_LAPICS)
         return 1;
     if (cpu_lapic_irrs[lapic_index][vector >> 5] & (1u << (vector & 0x1f)))
-        return 0;
+        return 1;
     n = __builtin_popcount(cpu_lapic_irrs[lapic_index][cls >> 1] & mask) +
         __builtin_popcount(cpu_lapic_isrs[lapic_index][cls >> 1] & mask);
     return n < 2;

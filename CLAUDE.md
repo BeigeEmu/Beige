@@ -907,7 +907,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   stack. The P65UP5 C-P6ND with four Pentium Pro 200s runs Tiny Core on all four in turns and in the
   threaded modes. For every SMP board: a waiting x87 instruction frozen by a pending error (CR0.NE clear)
   ends its block and uses time (an AP's turn never ended), and the port F0h IGNNE# latch reaches every
-  processor whose FERR# is up. Still two-only: MSR 2Ah's agent ID (6-way boards need cluster bits).
+  processor whose FERR# is up. A fixed message whose vector is already pending in the target's IRR is
+  merged and accepted (`cpu_lapic_slot_free_index()`; it was retried for ever: BeOS R5, which polls its
+  message vector with interrupts off, hung at the splash on four). BeOS reaches its desktop on four in
+  both modes; Windows 2000 Professional boots there but, licensed for two, starts two. Automation
+  `regs <n>` / `apic <n>` read any processor's registers and IRR/ISR. Still two-only: MSR 2Ah's agent
+  ID (6-way boards need cluster bits).
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
   base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code
