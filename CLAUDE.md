@@ -931,8 +931,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   links 5-9, nibbles of 4ABh (7:4, 3:0), 4AFh (7:4, 3:0) and 4A9h (3:0) holding 8h-Fh for IRQ 3, 4, 9-12, 14,
   15 (`acerx3_asm`, on `pci_irqs[]` lines 5-9); the 264VT has none. The BIOS steers a device only once the
   EISA configuration (Acer ECU 3.02, `Driver ISOs`) gives it an IRQ. Tiny Core boots from the 7880's CD and
-  keeps all four busy, in turns and threaded (no lab option). Open: the second 7880, ECU text garbled in EGA
-  mode on the 264VT. Found on the way, for every SMP board:
+  keeps all four busy, in turns and threaded (no lab option). Both 7880s are modelled (bus 1, 0Bh/0Ch, links
+  8/9, each on a SCSI bus of its own), the 264VT reports no interrupt pin (`MACH64_FLAG_NO_INT` on
+  `mach64vt_onboard`: the BIOS stops at "IRQ Setting Error" for a device with a pin and no link), and the
+  board's IDE channel is `ide_isa_device`. Windows 2000 Advanced Server (rig `Work-Rigs\acer-x3\x3-w2kas`, the
+  converted Advanced Server disk with `aic78xx` set boot-start and a CDD entry for 9004:8078) boots from the
+  first 7880 and keeps four CPUs busy. From IDE its NTFS boot fails ("A disk read error occurred"): this BIOS's
+  INT 13h 41h reports only CX bit 2 (no extended reads), so the 16 GB volume's loader cannot be read past
+  8 GB. Open: ECU text garbled in EGA mode on the 264VT. Found on the way, for every SMP board:
   `mem_tlb_invalidate()` re-points the running processor's tables before emptying them (an AP INITing itself
   crashed Beige), and an SMI IPI wakes an AP waiting for a STARTUP, which goes back to waiting at RSM
   (`cpu_smp_smi_wake()`, `cpu_smp_smm_left()`: P6 BIOSes relocate APs' SMBASE that way; the board's SMI still
