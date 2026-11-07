@@ -984,7 +984,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   video on a card. ALR's board controller (PIC16C74) answers the BIOS's handshake at C10h/C11h (02 55 AA 01),
   105h reads 00h (`alr6x6_pic`). BIOSes ALR 5.10.13 (default), 5.10.11, Unisys HS6 5.16.11
   (`roms/machines/alr6x6`). POST finds "6 Processor(s) Installed" -- for that the P6 got Remote Read and
-  WBINVD a cost by cache use (`smp.md` 5d). Not yet: an ECU run (ECU 3.20 with `!ALRA441.CFG`), an OS.
+  WBINVD a cost by cache use (`smp.md` 5d). Configured with Phoenix Setup's defaults and ALR's ECU 3.20
+  (`Driver ISOs\ALR 6X6 EISA Configuration Utility 3.20 (ecu320).img`: the Acer ECU floppy's DOS with ALR's
+  CF.EXE, `!ALRA441.CFG`, `ALRA441.OVL`) POST is clean. Open: the BIOS does not install the on-board AIC-7880's
+  BIOS (uncompressed at file offset 10000h, seen at FFFD0000h), so nothing boots from SCSI, and it boots no CD
+  from IDE (A: then C:); the X3's Windows 2000 AS disk on IDE loads its kernel through INT 13h (this BIOS has
+  the extensions) and stops at INACCESSIBLE_BOOT_DEVICE (its boot driver is the SCSI one).
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
   base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code
