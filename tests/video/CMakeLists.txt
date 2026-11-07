@@ -40,7 +40,7 @@ if(BUILD_TESTING)
     )
     add_test(NAME Mach64.Accel COMMAND mach64_accel_tests)
 
-    add_executable(mach64_3d_tests vid_ati_mach64_3d_test.c)
+    add_executable(mach64_3d_tests vid_ati_mach64_3d_test.c mach64_3d_test_stubs.c)
     target_include_directories(mach64_3d_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_SOURCE_DIR}/src/cpu

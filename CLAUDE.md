@@ -28,7 +28,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   OUT2 gate bypass: i386EX, PCjr), 8673 (serial IRQ retarget), 8683 (CI downloads), 8685 (VM
   Manager background scans), 8688 (recompiler: more instructions compiled, block linking,
   `cpu_events`), 8690 (ATI 18800 = VGA Wonder 16), 8689 (Sidewinder pad) and 0d245c23e -- but for
-  8682 (AGP GART, not wanted) and Xeon3D's 8675-8677 (ported from here). 8688's block linking
+  8682 (AGP GART, not wanted) and Xeon3D's 8675-8677 (ported from here). 2026-11-07: 8737 (Mach64 trapezoid
+  edge fields; its doc file dropped), 8695 (VGA Wonder XL24's Bt481, built only with `XL24`/`DEV_BRANCH`) and
+  8772 (VGA Wonder XL/XL24 BIOS paging) the same way. The Mach64 3D test links Beige's Rage Pro calls through
+  `tests/video/mach64_3d_test_stubs.c`; its "signed/empty scissor" checks (54) fail against Beige's scissor
+  handling, as before 8737 (which took the total from 262 to 54). The Mach64 accel test does not build against
+  Beige's timing code (`mach64_timing_pll_clocks`, `TIMING_FIFO_DEPTH`). 8688's block linking
   (`codegen_backend_x86-64.c`) also misses while `cpu_stpclk` or `cpu_bus_hung` is set (Beige).
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
