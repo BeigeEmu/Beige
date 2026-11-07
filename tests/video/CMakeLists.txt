@@ -127,7 +127,7 @@ if(BUILD_TESTING)
         add_test(NAME NV4.Replay3D COMMAND nv4_3d_replay_tests)
     endif()
 
-    add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c)
+    add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c mach64_busmaster_test_stubs.c)
     target_include_directories(mach64_busmaster_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_SOURCE_DIR}/src/cpu
