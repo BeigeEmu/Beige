@@ -926,9 +926,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   messages: a POST-code log), two LM78s at 4A8h/4B0h (`lm78_isa_device`, base from params; with their busy
   bit up the BIOS halts at 78h), 4A1h-4A7h read 00h. POST runs to the end with "04 Processor(s) in System",
   builds its MP 1.4 table at FD800h (four CPUs, EISA 0/PCI 1, I/O APIC 15), the 7880 BIOS 1.26S2 finds a
-  bootable CD. Open: PCI interrupt routing (the BIOS never programs the ESC's PIRQs; the 7880 got IRQ 11 but
-  no route, so booting from it hangs), the ECU's save (Acer ECU 3.02, `Driver ISOs`) and the 264VT's IRQ,
-  the second 7880, ECU text garbled in EGA mode on the 264VT. Found on the way, for every SMP board:
+  bootable CD. PCI interrupts follow the BIOS's routing table (E000:9410h devices, 9500h links): bus-0 slots
+  1-4 (devices 04h-07h) on the ESC's PIRQ A-D, bus-1 slots 5-7 (devices 04h-06h) and the 7880s (0Bh, 0Ch) on
+  links 5-9, nibbles of 4ABh (7:4, 3:0), 4AFh (7:4, 3:0) and 4A9h (3:0) holding 8h-Fh for IRQ 3, 4, 9-12, 14,
+  15 (`acerx3_asm`, on `pci_irqs[]` lines 5-9); the 264VT has none. The BIOS steers a device only once the
+  EISA configuration (Acer ECU 3.02, `Driver ISOs`) gives it an IRQ. Tiny Core boots from the 7880's CD and
+  keeps all four busy, in turns and threaded (no lab option). Open: the second 7880, ECU text garbled in EGA
+  mode on the 264VT. Found on the way, for every SMP board:
   `mem_tlb_invalidate()` re-points the running processor's tables before emptying them (an AP INITing itself
   crashed Beige), and an SMI IPI wakes an AP waiting for a STARTUP, which goes back to waiting at RSM
   (`cpu_smp_smi_wake()`, `cpu_smp_smm_left()`: P6 BIOSes relocate APs' SMBASE that way; the board's SMI still
