@@ -19,6 +19,9 @@
 #define SCSI_AIC7XXX_H
 
 extern const device_t aic7880_pci_device;
+/* Beige: an on-board chip's BIOS read from 64 KiB of fn at offset, through its ROM BAR */
+extern void aic7xxx_set_board_rom(void *priv, const char *fn, uint32_t offset);
+extern void aic7xxx_onboard_seeprom_93c46(void);
 extern const device_t aha274x_device;
 extern const device_t aha2940_pci_device;
 extern const device_t aha2940u_pci_device;
