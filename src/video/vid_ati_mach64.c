@@ -4305,11 +4305,12 @@ mach64gtb_init(const device_t *info)
         ati_eeprom_load(&mach64->eeprom, original ? "mach64rage.nvr" : "mach64rage2.nvr", 1);
         rom_init(&mach64->bios_rom, original ? BIOS_ROMGT_PATH : BIOS_ROMRAGE2_PATH, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
     } else if (info->local & MACH64_FLAG_RAGEXL) {
-        /* Beige: the Rage XL card's BIOS, 36K (48h blocks by its PCI data
-           structure) in the 64K ROM BAR. */
+        /* The Rage XL card's BIOS in the 64K ROM BAR: the whole part is
+           there, and the system BIOS copies the image's own length (32K for
+           113-72301-101, 36K, 48h blocks, for 113-72307-100). */
         ati_eeprom_load(&mach64->eeprom, "mach64ragexl.nvr", 1);
         rom_init(&mach64->bios_rom, (char *) device_get_bios_file(info, device_get_config_bios("bios_ver"), 0),
-                 0xc0000, 0x9000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
+                 0xc0000, 0x10000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
         /* The add-in card's straps from the ROM: the chip reads ROM bytes
            4Ah-4Dh after the PCI reset, the subsystem vendor and ID, into
            CONFIG_STAT1. */
@@ -5136,12 +5137,21 @@ static const device_config_t mach64ragexl_config[] = {
         .name           = "bios_ver",
         .description    = "BIOS Revision",
         .type           = CONFIG_BIOS,
-        .default_string = "113_72307_100",
+        .default_string = "113_72301_101",
         .default_int    = 0,
         .file_filter    = NULL,
         .spinner        = { 0 },
         .selection      = { { 0 } },
         .bios           = {
+            {
+                .name          = "113-72301-101, SDRAM (2001/01/04, BK4.3.04/4.330)",
+                .internal_name = "113_72301_101",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 4,
+                .size          = 32768,
+                .files         = { BIOS_RAGEXL_72301_PATH, "" }
+            },
             {
                 .name          = "113-72307-100, SDRAM (2000/12/18, BK4.3.04/4.330)",
                 .internal_name = "113_72307_100",
