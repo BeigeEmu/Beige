@@ -932,7 +932,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   merged and accepted (`cpu_lapic_slot_free_index()`; it was retried for ever: BeOS R5, which polls its
   message vector with interrupts off, hung at the splash on four). BeOS reaches its desktop on four in
   both modes; Windows 2000 Professional boots there but, licensed for two, starts two. Automation
-  `regs <n>` / `apic <n>` read any processor's registers and IRR/ISR. Still two-only: MSR 2Ah's agent
+  `regs <n>` / `apic <n>` read any processor's registers and IRR/ISR (a processor past the last answers
+  "no such processor"; until 2026-11-08 that reply was never sent and the client read the next one). Still two-only: MSR 2Ah's agent
   ID (6-way boards need cluster bits).
 - Acer AcerAltos 19000Pro4, the "X3" board (2026-11-07, `acerx3` in `m_at_eisa_pci.c`; Phase 1 of the multi-CPU
   feasibility report; `MACHINE_QUAD`): four Pentium Pros on the 450GX with its auxiliary PB (bus 1), PCEB/ESC
@@ -995,7 +996,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   read every word two bits out of place, took "boot adapter 3" from bits 9:8 of word 17 and waited for ever
   after its banner on a command to an adapter that is not there. Tiny Core boots from the SCSI CD with six
   CPUs; the X3's Windows 2000 AS disk (rig `Work-Rigslr6x6lr-post`, SCSI 0:00) boots from SCSI.
-  IDE boots no CD (A: then C:).
+  IDE boots no CD (A: then C:). The on-board IDE stays two legacy channels: the chip (schematic "SONATA", bus 0
+  device 03h) is unidentified, and the BIOS only reads vendor ID 00h-01h there in its bus scan -- no
+  chip-specific code; its "Fast DMA"/"PCI Bus Master DMA" items are Phoenix's generic ones. All three BIOSes
+  POST with six processors and the SCSI BIOS. Tiny Core with six `yes` loops: all six at 100%, 0% idle, in
+  turns (20 emulated s in 57 s) and threaded at 80 or 160 us (13.7 s). Windows NT 4.0 Workstation (the
+  P65UP5's converted MPS disk on SCSI, rig `Work-Rigslr6x6lr-nt4`) boots the MPS HAL and runs its
+  licensed two; ALR's own NT HALs (`mphal.zip`, `beta2hal.zip`) are 1994 builds for NT 3.1/3.5 and its NT4
+  kit (`uptomp40`) installs the MPS HAL, so there is no ALR NT4 HAL to try.
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
   base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code
