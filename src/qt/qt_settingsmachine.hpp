@@ -60,9 +60,10 @@ private:
     int                  original_fixed_year = 0;
     bool                 years_offset_manipulated = false;
     bool                 fixed_year_manipulated = false;
-    /* Beige: the Processors combo took cpu_smp_requested once; after that
-       it keeps the dialog's own choice across machine and CPU changes. */
-    bool                 processorsShown = false;
+    /* Beige: the processor count asked for, kept apart from what the combo
+       shows: the combo is clamped to each board and processor the lists
+       pass through while they fill, which must not lower the choice. */
+    int                  processorsWanted = 0; /* 0: cpu_smp_requested */
 
     SettingsCompleter *  sc;
 };
