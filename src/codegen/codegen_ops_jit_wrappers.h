@@ -8,8 +8,10 @@
  * or may be eliminated entirely.
  *
  * Every static __inline function whose address is passed to uop_CALL_FUNC*
- * MUST have an noinline wrapper here.  The wrapper is what the JIT calls at
+ * MUST have an noinline wrapper.  The wrapper is what the JIT calls at
  * runtime — the real inline body is still available for normal C call sites.
+ * The wrappers are defined once, in codegen_ops_helpers.c, so a call uop can
+ * be recognized by its address.
  *
  * Include this header in each codegen_ops_*.c that needs one of the wrappers.
  * The including .c file MUST already include x86_flags.h before this header.
