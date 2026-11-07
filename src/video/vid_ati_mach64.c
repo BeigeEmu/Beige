@@ -233,6 +233,19 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x3c0:
         case 0x3c1:
+            /* The VGA palette address source also controls display blanking.
+               ATI's Windows 95 driver blanks through CRTC_DISPLAY_DIS before
+               a mode switch, then enables the display through ATTRX bit 5
+               (upstream PR 8704). */
+            if (!svga->attrff) {
+                uint32_t old_cntl = mach64->crtc_gen_cntl;
+
+                mach64->crtc_gen_cntl = (old_cntl & ~0x40u) | ((val & 0x20) ? 0 : 0x40);
+                if (mach64->crtc_gen_cntl != old_cntl) {
+                    svga_recalctimings(svga);
+                    svga->fullchange = svga->monitor->mon_changeframecount;
+                }
+            }
             /* ATI38 bits 0 and 1 write-protect the palette registers ATTR00-0F
                and the overscan register ATTR11. */
             if ((mach64->type == MACH64_GX) && svga->attrff &&
@@ -895,7 +908,7 @@ mach64_crtc_int_en(const mach64_t *mach64)
 {
     if (mach64->type == MACH64_GX)
         return 0x0000000a;
-    if ((mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2))
+    if ((mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2) || (mach64->type == MACH64_GT))
         return 0x0055000a;
     /* Beige: the Rage Pro's bus master end of list, BUSMASTER_EOL_INT_EN (24). */
     if (mach64->ragepro)
@@ -1625,7 +1638,7 @@ mach64_gtb_genena_out(UNUSED(uint16_t port), uint8_t val, void *priv)
 static int
 mach64_is_vt(const mach64_t *mach64)
 {
-    return (mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2);
+    return (mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2) || (mach64->type == MACH64_GT);
 }
 
 static uint8_t
@@ -1639,7 +1652,7 @@ mach64_ext_readb_reg(uint32_t addr, void *priv)
     if ((addr >= 0x000a0000) && (addr < 0x000bf800))
         ret = svga->mapping.read_b(addr, svga->mapping.priv);
     else if ((addr < 0x000a0000) || ((addr >= 0x000bf800) && (addr <= 0x000bffff)) || (addr >= 0x00100000)) {
-        if ((mach64->type == MACH64_GTB) && (addr & 0x400) && mach64_gtb_readb(mach64, addr, &ret))
+        if (((mach64->type == MACH64_GTB) || (mach64->gt3d && ((addr & 0x3ff) >= 0x100))) && (addr & 0x400) && mach64_gtb_readb(mach64, addr, &ret))
             return ret;
         if (mach64->ragepro && !(addr & 0x400)) {
             uint32_t dword;
@@ -4166,6 +4179,9 @@ mach64gtb_init(const device_t *info)
 {
     mach64_t *mach64 = mach64_common_init(info);
     svga_t   *svga   = &mach64->svga;
+    /* Upstream PR 8704: the original 3D Rage (GT-A2), and the Rage II add-in card. */
+    const int original = mach64->type == MACH64_GT;
+    const int rage2    = !!(info->local & MACH64_FLAG_RAGE2) && !(info->local & MACH64_FLAG_ONBOARD);
 
     svga->dac_hwcursor_draw = NULL;
 
@@ -4184,6 +4200,11 @@ mach64gtb_init(const device_t *info)
         mach64->pci_id         = 0x4754;
         mach64->config_chip_id = 0x9a004754;
     }
+    if (original) {
+        /* "GT" as well, ASIC ID 40h */
+        mach64->pci_id         = 0x4754;
+        mach64->config_chip_id = 0x40004754;
+    }
     if (info->local & MACH64_FLAG_RAGE2C) {
         /* Beige: the 3D Rage IIC (PCI PQFP), "GV". Midway TouchMaster II's
            kernel only attaches to this ID, and hard-codes the block I/O at D800h. */
@@ -4200,6 +4221,11 @@ mach64gtb_init(const device_t *info)
     mach64->dac_cntl                      = 1 << 16;      /*Internal 24-bit DAC*/
     mach64->config_stat0                  = 5 | (1 << 4); /* CFG_MEM_TYPE 5, SGRAM on the GT-B, and the CFG_VGA_EN strap */
     mach64->mem_cntl                      = 7;            /* MEM_SIZE, 4 bits from the VT-B on: 4 MB */
+    if (original || rage2) {
+        /* EDO DRAM. The GT encodes 2/4 MiB as 2/3; the GT-B counts 512 KiB units minus one. */
+        mach64->config_stat0 = 4 | (1 << 4);
+        mach64->mem_cntl     = original ? ((mach64->vram_size == 2) ? 2 : 3) : (mach64->vram_size * 2 - 1);
+    }
     if (info->local & MACH64_FLAG_RAGEPRO) {
         /* Beige: the 3D Rage Pro: the GT-B's 2D and 3D engines and
            front-end scaler with its own setup engine, second texture, bus
@@ -4266,8 +4292,11 @@ mach64gtb_init(const device_t *info)
 
     if (info->local & MACH64_FLAG_ONBOARD)
         /* On-board: the video BIOS is part of the system BIOS. */
-        ati_eeprom_load(&mach64->eeprom, (info->local & MACH64_FLAG_RAGEPRO) ? "mach64ragepro_onboard.nvr" : "mach64rage2p_onboard.nvr", 1);
-    else if (info->local & MACH64_FLAG_RAGEXL) {
+        ati_eeprom_load(&mach64->eeprom, (info->local & MACH64_FLAG_RAGEPRO) ? "mach64ragepro_onboard.nvr" : original ? "mach64rage_onboard.nvr" : "mach64rage2p_onboard.nvr", 1);
+    else if (original || rage2) {
+        ati_eeprom_load(&mach64->eeprom, original ? "mach64rage.nvr" : "mach64rage2.nvr", 1);
+        rom_init(&mach64->bios_rom, original ? BIOS_ROMGT_PATH : BIOS_ROMRAGE2_PATH, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+    } else if (info->local & MACH64_FLAG_RAGEXL) {
         /* Beige: the Rage XL card's BIOS, 36K (48h blocks by its PCI data
            structure) in the 64K ROM BAR. */
         ati_eeprom_load(&mach64->eeprom, "mach64ragexl.nvr", 1);
@@ -4396,6 +4425,18 @@ mach64vt_available(void)
     return rom_present(BIOS_ROMVT_PATH);
 }
 static int
+mach64gt_available(void)
+{
+    return rom_present(BIOS_ROMGT_PATH);
+}
+
+static int
+mach64rage2_available(void)
+{
+    return rom_present(BIOS_ROMRAGE2_PATH);
+}
+
+static int
 mach64gtb_available(void)
 {
     return rom_present(BIOS_ROMGTB_PATH);
@@ -4426,7 +4467,7 @@ mach64_close(void *priv)
     thread_close_mutex(mach64->dma.lock);
 #endif
 
-    if (mach64->type == MACH64_GTB) {
+    if (mach64->gt3d) {
         io_removehandler(0x0102, 0x0001, mach64_gtb_genvs_in, NULL, NULL, mach64_gtb_genvs_out, NULL, NULL, mach64);
         io_removehandler(0x46e8, 0x0001, mach64_gtb_genena_in, NULL, NULL, mach64_gtb_genena_out, NULL, NULL, mach64);
         mach64_3d_close(mach64->gt3d);
@@ -5302,6 +5343,48 @@ const device_t mach64vt2_device = {
     .speed_changed = mach64_speed_changed,
     .force_redraw  = mach64_force_redraw,
     .config        = mach64vt2_config
+};
+
+/* Upstream PR 8704 */
+const device_t mach64gt_device = {
+    .name          = "ATI 3D Rage",
+    .internal_name = "mach64_rage",
+    .flags         = DEVICE_PCI,
+    .local         = MACH64_GT,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = mach64gt_available,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64gtb_onboard_config
+};
+
+const device_t mach64gt_onboard_device = {
+    .name          = "ATI 3D Rage (On-Board)",
+    .internal_name = "mach64_rage_onboard",
+    .flags         = DEVICE_PCI,
+    .local         = MACH64_GT | MACH64_FLAG_ONBOARD,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64gtb_onboard_config
+};
+
+const device_t mach64rage2_device = {
+    .name          = "ATI 3D Rage II",
+    .internal_name = "mach64_rage2",
+    .flags         = DEVICE_PCI,
+    .local         = MACH64_GTB | MACH64_FLAG_RAGE2,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = mach64rage2_available,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64gtb_config
 };
 
 const device_t mach64gtb_device = {

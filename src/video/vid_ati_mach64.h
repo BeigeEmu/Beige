@@ -60,6 +60,8 @@
 #define BIOS_ROMCT_PATH               "roms/video/mach64/mach64-68b110b8cddfd546595673.bin"
 #define BIOS_ROMVT_PATH               "roms/video/mach64/mach64vt-660c60c135839345779942.bin"
 #define BIOS_ROMVT2_PATH              "roms/video/mach64/atimach64vt2pci.bin"
+#define BIOS_ROMGT_PATH               "roms/video/mach64/Champion-First GCP-001 (Mach64 GT) 113-34003-101.BIN" /* "ATI-264GT EDO BIOS": the original 3D Rage */
+#define BIOS_ROMRAGE2_PATH            "roms/video/mach64/3d_rage_ii.bin"
 #define BIOS_ROMGTB_PATH              "roms/video/mach64/ARS2D.bin"
 /* Beige: 3D Rage IIC PCI BIOSes (PCI ID 4756h), dumped from 27C512 EPROMs. */
 #define BIOS_RAGE2C_61801_PATH        "roms/video/mach64/rage2c_pci_113-61801-101.bin"
@@ -116,6 +118,7 @@ enum {
     MACH64_CT,
     MACH64_VT,
     MACH64_VT2,
+    MACH64_GT,  /* Original 3D Rage (GT-A2), VT-style overlay (upstream PR 8704) */
     MACH64_GTB, /* 3D Rage II+; before the VT3, whose GP_IO DDC it does not have */
     MACH64_VT3
 };
