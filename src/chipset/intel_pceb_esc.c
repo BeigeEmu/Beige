@@ -60,6 +60,7 @@
 #include <beige/port_92.h>
 #include <beige/eisa.h>
 #include <beige/esc.h>
+#include <beige/chipset.h>
 #include <beige/nvr.h>
 #include <beige/machine.h>
 #include <beige/plat_unused.h>
@@ -118,6 +119,10 @@ typedef struct esc_t {
     uint32_t      apic_sel;
     uint32_t      apic_id;
     uint32_t      apic_redir[16][2];
+    /* Beige: the full I/O APIC (ioapic_esc_device) a board with local APICs
+       hands over (esc_set_ioapic): APICBA and PAC then act on it, and the
+       register file above stays out of the way. */
+    void *ioapic;
 
     port_92_t *port_92;
 } esc_t;
@@ -580,11 +585,28 @@ esc_apic_writew(uint32_t addr, uint16_t val, void *priv)
 
 /* APICBASE moves the unit in 1 KB steps: bits 5:2 are address bits 15:12
    and, on the SB part, bits 1:0 are address bits 11:10. */
+/* PAC (70h): bit 1, SMIRC, puts SMI on the I/O APIC's input 0 in place of
+   INTR; bit 0, INTRC, holds INTR inactive (82374 data sheet 3.1.17). Only
+   with the full I/O APIC: the register file has nowhere to deliver. */
+static void
+esc_apic_pac(esc_t *dev)
+{
+    if (dev->ioapic == NULL)
+        return;
+    ioapic_set_pin0_smi(dev->ioapic, !!(dev->regs[0x70] & 0x02));
+    ioapic_set_intr_masked(dev->ioapic, !!(dev->regs[0x70] & 0x01));
+}
+
 static void
 esc_apic_remap(esc_t *dev)
 {
     uint32_t base = 0xfec00000 | (((uint32_t) (dev->regs[0x59] >> 2) & 0x0f) << 12) | (((uint32_t) dev->regs[0x59] & 0x03) << 10);
 
+    if (dev->ioapic != NULL) {
+        mem_mapping_disable(&dev->apic_mapping);
+        ioapic_set_mmio_base(dev->ioapic, base);
+        return;
+    }
     mem_mapping_set_addr(&dev->apic_mapping, base, 0x400);
     esc_log("ESC: I/O APIC at %08x\n", base);
 }
@@ -757,6 +779,19 @@ esc_cram_save(esc_t *dev)
 /* ------------------------------------------------------------------ */
 /* The board identifier                                               */
 /* ------------------------------------------------------------------ */
+
+/* Beige: a board whose processors have local APICs (the Acer X3) wires the
+   ESC's I/O APIC through the full core (ioapic_esc_device) and hands it
+   over here, as sio_a_set_ioapic() does for the 82379AB. */
+void
+esc_set_ioapic(void *ioapic)
+{
+    if (esc_inst == NULL)
+        return;
+    esc_inst->ioapic = ioapic;
+    esc_apic_remap(esc_inst);
+    esc_apic_pac(esc_inst);
+}
 
 void
 esc_set_embedded_id(const char *mfg, uint16_t product, uint8_t rev)
@@ -1052,6 +1087,7 @@ esc_conf_write(esc_t *dev, uint8_t index, uint8_t val)
 
         case 0x70: /* PAC, PCI/APIC control: INTR and SMI routing */
             dev->regs[0x70] = val & 0x03;
+            esc_apic_pac(dev);
             break;
 
         case 0x88: /* TSTC, test control */
@@ -1411,6 +1447,7 @@ esc_reset_hard(esc_t *dev)
 
     esc_apic_reset(dev);
     esc_apic_remap(dev);
+    esc_apic_pac(dev);
 
     eisa_reset();
 }

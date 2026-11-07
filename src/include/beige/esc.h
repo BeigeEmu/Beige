@@ -40,5 +40,7 @@ extern void esc_serr(void);
 extern void esc_set_embedded_id(const char *mfg, uint16_t product,
                                 uint8_t rev);
 extern void esc_set_board_id(const char *mfg, uint16_t product, uint8_t rev);
+/* Beige: the full I/O APIC (ioapic_esc_device) for a board with local APICs. */
+extern void esc_set_ioapic(void *ioapic);
 
 #endif /*EMU_ESC_H*/

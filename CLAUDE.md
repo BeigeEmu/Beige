@@ -913,6 +913,26 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   both modes; Windows 2000 Professional boots there but, licensed for two, starts two. Automation
   `regs <n>` / `apic <n>` read any processor's registers and IRR/ISR. Still two-only: MSR 2Ah's agent
   ID (6-way boards need cluster bits).
+- Acer AcerAltos 19000Pro4, the "X3" board (2026-11-07, `acerx3` in `m_at_eisa_pci.c`; Phase 1 of the multi-CPU
+  feasibility report; `MACHINE_QUAD`): four Pentium Pros on the 450GX with its auxiliary PB (bus 1), PCEB/ESC
+  (board ID ACR1D51) with the ESC's I/O APIC through the full core (`ioapic_esc_device`, `esc_set_ioapic()`:
+  APICBA/PAC act on it), on-board 264VT (`mach64vt_onboard`, its BIOS in the system flash), AIC-7880,
+  FDC37C935, Acer's own BIOS (R1B3 default, R1B1, R03A3; `roms/machines/acerx3`). Device numbers are the
+  BIOS's, which addresses them by number: PCEB 00h, 264VT 0Ch on bus 0; the 7880s 0Bh and 0Ch on bus 1
+  (one modelled). `acerx3_asm` (same file) is the server management the BIOS uses: 4A0h a latch whose bit 5
+  swaps the flash halves at E0000h-FFFFFh (the BIOS decompresses the video BIOS and copies the SCSI BIOS from
+  the lower half; the mapping needs its exec pointer and `MEM_MAPPING_ROMCS`), the front panel's LCD
+  microcontroller at 4B1h/4B7h (A0h text 00h, answered 06h; `BEIGE_ACERX3_LOG=1` logs its "Check Point XX"
+  messages: a POST-code log), two LM78s at 4A8h/4B0h (`lm78_isa_device`, base from params; with their busy
+  bit up the BIOS halts at 78h), 4A1h-4A7h read 00h. POST runs to the end with "04 Processor(s) in System",
+  builds its MP 1.4 table at FD800h (four CPUs, EISA 0/PCI 1, I/O APIC 15), the 7880 BIOS 1.26S2 finds a
+  bootable CD. Open: PCI interrupt routing (the BIOS never programs the ESC's PIRQs; the 7880 got IRQ 11 but
+  no route, so booting from it hangs), the ECU's save (Acer ECU 3.02, `Driver ISOs`) and the 264VT's IRQ,
+  the second 7880, ECU text garbled in EGA mode on the 264VT. Found on the way, for every SMP board:
+  `mem_tlb_invalidate()` re-points the running processor's tables before emptying them (an AP INITing itself
+  crashed Beige), and an SMI IPI wakes an AP waiting for a STARTUP, which goes back to waiting at RSM
+  (`cpu_smp_smi_wake()`, `cpu_smp_smm_left()`: P6 BIOSes relocate APs' SMBASE that way; the board's SMI still
+  passes a waiting AP by).
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
   base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code

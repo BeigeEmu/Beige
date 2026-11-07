@@ -981,6 +981,23 @@ const device_t lm78_device = {
     .config        = NULL
 };
 
+/* Beige: an LM78 on ISA alone, at the base the board passes as its params
+   (device_add_common() ORs them into local): the Acer X3's two, at 4A8h
+   and 4B0h. */
+const device_t lm78_isa_device = {
+    .name          = "National Semiconductor LM78 Hardware Monitor (ISA)",
+    .internal_name = "lm78_isa",
+    .flags         = DEVICE_ISA,
+    .local         = 0,
+    .init          = lm78_init,
+    .close         = lm78_close,
+    .reset         = lm78_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
 /*
    National Semiconductor LM78 on ISA and SMBus, AL440LX.
    Probably NOT the correct HWM, but it works!

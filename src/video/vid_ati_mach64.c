@@ -4110,7 +4110,9 @@ mach64vt_init(const device_t *info)
     mach64_vt_pll_reset(mach64);
 
     ati_eeprom_load(&mach64->eeprom, "mach64vt1.nvr", 1);
-    rom_init(&mach64->bios_rom, BIOS_ROMVT_PATH, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+    /* Beige: on a board, the system BIOS carries the video BIOS. */
+    if (!(info->local & MACH64_FLAG_ONBOARD))
+        rom_init(&mach64->bios_rom, BIOS_ROMVT_PATH, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
     mem_mapping_disable(&mach64->bios_rom.mapping);
 
     svga->vblank_start = mach64_vblank_start;
@@ -5265,6 +5267,22 @@ const device_t mach64vt_device = {
     .close         = mach64_close,
     .reset         = mach64_reset,
     .available     = mach64vt_available,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = NULL
+};
+
+/* Beige: the 264VT soldered to a board whose system BIOS holds its video
+   BIOS (the Acer X3). */
+const device_t mach64vt_onboard_device = {
+    .name          = "ATI Mach64VT (On-Board)",
+    .internal_name = "mach64vt_onboard",
+    .flags         = DEVICE_PCI,
+    .local         = MACH64_VT | MACH64_FLAG_ONBOARD,
+    .init          = mach64vt_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = NULL,
     .speed_changed = mach64_speed_changed,
     .force_redraw  = mach64_force_redraw,
     .config        = NULL

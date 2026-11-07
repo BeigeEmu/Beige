@@ -79,6 +79,9 @@ typedef struct cpu_smp_ctx_t {
     cpu_state_t state; /* all of the processor's own (MTTCG phase 4) */
 
     int run_state;
+    /* Woken from waiting for a STARTUP by an SMI (cpu_smp_smi_wake): RSM
+       puts it back to waiting (cpu_smp_smm_left). */
+    int smi_from_wait;
 } cpu_smp_ctx_t;
 
 int cpu_smp_count     = 1;
@@ -358,6 +361,44 @@ cpu_smp_smi_to(int n)
     cpu_smp_home(n)->_smi_line = 1;
 }
 
+/* An SMI IPI to an AP waiting for a STARTUP (after INIT): it leaves the
+   wait, enters SMM at its SMBASE, and RSM puts it back to waiting
+   (cpu_smp_smm_left). P6 BIOSes relocate each AP's SMBASE this way -- the
+   Acer X3's sends each one an SMI IPI straight after INIT and waits for its
+   handler's mark (POST checkpoint 75h). Only the IPI wakes it here: the
+   board's SMI still passes a waiting AP by (cpu_smp_smi_board). 1 when it
+   woke. */
+int
+cpu_smp_smi_wake(int n)
+{
+    if ((n <= 0) || (n >= cpu_smp_count) || (n == cpu_smp_current) ||
+        (cpu_smp_ctx[n].run_state != CPU_SMP_WAIT_SIPI))
+        return 0;
+
+    cpu_smp_park(n);
+    cpu_smp_ctx[n].smi_from_wait = 1;
+    cpu_smp_home(n)->_smi_line   = 1;
+    cpu_smp_ctx[n].run_state     = CPU_SMP_RUNNING;
+    cpu_smp_log("CPU: AP %i woken from waiting for a STARTUP by an SMI\n", n);
+    return 1;
+}
+
+/* RSM (leave_smm): an AP an SMI woke from waiting for a STARTUP waits again,
+   from the state RSM restored, and its turn ends there. */
+void
+cpu_smp_smm_left(void)
+{
+    const int n = cpu_smp_current;
+
+    if ((n <= 0) || (n >= cpu_smp_count) || !cpu_smp_ctx[n].smi_from_wait)
+        return;
+
+    cpu_smp_ctx[n].smi_from_wait = 0;
+    cpu_smp_ctx[n].run_state     = CPU_SMP_WAIT_SIPI;
+    cpu_block_end                = 1;
+    cycles                       = 0;
+}
+
 /* BEIGE_SMP_STATS: each processor's first SMM entries, and its SMBASE
    whenever it changes (the BIOS relocating it). */
 void
@@ -489,7 +530,8 @@ cpu_smp_ap_reset(int n, int hard)
 
     *s = cpu_smp_reset_ctx.state;
     cpu_smp_fix_copied(s, n); /* the reset state is the BSP's */
-    cpu_smp_ctx[n].run_state = CPU_SMP_WAIT_SIPI;
+    cpu_smp_ctx[n].run_state     = CPU_SMP_WAIT_SIPI;
+    cpu_smp_ctx[n].smi_from_wait = 0;
     mem_tlb_invalidate(n);
     if (!hard)
         s->_smbase = base;
@@ -588,7 +630,8 @@ cpu_smp_startup(int n, uint8_t vector)
     seg->seg     = (uint16_t) (vector << 8);
     seg->base    = (uint32_t) vector << 12;
     cpu_smp_home(n)->pc = 0;
-    c->run_state = CPU_SMP_RUNNING;
+    c->run_state     = CPU_SMP_RUNNING;
+    c->smi_from_wait = 0;
     always_log("CPU: processor %i started at %04X:0000\n", n, vector << 8);
 
     return 1;
