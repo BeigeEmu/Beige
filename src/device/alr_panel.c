@@ -37,6 +37,7 @@
 #include <beige/beige.h>
 #include <beige/device.h>
 #include <beige/mem.h>
+#include <beige/hdd.h>
 #include <beige/rom.h>
 #include <beige/timer.h>
 #include <beige/thread.h>
@@ -178,21 +179,141 @@ shm_bios_version(uint8_t *major, uint8_t *minor, uint8_t *sub)
     }
 }
 
-/* The reply to cmd[0] (cmd_len bytes with its parameters), as
-   [length][command][data...][checksum]. The layouts are the firmware's, read
-   from its parsers and checked by drawing its pages; the values are the
-   emulated machine's where it has them, and steady, healthy readings where
-   it has no sensors (no fan stops, no temperature climbs). */
-static void
-shm_reply(alr_panel_t *dev)
-{
-    uint8_t data[64];
-    int     n    = 0;
-    uint8_t sum  = 0;
-    int     cpus = cpu_smp_count;
+/* The server health monitor's answer to a command, the data alone (its
+   transports frame it: the panel's I2C with the command echoed first, the
+   host's C10h/C11h without). The commands are the ones LFLASH's symbols name,
+   in that order: 00h NoOp, 01h Identify, 02h GetStatic, 03h SetStatic, 04h
+   UpTime, 05h ProcData, 06h SysReset, 07h SysAlive, 08h SysVolts, 09h SysTemp,
+   0Ah SysFans, 0Bh SysSwitch, 0Ch SysActivity, 0Dh SysFault, 0Eh SysPower,
+   0Fh PassWR, 10h PassRD; 18h and 1Ah (memory) beyond them. The layouts are
+   the panel firmware's, read from its parsers and checked by drawing its
+   pages; the values are the emulated machine's where it has them, and steady,
+   healthy readings where it has no sensors (no fan stops, no temperature
+   climbs). Returns the data's length, or -1 for "not ready" (data the BIOS
+   has not given yet). */
+/* What the monitor has been told (it keeps it as the PIC would: until the
+   machine's power goes). SetStatic (03h) records, by their first byte -- the
+   BIOS's is 01h: PCB number (4 characters, '0','4','1','0'), revision, BIOS
+   version sub/minor/major, then each processor's CPUID signature (low,
+   high) --, and 19h, the BIOS's memory report (type, then 16-bit sizes in MB:
+   total and banks), which the panel reads back with 1Ah. */
+static struct {
+    uint8_t stat[4][32];
+    int     stat_len[4];
+    uint8_t mem[16];
+    int     mem_len;
+    uint8_t driver[3];
+} shm;
 
-    data[n++] = dev->cmd[0];
-    switch (dev->cmd[0]) {
+/* Activity, sampled every millisecond (panel_tick()): how long each of the
+   first four processors ran (not halted) since the last 0Ch, and whether a
+   hard disk was busy. */
+static struct {
+    uint32_t ran[4];
+    int      last_busy;
+    uint32_t hdd_seen;
+    int      hdd_busy;
+    uint32_t ms; /* since the machine started: UpTime */
+} act;
+
+void
+alr6x6_shm_reset(void)
+{
+    memset(&shm, 0, sizeof(shm));
+    memset(&act, 0, sizeof(act));
+}
+
+static void
+shm_sample_activity(void)
+{
+    uint32_t h = hdd_activity;
+
+    act.ms++;
+    for (int i = 0; (i < 4) && (i < cpu_smp_count); i++)
+        act.ran[i] += !!cpu_smp_not_halted(i);
+    if (h != act.hdd_seen) {
+        act.hdd_seen = h;
+        act.hdd_busy = 1;
+    }
+}
+
+int
+alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *data, int host)
+{
+    int n    = 0;
+    int cpus = cpu_smp_count;
+
+    switch (cmd) {
+        case 0x03: /* SetStatic: a record, by its first byte */
+            if ((nparams > 1) && (params[0] < 4)) {
+                int len = (nparams - 1 > 32) ? 32 : (nparams - 1);
+                memcpy(shm.stat[params[0]], &params[1], len);
+                shm.stat_len[params[0]] = len;
+            }
+            break;
+        case 0x0c: { /* activity: the busy processor (bits 1:0), a disk (bit 0) */
+            /* The panel marks one of processors 1-4 BUSY (bits 1:0): it takes
+               the next one that ran since the last time, in turn, so each
+               working processor is shown; the disk bit is any disk activity
+               since then. */
+            int pick = act.last_busy;
+
+            for (int k = 1; k <= 4; k++) {
+                int i = (act.last_busy + k) & 3;
+
+                if ((i < cpu_smp_count) && (act.ran[i] > 10)) {
+                    pick = i;
+                    break;
+                }
+            }
+            act.last_busy = pick;
+            memset(act.ran, 0, sizeof(act.ran));
+            data[n++] = pick;
+            data[n++] = act.hdd_busy;
+            act.hdd_busy = 0;
+            break;
+        }
+        case 0x04: { /* UpTime: 32 bits (taken as seconds since the machine started) */
+            uint32_t up = act.ms / 1000;
+
+            data[n++] = up & 0xff;
+            data[n++] = (up >> 8) & 0xff;
+            data[n++] = (up >> 16) & 0xff;
+            data[n++] = (up >> 24) & 0xff;
+            break;
+        }
+        case 0x07: /* SysAlive: one byte */
+            data[n++] = 0;
+            break;
+        case 0x17: /* GetDriver: three bytes (what SetDriver, 16h, stored) */
+            data[n++] = shm.driver[0];
+            data[n++] = shm.driver[1];
+            data[n++] = shm.driver[2];
+            break;
+        case 0x16: /* SetDriver */
+            for (int i = 0; (i < 3) && (i < nparams); i++)
+                shm.driver[i] = params[i];
+            break;
+        case 0x18: /* SysActivity2: 17 bytes, layout unknown */
+            if (host) {
+                memset(data, 0, 17);
+                n = 17;
+            }
+            break;
+        case 0x19: /* the BIOS's memory report */
+            shm.mem_len = (nparams > 16) ? 16 : nparams;
+            memcpy(shm.mem, params, shm.mem_len);
+            break;
+        case 0x00: /* NoOp: what the BIOS's handshake looks for */
+            data[n++] = 0x55;
+            data[n++] = 0xaa;
+            break;
+        case 0x01: /* Identify: LFLASH finds the devices answering this */
+            data[n++] = 0xef;
+            data[n++] = 0xbe;
+            data[n++] = 0xad;
+            data[n++] = 0xde;
+            break;
         case 0x02: { /* static information */
             uint8_t major;
             uint8_t minor;
@@ -204,14 +325,20 @@ shm_reply(alr_panel_t *dev)
             data[n++] = 9;    /* its date: day, month, year */
             data[n++] = 11;
             data[n++] = 98;
-            data[n++] = '0';  /* PCB number, shown last byte first: "0140" */
-            data[n++] = '4';
-            data[n++] = '1';
-            data[n++] = '0';
-            data[n++] = 2;    /* PCB revision C */
-            data[n++] = sub;  /* system BIOS version */
-            data[n++] = minor;
-            data[n++] = major;
+            if (shm.stat_len[1] >= 8) {
+                /* what the BIOS told the monitor at POST */
+                memcpy(&data[n], shm.stat[1], 8);
+                n += 8;
+            } else {
+                data[n++] = '0'; /* PCB number, shown last byte first: "0140" */
+                data[n++] = '4';
+                data[n++] = '1';
+                data[n++] = '0';
+                data[n++] = 2;   /* PCB revision C */
+                data[n++] = sub; /* system BIOS version */
+                data[n++] = minor;
+                data[n++] = major;
+            }
             data[n++] = 1;    /* ID */
             data[n++] = cpus; /* processors */
             data[n++] = 6;    /* voltages */
@@ -242,6 +369,8 @@ shm_reply(alr_panel_t *dev)
                 hi[i]    = high ? raw_volts_high(v[i] * 1.1) : raw_volts_low(v[i] * 1.1);
             }
             n += sensor_block(&data[n], 6, val, lo, hi);
+            if (host)
+                n = 18; /* the host's SHM_SysVolts: presence bits and 16 values, no limits */
             break;
         }
         case 0x09: { /* temperatures: ambient, three remote */
@@ -254,6 +383,8 @@ shm_reply(alr_panel_t *dev)
                 hi[i]  = raw_temp(55);
             }
             n += sensor_block(&data[n], 4, val, lo, hi);
+            if (host)
+                n = 18;
             break;
         }
         case 0x0a: { /* fans: SYS1-SYS4 */
@@ -265,6 +396,8 @@ shm_reply(alr_panel_t *dev)
                 hi[i]  = raw_rpm(15000);
             }
             n += sensor_block(&data[n], 4, val, lo, hi);
+            if (host)
+                n = 18;
             break;
         }
         case 0x0b: /* switches: present bits, then closed bits */
@@ -277,27 +410,43 @@ shm_reply(alr_panel_t *dev)
             data[n++] = 0x02;
             data[n++] = 0x00;
             break;
-        case 0x1a: { /* memory: type/interleave, then sizes in MB (total, banks) */
-            uint32_t mb = mem_size >> 10;
-
-            data[n++] = 0x04; /* SIMM, 1:1 */
-            data[n++] = mb & 0xff;
-            data[n++] = (mb >> 8) & 0xff;
-            data[n++] = mb & 0xff; /* bank 0: all of it */
-            data[n++] = (mb >> 8) & 0xff;
-            for (int i = 0; i < 6; i++)
-                data[n++] = 0;
+        case 0x1a: /* memory: the BIOS's report (type, then 16-bit MB sizes) */
+            /* Not known until POST has sent it: the panel, which asks once
+               at power-on, gets "not ready" and asks again until it is. */
+            if (!shm.mem_len)
+                return -1;
+            /* as the BIOS gave it (the panel takes 10 bytes) */
+            n = (shm.mem_len > 10) ? 10 : shm.mem_len;
+            memcpy(data, shm.mem, n);
             break;
-        }
         default: /* an empty, valid answer */
             break;
     }
+    return n;
+}
+
+/* The panel's I2C reply: [length][command][data...][sum of length..data]. */
+static void
+shm_reply(alr_panel_t *dev)
+{
+    uint8_t data[72];
+    int     n   = 0;
+    int     m;
+    int     nak = 0;
+    uint8_t sum = 0;
+
+    data[n++] = dev->cmd[0];
+    m = alr6x6_shm_payload(dev->cmd[0], &dev->cmd[1], dev->cmd_len - 1, &data[n], 0);
+    if (m < 0)
+        nak = 1; /* not ready: a reply the panel refuses, so it asks again */
+    else
+        n += m;
 
     dev->reply[0] = n;
     memcpy(&dev->reply[1], data, n);
     for (int i = 0; i <= n; i++)
         sum += dev->reply[i];
-    dev->reply[n + 1] = sum;
+    dev->reply[n + 1] = sum + nak;
     dev->reply_len    = n + 2;
     dev->reply_pos    = 0;
     alr_panel_log("ALR panel: SHM command %02X (%d bytes)\n", dev->cmd[0], dev->cmd_len);
@@ -515,6 +664,7 @@ panel_tick(void *priv)
     alr_panel_t *dev = (alr_panel_t *) priv;
 
     panel_script(dev);
+    shm_sample_activity();
     memcpy(dev->touch, ui_touch, sizeof(dev->touch));
     mcs51_run(&dev->cpu, (PANEL_CLOCK_HZ / 12) / (1000000 / PANEL_TICK_US));
     if (!(++dev->tick % 20)) /* 50 times a second */

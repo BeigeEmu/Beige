@@ -39,6 +39,11 @@
 
 hard_disk_t hdd[HDD_SLOTS];
 
+/* Beige: bumped each time a hard disk's status bar light goes on (every UI's
+   ui_sb_update_icon()), for devices that show disk activity themselves (the
+   ALR 6X6's front panel). */
+volatile uint32_t hdd_activity;
+
 int
 hdd_init(void)
 {

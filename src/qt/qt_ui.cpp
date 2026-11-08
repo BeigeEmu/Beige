@@ -547,6 +547,8 @@ ui_sb_update_icon(int tag, int active)
             break;
         case SB_HDD:
             machine_status.hdd[item].active = active > 0 ? true : false;
+            if (active > 0)
+                hdd_activity = hdd_activity + 1; /* Beige: see hdd.c */
             break;
         case SB_NETWORK:
             machine_status.net[item].active = active > 0 ? true : false;

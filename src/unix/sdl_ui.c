@@ -142,6 +142,8 @@ ui_sb_update_icon_state(int tag, int state)
 void
 ui_sb_update_icon(int tag, int active)
 {
+    if (((tag & 0xfffffff0) == SB_HDD) && (active > 0))
+        hdd_activity++; /* Beige: see hdd.c */
     osd_ui_sb_update_icon(tag, active);
 }
 

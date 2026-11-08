@@ -339,6 +339,17 @@ cpu_smp_state(int n)
     return cpu_smp_ctx[n].run_state;
 }
 
+/* Beige: whether processor n (the BSP too) is running rather than halted,
+   for displays of processor activity (the ALR 6X6's front panel). Read
+   without a lock: a moment's staleness does not matter there. */
+int
+cpu_smp_not_halted(int n)
+{
+    if ((n < 0) || (n >= cpu_smp_count))
+        return 0;
+    return !cpu_smp_home(n)->_events.halted;
+}
+
 /* Whether AP n, switched out, stopped in HLT with no SMI or INIT waiting:
    its turn would only run HLT again unless its local APIC has an interrupt
    for it (the caller asks that). */
