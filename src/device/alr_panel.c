@@ -7,11 +7,13 @@
  *        in Info\Multi-CPU Boards\ALR 6X6 front panel\.
  *
  *        The panel's own bus:
- *          0000h-1FFFh  8 KB SRAM
- *          6000h-6FFFh  the bitmap the firmware draws in
- *          7000h-7FFFh  the LCD: 256 x 128, 1 bit a pixel, 32 bytes a row,
- *                       MSB leftmost; mounted turned 90 degrees, so the
- *                       screen is 128 wide and 256 tall
+ *          0000h-7FFFh  32 KB SRAM; its top 16 KB are four screen pages
+ *                       (4000h, 5000h, 6000h, 7000h), P3 bits 1:0 choosing
+ *                       the one the LCD shows: 256 x 128, 1 bit a pixel, 32
+ *                       bytes a row, MSB leftmost; mounted turned 90 degrees,
+ *                       so the screen is 128 wide and 256 tall. The firmware
+ *                       keeps the main menu in 6000h, draws the other pages
+ *                       in 5000h and a button's press highlight in 7000h
  *          8000h-FFFFh  the flash, banked by P1 bits 5:3 (writes ignored:
  *                       the firmware runs from the ROM image)
  *          F000h        with P3.4 low: the touch matrix, the row on P1
@@ -39,8 +41,11 @@
 #include <beige/timer.h>
 #include <beige/thread.h>
 #include <beige/plat_unused.h>
+#include <beige/ini.h>
+#include <beige/config.h>
 #include <beige/mcs51.h>
 #include <beige/alr_panel.h>
+#include "cpu_smp.h"
 
 #ifdef ENABLE_ALR_PANEL_LOG
 int alr_panel_do_log = ENABLE_ALR_PANEL_LOG;
@@ -75,8 +80,7 @@ alr_panel_log(const char *fmt, ...)
 typedef struct alr_panel_t {
     mcs51_t cpu;
     uint8_t rom[0x8000];
-    uint8_t ram[0x2000];
-    uint8_t vram[0x2000]; /* 6000h-7FFFh */
+    uint8_t ram[0x8000];
     uint8_t touch[8];     /* per row: the columns read, 0 = touched */
 
     /* SIO1 */
@@ -85,12 +89,13 @@ typedef struct alr_panel_t {
     int      i2c_read;
     uint8_t  cmd[16];
     int      cmd_len;
-    uint8_t  reply[40];
+    uint8_t  reply[72];
     int      reply_len;
     int      reply_pos;
 
     pc_timer_t timer;
     uint32_t   tick;
+    uint32_t   shot_ms;
 
     mutex_t *lock;
     uint8_t  front[ALR_PANEL_W * ALR_PANEL_H];
@@ -102,17 +107,191 @@ static uint8_t      ui_touch[8] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x
 
 /* ---- the health monitor's side of the conversation --------------------- */
 
+/* The firmware's scales, from rendering its pages with known raw values. */
+static uint8_t
+raw_clamp(double v)
+{
+    return (v < 0.0) ? 0 : ((v > 255.0) ? 255 : (uint8_t) (v + 0.5));
+}
+
+static uint8_t
+raw_volts_low(double v) /* the 3.3 V and 5 V rails, either sign: 0.029 V a step */
+{
+    return raw_clamp(((v < 0) ? -v : v) / 0.029);
+}
+
+static uint8_t
+raw_volts_high(double v) /* the 12 V rails: 0.0585 V a step */
+{
+    return raw_clamp(((v < 0) ? -v : v) / 0.0585);
+}
+
+/* The firmware shows these two truncated: half a step more reads as meant. */
+static uint8_t
+raw_volts_cpu(double v) /* a processor's core: 5/256 V a step */
+{
+    return raw_clamp((v + 0.05) * 256.0 / 5.0);
+}
+
+static uint8_t
+raw_temp(double c) /* degrees C = 0.54 raw - 17, about */
+{
+    return raw_clamp((c + 0.5 + 17.0) / 0.54);
+}
+
+static uint8_t
+raw_rpm(int rpm) /* 60 RPM a step */
+{
+    return raw_clamp(rpm / 60.0);
+}
+
+/* A sensor block (08h volts, 09h temperatures, 0Ah fans): presence bits for
+   sixteen sensors, the present ones' values packed from byte 2, their low
+   limits from 14h and high limits from 24h (outside them: an alarm). */
+static int
+sensor_block(uint8_t *d, int n, const uint8_t *val, const uint8_t *lo, const uint8_t *hi)
+{
+    memset(d, 0, 0x34);
+    for (int i = 0; i < n; i++) {
+        d[i >> 3] |= 1 << (i & 7);
+        d[2 + i]    = val[i];
+        d[0x14 + i] = lo[i];
+        d[0x24 + i] = hi[i];
+    }
+    return 0x34;
+}
+
+/* The system BIOS the machine runs, as the static information reports it. */
+static void
+shm_bios_version(uint8_t *major, uint8_t *minor, uint8_t *sub)
+{
+    const char *bios = config_get_string("ALR Revolution 6X6", "bios", "alr51013");
+
+    *major = 5;
+    *minor = 10;
+    *sub   = 13;
+    if (!strcmp(bios, "alr51011"))
+        *sub = 11;
+    else if (!strcmp(bios, "hs651611")) {
+        *minor = 16;
+        *sub   = 11;
+    }
+}
+
 /* The reply to cmd[0] (cmd_len bytes with its parameters), as
-   [length][command][data...][checksum]. The data each command carries is
-   still being worked out; an echo alone is a valid, empty answer. */
+   [length][command][data...][checksum]. The layouts are the firmware's, read
+   from its parsers and checked by drawing its pages; the values are the
+   emulated machine's where it has them, and steady, healthy readings where
+   it has no sensors (no fan stops, no temperature climbs). */
 static void
 shm_reply(alr_panel_t *dev)
 {
-    uint8_t data[32];
-    int     n   = 0;
-    uint8_t sum = 0;
+    uint8_t data[64];
+    int     n    = 0;
+    uint8_t sum  = 0;
+    int     cpus = cpu_smp_count;
 
     data[n++] = dev->cmd[0];
+    switch (dev->cmd[0]) {
+        case 0x02: { /* static information */
+            uint8_t major;
+            uint8_t minor;
+            uint8_t sub;
+
+            shm_bios_version(&major, &minor, &sub);
+            data[n++] = 0;    /* InforManager version, minor */
+            data[n++] = 2;    /* ... major */
+            data[n++] = 9;    /* its date: day, month, year */
+            data[n++] = 11;
+            data[n++] = 98;
+            data[n++] = '0';  /* PCB number, shown last byte first: "0140" */
+            data[n++] = '4';
+            data[n++] = '1';
+            data[n++] = '0';
+            data[n++] = 2;    /* PCB revision C */
+            data[n++] = sub;  /* system BIOS version */
+            data[n++] = minor;
+            data[n++] = major;
+            data[n++] = 1;    /* ID */
+            data[n++] = cpus; /* processors */
+            data[n++] = 6;    /* voltages */
+            data[n++] = 4;    /* temperatures */
+            data[n++] = 4;    /* fans */
+            data[n++] = 1;    /* switches */
+            data[n++] = 0;    /* faults */
+            break;
+        }
+        case 0x05: /* processors: 6 bytes each */
+            for (int i = 0; (i < cpus) && (i < 8); i++) {
+                data[n++] = raw_temp(38 + i);      /* temperature */
+                data[n++] = raw_volts_cpu(3.30);   /* core voltage */
+                data[n++] = 0x80;                  /* present, no alarm */
+                data[n++] = raw_rpm(3000 + 60 * i); /* its fan */
+                data[n++] = 0;
+                data[n++] = 0;
+            }
+            break;
+        case 0x08: { /* voltages: +3.3, +5, -5, +12, -12, peripheral +5 */
+            static const double v[6] = { 3.3, 5.0, -5.0, 12.0, -12.0, 5.0 };
+            uint8_t             val[6], lo[6], hi[6];
+
+            for (int i = 0; i < 6; i++) {
+                int high = (i == 3) || (i == 4);
+                val[i]   = high ? raw_volts_high(v[i]) : raw_volts_low(v[i]);
+                lo[i]    = high ? raw_volts_high(v[i] * 0.9) : raw_volts_low(v[i] * 0.9);
+                hi[i]    = high ? raw_volts_high(v[i] * 1.1) : raw_volts_low(v[i] * 1.1);
+            }
+            n += sensor_block(&data[n], 6, val, lo, hi);
+            break;
+        }
+        case 0x09: { /* temperatures: ambient, three remote */
+            static const double t[4] = { 26, 31, 33, 35 };
+            uint8_t             val[4], lo[4], hi[4];
+
+            for (int i = 0; i < 4; i++) {
+                val[i] = raw_temp(t[i]);
+                lo[i]  = raw_temp(0);
+                hi[i]  = raw_temp(55);
+            }
+            n += sensor_block(&data[n], 4, val, lo, hi);
+            break;
+        }
+        case 0x0a: { /* fans: SYS1-SYS4 */
+            uint8_t val[4], lo[4], hi[4];
+
+            for (int i = 0; i < 4; i++) {
+                val[i] = raw_rpm(4800 + 60 * i);
+                lo[i]  = raw_rpm(2000);
+                hi[i]  = raw_rpm(15000);
+            }
+            n += sensor_block(&data[n], 4, val, lo, hi);
+            break;
+        }
+        case 0x0b: /* switches: present bits, then closed bits */
+            data[n++] = 0x01;
+            data[n++] = 0x00;
+            data[n++] = 0x01;
+            data[n++] = 0x00;
+            break;
+        case 0x0d: /* presence: bits 1-2 the memory boards; then their alarms */
+            data[n++] = 0x02;
+            data[n++] = 0x00;
+            break;
+        case 0x1a: { /* memory: type/interleave, then sizes in MB (total, banks) */
+            uint32_t mb = mem_size >> 10;
+
+            data[n++] = 0x04; /* SIMM, 1:1 */
+            data[n++] = mb & 0xff;
+            data[n++] = (mb >> 8) & 0xff;
+            data[n++] = mb & 0xff; /* bank 0: all of it */
+            data[n++] = (mb >> 8) & 0xff;
+            for (int i = 0; i < 6; i++)
+                data[n++] = 0;
+            break;
+        }
+        default: /* an empty, valid answer */
+            break;
+    }
 
     dev->reply[0] = n;
     memcpy(&dev->reply[1], data, n);
@@ -238,10 +417,8 @@ panel_xread(void *priv, uint16_t addr)
 {
     alr_panel_t *dev = (alr_panel_t *) priv;
 
-    if (addr < 0x2000)
+    if (addr < 0x8000)
         return dev->ram[addr];
-    if ((addr >= 0x6000) && (addr < 0x8000))
-        return dev->vram[addr - 0x6000];
     if ((addr == 0xf000) && !(dev->cpu.sfr[MCS51_SFR_P3] & 0x10))
         return dev->touch[dev->cpu.sfr[MCS51_SFR_P1] & 7];
     if (addr >= 0x8000)
@@ -254,10 +431,8 @@ panel_xwrite(void *priv, uint16_t addr, uint8_t val)
 {
     alr_panel_t *dev = (alr_panel_t *) priv;
 
-    if (addr < 0x2000)
+    if (addr < 0x8000)
         dev->ram[addr] = val;
-    else if ((addr >= 0x6000) && (addr < 0x8000))
-        dev->vram[addr - 0x6000] = val;
 }
 
 /* ---- running it -------------------------------------------------------- */
@@ -266,7 +441,7 @@ static void
 panel_publish(alr_panel_t *dev)
 {
     static uint8_t img[ALR_PANEL_W * ALR_PANEL_H];
-    const uint8_t *lcd = &dev->vram[0x1000];
+    const uint8_t *lcd = &dev->ram[0x4000 + 0x1000 * (dev->cpu.sfr[MCS51_SFR_P3] & 3)];
 
     /* The LCD's row y (0-127) and column x (0-255) as mounted: turned
        clockwise, so screen column 127 - y, screen row x. */
@@ -275,14 +450,19 @@ panel_publish(alr_panel_t *dev)
             img[x * ALR_PANEL_W + (127 - y)] = (lcd[y * 32 + (x >> 3)] >> (7 - (x & 7))) & 1;
 
     thread_wait_mutex(dev->lock);
-    if (memcmp(dev->front, img, sizeof(img))) {
+    if (dev->shot_ms || memcmp(dev->front, img, sizeof(img))) {
         const char *dump = getenv("BEIGE_ALR_PANEL_DUMP");
 
         memcpy(dev->front, img, sizeof(img));
         dev->front_gen++;
-        /* For scripted tests: each new screen as a PGM image (lit = white). */
+        /* For scripted tests: each new screen as a PGM image (lit = white);
+           a %d in the name is the screen's number, to keep every one. */
         if (dump && *dump) {
-            FILE *f = fopen(dump, "wb");
+            char  fn[1024];
+            FILE *f;
+
+            snprintf(fn, sizeof(fn), dump, dev->shot_ms ? (int) dev->shot_ms : (int) dev->front_gen);
+            f = fopen(fn, "wb");
             if (f) {
                 fprintf(f, "P5 %d %d 255\n", ALR_PANEL_W, ALR_PANEL_H);
                 for (int i = 0; i < (int) sizeof(img); i++)
@@ -294,11 +474,47 @@ panel_publish(alr_panel_t *dev)
     thread_release_mutex(dev->lock);
 }
 
+static void panel_publish(alr_panel_t *dev);
+
+/* For scripted tests: BEIGE_ALR_PANEL_SCRIPT="ms,x,y;ms,s;..." touches the
+   screen at x, y for 300 ms from each time (ms of the panel's running), and
+   "ms,s" writes the screen then to BEIGE_ALR_PANEL_DUMP with %d = ms. */
+static void
+panel_script(alr_panel_t *dev)
+{
+    const char *p  = getenv("BEIGE_ALR_PANEL_SCRIPT");
+    uint32_t    ms = dev->tick; /* one tick a millisecond */
+
+    while (p && *p) {
+        unsigned t;
+        int      x;
+        int      y;
+        char     c;
+
+        if (sscanf(p, "%u,%c", &t, &c) == 2 && (c == 's')) {
+            if (ms == t) {
+                dev->shot_ms = t;
+                panel_publish(dev);
+                dev->shot_ms = 0;
+            }
+        } else if (sscanf(p, "%u,%d,%d", &t, &x, &y) != 3)
+            return;
+        else if (ms == t)
+            alr_panel_touch(x, y, 1);
+        else if (ms == t + 300)
+            alr_panel_touch(0, 0, 0);
+        p = strchr(p, ';');
+        if (p)
+            p++;
+    }
+}
+
 static void
 panel_tick(void *priv)
 {
     alr_panel_t *dev = (alr_panel_t *) priv;
 
+    panel_script(dev);
     memcpy(dev->touch, ui_touch, sizeof(dev->touch));
     mcs51_run(&dev->cpu, (PANEL_CLOCK_HZ / 12) / (1000000 / PANEL_TICK_US));
     if (!(++dev->tick % 20)) /* 50 times a second */
