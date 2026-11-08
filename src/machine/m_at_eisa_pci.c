@@ -1050,6 +1050,10 @@ machine_at_alr6x6_init(const machine_t *model)
     pci_register_slot(0x1a, PCI_CARD_NORTHBRIDGE_SEC, 0, 0, 0, 0);
     /* The PCEB: its device number is not known yet (a free one). */
     pci_register_slot(0x02, PCI_CARD_SOUTHBRIDGE,     0, 0, 0, 0);
+    /* The on-board IDE, a Winbond W83769F (U58, "SONATA" on the schematic;
+       read off a photo of the board), at the device the routing table
+       gives it, with no link: its channels use IRQ14/15 themselves. */
+    pci_register_slot(0x03, PCI_CARD_IDE,             0, 0, 0, 0);
     /* The BIOS's routing table (main module FA2Eh): primary slots 1-4 at
        devices 0Fh-0Ch, INTA on PIRQ0-3 rotating; the same on bus 1. */
     pci_register_slot(0x0f, PCI_CARD_NORMAL,          1, 2, 3, 4); /* Primary slot 1 */
@@ -1077,9 +1081,9 @@ machine_at_alr6x6_init(const machine_t *model)
     /* The PC87306 has the FDC, the UARTs, the parallel port, the keyboard
        controller and the RTC; its index/data pair at 398h. */
     device_add_params(&pc87306_device, (void *) (uintptr_t) (PCX730X_PHOENIX_42I | PCX730X_398 | PCX730X_BASE_STRAP));
-    /* The PCI IDE ("SONATA", bus 0 device 03h, IRQ14/15): which chip is not
-       known; its two channels at the legacy addresses for now. */
-    device_add(&ide_isa_2ch_device);
+    /* The PCI IDE: the W83769F, bus 0 device 03h, both channels at the
+       legacy addresses on IRQ14/15. */
+    device_add(machine_get_ide_device(machine));
 
     /* The AIC-7880 reads its BIOS, through its expansion ROM BAR, from the
        system flash at 10000h, where the image holds it uncompressed: the
