@@ -1076,6 +1076,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (00h, bit 7 an error). Identify answers 05h 01h EFh BEh ADh DEh (the canned reply at 0C10h); 0Fh/10h read and
   write its memory (LFLASH's reflash). InforManager only probes it: Inforsrv's device list skips 18h-1Fh.
   `BEIGE_ALR_SHM_LOG=1` (2: every byte) logs the mailbox.
+- Automation `machine <internal name> <CPU family internal name> <speed index> <processors>` (2026-11-08):
+  what Settings > Machine does on OK (the values into the running globals, then `pc_reset_hard()`), to test a
+  machine change while running. Checked: the 6X6 with six processors in threads mode 4, switched in POST to
+  the P/I-P65UP5 (C-PKND) with two Pentium II 233s, restarts with two and POSTs normally.
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
   base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code

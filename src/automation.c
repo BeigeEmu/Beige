@@ -2618,6 +2618,24 @@ handle_request(char *line)
     } else if (!strcmp(argv[0], "reset") && (argc == 2) && !strcmp(argv[1], "hard")) {
         pc_reset_hard();
         respond_ok_time();
+    } else if (!strcmp(argv[0], "machine") && (argc == 5)) {
+        /* machine <internal name> <CPU family internal name> <speed index> <processors>:
+           what Settings > Machine does when OK is pressed (the new values
+           into the running globals, then a hard reset), for tests of a
+           machine change while running. */
+        int           m = machine_get_machine_from_internal_name(argv[1]);
+        cpu_family_t *f = cpu_get_family(argv[2]);
+
+        if ((m < 0) || !f) {
+            respond_error("no such machine or CPU family");
+        } else {
+            machine           = m;
+            cpu_f             = f;
+            cpu               = atoi(argv[3]);
+            cpu_smp_requested = atoi(argv[4]);
+            pc_reset_hard();
+            respond_ok_time();
+        }
     } else if (!strcmp(argv[0], "reset") && (argc == 2) && !strcmp(argv[1], "cad")) {
         pc_send_cad();
         respond_ok_time();
