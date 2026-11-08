@@ -569,7 +569,7 @@ prefetch_run(int instr_cycles, int bytes, int modrm, int reads, int reads_l, int
     int       pc    = pfc;
     if (!(machine_has_bus(machine, MACHINE_BUS_MCA | MACHINE_BUS_MCA32)) &&
         (pfc == cpu_rom_prefetch_cycles) &&
-        (!is486 || !cpu_cache_int_enabled || (is_p6 && !(cpu_msr.mtrr_deftype & 0x800))))
+        ((is586 && !cpu_cache_int_enabled) || (is_p6 && !(cpu_msr.mtrr_deftype & 0x800))))
         pc *= width;
 
     /* Fill up prefetch queue */
