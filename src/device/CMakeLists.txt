@@ -62,6 +62,8 @@ add_library(dev OBJECT
     lpt_ditto.c
     lpt_epat.c
     io_board.c
+    mcs51.c
+    alr_panel.c
     at88sc153.c
     dolphin_io.c
     dolphin_keygen.c
