@@ -1007,7 +1007,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   licensed two; ALR's own NT HALs (`mphal.zip`, `beta2hal.zip`) are 1994 builds for NT 3.1/3.5 and its NT4
   kit (`uptomp40`) installs the MPS HAL, so there is no ALR NT4 HAL to try.
   Its touch LCD front panel ("InforManager", 2026-11-08; `src/device/alr_panel.c`, `alr6x6_panel_device`, added by
-  the machine's init): ALR's own firmware (`roms/machines/alr6x6/alrtfp.bin`, ALRTFP.HEX 1.3 from LCDFL2_1) runs on
+  the machine's init): ALR's own firmware (`roms/machines/alr6x6/alrtfp.bin`, ALRTFP.HEX from LCDFL2_1, LCD VER 2.1 of 4/16/97) runs on
   an 80C552 -- `src/device/mcs51.c` is a general MCS-51 core (instructions, timers 0/1, interrupts; the chip's SFRs
   and interrupt sources through hooks) -- 1 us a machine cycle, 1 ms at a time on a timer. Its bus: 32 KB SRAM at
   0000h whose top 16 KB are four screen pages (4000h-7FFFh; P3 bits 1:0 choose the one shown: the menu is kept in
@@ -1056,8 +1056,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   test every processor read 100%; with it an idle system reads 0 and one busy thread one full bar. 05h records:
   [temperature][core volts, 5/256 V][flags: 7 present, 6 Pentium Pro VID table (expected core 3.5 V - 0.1 V x VID;
   without it 2.05 V - 0.05 V x VID), 5 internal error, 4 thermal shutdown, 3:0 VID][fan][CPUID low, high], from
-  Server.exe; flags C2h (3.3 V) also give the panel's "P6". 1Ah to the host is the BIOS's whole 11 bytes (the
-  panel takes 10). InforManager 2.6 rev 3 (`Driver ISOs\ALR InforManager 2.6 rev3 WinNT-2000 (7507668a).iso`,
+  Server.exe; flags C2h (3.3 V) also give the panel's "P6". 1Ah is the BIOS's whole 11 bytes to both (the panel's
+  RAM page: DIMM 4:1, banks 0-3). With firmware 3.0 the panel (LCD 2.1) polls 18h instead of 0Ch and takes the
+  same [disk][P1]..[Pn] loads (0303h, <= 9 bytes) for its CPU LOADING page (main menu > CPU > left arrow; CHANGE
+  SCALE halves full scale) and DISK ACTIVITY bar; its CPU page's BUSY/IDLE still read 0Ch, polled only in the first
+  cycle, so they freeze (as the firmware does). Its 0Dh must stay 2 bytes (longer overwrites its next request).
+  `BEIGE_ALR_PANEL_SHM_LOG=1` logs the panel's exchanges. InforManager 2.6 rev 3 (`Driver ISOs\ALR InforManager 2.6 rev3 WinNT-2000 (7507668a).iso`,
   installed on `Work-Rigs\alr6x6\alr-post`'s Windows 2000 AS; console `c:\infmgr\server.exe`, Connect, Window >
   Device) fills every view without errors: General Info (f/w 3.0, 11/9/98, I2C 0x01, BIOS 5.10.13, PCB 10140 / A),
   six processors (temperature, 3.32 V, 3000 RPM, family 6-1-7; Cache stays blank, as on a real 6X6: only

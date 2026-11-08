@@ -112,6 +112,7 @@ typedef struct alr_panel_t {
     pc_timer_t timer;
     uint32_t   tick;
     uint32_t   shot_ms;
+    int        shm_log; /* BEIGE_ALR_PANEL_SHM_LOG set: log the panel's SHM exchanges */
 
     mutex_t *lock;
     uint8_t  front[ALR_PANEL_W * ALR_PANEL_H];
@@ -231,10 +232,10 @@ static struct {
     int      hdd_busy[2];
     uint32_t ms; /* since the machine started: UpTime */
     /* SysActivity2 (18h): ms each processor ran and ms with disk activity,
-       over the ms since the host last asked */
-    uint32_t load_ran[8];
-    uint32_t load_hdd;
-    uint32_t load_ms;
+       over the ms since the panel ([0]) or the host ([1]) last asked */
+    uint32_t load_ran[2][8];
+    uint32_t load_hdd[2];
+    uint32_t load_ms[2];
     /* each AP's turn counts at the last sample, and whether it was busy */
     uint32_t turns[8];
     uint32_t turns_halted[8];
@@ -283,13 +284,16 @@ shm_sample_activity(void)
 
         act.ran[0][i] += r;
         act.ran[1][i] += r;
-        act.load_ran[i] += r;
+        act.load_ran[0][i] += r;
+        act.load_ran[1][i] += r;
     }
-    act.load_ms++;
+    act.load_ms[0]++;
+    act.load_ms[1]++;
     if (h != act.hdd_seen) {
         act.hdd_seen     = h;
         act.hdd_busy[0] = act.hdd_busy[1] = 1;
-        act.load_hdd++;
+        act.load_hdd[0]++;
+        act.load_hdd[1]++;
     }
 }
 
@@ -362,19 +366,25 @@ alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *dat
                exactly that count; SHMLIB takes at most 17). Each processor's
                share of the time since the last 18h it was not halted; the
                disk's, the milliseconds the disk light changed, four times
-               over (its light flickers rather than staying on). */
-            uint32_t ms = act.load_ms ? act.load_ms : 1;
-            uint32_t d  = (act.load_hdd * 4 * 255) / ms;
-            int      c  = (cpus > 8) ? 8 : cpus;
+               over (its light flickers rather than staying on). A
+               processor counts as idle in a millisecond it ran PAUSE in.
+               The panel (firmware 2.1) asks 18h too, in place of 0Ch, once
+               the monitor's firmware is 3 or later (static byte 1, its
+               0328h): the same layout, into 0303h (at most 9 bytes, valid
+               flag 030Ch), drawn as its DISK ACTIVITY bar (0303h) and CPU
+               LOADING bars (CPU page, left arrow; 0304h on). Panel and host
+               keep their own samples. */
+            int      who = !!host;
+            uint32_t ms  = act.load_ms[who] ? act.load_ms[who] : 1;
+            uint32_t d   = (act.load_hdd[who] * 4 * 255) / ms;
+            int      c   = (cpus > 8) ? 8 : cpus;
 
-            if (!host)
-                break; /* the panel's 18h (up to 10 bytes) is not known */
             data[n++] = (d > 255) ? 255 : d;
             for (int i = 0; i < c; i++)
-                data[n++] = (act.load_ran[i] * 255) / ms;
-            memset(act.load_ran, 0, sizeof(act.load_ran));
-            act.load_hdd = 0;
-            act.load_ms  = 0;
+                data[n++] = (act.load_ran[who][i] * 255) / ms;
+            memset(act.load_ran[who], 0, sizeof(act.load_ran[who]));
+            act.load_hdd[who] = 0;
+            act.load_ms[who]  = 0;
             break;
         }
         case 0x19: /* the BIOS's memory report */
@@ -493,7 +503,9 @@ alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *dat
             data[n++] = 0x01;
             data[n++] = 0x00;
             break;
-        case 0x0d: /* presence: bits 1-2 the memory boards; then their alarms */
+        case 0x0d: /* presence: bit 0 the power supply, bit 1 memory (ECC); then their alarms */
+            /* Two bytes exactly: the panel's buffer (031Eh) has its valid
+               flag and its own next 0Dh request (0320h-0323h) right after. */
             data[n++] = 0x02;
             data[n++] = 0x00;
             break;
@@ -502,9 +514,10 @@ alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *dat
                at power-on, gets "not ready" and asks again until it is. */
             if (!shm.mem_len)
                 return -1;
-            /* as the BIOS gave it: type, total, four banks (11 bytes); the
-               panel takes 10, InforManager all (bank 3's high byte too) */
-            n = (!host && (shm.mem_len > 10)) ? 10 : shm.mem_len;
+            /* as the BIOS gave it: type (bit 7 DIMM, 1:0 interleave), total,
+               four banks (11 bytes); both take all 11 (the panel into
+               0248h, valid flag 0253h: its RAM page) */
+            n = (shm.mem_len > 11) ? 11 : shm.mem_len;
             memcpy(data, shm.mem, n);
             break;
         default: /* an empty, valid answer */
@@ -538,6 +551,16 @@ shm_reply(alr_panel_t *dev)
     dev->reply_len    = n + 2;
     dev->reply_pos    = 0;
     alr_panel_log("ALR panel: SHM command %02X (%d bytes)\n", dev->cmd[0], dev->cmd_len);
+    if (dev->shm_log) { /* BEIGE_ALR_PANEL_SHM_LOG: the panel's own exchanges */
+        char line[400];
+        int  len = snprintf(line, sizeof(line), "PANEL cmd");
+        for (int i = 0; i < dev->cmd_len; i++)
+            len += snprintf(line + len, sizeof(line) - len, " %02X", dev->cmd[i]);
+        len += snprintf(line + len, sizeof(line) - len, " ->");
+        for (int i = 0; (i < dev->reply_len) && (len < 380); i++)
+            len += snprintf(line + len, sizeof(line) - len, " %02X", dev->reply[i]);
+        pclog("%s\n", line);
+    }
 }
 
 /* ---- SIO1 (I2C), master side ------------------------------------------- */
@@ -940,6 +963,7 @@ panel_init(UNUSED(const device_t *info))
     memset(ui_touch, 0xff, sizeof(ui_touch));
 
     dev->lock = thread_create_mutex();
+    dev->shm_log = getenv("BEIGE_ALR_PANEL_SHM_LOG") != NULL;
     timer_add(&dev->timer, panel_tick, dev, 0);
     timer_on_auto(&dev->timer, PANEL_TICK_US);
 
