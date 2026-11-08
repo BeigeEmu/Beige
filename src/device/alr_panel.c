@@ -205,14 +205,15 @@ static struct {
     uint8_t driver[3];
 } shm;
 
-/* Activity, sampled every millisecond (panel_tick()): how long each of the
-   first four processors ran (not halted) since the last 0Ch, and whether a
-   hard disk was busy. */
+/* Activity, sampled every millisecond (panel_tick()): how long each
+   processor ran (not halted) since the last 0Ch, and whether a hard disk was
+   busy. Kept apart for the panel ([0]) and the host ([1]), which both poll
+   0Ch: neither clears what the other has not read yet. */
 static struct {
-    uint32_t ran[4];
-    int      last_busy;
+    uint32_t ran[2][8];
+    int      last_busy[2];
     uint32_t hdd_seen;
-    int      hdd_busy;
+    int      hdd_busy[2];
     uint32_t ms; /* since the machine started: UpTime */
 } act;
 
@@ -229,11 +230,15 @@ shm_sample_activity(void)
     uint32_t h = hdd_activity;
 
     act.ms++;
-    for (int i = 0; (i < 4) && (i < cpu_smp_count); i++)
-        act.ran[i] += !!cpu_smp_not_halted(i);
+    for (int i = 0; (i < 8) && (i < cpu_smp_count); i++) {
+        int r = !!cpu_smp_not_halted(i);
+
+        act.ran[0][i] += r;
+        act.ran[1][i] += r;
+    }
     if (h != act.hdd_seen) {
-        act.hdd_seen = h;
-        act.hdd_busy = 1;
+        act.hdd_seen     = h;
+        act.hdd_busy[0] = act.hdd_busy[1] = 1;
     }
 }
 
@@ -251,26 +256,32 @@ alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *dat
                 shm.stat_len[params[0]] = len;
             }
             break;
-        case 0x0c: { /* activity: the busy processor (bits 1:0), a disk (bit 0) */
-            /* The panel marks one of processors 1-4 BUSY (bits 1:0): it takes
-               the next one that ran since the last time, in turn, so each
-               working processor is shown; the disk bit is any disk activity
-               since then. */
-            int pick = act.last_busy;
+        case 0x0c: { /* activity: the busy processor, a disk (bit 0) */
+            /* One processor is marked busy, by its index: the next one that
+               ran since the last time, in turn, so each working processor is
+               shown; the disk bit is any disk activity since then. Processors
+               1-4 only: the panel takes bits 1:0, and InforManager, with
+               firmware 2.x, shows indexes 4 and 5 on none of its Cpu5/Cpu6
+               (it reads processors 5-8 with SysActivity2, 18h, only from
+               firmware 3 on; that answer's layout is not known). Two bytes,
+               exactly: InforManager refuses more (SysActivity error 3019). */
+            int who  = !!host;
+            int cnt  = (cpus > 4) ? 4 : cpus;
+            int pick = act.last_busy[who];
 
-            for (int k = 1; k <= 4; k++) {
-                int i = (act.last_busy + k) & 3;
+            for (int k = 1; (cnt > 0) && (k <= cnt); k++) {
+                int i = (act.last_busy[who] + k) % cnt;
 
-                if ((i < cpu_smp_count) && (act.ran[i] > 10)) {
+                if (act.ran[who][i] > 10) {
                     pick = i;
                     break;
                 }
             }
-            act.last_busy = pick;
-            memset(act.ran, 0, sizeof(act.ran));
+            act.last_busy[who] = pick;
+            memset(act.ran[who], 0, sizeof(act.ran[who]));
             data[n++] = pick;
-            data[n++] = act.hdd_busy;
-            act.hdd_busy = 0;
+            data[n++] = act.hdd_busy[who];
+            act.hdd_busy[who] = 0;
             break;
         }
         case 0x04: { /* UpTime: 32 bits (taken as seconds since the machine started) */
@@ -349,13 +360,22 @@ alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *dat
             break;
         }
         case 0x05: /* processors: 6 bytes each */
+            /* temperature; core voltage (5/256 V); flags -- bit 7 present, 6
+               the Pentium Pro VID table (expected core 3.5 V - 0.1 V x VID;
+               without it, the Pentium II's, 2.05 V - 0.05 V x VID), 5 internal
+               error, 4 thermal shutdown, 3:0 the VID --; fan (60 RPM); CPUID
+               signature, low byte first (InforManager's "f-m-s"). The VID is
+               2 (3.3 V, a Pentium Pro 200); the signatures the BIOS gave in
+               its SetStatic record. */
             for (int i = 0; (i < cpus) && (i < 8); i++) {
-                data[n++] = raw_temp(38 + i);      /* temperature */
-                data[n++] = raw_volts_cpu(3.30);   /* core voltage */
-                data[n++] = 0x80;                  /* present, no alarm */
-                data[n++] = raw_rpm(3000 + 60 * i); /* its fan */
-                data[n++] = 0;
-                data[n++] = 0;
+                const uint8_t *sig = (shm.stat_len[1] >= 10 + 2 * i) ? &shm.stat[1][8 + 2 * i] : NULL;
+
+                data[n++] = raw_temp(38 + i);
+                data[n++] = raw_volts_cpu(3.28); /* 3.33 V to InforManager, 3.3 on the panel */
+                data[n++] = 0x80 | 0x40 | 0x02;
+                data[n++] = raw_rpm(3000 + 60 * i);
+                data[n++] = sig ? sig[0] : 0x17;
+                data[n++] = sig ? sig[1] : 0x06;
             }
             break;
         case 0x08: { /* voltages: +3.3, +5, -5, +12, -12, peripheral +5 */
@@ -374,7 +394,8 @@ alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *dat
             break;
         }
         case 0x09: { /* temperatures: ambient, three remote */
-            static const double t[4] = { 26, 31, 33, 35 };
+            /* (InforManager marks 34.9 C "degraded" whatever the limits; 33.2 C is OK) */
+            static const double t[4] = { 26, 30, 32, 33 };
             uint8_t             val[4], lo[4], hi[4];
 
             for (int i = 0; i < 4; i++) {
@@ -415,8 +436,9 @@ alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *dat
                at power-on, gets "not ready" and asks again until it is. */
             if (!shm.mem_len)
                 return -1;
-            /* as the BIOS gave it (the panel takes 10 bytes) */
-            n = (shm.mem_len > 10) ? 10 : shm.mem_len;
+            /* as the BIOS gave it: type, total, four banks (11 bytes); the
+               panel takes 10, InforManager all (bank 3's high byte too) */
+            n = (!host && (shm.mem_len > 10)) ? 10 : shm.mem_len;
             memcpy(data, shm.mem, n);
             break;
         default: /* an empty, valid answer */

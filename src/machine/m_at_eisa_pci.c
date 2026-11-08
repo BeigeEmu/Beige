@@ -912,7 +912,10 @@ alr6x6_shm_execute(alr6x6_pic_t *dev)
     uint8_t sum;
 
     dev->out_pos = 0;
-    if (dev->target != 0x00) {
+    /* 00h is the monitor itself, and so is its own I2C address, 01h (the panel
+       talks to it there): InforManager probes 01h, 09h, 11h, 19h, 21h with
+       Identify and knows a device by the ID its static information gives. */
+    if ((dev->target != 0x00) && (dev->target != 0x01)) {
         dev->out[0] = 0x81;
         dev->out_n  = 1;
     } else {

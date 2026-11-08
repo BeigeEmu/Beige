@@ -1042,12 +1042,23 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   SetStatic record 01h (PCB "0410" = 10140, revision 10h = A, BIOS 13.10.5, each processor's CPUID 0617h); GetStatic
   and 1Ah answer from them (the panel shows PCB 10140 rev A, DIMM 4:1), and 1Ah is "not ready" until POST sent it
   (the panel asks at power-on). `alr6x6_shm_payload()` (alr_panel.c) answers both transports (`host` set for the
-  mailbox). 0Ch's busy processor rotates over those of CPUs 1-4 that ran (`cpu_smp_not_halted()`; the panel shows
-  only 1-4), its disk bit follows `hdd_activity` (hdd.c, bumped by every UI's hard disk light). InforManager 2.6 rev 3
-  (`Driver ISOs\ALR InforManager 2.6 rev3 WinNT-2000 (7507668a).iso`, installed on the rig's Windows 2000 AS)
-  finds the monitor, polls volts/temps/fans/switches/UpTime without errors and shows the up time; its General Info
-  and Processor view stay empty (what it wants there is not known yet), and its probe for the panel at I2C 19h is
-  answered "no device" (no forwarding to the panel yet). `BEIGE_ALR_SHM_LOG=1` (2: every byte) logs the mailbox.
+  mailbox). Target 01h (the monitor's own I2C address) is the monitor too: InforManager probes 01h/09h/11h/19h/21h
+  and knows a device by the ID in its static information. 0Ch (two bytes exactly; more is InforManager's error
+  3019) gives the busy processor's index, rotating over those of CPUs 1-4 that ran (`cpu_smp_not_halted()`), and
+  a disk bit from `hdd_activity` (hdd.c, bumped by every UI's hard disk light); panel and host keep their own
+  samples. CPUs 5-6 cannot show as busy: InforManager reads them with SysActivity2 (18h), only for firmware 3 and
+  later (Inforsrv takes GetStatic's version major; ours is 2.0), and 18h's layout is not known. 05h records:
+  [temperature][core volts, 5/256 V][flags: 7 present, 6 Pentium Pro VID table (expected core 3.5 V - 0.1 V x VID;
+  without it 2.05 V - 0.05 V x VID), 5 internal error, 4 thermal shutdown, 3:0 VID][fan][CPUID low, high], from
+  Server.exe; flags C2h (3.3 V) also give the panel's "P6". 1Ah to the host is the BIOS's whole 11 bytes (the
+  panel takes 10). InforManager 2.6 rev 3 (`Driver ISOs\ALR InforManager 2.6 rev3 WinNT-2000 (7507668a).iso`,
+  installed on `Work-Rigs\alr6x6\alr-post`'s Windows 2000 AS; console `c:\infmgr\server.exe`, Connect, Window >
+  Device) fills every view without errors: General Info (f/w 2.0, 11/9/98, I2C 0x01, BIOS 5.10.13, PCB 10140 / A),
+  six processors (temperature, 3.32 V, 3000 RPM, family 6-1-7; Cache stays blank), voltages, temperatures, fans,
+  chassis (left cover closed), System Activity (Cpu1-4 and disk), DIMM (banks 0-3 32 MB, 128 MB), all green.
+  InforManager marks a temperature of 34.9 C "degraded" whatever the limits; the sensors stay at 33 C or below.
+  Its probe for the panel at I2C 19h is answered "no device" (no forwarding to the panel yet).
+  `BEIGE_ALR_SHM_LOG=1` (2: every byte) logs the mailbox.
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
   base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code
