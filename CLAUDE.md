@@ -1009,18 +1009,27 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Its touch LCD front panel ("InforManager", 2026-11-08; `src/device/alr_panel.c`, `alr6x6_panel_device`, added by
   the machine's init): ALR's own firmware (`roms/machines/alr6x6/alrtfp.bin`, ALRTFP.HEX 1.3 from LCDFL2_1) runs on
   an 80C552 -- `src/device/mcs51.c` is a general MCS-51 core (instructions, timers 0/1, interrupts; the chip's SFRs
-  and interrupt sources through hooks) -- 1 us a machine cycle, 1 ms at a time on a timer. Its bus: 8 KB RAM,
-  6000h the bitmap it draws in, 7000h the LCD (256 x 128, 1 bpp, shown turned to 128 x 256), 8000h-FFFFh the flash
-  (P1 5:3 the bank; read from the image, writes ignored), F000h with P3.4 low the 8 x 8 touch matrix (row on P1
-  2:0). Its SIO1 (I2C) is master towards the server health monitor at address 01h (the board's PIC16C74, also the
-  C10h/C11h controller): command [+ parameters], repeated START, reply [length][command echoed][data][sum of
-  length..data]; replies are made in `shm_reply()`, for now the echo alone (valid, empty), which gives the full
-  main menu, and its keys open their pages -- but a page draws its contents only from data whose layouts are still
-  being worked out (05h: 6-byte processor records, bit 7 of the third byte present; 02h: up to 20 bytes of static
-  information; 08h-0Ah sensors, up to 33h bytes). The window: Qt `AlrPanelWindow`/`AlrPanelManager`
-  (`src/qt/qt_alrpanel.cpp`), opened without focus when a machine with the panel starts, Tools > ALR Front Panel;
-  the mouse is the finger (16 x 32-pixel cells: strip m = x/16 drives matrix row (m + 4) mod 8, bit 7 - y/32).
-  `BEIGE_ALR_PANEL_DUMP=<file>` writes each new screen as a PGM. Analysis, the Python simulator and disassembler:
+  and interrupt sources through hooks) -- 1 us a machine cycle, 1 ms at a time on a timer. Its bus: 32 KB SRAM at
+  0000h whose top 16 KB are four screen pages (4000h-7FFFh; P3 bits 1:0 choose the one shown: the menu is kept in
+  6000h, other pages drawn in 5000h, a button's press highlight in 7000h; 256 x 128, 1 bpp, shown turned to 128 x
+  256), 8000h-FFFFh the flash (P1 5:3 the bank; read from the image, writes ignored), F000h with P3.4 low the 8 x 8
+  touch matrix (row on P1 2:0). Its SIO1 (I2C) is master towards the server health monitor at address 01h (the
+  board's PIC16C74, also the C10h/C11h controller): command [+ parameters], repeated START, reply [length][command
+  echoed][data][sum of length..data], made in `shm_reply()` from the firmware's parsers (checked by drawing every
+  page): 02h static information (IFM version/date, PCB number (shown reversed) and revision, BIOS version from the
+  machine's BIOS choice, ID, counts of processors/volts/temps/fans/switches/faults), 05h 6-byte processor records
+  (temperature, core volts, flags -- bit 7 present, 5:4 alarm --, fan, 2 unknown), 08h/09h/0Ah sensor blocks
+  (presence bits for 16, values packed from byte 2, low limits at 14h, high at 24h; volts +3.3/+5/-5/+12/-12/
+  peripheral +5, temperatures AMBI/RMT1-3, fans SYS1-8 and DSK8-1), 0Bh switches (present bits, closed bits), 0Ch
+  activity (the busy processor's index; disk bit), 0Dh presence bits (1-2 the memory boards) and their alarms -- two
+  bytes only: a third overwrites the firmware's valid flag --, 1Ah memory (type/interleave, then 16-bit MB sizes:
+  total, banks). Scales: volts 0.029 V (3.3/5 V rails), 0.0585 V (12 V), 5/256 V (cores), fans 60 RPM, degrees C
+  about 0.54 raw - 17. The machine's processor count and RAM go in; the sensors are steady healthy readings.
+  The window: Qt `AlrPanelWindow`/`AlrPanelManager` (`src/qt/qt_alrpanel.cpp`), opened without focus when a machine
+  with the panel starts, Tools > ALR Front Panel; the mouse is the finger (16 x 32-pixel cells: strip m = x/16
+  drives matrix row (m + 4) mod 8, bit 7 - y/32). Tests: `BEIGE_ALR_PANEL_DUMP=<file>` writes each new screen as a
+  PGM (`%d` = its number), `BEIGE_ALR_PANEL_SCRIPT="ms,x,y;ms,s;..."` taps the screen / saves it (`%d` = ms) at
+  those ms of the panel's running. Analysis, the Python simulator and disassembler:
   `Info\Multi-CPU Boards\ALR 6X6 front panel\`.
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
