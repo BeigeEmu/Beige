@@ -1076,6 +1076,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (00h, bit 7 an error). Identify answers 05h 01h EFh BEh ADh DEh (the canned reply at 0C10h); 0Fh/10h read and
   write its memory (LFLASH's reflash). InforManager only probes it: Inforsrv's device list skips 18h-1Fh.
   `BEIGE_ALR_SHM_LOG=1` (2: every byte) logs the mailbox.
+- ASUS PCI/I-P54NP4D (430NX, 2026-11-08): two processors (`MACHINE_DUAL`). Its Award BIOS (IN5I0207, 07/02/96)
+  counts them ("Processors Detected : 2") and builds an MP 1.1 table: two P54C (APIC version 11h), the SIO.A's
+  I/O APIC (ID 2, FEC00000h) with ISA IRQs 0-15. No 82489DX is involved: the local APICs are the P54C's, the
+  I/O APIC the 82379AB's. Windows 2000's MPS HAL starts the second processor (STARTUP to 3700:0000) and BeOS 5's
+  kernel too (0100:0000). Not shown to the desktop: the Win2K disk tried was installed on PIIX IDE
+  (INACCESSIBLE_BOOT_DEVICE on this board's VLB IDE), and BeOS 5 stops at its last boot icon with one processor
+  as with two (an older problem on this board, not SMP). The P54NP4's BIOS has the same table, but that board's
+  82378ZB SIO has no I/O APIC (it would need one: an 82489DX?), so it stays single.
 - Automation `machine <internal name> <CPU family internal name> <speed index> <processors>` (2026-11-08):
   what Settings > Machine does on OK (the values into the running globals, then `pc_reset_hard()`), to test a
   machine change while running. Checked: the 6X6 with six processors in threads mode 4, switched in POST to
