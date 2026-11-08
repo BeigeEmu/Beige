@@ -2487,7 +2487,13 @@ handle_request(char *line)
         sb_printf(&resp, "\",\"isr\":\"");
         for (int i = 0; i < 8; i++)
             sb_printf(&resp, "%s%08x", i ? " " : "", isr[i]);
-        sb_printf(&resp, "\"}");
+        /* and its enable, task priority and timer state */
+        sb_printf(&resp, "\",\"enabled\":%d,\"tpr\":%u,\"lvt_timer\":%u,\"timer_initial\":%u,\"timer_current\":%u,"
+                         "\"timer_divide\":%u,\"timer_running\":%d}",
+                  cpu_lapic_software_enabled_index(n), cpu_lapic_tpr_read_index(n),
+                  cpu_lapic_lvt_timer_read_index(n), cpu_lapic_timer_initial_read_index(n),
+                  cpu_lapic_timer_current_read_index(n), cpu_lapic_timer_divide_cfg_read_index(n),
+                  cpu_lapic_timer_enabled_read_index(n));
     } else if (!strcmp(argv[0], "regs")) {
         static const char *names[8] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
         resp.len                    = 0;

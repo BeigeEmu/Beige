@@ -1082,7 +1082,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   I/O APIC the 82379AB's. Windows 2000's MPS HAL starts the second processor (STARTUP to 3700:0000) and BeOS 5's
   kernel too (0100:0000). Not shown to the desktop: the Win2K disk tried was installed on PIIX IDE
   (INACCESSIBLE_BOOT_DEVICE on this board's VLB IDE), and BeOS 5 stops at its last boot icon with one processor
-  as with two (an older problem on this board, not SMP). The P54NP4's BIOS has the same table, but that board's
+  as with two (an older problem on this board, not SMP). That BeOS stop (2026-11-08, open) needs an Intel P5:
+  P54C and P55C, on the P54NP4D and the P/I-P65UP5 (C-P55T2D), stop there; a K6 on the C-P55T2D and a Pentium
+  Pro on the C-P6ND, same disk and build, reach the desktop's video mode. Ruled out: SMP, the APICs (also with
+  the board's APIC off and BeOS's "Disable multiprocessor support": PIC mode, same stop), the recompiler (the
+  interpreter stops too), the video card (S3 964, Riva 128, TNT, fail-safe VGA), add-ons (full safe mode), the
+  IDE (every command completes; last a PIO WRITE whose IRQ BeOS acknowledges), the TSC (runs through HLT),
+  exceptions (none but #PF/#NM, kernel or user) and MSRs (BeOS uses none). At the stop the CPU idles in HLT
+  (EIP 0015A148h), the APIC or PIT timer ticking. The debug patch is the session's beos-p5-debug.patch
+  (temporary). The P54NP4's BIOS has the same table, but that board's
   82378ZB SIO has no I/O APIC (it would need one: an 82489DX?), so it stays single.
 - Automation `machine <internal name> <CPU family internal name> <speed index> <processors>` (2026-11-08):
   what Settings > Machine does on OK (the values into the running globals, then `pc_reset_hard()`), to test a
