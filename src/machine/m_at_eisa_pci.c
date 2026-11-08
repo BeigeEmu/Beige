@@ -1137,6 +1137,17 @@ static const device_config_t alr6x6_config[] = {
                 .files         = { "roms/machines/alr6x6/10140_51011.BIN", "" }
             },
             {
+                /* Beige: the rack model's system board, 10290 ("ALRID 10290"):
+                   the same release, built three weeks later. */
+                .name          = "ALR 5.10.13 rack, board 10290 (11/20/98)",
+                .internal_name = "alr51013r",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/alr6x6/10290_51013.BIN", "" }
+            },
+            {
                 .name          = "Unisys Aquanta HS6 5.16.11 (05/19/98)",
                 .internal_name = "hs651611",
                 .bios_type     = BIOS_NORMAL,
