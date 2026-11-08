@@ -846,39 +846,148 @@ machine_at_acerx3_init(const machine_t *model)
  * Info\Multi-CPU boards - feasibility report.md; the board as wired is in
  * Info\Multi-CPU Boards\ALR 6X6 - emulation spec.md).
  *
- * The board's own logic that software sees: the mailbox to its PIC16C74
- * (InforManager, the LCD panel, ActiveCPR) at C10h (data) and C11h (status,
- * bit 0 busy), and a board register at 105h. The BIOS (main module, 4856h-
- * 48D3h) waits for C11h bit 0 clear before each transfer and finds the
- * controller by writing 00h, 00h and reading back 02h, 55h, AAh, 01h;
- * InforManager for NetWare uses the same two ports. Nothing more of the
- * controller is known: it answers that, and reads 00h after. 105h reads 00h
- * (its bit 0 and bits 7:4, a revision or ID, are tested; meaning unknown).
+ * The board's own logic that software sees: the mailbox to its PIC16C74, the
+ * server health monitor (InforManager, the LCD panel, ActiveCPR), at C10h
+ * (data) and C11h (status, bit 0 busy), and a board register at 105h.
+ *
+ * The mailbox protocol is ALR's LFLASH's (its symbols name every call): the
+ * host waits for C11h bit 0 clear before each byte, writes the target (00h
+ * the monitor itself, else a device on its I2C bus), the command, and for
+ * commands 03h, 0Dh-10h parameters framed as [n][n bytes][sum]; it reads back
+ * [n][n bytes][sum of n and the bytes], or one status byte: 00h done with no
+ * data, bit 7 set an error (80h: resynchronise and retry). The BIOS's
+ * handshake is NoOp (00h, 00h -> 02h 55h AAh 01h); Identify answers DEADBEEF.
+ * The answers are the panel's (alr6x6_shm_payload(), alr_panel.c): the
+ * monitor gives the host and the panel the same data. Targets other than the
+ * monitor answer 81h (no such device) for now. BEIGE_ALR_SHM_LOG=1 logs each
+ * exchange. 105h reads 00h (its bit 0 and bits 7:4, a revision or ID, are
+ * tested; meaning unknown).
  */
 typedef struct alr6x6_pic_t {
-    uint8_t zeros; /* 00h bytes written in a row */
-    uint8_t out[32];
+    int     phase; /* 0 target, 1 command, 2 parameter count, 3 parameters, 4 their sum */
+    uint8_t target;
+    uint8_t cmd;
+    uint8_t params[64];
+    int     nparams;
+    int     got;
+    uint8_t out[80];
     int     out_n;
     int     out_pos;
+    int     log;
 } alr6x6_pic_t;
+
+static int
+alr6x6_shm_has_params(uint8_t cmd)
+{
+    /* InforManager's SHMLIB.DLL's table (SHM_SendCommand, at 1520h). */
+    switch (cmd) {
+        case 0x03: /* SetStatic */
+        case 0x0d: /* SysFault */
+        case 0x0e: /* SysPower */
+        case 0x0f: /* PassWR */
+        case 0x10: /* PassRD */
+        case 0x11: /* SysIndicator */
+        case 0x12: /* SetVRM */
+        case 0x14: /* SysReset2 */
+        case 0x15: /* SysClearLockUp */
+        case 0x16: /* SetDriver */
+        case 0x19: /* SetSysRam */
+        case 0x1d: /* ProcData2 */
+        case 0x20: /* PCIHotPlugIdentify */
+        case 0x22: /* PCIHotPlugGetID */
+        case 0x23: /* PCIHotPlugReadSlot */
+        case 0x24: /* PCIHotPlugSetSlot, PCIBusUtilization */
+        case 0x25:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static void
+alr6x6_shm_execute(alr6x6_pic_t *dev)
+{
+    uint8_t data[72];
+    int     n;
+    uint8_t sum;
+
+    dev->out_pos = 0;
+    if (dev->target != 0x00) {
+        dev->out[0] = 0x81;
+        dev->out_n  = 1;
+    } else {
+        n = alr6x6_shm_payload(dev->cmd, dev->params, dev->nparams, data, 1);
+        if (n < 0) {
+            dev->out[0] = 0x82; /* not ready (an error status; its value is a guess) */
+            dev->out_n  = 1;
+        } else if (n == 0) {
+            dev->out[0] = 0x00;
+            dev->out_n  = 1;
+        } else {
+            dev->out[0] = n;
+            sum         = n;
+            for (int i = 0; i < n; i++) {
+                dev->out[1 + i] = data[i];
+                sum += data[i];
+            }
+            dev->out[1 + n] = sum;
+            dev->out_n      = n + 2;
+        }
+    }
+    if (dev->log) {
+        char line[512];
+        int  len = snprintf(line, sizeof(line), "ALR SHM: target %02X command %02X", dev->target, dev->cmd);
+
+        for (int i = 0; (i < dev->nparams) && (len < 400); i++)
+            len += snprintf(line + len, sizeof(line) - len, i ? " %02X" : " params %02X", dev->params[i]);
+        len += snprintf(line + len, sizeof(line) - len, " ->");
+        for (int i = 0; (i < dev->out_n) && (len < 500); i++)
+            len += snprintf(line + len, sizeof(line) - len, " %02X", dev->out[i]);
+        pclog("%s\n", line);
+    }
+    dev->phase = 0;
+}
 
 static void
 alr6x6_pic_write(uint16_t port, uint8_t val, void *priv)
 {
-    alr6x6_pic_t        *dev      = (alr6x6_pic_t *) priv;
-    static const uint8_t hello[4] = { 0x02, 0x55, 0xaa, 0x01 };
+    alr6x6_pic_t *dev = (alr6x6_pic_t *) priv;
 
+    if (dev->log > 1)
+        pclog("ALR SHM: out %03X <- %02X (phase %d) at %04X:%04X\n", port, val, dev->phase, CS, cpu_state.pc);
     if (port != 0x0c10)
         return;
-    if (val == 0x00) {
-        if (++dev->zeros == 2) {
-            memcpy(dev->out, hello, sizeof(hello));
-            dev->out_n   = sizeof(hello);
-            dev->out_pos = 0;
-            dev->zeros   = 0;
-        }
-    } else
-        dev->zeros = 0;
+    switch (dev->phase) {
+        case 0:
+            dev->target  = val;
+            dev->nparams = 0;
+            dev->out_n   = 0;
+            dev->phase   = 1;
+            break;
+        case 1:
+            dev->cmd = val;
+            if (alr6x6_shm_has_params(val))
+                dev->phase = 2;
+            else
+                alr6x6_shm_execute(dev);
+            break;
+        case 2:
+            dev->nparams = (val > sizeof(dev->params)) ? sizeof(dev->params) : val;
+            dev->got     = 0;
+            if (val == 0)
+                alr6x6_shm_execute(dev);
+            else
+                dev->phase = 3;
+            break;
+        case 3:
+            dev->params[dev->got++] = val;
+            if (dev->got >= dev->nparams)
+                dev->phase = 4;
+            break;
+        default: /* their sum; a bad one is not refused (nothing checks it here) */
+            alr6x6_shm_execute(dev);
+            break;
+    }
 }
 
 static uint8_t
@@ -888,11 +997,14 @@ alr6x6_pic_read(uint16_t port, void *priv)
 
     switch (port) {
         case 0x0c10:
+            if (dev->log > 1)
+                pclog("ALR SHM: in  C10 -> %02X at %04X:%04X\n",
+                      (dev->out_pos < dev->out_n) ? dev->out[dev->out_pos] : 0, CS, cpu_state.pc);
             if (dev->out_pos < dev->out_n)
                 return dev->out[dev->out_pos++];
             return 0x00;
         case 0x0c11:
-            return 0x00; /* not busy */
+            return 0x00; /* never busy: every answer is ready at once */
         case 0x0105:
             return 0x00;
         default:
@@ -910,6 +1022,10 @@ static void *
 alr6x6_pic_init(UNUSED(const device_t *info))
 {
     alr6x6_pic_t *dev = (alr6x6_pic_t *) calloc(1, sizeof(alr6x6_pic_t));
+    const char   *log = getenv("BEIGE_ALR_SHM_LOG");
+
+    dev->log = log ? atoi(log) : 0; /* 1 the exchanges, 2 every byte too */
+    alr6x6_shm_reset();
 
     io_sethandler(0x0c10, 2, alr6x6_pic_read, NULL, NULL, alr6x6_pic_write, NULL, NULL, dev);
     io_sethandler(0x0105, 1, alr6x6_pic_read, NULL, NULL, NULL, NULL, NULL, dev);

@@ -238,6 +238,7 @@ extern const char *hdd_lpt_bridge_get_name(int bridge);
 extern int         cdrom_lpt_bridge_valid(int bridge);
 
 extern hard_disk_t  hdd[HDD_SLOTS];
+extern volatile uint32_t hdd_activity; /* Beige: see hdd.c */
 extern unsigned int hdd_table[128][3];
 
 extern int   hdd_init(void);

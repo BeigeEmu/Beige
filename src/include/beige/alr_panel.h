@@ -22,6 +22,13 @@ extern "C" {
 
 extern const struct _device_ alr6x6_panel_device;
 
+/* The server health monitor's answer to cmd (with nparams parameter bytes),
+   its data alone, into data (64 bytes); returns the length, or -1 for "not
+   ready". host: for the host's mailbox (some answers are shorter there). */
+extern int  alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *data, int host);
+/* Forgets what the monitor was told (a hard reset). */
+extern void alr6x6_shm_reset(void);
+
 /* UI thread: whether the running machine has the panel. */
 extern int alr_panel_present(void);
 

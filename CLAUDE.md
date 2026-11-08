@@ -1031,6 +1031,23 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   PGM (`%d` = its number), `BEIGE_ALR_PANEL_SCRIPT="ms,x,y;ms,s;..."` taps the screen / saves it (`%d` = ms) at
   those ms of the panel's running. Analysis, the Python simulator and disassembler:
   `Info\Multi-CPU Boards\ALR 6X6 front panel\`.
+  The monitor's host side (2026-11-08, `alr6x6_pic` in `m_at_eisa_pci.c`): the mailbox at C10h (data) / C11h
+  (status, bit 0 busy) carries target (00h the monitor), command, parameters for the commands InforManager's
+  SHMLIB.DLL frames them for (03h, 0Dh-12h, 14h-16h, 19h, 1Dh, 20h, 22h-25h; [n][bytes][sum]), and answers
+  [n][data][sum of n and data] or a status byte (00h done, bit 7 an error; 81h no such target here, 82h not ready).
+  The command names are SHMLIB's exports (NoOp 00h, Identify 01h -> DEADBEEF, GetStatic, SetStatic, UpTime 04h
+  (seconds), ProcData, SysAlive, SysVolts/Temp/Fans (to the host: presence bits and 16 values, no limits),
+  SysSwitch, SysActivity(2), SysFault, PassWR/RD, VRM, Set/GetDriver, Set/GetSysRam 19h/1Ah, PCI hot plug...).
+  The monitor is a store: the BIOS's POST sends SetSysRam (type 82h, 128 MB, four 32 MB banks on the test rig) and
+  SetStatic record 01h (PCB "0410" = 10140, revision 10h = A, BIOS 13.10.5, each processor's CPUID 0617h); GetStatic
+  and 1Ah answer from them (the panel shows PCB 10140 rev A, DIMM 4:1), and 1Ah is "not ready" until POST sent it
+  (the panel asks at power-on). `alr6x6_shm_payload()` (alr_panel.c) answers both transports (`host` set for the
+  mailbox). 0Ch's busy processor rotates over those of CPUs 1-4 that ran (`cpu_smp_not_halted()`; the panel shows
+  only 1-4), its disk bit follows `hdd_activity` (hdd.c, bumped by every UI's hard disk light). InforManager 2.6 rev 3
+  (`Driver ISOs\ALR InforManager 2.6 rev3 WinNT-2000 (7507668a).iso`, installed on the rig's Windows 2000 AS)
+  finds the monitor, polls volts/temps/fans/switches/UpTime without errors and shows the up time; its General Info
+  and Processor view stay empty (what it wants there is not known yet), and its probe for the panel at I2C 19h is
+  answered "no device" (no forwarding to the panel yet). `BEIGE_ALR_SHM_LOG=1` (2: every byte) logs the mailbox.
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
   base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code

@@ -74,6 +74,7 @@ extern void cpu_smp_config(void);
 extern void cpu_smp_switch(int n);
 extern int  cpu_smp_state(int n);
 extern int  cpu_smp_halted(int n);
+extern int  cpu_smp_not_halted(int n);
 extern void cpu_smp_smi_to(int n);
 extern int  cpu_smp_smi_wake(int n);
 extern void cpu_smp_smm_left(void);
