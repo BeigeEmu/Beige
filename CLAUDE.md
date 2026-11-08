@@ -1044,20 +1044,31 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (the panel asks at power-on). `alr6x6_shm_payload()` (alr_panel.c) answers both transports (`host` set for the
   mailbox). Target 01h (the monitor's own I2C address) is the monitor too: InforManager probes 01h/09h/11h/19h/21h
   and knows a device by the ID in its static information. 0Ch (two bytes exactly; more is InforManager's error
-  3019) gives the busy processor's index, rotating over those of CPUs 1-4 that ran (`cpu_smp_not_halted()`), and
-  a disk bit from `hdd_activity` (hdd.c, bumped by every UI's hard disk light); panel and host keep their own
-  samples. CPUs 5-6 cannot show as busy: InforManager reads them with SysActivity2 (18h), only for firmware 3 and
-  later (Inforsrv takes GetStatic's version major; ours is 2.0), and 18h's layout is not known. 05h records:
+  3019; Server.exe takes the index & 3) gives the busy processor's index, rotating over those of CPUs 1-4 that ran,
+  and a disk bit from `hdd_activity` (hdd.c, bumped by every UI's hard disk light); panel and host keep their own
+  samples. The monitor reports firmware 3.0 (the Unisys Aquanta HS6, the same board, shows SHM 3.0), so InforManager reads loads with SysActivity2 (18h) and shows its bar
+  view (dialog SYSACTIVITY1): [disk][processor 1]..[processor n], 0-255 each (FFh full), n + 1 entries exactly
+  (SHMLIB takes at most 17). A processor's load is the share of milliseconds it ran: the BSP by its halted flag, an
+  AP by `cpu_smp_turn_counts()` (cpu_smp.c: its turns, and those that ended in HLT). Windows 2000 on this board
+  (MPS HAL, no ACPI) never halts: its idle handler stays PopIdle0 (promotion threshold FFFFFFFFh), which spins
+  with PAUSE, so every processor reads 100% under it. 05h records:
   [temperature][core volts, 5/256 V][flags: 7 present, 6 Pentium Pro VID table (expected core 3.5 V - 0.1 V x VID;
   without it 2.05 V - 0.05 V x VID), 5 internal error, 4 thermal shutdown, 3:0 VID][fan][CPUID low, high], from
   Server.exe; flags C2h (3.3 V) also give the panel's "P6". 1Ah to the host is the BIOS's whole 11 bytes (the
   panel takes 10). InforManager 2.6 rev 3 (`Driver ISOs\ALR InforManager 2.6 rev3 WinNT-2000 (7507668a).iso`,
   installed on `Work-Rigs\alr6x6\alr-post`'s Windows 2000 AS; console `c:\infmgr\server.exe`, Connect, Window >
-  Device) fills every view without errors: General Info (f/w 2.0, 11/9/98, I2C 0x01, BIOS 5.10.13, PCB 10140 / A),
-  six processors (temperature, 3.32 V, 3000 RPM, family 6-1-7; Cache stays blank), voltages, temperatures, fans,
-  chassis (left cover closed), System Activity (Cpu1-4 and disk), DIMM (banks 0-3 32 MB, 128 MB), all green.
+  Device) fills every view without errors: General Info (f/w 3.0, 11/9/98, I2C 0x01, BIOS 5.10.13, PCB 10140 / A),
+  six processors (temperature, 3.32 V, 3000 RPM, family 6-1-7; Cache stays blank, as on a real 6X6: only
+  ProcData2, 1Dh, fills it, asked from firmware 4), voltages, temperatures, fans,
+  chassis (left cover closed), System Activity (bars p1-p6 and d), DIMM (banks 0-3 32 MB, 128 MB), all green.
   InforManager marks a temperature of 34.9 C "degraded" whatever the limits; the sensors stay at 33 C or below.
-  Its probe for the panel at I2C 19h is answered "no device" (no forwarding to the panel yet).
+  Target 19h is the panel: the mailbox passes the message to its 80C552 as an I2C slave (own address S1ADR 32h,
+  from code byte 20h; `alr_panel_host_send()`/`_reply()`): own address + write (60h), the bytes (80h), STOP
+  (A0h, the firmware takes the message at 08D5h into 001Dh and has its reply ready at 009Dh), own address + read
+  (A8h), the reply (B8h, C0h after the last), when the panel is not a master itself; C11h reads busy meanwhile.
+  Messages: [01h] Identify, else [command][n][bytes][sum, FFh -> 0]; replies [n][data][sum] or a status byte
+  (00h, bit 7 an error). Identify answers 05h 01h EFh BEh ADh DEh (the canned reply at 0C10h); 0Fh/10h read and
+  write its memory (LFLASH's reflash). InforManager only probes it: Inforsrv's device list skips 18h-1Fh.
   `BEIGE_ALR_SHM_LOG=1` (2: every byte) logs the mailbox.
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load

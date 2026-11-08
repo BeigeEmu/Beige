@@ -717,6 +717,11 @@ cpu_smp_park(int n)
 }
 #endif
 static int      cpu_smp_stats = -1;
+/* Every AP's turns, and those of them that ended in HLT: a processor's load
+   as it sees it (cpu_smp_turn_counts()), steadier than its halted flag read
+   from another thread (HLT runs again at each block, the flag cleared). */
+static volatile uint32_t cpu_smp_turns_all[CPU_SMP_MAX];
+static volatile uint32_t cpu_smp_turns_halted[CPU_SMP_MAX];
 static uint64_t cpu_smp_stat_turns[CPU_SMP_MAX];
 static uint64_t cpu_smp_stat_halted[CPU_SMP_MAX];
 static uint64_t cpu_smp_stat_ints[CPU_SMP_MAX];
@@ -726,6 +731,10 @@ cpu_smp_turn_done(int n, int halted, int took_int)
 {
     static uint64_t bsp_turns;
 
+    if ((n > 0) && (n < CPU_SMP_MAX)) {
+        cpu_smp_turns_all[n]++;
+        cpu_smp_turns_halted[n] += !!halted;
+    }
     if (cpu_smp_stats < 0) {
         cpu_smp_stats = getenv("BEIGE_SMP_STATS") != NULL;
         if (cpu_smp_stats)
@@ -779,6 +788,18 @@ cpu_smp_turn_done(int n, int halted, int took_int)
     cpu_smp_stat_turns[n]++;
     cpu_smp_stat_halted[n] += !!halted;
     cpu_smp_stat_ints[n] += took_int;
+}
+
+/* Beige: AP n's turns so far and those that ended halted (both wrap). */
+void
+cpu_smp_turn_counts(int n, uint32_t *turns, uint32_t *halted)
+{
+    if ((n <= 0) || (n >= CPU_SMP_MAX)) {
+        *turns = *halted = 0;
+        return;
+    }
+    *turns  = cpu_smp_turns_all[n];
+    *halted = cpu_smp_turns_halted[n];
 }
 
 int

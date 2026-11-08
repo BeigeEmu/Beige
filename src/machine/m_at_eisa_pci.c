@@ -858,8 +858,11 @@ machine_at_acerx3_init(const machine_t *model)
  * data, bit 7 set an error (80h: resynchronise and retry). The BIOS's
  * handshake is NoOp (00h, 00h -> 02h 55h AAh 01h); Identify answers DEADBEEF.
  * The answers are the panel's (alr6x6_shm_payload(), alr_panel.c): the
- * monitor gives the host and the panel the same data. Targets other than the
- * monitor answer 81h (no such device) for now. BEIGE_ALR_SHM_LOG=1 logs each
+ * monitor gives the host and the panel the same data. Target 19h is the
+ * panel (its I2C slave address): the message goes to it ([command] for
+ * Identify, else [command][n][bytes][sum]) and its reply comes back, C11h
+ * busy meanwhile (alr_panel_host_send()). Other targets answer 81h (no such
+ * device). BEIGE_ALR_SHM_LOG=1 logs each
  * exchange. 105h reads 00h (its bit 0 and bits 7:4, a revision or ID, are
  * tested; meaning unknown).
  */
@@ -873,6 +876,7 @@ typedef struct alr6x6_pic_t {
     uint8_t out[80];
     int     out_n;
     int     out_pos;
+    int     panel_wait; /* polls of C11h while the panel's reply is awaited, 0 none */
     int     log;
 } alr6x6_pic_t;
 
@@ -905,6 +909,44 @@ alr6x6_shm_has_params(uint8_t cmd)
 }
 
 static void
+alr6x6_shm_log(alr6x6_pic_t *dev)
+{
+    char line[512];
+    int  len;
+
+    if (!dev->log)
+        return;
+    len = snprintf(line, sizeof(line), "ALR SHM: target %02X command %02X", dev->target, dev->cmd);
+    for (int i = 0; (i < dev->nparams) && (len < 400); i++)
+        len += snprintf(line + len, sizeof(line) - len, i ? " %02X" : " params %02X", dev->params[i]);
+    len += snprintf(line + len, sizeof(line) - len, " ->");
+    for (int i = 0; (i < dev->out_n) && (len < 500); i++)
+        len += snprintf(line + len, sizeof(line) - len, " %02X", dev->out[i]);
+    pclog("%s\n", line);
+}
+
+/* The panel's reply, once it is there (polled from C11h/C10h reads). */
+static void
+alr6x6_panel_collect(alr6x6_pic_t *dev)
+{
+    int n = alr_panel_host_reply(dev->out, sizeof(dev->out));
+
+    if (n == -1) {
+        if (++dev->panel_wait < 1000000)
+            return;
+        dev->out[0] = 0x80; /* never answered: an error */
+        n           = 1;
+    } else if (n < 1) {
+        dev->out[0] = 0x81;
+        n           = 1;
+    }
+    dev->panel_wait = 0;
+    dev->out_n      = n;
+    dev->out_pos    = 0;
+    alr6x6_shm_log(dev);
+}
+
+static void
 alr6x6_shm_execute(alr6x6_pic_t *dev)
 {
     uint8_t data[72];
@@ -915,7 +957,30 @@ alr6x6_shm_execute(alr6x6_pic_t *dev)
     /* 00h is the monitor itself, and so is its own I2C address, 01h (the panel
        talks to it there): InforManager probes 01h, 09h, 11h, 19h, 21h with
        Identify and knows a device by the ID its static information gives. */
-    if ((dev->target != 0x00) && (dev->target != 0x01)) {
+    if (dev->target == 0x19) {
+        uint8_t msg[72];
+        int     len = 0;
+
+        msg[len++] = dev->cmd;
+        if (dev->cmd != 0x01) {
+            uint8_t s2 = dev->nparams;
+
+            msg[len++] = dev->nparams;
+            for (int i = 0; i < dev->nparams; i++) {
+                msg[len++] = dev->params[i];
+                s2 += dev->params[i];
+            }
+            msg[len++] = (s2 == 0xff) ? 0x00 : s2; /* the panel's sum (07E5h) */
+        }
+        dev->out_n = 0;
+        dev->phase = 0;
+        if (alr_panel_host_send(msg, len) == 0) {
+            dev->panel_wait = 1;
+            return;
+        }
+        dev->out[0] = alr_panel_present() ? 0x80 : 0x81;
+        dev->out_n  = 1;
+    } else if ((dev->target != 0x00) && (dev->target != 0x01)) {
         dev->out[0] = 0x81;
         dev->out_n  = 1;
     } else {
@@ -937,17 +1002,7 @@ alr6x6_shm_execute(alr6x6_pic_t *dev)
             dev->out_n      = n + 2;
         }
     }
-    if (dev->log) {
-        char line[512];
-        int  len = snprintf(line, sizeof(line), "ALR SHM: target %02X command %02X", dev->target, dev->cmd);
-
-        for (int i = 0; (i < dev->nparams) && (len < 400); i++)
-            len += snprintf(line + len, sizeof(line) - len, i ? " %02X" : " params %02X", dev->params[i]);
-        len += snprintf(line + len, sizeof(line) - len, " ->");
-        for (int i = 0; (i < dev->out_n) && (len < 500); i++)
-            len += snprintf(line + len, sizeof(line) - len, " %02X", dev->out[i]);
-        pclog("%s\n", line);
-    }
+    alr6x6_shm_log(dev);
     dev->phase = 0;
 }
 
@@ -998,6 +1053,8 @@ alr6x6_pic_read(uint16_t port, void *priv)
 {
     alr6x6_pic_t *dev = (alr6x6_pic_t *) priv;
 
+    if (dev->panel_wait && (port != 0x0105))
+        alr6x6_panel_collect(dev);
     switch (port) {
         case 0x0c10:
             if (dev->log > 1)
@@ -1007,7 +1064,7 @@ alr6x6_pic_read(uint16_t port, void *priv)
                 return dev->out[dev->out_pos++];
             return 0x00;
         case 0x0c11:
-            return 0x00; /* never busy: every answer is ready at once */
+            return dev->panel_wait ? 0x01 : 0x00; /* busy only while the panel answers */
         case 0x0105:
             return 0x00;
         default:

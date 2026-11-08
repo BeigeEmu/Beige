@@ -32,6 +32,12 @@ extern void alr6x6_shm_reset(void);
 /* UI thread: whether the running machine has the panel. */
 extern int alr_panel_present(void);
 
+/* The host's message to the panel (I2C 19h, through the monitor's mailbox):
+   send returns -1 when one is already under way; reply returns the reply's
+   length, -1 while it is not ready yet, -2 with no panel. */
+extern int alr_panel_host_send(const uint8_t *msg, int len);
+extern int alr_panel_host_reply(uint8_t *out, int max);
+
 /* UI thread. Copies the screen (ALR_PANEL_W x ALR_PANEL_H, one byte a pixel,
    1 = lit segment) into dst when it changed since *gen, updating *gen.
    Returns 0 while no machine has the panel, 1 with a new frame, 2 with none. */

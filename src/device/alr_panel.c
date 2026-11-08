@@ -78,6 +78,11 @@ alr_panel_log(const char *fmt, ...)
 #define S1ADR 0xdb
 #define S1_SI 0x08
 
+#define SLV_IDLE   0
+#define SLV_QUEUED 1
+#define SLV_BUSY   2
+#define SLV_DONE   3
+
 typedef struct alr_panel_t {
     mcs51_t cpu;
     uint8_t rom[0x8000];
@@ -93,6 +98,16 @@ typedef struct alr_panel_t {
     uint8_t  reply[72];
     int      reply_len;
     int      reply_pos;
+
+    /* SIO1 as a slave (its own address, 19h): the host's messages, which the
+       monitor passes on from the mailbox (alr_panel_host_send()). */
+    volatile int slv_state; /* SLV_IDLE, SLV_QUEUED, SLV_BUSY, SLV_DONE */
+    uint8_t      slv_req[72];
+    int          slv_req_len;
+    int          slv_req_pos;
+    uint8_t      slv_rep[136];
+    int          slv_rep_len;
+    int          slv_hold_sta; /* a START the firmware asked for meanwhile */
 
     pc_timer_t timer;
     uint32_t   tick;
@@ -215,6 +230,15 @@ static struct {
     uint32_t hdd_seen;
     int      hdd_busy[2];
     uint32_t ms; /* since the machine started: UpTime */
+    /* SysActivity2 (18h): ms each processor ran and ms with disk activity,
+       over the ms since the host last asked */
+    uint32_t load_ran[8];
+    uint32_t load_hdd;
+    uint32_t load_ms;
+    /* each AP's turn counts at the last sample, and whether it was busy */
+    uint32_t turns[8];
+    uint32_t turns_halted[8];
+    int      busy[8];
 } act;
 
 void
@@ -231,14 +255,33 @@ shm_sample_activity(void)
 
     act.ms++;
     for (int i = 0; (i < 8) && (i < cpu_smp_count); i++) {
-        int r = !!cpu_smp_not_halted(i);
+        int r;
+
+        if (i == 0)
+            r = !!cpu_smp_not_halted(0); /* the BSP: its own flag, read on its thread */
+        else {
+            /* an AP: busy if a turn of its ended running in this ms (none
+               ended: as it was) */
+            uint32_t t;
+            uint32_t h;
+
+            cpu_smp_turn_counts(i, &t, &h);
+            if (t != act.turns[i])
+                act.busy[i] = (t - act.turns[i]) != (h - act.turns_halted[i]);
+            act.turns[i]        = t;
+            act.turns_halted[i] = h;
+            r                   = act.busy[i];
+        }
 
         act.ran[0][i] += r;
         act.ran[1][i] += r;
+        act.load_ran[i] += r;
     }
+    act.load_ms++;
     if (h != act.hdd_seen) {
         act.hdd_seen     = h;
         act.hdd_busy[0] = act.hdd_busy[1] = 1;
+        act.load_hdd++;
     }
 }
 
@@ -260,11 +303,10 @@ alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *dat
             /* One processor is marked busy, by its index: the next one that
                ran since the last time, in turn, so each working processor is
                shown; the disk bit is any disk activity since then. Processors
-               1-4 only: the panel takes bits 1:0, and InforManager, with
-               firmware 2.x, shows indexes 4 and 5 on none of its Cpu5/Cpu6
-               (it reads processors 5-8 with SysActivity2, 18h, only from
-               firmware 3 on; that answer's layout is not known). Two bytes,
-               exactly: InforManager refuses more (SysActivity error 3019). */
+               1-4 only: the panel takes bits 1:0, and so does InforManager
+               with firmware 2.x (from 3.0, which we report, it reads every
+               processor's load with SysActivity2, 18h). Two bytes, exactly:
+               InforManager refuses more (SysActivity error 3019). */
             int who  = !!host;
             int cnt  = (cpus > 4) ? 4 : cpus;
             int pick = act.last_busy[who];
@@ -305,12 +347,28 @@ alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *dat
             for (int i = 0; (i < 3) && (i < nparams); i++)
                 shm.driver[i] = params[i];
             break;
-        case 0x18: /* SysActivity2: 17 bytes, layout unknown */
-            if (host) {
-                memset(data, 0, 17);
-                n = 17;
-            }
+        case 0x18: { /* SysActivity2: the disk's and each processor's load */
+            /* [disk][processor 1]...[processor n], 0-255 (FFh fully busy), a
+               byte more than there are processors (InforManager's System
+               Activity view, from firmware 3, draws them as bars and wants
+               exactly that count; SHMLIB takes at most 17). Each processor's
+               share of the time since the last 18h it was not halted; the
+               disk's, the milliseconds the disk light changed, four times
+               over (its light flickers rather than staying on). */
+            uint32_t ms = act.load_ms ? act.load_ms : 1;
+            uint32_t d  = (act.load_hdd * 4 * 255) / ms;
+            int      c  = (cpus > 8) ? 8 : cpus;
+
+            if (!host)
+                break; /* the panel's 18h (up to 10 bytes) is not known */
+            data[n++] = (d > 255) ? 255 : d;
+            for (int i = 0; i < c; i++)
+                data[n++] = (act.load_ran[i] * 255) / ms;
+            memset(act.load_ran, 0, sizeof(act.load_ran));
+            act.load_hdd = 0;
+            act.load_ms  = 0;
             break;
+        }
         case 0x19: /* the BIOS's memory report */
             shm.mem_len = (nparams > 16) ? 16 : nparams;
             memcpy(shm.mem, params, shm.mem_len);
@@ -332,7 +390,7 @@ alr6x6_shm_payload(uint8_t cmd, const uint8_t *params, int nparams, uint8_t *dat
 
             shm_bios_version(&major, &minor, &sub);
             data[n++] = 0;    /* InforManager version, minor */
-            data[n++] = 2;    /* ... major */
+            data[n++] = 3;    /* ... major: from 3, InforManager reads processors' load with 18h */
             data[n++] = 9;    /* its date: day, month, year */
             data[n++] = 11;
             data[n++] = 98;
@@ -476,6 +534,102 @@ shm_reply(alr_panel_t *dev)
 
 /* ---- SIO1 (I2C), master side ------------------------------------------- */
 
+static void i2c_post(alr_panel_t *dev, uint8_t state);
+
+/* ---- SIO1 as a slave: the host's messages ------------------------------- */
+
+/* One transaction from the monitor (the I2C master): own address + write
+   (60h), the message's bytes (80h each), STOP (A0h: the firmware takes the
+   message then, 08D5h, and has its reply ready at 009Dh), own address + read
+   (A8h), the reply's bytes (B8h; C0h after the last). The firmware's message
+   is [command] for Identify (01h), else [command][n][n bytes][sum]; its reply
+   [n][n bytes][sum], or one status byte (00h, or bit 7 set: an error). */
+static void
+i2c_slave(alr_panel_t *dev, uint8_t st, int sta)
+{
+    if (sta)
+        dev->slv_hold_sta = 1;
+    switch (st) {
+        case 0x60:
+        case 0x80: /* a byte taken: the next, or the STOP */
+            if (dev->slv_req_pos < dev->slv_req_len) {
+                dev->cpu.sfr[S1DAT] = dev->slv_req[dev->slv_req_pos++];
+                i2c_post(dev, 0x80);
+            } else
+                i2c_post(dev, 0xa0);
+            break;
+        case 0xa0: /* the message is in: read the reply */
+            dev->slv_rep_len = 0;
+            i2c_post(dev, 0xa8);
+            break;
+        case 0xa8:
+        case 0xb8: { /* the firmware gave a byte */
+            int want;
+
+            if (dev->slv_rep_len < (int) sizeof(dev->slv_rep))
+                dev->slv_rep[dev->slv_rep_len++] = dev->cpu.sfr[S1DAT];
+            if ((dev->slv_rep[0] == 0x00) || (dev->slv_rep[0] & 0x80))
+                want = 1;
+            else
+                want = dev->slv_rep[0] + 2;
+            i2c_post(dev, (dev->slv_rep_len < want) ? 0xb8 : 0xc0);
+            break;
+        }
+        default: /* C0h done (or anything unexpected): the bus is free */
+            dev->i2c_state = 0xf8;
+            dev->slv_state = SLV_DONE;
+            if (dev->slv_hold_sta) {
+                dev->slv_hold_sta = 0;
+                i2c_post(dev, 0x08);
+            }
+            break;
+    }
+}
+
+/* At each tick: a queued message starts once the bus is free. */
+static void
+i2c_slave_start(alr_panel_t *dev)
+{
+    if ((dev->slv_state != SLV_QUEUED) || (dev->i2c_state != 0xf8) || (dev->cpu.sfr[S1CON] & S1_SI) ||
+        !(dev->cpu.sfr[S1CON] & 0x40) || !(dev->cpu.sfr[S1CON] & 0x04))
+        return; /* busy as a master, or not listening (ENS1, AA) */
+    dev->slv_req_pos  = 0;
+    dev->slv_rep_len  = 0;
+    dev->slv_hold_sta = 0;
+    dev->slv_state    = SLV_BUSY;
+    i2c_post(dev, 0x60);
+}
+
+int
+alr_panel_host_send(const uint8_t *msg, int len)
+{
+    alr_panel_t *dev = panel;
+
+    if (!dev || (len < 1) || (len > (int) sizeof(dev->slv_req)) || (dev->slv_state == SLV_QUEUED) ||
+        (dev->slv_state == SLV_BUSY))
+        return -1;
+    memcpy(dev->slv_req, msg, len);
+    dev->slv_req_len = len;
+    dev->slv_state   = SLV_QUEUED;
+    return 0;
+}
+
+int
+alr_panel_host_reply(uint8_t *out, int max)
+{
+    alr_panel_t *dev = panel;
+    int          n;
+
+    if (!dev)
+        return -2;
+    if (dev->slv_state != SLV_DONE)
+        return -1;
+    n = (dev->slv_rep_len > max) ? max : dev->slv_rep_len;
+    memcpy(out, dev->slv_rep, n);
+    dev->slv_state = SLV_IDLE;
+    return n;
+}
+
 static void
 i2c_post(alr_panel_t *dev, uint8_t state)
 {
@@ -498,6 +652,11 @@ i2c_con(alr_panel_t *dev, uint8_t v)
     }
     if (v & S1_SI)
         return; /* nothing happens until the firmware clears SI */
+
+    if (dev->slv_state == SLV_BUSY) {
+        i2c_slave(dev, st, sta);
+        return;
+    }
 
     if (sto && (st != 0xf8) && (st != 0x08) && (st != 0x10)) {
         dev->i2c_target = -1;
@@ -688,6 +847,7 @@ panel_tick(void *priv)
     panel_script(dev);
     shm_sample_activity();
     memcpy(dev->touch, ui_touch, sizeof(dev->touch));
+    i2c_slave_start(dev);
     mcs51_run(&dev->cpu, (PANEL_CLOCK_HZ / 12) / (1000000 / PANEL_TICK_US));
     if (!(++dev->tick % 20)) /* 50 times a second */
         panel_publish(dev);
