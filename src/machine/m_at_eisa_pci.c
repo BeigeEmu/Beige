@@ -49,6 +49,7 @@
 #include <beige/eisa.h>
 #include <beige/esc.h>
 #include <beige/scsi_aic7xxx.h>
+#include <beige/alr_panel.h>
 #include <beige/machine.h>
 #include <beige/video.h>
 #include <beige/hwm.h>
@@ -1095,6 +1096,8 @@ machine_at_alr6x6_init(const machine_t *model)
     device_add(&intel_flash_bxt_device);
 
     device_add(&alr6x6_pic_device);
+    /* The touch LCD front panel ("InforManager"), on the board's I2C bus. */
+    device_add(&alr6x6_panel_device);
 
     return ret;
 }

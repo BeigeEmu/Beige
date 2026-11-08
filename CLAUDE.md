@@ -1006,6 +1006,22 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   P65UP5's converted MPS disk on SCSI, rig `Work-Rigslr6x6lr-nt4`) boots the MPS HAL and runs its
   licensed two; ALR's own NT HALs (`mphal.zip`, `beta2hal.zip`) are 1994 builds for NT 3.1/3.5 and its NT4
   kit (`uptomp40`) installs the MPS HAL, so there is no ALR NT4 HAL to try.
+  Its touch LCD front panel ("InforManager", 2026-11-08; `src/device/alr_panel.c`, `alr6x6_panel_device`, added by
+  the machine's init): ALR's own firmware (`roms/machines/alr6x6/alrtfp.bin`, ALRTFP.HEX 1.3 from LCDFL2_1) runs on
+  an 80C552 -- `src/device/mcs51.c` is a general MCS-51 core (instructions, timers 0/1, interrupts; the chip's SFRs
+  and interrupt sources through hooks) -- 1 us a machine cycle, 1 ms at a time on a timer. Its bus: 8 KB RAM,
+  6000h the bitmap it draws in, 7000h the LCD (256 x 128, 1 bpp, shown turned to 128 x 256), 8000h-FFFFh the flash
+  (P1 5:3 the bank; read from the image, writes ignored), F000h with P3.4 low the 8 x 8 touch matrix (row on P1
+  2:0). Its SIO1 (I2C) is master towards the server health monitor at address 01h (the board's PIC16C74, also the
+  C10h/C11h controller): command [+ parameters], repeated START, reply [length][command echoed][data][sum of
+  length..data]; replies are made in `shm_reply()`, for now the echo alone (valid, empty), which gives the full
+  main menu, and its keys open their pages -- but a page draws its contents only from data whose layouts are still
+  being worked out (05h: 6-byte processor records, bit 7 of the third byte present; 02h: up to 20 bytes of static
+  information; 08h-0Ah sensors, up to 33h bytes). The window: Qt `AlrPanelWindow`/`AlrPanelManager`
+  (`src/qt/qt_alrpanel.cpp`), opened without focus when a machine with the panel starts, Tools > ALR Front Panel;
+  the mouse is the finger (16 x 32-pixel cells: strip m = x/16 drives matrix row (m + 4) mod 8, bit 7 - y/32).
+  `BEIGE_ALR_PANEL_DUMP=<file>` writes each new screen as a PGM. Analysis, the Python simulator and disassembler:
+  `Info\Multi-CPU Boards\ALR 6X6 front panel\`.
 - Sampling profiler (2026-11-04, `src/cpu/cpu_profile.c`, Windows): `BEIGE_PROFILE=<file>` samples the
   emulation thread's instruction pointer every ~1 ms and writes `<address> <count>` lines (and the load
   base) at exit; `tools/profile-report.py <file> <Beige.exe>` maps them to functions (generated code

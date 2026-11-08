@@ -27,6 +27,7 @@
 #endif
 #include "qt_usb_manager.hpp"
 #include "qt_guesttools.hpp"
+#include "qt_alrpanel.hpp"
 #include "qt_pccard_menu.hpp"
 #include "qt_modem_menu.hpp"
 #include "ui_qt_mainwindow.h"
@@ -252,6 +253,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->actionInstall_Guest_Tools, &QAction::triggered, this, [this] {
         GuestTools::insertMedia(this);
     });
+    /* Beige: the ALR 6X6's touch LCD front panel, in a window of its own. */
+    new AlrPanelManager(this, ui->menuTools);
 #ifdef USE_SOUNDCANVAS
     /* Beige: the Roland Sound Canvas MIDI device's front panel, behind the piano icon. */
     status->setSoundCanvas(new SoundCanvasPanelManager(this));
