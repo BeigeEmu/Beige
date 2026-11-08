@@ -1934,10 +1934,16 @@ leave_smm(void)
    uses as a V86 breakpoint, #DE, #BR -- and the block ends there for good,
    as it always did: discarding those recorded them afresh on every run. */
 
+/* Set while x86_int() delivers an external interrupt, whose vector is never
+   a fault whatever its number. Beige: per processor, cpu_state.pc_x86_int_external (cpu.h) */
+
 void
 x86_int(int num)
 {
     uint32_t addr;
+    /* #DE, #BR, #UD, #NM and #MF are faults: as for those x86_doabrt()
+       delivers, the EFLAGS image the handler gets has RF set */
+    const int fault = !x86_int_external && ((num == 0) || (num == 5) || (num == 6) || (num == 7) || (num == 16));
 
     /* A fault did not retire the instruction being stepped. Drop its
        pending debug trap before entering the handler; a task switch may
@@ -1955,9 +1961,13 @@ x86_int(int num)
     if (num == 1)
         cpu_dr[7] &= ~0x2000;
 
-    if (msw & 1)
+    if (msw & 1) {
+        if (fault)
+            cpu_state.eflags |= RF_FLAG;
         cpu_use_exec ? pmodeint(num, 0) : pmodeint_2386(num, 0);
-    else {
+        if (fault)
+            cpu_state.eflags &= ~RF_FLAG;
+    } else {
         addr = (num << 2) + idt.base;
 
         if ((num << 2UL) + 3UL > idt.limit) {

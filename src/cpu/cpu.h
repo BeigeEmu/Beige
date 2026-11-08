@@ -609,6 +609,7 @@ typedef struct {
     uint32_t *  pc_eal_r;
     uint32_t *  pc_eal_w;
     int         pc_x86_int_sw_iopl_exempt;
+    int         pc_x86_int_external; /* x86_int(): delivering an external interrupt */
     uint64_t    pc_pae_pdpte[4];
     int         pc_is_compare;
     int         pc_cgate_task;
@@ -799,6 +800,7 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define eal_r                   cpu_state.pc_eal_r
 #define eal_w                   cpu_state.pc_eal_w
 #define x86_int_sw_iopl_exempt  cpu_state.pc_x86_int_sw_iopl_exempt
+#define x86_int_external        cpu_state.pc_x86_int_external
 #define pae_pdpte               cpu_state.pc_pae_pdpte
 #define is_compare              cpu_state.pc_is_compare
 #define cgate_task              cpu_state.pc_cgate_task
