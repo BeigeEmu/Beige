@@ -790,6 +790,15 @@ cpu_smp_turn_done(int n, int halted, int took_int)
     cpu_smp_stat_ints[n] += took_int;
 }
 
+/* Beige: the PAUSEs processor n ran so far (it wraps; read without a lock). */
+uint32_t
+cpu_smp_pause_count(int n)
+{
+    if ((n < 0) || (n >= cpu_smp_count))
+        return 0;
+    return *(volatile uint32_t *) &cpu_smp_home(n)->pc_pause_count;
+}
+
 /* Beige: AP n's turns so far and those that ended halted (both wrap). */
 void
 cpu_smp_turn_counts(int n, uint32_t *turns, uint32_t *halted)

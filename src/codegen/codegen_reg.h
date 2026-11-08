@@ -42,6 +42,8 @@ enum {
 
     IREG_cycles,
 
+    IREG_pause_count,
+
     IREG_CS_base,
     IREG_DS_base,
     IREG_ES_base,

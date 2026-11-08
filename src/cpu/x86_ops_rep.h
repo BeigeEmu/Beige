@@ -883,5 +883,7 @@ opREPE(uint32_t fetchdat)
     rep_op = fetchdat & 0xff;
     if (x86_opcodes_REPE[(fetchdat & 0xff) | cpu_state.op32])
         return x86_opcodes_REPE[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
+    if ((fetchdat & 0xff) == 0x90)
+        cpu_state.pc_pause_count++; /* Beige: PAUSE (codegen.c counts compiled ones) */
     return x86_opcodes[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
 }

@@ -239,6 +239,7 @@ static struct {
     uint32_t turns[8];
     uint32_t turns_halted[8];
     int      busy[8];
+    uint32_t pauses[8]; /* cpu_smp_pause_count() at the last sample */
 } act;
 
 void
@@ -263,14 +264,21 @@ shm_sample_activity(void)
             /* an AP: busy if a turn of its ended running in this ms (none
                ended: as it was) */
             uint32_t t;
-            uint32_t h;
+            uint32_t th;
 
-            cpu_smp_turn_counts(i, &t, &h);
+            cpu_smp_turn_counts(i, &t, &th);
             if (t != act.turns[i])
-                act.busy[i] = (t - act.turns[i]) != (h - act.turns_halted[i]);
+                act.busy[i] = (t - act.turns[i]) != (th - act.turns_halted[i]);
             act.turns[i]        = t;
-            act.turns_halted[i] = h;
+            act.turns_halted[i] = th;
             r                   = act.busy[i];
+        }
+        /* Running, but in a loop with PAUSE: idle (Windows 2000's idle
+           loop on this board spins so, never halting), or waiting on a
+           lock. */
+        if (cpu_smp_pause_count(i) != act.pauses[i]) {
+            act.pauses[i] = cpu_smp_pause_count(i);
+            r             = 0;
         }
 
         act.ran[0][i] += r;

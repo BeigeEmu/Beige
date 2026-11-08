@@ -650,6 +650,9 @@ typedef struct {
     int              pc_prefetch_cycles;
     int              pc_prefetch_width;
     int              pc_mem_prefetch_cycles;
+    /* Beige: PAUSEs this processor's compiled code ran (each adds one; the
+       ALR 6X6 panel's activity takes a processor running PAUSE as idle) */
+    uint32_t         pc_pause_count;
 } cpu_state_t;
 
 #ifndef CPU_TLS /* beige.h's, for a file that includes this one first */

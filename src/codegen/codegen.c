@@ -1486,6 +1486,10 @@ generate_call:
       plain instruction, and classify it and flush its branch cycles as
       one (the timing modules follow the prefixes themselves)*/
     if ((op_table == x86_dynarec_opcodes_REPNE || op_table == x86_dynarec_opcodes_REPE) && !op_table[opcode | op_32]) {
+        /*Beige: PAUSE counts itself in the processor's state (the ALR 6X6
+          panel's activity takes a processor running it as idle)*/
+        if ((op_table == x86_dynarec_opcodes_REPE) && (opcode == 0x90))
+            uop_ADD_IMM(ir, IREG_pause_count, IREG_pause_count, 1);
         op_table        = x86_dynarec_opcodes;
         recomp_op_table = recomp_opcodes;
     }

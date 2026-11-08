@@ -1048,10 +1048,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and a disk bit from `hdd_activity` (hdd.c, bumped by every UI's hard disk light); panel and host keep their own
   samples. The monitor reports firmware 3.0 (the Unisys Aquanta HS6, the same board, shows SHM 3.0), so InforManager reads loads with SysActivity2 (18h) and shows its bar
   view (dialog SYSACTIVITY1): [disk][processor 1]..[processor n], 0-255 each (FFh full), n + 1 entries exactly
-  (SHMLIB takes at most 17). A processor's load is the share of milliseconds it ran: the BSP by its halted flag, an
-  AP by `cpu_smp_turn_counts()` (cpu_smp.c: its turns, and those that ended in HLT). Windows 2000 on this board
-  (MPS HAL, no ACPI) never halts: its idle handler stays PopIdle0 (promotion threshold FFFFFFFFh), which spins
-  with PAUSE, so every processor reads 100% under it. 05h records:
+  (SHMLIB takes at most 17). A processor's load is the share of milliseconds it ran and ran no PAUSE: the BSP by
+  its halted flag, an AP by `cpu_smp_turn_counts()` (cpu_smp.c: its turns, and those that ended in HLT);
+  `cpu_smp_pause_count()` reads its `cpu_state.pc_pause_count`, which each PAUSE (F3 90) adds to (opREPE;
+  compiled, an ADD on IREG_pause_count). Windows 2000 on this board (MPS HAL, no ACPI) never halts: its idle
+  handler stays PopIdle0 (promotion threshold FFFFFFFFh) and KiIdleLoop spins with PAUSE, so without the PAUSE
+  test every processor read 100%; with it an idle system reads 0 and one busy thread one full bar. 05h records:
   [temperature][core volts, 5/256 V][flags: 7 present, 6 Pentium Pro VID table (expected core 3.5 V - 0.1 V x VID;
   without it 2.05 V - 0.05 V x VID), 5 internal error, 4 thermal shutdown, 3:0 VID][fan][CPUID low, high], from
   Server.exe; flags C2h (3.3 V) also give the panel's "P6". 1Ah to the host is the BIOS's whole 11 bytes (the
