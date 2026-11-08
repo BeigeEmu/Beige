@@ -981,7 +981,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   six Pentium Pros on two TRI-P6 cards, APIC IDs 0-2 and 4-6 (`cpu_smp_set_apic_ids()`, the boot processor the
   highest present), the 450GX with both PBs (bus 1 behind the auxiliary one), PCEB/ESC (board ID ALRA441) with
   the ESC's I/O APIC, slots 0Ch-0Fh on both buses (the BIOS's routing table), the AIC-7880 on bus 1 at 0Bh, a
-  PC87306 at 398h (`PCX730X_BASE_STRAP`), the PCI IDE ("SONATA", chip unknown) as two legacy channels for now,
+  PC87306 at 398h (`PCX730X_BASE_STRAP`), the PCI IDE a Winbond W83769F at bus 0 device 03h (`ide_w83769f_pci_device`),
   video on a card. ALR's board controller (PIC16C74) answers the BIOS's handshake at C10h/C11h (02 55 AA 01),
   105h reads 00h (`alr6x6_pic`). BIOSes ALR 5.10.13 (default), 5.10.11, Unisys HS6 5.16.11
   (`roms/machines/alr6x6`). POST finds "6 Processor(s) Installed" -- for that the P6 got Remote Read and
@@ -996,9 +996,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   read every word two bits out of place, took "boot adapter 3" from bits 9:8 of word 17 and waited for ever
   after its banner on a command to an adapter that is not there. Tiny Core boots from the SCSI CD with six
   CPUs; the X3's Windows 2000 AS disk (rig `Work-Rigslr6x6lr-post`, SCSI 0:00) boots from SCSI.
-  IDE boots no CD (A: then C:). The on-board IDE stays two legacy channels: the chip (schematic "SONATA", bus 0
-  device 03h) is unidentified, and the BIOS only reads vendor ID 00h-01h there in its bus scan -- no
-  chip-specific code; its "Fast DMA"/"PCI Bus Master DMA" items are Phoenix's generic ones. All three BIOSes
+  IDE boots no CD (A: then C:). The on-board IDE (U58, "SONATA" on the schematic) is a Winbond W83769F, read off
+  a photo of the owner's board (2026-11-08), at the device the routing table gives it, with no link (legacy
+  IRQ14/15); the BIOS has no code of its own for it (its "Fast DMA"/"PCI Bus Master DMA" items are Phoenix's
+  generic ones). MS-DOS boots from an IDE disk on it; Tiny Core 15's kernel binds `pata_acpi` to it (no BAR4)
+  and finds no disk -- Linux has no W83769F driver and `ata_generic` does not take unknown IDs. All three BIOSes
   POST with six processors and the SCSI BIOS. Tiny Core with six `yes` loops: all six at 100%, 0% idle, in
   turns (20 emulated s in 57 s) and threaded at 80 or 160 us (13.7 s). Windows NT 4.0 Workstation (the
   P65UP5's converted MPS disk on SCSI, rig `Work-Rigslr6x6lr-nt4`) boots the MPS HAL and runs its

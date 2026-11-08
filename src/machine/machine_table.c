@@ -23658,6 +23658,7 @@ const machine_t machines[] = {
         .vid_device               = NULL,
         .snd_device               = NULL,
         .net_device               = NULL,
+        .ide_device               = &ide_w83769f_pci_device,
         .scsi_device              = &aic7880_pci_device,
         .aliases                  = { "ALR 6X6", "Gateway ALR 9000", "Unisys Aquanta HS6", "" }
     },
