@@ -9,8 +9,8 @@ Beige --automation <endpoint> [--automation-hold] [--automation-seed <n>] ...
 Beige listens on the endpoint and accepts one client at a time.
 `--automation-hold` starts the machine **held**: no emulated time passes until
 a client asks for it. That makes runs repeatable and lets a slow client (a
-test harness, a script, an AI agent) take as long as it needs between
-moves.
+test harness, a script, an [AI agent](../skills/automation/SKILL.md)) take as
+long as it needs between moves.
 
 ## Transports and security
 
