@@ -681,6 +681,16 @@ cpu_atomic_call(uint32_t fetchdat)
     return cpu_atomic_run(__atomic_load_n(&cpu_atomic_ops[cpu_state.pc_atomic_op], __ATOMIC_ACQUIRE), fetchdat);
 }
 
+/* The TSC is about to be set to new_tsc (WRMSR), after update_tsc(). The
+   block-start value moves by the same step, so that tsc - tsc_old stays the
+   cycles already counted and the rest of the block's cycles are added to the
+   new count, whichever way it moved. */
+void
+update_tsc_write(uint64_t new_tsc)
+{
+    cpu_state._tsc_old += new_tsc - cpu_tsc;
+}
+
 /* dbg is a constant, cpu_debug_regs_486 as the block starts: each caller below
    gets a copy of the loop, and with the option off the debug register
    handling is not compiled in at all. */
@@ -1523,13 +1533,14 @@ exec386_dynarec_turn(const int dbg)
                 /* Linked blocks moved the loop-top state on; time is counted
                    from the last link. */
                 oldcyc = cpu_state._cycles_old;
-                oldtsc = cpu_state._tsc_old;
 #    endif
                 /* A CR0 paging toggle ends the block it is in, so it was the
                    last instruction executed. */
                 if (cpu_flush_pending == 1)
                     cpu_flush_pending++;
             }
+            /* Moved on by linked blocks, and by a TSC write (update_tsc_write()). */
+            oldtsc = cpu_state._tsc_old;
 
             /* Beige: a reset reaches the machine and the recompiler: the
                code lock, then the big lock (cpu_lock.h). */
