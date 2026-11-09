@@ -1181,6 +1181,9 @@ extern x86seg _oldds;
 
 extern int cpu_rom_prefetch_cycles;
 extern cpu_state_t *cpu_smp_state_of(int n); /* processor n's state, wherever it is now (cpu_smp.c) */
+/* The machine has an MCA bus: set by cpu_set(), which every machine change
+   reaches before an instruction runs. */
+extern int cpu_mca_bus;
 extern int cpu_waitstates;
 extern int io_waitstates;
 extern int reg_op_waitstates;

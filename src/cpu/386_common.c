@@ -567,7 +567,7 @@ prefetch_run(int instr_cycles, int bytes, int modrm, int reads, int reads_l, int
     const int pfc   = cpu_prefetch_cycles;
     const int width = cpu_prefetch_width;
     int       pc    = pfc;
-    if (!(machine_has_bus(machine, MACHINE_BUS_MCA | MACHINE_BUS_MCA32)) &&
+    if (!cpu_mca_bus &&
         (pfc == cpu_rom_prefetch_cycles) &&
         ((is586 && !cpu_cache_int_enabled) || (is_p6 && !(cpu_msr.mtrr_deftype & 0x800))))
         pc *= width;
