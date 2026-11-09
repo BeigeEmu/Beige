@@ -153,6 +153,7 @@ enum {
 #define MACH64_FLAG_RAGEXL  (1 << 24) /* Beige: Rage XL, the Rage Pro core with the LT Pro's PLL and LCD registers */
 #define MACH64_FLAG_NO_INT  (1 << 26) /* Beige: interrupt pin 0, the board does not wire INTA (the Acer X3's 264VT) */
 #define MACH64_FLAG_RAGELT  (1 << 25) /* Beige: Rage LT Pro, the mobile Rage Pro: LCD registers, shadow and second CRTC, power management */
+#define MACH64_FLAG_GD      (1 << 27) /* The Rage Pro's AGP 1x-only BGA package, PCI ID GD (4744h); upstream's bit 23 is Beige's RAGE2 */
 #define MACH64_PCI_IOCONFIG 0x40        // "User Defined Configuration"
 
 /* Beige: the Rage LT Pro card's PLL reference, a 29.498928 MHz crystal (as
@@ -196,6 +197,7 @@ typedef struct mach64_t {
     uint8_t no_int; /* Beige: MACH64_FLAG_NO_INT */
     uint8_t rage2c;  /* Rage IIC: shared bus master, without Pro setup/AGP textures */
     uint8_t ragepro; /* Beige: 3D Rage Pro identity, setup engine and bus master */
+    uint8_t gd;      /* Rage Pro GD: the AGP 1x-only BGA part (4744h) */
     uint8_t agp;     /* Beige: on the AGP: its capability and timings */
     uint8_t ragexl;  /* Beige: Rage XL: extended VPLL, LCD_INDEX/LCD_DATA, subsystem IDs */
     uint8_t ragelt;  /* Beige: Rage LT Pro: the XL's LT registers plus shadow/second CRTC and power management */
