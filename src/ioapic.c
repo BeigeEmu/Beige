@@ -133,6 +133,12 @@ typedef struct ioapic_t {
 
 static ioapic_t *ioapic_global;
 
+int
+ioapic_present(void)
+{
+    return ioapic_global != NULL;
+}
+
 static void ioapic_lapic_reset(ioapic_t *dev);
 static int  ioapic_chip_state_save(ioapic_t *dev, ioapic_state_t *state);
 static int  ioapic_chip_state_load(ioapic_t *dev, const ioapic_state_t *state);
@@ -825,6 +831,16 @@ ioapic_wire_set(ioapic_t *dev, uint32_t *src, uint8_t pin, int level, int set)
     } else if (set) {
         *src |= bit;
         ioapic_wire_drive(dev, pin);
+        /* Beige: an ISA line on an entry programmed level-triggered stays
+           up until the device lowers it, as the wire does (an ISA device
+           holds its IRQ until serviced). The Dual Fortress's BIOS marks ISA
+           IRQ 6, 7 and 9-15 level, active high in its MP table; as a pulse,
+           an IDE interrupt raised while the pin's Remote IRR was still set
+           was lost ("ata2: lost interrupt"), where the held line is sent
+           again at the EOI. An edge entry still gets the pulse. */
+        if ((src == &dev->wire_legacy) &&
+            ioapic_82093aa_redir_remote_irr_valid(dev->ioapic_redir[pin * 2]))
+            return;
         *src &= ~bit;
         ioapic_wire_drive(dev, pin);
     } else if (*src & bit) {

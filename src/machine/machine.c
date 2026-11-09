@@ -40,6 +40,7 @@
 #include <beige/isamem.h>
 #include <beige/isarom.h>
 #include <beige/pci.h>
+#include <beige/chipset.h>
 #include <beige/gdbstub.h>
 #include <beige/plat_unused.h>
 
@@ -137,6 +138,14 @@ machine_init_ex(int m)
 
     if (bios_only || !ret)
         return ret;
+
+    /* Lab (BEIGE_SMP_LAB_DUAL): two processors find each other through
+       their local APICs, which come with an I/O APIC device; a board that
+       has none gets a plain 82093AA. */
+    if ((cpu_smp_count > 1) && cpu_smp_lab_dual() && !ioapic_present()) {
+        always_log("CPU: BEIGE_SMP_LAB_DUAL: this board has no I/O APIC; adding an 82093AA\n");
+        device_add(&ioapic_device);
+    }
 
     video_post_reset();
 

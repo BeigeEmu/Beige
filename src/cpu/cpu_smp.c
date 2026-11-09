@@ -242,12 +242,24 @@ cpu_smp_cpu_capable(void)
 }
 
 int
+cpu_smp_lab_dual(void)
+{
+    const char *env = getenv("BEIGE_SMP_LAB_DUAL");
+
+    return (env != NULL) && atoi(env);
+}
+
+int
 cpu_smp_machine_max(int m)
 {
     const int max = machine_max_cpus(m);
 
     if ((max > 1) && (getenv("BEIGE_SMP_ANY_MACHINE") != NULL) && atoi(getenv("BEIGE_SMP_ANY_MACHINE")))
         return CPU_SMP_MAX;
+    /* Lab: two on any board, to see whether its BIOS builds an MP table
+       for them (machine.c adds an 82093AA where the board has no I/O APIC). */
+    if ((max < 2) && cpu_smp_lab_dual())
+        return 2;
     return max;
 }
 
@@ -271,8 +283,12 @@ cpu_smp_config(void)
         always_log("CPU: %i processors asked for; this machine takes %i\n", count, max);
         count = max;
     }
-    if ((max > machine_max_cpus(machine)) && (count > 1))
-        always_log("CPU: BEIGE_SMP_ANY_MACHINE: up to %i processors on any board that takes two\n", CPU_SMP_MAX);
+    if ((max > machine_max_cpus(machine)) && (count > 1)) {
+        if (machine_max_cpus(machine) < 2)
+            always_log("CPU: BEIGE_SMP_LAB_DUAL: two processors on a one-processor board\n");
+        else
+            always_log("CPU: BEIGE_SMP_ANY_MACHINE: up to %i processors on any board that takes two\n", CPU_SMP_MAX);
+    }
 
     if (count != cpu_smp_count)
         always_log("CPU: %i processor%s\n", count, (count > 1) ? "s" : "");
@@ -602,6 +618,10 @@ cpu_smp_board_reset(int hard)
 
     cpu_smp_pending_reset = 0;
     cpu_smp_bios_max      = machine_max_cpus(machine);
+    /* BEIGE_SMP_LAB_DUAL: the BIOS is the one being tested, so it may
+       start the second processor itself. */
+    if ((cpu_smp_bios_max < 2) && cpu_smp_lab_dual())
+        cpu_smp_bios_max = 2;
     cpu_smp_bios_logged   = 0;
     for (int n = 1; n < cpu_smp_count; n++) {
         cpu_smp_ap_reset(n, hard);
