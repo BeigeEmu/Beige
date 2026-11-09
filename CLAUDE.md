@@ -821,7 +821,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   debug_cmd `acpi ...` (also `acpi resume`, read while paused too). The 596B takes SLP_TYP 3 (the
   P3V4X's S1) as Power On Suspend. Verified in the Debian 12 installer on the AX6BC and P3V4X rigs.
 - Two processors (2026-11-04, `src/cpu/cpu_smp.c`): boards with `MACHINE_DUAL` (the P/I-P65UP5 with
-  each CPU card, Dual Fortress, S2DGE, 54TDP, P54NP4D, AIR P6KDI) run two Intel P54C/P55C/P6 processors with `[Machine]
+  each CPU card, Dual Fortress, S2DGE, 54TDP, P54NP4D, AIR P6KDI, D823, TD-3) run two Intel P54C/P55C/P6 processors with `[Machine]
   cpu_count = 2` (Settings > Machine > Processors; recompiler on). Both run in turns on the emulation
   thread: each processor's state is a context swapped into the globals between 5 us turns
   (`exec386_dynarec_turn()` / `exec386_dynarec_ap_turns()`); the BSP's turn moves time, an AP's runs
@@ -1114,10 +1114,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   - P65UP5 C-PKND and S2DGE (already flagged): verified, Tiny Core on 2 CPUs.
   - One-processor BIOSes as emulated (they never start the second processor, no MP table): Intel
     AP440FX, Zida 6DXP, Gigabyte GA-6GXU, Freeway FW-6400GX, Acer V60N and V62X.
-  - Siemens-Nixdorf D823 ("Second CPU installed") and Intergraph TD-3: their MP floating pointers declare
-    MPS default configuration 6 (EISA + PCI, two processors). Both have the PCEB/ESC without its I/O
-    APIC wired: open (the ESC's I/O APIC, the ECU, an OS boot). The isohybrid Tiny Core disk does not
-    boot on the 1995-96 Phoenix BIOSes (D823, PO-6000: "Operating system load error", the MBR's own).
+  - Siemens-Nixdorf D823 ("Second CPU installed") and Intergraph TD-3 (2026-11-09, branch `dual-eisa`):
+    dual, `MACHINE_APIC | MACHINE_DUAL`. Their MP floating pointers (FEF70h / FBAB0h) declare MPS
+    default configuration 6 (EISA + PCI, two processors, no table). With two processors their inits add
+    the ESC's I/O APIC (`ioapic_esc_device`, `esc_set_ioapic()`, as the X3); with one, nothing (the
+    board as before: the ESC's register file, no APIC path). The D823's POST starts CPU 1 and leaves it
+    halted at 1000:004D; the TD-3's starts it at 8000:0000. Linux 6.6 cannot run SMP from a default configuration
+    (a guest bug: it never maps the local APIC on that path and faults at FFFFC030h, panicking before
+    its console), so the test disk's loader (`Work-Rigs\dual-check\chsboot`, a CHS-only loader: neither
+    BIOS boots the isohybrid disk or a CD -- "Operating system load error", the hybrid MBR's own, also on
+    the PO-6000) writes the table configuration 6 stands for. Tiny Core then runs both CPUs on each
+    board, both busy in `/proc/stat`; one CPU boots in PIC mode as before. The TD-3 boots from its
+    on-board NCR 53C810 (its IDE is an ISA card with no autodetect).
   - FIC PO-6000: its BIOS starts the second processor once (8000:0000 -> F000:A033) and never fills its
     MP floating pointer (table FFFFFFFFh); with the SIO.A instead of the SIO.ZB the same. Open.
   - Not settled (they stop in POST or the automation `text` reads their AMI logo screens as blank):

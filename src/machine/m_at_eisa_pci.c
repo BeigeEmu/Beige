@@ -314,6 +314,13 @@ machine_at_d823_init(const machine_t *model)
     device_add(&i430nx_device);
     device_add(&pceb_device);
     device_add(&esc_device);
+    /* Beige: the BIOS's MP floating pointer (FEF70h) declares MPS default
+       configuration 6 -- EISA + PCI, the ESC's I/O APIC, two processors --
+       and POST starts the second CPU itself ("Second CPU installed"). The
+       ESC's I/O APIC only with two: one processor keeps the board as it
+       was (the ESC's own register file, no APIC path). */
+    if (cpu_smp_count > 1)
+        esc_set_ioapic(device_add(&ioapic_esc_device));
     device_add_params(&fdc37c6xx_device, (void *) FDC37C665);
     device_add(machine_get_ide_device(machine));
 
@@ -421,6 +428,11 @@ machine_at_td3_init(const machine_t *model)
     device_add(&i430nx_device);
     device_add(&pceb_device);
     device_add(&esc_device);
+    /* Beige: as on the D823, the BIOS's MP floating pointer (FBAB0h)
+       declares MPS default configuration 6; the ESC's I/O APIC with two
+       processors only, so one keeps the board as it was. */
+    if (cpu_smp_count > 1)
+        esc_set_ioapic(device_add(&ioapic_esc_device));
     device_add_params(&fdc37c6xx_device, (void *) FDC37C665);
     device_add(&intel_flash_bxt_device);
 
