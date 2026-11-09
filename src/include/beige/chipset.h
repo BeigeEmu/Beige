@@ -141,6 +141,7 @@ extern const device_t ich2_hub_bridge_device; /* pci_bridge.c */
 
 /* APIC devices are board-wiring entry points; chip/LAPIC internals stay opaque. */
 extern const device_t ioapic_device;
+extern int            ioapic_present(void);
 extern const device_t ioapic_ami_device;
 extern const device_t ioapic_esc_device;
 extern void           ioapic_set_mmio_base(void *ioapic, uint32_t base);

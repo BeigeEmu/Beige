@@ -24,6 +24,7 @@
 #include <beige/device.h>
 #include <beige/pci.h>
 #include <beige/chipset.h>
+#include <beige/ioapic_routes.h>
 #include <beige/hdc.h>
 #include <beige/hdc_ide.h>
 #include <beige/keyboard.h>
@@ -261,6 +262,19 @@ machine_at_p6kdi_init(const machine_t *model)
     device_add(&piix4_device);
     device_add_params(&fdc37c93x_device, (void *) (FDC37XXX2 | FDC37C93X_NORMAL));
     device_add(&winbond_flash_w29c020_device);
+    {
+        /* Beige: the board's 82093AA I/O APIC. Its AMI BIOS (1996) counts
+           two processors ("x2"), starts the second and lists both in an MP
+           1.1 table, all with the local APICs that come with the I/O APIC;
+           with one processor the APIC path stays off (ioapic_device). */
+        static const ioapic_legacy_irq_routing_t p6kdi_irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_82093AA
+        };
+        void *ioapic = device_add(&ioapic_device);
+
+        ioapic_set_legacy_irq_routing(ioapic, &p6kdi_irq_routing);
+    }
 
     return ret;
 }
@@ -371,10 +385,24 @@ machine_at_dualfortress_init(const machine_t *model)
     pci_register_slot(0x14, PCI_CARD_NORMAL,      1, 2, 3, 4);
 
     device_add(&i440fx_device);
-    device_add(&piix3_device);
+    /* Beige: the board's 82093AA I/O APIC, the PIIX3 wired for it (the
+       secondary IDE channel on IRQ 15, not MIRQ0). Its BIOS (Phoenix 4.0
+       R6.0, M03) starts the second processor and lists both in an MP 1.1
+       table only with local APICs there, which come with the I/O APIC; with
+       one processor the APIC path stays off (ioapic_device). */
+    device_add(&piix3_ioapic_device);
     device_add_params(&fdc37c93x_device, (void *) (FDC37XXX5 | FDC37C93X_NORMAL));
     device_add(&intel_flash_bxt_device);
     device_add(&lm78_device); /* no reporting in BIOS */
+    {
+        static const ioapic_legacy_irq_routing_t dualfortress_irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_82093AA
+        };
+        void *ioapic = device_add(&ioapic_device);
+
+        ioapic_set_legacy_irq_routing(ioapic, &dualfortress_irq_routing);
+    }
 
     /* Beige: the on-board OPL3-SA2, set up by the BIOS */
     if (sound_card_current[0] == SOUND_INTERNAL)

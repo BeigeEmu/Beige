@@ -821,7 +821,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   debug_cmd `acpi ...` (also `acpi resume`, read while paused too). The 596B takes SLP_TYP 3 (the
   P3V4X's S1) as Power On Suspend. Verified in the Debian 12 installer on the AX6BC and P3V4X rigs.
 - Two processors (2026-11-04, `src/cpu/cpu_smp.c`): boards with `MACHINE_DUAL` (the P/I-P65UP5 with
-  each CPU card, Dual Fortress, S2DGE, 54TDP) run two Intel P54C/P55C/P6 processors with `[Machine]
+  each CPU card, Dual Fortress, S2DGE, 54TDP, P54NP4D, AIR P6KDI) run two Intel P54C/P55C/P6 processors with `[Machine]
   cpu_count = 2` (Settings > Machine > Processors; recompiler on). Both run in turns on the emulation
   thread: each processor's state is a context swapped into the globals between 5 us turns
   (`exec386_dynarec_turn()` / `exec386_dynarec_ap_turns()`); the BSP's turn moves time, an AP's runs
@@ -1092,6 +1092,36 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (EIP 0015A148h), the APIC or PIT timer ticking. The debug patch is the session's beos-p5-debug.patch
   (temporary). The P54NP4's BIOS has the same table, but that board's
   82378ZB SIO has no I/O APIC (it would need one: an 82489DX?), so it stays single.
+- Existing boards checked as dual (2026-11-09, branch `dual-check`; details and per-board results in
+  `F:\Claude\Beige\Reports\smp.md` 5e). Local APICs exist only through an I/O APIC device, so a board
+  without one cannot start a second processor whatever its flags. Lab switch `BEIGE_SMP_LAB_DUAL=1`: any
+  board takes two processors (`cpu_smp_lab_dual()`), the BIOS may start the second itself, `machine_init_ex()`
+  adds a plain 82093AA where the board's init added no I/O APIC (`ioapic_present()`), and the MP table stays
+  the BIOS's own (no lab entries), to see what a BIOS does with two. Results:
+  - Micronics Dual Fortress: flagged dual but had no I/O APIC. It now has an 82093AA (`ioapic_device`,
+    ISA/82093AA PIRQ routing) and `piix3_ioapic_device` (secondary IDE on IRQ 15, not MIRQ0),
+    `MACHINE_APIC`. Its Phoenix 4.0 R6.0 BIOS (M03) builds an MP 1.1 table with both. Its Setup defaults
+    leave every IDE drive at Type None ("Operating System not found"): Main > Secondary Master = CD-ROM
+    boots a CD. Tiny Core: 2 CPUs, both busy.
+  - AIR P6KDI: dual (AMI 1996: "x2", MP 1.1 table). Now an 82093AA, `MACHINE_APIC | MACHINE_DUAL`.
+    Tiny Core: 2 CPUs, both busy. The Pentium II runs at about 90 MHz there (BIOS "(Unknown) x2, 90MHz"):
+    open, not SMP.
+  - I/O APIC (`ioapic_wire_set()`): an ISA source on an entry programmed level-triggered holds the line
+    until the device lowers it (as an ISA IRQ line does), and the EOI sends it again. The Dual Fortress's
+    table marks ISA IRQ 6, 7 and 9-15 level, active high (its ELCR reads 0200h: the BIOS's template), and
+    as a pulse an IDE interrupt raised while Remote IRR was set was lost ("ata2: lost interrupt"). Edge
+    entries keep the pulse.
+  - P65UP5 C-PKND and S2DGE (already flagged): verified, Tiny Core on 2 CPUs.
+  - One-processor BIOSes as emulated (they never start the second processor, no MP table): Intel
+    AP440FX, Zida 6DXP, Gigabyte GA-6GXU, Freeway FW-6400GX, Acer V60N and V62X.
+  - Siemens-Nixdorf D823 ("Second CPU installed") and Intergraph TD-3: their MP floating pointers declare
+    MPS default configuration 6 (EISA + PCI, two processors). Both have the PCEB/ESC without its I/O
+    APIC wired: open (the ESC's I/O APIC, the ECU, an OS boot). The isohybrid Tiny Core disk does not
+    boot on the 1995-96 Phoenix BIOSes (D823, PO-6000: "Operating system load error", the MBR's own).
+  - FIC PO-6000: its BIOS starts the second processor once (8000:0000 -> F000:A033) and never fills its
+    MP floating pointer (table FFFFFFFFh); with the SIO.A instead of the SIO.ZB the same. Open.
+  - Not settled (they stop in POST or the automation `text` reads their AMI logo screens as blank):
+    P/I-P6RP4, D842, GA-586IP, Acer M3A, Intel Performance/AU, AOpen AP61.
 - Automation `machine <internal name> <CPU family internal name> <speed index> <processors>` (2026-11-08):
   what Settings > Machine does on OK (the values into the running globals, then `pc_reset_hard()`), to test a
   machine change while running. Checked: the 6X6 with six processors in threads mode 4, switched in POST to

@@ -24,6 +24,7 @@
    environment -- for testing the scheduler beyond what a board in the table
    takes (cpu_smp_config(), Settings > Machine > Processors). */
 extern int cpu_smp_machine_max(int m);
+extern int cpu_smp_lab_dual(void);
 
 /* What a processor is doing between two of its turns. */
 enum {

@@ -984,6 +984,9 @@ apic_platform_mp_lab_add_cpus(uint32_t fps, uint32_t pcmp)
 
     if ((machine < 0) || (cpu_smp_count <= machine_max_cpus(machine)) || (base_len < 44))
         return pcmp;
+    /* BEIGE_SMP_LAB_DUAL tests the BIOS's own table: nothing is added. */
+    if (cpu_smp_lab_dual())
+        return pcmp;
     for (uint16_t i = 0; i < count; i++) {
         const uint8_t type = mem_readb_phys(pos);
 

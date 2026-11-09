@@ -24280,7 +24280,7 @@ const machine_t machines[] = {
             .max_multi   = 4.5
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_USB, /* Machine has internal SCSI: unknown Adaptec chip (possibly AIC-7880?) */
+        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_APIC | MACHINE_DUAL, /* Machine has internal SCSI: unknown Adaptec chip (possibly AIC-7880?) */
         .ram       = {
             .min  = 8192,
             .max  = 1048576,
@@ -24474,7 +24474,7 @@ const machine_t machines[] = {
             .max_multi   = 5.0
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_SOUND | MACHINE_DUAL, /* Beige: internal sound, the Yamaha YMF711-S (OPL3-SA2); its YMF704C-S (OPL4-ML) wavetable is not yet implemented */
+        .flags     = MACHINE_IDE_DUAL | MACHINE_USB | MACHINE_SOUND | MACHINE_APIC | MACHINE_DUAL, /* Beige: internal sound, the Yamaha YMF711-S (OPL3-SA2); its YMF704C-S (OPL4-ML) wavetable is not yet implemented */
         .ram       = {
             .min  = 40960, /* temporary higher limit set due to a DRB(?) issue that prevents POST with less than this amount */
             .max  = 1048576,
