@@ -16138,7 +16138,7 @@ const machine_t machines[] = {
             .max_multi   = 1.5
         },
         .bus_flags = MACHINE_PCIE | MACHINE_BUS_PS2,
-        .flags     = MACHINE_SCSI | MACHINE_NIC,
+        .flags     = MACHINE_SCSI | MACHINE_NIC | MACHINE_APIC | MACHINE_DUAL,
         .ram       = {
             .min  = 2048,
             .max  = 524288,
@@ -16187,7 +16187,7 @@ const machine_t machines[] = {
             .max_multi   = 2.0
         },
         .bus_flags = MACHINE_PCIE | MACHINE_BUS_PS2,
-        .flags     = MACHINE_IDE_DUAL,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_APIC | MACHINE_DUAL,
         .ram       = {
             .min  = 8192,
             .max  = 262144,
