@@ -40,6 +40,11 @@
 #include <beige/machine.h>
 
 /* i440GX */
+/* The "2 GB patch" images are Gigabyte's with one byte changed in the main BIOS module
+   (recompressed): the memory test compares its start with the top of memory in 64 KB
+   units with a signed jump (JGE), so with exactly 2048 MB (8000h) it skipped the test and
+   POST printed at the top of the screen; the patch makes it JAE. The images are made
+   by tools/award-bios/6gxu-2gb.py, which also keeps the word sum the DualBIOS code checks. */
 static const device_config_t gxu_config[] = {
     // clang-format off
     {
@@ -87,6 +92,42 @@ static const device_config_t gxu_config[] = {
                 .local         = 0,
                 .size          = 262144,
                 .files         = { "roms/machines/6gxu/6gxu.f1c", "" }
+            },
+            {
+                .name          = "Version 1.0 (2 GB patch)",
+                .internal_name = "6gxu_10_2gb",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6gxu/6gxu_2gb.10", "" }
+            },
+            {
+                .name          = "Version 1.1 (2 GB patch)",
+                .internal_name = "6gxu_11_2gb",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6gxu/6gxu_2gb.11", "" }
+            },
+            {
+                .name          = "Version 1.2 (2 GB patch)",
+                .internal_name = "6gxu_12_2gb",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6gxu/6gxu_2gb.12", "" }
+            },
+            {
+                .name          = "Version F1c (2 GB patch)",
+                .internal_name = "6gxu_f1c_2gb",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6gxu/6gxu_2gb.f1c", "" }
             },
             { .files_no = 0 }
         },
