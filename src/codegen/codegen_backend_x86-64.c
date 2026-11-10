@@ -1498,7 +1498,10 @@ build_link_routine(codeblock_t *block, const int one)
 
     /*Nothing pending for the loop, and the loop would pick the recompiler.
       An armed debug breakpoint is a miss, so the loop makes its per-block
-      check (dr_blocks_cache())*/
+      check (dr_blocks_cache()). Clock control (cpu_stpclk, cpu_throttle_run;
+      Beige: below) is a miss too: the loop stops the processor or stalls it
+      after each block while it is on, and a P_LVL2/P_LVL3 read by INS does
+      not end its block*/
     rx_rm(block, 0, 0, 0x0fb7, REG_R9, REG_RBP, rx_state(&cpu_state.abrt)); /*abrt and smi_line*/
     lx_abs(block, 0, 0, 0x0b, REG_R9, &x86_was_reset);
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_flush_pending);
@@ -1509,6 +1512,7 @@ build_link_routine(codeblock_t *block, const int one)
     /* Beige: STPCLK# (a P_LVL2/P_LVL3 read) and the F00F bus hang stop the
        processor in the loop, so neither may run on into a linked block. */
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_stpclk);
+    lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_throttle_run); /* upstream f674e29c8: throttling too */
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_bus_hung);
     /* Beige (MTTCG phase 4b): a holder of the code lock waits for every
        processor in a block: a chain of linked blocks stops for it at the
