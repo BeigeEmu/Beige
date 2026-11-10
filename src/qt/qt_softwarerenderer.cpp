@@ -200,11 +200,6 @@ SoftwareRenderer::layoutPicture()
     /* Lay out in device pixels, like the other renderers. */
     pixelRatio = devicePixelRatioF();
     onResize(width(), height());
-
-    /* Mouse movement is scaled by the size of the picture, which this renderer has
-       always given in device-independent pixels. */
-    monitors[r_monitor_index].mon_res_x = destination.width() / pixelRatio;
-    monitors[r_monitor_index].mon_res_y = destination.height() / pixelRatio;
 }
 
 void
