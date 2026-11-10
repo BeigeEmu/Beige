@@ -165,6 +165,7 @@ struct i8018x_pcb_t {
     uint16_t icu_isr;       /* in-service register bits */
     uint32_t icu_dhlt;      /* CPU NMI/IRET events already applied to the halt bit */
     uint8_t  tmr_alt[3];    /* MAX COUNT register in use: 0 = A, 1 = B (ALT) */
+    uint32_t tmr_ext_div[3];  /* CPU clocks per TIMERIN edge, 0 = pin not driven */
     int      dma_ch[2];       /* Beige DMA channel the on-chip channel drives, -1 = unused */
     uint8_t  dma_drq[2];      /* request pin state, recorded only */
     uint8_t  dma_adv_pend[2]; /* pointer step owed to the read_only/advance pair */
@@ -218,6 +219,7 @@ static void     i8018x_pcb_dma_tdrq(struct i8018x_pcb_t *dev);
 #define I8018X_TMR_CON_RIU     0x1000u
 #define I8018X_TMR_CON_MC      0x0020u
 #define I8018X_TMR_CON_P       0x0008u
+#define I8018X_TMR_CON_EXT     0x0004u
 #define I8018X_TMR_CON_ALT     0x0002u
 #define I8018X_TMR_CON_CONT    0x0001u
 
@@ -237,22 +239,29 @@ i8018x_pcb_tmr_max(struct i8018x_pcb_t *dev, int i)
 
     uint64_t m = (uint64_t) dev->regs[reg / 2];
 
-    /* A maximum count register of 0 means 65536, not 1. Treating it as 1 makes
-       a prescaled timer see a huge jump in its source-event count the moment
-       the MAX register is written, latching a spurious request (the ROM's
-       timer test treats an early request as a failure). */
-    return m ? (m + 1u) : 0x10000u;
+    /* The count resets when it equals this register, so a period lasts the
+       register value itself; only zero is special and stands for a full
+       16-bit period (270788-001 section 6.1). */
+    return m ? m : 0x10000u;
 }
 
-/* Clock events counted by a timer since it was last started. Timer 2 always
-   runs from the internal clock; timers 0 and 1 run from timer 2's
-   maximum-count output when the Prescaler bit (bit 3) is set. */
+/* Clock events counted by a timer since it was last started. Timer 2
+   always runs from the internal clock; timers 0 and 1 run from timer 2's
+   maximum-count output when the Prescaler bit (bit 3) is set, or from their
+   TIMERIN pin when the EXTernal bit (bit 2) is set (270788-001 section 6.3). */
 static uint64_t
 i8018x_pcb_tmr_events(struct i8018x_pcb_t *dev, int i)
 {
     uint64_t src;
 
-    if ((i != 2) && (dev->regs[I8018X_TMR_CON(i) / 2] & I8018X_TMR_CON_P))
+    if ((i != 2) && (dev->regs[I8018X_TMR_CON(i) / 2] & I8018X_TMR_CON_EXT)) {
+        /* Only TIMERIN edges advance the count, and nothing moves while no
+           rate is driven into the pin.  tsc advances three times per CPU
+           clock on this core, hence the factor of three. */
+        src = dev->tmr_ext_div[i]
+                  ? ((tsc - dev->tmr_base[i]) / ((uint64_t) dev->tmr_ext_div[i] * 3u))
+                  : 0u;
+    } else if ((i != 2) && (dev->regs[I8018X_TMR_CON(i) / 2] & I8018X_TMR_CON_P))
         src = i8018x_pcb_tmr_events(dev, 2) / i8018x_pcb_tmr_max(dev, 2);
     else
         src = (tsc - dev->tmr_base[i]) / I8018X_TMR_TSC_PER_EVENT;
@@ -621,6 +630,17 @@ i8018x_pcb_set_ext_ack(struct i8018x_pcb_t *pcb, int line, ext_ack_t ack, void *
     i8018x_pcb_cascade = (pcb->ext_ack[0] != NULL) || (pcb->ext_ack[1] != NULL);
 }
 
+/* Rate of the TIMERIN pin, in CPU clocks per edge. Only timers 0 and 1 have
+   one; timer 2 has no external input (270788-001 section 6.3). */
+void
+i8018x_pcb_set_timer_input(struct i8018x_pcb_t *pcb, int tmr, uint32_t cpu_clocks_per_event)
+{
+    if ((pcb == NULL) || (tmr < 0) || (tmr > 1))
+        return;
+
+    pcb->tmr_ext_div[tmr] = cpu_clocks_per_event;
+}
+
 /* A board that hangs its sources on the machine's 8259 instead of on the
    controller's own inputs declares which line stands for which input, and
    this watches the 8259 for those lines. The observer is a single slot for
@@ -871,6 +891,9 @@ i8018x_pcb_write_word(struct i8018x_pcb_t *dev, uint16_t off, uint16_t val)
        clear keeps the channel running as it was (270788-001 section 8.2). */
     if (((off == I8018X_DMA_CTRL_OFF(0)) || (off == I8018X_DMA_CTRL_OFF(1))) && !(val & I8018X_DMA_CHG))
         val = (uint16_t) ((val & ~I8018X_DMA_ST) | (dev->regs[off / 2] & I8018X_DMA_ST));
+    /* CHG/NOCHG itself is write only: it always reads back as 0. */
+    if ((off == I8018X_DMA_CTRL_OFF(0)) || (off == I8018X_DMA_CTRL_OFF(1)))
+        val &= (uint16_t) ~I8018X_DMA_CHG;
 
     /* A timer control register keeps neither its INHibit bit, which is what
        lets a write reach the ENable bit at all, nor its read-only RIU bit
@@ -886,14 +909,26 @@ i8018x_pcb_write_word(struct i8018x_pcb_t *dev, uint16_t off, uint16_t val)
         break;
     }
 
+    uint16_t old_val = dev->regs[off / 2];
+
     dev->regs[off / 2] = val;
 
-    /* A control or count-register write (re)starts the count cycle; the request
-       latch itself is only touched through the interrupt controller registers. */
+    /* Only the write that starts a timer restarts its cycle, and a new maximum
+       count takes effect on the fly; neither of them clears the count
+       (270788-001 section 6.1). The request latch itself is only
+       touched through the interrupt controller registers. */
     for (int i = 0; i < 3; i++) {
-        if ((off == I8018X_TMR_CON(i)) || (off == I8018X_TMR_COUNT(i)) ||
-            (off == I8018X_TMR_MAXA(i)) || (off == I8018X_TMR_MAXB(i)))
+        if (off == I8018X_TMR_COUNT(i)) {
             i8018x_pcb_tmr_restart(dev, i);
+        } else if ((off == I8018X_TMR_CON(i)) &&
+                   !(old_val & I8018X_TMR_CON_EN) && (val & I8018X_TMR_CON_EN)) {
+            i8018x_pcb_tmr_restart(dev, i);
+        } else if ((off == I8018X_TMR_MAXA(i)) || (off == I8018X_TMR_MAXB(i))) {
+            /* Rebase the completed cycles so the new maximum does not latch a
+               terminal count by itself. */
+            if (dev->regs[I8018X_TMR_CON(i) / 2] & I8018X_TMR_CON_EN)
+                dev->tmr_done[i] = i8018x_pcb_tmr_events(dev, i) / i8018x_pcb_tmr_max(dev, i);
+        }
     }
 
     /* Writing the status register sets or clears the individual timer request
@@ -1040,6 +1075,7 @@ i8018x_pcb_outw(uint16_t port, uint16_t val, void *priv)
 static int
 i8018x_pcb_dma_slot(struct i8018x_pcb_t *dev, int channel)
 {
+    /* PCB channel driving an 86Box DMA channel, -1 when none does. */
     for (int i = 0; i < 2; i++) {
         if ((dev->dma_ch[i] >= 0) && (dev->dma_ch[i] == channel))
             return i;
@@ -1070,12 +1106,15 @@ i8018x_pcb_dma_ptr(struct i8018x_pcb_t *dev, int slot, int dst)
     uint16_t lo = (uint16_t) (dst ? I8018X_DMA_DST_LO(slot) : I8018X_DMA_SRC_LO(slot));
     uint16_t hi = (uint16_t) (dst ? I8018X_DMA_DST_HI(slot) : I8018X_DMA_SRC_HI(slot));
 
-    return ((uint32_t) dev->regs[lo]) | ((uint32_t) dev->regs[hi] << 16);
+    /* The high half carries address bits A19-A16 only (270788-001
+       section 8.2); the rest of that word is not implemented. */
+    return ((uint32_t) dev->regs[lo] | (((uint32_t) dev->regs[hi] & 0x000Fu) << 16)) & 0x000FFFFFu;
 }
 
-/* Move one pointer on as its INC/DEC bits ask; all 20 bits are affected. The
-   manual's third state, leaving the pointer alone, is what the ROM asks for
-   with both bits set, to keep a channel on the FDC's port (section 8.2). */
+/* Move one pointer on as its INC/DEC bits ask; all 20 bits are affected, and a
+   word transfer moves it by two. The manual's third state, leaving the pointer
+   alone, is what the ROM asks for with both bits set, to keep a channel on the
+   FDC's port (section 8.2). */
 static void
 i8018x_pcb_dma_step_ptr(struct i8018x_pcb_t *dev, int slot, int dst)
 {
