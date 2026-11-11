@@ -27,6 +27,18 @@ jit_flags_rebuild(void)
     flags_rebuild();
 }
 
+/*flags_rebuild() for SAHF, which then replaces bits 0-7 of flags before
+  anything can read them: only OF has to come from the flags op (upstream
+  0dec9c834)*/
+JIT_WRAPPER void
+jit_flags_rebuild_v(void)
+{
+    if (cpu_state.flags_op != FLAGS_UNKNOWN) {
+        cpu_state.flags    = (cpu_state.flags & ~V_FLAG) | (VF_SET() ? V_FLAG : 0);
+        cpu_state.flags_op = FLAGS_UNKNOWN;
+    }
+}
+
 JIT_WRAPPER void
 jit_flags_rebuild_c(void)
 {

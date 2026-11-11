@@ -24,6 +24,7 @@
    blocks then call the copy's (cpu_fx.c), and it reaches cpu_state without
    the per-thread pointer. */
 extern void jit_flags_rebuild(void);
+extern void jit_flags_rebuild_v(void);
 extern void jit_flags_rebuild_c(void);
 extern void jit_flags_rebuild_zpna(void);
 extern int  jit_CF_SET(void);
