@@ -18,6 +18,17 @@
 #include "codegen_ops_jit_wrappers.h"
 
 
+/*Whether p is jit_flags_rebuild_zpna or one of the wrappers in its place*/
+int
+codegen_flags_is_rebuild_zpna(const void *p)
+{
+    for (int op = 0; op <= FLAGS_SHRD32; op++) {
+        if (p == (const void *) jit_flags_rebuild_zpna_op[op])
+            return 1;
+    }
+    return 0;
+}
+
 void
 LOAD_IMMEDIATE_FROM_RAM_16_unaligned(UNUSED(codeblock_t *block), ir_data_t *ir, int dest_reg, uint32_t addr)
 {
