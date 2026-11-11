@@ -175,7 +175,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
+            runner: warp-macos-15-arm64-6x
           - arch: x86_64
             runner: macos-15-intel
     steps:
@@ -206,7 +206,7 @@ jobs:
   macos-universal:
     name: macOS universal
     needs: macos
-    runs-on: macos-15
+    runs-on: warp-macos-15-arm64-6x
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -252,7 +252,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
+            runner: warp-macos-15-arm64-6x
           - arch: x86_64
             runner: macos-15-intel
     steps:

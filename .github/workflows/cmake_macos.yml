@@ -66,7 +66,7 @@ jobs:
             runner: macos-15-intel
           - arch: arm64
             slug: -arm64
-            runner: macos-15
+            runner: warp-macos-15-arm64-6x
 
     steps:
       - name: Install dependencies
