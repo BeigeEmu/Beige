@@ -200,8 +200,6 @@ int
 main(void)
 {
     codec_tests();
-    printf("
-%s (%d failure%s)
-", failures ? "FAILED" : "all checks passed", failures, (failures == 1) ? "" : "s");
+    printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "all checks passed", failures, (failures == 1) ? "" : "s");
     return failures ? 1 : 0;
 }
