@@ -1163,16 +1163,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `beigeisp-<os>.tar.gz|zip` (stripped exe + COPYING) and writes `BUILD.txt` (build number, commits).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
   "Beige v0.3". It is read from the environment on every build, so the next build without it
-  is a development build again. Every release (since 3.1, all platforms upstream releases for):
-  commit, tag `release-N` and `v<version>` (what development builds count from) and push them
+  is a development build again. Every release: commit, tag `release-N` and `v<version>` (what
+  development builds count from) and push them
   (only when the owner says so), then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>
-  -f publish=true` -- `.github/workflows/release.yml` builds Windows x64 and ARM64 (MSYS2 UCRT64 /
-  CLANGARM64, static Qt; ARM64 and Linux arm64 without dynarec, "NDR", as upstream), Linux x86_64
-  and arm64 AppImages (Debian trixie container, linuxdeploy + its Qt plugin; libOpenGL/libGLX
-  needs repointed at libGL.so.1), macOS arm64 only (no Intel build since 2026-11-11; Homebrew, on
-  WarpBuild's `warp-macos-15-arm64-6x`, as are cmake_macos/codeql_macos) as one .app (ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), and Beige ISP for
-  each (Linux static via Beige ISP's Dockerfile, macOS with dylibbundler), all with build
-  number B+1, and uploads them to a draft release; add the notes and publish it. Then set
+  -f publish=true` -- `.github/workflows/release.yml` builds, all on WarpBuild runners (owner,
+  2026-11-11; the GitHub-hosted minutes ran out), only Windows x64 (MSYS2 UCRT64, static Qt,
+  `warp-windows-2025-x64-4x`) and macOS arm64 (Homebrew, `warp-macos-15-arm64-6x`; no Intel build
+  since 2026-11-11) as one .app (ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), each
+  with Beige ISP (in the Windows zip; macOS with dylibbundler), all with build number B+1, and
+  uploads them to a draft release (`warp-ubuntu-2404-x64-2x`); add the notes and publish it.
+  Up to 0.3 it also built Windows ARM64 and Linux x86_64/arm64 AppImages (and Beige ISP for Linux);
+  those jobs are in its history (release.yml before 0.3.1) if wanted again. Then set
   `.build-number` to B+1, keep the release's packages and notes in `F:\Claude\Beige\Versions\`
   (one per release, never overwritten) and stage its exes in the rigs.
   `tools/make-release.sh N` still makes a local Windows-only release.
