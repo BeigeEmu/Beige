@@ -20,7 +20,7 @@
 # Beige ISP's own version (not the emulator's): beigeisp_version.h has it
 # for the program, its log and its Windows version resource.  Keep
 # beigeisp.manifest's assemblyIdentity version in step by hand.
-set(BEIGEISP_VERSION 0.3)
+set(BEIGEISP_VERSION 0.3.1)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     cmake_minimum_required(VERSION 3.16)
     project(beigeisp VERSION ${BEIGEISP_VERSION} LANGUAGES C)
@@ -44,6 +44,12 @@ set(ISP_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 string(REPLACE "." ";" BEIGEISP_VERSION_PARTS ${BEIGEISP_VERSION})
 list(GET BEIGEISP_VERSION_PARTS 0 BEIGEISP_VERSION_MAJOR)
 list(GET BEIGEISP_VERSION_PARTS 1 BEIGEISP_VERSION_MINOR)
+list(LENGTH BEIGEISP_VERSION_PARTS _isp_version_len)
+if(_isp_version_len GREATER 2)
+    list(GET BEIGEISP_VERSION_PARTS 2 BEIGEISP_VERSION_PATCH)
+else()
+    set(BEIGEISP_VERSION_PATCH 0)
+endif()
 configure_file(beigeisp_version.h.in ${CMAKE_CURRENT_BINARY_DIR}/beigeisp_version.h @ONLY)
 
 find_package(PkgConfig REQUIRED)
