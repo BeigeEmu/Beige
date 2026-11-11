@@ -1,6 +1,6 @@
 # Beige release builds, the platforms upstream 86Box releases for:
 #   Windows x64, Windows ARM64 (no dynarec), Linux x86_64 and arm64 (no
-#   dynarec) AppImages, macOS x86_64+arm64 (one universal app bundle),
+#   dynarec) AppImages, macOS arm64 (Apple Silicon only, on WarpBuild),
 #   plus Beige ISP for each.
 #
 # Run by hand (Actions > Release > Run workflow, or
@@ -168,16 +168,8 @@ jobs:
           path: Beige-*.AppImage
 
   macos:
-    name: macOS ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: warp-macos-15-arm64-6x
-          - arch: x86_64
-            runner: macos-15-intel
+    name: macOS arm64
+    runs-on: warp-macos-15-arm64-6x
     steps:
       - name: Dependencies
         run: >-
@@ -197,64 +189,20 @@ jobs:
       - name: App bundle
         run: |
           cmake --install build
-          cd dist && ditto -c -k --keepParent Beige.app "../app-${{ matrix.arch }}.zip"
+          codesign --force --deep -s - -o runtime --entitlements src/mac/entitlements.plist dist/Beige.app
+          codesign --verify --deep --strict dist/Beige.app
+          mkdir package
+          ditto dist/Beige.app package/Beige.app
+          cp COPYING package/
+          (cd package && ditto -c -k --sequesterRsrc . "../Beige-macOS-arm64-$SLUG.zip")
       - uses: actions/upload-artifact@v5
         with:
-          name: macos-app-${{ matrix.arch }}
-          path: app-${{ matrix.arch }}.zip
-
-  macos-universal:
-    name: macOS universal
-    needs: macos
-    runs-on: warp-macos-15-arm64-6x
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
-        with:
-          pattern: macos-app-*
-          merge-multiple: true
-      - name: Merge the two bundles with lipo
-        run: |
-          mkdir arm64 x86_64
-          ditto -x -k app-arm64.zip arm64
-          ditto -x -k app-x86_64.zip x86_64
-          ditto arm64/Beige.app universal/Beige.app
-          a=arm64/Beige.app; x=x86_64/Beige.app; u=universal/Beige.app
-          # Files in both: Mach-O ones become fat, the rest stay arm64's.
-          (cd "$x" && find . -type f) | while IFS= read -r f; do
-            if [ -f "$a/$f" ]; then
-              if lipo -info "$a/$f" >/dev/null 2>&1 && lipo -info "$x/$f" >/dev/null 2>&1; then
-                lipo -create -output "$u/$f" "$a/$f" "$x/$f"
-              fi
-            else
-              mkdir -p "$(dirname "$u/$f")"; cp -p "$x/$f" "$u/$f"
-              echo "x86_64 only: $f"
-            fi
-          done
-          (cd "$a" && find . -type f) | while IFS= read -r f; do
-            [ -f "$x/$f" ] || echo "arm64 only: $f"
-          done
-          lipo -info "$u/Contents/MacOS/Beige"
-          codesign --force --deep -s - -o runtime --entitlements src/mac/entitlements.plist "$u"
-          codesign --verify --deep --strict "$u"
-          cp COPYING universal/
-          (cd universal && ditto -c -k --sequesterRsrc . "../Beige-macOS-x86_64+arm64-$SLUG.zip")
-      - uses: actions/upload-artifact@v5
-        with:
-          name: macos-universal
+          name: macos-arm64
           path: Beige-macOS-*.zip
 
   beigeisp-macos:
-    name: beigeisp macOS ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: warp-macos-15-arm64-6x
-          - arch: x86_64
-            runner: macos-15-intel
+    name: beigeisp macOS arm64
+    runs-on: warp-macos-15-arm64-6x
     steps:
       - uses: actions/checkout@v5
         with:
@@ -270,10 +218,10 @@ jobs:
           dylibbundler -od -b -x dist/beigeisp/beigeisp -d dist/beigeisp/libs -p @executable_path/libs/
           codesign --force --deep -s - dist/beigeisp/beigeisp dist/beigeisp/libs/*.dylib
           cp COPYING dist/beigeisp/
-          cd dist && zip -r "../../beigeisp-macOS-${{ matrix.arch }}-$SLUG.zip" beigeisp
+          cd dist && zip -r "../../beigeisp-macOS-arm64-$SLUG.zip" beigeisp
       - uses: actions/upload-artifact@v5
         with:
-          name: beigeisp-macos-${{ matrix.arch }}
+          name: beigeisp-macos-arm64
           path: beigeisp-macOS-*.zip
 
   beigeisp-linux:
@@ -301,7 +249,7 @@ jobs:
 
   release:
     if: ${{ inputs.publish }}
-    needs: [windows, linux, macos-universal, beigeisp-macos, beigeisp-linux]
+    needs: [windows, linux, macos, beigeisp-macos, beigeisp-linux]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v5
@@ -313,7 +261,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: release-${{ inputs.release }}
         run: |
-          rm -f assets/app-*.zip
           ls -l assets
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \

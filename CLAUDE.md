@@ -1169,8 +1169,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   -f publish=true` -- `.github/workflows/release.yml` builds Windows x64 and ARM64 (MSYS2 UCRT64 /
   CLANGARM64, static Qt; ARM64 and Linux arm64 without dynarec, "NDR", as upstream), Linux x86_64
   and arm64 AppImages (Debian trixie container, linuxdeploy + its Qt plugin; libOpenGL/libGLX
-  needs repointed at libGL.so.1), macOS x86_64 and arm64 with Homebrew merged into one universal
-  .app with lipo (ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), and Beige ISP for
+  needs repointed at libGL.so.1), macOS arm64 only (no Intel build since 2026-11-11; Homebrew, on
+  WarpBuild's `warp-macos-15-arm64-6x`, as are cmake_macos/codeql_macos) as one .app (ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), and Beige ISP for
   each (Linux static via Beige ISP's Dockerfile, macOS with dylibbundler), all with build
   number B+1, and uploads them to a draft release; add the notes and publish it. Then set
   `.build-number` to B+1, keep the release's packages and notes in `F:\Claude\Beige\Versions\`
