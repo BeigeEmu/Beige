@@ -14,11 +14,8 @@
  * status bar (char_modem_set_line) while the machine runs.
  *
  * Beige: the line's bytes, exactly -- short sends, would-block, a full
- * receive ring, CTS, EOF and errors, DTR, +++ and ATH, two modems at once --
- * and calls to Beige ISP -- its core, beigeisp/, with libslirp, behind
- * the fake sockets -- by a scripted PPP client talking through the modem as a
- * guest's UART would, routed to a UDP socket on the host's loopback and from
- * one guest to the other.
+ * receive ring, CTS, EOF and errors, DTR, +++ and ATH, two modems at once.
+ * (Calls into Beige ISP are its own project's tests: BeigeEmu/Beige-ISP.)
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -32,7 +29,6 @@
 #include <beige/thread.h>
 #include <beige/modem_sound.h>
 #include <beige/char_modem.h>
-#include "isp.h" /* Beige ISP's core, behind the fake sockets */
 #ifndef _WIN32
 #    include <arpa/inet.h>
 #    include <fcntl.h>
@@ -40,7 +36,6 @@
 #    include <sys/socket.h>
 #    include <unistd.h>
 #endif
-#include "ppp_client.h"
 
 /* ------------------------------------------------------------ Beige stubs */
 /* One char port per modem; `tp` is the one the helpers below talk to. */
@@ -166,7 +161,6 @@ uint32_t plat_get_ticks(void) { return fake_ticks; }
 typedef struct {
     int            used;
     int            closed;
-    isp_session_t *isp; /* connected to Beige ISP's address: its core, in-process */
     uint8_t  sent[65536];
     size_t   sent_len;
     unsigned send_calls;
@@ -211,29 +205,18 @@ plat_netsocket_close(SOCKET s)
 {
     fake_sock_t *f = fsock(s);
 
-    if (f->isp != NULL) {
-        isp_session_close(f->isp); /* the TCP connection drops: the call ends */
-        f->isp = NULL;
-    }
     f->closed = 1;
     f->used   = 0;
 }
-
-/* With fake_isp set, a connect to where Beige ISP listens reaches a session
-   of the ISP's own core: everything behind the modem's TCP line is real. */
-static int fake_isp = 0;
 
 int
 plat_netsocket_connect(SOCKET s, const char *h, unsigned short p)
 {
     if (!fake_line)
         return -1;
-    if (fake_isp && !strcmp(h, CHAR_MODEM_ISP_HOST) && (p == CHAR_MODEM_ISP_PORT)) {
-        char err[128];
-
-        fsock(s)->isp = isp_session_open(NULL, err, sizeof(err));
-        return (fsock(s)->isp != NULL) ? 0 : -1;
-    }
+    (void) s;
+    (void) h;
+    (void) p;
     return 0;
 }
 
@@ -246,12 +229,6 @@ plat_netsocket_send(SOCKET s, const unsigned char *d, unsigned int n, int *w)
 
     f->send_calls++;
     *w = 0;
-    if (f->isp != NULL) {
-        const size_t taken = isp_session_write(f->isp, d, n);
-
-        *w = (taken == 0);
-        return (taken == 0) ? -1 : (int) taken;
-    }
     if (f->send_error)
         return -1;
     if (f->send_block > 0) {
@@ -274,16 +251,6 @@ plat_netsocket_receive(SOCKET s, unsigned char *d, unsigned int n, int *w)
     fake_sock_t *f = fsock(s);
 
     *w = 0;
-    if (f->isp != NULL) {
-        const size_t got = isp_session_read(f->isp, d, n);
-
-        if (got > 0)
-            return (int) got;
-        if (isp_session_ended(f->isp))
-            return 0; /* Beige ISP hangs up: the connection closes */
-        *w = 1;
-        return -1;
-    }
     if (f->rx_pos < f->rx_len) {
         if (n > (f->rx_len - f->rx_pos))
             n = (unsigned int) (f->rx_len - f->rx_pos);
@@ -1084,289 +1051,6 @@ run_two(void)
     fake_line = 0;
 }
 
-/* ------------------------------------------------------- the built-in ISP */
-
-static void
-sleep_ms(unsigned ms)
-{
-#ifdef _WIN32
-    Sleep(ms);
-#else
-    usleep(ms * 1000);
-#endif
-}
-
-/* After the far end hangs up: what the modem says, added to out, until NO
-   CARRIER has come and DCD is down, or ms run out.  Collects across reads --
-   one drain() alone may come up empty after the result, or before it. */
-static int
-wait_no_carrier(char *out, size_t outsz, unsigned ms)
-{
-    const uint32_t until = ppp_client_ms() + ms;
-    size_t         n     = strlen(out);
-
-    while ((int32_t) (ppp_client_ms() - until) < 0) {
-        drain(out + n, outsz - n);
-        n += strlen(out + n);
-        if (strstr(out, "NO CARRIER") && !dcd())
-            return 1;
-        sleep_ms(10);
-    }
-    return 0;
-}
-
-/* The PPP client talks through the modem as the guest's UART would. */
-typedef struct {
-    char_port_t *port;
-    void        *dev;
-    char         tail[64]; /* the last bytes read, as text: a result code the
-                              PPP client read along with its last frame */
-} uart_t;
-
-static size_t
-uart_write(void *o, const uint8_t *b, size_t n)
-{
-    uart_t *u = (uart_t *) o;
-
-    for (size_t i = 0; i < n; i++)
-        u->port->chardev.write((uint8_t *) &b[i], 1, u->dev);
-    return n;
-}
-
-static size_t
-uart_read(void *o, uint8_t *b, size_t n)
-{
-    uart_t *u = (uart_t *) o;
-    size_t  got = 0;
-
-    /* As the receive timer does: one byte per call. */
-    while ((got < n) && (u->port->chardev.read(&b[got], 1, u->dev) == 1)) {
-        size_t len = strlen(u->tail);
-
-        if (len == (sizeof(u->tail) - 1))
-            memmove(u->tail, u->tail + 1, len--); /* the terminator too */
-        u->tail[len]     = b[got] ? (char) b[got] : '.';
-        u->tail[len + 1] = '\0';
-        got++;
-    }
-    return got;
-}
-
-static void
-uart_idle(void *o)
-{
-    (void) o;
-    sleep_ms(1);
-}
-
-static SOCKET
-udp_listener(uint16_t *port)
-{
-    struct sockaddr_in sa;
-    socklen_t          len = sizeof(sa);
-    SOCKET             s   = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-
-    memset(&sa, 0, sizeof(sa));
-    sa.sin_family      = AF_INET;
-    sa.sin_addr.s_addr = htonl(0x7f000001);
-    bind(s, (struct sockaddr *) &sa, sizeof(sa));
-    getsockname(s, (struct sockaddr *) &sa, &len);
-    *port = ntohs(sa.sin_port);
-#ifdef _WIN32
-    {
-        u_long yes = 1;
-
-        ioctlsocket(s, FIONBIO, &yes);
-    }
-#else
-    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
-#endif
-    return s;
-}
-
-static int
-udp_round_trip(ppp_client_t *c, SOCKET hs, uint16_t hport, const char *msg)
-{
-    struct sockaddr_in from;
-    socklen_t          flen = sizeof(from);
-    char               rbuf[256];
-    uint8_t            back[256];
-    int                n     = -1;
-    const uint32_t     until = ppp_client_ms() + 3000;
-
-    ppp_client_send_udp(c, c->isp_ip, 7000, hport, (const uint8_t *) msg, strlen(msg));
-    while ((int32_t) (ppp_client_ms() - until) < 0) {
-        ppp_client_poll(c);
-        n = (int) recvfrom(hs, rbuf, sizeof(rbuf), 0, (struct sockaddr *) &from, &flen);
-        if (n > 0)
-            break;
-        sleep_ms(1);
-    }
-    if ((n != (int) strlen(msg)) || memcmp(rbuf, msg, (size_t) n))
-        return 0;
-    sendto(hs, "pong", 4, 0, (struct sockaddr *) &from, flen);
-    n = ppp_client_recv_udp(c, 7000, back, sizeof(back), NULL, NULL, 3000);
-    return (n == 4) && !memcmp(back, "pong", 4);
-}
-
-/* Calls through the modems to Beige ISP -- its core, in-process, behind the
-   fake sockets -- over a plain TCP line to it.  Ended by the guest's own PPP,
-   the ISP hangs up, and the modem says so.  (The telephone network, which
-   also reaches the ISP, has phone_test.c.) */
-static void
-run_isp(void)
-{
-    char         buf[4096];
-    char         host[128];
-    int          port = 0;
-    uart_t       u2 = { 0 }, u3 = { 0 };
-    ppp_client_t c2, c3;
-    void        *d2, *d3;
-    SOCKET       hs;
-    uint16_t     hport;
-
-    printf("\n== Beige ISP, dialled through the modems ==\n");
-    hs = udp_listener(&hport);
-
-    fake_line     = 1;
-    fake_isp      = 1;
-    fake_instance = 2;
-    fake_cfg_line = 2; /* saved by the day-old built-in ISP */
-    d2            = char_modem_supra_com_device.init(&char_modem_supra_com_device);
-    fake_cfg_line = -1;
-    u2.port       = tp;
-    u2.dev        = d2;
-    fake_instance = 3;
-    d3            = char_modem_elsa_com_device.init(&char_modem_elsa_com_device);
-    u3.port       = tp;
-    u3.dev        = d3;
-    fake_instance = 2;
-
-    expect("a saved line 2 is the telephone network now (which reaches the ISP too)",
-           (char_modem_get_line(1, host, sizeof(host), &port) == CHAR_MODEM_LINE_PHONE) ? "yes" : "no", "yes");
-
-    /* Both on a plain TCP line to where Beige ISP listens. */
-    char_modem_set_line(1, CHAR_MODEM_LINE_TCP, CHAR_MODEM_ISP_HOST, CHAR_MODEM_ISP_PORT);
-    char_modem_set_line(2, CHAR_MODEM_LINE_TCP, CHAR_MODEM_ISP_HOST, CHAR_MODEM_ISP_PORT);
-    expect("a TCP line to Beige ISP, saved",
-           ((saved_line == CHAR_MODEM_LINE_TCP) && !strcmp(saved_host, CHAR_MODEM_ISP_HOST) &&
-            (saved_port == CHAR_MODEM_ISP_PORT)) ? "yes" : "no", "yes");
-
-    /* Any number: the ISP answers, with the call's whole ceremony. */
-    tp  = u2.port;
-    dev = d2;
-    send_str("\r");
-    drain(buf, sizeof(buf));
-    at("ATE0");
-    send_str("ATDT0191 555 0000\r");
-    drain(buf, sizeof(buf));
-    expect("calling", (char_modem_get_state(1) == CHAR_MODEM_CALLING) ? "calling" : "not", "calling");
-    fake_ticks += 3100;
-    drain(buf, sizeof(buf));
-    expect("no CONNECT while it rings and trains", strstr(buf, "CONNECT") ? "early" : "quiet", "quiet");
-    fake_ticks += 2100;
-    drain(buf, sizeof(buf));
-    expect("CONNECT", buf, "CONNECT 57600");
-    expect("no DCD while CONNECT is read", dcd() ? "dcd" : "none", "none");
-    fake_ticks += 200;
-    drain(buf, sizeof(buf));
-    expect("then DCD", dcd() ? "dcd" : "none", "dcd");
-    expect("the ISP says nothing until the guest starts PPP", buf[0] ? "talked" : "quiet", "quiet");
-
-    tp  = u3.port;
-    dev = d3;
-    expect("COM3 dials the ISP too", call_up("0800 4711") ? "up" : "down", "up");
-
-    memset(&c2, 0, sizeof(c2));
-    memset(&c3, 0, sizeof(c3));
-    c2.write = c3.write = uart_write;
-    c2.read = c3.read = uart_read;
-    c2.idle = c3.idle = uart_idle;
-    c2.opaque = &u2;
-    c3.opaque = &u3;
-    ppp_client_init(&c2);
-    ppp_client_init(&c3);
-    expect("COM2: PPP up through the modem", ppp_client_connect(&c2, 10000) ? "up" : "down", "up");
-    expect("COM3: PPP up through the modem", ppp_client_connect(&c3, 10000) ? "up" : "down", "up");
-    printf("    COM2 got %s, COM3 got %s\n", ppp_client_ip_str(c2.my_ip), ppp_client_ip_str(c3.my_ip));
-    expect("different addresses", (c2.my_ip && c3.my_ip && (c2.my_ip != c3.my_ip)) ? "yes" : "no", "yes");
-    expect("COM2: UDP to the host and back", udp_round_trip(&c2, hs, hport, "via COM2") ? "yes" : "no", "yes");
-    expect("COM3: UDP to the host and back", udp_round_trip(&c3, hs, hport, "via COM3") ? "yes" : "no", "yes");
-
-    /* Guest LAN: one modem's guest reaches the other's. */
-    {
-        uint8_t got[64];
-        int     n;
-
-        ppp_client_send_udp(&c2, c3.my_ip, 4000, 4001, (const uint8_t *) "neighbour", 9);
-        n = ppp_client_recv_udp(&c3, 4001, got, sizeof(got), NULL, NULL, 3000);
-        expect("COM2's guest reaches COM3's at its address",
-               ((n == 9) && !memcmp(got, "neighbour", 9)) ? "yes" : "no", "yes");
-    }
-
-    /* COM3's line is unplugged mid-call; COM2 carries on. */
-    tp  = u3.port;
-    dev = d3;
-    char_modem_set_line(2, CHAR_MODEM_LINE_DEAD, "", 23);
-    drain(buf, sizeof(buf));
-    expect("COM3 unplugged: NO CARRIER", buf, "NO CARRIER");
-    expect("COM2 still on line", udp_round_trip(&c2, hs, hport, "still COM2") ? "yes" : "no", "yes");
-
-    /* The guest on COM2 ends PPP: the ISP hangs up on it. */
-    tp  = u2.port;
-    dev = d2;
-    u2.tail[0] = '\0';
-    expect("COM2's guest terminates LCP", ppp_client_terminate(&c2, 3000) ? "acked" : "no", "acked");
-    snprintf(buf, sizeof(buf), "%s", u2.tail);
-    wait_no_carrier(buf, sizeof(buf), 6000);
-    expect("...and the ISP hangs up: NO CARRIER", buf, "NO CARRIER");
-
-    /* Dial again: the freed address is handed out again. */
-    expect("COM2 redials", call_up("0191") ? "up" : "down", "up");
-    ppp_client_init(&c2);
-    expect("...PPP up", ppp_client_connect(&c2, 10000) ? "up" : "down", "up");
-    expect("...on the address it had", (c2.my_ip == 0x0a56010f) ? "10.86.1.15" : ppp_client_ip_str(c2.my_ip), "10.86.1.15");
-
-    /* The ISP operator hangs up on COM2 (the status page's button). */
-    u2.tail[0] = '\0';
-    expect("the ISP hangs up on the call", isp_hangup_call(1) ? "found" : "none", "found");
-    {
-        const uint32_t until = ppp_client_ms() + 8000;
-
-        /* The guest reads its line until it has acked the Terminate-Request;
-           only then does anything else read the modem's output. */
-        c2.terminated = 0;
-        while (!c2.terminated && ((int32_t) (ppp_client_ms() - until) < 0)) {
-            ppp_client_poll(&c2);
-            sleep_ms(10);
-        }
-        expect("...the guest is told", c2.terminated ? "yes" : "no", "yes");
-        snprintf(buf, sizeof(buf), "%s", u2.tail);
-        wait_no_carrier(buf, sizeof(buf), 8000);
-        expect("...then NO CARRIER", buf, "NO CARRIER");
-    }
-
-    /* The emulator closes with a call up. */
-    expect("COM2 dials once more", call_up("0191") ? "up" : "down", "up");
-    char_modem_supra_com_device.close(d2);
-    char_modem_elsa_com_device.close(d3);
-    {
-        char           err[128];
-        isp_session_t *s = isp_session_open(NULL, err, sizeof(err));
-
-        expect("closing mid-call frees the session",
-               ((s != NULL) && (isp_session_number(s) == 1)) ? "freed" : "held", "freed");
-        isp_session_close(s);
-    }
-    fake_isp  = 0;
-    fake_line = 0;
-#ifdef _WIN32
-    closesocket(hs);
-#else
-    close(hs);
-#endif
-}
-
 int
 main(void)
 {
@@ -1385,7 +1069,6 @@ main(void)
     run_transport(&char_modem_supra_com_device);
     run_two();
     run_serial_pnp();
-    run_isp();
 
     printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "all checks passed",
            failures, (failures == 1) ? "" : "s");

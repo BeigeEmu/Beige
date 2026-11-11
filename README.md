@@ -11,7 +11,7 @@ Beige
 
 **Beige is a fork of [86Box](https://github.com/86Box/86Box)**, the low level x86 emulator for IBM PC systems and compatibles from 1981 to the PCI era. It no longer merges upstream 86Box; the last merge was 86Box@00341f173 on 2026-10-28. Below is what it adds.
 
-Windows x64 builds are on the [releases page](https://github.com/BeigeEmu/Beige/releases). They are static: one `Beige.exe` and one `beigeisp.exe`, no DLLs. The ROMs are not included: use [Xeon3D/roms](https://github.com/Xeon3D/roms): the 86Box ROM set plus the NVIDIA BIOSes (`roms/video/nvidia/nv3` and `nv4`).
+Windows x64 builds are on the [releases page](https://github.com/BeigeEmu/Beige/releases). They are static: one `Beige.exe`, no DLLs. The ROMs are not included: use [Xeon3D/roms](https://github.com/Xeon3D/roms): the 86Box ROM set plus the NVIDIA BIOSes (`roms/video/nvidia/nv3` and `nv4`).
 
 **[NEXT-ADDITIONS.md](Docs/Markdown/NEXT-ADDITIONS.md)** lists every addition over upstream 86Box in one table, with its status (working, partly working, experimental) and its known bugs.
 
@@ -65,7 +65,7 @@ Tip: with the **shareware** Quake data GLQuake shows the desktop instead of the 
   * on Windows, a log window that minimizes to the notification area (no console window).
   * real accounts with PAP, CHAP-MD5, MS-CHAP, MS-CHAP-2 and CHAP-SHA1 to SHA3-512, MPPE encryption, MPPC/Deflate/BSD-Compress/Predictor-1 compression, WINS and Multilink;
   * a status page in tabs (status, phone, port forwards, settings, log, users) with logins for hosting it;
-  * Linux, macOS and Docker (`xeon3d/beige-isp`) builds too: it lives in `beigeisp/` and also builds on its own there.
+  * a project of its own, with its own releases: [BeigeEmu/Beige-ISP](https://github.com/BeigeEmu/Beige-ISP) (Windows, macOS, Linux and Docker builds).
 * **Telephone numbers:** every VM's modem gets a number on Beige ISP's exchange, and VMs can call each other.
   * A call rings the other modem, with caller ID; ATA or auto-answer picks it up, and the two modems connect byte for byte.
   * BUSY and NO ANSWER work as on a real line.

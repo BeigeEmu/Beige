@@ -1,24 +1,35 @@
-# Beige release builds, all on WarpBuild runners: Windows x64 (MSYS2 UCRT64,
-# static Qt) and macOS arm64 (Apple Silicon), each with Beige ISP.
+# Beige release builds -- the only workflow, and it runs only when started by
+# hand.  Nothing builds on a push, a pull request or a schedule.
 #
-# Run by hand (Actions > Release > Run workflow, or
-#   gh workflow run release.yml --ref release-N -f release=N -f build=B
-# ) on the commit to release.  `release` is the title bar's "Release N"
-# (NEXT_RELEASE); `build` is the last build number (.build-number), so every
-# platform shows build B+1.  With `publish` on, the assets go to a draft
-# release on tag release-N (the tag must already be pushed); publishing the
-# draft stays a manual step.
+#   Windows x64: built on the owner's PC, a self-hosted runner (label
+#     beige-builder; tools/ci-release-windows.sh does the build).  The runner
+#     must be running (F:\Claude\Beige\Runner\start-runner.bat) or the job
+#     waits for it.
+#   macOS arm64: built on WarpBuild (billed per minute) only when the run is
+#     started with macos=true.
+#
+# Start it with
+#   gh workflow run release.yml --ref release-N -f release=N -f build=B [-f macos=true] [-f publish=true]
+# on the commit to release.  `release` is the title bar's version (NEXT_RELEASE);
+# `build` is the last build number (.build-number), so every package shows
+# build B+1.  With `publish` on, the packages go to a draft release on tag
+# release-N (the tag must already be pushed); publishing the draft stays a
+# manual step.  Beige ISP is a separate project (BeigeEmu/Beige-ISP).
 name: Release
 
 on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Release number (title bar: Release N)"
+        description: "Release number (title bar: Beige vN)"
         required: true
       build:
         description: "Last build number (.build-number); the builds get this + 1"
         required: true
+      macos:
+        description: "Also build macOS arm64 on WarpBuild (billed)"
+        type: boolean
+        default: false
       publish:
         description: "Upload to a draft release on tag release-N"
         type: boolean
@@ -34,47 +45,25 @@ env:
 jobs:
 
   windows:
-    name: Windows x64
-    runs-on: warp-windows-2025-x64-4x
-    defaults:
-      run:
-        shell: msys2 {0}
+    name: Windows x64 (this PC)
+    runs-on: [self-hosted, Windows, X64, beige-builder]
     steps:
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: zip
-          pacboy: >-
-            toolchain:p cmake:p ninja:p pkgconf:p
-            qt6-static:p qt6-translations:p
-            freetype:p libpng:p zlib:p zstd:p openal:p sdl3:p rtmidi:p
-            fluidsynth:p libslirp:p libsndfile:p libserialport:p
-            vulkan-headers:p libtiff:p libwebp:p libusb:p
       - uses: actions/checkout@v5
         with:
           submodules: recursive
-      - name: Build
+      - name: Build and package
+        shell: powershell
         run: |
-          echo "${{ inputs.build }}" > .build-number
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON \
-            -DDYNAREC=ON -DLATEST_VERSIONS=OFF
-          cmake --build build -- -k 0
-      - name: Package
-        run: |
-          d=Beige-Windows-64-$SLUG
-          mkdir -p "dist/$d"
-          strip -o "dist/$d/Beige.exe" build/src/Beige.exe
-          strip -o "dist/$d/beigeisp.exe" build/beigeisp/beigeisp.exe
-          cp COPYING "dist/$d/"
-          (cd dist && zip -r "../$d.zip" "$d")
+          & 'C:\Program Files\Git\bin\bash.exe' -eo pipefail tools/ci-release-windows.sh '${{ inputs.build }}' 6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v5
         with:
           name: windows-x64
-          path: Beige-*.zip
+          path: Beige-Windows-*.zip
 
   macos:
-    name: macOS arm64
+    name: macOS arm64 (WarpBuild)
+    if: ${{ inputs.macos }}
     runs-on: warp-macos-15-arm64-6x
     steps:
       - name: Dependencies
@@ -106,46 +95,30 @@ jobs:
           name: macos-arm64
           path: Beige-macOS-*.zip
 
-  beigeisp-macos:
-    name: beigeisp macOS arm64
-    runs-on: warp-macos-15-arm64-6x
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-      - run: brew install cmake ninja pkgconf libslirp glib dylibbundler
-      - name: Build and package
-        working-directory: beigeisp
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -- -k 0
-          mkdir -p dist/beigeisp
-          cp build/beigeisp dist/beigeisp/
-          dylibbundler -od -b -x dist/beigeisp/beigeisp -d dist/beigeisp/libs -p @executable_path/libs/
-          codesign --force --deep -s - dist/beigeisp/beigeisp dist/beigeisp/libs/*.dylib
-          cp COPYING dist/beigeisp/
-          cd dist && zip -r "../../beigeisp-macOS-arm64-$SLUG.zip" beigeisp
-      - uses: actions/upload-artifact@v5
-        with:
-          name: beigeisp-macos-arm64
-          path: beigeisp-macOS-*.zip
-
   release:
-    if: ${{ inputs.publish }}
-    needs: [windows, macos, beigeisp-macos]
-    runs-on: warp-ubuntu-2404-x64-2x
+    name: Draft release
+    needs: [windows, macos]
+    # The macOS job may have been skipped (macos=false); the Windows one must
+    # have built.
+    if: ${{ !cancelled() && inputs.publish && needs.windows.result == 'success' && (needs.macos.result == 'success' || needs.macos.result == 'skipped') }}
+    runs-on: [self-hosted, Windows, X64, beige-builder]
     steps:
       - uses: actions/download-artifact@v5
         with:
           path: assets
           merge-multiple: true
       - name: Draft release
+        shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: release-${{ inputs.release }}
         run: |
-          ls -l assets
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          Get-ChildItem assets
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --draft --verify-tag `
               --title "Beige Release ${{ inputs.release }}" --notes "Release ${{ inputs.release }}"
-          gh release upload "$TAG" assets/* --clobber --repo "$GITHUB_REPOSITORY"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload $env:TAG (Get-ChildItem assets).FullName --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

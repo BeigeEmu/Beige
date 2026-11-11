@@ -214,7 +214,7 @@ ModemMenu::buildMenu()
             emit changed();
         });
 
-        /* Beige ISP's telephone network (beigeisp/): a number of the
+        /* Beige ISP's telephone network (BeigeEmu/Beige-ISP): a number of the
            modem's own, other modems' numbers, and the ISP on any other.  It
            has to be running; the modem keeps trying until it is. */
         QAction *phone = sub->addAction(tr("Telephone network (Beige ISP)"));

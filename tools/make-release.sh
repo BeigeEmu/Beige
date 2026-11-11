@@ -5,7 +5,7 @@
 #
 # 1. Builds build-static with NEXT_RELEASE=N: the title bar reads
 #    "Beige v<version>" (VERSION in CMakeLists.txt).
-# 2. Packages the stripped Beige.exe and beigeisp.exe with COPYING as
+# 2. Packages the stripped Beige.exe with COPYING as
 #    Beige-Release-N-win64.zip in Versions\ beside the repository
 #    (F:\Claude\Beige\Versions) -- it keeps every release's zip; an
 #    existing one is never overwritten.
@@ -29,9 +29,8 @@ UCRT=/c/msys64/ucrt64
 
 [ -e "$ZIP" ] && { echo "$ZIP already exists" >&2; exit 1; }
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes: commit first" >&2; exit 1; }
-if tasklist //FI "IMAGENAME eq Beige.exe" 2>/dev/null | grep -qi "Beige.exe" ||
-   tasklist //FI "IMAGENAME eq beigeisp.exe" 2>/dev/null | grep -qi "beigeisp.exe"; then
-    echo "Beige or beigeisp is running; close it first" >&2
+if tasklist //FI "IMAGENAME eq Beige.exe" 2>/dev/null | grep -qi "Beige.exe"; then
+    echo "Beige is running; close it first" >&2
     exit 2
 fi
 
@@ -47,7 +46,6 @@ STAGE=build-static/release-stage
 rm -rf "$STAGE"
 mkdir -p "$STAGE/$NAME"
 "$UCRT/bin/strip" -o "$STAGE/$NAME/Beige.exe" build-static/src/Beige.exe
-"$UCRT/bin/strip" -o "$STAGE/$NAME/beigeisp.exe" build-static/beigeisp/beigeisp.exe
 cp COPYING "$STAGE/$NAME/"
 mkdir -p "$ARCHIVE"
 ZIPWIN=$(cygpath -w "$(cd "$ARCHIVE" && pwd)")\\$NAME-win64.zip

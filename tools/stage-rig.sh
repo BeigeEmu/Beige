@@ -21,7 +21,7 @@
 # and in new-roms.log beside the clone (F:\Claude\Beige-roms\GitHub): tell the
 # Beige-roms session about them.
 #
-# Beige ISP (beigeisp.exe) goes into the first rig root, shared by every rig.
+# Beige ISP is a project of its own (BeigeEmu/Beige-ISP): not staged here.
 #
 # Every build staged from a clean checkout is also kept in Builds\<hash>\
 # beside the repository (F:\Claude\Beige\Builds; $BEIGE_BUILDS overrides),
@@ -283,20 +283,6 @@ if [ -z "$(git status --porcelain --untracked-files=no)" ] &&
         strip -o "$CACHE/Beige.exe" "$EXE"
         { git log -1 --format='%H%n%ad%n%s' --date=iso HEAD; echo "staged by tools/stage-rig.sh"; } >"$CACHE/COMMIT.txt"
         echo "Kept in $(cygpath -w "$CACHE") for bisects"
-    fi
-fi
-
-# Beige ISP (the virtual ISP and telephone exchange the rigs' modems dial)
-# sits in the first rig root itself, shared by every rig.
-# A branch build that owns a rig stages only that rig, not the shared beigeisp.
-ISP="$BUILD/beigeisp/beigeisp.exe"
-ISP_OUT=$(echo "$ROOTS" | head -n 1)
-if [ "$OWNED" != 1 ] && [ -f "$ISP" ]; then
-    if tasklist //FI "IMAGENAME eq beigeisp.exe" 2>/dev/null | grep -qi "beigeisp.exe"; then
-        echo "beigeisp is running; not replaced (close it and stage again)" >&2
-    else
-        strip -o "$ISP_OUT/beigeisp.exe" "$ISP"
-        echo "Staged beigeisp in $ISP_OUT"
     fi
 fi
 

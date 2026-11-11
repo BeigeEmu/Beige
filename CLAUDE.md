@@ -331,7 +331,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   static `AL_LIBTYPE_STATIC` like openal.c); it answers or dials as a voice call of its own (no
   result codes, ATH does not end it), joins the guest's voice call, hears dial/ring/busy tones;
   an incoming RING also rings the phone (`MODEM_SOUND_BELL`, heard whatever ATM says when the
-  Speaker option is on). Tests: `tests/modem/voice_test.c` (Modem.voice), `exchange_test.c`.
+  Speaker option is on). Tests: `tests/modem/voice_codec_test.c` (Modem.voice: the codecs).
   Also the ITU's set, V.253 (`modem_v253_command()`): `+FCLASS=8`, `+VLS` (V.253 numbering: 0 on
   hook, 1 the line -- off hook, answering a call ringing -- 2 handset, 4 speaker, 6 mic, 7/13
   speakerphone, mapped onto Rockwell's `vls`), `+VSM` (0/1 signed/unsigned 8-bit, 2/129 16-bit,
@@ -339,91 +339,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`<DLE>!` stops), `+VTR` full duplex (`<DLE>^`), `+VTS` (10 ms units, `{d,len}`, `+VTD`),
   `+VSD`, `+VGT/+VGR/+VRA/+VRN`, `+VIP`; others accepted. `vset` says which set the DTE spoke last:
   V.253 answers OK where Rockwell says VCON, and reports silence as `q` after a voice, `s` before.
-  The voice tests' guests must keep real time: `timeBeginPeriod(1)` (Windows' 15.6 ms Sleep starves
-  mu-law at 8 KB/s).
-- The status page's phone (`beigeisp/isp_phone.c`, the "Phone" tab): `/api/phone` is a
-  WebSocket (an admin's request from the page's own Origin, `isp_web_phone_allowed()`; SHA-1/base64
-  handshake in-file) that `http_serve()` hands over; each is a thread registering on the exchange over loopback as any
-  modem (asks for 555-0100, label "Status page (browser)"), dialling/answering as VOICE, relaying
-  JSON commands/events and 8000 Hz 16-bit audio (binary) to and from the browser, which resamples
-  in an AudioWorklet (the page's audio runs at the browser's rate: Firefox will not mix rates) and
-  plays the ring/ringback/busy tones itself. The microphone needs a secure context (127.0.0.1,
-  localhost, or HTTPS through a proxy). `isp_srv` links `src/char/modem_voice.c` for it. Test:
-  `beigeisp/tests/web_phone_test.c` (Isp.web_phone: the test is the browser and a modem).
-- Beige ISP (`beigeisp/`, part of this repository: it was the `Xeon3D/ISP-Server` submodule
-  until 2026-10-30, when its history was merged in -- that repo is no longer used; its own exe and
-  tests in `beigeisp/tests/`; the emulator does not link it): the virtual ISP and telephone
-  exchange modems reach over the network. It was isp-server (`isp-server/`, `isp-server.exe`,
-  `isp-server.ini`) until 2026-10-30: at start a missing `beigeisp.ini` takes over an
-  `isp-server.ini` beside it (`migrate_ini()` in `beigeisp.c`, the Docker volume's too); the
-  `xeon3d/beige-isp` image name is unchanged. Commit its changes here like any other. It carries its own copies of `modem_voice.c` (`voice/`) and `modem_voice.h` (`include/beige/`):
-  keep them in step with `src/char/modem_voice.c` and its header.
-  `isp_srv.c` is the server (listeners, exchange, .ini; start/stop for in-process tests),
-  `beigeisp.c` only its command line, `isp_ui.h` its face: on Windows (`isp_ui_win.c`, a WIN32
-  GUI exe, icon/manifest in `beigeisp.rc`) a log window instead of a console -- minimizing hides
-  it to a notification-area icon (click: the log; right-click: status page / Exit), closing it or
-  WM_CLOSE (plain `taskkill`) stops the server cleanly, `--minimized` (or a "Run: Minimized"
-  shortcut) starts in the tray, usage/errors go to the parent console or a message box, and with
-  stdout redirected to a file the log goes there too; elsewhere (`isp_ui_term.c`) the terminal. A
-  connection opening with `BEIGE-EXCHANGE 1 ` is the exchange's (REGISTER / DIAL / ANSWER, see
-  `isp_srv.h`): numbers from 555-0101 (the one asked for if free), a dial rings the line whose
-  number it is or ends with (prefixes), RINGING/CONNECT/BUSY/NOANSWER/UNKNOWN, the answer's
-  connection handed to the caller's thread and bridged; other numbers reach the ISP (switchable;
-  explicit ISP numbers); dialling oneself is BUSY. Anything else is a plain TCP line: PPP from the
-  first byte. The ISP: one session per call: PPP server
-  (`ppp_framing.c` RFC 1662, `ppp_session.c` RFC 1661 LCP passive until the guest's first request;
-  rejects PFC/ACFC/callback/VJ, Protocol-Rejects IPX/NBF) with: authentication none / anyone /
-  accounts (`isp_settings_t.auth`, `auth_protos`; accounts in `isp.c`, `isp_account_password()`,
-  names case-blind, `DOMAIN\` dropped as a fallback) by PAP, CHAP-MD5, MS-CHAP, MS-CHAP-2 (with
-  the S= authenticator response; only with accounts) and CHAP-SHA1/256/384/512/SHA3-256/384/512
-  (IANA 6-12), strongest asked first, the guest's NAK'd choice taken if allowed (`ppp_auth.c`: the
-  arithmetic; `isp_crypto.c`: MD4/MD5/SHA-1/2/3, DES, RC4, HMAC, PBKDF2, OS random -- no library);
-  IPCP DNS and WINS (`wins[2]`); CCP (`ppp_comp.c`) offering one method at a time (MPPE/MPPC option
-  18, Deflate via zlib, BSD-Compress ported from RFC 1977's code, Predictor-1) and taking the
-  guest's first allowed one; MPPE 40/56/128, stateless/stateful, keys from MS-CHAP (RFC 3079: NT
-  hash for 128, LM hash for 40/56) or MS-CHAP-2, off/allowed/required (required: no IP until CCP
-  encrypts both ways). Stateful MPPE follows Linux's kernel (proven against Windows): FLUSHED on
-  flag packets and on the answer to a Reset-Request means a key change; an MPPC flush's FLUSHED
-  only re-inits RC4 (RFC 3078) -- see the comments in `mppx_compress()`. Multilink (RFC 1990,
-  `ppp_mp.c` reassembly/fragmenting; on by default): a link with MRRU asks `link_ready()`, and joins
-  the call whose guest has the same name + endpoint discriminator (`isp.c` bundle_*): the member
-  keeps LCP/auth and hands packets to the owner's `mpq` ring; the owner's IPCP/CCP/NAT serve the
-  bundle and write MP fragments into members' output rings; the owner's end hangs up its members.
-  pppd 2.5 bug to remember: its MS-CHAP (v1) MPPE receive key is zeroed (mppe_set_chapv1 passes one
-  buffer as both keys), so v1+MPPE cannot be tested against pppd. And a libslirp instance per session (`isp_nat_slirp.c`: synthetic
-  Ethernet/ARP, wall-clock timers, select()/poll() -- not WSAEventSelect, which loses FD_CONNECT --
-  and no "readable" fallback, which makes libslirp send the guest ICMP unreachables). Session N
-  gets 10.86.N.0/24: guest .15, gateway .2 (= host loopback), DNS .3; guests reach each other
-  (guest LAN, `isp.c` routes between sessions). Each session has its own thread; other threads only
-  copy bytes or snapshots under its lock (global lock before session lock). Its GUI is a web page
-  (`isp_web.c`, `isp_web_page.html` embedded by `embed.cmake`) on `http_listen` (127.0.0.1 by
-  default, `--http-listen`), port 2324, a thread per request (16 at most), opened at start
-  (`--no-open` to skip -- always use it when testing, with `--minimized`, so no window takes
-  focus). Tabs: Status (calls with auth/CCP/encryption/Multilink, a summary), Phone (the browser
-  phone, the exchange's lines/calls/settings), Port forwards (libslirp hostfwd per call number),
-  Settings (network, who gets in + dial-in accounts, MPPE, compression, WINS, Multilink), Log
-  (`/api/log?after=N`, a 2000-line ring in `isp_srv.c`), Users. Logins (`isp_users.c`): with no users
-  the page is for loopback only (Host must be a loopback name: anti-rebinding), role "local";
-  the first user is the super admin (from loopback, or remotely with the setup token logged at
-  start); super adds admins (all but users) and viewers (status + log); PBKDF2-SHA-256 hashes, a
-  SameSite=Strict HttpOnly cookie token (sha256 kept), 12 h idle / 7 days max, 5 wrong in a minute
-  locks logins for 30 s. Changes need `X-ISP-Request` (CSRF). Settings, forwards, accounts
-  (plain passwords, pct-encoded: CHAP needs them) and users persist in `beigeisp.ini` next to
-  the exe (`--config`; `isp_config.c` has the words). `beigeisp/` builds on its own too
-  (`cmake -S beigeisp`; Linux, macOS, Windows/MSYS2), its `Dockerfile` (context: `beigeisp/`;
-  Alpine, libslirp built static, tests run, a static musl `--target linux-binary` too; image
-  `xeon3d/beige-isp`, amd64+arm64); release.yml builds it for macOS and Linux (its old
-  standalone build.yml went with the submodule). WSL's Ubuntu
-  has docker, pppd and the build deps; root via `wsl -u root`. Tests: `beigeisp/tests/` (framing,
-  PPP automaton, sessions and controls through libslirp to host sockets, every auth method end to
-  end (`test_auth`); `crypto_test.c` RFC vectors; `comp_test.c` every codec with itself, lossy too;
-  `isp_web_test.c` the page's API incl. roles; `isp_probe` drives a running Beige ISP, `--internet NAME` adds DNS + HTTP, `--hold
-  SECS` keeps a call up; `exchange_test.c` the exchange in-process with sockets as modems;
-  `pppd_interop.sh`, run as root on Linux, Linux's pppd as the guest for every method, MPPE,
-  Deflate, BSD-Compress and Multilink with checked transfers),
-  `tests/modem/` (transport, two modems, calls to Beige ISP's core behind the fake sockets;
-  `phone_test.c`: two real modems with real sockets ringing each other through the real exchange)
-  and `tests/network/` (`net_slirp.c` behind a stub card).
+- Beige ISP, the virtual ISP and telephone exchange the modems dial, is a separate project since
+  2026-11-11: BeigeEmu/Beige-ISP, checked out at `F:\Claude\Beige\Beige-ISP` (its own `CLAUDE.md`,
+  tests and releases). Beige neither builds, tests nor packages it, and no Beige test may need it.
+  What the two share is only the wire: a modem's "Telephone network" line speaks the exchange's
+  `BEIGE-EXCHANGE 1` protocol (REGISTER / DIAL / ANSWER, then RING/CANCEL, `CONNECT [VOICE]` and
+  the voice frames: `'A'` 20 ms of 8000 Hz mu-law, `'D'` a digit), and a plain TCP line reaches its
+  ISP (PPP from the first byte). Beige ISP keeps its own copy of `modem_voice.c/.h`: a change to
+  the voice frames or codecs here must be made there too.
 - Roland Sound Canvas MIDI out (`src/sound/midi_soundcanvas.c`, replacing upstream's CLAP-plugin
   device and `src/sound/clap/`, and MUNT's MT-32/CM-32L devices (removed with `src/sound/munt`,
   the MUNT options; `load_sound()` moves `mt32`/`mt32_new`/`cm32l`/`cm32ln` to `soundcanvas`
@@ -1148,8 +1071,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
   `NEW_DYNAREC=OFF` must be reconfigured. Releases up to 2.1.5.1 (Xeon3D/86Box-Next) used the old one.
-- Upstream's CI workflow files are still here (`cmake_*`, `codeql_*`...); `release.yml` runs when
-  run by hand.
+- CI: `release.yml` is the only workflow, run by hand (below); upstream's `cmake_*`/`codeql_*`
+  workflows were deleted on 2026-11-11 so nothing builds by itself.
 - Title bar: a release build reads "Beige v0.3"; a development build "Beige pos-v0.3
   rev.dc49b10c8" -- the last version released before its commit (the newest `v<version>` tag the
   commit contains, or the project VERSION while no release is tagged) and the commit, `-dirty`
@@ -1159,21 +1082,23 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   link, so a no-change build still relinks with the next number) is only in the log.
   `LatestVersions/` (repo root, git-ignored) always holds the newest build: after every build the
   `latest_versions` target (`cmake/LatestVersions.cmake`, option `LATEST_VERSIONS`: on for Qt builds
-  on Linux and static Qt builds on Windows) replaces `Beige-<os>.tar.gz|zip` and
-  `beigeisp-<os>.tar.gz|zip` (stripped exe + COPYING) and writes `BUILD.txt` (build number, commits).
+  on Linux and static Qt builds on Windows) replaces `Beige-<os>.tar.gz|zip` (stripped exe +
+  COPYING) and writes `BUILD.txt` (build number, commit).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
   "Beige v0.3". It is read from the environment on every build, so the next build without it
   is a development build again. Every release: commit, tag `release-N` and `v<version>` (what
   development builds count from) and push them
   (only when the owner says so), then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>
-  -f publish=true` -- `.github/workflows/release.yml` builds, all on WarpBuild runners (owner,
-  2026-11-11; the GitHub-hosted minutes ran out), only Windows x64 (MSYS2 UCRT64, static Qt,
-  `warp-windows-2025-x64-4x`) and macOS arm64 (Homebrew, `warp-macos-15-arm64-6x`; no Intel build
-  since 2026-11-11) as one .app (ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), each
-  with Beige ISP (in the Windows zip; macOS with dylibbundler), all with build number B+1, and
-  uploads them to a draft release (`warp-ubuntu-2404-x64-2x`); add the notes and publish it.
-  Up to 0.3 it also built Windows ARM64 and Linux x86_64/arm64 AppImages (and Beige ISP for Linux);
-  those jobs are in its history (release.yml before 0.3.1) if wanted again. Then set
+  -f publish=true [-f macos=true]` -- `.github/workflows/release.yml`, the only workflow (owner,
+  2026-11-11: nothing builds on a push, pull request or schedule; upstream's cmake/codeql workflows
+  were deleted), builds Windows x64 on the owner's PC -- a self-hosted runner, labels `self-hosted,
+  Windows, X64, beige-builder`, in `F:\Claude\Beige\Runner` (`start-runner.bat` starts it; the job
+  waits until it runs) -- with `tools/ci-release-windows.sh` (MSYS2 UCRT64, static Qt, `-j 6`), and,
+  only with `macos=true`, macOS arm64 on WarpBuild (`warp-macos-15-arm64-6x`, billed; Homebrew, one
+  .app ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), all with build number B+1; the
+  runner uploads them to a draft release; add the notes and publish it. Up to 0.3 it also built
+  Windows ARM64, Linux x86_64/arm64 AppImages, Intel macOS and Beige ISP; those jobs are in
+  release.yml's history if wanted again. Beige ISP has its own releases (BeigeEmu/Beige-ISP). Then set
   `.build-number` to B+1, keep the release's packages and notes in `F:\Claude\Beige\Versions\`
   (one per release, never overwritten) and stage its exes in the rigs.
   `tools/make-release.sh N` still makes a local Windows-only release.
@@ -1380,7 +1305,7 @@ owner renames it. `tools/stage-rig.sh [build-dir]` (from the repo root or a work
 the workspace through `git rev-parse --git-common-dir`; restage after every change)
 puts the build's `Beige.exe` in every rig of `Rigs\` and `Work-Rigs\`, and in the rigs of a folder
 there that is not a rig itself (`Work-Rigs\<work>\<rig>`) (`$BEIGE_RIGS` overrides; a
-rig's `.stage-branch` keeps it for that branch's builds), `beigeisp.exe` in `Rigs\` itself, and
+rig's `.stage-branch` keeps it for that branch's builds), and
 gives every rig its `roms` junction (`$BEIGE_ROMS` overrides the set): a rig whose `roms` is still a
 real folder first copies the ROMs the shared set lacks into the clone (uncommitted, logged in
 `F:\Claude\Beige-roms\GitHub\new-roms.log`) and, only when every file is then there byte for byte,
@@ -1434,11 +1359,11 @@ A dynamic `build/` (`-DSTATIC_BUILD=OFF`) links faster while iterating; run it w
 `C:\msys64\ucrt64\bin` on PATH, or Windows loads a mismatched Qt6Core.
 Tests live in their own tree, `build-tests` (`-DBUILD_TESTING=ON -DQT=OFF -DSTATIC_BUILD=ON`,
 GTest from `mingw-w64-ucrt-x86_64-gtest`): build a suite's target there, then
-`ctest --test-dir build-tests -R <Name>` (ours: `Isp|Modem|Network`). Keep build-static's
+`ctest --test-dir build-tests -R <Name>` (ours: `Modem|Network`). Keep build-static's
 BUILD_TESTING off: some upstream tests (pcjx, fdc_read_id) do not build, which breaks a full build.
 Qt 6 only: Qt 5 support is removed, upstream's included (2026-10-19) -- no `USE_QT6` option
 (CMake stops on `-DUSE_QT6=OFF`), `QT_MAJOR` is 6, and no `QT_VERSION_CHECK(6, 0, 0)` / 5.x
 fallbacks in the sources (checks for Qt 6 minors, e.g. 6.7, stay). Write Qt 6 code only. Upstream
 still supports Qt 5, so its syncs can conflict where it touches those fallbacks: take the Qt 6
-branch and drop the Qt 5 one. Upstream's CI files (`.ci/`, the disabled workflows) still name Qt 5;
+branch and drop the Qt 5 one. Upstream's CI scripts (`.ci/`) still name Qt 5;
 they never run here and are left as they are.
