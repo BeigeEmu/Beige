@@ -113,8 +113,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: release-${{ inputs.release }}
         run: |
+          # Windows PowerShell stops on a native command's stderr under the
+          # runner's 'Stop'; gh's "release not found" is expected here.
+          $ErrorActionPreference = 'Continue'
           Get-ChildItem assets
-          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY 2>&1 | Out-Null
           if ($LASTEXITCODE -ne 0) {
             gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --draft --verify-tag `
               --title "Beige Release ${{ inputs.release }}" --notes "Release ${{ inputs.release }}"
