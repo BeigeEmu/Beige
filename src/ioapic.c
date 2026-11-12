@@ -1412,6 +1412,8 @@ ioapic_write(UNUSED(uint16_t port), uint8_t val, void *priv)
     policy.pci_irq_route_handler = ioapic_mp_pci_irq_route;
     /* Port 0x80 hook triggers MP-table patch policy; platform owns BIOS table edits. */
     (void) apic_platform_mp_table_post(dev->apic, val, &policy);
+    /* Beige: and the ACPI tables' MADT, made from that table if missing. */
+    apic_platform_acpi_post(dev->apic);
 }
 
 static void

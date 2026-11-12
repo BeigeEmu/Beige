@@ -213,11 +213,20 @@ acpi_update_irq(acpi_t *dev)
 {
     uint16_t pmsts     = dev->regs.pmsts | (acpi_rtc_status ? RTC_STS : 0);
     int      sci_level = (pmsts & dev->regs.pmen) & (RTC_EN | PWRBTN_EN | GBL_EN | TMROF_EN);
+    /* Beige: sources that raise SCI whatever SCI_EN says: the PIIX4's
+       TMROF and GBL (PIIX4/4E/4M specification update, clarification 11,
+       p. 42), VIA's TMR and GBL and its general-purpose events, which have
+       SCI enables of their own (VT82C586B p. 44 and 47 / PDF 50 and 53;
+       VT82C596B p. 71 / PDF 77). */
+    int      always    = 0;
     sis_55xx_common_t *sis = (sis_55xx_common_t *) dev->priv;
 
     switch (dev->vendor) {
         case VEN_SMC:
-            sci_level |= (dev->regs.pmsts & BM_STS);
+            /* BM_STS raises SCI only with BM_RLD (FDC37C93xAPM Table 76,
+               PDF 171); SCI_STS with SCI_EN (Tables 82-85). */
+            sci_level |= ((dev->regs.pmsts & BM_STS) && (dev->regs.pmcntrl & 0x0002)) ||
+                         !!(dev->regs.gpscists & dev->regs.gpscien & 0x3fff);
             break;
         case VEN_SIS_5582:
             sci_level |= !!(dev->regs.reg_14 & dev->regs.reg_16 & 0x4000);
@@ -236,6 +245,11 @@ acpi_update_irq(acpi_t *dev)
                bits; RI_STS and USB_STS only resume the system (PIIX4 7.2.5-
                7.2.6, p. 139-140, and 11.6.1, p. 268). */
             sci_level |= !!(dev->regs.gpsts & dev->regs.gpen & 0x0a01);
+            /* The PIIX4E/4M add RI_STS and USB_STS (specification update,
+               change 15, p. 18). */
+            if (!dev->piix4_ab)
+                sci_level |= !!(dev->regs.gpsts & dev->regs.gpen & 0x0500);
+            always = !!(pmsts & dev->regs.pmen & (GBL_EN | TMROF_EN));
             break;
         case VEN_INTEL_ICH2:
             /* Beige: a GPE0_STS or GPE1_STS bit with its enable (ICH4
@@ -248,7 +262,8 @@ acpi_update_irq(acpi_t *dev)
             /* Beige: a GP_STS bit raises SCI with its bit in the General
                Purpose SCI Enable register (VT82C586B p. 48 / PDF 54;
                VT82C596B p. 73 / PDF 79). */
-            sci_level |= !!(dev->regs.gpsts & dev->regs.gpscien);
+            always = !!(pmsts & dev->regs.pmen & (GBL_EN | TMROF_EN)) ||
+                     !!(dev->regs.gpsts & dev->regs.gpscien);
             break;
         case VEN_ALI:
             /* Beige: a GPE0_STS bit with its GPE0_EN bit (
@@ -261,10 +276,12 @@ acpi_update_irq(acpi_t *dev)
 
     /* The southbridge's view of SCI, apart from the line it is steered to
        (acpi_set_sci_hook). */
-    if (dev->sci_hook)
-        dev->sci_hook(dev->sci_hook_priv, (dev->regs.pmcntrl & 0x01) && sci_level);
+    sci_level = ((dev->regs.pmcntrl & 0x01) && sci_level) || always;
 
-    if ((dev->regs.pmcntrl & 0x01) && sci_level)  switch (dev->irq_mode) {
+    if (dev->sci_hook)
+        dev->sci_hook(dev->sci_hook_priv, sci_level);
+
+    if (sci_level)  switch (dev->irq_mode) {
         default:
             if (dev->irq_line != 0)
                 picintlevel(1 << dev->irq_line, &dev->irq_state);
@@ -1123,10 +1140,13 @@ acpi_reg_read_via_common(int size, uint16_t addr, void *priv)
         case 0x2c:
         case 0x2d:
             /* GLBCTL - Global Control Register (IO) */
-            ret = (dev->regs.glbctl >> shift16) & 0xff;
-            ret &= ~0x0110;
-            ret |= (dev->regs.smi_lock ? 0x10 : 0x00);
-            ret |= (dev->regs.smi_active ? 0x01 : 0x00);
+            /* Beige: SMIIG is bit 4, INSMI bit 8, bits 15-12 read 0 (VT82C586B
+               p. 51 / PDF 57; VT82C596B p. 75 / PDF 81): INSMI was ORed into
+               bit 0, SMI_EN, so a handler's read-modify-write of 2Ch turned
+               SMI_EN on, and SMIIG into bit 12. */
+            ret = ((dev->regs.glbctl & 0x0eef) | (dev->regs.smi_lock ? 0x0010 : 0x0000) |
+                   (dev->regs.smi_active ? 0x0100 : 0x0000)) >> shift16;
+            ret &= 0xff;
             break;
         case 0x2f:
             /* SMI Command */
@@ -1183,9 +1203,10 @@ acpi_reg_read_via(int size, uint16_t addr, void *priv)
                 ret = dev->regs.gpio_dir & 0xff;
             break;
         case 0x42:
-            /* GPIO port Output Value */
+            /* GPIO port Output Value: bits 4-0 read back on the 586B
+               (VT82C586B p. 53 / PDF 59); 2-3 are not outputs on the others. */
             if (size == 1)
-                ret = dev->regs.gpio_val & 0x13;
+                ret = dev->regs.gpio_val & ((dev->vendor == VEN_VIA) ? 0x1f : 0x13);
             break;
         case 0x44:
             /* GPIO port Input Value */
@@ -1302,8 +1323,9 @@ acpi_aux_reg_read_smc(UNUSED(int size), uint16_t addr, void *priv)
     switch (addr) {
         case 0x00:
         case 0x01:
-            /* SCI Status Register */
-            ret = (dev->regs.pcntrl >> shift16) & 0xff;
+            /* SCI Status Register (Tables 82-83, PDF 181; no SCI source of
+               the Super I/O's is modelled: only the latched IRINT/BINT). */
+            ret = (dev->regs.gpscists >> shift16) & 0xff;
             break;
         case 0x02:
         case 0x03:
@@ -1578,7 +1600,9 @@ acpi_reg_write_common_regs(UNUSED(int size), uint16_t addr, uint8_t val, void *p
         case 0x00:
         case 0x01:
             /* PMSTS - Power Management Status Register (IO) */
-            dev->regs.pmsts &= ~((val << shift16) & 0x8d31);
+            /* Beige: the VT82C596B/686's SLP_BTN_STS, bit 9 (VT82C596B p. 70 /
+               PDF 76), clears too. */
+            dev->regs.pmsts &= ~((val << shift16) & ((dev->vendor == VEN_VIA_596B) ? 0x8f31 : 0x8d31));
             if ((addr == 0x01) && (val & 0x04))
                 acpi_rtc_status = 0;
             /* Beige: a chip whose power button status has a legacy twin (the
@@ -1590,7 +1614,8 @@ acpi_reg_write_common_regs(UNUSED(int size), uint16_t addr, uint8_t val, void *p
         case 0x02:
         case 0x03:
             /* PMEN - Power Management Resume Enable Register (IO) */
-            dev->regs.pmen = ((dev->regs.pmen & ~(0xff << shift16)) | (val << shift16)) & 0x0521;
+            dev->regs.pmen = ((dev->regs.pmen & ~(0xff << shift16)) | (val << shift16)) &
+                             ((dev->vendor == VEN_VIA_596B) ? 0x0721 : 0x0521); /* and its SLP_BTN_EN */
             acpi_update_irq(dev);
             acpi_smi_edge(dev, smi_old);
             break;
@@ -1707,11 +1732,21 @@ acpi_reg_write_ali(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         default:
             acpi_reg_write_common_regs(size, addr, val, priv);
-            /* Setting GBL_RLS also sets BIOS_STS and generates SMI. */
+            /* Setting GBL_RLS also sets BIOS_STS and, with BIOS_EN, generates
+               SMI. Beige: as the M7101's other SMI# sources, through the 77h
+               bit 3 gate (ACPI_HOOK_SMI): acpi_raise_smi() needs a GLBCTL
+               SMI_EN the M7101 does not have, so it never fired. The bit is
+               taken as write-only, as the SiS 5595's: stored, a
+               read-modify-write of PM1_CNT raised the SMI again. */
             if ((addr == 0x04) && (dev->regs.pmcntrl & 0x0004)) {
+                dev->regs.pmcntrl &= ~0x0004;
                 dev->regs.gpsts1 |= 0x01;
-                if (dev->regs.gpen1 & 0x01)
-                    acpi_raise_smi(dev, 1);
+                if (dev->regs.gpen1 & 0x01) {
+                    if (dev->event_hook != NULL)
+                        dev->event_hook(dev->event_hook_priv, ACPI_HOOK_SMI);
+                    else
+                        smi_raise();
+                }
             }
     }
 }
@@ -1891,7 +1926,9 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x2a:
         case 0x2b:
-            dev->regs.gpen = ((dev->regs.gpen & ~(0xff << shift16)) | (val << shift16)) & 0x09f9;
+            /* GPE0_EN: bit 2 is THRM#_POL, bit 7 reserved: SMB_WAK_STS has
+               no enable (ICH2 9.8.3.10, p. 332). */
+            dev->regs.gpen = ((dev->regs.gpen & ~(0xff << shift16)) | (val << shift16)) & 0x097d;
             acpi_update_irq(dev);
             acpi_ich_smi_update(dev);
             break;
@@ -1956,9 +1993,11 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x41:
         case 0x42:
         case 0x43:
-            /* MON_SMI: the device monitor status (15:8) is write-1-to-clear. */
+            /* MON_SMI: DEV[7:4]_TRAP_STS (15:12) are write-1-to-clear,
+               DEV[7:4]_TRAP_EN (11:8) read/write (ICH2 9.8.3.15, p. 337). */
             if (addr == 0x41)
-                dev->regs.mon_smi &= ~(val << 8);
+                dev->regs.mon_smi = (dev->regs.mon_smi & ~0xff00) |
+                                    ((dev->regs.mon_smi & 0xf000) & ~((val << 8) & 0xf000)) | ((val << 8) & 0x0f00);
             else
                 dev->regs.mon_smi = (dev->regs.mon_smi & ~(0xff << shift32)) | (val << shift32);
             break;
@@ -2278,19 +2317,27 @@ acpi_reg_write_via_596b(int size, uint16_t addr, uint8_t val, void *priv)
 static void
 acpi_reg_write_smc(int size, uint16_t addr, uint8_t val, void *priv)
 {
-    acpi_t *dev = (acpi_t *) priv;
+    acpi_t        *dev = (acpi_t *) priv;
+    const uint16_t old = dev->regs.pmcntrl;
 
     addr &= 0x0f;
     acpi_log("(%i) ACPI Write (%i) %02X: %02X\n", in_smm, size, addr, val);
 
     acpi_reg_write_common_regs(size, addr, val, priv);
-    /* Setting GBL_RLS also sets BIOS_STS and generates SMI. */
+    /* Clearing GBL_STS clears BIOS_RLS, clearing BM_STS clears BM_CNTRL
+       (FDC37C93xAPM Table 88, PDF 184). */
+    if ((addr == 0x00) && !(dev->regs.pmsts & BM_STS))
+        dev->regs.glbctl &= ~0x0002;
     if ((addr == 0x00) && !(dev->regs.pmsts & 0x20))
         dev->regs.glbctl &= ~0x0001;
-    else if ((addr == 0x04) && (dev->regs.pmcntrl & 0x0004)) {
+    else if ((addr == 0x04) && !(old & 0x0004) && (dev->regs.pmcntrl & 0x0004)) {
+        /* Beige: GBL_RLS stays set until BIOS_STS is cleared, so only its
+           setting raises BIOS_STS, and BIOS_EN alone gates the SMI
+           (FDC37C93xAPM p. 170 and Table 86 / PDF 170 and 183): through
+           acpi_raise_smi() it needed BIOS_RLS (MSC_CNTRL bit 0) set too. */
         dev->regs.glbsts |= 0x01;
         if (dev->regs.glben & 0x01)
-            acpi_raise_smi(dev, 1);
+            smi_raise();
     }
 }
 
@@ -2307,8 +2354,9 @@ acpi_aux_reg_write_smc(UNUSED(int size), uint16_t addr, uint8_t val, void *priv)
     switch (addr) {
         case 0x00:
         case 0x01:
-            /* SCI Status Register */
-            dev->regs.gpscists &= ~((val << shift16) & 0x000c);
+            /* SCI Status Register: only IRINT and BINT (SCI_STS2 bits 2-3)
+               are write-1-to-clear (FDC37C93xAPM Tables 82-83, PDF 181). */
+            dev->regs.gpscists &= ~((val << shift16) & 0x0c00);
             break;
         case 0x02:
         case 0x03:
@@ -2317,27 +2365,28 @@ acpi_aux_reg_write_smc(UNUSED(int size), uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x04:
         case 0x05:
-            /* Miscellanous Status Register */
+            /* Miscellanous Status Register: clearing BIOS_STS clears GBL_RLS
+               (Table 86, PDF 183). */
             dev->regs.glbsts &= ~((val << shift16) & 0x001f);
+            if ((addr == 0x04) && (val & 0x01))
+                dev->regs.pmcntrl &= ~0x0004;
             break;
         case 0x06:
             /* Miscellaneous Enable Register */
             dev->regs.glben = (uint16_t) (val & 0x03);
             break;
         case 0x07:
-            /* Miscellaneous Control Register */
-            dev->regs.glbctl = (uint16_t) (val & 0x03);
-            /* Setting BIOS_RLS also sets GBL_STS and generates SMI. */
-            if (dev->regs.glbctl & 0x0001) {
+            /* Miscellaneous Control Register: BIOS_RLS and BM_CNTRL are set by
+               writing 1, a 0 has no effect; each is cleared through its status
+               bit (Table 88, PDF 184). BIOS_RLS sets GBL_STS (an SCI with
+               GBL_EN), BM_CNTRL sets BM_STS (an SCI with BM_RLD:
+               acpi_update_irq()). */
+            dev->regs.glbctl |= (uint16_t) (val & 0x03);
+            if (val & 0x01)
                 dev->regs.pmsts |= 0x20;
-                if (dev->regs.pmen & 0x20)
-                    acpi_update_irq(dev);
-            }
-            if (dev->regs.glbctl & 0x0002) {
-                dev->regs.pmsts |= 0x10;
-                if (dev->regs.pmcntrl & 0x02)
-                    acpi_update_irq(dev);
-            }
+            if (val & 0x02)
+                dev->regs.pmsts |= BM_STS;
+            acpi_update_irq(dev);
             break;
 
         default:
@@ -2464,9 +2513,14 @@ acpi_reg_write_sis_5582(int size, uint16_t addr, uint8_t val, void *priv)
             if ((addr == 0x00) && !(dev->regs.pmsts & 0x20))
                 dev->regs.reg_1c &= ~0x0400;
             else if ((addr == 0x04) && (dev->regs.pmcntrl & 0x0004)) {
+                /* Beige: write-only, as on the 5595; BIOS_STS with BIOS_EN
+                   raises SMI# (SiS 5581/5582 p. 61 and 170 / PDF 61 and 170):
+                   acpi_raise_smi() needs a GLBCTL SMI_EN the SiS chips do not
+                   have, so it never fired. */
+                dev->regs.pmcntrl &= ~0x0004;
                 dev->regs.reg_25 |= 0x01;
                 if (dev->regs.reg_26 & 0x01)
-                    acpi_raise_smi(dev, 1);
+                    smi_raise();
             }
             break;
     }
@@ -2796,6 +2850,9 @@ acpi_reg_write_sis_5595(int size, uint16_t addr, uint8_t val, void *priv)
             if ((addr == 0x00) && !(dev->regs.pmsts & 0x20))
                 dev->regs.reg_13 &= ~0x02;
             else if ((addr == 0x04) && (dev->regs.pmcntrl & 0x0004)) {
+                /* Beige: GBL_RLS is write-only (SiS 5595 p. 137 / PDF 143):
+                   stored, every later PM1_CNT write raised BIOS_STS again. */
+                dev->regs.pmcntrl &= ~0x0004;
                 dev->regs.leg_sts |= 0x01;
                 if (dev->regs.leg_en & 0x01)
                     acpi_sis5595_smi_raise(dev);
@@ -3516,12 +3573,154 @@ acpi_usb_wake(void)
 
 static const char *acpi_gpe_names[ACPI_GPE_MAX] = { "ring", "usb", "lid", "thermal", "gpi" };
 
+/* Beige: "acpi tables": the BIOS's ACPI tables as an operating system
+   finds them -- the RSDP in the EBDA's first kilobyte or E0000h-FFFFFh
+   (ACPI 1.0 5.2.4.1), the RSDT's entries -- decoded into the log (FADT
+   fields and flags, MADT entries, the DSDT's sleep objects and Processor
+   objects), the table list into out. What a board's BIOS gives (or lacks,
+   as a MADT) without booting anything. */
+static uint32_t
+acpi_tables_sum(uint32_t addr, uint32_t len)
+{
+    uint8_t sum = 0;
+
+    for (uint32_t i = 0; i < len; i++)
+        sum += mem_readb_phys(addr + i);
+    return sum;
+}
+
+static int
+acpi_tables_report(char *out, int out_len)
+{
+    static const char *fadt_flags[] = { "WBINVD", "WBINVD_FLUSH", "PROC_C1", "P_LVL2_UP", "PWR_BUTTON",
+                                        "SLP_BUTTON", "FIX_RTC", "RTC_S4", "TMR_VAL_EXT", "DCK_CAP" };
+    const uint32_t ebda = ((uint32_t) mem_readw_phys(0x040e)) << 4;
+    uint32_t       rsdp = 0;
+    uint32_t       rsdt;
+    uint32_t       rsdt_len;
+    int            pos;
+
+    for (int r = 0; (r < 2) && !rsdp; r++) {
+        const uint32_t base = r ? 0xe0000 : ebda;
+        const uint32_t len  = r ? 0x20000 : 1024;
+
+        if (!r && ((ebda < 0x400) || (ebda >= 0xa0000)))
+            continue;
+        for (uint32_t a = base; a < (base + len); a += 16) {
+            if ((mem_readl_phys(a) == 0x20445352) && (mem_readl_phys(a + 4) == 0x20525450) &&
+                (acpi_tables_sum(a, 20) == 0)) {
+                rsdp = a;
+                break;
+            }
+        }
+    }
+    if (!rsdp) {
+        snprintf(out, out_len, "no RSDP: the BIOS has built no ACPI tables (yet)");
+        return 1;
+    }
+    rsdt     = mem_readl_phys(rsdp + 16);
+    rsdt_len = mem_readl_phys(rsdt + 4);
+    pclog("ACPI tables: RSDP at %05X, revision %u, RSDT at %08X (%u bytes, checksum %s)\n", rsdp,
+          mem_readb_phys(rsdp + 15), rsdt, rsdt_len, acpi_tables_sum(rsdt, rsdt_len) ? "BAD" : "ok");
+    pos = snprintf(out, out_len, "RSDP %05X RSDT %08X:", rsdp, rsdt);
+    if ((mem_readl_phys(rsdt) != 0x54445352) || (rsdt_len < 36) || (rsdt_len > 1024))
+        return 1;
+    for (uint32_t i = 36; (i + 4) <= rsdt_len; i += 4) {
+        const uint32_t t   = mem_readl_phys(rsdt + i);
+        const uint32_t len = mem_readl_phys(t + 4);
+        char           sig[5];
+
+        for (int k = 0; k < 4; k++) {
+            const uint8_t c = mem_readb_phys(t + k);
+
+            sig[k] = ((c >= 0x20) && (c < 0x7f)) ? (char) c : '?';
+        }
+        sig[4] = 0;
+        if ((pos > 0) && (pos < out_len))
+            pos += snprintf(out + pos, out_len - pos, " %s %08X", sig, t);
+        pclog("ACPI tables: %s at %08X, %u bytes, revision %u, checksum %s\n", sig, t, len, mem_readb_phys(t + 8),
+              ((len < 36) || (len > 0x100000) || acpi_tables_sum(t, len)) ? "BAD" : "ok");
+        if (!strcmp(sig, "FACP") && (len >= 116)) {
+            const uint32_t dsdt  = mem_readl_phys(t + 40);
+            const uint32_t flags = mem_readl_phys(t + 112);
+            const uint32_t dlen  = mem_readl_phys(dsdt + 4);
+            char           names[160] = "";
+
+            for (int k = 0; k < 10; k++) {
+                if (flags & (1u << k)) {
+                    strncat(names, " ", sizeof(names) - strlen(names) - 1);
+                    strncat(names, fadt_flags[k], sizeof(names) - strlen(names) - 1);
+                }
+            }
+            pclog("ACPI tables:   FACS %08X DSDT %08X, INT_MODEL %u, SCI_INT %u, SMI_CMD %X (enable %02X, disable %02X)\n",
+                  mem_readl_phys(t + 36), dsdt, mem_readb_phys(t + 44), mem_readw_phys(t + 46),
+                  mem_readl_phys(t + 48), mem_readb_phys(t + 52), mem_readb_phys(t + 53));
+            pclog("ACPI tables:   PM1a_EVT %X PM1b_EVT %X PM1a_CNT %X PM1b_CNT %X PM2_CNT %X PM_TMR %X GPE0 %X/%u GPE1 %X/%u\n",
+                  mem_readl_phys(t + 56), mem_readl_phys(t + 60), mem_readl_phys(t + 64), mem_readl_phys(t + 68),
+                  mem_readl_phys(t + 72), mem_readl_phys(t + 76), mem_readl_phys(t + 80), mem_readb_phys(t + 92),
+                  mem_readl_phys(t + 84), mem_readb_phys(t + 93));
+            pclog("ACPI tables:   P_LVL2_LAT %u P_LVL3_LAT %u, DUTY_OFFSET %u DUTY_WIDTH %u, RTC alarm day %02X month %02X, flags %08X:%s\n",
+                  mem_readw_phys(t + 96), mem_readw_phys(t + 98), mem_readb_phys(t + 104), mem_readb_phys(t + 105),
+                  mem_readb_phys(t + 106), mem_readb_phys(t + 107), flags, names);
+            if ((mem_readl_phys(dsdt) == 0x54445344) && (dlen >= 36) && (dlen <= 0x100000)) {
+                int procs = 0;
+                int s[6]  = { 0 };
+
+                for (uint32_t o = 36; (o + 4) < dlen; o++) {
+                    const uint8_t b0 = mem_readb_phys(dsdt + o);
+
+                    if ((b0 == 0x5b) && (mem_readb_phys(dsdt + o + 1) == 0x83))
+                        procs++;
+                    else if ((b0 == '_') && (mem_readb_phys(dsdt + o + 1) == 'S') && (mem_readb_phys(dsdt + o + 3) == '_')) {
+                        const uint8_t n = mem_readb_phys(dsdt + o + 2);
+
+                        if ((n >= '0') && (n <= '5'))
+                            s[n - '0'] = 1;
+                    }
+                }
+                pclog("ACPI tables:   DSDT %u bytes, checksum %s, Processor objects %i, sleep objects%s%s%s%s%s%s\n", dlen,
+                      acpi_tables_sum(dsdt, dlen) ? "BAD" : "ok", procs, s[0] ? " _S0_" : "", s[1] ? " _S1_" : "",
+                      s[2] ? " _S2_" : "", s[3] ? " _S3_" : "", s[4] ? " _S4_" : "", s[5] ? " _S5_" : "");
+            }
+        } else if (!strcmp(sig, "APIC") && (len >= 44) && (len <= 4096)) {
+            pclog("ACPI tables:   local APIC at %08X, flags %X\n", mem_readl_phys(t + 36), mem_readl_phys(t + 40));
+            for (uint32_t p = t + 44; p < (t + len);) {
+                const uint8_t type = mem_readb_phys(p);
+                const uint8_t elen = mem_readb_phys(p + 1);
+
+                if (type == 0)
+                    pclog("ACPI tables:   processor %u, local APIC %u, flags %X\n", mem_readb_phys(p + 2),
+                          mem_readb_phys(p + 3), mem_readl_phys(p + 4));
+                else if (type == 1)
+                    pclog("ACPI tables:   I/O APIC %u at %08X, GSI base %u\n", mem_readb_phys(p + 2),
+                          mem_readl_phys(p + 4), mem_readl_phys(p + 8));
+                else if (type == 2)
+                    pclog("ACPI tables:   override: bus %u IRQ %u -> GSI %u, flags %X\n", mem_readb_phys(p + 2),
+                          mem_readb_phys(p + 3), mem_readl_phys(p + 4), mem_readw_phys(p + 8));
+                else if (type == 3)
+                    pclog("ACPI tables:   NMI source: GSI %u, flags %X\n", mem_readl_phys(p + 4), mem_readw_phys(p + 2));
+                else if (type == 4)
+                    pclog("ACPI tables:   local APIC NMI: processor %02X, LINT%u, flags %X\n", mem_readb_phys(p + 2),
+                          mem_readb_phys(p + 5), mem_readw_phys(p + 3));
+                else
+                    pclog("ACPI tables:   entry type %u, %u bytes\n", type, elen);
+                if (elen < 2)
+                    break;
+                p += elen;
+            }
+        }
+    }
+    return 1;
+}
+
 /* Beige: the "acpi" debug command and automation request:
      acpi state           what the ACPI registers and sleeping state are
      acpi press           a press of the power button
      acpi hold            the power button held until the override
      acpi wake            wakes a sleeping machine (a power button press)
-     acpi gpe <source>    ring, usb, lid, thermal or gpi on its GPE input */
+     acpi gpe <source>    ring, usb, lid, thermal or gpi on its GPE input
+     acpi tables          the BIOS's ACPI tables: their list here, decoded
+                          into the log (any machine) */
 int
 acpi_command(const char *args, char *out, int out_len)
 {
@@ -3529,12 +3728,14 @@ acpi_command(const char *args, char *out, int out_len)
     char    verb[16] = "";
     char    arg[16]  = "";
 
+    sscanf(args, "%15s %15s", verb, arg);
+    if (!strcmp(verb, "tables"))
+        return acpi_tables_report(out, out_len);
+
     if (dev == NULL) {
         snprintf(out, out_len, "no ACPI on this machine");
         return 0;
     }
-
-    sscanf(args, "%15s %15s", verb, arg);
 
     if (!strcmp(verb, "press"))
         acpi_pwrbut_press();
@@ -3562,7 +3763,7 @@ acpi_command(const char *args, char *out, int out_len)
         }
         acpi_gpe_event(src);
     } else if (strcmp(verb, "state") && verb[0]) {
-        snprintf(out, out_len, "acpi takes state, press, hold, wake or gpe <source>");
+        snprintf(out, out_len, "acpi takes state, press, hold, wake, gpe <source> or tables");
         return 0;
     }
 
@@ -3763,9 +3964,14 @@ acpi_reset(void *priv)
     if (machines[machine].init == machine_at_tomahawk_init)
         dev->regs.glbctl |= 0x02000000;
 
-    /* The VT82C596B's PB_EN is set at reset (VT82C596B p. 70 / PDF 76). */
-    if (dev->vendor == VEN_VIA_596B)
+    /* The VT82C596B's PB_EN is set at reset (VT82C596B p. 70 / PDF 76). And
+       its and the 686's SMIIG (Global Control bit 4) comes up 1 (VT82C596B
+       p. 75 / PDF 81; VT82C686A p. 96 / PDF 102); the 586B's 0. */
+    if (dev->vendor == VEN_VIA_596B) {
         dev->regs.pmen |= PWRBTN_EN;
+        dev->regs.glbctl |= 0x0010;
+        dev->regs.smi_lock = 1;
+    }
 
     acpi_rtc_status = 0;
 

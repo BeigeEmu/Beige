@@ -1347,7 +1347,8 @@ piix_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                     piix_trap_update(dev);
                 break;
             case 0x4a:
-                fregs[addr] = val & 0x73;
+                /* CNTB 23:16: BM_CNT is bits 22:18 (PIIX4 7.1.12, p. 121). */
+                fregs[addr] = val & 0x7c;
                 break;
             case 0x4b:
                 fregs[addr] = val & 0x01;
