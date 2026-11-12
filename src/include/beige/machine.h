@@ -1634,6 +1634,46 @@ extern int             machine_at_6gxu_init(const machine_t *);
 extern const device_t  s2dge_device;
 #endif
 extern int             machine_at_s2dge_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  p2bd_device;
+#endif
+extern int             machine_at_p2bd_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  p2bds_device;
+#endif
+extern int             machine_at_p2bds_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  s1832dl_device;
+#endif
+extern int             machine_at_s1832dl_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  p6dbe_device;
+#endif
+extern int             machine_at_p6dbe_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  p6dgu_device;
+#endif
+extern int             machine_at_p6dgu_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  ga6bxd_device;
+#endif
+extern int             machine_at_ga6bxd_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  bp6_device;
+#endif
+extern int             machine_at_bp6_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  vp6_device;
+#endif
+extern int             machine_at_vp6_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  cuv4xd_device;
+#endif
+extern int             machine_at_cuv4xd_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  ms6321_device;
+#endif
+extern int             machine_at_ms6321_init(const machine_t *);
 
 /* m_at_socket370.c */
 /* i440LX */

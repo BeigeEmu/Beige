@@ -3785,3 +3785,1117 @@ machine_at_m748mr_init(const machine_t *model)
 
     return ret;
 }
+
+/* Beige: dual-processor boards (2026-11-12). */
+
+static const device_config_t p2bd_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "p2bd_1014",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1005",
+                .internal_name = "p2bd_1005",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/BXD1005.AWD", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1006",
+                .internal_name = "p2bd_1006",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/BXD1006.AWD", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1007",
+                .internal_name = "p2bd_1007",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/BXD1007.AWD", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1008",
+                .internal_name = "p2bd_1008",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/BXD1008.AWD", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1008.A",
+                .internal_name = "p2bd_1008a",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/BXD108A.AWD", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1009",
+                .internal_name = "p2bd_1009",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/BXD1009.AWD", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1010",
+                .internal_name = "p2bd_1010",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/1010d.awd", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1011",
+                .internal_name = "p2bd_1011",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/BXD1011.awd", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1012",
+                .internal_name = "p2bd_1012",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/bxd1012.awd", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1012B",
+                .internal_name = "p2bd_1012b",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/BXD112B.AWD", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1013",
+                .internal_name = "p2bd_1013",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/bxd1013.awd", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1014.003 (beta)",
+                .internal_name = "p2bd_1014",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/1014d.003", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1014.003 (Pentium Pro mod)",
+                .internal_name = "p2bd_1014_ppro",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bd/1014d_ppro.003", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    {
+        .name           = "disable_apic",
+        .description    = "Disable APIC",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t p2bd_device = {
+    .name          = "ASUS P2B-D",
+    .internal_name = "p2bd",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = p2bd_config
+};
+
+static const device_config_t p2bds_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "p2bds_1014",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1008",
+                .internal_name = "p2bds_1008",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bds/1008.bin", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1010",
+                .internal_name = "p2bds_1010",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bds/P2B-DS-07-16-99-REV1010.BIN", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1012",
+                .internal_name = "p2bds_1012",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bds/1012ds.bin", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1012B (beta)",
+                .internal_name = "p2bds_1012b",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bds/1012b_ds.bin", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1013",
+                .internal_name = "p2bds_1013",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bds/bxds1013.awd", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1014.003",
+                .internal_name = "p2bds_1014",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bds/1014ds.003", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1014.003 (Pentium Pro mod)",
+                .internal_name = "p2bds_1014_ppro",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p2bds/1014ds_ppro.003", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    {
+        .name           = "disable_apic",
+        .description    = "Disable APIC",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t p2bds_device = {
+    .name          = "ASUS P2B-DS",
+    .internal_name = "p2bds",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = p2bds_config
+};
+
+/* The ASUS P2B-D and P2B-DS: 440BX, PIIX4E, an 82093AA I/O APIC, a Winbond
+   W83977 Super I/O and an LM78 at 290h. The PCI devices are as the BIOS's
+   $PIR table gives them (BIOS 1014.003); the P2B-DS adds an Adaptec
+   AIC-7890AB at device 06h. */
+static void
+machine_at_p2bd_common_init(int scsi)
+{
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x04, PCI_CARD_SOUTHBRIDGE, 1, 2, 3, 4);
+    pci_register_slot(0x0C, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x0B, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x0A, PCI_CARD_NORMAL,      3, 4, 1, 2);
+    pci_register_slot(0x09, PCI_CARD_NORMAL,      4, 1, 2, 3);
+    pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 3, 4);
+    if (scsi)
+        pci_register_slot(0x06, PCI_CARD_SCSI,        4, 1, 2, 3); /* AIC-7890AB, not yet emulated */
+
+    device_add(&i440bx_device);
+    device_add(&piix4e_device);
+    device_add_params(&w83977_device, (void *) (W83977EF | W83977_AMI | W83977_NO_NVR));
+    device_add(&sst_flash_39sf020_device);
+    spd_register(SPD_TYPE_SDRAM, 0xF, 256);
+    {
+        /* The board's 82093AA I/O APIC, with the ISA IRQs on their own
+           inputs and PIRQA-D on INTIN16-19. An Award BIOS: its MP table is built by its last POST code, FFh. */
+        static const ioapic_legacy_irq_routing_t irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_82093AA
+        };
+        void *ioapic = device_add_params(&ioapic_validated_up_device, (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT));
+
+        ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+    }
+    device_add(&lm78_device); /* fans: Chassis, CPU, Power; temperatures: MB, CPU */
+}
+
+
+int
+machine_at_p2bd_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    machine_at_p2bd_common_init(0);
+
+    return ret;
+}
+
+int
+machine_at_p2bds_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    machine_at_p2bd_common_init(1);
+
+    return ret;
+}
+
+static const device_config_t s1832dl_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "s1832dl_20005",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.07",
+                .internal_name = "s1832dl_107",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/s1832dl/BX32M107.ROM", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.07T",
+                .internal_name = "s1832dl_107t",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/s1832dl/BX32M17T.ROM", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.12",
+                .internal_name = "s1832dl_112",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/s1832dl/bx32m112.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.16",
+                .internal_name = "s1832dl_116",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/s1832dl/bx32m116.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.16a",
+                .internal_name = "s1832dl_116a",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/s1832dl/bx32116a.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.18",
+                .internal_name = "s1832dl_118",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/s1832dl/bx32m118.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.00.00",
+                .internal_name = "s1832dl_20000",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/s1832dl/BX32M200.ROM", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.00.01",
+                .internal_name = "s1832dl_20001",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/s1832dl/BX32200A.ROM", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.00.02",
+                .internal_name = "s1832dl_20002",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/s1832dl/BX32200B.ROM", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.00.03 (Siemens Celsius 620)",
+                .internal_name = "s1832dl_d1161",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/s1832dl/d1161_20003.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.00.05",
+                .internal_name = "s1832dl_20005",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/s1832dl/bx32200f.rom", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    {
+        .name           = "disable_apic",
+        .description    = "Disable APIC",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t s1832dl_device = {
+    .name          = "Tyan Tiger 100",
+    .internal_name = "s1832dl",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = s1832dl_config
+};
+
+/* The Tyan Tiger 100 (S1832DL): 440BX, PIIX4E, an 82093AA I/O APIC, a
+   National PC87309 Super I/O and an LM79. The manual has no PCI IRQ table:
+   the slots are laid out as on Tyan's Tsunami (S1846). */
+int
+machine_at_s1832dl_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x07, PCI_CARD_SOUTHBRIDGE, 1, 2, 3, 4);
+    pci_register_slot(0x10, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x11, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x12, PCI_CARD_NORMAL,      3, 4, 1, 2);
+    pci_register_slot(0x13, PCI_CARD_NORMAL,      4, 1, 2, 3);
+    pci_register_slot(0x14, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 3, 4);
+
+    device_add(&i440bx_device);
+    device_add(&piix4e_device);
+    device_add_params(&pc87309_device, (void *) (PCX730X_AMI | PC87309_PC87309));
+    device_add(&intel_flash_bxt_device);
+    spd_register(SPD_TYPE_SDRAM, 0xF, 256);
+    {
+        /* The board's 82093AA I/O APIC, with the ISA IRQs on their own
+           inputs and PIRQA-D on INTIN16-19. An AMI BIOS: its MP table is built by its last POST code, 00h
+           (IOAPIC_POST_TRIGGER_AMI). */
+        static const ioapic_legacy_irq_routing_t irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_82093AA
+        };
+        void *ioapic = device_add_params(&ioapic_validated_up_device, (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT | IOAPIC_POST_TRIGGER_AMI));
+
+        ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+    }
+    device_add(&lm78_device); /* an LM79 on the board, with two LM75s */
+
+    return ret;
+}
+
+static const device_config_t p6dbe_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "p6dbe_31",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.2",
+                .internal_name = "p6dbe_12",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dbe/dbe7061.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.3 (OEM)",
+                .internal_name = "p6dbe_13",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dbe/dbe8132.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.5b",
+                .internal_name = "p6dbe_15b",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dbe/dge1191.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.5b (OEM)",
+                .internal_name = "p6dbe_15b_oem",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dbe/dge1192.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.0",
+                .internal_name = "p6dbe_20",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dbe/dge4191.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.0 (OEM)",
+                .internal_name = "p6dbe_20_oem",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dbe/dge4192.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.1",
+                .internal_name = "p6dbe_21",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dbe/dge7021.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.1 (OEM)",
+                .internal_name = "p6dbe_21_oem",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dbe/dge7022.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.2",
+                .internal_name = "p6dbe_22",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dbe/dge9161.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 3.0",
+                .internal_name = "p6dbe_30",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dbe/dge4061.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 3.1",
+                .internal_name = "p6dbe_31",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dbe/dgeb21.rom", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    {
+        .name           = "disable_apic",
+        .description    = "Disable APIC",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t p6dbe_device = {
+    .name          = "Supermicro P6DBE",
+    .internal_name = "p6dbe",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = p6dbe_config
+};
+
+/* The Supermicro P6DBE: 440BX, PIIX4E, an 82093AA I/O APIC, a Winbond
+   W83977TF Super I/O with AMIKey-2 and a W83781D. Its slots are laid out
+   as on the S2DGE, Supermicro's other dual board of the time; its manual
+   has no PCI IRQ table. */
+int
+machine_at_p6dbe_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x07, PCI_CARD_SOUTHBRIDGE, 1, 2, 0, 0);
+    pci_register_slot(0x0F, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x10, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x12, PCI_CARD_NORMAL,      3, 4, 1, 2);
+    pci_register_slot(0x14, PCI_CARD_NORMAL,      4, 1, 2, 3);
+    pci_register_slot(0x0D, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 0, 0);
+
+    device_add(&i440bx_device);
+    device_add(&piix4e_device);
+    device_add_params(&w83977_device, (void *) (W83977TF | W83977_AMI | W83977_NO_NVR));
+    device_add(&intel_flash_bxt_device);
+    spd_register(SPD_TYPE_SDRAM, 0xF, 512);
+    {
+        /* The board's 82093AA I/O APIC, with the ISA IRQs on their own
+           inputs and PIRQA-D on INTIN16-19. An AMI BIOS: its MP table is built by its last POST code, 00h
+           (IOAPIC_POST_TRIGGER_AMI). */
+        static const ioapic_legacy_irq_routing_t irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_82093AA
+        };
+        void *ioapic = device_add_params(&ioapic_validated_up_device, (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT | IOAPIC_POST_TRIGGER_AMI));
+
+        ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+    }
+    device_add(&w83781d_device); /* fans: CPU1, CPU2, Thermal Control; voltages: CPU1, CPU2 */
+
+    return ret;
+}
+
+static const device_config_t p6dgu_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "p6dgu_31",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.2",
+                .internal_name = "p6dgu_12",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dgu/dbu7061.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.3",
+                .internal_name = "p6dgu_13",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dgu/dbu903.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 1.5b",
+                .internal_name = "p6dgu_15b",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dgu/dgu1191.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.0",
+                .internal_name = "p6dgu_20",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dgu/dgu4191.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.1",
+                .internal_name = "p6dgu_21",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dgu/dgu7021.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 2.2",
+                .internal_name = "p6dgu_22",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dgu/dgu9161.rom", "" }
+            },
+            {
+                .name          = "AMIBIOS 6 (071595) - Revision 3.1",
+                .internal_name = "p6dgu_31",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6dgu/dgub21.rom", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    {
+        .name           = "disable_apic",
+        .description    = "Disable APIC",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t p6dgu_device = {
+    .name          = "Supermicro P6DGU",
+    .internal_name = "p6dgu",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = p6dgu_config
+};
+
+/* The Supermicro P6DGU: as the P6DBE, with a 440GX and an Adaptec
+   AIC-7890 (not yet emulated). */
+int
+machine_at_p6dgu_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x07, PCI_CARD_SOUTHBRIDGE, 1, 2, 0, 0);
+    pci_register_slot(0x0F, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x10, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x12, PCI_CARD_NORMAL,      3, 4, 1, 2);
+    pci_register_slot(0x14, PCI_CARD_NORMAL,      4, 1, 2, 3);
+    pci_register_slot(0x0D, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 0, 0);
+    pci_register_slot(0x06, PCI_CARD_SCSI,        1, 2, 3, 4); /* AIC-7890, not yet emulated */
+
+    device_add(&i440gx_device);
+    device_add(&piix4e_device);
+    device_add_params(&w83977_device, (void *) (W83977TF | W83977_AMI | W83977_NO_NVR));
+    device_add(&intel_flash_bxt_device);
+    spd_register(SPD_TYPE_SDRAM, 0xF, 512);
+    {
+        /* The board's 82093AA I/O APIC, with the ISA IRQs on their own
+           inputs and PIRQA-D on INTIN16-19. An AMI BIOS: its MP table is built by its last POST code, 00h
+           (IOAPIC_POST_TRIGGER_AMI). */
+        static const ioapic_legacy_irq_routing_t irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_82093AA
+        };
+        void *ioapic = device_add_params(&ioapic_validated_up_device, (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT | IOAPIC_POST_TRIGGER_AMI));
+
+        ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+    }
+    device_add(&w83781d_device); /* fans: CPU1, CPU2, Thermal Control; voltages: CPU1, CPU2 */
+
+    return ret;
+}
+
+static const device_config_t ga6bxd_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "6bxd_f3",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1.04",
+                .internal_name = "6bxd_104",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6bxd/6bxd.104", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 1.07",
+                .internal_name = "6bxd_107",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6bxd/6bxd.107", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 2.1",
+                .internal_name = "6bxd_21",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6bxd/6BXD.21", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 2.3",
+                .internal_name = "6bxd_23",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6bxd/6bxd.23", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 2.4",
+                .internal_name = "6bxd_24",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6bxd/6bxd.24", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 2.5",
+                .internal_name = "6bxd_25",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6bxd/6bxd.25", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision 2.6c",
+                .internal_name = "6bxd_26c",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6bxd/6bxd.26c", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision F1",
+                .internal_name = "6bxd_f1",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6bxd/6bxd.f1", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision F2",
+                .internal_name = "6bxd_f2",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6bxd/6BXD.F2", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision F3",
+                .internal_name = "6bxd_f3",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6bxd/6bxd.F3", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision F4b (beta)",
+                .internal_name = "6bxd_f4b",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/6bxd/6BXD.F4b", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    {
+        .name           = "disable_apic",
+        .description    = "Disable APIC",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t ga6bxd_device = {
+    .name          = "Gigabyte GA-6BXD",
+    .internal_name = "6bxd",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = ga6bxd_config
+};
+
+/* The Gigabyte GA-6BXD: 440BX, PIIX4E, an 82093AA I/O APIC, a Winbond
+   W83977TF Super I/O and (by the BIOS's readings) a W83781D. PCI devices
+   from the BIOS's $PIR table (F3). */
+int
+machine_at_ga6bxd_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x07, PCI_CARD_SOUTHBRIDGE, 1, 2, 3, 4);
+    pci_register_slot(0x08, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x09, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x0A, PCI_CARD_NORMAL,      3, 4, 1, 2);
+    pci_register_slot(0x0B, PCI_CARD_NORMAL,      4, 1, 2, 3);
+    pci_register_slot(0x0C, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 3, 4);
+
+    device_add(&i440bx_device);
+    device_add(&piix4e_device);
+    device_add_params(&w83977_device, (void *) (W83977TF | W83977_AMI | W83977_NO_NVR));
+    device_add(&sst_flash_39sf020_device);
+    spd_register(SPD_TYPE_SDRAM, 0xF, 256);
+    {
+        /* The board's 82093AA I/O APIC, with the ISA IRQs on their own
+           inputs and PIRQA-D on INTIN16-19. An Award BIOS: its MP table is built by its last POST code, FFh. */
+        static const ioapic_legacy_irq_routing_t irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_82093AA
+        };
+        void *ioapic = device_add_params(&ioapic_validated_up_device, (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT));
+
+        ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+    }
+    device_add(&w83781d_device); /* fans: CPU1, CPU2; temperatures: CPU1, CPU2 */
+
+    return ret;
+}
