@@ -265,7 +265,10 @@ plat_fopen64(const char *path, const char *mode)
 int
 plat_dir_create(char *path)
 {
-    return QDir().mkdir(path) ? 0 : -1;
+    /* Beige: with any missing parents (mkpath).  On macOS the machine's folder
+       is ~/Library/Beige (plat_getcwd()), which a first run does not have:
+       mkdir() of its nvr/ then failed, and nothing could be saved. */
+    return QDir().mkpath(QString::fromUtf8(path)) ? 0 : -1;
 }
 
 int

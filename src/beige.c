@@ -1369,6 +1369,12 @@ usage:
 
     /* Make sure we have a trailing backslash. */
     path_slash(usr_path);
+    /* Beige: and that the machine's folder exists, for its beige.cfg and
+       nvr/.  On macOS it is ~/Library/Beige by default (plat_getcwd()),
+       missing on a first run: the flash and CMOS then could not be saved
+       ("Unable to open ... for writing"). */
+    if (!plat_dir_check(usr_path))
+        plat_dir_create(usr_path);
     if (rom_path[0] != '\0')
         path_slash(rom_path);
     if (asset_path[0] != '\0')
