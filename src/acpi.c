@@ -4241,6 +4241,12 @@ acpi_reset(void *priv)
             dev->regs.gpi_val |= 0x00000004;
         else if ((machines[machine].init == machine_at_ficka6130_init))
             dev->regs.gpi_val |= 0x00080000;
+        /* ABIT VP6: after its SoftMenu reset (port 0D90h, m_at_socket370.c)
+           the boot block goes on only with GPI2 (bit 2) high, else it
+           restores the default clock setting and resets again (VP6 YT boot
+           block, F000:61C4). */
+        else if (machines[machine].init == machine_at_vp6_init)
+            dev->regs.gpi_val |= 0x00000004;
          /*
             TriGem Delhi-III second GPI word:
                 - Bit 7 = Save CMOS (must be set);
