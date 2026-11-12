@@ -743,6 +743,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (a sleeping or paused machine), `acpi state|press|hold|wake|gpe <source>`, `status` `sleep`;
   debug_cmd `acpi ...` (also `acpi resume`, read while paused too). The 596B takes SLP_TYP 3 (the
   P3V4X's S1) as Power On Suspend. Verified in the Debian 12 installer on the AX6BC and P3V4X rigs.
+  2026-11-12: a dual board whose ACPI BIOS gives no MADT (the S2DGE's AMIBIOS 1.0 with "ACPI Aware O/S" on:
+  RSDT -> FACP only; its BIOS 1.6 has no ACPI at all) gets one made from the MP table at the I/O APIC's POST
+  trigger (`apic_platform_acpi_post()`, two or more processors only): processors, I/O APICs, ISA overrides,
+  the SCI level/active high, NMIs, in unused E0000h-FFFFFh shadow RAM, added to the RSDT (moved with the RSDP
+  if it has no room); duplicate DSDT Processor IDs are renumbered. Linux then runs SMP in ACPI mode there
+  (before: "No APIC-table, disabling MPS", one CPU). Automation/debug_cmd `acpi tables` decodes a BIOS's tables
+  into the log (any machine). The PIIX4/ICH2 RTC's register D date alarm (bits 5:0) is modelled. A datasheet
+  review of every chip fixed GBL_RLS/BIOS_STS SMIs (ALi, SiS, SMC never fired), VIA's Global Control read,
+  the SMC block and others; open items in `F:\Claude\Beige\Reports\ACPI work 2026-11-12.md`.
 - Two processors (2026-11-04, `src/cpu/cpu_smp.c`): boards with `MACHINE_DUAL` (the P/I-P65UP5 with
   each CPU card, Dual Fortress, S2DGE, 54TDP, P54NP4D, AIR P6KDI, D823, TD-3) run two Intel P54C/P55C/P6 processors with `[Machine]
   cpu_count = 2` (Settings > Machine > Processors; recompiler on). Both run in turns on the emulation
