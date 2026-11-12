@@ -279,6 +279,7 @@
 #define REGC_UF                   0x10
 #define RTC_REGD                    13
 #define REGD_VRT                  0x80
+#define REGD_DA                   0x3f /* Beige: the PIIX4's Date Alarm */
 /* VIA VT82C586B - alarm day. */
 #define RTC_ALDAY                 0x7d
 /* VIA VT82C586B - alarm month. */
@@ -430,6 +431,20 @@ check_alarm(nvr_t *nvr, int8_t addr)
     return ((nvr->regs[addr + 1] == nvr->regs[addr]) || ((nvr->regs[addr + 1] & AL_DONTCARE) == AL_DONTCARE));
 }
 
+/* Beige: the PIIX4's Date Alarm, register D bits 5:0: the day of month,
+   in the clock's format, or 0 for "don't care" (PIIX4E datasheet
+   8.9.1.4, p. 191). */
+static int8_t
+check_alarm_piix4(nvr_t *nvr)
+{
+    const local_t *local = (local_t *) nvr->data;
+    const uint8_t  da    = nvr->regs[RTC_REGD] & REGD_DA;
+
+    if (!(local->flags & FLAG_PIIX4) || (da == 0))
+        return 1;
+    return (nvr->regs[RTC_DOM] & REGD_DA) == da;
+}
+
 /* Check for VIA stuff. */
 static int8_t
 check_alarm_via(nvr_t *nvr, int8_t addr, int8_t addr_2)
@@ -494,6 +509,7 @@ timer_update(void *priv)
         /* Check for any alarms we need to handle. The PC873xx's date and
            month alarms are relocatable, so its Super I/O checks them. */
         if (check_alarm(nvr, RTC_SECONDS) && check_alarm(nvr, RTC_MINUTES) && check_alarm(nvr, RTC_HOURS) &&
+            check_alarm_piix4(nvr) &&
             ((local->bank_alarm != NULL) ? local->bank_alarm(local->bank_priv) :
              (check_alarm_via(nvr, RTC_DOM, RTC_ALDAY) && check_alarm_via(nvr, RTC_MONTH, RTC_ALMONTH))) /* &&
             check_alarm_via(nvr, RTC_DOM, RTC_ALDAY_SIS) && check_alarm_via(nvr, RTC_MONTH, RTC_ALMONTH_SIS) */) {
@@ -693,6 +709,13 @@ nvr_reg_write(uint16_t reg, uint8_t val, void *priv)
             break;
 
         case RTC_REGD: /* R/O */
+            /* Beige: the PIIX4's and ICH2's bits 5:0 are the Date Alarm, read/write
+               (PIIX4E datasheet 8.9.1.4, p. 191): the FADT names it as the
+               day-of-month alarm (DAY_ALRM 0Dh). */
+            if (local->flags & FLAG_PIIX4) {
+                nvr->regs[RTC_REGD] = (nvr->regs[RTC_REGD] & REGD_VRT) | (val & REGD_DA);
+                break;
+            }
             /* This is needed for VIA, where writing to this register changes a write-only
                bit whose value is read from power management register 42. */
             nvr->regs[RTC_REGD] = (nvr->regs[RTC_REGD] & 0xbf) | ((val & 0x80) >> 1);
@@ -826,6 +849,9 @@ nvr_read(uint16_t addr, void *priv)
                    pulling the PS pin low, so a battery/power-loss event is reported
                    for exactly once. */
                 ret = nvr->regs[RTC_REGD] & REGD_VRT;
+                /* Beige: and the PIIX4's Date Alarm (RTC_REGD write, above). */
+                if (local->flags & FLAG_PIIX4)
+                    ret |= nvr->regs[RTC_REGD] & REGD_DA;
                 if ((nvr->regs[RTC_REGD] & REGD_VRT) != REGD_VRT) {
                     nvr->regs[RTC_REGD] = (nvr->regs[RTC_REGD] & 0x7f) | REGD_VRT;
                     nvr_dosave          = 1;

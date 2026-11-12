@@ -3516,12 +3516,154 @@ acpi_usb_wake(void)
 
 static const char *acpi_gpe_names[ACPI_GPE_MAX] = { "ring", "usb", "lid", "thermal", "gpi" };
 
+/* Beige: "acpi tables": the BIOS's ACPI tables as an operating system
+   finds them -- the RSDP in the EBDA's first kilobyte or E0000h-FFFFFh
+   (ACPI 1.0 5.2.4.1), the RSDT's entries -- decoded into the log (FADT
+   fields and flags, MADT entries, the DSDT's sleep objects and Processor
+   objects), the table list into out. What a board's BIOS gives (or lacks,
+   as a MADT) without booting anything. */
+static uint32_t
+acpi_tables_sum(uint32_t addr, uint32_t len)
+{
+    uint8_t sum = 0;
+
+    for (uint32_t i = 0; i < len; i++)
+        sum += mem_readb_phys(addr + i);
+    return sum;
+}
+
+static int
+acpi_tables_report(char *out, int out_len)
+{
+    static const char *fadt_flags[] = { "WBINVD", "WBINVD_FLUSH", "PROC_C1", "P_LVL2_UP", "PWR_BUTTON",
+                                        "SLP_BUTTON", "FIX_RTC", "RTC_S4", "TMR_VAL_EXT", "DCK_CAP" };
+    const uint32_t ebda = ((uint32_t) mem_readw_phys(0x040e)) << 4;
+    uint32_t       rsdp = 0;
+    uint32_t       rsdt;
+    uint32_t       rsdt_len;
+    int            pos;
+
+    for (int r = 0; (r < 2) && !rsdp; r++) {
+        const uint32_t base = r ? 0xe0000 : ebda;
+        const uint32_t len  = r ? 0x20000 : 1024;
+
+        if (!r && ((ebda < 0x400) || (ebda >= 0xa0000)))
+            continue;
+        for (uint32_t a = base; a < (base + len); a += 16) {
+            if ((mem_readl_phys(a) == 0x20445352) && (mem_readl_phys(a + 4) == 0x20525450) &&
+                (acpi_tables_sum(a, 20) == 0)) {
+                rsdp = a;
+                break;
+            }
+        }
+    }
+    if (!rsdp) {
+        snprintf(out, out_len, "no RSDP: the BIOS has built no ACPI tables (yet)");
+        return 1;
+    }
+    rsdt     = mem_readl_phys(rsdp + 16);
+    rsdt_len = mem_readl_phys(rsdt + 4);
+    pclog("ACPI tables: RSDP at %05X, revision %u, RSDT at %08X (%u bytes, checksum %s)\n", rsdp,
+          mem_readb_phys(rsdp + 15), rsdt, rsdt_len, acpi_tables_sum(rsdt, rsdt_len) ? "BAD" : "ok");
+    pos = snprintf(out, out_len, "RSDP %05X RSDT %08X:", rsdp, rsdt);
+    if ((mem_readl_phys(rsdt) != 0x54445352) || (rsdt_len < 36) || (rsdt_len > 1024))
+        return 1;
+    for (uint32_t i = 36; (i + 4) <= rsdt_len; i += 4) {
+        const uint32_t t   = mem_readl_phys(rsdt + i);
+        const uint32_t len = mem_readl_phys(t + 4);
+        char           sig[5];
+
+        for (int k = 0; k < 4; k++) {
+            const uint8_t c = mem_readb_phys(t + k);
+
+            sig[k] = ((c >= 0x20) && (c < 0x7f)) ? (char) c : '?';
+        }
+        sig[4] = 0;
+        if ((pos > 0) && (pos < out_len))
+            pos += snprintf(out + pos, out_len - pos, " %s %08X", sig, t);
+        pclog("ACPI tables: %s at %08X, %u bytes, revision %u, checksum %s\n", sig, t, len, mem_readb_phys(t + 8),
+              ((len < 36) || (len > 0x100000) || acpi_tables_sum(t, len)) ? "BAD" : "ok");
+        if (!strcmp(sig, "FACP") && (len >= 116)) {
+            const uint32_t dsdt  = mem_readl_phys(t + 40);
+            const uint32_t flags = mem_readl_phys(t + 112);
+            const uint32_t dlen  = mem_readl_phys(dsdt + 4);
+            char           names[160] = "";
+
+            for (int k = 0; k < 10; k++) {
+                if (flags & (1u << k)) {
+                    strncat(names, " ", sizeof(names) - strlen(names) - 1);
+                    strncat(names, fadt_flags[k], sizeof(names) - strlen(names) - 1);
+                }
+            }
+            pclog("ACPI tables:   FACS %08X DSDT %08X, INT_MODEL %u, SCI_INT %u, SMI_CMD %X (enable %02X, disable %02X)\n",
+                  mem_readl_phys(t + 36), dsdt, mem_readb_phys(t + 44), mem_readw_phys(t + 46),
+                  mem_readl_phys(t + 48), mem_readb_phys(t + 52), mem_readb_phys(t + 53));
+            pclog("ACPI tables:   PM1a_EVT %X PM1b_EVT %X PM1a_CNT %X PM1b_CNT %X PM2_CNT %X PM_TMR %X GPE0 %X/%u GPE1 %X/%u\n",
+                  mem_readl_phys(t + 56), mem_readl_phys(t + 60), mem_readl_phys(t + 64), mem_readl_phys(t + 68),
+                  mem_readl_phys(t + 72), mem_readl_phys(t + 76), mem_readl_phys(t + 80), mem_readb_phys(t + 92),
+                  mem_readl_phys(t + 84), mem_readb_phys(t + 93));
+            pclog("ACPI tables:   P_LVL2_LAT %u P_LVL3_LAT %u, DUTY_OFFSET %u DUTY_WIDTH %u, RTC alarm day %02X month %02X, flags %08X:%s\n",
+                  mem_readw_phys(t + 96), mem_readw_phys(t + 98), mem_readb_phys(t + 104), mem_readb_phys(t + 105),
+                  mem_readb_phys(t + 106), mem_readb_phys(t + 107), flags, names);
+            if ((mem_readl_phys(dsdt) == 0x54445344) && (dlen >= 36) && (dlen <= 0x100000)) {
+                int procs = 0;
+                int s[6]  = { 0 };
+
+                for (uint32_t o = 36; (o + 4) < dlen; o++) {
+                    const uint8_t b0 = mem_readb_phys(dsdt + o);
+
+                    if ((b0 == 0x5b) && (mem_readb_phys(dsdt + o + 1) == 0x83))
+                        procs++;
+                    else if ((b0 == '_') && (mem_readb_phys(dsdt + o + 1) == 'S') && (mem_readb_phys(dsdt + o + 3) == '_')) {
+                        const uint8_t n = mem_readb_phys(dsdt + o + 2);
+
+                        if ((n >= '0') && (n <= '5'))
+                            s[n - '0'] = 1;
+                    }
+                }
+                pclog("ACPI tables:   DSDT %u bytes, checksum %s, Processor objects %i, sleep objects%s%s%s%s%s%s\n", dlen,
+                      acpi_tables_sum(dsdt, dlen) ? "BAD" : "ok", procs, s[0] ? " _S0_" : "", s[1] ? " _S1_" : "",
+                      s[2] ? " _S2_" : "", s[3] ? " _S3_" : "", s[4] ? " _S4_" : "", s[5] ? " _S5_" : "");
+            }
+        } else if (!strcmp(sig, "APIC") && (len >= 44) && (len <= 4096)) {
+            pclog("ACPI tables:   local APIC at %08X, flags %X\n", mem_readl_phys(t + 36), mem_readl_phys(t + 40));
+            for (uint32_t p = t + 44; p < (t + len);) {
+                const uint8_t type = mem_readb_phys(p);
+                const uint8_t elen = mem_readb_phys(p + 1);
+
+                if (type == 0)
+                    pclog("ACPI tables:   processor %u, local APIC %u, flags %X\n", mem_readb_phys(p + 2),
+                          mem_readb_phys(p + 3), mem_readl_phys(p + 4));
+                else if (type == 1)
+                    pclog("ACPI tables:   I/O APIC %u at %08X, GSI base %u\n", mem_readb_phys(p + 2),
+                          mem_readl_phys(p + 4), mem_readl_phys(p + 8));
+                else if (type == 2)
+                    pclog("ACPI tables:   override: bus %u IRQ %u -> GSI %u, flags %X\n", mem_readb_phys(p + 2),
+                          mem_readb_phys(p + 3), mem_readl_phys(p + 4), mem_readw_phys(p + 8));
+                else if (type == 3)
+                    pclog("ACPI tables:   NMI source: GSI %u, flags %X\n", mem_readl_phys(p + 4), mem_readw_phys(p + 2));
+                else if (type == 4)
+                    pclog("ACPI tables:   local APIC NMI: processor %02X, LINT%u, flags %X\n", mem_readb_phys(p + 2),
+                          mem_readb_phys(p + 5), mem_readw_phys(p + 3));
+                else
+                    pclog("ACPI tables:   entry type %u, %u bytes\n", type, elen);
+                if (elen < 2)
+                    break;
+                p += elen;
+            }
+        }
+    }
+    return 1;
+}
+
 /* Beige: the "acpi" debug command and automation request:
      acpi state           what the ACPI registers and sleeping state are
      acpi press           a press of the power button
      acpi hold            the power button held until the override
      acpi wake            wakes a sleeping machine (a power button press)
-     acpi gpe <source>    ring, usb, lid, thermal or gpi on its GPE input */
+     acpi gpe <source>    ring, usb, lid, thermal or gpi on its GPE input
+     acpi tables          the BIOS's ACPI tables: their list here, decoded
+                          into the log (any machine) */
 int
 acpi_command(const char *args, char *out, int out_len)
 {
@@ -3529,12 +3671,14 @@ acpi_command(const char *args, char *out, int out_len)
     char    verb[16] = "";
     char    arg[16]  = "";
 
+    sscanf(args, "%15s %15s", verb, arg);
+    if (!strcmp(verb, "tables"))
+        return acpi_tables_report(out, out_len);
+
     if (dev == NULL) {
         snprintf(out, out_len, "no ACPI on this machine");
         return 0;
     }
-
-    sscanf(args, "%15s %15s", verb, arg);
 
     if (!strcmp(verb, "press"))
         acpi_pwrbut_press();
@@ -3562,7 +3706,7 @@ acpi_command(const char *args, char *out, int out_len)
         }
         acpi_gpe_event(src);
     } else if (strcmp(verb, "state") && verb[0]) {
-        snprintf(out, out_len, "acpi takes state, press, hold, wake or gpe <source>");
+        snprintf(out, out_len, "acpi takes state, press, hold, wake, gpe <source> or tables");
         return 0;
     }
 
