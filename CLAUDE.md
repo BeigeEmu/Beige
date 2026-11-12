@@ -760,6 +760,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`BEIGE_SMP_ANY_MACHINE`) is copied with the missing Local APICs and the MP table's I/O APIC IDs.
   MADT processors without a DSDT Processor object get one in an SSDT of Beige's (`Scope (\_PR)`, `BCPn`).
   `cpu_stpclk`/`cpu_throttle_*` are `atomic_int` (cpu.h; hidden from C++).
+  Guests (2026-11-12, rigs in `F:\Claude\Beige\Work-Rigs\acpi-os`): the PIIX4's IRQ9OUT# (the SCI in APIC
+  mode, level) reaches the I/O APIC input a board names with `piix4_set_irq9out()` -- the P2B-D/DS's INTIN20,
+  as their MADT says (without it Windows 2000 Setup hung at "Installing Devices"); APMC (B2h) raises SMI# with
+  APMC_EN alone (function 3's IOSE is the SMBus's). Windows 2000 SP4 with the ACPI multiprocessor HAL (Setup's
+  own choice on the P2B-D; the Source Images disk converted with `Driver ISOs\acpihal-w2k.iso` + `tools/smp/
+  sector-patch.py`) runs both CPUs and shuts down to S5 from the power button on the P2B-D, 6BXD (BIOS 2.x),
+  CUV4X-D, VP6, MS-6321 and S2DGE; ArcaOS 5.0's installer runs SMP once its `/MAXCPU=1` is removed; Linux 6.6
+  SMP from the MADT. The 6BXD's F1-F4b BIOSes put PM1a_CNT at 4040h in their FADT (2.x: 4004h): OSes then
+  never switch to ACPI mode -- a BIOS fault.
 - Two processors (2026-11-04, `src/cpu/cpu_smp.c`): boards with `MACHINE_DUAL` (the P/I-P65UP5 with
   each CPU card, Dual Fortress, S2DGE, 54TDP, P54NP4D, AIR P6KDI, D823, TD-3) run two Intel P54C/P55C/P6 processors with `[Machine]
   cpu_count = 2` (Settings > Machine > Processors; recompiler on). Both run in turns on the emulation
