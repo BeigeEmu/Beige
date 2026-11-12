@@ -762,13 +762,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `cpu_stpclk`/`cpu_throttle_*` are `atomic_int` (cpu.h; hidden from C++).
   Guests (2026-11-12, rigs in `F:\Claude\Beige\Work-Rigs\acpi-os`): the PIIX4's IRQ9OUT# (the SCI in APIC
   mode, level) reaches the I/O APIC input a board names with `piix4_set_irq9out()` -- the P2B-D/DS's INTIN20,
-  as their MADT says (without it Windows 2000 Setup hung at "Installing Devices"); APMC (B2h) raises SMI# with
-  APMC_EN alone (function 3's IOSE is the SMBus's). Windows 2000 SP4 with the ACPI multiprocessor HAL (Setup's
-  own choice on the P2B-D; the Source Images disk converted with `Driver ISOs\acpihal-w2k.iso` + `tools/smp/
-  sector-patch.py`) runs both CPUs and shuts down to S5 from the power button on the P2B-D, 6BXD (BIOS 2.x),
-  CUV4X-D, VP6, MS-6321 and S2DGE; ArcaOS 5.0's installer runs SMP once its `/MAXCPU=1` is removed; Linux 6.6
-  SMP from the MADT. The 6BXD's F1-F4b BIOSes put PM1a_CNT at 4040h in their FADT (2.x: 4004h): OSes then
-  never switch to ACPI mode -- a BIOS fault.
+  as their MADT says (without it Windows 2000 Setup hung at "Installing Devices"). APMC (B2h) raises SMI# only
+  with APMC_EN *and* function 3's IOSE (PIIX4 specification update, clarification 8 -- not the datasheet).
+  Windows 2000 SP4 with the ACPI multiprocessor HAL (Setup's own choice on the P2B-D; the Source Images disk
+  converted with `Driver ISOs\acpihal-w2k.iso` + `tools/smp/sector-patch.py`) runs both CPUs and shuts down to
+  S5 from the power button on the P2B-D/DS, 6BXD (BIOS 2.x), CUV4X-D, VP6, MS-6321 and S2DGE; ArcaOS 5.0's
+  installer runs SMP once its `/MAXCPU=1` is removed; Linux 6.6 SMP from the MADT. The 6BXD's F1-F4b BIOSes
+  put PM1a_CNT at 4040h (2.x: 4004h) and emulate it in SMM through a device 13 I/O trap (DEVRESG 4040h,
+  DEVCTL bit 25), but leave EOS clear after POST's BSP SMBASE-relocation SMI (an APMC one) and never set it
+  again, so every later SMI is held (2.x sets EOS again on the first INT 15h call): no ACPI mode on F-series.
+  1.04/1.07 have no ACPI. The CUV4X-D's BIOS checks VCORE2 (AS99127F in1) against CPU2's VID on the 686B's
+  GPI16-20 (`machine_acpi.c`). The VP6's SoftMenu defaults to 333(66) and, after its 0D90h clock reset, finds
+  the CPU still at its configured speed ("CPU is unworkable or has been changed"): Beige's clock does not
+  follow 0D90h; choosing the CPU's speed in SoftMenu once clears it.
 - Two processors (2026-11-04, `src/cpu/cpu_smp.c`): boards with `MACHINE_DUAL` (the P/I-P65UP5 with
   each CPU card, Dual Fortress, S2DGE, 54TDP, P54NP4D, AIR P6KDI, D823, TD-3) run two Intel P54C/P55C/P6 processors with `[Machine]
   cpu_count = 2` (Settings > Machine > Processors; recompiler on). Both run in turns on the emulation
