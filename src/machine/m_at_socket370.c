@@ -1853,7 +1853,11 @@ machine_at_cuv4xd_init(const machine_t *model)
         ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
         via_pipc_set_ioapic(pipc, ioapic);
     }
-    device_add(&as99127f_device); /* fans: CPU1, CPU2, Chassis, Power; temperatures: MB, CPU1, CPU2 */
+    /* fans: CPU1, CPU2, Chassis, Power; temperatures: MB, CPU1, CPU2. The BIOS checks
+       VCORE1 (in0) and VCORE2 (in1) against the VID ("Hardware Monitor found an error"
+       with in1 at 0 V): both cores at the CPU's voltage, the VID from it. */
+    lm78_set_cpu_vid(device_add(&as99127f_device));
+    hwm_values.voltages[1] = hwm_get_vcore();
 
     return ret;
 }

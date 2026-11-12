@@ -28,6 +28,7 @@
 #include <beige/hdc.h>
 #include <beige/sound.h>
 #include <beige/mem.h>
+#include <beige/hwm.h>
 #include <beige/flash.h>
 #include "cpu.h"
 
@@ -126,6 +127,15 @@ machine_acpi_reset(acpi_t *dev)
             dev->regs.gpi_val |= 0x00080000;
         else if (is_board(machine_at_delhi3_init))
             dev->regs.gpi_val |= 0x00008000;
+        else if (is_board(machine_at_cuv4xd_init)) {
+            /* ASUS CUV4X-D: the second processor's VID on GPI16-20 (VID4 0); its
+               BIOS reads them (E000:A02D) to check VCORE2, the AS99127F's in1. */
+            uint16_t vcore = hwm_get_vcore();
+
+            vcore = (vcore < 1300) ? 1300 : ((vcore > 2050) ? 2050 : vcore);
+
+            dev->regs.gpi_val = (dev->regs.gpi_val & ~0x001f0000) | ((uint32_t) (((2050 - vcore) + 25) / 50) << 16);
+        }
     }
 
     /* The Gateway Tomahawk requires the LID polarity bit to be set. */
