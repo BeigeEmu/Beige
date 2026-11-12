@@ -758,6 +758,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `acpi_tests`) includes `acpi.c` with fakes and the real timers. The ICH2's TCO timer runs (TIMEOUT SMI#,
   second time-out reboot unless NO_REBOOT). A BIOS's own MADT that lists fewer processors than the MP table
   (`BEIGE_SMP_ANY_MACHINE`) is copied with the missing Local APICs and the MP table's I/O APIC IDs.
+  MADT processors without a DSDT Processor object get one in an SSDT of Beige's (`Scope (\_PR)`, `BCPn`).
+  `cpu_stpclk`/`cpu_throttle_*` are `atomic_int` (cpu.h; hidden from C++).
 - Two processors (2026-11-04, `src/cpu/cpu_smp.c`): boards with `MACHINE_DUAL` (the P/I-P65UP5 with
   each CPU card, Dual Fortress, S2DGE, 54TDP, P54NP4D, AIR P6KDI, D823, TD-3) run two Intel P54C/P55C/P6 processors with `[Machine]
   cpu_count = 2` (Settings > Machine > Processors; recompiler on). Both run in turns on the emulation
