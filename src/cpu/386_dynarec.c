@@ -296,16 +296,21 @@ cpu_stpclk_idle(void)
 static __inline void
 cpu_throttle_stall(int32_t ran)
 {
-    static int64_t rem = 0;
-    int64_t        acc;
-    int32_t        stall;
+    /* Beige: each processor thread keeps its own remainder, and reads the
+       duty once: the chipset may end the throttling between two reads, and
+       a second read of 0 was a division by zero. */
+    static CPU_LOCK_TLS int64_t rem = 0;
+    const int                   run    = cpu_throttle_run;
+    const int                   period = cpu_throttle_period;
+    int64_t                     acc;
+    int32_t                     stall;
 
-    if ((ran <= 0) || (cpu_throttle_run <= 0) || (cpu_throttle_run >= cpu_throttle_period))
+    if ((ran <= 0) || (run <= 0) || (run >= period))
         return;
 
-    acc   = ((int64_t) ran * (cpu_throttle_period - cpu_throttle_run)) + rem;
-    stall = (int32_t) (acc / cpu_throttle_run);
-    rem   = acc % cpu_throttle_run;
+    acc   = ((int64_t) ran * (period - run)) + rem;
+    stall = (int32_t) (acc / run);
+    rem   = acc % run;
 
     cycles -= stall;
     cpu_throttle_cycles += stall;

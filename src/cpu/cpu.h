@@ -1006,11 +1006,16 @@ extern void  *cpu_smm_change_priv;
    modulated (THT_EN), the processor running cpu_throttle_run parts of every
    cpu_throttle_period, 0 = not throttled; cpu_throttle_break: a break event
    ends the throttling (the PIIX4 before the PIIX4E).  The counters are for
-   debug_cmd's "cstate". */
-extern int      cpu_stpclk;
-extern int      cpu_throttle_run;
-extern int      cpu_throttle_period;
-extern int      cpu_throttle_break;
+   debug_cmd's "cstate".  Written by the chipset's code and read by every
+   processor's thread: atomic (a plain load on x86-64, as the recompiler's
+   block exit check also makes, codegen_backend_x86-64.c). */
+#ifndef __cplusplus
+#    include <stdatomic.h>
+extern atomic_int cpu_stpclk;
+extern atomic_int cpu_throttle_run;
+extern atomic_int cpu_throttle_period;
+extern atomic_int cpu_throttle_break;
+#endif
 extern uint32_t cpu_stpclk_count[2];
 extern uint64_t cpu_stpclk_cycles;
 extern uint64_t cpu_throttle_cycles;

@@ -1272,7 +1272,10 @@ pipc_read(int func, int addr, UNUSED(int len), void *priv)
         else if (((addr == 0x59) || (addr == 0x5a)) && pipc_gp_timer_has(dev, 2))
             ret = pipc_gp_timer_count_read(dev, addr - 0x57);
         else if (addr == 0x42) {
-            if (dev->nvr->regs[0x0d] & 0x40)
+            /* Bit 4, the SUSC# AC-power-on default the RTC's register D
+               bit 7 was written with (nvr_at.c keeps it in bit 6), on the
+               596A/B and 686A/B; reserved on the 586B (p. 41 / PDF 47). */
+            if ((dev->nvr->regs[0x0d] & 0x40) && (dev->local >= VIA_PIPC_596A))
                 ret |= 0x10;
             else
                 ret &= ~0x10;
