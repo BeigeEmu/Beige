@@ -145,7 +145,7 @@ typedef struct _pipc_ {
     pipc_io_trap_t io_traps[TRAP_MAX];
     pipc_io_trap_t vga_mem_trap; /* Beige: VGA activity on A0000-BFFFF */
 
-    pc_timer_t     gp_timer[2];
+    pc_timer_t     gp_timer[4];
 
     void    *gameport;
     void    *ac97;
@@ -184,6 +184,10 @@ static void    pipc_sb_handlers(pipc_t *dev, uint8_t modem);
 static uint8_t pipc_read(int func, int addr, int len, void *priv);
 static void    pipc_write(int func, int addr, int len, uint8_t val, void *priv);
 
+static void pipc_gp_timer_reload(pipc_t *dev, uint32_t pact_sts, uint16_t glb_sts);
+static int  pipc_gp_timer_has(const pipc_t *dev, int n);
+static uint8_t pipc_gp_timer_count_read(pipc_t *dev, int n);
+
 static void
 pipc_io_trap_pact(UNUSED(const uint16_t size), UNUSED(const uint16_t port), UNUSED(const uint8_t write), UNUSED(const uint8_t val), void *priv)
 {
@@ -192,6 +196,7 @@ pipc_io_trap_pact(UNUSED(const uint16_t size), UNUSED(const uint16_t port), UNUS
     if (*(trap->en_reg) & trap->mask) {
         *(trap->sts_reg) |= trap->mask;
         trap->dev->acpi->regs.glbsts |= 0x0001;
+        pipc_gp_timer_reload(trap->dev, trap->mask, 0x0001);
         if (trap->dev->acpi->regs.glben & 0x0001)
             acpi_raise_smi(trap->dev->acpi, 1);
     }
@@ -204,6 +209,8 @@ pipc_io_trap_glb(UNUSED(const uint16_t size), UNUSED(const uint16_t port), const
 
     if (*(trap->en_reg) & trap->mask) {
         *(trap->sts_reg) |= trap->mask;
+        if (trap->sts_reg == &trap->dev->acpi->regs.glbsts)
+            pipc_gp_timer_reload(trap->dev, 0, trap->mask);
         if (trap->dev->local >= VIA_PIPC_686A) {
             if (write)
                 trap->dev->acpi->regs.extsmi_val |= 0x1000;
@@ -661,7 +668,16 @@ pipc_reset_hard(void *priv)
         }
         if (dev->local == VIA_PIPC_686B)
             dev->power_regs[0x34] = 0x68;
-        dev->power_regs[0x40] = 0x20;
+        /* Rx40: Pin Configuration C0h on the 586B (VT82C586B p. 41 /
+           PDF 47); Debounce Control / General Configuration 0 00h on the
+           596B and 686A/B (VT82C596B p. 59 / PDF 65; VT82C686A p. 83 /
+           PDF 89). The VT8231 keeps the earlier 20h. */
+        if (dev->local <= VIA_PIPC_586B)
+            dev->power_regs[0x40] = 0xc0;
+        else if (dev->local <= VIA_PIPC_686B)
+            dev->power_regs[0x40] = 0x00;
+        else
+            dev->power_regs[0x40] = 0x20;
 
         dev->power_regs[0x42] = ((dev->local >> 16) == VIA_PIPC_586) ? 0x00 : 0x50;
         acpi_set_irq_line(dev->acpi, 0x00);
@@ -1251,7 +1267,11 @@ pipc_read(int func, int addr, UNUSED(int len), void *priv)
         ret = dev->usb_regs[func - 2][addr];
     else if (func == pm_func) { /* Power */
         ret = dev->power_regs[addr];
-        if (addr == 0x42) {
+        if ((addr == 0x51) || (addr == 0x52))
+            ret = pipc_gp_timer_count_read(dev, addr - 0x51);
+        else if (((addr == 0x59) || (addr == 0x5a)) && pipc_gp_timer_has(dev, 2))
+            ret = pipc_gp_timer_count_read(dev, addr - 0x57);
+        else if (addr == 0x42) {
             if (dev->nvr->regs[0x0d] & 0x40)
                 ret |= 0x10;
             else
@@ -1322,43 +1342,124 @@ pipc_ddma_update(pipc_t *dev, int addr)
     ddma_update_io_mapping(dev->ddma, (addr & 0x0e) >> 1, (dev->pci_isa_regs[addr] & 0xf0), dev->pci_isa_regs[addr | 0x01], (dev->pci_isa_regs[addr] & 0x08) && (base != 0x0000));
 }
 
+/* The general purpose timers: GP0 and GP1 in Rx50-53, and on the 596B and
+   686A/B GP2 and GP3 in Rx58-5A (VT82C596B p. 64 / PDF 70; VT82C686A
+   p. 95 / PDF 101), the same layout: control byte (GPn start, auto reload,
+   base), then the counts. */
+static int
+pipc_gp_timer_has(const pipc_t *dev, int n)
+{
+    return (n < 2) || ((dev->local >= VIA_PIPC_596B) && (dev->local <= VIA_PIPC_686B));
+}
+
+static uint8_t
+pipc_gp_timer_ctl(const pipc_t *dev, int n)
+{
+    return dev->power_regs[(n < 2) ? 0x50 : 0x58] >> ((n & 1) << 2);
+}
+
+static uint8_t *
+pipc_gp_timer_count_reg(pipc_t *dev, int n)
+{
+    return &dev->power_regs[((n < 2) ? 0x51 : 0x59) + (n & 1)];
+}
+
+/* Base 01: GP0 and GP2 1/16 s; GP1 32 us on the 586B, 1/4 ms on the
+   596A/B, 1/16 s on the 686A/B; GP3 1/4 ms on the 596B, 1/16 s on the
+   686A/B (VT82C586B p. 42 / PDF 48; VT82C596B p. 62 and 64 / PDF 68 and 70;
+   VT82C686A p. 86 and 95 / PDF 92 and 101). */
+static double
+pipc_gp_timer_base_us(const pipc_t *dev, int n)
+{
+    static const double base_us[4] = { 0.0, 62500.0, 1000000.0, 60000000.0 };
+    const int           base       = pipc_gp_timer_ctl(dev, n) & 3;
+
+    if ((base == 1) && (n & 1)) {
+        if ((n == 1) && (dev->local < VIA_PIPC_596A))
+            return 32.0;
+        if (dev->local < VIA_PIPC_686A)
+            return 250.0;
+    }
+
+    return base_us[base];
+}
+
 static void
 pipc_gp_timer_start(pipc_t *dev, int n)
 {
-    /* GP0's base 01 is 1/16 s; GP1's is 32 us on the 586B, 1/4 ms on the
-       596A/B and 1/16 s on the 686A/B (VT82C586B p. 42 / PDF 48; VT82C596B
-       p. 62 / PDF 68; VT82C686A p. 86 / PDF 92). */
-    double   base_us[4] = { 0.0, 62500.0, 1000000.0, 60000000.0 };
-    uint32_t ctl = dev->power_regs[0x50] | (dev->power_regs[0x51] << 8) |
-                   (dev->power_regs[0x52] << 16) | ((uint32_t) dev->power_regs[0x53] << 24);
-    int      start = (ctl >> (n ? 7 : 3)) & 1;
-    int      base  = (ctl >> (n ? 4 : 0)) & 3;
-    int      count = (ctl >> (n ? 16 : 8)) & 0xff;
+    const uint8_t ctl   = pipc_gp_timer_ctl(dev, n);
+    const int     count = *pipc_gp_timer_count_reg(dev, n);
+    const double  base  = pipc_gp_timer_base_us(dev, n);
 
-    if (n && (dev->local < VIA_PIPC_596A))
-        base_us[1] = 32.0;
-    else if (n && (dev->local < VIA_PIPC_686A))
-        base_us[1] = 250.0;
     timer_stop(&dev->gp_timer[n]);
-    if (start && base && count)
-        timer_on_auto(&dev->gp_timer[n], base_us[base] * (double) count);
+    if (pipc_gp_timer_has(dev, n) && (ctl & 0x08) && (base > 0.0) && count)
+        timer_on_auto(&dev->gp_timer[n], base * (double) count);
+}
+
+/* The count register reads the current count while the timer runs
+   ("Write to load count value; Read to get current count"). */
+static uint8_t
+pipc_gp_timer_count_read(pipc_t *dev, int n)
+{
+    const uint8_t count = *pipc_gp_timer_count_reg(dev, n);
+    const double  base  = pipc_gp_timer_base_us(dev, n);
+    uint64_t      left;
+
+    if (!timer_is_enabled(&dev->gp_timer[n]) || (base <= 0.0))
+        return count;
+
+    left = timer_get_remaining_us(&dev->gp_timer[n]);
+    left = (uint64_t) (((double) left + base - 1.0) / base);
+    return (left > count) ? count : (uint8_t) left;
 }
 
 static void
 pipc_gp_timer_expire(pipc_t *dev, int n)
 {
-    uint32_t ctl = dev->power_regs[0x50] | (dev->power_regs[0x51] << 8) |
-                   (dev->power_regs[0x52] << 16) | ((uint32_t) dev->power_regs[0x53] << 24);
-
     acpi_gp_timer_timeout(dev->acpi, n);
 
-    /* Auto-reload: GP0 = bit 2, GP1 = bit 6 */
-    if (ctl & (n ? 0x40 : 0x04))
+    /* Automatic reload: bit 2 of the timer's control nibble. */
+    if (pipc_gp_timer_ctl(dev, n) & 0x04)
         pipc_gp_timer_start(dev, n);
+}
+
+/* GP Timer Reload Enable (PM I/O 38h): primary activity reloads GP0 (bit 0);
+   IDE/floppy (3), video (4), serial (6) and keyboard controller (7) access
+   reload GP1; GPIO range 0 and 1 access GP2 (1) and GP3 (2) (VT82C586B p. 52
+   / PDF 58; VT82C596B p. 76 / PDF 82). A timer reloads only while started. */
+static void
+pipc_gp_timer_reload(pipc_t *dev, uint32_t pact_sts, uint16_t glb_sts)
+{
+    const uint32_t ren = dev->acpi->regs.gptren;
+    uint32_t       gp1 = 0;
+
+    if (dev->local <= VIA_PIPC_586B) {
+        gp1 = pact_sts & ren & 0xd8;
+    } else {
+        if (ren & 0x08)
+            gp1 |= pact_sts & 0x001c; /* PIDE, SIDE, FLP */
+        if (ren & 0x10)
+            gp1 |= pact_sts & 0x0100; /* VGA */
+        if (ren & 0x40)
+            gp1 |= pact_sts & 0x0060; /* COMA, COMB */
+        if (ren & 0x80)
+            gp1 |= pact_sts & 0x0200; /* KBC */
+    }
+
+    if ((glb_sts & 0x0001) && (ren & 0x01) && timer_is_enabled(&dev->gp_timer[0]))
+        pipc_gp_timer_start(dev, 0);
+    if (gp1 && timer_is_enabled(&dev->gp_timer[1]))
+        pipc_gp_timer_start(dev, 1);
+    if ((glb_sts & 0x4000) && (ren & 0x02) && timer_is_enabled(&dev->gp_timer[2]))
+        pipc_gp_timer_start(dev, 2);
+    if ((glb_sts & 0x8000) && (ren & 0x04) && timer_is_enabled(&dev->gp_timer[3]))
+        pipc_gp_timer_start(dev, 3);
 }
 
 static void pipc_gp0_expire(void *priv) { pipc_gp_timer_expire((pipc_t *) priv, 0); }
 static void pipc_gp1_expire(void *priv) { pipc_gp_timer_expire((pipc_t *) priv, 1); }
+static void pipc_gp2_expire(void *priv) { pipc_gp_timer_expire((pipc_t *) priv, 2); }
+static void pipc_gp3_expire(void *priv) { pipc_gp_timer_expire((pipc_t *) priv, 3); }
 
 static void
 pipc_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
@@ -1840,6 +1941,8 @@ pipc_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 c                     = (dev->power_regs[0x49] << 8);
                 if (dev->local >= VIA_PIPC_596A)
                     c |= (dev->power_regs[0x48] & 0x80);
+                if (addr == 0x41)
+                    acpi_pm_timer_hold(dev->acpi, !!(val & 0x40));
                 acpi_set_timer32(dev->acpi, dev->power_regs[0x41] & 0x08);
                 acpi_update_io_mapping(dev->acpi, c, dev->power_regs[0x41] & 0x80);
                 break;
@@ -1858,6 +1961,16 @@ pipc_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 /* A dword write arrives byte by byte, so restart from the current value each time. */
                 pipc_gp_timer_start(dev, 0);
                 pipc_gp_timer_start(dev, 1);
+                break;
+
+            case 0x58:
+            case 0x59:
+            case 0x5a:
+            case 0x5b:
+                /* GP2/GP3 Timer Control (596B, 686A/B). */
+                dev->power_regs[addr] = (addr == 0x5b) ? 0x00 : val;
+                pipc_gp_timer_start(dev, 2);
+                pipc_gp_timer_start(dev, 3);
                 break;
 
             case 0x54:
@@ -2068,8 +2181,8 @@ pipc_reset(void *priv)
     pipc_t *dev     = (pipc_t *) priv;
     uint8_t pm_func = dev->usb[1] ? 4 : 3;
 
-    timer_stop(&dev->gp_timer[0]);
-    timer_stop(&dev->gp_timer[1]);
+    for (int i = 0; i < 4; i++)
+        timer_stop(&dev->gp_timer[i]);
 
     pipc_write(pm_func, 0x41, 1, 0x00, priv);
     pipc_write(pm_func, 0x48, 1, 0x01, priv);
@@ -2134,6 +2247,8 @@ pipc_init(const device_t *info)
 
     timer_add(&dev->gp_timer[0], pipc_gp0_expire, dev, 0);
     timer_add(&dev->gp_timer[1], pipc_gp1_expire, dev, 0);
+    timer_add(&dev->gp_timer[2], pipc_gp2_expire, dev, 0);
+    timer_add(&dev->gp_timer[3], pipc_gp3_expire, dev, 0);
 
     dev->local = info->local;
     pci_add_card(PCI_ADD_SOUTHBRIDGE, pipc_read, pipc_write, dev, &dev->pci_slot);
@@ -2156,6 +2271,10 @@ pipc_init(const device_t *info)
     if (dev->local >= VIA_PIPC_596A) {
         dev->acpi = device_add(&acpi_via_596b_device);
         acpi_set_trap_update(dev->acpi, pipc_trap_update_596, dev);
+        if (dev->local == VIA_PIPC_686A)
+            acpi_set_via_686(dev->acpi, 1);
+        else if (dev->local == VIA_PIPC_686B)
+            acpi_set_via_686(dev->acpi, 2);
         if (pipc_has_ioapic(dev))
             acpi_set_sci_hook(dev->acpi, pipc_acpi_sci, dev);
     } else if (dev->local >= VIA_PIPC_586B) {

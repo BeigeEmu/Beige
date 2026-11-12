@@ -376,6 +376,11 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0xb9:
             case 0xba:
             case 0xbb:
+                /* GPI_ROUT: each GPI's GPE1 event to SMI# or SCI (9.8.1.4). */
+                fregs[addr] = val;
+                acpi_ich_set_gpi_rout(dev->acpi, fregs[0xb8] | (fregs[0xb9] << 8) |
+                                                 (fregs[0xba] << 16) | ((uint32_t) fregs[0xbb] << 24));
+                break;
             case 0xc0:
             case 0xc4 ... 0xcb:
                 fregs[addr] = val;

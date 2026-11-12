@@ -1351,15 +1351,18 @@ piix_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 fregs[addr] = val & 0x7c;
                 break;
             case 0x4b:
+                /* VID_STS (bit 0) is write-1-to-clear (PIIX4 7.1.12, p. 122). */
+                fregs[addr] &= ~(val & 0x01);
+                break;
+            case 0x80:
+                /* PMREGMISC: only PMIOSE, bit 0 (PIIX4 7.1.26). */
                 fregs[addr] = val & 0x01;
+                acpi_update_io_mapping(dev->acpi, dev->acpi_io_base, (dev->regs[3][0x80] & 0x01));
                 break;
             case 0x4f:
-            case 0x80:
             case 0xd2:
                 fregs[addr] = val & 0x0f;
-                if (addr == 0x80)
-                    acpi_update_io_mapping(dev->acpi, dev->acpi_io_base, (dev->regs[3][0x80] & 0x01));
-                else if (addr == 0xd2)
+                if (addr == 0xd2)
                     smbus_update_io_mapping(dev);
                 break;
             case 0x50:
