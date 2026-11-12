@@ -399,6 +399,7 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 break;
             case 0xd4:
                 fregs[0xd4] = (fregs[0xd4] & 0xfc) | (val & 0x02);
+                acpi_ich_set_no_reboot(dev->acpi, !!(fregs[0xd4] & 0x02));
                 break;
             case 0xd5:
                 fregs[0xd5] = val & 0x0f;

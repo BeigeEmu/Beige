@@ -200,6 +200,10 @@ typedef struct acpi_t {
     int         ich_smi_free;  /* ICH2: no SMI# asserted since reset (the first needs no EOS) */
     int         ich_usb_legacy; /* ICH2: the UHCIs' legacy SMI levels, bit 0 USB1, bit 1 USB2 */
     uint32_t    ich_gpi_rout;  /* ICH2: GPI_ROUT (D31:F0 B8h-BBh) */
+    int         ich_tco_count; /* ICH2: the TCO timer's count (TCO_RLD) */
+    int         ich_no_reboot; /* ICH2: NO_REBOOT (D31:F0 D4h bit 1) */
+    int         ich_thrm_dty_locked; /* ICH2: THRM_DTY written since reset */
+    pc_timer_t  ich_tco_timer;
     double      ich_swsmi_us;  /* ICH2: the software SMI timer's period (GEN_PMCON_3) */
     double      ich_per_us;    /* ICH2: the periodic SMI's period (GEN_PMCON_1) */
     pc_timer_t  ich_swsmi_timer;
@@ -225,6 +229,18 @@ typedef struct acpi_t {
     void       *smbus;
     void       *priv;
 } acpi_t;
+
+/* Beige: what a board wires to its southbridge's general-purpose pins:
+   the inputs' jumpers and switches, set at every reset after the chip's
+   defaults, and what a write to an output drives (machine_acpi.c). NULL
+   (as in the unit tests): the chip alone. */
+typedef struct acpi_board_hooks_t {
+    void (*reset)(acpi_t *dev);
+    void (*gpo_write)(acpi_t *dev, uint16_t addr, uint32_t old, uint32_t val);
+} acpi_board_hooks_t;
+
+extern const acpi_board_hooks_t *acpi_board_hooks;
+extern const acpi_board_hooks_t  machine_acpi_board_hooks;
 
 /* Global variables. */
 extern int        acpi_rtc_status;
@@ -309,6 +325,7 @@ extern void    acpi_ich_usb_legacy(acpi_t *dev, int ctrl, int level);
 /* ICH2: GEN_PMCON_1 PER_SMI_SEL and GEN_PMCON_3 SWSMI_RATE_SEL. */
 extern void    acpi_ich_set_rates(acpi_t *dev, int per_smi_sel, int swsmi_rate_sel);
 extern void    acpi_ich_set_gpi_rout(acpi_t *dev, uint32_t gpi_rout);
+extern void    acpi_ich_set_no_reboot(acpi_t *dev, int no_reboot);
 
 #ifdef __cplusplus
 }

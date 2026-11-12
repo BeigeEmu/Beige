@@ -36,6 +36,8 @@
 #include "cpu.h"
 #include "cpu_smp.h"
 #include <beige/video.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
 #include <beige/machine.h>
 #include <beige/isamem.h>
 #include <beige/isarom.h>
@@ -80,6 +82,7 @@ machine_init_ex(int m)
 
         machine_init_gpio();
         machine_init_gpio_acpi();
+        acpi_board_hooks = &machine_acpi_board_hooks;
 
         machine_snd = NULL;
 

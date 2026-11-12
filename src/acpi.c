@@ -48,6 +48,7 @@
 #include <beige/usb_next.h>
 
 int        acpi_rtc_status     = 0;
+const acpi_board_hooks_t *acpi_board_hooks = NULL;
 atomic_int acpi_pwrbut_pressed = 0;
 int        acpi_enabled        = 0;
 int        acpi_sleeping       = 0;
@@ -1124,6 +1125,61 @@ acpi_ich_usb_legacy(acpi_t *dev, int ctrl, int level)
         dev->ich_usb_legacy &= ~bit;
 }
 
+/* The TCO timer (ICH2 9.9.1-2 and 9.9.8, pp. 375-379; 5.13.2): from
+   TCO_TMR (4 at reset, values 0-3 ignored) it counts down every 0.6 s
+   unless TCO_TMR_HLT (TCO1_CNT bit 11) is set, and TCO_RLD reads the count;
+   a write to TCO_RLD reloads it. At zero it sets TIMEOUT (TCO1_STS bit 3),
+   an SMI# through TCO_STS with TCO_EN, and reloads. Reaching zero again with
+   TIMEOUT still set sets SECOND_TO_STS (TCO2_STS bit 1) and reboots the
+   machine (PCIRST#), unless NO_REBOOT (D31:F0 D4h bit 1) is set. */
+#define ICH_TCO_TICK_US 600000.0
+
+static void
+acpi_ich_tco_start(acpi_t *dev)
+{
+    if (dev->regs.tco[0x09] & 0x08)
+        timer_disable(&dev->ich_tco_timer);
+    else if (!timer_is_enabled(&dev->ich_tco_timer))
+        timer_on_auto(&dev->ich_tco_timer, ICH_TCO_TICK_US);
+}
+
+static void
+acpi_ich_tco_tick(void *priv)
+{
+    acpi_t *dev = (acpi_t *) priv;
+
+    if (dev->regs.tco[0x09] & 0x08)
+        return;
+
+    if (dev->ich_tco_count > 0)
+        dev->ich_tco_count--;
+
+    if (dev->ich_tco_count == 0) {
+        if (dev->regs.tco[0x04] & 0x08) {
+            dev->regs.tco[0x06] |= 0x02;
+            if (!dev->ich_no_reboot) {
+                pclog("ACPI: ICH2 TCO timer: second time-out, rebooting\n");
+                pci_write(0xcf9, 0x00, NULL);
+                pci_write(0xcf9, 0x06, NULL);
+                return;
+            }
+        } else {
+            dev->regs.tco[0x04] |= 0x08;
+            acpi_ich_smi_update(dev);
+        }
+        dev->ich_tco_count = dev->regs.tco[0x01] & 0x3f;
+    }
+
+    timer_on_auto(&dev->ich_tco_timer, ICH_TCO_TICK_US);
+}
+
+void
+acpi_ich_set_no_reboot(acpi_t *dev, int no_reboot)
+{
+    if (dev != NULL)
+        dev->ich_no_reboot = !!no_reboot;
+}
+
 void
 acpi_ich_set_gpi_rout(acpi_t *dev, uint32_t gpi_rout)
 {
@@ -1250,8 +1306,11 @@ acpi_reg_read_ich2(int size, uint16_t addr, void *priv)
             ret = (dev->regs.devctl >> shift32) & 0xff;
             break;
         case 0x60 ... 0x7f:
-            /* TCO registers (9.9). */
-            ret = dev->regs.tco[addr & 0x1f];
+            /* TCO registers (9.9); TCO_RLD reads the timer's count. */
+            if ((addr & 0x1f) == 0x00)
+                ret = dev->ich_tco_count & 0x3f;
+            else
+                ret = dev->regs.tco[addr & 0x1f];
             break;
         default:
             ret = acpi_reg_read_common_regs(size, addr, priv);
@@ -2053,11 +2112,13 @@ acpi_reg_write_intel(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x36:
         case 0x37:
             /* GPOREG - General Purpose Output Register (IO) */
-            dev->regs.gporeg[addr & 3] = val;
-            if ((addr == 0x34) && (machines[machine].init == machine_at_cubx_init))
-                hdc_onboard_enabled = (val & 0x01);
-            else if ((addr == 0x37) && (machines[machine].init == machine_at_acerv66ma_init))
-                sst_set_xor(!(val & 0x20));
+            {
+                const uint8_t old = dev->regs.gporeg[addr & 3];
+
+                dev->regs.gporeg[addr & 3] = val;
+                if ((acpi_board_hooks != NULL) && (acpi_board_hooks->gpo_write != NULL))
+                    acpi_board_hooks->gpo_write(dev, addr, old, val);
+            }
             break;
         default:
             acpi_reg_write_common_regs(size, addr, val, priv);
@@ -2107,9 +2168,19 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x10:
         case 0x11:
-            /* PROC_CNT: THTL_DTY/THTL_EN (bits 4:1), THRM_DTY (7:5, write
-               once: kept as written), FORCE_THTL (8). */
-            dev->regs.pcntrl = ((dev->regs.pcntrl & ~(0xff << shift32)) | (val << shift32)) & 0x000001fe;
+            /* PROC_CNT: THTL_DTY/THTL_EN (bits 4:1), FORCE_THTL (8), and
+               THRM_DTY (7:5), which takes only its first write after a reset
+               (ICH2 9.8.3.5, p. 328). */
+            {
+                const uint32_t old_dty = dev->regs.pcntrl & 0x000000e0;
+
+                dev->regs.pcntrl = ((dev->regs.pcntrl & ~(0xff << shift32)) | (val << shift32)) & 0x000001fe;
+                if (addr == 0x10) {
+                    if (dev->ich_thrm_dty_locked)
+                        dev->regs.pcntrl = (dev->regs.pcntrl & ~0x000000e0) | old_dty;
+                    dev->ich_thrm_dty_locked = 1;
+                }
+            }
             acpi_throttle_update(dev, 0);
             break;
         case 0x28:
@@ -2208,9 +2279,17 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x60 ... 0x7f:
             /* TCO (9.9): TCO1_STS and TCO2_STS write-1-to-clear, TCO_TMR
-               6 bits. The TCO timer itself is not emulated: it never runs
-               out, so it never reboots the machine. */
+               6 bits; the timer (acpi_ich_tco_tick()). */
             switch (addr & 0x1f) {
+                case 0x00:
+                    /* TCO_RLD: reload the timer. */
+                    dev->ich_tco_count = dev->regs.tco[0x01] & 0x3f;
+                    break;
+                case 0x09:
+                    /* TCO1_CNT high byte: TCO_TMR_HLT (bit 3). */
+                    dev->regs.tco[0x09] = val;
+                    acpi_ich_tco_start(dev);
+                    break;
                 case 0x04:
                 case 0x05:
                 case 0x06:
@@ -2219,7 +2298,9 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
                     acpi_ich_smi_update(dev);
                     break;
                 case 0x01:
-                    dev->regs.tco[0x01] = val & 0x3f;
+                    /* TCO_TMR: values 0-3 are ignored. */
+                    if ((val & 0x3f) >= 4)
+                        dev->regs.tco[0x01] = val & 0x3f;
                     break;
                 case 0x02:
                     /* TCO_DAT_IN: an SMI# with OS_TCO_SMI (TCO1_STS bit 1). */
@@ -2435,14 +2516,8 @@ acpi_reg_write_via(int size, uint16_t addr, uint8_t val, void *priv)
                 dev->regs.gpio_val = val & 0x1f; /* GPIO0-4 on the 586B */
                 acpi_i2c_set(dev);
 
-                /* The TX100 BIOS resets the machine by driving GPIO3 low, then spins. */
-                if ((machines[machine].init == machine_at_tx100_init) &&
-                    (dev->regs.gpio_dir & 0x08) &&
-                    (old & 0x08) && !(val & 0x08)) {
-                    acpi_log("ACPI: GPIO3 driven low, resetting the machine\n");
-                    pci_write(0xcf9, 0x00, NULL);
-                    pci_write(0xcf9, 0x06, NULL);
-                }
+                if ((acpi_board_hooks != NULL) && (acpi_board_hooks->gpo_write != NULL))
+                    acpi_board_hooks->gpo_write(dev, addr, old, dev->regs.gpio_val);
             }
             break;
         case 0x46:
@@ -2946,18 +3021,15 @@ acpi_reg_write_sis_5595(int size, uint16_t addr, uint8_t val, void *priv)
             acpi_smi_edge(dev, smi_old);
             break;
         case 0x1c:
-            dev->regs.gpe_pin = ((dev->regs.gpe_pin & ~(0xff << shift32)) | ((val & 0xff) << shift32));
-            if ((machines[machine].init == machine_at_m747_init) && (val & 0x10) &&
-                !(dev->regs.gpe_io & 0x00000010))
-                resetx86();
-            break;
         case 0x1d:
-            dev->regs.gpe_pin = ((dev->regs.gpe_pin & ~(0x0f << shift32)) | ((val & 0x0f) << shift32));
-            if ((machines[machine].init == machine_at_m748mr_init) && (val & 0x02) &&
-                !(dev->regs.gpe_io & 0x00000200)) {
-                acpi_log("ACPI: GPIO9 driven high, resetting the machine\n");
-                pci_write(0xcf9, 0x06, NULL);
-                }
+            {
+                const uint32_t old = dev->regs.gpe_pin;
+                const uint8_t  m   = (addr == 0x1c) ? 0xff : 0x0f;
+
+                dev->regs.gpe_pin = ((dev->regs.gpe_pin & ~(m << shift32)) | ((val & m) << shift32));
+                if ((acpi_board_hooks != NULL) && (acpi_board_hooks->gpo_write != NULL))
+                    acpi_board_hooks->gpo_write(dev, addr, old, val);
+            }
             break;
         case 0x1e:
             dev->regs.gpe_pin = ((dev->regs.gpe_pin & ~(0x03 << shift32)) | ((val & 0x03) << shift32));
@@ -4151,110 +4223,24 @@ acpi_reset(void *priv)
 {
     acpi_t *dev = (acpi_t *) priv;
 
+    const uint8_t ich_second_to = dev->regs.tco[0x06] & 0x02;
+
     memset(&dev->regs, 0x00, sizeof(acpi_regs_t));
     dev->smi_held = 0;
     /* The SMC's PM timer is off until MSC_EN's TMR_ON_OFF turns it on. */
     dev->pmtmr_stopped = (dev->vendor == VEN_SMC);
     dev->pmtmr_hold    = 0;
     dev->pmtmr_offset  = 0;
-    /* PC Chips M773:
-       - Bit 3: 80-conductor cable on unknown IDE channel (active low)
-       - Bit 1: 80-conductor cable on unknown IDE channel (active low) */
-    dev->regs.gpireg[0] = (machines[machine].init == machine_at_m773_init) ? 0xf5 : 0xff;
-    /* Dell OptiPlex E1 and GX1:
-       - Bit 6: Chassis intrusion switch - must be cleared as otherwise POST complains that the chassis was opened
-       - Bit 3: ??? - must be cleared as otherwise POST complains about regulator failure */    
-    dev->regs.gpireg[0] = ((machines[machine].init == machine_at_optiplexe1_init) ||
-                           (machines[machine].init == machine_at_optiplexgx1_init)) ? 0xb7 : dev->regs.gpireg[0];
-    /* AST Bravo MS-T 6233:
-       - Bit 6: Setup access - must be cleared as otherwise F2 is ignored, the F2 prompts are not shown,
-                and the on-board LANDesk boot agent is not initialized
-       - Bit 5: Recovery mode - must be cleared as otherwise the machine enters recovery flash mode */
-    dev->regs.gpireg[0] = (machines[machine].init == machine_at_bravomst6233_init) ? 0x9f : dev->regs.gpireg[0];
-    /* AST Bravo MS-T 6233:
-       - Bits 7-5 (GPI15-13): On-board audio populated when all clear - the BIOS only configures the
-                              ES1869 (through its PnP bypass key) then
-       - Bit 1 (GPI9): Powered on by AC power restore rather than the power button - must be cleared as
-                       otherwise POST applies the AC power loss policy, which powers off on invalid CMOS */
-    if (machines[machine].init == machine_at_bravomst6233_init)
-        dev->regs.gpireg[1] = (sound_card_current[0] == SOUND_INTERNAL) ? 0x1d : 0xfd;
-    else
-        dev->regs.gpireg[1] = 0xff;
-    /* A-Trend ATC7020BXII:
-       - Bit 3: 80-conductor cable on secondary IDE channel (active low)
-       - Bit 2: 80-conductor cable on primary IDE channel (active low)
-       Gigabyte GA-686BX:
-       - Bit 1: CMOS battery low (active high) */
-    if ((machines[machine].init == machine_at_al440lx_init) ||
-        (machines[machine].init == machine_at_se440bx2_init) ||
-        (machines[machine].init == machine_at_rc440bx_init) ||
-        (machines[machine].init == machine_at_bl440zx_init))
-        /* ED = Normal, DD (2-3) - Maintenance, BD, FD (none) - Recovery. */
-        dev->regs.gpireg[2] = 0xed;
-    else if ((machines[machine].init == machine_at_in440ex_init) ||
-             (machines[machine].init == machine_at_in440exd_init))
-        /* Bit 5: CMOS clear jumper(?) - must be set as otherwise CMOS is not saved */
-        dev->regs.gpireg[2] = 0xfd;
-    else if (machines[machine].init == machine_at_em440_init)
-        /* Bit 4: Recovery mode - must be set as otherwise the machine enters recovery flash mode */
-        dev->regs.gpireg[2] = 0xff;
-    else
-        dev->regs.gpireg[2] = dev->gpireg2_default;
+    /* The general-purpose inputs read high unless a board's hooks say
+       otherwise (machine_acpi.c). */
+    dev->regs.gpireg[0] = 0xff;
+    dev->regs.gpireg[1] = 0xff;
+    dev->regs.gpireg[2] = dev->gpireg2_default;
     for (uint8_t i = 0; i < 4; i++)
         dev->regs.gporeg[i] = dev->gporeg_default[i];
-    if (machines[machine].init == machine_at_acerv66ma_init) {
-        /* Bit 4 must be cleared to avoid the password violated error. */
-        dev->regs.gpireg[2] = 0xcd;
-        /* Bit 5 must be set at reset to disable the A17 xor for the Flash. */
-        dev->regs.gporeg[3] |= 0x20;
-    } else if (machines[machine].init == machine_at_bx6_init)
-        /*
-           Bit 3 must be cleared to enable the CPU Soft Menu on the ABIT AB-BX6
-           BIOS revision EG.
-         */
-        dev->regs.gpireg[2] = 0xd5;
     if (dev->vendor == VEN_VIA_596B) {
         dev->regs.gpo_val = 0x7fffffff;
-        /*
-           - FIC VA-503A:
-               - Bit 11: ATX power (active high);
-               - Bit  4: 80-conductor cable on primary IDE channel (active low);
-               - Bit  3: 80-conductor cable on secondary IDE channel (active low);
-               - Bit  2: password cleared (active low).
-           - ASUS P3V4X:
-               - Bit 15: 80-conductor cable on secondary IDE channel (active low);
-               - Bit  5: 80-conductor cable on primary IDE channel (active low).
-           - BCM GT694VA:
-               - Bit 19: 80-conductor cable on secondary IDE channel (active low);
-               - Bit 17: 80-conductor cable on primary IDE channel (active low).
-           - ASUS CUV4X-LS:
-               - Bit  2: 80-conductor cable on secondary IDE channel (active low);
-               - Bit  1: 80-conductor cable on primary IDE channel (active low).
-           - Acorp 6VIA90AP:
-               - Bit  3: 80-conductor cable on secondary IDE channel (active low);
-               - Bit  1: 80-conductor cable on primary IDE channel (active low).
-           - FIC KA-6130:
-               - Bit 19: password cleared (active low).
-         */
         dev->regs.gpi_val = 0xfff57fc1;
-        if ((machines[machine].init == machine_at_ficva503a_init) || (machines[machine].init == machine_at_6via90ap_init))
-            dev->regs.gpi_val |= 0x00000004;
-        else if ((machines[machine].init == machine_at_ficka6130_init))
-            dev->regs.gpi_val |= 0x00080000;
-        /* ABIT VP6: after its SoftMenu reset (port 0D90h, m_at_socket370.c)
-           the boot block goes on only with GPI2 (bit 2) high, else it
-           restores the default clock setting and resets again (VP6 YT boot
-           block, F000:61C4). */
-        else if (machines[machine].init == machine_at_vp6_init)
-            dev->regs.gpi_val |= 0x00000004;
-         /*
-            TriGem Delhi-III second GPI word:
-                - Bit 7 = Save CMOS (must be set);
-                - Bit 6 = Password jumper (must be set);
-                - Bit 5 = Enable Setup (must be set).
-         */
-        else if (machines[machine].init == machine_at_delhi3_init)
-            dev->regs.gpi_val |= 0x00008000;
     }
 
     if (dev->power_on) {
@@ -4278,10 +4264,6 @@ acpi_reset(void *priv)
             dev->regs.glbsts |= 0x02;
         dev->power_on = 0;
     }
-
-    /* The Gateway Tomahawk requires the LID polarity bit to be set. */
-    if (machines[machine].init == machine_at_tomahawk_init)
-        dev->regs.glbctl |= 0x02000000;
 
     /* The VT82C596B's PB_EN is set at reset (VT82C596B p. 70 / PDF 76). And
        its and the 686's SMIIG (Global Control bit 4) comes up 1 (VT82C596B
@@ -4332,17 +4314,19 @@ acpi_reset(void *priv)
         dev->regs.gpe_io = 0x00030b9f;
         dev->regs.gpe_mul = 0x1001;
 
-        /* SiS 5595 GPIO pin defaults. */
-        uint32_t gpio = machine_get_gpio_acpi_default();
-
-        if (gpio != 0xffffffff)
-            dev->regs.gpe_pin = gpio & 0x0003ffff;
     }
 
     if (dev->vendor == VEN_INTEL_ICH2) {
-        /* TCO_TMR 04h (9.9.2); the first SMI# after reset needs no EOS. */
+        /* TCO_TMR 04h (9.9.2), and the timer counting from it; the first
+           SMI# after reset needs no EOS. SECOND_TO_STS is in the resume
+           well: a reset keeps it, for the BIOS to see. */
         dev->regs.tco[0x01] = 0x04;
+        dev->regs.tco[0x06] |= ich_second_to;
+        dev->ich_tco_count  = 4;
+        timer_disable(&dev->ich_tco_timer);
+        acpi_ich_tco_start(dev);
         dev->ich_smi_free   = 1;
+        dev->ich_thrm_dty_locked = 0;
         dev->ich_usb_legacy = 0;
         timer_disable(&dev->ich_swsmi_timer);
         timer_disable(&dev->ich_per_timer);
@@ -4356,10 +4340,11 @@ acpi_reset(void *priv)
     if (dev->vendor == VEN_SIS_5582) {
         /* SiS Proprietary Bit, must be 1 */
         dev->regs.pmcntrl |= 0x0200;
-
-        if (machines[machine].init == machine_at_sp97xv_init)
-            dev->regs.reg_18  |= 0x0480;
     }
+
+    /* The board's wiring of the general-purpose pins (machine_acpi.c). */
+    if ((acpi_board_hooks != NULL) && (acpi_board_hooks->reset != NULL))
+        acpi_board_hooks->reset(dev);
 }
 
 static void
@@ -4414,6 +4399,14 @@ acpi_close(void *priv)
     }
 
     timer_stop(&dev->timer);
+    /* Beige: and every other timer of the block, before it is freed. */
+    timer_stop(&dev->resume_timer);
+    timer_stop(&dev->pwrbtn_timer);
+    timer_stop(&dev->gp_timer);
+    timer_stop(&dev->per_timer);
+    timer_stop(&dev->ich_swsmi_timer);
+    timer_stop(&dev->ich_per_timer);
+    timer_stop(&dev->ich_tco_timer);
 
     cpu_stpclk       = 0;
     cpu_throttle_run = 0;
@@ -4502,6 +4495,7 @@ acpi_init(const device_t *info)
             dev->suspend_types[6] = SUS_POWER_OFF;
             dev->suspend_types[7] = SUS_POWER_OFF;
             timer_add(&dev->ich_swsmi_timer, acpi_ich_swsmi_timer, dev, 0);
+            timer_add(&dev->ich_tco_timer, acpi_ich_tco_tick, dev, 0);
             timer_add(&dev->ich_per_timer, acpi_ich_per_timer, dev, 0);
             acpi_ich_set_rates(dev, 0, 0);
             break;
