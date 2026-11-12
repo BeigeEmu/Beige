@@ -133,6 +133,7 @@ extern const device_t piix3_device;
 extern const device_t piix3_ioapic_device;
 extern const device_t piix4_device;
 extern const device_t piix4e_device;
+extern void           piix4_set_irq9out(void *priv, void *ioapic, uint8_t pin);
 extern const device_t slc90e66_device;
 
 /* Intel ICH2 */

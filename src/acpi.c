@@ -1872,6 +1872,7 @@ acpi_reg_write_common_regs(UNUSED(int size), uint16_t addr, uint8_t val, void *p
 
                 if (sus_typ & SUS_POWER_OFF) {
                     /* Soft power off. */
+                    pclog("ACPI: SLP_EN with SLP_TYP %d, soft off\n", (val >> 2) & 7);
                     plat_power_off();
                     return;
                 }
