@@ -1378,6 +1378,62 @@ abit_softmenu_reset_init(void)
     io_sethandler(0x0d90, 0x0002, abit_softmenu_read, NULL, NULL, abit_softmenu_reset_write, NULL, NULL, NULL);
 }
 
+/* Beige: the VP6's clock generator (ICS9xxx_ABIT_VP6 in clock_ics9xxx.c: the
+   part is not named, its FS3:0 table is the ICS9250-18's, which gives exactly the
+   manual's SoftMenu III external clocks). The 0D90h code above is the multiplier
+   pins' (the low bits follow SoftMenu's multiplier), which Socket 370 parts
+   ignore; the bus clock is set here, over SMBus: after each SoftMenu reset (and
+   at power-on) the POST sets it to the CMOS setting, then measures the processor
+   ("CPU is unworkable or has been changed" when it is not at the setting). */
+
+/* The CPU entry of the running family with the same (locked) multiplier at a
+   bus clock, or -1. Socket 370 processors ignore the multiplier pins, so the bus
+   clock is all SoftMenu changes; Beige runs only its table's speeds. */
+static int
+abit_softmenu_cpu_at(uint32_t bus)
+{
+    for (int i = 0; cpu_f->cpus[i].cpu_type != 0; i++) {
+        const CPU *c = &cpu_f->cpus[i];
+
+        if ((c->multi == cpu_dmulti) && cpu_is_eligible(cpu_f, i, machine)) {
+            const double want = (double) bus * c->multi;
+
+            if ((c->rspeed > (want * 0.99)) && (c->rspeed < (want * 1.01)))
+                return i;
+        }
+    }
+    return -1;
+}
+
+/* The generator changes the bus clock on the fly, and so does the processor:
+   the entry of its family at the new clock with its (locked) multiplier, taken
+   at once (cpu_speed_switch(): the speed only; the configured processor
+   stays, and is what the next power-on starts at). The BIOS measures the
+   processor right after setting the clock and goes back to 100 MHz when it is
+   not at it. A clock with no entry at
+   that multiplier (the POST's passing 80 MHz, 66 MHz for a 6x part...) leaves
+   the processor at its last speed. */
+static void
+vp6_clk_bus_changed(uint32_t hz)
+{
+    const double cur = cpu_busspeed;
+    int          n;
+
+    if (((double) hz < (cur * 1.01)) && ((double) hz > (cur * 0.99)))
+        return;
+    n = abit_softmenu_cpu_at(hz);
+    if ((n < 0) || (n == cpu_effective))
+        return;
+    pclog("ABIT SoftMenu: bus clock %.1f MHz: the processor runs as %s %s\n", hz / 1000000.0, cpu_f->name, cpu_f->cpus[n].name);
+    cpu_speed_switch(n);
+}
+
+static void
+vp6_clk_init(void)
+{
+    ics9xxx_set_bus_hook(device_add(ics9xxx_get(ICS9xxx_ABIT_VP6)), vp6_clk_bus_changed);
+}
+
 static const device_config_t bp6_config[] = {
     // clang-format off
     {
@@ -1677,6 +1733,7 @@ machine_at_vp6_init(const machine_t *model)
 
     device_add(&via_apro133a_device);
     pipc = device_add(&via_vt82c686b_device); /* fans: CPU1, CPU2; temperatures: CPU1, CPU2 */
+    vp6_clk_init();
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 1024);
     {

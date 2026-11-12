@@ -456,6 +456,40 @@ cpu_dynamic_switch(int new_cpu)
     cpu = c;
 }
 
+/* Beige: the same processor at another speed of its family, as a board's clock
+   generator changing the bus clock under it (the ABIT VP6's SoftMenu): the entry,
+   its bus clock and multiplier and the timings that follow from them -- nothing
+   else of cpu_set() (no APIC, processor or I/O handler reset). The PCI clock is
+   the clock generator's. */
+void
+cpu_speed_switch(int new_cpu)
+{
+    if ((cpu_f == NULL) || (new_cpu == cpu_effective))
+        return;
+
+    cpu_effective = new_cpu;
+    cpu_s         = (CPU *) &cpu_f->cpus[cpu_effective];
+    if (cpu_s->multi)
+        cpu_busspeed = cpu_s->rspeed / cpu_s->multi;
+    else
+        cpu_busspeed = cpu_s->rspeed;
+    cpu_multi  = (int) ceil(cpu_s->multi);
+    cpu_dmulti = cpu_s->multi;
+
+    cpu_update_waitstates();
+    if (cpu_s->rspeed <= 8000000)
+        cpu_rom_prefetch_cycles = cpu_mem_prefetch_cycles;
+    else if (is586)
+        cpu_rom_prefetch_cycles = (int) (6.0 * ((double) cpu_s->rspeed / (double) cpu_isa_speed));
+    else
+        cpu_rom_prefetch_cycles = (int) (8.0 * ((double) cpu_s->rspeed / (double) cpu_isa_speed));
+    if (is286)
+        io_delay = cpu_rom_prefetch_cycles; /* as cpu_set() for a 286 and up */
+    cpu_set_agp_speed(0);
+
+    pc_speed_changed();
+}
+
 /* Whether a soft reset (the INIT pin) leaves the FPU, the MSRs and the
    caches as they were: the P54C and P55C (Pentium Vol. 3, 16.2), and the
    P6 family, "during an INIT, the internal caches, MSRs, MTRRs, and FPU

@@ -1279,6 +1279,7 @@ extern void x87_reset(void);
 
 extern int  cpu_effective;
 extern void cpu_dynamic_switch(int new_cpu);
+extern void cpu_speed_switch(int new_cpu);
 
 extern void cpu_ven_reset(void);
 

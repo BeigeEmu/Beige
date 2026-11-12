@@ -61,7 +61,7 @@ typedef struct ics9xxx_model_t {
     const char *name; /* populated by macro */
 #endif
     uint8_t max_reg : 3;        /* largest register index */
-    uint8_t regs[7];            /* default registers */
+    uint8_t regs[8];            /* default registers */
     struct fs_regs {            /* for each hardware frequency select bit [FS0:FS4]: */
         uint8_t normal_reg : 3; /* which register (or -1) for non-inverted input (FSn) */
         uint8_t normal_bit : 3; /* which bit (0-7) for non-inverted input (FSn) */
@@ -84,7 +84,9 @@ typedef struct ics9xxx_t {
     device_t        *dyn_device;
 
     ics9xxx_frequency_t *frequencies_ptr;
-    uint8_t              regs[7];
+    uint8_t              regs[8];
+    uint16_t             cur_bus; /* Beige: the bus clock last selected, 10 kHz units (0: none yet) */
+    void               (*bus_hook)(uint32_t hz); /* Beige: told of each new bus clock (ics9xxx_set_bus_hook) */
     int8_t               addr_register : 4;
     uint8_t              relevant_regs : 7;
     uint8_t              bus_match     : 5;
@@ -699,6 +701,18 @@ static const ics9xxx_model_t ics9xxx_models[] = {
         {0}
     }
     ICS9xxx_MODEL_END()
+
+    /* Beige: the ABIT VP6's clock generator. The part is not named anywhere we have;
+       its FS3:0 table is the ICS9250-18's (exactly the manual's SoftMenu III external
+       clocks), FS in byte 0 bits 7:4 with bit 3 the register/pin select as there,
+       but its BIOS writes 8 bytes (bytes 6-7: 03h 00h), so it has two more. */
+    ICS9xxx_MODEL(ICS9xxx_ABIT_VP6)
+    .max_reg = 7,
+    .regs = {0x02, 0xff, 0xff, 0xff, 0x6d, 0xbf, 0x03, 0x00},
+    .fs_regs = {{0, 4, 4, 7}, {0, 5, 4, 4}, {0, 6, 5, 6}, {0, 7, 4, 1}, {-1, -1, -1, -1}},
+    .hw_select = {0, 3},
+    .frequencies_ref = ICS9250_18
+    ICS9xxx_MODEL_END()
 #ifdef ENABLE_ICS9xxx_DETECT
     ICS9xxx_MODEL(ICS9250_19)
     .max_reg = 5,
@@ -1046,6 +1060,11 @@ ics9xxx_set(ics9xxx_t *dev, uint8_t val)
     uint16_t bus = dev->frequencies_ptr[val].bus;
     uint32_t pci = bus / dev->frequencies_ptr[val].pci_div;
     cpu_set_pci_speed(pci * 10000);
+    if (bus != dev->cur_bus) {
+        dev->cur_bus = bus;
+        if (dev->bus_hook)
+            dev->bus_hook((uint32_t) bus * 10000);
+    }
 
     ics9xxx_log("ICS9xxx: set(%d) = hw=%d bus=%d ram=%d pci=%d\n", val, hw_select, bus, bus * dev->frequencies_ptr[val].ram_mult, pci);
 }
@@ -1246,6 +1265,16 @@ ics9xxx_init(const device_t *info)
     i2c_sethandler(i2c_smbus, 0x69, 1, ics9xxx_start, ics9xxx_read, ics9xxx_write, NULL, dev);
 
     return dev;
+}
+
+/* Beige: a board whose processor clock follows the generator's bus clock. */
+void
+ics9xxx_set_bus_hook(void *priv, void (*hook)(uint32_t hz))
+{
+    ics9xxx_t *dev = (ics9xxx_t *) priv;
+
+    if (dev)
+        dev->bus_hook = hook;
 }
 
 static void
