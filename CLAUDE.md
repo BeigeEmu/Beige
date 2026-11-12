@@ -1103,6 +1103,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   placed elsewhere in another process) share a tree key; the walk stopped at the first and missed
   the rest, so each hash-slot miss compiled again. With two processors alternating between two
   processes every 5 us that was every turn: Tiny Core's start-up took 170-250 s instead of 12 s.
+- Recompiler IR registers (2026-11-12): `codegen_reg.c` addresses ST(i), its tag and its MMX view by the IR
+  register's low 3 bits, so `IREG_ST0`, `IREG_tag0` and `IREG_ST0_i64` must start at a multiple of 8
+  (`_Static_assert` in `codegen_reg.h`): add a new IR register at the end of the enum. c19fcefaf put
+  `IREG_pause_count` before them and every compiled x87 access used the next slot (in release 0.3.1; the ArcaOS
+  installer's texts came out empty), fixed in 60eb14db4.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with

@@ -42,8 +42,6 @@ enum {
 
     IREG_cycles,
 
-    IREG_pause_count,
-
     IREG_CS_base,
     IREG_DS_base,
     IREG_ES_base,
@@ -148,6 +146,12 @@ enum {
 
     IREG_x87_operandx,
 
+    /*Beige: added after the others. The FPU stack groups above (IREG_ST0,
+      IREG_tag0, IREG_ST0_i64) must start at a multiple of 8: their loads and
+      stores take the stack slot from the register number's low 3 bits
+      (codegen_reg.c, 'ir_reg.reg & 7'), checked below.*/
+    IREG_pause_count,
+
     IREG_COUNT,
 
     IREG_INVALID = 255,
@@ -231,6 +235,14 @@ enum {
     IREG_fpu_pc_l = IREG_fpu_pc + IREG_SIZE_L,
     IREG_sf_exc_b = IREG_sf_exc + IREG_SIZE_B
 };
+
+/*Beige: codegen_reg.c addresses ST(i), its tag and its MMX view by
+  'ir_reg.reg & 7'; an IR register inserted before them shifts every compiled
+  x87 access by one slot (the ArcaOS 5.0 installer's text came out empty)*/
+#ifndef __cplusplus
+_Static_assert(((IREG_ST0 & 7) == 0) && ((IREG_tag0 & 7) == 0) && ((IREG_ST0_i64 & 7) == 0),
+               "IREG_ST0, IREG_tag0 and IREG_ST0_i64 must start at a multiple of 8");
+#endif
 
 #define IREG_8(reg)                (((reg) &4) ? (((reg) &3) + IREG_AH) : ((reg) + IREG_AL))
 #define IREG_16(reg)               ((reg) + IREG_AX)
