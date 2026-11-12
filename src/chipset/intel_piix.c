@@ -1316,7 +1316,8 @@ piix_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0x04:
                 fregs[0x04] = (val & 0x01);
                 smbus_update_io_mapping(dev);
-                apm_set_do_smi(dev->acpi->apm, !!(fregs[0x5b] & 0x02) && !!(val & 0x01));
+                /* Beige: IOSE gates only the SMBus I/O space (82371EB 7.3.2, "independent of"
+                   PMIOSE); APMC's SMI# needs only APMC_EN (DEVACTB bit 25, 4.2.6.1). */
                 break;
             case 0x07:
                 if (val & 0x08)
@@ -1421,7 +1422,7 @@ piix_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 break;
             case 0x5b:
                 fregs[addr] = val & 0x03;
-                apm_set_do_smi(dev->acpi->apm, !!(val & 0x02) && !!(fregs[0x04] & 0x01));
+                apm_set_do_smi(dev->acpi->apm, !!(val & 0x02));
                 break;
             case 0x63:
                 fregs[addr] = val & 0xf7;
