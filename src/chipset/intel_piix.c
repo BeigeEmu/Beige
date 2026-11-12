@@ -88,7 +88,46 @@ typedef struct _piix_ {
     piix_io_trap_t mem_traps[4]; /* Beige: device 11 A/B segments and LFB, devices 12 and 13 */
     port_92_t     *port_92;
     pc_timer_t     fast_off_timer;
+    void          *irq9out_ioapic; /* Beige: the I/O APIC input IRQ9OUT# is wired to, if any */
+    uint8_t        irq9out_pin;
+    uint8_t        sci_level;      /* the SCI as the PM function last drove it */
 } piix_t;
+
+/* Beige: IRQ9OUT# (PIIX4/4E). With the APIC chip select on (XBCS bit 8)
+   the PIIX4 drives the SCI out on IRQ9OUT#, level-triggered, for an
+   external I/O APIC (82371EB datasheet, IRQ9OUT# pin description and
+   table 3: "used for IRQ9 output in APIC mode"); with it off the pin is
+   GPO29. The board wires it to an input of its own: the ASUS P2B-D/DS to
+   INTIN20 (their BIOSes' MADT: ISA IRQ 9 -> GSI 20, level). Driven as a
+   level source of that input, the polarity the OS programs for it. */
+static void
+piix_irq9out_update(piix_t *dev)
+{
+    if (dev->irq9out_ioapic == NULL)
+        return;
+    ioapic_chip_irq(dev->irq9out_ioapic, dev->irq9out_pin, dev->sci_level && (dev->regs[0][0x4f] & 0x01));
+}
+
+static void
+piix_acpi_sci(void *priv, int set)
+{
+    piix_t *dev = (piix_t *) priv;
+
+    dev->sci_level = !!set;
+    piix_irq9out_update(dev);
+}
+
+void
+piix4_set_irq9out(void *priv, void *ioapic, uint8_t pin)
+{
+    piix_t *dev = (piix_t *) priv;
+
+    if ((dev == NULL) || (dev->type < 4) || (dev->acpi == NULL))
+        return;
+    dev->irq9out_ioapic = ioapic;
+    dev->irq9out_pin    = pin;
+    acpi_set_sci_hook(dev->acpi, piix_acpi_sci, dev);
+}
 
 #ifdef ENABLE_PIIX_LOG
 int piix_do_log = ENABLE_PIIX_LOG;
@@ -743,6 +782,7 @@ piix_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                     fregs[0x4f] = val & 0x07;
                 else if (dev->type == 3)
                     fregs[0x4f] = val & 0x01;
+                piix_irq9out_update(dev);
                 break;
             case 0x60:
             case 0x61:

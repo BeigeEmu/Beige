@@ -4075,7 +4075,7 @@ machine_at_p2bd_common_init(int scsi)
         pci_register_slot(0x06, PCI_CARD_SCSI,        4, 1, 2, 3); /* AIC-7890AB, not yet emulated */
 
     device_add(&i440bx_device);
-    device_add(&piix4e_device);
+    void *piix4e = device_add(&piix4e_device);
     device_add_params(&w83977_device, (void *) (W83977EF | W83977_AMI | W83977_NO_NVR));
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 256);
@@ -4089,6 +4089,8 @@ machine_at_p2bd_common_init(int scsi)
         void *ioapic = device_add_params(&ioapic_validated_up_device, (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT));
 
         ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+        /* IRQ9OUT# (the SCI in APIC mode) on INTIN20, as the BIOS's MADT says. */
+        piix4_set_irq9out(piix4e, ioapic, 20);
     }
     device_add(&lm78_device); /* fans: Chassis, CPU, Power; temperatures: MB, CPU */
 }
