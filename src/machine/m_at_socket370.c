@@ -1340,3 +1340,805 @@ machine_at_6a815epq_init(const machine_t *model)
 
     return ret;
 }
+
+/* Beige: dual-processor boards (2026-11-12). */
+
+/* Beige: ABIT's SoftMenu. After setting the CPU clock the BIOS writes to
+   I/O port 0D90h and waits in a JMP $ for the board to reset it (the same
+   code is in the BE6-II, BP6 and VP6 boot blocks): taken as a hard reset,
+   through the chipset's reset control. The register keeps what was
+   written across that reset, and the boot block reads it back (the VP6's
+   bits 3-0) to see the setting took. */
+static uint8_t abit_softmenu_latch = 0xff;
+
+static uint8_t
+abit_softmenu_read(uint16_t port, void *priv)
+{
+    (void) priv;
+
+    return (port == 0x0d90) ? abit_softmenu_latch : 0xff;
+}
+
+static void
+abit_softmenu_reset_write(uint16_t port, uint8_t val, void *priv)
+{
+    (void) priv;
+
+    if (port == 0x0d90) {
+        pclog("ABIT SoftMenu: reset (port 0D90h = %02X)\n", val);
+        abit_softmenu_latch = val;
+        pci_write(0xcf9, 0x06, NULL);
+    }
+}
+
+static void
+abit_softmenu_reset_init(void)
+{
+    abit_softmenu_latch = 0xff;
+    io_sethandler(0x0d90, 0x0002, abit_softmenu_read, NULL, NULL, abit_softmenu_reset_write, NULL, NULL, NULL);
+}
+
+static const device_config_t bp6_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "bp6_ru",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision LP",
+                .internal_name = "bp6_lp",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/bp6/BP6_LP.BIN", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision NJ",
+                .internal_name = "bp6_nj",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/bp6/BP6_NJ.BIN", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision QQ",
+                .internal_name = "bp6_qq",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/bp6/BP6_QQ.BIN", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision RU beta 00",
+                .internal_name = "bp6_ru_b00",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/bp6/bp6-bios-125-bp6ru125.bin", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision RU",
+                .internal_name = "bp6_ru",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/bp6/BP6_RU.BIN", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v4.51PG - Revision RU (no HPT366 BIOS)",
+                .internal_name = "bp6_ru_nohpt",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/bp6/BP6_RU_NOHPT.bin", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    {
+        .name           = "disable_apic",
+        .description    = "Disable APIC",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t bp6_device = {
+    .name          = "ABIT BP6",
+    .internal_name = "bp6",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = bp6_config
+};
+
+/* The ABIT BP6: 440BX, PIIX4E, an 82093AA I/O APIC, two Socket 370s, a
+   Winbond W83977 Super I/O, a W83782D and an onboard HPT366. PCI devices
+   from the BIOS's $PIR table (RU). */
+int
+machine_at_bp6_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+    abit_softmenu_reset_init();
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x07, PCI_CARD_SOUTHBRIDGE, 1, 2, 3, 4);
+    pci_register_slot(0x0F, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x0D, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x13, PCI_CARD_NORMAL,      3, 4, 1, 2); /* the BIOS's $PIR has INTB on PIRQC, a typo */
+    pci_register_slot(0x09, PCI_CARD_NORMAL,      4, 1, 2, 3);
+    pci_register_slot(0x11, PCI_CARD_NORMAL,      4, 1, 2, 3);
+    pci_register_slot(0x0B, PCI_CARD_IDE,         3, 4, 1, 2); /* HPT366 */
+    pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 3, 4);
+
+    device_add(&i440bx_device);
+    device_add(&piix4e_device);
+    device_add_params(&w83977_device, (void *) (W83977EF | W83977_AMI | W83977_NO_NVR));
+    device_add(machine_get_ide_device(machine));
+    device_add(&sst_flash_39sf020_device);
+    spd_register(SPD_TYPE_SDRAM, 0x7, 256);
+    {
+        /* The board's 82093AA I/O APIC, with the ISA IRQs on their own
+           inputs and PIRQA-D on INTIN16-19. An Award BIOS: its MP table is built by its last POST code, FFh. */
+        static const ioapic_legacy_irq_routing_t irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_82093AA
+        };
+        void *ioapic = device_add_params(&ioapic_validated_up_device, (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT));
+
+        ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+    }
+    device_add(&w83782d_device); /* fans: FAN1, FAN2; temperatures: CPU1, CPU2, System */
+
+    return ret;
+}
+
+static const device_config_t vp6_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "vp6_yt",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 907C (beta)",
+                .internal_name = "vp6_907c",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/vp6/vp6-vp8-907c.bin", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision UR",
+                .internal_name = "vp6_ur",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/vp6/VP6_UR.BIN", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision WK",
+                .internal_name = "vp6_wk",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/vp6/VP6_WK.BIN", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision YT beta 01",
+                .internal_name = "vp6_yt_b01",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/vp6/vp6_yt.B01", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision YT beta 04",
+                .internal_name = "vp6_yt_b04",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/vp6/vp6_yt.b04", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision YT",
+                .internal_name = "vp6_yt",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/vp6/vp6_yt.bin", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision DR",
+                .internal_name = "vp6_dr",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/vp6/vp6_dr.bin", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    {
+        .name           = "disable_apic",
+        .description    = "Disable APIC",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t vp6_device = {
+    .name          = "ABIT VP6",
+    .internal_name = "vp6",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = vp6_config
+};
+
+/* The ABIT VP6: VT82C694X, VT82C686B with its internal I/O APIC, two
+   Socket 370s, and an HPT370 at device 0Eh (not yet emulated). PCI
+   devices from the BIOS's $PIR table (YT). */
+int
+machine_at_vp6_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+    void       *pipc;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+    abit_softmenu_reset_init();
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x07, PCI_CARD_SOUTHBRIDGE, 1, 2, 3, 4);
+    pci_register_slot(0x09, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x0A, PCI_CARD_NORMAL,      2, 4, 3, 1);
+    pci_register_slot(0x0B, PCI_CARD_NORMAL,      2, 1, 4, 3);
+    pci_register_slot(0x0C, PCI_CARD_NORMAL,      4, 1, 2, 3);
+    pci_register_slot(0x0D, PCI_CARD_NORMAL,      3, 4, 1, 2);
+    pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 3, 4);
+
+    device_add(&via_apro133a_device);
+    pipc = device_add(&via_vt82c686b_device); /* fans: CPU1, CPU2; temperatures: CPU1, CPU2 */
+    device_add(&sst_flash_39sf020_device);
+    spd_register(SPD_TYPE_SDRAM, 0xF, 1024);
+    {
+        /* The VT82C686's internal I/O APIC (its CG silicon on the 686A). */
+        static const ioapic_legacy_irq_routing_t irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_82093AA
+        };
+        void *ioapic = device_add_params(&ioapic_validated_up_device,
+                                         (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT | IOAPIC_VARIANT_VIA));
+
+        ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+        via_pipc_set_ioapic(pipc, ioapic);
+    }
+
+    return ret;
+}
+
+static const device_config_t cuv4xd_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "cuv4xd_1016",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1004",
+                .internal_name = "cuv4xd_1004",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/cuv4xd/cuvd1004.awd", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1007",
+                .internal_name = "cuv4xd_1007",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/cuv4xd/CUVD1007.AWD", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1010",
+                .internal_name = "cuv4xd_1010",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/cuv4xd/cuvd1010.awd", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1014",
+                .internal_name = "cuv4xd_1014",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/cuv4xd/CUVD1014.AWD", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1015.001 (beta)",
+                .internal_name = "cuv4xd_1015b",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/cuv4xd/1015D.001", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1016",
+                .internal_name = "cuv4xd_1016",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/cuv4xd/CUVD1016.AWD", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1016.001 (beta)",
+                .internal_name = "cuv4xd_1016b",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/cuv4xd/1016D.001", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    {
+        .name           = "disable_apic",
+        .description    = "Disable APIC",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t cuv4xd_device = {
+    .name          = "ASUS CUV4X-D",
+    .internal_name = "cuv4xd",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = cuv4xd_config
+};
+
+/* The ASUS CUV4X-D: VT82C694XDP, VT82C686B with its internal I/O APIC,
+   two Socket 370s and an AS99127F. PCI devices from the BIOS's $PIR table
+   (1016.001). */
+int
+machine_at_cuv4xd_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+    void       *pipc;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x04, PCI_CARD_SOUTHBRIDGE, 4, 1, 2, 3);
+    pci_register_slot(0x0C, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x0B, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x0A, PCI_CARD_NORMAL,      3, 4, 1, 2);
+    pci_register_slot(0x09, PCI_CARD_NORMAL,      4, 1, 2, 3);
+    pci_register_slot(0x0D, PCI_CARD_NORMAL,      4, 1, 2, 3);
+    pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 3, 4);
+
+    device_add(&via_apro133a_device);
+    pipc = device_add(&via_vt82c686b_device);
+    device_add(ics9xxx_get(ICS9250_18));
+    device_add(&sst_flash_39sf020_device);
+    spd_register(SPD_TYPE_SDRAM, 0xF, 1024);
+    {
+        /* The VT82C686's internal I/O APIC (its CG silicon on the 686A). */
+        static const ioapic_legacy_irq_routing_t irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_82093AA
+        };
+        void *ioapic = device_add_params(&ioapic_validated_up_device,
+                                         (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT | IOAPIC_VARIANT_VIA));
+
+        ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+        via_pipc_set_ioapic(pipc, ioapic);
+    }
+    device_add(&as99127f_device); /* fans: CPU1, CPU2, Chassis, Power; temperatures: MB, CPU1, CPU2 */
+
+    return ret;
+}
+
+static const device_config_t ms6321_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "ms6321_520",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1.0 (board 1.x, VT82C686A)",
+                .internal_name = "ms6321_100",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.100", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1.1 (board 1.x, VT82C686A)",
+                .internal_name = "ms6321_110",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.110", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1.3 (board 1.x, VT82C686A)",
+                .internal_name = "ms6321_130",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.130", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1.4 (board 1.x, VT82C686A)",
+                .internal_name = "ms6321_140",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.140", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1.5 (board 1.x, VT82C686A)",
+                .internal_name = "ms6321_150",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.150", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1.6 (board 1.x, VT82C686A)",
+                .internal_name = "ms6321_160",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.160", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1.7 (board 1.x, VT82C686A)",
+                .internal_name = "ms6321_170",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.170", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1.8 (board 1.x, VT82C686A)",
+                .internal_name = "ms6321_180",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.180", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 1.9 (board 1.x, VT82C686A)",
+                .internal_name = "ms6321_190",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.190", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 3.0 (AR/AIR, VT82C686A)",
+                .internal_name = "ms6321_300",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/w6321vms.300", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 3.1 (AR/AIR, VT82C686A)",
+                .internal_name = "ms6321_310",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.310", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 3.2 (AR/AIR, VT82C686A)",
+                .internal_name = "ms6321_320",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.320", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 3.3 (AR/AIR, VT82C686A)",
+                .internal_name = "ms6321_330",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.330", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 3.4 (AR/AIR, VT82C686A)",
+                .internal_name = "ms6321_340",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.340", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 3.5 (AR/AIR, VT82C686A)",
+                .internal_name = "ms6321_350",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.350", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 3.6 (AR/AIR, VT82C686A)",
+                .internal_name = "ms6321_360",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.360", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 3.7 (AR/AIR, VT82C686A)",
+                .internal_name = "ms6321_370",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.370", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 5.0 (board 2.x, VT82C686B)",
+                .internal_name = "ms6321_500",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.500", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 5.1 (board 2.x, VT82C686B)",
+                .internal_name = "ms6321_510",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.510", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision 5.2 (board 2.x, VT82C686B)",
+                .internal_name = "ms6321_520",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/ms6321/W6321VMS.520", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    {
+        .name           = "disable_apic",
+        .description    = "Disable APIC",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t ms6321_device = {
+    .name          = "MSI MS-6321 (694D Pro)",
+    .internal_name = "ms6321",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = ms6321_config
+};
+
+/* The MSI MS-6321 (694D Pro): VT82C694X, a VT82C686A (board 1.x and the
+   AR/AIR BIOS line) or VT82C686B (board 2.x, BIOS 5.x) with its internal
+   I/O APIC, two Socket 370s. The optional Promise PDC20265R and 1394
+   controllers (devices 0Ch and 0Dh) are not emulated. PCI devices from the
+   BIOS's $PIR table (5.2). */
+int
+machine_at_ms6321_init(const machine_t *model)
+{
+    int         ret = 0;
+    const char *fn;
+    const char *bios;
+    void       *pipc;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    bios = device_get_config_bios("bios");
+    fn   = device_get_bios_file(machine_get_device(machine), bios, 0);
+    ret  = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x07, PCI_CARD_SOUTHBRIDGE, 1, 2, 3, 4);
+    pci_register_slot(0x12, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x0E, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x0F, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x10, PCI_CARD_NORMAL,      3, 4, 1, 2);
+    pci_register_slot(0x11, PCI_CARD_NORMAL,      4, 1, 2, 3);
+    pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 3, 4);
+
+    device_add(&via_apro133a_device);
+    if (!strncmp(bios, "ms6321_5", 8))
+        pipc = device_add(&via_vt82c686b_device);
+    else
+        pipc = device_add(&via_vt82c686a_device);
+    device_add(&sst_flash_39sf020_device);
+    spd_register(SPD_TYPE_SDRAM, 0xF, 1024);
+    {
+        /* The VT82C686's internal I/O APIC (its CG silicon on the 686A). */
+        static const ioapic_legacy_irq_routing_t irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_82093AA
+        };
+        void *ioapic = device_add_params(&ioapic_validated_up_device,
+                                         (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT | IOAPIC_VARIANT_VIA));
+
+        ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+        via_pipc_set_ioapic(pipc, ioapic);
+    }
+
+    return ret;
+}
