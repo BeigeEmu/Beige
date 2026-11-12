@@ -63,6 +63,15 @@ struct apic_platform_t {
     uint8_t        mp_gone_fps[16];
     uint8_t        mp_gone_pcmp[4];
     uint32_t       mp_gone_gen;
+    /* Beige: the ACPI tables' MADT (apic_platform_acpi_post()). Whether
+       they have been seen to and how often they were looked for since the
+       last reset; and where the MADT was put, which a rebuilt set of tables
+       gets again (kept over resets: shadow RAM keeps it too). */
+    uint8_t  acpi_done;
+    uint32_t acpi_triggers;
+    uint32_t acpi_scans;
+    uint32_t acpi_madt;
+    uint32_t acpi_madt_room;
 };
 
 typedef struct apic_platform_mp_range_t {
@@ -837,6 +846,10 @@ apic_platform_mp_forget(apic_platform_t *platform)
     platform->mp_seen_pcmp_ptr = NULL;
     platform->mp_gone_fps_ptr  = NULL;
     platform->mp_gone_pcmp_ptr = NULL;
+    /* Tables rebuilt after a reset are seen to afresh. */
+    platform->acpi_done        = 0;
+    platform->acpi_triggers    = 0;
+    platform->acpi_scans       = 0;
 }
 
 /* The floating pointer at fps is not there, or (pcmp_ptr) points at no
@@ -1092,6 +1105,485 @@ apic_platform_mp_lab_add_cpus(uint32_t fps, uint32_t pcmp)
     always_log("IOAPIC: BEIGE_SMP_ANY_MACHINE: %i processor entr%s added to PCMP [%08x]%s (local APIC IDs %u-%u)\n",
                need, (need == 1) ? "y" : "ies", dst, (dst != pcmp) ? ", moved there" : "", top_id + 1, top_id + need);
     return dst;
+}
+
+/* Beige: the ACPI tables' MADT.
+
+   A BIOS of 1998-99 may build ACPI tables (RSDT, FADT, DSDT) for a board
+   that takes two processors and still give no Multiple APIC Description
+   Table: the S2DGE's AMIBIOS 1.0 with "ACPI Aware O/S" on lists FACP alone.
+   An operating system in ACPI mode finds processors and I/O APICs only
+   there (ACPI 1.0 5.2.8; ArcaOS's ACPI.PSD, Linux's "No APIC-table,
+   disabling MPS"), so such a board ran one processor. With two or more,
+   once the BIOS's MP table and ACPI tables are there, a MADT is made from
+   the MP table -- its processor entries (as fixed above), I/O APICs, ISA
+   interrupt assignments that are not identity as source overrides, the
+   SCI as level-triggered, active high (the PIIX4 drives IRQ 9 high: 7.2.7),
+   NMI inputs -- put in unused shadow RAM in E0000h-FFFFFh as the lab table
+   is, and added to the RSDT (in place, or in a moved copy with the RSDP
+   following). Processor objects of the DSDT that share one processor ID
+   (that BIOS gives CPU0 and CPU1 both 1) are renumbered, so that each MADT
+   entry names one. A table set that has a MADT is left alone. */
+
+#define ACPI_SIG(a, b, c, d) ((uint32_t) (a) | ((uint32_t) (b) << 8) | ((uint32_t) (c) << 16) | ((uint32_t) (d) << 24))
+#define ACPI_MADT_MAX     1024
+#define ACPI_MAX_PROC_OBJ 16
+
+static void
+apic_platform_acpi_w32(uint32_t addr, uint32_t val)
+{
+    for (int i = 0; i < 4; i++)
+        *apic_platform_mp_at(addr + i) = (uint8_t) (val >> (8 * i));
+}
+
+/* A table header at addr with signature sig (0: any), length at least
+   min_len, and bytes summing to zero; its length, else 0. */
+static uint32_t
+apic_platform_acpi_table(uint32_t addr, uint32_t sig, uint32_t min_len)
+{
+    uint32_t len;
+
+    if ((addr < 0x1000) || (addr > 0xffffff00))
+        return 0;
+    if (sig && (mem_readl_phys(addr) != sig))
+        return 0;
+    len = mem_readl_phys(addr + 4);
+    if ((len < min_len) || (len > 0x100000) || (((uint64_t) addr + len) > 0x100000000ULL))
+        return 0;
+    if (apic_platform_mp_checksum(addr, len) != 0)
+        return 0;
+    return len;
+}
+
+/* The RSDP: "RSD PTR " on a 16-byte boundary in the EBDA's first kilobyte
+   or in E0000h-FFFFFh, its first 20 bytes summing to zero (ACPI 1.0
+   5.2.4.1). */
+static uint32_t
+apic_platform_acpi_find_rsdp(void)
+{
+    const uint32_t ebda   = ((uint32_t) mem_readw_phys(APIC_MP_BDA_EBDA_SEG)) << 4;
+    const uint32_t base[2] = { ebda, 0xe0000 };
+    const uint32_t len[2]  = { 1024, 0x20000 };
+
+    for (int r = 0; r < 2; r++) {
+        if ((r == 0) && ((ebda < 0x400) || (ebda >= 0xa0000)))
+            continue;
+        for (uint32_t a = base[r]; a < (base[r] + len[r]); a += 16) {
+            if ((mem_readl_phys(a) == ACPI_SIG('R', 'S', 'D', ' ')) &&
+                (mem_readl_phys(a + 4) == ACPI_SIG('P', 'T', 'R', ' ')) &&
+                (apic_platform_mp_checksum(a, 20) == 0))
+                return a;
+        }
+    }
+    return 0;
+}
+
+/* Where an ACPI Processor object's ID byte is in the DSDT: a ProcessorOp
+   (5Bh 83h), its PkgLength, a NameString (root and parent prefixes, then
+   one name, or a dual- or multi-name path), ProcID, a dword PblkAddr and a
+   PblkLen of 0 or 6 (ACPI 1.0 16.2.3, 16.2.5.2). Returns the offsets of up
+   to max ID bytes in their order. */
+static int
+apic_platform_acpi_proc_objects(uint32_t dsdt, uint32_t len, uint32_t *ids, int max)
+{
+    int n = 0;
+
+    for (uint32_t o = 36; ((o + 13) < len) && (n < max); o++) {
+        uint32_t p;
+        uint8_t  lead;
+        uint32_t names;
+
+        if ((mem_readb_phys(dsdt + o) != 0x5b) || (mem_readb_phys(dsdt + o + 1) != 0x83))
+            continue;
+        p    = o + 2;
+        lead = mem_readb_phys(dsdt + p);
+        p += 1 + (lead >> 6); /* PkgLength's following bytes */
+        while ((p < len) && ((mem_readb_phys(dsdt + p) == '\\') || (mem_readb_phys(dsdt + p) == '^')))
+            p++;
+        if (mem_readb_phys(dsdt + p) == 0x2e) {
+            names = 2;
+            p++;
+        } else if (mem_readb_phys(dsdt + p) == 0x2f) {
+            names = mem_readb_phys(dsdt + p + 1);
+            p += 2;
+        } else
+            names = 1;
+        if (!names || ((p + (names * 4) + 6) > len))
+            continue;
+        {
+            int good = 1;
+
+            for (uint32_t i = 0; good && (i < (names * 4)); i++) {
+                const uint8_t c = mem_readb_phys(dsdt + p + i);
+
+                good = ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')) || (c == '_');
+            }
+            if (!good)
+                continue;
+        }
+        p += names * 4;
+        if ((mem_readb_phys(dsdt + p + 5) != 0) && (mem_readb_phys(dsdt + p + 5) != 6))
+            continue;
+        ids[n++] = p;
+        o        = p;
+    }
+    return n;
+}
+
+/* Unused shadow RAM in E0000h-FFFFFh for len bytes (FFh, the image's padding,
+   before 00h), as the lab MP table takes; 0 if there is none. */
+static uint32_t
+apic_platform_acpi_room(uint32_t len)
+{
+    for (int pass = 0; pass < 2; pass++) {
+        for (uint32_t a = 0xe0000; (a + len) <= 0x100000; a += 16) {
+            if ((mem_readb_phys(a) == (pass ? 0x00 : 0xff)) && apic_platform_mp_writable(a, len) &&
+                apic_platform_mp_lab_free(a, len))
+                return a;
+        }
+    }
+    return 0;
+}
+
+static int
+apic_platform_acpi_add_madt(apic_platform_t *platform, uint32_t rsdp)
+{
+    const uint32_t rsdt     = mem_readl_phys(rsdp + 16);
+    const uint32_t rsdt_len = apic_platform_acpi_table(rsdt, ACPI_SIG('R', 'S', 'D', 'T'), 36);
+    const uint32_t fps      = platform->mp_fps;
+    uint32_t       pcmp;
+    uint32_t       facp     = 0;
+    uint32_t       dsdt     = 0;
+    uint32_t       dsdt_len = 0;
+    uint16_t       sci      = 0xffff;
+    uint8_t        madt[ACPI_MADT_MAX];
+    uint32_t       m;
+    uint8_t        proc_id[CPU_SMP_MAX + 2];
+    uint8_t        proc_apic[CPU_SMP_MAX + 2];
+    int            nproc   = 0;
+    int            sci_iso = 0;
+    uint32_t       obj[ACPI_MAX_PROC_OBJ];
+    int            nobj    = 0;
+    uint32_t       dst;
+    uint32_t       new_rsdt;
+
+    if (!rsdt_len)
+        return 0; /* not built yet, or not whole */
+    /* (An ACPI 2.0 BIOS, with an XSDT, gives its own MADT: only the RSDT is
+       looked at.) */
+    for (uint32_t i = 36; (i + 4) <= rsdt_len; i += 4) {
+        const uint32_t t = mem_readl_phys(rsdt + i);
+
+        if (mem_readl_phys(t) == ACPI_SIG('A', 'P', 'I', 'C')) {
+            if (t != platform->acpi_madt)
+                always_log("ACPI: the BIOS's tables have a MADT (APIC at %08x): left as they are\n", t);
+            return 1;
+        }
+        if (apic_platform_acpi_table(t, ACPI_SIG('F', 'A', 'C', 'P'), 116))
+            facp = t;
+    }
+    if (!facp)
+        return 0;
+    sci      = mem_readw_phys(facp + 46);
+    dsdt     = mem_readl_phys(facp + 40);
+    dsdt_len = apic_platform_acpi_table(dsdt, ACPI_SIG('D', 'S', 'D', 'T'), 36);
+    if (!dsdt_len)
+        return 0;
+
+    if (!fps || !(pcmp = mem_readl_phys(fps + 4)) || !apic_platform_mp_pcmp_present(pcmp))
+        return 1; /* a default configuration, or no table: nothing to make it from */
+
+    /* The DSDT's Processor objects; IDs used twice made unique. */
+    nobj = apic_platform_acpi_proc_objects(dsdt, dsdt_len, obj, ACPI_MAX_PROC_OBJ);
+    if (nobj > 1) {
+        uint8_t used[256] = { 0 };
+        int     changed   = 0;
+        uint8_t next      = 0;
+
+        for (int i = 0; i < nobj; i++)
+            if (mem_readb_phys(dsdt + obj[i]) >= next)
+                next = mem_readb_phys(dsdt + obj[i]) + 1;
+        for (int i = 0; i < nobj; i++) {
+            const uint8_t id = mem_readb_phys(dsdt + obj[i]);
+
+            if (used[id] && apic_platform_mp_writable(dsdt + obj[i], 1)) {
+                *apic_platform_mp_at(dsdt + obj[i]) = next;
+                always_log("ACPI: DSDT Processor object %i had ID %u, used before: now %u\n", i, id, next);
+                used[next++] = 1;
+                changed      = 1;
+            } else
+                used[id] = 1;
+        }
+        if (changed) {
+            *apic_platform_mp_at(dsdt + 9) = 0x00;
+            *apic_platform_mp_at(dsdt + 9) = (uint8_t) (0x00 - apic_platform_mp_checksum(dsdt, dsdt_len));
+        }
+    }
+
+    /* The MP table's processors, the boot processor first. */
+    {
+        const uint16_t count = mem_readw_phys(pcmp + 34);
+
+        for (int bsp_pass = 1; bsp_pass >= 0; bsp_pass--) {
+            uint32_t e = pcmp + 44;
+
+            for (uint16_t i = 0; i < count; i++) {
+                const uint8_t t = mem_readb_phys(e);
+
+                if (t == 0) {
+                    const uint8_t flags = mem_readb_phys(e + 3);
+
+                    if ((flags & 1) && (!!(flags & 2) == bsp_pass) && (nproc < CPU_SMP_MAX)) {
+                        proc_apic[nproc] = mem_readb_phys(e + 1);
+                        proc_id[nproc]   = (nproc < nobj) ? mem_readb_phys(dsdt + obj[nproc]) :
+                                           (uint8_t) (((nobj > 0) ? mem_readb_phys(dsdt + obj[nobj - 1]) : 0) + 1 + nproc - nobj);
+                        nproc++;
+                    }
+                    e += 20;
+                } else if (t <= 4)
+                    e += 8;
+                else
+                    break;
+            }
+        }
+    }
+    if (nproc < 2)
+        return 1;
+
+    /* The MADT (ACPI 1.0 5.2.8): header, local APIC address, PCAT_COMPAT. */
+    memset(madt, 0, sizeof(madt));
+    memcpy(madt, "APIC", 4);
+    madt[8] = 1;
+    for (int i = 0; i < 6; i++)
+        madt[10 + i] = mem_readb_phys(rsdt + 10 + i);
+    memcpy(madt + 16, "BEIGEMAD", 8);
+    madt[24] = 1;
+    memcpy(madt + 28, "BEIG", 4);
+    madt[32] = 1;
+    {
+        const uint32_t lapic = mem_readl_phys(pcmp + 36);
+
+        for (int i = 0; i < 4; i++)
+            madt[36 + i] = (uint8_t) (lapic >> (8 * i));
+    }
+    madt[40] = 1;
+    m        = 44;
+    for (int i = 0; i < nproc; i++) {
+        madt[m]     = 0;
+        madt[m + 1] = 8;
+        madt[m + 2] = proc_id[i];
+        madt[m + 3] = proc_apic[i];
+        madt[m + 4] = 1; /* enabled */
+        m += 8;
+    }
+
+    {
+        const uint16_t count = mem_readw_phys(pcmp + 34);
+        uint8_t        isa_bus[256] = { 0 };
+        uint8_t        ioapic_ids[8];
+        uint32_t       ioapic_gsi[8];
+        int            nioapic = 0;
+        uint32_t       gsi     = 0;
+        uint8_t        iso_done[16] = { 0 };
+        uint32_t       e;
+
+        /* Buses named ISA or EISA; I/O APICs, each after the last one's
+           24 inputs (16 for the ESC's). */
+        e = pcmp + 44;
+        for (uint16_t i = 0; i < count; i++) {
+            const uint8_t t = mem_readb_phys(e);
+
+            if (t == 1) {
+                char name[7];
+
+                for (int k = 0; k < 6; k++)
+                    name[k] = (char) mem_readb_phys(e + 2 + k);
+                name[6] = 0;
+                if (!strncmp(name, "ISA", 3) || !strncmp(name, "EISA", 4))
+                    isa_bus[mem_readb_phys(e + 1)] = 1;
+            } else if ((t == 2) && (mem_readb_phys(e + 3) & 1) && (nioapic < 8) && ((m + 12) <= ACPI_MADT_MAX)) {
+                const uint32_t addr = mem_readl_phys(e + 4);
+
+                ioapic_ids[nioapic] = mem_readb_phys(e + 1);
+                ioapic_gsi[nioapic] = gsi;
+                madt[m]             = 1;
+                madt[m + 1]         = 12;
+                madt[m + 2]         = ioapic_ids[nioapic];
+                for (int k = 0; k < 4; k++) {
+                    madt[m + 4 + k] = (uint8_t) (addr >> (8 * k));
+                    madt[m + 8 + k] = (uint8_t) (gsi >> (8 * k));
+                }
+                gsi += ((mem_readb_phys(e + 2) == 0x13) || (mem_readb_phys(e + 2) < 0x11)) ? 16 : 24;
+                nioapic++;
+                m += 12;
+            }
+            e += t ? 8 : 20;
+        }
+
+        /* ISA interrupts: overrides for those not wired to the input of
+           their number with the bus's polarity and trigger; NMI inputs. */
+        e = pcmp + 44;
+        for (uint16_t i = 0; i < count; i++) {
+            const uint8_t t = mem_readb_phys(e);
+
+            if ((t == 3) && ((m + 10) <= ACPI_MADT_MAX)) {
+                const uint8_t  type  = mem_readb_phys(e + 1);
+                uint16_t       flags = mem_readw_phys(e + 2);
+                const uint8_t  bus   = mem_readb_phys(e + 4);
+                const uint8_t  irq   = mem_readb_phys(e + 5);
+                const uint8_t  apic  = mem_readb_phys(e + 6);
+                const uint8_t  intin = mem_readb_phys(e + 7);
+                uint32_t       g     = 0xffffffff;
+
+                for (int k = 0; k < nioapic; k++)
+                    if ((ioapic_ids[k] == apic) || (apic == 0xff))
+                        g = ioapic_gsi[k] + intin;
+                if (g == 0xffffffff) {
+                    e += 8;
+                    continue;
+                }
+                if ((type == 0) && isa_bus[bus] && (irq < 16) && !iso_done[irq]) {
+                    if ((irq == sci) && (((flags >> 2) & 3) != 3))
+                        flags = 0x000d; /* the SCI: level, active high */
+                    if ((g != irq) || flags) {
+                        madt[m]     = 2;
+                        madt[m + 1] = 10;
+                        madt[m + 2] = 0; /* ISA */
+                        madt[m + 3] = irq;
+                        for (int k = 0; k < 4; k++)
+                            madt[m + 4 + k] = (uint8_t) (g >> (8 * k));
+                        madt[m + 8] = (uint8_t) flags;
+                        madt[m + 9] = (uint8_t) (flags >> 8);
+                        m += 10;
+                        if (irq == sci)
+                            sci_iso = 1;
+                    }
+                    iso_done[irq] = 1;
+                } else if (type == 1) {
+                    madt[m]     = 3;
+                    madt[m + 1] = 8;
+                    madt[m + 2] = (uint8_t) flags;
+                    madt[m + 3] = (uint8_t) (flags >> 8);
+                    for (int k = 0; k < 4; k++)
+                        madt[m + 4 + k] = (uint8_t) (g >> (8 * k));
+                    m += 8;
+                }
+            } else if ((t == 4) && (mem_readb_phys(e + 1) == 1) && ((m + 6) <= ACPI_MADT_MAX)) {
+                const uint16_t flags = mem_readw_phys(e + 2);
+                const uint8_t  dest  = mem_readb_phys(e + 6);
+                uint8_t        id    = 0xff;
+
+                for (int k = 0; k < nproc; k++)
+                    if ((dest != 0xff) && (proc_apic[k] == dest))
+                        id = proc_id[k];
+                if ((dest == 0xff) || (id != 0xff)) {
+                    madt[m]     = 4;
+                    madt[m + 1] = 6;
+                    madt[m + 2] = id;
+                    madt[m + 3] = (uint8_t) flags;
+                    madt[m + 4] = (uint8_t) (flags >> 8);
+                    madt[m + 5] = mem_readb_phys(e + 7); /* LINT# */
+                    m += 6;
+                }
+            }
+            e += t ? 8 : 20;
+        }
+        if (!sci_iso && (sci < 16) && !iso_done[sci] && nioapic && ((m + 10) <= ACPI_MADT_MAX)) {
+            madt[m]     = 2;
+            madt[m + 1] = 10;
+            madt[m + 3] = (uint8_t) sci;
+            madt[m + 4] = (uint8_t) sci;
+            madt[m + 8] = 0x0d;
+            m += 10;
+        }
+    }
+    madt[4] = (uint8_t) m;
+    madt[5] = (uint8_t) (m >> 8);
+    {
+        uint8_t sum = 0;
+
+        for (uint32_t i = 0; i < m; i++)
+            sum += madt[i];
+        madt[9] = (uint8_t) (0x00 - sum);
+    }
+
+    /* Where it goes: where the last one went, if this set's MADT was put
+       there before a reset and it fits, else unused shadow RAM. */
+    dst = 0;
+    if (platform->acpi_madt && (m <= platform->acpi_madt_room) &&
+        apic_platform_mp_writable(platform->acpi_madt, m) &&
+        (mem_readl_phys(platform->acpi_madt) == ACPI_SIG('A', 'P', 'I', 'C')))
+        dst = platform->acpi_madt;
+    if (!dst)
+        dst = apic_platform_acpi_room(m);
+    if (!dst) {
+        always_log("ACPI: no unused shadow RAM for a %u-byte MADT: the tables are left as they are\n", m);
+        return 1;
+    }
+
+    /* The RSDT gets its address: in place where the four bytes after it are
+       unused, else a copy with room, the RSDP pointing at it. */
+    new_rsdt = rsdt;
+    if (!apic_platform_mp_writable(rsdt, rsdt_len + 4) || !apic_platform_mp_lab_free(rsdt + rsdt_len, 4)) {
+        new_rsdt = apic_platform_acpi_room(rsdt_len + 4 + 16);
+        if (new_rsdt && ((new_rsdt + rsdt_len + 4 + 16) > dst) && (new_rsdt < (dst + m)))
+            new_rsdt = 0; /* the MADT's own bytes: not yet written */
+        if (!new_rsdt || !apic_platform_mp_writable(rsdp, 20)) {
+            always_log("ACPI: no room for a longer RSDT: the tables are left as they are\n");
+            return 1;
+        }
+        for (uint32_t i = 0; i < rsdt_len; i++)
+            *apic_platform_mp_at(new_rsdt + i) = mem_readb_phys(rsdt + i);
+    }
+    for (uint32_t i = 0; i < m; i++)
+        *apic_platform_mp_at(dst + i) = madt[i];
+    platform->acpi_madt      = dst;
+    platform->acpi_madt_room = (platform->acpi_madt_room > m) ? platform->acpi_madt_room : m;
+    apic_platform_acpi_w32(new_rsdt + rsdt_len, dst);
+    apic_platform_acpi_w32(new_rsdt + 4, rsdt_len + 4);
+    *apic_platform_mp_at(new_rsdt + 9) = 0x00;
+    *apic_platform_mp_at(new_rsdt + 9) = (uint8_t) (0x00 - apic_platform_mp_checksum(new_rsdt, rsdt_len + 4));
+    if (new_rsdt != rsdt) {
+        apic_platform_acpi_w32(rsdp + 16, new_rsdt);
+        *apic_platform_mp_at(rsdp + 8) = 0x00;
+        *apic_platform_mp_at(rsdp + 8) = (uint8_t) (0x00 - apic_platform_mp_checksum(rsdp, 20));
+        if (mem_readb_phys(rsdp + 15) >= 2) {
+            const uint32_t xlen = mem_readl_phys(rsdp + 20);
+
+            if ((xlen >= 36) && (xlen <= 64)) {
+                *apic_platform_mp_at(rsdp + 32) = 0x00;
+                *apic_platform_mp_at(rsdp + 32) = (uint8_t) (0x00 - apic_platform_mp_checksum(rsdp, xlen));
+            }
+        }
+    }
+    always_log("ACPI: the BIOS's tables had no MADT: one made from the MP table at %08x (%u bytes, %i processors), "
+               "RSDT %08x%s\n",
+               dst, m, nproc, new_rsdt, (new_rsdt != rsdt) ? " (moved, RSDP updated)" : "");
+    return 1;
+}
+
+/* Beige: from the I/O APIC's POST trigger, after the MP table's work: with
+   two or more processors, the ACPI tables are looked for until they have
+   been seen to -- at the 1st, 2nd, 4th, 8th... trigger after the MP table
+   was found and every 4096th, so a board without ACPI tables, whose BIOS
+   sends the trigger by the hundred thousand, pays for a few dozen searches
+   (the S2DGE's had its tables at the first). */
+void
+apic_platform_acpi_post(apic_platform_t *platform)
+{
+    uint32_t rsdp;
+
+    uint32_t n;
+
+    if ((platform == NULL) || platform->acpi_done || (cpu_smp_count < 2) || !platform->mp_fps)
+        return;
+    n = ++platform->acpi_triggers;
+    if ((n & (n - 1)) && (n & 4095))
+        return;
+    platform->acpi_scans++;
+    rsdp = apic_platform_acpi_find_rsdp();
+    if (rsdp && apic_platform_acpi_add_madt(platform, rsdp))
+        platform->acpi_done = 1;
 }
 
 int
