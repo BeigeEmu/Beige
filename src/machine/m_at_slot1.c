@@ -4323,7 +4323,7 @@ machine_at_s1832dl_init(const machine_t *model)
     pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 3, 4);
 
     device_add(&i440bx_device);
-    device_add(&piix4e_device);
+    void *piix4e = device_add(&piix4e_device);
     device_add_params(&pc87309_device, (void *) (PCX730X_AMI | PC87309_PC87309));
     device_add(&intel_flash_bxt_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 256);
@@ -4338,6 +4338,9 @@ machine_at_s1832dl_init(const machine_t *model)
         void *ioapic = device_add_params(&ioapic_validated_up_device, (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT | IOAPIC_POST_TRIGGER_AMI));
 
         ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+        /* IRQ9OUT# (the SCI in APIC mode) on INTIN20, as the BIOS's MADT says
+           (its ACPI tables are built with Power Management Mode/APM off). */
+        piix4_set_irq9out(piix4e, ioapic, 20);
     }
     device_add(&lm78_device); /* an LM79 on the board, with two LM75s */
 
@@ -4522,7 +4525,7 @@ machine_at_p6dbe_init(const machine_t *model)
     pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 0, 0);
 
     device_add(&i440bx_device);
-    device_add(&piix4e_device);
+    void *piix4e = device_add(&piix4e_device);
     device_add_params(&w83977_device, (void *) (W83977TF | W83977_AMI | W83977_NO_NVR));
     device_add(&intel_flash_bxt_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 512);
@@ -4537,6 +4540,9 @@ machine_at_p6dbe_init(const machine_t *model)
         void *ioapic = device_add_params(&ioapic_validated_up_device, (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT | IOAPIC_POST_TRIGGER_AMI));
 
         ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+        /* IRQ9OUT# (the SCI in APIC mode) on INTIN20, as the BIOS's MADT says
+           (its ACPI tables are built with Power Management Mode/APM off). */
+        piix4_set_irq9out(piix4e, ioapic, 20);
     }
     device_add(&w83781d_device); /* fans: CPU1, CPU2, Thermal Control; voltages: CPU1, CPU2 */
 
@@ -4684,7 +4690,7 @@ machine_at_p6dgu_init(const machine_t *model)
     pci_register_slot(0x06, PCI_CARD_SCSI,        1, 2, 3, 4); /* AIC-7890, not yet emulated */
 
     device_add(&i440gx_device);
-    device_add(&piix4e_device);
+    void *piix4e = device_add(&piix4e_device);
     device_add_params(&w83977_device, (void *) (W83977TF | W83977_AMI | W83977_NO_NVR));
     device_add(&intel_flash_bxt_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 512);
@@ -4699,6 +4705,9 @@ machine_at_p6dgu_init(const machine_t *model)
         void *ioapic = device_add_params(&ioapic_validated_up_device, (void *) (IOAPIC_TOPOLOGY_UP_APIC_DEFAULT | IOAPIC_POST_TRIGGER_AMI));
 
         ioapic_set_legacy_irq_routing(ioapic, &irq_routing);
+        /* IRQ9OUT# (the SCI in APIC mode) on INTIN20, as the BIOS's MADT says
+           (its ACPI tables are built with Power Management Mode/APM off). */
+        piix4_set_irq9out(piix4e, ioapic, 20);
     }
     device_add(&w83781d_device); /* fans: CPU1, CPU2, Thermal Control; voltages: CPU1, CPU2 */
 
