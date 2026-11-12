@@ -772,9 +772,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   DEVCTL bit 25), but leave EOS clear after POST's BSP SMBASE-relocation SMI (an APMC one) and never set it
   again, so every later SMI is held (2.x sets EOS again on the first INT 15h call): no ACPI mode on F-series.
   1.04/1.07 have no ACPI. The CUV4X-D's BIOS checks VCORE2 (AS99127F in1) against CPU2's VID on the 686B's
-  GPI16-20 (`machine_acpi.c`). The VP6's SoftMenu defaults to 333(66) and, after its 0D90h clock reset, finds
-  the CPU still at its configured speed ("CPU is unworkable or has been changed"): Beige's clock does not
-  follow 0D90h; choosing the CPU's speed in SoftMenu once clears it.
+  GPI16-20 (`machine_acpi.c`). The VP6's processor clock follows SoftMenu: 0D90h is only the multiplier pins'
+  code (ignored by Socket 370 parts); the bus clock is its SMBus clock generator's (`ICS9xxx_ABIT_VP6`: the
+  ICS9250-18's FS table -- the manual's 16 external clocks -- in an 8-byte part), whose `ics9xxx_set_bus_hook()`
+  switches to the family's entry at the new clock and the same multiplier with `cpu_speed_switch()` (speed
+  state only; `cpu_dynamic_switch()`'s `cpu_set()` resets the APICs and hung POST). No entry (e.g. 66 MHz for a
+  6x part): the speed stays and the BIOS reports "CPU is unworkable or has been changed", as a real board
+  after a CMOS clear (SoftMenu defaults to 333(66)).
 - Two processors (2026-11-04, `src/cpu/cpu_smp.c`): boards with `MACHINE_DUAL` (the P/I-P65UP5 with
   each CPU card, Dual Fortress, S2DGE, 54TDP, P54NP4D, AIR P6KDI, D823, TD-3) run two Intel P54C/P55C/P6 processors with `[Machine]
   cpu_count = 2` (Settings > Machine > Processors; recompiler on). Both run in turns on the emulation
