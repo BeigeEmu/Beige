@@ -777,8 +777,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the MADT. ACPI is a setup choice on the AMI boards (P6DBE/P6DGU: Power Management Mode Disabled -- the
   manual's "APM mode must be disabled" -- with Chipset > ACPI Control Register Enabled; Tiger 100: Power
   Management > ACPI Aware O/S Yes, plus the same chipset item) and on the BP6 (Power Management > ACPI
-  function); their default CMOS builds no tables. The BP6 shows "CPU is unworkable or has been changed"
-  (F1) after a setup save, as the VP6 did before its clock follow. The 6BXD's 1.04/1.07 have no ACPI.
+  function); their default CMOS builds no tables. The BP6's "CPU is unworkable or has been changed" (F1) is
+  its BIOS's own check: SoftMenu II defaults to 300(66), which only a Celeron 300A matches; set CPU Operating
+  Speed to the processor's (400(66) for a Celeron 400) and POST is clean. Its clock generator (SMBus 69h, 6
+  bytes: FS3:0 in byte 0 bits 7:4, FS4 bit 2, bit 3 software select; table in the ACPI report, section 13)
+  is not modelled: a Celeron's multiplier is locked and Beige has only 66 MHz Celerons, so no bus clock
+  could move it (the BP6 takes no Coppermine). The 6BXD's 1.04/1.07 have no ACPI.
   The CUV4X-D's BIOS checks VCORE2 (AS99127F in1) against CPU2's VID on the 686B's
   GPI16-20 (`machine_acpi.c`). The VP6's processor clock follows SoftMenu: 0D90h is only the multiplier pins'
   code (ignored by Socket 370 parts); the bus clock is its SMBus clock generator's (`ICS9xxx_ABIT_VP6`: the
