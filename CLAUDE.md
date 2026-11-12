@@ -761,17 +761,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   MADT processors without a DSDT Processor object get one in an SSDT of Beige's (`Scope (\_PR)`, `BCPn`).
   `cpu_stpclk`/`cpu_throttle_*` are `atomic_int` (cpu.h; hidden from C++).
   Guests (2026-11-12, rigs in `F:\Claude\Beige\Work-Rigs\acpi-os`): the PIIX4's IRQ9OUT# (the SCI in APIC
-  mode, level) reaches the I/O APIC input a board names with `piix4_set_irq9out()` -- the P2B-D/DS's INTIN20,
-  as their MADT says (without it Windows 2000 Setup hung at "Installing Devices"). APMC (B2h) raises SMI# only
+  mode, level) reaches the I/O APIC input a board names with `piix4_set_irq9out()` -- INTIN20 on the P2B-D/DS,
+  P6DBE, P6DGU and Tiger 100, as their MADTs say (without it Windows 2000 Setup hung at "Installing Devices",
+  and the power button's SCI never arrived). APMC (B2h) raises SMI# only
   with APMC_EN *and* function 3's IOSE (PIIX4 specification update, clarification 8 -- not the datasheet).
+  The PIIX4's first SMI# after reset needs no EOS (`ich_smi_free`, as the ICH2 documents): Award's 1999-2000
+  BIOSes (BP6 NJ-RU, 6BXD F1-F4b) write APMC with EOS clear for POST's SMBASE-relocation SMI, then set EOS
+  for a second SMI their real handler takes; with the first held, EOS stayed clear and every later SMI was
+  held -- including the device 13 I/O trap (DEVRESG 4040h, DEVCTL bit 25) through which those BIOSes emulate
+  PM1a_CNT at 4040h (older ones: 4004h), so Windows never entered ACPI mode.
   Windows 2000 SP4 with the ACPI multiprocessor HAL (Setup's own choice on the P2B-D; the Source Images disk
   converted with `Driver ISOs\acpihal-w2k.iso` + `tools/smp/sector-patch.py`) runs both CPUs and shuts down to
-  S5 from the power button on the P2B-D/DS, 6BXD (BIOS 2.x), CUV4X-D, VP6, MS-6321 and S2DGE; ArcaOS 5.0's
-  installer runs SMP once its `/MAXCPU=1` is removed; Linux 6.6 SMP from the MADT. The 6BXD's F1-F4b BIOSes
-  put PM1a_CNT at 4040h (2.x: 4004h) and emulate it in SMM through a device 13 I/O trap (DEVRESG 4040h,
-  DEVCTL bit 25), but leave EOS clear after POST's BSP SMBASE-relocation SMI (an APMC one) and never set it
-  again, so every later SMI is held (2.x sets EOS again on the first INT 15h call): no ACPI mode on F-series.
-  1.04/1.07 have no ACPI. The CUV4X-D's BIOS checks VCORE2 (AS99127F in1) against CPU2's VID on the 686B's
+  S5 from the power button on the P2B-D/DS, 6BXD (2.6c and F3), P6DBE, P6DGU, Tiger 100, BP6 (RU), CUV4X-D,
+  VP6, MS-6321 and S2DGE; ArcaOS 5.0's installer runs SMP once its `/MAXCPU=1` is removed; Linux 6.6 SMP from
+  the MADT. ACPI is a setup choice on the AMI boards (P6DBE/P6DGU: Power Management Mode Disabled -- the
+  manual's "APM mode must be disabled" -- with Chipset > ACPI Control Register Enabled; Tiger 100: Power
+  Management > ACPI Aware O/S Yes, plus the same chipset item) and on the BP6 (Power Management > ACPI
+  function); their default CMOS builds no tables. The BP6 shows "CPU is unworkable or has been changed"
+  (F1) after a setup save, as the VP6 did before its clock follow. The 6BXD's 1.04/1.07 have no ACPI.
+  The CUV4X-D's BIOS checks VCORE2 (AS99127F in1) against CPU2's VID on the 686B's
   GPI16-20 (`machine_acpi.c`). The VP6's processor clock follows SoftMenu: 0D90h is only the multiplier pins'
   code (ignored by Socket 370 parts); the bus clock is its SMBus clock generator's (`ICS9xxx_ABIT_VP6`: the
   ICS9250-18's FS table -- the manual's 16 external clocks -- in an 8-byte part), whose `ics9xxx_set_bus_hook()`

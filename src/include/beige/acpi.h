@@ -197,7 +197,7 @@ typedef struct acpi_t {
     int         pmtmr_stopped; /* SMC: the PM timer is off (MSC_EN TMR_ON_OFF clear) */
     uint64_t    pmtmr_hold;    /* SMC: its count while off, */
     uint64_t    pmtmr_offset;  /* and how far it is behind the ACPI clock */
-    int         ich_smi_free;  /* ICH2: no SMI# asserted since reset (the first needs no EOS) */
+    int         ich_smi_free;  /* PIIX4, ICH2: no SMI# asserted since reset (the first needs no EOS) */
     int         ich_usb_legacy; /* ICH2: the UHCIs' legacy SMI levels, bit 0 USB1, bit 1 USB2 */
     uint32_t    ich_gpi_rout;  /* ICH2: GPI_ROUT (D31:F0 B8h-BBh) */
     int         ich_tco_count; /* ICH2: the TCO timer's count (TCO_RLD) */
