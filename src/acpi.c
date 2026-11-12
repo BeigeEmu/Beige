@@ -1125,6 +1125,61 @@ acpi_ich_usb_legacy(acpi_t *dev, int ctrl, int level)
         dev->ich_usb_legacy &= ~bit;
 }
 
+/* The TCO timer (ICH2 9.9.1-2 and 9.9.8, pp. 375-379; 5.13.2): from
+   TCO_TMR (4 at reset, values 0-3 ignored) it counts down every 0.6 s
+   unless TCO_TMR_HLT (TCO1_CNT bit 11) is set, and TCO_RLD reads the count;
+   a write to TCO_RLD reloads it. At zero it sets TIMEOUT (TCO1_STS bit 3),
+   an SMI# through TCO_STS with TCO_EN, and reloads. Reaching zero again with
+   TIMEOUT still set sets SECOND_TO_STS (TCO2_STS bit 1) and reboots the
+   machine (PCIRST#), unless NO_REBOOT (D31:F0 D4h bit 1) is set. */
+#define ICH_TCO_TICK_US 600000.0
+
+static void
+acpi_ich_tco_start(acpi_t *dev)
+{
+    if (dev->regs.tco[0x09] & 0x08)
+        timer_disable(&dev->ich_tco_timer);
+    else if (!timer_is_enabled(&dev->ich_tco_timer))
+        timer_on_auto(&dev->ich_tco_timer, ICH_TCO_TICK_US);
+}
+
+static void
+acpi_ich_tco_tick(void *priv)
+{
+    acpi_t *dev = (acpi_t *) priv;
+
+    if (dev->regs.tco[0x09] & 0x08)
+        return;
+
+    if (dev->ich_tco_count > 0)
+        dev->ich_tco_count--;
+
+    if (dev->ich_tco_count == 0) {
+        if (dev->regs.tco[0x04] & 0x08) {
+            dev->regs.tco[0x06] |= 0x02;
+            if (!dev->ich_no_reboot) {
+                pclog("ACPI: ICH2 TCO timer: second time-out, rebooting\n");
+                pci_write(0xcf9, 0x00, NULL);
+                pci_write(0xcf9, 0x06, NULL);
+                return;
+            }
+        } else {
+            dev->regs.tco[0x04] |= 0x08;
+            acpi_ich_smi_update(dev);
+        }
+        dev->ich_tco_count = dev->regs.tco[0x01] & 0x3f;
+    }
+
+    timer_on_auto(&dev->ich_tco_timer, ICH_TCO_TICK_US);
+}
+
+void
+acpi_ich_set_no_reboot(acpi_t *dev, int no_reboot)
+{
+    if (dev != NULL)
+        dev->ich_no_reboot = !!no_reboot;
+}
+
 void
 acpi_ich_set_gpi_rout(acpi_t *dev, uint32_t gpi_rout)
 {
@@ -1251,8 +1306,11 @@ acpi_reg_read_ich2(int size, uint16_t addr, void *priv)
             ret = (dev->regs.devctl >> shift32) & 0xff;
             break;
         case 0x60 ... 0x7f:
-            /* TCO registers (9.9). */
-            ret = dev->regs.tco[addr & 0x1f];
+            /* TCO registers (9.9); TCO_RLD reads the timer's count. */
+            if ((addr & 0x1f) == 0x00)
+                ret = dev->ich_tco_count & 0x3f;
+            else
+                ret = dev->regs.tco[addr & 0x1f];
             break;
         default:
             ret = acpi_reg_read_common_regs(size, addr, priv);
@@ -2211,9 +2269,17 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x60 ... 0x7f:
             /* TCO (9.9): TCO1_STS and TCO2_STS write-1-to-clear, TCO_TMR
-               6 bits. The TCO timer itself is not emulated: it never runs
-               out, so it never reboots the machine. */
+               6 bits; the timer (acpi_ich_tco_tick()). */
             switch (addr & 0x1f) {
+                case 0x00:
+                    /* TCO_RLD: reload the timer. */
+                    dev->ich_tco_count = dev->regs.tco[0x01] & 0x3f;
+                    break;
+                case 0x09:
+                    /* TCO1_CNT high byte: TCO_TMR_HLT (bit 3). */
+                    dev->regs.tco[0x09] = val;
+                    acpi_ich_tco_start(dev);
+                    break;
                 case 0x04:
                 case 0x05:
                 case 0x06:
@@ -2222,7 +2288,9 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
                     acpi_ich_smi_update(dev);
                     break;
                 case 0x01:
-                    dev->regs.tco[0x01] = val & 0x3f;
+                    /* TCO_TMR: values 0-3 are ignored. */
+                    if ((val & 0x3f) >= 4)
+                        dev->regs.tco[0x01] = val & 0x3f;
                     break;
                 case 0x02:
                     /* TCO_DAT_IN: an SMI# with OS_TCO_SMI (TCO1_STS bit 1). */
@@ -4145,6 +4213,8 @@ acpi_reset(void *priv)
 {
     acpi_t *dev = (acpi_t *) priv;
 
+    const uint8_t ich_second_to = dev->regs.tco[0x06] & 0x02;
+
     memset(&dev->regs, 0x00, sizeof(acpi_regs_t));
     dev->smi_held = 0;
     /* The SMC's PM timer is off until MSC_EN's TMR_ON_OFF turns it on. */
@@ -4237,8 +4307,14 @@ acpi_reset(void *priv)
     }
 
     if (dev->vendor == VEN_INTEL_ICH2) {
-        /* TCO_TMR 04h (9.9.2); the first SMI# after reset needs no EOS. */
+        /* TCO_TMR 04h (9.9.2), and the timer counting from it; the first
+           SMI# after reset needs no EOS. SECOND_TO_STS is in the resume
+           well: a reset keeps it, for the BIOS to see. */
         dev->regs.tco[0x01] = 0x04;
+        dev->regs.tco[0x06] |= ich_second_to;
+        dev->ich_tco_count  = 4;
+        timer_disable(&dev->ich_tco_timer);
+        acpi_ich_tco_start(dev);
         dev->ich_smi_free   = 1;
         dev->ich_usb_legacy = 0;
         timer_disable(&dev->ich_swsmi_timer);
@@ -4312,6 +4388,14 @@ acpi_close(void *priv)
     }
 
     timer_stop(&dev->timer);
+    /* Beige: and every other timer of the block, before it is freed. */
+    timer_stop(&dev->resume_timer);
+    timer_stop(&dev->pwrbtn_timer);
+    timer_stop(&dev->gp_timer);
+    timer_stop(&dev->per_timer);
+    timer_stop(&dev->ich_swsmi_timer);
+    timer_stop(&dev->ich_per_timer);
+    timer_stop(&dev->ich_tco_timer);
 
     cpu_stpclk       = 0;
     cpu_throttle_run = 0;
@@ -4400,6 +4484,7 @@ acpi_init(const device_t *info)
             dev->suspend_types[6] = SUS_POWER_OFF;
             dev->suspend_types[7] = SUS_POWER_OFF;
             timer_add(&dev->ich_swsmi_timer, acpi_ich_swsmi_timer, dev, 0);
+            timer_add(&dev->ich_tco_timer, acpi_ich_tco_tick, dev, 0);
             timer_add(&dev->ich_per_timer, acpi_ich_per_timer, dev, 0);
             acpi_ich_set_rates(dev, 0, 0);
             break;

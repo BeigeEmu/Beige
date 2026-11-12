@@ -66,6 +66,13 @@ uint16_t mem_readw_phys(UNUSED(uint32_t a)) { return 0; }
 uint32_t mem_readl_phys(UNUSED(uint32_t a)) { return 0; }
 void     nvr_reg_write(UNUSED(uint16_t r), UNUSED(uint8_t v), UNUSED(void *p)) { }
 void     pci_reset(void) { }
+static int cf9_resets;
+void
+pci_write(uint16_t port, uint8_t val, UNUSED(void *priv))
+{
+    if ((port == 0xcf9) && (val & 0x04))
+        cf9_resets++;
+}
 void     pci_irq(UNUSED(uint8_t s), UNUSED(uint8_t i), UNUSED(int l), UNUSED(int set), UNUSED(uint8_t *st)) { }
 void     plat_power_off(void) { power_offs++; }
 void     resetx86(void) { resets++; }
@@ -132,6 +139,7 @@ make(const device_t *d)
     sci_level_seen = 0;
     power_offs     = 0;
     resets         = 0;
+    cf9_resets     = 0;
     acpi_rtc_status = 0;
     memset(&pic, 0, sizeof(pic));
     memset(&pic2, 0, sizeof(pic2));
@@ -471,6 +479,45 @@ test_ich2_usb_legacy(void)
     done(dev);
 }
 
+/* The TCO timer: TIMEOUT and an SMI# at the first time-out, a reboot at
+   the second, unless halted or NO_REBOOT. */
+static void
+test_ich2_tco_timer(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    CHECK(rd(dev, 0x60) == 4);
+    wr(dev, 0x30, 0x01);   /* GBL_SMI_EN */
+    wr(dev, 0x31, 0x20);   /* TCO_EN */
+    advance(600000 * 4 + 1000);
+    CHECK(rd(dev, 0x64) & 0x08); /* TIMEOUT */
+    CHECK(smi_count == 1);
+    CHECK(cf9_resets == 0);
+    advance(600000 * 4 + 1000);
+    CHECK(rd(dev, 0x66) & 0x02); /* SECOND_TO_STS */
+    CHECK(cf9_resets == 1);
+    done(dev);
+
+    /* Halted, it does not count. */
+    dev = make(&acpi_intel_ich2_device);
+    wr(dev, 0x69, 0x08);
+    advance(600000 * 10);
+    CHECK(rd(dev, 0x60) == 4);
+    CHECK(!(rd(dev, 0x64) & 0x08));
+    done(dev);
+
+    /* NO_REBOOT: the second time-out reboots nothing. */
+    dev = make(&acpi_intel_ich2_device);
+    acpi_ich_set_no_reboot(dev, 1);
+    wr(dev, 0x61, 0x05);
+    wr(dev, 0x60, 0x00);   /* reload: 5 */
+    CHECK(rd(dev, 0x60) == 5);
+    advance(600000 * 11);
+    CHECK(rd(dev, 0x66) & 0x02);
+    CHECK(cf9_resets == 0);
+    done(dev);
+}
+
 int
 main(void)
 {
@@ -491,6 +538,7 @@ main(void)
     test_ali_egpi();
     test_ich2_tco_sts();
     test_ich2_usb_legacy();
+    test_ich2_tco_timer();
 
     printf("acpi: %d checks, %d failed\n", checks, failures);
     return failures != 0;
