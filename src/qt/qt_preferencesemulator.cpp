@@ -44,6 +44,7 @@ PreferencesEmulator::PreferencesEmulator(QWidget *parent)
     /* Before the spacer at the end. */
     ui->verticalLayoutEmulator->insertWidget(ui->verticalLayoutEmulator->count() - 1, hideSoundCanvas);
 #endif
+    ui->checkBoxFastForwardNewMachines->setChecked(fast_forward_new_machines);
 }
 
 PreferencesEmulator::~PreferencesEmulator()
@@ -64,4 +65,5 @@ PreferencesEmulator::save()
     vmm_disabled            = ui->checkBoxDisableVMM->isChecked() ? 1 : 0;
     if (hideSoundCanvas)
         soundcanvas_hide_panel = hideSoundCanvas->isChecked() ? 1 : 0;
+    fast_forward_new_machines = ui->checkBoxFastForwardNewMachines->isChecked() ? 1 : 0;
 }
