@@ -208,8 +208,9 @@ test_piix4_tmrof_sci(void)
     done(dev);
 }
 
-/* SMI# waits for EOS: with EOS clear an APMC write sets only APM_STS, the
-   handler's EOS write asserts it, and EOS clears as SMI# goes active. */
+/* The first SMI# after reset needs no EOS; after it, SMI# waits for EOS:
+   with EOS clear an APMC write sets only APM_STS, the handler's EOS write
+   asserts it, and EOS clears as SMI# goes active. */
 static void
 test_piix4_eos(void)
 {
@@ -217,18 +218,21 @@ test_piix4_eos(void)
 
     dev->apm->do_smi = 1;
     wr(dev, 0x28, 0x01); /* SMI_EN, EOS clear */
+    acpi_apm_out(0xb2, 0x41, dev);
+    CHECK(smi_count == 1); /* the first, EOS clear: the BIOS's relocation SMI */
+    CHECK(!(rd(dev, 0x2a) & 0x01));
     acpi_apm_out(0xb2, 0x42, dev);
-    CHECK(smi_count == 0);
+    CHECK(smi_count == 1);
     CHECK(rd(dev, 0x18) & 0x20); /* APM_STS */
     wr(dev, 0x2a, 0x01); /* EOS */
-    CHECK(smi_count == 1);
+    CHECK(smi_count == 2);
     CHECK(!(rd(dev, 0x2a) & 0x01));
     /* With EOS set, the next one goes straight through. */
     wr(dev, 0x18, 0x20);
     wr(dev, 0x2a, 0x01);
-    CHECK(smi_count == 1);
-    acpi_apm_out(0xb2, 0x43, dev);
     CHECK(smi_count == 2);
+    acpi_apm_out(0xb2, 0x43, dev);
+    CHECK(smi_count == 3);
     done(dev);
 }
 

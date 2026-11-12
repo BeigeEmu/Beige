@@ -396,14 +396,17 @@ acpi_raise_smi(void *priv, int do_smi)
             } else if (do_smi)
                 dev->smi_held = 1;
         } else if (dev->vendor == VEN_INTEL) {
-            /* SMI# only while EOS (GLBCTL bit 16) is set; it clears as SMI#
+            /* SMI# only while EOS (GLBCTL bit 16) is set -- or for the first
+               SMI# after reset, as the ICH2 documents (5.12.4) and the PIIX4's
+               SMI state machine starts armed (Figure 31) -- it clears as SMI#
                goes active. With EOS clear only the status is set, and the
                handler's write of EOS asserts SMI# again for a status still
                set (PIIX4 11.5.1, p. 262; acpi_reg_write_intel()). */
             if (do_smi) {
-                if (dev->regs.glbctl & 0x00010000) {
+                if ((dev->regs.glbctl & 0x00010000) || dev->ich_smi_free) {
                     smi_raise();
                     dev->regs.glbctl &= ~0x00010000;
+                    dev->ich_smi_free = 0;
                     dev->smi_held = 0;
                 } else
                     dev->smi_held = 1;
@@ -2087,7 +2090,7 @@ acpi_reg_write_intel(int size, uint16_t addr, uint8_t val, void *priv)
                SLC90E66; the PIIX4 model raises it without LEGACY_USB_EN, as
                in intel_piix.c. */
             /* Beige: so does an event routed to SMI# (acpi_legacy_pending()). */
-            if (((dev->regs.glbctl & 0x00010001) == 0x00010001) &&
+            if ((dev->regs.glbctl & 0x00000001) && ((dev->regs.glbctl & 0x00010000) || dev->ich_smi_free) &&
                 (dev->smi_held ||
                  ((dev->regs.glbsts & 0x20) && dev->apm->do_smi) ||
                  ((dev->regs.glbsts & 0x01) && (dev->regs.glben & 0x02)) ||
@@ -4332,6 +4335,15 @@ acpi_reset(void *priv)
         dev->regs.gpe_mul = 0x1001;
 
     }
+
+    /* The PIIX4's first SMI# after reset needs no EOS either (below). Award's
+       1999-2000 BIOSes depend on it (ABIT BP6 NJ-RU, Gigabyte GA-6BXD F1-F4b):
+       they write APMC with EOS clear for the SMBASE relocation SMI, then set
+       EOS, expecting a second SMI -- their real handler's, which sets EOS on
+       its way out. With the first one held, the EOS write ran only the
+       relocation stub and EOS stayed clear, holding every later SMI. */
+    if (dev->vendor == VEN_INTEL)
+        dev->ich_smi_free = 1;
 
     if (dev->vendor == VEN_INTEL_ICH2) {
         /* TCO_TMR 04h (9.9.2), and the timer counting from it; the first
