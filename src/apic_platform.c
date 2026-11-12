@@ -1245,6 +1245,151 @@ apic_platform_acpi_room(uint32_t len)
     return 0;
 }
 
+/* Beige: the BIOS's own MADT, where it lists fewer processors than the MP
+   table (the lab's extra processors, BEIGE_SMP_ANY_MACHINE): a copy with a
+   Local APIC entry for each missing one, after the BIOS's, with the next
+   ACPI processor IDs, goes to unused shadow RAM, and the RSDT (and XSDT)
+   entry is pointed at it. The DSDT is not touched: an OS that wants a
+   Processor object for each processor does not get one for these. */
+static void
+apic_platform_acpi_extend_madt(apic_platform_t *platform, uint32_t rsdp, uint32_t rsdt, uint32_t rsdt_len,
+                               uint32_t old)
+{
+    const uint32_t len  = apic_platform_acpi_table(old, ACPI_SIG('A', 'P', 'I', 'C'), 44);
+    const uint32_t fps  = platform->mp_fps;
+    uint32_t       pcmp;
+    uint8_t        have[256] = { 0 };
+    uint8_t        add_apic[CPU_SMP_MAX];
+    int            nadd     = 0;
+    uint32_t       lapic_end = 44;
+    uint8_t        next_id  = 0;
+    uint8_t        madt[ACPI_MADT_MAX];
+    uint32_t       m;
+    uint32_t       dst;
+
+    if (!len || (len > (ACPI_MADT_MAX - (CPU_SMP_MAX * 8))) || !fps ||
+        !(pcmp = mem_readl_phys(fps + 4)) || !apic_platform_mp_pcmp_present(pcmp))
+        return;
+
+    for (uint32_t e = 44; (e + 2) <= len;) {
+        const uint8_t t = mem_readb_phys(old + e);
+        const uint8_t l = mem_readb_phys(old + e + 1);
+
+        if (l < 2)
+            return; /* not a table this can walk */
+        if ((t == 0) && (l >= 8)) {
+            have[mem_readb_phys(old + e + 3)] = 1;
+            if (mem_readb_phys(old + e + 2) >= next_id)
+                next_id = mem_readb_phys(old + e + 2) + 1;
+            lapic_end = e + l;
+        }
+        e += l;
+    }
+
+    {
+        const uint16_t count = mem_readw_phys(pcmp + 34);
+        uint32_t       e     = pcmp + 44;
+
+        for (uint16_t i = 0; i < count; i++) {
+            const uint8_t t = mem_readb_phys(e);
+
+            if (t == 0) {
+                const uint8_t id = mem_readb_phys(e + 1);
+
+                if ((mem_readb_phys(e + 3) & 1) && !have[id] && (nadd < CPU_SMP_MAX)) {
+                    add_apic[nadd++] = id;
+                    have[id]         = 1;
+                }
+                e += 20;
+            } else if (t <= 4)
+                e += 8;
+            else
+                break;
+        }
+    }
+    if (!nadd)
+        return;
+
+    /* The BIOS's entries, the new Local APICs after its last one. */
+    m = 0;
+    for (uint32_t i = 0; i < lapic_end; i++)
+        madt[m++] = mem_readb_phys(old + i);
+    for (int i = 0; i < nadd; i++) {
+        madt[m]     = 0;
+        madt[m + 1] = 8;
+        madt[m + 2] = next_id++;
+        madt[m + 3] = add_apic[i];
+        madt[m + 4] = 1; /* enabled */
+        madt[m + 5] = madt[m + 6] = madt[m + 7] = 0;
+        m += 8;
+    }
+    for (uint32_t i = lapic_end; i < len; i++)
+        madt[m++] = mem_readb_phys(old + i);
+    /* Each I/O APIC's ID as the MP table now has it: the lab renumbers one
+       whose ID a new processor's local APIC takes. */
+    for (uint32_t e = 44; (e + 12) <= m; e += (madt[e + 1] >= 2) ? madt[e + 1] : 2) {
+        if ((madt[e] == 1) && (madt[e + 1] >= 12)) {
+            const uint32_t addr  = madt[e + 4] | (madt[e + 5] << 8) | (madt[e + 6] << 16) | ((uint32_t) madt[e + 7] << 24);
+            const uint16_t count = mem_readw_phys(pcmp + 34);
+            uint32_t       p     = pcmp + 44;
+
+            for (uint16_t i = 0; i < count; i++) {
+                const uint8_t t = mem_readb_phys(p);
+
+                if ((t == 2) && (mem_readl_phys(p + 4) == addr))
+                    madt[e + 2] = mem_readb_phys(p + 1);
+                p += t ? 8 : 20;
+            }
+        }
+    }
+    for (int i = 0; i < 4; i++)
+        madt[4 + i] = (uint8_t) (m >> (8 * i));
+    madt[9] = 0;
+    {
+        uint8_t sum = 0;
+
+        for (uint32_t i = 0; i < m; i++)
+            sum += madt[i];
+        madt[9] = (uint8_t) (0x00 - sum);
+    }
+
+    dst = 0;
+    if (platform->acpi_madt && (m <= platform->acpi_madt_room) && apic_platform_mp_writable(platform->acpi_madt, m))
+        dst = platform->acpi_madt;
+    if (!dst)
+        dst = apic_platform_acpi_room(m);
+    if (!dst || !apic_platform_mp_writable(rsdt, rsdt_len)) {
+        always_log("ACPI: the BIOS's MADT lists %i fewer processors than the MP table, and there is no room for a "
+                   "longer one: left as it is\n", nadd);
+        return;
+    }
+    for (uint32_t i = 0; i < m; i++)
+        *apic_platform_mp_at(dst + i) = madt[i];
+    platform->acpi_madt      = dst;
+    platform->acpi_madt_room = (platform->acpi_madt_room > m) ? platform->acpi_madt_room : m;
+
+    /* The RSDT's entry, and the XSDT's of an ACPI 2.0 RSDP. */
+    for (uint32_t i = 36; (i + 4) <= rsdt_len; i += 4)
+        if (mem_readl_phys(rsdt + i) == old)
+            apic_platform_acpi_w32(rsdt + i, dst);
+    *apic_platform_mp_at(rsdt + 9) = 0x00;
+    *apic_platform_mp_at(rsdt + 9) = (uint8_t) (0x00 - apic_platform_mp_checksum(rsdt, rsdt_len));
+    if ((mem_readb_phys(rsdp + 15) >= 2) && !mem_readl_phys(rsdp + 28)) {
+        const uint32_t xsdt     = mem_readl_phys(rsdp + 24);
+        const uint32_t xsdt_len = apic_platform_acpi_table(xsdt, ACPI_SIG('X', 'S', 'D', 'T'), 36);
+
+        if (xsdt_len && apic_platform_mp_writable(xsdt, xsdt_len)) {
+            for (uint32_t i = 36; (i + 8) <= xsdt_len; i += 8)
+                if ((mem_readl_phys(xsdt + i) == old) && !mem_readl_phys(xsdt + i + 4))
+                    apic_platform_acpi_w32(xsdt + i, dst);
+            *apic_platform_mp_at(xsdt + 9) = 0x00;
+            *apic_platform_mp_at(xsdt + 9) = (uint8_t) (0x00 - apic_platform_mp_checksum(xsdt, xsdt_len));
+        }
+    }
+    always_log("ACPI: the BIOS's MADT (APIC at %08x) lacked %i of the MP table's processors: a copy with them at "
+               "%08x (%u bytes)\n", old, nadd, dst, m);
+}
+
 static int
 apic_platform_acpi_add_madt(apic_platform_t *platform, uint32_t rsdp)
 {
@@ -1276,7 +1421,7 @@ apic_platform_acpi_add_madt(apic_platform_t *platform, uint32_t rsdp)
 
         if (mem_readl_phys(t) == ACPI_SIG('A', 'P', 'I', 'C')) {
             if (t != platform->acpi_madt)
-                always_log("ACPI: the BIOS's tables have a MADT (APIC at %08x): left as they are\n", t);
+                apic_platform_acpi_extend_madt(platform, rsdp, rsdt, rsdt_len, t);
             return 1;
         }
         if (apic_platform_acpi_table(t, ACPI_SIG('F', 'A', 'C', 'P'), 116))
