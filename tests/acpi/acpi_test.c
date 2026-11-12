@@ -518,6 +518,23 @@ test_ich2_tco_timer(void)
     done(dev);
 }
 
+/* THRM_DTY (PROC_CNT bits 7-5) takes only its first write after reset. */
+static void
+test_ich2_thrm_dty(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    wr(dev, 0x10, 0x60);
+    CHECK((rd(dev, 0x10) & 0xe0) == 0x60);
+    wr(dev, 0x10, 0xa2);
+    CHECK((rd(dev, 0x10) & 0xe0) == 0x60);
+    CHECK(rd(dev, 0x10) & 0x02);
+    acpi_reset(dev);
+    wr(dev, 0x10, 0xa0);
+    CHECK((rd(dev, 0x10) & 0xe0) == 0xa0);
+    done(dev);
+}
+
 int
 main(void)
 {
@@ -539,6 +556,7 @@ main(void)
     test_ich2_tco_sts();
     test_ich2_usb_legacy();
     test_ich2_tco_timer();
+    test_ich2_thrm_dty();
 
     printf("acpi: %d checks, %d failed\n", checks, failures);
     return failures != 0;

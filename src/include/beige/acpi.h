@@ -202,6 +202,7 @@ typedef struct acpi_t {
     uint32_t    ich_gpi_rout;  /* ICH2: GPI_ROUT (D31:F0 B8h-BBh) */
     int         ich_tco_count; /* ICH2: the TCO timer's count (TCO_RLD) */
     int         ich_no_reboot; /* ICH2: NO_REBOOT (D31:F0 D4h bit 1) */
+    int         ich_thrm_dty_locked; /* ICH2: THRM_DTY written since reset */
     pc_timer_t  ich_tco_timer;
     double      ich_swsmi_us;  /* ICH2: the software SMI timer's period (GEN_PMCON_3) */
     double      ich_per_us;    /* ICH2: the periodic SMI's period (GEN_PMCON_1) */

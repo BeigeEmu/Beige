@@ -2168,9 +2168,19 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x10:
         case 0x11:
-            /* PROC_CNT: THTL_DTY/THTL_EN (bits 4:1), THRM_DTY (7:5, write
-               once: kept as written), FORCE_THTL (8). */
-            dev->regs.pcntrl = ((dev->regs.pcntrl & ~(0xff << shift32)) | (val << shift32)) & 0x000001fe;
+            /* PROC_CNT: THTL_DTY/THTL_EN (bits 4:1), FORCE_THTL (8), and
+               THRM_DTY (7:5), which takes only its first write after a reset
+               (ICH2 9.8.3.5, p. 328). */
+            {
+                const uint32_t old_dty = dev->regs.pcntrl & 0x000000e0;
+
+                dev->regs.pcntrl = ((dev->regs.pcntrl & ~(0xff << shift32)) | (val << shift32)) & 0x000001fe;
+                if (addr == 0x10) {
+                    if (dev->ich_thrm_dty_locked)
+                        dev->regs.pcntrl = (dev->regs.pcntrl & ~0x000000e0) | old_dty;
+                    dev->ich_thrm_dty_locked = 1;
+                }
+            }
             acpi_throttle_update(dev, 0);
             break;
         case 0x28:
@@ -4316,6 +4326,7 @@ acpi_reset(void *priv)
         timer_disable(&dev->ich_tco_timer);
         acpi_ich_tco_start(dev);
         dev->ich_smi_free   = 1;
+        dev->ich_thrm_dty_locked = 0;
         dev->ich_usb_legacy = 0;
         timer_disable(&dev->ich_swsmi_timer);
         timer_disable(&dev->ich_per_timer);
