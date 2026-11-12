@@ -190,8 +190,16 @@ typedef struct acpi_t {
     int         gp_count;      /* SiS general purpose timer: its count, */
     uint64_t    gp_last_clock; /* and the ACPI clock when it started */
     int         piix4_ab;      /* PIIX4 before the PIIX4E: its throttling */
+    int         smi_held;      /* PIIX4: an SMI# that came with EOS clear;
+                                  VIA: one dropped while INSMI held SMI# */
+    int         via_686;       /* VIA: 1 = VT82C686A, 2 = VT82C686B, else 0 */
+    int         ali_m1543c;    /* ALi: the M1543C's M7101 (else the M1543's) */
+    int         pmtmr_stopped; /* SMC: the PM timer is off (MSC_EN TMR_ON_OFF clear) */
+    uint64_t    pmtmr_hold;    /* SMC: its count while off, */
+    uint64_t    pmtmr_offset;  /* and how far it is behind the ACPI clock */
     int         ich_smi_free;  /* ICH2: no SMI# asserted since reset (the first needs no EOS) */
     int         ich_usb_legacy; /* ICH2: the UHCIs' legacy SMI levels, bit 0 USB1, bit 1 USB2 */
+    uint32_t    ich_gpi_rout;  /* ICH2: GPI_ROUT (D31:F0 B8h-BBh) */
     double      ich_swsmi_us;  /* ICH2: the software SMI timer's period (GEN_PMCON_3) */
     double      ich_per_us;    /* ICH2: the periodic SMI's period (GEN_PMCON_1) */
     pc_timer_t  ich_swsmi_timer;
@@ -220,6 +228,8 @@ typedef struct acpi_t {
 
 /* Global variables. */
 extern int        acpi_rtc_status;
+/* The RTC's IRQ 8: sets RTC_STS (as the chip gates it). */
+extern void       acpi_rtc_irq(void);
 #ifndef __cplusplus
 /* std::atomic_int is a different type from C's atomic_int, so C++ uses acpi_pwrbut_press(). */
 extern atomic_int acpi_pwrbut_pressed;
@@ -266,6 +276,9 @@ extern void    acpi_set_slot(acpi_t *dev, int slot);
 /* The PIIX4 (82371AB) rather than the PIIX4E: its throttling starts at a
    P_LVL2 read, ends at a break event and has the duty cycle inverted. */
 extern void    acpi_set_piix4_ab(acpi_t *dev, int ab);
+extern void    acpi_set_via_686(acpi_t *dev, int model);
+extern void    acpi_set_ali_m1543c(acpi_t *dev, int m1543c);
+extern void    acpi_pm_timer_hold(acpi_t *dev, int hold);
 extern void    acpi_set_irq_mode(acpi_t *dev, int irq_mode);
 extern void    acpi_set_irq_pin(acpi_t *dev, int irq_pin);
 extern void    acpi_set_irq_line(acpi_t *dev, int irq_line);
@@ -295,6 +308,7 @@ extern void    acpi_sis5595_software_smi(void *priv);
 extern void    acpi_ich_usb_legacy(acpi_t *dev, int ctrl, int level);
 /* ICH2: GEN_PMCON_1 PER_SMI_SEL and GEN_PMCON_3 SWSMI_RATE_SEL. */
 extern void    acpi_ich_set_rates(acpi_t *dev, int per_smi_sel, int swsmi_rate_sel);
+extern void    acpi_ich_set_gpi_rout(acpi_t *dev, uint32_t gpi_rout);
 
 #ifdef __cplusplus
 }

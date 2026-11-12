@@ -2221,6 +2221,7 @@ ali1543_init(const device_t *info)
     ohci_set_smi_handler(dev->usb, ali5237_smi, dev);
 
     dev->type   = info->local & 0xff;
+    acpi_set_ali_m1543c(dev->acpi, dev->type == 1);
     dev->offset = (info->local >> 8) & 0x7f;
     if (info->local & 0x8000)
         dev->offset = -dev->offset;

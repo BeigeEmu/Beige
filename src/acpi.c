@@ -57,6 +57,20 @@ int        acpi_sleeping       = 0;
 static acpi_t    *acpi_active          = NULL;
 static atomic_int acpi_pwrbut_hold_req = 0;
 
+/* RTC_STS is set by the RTC's interrupt and stays set until software writes
+   1 to it (ACPI 1.0 Table 4-9). The PIIX4 sets it only while RTC_EN is set
+   (specification update, clarification 10, p. 42). */
+void
+acpi_rtc_irq(void)
+{
+    const acpi_t *dev = acpi_active;
+
+    if ((dev != NULL) && (dev->vendor == VEN_INTEL) && !(dev->regs.pmen & RTC_EN))
+        return;
+
+    acpi_rtc_status = 1;
+}
+
 /* How long the power button must be held for the override (ACPI 1.0
    4.7.2.2.1.3, p. 4-49), and how long a hold lasts where the chip has the
    override turned off. */
@@ -85,6 +99,11 @@ acpi_log(const char *fmt, ...)
 #endif
 
 static void acpi_ich_smi_update(acpi_t *dev);
+static uint16_t acpi_ich_gpi_route(const acpi_t *dev, int route);
+static uint32_t acpi_sis_gpe(const acpi_t *dev);
+static uint32_t acpi_sis_gpe_events(const acpi_t *dev);
+static int      acpi_smi_level(const acpi_t *dev);
+static void     acpi_smi_edge(acpi_t *dev, int old_level);
 
 static uint64_t
 acpi_clock_get(void)
@@ -92,26 +111,53 @@ acpi_clock_get(void)
     return tsc * cpu_to_acpi;
 }
 
+/* The PM timer's own count: the ACPI clock, less the time the SMC's timer
+   was off (TMR_ON_OFF, FDC37C93xAPM p. 172 and Table 87). */
+static uint64_t
+acpi_pm_clock_get(const acpi_t *dev)
+{
+    if (dev->pmtmr_stopped)
+        return dev->pmtmr_hold;
+
+    return acpi_clock_get() - dev->pmtmr_offset;
+}
+
 static uint32_t
 acpi_timer_get(acpi_t *dev)
 {
-    uint64_t clock = acpi_clock_get();
+    uint64_t clock = acpi_pm_clock_get(dev);
     if (dev->regs.timer32)
         return clock & 0xffffffff;
     else
         return clock & 0xffffff;
 }
 
+/* The SiS general purpose timer: an 8-bit down counter ticking every 1 us,
+   or every minute, as 5582 ACPI 1Ch bit 12 or 5595 ACPI 2Ah bit 8 selects
+   (SiS 5581/5582 p. 167; SiS 5595 p. 145 and 147 / PDF 151 and 153). */
+static double
+acpi_sis_gp_tick_us(const acpi_t *dev)
+{
+    const int minute = (dev->vendor == VEN_SIS_5582) ? (dev->regs.reg_1c & 0x1000) : (dev->regs.gpe_ctl & 0x0100);
+
+    return minute ? 60000000.0 : 1.0;
+}
+
+/* A read gives the current count while it counts down, else the value
+   last loaded (0 once it has run out). */
 static uint8_t
 acpi_gp_timer_get(acpi_t *dev)
 {
-    uint64_t clock = acpi_clock_get();
-    clock -= dev->gp_last_clock;
-    if (clock >= dev->gp_count)
-        clock = 0x00;
-    else
-        clock &= 0xff;
-    return clock;
+    const uint8_t stored = (dev->vendor == VEN_SIS_5582) ? dev->regs.reg_13 : dev->regs.gp_tmr;
+    const double  tick   = acpi_sis_gp_tick_us(dev);
+    uint64_t      left;
+
+    if (!timer_is_enabled(&dev->gp_timer))
+        return stored;
+
+    left = timer_get_remaining_us(&dev->gp_timer);
+    left = (uint64_t) (((double) left + tick - 1.0) / tick);
+    return (left > (uint64_t) dev->gp_count) ? (uint8_t) dev->gp_count : (uint8_t) left;
 }
 
 /* Time to the next change of the counter's top bit (bit 23, or bit 31 with
@@ -119,7 +165,7 @@ acpi_gp_timer_get(acpi_t *dev)
 static double
 acpi_get_overflow_period(acpi_t *dev)
 {
-    uint64_t timer = acpi_clock_get();
+    uint64_t timer = acpi_pm_clock_get(dev);
     uint64_t half  = dev->regs.timer32 ? 0x80000000ULL : 0x00800000ULL;
     uint64_t next  = (timer | (half - 1)) + 1;
 
@@ -134,7 +180,7 @@ acpi_get_overflow_period(acpi_t *dev)
 static void
 acpi_timer_update(acpi_t *dev, bool enable)
 {
-    if (enable)
+    if (enable && !dev->pmtmr_stopped)
         timer_on_auto(&dev->timer, acpi_get_overflow_period(dev));
     else
         timer_stop(&dev->timer);
@@ -151,13 +197,14 @@ acpi_timer_overflow(void *priv)
     acpi_timer_update(dev, true);
 }
 
+/* Writing a count starts the timer (SiS 5595 ACPI 1Fh; 5582 ACPI 13h). */
 static void
 acpi_gp_timer_update(acpi_t *dev, bool enable, int count)
 {
-    if (enable) {
+    if (enable && count) {
         dev->gp_last_clock = acpi_clock_get();
         dev->gp_count      = count;
-        timer_on_auto(&dev->gp_timer, (1000000.0 / (double) ACPI_TIMER_FREQ) * ((double) count));
+        timer_on_auto(&dev->gp_timer, acpi_sis_gp_tick_us(dev) * (double) count);
     } else
         timer_stop(&dev->gp_timer);
 }
@@ -175,23 +222,28 @@ acpi_sis5595_smi_raise(void *priv)
     }
 }
 
+/* The count reaches zero: GPTMR_STS is set and, with GPTMR_EN, raises SCI,
+   or SMI# while SCI_EN is clear (SiS 5595 3.2, p. 28 / PDF 34; SiS
+   5581/5582 Figure 3-28, p. 60). It does not restart. */
 static void
 acpi_gp_timer(void *priv)
 {
-    acpi_t *dev = (acpi_t *) priv;
+    acpi_t   *dev = (acpi_t *) priv;
+    const int old = acpi_smi_level(dev);
+
+    dev->gp_count = 0;
     if (dev->vendor == VEN_SIS_5595_1997) {
+        dev->regs.gp_tmr = 0x00;
         dev->regs.gpe_sts |= 0x20000000;
-        acpi_gp_timer_update(dev, (dev->regs.gpe_en & 0x20000000), dev->gp_count);
-        acpi_sis5595_smi_raise(dev);
     } else if (dev->vendor == VEN_SIS_5595) {
+        dev->regs.gp_tmr = 0x00;
         dev->regs.gpe_sts |= 0x00000400;
-        acpi_gp_timer_update(dev, (dev->regs.gpe_en & 0x00000400), dev->gp_count);
-        acpi_sis5595_smi_raise(dev);
     } else {
+        dev->regs.reg_13 = 0x00;
         dev->regs.reg_14 |= 0x2000;
-        acpi_gp_timer_update(dev, (dev->regs.reg_16 & 0x2000), dev->gp_count);
-        smi_raise();
     }
+    acpi_update_irq(dev);
+    acpi_smi_edge(dev, old);
 }
 
 static void
@@ -229,18 +281,29 @@ acpi_update_irq(acpi_t *dev)
                          !!(dev->regs.gpscists & dev->regs.gpscien & 0x3fff);
             break;
         case VEN_SIS_5582:
-            sci_level |= !!(dev->regs.reg_14 & dev->regs.reg_16 & 0x4000);
+            sci_level |= !!(acpi_sis_gpe(dev) & acpi_sis_gpe_events(dev));
             break;
         case VEN_SIS_5595_1997:
         case VEN_SIS_5595:
-            if ((sis != NULL) && (sis->pmu_regs != NULL)) {
-                sci_level |= (sis->pmu_regs[0x80] | sis->pmu_regs[0x81] |
-                              sis->pmu_regs[0x82] | sis->pmu_regs[0x83]);
+            /* A PMU event enabled for SCI in PMU 80h-83h with its status in
+               PMU 64h-67h; on the November 1998 5595 it sets PMU_STS (GPE
+               bit 12), which raises SCI with PMU_EN (SiS 5595 p. 132 and
+               141 / PDF 138 and 147). */
+            if ((sis != NULL) && (sis->pmu_regs != NULL) &&
+                ((sis->pmu_regs[0x64] & sis->pmu_regs[0x80]) | (sis->pmu_regs[0x65] & sis->pmu_regs[0x81]) |
+                 (sis->pmu_regs[0x66] & sis->pmu_regs[0x82]) | (sis->pmu_regs[0x67] & sis->pmu_regs[0x83]))) {
+                if (dev->vendor == VEN_SIS_5595)
+                    dev->regs.gpe_sts |= 0x00001000;
+                else
+                    sci_level |= 1;
             }
-            sci_level |= !!(dev->regs.gpe_sts & dev->regs.gpe_en &
-                            ((dev->vendor == VEN_SIS_5595_1997) ? 0x40000000 : 0x00000100));
+            sci_level |= !!(acpi_sis_gpe(dev) & acpi_sis_gpe_events(dev));
             break;
         case VEN_INTEL:
+            /* RTC_STS is a resume event only: the SCI sources are PWRBTN, LID,
+               THRM and GPI with SCI_EN, and BIOS_RLS and TMROF (PIIX4 11.6.1,
+               p. 268; specification update, clarification 11, p. 42). */
+            sci_level &= ~RTC_EN;
             /* Beige: THRM_STS, GPI_STS and LID_STS raise SCI with their GPEN
                bits; RI_STS and USB_STS only resume the system (PIIX4 7.2.5-
                7.2.6, p. 139-140, and 11.6.1, p. 268). */
@@ -255,7 +318,10 @@ acpi_update_irq(acpi_t *dev)
             /* Beige: a GPE0_STS or GPE1_STS bit with its enable (ICH4
                datasheet 9.8.3.7-8; the ICH2's GPE0/GPE1 are its 16-bit
                halves). */
-            sci_level |= !!(dev->regs.gpsts & dev->regs.gpen) || !!(dev->regs.gpsts1 & dev->regs.gpen1);
+            sci_level |= !!(dev->regs.gpsts & dev->regs.gpen);
+            /* A GPE1 bit raises SCI or SMI# as GPI_ROUT routes it, whatever
+               SCI_EN says (ICH2 9.8.1.4 and 9.8.3.11, pp. 289 and 333). */
+            always = !!(dev->regs.gpsts1 & dev->regs.gpen1 & acpi_ich_gpi_route(dev, 2));
             break;
         case VEN_VIA:
         case VEN_VIA_596B:
@@ -266,9 +332,10 @@ acpi_update_irq(acpi_t *dev)
                      !!(dev->regs.gpsts & dev->regs.gpscien);
             break;
         case VEN_ALI:
-            /* Beige: a GPE0_STS bit with its GPE0_EN bit (
-               PDF 200-201). */
-            sci_level |= !!(dev->regs.gpsts & dev->regs.gpen);
+            /* Beige: a GPE0_STS bit with its GPE0_EN bit, and on the M1543C
+               the EGPI1-7 bits of GPE1. */
+            sci_level |= !!(dev->regs.gpsts & dev->regs.gpen) ||
+                         (dev->ali_m1543c && (dev->regs.gpsts1 & dev->regs.gpen1 & 0x00fe));
             break;
         default:
             break;
@@ -325,21 +392,80 @@ acpi_raise_smi(void *priv, int do_smi)
                 if (do_smi)
                     smi_raise();
                 dev->regs.smi_active = 1;
+            } else if (do_smi)
+                dev->smi_held = 1;
+        } else if (dev->vendor == VEN_INTEL) {
+            /* SMI# only while EOS (GLBCTL bit 16) is set; it clears as SMI#
+               goes active. With EOS clear only the status is set, and the
+               handler's write of EOS asserts SMI# again for a status still
+               set (PIIX4 11.5.1, p. 262; acpi_reg_write_intel()). */
+            if (do_smi) {
+                if (dev->regs.glbctl & 0x00010000) {
+                    smi_raise();
+                    dev->regs.glbctl &= ~0x00010000;
+                    dev->smi_held = 0;
+                } else
+                    dev->smi_held = 1;
             }
-        } else if ((dev->vendor == VEN_INTEL) || (dev->vendor == VEN_ALI)) {
+        } else if (dev->vendor == VEN_ALI) {
             if (do_smi) {
                 smi_raise();
-
-                /* Clear bit 16 of GLBCTL. */
-                if (dev->vendor == VEN_INTEL)
-                    dev->regs.glbctl &= ~0x00010000;
-                else
-                    dev->regs.ali_soft_smi = 1;
+                dev->regs.ali_soft_smi = 1;
             }
         } else if (dev->vendor == VEN_SMC) {
             if (do_smi)
                 smi_raise();
         }
+    }
+}
+
+/* The ICH2's GPIs that GPI_ROUT sends to SMI# (route 1) or SCI (route 2). */
+static uint16_t
+acpi_ich_gpi_route(const acpi_t *dev, int route)
+{
+    uint16_t mask = 0x0000;
+
+    for (int i = 0; i < 16; i++) {
+        if (((dev->ich_gpi_rout >> (i << 1)) & 3) == (uint32_t) route)
+            mask |= (1 << i);
+    }
+
+    return mask;
+}
+
+/* SiS: the GPE status bits with their enables: 5582 ACPI 14h and 16h, 5595
+   ACPI 14h and 18h. */
+static uint32_t
+acpi_sis_gpe(const acpi_t *dev)
+{
+    if (dev->vendor == VEN_SIS_5582)
+        return dev->regs.reg_14 & dev->regs.reg_16;
+
+    return dev->regs.gpe_sts & dev->regs.gpe_en;
+}
+
+/* SiS: the GPE events that raise SCI, or SMI# while SCI_EN is clear; each
+   "raises SMI#, SCI or WAKE". Not the wake IRQ (wake only), the serial IRQ
+   (SMI# only, not emulated) or reserved bits:
+   - 5582 (14h): RI 0, HOTKEY 1, GPIO0-2 2-4, GPIO5 7, GPIO7-10 9-12,
+     GPTIMER 13, USB 14 (SiS 5581/5582 p. 163-165).
+   - 5595 December 1997: GPIO 5:0, 11:7, GPI 15:12, GPIO 17:16, DAM 24, RI 25,
+     HOTKEY 26, EXT 28, GPTMR 29, USB 30 (p. 115-116).
+   - 5595 November 1998: EXT 0, RI 1, GPIO 2-5, DAM 4, HOTKEY 6, USB 8,
+     GPTMR 10, SMB 11, PMU 12, GPIO 13-17 and 23-31 (p. 140-142 /
+     PDF 146-148). */
+static uint32_t
+acpi_sis_gpe_events(const acpi_t *dev)
+{
+    switch (dev->vendor) {
+        case VEN_SIS_5582:
+            return 0x00007e9f;
+        case VEN_SIS_5595_1997:
+            return 0x7703ffbf;
+        case VEN_SIS_5595:
+            return 0xff83fd7f;
+        default:
+            return 0;
     }
 }
 
@@ -353,8 +479,9 @@ acpi_raise_smi(void *priv, int do_smi)
      GP_STS bits have their own SMI enables, whatever SCI_EN says (VT82C596B
      p. 73 / PDF 79).
    - ALi M7101: PWRBTN_STS, RTC_STS and the GPE0_STS bits.
-   - SiS: PWRBTN_STS and RTC_STS (SiS 5595 p. 26 / PDF 32; SiS 5581/5582
-     p. 51 / PDF 51). */
+   - SiS: PWRBTN_STS, RTC_STS and TMR_STS, and the GPE events (SiS 5595
+     p. 26 and 140-142 / PDF 32 and 146-148; SiS 5581/5582 p. 51 and 163-165
+     / PDF 51 and 163-165). */
 static int
 acpi_legacy_pending(const acpi_t *dev)
 {
@@ -365,18 +492,22 @@ acpi_legacy_pending(const acpi_t *dev)
         case VEN_INTEL:
             return legacy && ((pm & PWRBTN_EN) || (dev->regs.gpsts & dev->regs.gpen & 0x0a01));
         case VEN_INTEL_ICH2:
-            return legacy && ((pm & (RTC_EN | PWRBTN_EN)) || (dev->regs.gpsts & dev->regs.gpen) ||
-                              (dev->regs.gpsts1 & dev->regs.gpen1));
+            return (legacy && ((pm & (RTC_EN | PWRBTN_EN | TMROF_EN)) || (dev->regs.gpsts & dev->regs.gpen))) ||
+                   (dev->regs.gpsts1 & dev->regs.gpen1 & acpi_ich_gpi_route(dev, 1));
         case VEN_VIA:
         case VEN_VIA_596B:
             return (legacy && (pm & (RTC_EN | 0x0200 | PWRBTN_EN))) ||
                    (dev->regs.gpsts & dev->regs.gpsmien);
         case VEN_ALI:
-            return legacy && ((pm & (RTC_EN | PWRBTN_EN)) || (dev->regs.gpsts & dev->regs.gpen));
+            return legacy && ((pm & (RTC_EN | PWRBTN_EN)) || (dev->regs.gpsts & dev->regs.gpen) ||
+                              (dev->ali_m1543c && (dev->regs.gpsts1 & dev->regs.gpen1 & 0x00fe)));
         case VEN_SIS_5582:
         case VEN_SIS_5595_1997:
         case VEN_SIS_5595:
-            return legacy && (pm & (RTC_EN | PWRBTN_EN));
+            /* TMR_EN and the GPE events too ("SMI# or SCI"). PMU_STS not:
+               the PMU raises its own SMI# (acpi_sis5595_pmu_event()). */
+            return legacy && ((pm & (RTC_EN | PWRBTN_EN | TMROF_EN)) ||
+                              (acpi_sis_gpe(dev) & acpi_sis_gpe_events(dev) & ~0x00001000));
         default:
             return 0;
     }
@@ -480,11 +611,22 @@ acpi_gpe_bit(const acpi_t *dev, int source)
             return ali[source];
         case VEN_INTEL_ICH2:
             return ich[source];
+        case VEN_SIS_5582:
+            return (source == ACPI_GPE_RI) ? 0x00000001 : 0;
+        case VEN_SIS_5595_1997:
+            return (source == ACPI_GPE_RI) ? 0x02000000 : 0;
         case VEN_SIS_5595:
             return (source == ACPI_GPE_RI) ? 0x00000002 : 0;
         default:
             return 0;
     }
+}
+
+/* An unmasked interrupt request on IRQ 1, 3-7 or 9-15 (PIIX4E 11.4.2). */
+static int
+acpi_irq_resume_pending(void)
+{
+    return !!(pic.irr & ~pic.imr & 0xfa) || !!(pic2.irr & ~pic2.imr & 0xfe);
 }
 
 /* Beige: an enabled event that resumes the system from a sleeping state:
@@ -504,18 +646,42 @@ acpi_wake_source(const acpi_t *dev)
 
     switch (dev->vendor) {
         case VEN_INTEL:
-            return !!(dev->regs.gpsts & dev->regs.gpen & 0x0f00);
+            /* GPI, RI and LID are in the suspend well and resume from every
+               state; USB and an unmasked IRQ 1, 3-15 (IRQ_RSM_EN, GLBEN
+               bit 11) are main-well events, Powered On Suspend only (PIIX4
+               Table 36, p. 230; PIIX4E 7.2.12). */
+            if (dev->regs.gpsts & dev->regs.gpen & 0x0e00)
+                return 1;
+            if (dev->sleep_flags & SUS_NVR)
+                return 0;
+            return !!(dev->regs.gpsts & dev->regs.gpen & 0x0100) ||
+                   ((dev->regs.glben & 0x0800) && acpi_irq_resume_pending());
         case VEN_VIA:
-        case VEN_VIA_596B:
-            return !!(dev->regs.gpsts & (dev->regs.gpscien | dev->regs.gpsmien));
+        case VEN_VIA_596B: {
+            uint16_t gp = dev->regs.gpsts & (dev->regs.gpscien | dev->regs.gpsmien);
+
+            /* From Suspend to RAM only the VCCS-well events: USB resume
+               (USB_STS) is a VCC event, Power On Suspend only (VT82C596B
+               p. 80 / PDF 86). There the PM timer resumes too (TMR_STS
+               with TMR_EN; VT82C586B Table 7, p. 44 / PDF 50). */
+            if (dev->sleep_flags & SUS_NVR)
+                gp &= (dev->vendor == VEN_VIA_596B) ? ~0x0200 : 0xffff;
+            else if (dev->regs.pmsts & dev->regs.pmen & TMROF_EN)
+                return 1;
+            return !!gp;
+        }
         case VEN_ALI:
-            return !!(dev->regs.gpsts & dev->regs.gpen & 0x0d04);
+            /* The M1543C's IRQ resume: GPE1 bits 15-8, only in the sleeping
+               state (acpi_ali_irq_resume()). */
+            return !!(dev->regs.gpsts & dev->regs.gpen & 0x0d04) ||
+                   (dev->ali_m1543c && (dev->regs.gpsts1 & dev->regs.gpen1 & 0xff00));
         case VEN_INTEL_ICH2:
             /* Every GPE0 bit but THRM_STS and TCOSCI_STS wakes, and the GPIs. */
             return !!(dev->regs.gpsts & dev->regs.gpen & 0x09b8) || !!(dev->regs.gpsts1 & dev->regs.gpen1);
+        case VEN_SIS_5582:
         case VEN_SIS_5595_1997:
         case VEN_SIS_5595:
-            return !!(dev->regs.gpe_sts & dev->regs.gpe_en);
+            return !!acpi_sis_gpe(dev);
         default:
             return 0;
     }
@@ -526,8 +692,12 @@ acpi_gp_timer_timeout(void *priv, int n)
 {
     acpi_t *dev = (acpi_t *) priv;
 
-    dev->regs.glbsts |= (0x04 << n);          /* bit 2 = GP0, bit 3 = GP1 */
-    if (dev->regs.glben & (0x04 << n))
+    /* GP0 bit 2, GP1 bit 3; GP2 bit 12, GP3 bit 13 (VT82C596B p. 73 /
+       PDF 79). */
+    const uint32_t bit = (n < 2) ? (0x0004 << n) : (0x1000 << (n - 2));
+
+    dev->regs.glbsts |= bit;
+    if (dev->regs.glben & bit)
         acpi_raise_smi(dev, 1);
 }
 
@@ -714,8 +884,9 @@ acpi_reg_read_ali(int size, uint16_t addr, void *priv)
         case 0x11:
         case 0x12:
         case 0x13:
-            /* PCNTRL - Processor Control Register (IO) */
-            ret = (dev->regs.pcntrl >> shift32) & 0xff;
+            /* PCNTRL - Processor Control Register (IO); THRO_STS (bit 17)
+               while throttling. */
+            ret = ((dev->regs.pcntrl | (cpu_throttle_run ? 0x00020000 : 0)) >> shift32) & 0xff;
             break;
         case 0x14:
         case 0x15:
@@ -792,8 +963,10 @@ acpi_reg_read_intel(int size, uint16_t addr, void *priv)
         case 0x11:
         case 0x12:
         case 0x13:
-            /* PCNTRL - Processor Control Register (IO) */
-            ret = (dev->regs.pcntrl >> shift32) & 0xff;
+            /* PCNTRL - Processor Control Register (IO); CC_STS (bit 17), clock
+               control active: throttling, or STPCLK# asserted for C2/C3
+               (PIIX4 7.2.7, p. 141). */
+            ret = ((dev->regs.pcntrl | ((cpu_throttle_run || cpu_stpclk) ? 0x00020000 : 0)) >> shift32) & 0xff;
             break;
         case 0x14:
         case 0x15:
@@ -811,7 +984,7 @@ acpi_reg_read_intel(int size, uint16_t addr, void *priv)
                 ret &= 0x27;
                 if (dev->regs.gpsts != 0x0000)
                     ret |= 0x80;
-                if (dev->regs.pmsts != 0x0000)
+                if ((dev->regs.pmsts != 0x0000) || acpi_rtc_status)
                     ret |= 0x40;
                 if (dev->regs.devsts != 0x00000000)
                     ret |= 0x10;
@@ -868,20 +1041,21 @@ acpi_reg_read_intel(int size, uint16_t addr, void *priv)
     return ret;
 }
 
-/* Beige: the ICH2's power management I/O space, PMBASE + 00h-7Fh (the ICH4
-   datasheet's 9.8.3 and 9.9 -- there is no ICH2 datasheet here -- with the
-   ICH2's own layout, from its boards' FADTs: GPE0 at 28h and GPE1 at 2Ch,
-   16-bit status and enable halves each). SMI_EN is kept in glbctl, SMI_STS
-   in glbsts, ALT_GP_SMI_EN/STS in gpsmien/gpscists, DEVACT_STS in devsts,
+/* Beige: the ICH2's power management I/O space, PMBASE + 00h-7Fh (ICH2
+   datasheet 290687-002, 9.8.3 and 9.9; first written from the ICH4's):
+   GPE0 at 28h and GPE1 at 2Ch, 16-bit status and enable halves each.
+   SMI_EN is kept in glbctl, SMI_STS in glbsts, DEVACT_STS in devsts,
    DEVTRAP_EN in devctl. */
 #define ICH_SMI_GBL_SMI_EN 0x00000001
 #define ICH_SMI_EOS        0x00000002
 #define ICH_SMI_BIOS_RLS   0x00000080
 
-/* SMI_STS's read-only bits, ORs of other registers: LEGACY_USB_STS (3) and
-   LEGACY_USB2_STS (17) from the UHCIs' LEGSUP, PM1_STS_REG (8) and GPE0_STS
-   (9) for the events routed to SMI# while SCI_EN is clear, GPE1_STS (10)
-   from ALT_GP_SMI, DEVMON_STS (12) from the device traps. */
+/* SMI_STS's read-only bits, ORs of other registers (ICH2 9.8.3.14,
+   pp. 335-337): LEGACY_USB_STS (3) from both UHCIs' LEGSUP, PM1_STS_REG (8)
+   and GPE0_STS (9) for the events routed to SMI# while SCI_EN is clear,
+   GPE1_STS (10) for the GPIs GPI_ROUT sends to SMI#, DEVMON_STS (12) from
+   the device traps, TCO_STS (13) from TCO1_STS and TCO2_STS. Bits 31:17 are
+   reserved: the ICH4's LEGACY_USB2_STS (17) and ALT_GP_SMI are not there. */
 static uint32_t
 acpi_ich_smi_sts(const acpi_t *dev)
 {
@@ -889,18 +1063,19 @@ acpi_ich_smi_sts(const acpi_t *dev)
     const uint16_t pm     = (dev->regs.pmsts | (acpi_rtc_status ? RTC_STS : 0)) & dev->regs.pmen;
     uint32_t       sts    = dev->regs.glbsts;
 
-    if (dev->ich_usb_legacy & 0x01)
+    if (dev->ich_usb_legacy & 0x03)
         sts |= 0x00000008;
-    if (dev->ich_usb_legacy & 0x02)
-        sts |= 0x00020000;
-    if (legacy && (pm & (RTC_EN | PWRBTN_EN)))
+    /* TMROF_EN with SCI_EN clear gives SMI# too (9.8.3.2). */
+    if (legacy && (pm & (RTC_EN | PWRBTN_EN | TMROF_EN)))
         sts |= 0x00000100;
-    if (legacy && ((dev->regs.gpsts & dev->regs.gpen) || (dev->regs.gpsts1 & dev->regs.gpen1)))
+    if (legacy && (dev->regs.gpsts & dev->regs.gpen))
         sts |= 0x00000200;
-    if (dev->regs.gpscists & dev->regs.gpsmien)
+    if (dev->regs.gpsts1 & dev->regs.gpen1 & acpi_ich_gpi_route(dev, 1))
         sts |= 0x00000400;
     if (dev->regs.devsts & dev->regs.devctl)
         sts |= 0x00001000;
+    if (dev->regs.tco[0x04] | dev->regs.tco[0x05] | dev->regs.tco[0x06] | dev->regs.tco[0x07])
+        sts |= 0x00002000;
 
     return sts;
 }
@@ -913,7 +1088,7 @@ acpi_ich_smi_pending(const acpi_t *dev)
     const uint32_t sts = acpi_ich_smi_sts(dev);
     const uint32_t en  = dev->regs.glbctl;
 
-    return (sts & en & 0x0002687c) | (sts & 0x00001700);
+    return (sts & en & 0x0000687c) | (sts & 0x00001700);
 }
 
 /* SMI# is asserted while GBL_SMI_EN is set and a cause is pending, once EOS
@@ -947,6 +1122,17 @@ acpi_ich_usb_legacy(acpi_t *dev, int ctrl, int level)
         acpi_ich_smi_update(dev);
     } else
         dev->ich_usb_legacy &= ~bit;
+}
+
+void
+acpi_ich_set_gpi_rout(acpi_t *dev, uint32_t gpi_rout)
+{
+    if (dev == NULL)
+        return;
+
+    dev->ich_gpi_rout = gpi_rout;
+    acpi_update_irq(dev);
+    acpi_ich_smi_update(dev);
 }
 
 void
@@ -1041,13 +1227,9 @@ acpi_reg_read_ich2(int size, uint16_t addr, void *priv)
         case 0x37:
             ret = (acpi_ich_smi_sts(dev) >> shift32) & 0xff;
             break;
-        case 0x38:
-        case 0x39:
-            ret = (dev->regs.gpsmien >> shift16) & 0xff;
-            break;
-        case 0x3a:
-        case 0x3b:
-            ret = (dev->regs.gpscists >> shift16) & 0xff;
+        case 0x38 ... 0x3f:
+            /* Reserved, 00h: the ICH4's ALT_GP_SMI is not on the ICH2
+               (Table 9-10, p. 323). */
             break;
         case 0x40:
         case 0x41:
@@ -1124,8 +1306,9 @@ acpi_reg_read_via_common(int size, uint16_t addr, void *priv)
             break;
         case 0x26:
         case 0x27:
-            /* Power Supply Control */
-            ret = (dev->regs.pscntrl >> shift16) & 0xff;
+            /* Power Supply Control (586B only) */
+            if (dev->vendor == VEN_VIA)
+                ret = (dev->regs.pscntrl >> shift16) & 0xff;
             break;
         case 0x28:
         case 0x29:
@@ -1685,8 +1868,10 @@ acpi_reg_write_ali(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x11:
         case 0x12:
         case 0x13:
-            /* PCNTRL - Processor Control Register (IO) */
-            dev->regs.pcntrl = ((dev->regs.pcntrl & ~(0xff << shift32)) | (val << shift32)) & 0x00023e1e;
+            /* PCNTRL - Processor Control Register (IO): CLK_EN (9), THRO_EN
+               (4), THRO_DTY (3-1); THRO_STS (17) is read-only, the rest
+               reserved. */
+            dev->regs.pcntrl = ((dev->regs.pcntrl & ~(0xff << shift32)) | (val << shift32)) & 0x0000021e;
             acpi_throttle_update(dev, 0);
             break;
         case 0x14:
@@ -1695,27 +1880,36 @@ acpi_reg_write_ali(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x18:
         case 0x19:
-            /* GPE0_STS - General Purpose Event0 Status Register */
-            dev->regs.gpsts &= ~((val << shift16) & 0x0d07);
+            /* GPE0_STS - General Purpose Event0 Status Register: the M1543C
+               adds EGPI8-11 in bits 7-4 (M1543 PDF 119). */
+            dev->regs.gpsts &= ~((val << shift16) & (dev->ali_m1543c ? 0x0df7 : 0x0d07));
             acpi_update_irq(dev);
             break;
         case 0x1a:
         case 0x1b:
             /* GPE0_EN - General Purpose Event0 Enable Register */
             smi_old        = acpi_smi_level(dev);
-            dev->regs.gpen = ((dev->regs.gpen & ~(0xff << shift16)) | (val << shift16)) & 0x0d07;
+            dev->regs.gpen = ((dev->regs.gpen & ~(0xff << shift16)) | (val << shift16)) &
+                             (dev->ali_m1543c ? 0x0df7 : 0x0d07);
             acpi_update_irq(dev);
             acpi_smi_edge(dev, smi_old);
             break;
         case 0x1d:
         case 0x1c:
-            /* GPE1_STS - General Purpose Event1 Status Register */
-            dev->regs.gpsts1 &= ~((val << shift16) & 0x0c01);
+            /* GPE1_STS - General Purpose Event1 Status Register: on the
+               M1543C BIOS_STS (0), EGPI1-7 (7-1) and the IRQ resume status
+               (15-8). */
+            dev->regs.gpsts1 &= ~((val << shift16) & (dev->ali_m1543c ? 0xffff : 0x0c01));
+            acpi_update_irq(dev);
             break;
         case 0x1f:
         case 0x1e:
             /* GPE1_EN - General Purpose Event1 Enable Register */
-            dev->regs.gpen1 = ((dev->regs.gpen1 & ~(0xff << shift16)) | (val << shift16)) & 0x0c01;
+            smi_old         = acpi_smi_level(dev);
+            dev->regs.gpen1 = ((dev->regs.gpen1 & ~(0xff << shift16)) | (val << shift16)) &
+                              (dev->ali_m1543c ? 0xffff : 0x0c01);
+            acpi_update_irq(dev);
+            acpi_smi_edge(dev, smi_old);
             break;
         case 0x20 ... 0x27:
             /* GPE1_CTL / BIOS Release Control: a 1 written to BIOS_RLS (20h
@@ -1833,7 +2027,8 @@ acpi_reg_write_intel(int size, uint16_t addr, uint8_t val, void *priv)
                in intel_piix.c. */
             /* Beige: so does an event routed to SMI# (acpi_legacy_pending()). */
             if (((dev->regs.glbctl & 0x00010001) == 0x00010001) &&
-                (((dev->regs.glbsts & 0x20) && dev->apm->do_smi) ||
+                (dev->smi_held ||
+                 ((dev->regs.glbsts & 0x20) && dev->apm->do_smi) ||
                  ((dev->regs.glbsts & 0x01) && (dev->regs.glben & 0x02)) ||
                  ((dev->regs.glbsts & 0x02) && (!dev->usb_sts_w1c || (dev->regs.glben & 0x01))) ||
                  acpi_legacy_pending(dev)))
@@ -1934,12 +2129,15 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x2c:
         case 0x2d:
-            dev->regs.gpsts1 &= ~(val << shift16);
+            /* GPE1_STS/EN: bits 2 and 5 are not implemented (9.8.3.11-12,
+               p. 333). */
+            dev->regs.gpsts1 &= ~((val << shift16) & 0xffdb);
             acpi_update_irq(dev);
+            acpi_ich_smi_update(dev);
             break;
         case 0x2e:
         case 0x2f:
-            dev->regs.gpen1 = (dev->regs.gpen1 & ~(0xff << shift16)) | (val << shift16);
+            dev->regs.gpen1 = ((dev->regs.gpen1 & ~(0xff << shift16)) | (val << shift16)) & 0xffdb;
             acpi_update_irq(dev);
             acpi_ich_smi_update(dev);
             break;
@@ -1949,7 +2147,8 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x33:
             /* SMI_EN. */
             old              = dev->regs.glbctl;
-            dev->regs.glbctl = ((dev->regs.glbctl & ~(0xff << shift32)) | (val << shift32)) & 0x00026eff;
+            /* Bits 31:15, 12 and 10:8 are reserved (9.8.3.13, p. 334). */
+            dev->regs.glbctl = ((dev->regs.glbctl & ~(0xff << shift32)) | (val << shift32)) & 0x000068ff;
             /* BIOS_RLS: GBL_STS, an SCI with GBL_EN. */
             if (dev->regs.glbctl & ICH_SMI_BIOS_RLS) {
                 dev->regs.glbctl &= ~ICH_SMI_BIOS_RLS;
@@ -1975,19 +2174,11 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x35:
         case 0x36:
         case 0x37:
-            /* SMI_STS: BIOS 2, SLP_SMI 4, APM 5, SWSMI_TMR 6, MCSMI 11, TCO 13,
-               PERIODIC 14 and SMBUS_SMI 16 are write-1-to-clear. */
-            dev->regs.glbsts &= ~((val << shift32) & 0x00016874);
+            /* SMI_STS: BIOS 2, SLP_SMI 4, APM 5, SWSMI_TMR 6, MCSMI 11,
+               PERIODIC 14 and SMBUS_SMI 16 are write-1-to-clear; TCO 13 is
+               the read-only OR of the TCO status (9.8.3.14, p. 336). */
+            dev->regs.glbsts &= ~((val << shift32) & 0x00014874);
             acpi_ich_smi_update(dev);
-            break;
-        case 0x38:
-        case 0x39:
-            dev->regs.gpsmien = (dev->regs.gpsmien & ~(0xff << shift16)) | (val << shift16);
-            acpi_ich_smi_update(dev);
-            break;
-        case 0x3a:
-        case 0x3b:
-            dev->regs.gpscists &= ~(val << shift16);
             break;
         case 0x40:
         case 0x41:
@@ -2025,6 +2216,7 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
                 case 0x06:
                 case 0x07:
                     dev->regs.tco[addr & 0x1f] &= ~val;
+                    acpi_ich_smi_update(dev);
                     break;
                 case 0x01:
                     dev->regs.tco[0x01] = val & 0x3f;
@@ -2033,7 +2225,6 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
                     /* TCO_DAT_IN: an SMI# with OS_TCO_SMI (TCO1_STS bit 1). */
                     dev->regs.tco[0x02] = val;
                     dev->regs.tco[0x04] |= 0x02;
-                    dev->regs.glbsts |= 0x00002000;
                     acpi_ich_smi_update(dev);
                     break;
                 default:
@@ -2058,7 +2249,8 @@ acpi_reg_write_via_common(int size, uint16_t addr, uint8_t val, void *priv)
     /* Beige: the VT82C596B's GP_STS also has THRM_STS, LID_STS, BL_STS and
        UW_STS (VT82C596B p. 73 / PDF 79); the VT82C586B's stops at bit 9
        (p. 48 / PDF 54). */
-    const uint16_t gp_mask = (dev->vendor == VEN_VIA_596B) ? 0x5fff : 0x03ff;
+    /* The 686A/B add AWAK (bit 13; VT82C686A p. 92-93 / PDF 98-99). */
+    const uint16_t gp_mask = (dev->vendor == VEN_VIA_596B) ? (dev->via_686 ? 0x7fff : 0x5fff) : 0x03ff;
 
     addr &= 0xff;
     acpi_log("(%i) ACPI Write (%i) %02X: %02X\n", in_smm, size, addr, val);
@@ -2098,8 +2290,10 @@ acpi_reg_write_via_common(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x26:
         case 0x27:
-            /* Power Supply Control */
-            dev->regs.pscntrl = ((dev->regs.pscntrl & ~(0xff << shift16)) | (val << shift16)) & 0x0701;
+            /* Power Supply Control: the 586B's; the 596B has no register
+               here (VT82C586B p. 49 / PDF 55). */
+            if (dev->vendor == VEN_VIA)
+                dev->regs.pscntrl = ((dev->regs.pscntrl & ~(0xff << shift16)) | (val << shift16)) & 0x0701;
             break;
         case 0x2c:
             /* GLBCTL - Global Control Register (IO) */
@@ -2119,8 +2313,16 @@ acpi_reg_write_via_common(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x2d:
             /* GLBCTL - Global Control Register (IO) */
             dev->regs.glbctl &= ~((val << 8) & 0x0100);
-            if (val & 0x01)
+            /* Writing 1 to INSMI ends the SMI#'s lock; an SMI# that came
+               while it held, its cause still pending, follows now. */
+            if (val & 0x01) {
                 dev->regs.smi_active = 0;
+                if (dev->smi_held) {
+                    dev->smi_held = 0;
+                    if (acpi_via_smi_level(dev))
+                        acpi_raise_smi(dev, 1);
+                }
+            }
             break;
         case 0x2f:
             /* SMI Command */
@@ -2135,8 +2337,11 @@ acpi_reg_write_via_common(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x39:
         case 0x3a:
         case 0x3b:
-            /* GP Timer Reload Enable */
-            dev->regs.gptren = ((dev->regs.gptren & ~(0xff << shift32)) | (val << shift32)) & 0x000000d9;
+            /* GP Timer Reload Enable: bits 2-1 (GP3/GP2 on GPIO range
+               access) on the 596B and 686A/B (VT82C586B p. 52 / PDF 58;
+               VT82C596B p. 76 / PDF 82). Used by via_pipc.c. */
+            dev->regs.gptren = ((dev->regs.gptren & ~(0xff << shift32)) | (val << shift32)) &
+                               ((dev->vendor == VEN_VIA_596B) ? 0x000000df : 0x000000d9);
             break;
         default:
             old = dev->regs.pmcntrl;
@@ -2265,6 +2470,19 @@ acpi_reg_write_via_596b(int size, uint16_t addr, uint8_t val, void *priv)
     shift32 = (addr & 3) << 3;
 
     switch (addr) {
+        case 0x05:
+            /* The 686B: SLP_EN written with Global Enable bit 10 set sets
+               SE_STS (Global Status bit 10) and raises SMI#; Beige takes it,
+               as the ICH2's SLP_SMI_EN, instead of the sleeping state
+               (VT82C686B PDF 100). */
+            if ((dev->via_686 == 2) && (val & 0x20) && (dev->regs.glben & 0x0400)) {
+                dev->regs.pmcntrl = ((dev->regs.pmcntrl & 0x00ff) | ((val & 0xdf) << 8)) & 0x3f07;
+                dev->regs.glbsts |= 0x0400;
+                acpi_raise_smi(dev, 1);
+                break;
+            }
+            acpi_reg_write_via_common(size, addr, val, priv);
+            break;
         case 0x28:
         case 0x29:
             /* GLBSTS - Global Status Register (IO) */
@@ -2305,8 +2523,10 @@ acpi_reg_write_via_596b(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x4d:
         case 0x4e:
         case 0x4f:
-            /* GPO Port Output Value */
-            dev->regs.gpo_val = ((dev->regs.gpo_val & ~(0xff << shift32)) | (val << shift32)) & 0x7fffffff;
+            /* GPO Port Output Value: 31 bits on the 596B, 26 on the 686A/B
+               (VT82C596B p. 76 / PDF 82; VT82C686A p. 99 / PDF 105). */
+            dev->regs.gpo_val = ((dev->regs.gpo_val & ~(0xff << shift32)) | (val << shift32)) &
+                                (dev->via_686 ? 0x03ffffff : 0x7fffffff);
             break;
         default:
             acpi_reg_write_via_common(size, addr, val, priv);
@@ -2372,7 +2592,20 @@ acpi_aux_reg_write_smc(UNUSED(int size), uint16_t addr, uint8_t val, void *priv)
                 dev->regs.pmcntrl &= ~0x0004;
             break;
         case 0x06:
-            /* Miscellaneous Enable Register */
+            /* Miscellaneous Enable Register: BIOS_EN (bit 0), TMR_ON_OFF
+               (bit 1) runs the PM timer, off by default (Table 87, PDF 183;
+               p. 172). */
+            if ((val ^ dev->regs.glben) & 0x02) {
+                if (val & 0x02) {
+                    dev->pmtmr_offset  = acpi_clock_get() - dev->pmtmr_hold;
+                    dev->pmtmr_stopped = 0;
+                    acpi_timer_update(dev, true);
+                } else {
+                    dev->pmtmr_hold    = acpi_pm_clock_get(dev);
+                    dev->pmtmr_stopped = 1;
+                    acpi_timer_update(dev, false);
+                }
+            }
             dev->regs.glben = (uint16_t) (val & 0x03);
             break;
         case 0x07:
@@ -2410,6 +2643,7 @@ acpi_reg_write_sis_5582(int size, uint16_t addr, uint8_t val, void *priv)
     acpi_t *dev = (acpi_t *) priv;
     int     shift16;
     int     shift32;
+    int     smi_old;
     uint8_t old;
 
     addr &= 0x3f;
@@ -2438,7 +2672,7 @@ acpi_reg_write_sis_5582(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x13:
             dev->regs.reg_13 = val;
-            acpi_gp_timer_update(dev, (val != 0x00) && (dev->regs.reg_16 & 0x2000), val);
+            acpi_gp_timer_update(dev, val != 0x00, val);
             break;
         case 0x14:
         case 0x15:
@@ -2447,8 +2681,10 @@ acpi_reg_write_sis_5582(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x16:
         case 0x17:
+            smi_old          = acpi_smi_level(dev);
             dev->regs.reg_16 = ((dev->regs.reg_16 & ~(0xff << shift16)) | (val << shift16)) & 0xff1f;
             acpi_update_irq(dev);
+            acpi_smi_edge(dev, smi_old);
             break;
         case 0x18:
         case 0x19:
@@ -2615,15 +2851,21 @@ acpi_sis5595_usb_smi_held(acpi_t *dev, uint8_t old_en)
     }
 }
 
+/* An SMBus controller interrupt sets SMB_STS whatever SMB_EN says; with
+   SMB_EN it raises SCI, or SMI# while SCI_EN is clear (SiS 5595 November
+   1998, p. 141 / PDF 147; the December 1997 5595 has no such bit). */
 void
 acpi_sis5595_smbus_event(void *priv)
 {
-    acpi_t *dev = (acpi_t *) priv;
+    acpi_t   *dev = (acpi_t *) priv;
+    const int old = acpi_smi_level(dev);
 
-    if (dev->regs.gpe_en & 0x00000800) {
-        dev->regs.gpe_sts |= 0x00000800;
-        acpi_sis5595_smi_raise(dev);
-    }
+    if (dev->vendor != VEN_SIS_5595)
+        return;
+
+    dev->regs.gpe_sts |= 0x00000800;
+    acpi_update_irq(dev);
+    acpi_smi_edge(dev, old);
 }
 
 void
@@ -2643,6 +2885,7 @@ acpi_reg_write_sis_5595(int size, uint16_t addr, uint8_t val, void *priv)
     acpi_t *dev = (acpi_t *) priv;
     int     shift16;
     int     shift32;
+    int     smi_old;
     uint8_t old;
     uint8_t do_smi = 0;
 
@@ -2671,12 +2914,12 @@ acpi_reg_write_sis_5595(int size, uint16_t addr, uint8_t val, void *priv)
             dev->regs.reg_12 = val & 0x01;
             break;
         case 0x13:
-            dev->regs.reg_13 = val;
-            /* Setting BIOS_RLS also sets GBL_STS and generates SMI. */
-            if (dev->regs.reg_13 & 0x02) {
+            /* BIOS_RLS (bit 1) is write-only: a 1 sets GBL_STS, an SCI with
+               GBL_EN (SiS 5595 FIX_CTL, p. 139 / PDF 145). */
+            dev->regs.reg_13 = val & ~0x02;
+            if (val & 0x02) {
                 dev->regs.pmsts |= 0x20;
-                if (dev->regs.pmen & 0x20)
-                    acpi_update_irq(dev);
+                acpi_update_irq(dev);
             }
             break;
         case 0x14:
@@ -2693,12 +2936,14 @@ acpi_reg_write_sis_5595(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x19:
         case 0x1a:
         case 0x1b:
+            smi_old = acpi_smi_level(dev);
             if (dev->vendor == VEN_SIS_5595_1997)
                 dev->regs.gpe_en = ((dev->regs.gpe_en & ~(0xff << shift32)) | (val << shift32));
             else
                 dev->regs.gpe_en = ((dev->regs.gpe_en & ~(0xff << shift32)) |
                                    (val << shift32)) & 0xff83ffff;
             acpi_update_irq(dev);
+            acpi_smi_edge(dev, smi_old);
             break;
         case 0x1c:
             dev->regs.gpe_pin = ((dev->regs.gpe_pin & ~(0xff << shift32)) | ((val & 0xff) << shift32));
@@ -2719,7 +2964,7 @@ acpi_reg_write_sis_5595(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x1f:
             dev->regs.gp_tmr = val;
-            acpi_gp_timer_update(dev, (val != 0x00) && (dev->regs.gpe_en & 0x00000400), val);
+            acpi_gp_timer_update(dev, val != 0x00, val);
             break;
         case 0x20:
             dev->regs.gpe_io = ((dev->regs.gpe_io & ~(0x9f << shift32)) | ((val & 0x9f) << shift32));
@@ -2847,9 +3092,7 @@ acpi_reg_write_sis_5595(int size, uint16_t addr, uint8_t val, void *priv)
         default:
             acpi_reg_write_common_regs(size, addr, val, priv);
             /* Setting GBL_RLS also sets BIOS_STS and generates SMI. */
-            if ((addr == 0x00) && !(dev->regs.pmsts & 0x20))
-                dev->regs.reg_13 &= ~0x02;
-            else if ((addr == 0x04) && (dev->regs.pmcntrl & 0x0004)) {
+            if ((addr == 0x04) && (dev->regs.pmcntrl & 0x0004)) {
                 /* Beige: GBL_RLS is write-only (SiS 5595 p. 137 / PDF 143):
                    stored, every later PM1_CNT write raised BIOS_STS again. */
                 dev->regs.pmcntrl &= ~0x0004;
@@ -3232,6 +3475,45 @@ acpi_set_timer32(acpi_t *dev, uint8_t timer32)
         acpi_timer_update(dev, true);
 }
 
+/* VIA: Rx41 bit 6, ACPI Timer Reset, holds the PM timer at 0 while set
+   (VT82C586B p. 41 / PDF 47; VT82C686A p. 83 / PDF 89). */
+void
+acpi_pm_timer_hold(acpi_t *dev, int hold)
+{
+    if (dev == NULL)
+        return;
+
+    if (hold) {
+        dev->pmtmr_hold    = 0;
+        dev->pmtmr_stopped = 1;
+        acpi_timer_update(dev, false);
+    } else if (dev->pmtmr_stopped) {
+        dev->pmtmr_offset  = acpi_clock_get() - dev->pmtmr_hold;
+        dev->pmtmr_stopped = 0;
+        acpi_timer_update(dev, true);
+    }
+}
+
+/* ALi: the M7101 of the M1543C, whose GPE registers differ from the M1543's
+   (M1543 PDF 119-121). */
+void
+acpi_set_ali_m1543c(acpi_t *dev, int m1543c)
+{
+    dev->ali_m1543c = !!m1543c;
+}
+
+/* VIA: the VT82C686A (1) or VT82C686B (2) behind the VT82C596B's block.
+   Set once, after the reset at init: its reset values follow. */
+void
+acpi_set_via_686(acpi_t *dev, int model)
+{
+    dev->via_686 = model;
+    if (model) {
+        dev->regs.pmen &= ~PWRBTN_EN;
+        dev->regs.gpo_val &= 0x03ffffff;
+    }
+}
+
 void
 acpi_set_piix4_ab(acpi_t *dev, int ab)
 {
@@ -3367,16 +3649,35 @@ acpi_pwrbtn_override(acpi_t *dev)
     if (((dev->vendor == VEN_SIS_5595_1997) || (dev->vendor == VEN_SIS_5595)) &&
         !(dev->regs.reg_13 & 0x20))
         return 0;
+    /* The SMC's PWRBTNOR_EN, PM1_CNTRL2 bit 1 (FDC37C93xAPM Tables 73 and
+       77, PDF 161). */
+    if ((dev->vendor == VEN_SMC) && !(dev->regs.pmcntrl & 0x0200))
+        return 0;
 
     dev->regs.pmsts &= ~PWRBTN_STS;
     if ((dev->vendor == VEN_INTEL) || (dev->vendor == VEN_INTEL_ICH2) ||
-        (dev->vendor == VEN_VIA) || (dev->vendor == VEN_VIA_596B))
+        (dev->vendor == VEN_VIA) || (dev->vendor == VEN_VIA_596B) || (dev->vendor == VEN_SMC))
         dev->regs.pmsts |= PWRBTNOR_STS;
     acpi_update_irq(dev);
 
     pclog("ACPI: power button override, soft off\n");
     plat_power_off();
     return 1;
+}
+
+/* The M1543C's IRQ resume status, GPE1 bits 15-8, set while sleeping by an
+   asserted IRQ of its group: IRQ0; 1/12; 3/4; 5/6; 7/9; 10/11; 13; 14/15
+   ( PDF 202-203). */
+static void
+acpi_ali_irq_resume(acpi_t *dev)
+{
+    static const uint16_t groups[8] = { 0x0001, 0x1002, 0x0018, 0x0060, 0x0280, 0x0c00, 0x2000, 0xc000 };
+    const uint16_t        irr       = pic.irr | (pic2.irr << 8);
+
+    for (int i = 0; i < 8; i++) {
+        if (irr & groups[i])
+            dev->regs.gpsts1 |= (0x0100 << i);
+    }
 }
 
 void
@@ -3409,6 +3710,8 @@ acpi_pwrbtn_timer(void *priv)
         acpi_update_irq(dev);
         acpi_smi_edge(dev, old);
     }
+    if (dev->sleeping && (dev->vendor == VEN_ALI) && dev->ali_m1543c)
+        acpi_ali_irq_resume(dev);
     if (dev->sleeping && acpi_wake_source(dev))
         dev->wake_pending = 1;
 }
@@ -3546,7 +3849,9 @@ acpi_gpe_event(int source)
         return;
 
     old = acpi_smi_level(dev);
-    if (dev->vendor == VEN_SIS_5595)
+    if (dev->vendor == VEN_SIS_5582)
+        dev->regs.reg_14 |= bit;
+    else if ((dev->vendor == VEN_SIS_5595_1997) || (dev->vendor == VEN_SIS_5595))
         dev->regs.gpe_sts |= bit;
     else
         dev->regs.gpsts |= bit;
@@ -3558,10 +3863,7 @@ acpi_gpe_event(int source)
     }
 
     acpi_update_irq(dev);
-    if ((dev->vendor == VEN_SIS_5595) && (dev->regs.gpe_en & bit) && !(dev->regs.pmcntrl & 0x0001))
-        acpi_sis5595_smi_raise(dev);
-    else
-        acpi_smi_edge(dev, old);
+    acpi_smi_edge(dev, old);
 }
 
 /* Beige: a remote wakeup on the southbridge's own USB ports. */
@@ -3809,7 +4111,9 @@ acpi_apm_out(uint16_t port, uint8_t val, void *priv)
                 }
                 return;
             }
-            if (dev->vendor == VEN_INTEL)
+            /* APM_STS: a write to APMC that generates SMI#, with APMC_EN
+               (PIIX4 7.2.10, p. 143). */
+            if ((dev->vendor == VEN_INTEL) && dev->apm->do_smi)
                 dev->regs.glbsts |= 0x20;
             acpi_raise_smi(dev, dev->apm->do_smi);
         } else
@@ -3848,6 +4152,11 @@ acpi_reset(void *priv)
     acpi_t *dev = (acpi_t *) priv;
 
     memset(&dev->regs, 0x00, sizeof(acpi_regs_t));
+    dev->smi_held = 0;
+    /* The SMC's PM timer is off until MSC_EN's TMR_ON_OFF turns it on. */
+    dev->pmtmr_stopped = (dev->vendor == VEN_SMC);
+    dev->pmtmr_hold    = 0;
+    dev->pmtmr_offset  = 0;
     /* PC Chips M773:
        - Bit 3: 80-conductor cable on unknown IDE channel (active low)
        - Bit 1: 80-conductor cable on unknown IDE channel (active low) */
@@ -3957,6 +4266,10 @@ acpi_reset(void *priv)
         if ((dev->vendor != VEN_SIS_5582) && (dev->vendor != VEN_SIS_5595_1997) &&
             (dev->vendor != VEN_SIS_5595))
             dev->regs.pmsts |= 0x8100;
+        /* The SMC's VTRP_STS: power came up (FDC37C93xAPM Table 86,
+           PDF 183). */
+        if (dev->vendor == VEN_SMC)
+            dev->regs.glbsts |= 0x02;
         dev->power_on = 0;
     }
 
@@ -3968,10 +4281,19 @@ acpi_reset(void *priv)
        its and the 686's SMIIG (Global Control bit 4) comes up 1 (VT82C596B
        p. 75 / PDF 81; VT82C686A p. 96 / PDF 102); the 586B's 0. */
     if (dev->vendor == VEN_VIA_596B) {
-        dev->regs.pmen |= PWRBTN_EN;
+        /* PB_EN is 0 at reset on the 686A/B (VT82C686A p. 91 / PDF 97;
+           VT82C686B PDF 96), whose GPO is 26 bits (p. 99 / PDF 105). */
+        if (!dev->via_686)
+            dev->regs.pmen |= PWRBTN_EN;
+        else
+            dev->regs.gpo_val &= 0x03ffffff;
         dev->regs.glbctl |= 0x0010;
         dev->regs.smi_lock = 1;
     }
+    /* The 586B's Power Supply Control: PB_CTL (bit 9) is 1 (VT82C586B p. 49
+       / PDF 55). */
+    if (dev->vendor == VEN_VIA)
+        dev->regs.pscntrl = 0x0200;
 
     acpi_rtc_status = 0;
 

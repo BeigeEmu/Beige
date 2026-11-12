@@ -1242,7 +1242,7 @@ picint_lines(uint16_t num, int level, int set, uint8_t *irq_state, int to_ioapic
    /* RTC_STS is set by the RTC's interrupt and stays set until software
       writes 1 to it (ACPI 1.0 Table 4-9). */
    if ((num & 0x0100) && set)
-       acpi_rtc_status = 1;
+       acpi_rtc_irq();
 
    if (num) {
        if (irq_callback != NULL)
