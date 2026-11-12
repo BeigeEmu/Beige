@@ -1325,13 +1325,20 @@ pipc_ddma_update(pipc_t *dev, int addr)
 static void
 pipc_gp_timer_start(pipc_t *dev, int n)
 {
-    static const double base_us[4] = { 0.0, 62500.0, 1000000.0, 60000000.0 };
+    /* GP0's base 01 is 1/16 s; GP1's is 32 us on the 586B, 1/4 ms on the
+       596A/B and 1/16 s on the 686A/B (VT82C586B p. 42 / PDF 48; VT82C596B
+       p. 62 / PDF 68; VT82C686A p. 86 / PDF 92). */
+    double   base_us[4] = { 0.0, 62500.0, 1000000.0, 60000000.0 };
     uint32_t ctl = dev->power_regs[0x50] | (dev->power_regs[0x51] << 8) |
                    (dev->power_regs[0x52] << 16) | ((uint32_t) dev->power_regs[0x53] << 24);
     int      start = (ctl >> (n ? 7 : 3)) & 1;
     int      base  = (ctl >> (n ? 4 : 0)) & 3;
     int      count = (ctl >> (n ? 16 : 8)) & 0xff;
 
+    if (n && (dev->local < VIA_PIPC_596A))
+        base_us[1] = 32.0;
+    else if (n && (dev->local < VIA_PIPC_686A))
+        base_us[1] = 250.0;
     timer_stop(&dev->gp_timer[n]);
     if (start && base && count)
         timer_on_auto(&dev->gp_timer[n], base_us[base] * (double) count);
