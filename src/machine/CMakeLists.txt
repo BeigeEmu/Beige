@@ -17,6 +17,7 @@
 
 add_library(mch OBJECT
     machine.c
+    machine_acpi.c
     machine_table.c
     machine_bios_vendor.c
     m_xt.c

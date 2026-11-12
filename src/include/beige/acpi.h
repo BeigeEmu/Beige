@@ -226,6 +226,18 @@ typedef struct acpi_t {
     void       *priv;
 } acpi_t;
 
+/* Beige: what a board wires to its southbridge's general-purpose pins:
+   the inputs' jumpers and switches, set at every reset after the chip's
+   defaults, and what a write to an output drives (machine_acpi.c). NULL
+   (as in the unit tests): the chip alone. */
+typedef struct acpi_board_hooks_t {
+    void (*reset)(acpi_t *dev);
+    void (*gpo_write)(acpi_t *dev, uint16_t addr, uint32_t old, uint32_t val);
+} acpi_board_hooks_t;
+
+extern const acpi_board_hooks_t *acpi_board_hooks;
+extern const acpi_board_hooks_t  machine_acpi_board_hooks;
+
 /* Global variables. */
 extern int        acpi_rtc_status;
 /* The RTC's IRQ 8: sets RTC_STS (as the chip gates it). */

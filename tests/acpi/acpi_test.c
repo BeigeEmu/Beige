@@ -1,0 +1,497 @@
+/*
+ * Beige: unit tests for the ACPI power management blocks (src/acpi.c).
+ *
+ * acpi.c is included whole, so its register handlers can be called
+ * directly; the timers are the real timer.c, everything else it touches is
+ * faked below. Each check prints and counts its failure; the program
+ * returns non-zero if any failed.
+ */
+#include "../../src/acpi.c"
+
+/* ---------------------------------------------------------------- fakes */
+
+/* timer.c's. */
+#include <beige/cpu_lock.h>
+CPU_LOCK_TLS int bql_depth;
+CPU_LOCK_TLS int cpu_lock_in_turn;
+void cpu_lock_report(UNUSED(int *r), UNUSED(const char *w), UNUSED(const char *f), UNUSED(int l)) { }
+void rivatimer_init(void) { }
+void
+fatal(const char *fmt, ...)
+{
+    puts(fmt);
+    exit(2);
+}
+
+cpu_state_t cpu_states[2];
+uint64_t    tsc;
+int         cpu_use_dynarec;
+double      cpuclock = 100000000.0;
+int         cpu_stpclk;
+int         cpu_throttle_run;
+int         cpu_throttle_period;
+int         cpu_throttle_break;
+uint32_t    cpu_stpclk_count[2];
+int         mem_a20_alt;
+pic_t       pic;
+pic_t       pic2;
+void       *i2c_smbus;
+void (*usbn_board_wake_hook)(void);
+const device_t apm_pci_acpi_device  = { .name = "APM (fake)" };
+const device_t sis5595_smbus_device = { .name = "SiS 5595 SMBus (fake)" };
+
+static apm_t    fake_apm;
+static int      smi_count;
+static int      sci_level_seen;
+static int      power_offs;
+static int      resets;
+static int      fake_i2c;
+
+void *
+device_add(const device_t *d)
+{
+    if (d == &apm_pci_acpi_device) {
+        memset(&fake_apm, 0, sizeof(fake_apm));
+        return &fake_apm;
+    }
+    return NULL;
+}
+void     device_reset_all(UNUSED(uint32_t f)) { }
+void     dma_reset(void) { }
+void     dma_set_at(UNUSED(uint8_t at)) { }
+void     flushmmucache(void) { }
+void     mem_a20_recalc(void) { }
+uint8_t  mem_readb_phys(UNUSED(uint32_t a)) { return 0; }
+uint16_t mem_readw_phys(UNUSED(uint32_t a)) { return 0; }
+uint32_t mem_readl_phys(UNUSED(uint32_t a)) { return 0; }
+void     nvr_reg_write(UNUSED(uint16_t r), UNUSED(uint8_t v), UNUSED(void *p)) { }
+void     pci_reset(void) { }
+void     pci_irq(UNUSED(uint8_t s), UNUSED(uint8_t i), UNUSED(int l), UNUSED(int set), UNUSED(uint8_t *st)) { }
+void     plat_power_off(void) { power_offs++; }
+void     resetx86(void) { resets++; }
+void     smi_raise(void) { smi_count++; }
+void     update_tsc(void) { }
+void     pclog(UNUSED(const char *fmt), ...) { }
+void     io_sethandler(UNUSED(uint16_t b), UNUSED(uint16_t s), UNUSED(uint8_t (*a)(uint16_t, void *)),
+                       UNUSED(uint16_t (*bb)(uint16_t, void *)), UNUSED(uint32_t (*c)(uint16_t, void *)),
+                       UNUSED(void (*d)(uint16_t, uint8_t, void *)), UNUSED(void (*e)(uint16_t, uint16_t, void *)),
+                       UNUSED(void (*f)(uint16_t, uint32_t, void *)), UNUSED(void *p)) { }
+void     io_removehandler(UNUSED(uint16_t b), UNUSED(uint16_t s), UNUSED(uint8_t (*a)(uint16_t, void *)),
+                          UNUSED(uint16_t (*bb)(uint16_t, void *)), UNUSED(uint32_t (*c)(uint16_t, void *)),
+                          UNUSED(void (*d)(uint16_t, uint8_t, void *)), UNUSED(void (*e)(uint16_t, uint16_t, void *)),
+                          UNUSED(void (*f)(uint16_t, uint32_t, void *)), UNUSED(void *p)) { }
+void    *i2c_gpio_init(UNUSED(char *n)) { return &fake_i2c; }
+void     i2c_gpio_close(UNUSED(void *h)) { }
+void     i2c_gpio_set(UNUSED(void *h), UNUSED(uint8_t scl), UNUSED(uint8_t sda)) { }
+uint8_t  i2c_gpio_get_scl(UNUSED(void *h)) { return 1; }
+uint8_t  i2c_gpio_get_sda(UNUSED(void *h)) { return 1; }
+void    *i2c_gpio_get_bus(UNUSED(void *h)) { return NULL; }
+uint8_t  smbus_sis5595_read_index(UNUSED(void *p)) { return 0; }
+uint8_t  smbus_sis5595_read_data(UNUSED(void *p)) { return 0; }
+void     smbus_sis5595_write_index(UNUSED(void *p), UNUSED(uint8_t v)) { }
+void     smbus_sis5595_write_data(UNUSED(void *p), UNUSED(uint8_t v)) { }
+
+/* The SCI line: the southbridge drives IRQ 9 as a level. */
+void
+picint_common(uint16_t num, UNUSED(int level), int set, UNUSED(uint8_t *irq_state))
+{
+    if (num & (1 << 9))
+        sci_level_seen = !!set;
+}
+
+/* The southbridge's own view of SCI (acpi_set_sci_hook()), whatever line
+   it is steered to: the M7101 drives a PCI MIRQ, not IRQ 9. */
+static void
+sci_hook(UNUSED(void *priv), int set)
+{
+    sci_level_seen = !!set;
+}
+
+/* ---------------------------------------------------------------- helpers */
+
+static int failures;
+static int checks;
+
+#define CHECK(cond)                                                             \
+    do {                                                                        \
+        checks++;                                                               \
+        if (!(cond)) {                                                          \
+            failures++;                                                         \
+            printf("FAIL %s:%d: %s\n", __func__, __LINE__, #cond);              \
+        }                                                                       \
+    } while (0)
+
+static acpi_t *
+make(const device_t *d)
+{
+    timer_close();
+    TIMER_USEC = (uint64_t) 100 << 32;
+    timer_init();
+    tsc            = 0;
+    smi_count      = 0;
+    sci_level_seen = 0;
+    power_offs     = 0;
+    resets         = 0;
+    acpi_rtc_status = 0;
+    memset(&pic, 0, sizeof(pic));
+    memset(&pic2, 0, sizeof(pic2));
+    return (acpi_t *) acpi_init(d);
+}
+
+static void
+done(acpi_t *dev)
+{
+    acpi_close(dev);
+}
+
+static void
+wr(acpi_t *dev, uint16_t off, uint8_t val)
+{
+    acpi_reg_write(off, val, dev);
+}
+
+static uint8_t
+rd(acpi_t *dev, uint16_t off)
+{
+    return acpi_reg_read(off, dev);
+}
+
+/* Microseconds of machine time, the timers run. */
+static void
+advance(unsigned us)
+{
+    tsc += (uint64_t) 100 * us;
+    timer_process();
+}
+
+/* ---------------------------------------------------------------- PIIX4 */
+
+/* RTC_STS is set only while RTC_EN is set, and is not an SCI source
+   (specification update, clarifications 10 and 11). */
+static void
+test_piix4_rtc(void)
+{
+    acpi_t *dev = make(&acpi_intel_device);
+
+    acpi_rtc_irq();
+    CHECK(acpi_rtc_status == 0);
+    wr(dev, 0x03, 0x04); /* RTC_EN */
+    acpi_rtc_irq();
+    CHECK(acpi_rtc_status == 1);
+    CHECK(rd(dev, 0x01) & 0x04);
+    wr(dev, 0x04, 0x01); /* SCI_EN */
+    acpi_update_irq(dev);
+    CHECK(!sci_level_seen);
+    done(dev);
+}
+
+/* TMROF_STS with TMROF_EN raises SCI whatever SCI_EN says. */
+static void
+test_piix4_tmrof_sci(void)
+{
+    acpi_t *dev = make(&acpi_intel_device);
+
+    wr(dev, 0x02, 0x01); /* TMROF_EN */
+    dev->regs.pmsts |= TMROF_STS;
+    acpi_update_irq(dev);
+    CHECK(sci_level_seen);
+    wr(dev, 0x00, 0x01); /* clear TMROF_STS */
+    CHECK(!sci_level_seen);
+    done(dev);
+}
+
+/* SMI# waits for EOS: with EOS clear an APMC write sets only APM_STS, the
+   handler's EOS write asserts it, and EOS clears as SMI# goes active. */
+static void
+test_piix4_eos(void)
+{
+    acpi_t *dev = make(&acpi_intel_device);
+
+    dev->apm->do_smi = 1;
+    wr(dev, 0x28, 0x01); /* SMI_EN, EOS clear */
+    acpi_apm_out(0xb2, 0x42, dev);
+    CHECK(smi_count == 0);
+    CHECK(rd(dev, 0x18) & 0x20); /* APM_STS */
+    wr(dev, 0x2a, 0x01); /* EOS */
+    CHECK(smi_count == 1);
+    CHECK(!(rd(dev, 0x2a) & 0x01));
+    /* With EOS set, the next one goes straight through. */
+    wr(dev, 0x18, 0x20);
+    wr(dev, 0x2a, 0x01);
+    CHECK(smi_count == 1);
+    acpi_apm_out(0xb2, 0x43, dev);
+    CHECK(smi_count == 2);
+    done(dev);
+}
+
+/* CC_STS (PCNTRL bit 17) reads 1 while throttling. */
+static void
+test_piix4_cc_sts(void)
+{
+    acpi_t *dev = make(&acpi_intel_device);
+
+    CHECK(!(rd(dev, 0x12) & 0x02));
+    cpu_throttle_run = 4;
+    CHECK(rd(dev, 0x12) & 0x02);
+    cpu_throttle_run = 0;
+    done(dev);
+}
+
+/* SLP_EN with SLP_TYP 001b (STR) puts the machine to sleep; 000b is soft
+   off. */
+static void
+test_piix4_sleep(void)
+{
+    acpi_t *dev = make(&acpi_intel_device);
+
+    wr(dev, 0x05, 0x24);
+    CHECK(acpi_sleep_state() == 2);
+    done(dev);
+
+    dev = make(&acpi_intel_device);
+    wr(dev, 0x05, 0x20);
+    CHECK(power_offs == 1);
+    CHECK(acpi_sleep_state() == 0);
+    done(dev);
+}
+
+/* The board hooks set the general-purpose inputs at reset. */
+static void
+fake_board_reset(acpi_t *dev)
+{
+    dev->regs.gpireg[0] = 0x12;
+}
+static const acpi_board_hooks_t fake_hooks = { .reset = fake_board_reset };
+
+static void
+test_board_hooks(void)
+{
+    acpi_t *dev = make(&acpi_intel_device);
+
+    CHECK(rd(dev, 0x30) == 0xff);
+    acpi_board_hooks = &fake_hooks;
+    acpi_reset(dev);
+    CHECK(rd(dev, 0x30) == 0x12);
+    acpi_board_hooks = NULL;
+    done(dev);
+}
+
+/* ---------------------------------------------------------------- VIA */
+
+/* Global Control 2Ch: SMI_EN is bit 0, SMIIG bit 4, INSMI bit 8. */
+static void
+test_via_glbctl_read(void)
+{
+    acpi_t *dev = make(&acpi_via_596b_device);
+
+    dev->regs.smi_active = 1;
+    CHECK(!(rd(dev, 0x2c) & 0x01));
+    CHECK(rd(dev, 0x2c) & 0x10); /* SMIIG: 1 at reset on the 596B */
+    CHECK(rd(dev, 0x2d) & 0x01); /* INSMI */
+    done(dev);
+}
+
+/* An SMI# that came while INSMI held the lock follows when INSMI is
+   cleared, its cause still pending. */
+static void
+test_via_insmi(void)
+{
+    acpi_t *dev = make(&acpi_via_596b_device);
+
+    wr(dev, 0x2a, 0x40); /* SW_SMI_EN */
+    wr(dev, 0x2c, 0x11); /* SMI_EN, SMIIG */
+    wr(dev, 0x2f, 0x01);
+    CHECK(smi_count == 1);
+    wr(dev, 0x2f, 0x02);
+    CHECK(smi_count == 1);
+    wr(dev, 0x2d, 0x01); /* end of the handler: clear INSMI */
+    CHECK(smi_count == 2);
+    done(dev);
+}
+
+/* GP2 and GP3 time out on Global Status bits 12 and 13. */
+static void
+test_via_gp23(void)
+{
+    acpi_t *dev = make(&acpi_via_596b_device);
+
+    wr(dev, 0x2c, 0x01);
+    wr(dev, 0x2b, 0x10); /* GP2_TO_EN */
+    acpi_gp_timer_timeout(dev, 2);
+    CHECK(dev->regs.glbsts & 0x1000);
+    CHECK(smi_count == 1);
+    acpi_gp_timer_timeout(dev, 3);
+    CHECK(dev->regs.glbsts & 0x2000);
+    done(dev);
+}
+
+/* The 686A/B: PB_EN is 0 at reset, the GPO port 26 bits. */
+static void
+test_via_686(void)
+{
+    acpi_t *dev = make(&acpi_via_596b_device);
+
+    CHECK(dev->regs.pmen & PWRBTN_EN);
+    acpi_set_via_686(dev, 2);
+    acpi_reset(dev);
+    CHECK(!(dev->regs.pmen & PWRBTN_EN));
+    CHECK(dev->regs.gpo_val == 0x03ffffff);
+    done(dev);
+}
+
+/* ---------------------------------------------------------------- SiS 5595 */
+
+/* RI_STS with RI_EN: SCI with SCI_EN, else SMI# through LEG_EN SMI_EN. */
+static void
+test_sis5595_ri(void)
+{
+    acpi_t *dev = make(&acpi_sis_5595_device);
+
+    wr(dev, 0x18, 0x02); /* RI_EN */
+    wr(dev, 0x04, 0x01); /* SCI_EN */
+    acpi_gpe_event(ACPI_GPE_RI);
+    CHECK(sci_level_seen);
+    CHECK(smi_count == 0);
+    done(dev);
+
+    dev = make(&acpi_sis_5595_device);
+    wr(dev, 0x18, 0x02);
+    wr(dev, 0x31, 0x20); /* SMI_EN */
+    acpi_gpe_event(ACPI_GPE_RI);
+    CHECK(!sci_level_seen);
+    CHECK(smi_count == 1);
+    done(dev);
+}
+
+/* The general purpose timer counts down at 1 us, reads its count, runs
+   out once and sets GPTMR_STS. */
+static void
+test_sis5595_gp_timer(void)
+{
+    acpi_t *dev = make(&acpi_sis_5595_device);
+
+    wr(dev, 0x1f, 100);
+    CHECK(rd(dev, 0x1f) == 100);
+    advance(40);
+    CHECK((rd(dev, 0x1f) >= 59) && (rd(dev, 0x1f) <= 61));
+    advance(70);
+    CHECK(dev->regs.gpe_sts & 0x00000400);
+    CHECK(rd(dev, 0x1f) == 0);
+    advance(200);
+    CHECK(!timer_is_enabled(&dev->gp_timer));
+    done(dev);
+}
+
+/* SMB_STS latches whatever SMB_EN says. */
+static void
+test_sis5595_smbus(void)
+{
+    acpi_t *dev = make(&acpi_sis_5595_device);
+
+    acpi_sis5595_smbus_event(dev);
+    CHECK(dev->regs.gpe_sts & 0x00000800);
+    CHECK(smi_count == 0);
+    done(dev);
+}
+
+/* ---------------------------------------------------------------- SMC */
+
+/* The PM timer runs only with TMR_ON_OFF (MSC_EN bit 1). */
+static void
+test_smc_timer(void)
+{
+    acpi_t  *dev = make(&acpi_smc_device);
+    uint32_t t0;
+
+    t0 = acpi_timer_get(dev);
+    advance(1000);
+    CHECK(acpi_timer_get(dev) == t0);
+    acpi_aux_reg_write_smc(1, 0x06, 0x02, dev);
+    advance(1000);
+    CHECK(acpi_timer_get(dev) > t0 + 3000);
+    t0 = acpi_timer_get(dev);
+    acpi_aux_reg_write_smc(1, 0x06, 0x00, dev);
+    advance(1000);
+    CHECK(acpi_timer_get(dev) == t0);
+    done(dev);
+}
+
+/* ---------------------------------------------------------------- ALi */
+
+/* The M1543C's EGPI1-7 (GPE1 bits 7-1) raise SCI; the M1543 has no such
+   bits. */
+static void
+test_ali_egpi(void)
+{
+    acpi_t *dev = make(&acpi_ali_device);
+
+    acpi_set_ali_m1543c(dev, 1);
+    acpi_set_sci_hook(dev, sci_hook, NULL);
+    wr(dev, 0x1e, 0x02);
+    wr(dev, 0x04, 0x01);
+    dev->regs.gpsts1 |= 0x02;
+    acpi_update_irq(dev);
+    CHECK(sci_level_seen);
+    done(dev);
+
+    dev = make(&acpi_ali_device);
+    wr(dev, 0x1e, 0x02);
+    CHECK(!(dev->regs.gpen1 & 0x02));
+    done(dev);
+}
+
+/* ---------------------------------------------------------------- ICH2 */
+
+/* TCO_STS (SMI_STS bit 13) is the read-only OR of the TCO status. */
+static void
+test_ich2_tco_sts(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    CHECK(!(rd(dev, 0x35) & 0x20));
+    wr(dev, 0x62, 0x00); /* TCO_DAT_IN: OS_TCO_SMI */
+    CHECK(rd(dev, 0x35) & 0x20);
+    wr(dev, 0x35, 0x20); /* not write-1-to-clear */
+    CHECK(rd(dev, 0x35) & 0x20);
+    wr(dev, 0x64, 0x02); /* clear OS_TCO_SMI in TCO1_STS */
+    CHECK(!(rd(dev, 0x35) & 0x20));
+    done(dev);
+}
+
+/* Both UHCIs' legacy SMIs land on LEGACY_USB_STS (bit 3); bit 17 is
+   reserved on the ICH2. */
+static void
+test_ich2_usb_legacy(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    acpi_ich_usb_legacy(dev, 1, 1);
+    CHECK(rd(dev, 0x34) & 0x08);
+    CHECK(!(rd(dev, 0x36) & 0x02));
+    done(dev);
+}
+
+int
+main(void)
+{
+    test_piix4_rtc();
+    test_piix4_tmrof_sci();
+    test_piix4_eos();
+    test_piix4_cc_sts();
+    test_piix4_sleep();
+    test_board_hooks();
+    test_via_glbctl_read();
+    test_via_insmi();
+    test_via_gp23();
+    test_via_686();
+    test_sis5595_ri();
+    test_sis5595_gp_timer();
+    test_sis5595_smbus();
+    test_smc_timer();
+    test_ali_egpi();
+    test_ich2_tco_sts();
+    test_ich2_usb_legacy();
+
+    printf("acpi: %d checks, %d failed\n", checks, failures);
+    return failures != 0;
+}
