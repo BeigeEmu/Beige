@@ -72,6 +72,8 @@ struct apic_platform_t {
     uint32_t acpi_scans;
     uint32_t acpi_madt;
     uint32_t acpi_madt_room;
+    uint32_t acpi_ssdt;
+    uint32_t acpi_ssdt_room;
 };
 
 typedef struct apic_platform_mp_range_t {
@@ -1245,6 +1247,175 @@ apic_platform_acpi_room(uint32_t len)
     return 0;
 }
 
+/* Beige: a table's address added to the RSDT: in place where the four bytes
+   after it are unused, else in a copy with room, the RSDP pointing at it. */
+static int
+apic_platform_acpi_rsdt_append(uint32_t rsdp, uint32_t table)
+{
+    const uint32_t rsdt     = mem_readl_phys(rsdp + 16);
+    const uint32_t rsdt_len = apic_platform_acpi_table(rsdt, ACPI_SIG('R', 'S', 'D', 'T'), 36);
+    uint32_t       new_rsdt = rsdt;
+
+    if (!rsdt_len)
+        return 0;
+    if (!apic_platform_mp_writable(rsdt, rsdt_len + 4) || !apic_platform_mp_lab_free(rsdt + rsdt_len, 4)) {
+        new_rsdt = apic_platform_acpi_room(rsdt_len + 4 + 16);
+        if (!new_rsdt || !apic_platform_mp_writable(rsdp, 20))
+            return 0;
+        for (uint32_t i = 0; i < rsdt_len; i++)
+            *apic_platform_mp_at(new_rsdt + i) = mem_readb_phys(rsdt + i);
+    }
+    apic_platform_acpi_w32(new_rsdt + rsdt_len, table);
+    apic_platform_acpi_w32(new_rsdt + 4, rsdt_len + 4);
+    *apic_platform_mp_at(new_rsdt + 9) = 0x00;
+    *apic_platform_mp_at(new_rsdt + 9) = (uint8_t) (0x00 - apic_platform_mp_checksum(new_rsdt, rsdt_len + 4));
+    if (new_rsdt != rsdt) {
+        apic_platform_acpi_w32(rsdp + 16, new_rsdt);
+        *apic_platform_mp_at(rsdp + 8) = 0x00;
+        *apic_platform_mp_at(rsdp + 8) = (uint8_t) (0x00 - apic_platform_mp_checksum(rsdp, 20));
+        if (mem_readb_phys(rsdp + 15) >= 2) {
+            const uint32_t xlen = mem_readl_phys(rsdp + 20);
+
+            if ((xlen >= 36) && (xlen <= 64)) {
+                *apic_platform_mp_at(rsdp + 32) = 0x00;
+                *apic_platform_mp_at(rsdp + 32) = (uint8_t) (0x00 - apic_platform_mp_checksum(rsdp, xlen));
+            }
+        }
+    }
+    return 1;
+}
+
+/* Beige: Processor objects for the MADT's processors the DSDT has none for
+   (the lab's extra processors, or a board whose DSDT lists fewer than it
+   takes), in an SSDT of their own: Scope (\_PR) { Processor (BCPn, id, 0, 0)
+   { } ... } (ACPI 1.0 5.2.10 and 16.2.5.2-3; \_PR is predefined), without
+   a P_BLK, so no throttling or C2/C3 for them. Added to the RSDT; the DSDT
+   is not changed. An OS that wants a Processor object for each processor in
+   the MADT (Windows' ACPI HAL) gets one. */
+static void
+apic_platform_acpi_add_ssdt(apic_platform_t *platform, uint32_t rsdp, uint32_t madt)
+{
+    const uint32_t rsdt     = mem_readl_phys(rsdp + 16);
+    const uint32_t rsdt_len = apic_platform_acpi_table(rsdt, ACPI_SIG('R', 'S', 'D', 'T'), 36);
+    const uint32_t madt_len = apic_platform_acpi_table(madt, ACPI_SIG('A', 'P', 'I', 'C'), 44);
+    uint8_t        have[256] = { 0 };
+    uint8_t        ids[CPU_SMP_MAX];
+    int            n = 0;
+    uint32_t       facp = 0;
+    uint8_t        ssdt[64 + (CPU_SMP_MAX * 13)];
+    uint32_t       body;
+    uint32_t       len;
+    uint32_t       dst;
+
+    if (!rsdt_len || !madt_len)
+        return;
+    for (uint32_t i = 36; (i + 4) <= rsdt_len; i += 4) {
+        const uint32_t t = mem_readl_phys(rsdt + i);
+
+        if (apic_platform_acpi_table(t, ACPI_SIG('F', 'A', 'C', 'P'), 116))
+            facp = t;
+        /* One of these already there (a reset since): nothing to add. */
+        if ((mem_readl_phys(t) == ACPI_SIG('S', 'S', 'D', 'T')) &&
+            (mem_readl_phys(t + 16) == ACPI_SIG('B', 'E', 'I', 'G')))
+            return;
+    }
+    if (facp) {
+        const uint32_t dsdt     = mem_readl_phys(facp + 40);
+        const uint32_t dsdt_len = apic_platform_acpi_table(dsdt, ACPI_SIG('D', 'S', 'D', 'T'), 36);
+        uint32_t       obj[ACPI_MAX_PROC_OBJ];
+        const int      nobj     = dsdt_len ? apic_platform_acpi_proc_objects(dsdt, dsdt_len, obj, ACPI_MAX_PROC_OBJ) : 0;
+
+        for (int i = 0; i < nobj; i++)
+            have[mem_readb_phys(dsdt + obj[i])] = 1;
+    }
+    for (uint32_t e = 44; (e + 8) <= madt_len;) {
+        const uint8_t t = mem_readb_phys(madt + e);
+        const uint8_t l = mem_readb_phys(madt + e + 1);
+
+        if (l < 2)
+            break;
+        if ((t == 0) && (l >= 8) && (mem_readb_phys(madt + e + 4) & 1) && !have[mem_readb_phys(madt + e + 2)] &&
+            (n < CPU_SMP_MAX)) {
+            ids[n++]                          = mem_readb_phys(madt + e + 2);
+            have[mem_readb_phys(madt + e + 2)] = 1;
+        }
+        e += l;
+    }
+    if (!n)
+        return;
+
+    memset(ssdt, 0, sizeof(ssdt));
+    memcpy(ssdt, "SSDT", 4);
+    ssdt[8] = 1;
+    memcpy(ssdt + 10, "BEIGE ", 6);
+    memcpy(ssdt + 16, "BEIGECPU", 8);
+    ssdt[24] = 1;
+    memcpy(ssdt + 28, "BEIG", 4);
+    ssdt[32] = 1;
+    body     = 36;
+    {
+        /* ScopeOp PkgLength '\_PR_' then the Processor objects. */
+        const uint32_t inner = 5 + (uint32_t) n * 13;
+        uint32_t       pkg   = inner + 1;
+
+        ssdt[body++] = 0x10;
+        if (pkg < 64)
+            ssdt[body++] = (uint8_t) pkg;
+        else {
+            pkg += 1;
+            ssdt[body++] = (uint8_t) (0x40 | (pkg & 0x0f));
+            ssdt[body++] = (uint8_t) (pkg >> 4);
+        }
+        ssdt[body++] = '\\';
+        memcpy(ssdt + body, "_PR_", 4);
+        body += 4;
+        for (int i = 0; i < n; i++) {
+            ssdt[body++] = 0x5b;
+            ssdt[body++] = 0x83;
+            ssdt[body++] = 11; /* PkgLength: itself, NameSeg, ProcID, PblkAddr, PblkLen */
+            ssdt[body++] = 'B';
+            ssdt[body++] = 'C';
+            ssdt[body++] = 'P';
+            ssdt[body++] = "0123456789ABCDEF"[ids[i] & 0x0f];
+            ssdt[body++] = ids[i];
+            body += 4; /* PblkAddr 0 */
+            ssdt[body++] = 0; /* PblkLen */
+        }
+    }
+    len = body;
+    for (int i = 0; i < 4; i++)
+        ssdt[4 + i] = (uint8_t) (len >> (8 * i));
+    {
+        uint8_t sum = 0;
+
+        for (uint32_t i = 0; i < len; i++)
+            sum += ssdt[i];
+        ssdt[9] = (uint8_t) (0x00 - sum);
+    }
+
+    dst = 0;
+    if (platform->acpi_ssdt && (len <= platform->acpi_ssdt_room) && apic_platform_mp_writable(platform->acpi_ssdt, len))
+        dst = platform->acpi_ssdt;
+    if (!dst)
+        dst = apic_platform_acpi_room(len);
+    if (!dst) {
+        always_log("ACPI: no unused shadow RAM for an SSDT with %i Processor objects: none added\n", n);
+        return;
+    }
+    for (uint32_t i = 0; i < len; i++)
+        *apic_platform_mp_at(dst + i) = ssdt[i];
+    if (!apic_platform_acpi_rsdt_append(rsdp, dst)) {
+        for (uint32_t i = 0; i < len; i++)
+            *apic_platform_mp_at(dst + i) = 0xff;
+        always_log("ACPI: no room for a longer RSDT: no SSDT for %i processors\n", n);
+        return;
+    }
+    platform->acpi_ssdt      = dst;
+    platform->acpi_ssdt_room = (platform->acpi_ssdt_room > len) ? platform->acpi_ssdt_room : len;
+    always_log("ACPI: %i of the MADT's processors had no Processor object: an SSDT with them at %08x (%u bytes)\n",
+               n, dst, len);
+}
+
 /* Beige: the BIOS's own MADT, where it lists fewer processors than the MP
    table (the lab's extra processors, BEIGE_SMP_ANY_MACHINE): a copy with a
    Local APIC entry for each missing one, after the BIOS's, with the next
@@ -1388,6 +1559,7 @@ apic_platform_acpi_extend_madt(apic_platform_t *platform, uint32_t rsdp, uint32_
     }
     always_log("ACPI: the BIOS's MADT (APIC at %08x) lacked %i of the MP table's processors: a copy with them at "
                "%08x (%u bytes)\n", old, nadd, dst, m);
+    apic_platform_acpi_add_ssdt(platform, rsdp, dst);
 }
 
 static int
@@ -1704,6 +1876,7 @@ apic_platform_acpi_add_madt(apic_platform_t *platform, uint32_t rsdp)
     always_log("ACPI: the BIOS's tables had no MADT: one made from the MP table at %08x (%u bytes, %i processors), "
                "RSDT %08x%s\n",
                dst, m, nproc, new_rsdt, (new_rsdt != rsdt) ? " (moved, RSDP updated)" : "");
+    apic_platform_acpi_add_ssdt(platform, rsdp, dst);
     return 1;
 }
 

@@ -27,10 +27,10 @@ cpu_state_t cpu_states[2];
 uint64_t    tsc;
 int         cpu_use_dynarec;
 double      cpuclock = 100000000.0;
-int         cpu_stpclk;
-int         cpu_throttle_run;
-int         cpu_throttle_period;
-int         cpu_throttle_break;
+atomic_int  cpu_stpclk;
+atomic_int  cpu_throttle_run;
+atomic_int  cpu_throttle_period;
+atomic_int  cpu_throttle_break;
 uint32_t    cpu_stpclk_count[2];
 int         mem_a20_alt;
 pic_t       pic;
@@ -535,6 +535,41 @@ test_ich2_thrm_dty(void)
     done(dev);
 }
 
+/* The 686B's PM1_CNT bit 8: STD (SLP_TYP 010b) resets instead of soft off.
+   Bit 15 (Soft Resume) is stored on the 686A/B. */
+static void
+test_via_686b_std(void)
+{
+    acpi_t *dev = make(&acpi_via_596b_device);
+
+    acpi_set_via_686(dev, 2);
+    wr(dev, 0x05, 0x29); /* SLP_EN, SLP_TYP 010b, bit 8 */
+    CHECK(cf9_resets == 1);
+    CHECK(power_offs == 0);
+    wr(dev, 0x05, 0x80);
+    CHECK(rd(dev, 0x05) & 0x80);
+    done(dev);
+
+    dev = make(&acpi_via_596b_device);
+    wr(dev, 0x05, 0x28); /* SLP_EN, SLP_TYP 010b, bit 8 clear: soft off */
+    CHECK(power_offs == 1);
+    CHECK(cf9_resets == 0);
+    done(dev);
+}
+
+/* TCO_TMR takes 2 and up (specification update, correction 34). */
+static void
+test_ich2_tco_tmr(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    wr(dev, 0x61, 0x01);
+    CHECK(rd(dev, 0x61) == 0x04);
+    wr(dev, 0x61, 0x02);
+    CHECK(rd(dev, 0x61) == 0x02);
+    done(dev);
+}
+
 int
 main(void)
 {
@@ -557,6 +592,8 @@ main(void)
     test_ich2_usb_legacy();
     test_ich2_tco_timer();
     test_ich2_thrm_dty();
+    test_via_686b_std();
+    test_ich2_tco_tmr();
 
     printf("acpi: %d checks, %d failed\n", checks, failures);
     return failures != 0;

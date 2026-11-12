@@ -1095,7 +1095,8 @@ acpi_ich_smi_pending(const acpi_t *dev)
 /* SMI# is asserted while GBL_SMI_EN is set and a cause is pending, once EOS
    allows it: EOS is cleared as SMI# goes active, and the handler sets it
    again on its way out -- with a cause still pending, SMI# goes active
-   again. The first SMI# after reset needs no EOS (ICH4 9.8.3.9). */
+   again. The first SMI# after reset needs no EOS (ICH2 5.12.4; ICH2/ICH2-M
+   specification update 298242-027, clarification 22). */
 static void
 acpi_ich_smi_update(acpi_t *dev)
 {
@@ -1126,7 +1127,7 @@ acpi_ich_usb_legacy(acpi_t *dev, int ctrl, int level)
 }
 
 /* The TCO timer (ICH2 9.9.1-2 and 9.9.8, pp. 375-379; 5.13.2): from
-   TCO_TMR (4 at reset, values 0-3 ignored) it counts down every 0.6 s
+   TCO_TMR (4 at reset, values 0 and 1 ignored) it counts down every 0.6 s
    unless TCO_TMR_HLT (TCO1_CNT bit 11) is set, and TCO_RLD reads the count;
    a write to TCO_RLD reloads it. At zero it sets TIMEOUT (TCO1_STS bit 3),
    an SMI# through TCO_STS with TCO_EN, and reloads. Reaching zero again with
@@ -2298,8 +2299,9 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
                     acpi_ich_smi_update(dev);
                     break;
                 case 0x01:
-                    /* TCO_TMR: values 0-3 are ignored. */
-                    if ((val & 0x3f) >= 4)
+                    /* TCO_TMR: values 0 and 1 are ignored (specification
+                       update, correction 34; the datasheet said 0-3). */
+                    if ((val & 0x3f) >= 2)
                         dev->regs.tco[0x01] = val & 0x3f;
                     break;
                 case 0x02:
@@ -2556,7 +2558,21 @@ acpi_reg_write_via_596b(int size, uint16_t addr, uint8_t val, void *priv)
                 acpi_raise_smi(dev, 1);
                 break;
             }
+            /* The 686B's bit 8, "STD Command Generates System Reset Only":
+               SLP_EN with SLP_TYP 010b (STD, soft off) resets the system
+               instead (VT82C686B PM I/O 04h-05h, PDF 96). */
+            if ((dev->via_686 == 2) && (val & 0x20) && (((val >> 2) & 7) == 2) && (val & 0x01)) {
+                dev->regs.pmcntrl = ((dev->regs.pmcntrl & 0x00ff) | ((val & 0xdf) << 8)) & 0xbf07;
+                pclog("ACPI: STD with \"system reset only\": resetting\n");
+                pci_write(0xcf9, 0x00, NULL);
+                pci_write(0xcf9, 0x06, NULL);
+                break;
+            }
             acpi_reg_write_via_common(size, addr, val, priv);
+            /* The 686A/B's bit 15, Soft Resume, is stored (VT82C686A p. 91 /
+               PDF 97: named, not described). */
+            if (dev->via_686 && !dev->sleeping)
+                dev->regs.pmcntrl = (dev->regs.pmcntrl & 0x7fff) | ((val & 0x80) << 8);
             break;
         case 0x28:
         case 0x29:
