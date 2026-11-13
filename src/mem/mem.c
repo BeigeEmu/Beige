@@ -503,10 +503,30 @@ drop_ring0_write_entry(int c)
    Windows 9x maps nearly everything as user pages and enters ring 3 for
    every V86 call, every return to an application and every CLI or STI a
    DOS extender traps on, so flushing all entries there made each switch
-   start from empty tables. */
+   start from empty tables.
+   Beige: turned off (2026-11-13) -- entering ring 3 empties both tables
+   again, as before PR 8707. With the entries kept, the ArcaOS 5.0
+   installer failed in most runs on the AX6BC (OS2KRNL traps 0003, 0008,
+   000D and 000E in its 16-bit kernel code at 0148:xxxx, unzip CRC errors,
+   the installer's own error dialog or a stall at 78%); with this flush it
+   finished every time. The kept entries were checked against the page
+   tables at every entry to ring 3 and at every ring 0 fault and always
+   matched, keeping only the write ones was enough to fail, and 64-entry
+   tables (a Pentium II's) failed too: not understood yet, most likely a
+   timing difference (fewer refills, each costing 9 cycles) exposing a race
+   elsewhere. Report: Reports\ArcaOS regression - PR 8707 2026-11-13.md.
+   Set BEIGE_RING3_KEEP=1 to keep the entries, for that investigation. */
 void
 flushmmucache_ring3(void)
 {
+    static int keep = -1;
+
+    if (keep < 0)
+        keep = (getenv("BEIGE_RING3_KEEP") != NULL);
+    if (!keep) {
+        flushmmucache_nopc();
+        return;
+    }
     if (readlookup_ring0_num > 512) {
         for (int set = 0; set < 2; set++) {
             for (int c = set << 8; c < ((set << 8) + readl_used[set]); c++)
