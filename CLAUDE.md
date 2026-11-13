@@ -41,6 +41,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Windows are kept), 8773 without c13214c09 and 1b241729c (the per-block event gate and the clean-block
   fast test: Beige's MTTCG dispatch, per-processor events and NMI), 8716 (Beige's 3da946204 already),
   8712 (it came with 8728), 8704, 8705 and 8751 adapted. Upstream's 91c2df102 (fdc build fix) came with 8766.
+  8707 (keep the lookup entries ring 3 may use when entering ring 3) is in but turned off since 2026-11-13:
+  `flushmmucache_ring3()` empties both tables again unless `BEIGE_RING3_KEEP=1`. With the entries kept the
+  ArcaOS 5.0 installer failed in most runs (AX6BC and P2B-D: OS2KRNL traps, unzip CRC errors, its error
+  dialog); the kept entries always matched the page tables, cause not found
+  (`F:\Claude\Beige\Reports\ArcaOS regression - PR 8707 2026-11-13.md`).
   `mem_a20_reset_line` and its opening sit outside mem.c's CPU_FX copy; `reset_deferred_src` and
   `x87_sf_written` are per processor, in `cpu_state`. 8661 (upstream's Rage Pro/IIC/XL/LT Pro work, much
   of it Beige's own sent upstream) was taken commit by commit: the owner's commits (Beige's, already
