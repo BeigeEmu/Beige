@@ -470,6 +470,27 @@ kbc_delay_to_ob(atkbc_t *dev, uint8_t val, uint8_t channel, uint8_t stat_hi)
 
 static void kbc_at_process_cmd(void *priv);
 
+/* Beige: D2h/D3h's data byte reaches the output buffer as the 8042 takes it
+   from the input buffer: its firmware reads the byte (IBF falls) and writes it
+   out a few instructions later, so OBF rises microseconds after IBF falls, not
+   a poll (100 us) later. Intel's AN430TX BIOS needs it: on each SMI its SMM
+   code takes a byte waiting in the output buffer, sends C0h, puts the byte back
+   with D2h and leaves SMM once IBF is clear; with OBF still down, the next SMI
+   -- the guest's trapped 60h read -- found no byte and gave the guest the input
+   port value instead of the key. With a byte already waiting, the byte goes out
+   on the next poll as before. */
+static void
+kbc_write_ob_now(atkbc_t *dev, uint8_t val, uint8_t channel)
+{
+    if (dev->status & STAT_OFULL) {
+        kbc_delay_to_ob(dev, val, channel, 0x00);
+        return;
+    }
+    kbc_send_to_ob(dev, val, channel, 0x00);
+    dev->state   = STATE_MAIN_IBF;
+    dev->pending = 0;
+}
+
 static void
 set_enable_kbd(atkbc_t *dev, uint8_t enable)
 {
@@ -2692,12 +2713,12 @@ kbc_at_process_cmd(void *priv)
 
             case 0xd2: /* write to keyboard output buffer */
                 kbc_at_log("ATkbc: write to keyboard output buffer\n");
-                kbc_delay_to_ob(dev, dev->ib, 0, 0x00);
+                kbc_write_ob_now(dev, dev->ib, 0);
                 break;
 
             case 0xd3: /* write to auxiliary output buffer */
                 kbc_at_log("ATkbc: write to auxiliary output buffer\n");
-                kbc_delay_to_ob(dev, dev->ib, 2, 0x00);
+                kbc_write_ob_now(dev, dev->ib, 2);
                 break;
 
             case 0xd4: /* write to auxiliary port */

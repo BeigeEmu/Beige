@@ -168,8 +168,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and P6KDI never supported the Pentium Pro (their BIOSes install no SMM with it: use a Pentium II); the
   P6KDI has a PIIX4, not a PIIX3 (its BIOSes' tables are the PIIX4's and their USB code looks for
   8086:7112). The VS440FX (USB Legacy in Advanced > Peripheral Configuration, off by default) works after
-  POST; the SE440BX-2 and EM440 reach setup / their F1 prompt; the AN430TX's handler injects a key with
-  D2h and reads it back itself: open. The ports have one owner: `usbn_set_root()` refuses a
+  POST; the SE440BX-2 and EM440 reach setup / their F1 prompt; the AN430TX reaches setup (F2, arrows)
+  since 2026-11-13: on every SMI its BIOS's SMM code (segment A040h) takes a byte waiting in the KBC's
+  output buffer, reads the input port (C0h) and puts the byte back with D2h, leaving SMM once IBF is
+  clear; `kbc_at.c` made D2h/D3h's byte visible only a 100 us poll later, so the USB handler's SMI for
+  the guest's trapped 60h read found OBF clear and answered with the input port value (F4h-F7h). D2h/D3h
+  now fill the output buffer as the 8042 takes the byte (`kbc_write_ob_now()`; a byte already waiting
+  keeps the old path). The ports have one owner: `usbn_set_root()` refuses a
   second controller (the onboard one is made first, so a card on a PIIX3/PIIX4 board gets none; Other
   peripherals says so), releases only for its owner, and `usbn_apply(priv)` runs for the owner only.
   The USB menu/icon show with any controller (`UsbManager::fitted()`); Settings knows an onboard-USB board
