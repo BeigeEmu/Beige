@@ -146,8 +146,7 @@ write_debug_bat() {
         echo 'cd /d "%~dp0"'
         echo 'set BEIGE_DEBUG_CMD=%~dp0debug_cmd.txt'
         echo "start \"\" \"%~dp0Beige.exe\" --logfile \"%~dp0beige.log\"$auto --vmpath \"%CD%\""
-    } | sed 's/$/
-/' >"$RIG/Beige-Debug.bat"
+    } | sed 's/$/\r/' >"$RIG/Beige-Debug.bat"
 }
 
 # The target of a junction (or other link), nothing for a plain folder.
