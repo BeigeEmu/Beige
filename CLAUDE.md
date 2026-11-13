@@ -770,6 +770,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`BEIGE_SMP_ANY_MACHINE`) is copied with the missing Local APICs and the MP table's I/O APIC IDs.
   MADT processors without a DSDT Processor object get one in an SSDT of Beige's (`Scope (\_PR)`, `BCPn`).
   `cpu_stpclk`/`cpu_throttle_*` are `atomic_int` (cpu.h; hidden from C++).
+  2026-11-13: a bus master's request (`acpi_bus_master_request()`, from `dma_bm_read/write()` and the 8237's
+  memory accesses) sets BM_STS on every chip but the SMC, ends C3 with BM_RLD and is an SMI# with the
+  PIIX4's BM_TRP_EN; ARB_DIS stays stored only. Waking from S3 (SUS_NVR) also resets the ISA/LPC devices
+  but the RTC (`device_reset_all_but()`). S3 verified under Linux on the CUSL2-C (setup's Suspend-to-RAM
+  Capability on; power button and RTC wake); the W83977/W83627HF UART power-down bits are CR22 4/5 (the
+  handler read 2/3, so a CR22 write took COM1 off). `F:\Claude\Beige\Reports\ACPI gaps and S3 2026-11-13.md`.
   Guests (2026-11-12, rigs in `F:\Claude\Beige\Work-Rigs\acpi-os`): the PIIX4's IRQ9OUT# (the SCI in APIC
   mode, level) reaches the I/O APIC input a board names with `piix4_set_irq9out()` -- INTIN20 on the P2B-D/DS,
   P6DBE, P6DGU and Tiger 100, as their MADTs say (without it Windows 2000 Setup hung at "Installing Devices",
