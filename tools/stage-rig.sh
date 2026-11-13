@@ -7,7 +7,7 @@
 # down for rigs (Work-Rigs\<work>\<rig>), and otherwise left alone.
 #
 # The rigs are where the machines being tested live, so this only ever
-# replaces the exe (and, for a dynamic build, its DLLs and Qt plugins).  The
+# replaces the exe.  The
 # cfg files, nvr/, disk images and whatever else is there are left alone.
 #
 # ROMs: no rig keeps a copy.  Every rig's roms is a directory junction to the
@@ -36,8 +36,9 @@
 # removes the file.
 #
 # The default is the static build (build-static: one self-contained exe).  A
-# dynamic build directory also works; then every DLL and Qt plugin it needs
-# from MSYS2 UCRT64 is copied next to it.
+# dynamic build (one that loads Qt6*.dll or other UCRT64 DLLs) is refused:
+# rigs only ever get static builds (owner's ground rule, 2026-11-13), since a
+# dynamic exe breaks as soon as the build folder it was deployed from goes.
 #
 # Usage: tools/stage-rig.sh [build-dir]
 #        (run from the repo root, Git Bash)
@@ -51,11 +52,16 @@ ROMS=${BEIGE_ROMS:-/f/Claude/Beige-roms/GitHub/Roms}
 NEW_LOG="$ROMS/../new-roms.log"  # beside the clone, not in it
 UCRT=/c/msys64/ucrt64
 EXE="$BUILD/src/Beige.exe"
-# strip and windeployqt6 from UCRT64; everything else stays Git Bash's own
+# strip and ldd from UCRT64; everything else stays Git Bash's own
 # (MSYS2's usr/bin has a cygpath with another idea of /tmp).
 export PATH="$UCRT/bin:$PATH"
 
 [ -f "$EXE" ] || { echo "no $EXE - build first" >&2; exit 1; }
+if grep -q -a 'Qt6Widgets.dll' "$EXE" || ldd "$EXE" | grep -qi '/ucrt64/'; then
+    echo "$EXE is a dynamic build (it loads DLLs from MSYS2 UCRT64): refused." >&2
+    echo "Rigs only get static builds; build build-static and stage that." >&2
+    exit 1
+fi
 [ -d "$ROMS/machines" ] || { echo "no ROM set in $ROMS" >&2; exit 1; }
 ROMS=$(cd "$ROMS" && pwd)
 ROMS_WIN=$(cygpath -w "$ROMS")
@@ -140,7 +146,8 @@ write_debug_bat() {
         echo 'cd /d "%~dp0"'
         echo 'set BEIGE_DEBUG_CMD=%~dp0debug_cmd.txt'
         echo "start \"\" \"%~dp0Beige.exe\" --logfile \"%~dp0beige.log\"$auto --vmpath \"%CD%\""
-    } | sed 's/$//' >"$RIG/Beige-Debug.bat"
+    } | sed 's/$/
+/' >"$RIG/Beige-Debug.bat"
 }
 
 # The target of a junction (or other link), nothing for a plain folder.
@@ -251,21 +258,7 @@ stage_rig() {
     else
         rm -f "$RIG/Beige-Debug.bat"
     fi
-    if ! ldd "$EXE" | grep -qi '/ucrt64/'; then
-        echo "Staged $(git describe --always --dirty) in $RIG (static)"
-        return
-    fi
-
-    # A dynamic build: its Qt plugins and every UCRT64 DLL it pulls in.
-    windeployqt6 --no-translations --no-compiler-runtime --no-system-d3d-compiler         --no-opengl-sw --dir "$RIG" "$RIG/Beige.exe" >/dev/null
-    for i in 1 2 3; do
-        find "$RIG" -maxdepth 2 \( -name '*.exe' -o -name '*.dll' \) |
-            xargs ldd 2>/dev/null | awk '{print $3}' | grep -i '^/ucrt64/' | sort -u |
-            while read -r dll; do
-                cp -u "$UCRT/bin/$(basename "$dll")" "$RIG/"
-            done
-    done
-    echo "Staged $(git describe --always --dirty) in $RIG (dynamic)"
+    echo "Staged $(git describe --always --dirty) in $RIG (static)"
 }
 
 echo "$RIGS" | while IFS= read -r rig; do
