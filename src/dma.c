@@ -32,6 +32,8 @@
 #include <beige/io.h>
 #include <beige/pic.h>
 #include <beige/dma.h>
+/* acpi.c: a bus master request (BM_STS, BM_RLD); acpi.h needs timer.h and more. */
+extern void acpi_bus_master_request(void);
 #include <beige/m_ibm5140.h>
 #include "808x_marty_beige.h"
 #include <beige/plat_unused.h>
@@ -2524,8 +2526,10 @@ _dma_read(uint32_t addr, dma_t *dma_c)
 
     if (dma_advanced) {
         dma_bm_read(addr, &temp, 1, dma_transfer_size(dma_c));
-    } else
+    } else {
+        acpi_bus_master_request();
         temp = mem_readb_phys(addr);
+    }
 
     return temp;
 }
@@ -2548,8 +2552,10 @@ _dma_write(uint32_t addr, uint8_t val, dma_t *dma_c)
 {
     if (dma_advanced) {
         dma_bm_write(addr, &val, 1, dma_transfer_size(dma_c));
-    } else
+    } else {
+        acpi_bus_master_request();
         mem_writeb_phys(addr, val);
+    }
 }
 
 static void
@@ -3537,6 +3543,8 @@ dma_bm_read(uint32_t PhysAddress, uint8_t *DataRead, uint32_t TotalSize, int Tra
     uint32_t n2;
     uint8_t  bytes[4] = { 0, 0, 0, 0 };
 
+    acpi_bus_master_request();
+
     n = mem_read_phys_block(DataRead, PhysAddress, TotalSize);
     if (n == TotalSize)
         return;
@@ -3569,6 +3577,8 @@ dma_bm_write(uint32_t PhysAddress, const uint8_t *DataWrite, uint32_t TotalSize,
     uint32_t       n;
     uint32_t       n2;
     uint8_t        bytes[4] = { 0, 0, 0, 0 };
+
+    acpi_bus_master_request();
 
     n = mem_write_phys_block(DataWrite, PhysAddress, TotalSize);
     if (n != TotalSize) {

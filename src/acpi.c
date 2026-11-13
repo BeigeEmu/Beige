@@ -790,11 +790,12 @@ acpi_throttle_update(acpi_t *dev, int start)
 /* A byte read of P_LVL2 (c3 = 0) or P_LVL3 (c3 = 1): STPCLK# is asserted
    and the processor stops until a break event (ACPI 1.0 4.7.3.5.2-3, p. 4-65;
    PIIX4 7.2.8-9 and 11.2.1, pp. 142 and 204; VT82C586B p. 48 / PDF 54;
-   VT82C596B p. 72 / PDF 78; SiS 5582 ACPI 10h-11h,
-   p. 163; SiS 5595 ACPI 10h-11h, p. 138).  The read returns 00h.  C3 differs
-   from C2 in the bus masters the processor cannot snoop; the emulated one
-   needs no snooping, and a bus master request (BM_RLD) is not a break event
-   here: the interrupt that ends the transfer is. */
+   VT82C596B p. 72 / PDF 78; SiS 5582 ACPI 10h-11h, p. 163; SiS 5595 ACPI
+   10h-11h, p. 138).  The read returns 00h.  C3 differs from C2 in the bus
+   masters the processor cannot snoop; the emulated one needs no snooping.
+   With BM_RLD a bus master request ends C3 (acpi_bus_master_request()). */
+static int acpi_in_c3 = 0;
+
 static void
 acpi_enter_cx(acpi_t *dev, int c3)
 {
@@ -810,8 +811,46 @@ acpi_enter_cx(acpi_t *dev, int c3)
             return;
     }
 
+    acpi_in_c3 = c3;
     cpu_stpclk = 1;
     cpu_stpclk_count[c3]++;
+}
+
+/* A bus master asked for the bus: a PCI bus master's memory access
+   (dma_bm_read()/dma_bm_write(): IDE, SCSI, USB and other PCI masters) or an
+   8237 transfer (dma_channel_read()/dma_channel_write(), the south bridge's
+   PHOLD#).
+   - BM_STS (PM1_STS bit 4) is set (PIIX4 7.2.1, p. 137: "PCIREQ[0:3] or PHOLD#
+     has been asserted"; ACPI 1.0 4.7.3.1.1 for the other chips); the OS reads
+     it to choose between C2 and C3.
+   - PIIX4: BM_TRP_EN (GLBEN bit 3) makes its setting an SMI# (7.2.12,
+     p. 148).
+   - BM_RLD (PM1_CNT bit 1) makes the request a break event for a processor in
+     C3 (ACPI 1.0 4.7.2.2.1; PIIX4 BRLD_EN_BM, 7.2.3).
+   The arbiter's ARB_DIS (the 82443BX's PM2_CTL at 22h, the M7101's PM2_CNTRL
+   30h) is not modelled as a hold: Beige's bus masters move their data at once
+   and cannot be held off; the request still sets BM_STS and with BM_RLD wakes
+   the processor, which then clears ARB_DIS, as on hardware.
+   The SMC FDC37C93xAPM is not the bus arbiter: its BM_STS follows its own
+   BM_CNTRL bit only. */
+void
+acpi_bus_master_request(void)
+{
+    acpi_t *dev = acpi_active;
+
+    if ((dev == NULL) || (dev->vendor == VEN_SMC))
+        return;
+
+    if (!(dev->regs.pmsts & BM_STS)) {
+        dev->regs.pmsts |= BM_STS;
+        if ((dev->vendor == VEN_INTEL) && (dev->regs.glben & 0x0008))
+            acpi_raise_smi(dev, 1);
+    }
+
+    if (cpu_stpclk && acpi_in_c3 && (dev->regs.pmcntrl & 0x0002)) {
+        cpu_stpclk = 0;
+        acpi_in_c3 = 0;
+    }
 }
 
 static uint32_t
@@ -2095,6 +2134,7 @@ acpi_reg_write_intel(int size, uint16_t addr, uint8_t val, void *priv)
                  ((dev->regs.glbsts & 0x20) && dev->apm->do_smi) ||
                  ((dev->regs.glbsts & 0x01) && (dev->regs.glben & 0x02)) ||
                  ((dev->regs.glbsts & 0x02) && (!dev->usb_sts_w1c || (dev->regs.glben & 0x01))) ||
+                 ((dev->vendor == VEN_INTEL) && (dev->regs.pmsts & BM_STS) && (dev->regs.glben & 0x08)) ||
                  acpi_legacy_pending(dev)))
                 acpi_raise_smi(dev, 1);
             /* A 1 written to BIOS_RLS sets GBL_STS, an SCI if GBL_EN is set. */
@@ -3832,6 +3872,14 @@ acpi_wake_now(acpi_t *dev)
 
         /* The AGP slot shares the bus RST# signal. */
         device_reset_all(DEVICE_PCI | DEVICE_AGP);
+        /* Suspend to RAM (SUS_NVR) removes main power: the ISA/LPC devices
+           (the Super I/O's floppy controller, serial and parallel ports,
+           ISA cards) come back from reset too; the RTC is battery-backed
+           and keeps its state (an RTC alarm wake still shows its AF).
+           Without it Linux's floppy driver timed out after an S3 resume on
+           the CUSL2C (its reset found the controller as it had left it). */
+        if (sus_typ & SUS_NVR)
+            device_reset_all_but(DEVICE_ISA | DEVICE_ISA16, &nvr_at_device);
         dev->regs       = regs;
         acpi_rtc_status = rtc_sts;
     }

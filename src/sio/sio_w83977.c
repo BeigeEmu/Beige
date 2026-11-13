@@ -448,7 +448,11 @@ static void
 w83977_serial_handler(w83977_t *dev, const int uart)
 {
     const uint8_t  uart_no       = 2 + uart;
-    const uint8_t  global_enable = !!(dev->regs[0x22] & (1 << uart_no));
+    /* CR22 power-down bits: URA bit 4, URB bit 5 (as the write handler has
+       them); bits 2-3 are others' (bit 3 the printer port). Beige: it read
+       bit 2/3, so a CR22 write of 39h (Linux after an ACPI S3 resume on the
+       CUSL2C) took COM1 off its port. */
+    const uint8_t  global_enable = !!(dev->regs[0x22] & (0x10 << uart));
     const uint8_t  local_enable  = !!dev->ld_regs[uart_no][0x30];
     const uint16_t old_base      = dev->uart_base[uart];
     double         clock_src     = 24000000.0 / 13.0;

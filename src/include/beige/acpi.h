@@ -267,6 +267,7 @@ extern const device_t acpi_sis_5595_device;
 
 /* Functions */
 extern void    acpi_pwrbut_press(void);
+extern void    acpi_bus_master_request(void);
 /* Holds the power button until the 4 s override (or 5 s where the chip has
    it turned off), from any thread. */
 extern void    acpi_pwrbut_hold(void);
