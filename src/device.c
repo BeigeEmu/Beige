@@ -682,6 +682,18 @@ device_reset_all(uint32_t match_flags)
     }
 }
 
+/* As device_reset_all(), leaving out one device (Beige: ACPI S3 wake resets
+   the ISA devices but not the battery-backed RTC). */
+void
+device_reset_all_but(uint32_t match_flags, const device_t *skip)
+{
+    for (uint16_t c = 0; c < DEVICE_MAX; c++) {
+        if ((devices[c] != NULL) && (devices[c] != skip) && (devices[c]->reset != NULL) &&
+            ((match_flags == DEVICE_ALL) || (devices[c]->flags & match_flags)))
+            devices[c]->reset(device_priv[c]);
+    }
+}
+
 void *
 device_find_first_priv(uint32_t match_flags)
 {

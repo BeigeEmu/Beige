@@ -57,6 +57,8 @@ device_add(const device_t *d)
     return NULL;
 }
 void     device_reset_all(UNUSED(uint32_t f)) { }
+void     device_reset_all_but(UNUSED(uint32_t f), UNUSED(const device_t *skip)) { }
+const device_t nvr_at_device = { 0 };
 void     dma_reset(void) { }
 void     dma_set_at(UNUSED(uint8_t at)) { }
 void     flushmmucache(void) { }
@@ -233,6 +235,54 @@ test_piix4_eos(void)
     CHECK(smi_count == 2);
     acpi_apm_out(0xb2, 0x43, dev);
     CHECK(smi_count == 3);
+    done(dev);
+}
+
+/* A bus master request sets BM_STS, raises SMI# with the PIIX4's BM_TRP_EN,
+   and with BM_RLD ends C3 (not C2).  The SMC is not the arbiter. */
+static void
+test_bus_master(void)
+{
+    acpi_t *dev = make(&acpi_intel_device);
+
+    CHECK(!(rd(dev, 0x00) & 0x10));
+    acpi_bus_master_request();
+    CHECK(rd(dev, 0x00) & 0x10);
+    wr(dev, 0x00, 0x10);
+    CHECK(!(rd(dev, 0x00) & 0x10));
+
+    /* CC_EN on, BM_RLD on. */
+    wr(dev, 0x11, 0x02);
+    wr(dev, 0x04, 0x02);
+    (void) rd(dev, 0x14); /* P_LVL2: C2 */
+    CHECK(cpu_stpclk);
+    acpi_bus_master_request();
+    CHECK(cpu_stpclk); /* a bus master does not end C2 */
+    cpu_stpclk = 0;
+    (void) rd(dev, 0x15); /* P_LVL3: C3 */
+    CHECK(cpu_stpclk);
+    acpi_bus_master_request();
+    CHECK(!cpu_stpclk);
+    /* Without BM_RLD it does not end C3 either. */
+    wr(dev, 0x04, 0x00);
+    (void) rd(dev, 0x15);
+    acpi_bus_master_request();
+    CHECK(cpu_stpclk);
+    cpu_stpclk = 0;
+
+    /* BM_TRP_EN (GLBEN bit 3): the setting of BM_STS is an SMI#. */
+    wr(dev, 0x00, 0x10);
+    wr(dev, 0x28, 0x01);
+    wr(dev, 0x20, 0x08);
+    acpi_bus_master_request();
+    CHECK(smi_count == 1);
+    acpi_bus_master_request(); /* already set: no new SMI# */
+    CHECK(smi_count == 1);
+    done(dev);
+
+    dev = make(&acpi_smc_device);
+    acpi_bus_master_request();
+    CHECK(!(rd(dev, 0x00) & 0x10));
     done(dev);
 }
 
@@ -581,6 +631,7 @@ main(void)
     test_piix4_tmrof_sci();
     test_piix4_eos();
     test_piix4_cc_sts();
+    test_bus_master();
     test_piix4_sleep();
     test_board_hooks();
     test_via_glbctl_read();
