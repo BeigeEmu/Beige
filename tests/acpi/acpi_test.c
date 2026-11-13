@@ -57,6 +57,8 @@ device_add(const device_t *d)
     return NULL;
 }
 void     device_reset_all(UNUSED(uint32_t f)) { }
+void     device_reset_all_but(UNUSED(uint32_t f), UNUSED(const device_t *skip)) { }
+const device_t nvr_at_device = { 0 };
 void     dma_reset(void) { }
 void     dma_set_at(UNUSED(uint8_t at)) { }
 void     flushmmucache(void) { }
