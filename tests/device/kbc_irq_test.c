@@ -1,7 +1,8 @@
 #include "../../src/device/kbc_at.c"
+#include <beige/cpu_lock.h>
 
 uint64_t tsc;
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 int isa_cycles;
 
 static unsigned keyboard_irqs, auxiliary_irqs;
@@ -31,6 +32,48 @@ machine_has_flags_ex(uintptr_t flags)
     return !!(flags & MACHINE_PS2_KBC);
 }
 
+/* What the rest of kbc_at.c reaches (machine-specific paths, the device
+   layer, the CPU's resets): never called by these tests. */
+CPU_LOCK_TLS int bql_depth;
+CPU_LOCK_TLS int cpu_lock_in_turn;
+int              cpu_cpurst_on_sr, is386, is486, keyboard_type, machine, mem_a20_alt, mem_a20_key;
+const machine_t  machines[1];
+const device_t   keyboard_at_generic_device;
+void cpu_lock_report(int *r, const char *w, const char *f, int l) { }
+void cpu_set_edx(void) { }
+void *device_add(const device_t *d) { return NULL; }
+void *device_add_params(const device_t *d, void *p) { return NULL; }
+void device_reset_all(uint32_t f) { }
+void dma_reset(void) { }
+void dma_set_at(uint8_t at) { }
+void flushmmucache(void) { }
+void io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *),
+                   uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *),
+                   void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p) { }
+void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *),
+                      uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *),
+                      void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p) { }
+void kbc_at_dev_discard(atkbc_dev_t *d) { }
+void keyboard_add_device(void) { }
+void loadcs(uint16_t seg) { }
+void loadcs_2386(uint16_t seg) { }
+int machine_at_acera1g_init(const machine_t *m) { return 0; }
+int machine_at_pl4600c_init(const machine_t *m) { return 0; }
+int machine_at_sb486pv_init(const machine_t *m) { return 0; }
+int machine_at_spc7700plw_init(const machine_t *m) { return 0; }
+const device_t *machine_get_kbd_device(int m) { return NULL; }
+uint8_t machine_get_p1(uint8_t p1) { return p1; }
+void mem_a20_recalc(void) { }
+void pci_reset(void) { }
+void resetx86(void) { }
+void softresetx86_from(int src) { }
+uint8_t t3100e_config_get(void) { return 0; }
+void t3100e_display_set(uint8_t v) { }
+uint8_t t3100e_mono_get(void) { return 0; }
+void t3100e_mono_set(uint8_t v) { }
+void t3100e_turbo_set(uint8_t v) { }
+
+#undef picint_common /* kbc_at.c sends its IRQs through the legacy USB gate first */
 void
 picint_common(uint16_t num, int level, int set, uint8_t *irq_state)
 {
@@ -173,6 +216,35 @@ main(void)
         CHECK(background_timer.prev == NULL && background_timer.next == NULL);
         advance(cpu_mhz, 4);
         CHECK(keyboard_irqs == 0 && auxiliary_irqs == 0);
+    }
+
+    /* D2h/D3h's data byte (kbc_write_ob_now(), what both commands call when
+       the byte arrives) is in the output buffer as soon as the 8042 has taken
+       it, not one poll later: the AN430TX's SMM code puts a byte back with D2h
+       and leaves SMM once IBF is clear. */
+    for (int ps2 = 0; ps2 <= 1; ps2++) {
+        for (uint8_t channel = 0; channel <= 2; channel += 2) {
+            if (!ps2 && channel)
+                continue;
+            setup(&dev, 32, 0);
+            dev.misc_flags = ps2 ? FLAG_PS2 : 0;
+            dev.state      = STATE_MAIN_IBF;
+            kbc_write_ob_now(&dev, 0x3c, channel);
+            CHECK(dev.status & STAT_OFULL);
+            CHECK(!!(dev.status & STAT_MFULL) == (channel == 2));
+            CHECK(dev.state == STATE_MAIN_IBF && !dev.pending);
+            CHECK(kbc_at_port_1_read(0x60, &dev) == 0x3c);
+
+            /* A byte already waiting is not overwritten: the new one is left
+               for the next poll, as before. */
+            setup(&dev, 32, 0);
+            dev.misc_flags = ps2 ? FLAG_PS2 : 0;
+            output(&dev, 0, 0x11);
+            kbc_write_ob_now(&dev, 0x22, channel);
+            CHECK(dev.ob == 0x11);
+            CHECK((dev.state == STATE_KBC_DELAY_OUT) && dev.pending && (dev.val == 0x22));
+            CHECK(kbc_at_port_1_read(0x60, &dev) == 0x11);
+        }
     }
     timer_close();
     puts("KBC delayed IRQ tests passed");
