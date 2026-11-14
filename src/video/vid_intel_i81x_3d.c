@@ -168,6 +168,8 @@ typedef struct i81x_3d_t {
     int trace;   /* I81X_TRACE: log the first instructions */
     int st_prim; /* per render target, traced (pixels: the contexts) */
     int frame_no, trace_frame;
+    int trace_prims_from;                     /* ... from this frame on (I81X_TRACE_PRIMS=n,frame) */
+    int trace_prims;                          /* I81X_TRACE_PRIMS: trace after the first frame with this many primitives */
     double st_ns;                             /* host time in the engine, traced */
     double st_shade_ns;                       /* of which shading */                /* I81X_TRACE_FRAME: log that frame's primitives (and 2 more) */
     int trace_n;
@@ -862,8 +864,12 @@ i3d_sample(i3d_ctx_t *r, const i3d_state_t *s, const i3d_map_t *mp, int m, int c
     if ((l <= 0.0f) || !mip || !mp->log2)
         return i3d_sample_level(r, s, mp, cs, 0, u, v, (l <= 0.0f) ? !!s->mag[m] : !!s->min[m], use_key, key);
 
-    lmax = s->lod_max[m] >> 4; /* the finest allowed */
-    lmin = (s->lod_min[m] && (s->lod_min[m] < mp->levels)) ? s->lod_min[m] : (mp->levels - 1);
+    /* Maximum Mip Level (4.4) is the finest map allowed, 0 no limit; Minimum
+       Mip Level the coarsest, 0 meaning only the base map (PRM 13.9): Final
+       Reality's credits use single-level maps with it 0 and, sampled at level
+       1, showed the next map in memory doubled in size. */
+    lmax = s->lod_max[m] >> 4;
+    lmin = (s->lod_min[m] < mp->levels) ? s->lod_min[m] : (mp->levels - 1);
     if (l < (float) lmax)
         l = (float) lmax;
     if (l > (float) lmin)
@@ -2176,6 +2182,18 @@ i3d_primitive(i81x_3d_t *r, const uint32_t *c, int n)
               r->frame_no, r->dest_buf, type, nv, v[0].x, v[0].y, v[0].z, v[0].rhw, v[0].diffuse, r->ds[r->cur_ds].tex_on[0],
               r->ds[r->cur_ds].tex_on[1], s->mi1[0], s->mi2[0], s->mi3[0], s->vf_pos, s->vf_tc, s->vf_diff, s->vf_spec, r->z_buf,
               s->z_en, s->zfunc, s->blend_en, s->src_blend, s->dst_blend);
+    if ((r->trace_frame >= 0) && (r->frame_no >= r->trace_frame) && (r->frame_no < (r->trace_frame + 3))) {
+        const i3d_raster_t *rs = &r->ds[r->cur_ds];
+
+        pclog("i81x 3D:   clip %d,%d-%d,%d dr %d,%d-%d,%d o %d,%d sc %d %d,%d-%d,%d bias %d,%d atest %d %d/%02X cull %d lod %02X/%d/%d mip %d; "
+              "v1 (%.1f,%.1f) v2 (%.1f,%.1f) uv0 %.3f,%.3f uv1 %.3f,%.3f uv2 %.3f,%.3f\n",
+              rs->cx0, rs->cy0, rs->cx1, rs->cy1, s->dr_xmin, s->dr_ymin, s->dr_xmax, s->dr_ymax, s->dr_ox, s->dr_oy, s->sc_en,
+              s->sc_xmin, s->sc_ymin, s->sc_xmax, s->sc_ymax, s->hbias, s->vbias, s->atest_en, s->afunc, s->aref, s->cull,
+              s->lod_max[0], s->lod_min[0], s->lod_bias[0], s->mip[0],
+              (nv > 1) ? v[1].x : 0.0f, (nv > 1) ? v[1].y : 0.0f, (nv > 2) ? v[2].x : 0.0f, (nv > 2) ? v[2].y : 0.0f, v[0].tc[0][0],
+              v[0].tc[0][1], (nv > 1) ? v[1].tc[0][0] : 0.0f, (nv > 1) ? v[1].tc[0][1] : 0.0f, (nv > 2) ? v[2].tc[0][0] : 0.0f,
+              (nv > 2) ? v[2].tc[0][1] : 0.0f);
+    }
     i3d_primitive_draw(r, type, nv);
 }
 
@@ -2274,6 +2292,15 @@ i81x_3d_trace_window(void *p)
 }
 
 void
+i81x_3d_trace_next(void *p)
+{
+    i81x_3d_t *r = (i81x_3d_t *) p;
+
+    r->trace_frame = r->frame_no + 1;
+    r->trace_tri   = 0;
+}
+
+void
 i81x_3d_context(void *p, uint32_t h)
 {
     i81x_3d_t *r = (i81x_3d_t *) p;
@@ -2300,6 +2327,8 @@ i81x_3d_buffers(void *p, uint32_t dest_buf, uint32_t z_buf)
               r->dest_buf, r->st_ns / 1e6, r->st_shade_ns / 1e6, r->st_prim, r->ctx.st_pix, r->ctx.st_wr, r->ctx.st_zf, r->ctx.st_af, s->dr_xmin, s->dr_ymin, s->dr_xmax, s->dr_ymax,
               s->dr_ox, s->dr_oy, s->sc_en, s->sc_xmin, s->sc_ymin, s->sc_xmax, s->sc_ymax, s->z_en, s->z_write, s->fb_write, r->use,
               s->dfmt);
+        if (r->trace_prims && (r->trace_frame < 0) && (r->st_prim >= r->trace_prims) && (r->frame_no >= r->trace_prims_from))
+            r->trace_frame = r->frame_no + 1;
         r->st_prim = r->ctx.st_pix = r->ctx.st_wr = r->ctx.st_zf = r->ctx.st_af = 0;
         r->st_ns       = 0.0;
         r->st_shade_ns = 0.0;
@@ -2420,6 +2449,9 @@ i81x_3d_init(void *gfx, int threads, int gpu)
     r->spans   = (i3d_span_t *) malloc(I3D_SPANS * sizeof(i3d_span_t));
     r->trace = (getenv("I81X_TRACE") != NULL);
     r->trace_frame = getenv("I81X_TRACE_FRAME") ? atoi(getenv("I81X_TRACE_FRAME")) : -1;
+    r->trace_prims = getenv("I81X_TRACE_PRIMS") ? atoi(getenv("I81X_TRACE_PRIMS")) : 0;
+    if (getenv("I81X_TRACE_PRIMS") && strchr(getenv("I81X_TRACE_PRIMS"), ','))
+        r->trace_prims_from = atoi(strchr(getenv("I81X_TRACE_PRIMS"), ',') + 1);
     i81x_3d_reset(r);
 
     r->nthreads = MAX(1, MIN(threads, I3D_WORKERS));

@@ -57,6 +57,7 @@
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
 #include <beige/vid_i81x.h>
+#include <beige/debug_cmd.h>
 
 #define I81X_GA_SIZE    0x04000000 /* the graphics address space: 64 MB */
 #define I81X_GTT_N      (I81X_GA_SIZE >> 12)
@@ -2489,6 +2490,22 @@ i81x_reset(void *priv)
     i81x_update_mappings(dev);
 }
 
+/* debug_cmd "dev": "2d on|off" logs every 2D instruction, "frame" logs the
+   next three 3D frames by primitive (needs I81X_TRACE). */
+static void
+i81x_debug_hook(const char *arg)
+{
+    i81x_t *dev = i81x_active;
+
+    if (!dev)
+        return;
+    if (!strncmp(arg, "2d", 2))
+        i81x_trace2d = (strstr(arg, "on") != NULL);
+    else if (!strncmp(arg, "frame", 5))
+        i81x_3d_trace_next(dev->r3d);
+    pclog("i81x: dev %s\n", arg);
+}
+
 static void *
 i81x_init(const device_t *info)
 {
@@ -2567,6 +2584,7 @@ i81x_init(const device_t *info)
     pci_add_card(PCI_ADD_VIDEO, i81x_pci_read, i81x_pci_write, dev, &dev->pci_slot);
 
     i81x_active = dev;
+    debug_cmd_set_device_hook(i81x_debug_hook);
     i81x_reset(dev);
 
     return dev;
@@ -2577,8 +2595,10 @@ i81x_close(void *priv)
 {
     i81x_t *dev = (i81x_t *) priv;
 
-    if (i81x_active == dev)
+    if (i81x_active == dev) {
         i81x_active = NULL;
+        debug_cmd_set_device_hook(NULL);
+    }
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
     dev->svga.vram = dev->vram_own;

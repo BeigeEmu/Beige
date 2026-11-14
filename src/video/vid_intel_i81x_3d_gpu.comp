@@ -412,7 +412,7 @@ sample_tex(uint m, int cs, float u, float v, float lod)
         return sample_level(m, cs, 0, u, v, (l <= 0.0) ? (S.map[m].mag != 0) : (S.map[m].min_f != 0), true);
 
     lmax = S.map[m].lod_max >> 4;
-    lmin = ((S.map[m].lod_min != 0) && (S.map[m].lod_min < S.map[m].levels)) ? S.map[m].lod_min : (S.map[m].levels - 1);
+    lmin = (S.map[m].lod_min < S.map[m].levels) ? S.map[m].lod_min : (S.map[m].levels - 1); /* 0: the base map only */
     if (l < float(lmax))
         l = float(lmax);
     if (l > float(lmin))
