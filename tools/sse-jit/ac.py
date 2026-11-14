@@ -14,21 +14,34 @@ SC.update({c: v for c, v in zip("zxcvbnm", range(0x2c, 0x33))})
 SC.update({" ": 0x39, ".": 0x34, "\\": 0x29, "-": 0x35, ",": 0x33})
 SHIFTED = {":": 0x34, "_": 0x35}
 
-def type_text(b, text):
+US_EXTRA = {".": 0x34, "\\": 0x2b, "-": 0x0c, ",": 0x33, "/": 0x35}
+US_SHIFTED = {":": 0x27, "_": 0x0c}
+
+def type_text(b, text, us=False):
+    sc = dict(SC, **US_EXTRA) if us else SC
+    shifted = US_SHIFTED if us else SHIFTED
     for ch in text:
-        if ch in SHIFTED:
+        if ch in shifted:
+            b.cmd("key down 0x2a 0x%x" % shifted[ch])
+            b.cmd("key up 0x%x 0x2a" % shifted[ch])
+            continue
+        if ch in SHIFTED and not us:
             b.cmd("key down 0x2a 0x%x" % SHIFTED[ch])
             b.cmd("key up 0x%x 0x2a" % SHIFTED[ch])
-        elif ch.lower() in SC:
+        elif ch.lower() in sc:
             if ch.isupper():
-                b.cmd("key down 0x2a 0x%x" % SC[ch.lower()])
-                b.cmd("key up 0x%x 0x2a" % SC[ch.lower()])
+                b.cmd("key down 0x2a 0x%x" % sc[ch.lower()])
+                b.cmd("key up 0x%x 0x2a" % sc[ch.lower()])
             else:
-                b.key(SC[ch])
+                b.key(sc[ch])
         else:
             raise ValueError(ch)
 
 for req in sys.argv[2:]:
+    if req.startswith("typeus "):   # a guest with the US layout
+        type_text(b, req[7:], us=True)
+        print(req, "ok")
+        continue
     if req.startswith("type "):
         type_text(b, req[5:])
         print(req, "ok")
