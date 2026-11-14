@@ -1444,8 +1444,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     BIOS in the top half (`bios_load_linear(..., 0xc0000, 524288)`): its BIOS's flash code knows only 4 Mbit
     parts (82802AB, M50FW040, SST BF58h/BF60h) at FFF80000h and keeps ESCD/DMI in the lower half; with the 2
     Mbit 49LF002 it found no flash ("ERROR -- Can't Write ESCD" at every boot). A saved flash file of another
-    size starts again from the BIOS image (`sst_flash_create()`). The CUV4X-LS's stepless part: no datasheet
-    at hand fits (Winbond W83194BR-250/-B have (N+4)/M with M/N in registers 7-8/8-9). The CUSL2-C has its own clock part (board photos), the ICS94201
+    size starts again from the BIOS image (`sst_flash_create()`). The CUSL2-C has its own clock part (board photos), the ICS94201
     (`clock_ics94201.c`, datasheet 0428B; `machine_at_ich2_common_init_flash()`'s clock argument, the other
     815 boards keep the ICS9250-08): bytes 0-28 by block writes from byte 0 (command and count ignored), block
     reads give byte 6's count first; byte 0 bit 3 picks FS4-FS0 from byte 0 (bits 2, 7:4) or the latched pins,
@@ -1458,9 +1457,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     datasheet's 500 MHz VCO limit); `ics94201_set_bus_hook()` gives it to `cpu_bus_switch()`. In jumper mode
     nothing changes the bus; the BIOS now reads the bus from the pins and names the processor "600E"/"800EB"
     (it said "600"/"800" with the ICS9250-08). The CUV4X-LS's BIOS sets byte 8 (count) to 21 and programs M/N past the ICS9250-18's six
-    registers: `ics9xxx_set_extended()` (32 registers, byte 9 bit 7 M/NEN, CPU clock 14.318 MHz x (N+4)/(M+2)
-    with N byte 12, M byte 11 bits 6:0, fitted to its three settings within 0.3%; taken at the transfer's
-    end, `ics9xxx_stop()`); the part is not identified. ASUS_JEN_FS_PINS (P3B-F, CUBX): the AS99127F's 88h is
+    registers: `ics9xxx_set_extended()` (32 registers, byte 9 bit 7 M/NEN; ICS's VCO 14.318 MHz x (N+8)/(M+2),
+    9-bit N byte 12 with byte 11 bit 7 its low bit, M byte 11 bits 6:0, CPU clock VCO / 2; taken at the
+    transfer's end, `ics9xxx_stop()`). Its boot block holds the whole table at F000:CC5E (raw in the ROM): 128
+    eight-byte entries, 67-192 MHz in 1 MHz steps (PCI divider 2/3/4, ?, MHz, PCI MHz, bytes 11-14), all within
+    0.35% of that reading. The part number is not known: an ICS programmable clock (the equation; byte count in
+    byte 8 as the ICS9248-199's); the CUV4X's BIOS lacks the table (its photo shows an ICS 9248AF-1x5); no
+    datasheet at hand fits (ICS94201, ICS950201/950227, ICS9248-98/-199, Winbond W83194BR-B/-250). ASUS_JEN_FS_PINS (P3B-F, CUBX): the AS99127F's 88h is
     a counter stepped by rising edges of 80h bit 0 (89h likewise by 87h bit 0, read back rotated), kept
     through resets and latched into the clock's FS pins at each reset (`lm78_as99127f_set_fs_hook()`,
     `ics9xxx_set_fs_pins()`, readback bits only): their boot blocks (P3B-F F000:B54C, F000:C310) set the

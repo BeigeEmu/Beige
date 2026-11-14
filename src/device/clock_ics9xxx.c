@@ -1098,11 +1098,14 @@ ics9xxx_set(ics9xxx_t *dev, uint8_t val)
     ics9xxx_log("ICS9xxx: set(%d) = hw=%d bus=%d ram=%d pci=%d\n", val, hw_select, bus, bus * dev->frequencies_ptr[val].ram_mult, pci);
 }
 
-/* Beige: the stepless clock, M/N programming on (byte 9 bit 7): 14.318 MHz x
-   (N + 4) / (M + 2), N byte 12, M byte 11 bits 6:0. The part on the CUV4X-LS
-   is not identified; this is the reading that gives the three settings its
-   BIOS was seen to write (66.8, 100.2 and 132.95 MHz for 400, 600 and 800 MHz
-   at 6x) within 0.3%. */
+/* Beige: the stepless clock, M/N programming on (byte 9 bit 7): ICS's VCO,
+   14.318 MHz x (N + 8) / (M + 2), with the 9-bit N byte 12 and byte 11 bit 7
+   (its low bit) and M byte 11 bits 6:0, and the CPU clock VCO / 2. The
+   CUV4X-LS's part number is not known (an ICS programmable clock: this
+   equation, the byte count in byte 8 as the ICS9248-199's); its boot block
+   holds its whole table at F000:CC5E, 128 eight-byte entries for 67-192 MHz
+   in 1 MHz steps (PCI divider, ?, MHz, PCI MHz, bytes 11-14), which this
+   reading gives within 0.35%. */
 static void
 ics9xxx_ext_set(ics9xxx_t *dev)
 {
@@ -1110,7 +1113,7 @@ ics9xxx_ext_set(ics9xxx_t *dev)
 
     if (!(dev->ext_regs[9] & 0x80))
         return;
-    bus = (uint16_t) (1431.818 * (dev->ext_regs[12] + 4) / ((dev->ext_regs[11] & 0x7f) + 2));
+    bus = (uint16_t) (1431.818 * (((dev->ext_regs[12] << 1) | (dev->ext_regs[11] >> 7)) + 8) / ((dev->ext_regs[11] & 0x7f) + 2) / 2.0);
     if (bus != dev->cur_bus) {
         dev->cur_bus = bus;
         if (dev->bus_hook)
