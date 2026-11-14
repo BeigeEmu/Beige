@@ -164,10 +164,10 @@ typedef struct cpu_t {
     uint32_t    cpuid_model;
     uint16_t    cyrix_id;
     uint8_t     cpu_flags;
-    int8_t      mem_read_cycles;
-    int8_t      mem_write_cycles;
-    int8_t      cache_read_cycles;
-    int8_t      cache_write_cycles;
+    int16_t     mem_read_cycles; /* Beige: 16 bits, as atclk_div (the Pentium 4 needs up to 180) */
+    int16_t     mem_write_cycles;
+    int16_t     cache_read_cycles;
+    int16_t     cache_write_cycles;
     int16_t     atclk_div; /* Beige: was int8_t, which wrapped above 127 (the 1133 MHz Pentium III, the Pentium 4) */
 } CPU;
 
