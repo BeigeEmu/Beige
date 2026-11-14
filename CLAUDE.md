@@ -1409,7 +1409,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     four low): in jumper mode (AS99127F 84h bit 0 set) the boot block takes FREQ_STRAP from them and, when it
     differs, rewrites it and resets through a routine that `call`s on its ROM stack and returns into
     F000:0BD6 -- with GPI unanswered (FFh) every warm boot after an OS restart stopped in the flash's ESCD
-    block. With 84h bit 0 clear (JumperFree) the BIOS opens Setup ("new CPU") at every boot. `lm75_i2c_write()`
+    block. JumperFree is the P4B's "JumperFree mode (JEN)" setting (`p4b_device`, off by default; AS99127F 84h
+    bit 0 clear, `lm78_as99127f_set_gpi()`): the boot block (F000:6F00) takes AS99127F 82h bit 0 clear for a
+    processor just fitted, pulses 80h bit 1 and opens Setup once; Beige keeps that latch in `cpu_latch`, saved
+    as byte 1024 of `<machine>_as99127f.nvr`, so no reset or power cycle clears it. The save resets through
+    CLKRST (81h bit 4), now `pci_system_reset()` rather than a re-creating hard reset, and the next boot checks
+    the clock's byte 10 M/NEN, copied to extended CMOS 4Bh (F000:6C70), to tell that reset from a hang: the
+    ICS950227 keeps its registers through system resets. The chosen frequency is not applied. `lm75_i2c_write()`
     took an 80h+ pointer with bit 2 set (84h) only when the *old* pointer was 80h+ already, so the first read
     of 84h after a reset was the temperature; it now checks the new pointer (the eight AS99127F boards POST
     the same, cold and after Ctrl+Alt+Del).

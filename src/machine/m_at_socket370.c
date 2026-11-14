@@ -1279,8 +1279,38 @@ machine_at_ich2_common_init(const machine_t *model, const device_t *mch, const u
    A/B); device 08h on bus 2 (PIRQE, the CNR's LAN) is not fitted. Winbond
    W83627HF Super I/O and the ASUS AS99127F hardware monitor, as the
    CUSL2-C's; the ALC201A codec is stood in for by the ALC100 (the same
-   family; Realtek's drivers take both). The clock synthesizer is set by
-   DIP switches and is not modelled. */
+   family; Realtek's drivers take both). The JEN jumper chooses the bus and
+   ratio from the DIP switches (the FWH's GPI[3:0]) or, JumperFree, from
+   Setup through the ICS950227 clock: AS99127F 84h bit 0, set in jumper
+   mode. JumperFree opens Setup once for a processor just fitted (AS99127F
+   82h bit 0 clear) and resets through CLKRST to apply what was chosen; the
+   frequency is not applied to the emulated bus. */
+static const device_config_t p4b_config[] = {
+    // clang-format off
+    {
+        .name        = "jumperfree",
+        .description = "JumperFree mode (JEN)",
+        .type        = CONFIG_BINARY,
+        .default_int = 0
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t p4b_device = {
+    .name          = "ASUS P4B",
+    .internal_name = "p4b_device",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = p4b_config
+};
+
 int
 machine_at_p4b_init(const machine_t *model)
 {
@@ -1311,7 +1341,10 @@ machine_at_p4b_init(const machine_t *model)
     }
 
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
-    lm78_set_cpu_vid(device_add(&as99127f_device));
+    void *hwm = device_add(&as99127f_device);
+    lm78_set_cpu_vid(hwm);
+    /* AS99127F 84h bit 0: the JEN jumper, set in jumper mode. */
+    lm78_as99127f_set_gpi(hwm, machine_get_config_int("jumperfree") ? 0x00 : 0x01);
     /* The CK-408 clock synthesizer at SMBus 69h: the BIOS reads it, sets its
        byte count to 23 and writes all its bytes back at every POST. */
     device_add(&ics950227_device);
