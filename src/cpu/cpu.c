@@ -77,6 +77,12 @@ enum {
     CPUID_PSN       = (1 << 18), /* Beige: Processor serial number (Pentium III) */
     CPUID_MMX       = (1 << 23), /* MMX technology */
     CPUID_FXSR      = (1 << 24), /* FXSAVE and FXRSTOR instructions */
+    CPUID_CLFSH     = (1 << 19), /* Beige: CLFLUSH (Pentium 4) */
+    CPUID_DS        = (1 << 21), /* Beige: Debug Store (Pentium 4) */
+    CPUID_ACPI      = (1 << 22), /* Beige: Thermal monitor and software clock control (Pentium 4) */
+    CPUID_SSE2      = (1 << 26), /* Beige: Streaming SIMD Extensions 2 (Pentium 4) */
+    CPUID_SS        = (1 << 27), /* Beige: Self Snoop (Pentium 4) */
+    CPUID_TM        = (1 << 29), /* Beige: Thermal Monitor (Pentium 4) */
     CPUID_SSE       = (1 << 25)  /* Beige: Streaming SIMD Extensions */
 };
 
@@ -2076,10 +2082,11 @@ cpu_set(void)
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
         case CPU_PENTIUM3:
+        case CPU_PENTIUM4:
 #ifdef USE_DYNAREC
             /* TODO: Perhaps merge the three opcode tables with some instructions UD#'ing depending on
                      CPU type. */
-            if (cpu_s->cpu_type == CPU_PENTIUM3) {
+            if (cpu_s->cpu_type >= CPU_PENTIUM3) {
                 /* Beige: the SSE instructions are interpreted (the recompiler
                    calls them as it does any it does not compile) */
                 x86_setopcodes(ops_386, ops_pentium3_0f, dynarec_ops_386, dynarec_ops_pentium3_0f);
@@ -2107,7 +2114,7 @@ cpu_set(void)
                 x86_dynarec_opcodes_df_a32 = dynarec_ops_fpu_686_df_a32;
             }
 #else
-            if (cpu_s->cpu_type == CPU_PENTIUM3) {
+            if (cpu_s->cpu_type >= CPU_PENTIUM3) {
                 x86_setopcodes(ops_386, ops_pentium3_0f);
                 x86_opcodes_0f_f3 = ops_pentium3_0f_f3;
             } else if (cpu_s->cpu_type == CPU_PENTIUM2D)
@@ -2171,8 +2178,8 @@ cpu_set(void)
                 cpu_CR4_mask |= CR4_OSFXSR;
                 cpu_features |= CPU_FEATURE_PSE36;
             }
-            /* Beige: SSE on the Pentium III only */
-            if (cpu_s->cpu_type == CPU_PENTIUM3) {
+            /* Beige: SSE from the Pentium III on */
+            if (cpu_s->cpu_type >= CPU_PENTIUM3) {
                 cpu_CR4_mask |= CR4_OSXMMEXCPT;
                 cpu_features |= CPU_FEATURE_SSE;
             }
@@ -2604,6 +2611,34 @@ p6_cpuid_bios_sign(void)
         cpu_msr.bbl_cr_dx[3] = (cpu_msr.bbl_cr_dx[3] & 0xffffffffULL) | ((uint64_t) cpu_msr.bios_update_rev << 32);
     else
         cpu_msr.bbl_cr_dx[3] = 0xffffffff00000000ULL;
+}
+
+/* Beige: the Pentium 4's brand string, 16 bytes of it per leaf 80000002h-
+   80000004h: right-justified in 47 bytes and a NUL, the rated speed in MHz on
+   model 0 ("Intel(R) Pentium(R) 4 CPU 1500MHz", SDM 2001 vol. 2 Table 3-12)
+   and in GHz with two decimals from model 1 (inferred: the later parts'
+   style, as Linux reports them). */
+static void
+p4_brand_string(int part, uint32_t *r)
+{
+    char     name[64];
+    char     str[48];
+    uint32_t mhz = (cpu_s->rspeed + 500000) / 1000000;
+    size_t   len;
+
+    if (((CPUID >> 4) & 0xf) == 0)
+        snprintf(name, sizeof(name), "Intel(R) Pentium(R) 4 CPU %uMHz", mhz);
+    else
+        snprintf(name, sizeof(name), "Intel(R) Pentium(R) 4 CPU %u.%02uGHz", mhz / 1000, ((mhz % 1000) + 5) / 10);
+    len = strlen(name);
+    if (len > 47)
+        len = 47;
+    memset(str, ' ', sizeof(str));
+    memcpy(str + 47 - len, name, len);
+    str[47] = 0;
+    for (int i = 0; i < 4; i++)
+        r[i] = (uint8_t) str[part * 16 + i * 4] | ((uint8_t) str[part * 16 + i * 4 + 1] << 8) |
+               ((uint8_t) str[part * 16 + i * 4 + 2] << 16) | ((uint32_t) (uint8_t) str[part * 16 + i * 4 + 3] << 24);
 }
 
 /* Beige: EBL_CR_POWERON (2Ah) of the Samuel 2 and the Ezras: 31:27 11000b
@@ -3350,6 +3385,43 @@ cpu_CPUID(void)
                 EAX = EBX = ECX = EDX = 0;
             break;
 
+        /* Beige: the Pentium 4 (Willamette, models 0 and 1): the features of
+           SDM 2001 vol. 2 CPUID (SSE2, CLFLUSH, DS, ACPI, SS, TM; no HTT), the
+           64-byte CLFLUSH line and brand index 8 in leaf 1's EBX, the first
+           Pentium 4's cache descriptors (SDM 2001 vol. 2, 3-122) and its
+           brand string (Table 3-12). */
+        case CPU_PENTIUM4:
+            if (!EAX) {
+                EAX = 0x00000002;
+                EBX = 0x756e6547; /* GenuineIntel */
+                EDX = 0x49656e69;
+                ECX = 0x6c65746e;
+            } else if (EAX == 1) {
+                EAX = CPUID;
+                EBX = cpu_cpuid_apic_id_ebx() | 0x00010800 | 0x08;
+                ECX = 0;
+                EDX = CPUID_FPU | CPUID_VME | CPUID_DE | CPUID_PSE | CPUID_TSC | CPUID_MSR | CPUID_PAE | CPUID_MCE | CPUID_CMPXCHG8B | CPUID_SEP | CPUID_MTRR | CPUID_PGE | CPUID_MCA | CPUID_CMOV | CPUID_PAT | CPUID_PSE36 | CPUID_CLFSH | CPUID_DS | CPUID_ACPI | CPUID_MMX | CPUID_FXSR | CPUID_SSE | CPUID_SSE2 | CPUID_SS | CPUID_TM;
+                EDX = cpu_cpuid_apic_probe_flags(EDX);
+                p6_cpuid_bios_sign();
+            } else if (EAX == 2) {
+                EAX = 0x665b5001; /* 66h L1 data 8 KB 4-way 64-byte lines, 5Bh data TLB 64 entries,
+                                     50h code TLB 64 entries */
+                EBX = ECX = 0;
+                EDX = 0x007a7000; /* 7Ah L2 256 KB 8-way sectored, 70h trace cache 12K uops 8-way */
+            } else if (EAX == 0x80000000)
+                EAX = 0x80000004;
+            else if ((EAX >= 0x80000002) && (EAX <= 0x80000004)) {
+                uint32_t r[4];
+
+                p4_brand_string(EAX - 0x80000002, r);
+                EAX = r[0];
+                EBX = r[1];
+                ECX = r[2];
+                EDX = r[3];
+            } else
+                EAX = EBX = ECX = EDX = 0;
+            break;
+
         case CPU_CYRIX3S:
             switch (EAX) {
                 case 0:
@@ -3516,6 +3588,7 @@ cpu_ven_reset(void)
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
         case CPU_PENTIUM3:
+        case CPU_PENTIUM4:
             cpu_msr.mtrr_cap = 0x00000508ULL;
             cpu_msr.ebl_cr_poweron = 0x04000000; /* Low Power Mode Enable */
 
@@ -4167,6 +4240,7 @@ pentium_invalid_rdmsr:
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
         case CPU_PENTIUM3:
+        case CPU_PENTIUM4:
             EAX = EDX = 0;
             /* Per RichardG's probing of a real Deschutes using my RDMSR tool,
                we have discovered that the top 18 bits are filtered out. */
@@ -5077,6 +5151,7 @@ pentium_invalid_wrmsr:
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
         case CPU_PENTIUM3:
+        case CPU_PENTIUM4:
             /* Per RichardG's probing of a real Deschutes using my RDMSR tool,
                we have discovered that the top 18 bits are filtered out. */
             switch (p6_msr) {

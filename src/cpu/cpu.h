@@ -83,7 +83,8 @@ enum {
     CPU_PENTIUMPRO, /* 686 class CPUs */
     CPU_PENTIUM2,
     CPU_PENTIUM2D,
-    CPU_PENTIUM3 /* Beige: the Pentium III and its Celeron, with SSE */
+    CPU_PENTIUM3, /* Beige: the Pentium III and its Celeron, with SSE */
+    CPU_PENTIUM4  /* Beige: the Pentium 4 (Willamette), with SSE2 */
 };
 
 enum {
