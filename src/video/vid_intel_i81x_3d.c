@@ -97,13 +97,15 @@ typedef struct i81x_3d_t {
     i3d_vtx_t last;          /* the attributes a vertex leaves out */
     i3d_vtx_t vtx[I3D_MAX_VTX];
 
-    /* A cache of the last fence/GTT lookup (a contiguous run), emptied
-       before each primitive. */
-    uint32_t pg_ga;
-    uint32_t pg_len;
-    uint8_t *pg_ptr;
+    /* A direct-mapped cache of fence/GTT lookups for 128-byte blocks (a
+       tile line, or part of a linear page), emptied before each primitive. */
+#define I3D_TLB 1024
+    uint32_t tlb_tag[I3D_TLB];
+    uint8_t *tlb_ptr[I3D_TLB];
 
     int trace;   /* I81X_TRACE: log the first instructions */
+    int st_prim, st_pix, st_wr, st_zf, st_af; /* per render target, traced */
+    int frame_no, trace_frame;                /* I81X_TRACE_FRAME: log that frame's primitives (and 2 more) */
     int trace_n;
     int trace_tri;
 } i81x_3d_t;
@@ -128,16 +130,28 @@ i81x_3d_log(const char *fmt, ...)
 
 /* ------------------------------------------------------------------ memory */
 
+static void
+i3d_tlb_flush(i81x_3d_t *r)
+{
+    memset(r->tlb_tag, 0xff, sizeof(r->tlb_tag));
+}
+
 static inline uint8_t *
 i3d_ptr(i81x_3d_t *r, uint32_t ga)
 {
-    if (!r->pg_ptr || (ga < r->pg_ga) || ((ga - r->pg_ga) >= r->pg_len)) {
-        r->pg_ga  = ga;
-        r->pg_ptr = i81x_ga_map(r->gfx, ga, &r->pg_len);
-        if (!r->pg_ptr)
-            return NULL;
+    const uint32_t blk = ga >> 7;
+    const int      i   = blk & (I3D_TLB - 1);
+
+    if (r->tlb_tag[i] != blk) {
+        uint32_t run;
+        uint8_t *p = i81x_ga_map(r->gfx, ga & ~0x7fu, &run);
+
+        if (!p || (run < 128)) /* unmapped, or a Y-major tile's column */
+            return i81x_ga_map(r->gfx, ga, &run);
+        r->tlb_tag[i] = blk;
+        r->tlb_ptr[i] = p;
     }
-    return r->pg_ptr + (ga - r->pg_ga);
+    return r->tlb_ptr[i] + (ga & 0x7f);
 }
 
 static inline uint32_t
@@ -1003,6 +1017,7 @@ i3d_pixel(i3d_raster_t *rs, int x, int y, const i3d_frag_t *fr)
     int                key = 0;
     int                line;
 
+    r->st_pix++;
     if (s->stip_en && !((s->stip >> (((y & 3) << 2) + (x & 3))) & 1))
         return;
 
@@ -1020,8 +1035,10 @@ i3d_pixel(i3d_raster_t *rs, int x, int y, const i3d_frag_t *fr)
         z16 += s->zbias;
         z16   = (z16 < 0) ? 0 : ((z16 > 65535) ? 65535 : z16);
         zaddr = rs->zbase + (uint32_t) line * rs->zpitch + (uint32_t) x * 2;
-        if (s->z_en && !i3d_cmp(s->zfunc, z16, (int) i3d_rd16(r, zaddr)))
+        if (s->z_en && !i3d_cmp(s->zfunc, z16, (int) i3d_rd16(r, zaddr))) {
+            r->st_zf++;
             return;
+        }
     }
 
     col[0] = fr->r;
@@ -1096,8 +1113,11 @@ i3d_pixel(i3d_raster_t *rs, int x, int y, const i3d_frag_t *fr)
             cur[i] = i3d_mul(cur[i], f) + i3d_mul(fc[i], 255 - f);
     }
 
-    if (s->atest_en && !i3d_cmp(s->afunc, cur[3], s->aref))
+    if (s->atest_en && !i3d_cmp(s->afunc, cur[3], s->aref)) {
+        r->st_af++;
         return;
+    }
+    r->st_wr++;
 
     caddr = rs->cbase + (uint32_t) line * rs->cpitch + (uint32_t) x * rs->cbpp;
 
@@ -1311,7 +1331,7 @@ i3d_setup(i81x_3d_t *r, i3d_raster_t *rs)
             i3d_map_setup(s, s->tex_map[t], &rs->map[s->tex_map[t]]);
         }
     }
-    r->pg_ptr = NULL;
+    i3d_tlb_flush(r);
 }
 
 /* A triangle; pv the vertex giving the flat-shaded values. ccw_flip: the
@@ -1539,6 +1559,8 @@ i3d_parse_vertices(i81x_3d_t *r, const uint32_t *d, int n)
     return nv;
 }
 
+static void i3d_primitive_draw(i81x_3d_t *r, i3d_raster_t *rsp, int type, int nv);
+
 static void
 i3d_primitive(i81x_3d_t *r, const uint32_t *c, int n)
 {
@@ -1547,11 +1569,31 @@ i3d_primitive(i81x_3d_t *r, const uint32_t *c, int n)
     i3d_raster_t       rs;
     const int          nv = i3d_parse_vertices(r, c + 1, n - 1);
     const i3d_vtx_t   *v  = r->vtx;
-    int                pv;
 
     if (nv <= 0)
         return;
     i3d_setup(r, &rs);
+    r->st_prim++;
+    if ((r->trace_frame >= 0) && (r->frame_no >= r->trace_frame) && (r->frame_no < (r->trace_frame + 3))) {
+        const int wr0 = r->st_wr, zf0 = r->st_zf, px0 = r->st_pix;
+
+        i3d_primitive_draw(r, &rs, type, nv);
+        pclog("i81x 3D: f%d dst %08X prim %d nv %d v0 (%.1f,%.1f,%.4f w %.4f) col %08X tex %d/%d map %08X %08X %08X vf %d/%d/%d/%d px %d wr %d zf %d z %08X zen %d zf %d blend %d %d/%d\n",
+              r->frame_no, r->dest_buf, type, nv, v[0].x, v[0].y, v[0].z, v[0].rhw, v[0].diffuse, rs.tex_on[0], rs.tex_on[1],
+              s->mi1[0], s->mi2[0], s->mi3[0], s->vf_pos, s->vf_tc, s->vf_diff, s->vf_spec, r->st_pix - px0, r->st_wr - wr0,
+              r->st_zf - zf0, r->z_buf, s->z_en, s->zfunc, s->blend_en, s->src_blend, s->dst_blend);
+        return;
+    }
+    i3d_primitive_draw(r, &rs, type, nv);
+}
+
+static void
+i3d_primitive_draw(i81x_3d_t *r, i3d_raster_t *rsp, int type, int nv)
+{
+    const i3d_state_t *s  = &r->st[r->use];
+    const i3d_vtx_t   *v  = r->vtx;
+    i3d_raster_t       rs = *rsp;
+    int                pv;
 
     switch (type) {
         case 0: /* triangle list */
@@ -1640,6 +1682,17 @@ i81x_3d_buffers(void *p, uint32_t dest_buf, uint32_t z_buf)
 {
     i81x_3d_t *r = (i81x_3d_t *) p;
 
+    if (r->trace && (dest_buf != r->dest_buf)) {
+        const i3d_state_t *s = &r->st[r->use];
+
+        pclog("i81x 3D: frame in %08X: %d prims, %d px, %d written, %d Z-fail, %d alpha-fail; dr %d,%d-%d,%d o %d,%d sc %d %d,%d-%d,%d z_en %d zw %d fb %d use %d fmt %d\n",
+              r->dest_buf, r->st_prim, r->st_pix, r->st_wr, r->st_zf, r->st_af, s->dr_xmin, s->dr_ymin, s->dr_xmax, s->dr_ymax,
+              s->dr_ox, s->dr_oy, s->sc_en, s->sc_xmin, s->sc_ymin, s->sc_xmax, s->sc_ymax, s->z_en, s->z_write, s->fb_write, r->use,
+              s->dfmt);
+        r->st_prim = r->st_pix = r->st_wr = r->st_zf = r->st_af = 0;
+    }
+    if (dest_buf != r->dest_buf)
+        r->frame_no++;
     r->dest_buf = dest_buf;
     r->z_buf    = z_buf;
 }
@@ -1654,7 +1707,7 @@ i81x_3d_reset(void *p)
     r->load = r->use = 0;
     memset(&r->last, 0, sizeof(r->last));
     r->last.rhw = 1.0f;
-    r->pg_ptr   = NULL;
+    i3d_tlb_flush(r);
 }
 
 void *
@@ -1664,6 +1717,7 @@ i81x_3d_init(void *gfx)
 
     r->gfx   = gfx;
     r->trace = (getenv("I81X_TRACE") != NULL);
+    r->trace_frame = getenv("I81X_TRACE_FRAME") ? atoi(getenv("I81X_TRACE_FRAME")) : -1;
     i81x_3d_reset(r);
     return r;
 }

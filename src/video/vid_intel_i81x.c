@@ -277,9 +277,9 @@ i81x_tile(const i81x_t *dev, uint32_t ga, uint32_t *run)
     start = ga & ~((0x80000u << ((fv >> 8) & 7)) - 1);
     pitch = 128u << ((fv >> 4) & 7);
     off   = ga - start;
-    y     = off / pitch;
-    x     = off % pitch;
-    tile  = (y >> 4) * (pitch >> 7) + (x >> 7);
+    y     = off >> (7 + ((fv >> 4) & 7));
+    x     = off & (pitch - 1);
+    tile  = ((y >> 4) << ((fv >> 4) & 7)) + (x >> 7);
     tx    = x & 127;
     ty    = y & 15;
     if (fv & 0x1000) {
@@ -1125,6 +1125,40 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
     if ((b->w <= 0) || (b->h <= 0))
         return;
 
+    /* A solid fill (PATCOPY of the solid colour, BLACKNESS, WHITENESS): by
+       contiguous spans, the destination unread. */
+    if (!b->src_kind && !b->pat_kind && !b->clip && !(b->dst_trans & 1) && !b->xdir &&
+        ((b->rop == 0xf0) || (b->rop == 0x00) || (b->rop == 0xff))) {
+        const uint32_t col   = ((b->rop == 0xf0) ? b->pat_bg : ((b->rop == 0xff) ? 0xffffff : 0)) & mask;
+        const uint32_t bytes = (uint32_t) b->w * b->bpp;
+
+        for (int y = 0; y < b->h; y++) {
+            uint32_t ga = b->dst + y * b->dpitch;
+            uint32_t i  = 0;
+
+            while (i < bytes) {
+                uint32_t       run;
+                uint8_t       *p = i81x_ga_span(dev, ga & (I81X_GA_SIZE - 1), &run);
+                const uint32_t n = MIN(run, bytes - i);
+
+                if (p) {
+                    if (b->bpp == 2) {
+                        for (uint32_t k = 0; k < n; k++)
+                            p[k] = col >> (((i + k) & 1) << 3);
+                    } else if (b->bpp == 1)
+                        memset(p, col, n);
+                    else {
+                        for (uint32_t k = 0; k < n; k++)
+                            p[k] = col >> (((i + k) % 3) << 3);
+                    }
+                }
+                i += n;
+                ga += n;
+            }
+        }
+        return;
+    }
+
     /* A colour pattern: 8x8 pixels (24 bpp ones in 32-bit pixels). */
     if (b->pat_kind == 1) {
         const int pb = (b->bpp == 3) ? 4 : b->bpp;
@@ -1485,6 +1519,13 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
             return;
     }
 
+    if (i81x_trace && (((int64_t) b.w * b.h) > 100000)) {
+        static int big_n;
+
+        if (big_n++ < 3000)
+            pclog("i81x: big 2D %02X rop %02X %dx%d dst %08X pitch %d src %08X spitch %d kind %d/%d col %08X\n", op, b.rop, b.w,
+                  b.h, b.dst, b.dpitch, b.src, b.spitch, b.src_kind, b.pat_kind, b.pat_bg);
+    }
     i81x_blt_run(dev, &b);
 }
 
@@ -1613,6 +1654,8 @@ i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_
                     break;
                 case 0x14: /* FRONT_BUFFER_INFO: a flip at the next VSYNC */
                     if (n >= 2) {
+                        if (i81x_trace && (dev->flip_base != (c[1] & 0x3fffff8)))
+                            pclog("i81x: flip to %08X pitch %03X\n", c[1] & 0x3fffff8, (h >> 8) & 0xfff);
                         dev->flip_base    = c[1] & 0x3fffff8;
                         dev->flip_pitch   = (h >> 8) & 0xfff;
                         dev->flip_pending = 1;
@@ -1625,11 +1668,15 @@ i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_
                     i81x_3d_context(dev->r3d, h);
                     break;
                 case 0x15: /* DEST_BUFFER_INFO */
+                    if (i81x_trace && (n >= 2) && (dev->dest_buf != c[1]))
+                        pclog("i81x: dest %08X\n", c[1]);
                     if (n >= 2)
                         dev->dest_buf = c[1];
                     i81x_3d_buffers(dev->r3d, dev->dest_buf, dev->z_buf);
                     break;
                 case 0x16: /* Z_BUFFER_INFO */
+                    if (i81x_trace && (n >= 2) && (dev->z_buf != c[1]))
+                        pclog("i81x: z %08X\n", c[1]);
                     if (n >= 2)
                         dev->z_buf = c[1];
                     i81x_3d_buffers(dev->r3d, dev->dest_buf, dev->z_buf);
@@ -1797,7 +1844,7 @@ i81x_mmio_readl_int(i81x_t *dev, uint32_t addr)
             ret = dev->pgtbl_er;
             break;
         case 0x02030 ... 0x0204f:
-            ret = dev->ring[(addr >> 4) & 1][(addr >> 2) & 3];
+            ret = dev->ring[((addr - 0x02030) >> 4) & 1][(addr >> 2) & 3];
             break;
         case 0x02080:
             ret = dev->hws_pga;
@@ -1944,6 +1991,8 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
     switch (addr) {
         case 0x02000 ... 0x0201f:
             I81X_SET(dev->fence[(addr >> 2) & 7]);
+            if (i81x_trace)
+                pclog("i81x: fence %d = %08X\n", (addr >> 2) & 7, dev->fence[(addr >> 2) & 7]);
             i81x_fence_update(dev);
             break;
         case 0x02020:
@@ -1951,7 +2000,7 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
             i81x_gtt_reload(dev);
             break;
         case 0x02030 ... 0x0204f:
-            r = &dev->ring[(addr >> 4) & 1][(addr >> 2) & 3];
+            r = &dev->ring[((addr - 0x02030) >> 4) & 1][(addr >> 2) & 3];
             I81X_SET(*r);
             /* A tail written, or a ring turned on: the parser runs. */
             if (((addr & 0xc) == 0x0) || ((addr & 0xc) == 0xc))
