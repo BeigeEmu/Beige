@@ -130,6 +130,7 @@ const machine_filter_t machine_chipsets[] = {
     { "Intel 440ZX",                MACHINE_CHIPSET_INTEL_440ZX         },
     { "Intel 440GX",                MACHINE_CHIPSET_INTEL_440GX         },
     { "Intel 815EP",                MACHINE_CHIPSET_INTEL_I815EP        },
+    { "Intel 815E",                 MACHINE_CHIPSET_INTEL_I815E         },
     { "Intel 845",                  MACHINE_CHIPSET_INTEL_845           },
     { "OPTi 283",                   MACHINE_CHIPSET_OPTI_283            },
     { "OPTi 291",                   MACHINE_CHIPSET_OPTI_291            },
@@ -27801,15 +27802,15 @@ const machine_t machines[] = {
        board's hardware monitor; on-board LAN (the ICH2's, with Intel's PXE
        ROM in the BIOS) and AC'97 audio. The BIOS (Award 6.00PG, ID
        "04/25/2001-i815-PC87366-6A69RB0AC-00", files TSL0425F/B) carries
-       Intel's 810/815 video BIOS: the board is an 815E, but the GMCH's
-       integrated graphics is not emulated yet, so it is listed as an 815EP
-       and needs an AGP or PCI video card. Neither the LAN nor the audio is
+       Intel's 810/815 video BIOS for the GMCH's integrated graphics
+       (i815_gfx_device, vid_intel_i81x.c; with an AGP card the BIOS keeps
+       the GMCH in AGP mode). Neither the LAN nor the audio is
        emulated (codec unknown). */
     {
-        .name              = "[Intel 815EP] Biostar M6TSL",
+        .name              = "[Intel 815E] Biostar M6TSL",
         .internal_name     = "m6tsl",
         .type              = MACHINE_TYPE_SOCKET370,
-        .chipset           = MACHINE_CHIPSET_INTEL_I815EP,
+        .chipset           = MACHINE_CHIPSET_INTEL_I815E,
         .init              = machine_at_m6tsl_init,
         .p1_handler        = machine_generic_p1_handler,
         .gpio_handler      = NULL,
@@ -27826,7 +27827,7 @@ const machine_t machines[] = {
             .max_multi   = MACHINE_MULTIPLIER_FIXED
         },
         .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_VIDEO | MACHINE_ACPI | MACHINE_USB,
         .ram       = {
             .min  = 32768,
             .max  = 524288,
@@ -27847,7 +27848,7 @@ const machine_t machines[] = {
         .device                   = &m6tsl_device,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
-        .vid_device               = NULL,
+        .vid_device               = &i815_gfx_device,
         .snd_device               = NULL,
         .net_device               = NULL,
         .aliases                  = { "" }

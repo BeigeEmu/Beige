@@ -428,6 +428,8 @@ i81x_out(uint16_t addr, uint8_t val, void *priv)
             i81x_recalc_banking(dev);
             return;
         case 0x3c5:
+            if (getenv("I81X_TRACE") && (svga->seqaddr <= 4))
+                pclog("i81x: SR%02X = %02X at %04X:%08X\n", svga->seqaddr, val, CS, cpu_state.pc);
             svga_out(addr, val, svga);
             if (svga->seqaddr == 0x04)
                 i81x_recalc_banking(dev);
@@ -528,8 +530,18 @@ i81x_in(uint16_t addr, void *priv)
             ret = svga->crtcreg;
             break;
         case 0x3d5:
-            if (svga->crtcreg <= 0x18 || svga->crtcreg == 0x22 || svga->crtcreg == 0x24) {
-                ret = svga_in(addr, svga);
+            if (svga->crtcreg <= 0x18) {
+                ret = svga->crtc[svga->crtcreg];
+                break;
+            }
+            if (svga->crtcreg == 0x22) {
+                /* CR22: the read latch of the plane GR04 selects. */
+                ret = svga->latch.b[svga->gdcreg[4] & 3];
+                break;
+            }
+            if (svga->crtcreg == 0x24) {
+                /* CR24: the attribute controller's flip-flop (bit 7). */
+                ret = svga->attrff << 7;
                 break;
             }
             switch (svga->crtcreg) {
