@@ -164,6 +164,7 @@ typedef struct i81x_t {
     uint8_t  ext_pal[8][3];
     int      ext_pal_idx;
 
+    uint8_t *vram_own;   /* svga's own buffer, used while nothing is stolen */
     uint8_t *shadow;     /* the hi-res display's view of the graphics space */
     uint8_t *shadow_chg; /* its changedvram */
     void   (*render_hi)(svga_t *svga);
@@ -203,13 +204,33 @@ i81x_log(const char *fmt, ...)
 /* A physical page as the graphics controller reaches it: the stolen block is
    svga's video memory, the rest system RAM; NULL past the top of memory. */
 static uint8_t *
-i81x_phys_ptr(i81x_t *dev, uint32_t phys)
+i81x_phys_ptr(UNUSED(i81x_t *dev), uint32_t phys)
 {
-    if (dev->stolen_size && (phys >= dev->stolen_base) && (phys < (dev->stolen_base + dev->stolen_size)))
-        return dev->svga.vram + (phys - dev->stolen_base);
     if (phys < (mem_size << 10))
         return ram + phys;
     return NULL;
+}
+
+/* The VGA buffer is the stolen block itself, in guest RAM (unified memory:
+   Intel's drivers keep their status page and more in it, by physical
+   address, while the A0000h window and the GTT reach the same bytes). Without
+   one, svga's own buffer stands in. */
+static void
+i81x_stolen_map(i81x_t *dev)
+{
+    svga_t *svga = &dev->svga;
+
+    if (dev->stolen_size && ((dev->stolen_base + dev->stolen_size) <= (mem_size << 10))) {
+        svga->vram     = ram + dev->stolen_base;
+        svga->vram_max = dev->stolen_size;
+    } else {
+        svga->vram     = dev->vram_own;
+        svga->vram_max = 1 << 20;
+    }
+    svga->vram_mask = svga->vram_max - 1;
+    if (!dev->gui)
+        svga->vram_display_mask = svga->vram_mask;
+    svga->fullchange = svga->monitor->mon_changeframecount;
 }
 
 /* A graphics address through the GTT; NULL for an invalid entry (T1T0 00 or
@@ -319,9 +340,21 @@ i81x_ap_readl(uint32_t addr, void *priv)
     return i81x_ga_readl(dev, i81x_ap_addr(dev, addr));
 }
 
+static int i81x_ap_dbg;
+static void
+i81x_ap_trace(uint32_t addr, uint32_t val, int w)
+{
+    if (getenv("I81X_TRACE") && (i81x_ap_dbg < 3000) && ((addr & 0x03ffffff) < 0x00200000)) {
+        i81x_ap_dbg++;
+        if ((i81x_ap_dbg % 10) == 0)
+            pclog("i81x: ap w%d %08X = %08X at %04X:%08X\n", w, addr, val, CS, cpu_state.pc);
+    }
+}
+
 static void
 i81x_ap_writeb(uint32_t addr, uint8_t val, void *priv)
 {
+    i81x_ap_trace(addr, val, 1);
     i81x_t *dev = (i81x_t *) priv;
 
     i81x_ga_writeb(dev, i81x_ap_addr(dev, addr), val);
@@ -330,6 +363,7 @@ i81x_ap_writeb(uint32_t addr, uint8_t val, void *priv)
 static void
 i81x_ap_writew(uint32_t addr, uint16_t val, void *priv)
 {
+    i81x_ap_trace(addr, val, 2);
     i81x_t        *dev = (i81x_t *) priv;
     const uint32_t ga  = i81x_ap_addr(dev, addr);
 
@@ -340,6 +374,7 @@ i81x_ap_writew(uint32_t addr, uint16_t val, void *priv)
 static void
 i81x_ap_writel(uint32_t addr, uint32_t val, void *priv)
 {
+    i81x_ap_trace(addr, val, 4);
     i81x_t *dev = (i81x_t *) priv;
 
     i81x_ga_writel(dev, i81x_ap_addr(dev, addr), val);
@@ -599,6 +634,12 @@ i81x_render_gui(svga_t *svga)
     const uint32_t bytes = (svga->hdisp + svga->scrollcache + 16) * ((svga->bpp + 7) >> 3) + 64;
     uint32_t       ga    = svga->memaddr & (I81X_GA_SIZE - 1);
     uint32_t       left  = bytes;
+    static int     dbg_n;
+
+    if (getenv("I81X_TRACE") && (svga->displine == 100) && ((dbg_n++ % 120) == 0))
+        pclog("i81x: render line 100: memaddr %08X ga %08X bytes %u pte %08X bpp %d hdisp %d rowoffset %X render_hi %p\n",
+              svga->memaddr, ga, bytes, dev->gtt[(ga >> 12) & (I81X_GTT_N - 1)], svga->bpp, svga->hdisp, svga->rowoffset,
+              (void *) dev->render_hi);
 
     while (left) {
         const uint32_t n = MIN(left, 0x1000 - (ga & 0xfff));
@@ -689,6 +730,12 @@ static void
 i81x_vsync(svga_t *svga)
 {
     i81x_t *dev = (i81x_t *) svga->priv;
+    static int vdbg;
+
+    if (getenv("I81X_TRACE") && ((vdbg++ % 300) == 0))
+        pclog("i81x: vsync: vtotal %d dispend %d vblank %d vsync %d htotal %d hdisp %d render %p wrapper %p gui %d dpms %d override %d crtc17 %02X\n",
+              svga->vtotal, svga->dispend, svga->vblankstart, svga->vsyncstart, svga->htotal, svga->hdisp, (void *) svga->render,
+              (void *) i81x_render_gui, dev->gui, svga->dpms, svga->override, svga->crtc[0x17]);
 
     if (svga->crtc[0x40] & 0x80) {
         dev->start_act = ((svga->crtc[0x42] << 24) | ((svga->crtc[0x40] & 0x3f) << 18) | (svga->crtc[0x0c] << 10) |
@@ -1113,6 +1160,9 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
     memset(&b, 0, sizeof(b));
     br[0] = h;
     dev->blt_count++;
+    if (getenv("I81X_TRACE") && (dev->blt_count < 400))
+        pclog("i81x: 2D %02X n%d %08X %08X %08X %08X %08X %08X\n", op, n, (n > 1) ? c[1] : 0, (n > 2) ? c[2] : 0,
+              (n > 3) ? c[3] : 0, (n > 4) ? c[4] : 0, (n > 5) ? c[5] : 0, (n > 6) ? c[6] : 0);
 
     switch (op) {
         case 0x00: /* SETUP_BLT */
@@ -2142,6 +2192,7 @@ i81x_gmch_update(int enabled, uint32_t stolen_base, uint32_t stolen_size, int ap
     dev->stolen_base  = stolen_base;
     dev->stolen_size  = stolen_size;
     dev->aperture_32m = aperture_32m;
+    i81x_stolen_map(dev);
     i81x_log("i81x: GMCH %s, stolen %08X+%X, aperture %i MB\n", enabled ? "on" : "off", stolen_base, stolen_size,
              aperture_32m ? 32 : 64);
     i81x_update_mappings(dev);
@@ -2216,6 +2267,7 @@ i81x_init(const device_t *info)
     dev->svga.vsync_callback = i81x_vsync;
     dev->svga.packed_chain4  = 1;
 
+    dev->vram_own   = dev->svga.vram;
     dev->shadow     = (uint8_t *) calloc(1, I81X_GA_SIZE + 0x1000);
     dev->shadow_chg = (uint8_t *) calloc(1, (I81X_GA_SIZE >> 12) + 2);
 
@@ -2261,6 +2313,7 @@ i81x_close(void *priv)
         i81x_active = NULL;
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
+    dev->svga.vram = dev->vram_own;
     svga_close(&dev->svga);
     free(dev->shadow);
     free(dev->shadow_chg);

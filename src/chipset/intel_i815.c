@@ -59,6 +59,8 @@ typedef struct i815_t {
     agpgart_t *agpgart;
     void      *agp_bridge;
     int        gfx; /* the 82815/815E: internal graphics (device 2) */
+    uint32_t   stolen_base; /* the graphics block taken from the CPU's map */
+    uint32_t   stolen_size;
 } i815_t;
 
 #ifdef ENABLE_I815_LOG
@@ -234,6 +236,26 @@ i815_gfx_update(i815_t *dev)
     if (usmm >= 0x02)
         tom -= (usmm == 0x03) ? 0x00100000 : 0x00080000;
     size = (gms == 0x03) ? 0x00100000 : ((gms == 0x02) ? 0x00080000 : 0);
+    if (!gfx_mode)
+        size = 0;
+
+    /* The stolen block is the graphics device's: processor and hub accesses
+       there no longer reach DRAM (3.4.21), so the BIOS's memory sizing finds
+       it gone and leaves it out of the map it gives the OS. */
+    if ((dev->stolen_size != size) || (dev->stolen_base != (tom - size))) {
+        if (dev->stolen_size) {
+            mem_set_mem_state_both(dev->stolen_base, dev->stolen_size, MEM_READ_INTERNAL | MEM_WRITE_INTERNAL);
+            mem_invalidate_range(dev->stolen_base, dev->stolen_base + dev->stolen_size - 1);
+        }
+        dev->stolen_base = tom - size;
+        dev->stolen_size = size;
+        if (size) {
+            mem_set_mem_state_both(dev->stolen_base, size, MEM_READ_EXTANY | MEM_WRITE_EXTANY);
+            mem_invalidate_range(dev->stolen_base, dev->stolen_base + size - 1);
+        }
+        flushmmucache();
+    }
+
     i81x_gmch_update(gfx_mode && (gms != 0x00), tom - size, size, dev->regs[0x72] & 0x01);
 }
 
