@@ -31,6 +31,9 @@
 /*uOP is the destination of a jump, and must set the destination offset of the jump
   at compile time.*/
 #define UOP_TYPE_JUMP_DEST      (1 << 25)
+/*Beige: uOP has an effect besides its destination (UOP_SSE_MATH's MXCSR
+  flags), so it is kept when nothing reads its result*/
+#define UOP_TYPE_SIDE_EFFECT    (1 << 24)
 
 #define UOP_LOAD_FUNC_ARG_0     (UOP_TYPE_PARAMS_REGS | 0x00)
 #define UOP_LOAD_FUNC_ARG_1     (UOP_TYPE_PARAMS_REGS | 0x01)
@@ -422,7 +425,44 @@
   UOP_FCOM_SIGNED_ZERO*/
 #define UOP_FCOM_CHKCOP (UOP_TYPE_PARAMS_REGS | UOP_TYPE_PARAMS_IMM | 0xd4)
 
-#define UOP_MAX     0xd7
+/*Beige: UOP_SSE_MATH - (SSE, 128 bits) dest_reg = src_reg_a op src_reg_b
+  under the guest's MXCSR (its RC and FZ, every exception masked), the flags
+  raised ORed into cpu_sse.mxcsr; imm_data bits 7:0 are the 0F opcode (51
+  SQRT takes src_reg_b alone, 58 59 5C 5D 5E 5F, C2 CMP with its predicate
+  in bits 10:8), bits 23:16 the prefix: 0 PS, 66 PD, F3 SS, F2 SD (a scalar
+  one keeps the rest of src_reg_a). Built only while every MXCSR exception
+  is masked (codegen_ops_sse.c)*/
+#define UOP_SSE_MATH (UOP_TYPE_PARAMS_REGS | UOP_TYPE_PARAMS_IMM | UOP_TYPE_SIDE_EFFECT | 0xd7)
+/*Beige: UOP_SSE_INT - SSE's exact operations (no MXCSR): the host's
+  instruction prefix 0F op, built from imm_data (SSE_INT_IMM): op in bits
+  7:0, its imm8 in 15:8 (emitted with SSE_INT_IB), the prefix (0, 66, F2,
+  F3) in 23:16, the mode in 26:24, a /r extension in 30:28 (SSE_INT_SUB),
+  SSE_INT_MASK8 to keep the result's low 8 bits. An MMX register is a host
+  XMM register's low quadword. Modes:
+    SSE_INT_BIN   dest_reg = src_reg_a op src_reg_b (op dest, src_b)
+    SSE_INT_UN    dest_reg = op src_reg_b, written whole (PSHUFx, MOVQ, MOVD)
+    SSE_INT_TOGPR dest_reg (a GPR) = op src_reg_b (MOVMSKPx, PMOVMSKB, PEXTRW)
+    SSE_INT_INS   dest_reg = src_reg_a, then op dest, src_reg_b (a GPR: PINSRW)
+    SSE_INT_SHIMM dest_reg = src_reg_a, then op /sub dest, imm8 (66 0F 71-73)
+    SSE_INT_MOVD  dest_reg (a GPR) = MOVD r32, src_reg_b (66 0F 7E)*/
+#define UOP_SSE_INT (UOP_TYPE_PARAMS_REGS | UOP_TYPE_PARAMS_IMM | 0xd8)
+#define SSE_INT_BIN   0
+#define SSE_INT_UN    1
+#define SSE_INT_TOGPR 2
+#define SSE_INT_INS   3
+#define SSE_INT_SHIMM 4
+#define SSE_INT_MOVD  5
+#define SSE_INT_IMM(op, prefix, mode, ib) ((uint32_t) (op) | ((uint32_t) (ib) << 8) | ((uint32_t) (prefix) << 16) | ((uint32_t) (mode) << 24))
+#define SSE_INT_IB    (1u << 27)
+#define SSE_INT_SUB(r) ((uint32_t) (r) << 28)
+#define SSE_INT_MASK8 (1u << 31)
+/*Beige: UOP_SSE_ENTER - SSE_ENTER inline: CR0.EM or TS set, or CR4.OSFXSR
+  clear, calls codegen_sse_enter (#UD or #NM) and leaves the block; imm_data
+  is oldpc, imm_data2 the exit's cycles. Registers written back but left
+  loaded, as UOP_FP_ENTER_ORDERED*/
+#define UOP_SSE_ENTER (UOP_TYPE_PARAMS_IMM | 0xd9 | UOP_TYPE_ORDER_BARRIER)
+
+#define UOP_MAX     0xda
 
 #define UOP_INVALID 0xff
 
@@ -1183,6 +1223,8 @@ extern void codegen_fpu_record_pointers(ir_data_t *ir);
 
 #define uop_PF2ID(ir, dst_reg, src_reg)                                  uop_gen_reg_dst_src1(UOP_PF2ID, ir, dst_reg, src_reg)
 #define uop_PF2IW(ir, dst_reg, src_reg_a, src_reg_b)                     uop_gen_reg_dst_src2(UOP_PF2IW, ir, dst_reg, src_reg_a, src_reg_b)
+#define uop_SSE_INT(ir, dst_reg, src_reg_a, src_reg_b, imm)           uop_gen_reg_dst_src2_imm(UOP_SSE_INT, ir, dst_reg, src_reg_a, src_reg_b, imm)
+#define uop_SSE_MATH(ir, dst_reg, src_reg_a, src_reg_b, imm)          uop_gen_reg_dst_src2_imm(UOP_SSE_MATH, ir, dst_reg, src_reg_a, src_reg_b, imm)
 #define uop_PFADD(ir, dst_reg, src_reg_a, src_reg_b)                     uop_gen_reg_dst_src2(UOP_PFADD, ir, dst_reg, src_reg_a, src_reg_b)
 #define uop_PFCMPEQ(ir, dst_reg, src_reg_a, src_reg_b)                   uop_gen_reg_dst_src2(UOP_PFCMPEQ, ir, dst_reg, src_reg_a, src_reg_b)
 #define uop_PFCMPGE(ir, dst_reg, src_reg_a, src_reg_b)                   uop_gen_reg_dst_src2(UOP_PFCMPGE, ir, dst_reg, src_reg_a, src_reg_b)
@@ -1259,6 +1301,16 @@ void codegen_direct_read_double(codeblock_t *block, int host_reg, void *p);
 void codegen_direct_read_st_8(codeblock_t *block, int host_reg, void *base, int reg_idx);
 void codegen_direct_read_st_64(codeblock_t *block, int host_reg, void *base, int reg_idx);
 void codegen_direct_read_st_double(codeblock_t *block, int host_reg, void *base, int reg_idx);
+void codegen_direct_read_128(codeblock_t *block, int host_reg, void *p); /*Beige: an XMM register*/
+#if defined __amd64__ || defined _M_X64
+/*Beige: the guest's MXCSR held in the host's across SSE arithmetic
+  (codegen_backend_x86-64_uops.c)*/
+#    define CODEGEN_BACKEND_HAS_SSE_MXCSR
+struct uop_t;
+void codegen_mxcsr_reset(void);
+void codegen_mxcsr_before(codeblock_t *block, struct uop_t *uop);
+void codegen_mxcsr_leave(codeblock_t *block);
+#endif
 
 void codegen_direct_write_8(codeblock_t *block, void *p, int host_reg);
 void codegen_direct_write_16(codeblock_t *block, void *p, int host_reg);
@@ -1270,6 +1322,7 @@ void codegen_direct_write_double(codeblock_t *block, void *p, int host_reg);
 void codegen_direct_write_st_8(codeblock_t *block, void *base, int reg_idx, int host_reg);
 void codegen_direct_write_st_64(codeblock_t *block, void *base, int reg_idx, int host_reg);
 void codegen_direct_write_st_double(codeblock_t *block, void *base, int reg_idx, int host_reg);
+void codegen_direct_write_128(codeblock_t *block, void *p, int host_reg); /*Beige: an XMM register*/
 
 void codegen_direct_read_16_stack(codeblock_t *block, int host_reg, int stack_offset);
 void codegen_direct_read_32_stack(codeblock_t *block, int host_reg, int stack_offset);

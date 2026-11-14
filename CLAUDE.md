@@ -1151,6 +1151,38 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`_Static_assert` in `codegen_reg.h`): add a new IR register at the end of the enum. c19fcefaf put
   `IREG_pause_count` before them and every compiled x87 access used the next slot (in release 0.3.1; the ArcaOS
   installer's texts came out empty), fixed in 60eb14db4.
+- Recompiler SSE/SSE2 (2026-11-14; plan and results in `F:\Claude\Beige\Reports\SSE recompiler plan 2026-11-14.md`,
+  `...\SSE recompiler Phase 0 2026-11-14.md`, `...\SSE recompiler arithmetic 2026-11-14.md` and `...\SSE recompiler
+  SSE2 2026-11-14.md`): x86-64 hosts compile nearly all of SSE and SSE2 (`codegen_ops_sse.c`; the F3 0F, F2 0F and
+  66 0F forms through recompiler tables of their own, `recomp_opcodes_0f_f3/_f2/_66`, filled with the SSE entries of
+  `recomp_opcodes_0f`/`_no_mmx` by `codegen_sse_tables_init()`): the moves (MOVUPS/APS/UPD/APD/DQU/DQA, MOVSS/SD,
+  MOVLPS/HPS/LPD/HPD, MOVHLPS/LHPS, MOVD/MOVQ xmm, MOVNTPS/PD/DQ), logic, UNPCK, SHUFPS/PD, PSHUFD/HW/LW/W, every
+  128-bit integer op incl. the shifts, MOVMSKPS/PD, PMOVMSKB, PINSRW/PEXTRW, SSE's and SSE2's MMX-register ops, and
+  the PS/PD/SS/SD arithmetic and compares. Still the handlers: the conversions (2A-2D, 5A, 5B, E6), COMIS/UCOMIS,
+  RCP/RSQRT (Beige's approximations are not the host's), MASKMOVQ/DQU, MOVNTQ/MOVNTI, MOVQ2DQ/MOVDQ2Q, 0F AE. The
+  XMM registers are 128-bit IR registers (`IREG_XMM0-7`, `IREG_SIZE_DQ`, `REG_DQWORD`, `cpu_sse.xmm[]`) in the host XMM registers
+  the x87/MMX code uses, plus `IREG_temp0_DQ`/`_1_DQ` in `cpu_state.pc_sse_temp[]`; `IREG_COUNT` must stay at
+  most 128 (asserted). 128-bit loads/stores: `MEM_DQ` (inline when aligned and mapped, else
+  `codegen_mem_load_dq`/`_store_dq`, the interpreter's SSE_GET128/SSE_PUT128 through `cpu_state.pc_sse_xfer`).
+  `codegen_ops_sse.c` keeps each handler's check order: SSE_ENTER once per block (`UOP_SSE_ENTER` inline,
+  `codegen_sse_enter()` only when it raises; `codegen_sse_entered`), segment, 16-byte alignment #GP(0), limit.
+  Arithmetic (`UOP_SSE_MATH`) is the host's instruction under the guest's RC/FZ and is built only while every
+  MXCSR exception is masked: blocks are keyed by `CPU_STATUS_SSE_UNMASKED` (bit 7, refreshed in the dispatcher)
+  and the first SSE arithmetic of a block, or after an interpreted 0F instruction, checks MXCSR (`IREG_mxcsr`)
+  and leaves the block if one is unmasked (`codegen_sse_math_class`). The host MXCSR is switched to the guest's
+  at the first SSE arithmetic of a run and back (flags ORed into the guest's, `old_fp_control` loaded) before
+  anything that is not register work (`codegen_mxcsr_before/leave`, from `codegen_ir.c`): reading MXCSR right
+  after loading it costs the host ~300 cycles, which per instruction held Sandra 2001's Multi-Media benchmark at
+  ~30% of real time (97% with the runs; SSE2 on the Pentium 4 in the report). `UOP_TYPE_SIDE_EFFECT` keeps a dead-result SSE_MATH (its flags).
+  `UOP_SSE_INT` does the exact ones: the host's instruction of the guest's encoding, by prefix/op/mode
+  (`SSE_INT_IMM`, codegen_ir_defs.h). Compiled MMX-register writes, as compiled MMX's, do not set the x87 exponent
+  words (MMX_SETEXP). ARM64/LoongArch: `codegen_direct_read/write_128` are fatal stubs, nothing allocates a
+  128-bit register there. Switches: `BEIGE_JIT_INTERP_STATS=1` + debug_cmd `jitstats [reset]` counts what compiled
+  blocks hand to the interpreter; `BEIGE_SSE_JIT=<mask>` (1 moves/logic, 2 arithmetic, 4 MMX-register ops;
+  default 7). Tests: the P III and P4 test floppies (both passes exact), `Test-Programs\sse-jit\` (`enter-ts`,
+  `enter-ud`: CR0.TS / CR4.OSFXSR; `mxcsr-stress`: MXCSR unmasked under compiled code) and stress0; scripts in
+  `tools/sse-jit/` (`sandra_time.py` times Sandra on `Work-Rigs\sse-jit\w98-p3`, P III, and `w98-p4`, P4B). A rig's `.stage-keep-images`
+  needs an image's path as `beige.cfg` has it: Beige rewrites paths as relative ones when it saves.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
@@ -1351,8 +1383,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     XMM state; softfloat with MXCSR rounding/flags, FTZ only while underflow is masked, no DAZ; #XM or #UD by
     CR4.OSXMMEXCPT; RCP/RSQRT within the documented error, not bit-exact; scalar F3 0F forms through
     `x86_opcodes_0f_f3` / `x86_dynarec_opcodes_0f_f3`, NULL on every other CPU, via `opREPE_0F`; the
-    recompiler never compiles SSE: it calls the handlers, `opcode_0f_modrm_sse` in `codegen.c` decoding the
-    ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
+    recompiler compiles a few SSE instructions (see "Recompiler SSE/SSE2" above) and calls the handlers for the rest,
+    `opcode_0f_modrm_sse` in `codegen.c` decoding the ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
     host with a 109-form test floppy, in Win98 SE and Win2000 (`Test-Programs\new-devices\pentium3\sse-test`).
   - Pentium 4 (2026-11-14, branch `pentium4-845`; `F:\Claude\Beige\Reports\Pentium 4 and Intel 845 2026-11-14.md`):
     `CPU_PENTIUM4`, the Willamette in the mPGA478 (`CPU_PKG_SOCKET478`, bit 31; D0 0F12h, 1.4-2.0 GHz, family
@@ -1417,6 +1449,32 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     Audio to Disabled). Award 6.00PG there reports a CMOS checksum error at every cold boot until setup is
     saved. Open: Win2000 (needs 8086:244B in CriticalDeviceDatabase), CUSL2-C sound (no ICH2 SoundMAX
     driver in the library), the J815EPDA's 800 MHz CPU shown as "533E MHz".
+    Biostar M6TSL (`m6tsl`, 2026-11-14; identified from the ROM folder's name, the BIOS's TSL prefix and
+    ManualsLib's "Biostar M6TSL 815E" -- the BIOS names no maker): an 815E board (Intel's 810/815 video BIOS
+    `d8102182.dat` and a PXE ROM for the ICH2's LAN in its BIOS) listed as 815EP while the GMCH graphics is
+    not emulated -- it runs with an AGP or PCI card; LAN and audio not emulated. BIOS choice `tsl0425f`
+    (default) / `tsl0425b` (the same 04/25/2001 build with a logo instead of the Energy Star), 512 KB on a
+    4 Mbit firmware hub (`machine_at_i815_common_init_flash()`); bus 2 slots from its $PIR (devices 07h, 00h,
+    0Ah, 05h, 04h, 03h; 08h is the LAN). Super I/O: the National PC87366 (`src/sio/sio_pc87366.c`, SID E9h,
+    2Eh/2Fh or 4Eh/4Fh with `PC87366_BADDR_4E`): FDC, parallel (ECP/EPP by its ECR), two UARTs, KBC, and
+    runtime spaces it decodes itself -- SWC (32 bytes), GPIO (ports 0-3, pin configuration through F0h/F1h,
+    event routing F2h), ACCESS.bus (nothing answers: an address byte gets NEGACK), FSCM (fan monitor speed =
+    clock x 60 / (RPM x 2)), WATCHDOG (registers only, never fires), game port and MIDI (read FFh), VLM
+    (14 banked channels, 2.45 x VREF full scale: the VREF pin's 1.235 V or the internal 1.211 V when either
+    VLM or TMS selects it; VSB/VDD/AVDD halved) and TMS (remote diodes 1/2, local). The legacy devices' A15-A11
+    read 0; the SWC's do not (a mask there put its 0840h at 0040h, over the PIT, and Windows 98 hung in its PIT
+    calibration). The machine feeds the VLM (`pc87366_set_vlm_input()`, mV at the pin), TMS and fans; the
+    M6TSL's PC Health page shows AVI1 +5V/2, AVI2 Vcore/2.513, AVI3 VTT, AVI4 2.5 V/1.735, AVI5 +12V/6, AVI6
+    -12V (1.003 - 5 x pin), AVDD 3.3 V, remote diode 1 CPU, local diode system, fan 1 CPU, fan 0 system --
+    worked out with `BEIGE_PC87366_PROBE=<mV>,...` (inputs on channels 0-13, the machine's ignored) and two
+    runs. `BEIGE_PC87366_LOG=1` logs every access. The BIOS hides the ICH2's SMBus (FUNC_DIS F2h bit 3) with
+    SMB_FOR_BIOS (F3h bit 0) and keeps using it at 5000h ("Verifying DMI Pool Data" polled it for ever):
+    `intel_ich2.c` now keeps the SMBus I/O decoded in that case (`ich2_smbus_remap()`), as the datasheet has it.
+    Verified (rig `F:\Claude\Beige\Work-Rigs\i810\m6tsl`, Cirrus GD5446 PCI): Tiny Core 15 (COM1, LPT with `lp`
+    loaded, floppy read/write, PS/2 wheel mouse, keyboard) and the "Windows 98 SE 2" image to its 1024x768
+    desktop -- after its new-hardware wizards are let run (Next/Finish); cancelling them left the ICH2 IDE with
+    PCICMD 0 and Windows polling 1F7h in the BIOS's INT 13h for ever. Report:
+    `F:\Claude\Beige\Reports\m6tsl board bring-up 2026-11-14.md`.
   - Test guests: the "Windows 98 SE 2" source image already has six TCP/IP-bound adapters (a new NIC needs
     old ones removed); the MS-DOS and WfW 3.11 images use the US keyboard layout, not PT.
 

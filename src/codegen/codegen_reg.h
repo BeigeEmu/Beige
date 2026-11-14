@@ -14,6 +14,8 @@
 #define IREG_SIZE_BH       (3 << IREG_SIZE_SHIFT)
 #define IREG_SIZE_D        (4 << IREG_SIZE_SHIFT)
 #define IREG_SIZE_Q        (5 << IREG_SIZE_SHIFT)
+/*Beige: 128 bits, an XMM register (codegen_ops_sse.c)*/
+#define IREG_SIZE_DQ       (6 << IREG_SIZE_SHIFT)
 
 enum {
     IREG_EAX,
@@ -152,6 +154,23 @@ enum {
       (codegen_reg.c, 'ir_reg.reg & 7'), checked below.*/
     IREG_pause_count,
 
+    /*Beige: the SSE registers, 128 bits (cpu_sse.xmm[]), and two 128-bit
+      temporaries in cpu_state (they are 16 bytes, more than the stack's
+      temporary slots hold)*/
+    IREG_XMM0x,
+    IREG_XMM1x,
+    IREG_XMM2x,
+    IREG_XMM3x,
+    IREG_XMM4x,
+    IREG_XMM5x,
+    IREG_XMM6x,
+    IREG_XMM7x,
+
+    IREG_tempdq0x,
+    IREG_tempdq1x,
+
+    IREG_mxcsrx, /*Beige: cpu_sse.mxcsr, read for its masks (codegen_sse_math_class)*/
+
     IREG_COUNT,
 
     IREG_INVALID = 255,
@@ -221,6 +240,20 @@ enum {
     IREG_MM6 = IREG_MM6x + IREG_SIZE_Q,
     IREG_MM7 = IREG_MM7x + IREG_SIZE_Q,
 
+    IREG_XMM0 = IREG_XMM0x + IREG_SIZE_DQ,
+    IREG_XMM1 = IREG_XMM1x + IREG_SIZE_DQ,
+    IREG_XMM2 = IREG_XMM2x + IREG_SIZE_DQ,
+    IREG_XMM3 = IREG_XMM3x + IREG_SIZE_DQ,
+    IREG_XMM4 = IREG_XMM4x + IREG_SIZE_DQ,
+    IREG_XMM5 = IREG_XMM5x + IREG_SIZE_DQ,
+    IREG_XMM6 = IREG_XMM6x + IREG_SIZE_DQ,
+    IREG_XMM7 = IREG_XMM7x + IREG_SIZE_DQ,
+
+    IREG_temp0_DQ = IREG_tempdq0x + IREG_SIZE_DQ,
+    IREG_temp1_DQ = IREG_tempdq1x + IREG_SIZE_DQ,
+
+    IREG_mxcsr = IREG_mxcsrx + IREG_SIZE_L,
+
     IREG_NPXC = IREG_NPXCx + IREG_SIZE_W,
     IREG_NPXS = IREG_NPXSx + IREG_SIZE_W,
 
@@ -242,6 +275,8 @@ enum {
 #ifndef __cplusplus
 _Static_assert(((IREG_ST0 & 7) == 0) && ((IREG_tag0 & 7) == 0) && ((IREG_ST0_i64 & 7) == 0),
                "IREG_ST0, IREG_tag0 and IREG_ST0_i64 must start at a multiple of 8");
+/*Beige: dirty_ir_regs[] and ireg_permanent_mask[] have 128 bits*/
+_Static_assert(IREG_COUNT <= 128, "IREG_COUNT must be at most 128");
 #endif
 
 #define IREG_8(reg)                (((reg) &4) ? (((reg) &3) + IREG_AH) : ((reg) + IREG_AL))
@@ -254,6 +289,7 @@ _Static_assert(((IREG_ST0 & 7) == 0) && ((IREG_tag0 & 7) == 0) && ((IREG_ST0_i64
 #define IREG_tag_B(r)              (IREG_tag0 + ((cpu_state.TOP + (r)) & 7) + IREG_SIZE_B)
 
 #define IREG_MM(reg)               ((reg) + IREG_MM0)
+#define IREG_XMM(reg)              ((reg) + IREG_XMM0)
 
 /*Where the block temporaries start on the stack: above the 32 bytes of home
   space on Windows x64, whose callees may store their arguments there (the

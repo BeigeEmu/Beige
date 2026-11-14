@@ -23,6 +23,7 @@
 #include "codegen_accumulate.h"
 #include "codegen_allocator.h"
 #include "codegen_backend.h"
+#include "codegen_ops_sse.h"
 #include "codegen_ir.h"
 #include "codegen_link.h"
 #include "codegen_reg.h"
@@ -38,6 +39,7 @@ int      codegen_flags_changed = 0;
 int      codegen_fpu_entered   = 0;
 int      codegen_fpu_es_check  = 0;
 int      codegen_mmx_entered   = 0;
+int      codegen_sse_entered   = 0;
 uint8_t  codegen_fpu_tag_valid = 0;
 uint8_t  codegen_fpu_tag_empty = 0;
 int      codegen_fpu_loaded_iq[8];
@@ -600,6 +602,14 @@ codegen_init(void)
 {
     codegen_check_regs();
     codegen_allocator_init();
+    /* Beige: the interpreted-instruction counts (codegen.c) */
+    codegen_interp_stats = (getenv("BEIGE_JIT_INTERP_STATS") != NULL);
+    codegen_sse_tables_init(); /* Beige: codegen_ops_sse.c */
+#if defined __amd64__ || defined _M_X64
+    /* Beige: which SSE instructions are compiled (codegen_ops_sse.c) */
+    if (getenv("BEIGE_SSE_JIT") != NULL)
+        codegen_sse_jit = (int) strtol(getenv("BEIGE_SSE_JIT"), NULL, 0);
+#endif
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     /* Beige: with two processors only where the link routine tests the
        running processor's own IRR (x86-64: cpu_lapic_irr_link_mask). An AP's
@@ -1118,6 +1128,8 @@ codegen_block_start_recompile(codeblock_t *block)
     codegen_fpu_entered   = 0;
     codegen_fpu_es_check  = 0;
     codegen_mmx_entered   = 0;
+    codegen_sse_entered   = 0;
+    codegen_sse_class_dirty = 1;
     codegen_fpu_class_dirty = 0;
 
     codegen_fpu_loaded_iq[0] = codegen_fpu_loaded_iq[1] = codegen_fpu_loaded_iq[2] = codegen_fpu_loaded_iq[3] = codegen_fpu_loaded_iq[4] = codegen_fpu_loaded_iq[5] = codegen_fpu_loaded_iq[6] = codegen_fpu_loaded_iq[7] = 0;

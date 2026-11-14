@@ -44,6 +44,8 @@
  *                 out port byte    an I/O write of one byte
  *                 rdb addr         a byte read at a physical address through the
  *                                  processor's memory map (memory traps included)
+ *                 jitstats [reset] the instructions compiled blocks handed to the
+ *                                  interpreter, by opcode (BEIGE_JIT_INTERP_STATS=1)
  *                 gt args          Beige Guest Tools: "pointer x y" (0-1, x < 0 = left the
  *                                  display), "clip text" (a stand-in host clipboard; the
  *                                  guest's text is logged), "buttons mask" (1 left, 2 right),
@@ -81,6 +83,9 @@
 #include <beige/plat.h>
 #include "cpu.h"
 #include "cpu_profile.h"
+#ifdef USE_DYNAREC
+extern void codegen_interp_stats_dump(int reset); /* codegen.c */
+#endif
 #include <beige/timer.h>
 #include <beige/nvr.h>
 #include <beige/acpi.h>
@@ -665,6 +670,10 @@ debug_cmd_run(char *line)
             always_log("debug_cmd: dev: no device hook\n");
     } else if (!strcmp(line, "cpu"))
         debug_cmd_cpu();
+#ifdef USE_DYNAREC
+    else if (!strcmp(line, "jitstats"))
+        codegen_interp_stats_dump(!strcmp(arg, "reset"));
+#endif
     else if (!strcmp(line, "profile") && !strcmp(arg, "reset")) {
         cpu_profile_reset();
         always_log("debug_cmd: profile reset\n");

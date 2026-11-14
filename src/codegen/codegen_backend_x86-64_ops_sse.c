@@ -626,6 +626,88 @@ host_x86_MOVDQU_BASE_OFFSET_XREG(codeblock_t *block, int base_reg, int offset, i
 }
 
 /* MOVDQU dst_reg, [base_reg + offset]: and back. */
+/*Beige: 128-bit moves for the XMM registers (codegen_ops_sse.c)*/
+void
+host_x86_MOVDQU_XREG_ABS(codeblock_t *block, int dst_reg, void *p)
+{
+    if (emit_global(block, 0xf3, 0, 0, 2, 0x0f6f, dst_reg, p, 0, 0)) /*MOVDQU dst_reg, [p]*/
+        return;
+    emit_far(block, 0xf3, 0, 0, 2, 0x0f6f, dst_reg, p, 0, 0);
+}
+void
+host_x86_MOVDQU_ABS_XREG(codeblock_t *block, void *p, int src_reg)
+{
+    if (emit_global(block, 0xf3, 0, 0, 2, 0x0f7f, src_reg, p, 0, 0)) /*MOVDQU [p], src_reg*/
+        return;
+    emit_far(block, 0xf3, 0, 0, 2, 0x0f7f, src_reg, p, 0, 0);
+}
+void
+host_x86_MOVDQU_XREG_BASE_INDEX(codeblock_t *block, int dst_reg, int base_reg, int idx_reg)
+{
+    emit_mem(block, 0xf3, 0, 0, 2, 0x0f6f, dst_reg, base_reg, idx_reg, 0, 0, DISP_AUTO, 0, 0); /*MOVDQU dst_reg, [base_reg + idx_reg]*/
+}
+void
+host_x86_MOVDQU_BASE_INDEX_XREG(codeblock_t *block, int base_reg, int idx_reg, int src_reg)
+{
+    emit_mem(block, 0xf3, 0, 0, 2, 0x0f7f, src_reg, base_reg, idx_reg, 0, 0, DISP_AUTO, 0, 0); /*MOVDQU [base_reg + idx_reg], src_reg*/
+}
+/*An SSE packed-single op, 0F op /r, register to register (ADDPS 58 ...)*/
+void
+host_x86_SSE_PS_XREG_XREG(codeblock_t *block, int op, int dst_reg, int src_reg)
+{
+    emit_rr(block, 0, 0, 0, 2, 0x0f00 | op, dst_reg, src_reg);
+}
+void
+host_x86_CMPPS_XREG_XREG_IMM(codeblock_t *block, int dst_reg, int src_reg, int pred)
+{
+    emit_rr(block, 0, 0, 0, 2, 0x0fc2, dst_reg, src_reg);
+    codegen_alloc_bytes(block, 1);
+    codegen_addbyte(block, pred);
+}
+/*An SSE2 integer op on the low 64 bits that matter (66 0F op /r); the high
+  ones are don't-care for an MMX value*/
+void
+host_x86_SSE_66_XREG_XREG(codeblock_t *block, int op, int dst_reg, int src_reg)
+{
+    emit_rr(block, 0x66, 0, 0, 2, 0x0f00 | op, dst_reg, src_reg);
+}
+void
+host_x86_PSHUFLW_XREG_XREG_IMM(codeblock_t *block, int dst_reg, int src_reg, int imm)
+{
+    emit_rr(block, 0xf2, 0, 0, 2, 0x0f70, dst_reg, src_reg);
+    codegen_alloc_bytes(block, 1);
+    codegen_addbyte(block, imm);
+}
+void
+host_x86_PMOVMSKB_REG_XREG(codeblock_t *block, int dst_reg, int src_reg)
+{
+    emit_rr(block, 0x66, 0, 0, 2, 0x0fd7, dst_reg, src_reg);
+}
+void
+host_x86_MOVMSKPS_REG_XREG(codeblock_t *block, int dst_reg, int src_reg)
+{
+    emit_rr(block, 0, 0, 0, 2, 0x0f50, dst_reg, src_reg);
+}
+void
+host_x86_PINSRW_XREG_REG_IMM(codeblock_t *block, int dst_reg, int src_reg, int imm)
+{
+    emit_rr(block, 0x66, 0, 0, 2, 0x0fc4, dst_reg, src_reg);
+    codegen_alloc_bytes(block, 1);
+    codegen_addbyte(block, imm);
+}
+void
+host_x86_STMXCSR(codeblock_t *block, void *p)
+{
+    if (emit_global(block, 0, 0, 0, 2, 0x0fae, 3, p, 0, 0)) /*STMXCSR [p]*/
+        return;
+    emit_far(block, 0, 0, 0, 2, 0x0fae, 3, p, 0, 0);
+}
+void
+host_x86_MOVAPS_XREG_XREG(codeblock_t *block, int dst_reg, int src_reg)
+{
+    emit_rr(block, 0, 0, 0, 2, 0x0f28, dst_reg, src_reg); /*MOVAPS dst_reg, src_reg*/
+}
+
 void
 host_x86_MOVDQU_XREG_BASE_OFFSET(codeblock_t *block, int dst_reg, int base_reg, int offset)
 {

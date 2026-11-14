@@ -1,4 +1,6 @@
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include <beige/beige.h>
 #include "cpu.h"
 #include <beige/cpu_lock.h>
@@ -22,6 +24,105 @@
 #include "codegen_ir.h"
 #include "codegen_ops.h"
 #include "codegen_ops_helpers.h"
+#include "codegen_ops_sse.h"
+
+/* Beige: BEIGE_JIT_INTERP_STATS=1 counts, as they run, the instructions the
+   recompiled blocks hand to the interpreter, by opcode table and opcode;
+   debug_cmd "jitstats [reset]" logs them. Read once at codegen_init(). The
+   index is a global the block stores before the counting call: with
+   processors on threads of their own two may count under the same index
+   now and then (the counts are for measuring only). */
+enum {
+    INTERP_STAT_BASE = 0,
+    INTERP_STAT_0F,
+    INTERP_STAT_0F_F3,
+    INTERP_STAT_0F_F2,
+    INTERP_STAT_0F_66,
+    INTERP_STAT_3DNOW,
+    INTERP_STAT_REPE,
+    INTERP_STAT_REPNE,
+    INTERP_STAT_OTHER,
+    INTERP_STAT_TABLES
+};
+static const char *const interp_stat_names[INTERP_STAT_TABLES] = { "", "0F", "F3 0F", "F2 0F", "66 0F", "0F 0F", "F3", "F2", "x87/other" };
+
+int             codegen_interp_stats;
+uint32_t        codegen_interp_stat_idx;
+static uint64_t codegen_interp_counts[INTERP_STAT_TABLES * 256];
+
+static void
+codegen_interp_stat_count(void)
+{
+    codegen_interp_counts[codegen_interp_stat_idx]++;
+}
+
+static int
+codegen_interp_stat_table(const OpFn *op_table)
+{
+    if (op_table == x86_dynarec_opcodes)
+        return INTERP_STAT_BASE;
+    if (op_table == x86_dynarec_opcodes_0f)
+        return INTERP_STAT_0F;
+    if (op_table == x86_dynarec_opcodes_0f_f3)
+        return INTERP_STAT_0F_F3;
+    if (op_table == x86_dynarec_opcodes_0f_f2)
+        return INTERP_STAT_0F_F2;
+    if (op_table == x86_dynarec_opcodes_0f_66)
+        return INTERP_STAT_0F_66;
+    if (op_table == x86_dynarec_opcodes_3DNOW)
+        return INTERP_STAT_3DNOW;
+    if (op_table == x86_dynarec_opcodes_REPE)
+        return INTERP_STAT_REPE;
+    if (op_table == x86_dynarec_opcodes_REPNE)
+        return INTERP_STAT_REPNE;
+    return INTERP_STAT_OTHER;
+}
+
+static int
+interp_stat_cmp(const void *a, const void *b)
+{
+    uint64_t ca = codegen_interp_counts[*(const int *) a];
+    uint64_t cb = codegen_interp_counts[*(const int *) b];
+
+    return (ca < cb) ? 1 : ((ca > cb) ? -1 : 0);
+}
+
+void
+codegen_interp_stats_dump(int reset)
+{
+    static int order[INTERP_STAT_TABLES * 256];
+    uint64_t   total = 0;
+    uint64_t   per_table[INTERP_STAT_TABLES] = { 0 };
+    int        n = 0;
+
+    if (!codegen_interp_stats) {
+        always_log("jitstats: off (start with BEIGE_JIT_INTERP_STATS=1)\n");
+        return;
+    }
+    for (int i = 0; i < INTERP_STAT_TABLES * 256; i++) {
+        if (codegen_interp_counts[i]) {
+            total += codegen_interp_counts[i];
+            per_table[i >> 8] += codegen_interp_counts[i];
+            order[n++] = i;
+        }
+    }
+    qsort(order, n, sizeof(int), interp_stat_cmp);
+    always_log("jitstats: %llu instructions interpreted from compiled blocks\n", (unsigned long long) total);
+    for (int t = 0; t < INTERP_STAT_TABLES; t++) {
+        if (per_table[t])
+            always_log("jitstats:   table %-9s %12llu (%5.1f%%)\n", t ? interp_stat_names[t] : "1-byte",
+                       (unsigned long long) per_table[t], 100.0 * (double) per_table[t] / (double) total);
+    }
+    for (int i = 0; (i < n) && (i < 80); i++) {
+        int t = order[i] >> 8;
+
+        always_log("jitstats: %-9s %02X %12llu (%5.1f%%)\n", interp_stat_names[t], order[i] & 0xff,
+                   (unsigned long long) codegen_interp_counts[order[i]],
+                   100.0 * (double) codegen_interp_counts[order[i]] / (double) total);
+    }
+    if (reset)
+        memset(codegen_interp_counts, 0, sizeof(codegen_interp_counts));
+}
 
 static struct {
     uint32_t pc;
@@ -34,6 +135,7 @@ static struct {
     int      fpu_entered;  /*codegen_fpu_entered as the instruction was compiled*/
     int      fpu_es_check; /*codegen_fpu_es_check as the instruction was compiled*/
     int      mmx_entered;  /*codegen_mmx_entered as the instruction was compiled*/
+    int      sse_entered;  /*Beige: codegen_sse_entered as the instruction was compiled*/
     uint8_t  tag_valid;    /*codegen_fpu_tag_valid as the instruction was compiled*/
     uint8_t  tag_empty;    /*codegen_fpu_tag_empty as the instruction was compiled*/
 } codegen_instructions[MAX_INSTRUCTION_COUNT];
@@ -58,9 +160,18 @@ codegen_get_instruction_uop(codeblock_t *block, uint32_t pc, int *first_instruct
 void
 codegen_get_instruction_entered(int ins, int *fpu_entered, int *fpu_es_check, int *mmx_entered)
 {
+    /*Beige: SSE's entry is in the instruction's record too (codegen_get_instruction_sse_entered)*/
     *fpu_entered  = codegen_instructions[ins].fpu_entered;
     *fpu_es_check = codegen_instructions[ins].fpu_es_check;
     *mmx_entered  = codegen_instructions[ins].mmx_entered;
+}
+
+/*Beige: codegen_sse_entered as instruction number ins of the block was
+  compiled*/
+int
+codegen_get_instruction_sse_entered(int ins)
+{
+    return codegen_instructions[ins].sse_entered;
 }
 
 /*The x87 tags known valid and empty as instruction number ins of the block
@@ -1090,6 +1201,32 @@ codegen_fpu_guard_cw_unmasks(ir_data_t *ir, uint32_t next_pc, int cw_reg)
    left to the interpreter. */
 int             codegen_fpu_class_dirty;
 static uint32_t codegen_instr_pc;
+
+/*Beige: compiled SSE arithmetic is built only while every MXCSR exception is
+  masked (UOP_SSE_MATH), and blocks are keyed by CPU_STATUS_SSE_UNMASKED.
+  The key is refreshed only in the dispatcher, not on a link between blocks,
+  and an interpreted LDMXCSR or FXRSTOR inside a block can unmask one: so the
+  first compiled SSE arithmetic of a block, and the first after an
+  interpreted 0F instruction, checks MXCSR and leaves the block before itself
+  if any is unmasked (the dispatcher then finds the other block)*/
+int codegen_sse_class_dirty;
+
+void
+codegen_sse_math_class(ir_data_t *ir)
+{
+    int jump_uop;
+
+    if (!codegen_sse_class_dirty)
+        return;
+    codegen_sse_class_dirty = 0;
+    codegen_accumulate_flush(ir);
+    uop_MOV_IMM(ir, IREG_pc, codegen_instr_pc);
+    uop_AND_IMM(ir, IREG_temp0, IREG_mxcsr, 0x1f80);
+    jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0x1f80);
+    uop_JMP(ir, codegen_exit_rout);
+    codegen_exit_stamp(ir, EXIT_FAULT_HELD);
+    uop_set_jump_dest(ir, jump_uop);
+}
 int             codegen_instr_first_uop;
 
 int
@@ -1521,23 +1658,24 @@ generate_call:
         op_table        = x86_dynarec_opcodes;
         recomp_op_table = recomp_opcodes;
     }
-    /* Beige: F3 0F on the Pentium III, the SSE scalar forms: never compiled,
-       called as the interpreter has them. Any other F3 0F is the plain 0F
-       instruction, as on every other processor. */
+    /* Beige: F3 0F on the Pentium III, the SSE scalar forms: their own
+       recompiler table (codegen_ops_sse.c), else called as the interpreter
+       has them. Any other F3 0F is the plain 0F instruction, as on every
+       other processor. */
     if ((op_table == x86_dynarec_opcodes_0f) && rep_f3 && x86_dynarec_opcodes_0f_f3 && x86_dynarec_opcodes_0f_f3[(opcode | op_32) & 0x3ff]) {
         op_table        = x86_dynarec_opcodes_0f_f3;
-        recomp_op_table = NULL;
+        recomp_op_table = recomp_opcodes_0f_f3; /*codegen_ops_sse.c*/
     }
     /* Beige: F2 0F on the Pentium 4 likewise (the last of F2/F3 counts), then
        66 0F, wherever the 66 stood among the prefixes and only without an
        F2/F3 form (x86_ops_sse2.h has the rules) */
     if ((op_table == x86_dynarec_opcodes_0f) && rep_f2 && x86_dynarec_opcodes_0f_f2 && x86_dynarec_opcodes_0f_f2[(opcode | op_32) & 0x3ff]) {
         op_table        = x86_dynarec_opcodes_0f_f2;
-        recomp_op_table = NULL;
+        recomp_op_table = recomp_opcodes_0f_f2;
     }
     if ((op_table == x86_dynarec_opcodes_0f) && ((op_32 ^ use32) & 0x100) && x86_dynarec_opcodes_0f_66 && x86_dynarec_opcodes_0f_66[(opcode | op_32) & 0x3ff]) {
         op_table        = x86_dynarec_opcodes_0f_66;
-        recomp_op_table = NULL;
+        recomp_op_table = recomp_opcodes_0f_66;
     }
 
     /*A LOCK the instruction can't take is #UD: leave it to the interpreter's.
@@ -1616,6 +1754,7 @@ generate_call:
     codegen_instructions[block->ins].fpu_entered  = codegen_fpu_entered;
     codegen_instructions[block->ins].fpu_es_check = codegen_fpu_es_check;
     codegen_instructions[block->ins].mmx_entered  = codegen_mmx_entered;
+    codegen_instructions[block->ins].sse_entered  = codegen_sse_entered | (codegen_sse_class_dirty ? 0 : 2);
     codegen_instructions[block->ins].tag_valid    = codegen_fpu_tag_valid;
     codegen_instructions[block->ins].tag_empty    = codegen_fpu_tag_empty;
 
@@ -1897,6 +2036,10 @@ codegen_skip:
                                        fpu_softfloat && hasfpu && (op != dynarec_fpu_illegal_a16) && (op != dynarec_fpu_illegal_a32));
     if (held_cycles)
         codegen_accumulate(ir, ACCREG_cycles, held_cycles);
+    if (codegen_interp_stats) {
+        uop_STORE_PTR_IMM(ir, &codegen_interp_stat_idx, (codegen_interp_stat_table(op_table) << 8) | (opcode & 0xff));
+        uop_CALL_FUNC(ir, codegen_interp_stat_count);
+    }
     if (atomic_call >= 0) {
         uop_STORE_PTR_IMM(ir, &cpu_state.pc_atomic_op, atomic_call);
         uop_CALL_INSTRUCTION_FUNC(ir, cpu_atomic_call, fetchdat);
@@ -1919,6 +2062,8 @@ codegen_skip:
     if (is_fpu || (op_table == x86_dynarec_opcodes_0f) || (op_table == x86_dynarec_opcodes_3DNOW)) {
         codegen_fpu_entered = 0;
         codegen_mmx_entered = 0;
+        codegen_sse_entered = 0; /*Beige: CLTS, MOV CR4 and the like*/
+        codegen_sse_class_dirty = 1; /*Beige: LDMXCSR, FXRSTOR*/
 
         /*It may have loaded another control word (FLDCW, FLDENV, FRSTOR,
           FNINIT, FXRSTOR): the next compiled instruction built for the
