@@ -90,7 +90,7 @@ typedef struct ioapic_t {
     uint8_t       ioapic_arb_id;
     uint8_t       legacy_irq_default_to_pin[IOAPIC_LEGACY_IRQ_COUNT];
     uint8_t       legacy_irq_to_pin[IOAPIC_LEGACY_IRQ_COUNT];
-    uint8_t       pirq_to_intin[4]; /* the board's PIRQ wiring, 0xff for none */
+    uint8_t       pirq_to_intin[IOAPIC_PIRQS]; /* the board's PIRQ wiring (A-H), 0xff for none */
     uint8_t       ioapic_masked_irq_log_count[24];
     uint8_t       ioapic_irq_log_count[24];
     uint8_t       ioapic_deliver_log_count[24];
@@ -939,7 +939,7 @@ ioapic_pirq_intin(uint8_t pirq)
 {
     const ioapic_t *dev = ioapic_global;
 
-    if ((dev == NULL) || !dev->uniprocessor_apic || (pirq >= 4))
+    if ((dev == NULL) || !dev->uniprocessor_apic || (pirq >= IOAPIC_PIRQS))
         return IOAPIC_LEGACY_IRQ_NC;
 
     return dev->pirq_to_intin[pirq];
@@ -1480,7 +1480,7 @@ ioapic_set_legacy_irq_routing(void *ioapic, const ioapic_legacy_irq_routing_t *r
             dev->legacy_irq_to_pin[irq]         = pin;
         }
     }
-    for (uint8_t pirq = 0; pirq < 4; pirq++) {
+    for (uint8_t pirq = 0; pirq < IOAPIC_PIRQS; pirq++) {
         uint8_t pin = routing->pirq_to_intin[pirq];
 
         dev->pirq_to_intin[pirq] = ((pin != 0) && (pin < dev->pins)) ? pin : IOAPIC_LEGACY_IRQ_NC;
@@ -1809,6 +1809,26 @@ const device_t ioapic_validated_up_device = {
     .speed_changed = NULL,
     .force_redraw  = NULL,
     .config        = ioapic_validated_up_config
+};
+
+/* Beige: the ICH2's own I/O APIC (82801BA datasheet 5.9): 24 inputs at
+   FEC00000h, the ISA IRQs on 0-15 as the 82093AA's and PIRQA-H on 16-23
+   (IOAPIC_PIRQ_ROUTE_ICH2), with the processor's local APIC on from reset
+   as on any Pentium 4 board. The P4B's BIOS describes it in its MADT (ID 2,
+   IRQ0 on GSI 2) and Windows 2000 then takes the ACPI APIC HAL. GEN_CNTL's
+   APIC_EN (D0h bit 8) is not modelled: the window is always there. */
+const device_t ioapic_ich2_device = {
+    .name          = "Intel ICH2 I/O APIC",
+    .internal_name = "ioapic_ich2",
+    .flags         = 0,
+    .local         = IOAPIC_TOPOLOGY_UP_APIC_DEFAULT,
+    .init          = ioapic_init,
+    .close         = ioapic_close,
+    .reset         = ioapic_device_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
 };
 
 /* The processor's own local APIC on a board with no I/O APIC (the

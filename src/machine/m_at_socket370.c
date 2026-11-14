@@ -1298,8 +1298,31 @@ machine_at_p4b_init(const machine_t *model)
 
     machine_at_ich2_common_init(model, &i845_device, slots, 6);
 
+    {
+        /* The ICH2's I/O APIC, which the BIOS's MADT lists (ID 2): ISA IRQs
+           on 0-15, PIRQA-H on 16-23; the processor's local APIC with it. */
+        static const ioapic_legacy_irq_routing_t ich2_irq_routing = {
+            .irq_to_intin  = IOAPIC_LEGACY_IRQ_ROUTE_ISA,
+            .pirq_to_intin = IOAPIC_PIRQ_ROUTE_ICH2
+        };
+        void *ioapic = device_add(&ioapic_ich2_device);
+
+        ioapic_set_legacy_irq_routing(ioapic, &ich2_irq_routing);
+    }
+
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
     lm78_set_cpu_vid(device_add(&as99127f_device));
+    /* The CK-408 clock synthesizer at SMBus 69h: the BIOS reads it, sets its
+       byte count to 23 and writes all its bytes back at every POST. */
+    device_add(&ics950227_device);
+    /* The FWH's GPI[3:0] are the ratio switches: the boot block (F000:6E10)
+       takes the ICH2's FREQ_STRAP from them, inverted, through a table, and
+       when it differs writes it and resets through a routine that calls on
+       its ROM stack and returns into F000:0BD6, never reaching CF9h. With
+       all four low the table gives 1111b, FREQ_STRAP's own default, and the
+       boot block never resets (with GPI unanswered it wanted 0000b: every
+       warm boot after an OS restart stopped in the flash's ESCD block). */
+    sst_flash_set_fwh_gpi(0x10);
 
     if (sound_card_current[0] == SOUND_INTERNAL)
         device_add(machine_get_snd_device(machine));

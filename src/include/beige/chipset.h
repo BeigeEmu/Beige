@@ -146,6 +146,7 @@ extern const device_t ioapic_device;
 extern int            ioapic_present(void);
 extern const device_t ioapic_ami_device;
 extern const device_t ioapic_esc_device;
+extern const device_t ioapic_ich2_device;
 extern void           ioapic_set_mmio_base(void *ioapic, uint32_t base);
 extern int            ioapic_apic_path_active(const void *ioapic);
 extern void           ioapic_set_intr_masked(void *ioapic, int masked);
@@ -156,12 +157,13 @@ extern const device_t validated_up_apic_board_device;
 extern const device_t integrated_cpu_lapic_device;
 
 #define IOAPIC_LEGACY_IRQ_COUNT 16
+#define IOAPIC_PIRQS            8 /* Beige: PIRQA-H (the ICH2 has eight) */
 
 typedef struct ioapic_legacy_irq_routing_t {
     uint8_t irq_to_intin[IOAPIC_LEGACY_IRQ_COUNT];
-    /* The input PIRQ A-D are wired to, where the board wires them to the
+    /* The input PIRQ A-H are wired to, where the board wires them to the
        I/O APIC; 0 where it does not (INTIN0 is the 8259's INTR). */
-    uint8_t pirq_to_intin[4];
+    uint8_t pirq_to_intin[IOAPIC_PIRQS];
 } ioapic_legacy_irq_routing_t;
 
 #define IOAPIC_TOPOLOGY_UP_APIC_DEFAULT   0x00000200

@@ -1388,7 +1388,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     backwards, so Award's IRQ0 test, POST 18h, never saw its interrupt); the ICH2's FUNC_DIS SMB_FOR_BIOS (bit 8)
     and its FREQ_STRAP (D5h, RTC well, 1111b, kept across resets). Not modelled: the P4B's clock synthesizer
     (SMBus 69h) and its device at SMBus 2Bh (the BIOS does without both). Linux (Tiny Core 15) boots to X and
-    reports sse2/ss/tm/pebs/bts.
+    reports sse2/ss/tm/pebs/bts. Windows 2000 installs and runs on the ACPI APIC HAL: the P4B has the ICH2's I/O
+    APIC (`ioapic_ich2_device`, eight PIRQs on INTIN16-23, `IOAPIC_PIRQ_ROUTE_ICH2`; `IOAPIC_PIRQS` is 8) and the
+    processor's local APIC (`MACHINE_APIC`), which its MADT lists. Its CK-408 clock is an ICS950227
+    (`clock_ics950227.c`, SMBus 69h, index block reads/writes of bytes 0-23; frequencies recorded, not
+    applied). Its ratio switches are the FWH's GPI[3:0] (`sst_flash_set_fwh_gpi()`, GPI_REG at FFBC0100h, all
+    four low): in jumper mode (AS99127F 84h bit 0 set) the boot block takes FREQ_STRAP from them and, when it
+    differs, rewrites it and resets through a routine that `call`s on its ROM stack and returns into
+    F000:0BD6 -- with GPI unanswered (FFh) every warm boot after an OS restart stopped in the flash's ESCD
+    block. With 84h bit 0 clear (JumperFree) the BIOS opens Setup ("new CPU") at every boot. `lm75_i2c_write()`
+    checks the *old* pointer's bit 7 before taking an 80h+ pointer with bit 2 set (84h is reached only after
+    another 80h+ access; before that the read is the temperature): a bug for every AS99127F board, left as is.
   - Machines: Tandy 1000 EX (`tandy1000ex`, the SX's BIOS 01.02.00); the 1000, TX, TL and SL have no BIOS.
     Intel 815EP + ICH2 (owner's go-ahead, 2026-11-03): the ICH2's ACPI/SMI, SMBus, two UHCIs (on any pin),
     IDE without an interrupt pin, write-once subsystem IDs, SST 49LF firmware hubs, the W83627HF and

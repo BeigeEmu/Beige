@@ -24,6 +24,7 @@ add_library(dev OBJECT
     cartridge.c
     cassette.c
     clock_ics9xxx.c
+    clock_ics950227.c
     dell_jumper.c
     hwm.c
     hwm_gl518sm.c
