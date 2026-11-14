@@ -276,6 +276,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   wakeup (`usbn_remote_wakeup()`: FGR + RD in global suspend, PORTSC RD on a suspended port; the OHCI's
   RD/port resume). The USB keyboard advertises remote wakeup (bmAttributes A0h, DEVICE_REMOTE_WAKEUP);
   a key while the guest let it sleep wakes the bus and is not delivered.
+  A control IN of the HID devices carries at most bMaxPacketSize0 (8) bytes per transaction, and a UHCI TD
+  starts only if its own longest transaction ends before EOF2 (a low-speed 8-byte packet is ~117 us, past the
+  MAXP preSOF room): the MB-8500TUC's AMI code queues a 255-byte GET_DESCRIPTOR in one frame and got an EOF
+  babble that disabled its port (2026-11-14).
   Tests: `tests/usb/` (plain C, no framework; Usb.ohci, Usb.chipset too).
 - COM port modems (`src/char/char_modem.c`, PeepeeBox's): Diamond SupraExpress 56e PRO,
   ELSA MicroLink 56k and a Standard Hayes-compatible 56k Modem (`modem_hayes`: generic ATI
@@ -776,6 +780,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   but the RTC (`device_reset_all_but()`). S3 verified under Linux on the CUSL2-C (setup's Suspend-to-RAM
   Capability on; power button and RTC wake); the W83977/W83627HF UART power-down bits are CR22 4/5 (the
   handler read 2/3, so a CR22 write took COM1 off). `F:\Claude\Beige\Reports\ACPI gaps and S3 2026-11-13.md`.
+  2026-11-14: VIA 596B/686: undecoded offsets from 40h up read 0 and ignore writes (the common code's 3Fh mask
+  made them PM1_CNT again: the CUV4X-LS's S3 resume wrote FFFFh to 45h = SLP_EN with type 7, soft off); SLP_TYP 3
+  (reserved there; Award's DSDTs use it, the P3V4X's _S1_, the CUV4X-LS's _S1_/_S3_) waits 20 us for the BIOS's
+  trap SMI, whose handler writes the real type, and is Power On Suspend only without one. S3 verified on the CUBX
+  (PIIX4E); the CUV4X-LS's resume still jumps into empty memory. The CUV4X-LS sets the processor's VID on its
+  AS99127F (its POST stopped at "Hardware Monitor found an error"). The FDC's DSR software reset is self-clearing
+  (82077AA 2.1.5): every write with bit 7 resets (Linux's floppy driver timed out after every S3 resume).
+  `F:\Claude\Beige\Reports\Open items fixes 2026-11-14.md`.
   Guests (2026-11-12, rigs in `F:\Claude\Beige\Work-Rigs\acpi-os`): the PIIX4's IRQ9OUT# (the SCI in APIC
   mode, level) reaches the I/O APIC input a board names with `piix4_set_irq9out()` -- INTIN20 on the P2B-D/DS,
   P6DBE, P6DGU and Tiger 100, as their MADTs say (without it Windows 2000 Setup hung at "Installing Devices",
