@@ -129,7 +129,7 @@ UsbManager::machinePorts(int machineId, const int *cards, int role)
             if (!machineHasOnboardUsb(machineId))
                 return 0;
             /* The ICH2's second UHCI (intel_ich2.c). */
-            if (m->chipset == MACHINE_CHIPSET_INTEL_I815EP)
+            if ((m->chipset == MACHINE_CHIPSET_INTEL_I815EP) || (m->chipset == MACHINE_CHIPSET_INTEL_845))
                 return 2;
             return ((m->init == machine_at_6via90ap_init) || (m->init == machine_at_cuv4xls_init) || (m->init == machine_at_ms6318_init) ||
                     (m->init == machine_at_m790mr_init) || (m->init == machine_at_cairo5_init) || (m->init == machine_at_ficva503a_init) ||

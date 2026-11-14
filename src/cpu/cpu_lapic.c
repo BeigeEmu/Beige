@@ -175,6 +175,7 @@ cpu_apic_model_capable(void)
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
         case CPU_PENTIUM3:
+        case CPU_PENTIUM4:
             return 1;
 
         default:

@@ -1354,6 +1354,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     recompiler never compiles SSE: it calls the handlers, `opcode_0f_modrm_sse` in `codegen.c` decoding the
     ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
     host with a 109-form test floppy, in Win98 SE and Win2000 (`Test-Programs\new-devices\pentium3\sse-test`).
+  - Pentium 4 (2026-11-14, branch `pentium4-845`; `F:\Claude\Beige\Reports\Pentium 4 and Intel 845 2026-11-14.md`):
+    `CPU_PENTIUM4`, the Willamette in the mPGA478 (`CPU_PKG_SOCKET478`, bit 31; D0 0F12h, 1.4-2.0 GHz, family
+    `pentium4_willamette`). CPUID: SSE2, CLFSH, DS, ACPI, SS, TM, brand index 8, leaf 2 665B5001h/007A7000h, the
+    brand string (`p4_brand_string()`). Its own MSRs in `p4_rdmsr()`/`p4_wrmsr()` (platform ID 2 = processor
+    flag 04h, EBC_*_POWERON, EBC_FREQUENCY_ID ratio in 31:24, MCG_CAP 000A0304h and 180h-18Ah, thermal, MISC_ENABLE,
+    LER/LBR, counters/CCCRs/ESCRs/PEBS stored), the rest the P6 code's; no top-bits filter. BIOS updates are
+    checked over the header's total size. SSE2 in `x86_ops_sse2.h` (its own 0F, 0F F3, 0F F2 and 0F 66 tables,
+    `opREPNE_0F`; a 66 anywhere among the prefixes, F2/F3 win over it, the last F2/F3 wins; no DAZ, MXCSR_MASK
+    FFBFh; bit-exact against the host, 227 forms, `Test-Programs\new-devices\pentium4\sse2-test`). Intel 845 SDR
+    (`intel_i845.c`, 82845 MCH: PAM 90h-96h, SMRAM 9Dh/ESMRAMC 9Eh with high SMRAM at FEDA0000h, aperture
+    APSIZE/ATTBASE, AGP bridge 8086:1A31) with the ICH2 on the ASUS P4B (`p4b`, BIOS 1013 Beta 004, W83627HF +
+    AS99127F, ALC100 for its ALC201A; `machine_at_ich2_common_init()` serves it and the 815EP boards). The 845
+    takes 64 Mbit and larger SDRAM only (POST EEh otherwise): `spd_register_ex()` gives it 128 MB modules up.
+    Found on the way, for every board: `atclk_div` and the CPU table's memory/cache cycle counts were `int8_t`
+    (the P III 1133's 136 and the P4's wrapped: every ISA I/O or memory access gave cycles back and the TSC ran
+    backwards, so Award's IRQ0 test, POST 18h, never saw its interrupt); the ICH2's FUNC_DIS SMB_FOR_BIOS (bit 8)
+    and its FREQ_STRAP (D5h, RTC well, 1111b, kept across resets). Not modelled: the P4B's clock synthesizer
+    (SMBus 69h) and its device at SMBus 2Bh (the BIOS does without both). Linux (Tiny Core 15) boots to X and
+    reports sse2/ss/tm/pebs/bts.
   - Machines: Tandy 1000 EX (`tandy1000ex`, the SX's BIOS 01.02.00); the 1000, TX, TL and SL have no BIOS.
     Intel 815EP + ICH2 (owner's go-ahead, 2026-11-03): the ICH2's ACPI/SMI, SMBus, two UHCIs (on any pin),
     IDE without an interrupt pin, write-once subsystem IDs, SST 49LF firmware hubs, the W83627HF and
@@ -1364,6 +1383,32 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     Audio to Disabled). Award 6.00PG there reports a CMOS checksum error at every cold boot until setup is
     saved. Open: Win2000 (needs 8086:244B in CriticalDeviceDatabase), CUSL2-C sound (no ICH2 SoundMAX
     driver in the library), the J815EPDA's 800 MHz CPU shown as "533E MHz".
+    Biostar M6TSL (`m6tsl`, 2026-11-14; identified from the ROM folder's name, the BIOS's TSL prefix and
+    ManualsLib's "Biostar M6TSL 815E" -- the BIOS names no maker): an 815E board (Intel's 810/815 video BIOS
+    `d8102182.dat` and a PXE ROM for the ICH2's LAN in its BIOS) listed as 815EP while the GMCH graphics is
+    not emulated -- it runs with an AGP or PCI card; LAN and audio not emulated. BIOS choice `tsl0425f`
+    (default) / `tsl0425b` (the same 04/25/2001 build with a logo instead of the Energy Star), 512 KB on a
+    4 Mbit firmware hub (`machine_at_i815_common_init_flash()`); bus 2 slots from its $PIR (devices 07h, 00h,
+    0Ah, 05h, 04h, 03h; 08h is the LAN). Super I/O: the National PC87366 (`src/sio/sio_pc87366.c`, SID E9h,
+    2Eh/2Fh or 4Eh/4Fh with `PC87366_BADDR_4E`): FDC, parallel (ECP/EPP by its ECR), two UARTs, KBC, and
+    runtime spaces it decodes itself -- SWC (32 bytes), GPIO (ports 0-3, pin configuration through F0h/F1h,
+    event routing F2h), ACCESS.bus (nothing answers: an address byte gets NEGACK), FSCM (fan monitor speed =
+    clock x 60 / (RPM x 2)), WATCHDOG (registers only, never fires), game port and MIDI (read FFh), VLM
+    (14 banked channels, 2.45 x VREF full scale: the VREF pin's 1.235 V or the internal 1.211 V when either
+    VLM or TMS selects it; VSB/VDD/AVDD halved) and TMS (remote diodes 1/2, local). The legacy devices' A15-A11
+    read 0; the SWC's do not (a mask there put its 0840h at 0040h, over the PIT, and Windows 98 hung in its PIT
+    calibration). The machine feeds the VLM (`pc87366_set_vlm_input()`, mV at the pin), TMS and fans; the
+    M6TSL's PC Health page shows AVI1 +5V/2, AVI2 Vcore/2.513, AVI3 VTT, AVI4 2.5 V/1.735, AVI5 +12V/6, AVI6
+    -12V (1.003 - 5 x pin), AVDD 3.3 V, remote diode 1 CPU, local diode system, fan 1 CPU, fan 0 system --
+    worked out with `BEIGE_PC87366_PROBE=<mV>,...` (inputs on channels 0-13, the machine's ignored) and two
+    runs. `BEIGE_PC87366_LOG=1` logs every access. The BIOS hides the ICH2's SMBus (FUNC_DIS F2h bit 3) with
+    SMB_FOR_BIOS (F3h bit 0) and keeps using it at 5000h ("Verifying DMI Pool Data" polled it for ever):
+    `intel_ich2.c` now keeps the SMBus I/O decoded in that case (`ich2_smbus_remap()`), as the datasheet has it.
+    Verified (rig `F:\Claude\Beige\Work-Rigs\i810\m6tsl`, Cirrus GD5446 PCI): Tiny Core 15 (COM1, LPT with `lp`
+    loaded, floppy read/write, PS/2 wheel mouse, keyboard) and the "Windows 98 SE 2" image to its 1024x768
+    desktop -- after its new-hardware wizards are let run (Next/Finish); cancelling them left the ICH2 IDE with
+    PCICMD 0 and Windows polling 1F7h in the BIOS's INT 13h for ever. Report:
+    `F:\Claude\Beige\Reports\m6tsl board bring-up 2026-11-14.md`.
   - Test guests: the "Windows 98 SE 2" source image already has six TCP/IP-bound adapters (a new NIC needs
     old ones removed); the MS-DOS and WfW 3.11 images use the US keyboard layout, not PT.
 

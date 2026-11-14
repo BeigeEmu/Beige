@@ -109,6 +109,7 @@ extern const device_t i440gx_device;
 extern const device_t i440zx_device;
 extern const device_t i815ep_device;
 extern const device_t i815e_device;
+extern const device_t i845_device;
 extern const device_t i450kx_device;
 extern const device_t i450gx_device;
 

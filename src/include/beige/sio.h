@@ -154,6 +154,15 @@ extern uint8_t        pc87307_gpio_pins(void *priv, int port);
 
 extern const device_t pc87309_device;
 
+/* National Semiconductors PC87366 (Beige) */
+#define PC87366_BADDR_4E     0x00001    /* BADDR strapped high: configuration at 4Eh/4Fh. */
+
+extern const device_t pc87366_device;
+extern void           pc87366_set_vlm_input(void *priv, int channel, uint16_t mv);
+extern void           pc87366_set_vid(void *priv, uint8_t vid);
+extern void           pc87366_set_temperature(void *priv, int channel, int8_t temp);
+extern void           pc87366_set_fan(void *priv, int fan, uint16_t rpm);
+
 /* LG Prime */
 #define GM82C803A            0x00000
 #define GM82C803B            0x00001

@@ -10291,6 +10291,138 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
+    {
+        /* Beige: the Pentium 4 (Willamette) in the mPGA478 package: D0 0F12h,
+           256 KB of L2, 400 MHz (4 x 100 MHz) bus, 1.75 V (Pentium 4
+           specification update 249199, identification table; 478-pin
+           datasheet 249887) */
+        .package       = CPU_PKG_SOCKET478,
+        .manufacturer  = "Intel",
+        .name          = "Pentium 4 (Willamette)",
+        .internal_name = "pentium4_willamette",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "1.4",
+                .cpu_type           = CPU_PENTIUM4,
+                .fpus               = fpus_internal,
+                .rspeed             = 1400000000,
+                .multi              = 14.0,
+                .voltage            = 1750,
+                .edx_reset          = 0xf12,
+                .cpuid_model        = 0xf12,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 126,
+                .mem_write_cycles   = 126,
+                .cache_read_cycles  = 42,
+                .cache_write_cycles = 42,
+                .atclk_div          = 168
+            },
+            {
+                .name               = "1.5",
+                .cpu_type           = CPU_PENTIUM4,
+                .fpus               = fpus_internal,
+                .rspeed             = 1500000000,
+                .multi              = 15.0,
+                .voltage            = 1750,
+                .edx_reset          = 0xf12,
+                .cpuid_model        = 0xf12,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 135,
+                .mem_write_cycles   = 135,
+                .cache_read_cycles  = 45,
+                .cache_write_cycles = 45,
+                .atclk_div          = 180
+            },
+            {
+                .name               = "1.6",
+                .cpu_type           = CPU_PENTIUM4,
+                .fpus               = fpus_internal,
+                .rspeed             = 1600000000,
+                .multi              = 16.0,
+                .voltage            = 1750,
+                .edx_reset          = 0xf12,
+                .cpuid_model        = 0xf12,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 144,
+                .mem_write_cycles   = 144,
+                .cache_read_cycles  = 48,
+                .cache_write_cycles = 48,
+                .atclk_div          = 192
+            },
+            {
+                .name               = "1.7",
+                .cpu_type           = CPU_PENTIUM4,
+                .fpus               = fpus_internal,
+                .rspeed             = 1700000000,
+                .multi              = 17.0,
+                .voltage            = 1750,
+                .edx_reset          = 0xf12,
+                .cpuid_model        = 0xf12,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 153,
+                .mem_write_cycles   = 153,
+                .cache_read_cycles  = 51,
+                .cache_write_cycles = 51,
+                .atclk_div          = 204
+            },
+            {
+                .name               = "1.8",
+                .cpu_type           = CPU_PENTIUM4,
+                .fpus               = fpus_internal,
+                .rspeed             = 1800000000,
+                .multi              = 18.0,
+                .voltage            = 1750,
+                .edx_reset          = 0xf12,
+                .cpuid_model        = 0xf12,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 162,
+                .mem_write_cycles   = 162,
+                .cache_read_cycles  = 54,
+                .cache_write_cycles = 54,
+                .atclk_div          = 216
+            },
+            {
+                .name               = "1.9",
+                .cpu_type           = CPU_PENTIUM4,
+                .fpus               = fpus_internal,
+                .rspeed             = 1900000000,
+                .multi              = 19.0,
+                .voltage            = 1750,
+                .edx_reset          = 0xf12,
+                .cpuid_model        = 0xf12,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 171,
+                .mem_write_cycles   = 171,
+                .cache_read_cycles  = 57,
+                .cache_write_cycles = 57,
+                .atclk_div          = 228
+            },
+            {
+                .name               = "2.0",
+                .cpu_type           = CPU_PENTIUM4,
+                .fpus               = fpus_internal,
+                .rspeed             = 2000000000,
+                .multi              = 20.0,
+                .voltage            = 1750,
+                .edx_reset          = 0xf12,
+                .cpuid_model        = 0xf12,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 180,
+                .mem_write_cycles   = 180,
+                .cache_read_cycles  = 60,
+                .cache_write_cycles = 60,
+                .atclk_div          = 240
+            },
+            { .name = "", 0 }
+        }
+    },
     { .package = 0, 0 }
   // clang-format on
 };

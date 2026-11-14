@@ -50,6 +50,7 @@ add_library(chipset OBJECT
     intel_420ex.c
     intel_4x0.c
     intel_i815.c
+    intel_i845.c
     intel_ich2.c
     intel_i450kx.c
     intel_pceb_esc.c

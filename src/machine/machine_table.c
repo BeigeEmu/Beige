@@ -78,6 +78,7 @@ const machine_filter_t machine_types[] = {
     { "[1998] Slot 1/Socket 370",         MACHINE_TYPE_SLOT1_370   },
     { "[1998] Slot 2",                    MACHINE_TYPE_SLOT2       },
     { "[1998] Socket 370",                MACHINE_TYPE_SOCKET370   },
+    { "[2001] Socket 478",                MACHINE_TYPE_SOCKET478   },
     { "Miscellaneous",                    MACHINE_TYPE_MISC        }
 };
 
@@ -129,6 +130,7 @@ const machine_filter_t machine_chipsets[] = {
     { "Intel 440ZX",                MACHINE_CHIPSET_INTEL_440ZX         },
     { "Intel 440GX",                MACHINE_CHIPSET_INTEL_440GX         },
     { "Intel 815EP",                MACHINE_CHIPSET_INTEL_I815EP        },
+    { "Intel 845",                  MACHINE_CHIPSET_INTEL_845           },
     { "OPTi 283",                   MACHINE_CHIPSET_OPTI_283            },
     { "OPTi 291",                   MACHINE_CHIPSET_OPTI_291            },
     { "OPTi 381",                   MACHINE_CHIPSET_OPTI_381            },
@@ -27794,6 +27796,63 @@ const machine_t machines[] = {
         .aliases                  = { "" }
     },
 
+    /* Has the Intel 82815E and 82801BA (ICH2) and a National Semiconductor
+       PC87366 Super I/O, whose voltage, temperature and fan monitors are the
+       board's hardware monitor; on-board LAN (the ICH2's, with Intel's PXE
+       ROM in the BIOS) and AC'97 audio. The BIOS (Award 6.00PG, ID
+       "04/25/2001-i815-PC87366-6A69RB0AC-00", files TSL0425F/B) carries
+       Intel's 810/815 video BIOS: the board is an 815E, but the GMCH's
+       integrated graphics is not emulated yet, so it is listed as an 815EP
+       and needs an AGP or PCI video card. Neither the LAN nor the audio is
+       emulated (codec unknown). */
+    {
+        .name              = "[Intel 815EP] Biostar M6TSL",
+        .internal_name     = "m6tsl",
+        .type              = MACHINE_TYPE_SOCKET370,
+        .chipset           = MACHINE_CHIPSET_INTEL_I815EP,
+        .init              = machine_at_m6tsl_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET370,
+            .block       = CPU_BLOCK(CPU_PENTIUM2D), /* FC-PGA only: no Mendocino Celerons */
+            .min_bus     = 66666667,
+            .max_bus     = 133333333,
+            .min_voltage = 1050,
+            .max_voltage = 1850,
+            .min_multi   = MACHINE_MULTIPLIER_FIXED,
+            .max_multi   = MACHINE_MULTIPLIER_FIXED
+        },
+        .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB,
+        .ram       = {
+            .min  = 32768,
+            .max  = 524288,
+            .step = 32768
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = &m6tsl_device,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = NULL,
+        .net_device               = NULL,
+        .aliases                  = { "" }
+    },
+
     /* SiS (5)600 */
     /* Has the SiS 600 chipset, which is a re-brand of the 5600, with
        on-chip KBC. */
@@ -28538,6 +28597,58 @@ const machine_t machines[] = {
         .snd_device               = &vt1611a_device,
         .net_device               = NULL,
         .aliases                  = { "PC Chips M790", "ECS D6VAA", "PC Ware V694D", "Totem TM-VA370EB", "" }
+    },
+
+    /* Beige: Socket 478 machines */
+    /* Has the Intel 82845 MCH (SDR) and 82801BA (ICH2), a Winbond W83627HF
+       Super I/O and the ASUS AS99127F hardware monitor; on-board AC'97 audio
+       (Realtek ALC201A, the ALC100 standing in). */
+    {
+        .name              = "[Intel 845] ASUS P4B",
+        .internal_name     = "p4b",
+        .type              = MACHINE_TYPE_SOCKET478,
+        .chipset           = MACHINE_CHIPSET_INTEL_845,
+        .init              = machine_at_p4b_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET478,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 100000000,
+            .max_bus     = 100000000,
+            .min_voltage = 1100,
+            .max_voltage = 1850,
+            .min_multi   = MACHINE_MULTIPLIER_FIXED,
+            .max_multi   = MACHINE_MULTIPLIER_FIXED
+        },
+        .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_ACPI | MACHINE_USB,
+        .ram       = {
+            .min  = 131072,
+            .max  = 1572864,
+            .step = 131072
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = NULL,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = &alc100_device,
+        .net_device               = NULL,
+        .aliases                  = { "" }
     },
 
     /* Miscellaneous/Fake/Hypervisor machines */

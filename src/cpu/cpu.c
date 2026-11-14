@@ -77,6 +77,12 @@ enum {
     CPUID_PSN       = (1 << 18), /* Beige: Processor serial number (Pentium III) */
     CPUID_MMX       = (1 << 23), /* MMX technology */
     CPUID_FXSR      = (1 << 24), /* FXSAVE and FXRSTOR instructions */
+    CPUID_CLFSH     = (1 << 19), /* Beige: CLFLUSH (Pentium 4) */
+    CPUID_DS        = (1 << 21), /* Beige: Debug Store (Pentium 4) */
+    CPUID_ACPI      = (1 << 22), /* Beige: Thermal monitor and software clock control (Pentium 4) */
+    CPUID_SSE2      = (1 << 26), /* Beige: Streaming SIMD Extensions 2 (Pentium 4) */
+    CPUID_SS        = (1 << 27), /* Beige: Self Snoop (Pentium 4) */
+    CPUID_TM        = (1 << 29), /* Beige: Thermal Monitor (Pentium 4) */
     CPUID_SSE       = (1 << 25)  /* Beige: Streaming SIMD Extensions */
 };
 
@@ -176,6 +182,8 @@ const OpFn *x86_dynarec_opcodes_REPE;
 const OpFn *x86_dynarec_opcodes_REPNE;
 const OpFn *x86_dynarec_opcodes_3DNOW;
 const OpFn *x86_dynarec_opcodes_0f_f3;
+const OpFn *x86_dynarec_opcodes_0f_f2;
+const OpFn *x86_dynarec_opcodes_0f_66;
 #endif /* USE_DYNAREC */
 
 const OpFn *x86_opcodes;
@@ -202,6 +210,8 @@ const OpFn *x86_opcodes_REPE;
 const OpFn *x86_opcodes_REPNE;
 const OpFn *x86_opcodes_3DNOW;
 const OpFn *x86_opcodes_0f_f3;
+const OpFn *x86_opcodes_0f_f2;
+const OpFn *x86_opcodes_0f_66;
 
 /* Beige: the Pentium III's XMM registers and MXCSR */
 
@@ -932,11 +942,15 @@ cpu_set(void)
     x86_2386_opcodes_REPNE     = ops_2386_REPNE;
     x86_opcodes_3DNOW          = ops_3DNOW;
     x86_opcodes_0f_f3          = NULL;
+    x86_opcodes_0f_f2          = NULL;
+    x86_opcodes_0f_66          = NULL;
 #ifdef USE_DYNAREC
     x86_dynarec_opcodes_REPE   = dynarec_ops_REPE;
     x86_dynarec_opcodes_REPNE  = dynarec_ops_REPNE;
     x86_dynarec_opcodes_3DNOW  = dynarec_ops_3DNOW;
     x86_dynarec_opcodes_0f_f3  = NULL;
+    x86_dynarec_opcodes_0f_f2  = NULL;
+    x86_dynarec_opcodes_0f_66  = NULL;
 #endif /* USE_DYNAREC */
 
     if (hasfpu) {
@@ -2076,10 +2090,20 @@ cpu_set(void)
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
         case CPU_PENTIUM3:
+        case CPU_PENTIUM4:
 #ifdef USE_DYNAREC
             /* TODO: Perhaps merge the three opcode tables with some instructions UD#'ing depending on
                      CPU type. */
-            if (cpu_s->cpu_type == CPU_PENTIUM3) {
+            if (cpu_s->cpu_type == CPU_PENTIUM4) {
+                /* Beige: SSE2's too, with its F2 0F and 66 0F tables */
+                x86_setopcodes(ops_386, ops_pentium4_0f, dynarec_ops_386, dynarec_ops_pentium4_0f);
+                x86_opcodes_0f_f3         = ops_pentium4_0f_f3;
+                x86_dynarec_opcodes_0f_f3 = dynarec_ops_pentium4_0f_f3;
+                x86_opcodes_0f_f2         = ops_pentium4_0f_f2;
+                x86_dynarec_opcodes_0f_f2 = dynarec_ops_pentium4_0f_f2;
+                x86_opcodes_0f_66         = ops_pentium4_0f_66;
+                x86_dynarec_opcodes_0f_66 = dynarec_ops_pentium4_0f_66;
+            } else if (cpu_s->cpu_type == CPU_PENTIUM3) {
                 /* Beige: the SSE instructions are interpreted (the recompiler
                    calls them as it does any it does not compile) */
                 x86_setopcodes(ops_386, ops_pentium3_0f, dynarec_ops_386, dynarec_ops_pentium3_0f);
@@ -2107,7 +2131,12 @@ cpu_set(void)
                 x86_dynarec_opcodes_df_a32 = dynarec_ops_fpu_686_df_a32;
             }
 #else
-            if (cpu_s->cpu_type == CPU_PENTIUM3) {
+            if (cpu_s->cpu_type == CPU_PENTIUM4) {
+                x86_setopcodes(ops_386, ops_pentium4_0f);
+                x86_opcodes_0f_f3 = ops_pentium4_0f_f3;
+                x86_opcodes_0f_f2 = ops_pentium4_0f_f2;
+                x86_opcodes_0f_66 = ops_pentium4_0f_66;
+            } else if (cpu_s->cpu_type == CPU_PENTIUM3) {
                 x86_setopcodes(ops_386, ops_pentium3_0f);
                 x86_opcodes_0f_f3 = ops_pentium3_0f_f3;
             } else if (cpu_s->cpu_type == CPU_PENTIUM2D)
@@ -2171,11 +2200,15 @@ cpu_set(void)
                 cpu_CR4_mask |= CR4_OSFXSR;
                 cpu_features |= CPU_FEATURE_PSE36;
             }
-            /* Beige: SSE on the Pentium III only */
-            if (cpu_s->cpu_type == CPU_PENTIUM3) {
+            /* Beige: SSE from the Pentium III on */
+            if (cpu_s->cpu_type >= CPU_PENTIUM3) {
                 cpu_CR4_mask |= CR4_OSXMMEXCPT;
                 cpu_features |= CPU_FEATURE_SSE;
             }
+            /* Beige: SSE2 on the Pentium 4 (no new CR4 bit: OSFXSR and
+               OSXMMEXCPT cover it) */
+            if (cpu_s->cpu_type == CPU_PENTIUM4)
+                cpu_features |= CPU_FEATURE_SSE2;
 
 #ifdef USE_DYNAREC
             codegen_timing_set(&codegen_timing_p6);
@@ -2556,6 +2589,8 @@ p3_serial(void)
     return h;
 }
 
+static uint32_t p4_platform_id(void);
+
 static void
 p6_bios_update_trigger(uint32_t data)
 {
@@ -2564,11 +2599,19 @@ p6_bios_update_trigger(uint32_t data)
     uint32_t       sum = 0;
     uint32_t       val;
 
-    for (uint32_t i = 0; i < 512; i++) {
+    uint32_t       total = 2048;
+
+    /* Beige: the header's total size (offset 32) when its data size (28) is
+       not 0 (SDM 2001 vol. 3, 8.11.1): the Pentium 4's updates are larger */
+    for (uint32_t i = 0; i < 12; i++) {
+        if (!p6_update_readl(hdr + (i << 2), &w[i]))
+            return;
+    }
+    if (w[7] && (w[8] > 48) && (w[8] <= 65536) && !(w[8] & 3))
+        total = w[8];
+    for (uint32_t i = 0; i < (total >> 2); i++) {
         if (!p6_update_readl(hdr + (i << 2), &val))
             return;
-        if (i < 12)
-            w[i] = val;
         sum += val;
     }
 
@@ -2581,7 +2624,9 @@ p6_bios_update_trigger(uint32_t data)
     if ((cpu_s->cpu_type >= CPU_PENTIUM2D) && w[6]) {
         uint32_t platform = 0;
 
-        if (cpu_f->package == CPU_PKG_SLOT2)
+        if (cpu_s->cpu_type == CPU_PENTIUM4)
+            platform = p4_platform_id();
+        else if (cpu_f->package == CPU_PKG_SLOT2)
             platform = 2;
         else if (cpu_f->package == CPU_PKG_SOCKET370)
             platform = 4;
@@ -2604,6 +2649,34 @@ p6_cpuid_bios_sign(void)
         cpu_msr.bbl_cr_dx[3] = (cpu_msr.bbl_cr_dx[3] & 0xffffffffULL) | ((uint64_t) cpu_msr.bios_update_rev << 32);
     else
         cpu_msr.bbl_cr_dx[3] = 0xffffffff00000000ULL;
+}
+
+/* Beige: the Pentium 4's brand string, 16 bytes of it per leaf 80000002h-
+   80000004h: right-justified in 47 bytes and a NUL, the rated speed in MHz on
+   model 0 ("Intel(R) Pentium(R) 4 CPU 1500MHz", SDM 2001 vol. 2 Table 3-12)
+   and in GHz with two decimals from model 1 (inferred: the later parts'
+   style, as Linux reports them). */
+static void
+p4_brand_string(int part, uint32_t *r)
+{
+    char     name[64];
+    char     str[48];
+    uint32_t mhz = (cpu_s->rspeed + 500000) / 1000000;
+    size_t   len;
+
+    if (((CPUID >> 4) & 0xf) == 0)
+        snprintf(name, sizeof(name), "Intel(R) Pentium(R) 4 CPU %uMHz", mhz);
+    else
+        snprintf(name, sizeof(name), "Intel(R) Pentium(R) 4 CPU %u.%02uGHz", mhz / 1000, ((mhz % 1000) + 5) / 10);
+    len = strlen(name);
+    if (len > 47)
+        len = 47;
+    memset(str, ' ', sizeof(str));
+    memcpy(str + 47 - len, name, len);
+    str[47] = 0;
+    for (int i = 0; i < 4; i++)
+        r[i] = (uint8_t) str[part * 16 + i * 4] | ((uint8_t) str[part * 16 + i * 4 + 1] << 8) |
+               ((uint8_t) str[part * 16 + i * 4 + 2] << 16) | ((uint32_t) (uint8_t) str[part * 16 + i * 4 + 3] << 24);
 }
 
 /* Beige: EBL_CR_POWERON (2Ah) of the Samuel 2 and the Ezras: 31:27 11000b
@@ -3350,6 +3423,43 @@ cpu_CPUID(void)
                 EAX = EBX = ECX = EDX = 0;
             break;
 
+        /* Beige: the Pentium 4 (Willamette, models 0 and 1): the features of
+           SDM 2001 vol. 2 CPUID (SSE2, CLFLUSH, DS, ACPI, SS, TM; no HTT), the
+           64-byte CLFLUSH line and brand index 8 in leaf 1's EBX, the first
+           Pentium 4's cache descriptors (SDM 2001 vol. 2, 3-122) and its
+           brand string (Table 3-12). */
+        case CPU_PENTIUM4:
+            if (!EAX) {
+                EAX = 0x00000002;
+                EBX = 0x756e6547; /* GenuineIntel */
+                EDX = 0x49656e69;
+                ECX = 0x6c65746e;
+            } else if (EAX == 1) {
+                EAX = CPUID;
+                EBX = cpu_cpuid_apic_id_ebx() | 0x00010800 | 0x08;
+                ECX = 0;
+                EDX = CPUID_FPU | CPUID_VME | CPUID_DE | CPUID_PSE | CPUID_TSC | CPUID_MSR | CPUID_PAE | CPUID_MCE | CPUID_CMPXCHG8B | CPUID_SEP | CPUID_MTRR | CPUID_PGE | CPUID_MCA | CPUID_CMOV | CPUID_PAT | CPUID_PSE36 | CPUID_CLFSH | CPUID_DS | CPUID_ACPI | CPUID_MMX | CPUID_FXSR | CPUID_SSE | CPUID_SSE2 | CPUID_SS | CPUID_TM;
+                EDX = cpu_cpuid_apic_probe_flags(EDX);
+                p6_cpuid_bios_sign();
+            } else if (EAX == 2) {
+                EAX = 0x665b5001; /* 66h L1 data 8 KB 4-way 64-byte lines, 5Bh data TLB 64 entries,
+                                     50h code TLB 64 entries */
+                EBX = ECX = 0;
+                EDX = 0x007a7000; /* 7Ah L2 256 KB 8-way sectored, 70h trace cache 12K uops 8-way */
+            } else if (EAX == 0x80000000)
+                EAX = 0x80000004;
+            else if ((EAX >= 0x80000002) && (EAX <= 0x80000004)) {
+                uint32_t r[4];
+
+                p4_brand_string(EAX - 0x80000002, r);
+                EAX = r[0];
+                EBX = r[1];
+                ECX = r[2];
+                EDX = r[3];
+            } else
+                EAX = EBX = ECX = EDX = 0;
+            break;
+
         case CPU_CYRIX3S:
             switch (EAX) {
                 case 0:
@@ -3516,8 +3626,11 @@ cpu_ven_reset(void)
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
         case CPU_PENTIUM3:
+        case CPU_PENTIUM4:
             cpu_msr.mtrr_cap = 0x00000508ULL;
             cpu_msr.ebl_cr_poweron = 0x04000000; /* Low Power Mode Enable */
+            /* Beige: the Pentium 4's soft power-on defaults (bits 1-6 set) */
+            cpu_msr.p4_ebc_soft_poweron = 0x7e;
 
             /* 4 GB cacheable space on Deschutes 651h and later (including the 1632h
                Overdrive) according to the Pentium II Processor Specification Update.
@@ -3576,6 +3689,145 @@ cpu_tsc_write(uint64_t v)
         timer_set_new_tsc(v);
         for (int n = 1; n < cpu_smp_count; n++)
             cpu_smp_state_of(n)->pc_tsc_offset -= v - old;
+    }
+}
+
+/* Beige: the Pentium 4's model-specific registers where they differ from
+   the P6's (SDM 2001 vol. 3, Table B-1). Returns 1 when the register was
+   handled here, 0 when the P6 code below has it (the MTRRs, PAT, SYSENTER,
+   APIC base, BIOS update, machine-check banks...), -1 for #GP. The P4 does
+   not drop the number's top bits as the Deschutes does. */
+static uint32_t
+p4_platform_id(void)
+{
+    /* IA32_PLATFORM_ID 52:50: the Willamette in the mPGA478 package is
+       platform 2 (processor flag 04h in its microcode updates' headers),
+       inferred from the updates for 0F12h; the 423-pin parts would be 0. */
+    return (cpu_f->package == CPU_PKG_SOCKET478) ? 2 : 0;
+}
+
+static int
+p4_rdmsr(uint64_t *val)
+{
+    *val = 0;
+    switch (ECX) {
+        case 0x17: /* IA32_PLATFORM_ID */
+            *val = (uint64_t) p4_platform_id() << 50;
+            return 1;
+        case 0x2a: { /* MSR_EBC_HARD_POWERON: the straps; cluster 6:5, agent 13:12 */
+            const uint8_t id = (cpu_smp_count > 1) ? cpu_smp_apic_id(cpu_smp_current) : 0;
+
+            *val = ((uint64_t) (id & 3) << 12) | ((uint64_t) ((id >> 2) & 3) << 5);
+            return 1;
+        }
+        case 0x2b: /* MSR_EBC_SOFT_POWERON */
+            *val = cpu_msr.p4_ebc_soft_poweron;
+            return 1;
+        case 0x2c: /* MSR_EBC_FREQUENCY_ID: 100 MHz bus (23:21 000b), the
+                      core's ratio in 31:24 (what Linux's p4-clockmod and
+                      speedstep-lib read on models 0 and 1) */
+            *val = (uint64_t) ((uint32_t) cpu_dmulti & 0xff) << 24;
+            return 1;
+        case 0x88 ... 0x8a: /* no BBL_CR_D0-D2 */
+        case 0xc1:
+        case 0xc2: /* no P6 performance counters */
+        case 0x116:
+        case 0x118:
+        case 0x11a:
+        case 0x11b:
+        case 0x11e: /* no P6 L2 control registers */
+            return -1;
+        case 0x179: /* IA32_MCG_CAP: 4 banks, MCG_CTL_P, MCG_EXT_P with ten
+                       extended state registers (180h-189h) */
+            *val = 0x000a0304;
+            return 1;
+        case 0x180 ... 0x18a: /* IA32_MCG_EAX ... IA32_MCG_MISC */
+            *val = cpu_msr.p4_mcg_ext[ECX - 0x180];
+            return 1;
+        case 0x19a ... 0x19c: /* IA32_THERM_CONTROL, _INTERRUPT, _STATUS: never hot */
+            *val = cpu_msr.p4_therm[ECX - 0x19a];
+            return 1;
+        case 0x1a0: /* IA32_MISC_ENABLE: performance monitoring available (7) */
+            *val = cpu_msr.p4_misc_enable | 0x80;
+            return 1;
+        case 0x1d7: /* MSR_LER_FROM_LIP */
+        case 0x1d8: /* MSR_LER_TO_LIP */
+            return 1;
+        case 0x1da: /* MSR_LASTBRANCH_TOS */
+            *val = cpu_msr.p4_lbr_tos;
+            return 1;
+        case 0x1db ... 0x1de: /* MSR_LASTBRANCH_0-3 */
+            *val = cpu_msr.p4_lbr[ECX - 0x1db];
+            return 1;
+        case 0x1e0: /* no ROB_CR_BKUPTMPDR6 */
+            return -1;
+        case 0x300 ... 0x3ef: /* counters, CCCRs and ESCRs: stored, nothing counts */
+            *val = cpu_msr.p4_perf[ECX - 0x300];
+            return 1;
+        case 0x3f0 ... 0x3f2: /* MSR_PEBS_ENABLE ... MSR_PEBS_MATRIX_VERT */
+            *val = cpu_msr.p4_pebs[ECX - 0x3f0];
+            return 1;
+        case 0x400 ... 0x40f: /* IA32_MC0-MC3: the P6 code has them */
+            return 0;
+        case 0x410 ... 0x413: /* no fifth bank */
+            return -1;
+        default:
+            return (ECX >= 0x4000) ? -1 : 0;
+    }
+}
+
+static int
+p4_wrmsr(uint64_t val)
+{
+    switch (ECX) {
+        case 0x17:
+        case 0x2a:
+        case 0x2c:
+        case 0x179:
+        case 0x1d7:
+        case 0x1d8:
+        case 0x1da:
+            return 1; /* read-only: writes ignored */
+        case 0x2b:
+            cpu_msr.p4_ebc_soft_poweron = val & 0x7f;
+            return 1;
+        case 0x88 ... 0x8a:
+        case 0xc1:
+        case 0xc2:
+        case 0x116:
+        case 0x118:
+        case 0x11a:
+        case 0x11b:
+        case 0x11e:
+        case 0x1e0:
+        case 0x410 ... 0x413:
+            return -1;
+        case 0x180 ... 0x18a:
+            cpu_msr.p4_mcg_ext[ECX - 0x180] = val;
+            return 1;
+        case 0x19a: /* on-demand clock modulation: enable 4, duty 3:1 (stored) */
+            cpu_msr.p4_therm[0] = val & 0x1e;
+            return 1;
+        case 0x19b: /* high/low temperature interrupt enables */
+            cpu_msr.p4_therm[1] = val & 0x03;
+            return 1;
+        case 0x19c: /* the log bit (1) is cleared by writing 0 */
+            cpu_msr.p4_therm[2] &= val & 0x02;
+            return 1;
+        case 0x1a0: /* fast strings 0, fopcode 2, TM 3, split-lock disable 4 */
+            cpu_msr.p4_misc_enable = val & 0x1d;
+            return 1;
+        case 0x1db ... 0x1de:
+            cpu_msr.p4_lbr[ECX - 0x1db] = val;
+            return 1;
+        case 0x300 ... 0x3ef:
+            cpu_msr.p4_perf[ECX - 0x300] = val;
+            return 1;
+        case 0x3f0 ... 0x3f2:
+            cpu_msr.p4_pebs[ECX - 0x3f0] = val;
+            return 1;
+        default:
+            return (ECX >= 0x4000) ? -1 : 0;
     }
 }
 
@@ -4167,7 +4419,20 @@ pentium_invalid_rdmsr:
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
         case CPU_PENTIUM3:
+        case CPU_PENTIUM4:
             EAX = EDX = 0;
+            if (cpu_s->cpu_type == CPU_PENTIUM4) {
+                uint64_t p4_val;
+                const int p4_ret = p4_rdmsr(&p4_val);
+
+                if (p4_ret < 0)
+                    goto i686_invalid_rdmsr;
+                if (p4_ret > 0) {
+                    EAX = p4_val & 0xffffffff;
+                    EDX = p4_val >> 32;
+                    break;
+                }
+            }
             /* Per RichardG's probing of a real Deschutes using my RDMSR tool,
                we have discovered that the top 18 bits are filtered out. */
             switch (p6_msr) {
@@ -5077,6 +5342,15 @@ pentium_invalid_wrmsr:
         case CPU_PENTIUM2:
         case CPU_PENTIUM2D:
         case CPU_PENTIUM3:
+        case CPU_PENTIUM4:
+            if (cpu_s->cpu_type == CPU_PENTIUM4) {
+                const int p4_ret = p4_wrmsr(EAX | ((uint64_t) EDX << 32));
+
+                if (p4_ret < 0)
+                    goto i686_invalid_wrmsr;
+                if (p4_ret > 0)
+                    break;
+            }
             /* Per RichardG's probing of a real Deschutes using my RDMSR tool,
                we have discovered that the top 18 bits are filtered out. */
             switch (p6_msr) {

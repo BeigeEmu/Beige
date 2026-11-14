@@ -38,6 +38,7 @@ add_library(sio OBJECT
     sio_pc87306.c
     sio_pc87307.c
     sio_pc87309.c
+    sio_pc87366.c
     sio_w837x7.c
     sio_w83877.c
     sio_w83977.c

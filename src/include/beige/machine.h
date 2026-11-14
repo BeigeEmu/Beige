@@ -215,6 +215,7 @@ enum {
     MACHINE_TYPE_SLOT1_370,
     MACHINE_TYPE_SLOT2,
     MACHINE_TYPE_SOCKET370,
+    MACHINE_TYPE_SOCKET478, /* Beige */
     MACHINE_TYPE_MISC,
     MACHINE_TYPE_MAX
 };
@@ -267,6 +268,7 @@ enum {
     MACHINE_CHIPSET_INTEL_440ZX,
     MACHINE_CHIPSET_INTEL_440GX,
     MACHINE_CHIPSET_INTEL_I815EP,
+    MACHINE_CHIPSET_INTEL_845, /* Beige */
     MACHINE_CHIPSET_OPTI_283,
     MACHINE_CHIPSET_OPTI_291,
     MACHINE_CHIPSET_OPTI_381,
@@ -1720,8 +1722,13 @@ extern int             machine_at_p6bap_init(const machine_t *);
 extern int             machine_at_6via90ap_init(const machine_t *);
 extern int             machine_at_cuv4xls_init(const machine_t *);
 extern int             machine_at_cusl2c_init(const machine_t *);
+extern int             machine_at_p4b_init(const machine_t *);
 extern int             machine_at_j815epda_init(const machine_t *);
 extern int             machine_at_6a815epq_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  m6tsl_device;
+#endif
+extern int             machine_at_m6tsl_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  cairo5_device;
 #endif
