@@ -1151,22 +1151,35 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`_Static_assert` in `codegen_reg.h`): add a new IR register at the end of the enum. c19fcefaf put
   `IREG_pause_count` before them and every compiled x87 access used the next slot (in release 0.3.1; the ArcaOS
   installer's texts came out empty), fixed in 60eb14db4.
-- Recompiler SSE (2026-11-14, Phase 0 of `F:\Claude\Beige\Reports\SSE recompiler plan 2026-11-14.md`; results in
-  `...\SSE recompiler Phase 0 2026-11-14.md`): x86-64 hosts compile MOVUPS/MOVAPS (0F 10/11/28/29) and XORPS
-  (0F 57); every other SSE/SSE2 instruction is still the interpreter's handler. The XMM registers are 128-bit
-  IR registers (`IREG_XMM0-7`, size `IREG_SIZE_DQ`, `REG_DQWORD` in `codegen_reg.c`, `cpu_sse.xmm[]`) in the
-  host XMM registers the x87/MMX code uses, plus two 128-bit temporaries in `cpu_state.pc_sse_temp[]` (no stack
-  slot fits them); `IREG_COUNT` must stay at most 128 (asserted). 128-bit loads/stores: `MEM_DQ` in the x86-64
-  uops, inline when aligned and mapped, else `codegen_mem_load_dq`/`_store_dq` whose C side does the
-  interpreter's SSE_GET128/SSE_PUT128 (two quadwords; a store crossing a page translates both first) through
-  `cpu_state.pc_sse_xfer`. `codegen_ops_sse.c` keeps each handler's check order: SSE_ENTER once per block
-  (`codegen_sse_enter()`, `codegen_sse_entered`, reset where MMX's is and recorded for the loop copies), segment,
-  16-byte alignment #GP(0), limit. ARM64/LoongArch: `codegen_direct_read/write_128` are fatal stubs, nothing
-  allocates a 128-bit register there. `BEIGE_JIT_INTERP_STATS=1` + debug_cmd `jitstats [reset]` counts, by
-  opcode table and opcode, the instructions compiled blocks hand to the interpreter (a global index + call per
-  interpreted instruction, only with the variable). Tests: the P III and P4 test floppies (both passes exact),
-  `Test-Programs\sse-jit\enter-ts.img`/`enter-ud.img` (CR0.TS / CR4.OSFXSR before a compiled MOVAPS in a hot
-  loop) and stress0 (misaligned MOVAPS); scripts in `tools/sse-jit/`.
+- Recompiler SSE (2026-11-14; plan and results in `F:\Claude\Beige\Reports\SSE recompiler plan 2026-11-14.md`,
+  `...\SSE recompiler Phase 0 2026-11-14.md` and `...\SSE recompiler arithmetic 2026-11-14.md`): x86-64 hosts
+  compile, from the plain 0F table (no F3/F2/66 form yet): MOVUPS/MOVAPS (10 11 28 29), ANDPS/ANDNPS/ORPS/XORPS
+  (54-57), MOVMSKPS (50), SQRTPS/ADDPS/MULPS/SUBPS/MINPS/DIVPS/MAXPS (51 58 59 5C-5F), CMPPS (C2), and the
+  MMX-register ones PSHUFW (70), PINSRW (C4), PMOVMSKB (D7), PMINUB/PMAXUB/PAVGB/PAVGW/PMULHUW/PMINSW/PMAXSW/
+  PSADBW (DA DE E0 E3 E4 EA EE F6; not in `recomp_opcodes_0f_no_mmx`); every other SSE/SSE2 instruction is still
+  its interpreter handler, as are RCPPS/RSQRTPS (Beige's approximations are not the host's). The XMM registers are
+  128-bit IR registers (`IREG_XMM0-7`, `IREG_SIZE_DQ`, `REG_DQWORD`, `cpu_sse.xmm[]`) in the host XMM registers
+  the x87/MMX code uses, plus `IREG_temp0_DQ`/`_1_DQ` in `cpu_state.pc_sse_temp[]`; `IREG_COUNT` must stay at
+  most 128 (asserted). 128-bit loads/stores: `MEM_DQ` (inline when aligned and mapped, else
+  `codegen_mem_load_dq`/`_store_dq`, the interpreter's SSE_GET128/SSE_PUT128 through `cpu_state.pc_sse_xfer`).
+  `codegen_ops_sse.c` keeps each handler's check order: SSE_ENTER once per block (`UOP_SSE_ENTER` inline,
+  `codegen_sse_enter()` only when it raises; `codegen_sse_entered`), segment, 16-byte alignment #GP(0), limit.
+  Arithmetic (`UOP_SSE_MATH`) is the host's instruction under the guest's RC/FZ and is built only while every
+  MXCSR exception is masked: blocks are keyed by `CPU_STATUS_SSE_UNMASKED` (bit 7, refreshed in the dispatcher)
+  and the first SSE arithmetic of a block, or after an interpreted 0F instruction, checks MXCSR (`IREG_mxcsr`)
+  and leaves the block if one is unmasked (`codegen_sse_math_class`). The host MXCSR is switched to the guest's
+  at the first SSE arithmetic of a run and back (flags ORed into the guest's, `old_fp_control` loaded) before
+  anything that is not register work (`codegen_mxcsr_before/leave`, from `codegen_ir.c`): reading MXCSR right
+  after loading it costs the host ~300 cycles, which per instruction held Sandra 2001's Multi-Media benchmark at
+  ~30% of real time (97% with the runs). `UOP_TYPE_SIDE_EFFECT` keeps a dead-result SSE_MATH (its flags).
+  `UOP_SSE_INT` does the exact ones. Compiled MMX-register writes, as compiled MMX's, do not set the x87 exponent
+  words (MMX_SETEXP). ARM64/LoongArch: `codegen_direct_read/write_128` are fatal stubs, nothing allocates a
+  128-bit register there. Switches: `BEIGE_JIT_INTERP_STATS=1` + debug_cmd `jitstats [reset]` counts what compiled
+  blocks hand to the interpreter; `BEIGE_SSE_JIT=<mask>` (1 moves/logic, 2 arithmetic, 4 MMX-register ops;
+  default 7). Tests: the P III and P4 test floppies (both passes exact), `Test-Programs\sse-jit\` (`enter-ts`,
+  `enter-ud`: CR0.TS / CR4.OSFXSR; `mxcsr-stress`: MXCSR unmasked under compiled code) and stress0; scripts in
+  `tools/sse-jit/` (`sandra_time.py` times Sandra on `Work-Rigs\sse-jit\w98-p3`). A rig's `.stage-keep-images`
+  needs an image's path as `beige.cfg` has it: Beige rewrites paths as relative ones when it saves.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with

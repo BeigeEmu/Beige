@@ -215,6 +215,10 @@ struct
     [IREG_tempdq0x] = { REG_DQWORD,     &cpu_state.pc_sse_temp[0],          REG_FP,      REG_VOLATILE },
     [IREG_tempdq1x] = { REG_DQWORD,     &cpu_state.pc_sse_temp[1],          REG_FP,      REG_VOLATILE },
 
+ /*Only read: UOP_SSE_MATH ORs its flags into memory, and the masks the
+   reads look at never change in a block*/
+    [IREG_mxcsrx] = { REG_DWORD,        &cpu_state.pc_sse.mxcsr,            REG_INTEGER, REG_PERMANENT},
+
  /*Temporary registers are stored on the stack, and are not guaranteed to
   be preserved across uOPs. They will not be written back if they will
   not be read again. On Windows x64 they sit above the 32 bytes of home
@@ -1297,7 +1301,7 @@ codegen_reg_process_dead_list(ir_data_t *ir)
         uop_t         *uop     = &ir->uops[regv->parent_uop];
 
         /*Barrier uOPs should be preserved*/
-        if (!(uop->type & (UOP_TYPE_BARRIER | UOP_TYPE_ORDER_BARRIER))) {
+        if (!(uop->type & (UOP_TYPE_BARRIER | UOP_TYPE_ORDER_BARRIER | UOP_TYPE_SIDE_EFFECT))) {
             uop->type = UOP_INVALID;
             /*Adjust refcounts on source registers. If these drop to
               zero then those registers can be considered for removal*/

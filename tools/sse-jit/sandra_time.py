@@ -35,7 +35,7 @@ try:
     b.step(2000)
     t = time.time(); b.step(20000); w = time.time() - t
     print("20 emulated s of the benchmark: %.1f s wall (%.0f%% of real time)" % (w, 2000 / w), flush=True)
-    b.step(40000)
+    b.step(int(os.environ.get("SANDRA_TAIL_MS", "40000")))
     b.cmd("screenshot " + shot + ".png")
     with open(os.path.join(rig, "debug_cmd.txt"), "w") as f: f.write("jitstats\n")
     b.step(300)
@@ -52,4 +52,4 @@ finally:
     try: p.wait(15)
     except subprocess.TimeoutExpired:
         print("Beige still running after shutdown: killing", p.pid); p.kill()
-    print("exit", p.returncode)
+    print("exit", p.returncode, flush=True)

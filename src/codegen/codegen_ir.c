@@ -150,6 +150,12 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 
         //                pclog("uOP %i : %08x\n", c, uop->type);
 
+#ifdef CODEGEN_BACKEND_HAS_SSE_MXCSR
+        /*Beige: the host's own MXCSR back before anything that is not SSE
+          arithmetic or plain register work, and before a jump's target*/
+        codegen_mxcsr_before(block, uop);
+#endif
+
         if (uop->type & UOP_TYPE_BARRIER)
             codegen_reg_flush_invalidate(ir, block);
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
@@ -255,6 +261,9 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
         }
     }
 
+#ifdef CODEGEN_BACKEND_HAS_SSE_MXCSR
+    codegen_mxcsr_leave(block);
+#endif
     codegen_reg_flush_invalidate(ir, block);
 
     if (jump_target_at_end != -1) {

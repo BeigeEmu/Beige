@@ -20,6 +20,7 @@
 #    include "codegen_backend_x86-64_ops_sse.h"
 #    include "codegen_backend_x86-64_ops_helpers.h"
 #    include "codegen_ir_defs.h"
+#    include "codegen_ops_sse.h" /*Beige: codegen_sse_enter*/
 
 #    define STACK_ARG0        (0)
 #    define STACK_ARG1        (4)
@@ -174,6 +175,11 @@ codegen_AND(codeblock_t *block, uop_t *uop)
 
     if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a) && REG_IS_Q(src_size_b) && uop->dest_reg_a_real == uop->src_reg_a_real) {
         host_x86_PAND_XREG_XREG(block, dest_reg, src_reg_b);
+    } else if (REG_IS_DQ(dest_size) && REG_IS_DQ(src_size_a) && REG_IS_DQ(src_size_b)) {
+        /*Beige: ANDPS (the swap above keeps src_b out of dest)*/
+        if (dest_reg != src_reg_a)
+            host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
+        host_x86_PAND_XREG_XREG(block, dest_reg, src_reg_b);
     } else if (REG_IS_L(dest_size) && REG_IS_L(src_size_a) && REG_IS_L(src_size_b)) {
         if (dest_reg != src_reg_a)
             host_x86_MOV32_REG_REG(block, dest_reg, src_reg_a);
@@ -225,10 +231,8 @@ codegen_AND_IMM(codeblock_t *block, uop_t *uop)
 static int
 codegen_ANDN(codeblock_t *block, uop_t *uop)
 {
-    int dest_reg = HOST_REG_GET(uop->dest_reg_a_real);
-#if 0
-    int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
-#endif
+    int dest_reg   = HOST_REG_GET(uop->dest_reg_a_real);
+    int src_reg_a  = HOST_REG_GET(uop->src_reg_a_real);
     int src_reg_b  = HOST_REG_GET(uop->src_reg_b_real);
     int dest_size  = IREG_GET_SIZE(uop->dest_reg_a_real);
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
@@ -236,6 +240,15 @@ codegen_ANDN(codeblock_t *block, uop_t *uop)
 
     if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a) && REG_IS_Q(src_size_b) && uop->dest_reg_a_real == uop->src_reg_a_real) {
         host_x86_PANDN_XREG_XREG(block, dest_reg, src_reg_b);
+    } else if (REG_IS_DQ(dest_size) && REG_IS_DQ(src_size_a) && REG_IS_DQ(src_size_b)) {
+        /*Beige: ANDNPS, dest = ~src_a & src_b; with dest == src_b only, in XMM_TEMP*/
+        int work = ((dest_reg == src_reg_b) && (dest_reg != src_reg_a)) ? REG_XMM_TEMP : dest_reg;
+
+        if (work != src_reg_a)
+            host_x86_MOVAPS_XREG_XREG(block, work, src_reg_a);
+        host_x86_PANDN_XREG_XREG(block, work, src_reg_b);
+        if (work != dest_reg)
+            host_x86_MOVAPS_XREG_XREG(block, dest_reg, work);
     }
 #    ifdef RECOMPILER_DEBUG
     else
@@ -1481,6 +1494,32 @@ codegen_FP_ENTER(codeblock_t *block, uop_t *uop)
 
     return 0;
 }
+/*Beige: SSE_ENTER (codegen_ops_sse.c): the C function only when it raises*/
+static int
+codegen_SSE_ENTER(codeblock_t *block, uop_t *uop)
+{
+    uint32_t *branch_offset;
+
+    host_x86_MOV32_REG_ABS(block, REG_ECX, &cr0);
+    host_x86_AND32_REG_IMM(block, REG_ECX, 0xc);
+    host_x86_MOV32_REG_ABS(block, REG_ESI, &cr4);
+    host_x86_AND32_REG_IMM(block, REG_ESI, CR4_OSFXSR);
+    host_x86_XOR32_REG_IMM(block, REG_ESI, CR4_OSFXSR);
+    host_x86_OR32_REG_REG(block, REG_ECX, REG_ESI);
+    branch_offset = host_x86_JZ_long(block);
+    host_x86_MOV32_ABS_IMM(block, &cpu_state.oldpc, uop->imm_data);
+    /*As codegen_FP_ENTER (an order barrier: cycles is in memory)*/
+    if (uop->imm_data2) {
+        host_x86_MOV32_REG_ABS(block, REG_ECX, &cpu_state._cycles);
+        host_x86_ADD32_REG_IMM(block, REG_ECX, uop->imm_data2);
+        host_x86_MOV32_ABS_REG(block, &cpu_state._cycles, REG_ECX);
+    }
+    host_x86_CALL(block, codegen_sse_enter);
+    host_x86_JMP(block, codegen_exit_rout);
+    *branch_offset = (uint32_t) ((uintptr_t) &block_write_data[block_pos] - (uintptr_t) branch_offset) - 4;
+
+    return 0;
+}
 static int
 codegen_MMX_ENTER(codeblock_t *block, uop_t *uop)
 {
@@ -2192,6 +2231,174 @@ codegen_MEM_STORE_DOUBLE(codeblock_t *block, uop_t *uop)
     return 0;
 }
 
+/*Beige: SSE arithmetic under the guest's MXCSR. The first UOP_SSE_MATH of a
+  run loads the host MXCSR with the guest's RC and FZ, every exception masked,
+  DAZ and the flags clear (the Pentium III and the Willamette have no DAZ);
+  it stays so across the register-only uops that follow (codegen_mxcsr_before),
+  and before anything else -- a call, a memory access, a jump or a jump's
+  target, the x87's uops, the block's end -- the flags raised go into the
+  guest's MXCSR and the host's own (old_fp_control, as the x87 code puts it
+  back) is loaded again. Reading MXCSR right after loading it costs the host
+  hundreds of cycles, so once per run, not per instruction. Blocks with this
+  op run only while every guest exception is masked (codegen_sse_math_class):
+  no exception is taken, and the host's IEEE results and flags are the
+  guest's (the test floppies compare them with softfloat's).*/
+static int codegen_mxcsr_guest;
+
+void
+codegen_mxcsr_reset(void)
+{
+    codegen_mxcsr_guest = 0;
+}
+
+void
+codegen_mxcsr_leave(codeblock_t *block)
+{
+    if (!codegen_mxcsr_guest)
+        return;
+    codegen_mxcsr_guest = 0;
+    host_x86_STMXCSR(block, &cpu_state.pc_sse_mx_tmp);
+    host_x86_MOV32_REG_ABS(block, REG_ECX, &cpu_state.pc_sse_mx_tmp);
+    host_x86_AND32_REG_IMM(block, REG_ECX, 0x3f);
+    host_x86_MOV32_REG_ABS(block, REG_ESI, &cpu_state.pc_sse.mxcsr);
+    host_x86_OR32_REG_REG(block, REG_ESI, REG_ECX);
+    host_x86_MOV32_ABS_REG(block, &cpu_state.pc_sse.mxcsr, REG_ESI);
+    host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
+}
+
+static void
+codegen_mxcsr_enter(codeblock_t *block)
+{
+    if (codegen_mxcsr_guest)
+        return;
+    codegen_mxcsr_guest = 1;
+    host_x86_MOV32_REG_ABS(block, REG_ECX, &cpu_state.pc_sse.mxcsr);
+    host_x86_AND32_REG_IMM(block, REG_ECX, 0xe000);
+    host_x86_OR32_REG_IMM(block, REG_ECX, 0x1f80);
+    host_x86_MOV32_ABS_REG(block, &cpu_state.pc_sse_mx_tmp, REG_ECX);
+    host_x86_LDMXCSR(block, &cpu_state.pc_sse_mx_tmp);
+}
+
+/*The uops a run of guest MXCSR may span: SSE's and plain register work,
+  none of which calls out, leaves the block or uses the host's floating
+  point*/
+void
+codegen_mxcsr_before(codeblock_t *block, uop_t *uop)
+{
+    if (!codegen_mxcsr_guest)
+        return;
+    if (((uop->type & UOP_MASK) == UOP_INVALID) && !(uop->type & UOP_TYPE_JUMP_DEST))
+        return;
+    if (!(uop->type & (UOP_TYPE_BARRIER | UOP_TYPE_ORDER_BARRIER | UOP_TYPE_JUMP | UOP_TYPE_JUMP_DEST | UOP_TYPE_PARAMS_POINTER))) {
+        switch (uop->type & UOP_MASK) {
+            case UOP_SSE_MATH & UOP_MASK:
+            case UOP_SSE_INT & UOP_MASK:
+            case UOP_MOV & UOP_MASK:
+            case UOP_MOV_IMM & UOP_MASK:
+            case UOP_MOVZX & UOP_MASK:
+            case UOP_MOVSX & UOP_MASK:
+            case UOP_AND & UOP_MASK:
+            case UOP_ANDN & UOP_MASK:
+            case UOP_OR & UOP_MASK:
+            case UOP_XOR & UOP_MASK:
+            case UOP_ADD & UOP_MASK:
+            case UOP_ADD_IMM & UOP_MASK:
+            case UOP_ADD_LSHIFT & UOP_MASK:
+            case UOP_SUB & UOP_MASK:
+            case UOP_SUB_IMM & UOP_MASK:
+            case UOP_AND_IMM & UOP_MASK:
+            case UOP_OR_IMM & UOP_MASK:
+            case UOP_XOR_IMM & UOP_MASK:
+            case UOP_SHL_IMM & UOP_MASK:
+            case UOP_SHR_IMM & UOP_MASK:
+            case UOP_SAR_IMM & UOP_MASK:
+                return;
+            default:
+                break;
+        }
+    }
+    codegen_mxcsr_leave(block);
+}
+
+static int
+codegen_SSE_MATH(codeblock_t *block, uop_t *uop)
+{
+    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+    int src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
+    int op        = uop->imm_data & 0xff;
+    int work      = dest_reg;
+
+#    ifdef RECOMPILER_DEBUG
+    if (!REG_IS_DQ(IREG_GET_SIZE(uop->dest_reg_a_real)) || !REG_IS_DQ(IREG_GET_SIZE(uop->src_reg_b_real)))
+        fatal("SSE_MATH %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real);
+#    endif
+    codegen_mxcsr_enter(block);
+    if (op == 0x51) /*SQRTPS: src_reg_b alone*/
+        host_x86_SSE_PS_XREG_XREG(block, op, dest_reg, src_reg_b);
+    else {
+        /*dest == src_b (but not src_a): work in XMM_TEMP, src_b stays*/
+        if ((dest_reg == src_reg_b) && (dest_reg != src_reg_a))
+            work = REG_XMM_TEMP;
+        if (work != src_reg_a)
+            host_x86_MOVAPS_XREG_XREG(block, work, src_reg_a);
+        if (op == 0xc2)
+            host_x86_CMPPS_XREG_XREG_IMM(block, work, src_reg_b, (uop->imm_data >> 8) & 7);
+        else
+            host_x86_SSE_PS_XREG_XREG(block, op, work, src_reg_b);
+        if (work != dest_reg)
+            host_x86_MOVAPS_XREG_XREG(block, dest_reg, work);
+    }
+
+    return 0;
+}
+
+/*Beige: SSE's exact operations (UOP_SSE_INT): the host's own instruction,
+  on an XMM register for an MMX value (its low 64 bits; the upper ones are
+  ignored, and the masks take only the bits that belong to it)*/
+static int
+codegen_SSE_INT(codeblock_t *block, uop_t *uop)
+{
+    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    int src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
+    int op        = uop->imm_data & 0xff;
+    int ib        = (uop->imm_data >> 8) & 0xff;
+
+    switch (op) {
+        case 0x70: /*PSHUFW: the low four words as PSHUFLW orders them*/
+            host_x86_PSHUFLW_XREG_XREG_IMM(block, dest_reg, src_reg_b, ib);
+            break;
+        case 0xd7: /*PMOVMSKB r32, mm: the low eight bytes' signs*/
+            host_x86_PMOVMSKB_REG_XREG(block, dest_reg, src_reg_b);
+            host_x86_AND32_REG_IMM(block, dest_reg, 0xff);
+            break;
+        case 0x50: /*MOVMSKPS r32, xmm*/
+            host_x86_MOVMSKPS_REG_XREG(block, dest_reg, src_reg_b);
+            break;
+        case 0xc4: { /*PINSRW mm, r32, imm: word imm & 3*/
+            int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+
+            if (dest_reg != src_reg_a)
+                host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
+            host_x86_PINSRW_XREG_REG_IMM(block, dest_reg, src_reg_b, ib & 3);
+            break;
+        }
+        default: { /*the packed ones, dest = src_a op src_b*/
+            int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+            int work      = ((dest_reg == src_reg_b) && (dest_reg != src_reg_a)) ? REG_XMM_TEMP : dest_reg;
+
+            if (work != src_reg_a)
+                host_x86_MOVAPS_XREG_XREG(block, work, src_reg_a);
+            host_x86_SSE_66_XREG_XREG(block, op, work, src_reg_b);
+            if (work != dest_reg)
+                host_x86_MOVAPS_XREG_XREG(block, dest_reg, work);
+            break;
+        }
+    }
+
+    return 0;
+}
+
 static int
 codegen_MOV(codeblock_t *block, uop_t *uop)
 {
@@ -2467,6 +2674,11 @@ codegen_OR(codeblock_t *block, uop_t *uop)
     }
 
     if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a) && REG_IS_Q(src_size_b) && uop->dest_reg_a_real == uop->src_reg_a_real) {
+        host_x86_POR_XREG_XREG(block, dest_reg, src_reg_b);
+    } else if (REG_IS_DQ(dest_size) && REG_IS_DQ(src_size_a) && REG_IS_DQ(src_size_b)) {
+        /*Beige: ORPS (the swap above keeps src_b out of dest)*/
+        if (dest_reg != src_reg_a)
+            host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
         host_x86_POR_XREG_XREG(block, dest_reg, src_reg_b);
     } else if (REG_IS_L(dest_size) && REG_IS_L(src_size_a) && REG_IS_L(src_size_b)) {
         if (dest_reg != src_reg_a)
@@ -4504,6 +4716,15 @@ const uOpFn uop_handlers[UOP_MAX] = {
     [UOP_PFADD &
         UOP_MASK]
     = codegen_PFADD,
+    [UOP_SSE_MATH &
+        UOP_MASK]
+    = codegen_SSE_MATH,
+    [UOP_SSE_INT &
+        UOP_MASK]
+    = codegen_SSE_INT,
+    [UOP_SSE_ENTER &
+        UOP_MASK]
+    = codegen_SSE_ENTER,
     [UOP_PFCMPEQ &
         UOP_MASK]
     = codegen_PFCMPEQ,

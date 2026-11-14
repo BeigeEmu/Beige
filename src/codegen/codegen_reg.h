@@ -169,6 +169,8 @@ enum {
     IREG_tempdq0x,
     IREG_tempdq1x,
 
+    IREG_mxcsrx, /*Beige: cpu_sse.mxcsr, read for its masks (codegen_sse_math_class)*/
+
     IREG_COUNT,
 
     IREG_INVALID = 255,
@@ -249,6 +251,8 @@ enum {
 
     IREG_temp0_DQ = IREG_tempdq0x + IREG_SIZE_DQ,
     IREG_temp1_DQ = IREG_tempdq1x + IREG_SIZE_DQ,
+
+    IREG_mxcsr = IREG_mxcsrx + IREG_SIZE_L,
 
     IREG_NPXC = IREG_NPXCx + IREG_SIZE_W,
     IREG_NPXS = IREG_NPXSx + IREG_SIZE_W,

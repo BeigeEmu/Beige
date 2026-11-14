@@ -543,6 +543,8 @@ typedef struct {
     cpu_sse_t   pc_sse;            /* cpu_sse */
     XMM_REG     pc_sse_temp[2];    /* the recompiler's 128-bit temporaries (IREG_temp0_DQ, IREG_temp1_DQ) */
     XMM_REG     pc_sse_xfer;       /* a 128-bit access's data on the recompiler's slow path (codegen_mem_*_dq) */
+    uint32_t    pc_sse_mx_save;    /* the host MXCSR around compiled SSE arithmetic (UOP_SSE_MATH) */
+    uint32_t    pc_sse_mx_tmp;     /* the guest's RC/FZ as host MXCSR, then the flags raised */
     msr_t       pc_msr;            /* cpu_msr (was msr) */
     uint32_t    pc_dr[8];          /* cpu_dr (was dr): DR0-DR7 */
     uint32_t    pc_tr_regs[8];     /* _tr: the 386/486 test registers */
@@ -881,6 +883,11 @@ static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
    bails to the interpreter for it (other FPU arith always rounds to
    nearest); such blocks must not be reused once RC changes. */
 #define CPU_STATUS_FPU_RC_NZ (1 << 6)
+/* Beige: some MXCSR exception unmasked. Compiled SSE arithmetic is built
+   only with every one masked (codegen_ops_sse.c); blocks built either way
+   are kept apart by this bit, and each checks MXCSR again at its first SSE
+   arithmetic instruction (codegen_sse_math_class). */
+#define CPU_STATUS_SSE_UNMASKED (1 << 7)
 #define CPU_STATUS_FLAGS 0xff
 
 /*If the cpu_state.flags below are set in cpu_cur_status, they must be set in block->status.
