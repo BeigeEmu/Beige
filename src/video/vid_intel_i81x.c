@@ -333,6 +333,17 @@ i81x_gtt_reload(i81x_t *dev)
         dev->gtt[i] = (dev->pgtbl_ctl & 1) ? i81x_gtt_phys_read(dev, base + (i << 2)) : 0;
 }
 
+/* I81X_WATCH=<graphics address>: log every write that reaches its two bytes. */
+static uint32_t i81x_watch = 0xffffffff;
+static int      i81x_watch_n;
+
+static void
+i81x_watch_hit(const char *who, uint32_t ga, uint32_t len, uint32_t val, uint32_t blt)
+{
+    if ((i81x_watch != 0xffffffff) && (ga <= (i81x_watch + 1)) && ((ga + len) > i81x_watch) && (i81x_watch_n++ < 2000))
+        pclog("i81x watch: %s %08X+%u = %08X at %04X:%08X, 2D #%u\n", who, ga, len, val, CS, cpu_state.pc, blt);
+}
+
 uint8_t *
 i81x_ga_map(void *priv, uint32_t ga, uint32_t *run)
 {
@@ -353,6 +364,7 @@ i81x_ga_writeb(void *priv, uint32_t ga, uint8_t val)
     uint8_t *p = i81x_ga_ptr((i81x_t *) priv, ga);
 
     i81x_3d_dirty(((i81x_t *) priv)->r3d, ga, ga + 1);
+    i81x_watch_hit("wb", ga, 1, val, ((i81x_t *) priv)->blt_count);
     if (p)
         *p = val;
 }
@@ -376,6 +388,7 @@ i81x_ga_writel(void *priv, uint32_t ga, uint32_t val)
     uint8_t *p = i81x_ga_span((i81x_t *) priv, ga, &run);
 
     i81x_3d_dirty(((i81x_t *) priv)->r3d, ga, ga + 4);
+    i81x_watch_hit("wl", ga, 4, val, ((i81x_t *) priv)->blt_count);
     if (run >= 4) {
         if (p)
             *(uint32_t *) p = val;
@@ -423,7 +436,8 @@ i81x_ap_readl(uint32_t addr, void *priv)
     return i81x_ga_readl(dev, ga);
 }
 
-static int i81x_trace; /* I81X_TRACE set: debug logging */
+static int i81x_trace;   /* I81X_TRACE set: debug logging */
+static int i81x_trace2d; /* I81X_TRACE2D set: every 2D instruction */
 static int i81x_ap_dbg;
 static int i81x_3d_seen; /* trace: a 3D instruction has run */
 static int i81x_ap3d_n;
@@ -1199,6 +1213,7 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
                 const uint32_t n = MIN(run, bytes - i);
 
                 i81x_3d_dirty(dev->r3d, ga & (I81X_GA_SIZE - 1), (ga & (I81X_GA_SIZE - 1)) + n);
+                i81x_watch_hit("fill", ga & (I81X_GA_SIZE - 1), n, col, dev->blt_count);
                 if (p) {
                     if (b->bpp == 2) {
                         for (uint32_t k = 0; k < n; k++)
@@ -1353,7 +1368,7 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
     memset(&b, 0, sizeof(b));
     br[0] = h;
     dev->blt_count++;
-    if (i81x_trace && ((dev->blt_count < 400) || ((dev->blt_after_3d > 0) && (dev->blt_after_3d++ < 400))))
+    if ((i81x_trace && ((dev->blt_count < 400) || ((dev->blt_after_3d > 0) && (dev->blt_after_3d++ < 400)))) || i81x_trace2d)
         pclog("i81x: 2D %02X n%d %08X %08X %08X %08X %08X %08X\n", op, n, (n > 1) ? c[1] : 0, (n > 2) ? c[2] : 0,
               (n > 3) ? c[3] : 0, (n > 4) ? c[4] : 0, (n > 5) ? c[5] : 0, (n > 6) ? c[6] : 0);
 
@@ -1571,6 +1586,14 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
             }
             if (b.trans_col == 0)
                 b.trans_col = b.src_bg;
+            /* Right to left, the addresses are of the first byte written:
+               the last byte of the rightmost pixel (PRM 12.3.10, 12.3.13).
+               The pixels start bpp - 1 bytes before it. */
+            if (b.xdir) {
+                b.dst -= b.bpp - 1;
+                if (b.src_kind == 1)
+                    b.src -= b.bpp - 1;
+            }
             break;
 
         default:
@@ -2504,6 +2527,9 @@ i81x_init(const device_t *info)
     dev->svga.packed_chain4  = 1;
 
     i81x_trace      = (getenv("I81X_TRACE") != NULL);
+    i81x_trace2d    = (getenv("I81X_TRACE2D") != NULL);
+    if (getenv("I81X_WATCH"))
+        i81x_watch = strtoul(getenv("I81X_WATCH"), NULL, 16);
     dev->r3d        = i81x_3d_init(dev, device_get_config_int("render_threads"), device_get_config_int("gpu_raster"));
     dev->vram_own   = dev->svga.vram;
     dev->shadow     = (uint8_t *) calloc(1, I81X_GA_SIZE + 0x1000);
