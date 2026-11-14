@@ -470,7 +470,29 @@ via_apollo_host_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, v
 
             dev->pci_conf[0x63] = val;
             smram_disable_all();
-            if (dev->id >= VIA_691)
+            /* The 693A and 694X changed modes 2 and 3 from the 691's
+               (VT82C693A p. 27, VT82C694X rev 1.2 Device 0 Offset 63): 2 is
+               SMM code DRAM, data PCI (an SMM handler running the VGA BIOS,
+               as the CUV4X-LS's at S3 resume), non-SMM PCI; 3 is DRAM for
+               both. */
+            if ((dev->id == VIA_693A) || (dev->id == VIA_694))
+                switch (val & 0x03) {
+                    default:
+                    case 0x00:
+                        apollo_smram_map(dev, 1, 0x000a0000, 0x00020000, 1); /* SMM: Code DRAM, Data DRAM */
+                        apollo_smram_map(dev, 0, 0x000a0000, 0x00020000, 0); /* Non-SMM: Code PCI, Data PCI */
+                        break;
+                    case 0x01:
+                    case 0x03:
+                        apollo_smram_map(dev, 1, 0x000a0000, 0x00020000, 1); /* SMM: Code DRAM, Data DRAM */
+                        apollo_smram_map(dev, 0, 0x000a0000, 0x00020000, 1); /* Non-SMM: Code DRAM, Data DRAM */
+                        break;
+                    case 0x02:
+                        apollo_smram_map(dev, 1, 0x000a0000, 0x00020000, 2); /* SMM: Code DRAM, Data PCI */
+                        apollo_smram_map(dev, 0, 0x000a0000, 0x00020000, 0); /* Non-SMM: Code PCI, Data PCI */
+                        break;
+                }
+            else if (dev->id >= VIA_691)
                 switch (val & 0x03) {
                     default:
                     case 0x00:

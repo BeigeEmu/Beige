@@ -371,6 +371,32 @@ test_via_insmi(void)
     done(dev);
 }
 
+/* The BIOS sleeps from inside its PM1_CNT trap handler; the wake's reset
+   ends that SMI, so INSMI is clear and the first SMI after the wake is not
+   held (the CUV4X-LS relocates SMBASE with it). */
+static void
+test_via_insmi_wake(void)
+{
+    acpi_t *dev = make(&acpi_via_596b_device);
+
+    wr(dev, 0x2a, 0x40); /* SW_SMI_EN */
+    wr(dev, 0x2c, 0x11); /* SMI_EN, SMIIG */
+    wr(dev, 0x2f, 0x01);
+    CHECK(smi_count == 1);
+    wr(dev, 0x28, 0x40); /* the handler: its status, */
+    wr(dev, 0x04, 0x01); /* SCI_EN (an ACPI OS) */
+    wr(dev, 0x05, 0x24); /* then SLP_EN, STR */
+    CHECK(acpi_sleep_state() != 0);
+    CHECK(acpi_wake());
+    acpi_sleep_run(1000);
+    CHECK(acpi_sleep_state() == 0);
+    CHECK(!(rd(dev, 0x2d) & 0x01)); /* INSMI */
+    wr(dev, 0x28, 0x40);
+    wr(dev, 0x2f, 0x02);
+    CHECK(smi_count == 2);
+    done(dev);
+}
+
 /* GP2 and GP3 time out on Global Status bits 12 and 13. */
 static void
 test_via_gp23(void)
@@ -685,6 +711,7 @@ main(void)
     test_via_686();
     test_via_no_alias();
     test_via_reserved_slp_typ();
+    test_via_insmi_wake();
     test_sis5595_ri();
     test_sis5595_gp_timer();
     test_sis5595_smbus();
