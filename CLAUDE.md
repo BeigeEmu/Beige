@@ -1153,7 +1153,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   installer's texts came out empty), fixed in 60eb14db4.
 - Recompiler SSE/SSE2 (2026-11-14; plan and results in `F:\Claude\Beige\Reports\SSE recompiler plan 2026-11-14.md`,
   `...\SSE recompiler Phase 0 2026-11-14.md`, `...\SSE recompiler arithmetic 2026-11-14.md`, `...\SSE recompiler
-  SSE2 2026-11-14.md` and `...\SSE recompiler conversions and the rest 2026-11-14.md`): x86-64 hosts compile all of SSE and SSE2 but the few listed below (`codegen_ops_sse.c`; the F3 0F, F2 0F and
+  SSE2 2026-11-14.md` and `...\SSE recompiler conversions and the rest 2026-11-14.md`, `...\SSE recompiler FXSAVE, SMP and AMD 2026-11-14.md`): x86-64 hosts compile all of SSE and SSE2 but the few listed below (`codegen_ops_sse.c`; the F3 0F, F2 0F and
   66 0F forms through recompiler tables of their own, `recomp_opcodes_0f_f3/_f2/_66`, filled with the SSE entries of
   `recomp_opcodes_0f`/`_no_mmx` by `codegen_sse_tables_init()`): the moves (MOVUPS/APS/UPD/APD/DQU/DQA, MOVSS/SD,
   MOVLPS/HPS/LPD/HPD, MOVHLPS/LHPS, MOVD/MOVQ xmm, MOVNTPS/PD/DQ), logic, UNPCK, SHUFPS/PD, PSHUFD/HW/LW/W, every
@@ -1163,8 +1163,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   1/sqrt(x) under MXCSR 9FC0h -- nearest, FZ, DAZ, nothing raised -- the low 11 bits cleared but in a NaN; needs a
   host with DAZ, checked through FXSAVE's MXCSR_MASK), MOVNTQ/MOVNTI, MASKMOVQ/MASKMOVDQU (a helper doing the
   handler's byte stores), MOVQ2DQ/MOVDQ2Q, PREFETCHh (0F 18), and 0F AE's SFENCE/LFENCE/MFENCE, LDMXCSR (a helper;
-  the block's next SSE arithmetic checks MXCSR again), STMXCSR and CLFLUSH. Still the handlers: FXSAVE/FXRSTOR, and
-  the memory forms of CVTPI2PS/PD and CVT(T)PS2PI/PD2PI (their #MF before the memory operand, MMX transition after
+  the block's next SSE arithmetic checks MXCSR again), STMXCSR and CLFLUSH, FXSAVE/FXRSTOR (the address computed in the block, the handler's body through
+  `dynarec_fxsave_fxrstor()` in `386_dynarec_ops.c`, `decoded` mode skipping its ModR/M fetch; FXRSTOR ends the
+  block). Still the handlers: the memory forms of CVTPI2PS/PD and CVT(T)PS2PI/PD2PI (their #MF before the memory operand, MMX transition after
   it). The x86-64 `UOP_LOAD_FUNC_ARG_0` takes a 32-bit register too (it took only 16-bit ones, dropping others). The
   XMM registers are 128-bit IR registers (`IREG_XMM0-7`, `IREG_SIZE_DQ`, `REG_DQWORD`, `cpu_sse.xmm[]`) in the host XMM registers
   the x87/MMX code uses, plus `IREG_temp0_DQ`/`_1_DQ` in `cpu_state.pc_sse_temp[]`; `IREG_COUNT` must stay at
@@ -1186,8 +1187,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   128-bit register there. Switches: `BEIGE_JIT_INTERP_STATS=1` + debug_cmd `jitstats [reset]` counts what compiled
   blocks hand to the interpreter; `BEIGE_SSE_JIT=<mask>` (1 moves/logic, 2 arithmetic, 4 MMX-register ops;
   default 7). Tests: the P III and P4 test floppies (both passes exact), `Test-Programs\sse-jit\` (`enter-ts`,
-  `enter-ud`: CR0.TS / CR4.OSFXSR; `mxcsr-stress`: MXCSR unmasked under compiled code) and stress0; scripts in
-  `tools/sse-jit/` (`sandra_time.py` times Sandra on `Work-Rigs\sse-jit\w98-p3`, P III, and `w98-p4`, P4B). A rig's `.stage-keep-images`
+  `enter-ud`: CR0.TS / CR4.OSFXSR; `mxcsr-stress`: MXCSR unmasked under compiled code; `fx-stress`: FXSAVE/FXRSTOR
+  round trips and misaligned #GP) and stress0; scripts in
+  `tools/sse-jit/` (`sandra_time.py` times Sandra on `Work-Rigs\sse-jit\w98-p3`, P III, and `w98-p4`, P4B; `sandra_bench.py` on a running
+  rig: `w2k-smp`, two P IIIs under Windows 2000, `w98-k62`, a K6-2 for MMX/3DNow!). A rig's `.stage-keep-images`
   needs an image's path as `beige.cfg` has it: Beige rewrites paths as relative ones when it saves.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly

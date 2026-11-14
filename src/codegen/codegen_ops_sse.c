@@ -1286,11 +1286,15 @@ codegen_sse_clflush(void)
     return 0;
 }
 
-/*0F AE beside FXSAVE and FXRSTOR (/0, /1: still their handler, which must
-  end the block): SFENCE (/7 register; no checks at all on the Pentium III),
-  LFENCE and MFENCE (/5, /6 registers, the Pentium 4) are nothing to do;
-  LDMXCSR (/2) and STMXCSR (/3) m32 after SSE_ENTER; CLFLUSH (/7 memory, the
-  Pentium 4). The rest is the handler's #UD*/
+extern int dynarec_fxsave_fxrstor(uint32_t arg); /*386_dynarec_ops.c*/
+
+/*0F AE: FXSAVE and FXRSTOR (/0, /1 memory: the address computed here, the
+  handler's body -- x87, MMX and SSE state together -- through
+  dynarec_fxsave_fxrstor; FXRSTOR ends the block, as its handler does);
+  SFENCE (/7 register; no checks at all on the Pentium III), LFENCE and
+  MFENCE (/5, /6 registers, the Pentium 4) are nothing to do; LDMXCSR (/2) and
+  STMXCSR (/3) m32 after SSE_ENTER; CLFLUSH (/7 memory, the Pentium 4). The
+  rest is the handler's #UD*/
 static uint32_t
 rop0FAE(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
@@ -1310,6 +1314,28 @@ rop0FAE(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetc
     }
 
     switch (sub) {
+        case 0:
+        case 1:
+            codegen_mark_code_present(block, cs + op_pc, 1);
+            uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
+            seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);
+            uop_MOV_PTR(ir, IREG_ea_seg, (void *) seg);
+            uop_LOAD_FUNC_ARG_IMM(ir, 0, (fetchdat & 0xff) | (op_32 << 8));
+            uop_CALL_FUNC_RESULT(ir, IREG_temp0, dynarec_fxsave_fxrstor);
+            codegen_exit_on_one(ir, IREG_temp0);
+            /*As after an interpreted 0F instruction (codegen.c): nothing the
+              block took as entered or known holds*/
+            codegen_fpu_entered     = 0;
+            codegen_mmx_entered     = 0;
+            codegen_sse_entered     = 0;
+            codegen_fpu_class_dirty = 1;
+            codegen_sse_class_dirty = 1;
+            codegen_fpu_tag_valid   = 0;
+            codegen_fpu_tag_empty   = 0;
+            if (sub == 1) /*TOP, the tags and MMX mode loaded*/
+                CPU_BLOCK_END();
+            return op_pc + 1;
+
         case 2: /*LDMXCSR: the block's next SSE arithmetic checks MXCSR again*/
             sse_enter(ir);
             codegen_mark_code_present(block, cs + op_pc, 1);

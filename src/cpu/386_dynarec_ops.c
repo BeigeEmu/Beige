@@ -124,6 +124,29 @@ dynarec_handover_walk(int a16)
 
 #include "386_ops.h"
 
+/* Beige: FXSAVE/FXRSTOR for the recompiler (codegen_ops_sse.c): the
+   handler's body once the block has put the operand's address in
+   cpu_state.eaaddr and ea_seg. arg: the ModR/M in bits 7:0, the
+   instruction's op32 above (its 0x200 a 32-bit address). 1 when it raised an
+   exception (FP_ENTER's included) */
+int
+dynarec_fxsave_fxrstor(uint32_t arg)
+{
+    const uint32_t op32 = arg >> 8;
+    int            ret;
+
+    rmdat          = arg & 0xff;
+    cpu_mod        = (rmdat >> 6) & 3;
+    cpu_reg        = (rmdat >> 3) & 7;
+    cpu_rm         = rmdat & 7;
+    cpu_state.op32 = op32;
+    if (fpu_softfloat)
+        ret = sf_fx_save_stor_common(rmdat, (op32 & 0x200) ? 32 : 16, 1);
+    else
+        ret = fx_save_stor_common(rmdat, (op32 & 0x200) ? 32 : 16, 1);
+    return ret ? 1 : 0;
+}
+
 /*The handler every dynarec table uses for an opcode this CPU doesn't have,
   so the recompiler can leave those to it instead of compiling them*/
 const OpFn dynarec_op_illegal = ILLEGAL;

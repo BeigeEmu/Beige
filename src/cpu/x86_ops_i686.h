@@ -36,7 +36,7 @@ opSYSEXIT(uint32_t fetchdat)
 }
 
 static int
-sf_fx_save_stor_common(uint32_t fetchdat, int bits)
+sf_fx_save_stor_common(uint32_t fetchdat, int bits, int decoded)
 {
     uint8_t  fxinst = 0;
     uint32_t tag_byte;
@@ -46,7 +46,12 @@ sf_fx_save_stor_common(uint32_t fetchdat, int bits)
     if (CPUID < 0x650)
         return ILLEGAL(fetchdat);
 
-    if (bits == 32) {
+    if (decoded) {
+        /* Beige: from the recompiler (dynarec_fxsave_fxrstor), which put the
+           operand's address in eaaddr and ea_seg and set the ModR/M */
+        eal_r = eal_w = NULL;
+        easeg         = cpu_state.ea_seg->base;
+    } else if (bits == 32) {
         fetch_ea_32(fetchdat);
     } else {
         fetch_ea_16(fetchdat);
@@ -237,7 +242,7 @@ fx_image_sum(uint32_t base)
 }
 
 static int
-fx_save_stor_common(uint32_t fetchdat, int bits)
+fx_save_stor_common(uint32_t fetchdat, int bits, int decoded)
 {
     uint8_t  fxinst     = 0;
     uint16_t twd        = x87_gettag();
@@ -319,7 +324,12 @@ fx_save_stor_common(uint32_t fetchdat, int bits)
     if (!cpu_has_feature(CPU_FEATURE_SSE))
         FP_ENTER();
 
-    if (bits == 32) {
+    if (decoded) {
+        /* Beige: from the recompiler (dynarec_fxsave_fxrstor), which put the
+           operand's address in eaaddr and ea_seg and set the ModR/M */
+        eal_r = eal_w = NULL;
+        easeg         = cpu_state.ea_seg->base;
+    } else if (bits == 32) {
         fetch_ea_32(fetchdat);
     } else {
         fetch_ea_16(fetchdat);
@@ -582,18 +592,18 @@ static int
 opFXSAVESTOR_a16(uint32_t fetchdat)
 {
     if (fpu_softfloat)
-        return sf_fx_save_stor_common(fetchdat, 16);
+        return sf_fx_save_stor_common(fetchdat, 16, 0);
 
-    return fx_save_stor_common(fetchdat, 16);
+    return fx_save_stor_common(fetchdat, 16, 0);
 }
 
 static int
 opFXSAVESTOR_a32(uint32_t fetchdat)
 {
     if (fpu_softfloat)
-        return sf_fx_save_stor_common(fetchdat, 32);
+        return sf_fx_save_stor_common(fetchdat, 32, 0);
 
-    return fx_save_stor_common(fetchdat, 32);
+    return fx_save_stor_common(fetchdat, 32, 0);
 }
 
 static int
