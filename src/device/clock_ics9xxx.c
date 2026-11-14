@@ -90,6 +90,14 @@ typedef struct ics9xxx_t {
     int8_t               addr_register : 4;
     uint8_t              relevant_regs : 7;
     uint8_t              bus_match     : 5;
+    /* Beige: ics9xxx_set_extended(): a stepless part that answers past the
+       model's registers (32 of them, ext_regs beyond max_reg), byte 8 the
+       block read count, byte 9 bit 7 M/N programming on, M and N in bytes
+       11 and 12. */
+    uint8_t              ext;
+    uint8_t              ext_dirty; /* M/N written in this transfer */
+    uint8_t              ext_pos;
+    uint8_t              ext_regs[32];
 } ics9xxx_t;
 
 static const ics9xxx_model_t ics9xxx_models[] = {
@@ -1006,6 +1014,7 @@ ics9xxx_start(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t read), voi
     ics9xxx_log("ICS9xxx: start()\n");
 
     dev->addr_register = -2; /* -2 = command; -1 = SMBus block length; 0+ = registers */
+    dev->ext_pos       = 0;
 
     return 1;
 }
@@ -1016,9 +1025,18 @@ ics9xxx_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
     ics9xxx_t *dev = (ics9xxx_t *) priv;
     uint8_t    ret = 0xff;
 
+    if (dev->ext && (dev->addr_register >= 0)) {
+        const uint8_t idx = dev->ext_pos;
+
+        ret          = (idx <= dev->model->max_reg) ? dev->regs[idx] : dev->ext_regs[idx];
+        dev->ext_pos = (idx + 1) & 0x1f;
+        return ret;
+    }
     if (dev->addr_register < 0) {
-        dev->addr_register = -1;
-        ret                = dev->model->max_reg + 1;
+        dev->addr_register = dev->ext ? 0 : -1;
+        ret                = dev->ext ? dev->ext_regs[8] : (dev->model->max_reg + 1);
+        if (dev->ext)
+            return ret;
     }
 #if 0
     else if ((dev->model_idx == ICS9250_50) && (dev->addr_register == 0))
@@ -1069,6 +1087,38 @@ ics9xxx_set(ics9xxx_t *dev, uint8_t val)
     ics9xxx_log("ICS9xxx: set(%d) = hw=%d bus=%d ram=%d pci=%d\n", val, hw_select, bus, bus * dev->frequencies_ptr[val].ram_mult, pci);
 }
 
+/* Beige: the stepless clock, M/N programming on (byte 9 bit 7): 14.318 MHz x
+   (N + 4) / (M + 2), N byte 12, M byte 11 bits 6:0. The part on the CUV4X-LS
+   is not identified; this is the reading that gives the three settings its
+   BIOS was seen to write (66.8, 100.2 and 132.95 MHz for 400, 600 and 800 MHz
+   at 6x) within 0.3%. */
+static void
+ics9xxx_ext_set(ics9xxx_t *dev)
+{
+    uint16_t bus;
+
+    if (!(dev->ext_regs[9] & 0x80))
+        return;
+    bus = (uint16_t) (1431.818 * (dev->ext_regs[12] + 4) / ((dev->ext_regs[11] & 0x7f) + 2));
+    if (bus != dev->cur_bus) {
+        dev->cur_bus = bus;
+        if (dev->bus_hook)
+            dev->bus_hook((uint32_t) bus * 10000);
+    }
+}
+
+/* Beige: the end of a transfer: a stepless part takes its new M/N whole. */
+static void
+ics9xxx_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    ics9xxx_t *dev = (ics9xxx_t *) priv;
+
+    if (dev->ext_dirty) {
+        dev->ext_dirty = 0;
+        ics9xxx_ext_set(dev);
+    }
+}
+
 static uint8_t
 ics9xxx_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
 {
@@ -1081,6 +1131,15 @@ ics9xxx_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
         ics9xxx_log("ICS9xxx: write(%x, %02X)\n", dev->addr_register, data);
 #endif
 
+    if (dev->ext && (dev->addr_register >= 0) && (dev->ext_pos > dev->model->max_reg)) {
+        const uint8_t idx = dev->ext_pos;
+
+        dev->ext_regs[idx] = data;
+        dev->ext_pos       = (idx + 1) & 0x1f;
+        if ((idx == 9) || (idx == 11) || (idx == 12))
+            dev->ext_dirty = 1; /* taken at the end of the transfer */
+        return 1;
+    }
     if (dev->addr_register >= 0) {
         /* Preserve fixed bits. */
 #ifdef ENABLE_ICS9xxx_DETECT
@@ -1156,6 +1215,12 @@ ics9xxx_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
         }
     }
 
+    if (dev->ext && (dev->addr_register >= 0)) {
+        /* Past the command and count: on through the 32 registers. */
+        dev->ext_pos++;
+        dev->addr_register = (dev->ext_pos <= dev->model->max_reg) ? dev->ext_pos : 0;
+        return 1;
+    }
     if (dev->addr_register >= dev->model->max_reg)
         dev->addr_register = 0; /* roll-over */
     else
@@ -1262,7 +1327,7 @@ ics9xxx_init(const device_t *info)
         }
     }
 
-    i2c_sethandler(i2c_smbus, 0x69, 1, ics9xxx_start, ics9xxx_read, ics9xxx_write, NULL, dev);
+    i2c_sethandler(i2c_smbus, 0x69, 1, ics9xxx_start, ics9xxx_read, ics9xxx_write, ics9xxx_stop, dev);
 
     return dev;
 }
@@ -1277,6 +1342,59 @@ ics9xxx_set_bus_hook(void *priv, void (*hook)(uint32_t hz))
         dev->bus_hook = hook;
 }
 
+/* Beige: answer past the model's registers as a stepless part (see ext). */
+void
+ics9xxx_set_extended(void *priv)
+{
+    ics9xxx_t *dev = (ics9xxx_t *) priv;
+
+    if (dev) {
+        dev->ext         = 1;
+        dev->ext_regs[8] = dev->model->max_reg + 1;
+    }
+}
+
+/* Beige: the FS pins as latched now (the strapped bits, bus_match). */
+uint8_t
+ics9xxx_get_fs_pins(void *priv)
+{
+    const ics9xxx_t *dev = (ics9xxx_t *) priv;
+
+    return dev ? dev->bus_match : 0;
+}
+
+/* Beige: new levels on the FS pins, latched as at a power-on (the ASUS
+   JumperFree boards drive them through the AS99127F and latch them at each
+   reset): the readback bits follow, which their boot blocks check (the
+   P3B-F's at F000:C310). The clock itself is left as it is: those BIOSes set
+   the chosen frequency over the SMBus, and the pins carry the board's safe
+   boot setting, whose code the modelled part's table would read as another
+   frequency (the real parts on these boards are not identified). */
+void
+ics9xxx_set_fs_pins(void *priv, uint8_t fs)
+{
+    ics9xxx_t *dev = (ics9xxx_t *) priv;
+
+    if (!dev || !dev->frequencies_ptr)
+        return;
+
+    dev->bus_match = fs & 0x1f;
+    for (uint8_t i = 0; i < sizeof(dev->model->fs_regs) / sizeof(dev->model->fs_regs[0]); i++) {
+        if (dev->model->fs_regs[i].normal_reg < 7) {
+            if (dev->bus_match & (1 << i))
+                dev->regs[dev->model->fs_regs[i].normal_reg] |= 1 << dev->model->fs_regs[i].normal_bit;
+            else
+                dev->regs[dev->model->fs_regs[i].normal_reg] &= ~(1 << dev->model->fs_regs[i].normal_bit);
+        }
+        if (dev->model->fs_regs[i].inv_reg < 7) {
+            if (dev->bus_match & (1 << i))
+                dev->regs[dev->model->fs_regs[i].inv_reg] &= ~(1 << dev->model->fs_regs[i].inv_bit);
+            else
+                dev->regs[dev->model->fs_regs[i].inv_reg] |= 1 << dev->model->fs_regs[i].inv_bit;
+        }
+    }
+}
+
 static void
 ics9xxx_close(void *priv)
 {
@@ -1284,7 +1402,7 @@ ics9xxx_close(void *priv)
 
     ics9xxx_log("ICS9xxx: close()\n");
 
-    i2c_removehandler(i2c_smbus, 0x69, 1, ics9xxx_start, ics9xxx_read, ics9xxx_write, NULL, dev);
+    i2c_removehandler(i2c_smbus, 0x69, 1, ics9xxx_start, ics9xxx_read, ics9xxx_write, ics9xxx_stop, dev);
 
     free(dev->dyn_device);
     free(dev);

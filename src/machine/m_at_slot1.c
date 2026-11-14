@@ -1974,10 +1974,11 @@ machine_at_p3bf_init(const machine_t *model)
     device_add(&i440bx_device);
     device_add(&piix4e_device);
     device_add_params(&w83977_device, (void *) (W83977EF | W83977_AMI | W83977_NO_NVR));
-    device_add(ics9xxx_get(ICS9250_08));
+    void *clock = device_add(ics9xxx_get(ICS9250_08));
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 256);
-    device_add(&as99127f_device);                    /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
+    /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
+    machine_asus_jen(device_add(&as99127f_device), clock, ASUS_JEN_FS_PINS);
     hwm_values.voltages[4] = hwm_values.voltages[5]; /* +12V reading not in line with other boards; appears to be close to the -12V reading */
 
     return ret;
@@ -3560,7 +3561,7 @@ machine_at_p3v4x_init(const machine_t *model)
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 1024);
     /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
-    machine_asus_jen(device_add(&as99127f_device), clock);
+    machine_asus_jen(device_add(&as99127f_device), clock, ASUS_JEN_BUS);
 
     return ret;
 }

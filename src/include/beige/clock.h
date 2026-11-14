@@ -58,5 +58,8 @@ extern device_t *ics9xxx_get(uint8_t model);
 extern const device_t ics950227_device;
 extern void           ics950227_set_bus_hook(void *priv, void (*hook)(double hz));
 extern void      ics9xxx_set_bus_hook(void *priv, void (*hook)(uint32_t hz));
+extern uint8_t   ics9xxx_get_fs_pins(void *priv);
+extern void      ics9xxx_set_fs_pins(void *priv, uint8_t fs);
+extern void      ics9xxx_set_extended(void *priv);
 
 #endif /*EMU_CLOCK_H*/

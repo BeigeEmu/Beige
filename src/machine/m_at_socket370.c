@@ -182,10 +182,11 @@ machine_at_cubx_init(const machine_t *model)
     device_add(&piix4e_device);
     device_add_params(&w83977_device, (void *) (W83977EF | W83977_AMI | W83977_NO_NVR));
     device_add(machine_get_ide_device(machine));
-    device_add(ics9xxx_get(ICS9250_08));
+    void *clock = device_add(ics9xxx_get(ICS9250_08));
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 256);
-    device_add(&as99127f_device); /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
+    /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
+    machine_asus_jen(device_add(&as99127f_device), clock, ASUS_JEN_FS_PINS);
 
     return ret;
 }
@@ -864,6 +865,9 @@ machine_at_cuv4xls_init(const machine_t *model)
     device_add(&via_apro133a_device);
     device_add(&via_vt82c686b_device);
     void *clock = device_add(ics9xxx_get(ICS9250_18));
+    /* Its BIOS sets the clock's byte count to 21 and programs it stepless, M/N
+       past the ICS9250-18's six registers: a bigger part, not identified. */
+    ics9xxx_set_extended(clock);
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 1024);
     /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU. The BIOS checks
@@ -871,7 +875,7 @@ machine_at_cuv4xls_init(const machine_t *model)
        the VID it stopped every POST at "Hardware Monitor found an error". */
     void *hwm = device_add(&as99127f_device);
     lm78_set_cpu_vid(hwm);
-    machine_asus_jen(hwm, clock);
+    machine_asus_jen(hwm, clock, ASUS_JEN_BUS);
 
     if (sound_card_current[0] == SOUND_INTERNAL)
         device_add(machine_get_snd_device(machine));
@@ -1259,14 +1263,35 @@ asus_jen_bus(uint32_t hz)
     cpu_bus_switch((double) hz);
 }
 
+static void
+asus_jen_fs(void *priv, uint8_t fs)
+{
+    ics9xxx_set_fs_pins(priv, fs);
+}
+
+/* JumperFree, by board:
+   - ASUS_JEN_BUS: the BIOS sets the chosen frequency over the SMBus (the
+     P3V4X, CUV4X-LS, CUV4X-D, CUSL2-C) and the processor follows it;
+   - ASUS_JEN_FS_PINS: the 440BX boards also drive the clock's FS pins from
+     the AS99127F's 88h counter (F000:B54C on the P3B-F pulses 80h bit 0 until
+     88h matches, resets, and reads the pins back from the clock's bytes 4-5,
+     resetting through CF9h until they agree), latched at each reset from the
+     configured bus's pins on. Their clock parts are not identified: the
+     ICS9250-08's table reads their settings as other frequencies (103 and
+     120 MHz for their 66 MHz), so their processor stays at its configured
+     speed. */
 void
-machine_asus_jen(void *hwm, void *clock)
+machine_asus_jen(void *hwm, void *clock, int flags)
 {
     const int jumperfree = machine_get_config_int("jumperfree");
 
     lm78_as99127f_set_gpi(hwm, jumperfree ? 0x00 : 0x01);
-    if (jumperfree && clock)
+    if (!jumperfree || !clock)
+        return;
+    if (flags & ASUS_JEN_BUS)
         ics9xxx_set_bus_hook(clock, asus_jen_bus);
+    if (flags & ASUS_JEN_FS_PINS)
+        lm78_as99127f_set_fs_hook(hwm, ics9xxx_get_fs_pins(clock), asus_jen_fs, clock);
 }
 
 static const device_config_t asus_jen_config[] = {
@@ -1298,6 +1323,34 @@ const device_t cusl2c_device = {
 const device_t cuv4xls_device = {
     .name          = "ASUS CUV4X-LS",
     .internal_name = "cuv4xls_device",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = asus_jen_config
+};
+
+const device_t cubx_device = {
+    .name          = "ASUS CUBX",
+    .internal_name = "cubx_device",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = asus_jen_config
+};
+
+const device_t p3bf_device = {
+    .name          = "ASUS P3B-F",
+    .internal_name = "p3bf_device",
     .flags         = 0,
     .local         = 0,
     .init          = NULL,
@@ -1428,7 +1481,7 @@ machine_at_p4b_init(const machine_t *model)
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
     void *hwm = device_add(&as99127f_device);
     lm78_set_cpu_vid(hwm);
-    machine_asus_jen(hwm, NULL);
+    machine_asus_jen(hwm, NULL, 0);
     /* The CK-408 clock synthesizer at SMBus 69h: the BIOS reads it, sets its
        byte count to 23 and writes all its bytes back at every POST; in
        JumperFree mode it programs the CPU clock (M/N), which the processor
@@ -1474,7 +1527,7 @@ machine_at_cusl2c_init(const machine_t *model)
        reports a hardware monitor error unless Vcore matches the VID. */
     void *hwm = device_add(&as99127f_device);
     lm78_set_cpu_vid(hwm);
-    machine_asus_jen(hwm, ich2_clock);
+    machine_asus_jen(hwm, ich2_clock, ASUS_JEN_BUS);
 
     if (sound_card_current[0] == SOUND_INTERNAL)
         device_add(machine_get_snd_device(machine));
@@ -2223,7 +2276,7 @@ machine_at_cuv4xd_init(const machine_t *model)
        with in1 at 0 V): both cores at the CPU's voltage, the VID from it. */
     void *hwm = device_add(&as99127f_device);
     lm78_set_cpu_vid(hwm);
-    machine_asus_jen(hwm, clock);
+    machine_asus_jen(hwm, clock, ASUS_JEN_BUS);
     hwm_values.voltages[1] = hwm_get_vcore();
 
     return ret;

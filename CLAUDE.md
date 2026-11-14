@@ -1428,14 +1428,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (`asus_postled.c`, part unidentified): registers 02h/01h get the high and low digits as 7-segment
     patterns, shown in the status bar ("POST LED: 41") unless a POST card is fitted; the CUSL2-C, CUV4X-LS and
     CUV4X-D BIOSes drive it too (only the P4B has it). The same JumperFree scheme (84h JEN, 82h latch, CLKRST)
-    is in every ASUS AS99127F board's boot block: `machine_asus_jen()` and the "JumperFree mode (JEN)"
-    setting (`asus_jen_config`, off by default) on the P3V4X, CUV4X-LS, CUSL2-C and CUV4X-D, whose ICS9xxx
-    bus hook then drives `cpu_bus_switch()`. The P3V4X and CUV4X-D apply the speed chosen; the CUV4X-LS
-    and CUSL2-C come out at 100.7/100.3 MHz for their 400 MHz (66 MHz) setting, so their real clock parts
-    probably differ from the ICS9250-18/-08 modelled. The P3B-F and CUBX (440BX) loop at POST C1h in
-    JumperFree mode: their boot blocks read the frequency back from the clock's FS-pin readback bits (bytes
-    4/5) after setting the pins through the AS99127F and resetting through CF9h (P3B-F F000:C310), wiring
-    Beige does not have; they keep no setting. `lm75_i2c_write()`
+    is in every ASUS AS99127F board's boot block. `machine_asus_jen(hwm, clock, flags)` and the "JumperFree mode
+    (JEN)" setting (`asus_jen_config`, off by default) give it to the P3B-F, CUBX, P3V4X, CUV4X-LS, CUSL2-C and
+    CUV4X-D. ASUS_JEN_BUS: the processor follows the ICS9xxx clock the BIOS programs over the SMBus (P3V4X,
+    CUV4X-D, CUV4X-LS apply the speed chosen; the CUSL2-C does not program its clock there and stays at its
+    configured bus). The CUV4X-LS's BIOS sets byte 8 (count) to 21 and programs M/N past the ICS9250-18's six
+    registers: `ics9xxx_set_extended()` (32 registers, byte 9 bit 7 M/NEN, CPU clock 14.318 MHz x (N+4)/(M+2)
+    with N byte 12, M byte 11 bits 6:0, fitted to its three settings within 0.3%; taken at the transfer's
+    end, `ics9xxx_stop()`); the part is not identified. ASUS_JEN_FS_PINS (P3B-F, CUBX): the AS99127F's 88h is
+    a counter stepped by rising edges of 80h bit 0 (89h likewise by 87h bit 0, read back rotated), kept
+    through resets and latched into the clock's FS pins at each reset (`lm78_as99127f_set_fs_hook()`,
+    `ics9xxx_set_fs_pins()`, readback bits only): their boot blocks (P3B-F F000:B54C, F000:C310) set the
+    pins that way and loop through CF9h until the clock's bytes 4-5 read them back. Their clock parts are not
+    identified (the ICS9250-08's table reads their 66 MHz setting as 103/120 MHz), so their processor keeps
+    its configured speed. `lm75_i2c_write()`
     took an 80h+ pointer with bit 2 set (84h) only when the *old* pointer was 80h+ already, so the first read
     of 84h after a reset was the temperature; it now checks the new pointer (the eight AS99127F boards POST
     the same, cold and after Ctrl+Alt+Del).

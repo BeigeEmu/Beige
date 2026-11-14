@@ -894,6 +894,8 @@ extern const device_t  p4b_device;
 extern const device_t  cusl2c_device;
 extern const device_t  cuv4xls_device;
 extern const device_t  p3v4x_device;
+extern const device_t  cubx_device;
+extern const device_t  p3bf_device;
 #endif
 extern int             machine_at_win471_init(const machine_t *);
 extern int             machine_at_win471t_init(const machine_t *);
@@ -1725,7 +1727,9 @@ extern int             machine_at_p6bap_init(const machine_t *);
 /* VIA Apollo Pro 133A */
 extern int             machine_at_6via90ap_init(const machine_t *);
 extern int             machine_at_cuv4xls_init(const machine_t *);
-extern void            machine_asus_jen(void *hwm, void *clock);
+#define ASUS_JEN_BUS     1 /* the processor follows the clock (cpu_bus_switch()) */
+#define ASUS_JEN_FS_PINS 2 /* the AS99127F drives the clock's FS pins */
+extern void            machine_asus_jen(void *hwm, void *clock, int flags);
 extern int             machine_at_cusl2c_init(const machine_t *);
 extern int             machine_at_p4b_init(const machine_t *);
 extern int             machine_at_j815epda_init(const machine_t *);
