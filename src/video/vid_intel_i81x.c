@@ -2490,7 +2490,7 @@ i81x_init(const device_t *info)
     dev->svga.packed_chain4  = 1;
 
     i81x_trace      = (getenv("I81X_TRACE") != NULL);
-    dev->r3d        = i81x_3d_init(dev);
+    dev->r3d        = i81x_3d_init(dev, device_get_config_int("render_threads"));
     dev->vram_own   = dev->svga.vram;
     dev->shadow     = (uint8_t *) calloc(1, I81X_GA_SIZE + 0x1000);
     dev->shadow_chg = (uint8_t *) calloc(1, (I81X_GA_SIZE >> 12) + 2);
@@ -2565,6 +2565,29 @@ i81x_force_redraw(void *priv)
     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 }
 
+static const device_config_t i81x_config[] = {
+    {
+        .name           = "render_threads",
+        .description    = "Render threads",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1", .value = 1 },
+            { .description = "2", .value = 2 },
+            { .description = "3", .value = 3 },
+            { .description = "4", .value = 4 },
+            { .description = "6", .value = 6 },
+            { .description = "8", .value = 8 },
+            { .description = "" }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
 const device_t i815_gfx_device = {
     .name          = "Intel 82815 Graphics (Onboard)",
     .internal_name = "i815_gfx",
@@ -2576,7 +2599,7 @@ const device_t i815_gfx_device = {
     .available     = NULL,
     .speed_changed = i81x_speed_changed,
     .force_redraw  = i81x_force_redraw,
-    .config        = NULL
+    .config        = i81x_config
 };
 
 const device_t i810_gfx_device = {
@@ -2590,7 +2613,7 @@ const device_t i810_gfx_device = {
     .available     = NULL,
     .speed_changed = i81x_speed_changed,
     .force_redraw  = i81x_force_redraw,
-    .config        = NULL
+    .config        = i81x_config
 };
 
 const device_t i810e_gfx_device = {
@@ -2604,5 +2627,5 @@ const device_t i810e_gfx_device = {
     .available     = NULL,
     .speed_changed = i81x_speed_changed,
     .force_redraw  = i81x_force_redraw,
-    .config        = NULL
+    .config        = i81x_config
 };

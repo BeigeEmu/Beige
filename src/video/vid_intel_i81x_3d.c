@@ -22,6 +22,7 @@
 #include <string.h>
 #include <time.h>
 #include <beige/beige.h>
+#include <beige/thread.h>
 #include <beige/vid_i81x.h>
 
 #define I3D_MAX_VTX 0x4000
@@ -29,6 +30,7 @@
 #define I3D_TRIS    16384
 #define I3D_SPANS   262144
 #define I3D_RANGES  64
+#define I3D_WORKERS 8
 
 typedef struct i3d_vtx_t {
     float    x, y, z, zbias, rhw;
@@ -104,6 +106,16 @@ typedef struct i3d_ctx_t {
 struct i3d_raster_t;
 struct i3d_tri_t;
 struct i3d_span_t;
+struct i81x_3d_t;
+
+typedef struct i3d_worker_t {
+    struct i81x_3d_t *r;
+    int               id;
+    thread_t         *thread;
+    event_t          *wake; /* a batch to shade, or closing */
+    event_t          *done; /* its rows are shaded */
+    i3d_ctx_t         ctx;
+} i3d_worker_t;
 
 typedef struct i81x_3d_t {
     void *gfx; /* the device, for graphics address access */
@@ -123,15 +135,32 @@ typedef struct i81x_3d_t {
     struct i3d_span_t   *spans;
     int                  nds, ntris, nspans;
     int                  cur_ds, ds_dirty;
-    uint32_t             rng_lo[I3D_RANGES], rng_hi[I3D_RANGES];
+    uint32_t             rng_lo[I3D_RANGES], rng_hi[I3D_RANGES]; /* drawn into or sampled */
     int                  nrng;
+    uint32_t             wr_lo[I3D_RANGES], wr_hi[I3D_RANGES]; /* drawn into */
+    int                  nwr;
+    int                  serial; /* rows alias: one thread, in order */
+    int                  lay_set;
+    uint32_t             lay_c, lay_cp, lay_z, lay_zp; /* the batch's colour and depth layout */
+
+    /* Render threads (the "Render threads" option): worker i shades the
+       rows y mod n == i; the submitting thread takes row set 0. */
+    int          nthreads;
+    int          run;
+    i3d_worker_t workers[I3D_WORKERS];
+
+    /* I81X_3D_VERIFY=1: every parallel flush shaded again serially from a
+       snapshot of its ranges, and the bytes compared. */
+    int      verify;
+    uint32_t v_flushes, v_bad;
 
     i3d_ctx_t ctx; /* the submitting thread's */
 
     int trace;   /* I81X_TRACE: log the first instructions */
     int st_prim; /* per render target, traced (pixels: the contexts) */
     int frame_no, trace_frame;
-    double st_ns;                             /* host time in the engine, traced */                /* I81X_TRACE_FRAME: log that frame's primitives (and 2 more) */
+    double st_ns;                             /* host time in the engine, traced */
+    double st_shade_ns;                       /* of which shading */                /* I81X_TRACE_FRAME: log that frame's primitives (and 2 more) */
     int trace_n;
     int trace_tri;
 } i81x_3d_t;
@@ -1692,54 +1721,192 @@ typedef struct i3d_span_t {
     uint16_t tri;
 } i3d_span_t;
 
-/* A byte range the batch draws into or samples, kept for i81x_3d_touch. */
+/* A byte range [lo, hi) into a list, merged with those it meets. */
 static void
-i3d_range(i81x_3d_t *r, uint32_t lo, uint32_t hi)
+i3d_range_add(uint32_t *rl, uint32_t *rh, int *n, uint32_t lo, uint32_t hi)
 {
     if (hi <= lo)
         return;
-    for (int i = 0; i < r->nrng; i++) {
-        if ((lo <= r->rng_hi[i]) && (hi >= r->rng_lo[i])) {
-            r->rng_lo[i] = MIN(r->rng_lo[i], lo);
-            r->rng_hi[i] = MAX(r->rng_hi[i], hi);
+    for (int i = 0; i < *n; i++) {
+        if ((lo <= rh[i]) && (hi >= rl[i])) {
+            rl[i] = MIN(rl[i], lo);
+            rh[i] = MAX(rh[i], hi);
             return;
         }
     }
-    if (r->nrng < I3D_RANGES) {
-        r->rng_lo[r->nrng] = lo;
-        r->rng_hi[r->nrng] = hi;
-        r->nrng++;
+    if (*n < I3D_RANGES) {
+        rl[*n] = lo;
+        rh[*n] = hi;
+        (*n)++;
     } else {
         /* Out of entries: the last one grows over the gap. */
-        r->rng_lo[I3D_RANGES - 1] = MIN(r->rng_lo[I3D_RANGES - 1], lo);
-        r->rng_hi[I3D_RANGES - 1] = MAX(r->rng_hi[I3D_RANGES - 1], hi);
+        rl[I3D_RANGES - 1] = MIN(rl[I3D_RANGES - 1], lo);
+        rh[I3D_RANGES - 1] = MAX(rh[I3D_RANGES - 1], hi);
     }
+}
+
+static int
+i3d_range_meets(const uint32_t *rl, const uint32_t *rh, int n, uint32_t lo, uint32_t hi)
+{
+    for (int i = 0; i < n; i++) {
+        if ((lo < rh[i]) && (hi > rl[i]))
+            return 1;
+    }
+    return 0;
+}
+
+/* A byte range the batch draws into (wr) or only samples, kept for
+   i81x_3d_touch and the render threads' rules. */
+static void
+i3d_range(i81x_3d_t *r, uint32_t lo, uint32_t hi, int wr)
+{
+    i3d_range_add(r->rng_lo, r->rng_hi, &r->nrng, lo, hi);
+    if (wr)
+        i3d_range_add(r->wr_lo, r->wr_hi, &r->nwr, lo, hi);
+}
+
+/* The spans of row set id of n (n 1: all), in submission order. */
+static void
+i3d_shade(i81x_3d_t *r, i3d_ctx_t *ctx, int id, int n)
+{
+    i3d_tlb_flush(ctx);
+    for (int i = 0; i < r->nspans; i++) {
+        const i3d_span_t   *sp = &r->spans[i];
+        const i3d_tri_t    *t;
+        const i3d_raster_t *rs;
+        float               dy;
+
+        if ((n > 1) && (((unsigned) sp->y % (unsigned) n) != (unsigned) id))
+            continue;
+        t  = &r->tris[sp->tri];
+        rs = &r->ds[t->ds];
+        dy = (float) sp->y + 0.5f - t->y0;
+        for (int px = sp->x0; px < sp->x1; px++)
+            i3d_pixel(ctx, rs, px, sp->y, t->c, t->dx, t->dy, (float) px + 0.5f - t->x0, dy);
+    }
+}
+
+static void
+i3d_worker(void *priv)
+{
+    i3d_worker_t *w = (i3d_worker_t *) priv;
+    i81x_3d_t    *r = w->r;
+
+    for (;;) {
+        thread_wait_event(w->wake, -1);
+        thread_reset_event(w->wake);
+        if (!r->run)
+            break;
+        i3d_shade(r, &w->ctx, w->id, r->nthreads);
+        thread_set_event(w->done);
+    }
+}
+
+/* The bytes of the batch's ranges, to (out 1) or from a buffer. */
+static size_t
+i3d_ranges_copy(i81x_3d_t *r, uint8_t *buf, int out)
+{
+    size_t o = 0;
+
+    for (int i = 0; i < r->nrng; i++) {
+        uint32_t ga = r->rng_lo[i];
+
+        while (ga < r->rng_hi[i]) {
+            uint32_t run;
+            uint8_t *p = i81x_ga_map(r->gfx, ga, &run);
+            uint32_t n = MIN(run, r->rng_hi[i] - ga);
+
+            if (buf && p) {
+                if (out)
+                    memcpy(buf + o, p, n);
+                else
+                    memcpy(p, buf + o, n);
+            }
+            o += n;
+            ga += n;
+        }
+    }
+    return o;
+}
+
+/* Shade on the render threads; with verify, again serially, compared. */
+static void
+i3d_shade_parallel(i81x_3d_t *r)
+{
+    uint8_t *snap = NULL, *par = NULL;
+    size_t   len  = 0;
+
+    if (r->verify) {
+        len  = i3d_ranges_copy(r, NULL, 1);
+        snap = (uint8_t *) malloc(len);
+        par  = (uint8_t *) malloc(len);
+        if (snap && par)
+            i3d_ranges_copy(r, snap, 1);
+    }
+    for (int i = 1; i < r->nthreads; i++) {
+        r->workers[i].ctx.st_pix = r->workers[i].ctx.st_wr = r->workers[i].ctx.st_zf = r->workers[i].ctx.st_af = 0;
+        thread_set_event(r->workers[i].wake);
+    }
+    i3d_shade(r, &r->ctx, 0, r->nthreads);
+    for (int i = 1; i < r->nthreads; i++) {
+        thread_wait_event(r->workers[i].done, -1);
+        thread_reset_event(r->workers[i].done);
+        r->ctx.st_pix += r->workers[i].ctx.st_pix;
+        r->ctx.st_wr += r->workers[i].ctx.st_wr;
+        r->ctx.st_zf += r->workers[i].ctx.st_zf;
+        r->ctx.st_af += r->workers[i].ctx.st_af;
+    }
+    if (snap && par) {
+        i3d_ctx_t vc;
+        size_t    bad = 0, first = 0;
+
+        i3d_ranges_copy(r, par, 1);
+        i3d_ranges_copy(r, snap, 0);
+        memset(&vc, 0, sizeof(vc));
+        vc.gfx = r->gfx;
+        i3d_shade(r, &vc, 0, 1);
+        i3d_ranges_copy(r, snap, 1); /* the serial result */
+        for (size_t i = 0; i < len; i++) {
+            if (snap[i] != par[i]) {
+                if (!bad)
+                    first = i;
+                bad++;
+            }
+        }
+        r->v_flushes++;
+        if (bad) {
+            r->v_bad++;
+            pclog("i81x 3D verify: flush %u: %u of %u bytes differ (first at range offset %u), %d spans; serial kept\n",
+                  r->v_flushes, (unsigned) bad, (unsigned) len, (unsigned) first, r->nspans);
+        } else if (!(r->v_flushes % 500))
+            pclog("i81x 3D verify: %u flushes compared, %u differed\n", r->v_flushes, r->v_bad);
+    }
+    free(snap);
+    free(par);
 }
 
 static void
 i3d_flush(i81x_3d_t *r)
 {
     if (!r->nspans) {
-        r->nds = r->ntris = r->nrng = 0;
+        r->nds = r->ntris = r->nrng = r->nwr = 0;
+        r->serial = r->lay_set = 0;
         r->ds_dirty = 1;
         return;
     }
     const double t0 = r->trace ? i3d_now_ns() : 0.0;
 
-    i3d_tlb_flush(&r->ctx);
-    for (int i = 0; i < r->nspans; i++) {
-        const i3d_span_t   *sp = &r->spans[i];
-        const i3d_tri_t    *t  = &r->tris[sp->tri];
-        const i3d_raster_t *rs = &r->ds[t->ds];
-        const float         dy = (float) sp->y + 0.5f - t->y0;
-
-        for (int px = sp->x0; px < sp->x1; px++)
-            i3d_pixel(&r->ctx, rs, px, sp->y, t->c, t->dx, t->dy, (float) px + 0.5f - t->x0, dy);
-    }
-    r->nds = r->ntris = r->nspans = r->nrng = 0;
+    if ((r->nthreads > 1) && !r->serial)
+        i3d_shade_parallel(r);
+    else
+        i3d_shade(r, &r->ctx, 0, 1);
+    r->nds = r->ntris = r->nspans = r->nrng = r->nwr = 0;
+    r->serial = r->lay_set = 0;
     r->ds_dirty = 1;
-    if (r->trace)
+    if (r->trace) {
         r->st_ns += i3d_now_ns() - t0;
+        r->st_shade_ns += i3d_now_ns() - t0;
+    }
 }
 
 /* The draw state for the next primitive: the current one, or a new one if
@@ -1748,34 +1915,81 @@ static int
 i3d_draw_state(i81x_3d_t *r)
 {
     i3d_raster_t *rs;
+    i3d_raster_t  tmp;
+    uint32_t      c_lo = 0, c_hi = 0, z_lo = 0, z_hi = 0;
+    uint32_t      t_lo[2], t_hi[2];
+    int           nt = 0;
+    int           zon;
 
     if (!r->ds_dirty && r->nds)
         return 1;
-    if (r->nds >= I3D_STATES)
-        i3d_flush(r);
-    rs = &r->ds[r->nds];
-    i3d_setup(r, rs);
-    r->cur_ds   = r->nds++;
-    r->ds_dirty = 0;
+    i3d_setup(r, &tmp);
 
     /* What its pixels can reach: the clip's rows of the colour and depth
        buffers, and its maps. */
-    if (rs->cy1 >= rs->cy0) {
-        const int line0 = rs->s->vstride ? (rs->cy0 << 1) : rs->cy0;
-        const int line1 = rs->s->vstride ? ((rs->cy1 << 1) + 1) : rs->cy1;
+    zon = tmp.s->z_en || tmp.s->z_write;
+    if (tmp.cy1 >= tmp.cy0) {
+        const int line0 = tmp.s->vstride ? (tmp.cy0 << 1) : tmp.cy0;
+        const int line1 = tmp.s->vstride ? ((tmp.cy1 << 1) + 1) : tmp.cy1;
 
-        i3d_range(r, rs->cbase + line0 * rs->cpitch, rs->cbase + (line1 + 1) * rs->cpitch);
-        if (rs->s->z_en || rs->s->z_write)
-            i3d_range(r, rs->zbase + line0 * rs->zpitch, rs->zbase + (line1 + 1) * rs->zpitch);
-    }
-    for (int m = 0; m < 2; m++) {
-        if ((rs->tex_on[0] && (rs->s->tex_map[0] == m)) || (rs->tex_on[1] && (rs->s->tex_map[1] == m))) {
-            const i3d_map_t *mp   = &rs->map[m];
-            const int        last = mp->levels - 1;
-
-            i3d_range(r, mp->base, mp->base + (uint32_t) (mp->row[last] + mp->lh[last]) * mp->pitch);
+        c_lo = tmp.cbase + line0 * tmp.cpitch;
+        c_hi = tmp.cbase + (line1 + 1) * tmp.cpitch;
+        if (zon) {
+            z_lo = tmp.zbase + line0 * tmp.zpitch;
+            z_hi = tmp.zbase + (line1 + 1) * tmp.zpitch;
         }
     }
+    for (int m = 0; m < 2; m++) {
+        if ((tmp.tex_on[0] && (tmp.s->tex_map[0] == m)) || (tmp.tex_on[1] && (tmp.s->tex_map[1] == m))) {
+            const i3d_map_t *mp   = &tmp.map[m];
+            const int        last = mp->levels - 1;
+
+            t_lo[nt] = mp->base;
+            t_hi[nt] = mp->base + (uint32_t) (mp->row[last] + mp->lh[last]) * mp->pitch;
+            nt++;
+        }
+    }
+
+    /* Rows shaded apart must each stay on their own bytes: a new colour or
+       depth layout, or maps on bytes the batch draws into, flush first. */
+    if (r->nds && r->lay_set &&
+        ((r->lay_c != tmp.cbase) || (r->lay_cp != tmp.cpitch) || (zon && ((r->lay_z != tmp.zbase) || (r->lay_zp != tmp.zpitch)))))
+        i3d_flush(r);
+    for (int i = 0; (i < nt) && r->nds; i++) {
+        if (i3d_range_meets(r->wr_lo, r->wr_hi, r->nwr, t_lo[i], t_hi[i]))
+            i3d_flush(r);
+    }
+    if (r->nds >= I3D_STATES)
+        i3d_flush(r);
+
+    rs  = &r->ds[r->nds];
+    *rs = tmp;
+    rs->s       = &rs->sv;
+    r->cur_ds   = r->nds++;
+    r->ds_dirty = 0;
+    if (!r->lay_set || (zon && !r->lay_zp)) {
+        r->lay_set = 1;
+        r->lay_c   = rs->cbase;
+        r->lay_cp  = rs->cpitch;
+        if (zon) {
+            r->lay_z  = rs->zbase;
+            r->lay_zp = rs->zpitch;
+        }
+    }
+
+    /* Its own colour, depth and maps meeting: in order, on one thread. */
+    if (zon && (c_lo < z_hi) && (z_lo < c_hi))
+        r->serial = 1;
+    for (int i = 0; i < nt; i++) {
+        if (((t_lo[i] < c_hi) && (c_lo < t_hi[i])) || (zon && (t_lo[i] < z_hi) && (z_lo < t_hi[i])))
+            r->serial = 1;
+    }
+
+    i3d_range(r, c_lo, c_hi, 1);
+    if (zon)
+        i3d_range(r, z_lo, z_hi, 1);
+    for (int i = 0; i < nt; i++)
+        i3d_range(r, t_lo[i], t_hi[i], 0);
     return 1;
 }
 
@@ -1997,12 +2211,13 @@ i81x_3d_buffers(void *p, uint32_t dest_buf, uint32_t z_buf)
 
         i3d_flush(r); /* its pixels counted with its frame */
 
-        pclog("i81x 3D: frame in %08X: %.2f ms, %d prims, %d px, %d written, %d Z-fail, %d alpha-fail; dr %d,%d-%d,%d o %d,%d sc %d %d,%d-%d,%d z_en %d zw %d fb %d use %d fmt %d\n",
-              r->dest_buf, r->st_ns / 1e6, r->st_prim, r->ctx.st_pix, r->ctx.st_wr, r->ctx.st_zf, r->ctx.st_af, s->dr_xmin, s->dr_ymin, s->dr_xmax, s->dr_ymax,
+        pclog("i81x 3D: frame in %08X: %.2f ms (shading %.2f), %d prims, %d px, %d written, %d Z-fail, %d alpha-fail; dr %d,%d-%d,%d o %d,%d sc %d %d,%d-%d,%d z_en %d zw %d fb %d use %d fmt %d\n",
+              r->dest_buf, r->st_ns / 1e6, r->st_shade_ns / 1e6, r->st_prim, r->ctx.st_pix, r->ctx.st_wr, r->ctx.st_zf, r->ctx.st_af, s->dr_xmin, s->dr_ymin, s->dr_xmax, s->dr_ymax,
               s->dr_ox, s->dr_oy, s->sc_en, s->sc_xmin, s->sc_ymin, s->sc_xmax, s->sc_ymax, s->z_en, s->z_write, s->fb_write, r->use,
               s->dfmt);
         r->st_prim = r->ctx.st_pix = r->ctx.st_wr = r->ctx.st_zf = r->ctx.st_af = 0;
-        r->st_ns   = 0.0;
+        r->st_ns       = 0.0;
+        r->st_shade_ns = 0.0;
     }
     if (dest_buf != r->dest_buf)
         r->frame_no++;
@@ -2020,7 +2235,8 @@ i81x_3d_reset(void *p)
     r->load = r->use = 0;
     memset(&r->last, 0, sizeof(r->last));
     r->last.rhw = 1.0f;
-    r->nds = r->ntris = r->nspans = r->nrng = 0;
+    r->nds = r->ntris = r->nspans = r->nrng = r->nwr = 0;
+    r->serial = r->lay_set = 0;
     r->ds_dirty = 1;
     i3d_tlb_flush(&r->ctx);
 }
@@ -2060,9 +2276,10 @@ i81x_3d_vblank(void *p)
 }
 
 void *
-i81x_3d_init(void *gfx)
+i81x_3d_init(void *gfx, int threads)
 {
-    i81x_3d_t *r = (i81x_3d_t *) calloc(1, sizeof(i81x_3d_t));
+    i81x_3d_t  *r = (i81x_3d_t *) calloc(1, sizeof(i81x_3d_t));
+    const char *v = getenv("I81X_3D_VERIFY");
 
     i3d_lut_init();
     r->gfx     = gfx;
@@ -2073,6 +2290,23 @@ i81x_3d_init(void *gfx)
     r->trace = (getenv("I81X_TRACE") != NULL);
     r->trace_frame = getenv("I81X_TRACE_FRAME") ? atoi(getenv("I81X_TRACE_FRAME")) : -1;
     i81x_3d_reset(r);
+
+    r->nthreads = MAX(1, MIN(threads, I3D_WORKERS));
+    r->run      = 1;
+    r->verify   = v && (*v == '1') && (r->nthreads > 1);
+    for (int i = 1; i < r->nthreads; i++) {
+        i3d_worker_t *w = &r->workers[i];
+
+        w->r       = r;
+        w->id      = i;
+        w->ctx.gfx = gfx;
+        w->wake    = thread_create_event();
+        w->done    = thread_create_event();
+        w->thread  = thread_create_named(i3d_worker, w, "i81x_3d");
+    }
+    pclog("i81x 3D: %d render thread%s\n", r->nthreads, (r->nthreads > 1) ? "s" : "");
+    if (r->verify)
+        pclog("i81x 3D: verifying every parallel flush (%d threads)\n", r->nthreads);
     return r;
 }
 
@@ -2083,6 +2317,13 @@ i81x_3d_close(void *p)
 
     if (!r)
         return;
+    r->run = 0;
+    for (int i = 1; i < r->nthreads; i++) {
+        thread_set_event(r->workers[i].wake);
+        thread_wait(r->workers[i].thread);
+        thread_destroy_event(r->workers[i].wake);
+        thread_destroy_event(r->workers[i].done);
+    }
     free(r->ds);
     free(r->tris);
     free(r->spans);

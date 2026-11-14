@@ -22,7 +22,7 @@ extern void     i81x_ga_writel(void *priv, uint32_t ga, uint32_t val);
 extern uint8_t *i81x_ga_map(void *priv, uint32_t ga, uint32_t *run);
 
 /* The 3D rendering engine (vid_intel_i81x_3d.c). */
-extern void *i81x_3d_init(void *gfx);
+extern void *i81x_3d_init(void *gfx, int threads);
 extern void  i81x_3d_close(void *p);
 extern void  i81x_3d_reset(void *p);
 extern void  i81x_3d_cmd(void *p, const uint32_t *c, int n);
