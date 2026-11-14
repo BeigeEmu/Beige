@@ -68,6 +68,10 @@ extern void cpu_smp_threads_drain(void); /* 386_dynarec.c */
 extern void cpu_smp_thread_enter(int n);
 extern void cpu_smp_thread_leave(void);
 extern int  cpu_smp_any_smm(void);
+extern int  cpu_smp_together; /* the processors run at the same time now */
+extern int  cpu_smp_smi_held; /* one held an SMI back meanwhile */
+extern int  cpu_smp_smi_hold(void);
+extern void cpu_smp_smm_view(int smm);
 extern void cpu_smp_park(int n); /* 386_dynarec.c */
 extern int  cpu_smp_active(void);
 extern int  cpu_smp_running(void); /* cpu_smp_current, for files without cpu.h */

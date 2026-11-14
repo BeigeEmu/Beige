@@ -715,9 +715,17 @@ opHLT(UNUSED(uint32_t fetchdat))
         x86gpf(NULL, 0);
         return 1;
     }
-    if (smi_line)
+    if (smi_line) {
+        /* Beige: not while the processors run at the same time
+           (cpu_smp_smi_hold()): the HLT runs again in turns. */
+        if (cpu_smp_smi_hold()) {
+            cpu_state.pc--;
+            cycles = 0;
+            CPU_BLOCK_END();
+            return 0;
+        }
         enter_smm_check(1);
-    else if (!((cpu_state.flags & I_FLAG) && x86_external_interrupt_pending())) {
+    } else if (!((cpu_state.flags & I_FLAG) && x86_external_interrupt_pending())) {
         CLOCK_CYCLES_ALWAYS(100);
         if (!((cpu_state.flags & I_FLAG) && x86_external_interrupt_pending())) {
             cpu_state.pc--;

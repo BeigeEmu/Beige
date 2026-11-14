@@ -1566,6 +1566,7 @@ enter_smm(int in_hlt)
         in_smm = 1;
         smram_backup_all();
         smram_recalc_all(0);
+        cpu_smp_smm_view(1);
         if (cpu_smm_change_hook != NULL)
             cpu_smm_change_hook(cpu_smm_change_priv);
     }
@@ -1856,6 +1857,7 @@ leave_smm(void)
     if (!nested) {
         in_smm = 0;
         smram_recalc_all(1);
+        cpu_smp_smm_view(0);
         /* Beige: an AP an SMI woke from waiting for a STARTUP waits again. */
         cpu_smp_smm_left();
         if (cpu_smm_change_hook != NULL)
