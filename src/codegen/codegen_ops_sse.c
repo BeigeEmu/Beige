@@ -20,6 +20,8 @@
  *          have tables of their own, filled by codegen_sse_tables_init().
  */
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include <beige/beige.h>
 #include "cpu.h"
 #include <beige/mem.h>
@@ -36,6 +38,7 @@
 #include "codegen_ops.h"
 #include "codegen_ops_sse.h"
 #include "codegen_ops_helpers.h"
+#include "codegen_ops_jit_wrappers.h"
 
 RecompOpFn recomp_opcodes_0f_f3[512];
 RecompOpFn recomp_opcodes_0f_f2[512];
@@ -851,6 +854,511 @@ ropMATH_SD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat,
     return rop_math(block, ir, opcode, fetchdat, op_32, op_pc, 0xf2);
 }
 
+/* ---------------------------------------------------------------- conversions and COMIS */
+
+/*The conversions, under MXCSR as the arithmetic (rop_math's rules): xmm to
+  xmm with the host's instruction of the same encoding (the scalar ones keep
+  the rest of the destination); r/m32 to xmm (CVTSI2SS/SD); xmm/m32 or m64 to
+  r32 (CVT(T)SS2SI, CVT(T)SD2SI). src: 128 aligned, 64, 32 or a GPR source*/
+#    define CVT_SRC128 0
+#    define CVT_SRC64  1
+#    define CVT_SRC32  2
+#    define CVT_SRCGPR 3
+
+static uint32_t
+rop_cvt(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int prefix, int feat, int srckind, int togpr)
+{
+    const int reg = (fetchdat >> 3) & 7;
+    int       src;
+
+    if (!sse_feat(feat) || !(codegen_sse_jit & 2) || ((cpu_sse.mxcsr & 0x1f80) != 0x1f80))
+        return 0;
+
+    sse_enter(ir);
+    codegen_sse_math_class(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    switch (srckind) {
+        case CVT_SRC128:
+            src = sse_src128(block, ir, fetchdat, op_32, &op_pc, 1);
+            break;
+        case CVT_SRC64:
+            src = sse_src64(block, ir, fetchdat, op_32, &op_pc);
+            break;
+        case CVT_SRC32:
+            src = sse_src32(block, ir, fetchdat, op_32, &op_pc);
+            break;
+        default:
+            if ((fetchdat & 0xc0) == 0xc0)
+                src = IREG_32(fetchdat & 7);
+            else {
+                x86seg *seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 0, 0, 4);
+
+                uop_MEM_LOAD_REG(ir, IREG_temp0, ireg_seg_base(seg), IREG_eaaddr);
+                src = IREG_temp0;
+            }
+            break;
+    }
+    if (togpr)
+        uop_SSE_MATH(ir, IREG_32(reg), src, src, SSE_MATH_IMM(opcode, prefix, SSE_MATH_TOGPR));
+    else
+        uop_SSE_MATH(ir, IREG_XMM(reg), IREG_XMM(reg), src, SSE_MATH_IMM(opcode, prefix, SSE_MATH_BIN));
+
+    return op_pc + 1;
+}
+
+#    define ROP_CVT(name, prefix, feat, srckind, togpr)                                                                    \
+        static uint32_t name(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32,           \
+                             uint32_t op_pc)                                                                                   \
+        {                                                                                                                     \
+            return rop_cvt(block, ir, opcode, fetchdat, op_32, op_pc, prefix, feat, srckind, togpr);                          \
+        }
+ROP_CVT(ropCVTSI2SS, 0xf3, FEAT_SSE, CVT_SRCGPR, 0)
+ROP_CVT(ropCVTSS2SI, 0xf3, FEAT_SSE, CVT_SRC32, 1)
+ROP_CVT(ropCVTSI2SD, 0xf2, FEAT_SSE2, CVT_SRCGPR, 0)
+ROP_CVT(ropCVTSD2SI, 0xf2, FEAT_SSE2, CVT_SRC64, 1)
+ROP_CVT(ropCVTPS2PD, 0, FEAT_SSE2, CVT_SRC64, 0)       /*0F 5A*/
+ROP_CVT(ropCVTDQ2PS, 0, FEAT_SSE2, CVT_SRC128, 0)      /*0F 5B*/
+ROP_CVT(ropCVTSS2SD, 0xf3, FEAT_SSE2, CVT_SRC32, 0)    /*F3 0F 5A*/
+ROP_CVT(ropCVTTPS2DQ, 0xf3, FEAT_SSE2, CVT_SRC128, 0)  /*F3 0F 5B*/
+ROP_CVT(ropCVTDQ2PD, 0xf3, FEAT_SSE2, CVT_SRC64, 0)    /*F3 0F E6*/
+ROP_CVT(ropCVTSD2SS, 0xf2, FEAT_SSE2, CVT_SRC64, 0)    /*F2 0F 5A*/
+ROP_CVT(ropCVTPD2DQ, 0xf2, FEAT_SSE2, CVT_SRC128, 0)   /*F2 0F E6*/
+ROP_CVT(ropCVT_66_128, 0x66, FEAT_SSE2, CVT_SRC128, 0) /*66 0F 5A CVTPD2PS, 5B CVTPS2DQ, E6 CVTTPD2DQ*/
+
+/*The ones on MMX registers, register forms only: CVTPI2PS (0F 2A) and
+  CVTPI2PD (66 0F 2A) xmm, mm; CVT(T)PS2PI (0F 2D/2C) and CVT(T)PD2PI (66 0F
+  2D/2C) mm, xmm. Their handlers take a pending x87 exception before the
+  memory operand and make the MMX transition (CVTPI2Px: from a register
+  only) after it, which uop_MMX_ENTER does at once: with a register operand
+  that is the same. The memory forms stay the handlers'*/
+static uint32_t
+rop_cvt_mmx(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_pc, int dbl)
+{
+    const int reg = (fetchdat >> 3) & 7;
+    const int rm  = fetchdat & 7;
+
+    if (!sse_feat(dbl ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & 2) || ((cpu_sse.mxcsr & 0x1f80) != 0x1f80) ||
+        ((fetchdat & 0xc0) != 0xc0))
+        return 0;
+
+    sse_enter(ir);
+    codegen_sse_math_class(ir);
+    uop_MMX_ENTER(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    if (opcode == 0x2a) {
+        if (dbl) /*CVTPI2PD: the two integers widened, exact (CVTDQ2PD)*/
+            uop_SSE_MATH(ir, IREG_XMM(reg), IREG_XMM(reg), IREG_MM(rm), SSE_MATH_IMM(0xe6, 0xf3, SSE_MATH_BIN));
+        else
+            uop_SSE_MATH(ir, IREG_XMM(reg), IREG_XMM(reg), IREG_MM(rm), SSE_MATH_IMM(0x5b, 0, SSE_MATH_PI2PS));
+    } else if (dbl) /*CVT(T)PD2PI: CVTPD2DQ (F2 E6) / CVTTPD2DQ (66 E6), the result in the low quadword*/
+        uop_SSE_MATH(ir, IREG_MM(reg), IREG_MM(reg), IREG_XMM(rm), SSE_MATH_IMM(0xe6, (opcode == 0x2c) ? 0x66 : 0xf2, SSE_MATH_BIN));
+    else /*CVT(T)PS2PI: CVTPS2DQ (66 5B) / CVTTPS2DQ (F3 5B) of the low quadword*/
+        uop_SSE_MATH(ir, IREG_MM(reg), IREG_MM(reg), IREG_XMM(rm), SSE_MATH_IMM(0x5b, (opcode == 0x2c) ? 0xf3 : 0x66, SSE_MATH_PS2PI));
+
+    return op_pc + 1;
+}
+static uint32_t
+ropCVT_MMX_PS(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
+{
+    return rop_cvt_mmx(block, ir, opcode, fetchdat, op_pc, 0);
+}
+static uint32_t
+ropCVT_MMX_PD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
+{
+    return rop_cvt_mmx(block, ir, opcode, fetchdat, op_pc, 1);
+}
+
+/*COMISS/UCOMISS (0F 2F/2E, xmm/m32) and COMISD/UCOMISD (66 0F 2F/2E, xmm/m64):
+  sse_comis -- unordered ZF PF CF, less CF, equal ZF; OF SF AF cleared; the
+  MXCSR flags as the arithmetic's. The host's own compare gives the three*/
+static uint32_t
+rop_comis(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int dbl)
+{
+    const int reg = (fetchdat >> 3) & 7;
+    int       src;
+
+    if (!sse_feat(dbl ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & 2) || ((cpu_sse.mxcsr & 0x1f80) != 0x1f80))
+        return 0;
+
+    sse_enter(ir);
+    codegen_sse_math_class(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    src = dbl ? sse_src64(block, ir, fetchdat, op_32, &op_pc) : sse_src32(block, ir, fetchdat, op_32, &op_pc);
+    uop_SSE_MATH(ir, IREG_temp1, IREG_XMM(reg), src, SSE_MATH_IMM(opcode, dbl ? 0x66 : 0, SSE_MATH_COMIS));
+    if (!codegen_flags_rebuild_known(ir, 0))
+        uop_CALL_FUNC(ir, jit_flags_rebuild);
+    uop_AND_IMM(ir, IREG_flags, IREG_flags, ~(Z_FLAG | P_FLAG | C_FLAG | V_FLAG | N_FLAG | A_FLAG));
+    uop_OR(ir, IREG_flags, IREG_flags, IREG_temp1_W);
+
+    return op_pc + 1;
+}
+static uint32_t
+ropCOMISS(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_comis(block, ir, opcode, fetchdat, op_32, op_pc, 0);
+}
+static uint32_t
+ropCOMISD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_comis(block, ir, opcode, fetchdat, op_32, op_pc, 1);
+}
+
+/* ---------------------------------------------------------------- the approximations */
+
+/*Whether the host has DAZ (MXCSR_MASK bit 6), which the approximations' host
+  sequence needs; read once with FXSAVE*/
+static int codegen_host_daz = -1;
+
+static int
+host_has_daz(void)
+{
+    if (codegen_host_daz < 0) {
+        uint8_t  img[512] __attribute__((aligned(16)));
+        uint32_t mask;
+
+        memset(img, 0, sizeof(img));
+        __asm__ volatile("fxsave %0" : "=m"(img));
+        memcpy(&mask, img + 28, 4);
+        if (!mask)
+            mask = 0xffbf; /*an MXCSR_MASK of 0 means the default, no DAZ*/
+        codegen_host_daz = !!(mask & 0x40);
+    }
+    return codegen_host_daz;
+}
+
+/*RCPPS/RSQRTPS (0F 53/52, m128 aligned) and RCPSS/RSQRTSS (F3 0F 53/52, m32):
+  Beige's approximations (sse_rcp, sse_rsqrt), bit for bit, on the host
+  (UOP_SSE_MATH's RCP/RSQRT); no MXCSR flags. Built under rop_math's rules*/
+static uint32_t
+rop_approx(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int scalar)
+{
+    const int dest_reg = (fetchdat >> 3) & 7;
+    int       src;
+
+    if (!sse_feat(FEAT_SSE) || !(codegen_sse_jit & 2) || ((cpu_sse.mxcsr & 0x1f80) != 0x1f80) || !host_has_daz())
+        return 0;
+
+    sse_enter(ir);
+    codegen_sse_math_class(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    src = scalar ? sse_src32(block, ir, fetchdat, op_32, &op_pc) : sse_src128(block, ir, fetchdat, op_32, &op_pc, 1);
+    uop_SSE_MATH(ir, IREG_XMM(dest_reg), IREG_XMM(dest_reg), src,
+                 SSE_MATH_IMM(opcode, scalar ? 0xf3 : 0, (opcode == 0x52) ? SSE_MATH_RSQRT : SSE_MATH_RCP));
+
+    return op_pc + 1;
+}
+static uint32_t
+ropAPPROX_PS(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_approx(block, ir, opcode, fetchdat, op_32, op_pc, 0);
+}
+static uint32_t
+ropAPPROX_SS(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_approx(block, ir, opcode, fetchdat, op_32, op_pc, 1);
+}
+
+/* ---------------------------------------------------------------- non-temporal and masked stores */
+
+/*MOVNTQ m64, mm (0F E7): memory only, MMX's rules*/
+static uint32_t
+ropMOVNTQ(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    x86seg *seg;
+
+    if (!sse_feat(FEAT_SSE) || !(codegen_sse_jit & 4) || ((fetchdat & 0xc0) == 0xc0))
+        return 0;
+
+    uop_MMX_ENTER(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 1, 0, 8);
+    uop_MEM_STORE_REG(ir, ireg_seg_base(seg), IREG_eaaddr, IREG_MM((fetchdat >> 3) & 7));
+
+    return op_pc + 1;
+}
+
+/*MOVNTI m32, r32 (0F C3): memory only; SSE2 present, none of SSE's state
+  checks (sse2_MOVNTI)*/
+static uint32_t
+ropMOVNTI(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    x86seg *seg;
+
+    if (!sse_feat(FEAT_SSE2) || !(codegen_sse_jit & 1) || ((fetchdat & 0xc0) == 0xc0))
+        return 0;
+
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 1, 0, 4);
+    uop_MEM_STORE_REG(ir, ireg_seg_base(seg), IREG_eaaddr, IREG_32((fetchdat >> 3) & 7));
+
+    return op_pc + 1;
+}
+
+/*MASKMOVQ mm1, mm2 (0F F7) and MASKMOVDQU xmm1, xmm2 (66 0F F7): the bytes
+  of the first whose byte in the second has its top bit set go to
+  DS:(E)DI (a segment prefix applies), as sse_MASKMOVQ / sse2_MASKMOVDQU do
+  it (the checks over the bytes from the first stored to the last, then a
+  byte at a time). The registers are in cpu_state (the call is a barrier).
+  arg: reg | rm << 3 | a32 << 6 | xmm << 7 | segment index << 8; 1 when it
+  faulted*/
+/*The segment by its index (ES CS SS DS FS GS), in the running processor's state*/
+static x86seg *
+sse_seg(int i)
+{
+    switch (i) {
+        case 0:
+            return &cpu_state.seg_es;
+        case 1:
+            return &cpu_state.seg_cs;
+        case 2:
+            return &cpu_state.seg_ss;
+        case 4:
+            return &cpu_state.seg_fs;
+        case 5:
+            return &cpu_state.seg_gs;
+        default:
+            return &cpu_state.seg_ds;
+    }
+}
+
+static int
+codegen_sse_maskmov(uint32_t arg)
+{
+    const int reg  = arg & 7;
+    const int rm   = (arg >> 3) & 7;
+    const int a32  = (arg >> 6) & 1;
+    const int xmm  = (arg >> 7) & 1;
+    const int n    = xmm ? 16 : 8;
+    x86seg   *seg;
+    uint8_t   data[16];
+    uint8_t   mask[16];
+    uint32_t  addr = a32 ? EDI : DI;
+    int       lo   = -1;
+    int       hi   = -1;
+
+    seg = sse_seg((arg >> 8) & 7);
+    cpu_state.ea_seg = seg;
+    if (xmm) {
+        memcpy(data, cpu_sse.xmm[reg].b, 16);
+        memcpy(mask, cpu_sse.xmm[rm].b, 16);
+    } else {
+        memcpy(data, &cpu_state.MM[reg].q, 8);
+        memcpy(mask, &cpu_state.MM[rm].q, 8);
+    }
+    for (int i = 0; i < n; i++) {
+        if (mask[i] & 0x80) {
+            if (lo < 0)
+                lo = i;
+            hi = i;
+        }
+    }
+    if (lo >= 0) {
+        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        CHECK_WRITE_COMMON(cpu_state.ea_seg, addr + lo, addr + hi);
+        for (int i = lo; i <= hi; i++) {
+            if (mask[i] & 0x80) {
+                writememb(cpu_state.ea_seg->base, (a32 ? (addr + i) : ((addr + i) & 0xffff)), data[i]);
+                if (cpu_state.abrt)
+                    return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int
+sse_seg_index(const x86seg *seg)
+{
+    for (int i = 0; i < 6; i++) {
+        if (seg == sse_seg(i))
+            return i;
+    }
+    return 3;
+}
+
+static uint32_t
+rop_maskmov(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int xmm)
+{
+    uint32_t arg;
+
+    if (!sse_feat(xmm ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & (xmm ? 1 : 4)) || ((fetchdat & 0xc0) != 0xc0))
+        return 0;
+
+    if (xmm)
+        sse_enter(ir);
+    else
+        uop_MMX_ENTER(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    arg = ((fetchdat >> 3) & 7) | ((fetchdat & 7) << 3) | ((op_32 & 0x200) ? 0x40 : 0) | (xmm ? 0x80 : 0) | (sse_seg_index(op_ea_seg) << 8);
+    uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
+    uop_LOAD_FUNC_ARG_IMM(ir, 0, arg);
+    uop_CALL_FUNC_RESULT(ir, IREG_temp0, codegen_sse_maskmov);
+    codegen_exit_on_one(ir, IREG_temp0);
+
+    return op_pc + 1;
+}
+static uint32_t
+ropMASKMOVQ(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_maskmov(block, ir, fetchdat, op_32, op_pc, 0);
+}
+static uint32_t
+ropMASKMOVDQU(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_maskmov(block, ir, fetchdat, op_32, op_pc, 1);
+}
+
+/*MOVQ2DQ xmm, mm (F3 0F D6) and MOVDQ2Q mm, xmm (F2 0F D6): registers only;
+  SSE2's entry, a pending x87 exception, then the MMX transition (sse2_MOVQ2DQ)*/
+static uint32_t
+rop_movq2dq(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc, int to_xmm)
+{
+    const int reg = (fetchdat >> 3) & 7;
+    const int rm  = fetchdat & 7;
+
+    if (!sse_feat(FEAT_SSE2) || !(codegen_sse_jit & 4) || ((fetchdat & 0xc0) != 0xc0))
+        return 0;
+
+    sse_enter(ir);
+    uop_MMX_ENTER(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    if (to_xmm)
+        uop_SSE_INT(ir, IREG_XMM(reg), IREG_MM(rm), IREG_MM(rm), SSE_INT_IMM(0x7e, 0xf3, SSE_INT_UN, 0));
+    else
+        uop_SSE_INT(ir, IREG_MM(reg), IREG_XMM(rm), IREG_XMM(rm), SSE_INT_IMM(0x7e, 0xf3, SSE_INT_UN, 0));
+
+    return op_pc + 1;
+}
+static uint32_t
+ropMOVQ2DQ(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
+{
+    return rop_movq2dq(block, ir, fetchdat, op_pc, 1);
+}
+static uint32_t
+ropMOVDQ2Q(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
+{
+    return rop_movq2dq(block, ir, fetchdat, op_pc, 0);
+}
+
+/* ---------------------------------------------------------------- 0F AE and PREFETCH */
+
+/*LDMXCSR: a reserved bit set is #GP(0) (MXCSR_RESERVED, x86_ops_sse.h: 31-16
+  and 6); 1 when it raised it*/
+static int
+codegen_sse_ldmxcsr(uint32_t v)
+{
+    if (v & 0xffff0040) {
+        x86gpf(NULL, 0);
+        return 1;
+    }
+    cpu_sse.mxcsr = v;
+    return 0;
+}
+
+static uint32_t
+codegen_sse_get_mxcsr(void)
+{
+    return cpu_sse.mxcsr;
+}
+
+/*CLFLUSH m8 (0F AE /7, the Pentium 4): sse2_0fae's -- a byte load's checks,
+  an execute-only segment allowed, and the page walk that sets A; 1 when it
+  faulted. cpu_state.ea_seg and eaaddr are set by the block*/
+static int
+codegen_sse_clflush(void)
+{
+    x86seg *seg = cpu_state.ea_seg;
+
+    SEG_CHECK_READ(seg);
+    if ((msw & 1) && !(cpu_state.eflags & VM_FLAG) && ((seg->access & 10) == 8)) {
+        if ((cpu_state.eaaddr < seg->limit_low) || (cpu_state.eaaddr > seg->limit_high)) {
+            SEG_LIMIT_FAULT(seg);
+            return 1;
+        }
+    } else {
+        CHECK_READ(seg, cpu_state.eaaddr, cpu_state.eaaddr);
+    }
+    if (cr0 & 0x80000000) {
+        mmutranslatereal(seg->base + cpu_state.eaaddr, 0);
+        if (cpu_state.abrt)
+            return 1;
+    }
+    return 0;
+}
+
+/*0F AE beside FXSAVE and FXRSTOR (/0, /1: still their handler, which must
+  end the block): SFENCE (/7 register; no checks at all on the Pentium III),
+  LFENCE and MFENCE (/5, /6 registers, the Pentium 4) are nothing to do;
+  LDMXCSR (/2) and STMXCSR (/3) m32 after SSE_ENTER; CLFLUSH (/7 memory, the
+  Pentium 4). The rest is the handler's #UD*/
+static uint32_t
+rop0FAE(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    const int sub = (fetchdat >> 3) & 7;
+    const int p4  = cpu_has_feature(CPU_FEATURE_SSE2);
+    x86seg   *seg;
+
+    if (!sse_feat(FEAT_SSE) || !(codegen_sse_jit & 1))
+        return 0;
+
+    if ((fetchdat & 0xc0) == 0xc0) {
+        if ((sub == 7) || (p4 && ((sub == 5) || (sub == 6)))) {
+            codegen_mark_code_present(block, cs + op_pc, 1);
+            return op_pc + 1;
+        }
+        return 0;
+    }
+
+    switch (sub) {
+        case 2: /*LDMXCSR: the block's next SSE arithmetic checks MXCSR again*/
+            sse_enter(ir);
+            codegen_mark_code_present(block, cs + op_pc, 1);
+            seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 0, 0, 4);
+            uop_MEM_LOAD_REG(ir, IREG_temp0, ireg_seg_base(seg), IREG_eaaddr);
+            uop_LOAD_FUNC_ARG_REG(ir, 0, IREG_temp0);
+            uop_CALL_FUNC_RESULT(ir, IREG_temp1, codegen_sse_ldmxcsr);
+            codegen_exit_on_one(ir, IREG_temp1);
+            codegen_sse_class_dirty = 1;
+            return op_pc + 1;
+
+        case 3: /*STMXCSR: the call (a barrier) puts the run's flags in first*/
+            sse_enter(ir);
+            codegen_mark_code_present(block, cs + op_pc, 1);
+            seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 1, 0, 4);
+            uop_CALL_FUNC_RESULT(ir, IREG_temp0, codegen_sse_get_mxcsr);
+            uop_MEM_STORE_REG(ir, ireg_seg_base(seg), IREG_eaaddr, IREG_temp0);
+            return op_pc + 1;
+
+        case 7: /*CLFLUSH*/
+            if (!p4)
+                return 0;
+            codegen_mark_code_present(block, cs + op_pc, 1);
+            uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
+            seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);
+            uop_MOV_PTR(ir, IREG_ea_seg, (void *) seg);
+            uop_CALL_FUNC_RESULT(ir, IREG_temp0, codegen_sse_clflush);
+            codegen_exit_on_one(ir, IREG_temp0);
+            return op_pc + 1;
+
+        default:
+            return 0;
+    }
+}
+
+/*0F 18, PREFETCHh (a hint NOP of the P6 on, opHINT_NOP): its address is
+  decoded, nothing accessed*/
+static uint32_t
+ropPREFETCHh(codeblock_t *block, UNUSED(ir_data_t *ir), UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    const int len = 1 + sse_ea_len(fetchdat, op_32);
+
+    if (!sse_feat(FEAT_SSE) || !(codegen_sse_jit & 1))
+        return 0;
+
+    codegen_mark_code_present(block, cs + op_pc, len);
+    return op_pc + len;
+}
+
 /* ---------------------------------------------------------------- tables */
 
 static void
@@ -953,6 +1461,49 @@ codegen_sse_tables_init(void)
     set(recomp_opcodes_0f_66, 0xd6, ropMOVQ_xm_x);
     set(recomp_opcodes_0f_66, 0xd7, ropMOVMSK_66);
     set(recomp_opcodes_0f_66, 0xe7, ropMOVNTPD);
+
+    /*The conversions and COMIS*/
+    set_0f(0x2a, ropCVT_MMX_PS, 1);
+    set_0f(0x2c, ropCVT_MMX_PS, 1);
+    set_0f(0x2d, ropCVT_MMX_PS, 1);
+    set_0f(0x2e, ropCOMISS, 0);
+    set_0f(0x2f, ropCOMISS, 0);
+    set_0f(0x5a, ropCVTPS2PD, 0);
+    set_0f(0x5b, ropCVTDQ2PS, 0);
+    set(recomp_opcodes_0f_f3, 0x2a, ropCVTSI2SS);
+    set(recomp_opcodes_0f_f3, 0x2c, ropCVTSS2SI);
+    set(recomp_opcodes_0f_f3, 0x2d, ropCVTSS2SI);
+    set(recomp_opcodes_0f_f3, 0x5a, ropCVTSS2SD);
+    set(recomp_opcodes_0f_f3, 0x5b, ropCVTTPS2DQ);
+    set(recomp_opcodes_0f_f3, 0xe6, ropCVTDQ2PD);
+    set(recomp_opcodes_0f_f2, 0x2a, ropCVTSI2SD);
+    set(recomp_opcodes_0f_f2, 0x2c, ropCVTSD2SI);
+    set(recomp_opcodes_0f_f2, 0x2d, ropCVTSD2SI);
+    set(recomp_opcodes_0f_f2, 0x5a, ropCVTSD2SS);
+    set(recomp_opcodes_0f_f2, 0xe6, ropCVTPD2DQ);
+    set(recomp_opcodes_0f_66, 0x2a, ropCVT_MMX_PD);
+    set(recomp_opcodes_0f_66, 0x2c, ropCVT_MMX_PD);
+    set(recomp_opcodes_0f_66, 0x2d, ropCVT_MMX_PD);
+    set(recomp_opcodes_0f_66, 0x2e, ropCOMISD);
+    set(recomp_opcodes_0f_66, 0x2f, ropCOMISD);
+    set(recomp_opcodes_0f_66, 0x5a, ropCVT_66_128);
+    set(recomp_opcodes_0f_66, 0x5b, ropCVT_66_128);
+    set(recomp_opcodes_0f_66, 0xe6, ropCVT_66_128);
+
+    /*The approximations, the masked and non-temporal stores, the MMX
+      transfers, 0F AE and PREFETCH*/
+    set_0f(0x52, ropAPPROX_PS, 0);
+    set_0f(0x53, ropAPPROX_PS, 0);
+    set(recomp_opcodes_0f_f3, 0x52, ropAPPROX_SS);
+    set(recomp_opcodes_0f_f3, 0x53, ropAPPROX_SS);
+    set_0f(0xe7, ropMOVNTQ, 1);
+    set_0f(0xc3, ropMOVNTI, 0);
+    set_0f(0xf7, ropMASKMOVQ, 1);
+    set(recomp_opcodes_0f_66, 0xf7, ropMASKMOVDQU);
+    set(recomp_opcodes_0f_f3, 0xd6, ropMOVQ2DQ);
+    set(recomp_opcodes_0f_f2, 0xd6, ropMOVDQ2Q);
+    set_0f(0xae, rop0FAE, 0);
+    set_0f(0x18, ropPREFETCHh, 0);
 }
 
 #else

@@ -695,6 +695,15 @@ host_x86_PINSRW_XREG_REG_IMM(codeblock_t *block, int dst_reg, int src_reg, int i
     codegen_alloc_bytes(block, 1);
     codegen_addbyte(block, imm);
 }
+/*An SSE packed-single op with an aligned m128 global, 0F op /r (MOVAPS 28,
+  ORPS 56...)*/
+void
+host_x86_SSE_PS_XREG_ABS(codeblock_t *block, int op, int dst_reg, const void *p)
+{
+    if (emit_global(block, 0, 0, 0, 2, 0x0f00 | op, dst_reg, p, 0, 0))
+        return;
+    emit_far(block, 0, 0, 0, 2, 0x0f00 | op, dst_reg, p, 0, 0);
+}
 void
 host_x86_STMXCSR(codeblock_t *block, void *p)
 {

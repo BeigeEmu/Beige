@@ -36,6 +36,7 @@ void host_x86_MOVAPS_XREG_XREG(codeblock_t *block, int dst_reg, int src_reg);
 void host_x86_SSE_PS_XREG_XREG(codeblock_t *block, int op, int dst_reg, int src_reg);
 void host_x86_CMPPS_XREG_XREG_IMM(codeblock_t *block, int dst_reg, int src_reg, int pred);
 void host_x86_STMXCSR(codeblock_t *block, void *p);
+void host_x86_SSE_PS_XREG_ABS(codeblock_t *block, int op, int dst_reg, const void *p);
 void host_x86_SSE_66_XREG_XREG(codeblock_t *block, int op, int dst_reg, int src_reg);
 void host_x86_PSHUFLW_XREG_XREG_IMM(codeblock_t *block, int dst_reg, int src_reg, int imm);
 void host_x86_PMOVMSKB_REG_XREG(codeblock_t *block, int dst_reg, int src_reg);

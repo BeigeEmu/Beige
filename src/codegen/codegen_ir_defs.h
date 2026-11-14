@@ -430,9 +430,24 @@
   raised ORed into cpu_sse.mxcsr; imm_data bits 7:0 are the 0F opcode (51
   SQRT takes src_reg_b alone, 58 59 5C 5D 5E 5F, C2 CMP with its predicate
   in bits 10:8), bits 23:16 the prefix: 0 PS, 66 PD, F3 SS, F2 SD (a scalar
-  one keeps the rest of src_reg_a). Built only while every MXCSR exception
-  is masked (codegen_ops_sse.c)*/
+  one keeps the rest of src_reg_a); the conversions likewise, with a mode in
+  bits 26:24 (SSE_MATH_*): BIN dest_reg = src_reg_a op src_reg_b, TOGPR a
+  GPR dest_reg = op src_reg_b (CVTxx2SI), COMIS a GPR dest_reg = the host's
+  ZF/PF/CF of op src_reg_a, src_reg_b, PS2PI an MMX dest_reg = the two
+  singles of src_reg_b's low quadword converted (op the CVT(T)PS2DQ), PI2PS
+  dest_reg = src_reg_a with its low quadword CVTDQ2PS of the MMX src_reg_b,
+  RCP/RSQRT Beige's approximations of RCPPS/RSQRTPS (prefix 0) or RCPSS/
+  RSQRTSS (F3) under a fixed MXCSR of their own (they raise no flags).
+  Built only while every MXCSR exception is masked (codegen_ops_sse.c)*/
 #define UOP_SSE_MATH (UOP_TYPE_PARAMS_REGS | UOP_TYPE_PARAMS_IMM | UOP_TYPE_SIDE_EFFECT | 0xd7)
+#define SSE_MATH_BIN   0
+#define SSE_MATH_TOGPR 2
+#define SSE_MATH_COMIS 3
+#define SSE_MATH_RCP   4
+#define SSE_MATH_RSQRT 5
+#define SSE_MATH_PS2PI 6
+#define SSE_MATH_PI2PS 7
+#define SSE_MATH_IMM(op, prefix, mode) ((uint32_t) (op) | ((uint32_t) (prefix) << 16) | ((uint32_t) (mode) << 24))
 /*Beige: UOP_SSE_INT - SSE's exact operations (no MXCSR): the host's
   instruction prefix 0F op, built from imm_data (SSE_INT_IMM): op in bits
   7:0, its imm8 in 15:8 (emitted with SSE_INT_IB), the prefix (0, 66, F2,
