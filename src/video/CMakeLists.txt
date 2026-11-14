@@ -158,6 +158,7 @@ add_library(vid OBJECT
     vid_chips_45x.c
     vid_chips_69000.c
     vid_intel_i81x.c
+    vid_intel_i81x_3d.c
     vid_chips_6554x.c
 
     # Cirrus Logic

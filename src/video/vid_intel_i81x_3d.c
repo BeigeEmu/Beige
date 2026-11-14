@@ -1,0 +1,1675 @@
+/*
+ * Beige    The Intel 810/815 graphics controller's 3D rendering engine
+ *          (client 3 instructions, 815 PRM chapter 13): the state
+ *          instructions, GFXPRIMITIVE (triangles, strips, fans, polygons,
+ *          lines and axis-aligned rectangles), the mapping engine (two
+ *          texels, mip-maps, nearest/bilinear/trilinear filtering, colour
+ *          and chroma keys), the three colour and alpha blend stages,
+ *          specular and fog, the alpha test, the 16-bit Z buffer and the
+ *          source/destination blend. Two state variable sets
+ *          (GFXCMDPARSER_CONTEXT_SEL) as the PRM lists them.
+ *
+ *          Not done: anti-aliasing, dithering, GFXBLOCK (motion
+ *          compensation), tiled maps outside the fences.
+ *
+ *          Copyright 2026 Beige contributors.
+ */
+#include <math.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <beige/beige.h>
+#include <beige/vid_i81x.h>
+
+#define I3D_MAX_VTX 0x4000
+
+typedef struct i3d_vtx_t {
+    float    x, y, z, zbias, rhw;
+    uint32_t diffuse; /* ARGB */
+    uint32_t spec;    /* fog 31:24, specular RGB */
+    float    tc[2][2];
+} i3d_vtx_t;
+
+/* One state variable set. */
+typedef struct i3d_state_t {
+    /* GFXRENDERSTATE_VERTEX_FORMAT */
+    int vf_tc, vf_spec, vf_diff, vf_zoff, vf_pos;
+
+    /* MAP_TEXELS, MAP_COORD_SETS */
+    int tex_en[2], tex_cs[2], tex_map[2];
+    int cs_norm[2], cs_u[2], cs_v[2];
+
+    /* MAP_INFO, MAP_FILTER, MAP_LOD_LIMITS, MAP_LOD_CONTROL */
+    uint32_t mi1[2], mi2[2], mi3[2];
+    int      mip[2], mag[2], min[2];
+    int      lod_max[2]; /* 4.4 */
+    int      lod_min[2];
+    int      lod_bias[2]; /* S2.4 */
+    uint16_t pal[256];
+
+    /* MAP_COLOR_BLEND_STAGES, MAP_ALPHA_BLEND_STAGES, COLOR_FACTOR */
+    int      c_acc[3], c_a1[3], c_a1r[3], c_a1i[3], c_a2[3], c_a2r[3], c_a2i[3], c_op[3];
+    int      a_a1[3], a_a1i[3], a_a2[3], a_a2i[3], a_op[3];
+    uint32_t factor;
+
+    /* COLOR_CHROMA_KEY */
+    int      key_new, kill, cidx;
+    uint32_t chroma_lo, chroma_hi;
+
+    /* SRC_DST_BLEND_MONO */
+    int spec_rgb, mono, src_blend, dst_blend;
+
+    /* Z_BIAS_ALPHA_FUNC_REF */
+    int zbias, afunc, aref;
+
+    /* LINE_WIDTH_CULL_SHADE_MODE */
+    int zfunc, line_w, flat_a, flat_fog, flat_spec, flat_col, cull;
+
+    /* BOOLEAN_ENA_1, BOOLEAN_ENA_2 */
+    int ckey_en, chroma_en, zbias_en, spec_en, fog_en, atest_en, blend_en, z_en;
+    int fb_write, z_write, map_cache;
+
+    uint32_t fog_color; /* RGB 888 */
+
+    /* DRAWING_RECTANGLE_INFO, SCISSOR_* */
+    int dr_xmin, dr_ymin, dr_xmax, dr_ymax, dr_ox, dr_oy;
+    int sc_en, sc_xmin, sc_ymin, sc_xmax, sc_ymax;
+
+    /* Stipple, PROVOKING_VTX_PIXELIZATION_RULE */
+    int      stip_en;
+    uint16_t stip;
+    int      pv_tri, pv_fan, pv_line;
+
+    /* DEST_BUFFER_VARIABLES */
+    int hbias, vbias, dfmt, vstride, voff;
+} i3d_state_t;
+
+typedef struct i81x_3d_t {
+    void *gfx; /* the device, for graphics address access */
+
+    i3d_state_t st[2];
+    int         load, use;
+
+    uint32_t dest_buf, z_buf;
+
+    i3d_vtx_t last;          /* the attributes a vertex leaves out */
+    i3d_vtx_t vtx[I3D_MAX_VTX];
+
+    /* A cache of the last fence/GTT lookup (a contiguous run), emptied
+       before each primitive. */
+    uint32_t pg_ga;
+    uint32_t pg_len;
+    uint8_t *pg_ptr;
+
+    int trace;   /* I81X_TRACE: log the first instructions */
+    int trace_n;
+    int trace_tri;
+} i81x_3d_t;
+
+#ifdef ENABLE_I81X_3D_LOG
+int i81x_3d_do_log = ENABLE_I81X_3D_LOG;
+
+static void
+i81x_3d_log(const char *fmt, ...)
+{
+    va_list ap;
+
+    if (i81x_3d_do_log) {
+        va_start(ap, fmt);
+        pclog_ex(fmt, ap);
+        va_end(ap);
+    }
+}
+#else
+#    define i81x_3d_log(fmt, ...)
+#endif
+
+/* ------------------------------------------------------------------ memory */
+
+static inline uint8_t *
+i3d_ptr(i81x_3d_t *r, uint32_t ga)
+{
+    if (!r->pg_ptr || (ga < r->pg_ga) || ((ga - r->pg_ga) >= r->pg_len)) {
+        r->pg_ga  = ga;
+        r->pg_ptr = i81x_ga_map(r->gfx, ga, &r->pg_len);
+        if (!r->pg_ptr)
+            return NULL;
+    }
+    return r->pg_ptr + (ga - r->pg_ga);
+}
+
+static inline uint32_t
+i3d_rd16(i81x_3d_t *r, uint32_t ga)
+{
+    const uint8_t *p = i3d_ptr(r, ga & ~1u);
+
+    return p ? (p[0] | (p[1] << 8)) : 0;
+}
+
+static inline void
+i3d_wr16(i81x_3d_t *r, uint32_t ga, uint32_t v)
+{
+    uint8_t *p = i3d_ptr(r, ga & ~1u);
+
+    if (p) {
+        p[0] = v;
+        p[1] = v >> 8;
+    }
+}
+
+static inline uint32_t
+i3d_rd8(i81x_3d_t *r, uint32_t ga)
+{
+    const uint8_t *p = i3d_ptr(r, ga);
+
+    return p ? *p : 0;
+}
+
+static inline void
+i3d_wr8(i81x_3d_t *r, uint32_t ga, uint32_t v)
+{
+    uint8_t *p = i3d_ptr(r, ga);
+
+    if (p)
+        *p = v;
+}
+
+/* ------------------------------------------------------------------- state */
+
+static void
+i3d_defaults(i3d_state_t *s)
+{
+    memset(s, 0, sizeof(i3d_state_t));
+    s->vf_pos    = 1;
+    s->zfunc     = 8;
+    s->afunc     = 8;
+    s->cull      = 1;
+    s->src_blend = 2; /* one */
+    s->dst_blend = 1; /* zero */
+    s->fb_write  = 1;
+    s->key_new   = 1;
+    s->dr_xmax   = 2047;
+    s->dr_ymax   = 2047;
+    for (int i = 0; i < 2; i++) {
+        s->cs_norm[i] = 1;
+        s->tex_cs[i]  = i;
+        s->tex_map[i] = i;
+    }
+}
+
+#define UPD(field, v, mbit, shift, mask)   \
+    do {                                    \
+        if (((v) >> (mbit)) & 1)            \
+            (field) = ((v) >> (shift)) & (mask); \
+    } while (0)
+
+static inline float
+i3d_f(uint32_t v)
+{
+    float f;
+
+    memcpy(&f, &v, 4);
+    return f;
+}
+
+/* A state instruction (not GFXPRIMITIVE) into set s. */
+static void
+i3d_state(i81x_3d_t *r, i3d_state_t *s, const uint32_t *c, int n)
+{
+    const uint32_t h  = c[0];
+    const int      op = (h >> 24) & 0x1f;
+
+    switch (op) {
+        case 0x00: { /* MAP_COLOR_BLEND_STAGES */
+            const int i = (h >> 20) & 3;
+
+            if (i > 2)
+                break;
+            UPD(s->c_acc[i], h, 19, 18, 1);
+            if (h & (1 << 17)) {
+                s->c_a1[i]  = (h >> 14) & 7;
+                s->c_a1r[i] = (h >> 13) & 1;
+                s->c_a1i[i] = (h >> 12) & 1;
+            }
+            if (h & (1 << 11)) {
+                s->c_a2[i]  = (h >> 8) & 7;
+                s->c_a2r[i] = (h >> 7) & 1;
+                s->c_a2i[i] = (h >> 6) & 1;
+            }
+            UPD(s->c_op[i], h, 5, 0, 0x1f);
+            break;
+        }
+        case 0x01: { /* MAP_ALPHA_BLEND_STAGES */
+            const int i = (h >> 20) & 3;
+
+            if (i > 2)
+                break;
+            if (h & (1 << 18)) {
+                s->a_a1[i]  = (h >> 15) & 7;
+                s->a_a1i[i] = (h >> 13) & 1;
+            }
+            if (h & (1 << 12)) {
+                s->a_a2[i]  = (h >> 8) & 7;
+                s->a_a2i[i] = (h >> 6) & 1;
+            }
+            UPD(s->a_op[i], h, 5, 0, 0x1f);
+            break;
+        }
+        case 0x02: /* LINE_WIDTH_CULL_SHADE_MODE */
+            UPD(s->zfunc, h, 20, 16, 0xf);
+            UPD(s->line_w, h, 15, 12, 7);
+            UPD(s->flat_a, h, 11, 10, 1);
+            UPD(s->flat_fog, h, 9, 8, 1);
+            UPD(s->flat_spec, h, 7, 6, 1);
+            UPD(s->flat_col, h, 5, 4, 1);
+            UPD(s->cull, h, 3, 0, 7);
+            break;
+        case 0x03: /* BOOLEAN_ENA_1 */
+            UPD(s->ckey_en, h, 15, 14, 1);
+            UPD(s->chroma_en, h, 13, 12, 1);
+            UPD(s->zbias_en, h, 11, 10, 1);
+            UPD(s->spec_en, h, 9, 8, 1);
+            UPD(s->fog_en, h, 7, 6, 1);
+            UPD(s->atest_en, h, 5, 4, 1);
+            UPD(s->blend_en, h, 3, 2, 1);
+            UPD(s->z_en, h, 1, 0, 1);
+            break;
+        case 0x04: /* BOOLEAN_ENA_2 */
+            UPD(s->map_cache, h, 17, 16, 1);
+            UPD(s->fb_write, h, 3, 2, 1);
+            UPD(s->z_write, h, 1, 0, 1);
+            break;
+        case 0x05: /* VERTEX_FORMAT */
+            s->vf_tc   = (h >> 8) & 0xf;
+            s->vf_spec = (h >> 7) & 1;
+            s->vf_diff = (h >> 6) & 1;
+            s->vf_zoff = (h >> 5) & 1;
+            s->vf_pos  = (h >> 1) & 7;
+            if (s->vf_tc > 2)
+                s->vf_tc = 2;
+            break;
+        case 0x06: /* ANTI_ALIASING: not implemented */
+            break;
+        case 0x07: /* PROVOKING_VTX_PIXELIZATION_RULE */
+            UPD(s->pv_line, h, 8, 6, 3);
+            UPD(s->pv_fan, h, 5, 3, 3);
+            UPD(s->pv_tri, h, 2, 0, 3);
+            break;
+        case 0x08: /* SRC_DST_BLEND_MONO */
+            UPD(s->spec_rgb, h, 15, 14, 1);
+            UPD(s->mono, h, 13, 12, 1);
+            UPD(s->src_blend, h, 11, 6, 0x1f);
+            UPD(s->dst_blend, h, 5, 0, 0x1f);
+            break;
+        case 0x14: /* Z_BIAS_ALPHA_FUNC_REF */
+            if (h & (1 << 22))
+                s->zbias = (int8_t) ((h >> 14) & 0xff);
+            UPD(s->afunc, h, 13, 9, 0xf);
+            UPD(s->aref, h, 8, 0, 0xf8);
+            break;
+        case 0x15: /* FOG_COLOR */
+            s->fog_color = (((h >> 19) & 0x1f) << 19) | (((h >> 10) & 0x3f) << 10) | (((h >> 3) & 0x1f) << 3);
+            s->fog_color |= ((s->fog_color >> 5) & 0x070007) | ((s->fog_color >> 6) & 0x000300);
+            break;
+        case 0x1c: { /* 3DState16 */
+            const int sub = (h >> 19) & 0x1f;
+            const int m   = (h >> 16) & 1;
+
+            switch (sub) {
+                case 0x00: /* MAP_TEXELS */
+                    if (h & (1 << 15)) {
+                        s->tex_en[1]  = (h >> 14) & 1;
+                        s->tex_cs[1]  = (h >> 11) & 1;
+                        s->tex_map[1] = (h >> 8) & 1;
+                    }
+                    if (h & (1 << 7)) {
+                        s->tex_en[0]  = (h >> 6) & 1;
+                        s->tex_cs[0]  = (h >> 3) & 1;
+                        s->tex_map[0] = h & 1;
+                    }
+                    break;
+                case 0x01: /* MAP_COORD_SETS */
+                    UPD(s->cs_norm[m], h, 15, 14, 1);
+                    UPD(s->cs_v[m], h, 7, 4, 3);
+                    UPD(s->cs_u[m], h, 3, 0, 3);
+                    break;
+                case 0x02: /* MAP_FILTER */
+                    UPD(s->mip[m], h, 9, 6, 3);
+                    UPD(s->mag[m], h, 5, 3, 3);
+                    UPD(s->min[m], h, 2, 0, 3);
+                    break;
+                case 0x03: /* MAP_LOD_LIMITS */
+                    UPD(s->lod_max[m], h, 13, 5, 0xff);
+                    UPD(s->lod_min[m], h, 4, 0, 0xf);
+                    break;
+                case 0x04: /* MAP_LOD_CONTROL */
+                    if (h & (1 << 7))
+                        s->lod_bias[m] = ((int32_t) ((h & 0x7f) << 25)) >> 25;
+                    break;
+                case 0x10: /* SCISSOR_ENABLE */
+                    UPD(s->sc_en, h, 1, 0, 1);
+                    break;
+                default:
+                    break;
+            }
+            break;
+        }
+        case 0x1d: { /* 3DStateMW */
+            const int sub = (h >> 16) & 0xff;
+
+            switch (sub) {
+                case 0x00: /* MAP_INFO */
+                    if (n >= 4) {
+                        const int m = (c[1] >> 28) & 1;
+
+                        s->mi1[m] = c[1];
+                        s->mi2[m] = c[2];
+                        s->mi3[m] = c[3];
+                    }
+                    break;
+                case 0x01: /* COLOR_FACTOR */
+                    if (n >= 2)
+                        s->factor = c[1];
+                    break;
+                case 0x02: /* COLOR_CHROMA_KEY */
+                    if (n >= 3) {
+                        UPD(s->key_new, c[1], 31, 30, 1);
+                        UPD(s->kill, c[1], 29, 28, 1);
+                        if (c[1] & (1 << 27))
+                            s->cidx = c[2] >> 24;
+                        if (c[1] & (1 << 26))
+                            s->chroma_lo = c[1] & 0xffffff;
+                        if (c[1] & (1 << 25))
+                            s->chroma_hi = c[2] & 0xffffff;
+                    }
+                    break;
+                case 0x80: /* DRAWING_RECTANGLE_INFO */
+                    if (n >= 5) {
+                        s->dr_ymin = (c[2] >> 16) & 0x3ff;
+                        s->dr_xmin = c[2] & 0x7ff;
+                        s->dr_ymax = (c[3] >> 16) & 0x3ff;
+                        s->dr_xmax = c[3] & 0x7ff;
+                        s->dr_oy   = ((int32_t) ((c[4] >> 16) << 21)) >> 21;
+                        s->dr_ox   = ((int32_t) ((c[4] & 0xfff) << 20)) >> 20;
+                    }
+                    break;
+                case 0x81: /* SCISSOR_RECTANGLE_INFO */
+                    if (n >= 3) {
+                        s->sc_ymin = (c[1] >> 16) & 0x3ff;
+                        s->sc_xmin = c[1] & 0x7ff;
+                        s->sc_ymax = (c[2] >> 16) & 0x3ff;
+                        s->sc_xmax = c[2] & 0x7ff;
+                    }
+                    break;
+                case 0x82: /* MAP_PALETTE_LOAD */
+                    for (int i = 0; (i < 256) && ((i + 1) < n); i++)
+                        s->pal[i] = c[i + 1] & 0xffff;
+                    break;
+                case 0x83: /* stipple */
+                    if (n >= 2) {
+                        s->stip_en = (c[1] >> 16) & 1;
+                        s->stip    = c[1] & 0xffff;
+                    }
+                    break;
+                case 0x85: /* DEST_BUFFER_VARIABLES */
+                    if (n >= 2) {
+                        s->hbias   = (c[1] >> 20) & 0xf;
+                        s->vbias   = (c[1] >> 16) & 0xf;
+                        s->dfmt    = (c[1] >> 8) & 7;
+                        s->vstride = (c[1] >> 1) & 1;
+                        s->voff    = c[1] & 1;
+                    }
+                    break;
+                default:
+                    i81x_3d_log("i81x 3D: 3DStateMW %02X ignored\n", sub);
+                    break;
+            }
+            break;
+        }
+        default:
+            i81x_3d_log("i81x 3D: opcode %02X ignored\n", op);
+            break;
+    }
+    (void) r;
+}
+
+/* The variables context 1 keeps its own copy of (PRM 13.29); a state
+   instruction changes the others in both sets. */
+static void
+i3d_state_both(i81x_3d_t *r, const uint32_t *c, int n)
+{
+    i3d_state_t *ld = &r->st[r->load];
+    i3d_state_t *ot = &r->st[r->load ^ 1];
+    i3d_state_t  keep;
+
+    i3d_state(r, ld, c, n);
+
+    memcpy(&keep, ot, sizeof(i3d_state_t));
+    i3d_state(r, ot, c, n);
+    ot->blend_en  = keep.blend_en;
+    ot->src_blend = keep.src_blend;
+    ot->dst_blend = keep.dst_blend;
+    ot->dr_ox     = keep.dr_ox;
+    ot->dr_oy     = keep.dr_oy;
+    ot->hbias     = keep.hbias;
+    ot->vbias     = keep.vbias;
+    ot->dfmt      = keep.dfmt;
+    ot->vstride   = keep.vstride;
+    ot->voff      = keep.voff;
+    ot->map_cache = keep.map_cache;
+    memcpy(ot->mi1, keep.mi1, sizeof(keep.mi1));
+    memcpy(ot->mi2, keep.mi2, sizeof(keep.mi2));
+    memcpy(ot->mi3, keep.mi3, sizeof(keep.mi3));
+}
+
+/* ----------------------------------------------------------------- texels */
+
+typedef struct i3d_map_t {
+    uint32_t base, pitch;
+    int      bpt, fmt, pf, csc;
+    int      w, h, log2;
+    int      levels;
+    int      row[12]; /* each level's first line */
+} i3d_map_t;
+
+static void
+i3d_map_setup(const i3d_state_t *s, int m, i3d_map_t *mp)
+{
+    const uint32_t mi1 = s->mi1[m];
+    const uint32_t mi2 = s->mi2[m];
+    int            w, h, row;
+
+    mp->base  = s->mi3[m] & 0x07fffff0;
+    mp->pitch = 8u << (mi1 & 0xf);
+    mp->fmt   = (mi1 >> 24) & 7;
+    mp->pf    = (mi1 >> 21) & 3;
+    mp->csc   = (mi1 >> 18) & 1;
+    mp->bpt   = (mp->fmt >= 2) ? 2 : 1;
+    mp->log2  = !!(mi2 & 0x80000000);
+    if (mp->log2) {
+        mp->w = 1 << MIN((int) (mi2 & 0x3ff), 10);
+        mp->h = 1 << MIN((int) ((mi2 >> 16) & 0x3ff), 10);
+    } else {
+        mp->w = (mi2 & 0x3ff) + 1;
+        mp->h = ((mi2 >> 16) & 0x3ff) + 1;
+    }
+
+    /* Each smaller mip-map lies below the last, left-aligned, starting on
+       an even line (PRM figure 34). */
+    w   = mp->w;
+    h   = mp->h;
+    row = 0;
+    mp->levels = 0;
+    while (mp->levels < 12) {
+        mp->row[mp->levels++] = row;
+        if ((w == 1) && (h == 1))
+            break;
+        row += h;
+        row = (row + 1) & ~1;
+        w = MAX(w >> 1, 1);
+        h = MAX(h >> 1, 1);
+    }
+}
+
+/* A 16-bit colour of the given texel/pixel format, as ARGB 8888. */
+static inline uint32_t
+i3d_conv16(int pf, uint32_t v)
+{
+    uint32_t r, g, b, a;
+
+    switch (pf) {
+        default:
+        case 0: /* RGB 565 */
+            r = (v >> 11) & 0x1f;
+            g = (v >> 5) & 0x3f;
+            b = v & 0x1f;
+            return 0xff000000 | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+        case 1: /* ARGB 1555 */
+            r = (v >> 10) & 0x1f;
+            g = (v >> 5) & 0x1f;
+            b = v & 0x1f;
+            a = (v & 0x8000) ? 0xff : 0;
+            return (a << 24) | (((r << 3) | (r >> 2)) << 16) | (((g << 3) | (g >> 2)) << 8) | ((b << 3) | (b >> 2));
+        case 2: /* ARGB 4444 */
+            a = (v >> 12) & 0xf;
+            r = (v >> 8) & 0xf;
+            g = (v >> 4) & 0xf;
+            b = v & 0xf;
+            return ((a * 0x11) << 24) | ((r * 0x11) << 16) | ((g * 0x11) << 8) | (b * 0x11);
+        case 3: /* AY 88 */
+            a = v >> 8;
+            r = v & 0xff;
+            return (a << 24) | (r << 16) | (r << 8) | r;
+    }
+}
+
+static inline int
+i3d_clamp255(int v)
+{
+    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+}
+
+/* One texel, ARGB 8888; *key set if it matches the colour or chroma key. */
+static uint32_t
+i3d_texel(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int level, int x, int y, int use_key, int *key)
+{
+    const uint32_t addr = mp->base + (uint32_t) (mp->row[level] + y) * mp->pitch;
+    uint32_t       v;
+    uint32_t       argb;
+
+    switch (mp->fmt) {
+        case 0: { /* 8 bpt indexed */
+            const uint32_t i = i3d_rd8(r, addr + x);
+
+            argb = i3d_conv16(mp->pf, s->pal[i]);
+            if (use_key && s->ckey_en && ((int) i == s->cidx))
+                *key = 1;
+            return argb;
+        }
+        case 1: /* 8 bpt: I in all four channels */
+            v = i3d_rd8(r, addr + x);
+            return v * 0x01010101;
+        case 5: { /* 4:2:2 */
+            const uint32_t d  = i3d_rd16(r, addr + (x & ~1) * 2) | (i3d_rd16(r, addr + (x & ~1) * 2 + 2) << 16);
+            int            yy, cb, cr;
+
+            switch (mp->pf) {
+                case 0: /* Y swap: UYVY */
+                    yy = (x & 1) ? (d >> 24) : ((d >> 8) & 0xff);
+                    cb = d & 0xff;
+                    cr = (d >> 16) & 0xff;
+                    break;
+                default:
+                case 1: /* normal: YUYV */
+                    yy = (x & 1) ? ((d >> 16) & 0xff) : (d & 0xff);
+                    cb = (d >> 8) & 0xff;
+                    cr = d >> 24;
+                    break;
+                case 2: /* UV swap: YVYU */
+                    yy = (x & 1) ? ((d >> 16) & 0xff) : (d & 0xff);
+                    cr = (d >> 8) & 0xff;
+                    cb = d >> 24;
+                    break;
+                case 3: /* UV and Y swap: VYUY */
+                    yy = (x & 1) ? (d >> 24) : ((d >> 8) & 0xff);
+                    cr = d & 0xff;
+                    cb = (d >> 16) & 0xff;
+                    break;
+            }
+            if (mp->csc) {
+                const int c  = yy - 16;
+                const int dd = cb - 128;
+                const int e  = cr - 128;
+
+                return 0xff000000 | (i3d_clamp255((298 * c + 409 * e + 128) >> 8) << 16) |
+                       (i3d_clamp255((298 * c - 100 * dd - 208 * e + 128) >> 8) << 8) |
+                       i3d_clamp255((298 * c + 516 * dd + 128) >> 8);
+            }
+            return 0xff000000 | (cr << 16) | (yy << 8) | cb;
+        }
+        default: /* 16 bpt */
+            v    = i3d_rd16(r, addr + x * 2);
+            argb = i3d_conv16(mp->pf, v);
+            break;
+    }
+
+    if (use_key && s->chroma_en) {
+        const int rr = (argb >> 16) & 0xf8, gg = (argb >> 8) & 0xfc, bb = argb & 0xf8;
+
+        if ((rr >= (int) ((s->chroma_lo >> 16) & 0xf8)) && (rr <= (int) ((s->chroma_hi >> 16) & 0xf8)) &&
+            (gg >= (int) ((s->chroma_lo >> 8) & 0xfc)) && (gg <= (int) ((s->chroma_hi >> 8) & 0xfc)) &&
+            (bb >= (int) (s->chroma_lo & 0xf8)) && (bb <= (int) (s->chroma_hi & 0xf8)))
+            *key = 1;
+    }
+    return argb;
+}
+
+/* A coordinate in texels to an index on a map dimension of n texels. */
+static inline int
+i3d_addr(int t, int n, int mode)
+{
+    switch (mode) {
+        default:
+        case 0: /* wrap */
+        case 3: /* wrap shortest */
+            t %= n;
+            return (t < 0) ? (t + n) : t;
+        case 1: { /* mirror */
+            const int p = 2 * n;
+
+            t %= p;
+            if (t < 0)
+                t += p;
+            return (t >= n) ? (p - 1 - t) : t;
+        }
+        case 2: /* clamp */
+            return (t < 0) ? 0 : ((t >= n) ? (n - 1) : t);
+    }
+}
+
+static inline uint32_t
+i3d_lerp4(uint32_t a, uint32_t b, int f) /* f 0..256 */
+{
+    uint32_t out = 0;
+
+    for (int i = 0; i < 32; i += 8) {
+        const int ca = (a >> i) & 0xff;
+        const int cb = (b >> i) & 0xff;
+
+        out |= (uint32_t) ((ca + (((cb - ca) * f) >> 8)) & 0xff) << i;
+    }
+    return out;
+}
+
+/* A sample of one level at (u, v) in texels. */
+static uint32_t
+i3d_sample_level(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int cs, int level, float u, float v, int linear,
+                 int use_key, int *key)
+{
+    const int w = MAX(mp->w >> level, 1);
+    const int h = MAX(mp->h >> level, 1);
+    int       um = s->cs_u[cs];
+    int       vm = s->cs_v[cs];
+
+    if (!mp->log2) {
+        um = 2;
+        vm = 2;
+    }
+    u *= (float) w / (float) mp->w;
+    v *= (float) h / (float) mp->h;
+
+    if (!linear) {
+        const int x = i3d_addr((int) floorf(u), w, um);
+        const int y = i3d_addr((int) floorf(v), h, vm);
+
+        return i3d_texel(r, s, mp, level, x, y, use_key, key);
+    } else {
+        const float fu = u - 0.5f;
+        const float fv = v - 0.5f;
+        const int   x0 = (int) floorf(fu);
+        const int   y0 = (int) floorf(fv);
+        const int   ax = (int) ((fu - (float) x0) * 256.0f);
+        const int   ay = (int) ((fv - (float) y0) * 256.0f);
+        const int   xa = i3d_addr(x0, w, um);
+        const int   xb = i3d_addr(x0 + 1, w, um);
+        const int   ya = i3d_addr(y0, h, vm);
+        const int   yb = i3d_addr(y0 + 1, h, vm);
+        int         k[4] = { 0, 0, 0, 0 };
+        uint32_t    t00 = i3d_texel(r, s, mp, level, xa, ya, use_key, &k[0]);
+        uint32_t    t10 = i3d_texel(r, s, mp, level, xb, ya, use_key, &k[1]);
+        uint32_t    t01 = i3d_texel(r, s, mp, level, xa, yb, use_key, &k[2]);
+        uint32_t    t11 = i3d_texel(r, s, mp, level, xb, yb, use_key, &k[3]);
+
+        if (use_key && (k[0] | k[1] | k[2] | k[3])) {
+            if (s->key_new) {
+                /* DX6.1/DX7: any keyed texel counts (kill), or is black with
+                   no alpha (blend). */
+                *key = 1;
+                if (k[0])
+                    t00 = 0;
+                if (k[1])
+                    t10 = 0;
+                if (k[2])
+                    t01 = 0;
+                if (k[3])
+                    t11 = 0;
+            } else {
+                /* 810: only the nearest texel decides; keyed others take its
+                   value. */
+                const int      ni = ((ay >= 128) << 1) | (ax >= 128);
+                const uint32_t nt = (ni == 0) ? t00 : ((ni == 1) ? t10 : ((ni == 2) ? t01 : t11));
+
+                if (k[ni])
+                    *key = 1;
+                if (k[0])
+                    t00 = nt;
+                if (k[1])
+                    t10 = nt;
+                if (k[2])
+                    t01 = nt;
+                if (k[3])
+                    t11 = nt;
+            }
+        }
+        return i3d_lerp4(i3d_lerp4(t00, t10, ax), i3d_lerp4(t01, t11, ax), ay);
+    }
+}
+
+/* Texel t (0, 1) at normalized or texel coordinates, with its LOD. */
+static uint32_t
+i3d_sample(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int m, int cs, float u, float v, float lod, int *key)
+{
+    const int use_key = 1; /* the caller keeps texel 0's only */
+    int       mip     = s->mip[m];
+    int       lmax, lmin;
+    float     l;
+
+    if (s->cs_norm[cs]) {
+        u *= (float) mp->w;
+        v *= (float) mp->h;
+    }
+
+    l = lod + (float) s->lod_bias[m] / 16.0f;
+
+    if ((l <= 0.0f) || !mip || !mp->log2)
+        return i3d_sample_level(r, s, mp, cs, 0, u, v, (l <= 0.0f) ? !!s->mag[m] : !!s->min[m], use_key, key);
+
+    lmax = s->lod_max[m] >> 4; /* the finest allowed */
+    lmin = (s->lod_min[m] && (s->lod_min[m] < mp->levels)) ? s->lod_min[m] : (mp->levels - 1);
+    if (l < (float) lmax)
+        l = (float) lmax;
+    if (l > (float) lmin)
+        l = (float) lmin;
+
+    if (mip == 3) { /* linear between levels */
+        const int   l0 = (int) l;
+        const int   l1 = MIN(l0 + 1, lmin);
+        const int   f  = (int) ((l - (float) l0) * 256.0f);
+        int         k1 = 0;
+        uint32_t    a  = i3d_sample_level(r, s, mp, cs, l0, u, v, !!s->min[m], use_key, key);
+
+        if ((l1 == l0) || !f)
+            return a;
+        return i3d_lerp4(a, i3d_sample_level(r, s, mp, cs, l1, u, v, !!s->min[m], 0, &k1), f);
+    }
+    return i3d_sample_level(r, s, mp, cs, (int) (l + 0.5f), u, v, !!s->min[m], use_key, key);
+}
+
+/* -------------------------------------------------------------- the pixel */
+
+typedef struct i3d_frag_t {
+    int   r, g, b, a;    /* diffuse */
+    int   sr, sg, sb, f; /* specular, fog */
+    float z;
+    float tc[2][2];
+    float lod[2];
+} i3d_frag_t;
+
+static inline int
+i3d_mul(int a, int b)
+{
+    return (a * b + 127) / 255;
+}
+
+static void
+i3d_carg(const i3d_state_t *s, int st, int which, const int *col, const int *spec, const int *tex0, const int *tex1,
+         const int *cur, const int *acc, int *out)
+{
+    const int  sel = which ? s->c_a2[st] : s->c_a1[st];
+    const int  rep = which ? s->c_a2r[st] : s->c_a1r[st];
+    const int  inv = which ? s->c_a2i[st] : s->c_a1i[st];
+    int        v[4];
+    const int *src;
+
+    switch (sel) {
+        default:
+        case 0:
+            v[0] = v[1] = v[2] = v[3] = 255;
+            src = NULL;
+            break;
+        case 1:
+            v[0] = (s->factor >> 16) & 0xff;
+            v[1] = (s->factor >> 8) & 0xff;
+            v[2] = s->factor & 0xff;
+            v[3] = s->factor >> 24;
+            src  = NULL;
+            break;
+        case 2:
+            src = acc;
+            break;
+        case 3:
+            src = col;
+            break;
+        case 4:
+            src = spec;
+            break;
+        case 5:
+            src = cur;
+            break;
+        case 6:
+            src = tex0;
+            break;
+        case 7:
+            src = tex1;
+            break;
+    }
+    if (src)
+        memcpy(v, src, sizeof(v));
+    for (int i = 0; i < 3; i++) {
+        int x = rep ? v[3] : v[i];
+
+        out[i] = inv ? (255 - x) : x;
+    }
+}
+
+static int
+i3d_aarg(const i3d_state_t *s, int st, int which, const int *col, const int *tex0, const int *tex1, const int *cur)
+{
+    const int sel = which ? s->a_a2[st] : s->a_a1[st];
+    const int inv = which ? s->a_a2i[st] : s->a_a1i[st];
+    int       x;
+
+    switch (sel) {
+        case 1:
+            x = s->factor >> 24;
+            break;
+        case 3:
+            x = col[3];
+            break;
+        case 5:
+            x = cur[3];
+            break;
+        case 6:
+            x = tex0[3];
+            break;
+        case 7:
+            x = tex1[3];
+            break;
+        default:
+            x = 255;
+            break;
+    }
+    return inv ? (255 - x) : x;
+}
+
+static int
+i3d_blend_op(int op, int a1, int a2, int ia, int fa, int t0a, int t1a, int t0c, int t1c)
+{
+    switch (op) {
+        case 0x01:
+            return a1;
+        case 0x02:
+            return a2;
+        case 0x03:
+            return i3d_mul(a1, a2);
+        case 0x04:
+            return i3d_clamp255(i3d_mul(a1, a2) * 2);
+        case 0x05:
+            return i3d_clamp255(i3d_mul(a1, a2) * 4);
+        case 0x06:
+            return i3d_clamp255(a1 + a2);
+        case 0x07:
+            return i3d_clamp255(a1 + a2 - 128);
+        case 0x08:
+            return i3d_mul(ia, a1) + i3d_mul(255 - ia, a2);
+        case 0x0a:
+            return i3d_mul(fa, a1) + i3d_mul(255 - fa, a2);
+        case 0x10:
+            return i3d_mul(t0a, a1) + i3d_mul(255 - t0a, a2);
+        case 0x11:
+            return i3d_mul(t1a, a1) + i3d_mul(255 - t1a, a2);
+        case 0x12:
+            return i3d_mul(t0c, a1) + i3d_mul(255 - t0c, a2);
+        case 0x13:
+            return i3d_mul(t1c, a1) + i3d_mul(255 - t1c, a2);
+        case 0x14:
+            return i3d_clamp255(a1 - a2);
+        default:
+            return a1;
+    }
+}
+
+static inline int
+i3d_cmp(int func, int a, int b)
+{
+    switch (func) {
+        case 1:
+            return 0;
+        case 2:
+            return a < b;
+        case 3:
+            return a == b;
+        case 4:
+            return a <= b;
+        case 5:
+            return a > b;
+        case 6:
+            return a != b;
+        case 7:
+            return a >= b;
+        default:
+            return 1;
+    }
+}
+
+static inline void
+i3d_factor(int f, const int *src, const int *dst, int sa, int *out)
+{
+    switch (f) {
+        case 1: /* zero */
+            out[0] = out[1] = out[2] = out[3] = 0;
+            break;
+        default:
+        case 2: /* one */
+        case 7: /* destination alpha (the 16-bit buffers have none: 1) */
+            out[0] = out[1] = out[2] = out[3] = 255;
+            break;
+        case 3:
+            memcpy(out, src, 4 * sizeof(int));
+            break;
+        case 4:
+            for (int i = 0; i < 4; i++)
+                out[i] = 255 - src[i];
+            break;
+        case 5:
+        case 12:
+            out[0] = out[1] = out[2] = out[3] = sa;
+            break;
+        case 6:
+        case 13:
+            out[0] = out[1] = out[2] = out[3] = 255 - sa;
+            break;
+        case 8: /* inverse destination alpha */
+            out[0] = out[1] = out[2] = out[3] = 0;
+            break;
+        case 9:
+            memcpy(out, dst, 4 * sizeof(int));
+            break;
+        case 10:
+            for (int i = 0; i < 4; i++)
+                out[i] = 255 - dst[i];
+            break;
+        case 11: /* source alpha saturate */
+            out[0] = out[1] = out[2] = MIN(sa, 255 - dst[3]);
+            out[3]                   = 255;
+            break;
+    }
+}
+
+typedef struct i3d_raster_t {
+    i81x_3d_t         *r;
+    const i3d_state_t *s;
+    i3d_map_t          map[2];
+    int                ntex;
+    int                tex_on[2];
+    uint32_t           cbase, cpitch;
+    uint32_t           zbase, zpitch;
+    int                cbpp;
+    int                cx0, cy0, cx1, cy1; /* the clip rectangle, inclusive */
+} i3d_raster_t;
+
+/* The pixel pipeline for screen pixel (x, y). */
+static void
+i3d_pixel(i3d_raster_t *rs, int x, int y, const i3d_frag_t *fr)
+{
+    i81x_3d_t         *r = rs->r;
+    const i3d_state_t *s = rs->s;
+    uint32_t           zaddr = 0;
+    uint32_t           caddr;
+    int                z16   = 0;
+    int                col[4], spec[4], tex[2][4], cur[4], acc[4];
+    int                key = 0;
+    int                line;
+
+    if (s->stip_en && !((s->stip >> (((y & 3) << 2) + (x & 3))) & 1))
+        return;
+
+    line = s->vstride ? ((y << 1) + s->voff) : y;
+
+    /* Z */
+    if (s->z_en || s->z_write) {
+        float z = fr->z;
+
+        if (z < 0.0f)
+            z = 0.0f;
+        if (z > 1.0f)
+            z = 1.0f;
+        z16 = (int) (z * 65535.0f + 0.5f);
+        z16 += s->zbias;
+        z16   = (z16 < 0) ? 0 : ((z16 > 65535) ? 65535 : z16);
+        zaddr = rs->zbase + (uint32_t) line * rs->zpitch + (uint32_t) x * 2;
+        if (s->z_en && !i3d_cmp(s->zfunc, z16, (int) i3d_rd16(r, zaddr)))
+            return;
+    }
+
+    col[0] = fr->r;
+    col[1] = fr->g;
+    col[2] = fr->b;
+    col[3] = fr->a;
+    if (s->mono)
+        col[0] = col[1] = col[2];
+    spec[0] = fr->sr;
+    spec[1] = fr->sg;
+    spec[2] = fr->sb;
+    spec[3] = 255;
+    if (!s->spec_rgb)
+        spec[0] = spec[1] = spec[2];
+
+    /* The mapping engine: texel 0 decides the colour/chroma key. */
+    memset(tex, 0, sizeof(tex));
+    for (int t = 0; t < 2; t++) {
+        if (rs->tex_on[t]) {
+            const int      m  = s->tex_map[t];
+            const int      cs = s->tex_cs[t];
+            int            k  = 0;
+            const uint32_t v  = i3d_sample(r, s, &rs->map[m], m, cs, fr->tc[cs][0], fr->tc[cs][1], fr->lod[cs], &k);
+
+            tex[t][0] = (v >> 16) & 0xff;
+            tex[t][1] = (v >> 8) & 0xff;
+            tex[t][2] = v & 0xff;
+            tex[t][3] = v >> 24;
+            if (!t)
+                key = k;
+        }
+    }
+    if (key) {
+        if (s->kill)
+            return;
+        tex[0][3] = 0;
+    }
+
+    /* The blend stages. */
+    memcpy(cur, col, sizeof(cur));
+    memset(acc, 0, sizeof(acc));
+    for (int st = 0; st < 3; st++) {
+        int a1[3], a2[3], out[4];
+        int aa1, aa2;
+        int ao = s->a_op[st] ? s->a_op[st] : 1;
+
+        if (!s->c_op[st])
+            break;
+        i3d_carg(s, st, 0, col, spec, tex[0], tex[1], cur, acc, a1);
+        i3d_carg(s, st, 1, col, spec, tex[0], tex[1], cur, acc, a2);
+        for (int i = 0; i < 3; i++)
+            out[i] = i3d_blend_op(s->c_op[st], a1[i], a2[i], col[3], s->factor >> 24, tex[0][3], tex[1][3], tex[0][i],
+                                  tex[1][i]);
+        aa1 = i3d_aarg(s, st, 0, col, tex[0], tex[1], cur);
+        aa2 = i3d_aarg(s, st, 1, col, tex[0], tex[1], cur);
+        if (ao >= 0x12)
+            ao = 1;
+        out[3] = i3d_blend_op(ao, aa1, aa2, col[3], s->factor >> 24, tex[0][3], tex[1][3], 0, 0);
+        memcpy(s->c_acc[st] ? acc : cur, out, sizeof(out));
+    }
+
+    /* Specular, then fog. */
+    if (s->spec_en) {
+        for (int i = 0; i < 3; i++)
+            cur[i] = i3d_clamp255(cur[i] + spec[i]);
+    }
+    if (s->fog_en) {
+        const int f    = fr->f;
+        const int fc[3] = { (int) (s->fog_color >> 16) & 0xff, (int) (s->fog_color >> 8) & 0xff, (int) s->fog_color & 0xff };
+
+        for (int i = 0; i < 3; i++)
+            cur[i] = i3d_mul(cur[i], f) + i3d_mul(fc[i], 255 - f);
+    }
+
+    if (s->atest_en && !i3d_cmp(s->afunc, cur[3], s->aref))
+        return;
+
+    caddr = rs->cbase + (uint32_t) line * rs->cpitch + (uint32_t) x * rs->cbpp;
+
+    if (s->fb_write) {
+        uint32_t d = 0;
+        int      dst[4];
+        int      out[3];
+
+        if (s->blend_en) {
+            int sf[4], df[4];
+
+            if (rs->cbpp == 2) {
+                const uint32_t pix  = i3d_rd16(r, caddr);
+                const uint32_t argb = i3d_conv16((s->dfmt == 1) ? 1 : 0, pix | ((s->dfmt == 1) ? 0x8000 : 0));
+
+                dst[0] = (argb >> 16) & 0xff;
+                dst[1] = (argb >> 8) & 0xff;
+                dst[2] = argb & 0xff;
+            } else
+                dst[0] = dst[1] = dst[2] = i3d_rd8(r, caddr);
+            dst[3] = 255;
+            i3d_factor(s->src_blend, cur, dst, cur[3], sf);
+            if ((s->src_blend == 12) || (s->src_blend == 13))
+                i3d_factor(s->src_blend == 12 ? 6 : 5, cur, dst, cur[3], df);
+            else
+                i3d_factor(s->dst_blend, cur, dst, cur[3], df);
+            for (int i = 0; i < 3; i++)
+                out[i] = i3d_clamp255(i3d_mul(cur[i], sf[i]) + i3d_mul(dst[i], df[i]));
+        } else {
+            for (int i = 0; i < 3; i++)
+                out[i] = cur[i];
+        }
+
+        switch (s->dfmt) {
+            case 0: /* 8-bit */
+                i3d_wr8(r, caddr, out[2]);
+                break;
+            case 1: /* RGB 555 */
+                d = ((out[0] >> 3) << 10) | ((out[1] >> 3) << 5) | (out[2] >> 3);
+                i3d_wr16(r, caddr, d);
+                break;
+            default: /* RGB 565 (and the 4:2:2 formats, not done) */
+                d = ((out[0] >> 3) << 11) | ((out[1] >> 2) << 5) | (out[2] >> 3);
+                i3d_wr16(r, caddr, d);
+                break;
+        }
+    }
+
+    if (s->z_write)
+        i3d_wr16(r, zaddr, z16);
+}
+
+/* ----------------------------------------------------------- rasterizing */
+
+/* Attribute planes: a(x, y) = a0 + ax * (x - x0) + ay * (y - y0). */
+#define I3D_NATTR 14
+enum {
+    AT_Z = 0,
+    AT_W,
+    AT_R,
+    AT_G,
+    AT_B,
+    AT_A,
+    AT_SR,
+    AT_SG,
+    AT_SB,
+    AT_F,
+    AT_U0, /* u * w */
+    AT_V0,
+    AT_U1,
+    AT_V1
+};
+
+static void
+i3d_attrs(const i3d_state_t *s, const i3d_vtx_t *v, const i3d_vtx_t *pv, float *a, int zb)
+{
+    const uint32_t dc = s->flat_col ? pv->diffuse : v->diffuse;
+    const uint32_t da = s->flat_a ? pv->diffuse : v->diffuse;
+    const uint32_t sc = s->flat_spec ? pv->spec : v->spec;
+    const uint32_t fg = s->flat_fog ? pv->spec : v->spec;
+    const float    w  = v->rhw;
+
+    a[AT_Z]  = v->z + (zb ? pv->zbias : 0.0f);
+    a[AT_W]  = w;
+    a[AT_R]  = (float) ((dc >> 16) & 0xff);
+    a[AT_G]  = (float) ((dc >> 8) & 0xff);
+    a[AT_B]  = (float) (dc & 0xff);
+    a[AT_A]  = (float) (da >> 24);
+    a[AT_SR] = (float) ((sc >> 16) & 0xff);
+    a[AT_SG] = (float) ((sc >> 8) & 0xff);
+    a[AT_SB] = (float) (sc & 0xff);
+    a[AT_F]  = (float) (fg >> 24);
+    a[AT_U0] = v->tc[0][0] * w;
+    a[AT_V0] = v->tc[0][1] * w;
+    a[AT_U1] = v->tc[1][0] * w;
+    a[AT_V1] = v->tc[1][1] * w;
+}
+
+static inline int
+i3d_clampi(float f)
+{
+    const int i = (int) (f + 0.5f);
+
+    return (i < 0) ? 0 : ((i > 255) ? 255 : i);
+}
+
+/* The fragment at (px, py) (vertex space) from the planes. */
+static void
+i3d_frag(const i3d_raster_t *rs, const float *a0, const float *ax, const float *ay, float dx, float dy, i3d_frag_t *fr)
+{
+    float at[I3D_NATTR];
+    float w;
+
+    for (int i = 0; i < I3D_NATTR; i++)
+        at[i] = a0[i] + ax[i] * dx + ay[i] * dy;
+
+    fr->z  = at[AT_Z];
+    fr->r  = i3d_clampi(at[AT_R]);
+    fr->g  = i3d_clampi(at[AT_G]);
+    fr->b  = i3d_clampi(at[AT_B]);
+    fr->a  = i3d_clampi(at[AT_A]);
+    fr->sr = i3d_clampi(at[AT_SR]);
+    fr->sg = i3d_clampi(at[AT_SG]);
+    fr->sb = i3d_clampi(at[AT_SB]);
+    fr->f  = i3d_clampi(at[AT_F]);
+
+    if (!rs->ntex)
+        return;
+    w = at[AT_W];
+    if (w <= 1e-20f)
+        w = 1e-20f;
+    for (int cs = 0; cs < 2; cs++) {
+        const int   iu = AT_U0 + cs * 2;
+        const int   iv = iu + 1;
+        const float u  = at[iu] / w;
+        const float v  = at[iv] / w;
+        /* d(U/W)/dx = (dU/dx - u dW/dx) / W */
+        const float dudx = (ax[iu] - u * ax[AT_W]) / w;
+        const float dvdx = (ax[iv] - v * ax[AT_W]) / w;
+        const float dudy = (ay[iu] - u * ay[AT_W]) / w;
+        const float dvdy = (ay[iv] - v * ay[AT_W]) / w;
+        int         m    = -1;
+        float       sw = 1.0f, sh = 1.0f, rho;
+
+        fr->tc[cs][0] = u;
+        fr->tc[cs][1] = v;
+        for (int t = 0; t < 2; t++) {
+            if (rs->tex_on[t] && (rs->s->tex_cs[t] == cs))
+                m = rs->s->tex_map[t];
+        }
+        if (m < 0) {
+            fr->lod[cs] = 0.0f;
+            continue;
+        }
+        if (rs->s->cs_norm[cs]) {
+            sw = (float) rs->map[m].w;
+            sh = (float) rs->map[m].h;
+        }
+        rho = MAX((dudx * sw) * (dudx * sw) + (dvdx * sh) * (dvdx * sh), (dudy * sw) * (dudy * sw) + (dvdy * sh) * (dvdy * sh));
+        fr->lod[cs] = (rho > 0.0f) ? (0.5f * log2f(rho)) : -16.0f;
+    }
+}
+
+static void
+i3d_planes(float x0, float y0, float x1, float y1, float x2, float y2, const float *a0, const float *a1, const float *a2,
+           float *ax, float *ay)
+{
+    const float dx1 = x1 - x0, dy1 = y1 - y0;
+    const float dx2 = x2 - x0, dy2 = y2 - y0;
+    const float det = dx1 * dy2 - dx2 * dy1;
+    const float id  = (det != 0.0f) ? (1.0f / det) : 0.0f;
+
+    for (int i = 0; i < I3D_NATTR; i++) {
+        const float d1 = a1[i] - a0[i];
+        const float d2 = a2[i] - a0[i];
+
+        ax[i] = (d1 * dy2 - d2 * dy1) * id;
+        ay[i] = (d2 * dx1 - d1 * dx2) * id;
+    }
+}
+
+static void
+i3d_setup(i81x_3d_t *r, i3d_raster_t *rs)
+{
+    const i3d_state_t *s = &r->st[r->use];
+
+    rs->r      = r;
+    rs->s      = s;
+    rs->cbase  = r->dest_buf & 0x03fff000;
+    rs->cpitch = 512u << (r->dest_buf & 3);
+    rs->zbase  = r->z_buf & 0x03fff000;
+    rs->zpitch = 512u << (r->z_buf & 3);
+    rs->cbpp   = (s->dfmt == 0) ? 1 : 2;
+
+    rs->cx0 = s->dr_xmin;
+    rs->cy0 = s->dr_ymin;
+    rs->cx1 = s->dr_xmax;
+    rs->cy1 = s->dr_ymax;
+    if (s->sc_en) {
+        rs->cx0 = MAX(rs->cx0, s->dr_ox + s->sc_xmin);
+        rs->cy0 = MAX(rs->cy0, s->dr_oy + s->sc_ymin);
+        rs->cx1 = MIN(rs->cx1, s->dr_ox + s->sc_xmax);
+        rs->cy1 = MIN(rs->cy1, s->dr_oy + s->sc_ymax);
+    }
+
+    rs->ntex = 0;
+    for (int t = 0; t < 2; t++) {
+        rs->tex_on[t] = s->tex_en[t] && (s->vf_tc > 0);
+        if (rs->tex_on[t]) {
+            rs->ntex++;
+            i3d_map_setup(s, s->tex_map[t], &rs->map[s->tex_map[t]]);
+        }
+    }
+    r->pg_ptr = NULL;
+}
+
+/* A triangle; pv the vertex giving the flat-shaded values. ccw_flip: the
+   strip's alternate winding. */
+static void
+i3d_triangle(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_vtx_t *v2, const i3d_vtx_t *pv,
+             int flip)
+{
+    const i3d_state_t *s  = rs->s;
+    const float        ox = (float) s->dr_ox + (float) s->hbias / 16.0f;
+    const float        oy = (float) s->dr_oy + (float) s->vbias / 16.0f;
+    float              x[3] = { v0->x + ox, v1->x + ox, v2->x + ox };
+    float              y[3] = { v0->y + oy, v1->y + oy, v2->y + oy };
+    float              a[3][I3D_NATTR], ax[I3D_NATTR], ay[I3D_NATTR];
+    float              area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+    int                cw;
+    int                minx, maxx, miny, maxy;
+    float              e[3][3]; /* edge i: A x + B y + C */
+    int                tl[3];
+
+    if (rs->r->trace && (rs->r->trace_tri < 400)) {
+        rs->r->trace_tri++;
+        pclog("i81x 3D: tri (%.1f,%.1f) (%.1f,%.1f) (%.1f,%.1f) w %.3f %.3f %.3f uv %.3f,%.3f %.3f,%.3f %.3f,%.3f dst %08X\n",
+              x[0], y[0], x[1], y[1], x[2], y[2], v0->rhw, v1->rhw, v2->rhw, v0->tc[0][0], v0->tc[0][1], v1->tc[0][0],
+              v1->tc[0][1], v2->tc[0][0], v2->tc[0][1], rs->r->dest_buf);
+    }
+
+    if (area == 0.0f)
+        return;
+
+    /* Screen y grows down: a positive area is clockwise on screen. */
+    cw = (area > 0.0f) ^ flip;
+    switch (s->cull) {
+        case 2:
+            if (cw)
+                return;
+            break;
+        case 3:
+            if (!cw)
+                return;
+            break;
+        case 4:
+            return;
+        default:
+            break;
+    }
+
+    i3d_attrs(s, v0, pv, a[0], s->vf_zoff);
+    i3d_attrs(s, v1, pv, a[1], s->vf_zoff);
+    i3d_attrs(s, v2, pv, a[2], s->vf_zoff);
+    i3d_planes(x[0], y[0], x[1], y[1], x[2], y[2], a[0], a[1], a[2], ax, ay);
+
+    minx = (int) floorf(MIN(MIN(x[0], x[1]), x[2]));
+    maxx = (int) ceilf(MAX(MAX(x[0], x[1]), x[2]));
+    miny = (int) floorf(MIN(MIN(y[0], y[1]), y[2]));
+    maxy = (int) ceilf(MAX(MAX(y[0], y[1]), y[2]));
+    minx = MAX(minx, rs->cx0);
+    miny = MAX(miny, rs->cy0);
+    maxx = MIN(maxx, rs->cx1);
+    maxy = MIN(maxy, rs->cy1);
+    if ((minx > maxx) || (miny > maxy))
+        return;
+
+    /* Edges oriented so the inside is positive. */
+    for (int i = 0; i < 3; i++) {
+        const int j = (i + 1) % 3;
+        float     A = y[i] - y[j];
+        float     B = x[j] - x[i];
+
+        if (area < 0.0f) {
+            A = -A;
+            B = -B;
+        }
+        e[i][0] = A;
+        e[i][1] = B;
+        e[i][2] = -(A * x[i] + B * y[i]);
+        /* Top-left rule: a top edge (horizontal, inside below) or a left
+           edge (inside to the right) owns its pixels. */
+        tl[i] = (A > 0.0f) || ((A == 0.0f) && (B > 0.0f));
+    }
+
+    for (int py = miny; py <= maxy; py++) {
+        const float fy = (float) py + 0.5f;
+
+        for (int px = minx; px <= maxx; px++) {
+            const float fx = (float) px + 0.5f;
+            int         in = 1;
+            i3d_frag_t  fr;
+
+            for (int i = 0; i < 3; i++) {
+                const float d = e[i][0] * fx + e[i][1] * fy + e[i][2];
+
+                if ((d < 0.0f) || ((d == 0.0f) && !tl[i])) {
+                    in = 0;
+                    break;
+                }
+            }
+            if (!in)
+                continue;
+            i3d_frag(rs, a[0], ax, ay, fx - x[0], fy - y[0], &fr);
+            i3d_pixel(rs, px, py, &fr);
+        }
+    }
+}
+
+/* An axis-aligned rectangle given by three corners (PRM 13.1.1). */
+static void
+i3d_rect(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_vtx_t *v2)
+{
+    const i3d_state_t *s  = rs->s;
+    const float        ox = (float) s->dr_ox + (float) s->hbias / 16.0f;
+    const float        oy = (float) s->dr_oy + (float) s->vbias / 16.0f;
+    float              x[3] = { v0->x + ox, v1->x + ox, v2->x + ox };
+    float              y[3] = { v0->y + oy, v1->y + oy, v2->y + oy };
+    float              a[3][I3D_NATTR], ax[I3D_NATTR], ay[I3D_NATTR];
+    int                minx, maxx, miny, maxy;
+
+    i3d_attrs(s, v0, v2, a[0], s->vf_zoff);
+    i3d_attrs(s, v1, v2, a[1], s->vf_zoff);
+    i3d_attrs(s, v2, v2, a[2], s->vf_zoff);
+    i3d_planes(x[0], y[0], x[1], y[1], x[2], y[2], a[0], a[1], a[2], ax, ay);
+
+    /* Pixel centres in [min, max). */
+    minx = (int) ceilf(MIN(MIN(x[0], x[1]), x[2]) - 0.5f);
+    maxx = (int) ceilf(MAX(MAX(x[0], x[1]), x[2]) - 0.5f) - 1;
+    miny = (int) ceilf(MIN(MIN(y[0], y[1]), y[2]) - 0.5f);
+    maxy = (int) ceilf(MAX(MAX(y[0], y[1]), y[2]) - 0.5f) - 1;
+    minx = MAX(minx, rs->cx0);
+    miny = MAX(miny, rs->cy0);
+    maxx = MIN(maxx, rs->cx1);
+    maxy = MIN(maxy, rs->cy1);
+
+    for (int py = miny; py <= maxy; py++) {
+        for (int px = minx; px <= maxx; px++) {
+            i3d_frag_t fr;
+
+            i3d_frag(rs, a[0], ax, ay, (float) px + 0.5f - x[0], (float) py + 0.5f - y[0], &fr);
+            i3d_pixel(rs, px, py, &fr);
+        }
+    }
+}
+
+/* A line, a pixel wide per half-unit of the line width (at least one). */
+static void
+i3d_line(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_vtx_t *pv)
+{
+    const i3d_state_t *s  = rs->s;
+    const float        ox = (float) s->dr_ox + (float) s->hbias / 16.0f;
+    const float        oy = (float) s->dr_oy + (float) s->vbias / 16.0f;
+    const float        x0 = v0->x + ox, y0 = v0->y + oy;
+    const float        x1 = v1->x + ox, y1 = v1->y + oy;
+    const float        dx = x1 - x0, dy = y1 - y0;
+    const int          xmaj = fabsf(dx) >= fabsf(dy);
+    const float        len  = xmaj ? fabsf(dx) : fabsf(dy);
+    const int          wid  = MAX(1, (s->line_w + 1) >> 1);
+    float              a0[I3D_NATTR], a1[I3D_NATTR];
+    const int          steps = (int) (len + 0.5f);
+
+    if (steps <= 0)
+        return;
+    i3d_attrs(s, v0, pv, a0, s->vf_zoff);
+    i3d_attrs(s, v1, pv, a1, s->vf_zoff);
+
+    /* The last pixel is left out, as in D3D. */
+    for (int i = 0; i < steps; i++) {
+        const float t  = ((float) i + 0.5f) / len;
+        const float fx = x0 + dx * t;
+        const float fy = y0 + dy * t;
+        float       at[I3D_NATTR], zero[I3D_NATTR];
+        i3d_frag_t  fr;
+
+        for (int k = 0; k < I3D_NATTR; k++) {
+            at[k]   = a0[k] + (a1[k] - a0[k]) * t;
+            zero[k] = 0.0f;
+        }
+        i3d_frag(rs, at, zero, zero, 0.0f, 0.0f, &fr);
+        for (int w = 0; w < wid; w++) {
+            const int px = (int) floorf(fx) + (xmaj ? 0 : (w - wid / 2));
+            const int py = (int) floorf(fy) + (xmaj ? (w - wid / 2) : 0);
+
+            if ((px < rs->cx0) || (px > rs->cx1) || (py < rs->cy0) || (py > rs->cy1))
+                continue;
+            i3d_pixel(rs, px, py, &fr);
+        }
+    }
+}
+
+/* -------------------------------------------------------------- primitive */
+
+static int
+i3d_parse_vertices(i81x_3d_t *r, const uint32_t *d, int n)
+{
+    const i3d_state_t *s  = &r->st[r->use];
+    int                nv = 0;
+    int                i  = 0;
+    int                need;
+
+    need = 2 + ((s->vf_pos == 1) || (s->vf_pos == 2)) + s->vf_zoff + ((s->vf_pos == 2) || (s->vf_pos == 4)) + s->vf_diff +
+           s->vf_spec + 2 * s->vf_tc;
+
+    while (((i + need) <= n) && (nv < I3D_MAX_VTX)) {
+        i3d_vtx_t *v = &r->vtx[nv++];
+
+        *v   = r->last;
+        v->x = i3d_f(d[i++] & ~0xfu);
+        v->y = i3d_f(d[i++]);
+        if ((s->vf_pos == 1) || (s->vf_pos == 2))
+            v->z = i3d_f(d[i++]);
+        if (s->vf_zoff)
+            v->zbias = i3d_f(d[i++]);
+        if ((s->vf_pos == 2) || (s->vf_pos == 4))
+            v->rhw = i3d_f(d[i++]);
+        else
+            v->rhw = 1.0f;
+        if (s->vf_diff)
+            v->diffuse = d[i++];
+        if (s->vf_spec)
+            v->spec = d[i++];
+        for (int t = 0; t < s->vf_tc; t++) {
+            v->tc[t][0] = i3d_f(d[i++]);
+            v->tc[t][1] = i3d_f(d[i++]);
+        }
+        r->last = *v;
+    }
+    return nv;
+}
+
+static void
+i3d_primitive(i81x_3d_t *r, const uint32_t *c, int n)
+{
+    const int          type = (c[0] >> 18) & 0x1f;
+    const i3d_state_t *s    = &r->st[r->use];
+    i3d_raster_t       rs;
+    const int          nv = i3d_parse_vertices(r, c + 1, n - 1);
+    const i3d_vtx_t   *v  = r->vtx;
+    int                pv;
+
+    if (nv <= 0)
+        return;
+    i3d_setup(r, &rs);
+
+    switch (type) {
+        case 0: /* triangle list */
+            pv = MIN(s->pv_tri, 2);
+            for (int i = 0; (i + 2) < nv; i += 3)
+                i3d_triangle(&rs, &v[i], &v[i + 1], &v[i + 2], &v[i + pv], 0);
+            break;
+        case 1: /* strip */
+        case 2: /* strip, reverse winding */
+            pv = MIN(s->pv_tri, 2);
+            for (int i = 0; (i + 2) < nv; i++)
+                i3d_triangle(&rs, &v[i], &v[i + 1], &v[i + 2], &v[i + pv], (i & 1) ^ (type == 2));
+            break;
+        case 3: /* fan */
+            pv = MIN(s->pv_fan, 2);
+            for (int i = 1; (i + 1) < nv; i++) {
+                const i3d_vtx_t *t[3] = { &v[0], &v[i], &v[i + 1] };
+
+                i3d_triangle(&rs, t[0], t[1], t[2], t[pv], 0);
+            }
+            break;
+        case 4: /* polygon: a fan flat-shaded from vertex 0 */
+            for (int i = 1; (i + 1) < nv; i++)
+                i3d_triangle(&rs, &v[0], &v[i], &v[i + 1], &v[0], 0);
+            break;
+        case 5: /* line list */
+            pv = s->pv_line & 1;
+            for (int i = 0; (i + 1) < nv; i += 2)
+                i3d_line(&rs, &v[i], &v[i + 1], &v[i + pv]);
+            break;
+        case 6: /* line strip */
+            pv = s->pv_line & 1;
+            for (int i = 0; (i + 1) < nv; i++)
+                i3d_line(&rs, &v[i], &v[i + 1], &v[i + pv]);
+            break;
+        case 7: /* rectangle list */
+            for (int i = 0; (i + 2) < nv; i += 3)
+                i3d_rect(&rs, &v[i], &v[i + 1], &v[i + 2]);
+            break;
+        default:
+            i81x_3d_log("i81x 3D: primitive type %02X ignored\n", type);
+            break;
+    }
+}
+
+/* ------------------------------------------------------------------ entry */
+
+void
+i81x_3d_cmd(void *p, const uint32_t *c, int n)
+{
+    i81x_3d_t *r  = (i81x_3d_t *) p;
+    const int  op = (c[0] >> 24) & 0x1f;
+
+    if (!r || (n < 1))
+        return;
+    if (r->trace && (r->trace_n < 600)) {
+        r->trace_n++;
+        pclog("i81x 3D: %08X n%d %08X %08X %08X %08X | dst %08X z %08X use %d\n", c[0], n, (n > 1) ? c[1] : 0,
+              (n > 2) ? c[2] : 0, (n > 3) ? c[3] : 0, (n > 4) ? c[4] : 0, r->dest_buf, r->z_buf, r->use);
+    }
+    switch (op) {
+        case 0x1f: /* GFXPRIMITIVE */
+            i3d_primitive(r, c, n);
+            break;
+        case 0x1e: /* GFXBLOCK: motion compensation, not done */
+            break;
+        default:
+            i3d_state_both(r, c, n);
+            break;
+    }
+}
+
+void
+i81x_3d_context(void *p, uint32_t h)
+{
+    i81x_3d_t *r = (i81x_3d_t *) p;
+
+    if (h & (1 << 17))
+        r->load = (h >> 8) & 1;
+    if (h & (1 << 16))
+        r->use = h & 1;
+}
+
+void
+i81x_3d_buffers(void *p, uint32_t dest_buf, uint32_t z_buf)
+{
+    i81x_3d_t *r = (i81x_3d_t *) p;
+
+    r->dest_buf = dest_buf;
+    r->z_buf    = z_buf;
+}
+
+void
+i81x_3d_reset(void *p)
+{
+    i81x_3d_t *r = (i81x_3d_t *) p;
+
+    i3d_defaults(&r->st[0]);
+    i3d_defaults(&r->st[1]);
+    r->load = r->use = 0;
+    memset(&r->last, 0, sizeof(r->last));
+    r->last.rhw = 1.0f;
+    r->pg_ptr   = NULL;
+}
+
+void *
+i81x_3d_init(void *gfx)
+{
+    i81x_3d_t *r = (i81x_3d_t *) calloc(1, sizeof(i81x_3d_t));
+
+    r->gfx   = gfx;
+    r->trace = (getenv("I81X_TRACE") != NULL);
+    i81x_3d_reset(r);
+    return r;
+}
+
+void
+i81x_3d_close(void *p)
+{
+    free(p);
+}

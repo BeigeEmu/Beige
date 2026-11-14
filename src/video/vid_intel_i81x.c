@@ -92,6 +92,7 @@ typedef struct i81x_t {
     uint32_t pgtbl_ctl;
     uint32_t pgtbl_er;
     uint32_t fence[8];
+    int8_t   fence_blk[I81X_GA_SIZE >> 19]; /* each 512 KB: its fence, or -1 */
 
     /* Instruction, memory and interrupt control (01000h-02FFFh), stored. */
     uint32_t ring[2][4];
@@ -172,11 +173,16 @@ typedef struct i81x_t {
 
     void *i2c;
     void *ddc;
+
+    void *r3d; /* the 3D engine */
+    int   blt_after_3d; /* trace: 2D instructions since the first 3D one */
 } i81x_t;
 
 static i81x_t *i81x_active;
 
 static void i81x_irq_event(i81x_t *dev, uint16_t bit);
+static void i81x_irq_latch(i81x_t *dev, uint16_t bit);
+static void i81x_status_clear(i81x_t *dev, uint16_t bit);
 static void i81x_run_rings(i81x_t *dev);
 
 static video_timings_t timing_i81x = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 6, .read_w = 6, .read_l = 4 };
@@ -233,18 +239,80 @@ i81x_stolen_map(i81x_t *dev)
     svga->fullchange = svga->monitor->mon_changeframecount;
 }
 
-/* A graphics address through the GTT; NULL for an invalid entry (T1T0 00 or
-   V clear: the real chip raises a page table error) or local memory (01). */
-static uint8_t *
-i81x_ga_ptr(i81x_t *dev, uint32_t ga)
+/* The fences (PRM 16.1.1): the 512 KB blocks each valid one covers. */
+static void
+i81x_fence_update(i81x_t *dev)
 {
-    const uint32_t pte = dev->gtt[(ga >> 12) & (I81X_GTT_N - 1)];
+    memset(dev->fence_blk, -1, sizeof(dev->fence_blk));
+    for (int i = 0; i < 8; i++) {
+        const uint32_t f = dev->fence[i];
+        const int      sz = (f >> 8) & 7;
+        const int      pt = (f >> 4) & 7;
+        uint32_t       start, blocks;
+
+        if (!(f & 1) || (sz == 7) || (pt > 5))
+            continue;
+        blocks = 1u << sz;
+        start  = ((f >> 19) & 0x7f) & ~(blocks - 1);
+        for (uint32_t b = start; (b < (start + blocks)) && (b < (I81X_GA_SIZE >> 19)); b++)
+            dev->fence_blk[b] = i;
+    }
+}
+
+/* A linear graphics address to its tiled one, inside a fence (the memory
+   hub's translation for every client: host, blitter, render, map and
+   display). A tile is 2 KB, 128 bytes by 16 lines: X-major walks its lines,
+   Y-major its 16-byte columns. *run: the bytes contiguous from ga on. */
+static inline uint32_t
+i81x_tile(const i81x_t *dev, uint32_t ga, uint32_t *run)
+{
+    const int f = dev->fence_blk[(ga >> 19) & ((I81X_GA_SIZE >> 19) - 1)];
+    uint32_t  fv, start, pitch, off, y, x, tile, tx, ty;
+
+    if (f < 0) {
+        *run = 0x1000 - (ga & 0xfff);
+        return ga;
+    }
+    fv    = dev->fence[f];
+    start = ga & ~((0x80000u << ((fv >> 8) & 7)) - 1);
+    pitch = 128u << ((fv >> 4) & 7);
+    off   = ga - start;
+    y     = off / pitch;
+    x     = off % pitch;
+    tile  = (y >> 4) * (pitch >> 7) + (x >> 7);
+    tx    = x & 127;
+    ty    = y & 15;
+    if (fv & 0x1000) {
+        *run = 16 - (tx & 15);
+        return start + (tile << 11) + ((tx >> 4) << 8) + (ty << 4) + (tx & 15);
+    }
+    *run = 128 - tx;
+    return start + (tile << 11) + (ty << 7) + tx;
+}
+
+/* A graphics address through the fences and the GTT; NULL for an invalid
+   entry (T1T0 00 or V clear: the real chip raises a page table error) or
+   local memory (01). *run (if given): the bytes contiguous from there. */
+static uint8_t *
+i81x_ga_span(i81x_t *dev, uint32_t ga, uint32_t *run)
+{
+    uint32_t       r;
+    const uint32_t t   = i81x_tile(dev, ga & (I81X_GA_SIZE - 1), &r);
+    const uint32_t pte = dev->gtt[(t >> 12) & (I81X_GTT_N - 1)];
     uint8_t       *p;
 
+    if (run)
+        *run = r;
     if (!(pte & 1) || (((pte >> 1) & 3) == 1) || (((pte >> 1) & 3) == 2))
         return NULL;
     p = i81x_phys_ptr(dev, pte & 0x3ffff000);
-    return p ? (p + (ga & 0xfff)) : NULL;
+    return p ? (p + (t & 0xfff)) : NULL;
+}
+
+static inline uint8_t *
+i81x_ga_ptr(i81x_t *dev, uint32_t ga)
+{
+    return i81x_ga_span(dev, ga, NULL);
 }
 
 static uint32_t
@@ -263,6 +331,12 @@ i81x_gtt_reload(i81x_t *dev)
 
     for (int i = 0; i < I81X_GTT_N; i++)
         dev->gtt[i] = (dev->pgtbl_ctl & 1) ? i81x_gtt_phys_read(dev, base + (i << 2)) : 0;
+}
+
+uint8_t *
+i81x_ga_map(void *priv, uint32_t ga, uint32_t *run)
+{
+    return i81x_ga_span((i81x_t *) priv, ga, run);
 }
 
 uint8_t
@@ -285,11 +359,11 @@ i81x_ga_writeb(void *priv, uint32_t ga, uint8_t val)
 uint32_t
 i81x_ga_readl(void *priv, uint32_t ga)
 {
-    if ((ga & 0xfff) <= 0xffc) {
-        const uint8_t *p = i81x_ga_ptr((i81x_t *) priv, ga);
+    uint32_t       run;
+    const uint8_t *p = i81x_ga_span((i81x_t *) priv, ga, &run);
 
+    if (run >= 4)
         return p ? *(const uint32_t *) p : 0xffffffff;
-    }
     return i81x_ga_readb(priv, ga) | (i81x_ga_readb(priv, ga + 1) << 8) | (i81x_ga_readb(priv, ga + 2) << 16) |
            ((uint32_t) i81x_ga_readb(priv, ga + 3) << 24);
 }
@@ -297,9 +371,10 @@ i81x_ga_readl(void *priv, uint32_t ga)
 void
 i81x_ga_writel(void *priv, uint32_t ga, uint32_t val)
 {
-    if ((ga & 0xfff) <= 0xffc) {
-        uint8_t *p = i81x_ga_ptr((i81x_t *) priv, ga);
+    uint32_t run;
+    uint8_t *p = i81x_ga_span((i81x_t *) priv, ga, &run);
 
+    if (run >= 4) {
         if (p)
             *(uint32_t *) p = val;
         return;
@@ -643,8 +718,9 @@ i81x_render_gui(svga_t *svga)
               (void *) dev->render_hi);
 
     while (left) {
-        const uint32_t n = MIN(left, 0x1000 - (ga & 0xfff));
-        const uint8_t *p = i81x_ga_ptr(dev, ga);
+        uint32_t       run;
+        const uint8_t *p = i81x_ga_span(dev, ga, &run);
+        const uint32_t n = MIN(MIN(left, run), I81X_GA_SIZE - ga);
 
         if (p)
             memcpy(dev->shadow + ga, p, n);
@@ -781,9 +857,9 @@ i81x_vsync(svga_t *svga)
         }
         if (dev->gui)
             svga->memaddr_latch = dev->start_act >> 2;
+        /* The flip's status clears, which is the interrupt event. */
         dev->isr &= ~0x0800;
-        i81x_irq_event(dev, 0x0800);
-        dev->isr &= ~0x0800;
+        i81x_irq_latch(dev, 0x0800);
         for (int r = 0; r < 2; r++)
             dev->ring_wait[r] &= ~2;
     }
@@ -796,9 +872,8 @@ i81x_vsync(svga_t *svga)
         i81x_irq_event(dev, 0x0040);
 
     /* VBLANK (IIR bit 7), and the rings waiting for it. */
-    dev->isr |= 0x0080;
     i81x_irq_event(dev, 0x0080);
-    dev->isr &= ~0x0080;
+    i81x_status_clear(dev, 0x0080);
     for (int r = 0; r < 2; r++)
         dev->ring_wait[r] &= ~(1 | 4);
     i81x_run_rings(dev);
@@ -889,14 +964,30 @@ i81x_hws_write(i81x_t *dev, int dw, uint32_t val)
 /* An interrupt event (IIR bit): latched unless masked (IMR), its status
    reported to the status page unless HWSTAM masks it. */
 static void
-i81x_irq_event(i81x_t *dev, uint16_t bit)
+i81x_irq_latch(i81x_t *dev, uint16_t bit)
 {
-    dev->isr |= bit;
     if (!(dev->imr & bit))
         dev->iir |= bit;
     if (!(dev->hwstam & bit))
         i81x_hws_write(dev, 0, dev->isr);
     i81x_update_irq(dev);
+}
+
+static void
+i81x_irq_event(i81x_t *dev, uint16_t bit)
+{
+    dev->isr |= bit;
+    i81x_irq_latch(dev, bit);
+}
+
+/* A status bit falling: the status page sees it too, unless HWSTAM masks it
+   (PRM 11.2.8: setting and clearing the flip flag both write the page). */
+static void
+i81x_status_clear(i81x_t *dev, uint16_t bit)
+{
+    dev->isr &= ~bit;
+    if (!(dev->hwstam & bit))
+        i81x_hws_write(dev, 0, dev->isr);
 }
 
 /* --------------------------------------------------------------- BLT engine */
@@ -1169,7 +1260,7 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
     memset(&b, 0, sizeof(b));
     br[0] = h;
     dev->blt_count++;
-    if (i81x_trace && (dev->blt_count < 400))
+    if (i81x_trace && ((dev->blt_count < 400) || ((dev->blt_after_3d > 0) && (dev->blt_after_3d++ < 400))))
         pclog("i81x: 2D %02X n%d %08X %08X %08X %08X %08X %08X\n", op, n, (n > 1) ? c[1] : 0, (n > 2) ? c[2] : 0,
               (n > 3) ? c[3] : 0, (n > 4) ? c[4] : 0, (n > 5) ? c[5] : 0, (n > 6) ? c[6] : 0);
 
@@ -1500,7 +1591,7 @@ i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_
                     if (dev->instpm & 0x60) {
                         dev->instpm &= ~0x60;
                         dev->isr ^= 0x1000;
-                        i81x_irq_event(dev, 0x1000);
+                        i81x_irq_latch(dev, 0x1000);
                     }
                     break;
                 case 0x07: /* REPORT_HEAD */
@@ -1526,15 +1617,22 @@ i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_
                         dev->flip_pitch   = (h >> 8) & 0xfff;
                         dev->flip_pending = 1;
                         dev->isr |= 0x0800;
+                        if (!(dev->hwstam & 0x0800))
+                            i81x_hws_write(dev, 0, dev->isr);
                     }
+                    break;
+                case 0x05: /* CONTEXT_SEL */
+                    i81x_3d_context(dev->r3d, h);
                     break;
                 case 0x15: /* DEST_BUFFER_INFO */
                     if (n >= 2)
                         dev->dest_buf = c[1];
+                    i81x_3d_buffers(dev->r3d, dev->dest_buf, dev->z_buf);
                     break;
                 case 0x16: /* Z_BUFFER_INFO */
                     if (n >= 2)
                         dev->z_buf = c[1];
+                    i81x_3d_buffers(dev->r3d, dev->dest_buf, dev->z_buf);
                     break;
                 case 0x20: /* STORE_DWORD_IMM: a physical address */
                     if (n >= 3) {
@@ -1563,7 +1661,10 @@ i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_
                 i81x_2d(dev, c, n);
             break;
         case 3:
-            /* 3D, stretch BLT and motion compensation: not yet. */
+            /* 3D and stretch BLT (GFXBLOCK motion compensation: not yet). */
+            i81x_3d_cmd(dev->r3d, c, n);
+            if (!dev->blt_after_3d)
+                dev->blt_after_3d = 1;
             break;
         default:
             /* An invalid instruction: the parser stops, with an error. */
@@ -1843,6 +1944,7 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
     switch (addr) {
         case 0x02000 ... 0x0201f:
             I81X_SET(dev->fence[(addr >> 2) & 7]);
+            i81x_fence_update(dev);
             break;
         case 0x02020:
             I81X_SET(dev->pgtbl_ctl);
@@ -2215,6 +2317,8 @@ i81x_reset(void *priv)
     i81x_t *dev = (i81x_t *) priv;
 
     memset(dev->gtt, 0, sizeof(dev->gtt));
+    memset(dev->fence, 0, sizeof(dev->fence));
+    i81x_fence_update(dev);
     dev->pgtbl_ctl = 0;
     dev->dclk[0]   = dev->dclk[2] = dev->dclk[3] = 0x00030013;
     dev->dclk[1]   = 0x00100053;
@@ -2277,6 +2381,7 @@ i81x_init(const device_t *info)
     dev->svga.packed_chain4  = 1;
 
     i81x_trace      = (getenv("I81X_TRACE") != NULL);
+    dev->r3d        = i81x_3d_init(dev);
     dev->vram_own   = dev->svga.vram;
     dev->shadow     = (uint8_t *) calloc(1, I81X_GA_SIZE + 0x1000);
     dev->shadow_chg = (uint8_t *) calloc(1, (I81X_GA_SIZE >> 12) + 2);
@@ -2331,6 +2436,7 @@ i81x_close(void *priv)
     svga_close(&dev->svga);
     free(dev->shadow);
     free(dev->shadow_chg);
+    i81x_3d_close(dev->r3d);
     free(dev);
 }
 
