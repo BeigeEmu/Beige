@@ -352,6 +352,7 @@ i81x_ga_writeb(void *priv, uint32_t ga, uint8_t val)
 {
     uint8_t *p = i81x_ga_ptr((i81x_t *) priv, ga);
 
+    i81x_3d_dirty(((i81x_t *) priv)->r3d, ga, ga + 1);
     if (p)
         *p = val;
 }
@@ -374,6 +375,7 @@ i81x_ga_writel(void *priv, uint32_t ga, uint32_t val)
     uint32_t run;
     uint8_t *p = i81x_ga_span((i81x_t *) priv, ga, &run);
 
+    i81x_3d_dirty(((i81x_t *) priv)->r3d, ga, ga + 4);
     if (run >= 4) {
         if (p)
             *(uint32_t *) p = val;
@@ -1196,6 +1198,7 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
                 uint8_t       *p = i81x_ga_span(dev, ga & (I81X_GA_SIZE - 1), &run);
                 const uint32_t n = MIN(run, bytes - i);
 
+                i81x_3d_dirty(dev->r3d, ga & (I81X_GA_SIZE - 1), (ga & (I81X_GA_SIZE - 1)) + n);
                 if (p) {
                     if (b->bpp == 2) {
                         for (uint32_t k = 0; k < n; k++)
@@ -1722,6 +1725,7 @@ i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_
                         dev->flip_base    = c[1] & 0x3fffff8;
                         dev->flip_pitch   = (h >> 8) & 0xfff;
                         dev->flip_pending = 1;
+                        i81x_3d_flip(dev->r3d);
                         dev->isr |= 0x0800;
                         if (!(dev->hwstam & 0x0800))
                             i81x_hws_write(dev, 0, dev->isr);
@@ -2055,6 +2059,7 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
     switch (addr) {
         case 0x02000 ... 0x0201f:
             i81x_3d_sync(dev->r3d);
+            i81x_3d_dirty(dev->r3d, 0, I81X_GA_SIZE);
             I81X_SET(dev->fence[(addr >> 2) & 7]);
             if (i81x_trace)
                 pclog("i81x: fence %d = %08X\n", (addr >> 2) & 7, dev->fence[(addr >> 2) & 7]);
@@ -2062,6 +2067,7 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
             break;
         case 0x02020:
             i81x_3d_sync(dev->r3d);
+            i81x_3d_dirty(dev->r3d, 0, I81X_GA_SIZE);
             I81X_SET(dev->pgtbl_ctl);
             i81x_gtt_reload(dev);
             break;
@@ -2177,6 +2183,7 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
                 uint8_t       *p = i81x_phys_ptr(dev, (dev->pgtbl_ctl & 0xfffff000) + (i << 2));
 
                 i81x_3d_sync(dev->r3d);
+                i81x_3d_dirty(dev->r3d, i << 12, (i + 1) << 12);
                 I81X_SET(dev->gtt[i]);
                 if (p)
                     *(uint32_t *) p = dev->gtt[i];

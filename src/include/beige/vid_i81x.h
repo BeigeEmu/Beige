@@ -34,5 +34,8 @@ extern int   i81x_3d_trace_window(void *p);
 extern void i81x_3d_sync(void *p);
 extern void i81x_3d_touch(void *p, uint32_t ga, uint32_t len);
 extern void i81x_3d_vblank(void *p, uint32_t lo, uint32_t hi);
+/* Bytes [lo, hi) written from outside the 3D engine; a flip queued. */
+extern void i81x_3d_dirty(void *p, uint32_t lo, uint32_t hi);
+extern void i81x_3d_flip(void *p);
 
 #endif

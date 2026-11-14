@@ -98,7 +98,8 @@ typedef struct i3d_state_t {
    the counters. */
 #define I3D_TLB 1024
 typedef struct i3d_ctx_t {
-    void    *gfx; /* the device, for graphics address access */
+    void    *gfx;   /* the device, for graphics address access */
+    uint8_t *dirty; /* the engine's dirty pages (GPU lane), or NULL */
     uint32_t tlb_tag[I3D_TLB];
     uint8_t *tlb_ptr[I3D_TLB];
     int      st_pix, st_wr, st_zf, st_af;
@@ -156,6 +157,11 @@ typedef struct i81x_3d_t {
     uint32_t v_flushes, v_bad;
 
     struct i3d_gpu_t *gpu; /* the GPU lane ("Draw 3D on the host GPU"), or NULL */
+
+    /* With the GPU lane: the 4 KB pages of the graphics address space
+       whose bytes in memory may differ from the GPU's mirror (written
+       from outside the GPU since it last had them). */
+    uint8_t *dirty;
 
     i3d_ctx_t ctx; /* the submitting thread's */
 
@@ -225,6 +231,8 @@ i3d_wr16(i3d_ctx_t *r, uint32_t ga, uint32_t v)
 {
     uint8_t *p = i3d_ptr(r, ga & ~1u);
 
+    if (r->dirty)
+        r->dirty[(ga >> 12) & 0x3fff] = 1;
     if (p) {
         p[0] = v;
         p[1] = v >> 8;
@@ -244,6 +252,8 @@ i3d_wr8(i3d_ctx_t *r, uint32_t ga, uint32_t v)
 {
     uint8_t *p = i3d_ptr(r, ga);
 
+    if (r->dirty)
+        r->dirty[(ga >> 12) & 0x3fff] = 1;
     if (p)
         *p = v;
 }
@@ -1834,8 +1844,11 @@ i3d_ranges_copy(i81x_3d_t *r, uint8_t *buf, int out)
             if (buf && p) {
                 if (out)
                     memcpy(buf + o, p, n);
-                else
+                else {
                     memcpy(p, buf + o, n);
+                    if (r->dirty)
+                        r->dirty[(ga >> 12) & 0x3fff] = 1;
+                }
             }
             o += n;
             ga += n;
@@ -1927,7 +1940,8 @@ i3d_gpu_verify(i81x_3d_t *r)
     i3d_ranges_copy(r, gpu, 1);
     i3d_ranges_copy(r, snap, 0);
     memset(&vc, 0, sizeof(vc));
-    vc.gfx = r->gfx;
+    vc.gfx   = r->gfx;
+    vc.dirty = r->dirty;
     i3d_shade(r, &vc, 0, 1);
     i3d_ranges_copy(r, snap, 1);
     for (size_t i = 0; i < len; i++) {
@@ -2348,6 +2362,31 @@ i81x_3d_touch(void *p, uint32_t ga, uint32_t len)
         i3d_gpu_wait(r, ga, ga + len);
 }
 
+/* Bytes [lo, hi) of the graphics address space were written from outside
+   the 3D engine (the CPU, the blitter), or all of them changed meaning
+   (GTT, fences): the GPU's mirror of them is stale. */
+void
+i81x_3d_dirty(void *p, uint32_t lo, uint32_t hi)
+{
+    i81x_3d_t *r = (i81x_3d_t *) p;
+
+    if (!r || !r->dirty || (hi <= lo))
+        return;
+    for (uint32_t pg = lo >> 12; pg <= ((hi - 1) >> 12) && (pg < 0x4000); pg++)
+        r->dirty[pg] = 1;
+}
+
+/* A flip was queued: the frame is complete, so its batch goes now and the
+   GPU has until VSYNC to finish it. */
+void
+i81x_3d_flip(void *p)
+{
+    i81x_3d_t *r = (i81x_3d_t *) p;
+
+    if (r && r->nspans && r->gpu)
+        i3d_flush(r);
+}
+
 /* A frame starts on the display, showing [lo, hi): what is batched goes
    (to the GPU, if it is on), and the GPU's batches drawing into the
    displayed bytes are waited for. */
@@ -2387,13 +2426,19 @@ i81x_3d_init(void *gfx, int threads, int gpu)
     r->run      = 1;
     if (gpu || (getenv("I81X_GPU") && (*getenv("I81X_GPU") == '1')))
         r->gpu = i3d_gpu_init(r);
+    if (r->gpu) {
+        r->dirty = (uint8_t *) malloc(0x4000);
+        memset(r->dirty, 1, 0x4000);
+        r->ctx.dirty = r->dirty;
+    }
     r->verify = v && (*v == '1') && ((r->nthreads > 1) || r->gpu);
     for (int i = 1; i < r->nthreads; i++) {
         i3d_worker_t *w = &r->workers[i];
 
-        w->r       = r;
-        w->id      = i;
-        w->ctx.gfx = gfx;
+        w->r         = r;
+        w->id        = i;
+        w->ctx.gfx   = gfx;
+        w->ctx.dirty = r->dirty;
         w->wake    = thread_create_event();
         w->done    = thread_create_event();
         w->thread  = thread_create_named(i3d_worker, w, "i81x_3d");
@@ -2412,7 +2457,9 @@ i81x_3d_close(void *p)
     if (!r)
         return;
     i3d_gpu_close(r);
-    r->run = 0;
+    free(r->dirty);
+    r->dirty = NULL;
+    r->run   = 0;
     for (int i = 1; i < r->nthreads; i++) {
         thread_set_event(r->workers[i].wake);
         thread_wait(r->workers[i].thread);
@@ -2542,6 +2589,9 @@ typedef struct i3d_gpu_t {
     VkBufferCopy   up[GPU_UPS];
     int            nup;
     uint64_t       batches, fallbacks, up_bytes, down_bytes, us_up, us_down, us_wait;
+    uint64_t       ts_ns[3]; /* on the GPU: uploads, kernel, download */
+    uint64_t       spans, rows;
+    int            reupload;
 } i3d_gpu_t;
 
 static struct i3d_gpu_t *
@@ -2557,7 +2607,7 @@ i3d_gpu_init(i81x_3d_t *r)
                        sizeof(i3d_gpu_row_t) * GPU_ROWS },
         .spv       = (const uint32_t *) i81x_gpu_spv,
         .spv_size  = sizeof(i81x_gpu_spv),
-        .queries   = 0,
+        .queries   = 4,
         .push_size = 12,
         .vram      = NULL
     };
@@ -2569,6 +2619,7 @@ i3d_gpu_init(i81x_3d_t *r)
     }
     for (int i = 0; i < g->vk.nslots; i++)
         g->slot[i].vk = &g->vk.slot[i];
+    g->reupload = getenv("I81X_GPU_REUPLOAD") && (*getenv("I81X_GPU_REUPLOAD") == '1');
     pclog("i81x GPU: 3D on the host GPU, %d batches in flight\n", g->vk.nslots);
     return g;
 }
@@ -2607,9 +2658,23 @@ i3d_gpu_complete(i81x_3d_t *r, i3d_gpu_slot_t *sl)
     g->vk.vkWaitForFences(g->vk.dev, 1, &sl->vk->fence, VK_TRUE, UINT64_MAX);
     t1 = nv_gpu_now_us();
     g->us_wait += t1 - t0;
+    if (sl->vk->qpool) {
+        uint64_t ts[4];
+
+        if (g->vk.vkGetQueryPoolResults(g->vk.dev, sl->vk->qpool, 0, 4, sizeof(ts), ts, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT)
+            == VK_SUCCESS) {
+            for (int i = 0; i < 3; i++)
+                g->ts_ns[i] += (uint64_t) ((double) (ts[i + 1] - ts[i]) * g->vk.ts_period);
+        }
+    }
     for (int i = 0; i < sl->ndown; i++) {
         i3d_gpu_xfer(r, sl->dlo[i], sl->dhi[i], 0);
         g->down_bytes += sl->dhi[i] - sl->dlo[i];
+    }
+    /* Pages wholly written back are as the mirror has them. */
+    for (int i = 0; i < sl->ndown; i++) {
+        for (uint32_t pg = (sl->dlo[i] + 0xfff) >> 12; ((pg + 1) << 12) <= sl->dhi[i]; pg++)
+            r->dirty[pg] = 0;
     }
     g->us_down += nv_gpu_now_us() - t1;
     sl->pending = 0;
@@ -2669,13 +2734,36 @@ i3d_gpu_upload(i81x_3d_t *r, uint32_t lo, uint32_t hi)
             return;
         }
     }
-    if (g->nup >= GPU_UPS)
-        return;
-    i3d_gpu_xfer(r, lo, hi, 1);
-    g->up[g->nup].srcOffset = g->up[g->nup].dstOffset = lo;
-    g->up[g->nup].size                                = hi - lo;
-    g->nup++;
-    g->up_bytes += hi - lo;
+    /* The dirty pages' bytes in [lo, hi), in runs; a page wholly uploaded
+       is clean (the mirror has all of it). */
+    while (lo < hi) {
+        uint32_t a, b;
+
+        while ((lo < hi) && !r->dirty[lo >> 12])
+            lo = (lo | 0xfff) + 1;
+        if (lo >= hi)
+            break;
+        a = lo;
+        while ((lo < hi) && r->dirty[lo >> 12]) {
+            const uint32_t pe = (lo | 0xfff) + 1;
+
+            if (((lo & 0xfff) == 0) && (pe <= hi))
+                r->dirty[lo >> 12] = 0;
+            lo = MIN(pe, hi);
+        }
+        b = lo;
+        if (g->nup >= GPU_UPS) {
+            /* no room: the pages stay dirty */
+            for (uint32_t pg = a >> 12; pg <= ((b - 1) >> 12); pg++)
+                r->dirty[pg] = 1;
+            return;
+        }
+        i3d_gpu_xfer(r, a, b, 1);
+        g->up[g->nup].srcOffset = g->up[g->nup].dstOffset = a;
+        g->up[g->nup].size                                = b - a;
+        g->nup++;
+        g->up_bytes += b - a;
+    }
 }
 
 static void
@@ -2843,9 +2931,11 @@ i3d_gpu_shade(i81x_3d_t *r)
     if (!nrows || (chunks <= 0))
         goto fallback;
 
-    /* ranges in and out */
+    /* ranges in and out (I81X_GPU_REUPLOAD=1: all of them, every batch) */
     t0     = nv_gpu_now_us();
     g->nup = 0;
+    if (g->reupload)
+        memset(r->dirty, 1, 0x4000);
     for (int i = 0; i < r->nrng; i++)
         i3d_gpu_upload(r, r->rng_lo[i], r->rng_hi[i]);
     for (int i = 0; i < r->nwr; i++) {
@@ -2867,6 +2957,10 @@ i3d_gpu_shade(i81x_3d_t *r)
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         g->vk.vkResetCommandBuffer(cb, 0);
         g->vk.vkBeginCommandBuffer(cb, &bi);
+        if (sl->vk->qpool) {
+            g->vk.vkCmdResetQueryPool(cb, sl->vk->qpool, 0, 4);
+            g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, sl->vk->qpool, 0);
+        }
         if (g->nup)
             g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, g->nup, g->up);
         for (int i = 0; i < 4; i++)
@@ -2875,6 +2969,8 @@ i3d_gpu_shade(i81x_3d_t *r)
         nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        if (sl->vk->qpool)
+            g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, sl->vk->qpool, 1);
         g->vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pl, 0, 1, &sl->vk->dset, 0, NULL);
         g->vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pipe);
         pc[0] = nrows;
@@ -2884,7 +2980,11 @@ i3d_gpu_shade(i81x_3d_t *r)
         g->vk.vkCmdDispatch(cb, nrows, chunks, 1);
         nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
+        if (sl->vk->qpool)
+            g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, sl->vk->qpool, 2);
         g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VSTAGE].buf, r->nwr, down);
+        if (sl->vk->qpool)
+            g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, sl->vk->qpool, 3);
         nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_HOST_READ_BIT);
         g->vk.vkEndCommandBuffer(cb);
@@ -2906,6 +3006,8 @@ i3d_gpu_shade(i81x_3d_t *r)
     }
     g->next = (g->next + 1) % g->vk.nslots;
     g->batches++;
+    g->spans += r->nspans;
+    g->rows += nrows;
     return 1;
 
 fallback:
@@ -2926,6 +3028,9 @@ i3d_gpu_close(i81x_3d_t *r)
                (unsigned long long) g->batches, (unsigned long long) g->fallbacks, (unsigned long long) (g->up_bytes >> 10),
                (unsigned long long) g->us_up, (unsigned long long) (g->down_bytes >> 10), (unsigned long long) g->us_down,
                (unsigned long long) g->us_wait);
+    nv_gpu_log("i81x GPU: on the GPU: uploads %llu us, kernel %llu us, download %llu us; %llu spans in %llu rows\n",
+               (unsigned long long) (g->ts_ns[0] / 1000), (unsigned long long) (g->ts_ns[1] / 1000),
+               (unsigned long long) (g->ts_ns[2] / 1000), (unsigned long long) g->spans, (unsigned long long) g->rows);
     nv_gpu_vk_fallbacks(&g->vk, 1);
     nv_gpu_vk_close(&g->vk);
     free(g);
