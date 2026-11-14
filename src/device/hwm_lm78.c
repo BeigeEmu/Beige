@@ -85,6 +85,15 @@ typedef struct lm78_t {
     /* Beige: AS99127F 82h bit 0, set by writing 80h bit 1 and kept with the
        security EEPROM (byte 1024 of the .nvr): no system reset clears it. */
     uint8_t cpu_latch;
+    /* Beige: the JumperFree counters, kept through system resets: 88h (4 bits,
+       one up per rising edge of 80h bit 0) drives the clock synthesizer's FS
+       pins, latched at each reset through fs_hook; 89h (5 bits, one up per
+       rising edge of 87h bit 0, read back rotated right by one). Live only
+       once a board sets fs_hook (lm78_as99127f_set_fs_hook()). */
+    uint8_t fs_count;
+    uint8_t vid_count;
+    void  (*fs_hook)(void *priv, uint8_t fs);
+    void   *fs_hook_priv;
     uint8_t gpi84; /* Beige: AS99127F 84h, the board's inputs (bit 0 the JEN jumper on the P4B); 01h by default */
 
     uint16_t isa_base;
@@ -266,6 +275,10 @@ lm78_reset(void *priv)
 {
     lm78_t *dev            = (lm78_t *) priv;
     uint8_t initialization = dev->regs[0x40] & 0x80;
+
+    /* JumperFree: the reset latches the FS counter into the clock's pins. */
+    if (dev->fs_hook)
+        dev->fs_hook(dev->fs_hook_priv, dev->fs_count);
 
     if (dev->local & LM78_SIS5595) {
         memset(dev->regs, 0, 256);
@@ -502,6 +515,10 @@ lm78_as99127f_read(void *priv, uint8_t reg)
        it, and opens Setup ("Since you use a new CPU"); set, it boots on. */
     if ((reg & 0x7f) == 0x02)
         ret = (ret & 0xfe) | dev->cpu_latch;
+    if (dev->fs_hook && ((reg & 0x7f) == 0x08))
+        ret = (ret & 0xf0) | dev->fs_count;
+    if (dev->fs_hook && ((reg & 0x7f) == 0x09))
+        ret = (ret & 0xe0) | (((dev->vid_count >> 1) | (dev->vid_count << 4)) & 0x1f);
 
     lm78_log("LM78: read(%02X, AS99127F) = %02X\n", reg, ret);
 
@@ -793,6 +810,8 @@ lm78_as99127f_write(void *priv, uint8_t reg, uint8_t val)
 
     switch (reg) {
         case 0x00:
+            if (dev->fs_hook && (val & 0x01) && !(prev & 0x01))
+                dev->fs_count = (dev->fs_count + 1) & 0x0f;
             if ((val & 0x02) && !dev->cpu_latch) {
                 dev->cpu_latch                 = 1;
                 dev->as99127f.nvram_updated    = 1;
@@ -819,6 +838,12 @@ lm78_as99127f_write(void *priv, uint8_t reg, uint8_t val)
             break;
 
         case 0x07:
+            if (dev->fs_hook) {
+                /* JumperFree: 87h bit 0 steps the 89h counter. */
+                if ((val & 0x01) && !(prev & 0x01))
+                    dev->vid_count = (dev->vid_count + 1) & 0x1f;
+                break;
+            }
             if (val & 0x01) { /* other AS99127F boards */
                 lm78_log("LM78: Reset requested through AS99127F GPO15\n");
                 resetx86();
@@ -986,6 +1011,19 @@ lm78_set_cpu_vid(void *priv)
 
     dev->vid        = ((2050 - vcore) + 25) / 50;
     dev->regs[0x47] = (dev->regs[0x47] & 0xf0) | dev->vid;
+}
+
+/* Beige: wire the AS99127F's 88h counter to a clock synthesizer's FS pins
+   (JumperFree on the ASUS boards that set the bus through them), starting
+   at fs: hook(priv, fs) at each system reset. */
+void
+lm78_as99127f_set_fs_hook(void *priv, uint8_t fs, void (*hook)(void *priv, uint8_t fs), void *hook_priv)
+{
+    lm78_t *dev = (lm78_t *) priv;
+
+    dev->fs_count     = fs & 0x0f;
+    dev->fs_hook      = hook;
+    dev->fs_hook_priv = hook_priv;
 }
 
 /* Beige: the AS99127F's 84h holds inputs the board wires to its jumpers

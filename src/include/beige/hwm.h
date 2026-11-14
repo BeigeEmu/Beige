@@ -74,6 +74,7 @@ extern const device_t w83627hf_hwm_device;
 extern void           lm78_set_isa_base(void *priv, uint16_t base);
 extern void           lm78_set_cpu_vid(void *priv);
 extern void           lm78_as99127f_set_gpi(void *priv, uint8_t val);
+extern void           lm78_as99127f_set_fs_hook(void *priv, uint8_t fs, void (*hook)(void *priv, uint8_t fs), void *hook_priv);
 
 extern const device_t gl518sm_2c_device;
 extern const device_t gl518sm_2d_device;
