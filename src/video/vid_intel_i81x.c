@@ -107,6 +107,25 @@ typedef struct i81x_t {
     uint16_t emr;
     uint16_t esr;
     uint8_t  instpm;
+    uint16_t isr; /* the interrupt status (the non-persistent sources) */
+
+    /* The instruction parser (PRM 10, 11). */
+    int      ip_busy;      /* running a ring now (no re-entry) */
+    int      ring_wait[2]; /* WAIT_FOR_EVENT: 1 VBLANK, 2 flip, 4 scan lines */
+    int      ip_halt;      /* a breakpoint holds the parser until IIR bit 0 clears */
+    int      arb_off;
+    int      flip_pending;
+    uint32_t flip_base;
+    uint32_t flip_pitch;
+    uint32_t scan_lines;   /* LOAD_SCAN_LINES: start 31:16, end 15:0 */
+    int      scan_incl;
+    uint32_t dest_buf;
+    uint32_t z_buf;
+    uint32_t ovl_addr;
+
+    /* The BLT engine (PRM 12): the setup registers and the last BR set. */
+    uint32_t br[32];
+    uint32_t blt_count;
     uint32_t fw_blc;
     uint32_t mem_mode;
     uint8_t  drt;
@@ -155,6 +174,9 @@ typedef struct i81x_t {
 } i81x_t;
 
 static i81x_t *i81x_active;
+
+static void i81x_irq_event(i81x_t *dev, uint16_t bit);
+static void i81x_run_rings(i81x_t *dev);
 
 static video_timings_t timing_i81x = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 6, .read_w = 6, .read_l = 4 };
 
@@ -683,9 +705,38 @@ i81x_vsync(svga_t *svga)
         svga->hwcursor.addr      = dev->curbase_act & 0x1fffff00;
     }
 
-    /* DPLYSTAS bit 9: VSYNC status, if enabled (bit 25). */
+    /* A FRONT_BUFFER_INFO flip takes the new base now (IIR bit 11 shows
+       Flip-Occurred#: the pending status clears). */
+    if (dev->flip_pending) {
+        dev->flip_pending = 0;
+        dev->start_act    = dev->flip_base;
+        if (dev->flip_pitch) {
+            /* QWords; CR13/CR41 count in 8 bytes too in hi-res modes. */
+            svga->rowoffset = dev->flip_pitch;
+        }
+        if (dev->gui)
+            svga->memaddr_latch = dev->start_act >> 2;
+        dev->isr &= ~0x0800;
+        i81x_irq_event(dev, 0x0800);
+        dev->isr &= ~0x0800;
+        for (int r = 0; r < 2; r++)
+            dev->ring_wait[r] &= ~2;
+    }
+
+    /* DPLYSTAS bit 9: VSYNC status, if enabled (bit 25); the display event
+       (IIR bit 6) on any enabled status. */
     if (dev->dplystas & (1 << 25))
         dev->dplystas |= (1 << 9);
+    if ((dev->dplystas & 0xffff) & ((dev->dplystas >> 16) & 0xffff))
+        i81x_irq_event(dev, 0x0040);
+
+    /* VBLANK (IIR bit 7), and the rings waiting for it. */
+    dev->isr |= 0x0080;
+    i81x_irq_event(dev, 0x0080);
+    dev->isr &= ~0x0080;
+    for (int r = 0; r < 2; r++)
+        dev->ring_wait[r] &= ~(1 | 4);
+    i81x_run_rings(dev);
 }
 
 static void
@@ -756,6 +807,805 @@ i81x_update_irq(i81x_t *dev)
         pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
 }
 
+/* The hardware status page (PRM 16.1.6): DWord 0 the interrupt status, 1 and
+   2 the rings' heads, 4-1023 STORE_DWORD_INDEX's. A physical page. */
+static void
+i81x_hws_write(i81x_t *dev, int dw, uint32_t val)
+{
+    uint8_t *p = i81x_phys_ptr(dev, (dev->hws_pga & 0x1ffff000) + (dw << 2));
+
+    if (p)
+        *(uint32_t *) p = val;
+}
+
+/* An interrupt event (IIR bit): latched unless masked (IMR), its status
+   reported to the status page unless HWSTAM masks it. */
+static void
+i81x_irq_event(i81x_t *dev, uint16_t bit)
+{
+    dev->isr |= bit;
+    if (!(dev->imr & bit))
+        dev->iir |= bit;
+    if (!(dev->hwstam & bit))
+        i81x_hws_write(dev, 0, dev->isr);
+    i81x_update_irq(dev);
+}
+
+/* --------------------------------------------------------------- BLT engine */
+
+/* ROP3: the bit-wise function of pattern, source and destination its code
+   names (Windows' raster operations). */
+static uint32_t
+i81x_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d)
+{
+    switch (rop) {
+        case 0x00:
+            return 0;
+        case 0xcc:
+            return s;
+        case 0xf0:
+            return p;
+        case 0xaa:
+            return d;
+        case 0x55:
+            return ~d;
+        case 0x66:
+            return s ^ d;
+        case 0x88:
+            return s & d;
+        case 0xee:
+            return s | d;
+        case 0x33:
+            return ~s;
+        case 0x5a:
+            return p ^ d;
+        case 0xff:
+            return 0xffffffff;
+        default:
+            break;
+    }
+    {
+        uint32_t r = 0;
+
+        for (int i = 0; i < 8; i++) {
+            if (rop & (1 << i))
+                r |= ((i & 4) ? p : ~p) & ((i & 2) ? s : ~s) & ((i & 1) ? d : ~d);
+        }
+        return r;
+    }
+}
+
+static uint32_t
+i81x_px_read(i81x_t *dev, uint32_t ga, int bpp)
+{
+    switch (bpp) {
+        case 1:
+            return i81x_ga_readb(dev, ga);
+        case 2:
+            return i81x_ga_readb(dev, ga) | (i81x_ga_readb(dev, ga + 1) << 8);
+        default:
+            return i81x_ga_readb(dev, ga) | (i81x_ga_readb(dev, ga + 1) << 8) | (i81x_ga_readb(dev, ga + 2) << 16);
+    }
+}
+
+static void
+i81x_px_write(i81x_t *dev, uint32_t ga, int bpp, uint32_t val)
+{
+    for (int i = 0; i < bpp; i++)
+        i81x_ga_writeb(dev, ga + i, val >> (i << 3));
+}
+
+/* One BLT. Its operands as the opcode gives them (PRM 12.2, 12.3). */
+typedef struct i81x_blt_t {
+    uint8_t  rop;
+    int      bpp;       /* bytes per pixel: 1, 2, 3 */
+    int32_t  dpitch;
+    int32_t  spitch;
+    uint32_t dst;       /* the first byte written (the left edge, or the right with xdir) */
+    uint32_t src;
+    int      w;         /* pixels */
+    int      h;
+    int      xdir;      /* right to left */
+    int      src_kind;  /* 0 none, 1 colour, 2 mono */
+    int      pat_kind;  /* 0 solid, 1 colour (memory), 2 mono */
+    uint32_t pat_addr;
+    uint32_t pat_mono[2];
+    int      pat_valign;
+    uint32_t pat_bg;
+    uint32_t pat_fg;
+    int      pat_trans;
+    uint32_t src_bg;
+    uint32_t src_fg;
+    int      src_trans;
+    int      src_bit;   /* the first source bit within a byte */
+    int      src_line_bits; /* 0: word-aligned lines; else bits a source line takes (continuous) */
+    int      src_byte_packed;
+    const uint32_t *imm; /* immediate mono source */
+    int      imm_n;
+    int      dst_trans; /* BR00 bits 10:8 */
+    uint32_t trans_col;
+    int      clip;      /* clip by the setup rectangle */
+    uint32_t clip_y1;
+    uint32_t clip_y2;
+    int      clip_x1;
+    int      clip_x2;
+    uint32_t line0;     /* clipping: the first line's address and X */
+    int      x0;
+} i81x_blt_t;
+
+static int
+i81x_mono_bit(i81x_t *dev, const i81x_blt_t *b, int y, int x)
+{
+    uint32_t bit;
+    uint32_t byte;
+
+    if (b->src_line_bits)
+        bit = (uint32_t) y * b->src_line_bits + b->src_bit + x;
+    else {
+        /* Word-aligned lines (byte-aligned with byte packing). */
+        const int align = b->src_byte_packed ? 8 : 16;
+        const int line  = ((b->src_bit + b->w + align - 1) / align) * align;
+
+        bit = (uint32_t) y * line + b->src_bit + x;
+    }
+    byte = bit >> 3;
+    if (b->imm) {
+        if ((int) (byte >> 2) >= b->imm_n)
+            return 0;
+        return (b->imm[byte >> 2] >> (((byte & 3) << 3) + (7 - (bit & 7)))) & 1;
+    }
+    return (i81x_ga_readb(dev, b->src + byte) >> (7 - (bit & 7))) & 1;
+}
+
+static void
+i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
+{
+    const uint32_t mask = (b->bpp == 1) ? 0xff : ((b->bpp == 2) ? 0xffff : 0xffffff);
+    uint8_t        cpat[8][8][4];
+
+    if ((b->w <= 0) || (b->h <= 0))
+        return;
+
+    /* A colour pattern: 8x8 pixels (24 bpp ones in 32-bit pixels). */
+    if (b->pat_kind == 1) {
+        const int pb = (b->bpp == 3) ? 4 : b->bpp;
+
+        for (int y = 0; y < 8; y++) {
+            for (int x = 0; x < 8; x++) {
+                for (int i = 0; i < 4; i++)
+                    cpat[y][x][i] = (i < pb) ? i81x_ga_readb(dev, (b->pat_addr & ~0x3f) + (y * 8 + x) * pb + i) : 0;
+            }
+        }
+    }
+
+    for (int y = 0; y < b->h; y++) {
+        const uint32_t dline = b->dst + y * b->dpitch;
+        const int      prow  = (b->pat_valign + y) & 7;
+
+        if (b->clip && b->clip_y2 >= b->clip_y1) {
+            const uint32_t laddr = b->line0 + y * b->dpitch;
+
+            if ((laddr < b->clip_y1) || (laddr > b->clip_y2))
+                continue;
+        }
+
+        for (int i = 0; i < b->w; i++) {
+            const int      x  = b->xdir ? (b->w - 1 - i) : i;
+            const uint32_t da = b->xdir ? (dline - i * b->bpp) : (dline + i * b->bpp);
+            const int      px = (int) (da / b->bpp) & 7;
+            uint32_t       p  = b->pat_bg;
+            uint32_t       s  = 0;
+            uint32_t       d;
+            uint32_t       r;
+            int            write = 1;
+
+            if (b->clip) {
+                const int cx = b->x0 + i;
+
+                if ((cx < b->clip_x1) || (cx > b->clip_x2))
+                    continue;
+            }
+
+            switch (b->pat_kind) {
+                case 1:
+                    p = cpat[prow][px][0] | (cpat[prow][px][1] << 8) | (cpat[prow][px][2] << 16);
+                    break;
+                case 2: {
+                    const uint8_t row = b->pat_mono[prow >> 2] >> ((prow & 3) << 3);
+                    const int     on  = (row >> (7 - px)) & 1;
+
+                    p = on ? b->pat_fg : b->pat_bg;
+                    if (!on && b->pat_trans)
+                        write = 0;
+                    break;
+                }
+                default:
+                    break;
+            }
+
+            if (b->src_kind == 1) {
+                const uint32_t sa = b->xdir ? (b->src + y * b->spitch - i * b->bpp) : (b->src + y * b->spitch + i * b->bpp);
+
+                s = i81x_px_read(dev, sa, b->bpp);
+            } else if (b->src_kind == 2) {
+                const int on = i81x_mono_bit(dev, b, y, x);
+
+                s = on ? b->src_fg : b->src_bg;
+                if (!on && b->src_trans)
+                    write = 0;
+            }
+
+            if (!write)
+                continue;
+
+            d = i81x_px_read(dev, da, b->bpp);
+            r = i81x_rop3(b->rop, p, s, d) & mask;
+
+            /* Destination transparency (BR00 10:8): the source expansion
+               background colour against the result or the destination. */
+            switch (b->dst_trans & 7) {
+                case 1:
+                    if ((r & mask) == (b->trans_col & mask))
+                        continue;
+                    break;
+                case 3:
+                    if ((d & mask) == (b->trans_col & mask))
+                        continue;
+                    break;
+                case 5:
+                    if ((r & mask) != (b->trans_col & mask))
+                        continue;
+                    break;
+                case 7:
+                    if ((d & mask) != (b->trans_col & mask))
+                        continue;
+                    break;
+                default:
+                    break;
+            }
+
+            i81x_px_write(dev, da, b->bpp, r);
+        }
+    }
+}
+
+static int
+i81x_depth(uint32_t ctl)
+{
+    switch ((ctl >> 24) & 3) {
+        case 0:
+            return 1;
+        case 1:
+            return 2;
+        default:
+            return 3;
+    }
+}
+
+static int32_t
+i81x_pitch(uint32_t v)
+{
+    /* 14-bit signed pitches (13:0 implemented; 15:14 the sign). */
+    return (int32_t) (int16_t) (v & 0xffff);
+}
+
+/* A 2D instruction (client 2): its header and data DWords. */
+static void
+i81x_2d(i81x_t *dev, const uint32_t *c, int n)
+{
+    const uint32_t h  = c[0];
+    const int      op = (h >> 22) & 0x7f;
+    uint32_t      *br = dev->br;
+    i81x_blt_t     b;
+
+    memset(&b, 0, sizeof(b));
+    br[0] = h;
+    dev->blt_count++;
+
+    switch (op) {
+        case 0x00: /* SETUP_BLT */
+        case 0x10: /* SETUP_MONO_PATTERN_SL_BLT */
+            if (n < 8)
+                return;
+            br[1] = c[1];  /* control, ROP, pitch */
+            br[2] = c[2];  /* clip Y1 */
+            br[3] = c[3];  /* clip Y2 */
+            br[4] = c[4];  /* clip X2:X1 */
+            br[5] = c[5];  /* background */
+            br[6] = c[6];  /* foreground */
+            br[7] = c[7];  /* colour pattern address */
+            br[30] = op;   /* the setup kind */
+            if ((op == 0x10) && (n >= 10)) {
+                br[20] = c[8];
+                br[21] = c[9];
+            }
+            return;
+
+        case 0x20: /* PIXEL_BLT */
+        case 0x21: /* SCANLINE_BLT */
+        case 0x22: /* TEXT_BLT */
+        case 0x30: /* TEXT_IMMEDIATE_BLT */
+            b.rop       = (br[1] >> 16) & 0xff;
+            b.bpp       = i81x_depth(br[1]);
+            b.dpitch    = br[1] & 0x3fff;
+            b.clip      = 1;
+            b.clip_y1   = br[2] & 0x3ffffff;
+            b.clip_y2   = br[3] & 0x3ffffff;
+            b.clip_x1   = br[4] & 0xfff;
+            b.clip_x2   = (br[4] >> 16) & 0xfff;
+            b.pat_bg    = br[5];
+            b.pat_fg    = br[6];
+            if (op == 0x20) {
+                /* One pixel of the setup's background (the solid pattern). */
+                b.x0   = (h >> 6) & 0xfff;
+                b.line0 = c[1] & 0x3ffffff;
+                b.dst  = b.line0 + b.x0 * b.bpp;
+                b.w    = 1;
+                b.h    = 1;
+                b.rop  = 0xf0;
+            } else if (op == 0x21) {
+                const int x1 = c[1] & 0xfff;
+                const int x2 = (c[1] >> 16) & 0xfff;
+
+                b.x0         = x1;
+                b.line0      = c[2] & 0x3ffffff;
+                b.dst        = b.line0 + x1 * b.bpp;
+                b.w          = x2 - x1 + 1;
+                b.h          = 1;
+                b.pat_valign = (h >> 5) & 7;
+                if (br[30] == 0x10) {
+                    b.pat_kind    = (br[1] & 0x80000000) ? 0 : 2;
+                    b.pat_trans   = !!(br[1] & 0x10000000);
+                    b.pat_mono[0] = br[20];
+                    b.pat_mono[1] = br[21];
+                } else {
+                    b.pat_kind = 1;
+                    b.pat_addr = br[7] & 0x3ffffc0;
+                }
+            } else {
+                /* Text: a mono source copy with the setup's colours. */
+                const int x1 = c[1] & 0xfff;
+                const int x2 = (c[1] >> 16) & 0xfff;
+
+                b.x0              = x1;
+                b.line0           = c[2] & 0x3ffffff;
+                b.dst             = b.line0 + x1 * b.bpp;
+                b.w               = x2 - x1 + 1;
+                b.h               = (b.dpitch ? (int) (((c[3] & 0x3ffffff) - (c[2] & 0x3ffffff)) / b.dpitch) : 0) + 1;
+                b.src_kind        = 2;
+                b.src_bg          = br[5];
+                b.src_fg          = br[6];
+                b.src_trans       = !!(br[1] & 0x20000000);
+                b.src_byte_packed = !!(h & 0x10000);
+                b.src_line_bits   = b.src_byte_packed ? (((b.w + 7) >> 3) << 3) : b.w;
+                b.rop             = 0xcc;
+                if (op == 0x22)
+                    b.src = c[5] & 0x3ffffff;
+                else {
+                    b.imm   = &c[4];
+                    b.imm_n = n - 4;
+                }
+            }
+            break;
+
+        case 0x40: /* COLOR_BLT */
+        case 0x41: /* PAT_BLT */
+        case 0x42: /* MONO_PAT_BLT */
+        case 0x43: /* SRC_COPY_BLT */
+        case 0x44: /* MONO_SRC_COPY_BLT */
+        case 0x45: /* FULL_BLT */
+        case 0x46: /* FULL_MONO_SRC_BLT */
+        case 0x47: /* FULL_MONO_PATTERN_BLT */
+        case 0x48: /* FULL_MONO_PATTERN_MONO_SRC_BLT */
+        case 0x61: /* MONO_SRC_COPY_IMMEDIATE_BLT */
+            if (n < 4)
+                return;
+            br[13] = c[1];
+            br[14] = c[2];
+            br[9]  = c[3];
+            b.rop        = (c[1] >> 16) & 0xff;
+            b.bpp        = i81x_depth(c[1]);
+            b.dpitch     = i81x_pitch(c[1]);
+            b.h          = (c[2] >> 16) & 0x1fff;
+            b.w          = (c[2] & 0x1fff) / b.bpp;
+            b.dst        = c[3] & 0x3ffffff;
+            b.xdir       = !!(c[1] & 0x40000000) && ((op == 0x43) || (op == 0x45) || (op == 0x47));
+            b.pat_valign = (h >> 5) & 7;
+            b.dst_trans  = (h >> 8) & 7;
+            b.src_bit    = (h >> 17) & 7;
+            b.src_byte_packed = !!(h & 0x10000);
+            switch (op) {
+                case 0x40:
+                    if (n >= 5)
+                        b.pat_bg = c[4];
+                    break;
+                case 0x41:
+                    if (n >= 5) {
+                        b.pat_kind = 1;
+                        b.pat_addr = c[4] & 0x3ffffc0;
+                    }
+                    break;
+                case 0x42:
+                    if (n >= 8) {
+                        b.pat_kind    = 2;
+                        b.pat_trans   = !!(c[1] & 0x10000000);
+                        b.pat_bg      = c[4];
+                        b.pat_fg      = c[5];
+                        b.pat_mono[0] = c[6];
+                        b.pat_mono[1] = c[7];
+                    }
+                    break;
+                case 0x43:
+                    if (n >= 6) {
+                        b.src_kind = 1;
+                        b.spitch   = i81x_pitch(c[4]);
+                        b.src      = c[5] & 0x3ffffff;
+                    }
+                    break;
+                case 0x44:
+                    if (n >= 8) {
+                        b.src_kind  = 2;
+                        b.src_trans = !!(c[1] & 0x20000000);
+                        b.src       = c[5] & 0x3ffffff;
+                        b.src_bg    = c[6];
+                        b.src_fg    = c[7];
+                    }
+                    break;
+                case 0x61:
+                    if (n >= 6) {
+                        b.src_kind  = 2;
+                        b.src_trans = !!(c[1] & 0x20000000);
+                        b.src_bg    = c[4];
+                        b.src_fg    = c[5];
+                        b.imm       = &c[6];
+                        b.imm_n     = n - 6;
+                    }
+                    break;
+                case 0x45:
+                    if (n >= 8) {
+                        b.src_kind  = 1;
+                        b.spitch    = i81x_pitch(c[4]);
+                        b.src       = c[5] & 0x3ffffff;
+                        b.trans_col = c[6];
+                        b.pat_kind  = 1;
+                        b.pat_addr  = c[7] & 0x3ffffc0;
+                    }
+                    break;
+                case 0x46:
+                    if (n >= 9) {
+                        b.src_kind  = 2;
+                        b.src_trans = !!(c[1] & 0x20000000);
+                        b.src       = c[5] & 0x3ffffff;
+                        b.src_bg    = c[6];
+                        b.src_fg    = c[7];
+                        b.pat_kind  = 1;
+                        b.pat_addr  = c[8] & 0x3ffffc0;
+                    }
+                    break;
+                case 0x47:
+                    if (n >= 11) {
+                        b.src_kind    = 1;
+                        b.spitch      = i81x_pitch(c[4]);
+                        b.src         = c[5] & 0x3ffffff;
+                        b.trans_col   = c[6];
+                        b.pat_kind    = (c[1] & 0x80000000) ? 0 : 2;
+                        b.pat_trans   = !!(c[1] & 0x10000000);
+                        b.pat_bg      = c[7];
+                        b.pat_fg      = c[8];
+                        b.pat_mono[0] = c[9];
+                        b.pat_mono[1] = c[10];
+                    }
+                    break;
+                case 0x48:
+                    if (n >= 12) {
+                        b.src_kind    = 2;
+                        b.src_trans   = !!(c[1] & 0x20000000);
+                        b.src         = c[5] & 0x3ffffff;
+                        b.src_bg      = c[6];
+                        b.src_fg      = c[7];
+                        b.pat_kind    = (c[1] & 0x80000000) ? 0 : 2;
+                        b.pat_trans   = !!(c[1] & 0x10000000);
+                        b.pat_bg      = c[8];
+                        b.pat_fg      = c[9];
+                        b.pat_mono[0] = c[10];
+                        b.pat_mono[1] = c[11];
+                    }
+                    break;
+                default:
+                    break;
+            }
+            if (b.trans_col == 0)
+                b.trans_col = b.src_bg;
+            break;
+
+        default:
+            i81x_log("i81x: 2D opcode %02X ignored\n", op);
+            return;
+    }
+
+    i81x_blt_run(dev, &b);
+}
+
+/* ------------------------------------------------------- instruction parser */
+
+/* A command stream address: one in the aperture as the CPU sees it, else a
+   graphics address; both through the GTT. */
+static uint32_t
+i81x_cmd_ga(i81x_t *dev, uint32_t addr)
+{
+    const uint32_t base = dev->aperture_mapping.base;
+    const uint32_t size = dev->aperture_mapping.size;
+
+    if (base && (addr >= base) && (addr < (base + size)))
+        return addr - base;
+    return addr & (I81X_GA_SIZE - 1);
+}
+
+#define I81X_MAX_CMD 0x10000
+
+/* The length in DWords of the instruction whose header is h (PRM 10.5). */
+static int
+i81x_cmd_len(uint32_t h)
+{
+    switch (h >> 29) {
+        case 0: {
+            const int op = (h >> 23) & 0x3f;
+
+            return (op < 0x10) ? 1 : ((h & 0x3f) + 2);
+        }
+        case 2: {
+            const int op = (h >> 22) & 0x7f;
+
+            if ((op == 0x30) || (op == 0x61))
+                return (h & 0xffff) + 2;
+            return (h & 0x1f) + 2;
+        }
+        case 3: {
+            const int op = (h >> 24) & 0x1f;
+
+            if (op <= 0x1c)
+                return 1;
+            if (op == 0x1f)
+                return (h & 0x3ffff) + 2;
+            return (h & 0xffff) + 2;
+        }
+        default:
+            return 1;
+    }
+}
+
+static void i81x_run_rings(i81x_t *dev);
+
+/* One instruction from ring r (batch: from a batch buffer). Returns 0 to stop
+   the stream (a wait, a breakpoint), 1 to go on; *bb_start/*bb_end take a
+   batch buffer to start. */
+static int
+i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_start, uint32_t *bb_end)
+{
+    const uint32_t h = c[0];
+
+    dev->ipehr = h;
+
+    switch (h >> 29) {
+        case 0:
+            switch ((h >> 23) & 0x3f) {
+                case 0x00: /* NOP_IDENTIFICATION */
+                    if (h & 0x400000)
+                        dev->nopid = h & 0x3fffff;
+                    break;
+                case 0x01: /* BREAKPOINT_INTERRUPT */
+                    i81x_irq_event(dev, 0x0001);
+                    if (!(dev->imr & 0x0001)) {
+                        dev->ip_halt = 1;
+                        return 0;
+                    }
+                    break;
+                case 0x02: /* USER_INTERRUPT */
+                    if (!(dev->iir & 0x0002))
+                        i81x_irq_event(dev, 0x0002);
+                    break;
+                case 0x03: /* WAIT_FOR_EVENT */
+                    if (h & 0x08) {
+                        dev->ring_wait[r] |= 1;
+                        return 0;
+                    }
+                    if ((h & 0x04) && dev->flip_pending) {
+                        dev->ring_wait[r] |= 2;
+                        return 0;
+                    }
+                    if (h & 0x02) {
+                        const int line = dev->svga.displine;
+                        const int in   = (line >= (int) (dev->scan_lines >> 16)) && (line <= (int) (dev->scan_lines & 0xffff));
+
+                        if (dev->scan_incl ? in : !in) {
+                            dev->ring_wait[r] |= 4;
+                            return 0;
+                        }
+                    }
+                    break;
+                case 0x04: /* FLUSH */
+                    /* The engines run at once: nothing to wait for. The sync
+                       flushes (INSTPM 5, 6) toggle IIR's Sync Status bit. */
+                    if (dev->instpm & 0x60) {
+                        dev->instpm &= ~0x60;
+                        dev->isr ^= 0x1000;
+                        i81x_irq_event(dev, 0x1000);
+                    }
+                    break;
+                case 0x07: /* REPORT_HEAD */
+                    i81x_hws_write(dev, 1 + r, dev->ring[r][1]);
+                    break;
+                case 0x08: /* ARB_ON_OFF */
+                    dev->arb_off = !(h & 1);
+                    break;
+                case 0x11: /* OVERLAY_FLIP */
+                    if (n >= 2)
+                        dev->ovl_addr = c[1] & 0x1ffffff8;
+                    break;
+                case 0x12: /* LOAD_SCAN_LINES_INCL */
+                case 0x13: /* LOAD_SCAN_LINES_EXCL */
+                    if (n >= 2) {
+                        dev->scan_lines = c[1];
+                        dev->scan_incl  = (((h >> 23) & 0x3f) == 0x12);
+                    }
+                    break;
+                case 0x14: /* FRONT_BUFFER_INFO: a flip at the next VSYNC */
+                    if (n >= 2) {
+                        dev->flip_base    = c[1] & 0x3fffff8;
+                        dev->flip_pitch   = (h >> 8) & 0xfff;
+                        dev->flip_pending = 1;
+                        dev->isr |= 0x0800;
+                    }
+                    break;
+                case 0x15: /* DEST_BUFFER_INFO */
+                    if (n >= 2)
+                        dev->dest_buf = c[1];
+                    break;
+                case 0x16: /* Z_BUFFER_INFO */
+                    if (n >= 2)
+                        dev->z_buf = c[1];
+                    break;
+                case 0x20: /* STORE_DWORD_IMM: a physical address */
+                    if (n >= 3) {
+                        uint8_t *p = i81x_phys_ptr(dev, c[1] & ~3);
+
+                        if (p)
+                            *(uint32_t *) p = c[2];
+                    }
+                    break;
+                case 0x21: /* STORE_DWORD_INDEX */
+                    if (n >= 3)
+                        i81x_hws_write(dev, (c[1] >> 2) & 0x3ff, c[2]);
+                    break;
+                case 0x30: /* BATCH_BUFFER */
+                    if ((n >= 3) && bb_start) {
+                        *bb_start = c[1] & ~7;
+                        *bb_end   = c[2] & ~7;
+                    }
+                    break;
+                default:
+                    break;
+            }
+            break;
+        case 2:
+            if (!(dev->instpm & 0x08))
+                i81x_2d(dev, c, n);
+            break;
+        case 3:
+            /* 3D, stretch BLT and motion compensation: not yet. */
+            break;
+        default:
+            /* An invalid instruction: the parser stops, with an error. */
+            dev->ipeir = (batch ? 4 : 0) | r;
+            dev->eir |= 0x0001;
+            i81x_irq_event(dev, 0x8000);
+            dev->ip_halt = 1;
+            return 0;
+    }
+    (void) batch;
+    return 1;
+}
+
+/* A batch buffer, start to end inclusive (end is the last QWord's address);
+   chained batches follow the last instruction (PRM 10.4.5, 11.2.17). */
+static void
+i81x_run_batch(i81x_t *dev, int r, uint32_t start, uint32_t end)
+{
+    static uint32_t c[I81X_MAX_CMD];
+    int             chain = 0;
+
+    while (chain++ < 256) {
+        uint32_t addr = i81x_cmd_ga(dev, start);
+        uint32_t stop = i81x_cmd_ga(dev, end) + 8;
+        uint32_t ns   = 0;
+        uint32_t ne   = 0;
+
+        if ((stop <= addr) || ((stop - addr) > 0x80000))
+            return;
+        while (addr < stop) {
+            const uint32_t h   = i81x_ga_readl(dev, addr);
+            const int      len = i81x_cmd_len(h);
+
+            if ((len <= 0) || (len > I81X_MAX_CMD))
+                return;
+            for (int i = 0; i < len; i++)
+                c[i] = i81x_ga_readl(dev, addr + (i << 2));
+            addr += len << 2;
+            ns = ne = 0;
+            if (!i81x_exec(dev, r, 1, c, len, &ns, &ne))
+                return;
+            if (ns && (addr >= stop))
+                break; /* the last instruction chains on */
+            if (ns) {
+                /* A batch from a batch, not at its end: run it, then go on. */
+                i81x_run_batch(dev, r, ns, ne);
+                ns = 0;
+            }
+        }
+        if (!ns)
+            return;
+        start = ns;
+        end   = ne;
+    }
+}
+
+/* Ring r (0 low priority, 1 interrupt): head to tail (PRM 10.4.4). */
+static void
+i81x_run_ring(i81x_t *dev, int r)
+{
+    static uint32_t c[I81X_MAX_CMD];
+    uint32_t       *rg    = dev->ring[r];
+    const uint32_t  start = rg[2] & 0x03fff000;
+    const uint32_t  len   = (rg[3] & 0x001ff000) + 0x1000;
+    int             guard = 0;
+
+    if (!(rg[3] & 1) || dev->ip_halt || dev->ring_wait[r])
+        return;
+
+    while (((rg[1] & 0x1ffffc) != (rg[0] & 0x1ffff8)) && (guard++ < 0x100000)) {
+        uint32_t       head = rg[1] & 0x1ffffc;
+        const uint32_t h    = i81x_ga_readl(dev, i81x_cmd_ga(dev, start) + head);
+        int            n    = i81x_cmd_len(h);
+        uint32_t       bs   = 0;
+        uint32_t       be   = 0;
+        int            go;
+
+        if ((n <= 0) || (n > I81X_MAX_CMD))
+            n = 1;
+        for (int i = 0; i < n; i++)
+            c[i] = i81x_ga_readl(dev, i81x_cmd_ga(dev, start) + ((head + (i << 2)) % len));
+
+        head += n << 2;
+        if (head >= len) {
+            head -= len;
+            rg[1] = (rg[1] & 0xffe00000) + 0x00200000; /* the wrap count */
+        }
+        rg[1] = (rg[1] & 0xffe00000) | head;
+
+        go = i81x_exec(dev, r, 0, c, n, &bs, &be);
+        if (bs)
+            i81x_run_batch(dev, r, bs, be);
+        if (!go || dev->ip_halt)
+            break;
+    }
+
+    /* Automatic head reporting (bits 2:1) at every pass. */
+    if ((rg[3] & 0x06) == 0x02 || (rg[3] & 0x06) == 0x06)
+        i81x_hws_write(dev, 1 + r, rg[1]);
+}
+
+static void
+i81x_run_rings(i81x_t *dev)
+{
+    if (dev->ip_busy)
+        return;
+    dev->ip_busy = 1;
+    i81x_run_ring(dev, 1);
+    i81x_run_ring(dev, 0);
+    i81x_run_ring(dev, 1);
+    dev->ip_busy = 0;
+}
+
 static uint32_t
 i81x_mmio_readl_int(i81x_t *dev, uint32_t addr)
 {
@@ -787,8 +1637,13 @@ i81x_mmio_readl_int(i81x_t *dev, uint32_t addr)
             ret = dev->ipehr;
             break;
         case 0x02090:
-            /* INSTDONE: every unit idle. */
-            ret = 0x0000ffff;
+            /* INSTDONE: every unit done (the engines run at once); bits 1:0
+               the rings empty or disabled. */
+            ret = 0xfffffffc;
+            for (int r = 0; r < 2; r++) {
+                if (!(dev->ring[r][3] & 1) || ((dev->ring[r][1] & 0x1ffffc) == (dev->ring[r][0] & 0x1ffff8)))
+                    ret |= 1 << r;
+            }
             break;
         case 0x02094:
             ret = dev->nopid;
@@ -806,7 +1661,10 @@ i81x_mmio_readl_int(i81x_t *dev, uint32_t addr)
             ret = dev->imr;
             break;
         case 0x020ac:
-            ret = dev->iir; /* ISR */
+            ret = dev->isr;
+            break;
+        case 0x020c4:
+            ret = 0; /* INSTPS: the parser idle */
             break;
         case 0x020b0:
             ret = dev->eir;
@@ -855,6 +1713,10 @@ i81x_mmio_readl_int(i81x_t *dev, uint32_t addr)
             break;
         case 0x30000 ... 0x3017f:
             ret = dev->ovl[(addr - 0x30000) >> 2];
+            break;
+        case 0x40000 ... 0x4007f:
+            /* The BLT engine's registers, read-only (BR00 bit 31: busy). */
+            ret = dev->br[((addr - 0x40000) >> 2) & 31] & ((addr == 0x40000) ? 0x7fffffff : 0xffffffff);
             break;
         case 0x60000 ... 0x6003f:
             ret = dev->lcdtv[(addr >> 2) & 15];
@@ -918,6 +1780,9 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
         case 0x02030 ... 0x0204f:
             r = &dev->ring[(addr >> 4) & 1][(addr >> 2) & 3];
             I81X_SET(*r);
+            /* A tail written, or a ring turned on: the parser runs. */
+            if (((addr & 0xc) == 0x0) || ((addr & 0xc) == 0xc))
+                i81x_run_rings(dev);
             break;
         case 0x02080:
             I81X_SET(dev->hws_pga);
@@ -938,6 +1803,11 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
         case 0x020a4:
             dev->iir &= ~(val & mask);
             i81x_update_irq(dev);
+            /* A breakpoint's halt ends with its IIR bit cleared. */
+            if (dev->ip_halt && !(dev->iir & 0x0001)) {
+                dev->ip_halt = 0;
+                i81x_run_rings(dev);
+            }
             break;
         case 0x020a8:
             dev->imr = (dev->imr & ~mask) | (val & mask);
@@ -1278,7 +2148,13 @@ i81x_reset(void *priv)
     dev->dclk[1]   = 0x00100053;
     dev->dclk_ds   = 0x40404040;
     dev->pixconf   = 0;
-    dev->ier = dev->imr = dev->iir = 0;
+    dev->ier = dev->iir = 0;
+    dev->imr = dev->hwstam = 0xffff;
+    dev->isr     = 0;
+    dev->hws_pga = 0x1ffff000;
+    memset(dev->ring, 0, sizeof(dev->ring));
+    memset(dev->ring_wait, 0, sizeof(dev->ring_wait));
+    dev->ip_halt = dev->flip_pending = 0;
     dev->curcntr = dev->curcntr_act = 0;
     dev->gpioa   = 0x1010;
     dev->gpiob   = 0x1010;
