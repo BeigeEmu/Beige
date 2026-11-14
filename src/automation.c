@@ -89,6 +89,8 @@ typedef int sock_t;
 #include <beige/automation.h>
 #include <beige/io_board.h>
 #include <beige/dolphin_io.h>
+#include <beige/fdd_folder.h>
+#include <beige/runctl.h>
 #include <zstd.h>
 #ifdef USE_GDBSTUB
 #    include <beige/gdbstub.h>
@@ -2588,11 +2590,20 @@ handle_request(char *line)
             ui_sb_update_icon_state(SB_FLOPPY | id, 1);
             respond_ok_time();
         } else if (!strcmp(argv[1], "load") && (argc >= 4)) {
-            fdd_close(&drives[id]);
-            drives[id].read_only = 0;
-            fdd_load(&drives[id], rest[3]);
-            ui_sb_update_icon_state(SB_FLOPPY | id, drives[id].image_path[0] ? 0 : 1);
-            respond_ok_time();
+            char *path = rest[3];
+            const int wp = !strncmp(path, "wp://", 5);
+            if (fdd_folder_source(path + wp * 5)) {
+                if (fdd_mount_folder(&drives[id], path + wp * 5, wp) == FDD_FOLDER_OK)
+                    respond_ok_time();
+                else
+                    respond_error("could not import folder or ZIP into the configured floppy drive");
+            } else {
+                fdd_close(&drives[id]);
+                drives[id].read_only = 0;
+                fdd_load(&drives[id], path);
+                ui_sb_update_icon_state(SB_FLOPPY | id, drives[id].image_path[0] ? 0 : 1);
+                respond_ok_time();
+            }
         } else
             respond_error("usage: fdd load <drive> <path> | fdd eject <drive>");
     } else if (!strcmp(argv[0], "cd") && (argc >= 3)) {
