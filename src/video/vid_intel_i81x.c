@@ -340,11 +340,12 @@ i81x_ap_readl(uint32_t addr, void *priv)
     return i81x_ga_readl(dev, i81x_ap_addr(dev, addr));
 }
 
+static int i81x_trace; /* I81X_TRACE set: debug logging */
 static int i81x_ap_dbg;
 static void
 i81x_ap_trace(uint32_t addr, uint32_t val, int w)
 {
-    if (getenv("I81X_TRACE") && (i81x_ap_dbg < 3000) && ((addr & 0x03ffffff) < 0x00200000)) {
+    if (i81x_trace && (i81x_ap_dbg < 3000) && ((addr & 0x03ffffff) < 0x00200000)) {
         i81x_ap_dbg++;
         if ((i81x_ap_dbg % 10) == 0)
             pclog("i81x: ap w%d %08X = %08X at %04X:%08X\n", w, addr, val, CS, cpu_state.pc);
@@ -463,7 +464,7 @@ i81x_out(uint16_t addr, uint8_t val, void *priv)
             i81x_recalc_banking(dev);
             return;
         case 0x3c5:
-            if (getenv("I81X_TRACE") && (svga->seqaddr <= 4))
+            if (i81x_trace && (svga->seqaddr <= 4))
                 pclog("i81x: SR%02X = %02X at %04X:%08X\n", svga->seqaddr, val, CS, cpu_state.pc);
             svga_out(addr, val, svga);
             if (svga->seqaddr == 0x04)
@@ -636,7 +637,7 @@ i81x_render_gui(svga_t *svga)
     uint32_t       left  = bytes;
     static int     dbg_n;
 
-    if (getenv("I81X_TRACE") && (svga->displine == 100) && ((dbg_n++ % 120) == 0))
+    if (i81x_trace && (svga->displine == 100) && ((dbg_n++ % 120) == 0))
         pclog("i81x: render line 100: memaddr %08X ga %08X bytes %u pte %08X bpp %d hdisp %d rowoffset %X render_hi %p\n",
               svga->memaddr, ga, bytes, dev->gtt[(ga >> 12) & (I81X_GTT_N - 1)], svga->bpp, svga->hdisp, svga->rowoffset,
               (void *) dev->render_hi);
@@ -711,14 +712,19 @@ i81x_recalctimings(svga_t *svga)
                 break;
         }
         svga->render = i81x_render_gui;
+        /* The GUI mode reads the frame buffer linearly: CR14/CR17's VGA
+           word and doubleword addressing do not apply. */
+        svga->force_old_addr = 1;
         if (svga->interlace) {
             svga->dispend >>= 1;
             svga->vtotal >>= 1;
             svga->vsyncstart >>= 1;
             svga->vblankstart >>= 1;
         }
-    } else
+    } else {
         svga->vram_display_mask = svga->vram_mask;
+        svga->force_old_addr    = 0;
+    }
 
     /* PIXCONF bit 15: the 8-bit DAC. */
     svga_set_ramdac_type(svga, (dev->pixconf & 0x8000) ? RAMDAC_8BIT : RAMDAC_6BIT);
@@ -732,7 +738,7 @@ i81x_vsync(svga_t *svga)
     i81x_t *dev = (i81x_t *) svga->priv;
     static int vdbg;
 
-    if (getenv("I81X_TRACE") && ((vdbg++ % 300) == 0))
+    if (i81x_trace && ((vdbg++ % 300) == 0))
         pclog("i81x: vsync: vtotal %d dispend %d vblank %d vsync %d htotal %d hdisp %d render %p wrapper %p gui %d dpms %d override %d crtc17 %02X\n",
               svga->vtotal, svga->dispend, svga->vblankstart, svga->vsyncstart, svga->htotal, svga->hdisp, (void *) svga->render,
               (void *) i81x_render_gui, dev->gui, svga->dpms, svga->override, svga->crtc[0x17]);
@@ -805,7 +811,10 @@ i81x_hwcursor_draw(svga_t *svga, int displine)
     const int      size = svga->hwcursor_latch.cur_xsize;
     const int      mode = dev->curcntr_act & 7;
     const int      row  = displine - svga->hwcursor_latch.y;
-    const uint32_t line = (size == 32) ? 8 : 16; /* bytes a row: two planes */
+    /* 64x64: a row in 16 bytes, its two planes 8 bytes each. 32x32: two rows
+       in 16 bytes, the two rows' plane 0 (4 bytes each), then their plane 1. */
+    const uint32_t offs   = (size == 32) ? (((row >> 1) << 4) + ((row & 1) << 2)) : (row << 4);
+    const uint32_t plane1 = 8;
     const uint8_t *src;
     uint32_t      *p;
     uint32_t       col[4];
@@ -813,7 +822,7 @@ i81x_hwcursor_draw(svga_t *svga, int displine)
 
     if ((row < 0) || (row >= size))
         return;
-    src = i81x_phys_ptr(dev, svga->hwcursor_latch.addr + row * line);
+    src = i81x_phys_ptr(dev, svga->hwcursor_latch.addr + offs);
     if (src == NULL)
         return;
 
@@ -829,7 +838,7 @@ i81x_hwcursor_draw(svga_t *svga, int displine)
         const int byte = x >> 3;
         const int bit  = 7 - (x & 7);
         const int a    = (src[byte] >> bit) & 1;               /* plane 0 */
-        const int b    = (src[byte + (line >> 1)] >> bit) & 1; /* plane 1 */
+        const int b    = (src[byte + plane1] >> bit) & 1;      /* plane 1 */
         const int px   = svga->hwcursor_latch.x + x;
 
         if ((px < 0) || (px >= (svga->hdisp + svga->scrollcache)))
@@ -1160,7 +1169,7 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
     memset(&b, 0, sizeof(b));
     br[0] = h;
     dev->blt_count++;
-    if (getenv("I81X_TRACE") && (dev->blt_count < 400))
+    if (i81x_trace && (dev->blt_count < 400))
         pclog("i81x: 2D %02X n%d %08X %08X %08X %08X %08X %08X\n", op, n, (n > 1) ? c[1] : 0, (n > 2) ? c[2] : 0,
               (n > 3) ? c[3] : 0, (n > 4) ? c[4] : 0, (n > 5) ? c[5] : 0, (n > 6) ? c[6] : 0);
 
@@ -2267,9 +2276,14 @@ i81x_init(const device_t *info)
     dev->svga.vsync_callback = i81x_vsync;
     dev->svga.packed_chain4  = 1;
 
+    i81x_trace      = (getenv("I81X_TRACE") != NULL);
     dev->vram_own   = dev->svga.vram;
     dev->shadow     = (uint8_t *) calloc(1, I81X_GA_SIZE + 0x1000);
     dev->shadow_chg = (uint8_t *) calloc(1, (I81X_GA_SIZE >> 12) + 2);
+    /* svga marks changedvram at the display address with the cursor on;
+       in the GUI mode that is anywhere in the 64 MB graphics space. */
+    free(dev->svga.changedvram);
+    dev->svga.changedvram = (uint8_t *) calloc(1, (I81X_GA_SIZE >> 12) + 2);
 
     mem_mapping_add(&dev->aperture_mapping, 0, 0, i81x_ap_readb, i81x_ap_readw, i81x_ap_readl,
                     i81x_ap_writeb, i81x_ap_writew, i81x_ap_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
