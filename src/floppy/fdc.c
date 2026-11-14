@@ -1175,15 +1175,21 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
             case 4: /* DSR */
                 if (fdc->flags & FDC_FLAG_5550)
                     fdc_irq(fdc, 0);
+                /* Beige: S/W RESET "behaves the same as DOR RESET except
+                   that this reset is self clearing" (82077AA 2.1.5), so
+                   every write with bit 7 set resets, and the bit is never
+                   kept.  Only a 0-to-1 change against the last value written
+                   reset before: Linux's floppy driver resets with DSR 83h at
+                   boot and again at every resume, and the second got no
+                   reset, no interrupt, and the driver its "floppy timeout
+                   called" (the stored bit was also set again 8 us after any
+                   write without it, which took the timer from whatever the
+                   controller was doing). */
                 if (!(fdc->flags & FDC_FLAG_NO_DSR_RESET)) {
-                    if (!(val & 0x80)) {
-                        timer_set_delay_u64(&fdc->timer, 8 * TIMER_USEC);
-                        fdc->interrupt = -6;
-                    }
-                    if (fdc->power_down || ((val & 0x80) && !(fdc->dsr & 0x80)))
+                    if (fdc->power_down || (val & 0x80))
                         fdc_soft_reset(fdc);
                 }
-                fdc->dsr = val;
+                fdc->dsr = val & 0x7f;
                 return;
             case 5: /*Command register*/
                 if (fdc->flags & FDC_FLAG_5550)
@@ -2220,9 +2226,6 @@ fdc_callback(void *priv)
             fdc->fintr = 0;
             memset(fdc->pcn, 0x00, 4 * sizeof(uint16_t));
             fdc->reset_stat = 4;
-            return;
-        case -6: /* DSR Reset clear */
-            fdc->dsr |= 0x80;
             return;
         case 0x01: /* Mode */
             fdc->stat         = 0x80;
