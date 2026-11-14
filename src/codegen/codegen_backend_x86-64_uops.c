@@ -1593,6 +1593,12 @@ codegen_LOAD_FUNC_ARG0(codeblock_t *block, uop_t *uop)
 #    else
         host_x86_MOVZX_REG_32_16(block, REG_EDI, src_reg);
 #    endif
+    } else if (REG_IS_L(src_size)) { /*Beige: a 32-bit argument (LDMXCSR's value)*/
+#    if _WIN64
+        host_x86_MOV32_REG_REG(block, REG_ECX, src_reg);
+#    else
+        host_x86_MOV32_REG_REG(block, REG_EDI, src_reg);
+#    endif
     }
 #    ifdef RECOMPILER_DEBUG
     else
@@ -2266,6 +2272,40 @@ codegen_mxcsr_leave(codeblock_t *block)
     host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
 }
 
+/*Beige: RCPxS/RSQRTxS as the interpreter's sse_rcp/sse_rsqrt: 1/x or
+  1/sqrt(x) rounded to nearest, a zero or denormal operand its signed
+  infinity (DAZ), a result too small for a normal its signed zero (FZ),
+  a NaN quieted, 12 fraction bits kept (the low 11 cleared, but in a NaN).
+  Under MXCSR 9FC0h (FZ, DAZ, every exception masked): they raise nothing.
+  Needs a host with DAZ (codegen_ops_sse.c checks MXCSR_MASK)*/
+static const uint32_t sse_approx_ones[4] __attribute__((aligned(16)))  = { 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000 };
+static const uint32_t sse_approx_keep[4] __attribute__((aligned(16)))  = { 0xfffff800, 0xfffff800, 0xfffff800, 0xfffff800 };
+static const uint32_t sse_approx_mxcsr __attribute__((aligned(16)))    = 0x9fc0;
+
+static void
+codegen_sse_approx(codeblock_t *block, int dest_reg, int src_reg_a, int src_reg_b, int rsqrt, int scalar)
+{
+    if (scalar) /*the rest of the destination*/
+        host_x86_MOVDQU_ABS_XREG(block, &cpu_state.pc_sse_xfer, src_reg_a);
+    host_x86_LDMXCSR(block, (void *) &sse_approx_mxcsr);
+    if (rsqrt)
+        host_x86_SSE_PS_XREG_XREG(block, 0x51, REG_XMM_TEMP, src_reg_b); /*SQRTPS*/
+    else
+        host_x86_MOVAPS_XREG_XREG(block, REG_XMM_TEMP, src_reg_b);
+    host_x86_SSE_PS_XREG_ABS(block, 0x28, dest_reg, sse_approx_ones);      /*MOVAPS dest, 1.0*/
+    host_x86_SSE_PS_XREG_XREG(block, 0x5e, dest_reg, REG_XMM_TEMP);        /*DIVPS*/
+    host_x86_MOVAPS_XREG_XREG(block, REG_XMM_TEMP, dest_reg);
+    host_x86_CMPPS_XREG_XREG_IMM(block, REG_XMM_TEMP, REG_XMM_TEMP, 3);    /*the NaNs*/
+    host_x86_SSE_PS_XREG_ABS(block, 0x56, REG_XMM_TEMP, sse_approx_keep);  /*ORPS: NaN or the 12 bits*/
+    host_x86_SSE_PS_XREG_XREG(block, 0x54, dest_reg, REG_XMM_TEMP);        /*ANDPS*/
+    if (scalar) {
+        host_x86_MOVAPS_XREG_XREG(block, REG_XMM_TEMP, dest_reg);
+        host_x86_MOVDQU_XREG_ABS(block, dest_reg, &cpu_state.pc_sse_xfer);
+        emit_rr(block, 0xf3, 0, 0, 2, 0x0f10, dest_reg, REG_XMM_TEMP); /*MOVSS*/
+    }
+    host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
+}
+
 static void
 codegen_mxcsr_enter(codeblock_t *block)
 {
@@ -2331,11 +2371,39 @@ codegen_SSE_MATH(codeblock_t *block, uop_t *uop)
     int scalar    = (prefix == 0xf2) || (prefix == 0xf3);
     int work      = dest_reg;
 
-#    ifdef RECOMPILER_DEBUG
-    if (!REG_IS_DQ(IREG_GET_SIZE(uop->dest_reg_a_real)))
-        fatal("SSE_MATH %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real);
-#    endif
+    if (((((uop->imm_data >> 24) & 7) == SSE_MATH_RCP) || (((uop->imm_data >> 24) & 7) == SSE_MATH_RSQRT))) {
+        /*Their own MXCSR: the guest's run ends first, its flags kept*/
+        codegen_mxcsr_leave(block);
+        codegen_sse_approx(block, dest_reg, src_reg_a, src_reg_b, ((uop->imm_data >> 24) & 7) == SSE_MATH_RSQRT, scalar);
+        return 0;
+    }
     codegen_mxcsr_enter(block);
+    switch ((uop->imm_data >> 24) & 7) {
+        case SSE_MATH_TOGPR: /*CVT(T)SS2SI, CVT(T)SD2SI r32, xmm*/
+            emit_rr(block, prefix, 0, 0, 2, 0x0f00 | op, dest_reg, src_reg_b);
+            return 0;
+        case SSE_MATH_COMIS: /*the host's ZF, PF and CF (0x45) of (U)COMIS a, b*/
+            emit_rr(block, prefix, 0, 0, 2, 0x0f00 | op, src_reg_a, src_reg_b);
+            codegen_alloc_bytes(block, 2);
+            codegen_addbyte2(block, 0x9c, 0x59); /*PUSHFQ, POP RCX*/
+            host_x86_AND32_REG_IMM(block, REG_ECX, 0x45);
+            host_x86_MOV32_REG_REG(block, dest_reg, REG_ECX);
+            return 0;
+        case SSE_MATH_PS2PI: /*the high quadword zeroed first, so its lanes raise nothing*/
+            host_x86_MOVQ_XREG_XREG(block, REG_XMM_TEMP, src_reg_b);
+            emit_rr(block, prefix, 0, 0, 2, 0x0f00 | op, REG_XMM_TEMP, REG_XMM_TEMP);
+            host_x86_MOVAPS_XREG_XREG(block, dest_reg, REG_XMM_TEMP);
+            return 0;
+        case SSE_MATH_PI2PS: /*likewise; the low quadword merged with MOVSD*/
+            host_x86_MOVQ_XREG_XREG(block, REG_XMM_TEMP, src_reg_b);
+            emit_rr(block, 0, 0, 0, 2, 0x0f5b, REG_XMM_TEMP, REG_XMM_TEMP); /*CVTDQ2PS*/
+            if (dest_reg != src_reg_a)
+                host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
+            emit_rr(block, 0xf2, 0, 0, 2, 0x0f10, dest_reg, REG_XMM_TEMP); /*MOVSD*/
+            return 0;
+        default:
+            break;
+    }
     if ((op == 0x51) && !scalar) /*packed SQRT: src_reg_b alone, the destination whole*/
         emit_rr(block, prefix, 0, 0, 2, 0x0f00 | op, dest_reg, src_reg_b);
     else {

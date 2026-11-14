@@ -1152,14 +1152,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `IREG_pause_count` before them and every compiled x87 access used the next slot (in release 0.3.1; the ArcaOS
   installer's texts came out empty), fixed in 60eb14db4.
 - Recompiler SSE/SSE2 (2026-11-14; plan and results in `F:\Claude\Beige\Reports\SSE recompiler plan 2026-11-14.md`,
-  `...\SSE recompiler Phase 0 2026-11-14.md`, `...\SSE recompiler arithmetic 2026-11-14.md` and `...\SSE recompiler
-  SSE2 2026-11-14.md`): x86-64 hosts compile nearly all of SSE and SSE2 (`codegen_ops_sse.c`; the F3 0F, F2 0F and
+  `...\SSE recompiler Phase 0 2026-11-14.md`, `...\SSE recompiler arithmetic 2026-11-14.md`, `...\SSE recompiler
+  SSE2 2026-11-14.md` and `...\SSE recompiler conversions and the rest 2026-11-14.md`): x86-64 hosts compile all of SSE and SSE2 but the few listed below (`codegen_ops_sse.c`; the F3 0F, F2 0F and
   66 0F forms through recompiler tables of their own, `recomp_opcodes_0f_f3/_f2/_66`, filled with the SSE entries of
   `recomp_opcodes_0f`/`_no_mmx` by `codegen_sse_tables_init()`): the moves (MOVUPS/APS/UPD/APD/DQU/DQA, MOVSS/SD,
   MOVLPS/HPS/LPD/HPD, MOVHLPS/LHPS, MOVD/MOVQ xmm, MOVNTPS/PD/DQ), logic, UNPCK, SHUFPS/PD, PSHUFD/HW/LW/W, every
   128-bit integer op incl. the shifts, MOVMSKPS/PD, PMOVMSKB, PINSRW/PEXTRW, SSE's and SSE2's MMX-register ops, and
-  the PS/PD/SS/SD arithmetic and compares. Still the handlers: the conversions (2A-2D, 5A, 5B, E6), COMIS/UCOMIS,
-  RCP/RSQRT (Beige's approximations are not the host's), MASKMOVQ/DQU, MOVNTQ/MOVNTI, MOVQ2DQ/MOVDQ2Q, 0F AE. The
+  the PS/PD/SS/SD arithmetic and compares, the conversions and COMIS/UCOMIS (SS, SD; EFLAGS through the host's
+  PUSHF, made concrete as SAHF does), RCPPS/RCPSS/RSQRTPS/RSQRTSS (Beige's approximations bit for bit: 1/x or
+  1/sqrt(x) under MXCSR 9FC0h -- nearest, FZ, DAZ, nothing raised -- the low 11 bits cleared but in a NaN; needs a
+  host with DAZ, checked through FXSAVE's MXCSR_MASK), MOVNTQ/MOVNTI, MASKMOVQ/MASKMOVDQU (a helper doing the
+  handler's byte stores), MOVQ2DQ/MOVDQ2Q, PREFETCHh (0F 18), and 0F AE's SFENCE/LFENCE/MFENCE, LDMXCSR (a helper;
+  the block's next SSE arithmetic checks MXCSR again), STMXCSR and CLFLUSH. Still the handlers: FXSAVE/FXRSTOR, and
+  the memory forms of CVTPI2PS/PD and CVT(T)PS2PI/PD2PI (their #MF before the memory operand, MMX transition after
+  it). The x86-64 `UOP_LOAD_FUNC_ARG_0` takes a 32-bit register too (it took only 16-bit ones, dropping others). The
   XMM registers are 128-bit IR registers (`IREG_XMM0-7`, `IREG_SIZE_DQ`, `REG_DQWORD`, `cpu_sse.xmm[]`) in the host XMM registers
   the x87/MMX code uses, plus `IREG_temp0_DQ`/`_1_DQ` in `cpu_state.pc_sse_temp[]`; `IREG_COUNT` must stay at
   most 128 (asserted). 128-bit loads/stores: `MEM_DQ` (inline when aligned and mapped, else
