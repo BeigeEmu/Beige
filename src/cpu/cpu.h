@@ -1005,6 +1005,7 @@ extern int hasfpu;
 #define CPU_FEATURE_3DNOWE  (1 << 8)
 #define CPU_FEATURE_PSE36   (1 << 9)
 #define CPU_FEATURE_SSE     (1 << 10) /* Beige: Streaming SIMD Extensions */
+#define CPU_FEATURE_SSE2    (1 << 11) /* Beige: Streaming SIMD Extensions 2 */
 
 extern uint32_t cpu_features;
 

@@ -182,6 +182,8 @@ const OpFn *x86_dynarec_opcodes_REPE;
 const OpFn *x86_dynarec_opcodes_REPNE;
 const OpFn *x86_dynarec_opcodes_3DNOW;
 const OpFn *x86_dynarec_opcodes_0f_f3;
+const OpFn *x86_dynarec_opcodes_0f_f2;
+const OpFn *x86_dynarec_opcodes_0f_66;
 #endif /* USE_DYNAREC */
 
 const OpFn *x86_opcodes;
@@ -208,6 +210,8 @@ const OpFn *x86_opcodes_REPE;
 const OpFn *x86_opcodes_REPNE;
 const OpFn *x86_opcodes_3DNOW;
 const OpFn *x86_opcodes_0f_f3;
+const OpFn *x86_opcodes_0f_f2;
+const OpFn *x86_opcodes_0f_66;
 
 /* Beige: the Pentium III's XMM registers and MXCSR */
 
@@ -938,11 +942,15 @@ cpu_set(void)
     x86_2386_opcodes_REPNE     = ops_2386_REPNE;
     x86_opcodes_3DNOW          = ops_3DNOW;
     x86_opcodes_0f_f3          = NULL;
+    x86_opcodes_0f_f2          = NULL;
+    x86_opcodes_0f_66          = NULL;
 #ifdef USE_DYNAREC
     x86_dynarec_opcodes_REPE   = dynarec_ops_REPE;
     x86_dynarec_opcodes_REPNE  = dynarec_ops_REPNE;
     x86_dynarec_opcodes_3DNOW  = dynarec_ops_3DNOW;
     x86_dynarec_opcodes_0f_f3  = NULL;
+    x86_dynarec_opcodes_0f_f2  = NULL;
+    x86_dynarec_opcodes_0f_66  = NULL;
 #endif /* USE_DYNAREC */
 
     if (hasfpu) {
@@ -2086,7 +2094,16 @@ cpu_set(void)
 #ifdef USE_DYNAREC
             /* TODO: Perhaps merge the three opcode tables with some instructions UD#'ing depending on
                      CPU type. */
-            if (cpu_s->cpu_type >= CPU_PENTIUM3) {
+            if (cpu_s->cpu_type == CPU_PENTIUM4) {
+                /* Beige: SSE2's too, with its F2 0F and 66 0F tables */
+                x86_setopcodes(ops_386, ops_pentium4_0f, dynarec_ops_386, dynarec_ops_pentium4_0f);
+                x86_opcodes_0f_f3         = ops_pentium4_0f_f3;
+                x86_dynarec_opcodes_0f_f3 = dynarec_ops_pentium4_0f_f3;
+                x86_opcodes_0f_f2         = ops_pentium4_0f_f2;
+                x86_dynarec_opcodes_0f_f2 = dynarec_ops_pentium4_0f_f2;
+                x86_opcodes_0f_66         = ops_pentium4_0f_66;
+                x86_dynarec_opcodes_0f_66 = dynarec_ops_pentium4_0f_66;
+            } else if (cpu_s->cpu_type == CPU_PENTIUM3) {
                 /* Beige: the SSE instructions are interpreted (the recompiler
                    calls them as it does any it does not compile) */
                 x86_setopcodes(ops_386, ops_pentium3_0f, dynarec_ops_386, dynarec_ops_pentium3_0f);
@@ -2114,7 +2131,12 @@ cpu_set(void)
                 x86_dynarec_opcodes_df_a32 = dynarec_ops_fpu_686_df_a32;
             }
 #else
-            if (cpu_s->cpu_type >= CPU_PENTIUM3) {
+            if (cpu_s->cpu_type == CPU_PENTIUM4) {
+                x86_setopcodes(ops_386, ops_pentium4_0f);
+                x86_opcodes_0f_f3 = ops_pentium4_0f_f3;
+                x86_opcodes_0f_f2 = ops_pentium4_0f_f2;
+                x86_opcodes_0f_66 = ops_pentium4_0f_66;
+            } else if (cpu_s->cpu_type == CPU_PENTIUM3) {
                 x86_setopcodes(ops_386, ops_pentium3_0f);
                 x86_opcodes_0f_f3 = ops_pentium3_0f_f3;
             } else if (cpu_s->cpu_type == CPU_PENTIUM2D)
@@ -2183,6 +2205,10 @@ cpu_set(void)
                 cpu_CR4_mask |= CR4_OSXMMEXCPT;
                 cpu_features |= CPU_FEATURE_SSE;
             }
+            /* Beige: SSE2 on the Pentium 4 (no new CR4 bit: OSFXSR and
+               OSXMMEXCPT cover it) */
+            if (cpu_s->cpu_type == CPU_PENTIUM4)
+                cpu_features |= CPU_FEATURE_SSE2;
 
 #ifdef USE_DYNAREC
             codegen_timing_set(&codegen_timing_p6);
