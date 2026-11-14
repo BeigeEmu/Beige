@@ -295,6 +295,7 @@ checkio(uint32_t port, int mask)
 #    include "x86_ops_mmx_shift.h"
 #    include "x86_ops_mmx_emmi.h"
 #    include "x86_ops_sse.h"
+#    include "x86_ops_sse2.h"
 #    include "x86_ops_i686.h"
 #endif
 #include "x86_ops_mov.h"
@@ -517,6 +518,12 @@ op0F_l_a32(uint32_t fetchdat)
     return x86_2386_opcodes_0f[opcode | 0x300](fetchdat >> 8);
 }
 #else
+/* Beige: 66 0F on the Pentium 4, the SSE2 forms (x86_opcodes_0f_66, NULL on
+   every other CPU): a 66 among the instruction's prefixes, wherever it
+   stands, makes the operand size differ from the segment's. Any other 66 0F
+   is the plain instruction with the other operand size. */
+#define OP0F_66(idx)                                                                             do {                                                                                             if (((cpu_state.op32 ^ use32) & 0x100) && x86_opcodes_0f_66 && x86_opcodes_0f_66[idx])             return x86_opcodes_0f_66[idx](fetchdat >> 8);                                        } while (0)
+
 static int
 op0F_w_a16(uint32_t fetchdat)
 {
@@ -526,6 +533,7 @@ op0F_w_a16(uint32_t fetchdat)
 
     PREFETCH_PREFIX();
 
+    OP0F_66(opcode);
     return x86_opcodes_0f[opcode](fetchdat >> 8);
 }
 static int
@@ -537,6 +545,7 @@ op0F_l_a16(uint32_t fetchdat)
 
     PREFETCH_PREFIX();
 
+    OP0F_66(opcode | 0x100);
     return x86_opcodes_0f[opcode | 0x100](fetchdat >> 8);
 }
 static int
@@ -548,6 +557,7 @@ op0F_w_a32(uint32_t fetchdat)
 
     PREFETCH_PREFIX();
 
+    OP0F_66(opcode | 0x200);
     return x86_opcodes_0f[opcode | 0x200](fetchdat >> 8);
 }
 static int
@@ -559,6 +569,7 @@ op0F_l_a32(uint32_t fetchdat)
 
     PREFETCH_PREFIX();
 
+    OP0F_66(opcode | 0x300);
     return x86_opcodes_0f[opcode | 0x300](fetchdat >> 8);
 }
 #endif
@@ -2591,6 +2602,380 @@ const OpFn OP_TABLE(pentium3_0f_f3)[1024] = {
 /*f0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
     // clang-format on
 };
+
+/* Beige: the Pentium 4: the Pentium III's 0F table and what SSE2 adds to it
+   (0F 5A, 5B, C3, D4, F4, FB) */
+const OpFn OP_TABLE(pentium4_0f)[1024] = {
+    // clang-format off
+        /*16-bit data, 16-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  op0F00_a16,     op0F01_w_a16,   opLAR_w_a16,    opLSL_w_a16,    ILLEGAL,        ILLEGAL,        opCLTS,         ILLEGAL,        opINVD,         opWBINVD,       ILLEGAL,        ILLEGAL,        ILLEGAL,        opHINT_NOP_a16, ILLEGAL,        ILLEGAL,
+/*10*/  opMOVUPS_x_xm_a16,opMOVUPS_xm_x_a16,opMOVLPS_x_m_a16,opMOVLPS_m_x_a16,opUNPCKLPS_a16, opUNPCKHPS_a16, opMOVHPS_x_m_a16,opMOVHPS_m_x_a16,opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16,
+/*20*/  opMOV_r_CRx_a16,opMOV_r_DRx_a16,opMOV_CRx_r_a16,opMOV_DRx_r_a16,ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opMOVAPS_x_xm_a16,opMOVAPS_xm_x_a16,opCVTPI2PS_a16, opMOVNTPS_a16,  opCVTTPS2PI_a16,opCVTPS2PI_a16, opUCOMISS_a16,  opCOMISS_a16,
+/*30*/  opWRMSR,        opRDTSC,        opRDMSR,        opRDPMC,        opSYSENTER,     opSYSEXIT,      ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opVPCEXT,
+
+/*40*/  opCMOVO_w_a16,  opCMOVNO_w_a16, opCMOVB_w_a16,  opCMOVNB_w_a16, opCMOVE_w_a16,  opCMOVNE_w_a16, opCMOVBE_w_a16, opCMOVNBE_w_a16,opCMOVS_w_a16,  opCMOVNS_w_a16, opCMOVP_w_a16,  opCMOVNP_w_a16, opCMOVL_w_a16,  opCMOVNL_w_a16, opCMOVLE_w_a16, opCMOVNLE_w_a16,
+/*50*/  opMOVMSKPS_a16, opSQRTPS_a16,   opRSQRTPS_a16,  opRCPPS_a16,    opANDPS_a16,    opANDNPS_a16,   opORPS_a16,     opXORPS_a16,    opADDPS_a16,    opMULPS_a16,    opCVTPS2PD_a16, opCVTDQ2PS_a16, opSUBPS_a16,    opMINPS_a16,    opDIVPS_a16,    opMAXPS_a16,
+/*60*/  opPUNPCKLBW_a16,opPUNPCKLWD_a16,opPUNPCKLDQ_a16,opPACKSSWB_a16, opPCMPGTB_a16,  opPCMPGTW_a16,  opPCMPGTD_a16,  opPACKUSWB_a16, opPUNPCKHBW_a16,opPUNPCKHWD_a16,opPUNPCKHDQ_a16,opPACKSSDW_a16, ILLEGAL,        ILLEGAL,        opMOVD_l_mm_a16,opMOVQ_q_mm_a16,
+/*70*/  opPSHUFW_a16,   opPSxxW_imm,    opPSxxD_imm,    opPSxxQ_imm,    opPCMPEQB_a16,  opPCMPEQW_a16,  opPCMPEQD_a16,  opEMMS,         ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opMOVD_mm_l_a16,opMOVQ_mm_q_a16,
+
+/*80*/  opJO_w,         opJNO_w,        opJB_w,         opJNB_w,        opJE_w,         opJNE_w,        opJBE_w,        opJNBE_w,       opJS_w,         opJNS_w,        opJP_w,         opJNP_w,        opJL_w,         opJNL_w,        opJLE_w,        opJNLE_w,
+/*90*/  opSETO_a16,     opSETNO_a16,    opSETB_a16,     opSETNB_a16,    opSETE_a16,     opSETNE_a16,    opSETBE_a16,    opSETNBE_a16,   opSETS_a16,     opSETNS_a16,    opSETP_a16,     opSETNP_a16,    opSETL_a16,     opSETNL_a16,    opSETLE_a16,    opSETNLE_a16,
+/*a0*/  opPUSH_FS_w,    opPOP_FS_w,     opCPUID,        opBT_w_r_a16,   opSHLD_w_i_a16, opSHLD_w_CL_a16,ILLEGAL,        ILLEGAL,        opPUSH_GS_w,    opPOP_GS_w,     opRSM,          opBTS_w_r_a16,  opSHRD_w_i_a16, opSHRD_w_CL_a16,opFXSAVESTOR_a16,opIMUL_w_w_a16,
+/*b0*/  opCMPXCHG_b_a16,opCMPXCHG_w_a16,opLSS_w_a16,    opBTR_w_r_a16,  opLFS_w_a16,    opLGS_w_a16,    opMOVZX_w_b_a16,opMOVZX_w_w_a16,ILLEGAL,        ILLEGAL,        opBA_w_a16,     opBTC_w_r_a16,  opBSF_w_a16,    opBSR_w_a16,    opMOVSX_w_b_a16,opMOVSX_w_w_a16,
+
+/*c0*/  opXADD_b_a16,   opXADD_w_a16,   opCMPPS_a16,    opMOVNTI_a16,   opPINSRW_a16,   opPEXTRW_a16,   opSHUFPS_a16,   opCMPXCHG8B_a16,opBSWAP_EAX,    opBSWAP_ECX,    opBSWAP_EDX,    opBSWAP_EBX,    opBSWAP_ESP,    opBSWAP_EBP,    opBSWAP_ESI,    opBSWAP_EDI,
+/*d0*/  ILLEGAL,        opPSRLW_a16,    opPSRLD_a16,    opPSRLQ_a16,    opPADDQ_mm_a16, opPMULLW_a16,   ILLEGAL,        opPMOVMSKB_a16, opPSUBUSB_a16,  opPSUBUSW_a16,  opPMINUB_a16,   opPAND_a16,     opPADDUSB_a16,  opPADDUSW_a16,  opPMAXUB_a16,   opPANDN_a16,
+/*e0*/  opPAVGB_a16,    opPSRAW_a16,    opPSRAD_a16,    opPAVGW_a16,    opPMULHUW_a16,  opPMULHW_a16,   ILLEGAL,        opMOVNTQ_a16,   opPSUBSB_a16,   opPSUBSW_a16,   opPMINSW_a16,   opPOR_a16,      opPADDSB_a16,   opPADDSW_a16,   opPMAXSW_a16,   opPXOR_a16,
+/*f0*/  ILLEGAL,        opPSLLW_a16,    opPSLLD_a16,    opPSLLQ_a16,    opPMULUDQ_mm_a16,opPMADDWD_a16,  opPSADBW_a16,   opMASKMOVQ_a16, opPSUBB_a16,    opPSUBW_a16,    opPSUBD_a16,    opPSUBQ_mm_a16, opPADDB_a16,    opPADDW_a16,    opPADDD_a16,    ILLEGAL,
+
+        /*32-bit data, 16-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  op0F00_a16,     op0F01_l_a16,   opLAR_l_a16,    opLSL_l_a16,    ILLEGAL,        ILLEGAL,        opCLTS,         ILLEGAL,        opINVD,         opWBINVD,       ILLEGAL,        ILLEGAL,        ILLEGAL,        opHINT_NOP_a16, ILLEGAL,        ILLEGAL,
+/*10*/  opMOVUPS_x_xm_a16,opMOVUPS_xm_x_a16,opMOVLPS_x_m_a16,opMOVLPS_m_x_a16,opUNPCKLPS_a16, opUNPCKHPS_a16, opMOVHPS_x_m_a16,opMOVHPS_m_x_a16,opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16, opHINT_NOP_a16,
+/*20*/  opMOV_r_CRx_a16,opMOV_r_DRx_a16,opMOV_CRx_r_a16,opMOV_DRx_r_a16,ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opMOVAPS_x_xm_a16,opMOVAPS_xm_x_a16,opCVTPI2PS_a16, opMOVNTPS_a16,  opCVTTPS2PI_a16,opCVTPS2PI_a16, opUCOMISS_a16,  opCOMISS_a16,
+/*30*/  opWRMSR,        opRDTSC,        opRDMSR,        opRDPMC,        opSYSENTER,     opSYSEXIT,      ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opVPCEXT,
+
+/*40*/  opCMOVO_l_a16,  opCMOVNO_l_a16, opCMOVB_l_a16,  opCMOVNB_l_a16, opCMOVE_l_a16,  opCMOVNE_l_a16, opCMOVBE_l_a16, opCMOVNBE_l_a16,opCMOVS_l_a16,  opCMOVNS_l_a16, opCMOVP_l_a16,  opCMOVNP_l_a16, opCMOVL_l_a16,  opCMOVNL_l_a16, opCMOVLE_l_a16, opCMOVNLE_l_a16,
+/*50*/  opMOVMSKPS_a16, opSQRTPS_a16,   opRSQRTPS_a16,  opRCPPS_a16,    opANDPS_a16,    opANDNPS_a16,   opORPS_a16,     opXORPS_a16,    opADDPS_a16,    opMULPS_a16,    opCVTPS2PD_a16, opCVTDQ2PS_a16, opSUBPS_a16,    opMINPS_a16,    opDIVPS_a16,    opMAXPS_a16,
+/*60*/  opPUNPCKLBW_a16,opPUNPCKLWD_a16,opPUNPCKLDQ_a16,opPACKSSWB_a16, opPCMPGTB_a16,  opPCMPGTW_a16,  opPCMPGTD_a16,  opPACKUSWB_a16, opPUNPCKHBW_a16,opPUNPCKHWD_a16,opPUNPCKHDQ_a16,opPACKSSDW_a16, ILLEGAL,        ILLEGAL,        opMOVD_l_mm_a16,opMOVQ_q_mm_a16,
+/*70*/  opPSHUFW_a16,   opPSxxW_imm,    opPSxxD_imm,    opPSxxQ_imm,    opPCMPEQB_a16,  opPCMPEQW_a16,  opPCMPEQD_a16,  opEMMS,         ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opMOVD_mm_l_a16,opMOVQ_mm_q_a16,
+
+/*80*/  opJO_l,         opJNO_l,        opJB_l,         opJNB_l,        opJE_l,         opJNE_l,        opJBE_l,        opJNBE_l,       opJS_l,         opJNS_l,        opJP_l,         opJNP_l,        opJL_l,         opJNL_l,        opJLE_l,        opJNLE_l,
+/*90*/  opSETO_a16,     opSETNO_a16,    opSETB_a16,     opSETNB_a16,    opSETE_a16,     opSETNE_a16,    opSETBE_a16,    opSETNBE_a16,   opSETS_a16,     opSETNS_a16,    opSETP_a16,     opSETNP_a16,    opSETL_a16,     opSETNL_a16,    opSETLE_a16,    opSETNLE_a16,
+/*a0*/  opPUSH_FS_l,    opPOP_FS_l,     opCPUID,        opBT_l_r_a16,   opSHLD_l_i_a16, opSHLD_l_CL_a16,ILLEGAL,        ILLEGAL,        opPUSH_GS_l,    opPOP_GS_l,     opRSM,          opBTS_l_r_a16,  opSHRD_l_i_a16, opSHRD_l_CL_a16,opFXSAVESTOR_a16,opIMUL_l_l_a16,
+/*b0*/  opCMPXCHG_b_a16,opCMPXCHG_l_a16,opLSS_l_a16,    opBTR_l_r_a16,  opLFS_l_a16,    opLGS_l_a16,    opMOVZX_l_b_a16,opMOVZX_l_w_a16,ILLEGAL,        ILLEGAL,        opBA_l_a16,     opBTC_l_r_a16,  opBSF_l_a16,    opBSR_l_a16,    opMOVSX_l_b_a16,opMOVSX_l_w_a16,
+
+/*c0*/  opXADD_b_a16,   opXADD_l_a16,   opCMPPS_a16,    opMOVNTI_a16,   opPINSRW_a16,   opPEXTRW_a16,   opSHUFPS_a16,   opCMPXCHG8B_a16,opBSWAP_EAX,    opBSWAP_ECX,    opBSWAP_EDX,    opBSWAP_EBX,    opBSWAP_ESP,    opBSWAP_EBP,    opBSWAP_ESI,    opBSWAP_EDI,
+/*d0*/  ILLEGAL,        opPSRLW_a16,    opPSRLD_a16,    opPSRLQ_a16,    opPADDQ_mm_a16, opPMULLW_a16,   ILLEGAL,        opPMOVMSKB_a16, opPSUBUSB_a16,  opPSUBUSW_a16,  opPMINUB_a16,   opPAND_a16,     opPADDUSB_a16,  opPADDUSW_a16,  opPMAXUB_a16,   opPANDN_a16,
+/*e0*/  opPAVGB_a16,    opPSRAW_a16,    opPSRAD_a16,    opPAVGW_a16,    opPMULHUW_a16,  opPMULHW_a16,   ILLEGAL,        opMOVNTQ_a16,   opPSUBSB_a16,   opPSUBSW_a16,   opPMINSW_a16,   opPOR_a16,      opPADDSB_a16,   opPADDSW_a16,   opPMAXSW_a16,   opPXOR_a16,
+/*f0*/  ILLEGAL,        opPSLLW_a16,    opPSLLD_a16,    opPSLLQ_a16,    opPMULUDQ_mm_a16,opPMADDWD_a16,  opPSADBW_a16,   opMASKMOVQ_a16, opPSUBB_a16,    opPSUBW_a16,    opPSUBD_a16,    opPSUBQ_mm_a16, opPADDB_a16,    opPADDW_a16,    opPADDD_a16,    ILLEGAL,
+
+        /*16-bit data, 32-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  op0F00_a32,     op0F01_w_a32,   opLAR_w_a32,    opLSL_w_a32,    ILLEGAL,        ILLEGAL,        opCLTS,         ILLEGAL,        opINVD,         opWBINVD,       ILLEGAL,        ILLEGAL,        ILLEGAL,        opHINT_NOP_a32, ILLEGAL,        ILLEGAL,
+/*10*/  opMOVUPS_x_xm_a32,opMOVUPS_xm_x_a32,opMOVLPS_x_m_a32,opMOVLPS_m_x_a32,opUNPCKLPS_a32, opUNPCKHPS_a32, opMOVHPS_x_m_a32,opMOVHPS_m_x_a32,opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32,
+/*20*/  opMOV_r_CRx_a32,opMOV_r_DRx_a32,opMOV_CRx_r_a32,opMOV_DRx_r_a32,ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opMOVAPS_x_xm_a32,opMOVAPS_xm_x_a32,opCVTPI2PS_a32, opMOVNTPS_a32,  opCVTTPS2PI_a32,opCVTPS2PI_a32, opUCOMISS_a32,  opCOMISS_a32,
+/*30*/  opWRMSR,        opRDTSC,        opRDMSR,        opRDPMC,        opSYSENTER,     opSYSEXIT,      ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opVPCEXT,
+
+/*40*/  opCMOVO_w_a32,  opCMOVNO_w_a32, opCMOVB_w_a32,  opCMOVNB_w_a32, opCMOVE_w_a32,  opCMOVNE_w_a32, opCMOVBE_w_a32, opCMOVNBE_w_a32,opCMOVS_w_a32,  opCMOVNS_w_a32, opCMOVP_w_a32,  opCMOVNP_w_a32, opCMOVL_w_a32,  opCMOVNL_w_a32, opCMOVLE_w_a32, opCMOVNLE_w_a32,
+/*50*/  opMOVMSKPS_a32, opSQRTPS_a32,   opRSQRTPS_a32,  opRCPPS_a32,    opANDPS_a32,    opANDNPS_a32,   opORPS_a32,     opXORPS_a32,    opADDPS_a32,    opMULPS_a32,    opCVTPS2PD_a32, opCVTDQ2PS_a32, opSUBPS_a32,    opMINPS_a32,    opDIVPS_a32,    opMAXPS_a32,
+/*60*/  opPUNPCKLBW_a32,opPUNPCKLWD_a32,opPUNPCKLDQ_a32,opPACKSSWB_a32, opPCMPGTB_a32,  opPCMPGTW_a32,  opPCMPGTD_a32,  opPACKUSWB_a32, opPUNPCKHBW_a32,opPUNPCKHWD_a32,opPUNPCKHDQ_a32,opPACKSSDW_a32, ILLEGAL,        ILLEGAL,        opMOVD_l_mm_a32,opMOVQ_q_mm_a32,
+/*70*/  opPSHUFW_a32,   opPSxxW_imm,    opPSxxD_imm,    opPSxxQ_imm,    opPCMPEQB_a32,  opPCMPEQW_a32,  opPCMPEQD_a32,  opEMMS,         ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opMOVD_mm_l_a32,opMOVQ_mm_q_a32,
+
+/*80*/  opJO_w,         opJNO_w,        opJB_w,         opJNB_w,        opJE_w,         opJNE_w,        opJBE_w,        opJNBE_w,       opJS_w,         opJNS_w,        opJP_w,         opJNP_w,        opJL_w,         opJNL_w,        opJLE_w,        opJNLE_w,
+/*90*/  opSETO_a32,     opSETNO_a32,    opSETB_a32,     opSETNB_a32,    opSETE_a32,     opSETNE_a32,    opSETBE_a32,    opSETNBE_a32,   opSETS_a32,     opSETNS_a32,    opSETP_a32,     opSETNP_a32,    opSETL_a32,     opSETNL_a32,    opSETLE_a32,    opSETNLE_a32,
+/*a0*/  opPUSH_FS_w,    opPOP_FS_w,     opCPUID,        opBT_w_r_a32,   opSHLD_w_i_a32, opSHLD_w_CL_a32,ILLEGAL,        ILLEGAL,        opPUSH_GS_w,    opPOP_GS_w,     opRSM,          opBTS_w_r_a32,  opSHRD_w_i_a32, opSHRD_w_CL_a32,opFXSAVESTOR_a32,opIMUL_w_w_a32,
+/*b0*/  opCMPXCHG_b_a32,opCMPXCHG_w_a32,opLSS_w_a32,    opBTR_w_r_a32,  opLFS_w_a32,    opLGS_w_a32,    opMOVZX_w_b_a32,opMOVZX_w_w_a32,ILLEGAL,        ILLEGAL,        opBA_w_a32,     opBTC_w_r_a32,  opBSF_w_a32,    opBSR_w_a32,    opMOVSX_w_b_a32,opMOVSX_w_w_a32,
+
+/*c0*/  opXADD_b_a32,   opXADD_w_a32,   opCMPPS_a32,    opMOVNTI_a32,   opPINSRW_a32,   opPEXTRW_a32,   opSHUFPS_a32,   opCMPXCHG8B_a32,opBSWAP_EAX,    opBSWAP_ECX,    opBSWAP_EDX,    opBSWAP_EBX,    opBSWAP_ESP,    opBSWAP_EBP,    opBSWAP_ESI,    opBSWAP_EDI,
+/*d0*/  ILLEGAL,        opPSRLW_a32,    opPSRLD_a32,    opPSRLQ_a32,    opPADDQ_mm_a32, opPMULLW_a32,   ILLEGAL,        opPMOVMSKB_a32, opPSUBUSB_a32,  opPSUBUSW_a32,  opPMINUB_a32,   opPAND_a32,     opPADDUSB_a32,  opPADDUSW_a32,  opPMAXUB_a32,   opPANDN_a32,
+/*e0*/  opPAVGB_a32,    opPSRAW_a32,    opPSRAD_a32,    opPAVGW_a32,    opPMULHUW_a32,  opPMULHW_a32,   ILLEGAL,        opMOVNTQ_a32,   opPSUBSB_a32,   opPSUBSW_a32,   opPMINSW_a32,   opPOR_a32,      opPADDSB_a32,   opPADDSW_a32,   opPMAXSW_a32,   opPXOR_a32,
+/*f0*/  ILLEGAL,        opPSLLW_a32,    opPSLLD_a32,    opPSLLQ_a32,    opPMULUDQ_mm_a32,opPMADDWD_a32,  opPSADBW_a32,   opMASKMOVQ_a32, opPSUBB_a32,    opPSUBW_a32,    opPSUBD_a32,    opPSUBQ_mm_a32, opPADDB_a32,    opPADDW_a32,    opPADDD_a32,    ILLEGAL,
+
+        /*32-bit data, 32-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  op0F00_a32,     op0F01_l_a32,   opLAR_l_a32,    opLSL_l_a32,    ILLEGAL,        ILLEGAL,        opCLTS,         ILLEGAL,        opINVD,         opWBINVD,       ILLEGAL,        ILLEGAL,        ILLEGAL,        opHINT_NOP_a32, ILLEGAL,        ILLEGAL,
+/*10*/  opMOVUPS_x_xm_a32,opMOVUPS_xm_x_a32,opMOVLPS_x_m_a32,opMOVLPS_m_x_a32,opUNPCKLPS_a32, opUNPCKHPS_a32, opMOVHPS_x_m_a32,opMOVHPS_m_x_a32,opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32, opHINT_NOP_a32,
+/*20*/  opMOV_r_CRx_a32,opMOV_r_DRx_a32,opMOV_CRx_r_a32,opMOV_DRx_r_a32,ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opMOVAPS_x_xm_a32,opMOVAPS_xm_x_a32,opCVTPI2PS_a32, opMOVNTPS_a32,  opCVTTPS2PI_a32,opCVTPS2PI_a32, opUCOMISS_a32,  opCOMISS_a32,
+/*30*/  opWRMSR,        opRDTSC,        opRDMSR,        opRDPMC,        opSYSENTER,     opSYSEXIT,      ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opVPCEXT,
+
+/*40*/  opCMOVO_l_a32,  opCMOVNO_l_a32, opCMOVB_l_a32,  opCMOVNB_l_a32, opCMOVE_l_a32,  opCMOVNE_l_a32, opCMOVBE_l_a32, opCMOVNBE_l_a32,opCMOVS_l_a32,  opCMOVNS_l_a32, opCMOVP_l_a32,  opCMOVNP_l_a32, opCMOVL_l_a32,  opCMOVNL_l_a32, opCMOVLE_l_a32, opCMOVNLE_l_a32,
+/*50*/  opMOVMSKPS_a32, opSQRTPS_a32,   opRSQRTPS_a32,  opRCPPS_a32,    opANDPS_a32,    opANDNPS_a32,   opORPS_a32,     opXORPS_a32,    opADDPS_a32,    opMULPS_a32,    opCVTPS2PD_a32, opCVTDQ2PS_a32, opSUBPS_a32,    opMINPS_a32,    opDIVPS_a32,    opMAXPS_a32,
+/*60*/  opPUNPCKLBW_a32,opPUNPCKLWD_a32,opPUNPCKLDQ_a32,opPACKSSWB_a32, opPCMPGTB_a32,  opPCMPGTW_a32,  opPCMPGTD_a32,  opPACKUSWB_a32, opPUNPCKHBW_a32,opPUNPCKHWD_a32,opPUNPCKHDQ_a32,opPACKSSDW_a32, ILLEGAL,        ILLEGAL,        opMOVD_l_mm_a32,opMOVQ_q_mm_a32,
+/*70*/  opPSHUFW_a32,   opPSxxW_imm,    opPSxxD_imm,    opPSxxQ_imm,    opPCMPEQB_a32,  opPCMPEQW_a32,  opPCMPEQD_a32,  opEMMS,         ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        ILLEGAL,        opMOVD_mm_l_a32,opMOVQ_mm_q_a32,
+
+/*80*/  opJO_l,         opJNO_l,        opJB_l,         opJNB_l,        opJE_l,         opJNE_l,        opJBE_l,        opJNBE_l,       opJS_l,         opJNS_l,        opJP_l,         opJNP_l,        opJL_l,         opJNL_l,        opJLE_l,        opJNLE_l,
+/*90*/  opSETO_a32,     opSETNO_a32,    opSETB_a32,     opSETNB_a32,    opSETE_a32,     opSETNE_a32,    opSETBE_a32,    opSETNBE_a32,   opSETS_a32,     opSETNS_a32,    opSETP_a32,     opSETNP_a32,    opSETL_a32,     opSETNL_a32,    opSETLE_a32,    opSETNLE_a32,
+/*a0*/  opPUSH_FS_l,    opPOP_FS_l,     opCPUID,        opBT_l_r_a32,   opSHLD_l_i_a32, opSHLD_l_CL_a32,ILLEGAL,        ILLEGAL,        opPUSH_GS_l,    opPOP_GS_l,     opRSM,          opBTS_l_r_a32,  opSHRD_l_i_a32, opSHRD_l_CL_a32,opFXSAVESTOR_a32,opIMUL_l_l_a32,
+/*b0*/  opCMPXCHG_b_a32,opCMPXCHG_l_a32,opLSS_l_a32,    opBTR_l_r_a32,  opLFS_l_a32,    opLGS_l_a32,    opMOVZX_l_b_a32,opMOVZX_l_w_a32,ILLEGAL,        ILLEGAL,        opBA_l_a32,     opBTC_l_r_a32,  opBSF_l_a32,    opBSR_l_a32,    opMOVSX_l_b_a32,opMOVSX_l_w_a32,
+
+/*c0*/  opXADD_b_a32,   opXADD_l_a32,   opCMPPS_a32,    opMOVNTI_a32,   opPINSRW_a32,   opPEXTRW_a32,   opSHUFPS_a32,   opCMPXCHG8B_a32,opBSWAP_EAX,    opBSWAP_ECX,    opBSWAP_EDX,    opBSWAP_EBX,    opBSWAP_ESP,    opBSWAP_EBP,    opBSWAP_ESI,    opBSWAP_EDI,
+/*d0*/  ILLEGAL,        opPSRLW_a32,    opPSRLD_a32,    opPSRLQ_a32,    opPADDQ_mm_a32, opPMULLW_a32,   ILLEGAL,        opPMOVMSKB_a32, opPSUBUSB_a32,  opPSUBUSW_a32,  opPMINUB_a32,   opPAND_a32,     opPADDUSB_a32,  opPADDUSW_a32,  opPMAXUB_a32,   opPANDN_a32,
+/*e0*/  opPAVGB_a32,    opPSRAW_a32,    opPSRAD_a32,    opPAVGW_a32,    opPMULHUW_a32,  opPMULHW_a32,   ILLEGAL,        opMOVNTQ_a32,   opPSUBSB_a32,   opPSUBSW_a32,   opPMINSW_a32,   opPOR_a32,      opPADDSB_a32,   opPADDSW_a32,   opPMAXSW_a32,   opPXOR_a32,
+/*f0*/  ILLEGAL,        opPSLLW_a32,    opPSLLD_a32,    opPSLLQ_a32,    opPMULUDQ_mm_a32,opPMADDWD_a32,  opPSADBW_a32,   opMASKMOVQ_a32, opPSUBB_a32,    opPSUBW_a32,    opPSUBD_a32,    opPSUBQ_mm_a32, opPADDB_a32,    opPADDW_a32,    opPADDD_a32,    ILLEGAL,
+    // clang-format on
+};
+
+/* Beige: F3 0F on the Pentium 4, the Pentium III's and SSE2's (opREPE_0F) */
+const OpFn OP_TABLE(pentium4_0f_f3)[1024] = {
+    // clang-format off
+        /*16-bit data, 16-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVSS_x_xm_a16,opMOVSS_xm_x_a16,0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opCVTSI2SS_a16, 0,              opCVTTSS2SI_a16,opCVTSS2SI_a16, 0,              0,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  0,              opSQRTSS_a16,   opRSQRTSS_a16,  opRCPSS_a16,    0,              0,              0,              0,              opADDSS_a16,    opMULSS_a16,    opCVTSS2SD_a16, opCVTTPS2DQ_a16,opSUBSS_a16,    opMINSS_a16,    opDIVSS_a16,    opMAXSS_a16,
+/*60*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opMOVUPS_x_xm_a16,
+/*70*/  opPSHUFHW_a16,  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opMOVQ_x_xm_a16,opMOVUPS_xm_x_a16,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPSS_a16,    0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              0,              0,              0,              0,              0,              opMOVQ2DQ_a16,  0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*e0*/  0,              0,              0,              0,              0,              0,              opCVTDQ2PD_a16, 0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*f0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+        /*32-bit data, 16-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVSS_x_xm_a16,opMOVSS_xm_x_a16,0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opCVTSI2SS_a16, 0,              opCVTTSS2SI_a16,opCVTSS2SI_a16, 0,              0,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  0,              opSQRTSS_a16,   opRSQRTSS_a16,  opRCPSS_a16,    0,              0,              0,              0,              opADDSS_a16,    opMULSS_a16,    opCVTSS2SD_a16, opCVTTPS2DQ_a16,opSUBSS_a16,    opMINSS_a16,    opDIVSS_a16,    opMAXSS_a16,
+/*60*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opMOVUPS_x_xm_a16,
+/*70*/  opPSHUFHW_a16,  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opMOVQ_x_xm_a16,opMOVUPS_xm_x_a16,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPSS_a16,    0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              0,              0,              0,              0,              0,              opMOVQ2DQ_a16,  0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*e0*/  0,              0,              0,              0,              0,              0,              opCVTDQ2PD_a16, 0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*f0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+        /*16-bit data, 32-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVSS_x_xm_a32,opMOVSS_xm_x_a32,0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opCVTSI2SS_a32, 0,              opCVTTSS2SI_a32,opCVTSS2SI_a32, 0,              0,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  0,              opSQRTSS_a32,   opRSQRTSS_a32,  opRCPSS_a32,    0,              0,              0,              0,              opADDSS_a32,    opMULSS_a32,    opCVTSS2SD_a32, opCVTTPS2DQ_a32,opSUBSS_a32,    opMINSS_a32,    opDIVSS_a32,    opMAXSS_a32,
+/*60*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opMOVUPS_x_xm_a32,
+/*70*/  opPSHUFHW_a32,  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opMOVQ_x_xm_a32,opMOVUPS_xm_x_a32,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPSS_a32,    0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              0,              0,              0,              0,              0,              opMOVQ2DQ_a32,  0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*e0*/  0,              0,              0,              0,              0,              0,              opCVTDQ2PD_a32, 0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*f0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+        /*32-bit data, 32-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVSS_x_xm_a32,opMOVSS_xm_x_a32,0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opCVTSI2SS_a32, 0,              opCVTTSS2SI_a32,opCVTSS2SI_a32, 0,              0,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  0,              opSQRTSS_a32,   opRSQRTSS_a32,  opRCPSS_a32,    0,              0,              0,              0,              opADDSS_a32,    opMULSS_a32,    opCVTSS2SD_a32, opCVTTPS2DQ_a32,opSUBSS_a32,    opMINSS_a32,    opDIVSS_a32,    opMAXSS_a32,
+/*60*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opMOVUPS_x_xm_a32,
+/*70*/  opPSHUFHW_a32,  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opMOVQ_x_xm_a32,opMOVUPS_xm_x_a32,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPSS_a32,    0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              0,              0,              0,              0,              0,              opMOVQ2DQ_a32,  0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*e0*/  0,              0,              0,              0,              0,              0,              opCVTDQ2PD_a32, 0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*f0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+    // clang-format on
+};
+
+/* Beige: F2 0F on the Pentium 4, the scalar double forms (opREPNE_0F) */
+const OpFn OP_TABLE(pentium4_0f_f2)[1024] = {
+    // clang-format off
+        /*16-bit data, 16-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVSD_x_xm_a16,opMOVSD_xm_x_a16,0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opCVTSI2SD_a16, 0,              opCVTTSD2SI_a16,opCVTSD2SI_a16, 0,              0,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  0,              opSQRTSD_a16,   0,              0,              0,              0,              0,              0,              opADDSD_a16,    opMULSD_a16,    opCVTSD2SS_a16, 0,              opSUBSD_a16,    opMINSD_a16,    opDIVSD_a16,    opMAXSD_a16,
+/*60*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*70*/  opPSHUFLW_a16,  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPSD_a16,    0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              0,              0,              0,              0,              0,              opMOVDQ2Q_a16,  0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*e0*/  0,              0,              0,              0,              0,              0,              opCVTPD2DQ_a16, 0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*f0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+        /*32-bit data, 16-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVSD_x_xm_a16,opMOVSD_xm_x_a16,0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opCVTSI2SD_a16, 0,              opCVTTSD2SI_a16,opCVTSD2SI_a16, 0,              0,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  0,              opSQRTSD_a16,   0,              0,              0,              0,              0,              0,              opADDSD_a16,    opMULSD_a16,    opCVTSD2SS_a16, 0,              opSUBSD_a16,    opMINSD_a16,    opDIVSD_a16,    opMAXSD_a16,
+/*60*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*70*/  opPSHUFLW_a16,  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPSD_a16,    0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              0,              0,              0,              0,              0,              opMOVDQ2Q_a16,  0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*e0*/  0,              0,              0,              0,              0,              0,              opCVTPD2DQ_a16, 0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*f0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+        /*16-bit data, 32-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVSD_x_xm_a32,opMOVSD_xm_x_a32,0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opCVTSI2SD_a32, 0,              opCVTTSD2SI_a32,opCVTSD2SI_a32, 0,              0,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  0,              opSQRTSD_a32,   0,              0,              0,              0,              0,              0,              opADDSD_a32,    opMULSD_a32,    opCVTSD2SS_a32, 0,              opSUBSD_a32,    opMINSD_a32,    opDIVSD_a32,    opMAXSD_a32,
+/*60*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*70*/  opPSHUFLW_a32,  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPSD_a32,    0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              0,              0,              0,              0,              0,              opMOVDQ2Q_a32,  0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*e0*/  0,              0,              0,              0,              0,              0,              opCVTPD2DQ_a32, 0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*f0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+        /*32-bit data, 32-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVSD_x_xm_a32,opMOVSD_xm_x_a32,0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              opCVTSI2SD_a32, 0,              opCVTTSD2SI_a32,opCVTSD2SI_a32, 0,              0,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  0,              opSQRTSD_a32,   0,              0,              0,              0,              0,              0,              opADDSD_a32,    opMULSD_a32,    opCVTSD2SS_a32, 0,              opSUBSD_a32,    opMINSD_a32,    opDIVSD_a32,    opMAXSD_a32,
+/*60*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*70*/  opPSHUFLW_a32,  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPSD_a32,    0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              0,              0,              0,              0,              0,              opMOVDQ2Q_a32,  0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*e0*/  0,              0,              0,              0,              0,              0,              opCVTPD2DQ_a32, 0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*f0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+    // clang-format on
+};
+
+/* Beige: 66 0F on the Pentium 4, the packed double and 128-bit integer
+   forms (op0F_*) */
+const OpFn OP_TABLE(pentium4_0f_66)[1024] = {
+    // clang-format off
+        /*16-bit data, 16-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVUPS_x_xm_a16,opMOVUPS_xm_x_a16,opMOVLPD_x_m_a16,opMOVLPS_m_x_a16,opUNPCKLPD_a16, opUNPCKHPD_a16, opMOVHPD_x_m_a16,opMOVHPS_m_x_a16,0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              opMOVAPS_x_xm_a16,opMOVAPS_xm_x_a16,opCVTPI2PD_a16, opMOVNTPS_a16,  opCVTTPD2PI_a16,opCVTPD2PI_a16, opUCOMISD_a16,  opCOMISD_a16,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  opMOVMSKPD_a16, opSQRTPD_a16,   0,              0,              opANDPS_a16,    opANDNPS_a16,   opORPS_a16,     opXORPS_a16,    opADDPD_a16,    opMULPD_a16,    opCVTPD2PS_a16, opCVTPS2DQ_a16, opSUBPD_a16,    opMINPD_a16,    opDIVPD_a16,    opMAXPD_a16,
+/*60*/  opPUNPCKLBW_x_a16,opPUNPCKLWD_x_a16,opPUNPCKLDQ_x_a16,opPACKSSWB_x_a16,opPCMPGTB_x_a16,opPCMPGTW_x_a16,opPCMPGTD_x_a16,opPACKUSWB_x_a16,opPUNPCKHBW_x_a16,opPUNPCKHWD_x_a16,opPUNPCKHDQ_x_a16,opPACKSSDW_x_a16,opPUNPCKLQDQ_a16,opPUNPCKHQDQ_a16,opMOVD_x_rm_a16,opMOVAPS_x_xm_a16,
+/*70*/  opPSHUFD_a16,   opPSxxW_x_imm_a16,opPSxxD_x_imm_a16,opPSxxQ_x_imm_a16,opPCMPEQB_x_a16,opPCMPEQW_x_a16,opPCMPEQD_x_a16,0,              0,              0,              0,              0,              0,              0,              opMOVD_rm_x_a16,opMOVAPS_xm_x_a16,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPPD_a16,    0,              opPINSRW_x_a16, opPEXTRW_x_a16, opSHUFPD_a16,   0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              opPSRLW_x_a16,  opPSRLD_x_a16,  opPSRLQ_x_a16,  opPADDQ_x_a16,  opPMULLW_x_a16, opMOVQ_xm_x_a16,opPMOVMSKB_x_a16,opPSUBUSB_x_a16,opPSUBUSW_x_a16,opPMINUB_x_a16, opANDPS_a16,    opPADDUSB_x_a16,opPADDUSW_x_a16,opPMAXUB_x_a16, opANDNPS_a16,
+/*e0*/  opPAVGB_x_a16,  opPSRAW_x_a16,  opPSRAD_x_a16,  opPAVGW_x_a16,  opPMULHUW_x_a16,opPMULHW_x_a16, opCVTTPD2DQ_a16,opMOVNTPS_a16,  opPSUBSB_x_a16, opPSUBSW_x_a16, opPMINSW_x_a16, opORPS_a16,     opPADDSB_x_a16, opPADDSW_x_a16, opPMAXSW_x_a16, opXORPS_a16,
+/*f0*/  0,              opPSLLW_x_a16,  opPSLLD_x_a16,  opPSLLQ_x_a16,  opPMULUDQ_x_a16,opPMADDWD_x_a16,opPSADBW_x_a16, opMASKMOVDQU_a16,opPSUBB_x_a16,  opPSUBW_x_a16,  opPSUBD_x_a16,  opPSUBQ_x_a16,  opPADDB_x_a16,  opPADDW_x_a16,  opPADDD_x_a16,  0,
+
+        /*32-bit data, 16-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVUPS_x_xm_a16,opMOVUPS_xm_x_a16,opMOVLPD_x_m_a16,opMOVLPS_m_x_a16,opUNPCKLPD_a16, opUNPCKHPD_a16, opMOVHPD_x_m_a16,opMOVHPS_m_x_a16,0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              opMOVAPS_x_xm_a16,opMOVAPS_xm_x_a16,opCVTPI2PD_a16, opMOVNTPS_a16,  opCVTTPD2PI_a16,opCVTPD2PI_a16, opUCOMISD_a16,  opCOMISD_a16,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  opMOVMSKPD_a16, opSQRTPD_a16,   0,              0,              opANDPS_a16,    opANDNPS_a16,   opORPS_a16,     opXORPS_a16,    opADDPD_a16,    opMULPD_a16,    opCVTPD2PS_a16, opCVTPS2DQ_a16, opSUBPD_a16,    opMINPD_a16,    opDIVPD_a16,    opMAXPD_a16,
+/*60*/  opPUNPCKLBW_x_a16,opPUNPCKLWD_x_a16,opPUNPCKLDQ_x_a16,opPACKSSWB_x_a16,opPCMPGTB_x_a16,opPCMPGTW_x_a16,opPCMPGTD_x_a16,opPACKUSWB_x_a16,opPUNPCKHBW_x_a16,opPUNPCKHWD_x_a16,opPUNPCKHDQ_x_a16,opPACKSSDW_x_a16,opPUNPCKLQDQ_a16,opPUNPCKHQDQ_a16,opMOVD_x_rm_a16,opMOVAPS_x_xm_a16,
+/*70*/  opPSHUFD_a16,   opPSxxW_x_imm_a16,opPSxxD_x_imm_a16,opPSxxQ_x_imm_a16,opPCMPEQB_x_a16,opPCMPEQW_x_a16,opPCMPEQD_x_a16,0,              0,              0,              0,              0,              0,              0,              opMOVD_rm_x_a16,opMOVAPS_xm_x_a16,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPPD_a16,    0,              opPINSRW_x_a16, opPEXTRW_x_a16, opSHUFPD_a16,   0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              opPSRLW_x_a16,  opPSRLD_x_a16,  opPSRLQ_x_a16,  opPADDQ_x_a16,  opPMULLW_x_a16, opMOVQ_xm_x_a16,opPMOVMSKB_x_a16,opPSUBUSB_x_a16,opPSUBUSW_x_a16,opPMINUB_x_a16, opANDPS_a16,    opPADDUSB_x_a16,opPADDUSW_x_a16,opPMAXUB_x_a16, opANDNPS_a16,
+/*e0*/  opPAVGB_x_a16,  opPSRAW_x_a16,  opPSRAD_x_a16,  opPAVGW_x_a16,  opPMULHUW_x_a16,opPMULHW_x_a16, opCVTTPD2DQ_a16,opMOVNTPS_a16,  opPSUBSB_x_a16, opPSUBSW_x_a16, opPMINSW_x_a16, opORPS_a16,     opPADDSB_x_a16, opPADDSW_x_a16, opPMAXSW_x_a16, opXORPS_a16,
+/*f0*/  0,              opPSLLW_x_a16,  opPSLLD_x_a16,  opPSLLQ_x_a16,  opPMULUDQ_x_a16,opPMADDWD_x_a16,opPSADBW_x_a16, opMASKMOVDQU_a16,opPSUBB_x_a16,  opPSUBW_x_a16,  opPSUBD_x_a16,  opPSUBQ_x_a16,  opPADDB_x_a16,  opPADDW_x_a16,  opPADDD_x_a16,  0,
+
+        /*16-bit data, 32-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVUPS_x_xm_a32,opMOVUPS_xm_x_a32,opMOVLPD_x_m_a32,opMOVLPS_m_x_a32,opUNPCKLPD_a32, opUNPCKHPD_a32, opMOVHPD_x_m_a32,opMOVHPS_m_x_a32,0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              opMOVAPS_x_xm_a32,opMOVAPS_xm_x_a32,opCVTPI2PD_a32, opMOVNTPS_a32,  opCVTTPD2PI_a32,opCVTPD2PI_a32, opUCOMISD_a32,  opCOMISD_a32,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  opMOVMSKPD_a32, opSQRTPD_a32,   0,              0,              opANDPS_a32,    opANDNPS_a32,   opORPS_a32,     opXORPS_a32,    opADDPD_a32,    opMULPD_a32,    opCVTPD2PS_a32, opCVTPS2DQ_a32, opSUBPD_a32,    opMINPD_a32,    opDIVPD_a32,    opMAXPD_a32,
+/*60*/  opPUNPCKLBW_x_a32,opPUNPCKLWD_x_a32,opPUNPCKLDQ_x_a32,opPACKSSWB_x_a32,opPCMPGTB_x_a32,opPCMPGTW_x_a32,opPCMPGTD_x_a32,opPACKUSWB_x_a32,opPUNPCKHBW_x_a32,opPUNPCKHWD_x_a32,opPUNPCKHDQ_x_a32,opPACKSSDW_x_a32,opPUNPCKLQDQ_a32,opPUNPCKHQDQ_a32,opMOVD_x_rm_a32,opMOVAPS_x_xm_a32,
+/*70*/  opPSHUFD_a32,   opPSxxW_x_imm_a32,opPSxxD_x_imm_a32,opPSxxQ_x_imm_a32,opPCMPEQB_x_a32,opPCMPEQW_x_a32,opPCMPEQD_x_a32,0,              0,              0,              0,              0,              0,              0,              opMOVD_rm_x_a32,opMOVAPS_xm_x_a32,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPPD_a32,    0,              opPINSRW_x_a32, opPEXTRW_x_a32, opSHUFPD_a32,   0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              opPSRLW_x_a32,  opPSRLD_x_a32,  opPSRLQ_x_a32,  opPADDQ_x_a32,  opPMULLW_x_a32, opMOVQ_xm_x_a32,opPMOVMSKB_x_a32,opPSUBUSB_x_a32,opPSUBUSW_x_a32,opPMINUB_x_a32, opANDPS_a32,    opPADDUSB_x_a32,opPADDUSW_x_a32,opPMAXUB_x_a32, opANDNPS_a32,
+/*e0*/  opPAVGB_x_a32,  opPSRAW_x_a32,  opPSRAD_x_a32,  opPAVGW_x_a32,  opPMULHUW_x_a32,opPMULHW_x_a32, opCVTTPD2DQ_a32,opMOVNTPS_a32,  opPSUBSB_x_a32, opPSUBSW_x_a32, opPMINSW_x_a32, opORPS_a32,     opPADDSB_x_a32, opPADDSW_x_a32, opPMAXSW_x_a32, opXORPS_a32,
+/*f0*/  0,              opPSLLW_x_a32,  opPSLLD_x_a32,  opPSLLQ_x_a32,  opPMULUDQ_x_a32,opPMADDWD_x_a32,opPSADBW_x_a32, opMASKMOVDQU_a32,opPSUBB_x_a32,  opPSUBW_x_a32,  opPSUBD_x_a32,  opPSUBQ_x_a32,  opPADDB_x_a32,  opPADDW_x_a32,  opPADDD_x_a32,  0,
+
+        /*32-bit data, 32-bit addr*/
+/*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*10*/  opMOVUPS_x_xm_a32,opMOVUPS_xm_x_a32,opMOVLPD_x_m_a32,opMOVLPS_m_x_a32,opUNPCKLPD_a32, opUNPCKHPD_a32, opMOVHPD_x_m_a32,opMOVHPS_m_x_a32,0,              0,              0,              0,              0,              0,              0,              0,
+/*20*/  0,              0,              0,              0,              0,              0,              0,              0,              opMOVAPS_x_xm_a32,opMOVAPS_xm_x_a32,opCVTPI2PD_a32, opMOVNTPS_a32,  opCVTTPD2PI_a32,opCVTPD2PI_a32, opUCOMISD_a32,  opCOMISD_a32,
+/*30*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*40*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*50*/  opMOVMSKPD_a32, opSQRTPD_a32,   0,              0,              opANDPS_a32,    opANDNPS_a32,   opORPS_a32,     opXORPS_a32,    opADDPD_a32,    opMULPD_a32,    opCVTPD2PS_a32, opCVTPS2DQ_a32, opSUBPD_a32,    opMINPD_a32,    opDIVPD_a32,    opMAXPD_a32,
+/*60*/  opPUNPCKLBW_x_a32,opPUNPCKLWD_x_a32,opPUNPCKLDQ_x_a32,opPACKSSWB_x_a32,opPCMPGTB_x_a32,opPCMPGTW_x_a32,opPCMPGTD_x_a32,opPACKUSWB_x_a32,opPUNPCKHBW_x_a32,opPUNPCKHWD_x_a32,opPUNPCKHDQ_x_a32,opPACKSSDW_x_a32,opPUNPCKLQDQ_a32,opPUNPCKHQDQ_a32,opMOVD_x_rm_a32,opMOVAPS_x_xm_a32,
+/*70*/  opPSHUFD_a32,   opPSxxW_x_imm_a32,opPSxxD_x_imm_a32,opPSxxQ_x_imm_a32,opPCMPEQB_x_a32,opPCMPEQW_x_a32,opPCMPEQD_x_a32,0,              0,              0,              0,              0,              0,              0,              opMOVD_rm_x_a32,opMOVAPS_xm_x_a32,
+
+/*80*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*90*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*a0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*b0*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+
+/*c0*/  0,              0,              opCMPPD_a32,    0,              opPINSRW_x_a32, opPEXTRW_x_a32, opSHUFPD_a32,   0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*d0*/  0,              opPSRLW_x_a32,  opPSRLD_x_a32,  opPSRLQ_x_a32,  opPADDQ_x_a32,  opPMULLW_x_a32, opMOVQ_xm_x_a32,opPMOVMSKB_x_a32,opPSUBUSB_x_a32,opPSUBUSW_x_a32,opPMINUB_x_a32, opANDPS_a32,    opPADDUSB_x_a32,opPADDUSW_x_a32,opPMAXUB_x_a32, opANDNPS_a32,
+/*e0*/  opPAVGB_x_a32,  opPSRAW_x_a32,  opPSRAD_x_a32,  opPAVGW_x_a32,  opPMULHUW_x_a32,opPMULHW_x_a32, opCVTTPD2DQ_a32,opMOVNTPS_a32,  opPSUBSB_x_a32, opPSUBSW_x_a32, opPMINSW_x_a32, opORPS_a32,     opPADDSB_x_a32, opPADDSW_x_a32, opPMAXSW_x_a32, opXORPS_a32,
+/*f0*/  0,              opPSLLW_x_a32,  opPSLLD_x_a32,  opPSLLQ_x_a32,  opPMULUDQ_x_a32,opPMADDWD_x_a32,opPSADBW_x_a32, opMASKMOVDQU_a32,opPSUBB_x_a32,  opPSUBW_x_a32,  opPSUBD_x_a32,  opPSUBQ_x_a32,  opPADDB_x_a32,  opPADDW_x_a32,  opPADDD_x_a32,  0,
+    // clang-format on
+};
 #endif
 
 const OpFn OP_TABLE(186)[1024] = {
@@ -3055,11 +3440,13 @@ const OpFn OP_TABLE(REPNE_286)[1024] = {
 };
 #endif
 
-/* Beige: F3 0F, the SSE scalar forms (opREPE_0F) */
+/* Beige: F3 0F, the SSE scalar forms (opREPE_0F); F2 0F, SSE2's (opREPNE_0F) */
 #ifdef OPS_286_386
-#    define REPE_0F 0
+#    define REPE_0F  0
+#    define REPNE_0F 0
 #else
-#    define REPE_0F opREPE_0F
+#    define REPE_0F  opREPE_0F
+#    define REPNE_0F opREPNE_0F
 #endif
 const OpFn OP_TABLE(REPE)[1024] = {
     // clang-format off
@@ -3157,7 +3544,7 @@ const OpFn OP_TABLE(REPNE)[1024] = {
     // clang-format off
         /*16-bit data, 16-bit addr*/
 /*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
-/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              REPNE_0F,
 /*10*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
 /*20*/  0,              0,              0,              0,              0,              0,              opES_REPNE_w_a16,0,             0,              0,              0,              0,              0,              0,              opCS_REPNE_w_a16,0,
 /*30*/  0,              0,              0,              0,              0,              0,              opSS_REPNE_w_a16,0,             0,              0,              0,              0,              0,              0,              opDS_REPNE_w_a16,0,
@@ -3179,7 +3566,7 @@ const OpFn OP_TABLE(REPNE)[1024] = {
 
         /*32-bit data, 16-bit addr*/
 /*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
-/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              REPNE_0F,
 /*10*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
 /*20*/  0,              0,              0,              0,              0,              0,              opES_REPNE_l_a16,0,             0,              0,              0,              0,              0,              0,              opCS_REPNE_l_a16,0,
 /*30*/  0,              0,              0,              0,              0,              0,              opSS_REPNE_l_a16,0,             0,              0,              0,              0,              0,              0,              opDS_REPNE_l_a16,0,
@@ -3201,7 +3588,7 @@ const OpFn OP_TABLE(REPNE)[1024] = {
 
         /*16-bit data, 32-bit addr*/
 /*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
-/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              REPNE_0F,
 /*10*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
 /*20*/  0,              0,              0,              0,              0,              0,              opES_REPNE_w_a32,0,             0,              0,              0,              0,              0,              0,              opCS_REPNE_w_a32,0,
 /*30*/  0,              0,              0,              0,              0,              0,              opSS_REPNE_w_a32,0,             0,              0,              0,              0,              0,              0,              opDS_REPNE_w_a32,0,
@@ -3223,7 +3610,7 @@ const OpFn OP_TABLE(REPNE)[1024] = {
 
         /*32-bit data, 32-bit addr*/
 /*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
-/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
+/*00*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              REPNE_0F,
 /*10*/  0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,              0,
 /*20*/  0,              0,              0,              0,              0,              0,              opES_REPNE_l_a32,0,             0,              0,              0,              0,              0,              0,              opCS_REPNE_l_a32,0,
 /*30*/  0,              0,              0,              0,              0,              0,              opSS_REPNE_l_a32,0,             0,              0,              0,              0,              0,              0,              opDS_REPNE_l_a32,0,

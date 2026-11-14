@@ -730,6 +730,31 @@ static uint8_t opcode_0f_modrm_sse[256] = {
     1, 0, 0, 1,  1, 0, 0, 1,  0, 0, 1, 0,  0, 0, 1, 0, /*e0*/
     0, 0, 0, 0,  0, 0, 1, 1,  0, 0, 0, 0,  0, 0, 0, 0  /*f0*/
 };
+
+/* Beige: what the Pentium 4's SSE2 adds without a prefix (0F 5A and 5B are in
+   the SSE table already): MOVNTI (C3), PADDQ (D4), PMULUDQ (F4), PSUBQ (FB);
+   its F2 0F and 66 0F forms all have one */
+static uint8_t opcode_0f_modrm_sse2[256] = {
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*00*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*10*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*20*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*30*/
+
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*40*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*50*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*60*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*70*/
+
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*80*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*90*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*a0*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*b0*/
+
+    0, 0, 0, 1,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*c0*/
+    0, 0, 0, 0,  1, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*d0*/
+    0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, /*e0*/
+    0, 0, 0, 0,  1, 0, 0, 0,  0, 0, 0, 1,  0, 0, 0, 0  /*f0*/
+};
 // clang-format on
 
 /* ES set: an unmasked exception of the legacy FPU is pending, taken before
@@ -1242,6 +1267,7 @@ codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t new_p
     int          lock_walk_cycles   = 0;
     int          jump_cycles        = 0;
     int          rep_f3             = 0;
+    int          rep_f2             = 0;
 #ifdef DEBUG_EXTRA
     uint8_t last_prefix = 0;
 #endif
@@ -1436,6 +1462,7 @@ codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t new_p
                 recomp_op_table = recomp_opcodes_REPNE;
                 is_fpu          = 0;
                 rep_f3          = 0;
+                rep_f2          = 1;
                 break;
             case 0xf3: /*REPE*/
 #ifdef DEBUG_EXTRA
@@ -1445,6 +1472,7 @@ codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t new_p
                 recomp_op_table = recomp_opcodes_REPE;
                 is_fpu          = 0;
                 rep_f3          = 1;
+                rep_f2          = 0;
                 break;
 
             default:
@@ -1498,6 +1526,17 @@ generate_call:
        instruction, as on every other processor. */
     if ((op_table == x86_dynarec_opcodes_0f) && rep_f3 && x86_dynarec_opcodes_0f_f3 && x86_dynarec_opcodes_0f_f3[(opcode | op_32) & 0x3ff]) {
         op_table        = x86_dynarec_opcodes_0f_f3;
+        recomp_op_table = NULL;
+    }
+    /* Beige: F2 0F on the Pentium 4 likewise (the last of F2/F3 counts), then
+       66 0F, wherever the 66 stood among the prefixes and only without an
+       F2/F3 form (x86_ops_sse2.h has the rules) */
+    if ((op_table == x86_dynarec_opcodes_0f) && rep_f2 && x86_dynarec_opcodes_0f_f2 && x86_dynarec_opcodes_0f_f2[(opcode | op_32) & 0x3ff]) {
+        op_table        = x86_dynarec_opcodes_0f_f2;
+        recomp_op_table = NULL;
+    }
+    if ((op_table == x86_dynarec_opcodes_0f) && ((op_32 ^ use32) & 0x100) && x86_dynarec_opcodes_0f_66 && x86_dynarec_opcodes_0f_66[(opcode | op_32) & 0x3ff]) {
+        op_table        = x86_dynarec_opcodes_0f_66;
         recomp_op_table = NULL;
     }
 
@@ -1771,8 +1810,10 @@ codegen_skip:
         op = op_table[((opcode >> opcode_shift) | op_32) & opcode_mask];
 
     if (!test_modrm || (op_table == x86_dynarec_opcodes && opcode_modrm[opcode]) ||
-        (op_table == x86_dynarec_opcodes_0f && (opcode_0f_modrm[opcode] || (cpu_has_feature(CPU_FEATURE_SSE) && opcode_0f_modrm_sse[opcode]))) ||
-        (op_table == x86_dynarec_opcodes_3DNOW) || (op_table == x86_dynarec_opcodes_0f_f3)) {
+        (op_table == x86_dynarec_opcodes_0f && (opcode_0f_modrm[opcode] || (cpu_has_feature(CPU_FEATURE_SSE) && opcode_0f_modrm_sse[opcode]) ||
+                                                (cpu_has_feature(CPU_FEATURE_SSE2) && opcode_0f_modrm_sse2[opcode]))) ||
+        (op_table == x86_dynarec_opcodes_3DNOW) || (op_table == x86_dynarec_opcodes_0f_f3) || (op_table == x86_dynarec_opcodes_0f_f2) ||
+        (op_table == x86_dynarec_opcodes_0f_66)) {
         int stack_offset = 0;
 
         if (op_table == x86_dynarec_opcodes && opcode == 0x8f) /*POP*/

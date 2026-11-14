@@ -74,6 +74,8 @@ extern const OpFn *x86_dynarec_opcodes_REPE;
 extern const OpFn *x86_dynarec_opcodes_REPNE;
 extern const OpFn *x86_dynarec_opcodes_3DNOW;
 extern const OpFn *x86_dynarec_opcodes_0f_f3; /* Beige: F3 0F, SSE CPUs only (else NULL) */
+extern const OpFn *x86_dynarec_opcodes_0f_f2; /* Beige: F2 0F, SSE2 CPUs only (else NULL) */
+extern const OpFn *x86_dynarec_opcodes_0f_66; /* Beige: 66 0F, SSE2 CPUs only (else NULL) */
 
 extern const OpFn dynarec_ops_186[1024];
 extern const OpFn dynarec_ops_186_0f[1024];
@@ -108,6 +110,10 @@ extern const OpFn dynarec_ops_pentium2_0f[1024];
 extern const OpFn dynarec_ops_pentium2d_0f[1024];
 extern const OpFn dynarec_ops_pentium3_0f[1024];
 extern const OpFn dynarec_ops_pentium3_0f_f3[1024];
+extern const OpFn dynarec_ops_pentium4_0f[1024];
+extern const OpFn dynarec_ops_pentium4_0f_f3[1024];
+extern const OpFn dynarec_ops_pentium4_0f_f2[1024];
+extern const OpFn dynarec_ops_pentium4_0f_66[1024];
 
 extern const OpFn dynarec_ops_sf_fpu_287_d9_a16[256];
 extern const OpFn dynarec_ops_sf_fpu_287_d9_a32[256];
@@ -238,6 +244,8 @@ extern const OpFn *x86_opcodes_REPE;
 extern const OpFn *x86_opcodes_REPNE;
 extern const OpFn *x86_opcodes_3DNOW;
 extern const OpFn *x86_opcodes_0f_f3; /* Beige: F3 0F, SSE CPUs only (else NULL) */
+extern const OpFn *x86_opcodes_0f_f2; /* Beige: F2 0F, SSE2 CPUs only (else NULL) */
+extern const OpFn *x86_opcodes_0f_66; /* Beige: 66 0F, SSE2 CPUs only (else NULL) */
 
 extern const OpFn ops_186[1024];
 extern const OpFn ops_186_0f[1024];
@@ -272,6 +280,10 @@ extern const OpFn ops_pentium2_0f[1024];
 extern const OpFn ops_pentium2d_0f[1024];
 extern const OpFn ops_pentium3_0f[1024];
 extern const OpFn ops_pentium3_0f_f3[1024];
+extern const OpFn ops_pentium4_0f[1024];
+extern const OpFn ops_pentium4_0f_f3[1024];
+extern const OpFn ops_pentium4_0f_f2[1024];
+extern const OpFn ops_pentium4_0f_66[1024];
 
 extern const OpFn ops_sf_fpu_287_d9_a16[256];
 extern const OpFn ops_sf_fpu_287_d9_a32[256];

@@ -1241,10 +1241,17 @@ SSE_OP(MASKMOVQ)
    m32 (/2), STMXCSR m32 (/3), SFENCE (/7, a register form); the rest is
    #UD. Called by FXSAVE/FXRSTOR's handler once it fetched the ModR/M; -1
    for FXSAVE and FXRSTOR, which it goes on with. */
+static int sse2_0fae(void);
+
 static int
 sse_0fae(void)
 {
     uint32_t v;
+    /* Beige: the Pentium 4's LFENCE, MFENCE and CLFLUSH (x86_ops_sse2.h) */
+    const int sse2 = sse2_0fae();
+
+    if (sse2 >= 0)
+        return sse2;
 
     if (cpu_mod == 3) {
         if (cpu_reg == 7) { /* SFENCE: the stores are in order already */
@@ -1301,6 +1308,12 @@ static void
 sse_fxsave(uint32_t base)
 {
     writememl(easeg, base + 24, cpu_sse.mxcsr);
+    /* Beige: the Pentium 4's MXCSR_MASK, every bit LDMXCSR takes (no DAZ on
+       the Willamette, SDM 2001 vol. 1, 11.6.6); the Pentium III leaves the
+       field alone */
+    if (cpu_has_feature(CPU_FEATURE_SSE2)) {
+        writememl(easeg, base + 28, ~MXCSR_RESERVED & 0xffff);
+    }
     for (int i = 0; i < 8; i++) {
         writememq(easeg, base + 160 + (i << 4), XMM(i).q[0]);
         writememq(easeg, base + 168 + (i << 4), XMM(i).q[1]);
