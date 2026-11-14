@@ -95,6 +95,10 @@ typedef struct sst_bios_t {
     uint8_t      *exec_h[16];
     int           enabled[16];
     int           enabled_h[16];
+
+    mem_mapping_t fwh_regs; /* Beige: a firmware hub's register space, when a board sets its GPI pins */
+    uint8_t       fwh_gpi;
+    int           fwh_mapped;
 } sst_bios_t;
 
 #define SST_CHIP_ERASE      0x10 /* Both 29 and 39, 6th cycle */
@@ -876,11 +880,41 @@ sst_close(void *priv)
 
     flash_bios_set_decode_hook(NULL, NULL);
 
+    if (dev->fwh_mapped)
+        mem_mapping_disable(&dev->fwh_regs);
+
     sst_flash_destroy(dev->chip);
 
     free(dev);
 
     sst = NULL;
+}
+
+/* Beige: a firmware hub's registers sit 4 MB below its memory (82802 FWH and
+   SST 49LF00x datasheets): the boot FWH's at FFB80000h-FFBFFFFFh, GPI_REG at
+   FFBC0100h, its GPI[4:0] pins' levels in bits 4:0. Boards wire the pins to
+   their jumpers; only those that set them get the register. */
+static uint8_t
+sst_fwh_reg_read(uint32_t addr, void *priv)
+{
+    const sst_bios_t *dev = (sst_bios_t *) priv;
+
+    return ((addr & 0x3fff) == 0x0100) ? dev->fwh_gpi : 0xff;
+}
+
+void
+sst_flash_set_fwh_gpi(uint8_t gpi)
+{
+    if (sst == NULL)
+        return;
+
+    sst->fwh_gpi = gpi & 0x1f;
+    if (!sst->fwh_mapped) {
+        sst->fwh_mapped = 1;
+        mem_mapping_add(&sst->fwh_regs, 0xffbc0000, 0x4000,
+                        sst_fwh_reg_read, NULL, NULL, NULL, NULL, NULL,
+                        NULL, MEM_MAPPING_EXTERNAL, sst);
+    }
 }
 
 const device_t sst_flash_29ee010_device = {

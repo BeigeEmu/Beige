@@ -31,6 +31,11 @@
 #define IOAPIC_PIRQ_ROUTE_82093AA \
     { 16, 17, 18, 19 }
 
+/* Beige: the ICH2's own I/O APIC: PIRQA-D on INTIN16-19 and PIRQE-H on
+   INTIN20-23 (82801BA datasheet 5.9.2). */
+#define IOAPIC_PIRQ_ROUTE_ICH2 \
+    { 16, 17, 18, 19, 20, 21, 22, 23 }
+
 /* The 82374 ESC, per its data book's Figure 25: pin 0 is the 8259's own
    INTR (or SMI), pin 2 is counter 0 of the timer, pin 1 and 3-15 are the
    IRQ of the same number, and IRQ2, the cascade, has no pin. The 54TDP's

@@ -51,6 +51,7 @@ extern void     sst_flash_remap(sst_t *dev, struct _mem_mapping_ *mapping, uint3
 extern void     sst_flash_write(sst_t *dev, uint32_t addr, uint8_t val);
 extern void     sst_flash_set_write_protect(sst_t *dev, int protect);
 extern uint32_t sst_flash_get_size(const sst_t *dev);
+extern void     sst_flash_set_fwh_gpi(uint8_t gpi);
 
 /* The BIOS chip select. A chipset that decodes the flash's chip select can
    refuse to assert it for writes -- the ESC's BIOSCSB bit 3, BIOS Write
