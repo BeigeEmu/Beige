@@ -1489,8 +1489,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     driver in the library), the J815EPDA's 800 MHz CPU shown as "533E MHz".
     Biostar M6TSL (`m6tsl`, 2026-11-14; identified from the ROM folder's name, the BIOS's TSL prefix and
     ManualsLib's "Biostar M6TSL 815E" -- the BIOS names no maker): an 815E board (Intel's 810/815 video BIOS
-    `d8102182.dat` and a PXE ROM for the ICH2's LAN in its BIOS) listed as 815EP while the GMCH graphics is
-    not emulated -- it runs with an AGP or PCI card; LAN and audio not emulated. BIOS choice `tsl0425f`
+    `d8102182.dat` and a PXE ROM for the ICH2's LAN in its BIOS), an 815E with its on-board graphics
+    (`i815_gfx_device`, below; Video "internal") or an AGP or PCI card; LAN and audio not emulated. BIOS choice `tsl0425f`
     (default) / `tsl0425b` (the same 04/25/2001 build with a logo instead of the Energy Star), 512 KB on a
     4 Mbit firmware hub (`machine_at_i815_common_init_flash()`); bus 2 slots from its $PIR (devices 07h, 00h,
     0Ah, 05h, 04h, 03h; 08h is the LAN). Super I/O: the National PC87366 (`src/sio/sio_pc87366.c`, SID E9h,
@@ -1515,6 +1515,27 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `F:\Claude\Beige\Reports\m6tsl board bring-up 2026-11-14.md`.
   - Test guests: the "Windows 98 SE 2" source image already has six TCP/IP-bound adapters (a new NIC needs
     old ones removed); the MS-DOS and WfW 3.11 images use the US keyboard layout, not PT.
+  - Intel 810/815 graphics (`vid_intel_i81x.c`, `vid_intel_i81x_3d.c`; devices `i815_gfx`, `i810_gfx`,
+    `i810e_gfx`; the GMCH side in `intel_i815.c` as `i815e_device`; 815 PRM in Specs). GFX mode (APCONT 51h
+    bit 0, GMS in SMRAM 70h) hides the AGP bridge and takes the stolen block out of the CPU's map; the VGA
+    buffer is that RAM. Intel's Win9x driver 4.13.01.3004 works at 1024x768x16: DVMT (GTT and status page in
+    OS memory), command rings and batch buffers, the 2D blitter, the 32x32/64x64 cursor, page flips at
+    VSYNC (the flip's status bit is cleared on the status page then: DirectDraw polls it), and the fences --
+    the memory hub's linear-to-tiled translation (2 KB tiles, 128 bytes by 16 lines) applies to every client
+    before the GTT, since the driver maps a narrow surface's unused tiles to one dummy page. Ring 0 (2030h)
+    is the low-priority ring; its head goes to status DWord 1. The GUI-mode display reads linearly
+    (`force_old_addr`); a start address taken at VSYNC applies to the frame starting then.
+    The 3D engine (PRM ch. 13) follows the RIVA TNT's split: state frozen into draw states, setup into
+    triangle records and per-row spans, shading at a flush -- before 2D, CPU aperture access to the bytes a
+    batch draws into or samples (`i81x_3d_touch`), GTT/fence changes, a queued flip, VSYNC. Options
+    "Render threads" (default 2; rows y mod n, bit-exact) and "Draw 3D on the host GPU (Vulkan)" (off;
+    `I81X_GPU=1`): `vid_intel_i81x_3d_gpu.comp` (SPIR-V via `scripts/regen-i81x-gpu-spv.sh`) mirrors the
+    64 MB graphics address space, ranges copied in and out through the fences and the GTT, only dirty pages
+    uploaded; `nv_gpu_vk.c` plumbing. `I81X_3D_VERIFY=1` compares every parallel or GPU flush with serial CPU
+    shading (none differed in DxDiag's D3D 7/8/9 tests and 3DMark 99's game tests). `I81X_TRACE=1` logs
+    (buffers, flips, fences, per-render-target stats); `I81X_TRACE_FRAME=n` logs frames n..n+2 by primitive.
+    Not done: overlay, motion compensation, anti-aliasing, dithering. Rig `Work-Rigs\i810\m6tsl-gfx`;
+    report `F:\Claude\Beige\Reports\i815 graphics 2026-11-14.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

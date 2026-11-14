@@ -1391,6 +1391,9 @@ machine_at_ich2_common_init_flash(const machine_t *model, const device_t *mch, c
     pci_register_slot(0x01, PCI_CARD_AGPBRIDGE,   1, 2, 3, 4);
     pci_register_slot(0x1E, PCI_CARD_BRIDGE,      0, 0, 0, 0);
     pci_register_slot(0x1F, PCI_CARD_SOUTHBRIDGE, 1, 2, 8, 4);
+    /* The 82815's internal graphics, device 2, on INTA# (PIRQA). */
+    if (mch == &i815e_device)
+        pci_register_slot(0x02, PCI_CARD_VIDEO, 1, 0, 0, 0);
 
     device_add(mch);
     device_add(&ich2_device);
@@ -1401,7 +1404,7 @@ machine_at_ich2_common_init_flash(const machine_t *model, const device_t *mch, c
     /* The CK815 clock synthesizer: the BIOSes program it at the start of
        POST, a 25-byte SMBus block write, and stop if it does not answer. The
        board's own part when it is known (clock), else the ICS9250-08. */
-    if (mch == &i815ep_device)
+    if ((mch == &i815ep_device) || (mch == &i815e_device))
         ich2_clock = device_add(clock ? clock : ics9xxx_get(ICS9250_08));
     device_add(flash);
     /* The 845 takes 64 Mbit and larger SDRAM only (12-13 row bits, 4 banks:
@@ -1663,8 +1666,8 @@ const device_t m6tsl_device = {
 
 /* Beige: the Biostar M6TSL, an 815E (82815 GMCH + ICH2) board with a
    National PC87366 Super I/O whose VLM, TMS and fan monitor are the
-   board's hardware monitor. Its integrated graphics (the GMCH's, device 2)
-   is not emulated yet: the board runs with an AGP or PCI card. */
+   board's hardware monitor. Its integrated graphics is the GMCH's device 2
+   (i815_gfx_device), its video BIOS inside the system BIOS. */
 int
 machine_at_m6tsl_init(const machine_t *model)
 {
@@ -1692,7 +1695,11 @@ machine_at_m6tsl_init(const machine_t *model)
         return ret;
 
     /* 512 KB: a 4 Mbit firmware hub. */
-    machine_at_ich2_common_init_flash(model, &i815ep_device, slots, 6, &sst_flash_49lf004_device, NULL);
+    machine_at_ich2_common_init_flash(model, &i815e_device, slots, 6, &sst_flash_49lf004_device, NULL);
+
+    /* The 815E's internal graphics (the BIOS holds its video BIOS). */
+    if (gfxcard[0] == VID_INTERNAL)
+        device_add(machine_get_vid_device(machine));
 
     sio = device_add(&pc87366_device);
 
