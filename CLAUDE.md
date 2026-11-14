@@ -1338,6 +1338,32 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     Audio to Disabled). Award 6.00PG there reports a CMOS checksum error at every cold boot until setup is
     saved. Open: Win2000 (needs 8086:244B in CriticalDeviceDatabase), CUSL2-C sound (no ICH2 SoundMAX
     driver in the library), the J815EPDA's 800 MHz CPU shown as "533E MHz".
+    Biostar M6TSL (`m6tsl`, 2026-11-14; identified from the ROM folder's name, the BIOS's TSL prefix and
+    ManualsLib's "Biostar M6TSL 815E" -- the BIOS names no maker): an 815E board (Intel's 810/815 video BIOS
+    `d8102182.dat` and a PXE ROM for the ICH2's LAN in its BIOS) listed as 815EP while the GMCH graphics is
+    not emulated -- it runs with an AGP or PCI card; LAN and audio not emulated. BIOS choice `tsl0425f`
+    (default) / `tsl0425b` (the same 04/25/2001 build with a logo instead of the Energy Star), 512 KB on a
+    4 Mbit firmware hub (`machine_at_i815_common_init_flash()`); bus 2 slots from its $PIR (devices 07h, 00h,
+    0Ah, 05h, 04h, 03h; 08h is the LAN). Super I/O: the National PC87366 (`src/sio/sio_pc87366.c`, SID E9h,
+    2Eh/2Fh or 4Eh/4Fh with `PC87366_BADDR_4E`): FDC, parallel (ECP/EPP by its ECR), two UARTs, KBC, and
+    runtime spaces it decodes itself -- SWC (32 bytes), GPIO (ports 0-3, pin configuration through F0h/F1h,
+    event routing F2h), ACCESS.bus (nothing answers: an address byte gets NEGACK), FSCM (fan monitor speed =
+    clock x 60 / (RPM x 2)), WATCHDOG (registers only, never fires), game port and MIDI (read FFh), VLM
+    (14 banked channels, 2.45 x VREF full scale: the VREF pin's 1.235 V or the internal 1.211 V when either
+    VLM or TMS selects it; VSB/VDD/AVDD halved) and TMS (remote diodes 1/2, local). The legacy devices' A15-A11
+    read 0; the SWC's do not (a mask there put its 0840h at 0040h, over the PIT, and Windows 98 hung in its PIT
+    calibration). The machine feeds the VLM (`pc87366_set_vlm_input()`, mV at the pin), TMS and fans; the
+    M6TSL's PC Health page shows AVI1 +5V/2, AVI2 Vcore/2.513, AVI3 VTT, AVI4 2.5 V/1.735, AVI5 +12V/6, AVI6
+    -12V (1.003 - 5 x pin), AVDD 3.3 V, remote diode 1 CPU, local diode system, fan 1 CPU, fan 0 system --
+    worked out with `BEIGE_PC87366_PROBE=<mV>,...` (inputs on channels 0-13, the machine's ignored) and two
+    runs. `BEIGE_PC87366_LOG=1` logs every access. The BIOS hides the ICH2's SMBus (FUNC_DIS F2h bit 3) with
+    SMB_FOR_BIOS (F3h bit 0) and keeps using it at 5000h ("Verifying DMI Pool Data" polled it for ever):
+    `intel_ich2.c` now keeps the SMBus I/O decoded in that case (`ich2_smbus_remap()`), as the datasheet has it.
+    Verified (rig `F:\Claude\Beige\Work-Rigs\i810\m6tsl`, Cirrus GD5446 PCI): Tiny Core 15 (COM1, LPT with `lp`
+    loaded, floppy read/write, PS/2 wheel mouse, keyboard) and the "Windows 98 SE 2" image to its 1024x768
+    desktop -- after its new-hardware wizards are let run (Next/Finish); cancelling them left the ICH2 IDE with
+    PCICMD 0 and Windows polling 1F7h in the BIOS's INT 13h for ever. Report:
+    `F:\Claude\Beige\Reports\m6tsl board bring-up 2026-11-14.md`.
   - Test guests: the "Windows 98 SE 2" source image already has six TCP/IP-bound adapters (a new NIC needs
     old ones removed); the MS-DOS and WfW 3.11 images use the US keyboard layout, not PT.
 
