@@ -4472,6 +4472,18 @@ codegen_direct_read_32(codeblock_t *block, int host_reg, void *p)
     else
         fatal("codegen_direct_read_32 - not in range\n");
 }
+/*Beige: the 128-bit SSE registers are compiled on x86-64 hosts only
+  (codegen_ops_sse.c), so nothing here allocates one*/
+void
+codegen_direct_read_128(UNUSED(codeblock_t *block), UNUSED(int host_reg), UNUSED(void *p))
+{
+    fatal("codegen_direct_read_128 on this backend\n");
+}
+void
+codegen_direct_write_128(UNUSED(codeblock_t *block), UNUSED(void *p), UNUSED(int host_reg))
+{
+    fatal("codegen_direct_write_128 on this backend\n");
+}
 void
 codegen_direct_read_64(codeblock_t *block, int host_reg, void *p)
 {

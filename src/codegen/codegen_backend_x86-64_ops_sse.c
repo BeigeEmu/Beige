@@ -626,6 +626,37 @@ host_x86_MOVDQU_BASE_OFFSET_XREG(codeblock_t *block, int base_reg, int offset, i
 }
 
 /* MOVDQU dst_reg, [base_reg + offset]: and back. */
+/*Beige: 128-bit moves for the XMM registers (codegen_ops_sse.c)*/
+void
+host_x86_MOVDQU_XREG_ABS(codeblock_t *block, int dst_reg, void *p)
+{
+    if (emit_global(block, 0xf3, 0, 0, 2, 0x0f6f, dst_reg, p, 0, 0)) /*MOVDQU dst_reg, [p]*/
+        return;
+    emit_far(block, 0xf3, 0, 0, 2, 0x0f6f, dst_reg, p, 0, 0);
+}
+void
+host_x86_MOVDQU_ABS_XREG(codeblock_t *block, void *p, int src_reg)
+{
+    if (emit_global(block, 0xf3, 0, 0, 2, 0x0f7f, src_reg, p, 0, 0)) /*MOVDQU [p], src_reg*/
+        return;
+    emit_far(block, 0xf3, 0, 0, 2, 0x0f7f, src_reg, p, 0, 0);
+}
+void
+host_x86_MOVDQU_XREG_BASE_INDEX(codeblock_t *block, int dst_reg, int base_reg, int idx_reg)
+{
+    emit_mem(block, 0xf3, 0, 0, 2, 0x0f6f, dst_reg, base_reg, idx_reg, 0, 0, DISP_AUTO, 0, 0); /*MOVDQU dst_reg, [base_reg + idx_reg]*/
+}
+void
+host_x86_MOVDQU_BASE_INDEX_XREG(codeblock_t *block, int base_reg, int idx_reg, int src_reg)
+{
+    emit_mem(block, 0xf3, 0, 0, 2, 0x0f7f, src_reg, base_reg, idx_reg, 0, 0, DISP_AUTO, 0, 0); /*MOVDQU [base_reg + idx_reg], src_reg*/
+}
+void
+host_x86_MOVAPS_XREG_XREG(codeblock_t *block, int dst_reg, int src_reg)
+{
+    emit_rr(block, 0, 0, 0, 2, 0x0f28, dst_reg, src_reg); /*MOVAPS dst_reg, src_reg*/
+}
+
 void
 host_x86_MOVDQU_XREG_BASE_OFFSET(codeblock_t *block, int dst_reg, int base_reg, int offset)
 {

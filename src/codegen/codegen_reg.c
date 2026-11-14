@@ -60,7 +60,8 @@ enum {
     REG_DOUBLE,
     REG_FPU_ST_BYTE,
     REG_FPU_ST_DOUBLE,
-    REG_FPU_ST_QWORD
+    REG_FPU_ST_QWORD,
+    REG_DQWORD /*Beige: 128 bits in a host XMM register*/
 };
 
 enum {
@@ -201,6 +202,19 @@ struct
 
     [IREG_x87_operandx] = { REG_DOUBLE, &cpu_state.x87_operand,                       REG_FP,      REG_PERMANENT},
 
+    [IREG_XMM0x] = { REG_DQWORD,        &cpu_state.pc_sse.xmm[0],           REG_FP,      REG_PERMANENT},
+    [IREG_XMM1x] = { REG_DQWORD,        &cpu_state.pc_sse.xmm[1],           REG_FP,      REG_PERMANENT},
+    [IREG_XMM2x] = { REG_DQWORD,        &cpu_state.pc_sse.xmm[2],           REG_FP,      REG_PERMANENT},
+    [IREG_XMM3x] = { REG_DQWORD,        &cpu_state.pc_sse.xmm[3],           REG_FP,      REG_PERMANENT},
+    [IREG_XMM4x] = { REG_DQWORD,        &cpu_state.pc_sse.xmm[4],           REG_FP,      REG_PERMANENT},
+    [IREG_XMM5x] = { REG_DQWORD,        &cpu_state.pc_sse.xmm[5],           REG_FP,      REG_PERMANENT},
+    [IREG_XMM6x] = { REG_DQWORD,        &cpu_state.pc_sse.xmm[6],           REG_FP,      REG_PERMANENT},
+    [IREG_XMM7x] = { REG_DQWORD,        &cpu_state.pc_sse.xmm[7],           REG_FP,      REG_PERMANENT},
+
+ /*Volatile, but in cpu_state: a 128-bit value has no stack slot*/
+    [IREG_tempdq0x] = { REG_DQWORD,     &cpu_state.pc_sse_temp[0],          REG_FP,      REG_VOLATILE },
+    [IREG_tempdq1x] = { REG_DQWORD,     &cpu_state.pc_sse_temp[1],          REG_FP,      REG_VOLATILE },
+
  /*Temporary registers are stored on the stack, and are not guaranteed to
   be preserved across uOPs. They will not be written back if they will
   not be read again. On Windows x64 they sit above the 32 bytes of home
@@ -226,7 +240,7 @@ ireg_p(int ireg)
     return (off < sizeof(cpu_state_t)) ? (void *) ((uint8_t *) cpu_cur + off) : (void *) p;
 }
 
-static const uint8_t native_requested_sizes[9][8] = 
+static const uint8_t native_requested_sizes[10][8] = 
 {
     [REG_BYTE][IREG_SIZE_B >> IREG_SIZE_SHIFT]          = 1,
     [REG_FPU_ST_BYTE][IREG_SIZE_B >> IREG_SIZE_SHIFT]   = 1,
@@ -240,6 +254,7 @@ static const uint8_t native_requested_sizes[9][8] =
     [REG_FPU_ST_QWORD][IREG_SIZE_Q >> IREG_SIZE_SHIFT]  = 1,
     [REG_DOUBLE][IREG_SIZE_Q >> IREG_SIZE_SHIFT]        = 1,
     [REG_FPU_ST_DOUBLE][IREG_SIZE_Q >> IREG_SIZE_SHIFT] = 1,
+    [REG_DQWORD][IREG_SIZE_DQ >> IREG_SIZE_SHIFT]       = 1,
 
 #if defined __ARM_EABI__ || defined _ARM_ || defined _M_ARM || defined __aarch64__ || defined _M_ARM64 || defined __loongarch_lp64
     [REG_POINTER][IREG_SIZE_Q >> IREG_SIZE_SHIFT] = 1
@@ -436,6 +451,10 @@ codegen_reg_load(host_reg_set_t *reg_set, codeblock_t *block, int c, ir_reg_t ir
                 codegen_direct_read_64(block, reg_set->reg_list[c].reg, ireg_p(IREG_GET_REG(ir_reg.reg)));
             break;
 
+        case REG_DQWORD:
+            codegen_direct_read_128(block, reg_set->reg_list[c].reg, ireg_p(IREG_GET_REG(ir_reg.reg)));
+            break;
+
         case REG_POINTER:
 #ifndef RELEASE_BUILD
             if (ireg_data[IREG_GET_REG(ir_reg.reg)].type != REG_INTEGER)
@@ -569,6 +588,10 @@ codegen_reg_writeback(host_reg_set_t *reg_set, codeblock_t *block, int c, int in
                 codegen_direct_write_64(block, p, reg_set->reg_list[c].reg);
             break;
 
+        case REG_DQWORD:
+            codegen_direct_write_128(block, p, reg_set->reg_list[c].reg);
+            break;
+
         case REG_POINTER:
 #ifndef RELEASE_BUILD
             if (ireg_data[ir_reg].type != REG_INTEGER)
@@ -693,6 +716,8 @@ ireg_mem_size(int ireg)
         case REG_FPU_ST_QWORD:
         case REG_FPU_ST_DOUBLE:
             return 64;
+        case REG_DQWORD:
+            return 16;
         default:
             return 8;
     }

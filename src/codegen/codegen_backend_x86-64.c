@@ -46,6 +46,7 @@ void *codegen_mem_load_long;
 void *codegen_mem_load_quad;
 void *codegen_mem_load_single;
 void *codegen_mem_load_double;
+void *codegen_mem_load_dq;
 
 void *codegen_mem_store_byte;
 void *codegen_mem_store_word;
@@ -56,6 +57,7 @@ void *codegen_mem_load_long_ea;
 void *codegen_mem_store_quad;
 void *codegen_mem_store_single;
 void *codegen_mem_store_double;
+void *codegen_mem_store_dq;
 
 void *codegen_gpf_rout;
 void *codegen_ss_rout;
@@ -491,6 +493,129 @@ build_store_routine(codeblock_t *block, int size, int is_float)
     host_x86_RET(block);
 }
 
+/*Beige: the 128-bit accesses of the SSE instructions (codegen_ops_sse.c).
+  Their slow path is the interpreter's SSE_GET128 / SSE_PUT128 after its
+  checks: two quadword accesses, and for a store that crosses a page both
+  pages translated first, so a fault on the second leaves the first
+  unwritten. The data goes through cpu_state.pc_sse_xfer.*/
+static void
+codegen_mem_read_dq_c(uint32_t addr)
+{
+    const uint64_t lo = readmemql(addr);
+
+    if (cpu_state.abrt)
+        return;
+    const uint64_t hi = readmemql(addr + 8);
+
+    if (cpu_state.abrt)
+        return;
+    cpu_state.pc_sse_xfer.q[0] = lo;
+    cpu_state.pc_sse_xfer.q[1] = hi;
+}
+
+static void
+codegen_mem_write_dq_c(uint32_t addr)
+{
+    if ((cr0 & 0x80000000) && ((addr ^ (addr + 15)) & ~0xfff)) {
+        mmutranslatereal(addr, 1);
+        if (!cpu_state.abrt)
+            mmutranslatereal(addr + 15, 1);
+        if (cpu_state.abrt)
+            return;
+    }
+    writememql(addr, cpu_state.pc_sse_xfer.q[0]);
+    if (cpu_state.abrt)
+        return;
+    writememql(addr + 8, cpu_state.pc_sse_xfer.q[1]);
+}
+
+/*In - ESI = address
+  Out - XMM_TEMP = data, ESI = abrt*/
+static void
+build_load_dq_routine(codeblock_t *block)
+{
+    uint8_t *misaligned_offset;
+    uint8_t *miss_offset;
+
+    host_x86_MOV32_REG_REG(block, REG_ECX, REG_ESI);
+    host_x86_SHR32_IMM(block, REG_ESI, 12);
+    host_x86_MOV64_REG_ABS(block, REG_RDI, &readlookup2); /*the running processor's table*/
+    host_x86_MOV64_REG_BASE_INDEX_SHIFT(block, REG_RSI, REG_RDI, REG_RSI, 3);
+    host_x86_TEST32_REG_IMM(block, REG_ECX, 15);
+    misaligned_offset = host_x86_JNZ_short(block);
+    host_x86_CMP64_REG_IMM(block, REG_RSI, (uint32_t) -1);
+    miss_offset = host_x86_JZ_short(block);
+    host_x86_MOVDQU_XREG_BASE_INDEX(block, REG_XMM_TEMP, REG_RSI, REG_RCX);
+    host_x86_XOR32_REG_REG(block, REG_ESI, REG_ESI);
+    host_x86_RET(block);
+
+    *misaligned_offset = (uint8_t) ((uintptr_t) &block_write_data[block_pos] - (uintptr_t) misaligned_offset) - 1;
+    *miss_offset       = (uint8_t) ((uintptr_t) &block_write_data[block_pos] - (uintptr_t) miss_offset) - 1;
+    host_x86_PUSH(block, REG_RAX);
+    host_x86_PUSH(block, REG_RDX);
+#    if _WIN64
+    host_x86_SUB64_REG_IMM(block, REG_RSP, 0x28); /*address in ECX*/
+#    else
+    host_x86_SUB64_REG_IMM(block, REG_RSP, 0x8);
+    host_x86_MOV32_REG_REG(block, REG_EDI, REG_ECX);
+#    endif
+    host_x86_CALL(block, (void *) codegen_mem_read_dq_c);
+#    if _WIN64
+    host_x86_ADD64_REG_IMM(block, REG_RSP, 0x28);
+#    else
+    host_x86_ADD64_REG_IMM(block, REG_RSP, 0x8);
+#    endif
+    host_x86_POP(block, REG_RDX);
+    host_x86_POP(block, REG_RAX);
+    host_x86_MOVDQU_XREG_ABS(block, REG_XMM_TEMP, &cpu_state.pc_sse_xfer);
+    host_x86_MOVZX_REG_ABS_32_8(block, REG_ESI, &cpu_state.abrt);
+    host_x86_RET(block);
+}
+
+/*In - ESI = address, XMM_TEMP = data
+  Out - ESI = abrt
+  Corrupts EDI, R8*/
+static void
+build_store_dq_routine(codeblock_t *block)
+{
+    uint8_t *misaligned_offset;
+    uint8_t *miss_offset;
+
+    host_x86_MOV32_REG_REG(block, REG_EDI, REG_ESI);
+    host_x86_SHR32_IMM(block, REG_ESI, 12);
+    host_x86_MOV64_REG_ABS(block, REG_R8, &writelookup2);
+    host_x86_MOV64_REG_BASE_INDEX_SHIFT(block, REG_RSI, REG_R8, REG_RSI, 3);
+    host_x86_TEST32_REG_IMM(block, REG_EDI, 15);
+    misaligned_offset = host_x86_JNZ_short(block);
+    host_x86_CMP64_REG_IMM(block, REG_RSI, (uint32_t) -1);
+    miss_offset = host_x86_JZ_short(block);
+    host_x86_MOVDQU_BASE_INDEX_XREG(block, REG_RSI, REG_RDI, REG_XMM_TEMP);
+    host_x86_XOR32_REG_REG(block, REG_ESI, REG_ESI);
+    host_x86_RET(block);
+
+    *misaligned_offset = (uint8_t) ((uintptr_t) &block_write_data[block_pos] - (uintptr_t) misaligned_offset) - 1;
+    *miss_offset       = (uint8_t) ((uintptr_t) &block_write_data[block_pos] - (uintptr_t) miss_offset) - 1;
+    host_x86_MOVDQU_ABS_XREG(block, &cpu_state.pc_sse_xfer, REG_XMM_TEMP);
+    host_x86_PUSH(block, REG_RAX);
+    host_x86_PUSH(block, REG_RDX);
+#    if _WIN64
+    host_x86_SUB64_REG_IMM(block, REG_RSP, 0x28);
+    host_x86_MOV32_REG_REG(block, REG_ECX, REG_EDI); /*address*/
+#    else
+    host_x86_SUB64_REG_IMM(block, REG_RSP, 0x8); /*address already in EDI*/
+#    endif
+    host_x86_CALL(block, (void *) codegen_mem_write_dq_c);
+#    if _WIN64
+    host_x86_ADD64_REG_IMM(block, REG_RSP, 0x28);
+#    else
+    host_x86_ADD64_REG_IMM(block, REG_RSP, 0x8);
+#    endif
+    host_x86_POP(block, REG_RDX);
+    host_x86_POP(block, REG_RAX);
+    host_x86_MOVZX_REG_ABS_32_8(block, REG_ESI, &cpu_state.abrt);
+    host_x86_RET(block);
+}
+
 /*The routines span more than one code chunk. Each routine starts in a chunk
   with room for its first 0x80 bytes, which hold all of its short branches,
   since those cannot cross the jump that links two chunks, and its address
@@ -534,6 +659,11 @@ build_loadstore_routines(codeblock_t *block)
     build_store_routine(block, 4, 1);
     codegen_mem_store_double = routine_start(block);
     build_store_routine(block, 8, 1);
+
+    codegen_mem_load_dq = routine_start(block);
+    build_load_dq_routine(block);
+    codegen_mem_store_dq = routine_start(block);
+    build_store_dq_routine(block);
 }
 
 /*The REP routines need most of the host registers, R8-R15 included, which
