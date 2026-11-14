@@ -109,6 +109,18 @@ ich2_func_disabled(const ich2_t *dev, int func)
     return (func >= 1) && (func <= 6) && (dis & (1 << func));
 }
 
+/* SMBus I/O: on with PCICMD I/O and HST_EN, unless FUNC_DIS turns the
+   function off (SMB_FD) without SMB_FOR_BIOS. */
+static void
+ich2_smbus_remap(ich2_t *dev)
+{
+    const uint8_t *f3  = dev->regs[3];
+    const int      dis = (dev->regs[0][0xf2] & 0x08) && !(dev->regs[0][0xf3] & 0x01);
+
+    smbus_piix4_remap(dev->smbus, (f3[0x21] << 8) | (f3[0x20] & 0xf0),
+                      (f3[0x04] & 0x01) && (f3[0x40] & 0x01) && !dis);
+}
+
 /* ------------------------------------------------------------ IDE (F1) --- */
 
 static void
@@ -456,11 +468,17 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                     uhci_pci_write(0, 0x04, 1, 0x00, dev->uhci[0]);
                 if (fregs[0xf2] & 0x10)
                     uhci_pci_write(0, 0x04, 1, 0x00, dev->uhci[1]);
-                smbus_piix4_remap(dev->smbus, (dev->regs[3][0x21] << 8) | (dev->regs[3][0x20] & 0xf0),
-                                  (dev->regs[3][0x04] & 0x01) && (dev->regs[3][0x40] & 0x01) &&
-                                  !(fregs[0xf2] & 0x08));
+                ich2_smbus_remap(dev);
                 if (dev->ac97)
                     ac97_ich_set_disabled(dev->ac97, !!(fregs[0xf2] & 0x20), !!(fregs[0xf2] & 0x40));
+                break;
+            case 0xf3:
+                /* SMB_FOR_BIOS (bit 8 of FUNC_DIS): with SMB_FD set, the
+                   SMBus I/O space stays decoded and only its configuration
+                   space is hidden. Award 6.00PG BIOSes (the Biostar M6TSL's)
+                   hide the SMBus that way and keep using it at 5000h. */
+                fregs[0xf3] = val & 0x01;
+                ich2_smbus_remap(dev);
                 break;
             default:
                 break;
@@ -528,21 +546,18 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         switch (addr) {
             case 0x04:
                 fregs[0x04] = val & 0x01;
-                smbus_piix4_remap(dev->smbus, (fregs[0x21] << 8) | (fregs[0x20] & 0xf0),
-                                  (fregs[0x04] & 0x01) && (fregs[0x40] & 0x01));
+                ich2_smbus_remap(dev);
                 break;
             case 0x07:
                 fregs[0x07] &= ~(val & 0x0e);
                 break;
             case 0x20:
                 fregs[0x20] = (val & 0xf0) | 0x01;
-                smbus_piix4_remap(dev->smbus, (fregs[0x21] << 8) | (fregs[0x20] & 0xf0),
-                                  (fregs[0x04] & 0x01) && (fregs[0x40] & 0x01));
+                ich2_smbus_remap(dev);
                 break;
             case 0x21:
                 fregs[0x21] = val;
-                smbus_piix4_remap(dev->smbus, (fregs[0x21] << 8) | (fregs[0x20] & 0xf0),
-                                  (fregs[0x04] & 0x01) && (fregs[0x40] & 0x01));
+                ich2_smbus_remap(dev);
                 break;
             case 0x2c ... 0x2f:
                 if (!(fregs[0xff] & 0x01))
@@ -556,8 +571,7 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0x40:
                 /* HOSTC: HST_EN (bit 0), SMB_SMI_EN, I2C_EN. */
                 fregs[0x40] = val & 0x07;
-                smbus_piix4_remap(dev->smbus, (fregs[0x21] << 8) | (fregs[0x20] & 0xf0),
-                                  (fregs[0x04] & 0x01) && (fregs[0x40] & 0x01));
+                ich2_smbus_remap(dev);
                 break;
             default:
                 break;
