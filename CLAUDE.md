@@ -1354,6 +1354,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     recompiler never compiles SSE: it calls the handlers, `opcode_0f_modrm_sse` in `codegen.c` decoding the
     ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
     host with a 109-form test floppy, in Win98 SE and Win2000 (`Test-Programs\new-devices\pentium3\sse-test`).
+  - Pentium 4 (2026-11-14, branch `pentium4-845`; `F:\Claude\Beige\Reports\Pentium 4 and Intel 845 2026-11-14.md`):
+    `CPU_PENTIUM4`, the Willamette in the mPGA478 (`CPU_PKG_SOCKET478`, bit 31; D0 0F12h, 1.4-2.0 GHz, family
+    `pentium4_willamette`). CPUID: SSE2, CLFSH, DS, ACPI, SS, TM, brand index 8, leaf 2 665B5001h/007A7000h, the
+    brand string (`p4_brand_string()`). Its own MSRs in `p4_rdmsr()`/`p4_wrmsr()` (platform ID 2 = processor
+    flag 04h, EBC_*_POWERON, EBC_FREQUENCY_ID ratio in 31:24, MCG_CAP 000A0304h and 180h-18Ah, thermal, MISC_ENABLE,
+    LER/LBR, counters/CCCRs/ESCRs/PEBS stored), the rest the P6 code's; no top-bits filter. BIOS updates are
+    checked over the header's total size. SSE2 in `x86_ops_sse2.h` (its own 0F, 0F F3, 0F F2 and 0F 66 tables,
+    `opREPNE_0F`; a 66 anywhere among the prefixes, F2/F3 win over it, the last F2/F3 wins; no DAZ, MXCSR_MASK
+    FFBFh; bit-exact against the host, 227 forms, `Test-Programs\new-devices\pentium4\sse2-test`). Intel 845 SDR
+    (`intel_i845.c`, 82845 MCH: PAM 90h-96h, SMRAM 9Dh/ESMRAMC 9Eh with high SMRAM at FEDA0000h, aperture
+    APSIZE/ATTBASE, AGP bridge 8086:1A31) with the ICH2 on the ASUS P4B (`p4b`, BIOS 1013 Beta 004, W83627HF +
+    AS99127F, ALC100 for its ALC201A; `machine_at_ich2_common_init()` serves it and the 815EP boards). The 845
+    takes 64 Mbit and larger SDRAM only (POST EEh otherwise): `spd_register_ex()` gives it 128 MB modules up.
+    Found on the way, for every board: `atclk_div` and the CPU table's memory/cache cycle counts were `int8_t`
+    (the P III 1133's 136 and the P4's wrapped: every ISA I/O or memory access gave cycles back and the TSC ran
+    backwards, so Award's IRQ0 test, POST 18h, never saw its interrupt); the ICH2's FUNC_DIS SMB_FOR_BIOS (bit 8)
+    and its FREQ_STRAP (D5h, RTC well, 1111b, kept across resets). Not modelled: the P4B's clock synthesizer
+    (SMBus 69h) and its device at SMBus 2Bh (the BIOS does without both). Linux (Tiny Core 15) boots to X and
+    reports sse2/ss/tm/pebs/bts.
   - Machines: Tandy 1000 EX (`tandy1000ex`, the SX's BIOS 01.02.00); the 1000, TX, TL and SL have no BIOS.
     Intel 815EP + ICH2 (owner's go-ahead, 2026-11-03): the ICH2's ACPI/SMI, SMBus, two UHCIs (on any pin),
     IDE without an interrupt pin, write-once subsystem IDs, SST 49LF firmware hubs, the W83627HF and
