@@ -667,8 +667,17 @@ sst_flash_create(const device_t *model, const sst_flash_cfg_t *cfg)
 
         fp = nvr_fopen(dev->nvr_path, "rb");
         if (fp != NULL) {
-            if (!dump_missing)
+            /* Beige: a saved chip of another size (the board's part changed)
+               starts again from the BIOS image. */
+            long len;
+
+            fseek(fp, 0, SEEK_END);
+            len = ftell(fp);
+            fseek(fp, 0, SEEK_SET);
+            if (!dump_missing && (len == (long) dev->size))
                 (void) !fread(&(dev->array[dev->data_base]), 1, dev->size, fp);
+            else if (!dump_missing)
+                dev->dirty = 1;
             fclose(fp);
         } else if (!dump_missing)
             dev->dirty = 1; /* It is by definition dirty on creation. */

@@ -1521,14 +1521,19 @@ machine_at_cusl2c_init(const machine_t *model)
     };
     int ret;
 
+    /* A 4 Mbit firmware hub, the 256 KB BIOS in its top half: the BIOS's
+       flash code knows only 4 Mbit parts (82802AB, M50FW040, SST 49LF004A)
+       and keeps the ESCD and DMI data in the lower half (FFF90000h-
+       FFFBFFFFh). With a 2 Mbit part it found no flash: "ERROR -- Can't
+       Write ESCD" at every boot. */
     ret = bios_load_linear("roms/machines/cusl2c/1014c.001",
-                           0x000c0000, 262144, 0);
+                           0x000c0000, 524288, 0);
 
     if (bios_only || !ret)
         return ret;
 
     /* Its clock is an ICS94201 (board photos). */
-    machine_at_ich2_common_init_flash(model, &i815ep_device, slots, 6, &sst_flash_49lf002_device, &ics94201_device);
+    machine_at_ich2_common_init_flash(model, &i815ep_device, slots, 6, &sst_flash_49lf004_device, &ics94201_device);
 
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
     /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU. The BIOS
