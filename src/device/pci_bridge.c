@@ -61,6 +61,7 @@ typedef struct pci_bridge_t {
     uint8_t regs[256];
     uint8_t bus_index;
     uint8_t slot;
+    uint8_t hidden; /* Beige: no device there (the 815's device 1 in GFX mode) */
 } pci_bridge_t;
 
 #ifdef ENABLE_PCI_BRIDGE_LOG
@@ -97,6 +98,18 @@ pci_bridge_get_bus_index(void *priv)
     return dev->bus_index;
 }
 
+/* Beige: the bridge's configuration space answers as an empty slot (all
+   ones, writes ignored): the 82815's AGP bridge while the GMCH is in GFX
+   mode (APCONT bit 0). */
+void
+pci_bridge_set_hidden(void *priv, int hidden)
+{
+    pci_bridge_t *dev = (pci_bridge_t *) priv;
+
+    if (dev != NULL)
+        dev->hidden = !!hidden;
+}
+
 static void
 pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 {
@@ -104,7 +117,7 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 
     pci_bridge_log("PCI Bridge %d: write(%d, %02X, %02X)\n", dev->bus_index, func, addr, val);
 
-    if (func > 0)
+    if ((func > 0) || dev->hidden)
         return;
 
     if ((dev->local == AGP_BRIDGE_ALI_M5247) && (addr >= 0x40))
@@ -431,7 +444,7 @@ pci_bridge_read(int func, int addr, UNUSED(int len), void *priv)
     const pci_bridge_t *dev = (pci_bridge_t *) priv;
     uint8_t             ret;
 
-    if (func > 0)
+    if ((func > 0) || dev->hidden)
         ret = 0xff;
     else
         ret = dev->regs[addr];

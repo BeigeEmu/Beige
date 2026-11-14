@@ -12,11 +12,11 @@
  *          bridge).
  *
  *          From the 82815 GMCH datasheet (June 2000), chapter 3. The
- *          internal graphics device (device 2) is not emulated: the chip
- *          behaves as the 82815EP, which has none -- APCONT's GFX AGP
- *          Select reads 0, the AGP bridge is always there, and the
- *          capability register says so (no internal graphics, no display
- *          cache).
+ *          internal graphics device (device 2) is vid_intel_i81x.c: on the
+ *          82815EP (i815ep_device) there is none -- APCONT's GFX AGP Select
+ *          reads 0, the AGP bridge is always there, the capability register
+ *          says so; the 82815 (i815e_device) has it, selected by APCONT bit 0
+ *          and GMS (Beige).
  *
  *          The memory is always decoded as the machine has it (as the
  *          440BX here): the DRAM Row Population registers are stored, the
@@ -46,6 +46,7 @@
 #include <beige/spd.h>
 #include <beige/machine.h>
 #include <beige/agpgart.h>
+#include <beige/vid_i81x.h>
 
 typedef struct i815_t {
     uint8_t    pci_slot;
@@ -56,6 +57,8 @@ typedef struct i815_t {
     smram_t   *smram_tseg; /* TSEG, at the top of memory */
     smram_t   *smram_hseg; /* HSEG, the A and B segments at FEEA0000h */
     agpgart_t *agpgart;
+    void      *agp_bridge;
+    int        gfx; /* the 82815/815E: internal graphics (device 2) */
 } i815_t;
 
 #ifdef ENABLE_I815_LOG
@@ -210,6 +213,30 @@ i815_hole(uint8_t old_val, uint8_t new_val)
         mem_set_mem_state_both(0x00f00000, 0x00100000, MEM_READ_INTERNAL | MEM_WRITE_INTERNAL);
 }
 
+/* Beige: the internal graphics device (the 815E's device 2). GFX AGP Select
+   (APCONT bit 0) hides the AGP bridge; device 2 is there with GMS (SMRAM
+   bits 7:6) not 00, its VGA block "stolen" below TSEG (3.4.21: "Graphics
+   memory is stolen AFTER TSEG memory"); MISCC bit 0 is the 32 MB GTT window. */
+static void
+i815_gfx_update(i815_t *dev)
+{
+    const int     gfx_mode = dev->gfx && (dev->regs[0x51] & 0x01);
+    const uint8_t gms      = dev->regs[0x70] >> 6;
+    const uint8_t usmm     = (dev->regs[0x70] >> 4) & 0x03;
+    uint32_t      tom      = mem_size << 10;
+    uint32_t      size;
+
+    if (!dev->gfx)
+        return;
+
+    pci_bridge_set_hidden(dev->agp_bridge, gfx_mode);
+
+    if (usmm >= 0x02)
+        tom -= (usmm == 0x03) ? 0x00100000 : 0x00080000;
+    size = (gms == 0x03) ? 0x00100000 : ((gms == 0x02) ? 0x00080000 : 0);
+    i81x_gmch_update(gfx_mode && (gms != 0x00), tom - size, size, dev->regs[0x72] & 0x01);
+}
+
 static void
 i815_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 {
@@ -255,10 +282,14 @@ i815_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             regs[0x50] = val & 0xcc;
             break;
         case 0x51:
-            /* APCONT: no internal graphics, so GFX AGP Select (bit 0) stays
-               0 (AGP mode); bit 2 its write-once lock. */
-            regs[0x51] = (regs[0x51] & 0x04) | (val & 0x06);
+            /* APCONT: GFX AGP Select (bit 0) only with internal graphics,
+               read-only once its lock (bit 2) is set; the lock is write-once. */
+            if (dev->gfx && !(regs[0x51] & 0x04))
+                regs[0x51] = (regs[0x51] & 0x04) | (val & 0x07);
+            else
+                regs[0x51] = (regs[0x51] & 0x05) | (val & 0x06);
             i815_aperture(dev);
+            i815_gfx_update(dev);
             break;
         case 0x52:
         case 0x54:
@@ -290,16 +321,18 @@ i815_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 if (regs[0x70] & 0x08)
                     regs[0x70] = (regs[0x70] & ~0x04) | (val & 0x04);
             } else
-                regs[0x70] = (regs[0x70] & 0x01) | (val & 0x3e);
-            /* GMS (bits 7:6): no internal graphics to enable. */
+                regs[0x70] = (regs[0x70] & 0x01) | (val & (dev->gfx ? 0xfe : 0x3e));
+            /* GMS (bits 7:6): only with internal graphics. */
             regs[0x70] &= ~(val & 0x01); /* E_SMERR: write 1 to clear */
             i815_smram_phase1(dev);
+            i815_gfx_update(dev);
             break;
         case 0x72:
             if (!(regs[0x72] & 0x08))
                 regs[0x72] = val & 0xfb;
             else
                 regs[0x72] = (regs[0x72] & 0xf8) | (val & 0x03);
+            i815_gfx_update(dev);
             break;
         case 0x73:
             regs[0x73] = val & 0xa8;
@@ -373,6 +406,15 @@ i815_read(int func, int addr, UNUSED(int len), void *priv)
     if (func > 0)
         return 0xff;
 
+    /* In GFX mode the AGP registers of device 0 read 0 (APBASE, the AGP
+       capability, AGPCTRL, APSIZE, ATTBASE), and CAPID ends the list. */
+    if (dev->gfx && (dev->regs[0x51] & 0x01)) {
+        if (((addr >= 0x10) && (addr <= 0x13)) || ((addr >= 0xa0) && (addr <= 0xbb)))
+            return 0x00;
+        if (addr == 0x89)
+            return 0x00;
+    }
+
     return dev->regs[addr];
 }
 
@@ -402,6 +444,7 @@ i815_reset(void *priv)
     dev->regs[0x10] = 0x08;
     dev->regs[0x11] = dev->regs[0x12] = dev->regs[0x13] = 0x00;
     i815_aperture(dev);
+    i815_gfx_update(dev);
 }
 
 static void
@@ -417,10 +460,12 @@ i815_close(void *priv)
 }
 
 static void *
-i815_init(UNUSED(const device_t *info))
+i815_init(const device_t *info)
 {
     i815_t  *dev  = (i815_t *) calloc(1, sizeof(i815_t));
     uint8_t *regs = dev->regs;
+
+    dev->gfx = !!info->local;
 
     dev->smram_low  = smram_add();
     dev->smram_tseg = smram_add();
@@ -442,6 +487,10 @@ i815_init(UNUSED(const device_t *info))
     regs[0x89] = 0xa0;
     regs[0x8a] = 0x04;
     regs[0x8b] = 0xa1;
+    /* The 82815 (815/815E): internal graphics and the display cache too
+       (CAPID F104A009h, 3.4.23). */
+    if (dev->gfx)
+        regs[0x8b] = 0xf1;
     regs[0x8c] = regs[0x8d] = 0xff;
     regs[0x8e] = regs[0x8f] = regs[0x90] = regs[0x91] = 0xff;
     /* AGP capability: AGP 2.0, 1x/2x/4x, sideband, 32 requests. */
@@ -470,7 +519,7 @@ i815_init(UNUSED(const device_t *info))
 
     pci_add_card(PCI_ADD_NORTHBRIDGE, i815_read, i815_write, dev, &dev->pci_slot);
 
-    device_add(&i815_agp_device);
+    dev->agp_bridge = device_add(&i815_agp_device);
     dev->agpgart = device_add(&agpgart_device);
 
     memset(dev->mem_state, 0xff, sizeof(dev->mem_state));
@@ -486,6 +535,20 @@ const device_t i815ep_device = {
     .internal_name = "i815ep",
     .flags         = DEVICE_PCI,
     .local         = 0,
+    .init          = i815_init,
+    .close         = i815_close,
+    .reset         = i815_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t i815e_device = {
+    .name          = "Intel 82815 (815E)",
+    .internal_name = "i815e",
+    .flags         = DEVICE_PCI,
+    .local         = 1,
     .init          = i815_init,
     .close         = i815_close,
     .reset         = i815_reset,
