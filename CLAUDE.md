@@ -784,7 +784,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   made them PM1_CNT again: the CUV4X-LS's S3 resume wrote FFFFh to 45h = SLP_EN with type 7, soft off); SLP_TYP 3
   (reserved there; Award's DSDTs use it, the P3V4X's _S1_, the CUV4X-LS's _S1_/_S3_) waits 20 us for the BIOS's
   trap SMI, whose handler writes the real type, and is Power On Suspend only without one. S3 verified on the CUBX
-  (PIIX4E); the CUV4X-LS's resume still jumps into empty memory. The CUV4X-LS sets the processor's VID on its
+  (PIIX4E) and on the CUV4X-LS (686B): the VIA wake clears INSMI (the BIOS sleeps inside its trap handler;
+  kept, it held the SMBASE-relocation SMI after the wake), and the 693A/694X have their own 63h SMI mapping
+  table (mode 2 = SMM code DRAM, data PCI: the resume handler runs the VGA BIOS in SMM). The CUV4X-LS sets the processor's VID on its
   AS99127F (its POST stopped at "Hardware Monitor found an error"). The FDC's DSR software reset is self-clearing
   (82077AA 2.1.5): every write with bit 7 resets (Linux's floppy driver timed out after every S3 resume).
   `F:\Claude\Beige\Reports\Open items fixes 2026-11-14.md`.
