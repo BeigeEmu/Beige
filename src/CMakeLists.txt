@@ -55,6 +55,7 @@ add_executable(Beige
     usb_dev.c
     usb_hub.c
     device.c
+    upi42.c
     nvr.c
     nvr_at.c
     nvr_ps2.c
