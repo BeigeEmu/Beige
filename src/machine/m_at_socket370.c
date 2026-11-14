@@ -1239,7 +1239,7 @@ machine_at_m790mr_init(const machine_t *model)
    ($PIR) gives the wiring: the ICH2's own INTA/INTB/INTC/INTD on PIRQA, B,
    H and D, the slots on PIRQA-H (1-8 here). */
 static void
-machine_at_i815_common_init(const machine_t *model, const uint8_t (*slots)[5], int nslots)
+machine_at_ich2_common_init(const machine_t *model, const device_t *mch, const uint8_t (*slots)[5], int nslots)
 {
     uint8_t bus;
 
@@ -1251,7 +1251,7 @@ machine_at_i815_common_init(const machine_t *model, const uint8_t (*slots)[5], i
     pci_register_slot(0x1E, PCI_CARD_BRIDGE,      0, 0, 0, 0);
     pci_register_slot(0x1F, PCI_CARD_SOUTHBRIDGE, 1, 2, 8, 4);
 
-    device_add(&i815ep_device);
+    device_add(mch);
     device_add(&ich2_device);
     bus = pci_bridge_get_bus_index(device_add(&ich2_hub_bridge_device));
     for (int i = 0; i < nslots; i++)
@@ -1259,9 +1259,43 @@ machine_at_i815_common_init(const machine_t *model, const uint8_t (*slots)[5], i
 
     /* The CK815 clock synthesizer: the BIOSes program it at the start of
        POST, a 25-byte SMBus block write, and stop if it does not answer. */
-    device_add(ics9xxx_get(ICS9250_08));
+    if (mch == &i815ep_device)
+        device_add(ics9xxx_get(ICS9250_08));
     device_add(&sst_flash_49lf002_device);
     spd_register(SPD_TYPE_SDRAM, 0x7, 512);
+}
+
+/* Beige: the ASUS P4B, Intel 845 (SDR) + ICH2, Socket 478. Its $PIR wires
+   the slots as the CUSL2-C's (devices 09h-0Dh on PIRQE-H, 0Eh on PIRQC/D/
+   A/B); device 08h on bus 2 (PIRQE, the CNR's LAN) is not fitted. Winbond
+   W83627HF Super I/O and the ASUS AS99127F hardware monitor, as the
+   CUSL2-C's; the ALC201A codec is stood in for by the ALC100 (the same
+   family; Realtek's drivers take both). The clock synthesizer is set by
+   DIP switches and is not modelled. */
+int
+machine_at_p4b_init(const machine_t *model)
+{
+    static const uint8_t slots[6][5] = {
+        { 0x09, 6, 7, 8, 5 }, { 0x0a, 7, 8, 5, 6 }, { 0x0b, 8, 5, 6, 7 },
+        { 0x0c, 5, 6, 7, 8 }, { 0x0d, 6, 7, 8, 5 }, { 0x0e, 3, 4, 1, 2 }
+    };
+    int ret;
+
+    ret = bios_load_linear("roms/machines/p4b/p4b1013.004",
+                           0x000c0000, 262144, 0);
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_ich2_common_init(model, &i845_device, slots, 6);
+
+    device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
+    lm78_set_cpu_vid(device_add(&as99127f_device));
+
+    if (sound_card_current[0] == SOUND_INTERNAL)
+        device_add(machine_get_snd_device(machine));
+
+    return ret;
 }
 
 int
@@ -1280,7 +1314,7 @@ machine_at_cusl2c_init(const machine_t *model)
     if (bios_only || !ret)
         return ret;
 
-    machine_at_i815_common_init(model, slots, 6);
+    machine_at_ich2_common_init(model, &i815ep_device, slots, 6);
 
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
     /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU. The BIOS
@@ -1310,7 +1344,7 @@ machine_at_j815epda_init(const machine_t *model)
     if (bios_only || !ret)
         return ret;
 
-    machine_at_i815_common_init(model, slots, 6);
+    machine_at_ich2_common_init(model, &i815ep_device, slots, 6);
 
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
 
@@ -1337,7 +1371,7 @@ machine_at_6a815epq_init(const machine_t *model)
     if (bios_only || !ret)
         return ret;
 
-    machine_at_i815_common_init(model, slots, 6);
+    machine_at_ich2_common_init(model, &i815ep_device, slots, 6);
 
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
 

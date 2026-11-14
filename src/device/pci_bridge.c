@@ -38,6 +38,7 @@
 #define AGP_BRIDGE_INTEL_440BX 0x80867191
 #define AGP_BRIDGE_INTEL_440GX 0x808671a1
 #define AGP_BRIDGE_INTEL_I815  0x80861131
+#define AGP_BRIDGE_INTEL_845   0x80861a31
 /* Beige: the ICH2's hub interface to PCI bridge (82801BA D30:F0): a plain
    PCI-to-PCI bridge, not an AGP one, despite its Intel vendor ID. */
 #define PCI_BRIDGE_INTEL_ICH2  0x8086244e
@@ -144,7 +145,7 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             if (AGP_BRIDGE_INTEL(dev->local)) {
                 /* Beige: the 440GX's PCICMD1 is the 440BX's (82443GX datasheet). */
                 if ((dev->local == AGP_BRIDGE_INTEL_440BX) || (dev->local == AGP_BRIDGE_INTEL_440GX) ||
-                    (dev->local == AGP_BRIDGE_INTEL_I815))
+                    (dev->local == AGP_BRIDGE_INTEL_I815) || (dev->local == AGP_BRIDGE_INTEL_845))
                     val &= 0x1f;
             } else if (dev->local == AGP_BRIDGE_ALI_M5243)
                 val |= 0x02;
@@ -509,6 +510,12 @@ pci_bridge_reset(void *priv)
             dev->regs[0x08] = 0x02;
             break;
 
+        case AGP_BRIDGE_INTEL_845:
+            /* Beige: 82845 MCH for SDR datasheet 3.6: PCISTS1 00A0h, RID1 03h (A3). */
+            dev->regs[0x06] = 0xa0;
+            dev->regs[0x08] = 0x03;
+            break;
+
         case PCI_BRIDGE_INTEL_ICH2:
             /* Beige: the 82801BA's D30:F0, as the ICH4 datasheet's (8.1,
                the same bridge): PCICMD 0001h, PCISTS 0080h, secondary
@@ -735,6 +742,20 @@ const device_t i815_agp_device = {
     .internal_name = "i815_agp",
     .flags         = DEVICE_PCI,
     .local         = AGP_BRIDGE_INTEL_I815,
+    .init          = pci_bridge_init,
+    .close         = NULL,
+    .reset         = pci_bridge_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t i845_agp_device = {
+    .name          = "Intel 82845 AGP Bridge",
+    .internal_name = "i845_agp",
+    .flags         = DEVICE_PCI,
+    .local         = AGP_BRIDGE_INTEL_845,
     .init          = pci_bridge_init,
     .close         = NULL,
     .reset         = pci_bridge_reset,

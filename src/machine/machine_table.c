@@ -78,6 +78,7 @@ const machine_filter_t machine_types[] = {
     { "[1998] Slot 1/Socket 370",         MACHINE_TYPE_SLOT1_370   },
     { "[1998] Slot 2",                    MACHINE_TYPE_SLOT2       },
     { "[1998] Socket 370",                MACHINE_TYPE_SOCKET370   },
+    { "[2001] Socket 478",                MACHINE_TYPE_SOCKET478   },
     { "Miscellaneous",                    MACHINE_TYPE_MISC        }
 };
 
@@ -129,6 +130,7 @@ const machine_filter_t machine_chipsets[] = {
     { "Intel 440ZX",                MACHINE_CHIPSET_INTEL_440ZX         },
     { "Intel 440GX",                MACHINE_CHIPSET_INTEL_440GX         },
     { "Intel 815EP",                MACHINE_CHIPSET_INTEL_I815EP        },
+    { "Intel 845",                  MACHINE_CHIPSET_INTEL_845           },
     { "OPTi 283",                   MACHINE_CHIPSET_OPTI_283            },
     { "OPTi 291",                   MACHINE_CHIPSET_OPTI_291            },
     { "OPTi 381",                   MACHINE_CHIPSET_OPTI_381            },
@@ -28538,6 +28540,58 @@ const machine_t machines[] = {
         .snd_device               = &vt1611a_device,
         .net_device               = NULL,
         .aliases                  = { "PC Chips M790", "ECS D6VAA", "PC Ware V694D", "Totem TM-VA370EB", "" }
+    },
+
+    /* Beige: Socket 478 machines */
+    /* Has the Intel 82845 MCH (SDR) and 82801BA (ICH2), a Winbond W83627HF
+       Super I/O and the ASUS AS99127F hardware monitor; on-board AC'97 audio
+       (Realtek ALC201A, the ALC100 standing in). */
+    {
+        .name              = "[Intel 845] ASUS P4B",
+        .internal_name     = "p4b",
+        .type              = MACHINE_TYPE_SOCKET478,
+        .chipset           = MACHINE_CHIPSET_INTEL_845,
+        .init              = machine_at_p4b_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET478,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 100000000,
+            .max_bus     = 100000000,
+            .min_voltage = 1100,
+            .max_voltage = 1850,
+            .min_multi   = MACHINE_MULTIPLIER_FIXED,
+            .max_multi   = MACHINE_MULTIPLIER_FIXED
+        },
+        .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_ACPI | MACHINE_USB,
+        .ram       = {
+            .min  = 65536,
+            .max  = 2097152,
+            .step = 65536
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = NULL,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = &alc100_device,
+        .net_device               = NULL,
+        .aliases                  = { "" }
     },
 
     /* Miscellaneous/Fake/Hypervisor machines */
