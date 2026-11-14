@@ -492,7 +492,10 @@ via_apollo_host_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, v
                         apollo_smram_map(dev, 0, 0x000a0000, 0x00020000, 0); /* Non-SMM: Code PCI, Data PCI */
                         break;
                 }
-            else if (dev->id >= VIA_691)
+            /* The VT8601 (ID above the 691s) keeps the VP3/MVP3 meanings (VT8601
+               rev 1.3 p. 40): 0 no redirection, 1 DRAM for both, 2 reserved, 3 DRAM
+               in SMM only. */
+            else if ((dev->id >= VIA_691) && (dev->id != VIA_8601))
                 switch (val & 0x03) {
                     default:
                     case 0x00:
