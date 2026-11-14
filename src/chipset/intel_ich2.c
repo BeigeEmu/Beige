@@ -69,6 +69,7 @@
 typedef struct ich2_t {
     uint8_t        pci_slot;
     uint8_t        regs[5][256]; /* functions 0-4; 5 and 6 are the AC'97 controller's */
+    uint8_t        freq_strap;   /* GEN_STS 11:8 (D5h 3:0): RTC well, kept across resets */
     uint8_t        gpio[64];
     uint16_t       gpio_base;
     uint16_t       acpi_base;
@@ -107,6 +108,21 @@ ich2_func_disabled(const ich2_t *dev, int func)
     const uint16_t dis = dev->regs[0][0xf2] | (dev->regs[0][0xf3] << 8);
 
     return (func >= 1) && (func <= 6) && (dis & (1 << func));
+}
+
+/* The SMBus I/O space: decoded with I/O space (PCICMD bit 0) and HST_EN
+   (HOSTC bit 0) on, unless FUNC_DIS turns the function off (bit 3) without
+   SMB_FOR_BIOS (bit 8), which leaves the I/O space decoded while the
+   configuration space stays hidden (ICH2 datasheet 9.1.35; ASUS's BIOSes,
+   the P4B's, hide it so and keep using it). */
+static void
+ich2_smbus_remap(ich2_t *dev)
+{
+    const uint8_t *f3  = dev->regs[3];
+    const uint16_t dis = dev->regs[0][0xf2] | (dev->regs[0][0xf3] << 8);
+
+    smbus_piix4_remap(dev->smbus, (f3[0x21] << 8) | (f3[0x20] & 0xf0),
+                      (f3[0x04] & 0x01) && (f3[0x40] & 0x01) && (!(dis & 0x0008) || (dis & 0x0100)));
 }
 
 /* ------------------------------------------------------------ IDE (F1) --- */
@@ -402,7 +418,11 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 acpi_ich_set_no_reboot(dev->acpi, !!(fregs[0xd4] & 0x02));
                 break;
             case 0xd5:
-                fregs[0xd5] = val & 0x0f;
+                /* FREQ_STRAP: in the RTC well, writable only while
+                   SAFE_MODE (D4h bit 2) is clear (9.1.23) */
+                if (!(fregs[0xd4] & 0x04))
+                    dev->freq_strap = val & 0x0f;
+                fregs[0xd5] = dev->freq_strap;
                 break;
             case 0xd8:
                 /* RTC_CONF: the locks are write-once. */
@@ -456,11 +476,14 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                     uhci_pci_write(0, 0x04, 1, 0x00, dev->uhci[0]);
                 if (fregs[0xf2] & 0x10)
                     uhci_pci_write(0, 0x04, 1, 0x00, dev->uhci[1]);
-                smbus_piix4_remap(dev->smbus, (dev->regs[3][0x21] << 8) | (dev->regs[3][0x20] & 0xf0),
-                                  (dev->regs[3][0x04] & 0x01) && (dev->regs[3][0x40] & 0x01) &&
-                                  !(fregs[0xf2] & 0x08));
+                ich2_smbus_remap(dev);
                 if (dev->ac97)
                     ac97_ich_set_disabled(dev->ac97, !!(fregs[0xf2] & 0x20), !!(fregs[0xf2] & 0x40));
+                break;
+            case 0xf3:
+                /* FUNC_DIS 15:8: SMB_FOR_BIOS (bit 8) alone */
+                fregs[0xf3] = val & 0x01;
+                ich2_smbus_remap(dev);
                 break;
             default:
                 break;
@@ -528,21 +551,18 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         switch (addr) {
             case 0x04:
                 fregs[0x04] = val & 0x01;
-                smbus_piix4_remap(dev->smbus, (fregs[0x21] << 8) | (fregs[0x20] & 0xf0),
-                                  (fregs[0x04] & 0x01) && (fregs[0x40] & 0x01));
+                ich2_smbus_remap(dev);
                 break;
             case 0x07:
                 fregs[0x07] &= ~(val & 0x0e);
                 break;
             case 0x20:
                 fregs[0x20] = (val & 0xf0) | 0x01;
-                smbus_piix4_remap(dev->smbus, (fregs[0x21] << 8) | (fregs[0x20] & 0xf0),
-                                  (fregs[0x04] & 0x01) && (fregs[0x40] & 0x01));
+                ich2_smbus_remap(dev);
                 break;
             case 0x21:
                 fregs[0x21] = val;
-                smbus_piix4_remap(dev->smbus, (fregs[0x21] << 8) | (fregs[0x20] & 0xf0),
-                                  (fregs[0x04] & 0x01) && (fregs[0x40] & 0x01));
+                ich2_smbus_remap(dev);
                 break;
             case 0x2c ... 0x2f:
                 if (!(fregs[0xff] & 0x01))
@@ -556,8 +576,7 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0x40:
                 /* HOSTC: HST_EN (bit 0), SMB_SMI_EN, I2C_EN. */
                 fregs[0x40] = val & 0x07;
-                smbus_piix4_remap(dev->smbus, (fregs[0x21] << 8) | (fregs[0x20] & 0xf0),
-                                  (fregs[0x04] & 0x01) && (fregs[0x40] & 0x01));
+                ich2_smbus_remap(dev);
                 break;
             default:
                 break;
@@ -618,6 +637,10 @@ ich2_reset_regs(ich2_t *dev)
     fregs[0x64]  = 0x10;
     fregs[0x68]  = fregs[0x69] = fregs[0x6a] = fregs[0x6b] = 0x80;
     fregs[0xd4]  = 0x00;
+    /* FREQ_STRAP survives every reset but RTCRST# (5.13.8, Table 5-30): the
+       P4B's boot block compares it with the processor's ratio and resets
+       the machine until they match. */
+    fregs[0xd5]  = dev->freq_strap;
     fregs[0xe1]  = 0x00;
     fregs[0xe3]  = 0xff;
     fregs[0xe8]  = 0x33;
@@ -706,6 +729,8 @@ static void *
 ich2_init(UNUSED(const device_t *info))
 {
     ich2_t *dev = (ich2_t *) calloc(1, sizeof(ich2_t));
+
+    dev->freq_strap = 0x0f; /* RTCRST# default: 1111b */
 
     const usbn_pci_id_t usb1_id = { 0x8086, 0x2442, ICH2_REV, 0x0000, 0x0000 };
     const usbn_pci_id_t usb2_id = { 0x8086, 0x2444, ICH2_REV, 0x0000, 0x0000 };
