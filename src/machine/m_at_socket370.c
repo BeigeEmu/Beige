@@ -1262,7 +1262,9 @@ machine_at_ich2_common_init(const machine_t *model, const device_t *mch, const u
     if (mch == &i815ep_device)
         device_add(ics9xxx_get(ICS9250_08));
     device_add(&sst_flash_49lf002_device);
-    spd_register(SPD_TYPE_SDRAM, 0x7, 512);
+    /* The 845 takes 64 Mbit and larger SDRAM only (12-13 row bits, 4 banks:
+       its BIOS stops at POST EEh on anything else): modules of 128 MB up. */
+    spd_register_ex(SPD_TYPE_SDRAM, 0x7, (mch == &i845_device) ? 128 : 0, 512);
 }
 
 /* Beige: the ASUS P4B, Intel 845 (SDR) + ICH2, Socket 478. Its $PIR wires

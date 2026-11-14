@@ -28569,9 +28569,9 @@ const machine_t machines[] = {
         .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
         .flags     = MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_ACPI | MACHINE_USB,
         .ram       = {
-            .min  = 65536,
-            .max  = 2097152,
-            .step = 65536
+            .min  = 131072,
+            .max  = 1572864,
+            .step = 131072
         },
         .nvrmask                  = 255,
         .jumpered_ecp_dma         = 0,

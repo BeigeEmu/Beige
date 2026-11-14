@@ -174,8 +174,11 @@ spd_write_part_no(char *part_no, char *type, uint16_t size)
     return sprintf(part_no, EMU_NAME "-%s-%03d%c", type, size, size_unit);
 }
 
+/* Beige: a board whose memory controller takes no smaller modules gives
+   its minimum (the Intel 845's 12-row SDRAM: 128 MB, two 64 MB rows); 0 is
+   the RAM type's own. */
 void
-spd_register(uint8_t ram_type, uint8_t slot_mask, uint16_t max_module_size)
+spd_register_ex(uint8_t ram_type, uint8_t slot_mask, uint16_t min_size, uint16_t max_module_size)
 {
     uint8_t      slot;
     uint8_t      slot_count;
@@ -201,6 +204,8 @@ spd_register(uint8_t ram_type, uint8_t slot_mask, uint16_t max_module_size)
             spd_log("SPD: unknown RAM type %02X\n", ram_type);
             return;
     }
+    if (min_size > min_module_size)
+        min_module_size = min_size;
 
     /* Count how many slots are enabled. */
     slot_count = 0;
@@ -607,3 +612,9 @@ static const device_t spd_device = {
     .force_redraw  = NULL,
     .config        = NULL
 };
+
+void
+spd_register(uint8_t ram_type, uint8_t slot_mask, uint16_t max_module_size)
+{
+    spd_register_ex(ram_type, slot_mask, 0, max_module_size);
+}
