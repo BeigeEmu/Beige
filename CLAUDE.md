@@ -1151,14 +1151,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`_Static_assert` in `codegen_reg.h`): add a new IR register at the end of the enum. c19fcefaf put
   `IREG_pause_count` before them and every compiled x87 access used the next slot (in release 0.3.1; the ArcaOS
   installer's texts came out empty), fixed in 60eb14db4.
-- Recompiler SSE (2026-11-14; plan and results in `F:\Claude\Beige\Reports\SSE recompiler plan 2026-11-14.md`,
-  `...\SSE recompiler Phase 0 2026-11-14.md` and `...\SSE recompiler arithmetic 2026-11-14.md`): x86-64 hosts
-  compile, from the plain 0F table (no F3/F2/66 form yet): MOVUPS/MOVAPS (10 11 28 29), ANDPS/ANDNPS/ORPS/XORPS
-  (54-57), MOVMSKPS (50), SQRTPS/ADDPS/MULPS/SUBPS/MINPS/DIVPS/MAXPS (51 58 59 5C-5F), CMPPS (C2), and the
-  MMX-register ones PSHUFW (70), PINSRW (C4), PMOVMSKB (D7), PMINUB/PMAXUB/PAVGB/PAVGW/PMULHUW/PMINSW/PMAXSW/
-  PSADBW (DA DE E0 E3 E4 EA EE F6; not in `recomp_opcodes_0f_no_mmx`); every other SSE/SSE2 instruction is still
-  its interpreter handler, as are RCPPS/RSQRTPS (Beige's approximations are not the host's). The XMM registers are
-  128-bit IR registers (`IREG_XMM0-7`, `IREG_SIZE_DQ`, `REG_DQWORD`, `cpu_sse.xmm[]`) in the host XMM registers
+- Recompiler SSE/SSE2 (2026-11-14; plan and results in `F:\Claude\Beige\Reports\SSE recompiler plan 2026-11-14.md`,
+  `...\SSE recompiler Phase 0 2026-11-14.md`, `...\SSE recompiler arithmetic 2026-11-14.md` and `...\SSE recompiler
+  SSE2 2026-11-14.md`): x86-64 hosts compile nearly all of SSE and SSE2 (`codegen_ops_sse.c`; the F3 0F, F2 0F and
+  66 0F forms through recompiler tables of their own, `recomp_opcodes_0f_f3/_f2/_66`, filled with the SSE entries of
+  `recomp_opcodes_0f`/`_no_mmx` by `codegen_sse_tables_init()`): the moves (MOVUPS/APS/UPD/APD/DQU/DQA, MOVSS/SD,
+  MOVLPS/HPS/LPD/HPD, MOVHLPS/LHPS, MOVD/MOVQ xmm, MOVNTPS/PD/DQ), logic, UNPCK, SHUFPS/PD, PSHUFD/HW/LW/W, every
+  128-bit integer op incl. the shifts, MOVMSKPS/PD, PMOVMSKB, PINSRW/PEXTRW, SSE's and SSE2's MMX-register ops, and
+  the PS/PD/SS/SD arithmetic and compares. Still the handlers: the conversions (2A-2D, 5A, 5B, E6), COMIS/UCOMIS,
+  RCP/RSQRT (Beige's approximations are not the host's), MASKMOVQ/DQU, MOVNTQ/MOVNTI, MOVQ2DQ/MOVDQ2Q, 0F AE. The
+  XMM registers are 128-bit IR registers (`IREG_XMM0-7`, `IREG_SIZE_DQ`, `REG_DQWORD`, `cpu_sse.xmm[]`) in the host XMM registers
   the x87/MMX code uses, plus `IREG_temp0_DQ`/`_1_DQ` in `cpu_state.pc_sse_temp[]`; `IREG_COUNT` must stay at
   most 128 (asserted). 128-bit loads/stores: `MEM_DQ` (inline when aligned and mapped, else
   `codegen_mem_load_dq`/`_store_dq`, the interpreter's SSE_GET128/SSE_PUT128 through `cpu_state.pc_sse_xfer`).
@@ -1171,14 +1173,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   at the first SSE arithmetic of a run and back (flags ORed into the guest's, `old_fp_control` loaded) before
   anything that is not register work (`codegen_mxcsr_before/leave`, from `codegen_ir.c`): reading MXCSR right
   after loading it costs the host ~300 cycles, which per instruction held Sandra 2001's Multi-Media benchmark at
-  ~30% of real time (97% with the runs). `UOP_TYPE_SIDE_EFFECT` keeps a dead-result SSE_MATH (its flags).
-  `UOP_SSE_INT` does the exact ones. Compiled MMX-register writes, as compiled MMX's, do not set the x87 exponent
+  ~30% of real time (97% with the runs; SSE2 on the Pentium 4 in the report). `UOP_TYPE_SIDE_EFFECT` keeps a dead-result SSE_MATH (its flags).
+  `UOP_SSE_INT` does the exact ones: the host's instruction of the guest's encoding, by prefix/op/mode
+  (`SSE_INT_IMM`, codegen_ir_defs.h). Compiled MMX-register writes, as compiled MMX's, do not set the x87 exponent
   words (MMX_SETEXP). ARM64/LoongArch: `codegen_direct_read/write_128` are fatal stubs, nothing allocates a
   128-bit register there. Switches: `BEIGE_JIT_INTERP_STATS=1` + debug_cmd `jitstats [reset]` counts what compiled
   blocks hand to the interpreter; `BEIGE_SSE_JIT=<mask>` (1 moves/logic, 2 arithmetic, 4 MMX-register ops;
   default 7). Tests: the P III and P4 test floppies (both passes exact), `Test-Programs\sse-jit\` (`enter-ts`,
   `enter-ud`: CR0.TS / CR4.OSFXSR; `mxcsr-stress`: MXCSR unmasked under compiled code) and stress0; scripts in
-  `tools/sse-jit/` (`sandra_time.py` times Sandra on `Work-Rigs\sse-jit\w98-p3`). A rig's `.stage-keep-images`
+  `tools/sse-jit/` (`sandra_time.py` times Sandra on `Work-Rigs\sse-jit\w98-p3`, P III, and `w98-p4`, P4B). A rig's `.stage-keep-images`
   needs an image's path as `beige.cfg` has it: Beige rewrites paths as relative ones when it saves.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
@@ -1380,7 +1383,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     XMM state; softfloat with MXCSR rounding/flags, FTZ only while underflow is masked, no DAZ; #XM or #UD by
     CR4.OSXMMEXCPT; RCP/RSQRT within the documented error, not bit-exact; scalar F3 0F forms through
     `x86_opcodes_0f_f3` / `x86_dynarec_opcodes_0f_f3`, NULL on every other CPU, via `opREPE_0F`; the
-    recompiler compiles a few SSE instructions (see "Recompiler SSE" above) and calls the handlers for the rest,
+    recompiler compiles a few SSE instructions (see "Recompiler SSE/SSE2" above) and calls the handlers for the rest,
     `opcode_0f_modrm_sse` in `codegen.c` decoding the ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
     host with a 109-form test floppy, in Win98 SE and Win2000 (`Test-Programs\new-devices\pentium3\sse-test`).
   - Pentium 4 (2026-11-14, branch `pentium4-845`; `F:\Claude\Beige\Reports\Pentium 4 and Intel 845 2026-11-14.md`):

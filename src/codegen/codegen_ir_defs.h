@@ -428,18 +428,34 @@
 /*Beige: UOP_SSE_MATH - (SSE, 128 bits) dest_reg = src_reg_a op src_reg_b
   under the guest's MXCSR (its RC and FZ, every exception masked), the flags
   raised ORed into cpu_sse.mxcsr; imm_data bits 7:0 are the 0F opcode (51
-  SQRTPS takes src_reg_b alone, 58 59 5C 5D 5E 5F, C2 CMPPS with its
-  predicate in bits 10:8). Built only while every MXCSR exception is masked
-  (codegen_ops_sse.c)*/
+  SQRT takes src_reg_b alone, 58 59 5C 5D 5E 5F, C2 CMP with its predicate
+  in bits 10:8), bits 23:16 the prefix: 0 PS, 66 PD, F3 SS, F2 SD (a scalar
+  one keeps the rest of src_reg_a). Built only while every MXCSR exception
+  is masked (codegen_ops_sse.c)*/
 #define UOP_SSE_MATH (UOP_TYPE_PARAMS_REGS | UOP_TYPE_PARAMS_IMM | UOP_TYPE_SIDE_EFFECT | 0xd7)
-/*Beige: UOP_SSE_INT - SSE's exact operations (no MXCSR), by the 0F opcode in
-  imm_data bits 7:0 and an immediate in bits 15:8: 70 PSHUFW dest_reg (Q) =
-  src_reg_b shuffled; DA DE E0 E3 E4 EA EE F6 (PMINUB PMAXUB PAVGB PAVGW
-  PMULHUW PMINSW PMAXSW PSADBW) dest_reg (Q) = src_reg_a op src_reg_b; D7
-  PMOVMSKB dest_reg (L) from src_reg_b (Q); 50 MOVMSKPS dest_reg (L) from
-  src_reg_b (DQ); C4 PINSRW dest_reg (Q) = src_reg_a with word imm & 3 from
-  src_reg_b (L)*/
+/*Beige: UOP_SSE_INT - SSE's exact operations (no MXCSR): the host's
+  instruction prefix 0F op, built from imm_data (SSE_INT_IMM): op in bits
+  7:0, its imm8 in 15:8 (emitted with SSE_INT_IB), the prefix (0, 66, F2,
+  F3) in 23:16, the mode in 26:24, a /r extension in 30:28 (SSE_INT_SUB),
+  SSE_INT_MASK8 to keep the result's low 8 bits. An MMX register is a host
+  XMM register's low quadword. Modes:
+    SSE_INT_BIN   dest_reg = src_reg_a op src_reg_b (op dest, src_b)
+    SSE_INT_UN    dest_reg = op src_reg_b, written whole (PSHUFx, MOVQ, MOVD)
+    SSE_INT_TOGPR dest_reg (a GPR) = op src_reg_b (MOVMSKPx, PMOVMSKB, PEXTRW)
+    SSE_INT_INS   dest_reg = src_reg_a, then op dest, src_reg_b (a GPR: PINSRW)
+    SSE_INT_SHIMM dest_reg = src_reg_a, then op /sub dest, imm8 (66 0F 71-73)
+    SSE_INT_MOVD  dest_reg (a GPR) = MOVD r32, src_reg_b (66 0F 7E)*/
 #define UOP_SSE_INT (UOP_TYPE_PARAMS_REGS | UOP_TYPE_PARAMS_IMM | 0xd8)
+#define SSE_INT_BIN   0
+#define SSE_INT_UN    1
+#define SSE_INT_TOGPR 2
+#define SSE_INT_INS   3
+#define SSE_INT_SHIMM 4
+#define SSE_INT_MOVD  5
+#define SSE_INT_IMM(op, prefix, mode, ib) ((uint32_t) (op) | ((uint32_t) (ib) << 8) | ((uint32_t) (prefix) << 16) | ((uint32_t) (mode) << 24))
+#define SSE_INT_IB    (1u << 27)
+#define SSE_INT_SUB(r) ((uint32_t) (r) << 28)
+#define SSE_INT_MASK8 (1u << 31)
 /*Beige: UOP_SSE_ENTER - SSE_ENTER inline: CR0.EM or TS set, or CR4.OSFXSR
   clear, calls codegen_sse_enter (#UD or #NM) and leaves the block; imm_data
   is oldpc, imm_data2 the exit's cycles. Registers written back but left

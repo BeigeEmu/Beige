@@ -6,14 +6,18 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          The recompiler's SSE instructions (the Pentium III's, x86-64
- *          hosts only): the XMM registers are 128-bit IR registers
- *          (IREG_XMM0-7, IREG_SIZE_DQ) held in host XMM registers. Each
- *          instruction here does what its interpreter handler in
- *          x86_ops_sse.h does, check for check, in the same order:
- *          SSE_ENTER's (#UD, #NM), the segment's, the 16-byte alignment's
- *          #GP(0), then the limit's. Anything not here is still called as
- *          the interpreter has it.
+ *          The recompiler's SSE and SSE2 instructions (the Pentium III's and
+ *          the Pentium 4's, x86-64 hosts only): the XMM registers are 128-bit
+ *          IR registers (IREG_XMM0-7, IREG_SIZE_DQ) held in host XMM
+ *          registers. Each instruction here does what its interpreter
+ *          handler in x86_ops_sse.h / x86_ops_sse2.h does, check for check,
+ *          in the same order: SSE_ENTER's (#UD, #NM; MMX_ENTER's for the
+ *          ones on MMX registers), the segment's, the 16-byte alignment's
+ *          #GP(0), then the limit's. The operation itself is the host's
+ *          instruction: UOP_SSE_MATH for the arithmetic under MXCSR,
+ *          UOP_SSE_INT for the exact ones. Anything not here is still called
+ *          as the interpreter has it. The prefixed forms (F3 0F, F2 0F, 66 0F)
+ *          have tables of their own, filled by codegen_sse_tables_init().
  */
 #include <stdint.h>
 #include <beige/beige.h>
@@ -33,16 +37,30 @@
 #include "codegen_ops_sse.h"
 #include "codegen_ops_helpers.h"
 
+RecompOpFn recomp_opcodes_0f_f3[512];
+RecompOpFn recomp_opcodes_0f_f2[512];
+RecompOpFn recomp_opcodes_0f_66[512];
+
 #if defined __amd64__ || defined _M_X64
 
 /*BEIGE_SSE_JIT, a bit mask of what is compiled (default 7, everything): 1
-  the moves and logic, 2 the arithmetic under MXCSR, 4 the instructions on
-  MMX registers. For measuring and for finding a fault; read at
-  codegen_init()*/
+  the moves, logic, shuffles and 128-bit integers, 2 the arithmetic under
+  MXCSR, 4 the instructions on MMX registers. For measuring and for finding
+  a fault; read at codegen_init()*/
 int codegen_sse_jit = 7;
 
-/*The interpreter's SSE_ENTER (x86_ops_sse.h): no SSE, CR0.EM or CR4.OSFXSR
-  clear is #UD; CR0.TS is #NM. 1 when it raised one.*/
+#    define FEAT_SSE  1
+#    define FEAT_SSE2 2
+
+static int
+sse_feat(int feat)
+{
+    return cpu_has_feature((feat == FEAT_SSE2) ? CPU_FEATURE_SSE2 : CPU_FEATURE_SSE);
+}
+
+/*The interpreter's SSE_ENTER / SSE2_ENTER (x86_ops_sse.h, x86_ops_sse2.h):
+  CR0.EM or CR4.OSFXSR clear is #UD; CR0.TS is #NM (the feature itself was
+  checked when the instruction was compiled). 1 when it raised one.*/
 int
 codegen_sse_enter(void)
 {
@@ -113,6 +131,14 @@ sse_read_imm8(uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
     return cpu_state.abrt ? -1 : v;
 }
 
+/*An instruction with an imm8 ends past it: its byte is part of the block*/
+static uint32_t
+sse_end_imm8(codeblock_t *block, uint32_t op_pc)
+{
+    codegen_mark_code_present(block, cs + op_pc + 1, 1);
+    return op_pc + 2;
+}
+
 /*SSE_ALIGN16: a 128-bit operand off a 16-byte boundary is #GP(0), also in
   the stack segment, before the limit check*/
 static void
@@ -124,320 +150,814 @@ sse_check_align16(ir_data_t *ir, x86seg *target_seg)
     uop_CMP_JNBE(ir, IREG_temp0, IREG_temp1, codegen_gpf_rout);
 }
 
-/*SSE_GET128 into dest_reg (a 128-bit IR register) for a memory operand*/
-static void
-sse_load128(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t *op_pc, int align, int dest_reg)
+/*The memory operand's address and its checks: read (SEG_CHECK_READ) or
+  write (SEG_CHECK_WRITE), the alignment of a 128-bit one, then the limit
+  for size bytes*/
+static x86seg *
+sse_mem(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t *op_pc, int write, int align, int size)
 {
     x86seg *target_seg;
 
     uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
     target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, op_pc, op_32, 0);
-    codegen_check_seg_read(block, ir, target_seg);
+    if (write)
+        codegen_check_seg_write(block, ir, target_seg);
+    else
+        codegen_check_seg_read(block, ir, target_seg);
     if (align)
         sse_check_align16(ir, target_seg);
-    CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, 15);
-    uop_MEM_LOAD_REG(ir, dest_reg, ireg_seg_base(target_seg), IREG_eaaddr);
+    CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, size - 1);
+    return target_seg;
 }
 
-/*MOVUPS xmm, xmm/m128 (0F 10) and MOVAPS (0F 28): sse_mov_load*/
+/*SSE_GET128: an XMM register, or 128 bits of memory into IREG_temp0_DQ*/
+static int
+sse_src128(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t *op_pc, int align)
+{
+    x86seg *seg;
+
+    if ((fetchdat & 0xc0) == 0xc0)
+        return IREG_XMM(fetchdat & 7);
+    seg = sse_mem(block, ir, fetchdat, op_32, op_pc, 0, align, 16);
+    uop_MEM_LOAD_REG(ir, IREG_temp0_DQ, ireg_seg_base(seg), IREG_eaaddr);
+    return IREG_temp0_DQ;
+}
+
+/*SSE2_GET64X: an XMM register (its low quadword is what is used), or 64
+  bits of memory into IREG_temp0_Q (a host XMM register's low quadword)*/
+static int
+sse_src64(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t *op_pc)
+{
+    x86seg *seg;
+
+    if ((fetchdat & 0xc0) == 0xc0)
+        return IREG_XMM(fetchdat & 7);
+    seg = sse_mem(block, ir, fetchdat, op_32, op_pc, 0, 0, 8);
+    uop_MEM_LOAD_REG(ir, IREG_temp0_Q, ireg_seg_base(seg), IREG_eaaddr);
+    return IREG_temp0_Q;
+}
+
+/*SSE_GET32: an XMM register (its low doubleword), or 32 bits of memory
+  zero-extended into IREG_temp0_DQ*/
+static int
+sse_src32(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t *op_pc)
+{
+    x86seg *seg;
+
+    if ((fetchdat & 0xc0) == 0xc0)
+        return IREG_XMM(fetchdat & 7);
+    seg = sse_mem(block, ir, fetchdat, op_32, op_pc, 0, 0, 4);
+    uop_MEM_LOAD_REG(ir, IREG_temp0, ireg_seg_base(seg), IREG_eaaddr);
+    uop_SSE_INT(ir, IREG_temp0_DQ, IREG_temp0, IREG_temp0, SSE_INT_IMM(0x6e, 0x66, SSE_INT_UN, 0));
+    return IREG_temp0_DQ;
+}
+
+/*MMX_GETSRC: an MMX register, or an m64 (no alignment) into IREG_temp0_Q*/
+static int
+sse_mmx_src(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t *op_pc)
+{
+    x86seg *seg;
+
+    if ((fetchdat & 0xc0) == 0xc0)
+        return IREG_MM(fetchdat & 7);
+    seg = sse_mem(block, ir, fetchdat, op_32, op_pc, 0, 0, 8);
+    uop_MEM_LOAD_REG(ir, IREG_temp0_Q, ireg_seg_base(seg), IREG_eaaddr);
+    return IREG_temp0_Q;
+}
+
+/* ---------------------------------------------------------------- moves */
+
+/*MOVUPS/MOVAPS/MOVUPD/MOVAPD/MOVDQU/MOVDQA xmm, xmm/m128 (0F 10 28, 66 0F
+  10 28 6F, F3 0F 6F): sse_mov_load*/
 static uint32_t
-rop_sse_mov_load(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int align)
+rop_mov_load(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int feat, int align)
 {
     int dest_reg = (fetchdat >> 3) & 7;
 
-    if (!cpu_has_feature(CPU_FEATURE_SSE) || !(codegen_sse_jit & 1))
+    if (!sse_feat(feat) || !(codegen_sse_jit & 1))
         return 0;
 
     sse_enter(ir);
     codegen_mark_code_present(block, cs + op_pc, 1);
     if ((fetchdat & 0xc0) == 0xc0) {
-        int src_reg = fetchdat & 7;
-
-        if (src_reg != dest_reg)
-            uop_MOV(ir, IREG_XMM(dest_reg), IREG_XMM(src_reg));
-    } else
-        sse_load128(block, ir, fetchdat, op_32, &op_pc, align, IREG_XMM(dest_reg));
-
-    return op_pc + 1;
-}
-
-/*MOVUPS xmm/m128, xmm (0F 11) and MOVAPS (0F 29): sse_mov_store*/
-static uint32_t
-rop_sse_mov_store(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int align)
-{
-    int src_reg = (fetchdat >> 3) & 7;
-
-    if (!cpu_has_feature(CPU_FEATURE_SSE) || !(codegen_sse_jit & 1))
-        return 0;
-
-    sse_enter(ir);
-    codegen_mark_code_present(block, cs + op_pc, 1);
-    if ((fetchdat & 0xc0) == 0xc0) {
-        int dest_reg = fetchdat & 7;
-
-        if (src_reg != dest_reg)
-            uop_MOV(ir, IREG_XMM(dest_reg), IREG_XMM(src_reg));
+        if ((fetchdat & 7) != dest_reg)
+            uop_MOV(ir, IREG_XMM(dest_reg), IREG_XMM(fetchdat & 7));
     } else {
-        x86seg *target_seg;
+        x86seg *seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 0, align, 16);
 
-        uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
-        target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);
-        codegen_check_seg_write(block, ir, target_seg);
-        if (align)
-            sse_check_align16(ir, target_seg);
-        CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, 15);
-        uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_XMM(src_reg));
+        uop_MEM_LOAD_REG(ir, IREG_XMM(dest_reg), ireg_seg_base(seg), IREG_eaaddr);
     }
 
     return op_pc + 1;
 }
 
-uint32_t
-ropMOVUPS_x_xm(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+/*MOVUPS/MOVAPS/MOVNTPS and their 66/F3 kin xmm/m128, xmm (0F 11 29 2B, 66 0F
+  11 29 2B 7F E7, F3 0F 7F): sse_mov_store; the non-temporal ones memory
+  only (the register form's #UD is the handler's)*/
+static uint32_t
+rop_mov_store(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int feat, int align, int mem_only)
 {
-    return rop_sse_mov_load(block, ir, fetchdat, op_32, op_pc, 0);
-}
-uint32_t
-ropMOVAPS_x_xm(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
-{
-    return rop_sse_mov_load(block, ir, fetchdat, op_32, op_pc, 1);
-}
-uint32_t
-ropMOVUPS_xm_x(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
-{
-    return rop_sse_mov_store(block, ir, fetchdat, op_32, op_pc, 0);
-}
-uint32_t
-ropMOVAPS_xm_x(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
-{
-    return rop_sse_mov_store(block, ir, fetchdat, op_32, op_pc, 1);
+    int src_reg = (fetchdat >> 3) & 7;
+
+    if (!sse_feat(feat) || !(codegen_sse_jit & 1) || (mem_only && ((fetchdat & 0xc0) == 0xc0)))
+        return 0;
+
+    sse_enter(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    if ((fetchdat & 0xc0) == 0xc0) {
+        if ((fetchdat & 7) != src_reg)
+            uop_MOV(ir, IREG_XMM(fetchdat & 7), IREG_XMM(src_reg));
+    } else {
+        x86seg *seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 1, align, 16);
+
+        uop_MEM_STORE_REG(ir, ireg_seg_base(seg), IREG_eaaddr, IREG_XMM(src_reg));
+    }
+
+    return op_pc + 1;
 }
 
-/*ANDPS (0F 54), ANDNPS (55), ORPS (56), XORPS (57): sse_logic, exact*/
+#    define ROP_MOV(name, kind, feat, align, mem_only)                                                                       \
+        static uint32_t name(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32,     \
+                             uint32_t op_pc)                                                                                     \
+        {                                                                                                                       \
+            return (kind) ? rop_mov_store(block, ir, fetchdat, op_32, op_pc, feat, align, mem_only)                             \
+                          : rop_mov_load(block, ir, fetchdat, op_32, op_pc, feat, align);                                       \
+        }
+ROP_MOV(ropMOVUPS_load, 0, FEAT_SSE, 0, 0)
+ROP_MOV(ropMOVAPS_load, 0, FEAT_SSE, 1, 0)
+ROP_MOV(ropMOVUPS_store, 1, FEAT_SSE, 0, 0)
+ROP_MOV(ropMOVAPS_store, 1, FEAT_SSE, 1, 0)
+ROP_MOV(ropMOVNTPS, 1, FEAT_SSE, 1, 1)
+ROP_MOV(ropMOVUPD_load, 0, FEAT_SSE2, 0, 0)
+ROP_MOV(ropMOVAPD_load, 0, FEAT_SSE2, 1, 0)
+ROP_MOV(ropMOVUPD_store, 1, FEAT_SSE2, 0, 0)
+ROP_MOV(ropMOVAPD_store, 1, FEAT_SSE2, 1, 0)
+ROP_MOV(ropMOVNTPD, 1, FEAT_SSE2, 1, 1)
+
+/*MOVSS (F3 0F 10, 11) and MOVSD (F2 0F 10, 11): between registers the low
+  element moves (MOVSS/MOVSD xmm, xmm merge it); from memory the rest is
+  cleared; to memory the low element is stored*/
 static uint32_t
-rop_sse_logic(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int kind)
+rop_movs(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int dbl, int store)
 {
-    int dest_reg = (fetchdat >> 3) & 7;
+    const int prefix = dbl ? 0xf2 : 0xf3;
+    int       reg    = (fetchdat >> 3) & 7;
+
+    if (!sse_feat(dbl ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & 1))
+        return 0;
+
+    sse_enter(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    if ((fetchdat & 0xc0) == 0xc0) {
+        const int rm = fetchdat & 7;
+
+        if (store)
+            uop_SSE_INT(ir, IREG_XMM(rm), IREG_XMM(rm), IREG_XMM(reg), SSE_INT_IMM(0x10, prefix, SSE_INT_BIN, 0));
+        else
+            uop_SSE_INT(ir, IREG_XMM(reg), IREG_XMM(reg), IREG_XMM(rm), SSE_INT_IMM(0x10, prefix, SSE_INT_BIN, 0));
+    } else if (store) {
+        x86seg *seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 1, 0, dbl ? 8 : 4);
+
+        if (dbl) {
+            uop_SSE_INT(ir, IREG_temp0_Q, IREG_XMM(reg), IREG_XMM(reg), SSE_INT_IMM(0x7e, 0xf3, SSE_INT_UN, 0));
+            uop_MEM_STORE_REG(ir, ireg_seg_base(seg), IREG_eaaddr, IREG_temp0_Q);
+        } else {
+            uop_SSE_INT(ir, IREG_temp0, IREG_XMM(reg), IREG_XMM(reg), SSE_INT_IMM(0x7e, 0x66, SSE_INT_MOVD, 0));
+            uop_MEM_STORE_REG(ir, ireg_seg_base(seg), IREG_eaaddr, IREG_temp0);
+        }
+    } else {
+        int src = dbl ? sse_src64(block, ir, fetchdat, op_32, &op_pc) : sse_src32(block, ir, fetchdat, op_32, &op_pc);
+
+        /*MOVQ xmm, xmm (F3 0F 7E) clears the high quadword; the 32-bit load
+          came in zero-extended already*/
+        if (dbl)
+            uop_SSE_INT(ir, IREG_XMM(reg), IREG_XMM(reg), src, SSE_INT_IMM(0x7e, 0xf3, SSE_INT_UN, 0));
+        else
+            uop_MOV(ir, IREG_XMM(reg), src);
+    }
+
+    return op_pc + 1;
+}
+
+static uint32_t
+ropMOVSS_load(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_movs(block, ir, fetchdat, op_32, op_pc, 0, 0);
+}
+static uint32_t
+ropMOVSS_store(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_movs(block, ir, fetchdat, op_32, op_pc, 0, 1);
+}
+static uint32_t
+ropMOVSD_load(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_movs(block, ir, fetchdat, op_32, op_pc, 1, 0);
+}
+static uint32_t
+ropMOVSD_store(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_movs(block, ir, fetchdat, op_32, op_pc, 1, 1);
+}
+
+/*MOVQ xmm, xmm/m64 (F3 0F 7E): the high quadword cleared either way*/
+static uint32_t
+ropMOVQ_x_xm(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    int reg = (fetchdat >> 3) & 7;
     int src;
 
-    if (!cpu_has_feature(CPU_FEATURE_SSE) || !(codegen_sse_jit & 1))
+    if (!sse_feat(FEAT_SSE2) || !(codegen_sse_jit & 1))
+        return 0;
+
+    sse_enter(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    src = sse_src64(block, ir, fetchdat, op_32, &op_pc);
+    uop_SSE_INT(ir, IREG_XMM(reg), IREG_XMM(reg), src, SSE_INT_IMM(0x7e, 0xf3, SSE_INT_UN, 0));
+
+    return op_pc + 1;
+}
+
+/*MOVQ xmm/m64, xmm (66 0F D6): a register destination's high quadword is
+  cleared*/
+static uint32_t
+ropMOVQ_xm_x(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    int reg = (fetchdat >> 3) & 7;
+
+    if (!sse_feat(FEAT_SSE2) || !(codegen_sse_jit & 1))
         return 0;
 
     sse_enter(ir);
     codegen_mark_code_present(block, cs + op_pc, 1);
     if ((fetchdat & 0xc0) == 0xc0)
-        src = IREG_XMM(fetchdat & 7);
+        uop_SSE_INT(ir, IREG_XMM(fetchdat & 7), IREG_XMM(fetchdat & 7), IREG_XMM(reg), SSE_INT_IMM(0x7e, 0xf3, SSE_INT_UN, 0));
     else {
-        sse_load128(block, ir, fetchdat, op_32, &op_pc, 1, IREG_temp0_DQ);
-        src = IREG_temp0_DQ;
-    }
-    switch (kind) {
-        case 0:
-            uop_AND(ir, IREG_XMM(dest_reg), IREG_XMM(dest_reg), src);
-            break;
-        case 1:
-            uop_ANDN(ir, IREG_XMM(dest_reg), IREG_XMM(dest_reg), src);
-            break;
-        case 2:
-            uop_OR(ir, IREG_XMM(dest_reg), IREG_XMM(dest_reg), src);
-            break;
-        default:
-            uop_XOR(ir, IREG_XMM(dest_reg), IREG_XMM(dest_reg), src);
-            break;
+        x86seg *seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 1, 0, 8);
+
+        uop_SSE_INT(ir, IREG_temp0_Q, IREG_XMM(reg), IREG_XMM(reg), SSE_INT_IMM(0x7e, 0xf3, SSE_INT_UN, 0));
+        uop_MEM_STORE_REG(ir, ireg_seg_base(seg), IREG_eaaddr, IREG_temp0_Q);
     }
 
     return op_pc + 1;
 }
 
-uint32_t
-ropANDPS(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+/*MOVD xmm, r/m32 (66 0F 6E): zero-extended to 128 bits*/
+static uint32_t
+ropMOVD_x_rm(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
-    return rop_sse_logic(block, ir, fetchdat, op_32, op_pc, 0);
-}
-uint32_t
-ropANDNPS(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
-{
-    return rop_sse_logic(block, ir, fetchdat, op_32, op_pc, 1);
-}
-uint32_t
-ropORPS(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
-{
-    return rop_sse_logic(block, ir, fetchdat, op_32, op_pc, 2);
-}
-uint32_t
-ropXORPS(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
-{
-    return rop_sse_logic(block, ir, fetchdat, op_32, op_pc, 3);
+    int reg = (fetchdat >> 3) & 7;
+    int src;
+
+    if (!sse_feat(FEAT_SSE2) || !(codegen_sse_jit & 1))
+        return 0;
+
+    sse_enter(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    if ((fetchdat & 0xc0) == 0xc0)
+        src = IREG_32(fetchdat & 7);
+    else {
+        x86seg *seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 0, 0, 4);
+
+        uop_MEM_LOAD_REG(ir, IREG_temp0, ireg_seg_base(seg), IREG_eaaddr);
+        src = IREG_temp0;
+    }
+    uop_SSE_INT(ir, IREG_XMM(reg), IREG_XMM(reg), src, SSE_INT_IMM(0x6e, 0x66, SSE_INT_UN, 0));
+
+    return op_pc + 1;
 }
 
-/*Packed single arithmetic: SQRTPS (0F 51), ADDPS (58), MULPS (59), SUBPS
-  (5C), MINPS (5D), DIVPS (5E), MAXPS (5F), CMPPS (C2, register form): the
-  interpreter's sse_arith/sse_cmp with the host's instruction (UOP_SSE_MATH).
-  Built only while every MXCSR exception is masked; otherwise, and for
-  RCPPS/RSQRTPS (Beige's approximations are not the host's), the handler*/
+/*MOVD r/m32, xmm (66 0F 7E)*/
 static uint32_t
-rop_sse_math(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+ropMOVD_rm_x(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    int reg = (fetchdat >> 3) & 7;
+
+    if (!sse_feat(FEAT_SSE2) || !(codegen_sse_jit & 1))
+        return 0;
+
+    sse_enter(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    if ((fetchdat & 0xc0) == 0xc0)
+        uop_SSE_INT(ir, IREG_32(fetchdat & 7), IREG_32(fetchdat & 7), IREG_XMM(reg), SSE_INT_IMM(0x7e, 0x66, SSE_INT_MOVD, 0));
+    else {
+        x86seg *seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 1, 0, 4);
+
+        uop_SSE_INT(ir, IREG_temp0, IREG_XMM(reg), IREG_XMM(reg), SSE_INT_IMM(0x7e, 0x66, SSE_INT_MOVD, 0));
+        uop_MEM_STORE_REG(ir, ireg_seg_base(seg), IREG_eaaddr, IREG_temp0);
+    }
+
+    return op_pc + 1;
+}
+
+/*0F 12 MOVLPS xmm, m64 / MOVHLPS xmm, xmm and 0F 16 MOVHPS xmm, m64 /
+  MOVLHPS xmm, xmm; 66 0F 12 MOVLPD and 66 0F 16 MOVHPD, memory only. The
+  register forms are the host's MOVHLPS/MOVLHPS; a load is MOVSD xmm, xmm
+  (the low quadword) or MOVLHPS (the high one) from the loaded quadword*/
+static uint32_t
+rop_movlh_load(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int high, int dbl)
+{
+    int reg = (fetchdat >> 3) & 7;
+
+    if (!sse_feat(dbl ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & 1) || (dbl && ((fetchdat & 0xc0) == 0xc0)))
+        return 0;
+
+    sse_enter(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    if ((fetchdat & 0xc0) == 0xc0)
+        uop_SSE_INT(ir, IREG_XMM(reg), IREG_XMM(reg), IREG_XMM(fetchdat & 7), SSE_INT_IMM(high ? 0x16 : 0x12, 0, SSE_INT_BIN, 0));
+    else {
+        int src = sse_src64(block, ir, fetchdat, op_32, &op_pc);
+
+        if (high)
+            uop_SSE_INT(ir, IREG_XMM(reg), IREG_XMM(reg), src, SSE_INT_IMM(0x16, 0, SSE_INT_BIN, 0));
+        else
+            uop_SSE_INT(ir, IREG_XMM(reg), IREG_XMM(reg), src, SSE_INT_IMM(0x10, 0xf2, SSE_INT_BIN, 0));
+    }
+
+    return op_pc + 1;
+}
+
+/*0F 13 MOVLPS / 0F 17 MOVHPS m64, xmm and their 66 MOVLPD/MOVHPD: memory
+  only. The high quadword comes down through PSHUFD EEh*/
+static uint32_t
+rop_movlh_store(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int high, int dbl)
+{
+    int     reg = (fetchdat >> 3) & 7;
+    x86seg *seg;
+
+    if (!sse_feat(dbl ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & 1) || ((fetchdat & 0xc0) == 0xc0))
+        return 0;
+
+    sse_enter(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 1, 0, 8);
+    if (high)
+        uop_SSE_INT(ir, IREG_temp0_Q, IREG_XMM(reg), IREG_XMM(reg), SSE_INT_IMM(0x70, 0x66, SSE_INT_UN, 0xee) | SSE_INT_IB);
+    else
+        uop_SSE_INT(ir, IREG_temp0_Q, IREG_XMM(reg), IREG_XMM(reg), SSE_INT_IMM(0x7e, 0xf3, SSE_INT_UN, 0));
+    uop_MEM_STORE_REG(ir, ireg_seg_base(seg), IREG_eaaddr, IREG_temp0_Q);
+
+    return op_pc + 1;
+}
+
+#    define ROP_MOVLH(name, store, high, dbl)                                                                              \
+        static uint32_t name(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32,   \
+                             uint32_t op_pc)                                                                                   \
+        {                                                                                                                     \
+            return (store) ? rop_movlh_store(block, ir, fetchdat, op_32, op_pc, high, dbl)                                    \
+                           : rop_movlh_load(block, ir, fetchdat, op_32, op_pc, high, dbl);                                    \
+        }
+ROP_MOVLH(ropMOVLPS_load, 0, 0, 0)
+ROP_MOVLH(ropMOVHPS_load, 0, 1, 0)
+ROP_MOVLH(ropMOVLPS_store, 1, 0, 0)
+ROP_MOVLH(ropMOVHPS_store, 1, 1, 0)
+ROP_MOVLH(ropMOVLPD_load, 0, 0, 1)
+ROP_MOVLH(ropMOVHPD_load, 0, 1, 1)
+ROP_MOVLH(ropMOVLPD_store, 1, 0, 1)
+ROP_MOVLH(ropMOVHPD_store, 1, 1, 1)
+
+/* ---------------------------------------------------------------- exact operations on XMM registers */
+
+/*xmm, xmm/m128 [, imm8] with the host's instruction of the same encoding:
+  the logic (ANDPS..XORPS, their PD and P kin), UNPCKL/H PS/PD, SHUFPS/PD and
+  SSE2's 128-bit integers, shifts by xmm/m128 included (the memory operand
+  aligned)*/
+static uint32_t
+rop_bin(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int prefix, int feat, int ib)
 {
     int      dest_reg = (fetchdat >> 3) & 7;
     int      src;
-    uint32_t imm = opcode;
+    int      v = 0;
+    uint32_t imm;
 
-    if (!cpu_has_feature(CPU_FEATURE_SSE) || !(codegen_sse_jit & 2) || ((cpu_sse.mxcsr & 0x1f80) != 0x1f80))
+    if (!sse_feat(feat) || !(codegen_sse_jit & 1))
+        return 0;
+    if (ib) {
+        v = sse_read_imm8(fetchdat, op_32, op_pc);
+        if (v < 0)
+            return 0;
+    }
+
+    sse_enter(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    src = sse_src128(block, ir, fetchdat, op_32, &op_pc, 1);
+    imm = SSE_INT_IMM(opcode, prefix, SSE_INT_BIN, v) | (ib ? SSE_INT_IB : 0);
+    uop_SSE_INT(ir, IREG_XMM(dest_reg), IREG_XMM(dest_reg), src, imm);
+
+    return ib ? sse_end_imm8(block, op_pc) : (op_pc + 1);
+}
+
+static uint32_t
+ropSSE_BIN(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_bin(block, ir, opcode, fetchdat, op_32, op_pc, 0, FEAT_SSE, opcode == 0xc6);
+}
+static uint32_t
+ropSSE2_BIN(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_bin(block, ir, opcode, fetchdat, op_32, op_pc, 0x66, FEAT_SSE2, opcode == 0xc6);
+}
+
+/*PSHUFD (66 0F 70), PSHUFHW (F3 0F 70), PSHUFLW (F2 0F 70) xmm, xmm/m128,
+  imm8: the destination written whole*/
+static uint32_t
+rop_pshuf(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int prefix)
+{
+    int dest_reg = (fetchdat >> 3) & 7;
+    int src;
+    int v;
+
+    if (!sse_feat(FEAT_SSE2) || !(codegen_sse_jit & 1))
+        return 0;
+    v = sse_read_imm8(fetchdat, op_32, op_pc);
+    if (v < 0)
+        return 0;
+
+    sse_enter(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    src = sse_src128(block, ir, fetchdat, op_32, &op_pc, 1);
+    uop_SSE_INT(ir, IREG_XMM(dest_reg), IREG_XMM(dest_reg), src, SSE_INT_IMM(0x70, prefix, SSE_INT_UN, v) | SSE_INT_IB);
+
+    return sse_end_imm8(block, op_pc);
+}
+static uint32_t
+ropPSHUFD(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_pshuf(block, ir, fetchdat, op_32, op_pc, 0x66);
+}
+static uint32_t
+ropPSHUFHW(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_pshuf(block, ir, fetchdat, op_32, op_pc, 0xf3);
+}
+static uint32_t
+ropPSHUFLW(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_pshuf(block, ir, fetchdat, op_32, op_pc, 0xf2);
+}
+
+/*66 0F 71/72/73 /r ib: a register operand only; 71 and 72 take /2 (SRL), /4
+  (SRA), /6 (SLL), 73 /2 PSRLQ, /3 PSRLDQ, /6 PSLLQ, /7 PSLLDQ. The rest, and
+  any memory form, is the handler's #UD (before its SSE2_ENTER)*/
+static uint32_t
+ropPSxx_x_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    static const uint8_t valid[3] = { 0x54, 0x54, 0xcc }; /*bits /0-/7*/
+    const int            sub      = (fetchdat >> 3) & 7;
+    const int            rm       = fetchdat & 7;
+    int                  v;
+
+    if (!sse_feat(FEAT_SSE2) || !(codegen_sse_jit & 1) || ((fetchdat & 0xc0) != 0xc0) || !(valid[opcode - 0x71] & (1 << sub)))
+        return 0;
+    v = sse_read_imm8(fetchdat, op_32, op_pc);
+    if (v < 0)
+        return 0;
+
+    sse_enter(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    uop_SSE_INT(ir, IREG_XMM(rm), IREG_XMM(rm), IREG_XMM(rm), SSE_INT_IMM(opcode, 0x66, SSE_INT_SHIMM, v) | SSE_INT_IB | SSE_INT_SUB(sub));
+
+    return sse_end_imm8(block, op_pc);
+}
+
+/*MOVMSKPS (0F 50), MOVMSKPD (66 0F 50), PMOVMSKB (66 0F D7) r32, xmm: a
+  register only (the memory form's #UD is the handler's, after its entry)*/
+static uint32_t
+rop_movmsk(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_pc, int prefix, int feat)
+{
+    if (!sse_feat(feat) || !(codegen_sse_jit & 1) || ((fetchdat & 0xc0) != 0xc0))
+        return 0;
+
+    sse_enter(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    uop_SSE_INT(ir, IREG_32((fetchdat >> 3) & 7), IREG_32((fetchdat >> 3) & 7), IREG_XMM(fetchdat & 7), SSE_INT_IMM(opcode, prefix, SSE_INT_TOGPR, 0));
+
+    return op_pc + 1;
+}
+static uint32_t
+ropMOVMSKPS(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
+{
+    return rop_movmsk(block, ir, opcode, fetchdat, op_pc, 0, FEAT_SSE);
+}
+static uint32_t
+ropMOVMSK_66(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
+{
+    return rop_movmsk(block, ir, opcode, fetchdat, op_pc, 0x66, FEAT_SSE2);
+}
+
+/*PINSRW xmm, r32/m16, imm8 (66 0F C4) and mm (0F C4); PEXTRW r32, xmm/mm,
+  imm8 (66 0F C5 / 0F C5, a register only). The MMX ones take MMX's rules
+  and a word index of imm & 3*/
+static uint32_t
+rop_pinsrw(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int xmm)
+{
+    int dest_reg = (fetchdat >> 3) & 7;
+    int src;
+    int v;
+
+    if (!sse_feat(xmm ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & (xmm ? 1 : 4)))
+        return 0;
+    v = sse_read_imm8(fetchdat, op_32, op_pc);
+    if (v < 0)
+        return 0;
+
+    if (xmm)
+        sse_enter(ir);
+    else
+        uop_MMX_ENTER(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    if ((fetchdat & 0xc0) == 0xc0)
+        src = IREG_32(fetchdat & 7);
+    else {
+        x86seg *seg = sse_mem(block, ir, fetchdat, op_32, &op_pc, 0, 0, 2);
+
+        uop_MEM_LOAD_REG(ir, IREG_temp0_W, ireg_seg_base(seg), IREG_eaaddr);
+        uop_MOVZX(ir, IREG_temp0, IREG_temp0_W);
+        src = IREG_temp0;
+    }
+    if (xmm)
+        uop_SSE_INT(ir, IREG_XMM(dest_reg), IREG_XMM(dest_reg), src, SSE_INT_IMM(0xc4, 0x66, SSE_INT_INS, v & 7) | SSE_INT_IB);
+    else
+        uop_SSE_INT(ir, IREG_MM(dest_reg), IREG_MM(dest_reg), src, SSE_INT_IMM(0xc4, 0x66, SSE_INT_INS, v & 3) | SSE_INT_IB);
+
+    return sse_end_imm8(block, op_pc);
+}
+static uint32_t
+ropPINSRW(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_pinsrw(block, ir, fetchdat, op_32, op_pc, 0);
+}
+static uint32_t
+ropPINSRW_x(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_pinsrw(block, ir, fetchdat, op_32, op_pc, 1);
+}
+
+static uint32_t
+rop_pextrw(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int xmm)
+{
+    const int dest = IREG_32((fetchdat >> 3) & 7);
+    int       v;
+
+    if (!sse_feat(xmm ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & (xmm ? 1 : 4)) || ((fetchdat & 0xc0) != 0xc0))
+        return 0;
+    v = sse_read_imm8(fetchdat, op_32, op_pc);
+    if (v < 0)
+        return 0;
+
+    if (xmm)
+        sse_enter(ir);
+    else
+        uop_MMX_ENTER(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    uop_SSE_INT(ir, dest, dest, xmm ? IREG_XMM(fetchdat & 7) : IREG_MM(fetchdat & 7),
+                SSE_INT_IMM(0xc5, 0x66, SSE_INT_TOGPR, v & (xmm ? 7 : 3)) | SSE_INT_IB);
+
+    return sse_end_imm8(block, op_pc);
+}
+static uint32_t
+ropPEXTRW(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_pextrw(block, ir, fetchdat, op_32, op_pc, 0);
+}
+static uint32_t
+ropPEXTRW_x(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return rop_pextrw(block, ir, fetchdat, op_32, op_pc, 1);
+}
+
+/* ---------------------------------------------------------------- on MMX registers */
+
+/*SSE's MMX-register instructions (MMX's rules: SSE_MMX_ENTER is SSE present,
+  then MMX_ENTER, which uop_MMX_ENTER is): PMINUB (0F DA), PMAXUB (DE),
+  PAVGB (E0), PAVGW (E3), PMULHUW (E4), PMINSW (EA), PMAXSW (EE), PSADBW
+  (F6); and SSE2's PADDQ (D4), PSUBQ (FB), PMULUDQ (F4) mm. Each the host's
+  66 0F form on the low 64 bits (the high ones are ignored)*/
+static uint32_t
+ropSSE_MMX_OP(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    const int feat     = ((opcode == 0xd4) || (opcode == 0xfb) || (opcode == 0xf4)) ? FEAT_SSE2 : FEAT_SSE;
+    int       dest_reg = (fetchdat >> 3) & 7;
+    int       src;
+
+    if (!sse_feat(feat) || !(codegen_sse_jit & 4))
+        return 0;
+
+    uop_MMX_ENTER(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    src = sse_mmx_src(block, ir, fetchdat, op_32, &op_pc);
+    uop_SSE_INT(ir, IREG_MM(dest_reg), IREG_MM(dest_reg), src, SSE_INT_IMM(opcode, 0x66, SSE_INT_BIN, 0));
+
+    return op_pc + 1;
+}
+
+/*PSHUFW mm, mm/m64, imm8 (0F 70): the host's PSHUFLW on the low four words*/
+static uint32_t
+ropPSHUFW(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    int dest_reg = (fetchdat >> 3) & 7;
+    int src;
+    int v;
+
+    if (!sse_feat(FEAT_SSE) || !(codegen_sse_jit & 4))
+        return 0;
+    v = sse_read_imm8(fetchdat, op_32, op_pc);
+    if (v < 0)
+        return 0;
+
+    uop_MMX_ENTER(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    src = sse_mmx_src(block, ir, fetchdat, op_32, &op_pc);
+    uop_SSE_INT(ir, IREG_MM(dest_reg), IREG_MM(dest_reg), src, SSE_INT_IMM(0x70, 0xf2, SSE_INT_UN, v) | SSE_INT_IB);
+
+    return sse_end_imm8(block, op_pc);
+}
+
+/*PMOVMSKB r32, mm (0F D7): a register only; the low eight bytes' signs*/
+static uint32_t
+ropPMOVMSKB(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
+{
+    if (!sse_feat(FEAT_SSE) || !(codegen_sse_jit & 4) || ((fetchdat & 0xc0) != 0xc0))
+        return 0;
+
+    uop_MMX_ENTER(ir);
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    uop_SSE_INT(ir, IREG_32((fetchdat >> 3) & 7), IREG_32((fetchdat >> 3) & 7), IREG_MM(fetchdat & 7),
+                SSE_INT_IMM(0xd7, 0x66, SSE_INT_TOGPR, 0) | SSE_INT_MASK8);
+
+    return op_pc + 1;
+}
+
+/* ---------------------------------------------------------------- arithmetic under MXCSR */
+
+/*Packed and scalar, single and double: SQRT (51), ADD (58), MUL (59), SUB
+  (5C), MIN (5D), DIV (5E), MAX (5F), CMP (C2, the predicate in its imm8):
+  the interpreter's sse_arith/sse_cmp/sse2_arith/sse2_cmp with the host's
+  instruction (UOP_SSE_MATH). The packed memory operand is m128 aligned, the
+  scalar one m32 or m64. Built only while every MXCSR exception is masked;
+  otherwise, and for RCPxS/RSQRTxS (Beige's approximations are not the
+  host's), the handler*/
+static uint32_t
+rop_math(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int prefix)
+{
+    const int feat     = ((prefix == 0x66) || (prefix == 0xf2)) ? FEAT_SSE2 : FEAT_SSE;
+    int       dest_reg = (fetchdat >> 3) & 7;
+    int       src;
+    uint32_t  imm = opcode | (prefix << 16);
+
+    if (!sse_feat(feat) || !(codegen_sse_jit & 2) || ((cpu_sse.mxcsr & 0x1f80) != 0x1f80))
         return 0;
     if (opcode == 0xc2) {
-        const int ib = sse_read_imm8(fetchdat, op_32, op_pc);
+        const int v = sse_read_imm8(fetchdat, op_32, op_pc);
 
-        if (ib < 0)
+        if (v < 0)
             return 0;
-        imm |= (ib & 7) << 8;
+        imm |= (v & 7) << 8;
     }
 
     sse_enter(ir);
     codegen_sse_math_class(ir);
     codegen_mark_code_present(block, cs + op_pc, 1);
-    if ((fetchdat & 0xc0) == 0xc0)
-        src = IREG_XMM(fetchdat & 7);
-    else {
-        sse_load128(block, ir, fetchdat, op_32, &op_pc, 1, IREG_temp0_DQ);
-        src = IREG_temp0_DQ;
-    }
+    if (prefix == 0xf3)
+        src = sse_src32(block, ir, fetchdat, op_32, &op_pc);
+    else if (prefix == 0xf2)
+        src = sse_src64(block, ir, fetchdat, op_32, &op_pc);
+    else
+        src = sse_src128(block, ir, fetchdat, op_32, &op_pc, 1);
     uop_SSE_MATH(ir, IREG_XMM(dest_reg), IREG_XMM(dest_reg), src, imm);
-    if (opcode == 0xc2) {
-        codegen_mark_code_present(block, cs + op_pc + 1, 1);
-        return op_pc + 2;
-    }
 
-    return op_pc + 1;
+    return (opcode == 0xc2) ? sse_end_imm8(block, op_pc) : (op_pc + 1);
 }
 
-/*MOVMSKPS r32, xmm (0F 50): a register only (the memory form's #UD is the
-  handler's, after SSE_ENTER)*/
-uint32_t
-ropMOVMSKPS(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
+static uint32_t
+ropMATH_PS(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
-    if (!cpu_has_feature(CPU_FEATURE_SSE) || !(codegen_sse_jit & 1) || ((fetchdat & 0xc0) != 0xc0))
-        return 0;
-
-    sse_enter(ir);
-    codegen_mark_code_present(block, cs + op_pc, 1);
-    uop_SSE_INT(ir, IREG_32((fetchdat >> 3) & 7), IREG_XMM(fetchdat & 7), IREG_XMM(fetchdat & 7), 0x50);
-
-    return op_pc + 1;
+    return rop_math(block, ir, opcode, fetchdat, op_32, op_pc, 0);
 }
-
-/*SSE's new MMX instructions (MMX's rules: SSE_MMX_ENTER is SSE present, then
-  MMX_ENTER, which uop_MMX_ENTER is). The source is an MMX register or an
-  m64 (no alignment), as MMX_GETSRC*/
-static int
-sse_mmx_src(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t *op_pc)
+static uint32_t
+ropMATH_PD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
-    x86seg *target_seg;
-
-    if ((fetchdat & 0xc0) == 0xc0)
-        return IREG_MM(fetchdat & 7);
-    uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
-    target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, op_pc, op_32, 0);
-    codegen_check_seg_read(block, ir, target_seg);
-    CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, 7);
-    uop_MEM_LOAD_REG(ir, IREG_temp0_Q, ireg_seg_base(target_seg), IREG_eaaddr);
-    return IREG_temp0_Q;
+    return rop_math(block, ir, opcode, fetchdat, op_32, op_pc, 0x66);
 }
-
-/*PMINUB (0F DA), PMAXUB (DE), PAVGB (E0), PAVGW (E3), PMULHUW (E4), PMINSW
-  (EA), PMAXSW (EE), PSADBW (F6): sse_mmx_op*/
-uint32_t
-ropSSE_MMX_OP(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+static uint32_t
+ropMATH_SS(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
-    int dest_reg = (fetchdat >> 3) & 7;
-    int src;
-
-    if (!cpu_has_feature(CPU_FEATURE_SSE) || !(codegen_sse_jit & 4))
-        return 0;
-
-    uop_MMX_ENTER(ir);
-    codegen_mark_code_present(block, cs + op_pc, 1);
-    src = sse_mmx_src(block, ir, fetchdat, op_32, &op_pc);
-    uop_SSE_INT(ir, IREG_MM(dest_reg), IREG_MM(dest_reg), src, opcode);
-
-    return op_pc + 1;
+    return rop_math(block, ir, opcode, fetchdat, op_32, op_pc, 0xf3);
 }
-
-/*PSHUFW mm, mm/m64, imm8 (0F 70)*/
-uint32_t
-ropPSHUFW(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+static uint32_t
+ropMATH_SD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
-    int dest_reg = (fetchdat >> 3) & 7;
-    int src;
-    int ib;
-
-    if (!cpu_has_feature(CPU_FEATURE_SSE) || !(codegen_sse_jit & 4))
-        return 0;
-    ib = sse_read_imm8(fetchdat, op_32, op_pc);
-    if (ib < 0)
-        return 0;
-
-    uop_MMX_ENTER(ir);
-    codegen_mark_code_present(block, cs + op_pc, 1);
-    src = sse_mmx_src(block, ir, fetchdat, op_32, &op_pc);
-    uop_SSE_INT(ir, IREG_MM(dest_reg), IREG_MM(dest_reg), src, 0x70 | (ib << 8));
-    codegen_mark_code_present(block, cs + op_pc + 1, 1);
-
-    return op_pc + 2;
+    return rop_math(block, ir, opcode, fetchdat, op_32, op_pc, 0xf2);
 }
 
-/*PINSRW mm, r32/m16, imm8 (0F C4)*/
-uint32_t
-ropPINSRW(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+/* ---------------------------------------------------------------- tables */
+
+static void
+set(RecompOpFn *table, int opcode, RecompOpFn fn)
 {
-    int dest_reg = (fetchdat >> 3) & 7;
-    int src;
-    int ib;
-
-    if (!cpu_has_feature(CPU_FEATURE_SSE) || !(codegen_sse_jit & 4))
-        return 0;
-    ib = sse_read_imm8(fetchdat, op_32, op_pc);
-    if (ib < 0)
-        return 0;
-
-    uop_MMX_ENTER(ir);
-    codegen_mark_code_present(block, cs + op_pc, 1);
-    if ((fetchdat & 0xc0) == 0xc0)
-        src = IREG_32(fetchdat & 7);
-    else {
-        x86seg *target_seg;
-
-        uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
-        target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);
-        codegen_check_seg_read(block, ir, target_seg);
-        CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, 1);
-        uop_MEM_LOAD_REG(ir, IREG_temp0_W, ireg_seg_base(target_seg), IREG_eaaddr);
-        uop_MOVZX(ir, IREG_temp0, IREG_temp0_W);
-        src = IREG_temp0;
-    }
-    uop_SSE_INT(ir, IREG_MM(dest_reg), IREG_MM(dest_reg), src, 0xc4 | (ib << 8));
-    codegen_mark_code_present(block, cs + op_pc + 1, 1);
-
-    return op_pc + 2;
+    /*Both operand sizes: none of these instructions has another form for it*/
+    if (!table[opcode])
+        table[opcode] = fn;
+    if (!table[opcode | 0x100])
+        table[opcode | 0x100] = fn;
 }
 
-/*PMOVMSKB r32, mm (0F D7): a register only*/
-uint32_t
-ropPMOVMSKB(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
+static void
+set_0f(int opcode, RecompOpFn fn, int mmx)
 {
-    if (!cpu_has_feature(CPU_FEATURE_SSE) || !(codegen_sse_jit & 4) || ((fetchdat & 0xc0) != 0xc0))
-        return 0;
-
-    uop_MMX_ENTER(ir);
-    codegen_mark_code_present(block, cs + op_pc, 1);
-    uop_SSE_INT(ir, IREG_32((fetchdat >> 3) & 7), IREG_MM(fetchdat & 7), IREG_MM(fetchdat & 7), 0xd7);
-
-    return op_pc + 1;
+    set(recomp_opcodes_0f, opcode, fn);
+    if (!mmx) /*the no-MMX table (a softfloat FPU) keeps MMX registers interpreted*/
+        set(recomp_opcodes_0f_no_mmx, opcode, fn);
 }
 
-uint32_t
-ropSSE_MATH(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+void
+codegen_sse_tables_init(void)
 {
-    return rop_sse_math(block, ir, opcode, fetchdat, op_32, op_pc);
+    static const uint8_t math[]  = { 0x51, 0x58, 0x59, 0x5c, 0x5d, 0x5e, 0x5f, 0xc2 };
+    static const uint8_t bin66[] = {
+        0x14, 0x15, 0x54, 0x55, 0x56, 0x57, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d,
+        0x74, 0x75, 0x76, 0xc6, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0, 0xe1,
+        0xe2, 0xe3, 0xe4, 0xe5, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf8,
+        0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe
+    };
+    static const uint8_t mmx_ops[] = { 0xda, 0xde, 0xe0, 0xe3, 0xe4, 0xea, 0xee, 0xf6, 0xd4, 0xfb, 0xf4 };
+
+    /*0F: the Pentium III's, and the Pentium 4's MMX-register additions*/
+    set_0f(0x10, ropMOVUPS_load, 0);
+    set_0f(0x11, ropMOVUPS_store, 0);
+    set_0f(0x12, ropMOVLPS_load, 0);
+    set_0f(0x13, ropMOVLPS_store, 0);
+    set_0f(0x14, ropSSE_BIN, 0);
+    set_0f(0x15, ropSSE_BIN, 0);
+    set_0f(0x16, ropMOVHPS_load, 0);
+    set_0f(0x17, ropMOVHPS_store, 0);
+    set_0f(0x28, ropMOVAPS_load, 0);
+    set_0f(0x29, ropMOVAPS_store, 0);
+    set_0f(0x2b, ropMOVNTPS, 0);
+    set_0f(0x50, ropMOVMSKPS, 0);
+    for (int i = 0x54; i <= 0x57; i++)
+        set_0f(i, ropSSE_BIN, 0);
+    set_0f(0xc6, ropSSE_BIN, 0);
+    for (unsigned i = 0; i < sizeof(math); i++)
+        set_0f(math[i], ropMATH_PS, 0);
+    set_0f(0x70, ropPSHUFW, 1);
+    set_0f(0xc4, ropPINSRW, 1);
+    set_0f(0xc5, ropPEXTRW, 1);
+    set_0f(0xd7, ropPMOVMSKB, 1);
+    for (unsigned i = 0; i < sizeof(mmx_ops); i++)
+        set_0f(mmx_ops[i], ropSSE_MMX_OP, 1);
+
+    /*F3 0F: the scalar singles, and SSE2's MOVQ/MOVDQU/PSHUFHW*/
+    set(recomp_opcodes_0f_f3, 0x10, ropMOVSS_load);
+    set(recomp_opcodes_0f_f3, 0x11, ropMOVSS_store);
+    for (unsigned i = 0; i < sizeof(math); i++)
+        set(recomp_opcodes_0f_f3, math[i], ropMATH_SS);
+    set(recomp_opcodes_0f_f3, 0x6f, ropMOVUPD_load);
+    set(recomp_opcodes_0f_f3, 0x7f, ropMOVUPD_store);
+    set(recomp_opcodes_0f_f3, 0x70, ropPSHUFHW);
+    set(recomp_opcodes_0f_f3, 0x7e, ropMOVQ_x_xm);
+
+    /*F2 0F: the scalar doubles and PSHUFLW*/
+    set(recomp_opcodes_0f_f2, 0x10, ropMOVSD_load);
+    set(recomp_opcodes_0f_f2, 0x11, ropMOVSD_store);
+    for (unsigned i = 0; i < sizeof(math); i++)
+        set(recomp_opcodes_0f_f2, math[i], ropMATH_SD);
+    set(recomp_opcodes_0f_f2, 0x70, ropPSHUFLW);
+
+    /*66 0F: the packed doubles and the 128-bit integers*/
+    set(recomp_opcodes_0f_66, 0x10, ropMOVUPD_load);
+    set(recomp_opcodes_0f_66, 0x11, ropMOVUPD_store);
+    set(recomp_opcodes_0f_66, 0x12, ropMOVLPD_load);
+    set(recomp_opcodes_0f_66, 0x13, ropMOVLPD_store);
+    set(recomp_opcodes_0f_66, 0x16, ropMOVHPD_load);
+    set(recomp_opcodes_0f_66, 0x17, ropMOVHPD_store);
+    set(recomp_opcodes_0f_66, 0x28, ropMOVAPD_load);
+    set(recomp_opcodes_0f_66, 0x29, ropMOVAPD_store);
+    set(recomp_opcodes_0f_66, 0x2b, ropMOVNTPD);
+    set(recomp_opcodes_0f_66, 0x50, ropMOVMSK_66);
+    for (unsigned i = 0; i < sizeof(math); i++)
+        set(recomp_opcodes_0f_66, math[i], ropMATH_PD);
+    for (unsigned i = 0; i < sizeof(bin66); i++)
+        set(recomp_opcodes_0f_66, bin66[i], ropSSE2_BIN);
+    set(recomp_opcodes_0f_66, 0x6e, ropMOVD_x_rm);
+    set(recomp_opcodes_0f_66, 0x6f, ropMOVAPD_load);
+    set(recomp_opcodes_0f_66, 0x70, ropPSHUFD);
+    set(recomp_opcodes_0f_66, 0x71, ropPSxx_x_imm);
+    set(recomp_opcodes_0f_66, 0x72, ropPSxx_x_imm);
+    set(recomp_opcodes_0f_66, 0x73, ropPSxx_x_imm);
+    set(recomp_opcodes_0f_66, 0x7e, ropMOVD_rm_x);
+    set(recomp_opcodes_0f_66, 0x7f, ropMOVAPD_store);
+    set(recomp_opcodes_0f_66, 0xc4, ropPINSRW_x);
+    set(recomp_opcodes_0f_66, 0xc5, ropPEXTRW_x);
+    set(recomp_opcodes_0f_66, 0xd6, ropMOVQ_xm_x);
+    set(recomp_opcodes_0f_66, 0xd7, ropMOVMSK_66);
+    set(recomp_opcodes_0f_66, 0xe7, ropMOVNTPD);
 }
 
+#else
+void
+codegen_sse_tables_init(void)
+{
+}
 #endif

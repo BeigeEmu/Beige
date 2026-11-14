@@ -23,6 +23,7 @@
 #include "codegen_accumulate.h"
 #include "codegen_allocator.h"
 #include "codegen_backend.h"
+#include "codegen_ops_sse.h"
 #include "codegen_ir.h"
 #include "codegen_link.h"
 #include "codegen_reg.h"
@@ -603,6 +604,7 @@ codegen_init(void)
     codegen_allocator_init();
     /* Beige: the interpreted-instruction counts (codegen.c) */
     codegen_interp_stats = (getenv("BEIGE_JIT_INTERP_STATS") != NULL);
+    codegen_sse_tables_init(); /* Beige: codegen_ops_sse.c */
 #if defined __amd64__ || defined _M_X64
     /* Beige: which SSE instructions are compiled (codegen_ops_sse.c) */
     if (getenv("BEIGE_SSE_JIT") != NULL)

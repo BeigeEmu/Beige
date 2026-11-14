@@ -24,6 +24,7 @@
 #include "codegen_ir.h"
 #include "codegen_ops.h"
 #include "codegen_ops_helpers.h"
+#include "codegen_ops_sse.h"
 
 /* Beige: BEIGE_JIT_INTERP_STATS=1 counts, as they run, the instructions the
    recompiled blocks hand to the interpreter, by opcode table and opcode;
@@ -1657,23 +1658,24 @@ generate_call:
         op_table        = x86_dynarec_opcodes;
         recomp_op_table = recomp_opcodes;
     }
-    /* Beige: F3 0F on the Pentium III, the SSE scalar forms: never compiled,
-       called as the interpreter has them. Any other F3 0F is the plain 0F
-       instruction, as on every other processor. */
+    /* Beige: F3 0F on the Pentium III, the SSE scalar forms: their own
+       recompiler table (codegen_ops_sse.c), else called as the interpreter
+       has them. Any other F3 0F is the plain 0F instruction, as on every
+       other processor. */
     if ((op_table == x86_dynarec_opcodes_0f) && rep_f3 && x86_dynarec_opcodes_0f_f3 && x86_dynarec_opcodes_0f_f3[(opcode | op_32) & 0x3ff]) {
         op_table        = x86_dynarec_opcodes_0f_f3;
-        recomp_op_table = NULL;
+        recomp_op_table = recomp_opcodes_0f_f3; /*codegen_ops_sse.c*/
     }
     /* Beige: F2 0F on the Pentium 4 likewise (the last of F2/F3 counts), then
        66 0F, wherever the 66 stood among the prefixes and only without an
        F2/F3 form (x86_ops_sse2.h has the rules) */
     if ((op_table == x86_dynarec_opcodes_0f) && rep_f2 && x86_dynarec_opcodes_0f_f2 && x86_dynarec_opcodes_0f_f2[(opcode | op_32) & 0x3ff]) {
         op_table        = x86_dynarec_opcodes_0f_f2;
-        recomp_op_table = NULL;
+        recomp_op_table = recomp_opcodes_0f_f2;
     }
     if ((op_table == x86_dynarec_opcodes_0f) && ((op_32 ^ use32) & 0x100) && x86_dynarec_opcodes_0f_66 && x86_dynarec_opcodes_0f_66[(opcode | op_32) & 0x3ff]) {
         op_table        = x86_dynarec_opcodes_0f_66;
-        recomp_op_table = NULL;
+        recomp_op_table = recomp_opcodes_0f_66;
     }
 
     /*A LOCK the instruction can't take is #UD: leave it to the interpreter's.

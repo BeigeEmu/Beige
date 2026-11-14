@@ -46,7 +46,9 @@ try:
     # close Sandra and shut down
     b.key(0x01); b.step(2000); combo(b, 0x38, 0x3e); b.step(2000)
     combo(b, 0x1d, 0x01); b.step(1000); b.key(0x16); b.step(2000); b.key(0x1c)
-    try: b.step(30000)
+    try:
+        b.step(30000)
+        b.cmd("quit")   # a board that doesn't power off at Windows' shutdown (the P4B)
     except Exception: pass
 finally:
     try: p.wait(15)
