@@ -56,6 +56,7 @@ enum {
 /* clock_ics9xxx.c */
 extern device_t *ics9xxx_get(uint8_t model);
 extern const device_t ics950227_device;
+extern void           ics950227_set_bus_hook(void *priv, void (*hook)(double hz));
 extern void      ics9xxx_set_bus_hook(void *priv, void (*hook)(uint32_t hz));
 
 #endif /*EMU_CLOCK_H*/

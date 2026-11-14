@@ -1386,7 +1386,24 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     as byte 1024 of `<machine>_as99127f.nvr`, so no reset or power cycle clears it. The save resets through
     CLKRST (81h bit 4), now `pci_system_reset()` rather than a re-creating hard reset, and the next boot checks
     the clock's byte 10 M/NEN, copied to extended CMOS 4Bh (F000:6C70), to tell that reset from a hang: the
-    ICS950227 keeps its registers through system resets. The chosen frequency is not applied. `lm75_i2c_write()`
+    ICS950227 keeps its registers through system resets. The chosen frequency is applied: with M/NEN the
+    ICS950227 makes 14.318 MHz x (N+8)/(M+2) divided by byte 15's CK-408 "2-3-5-7" code (1 = /3, 4 = /4;
+    checked against the BIOS's 133.33 and 100.9 MHz settings) and calls `ics950227_set_bus_hook()`'s hook
+    at the end of each write, which on the P4B is `cpu_bus_switch()`: the processor keeps its entry and
+    multiplier and runs at the new clock times it (a copy of the entry, `cpu_bus_active`, kept through
+    `cpu_update_waitstates()` until `cpu_set()`/`cpu_speed_switch()`); PCI and AGP stay at 33/66. 2133 MHz in
+    Setup gives a 2000 MHz Willamette 1.5 (15 x 133). SMBus 2Bh is a two-digit POST code display
+    (`asus_postled.c`, part unidentified): registers 02h/01h get the high and low digits as 7-segment
+    patterns, shown in the status bar ("POST LED: 41") unless a POST card is fitted; the CUSL2-C, CUV4X-LS and
+    CUV4X-D BIOSes drive it too (only the P4B has it). The same JumperFree scheme (84h JEN, 82h latch, CLKRST)
+    is in every ASUS AS99127F board's boot block: `machine_asus_jen()` and the "JumperFree mode (JEN)"
+    setting (`asus_jen_config`, off by default) on the P3V4X, CUV4X-LS, CUSL2-C and CUV4X-D, whose ICS9xxx
+    bus hook then drives `cpu_bus_switch()`. The P3V4X and CUV4X-D apply the speed chosen; the CUV4X-LS
+    and CUSL2-C come out at 100.7/100.3 MHz for their 400 MHz (66 MHz) setting, so their real clock parts
+    probably differ from the ICS9250-18/-08 modelled. The P3B-F and CUBX (440BX) loop at POST C1h in
+    JumperFree mode: their boot blocks read the frequency back from the clock's FS-pin readback bits (bytes
+    4/5) after setting the pins through the AS99127F and resetting through CF9h (P3B-F F000:C310), wiring
+    Beige does not have; they keep no setting. `lm75_i2c_write()`
     took an 80h+ pointer with bit 2 set (84h) only when the *old* pointer was 80h+ already, so the first read
     of 84h after a reset was the temperature; it now checks the new pointer (the eight AS99127F boards POST
     the same, cold and after Ctrl+Alt+Del).

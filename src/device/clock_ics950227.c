@@ -53,6 +53,9 @@ typedef struct ics950227_t {
     uint8_t index;
     uint8_t pos;  /* bytes of this transfer so far */
     uint8_t read; /* the transfer is a read */
+    uint8_t wrote; /* a byte was written in this transfer */
+    double  bus;   /* the CPU clock last made */
+    void  (*bus_hook)(double hz);
 } ics950227_t;
 
 /* Power-on defaults (the datasheet's PWD column; X = latched or ROM table). */
@@ -86,10 +89,54 @@ ics950227_start(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t read, void *pri
 {
     ics950227_t *dev = (ics950227_t *) priv;
 
-    dev->pos  = 0;
-    dev->read = read;
+    dev->pos   = 0;
+    dev->read  = read;
+    dev->wrote = 0;
 
     return 1;
+}
+
+/* The CPU clock: with M/NEN (byte 10 bit 7) the VCO, 14.318 MHz x (N + 8) /
+   (M + 2) (N in byte 11 bit 7 and byte 12, M in byte 11 bits 6:0), through
+   the CPU divider of byte 15 bits 3:0, the CK-408 "2-3-5-7" combination
+   (bits 1:0 divide by 2, 3, 5 or 7, bits 3:2 multiply that by 1, 2, 4 or 8);
+   without it the FS2-0 pins' frequency. The P4B's BIOS writes N 1B7h, M 0Eh
+   and divider 1 for 133.33 MHz, N 1BBh and divider 4 for its 100 MHz
+   setting (the datasheet's divider table, its Table 3, is not in the copy
+   at hand: the two agree with this reading). */
+static double
+ics950227_cpu_clock(const ics950227_t *dev)
+{
+    static const double fs[4] = { 66666667.0, 100000000.0, 200000000.0, 133333333.0 };
+    static const int    div[4] = { 2, 3, 5, 7 };
+
+    if (dev->regs[10] & 0x80) {
+        const int n    = ((dev->regs[11] & 0x80) << 1) | dev->regs[12];
+        const int m    = dev->regs[11] & 0x7f;
+        const int code = dev->regs[15] & 0x0f;
+
+        return 14318180.0 * (n + 8) / (m + 2) / (div[code & 3] << ((code >> 2) & 3));
+    }
+
+    return fs[dev->regs[0] & 0x03];
+}
+
+static void
+ics950227_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    ics950227_t *dev = (ics950227_t *) priv;
+    double       hz;
+
+    if (!dev->wrote)
+        return;
+    dev->wrote = 0;
+
+    hz = ics950227_cpu_clock(dev);
+    if ((hz != dev->bus) && dev->bus_hook) {
+        ics950227_log("ICS950227: CPU clock %.2f MHz\n", hz / 1000000.0);
+        dev->bus_hook(hz);
+    }
+    dev->bus = hz;
 }
 
 static uint8_t
@@ -128,6 +175,7 @@ ics950227_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *pri
 
             ics950227_log("ICS950227: byte %d = %02X\n", dev->index, data);
             dev->regs[dev->index] = (dev->regs[dev->index] & ro) | (data & ~ro);
+            dev->wrote            = 1;
         }
         dev->index++;
     }
@@ -152,6 +200,7 @@ ics950227_power_on(void *priv)
         dev->regs[0] |= 0x01;
     dev->index = 0;
     dev->pos   = 0;
+    dev->bus   = ics950227_cpu_clock(dev);
 }
 
 static void *
@@ -160,7 +209,7 @@ ics950227_init(UNUSED(const device_t *info))
     ics950227_t *dev = (ics950227_t *) calloc(1, sizeof(ics950227_t));
 
     ics950227_power_on(dev);
-    i2c_sethandler(i2c_smbus, 0x69, 1, ics950227_start, ics950227_read, ics950227_write, NULL, dev);
+    i2c_sethandler(i2c_smbus, 0x69, 1, ics950227_start, ics950227_read, ics950227_write, ics950227_stop, dev);
 
     return dev;
 }
@@ -170,8 +219,18 @@ ics950227_close(void *priv)
 {
     ics950227_t *dev = (ics950227_t *) priv;
 
-    i2c_removehandler(i2c_smbus, 0x69, 1, ics950227_start, ics950227_read, ics950227_write, NULL, dev);
+    i2c_removehandler(i2c_smbus, 0x69, 1, ics950227_start, ics950227_read, ics950227_write, ics950227_stop, dev);
     free(dev);
+}
+
+/* Beige: told of each new CPU clock the part is programmed to make. */
+void
+ics950227_set_bus_hook(void *priv, void (*hook)(double hz))
+{
+    ics950227_t *dev = (ics950227_t *) priv;
+
+    if (dev)
+        dev->bus_hook = hook;
 }
 
 const device_t ics950227_device = {

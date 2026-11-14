@@ -3556,10 +3556,11 @@ machine_at_p3v4x_init(const machine_t *model)
     device_add(&via_apro133a_device);
     device_add_params(&via_vt82c596b_device, (void *) VIA_PIPC_NO_KBC);
     device_add_params(&w83977_device, (void *) (W83977EF | W83977_AMI | W83977_NO_NVR));
-    device_add(ics9xxx_get(ICS9250_18));
+    void *clock = device_add(ics9xxx_get(ICS9250_18));
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 1024);
-    device_add(&as99127f_device); /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
+    /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
+    machine_asus_jen(device_add(&as99127f_device), clock);
 
     return ret;
 }

@@ -36,6 +36,7 @@
 #include "cpu.h"
 #include <beige/machine.h>
 #include <beige/clock.h>
+#include <beige/postled.h>
 #include <beige/sound.h>
 #include <beige/snd_ac97.h>
 #include <beige/thread.h>
@@ -862,13 +863,15 @@ machine_at_cuv4xls_init(const machine_t *model)
 
     device_add(&via_apro133a_device);
     device_add(&via_vt82c686b_device);
-    device_add(ics9xxx_get(ICS9250_18));
+    void *clock = device_add(ics9xxx_get(ICS9250_18));
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 1024);
     /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU. The BIOS checks
        VCORE (in0) against the processor's VID, as the CUV4X-D's does: without
        the VID it stopped every POST at "Hardware Monitor found an error". */
-    lm78_set_cpu_vid(device_add(&as99127f_device));
+    void *hwm = device_add(&as99127f_device);
+    lm78_set_cpu_vid(hwm);
+    machine_asus_jen(hwm, clock);
 
     if (sound_card_current[0] == SOUND_INTERNAL)
         device_add(machine_get_snd_device(machine));
@@ -1238,6 +1241,88 @@ machine_at_m790mr_init(const machine_t *model)
    30, the PCI slots behind it (bus 2). Each board's PCI IRQ routing table
    ($PIR) gives the wiring: the ICH2's own INTA/INTB/INTC/INTD on PIRQA, B,
    H and D, the slots on PIRQA-H (1-8 here). */
+
+/* Beige: the clock synthesizer machine_at_ich2_common_init() fitted (the 815's
+   CK815), for the board's own setup after it. */
+static void *ich2_clock;
+
+/* Beige: the JEN jumper of the ASUS boards with an AS99127F, its 84h bit 0
+   (set in jumper mode, read by the boot block). JumperFree, the BIOS opens
+   Setup once for a processor just fitted (82h bit 0 clear), sets the bus
+   clock it is asked for through the clock synthesizer and resets through
+   CLKRST; the processor then runs at that clock and its own multiplier
+   (cpu_bus_switch()). In jumper mode the clock's writes change nothing, as
+   before. */
+static void
+asus_jen_bus(uint32_t hz)
+{
+    cpu_bus_switch((double) hz);
+}
+
+void
+machine_asus_jen(void *hwm, void *clock)
+{
+    const int jumperfree = machine_get_config_int("jumperfree");
+
+    lm78_as99127f_set_gpi(hwm, jumperfree ? 0x00 : 0x01);
+    if (jumperfree && clock)
+        ics9xxx_set_bus_hook(clock, asus_jen_bus);
+}
+
+static const device_config_t asus_jen_config[] = {
+    // clang-format off
+    {
+        .name        = "jumperfree",
+        .description = "JumperFree mode (JEN)",
+        .type        = CONFIG_BINARY,
+        .default_int = 0
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t cusl2c_device = {
+    .name          = "ASUS CUSL2-C",
+    .internal_name = "cusl2c_device",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = asus_jen_config
+};
+
+const device_t cuv4xls_device = {
+    .name          = "ASUS CUV4X-LS",
+    .internal_name = "cuv4xls_device",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = asus_jen_config
+};
+
+const device_t p3v4x_device = {
+    .name          = "ASUS P3V4X",
+    .internal_name = "p3v4x_device",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = asus_jen_config
+};
+
 static void
 machine_at_ich2_common_init(const machine_t *model, const device_t *mch, const uint8_t (*slots)[5], int nslots)
 {
@@ -1260,7 +1345,7 @@ machine_at_ich2_common_init(const machine_t *model, const device_t *mch, const u
     /* The CK815 clock synthesizer: the BIOSes program it at the start of
        POST, a 25-byte SMBus block write, and stop if it does not answer. */
     if (mch == &i815ep_device)
-        device_add(ics9xxx_get(ICS9250_08));
+        ich2_clock = device_add(ics9xxx_get(ICS9250_08));
     device_add(&sst_flash_49lf002_device);
     /* The 845 takes 64 Mbit and larger SDRAM only (12-13 row bits, 4 banks:
        its BIOS stops at POST EEh on anything else): modules of 128 MB up. */
@@ -1336,11 +1421,14 @@ machine_at_p4b_init(const machine_t *model)
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
     void *hwm = device_add(&as99127f_device);
     lm78_set_cpu_vid(hwm);
-    /* AS99127F 84h bit 0: the JEN jumper, set in jumper mode. */
-    lm78_as99127f_set_gpi(hwm, machine_get_config_int("jumperfree") ? 0x00 : 0x01);
+    machine_asus_jen(hwm, NULL);
     /* The CK-408 clock synthesizer at SMBus 69h: the BIOS reads it, sets its
-       byte count to 23 and writes all its bytes back at every POST. */
-    device_add(&ics950227_device);
+       byte count to 23 and writes all its bytes back at every POST; in
+       JumperFree mode it programs the CPU clock (M/N), which the processor
+       follows at its own multiplier. */
+    ics950227_set_bus_hook(device_add(&ics950227_device), cpu_bus_switch);
+    /* The two-digit POST code display the BIOS drives at SMBus 2Bh. */
+    device_add(&asus_postled_device);
     /* The FWH's GPI[3:0] are the ratio switches: the boot block (F000:6E10)
        takes the ICH2's FREQ_STRAP from them, inverted, through a table, and
        when it differs writes it and resets through a routine that calls on
@@ -1377,7 +1465,9 @@ machine_at_cusl2c_init(const machine_t *model)
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
     /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU. The BIOS
        reports a hardware monitor error unless Vcore matches the VID. */
-    lm78_set_cpu_vid(device_add(&as99127f_device));
+    void *hwm = device_add(&as99127f_device);
+    lm78_set_cpu_vid(hwm);
+    machine_asus_jen(hwm, ich2_clock);
 
     if (sound_card_current[0] == SOUND_INTERNAL)
         device_add(machine_get_snd_device(machine));
@@ -1936,6 +2026,12 @@ static const device_config_t cuv4xd_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    {
+        .name        = "jumperfree",
+        .description = "JumperFree mode (JEN)",
+        .type        = CONFIG_BINARY,
+        .default_int = 0
+    },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -1990,7 +2086,7 @@ machine_at_cuv4xd_init(const machine_t *model)
 
     device_add(&via_apro133a_device);
     pipc = device_add(&via_vt82c686b_device);
-    device_add(ics9xxx_get(ICS9250_18));
+    void *clock = device_add(ics9xxx_get(ICS9250_18));
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 1024);
     {
@@ -2008,7 +2104,9 @@ machine_at_cuv4xd_init(const machine_t *model)
     /* fans: CPU1, CPU2, Chassis, Power; temperatures: MB, CPU1, CPU2. The BIOS checks
        VCORE1 (in0) and VCORE2 (in1) against the VID ("Hardware Monitor found an error"
        with in1 at 0 V): both cores at the CPU's voltage, the VID from it. */
-    lm78_set_cpu_vid(device_add(&as99127f_device));
+    void *hwm = device_add(&as99127f_device);
+    lm78_set_cpu_vid(hwm);
+    machine_asus_jen(hwm, clock);
     hwm_values.voltages[1] = hwm_get_vcore();
 
     return ret;

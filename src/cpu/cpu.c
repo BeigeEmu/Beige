@@ -466,6 +466,11 @@ cpu_dynamic_switch(int new_cpu)
     cpu = c;
 }
 
+/* Beige: cpu_bus_switch()'s copy of the running entry; cpu_s points at it
+   while cpu_bus_active (until the next cpu_set() or cpu_speed_switch()). */
+static CPU cpu_bus_entry;
+static int cpu_bus_active;
+
 /* Beige: the same processor at another speed of its family, as a board's clock
    generator changing the bus clock under it (the ABIT VP6's SoftMenu): the entry,
    its bus clock and multiplier and the timings that follow from them -- nothing
@@ -477,8 +482,9 @@ cpu_speed_switch(int new_cpu)
     if ((cpu_f == NULL) || (new_cpu == cpu_effective))
         return;
 
-    cpu_effective = new_cpu;
-    cpu_s         = (CPU *) &cpu_f->cpus[cpu_effective];
+    cpu_effective  = new_cpu;
+    cpu_bus_active = 0;
+    cpu_s          = (CPU *) &cpu_f->cpus[cpu_effective];
     if (cpu_s->multi)
         cpu_busspeed = cpu_s->rspeed / cpu_s->multi;
     else
@@ -497,6 +503,46 @@ cpu_speed_switch(int new_cpu)
         io_delay = cpu_rom_prefetch_cycles; /* as cpu_set() for a 286 and up */
     cpu_set_agp_speed(0);
 
+    pc_speed_changed();
+}
+
+/* Beige: the same processor, multiplier and all, on a bus clock its family
+   has no entry for (a programmable clock synthesizer, the P4B's JumperFree):
+   a copy of its entry runs at the new clock times its multiplier. The PCI and
+   AGP clocks are left as they are (the synthesizer makes them apart from the
+   processor's); their timings follow the new speed. A power-on goes back to
+   the configured entry. */
+
+void
+cpu_bus_switch(double bus)
+{
+    const CPU *base;
+
+    if ((cpu_f == NULL) || (bus < 1000000.0))
+        return;
+    base = &cpu_f->cpus[cpu_effective];
+    if (!base->multi)
+        return;
+    if ((bus > (cpu_busspeed * 0.999)) && (bus < (cpu_busspeed * 1.001)))
+        return;
+
+    cpu_bus_entry        = *base;
+    cpu_bus_entry.rspeed = (uint64_t) (bus * base->multi);
+    cpu_s                = &cpu_bus_entry;
+    cpu_bus_active       = 1;
+    cpu_busspeed         = bus;
+    cpu_multi            = (int) ceil(base->multi);
+    cpu_dmulti           = base->multi;
+
+    cpu_update_waitstates();
+    if (is586)
+        cpu_rom_prefetch_cycles = (int) (6.0 * ((double) cpu_s->rspeed / (double) cpu_isa_speed));
+    else
+        cpu_rom_prefetch_cycles = (int) (8.0 * ((double) cpu_s->rspeed / (double) cpu_isa_speed));
+    cpu_set_pci_speed(cpu_pci_speed);
+    cpu_set_agp_speed(cpu_agp_speed);
+
+    pclog("CPU: bus clock %.2f MHz, the processor at %.1f MHz\n", bus / 1000000.0, cpu_s->rspeed / 1000000.0);
     pc_speed_changed();
 }
 
@@ -800,8 +846,9 @@ cpu_set(void)
     /* A previous machine's routing must not outlive it. */
     fpu_int_line = NULL;
 
-    cpu_effective = cpu;
-    cpu_s         = (CPU *) &cpu_f->cpus[cpu_effective];
+    cpu_effective  = cpu;
+    cpu_bus_active = 0;
+    cpu_s          = (CPU *) &cpu_f->cpus[cpu_effective];
 
     soft_reset_pci    = 0;
     soft_reset_387    = 0;
@@ -6125,7 +6172,7 @@ void
 cpu_update_waitstates(void)
 {
     if (cpu_f != NULL) {
-        cpu_s = (CPU *) &cpu_f->cpus[cpu_effective];
+        cpu_s = cpu_bus_active ? &cpu_bus_entry : (CPU *) &cpu_f->cpus[cpu_effective];
 
         cpu_update_waitstates_of(&cpu_state);
         for (int n = 0; n < cpu_smp_count; n++) {
