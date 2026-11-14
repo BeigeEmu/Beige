@@ -29,5 +29,10 @@ extern void  i81x_3d_cmd(void *p, const uint32_t *c, int n);
 extern void  i81x_3d_context(void *p, uint32_t h);
 extern void  i81x_3d_buffers(void *p, uint32_t dest_buf, uint32_t z_buf);
 extern int   i81x_3d_trace_window(void *p);
+/* The batch: shaded now; shaded first if it reaches [ga, ga + len); a
+   frame starts on the display. */
+extern void i81x_3d_sync(void *p);
+extern void i81x_3d_touch(void *p, uint32_t ga, uint32_t len);
+extern void i81x_3d_vblank(void *p);
 
 #endif

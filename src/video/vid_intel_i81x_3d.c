@@ -25,6 +25,10 @@
 #include <beige/vid_i81x.h>
 
 #define I3D_MAX_VTX 0x4000
+#define I3D_STATES  64
+#define I3D_TRIS    16384
+#define I3D_SPANS   262144
+#define I3D_RANGES  64
 
 typedef struct i3d_vtx_t {
     float    x, y, z, zbias, rhw;
@@ -87,6 +91,20 @@ typedef struct i3d_state_t {
     int hbias, vbias, dfmt, vstride, voff;
 } i3d_state_t;
 
+/* What a thread shading spans needs of its own: the lookup cache and
+   the counters. */
+#define I3D_TLB 1024
+typedef struct i3d_ctx_t {
+    void    *gfx; /* the device, for graphics address access */
+    uint32_t tlb_tag[I3D_TLB];
+    uint8_t *tlb_ptr[I3D_TLB];
+    int      st_pix, st_wr, st_zf, st_af;
+} i3d_ctx_t;
+
+struct i3d_raster_t;
+struct i3d_tri_t;
+struct i3d_span_t;
+
 typedef struct i81x_3d_t {
     void *gfx; /* the device, for graphics address access */
 
@@ -98,14 +116,20 @@ typedef struct i81x_3d_t {
     i3d_vtx_t last;          /* the attributes a vertex leaves out */
     i3d_vtx_t vtx[I3D_MAX_VTX];
 
-    /* A direct-mapped cache of fence/GTT lookups for 128-byte blocks (a
-       tile line, or part of a linear page), emptied before each primitive. */
-#define I3D_TLB 1024
-    uint32_t tlb_tag[I3D_TLB];
-    uint8_t *tlb_ptr[I3D_TLB];
+    /* The batch (see i3d_flush): draw states, triangles, spans, and the
+       byte ranges its states draw into or sample. */
+    struct i3d_raster_t *ds;
+    struct i3d_tri_t    *tris;
+    struct i3d_span_t   *spans;
+    int                  nds, ntris, nspans;
+    int                  cur_ds, ds_dirty;
+    uint32_t             rng_lo[I3D_RANGES], rng_hi[I3D_RANGES];
+    int                  nrng;
+
+    i3d_ctx_t ctx; /* the submitting thread's */
 
     int trace;   /* I81X_TRACE: log the first instructions */
-    int st_prim, st_pix, st_wr, st_zf, st_af; /* per render target, traced */
+    int st_prim; /* per render target, traced (pixels: the contexts) */
     int frame_no, trace_frame;
     double st_ns;                             /* host time in the engine, traced */                /* I81X_TRACE_FRAME: log that frame's primitives (and 2 more) */
     int trace_n;
@@ -133,13 +157,13 @@ i81x_3d_log(const char *fmt, ...)
 /* ------------------------------------------------------------------ memory */
 
 static void
-i3d_tlb_flush(i81x_3d_t *r)
+i3d_tlb_flush(i3d_ctx_t *r)
 {
     memset(r->tlb_tag, 0xff, sizeof(r->tlb_tag));
 }
 
 static inline uint8_t *
-i3d_ptr(i81x_3d_t *r, uint32_t ga)
+i3d_ptr(i3d_ctx_t *r, uint32_t ga)
 {
     const uint32_t blk = ga >> 7;
     const int      i   = blk & (I3D_TLB - 1);
@@ -157,7 +181,7 @@ i3d_ptr(i81x_3d_t *r, uint32_t ga)
 }
 
 static inline uint32_t
-i3d_rd16(i81x_3d_t *r, uint32_t ga)
+i3d_rd16(i3d_ctx_t *r, uint32_t ga)
 {
     const uint8_t *p = i3d_ptr(r, ga & ~1u);
 
@@ -165,7 +189,7 @@ i3d_rd16(i81x_3d_t *r, uint32_t ga)
 }
 
 static inline void
-i3d_wr16(i81x_3d_t *r, uint32_t ga, uint32_t v)
+i3d_wr16(i3d_ctx_t *r, uint32_t ga, uint32_t v)
 {
     uint8_t *p = i3d_ptr(r, ga & ~1u);
 
@@ -176,7 +200,7 @@ i3d_wr16(i81x_3d_t *r, uint32_t ga, uint32_t v)
 }
 
 static inline uint32_t
-i3d_rd8(i81x_3d_t *r, uint32_t ga)
+i3d_rd8(i3d_ctx_t *r, uint32_t ga)
 {
     const uint8_t *p = i3d_ptr(r, ga);
 
@@ -184,7 +208,7 @@ i3d_rd8(i81x_3d_t *r, uint32_t ga)
 }
 
 static inline void
-i3d_wr8(i81x_3d_t *r, uint32_t ga, uint32_t v)
+i3d_wr8(i3d_ctx_t *r, uint32_t ga, uint32_t v)
 {
     uint8_t *p = i3d_ptr(r, ga);
 
@@ -590,7 +614,7 @@ i3d_clamp255(int v)
 
 /* One texel, ARGB 8888; *key set if it matches the colour or chroma key. */
 static uint32_t
-i3d_texel(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int level, int x, int y, int use_key, int *key)
+i3d_texel(i3d_ctx_t *r, const i3d_state_t *s, const i3d_map_t *mp, int level, int x, int y, int use_key, int *key)
 {
     const uint32_t addr = mp->base + (uint32_t) (mp->row[level] + y) * mp->pitch;
     uint32_t       v;
@@ -695,7 +719,7 @@ i3d_lerp4(uint32_t a, uint32_t b, int f) /* f 0..256 */
 
 /* A sample of one level at (u, v) in texels. */
 static uint32_t
-i3d_sample_level(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int cs, int level, float u, float v, int linear,
+i3d_sample_level(i3d_ctx_t *r, const i3d_state_t *s, const i3d_map_t *mp, int cs, int level, float u, float v, int linear,
                  int use_key, int *key)
 {
     const int w = mp->lw[level];
@@ -771,7 +795,7 @@ i3d_sample_level(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int cs
 
 /* Texel t (0, 1) at normalized or texel coordinates, with its LOD. */
 static uint32_t
-i3d_sample(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int m, int cs, float u, float v, float lod, int *key)
+i3d_sample(i3d_ctx_t *r, const i3d_state_t *s, const i3d_map_t *mp, int m, int cs, float u, float v, float lod, int *key)
 {
     const int use_key = 1; /* the caller keeps texel 0's only */
     int       mip     = s->mip[m];
@@ -1030,8 +1054,9 @@ i3d_factor(int f, const int *src, const int *dst, int sa, int *out)
 }
 
 typedef struct i3d_raster_t {
-    i81x_3d_t         *r;
-    const i3d_state_t *s;
+    i81x_3d_t         *r;  /* setup only */
+    const i3d_state_t *s;  /* sv */
+    i3d_state_t        sv; /* the state it was made under */
     i3d_map_t          map[2];
     int                ntex;
     int                tex_on[2];
@@ -1045,12 +1070,15 @@ typedef struct i3d_raster_t {
 
 static void i3d_frag(const i3d_raster_t *rs, const float *a0, const float *ax, const float *ay, float dx, float dy,
                      i3d_frag_t *fr);
+static int  i3d_tri(i81x_3d_t *r, float x0, float y0, const float *c, const float *dx, const float *dy);
+static void i3d_span(i81x_3d_t *r, int y, int x0, int x1, int ti);
+static int  i3d_inside(float e[3][3], const int *tl, float fx, float fy);
 
 /* The pixel pipeline for screen pixel (x, y). */
 static void
-i3d_pixel(i3d_raster_t *rs, int x, int y, const float *a0, const float *ax, const float *ay, float dx, float dy)
+i3d_pixel(i3d_ctx_t *r, const i3d_raster_t *rs, int x, int y, const float *a0, const float *ax, const float *ay, float dx,
+          float dy)
 {
-    i81x_3d_t         *r = rs->r;
     const i3d_state_t *s = rs->s;
     uint32_t           zaddr = 0;
     uint32_t           caddr;
@@ -1354,10 +1382,12 @@ i3d_planes(float x0, float y0, float x1, float y1, float x2, float y2, const flo
 static void
 i3d_setup(i81x_3d_t *r, i3d_raster_t *rs)
 {
-    const i3d_state_t *s = &r->st[r->use];
+    const i3d_state_t *s;
 
+    rs->sv     = r->st[r->use];
+    rs->s      = &rs->sv;
+    s          = rs->s;
     rs->r      = r;
-    rs->s      = s;
     rs->cbase  = r->dest_buf & 0x03fff000;
     rs->cpitch = 512u << (r->dest_buf & 3);
     rs->zbase  = r->z_buf & 0x03fff000;
@@ -1395,7 +1425,6 @@ i3d_setup(i81x_3d_t *r, i3d_raster_t *rs)
         if ((s->c_a1[st] == 4) || (s->c_a2[st] == 4))
             rs->need_spec = 1;
     }
-    i3d_tlb_flush(r);
 }
 
 /* A triangle; pv the vertex giving the flat-shaded values. ccw_flip: the
@@ -1415,6 +1444,7 @@ i3d_triangle(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i
     int                minx, maxx, miny, maxy;
     float              e[3][3]; /* edge i: A x + B y + C */
     int                tl[3];
+    int                ti = -1; /* its triangle record, made with the first span */
 
     if (rs->r->trace && (rs->r->trace_tri < 400)) {
         rs->r->trace_tri++;
@@ -1506,22 +1536,19 @@ i3d_triangle(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i
         x0 = MAX(minx, (int) floorf(lo));
         x1 = MIN(maxx, (int) ceilf(hi));
 
-        for (int px = x0; px <= x1; px++) {
-            const float fx = (float) px + 0.5f;
-            int         in = 1;
-
-            for (int i = 0; i < 3; i++) {
-                const float d = e[i][0] * fx + e[i][1] * fy + e[i][2];
-
-                if ((d < 0.0f) || ((d == 0.0f) && !tl[i])) {
-                    in = 0;
-                    break;
-                }
-            }
-            if (!in)
-                continue;
-            i3d_pixel(rs, px, py, a[0], ax, ay, fx - x[0], fy - y[0]);
+        /* Covered pixels are contiguous: the first and the last. */
+        while ((x0 <= x1) && !i3d_inside(e, tl, (float) x0 + 0.5f, fy))
+            x0++;
+        while ((x1 >= x0) && !i3d_inside(e, tl, (float) x1 + 0.5f, fy))
+            x1--;
+        if (x0 > x1)
+            continue;
+        if (ti < 0) {
+            ti = i3d_tri(rs->r, x[0], y[0], a[0], ax, ay);
+            if (ti < 0)
+                return;
         }
+        i3d_span(rs->r, py, x0, x1 + 1, ti);
     }
 }
 
@@ -1536,6 +1563,7 @@ i3d_rect(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_v
     float              y[3] = { v0->y + oy, v1->y + oy, v2->y + oy };
     float              a[3][I3D_NATTR], ax[I3D_NATTR], ay[I3D_NATTR];
     int                minx, maxx, miny, maxy;
+    int                ti;
 
     i3d_attrs(s, v0, v2, a[0], s->vf_zoff);
     i3d_attrs(s, v1, v2, a[1], s->vf_zoff);
@@ -1552,10 +1580,13 @@ i3d_rect(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_v
     maxx = MIN(maxx, rs->cx1);
     maxy = MIN(maxy, rs->cy1);
 
-    for (int py = miny; py <= maxy; py++) {
-        for (int px = minx; px <= maxx; px++)
-            i3d_pixel(rs, px, py, a[0], ax, ay, (float) px + 0.5f - x[0], (float) py + 0.5f - y[0]);
-    }
+    if ((minx > maxx) || (miny > maxy))
+        return;
+    ti = i3d_tri(rs->r, x[0], y[0], a[0], ax, ay);
+    if (ti < 0)
+        return;
+    for (int py = miny; py <= maxy; py++)
+        i3d_span(rs->r, py, minx, maxx + 1, ti);
 }
 
 /* A line, a pixel wide per half-unit of the line width (at least one). */
@@ -1585,6 +1616,7 @@ i3d_line(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_v
         const float fx = x0 + dx * t;
         const float fy = y0 + dy * t;
         float       at[I3D_NATTR], zero[I3D_NATTR];
+        int         ti = -1;
 
         for (int k = 0; k < I3D_NATTR; k++) {
             at[k]   = a0[k] + (a1[k] - a0[k]) * t;
@@ -1596,9 +1628,193 @@ i3d_line(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_v
 
             if ((px < rs->cx0) || (px > rs->cx1) || (py < rs->cy0) || (py > rs->cy1))
                 continue;
-            i3d_pixel(rs, px, py, at, zero, zero, 0.0f, 0.0f);
+            if (ti < 0) {
+                ti = i3d_tri(rs->r, 0.0f, 0.0f, at, zero, zero);
+                if (ti < 0)
+                    return;
+            }
+            i3d_span(rs->r, py, px, px + 1, ti);
         }
     }
+}
+
+/* ------------------------------------------------------------------ batch */
+
+static inline double
+i3d_now_ns(void)
+{
+    struct timespec ts;
+
+    timespec_get(&ts, TIME_UTC);
+    return (double) ts.tv_sec * 1e9 + (double) ts.tv_nsec;
+}
+
+/* The work is split as the RIVA TNT's and the Rage 128's is:
+
+     state    The state instructions set the current state variables.
+              Before a primitive the current state is frozen into a draw
+              state (i3d_raster_t): its own copy of the state, the
+              surfaces resolved, the clip, the maps, what the pixels
+              need. A new one is made when the state, the buffers or the
+              context changed since the last.
+     setup    On the submitting thread: vertices to screen space, culling,
+              attributes to plane equations (a triangle record), and one
+              span per row of the pixels each primitive covers.
+     shading  At a flush (i3d_flush): every span in submission order,
+              each pixel through the pixel pipeline (i3d_pixel).
+
+   A batch is flushed before anything that must see its pixels or change
+   what they read: a 2D instruction, CPU access through the aperture to
+   bytes its draw states draw into or sample (i81x_3d_touch), GTT and
+   fence changes, the start of a frame on the display (i81x_3d_vblank),
+   a full batch. */
+
+static int
+i3d_inside(float e[3][3], const int *tl, float fx, float fy)
+{
+    for (int i = 0; i < 3; i++) {
+        const float d = e[i][0] * fx + e[i][1] * fy + e[i][2];
+
+        if ((d < 0.0f) || ((d == 0.0f) && !tl[i]))
+            return 0;
+    }
+    return 1;
+}
+
+typedef struct i3d_tri_t {
+    int   ds;     /* its draw state */
+    float x0, y0; /* the plane origin, screen space */
+    float c[I3D_NATTR], dx[I3D_NATTR], dy[I3D_NATTR];
+} i3d_tri_t;
+
+typedef struct i3d_span_t {
+    int16_t  y, x0, x1; /* x1 exclusive */
+    uint16_t tri;
+} i3d_span_t;
+
+/* A byte range the batch draws into or samples, kept for i81x_3d_touch. */
+static void
+i3d_range(i81x_3d_t *r, uint32_t lo, uint32_t hi)
+{
+    if (hi <= lo)
+        return;
+    for (int i = 0; i < r->nrng; i++) {
+        if ((lo <= r->rng_hi[i]) && (hi >= r->rng_lo[i])) {
+            r->rng_lo[i] = MIN(r->rng_lo[i], lo);
+            r->rng_hi[i] = MAX(r->rng_hi[i], hi);
+            return;
+        }
+    }
+    if (r->nrng < I3D_RANGES) {
+        r->rng_lo[r->nrng] = lo;
+        r->rng_hi[r->nrng] = hi;
+        r->nrng++;
+    } else {
+        /* Out of entries: the last one grows over the gap. */
+        r->rng_lo[I3D_RANGES - 1] = MIN(r->rng_lo[I3D_RANGES - 1], lo);
+        r->rng_hi[I3D_RANGES - 1] = MAX(r->rng_hi[I3D_RANGES - 1], hi);
+    }
+}
+
+static void
+i3d_flush(i81x_3d_t *r)
+{
+    if (!r->nspans) {
+        r->nds = r->ntris = r->nrng = 0;
+        r->ds_dirty = 1;
+        return;
+    }
+    const double t0 = r->trace ? i3d_now_ns() : 0.0;
+
+    i3d_tlb_flush(&r->ctx);
+    for (int i = 0; i < r->nspans; i++) {
+        const i3d_span_t   *sp = &r->spans[i];
+        const i3d_tri_t    *t  = &r->tris[sp->tri];
+        const i3d_raster_t *rs = &r->ds[t->ds];
+        const float         dy = (float) sp->y + 0.5f - t->y0;
+
+        for (int px = sp->x0; px < sp->x1; px++)
+            i3d_pixel(&r->ctx, rs, px, sp->y, t->c, t->dx, t->dy, (float) px + 0.5f - t->x0, dy);
+    }
+    r->nds = r->ntris = r->nspans = r->nrng = 0;
+    r->ds_dirty = 1;
+    if (r->trace)
+        r->st_ns += i3d_now_ns() - t0;
+}
+
+/* The draw state for the next primitive: the current one, or a new one if
+   anything changed. 0 if none can be made. */
+static int
+i3d_draw_state(i81x_3d_t *r)
+{
+    i3d_raster_t *rs;
+
+    if (!r->ds_dirty && r->nds)
+        return 1;
+    if (r->nds >= I3D_STATES)
+        i3d_flush(r);
+    rs = &r->ds[r->nds];
+    i3d_setup(r, rs);
+    r->cur_ds   = r->nds++;
+    r->ds_dirty = 0;
+
+    /* What its pixels can reach: the clip's rows of the colour and depth
+       buffers, and its maps. */
+    if (rs->cy1 >= rs->cy0) {
+        const int line0 = rs->s->vstride ? (rs->cy0 << 1) : rs->cy0;
+        const int line1 = rs->s->vstride ? ((rs->cy1 << 1) + 1) : rs->cy1;
+
+        i3d_range(r, rs->cbase + line0 * rs->cpitch, rs->cbase + (line1 + 1) * rs->cpitch);
+        if (rs->s->z_en || rs->s->z_write)
+            i3d_range(r, rs->zbase + line0 * rs->zpitch, rs->zbase + (line1 + 1) * rs->zpitch);
+    }
+    for (int m = 0; m < 2; m++) {
+        if ((rs->tex_on[0] && (rs->s->tex_map[0] == m)) || (rs->tex_on[1] && (rs->s->tex_map[1] == m))) {
+            const i3d_map_t *mp   = &rs->map[m];
+            const int        last = mp->levels - 1;
+
+            i3d_range(r, mp->base, mp->base + (uint32_t) (mp->row[last] + mp->lh[last]) * mp->pitch);
+        }
+    }
+    return 1;
+}
+
+/* A triangle record (planes from x0, y0); its index, or -1. When the batch
+   is full it is flushed and the current draw state made again. */
+static int
+i3d_tri(i81x_3d_t *r, float x0, float y0, const float *c, const float *dx, const float *dy)
+{
+    i3d_tri_t *t;
+
+    if ((r->ntris >= I3D_TRIS) || (r->nspans >= (I3D_SPANS - 2048))) {
+        i3d_flush(r);
+        if (!i3d_draw_state(r))
+            return -1;
+    }
+    t     = &r->tris[r->ntris];
+    t->ds = r->cur_ds;
+    t->x0 = x0;
+    t->y0 = y0;
+    memcpy(t->c, c, sizeof(t->c));
+    memcpy(t->dx, dx, sizeof(t->dx));
+    memcpy(t->dy, dy, sizeof(t->dy));
+    return r->ntris++;
+}
+
+/* A span of triangle ti; a full span list flushes after this triangle's
+   spans (a triangle spans at most 2048 rows). */
+static void
+i3d_span(i81x_3d_t *r, int y, int x0, int x1, int ti)
+{
+    i3d_span_t *sp;
+
+    if (r->nspans >= I3D_SPANS)
+        return;
+    sp      = &r->spans[r->nspans++];
+    sp->y   = y;
+    sp->x0  = x0;
+    sp->x1  = x1;
+    sp->tri = ti;
 }
 
 /* -------------------------------------------------------------- primitive */
@@ -1641,40 +1857,35 @@ i3d_parse_vertices(i81x_3d_t *r, const uint32_t *d, int n)
     return nv;
 }
 
-static void i3d_primitive_draw(i81x_3d_t *r, i3d_raster_t *rsp, int type, int nv);
+static void i3d_primitive_draw(i81x_3d_t *r, int type, int nv);
 
 static void
 i3d_primitive(i81x_3d_t *r, const uint32_t *c, int n)
 {
     const int          type = (c[0] >> 18) & 0x1f;
     const i3d_state_t *s    = &r->st[r->use];
-    i3d_raster_t       rs;
-    const int          nv = i3d_parse_vertices(r, c + 1, n - 1);
-    const i3d_vtx_t   *v  = r->vtx;
+    const int          nv   = i3d_parse_vertices(r, c + 1, n - 1);
+    const i3d_vtx_t   *v    = r->vtx;
 
     if (nv <= 0)
         return;
-    i3d_setup(r, &rs);
-    r->st_prim++;
-    if ((r->trace_frame >= 0) && (r->frame_no >= r->trace_frame) && (r->frame_no < (r->trace_frame + 3))) {
-        const int wr0 = r->st_wr, zf0 = r->st_zf, px0 = r->st_pix;
-
-        i3d_primitive_draw(r, &rs, type, nv);
-        pclog("i81x 3D: f%d dst %08X prim %d nv %d v0 (%.1f,%.1f,%.4f w %.4f) col %08X tex %d/%d map %08X %08X %08X vf %d/%d/%d/%d px %d wr %d zf %d z %08X zen %d zf %d blend %d %d/%d\n",
-              r->frame_no, r->dest_buf, type, nv, v[0].x, v[0].y, v[0].z, v[0].rhw, v[0].diffuse, rs.tex_on[0], rs.tex_on[1],
-              s->mi1[0], s->mi2[0], s->mi3[0], s->vf_pos, s->vf_tc, s->vf_diff, s->vf_spec, r->st_pix - px0, r->st_wr - wr0,
-              r->st_zf - zf0, r->z_buf, s->z_en, s->zfunc, s->blend_en, s->src_blend, s->dst_blend);
+    if (!i3d_draw_state(r))
         return;
-    }
-    i3d_primitive_draw(r, &rs, type, nv);
+    r->st_prim++;
+    if ((r->trace_frame >= 0) && (r->frame_no >= r->trace_frame) && (r->frame_no < (r->trace_frame + 3)))
+        pclog("i81x 3D: f%d dst %08X prim %d nv %d v0 (%.1f,%.1f,%.4f w %.4f) col %08X tex %d/%d map %08X %08X %08X vf %d/%d/%d/%d z %08X zen %d zf %d blend %d %d/%d\n",
+              r->frame_no, r->dest_buf, type, nv, v[0].x, v[0].y, v[0].z, v[0].rhw, v[0].diffuse, r->ds[r->cur_ds].tex_on[0],
+              r->ds[r->cur_ds].tex_on[1], s->mi1[0], s->mi2[0], s->mi3[0], s->vf_pos, s->vf_tc, s->vf_diff, s->vf_spec, r->z_buf,
+              s->z_en, s->zfunc, s->blend_en, s->src_blend, s->dst_blend);
+    i3d_primitive_draw(r, type, nv);
 }
 
 static void
-i3d_primitive_draw(i81x_3d_t *r, i3d_raster_t *rsp, int type, int nv)
+i3d_primitive_draw(i81x_3d_t *r, int type, int nv)
 {
     const i3d_state_t *s  = &r->st[r->use];
     const i3d_vtx_t   *v  = r->vtx;
-    i3d_raster_t       rs = *rsp;
+    i3d_raster_t       rs = r->ds[r->cur_ds]; /* setup reads it; the batch keeps its own */
     int                pv;
 
     switch (type) {
@@ -1723,14 +1934,6 @@ i3d_primitive_draw(i81x_3d_t *r, i3d_raster_t *rsp, int type, int nv)
 
 /* ------------------------------------------------------------------ entry */
 
-static inline double
-i3d_now_ns(void)
-{
-    struct timespec ts;
-
-    timespec_get(&ts, TIME_UTC);
-    return (double) ts.tv_sec * 1e9 + (double) ts.tv_nsec;
-}
 
 void
 i81x_3d_cmd(void *p, const uint32_t *c, int n)
@@ -1757,6 +1960,7 @@ i81x_3d_cmd(void *p, const uint32_t *c, int n)
             break;
         default:
             i3d_state_both(r, c, n);
+            r->ds_dirty = 1;
             break;
     }
 }
@@ -1779,6 +1983,7 @@ i81x_3d_context(void *p, uint32_t h)
         r->load = (h >> 8) & 1;
     if (h & (1 << 16))
         r->use = h & 1;
+    r->ds_dirty = 1;
 }
 
 void
@@ -1786,14 +1991,17 @@ i81x_3d_buffers(void *p, uint32_t dest_buf, uint32_t z_buf)
 {
     i81x_3d_t *r = (i81x_3d_t *) p;
 
+    r->ds_dirty = 1;
     if (r->trace && (dest_buf != r->dest_buf)) {
         const i3d_state_t *s = &r->st[r->use];
 
+        i3d_flush(r); /* its pixels counted with its frame */
+
         pclog("i81x 3D: frame in %08X: %.2f ms, %d prims, %d px, %d written, %d Z-fail, %d alpha-fail; dr %d,%d-%d,%d o %d,%d sc %d %d,%d-%d,%d z_en %d zw %d fb %d use %d fmt %d\n",
-              r->dest_buf, r->st_ns / 1e6, r->st_prim, r->st_pix, r->st_wr, r->st_zf, r->st_af, s->dr_xmin, s->dr_ymin, s->dr_xmax, s->dr_ymax,
+              r->dest_buf, r->st_ns / 1e6, r->st_prim, r->ctx.st_pix, r->ctx.st_wr, r->ctx.st_zf, r->ctx.st_af, s->dr_xmin, s->dr_ymin, s->dr_xmax, s->dr_ymax,
               s->dr_ox, s->dr_oy, s->sc_en, s->sc_xmin, s->sc_ymin, s->sc_xmax, s->sc_ymax, s->z_en, s->z_write, s->fb_write, r->use,
               s->dfmt);
-        r->st_prim = r->st_pix = r->st_wr = r->st_zf = r->st_af = 0;
+        r->st_prim = r->ctx.st_pix = r->ctx.st_wr = r->ctx.st_zf = r->ctx.st_af = 0;
         r->st_ns   = 0.0;
     }
     if (dest_buf != r->dest_buf)
@@ -1812,7 +2020,43 @@ i81x_3d_reset(void *p)
     r->load = r->use = 0;
     memset(&r->last, 0, sizeof(r->last));
     r->last.rhw = 1.0f;
-    i3d_tlb_flush(r);
+    r->nds = r->ntris = r->nspans = r->nrng = 0;
+    r->ds_dirty = 1;
+    i3d_tlb_flush(&r->ctx);
+}
+
+/* Shade what is batched. */
+void
+i81x_3d_sync(void *p)
+{
+    i81x_3d_t *r = (i81x_3d_t *) p;
+
+    if (r && r->nspans)
+        i3d_flush(r);
+}
+
+/* Bytes [ga, ga + len) are about to be read or written from outside the
+   3D engine: shade the batch first if it draws into or samples them. */
+void
+i81x_3d_touch(void *p, uint32_t ga, uint32_t len)
+{
+    i81x_3d_t *r = (i81x_3d_t *) p;
+
+    if (!r || !r->nspans)
+        return;
+    for (int i = 0; i < r->nrng; i++) {
+        if ((ga < r->rng_hi[i]) && ((ga + len) > r->rng_lo[i])) {
+            i3d_flush(r);
+            return;
+        }
+    }
+}
+
+/* A frame starts on the display: what is batched shows from it on. */
+void
+i81x_3d_vblank(void *p)
+{
+    i81x_3d_sync(p);
 }
 
 void *
@@ -1821,7 +2065,11 @@ i81x_3d_init(void *gfx)
     i81x_3d_t *r = (i81x_3d_t *) calloc(1, sizeof(i81x_3d_t));
 
     i3d_lut_init();
-    r->gfx   = gfx;
+    r->gfx     = gfx;
+    r->ctx.gfx = gfx;
+    r->ds      = (i3d_raster_t *) calloc(I3D_STATES, sizeof(i3d_raster_t));
+    r->tris    = (i3d_tri_t *) malloc(I3D_TRIS * sizeof(i3d_tri_t));
+    r->spans   = (i3d_span_t *) malloc(I3D_SPANS * sizeof(i3d_span_t));
     r->trace = (getenv("I81X_TRACE") != NULL);
     r->trace_frame = getenv("I81X_TRACE_FRAME") ? atoi(getenv("I81X_TRACE_FRAME")) : -1;
     i81x_3d_reset(r);
@@ -1831,5 +2079,12 @@ i81x_3d_init(void *gfx)
 void
 i81x_3d_close(void *p)
 {
+    i81x_3d_t *r = (i81x_3d_t *) p;
+
+    if (!r)
+        return;
+    free(r->ds);
+    free(r->tris);
+    free(r->spans);
     free(p);
 }

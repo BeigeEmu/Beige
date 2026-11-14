@@ -390,12 +390,15 @@ i81x_ap_addr(i81x_t *dev, uint32_t addr)
     return (addr - dev->aperture_mapping.base) & (I81X_GA_SIZE - 1);
 }
 
+/* CPU access through the aperture waits for 3D work on the same bytes. */
 static uint8_t
 i81x_ap_readb(uint32_t addr, void *priv)
 {
-    i81x_t *dev = (i81x_t *) priv;
+    i81x_t        *dev = (i81x_t *) priv;
+    const uint32_t ga  = i81x_ap_addr(dev, addr);
 
-    return i81x_ga_readb(dev, i81x_ap_addr(dev, addr));
+    i81x_3d_touch(dev->r3d, ga, 1);
+    return i81x_ga_readb(dev, ga);
 }
 
 static uint16_t
@@ -404,15 +407,18 @@ i81x_ap_readw(uint32_t addr, void *priv)
     i81x_t        *dev = (i81x_t *) priv;
     const uint32_t ga  = i81x_ap_addr(dev, addr);
 
+    i81x_3d_touch(dev->r3d, ga, 2);
     return i81x_ga_readb(dev, ga) | (i81x_ga_readb(dev, ga + 1) << 8);
 }
 
 static uint32_t
 i81x_ap_readl(uint32_t addr, void *priv)
 {
-    i81x_t *dev = (i81x_t *) priv;
+    i81x_t        *dev = (i81x_t *) priv;
+    const uint32_t ga  = i81x_ap_addr(dev, addr);
 
-    return i81x_ga_readl(dev, i81x_ap_addr(dev, addr));
+    i81x_3d_touch(dev->r3d, ga, 4);
+    return i81x_ga_readl(dev, ga);
 }
 
 static int i81x_trace; /* I81X_TRACE set: debug logging */
@@ -438,9 +444,11 @@ static void
 i81x_ap_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     i81x_ap_trace(addr, val, 1);
-    i81x_t *dev = (i81x_t *) priv;
+    i81x_t        *dev = (i81x_t *) priv;
+    const uint32_t ga  = i81x_ap_addr(dev, addr);
 
-    i81x_ga_writeb(dev, i81x_ap_addr(dev, addr), val);
+    i81x_3d_touch(dev->r3d, ga, 1);
+    i81x_ga_writeb(dev, ga, val);
 }
 
 static void
@@ -450,6 +458,7 @@ i81x_ap_writew(uint32_t addr, uint16_t val, void *priv)
     i81x_t        *dev = (i81x_t *) priv;
     const uint32_t ga  = i81x_ap_addr(dev, addr);
 
+    i81x_3d_touch(dev->r3d, ga, 2);
     i81x_ga_writeb(dev, ga, val & 0xff);
     i81x_ga_writeb(dev, ga + 1, val >> 8);
 }
@@ -458,9 +467,11 @@ static void
 i81x_ap_writel(uint32_t addr, uint32_t val, void *priv)
 {
     i81x_ap_trace(addr, val, 4);
-    i81x_t *dev = (i81x_t *) priv;
+    i81x_t        *dev = (i81x_t *) priv;
+    const uint32_t ga  = i81x_ap_addr(dev, addr);
 
-    i81x_ga_writel(dev, i81x_ap_addr(dev, addr), val);
+    i81x_3d_touch(dev->r3d, ga, 4);
+    i81x_ga_writel(dev, ga, val);
 }
 
 /* ------------------------------------------------------------------- VGA */
@@ -842,6 +853,8 @@ i81x_vsync(svga_t *svga)
 {
     i81x_t *dev = (i81x_t *) svga->priv;
     static int vdbg;
+
+    i81x_3d_vblank(dev->r3d);
 
     if (i81x_trace && ((vdbg++ % 300) == 0))
         pclog("i81x: vsync: vtotal %d dispend %d vblank %d vsync %d htotal %d hdisp %d render %p wrapper %p gui %d dpms %d override %d crtc17 %02X\n",
@@ -1326,6 +1339,7 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
     uint32_t      *br = dev->br;
     i81x_blt_t     b;
 
+    i81x_3d_sync(dev->r3d); /* the blitter sees what 3D drew */
     memset(&b, 0, sizeof(b));
     br[0] = h;
     dev->blt_count++;
@@ -2033,12 +2047,14 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
 #define I81X_SET(reg) (reg) = ((reg) & ~mask) | (val & mask)
     switch (addr) {
         case 0x02000 ... 0x0201f:
+            i81x_3d_sync(dev->r3d);
             I81X_SET(dev->fence[(addr >> 2) & 7]);
             if (i81x_trace)
                 pclog("i81x: fence %d = %08X\n", (addr >> 2) & 7, dev->fence[(addr >> 2) & 7]);
             i81x_fence_update(dev);
             break;
         case 0x02020:
+            i81x_3d_sync(dev->r3d);
             I81X_SET(dev->pgtbl_ctl);
             i81x_gtt_reload(dev);
             break;
@@ -2153,6 +2169,7 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
                 const uint32_t i = (addr - 0x10000) >> 2;
                 uint8_t       *p = i81x_phys_ptr(dev, (dev->pgtbl_ctl & 0xfffff000) + (i << 2));
 
+                i81x_3d_sync(dev->r3d);
                 I81X_SET(dev->gtt[i]);
                 if (p)
                     *(uint32_t *) p = dev->gtt[i];
