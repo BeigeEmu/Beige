@@ -1726,6 +1726,10 @@ extern int             machine_at_p4b_init(const machine_t *);
 extern int             machine_at_j815epda_init(const machine_t *);
 extern int             machine_at_6a815epq_init(const machine_t *);
 #ifdef EMU_DEVICE_H
+extern const device_t  m6tsl_device;
+#endif
+extern int             machine_at_m6tsl_init(const machine_t *);
+#ifdef EMU_DEVICE_H
 extern const device_t  cairo5_device;
 #endif
 extern int             machine_at_cairo5_init(const machine_t *);

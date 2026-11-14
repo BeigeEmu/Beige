@@ -1239,7 +1239,8 @@ machine_at_m790mr_init(const machine_t *model)
    ($PIR) gives the wiring: the ICH2's own INTA/INTB/INTC/INTD on PIRQA, B,
    H and D, the slots on PIRQA-H (1-8 here). */
 static void
-machine_at_ich2_common_init(const machine_t *model, const device_t *mch, const uint8_t (*slots)[5], int nslots)
+machine_at_ich2_common_init_flash(const machine_t *model, const device_t *mch, const uint8_t (*slots)[5], int nslots,
+                                  const device_t *flash)
 {
     uint8_t bus;
 
@@ -1261,10 +1262,16 @@ machine_at_ich2_common_init(const machine_t *model, const device_t *mch, const u
        POST, a 25-byte SMBus block write, and stop if it does not answer. */
     if (mch == &i815ep_device)
         device_add(ics9xxx_get(ICS9250_08));
-    device_add(&sst_flash_49lf002_device);
+    device_add(flash);
     /* The 845 takes 64 Mbit and larger SDRAM only (12-13 row bits, 4 banks:
        its BIOS stops at POST EEh on anything else): modules of 128 MB up. */
     spd_register_ex(SPD_TYPE_SDRAM, 0x7, (mch == &i845_device) ? 128 : 0, 512);
+}
+
+static void
+machine_at_ich2_common_init(const machine_t *model, const device_t *mch, const uint8_t (*slots)[5], int nslots)
+{
+    machine_at_ich2_common_init_flash(model, mch, slots, nslots, &sst_flash_49lf002_device);
 }
 
 /* Beige: the ASUS P4B, Intel 845 (SDR) + ICH2, Socket 478. Its $PIR wires
@@ -1376,6 +1383,116 @@ machine_at_6a815epq_init(const machine_t *model)
     machine_at_ich2_common_init(model, &i815ep_device, slots, 6);
 
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
+
+    return ret;
+}
+
+static const device_config_t m6tsl_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "tsl0425f",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision TSL0425F",
+                .internal_name = "tsl0425f",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 524288,
+                .files         = { "roms/machines/m6tsl/tsl0425f.bin", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision TSL0425B",
+                .internal_name = "tsl0425b",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 524288,
+                .files         = { "roms/machines/m6tsl/tsl0425b.bin", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t m6tsl_device = {
+    .name          = "Biostar M6TSL",
+    .internal_name = "m6tsl",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = m6tsl_config
+};
+
+/* Beige: the Biostar M6TSL, an 815E (82815 GMCH + ICH2) board with a
+   National PC87366 Super I/O whose VLM, TMS and fan monitor are the
+   board's hardware monitor. Its integrated graphics (the GMCH's, device 2)
+   is not emulated yet: the board runs with an AGP or PCI card. */
+int
+machine_at_m6tsl_init(const machine_t *model)
+{
+    /* $PIR (as the BIOS completes it): bus 2 devices 07h, 00h, 0Ah, 05h,
+       04h and 03h (slots 3-8) on PIRQA-D; device 08h (slot 2), on PIRQE-H,
+       is the ICH2's LAN controller, not emulated. */
+    static const uint8_t slots[6][5] = {
+        { 0x07, 1, 2, 3, 4 }, { 0x00, 2, 3, 4, 1 }, { 0x0a, 4, 1, 2, 3 },
+        { 0x05, 3, 4, 1, 2 }, { 0x04, 2, 3, 4, 1 }, { 0x03, 1, 2, 3, 4 }
+    };
+    int         ret = 0;
+    const char *fn;
+    void       *sio;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x00080000, 524288, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    /* 512 KB: a 4 Mbit firmware hub. */
+    machine_at_ich2_common_init_flash(model, &i815ep_device, slots, 6, &sst_flash_49lf004_device);
+
+    sio = device_add(&pc87366_device);
+
+    /* The PC Health page's channels and dividers, worked out from what the
+       BIOS shows for known inputs (BEIGE_PC87366_PROBE): AVI1 +5V / 2, AVI2
+       Vcore / 2.513, AVI3 VTT, AVI4 2.5 V / 1.735, AVI5 +12V / 6, AVI6 -12V
+       as 1.003 - 5 x AVI6, AVDD the 3.3 V supply; the TMS's remote diode 1
+       is the CPU, its local diode the system; fan monitor 1 the CPU fan,
+       0 the system fan. The BIOS uses the internal VREF. */
+    pc87366_set_vlm_input(sio, 1, 2500);
+    pc87366_set_vlm_input(sio, 2, (hwm_get_vcore() * 1000) / 2513);
+    pc87366_set_vlm_input(sio, 3, 1500);
+    pc87366_set_vlm_input(sio, 4, (2500 * 1000) / 1735);
+    pc87366_set_vlm_input(sio, 5, 2000);
+    pc87366_set_vlm_input(sio, 6, 2601);
+    pc87366_set_temperature(sio, 0, 40);
+    pc87366_set_temperature(sio, 1, 0);
+    pc87366_set_temperature(sio, 2, 30);
+    pc87366_set_fan(sio, 0, 2700);
+    pc87366_set_fan(sio, 1, 4500);
+
+    if (sound_card_current[0] == SOUND_INTERNAL)
+        device_add(machine_get_snd_device(machine));
 
     return ret;
 }

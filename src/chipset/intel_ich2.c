@@ -114,7 +114,8 @@ ich2_func_disabled(const ich2_t *dev, int func)
    (HOSTC bit 0) on, unless FUNC_DIS turns the function off (bit 3) without
    SMB_FOR_BIOS (bit 8), which leaves the I/O space decoded while the
    configuration space stays hidden (ICH2 datasheet 9.1.35; ASUS's BIOSes,
-   the P4B's, hide it so and keep using it). */
+   the P4B's, and Award 6.00PG on the Biostar M6TSL, hide it so and keep
+   using it). */
 static void
 ich2_smbus_remap(ich2_t *dev)
 {
