@@ -2327,25 +2327,29 @@ codegen_SSE_MATH(codeblock_t *block, uop_t *uop)
     int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
     int src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
     int op        = uop->imm_data & 0xff;
+    int prefix    = (uop->imm_data >> 16) & 0xff;
+    int scalar    = (prefix == 0xf2) || (prefix == 0xf3);
     int work      = dest_reg;
 
 #    ifdef RECOMPILER_DEBUG
-    if (!REG_IS_DQ(IREG_GET_SIZE(uop->dest_reg_a_real)) || !REG_IS_DQ(IREG_GET_SIZE(uop->src_reg_b_real)))
+    if (!REG_IS_DQ(IREG_GET_SIZE(uop->dest_reg_a_real)))
         fatal("SSE_MATH %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real);
 #    endif
     codegen_mxcsr_enter(block);
-    if (op == 0x51) /*SQRTPS: src_reg_b alone*/
-        host_x86_SSE_PS_XREG_XREG(block, op, dest_reg, src_reg_b);
+    if ((op == 0x51) && !scalar) /*packed SQRT: src_reg_b alone, the destination whole*/
+        emit_rr(block, prefix, 0, 0, 2, 0x0f00 | op, dest_reg, src_reg_b);
     else {
-        /*dest == src_b (but not src_a): work in XMM_TEMP, src_b stays*/
+        /*dest == src_b (but not src_a): work in XMM_TEMP, src_b stays; a
+          scalar op keeps the rest of src_a*/
         if ((dest_reg == src_reg_b) && (dest_reg != src_reg_a))
             work = REG_XMM_TEMP;
         if (work != src_reg_a)
             host_x86_MOVAPS_XREG_XREG(block, work, src_reg_a);
-        if (op == 0xc2)
-            host_x86_CMPPS_XREG_XREG_IMM(block, work, src_reg_b, (uop->imm_data >> 8) & 7);
-        else
-            host_x86_SSE_PS_XREG_XREG(block, op, work, src_reg_b);
+        emit_rr(block, prefix, 0, 0, 2, 0x0f00 | op, work, src_reg_b);
+        if (op == 0xc2) {
+            codegen_alloc_bytes(block, 1);
+            codegen_addbyte(block, (uop->imm_data >> 8) & 7);
+        }
         if (work != dest_reg)
             host_x86_MOVAPS_XREG_XREG(block, dest_reg, work);
     }
@@ -2353,48 +2357,64 @@ codegen_SSE_MATH(codeblock_t *block, uop_t *uop)
     return 0;
 }
 
-/*Beige: SSE's exact operations (UOP_SSE_INT): the host's own instruction,
-  on an XMM register for an MMX value (its low 64 bits; the upper ones are
-  ignored, and the masks take only the bits that belong to it)*/
+/*Beige: SSE's exact operations (UOP_SSE_INT): the host's own instruction
+  of the guest's encoding (see codegen_ir_defs.h), on XMM registers; an MMX
+  value is an XMM register's low 64 bits, the high ones ignored*/
+static void
+sse_int_emit(codeblock_t *block, uint32_t imm, int reg, int rm)
+{
+    const int prefix = (imm >> 16) & 0xff;
+
+    emit_rr(block, prefix, 0, 0, 2, 0x0f00 | (imm & 0xff), reg, rm);
+    if (imm & SSE_INT_IB) {
+        codegen_alloc_bytes(block, 1);
+        codegen_addbyte(block, (imm >> 8) & 0xff);
+    }
+}
+
 static int
 codegen_SSE_INT(codeblock_t *block, uop_t *uop)
 {
-    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
-    int src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
-    int op        = uop->imm_data & 0xff;
-    int ib        = (uop->imm_data >> 8) & 0xff;
+    const uint32_t imm       = uop->imm_data;
+    const int      dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    const int      src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+    const int      src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
 
-    switch (op) {
-        case 0x70: /*PSHUFW: the low four words as PSHUFLW orders them*/
-            host_x86_PSHUFLW_XREG_XREG_IMM(block, dest_reg, src_reg_b, ib);
-            break;
-        case 0xd7: /*PMOVMSKB r32, mm: the low eight bytes' signs*/
-            host_x86_PMOVMSKB_REG_XREG(block, dest_reg, src_reg_b);
-            host_x86_AND32_REG_IMM(block, dest_reg, 0xff);
-            break;
-        case 0x50: /*MOVMSKPS r32, xmm*/
-            host_x86_MOVMSKPS_REG_XREG(block, dest_reg, src_reg_b);
-            break;
-        case 0xc4: { /*PINSRW mm, r32, imm: word imm & 3*/
-            int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
-
-            if (dest_reg != src_reg_a)
-                host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
-            host_x86_PINSRW_XREG_REG_IMM(block, dest_reg, src_reg_b, ib & 3);
-            break;
-        }
-        default: { /*the packed ones, dest = src_a op src_b*/
-            int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
-            int work      = ((dest_reg == src_reg_b) && (dest_reg != src_reg_a)) ? REG_XMM_TEMP : dest_reg;
+    switch ((imm >> 24) & 7) {
+        case SSE_INT_BIN: {
+            /*dest == src_b (but not src_a): work in XMM_TEMP, src_b stays*/
+            const int work = ((dest_reg == src_reg_b) && (dest_reg != src_reg_a)) ? REG_XMM_TEMP : dest_reg;
 
             if (work != src_reg_a)
                 host_x86_MOVAPS_XREG_XREG(block, work, src_reg_a);
-            host_x86_SSE_66_XREG_XREG(block, op, work, src_reg_b);
+            sse_int_emit(block, imm, work, src_reg_b);
             if (work != dest_reg)
                 host_x86_MOVAPS_XREG_XREG(block, dest_reg, work);
             break;
         }
+        case SSE_INT_UN:
+        case SSE_INT_TOGPR:
+            sse_int_emit(block, imm, dest_reg, src_reg_b);
+            break;
+        case SSE_INT_INS:
+            if (dest_reg != src_reg_a)
+                host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
+            sse_int_emit(block, imm, dest_reg, src_reg_b);
+            break;
+        case SSE_INT_SHIMM:
+            if (dest_reg != src_reg_a)
+                host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
+            sse_int_emit(block, imm, (imm >> 28) & 7, dest_reg);
+            break;
+        case SSE_INT_MOVD:
+            /*MOVD r/m32, xmm: ModRM.reg the XMM register*/
+            sse_int_emit(block, imm, src_reg_b, dest_reg);
+            break;
+        default:
+            fatal("SSE_INT mode %08x\n", imm);
     }
+    if (imm & SSE_INT_MASK8)
+        host_x86_AND32_REG_IMM(block, dest_reg, 0xff);
 
     return 0;
 }
