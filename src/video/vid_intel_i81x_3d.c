@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <beige/beige.h>
 #include <beige/vid_i81x.h>
 
@@ -105,7 +106,8 @@ typedef struct i81x_3d_t {
 
     int trace;   /* I81X_TRACE: log the first instructions */
     int st_prim, st_pix, st_wr, st_zf, st_af; /* per render target, traced */
-    int frame_no, trace_frame;                /* I81X_TRACE_FRAME: log that frame's primitives (and 2 more) */
+    int frame_no, trace_frame;
+    double st_ns;                             /* host time in the engine, traced */                /* I81X_TRACE_FRAME: log that frame's primitives (and 2 more) */
     int trace_n;
     int trace_tri;
 } i81x_3d_t;
@@ -486,6 +488,8 @@ typedef struct i3d_map_t {
     int      w, h, log2;
     int      levels;
     int      row[12]; /* each level's first line */
+    int      lw[12], lh[12]; /* each level's size */
+    float    su[12], sv[12]; /* level texels per base texel */
 } i3d_map_t;
 
 static void
@@ -517,6 +521,10 @@ i3d_map_setup(const i3d_state_t *s, int m, i3d_map_t *mp)
     row = 0;
     mp->levels = 0;
     while (mp->levels < 12) {
+        mp->lw[mp->levels]    = w;
+        mp->lh[mp->levels]    = h;
+        mp->su[mp->levels]    = (float) w / (float) mp->w;
+        mp->sv[mp->levels]    = (float) h / (float) mp->h;
         mp->row[mp->levels++] = row;
         if ((w == 1) && (h == 1))
             break;
@@ -559,6 +567,21 @@ i3d_conv16(int pf, uint32_t v)
     }
 }
 
+/* The 16-bit texel formats as ARGB 8888, by table (built once). */
+static uint32_t *i3d_lut16[4];
+
+static void
+i3d_lut_init(void)
+{
+    if (i3d_lut16[0])
+        return;
+    for (int pf = 0; pf < 4; pf++) {
+        i3d_lut16[pf] = (uint32_t *) malloc(65536 * sizeof(uint32_t));
+        for (uint32_t v = 0; v < 65536; v++)
+            i3d_lut16[pf][v] = i3d_conv16(pf, v);
+    }
+}
+
 static inline int
 i3d_clamp255(int v)
 {
@@ -577,7 +600,7 @@ i3d_texel(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int level, in
         case 0: { /* 8 bpt indexed */
             const uint32_t i = i3d_rd8(r, addr + x);
 
-            argb = i3d_conv16(mp->pf, s->pal[i]);
+            argb = i3d_lut16[mp->pf][s->pal[i]];
             if (use_key && s->ckey_en && ((int) i == s->cidx))
                 *key = 1;
             return argb;
@@ -625,7 +648,7 @@ i3d_texel(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int level, in
         }
         default: /* 16 bpt */
             v    = i3d_rd16(r, addr + x * 2);
-            argb = i3d_conv16(mp->pf, v);
+            argb = i3d_lut16[mp->pf][v];
             break;
     }
 
@@ -640,7 +663,9 @@ i3d_texel(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int level, in
     return argb;
 }
 
-/* A coordinate in texels to an index on a map dimension of n texels. */
+/* A coordinate in texels to an index on a map dimension of n texels. Wrap
+   and mirror happen only on maps with power-of-two sizes (the others are
+   always clamped). */
 static inline int
 i3d_addr(int t, int n, int mode)
 {
@@ -648,15 +673,10 @@ i3d_addr(int t, int n, int mode)
         default:
         case 0: /* wrap */
         case 3: /* wrap shortest */
-            t %= n;
-            return (t < 0) ? (t + n) : t;
+            return t & (n - 1);
         case 1: { /* mirror */
-            const int p = 2 * n;
-
-            t %= p;
-            if (t < 0)
-                t += p;
-            return (t >= n) ? (p - 1 - t) : t;
+            t &= (2 * n) - 1;
+            return (t >= n) ? ((2 * n) - 1 - t) : t;
         }
         case 2: /* clamp */
             return (t < 0) ? 0 : ((t >= n) ? (n - 1) : t);
@@ -666,15 +686,11 @@ i3d_addr(int t, int n, int mode)
 static inline uint32_t
 i3d_lerp4(uint32_t a, uint32_t b, int f) /* f 0..256 */
 {
-    uint32_t out = 0;
+    const uint32_t g  = 256 - f;
+    const uint32_t rb = (((a & 0x00ff00ff) * g + (b & 0x00ff00ff) * f) >> 8) & 0x00ff00ff;
+    const uint32_t ag = ((((a >> 8) & 0x00ff00ff) * g + ((b >> 8) & 0x00ff00ff) * f) >> 8) & 0x00ff00ff;
 
-    for (int i = 0; i < 32; i += 8) {
-        const int ca = (a >> i) & 0xff;
-        const int cb = (b >> i) & 0xff;
-
-        out |= (uint32_t) ((ca + (((cb - ca) * f) >> 8)) & 0xff) << i;
-    }
-    return out;
+    return rb | (ag << 8);
 }
 
 /* A sample of one level at (u, v) in texels. */
@@ -682,8 +698,8 @@ static uint32_t
 i3d_sample_level(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int cs, int level, float u, float v, int linear,
                  int use_key, int *key)
 {
-    const int w = MAX(mp->w >> level, 1);
-    const int h = MAX(mp->h >> level, 1);
+    const int w = mp->lw[level];
+    const int h = mp->lh[level];
     int       um = s->cs_u[cs];
     int       vm = s->cs_v[cs];
 
@@ -691,8 +707,10 @@ i3d_sample_level(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int cs
         um = 2;
         vm = 2;
     }
-    u *= (float) w / (float) mp->w;
-    v *= (float) h / (float) mp->h;
+    if (level) {
+        u *= mp->su[level];
+        v *= mp->sv[level];
+    }
 
     if (!linear) {
         const int x = i3d_addr((int) floorf(u), w, um);
@@ -792,6 +810,25 @@ i3d_sample(i81x_3d_t *r, const i3d_state_t *s, const i3d_map_t *mp, int m, int c
 }
 
 /* -------------------------------------------------------------- the pixel */
+
+/* Attribute planes: a(x, y) = a0 + ax * (x - x0) + ay * (y - y0). */
+#define I3D_NATTR 14
+enum {
+    AT_Z = 0,
+    AT_W,
+    AT_R,
+    AT_G,
+    AT_B,
+    AT_A,
+    AT_SR,
+    AT_SG,
+    AT_SB,
+    AT_F,
+    AT_U0, /* u * w */
+    AT_V0,
+    AT_U1,
+    AT_V1
+};
 
 typedef struct i3d_frag_t {
     int   r, g, b, a;    /* diffuse */
@@ -1002,11 +1039,16 @@ typedef struct i3d_raster_t {
     uint32_t           zbase, zpitch;
     int                cbpp;
     int                cx0, cy0, cx1, cy1; /* the clip rectangle, inclusive */
+    int                need_lod[2];        /* per coordinate set: the LOD matters */
+    int                need_spec, need_fog;
 } i3d_raster_t;
+
+static void i3d_frag(const i3d_raster_t *rs, const float *a0, const float *ax, const float *ay, float dx, float dy,
+                     i3d_frag_t *fr);
 
 /* The pixel pipeline for screen pixel (x, y). */
 static void
-i3d_pixel(i3d_raster_t *rs, int x, int y, const i3d_frag_t *fr)
+i3d_pixel(i3d_raster_t *rs, int x, int y, const float *a0, const float *ax, const float *ay, float dx, float dy)
 {
     i81x_3d_t         *r = rs->r;
     const i3d_state_t *s = rs->s;
@@ -1016,6 +1058,8 @@ i3d_pixel(i3d_raster_t *rs, int x, int y, const i3d_frag_t *fr)
     int                col[4], spec[4], tex[2][4], cur[4], acc[4];
     int                key = 0;
     int                line;
+    i3d_frag_t         frag;
+    const i3d_frag_t  *fr = &frag;
 
     r->st_pix++;
     if (s->stip_en && !((s->stip >> (((y & 3) << 2) + (x & 3))) & 1))
@@ -1023,9 +1067,9 @@ i3d_pixel(i3d_raster_t *rs, int x, int y, const i3d_frag_t *fr)
 
     line = s->vstride ? ((y << 1) + s->voff) : y;
 
-    /* Z */
+    /* Z, before the rest of the fragment is worked out. */
     if (s->z_en || s->z_write) {
-        float z = fr->z;
+        float z = a0[AT_Z] + ax[AT_Z] * dx + ay[AT_Z] * dy;
 
         if (z < 0.0f)
             z = 0.0f;
@@ -1040,6 +1084,7 @@ i3d_pixel(i3d_raster_t *rs, int x, int y, const i3d_frag_t *fr)
             return;
         }
     }
+    i3d_frag(rs, a0, ax, ay, dx, dy, &frag);
 
     col[0] = fr->r;
     col[1] = fr->g;
@@ -1172,24 +1217,6 @@ i3d_pixel(i3d_raster_t *rs, int x, int y, const i3d_frag_t *fr)
 
 /* ----------------------------------------------------------- rasterizing */
 
-/* Attribute planes: a(x, y) = a0 + ax * (x - x0) + ay * (y - y0). */
-#define I3D_NATTR 14
-enum {
-    AT_Z = 0,
-    AT_W,
-    AT_R,
-    AT_G,
-    AT_B,
-    AT_A,
-    AT_SR,
-    AT_SG,
-    AT_SB,
-    AT_F,
-    AT_U0, /* u * w */
-    AT_V0,
-    AT_U1,
-    AT_V1
-};
 
 static void
 i3d_attrs(const i3d_state_t *s, const i3d_vtx_t *v, const i3d_vtx_t *pv, float *a, int zb)
@@ -1216,6 +1243,24 @@ i3d_attrs(const i3d_state_t *s, const i3d_vtx_t *v, const i3d_vtx_t *pv, float *
     a[AT_V1] = v->tc[1][1] * w;
 }
 
+/* log2 to about 0.005, from the float's exponent and a quadratic on its
+   mantissa. */
+static inline float
+i3d_log2f(float x)
+{
+    union {
+        float    f;
+        uint32_t i;
+    } u;
+    float e, m;
+
+    u.f = x;
+    e   = (float) ((int) ((u.i >> 23) & 0xff) - 128);
+    u.i = (u.i & 0x007fffff) | 0x3f800000;
+    m   = u.f;
+    return e + m * (-0.34484843f * m + 2.02466578f) + 0.32512241f;
+}
+
 static inline int
 i3d_clampi(float f)
 {
@@ -1230,8 +1275,9 @@ i3d_frag(const i3d_raster_t *rs, const float *a0, const float *ax, const float *
 {
     float at[I3D_NATTR];
     float w;
+    const int na = rs->ntex ? I3D_NATTR : (AT_F + 1);
 
-    for (int i = 0; i < I3D_NATTR; i++)
+    for (int i = 0; i < na; i++)
         at[i] = a0[i] + ax[i] * dx + ay[i] * dy;
 
     fr->z  = at[AT_Z];
@@ -1239,45 +1285,51 @@ i3d_frag(const i3d_raster_t *rs, const float *a0, const float *ax, const float *
     fr->g  = i3d_clampi(at[AT_G]);
     fr->b  = i3d_clampi(at[AT_B]);
     fr->a  = i3d_clampi(at[AT_A]);
-    fr->sr = i3d_clampi(at[AT_SR]);
-    fr->sg = i3d_clampi(at[AT_SG]);
-    fr->sb = i3d_clampi(at[AT_SB]);
-    fr->f  = i3d_clampi(at[AT_F]);
+    if (rs->need_spec) {
+        fr->sr = i3d_clampi(at[AT_SR]);
+        fr->sg = i3d_clampi(at[AT_SG]);
+        fr->sb = i3d_clampi(at[AT_SB]);
+    } else
+        fr->sr = fr->sg = fr->sb = 0;
+    fr->f = rs->need_fog ? i3d_clampi(at[AT_F]) : 255;
 
     if (!rs->ntex)
         return;
     w = at[AT_W];
     if (w <= 1e-20f)
         w = 1e-20f;
+    w = 1.0f / w;
     for (int cs = 0; cs < 2; cs++) {
         const int   iu = AT_U0 + cs * 2;
         const int   iv = iu + 1;
-        const float u  = at[iu] / w;
-        const float v  = at[iv] / w;
-        /* d(U/W)/dx = (dU/dx - u dW/dx) / W */
-        const float dudx = (ax[iu] - u * ax[AT_W]) / w;
-        const float dvdx = (ax[iv] - v * ax[AT_W]) / w;
-        const float dudy = (ay[iu] - u * ay[AT_W]) / w;
-        const float dvdy = (ay[iv] - v * ay[AT_W]) / w;
-        int         m    = -1;
+        const float u  = at[iu] * w;
+        const float v  = at[iv] * w;
+        float       dudx, dvdx, dudy, dvdy;
+        int         m  = -1;
         float       sw = 1.0f, sh = 1.0f, rho;
 
         fr->tc[cs][0] = u;
         fr->tc[cs][1] = v;
+        fr->lod[cs]   = 0.0f;
+        if (!rs->need_lod[cs])
+            continue;
         for (int t = 0; t < 2; t++) {
             if (rs->tex_on[t] && (rs->s->tex_cs[t] == cs))
                 m = rs->s->tex_map[t];
         }
-        if (m < 0) {
-            fr->lod[cs] = 0.0f;
+        if (m < 0)
             continue;
-        }
+        /* d(U/W)/dx = (dU/dx - u dW/dx) / W */
+        dudx = (ax[iu] - u * ax[AT_W]) * w;
+        dvdx = (ax[iv] - v * ax[AT_W]) * w;
+        dudy = (ay[iu] - u * ay[AT_W]) * w;
+        dvdy = (ay[iv] - v * ay[AT_W]) * w;
         if (rs->s->cs_norm[cs]) {
             sw = (float) rs->map[m].w;
             sh = (float) rs->map[m].h;
         }
         rho = MAX((dudx * sw) * (dudx * sw) + (dvdx * sh) * (dvdx * sh), (dudy * sw) * (dudy * sw) + (dvdy * sh) * (dvdy * sh));
-        fr->lod[cs] = (rho > 0.0f) ? (0.5f * log2f(rho)) : -16.0f;
+        fr->lod[cs] = (rho > 0.0f) ? (0.5f * i3d_log2f(rho)) : -16.0f;
     }
 }
 
@@ -1323,13 +1375,25 @@ i3d_setup(i81x_3d_t *r, i3d_raster_t *rs)
         rs->cy1 = MIN(rs->cy1, s->dr_oy + s->sc_ymax);
     }
 
-    rs->ntex = 0;
+    rs->ntex        = 0;
+    rs->need_lod[0] = rs->need_lod[1] = 0;
     for (int t = 0; t < 2; t++) {
         rs->tex_on[t] = s->tex_en[t] && (s->vf_tc > 0);
         if (rs->tex_on[t]) {
+            const int m = s->tex_map[t];
+
             rs->ntex++;
-            i3d_map_setup(s, s->tex_map[t], &rs->map[s->tex_map[t]]);
+            i3d_map_setup(s, m, &rs->map[m]);
+            /* The LOD picks a mip-map, or between the min and mag filters. */
+            if ((s->mip[m] && rs->map[m].log2) || (!!s->min[m] != !!s->mag[m]))
+                rs->need_lod[s->tex_cs[t]] = 1;
         }
+    }
+    rs->need_fog  = s->fog_en;
+    rs->need_spec = s->spec_en;
+    for (int st = 0; (st < 3) && s->c_op[st]; st++) {
+        if ((s->c_a1[st] == 4) || (s->c_a2[st] == 4))
+            rs->need_spec = 1;
     }
     i3d_tlb_flush(r);
 }
@@ -1415,11 +1479,36 @@ i3d_triangle(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i
 
     for (int py = miny; py <= maxy; py++) {
         const float fy = (float) py + 0.5f;
+        float       lo = (float) minx;
+        float       hi = (float) maxx;
+        int         x0, x1;
 
-        for (int px = minx; px <= maxx; px++) {
+        /* The row's span from the three edges (a pixel of slack each way;
+           the exact test below decides). */
+        for (int i = 0; i < 3; i++) {
+            const float c = e[i][1] * fy + e[i][2];
+
+            if (e[i][0] > 0.0f) {
+                const float t = -c / e[i][0] - 1.5f;
+
+                if (t > lo)
+                    lo = t;
+            } else if (e[i][0] < 0.0f) {
+                const float t = -c / e[i][0] + 0.5f;
+
+                if (t < hi)
+                    hi = t;
+            } else if (c < 0.0f)
+                lo = hi + 1.0f;
+        }
+        if (lo > hi)
+            continue;
+        x0 = MAX(minx, (int) floorf(lo));
+        x1 = MIN(maxx, (int) ceilf(hi));
+
+        for (int px = x0; px <= x1; px++) {
             const float fx = (float) px + 0.5f;
             int         in = 1;
-            i3d_frag_t  fr;
 
             for (int i = 0; i < 3; i++) {
                 const float d = e[i][0] * fx + e[i][1] * fy + e[i][2];
@@ -1431,8 +1520,7 @@ i3d_triangle(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i
             }
             if (!in)
                 continue;
-            i3d_frag(rs, a[0], ax, ay, fx - x[0], fy - y[0], &fr);
-            i3d_pixel(rs, px, py, &fr);
+            i3d_pixel(rs, px, py, a[0], ax, ay, fx - x[0], fy - y[0]);
         }
     }
 }
@@ -1465,12 +1553,8 @@ i3d_rect(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_v
     maxy = MIN(maxy, rs->cy1);
 
     for (int py = miny; py <= maxy; py++) {
-        for (int px = minx; px <= maxx; px++) {
-            i3d_frag_t fr;
-
-            i3d_frag(rs, a[0], ax, ay, (float) px + 0.5f - x[0], (float) py + 0.5f - y[0], &fr);
-            i3d_pixel(rs, px, py, &fr);
-        }
+        for (int px = minx; px <= maxx; px++)
+            i3d_pixel(rs, px, py, a[0], ax, ay, (float) px + 0.5f - x[0], (float) py + 0.5f - y[0]);
     }
 }
 
@@ -1501,20 +1585,18 @@ i3d_line(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_v
         const float fx = x0 + dx * t;
         const float fy = y0 + dy * t;
         float       at[I3D_NATTR], zero[I3D_NATTR];
-        i3d_frag_t  fr;
 
         for (int k = 0; k < I3D_NATTR; k++) {
             at[k]   = a0[k] + (a1[k] - a0[k]) * t;
             zero[k] = 0.0f;
         }
-        i3d_frag(rs, at, zero, zero, 0.0f, 0.0f, &fr);
         for (int w = 0; w < wid; w++) {
             const int px = (int) floorf(fx) + (xmaj ? 0 : (w - wid / 2));
             const int py = (int) floorf(fy) + (xmaj ? (w - wid / 2) : 0);
 
             if ((px < rs->cx0) || (px > rs->cx1) || (py < rs->cy0) || (py > rs->cy1))
                 continue;
-            i3d_pixel(rs, px, py, &fr);
+            i3d_pixel(rs, px, py, at, zero, zero, 0.0f, 0.0f);
         }
     }
 }
@@ -1641,14 +1723,25 @@ i3d_primitive_draw(i81x_3d_t *r, i3d_raster_t *rsp, int type, int nv)
 
 /* ------------------------------------------------------------------ entry */
 
+static inline double
+i3d_now_ns(void)
+{
+    struct timespec ts;
+
+    timespec_get(&ts, TIME_UTC);
+    return (double) ts.tv_sec * 1e9 + (double) ts.tv_nsec;
+}
+
 void
 i81x_3d_cmd(void *p, const uint32_t *c, int n)
 {
     i81x_3d_t *r  = (i81x_3d_t *) p;
     const int  op = (c[0] >> 24) & 0x1f;
+    double     t0;
 
     if (!r || (n < 1))
         return;
+    t0 = r->trace ? i3d_now_ns() : 0.0;
     if (r->trace && (r->trace_n < 600)) {
         r->trace_n++;
         pclog("i81x 3D: %08X n%d %08X %08X %08X %08X | dst %08X z %08X use %d\n", c[0], n, (n > 1) ? c[1] : 0,
@@ -1657,6 +1750,8 @@ i81x_3d_cmd(void *p, const uint32_t *c, int n)
     switch (op) {
         case 0x1f: /* GFXPRIMITIVE */
             i3d_primitive(r, c, n);
+            if (r->trace)
+                r->st_ns += i3d_now_ns() - t0;
             break;
         case 0x1e: /* GFXBLOCK: motion compensation, not done */
             break;
@@ -1694,11 +1789,12 @@ i81x_3d_buffers(void *p, uint32_t dest_buf, uint32_t z_buf)
     if (r->trace && (dest_buf != r->dest_buf)) {
         const i3d_state_t *s = &r->st[r->use];
 
-        pclog("i81x 3D: frame in %08X: %d prims, %d px, %d written, %d Z-fail, %d alpha-fail; dr %d,%d-%d,%d o %d,%d sc %d %d,%d-%d,%d z_en %d zw %d fb %d use %d fmt %d\n",
-              r->dest_buf, r->st_prim, r->st_pix, r->st_wr, r->st_zf, r->st_af, s->dr_xmin, s->dr_ymin, s->dr_xmax, s->dr_ymax,
+        pclog("i81x 3D: frame in %08X: %.2f ms, %d prims, %d px, %d written, %d Z-fail, %d alpha-fail; dr %d,%d-%d,%d o %d,%d sc %d %d,%d-%d,%d z_en %d zw %d fb %d use %d fmt %d\n",
+              r->dest_buf, r->st_ns / 1e6, r->st_prim, r->st_pix, r->st_wr, r->st_zf, r->st_af, s->dr_xmin, s->dr_ymin, s->dr_xmax, s->dr_ymax,
               s->dr_ox, s->dr_oy, s->sc_en, s->sc_xmin, s->sc_ymin, s->sc_xmax, s->sc_ymax, s->z_en, s->z_write, s->fb_write, r->use,
               s->dfmt);
         r->st_prim = r->st_pix = r->st_wr = r->st_zf = r->st_af = 0;
+        r->st_ns   = 0.0;
     }
     if (dest_buf != r->dest_buf)
         r->frame_no++;
@@ -1724,6 +1820,7 @@ i81x_3d_init(void *gfx)
 {
     i81x_3d_t *r = (i81x_3d_t *) calloc(1, sizeof(i81x_3d_t));
 
+    i3d_lut_init();
     r->gfx   = gfx;
     r->trace = (getenv("I81X_TRACE") != NULL);
     r->trace_frame = getenv("I81X_TRACE_FRAME") ? atoi(getenv("I81X_TRACE_FRAME")) : -1;
