@@ -184,6 +184,10 @@ typedef struct acpi_t {
     int         sleep_typ;     /* SLP_TYP written with SLP_EN */
     int         sleep_flags;   /* its suspend_types[] entry */
     int         wake_pending;  /* a wake event, acted on by acpi_sleep_run() */
+    int         slp_defer_typ; /* VIA: a reserved SLP_TYP held back for the BIOS's trap (-1: none) */
+    int         slp_defer_smi; /* an SMI was raised with or after that write */
+    uint64_t    last_smi_tsc;  /* tsc + 1 of this block's last SMI# (0: none) */
+    pc_timer_t  slp_defer_timer;
     int         pwrbtn_held;   /* ms the power button has been held */
     uint64_t    pmtmr_latch;
     int         power_on;      /* the next reset is a power on: resume event */
