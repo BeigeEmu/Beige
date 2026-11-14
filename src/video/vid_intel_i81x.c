@@ -1377,7 +1377,7 @@ i81x_cmd_len(uint32_t h)
 static void i81x_run_rings(i81x_t *dev);
 
 /* One instruction from ring r (batch: from a batch buffer). Returns 0 to stop
-   the stream (a wait, a breakpoint), 1 to go on; *bb_start/*bb_end take a
+   the stream (a wait, a breakpoint), 1 to go on; bb_start and bb_end take a
    batch buffer to start. */
 static int
 i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_start, uint32_t *bb_end)
