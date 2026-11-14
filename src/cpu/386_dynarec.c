@@ -1581,7 +1581,10 @@ exec386_dynarec_turn(const int dbg)
                 bql_unlock();
             }
 
-            if (smi_line) {
+            if (smi_line && UNLIKELY(cpu_smp_count > 1) && cpu_smp_smi_hold()) {
+                /* Taken in turns (cpu_smp_smi_hold()): the turn ends. */
+                cycles = 0;
+            } else if (smi_line) {
                 const int before = in_smm;
 
                 bql_lock();
@@ -2051,6 +2054,8 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
             int started = 0;
             int ret;
 
+            __atomic_store_n(&cpu_smp_together, 1, __ATOMIC_RELEASE);
+
             for (int n = 1; n < cpu_smp_count; n++) {
                 if (cpu_smp_state(n) != CPU_SMP_RUNNING)
                     continue;
@@ -2096,8 +2101,12 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
 
         /* Turns in turn again (a processor in SMM): the APs' queued turns
            end first. */
-        if (UNLIKELY(cpu_smp_count > 1) && (cpu_smp_threads == 2) && (smp_threads > 0))
+        if (UNLIKELY(cpu_smp_count > 1) && (cpu_smp_threads == 2) && (smp_threads > 0)) {
             smp_drain();
+            /* Nothing runs beside the BSP now: an SMI held back is taken. */
+            __atomic_store_n(&cpu_smp_together, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&cpu_smp_smi_held, 0, __ATOMIC_RELEASE);
+        }
 
         if (exec386_dynarec_turn_unlocked(dbg))
             return;

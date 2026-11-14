@@ -146,9 +146,48 @@ int cpu_smp_ahead = 8;
    start-up of the APs, in real mode, stays in turns: its code shares memory
    between the processors in ways only a fixed order of turns has kept
    apart so far. */
+/* Beige: whether the processors run at the same time now (set by the BSP
+   as it starts a period with the APs on their threads, cleared once their
+   queued turns have ended), and whether one of them held an SMI back
+   meanwhile (cpu_smp_smi_hold()). An SMI is taken only in turns: entering
+   SMM maps SMRAM in for every processor (smram_recalc_all() changes the
+   one memory map), so an AP running on meanwhile would read and write
+   SMRAM where it means video memory or RAM (A0000h-BFFFFh), and the
+   processor in SMM could see the map put back under it. */
+int cpu_smp_together;
+int cpu_smp_smi_held;
+
+/* An SMI is pending on the running processor while the processors run at
+   the same time: 1 when it must wait for turns. Its turn ends (cycles 0)
+   and the next period goes to turns (cpu_smp_any_smm()), where it is
+   taken. */
+int
+cpu_smp_smi_hold(void)
+{
+    if (!__atomic_load_n(&cpu_smp_together, __ATOMIC_ACQUIRE))
+        return 0;
+    __atomic_store_n(&cpu_smp_smi_held, 1, __ATOMIC_RELEASE);
+    return 1;
+}
+
+/* SMM entered or left (non-nested) on a processor's own thread: the memory
+   map now shows SMRAM as that processor sees it, which the next thread to
+   start a turn compares with its own (cpu_smp_thread_enter()). Without it
+   the BSP took the map an AP left in SMM at the end of its turn for its
+   own, and wrote video memory into SMRAM. */
+static int cpu_smp_view_smm; /* in_smm of the processor the SMRAM mapping follows */
+
+void
+cpu_smp_smm_view(int smm)
+{
+    cpu_smp_view_smm = smm;
+}
+
 int
 cpu_smp_any_smm(void)
 {
+    if (__atomic_load_n(&cpu_smp_smi_held, __ATOMIC_ACQUIRE))
+        return 1;
     for (int n = 0; n < cpu_smp_count; n++) {
         const cpu_state_t *s = cpu_smp_threads ? &cpu_states[n] : ((n == cpu_smp_current) ? &cpu_state : &cpu_smp_ctx[n].state);
 
@@ -526,8 +565,6 @@ cpu_smp_switch(int n)
    TLB, emptied if anything was invalidated since it ran, the fetch cache
    flushed, and SMRAM as it sees it. The big lock is taken for the memory
    map, if it changes. */
-static int cpu_smp_view_smm; /* in_smm of the processor the SMRAM mapping follows */
-
 void
 cpu_smp_thread_enter(int n)
 {

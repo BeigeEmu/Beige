@@ -1141,6 +1141,7 @@ extern int  cpu_bus_hung;
 extern int  cpu_family_has_f00f(const cpu_family_t *family, int cpu);
 /* Beige: a processor that can be one of two (cpu_smp.c). */
 extern int  cpu_smp_cpu_type_capable(const cpu_family_t *family, int cpu);
+extern int  cpu_smp_smi_hold(void); /* cpu_smp.c: an SMI waits for turns */
 extern int  cpu_smp_requested;
 extern int  x86_f00f_active(void);
 extern void x86_f00f(void);
