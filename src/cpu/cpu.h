@@ -118,7 +118,8 @@ enum {
     CPU_PKG_SLOT2            = (1 << 26),
     CPU_PKG_SOCKET370        = (1 << 27),
     CPU_PKG_GXM              = (1 << 29),
-    CPU_PKG_386EX            = (1 << 30)
+    CPU_PKG_386EX            = (1 << 30),
+    CPU_PKG_SOCKET478        = (int) 0x80000000 /* Beige: the Pentium 4's mPGA478 */
 };
 
 #define CPU_SUPPORTS_DYNAREC 1
@@ -167,7 +168,7 @@ typedef struct cpu_t {
     int8_t      mem_write_cycles;
     int8_t      cache_read_cycles;
     int8_t      cache_write_cycles;
-    int8_t      atclk_div;
+    int16_t     atclk_div; /* Beige: was int8_t, which wrapped above 127 (the 1133 MHz Pentium III, the Pentium 4) */
 } CPU;
 
 typedef struct {
@@ -343,6 +344,16 @@ typedef struct {
     uint64_t pat;        /* 0x00000277 - Pentium II Deschutes and later */
     uint64_t mca_ctl[5]; /* 0x00000400, 0x00000404, 0x00000408, 0x0000040c, 0x00000410 */
     uint64_t ecx570;     /* 0x00000570 */
+
+    /* Beige: the Pentium 4's own (SDM 2001 vol. 3, Table B-1) */
+    uint64_t p4_ebc_soft_poweron; /* 0x0000002b */
+    uint64_t p4_mcg_ext[11];      /* 0x00000180 - 0x0000018a */
+    uint64_t p4_therm[3];         /* 0x0000019a - 0x0000019c */
+    uint64_t p4_misc_enable;      /* 0x000001a0 */
+    uint64_t p4_lbr[4];           /* 0x000001db - 0x000001de */
+    uint8_t  p4_lbr_tos;          /* 0x000001da */
+    uint64_t p4_pebs[3];          /* 0x000003f0 - 0x000003f2 */
+    uint64_t p4_perf[0x100];      /* 0x00000300 - 0x000003ff: counters, CCCRs, ESCRs */
 
     /* Other/Unclassified MSRs */
     uint64_t ecx20; /* 0x00000020, really 0x40000020, but we filter out the top 18 bits
