@@ -1378,7 +1378,7 @@ const device_t p3v4x_device = {
 
 static void
 machine_at_ich2_common_init_flash(const machine_t *model, const device_t *mch, const uint8_t (*slots)[5], int nslots,
-                                  const device_t *flash)
+                                  const device_t *flash, const device_t *clock)
 {
     uint8_t bus;
 
@@ -1397,9 +1397,10 @@ machine_at_ich2_common_init_flash(const machine_t *model, const device_t *mch, c
         pci_register_bus_slot(bus, slots[i][0], PCI_CARD_NORMAL, slots[i][1], slots[i][2], slots[i][3], slots[i][4]);
 
     /* The CK815 clock synthesizer: the BIOSes program it at the start of
-       POST, a 25-byte SMBus block write, and stop if it does not answer. */
+       POST, a 25-byte SMBus block write, and stop if it does not answer. The
+       board's own part when it is known (clock), else the ICS9250-08. */
     if (mch == &i815ep_device)
-        ich2_clock = device_add(ics9xxx_get(ICS9250_08));
+        ich2_clock = device_add(clock ? clock : ics9xxx_get(ICS9250_08));
     device_add(flash);
     /* The 845 takes 64 Mbit and larger SDRAM only (12-13 row bits, 4 banks:
        its BIOS stops at POST EEh on anything else): modules of 128 MB up. */
@@ -1409,7 +1410,7 @@ machine_at_ich2_common_init_flash(const machine_t *model, const device_t *mch, c
 static void
 machine_at_ich2_common_init(const machine_t *model, const device_t *mch, const uint8_t (*slots)[5], int nslots)
 {
-    machine_at_ich2_common_init_flash(model, mch, slots, nslots, &sst_flash_49lf002_device);
+    machine_at_ich2_common_init_flash(model, mch, slots, nslots, &sst_flash_49lf002_device, NULL);
 }
 
 /* Beige: the ASUS P4B, Intel 845 (SDR) + ICH2, Socket 478. Its $PIR wires
@@ -1504,6 +1505,12 @@ machine_at_p4b_init(const machine_t *model)
     return ret;
 }
 
+static void
+cusl2c_fs(void *priv, uint8_t fs)
+{
+    ics94201_set_fs_pins(priv, fs);
+}
+
 int
 machine_at_cusl2c_init(const machine_t *model)
 {
@@ -1520,14 +1527,24 @@ machine_at_cusl2c_init(const machine_t *model)
     if (bios_only || !ret)
         return ret;
 
-    machine_at_ich2_common_init(model, &i815ep_device, slots, 6);
+    /* Its clock is an ICS94201 (board photos). */
+    machine_at_ich2_common_init_flash(model, &i815ep_device, slots, 6, &sst_flash_49lf002_device, &ics94201_device);
 
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
     /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU. The BIOS
        reports a hardware monitor error unless Vcore matches the VID. */
     void *hwm = device_add(&as99127f_device);
     lm78_set_cpu_vid(hwm);
-    machine_asus_jen(hwm, ich2_clock, ASUS_JEN_BUS);
+    machine_asus_jen(hwm, NULL, 0);
+    /* JumperFree, the processor follows the clock the BIOS programs. */
+    if (machine_get_config_int("jumperfree")) {
+        ics94201_set_bus_hook(ich2_clock, cpu_bus_switch);
+        /* The AS99127F's 88h counter drives FS3-FS0, from 0 at power-on
+           (the 66 MHz the board starts at JumperFree): the BIOS steps it to
+           the setting whose ratio it wants (0, VCO / 6 for its 66-83 MHz)
+           and programs the VCO for the chosen speed in bytes 14-15. */
+        lm78_as99127f_set_fs_hook(hwm, 0, cusl2c_fs, ich2_clock);
+    }
 
     if (sound_card_current[0] == SOUND_INTERNAL)
         device_add(machine_get_snd_device(machine));
@@ -1668,7 +1685,7 @@ machine_at_m6tsl_init(const machine_t *model)
         return ret;
 
     /* 512 KB: a 4 Mbit firmware hub. */
-    machine_at_ich2_common_init_flash(model, &i815ep_device, slots, 6, &sst_flash_49lf004_device);
+    machine_at_ich2_common_init_flash(model, &i815ep_device, slots, 6, &sst_flash_49lf004_device, NULL);
 
     sio = device_add(&pc87366_device);
 

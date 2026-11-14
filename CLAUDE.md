@@ -1431,8 +1431,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     is in every ASUS AS99127F board's boot block. `machine_asus_jen(hwm, clock, flags)` and the "JumperFree mode
     (JEN)" setting (`asus_jen_config`, off by default) give it to the P3B-F, CUBX, P3V4X, CUV4X-LS, CUSL2-C and
     CUV4X-D. ASUS_JEN_BUS: the processor follows the ICS9xxx clock the BIOS programs over the SMBus (P3V4X,
-    CUV4X-D, CUV4X-LS apply the speed chosen; the CUSL2-C does not program its clock there and stays at its
-    configured bus). The CUV4X-LS's BIOS sets byte 8 (count) to 21 and programs M/N past the ICS9250-18's six
+    CUV4X-D, CUV4X-LS apply the speed chosen). The CUSL2-C has its own clock part (board photos), the ICS94201
+    (`clock_ics94201.c`, datasheet 0428B; `machine_at_ich2_common_init_flash()`'s clock argument, the other
+    815 boards keep the ICS9250-08): bytes 0-28 by block writes from byte 0 (command and count ignored), block
+    reads give byte 6's count first; byte 0 bit 3 picks FS4-FS0 from byte 0 (bits 2, 7:4) or the latched pins,
+    32 settings each a VCO (14.318 MHz x VCO/REF) and a VCO to CPU ratio (6, 2, 3); byte 8 bit 7 takes the VCO
+    from bytes 14-15 (REF = byte 14 bits 6:0 + 2, VCO = byte 15 and byte 14 bit 7 + 8) at the setting's
+    ratio; 14-15, 16-17, 18-20 load only as sets (at the transfer's stop); FS# readbacks in bytes 1, 4, 7.
+    JumperFree, its BIOS steps the AS99127F's 88h counter (FS3-FS0, from 0 at power-on: started at the
+    configured pins, the power-on loop of resets looked like a hang and gave safe mode) to setting 0 (VCO / 6)
+    and programs the VCO for the speed chosen in 1 MHz steps (402 MHz: VCO 365/13; 582 MHz: 447/11, past the
+    datasheet's 500 MHz VCO limit); `ics94201_set_bus_hook()` gives it to `cpu_bus_switch()`. In jumper mode
+    nothing changes the bus; the BIOS now reads the bus from the pins and names the processor "600E"/"800EB"
+    (it said "600"/"800" with the ICS9250-08). The CUV4X-LS's BIOS sets byte 8 (count) to 21 and programs M/N past the ICS9250-18's six
     registers: `ics9xxx_set_extended()` (32 registers, byte 9 bit 7 M/NEN, CPU clock 14.318 MHz x (N+4)/(M+2)
     with N byte 12, M byte 11 bits 6:0, fitted to its three settings within 0.3%; taken at the transfer's
     end, `ics9xxx_stop()`); the part is not identified. ASUS_JEN_FS_PINS (P3B-F, CUBX): the AS99127F's 88h is

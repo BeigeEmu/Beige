@@ -25,6 +25,7 @@ add_library(dev OBJECT
     cassette.c
     clock_ics9xxx.c
     clock_ics950227.c
+    clock_ics94201.c
     asus_postled.c
     dell_jumper.c
     hwm.c
