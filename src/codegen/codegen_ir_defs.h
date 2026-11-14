@@ -1259,6 +1259,7 @@ void codegen_direct_read_double(codeblock_t *block, int host_reg, void *p);
 void codegen_direct_read_st_8(codeblock_t *block, int host_reg, void *base, int reg_idx);
 void codegen_direct_read_st_64(codeblock_t *block, int host_reg, void *base, int reg_idx);
 void codegen_direct_read_st_double(codeblock_t *block, int host_reg, void *base, int reg_idx);
+void codegen_direct_read_128(codeblock_t *block, int host_reg, void *p); /*Beige: an XMM register*/
 
 void codegen_direct_write_8(codeblock_t *block, void *p, int host_reg);
 void codegen_direct_write_16(codeblock_t *block, void *p, int host_reg);
@@ -1270,6 +1271,7 @@ void codegen_direct_write_double(codeblock_t *block, void *p, int host_reg);
 void codegen_direct_write_st_8(codeblock_t *block, void *base, int reg_idx, int host_reg);
 void codegen_direct_write_st_64(codeblock_t *block, void *base, int reg_idx, int host_reg);
 void codegen_direct_write_st_double(codeblock_t *block, void *base, int reg_idx, int host_reg);
+void codegen_direct_write_128(codeblock_t *block, void *p, int host_reg); /*Beige: an XMM register*/
 
 void codegen_direct_read_16_stack(codeblock_t *block, int host_reg, int stack_offset);
 void codegen_direct_read_32_stack(codeblock_t *block, int host_reg, int stack_offset);

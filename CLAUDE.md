@@ -1151,6 +1151,22 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`_Static_assert` in `codegen_reg.h`): add a new IR register at the end of the enum. c19fcefaf put
   `IREG_pause_count` before them and every compiled x87 access used the next slot (in release 0.3.1; the ArcaOS
   installer's texts came out empty), fixed in 60eb14db4.
+- Recompiler SSE (2026-11-14, Phase 0 of `F:\Claude\Beige\Reports\SSE recompiler plan 2026-11-14.md`; results in
+  `...\SSE recompiler Phase 0 2026-11-14.md`): x86-64 hosts compile MOVUPS/MOVAPS (0F 10/11/28/29) and XORPS
+  (0F 57); every other SSE/SSE2 instruction is still the interpreter's handler. The XMM registers are 128-bit
+  IR registers (`IREG_XMM0-7`, size `IREG_SIZE_DQ`, `REG_DQWORD` in `codegen_reg.c`, `cpu_sse.xmm[]`) in the
+  host XMM registers the x87/MMX code uses, plus two 128-bit temporaries in `cpu_state.pc_sse_temp[]` (no stack
+  slot fits them); `IREG_COUNT` must stay at most 128 (asserted). 128-bit loads/stores: `MEM_DQ` in the x86-64
+  uops, inline when aligned and mapped, else `codegen_mem_load_dq`/`_store_dq` whose C side does the
+  interpreter's SSE_GET128/SSE_PUT128 (two quadwords; a store crossing a page translates both first) through
+  `cpu_state.pc_sse_xfer`. `codegen_ops_sse.c` keeps each handler's check order: SSE_ENTER once per block
+  (`codegen_sse_enter()`, `codegen_sse_entered`, reset where MMX's is and recorded for the loop copies), segment,
+  16-byte alignment #GP(0), limit. ARM64/LoongArch: `codegen_direct_read/write_128` are fatal stubs, nothing
+  allocates a 128-bit register there. `BEIGE_JIT_INTERP_STATS=1` + debug_cmd `jitstats [reset]` counts, by
+  opcode table and opcode, the instructions compiled blocks hand to the interpreter (a global index + call per
+  interpreted instruction, only with the variable). Tests: the P III and P4 test floppies (both passes exact),
+  `Test-Programs\sse-jit\enter-ts.img`/`enter-ud.img` (CR0.TS / CR4.OSFXSR before a compiled MOVAPS in a hot
+  loop) and stress0 (misaligned MOVAPS); scripts in `tools/sse-jit/`.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
@@ -1351,8 +1367,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     XMM state; softfloat with MXCSR rounding/flags, FTZ only while underflow is masked, no DAZ; #XM or #UD by
     CR4.OSXMMEXCPT; RCP/RSQRT within the documented error, not bit-exact; scalar F3 0F forms through
     `x86_opcodes_0f_f3` / `x86_dynarec_opcodes_0f_f3`, NULL on every other CPU, via `opREPE_0F`; the
-    recompiler never compiles SSE: it calls the handlers, `opcode_0f_modrm_sse` in `codegen.c` decoding the
-    ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
+    recompiler compiles a few SSE instructions (see "Recompiler SSE" above) and calls the handlers for the rest,
+    `opcode_0f_modrm_sse` in `codegen.c` decoding the ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
     host with a 109-form test floppy, in Win98 SE and Win2000 (`Test-Programs\new-devices\pentium3\sse-test`).
   - Pentium 4 (2026-11-14, branch `pentium4-845`; `F:\Claude\Beige\Reports\Pentium 4 and Intel 845 2026-11-14.md`):
     `CPU_PENTIUM4`, the Willamette in the mPGA478 (`CPU_PKG_SOCKET478`, bit 31; D0 0F12h, 1.4-2.0 GHz, family

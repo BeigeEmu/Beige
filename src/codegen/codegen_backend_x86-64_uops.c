@@ -62,6 +62,13 @@ REG_IS_Q(int size)
     return size == IREG_SIZE_Q;
 }
 
+/*Beige: 128 bits, an XMM register*/
+static inline int
+REG_IS_DQ(int size)
+{
+    return size == IREG_SIZE_DQ;
+}
+
 static int
 codegen_ADD(codeblock_t *block, uop_t *uop)
 {
@@ -1654,13 +1661,14 @@ enum {
     MEM_L,
     MEM_Q,
     MEM_SINGLE,
-    MEM_DOUBLE
+    MEM_DOUBLE,
+    MEM_DQ /*Beige: 128 bits, XMM_TEMP / an XMM register*/
 };
 
 static inline int
 mem_access_size(int kind)
 {
-    static const int sizes[] = { 1, 2, 4, 8, 4, 8 };
+    static const int sizes[] = { 1, 2, 4, 8, 4, 8, 16 };
 
     return sizes[kind];
 }
@@ -1795,6 +1803,9 @@ codegen_mem_slow(codeblock_t *block, const mem_slow_t *slow)
             case MEM_L:
                 host_x86_MOV32_REG_REG(block, slow->dest_reg, REG_ECX);
                 break;
+            case MEM_DQ:
+                host_x86_MOVAPS_XREG_XREG(block, slow->dest_reg, REG_XMM_TEMP);
+                break;
             default:
                 host_x86_MOVQ_XREG_XREG(block, slow->dest_reg, REG_XMM_TEMP);
                 break;
@@ -1876,6 +1887,9 @@ codegen_mem_load(codeblock_t *block, uop_t *uop, int kind, int dest_reg, void *r
         case MEM_SINGLE:
             host_x86_CVTSS2SD_XREG_BASE_INDEX(block, dest_reg, REG_RSI, REG_RCX);
             break;
+        case MEM_DQ:
+            host_x86_MOVDQU_XREG_BASE_INDEX(block, dest_reg, REG_RSI, REG_RCX);
+            break;
         default:
             host_x86_MOVQ_XREG_BASE_INDEX(block, dest_reg, REG_RSI, REG_RCX);
             break;
@@ -1910,6 +1924,9 @@ codegen_mem_store(codeblock_t *block, uop_t *uop, int kind, void *rout)
             break;
         case MEM_SINGLE:
             host_x86_MOVD_BASE_INDEX_XREG(block, REG_RSI, REG_RDI, REG_XMM_TEMP);
+            break;
+        case MEM_DQ:
+            host_x86_MOVDQU_BASE_INDEX_XREG(block, REG_RSI, REG_RDI, REG_XMM_TEMP);
             break;
         default:
             host_x86_MOVQ_BASE_INDEX_XREG(block, REG_RSI, REG_RDI, REG_XMM_TEMP);
@@ -1963,6 +1980,8 @@ codegen_MEM_LOAD_REG(codeblock_t *block, uop_t *uop)
         codegen_mem_load(block, uop, MEM_L, dest_reg, codegen_mem_load_long);
     } else if (REG_IS_Q(dest_size)) {
         codegen_mem_load(block, uop, MEM_Q, dest_reg, codegen_mem_load_quad);
+    } else if (REG_IS_DQ(dest_size)) {
+        codegen_mem_load(block, uop, MEM_DQ, dest_reg, codegen_mem_load_dq);
     }
 #    ifdef RECOMPILER_DEBUG
     else
@@ -2120,6 +2139,9 @@ codegen_MEM_STORE_REG(codeblock_t *block, uop_t *uop)
     } else if (REG_IS_Q(src_size)) {
         host_x86_MOVQ_XREG_XREG(block, REG_XMM_TEMP, src_reg);
         codegen_mem_store(block, uop, MEM_Q, codegen_mem_store_quad);
+    } else if (REG_IS_DQ(src_size)) {
+        host_x86_MOVAPS_XREG_XREG(block, REG_XMM_TEMP, src_reg);
+        codegen_mem_store(block, uop, MEM_DQ, codegen_mem_store_dq);
     }
 #    ifdef RECOMPILER_DEBUG
     else
@@ -2188,6 +2210,8 @@ codegen_MOV(codeblock_t *block, uop_t *uop)
         host_x86_MOVQ_XREG_XREG(block, dest_reg, src_reg);
     } else if (REG_IS_Q(dest_size) && REG_IS_Q(src_size)) {
         host_x86_MOVQ_XREG_XREG(block, dest_reg, src_reg);
+    } else if (REG_IS_DQ(dest_size) && REG_IS_DQ(src_size)) {
+        host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg);
     }
 #    ifdef RECOMPILER_DEBUG
     else
@@ -4012,6 +4036,11 @@ codegen_XOR(codeblock_t *block, uop_t *uop)
 
     if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a) && REG_IS_Q(src_size_b) && uop->dest_reg_a_real == uop->src_reg_a_real) {
         host_x86_PXOR_XREG_XREG(block, dest_reg, src_reg_b);
+    } else if (REG_IS_DQ(dest_size) && REG_IS_DQ(src_size_a) && REG_IS_DQ(src_size_b)) {
+        /*Beige: XORPS and its kin; the swap above keeps src_b out of dest*/
+        if (dest_reg != src_reg_a)
+            host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
+        host_x86_PXOR_XREG_XREG(block, dest_reg, src_reg_b);
     } else if (REG_IS_L(dest_size) && REG_IS_L(src_size_a) && REG_IS_L(src_size_b)) {
         if (dest_reg != src_reg_a)
             host_x86_MOV32_REG_REG(block, dest_reg, src_reg_a);
@@ -4608,6 +4637,11 @@ codegen_direct_read_64(codeblock_t *block, int host_reg, void *p)
     host_x86_MOVQ_XREG_ABS(block, host_reg, p);
 }
 void
+codegen_direct_read_128(codeblock_t *block, int host_reg, void *p)
+{
+    host_x86_MOVDQU_XREG_ABS(block, host_reg, p);
+}
+void
 codegen_direct_read_pointer(codeblock_t *block, int host_reg, void *p)
 {
     host_x86_MOV64_REG_ABS(block, host_reg, p);
@@ -4667,6 +4701,11 @@ void
 codegen_direct_write_64(codeblock_t *block, void *p, int host_reg)
 {
     host_x86_MOVQ_ABS_XREG(block, p, host_reg);
+}
+void
+codegen_direct_write_128(codeblock_t *block, void *p, int host_reg)
+{
+    host_x86_MOVDQU_ABS_XREG(block, p, host_reg);
 }
 void
 codegen_direct_write_pointer(codeblock_t *block, void *p, int host_reg)

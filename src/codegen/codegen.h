@@ -477,6 +477,7 @@ extern int codegen_fpu_entered;
   again although the block has entered the FPU*/
 extern int codegen_fpu_es_check;
 extern int codegen_mmx_entered;
+extern int codegen_sse_entered; /*Beige: the block passed SSE_ENTER (codegen_ops_sse.c)*/
 
 extern int codegen_fpu_loaded_iq[8];
 extern int codegen_reg_loaded[8];
@@ -487,6 +488,7 @@ void codegen_generate_reset(void);
 
 int  codegen_get_instruction_uop(codeblock_t *block, uint32_t pc, int *first_instruction, int *TOP);
 void codegen_get_instruction_entered(int ins, int *fpu_entered, int *fpu_es_check, int *mmx_entered);
+int  codegen_get_instruction_sse_entered(int ins); /*Beige*/
 void codegen_get_instruction_tags(int ins, uint8_t *tag_valid, uint8_t *tag_empty);
 void codegen_set_loop_start(struct ir_data_t *ir, int first_instruction);
 
@@ -520,5 +522,9 @@ extern int  dynarec_mov_drx(uint32_t op);
 extern int      codegen_mov_ss_pair_valid;
 extern uint32_t codegen_mov_ss_pair_pc;
 extern int      codegen_instruction_room(void);
+
+/* Beige: BEIGE_JIT_INTERP_STATS (codegen.c) */
+extern int  codegen_interp_stats;
+extern void codegen_interp_stats_dump(int reset);
 
 #endif

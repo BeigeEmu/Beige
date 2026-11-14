@@ -541,6 +541,8 @@ typedef struct {
        processor, so that each thread runs on its own (cpu_cur) */
     fpu_state_t pc_fpu;            /* fpu_state, the softfloat FPU's registers */
     cpu_sse_t   pc_sse;            /* cpu_sse */
+    XMM_REG     pc_sse_temp[2];    /* the recompiler's 128-bit temporaries (IREG_temp0_DQ, IREG_temp1_DQ) */
+    XMM_REG     pc_sse_xfer;       /* a 128-bit access's data on the recompiler's slow path (codegen_mem_*_dq) */
     msr_t       pc_msr;            /* cpu_msr (was msr) */
     uint32_t    pc_dr[8];          /* cpu_dr (was dr): DR0-DR7 */
     uint32_t    pc_tr_regs[8];     /* _tr: the 386/486 test registers */

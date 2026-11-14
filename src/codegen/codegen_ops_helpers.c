@@ -418,6 +418,9 @@ codegen_can_unroll_full(codeblock_t *block, ir_data_t *ir, UNUSED(uint32_t next_
     codegen_get_instruction_entered(first_instruction, &head_fpu_entered, &head_fpu_es_check, &head_mmx_entered);
     if ((head_mmx_entered && !codegen_mmx_entered) || (head_fpu_entered && !codegen_fpu_entered))
         return 0;
+    /*Beige: SSE's entry likewise (codegen_ops_sse.c)*/
+    if (codegen_get_instruction_sse_entered(first_instruction) && !codegen_sse_entered)
+        return 0;
     if (head_fpu_entered && !head_fpu_es_check && codegen_fpu_es_check)
         return 0;
 
