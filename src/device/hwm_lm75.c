@@ -138,8 +138,11 @@ lm75_i2c_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv
         return 0;
     } else if (dev->i2c_state == 0) {
         dev->i2c_state = 1;
-        /* Linux lm75.c driver relies on the address register not changing if bit 2 is set. */
-        if (((dev->addr_register & 0x80) && dev->as99127f) || !(data & 0x04))
+        /* Linux lm75.c driver relies on the address register not changing if bit 2 is set.
+           Beige: an AS99127F takes any pointer to its own registers (80h up)
+           -- the new pointer's bit 7, not the old one's: the boards' BIOSes read
+           84h first thing after a reset, when the pointer is still 00h. */
+        if (((data & 0x80) && dev->as99127f) || !(data & 0x04))
             dev->addr_register = data;
         return 1;
     }
