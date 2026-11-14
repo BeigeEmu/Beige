@@ -551,6 +551,22 @@ uhci_process_td(uhci_t *dev, uint32_t td)
        maximum packet (MAXP: 64 or 32 bytes) before EOF2 (UHCI 1.1 1.3.1). */
     if (dev->ns_left < (UHCI_EOF2_NS + usbn_bus_ns(0, 0, 1, (dev->cmd & CMD_MAXP) ? 64 : 32)))
         return TD_NO_TIME;
+    /* Nor one that could not end before EOF2 itself: a low-speed packet of 8
+       bytes takes about 117 us against a full-speed MAXP packet's 59, so a
+       low-speed TD started just before the preSOF point ran past EOF2 and was
+       an EOF babble that disabled the port -- one the real bus never sees,
+       its devices being the only source of babble.  (The MB-8500TUC's AMI
+       USB code queues a whole GET_DESCRIPTOR(configuration) in one frame.)
+       The longest it can take: MaxLen, at most 8 bytes at low speed and
+       MAXP at full speed for an IN. */
+    {
+        const int ls  = !!(ctrl & TD_LS);
+        int       top = maxlen;
+        if ((pid == USB_PID_IN) && (top > (ls ? 8 : ((dev->cmd & CMD_MAXP) ? 64 : 32))))
+            top = ls ? 8 : ((dev->cmd & CMD_MAXP) ? 64 : 32);
+        if (!(ctrl & TD_ISO) && (dev->ns_left < (UHCI_EOF2_NS + usbn_bus_ns(ls, 0, pid == USB_PID_IN, top))))
+            return TD_NO_TIME;
+    }
 
     /* Isochronous: one transaction in this TD's frame, whatever happens --
        no handshake, no NAK, no retry.  A device that does not stream
