@@ -1864,8 +1864,14 @@ cpu_smp_park(int n)
 static __attribute__((noinline)) void
 smp_ap_thread_run(int n)
 {
+    int halted = 0;
+
     for (;;) {
-        int spins = 0;
+        /* Halted after its last turn, the processor gets its next one only
+           with an interrupt (exec386_dynarec_ap_wakeable()): it sleeps at
+           once instead of spinning first (an idle Linux AP's thread spun
+           about 5% of a host core away, one 20000-PAUSE spin a turn). */
+        int spins = halted ? 20000 : 0;
 
         while (!__atomic_load_n(&smp_go[n], __ATOMIC_ACQUIRE)) {
             if (++spins < 20000) {
@@ -1881,6 +1887,7 @@ smp_ap_thread_run(int n)
             exec386_dynarec_ap_turn(n, smp_job_ran[n], 1);
         else
             exec386_dynarec_ap_turn(n, smp_job_ran[n], 0);
+        halted = cpu_smp_halted(n);
         __atomic_sub_fetch(&smp_go[n], 1, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(&smp_sleeping[0], __ATOMIC_SEQ_CST))
             thread_set_event(smp_wake[0]);

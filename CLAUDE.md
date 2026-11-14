@@ -917,7 +917,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   turns it off. One processor runs as fast as before the threads work; Linux with two busy processors,
   60 emulated s: 22-23 s at 160 us against 42-43 s in turns. Open: BeOS SMP's `dhcp_client` crash with no
   network card and a rare NT4 `win32k.sys` stop, both in the threaded modes and most likely the guests' own
-  races; halted APs spin; no save states with two processors tested.
+  races. A halted AP's host thread sleeps on its event at once after its turn instead of spinning first (2026-11-14:
+  an idle two-CPU Linux used 4.5 s of host CPU per 30 s instead of 5.2). Beige has no save states at all.
 - More than two processors (2026-11-07, Phase 0 of `F:\Claude\Beige\Info\Multi-CPU boards - feasibility
   report.md`; details in `F:\Claude\Beige\smp.md` 5b): `CPU_SMP_MAX` 8, a board's maximum from its flags --
   `MACHINE_DUAL` 2, `MACHINE_QUAD` 4, `MACHINE_HEX` 6 (`machine_max_cpus()`; no board has QUAD/HEX yet) --
@@ -934,8 +935,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   message vector with interrupts off, hung at the splash on four). BeOS reaches its desktop on four in
   both modes; Windows 2000 Professional boots there but, licensed for two, starts two. Automation
   `regs <n>` / `apic <n>` read any processor's registers and IRR/ISR (a processor past the last answers
-  "no such processor"; until 2026-11-07 that reply was never sent and the client read the next one). Still two-only: MSR 2Ah's agent
-  ID (6-way boards need cluster bits).
+  "no such processor"; until 2026-11-07 that reply was never sent and the client read the next one). MSR 2Ah's agent
+  ID covers them since the 6X6 (bits 17:16 the cluster, 21:20 the agent, from the board's APIC IDs).
 - Acer AcerAltos 19000Pro4, the "X3" board (2026-11-07, `acerx3` in `m_at_eisa_pci.c`; Phase 1 of the multi-CPU
   feasibility report; `MACHINE_QUAD`): four Pentium Pros on the 450GX with its auxiliary PB (bus 1), PCEB/ESC
   (board ID ACR1D51) with the ESC's I/O APIC through the full core (`ioapic_esc_device`, `esc_set_ioapic()`:
@@ -1105,8 +1106,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     leave every IDE drive at Type None ("Operating System not found"): Main > Secondary Master = CD-ROM
     boots a CD. Tiny Core: 2 CPUs, both busy.
   - AIR P6KDI: dual (AMI 1996: "x2", MP 1.1 table). Now an 82093AA, `MACHINE_APIC | MACHINE_DUAL`.
-    Tiny Core: 2 CPUs, both busy. The Pentium II runs at about 90 MHz there (BIOS "(Unknown) x2, 90MHz"):
-    open, not SMP.
+    Tiny Core: 2 CPUs, both busy. ("(Unknown) x2, 90MHz" was that rig's out-of-spec 90 MHz Pentium Pro
+    setting; with Pentium II 233s the BIOS reads "Pentium II x2, 233MHz".)
   - I/O APIC (`ioapic_wire_set()`): an ISA source on an entry programmed level-triggered holds the line
     until the device lowers it (as an ISA IRQ line does), and the EOI sends it again. The Dual Fortress's
     table marks ISA IRQ 6, 7 and 9-15 level, active high (its ELCR reads 0200h: the BIOS's template), and
