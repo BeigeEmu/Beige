@@ -387,6 +387,11 @@ acpi_raise_smi(void *priv, int do_smi)
 {
     acpi_t *dev = (acpi_t *) priv;
 
+    if (do_smi) {
+        dev->last_smi_tsc  = tsc + 1; /* 0: none yet */
+        dev->slp_defer_smi = 1;
+    }
+
     if (dev->regs.glbctl & 0x01) {
         if ((dev->vendor == VEN_VIA) || (dev->vendor == VEN_VIA_596B)) {
             if (!dev->regs.smi_lock || !dev->regs.smi_active) {
@@ -421,6 +426,41 @@ acpi_raise_smi(void *priv, int do_smi)
                 smi_raise();
         }
     }
+}
+
+/* Beige: the machine sleeps instead of pausing: from the end of this block
+   of CPU time, the CPU no longer runs and the timers, RTC and devices do,
+   until a wake event (acpi_sleep_run()). The resets the sleeping state
+   implies happen on the way out (acpi_wake_now()). */
+static void
+acpi_enter_sleep(acpi_t *dev, int typ, int sus_typ)
+{
+    if (sus_typ & SUS_NVR) {
+        /* Suspend to RAM. */
+        nvr_reg_write(0x000f, 0xff, dev->nvr);
+    }
+
+    dev->sleeping     = 1;
+    dev->sleep_typ    = typ;
+    dev->sleep_flags  = sus_typ;
+    dev->wake_pending = 0;
+    acpi_sleeping     = 1;
+    pclog("ACPI: sleeping (SLP_TYP %i)\n", dev->sleep_typ);
+}
+
+/* A reserved SLP_TYP held back (VIA, acpi_reg_write_common_regs()): no SMI
+   came, so no BIOS trap took it -- Power On Suspend, as before. */
+static void
+acpi_slp_defer_timer(void *priv)
+{
+    acpi_t *dev = (acpi_t *) priv;
+    int     typ = dev->slp_defer_typ;
+
+    dev->slp_defer_typ = -1;
+    if ((typ < 0) || dev->sleeping || dev->slp_defer_smi || in_smm)
+        return;
+    if (dev->suspend_types[typ] & SUS_SUSPEND)
+        acpi_enter_sleep(dev, typ, dev->suspend_types[typ]);
 }
 
 /* The ICH2's GPIs that GPI_ROUT sends to SMI# (route 1) or SCI (route 2). */
@@ -1460,7 +1500,11 @@ acpi_reg_read_via_common(int size, uint16_t addr, void *priv)
             ret = (dev->regs.gptren >> shift32) & 0xff;
             break;
         default:
-            ret = acpi_reg_read_common_regs(size, addr, priv);
+            /* Beige: only offsets 00h-3Fh are the ACPI registers; the common
+               code masks with 3Fh, so an offset from 40h up that the chip's
+               own function did not decode read PM1_CNT and its neighbours. */
+            if (addr < 0x40)
+                ret = acpi_reg_read_common_regs(size, addr, priv);
             break;
     }
 
@@ -1919,24 +1963,22 @@ acpi_reg_write_common_regs(UNUSED(int size), uint16_t addr, uint8_t val, void *p
                     return;
                 }
 
-                if (sus_typ & SUS_SUSPEND) {
-                    if (sus_typ & SUS_NVR) {
-                        /* Suspend to RAM. */
-                        nvr_reg_write(0x000f, 0xff, dev->nvr);
-                    }
-
-                    /* Beige: the machine sleeps instead of pausing: from the end
-                       of this block of CPU time, the CPU no longer runs and
-                       the timers, RTC and devices do, until a wake event
-                       (acpi_sleep_run()). The resets the sleeping state
-                       implies happen on the way out (acpi_wake_now()). */
-                    dev->sleeping     = 1;
-                    dev->sleep_typ    = (val >> 2) & 7;
-                    dev->sleep_flags  = sus_typ;
-                    dev->wake_pending = 0;
-                    acpi_sleeping     = 1;
-                    pclog("ACPI: sleeping (SLP_TYP %i)\n", dev->sleep_typ);
-                }
+                /* Beige: SLP_TYP 3 is reserved on the VT82C596B and 686A/B
+                   (datasheets, PM I/O 04h): it starts no sleep, and Award's
+                   BIOSes for them put 3 in their DSDTs' sleep packages (the
+                   ASUS P3V4X's _S1_, the CUV4X-LS's _S1_ and _S3_) and trap
+                   the PM1_CNT write with a GPIO range trap (PCS), whose SMI
+                   handler writes the real type -- on the CUV4X-LS 1 (STR) for
+                   S3, which only it can tell from S1.  So the write waits a
+                   moment: with an SMI raised meanwhile (or by the same write)
+                   the BIOS decides; with none, the old behaviour: Power On
+                   Suspend. */
+                if ((dev->vendor == VEN_VIA_596B) && (((val >> 2) & 7) == 3)) {
+                    dev->slp_defer_typ = 3;
+                    dev->slp_defer_smi = dev->last_smi_tsc && ((tsc + 1 - dev->last_smi_tsc) < 1000); /* by the same instruction */
+                    timer_set_delay_u64(&dev->slp_defer_timer, 20 * TIMER_USEC);
+                } else if (sus_typ & SUS_SUSPEND)
+                    acpi_enter_sleep(dev, (val >> 2) & 7, sus_typ);
             }
             dev->regs.pmcntrl = ((dev->regs.pmcntrl & ~(0xff << shift16)) | (val << shift16)) & 0x3f07 /* 0x3c07 */;
             if ((addr == 0x04) && ((old ^ val) & 0x01)) {
@@ -2471,6 +2513,14 @@ acpi_reg_write_via_common(int size, uint16_t addr, uint8_t val, void *priv)
                                ((dev->vendor == VEN_VIA_596B) ? 0x000000df : 0x000000d9);
             break;
         default:
+            /* Beige: offsets from 40h up that the chip's own function does
+               not decode are nothing: the common code masks with 3Fh, so a
+               write there reached PM1_CNT and its neighbours.  The ASUS
+               CUV4X-LS's S3 resume code writes FFFFh to the 686B's read-only
+               SMI/Resume Status at 45h, which became SLP_EN with SLP_TYP 7 --
+               a soft off at every resume. */
+            if (addr >= 0x40)
+                break;
             old = dev->regs.pmcntrl;
             acpi_reg_write_common_regs(size, addr, val, priv);
             /* Clearing GBL_STS clears BIOS_RLS. Setting GBL_RLS sets BIOS_STS
@@ -3875,9 +3925,7 @@ acpi_wake_now(acpi_t *dev)
         /* Suspend to RAM (SUS_NVR) removes main power: the ISA/LPC devices
            (the Super I/O's floppy controller, serial and parallel ports,
            ISA cards) come back from reset too; the RTC is battery-backed
-           and keeps its state (an RTC alarm wake still shows its AF).
-           Without it Linux's floppy driver timed out after an S3 resume on
-           the CUSL2C (its reset found the controller as it had left it). */
+           and keeps its state (an RTC alarm wake still shows its AF). */
         if (sus_typ & SUS_NVR)
             device_reset_all_but(DEVICE_ISA | DEVICE_ISA16, &nvr_at_device);
         dev->regs       = regs;
@@ -4295,6 +4343,8 @@ acpi_reset(void *priv)
 
     memset(&dev->regs, 0x00, sizeof(acpi_regs_t));
     dev->smi_held = 0;
+    dev->slp_defer_typ = -1;
+    timer_stop(&dev->slp_defer_timer);
     /* The SMC's PM timer is off until MSC_EN's TMR_ON_OFF turns it on. */
     dev->pmtmr_stopped = (dev->vendor == VEN_SMC);
     dev->pmtmr_hold    = 0;
@@ -4478,6 +4528,7 @@ acpi_close(void *priv)
     timer_stop(&dev->timer);
     /* Beige: and every other timer of the block, before it is freed. */
     timer_stop(&dev->resume_timer);
+    timer_stop(&dev->slp_defer_timer);
     timer_stop(&dev->pwrbtn_timer);
     timer_stop(&dev->gp_timer);
     timer_stop(&dev->per_timer);
@@ -4605,6 +4656,8 @@ acpi_init(const device_t *info)
 
     timer_add(&dev->timer, acpi_timer_overflow, dev, 0);
     timer_add(&dev->resume_timer, acpi_timer_resume, dev, 0);
+    timer_add(&dev->slp_defer_timer, acpi_slp_defer_timer, dev, 0);
+    dev->slp_defer_typ = -1;
     timer_add(&dev->pwrbtn_timer, acpi_pwrbtn_timer, dev, 0);
 
     timer_on_auto(&dev->pwrbtn_timer, 16. * 1000.);

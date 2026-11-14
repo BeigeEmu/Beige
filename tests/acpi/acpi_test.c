@@ -401,6 +401,51 @@ test_via_686(void)
     done(dev);
 }
 
+/* Offsets from 40h up are not the ACPI registers again: a write of FFFFh to
+   the 686B's read-only 45h (the CUV4X-LS's S3 resume) was SLP_EN with
+   SLP_TYP 7 through the common code's 3Fh mask. */
+static void
+test_via_no_alias(void)
+{
+    acpi_t *dev = make(&acpi_via_596b_device);
+
+    acpi_set_via_686(dev, 2);
+    acpi_reset(dev);
+    wr(dev, 0x04, 0x01); /* SCI_EN */
+    wr(dev, 0x44, 0xff);
+    wr(dev, 0x45, 0xff);
+    CHECK(power_offs == 0);
+    CHECK(acpi_sleep_state() == 0);
+    CHECK(rd(dev, 0x04) == 0x01);
+    CHECK(rd(dev, 0x50) == 0x00); /* not the GPE block at 10h */
+    CHECK(rd(dev, 0x44) != 0x01); /* its own register, not PM1_CNT */
+    done(dev);
+}
+
+/* SLP_TYP 3 is reserved on the 596B/686: with an SMI (the BIOS's trap of
+   the write) the BIOS decides; with none it is Power On Suspend, as before. */
+static void
+test_via_reserved_slp_typ(void)
+{
+    acpi_t *dev = make(&acpi_via_596b_device);
+
+    wr(dev, 0x05, 0x2c);           /* SLP_EN, SLP_TYP 3 */
+    CHECK(acpi_sleep_state() == 0); /* not at once */
+    advance(30);
+    CHECK(acpi_sleep_state() != 0); /* no SMI came: POS */
+    done(dev);
+
+    dev = make(&acpi_via_596b_device);
+    wr(dev, 0x05, 0x2c);
+    acpi_raise_smi(dev, 1);         /* the trap's SMI */
+    advance(30);
+    CHECK(acpi_sleep_state() == 0);
+    wr(dev, 0x05, 0x24);            /* the handler's real type: STR */
+    CHECK(acpi_sleep_state() != 0);
+    CHECK(dev->sleep_typ == 1);
+    done(dev);
+}
+
 /* ---------------------------------------------------------------- SiS 5595 */
 
 /* RI_STS with RI_EN: SCI with SCI_EN, else SMI# through LEG_EN SMI_EN. */
@@ -638,6 +683,8 @@ main(void)
     test_via_insmi();
     test_via_gp23();
     test_via_686();
+    test_via_no_alias();
+    test_via_reserved_slp_typ();
     test_sis5595_ri();
     test_sis5595_gp_timer();
     test_sis5595_smbus();
