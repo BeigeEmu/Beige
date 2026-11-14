@@ -12,7 +12,8 @@
  *          sends the first byte's index as the command; a write then sends
  *          the count and the bytes, a read returns byte 8's count and the
  *          bytes from the index on). The frequency it is asked to make is
- *          recorded, not applied: the bus speed stays the machine's.
+ *          recorded, not applied: the bus speed stays the machine's. Its
+ *          registers keep their values through system resets.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -134,8 +135,11 @@ ics950227_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *pri
     return 1;
 }
 
+/* Power-on only: the registers live through system resets (the reset line
+   does not reach the part), which is how the P4B's BIOS tells the reset it
+   made to apply a frequency (byte 10 M/NEN still set) from a hang. */
 static void
-ics950227_reset(void *priv)
+ics950227_power_on(void *priv)
 {
     ics950227_t *dev = (ics950227_t *) priv;
 
@@ -155,7 +159,7 @@ ics950227_init(UNUSED(const device_t *info))
 {
     ics950227_t *dev = (ics950227_t *) calloc(1, sizeof(ics950227_t));
 
-    ics950227_reset(dev);
+    ics950227_power_on(dev);
     i2c_sethandler(i2c_smbus, 0x69, 1, ics950227_start, ics950227_read, ics950227_write, NULL, dev);
 
     return dev;
@@ -177,7 +181,7 @@ const device_t ics950227_device = {
     .local         = 0,
     .init          = ics950227_init,
     .close         = ics950227_close,
-    .reset         = ics950227_reset,
+    .reset         = NULL,
     .available     = NULL,
     .speed_changed = NULL,
     .force_redraw  = NULL,

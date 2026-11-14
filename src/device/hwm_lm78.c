@@ -30,6 +30,7 @@
 #include "cpu.h"
 #include <beige/i2c.h>
 #include <beige/hwm.h>
+#include <beige/pci.h>
 
 #define LM78_I2C                0x010000
 #define LM78_W83781D            0x020000
@@ -81,6 +82,10 @@ typedef struct lm78_t {
 
     uint8_t dxp;
     uint8_t vid; /* Beige: VID3-0 inputs (VID0-3 in 47h); 0 unless lm78_set_cpu_vid() */
+    /* Beige: AS99127F 82h bit 0, set by writing 80h bit 1 and kept with the
+       security EEPROM (byte 1024 of the .nvr): no system reset clears it. */
+    uint8_t cpu_latch;
+    uint8_t gpi84; /* Beige: AS99127F 84h, the board's inputs (bit 0 the JEN jumper on the P4B); 01h by default */
 
     uint16_t isa_base;
 } lm78_t;
@@ -114,10 +119,16 @@ lm78_nvram(lm78_t *dev, uint8_t save)
 
     FILE *fp = nvr_fopen(nvr_path, save ? "wb" : "rb");
     if (fp) {
-        if (save)
+        if (save) {
             fwrite(&dev->as99127f.nvram, sizeof(dev->as99127f.nvram), 1, fp);
-        else
+            fwrite(&dev->cpu_latch, 1, 1, fp);
+        } else {
             (void) !fread(&dev->as99127f.nvram, sizeof(dev->as99127f.nvram), 1, fp);
+            /* Files from before the latch end at byte 1023: latch clear. */
+            if (fread(&dev->cpu_latch, 1, 1, fp) != 1)
+                dev->cpu_latch = 0;
+            dev->cpu_latch &= 0x01;
+        }
         fclose(fp);
     }
 
@@ -320,7 +331,7 @@ lm78_reset(void *priv)
             dev->as99127f.regs[1][0x00] = 0x88;
             dev->as99127f.regs[1][0x01] = 0x10;
             dev->as99127f.regs[1][0x03] = 0x02; /* GPO, but things break if GPO16 isn't set */
-            dev->as99127f.regs[1][0x04] = 0x01;
+            dev->as99127f.regs[1][0x04] = dev->gpi84;
             dev->as99127f.regs[1][0x05] = 0x1f;
             lm78_as99127f_write(dev, 0x06, 0x2f);
 
@@ -485,6 +496,12 @@ lm78_as99127f_read(void *priv, uint8_t reg)
 {
     const lm78_t *dev = (lm78_t *) priv;
     uint8_t       ret = dev->as99127f.regs[1][reg & 0x7f];
+
+    /* Beige: 82h bit 0 is the latch. The P4B's boot block (F000:6F00) takes
+       it clear for a processor just fitted: it pulses 80h bit 1, which sets
+       it, and opens Setup ("Since you use a new CPU"); set, it boots on. */
+    if ((reg & 0x7f) == 0x02)
+        ret = (ret & 0xfe) | dev->cpu_latch;
 
     lm78_log("LM78: read(%02X, AS99127F) = %02X\n", reg, ret);
 
@@ -775,6 +792,13 @@ lm78_as99127f_write(void *priv, uint8_t reg, uint8_t val)
     dev->as99127f.regs[1][reg] = val;
 
     switch (reg) {
+        case 0x00:
+            if ((val & 0x02) && !dev->cpu_latch) {
+                dev->cpu_latch                 = 1;
+                dev->as99127f.nvram_updated    = 1;
+            }
+            break;
+
         case 0x01:
             if (val & 0x40) {
                 dev->as99127f.regs[1][0x00] = 0x88;
@@ -808,10 +832,15 @@ lm78_as99127f_write(void *priv, uint8_t reg, uint8_t val)
     return 1;
 }
 
+/* CLKRST: the board's reset line, as the chipset's own hard reset (CF9h):
+   devices are reset, not made anew, so what lives on standby power -- the
+   clock synthesizer's registers, this chip's latch -- stays, and the BIOS
+   finds the frequency it programmed (the P4B's boot block reads the clock's
+   byte 10 for that after the reset JumperFree makes, F000:6C70). */
 static void
 lm78_reset_timer(UNUSED(void *priv))
 {
-    pc_reset_hard();
+    pci_system_reset();
 }
 
 static void
@@ -873,6 +902,7 @@ lm78_init(const device_t *info)
     lm78_t *dev = (lm78_t *) calloc(1, sizeof(lm78_t));
 
     dev->local = info->local;
+    dev->gpi84 = 0x01;
 
     /* Set global default values. */
     hwm_values_t defaults = {
@@ -956,6 +986,18 @@ lm78_set_cpu_vid(void *priv)
 
     dev->vid        = ((2050 - vcore) + 25) / 50;
     dev->regs[0x47] = (dev->regs[0x47] & 0xf0) | dev->vid;
+}
+
+/* Beige: the AS99127F's 84h holds inputs the board wires to its jumpers
+   (the BIOS only reads it); 01h, the default, is what the earlier boards
+   were given. */
+void
+lm78_as99127f_set_gpi(void *priv, uint8_t val)
+{
+    lm78_t *dev = (lm78_t *) priv;
+
+    dev->gpi84                  = val;
+    dev->as99127f.regs[1][0x04] = val;
 }
 
 void
