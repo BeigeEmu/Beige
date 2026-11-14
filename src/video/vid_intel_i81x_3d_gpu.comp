@@ -1,0 +1,824 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          Intel 810/815 graphics -- GPU lane span shader.
+ *
+ *          The kernel side of the GPU lane in vid_intel_i81x_3d.c: the CPU
+ *          pixel pipeline there (i3d_pixel and its helpers) ported
+ *          operation for operation, so the bytes it writes are the CPU's.
+ *          Floats are `precise` (no contraction; the CPU file is built
+ *          with -ffp-contract=off), the one divide is the correctly
+ *          rounded fdiv_cr, float-to-int conversions go through f2i,
+ *          defined on both sides the same way out of range, and the LOD's
+ *          log2 is the same quadratic on the float's bits.
+ *
+ *          Memory is a mirror of the 64 MB graphics address space, linear
+ *          (before the fences and the GTT): the CPU copies a batch's
+ *          ranges in and out through them, so the kernel never translates.
+ *
+ *          A workgroup covers 64 pixels of one row; each invocation owns
+ *          one pixel and walks the row's spans in submission order,
+ *          shading the ones that cover it, so overlapping primitives land
+ *          in draw order with no barriers. Bytes are written with atomics:
+ *          neighbouring 16-bit pixels share a word.
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-i81x-gpu-spv.sh
+ *          after changing this file.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 64) in;
+
+#include "vid_ati_rage128_gpu_fdiv.glsl"
+
+/* Records: i3d_gpu_map_t, i3d_gpu_state_t, i3d_tri_t in
+   vid_intel_i81x_3d.c, every field 4 bytes, same order. */
+struct map_t {
+    uint  base, pitch;
+    int   fmt, pf, csc, log2m, w, h, levels;
+    int   row[12], lw[12], lh[12];
+    float su[12], sv[12];
+    int   mip, mag, min_f, lod_max, lod_min, lod_bias;
+    uint  pal[256];
+};
+
+struct state_t {
+    uint  cbase, cpitch, zbase, zpitch;
+    int   cbpp, dfmt, vstride, voff, stip_en, stip;
+    int   z_en, z_write, zfunc, zbias;
+    int   mono, spec_rgb, spec_en, fog_en;
+    uint  fog_color;
+    int   atest_en, afunc, aref, fb_write, blend_en, src_blend, dst_blend;
+    int   kill_, key_new, ckey_en, chroma_en;
+    uint  chroma_lo, chroma_hi;
+    int   cidx;
+    uint  factor;
+    int   ntex, need_spec, need_fog;
+    int   c_acc[3], c_a1[3], c_a1r[3], c_a1i[3], c_a2[3], c_a2r[3], c_a2i[3], c_op[3];
+    int   a_a1[3], a_a1i[3], a_a2[3], a_a2i[3], a_op[3];
+    int   tex_on[2], tex_map[2], tex_cs[2], cs_norm[2], cs_u[2], cs_v[2], need_lod[2];
+    map_t map[2];
+};
+
+#define AT_Z  0
+#define AT_W  1
+#define AT_R  2
+#define AT_G  3
+#define AT_B  4
+#define AT_A  5
+#define AT_SR 6
+#define AT_SG 7
+#define AT_SB 8
+#define AT_F  9
+#define AT_U0 10
+#define AT_V0 11
+#define AT_U1 12
+#define AT_V1 13
+#define NATTR 14
+
+struct tri_t {
+    int   ds;
+    float x0, y0;
+    float c[14], dx[14], dy[14];
+};
+
+layout(std430, binding = 0) buffer Mem { uint mem[]; };
+layout(std430, binding = 1) readonly buffer Texm { uint texm[]; }; /* unused: maps are in the mirror */
+layout(std430, binding = 2) readonly buffer States { state_t st[]; };
+layout(std430, binding = 3) readonly buffer Tris { tri_t tris[]; };
+layout(std430, binding = 4) readonly buffer Spans { ivec4 spans[]; }; /* y, x0, x1, tri */
+layout(std430, binding = 5) readonly buffer Rows { uvec2 rows[]; };   /* first span, count */
+
+layout(push_constant) uniform PC {
+    uint nrows; /* rows of this dispatch */
+    uint first; /* its first row record */
+    uint mask;  /* the mirror's byte mask */
+} pc;
+
+uint g_si; /* the state of the span being shaded */
+uint g_ti; /* its triangle */
+#define S st[g_si]
+#define T tris[g_ti]
+
+/* ---- memory ---- */
+uint
+rd8(uint a)
+{
+    a &= pc.mask;
+    return (mem[a >> 2] >> ((a & 3u) * 8u)) & 0xffu;
+}
+
+uint
+rd16(uint a)
+{
+    a &= pc.mask & ~1u;
+    return (mem[a >> 2] >> ((a & 2u) * 8u)) & 0xffffu;
+}
+
+void
+wr8(uint a, uint v)
+{
+    uint sh;
+
+    a &= pc.mask;
+    sh = (a & 3u) * 8u;
+    atomicAnd(mem[a >> 2], ~(0xffu << sh));
+    atomicOr(mem[a >> 2], (v & 0xffu) << sh);
+}
+
+void
+wr16(uint a, uint v)
+{
+    uint sh;
+
+    a &= pc.mask & ~1u;
+    sh = (a & 2u) * 8u;
+    atomicAnd(mem[a >> 2], ~(0xffffu << sh));
+    atomicOr(mem[a >> 2], (v & 0xffffu) << sh);
+}
+
+/* ---- small helpers, as vid_intel_i81x_3d.c ---- */
+int
+f2i(float f)
+{
+    return ((f > -2147483648.0) && (f < 2147483648.0)) ? int(f) : int(0x80000000u);
+}
+
+int
+clamp255(int v)
+{
+    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+}
+
+int
+mul255(int a, int b)
+{
+    return (a * b + 127) / 255;
+}
+
+int
+clampi(float f)
+{
+    precise float t = f + 0.5;
+    int           i = f2i(t);
+
+    return (i < 0) ? 0 : ((i > 255) ? 255 : i);
+}
+
+float
+log2q(float x)
+{
+    uint           u = floatBitsToUint(x);
+    precise float  e = float(int((u >> 23) & 0xffu) - 128);
+    precise float  m = uintBitsToFloat((u & 0x007fffffu) | 0x3f800000u);
+    precise float  r = e + m * (-0.34484843 * m + 2.02466578) + 0.32512241;
+
+    return r;
+}
+
+uint
+conv16(int pf, uint v)
+{
+    uint r, g, b, a;
+
+    if (pf == 1) { /* ARGB 1555 */
+        r = (v >> 10) & 0x1fu;
+        g = (v >> 5) & 0x1fu;
+        b = v & 0x1fu;
+        a = ((v & 0x8000u) != 0u) ? 0xffu : 0u;
+        return (a << 24) | (((r << 3) | (r >> 2)) << 16) | (((g << 3) | (g >> 2)) << 8) | ((b << 3) | (b >> 2));
+    }
+    if (pf == 2) { /* ARGB 4444 */
+        a = (v >> 12) & 0xfu;
+        r = (v >> 8) & 0xfu;
+        g = (v >> 4) & 0xfu;
+        b = v & 0xfu;
+        return ((a * 0x11u) << 24) | ((r * 0x11u) << 16) | ((g * 0x11u) << 8) | (b * 0x11u);
+    }
+    if (pf == 3) { /* AY 88 */
+        a = v >> 8;
+        r = v & 0xffu;
+        return (a << 24) | (r << 16) | (r << 8) | r;
+    }
+    /* RGB 565 */
+    r = (v >> 11) & 0x1fu;
+    g = (v >> 5) & 0x3fu;
+    b = v & 0x1fu;
+    return 0xff000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+}
+
+/* ---- texels ---- */
+bool g_key; /* the texel matched the colour or chroma key */
+
+uint
+texel(uint m, int level, int x, int y, bool use_key)
+{
+    uint addr = S.map[m].base + uint(S.map[m].row[level] + y) * S.map[m].pitch;
+    uint v, argb;
+    int  fmt = S.map[m].fmt;
+
+    if (fmt == 0) { /* 8 bpt indexed */
+        uint i = rd8(addr + uint(x));
+
+        argb = S.map[m].pal[i];
+        if (use_key && (S.ckey_en != 0) && (int(i) == S.cidx))
+            g_key = true;
+        return argb;
+    }
+    if (fmt == 1) /* 8 bpt: I in all four channels */
+        return rd8(addr + uint(x)) * 0x01010101u;
+    if (fmt == 5) { /* 4:2:2 */
+        uint a2 = addr + uint(x & ~1) * 2u;
+        uint d  = rd16(a2) | (rd16(a2 + 2u) << 16);
+        int  yy, cb, cr;
+
+        if (S.map[m].pf == 0) { /* UYVY */
+            yy = int(((x & 1) != 0) ? (d >> 24) : ((d >> 8) & 0xffu));
+            cb = int(d & 0xffu);
+            cr = int((d >> 16) & 0xffu);
+        } else if (S.map[m].pf == 2) { /* YVYU */
+            yy = int(((x & 1) != 0) ? ((d >> 16) & 0xffu) : (d & 0xffu));
+            cr = int((d >> 8) & 0xffu);
+            cb = int(d >> 24);
+        } else if (S.map[m].pf == 3) { /* VYUY */
+            yy = int(((x & 1) != 0) ? (d >> 24) : ((d >> 8) & 0xffu));
+            cr = int(d & 0xffu);
+            cb = int((d >> 16) & 0xffu);
+        } else { /* YUYV */
+            yy = int(((x & 1) != 0) ? ((d >> 16) & 0xffu) : (d & 0xffu));
+            cb = int((d >> 8) & 0xffu);
+            cr = int(d >> 24);
+        }
+        if (S.map[m].csc != 0) {
+            int c  = yy - 16;
+            int dd = cb - 128;
+            int e  = cr - 128;
+
+            return 0xff000000u | (uint(clamp255((298 * c + 409 * e + 128) >> 8)) << 16) |
+                   (uint(clamp255((298 * c - 100 * dd - 208 * e + 128) >> 8)) << 8) | uint(clamp255((298 * c + 516 * dd + 128) >> 8));
+        }
+        return 0xff000000u | (uint(cr) << 16) | (uint(yy) << 8) | uint(cb);
+    }
+    v    = rd16(addr + uint(x) * 2u);
+    argb = conv16(S.map[m].pf, v);
+    if (use_key && (S.chroma_en != 0)) {
+        int rr = int((argb >> 16) & 0xf8u), gg = int((argb >> 8) & 0xfcu), bb = int(argb & 0xf8u);
+
+        if ((rr >= int((S.chroma_lo >> 16) & 0xf8u)) && (rr <= int((S.chroma_hi >> 16) & 0xf8u)) &&
+            (gg >= int((S.chroma_lo >> 8) & 0xfcu)) && (gg <= int((S.chroma_hi >> 8) & 0xfcu)) &&
+            (bb >= int(S.chroma_lo & 0xf8u)) && (bb <= int(S.chroma_hi & 0xf8u)))
+            g_key = true;
+    }
+    return argb;
+}
+
+int
+taddr(int t, int n, int mode)
+{
+    if ((mode == 0) || (mode == 3))
+        return t & (n - 1);
+    if (mode == 1) {
+        t &= (2 * n) - 1;
+        return (t >= n) ? ((2 * n) - 1 - t) : t;
+    }
+    return (t < 0) ? 0 : ((t >= n) ? (n - 1) : t);
+}
+
+uint
+lerp4(uint a, uint b, int f)
+{
+    uint g  = uint(256 - f);
+    uint uf = uint(f);
+    uint rb = (((a & 0x00ff00ffu) * g + (b & 0x00ff00ffu) * uf) >> 8) & 0x00ff00ffu;
+    uint ag = ((((a >> 8) & 0x00ff00ffu) * g + ((b >> 8) & 0x00ff00ffu) * uf) >> 8) & 0x00ff00ffu;
+
+    return rb | (ag << 8);
+}
+
+uint
+sample_level(uint m, int cs, int level, float u, float v, bool linear, bool use_key)
+{
+    int w  = S.map[m].lw[level];
+    int h  = S.map[m].lh[level];
+    int um = S.cs_u[cs];
+    int vm = S.cs_v[cs];
+
+    if (S.map[m].log2m == 0) {
+        um = 2;
+        vm = 2;
+    }
+    if (level != 0) {
+        precise float uu = u * S.map[m].su[level];
+        precise float vv = v * S.map[m].sv[level];
+
+        u = uu;
+        v = vv;
+    }
+    if (!linear) {
+        int x = taddr(f2i(floor(u)), w, um);
+        int y = taddr(f2i(floor(v)), h, vm);
+
+        return texel(m, level, x, y, use_key);
+    } else {
+        precise float fu  = u - 0.5;
+        precise float fv  = v - 0.5;
+        int           x0  = f2i(floor(fu));
+        int           y0  = f2i(floor(fv));
+        precise float fax = (fu - float(x0)) * 256.0;
+        precise float fay = (fv - float(y0)) * 256.0;
+        int           ax  = f2i(fax);
+        int           ay  = f2i(fay);
+        int           xa  = taddr(x0, w, um);
+        int           xb  = taddr(x0 + 1, w, um);
+        int           ya  = taddr(y0, h, vm);
+        int           yb  = taddr(y0 + 1, h, vm);
+        bool          k0, k1, k2, k3;
+        uint          t00, t10, t01, t11;
+        bool          save = g_key;
+
+        g_key = false;
+        t00   = texel(m, level, xa, ya, use_key);
+        k0    = g_key;
+        g_key = false;
+        t10   = texel(m, level, xb, ya, use_key);
+        k1    = g_key;
+        g_key = false;
+        t01   = texel(m, level, xa, yb, use_key);
+        k2    = g_key;
+        g_key = false;
+        t11   = texel(m, level, xb, yb, use_key);
+        k3    = g_key;
+        g_key = save;
+
+        if (use_key && (k0 || k1 || k2 || k3)) {
+            if (S.key_new != 0) {
+                g_key = true;
+                if (k0)
+                    t00 = 0u;
+                if (k1)
+                    t10 = 0u;
+                if (k2)
+                    t01 = 0u;
+                if (k3)
+                    t11 = 0u;
+            } else {
+                int  ni = (((ay >= 128) ? 1 : 0) << 1) | ((ax >= 128) ? 1 : 0);
+                uint nt = (ni == 0) ? t00 : ((ni == 1) ? t10 : ((ni == 2) ? t01 : t11));
+                bool kn = (ni == 0) ? k0 : ((ni == 1) ? k1 : ((ni == 2) ? k2 : k3));
+
+                if (kn)
+                    g_key = true;
+                if (k0)
+                    t00 = nt;
+                if (k1)
+                    t10 = nt;
+                if (k2)
+                    t01 = nt;
+                if (k3)
+                    t11 = nt;
+            }
+        }
+        return lerp4(lerp4(t00, t10, ax), lerp4(t01, t11, ax), ay);
+    }
+}
+
+uint
+sample_tex(uint m, int cs, float u, float v, float lod)
+{
+    int           mip = S.map[m].mip;
+    int           lmax, lmin;
+    precise float l;
+
+    if (S.cs_norm[cs] != 0) {
+        precise float uu = u * float(S.map[m].w);
+        precise float vv = v * float(S.map[m].h);
+
+        u = uu;
+        v = vv;
+    }
+    l = lod + float(S.map[m].lod_bias) * 0.0625;
+
+    if ((l <= 0.0) || (mip == 0) || (S.map[m].log2m == 0))
+        return sample_level(m, cs, 0, u, v, (l <= 0.0) ? (S.map[m].mag != 0) : (S.map[m].min_f != 0), true);
+
+    lmax = S.map[m].lod_max >> 4;
+    lmin = ((S.map[m].lod_min != 0) && (S.map[m].lod_min < S.map[m].levels)) ? S.map[m].lod_min : (S.map[m].levels - 1);
+    if (l < float(lmax))
+        l = float(lmax);
+    if (l > float(lmin))
+        l = float(lmin);
+
+    if (mip == 3) {
+        int           l0 = f2i(l);
+        int           l1 = min(l0 + 1, lmin);
+        precise float ff = (l - float(l0)) * 256.0;
+        int           f  = f2i(ff);
+        uint          a  = sample_level(m, cs, l0, u, v, S.map[m].min_f != 0, true);
+        bool          save;
+        uint          b;
+
+        if ((l1 == l0) || (f == 0))
+            return a;
+        save  = g_key;
+        b     = sample_level(m, cs, l1, u, v, S.map[m].min_f != 0, false);
+        g_key = save;
+        return lerp4(a, b, f);
+    }
+    {
+        precise float lr = l + 0.5;
+
+        return sample_level(m, cs, f2i(lr), u, v, S.map[m].min_f != 0, true);
+    }
+}
+
+/* ---- the blend stages ---- */
+ivec3
+carg(int stg, int which, ivec4 col, ivec4 spec, ivec4 tex0, ivec4 tex1, ivec4 cur, ivec4 acc)
+{
+    int   sel = (which != 0) ? S.c_a2[stg] : S.c_a1[stg];
+    int   rep = (which != 0) ? S.c_a2r[stg] : S.c_a1r[stg];
+    int   inv = (which != 0) ? S.c_a2i[stg] : S.c_a1i[stg];
+    ivec4 v;
+    ivec3 o;
+
+    if (sel == 1)
+        v = ivec4(int((S.factor >> 16) & 0xffu), int((S.factor >> 8) & 0xffu), int(S.factor & 0xffu), int(S.factor >> 24));
+    else if (sel == 2)
+        v = acc;
+    else if (sel == 3)
+        v = col;
+    else if (sel == 4)
+        v = spec;
+    else if (sel == 5)
+        v = cur;
+    else if (sel == 6)
+        v = tex0;
+    else if (sel == 7)
+        v = tex1;
+    else
+        v = ivec4(255);
+    for (int i = 0; i < 3; i++) {
+        int x = (rep != 0) ? v.w : v[i];
+
+        o[i] = (inv != 0) ? (255 - x) : x;
+    }
+    return o;
+}
+
+int
+aarg(int stg, int which, ivec4 col, ivec4 tex0, ivec4 tex1, ivec4 cur)
+{
+    int sel = (which != 0) ? S.a_a2[stg] : S.a_a1[stg];
+    int inv = (which != 0) ? S.a_a2i[stg] : S.a_a1i[stg];
+    int x;
+
+    if (sel == 1)
+        x = int(S.factor >> 24);
+    else if (sel == 3)
+        x = col.w;
+    else if (sel == 5)
+        x = cur.w;
+    else if (sel == 6)
+        x = tex0.w;
+    else if (sel == 7)
+        x = tex1.w;
+    else
+        x = 255;
+    return (inv != 0) ? (255 - x) : x;
+}
+
+int
+blend_op(int op, int a1, int a2, int ia, int fa, int t0a, int t1a, int t0c, int t1c)
+{
+    switch (op) {
+        case 0x01:
+            return a1;
+        case 0x02:
+            return a2;
+        case 0x03:
+            return mul255(a1, a2);
+        case 0x04:
+            return clamp255(mul255(a1, a2) * 2);
+        case 0x05:
+            return clamp255(mul255(a1, a2) * 4);
+        case 0x06:
+            return clamp255(a1 + a2);
+        case 0x07:
+            return clamp255(a1 + a2 - 128);
+        case 0x08:
+            return mul255(ia, a1) + mul255(255 - ia, a2);
+        case 0x0a:
+            return mul255(fa, a1) + mul255(255 - fa, a2);
+        case 0x10:
+            return mul255(t0a, a1) + mul255(255 - t0a, a2);
+        case 0x11:
+            return mul255(t1a, a1) + mul255(255 - t1a, a2);
+        case 0x12:
+            return mul255(t0c, a1) + mul255(255 - t0c, a2);
+        case 0x13:
+            return mul255(t1c, a1) + mul255(255 - t1c, a2);
+        case 0x14:
+            return clamp255(a1 - a2);
+        default:
+            return a1;
+    }
+}
+
+bool
+cmpf(int func, int a, int b)
+{
+    switch (func) {
+        case 1:
+            return false;
+        case 2:
+            return a < b;
+        case 3:
+            return a == b;
+        case 4:
+            return a <= b;
+        case 5:
+            return a > b;
+        case 6:
+            return a != b;
+        case 7:
+            return a >= b;
+        default:
+            return true;
+    }
+}
+
+ivec4
+bfactor(int f, ivec4 src, ivec4 dst, int sa)
+{
+    switch (f) {
+        case 1:
+            return ivec4(0);
+        case 3:
+            return src;
+        case 4:
+            return ivec4(255) - src;
+        case 5:
+        case 12:
+            return ivec4(sa);
+        case 6:
+        case 13:
+            return ivec4(255 - sa);
+        case 8:
+            return ivec4(0);
+        case 9:
+            return dst;
+        case 10:
+            return ivec4(255) - dst;
+        case 11: {
+            int m = min(sa, 255 - dst.w);
+
+            return ivec4(m, m, m, 255);
+        }
+        default:
+            return ivec4(255);
+    }
+}
+
+/* ---- the pixel ---- */
+float
+attr(int i, float dx, float dy)
+{
+    precise float r = T.c[i] + T.dx[i] * dx + T.dy[i] * dy;
+
+    return r;
+}
+
+void
+pixel(int x, int y, float dx, float dy)
+{
+    uint  zaddr = 0u, caddr;
+    int   z16   = 0;
+    int   line;
+    ivec4 col, spec, tex0 = ivec4(0), tex1 = ivec4(0), cur, acc;
+    bool  key = false;
+    int   fr_f;
+    float tc[2][2];
+    float lod[2];
+
+    if ((S.stip_en != 0) && (((S.stip >> (((y & 3) << 2) + (x & 3))) & 1) == 0))
+        return;
+    line = (S.vstride != 0) ? ((y << 1) + S.voff) : y;
+
+    if ((S.z_en != 0) || (S.z_write != 0)) {
+        precise float z  = attr(AT_Z, dx, dy);
+        precise float zz;
+
+        if (z < 0.0)
+            z = 0.0;
+        if (z > 1.0)
+            z = 1.0;
+        zz  = z * 65535.0 + 0.5;
+        z16 = f2i(zz);
+        z16 += S.zbias;
+        z16   = (z16 < 0) ? 0 : ((z16 > 65535) ? 65535 : z16);
+        zaddr = S.zbase + uint(line) * S.zpitch + uint(x) * 2u;
+        if ((S.z_en != 0) && !cmpf(S.zfunc, z16, int(rd16(zaddr))))
+            return;
+    }
+
+    /* the fragment (i3d_frag) */
+    col = ivec4(clampi(attr(AT_R, dx, dy)), clampi(attr(AT_G, dx, dy)), clampi(attr(AT_B, dx, dy)), clampi(attr(AT_A, dx, dy)));
+    if (S.need_spec != 0)
+        spec = ivec4(clampi(attr(AT_SR, dx, dy)), clampi(attr(AT_SG, dx, dy)), clampi(attr(AT_SB, dx, dy)), 255);
+    else
+        spec = ivec4(0, 0, 0, 255);
+    fr_f = (S.need_fog != 0) ? clampi(attr(AT_F, dx, dy)) : 255;
+    lod[0] = lod[1] = 0.0;
+    tc[0][0] = tc[0][1] = tc[1][0] = tc[1][1] = 0.0;
+    if (S.ntex != 0) {
+        precise float w = attr(AT_W, dx, dy);
+
+        if (w <= 1e-20)
+            w = 1e-20;
+        w = fdiv_cr(1.0, w);
+        for (int cs = 0; cs < 2; cs++) {
+            int           iu = AT_U0 + cs * 2;
+            int           iv = iu + 1;
+            precise float u  = attr(iu, dx, dy) * w;
+            precise float v  = attr(iv, dx, dy) * w;
+
+            tc[cs][0] = u;
+            tc[cs][1] = v;
+            if (S.need_lod[cs] == 0)
+                continue;
+            {
+                int m = -1;
+
+                for (int t = 0; t < 2; t++)
+                    if ((S.tex_on[t] != 0) && (S.tex_cs[t] == cs))
+                        m = S.tex_map[t];
+                if (m < 0)
+                    continue;
+                {
+                    precise float dudx = (T.dx[iu] - u * T.dx[AT_W]) * w;
+                    precise float dvdx = (T.dx[iv] - v * T.dx[AT_W]) * w;
+                    precise float dudy = (T.dy[iu] - u * T.dy[AT_W]) * w;
+                    precise float dvdy = (T.dy[iv] - v * T.dy[AT_W]) * w;
+                    precise float sw   = 1.0, sh = 1.0;
+                    precise float ra, rb, rho;
+
+                    if (S.cs_norm[cs] != 0) {
+                        sw = float(S.map[m].w);
+                        sh = float(S.map[m].h);
+                    }
+                    ra  = (dudx * sw) * (dudx * sw) + (dvdx * sh) * (dvdx * sh);
+                    rb  = (dudy * sw) * (dudy * sw) + (dvdy * sh) * (dvdy * sh);
+                    rho = (ra > rb) ? ra : rb;
+                    if (rho > 0.0) {
+                        precise float lg = 0.5 * log2q(rho);
+
+                        lod[cs] = lg;
+                    } else
+                        lod[cs] = -16.0;
+                }
+            }
+        }
+    }
+    if (S.mono != 0)
+        col.x = col.y = col.z;
+    if (S.spec_rgb == 0)
+        spec.x = spec.y = spec.z;
+
+    /* the mapping engine: texel 0 decides the colour/chroma key */
+    for (int t = 0; t < 2; t++) {
+        if (S.tex_on[t] != 0) {
+            uint m  = uint(S.tex_map[t]);
+            int  cs = S.tex_cs[t];
+            uint v;
+
+            g_key = false;
+            v     = sample_tex(m, cs, tc[cs][0], tc[cs][1], lod[cs]);
+            if (t == 0) {
+                tex0 = ivec4(int((v >> 16) & 0xffu), int((v >> 8) & 0xffu), int(v & 0xffu), int(v >> 24));
+                key  = g_key;
+            } else
+                tex1 = ivec4(int((v >> 16) & 0xffu), int((v >> 8) & 0xffu), int(v & 0xffu), int(v >> 24));
+        }
+    }
+    if (key) {
+        if (S.kill_ != 0)
+            return;
+        tex0.w = 0;
+    }
+
+    /* the blend stages */
+    cur = col;
+    acc = ivec4(0);
+    for (int stg = 0; stg < 3; stg++) {
+        ivec3 a1, a2;
+        ivec4 o;
+        int   aa1, aa2;
+        int   ao = (S.a_op[stg] != 0) ? S.a_op[stg] : 1;
+
+        if (S.c_op[stg] == 0)
+            break;
+        a1 = carg(stg, 0, col, spec, tex0, tex1, cur, acc);
+        a2 = carg(stg, 1, col, spec, tex0, tex1, cur, acc);
+        for (int i = 0; i < 3; i++)
+            o[i] = blend_op(S.c_op[stg], a1[i], a2[i], col.w, int(S.factor >> 24), tex0.w, tex1.w, tex0[i], tex1[i]);
+        aa1 = aarg(stg, 0, col, tex0, tex1, cur);
+        aa2 = aarg(stg, 1, col, tex0, tex1, cur);
+        if (ao >= 0x12)
+            ao = 1;
+        o.w = blend_op(ao, aa1, aa2, col.w, int(S.factor >> 24), tex0.w, tex1.w, 0, 0);
+        if (S.c_acc[stg] != 0)
+            acc = o;
+        else
+            cur = o;
+    }
+
+    /* specular, then fog */
+    if (S.spec_en != 0) {
+        for (int i = 0; i < 3; i++)
+            cur[i] = clamp255(cur[i] + spec[i]);
+    }
+    if (S.fog_en != 0) {
+        ivec3 fc = ivec3(int((S.fog_color >> 16) & 0xffu), int((S.fog_color >> 8) & 0xffu), int(S.fog_color & 0xffu));
+
+        for (int i = 0; i < 3; i++)
+            cur[i] = mul255(cur[i], fr_f) + mul255(fc[i], 255 - fr_f);
+    }
+
+    if ((S.atest_en != 0) && !cmpf(S.afunc, cur.w, S.aref))
+        return;
+
+    caddr = S.cbase + uint(line) * S.cpitch + uint(x) * uint(S.cbpp);
+
+    if (S.fb_write != 0) {
+        ivec3 o;
+
+        if (S.blend_en != 0) {
+            ivec4 dst, sf, df;
+
+            if (S.cbpp == 2) {
+                uint pix  = rd16(caddr);
+                uint argb = conv16((S.dfmt == 1) ? 1 : 0, pix | ((S.dfmt == 1) ? 0x8000u : 0u));
+
+                dst = ivec4(int((argb >> 16) & 0xffu), int((argb >> 8) & 0xffu), int(argb & 0xffu), 255);
+            } else {
+                int g = int(rd8(caddr));
+
+                dst = ivec4(g, g, g, 255);
+            }
+            sf = bfactor(S.src_blend, cur, dst, cur.w);
+            if ((S.src_blend == 12) || (S.src_blend == 13))
+                df = bfactor((S.src_blend == 12) ? 6 : 5, cur, dst, cur.w);
+            else
+                df = bfactor(S.dst_blend, cur, dst, cur.w);
+            for (int i = 0; i < 3; i++)
+                o[i] = clamp255(mul255(cur[i], sf[i]) + mul255(dst[i], df[i]));
+        } else
+            o = cur.xyz;
+
+        if (S.dfmt == 0)
+            wr8(caddr, uint(o.z));
+        else if (S.dfmt == 1)
+            wr16(caddr, (uint(o.x >> 3) << 10) | (uint(o.y >> 3) << 5) | uint(o.z >> 3));
+        else
+            wr16(caddr, (uint(o.x >> 3) << 11) | (uint(o.y >> 2) << 5) | uint(o.z >> 3));
+    }
+
+    if (S.z_write != 0)
+        wr16(zaddr, uint(z16));
+}
+
+void
+main()
+{
+    uint  r  = gl_WorkGroupID.x;
+    int   px = int(gl_WorkGroupID.y * 64u + gl_LocalInvocationID.x);
+    uvec2 rw;
+
+    if (r >= pc.nrows)
+        return;
+    rw = rows[pc.first + r];
+    for (uint i = rw.x; i < rw.x + rw.y; i++) {
+        ivec4 sp = spans[i];
+
+        if ((px < sp.y) || (px >= sp.z))
+            continue;
+        g_ti = uint(sp.w);
+        g_si = uint(T.ds);
+        {
+            precise float dx = float(px) + 0.5 - T.x0;
+            precise float dy = float(sp.x) + 0.5 - T.y0;
+
+            pixel(px, sp.x, dx, dy);
+        }
+    }
+}

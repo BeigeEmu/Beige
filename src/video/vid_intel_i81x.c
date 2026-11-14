@@ -854,8 +854,6 @@ i81x_vsync(svga_t *svga)
     i81x_t *dev = (i81x_t *) svga->priv;
     static int vdbg;
 
-    i81x_3d_vblank(dev->r3d);
-
     if (i81x_trace && ((vdbg++ % 300) == 0))
         pclog("i81x: vsync: vtotal %d dispend %d vblank %d vsync %d htotal %d hdisp %d render %p wrapper %p gui %d dpms %d override %d crtc17 %02X\n",
               svga->vtotal, svga->dispend, svga->vblankstart, svga->vsyncstart, svga->htotal, svga->hdisp, (void *) svga->render,
@@ -910,6 +908,15 @@ i81x_vsync(svga_t *svga)
         i81x_irq_latch(dev, 0x0800);
         for (int r = 0; r < 2; r++)
             dev->ring_wait[r] &= ~2;
+    }
+
+    /* The frame starting shows what 3D drew so far: the batch goes, and
+       GPU work on the displayed bytes is waited for. */
+    {
+        const uint32_t lo = dev->start_act & (I81X_GA_SIZE - 1);
+        const uint32_t hi = dev->gui ? (lo + ((uint32_t) svga->rowoffset << 3) * (uint32_t) svga->dispend) : lo;
+
+        i81x_3d_vblank(dev->r3d, lo, hi);
     }
 
     /* DPLYSTAS bit 9: VSYNC status, if enabled (bit 25); the display event
@@ -2490,7 +2497,7 @@ i81x_init(const device_t *info)
     dev->svga.packed_chain4  = 1;
 
     i81x_trace      = (getenv("I81X_TRACE") != NULL);
-    dev->r3d        = i81x_3d_init(dev, device_get_config_int("render_threads"));
+    dev->r3d        = i81x_3d_init(dev, device_get_config_int("render_threads"), device_get_config_int("gpu_raster"));
     dev->vram_own   = dev->svga.vram;
     dev->shadow     = (uint8_t *) calloc(1, I81X_GA_SIZE + 0x1000);
     dev->shadow_chg = (uint8_t *) calloc(1, (I81X_GA_SIZE >> 12) + 2);
@@ -2583,6 +2590,17 @@ static const device_config_t i81x_config[] = {
             { .description = "8", .value = 8 },
             { .description = "" }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }
