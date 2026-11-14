@@ -1666,6 +1666,15 @@ i81x_3d_cmd(void *p, const uint32_t *c, int n)
     }
 }
 
+/* Trace: whether the I81X_TRACE_FRAME window is open. */
+int
+i81x_3d_trace_window(void *p)
+{
+    const i81x_3d_t *r = (const i81x_3d_t *) p;
+
+    return r && (r->trace_frame >= 0) && (r->frame_no >= r->trace_frame) && (r->frame_no < (r->trace_frame + 3));
+}
+
 void
 i81x_3d_context(void *p, uint32_t h)
 {

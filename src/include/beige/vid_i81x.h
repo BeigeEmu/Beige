@@ -28,5 +28,6 @@ extern void  i81x_3d_reset(void *p);
 extern void  i81x_3d_cmd(void *p, const uint32_t *c, int n);
 extern void  i81x_3d_context(void *p, uint32_t h);
 extern void  i81x_3d_buffers(void *p, uint32_t dest_buf, uint32_t z_buf);
+extern int   i81x_3d_trace_window(void *p);
 
 #endif

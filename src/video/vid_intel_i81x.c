@@ -417,9 +417,16 @@ i81x_ap_readl(uint32_t addr, void *priv)
 
 static int i81x_trace; /* I81X_TRACE set: debug logging */
 static int i81x_ap_dbg;
+static int i81x_3d_seen; /* trace: a 3D instruction has run */
+static int i81x_ap3d_n;
 static void
 i81x_ap_trace(uint32_t addr, uint32_t val, int w)
 {
+    if (i81x_trace && i81x_3d_seen && ((addr & 0x03ffffff) < 0x0012c000)) {
+        i81x_ap3d_n++;
+        if ((i81x_ap3d_n <= 200) || !(i81x_ap3d_n % 20000))
+            pclog("i81x: ap3d #%d w%d %08X = %08X at %04X:%08X\n", i81x_ap3d_n, w, addr, val, CS, cpu_state.pc);
+    }
     if (i81x_trace && (i81x_ap_dbg < 3000) && ((addr & 0x03ffffff) < 0x00200000)) {
         i81x_ap_dbg++;
         if ((i81x_ap_dbg % 10) == 0)
@@ -730,6 +737,12 @@ i81x_render_gui(svga_t *svga)
         left -= n;
     }
 
+    if (i81x_trace && ((svga->displine == 100) || (svga->displine == 500)) && i81x_3d_trace_window(dev->r3d)) {
+        const uint32_t g = svga->memaddr & (I81X_GA_SIZE - 1);
+
+        pclog("i81x: disp line %d memaddr %08X px200 %04X render %p hi %p start_act %08X\n", svga->displine, svga->memaddr,
+              dev->shadow[g + 400] | (dev->shadow[g + 401] << 8), (void *) svga->render, (void *) dev->render_hi, dev->start_act);
+    }
     svga->vram        = dev->shadow;
     svga->changedvram = dev->shadow_chg;
     svga->fullchange  = 2;
@@ -806,6 +819,22 @@ i81x_recalctimings(svga_t *svga)
     svga_set_ramdac_type(svga, (dev->pixconf & 0x8000) ? RAMDAC_8BIT : RAMDAC_6BIT);
 }
 
+/* A start address taken at VSYNC applies to the frame starting now: svga
+   loaded the frame's address from the latch before calling us, which
+   would show a flip one frame late, while the driver, told the flip is
+   done, already draws into the buffer still on screen. */
+static void
+i81x_start_now(svga_t *svga)
+{
+    svga->memaddr = svga->memaddr_backup = svga->memaddr_latch + svga->hblank_sub;
+    if (svga->interlace && svga->oddeven)
+        svga->memaddr = svga->memaddr_backup = svga->memaddr + (svga->rowoffset << 1);
+    if (!(svga->adv_flags & FLAG_NO_SHIFT3)) {
+        svga->memaddr        = svga->memaddr << 2;
+        svga->memaddr_backup = svga->memaddr_backup << 2;
+    }
+}
+
 /* At VSYNC: the double-buffered start address (CR40 bit 7), DPLYBASE and
    the cursor registers take their staged values. */
 static void
@@ -823,8 +852,10 @@ i81x_vsync(svga_t *svga)
         dev->start_act = ((svga->crtc[0x42] << 24) | ((svga->crtc[0x40] & 0x3f) << 18) | (svga->crtc[0x0c] << 10) |
                           (svga->crtc[0x0d] << 2));
         svga->crtc[0x40] &= ~0x80;
-        if (dev->gui)
+        if (dev->gui) {
             svga->memaddr_latch = dev->start_act >> 2;
+            i81x_start_now(svga);
+        }
     }
     dev->dplybase_act = dev->dplybase;
     dev->curcntr_act  = dev->curcntr;
@@ -855,8 +886,12 @@ i81x_vsync(svga_t *svga)
             /* QWords; CR13/CR41 count in 8 bytes too in hi-res modes. */
             svga->rowoffset = dev->flip_pitch;
         }
-        if (dev->gui)
+        if (dev->gui) {
             svga->memaddr_latch = dev->start_act >> 2;
+            i81x_start_now(svga);
+        }
+        if (i81x_trace && i81x_3d_trace_window(dev->r3d))
+            pclog("i81x: flip applied %08X\n", dev->start_act);
         /* The flip's status clears, which is the interrupt event. */
         dev->isr &= ~0x0800;
         i81x_irq_latch(dev, 0x0800);
@@ -1519,6 +1554,13 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
             return;
     }
 
+    if (i81x_trace && i81x_3d_seen && (b.dst < 0x0012c000)) {
+        static int b0_n;
+
+        if (b0_n++ < 400)
+            pclog("i81x: 2D->buf0 %02X rop %02X %dx%d dst %08X pitch %d src %08X spitch %d kind %d/%d col %08X\n", op, b.rop,
+                  b.w, b.h, b.dst, b.dpitch, b.src, b.spitch, b.src_kind, b.pat_kind, b.pat_bg);
+    }
     if (i81x_trace && (((int64_t) b.w * b.h) > 100000)) {
         static int big_n;
 
@@ -1710,6 +1752,7 @@ i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_
         case 3:
             /* 3D and stretch BLT (GFXBLOCK motion compensation: not yet). */
             i81x_3d_cmd(dev->r3d, c, n);
+            i81x_3d_seen = 1;
             if (!dev->blt_after_3d)
                 dev->blt_after_3d = 1;
             break;
