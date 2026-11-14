@@ -2563,6 +2563,8 @@ p3_serial(void)
     return h;
 }
 
+static uint32_t p4_platform_id(void);
+
 static void
 p6_bios_update_trigger(uint32_t data)
 {
@@ -2571,11 +2573,19 @@ p6_bios_update_trigger(uint32_t data)
     uint32_t       sum = 0;
     uint32_t       val;
 
-    for (uint32_t i = 0; i < 512; i++) {
+    uint32_t       total = 2048;
+
+    /* Beige: the header's total size (offset 32) when its data size (28) is
+       not 0 (SDM 2001 vol. 3, 8.11.1): the Pentium 4's updates are larger */
+    for (uint32_t i = 0; i < 12; i++) {
+        if (!p6_update_readl(hdr + (i << 2), &w[i]))
+            return;
+    }
+    if (w[7] && (w[8] > 48) && (w[8] <= 65536) && !(w[8] & 3))
+        total = w[8];
+    for (uint32_t i = 0; i < (total >> 2); i++) {
         if (!p6_update_readl(hdr + (i << 2), &val))
             return;
-        if (i < 12)
-            w[i] = val;
         sum += val;
     }
 
@@ -2588,7 +2598,9 @@ p6_bios_update_trigger(uint32_t data)
     if ((cpu_s->cpu_type >= CPU_PENTIUM2D) && w[6]) {
         uint32_t platform = 0;
 
-        if (cpu_f->package == CPU_PKG_SLOT2)
+        if (cpu_s->cpu_type == CPU_PENTIUM4)
+            platform = p4_platform_id();
+        else if (cpu_f->package == CPU_PKG_SLOT2)
             platform = 2;
         else if (cpu_f->package == CPU_PKG_SOCKET370)
             platform = 4;
@@ -3591,6 +3603,8 @@ cpu_ven_reset(void)
         case CPU_PENTIUM4:
             cpu_msr.mtrr_cap = 0x00000508ULL;
             cpu_msr.ebl_cr_poweron = 0x04000000; /* Low Power Mode Enable */
+            /* Beige: the Pentium 4's soft power-on defaults (bits 1-6 set) */
+            cpu_msr.p4_ebc_soft_poweron = 0x7e;
 
             /* 4 GB cacheable space on Deschutes 651h and later (including the 1632h
                Overdrive) according to the Pentium II Processor Specification Update.
@@ -3649,6 +3663,145 @@ cpu_tsc_write(uint64_t v)
         timer_set_new_tsc(v);
         for (int n = 1; n < cpu_smp_count; n++)
             cpu_smp_state_of(n)->pc_tsc_offset -= v - old;
+    }
+}
+
+/* Beige: the Pentium 4's model-specific registers where they differ from
+   the P6's (SDM 2001 vol. 3, Table B-1). Returns 1 when the register was
+   handled here, 0 when the P6 code below has it (the MTRRs, PAT, SYSENTER,
+   APIC base, BIOS update, machine-check banks...), -1 for #GP. The P4 does
+   not drop the number's top bits as the Deschutes does. */
+static uint32_t
+p4_platform_id(void)
+{
+    /* IA32_PLATFORM_ID 52:50: the Willamette in the mPGA478 package is
+       platform 2 (processor flag 04h in its microcode updates' headers),
+       inferred from the updates for 0F12h; the 423-pin parts would be 0. */
+    return (cpu_f->package == CPU_PKG_SOCKET478) ? 2 : 0;
+}
+
+static int
+p4_rdmsr(uint64_t *val)
+{
+    *val = 0;
+    switch (ECX) {
+        case 0x17: /* IA32_PLATFORM_ID */
+            *val = (uint64_t) p4_platform_id() << 50;
+            return 1;
+        case 0x2a: { /* MSR_EBC_HARD_POWERON: the straps; cluster 6:5, agent 13:12 */
+            const uint8_t id = (cpu_smp_count > 1) ? cpu_smp_apic_id(cpu_smp_current) : 0;
+
+            *val = ((uint64_t) (id & 3) << 12) | ((uint64_t) ((id >> 2) & 3) << 5);
+            return 1;
+        }
+        case 0x2b: /* MSR_EBC_SOFT_POWERON */
+            *val = cpu_msr.p4_ebc_soft_poweron;
+            return 1;
+        case 0x2c: /* MSR_EBC_FREQUENCY_ID: 100 MHz bus (23:21 000b), the
+                      core's ratio in 31:24 (what Linux's p4-clockmod and
+                      speedstep-lib read on models 0 and 1) */
+            *val = (uint64_t) ((uint32_t) cpu_dmulti & 0xff) << 24;
+            return 1;
+        case 0x88 ... 0x8a: /* no BBL_CR_D0-D2 */
+        case 0xc1:
+        case 0xc2: /* no P6 performance counters */
+        case 0x116:
+        case 0x118:
+        case 0x11a:
+        case 0x11b:
+        case 0x11e: /* no P6 L2 control registers */
+            return -1;
+        case 0x179: /* IA32_MCG_CAP: 4 banks, MCG_CTL_P, MCG_EXT_P with ten
+                       extended state registers (180h-189h) */
+            *val = 0x000a0304;
+            return 1;
+        case 0x180 ... 0x18a: /* IA32_MCG_EAX ... IA32_MCG_MISC */
+            *val = cpu_msr.p4_mcg_ext[ECX - 0x180];
+            return 1;
+        case 0x19a ... 0x19c: /* IA32_THERM_CONTROL, _INTERRUPT, _STATUS: never hot */
+            *val = cpu_msr.p4_therm[ECX - 0x19a];
+            return 1;
+        case 0x1a0: /* IA32_MISC_ENABLE: performance monitoring available (7) */
+            *val = cpu_msr.p4_misc_enable | 0x80;
+            return 1;
+        case 0x1d7: /* MSR_LER_FROM_LIP */
+        case 0x1d8: /* MSR_LER_TO_LIP */
+            return 1;
+        case 0x1da: /* MSR_LASTBRANCH_TOS */
+            *val = cpu_msr.p4_lbr_tos;
+            return 1;
+        case 0x1db ... 0x1de: /* MSR_LASTBRANCH_0-3 */
+            *val = cpu_msr.p4_lbr[ECX - 0x1db];
+            return 1;
+        case 0x1e0: /* no ROB_CR_BKUPTMPDR6 */
+            return -1;
+        case 0x300 ... 0x3ef: /* counters, CCCRs and ESCRs: stored, nothing counts */
+            *val = cpu_msr.p4_perf[ECX - 0x300];
+            return 1;
+        case 0x3f0 ... 0x3f2: /* MSR_PEBS_ENABLE ... MSR_PEBS_MATRIX_VERT */
+            *val = cpu_msr.p4_pebs[ECX - 0x3f0];
+            return 1;
+        case 0x400 ... 0x40f: /* IA32_MC0-MC3: the P6 code has them */
+            return 0;
+        case 0x410 ... 0x413: /* no fifth bank */
+            return -1;
+        default:
+            return (ECX >= 0x4000) ? -1 : 0;
+    }
+}
+
+static int
+p4_wrmsr(uint64_t val)
+{
+    switch (ECX) {
+        case 0x17:
+        case 0x2a:
+        case 0x2c:
+        case 0x179:
+        case 0x1d7:
+        case 0x1d8:
+        case 0x1da:
+            return 1; /* read-only: writes ignored */
+        case 0x2b:
+            cpu_msr.p4_ebc_soft_poweron = val & 0x7f;
+            return 1;
+        case 0x88 ... 0x8a:
+        case 0xc1:
+        case 0xc2:
+        case 0x116:
+        case 0x118:
+        case 0x11a:
+        case 0x11b:
+        case 0x11e:
+        case 0x1e0:
+        case 0x410 ... 0x413:
+            return -1;
+        case 0x180 ... 0x18a:
+            cpu_msr.p4_mcg_ext[ECX - 0x180] = val;
+            return 1;
+        case 0x19a: /* on-demand clock modulation: enable 4, duty 3:1 (stored) */
+            cpu_msr.p4_therm[0] = val & 0x1e;
+            return 1;
+        case 0x19b: /* high/low temperature interrupt enables */
+            cpu_msr.p4_therm[1] = val & 0x03;
+            return 1;
+        case 0x19c: /* the log bit (1) is cleared by writing 0 */
+            cpu_msr.p4_therm[2] &= val & 0x02;
+            return 1;
+        case 0x1a0: /* fast strings 0, fopcode 2, TM 3, split-lock disable 4 */
+            cpu_msr.p4_misc_enable = val & 0x1d;
+            return 1;
+        case 0x1db ... 0x1de:
+            cpu_msr.p4_lbr[ECX - 0x1db] = val;
+            return 1;
+        case 0x300 ... 0x3ef:
+            cpu_msr.p4_perf[ECX - 0x300] = val;
+            return 1;
+        case 0x3f0 ... 0x3f2:
+            cpu_msr.p4_pebs[ECX - 0x3f0] = val;
+            return 1;
+        default:
+            return (ECX >= 0x4000) ? -1 : 0;
     }
 }
 
@@ -4242,6 +4395,18 @@ pentium_invalid_rdmsr:
         case CPU_PENTIUM3:
         case CPU_PENTIUM4:
             EAX = EDX = 0;
+            if (cpu_s->cpu_type == CPU_PENTIUM4) {
+                uint64_t p4_val;
+                const int p4_ret = p4_rdmsr(&p4_val);
+
+                if (p4_ret < 0)
+                    goto i686_invalid_rdmsr;
+                if (p4_ret > 0) {
+                    EAX = p4_val & 0xffffffff;
+                    EDX = p4_val >> 32;
+                    break;
+                }
+            }
             /* Per RichardG's probing of a real Deschutes using my RDMSR tool,
                we have discovered that the top 18 bits are filtered out. */
             switch (p6_msr) {
@@ -5152,6 +5317,14 @@ pentium_invalid_wrmsr:
         case CPU_PENTIUM2D:
         case CPU_PENTIUM3:
         case CPU_PENTIUM4:
+            if (cpu_s->cpu_type == CPU_PENTIUM4) {
+                const int p4_ret = p4_wrmsr(EAX | ((uint64_t) EDX << 32));
+
+                if (p4_ret < 0)
+                    goto i686_invalid_wrmsr;
+                if (p4_ret > 0)
+                    break;
+            }
             /* Per RichardG's probing of a real Deschutes using my RDMSR tool,
                we have discovered that the top 18 bits are filtered out. */
             switch (p6_msr) {
