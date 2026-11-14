@@ -3932,6 +3932,18 @@ acpi_wake_now(acpi_t *dev)
         acpi_rtc_status = rtc_sts;
     }
 
+    /* The VIA's INSMI (Global Control bit 8, 0 at reset; VT82C686B p. 95):
+       the BIOS sleeps from inside its PM1_CNT trap handler, and the wake's
+       reset ends that SMI without the handler's write of INSMI. Kept set, it
+       held off the first SMI after the wake (with SMIIG set), the one the
+       CUV4X-LS's resume code raises to relocate SMBASE; its next SMI then ran
+       the default handler at 38000h, which the code had already restored to
+       what the OS left there. */
+    if ((sus_typ & SUS_RESET_CPU) && ((dev->vendor == VEN_VIA) || (dev->vendor == VEN_VIA_596B))) {
+        dev->regs.smi_active = 0;
+        dev->smi_held        = 0;
+    }
+
     if (sus_typ & SUS_RESET_CPU)
         cpu_alt_reset = 0;
 
