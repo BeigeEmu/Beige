@@ -1200,6 +1200,32 @@ codegen_fpu_guard_cw_unmasks(ir_data_t *ir, uint32_t next_pc, int cw_reg)
    left to the interpreter. */
 int             codegen_fpu_class_dirty;
 static uint32_t codegen_instr_pc;
+
+/*Beige: compiled SSE arithmetic is built only while every MXCSR exception is
+  masked (UOP_SSE_MATH), and blocks are keyed by CPU_STATUS_SSE_UNMASKED.
+  The key is refreshed only in the dispatcher, not on a link between blocks,
+  and an interpreted LDMXCSR or FXRSTOR inside a block can unmask one: so the
+  first compiled SSE arithmetic of a block, and the first after an
+  interpreted 0F instruction, checks MXCSR and leaves the block before itself
+  if any is unmasked (the dispatcher then finds the other block)*/
+int codegen_sse_class_dirty;
+
+void
+codegen_sse_math_class(ir_data_t *ir)
+{
+    int jump_uop;
+
+    if (!codegen_sse_class_dirty)
+        return;
+    codegen_sse_class_dirty = 0;
+    codegen_accumulate_flush(ir);
+    uop_MOV_IMM(ir, IREG_pc, codegen_instr_pc);
+    uop_AND_IMM(ir, IREG_temp0, IREG_mxcsr, 0x1f80);
+    jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0x1f80);
+    uop_JMP(ir, codegen_exit_rout);
+    codegen_exit_stamp(ir, EXIT_FAULT_HELD);
+    uop_set_jump_dest(ir, jump_uop);
+}
 int             codegen_instr_first_uop;
 
 int
@@ -1726,7 +1752,7 @@ generate_call:
     codegen_instructions[block->ins].fpu_entered  = codegen_fpu_entered;
     codegen_instructions[block->ins].fpu_es_check = codegen_fpu_es_check;
     codegen_instructions[block->ins].mmx_entered  = codegen_mmx_entered;
-    codegen_instructions[block->ins].sse_entered  = codegen_sse_entered;
+    codegen_instructions[block->ins].sse_entered  = codegen_sse_entered | (codegen_sse_class_dirty ? 0 : 2);
     codegen_instructions[block->ins].tag_valid    = codegen_fpu_tag_valid;
     codegen_instructions[block->ins].tag_empty    = codegen_fpu_tag_empty;
 
@@ -2035,6 +2061,7 @@ codegen_skip:
         codegen_fpu_entered = 0;
         codegen_mmx_entered = 0;
         codegen_sse_entered = 0; /*Beige: CLTS, MOV CR4 and the like*/
+        codegen_sse_class_dirty = 1; /*Beige: LDMXCSR, FXRSTOR*/
 
         /*It may have loaded another control word (FLDCW, FLDENV, FRSTOR,
           FNINIT, FXRSTOR): the next compiled instruction built for the

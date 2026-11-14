@@ -902,9 +902,10 @@ exec386_dynarec_dyn(const int dbg)
        still takes its key from cpu_cur_status. Stored only when the bits
        differ from npxc's PC and RC fields. ES flatness needs no refresh:
        every write to the ES base or limits sets NOTFLATES as it loads. */
-    uint16_t fpu_status = ((cpu_state.npxc & 0x300) ? 0 : CPU_STATUS_FPU_PC24) | ((cpu_state.npxc & 0xc00) ? CPU_STATUS_FPU_RC_NZ : 0);
-    if ((cpu_cur_status & (CPU_STATUS_FPU_PC24 | CPU_STATUS_FPU_RC_NZ)) != fpu_status)
-        cpu_cur_status = (cpu_cur_status & ~(CPU_STATUS_FPU_PC24 | CPU_STATUS_FPU_RC_NZ)) | fpu_status;
+    uint16_t fpu_status = ((cpu_state.npxc & 0x300) ? 0 : CPU_STATUS_FPU_PC24) | ((cpu_state.npxc & 0xc00) ? CPU_STATUS_FPU_RC_NZ : 0) |
+                          (((cpu_sse.mxcsr & 0x1f80) != 0x1f80) ? CPU_STATUS_SSE_UNMASKED : 0); /*Beige: SSE's class too*/
+    if ((cpu_cur_status & (CPU_STATUS_FPU_PC24 | CPU_STATUS_FPU_RC_NZ | CPU_STATUS_SSE_UNMASKED)) != fpu_status)
+        cpu_cur_status = (cpu_cur_status & ~(CPU_STATUS_FPU_PC24 | CPU_STATUS_FPU_RC_NZ | CPU_STATUS_SSE_UNMASKED)) | fpu_status;
 
     /* Beige (MTTCG phase 4b): with processors at the same time, a block
        that is compiled and clean is found and run without the code lock,

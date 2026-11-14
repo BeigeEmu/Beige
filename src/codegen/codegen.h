@@ -478,6 +478,9 @@ extern int codegen_fpu_entered;
 extern int codegen_fpu_es_check;
 extern int codegen_mmx_entered;
 extern int codegen_sse_entered; /*Beige: the block passed SSE_ENTER (codegen_ops_sse.c)*/
+extern int codegen_sse_jit; /*Beige: BEIGE_SSE_JIT (codegen_ops_sse.c)*/
+extern int codegen_sse_class_dirty; /*Beige: MXCSR's masks not checked yet (codegen_sse_math_class)*/
+void       codegen_sse_math_class(struct ir_data_t *ir);
 
 extern int codegen_fpu_loaded_iq[8];
 extern int codegen_reg_loaded[8];
