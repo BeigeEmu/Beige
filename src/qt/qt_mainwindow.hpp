@@ -17,6 +17,7 @@
 
 class MediaMenu;
 class RendererStack;
+class QActionGroup;
 
 namespace Ui {
 class MainWindow;
@@ -189,8 +190,11 @@ private:
     class IOBoardControls         *ioBoard     = nullptr; /* Beige */
     class UsbManager              *usbManager  = nullptr; /* Beige */
     class PcCardMenu              *pcCardMenu  = nullptr; /* Beige */
+    QActionGroup                  *midiOutGroup = nullptr;
 
     bool hasKanaLock();
+    void refreshMidiOutMenu();
+    void switchMidiOut(int device, int port = -1);
     void updateShortcuts();
     void updatePowerOffAction();
     void refreshDisplayRatioActions();
