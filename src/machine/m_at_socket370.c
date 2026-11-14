@@ -865,7 +865,10 @@ machine_at_cuv4xls_init(const machine_t *model)
     device_add(ics9xxx_get(ICS9250_18));
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 1024);
-    device_add(&as99127f_device); /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
+    /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU. The BIOS checks
+       VCORE (in0) against the processor's VID, as the CUV4X-D's does: without
+       the VID it stopped every POST at "Hardware Monitor found an error". */
+    lm78_set_cpu_vid(device_add(&as99127f_device));
 
     if (sound_card_current[0] == SOUND_INTERNAL)
         device_add(machine_get_snd_device(machine));
