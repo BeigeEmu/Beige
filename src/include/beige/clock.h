@@ -50,6 +50,7 @@ enum {
     ICS9250_38,
     ICS9250_50,
     ICS9xxx_ABIT_VP6, /* Beige: the ABIT VP6's part, unidentified: ICS9250-18 layout, 8 bytes */
+    W83195R_08,       /* Beige: Winbond's second source of the ICS9250-08 (FS1# readback elsewhere) */
     ICS9xxx_MAX
 };
 

@@ -182,11 +182,12 @@ machine_at_cubx_init(const machine_t *model)
     device_add(&piix4e_device);
     device_add_params(&w83977_device, (void *) (W83977EF | W83977_AMI | W83977_NO_NVR));
     device_add(machine_get_ide_device(machine));
-    void *clock = device_add(ics9xxx_get(ICS9250_08));
+    /* The owner's identification of its clock: Winbond's W83195R-08. */
+    void *clock = device_add(ics9xxx_get(W83195R_08));
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 256);
     /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
-    machine_asus_jen(device_add(&as99127f_device), clock, ASUS_JEN_FS_PINS);
+    machine_asus_jen(device_add(&as99127f_device), clock, ASUS_JEN_FS_PINS | ASUS_JEN_BUS);
 
     return ret;
 }
@@ -1271,15 +1272,16 @@ asus_jen_fs(void *priv, uint8_t fs)
 
 /* JumperFree, by board:
    - ASUS_JEN_BUS: the BIOS sets the chosen frequency over the SMBus (the
-     P3V4X, CUV4X-LS, CUV4X-D, CUSL2-C) and the processor follows it;
+     P3V4X, CUV4X-LS, CUV4X-D, P3B-F, CUBX; the CUSL2-C's ICS94201 has its
+     own hook) and the processor follows it;
    - ASUS_JEN_FS_PINS: the 440BX boards also drive the clock's FS pins from
      the AS99127F's 88h counter (F000:B54C on the P3B-F pulses 80h bit 0 until
      88h matches, resets, and reads the pins back from the clock's bytes 4-5,
      resetting through CF9h until they agree), latched at each reset from the
-     configured bus's pins on. Their clock parts are not identified: the
-     ICS9250-08's table reads their settings as other frequencies (103 and
-     120 MHz for their 66 MHz), so their processor stays at its configured
-     speed. */
+     configured bus's pins on. Their boot blocks program byte 0 (software
+     select, 66.8 MHz) before that reset and Setup's choice after it, so the
+     pins only reach the readback bits (P3B-F: ICS9250-08, board photo; CUBX:
+     W83195R-08, the owner's identification). */
 void
 machine_asus_jen(void *hwm, void *clock, int flags)
 {

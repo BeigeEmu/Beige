@@ -1440,7 +1440,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     is in every ASUS AS99127F board's boot block. `machine_asus_jen(hwm, clock, flags)` and the "JumperFree mode
     (JEN)" setting (`asus_jen_config`, off by default) give it to the P3B-F, CUBX, P3V4X, CUV4X-LS, CUSL2-C and
     CUV4X-D. ASUS_JEN_BUS: the processor follows the ICS9xxx clock the BIOS programs over the SMBus (P3V4X,
-    CUV4X-D, CUV4X-LS apply the speed chosen). The CUSL2-C has its own clock part (board photos), the ICS94201
+    CUV4X-D, CUV4X-LS apply the speed chosen). The CUSL2-C's firmware hub is a 4 Mbit SST 49LF004, its 256 KB
+    BIOS in the top half (`bios_load_linear(..., 0xc0000, 524288)`): its BIOS's flash code knows only 4 Mbit
+    parts (82802AB, M50FW040, SST BF58h/BF60h) at FFF80000h and keeps ESCD/DMI in the lower half; with the 2
+    Mbit 49LF002 it found no flash ("ERROR -- Can't Write ESCD" at every boot). A saved flash file of another
+    size starts again from the BIOS image (`sst_flash_create()`). The CUV4X-LS's stepless part: no datasheet
+    at hand fits (Winbond W83194BR-250/-B have (N+4)/M with M/N in registers 7-8/8-9). The CUSL2-C has its own clock part (board photos), the ICS94201
     (`clock_ics94201.c`, datasheet 0428B; `machine_at_ich2_common_init_flash()`'s clock argument, the other
     815 boards keep the ICS9250-08): bytes 0-28 by block writes from byte 0 (command and count ignored), block
     reads give byte 6's count first; byte 0 bit 3 picks FS4-FS0 from byte 0 (bits 2, 7:4) or the latched pins,
@@ -1459,9 +1464,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     a counter stepped by rising edges of 80h bit 0 (89h likewise by 87h bit 0, read back rotated), kept
     through resets and latched into the clock's FS pins at each reset (`lm78_as99127f_set_fs_hook()`,
     `ics9xxx_set_fs_pins()`, readback bits only): their boot blocks (P3B-F F000:B54C, F000:C310) set the
-    pins that way and loop through CF9h until the clock's bytes 4-5 read them back. Their clock parts are not
-    identified (the ICS9250-08's table reads their 66 MHz setting as 103/120 MHz), so their processor keeps
-    its configured speed. `lm75_i2c_write()`
+    pins that way and loop through CF9h until the clock's bytes 4-5 read them back. They also program byte 0
+    over the SMBus (software select): 66.8 MHz (38h) before the reset that latches the pins, Setup's choice
+    after (78h for 100.3 MHz), so they get ASUS_JEN_BUS too and apply the speed chosen. The pins reach only
+    the inverted readback bits (`ics9xxx_set_fs_pins()` rewrote byte 0's FS bits from them, which the
+    BIOS read back as 133 MHz; the clock now follows the pins only in hardware select mode). Parts: P3B-F
+    ICS9250-08 (board photo), CUBX W83195R-08 (the owner's identification; `W83195R_08`: the ICS9250-08's
+    table and byte 0, FS1# read back in byte 4 bit 3). `lm75_i2c_write()`
     took an 80h+ pointer with bit 2 set (84h) only when the *old* pointer was 80h+ already, so the first read
     of 84h after a reset was the temperature; it now checks the new pointer (the eight AS99127F boards POST
     the same, cold and after Ctrl+Alt+Del).

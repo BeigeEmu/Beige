@@ -721,6 +721,17 @@ static const ics9xxx_model_t ics9xxx_models[] = {
     .hw_select = {0, 3},
     .frequencies_ref = ICS9250_18
     ICS9xxx_MODEL_END()
+    /* Beige: Winbond's W83195R-08 (datasheet rev 0.30, 1999-03), a second
+       source of the ICS9250-08: its 16 FS3-FS0 frequencies and byte 0, but
+       the latched FS# read back in byte 4 bits 7, 3, 1 (FS0#, FS1#, FS3#)
+       and byte 5 bit 6 (FS2#), FS1# a bit lower than the ICS part's. */
+    ICS9xxx_MODEL(W83195R_08)
+    .max_reg = 5,
+    .regs = {0x00, 0xff, 0xff, 0xff, 0x75, 0xbf},
+    .fs_regs = {{0, 4, 4, 7}, {0, 5, 4, 3}, {0, 6, 5, 6}, {0, 2, 4, 1}, {-1, -1, -1, -1}},
+    .hw_select = {0, 3},
+    .frequencies_ref = ICS9250_08
+    ICS9xxx_MODEL_END()
 #ifdef ENABLE_ICS9xxx_DETECT
     ICS9xxx_MODEL(ICS9250_19)
     .max_reg = 5,
@@ -1365,11 +1376,13 @@ ics9xxx_get_fs_pins(void *priv)
 
 /* Beige: new levels on the FS pins, latched as at a power-on (the ASUS
    JumperFree boards drive them through the AS99127F and latch them at each
-   reset): the readback bits follow, which their boot blocks check (the
-   P3B-F's at F000:C310). The clock itself is left as it is: those BIOSes set
-   the chosen frequency over the SMBus, and the pins carry the board's safe
-   boot setting, whose code the modelled part's table would read as another
-   frequency (the real parts on these boards are not identified). */
+   reset): the inverted readback bits follow, which their boot blocks check
+   (the P3B-F's at F000:C310). Byte 0's FS bits are the register's own,
+   programmed over the SMBus, and stay (only parts whose normal bits are
+   straps show the pins there); the frequency follows the pins only in
+   hardware select mode. The P3B-F's boot block programs 66.8 MHz in byte 0
+   (software select) before the reset that latches its pins, and reads it
+   back after: rewriting byte 0 from the pins gave it 133 MHz. */
 void
 ics9xxx_set_fs_pins(void *priv, uint8_t fs)
 {
@@ -1380,7 +1393,7 @@ ics9xxx_set_fs_pins(void *priv, uint8_t fs)
 
     dev->bus_match = fs & 0x1f;
     for (uint8_t i = 0; i < sizeof(dev->model->fs_regs) / sizeof(dev->model->fs_regs[0]); i++) {
-        if (dev->model->fs_regs[i].normal_reg < 7) {
+        if (dev->model->normal_bits_fixed && (dev->model->fs_regs[i].normal_reg < 7)) {
             if (dev->bus_match & (1 << i))
                 dev->regs[dev->model->fs_regs[i].normal_reg] |= 1 << dev->model->fs_regs[i].normal_bit;
             else
@@ -1393,6 +1406,10 @@ ics9xxx_set_fs_pins(void *priv, uint8_t fs)
                 dev->regs[dev->model->fs_regs[i].inv_reg] |= 1 << dev->model->fs_regs[i].inv_bit;
         }
     }
+
+    /* In hardware select mode the clock runs at the pins' setting. */
+    if ((dev->model->hw_select.normal_reg < 7) && !(dev->regs[dev->model->hw_select.normal_reg] & (1 << dev->model->hw_select.normal_bit)))
+        ics9xxx_set(dev, 0x00);
 }
 
 static void

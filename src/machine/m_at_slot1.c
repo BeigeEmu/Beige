@@ -1978,7 +1978,7 @@ machine_at_p3bf_init(const machine_t *model)
     device_add(&sst_flash_39sf020_device);
     spd_register(SPD_TYPE_SDRAM, 0xF, 256);
     /* fans: Chassis, CPU, Power; temperatures: MB, JTPWR, CPU */
-    machine_asus_jen(device_add(&as99127f_device), clock, ASUS_JEN_FS_PINS);
+    machine_asus_jen(device_add(&as99127f_device), clock, ASUS_JEN_FS_PINS | ASUS_JEN_BUS);
     hwm_values.voltages[4] = hwm_values.voltages[5]; /* +12V reading not in line with other boards; appears to be close to the -12V reading */
 
     return ret;
