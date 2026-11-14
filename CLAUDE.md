@@ -1381,8 +1381,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     differs, rewrites it and resets through a routine that `call`s on its ROM stack and returns into
     F000:0BD6 -- with GPI unanswered (FFh) every warm boot after an OS restart stopped in the flash's ESCD
     block. With 84h bit 0 clear (JumperFree) the BIOS opens Setup ("new CPU") at every boot. `lm75_i2c_write()`
-    checks the *old* pointer's bit 7 before taking an 80h+ pointer with bit 2 set (84h is reached only after
-    another 80h+ access; before that the read is the temperature): a bug for every AS99127F board, left as is.
+    took an 80h+ pointer with bit 2 set (84h) only when the *old* pointer was 80h+ already, so the first read
+    of 84h after a reset was the temperature; it now checks the new pointer (the eight AS99127F boards POST
+    the same, cold and after Ctrl+Alt+Del).
   - Machines: Tandy 1000 EX (`tandy1000ex`, the SX's BIOS 01.02.00); the 1000, TX, TL and SL have no BIOS.
     Intel 815EP + ICH2 (owner's go-ahead, 2026-11-03): the ICH2's ACPI/SMI, SMBus, two UHCIs (on any pin),
     IDE without an interrupt pin, write-once subsystem IDs, SST 49LF firmware hubs, the W83627HF and
