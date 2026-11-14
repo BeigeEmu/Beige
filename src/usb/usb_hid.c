@@ -732,7 +732,15 @@ hid_control(hid_t *h, uint8_t pid, uint8_t *buf, int len)
             h->ctl_active = 0;
             return 0;
         }
+        /* One transaction carries at most the endpoint's packet size (8, the
+           device descriptor's bMaxPacketSize0), however long the host's TD:
+           the rest goes in the next transactions.  The AMI USB code of the
+           Biostar MB-8500TUC asks for the 34-byte configuration in one
+           255-byte TD; 34 bytes at once at low speed ran past EOF2, an EOF
+           babble that disabled the port. */
         int n = h->ctl_len - h->ctl_pos;
+        if (n > 8)
+            n = 8;
         if (n > len)
             n = len;
         memcpy(buf, h->ctl_buf + h->ctl_pos, n);
