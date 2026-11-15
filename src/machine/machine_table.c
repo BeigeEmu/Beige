@@ -25371,7 +25371,11 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
+#ifdef USE_AIC7890
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_NIC | MACHINE_USB | MACHINE_SCSI, /* Machine has internal SCSI: Adaptec AIC-7890AB */
+#else
         .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_NIC | MACHINE_USB, /* Machine has internal SCSI: Adaptec AIC-7890AB (not yet implemented) */
+#endif
         .ram       = {
             .min  = 8192,
             .max  = 1048576,
@@ -25395,6 +25399,9 @@ const machine_t machines[] = {
         .vid_device               = NULL,
         .snd_device               = NULL,
         .net_device               = &i82558b_onboard_device,
+#ifdef USE_AIC7890
+        .scsi_device              = &aic7890_pci_device,
+#endif
         .aliases                  = { "" }
     },
     /* Dual Slot 1. Has a Winbond W83977 Super I/O chip with on-chip KBC with AMIKey-2 KBC
@@ -27065,7 +27072,11 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
+#ifdef USE_AIC7890
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB | MACHINE_SCSI, /* Machine has internal Adaptec SCSI */
+#else
         .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB, /* Machine has internal Adaptec SCSI */
+#endif
         .ram       = {
             .min  = 16384,
             .max  = 2097152,
@@ -27089,6 +27100,9 @@ const machine_t machines[] = {
         .vid_device               = NULL,
         .snd_device               = NULL,
         .net_device               = NULL,
+#ifdef USE_AIC7890
+        .scsi_device              = &aic7890_pci_device,
+#endif
         .aliases                  = { "" }
     },
     /* Dual Slot 1. As the P6DBE, with a 440GX and an Adaptec AIC-7890 (not yet
@@ -27144,7 +27158,7 @@ const machine_t machines[] = {
     /* Has a Winbond W83977TF Super I/O chip with on-chip KBC with AMIKey-2 KBC
        firmware. */
     {
-        .name              = "[i440GX] Supermicro S2DGE",
+        .name              = "[i440GX] Supermicro S2DGU/DGE",
         .internal_name     = "s2dge",
         .type              = MACHINE_TYPE_SLOT2,
         .chipset           = MACHINE_CHIPSET_INTEL_440GX,
@@ -27164,7 +27178,11 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
+#ifdef USE_AIC7890
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB | MACHINE_APIC | MACHINE_DUAL | MACHINE_SCSI,
+#else
         .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB | MACHINE_APIC | MACHINE_DUAL,
+#endif
         .ram       = {
             .min  = 16384,
             .max  = 2097152,
@@ -27188,7 +27206,10 @@ const machine_t machines[] = {
         .vid_device               = NULL,
         .snd_device               = NULL,
         .net_device               = NULL,
-        .aliases                  = { "" }
+#ifdef USE_AIC7890
+        .scsi_device              = &aic7890_pci_device,
+#endif
+        .aliases                  = { "Supermicro S2DGE", "Supermicro S2DGU", "" }
     },
 
     /* PGA370 machines */
