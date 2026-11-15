@@ -925,47 +925,73 @@ ROP_CVT(ropCVTSD2SS, 0xf2, FEAT_SSE2, CVT_SRC64, 0)    /*F2 0F 5A*/
 ROP_CVT(ropCVTPD2DQ, 0xf2, FEAT_SSE2, CVT_SRC128, 0)   /*F2 0F E6*/
 ROP_CVT(ropCVT_66_128, 0x66, FEAT_SSE2, CVT_SRC128, 0) /*66 0F 5A CVTPD2PS, 5B CVTPS2DQ, E6 CVTTPD2DQ*/
 
-/*The ones on MMX registers, register forms only: CVTPI2PS (0F 2A) and
-  CVTPI2PD (66 0F 2A) xmm, mm; CVT(T)PS2PI (0F 2D/2C) and CVT(T)PD2PI (66 0F
-  2D/2C) mm, xmm. Their handlers take a pending x87 exception before the
-  memory operand and make the MMX transition (CVTPI2Px: from a register
-  only) after it, which uop_MMX_ENTER does at once: with a register operand
-  that is the same. The memory forms stay the handlers'*/
+/*The ones on MMX registers: CVTPI2PS (0F 2A) and CVTPI2PD (66 0F 2A) xmm,
+  mm/m64; CVT(T)PS2PI (0F 2D/2C) mm, xmm/m64 and CVT(T)PD2PI (66 0F 2D/2C) mm,
+  xmm/m128 (aligned). Their handlers take a pending x87 exception before the
+  operand and make the MMX transition after it: CVTPI2Px from a register
+  only, CVT(T)Px2PI always (after the conversion, which raises nothing here:
+  every exception is masked). With a register operand uop_MMX_ENTER does both
+  at once, which is the same; with memory the pending check comes first, the
+  read next and the transition (CVT(T)Px2PI) last, so a read that faults
+  leaves the FPU as the handler leaves it*/
+static void
+sse_mmx_pending(ir_data_t *ir)
+{
+    if (codegen_mmx_entered) /*checked when the block entered MMX*/
+        return;
+    if (fpu_softfloat) {
+        uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
+        uop_CALL_FUNC_RESULT(ir, IREG_temp0, codegen_mmx_fpu_pending);
+        codegen_exit_on_one(ir, IREG_temp0);
+    } else
+        codegen_fp_pending_check(ir);
+}
+
 static uint32_t
-rop_cvt_mmx(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_pc, int dbl)
+rop_cvt_mmx(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int dbl)
 {
     const int reg = (fetchdat >> 3) & 7;
     const int rm  = fetchdat & 7;
+    const int mem = (fetchdat & 0xc0) != 0xc0;
+    int       src;
 
-    if (!sse_feat(dbl ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & 2) || ((cpu_sse.mxcsr & 0x1f80) != 0x1f80) ||
-        ((fetchdat & 0xc0) != 0xc0))
+    if (!sse_feat(dbl ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & 2) || ((cpu_sse.mxcsr & 0x1f80) != 0x1f80))
         return 0;
 
     sse_enter(ir);
     codegen_sse_math_class(ir);
-    uop_MMX_ENTER(ir);
+    if (!mem)
+        uop_MMX_ENTER(ir);
+    else
+        sse_mmx_pending(ir);
     codegen_mark_code_present(block, cs + op_pc, 1);
     if (opcode == 0x2a) {
+        src = mem ? sse_src64(block, ir, fetchdat, op_32, &op_pc) : IREG_MM(rm);
         if (dbl) /*CVTPI2PD: the two integers widened, exact (CVTDQ2PD)*/
-            uop_SSE_MATH(ir, IREG_XMM(reg), IREG_XMM(reg), IREG_MM(rm), SSE_MATH_IMM(0xe6, 0xf3, SSE_MATH_BIN));
+            uop_SSE_MATH(ir, IREG_XMM(reg), IREG_XMM(reg), src, SSE_MATH_IMM(0xe6, 0xf3, SSE_MATH_BIN));
         else
-            uop_SSE_MATH(ir, IREG_XMM(reg), IREG_XMM(reg), IREG_MM(rm), SSE_MATH_IMM(0x5b, 0, SSE_MATH_PI2PS));
-    } else if (dbl) /*CVT(T)PD2PI: CVTPD2DQ (F2 E6) / CVTTPD2DQ (66 E6), the result in the low quadword*/
-        uop_SSE_MATH(ir, IREG_MM(reg), IREG_MM(reg), IREG_XMM(rm), SSE_MATH_IMM(0xe6, (opcode == 0x2c) ? 0x66 : 0xf2, SSE_MATH_BIN));
+            uop_SSE_MATH(ir, IREG_XMM(reg), IREG_XMM(reg), src, SSE_MATH_IMM(0x5b, 0, SSE_MATH_PI2PS));
+        return op_pc + 1;
+    }
+    src = dbl ? sse_src128(block, ir, fetchdat, op_32, &op_pc, 1) : sse_src64(block, ir, fetchdat, op_32, &op_pc);
+    if (mem)
+        uop_MMX_ENTER(ir); /*its pending check again: nothing can have set one since*/
+    if (dbl) /*CVT(T)PD2PI: CVTPD2DQ (F2 E6) / CVTTPD2DQ (66 E6), the result in the low quadword*/
+        uop_SSE_MATH(ir, IREG_MM(reg), IREG_MM(reg), src, SSE_MATH_IMM(0xe6, (opcode == 0x2c) ? 0x66 : 0xf2, SSE_MATH_BIN));
     else /*CVT(T)PS2PI: CVTPS2DQ (66 5B) / CVTTPS2DQ (F3 5B) of the low quadword*/
-        uop_SSE_MATH(ir, IREG_MM(reg), IREG_MM(reg), IREG_XMM(rm), SSE_MATH_IMM(0x5b, (opcode == 0x2c) ? 0xf3 : 0x66, SSE_MATH_PS2PI));
+        uop_SSE_MATH(ir, IREG_MM(reg), IREG_MM(reg), src, SSE_MATH_IMM(0x5b, (opcode == 0x2c) ? 0xf3 : 0x66, SSE_MATH_PS2PI));
 
     return op_pc + 1;
 }
 static uint32_t
-ropCVT_MMX_PS(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
+ropCVT_MMX_PS(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
-    return rop_cvt_mmx(block, ir, opcode, fetchdat, op_pc, 0);
+    return rop_cvt_mmx(block, ir, opcode, fetchdat, op_32, op_pc, 0);
 }
 static uint32_t
-ropCVT_MMX_PD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, UNUSED(uint32_t op_32), uint32_t op_pc)
+ropCVT_MMX_PD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
-    return rop_cvt_mmx(block, ir, opcode, fetchdat, op_pc, 1);
+    return rop_cvt_mmx(block, ir, opcode, fetchdat, op_32, op_pc, 1);
 }
 
 /*COMISS/UCOMISS (0F 2F/2E, xmm/m32) and COMISD/UCOMISD (66 0F 2F/2E, xmm/m64):

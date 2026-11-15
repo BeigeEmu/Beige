@@ -181,6 +181,16 @@ emit_rr(codeblock_t *block, uint8_t prefix, int w, int is_byte, int op_len, uint
     codegen_addbyte(block, 0xc0 | ((reg & 7) << 3) | (rm & 7));
 }
 
+/*Register to register with an imm8 after the ModR/M (SHUFPS, CMPPS...):
+  allocated with the instruction, so a new code chunk can't come between*/
+static inline void
+emit_rr_ib(codeblock_t *block, uint8_t prefix, int op_len, uint32_t op, int reg, int rm, uint8_t ib)
+{
+    emit_head(block, prefix, rex_prefix(0, reg, 0, rm), op_len, op, 2);
+    codegen_addbyte(block, 0xc0 | ((reg & 7) << 3) | (rm & 7));
+    codegen_addbyte(block, ib);
+}
+
 /*Register operand with an opcode extension in ModRM.reg (ext is already
   shifted, as the RM_OP_ values are), and an optional immediate.*/
 static inline void

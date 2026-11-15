@@ -660,9 +660,7 @@ host_x86_SSE_PS_XREG_XREG(codeblock_t *block, int op, int dst_reg, int src_reg)
 void
 host_x86_CMPPS_XREG_XREG_IMM(codeblock_t *block, int dst_reg, int src_reg, int pred)
 {
-    emit_rr(block, 0, 0, 0, 2, 0x0fc2, dst_reg, src_reg);
-    codegen_alloc_bytes(block, 1);
-    codegen_addbyte(block, pred);
+    emit_rr_ib(block, 0, 2, 0x0fc2, dst_reg, src_reg, pred);
 }
 /*An SSE2 integer op on the low 64 bits that matter (66 0F op /r); the high
   ones are don't-care for an MMX value*/
@@ -674,9 +672,7 @@ host_x86_SSE_66_XREG_XREG(codeblock_t *block, int op, int dst_reg, int src_reg)
 void
 host_x86_PSHUFLW_XREG_XREG_IMM(codeblock_t *block, int dst_reg, int src_reg, int imm)
 {
-    emit_rr(block, 0xf2, 0, 0, 2, 0x0f70, dst_reg, src_reg);
-    codegen_alloc_bytes(block, 1);
-    codegen_addbyte(block, imm);
+    emit_rr_ib(block, 0xf2, 2, 0x0f70, dst_reg, src_reg, imm);
 }
 void
 host_x86_PMOVMSKB_REG_XREG(codeblock_t *block, int dst_reg, int src_reg)
@@ -691,9 +687,7 @@ host_x86_MOVMSKPS_REG_XREG(codeblock_t *block, int dst_reg, int src_reg)
 void
 host_x86_PINSRW_XREG_REG_IMM(codeblock_t *block, int dst_reg, int src_reg, int imm)
 {
-    emit_rr(block, 0x66, 0, 0, 2, 0x0fc4, dst_reg, src_reg);
-    codegen_alloc_bytes(block, 1);
-    codegen_addbyte(block, imm);
+    emit_rr_ib(block, 0x66, 2, 0x0fc4, dst_reg, src_reg, imm);
 }
 /*An SSE packed-single op with an aligned m128 global, 0F op /r (MOVAPS 28,
   ORPS 56...)*/
