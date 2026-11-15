@@ -54,7 +54,7 @@ struct map_t {
 
 struct state_t {
     uint  cbase, cpitch, zbase, zpitch;
-    int   cbpp, dfmt, vstride, voff, stip_en, stip, dith, ch422;
+    int   cbpp, dfmt, vstride, voff, stip_en, stip, dith, ch422, dith_a, dith_f, dith_s;
     int   z_en, z_write, zfunc, zbias;
     int   mono, spec_rgb, spec_en, fog_en;
     uint  fog_color;
@@ -90,6 +90,9 @@ struct tri_t {
     int   ds;
     float x0, y0;
     float c[14], dx[14], dy[14];
+    int   aa;
+    float ne[9];
+    float iw;
 };
 
 layout(std430, binding = 0) buffer Mem { uint mem[]; };
@@ -170,6 +173,16 @@ int
 clampi(float f)
 {
     precise float t = f + 0.5;
+    int           i = f2i(t);
+
+    return (i < 0) ? 0 : ((i > 255) ? 255 : i);
+}
+
+/* As i3d_clampd(). */
+int
+clampd(float f, int bay)
+{
+    precise float t = f + float(bay) * 0.0625;
     int           i = f2i(t);
 
     return (i < 0) ? 0 : ((i > 255) ? 255 : i);
@@ -691,12 +704,19 @@ pixel(int x, int y, float dx, float dy)
     }
 
     /* the fragment (i3d_frag) */
-    col = ivec4(clampi(attr(AT_R, dx, dy)), clampi(attr(AT_G, dx, dy)), clampi(attr(AT_B, dx, dy)), clampi(attr(AT_A, dx, dy)));
-    if (S.need_spec != 0)
-        spec = ivec4(clampi(attr(AT_SR, dx, dy)), clampi(attr(AT_SG, dx, dy)), clampi(attr(AT_SB, dx, dy)), 255);
-    else
-        spec = ivec4(0, 0, 0, 255);
-    fr_f = (S.need_fog != 0) ? clampi(attr(AT_F, dx, dy)) : 255;
+    {
+        int bay = bayer[((y & 3) << 2) | (x & 3)];
+
+        col = ivec4(clampi(attr(AT_R, dx, dy)), clampi(attr(AT_G, dx, dy)), clampi(attr(AT_B, dx, dy)),
+                    (S.dith_a != 0) ? clampd(attr(AT_A, dx, dy), bay) : clampi(attr(AT_A, dx, dy)));
+        if (S.need_spec == 0)
+            spec = ivec4(0, 0, 0, 255);
+        else if (S.dith_s != 0)
+            spec = ivec4(clampd(attr(AT_SR, dx, dy), bay), clampd(attr(AT_SG, dx, dy), bay), clampd(attr(AT_SB, dx, dy), bay), 255);
+        else
+            spec = ivec4(clampi(attr(AT_SR, dx, dy)), clampi(attr(AT_SG, dx, dy)), clampi(attr(AT_SB, dx, dy)), 255);
+        fr_f = (S.need_fog != 0) ? ((S.dith_f != 0) ? clampd(attr(AT_F, dx, dy), bay) : clampi(attr(AT_F, dx, dy))) : 255;
+    }
     lod[0] = lod[1] = 0.0;
     tc[0][0] = tc[0][1] = tc[1][0] = tc[1][1] = 0.0;
     if (S.ntex != 0) {
@@ -811,6 +831,27 @@ pixel(int x, int y, float dx, float dy)
 
         for (int i = 0; i < 3; i++)
             cur[i] = mul255(cur[i], fr_f) + mul255(fc[i], 255 - fr_f);
+    }
+
+    /* As i3d_cov(): the edge coverage scales the alpha. */
+    if (T.aa != 0) {
+        precise float c  = 1.0;
+        precise float fx = float(x) + 0.5;
+        precise float fy = float(y) + 0.5;
+        int           cv;
+
+        for (int i = 0; i < 3; i++) {
+            if (((T.aa >> i) & 1) != 0) {
+                precise float d = T.ne[i * 3] * fx + T.ne[i * 3 + 1] * fy + T.ne[i * 3 + 2];
+                precise float k = d * T.iw + 0.5;
+
+                k = (k < 0.0) ? 0.0 : ((k > 1.0) ? 1.0 : k);
+                c = c * k;
+            }
+        }
+        cv = f2i(c * 255.0 + 0.5);
+        if (cv < 255)
+            cur.w = mul255(cur.w, cv);
     }
 
     if ((S.atest_en != 0) && !cmpf(S.afunc, cur.w, S.aref))

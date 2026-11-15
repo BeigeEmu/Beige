@@ -1549,11 +1549,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     mirroring, contrast/brightness/saturation, the GAMC gamma curve, destination key (the primary as RGB 888:
     Intel's driver keys 565 with 080008h mask 070307h), source key, constant alpha in the alpha window; drawn
     over each rendered line. DirectShow's MPEG playback (PlayWnd) shows video in it at 8, 16 and 24 bpp; the
-    DX8 SDK's OverlayAnimate cannot create its surfaces (the driver's refusal, not traced). 8 bpp GUI modes
+    DX8 SDK's OverlayAnimate cannot create its surfaces: it asks only for an RGB 565 overlay, and the driver's
+    CanCreateSurface (i81xdd.dll B00BAD1A) returns DDERR_INVALIDPIXELFORMAT for every non-FourCC overlay, so
+    real hardware refuses it too. Alpha, fog and specular dither (BOOLEAN_ENA_2 bits 14/12/10): the interpolated
+    value rounded with the 4x4 pattern's offset instead of a half (`i3d_clampd`). Anti-aliasing
+    (ANTI_ALIASING, PRM 13.26): triangle edges flagged in the first vertex's X bits 2:0 (or all, Edge Flag
+    Enable) get a fringe of half the polygon region width, the bounding box grows by the expansion value, and
+    per pixel the product of clamp(distance / width + 1/2) over those edges scales the alpha before the alpha
+    test (`i3d_cov`, `aa`/`ne`/`iw` in the triangle record, the same in the kernel); lines widen by half the
+    line region width with each pixel's coverage in its alpha. GFXBLOCK (PRM 13.3, `i3d_gfxblock`): MPEG-2
+    Y/Cr/Cb blocks into the 8-bit destination, intra-coded or predicted from map 0 (forward) and/or map 1
+    (backward; the PRM implies, not states, which), 1/2-1/8 pel bilinear with rounding, frame/field
+    structures, single/halves/quadrants correction data; no guest has exercised it. On the CPU lane with 2+
+    render threads a triangle's spans are found by the threads for their own rows (`defer`, `i3d_tedge_t`,
+    span x0 = `I3D_DEFER`; `I81X_DEFER=0` turns it off), and every triangle's time is its area capped by its
+    clipped box. Beige has no 82810 chipset or 810 board, so the 810/810E devices are untested. 8 bpp GUI modes
     render with `i81x_render_8bpp_gui`: svga's indexed renderer applies CR17 bits 0/1 even with
     `force_old_addr`, and Intel's driver leaves them clear (rows showed memory 32/64/96 KB lower).
-    debug_cmd `dev ovl` logs the active overlay registers. Not done: motion compensation, anti-aliasing,
-    alpha/fog/specular dither, YUV 4:1:1 overlay sources. Rig `Work-Rigs\i810\m6tsl-gfx`;
+    debug_cmd `dev ovl` logs the active overlay registers. Not done: YUV 4:1:1 overlay sources, the macroblock
+    GFXBLOCK type (reserved). Rig `Work-Rigs\i810\m6tsl-gfx`;
     report `F:\Claude\Beige\Reports\i815 graphics 2026-11-14.md`.
 
 ## Layout and the staged rig

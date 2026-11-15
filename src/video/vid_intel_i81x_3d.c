@@ -9,8 +9,8 @@
  *          source/destination blend. Two state variable sets
  *          (GFXCMDPARSER_CONTEXT_SEL) as the PRM lists them.
  *
- *          Not done: anti-aliasing, alpha/fog/specular dithering, GFXBLOCK (motion
- *          compensation).
+ *          GFXBLOCK (MPEG-2 motion compensation) writes 8-bit planes from
+ *          the reference maps 0 (forward) and 1 (backward).
  *
  *          Copyright 2026 Beige contributors.
  */
@@ -35,6 +35,7 @@
 
 typedef struct i3d_vtx_t {
     float    x, y, z, zbias, rhw;
+    int      ef;      /* X's bits 2:0, the triangle's edge flags (V2-V0, V1-V2, V0-V1) */
     uint32_t diffuse; /* ARGB */
     uint32_t spec;    /* fog 31:24, specular RGB */
     float    tc[2][2];
@@ -77,7 +78,7 @@ typedef struct i3d_state_t {
 
     /* BOOLEAN_ENA_1, BOOLEAN_ENA_2 */
     int ckey_en, chroma_en, zbias_en, spec_en, fog_en, atest_en, blend_en, z_en;
-    int fb_write, z_write, map_cache, dith;
+    int fb_write, z_write, map_cache, dith, dith_a, dith_f, dith_s;
 
     uint32_t fog_color; /* RGB 888 */
 
@@ -92,6 +93,10 @@ typedef struct i3d_state_t {
 
     /* DEST_BUFFER_VARIABLES */
     int hbias, vbias, dfmt, vstride, voff, ch422;
+
+    /* ANTI_ALIASING: enable, bounding box expansion (pixels), polygon and
+       line region widths (0.5 << n pixels), all edge flags on */
+    int aa_en, aa_bbox, aa_pw, aa_lw, aa_ef;
 } i3d_state_t;
 
 /* What a thread shading spans needs of its own: the lookup cache and
@@ -134,7 +139,10 @@ typedef struct i81x_3d_t {
        byte ranges its states draw into or sample. */
     struct i3d_raster_t *ds;
     struct i3d_tri_t    *tris;
+    struct i3d_tedge_t  *tedge; /* deferred triangles' edges, by record */
     struct i3d_span_t   *spans;
+    int                  defer;       /* triangles' spans found by the render threads */
+    int                  span_charge; /* i3d_span charges the pixels' time */
     int                  nds, ntris, nspans;
     int                  cur_ds, ds_dirty;
     uint32_t             rng_lo[I3D_RANGES], rng_hi[I3D_RANGES]; /* drawn into or sampled */
@@ -371,7 +379,10 @@ i3d_state(i81x_3d_t *r, i3d_state_t *s, const uint32_t *c, int n)
             break;
         case 0x04: /* BOOLEAN_ENA_2 */
             UPD(s->map_cache, h, 17, 16, 1);
-            UPD(s->dith, h, 9, 8, 1); /* Color Dither Enable (alpha, fog, specular: not done) */
+            UPD(s->dith_a, h, 15, 14, 1); /* Alpha Dither Enable */
+            UPD(s->dith_f, h, 13, 12, 1); /* Fog Dither Enable */
+            UPD(s->dith_s, h, 11, 10, 1); /* Specular Dither Enable */
+            UPD(s->dith, h, 9, 8, 1);     /* Color Dither Enable */
             UPD(s->fb_write, h, 3, 2, 1);
             UPD(s->z_write, h, 1, 0, 1);
             break;
@@ -384,7 +395,12 @@ i3d_state(i81x_3d_t *r, i3d_state_t *s, const uint32_t *c, int n)
             if (s->vf_tc > 2)
                 s->vf_tc = 2;
             break;
-        case 0x06: /* ANTI_ALIASING: not implemented */
+        case 0x06: /* ANTI_ALIASING (PRM 13.26) */
+            UPD(s->aa_ef, h, 13, 12, 1);
+            UPD(s->aa_pw, h, 11, 9, 3);
+            UPD(s->aa_lw, h, 8, 6, 3);
+            UPD(s->aa_bbox, h, 5, 2, 7);
+            UPD(s->aa_en, h, 1, 0, 1);
             break;
         case 0x07: /* PROVOKING_VTX_PIXELIZATION_RULE */
             UPD(s->pv_line, h, 8, 6, 3);
@@ -1160,9 +1176,10 @@ typedef struct i3d_raster_t {
     int                need_spec, need_fog;
 } i3d_raster_t;
 
-static void i3d_frag(const i3d_raster_t *rs, const float *a0, const float *ax, const float *ay, float dx, float dy,
+static void i3d_frag(const i3d_raster_t *rs, int bay, const float *a0, const float *ax, const float *ay, float dx, float dy,
                      i3d_frag_t *fr);
 static int  i3d_tri(i81x_3d_t *r, float x0, float y0, const float *c, const float *dx, const float *dy);
+static void i3d_tri_aa(i81x_3d_t *r, int ti, int aa, float ne[3][3], float iw);
 static void i3d_span(i81x_3d_t *r, int y, int x0, int x1, int ti);
 static int  i3d_inside(float e[3][3], const int *tl, float fx, float fy);
 
@@ -1223,7 +1240,7 @@ i3d_wr422(i3d_ctx_t *r, int dfmt, int sel, uint32_t pair, int odd, const int *rg
 
 static void
 i3d_pixel(i3d_ctx_t *r, const i3d_raster_t *rs, int x, int y, const float *a0, const float *ax, const float *ay, float dx,
-          float dy)
+          float dy, int cov)
 {
     const i3d_state_t *s = rs->s;
     uint32_t           zaddr = 0;
@@ -1258,7 +1275,7 @@ i3d_pixel(i3d_ctx_t *r, const i3d_raster_t *rs, int x, int y, const float *a0, c
             return;
         }
     }
-    i3d_frag(rs, a0, ax, ay, dx, dy, &frag);
+    i3d_frag(rs, i3d_bayer[y & 3][x & 3], a0, ax, ay, dx, dy, &frag);
 
     col[0] = fr->r;
     col[1] = fr->g;
@@ -1331,6 +1348,10 @@ i3d_pixel(i3d_ctx_t *r, const i3d_raster_t *rs, int x, int y, const float *a0, c
         for (int i = 0; i < 3; i++)
             cur[i] = i3d_mul(cur[i], f) + i3d_mul(fc[i], 255 - f);
     }
+
+    /* Anti-aliasing: the edge coverage scales the alpha (PRM 13.26). */
+    if (cov < 255)
+        cur[3] = i3d_mul(cur[3], cov);
 
     if (s->atest_en && !i3d_cmp(s->afunc, cur[3], s->aref)) {
         r->st_af++;
@@ -1462,9 +1483,20 @@ i3d_clampi(float f)
     return (i < 0) ? 0 : ((i > 255) ? 255 : i);
 }
 
+/* Alpha, fog and specular dither (BOOLEAN_ENA_2): the interpolated value
+   rounded with the 4x4 pattern's offset (0-15/16) instead of a half, so the
+   fraction the 8 bits lose is spread over the pattern. */
+static inline int
+i3d_clampd(float f, int bay)
+{
+    const int i = i3d_f2i(f + (float) bay * 0.0625f);
+
+    return (i < 0) ? 0 : ((i > 255) ? 255 : i);
+}
+
 /* The fragment at (px, py) (vertex space) from the planes. */
 static void
-i3d_frag(const i3d_raster_t *rs, const float *a0, const float *ax, const float *ay, float dx, float dy, i3d_frag_t *fr)
+i3d_frag(const i3d_raster_t *rs, int bay, const float *a0, const float *ax, const float *ay, float dx, float dy, i3d_frag_t *fr)
 {
     float at[I3D_NATTR];
     float w;
@@ -1477,14 +1509,20 @@ i3d_frag(const i3d_raster_t *rs, const float *a0, const float *ax, const float *
     fr->r  = i3d_clampi(at[AT_R]);
     fr->g  = i3d_clampi(at[AT_G]);
     fr->b  = i3d_clampi(at[AT_B]);
-    fr->a  = i3d_clampi(at[AT_A]);
+    fr->a  = rs->s->dith_a ? i3d_clampd(at[AT_A], bay) : i3d_clampi(at[AT_A]);
     if (rs->need_spec) {
-        fr->sr = i3d_clampi(at[AT_SR]);
-        fr->sg = i3d_clampi(at[AT_SG]);
-        fr->sb = i3d_clampi(at[AT_SB]);
+        if (rs->s->dith_s) {
+            fr->sr = i3d_clampd(at[AT_SR], bay);
+            fr->sg = i3d_clampd(at[AT_SG], bay);
+            fr->sb = i3d_clampd(at[AT_SB], bay);
+        } else {
+            fr->sr = i3d_clampi(at[AT_SR]);
+            fr->sg = i3d_clampi(at[AT_SG]);
+            fr->sb = i3d_clampi(at[AT_SB]);
+        }
     } else
         fr->sr = fr->sg = fr->sb = 0;
-    fr->f = rs->need_fog ? i3d_clampi(at[AT_F]) : 255;
+    fr->f = rs->need_fog ? (rs->s->dith_f ? i3d_clampd(at[AT_F], bay) : i3d_clampi(at[AT_F])) : 255;
 
     if (!rs->ntex)
         return;
@@ -1621,6 +1659,61 @@ i3d_cpp(const i3d_raster_t *rs)
     return (mem > pipe) ? mem : pipe;
 }
 
+/* A deferred triangle's edges (the render threads find its spans). */
+typedef struct i3d_tedge_t {
+    float e[3][3];
+    int   tl[3];
+    int   minx, maxx;
+} i3d_tedge_t;
+
+/* A span value that marks a deferred triangle: y its first row, x1 its last. */
+#define I3D_DEFER (-32768)
+
+/* Row py's covered pixels [*px0, *px1] of a triangle (edges inside positive,
+   tl their top-left ownership) within [minx, maxx]; 0 if none. */
+static int
+i3d_row(float e[3][3], const int *tl, int minx, int maxx, int py, int *px0, int *px1)
+{
+    const float fy = (float) py + 0.5f;
+    float       lo = (float) minx;
+    float       hi = (float) maxx;
+    int         x0, x1;
+
+    /* The row's span from the three edges (a pixel of slack each way; the
+       exact test below decides). */
+    for (int i = 0; i < 3; i++) {
+        const float c = e[i][1] * fy + e[i][2];
+
+        if (e[i][0] > 0.0f) {
+            const float t = -c / e[i][0] - 1.5f;
+
+            if (t > lo)
+                lo = t;
+        } else if (e[i][0] < 0.0f) {
+            const float t = -c / e[i][0] + 0.5f;
+
+            if (t < hi)
+                hi = t;
+        } else if (c < 0.0f)
+            lo = hi + 1.0f;
+    }
+    if (lo > hi)
+        return 0;
+    x0 = MAX(minx, (int) floorf(lo));
+    x1 = MIN(maxx, (int) ceilf(hi));
+
+    /* Covered pixels are contiguous: the first and the last. */
+    while ((x0 <= x1) && !i3d_inside(e, tl, (float) x0 + 0.5f, fy))
+        x0++;
+    while ((x1 >= x0) && !i3d_inside(e, tl, (float) x1 + 0.5f, fy))
+        x1--;
+    if (x0 > x1)
+        return 0;
+    *px0 = x0;
+    *px1 = x1;
+    return 1;
+}
+
 /* A triangle; pv the vertex giving the flat-shaded values. ccw_flip: the
    strip's alternate winding. */
 static void
@@ -1639,6 +1732,9 @@ i3d_triangle(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i
     float              e[3][3]; /* edge i: A x + B y + C */
     int                tl[3];
     int                ti = -1; /* its triangle record, made with the first span */
+    int                aam = 0; /* anti-aliased edges */
+    float              ne[3][3];
+    float              aiw = 0.0f;
 
     rs->r->clocks += I3D_CLK_PRIM;
     if (rs->r->trace && (rs->r->trace_tri < 400)) {
@@ -1677,6 +1773,18 @@ i3d_triangle(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i
     maxx = (int) ceilf(MAX(MAX(x[0], x[1]), x[2]));
     miny = (int) floorf(MIN(MIN(y[0], y[1]), y[2]));
     maxy = (int) ceilf(MAX(MAX(y[0], y[1]), y[2]));
+    /* Anti-aliasing: the edges enabled by the first vertex's flags (or all,
+       Edge Flag Enable) blend over the polygon region width; the bounding
+       box grows by the expansion value, which bounds the blended fringe. */
+    if (s->aa_en) {
+        aam = s->aa_ef ? 7 : (v0->ef & 7);
+        if (aam) {
+            minx -= s->aa_bbox;
+            maxx += s->aa_bbox;
+            miny -= s->aa_bbox;
+            maxy += s->aa_bbox;
+        }
+    }
     minx = MAX(minx, rs->cx0);
     miny = MAX(miny, rs->cy0);
     maxx = MIN(maxx, rs->cx1);
@@ -1701,50 +1809,71 @@ i3d_triangle(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i
            edge (inside to the right) owns its pixels. */
         tl[i] = (A > 0.0f) || ((A == 0.0f) && (B > 0.0f));
     }
+    if (aam) {
+        const float w = 0.5f * (float) (1 << s->aa_pw);
 
-    for (int py = miny; py <= maxy; py++) {
-        const float fy = (float) py + 0.5f;
-        float       lo = (float) minx;
-        float       hi = (float) maxx;
-        int         x0, x1;
-
-        /* The row's span from the three edges (a pixel of slack each way;
-           the exact test below decides). */
+        aiw = 1.0f / w;
         for (int i = 0; i < 3; i++) {
-            const float c = e[i][1] * fy + e[i][2];
+            const float len = sqrtf(e[i][0] * e[i][0] + e[i][1] * e[i][1]);
 
-            if (e[i][0] > 0.0f) {
-                const float t = -c / e[i][0] - 1.5f;
-
-                if (t > lo)
-                    lo = t;
-            } else if (e[i][0] < 0.0f) {
-                const float t = -c / e[i][0] + 0.5f;
-
-                if (t < hi)
-                    hi = t;
-            } else if (c < 0.0f)
-                lo = hi + 1.0f;
+            if (!((aam >> i) & 1) || (len <= 0.0f)) {
+                ne[i][0] = ne[i][1] = ne[i][2] = 0.0f;
+                aam &= ~(1 << i);
+                continue;
+            }
+            ne[i][0] = e[i][0] / len;
+            ne[i][1] = e[i][1] / len;
+            ne[i][2] = e[i][2] / len;
+            /* The fringe: pixels up to half the width outside the edge. */
+            e[i][2] += 0.5f * w * len;
+            tl[i] = 1;
         }
-        if (lo > hi)
-            continue;
-        x0 = MAX(minx, (int) floorf(lo));
-        x1 = MIN(maxx, (int) ceilf(hi));
+    }
 
-        /* Covered pixels are contiguous: the first and the last. */
-        while ((x0 <= x1) && !i3d_inside(e, tl, (float) x0 + 0.5f, fy))
-            x0++;
-        while ((x1 >= x0) && !i3d_inside(e, tl, (float) x1 + 0.5f, fy))
-            x1--;
-        if (x0 > x1)
+    /* The time: the pixels the area covers, at most the clipped box's (the
+       same for every lane; the deferred spans are not counted here). */
+    {
+        const double px  = 0.5 * fabs((double) area);
+        const double box = (double) (maxx - minx + 1) * (double) (maxy - miny + 1);
+
+        rs->r->clocks += ((px < box) ? px : box) * rs->r->cpp;
+    }
+
+    /* On the CPU's render threads the spans are found by each thread for its
+       own rows, from the edges (the setup's main cost). */
+    if (rs->r->defer && !aam) {
+        i3d_tedge_t *te;
+
+        ti = i3d_tri(rs->r, x[0], y[0], a[0], ax, ay);
+        if (ti < 0)
+            return;
+        te = &rs->r->tedge[ti];
+        memcpy(te->e, e, sizeof(te->e));
+        memcpy(te->tl, tl, sizeof(te->tl));
+        te->minx = minx;
+        te->maxx = maxx;
+        rs->r->span_charge = 0;
+        i3d_span(rs->r, miny, I3D_DEFER, maxy, ti);
+        rs->r->span_charge = 1;
+        return;
+    }
+
+    rs->r->span_charge = 0;
+    for (int py = miny; py <= maxy; py++) {
+        int x0, x1;
+
+        if (!i3d_row(e, tl, minx, maxx, py, &x0, &x1))
             continue;
         if (ti < 0) {
             ti = i3d_tri(rs->r, x[0], y[0], a[0], ax, ay);
             if (ti < 0)
                 return;
+            if (aam)
+                i3d_tri_aa(rs->r, ti, aam, ne, aiw);
         }
         i3d_span(rs->r, py, x0, x1 + 1, ti);
     }
+    rs->r->span_charge = 1;
 }
 
 /* An axis-aligned rectangle given by three corners (PRM 13.1.1). */
@@ -1801,6 +1930,11 @@ i3d_line(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_v
     const int          wid  = MAX(1, (s->line_w + 1) >> 1);
     float              a0[I3D_NATTR], a1[I3D_NATTR];
     const int          steps = (int) (len + 0.5f);
+    /* Anti-aliasing: pixels across the line out to half the line region
+       width past its edges, each with its coverage in its alpha. */
+    const int          aal   = s->aa_en && (s->aa_ef || (v0->ef & 1));
+    const float        lw    = 0.5f * (float) (1 << s->aa_lw);
+    const int          ext   = aal ? (int) ceilf(0.5f * lw) : 0;
 
     rs->r->clocks += I3D_CLK_PRIM;
     if (steps <= 0)
@@ -1820,12 +1954,31 @@ i3d_line(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_v
             at[k]   = a0[k] + (a1[k] - a0[k]) * t;
             zero[k] = 0.0f;
         }
-        for (int w = 0; w < wid; w++) {
+        for (int w = -ext; w < (wid + ext); w++) {
             const int px = (int) floorf(fx) + (xmaj ? 0 : (w - wid / 2));
             const int py = (int) floorf(fy) + (xmaj ? (w - wid / 2) : 0);
 
             if ((px < rs->cx0) || (px > rs->cx1) || (py < rs->cy0) || (py > rs->cy1))
                 continue;
+            if (aal) {
+                /* Distance across from the line's centre to the pixel's. */
+                const float c   = xmaj ? ((float) py + 0.5f - fy) : ((float) px + 0.5f - fx);
+                const float out = fabsf(c) - 0.5f * (float) wid;
+                float       k   = 0.5f - out / lw;
+                float       ac[I3D_NATTR];
+                int         tp;
+
+                k = (k < 0.0f) ? 0.0f : ((k > 1.0f) ? 1.0f : k);
+                if (k <= 0.0f)
+                    continue;
+                memcpy(ac, at, sizeof(ac));
+                ac[AT_A] = at[AT_A] * k;
+                tp       = i3d_tri(rs->r, 0.0f, 0.0f, ac, zero, zero);
+                if (tp < 0)
+                    return;
+                i3d_span(rs->r, py, px, px + 1, tp);
+                continue;
+            }
             if (ti < 0) {
                 ti = i3d_tri(rs->r, 0.0f, 0.0f, at, zero, zero);
                 if (ti < 0)
@@ -1887,7 +2040,40 @@ typedef struct i3d_tri_t {
     int   ds;     /* its draw state */
     float x0, y0; /* the plane origin, screen space */
     float c[I3D_NATTR], dx[I3D_NATTR], dy[I3D_NATTR];
+    int   aa;       /* anti-aliased edges (bit i: vertex i to i + 1) */
+    float ne[3][3]; /* their equations, distance in pixels, inside positive */
+    float iw;       /* 1 / the region width */
 } i3d_tri_t;
+
+/* The coverage of the pixel centred at (fx, fy), 0-255: per enabled edge the
+   distance d gives clamp(d / width + 1/2), the product of them all. */
+static int
+i3d_cov(const i3d_tri_t *t, float fx, float fy)
+{
+    float c = 1.0f;
+
+    for (int i = 0; i < 3; i++) {
+        if ((t->aa >> i) & 1) {
+            const float d = t->ne[i][0] * fx + t->ne[i][1] * fy + t->ne[i][2];
+            float       k = d * t->iw + 0.5f;
+
+            k = (k < 0.0f) ? 0.0f : ((k > 1.0f) ? 1.0f : k);
+            c = c * k;
+        }
+    }
+    return i3d_f2i(c * 255.0f + 0.5f);
+}
+
+/* Anti-aliasing data for triangle record ti. */
+static void
+i3d_tri_aa(i81x_3d_t *r, int ti, int aa, float ne[3][3], float iw)
+{
+    i3d_tri_t *t = &r->tris[ti];
+
+    t->aa = aa;
+    memcpy(t->ne, ne, sizeof(t->ne));
+    t->iw = iw;
+}
 
 typedef struct i3d_span_t {
     int16_t  y, x0, x1; /* x1 exclusive */
@@ -1949,13 +2135,30 @@ i3d_shade(i81x_3d_t *r, i3d_ctx_t *ctx, int id, int n)
         const i3d_raster_t *rs;
         float               dy;
 
-        if ((n > 1) && (((unsigned) sp->y % (unsigned) n) != (unsigned) id))
-            continue;
         t  = &r->tris[sp->tri];
         rs = &r->ds[t->ds];
+        if (sp->x0 == I3D_DEFER) {
+            i3d_tedge_t *te = &r->tedge[sp->tri];
+
+            for (int py = sp->y; py <= sp->x1; py++) {
+                int x0, x1;
+
+                if ((n > 1) && (((unsigned) py % (unsigned) n) != (unsigned) id))
+                    continue;
+                if (!i3d_row(te->e, te->tl, te->minx, te->maxx, py, &x0, &x1))
+                    continue;
+                dy = (float) py + 0.5f - t->y0;
+                for (int px = x0; px <= x1; px++)
+                    i3d_pixel(ctx, rs, px, py, t->c, t->dx, t->dy, (float) px + 0.5f - t->x0, dy, 255);
+            }
+            continue;
+        }
+        if ((n > 1) && (((unsigned) sp->y % (unsigned) n) != (unsigned) id))
+            continue;
         dy = (float) sp->y + 0.5f - t->y0;
         for (int px = sp->x0; px < sp->x1; px++)
-            i3d_pixel(ctx, rs, px, sp->y, t->c, t->dx, t->dy, (float) px + 0.5f - t->x0, dy);
+            i3d_pixel(ctx, rs, px, sp->y, t->c, t->dx, t->dy, (float) px + 0.5f - t->x0, dy,
+                      t->aa ? i3d_cov(t, (float) px + 0.5f, (float) sp->y + 0.5f) : 255);
     }
 }
 
@@ -2241,6 +2444,9 @@ i3d_tri(i81x_3d_t *r, float x0, float y0, const float *c, const float *dx, const
     }
     t     = &r->tris[r->ntris];
     t->ds = r->cur_ds;
+    t->aa = 0;
+    memset(t->ne, 0, sizeof(t->ne));
+    t->iw = 0.0f;
     t->x0 = x0;
     t->y0 = y0;
     memcpy(t->c, c, sizeof(t->c));
@@ -2258,7 +2464,8 @@ i3d_span(i81x_3d_t *r, int y, int x0, int x1, int ti)
 
     if (r->nspans >= I3D_SPANS)
         return;
-    r->clocks += (double) (x1 - x0) * r->cpp;
+    if (r->span_charge)
+        r->clocks += (double) (x1 - x0) * r->cpp;
     sp      = &r->spans[r->nspans++];
     sp->y   = y;
     sp->x0  = x0;
@@ -2283,7 +2490,8 @@ i3d_parse_vertices(i81x_3d_t *r, const uint32_t *d, int n)
         i3d_vtx_t *v = &r->vtx[nv++];
 
         *v   = r->last;
-        v->x = i3d_f(d[i++] & ~0xfu);
+        v->ef = d[i] & 7;
+        v->x  = i3d_f(d[i++] & ~0xfu);
         v->y = i3d_f(d[i++]);
         if ((s->vf_pos == 1) || (s->vf_pos == 2))
             v->z = i3d_f(d[i++]);
@@ -2393,6 +2601,151 @@ i3d_primitive_draw(i81x_3d_t *r, int type, int nv)
     }
 }
 
+/* ------------------------------------------------------- motion compensation */
+
+/* A predicted byte of reference map m at (x, y) plus a fraction (fx, fy) of
+   one in 2^p: bilinear with rounding, which at half-pel precision is MPEG's
+   (a + b + 1) / 2 and (a + b + c + d + 2) / 4. str/off: the picture
+   structure's line stride and offset. */
+static int
+i3d_mc_ref(i81x_3d_t *r, const i3d_map_t *mp, int x, int y, int fx, int fy, int p, int str, int off)
+{
+    const int w  = 1 << p;
+    const int xl = MAX(0, MIN(x, mp->w - 1)), xr = MAX(0, MIN(x + 1, mp->w - 1));
+    const int lh = MAX(1, (mp->h - off + str - 1) / str); /* the field's (or frame's) lines */
+    const int yt = MAX(0, MIN(y, lh - 1)), yb = MAX(0, MIN(y + 1, lh - 1));
+    const int a  = i3d_rd8(&r->ctx, i3d_taddr(mp, yt * str + off, xl));
+    int       b, c, d;
+
+    if (!fx && !fy)
+        return a;
+    b = i3d_rd8(&r->ctx, i3d_taddr(mp, yt * str + off, xr));
+    c = i3d_rd8(&r->ctx, i3d_taddr(mp, yb * str + off, xl));
+    d = i3d_rd8(&r->ctx, i3d_taddr(mp, yb * str + off, xr));
+    return (a * (w - fx) * (w - fy) + b * fx * (w - fy) + c * (w - fx) * fy + d * fx * fy + ((w * w) >> 1)) >> (p << 1);
+}
+
+/* GFXBLOCK (PRM 13.3): one Y, Cr or Cb block of an MPEG-2 picture into the
+   8-bit destination buffer, intra-coded or predicted from the forward (map 0)
+   and/or backward (map 1) reference with its correction data. */
+static void
+i3d_gfxblock(i81x_3d_t *r, const uint32_t *c, int n)
+{
+    const i3d_state_t *s     = &r->st[r->use];
+    const uint32_t     d1    = c[1];
+    const int          fmt   = (d1 >> 28) & 3;
+    const int          pred  = (d1 >> 12) & 3;
+    const int          hp    = (d1 >> 16) & 3;
+    const int          vp    = (d1 >> 14) & 3;
+    const int          dst_s = (d1 >> 6) & 3;
+    const int          fwd_s = (d1 >> 3) & 3;
+    const int          bwd_s = d1 & 3;
+    const int          ox    = (c[2] >> 16) & 0x3ff;
+    const int          oy    = c[2] & 0x3ff;
+    const int          h     = (c[3] >> 16) & 0x3ff;
+    const int          w     = c[3] & 0x3ff;
+    const uint32_t     dbase = r->dest_buf & 0x03fff000;
+    const uint32_t     dpitch = 512u << (r->dest_buf & 3);
+    const int          dstr  = (dst_s & 2) ? 2 : 1;
+    const int          doff  = (dst_s == 3) ? 1 : 0;
+    i3d_map_t          ref[2];
+    int                pat[4] = { 1, 1, 1, 1 }; /* the luminance parts with data */
+    const uint32_t    *data  = c + 6;
+    int                ndata = n - 6;
+    int                k     = 0; /* the next correction value */
+    int                parts, pw, ph;
+    uint32_t           lo, hi;
+
+    if ((n < 6) || !w || !h)
+        return;
+    if (fmt) {
+        const int blk = (d1 >> 30) & 3;
+
+        if ((blk == 2) || (blk == 3)) /* Cr, Cb: a single block, bit 23 or 22 */
+            pat[0] = (d1 >> ((blk == 2) ? 23 : 22)) & 1;
+        else
+            for (int i = 0; i < 4; i++)
+                pat[i] = (d1 >> (27 - i)) & 1;
+        if ((blk == 2) || (blk == 3) || (fmt == 1)) {
+            parts = 1;
+            pw = w; ph = h;
+        } else if (fmt == 2) {
+            parts = 2;
+            pw = w >> 1; ph = h;
+        } else {
+            parts = 4;
+            pw = w >> 1; ph = h >> 1;
+        }
+    } else {
+        parts = 1;
+        pw = w; ph = h;
+        pat[0] = 0; /* no correction data */
+    }
+    for (int m = 0; m < 2; m++)
+        i3d_map_setup(s, m, &ref[m]);
+
+    /* What the block writes, and what it reads, settles with 3D work first. */
+    lo = dbase + (uint32_t) ((oy * dstr + doff) * dpitch) + ox;
+    hi = dbase + (uint32_t) (((oy + h - 1) * dstr + doff) * dpitch) + ox + w;
+    i81x_3d_touch(r, lo, hi - lo);
+    for (int m = 0; m < 2; m++)
+        if (((m == 0) && (pred & 1)) || ((m == 1) && (pred & 2)))
+            i81x_3d_touch(r, ref[m].base, (uint32_t) ((ref[m].h * 2) + 2) * ref[m].pitch);
+
+    for (int part = 0; part < parts; part++) {
+        const int px0 = (parts == 1) ? 0 : ((part & 1) ? pw : 0);
+        const int py0 = (parts == 4) ? ((part & 2) ? ph : 0) : 0;
+        const int has = (parts == 1) ? pat[0] : pat[part];
+
+        for (int y = 0; y < ph; y++) {
+            for (int x = 0; x < pw; x++) {
+                const int bx = ox + px0 + x;
+                const int by = oy + py0 + y;
+                int       v;
+                int       corr = 0;
+
+                if (has && (k < (ndata << ((pred == 0) ? 2 : 1)))) {
+                    if (pred == 0)
+                        corr = (data[k >> 2] >> ((k & 3) << 3)) & 0xff;
+                    else
+                        corr = (int16_t) ((data[k >> 1] >> ((k & 1) << 4)) & 0xffff);
+                    k++;
+                }
+                if (pred == 0)
+                    v = corr; /* intra-coded */
+                else {
+                    int pv[2] = { 0, 0 };
+
+                    for (int m = 0; m < 2; m++) {
+                        const uint32_t mv  = c[4 + m];
+                        int            mx  = (int16_t) (mv >> 16);
+                        int            my  = (int16_t) (mv & 0xffff);
+                        const int      rs_ = m ? bwd_s : fwd_s;
+                        const int      str = (rs_ & 2) ? 2 : 1;
+                        const int      off = (rs_ == 3) ? 1 : 0;
+
+                        if (!(pred & (1 << m)))
+                            continue;
+                        mx  = (int16_t) (mv >> 16) + (bx << (hp + 1));
+                        my  = (int16_t) (mv & 0xffff) + (by << (vp + 1));
+                        /* The vectors count in 2^-(precision + 1) pixels from the
+                           block's origin; both fractions scaled to the finer one. */
+                        pv[m] = i3d_mc_ref(r, &ref[m], mx >> (hp + 1), my >> (vp + 1),
+                                           (mx & ((2 << hp) - 1)) << (MAX(hp, vp) - hp),
+                                           (my & ((2 << vp) - 1)) << (MAX(hp, vp) - vp), MAX(hp, vp) + 1, str, off);
+                    }
+                    v = (pred == 3) ? ((pv[0] + pv[1] + 1) >> 1) : pv[(pred == 2) ? 1 : 0];
+                    v += corr;
+                }
+                v = (v < 0) ? 0 : ((v > 255) ? 255 : v);
+                i3d_wr8(&r->ctx, dbase + (uint32_t) ((by * dstr + doff) * dpitch) + bx, v);
+            }
+        }
+    }
+    i81x_3d_dirty(r, lo, hi);
+    r->clocks += (double) (w * h) * ((pred == 3) ? 2.0 : 1.0) + I3D_CLK_PRIM;
+}
+
 /* ------------------------------------------------------------------ entry */
 
 
@@ -2417,7 +2770,8 @@ i81x_3d_cmd(void *p, const uint32_t *c, int n)
             if (r->trace)
                 r->st_ns += i3d_now_ns() - t0;
             break;
-        case 0x1e: /* GFXBLOCK: motion compensation, not done */
+        case 0x1e: /* GFXBLOCK: motion compensation */
+            i3d_gfxblock(r, c, n);
             break;
         default:
             i3d_state_both(r, c, n);
@@ -2602,6 +2956,8 @@ i81x_3d_init(void *gfx, int threads, int gpu)
     r->ctx.gfx = gfx;
     r->ds      = (i3d_raster_t *) calloc(I3D_STATES, sizeof(i3d_raster_t));
     r->tris    = (i3d_tri_t *) malloc(I3D_TRIS * sizeof(i3d_tri_t));
+    r->tedge   = (i3d_tedge_t *) malloc(I3D_TRIS * sizeof(i3d_tedge_t));
+    r->span_charge = 1;
     r->spans   = (i3d_span_t *) malloc(I3D_SPANS * sizeof(i3d_span_t));
     r->trace = (getenv("I81X_TRACE") != NULL);
     r->trace_frame = getenv("I81X_TRACE_FRAME") ? atoi(getenv("I81X_TRACE_FRAME")) : -1;
@@ -2620,6 +2976,9 @@ i81x_3d_init(void *gfx, int threads, int gpu)
         r->ctx.dirty = r->dirty;
     }
     r->verify = v && (*v == '1') && ((r->nthreads > 1) || r->gpu);
+    /* With render threads on the CPU, each finds its own rows' spans
+       (I81X_DEFER=0 keeps the setup on the submitting thread). */
+    r->defer = !r->gpu && (r->nthreads > 1) && !(getenv("I81X_DEFER") && (*getenv("I81X_DEFER") == '0'));
     for (int i = 1; i < r->nthreads; i++) {
         i3d_worker_t *w = &r->workers[i];
 
@@ -2656,6 +3015,7 @@ i81x_3d_close(void *p)
     }
     free(r->ds);
     free(r->tris);
+    free(r->tedge);
     free(r->spans);
     free(p);
 }
@@ -2730,7 +3090,7 @@ typedef struct {
 
 typedef struct {
     uint32_t      cbase, cpitch, zbase, zpitch;
-    int32_t       cbpp, dfmt, vstride, voff, stip_en, stip, dith, ch422;
+    int32_t       cbpp, dfmt, vstride, voff, stip_en, stip, dith, ch422, dith_a, dith_f, dith_s;
     int32_t       z_en, z_write, zfunc, zbias;
     int32_t       mono, spec_rgb, spec_en, fog_en;
     uint32_t      fog_color;
@@ -2755,8 +3115,8 @@ typedef struct {
 } i3d_gpu_row_t;
 
 _Static_assert(sizeof(i3d_gpu_map_t) == 333 * 4, "i3d_gpu_map_t layout");
-_Static_assert(sizeof(i3d_gpu_state_t) == 758 * 4, "i3d_gpu_state_t layout");
-_Static_assert(sizeof(i3d_tri_t) == (3 + 3 * I3D_NATTR) * 4, "i3d_tri_t layout");
+_Static_assert(sizeof(i3d_gpu_state_t) == 761 * 4, "i3d_gpu_state_t layout");
+_Static_assert(sizeof(i3d_tri_t) == (3 + 3 * I3D_NATTR + 11) * 4, "i3d_tri_t layout");
 _Static_assert(I3D_NATTR == 14, "the kernel interpolates 14 attributes");
 
 /* A batch in flight: the ranges it draws into, to copy back. */
@@ -2967,6 +3327,9 @@ i3d_gpu_pack(i3d_gpu_state_t *o, const i3d_raster_t *rs)
     o->cbpp      = rs->cbpp;
     o->dfmt      = s->dfmt;
     o->dith      = s->dith;
+    o->dith_a    = s->dith_a;
+    o->dith_f    = s->dith_f;
+    o->dith_s    = s->dith_s;
     o->ch422     = s->ch422;
     o->vstride   = s->vstride;
     o->voff      = s->voff;
