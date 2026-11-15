@@ -196,10 +196,7 @@ target_link_libraries(Beige esfmu)
 add_subdirectory(ymfm)
 target_link_libraries(Beige ymfm)
 
-if(OPL4ML)
-    target_compile_definitions(snd PRIVATE USE_OPL4ML)
-    target_sources(snd PRIVATE midi_opl4.c midi_opl4_yrw801.c)
-endif()
+target_sources(snd PRIVATE midi_opl4.c midi_opl4_yrw801.c)
 
 if(SOUNDCANVAS)
     target_compile_definitions(snd PRIVATE USE_SOUNDCANVAS)
