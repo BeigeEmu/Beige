@@ -1538,7 +1538,26 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     uploaded; `nv_gpu_vk.c` plumbing. `I81X_3D_VERIFY=1` compares every parallel or GPU flush with serial CPU
     shading (none differed in DxDiag's D3D 7/8/9 tests and 3DMark 99's game tests). `I81X_TRACE=1` logs
     (buffers, flips, fences, per-render-target stats); `I81X_TRACE_FRAME=n` logs frames n..n+2 by primitive.
-    Not done: overlay, motion compensation, anti-aliasing, dithering. Rig `Work-Rigs\i810\m6tsl-gfx`;
+    3D takes emulated time (option "3D drawing takes emulated time", `timing_3d`, on): each 3D instruction
+    charges a clock per DWord plus the engine's estimate (`i81x_3d_take_clocks()`: 40 clocks a primitive, per
+    pixel the longer of the pipeline -- 1, +1 for a second map, +1 per trilinear map -- and memory, bytes / 4;
+    core 133 MHz on the 815, 100 on the 810, no document gives one) and the parser waits on `ip_timer` once
+    20 us are owed; batch buffers are a resumable stack (`bst`), so a wait or that pause inside one goes on
+    from the same place (before, a WAIT_FOR_EVENT in a batch dropped the rest of it). 3DMark 99: 6035 -> 4364.
+    Colour dither (BOOLEAN_ENA_2 bit 8; a 4x4 Bayer pattern, the PRM gives none), 4:2:2 destinations (formats
+    4-7, BT.601, channel select DEST_BUFFER_VARIABLES 13:12) and maps tiled by MAP_INFO without the fences
+    (bits 9/8) are in the CPU path and the Vulkan kernel alike. The overlay (PRM ch. 15, `i81x_ovl_*`): the
+    register image at the OV0ADD / OVERLAY_FLIP address is a *physical* address (the buffers are graphics
+    addresses), loaded at VBLANK (IIR bit 9 for a flip packet); RGB 555/565, YUV 4:2:2 (four byte orders),
+    planar 4:2:0/4:1:0; scale factors 4.12, interpolation or nearest by the filter fields, field mode,
+    mirroring, contrast/brightness/saturation, the GAMC gamma curve, destination key (the primary as RGB 888:
+    Intel's driver keys 565 with 080008h mask 070307h), source key, constant alpha in the alpha window; drawn
+    over each rendered line. DirectShow's MPEG playback (PlayWnd) shows video in it at 8, 16 and 24 bpp; the
+    DX8 SDK's OverlayAnimate cannot create its surfaces (the driver's refusal, not traced). 8 bpp GUI modes
+    render with `i81x_render_8bpp_gui`: svga's indexed renderer applies CR17 bits 0/1 even with
+    `force_old_addr`, and Intel's driver leaves them clear (rows showed memory 32/64/96 KB lower).
+    debug_cmd `dev ovl` logs the active overlay registers. Not done: motion compensation, anti-aliasing,
+    alpha/fog/specular dither, YUV 4:1:1 overlay sources. Rig `Work-Rigs\i810\m6tsl-gfx`;
     report `F:\Claude\Beige\Reports\i815 graphics 2026-11-14.md`.
 
 ## Layout and the staged rig

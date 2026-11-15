@@ -115,6 +115,21 @@ typedef struct i81x_t {
     int      ip_busy;      /* running a ring now (no re-entry) */
     int      ring_wait[2]; /* WAIT_FOR_EVENT: 1 VBLANK, 2 flip, 4 scan lines */
     int      ip_halt;      /* a breakpoint holds the parser until IIR bit 0 clears */
+    /* Beige: the batch buffers each ring is in, innermost last, so that the
+       parser can stop inside one (a wait, the engine busy) and go on later. */
+    struct {
+        uint32_t addr; /* the next instruction's address */
+        uint32_t stop; /* the address after the last QWord */
+    } bst[2][8];
+    int        bdepth[2];
+    /* Beige: 3D drawing takes emulated time. The parser charges each 3D
+       instruction's engine time and, with enough of it, waits for ip_timer
+       before the next instruction. */
+    int        timing;    /* the "timing_3d" option */
+    double     clk_ns;    /* the graphics core's clock period */
+    double     busy_ns;   /* time owed */
+    int        ip_paused; /* waiting for ip_timer */
+    pc_timer_t ip_timer;
     int      arb_off;
     int      flip_pending;
     uint32_t flip_base;
@@ -158,7 +173,13 @@ typedef struct i81x_t {
     uint32_t curbase_act;
     uint32_t curpos_act;
 
-    uint32_t ovl[0x60]; /* 30000h-3017Fh, stored */
+    uint32_t ovl[0x60]; /* 30000h-3017Fh: OV0ADD, DOV0STA, GAMC5-0, the active overlay registers at 30100h */
+    /* The overlay (PRM 15): an update waiting for VBLANK (1 by OV0ADD, 2 by
+       an OVERLAY_FLIP packet), the buffer and field shown, the gamma curve. */
+    int      ovl_pending;
+    int      ovl_bf;
+    uint8_t  ovl_gamma[3][256];
+    uint8_t  ovl_lbuf[6][4096]; /* source lines: Y/RGB 2, U 2, V 2 */
 
     uint32_t start_act; /* the extended start address, latched at VSYNC */
 
@@ -736,6 +757,411 @@ i81x_getclock(int clock, void *priv)
     return 24000000.0f * loop * m / n / p;
 }
 
+/* ------------------------------------------------------------- overlay */
+
+/* The active overlay registers, by their offset in the register image. */
+#define OVL(o) (dev->ovl[0x40 + ((o) >> 2)])
+
+/* Gamma (PRM 15.3): breakpoints 8, 16, 32, 64, 128 and 192 from GAMC0-5,
+   0 and 256 fixed, linear between them as the hardware computes it. */
+static void
+i81x_ovl_gamma(i81x_t *dev)
+{
+    static const int x0[8] = { 0, 8, 16, 32, 64, 128, 192, 256 };
+    static const int sh[7] = { 4, 4, 3, 2, 1, 1, 1 };
+
+    for (int c = 0; c < 3; c++) {
+        int a[8];
+
+        a[0] = 0;
+        a[7] = 256;
+        for (int i = 0; i < 6; i++)
+            a[i + 1] = (dev->ovl[9 - i] >> (c << 3)) & 0xff; /* GAMC0 at 30024h ... GAMC5 at 30010h */
+        for (int x = 0; x < 256; x++) {
+            int seg = 0;
+            int v;
+
+            while ((seg < 6) && (x >= x0[seg + 1]))
+                seg++;
+            v = a[seg] + (((a[seg + 1] - a[seg]) * ((x - x0[seg]) << sh[seg])) >> 7);
+            dev->ovl_gamma[2 - c][x] = (v < 0) ? 0 : ((v > 255) ? 255 : v);
+        }
+    }
+}
+
+/* The register image at the update address, latched at VBLANK: a physical
+   address (PRM 15.1; Intel's driver gives one in system memory), while the
+   buffer pointers are graphics addresses. */
+static void
+i81x_ovl_load(i81x_t *dev)
+{
+    for (int i = 0; i < 0x20; i++)
+        dev->ovl[0x40 + i] = mem_readl_phys(dev->ovl_addr + (i << 2));
+    if (!(OVL(0x68) & 0x10))
+        dev->ovl_bf = (OVL(0x68) >> 1) & 3;
+    if (i81x_trace)
+        pclog("i81x: overlay update from %08X: cmd %08X buf %08X stride %08X win %08X/%08X src %08X/%08X scale %08X/%08X\n",
+              dev->ovl_addr, OVL(0x68), OVL(0x00), OVL(0x18), OVL(0x2c), OVL(0x30), OVL(0x34), OVL(0x3c), OVL(0x40),
+              OVL(0x44));
+}
+
+/* Bytes of the graphics address space, through the fences and the GTT. */
+static void
+i81x_ga_copy(i81x_t *dev, uint32_t ga, uint8_t *dst, uint32_t len)
+{
+    while (len) {
+        uint32_t       run;
+        const uint8_t *p = i81x_ga_span(dev, ga & (I81X_GA_SIZE - 1), &run);
+        const uint32_t n = MIN(len, run);
+
+        if (p)
+            memcpy(dst, p, n);
+        else
+            memset(dst, 0, n);
+        ga += n;
+        dst += n;
+        len -= n;
+    }
+}
+
+static inline int
+i81x_sext13(uint32_t v)
+{
+    return (int) ((v & 0x1fff) ^ 0x1000) - 0x1000;
+}
+
+/* A step (source pixels per output pixel, in 1/4096): 0 with the filter
+   off (1:1). */
+static inline uint32_t
+i81x_ovl_step(int filter, uint32_t integer, uint32_t fract)
+{
+    const uint32_t st = (integer << 12) | fract;
+
+    return (!filter || !st) ? 4096 : st;
+}
+
+/* A component of a source line at x (1/4096), linear (filters 2 and 6) or
+   the nearest. bpc: bytes between components, off: the first one's. */
+static inline int
+i81x_ovl_comp(const uint8_t *l, int n, int bpc, int off, uint32_t x, int lin)
+{
+    int i = (int) (x >> 12);
+
+    if (i >= n)
+        i = n - 1;
+    if (lin && ((i + 1) < n)) {
+        const int f = (x >> 4) & 0xff;
+
+        return (l[i * bpc + off] * (256 - f) + l[(i + 1) * bpc + off] * f) >> 8;
+    }
+    return l[i * bpc + off];
+}
+
+/* The overlay over display line y (PRM 15.4), drawn into the line already
+   rendered; ga0 is the primary's first byte, for the destination key. */
+static void
+i81x_ovl_line(i81x_t *dev, svga_t *svga, uint32_t ga0)
+{
+    const uint32_t cmd = OVL(0x68);
+    const int      y   = svga->displine;
+    const int      wx  = OVL(0x2c) & 0x7ff;
+    const int      wy  = (OVL(0x2c) >> 16) & 0x7ff;
+    const int      ww  = OVL(0x30) & 0x7ff;
+    const int      wh  = (OVL(0x30) >> 16) & 0x7ff;
+    const int      fmt = (cmd >> 10) & 0xf;
+    const int      packed422 = (fmt == 8);
+    const int      planar    = (fmt == 0xc) || (fmt == 0xe);
+    const int      rgb       = (fmt == 2) || (fmt == 3);
+    const int      buf       = (dev->ovl_bf >> 1) & 1;
+    const int      fld       = dev->ovl_bf & 1;
+    const int      fieldm    = (cmd >> 5) & 1;
+    const int      vfil      = (cmd >> 25) & 7;
+    const int      hfil      = (cmd >> 19) & 7;
+    const int      vlin      = (vfil == 2) || (vfil == 6);
+    const int      hlin      = (hfil == 2) || (hfil == 6);
+    const int      hmir      = (cmd >> 17) & 1;
+    const uint32_t ysc       = OVL(0x40);
+    const uint32_t uvsc      = OVL(0x44);
+    const uint32_t vstep     = i81x_ovl_step(vfil, ysc & 3, (ysc >> 20) & 0xfff);
+    const uint32_t hstep     = i81x_ovl_step(hfil, (ysc >> 15) & 3, (ysc >> 3) & 0xfff);
+    const uint32_t uvvstep   = i81x_ovl_step((cmd >> 28) & 7, uvsc & 3, (uvsc >> 20) & 0xfff);
+    const uint32_t uvhstep   = i81x_ovl_step((cmd >> 22) & 7, (ysc >> 15) & 3, (uvsc >> 3) & 0xfff);
+    const int      bpp       = (svga->bpp + 7) >> 3;
+    const uint32_t dkm       = OVL(0x54);
+    const uint32_t skm       = OVL(0x60);
+    const int      dk_en     = (dkm >> 31) & 1;
+    const int      aw_x      = OVL(0x70) & 0x7ff;
+    const int      aw_y      = (OVL(0x70) >> 16) & 0x7ff;
+    const int      aw_w      = OVL(0x74) & 0x7ff;
+    const int      aw_h      = (OVL(0x74) >> 16) & 0x7ff;
+    const int      in_aw     = (y >= aw_y) && (y < (aw_y + aw_h));
+    const int      contrast  = (OVL(0x48) >> 8) & 0x1ff;
+    const int      bright    = (int8_t) (OVL(0x48) & 0xff);
+    const int      sat       = OVL(0x4c) & 0x3ff;
+    const int      yadj      = (cmd >> 16) & 1;
+    const int      order     = (cmd >> 14) & 3;
+    int            ys        = i81x_sext13(OVL(0x18));
+    int            uvs       = i81x_sext13(OVL(0x18) >> 16);
+    uint32_t       yb        = OVL(buf ? 0x04 : 0x00) & 0x3ffffff;
+    uint32_t       ub        = OVL(buf ? 0x10 : 0x08) & 0x3ffffff;
+    uint32_t       vb        = OVL(buf ? 0x14 : 0x0c) & 0x3ffffff;
+    const int      yw        = MIN((int) (OVL(0x34) & 0x7ff), 4096);
+    const int      uvw       = MIN((int) ((OVL(0x34) >> 16) & 0x7ff), 4096);
+    const int      yh        = MAX((int) (OVL(0x3c) & 0x7ff), 1);
+    const int      uvh       = MAX((int) ((OVL(0x3c) >> 16) & 0x3ff), 1);
+    const uint32_t vph       = OVL(0x1c);
+    const uint32_t uvph      = OVL(0x20);
+    const uint32_t initph    = OVL(0x28);
+    const int      vsel      = ((cmd >> 6) & 1) ? (fieldm ? fld : buf) : 0;
+    int64_t        sy, suv;
+    int            l0, l1, u0, u1, fy, fuv, npx, nuv;
+    uint32_t      *out;
+    const uint8_t *pd;
+    int            x1;
+
+    if (!(cmd & 1) || !dev->gui || (y < wy) || (y >= (wy + wh)) || !ww || (y >= svga->dispend) || !(packed422 || planar || rgb))
+        return;
+    x1 = MIN(wx + ww, svga->hdisp);
+    if (wx >= x1)
+        return;
+
+    if (fieldm && fld) {
+        yb += ys;
+        ub += uvs;
+        vb += uvs;
+    }
+    if (fieldm) {
+        ys <<= 1;
+        uvs <<= 1;
+    }
+    if (hmir) {
+        yb -= yw - 1;
+        ub -= uvw - 1;
+        vb -= uvw - 1;
+    }
+
+    /* The source lines: Y (or RGB/packed) and, planar, U and V. */
+    sy = (int64_t) (y - wy) * vstep + ((vsel ? (vph >> 20) : (vph >> 4)) & 0xfff) - ((initph & (vsel ? 0x10 : 0x20)) ? 4096 : 0);
+    if (sy < 0)
+        sy = 0;
+    l0 = MIN((int) (sy >> 12), yh - 1);
+    l1 = MIN(l0 + 1, yh - 1);
+    fy = vlin ? (int) ((sy >> 4) & 0xff) : 0;
+    i81x_ga_copy(dev, yb + l0 * ys, dev->ovl_lbuf[0], yw);
+    if (fy)
+        i81x_ga_copy(dev, yb + l1 * ys, dev->ovl_lbuf[1], yw);
+    suv = 0;
+    u0 = u1 = fuv = 0;
+    nuv = uvw;
+    if (planar) {
+        suv = (int64_t) (y - wy) * uvvstep + ((vsel ? (uvph >> 20) : (uvph >> 4)) & 0xfff) - ((initph & (vsel ? 0x02 : 0x04)) ? 4096 : 0);
+        if (suv < 0)
+            suv = 0;
+        u0  = MIN((int) (suv >> 12), uvh - 1);
+        u1  = MIN(u0 + 1, uvh - 1);
+        fuv = vlin ? (int) ((suv >> 4) & 0xff) : 0;
+        i81x_ga_copy(dev, ub + u0 * uvs, dev->ovl_lbuf[2], uvw);
+        i81x_ga_copy(dev, vb + u0 * uvs, dev->ovl_lbuf[4], uvw);
+        if (fuv) {
+            i81x_ga_copy(dev, ub + u1 * uvs, dev->ovl_lbuf[3], uvw);
+            i81x_ga_copy(dev, vb + u1 * uvs, dev->ovl_lbuf[5], uvw);
+        }
+    }
+    npx = rgb ? (yw >> 1) : (packed422 ? (yw >> 1) : yw);
+    if (npx < 1)
+        return;
+
+    out = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    pd  = dev->shadow + (ga0 & (I81X_GA_SIZE - 1));
+
+    for (int x = MAX(wx, 0); x < x1; x++) {
+        const uint32_t sx = (uint32_t) (x - wx) * hstep + ((OVL(0x24) >> 4) & 0xfff);
+        int            c[3]; /* R, G, B (or Y, U, V before conversion) */
+        int            key[3];
+        int            show = 1;
+        int            blend = 0;
+        uint32_t       px;
+        int            yy, uu, vv;
+
+        /* The source pixel. */
+        if (rgb) {
+            uint32_t xi = MIN(sx >> 12, (uint32_t) npx - 1);
+            uint32_t v;
+
+            if (hmir)
+                xi = npx - 1 - xi;
+            v = dev->ovl_lbuf[0][xi * 2] | (dev->ovl_lbuf[0][xi * 2 + 1] << 8);
+            if (fmt == 2) {
+                c[0] = ((v >> 10) & 0x1f) << 3;
+                c[1] = ((v >> 5) & 0x1f) << 3;
+                c[2] = (v & 0x1f) << 3;
+                c[0] |= c[0] >> 5;
+                c[1] |= c[1] >> 5;
+                c[2] |= c[2] >> 5;
+            } else {
+                c[0] = ((v >> 11) & 0x1f) << 3;
+                c[1] = ((v >> 5) & 0x3f) << 2;
+                c[2] = (v & 0x1f) << 3;
+                c[0] |= c[0] >> 5;
+                c[1] |= c[1] >> 6;
+                c[2] |= c[2] >> 5;
+            }
+            key[0] = c[0];
+            key[1] = c[1];
+            key[2] = c[2];
+        } else {
+            uint32_t sxy = sx;
+            uint32_t sxu = (uint32_t) (x - wx) * uvhstep + ((OVL(0x24) >> 20) & 0xfff);
+
+            if (hmir) {
+                sxy = ((uint32_t) (npx - 1) << 12) - MIN(sx, (uint32_t) (npx - 1) << 12);
+                sxu = ((uint32_t) (MAX(nuv, 1) - 1) << 12) - MIN(sxu, (uint32_t) (MAX(nuv, 1) - 1) << 12);
+            }
+            if (packed422) {
+                /* Bytes of a pair by byte order: normal YUYV, UV swap YVYU, Y swap UYVY, both VYUY. */
+                static const int yo[4] = { 0, 0, 1, 1 };
+                static const int uo[4] = { 1, 3, 0, 2 };
+                static const int vo[4] = { 3, 1, 2, 0 };
+                const int        np    = npx >> 1;
+                const uint32_t   pr    = MIN(sxy >> 13, (uint32_t) MAX(np - 1, 0));
+
+                yy = i81x_ovl_comp(dev->ovl_lbuf[0], npx, 2, yo[order], sxy, hlin);
+                if (yo[order] == 1)
+                    yy = i81x_ovl_comp(dev->ovl_lbuf[0] + 1, npx, 2, 0, sxy, hlin);
+                uu = dev->ovl_lbuf[0][pr * 4 + uo[order]];
+                vv = dev->ovl_lbuf[0][pr * 4 + vo[order]];
+                if (fy) {
+                    const int y2 = i81x_ovl_comp(dev->ovl_lbuf[1] + yo[order], npx, 2, 0, sxy, hlin);
+
+                    yy = (yy * (256 - fy) + y2 * fy) >> 8;
+                    uu = (uu * (256 - fy) + dev->ovl_lbuf[1][pr * 4 + uo[order]] * fy) >> 8;
+                    vv = (vv * (256 - fy) + dev->ovl_lbuf[1][pr * 4 + vo[order]] * fy) >> 8;
+                }
+            } else {
+                yy = i81x_ovl_comp(dev->ovl_lbuf[0], npx, 1, 0, sxy, hlin);
+                uu = i81x_ovl_comp(dev->ovl_lbuf[2], MAX(nuv, 1), 1, 0, sxu, hlin);
+                vv = i81x_ovl_comp(dev->ovl_lbuf[4], MAX(nuv, 1), 1, 0, sxu, hlin);
+                if (fy)
+                    yy = (yy * (256 - fy) + i81x_ovl_comp(dev->ovl_lbuf[1], npx, 1, 0, sxy, hlin) * fy) >> 8;
+                if (fuv) {
+                    uu = (uu * (256 - fuv) + i81x_ovl_comp(dev->ovl_lbuf[3], MAX(nuv, 1), 1, 0, sxu, hlin) * fuv) >> 8;
+                    vv = (vv * (256 - fuv) + i81x_ovl_comp(dev->ovl_lbuf[5], MAX(nuv, 1), 1, 0, sxu, hlin) * fuv) >> 8;
+                }
+            }
+            /* The source key compares YUV before the conversion (taken as
+               Cr, Y, Cb in bits 23:16, 15:8, 7:0). */
+            key[0] = vv;
+            key[1] = yy;
+            key[2] = uu;
+            /* Contrast (3.6) and brightness on Y, saturation (3.7) on UV,
+               then the conversion: Y 16-235 / UV +-112 with Y adjust, full
+               range without (BT.601). */
+            {
+                int yv = yadj ? (yy - 16) : yy;
+                int cb = ((uu - 128) * sat) >> 7;
+                int cr = ((vv - 128) * sat) >> 7;
+
+                yv = ((yv * contrast) >> 6) + bright;
+                if (yadj) {
+                    c[0] = (298 * yv + 409 * cr + 128) >> 8;
+                    c[1] = (298 * yv - 100 * cb - 208 * cr + 128) >> 8;
+                    c[2] = (298 * yv + 516 * cb + 128) >> 8;
+                } else {
+                    c[0] = (256 * yv + 359 * cr + 128) >> 8;
+                    c[1] = (256 * yv - 88 * cb - 183 * cr + 128) >> 8;
+                    c[2] = (256 * yv + 454 * cb + 128) >> 8;
+                }
+                for (int i = 0; i < 3; i++)
+                    c[i] = (c[i] < 0) ? 0 : ((c[i] > 255) ? 255 : c[i]);
+            }
+        }
+        for (int i = 0; i < 3; i++)
+            c[i] = dev->ovl_gamma[i][c[i]];
+
+        /* The destination key: the primary pixel as RGB 888 (a 15/16-bit
+           one's channels in their top bits; Intel's driver keys 565 with
+           080008h, mask 070307h) or the index at 8 bpp, the mask's set bits
+           left out. */
+        if (dk_en) {
+            uint32_t prim = 0;
+
+            for (int b = 0; b < bpp; b++)
+                prim |= (uint32_t) pd[x * bpp + b] << (b << 3);
+            if (svga->bpp == 15)
+                prim = (((prim >> 10) & 0x1f) << 19) | (((prim >> 5) & 0x1f) << 11) | ((prim & 0x1f) << 3);
+            else if (svga->bpp == 16)
+                prim = (((prim >> 11) & 0x1f) << 19) | (((prim >> 5) & 0x3f) << 10) | ((prim & 0x1f) << 3);
+            if (((prim ^ OVL(0x50)) & ~dkm & 0xffffff) != 0) {
+                show = 0;
+                if ((dkm & 0x40000000) && in_aw && (x >= aw_x) && (x < (aw_x + aw_w)))
+                    blend = 1;
+            }
+        }
+        /* The source key: inside the range on every enabled channel shows
+           the primary. */
+        if (show && (skm & 0x07000000)) {
+            int in = 1;
+
+            for (int i = 0; i < 3; i++) {
+                if (skm & (0x04000000 >> i)) {
+                    const int lo = (OVL(0x5c) >> (16 - (i << 3))) & 0xff;
+                    const int hi = (OVL(0x58) >> (16 - (i << 3))) & 0xff;
+
+                    if ((key[i] < lo) || (key[i] > hi))
+                        in = 0;
+                }
+            }
+            if (in)
+                show = 0;
+            else if ((skm & 0x80000000) && in_aw && (x >= aw_x) && (x < (aw_x + aw_w)))
+                blend = 1;
+        }
+        if (show && (dkm & 0x20000000) && in_aw && (x >= aw_x) && (x < (aw_x + aw_w)))
+            blend = 1;
+        if (!show && !blend)
+            continue;
+
+        px = (c[0] << 16) | (c[1] << 8) | c[2];
+        if (blend) {
+            /* pixel = alpha * primary + (1 - alpha) * overlay, alpha the
+               constant's top 4 bits (FFh as 1). */
+            const uint32_t prim = out[x];
+            uint32_t       mix  = 0;
+
+            for (int i = 0; i < 3; i++) {
+                const int ca = (skm >> (16 - (i << 3))) & 0xff;
+                const int a  = (ca == 0xff) ? 16 : (ca >> 4);
+                const int p  = (prim >> (16 - (i << 3))) & 0xff;
+
+                mix |= (uint32_t) ((a * p + (16 - a) * c[i]) >> 4) << (16 - (i << 3));
+            }
+            px = mix;
+        }
+        out[x] = px;
+    }
+}
+
+/* 8 bpp in the GUI mode: linear bytes through the palette. svga's indexed
+   renderer, even with force_old_addr, applies CR17 bits 0 and 1 (address
+   bits 15 and 16 from the scan line, the CGA/Hercules compatibility), which
+   Intel's driver leaves clear: rows whose address had either bit set showed
+   the bytes 32, 64 or 96 KB lower. */
+static void
+i81x_render_8bpp_gui(svga_t *svga)
+{
+    uint32_t *p;
+
+    if ((svga->displine + svga->y_add) < 0)
+        return;
+    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    if (svga->firstline_draw == 2000)
+        svga->firstline_draw = svga->displine;
+    svga->lastline_draw = svga->displine;
+    for (int x = 0; x <= svga->hdisp; x++)
+        p[x] = svga->map8[svga->vram[(svga->memaddr + x) & svga->vram_display_mask] & svga->dac_mask];
+    svga->memaddr = (svga->memaddr + svga->hdisp + 1) & svga->vram_display_mask;
+}
+
 static void
 i81x_render_gui(svga_t *svga)
 {
@@ -774,7 +1200,13 @@ i81x_render_gui(svga_t *svga)
     svga->vram        = dev->shadow;
     svga->changedvram = dev->shadow_chg;
     svga->fullchange  = 2;
-    dev->render_hi(svga);
+    {
+        const uint32_t ga0 = svga->memaddr;
+
+        dev->render_hi(svga);
+        if (OVL(0x68) & 1)
+            i81x_ovl_line(dev, svga, ga0);
+    }
     svga->vram        = vram;
     svga->changedvram = chg;
 }
@@ -809,7 +1241,7 @@ i81x_recalctimings(svga_t *svga)
             default:
             case 0x2:
                 svga->bpp      = 8;
-                dev->render_hi = svga_render_8bpp_highres;
+                dev->render_hi = i81x_render_8bpp_gui;
                 break;
             case 0x4:
                 svga->bpp      = 15;
@@ -904,6 +1336,22 @@ i81x_vsync(svga_t *svga)
         svga->hwcursor.cur_xsize = svga->hwcursor.cur_ysize = ((dev->curcntr_act & 7) == 1) ? 32 : 64;
         svga->hwcursor.addr      = dev->curbase_act & 0x1fffff00;
     }
+
+    /* An overlay update takes effect (IIR bit 9 shows Overlay 0 Flip
+       Occurred# for a flip packet's), and the overlay's source must hold
+       what 3D drew. */
+    if (dev->ovl_pending) {
+        const int pkt = (dev->ovl_pending == 2);
+
+        dev->ovl_pending = 0;
+        i81x_ovl_load(dev);
+        if (pkt) {
+            dev->isr &= ~0x0200;
+            i81x_irq_latch(dev, 0x0200);
+        }
+    }
+    if (OVL(0x68) & 1)
+        i81x_3d_sync(dev->r3d);
 
     /* A FRONT_BUFFER_INFO flip takes the new base now (IIR bit 11 shows
        Flip-Occurred#: the pending status clears). */
@@ -1731,9 +2179,16 @@ i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_
                 case 0x08: /* ARB_ON_OFF */
                     dev->arb_off = !(h & 1);
                     break;
-                case 0x11: /* OVERLAY_FLIP */
-                    if (n >= 2)
-                        dev->ovl_addr = c[1] & 0x1ffffff8;
+                case 0x11: /* OVERLAY_FLIP: the update at the next VBLANK */
+                    if (n >= 2) {
+                        dev->ovl_addr    = c[1] & 0x1ffffff8;
+                        dev->ovl_pending = 2;
+                        dev->isr |= 0x0200;
+                        if (!(dev->hwstam & 0x0200))
+                            i81x_hws_write(dev, 0, dev->isr);
+                        if (i81x_trace)
+                            pclog("i81x: overlay flip %08X\n", dev->ovl_addr);
+                    }
                     break;
                 case 0x12: /* LOAD_SCAN_LINES_INCL */
                 case 0x13: /* LOAD_SCAN_LINES_EXCL */
@@ -1801,6 +2256,12 @@ i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_
         case 3:
             /* 3D and stretch BLT (GFXBLOCK motion compensation: not yet). */
             i81x_3d_cmd(dev->r3d, c, n);
+            {
+                const double clk = (double) n + i81x_3d_take_clocks(dev->r3d); /* a clock a DWord read, and the drawing */
+
+                if (dev->timing)
+                    dev->busy_ns += clk * dev->clk_ns;
+            }
             i81x_3d_seen = 1;
             if (!dev->blt_after_3d)
                 dev->blt_after_3d = 1;
@@ -1817,47 +2278,94 @@ i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_
     return 1;
 }
 
-/* A batch buffer, start to end inclusive (end is the last QWord's address);
-   chained batches follow the last instruction (PRM 10.4.5, 11.2.17). */
+/* Beige: the time owed is paid in steps of at least this much. */
+#define I81X_BUSY_STEP_NS 20000.0
+
 static void
-i81x_run_batch(i81x_t *dev, int r, uint32_t start, uint32_t end)
+i81x_ip_pause(i81x_t *dev)
+{
+    dev->ip_paused = 1;
+    timer_on_auto(&dev->ip_timer, dev->busy_ns / 1000.0);
+    dev->busy_ns = 0.0;
+}
+
+/* Whether the parser must wait: the engines still busy with what it ran. */
+static int
+i81x_ip_hold(i81x_t *dev)
+{
+    if (dev->ip_paused)
+        return 1;
+    if (dev->busy_ns < I81X_BUSY_STEP_NS)
+        return 0;
+    i81x_ip_pause(dev);
+    return 1;
+}
+
+static void
+i81x_ip_timer(void *priv)
+{
+    i81x_t *dev = (i81x_t *) priv;
+
+    dev->ip_paused = 0;
+    i81x_run_rings(dev);
+}
+
+/* A batch buffer, start to end inclusive (end is the last QWord's address),
+   entered by ring r. */
+static void
+i81x_batch_push(i81x_t *dev, int r, uint32_t start, uint32_t end)
+{
+    const uint32_t addr = i81x_cmd_ga(dev, start);
+    const uint32_t stop = i81x_cmd_ga(dev, end) + 8;
+
+    if ((stop <= addr) || ((stop - addr) > 0x80000) || (dev->bdepth[r] >= 8))
+        return;
+    dev->bst[r][dev->bdepth[r]].addr = addr;
+    dev->bst[r][dev->bdepth[r]].stop = stop;
+    dev->bdepth[r]++;
+}
+
+/* Ring r's batch buffers, until none is left (1) or the parser stops (0).
+   A batch started by a batch's last instruction replaces it (a chain), one
+   started earlier runs first (PRM 10.4.5, 11.2.17). */
+static int
+i81x_run_batches(i81x_t *dev, int r, int *guard)
 {
     static uint32_t c[I81X_MAX_CMD];
-    int             chain = 0;
 
-    while (chain++ < 256) {
-        uint32_t addr = i81x_cmd_ga(dev, start);
-        uint32_t stop = i81x_cmd_ga(dev, end) + 8;
-        uint32_t ns   = 0;
-        uint32_t ne   = 0;
+    while (dev->bdepth[r] > 0) {
+        const int i  = dev->bdepth[r] - 1;
+        uint32_t  ns = 0;
+        uint32_t  ne = 0;
+        uint32_t  h;
+        int       len;
+        int       go;
 
-        if ((stop <= addr) || ((stop - addr) > 0x80000))
-            return;
-        while (addr < stop) {
-            const uint32_t h   = i81x_ga_readl(dev, addr);
-            const int      len = i81x_cmd_len(h);
-
-            if ((len <= 0) || (len > I81X_MAX_CMD))
-                return;
-            for (int i = 0; i < len; i++)
-                c[i] = i81x_ga_readl(dev, addr + (i << 2));
-            addr += len << 2;
-            ns = ne = 0;
-            if (!i81x_exec(dev, r, 1, c, len, &ns, &ne))
-                return;
-            if (ns && (addr >= stop))
-                break; /* the last instruction chains on */
-            if (ns) {
-                /* A batch from a batch, not at its end: run it, then go on. */
-                i81x_run_batch(dev, r, ns, ne);
-                ns = 0;
-            }
+        if (dev->bst[r][i].addr >= dev->bst[r][i].stop) {
+            dev->bdepth[r]--;
+            continue;
         }
-        if (!ns)
-            return;
-        start = ns;
-        end   = ne;
+        if (i81x_ip_hold(dev) || ((*guard)++ >= 0x100000))
+            return 0;
+        h   = i81x_ga_readl(dev, dev->bst[r][i].addr);
+        len = i81x_cmd_len(h);
+        if ((len <= 0) || (len > I81X_MAX_CMD)) {
+            dev->bdepth[r]--;
+            continue;
+        }
+        for (int k = 0; k < len; k++)
+            c[k] = i81x_ga_readl(dev, dev->bst[r][i].addr + (k << 2));
+        dev->bst[r][i].addr += len << 2;
+        go = i81x_exec(dev, r, 1, c, len, &ns, &ne);
+        if (ns) {
+            if (dev->bst[r][i].addr >= dev->bst[r][i].stop)
+                dev->bdepth[r]--;
+            i81x_batch_push(dev, r, ns, ne);
+        }
+        if (!go || dev->ip_halt)
+            return 0;
     }
+    return 1;
 }
 
 /* Ring r (0 low priority, 1 interrupt): head to tail (PRM 10.4.4). */
@@ -1870,34 +2378,41 @@ i81x_run_ring(i81x_t *dev, int r)
     const uint32_t  len   = (rg[3] & 0x001ff000) + 0x1000;
     int             guard = 0;
 
-    if (!(rg[3] & 1) || dev->ip_halt || dev->ring_wait[r])
+    if (!(rg[3] & 1) || dev->ip_halt || dev->ring_wait[r] || dev->ip_paused)
         return;
 
-    while (((rg[1] & 0x1ffffc) != (rg[0] & 0x1ffff8)) && (guard++ < 0x100000)) {
-        uint32_t       head = rg[1] & 0x1ffffc;
-        const uint32_t h    = i81x_ga_readl(dev, i81x_cmd_ga(dev, start) + head);
-        int            n    = i81x_cmd_len(h);
-        uint32_t       bs   = 0;
-        uint32_t       be   = 0;
-        int            go;
+    if (i81x_run_batches(dev, r, &guard)) {
+        while (((rg[1] & 0x1ffffc) != (rg[0] & 0x1ffff8)) && (guard++ < 0x100000)) {
+            uint32_t       head = rg[1] & 0x1ffffc;
+            const uint32_t h    = i81x_ga_readl(dev, i81x_cmd_ga(dev, start) + head);
+            int            n    = i81x_cmd_len(h);
+            uint32_t       bs   = 0;
+            uint32_t       be   = 0;
+            int            go;
 
-        if ((n <= 0) || (n > I81X_MAX_CMD))
-            n = 1;
-        for (int i = 0; i < n; i++)
-            c[i] = i81x_ga_readl(dev, i81x_cmd_ga(dev, start) + ((head + (i << 2)) % len));
+            if (i81x_ip_hold(dev))
+                break;
+            if ((n <= 0) || (n > I81X_MAX_CMD))
+                n = 1;
+            for (int i = 0; i < n; i++)
+                c[i] = i81x_ga_readl(dev, i81x_cmd_ga(dev, start) + ((head + (i << 2)) % len));
 
-        head += n << 2;
-        if (head >= len) {
-            head -= len;
-            rg[1] = (rg[1] & 0xffe00000) + 0x00200000; /* the wrap count */
+            head += n << 2;
+            if (head >= len) {
+                head -= len;
+                rg[1] = (rg[1] & 0xffe00000) + 0x00200000; /* the wrap count */
+            }
+            rg[1] = (rg[1] & 0xffe00000) | head;
+
+            go = i81x_exec(dev, r, 0, c, n, &bs, &be);
+            if (bs) {
+                i81x_batch_push(dev, r, bs, be);
+                if (!i81x_run_batches(dev, r, &guard))
+                    break;
+            }
+            if (!go || dev->ip_halt)
+                break;
         }
-        rg[1] = (rg[1] & 0xffe00000) | head;
-
-        go = i81x_exec(dev, r, 0, c, n, &bs, &be);
-        if (bs)
-            i81x_run_batch(dev, r, bs, be);
-        if (!go || dev->ip_halt)
-            break;
     }
 
     /* Automatic head reporting (bits 2:1) at every pass. */
@@ -1914,6 +2429,9 @@ i81x_run_rings(i81x_t *dev)
     i81x_run_ring(dev, 1);
     i81x_run_ring(dev, 0);
     i81x_run_ring(dev, 1);
+    /* What is still owed holds the next instructions. */
+    if (!dev->ip_paused && (dev->busy_ns > 0.0))
+        i81x_ip_pause(dev);
     dev->ip_busy = 0;
 }
 
@@ -2022,7 +2540,12 @@ i81x_mmio_readl_int(i81x_t *dev, uint32_t addr)
         case 0x10000 ... 0x1ffff:
             ret = dev->gtt[(addr - 0x10000) >> 2];
             break;
-        case 0x30000 ... 0x3017f:
+        case 0x30008: /* DOV0STA */
+            ret = (dev->ovl_pending ? 0x80000000 : 0) | ((uint32_t) dev->ovl_bf << 19) |
+                  ((dev->svga.displine >= dev->svga.dispend) ? 0x1000 : 0) | (dev->svga.displine & 0x7ff);
+            break;
+        case 0x30000 ... 0x30007:
+        case 0x3000c ... 0x3017f:
             ret = dev->ovl[(addr - 0x30000) >> 2];
             break;
         case 0x40000 ... 0x4007f:
@@ -2098,6 +2621,9 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
         case 0x02030 ... 0x0204f:
             r = &dev->ring[((addr - 0x02030) >> 4) & 1][(addr >> 2) & 3];
             I81X_SET(*r);
+            /* A ring turned off leaves its batch buffers. */
+            if (((addr & 0xc) == 0xc) && !(*r & 1))
+                dev->bdepth[((addr - 0x02030) >> 4) & 1] = 0;
             /* A tail written, or a ring turned on: the parser runs. */
             if (((addr & 0xc) == 0x0) || ((addr & 0xc) == 0xc))
                 i81x_run_rings(dev);
@@ -2213,8 +2739,16 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
                     *(uint32_t *) p = dev->gtt[i];
             }
             break;
-        case 0x30000 ... 0x3017f:
+        case 0x30000: /* OV0ADD: the update at the next VBLANK */
+            I81X_SET(dev->ovl[0]);
+            dev->ovl_addr    = dev->ovl[0] & 0x1ffffff8;
+            dev->ovl_pending = 1;
+            if (i81x_trace)
+                pclog("i81x: OV0ADD %08X\n", dev->ovl_addr);
+            break;
+        case 0x30010 ... 0x30027: /* GAMC5-0 */
             I81X_SET(dev->ovl[(addr - 0x30000) >> 2]);
+            i81x_ovl_gamma(dev);
             break;
         case 0x60000 ... 0x6003f:
             I81X_SET(dev->lcdtv[(addr >> 2) & 15]);
@@ -2478,6 +3012,20 @@ i81x_reset(void *priv)
     memset(dev->ring, 0, sizeof(dev->ring));
     memset(dev->ring_wait, 0, sizeof(dev->ring_wait));
     dev->ip_halt = dev->flip_pending = 0;
+    dev->bdepth[0] = dev->bdepth[1] = 0;
+    memset(dev->ovl, 0, sizeof(dev->ovl));
+    dev->ovl[4]      = 0xc0c0c0; /* GAMC5 */
+    dev->ovl[5]      = 0x808080;
+    dev->ovl[6]      = 0x404040;
+    dev->ovl[7]      = 0x202020;
+    dev->ovl[8]      = 0x101010;
+    dev->ovl[9]      = 0x080808; /* GAMC0 */
+    dev->ovl_pending = 0;
+    dev->ovl_bf      = 0;
+    i81x_ovl_gamma(dev);
+    dev->busy_ns   = 0.0;
+    dev->ip_paused = 0;
+    timer_stop(&dev->ip_timer);
     dev->curcntr = dev->curcntr_act = 0;
     dev->gpioa   = 0x1010;
     dev->gpiob   = 0x1010;
@@ -2490,8 +3038,9 @@ i81x_reset(void *priv)
     i81x_update_mappings(dev);
 }
 
-/* debug_cmd "dev": "2d on|off" logs every 2D instruction, "frame" logs the
-   next three 3D frames by primitive (needs I81X_TRACE). */
+/* debug_cmd "dev": "2d on|off" logs every 2D instruction, "ovl" the overlay's
+   active registers, "frame" the next three 3D frames by primitive (needs
+   I81X_TRACE). */
 static void
 i81x_debug_hook(const char *arg)
 {
@@ -2503,6 +3052,12 @@ i81x_debug_hook(const char *arg)
         i81x_trace2d = (strstr(arg, "on") != NULL);
     else if (!strncmp(arg, "frame", 5))
         i81x_3d_trace_next(dev->r3d);
+    else if (!strncmp(arg, "ovl", 3)) {
+        pclog("i81x: overlay addr %08X pending %d buf/field %d\n", dev->ovl_addr, dev->ovl_pending, dev->ovl_bf);
+        for (int i = 0; i < 0x20; i += 4)
+            pclog("i81x: overlay +%02X: %08X %08X %08X %08X\n", i << 2, dev->ovl[0x40 + i], dev->ovl[0x41 + i],
+                  dev->ovl[0x42 + i], dev->ovl[0x43 + i]);
+    }
     pclog("i81x: dev %s\n", arg);
 }
 
@@ -2548,6 +3103,11 @@ i81x_init(const device_t *info)
     if (getenv("I81X_WATCH"))
         i81x_watch = strtoul(getenv("I81X_WATCH"), NULL, 16);
     dev->r3d        = i81x_3d_init(dev, device_get_config_int("render_threads"), device_get_config_int("gpu_raster"));
+    /* Beige: the graphics core's clock, taken as 133 MHz on the 815 and
+       100 MHz on the 810 (the documents give none). */
+    dev->timing = device_get_config_int("timing_3d");
+    dev->clk_ns = (dev->chip == I81X_815) ? 7.5 : 10.0;
+    timer_add(&dev->ip_timer, i81x_ip_timer, dev, 0);
     dev->vram_own   = dev->svga.vram;
     dev->shadow     = (uint8_t *) calloc(1, I81X_GA_SIZE + 0x1000);
     dev->shadow_chg = (uint8_t *) calloc(1, (I81X_GA_SIZE >> 12) + 2);
@@ -2605,6 +3165,7 @@ i81x_close(void *priv)
     svga_close(&dev->svga);
     free(dev->shadow);
     free(dev->shadow_chg);
+    timer_stop(&dev->ip_timer);
     i81x_3d_close(dev->r3d);
     free(dev);
 }
@@ -2643,6 +3204,17 @@ static const device_config_t i81x_config[] = {
             { .description = "8", .value = 8 },
             { .description = "" }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "timing_3d",
+        .description    = "3D drawing takes emulated time",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     {

@@ -9,8 +9,8 @@
  *          source/destination blend. Two state variable sets
  *          (GFXCMDPARSER_CONTEXT_SEL) as the PRM lists them.
  *
- *          Not done: anti-aliasing, dithering, GFXBLOCK (motion
- *          compensation), tiled maps outside the fences.
+ *          Not done: anti-aliasing, alpha/fog/specular dithering, GFXBLOCK (motion
+ *          compensation).
  *
  *          Copyright 2026 Beige contributors.
  */
@@ -77,7 +77,7 @@ typedef struct i3d_state_t {
 
     /* BOOLEAN_ENA_1, BOOLEAN_ENA_2 */
     int ckey_en, chroma_en, zbias_en, spec_en, fog_en, atest_en, blend_en, z_en;
-    int fb_write, z_write, map_cache;
+    int fb_write, z_write, map_cache, dith;
 
     uint32_t fog_color; /* RGB 888 */
 
@@ -91,7 +91,7 @@ typedef struct i3d_state_t {
     int      pv_tri, pv_fan, pv_line;
 
     /* DEST_BUFFER_VARIABLES */
-    int hbias, vbias, dfmt, vstride, voff;
+    int hbias, vbias, dfmt, vstride, voff, ch422;
 } i3d_state_t;
 
 /* What a thread shading spans needs of its own: the lookup cache and
@@ -174,7 +174,16 @@ typedef struct i81x_3d_t {
     double st_shade_ns;                       /* of which shading */                /* I81X_TRACE_FRAME: log that frame's primitives (and 2 more) */
     int trace_n;
     int trace_tri;
+
+    /* Beige: the engine's time, in its clocks, for what was drawn since the
+       parser last took it (i81x_3d_take_clocks()), and the current draw
+       state's clocks a pixel. */
+    double clocks;
+    double cpp;
 } i81x_3d_t;
+
+/* Clocks the setup engine takes a triangle, line or rectangle: an estimate. */
+#define I3D_CLK_PRIM 40.0
 
 #ifdef ENABLE_I81X_3D_LOG
 int i81x_3d_do_log = ENABLE_I81X_3D_LOG;
@@ -362,6 +371,7 @@ i3d_state(i81x_3d_t *r, i3d_state_t *s, const uint32_t *c, int n)
             break;
         case 0x04: /* BOOLEAN_ENA_2 */
             UPD(s->map_cache, h, 17, 16, 1);
+            UPD(s->dith, h, 9, 8, 1); /* Color Dither Enable (alpha, fog, specular: not done) */
             UPD(s->fb_write, h, 3, 2, 1);
             UPD(s->z_write, h, 1, 0, 1);
             break;
@@ -502,6 +512,7 @@ i3d_state(i81x_3d_t *r, i3d_state_t *s, const uint32_t *c, int n)
                         s->hbias   = (c[1] >> 20) & 0xf;
                         s->vbias   = (c[1] >> 16) & 0xf;
                         s->dfmt    = (c[1] >> 8) & 7;
+                        s->ch422   = (c[1] >> 12) & 3;
                         s->vstride = (c[1] >> 1) & 1;
                         s->voff    = c[1] & 1;
                     }
@@ -540,6 +551,7 @@ i3d_state_both(i81x_3d_t *r, const uint32_t *c, int n)
     ot->hbias     = keep.hbias;
     ot->vbias     = keep.vbias;
     ot->dfmt      = keep.dfmt;
+    ot->ch422     = keep.ch422;
     ot->vstride   = keep.vstride;
     ot->voff      = keep.voff;
     ot->map_cache = keep.map_cache;
@@ -553,6 +565,7 @@ i3d_state_both(i81x_3d_t *r, const uint32_t *c, int n)
 typedef struct i3d_map_t {
     uint32_t base, pitch;
     int      bpt, fmt, pf, csc;
+    int      tiled, ymaj; /* tiled by MAP_INFO itself, not the fences */
     int      w, h, log2;
     int      levels;
     int      row[12]; /* each level's first line */
@@ -573,6 +586,10 @@ i3d_map_setup(const i3d_state_t *s, int m, i3d_map_t *mp)
     mp->pf    = (mi1 >> 21) & 3;
     mp->csc   = (mi1 >> 18) & 1;
     mp->bpt   = (mp->fmt >= 2) ? 2 : 1;
+    /* Tiled Surface and Tile Walk count only without Utilize Fence Registers
+       (a tiled pitch is 16 QWords or more). */
+    mp->tiled = !(mi1 & 0x400) && (mi1 & 0x200) && (mp->pitch >= 128);
+    mp->ymaj  = (mi1 >> 8) & 1;
     mp->log2  = !!(mi2 & 0x80000000);
     if (mp->log2) {
         mp->w = 1 << MIN((int) (mi2 & 0x3ff), 10);
@@ -665,16 +682,34 @@ i3d_clamp255(int v)
 }
 
 /* One texel, ARGB 8888; *key set if it matches the colour or chroma key. */
+/* A map's byte (line, byte in the line): a map tiled by MAP_INFO lies in
+   2 KB tiles of its own pitch, 128 bytes by 16 lines, X-major walking its
+   lines, Y-major its 16-byte columns (as the fences' tiles). */
+static inline uint32_t
+i3d_taddr(const i3d_map_t *mp, int line, uint32_t xb)
+{
+    uint32_t tile, tx, ty;
+
+    if (!mp->tiled)
+        return mp->base + (uint32_t) line * mp->pitch + xb;
+    tile = ((uint32_t) line >> 4) * (mp->pitch >> 7) + (xb >> 7);
+    tx   = xb & 127;
+    ty   = (uint32_t) line & 15;
+    if (mp->ymaj)
+        return mp->base + (tile << 11) + ((tx >> 4) << 8) + (ty << 4) + (tx & 15);
+    return mp->base + (tile << 11) + (ty << 7) + tx;
+}
+
 static uint32_t
 i3d_texel(i3d_ctx_t *r, const i3d_state_t *s, const i3d_map_t *mp, int level, int x, int y, int use_key, int *key)
 {
-    const uint32_t addr = mp->base + (uint32_t) (mp->row[level] + y) * mp->pitch;
+    const int      line = mp->row[level] + y;
     uint32_t       v;
     uint32_t       argb;
 
     switch (mp->fmt) {
         case 0: { /* 8 bpt indexed */
-            const uint32_t i = i3d_rd8(r, addr + x);
+            const uint32_t i = i3d_rd8(r, i3d_taddr(mp, line, x));
 
             argb = i3d_lut16[mp->pf][s->pal[i]];
             if (use_key && s->ckey_en && ((int) i == s->cidx))
@@ -682,10 +717,11 @@ i3d_texel(i3d_ctx_t *r, const i3d_state_t *s, const i3d_map_t *mp, int level, in
             return argb;
         }
         case 1: /* 8 bpt: I in all four channels */
-            v = i3d_rd8(r, addr + x);
+            v = i3d_rd8(r, i3d_taddr(mp, line, x));
             return v * 0x01010101;
         case 5: { /* 4:2:2 */
-            const uint32_t d  = i3d_rd16(r, addr + (x & ~1) * 2) | (i3d_rd16(r, addr + (x & ~1) * 2 + 2) << 16);
+            const uint32_t a2 = i3d_taddr(mp, line, (x & ~1) * 2);
+            const uint32_t d  = i3d_rd16(r, a2) | (i3d_rd16(r, a2 + 2) << 16);
             int            yy, cb, cr;
 
             switch (mp->pf) {
@@ -723,7 +759,7 @@ i3d_texel(i3d_ctx_t *r, const i3d_state_t *s, const i3d_map_t *mp, int level, in
             return 0xff000000 | (cr << 16) | (yy << 8) | cb;
         }
         default: /* 16 bpt */
-            v    = i3d_rd16(r, addr + x * 2);
+            v    = i3d_rd16(r, i3d_taddr(mp, line, x * 2));
             argb = i3d_lut16[mp->pf][v];
             break;
     }
@@ -1131,6 +1167,60 @@ static void i3d_span(i81x_3d_t *r, int y, int x0, int x1, int ti);
 static int  i3d_inside(float e[3][3], const int *tl, float fx, float fy);
 
 /* The pixel pipeline for screen pixel (x, y). */
+/* Colour dither: the PRM gives no pattern; a 4x4 ordered one (Bayer) adds up
+   to 15/16 of the step the destination keeps. */
+static const int i3d_bayer[4][4] = {
+    { 0, 8, 2, 10 },
+    { 12, 4, 14, 6 },
+    { 3, 11, 1, 9 },
+    { 15, 7, 13, 5 }
+};
+
+static int
+i3d_dith(int v, int bits, int b)
+{
+    v += (b << (8 - bits)) >> 4;
+    return (v > 255) ? 255 : v;
+}
+
+/* 4:2:2 destinations (formats 4-7, PRM 13.25): each pixel pair is a DWord;
+   the byte of Y0 (Y1 is two on), Cb and Cr, by format - 4. */
+static const int i3d_422_y[4]  = { 1, 0, 0, 1 }; /* UYVY, YUYV, YVYU, VYUY */
+static const int i3d_422_cb[4] = { 0, 1, 3, 2 };
+static const int i3d_422_cr[4] = { 2, 3, 1, 0 };
+
+/* A 4:2:2 destination pixel as RGB (the maps' conversion). */
+static void
+i3d_rd422(i3d_ctx_t *r, int dfmt, uint32_t pair, int odd, int *rgb)
+{
+    const int f  = dfmt - 4;
+    const int yy = i3d_rd8(r, pair + i3d_422_y[f] + (odd ? 2 : 0)) - 16;
+    const int cb = i3d_rd8(r, pair + i3d_422_cb[f]) - 128;
+    const int cr = i3d_rd8(r, pair + i3d_422_cr[f]) - 128;
+
+    rgb[0] = i3d_clamp255((298 * yy + 409 * cr + 128) >> 8);
+    rgb[1] = i3d_clamp255((298 * yy - 100 * cb - 208 * cr + 128) >> 8);
+    rgb[2] = i3d_clamp255((298 * yy + 516 * cb + 128) >> 8);
+}
+
+/* RGB to YCrCb (ITU-R BT.601), written as the channel select says: all (the
+   pixel's Y and its chroma: Cb on even pixels, Cr on odd), Y, Cr or Cb. */
+static void
+i3d_wr422(i3d_ctx_t *r, int dfmt, int sel, uint32_t pair, int odd, const int *rgb)
+{
+    const int f  = dfmt - 4;
+    const int yy = ((66 * rgb[0] + 129 * rgb[1] + 25 * rgb[2] + 128) >> 8) + 16;
+    const int cb = ((-38 * rgb[0] - 74 * rgb[1] + 112 * rgb[2] + 128) >> 8) + 128;
+    const int cr = ((112 * rgb[0] - 94 * rgb[1] - 18 * rgb[2] + 128) >> 8) + 128;
+
+    if (sel <= 1)
+        i3d_wr8(r, pair + i3d_422_y[f] + (odd ? 2 : 0), yy);
+    if (((sel == 0) && odd) || (sel == 2))
+        i3d_wr8(r, pair + i3d_422_cr[f], cr);
+    if (((sel == 0) && !odd) || (sel == 3))
+        i3d_wr8(r, pair + i3d_422_cb[f], cb);
+}
+
 static void
 i3d_pixel(i3d_ctx_t *r, const i3d_raster_t *rs, int x, int y, const float *a0, const float *ax, const float *ay, float dx,
           float dy)
@@ -1258,7 +1348,9 @@ i3d_pixel(i3d_ctx_t *r, const i3d_raster_t *rs, int x, int y, const float *a0, c
         if (s->blend_en) {
             int sf[4], df[4];
 
-            if (rs->cbpp == 2) {
+            if (s->dfmt >= 4)
+                i3d_rd422(r, s->dfmt, caddr - (x & 1) * 2, x & 1, dst);
+            else if (rs->cbpp == 2) {
                 const uint32_t pix  = i3d_rd16(r, caddr);
                 const uint32_t argb = i3d_conv16((s->dfmt == 1) ? 1 : 0, pix | ((s->dfmt == 1) ? 0x8000 : 0));
 
@@ -1285,12 +1377,29 @@ i3d_pixel(i3d_ctx_t *r, const i3d_raster_t *rs, int x, int y, const float *a0, c
                 i3d_wr8(r, caddr, out[2]);
                 break;
             case 1: /* RGB 555 */
+                if (s->dith) {
+                    const int b = i3d_bayer[line & 3][x & 3];
+
+                    for (int i = 0; i < 3; i++)
+                        out[i] = i3d_dith(out[i], 5, b);
+                }
                 d = ((out[0] >> 3) << 10) | ((out[1] >> 3) << 5) | (out[2] >> 3);
                 i3d_wr16(r, caddr, d);
                 break;
-            default: /* RGB 565 (and the 4:2:2 formats, not done) */
+            case 2: /* RGB 565 */
+            case 3: /* reserved (ARGB 8888): as 565 */
+                if (s->dith) {
+                    const int b = i3d_bayer[line & 3][x & 3];
+
+                    out[0] = i3d_dith(out[0], 5, b);
+                    out[1] = i3d_dith(out[1], 6, b);
+                    out[2] = i3d_dith(out[2], 5, b);
+                }
                 d = ((out[0] >> 3) << 11) | ((out[1] >> 2) << 5) | (out[2] >> 3);
                 i3d_wr16(r, caddr, d);
+                break;
+            default: /* 4:2:2 */
+                i3d_wr422(r, s->dfmt, s->ch422, caddr - (x & 1) * 2, x & 1, out);
                 break;
         }
     }
@@ -1483,6 +1592,35 @@ i3d_setup(i81x_3d_t *r, i3d_raster_t *rs)
     }
 }
 
+/* Beige: the engine's clocks a pixel, an estimate (Intel published no fill
+   rates): one in the pipeline, one more for a second map and for each map
+   filtered between mip levels; the memory, 64 bits a clock at about half
+   efficiency, for the colour write, the depth read and write and a blend's
+   colour read. The longer of the two. */
+static double
+i3d_cpp(const i3d_raster_t *rs)
+{
+    const i3d_state_t *s     = rs->s;
+    double             pipe  = 1.0;
+    double             bytes = rs->cbpp;
+    double             mem;
+
+    if (rs->ntex > 1)
+        pipe += rs->ntex - 1;
+    for (int t = 0; t < 2; t++) {
+        if (rs->tex_on[t] && (s->mip[s->tex_map[t]] == 3))
+            pipe += 1.0;
+    }
+    if (s->z_en)
+        bytes += 2.0;
+    if (s->z_write)
+        bytes += 2.0;
+    if (s->blend_en)
+        bytes += rs->cbpp;
+    mem = bytes / 4.0;
+    return (mem > pipe) ? mem : pipe;
+}
+
 /* A triangle; pv the vertex giving the flat-shaded values. ccw_flip: the
    strip's alternate winding. */
 static void
@@ -1502,6 +1640,7 @@ i3d_triangle(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i
     int                tl[3];
     int                ti = -1; /* its triangle record, made with the first span */
 
+    rs->r->clocks += I3D_CLK_PRIM;
     if (rs->r->trace && (rs->r->trace_tri < 400)) {
         rs->r->trace_tri++;
         pclog("i81x 3D: tri (%.1f,%.1f) (%.1f,%.1f) (%.1f,%.1f) w %.3f %.3f %.3f uv %.3f,%.3f %.3f,%.3f %.3f,%.3f dst %08X\n",
@@ -1619,6 +1758,8 @@ i3d_rect(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_v
     float              y[3] = { v0->y + oy, v1->y + oy, v2->y + oy };
     float              a[3][I3D_NATTR], ax[I3D_NATTR], ay[I3D_NATTR];
     int                minx, maxx, miny, maxy;
+
+    rs->r->clocks += I3D_CLK_PRIM;
     int                ti;
 
     i3d_attrs(s, v0, v2, a[0], s->vf_zoff);
@@ -1661,6 +1802,7 @@ i3d_line(i3d_raster_t *rs, const i3d_vtx_t *v0, const i3d_vtx_t *v1, const i3d_v
     float              a0[I3D_NATTR], a1[I3D_NATTR];
     const int          steps = (int) (len + 0.5f);
 
+    rs->r->clocks += I3D_CLK_PRIM;
     if (steps <= 0)
         return;
     i3d_attrs(s, v0, pv, a0, s->vf_zoff);
@@ -2015,6 +2157,7 @@ i3d_draw_state(i81x_3d_t *r)
     if (!r->ds_dirty && r->nds)
         return 1;
     i3d_setup(r, &tmp);
+    r->cpp = i3d_cpp(&tmp);
 
     /* What its pixels can reach: the clip's rows of the colour and depth
        buffers, and its maps. */
@@ -2115,6 +2258,7 @@ i3d_span(i81x_3d_t *r, int y, int x0, int x1, int ti)
 
     if (r->nspans >= I3D_SPANS)
         return;
+    r->clocks += (double) (x1 - x0) * r->cpp;
     sp      = &r->spans[r->nspans++];
     sp->y   = y;
     sp->x0  = x0;
@@ -2280,6 +2424,18 @@ i81x_3d_cmd(void *p, const uint32_t *c, int n)
             r->ds_dirty = 1;
             break;
     }
+}
+
+/* Beige: the engine clocks of what was drawn since the last call. */
+double
+i81x_3d_take_clocks(void *p)
+{
+    i81x_3d_t   *r = (i81x_3d_t *) p;
+    const double c = r ? r->clocks : 0.0;
+
+    if (r)
+        r->clocks = 0.0;
+    return c;
 }
 
 /* Trace: whether the I81X_TRACE_FRAME window is open. */
@@ -2568,13 +2724,13 @@ typedef struct {
     int32_t  fmt, pf, csc, log2m, w, h, levels;
     int32_t  row[12], lw[12], lh[12];
     float    su[12], sv[12];
-    int32_t  mip, mag, min, lod_max, lod_min, lod_bias;
+    int32_t  mip, mag, min, lod_max, lod_min, lod_bias, tiled, ymaj;
     uint32_t pal[256]; /* the palette in this map's texel format, ARGB */
 } i3d_gpu_map_t;
 
 typedef struct {
     uint32_t      cbase, cpitch, zbase, zpitch;
-    int32_t       cbpp, dfmt, vstride, voff, stip_en, stip;
+    int32_t       cbpp, dfmt, vstride, voff, stip_en, stip, dith, ch422;
     int32_t       z_en, z_write, zfunc, zbias;
     int32_t       mono, spec_rgb, spec_en, fog_en;
     uint32_t      fog_color;
@@ -2598,8 +2754,8 @@ typedef struct {
     uint32_t first, count;
 } i3d_gpu_row_t;
 
-_Static_assert(sizeof(i3d_gpu_map_t) == 331 * 4, "i3d_gpu_map_t layout");
-_Static_assert(sizeof(i3d_gpu_state_t) == 752 * 4, "i3d_gpu_state_t layout");
+_Static_assert(sizeof(i3d_gpu_map_t) == 333 * 4, "i3d_gpu_map_t layout");
+_Static_assert(sizeof(i3d_gpu_state_t) == 758 * 4, "i3d_gpu_state_t layout");
 _Static_assert(sizeof(i3d_tri_t) == (3 + 3 * I3D_NATTR) * 4, "i3d_tri_t layout");
 _Static_assert(I3D_NATTR == 14, "the kernel interpolates 14 attributes");
 
@@ -2810,6 +2966,8 @@ i3d_gpu_pack(i3d_gpu_state_t *o, const i3d_raster_t *rs)
     o->zpitch    = rs->zpitch;
     o->cbpp      = rs->cbpp;
     o->dfmt      = s->dfmt;
+    o->dith      = s->dith;
+    o->ch422     = s->ch422;
     o->vstride   = s->vstride;
     o->voff      = s->voff;
     o->stip_en   = s->stip_en;
@@ -2891,6 +3049,8 @@ i3d_gpu_pack(i3d_gpu_state_t *o, const i3d_raster_t *rs)
         om->lod_max  = s->lod_max[i];
         om->lod_min  = s->lod_min[i];
         om->lod_bias = s->lod_bias[i];
+        om->tiled    = mp->tiled;
+        om->ymaj     = mp->ymaj;
         if (mp->fmt == 0) {
             for (int k = 0; k < 256; k++)
                 om->pal[k] = i3d_lut16[mp->pf][s->pal[k]];
