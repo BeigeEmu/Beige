@@ -2413,11 +2413,10 @@ codegen_SSE_MATH(codeblock_t *block, uop_t *uop)
             work = REG_XMM_TEMP;
         if (work != src_reg_a)
             host_x86_MOVAPS_XREG_XREG(block, work, src_reg_a);
-        emit_rr(block, prefix, 0, 0, 2, 0x0f00 | op, work, src_reg_b);
-        if (op == 0xc2) {
-            codegen_alloc_bytes(block, 1);
-            codegen_addbyte(block, (uop->imm_data >> 8) & 7);
-        }
+        if (op == 0xc2)
+            emit_rr_ib(block, prefix, 2, 0x0f00 | op, work, src_reg_b, (uop->imm_data >> 8) & 7);
+        else
+            emit_rr(block, prefix, 0, 0, 2, 0x0f00 | op, work, src_reg_b);
         if (work != dest_reg)
             host_x86_MOVAPS_XREG_XREG(block, dest_reg, work);
     }
@@ -2433,11 +2432,10 @@ sse_int_emit(codeblock_t *block, uint32_t imm, int reg, int rm)
 {
     const int prefix = (imm >> 16) & 0xff;
 
-    emit_rr(block, prefix, 0, 0, 2, 0x0f00 | (imm & 0xff), reg, rm);
-    if (imm & SSE_INT_IB) {
-        codegen_alloc_bytes(block, 1);
-        codegen_addbyte(block, (imm >> 8) & 0xff);
-    }
+    if (imm & SSE_INT_IB)
+        emit_rr_ib(block, prefix, 2, 0x0f00 | (imm & 0xff), reg, rm, (imm >> 8) & 0xff);
+    else
+        emit_rr(block, prefix, 0, 0, 2, 0x0f00 | (imm & 0xff), reg, rm);
 }
 
 static int

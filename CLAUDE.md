@@ -1165,8 +1165,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   handler's byte stores), MOVQ2DQ/MOVDQ2Q, PREFETCHh (0F 18), and 0F AE's SFENCE/LFENCE/MFENCE, LDMXCSR (a helper;
   the block's next SSE arithmetic checks MXCSR again), STMXCSR and CLFLUSH, FXSAVE/FXRSTOR (the address computed in the block, the handler's body through
   `dynarec_fxsave_fxrstor()` in `386_dynarec_ops.c`, `decoded` mode skipping its ModR/M fetch; FXRSTOR ends the
-  block). Still the handlers: the memory forms of CVTPI2PS/PD and CVT(T)PS2PI/PD2PI (their #MF before the memory operand, MMX transition after
-  it). The x86-64 `UOP_LOAD_FUNC_ARG_0` takes a 32-bit register too (it took only 16-bit ones, dropping others). The
+  block). The MMX-register conversions' memory forms too (2026-11-15): the pending x87 check first, the read, then
+  the MMX transition (CVT(T)Px2PI only), as their handlers order them. Every SSE/SSE2 instruction is compiled on
+  x86-64 hosts. An SSE instruction with an imm8 (SHUFPS, CMPPS, PSHUF*, PINSRW...) is emitted whole with
+  `emit_rr_ib()`: a separate 1-byte allocation for the imm8 could put the jump to a new code chunk inside the
+  instruction (a crash that depends only on where blocks land in the cache). The x86-64 `UOP_LOAD_FUNC_ARG_0` takes a 32-bit register too (it took only 16-bit ones, dropping others). The
   XMM registers are 128-bit IR registers (`IREG_XMM0-7`, `IREG_SIZE_DQ`, `REG_DQWORD`, `cpu_sse.xmm[]`) in the host XMM registers
   the x87/MMX code uses, plus `IREG_temp0_DQ`/`_1_DQ` in `cpu_state.pc_sse_temp[]`; `IREG_COUNT` must stay at
   most 128 (asserted). 128-bit loads/stores: `MEM_DQ` (inline when aligned and mapped, else
@@ -1188,7 +1191,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   blocks hand to the interpreter; `BEIGE_SSE_JIT=<mask>` (1 moves/logic, 2 arithmetic, 4 MMX-register ops;
   default 7). Tests: the P III and P4 test floppies (both passes exact), `Test-Programs\sse-jit\` (`enter-ts`,
   `enter-ud`: CR0.TS / CR4.OSFXSR; `mxcsr-stress`: MXCSR unmasked under compiled code; `fx-stress`: FXSAVE/FXRSTOR
-  round trips and misaligned #GP) and stress0; scripts in
+  round trips and misaligned #GP; `cvt-stress`: the conversions' memory forms, faults and #MF, and `cvt-stress.iso`
+  for the P4B, whose BIOS boots no floppy here) and stress0; `run_counters.py` boots one and prints its counters; scripts in
   `tools/sse-jit/` (`sandra_time.py` times Sandra on `Work-Rigs\sse-jit\w98-p3`, P III, and `w98-p4`, P4B; `sandra_bench.py` on a running
   rig: `w2k-smp`, two P IIIs under Windows 2000, `w98-k62`, a K6-2 for MMX/3DNow!). A rig's `.stage-keep-images`
   needs an image's path as `beige.cfg` has it: Beige rewrites paths as relative ones when it saves.
