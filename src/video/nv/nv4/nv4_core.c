@@ -424,11 +424,19 @@ nv4_lfb_readb(uint32_t addr, void *priv)
     return nv4->svga.vram[addr];
 }
 
+/* The memory layer passes a misaligned access that stays within a page
+   to the word and dword handlers as it is: at 16 bpp, GDI's copies from
+   an odd pixel read dwords at 2 mod 4 (Windows 2000's software cursor
+   saves the screen under it that way). Such an access is taken a byte
+   at a time. */
 static uint16_t
 nv4_lfb_readw(uint32_t addr, void *priv)
 {
     nv4_t *nv4 = (nv4_t *) priv;
-    addr       = (addr - nv4->lfb_base) & nv4->vram_mask & ~1;
+
+    if (addr & 1)
+        return nv4_lfb_readb(addr, priv) | (nv4_lfb_readb(addr + 1, priv) << 8);
+    addr = (addr - nv4->lfb_base) & nv4->vram_mask;
     NV4_3D_ACCESS(nv4, addr, 2);
     return *(uint16_t *) &nv4->svga.vram[addr];
 }
@@ -437,7 +445,11 @@ static uint32_t
 nv4_lfb_readl(uint32_t addr, void *priv)
 {
     nv4_t *nv4 = (nv4_t *) priv;
-    addr       = (addr - nv4->lfb_base) & nv4->vram_mask & ~3;
+
+    if (addr & 3)
+        return nv4_lfb_readb(addr, priv) | (nv4_lfb_readb(addr + 1, priv) << 8) | (nv4_lfb_readb(addr + 2, priv) << 16)
+            | ((uint32_t) nv4_lfb_readb(addr + 3, priv) << 24);
+    addr = (addr - nv4->lfb_base) & nv4->vram_mask;
     NV4_3D_ACCESS(nv4, addr, 4);
     return *(uint32_t *) &nv4->svga.vram[addr];
 }
@@ -456,7 +468,13 @@ static void
 nv4_lfb_writew(uint32_t addr, uint16_t val, void *priv)
 {
     nv4_t *nv4 = (nv4_t *) priv;
-    addr       = (addr - nv4->lfb_base) & nv4->vram_mask & ~1;
+
+    if (addr & 1) {
+        nv4_lfb_writeb(addr, val, priv);
+        nv4_lfb_writeb(addr + 1, val >> 8, priv);
+        return;
+    }
+    addr = (addr - nv4->lfb_base) & nv4->vram_mask;
     NV4_3D_ACCESS(nv4, addr, 2);
     *(uint16_t *) &nv4->svga.vram[addr] = val;
     nv4->svga.changedvram[addr >> 12]   = nv4->svga.monitor->mon_changeframecount;
@@ -466,7 +484,13 @@ static void
 nv4_lfb_writel(uint32_t addr, uint32_t val, void *priv)
 {
     nv4_t *nv4 = (nv4_t *) priv;
-    addr       = (addr - nv4->lfb_base) & nv4->vram_mask & ~3;
+
+    if (addr & 3) {
+        for (int i = 0; i < 4; i++)
+            nv4_lfb_writeb(addr + i, val >> (i * 8), priv);
+        return;
+    }
+    addr = (addr - nv4->lfb_base) & nv4->vram_mask;
     NV4_3D_ACCESS(nv4, addr, 4);
     *(uint32_t *) &nv4->svga.vram[addr] = val;
     nv4->svga.changedvram[addr >> 12]   = nv4->svga.monitor->mon_changeframecount;
