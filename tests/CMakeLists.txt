@@ -1,5 +1,6 @@
 add_subdirectory(acpi)
 add_subdirectory(cdrom)
+add_subdirectory(chipset)
 add_subdirectory(cpu)
 add_subdirectory(floppy)
 add_subdirectory(device)
