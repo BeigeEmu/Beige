@@ -91,3 +91,6 @@ beige.cfg
 /Releases-archive/
 # Beige: the newest build's archives (cmake/LatestVersions.cmake)
 /LatestVersions/
+
+# Haiku packages fetched by tools/haiku-vm-build.sh
+/dist-haiku/

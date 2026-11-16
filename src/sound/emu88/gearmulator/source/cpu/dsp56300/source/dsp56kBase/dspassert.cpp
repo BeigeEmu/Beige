@@ -5,7 +5,7 @@
 #include "logging.h"
 
 #ifndef _WIN32
-#ifndef ANDROID
+#if !defined(ANDROID) && !defined(__HAIKU__) /* Beige: Haiku has no execinfo.h */
 #define SUPPORT_BACKTRACE
 #endif
 #endif

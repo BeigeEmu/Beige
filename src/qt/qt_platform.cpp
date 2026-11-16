@@ -154,6 +154,11 @@ extern "C" {
 #include <beige/hdd.h>
 #include <beige/ui.h>
 
+#ifdef __HAIKU__
+/* Haiku's <termios.h>, pulled in by <sys/ioctl.h>, defines CR0 as a
+   delay constant, which clashes with the CR0 member in cpu.h. */
+#    undef CR0
+#endif
 #include "../cpu/cpu.h"
 #include <beige/plat.h>
 

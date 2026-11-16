@@ -86,7 +86,7 @@ if(WIN32)
 else()
     find_package(Threads REQUIRED)
     target_link_libraries(emu88 PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
-    if(NOT APPLE)
+    if(NOT APPLE AND NOT HAIKU) # Haiku has the POSIX realtime calls in libroot
         target_link_libraries(emu88 PRIVATE rt)
     endif()
 endif()

@@ -16,7 +16,8 @@
 # v<version> tag (v0.1) the commit contains, or VERSION while there is none --
 # and the commit (git describe, as cmake/LatestVersions.cmake does: 9 hex
 # digits, -dirty with uncommitted changes).  Both are taken from SRC on every
-# build.
+# build (or, in a copy of the tree without .git, from BEIGE_COMMIT and
+# BEIGE_LAST_RELEASE in the environment).
 #
 #   cmake -DMODE=pre|post -DFILE=<counter> -DOUT=<header> [-DSRC=<repo> -DVERSION=<x.y>]
 #         -P NextBuildNumber.cmake
@@ -48,6 +49,18 @@ if(MODE STREQUAL "pre")
                             OUTPUT_VARIABLE last_release OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
             string(REGEX REPLACE "^v" "" last_release "${last_release}")
         endif()
+    endif()
+    # A copy of the tree without .git (the Haiku VM build, tools/haiku-vm-build.sh)
+    # gets the commit and last release from the environment of the build.
+    if(commit STREQUAL "")
+        set(commit "$ENV{BEIGE_COMMIT}")
+    endif()
+    if(last_release STREQUAL "")
+        set(last_release "$ENV{BEIGE_LAST_RELEASE}")
+        string(REGEX REPLACE "^v" "" last_release "${last_release}")
+    endif()
+    if(NOT "${commit}${last_release}" MATCHES "^[0-9A-Za-z._-]*$")
+        message(FATAL_ERROR "BEIGE_COMMIT/BEIGE_LAST_RELEASE: only letters, digits, '.', '_' and '-'")
     endif()
     if(last_release STREQUAL "")
         set(last_release "${VERSION}")
