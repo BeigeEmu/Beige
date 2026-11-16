@@ -159,7 +159,11 @@ build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule)
       LDP X29, X30, [SP, #-16]
       RET
     */
-    codegen_alloc(block, 80);
+    /*With every MOVX_IMM at four and the C call through MOVX_IMM + BLR, at
+      most 25 instructions with ea_rule and 21 for a byte: one chunk, so the
+      short branches reach (Beige: no misaligned path, and the table is one
+      LDR, tlb_table())*/
+    codegen_alloc(block, ea_rule ? 100 : 84);
     host_arm64_MOV_REG_LSR(block, REG_W1, REG_W0, 12);
     tlb_table(block, REG_X2, &readlookup2);
     host_arm64_LDRX_REG_LSL3(block, REG_X1, REG_X2, REG_X1);
