@@ -220,6 +220,7 @@ int lock_legal_f6[8]   = { 0, 0, 1, 1, 0, 0, 0, 0 };
 int lock_legal_fe[8]   = { 1, 1, 0, 0, 0, 0, 0, 0 };
 
 
+
 static pc_timer_t *cpu_fast_off_timer  = NULL;
 static double      cpu_fast_off_period = 0.0;
 #endif

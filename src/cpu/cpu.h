@@ -537,6 +537,14 @@ typedef struct {
     int      _in_recompile;     /* codegen_in_recompile: this processor is compiling a block */
     uint8_t  _high_page;        /* a high (> 4 GB) page was detected (mem.c) */
     int      _mem_held_num;     /* mem_held_num: lookup entries this processor holds out of its tables (mem.c) */
+    /* The lookup entries the string instructions' translate steps found
+       (386_common.h) and their virtual pages (upstream PR 8996). */
+    uintptr_t _mmut_hit_r;
+    uintptr_t _mmut_hit_r2;
+    uintptr_t _mmut_hit_w;
+    uint32_t  _mmut_hit_r_page;
+    uint32_t  _mmut_hit_r2_page;
+    uint32_t  _mmut_hit_w_page;
     /* Beige (MTTCG phase 4): the rest of the processor's own state, which
        C code reaches under the old names (macros below): one per
        processor, so that each thread runs on its own (cpu_cur) */
@@ -871,6 +879,12 @@ static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
 #define codegen_in_recompile    cpu_state._in_recompile
 #define high_page               cpu_state._high_page
 #define mem_held_num            cpu_state._mem_held_num
+#define mmut_hit_r              cpu_state._mmut_hit_r
+#define mmut_hit_r2             cpu_state._mmut_hit_r2
+#define mmut_hit_w              cpu_state._mmut_hit_w
+#define mmut_hit_r_page         cpu_state._mmut_hit_r_page
+#define mmut_hit_r2_page        cpu_state._mmut_hit_r2_page
+#define mmut_hit_w_page         cpu_state._mmut_hit_w_page
 
 /*The cpu_state.flags below must match in both cpu_cur_status and block->status for a block
   to be valid*/

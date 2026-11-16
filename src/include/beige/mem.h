@@ -275,6 +275,12 @@ extern page_t  *pages;
 /* get_phys_virt and get_phys_phys, get_phys()'s cache, are in cpu_state
    (cpu.h). */
 
+/* The entries the string instructions' translate steps found (386_common.h)
+   and their virtual pages. A flush, or an eviction of that page, on the CPU
+   thread drops them; one from another thread does not. */
+/* Beige: mmut_hit_r, mmut_hit_r2, mmut_hit_w and their _page are the
+   processor's own, in cpu_state (cpu.h). */
+
 /* The lookup entries held out of the tables while the CPU is in ring 3
    (mem.c): what the tables would hold for an access they are held for,
    and their move into the tables. Beige: each processor holds its own

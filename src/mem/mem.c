@@ -165,6 +165,11 @@ mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_p
 /* The running processor's: its number is in cpu_state (phase 4). */
 #define mem_tlb (&mem_tlbs[cpu_state.pc_index])
 
+/* Beige: a thread that runs a processor (the emulation thread, or an AP's
+   turn on its own thread), where the processor's own state is cpu_state;
+   upstream's is_cpu_thread. */
+#define mem_on_cpu_thread() (is_cpu_thread || cpu_lock_in_turn)
+
 #define readlookup  (mem_tlb->rl)
 #define readlnext   (mem_tlb->rl_next)
 #define readl_used  (mem_tlb->rl_used)
@@ -344,6 +349,12 @@ mem_tlb_point(void)
     cpu_state._readlookup2  = mem_tlb->read;
     cpu_state._writelookup2 = mem_tlb->write;
     cpu_state._page_lookup  = mem_tlb->page;
+    /* No string instruction's lookup entry (386_common.h) survives a change
+       of tables; this also gives a processor's state its first values, which
+       are not 0 (a valid entry). */
+    mmut_hit_r  = (uintptr_t) LOOKUP_INV;
+    mmut_hit_r2 = (uintptr_t) LOOKUP_INV;
+    mmut_hit_w  = (uintptr_t) LOOKUP_INV;
 }
 
 void
@@ -707,6 +718,10 @@ clear_read_lookup(void)
     mmu_walk_page        = 0xffffffff;
     mmu_walk_prev_page   = 0xffffffff;
     readlookup_ring0_num = 0;
+    if (mem_on_cpu_thread()) {
+        mmut_hit_r  = (uintptr_t) LOOKUP_INV;
+        mmut_hit_r2 = (uintptr_t) LOOKUP_INV;
+    }
 
     mem_held_lock_take();
     for (int set = 0; set < 2; set++) {
@@ -728,6 +743,8 @@ static void
 clear_write_lookup(void)
 {
     writelookup_ring0_num = 0;
+    if (mem_on_cpu_thread())
+        mmut_hit_w = (uintptr_t) LOOKUP_INV;
 
     mem_held_lock_take();
     for (int c = 0; c < writel_used; c++) {
@@ -929,6 +946,9 @@ drop_ring0_write_entry(int c)
 void
 flushmmucache_ring3(void)
 {
+    mmut_hit_r  = (uintptr_t) LOOKUP_INV;
+    mmut_hit_r2 = (uintptr_t) LOOKUP_INV;
+    mmut_hit_w  = (uintptr_t) LOOKUP_INV;
     static int keep = -1;
 
     if (keep < 0)
@@ -971,6 +991,8 @@ mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
 
     /* Beige: another processor's saved TLB may map the page too. */
     mem_tlb_others_stale();
+    mmut_hit_w = (uintptr_t) LOOKUP_INV;
+
     for (uint16_t c = 0; c < 256; c++) {
         if (writelookup[c] != (int) 0xffffffff) {
             /* Match every virtual alias of the physical page, not only the
@@ -1488,6 +1510,10 @@ addreadlookup(uint32_t virt, uint32_t phys)
     }
 
     if (readlookup[cur_rln] != (int) 0xffffffff) {
+        /* An entry a string instruction saved for this page goes with it
+           (386_common.h). */
+        if (mem_on_cpu_thread() && ((uint32_t) readlookup[cur_rln] == (is_compare ? mmut_hit_r2_page : mmut_hit_r_page)))
+            *(is_compare ? &mmut_hit_r2 : &mmut_hit_r) = (uintptr_t) LOOKUP_INV;
         readlookup2[large_offset | readlookup[cur_rln]] = LOOKUP_INV;
         if (!large_offset)
             readlookup_fetch[readlookup[cur_rln]] = 0;
@@ -1578,6 +1604,10 @@ addwritelookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
     }
 
     if (writelookup[writelnext] != -1) {
+        /* An entry a string instruction saved for this page goes with it
+           (386_common.h). */
+        if (mem_on_cpu_thread() && ((uint32_t) writelookup[writelnext] == mmut_hit_w_page))
+            mmut_hit_w = (uintptr_t) LOOKUP_INV;
         page_lookup[writelookup[writelnext]]  = NULL;
         writelookup2[writelookup[writelnext]] = LOOKUP_INV;
         if (mem_held_num)
