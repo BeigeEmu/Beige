@@ -86,7 +86,7 @@ build)
     # by Windows' git.exe.
     gitd() {
         git -C "$src" "$@" 2>/dev/null ||
-            { command -v git.exe >/dev/null && git.exe -C "$(wslpath -w "$src")" "$@" 2>/dev/null | tr -d ''; }
+            { command -v git.exe >/dev/null && git.exe -C "$(wslpath -w "$src")" "$@" 2>/dev/null | tr -d '\r'; }
     }
     commit=${BEIGE_COMMIT:-$(gitd describe --always --dirty --abbrev=9 --exclude='*')}
     last_release=${BEIGE_LAST_RELEASE:-$(gitd describe --tags --abbrev=0 --match 'v[0-9]*')}
