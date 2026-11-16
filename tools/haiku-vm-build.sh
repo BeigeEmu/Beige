@@ -25,6 +25,11 @@
 # $HAIKU_VM_DIR (default ~/haiku-beige on the Linux side). Builds use -j 3
 # (HAIKU_JOBS) per the ground rules.
 #
+# A release: NEXT_RELEASE=1 tools/haiku-vm-build.sh build <qt|native> package
+# -- the title bar reads "Beige v<version>", the build number is this
+# checkout's .build-number + 1 (as release.yml's) and the packages are named
+# as a release's (tools/haiku-package.sh, BEIGE_RELEASE=1).
+#
 # From Windows, run it through WSL: wsl -d Ubuntu -- bash tools/haiku-vm-build.sh ...
 #
 set -euo pipefail
@@ -92,7 +97,12 @@ build)
     last_release=${BEIGE_LAST_RELEASE:-$(gitd describe --tags --abbrev=0 --match 'v[0-9]*')}
     date=$(gitd log -1 --format=%cd --date=format:%Y%m%d || date +%Y%m%d)
     env="BEIGE_COMMIT='$commit' BEIGE_LAST_RELEASE='$last_release' NEXT_RELEASE='${NEXT_RELEASE:-}'"
-    echo "==> Beige for Haiku, $variant UI, commit ${commit:-unknown}"
+    release=
+    if [ -n "${NEXT_RELEASE:-}" ]; then
+        release=1
+        [ -f "$src/.build-number" ] && vm "echo $(tr -dc 0-9 < "$src/.build-number") > /Work/beige/.build-number"
+    fi
+    echo "==> Beige for Haiku, $variant UI, commit ${commit:-unknown}${release:+, release}"
     # CMAKE_POLICY_VERSION_MINIMUM: Haiku's OpenALConfig.cmake declares a
     # minimum CMake version that CMake 4 rejects.
     vm "cd /Work/beige &&
@@ -101,7 +111,7 @@ build)
         $env cmake --build /Work/build-$variant -j $jobs"
     if [ "${3:-}" = package ]; then
         vm "cd /Work/beige && rm -rf /Work/dist-$variant &&
-            PKGREV='${PKGREV:-1}' BEIGE_COMMIT='$commit' BEIGE_DATE='$date' bash tools/haiku-package.sh $variant /Work/build-$variant /Work/dist-$variant"
+            PKGREV='${PKGREV:-1}' BEIGE_RELEASE='$release' BEIGE_COMMIT='$commit' BEIGE_DATE='$date' bash tools/haiku-package.sh $variant /Work/build-$variant /Work/dist-$variant"
         mkdir -p "$src/dist-haiku"
         sshpass -p vagrant rsync -rt -e "ssh ${ssh_opts[*]}" user@127.0.0.1:/Work/dist-$variant/ "$src/dist-haiku/"
         ls -l "$src/dist-haiku"

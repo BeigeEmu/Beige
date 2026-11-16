@@ -4,7 +4,9 @@
 #
 #   tools/haiku-package.sh <qt|native> <build dir> [output dir]
 #
-# PKGREV sets the package revision (default 1).
+# PKGREV sets the package revision (default 1). BEIGE_RELEASE=1 packages a
+# release: the version is CMakeLists.txt's alone and the zip is named
+# Beige-Haiku-<Qt|Native>-<arch>-Release-<version>.zip, as the other releases.
 #
 # Runs on Haiku. The .hpkg's dependencies are worked out from the libraries
 # the binary links to: each one is looked up in /boot/system/lib and its
@@ -36,13 +38,15 @@ bin=$build/src/Beige
 arch=$(getarch 2>/dev/null || uname -m)
 
 # The version from CMakeLists.txt (0.3.3), then ~git<date> because these are development
-# builds of that version (in Haiku's version order "~" sorts first).
+# builds of that version (in Haiku's version order "~" sorts first); a release
+# (BEIGE_RELEASE=1) is the version alone.
 base=$(sed -n '/^project(Beige/,/)/s/^ *VERSION \([0-9.]*\).*/\1/p' "$src/CMakeLists.txt")
 [ -n "$base" ] || die "could not read the version from CMakeLists.txt"
 # BEIGE_DATE / BEIGE_COMMIT: for a copy of the tree without .git (tools/haiku-vm-build.sh).
 date=${BEIGE_DATE:-$(git -C "$src" log -1 --format=%cd --date=format:%Y%m%d 2>/dev/null || date +%Y%m%d)}
 commit=${BEIGE_COMMIT:-$(git -C "$src" rev-parse --short=9 HEAD 2>/dev/null || echo unknown)}
 version="${base}~git${date}"
+[ "${BEIGE_RELEASE:-}" = 1 ] && version=$base
 # The package revision: raise it (PKGREV=2 ...) for another release of the
 # same version.
 pkgrev=${PKGREV:-1}
@@ -150,6 +154,10 @@ zipdir=$work/zip/Beige
 mkdir -p "$zipdir"
 cp "$root/apps/Beige/Beige" "$src/COPYING" "$readme" "$zipdir/"
 zip=$out/Beige-Haiku-$variant-$version-$arch.zip
+if [ "${BEIGE_RELEASE:-}" = 1 ]; then
+    case $variant in qt) name=Qt ;; native) name=Native ;; esac
+    zip=$out/Beige-Haiku-$name-$arch-Release-$version.zip
+fi
 rm -f "$zip"
 (cd "$work/zip" && zip -qry "$zip" Beige)
 
