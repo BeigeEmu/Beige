@@ -83,7 +83,7 @@ build)
     esac
     # The work disk is not mounted again after a reboot of the VM.
     vm 'df /Work 2>/dev/null | grep -q Work || { mkdir -p /Work; mount /dev/disk/ata/0/slave/raw /Work; }'
-    sshpass -p vagrant rsync -rlt --delete --exclude .git --exclude '/build*' --exclude /LatestVersions \
+    sshpass -p vagrant rsync -rlt --delete --exclude .git --exclude /.claude --exclude '/build*' --exclude /LatestVersions \
         --exclude .build-number --exclude dist-haiku -e "ssh ${ssh_opts[*]}" "$src/" user@127.0.0.1:/Work/beige/
     # The VM's copy has no .git: the title bar's commit ("pos-v0.3.3
     # rev.<commit>", cmake/NextBuildNumber.cmake) and the package's version
