@@ -16,7 +16,11 @@
 #	include <pthread.h>
 #	include <sched.h>
 #	include <sys/resource.h>
-#	include <sys/syscall.h>
+#	ifdef __HAIKU__ /* Beige: Haiku has no sys/syscall.h; priorities are its own */
+#		include <OS.h>
+#	else
+#		include <sys/syscall.h>
+#	endif
 #	include <unistd.h>
 #	include <string.h>	// strerror
 #endif
@@ -142,6 +146,23 @@ namespace dsp56k
 			return setCurrentThreadRealtimeParameters(0, 0) || result == 0;
 
 		return result == 0;
+#elif defined(__HAIKU__)
+		// Beige: Haiku schedules threads by its own priorities
+		int32 prio;
+		switch (_priority)
+		{
+			case ThreadPriority::Lowest:	prio = B_LOW_PRIORITY;				break;
+			case ThreadPriority::Low:		prio = B_LOW_PRIORITY + 3;			break;
+			case ThreadPriority::Normal:	prio = B_NORMAL_PRIORITY;			break;
+			case ThreadPriority::High:		prio = B_DISPLAY_PRIORITY;			break;
+			case ThreadPriority::Highest:	prio = B_URGENT_DISPLAY_PRIORITY;	break;
+			default:						return false;
+		}
+		if (set_thread_priority(find_thread(nullptr), prio) < B_OK)
+		{
+			LOG("Failed to set thread priority to " << prio);
+			return false;
+		}
 #else
 		// On Linux we adjust the 'nice' value of the thread
 		int prio;

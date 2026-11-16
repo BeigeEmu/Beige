@@ -117,6 +117,7 @@ struct shader_pass {
         struct shader_vbo vbo;
         struct shader_state state;
         struct shader_scale scale;
+        int input_filter_linear; /* the native Haiku UI: this pass's input filtering, -1 = the menu's */
 };
 
 struct glsl_shader {

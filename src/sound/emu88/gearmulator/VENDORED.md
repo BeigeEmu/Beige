@@ -38,6 +38,12 @@ Local changes, for MinGW-w64 GCC (gearmulator builds with MSVC on Windows):
   (`std::max`; libc++, as MSYS2's Clang uses, does not bring it in), and
   `framework/baseLib/propertyMap.cpp`: `#include <cstdlib>` (`atoi`).
 
+For Haiku (2026-11-16):
+
+* `cpu/dsp56300/source/dsp56kBase/threadtools.cpp`: `<OS.h>` instead of `<sys/syscall.h>`,
+  and thread priorities through `set_thread_priority()`.
+* `cpu/dsp56300/source/dsp56kBase/dspassert.cpp`: no backtrace (Haiku has no `<execinfo.h>`).
+
 `framework/synthLib/buildconfig.h` is the file gearmulator's CMake generates from
 `buildconfig.h.in` (demo mode off). The build is `../CMakeLists.txt`.
 
