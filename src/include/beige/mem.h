@@ -317,9 +317,9 @@ extern uint16_t readmemwl_eam(uint32_t addr);
 extern uint32_t readmemll_eam(uint32_t addr);
 extern uint16_t readmemwl_ea(uint32_t addr);
 extern uint32_t readmemll_ea(uint32_t addr);
-extern void     writemembl_ea(uint32_t addr, uint8_t val);
-extern void     writememwl_ea(uint32_t addr, uint16_t val);
-extern void     writememll_ea(uint32_t addr, uint32_t val);
+extern void     writemembl_eam(uint32_t addr, uint8_t val);
+extern void     writememwl_eam(uint32_t addr, uint16_t val);
+extern void     writememll_eam(uint32_t addr, uint32_t val);
 
 
 extern int shadowbios;
