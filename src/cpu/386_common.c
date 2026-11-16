@@ -56,6 +56,12 @@ int cpu_bus_hung     = 0;
 
 
 int alt_access;
+/* The kinds of cpl_override access (CPL_OVERRIDE_*) whose writes skip the
+   CR0.WP test, as every such write did before; set per processor by
+   cpu_set(). The CPL 3 half of the page protection is lifted for every
+   kind whatever this says. Beige: cpl_override itself is per processor
+   (cpu_state); this is per CPU class, the same for every processor. */
+int cpl_override_wp_exempt = CPL_OVERRIDE_ON | CPL_OVERRIDE_TSS_WRITE | CPL_OVERRIDE_TSS_BUSY;
 
 
 
