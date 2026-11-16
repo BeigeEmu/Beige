@@ -1200,6 +1200,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
   `NEW_DYNAREC=OFF` must be reconfigured. Releases up to 2.1.5.1 (Xeon3D/86Box-Next) used the old one.
+- Haiku (2026-11-16, from the Haiku work on the 86Box fork, Xeon3D/86Box `haiku-release`): two builds for
+  Haiku R1/beta6 x86_64 -- Qt (`-D QT=ON -D USE_QT6=ON`, package `beige`) and a native Be API UI
+  (`-D HAIKU_NATIVE=ON`, `src/haiku/`, package `beige_native`; they conflict, both install /bin/Beige). The native
+  UI was written against upstream's newer 86Box: `haiku_runctl.cpp` stands in for upstream's run control on Beige's
+  `dopause`/`do_pause()` and the Qt main loop, and it has none of Beige's own Settings pages (USB, PCMCIA, modems,
+  Guest Tools, I/O boards, Time & Date) nor upstream's memory viewer, USB ports or CD-R/RW kinds -- use the Qt build
+  for those. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
+  only on a Haiku rebuilt with `doc/haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
+  shortcuts reach the guest; the native UI otherwise unassigns the Command keys (Preferences > Input picks). Build
+  and package with `tools/haiku-vm-build.sh` (a local Haiku VM, QEMU/KVM in WSL; no CI job); `tools/haiku-package.sh`
+  runs inside it. Icon: `src/haiku/Beige.rdef`, traced from the 32x32 PNG by `src/haiku/png2hvif.py`.
 - CI: `release.yml` is the only workflow, run by hand (below); upstream's `cmake_*`/`codeql_*`
   workflows were deleted on 2026-11-11 so nothing builds by itself.
 - Title bar: a release build reads "Beige v0.3"; a development build "Beige pos-v0.3
