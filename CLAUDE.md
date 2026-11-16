@@ -1236,7 +1236,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   waits until it runs) -- with `tools/ci-release-windows.sh` (MSYS2 UCRT64, static Qt, `-j 6`), and,
   only with `macos=true`, macOS arm64 on WarpBuild (`warp-macos-15-arm64-6x`, billed; Homebrew, one
   .app ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), all with build number B+1; the
-  runner uploads them to a draft release; add the notes and publish it. Up to 0.3 it also built
+  runner uploads them to a draft release; since 0.3.4 the Haiku packages go with it -- `NEXT_RELEASE=1
+  tools/haiku-vm-build.sh build qt package`, then `native` (release build B+1, `beige[_native]-<version>-1-x86_64.hpkg`,
+  `Beige-Haiku-Qt|Native-x86_64-Release-<version>.zip`), uploaded to the draft with `gh release upload`; add the notes and publish it. Up to 0.3 it also built
   Windows ARM64, Linux x86_64/arm64 AppImages, Intel macOS and Beige ISP; those jobs are in
   release.yml's history if wanted again. Beige ISP has its own releases (BeigeEmu/Beige-ISP). Then set
   `.build-number` to B+1, keep the release's packages and notes in `F:\Claude\Beige\Versions\`
