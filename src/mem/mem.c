@@ -109,6 +109,10 @@ typedef struct mem_tlb_t {
        slot whether it holds one and what it holds. */
     uint16_t  *rl_held;    /* readlookup_held */
     uint16_t  *wl_held;    /* writelookup_held */
+    /* Upstream PR 8996 (code fetches through the read table), per
+       processor here: whether a code fetch may take the read entry of each
+       page (1 << 20 entries, set 0 only). */
+    uint8_t   *rl_fetch;   /* readlookup_fetch */
     int        rl[512];    /* readlookup: the read ring, 256 a set */
     int        rl_next[2]; /* readlnext */
     int        rl_used[2]; /* readl_used: slots filled since the last flush */
@@ -131,6 +135,8 @@ typedef struct mem_tlb_t {
     uint32_t   walk_flags;
     uint32_t   walk_prev_page;  /* mmu_walk_prev_page: the walk before the last */
     uint32_t   walk_prev_flags; /* mmu_walk_prev_flags */
+    uint64_t   walk_frame;      /* mmu_walk_frame: the bus page of the last walk */
+    uint64_t   walk_prev_frame; /* mmu_walk_prev_frame */
     uint8_t    rl_held_slot[512];
     uint8_t    wl_held_slot[256];
     uintptr_t  rl_held_ptr[512];
@@ -152,8 +158,9 @@ static uintptr_t mem_tlb0_write[1048576];
 static page_t   *mem_tlb0_page[1048576];
 static uint16_t  mem_tlb0_rl_held[2097152];
 static uint16_t  mem_tlb0_wl_held[1048576];
+static uint8_t   mem_tlb0_rl_fetch[1048576];
 
-mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_page, mem_tlb0_rl_held, mem_tlb0_wl_held } };
+mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_page, mem_tlb0_rl_held, mem_tlb0_wl_held, mem_tlb0_rl_fetch } };
 #endif
 /* The running processor's: its number is in cpu_state (phase 4). */
 #define mem_tlb (&mem_tlbs[cpu_state.pc_index])
@@ -174,6 +181,9 @@ mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_p
 #define mmu_walk_flags        (mem_tlb->walk_flags)
 #define mmu_walk_prev_page    (mem_tlb->walk_prev_page)
 #define mmu_walk_prev_flags   (mem_tlb->walk_prev_flags)
+#define mmu_walk_frame        (mem_tlb->walk_frame)
+#define mmu_walk_prev_frame   (mem_tlb->walk_prev_frame)
+#define readlookup_fetch      (mem_tlb->rl_fetch)
 #define readlookup_held       (mem_tlb->rl_held)
 #define writelookup_held      (mem_tlb->wl_held)
 #define readlookup_held_slot  (mem_tlb->rl_held_slot)
@@ -319,6 +329,8 @@ mem_tlb_reset(mem_tlb_t *t)
        clearing. The processor's mem_held_num may stay up until it next
        leaves ring 3, which costs only the test. */
     t->walk_prev_page = 0xffffffff;
+    t->walk_frame = t->walk_prev_frame = 0xffffffffffffffffULL;
+    memset(t->rl_fetch, 0x00, 1 << 20);
     memset(t->rl_held_slot, 0x00, sizeof(t->rl_held_slot));
     memset(t->wl_held_slot, 0x00, sizeof(t->wl_held_slot));
     t->held_list_num = 0;
@@ -377,6 +389,29 @@ mem_xlat_bump(void)
         codegen_link_xlat_wrap();
 #endif
     }
+}
+
+/* The bus pages those two walks translated to: mmu_walk_frame and
+   mmu_walk_prev_frame, the processor's own (mem_tlb_t). */
+
+/* An access that reaches memory without a walk that records (the 386 loop's
+   walks, the walk that raises nothing, physical accesses) leaves no frame,
+   so an entry its read handler makes proves nothing from an older walk. */
+void
+mmu_walk_forget(void)
+{
+    mmu_walk_frame      = 0xffffffffffffffffULL;
+    mmu_walk_prev_frame = 0xffffffffffffffffULL;
+}
+
+static __inline uint64_t
+mmu_walk_frame_of(uint32_t virt)
+{
+    if (mmu_walk_page == (virt >> 12))
+        return mmu_walk_frame;
+    if (mmu_walk_prev_page == (virt >> 12))
+        return mmu_walk_prev_frame;
+    return 0xffffffffffffffffULL;
 }
 
 /* Whether the page's own walk, when it is one of the last two, found it
@@ -679,6 +714,7 @@ clear_read_lookup(void)
             if (readlookup[c] != (int) 0xffffffff) {
                 readlookup2[readlookup[c]]           = LOOKUP_INV;
                 readlookup2[readlookup[c] | 1048576] = LOOKUP_INV;
+                readlookup_fetch[readlookup[c]]      = 0;
                 readlookup[c]                        = 0xffffffff;
             }
         }
@@ -747,7 +783,8 @@ mem_tlb_select(int n)
         t->page  = (page_t **) malloc((1 << 20) * sizeof(page_t *));
         t->rl_held = (uint16_t *) calloc(2 << 20, sizeof(uint16_t));
         t->wl_held = (uint16_t *) calloc(1 << 20, sizeof(uint16_t));
-        if ((t->read == NULL) || (t->write == NULL) || (t->page == NULL) || (t->rl_held == NULL) || (t->wl_held == NULL))
+        t->rl_fetch = (uint8_t *) calloc(1 << 20, sizeof(uint8_t));
+        if ((t->read == NULL) || (t->write == NULL) || (t->page == NULL) || (t->rl_held == NULL) || (t->wl_held == NULL) || (t->rl_fetch == NULL))
             fatal("mem_tlb_select: no memory for processor %i's TLB\n", n);
         mem_tlb_reset(t);
         t->gen = mem_tlb_gen;
@@ -852,6 +889,7 @@ drop_ring0_read_entry(int c)
 {
     if ((readlookup[c] != (int) 0xffffffff) && !readlookup_ring3[c]) {
         readlookup2[readlookup[c]]           = LOOKUP_INV;
+        readlookup_fetch[readlookup[c]]      = 0;
         readlookup2[readlookup[c] | 1048576] = LOOKUP_INV;
         readlookup[c]                        = 0xffffffff;
     }
@@ -1140,12 +1178,14 @@ mmutranslatereal_normal(uint32_t addr, int rw)
             return MMU_WALK_AGAIN;
         mmu_walk_prev_page  = mmu_walk_page;
         mmu_walk_prev_flags = mmu_walk_flags;
+        mmu_walk_prev_frame = mmu_walk_frame;
         mmu_walk_page  = addr >> 12;
         mmu_walk_flags = (temp & 6) | mmu_walk_wp_exempt(rw, temp);
 
         uint64_t page = temp & ~0x3fffff;
         if (cpu_features & CPU_FEATURE_PSE36)
             page |= (uint64_t) (temp & 0x1e000) << 19;
+        mmu_walk_frame = page + (addr & 0x3ff000);
         return page + (addr & 0x3fffff);
     }
 
@@ -1168,8 +1208,10 @@ mmutranslatereal_normal(uint32_t addr, int rw)
         return MMU_WALK_AGAIN;
     mmu_walk_prev_page  = mmu_walk_page;
     mmu_walk_prev_flags = mmu_walk_flags;
+    mmu_walk_prev_frame = mmu_walk_frame;
     mmu_walk_page  = addr >> 12;
     mmu_walk_flags = (temp3 & 6) | mmu_walk_wp_exempt(rw, temp3);
+    mmu_walk_frame = temp & ~0xfff;
 
     return (uint64_t) ((temp & ~0xfff) + (addr & 0xfff));
 }
@@ -1235,8 +1277,10 @@ mmutranslatereal_pae(uint32_t addr, int rw)
             return MMU_WALK_AGAIN;
         mmu_walk_prev_page  = mmu_walk_page;
         mmu_walk_prev_flags = mmu_walk_flags;
+        mmu_walk_prev_frame = mmu_walk_frame;
         mmu_walk_page  = addr >> 12;
         mmu_walk_flags = (uint32_t) (temp & 6) | mmu_walk_wp_exempt(rw, temp);
+        mmu_walk_frame = ((temp & ~0x1fffffULL) + (addr & 0x1ff000ULL)) & 0x000000ffffffffffULL;
 
         return ((temp & ~0x1fffffULL) + (addr & 0x1fffffULL)) & 0x000000ffffffffffULL;
     }
@@ -1261,8 +1305,10 @@ mmutranslatereal_pae(uint32_t addr, int rw)
         return MMU_WALK_AGAIN;
     mmu_walk_prev_page  = mmu_walk_page;
     mmu_walk_prev_flags = mmu_walk_flags;
+    mmu_walk_prev_frame = mmu_walk_frame;
     mmu_walk_page  = addr >> 12;
     mmu_walk_flags = (uint32_t) (temp3 & 6) | mmu_walk_wp_exempt(rw, temp3);
+    mmu_walk_frame = temp & ~0xfffULL;
 
     return ((temp & ~0xfffULL) + ((uint64_t) (addr & 0xfff))) & 0x000000ffffffffffULL;
 }
@@ -1378,6 +1424,8 @@ mmutranslate_noabrt_pae(uint32_t addr, int rw)
 uint64_t
 mmutranslate_noabrt(uint32_t addr, int rw)
 {
+    mmu_walk_forget();
+
     /* Fast path to return invalid without any call if an exception has occurred beforehand. */
     if (cpu_state.abrt)
         return 0xffffffffffffffffULL;
@@ -1441,6 +1489,8 @@ addreadlookup(uint32_t virt, uint32_t phys)
 
     if (readlookup[cur_rln] != (int) 0xffffffff) {
         readlookup2[large_offset | readlookup[cur_rln]] = LOOKUP_INV;
+        if (!large_offset)
+            readlookup_fetch[readlookup[cur_rln]] = 0;
         if (mem_held_num)
             readlookup_held[large_offset | readlookup[cur_rln]] = 0;
     }
@@ -1448,6 +1498,8 @@ addreadlookup(uint32_t virt, uint32_t phys)
     /* Held when the page's own walk says ring 3 may not read it; the bit
        below, from the last walk alone, stays what it was. */
     ptr = (uintptr_t) &ram[(uintptr_t) (phys & ~0xFFF) - (uintptr_t) (virt & ~0xfff)];
+    if (!large_offset)
+        readlookup_fetch[index] = (cr0 >> 31) && (mmu_walk_frame_of(virt) == (uint64_t) ((ptr + (virt & ~0xfff)) - (uintptr_t) ram));
     if (cpl_override && (CPL == 3) && mmu_walk_denies(virt, 4)) {
         readlookup_held_ptr[cur_rln]  = ptr;
         readlookup_held[index]        = cur_rln + 1;
@@ -1638,6 +1690,46 @@ mem_read_misaligned_cycles(uint32_t addr)
     return timing_misaligned;
 }
 
+/* addreadlookup() for an entry the processor did not make. */
+void
+addreadlookup_quiet(uint32_t virt, uint32_t phys)
+{
+    const int fresh = (readlookup2[virt >> 12] == (uintptr_t) LOOKUP_INV) && !is_compare;
+
+    addreadlookup(virt, phys);
+    if (fresh)
+        readlookup_fetch[virt >> 12] = 0;
+}
+
+/* A code fetch has walked linear addr to bus address phys: the page's entry
+   may serve fetches from now on if its RAM page is that bus page. */
+void
+mem_fetch_walked(uint32_t addr, uint64_t phys)
+{
+    uintptr_t e = readlookup2[addr >> 12];
+
+    if ((e != (uintptr_t) LOOKUP_INV) && !(phys >> 32) &&
+        !((((uint32_t) ((e + addr) - (uintptr_t) ram)) ^ (uint32_t) phys) & ~0xfff))
+        readlookup_fetch[addr >> 12] = 1;
+}
+
+/* The physical address a code fetch at linear addr takes from the lookup
+   tables, or from an entry held, as get_phys() does before it walks; -1 when
+   neither has an entry readlookup_fetch[] allows, which walks as before. */
+uint64_t
+mem_fetch_lookup(uint32_t addr)
+{
+    uintptr_t e = readlookup2[addr >> 12];
+
+    if (!readlookup_fetch[addr >> 12])
+        return 0xffffffffffffffffULL;
+    if ((e == (uintptr_t) LOOKUP_INV) && mem_held_num)
+        e = mem_held_read(addr);
+    if (e == (uintptr_t) LOOKUP_INV)
+        return 0xffffffffffffffffULL;
+    return (uint32_t) ((e + addr) - (uintptr_t) ram);
+}
+
 uint8_t *
 getpccache(uint32_t a)
 {
@@ -1670,7 +1762,13 @@ getpccache(uint32_t a)
     }
 
     if (cr0 >> 31) {
-        a64 = mmutranslate_read(a64);
+        /* A page in the lookup tables is the TLB's hit: no walk. */
+        a64 = mem_fetch_lookup(a);
+        if (a64 == 0xffffffffffffffffULL) {
+            a64 = mmutranslate_read(a);
+            if (a64 != 0xffffffffffffffffULL)
+                mem_fetch_walked(a, a64);
+        }
 
         if (a64 == 0xffffffffffffffffULL)
             return ram;
@@ -1709,6 +1807,7 @@ read_mem_b(uint32_t addr)
     mem_mapping_t *map;
     uint8_t        ret        = 0xff;
 
+    mmu_walk_forget();
     mem_logical_addr = addr;
     addr &= rammask;
 
@@ -1726,6 +1825,7 @@ read_mem_w(uint32_t addr)
     mem_mapping_t *map;
     uint16_t       ret        = 0xffff;
 
+    mmu_walk_forget();
     mem_logical_addr = addr;
     addr &= rammask;
 
@@ -3124,6 +3224,7 @@ mem_readb_phys(uint32_t addr)
     mem_mapping_t *map = read_mapping_bus[addr >> MEM_GRANULARITY_BITS];
     uint8_t        ret = 0xff;
 
+    mmu_walk_forget();
     mem_logical_addr = 0xffffffff;
 
     if (map) {
@@ -3146,6 +3247,7 @@ mem_readw_phys(uint32_t addr)
     uint16_t        ret;
     const uint16_t *p;
 
+    mmu_walk_forget();
     mem_logical_addr = 0xffffffff;
 
     if (((addr & MEM_GRANULARITY_MASK) <= MEM_GRANULARITY_HBOUND) && (p = (uint16_t *) mem_phys_exec(map, addr, 2))) {
@@ -3168,6 +3270,7 @@ mem_readl_phys(uint32_t addr)
     uint32_t        ret;
     const uint32_t *p;
 
+    mmu_walk_forget();
     mem_logical_addr = 0xffffffff;
 
     if (((addr & MEM_GRANULARITY_MASK) <= MEM_GRANULARITY_QBOUND) && (p = (uint32_t *) mem_phys_exec(map, addr, 4))) {
@@ -3211,6 +3314,7 @@ mem_read_phys_block(void *dest, uint32_t addr, uint32_t len)
     uint8_t *p    = (uint8_t *) dest;
     uint32_t done = 0;
 
+    mmu_walk_forget();
     mem_logical_addr = 0xffffffff;
 
     if (!cpu_use_exec)
