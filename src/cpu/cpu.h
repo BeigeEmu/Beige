@@ -536,6 +536,7 @@ typedef struct {
     int      _fpu_ignne;        /* IGNNE#, asserted by a write to port F0h while FERR# is active */
     int      _in_recompile;     /* codegen_in_recompile: this processor is compiling a block */
     uint8_t  _high_page;        /* a high (> 4 GB) page was detected (mem.c) */
+    int      _mem_held_num;     /* mem_held_num: lookup entries this processor holds out of its tables (mem.c) */
     /* Beige (MTTCG phase 4): the rest of the processor's own state, which
        C code reaches under the old names (macros below): one per
        processor, so that each thread runs on its own (cpu_cur) */
@@ -869,6 +870,7 @@ static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
 #define fpu_ignne               cpu_state._fpu_ignne
 #define codegen_in_recompile    cpu_state._in_recompile
 #define high_page               cpu_state._high_page
+#define mem_held_num            cpu_state._mem_held_num
 
 /*The cpu_state.flags below must match in both cpu_cur_status and block->status for a block
   to be valid*/
