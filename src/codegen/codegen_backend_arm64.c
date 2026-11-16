@@ -134,14 +134,16 @@ tlb_table(codeblock_t *block, int reg, void *table_ptr)
     host_arm64_LDR_IMM_X(block, reg, REG_CPUSTATE, (int) ((uintptr_t) table_ptr - (uintptr_t) &cpu_state));
 }
 
-/*ea_rule: take the direct load whenever the address is at most 0xffc into
-  its page, aligned or not, as the interpreter's eal_r path does; readmemwl
-  and readmemll charge timing_misaligned only on the slow path.*/
+/*ea_rule: take the direct load whenever the address is aligned or at most
+  0xffc into its page, as the interpreter's geteaw()/geteal() do (eal_r up
+  to 0xffc, then the memory macro's test); readmemwl and readmemll charge
+  timing_misaligned only on the slow path.*/
 static void
 build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule)
 {
     uint32_t *branch_offset;
     uint32_t *misaligned_offset = NULL;
+    uint32_t *aligned_offset;
 
     /*In - W0 = address
       Out - W0 = data, W1 = abrt*/
@@ -160,17 +162,20 @@ build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule)
       RET
     */
     /*With every MOVX_IMM at four and the C call through MOVX_IMM + BLR, at
-      most 25 instructions with ea_rule and 21 for a byte: one chunk, so the
+      most 28 instructions with ea_rule and 21 for a byte: one chunk, so the
       short branches reach (Beige: no misaligned path, and the table is one
       LDR, tlb_table())*/
-    codegen_alloc(block, ea_rule ? 100 : 84);
+    codegen_alloc(block, ea_rule ? 112 : 84);
     host_arm64_MOV_REG_LSR(block, REG_W1, REG_W0, 12);
     tlb_table(block, REG_X2, &readlookup2);
     host_arm64_LDRX_REG_LSL3(block, REG_X1, REG_X2, REG_X1);
     if (ea_rule) {
+        host_arm64_TST_IMM(block, REG_W0, size - 1);
+        aligned_offset = host_arm64_BEQ_(block);
         host_arm64_AND_IMM(block, REG_W2, REG_W0, 0xfff);
         host_arm64_CMP_IMM(block, REG_W2, 0xffc);
         misaligned_offset = host_arm64_BHI_(block);
+        host_arm64_branch_set_offset(aligned_offset, &block_write_data[block_pos]);
     } else if (size != 1) {
         host_arm64_TST_IMM(block, REG_W0, size - 1);
         misaligned_offset = host_arm64_BNE_(block);
@@ -197,9 +202,9 @@ build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule)
     if (size == 1)
         host_arm64_call(block, (void *) readmembl);
     else if (size == 2)
-        host_arm64_call(block, ea_rule ? (void *) readmemwl_ea : (void *) readmemwl);
+        host_arm64_call(block, ea_rule ? (void *) readmemwl_eam : (void *) readmemwl);
     else if (size == 4)
-        host_arm64_call(block, ea_rule ? (void *) readmemll_ea : (void *) readmemll);
+        host_arm64_call(block, ea_rule ? (void *) readmemll_eam : (void *) readmemll);
     else if (size == 8)
         host_arm64_call(block, (void *) readmemql);
     else
