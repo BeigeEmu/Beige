@@ -16,7 +16,12 @@
 # The VM is cross-platform-actions' Haiku image (the one GitHub's Haiku
 # action boots: user "user", password "vagrant", sshd on), on IDE disks --
 # Haiku's boot finds no partition on virtio -- with a second 40 GB disk
-# mounted at /Work for the source and the build trees. Everything lives in
+# mounted at /Work for the source and the build trees. It has a sound card
+# (without one Haiku's media_addon_server crashes and its alert covers the
+# screen) and a QEMU monitor at $HAIKU_VM_DIR/mon.sock: Haiku's screenshot
+# tool captures black without a display, so take screens with the monitor's
+# "screendump", and type or click with "sendkey" / "mouse_move" /
+# "mouse_button". Everything lives in
 # $HAIKU_VM_DIR (default ~/haiku-beige on the Linux side). Builds use -j 3
 # (HAIKU_JOBS) per the ground rules.
 #
@@ -47,7 +52,8 @@ start)
         -drive file=haiku.qcow2,if=ide,format=qcow2 \
         -drive file=work.qcow2,if=ide,format=qcow2 \
         -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$port-:22 -device e1000,netdev=n0 \
-        -display none -serial file:serial.log
+        -audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
+        -display none -monitor unix:mon.sock,server,nowait -serial file:serial.log
     ;;
 setup)
     need sshpass sshpass
