@@ -64,6 +64,9 @@ extern "C" {
 #include <beige/thread.h>
 #include <beige/network.h>
 #include <beige/plat_floppy_ioctl.h>
+#include <beige/fdd_folder.h>
+#include <beige/mem.h>
+#include <beige/usb.h>
 };
 
 #include "qt_newfloppydialog.hpp"
@@ -143,6 +146,11 @@ MediaMenu::refresh(QMenu *parentMenu)
         menu->addSeparator();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Existing image…"), [this, i]() { floppySelectImage(i, false); });
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, WriteProtectedBrowse), tr("Existing image (&Write-protected)…"), [this, i]() { floppySelectImage(i, true); });
+        menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("Mount &folder…"), [this, i]() {
+            const auto path = QFileDialog::getExistingDirectory(parentWidget, tr("Mount folder as a temporary floppy"), getMediaOpenDirectory());
+            if (!path.isEmpty())
+                floppyMount(i, path, false);
+        });
         menu->addSeparator();
         for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
             floppyImageHistoryPos[slot] = menu->children().count();
@@ -520,6 +528,24 @@ MediaMenu::floppyNewImage(int i)
     }
 }
 
+/* Beige has no runctl: a folder floppy is built or torn down with the
+   machine paused (plat_pause() waits for the CPU), then the earlier pause
+   state comes back. */
+static int floppy_sync_was_paused = 0;
+
+static void
+floppy_sync_pause(void)
+{
+    floppy_sync_was_paused = dopause;
+    plat_pause(1);
+}
+
+static void
+floppy_sync_resume(void)
+{
+    plat_pause(floppy_sync_was_paused);
+}
+
 void
 MediaMenu::floppySelectImage(int i, bool wp)
 {
@@ -528,7 +554,7 @@ MediaMenu::floppySelectImage(int i, bool wp)
         QString(),
         getMediaOpenDirectory(),
         tr("All images") %
-        util::DlgFilter({ "0??","1??","??0","86f","bin","cq?","d??","flp","hdm","im?","json","td0","*fd?","mfm","xdf" }) %
+        util::DlgFilter({ "0??","1??","??0","86f","bin","cq?","d??","flp","hdm","im?","json","td0","*fd?","mfm","xdf","zip" }) %
         tr("Advanced sector images") %
         util::DlgFilter({ "imd","json","td0" }) %
         tr("Basic sector images") %
@@ -537,6 +563,8 @@ MediaMenu::floppySelectImage(int i, bool wp)
         util::DlgFilter({ "fdi" }) %
         tr("Surface images") %
         util::DlgFilter({ "86f","mfm" }) %
+        tr("ZIP archives") %
+        util::DlgFilter({ "zip" }) %
         tr("All files") %
         util::DlgFilter({ "*" }, true));
 
@@ -550,20 +578,58 @@ MediaMenu::floppyMount(int i, const QString &filename, bool wp)
     fdd_drive_t *drv = &drives[i];
 
     auto previous_image = QFileInfo(drv->image_path);
-    fdd_close(&drives[i]);
-    drv->read_only = wp ? 1 : 0;
-    if (!filename.isEmpty()) {
+    const bool prefixed_wp = filename.startsWith("wp://");
+    const QString path = prefixed_wp ? filename.mid(5) : filename;
+    QByteArray source = path.toUtf8();
+    if (!source.isEmpty() && fdd_folder_source(source.data())) {
+        floppy_sync_pause();
+        const auto result = fdd_mount_folder(drv, source.constData(), wp || prefixed_wp);
+        floppy_sync_resume();
+        if (result != FDD_FOLDER_OK) {
+            QString message;
+            switch (result) {
+                case FDD_FOLDER_UNSUPPORTED:
+                    message = tr("The selected drive does not support folder mounting.");
+                    break;
+                case FDD_FOLDER_FULL:
+                    message = tr("The contents exceed the capacity of the configured floppy drive.");
+                    break;
+                case FDD_FOLDER_CANNOT_CREATE:
+                    message = tr("The floppy is out of directory entries or space, or a filename cannot be represented on FAT12.");
+                    break;
+                case FDD_FOLDER_INVALID_NAME:
+                    message = tr("The source contains a filename that cannot be represented on FAT12.");
+                    break;
+                case FDD_FOLDER_NO_MEMORY:
+                    message = tr("There is not enough memory to create the floppy image.");
+                    break;
+                default:
+                    message = tr("The source path is too long or its contents could not be read.");
+                    break;
+            }
+            QMessageBox::critical(parentWidget, tr("Unable to mount folder or ZIP archive"), message);
+            return;
+        }
+        mhm.addImageToHistory(i, ui::MediaType::Floppy, previous_image.filePath(), QString::fromUtf8(drv->image_path));
+    } else {
+        const bool was_folder = drv->folder_image;
+        if (was_folder)
+            floppy_sync_pause();
+        fdd_close(drv);
+        drv->read_only = wp ? 1 : 0;
         QByteArray filenameBytes = filename.toUtf8();
 
-        if (filename.left(5) == "wp://")
-            drv->read_only = 1;
-        else if (drv->read_only)
-            filenameBytes = QString::asprintf(R"(wp://%s)", filename.toUtf8().data()).toUtf8();
-
-        fdd_load(&drives[i], filenameBytes.data());
+        if (!filename.isEmpty()) {
+            if (prefixed_wp)
+                drv->read_only = 1;
+            else if (drv->read_only)
+                filenameBytes.prepend("wp://");
+            fdd_load(drv, filenameBytes.data());
+        }
+        if (was_folder)
+            floppy_sync_resume();
         mhm.addImageToHistory(i, ui::MediaType::Floppy, previous_image.filePath(), QString(filenameBytes));
-    } else
-        mhm.addImageToHistory(i, ui::MediaType::Floppy, previous_image.filePath(), filename);
+    }
     ui_sb_update_icon_state(SB_FLOPPY | i, drv->empty);
     ui_sb_update_icon_wp(SB_FLOPPY | i, drv->writeprot);
     floppyUpdateMenu(i);
@@ -577,7 +643,12 @@ MediaMenu::floppyEject(int i)
     fdd_drive_t *drv = &drives[i];
 
     mhm.addImageToHistory(i, ui::MediaType::Floppy, drv->image_path, QString());
-    fdd_close(&drives[i]);
+    const bool was_folder = drv->folder_image;
+    if (was_folder)
+        floppy_sync_pause();
+    fdd_close(drv);
+    if (was_folder)
+        floppy_sync_resume();
     ui_sb_update_icon_state(SB_FLOPPY | i, 1);
     floppyUpdateMenu(i);
     ui_sb_update_tip(SB_FLOPPY | i);
@@ -616,7 +687,7 @@ MediaMenu::floppyUpdateMenu(int i)
     auto *exportMenu = dynamic_cast<QAction *>(childs[floppyExportPos]);
     ejectMenu->setEnabled(!name.isEmpty());
     ejectMenu->setText(name.isEmpty() ? tr("E&ject") : tr("E&ject %1").arg(fi.fileName()));
-    exportMenu->setEnabled(!name.isEmpty());
+    exportMenu->setEnabled(!name.isEmpty() && !drv->folder_image);
 
     for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
         updateImageHistory(i, slot, ui::MediaType::Floppy);

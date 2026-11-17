@@ -81,6 +81,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   left out: be58c4a89/fbf97c5d0 (arm64 link hop, loads), 7f92e9d66 (a global AGP aperture write table:
   per-processor page tables here), f0ea2dd02/ea0524179/8a1b98ea6 (link-hop interrupt test, event pairs,
   clock control in the per-processor `cpu_events`). Details: `Reports\Upstream sync 2026-11-17 round 2.md`.
+  2026-11-17, round 3 (same range): 8802, 8838, 8839, 8853, 8868, 8891, 8912 and the rest of 8924
+  (folder/ZIP floppies: `fdd_folder.c`, FatFs in `floppy/vendor/fatfs`); 8856 had nothing to remove
+  (Beige's CD-ROM table never got the duplicates). The media menu's folder mounts pause with
+  `plat_pause()` (no runctl). Details: `Reports\Upstream sync 2026-11-17 round 3.md`.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
