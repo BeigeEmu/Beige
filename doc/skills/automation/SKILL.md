@@ -1,9 +1,9 @@
 ---
-name: 86box-automation
-description: Drive a running 86Box machine headlessly from a script through its automation socket — boot a VM, step emulated time, capture screen/audio/serial, read and write memory, I/O ports, PCI config and CPU registers, and pull the emulator's log. Use to reproduce and observe emulator behaviour, verify a device model or machine fix against a real guest, or capture evidence for any claim about what the emulated hardware does.
+name: beige-automation
+description: Drive a running Beige machine headlessly from a script through its automation socket — boot a VM, step emulated time, capture screen/audio/serial, read and write memory, I/O ports, PCI config and CPU registers, and pull the emulator's log. Use to reproduce and observe emulator behaviour, verify a device model or machine fix against a real guest, or capture evidence for any claim about what the emulated hardware does.
 ---
 
-# 86Box automation
+# Beige automation
 
 The protocol — every request, every reply field, transports, tokens, memory
 views, the GDB stub — is specified in doc/specifications/automation.md
@@ -17,17 +17,17 @@ Needs a build with `-D AUTOMATION=ON` (`cmake -DAUTOMATION=ON -S . -B build`).
 
 ## Launch
 
-`-P <dir>` is required — without it 86Box opens the VM manager instead of the
+`-P <dir>` is required — without it Beige opens the VM manager instead of the
 machine, and no socket ever appears. Launch detached; the socket is the
 interface, never wait on the process.
 
 ```sh
-rm -f /tmp/86box.sock                     # a stale socket breaks the next launch
-cd build/src && setsid nohup ./86Box -P "/path/to/VM" \
-    --automation unix:/tmp/86box.sock \
+rm -f /tmp/beige.sock                     # a stale socket breaks the next launch
+cd build/src && setsid nohup ./Beige -P "/path/to/VM" \
+    --automation unix:/tmp/beige.sock \
     --automation-hold --automation-seed 1 \
     > /tmp/vm.log 2>&1 < /dev/null & disown
-until [ -S /tmp/86box.sock ]; do sleep 0.2; done    # ~6-8 s
+until [ -S /tmp/beige.sock ]; do sleep 0.2; done    # ~6-8 s
 ```
 
 `--automation-hold` makes runs repeatable: no emulated time passes until a
@@ -113,5 +113,5 @@ question, then turn it back off.
 `quit`, confirm the process is gone, rebuild, relaunch (removing the socket
 first), re-run the same scripted scenario. Never trust a build without it.
 
-End every run with `run(["quit"])` and `rm -f /tmp/86box.sock`; `quit` also
+End every run with `run(["quit"])` and `rm -f /tmp/beige.sock`; `quit` also
 works while held.

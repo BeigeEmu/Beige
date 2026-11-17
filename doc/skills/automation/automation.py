@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal 86Box automation client.
+"""Minimal Beige automation client.
 
     from automation import run
     run(["step 15000"])[0][1]["ms"]
@@ -12,7 +12,7 @@ import json
 import socket
 import sys
 
-SOCK = "/tmp/86box.sock"
+SOCK = "/tmp/beige.sock"
 
 
 def run(cmds, sock_path=SOCK, timeout=600):
