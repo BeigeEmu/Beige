@@ -2003,6 +2003,20 @@ endian_swap(const uint16_t word)
     return temp;
 }
 
+/* Beige: the controller's FORMAT AND WRITE state (82078), through the
+   controller interface: none on a controller that has no such command. */
+static int
+d86f_format_write(const fdd_drive_t *drv)
+{
+    return drv->ctrl && drv->ctrl->get_format_write && drv->ctrl->get_format_write(drv->ctrl_priv);
+}
+
+static int
+d86f_format_n(const fdd_drive_t *drv)
+{
+    return (drv->ctrl && drv->ctrl->get_format_n) ? drv->ctrl->get_format_n(drv->ctrl_priv) : 0;
+}
+
 /* Beige: the 82078's FORMAT AND WRITE. Each sector's data byte comes from
    the FDC after its ID (82078 datasheet 6.3.18) and is kept, in the order of
    format_ids, so a backend whose format_track() fills the sectors can have
@@ -2011,7 +2025,7 @@ static uint8_t
 d86f_format_write_byte(fdd_drive_t *drv, const uint16_t pos, const uint16_t dtl)
 {
     d86f_t  *dev = (d86f_t *) drv->d86f_priv;
-    int      dat = fdc_getdata(drv->fdc, pos == (dtl - 1));
+    int      dat = drv->ctrl->getdata(drv->ctrl_priv, pos == (dtl - 1));
     uint8_t  ret = (dat == DMA_NODATA) ? dev->fill : (dat & 0xff);
     uint32_t off;
 
@@ -2038,9 +2052,9 @@ static void
 d86f_format_write_replay(fdd_drive_t *drv, const int side)
 {
     const d86f_t  *dev = (d86f_t *) drv->d86f_priv;
-    const uint16_t dtl = 128 << fdc_get_format_n(drv->fdc);
+    const uint16_t dtl = 128 << d86f_format_n(drv);
 
-    if (!fdc_get_format_write(drv->fdc) || (dev->fw_data == NULL))
+    if (!d86f_format_write(drv) || (dev->fw_data == NULL))
         return;
 
     for (uint16_t k = 0; k < dev->format_id_count; k++) {
@@ -2287,7 +2301,7 @@ d86f_format_track(void *priv, const int side, int do_write)
             uint8_t data = dev->fill;
             max_len = dtl;
             /* Beige: FORMAT AND WRITE writes the sector's own data. */
-            if (fdc_get_format_write(drv->fdc))
+            if (d86f_format_write(drv))
                 data = d86f_format_write_byte(drv, dev->datac, dtl);
             if (do_write) {
                 d86f_write_direct(drv, side, data, 0);
@@ -2518,7 +2532,7 @@ d86f_turbo_format(void *priv, const int side, int nop)
         }
     } else if (dev->datac == 4) {
         /* Beige: FORMAT AND WRITE takes the sector's data after its ID. */
-        if (fdc_get_format_write(drv->fdc)) {
+        if (d86f_format_write(drv)) {
             for (uint16_t i = 0; i < dtl; i++) {
                 const uint8_t data = d86f_format_write_byte(drv, i, dtl);
                 if (!nop)

@@ -188,6 +188,10 @@ typedef struct fdd_ctrl_t {
     fdd_sector_id_t (*get_read_track_sector)(void *priv);
     void        (*request_next_sector_id)(void *priv);
     void        (*stop_id_request)(void *priv);
+
+    /* Beige: the 82078's FORMAT AND WRITE (NULL: a controller without it). */
+    int         (*get_format_n)(void *priv);
+    int         (*get_format_write)(void *priv);
 } fdd_ctrl_t;
 
 /* One command's parameters, as the controller holds them. The controller

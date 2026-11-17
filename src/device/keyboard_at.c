@@ -5733,7 +5733,7 @@ keyboard_at_has_ps2_commands(atkbc_dev_t *dev)
     if (dev->type & FLAG_PS2_KBD)
         return 1;
 
-    if (dev->lk250 || (dev->type & FLAG_AX))
+    if (dev->type & FLAG_AX) /* Beige: no DEC LK250 */
         return 0;
 
     return ((dev->type & FLAG_TYPE_MASK) > KBD_84_KEY);

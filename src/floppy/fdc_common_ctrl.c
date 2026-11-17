@@ -242,6 +242,19 @@ fdc_ctrl_stop_id_request(void *priv)
     fdc_stop_id_request((fdc_t *) priv);
 }
 
+/* Beige: FORMAT AND WRITE (82078). */
+static int
+fdc_ctrl_get_format_n(void *priv)
+{
+    return fdc_get_format_n((fdc_t *) priv);
+}
+
+static int
+fdc_ctrl_get_format_write(void *priv)
+{
+    return fdc_get_format_write((fdc_t *) priv);
+}
+
 /* ------------------------------------------------------------------------- */
 /* The table                                                                 */
 /* ------------------------------------------------------------------------- */
@@ -286,5 +299,8 @@ const fdd_ctrl_t fdc_ctrl = {
 
     .get_read_track_sector   = fdc_ctrl_get_read_track_sector,
     .request_next_sector_id  = fdc_ctrl_request_next_sector_id,
-    .stop_id_request         = fdc_ctrl_stop_id_request
+    .stop_id_request         = fdc_ctrl_stop_id_request,
+
+    .get_format_n            = fdc_ctrl_get_format_n,
+    .get_format_write        = fdc_ctrl_get_format_write
 };
