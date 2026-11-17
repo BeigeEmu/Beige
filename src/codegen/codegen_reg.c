@@ -318,7 +318,8 @@ uint64_t ireg_permanent_mask[2];
 static uint8_t ireg_mark_bytes[IREG_COUNT];
 
 _Static_assert(sizeof(reg_last_version[0]) == 1, "codegen_reg_mark_as_required() reads reg_last_version 8 bytes at a time");
-_Static_assert((IREG_COUNT % 8) == 0, "codegen_reg_mark_as_required() reads reg_last_version 8 bytes at a time");
+/* Beige: IREG_COUNT need not be a multiple of 8 (the SSE registers): the
+   groups cover the whole ones, the last few registers go one by one. */
 
 void
 codegen_reg_mark_as_required(void)
@@ -329,7 +330,7 @@ codegen_reg_mark_as_required(void)
       written one to mark is passed over whole. Only whether the 64-bit word
       is zero is used, so the host's byte order does not matter, and the
       registers are still visited in ascending order*/
-    for (int group = 0; group < IREG_COUNT; group += 8) {
+    for (int group = 0; group < (IREG_COUNT & ~7); group += 8) {
         uint64_t written;
         uint64_t marked;
 
@@ -344,6 +345,12 @@ codegen_reg_mark_as_required(void)
             if (ireg_mark_bytes[reg] && (last_version > 0))
                 reg_version[reg][last_version].flags |= REG_FLAGS_REQUIRED;
         }
+    }
+    for (int reg = IREG_COUNT & ~7; reg < IREG_COUNT; reg++) {
+        int last_version = reg_last_version[reg];
+
+        if (ireg_mark_bytes[reg] && (last_version > 0))
+            reg_version[reg][last_version].flags |= REG_FLAGS_REQUIRED;
     }
     dirty_ir_regs[0] = dirty_ir_regs[1] = 0;
 }

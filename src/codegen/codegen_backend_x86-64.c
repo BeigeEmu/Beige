@@ -733,9 +733,9 @@ build_loadstore_routines(codeblock_t *block)
     codegen_mem_store_double = routine_start(block, 0x80);
     build_store_routine(block, 8, 1);
 
-    codegen_mem_load_dq = routine_start(block);
+    codegen_mem_load_dq = routine_start(block, 0x80);
     build_load_dq_routine(block);
-    codegen_mem_store_dq = routine_start(block);
+    codegen_mem_store_dq = routine_start(block, 0x80);
     build_store_dq_routine(block);
 }
 

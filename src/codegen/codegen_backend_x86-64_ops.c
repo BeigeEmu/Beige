@@ -1237,14 +1237,10 @@ host_x86_SUB64_REG_IMM(codeblock_t *block, int dst_reg, uint64_t imm_data)
 void
 host_x86_SUB32_ABS_REG(codeblock_t *block, void *p, int src_reg)
 {
-    int64_t offset = rbp_offset(p);
-
-    if (offset >= -128 && offset <= 127)
-        emit_mem(block, 0, 0, 0, 1, 0x29, src_reg, REG_RBP, NO_INDEX, 0, offset, DISP_8, 0, 0); /*SUB offset[RBP], src_reg*/
-    else if (fits_disp32(offset))
-        emit_mem(block, 0, 0, 0, 1, 0x29, src_reg, REG_RBP, NO_INDEX, 0, offset, DISP_32, 0, 0); /*SUB offset[RBP], src_reg*/
-    else
-        fatal("host_x86_SUB32_ABS_REG - out of range %p\n", p);
+    /* Beige: cpu_state through RBP, other globals RIP-relative, as MOV32_ABS_REG */
+    if (emit_global(block, 0, 0, 0, 1, 0x29, src_reg, p, 0, 0)) /*SUB [p], src_reg*/
+        return;
+    emit_far(block, 0, 0, 0, 1, 0x29, src_reg, p, 0, 0);
 }
 
 void
