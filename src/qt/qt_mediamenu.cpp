@@ -65,7 +65,6 @@ extern "C" {
 #include <beige/network.h>
 #include <beige/plat_floppy_ioctl.h>
 #include <beige/fdd_folder.h>
-#include <beige/runctl.h>
 #include <beige/mem.h>
 #include <beige/usb.h>
 };
@@ -529,6 +528,24 @@ MediaMenu::floppyNewImage(int i)
     }
 }
 
+/* Beige has no runctl: a folder floppy is built or torn down with the
+   machine paused (plat_pause() waits for the CPU), then the earlier pause
+   state comes back. */
+static int floppy_sync_was_paused = 0;
+
+static void
+floppy_sync_pause(void)
+{
+    floppy_sync_was_paused = dopause;
+    plat_pause(1);
+}
+
+static void
+floppy_sync_resume(void)
+{
+    plat_pause(floppy_sync_was_paused);
+}
+
 void
 MediaMenu::floppySelectImage(int i, bool wp)
 {
@@ -565,9 +582,9 @@ MediaMenu::floppyMount(int i, const QString &filename, bool wp)
     const QString path = prefixed_wp ? filename.mid(5) : filename;
     QByteArray source = path.toUtf8();
     if (!source.isEmpty() && fdd_folder_source(source.data())) {
-        runctl_pause_wait(RUN_PAUSE_SYNC);
+        floppy_sync_pause();
         const auto result = fdd_mount_folder(drv, source.constData(), wp || prefixed_wp);
-        runctl_resume(RUN_PAUSE_SYNC);
+        floppy_sync_resume();
         if (result != FDD_FOLDER_OK) {
             QString message;
             switch (result) {
@@ -597,7 +614,7 @@ MediaMenu::floppyMount(int i, const QString &filename, bool wp)
     } else {
         const bool was_folder = drv->folder_image;
         if (was_folder)
-            runctl_pause_wait(RUN_PAUSE_SYNC);
+            floppy_sync_pause();
         fdd_close(drv);
         drv->read_only = wp ? 1 : 0;
         QByteArray filenameBytes = filename.toUtf8();
@@ -610,7 +627,7 @@ MediaMenu::floppyMount(int i, const QString &filename, bool wp)
             fdd_load(drv, filenameBytes.data());
         }
         if (was_folder)
-            runctl_resume(RUN_PAUSE_SYNC);
+            floppy_sync_resume();
         mhm.addImageToHistory(i, ui::MediaType::Floppy, previous_image.filePath(), QString(filenameBytes));
     }
     ui_sb_update_icon_state(SB_FLOPPY | i, drv->empty);
@@ -628,10 +645,10 @@ MediaMenu::floppyEject(int i)
     mhm.addImageToHistory(i, ui::MediaType::Floppy, drv->image_path, QString());
     const bool was_folder = drv->folder_image;
     if (was_folder)
-        runctl_pause_wait(RUN_PAUSE_SYNC);
+        floppy_sync_pause();
     fdd_close(drv);
     if (was_folder)
-        runctl_resume(RUN_PAUSE_SYNC);
+        floppy_sync_resume();
     ui_sb_update_icon_state(SB_FLOPPY | i, 1);
     floppyUpdateMenu(i);
     ui_sb_update_tip(SB_FLOPPY | i);

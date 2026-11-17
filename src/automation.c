@@ -90,7 +90,6 @@ typedef int sock_t;
 #include <beige/io_board.h>
 #include <beige/dolphin_io.h>
 #include <beige/fdd_folder.h>
-#include <beige/runctl.h>
 #include <zstd.h>
 #ifdef USE_GDBSTUB
 #    include <beige/gdbstub.h>
