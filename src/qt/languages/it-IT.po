@@ -158,6 +158,9 @@ msgstr "&Centrato"
 msgid "4:3 Cen&ter"
 msgstr "Cen&trato 4:3"
 
+msgid "4:3 Integer scale (&vertical)"
+msgstr ""
+
 msgid "Inverted VGA monitor"
 msgstr "Monitor VGA invertito"
 
@@ -244,6 +247,30 @@ msgstr "&Preferenze…"
 
 msgid "Sound &gain…"
 msgstr "Guadagno &suono…"
+
+msgid "M&IDI output device"
+msgstr ""
+
+msgid "Restart &device"
+msgstr ""
+
+msgid "Send MIDI &command"
+msgstr ""
+
+msgid "&GM System On"
+msgstr ""
+
+msgid "G&S Reset"
+msgstr ""
+
+msgid "&XG System On"
+msgstr ""
+
+msgid "&MT-32 Reset"
+msgstr ""
+
+msgid "All &notes off"
+msgstr ""
 
 msgid "Begin trace"
 msgstr "Inizio traccia"
@@ -3510,6 +3537,18 @@ msgstr "&Permetti ricompilazione"
 
 msgid "&Fast forward"
 msgstr "&Avanti veloce"
+
+msgid "Fast forward at startup"
+msgstr ""
+
+msgid "Start new machines in fast forward"
+msgstr ""
+
+msgid "Only affects machines created from now on. Each machine can be changed in its settings, under Machine > Performance."
+msgstr ""
+
+msgid "Fast forward at &startup"
+msgstr ""
 
 msgid "Fast forward"
 msgstr "Avanti veloce"

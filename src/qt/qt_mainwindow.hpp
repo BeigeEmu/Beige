@@ -17,6 +17,7 @@
 
 class MediaMenu;
 class RendererStack;
+class QActionGroup;
 
 namespace Ui {
 class MainWindow;
@@ -116,6 +117,7 @@ private slots:
     void on_actionFullScreen_int43_triggered();
     void on_actionFullScreen_center_triggered();
     void on_actionFullScreen_center43_triggered();
+    void on_actionFullScreen_int43_vert_triggered();
     void on_actionFullScreen_keepRatio_triggered();
     void on_actionFullScreen_43_triggered();
     void on_actionFullScreen_stretch_triggered();
@@ -140,6 +142,7 @@ private slots:
     void on_actionPreferences_triggered();
     void on_actionRenderer_options_triggered();
     void on_actionFast_forward_triggered();
+    void on_actionFast_forward_on_start_triggered();
 
     void refreshMediaMenu();
     void showMessage_(int flags, const QString &header, const QString &message, bool richText, std::atomic_bool *done = nullptr);
@@ -187,8 +190,11 @@ private:
     class IOBoardControls         *ioBoard     = nullptr; /* Beige */
     class UsbManager              *usbManager  = nullptr; /* Beige */
     class PcCardMenu              *pcCardMenu  = nullptr; /* Beige */
+    QActionGroup                  *midiOutGroup = nullptr;
 
     bool hasKanaLock();
+    void refreshMidiOutMenu();
+    void switchMidiOut(int device, int port = -1);
     void updateShortcuts();
     void updatePowerOffAction();
     void refreshDisplayRatioActions();

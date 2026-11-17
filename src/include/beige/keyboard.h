@@ -19,11 +19,14 @@
 #ifndef EMU_KEYBOARD_H
 #define EMU_KEYBOARD_H
 
-#define FLAG_AT        0x00  /* dev is AT     */
-#define FLAG_AX        0x08  /* dev is AX     */
-#define FLAG_PS2_KBD   0x10  /* dev is PS/2   */
-#define FLAG_PS55_KBD  0x20  /* dev is PS/55  */
-#define FLAG_TYPE_MASK 0x07  /* mask for type */
+#include <stdint.h>
+
+#define FLAG_AT        0x00  /* dev is AT         */
+#define FLAG_AX        0x08  /* dev is AX         */
+#define FLAG_PS2_KBD   0x10  /* dev is PS/2       */
+#define FLAG_PS55_KBD  0x20  /* dev is PS/55      */
+#define FLAG_LK250_KBD 0x40  /* dev is DEC LK250  */
+#define FLAG_TYPE_MASK 0x07  /* mask for kbd type */
 
 enum {
     KBD_83_KEY = 0,
@@ -60,6 +63,15 @@ enum {
     KEYBOARD_TYPE_PS55,
     KEYBOARD_TYPE_USB      /* Beige: on the USB controller, nothing on the keyboard controller */
 };
+
+/* Open-collector keyboard clock/data lines shared by the firmware KBC and the
+   keyboard device. A line is high only when neither side pulls it low. */
+typedef struct {
+    uint8_t kbc_clk;
+    uint8_t kbc_data;
+    uint8_t kbd_clk;
+    uint8_t kbd_data;
+} kbc_upi42_bus_t;
 
 /* Used by the AT / PS/2 keyboard controller, common device, keyboard, and mouse. */
 typedef struct kbc_at_port_t {
@@ -156,6 +168,9 @@ typedef struct scancode {
 #define KBC_FLAG_IS_GREEN  0x20000000
 #define KBC_FLAG_IS_TYPE2  0x10000000
 
+/* UPI-42 keyboard controller firmware image, relative to the ROM path. */
+#define KBC_UPI42_ROM_IBM_1983 "roms/kbc/ibm/1503033.bin"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -186,6 +201,7 @@ extern int     mouse_cmd_queue_end;
 extern int     mouse_scan;
 
 extern kbc_at_port_t     *kbc_at_ports[2];
+extern kbc_upi42_bus_t   *kbc_at_upi42_bus;
 
 #ifdef EMU_DEVICE_H
 extern const device_t kbc_pc_device;
@@ -206,6 +222,8 @@ extern const device_t kbc_xt_jukost_device;
 extern const device_t kbc_xtclone_device;
 
 extern const device_t kbc_at_device;
+extern const device_t kbc_at_upi42_device;
+extern int            kbc_at_upi42_available(const char *rom_path);
 extern const device_t kbc_at_vectra_device;
 extern const device_t kbc_ps2_m25_device;
 extern const device_t kbc_tvis_device;

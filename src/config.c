@@ -192,6 +192,8 @@ load_global_emulator(void)
     p = ini_section_get_string(cat, "status_icon_order", "");
     snprintf(status_icon_order, sizeof(status_icon_order), "%s", p);
 
+    fast_forward_new_machines = !!ini_section_get_int(cat, "fast_forward_new_machines", 0);
+
     p = ini_section_get_string(cat, "vmm_path", NULL);
     if (p != NULL) {
         /* Convert relative paths to absolute in portable mode */
@@ -449,6 +451,7 @@ load_general(void)
     }
 
     force_constant_mouse = ini_section_get_int(cat, "force_constant_mouse", 0);
+    fast_forward_on_start = !!ini_section_get_int(cat, "fast_forward_on_start", 0);
     fdd_sounds_enabled = ini_section_get_int(cat, "fdd_sounds_enabled", 1);
 
     p = ini_section_get_string(cat, "uuid", NULL);
@@ -1332,6 +1335,9 @@ load_network(void)
             nc->slirp_net[0] = '\0';
         }
 
+        sprintf(temp, "net_%02i_slirp_8023_rx", c + 1);
+        nc->slirp_8023_rx = (nc->net_type == NET_TYPE_SLIRP) && ini_section_get_int(cat, temp, 0);
+
         sprintf(temp, "net_%02i_secret", c + 1);
         p = ini_section_get_string(cat, temp, NULL);
         strncpy(nc->secret, p ? p : "", sizeof(nc->secret) - 1);
@@ -1607,7 +1613,7 @@ load_storage_controllers(void)
             }
             scsi_card_current[c] = config_known(scsi_card_get_from_internal_name(p), STRING_UNSUPPORTED_SCSI, p);
         } else
-            scsi_card_current[c] = 0;
+            scsi_card_current[c] = SCSI_CARD_NONE;
     }
 
     p = ini_section_get_string(cat, "fdc", NULL);
@@ -3210,6 +3216,7 @@ config_load(void)
         machine              = machine_get_machine_from_internal_name("ibmpc");
         dpi_scale            = 1;
         force_constant_mouse = 0;
+        fast_forward_on_start = fast_forward_new_machines;
 
         cpu_override_interpreter = 0;
         cpu_debug_regs_486       = 0;
@@ -3432,6 +3439,11 @@ save_global_emulator(void)
         ini_section_set_string(cat, "status_icon_order", status_icon_order);
     else
         ini_section_delete_var(cat, "status_icon_order");
+
+    if (fast_forward_new_machines)
+        ini_section_set_int(cat, "fast_forward_new_machines", fast_forward_new_machines);
+    else
+        ini_section_delete_var(cat, "fast_forward_new_machines");
 
     if (vmm_disabled != 1)
         ini_section_set_int(cat, "vmm_disabled", vmm_disabled);
@@ -3708,6 +3720,11 @@ save_general(void)
         ini_section_set_int(cat, "force_constant_mouse", force_constant_mouse);
     else
         ini_section_delete_var(cat, "force_constant_mouse");
+
+    if (fast_forward_on_start)
+        ini_section_set_int(cat, "fast_forward_on_start", fast_forward_on_start);
+    else
+        ini_section_delete_var(cat, "fast_forward_on_start");
 
     if (fdd_sounds_enabled == 1)
         ini_section_delete_var(cat, "fdd_sounds_enabled");
@@ -4229,6 +4246,12 @@ save_network(void)
             ini_section_delete_var(cat, temp);
         }
 
+        sprintf(temp, "net_%02i_slirp_8023_rx", c + 1);
+        if (nc->net_type == NET_TYPE_SLIRP && nc->slirp_8023_rx)
+            ini_section_set_int(cat, temp, 1);
+        else
+            ini_section_delete_var(cat, temp);
+
         sprintf(temp, "net_%02i_secret", c + 1);
         if (nc->secret[0] == '\0')
             ini_section_delete_var(cat, temp);
@@ -4409,7 +4432,8 @@ save_storage_controllers(void)
     for (c = 0; c < SCSI_CARD_MAX; c++) {
         sprintf(temp, "scsicard_%d", c + 1);
 
-        if (scsi_card_current[c] == 0)
+        if ((scsi_card_current[c] == SCSI_CARD_NONE) ||
+            ((c > 0) && (scsi_card_current[c] == SCSI_CARD_INTERNAL)))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_string(cat, temp,

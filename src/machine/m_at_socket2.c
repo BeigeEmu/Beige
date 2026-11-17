@@ -49,6 +49,7 @@
 #include <beige/machine.h>
 #include <beige/plat_unused.h>
 #include <beige/sound.h>
+#include <beige/scsi.h>
 
 /* ACC 2168 */
 static const device_config_t pb410a_config[] = {
@@ -237,7 +238,8 @@ machine_at_pci400ca_init(const machine_t *model)
     device_add(&intel_flash_bxt_ami_device);
 
     device_add(&i420tx_device);
-    device_add(machine_get_scsi_device(machine));
+    if ((scsi_card_current[0] == SCSI_CARD_INTERNAL) && machine_get_scsi_device(machine))
+        device_add(machine_get_scsi_device(machine));
 
     if (fdc_current[0] == FDC_INTERNAL)
         device_add(&fdc_at_device);

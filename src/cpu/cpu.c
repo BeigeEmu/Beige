@@ -90,11 +90,15 @@ enum {
 #define CPUID_3DNOWE (1UL << 30UL) /* Extended 3DNow! instructions */
 #define CPUID_3DNOW  (1UL << 31UL) /* 3DNow! instructions */
 
-/* APIC CPUID visibility is gated by both the CPU model and board policy. */
+/* APIC CPUID visibility is gated by both the CPU model and board policy, and
+   by IA32_APIC_BASE[11]: with the local APIC globally disabled the processor
+   is one without an on-chip APIC, and the CPUID flag reads 0 (Intel SDM vol.
+   3A, 10.4.3). Windows XP's PIC HALs clear that bit on a P6, and its
+   processr.sys takes the CPUID flag with the bit clear as a failure. */
 static uint32_t
 cpu_cpuid_apic_probe_flags(uint32_t edx)
 {
-    if (cpu_apic_feature_enabled())
+    if (cpu_apic_feature_enabled() && cpu_lapic_base_enabled_index(cpu_lapic_index_source()))
         edx |= CPUID_APIC;
 
     return edx;
@@ -253,6 +257,7 @@ int isa_cycles;
 int cpu_inited;
 
 int cpu_rom_prefetch_cycles;
+int cpu_mca_bus;
 int cpu_waitstates;
 int io_waitstates; /* Extra cycles added to IN/OUT instruction timing (x86_ops_io.h) -
                        cpu_waitstates only ever throttles memory bus cycles; this covers
@@ -957,6 +962,11 @@ cpu_set(void)
         cpu_rom_prefetch_cycles = (int) (6.0 * ((double) cpu_s->rspeed / (double) cpu_isa_speed));
     else
         cpu_rom_prefetch_cycles = (int) (8.0 * ((double) cpu_s->rspeed / (double) cpu_isa_speed));
+
+    /* MCA PS/2 boards copy the BIOS ROM to RAM after POST and disable the
+       ROM (PS/2 Model 70 Technical Reference, May 1988, p. 39 of the PDF),
+       so prefetch_run() does not stretch their ROM fetches. */
+    cpu_mca_bus = !!machine_has_bus(machine, MACHINE_BUS_MCA | MACHINE_BUS_MCA32);
 
     io_delay_multi = 0;
     if ((machines[machine].init == machine_xt_ibm5550_init) ||

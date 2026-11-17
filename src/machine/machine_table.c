@@ -2678,7 +2678,7 @@ const machine_t machines[] = {
         .aliases                  = { "" }
     },
     {
-        .name              = "[V20] PC-XT",
+        .name              = "[V20] Peter Kohlmann PC-XT",
         .internal_name     = "v20xt",
         .type              = MACHINE_TYPE_8088,
         .chipset           = MACHINE_CHIPSET_DISCRETE,
@@ -3895,12 +3895,13 @@ const machine_t machines[] = {
         .nvrmask                  = 63,
         .jumpered_ecp_dma         = 0,
         .default_jumpered_ecp_dma = -1,
-        .kbc_device               = &kbc_at_device,
-        .kbc_params               = 0x00000000,
+        .kbc_device               = &kbc_at_upi42_device,
+        .kbc_fwvers               = KBC_UPI42_ROM_IBM_1983,
         .nvr_device               = &nvr_at_device,
         .nvr_params               = NVR_AT,
         .sio_device               = NULL,
         .sio_params               = 0x00000000,
+        .kbc_params               = 0x00000000,
         .kbc_p1                   = 0x000004f0,
         .gpio                     = 0xffffffff,
         .gpio_acpi                = 0xffffffff,
@@ -5261,7 +5262,7 @@ const machine_t machines[] = {
         .vid_device               = NULL,
         .snd_device               = NULL,
         .net_device               = NULL,
-        .aliases                  = { "TriGem TG-286M", "" }
+        .aliases                  = { "TriGem TG286M", "" }
     },
     /* 286 Multistation (non-AT) machine */
     {
@@ -5899,7 +5900,7 @@ const machine_t machines[] = {
     },
     /* Has IBM AT KBC firmware. */
     {
-        .name              = "[SCAT] Samsung Deskmaster 286/12",
+        .name              = "[SCAT] Samsung DeskMaster 286/12",
         .internal_name     = "deskmaster286",
         .type              = MACHINE_TYPE_286,
         .chipset           = MACHINE_CHIPSET_SCAT,
@@ -5919,7 +5920,7 @@ const machine_t machines[] = {
             .max_multi   = 0
         },
         .bus_flags = MACHINE_PS2,
-        .flags     = MACHINE_IDE, /* Machine has internal video: C&T VGA 411 (not yet implemented) */
+        .flags     = MACHINE_IDE, /* Machine has internal video: C&T 82C451 (onboard variant not yet emulated) */
         .ram       = {
             .min  = 512, /* crashes and bootloops during POST with less */
             .max  = 8192,
@@ -5968,7 +5969,7 @@ const machine_t machines[] = {
             .max_multi   = 0
         },
         .bus_flags = MACHINE_AT | MACHINE_BUS_PS2,
-        .flags     = MACHINE_IDE, /* Machine has internal video: C&T VGA 411 (not yet implemented) */
+        .flags     = MACHINE_IDE, /* Machine has internal video: C&T 82C451 (onboard variant not yet emulated) */
         .ram       = {
             .min  = 512, /* crashes and bootloops during POST with less */
             .max  = 8192,
@@ -8135,7 +8136,7 @@ const machine_t machines[] = {
        second/slave 8259 PIC exists on this hardware - it's a genuine XT platform underneath,
        just with a 386-class CPU bolted on via a daughtercard. */
     {
-        .name              = "[386DX] IBM XT (Inboard 386/PC)",
+        .name              = "[ISA] IBM XT (Inboard 386/PC)",
         .internal_name     = "ibmxt_inboard386",
         .type              = MACHINE_TYPE_386DX,
         .chipset           = MACHINE_CHIPSET_DISCRETE,
@@ -12472,7 +12473,7 @@ const machine_t machines[] = {
     },
     /* TriGem AMIBIOS Pre-Color with TriGem AMI 'Z' keyboard controller */
     {
-        .name              = "[SiS 471] TriGem 486G",
+        .name              = "[SiS 471] TriGem Olympia-K",
         .internal_name     = "tg486g",
         .type              = MACHINE_TYPE_SOCKET3,
         .chipset           = MACHINE_CHIPSET_SIS_471,
@@ -12518,9 +12519,9 @@ const machine_t machines[] = {
         .vid_device               = &paradise_wd90c33_onboard_device,
         .snd_device               = NULL,
         .net_device               = NULL,
-        .aliases                  = { "TriGem Olympia-K", "" }
+        .aliases                  = { "TriGem TG486G", "TriGem TG486GM", "" }
     },
-    /* Has MR BIOS V307UT KBC firmware, which, bizarrely enough, is actually  a genuine AMI 'H'. */
+    /* Has MR BIOS V307UT KBC firmware, which, bizarrely enough, is actually a genuine AMI 'H'. */
     {
         .name              = "[SiS 471] Unknown VL-BUS 471 REV. A1",
         .internal_name     = "px471",
@@ -12670,7 +12671,7 @@ const machine_t machines[] = {
     },
     /* TriGem machine with M1429G and PhoenixBIOS */
     {
-        .name              = "[ALi M1429G] TriGem 486GP",
+        .name              = "[ALi M1429G] TriGem Talent",
         .internal_name     = "tg486gp",
         .type              = MACHINE_TYPE_SOCKET3_PCI,
         .chipset           = MACHINE_CHIPSET_ALI_M1429G,
@@ -12714,7 +12715,7 @@ const machine_t machines[] = {
         .vid_device               = NULL,
         .snd_device               = NULL,
         .net_device               = NULL,
-        .aliases                  = { "TriGem Talent", "" }
+        .aliases                  = { "TriGem TG486GP", "TriGem TG486HQ", "" }
     },
     /* This has an AMIKey-2, which is an updated version of type 'H'. */
     {
@@ -13896,7 +13897,7 @@ const machine_t machines[] = {
     /* Revision 1 has a Lance LT38C41L, revision 2 has a Holtek HT6542B.
        Another variant with a Bestkey KBC might exist as well. */
     {
-        .name              = "[SiS 496] Rise Computer R418",
+        .name              = "[SiS 496] Rise R418",
         .internal_name     = "r418",
         .type              = MACHINE_TYPE_SOCKET3_PCI,
         .chipset           = MACHINE_CHIPSET_SIS_496,
@@ -14281,7 +14282,7 @@ const machine_t machines[] = {
         .vid_device               = &tgui9440_onboard_pci_device,
         .snd_device               = NULL,
         .net_device               = NULL,
-        .aliases                  = { "Epson ActionPC 5500", "Epson Endeavor II", "TriGem SanJose" "TriGem TG486AP", "" }
+        .aliases                  = { "Epson ActionPC 5500", "Epson Endeavor II", "TriGem SanJose", "TriGem TG486AP", "" }
     },
     /* This has the UMC 88xx on-chip KBC. All the copies of the BIOS string I can find, end in
        in -H, so the UMC on-chip KBC likely emulates the AMI 'H' KBC firmware. */
@@ -14601,7 +14602,7 @@ const machine_t machines[] = {
             .max_multi   = 1.0
         },
         .bus_flags = MACHINE_PS2_PCI,
-        .flags     = MACHINE_IDE_DUAL, /* Machine has internal video: either ST STPC Atlas (not yet implemented) or CHIPS & Technologies B69000 */
+        .flags     = MACHINE_IDE_DUAL, /* Machine has internal video: either ST STPC Atlas (not yet implemented) or C&T B69000 */
         .ram       = {
             .min  = 8192,
             .max  = 131072,
@@ -23322,7 +23323,7 @@ const machine_t machines[] = {
         .gpio_acpi_handler = NULL,
         .cpu               = {
             .package     = CPU_PKG_SOCKET5_7,
-            .block       = CPU_BLOCK(CPU_Cx6x86MX), /* Sadly it likely abuses cache if using Cyrix 6x86MX and MII CPUs (the latter being what most Socket 7 eMachines PCs used), so they are blocked. */
+            .block       = CPU_BLOCK_NONE,
             .min_bus     = 66666667,
             .max_bus     = 124242424,
             .min_voltage = 2000,
@@ -24893,7 +24894,7 @@ const machine_t machines[] = {
         .device                   = &in440ex_device,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
-        .vid_device               = &mach64ragepro_onboard_device, /* Beige */
+        .vid_device               = &mach64ragepro_gd_onboard_device,
         .snd_device               = &ess_solo1_onboard_device,
         .net_device               = NULL,
         .aliases                  = { "Gobi Internet PC", "Toshiba Equium 3000M", "Sony Kokomo", "Sony Vaio PCV-E2xx", "" }
@@ -25115,10 +25116,10 @@ const machine_t machines[] = {
             .package     = CPU_PKG_SLOT1,
             .block       = CPU_BLOCK(CPU_CYRIX3S),
             .min_bus     = 66666667,
-            .max_bus     = 83333333,
-            .min_voltage = 2050,
-            .max_voltage = 3100,
-            .min_multi   = 3.5,
+            .max_bus     = 66666667,
+            .min_voltage = 1800,
+            .max_voltage = 3500,
+            .min_multi   = 1.5,
             .max_multi   = 5.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
@@ -25370,7 +25371,11 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
+#ifdef USE_AIC7890
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_NIC | MACHINE_USB | MACHINE_SCSI, /* Machine has internal SCSI: Adaptec AIC-7890AB */
+#else
         .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_NIC | MACHINE_USB, /* Machine has internal SCSI: Adaptec AIC-7890AB (not yet implemented) */
+#endif
         .ram       = {
             .min  = 8192,
             .max  = 1048576,
@@ -25394,6 +25399,9 @@ const machine_t machines[] = {
         .vid_device               = NULL,
         .snd_device               = NULL,
         .net_device               = &i82558b_onboard_device,
+#ifdef USE_AIC7890
+        .scsi_device              = &aic7890_pci_device,
+#endif
         .aliases                  = { "" }
     },
     /* Dual Slot 1. Has a Winbond W83977 Super I/O chip with on-chip KBC with AMIKey-2 KBC
@@ -26453,7 +26461,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
-        .flags     = MACHINE_AGP_INTERNAL | MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_GAMEPORT | MACHINE_SOUND | MACHINE_USB | MACHINE_VIDEO, /* Machine has internal modem: PCTel PCT789T */
+        .flags     = MACHINE_AGP_INTERNAL | MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_GAMEPORT | MACHINE_SOUND | MACHINE_USB | MACHINE_VIDEO, /* Machine has internal modem: PCTel PCT789T (not yet emulated) */
         .ram       = {
             .min  = 8192,
             .max  = 1572864,
@@ -27064,7 +27072,11 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
+#ifdef USE_AIC7890
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB | MACHINE_SCSI, /* Machine has internal Adaptec SCSI */
+#else
         .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB, /* Machine has internal Adaptec SCSI */
+#endif
         .ram       = {
             .min  = 16384,
             .max  = 2097152,
@@ -27088,6 +27100,9 @@ const machine_t machines[] = {
         .vid_device               = NULL,
         .snd_device               = NULL,
         .net_device               = NULL,
+#ifdef USE_AIC7890
+        .scsi_device              = &aic7890_pci_device,
+#endif
         .aliases                  = { "" }
     },
     /* Dual Slot 1. As the P6DBE, with a 440GX and an Adaptec AIC-7890 (not yet
@@ -27143,7 +27158,7 @@ const machine_t machines[] = {
     /* Has a Winbond W83977TF Super I/O chip with on-chip KBC with AMIKey-2 KBC
        firmware. */
     {
-        .name              = "[i440GX] Supermicro S2DGE",
+        .name              = "[i440GX] Supermicro S2DGU/DGE",
         .internal_name     = "s2dge",
         .type              = MACHINE_TYPE_SLOT2,
         .chipset           = MACHINE_CHIPSET_INTEL_440GX,
@@ -27163,7 +27178,11 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
+#ifdef USE_AIC7890
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB | MACHINE_APIC | MACHINE_DUAL | MACHINE_SCSI,
+#else
         .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB | MACHINE_APIC | MACHINE_DUAL,
+#endif
         .ram       = {
             .min  = 16384,
             .max  = 2097152,
@@ -27187,7 +27206,10 @@ const machine_t machines[] = {
         .vid_device               = NULL,
         .snd_device               = NULL,
         .net_device               = NULL,
-        .aliases                  = { "" }
+#ifdef USE_AIC7890
+        .scsi_device              = &aic7890_pci_device,
+#endif
+        .aliases                  = { "Supermicro S2DGE", "Supermicro S2DGU", "" }
     },
 
     /* PGA370 machines */
@@ -27980,7 +28002,7 @@ const machine_t machines[] = {
         .flags     = MACHINE_AGP_INTERNAL | MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_SOUND | MACHINE_VIDEO | MACHINE_USB,
         .ram       = {
             .min  = 8192,
-            .max  = 1048576, /* BIOS does not recognize more than this amount */
+            .max  = 1048576,
             .step = 8192
         },
         .nvrmask                  = 255,
@@ -28274,7 +28296,7 @@ const machine_t machines[] = {
             .min_multi   = 1.5,
             .max_multi   = 8.0
         },
-        .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB, /* Has Asus-proprietary LAN/SCSI slot */
+        .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB, /* Machine has proprietary ASUS LAN/SCSI slot */
         .flags     = MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_ACPI | MACHINE_GAMEPORT | MACHINE_USB,
         .ram       = {
             .min  = 16384,

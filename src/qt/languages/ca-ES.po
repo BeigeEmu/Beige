@@ -156,6 +156,9 @@ msgstr ""
 msgid "4:3 Cen&ter"
 msgstr ""
 
+msgid "4:3 Integer scale (&vertical)"
+msgstr ""
+
 msgid "Inverted VGA monitor"
 msgstr "Monitor VGA invertit"
 
@@ -242,6 +245,30 @@ msgstr "&Preferències…"
 
 msgid "Sound &gain…"
 msgstr "&Guany de so…"
+
+msgid "M&IDI output device"
+msgstr ""
+
+msgid "Restart &device"
+msgstr ""
+
+msgid "Send MIDI &command"
+msgstr ""
+
+msgid "&GM System On"
+msgstr ""
+
+msgid "G&S Reset"
+msgstr ""
+
+msgid "&XG System On"
+msgstr ""
+
+msgid "&MT-32 Reset"
+msgstr ""
+
+msgid "All &notes off"
+msgstr ""
 
 msgid "Begin trace"
 msgstr "Inicia el rastreig"
@@ -3393,6 +3420,18 @@ msgstr "&Permetre recompilació"
 
 msgid "&Fast forward"
 msgstr "&Avançar ràpidament"
+
+msgid "Fast forward at startup"
+msgstr "Avançar ràpidament en engegar"
+
+msgid "Start new machines in fast forward"
+msgstr "Engega les màquines noves en avançament ràpid"
+
+msgid "Only affects machines created from now on. Each machine can be changed in its settings, under Machine > Performance."
+msgstr "Només afecta les màquines creades a partir d'ara. Cada màquina es pot canviar a la seva configuració, a Màquina > Rendiment."
+
+msgid "Fast forward at &startup"
+msgstr "Avançar ràpidament en en&gegar"
 
 msgid "Fast forward"
 msgstr "Avançar ràpidament"

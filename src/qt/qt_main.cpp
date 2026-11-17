@@ -976,6 +976,9 @@ main(int argc, char *argv[])
 #endif
             plat_pause(0);
 
+        if (fast_forward_on_start)
+            fast_forward = 1; /* Beige: no runctl; the pacing loop reads fast_forward */
+
         cpu_thread_running = true;
         main_thread        = new std::thread(main_thread_fn);
     });

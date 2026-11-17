@@ -1400,6 +1400,14 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
 
         case 0x200:
             gus->latch_enable = val;
+            /* Line out disable bit also mutes CD audio */
+            if (gus->type == GUS_MAX || gus->type == GUS_INTERWAVE || gus->daughter) {
+                if (val & 0x02) {
+                    gus->ad1848.cd_vol_l = 0;
+                    gus->ad1848.cd_vol_r = 0;
+                } else
+                    ad1848_update_cd_vol(&gus->ad1848);
+            }
             break;
 
         case 0x20b:
@@ -3110,6 +3118,7 @@ static void
 gus_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     gus_t *gus = (gus_t *) priv;
+    uint8_t gf1_mute = (gus->latch_enable & 0x02) ? 1 : 0;
 
     if (((gus->type == GUS_MAX) && (gus->max_ctrl)) || gus->type == GUS_INTERWAVE || gus->daughter)
         ad1848_update(&gus->ad1848);
@@ -3118,17 +3127,19 @@ gus_get_buffer(int32_t *buffer, uint16_t len, void *priv)
     for (uint16_t c = 0; c < len * 2; c += 2) {
         double temp_l = 0.0;
         double temp_r = 0.0;
-        if ((gus->type == GUS_CLASSIC_37) || (gus->type == GUS_MAX)) {
+        if ((gus->type == GUS_CLASSIC_37) || (gus->type == GUS_MAX) || gus->daughter) {
             temp_l = (double) gus->buffer[0][c >> 1];
             temp_r = (double) gus->buffer[1][c >> 1];
-            if (gus->type == GUS_MAX) {
-                if (gus->max_ctrl) {
+            if (gus->type == GUS_MAX || gus->daughter) {
+                if ((gus->max_ctrl || gus->daughter) && !gf1_mute) {
                     buffer[c]     += (int32_t) (gus->ad1848.buffer[c] / 2);
                     buffer[c + 1] += (int32_t) (gus->ad1848.buffer[c + 1] / 2);
                 }
                 ad1848_filter_channel(&gus->ad1848, AD1848_AUX1, &temp_l, &temp_r);
             } else
                 gus_ics2101_filter(&gus->ics2101, GUS_ICS2101_GF1_OUT, &temp_l, &temp_r);
+            if (gf1_mute)
+                temp_l = temp_r = 0;
             buffer[c]     += (int32_t) temp_l;
             buffer[c + 1] += (int32_t) temp_r;
         } else if (gus->type == GUS_INTERWAVE) {
@@ -3163,17 +3174,15 @@ gus_get_buffer(int32_t *buffer, uint16_t len, void *priv)
                 temp_l *= 2;
                 temp_r *= 2;
             }
+            /* Mixer Control bit 1 controls audio ouput for all sources on InterWave */
+            if (gf1_mute)
+                temp_l = temp_r = 0;
             buffer[c]     += (int32_t) temp_l;
             buffer[c + 1] += (int32_t) temp_r;
-        } else {
+        } else if (!gf1_mute) {
             buffer[c]     += (int32_t) gus->buffer[0][c >> 1];
             buffer[c + 1] += (int32_t) gus->buffer[1][c >> 1];
         }
-    }
-
-    if (gus->daughter) {
-        for (uint16_t c = 0; c < len * 2; c++)
-            buffer[c] += gus->ad1848.buffer[c] / 2;
     }
 
     if (((gus->type == GUS_MAX) && (gus->max_ctrl)) || gus->type == GUS_INTERWAVE || gus->daughter)
@@ -3186,6 +3195,7 @@ static void
 gus_extreme_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     gus_t *gus = (gus_t *) priv;
+    uint8_t gf1_mute = (gus->latch_enable & 0x02) ? 1 : 0;
 
     gus_update(gus);
 
@@ -3196,6 +3206,8 @@ gus_extreme_get_buffer(int32_t *buffer, uint16_t len, void *priv)
         temp_r = (double) gus->buffer[1][c >> 1] * gus->ess->mixer_ess.auxb_r;
         temp_l *= gus->ess->mixer_ess.master_l;
         temp_r *= gus->ess->mixer_ess.master_r;
+        if (gf1_mute)
+            temp_l = temp_r = 0;
         buffer[c]     += (int32_t) temp_l;
         buffer[c + 1] += (int32_t) temp_r;
     }
@@ -3207,10 +3219,14 @@ void
 gus_filter_cd_audio(int channel, double *buffer, void *priv)
 {
     const gus_t *gus = (gus_t *) priv;
-    /* FIXME: No channel remapping possible with the current architecture */
-    if (gus->ics2101.channels[GUS_ICS2101_CD_IN].ctrl[channel] && gus->ics2101.channels[GUS_ICS2101_MASTER].ctrl[channel])
-        *buffer *= gus->ics2101.channels[GUS_ICS2101_CD_IN].level[channel] * gus->ics2101.channels[GUS_ICS2101_MASTER].level[channel];
-    else
+    if (gus->type == GUS_CLASSIC_37) {
+        /* FIXME: No channel remapping possible with the current architecture */
+        if (gus->ics2101.channels[GUS_ICS2101_CD_IN].ctrl[channel] && gus->ics2101.channels[GUS_ICS2101_MASTER].ctrl[channel])
+            *buffer *= gus->ics2101.channels[GUS_ICS2101_CD_IN].level[channel] * gus->ics2101.channels[GUS_ICS2101_MASTER].level[channel];
+        else
+            *buffer *= 0.0;
+    }
+    if (gus->latch_enable & 0x02)
         *buffer *= 0.0;
 }
 
@@ -3748,8 +3764,9 @@ gus_init(UNUSED(const device_t *info))
             ics2101_att[i] = pow(10.0, gain / 20.0);
         }
 
-        sound_set_cd_audio_filter(gus_filter_cd_audio, gus);
     }
+    if (gus->type <= GUS_CLASSIC_37 && !device_get_config_int("daughter"))
+        sound_set_cd_audio_filter(gus_filter_cd_audio, gus);
 
     if (gus->type == GUS_MAX) {
         ad1848_init(&gus->ad1848, AD1848_TYPE_CS4231);
@@ -3770,9 +3787,8 @@ gus_init(UNUSED(const device_t *info))
         ad1848_setirq(&gus->ad1848, device_get_config_int("codec_irq"));
         ad1848_setdma(&gus->ad1848, device_get_config_int("codec_dma"));
         ad1848_setdma2(&gus->ad1848, 4);
-        /* The CD audio stays with the base board (the CS4231's init took it over). */
-        if (gus->type == GUS_CLASSIC_37)
-            sound_set_cd_audio_filter(gus_filter_cd_audio, gus);
+        /* The daughterboard has its own CD audio connector that routes through the CS4231 */
+        ad1848_set_cd_audio_channel(&gus->ad1848, AD1848_AUX2);
         io_sethandler(codec_base, 4,
                       ad1848_read, NULL, NULL, ad1848_write, NULL, NULL, &gus->ad1848);
     }
@@ -4255,7 +4271,7 @@ gus_speed_changed(void *priv)
         .description    = "Daughter card IRQ",                               \
         .type           = CONFIG_SELECTION,                                  \
         .default_string = NULL,                                              \
-        .default_int    = 7,                                                 \
+        .default_int    = 5,                                                 \
         .file_filter    = NULL,                                              \
         .spinner        = { 0 },                                             \
         .selection      = {                                                  \

@@ -8,8 +8,10 @@
  * or may be eliminated entirely.
  *
  * Every static __inline function whose address is passed to uop_CALL_FUNC*
- * MUST have an noinline wrapper here.  The wrapper is what the JIT calls at
+ * MUST have an noinline wrapper.  The wrapper is what the JIT calls at
  * runtime — the real inline body is still available for normal C call sites.
+ * The wrappers are defined once, in codegen_ops_helpers.c, so a call uop can
+ * be recognized by its address.
  *
  * Include this header in each codegen_ops_*.c that needs one of the wrappers.
  * The including .c file MUST already include x86_flags.h before this header.
@@ -22,6 +24,7 @@
    blocks then call the copy's (cpu_fx.c), and it reaches cpu_state without
    the per-thread pointer. */
 extern void jit_flags_rebuild(void);
+extern void jit_flags_rebuild_v(void);
 extern void jit_flags_rebuild_c(void);
 extern void jit_flags_rebuild_zpna(void);
 extern int  jit_CF_SET(void);
@@ -29,6 +32,13 @@ extern int  jit_NF_SET(void);
 extern int  jit_PF_SET(void);
 extern int  jit_VF_SET(void);
 extern int  jit_ZF_SET(void);
+
+/*jit_flags_rebuild_zpna() in place, for each flags op it may run after*/
+extern void (*const jit_flags_rebuild_zpna_op[FLAGS_SHRD32 + 1])(void);
+int codegen_flags_is_rebuild_zpna(const void *p);
+/*jit_flags_rebuild_c() in place, for each flags op it may run after*/
+extern void (*const jit_flags_rebuild_c_op[FLAGS_SHRD32 + 1])(void);
+int codegen_flags_is_rebuild_c(const void *p);
 
 /*flags_rebuild() and flags_rebuild_zpna() write only flags and flags_op, which they leave at
   FLAGS_UNKNOWN. On arm64 and x86-64 they are called with the cached registers written back but

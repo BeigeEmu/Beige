@@ -1094,7 +1094,7 @@ MachineStatus::refresh(QStatusBar *sbar)
         else if (QString(drv->image_path).left(5) == "wp://")
             d->fdd[i].setWriteProtected(true);
         else
-            d->fdd[i].setWriteProtected(drv->read_only);
+            d->fdd[i].setWriteProtected(drv->writeprot);
         d->fdd[i].setActive(false);
         d->fdd[i].setWriteActive(false);
         d->fdd[i].refresh();
@@ -1398,7 +1398,6 @@ MachineStatus::refresh(QStatusBar *sbar)
     d->dynarec->setPixmapIfChanged(!is_dynarec_active() ? d->pixmaps.dynarec.disabled : d->pixmaps.dynarec.normal);
     d->dynarec->setToolTip(is_dynarec_active() ? tr("Dynamic recompiler is active") :
                                                  tr("Dynamic recompiler is inactive"));
-    d->dynarec->setVisible(cpu_use_dynarec);
 
     connect(d->dynarec.get(), &ClickableLabel::clicked, this, [this](QPoint pos) {
         if (this->dynarecMenu)
@@ -1410,6 +1409,9 @@ MachineStatus::refresh(QStatusBar *sbar)
     for (const QString &key : iconOrder())
         for (QWidget *w : groups.value(key))
             sbar->addWidget(w);
+    /* Only after addWidget(): showing a widget that has no parent yet makes
+       it a top-level window, which flashes on screen until it is reparented. */
+    d->dynarec->setVisible(cpu_use_dynarec);
 
     d->text = std::make_unique<QLabel>();
     sbar->addWidget(d->text.get());
