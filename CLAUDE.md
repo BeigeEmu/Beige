@@ -56,6 +56,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (the I2C engine now serves the LT Pro and XL too); the LT Pro BIOS is upstream's full 64K image,
   `ragelt_agp_113-55702-100.bin`; Beige's on-board AGP IIC keeps 4757h, upstream's add-in AGP IIC is
   475Ah.
+  2026-11-17: from upstream after 86Box@ab43f4267 up to 6511eade0, the owner picked (interactive
+  picker) only direct commits and two direct merges -- no PRs: a72b372be, f93598b15, 52c4db6ca,
+  665429700, a2c9070a3, 7f43788a4, cf2aac958, de9dab890, 755bf2ccb, 39dd6575d, 6c7721451, 321f13580,
+  944b8cf2a, 99153ca75, c04d7d661, and the merges 5ffecfd74 (PR 8781, Vulkan staging image) and
+  b11ec48af (PRs 8792 PowerVR PCX dev options, 8794 the automation skill doc, renamed for Beige).
+  Adapted: 52c4db6ca's prefetch gate on Beige's single-read locals and `cpu_msr`; a2c9070a3's
+  `x86_int_external` is per processor (`cpu_state.pc_x86_int_external`); de9dab890 (ViRGE render
+  threads reverted) keeps Beige's LPB/video input and 8 bpp palettized 3D (now `tex_read`, the
+  thread count option gone); 99153ca75 on Beige's simpler optical menu. 321f13580/944b8cf2a needed
+  the `hdc_st506_at.c` part of fe0d54d42 (WD1003 rework from PR 8836), taken without its VAXmate
+  hook. Skipped as moot: 8e455b732 (Beige's modems have no "char API" device) and 3637427eb
+  (`reset_deferred*` are per processor here).
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
