@@ -1,13 +1,13 @@
 /*
- * 86Box    Folder-backed FAT12 floppy images.
+ * Beige    Folder-backed FAT12 floppy images.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  */
 #ifndef EMU_FLOPPY_FOLDER_H
 #define EMU_FLOPPY_FOLDER_H
 
 #include <stdint.h>
-#include <86box/disksizes.h>
+#include <beige/disksizes.h>
 
 #ifdef __cplusplus
 extern "C" {

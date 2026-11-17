@@ -1,7 +1,7 @@
 /*
- * 86Box    Folder-backed FAT12 floppy images.
+ * Beige    Folder-backed FAT12 floppy images.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  */
 
 #include <stdint.h>
@@ -9,11 +9,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <86box/86box.h>
-#include <86box/path.h>
-#include <86box/plat.h>
-#include <86box/plat_dir.h>
-#include <86box/fdd_folder.h>
+#include <beige/beige.h>
+#include <beige/path.h>
+#include <beige/plat.h>
+#include <beige/plat_dir.h>
+#include <beige/fdd_folder.h>
 
 #include "vendor/fatfs/ff.h"
 #include "vendor/fatfs/diskio.h"
