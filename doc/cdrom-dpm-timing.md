@@ -8,7 +8,7 @@ Represent DPM as a starting LBA, a nonzero sample interval in sectors, and cumul
 
 The rust-dos reference implementation reads the sample header 32 bytes into the embedded DPM block or 12 bytes into a `.bwa` sidecar. A valid same-stem sidecar takes precedence over the embedded measurements. Check the sample count against the available bytes, reject decreasing angles, and calculate the final sampled LBA with checked arithmetic. Missing or invalid measurements should leave the disc mountable.
 
-Let the image backend own the table and expose it through an optional callback in [`cdrom_ops_t`](../src/include/86box/cdrom.h). The drive should consume the same representation regardless of image format. Alcohol 120% images can supply it later through the same interface.
+Let the image backend own the table and expose it through an optional callback in [`cdrom_ops_t`](../src/include/beige/cdrom.h). The drive should consume the same representation regardless of image format. Alcohol 120% images can supply it later through the same interface.
 
 ## Drive model
 

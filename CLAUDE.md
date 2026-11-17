@@ -68,6 +68,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the `hdc_st506_at.c` part of fe0d54d42 (WD1003 rework from PR 8836), taken without its VAXmate
   hook. Skipped as moot: 8e455b732 (Beige's modems have no "char API" device) and 3637427eb
   (`reset_deferred*` are per processor here).
+  2026-11-17, round 2 (up to 86Box@3c0ab9155): 72 PRs picked; 63 taken whole, 8883 (recompiler) 25 of
+  31 commits, and 8938 plus 8924's ZIP reader (`miniz_reader.h`, `floppy/vendor/miniz`) as prerequisites;
+  not taken: 8831 (USB: upstream's stack, which Beige replaced), 8850 (Beige's PIT fix), 8819 (Beige's own
+  audio recording), 8892, 8931 (no MUNT), 8930 (Beige's Sound Canvas), 8961 (Beige's Elo). Adapted:
+  `MACH64_FLAG_GD` is bit 27 (Beige's RAGE2 holds 23); the 80186 PCB keeps Beige's DMA, upstream's timers
+  added; the floppy split's `fdd_ctrl_t` gained optional `get_format_n/get_format_write` for Beige's
+  FORMAT AND WRITE; 8875's startup fast forward and 8922's MIDI menu pause use Beige's `fast_forward` /
+  `plat_pause()` (no runctl); 8970 only the 802.3 framing (Beige's older SLiRP). 8883: the JIT flag
+  wrappers stay in `codegen_ops_jit_wrappers.c` (built twice; the new per-op tables outside CPU_FX),
+  `UOP_TYPE_COLD` is bit 23 (24 is Beige's `UOP_TYPE_SIDE_EFFECT`), `update_tsc_write()` on `cpu_tsc`;
+  left out: be58c4a89/fbf97c5d0 (arm64 link hop, loads), 7f92e9d66 (a global AGP aperture write table:
+  per-processor page tables here), f0ea2dd02/ea0524179/8a1b98ea6 (link-hop interrupt test, event pairs,
+  clock control in the per-processor `cpu_events`). Details: `Reports\Upstream sync 2026-11-17 round 2.md`.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 

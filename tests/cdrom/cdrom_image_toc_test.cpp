@@ -9,9 +9,9 @@
 #include <string>
 #include <vector>
 extern "C" {
-#include <86box/86box.h>
-#include <86box/cdrom.h>
-#include <86box/cdrom_image.h>
+#include <beige/beige.h>
+#include <beige/cdrom.h>
+#include <beige/cdrom_image.h>
 }
 
 namespace {
