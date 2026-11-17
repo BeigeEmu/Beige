@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          ATI Rage 128 Pro -- hardware-assisted I2C master: I2C_CNTL_0,
  *          I2C_CNTL_1 and I2C_DATA.
@@ -36,16 +36,16 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/i2c.h>
-#include <86box/mem.h>
-#include <86box/thread.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/i2c.h>
+#include <beige/mem.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_ati_rage128.h>
+#include <beige/vid_ati_rage128_regs.h>
 
 /* Push one byte into the buffer at the write pointer. The buffer is 16
    entries deep and both pointers advance by one per access and wrap. */

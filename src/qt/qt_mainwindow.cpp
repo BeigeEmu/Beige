@@ -248,6 +248,25 @@ processEventsOnlyWhenPausedOrModal()
 }
 #endif
 
+/* Beige: no runctl. The MIDI menu holds the emulation still the way the
+   Settings dialog does: plat_pause(1) returns once the emulation thread
+   has stopped, and the old pause state comes back after. UI thread only. */
+static int midi_sync_was_paused = 0;
+
+static void
+midi_sync_pause(void)
+{
+    midi_sync_was_paused = dopause;
+    plat_pause(1);
+}
+
+static void
+midi_sync_resume(void)
+{
+    plat_pause(midi_sync_was_paused);
+}
+
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
@@ -285,9 +304,9 @@ MainWindow::MainWindow(QWidget *parent)
     };
     for (const auto &[action, cmd] : midiCommands) {
         connect(action, &QAction::triggered, this, [cmd] {
-            runctl_pause_wait(RUN_PAUSE_SYNC);
+            midi_sync_pause();
             midi_out_send_command(cmd);
-            runctl_resume(RUN_PAUSE_SYNC);
+            midi_sync_resume();
         });
     }
     connect(ui->actionMIDI_restart_device, &QAction::triggered, this, [this] {
@@ -2728,7 +2747,7 @@ MainWindow::refreshMidiOutMenu()
     /* The emulation sends to an open System MIDI port from its own thread,
        through the RtMidi object that also lists the host's ports. */
     if (systemMidi)
-        runctl_pause_wait(RUN_PAUSE_SYNC);
+        midi_sync_pause();
 
     for (const auto &midi : Models::Devices(midi_out_device_getdevice, midi_out_device_get_internal_name,
                                             midi_out_device_available, 0)) {
@@ -2762,7 +2781,7 @@ MainWindow::refreshMidiOutMenu()
     }
 
     if (systemMidi)
-        runctl_resume(RUN_PAUSE_SYNC);
+        midi_sync_resume();
 
     /* As in the settings, a configured device that can't be used, for
        example with its plugin missing, shows as None. */
@@ -2786,14 +2805,14 @@ MainWindow::switchMidiOut(int device, int port)
     if (port >= 0)
         changed |= (port != config_get_int(SYSTEM_MIDI_NAME, "midi", 0));
 
-    runctl_pause_wait(RUN_PAUSE_SYNC);
+    midi_sync_pause();
     midi_output_device_current = device;
     if (port >= 0)
         config_set_int(SYSTEM_MIDI_NAME, "midi", port);
     midi_config_changed();
     if (changed)
         config_save();
-    runctl_resume(RUN_PAUSE_SYNC);
+    midi_sync_resume();
 
     if (changed)
         emitVmmSignal();

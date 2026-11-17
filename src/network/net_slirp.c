@@ -264,9 +264,9 @@ net_slirp_send_packet(const void *qp, size_t pkt_len, void *opaque)
     slirp_log("SLiRP: received %d-byte packet\n", pkt_len);
 
     memcpy(slirp->pkt.data, (uint8_t *) qp, pkt_len);
-    if (slirp->use_8023_rx)
-        pkt_len = net_slirp_encapsulate_frame(slirp->pkt.data, pkt_len);
-    slirp->pkt.len = pkt_len;
+    /* Beige: the frame's length changes with 802.3 framing; libslirp is
+       still told it took the whole packet. */
+    slirp->pkt.len = slirp->use_8023_rx ? (int) net_slirp_encapsulate_frame(slirp->pkt.data, pkt_len) : (int) pkt_len;
 
     if (!(net_cards_conf[slirp->card->card_num].link_state & NET_LINK_DOWN)) {
         if (slirp->during_tx || slirp->recv_on_tx) {
@@ -657,7 +657,7 @@ net_slirp_init(const netcard_t *card, const uint8_t *mac_addr, UNUSED(void *priv
     memcpy(slirp->mac_addr, mac_addr, sizeof(slirp->mac_addr));
     slirp->card = (netcard_t *) card;
     const char *nic_name = network_card_get_internal_name(net_cards_conf[card->card_num].device_num);
-    slirp->use_8023_rx = net_cards_conf[card->card_num].slirp_8023_rx && !card->internal_modem
+    slirp->use_8023_rx = net_cards_conf[card->card_num].slirp_8023_rx
                       && nic_name && strcmp(nic_name, "modem") && strcmp(nic_name, "plip");
 
 #ifndef _WIN32
