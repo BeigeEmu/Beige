@@ -39,6 +39,7 @@
 
 extern "C" {
 #include <beige/beige.h>
+#include <beige/fs_name.h>
 #include <beige/plat.h>
 #include "haiku_runctl.hpp"
 #include <beige/ui.h>
@@ -182,6 +183,9 @@ main(int argc, char *argv[])
     haiku_keyboard_restore_after_crash();
 
     setlocale(LC_NUMERIC, "C");
+
+    /* Beige: the DOS code pages for folder and archive media, as in the Qt and SDL UIs. */
+    fs_codepage_init();
 
     if (!pc_init(argc, argv))
         return 0;
