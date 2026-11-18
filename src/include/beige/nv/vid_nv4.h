@@ -500,6 +500,10 @@ typedef struct nv4_s {
     uint64_t   eng_px3d;  /* 3D pixels drawn by the current method */
     pc_timer_t eng_timer;
     pc_timer_t kick_timer; /* the pullers resumed after a register write */
+    /* TSC ticks per method, per byte and per 3D pixel, for the clocks in
+       eng_clk (nvclk, mclk, CPU) */
+    double     eng_k_base, eng_k_byte, eng_k_px;
+    double     eng_clk[3];
 
     /* PFB and PEXTDEV */
     uint32_t pfb_boot_0;
@@ -515,7 +519,13 @@ typedef struct nv4_s {
     uint32_t pcrtc_intr;
     uint32_t pcrtc_intr_en;
     uint32_t pcrtc_start;
+    int      pcrtc_start_vga; /* the VGA registers set the start, not PCRTC_START */
     uint32_t pcrtc_config;
+    /* 15/16 bpp scan-out through the palette as a gamma ramp: a table
+       per format, built for the palette in gamma_clut */
+    uint32_t gamma_table[2][65536]; /* [0] X1R5G5B5, [1] R5G6B5 */
+    uint32_t gamma_clut[256];
+    int      gamma_valid[2];
 
     /* PRAMDAC */
     uint32_t cursor_pos;
@@ -676,7 +686,7 @@ extern void     nv4_pcrtc_write(nv4_t *nv4, uint32_t addr, uint32_t val);
 extern void     nv4_recalctimings(svga_t *svga);
 extern void     nv4_hwcursor_draw(svga_t *svga, int displine);
 extern void     nv4_vblank_start(svga_t *svga);
-extern void     nv4_pcrtc_crtc_start_write(nv4_t *nv4, uint8_t idx, uint8_t val);
+extern void     nv4_pcrtc_crtc_start_write(nv4_t *nv4, uint8_t idx);
 
 /* subsystems/nv4_pramin.c */
 extern uint8_t  nv4_ramin_read8(nv4_t *nv4, uint32_t off);
@@ -768,5 +778,8 @@ extern void     nv4_pme_reset(nv4_t *nv4);
 extern uint32_t nv4_pme_read(nv4_t *nv4, uint32_t addr);
 extern void     nv4_pme_write(nv4_t *nv4, uint32_t addr, uint32_t val);
 extern uint32_t nv4_pme_pending(nv4_t *nv4);
+
+extern void nv4_3d_notify(nv4_t *nv4);
+extern int  nv4_3d_copy(nv4_t *nv4, uint32_t src, uint32_t dst, uint32_t spitch, uint32_t dpitch, uint32_t len, uint32_t rows);
 
 #endif /* VIDEO_NV4_H */

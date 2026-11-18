@@ -616,11 +616,17 @@ void nv3_pgraph_submit(uint32_t param, uint16_t method, uint8_t channel, uint8_t
     // we need to shift left by 4 to get the real address, something to do with the 16 byte unit of reversal 
     uint32_t real_ramin_base = context.ramin_offset << 4;
 
-    // readin our grobj
-    grobj.grobj_0 = nv3_ramin_read32(real_ramin_base, nv3);
-    grobj.grobj_1 = nv3_ramin_read32(real_ramin_base + 4, nv3);
-    grobj.grobj_2 = nv3_ramin_read32(real_ramin_base + 8, nv3);
-    grobj.grobj_3 = nv3_ramin_read32(real_ramin_base + 12, nv3);
+    /* read in our grobj: RAMIN reverses 16-byte units, so its four words lie together in VRAM
+       (nv3_ramin_read32's mapping, worked out once per method instead of per word) */
+    {
+        uint32_t        unit = real_ramin_base & (NV3_LFB_MAPPING_SIZE - 1) & (nv3->nvbase.svga.vram_max - 1);
+        const uint32_t *w    = (const uint32_t *) &nv3->nvbase.svga.vram[unit ^ (nv3->nvbase.svga.vram_max - 0x10)];
+
+        grobj.grobj_0 = w[0];
+        grobj.grobj_1 = w[1];
+        grobj.grobj_2 = w[2];
+        grobj.grobj_3 = w[3];
+    }
 
     /* The object's options (colour format, operation, buffers...) live in PGRAPH: a bind loads the
        grobj's word 0 into the subchannel's CTX_CACHE entry, and a change of subchannel (or a bind)
@@ -637,6 +643,11 @@ void nv3_pgraph_submit(uint32_t param, uint16_t method, uint8_t channel, uint8_t
             nv3->pgraph.context_switch = nv3->pgraph.context_cache[subchannel & 7];
     }
     grobj.grobj_0 = nv3->pgraph.context_switch;
+
+    /* Any method but one more pixel of the same image may change how pixels are drawn */
+    if ((class_id != nv3_pgraph_class11_image) || (method < NV3_IMAGE_COLOR_START) || (method > NV3_IMAGE_COLOR_END)
+        || (old_subchannel != (subchannel & 7)))
+        nv3_render_image_fast_reset();
 
     /* The DMA pointers (CTX_SWITCH_B/C, NOTIFY's instance) are PGRAPH registers. With DEBUG_1
        bit 16 set they are reloaded from the grobj (words 1 and 2) when a DMA-using object
@@ -665,9 +676,11 @@ void nv3_pgraph_submit(uint32_t param, uint16_t method, uint8_t channel, uint8_t
        need it, nor image in memory (0x1C: surface offset, pitch and format). The zeta point (0x18)
        waits itself, and so do the rectangle (0x07) and GDI (0x0C) classes: most of their methods
        only set state, their rectangles join the batch or wait only for 3D work on their rows
-       (nv3_render_fill), the GDI bitmaps wait. */
+       (nv3_render_fill), the GDI bitmaps wait. The blit (0x10) and image upload (0x11)
+       likewise wait for the affected surfaces when they draw. */
     if ((method > NV3_SET_NOTIFY) && (class_id > nv3_pgraph_class06_pattern) && (class_id != nv3_pgraph_class07_rectangle)
-        && (class_id != nv3_pgraph_class0c_w95txt) && (class_id != nv3_pgraph_class1c_image_in_memory)
+        && (class_id != nv3_pgraph_class0c_w95txt) && (class_id != nv3_pgraph_class10_blit) && (class_id != nv3_pgraph_class11_image)
+        && (class_id != nv3_pgraph_class1c_image_in_memory)
         && (class_id != nv3_pgraph_class17_d3d5tri_zeta_buffer) && (class_id != nv3_pgraph_class18_point_zeta_buffer))
         nv3_d3d_sync(NV3_SYNC_CLASS + (class_id & 0x1F));
 
@@ -755,5 +768,6 @@ void nv3_pgraph_submit(uint32_t param, uint16_t method, uint8_t channel, uint8_t
         }
     }
 
-    nv3_notify_if_needed(param, method, context, grobj);
+    if (nv3->pgraph.notify_pending)
+        nv3_notify_if_needed(param, method, context, grobj);
 }

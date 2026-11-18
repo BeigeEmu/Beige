@@ -50,10 +50,11 @@
 void
 nv4_pcrtc_reset(nv4_t *nv4)
 {
-    nv4->pcrtc_intr    = 0;
-    nv4->pcrtc_intr_en = 0;
-    nv4->pcrtc_start   = 0;
-    nv4->pcrtc_config  = 0;
+    nv4->pcrtc_intr      = 0;
+    nv4->pcrtc_intr_en   = 0;
+    nv4->pcrtc_start     = 0;
+    nv4->pcrtc_start_vga = 1;
+    nv4->pcrtc_config    = 0;
 }
 
 uint32_t
@@ -92,7 +93,14 @@ nv4_pcrtc_write(nv4_t *nv4, uint32_t addr, uint32_t val)
             nv4_pmc_update_irq(nv4);
             break;
         case NV4_PCRTC_START_ADDR:
-            nv4->pcrtc_start = val & 0x01fffffc;
+            /* a flip: the buffer now shown was drawn frames ago, so the
+               frame must be redrawn whole, not just its changed rows */
+            if ((val & 0x01fffffc) != nv4->pcrtc_start) {
+                nv4_3d_flush(nv4);
+                nv4->svga.fullchange = nv4->svga.monitor->mon_changeframecount;
+            }
+            nv4->pcrtc_start     = val & 0x01fffffc;
+            nv4->pcrtc_start_vga = 0;
             svga_recalctimings(&nv4->svga);
             break;
         case NV4_PCRTC_CONFIG:
@@ -112,30 +120,40 @@ nv4_pcrtc_write(nv4_t *nv4, uint32_t addr, uint32_t val)
    Windows goes back to text mode (a DOS box, the blue screen) by
    writing the VGA registers only: a game that had flipped to a back
    buffer through PCRTC_START must not leave text mode scanning it.
-   Scan-out always takes this latch (nv4_recalctimings). */
+   Scan-out always takes this latch (nv4_recalctimings).
+
+   CR19 and CR2D hold other fields too, and the driver rewrites them
+   around a flip without regard to their start bits (CR2D = 0x50 right
+   after PCRTC_START = 0x1f32000 in Screamer 4x4): they count only once
+   CR0C or CR0D have handed the start back to the VGA registers. A back
+   buffer can sit above what those reach, so the hand-over takes all the
+   bits from them. */
 void
-nv4_pcrtc_crtc_start_write(nv4_t *nv4, uint8_t idx, uint8_t val)
+nv4_pcrtc_crtc_start_write(nv4_t *nv4, uint8_t idx)
 {
-    uint32_t s = nv4->pcrtc_start;
+    const uint8_t *crtc = nv4->svga.crtc;
+    uint32_t       s;
 
     switch (idx) {
         case 0x0c:
-            s = (s & ~(0xffu << 10)) | ((uint32_t) val << 10);
-            break;
         case 0x0d:
-            s = (s & ~(0xffu << 2)) | ((uint32_t) val << 2);
+            nv4->pcrtc_start_vga = 1;
             break;
         case NV4_CR_RPC0:
-            s = (s & ~(0x1fu << 18)) | ((uint32_t) (val & 0x1f) << 18);
-            break;
         case NV4_CR_HEB:
-            s = (s & ~(1u << 23)) | ((uint32_t) ((val >> 5) & 1) << 23);
+            if (!nv4->pcrtc_start_vga)
+                return;
             break;
         default:
             return;
     }
+    s = ((uint32_t) crtc[0x0c] << 10) | ((uint32_t) crtc[0x0d] << 2)
+      | ((uint32_t) (crtc[NV4_CR_RPC0] & 0x1f) << 18)
+      | ((uint32_t) ((crtc[NV4_CR_HEB] >> 5) & 1) << 23);
     if (s != nv4->pcrtc_start) {
-        nv4->pcrtc_start = s;
+        nv4_3d_flush(nv4);
+        nv4->pcrtc_start     = s;
+        nv4->svga.fullchange = nv4->svga.monitor->mon_changeframecount;
         svga_recalctimings(&nv4->svga);
     }
 }
@@ -173,6 +191,82 @@ static uint32_t
 nv4_conv_16to32(svga_t *svga, uint16_t color, uint8_t bpp)
 {
     return svga_lookup_lut_ram(svga, svga_conv_16to32(svga, color, bpp));
+}
+
+/* The same as a table lookup: the scan-out renderer converts every pixel
+   of every changed line, and the conversion and three palette reads took
+   a tenth of the emulation thread. The tables are built for the palette
+   as it stands at the start of each line (nv4_gamma_check). */
+static uint32_t
+nv4_conv_16to32_table(svga_t *svga, uint16_t color, uint8_t bpp)
+{
+    return ((nv4_t *) svga->priv)->gamma_table[bpp != 15][color];
+}
+
+static void
+nv4_gamma_check(svga_t *svga, int which)
+{
+    nv4_t *nv4 = (nv4_t *) svga->priv;
+
+    if (memcmp(nv4->gamma_clut, svga->pallook, sizeof(nv4->gamma_clut))) {
+        memcpy(nv4->gamma_clut, svga->pallook, sizeof(nv4->gamma_clut));
+        nv4->gamma_valid[0] = nv4->gamma_valid[1] = 0;
+    }
+    if (!nv4->gamma_valid[which]) {
+        for (uint32_t c = 0; c < 65536; c++)
+            nv4->gamma_table[which][c] = nv4_conv_16to32(svga, c, which ? 16 : 15);
+        nv4->gamma_valid[which] = 1;
+    }
+}
+
+static void
+nv4_render_gamma_line(svga_t *svga, int which, void (*generic)(svga_t *svga))
+{
+    const uint32_t *tab = ((nv4_t *) svga->priv)->gamma_table[which];
+    uint32_t        changed_addr;
+    uint32_t       *p;
+    int             x;
+
+    if (svga->force_old_addr || svga->remap_required) {
+        generic(svga);
+        return;
+    }
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL)
+        || (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+
+    changed_addr = svga->remap_func(svga, svga->memaddr);
+    if (!(svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange))
+        return;
+    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    if (svga->firstline_draw == 2000)
+        svga->firstline_draw = svga->displine;
+    svga->lastline_draw = svga->displine;
+
+    for (x = 0; x <= (svga->hdisp + svga->scrollcache); x += 8) {
+        for (int i = 0; i < 16; i += 4) {
+            uint32_t dat = *(uint32_t *) (&svga->vram[(svga->memaddr + (x << 1) + i) & svga->vram_display_mask]);
+
+            *p++ = tab[dat & 0xffff];
+            *p++ = tab[dat >> 16];
+        }
+    }
+    svga->memaddr += x << 1;
+    svga->memaddr &= svga->vram_display_mask;
+}
+
+static void
+nv4_render_15bpp_gamma(svga_t *svga)
+{
+    nv4_gamma_check(svga, 0);
+    nv4_render_gamma_line(svga, 0, svga_render_15bpp_highres);
+}
+
+static void
+nv4_render_16bpp_gamma(svga_t *svga)
+{
+    nv4_gamma_check(svga, 1);
+    nv4_render_gamma_line(svga, 1, svga_render_16bpp_highres);
 }
 
 void
@@ -283,9 +377,17 @@ nv4_recalctimings(svga_t *svga)
             break;
     }
 
-    /* Direct colour modes go through the palette as a gamma ramp. */
+    /* Direct colour modes go through the palette as a gamma ramp, 15/16
+       bpp through tables built from it */
     svga->lut_map     = (format >= 2);
     svga->conv_16to32 = svga->lut_map ? nv4_conv_16to32 : svga_conv_16to32;
+    if (svga->lut_map && (svga->render == svga_render_15bpp_highres)) {
+        svga->render      = nv4_render_15bpp_gamma;
+        svga->conv_16to32 = nv4_conv_16to32_table;
+    } else if (svga->lut_map && (svga->render == svga_render_16bpp_highres)) {
+        svga->render      = nv4_render_16bpp_gamma;
+        svga->conv_16to32 = nv4_conv_16to32_table;
+    }
 
     /* Pixel clock: the VPLL once it is programmed, else the VGA clock
        the core picked from MISC. */

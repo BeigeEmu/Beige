@@ -43,6 +43,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/nv/vid_nv4.h>
+#include <beige/agpgart.h>
 
 #define NV4_DMA_TARGET_VRAM 0
 #define NV4_DMA_TARGET_PCI  2
@@ -124,8 +125,16 @@ nv4_dma_read(nv4_t *nv4, uint32_t inst, uint32_t offset, uint8_t *buf, uint32_t 
         if (target == NV4_DMA_TARGET_VRAM) {
             for (uint32_t i = 0; i < chunk; i++)
                 buf[i] = nv4->svga.vram[(addr + i) & nv4->vram_mask];
-        } else
-            dma_bm_read(addr, buf, chunk, 4);
+        } else {
+            /* RAM, or RAM behind the AGP aperture, straight from its page;
+               anything else through the bus */
+            const uint8_t *host = agpgart_bus_ptr(addr, chunk);
+
+            if (host)
+                memcpy(buf, host, chunk);
+            else
+                dma_bm_read(addr, buf, chunk, 4);
+        }
         buf += chunk;
         offset += chunk;
         len -= chunk;
@@ -146,6 +155,14 @@ nv4_dma_write(nv4_t *nv4, uint32_t inst, uint32_t offset, const uint8_t *buf, ui
         if (nv4_dma_translate(nv4, inst, offset, 1, &addr, &target) != NV4_DMA_OK)
             return NV4_DMA_FAULT;
         if (target == NV4_DMA_TARGET_VRAM) {
+            /* Notifiers need not cut unrelated 3D batches, but their
+               VRAM writes must still respect batches and deferred blits. */
+            uint32_t lo = addr & nv4->vram_mask;
+            if ((uint64_t) lo + chunk > nv4->vram_size)
+                nv4_3d_access(nv4, 0, nv4->vram_mask, NV4_SYNC_LFB);
+            else
+                nv4_3d_access(nv4, lo, lo + chunk - 1, NV4_SYNC_LFB);
+
             for (uint32_t i = 0; i < chunk; i++)
                 nv4->svga.vram[(addr + i) & nv4->vram_mask] = buf[i];
             for (uint32_t a = addr & ~0xfffu; a < addr + chunk; a += 0x1000)

@@ -249,6 +249,9 @@ void nv3_mmio_write32(uint32_t addr, uint32_t val, UNUSED(void* priv))
 {
     addr &= 0xFFFFFF;
 
+    if (((addr & NV3_IMAGE_FAST_ADDR_MASK) == nv3_image_fast.key) && nv3_render_image_word(addr, val))
+        return;
+
     // This is weitek vga stuff
     if (nv3_is_svga_redirect_address(addr))
     {
@@ -265,6 +268,9 @@ void nv3_mmio_write32(uint32_t addr, uint32_t val, UNUSED(void* priv))
     }
 
     nv3_mmio_arbitrate_write(addr, val);
+
+    if (nv3_image_fast.drew)
+        nv3_render_image_fast_arm(addr);
 }
 
 // AGP read function
@@ -628,11 +634,84 @@ void nv3_pci_write(int32_t func, int32_t addr, UNUSED(int32_t len), uint8_t val,
 //
 extern uint32_t svga_conv_16to32(svga_t *svga, uint16_t color, uint8_t bpp); /* vid_svga.c */
 
-/* 15/16 bpp through the CLUT as a gamma ramp (PRAMDAC_GENERAL_CONTROL IDC_MODE = gamma) */
+/* 15/16 bpp through the CLUT as a gamma ramp (PRAMDAC_GENERAL_CONTROL IDC_MODE = gamma). A pixel
+   is a table lookup: the scan-out renderer runs this for every pixel of every changed line, and
+   the conversion and three CLUT reads took a tenth of the emulation thread in 16-bit 3D. The
+   tables are built for the CLUT as it stands at the start of each line (nv3_gamma_check). */
+static uint32_t nv3_gamma_clut[256];
+static uint32_t nv3_gamma_table[2][65536]; /* [0] X1R5G5B5, [1] R5G6B5 */
+static bool     nv3_gamma_valid[2];
+
 static uint32_t
-nv3_conv_16to32(svga_t *svga, uint16_t color, uint8_t bpp)
+nv3_conv_16to32(UNUSED(svga_t *svga), uint16_t color, uint8_t bpp)
 {
-    return svga_lookup_lut_ram(svga, svga_conv_16to32(svga, color, bpp));
+    return nv3_gamma_table[bpp != 15][color];
+}
+
+static void
+nv3_gamma_check(svga_t *svga, int which)
+{
+    if (memcmp(nv3_gamma_clut, svga->pallook, sizeof(nv3_gamma_clut))) {
+        memcpy(nv3_gamma_clut, svga->pallook, sizeof(nv3_gamma_clut));
+        nv3_gamma_valid[0] = nv3_gamma_valid[1] = false;
+    }
+    if (!nv3_gamma_valid[which]) {
+        for (uint32_t c = 0; c < 65536; c++)
+            nv3_gamma_table[which][c] = svga_lookup_lut_ram(svga, svga_conv_16to32(svga, c, which ? 16 : 15));
+        nv3_gamma_valid[which] = true;
+    }
+}
+
+/* svga_render_15bpp_highres / svga_render_16bpp_highres for a line with no address remapping,
+   the table read inline rather than through conv_16to32 for every pixel; other lines go to them */
+static void
+nv3_render_gamma_line(svga_t *svga, int which, void (*generic)(svga_t *svga))
+{
+    const uint32_t *tab = nv3_gamma_table[which];
+    uint32_t        changed_addr;
+    uint32_t       *p;
+    int             x;
+
+    if (svga->force_old_addr || svga->remap_required) {
+        generic(svga);
+        return;
+    }
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL)
+        || (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+
+    changed_addr = svga->remap_func(svga, svga->memaddr);
+    if (!(svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange))
+        return;
+    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    if (svga->firstline_draw == 2000)
+        svga->firstline_draw = svga->displine;
+    svga->lastline_draw = svga->displine;
+
+    for (x = 0; x <= (svga->hdisp + svga->scrollcache); x += 8) {
+        for (int i = 0; i < 16; i += 4) {
+            uint32_t dat = *(uint32_t *) (&svga->vram[(svga->memaddr + (x << 1) + i) & svga->vram_display_mask]);
+
+            *p++ = tab[dat & 0xffff];
+            *p++ = tab[dat >> 16];
+        }
+    }
+    svga->memaddr += x << 1;
+    svga->memaddr &= svga->vram_display_mask;
+}
+
+static void
+nv3_render_15bpp_gamma(svga_t *svga)
+{
+    nv3_gamma_check(svga, 0);
+    nv3_render_gamma_line(svga, 0, svga_render_15bpp_highres);
+}
+
+static void
+nv3_render_16bpp_gamma(svga_t *svga)
+{
+    nv3_gamma_check(svga, 1);
+    nv3_render_gamma_line(svga, 1, svga_render_16bpp_highres);
 }
 
 void nv3_recalc_timings(svga_t* svga)
@@ -702,11 +781,6 @@ void nv3_recalc_timings(svga_t* svga)
         }
     }
 
-    /* The CRTC scans VRAM out linearly from the start address with the CRTC pitch,
-       so the SVGA core draws the screen; PGRAPH and the linear framebuffer only mark
-       what they change in changedvram. */
-    svga->override = 0;
-
     /* The extended modes scan VRAM out linearly, so CPU accesses through the banked A0000 window
        in chain-4 must be linear too; only VGA mode 13h keeps the planar chain-4 layout its
        doubleword scan-out reads. (Packed modes drawn through the window -- NVIDIA's mfgtest, VESA
@@ -761,7 +835,14 @@ void nv3_recalc_timings(svga_t* svga)
         bool gamma = (pixel_mode >= NV3_CRTC_REGISTER_PIXELMODE_16BPP)
                   && !((nv3->pramdac.general_control >> NV3_PRAMDAC_GENERAL_CONTROL_IDC_MODE) & 1);
         svga->lut_map     = gamma;
-        svga->conv_16to32 = gamma ? nv3_conv_16to32 : svga_conv_16to32;
+        svga->conv_16to32 = svga_conv_16to32;
+        if (gamma && (svga->render == svga_render_15bpp_highres)) {
+            svga->render      = nv3_render_15bpp_gamma;
+            svga->conv_16to32 = nv3_conv_16to32;
+        } else if (gamma && (svga->render == svga_render_16bpp_highres)) {
+            svga->render      = nv3_render_16bpp_gamma;
+            svga->conv_16to32 = nv3_conv_16to32;
+        }
     }
 
     /* Hardware cursor: CR31 bit 0 shows it; the image is 32x32 A1R5G5B5 in instance memory */
@@ -967,6 +1048,11 @@ void nv3_svga_write(uint16_t addr, uint8_t val, UNUSED(void* priv))
 
             /* Recalculate the timings if we actually changed them 
             Additionally only do it if the value actually changed*/
+            /* a page flip: what the 3D engine has queued goes to the GPU now, rather than at the
+               vertical blank that shows it */
+            if ((old_value != val) && ((crtcreg == 0x0C) || (crtcreg == 0x0D) || (crtcreg == NV3_CRTC_REGISTER_RPC0)))
+                nv3_d3d_flush();
+
             if (old_value != val)
             {
                 // Thx to Fuel who basically wrote most of the SVGA compatibility code already (although I fixed some issues), because VGA is boring 
@@ -1115,6 +1201,47 @@ void nv3_prom_write(uint32_t address, uint32_t value)
     nv_log("What's going on here? Tried to write to the Video BIOS ROM? (Address=0x%05x, value=0x%02x)", real_addr, value);
 }
 
+/* The CPU's side of a register access: what the bus takes, charged to the guest. Drivers spin on
+   these registers (the DirectDraw GetScanLine of the 16-bit driver reads CR1A/CR34/CR35 through far
+   pointers, for as long as the game waits for its frame); with free accesses all that time goes
+   to running the loop itself, and more of it than the host can run. Only the CPU's way in pays:
+   PBUS RMA and the partial writes call the handlers themselves. */
+static uint8_t nv3_bus_read8(uint32_t addr, void* priv)
+{
+    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_read_b;
+    return nv3_mmio_read8(addr, priv);
+}
+
+static uint16_t nv3_bus_read16(uint32_t addr, void* priv)
+{
+    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_read_w;
+    return nv3_mmio_read16(addr, priv);
+}
+
+static uint32_t nv3_bus_read32(uint32_t addr, void* priv)
+{
+    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_read_l;
+    return nv3_mmio_read32(addr, priv);
+}
+
+static void nv3_bus_write8(uint32_t addr, uint8_t val, void* priv)
+{
+    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_write_b;
+    nv3_mmio_write8(addr, val, priv);
+}
+
+static void nv3_bus_write16(uint32_t addr, uint16_t val, void* priv)
+{
+    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_write_w;
+    nv3_mmio_write16(addr, val, priv);
+}
+
+static void nv3_bus_write32(uint32_t addr, uint32_t val, void* priv)
+{
+    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_write_l;
+    nv3_mmio_write32(addr, val, priv);
+}
+
 // Initialise the MMIO mappings
 void nv3_init_mappings_mmio(void)
 {
@@ -1125,12 +1252,12 @@ void nv3_init_mappings_mmio(void)
 
     // initialize the mmio mapping
     mem_mapping_add(&nv3->nvbase.mmio_mapping, 0, 0, 
-        nv3_mmio_read8,
-        nv3_mmio_read16,
-        nv3_mmio_read32,
-        nv3_mmio_write8,
-        nv3_mmio_write16,
-        nv3_mmio_write32,
+        nv3_bus_read8,
+        nv3_bus_read16,
+        nv3_bus_read32,
+        nv3_bus_write8,
+        nv3_bus_write16,
+        nv3_bus_write32,
         NULL, MEM_MAPPING_EXTERNAL, nv3);
     
     // initialize the mmio mapping
@@ -1637,6 +1764,8 @@ static void nv3_debug_hook(const char *args)
 
 void* nv3_init(UNUSED(const device_t *info))
 {
+    nv3_render_image_fast_reset();
+
     // set the vram amount and gpu revision
     
     /* We don't bother looking these up if they are nonzero. On Riva 128 ZX, they are already set by the init function (always 8 MB VRAM + Revision C0) */

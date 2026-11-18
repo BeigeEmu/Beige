@@ -85,6 +85,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (folder/ZIP floppies: `fdd_folder.c`, FatFs in `floppy/vendor/fatfs`); 8856 had nothing to remove
   (Beige's CD-ROM table never got the duplicates). The media menu's folder mounts pause with
   `plat_pause()` (no runctl). Details: `Reports\Upstream sync 2026-11-17 round 3.md`.
+  2026-11-18, from Cacodemon345's fork (remote `caco86`): `aaru-fixes-more` (Mode 2 forms), the Rendition
+  Verite V1000 (`vid_verite.c` + a Rust core in `src/video/verite`, built only with `-DVERITE=ON`, which
+  needs rustc 1.85+; ROM `video/verite/phx49.rom`), and 34 NV3/NV4 commits from `nv4-riva-tnt-xp`
+  (speed, game fixes, Voodoo over NV3, new NV tests). That branch starts from an Oct. snapshot of Beige's
+  NV code: b0e30c8de, cac43d1d4 and d413bc3a7 were already in Beige in its own form and were skipped.
+  Details: `Reports\Cacodemon345 fork ports 2026-11-18.md`.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 

@@ -677,6 +677,48 @@ nv4_pattern(const nv4_draw_t *d, int x, int y, int *skip)
     return d->pat_c[b];
 }
 
+/* What the operation makes of source <sp> (packed: <s>), pattern <pv>
+   and destination <dv>. */
+static uint32_t
+nv4_px_op(const nv4_draw_t *d, nv4_px_t sp, uint32_t s, uint32_t pv, uint32_t dv)
+{
+    switch (d->op) {
+        case 1: /* ROP_AND */
+            return nv4_rop3(d->rop, pv, s, dv);
+        case 2: /* BLEND_AND */
+            {
+                nv4_px_t p = { nv4_lerp_argb(sp.argb, nv4_unpack(dv, d->dst.fmt), d->beta), sp.raw };
+
+                return nv4_pack(p, d->dst.fmt);
+            }
+        case 4: /* SRCCOPY_PREMULT */
+            {
+                nv4_px_t p = { nv4_mul_argb(sp.argb, d->beta4), sp.raw };
+
+                return nv4_pack(p, d->dst.fmt);
+            }
+        case 5: /* BLEND_PREMULT */
+            {
+                uint32_t sm = nv4_mul_argb(sp.argb, d->beta4);
+                uint32_t dc = nv4_unpack(dv, d->dst.fmt);
+                uint32_t ia = 255 - (sm >> 24);
+                uint32_t r  = 0;
+
+                for (int i = 0; i < 32; i += 8) {
+                    uint32_t c = ((sm >> i) & 0xff) + nv4_mul8((dc >> i) & 0xff, ia);
+                    r |= ((c > 255) ? 255 : c) << i;
+                }
+                {
+                    nv4_px_t p = { r, sp.raw };
+
+                    return nv4_pack(p, d->dst.fmt);
+                }
+            }
+        default: /* SRCCOPY, SRCCOPY_AND */
+            return s;
+    }
+}
+
 /* One pixel of source <sp> (whose value packed for the destination is
    <s>) at x,y. */
 static void
@@ -687,7 +729,6 @@ nv4_put(nv4_draw_t *d, int32_t x, int32_t y, nv4_px_t sp, uint32_t s)
     uint32_t a;
     uint32_t dv = 0;
     uint32_t pv = 0;
-    uint32_t out;
 
     if ((x < d->cx0) || (x >= d->cx1) || (y < d->cy0) || (y >= d->cy1))
         return;
@@ -723,45 +764,114 @@ nv4_put(nv4_draw_t *d, int32_t x, int32_t y, nv4_px_t sp, uint32_t s)
     a = d->dst.base + rel;
     if (d->rop_d)
         dv = nv4_vram_rd(nv4, a, d->dst.bpp);
+    nv4_vram_wr(nv4, a, d->dst.bpp, nv4_px_op(d, sp, s, pv, dv));
+}
 
-    switch (d->op) {
-        case 1: /* ROP_AND */
-            out = nv4_rop3(d->rop, pv, s, dv);
-            break;
-        case 2: /* BLEND_AND */
-            {
-                nv4_px_t p = { nv4_lerp_argb(sp.argb, nv4_unpack(dv, d->dst.fmt), d->beta), sp.raw };
-                out        = nv4_pack(p, d->dst.fmt);
-            }
-            break;
-        case 4: /* SRCCOPY_PREMULT */
-            {
-                nv4_px_t p = { nv4_mul_argb(sp.argb, d->beta4), sp.raw };
-                out        = nv4_pack(p, d->dst.fmt);
-            }
-            break;
-        case 5: /* BLEND_PREMULT */
-            {
-                uint32_t sm = nv4_mul_argb(sp.argb, d->beta4);
-                uint32_t dc = nv4_unpack(dv, d->dst.fmt);
-                uint32_t ia = 255 - (sm >> 24);
-                uint32_t r  = 0;
+/* A fill drawn here a row at a time, every pixel as nv4_put draws it and
+   in the same order: into a linear surface whose bytes do not wrap the
+   VRAM, after the 3D work that reaches them. 0: not taken. */
+static int
+nv4_fill_rows(nv4_draw_t *d, int32_t x0, int32_t y0, int32_t x1, int32_t y1, nv4_px_t sp, uint32_t s)
+{
+    nv4_t   *nv4 = d->nv4;
+    uint8_t *v   = nv4->svga.vram;
+    uint32_t bpp = d->dst.bpp;
+    uint32_t ta[64], tb[64]; /* ROP: a destination bit of 1 becomes ta, of 0 tb, per pattern entry */
+    uint32_t c   = 0;
+    int      cst;
+    uint64_t last, drawn = 0;
 
-                for (int i = 0; i < 32; i += 8) {
-                    uint32_t c = ((sm >> i) & 0xff) + nv4_mul8((dc >> i) & 0xff, ia);
-                    r |= ((c > 255) ? 255 : c) << i;
-                }
-                {
-                    nv4_px_t p = { r, sp.raw };
-                    out        = nv4_pack(p, d->dst.fmt);
-                }
-            }
-            break;
-        default: /* SRCCOPY, SRCCOPY_AND */
-            out = s;
-            break;
+    if (d->dst.swz || d->defer || (x0 < 0) || (y0 < 0) || (x0 >= x1) || (y0 >= y1)
+        || ((int64_t) (x1 - x0) * (y1 - y0) < 64))
+        return 0;
+    /* the last byte any pixel may write: inside the limit, and its
+       address must not wrap the VRAM, as nv4_vram_wr's would */
+    last = (uint64_t) d->dst.off + (uint64_t) (y1 - 1) * d->dst.pitch + (uint64_t) x1 * bpp - 1;
+    if (last > d->dst.limit)
+        last = d->dst.limit;
+    if ((last >> 32) || ((uint64_t) d->dst.base + last > nv4->vram_mask))
+        return 0;
+    if (d->chroma && ((s & d->cmask) == d->chroma_val))
+        return 1; /* the key takes every pixel */
+
+    if (d->op == 1) {
+        int n = !d->rop_p ? 1 : (d->pat_color ? 64 : 2);
+
+        for (int i = 0; i < n; i++) {
+            uint32_t p = !d->rop_p ? 0 : (d->pat_color ? d->pat_ram[i] : d->pat_c[i]);
+
+            ta[i] = nv4_rop3(d->rop, p, s, 0xffffffff);
+            tb[i] = nv4_rop3(d->rop, p, s, 0);
+        }
     }
-    nv4_vram_wr(nv4, a, d->dst.bpp, out);
+    /* no pattern and no destination: every pixel is the same */
+    cst = !d->rop_p && !d->rop_d;
+    if (cst)
+        c = (d->op == 1) ? tb[0] : nv4_px_op(d, sp, s, 0, 0);
+
+    if (d->touch) {
+        nv4_3d_touch(nv4, d->lo, d->hi, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+        d->touch = 0;
+    }
+    for (int32_t y = y0; y < y1; y++) {
+        uint32_t row = d->dst.off + (uint32_t) y * d->dst.pitch;
+        int32_t  xe  = x1; /* pixels from xe on are past the limit */
+        uint8_t *p;
+
+        if ((uint64_t) row + (uint64_t) x0 * bpp + bpp - 1 > d->dst.limit)
+            xe = x0;
+        else if ((uint64_t) row + (uint64_t) x1 * bpp - 1 > d->dst.limit)
+            xe = (int32_t) ((d->dst.limit - row - (bpp - 1)) / bpp) + 1;
+        p = v + d->dst.base + row + (uint32_t) x0 * bpp;
+        if (cst) {
+            drawn += (uint32_t) (x1 - x0);
+            for (int32_t x = x0; x < xe; x++, p += bpp) {
+                if (bpp == 2)
+                    *(uint16_t *) p = c;
+                else if (bpp == 4)
+                    *(uint32_t *) p = c;
+                else
+                    *p = c;
+            }
+        } else {
+            for (int32_t x = x0; x < x1; x++, p += bpp) {
+                uint32_t dv = 0, out;
+                int      k  = 0;
+
+                if (d->rop_p) {
+                    int i = (d->pat_shape == 1) ? (x & 63) : ((d->pat_shape == 2) ? (y & 63) : (((y & 7) << 3) | (x & 7)));
+
+                    if (d->pat_color)
+                        k = i;
+                    else {
+                        k = (d->pat_mono[i >> 5] >> (i & 31)) & 1;
+                        if (d->pat_t[k])
+                            continue;
+                    }
+                }
+                drawn++;
+                if (x >= xe)
+                    continue;
+                if (d->rop_d)
+                    dv = (bpp == 2) ? *(uint16_t *) p : ((bpp == 4) ? *(uint32_t *) p : *p);
+                out = (d->op == 1) ? ((dv & ta[k]) | (~dv & tb[k])) : nv4_px_op(d, sp, s, 0, dv);
+                if (bpp == 2)
+                    *(uint16_t *) p = out;
+                else if (bpp == 4)
+                    *(uint32_t *) p = out;
+                else
+                    *p = out;
+            }
+        }
+        if (xe > x0) {
+            uint32_t a = d->dst.base + row + (uint32_t) x0 * bpp;
+
+            for (uint32_t pg = a >> 12; pg <= ((a + (uint32_t) (xe - x0) * bpp - 1) >> 12); pg++)
+                nv4->svga.changedvram[pg] = nv4->svga.monitor->mon_changeframecount;
+        }
+    }
+    nv4->eng_bytes += drawn * bpp * (d->rop_d ? 2 : 1);
+    return 1;
 }
 
 static void
@@ -784,6 +894,21 @@ nv4_fill(nv4_draw_t *d, int32_t x0, int32_t y0, int32_t x1, int32_t y1, nv4_px_t
         x1 = d->cx1;
     if (y1 > d->cy1)
         y1 = d->cy1;
+    /* A rectangle reaches only these pixels, not every byte in the
+       surface's clip/limit. Driver progress markers are often 1x1 stores
+       in a DMA window that also contains all the 3D render targets. */
+    if (d->touch && !d->dst.swz && (x0 >= 0) && (y0 >= 0) && (x0 < x1) && (y0 < y1)) {
+        uint64_t lo = (uint64_t) d->dst.off + (uint64_t) y0 * d->dst.pitch + (uint64_t) x0 * d->dst.bpp;
+        uint64_t hi = (uint64_t) d->dst.off + (uint64_t) (y1 - 1) * d->dst.pitch + (uint64_t) x1 * d->dst.bpp - 1;
+        int      wraps = hi > UINT32_MAX;
+
+        if (hi > d->dst.limit)
+            hi = d->dst.limit;
+        if (!wraps && (lo <= hi) && ((uint64_t) d->dst.base + hi <= nv4->vram_mask)) {
+            d->lo = d->dst.base + (uint32_t) lo;
+            d->hi = d->dst.base + (uint32_t) hi;
+        }
+    }
     /* a plain store (SRCCOPY, no chroma key) into a linear surface can
        join the 3D batch; anything else is drawn here, after it */
     if (!d->dst.swz && !d->chroma && (((d->op != 1) && (d->op != 2) && (d->op != 4) && (d->op != 5)) || ((d->op == 1) && (d->rop == 0xcc)))
@@ -817,6 +942,8 @@ nv4_fill(nv4_draw_t *d, int32_t x0, int32_t y0, int32_t x1, int32_t y1, nv4_px_t
             return;
         }
     }
+    if (nv4_fill_rows(d, x0, y0, x1, y1, sp, s))
+        return;
     /* (nv4_draw_begin waited for the 3D work if it reaches these bytes,
        or the pixels join the batch as runs) */
     for (int32_t y = y0; y < y1; y++)
@@ -915,6 +1042,21 @@ nv4_ctx_method(nv4_t *nv4, int bit, uint32_t inst)
         nv4_pgraph_set_grobj(nv4, 0, bit, 1, cls != 0x30);
     if (bit == 25)
         nv4_pgraph_set_grobj(nv4, 0, 14, 1, cls == 0x52);
+    return NV4_GR_OK;
+}
+
+/* The TNT2's colour conversion (0 dither, 1 truncate, 2 subtract and
+   truncate), kept in the object's CTX_SWITCH1 dither mode as 1-3. The
+   2D engine still draws truncated, but the drivers read the object back
+   to see that the chip took it: NVIDIA's 28.32 for Windows 9x sends it
+   to its texture-loading SIFM objects and drops every texture when it
+   is missing. */
+static int
+nv4_color_conv_method(nv4_t *nv4, uint32_t data)
+{
+    if ((nv4->chip != NV4_CHIP_TNT2) || (data > 2))
+        return NV4_GR_ILLEGAL;
+    nv4_pgraph_set_grobj(nv4, 0, 20, 2, data + 1);
     return NV4_GR_OK;
 }
 
@@ -1084,9 +1226,10 @@ nv4_blit_rows(nv4_t *nv4, nv4_gr_chan_t *ch, nv4_draw_t *d, const nv4_surf_t *sr
     int32_t  dx0 = ch->blit_dx, dy0 = ch->blit_dy;
     int32_t  dx1 = dx0 + (int32_t) w, dy1 = dy0 + (int32_t) h;
     int32_t  sx, sy, n, rows, step;
-    uint32_t sa, da, len, s_end, d_end;
+    uint32_t sa, da, len;
+    uint64_t s_end, d_end;
 
-    if (!d->plain || d->defer || src->swz || (src->fmt != d->dst.fmt) || (src->bpp != bpp))
+    if (!d->plain || src->swz || (src->fmt != d->dst.fmt) || (src->bpp != bpp))
         return 0;
     if (dx0 < d->cx0)
         dx0 = d->cx0;
@@ -1106,16 +1249,25 @@ nv4_blit_rows(nv4_t *nv4, nv4_gr_chan_t *ch, nv4_draw_t *d, const nv4_surf_t *sr
         return 0;
     len = (uint32_t) n * bpp;
     /* every byte inside both surfaces' limits and the VRAM */
-    s_end = src->off + (uint32_t) (sy + rows - 1) * src->pitch + (uint32_t) sx * bpp + len - 1;
-    d_end = d->dst.off + (uint32_t) (dy0 + rows - 1) * d->dst.pitch + (uint32_t) dx0 * bpp + len - 1;
+    s_end = src->off + (uint64_t) (sy + rows - 1) * src->pitch + (uint64_t) sx * bpp + len - 1;
+    d_end = d->dst.off + (uint64_t) (dy0 + rows - 1) * d->dst.pitch + (uint64_t) dx0 * bpp + len - 1;
     if ((s_end > src->limit) || (d_end > d->dst.limit) || (src->base + s_end > nv4->vram_mask)
         || (d->dst.base + d_end > nv4->vram_mask))
         return 0;
     sa = src->base + src->off + (uint32_t) sy * src->pitch + (uint32_t) sx * bpp;
     da = d->dst.base + d->dst.off + (uint32_t) dy0 * d->dst.pitch + (uint32_t) dx0 * bpp;
-    if ((src->pitch != d->dst.pitch) && (sa <= src->base + s_end) && (da <= d->dst.base + d_end)
+    if (((src->pitch != d->dst.pitch) || (src->pitch < len)) && (sa <= src->base + s_end) && (da <= d->dst.base + d_end)
         && (da <= src->base + s_end) && (sa <= d->dst.base + d_end))
         return 0; /* overlapping with different pitches */
+    if ((src->base + s_end < da || d->dst.base + d_end < sa)
+        && nv4_3d_copy(nv4, sa, da, src->pitch, d->dst.pitch, len, rows)) {
+        nv4->eng_bytes += (uint64_t) n * rows * bpp * 2;
+        return 1;
+    }
+    nv4_3d_touch(nv4, sa, src->base + s_end, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+    /* A copy cannot join as a fill: it reads a source as well. */
+    d->touch = 1;
+    d->defer = 0;
     if (d->touch) {
         nv4_3d_touch(nv4, d->lo, d->hi, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
         d->touch = 0;
@@ -1150,6 +1302,11 @@ nv4_blit(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t size)
         return;
     if (nv4_blit_rows(nv4, ch, &d, &src, w, h))
         return;
+    /* The general path may read wrapped source addresses; synchronize
+       conservatively before taking its snapshot. */
+    nv4_3d_sync(nv4, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+    d.defer = 0;
+    d.touch = 0;
     /* read it all first: the rectangles may overlap */
     buf = malloc(w * h * sizeof(uint32_t));
     if (!buf)
@@ -1237,6 +1394,55 @@ nv4_img_pixel(nv4_draw_t *d, nv4_gr_chan_t *ch, nv4_px_t sp, int draw)
         nv4_put_color(d, ch->img_x + x, ch->img_y + y, sp);
 }
 
+/* Plain IFC words can store their packed pixels directly. Keep the
+   FIFO/engine path (NV4 charges every method), clipping, image position
+   and dirty pages identical to the general pixel pipeline. */
+static int
+nv4_img_plain_data(nv4_t *nv4, nv4_draw_t *d, nv4_gr_chan_t *ch, int cfmt, uint32_t data)
+{
+    uint32_t n, bits, mask;
+    if (!d->plain || d->defer || ch->img_kind != IMG_IFC)
+        return 0;
+    switch (cfmt) {
+        case CF_Y8:
+        case CF_X24Y8:
+            n    = 4;
+            bits = 8;
+            mask = 0xff;
+            break;
+        case CF_A1R5G5B5:
+        case CF_X1R5G5B5:
+        case CF_R5G6B5:
+            n    = 2;
+            bits = 16;
+            mask = 0xffff;
+            break;
+        default:
+            n    = 1;
+            bits = 32;
+            mask = 0xffffffff;
+            break;
+    }
+    uint32_t x = ch->pos % ch->in_w, y = ch->pos / ch->in_w;
+    int32_t  dx = ch->img_x + (int32_t) x, dy = ch->img_y + (int32_t) y;
+    if (n > ch->in_w - x || y >= ch->out_h || x + n > ch->out_w
+        || dx < d->cx0 || dy < d->cy0 || dx + (int32_t) n > d->cx1 || dy >= d->cy1)
+        return 0;
+    uint64_t rel = (uint64_t) d->dst.off + (uint32_t) dy * (uint64_t) d->dst.pitch + (uint32_t) dx * (uint64_t) d->dst.bpp;
+    uint64_t end = rel + n * d->dst.bpp - 1;
+    if (end > d->dst.limit || (uint64_t) d->dst.base + end > nv4->vram_mask)
+        return 0;
+    uint32_t addr = d->dst.base + (uint32_t) rel;
+    nv4_3d_touch(nv4, addr, addr + n * d->dst.bpp - 1, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t pixel = nv4_pack(nv4_color((data >> (i * bits)) & mask, cfmt), d->dst.fmt);
+        nv4_vram_wr(nv4, addr + i * d->dst.bpp, d->dst.bpp, pixel);
+    }
+    nv4->eng_bytes += n * d->dst.bpp;
+    ch->pos += n;
+    return 1;
+}
+
 /* A data word of color pixels in the object's format. */
 static void
 nv4_img_color_data(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t data, int oclip)
@@ -1254,6 +1460,8 @@ nv4_img_color_data(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t data, int oclip)
     if ((nv4_surf_fmt(nv4, dst) == 1) && ((cfmt == CF_A8R8G8B8) || (cfmt == CF_X8R8G8B8)))
         cfmt = CF_Y8;
     ok = nv4_draw_begin(nv4, &d, oclip, 1);
+    if (ok && nv4_img_plain_data(nv4, &d, ch, cfmt, data))
+        return;
     switch (cfmt) {
         case CF_Y8:
         case CF_X24Y8:
@@ -1374,8 +1582,39 @@ nv4_yuv_to_argb(int y, int u, int v)
     return 0xff000000 | (r << 16) | (g << 8) | b;
 }
 
+/* Translation cache lasts one draw; pixels remain live (source and destination
+   may alias). Split-page words and bus memory retain the DMA helper's behavior. */
+typedef struct {
+    uint32_t first, count, addr, limit;
+} nv4_sifm_reader_t;
+
+static void
+nv4_sifm_read32(nv4_t *nv4, nv4_sifm_reader_t *r, uint32_t dma, uint32_t off, uint32_t *val)
+{
+    if ((uint64_t) off + 3 <= r->limit) {
+        if (off < r->first || (uint64_t) off + 4 > (uint64_t) r->first + r->count) {
+            uint32_t addr;
+            int target;
+            r->count = 0;
+            if (nv4_dma_translate(nv4, dma, off, 0, &addr, &target) == NV4_DMA_OK && target == 0) {
+                r->first = off;
+                r->addr = addr;
+                r->count = nv4_dma_page_left(nv4, dma, off);
+            }
+        }
+        if (off >= r->first && (uint64_t) off + 4 <= (uint64_t) r->first + r->count) {
+            uint32_t addr = r->addr + (off - r->first);
+            *val = 0;
+            for (int i = 0; i < 4; i++)
+                *val |= (uint32_t) nv4->svga.vram[(addr + i) & nv4->vram_mask] << (i * 8);
+            return;
+        }
+    }
+    nv4_dma_read32(nv4, dma, off, val);
+}
+
 static nv4_px_t
-nv4_sifm_fetch(nv4_t *nv4, nv4_gr_chan_t *ch, int cfmt, uint32_t dma, int32_t u, int32_t v)
+nv4_sifm_fetch(nv4_t *nv4, nv4_sifm_reader_t *reader, nv4_gr_chan_t *ch, int cfmt, uint32_t dma, int32_t u, int32_t v)
 {
     uint32_t w     = ch->sifm_in_size & 0xffff;
     uint32_t h     = ch->sifm_in_size >> 16;
@@ -1395,19 +1634,19 @@ nv4_sifm_fetch(nv4_t *nv4, nv4_gr_chan_t *ch, int cfmt, uint32_t dma, int32_t u,
     off = ch->sifm_in_off + (uint32_t) v * pitch;
     switch (cfmt) {
         case CF_Y8:
-            nv4_dma_read32(nv4, dma, (off + u) & ~3u, &val);
+            nv4_sifm_read32(nv4, reader, dma, (off + u) & ~3u, &val);
             return nv4_color((val >> (((off + u) & 3) * 8)) & 0xff, cfmt);
         case CF_A1R5G5B5:
         case CF_X1R5G5B5:
         case CF_R5G6B5:
-            nv4_dma_read32(nv4, dma, (off + u * 2) & ~3u, &val);
+            nv4_sifm_read32(nv4, reader, dma, (off + u * 2) & ~3u, &val);
             return nv4_color((val >> (((off + u * 2) & 2) * 8)) & 0xffff, cfmt);
         case CF_YUYV:
         case CF_UYVY:
             {
                 int y0, y1, cu, cv;
 
-                nv4_dma_read32(nv4, dma, off + (u & ~1) * 2, &val);
+                nv4_sifm_read32(nv4, reader, dma, off + (u & ~1) * 2, &val);
                 if (cfmt == CF_YUYV) {
                     y0 = val & 0xff;
                     cu = (val >> 8) & 0xff;
@@ -1424,7 +1663,7 @@ nv4_sifm_fetch(nv4_t *nv4, nv4_gr_chan_t *ch, int cfmt, uint32_t dma, int32_t u,
                 return p;
             }
         default:
-            nv4_dma_read32(nv4, dma, off + u * 4, &val);
+            nv4_sifm_read32(nv4, reader, dma, off + u * 4, &val);
             return nv4_color(val, cfmt);
     }
 }
@@ -1462,6 +1701,8 @@ nv4_sifm_draw(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t point)
 
     if (!dma || !nv4_draw_begin(nv4, &d, 1, 1))
         return;
+    nv4_sifm_reader_t reader = {0};
+    reader.limit = nv4_dma_limit(nv4, dma);
     if (center) {
         u0 += ch->sifm_dudx / 2;
         v0 += ch->sifm_dvdy / 2;
@@ -1486,11 +1727,11 @@ nv4_sifm_draw(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t point)
 
             if ((ch->sifm_x + (int32_t) ox < d.cx0) || (ch->sifm_x + (int32_t) ox >= d.cx1))
                 continue;
-            p = nv4_sifm_fetch(nv4, ch, cfmt, dma, iu, iv);
+            p = nv4_sifm_fetch(nv4, &reader, ch, cfmt, dma, iu, iv);
             if (foh && (fu || fv)) {
-                uint32_t t0 = nv4_lerp8888(p.argb, nv4_sifm_fetch(nv4, ch, cfmt, dma, iu + 1, iv).argb, fu);
-                uint32_t t1 = nv4_lerp8888(nv4_sifm_fetch(nv4, ch, cfmt, dma, iu, iv + 1).argb,
-                                           nv4_sifm_fetch(nv4, ch, cfmt, dma, iu + 1, iv + 1).argb, fu);
+                uint32_t t0 = nv4_lerp8888(p.argb, nv4_sifm_fetch(nv4, &reader, ch, cfmt, dma, iu + 1, iv).argb, fu);
+                uint32_t t1 = nv4_lerp8888(nv4_sifm_fetch(nv4, &reader, ch, cfmt, dma, iu, iv + 1).argb,
+                                           nv4_sifm_fetch(nv4, &reader, ch, cfmt, dma, iu + 1, iv + 1).argb, fu);
 
                 p.argb = nv4_lerp8888(t0, t1, fv);
                 p.raw  = ((cfmt == CF_Y8) || (cfmt == CF_X24Y8)) ? (p.argb & 0xff) : p.argb;
@@ -1522,11 +1763,26 @@ nv4_m2mf(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t data)
             uint32_t src = ch->m2mf_in + l * ch->m2mf_pitch_in;
             uint32_t dst = ch->m2mf_out + l * ch->m2mf_pitch_out;
 
-            for (uint32_t i = 0; i < ch->m2mf_len; i++) {
-                uint8_t b = 0;
+            if ((inc_in == 1) && ((uint64_t) src + ch->m2mf_len <= (1ull << 32))) {
+                uint32_t limit = nv4_dma_limit(nv4, in);
+                uint32_t len = ch->m2mf_len;
 
-                nv4_dma_read(nv4, in, src + i * inc_in, &b, 1);
-                line[i] = b;
+                /* Read contiguous input a page at a time in the DMA layer.
+                   Failed byte reads used to supply zero; keep that behavior
+                   beyond the object's limit and for an invalid object. */
+                memset(line, 0, len);
+                if (src > limit)
+                    len = 0;
+                else if ((uint64_t) len > (uint64_t) limit - src + 1)
+                    len = limit - src + 1;
+                nv4_dma_read(nv4, in, src, line, len);
+            } else {
+                for (uint32_t i = 0; i < ch->m2mf_len; i++) {
+                    uint8_t b = 0;
+
+                    nv4_dma_read(nv4, in, src + i * inc_in, &b, 1);
+                    line[i] = b;
+                }
             }
             if (inc_out == 1)
                 nv4_dma_write(nv4, out, dst, line, ch->m2mf_len);
@@ -2562,6 +2818,8 @@ nv4_class_sifm(nv4_t *nv4, nv4_gr_chan_t *ch, int cls, uint32_t mthd, uint32_t d
             return nv4_ctx_method(nv4, is_new ? 30 : 25, data);
         case 0x198:
             return is_new ? nv4_ctx_method(nv4, 25, data) : NV4_GR_ILLEGAL;
+        case 0x2fc:
+            return is_new ? nv4_color_conv_method(nv4, data) : NV4_GR_ILLEGAL;
         case 0x300:
             nv4_set_color_fmt(nv4, nv4_sifm_fmt(data));
             return NV4_GR_OK;
@@ -2823,29 +3081,39 @@ nv4_pgraph_2d_method(nv4_t *nv4, nv4_gr_chan_t *ch, int cls, uint32_t mthd, uint
         case 0x1f:
         case 0x5f:
             return nv4_class_blit(nv4, ch, cls, mthd, data);
+        /* The TNT2 has the colour conversion method (dither or truncate
+           to a 16 bpp surface; 2D is drawn truncated) on the TNT's image
+           classes too: the drivers that serve both chips (Windows XP's
+           own 56.73) bind the TNT's class numbers and send it there. */
         case 0x21:
         case 0x61:
+            if ((cls == 0x61) && (mthd == 0x2f8) && (nv4->chip == NV4_CHIP_TNT2))
+                return nv4_color_conv_method(nv4, data);
             return nv4_class_ifc(nv4, ch, cls, mthd, data);
         case 0x36:
         case 0x76:
+            if ((cls == 0x76) && (mthd == 0x2f8) && (nv4->chip == NV4_CHIP_TNT2))
+                return nv4_color_conv_method(nv4, data);
             return nv4_class_sifc(nv4, ch, cls, mthd, data);
         case 0x60:
+            if ((mthd == 0x3e0) && (nv4->chip == NV4_CHIP_TNT2))
+                return nv4_color_conv_method(nv4, data);
             return nv4_class_iifc(nv4, ch, mthd, data);
-        /* The TNT2's own image classes: the TNT's with a colour conversion
-           method (dither or truncate to a 16 bpp surface; 2D is drawn
-           truncated). On the TNT these numbers are not image classes. */
+        /* The TNT2's own image classes: the TNT's with the colour
+           conversion method. On the TNT these numbers are not image
+           classes. */
         case 0x64:
             if (nv4->chip != NV4_CHIP_TNT2)
                 break;
-            return (mthd == 0x3e0) ? NV4_GR_OK : nv4_class_iifc(nv4, ch, mthd, data);
+            return (mthd == 0x3e0) ? nv4_color_conv_method(nv4, data) : nv4_class_iifc(nv4, ch, mthd, data);
         case 0x65:
             if (nv4->chip != NV4_CHIP_TNT2)
                 break;
-            return (mthd == 0x2f8) ? NV4_GR_OK : nv4_class_ifc(nv4, ch, 0x61, mthd, data);
+            return (mthd == 0x2f8) ? nv4_color_conv_method(nv4, data) : nv4_class_ifc(nv4, ch, 0x61, mthd, data);
         case 0x66:
             if (nv4->chip != NV4_CHIP_TNT2)
                 break;
-            return (mthd == 0x2f8) ? NV4_GR_OK : nv4_class_sifc(nv4, ch, 0x76, mthd, data);
+            return (mthd == 0x2f8) ? nv4_color_conv_method(nv4, data) : nv4_class_sifc(nv4, ch, 0x76, mthd, data);
         case 0x4a:
         case 0x4b:
             return nv4_class_gdi(nv4, ch, cls, mthd, data);
