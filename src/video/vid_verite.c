@@ -4,17 +4,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/pci.h>
-#include <86box/rom.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_svga.h>
-#include <86box/vid_vga.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/rom.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_vga.h>
 
 #include "verite/core.h"
 

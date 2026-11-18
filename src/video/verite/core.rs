@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// The 86Box C device owns VRAM and bus mappings. The Rust core borrows
+// The Beige C device owns VRAM and bus mappings. The Rust core borrows
 // that VRAM only for the duration of each call.
 #![allow(dead_code)]
 
