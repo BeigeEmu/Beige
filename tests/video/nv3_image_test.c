@@ -102,3 +102,9 @@ nv3_pfifo_cache1_decode(uint32_t ptr, uint32_t *bin, uint32_t *mask, uint32_t *s
 {
     CHECK(0);
 }
+
+/* Beige: the image trace in nv3_render_blit.c (nv3_image_trace), off in tests */
+void
+always_log(const char *fmt, ...)
+{
+}

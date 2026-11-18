@@ -91,6 +91,9 @@ int main(void)
 
 /* Unused emulator services fail loudly if a focused test reaches them. */
 void pclog(const char *fmt, ...) {}
+/* Beige: the renderer's trace output (nv3_d3d_trace_left), off in tests */
+void always_log(const char *fmt, ...) {}
+uint32_t nv3_ramin_read32(uint32_t addr, void *priv) { abort(); }
 void nv_warning(const char *fmt, ...) { abort(); }
 void nv3_pgraph_interrupt_invalid(uint32_t num) { abort(); }
 void nv3_render_copy_run(const nv3_render_copy_t *c) { abort(); }
