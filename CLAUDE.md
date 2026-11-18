@@ -86,8 +86,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (Beige's CD-ROM table never got the duplicates). The media menu's folder mounts pause with
   `plat_pause()` (no runctl). Details: `Reports\Upstream sync 2026-11-17 round 3.md`.
   2026-11-18, from Cacodemon345's fork (remote `caco86`): `aaru-fixes-more` (Mode 2 forms), the Rendition
-  Verite V1000 (`vid_verite.c` + a Rust core in `src/video/verite`, built only with `-DVERITE=ON`, which
-  needs rustc 1.85+; ROM `video/verite/phx49.rom`), and 34 NV3/NV4 commits from `nv4-riva-tnt-xp`
+  Verite V1000 (`vid_verite.c`; its RISC and pixel engine translated from the Rust core to C in
+  `src/video/verite/verite_core.c` behind `core.h`, always built, tests `Verite.Core`; ROM
+  `video/verite/phx49.rom`, not in the set yet), and 34 NV3/NV4 commits from `nv4-riva-tnt-xp`
   (speed, game fixes, Voodoo over NV3, new NV tests). That branch starts from an Oct. snapshot of Beige's
   NV code: b0e30c8de, cac43d1d4 and d413bc3a7 were already in Beige in its own form and were skipped.
   Details: `Reports\Cacodemon345 fork ports 2026-11-18.md`.

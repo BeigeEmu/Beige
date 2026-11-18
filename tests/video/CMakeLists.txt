@@ -57,6 +57,17 @@ if(BUILD_TESTING)
     gtest_discover_tests(wd90c31_tests)
 
     # The Mach64 tests include the sources they test.
+    # The Verite V1000 core: the test includes the source it tests.
+    add_executable(verite_core_tests verite_core_test.c)
+    target_include_directories(verite_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(verite_core_tests PRIVATE m)
+    endif()
+    add_test(NAME Verite.Core COMMAND verite_core_tests)
+
     add_executable(mach64_accel_tests vid_ati_mach64_accel_test.c)
     target_include_directories(mach64_accel_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
