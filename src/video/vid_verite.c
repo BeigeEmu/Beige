@@ -86,7 +86,10 @@ verite_render(svga_t *svga)
             case 15:
             case 16:
                 {
-                    uint16_t color = ((uint16_t) ram[a ^ 2] << 8) | ram[((a + 1) & (VRAM_SIZE - 1)) ^ 2];
+                    /* Beige: the RISC's half-word at A is the little-endian one at
+                       A ^ 2 (verite_core.c); it was read the other way round, so
+                       Windows 98's 16 bpp desktop came out in the wrong colours. */
+                    uint16_t color = ram[a ^ 2] | ((uint16_t) ram[(a ^ 2) + 1] << 8);
                     pixel[x]       = (svga->bpp == 15 ? video_15to32 : video_16to32)[color];
                     addr += 2;
                     break;
@@ -104,8 +107,16 @@ verite_recalctimings(svga_t *svga)
 {
     verite_t *v   = svga->priv;
     uint32_t  ctl = verite_reg(v, CRTC_CTL);
-    if (!(ctl & 0x1000) || !(v->mode & 1))
+    if (!(ctl & 0x1000) || !(v->mode & 1)) {
+        /* Beige: in VGA mode the card drives the Bt485's PORTSEL to its VGA
+           path, whatever pixel port mode CR1/CR2 hold (Windows 98's rend.drv
+           leaves them at 16 bpp, and the BIOS never resets them). */
+        if (svga->bpp != 8) {
+            svga->bpp = 8;
+            svga_recalctimings(svga);
+        }
         return;
+    }
 
     int bpp;
     switch (ctl & 15) {
@@ -154,6 +165,12 @@ verite_recalctimings(svga_t *svga)
     svga->vsyncstart                  = lines + front;
     svga->vtotal                      = lines + front + sync + back;
     svga->clock                       = (cpuclock * (double) (1ULL << 32)) / (60.0 * total * svga->vtotal);
+    /* Beige: the timings above are in pixels. The SVGA core multiplies a line by
+       the VGA character width (and doubles it for SR01 bit 3), which ran native
+       modes at 60/9 Hz. */
+    svga->char_width = 1;
+    if (svga->seqregs[1] & 8)
+        svga->clock /= 2.0;
     svga->interlace = svga->linedbl = svga->rowcount = 0;
     svga->split                                      = 0x1000;
     svga->monitor->mon_overscan_x = svga->monitor->mon_overscan_y = 0;
@@ -173,14 +190,18 @@ verite_ext_read(void *priv, uint8_t reg, uint8_t len)
     svga_t   *svga   = &v->vga.svga;
     uint32_t  status = 0;
     int       native = svga->render == verite_render;
+    /* Beige: CRTCStatus as XFree86's v1kregs.h has it: the vertical state in
+       bits 23:22 (01 front porch, 11 sync, 10 back porch), the scan lines left
+       in 21:11, the horizontal state in 10:9. Windows 98's rend.drv waits for
+       the vertical sync bits before it moves the frame base. */
     if (svga->cgastat & 8)
-        status = 3 << 11;
+        status = 3u << 22;
     else if (svga->vc >= svga->dispend)
-        status = (svga->vc < svga->vsyncstart ? 1 : 2) << 11;
+        status = (svga->vc < svga->vsyncstart ? 1u : 2u) << 22;
     if (svga->cgastat & 1)
-        status |= 1 << 9;
-    if (native)
-        status |= (svga->dispend - svga->vc) & 0x1ff;
+        status |= 1u << 9;
+    if (native && (svga->vc < svga->dispend))
+        status |= ((uint32_t) (svga->dispend - svga->vc) & 0x7ff) << 11;
 
     uint32_t value = 0;
     for (unsigned i = 0; i < len; i++) {
