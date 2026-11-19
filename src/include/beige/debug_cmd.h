@@ -17,7 +17,10 @@ extern void debug_cmd_set_device_hook(void (*hook)(const char *args));
 extern void debug_cmd_log_cpu(void);
 
 /* "bp" breakpoints: linear addresses logged (registers and stack) when executed.
-   While any is set, the CPU interprets (no dynarec blocks skip the check). */
+   While any is set, the CPU interprets (no dynarec blocks skip the check).
+   "bp <addr> [n] spin": the first hit also parks that processor there, writing
+   EB FE (jmp $) over the instruction, so memory and page tables can be read at
+   that point at leisure; "unspin" puts the two bytes back. */
 extern int  debug_cmd_bp_count;
 extern void debug_cmd_bp_check(uint32_t lin);
 

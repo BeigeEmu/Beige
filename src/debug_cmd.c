@@ -255,6 +255,9 @@ static uint32_t debug_cmd_bp_addr[DEBUG_CMD_BPS];
 static uint32_t debug_cmd_bp_left[DEBUG_CMD_BPS];
 static uint8_t  debug_cmd_bp_phys[DEBUG_CMD_BPS]; /* 1: physical address, 2: selector:offset */
 static uint16_t debug_cmd_bp_sel[DEBUG_CMD_BPS];
+static uint8_t  debug_cmd_bp_spin[DEBUG_CMD_BPS]; /* park the processor there (jmp $) when hit */
+static uint32_t debug_cmd_spin_phys = 0xffffffff;
+static uint8_t  debug_cmd_spin_save[2];
 
 static uint32_t
 debug_cmd_lin_read32(uint32_t lin)
@@ -307,6 +310,17 @@ debug_cmd_bp_check(uint32_t lin)
         } else if (debug_cmd_bp_addr[i] != lin)
             continue;
         debug_cmd_bp_left[i]--;
+        if (debug_cmd_bp_spin[i] && (debug_cmd_spin_phys == 0xffffffff)) {
+            uint64_t p = (cr0 >> 31) ? mmutranslate_noabrt(lin, 0) : (uint64_t) lin;
+            if (p != 0xffffffffffffffffULL) {
+                debug_cmd_spin_phys    = (uint32_t) p;
+                debug_cmd_spin_save[0] = mem_readb_phys(debug_cmd_spin_phys);
+                debug_cmd_spin_save[1] = mem_readb_phys(debug_cmd_spin_phys + 1);
+                mem_writeb_phys(debug_cmd_spin_phys, 0xeb);
+                mem_writeb_phys(debug_cmd_spin_phys + 1, 0xfe);
+                always_log("debug_cmd: bp %08x parked (phys %08x, jmp $); \"unspin\" puts it back\n", lin, debug_cmd_spin_phys);
+            }
+        }
         uint32_t sp = ss + ESP;
         always_log("debug_cmd: bp %08x cs %04x eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x esp %08x | "
                    "ds %08x es %08x fs %04x:%08x-%08x | stack %08x %08x %08x %08x %08x %08x %08x %08x\n",
@@ -387,7 +401,8 @@ debug_cmd_bp(char *arg, int phys)
         debug_cmd_bp_sel[debug_cmd_bp_count] = (uint16_t) addr;
         addr = strtoul(end + 1, &end, 16);
     }
-    n = strtoul(end, NULL, 0);
+    n = strtoul(end, &end, 0);
+    debug_cmd_bp_spin[debug_cmd_bp_count] = strstr(end, "spin") != NULL;
 
     debug_cmd_bp_addr[debug_cmd_bp_count] = addr;
     debug_cmd_bp_left[debug_cmd_bp_count] = n ? n : 8;
@@ -693,7 +708,14 @@ debug_cmd_run(char *line)
         debug_cmd_bp(arg, 1);
     else if (!strcmp(line, "bps"))
         debug_cmd_bp(arg, 2);
-    else if (!strcmp(line, "peek"))
+    else if (!strcmp(line, "unspin")) {
+        if (debug_cmd_spin_phys != 0xffffffff) {
+            mem_writeb_phys(debug_cmd_spin_phys, debug_cmd_spin_save[0]);
+            mem_writeb_phys(debug_cmd_spin_phys + 1, debug_cmd_spin_save[1]);
+            always_log("debug_cmd: unspin %08x\n", debug_cmd_spin_phys);
+            debug_cmd_spin_phys = 0xffffffff;
+        }
+    } else if (!strcmp(line, "peek"))
         debug_cmd_peek(arg);
     else if (!strcmp(line, "peekp"))
         debug_cmd_peekp(arg);
