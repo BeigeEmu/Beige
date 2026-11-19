@@ -88,9 +88,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   2026-11-18, from Cacodemon345's fork (remote `caco86`): `aaru-fixes-more` (Mode 2 forms), the Rendition
   Verite V1000 (`vid_verite.c`; its RISC and pixel engine translated from the Rust core to C in
   `src/video/verite/verite_core.c` behind `core.h`, always built, tests `Verite.Core`; ROM
-  `video/verite/phx49.rom`; an add-in PCI card; Windows 98's own driver runs at 640x480x16 once
-  CRTCStatus follows XFree86's v1kregs.h -- but not under `DISPLAY.SYS` code pages: renduc.dll finds the
-  video BIOS through INT 43h), and 34 NV3/NV4 commits from `nv4-riva-tnt-xp`
+  `video/verite/phx49.rom`; an add-in PCI card; Windows 98's own driver runs (640x480 to
+  1024x768 at 8/16 bpp, 800x600x32, DirectDraw tests, DOS boxes) once CRTCStatus follows XFree86's
+  v1kregs.h -- but not under `DISPLAY.SYS` code pages: renduc.dll finds the video BIOS through INT 43h;
+  Mode register 72h bit 1 VGA, bit 0 the native A0000h window; the Bt485 cursor only in native mode;
+  its DX3 Direct3D HAL is untested, as DirectX 9 on the test disk shows it Not Available), and 34 NV3/NV4 commits from `nv4-riva-tnt-xp`
   (speed, game fixes, Voodoo over NV3, new NV tests). That branch starts from an Oct. snapshot of Beige's
   NV code: b0e30c8de, cac43d1d4 and d413bc3a7 were already in Beige in its own form and were skipped.
   Details: `Reports\Cacodemon345 fork ports 2026-11-18.md`.
