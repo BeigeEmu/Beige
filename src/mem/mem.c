@@ -146,6 +146,23 @@ typedef struct mem_tlb_t {
     int        held_list_num; /* mem_held_list_num */
     int        held_mode;     /* mem_held_mode */
     uintptr_t  held_hit;      /* mem_held_hit */
+    /* Upstream PR 8917 (mem_flush_write_page()), per processor here, as the
+       write ring it describes: a bit for each wl[] slot that may be in use,
+       so that mem_flush_write_page() visits only those (set when a slot is
+       filled; a slot emptied elsewhere keeps its bit until
+       mem_flush_write_page() or a flush of the whole ring finds it empty).
+       Then a bit for each 4 KiB page that mem_flush_write_page() may find
+       an entry of this processor to change for: wl_direct by the RAM page a
+       writelookup2[] or held pointer writes, set where such a pointer is
+       made, and wl_tracked by the page a page_lookup[] or held page entry
+       points to. Every such pointer or entry made since
+       mem_flush_write_page() last went through the page has its bit; one it
+       went through is in the form it leaves, which it would not change
+       again. Only the processor itself sets or clears them; a bit left set
+       costs only a scan. */
+    uint64_t   wl_used_bits[4];        /* writelookup_used */
+    uint64_t   wl_direct[1 << 14];     /* writelookup_direct */
+    uint64_t   wl_tracked[1 << 14];    /* writelookup_tracked */
 } mem_tlb_t;
 
 #ifdef CPU_FX
@@ -200,6 +217,13 @@ mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_p
 #define mem_held_list_num     (mem_tlb->held_list_num)
 #define mem_held_mode         (mem_tlb->held_mode)
 #define mem_held_hit          (mem_tlb->held_hit)
+#define writelookup_used      (mem_tlb->wl_used_bits)
+#define writelookup_direct    (mem_tlb->wl_direct)
+#define writelookup_tracked   (mem_tlb->wl_tracked)
+
+#define WL_TEST(map, pg)  ((map)[(pg) >> 6] & ((uint64_t) 1 << ((pg) & 63)))
+#define WL_SET(map, pg)   ((map)[(pg) >> 6] |= ((uint64_t) 1 << ((pg) & 63)))
+#define WL_CLEAR(map, pg) ((map)[(pg) >> 6] &= ~((uint64_t) 1 << ((pg) & 63)))
 
 #ifndef CPU_FX
 
@@ -326,6 +350,7 @@ mem_tlb_reset(mem_tlb_t *t)
     t->rl_next[0] = t->rl_next[1] = 0;
     t->rl_used[0] = t->rl_used[1] = 0;
     t->wl_next = t->wl_used = 0;
+    memset(t->wl_used_bits, 0, sizeof(t->wl_used_bits));
     t->stale   = 0;
     t->rl_ring0_num = t->wl_ring0_num = 0;
     t->walk_page    = 0xffffffff;
@@ -761,6 +786,7 @@ clear_write_lookup(void)
             writelookup[c]               = 0xffffffff;
         }
     }
+    memset(writelookup_used, 0, sizeof(writelookup_used));
     writel_used = 0;
     writelnext  = 0;
     mem_held_lock_drop();
@@ -1006,13 +1032,29 @@ mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
     const page_t *page_target = &pages[addr >> 12];
     /* Where the page is stored, if not at ram[addr] (remapped RAM). */
     const uint8_t *mem        = ((page_target->mem != NULL) && (page_target->mem != page_ff)) ? page_target->mem : NULL;
+    uint32_t       mem_ram_page = 0xffffffff;
 
     /* Beige: another processor's saved TLB may map the page too. */
     mem_tlb_others_stale();
     mmut_hit_w = (uintptr_t) LOOKUP_INV;
 
-    for (uint16_t c = 0; c < 256; c++) {
-        if (writelookup[c] != (int) 0xffffffff) {
+    if ((mem != NULL) && (mem >= ram) && ((size_t) (mem - ram) < ((size_t) mem_size << 10)))
+        mem_ram_page = (uint32_t) ((mem - ram) >> 12);
+    if (!WL_TEST(writelookup_direct, addr >> 12) && !WL_TEST(writelookup_tracked, addr >> 12) &&
+        ((mem_ram_page == 0xffffffff) || !WL_TEST(writelookup_direct, mem_ram_page)))
+        return;
+
+    for (int w = 0; w < 4; w++) {
+        uint64_t bits = writelookup_used[w];
+
+        while (bits) {
+            int c = (w << 6) | __builtin_ctzll(bits);
+
+            bits &= bits - 1;
+            if (writelookup[c] == (int) 0xffffffff) {
+                writelookup_used[w] &= ~((uint64_t) 1 << (c & 63));
+                continue;
+            }
             /* Match every virtual alias of the physical page, not only the
                one being compiled, as each holds its own RAM offset. */
             uintptr_t     virt_page = (uintptr_t) (uint32_t) writelookup[c] << 12;
@@ -1045,6 +1087,11 @@ mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
             }
         }
     }
+
+    WL_CLEAR(writelookup_direct, addr >> 12);
+    WL_CLEAR(writelookup_tracked, addr >> 12);
+    if (mem_ram_page != 0xffffffff)
+        WL_CLEAR(writelookup_direct, mem_ram_page);
 }
 
 /* The 486's reset line window (mem_a20_reset_line_close() and the comment
@@ -1650,8 +1697,11 @@ addwritelookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
     if (pages[phys >> 12].block || pages[phys >> 12].block_2) {
 #endif
         pl = &pages[phys >> 12];
-    } else
+        WL_SET(writelookup_tracked, phys >> 12);
+    } else {
         ptr = (uintptr_t) &ram[(uintptr_t) (ram_addr & ~0xFFF) - (uintptr_t) (virt & ~0xfff)];
+        WL_SET(writelookup_direct, ram_addr >> 12);
+    }
 
     /* Held when the page's own walk says ring 3 may not write it. */
     if (cpl_override && (CPL == 3) && mmu_walk_denies(virt, 6)) {
@@ -1681,6 +1731,7 @@ addwritelookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
             writelookup_ring0[writelookup_ring0_num] = writelnext;
         writelookup_ring0_num++;
     }
+    writelookup_used[writelnext >> 6] |= (uint64_t) 1 << (writelnext & 63);
     writelookup[writelnext++] = virt >> 12;
     writelnext &= (cachesize - 1);
     if (writel_used < cachesize)
@@ -3871,17 +3922,17 @@ page_remove_from_evict_list(page_t *page)
     evict_list_unlock();
 }
 
+/* An unchanged value marks nothing dirty, also while a block is compiled: the
+   compile pass fetches each instruction before running it, so a block that
+   stores into its own code was compiled from the bytes the store leaves,
+   unless the store changed them, which marks them. */
 void
 mem_write_ramb_page(uint32_t addr, uint8_t val, page_t *page)
 {
     if (page == NULL)
         return;
 
-#    ifdef USE_DYNAREC
-    if ((page->mem == NULL) || (page->mem == page_ff) || (val != page->mem[addr & 0xfff]) || codegen_in_recompile) {
-#    else
     if ((page->mem == NULL) || (page->mem == page_ff) || (val != page->mem[addr & 0xfff])) {
-#    endif
         uint64_t mask        = (uint64_t) 1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
         int      byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
         uint64_t byte_mask   = (uint64_t) 1 << (addr & PAGE_BYTE_MASK_MASK);
@@ -3902,11 +3953,7 @@ mem_write_ramw_page(uint32_t addr, uint16_t val, page_t *page)
     if (page == NULL)
         return;
 
-#    ifdef USE_DYNAREC
-    if ((page->mem == NULL) || (page->mem == page_ff) || (val != *(uint16_t *) &page->mem[addr & 0xfff]) || codegen_in_recompile) {
-#    else
     if ((page->mem == NULL) || (page->mem == page_ff) || (val != *(uint16_t *) &page->mem[addr & 0xfff])) {
-#    endif
         uint64_t mask        = (uint64_t) 1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
         int      byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
         uint64_t byte_mask   = (uint64_t) 1 << (addr & PAGE_BYTE_MASK_MASK);
@@ -3937,11 +3984,7 @@ mem_write_raml_page(uint32_t addr, uint32_t val, page_t *page)
     if (page == NULL)
         return;
 
-#    ifdef USE_DYNAREC
-    if ((page->mem == NULL) || (page->mem == page_ff) || (val != *(uint32_t *) &page->mem[addr & 0xfff]) || codegen_in_recompile) {
-#    else
     if ((page->mem == NULL) || (page->mem == page_ff) || (val != *(uint32_t *) &page->mem[addr & 0xfff])) {
-#    endif
         uint64_t mask        = (uint64_t) 1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
         int      byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
         uint64_t byte_mask   = (uint64_t) 0xf << (addr & PAGE_BYTE_MASK_MASK);
