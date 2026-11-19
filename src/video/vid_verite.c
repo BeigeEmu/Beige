@@ -23,6 +23,8 @@
 #define VRAM_SIZE  0x400000
 #define BAR_SIZE   0x1000000
 #define TICK_US    50
+#define MODE_VESA  0x01 /* Mode register: A0000h window in native mode */
+#define MODE_VGA   0x02 /* Mode register: VGA mode, else native */
 
 enum {
     CRTC_CTL    = 0x84,
@@ -102,12 +104,24 @@ verite_render(svga_t *svga)
     }
 }
 
+/* Beige: the Bt485 shows its cursor on VGA port data only while CDE is
+   asserted (Bt485A data sheet, CDE/CBLANK* table). Windows 98's rend.drv
+   leaves the cursor on when it hands the card to a full-screen DOS box, so in
+   VGA mode the V1000 must hold CDE low (inferred): no cursor there. */
+static void
+verite_hwcursor_draw(svga_t *svga, int displine)
+{
+    const verite_t *v = svga->priv;
+    if ((verite_reg(v, CRTC_CTL) & 0x1000) && !(v->mode & MODE_VGA))
+        bt48x_hwcursor_draw(svga, displine);
+}
+
 static void
 verite_recalctimings(svga_t *svga)
 {
     verite_t *v   = svga->priv;
     uint32_t  ctl = verite_reg(v, CRTC_CTL);
-    if (!(ctl & 0x1000) || !(v->mode & 1)) {
+    if (!(ctl & 0x1000) || (v->mode & MODE_VGA)) {
         /* Beige: in VGA mode the card drives the Bt485's PORTSEL to its VGA
            path, whatever pixel port mode CR1/CR2 hold (Windows 98's rend.drv
            leaves them at 16 bpp, and the BIOS never resets them). */
@@ -256,12 +270,14 @@ static void
 verite_update_bank(verite_t *v)
 {
     uint32_t bank = verite_core_bank(v->core) & 0xffe000;
-    int      vesa = v->mode & 1;
     v->bank       = bank;
-    if (!(v->command & 2)) {
+    /* Beige: Mode register (72h) as XFree86's v1kregs.h has it: bit 1 VGA
+       mode, else native; bit 0 opens the banked A0000h window in native mode
+       only. Native mode without bit 0 (XFree86 writes 00h) decodes neither. */
+    if (!(v->command & 2) || !(v->mode & (MODE_VGA | MODE_VESA))) {
         mem_mapping_disable(&v->vga.svga.mapping);
         mem_mapping_disable(&v->banked);
-    } else if (vesa) {
+    } else if (!(v->mode & MODE_VGA)) {
         mem_mapping_disable(&v->vga.svga.mapping);
         mem_mapping_enable(&v->banked);
     } else {
@@ -277,7 +293,7 @@ verite_settle(verite_t *v)
     uint32_t             status       = verite_core_status(v->core);
     v->endian                         = endian_xor[(status >> 8) & 3];
     uint8_t mode                      = verite_core_mode(v->core);
-    if ((v->mode ^ mode) & 1) {
+    if ((v->mode ^ mode) & (MODE_VGA | MODE_VESA)) {
         v->mode = mode;
         verite_update_bank(v);
         svga_recalctimings(&v->vga.svga);
@@ -599,7 +615,7 @@ verite_init(const device_t *info)
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &verite_timing);
     svga_init(info, &v->vga.svga, v, VRAM_SIZE, verite_recalctimings,
               verite_vga_in, verite_vga_out, NULL, NULL);
-    v->vga.svga.dac_hwcursor_draw = bt48x_hwcursor_draw;
+    v->vga.svga.dac_hwcursor_draw = verite_hwcursor_draw;
     v->vga.svga.ramdac            = v->ramdac;
     v->vga.svga.vsync_callback    = verite_vsync;
     mem_mapping_add(&v->linear, 0, 0, linear_read, NULL, NULL, linear_write, NULL, NULL,
