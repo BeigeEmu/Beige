@@ -701,6 +701,33 @@ loader_units(void)
     free(sent);
 }
 
+/* SrcMode's clamp fields as the microcode writes them: 62 sets or clears both
+   clamp bits, 63 V's alone. The Windows 98 Direct3D microcode leaves a tiling
+   texture unclamped after 62 = FFFF8000h, 63 = FFFF0000h, 62 = 0 (Turok);
+   Speedy3D clamps both with 62 = 8000h, 63 = 10000h (VQuake). */
+static void
+the_clamp_fields_follow_the_microcode(void)
+{
+    const uint32_t program[] = { HALT };
+    machine_t      mc;
+    machine(&mc, program, 1, 0);
+    mc.core->pe.src_mode = 0xB4;
+    spr(mc.core, 62, 0xFFFF8000, &mc.m);
+    spr(mc.core, 63, 0xFFFF0000, &mc.m);
+    CHECK_EQ(mc.core->pe.src_mode, 0x180B4u);
+    spr(mc.core, 62, 0, &mc.m);
+    CHECK_EQ(mc.core->pe.src_mode, 0xB4u);
+    spr(mc.core, 62, 0x8000, &mc.m);
+    CHECK_EQ(mc.core->pe.src_mode, 0x80B4u);
+    spr(mc.core, 63, 0x10000, &mc.m);
+    CHECK_EQ(mc.core->pe.src_mode, 0x180B4u);
+    spr(mc.core, 63, 0, &mc.m);
+    CHECK_EQ(mc.core->pe.src_mode, 0x80B4u);
+    spr(mc.core, 61, 0x4000, &mc.m);
+    CHECK_EQ(mc.core->pe.src_mode, 0xC0B4u);
+    machine_free(&mc);
+}
+
 int
 main(void)
 {
@@ -718,6 +745,7 @@ main(void)
     five_pair_draws_use_all_ten_values_and_align_register_groups();
     a_parameterized_draw_from_the_fifo_pops_the_values_before_the_deltas();
     textures_are_sampled_through_the_masks();
+    the_clamp_fields_follow_the_microcode();
     the_rom_loader_stores_sections_and_starts_the_microcode();
     the_palette_loader_writes_the_ramdac();
     risc_units();
