@@ -94,7 +94,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Mode register 72h bit 1 VGA, bit 0 the native A0000h window; the Bt485 cursor only in native mode;
   its DX3 Direct3D HAL passes DxDiag's test under 98 SE's own DirectX 6.1a -- REND3D.UC loaded at VRAM
   8000h -- but DirectX 9 shows it Not Available; test disk `Source Images\Windows 98\Windows 98 Hard
-  Disk.vhd`, 98 SE with DX 6.1a), and 34 NV3/NV4 commits from `nv4-riva-tnt-xp`
+  Disk.vhd`, 98 SE with DX 6.1a; Turok's Direct3D, VQuake and Rendition's Tomb Raider draw right,
+  Tomb Raider II's Direct3D mode exits, open; SrcMode field write 62 is both clamp bits 16:15, 63 V's
+  alone -- inferred from REND3D.UC's and Speedy3D's sequences), and 34 NV3/NV4 commits from `nv4-riva-tnt-xp`
   (speed, game fixes, Voodoo over NV3, new NV tests). That branch starts from an Oct. snapshot of Beige's
   NV code: b0e30c8de, cac43d1d4 and d413bc3a7 were already in Beige in its own form and were skipped.
   Details: `Reports\Cacodemon345 fork ports 2026-11-18.md`.
