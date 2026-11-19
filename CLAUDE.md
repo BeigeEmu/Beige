@@ -95,7 +95,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   its DX3 Direct3D HAL passes DxDiag's test under 98 SE's own DirectX 6.1a -- REND3D.UC loaded at VRAM
   8000h -- but DirectX 9 shows it Not Available; test disk `Source Images\Windows 98\Windows 98 Hard
   Disk.vhd`, 98 SE with DX 6.1a; Turok's Direct3D, VQuake and Rendition's Tomb Raider draw right,
-  Tomb Raider II's Direct3D mode exits, open; SrcMode field write 62 is both clamp bits 16:15, 63 V's
+  Tomb Raider II's Direct3D mode exits (a page fault in 98 SE's rend32.dll, not the emulation: ContextCreate keeps the context in the render target's surface (LCL dwReserved1, B00B3A1E), ContextDestroy frees its command pages but leaves that pointer, and TR2 releases its 3D device after three flips, so DirectDraw's flip back to the GDI surface writes into a freed page); SrcMode field write 62 is both clamp bits 16:15, 63 V's
   alone -- inferred from REND3D.UC's and Speedy3D's sequences), and 34 NV3/NV4 commits from `nv4-riva-tnt-xp`
   (speed, game fixes, Voodoo over NV3, new NV tests). That branch starts from an Oct. snapshot of Beige's
   NV code: b0e30c8de, cac43d1d4 and d413bc3a7 were already in Beige in its own form and were skipped.
@@ -732,6 +732,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
   debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB).
+  `bp <addr> [n] spin` also parks the processor there (EB FE written over the instruction) for reading memory
+  and page tables at that point; `unspin` puts the bytes back.
 - Audio input (2026-11-01): every sound device whose real hardware could record takes the host's input
   (`sound_in_add_handler()`, host capture opened by `sound_in_start_input()` -- only while recording where
   the card allows -- and `DEVICE_AUDIO_IN` on the device, or on a board's internal sound device, else
