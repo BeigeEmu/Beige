@@ -75,6 +75,14 @@ public:
     void tapeReload(int index, int slot);
     void tapeUpdateMenu(int i);
 
+    void mdNewImage(int i);
+    void mdSelectImage(int i, bool wp);
+    void mdMount(int i, const QString &filename, bool wp);
+    void mdEject(int i);
+    void mdReloadPrev(int i);
+    void mdReload(int index, int slot);
+    void mdUpdateMenu(int i);
+
     void nicConnect(int i);
     void nicDisconnect(int i);
     void nicUpdateMenu(int i);
@@ -95,6 +103,7 @@ private:
     QMap<int, QMenu *> rdiskMenus;
     QMap<int, QMenu *> moMenus;
     QMap<int, QMenu *> tapeMenus;
+    QMap<int, QMenu *> mdMenus;
     QMap<int, QMenu *> netMenus;
 
     QString                 getMediaOpenDirectory();
@@ -128,6 +137,8 @@ private:
 
     int tapeEjectPos;
     int tapeImageHistoryPos[MAX_PREV_IMAGES];
+    int mdEjectPos;
+    int mdImageHistoryPos[MAX_PREV_IMAGES];
 
     int netDisconnPos;
 

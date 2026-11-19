@@ -60,6 +60,7 @@ extern "C" {
 #include <beige/rdisk.h>
 #include <beige/mo.h>
 #include <beige/scsi_tape.h>
+#include <beige/md.h>
 #include <beige/hdd.h>
 #include <beige/thread.h>
 #include <beige/network.h>
@@ -467,6 +468,9 @@ ui_sb_update_icon_wp(int tag, int state)
         case SB_TAPE:
             machine_status.tape[item].write_prot = state > 0 ? true : false;
             break;
+        case SB_MD:
+            machine_status.md[item].write_prot = state > 0 ? true : false;
+            break;
     }
 
     if (main_window != nullptr)
@@ -503,6 +507,9 @@ ui_sb_update_icon_state(int tag, int state)
             break;
         case SB_TAPE:
             machine_status.tape[item].empty = state > 0 ? true : false;
+            break;
+        case SB_MD:
+            machine_status.md[item].empty = state > 0 ? true : false;
             break;
         case SB_HDD:
             break;
@@ -545,6 +552,9 @@ ui_sb_update_icon(int tag, int active)
         case SB_TAPE:
             machine_status.tape[item].active = active > 0 ? true : false;
             break;
+        case SB_MD:
+            machine_status.md[item].active = active > 0 ? true : false;
+            break;
         case SB_HDD:
             machine_status.hdd[item].active = active > 0 ? true : false;
             if (active > 0)
@@ -585,6 +595,9 @@ ui_sb_update_icon_write(int tag, int write)
             break;
         case SB_TAPE:
             machine_status.tape[item].write_active = write > 0 ? true : false;
+            break;
+        case SB_MD:
+            machine_status.md[item].write_active = write > 0 ? true : false;
             break;
         case SB_HDD:
             machine_status.hdd[item].write_active = write > 0 ? true : false;
