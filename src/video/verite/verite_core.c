@@ -2045,8 +2045,19 @@ spr(verite_core *c, uint32_t index, uint32_t value, const vram_t *m)
         case 50 ... 55:
             srmask(&pe->src_mode, value, 1u << src_bits[index - 50]);
             break;
-        case 61 ... 63:
-            srmask(&pe->src_mode, value, 1u << (index - 61 + 14));
+        case 61:
+            srmask(&pe->src_mode, value, SRC_CHROMA_BLACK_YUV);
+            break;
+        case 62:
+            /* Both clamp bits, 16:15, not U's alone: the Windows 98 Direct3D
+               microcode sets a tiling texture with 62 = FFFF8000h, 63 = FFFF0000h,
+               62 = 0, and Turok's tiled walls then drew with V clamped (streaks);
+               Speedy3D (VQuake) writes 62 = 8000h, then 63 = 10000h, and needs
+               both. Inferred: no V1000 document covers the field writes. */
+            srmask(&pe->src_mode, value, SRC_U_CLAMP | SRC_V_CLAMP);
+            break;
+        case 63:
+            srmask(&pe->src_mode, value, SRC_V_CLAMP);
             break;
         case 83:
             srmask(&pe->src_mode, value, 1u << 17);
