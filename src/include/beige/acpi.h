@@ -212,6 +212,7 @@ typedef struct acpi_t {
     double      ich_per_us;    /* ICH2: the periodic SMI's period (GEN_PMCON_1) */
     pc_timer_t  ich_swsmi_timer;
     pc_timer_t  ich_per_timer;
+    uint16_t    via_pri_irq;   /* VIA Primary Interrupt Channel (PCI Rx45-44) */
     pc_timer_t  timer;
     pc_timer_t  resume_timer;
     pc_timer_t  pwrbtn_timer;
@@ -255,8 +256,10 @@ extern void       acpi_rtc_irq(void);
 extern atomic_int acpi_pwrbut_pressed;
 #endif
 extern int        acpi_enabled;
-/* Nonzero while the machine is in an ACPI sleeping state: pc_run() then calls
-   acpi_sleep_run() instead of running the CPU. */
+/* While the machine is in an ACPI sleeping state, that state's SUS_* flags,
+   and 0 otherwise: pc_run() then calls acpi_sleep_run() instead of running
+   the CPU. SUS_NVR marks suspend to RAM, where the main power (VCC) is off
+   and only the resume well and the devices on standby power still run. */
 extern int        acpi_sleeping;
 
 extern const device_t acpi_ali_device;
@@ -286,6 +289,8 @@ extern void    acpi_sleep_run(int32_t cycs);
 extern void    acpi_gpe_event(int source);
 /* "acpi ..." debug and automation commands; the answer goes to out. */
 extern int     acpi_command(const char *args, char *out, int out_len);
+/* IRQs raised while the machine sleeps (IRQ resume). */
+extern void    acpi_irq_resume(uint16_t lines, uint16_t unmasked);
 extern void    acpi_update_irq(acpi_t *dev);
 extern void    acpi_raise_smi(void *priv, int do_smi);
 extern void    acpi_gp_timer_timeout(void *priv, int n);
@@ -300,6 +305,7 @@ extern void    acpi_set_piix4_ab(acpi_t *dev, int ab);
 extern void    acpi_set_via_686(acpi_t *dev, int model);
 extern void    acpi_set_ali_m1543c(acpi_t *dev, int m1543c);
 extern void    acpi_pm_timer_hold(acpi_t *dev, int hold);
+extern void    acpi_set_via_pri_irq(acpi_t *dev, uint16_t irqs);
 extern void    acpi_set_irq_mode(acpi_t *dev, int irq_mode);
 extern void    acpi_set_irq_pin(acpi_t *dev, int irq_pin);
 extern void    acpi_set_irq_line(acpi_t *dev, int irq_line);

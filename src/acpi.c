@@ -444,7 +444,7 @@ acpi_enter_sleep(acpi_t *dev, int typ, int sus_typ)
     dev->sleep_typ    = typ;
     dev->sleep_flags  = sus_typ;
     dev->wake_pending = 0;
-    acpi_sleeping     = 1;
+    acpi_sleeping     = sus_typ;
     pclog("ACPI: sleeping (SLP_TYP %i)\n", dev->sleep_typ);
 }
 
@@ -715,10 +715,10 @@ acpi_wake_source(const acpi_t *dev)
             return !!gp;
         }
         case VEN_ALI:
-            /* The M1543C's IRQ resume: GPE1 bits 15-8, only in the sleeping
-               state (acpi_ali_irq_resume()). */
+            /* The IRQ resume: GPE1 bits 15-8 on the M1543C, 11-10 on the
+               M1543, only in the sleeping state (acpi_ali_irq_resume()). */
             return !!(dev->regs.gpsts & dev->regs.gpen & 0x0d04) ||
-                   (dev->ali_m1543c && (dev->regs.gpsts1 & dev->regs.gpen1 & 0xff00));
+                   !!(dev->regs.gpsts1 & dev->regs.gpen1 & (dev->ali_m1543c ? 0xff00 : 0x0c00));
         case VEN_INTEL_ICH2:
             /* Every GPE0 bit but THRM_STS and TCOSCI_STS wakes, and the GPIs. */
             return !!(dev->regs.gpsts & dev->regs.gpen & 0x09b8) || !!(dev->regs.gpsts1 & dev->regs.gpen1);
@@ -2569,15 +2569,17 @@ acpi_reg_write_via(int size, uint16_t addr, uint8_t val, void *priv)
     switch (addr) {
         case 0x28:
         case 0x29:
-            /* GLBSTS - Global Status Register (IO) */
-            dev->regs.glbsts &= ~((val << shift16) & 0x007f);
+            /* GLBSTS - Global Status Register (IO); bit 7 is PIRSM_STS, as
+               on the VT82C596B (acpi_irq_resume()). */
+            dev->regs.glbsts &= ~((val << shift16) & 0x00ff);
             acpi_via_bios_sts_cleared(dev);
             break;
         case 0x2a:
         case 0x2b:
             /* GLBEN - Global Enable Register (IO) */
             level           = acpi_via_smi_level(dev);
-            dev->regs.glben = ((dev->regs.glben & ~(0xff << shift16)) | (val << shift16)) & 0x007f;
+            /* Bit 7 is PIRSM_EN, as on the VT82C596B (acpi_irq_resume()). */
+            dev->regs.glben = ((dev->regs.glben & ~(0xff << shift16)) | (val << shift16)) & 0x00ff;
             if (!level && acpi_via_smi_level(dev))
                 acpi_raise_smi(dev, 1);
             break;
@@ -3702,6 +3704,14 @@ acpi_set_piix4_ab(acpi_t *dev, int ab)
     dev->piix4_ab = ab;
 }
 
+/* The VIA Primary Interrupt Channel register (PCI Rx45-44), the IRQs that
+   set PIRSM_STS (acpi_irq_resume()). */
+void
+acpi_set_via_pri_irq(acpi_t *dev, uint16_t irqs)
+{
+    dev->via_pri_irq = irqs;
+}
+
 void
 acpi_set_slot(acpi_t *dev, int slot)
 {
@@ -3847,14 +3857,24 @@ acpi_pwrbtn_override(acpi_t *dev)
     return 1;
 }
 
-/* The M1543C's IRQ resume status, GPE1 bits 15-8, set while sleeping by an
-   asserted IRQ of its group: IRQ0; 1/12; 3/4; 5/6; 7/9; 10/11; 13; 14/15
-   ( PDF 202-203). */
+/* The M7101's IRQ resume status, set while sleeping by an asserted IRQ: on
+   the M1543C GPE1 bits 15-8, one per group: IRQ0; 1/12; 3/4; 5/6; 7/9;
+   10/11; 13; 14/15; on the M1543 bit 10 for IRQ 0 and bit 11 for IRQ 1,
+   3-7 and 9-15 (M1543 p. 121; as upstream 86Box PR 8985). Not from Suspend
+   to RAM, where the IRQ logic is off. */
 static void
 acpi_ali_irq_resume(acpi_t *dev)
 {
     static const uint16_t groups[8] = { 0x0001, 0x1002, 0x0018, 0x0060, 0x0280, 0x0c00, 0x2000, 0xc000 };
     const uint16_t        irr       = pic.irr | (pic2.irr << 8);
+
+    if (!dev->ali_m1543c) {
+        if (irr & 0x0001)
+            dev->regs.gpsts1 |= 0x0400;
+        if (irr & 0xfefa)
+            dev->regs.gpsts1 |= 0x0800;
+        return;
+    }
 
     for (int i = 0; i < 8; i++) {
         if (irr & groups[i])
@@ -3892,7 +3912,7 @@ acpi_pwrbtn_timer(void *priv)
         acpi_update_irq(dev);
         acpi_smi_edge(dev, old);
     }
-    if (dev->sleeping && (dev->vendor == VEN_ALI) && dev->ali_m1543c)
+    if (dev->sleeping && !(dev->sleep_flags & SUS_NVR) && (dev->vendor == VEN_ALI))
         acpi_ali_irq_resume(dev);
     if (dev->sleeping && acpi_wake_source(dev))
         dev->wake_pending = 1;
@@ -4018,6 +4038,41 @@ acpi_sleep_state(void)
     const acpi_t *dev = acpi_active;
 
     return ((dev != NULL) && dev->sleeping) ? (dev->sleep_typ + 1) : 0;
+}
+
+/* An interrupt request while the machine sleeps (pic.c); lines is the set of
+   IRQ inputs being raised and unmasked those of them the 8259s let through to
+   the processor. In Power On Suspend (not Suspend to RAM, where the IRQ logic
+   has no power), on VIA an IRQ enabled in the Primary Interrupt Channel
+   register (PCI Rx45-44) sets PIRSM_STS (GLBSTS bit 7); PIRSM_EN (GLBEN bit 7)
+   resumes the system on it, then raises SMI# (VT82C596B p. 74 / PDF 80;
+   VT82C686A p. 95 / PDF 101). The VT82C586B datasheet has GLBEN bit 7
+   reserved, but the AOpen AX59Pro ACPI _PTS sets it for S1 (after clearing
+   the Primary Activity Detect Status); GPIO_DIR (I/O 40h) bit 5 turns
+   interrupt resume from Power On Suspend off (VT82C586B p. 53 / PDF 59).
+   Beige: the PIIX4's IRQ_RSM and the M7101's GPE1 IRQ resume bits are
+   sampled from the 8259s' request registers instead (acpi_wake_source(),
+   acpi_ali_irq_resume()). */
+void
+acpi_irq_resume(uint16_t lines, UNUSED(uint16_t unmasked))
+{
+    acpi_t *dev = acpi_active;
+
+    if ((dev == NULL) || !dev->sleeping || (dev->sleep_flags & SUS_NVR))
+        return;
+
+    switch (dev->vendor) {
+        case VEN_VIA:
+        case VEN_VIA_596B:
+            if (((dev->vendor == VEN_VIA) && (dev->regs.gpio_dir & 0x20)) || !(lines & dev->via_pri_irq))
+                return;
+            dev->regs.glbsts |= 0x0080;
+            if (dev->regs.glben & 0x0080)
+                dev->wake_pending = 1;
+            break;
+        default:
+            break;
+    }
 }
 
 /* Beige: an event on one of the chip's general-purpose inputs: its status
