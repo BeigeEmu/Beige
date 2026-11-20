@@ -485,6 +485,7 @@ extern void    bt48x_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, vo
 extern uint8_t bt48x_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga);
 extern void    bt48x_recalctimings(void *priv, svga_t *svga);
 extern void    bt48x_hwcursor_draw(svga_t *svga, int displine);
+extern uint8_t *bt48x_cursor64_data(void *priv);
 extern void    bt48x_set_id(void *priv, uint8_t id); /* Beige */
 
 extern void    ibm_rgb528_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga);

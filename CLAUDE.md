@@ -1632,6 +1632,35 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     debug_cmd `dev ovl` logs the active overlay registers. Not done: YUV 4:1:1 overlay sources, the macroblock
     GFXBLOCK type (reserved). Rig `Work-Rigs\i810\m6tsl-gfx`;
     report `F:\Claude\Beige\Reports\i815 graphics 2026-11-14.md`.
+- **Rendition Verite V2100 and V2200** (`verite_v2100`: Diamond Stealth II S220, BIOS 1.36,
+  `video/verite/v2100_s220_136a.rom`, 4 MB; `verite_v2200`: QDI Vision-1 as a PCI card, BIOS 1.44,
+  `video/verite/v2200_qdi_144.rom`, 8 MB), on the V1000's core (`vid_verite.c`,
+  `verite/verite_core.c`).
+  `verite_core_set_v2x00()` makes the BIOS image the RISC's ROM, word-swapped (the RISC reads its words
+  little-endian): its reset code at FFFFFFF0h stores the sub-vendor ID to FFE00700h (the board's register
+  E0h, config 2Ch) and spins; no microcode loader. The BIOS finds the chip through VGA ports 3DEh/3DFh (the
+  memory and I/O bases' high bytes, table 11g) -- without them it wrote to FFxxh and left Mode 01h, and
+  Windows' VGA output went to the native window. Triangle Engine (`tri` FEh, `tri_draw`): %128-%175
+  shadowed while DrawCtl[3:0] = Bh (writes also set the pixel engine's Z/U/V/R/G/B/A/F; the mono bit fans
+  colours out), the long edge from (XTop, YTop) to YBot, the other from XTop to YMid then XMid, pixels and
+  scan lines from the first edge (included) to the second (not), sub-pixel steps for Z/Q/U/V only, dX bit 31
+  span direction, bit 0 walk direction (lines walk up), bit 5 or DrawCtl bit 12 swapxy; type 3 is a dot,
+  others drawn as triangles (the microcode draws lines and blits as thin triangles); DrawCtl enables Z 4,
+  Q 5, U 6, V 7, RGB 8, A 9, specular 10, F 11, mono 14; specular added when SrcMode bit 17 is set; the
+  pixel engine's iterators are put back afterwards. Fill Engine (E7h-EFh, `fill_op`): a0 format, a1 write
+  mask (per bit: MemCtl reports SGRAM), a2 colour/key, a3 offset, a8-a15 brush/source; mbltf/mbltfo/cbltf
+  take their bits from the input FIFO as it comes (`fill_t`, the RISC stalls meanwhile; Flag bit 1 and
+  Status bit 3 show it). Board: device 2000h, MMIO BAR 18h (256 KB: FIFO apertures, registers from
+  20000h), 128 KB ROM BAR (32 KB mapped at C0000h), refresh from PClkPLL (14.318 MHz x M / N / P), CRTCCtl
+  bit 23 (256-byte FIFO), the 64 x 64 cursor read from CursorBase into the Bt485 model's cursor data
+  (`bt48x_cursor64_data`), DDC on CRTCCtl bits 7:5 (EDID through `ddc_init`). Windows 98 SE with the QDI
+  driver 4.10.01.3581 (`Driver ISOs`): the desktop, DxDiag's Direct3D tests and Turok (800x600, textured)
+  draw right on both boards. Known: after Turok, the radio buttons of the colour-change warning dialog
+  draw black (the host's AND-mask rows for an `rdrawp` ROP blit come out 0; other radio buttons draw).
+  The S220 BIOS shows its size as one digit (8 MB reads "0 MB"). debug_cmd `dev trace N` traces the
+  RISC (fill and tri with their registers), `dev io N` logs host register writes. Rigs
+  `Work-Rigs\verite-v2x00\w98-v2200` and `w98-v2100`; report
+  `F:\Claude\Beige\Reports\Verite V2x00 port 2026-11-20.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

@@ -5,23 +5,29 @@
 #include <string.h>
 
 #include <beige/beige.h>
+#include <beige/debug_cmd.h>
 #include <beige/device.h>
 #include <beige/dma.h>
+#include <beige/i2c.h>
 #include <beige/io.h>
 #include <beige/mem.h>
 #include <beige/pci.h>
 #include <beige/rom.h>
 #include <beige/timer.h>
 #include <beige/video.h>
+#include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_vga.h>
 
+#include "cpu.h"
 #include "verite/core.h"
 
 #define VERITE_ROM "roms/video/verite/phx49.rom"
-#define ROM_SIZE   0x8000
-#define VRAM_SIZE  0x400000
+#define V2100_ROM  "roms/video/verite/v2100_s220_136a.rom"
+#define V2200_ROM  "roms/video/verite/v2200_qdi_144.rom"
+#define ROM_SIZE   0x8000 /* the x86 image, and the V1000's ROM */
 #define BAR_SIZE   0x1000000
+#define MMIO_SIZE  0x40000
 #define TICK_US    50
 #define MODE_VESA  0x01 /* Mode register: A0000h window in native mode */
 #define MODE_VGA   0x02 /* Mode register: VGA mode, else native */
@@ -33,7 +39,18 @@ enum {
     FRAME_BASE  = 0x94,
     CRTC_OFFSET = 0x98,
     CRTC_STATUS = 0x9c,
-    RAMDAC      = 0xb0
+    MEM_CTL     = 0xa0,
+    CURSOR_BASE = 0xac,
+    RAMDAC      = 0xb0,
+    PCLK_PLL    = 0xc0,
+    SUBSYSTEM   = 0xe0 /* Beige: the V2x00's sub-vendor ID, as the RISC stores it */
+};
+
+/* The boards (device_t local). */
+enum {
+    VERITE_V1000,
+    VERITE_V2100,
+    VERITE_V2200
 };
 
 typedef struct {
@@ -41,6 +58,9 @@ typedef struct {
     rom_t         bios;
     mem_mapping_t linear;
     mem_mapping_t banked;
+    mem_mapping_t mmio;
+    int           chip;
+    uint32_t      vram_size, rom_size, mmio_base, subsystem;
     pc_timer_t    timer;
     verite_core  *core;
     void         *ramdac;
@@ -49,6 +69,8 @@ typedef struct {
     uint8_t       bar_hi, io_hi, io_installed, endian, pci_control, mode;
     uint32_t      rom_bar, bank, frame, pitch;
     uint64_t      time_ns;
+    uint64_t      io_log; /* debug_cmd "dev io N": host register writes left to log */
+    void         *i2c, *ddc; /* the V2x00's DDC lines, CRTCCtl bits 7:5 */
     uint32_t      frame_flags;
 } verite_t;
 
@@ -78,8 +100,9 @@ verite_render(svga_t *svga)
         svga->firstline_draw = svga->displine;
     svga->lastline_draw = svga->displine;
 
+    uint32_t vmask = v->vram_size - 1;
     for (int x = 0; x < svga->hdisp; x++) {
-        uint32_t a = addr & (VRAM_SIZE - 1);
+        uint32_t a = addr & vmask;
         switch (svga->bpp) {
             case 8:
                 pixel[x] = svga->map8[ram[a ^ 3] & svga->dac_mask];
@@ -97,7 +120,7 @@ verite_render(svga_t *svga)
                     break;
                 }
             default:
-                pixel[x] = ((uint32_t) ram[(a + 2) & (VRAM_SIZE - 1)] << 16) | ((uint32_t) ram[(a + 1) & (VRAM_SIZE - 1)] << 8) | ram[a];
+                pixel[x] = ((uint32_t) ram[(a + 2) & vmask] << 16) | ((uint32_t) ram[(a + 1) & vmask] << 8) | ram[a];
                 addr += 4;
                 break;
         }
@@ -112,8 +135,27 @@ static void
 verite_hwcursor_draw(svga_t *svga, int displine)
 {
     const verite_t *v = svga->priv;
-    if ((verite_reg(v, CRTC_CTL) & 0x1000) && !(v->mode & MODE_VGA))
-        bt48x_hwcursor_draw(svga, displine);
+    if (!(verite_reg(v, CRTC_CTL) & 0x1000) || (v->mode & MODE_VGA))
+        return;
+    if (v->chip != VERITE_V1000) {
+        /* Beige: the V2x00's cursor is 64 x 64, in its memory at CursorBase:
+           a line's two planes, 8 bytes each and the left pixel in
+           the top bit (big-endian, as the RISC addresses them), the bottom line
+           first. The integrated palette draws it as a Bt485 would. */
+        uint8_t       *cd   = bt48x_cursor64_data(v->ramdac);
+        const uint8_t *ram  = svga->vram;
+        uint32_t       base = verite_reg(v, CURSOR_BASE) & 0xfffc00;
+        int            row  = displine - svga->dac_hwcursor_latch.y;
+        if (row >= 0 && row < 64) {
+            for (int k = 0; k < 8; k++) {
+                uint32_t a            = base + 16 * (63 - row) + k;
+                cd[row * 8 + k]       = ram[(a ^ 3) & (v->vram_size - 1)];
+                cd[512 + row * 8 + k] = ram[((a + 8) ^ 3) & (v->vram_size - 1)];
+            }
+        }
+        svga->dac_hwcursor_latch.cur_xsize = svga->dac_hwcursor_latch.cur_ysize = 64;
+    }
+    bt48x_hwcursor_draw(svga, displine);
 }
 
 static void
@@ -160,7 +202,7 @@ verite_recalctimings(svga_t *svga)
     int      sync  = ((vert >> 17) & 7) + 1;
     int      back  = ((vert >> 11) & 63) + 1;
     unsigned bytes = width * ((bpp + 7) / 8);
-    unsigned fifo  = (ctl & 0x10) ? 128 : 64;
+    unsigned fifo  = (v->chip != VERITE_V1000 && (ctl & 0x800000)) ? 256 : ((ctl & 0x10) ? 128 : 64);
 
     v->frame = verite_reg(v, FRAME_BASE) & 0xffffff;
     v->pitch = ((bytes - !(v->frame & 7)) / fifo * fifo) + (verite_reg(v, CRTC_OFFSET) & 0xffff);
@@ -179,6 +221,23 @@ verite_recalctimings(svga_t *svga)
     svga->vsyncstart                  = lines + front;
     svga->vtotal                      = lines + front + sync + back;
     svga->clock                       = (cpuclock * (double) (1ULL << 32)) / (60.0 * total * svga->vtotal);
+    if (v->chip != VERITE_V1000) {
+        /* Beige: the V2x00's pixel clock PLL: 14.318 MHz * M / N
+           / P (M 8:0, P 12:9, N 18:13), halved by ExtraDiv2, doubled by
+           DoubleClock; a refresh rate outside 40-200 Hz keeps 60 Hz. */
+        uint32_t pll = verite_reg(v, PCLK_PLL);
+        unsigned m = pll & 0x1ff, p = (pll >> 9) & 15, n = (pll >> 13) & 63;
+        if (m && n && p) {
+            double hz = 14318180.0 * m / n / p;
+            if (pll & 0x200000)
+                hz /= 2.0;
+            if (pll & 0x4000000)
+                hz *= 2.0;
+            double refresh = hz / ((double) total * svga->vtotal);
+            if (refresh >= 40.0 && refresh <= 200.0)
+                svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
+        }
+    }
     /* Beige: the timings above are in pixels. The SVGA core multiplies a line by
        the VGA character width (and doubles it for SR01 bit 3), which ran native
        modes at 60/9 Hz. */
@@ -225,8 +284,16 @@ verite_ext_read(void *priv, uint8_t reg, uint8_t len)
             byte = bt48x_ramdac_in(dac_ports[r & 3], r & 4, r & 8, v->ramdac, svga);
         else if (r >= CRTC_STATUS && r < CRTC_STATUS + 4)
             byte = status >> (8 * (r - CRTC_STATUS));
-        else if (r >= CRTC_CTL && r < CRTC_CTL + 4)
+        else if (r >= CRTC_CTL && r < CRTC_CTL + 4) {
             byte |= v->frame_flags >> (8 * (r - CRTC_CTL));
+            /* Beige: the V2x00's DDC pins: the clock (bit 6)
+               and, unless driven (bit 5), the data (bit 7) read the bus. */
+            if (r == CRTC_CTL && v->i2c) {
+                byte = (byte & ~0x40) | (i2c_gpio_get_scl(v->i2c) ? 0x40 : 0);
+                if (!(byte & 0x20))
+                    byte = (byte & ~0x80) | (i2c_gpio_get_sda(v->i2c) ? 0x80 : 0);
+            }
+        }
         value |= (uint32_t) byte << (8 * i);
     }
     return value;
@@ -247,9 +314,17 @@ verite_ext_write(void *priv, uint8_t reg, uint32_t value, uint8_t len)
     }
     if (reg < FRAME_BASE + 4 && reg + len > FRAME_BASE)
         v->frame_flags &= ~0x44000;
-    if (reg < CRTC_STATUS && reg + len > CRTC_CTL) {
+    if ((reg < CRTC_STATUS && reg + len > CRTC_CTL) || (v->chip != VERITE_V1000 && reg < PCLK_PLL + 4 && reg + len > PCLK_PLL)) {
         svga_recalctimings(&v->vga.svga);
         verite_redraw(v);
+    }
+    if (v->chip != VERITE_V1000 && reg == SUBSYSTEM)
+        v->subsystem = value;
+    if (v->i2c && reg <= CRTC_CTL && reg + len > CRTC_CTL) {
+        /* DDC: writing 0 to bit 6 pulls the clock low, 1 lets it go; bit 7
+           drives the data while bit 5 is set. */
+        uint8_t ctl = v->regs[CRTC_CTL];
+        i2c_gpio_set(v->i2c, !!(ctl & 0x40), (ctl & 0x20) ? !!(ctl & 0x80) : 1);
     }
 }
 
@@ -311,7 +386,7 @@ verite_settle(verite_t *v)
 static void
 verite_run(verite_t *v)
 {
-    verite_core_run(v->core, v->time_ns, v->vga.svga.vram, VRAM_SIZE, &board, v);
+    verite_core_run(v->core, v->time_ns, v->vga.svga.vram, v->vram_size, &board, v);
     verite_settle(v);
 }
 
@@ -342,7 +417,7 @@ verite_port_read(uint16_t port, uint8_t len, verite_t *v)
     verite_run(v);
     if (reg >= 0x80)
         return verite_ext_read(v, reg, len);
-    uint32_t value = verite_core_read(v->core, reg, len, v->vga.svga.vram, VRAM_SIZE);
+    uint32_t value = verite_core_read(v->core, reg, len, v->vga.svga.vram, v->vram_size);
     verite_settle(v);
     return value;
 }
@@ -351,11 +426,15 @@ static void
 verite_port_write(uint16_t port, uint32_t value, uint8_t len, verite_t *v)
 {
     uint8_t reg = port & 0xff;
+    if (v->io_log) {
+        v->io_log--;
+        pclog("[VERITE] host %02X/%d = %08X at %04X:%08X\n", reg, len, value, CS, cpu_state.pc);
+    }
     verite_run(v);
     if (reg >= 0x80)
         verite_ext_write(v, reg, value, len);
     else {
-        verite_core_write(v->core, reg, value, len, v->vga.svga.vram, VRAM_SIZE, &board, v);
+        verite_core_write(v->core, reg, value, len, v->vga.svga.vram, v->vram_size, &board, v);
         if (reg < 0x10)
             verite_run(v);
         if ((reg <= 0x48 && reg + len > 0x48) || (reg < 0x78 && reg + len > 0x72))
@@ -401,6 +480,13 @@ verite_vga_in(uint16_t port, void *priv)
     verite_t *v = priv;
     if (port >= 0x3c6 && port <= 0x3c9)
         return bt48x_ramdac_in(port, 0, 0, v->ramdac, &v->vga.svga);
+    /* Beige: the V2x00's extended VGA registers: the
+       native memory base's bits 31:24 and I/O base's bits 15:8, how its BIOS
+       finds the chip's own registers. */
+    if (v->chip != VERITE_V1000 && port == 0x3de)
+        return v->bar_hi;
+    if (v->chip != VERITE_V1000 && port == 0x3df)
+        return v->io_hi;
     return vga_in(port, &v->vga);
 }
 
@@ -419,13 +505,13 @@ verite_vga_out(uint16_t port, uint8_t value, void *priv)
 static uint8_t
 verite_vram_read(verite_t *v, uint32_t addr)
 {
-    return v->vga.svga.vram[(addr ^ v->endian) & (VRAM_SIZE - 1)];
+    return v->vga.svga.vram[(addr ^ v->endian) & (v->vram_size - 1)];
 }
 
 static void
 verite_vram_write(verite_t *v, uint32_t addr, uint8_t value)
 {
-    addr                                = (addr ^ v->endian) & (VRAM_SIZE - 1);
+    addr                                = (addr ^ v->endian) & (v->vram_size - 1);
     v->vga.svga.vram[addr]              = value;
     v->vga.svga.changedvram[addr >> 12] = changeframecount;
 }
@@ -455,6 +541,49 @@ banked_write(uint32_t addr, uint8_t val, void *priv)
     verite_vram_write(v, v->bank + (addr & 0xffff), val);
 }
 
+/* Beige: the V2x00's memory-mapped registers: the input and
+   output FIFO through its four byte swaps, 32 KB each, then the I/O registers
+   from 20000h. */
+static uint8_t
+mmio_reg(uint32_t addr)
+{
+    addr &= MMIO_SIZE - 1;
+    if (addr < 0x20000)
+        return ((addr >> 13) & 0x0c) | (addr & 3);
+    return addr & 0xff;
+}
+
+static uint8_t
+mmio_read(uint32_t addr, void *priv)
+{
+    return verite_port_read(mmio_reg(addr), 1, priv);
+}
+static uint16_t
+mmio_readw(uint32_t addr, void *priv)
+{
+    return verite_port_read(mmio_reg(addr), 2, priv);
+}
+static uint32_t
+mmio_readl(uint32_t addr, void *priv)
+{
+    return verite_port_read(mmio_reg(addr), 4, priv);
+}
+static void
+mmio_write(uint32_t addr, uint8_t val, void *priv)
+{
+    verite_port_write(mmio_reg(addr), val, 1, priv);
+}
+static void
+mmio_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    verite_port_write(mmio_reg(addr), val, 2, priv);
+}
+static void
+mmio_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    verite_port_write(mmio_reg(addr), val, 4, priv);
+}
+
 static void
 verite_decode(verite_t *v, int enable)
 {
@@ -482,11 +611,19 @@ verite_decode(verite_t *v, int enable)
         mem_mapping_set_addr(&v->linear, (uint32_t) v->bar_hi << 24, BAR_SIZE);
     else
         mem_mapping_disable(&v->linear);
+    if (v->chip != VERITE_V1000 && (v->command & 2) && v->mmio_base)
+        mem_mapping_set_addr(&v->mmio, v->mmio_base, MMIO_SIZE);
+    else
+        mem_mapping_disable(&v->mmio);
     verite_update_bank(v);
 
-    if (v->rom_bar & 1)
-        mem_mapping_set_addr(&v->bios.mapping, v->rom_bar & ~(ROM_SIZE - 1), ROM_SIZE);
-    else
+    if (v->rom_bar & 1) {
+        /* Beige: a V2x00's ROM BAR is 128 KB, its x86 image the first 32 KB
+           (all that is mapped at C0000h, where the card starts). */
+        uint32_t base = v->rom_bar & ~(v->rom_size - 1) & ~1u;
+        uint32_t size = (base == 0xc0000) ? ROM_SIZE : v->rom_size;
+        mem_mapping_set_addr(&v->bios.mapping, base, size);
+    } else
         mem_mapping_disable(&v->bios.mapping);
 }
 
@@ -497,6 +634,31 @@ verite_pci_read(int func, int addr, int len, void *priv)
     (void) len;
     if (func)
         return 0xff;
+    if (v->chip != VERITE_V1000) {
+        /* Beige: the V2x00's header: device 2000h, the MMIO
+           BAR at 18h, the sub-vendor ID at 2Ch, a 128 KB ROM. */
+        switch (addr) {
+            case 0x02:
+                return 0x00;
+            case 0x03:
+                return 0x20;
+            case 0x08:
+                return 0;
+            case 0x18:
+            case 0x19:
+                return 0;
+            case 0x1a:
+            case 0x1b:
+                return v->mmio_base >> ((addr - 0x18) * 8);
+            case 0x2c:
+            case 0x2d:
+            case 0x2e:
+            case 0x2f:
+                return v->subsystem >> ((addr - 0x2c) * 8);
+            default:
+                break;
+        }
+    }
     switch (addr) {
         case 0x00:
             return 0x63;
@@ -551,13 +713,23 @@ verite_pci_write(int func, int addr, int len, uint8_t value, void *priv)
         case 0x15:
             v->io_hi = value;
             break;
+        case 0x1a:
+        case 0x1b:
+            if (v->chip == VERITE_V1000)
+                return;
+            {
+                unsigned shift = (addr - 0x18) * 8;
+                v->mmio_base   = ((v->mmio_base & ~(0xffU << shift)) | ((uint32_t) value << shift)) & ~(MMIO_SIZE - 1);
+                break;
+            }
         case 0x30:
         case 0x31:
         case 0x32:
         case 0x33:
             {
                 unsigned shift = (addr - 0x30) * 8;
-                v->rom_bar     = ((v->rom_bar & ~(0xffU << shift)) | ((uint32_t) value << shift)) & 0xffff8001;
+                uint32_t size  = (v->chip == VERITE_V1000) ? ROM_SIZE : 0x20000;
+                v->rom_bar     = ((v->rom_bar & ~(0xffU << shift)) | ((uint32_t) value << shift)) & (~(size - 1) | 1);
                 break;
             }
         case 0x3c:
@@ -578,6 +750,18 @@ verite_available(void)
     return rom_present(VERITE_ROM);
 }
 
+static int
+verite_v2100_available(void)
+{
+    return rom_present(V2100_ROM);
+}
+
+static int
+verite_v2200_available(void)
+{
+    return rom_present(V2200_ROM);
+}
+
 static void
 verite_speed_changed(void *priv)
 {
@@ -595,26 +779,82 @@ verite_reset(void *priv)
     v->bar_hi = v->io_hi = v->irq_line = v->pci_control = 0;
     v->rom_bar                                          = 0xc0001;
     v->frame_flags                                      = 0;
+    v->mmio_base = v->subsystem = 0;
+    if (v->chip != VERITE_V1000) {
+        /* Beige: what the V2x00's reset straps leave:
+           SGRAM (the Fill Engine's per bit write mask), a 3-cycle latency at
+           100 MHz, refresh held to blanking; the clocks for
+           100/66.7 MHz, and the VGA's own pixel clock. */
+        uint32_t memctl = 0x00002403, pclk = 0x00380000 | (1 << 13) | (2 << 9) | 7;
+        for (int i = 0; i < 4; i++) {
+            v->regs[MEM_CTL + i]  = memctl >> (8 * i);
+            v->regs[PCLK_PLL + i] = pclk >> (8 * i);
+        }
+        verite_core_write(v->core, 0x68, 70 | (3 << 9) | (2 << 13) | (5 << 17), 4, v->vga.svga.vram, v->vram_size, &board, v);
+    }
     v->mode                                             = verite_core_mode(v->core);
     verite_decode(v, 1);
     verite_settle(v);
     verite_speed_changed(v);
 }
 
+/* Beige: debug_cmd "dev trace N": the RISC's next N instructions into the
+   log (fill and tri instructions with their registers); "dev io N": the
+   host's next N register writes. */
+static verite_t *verite_debug;
+
+static void
+verite_debug_hook(const char *args)
+{
+    unsigned long long count = 0;
+    if (verite_debug && sscanf(args, "trace %llu", &count) == 1) {
+        verite_core_trace(verite_debug->core, count);
+        pclog("debug_cmd: Verite trace %llu\n", count);
+    } else if (verite_debug && sscanf(args, "io %llu", &count) == 1) {
+        verite_debug->io_log = count;
+        pclog("debug_cmd: Verite io %llu\n", count);
+    } else
+        pclog("debug_cmd: dev: Verite: trace N | io N\n");
+}
+
 static void *
 verite_init(const device_t *info)
 {
-    verite_t *v = calloc(1, sizeof(*v));
-    if (rom_init(&v->bios, VERITE_ROM, 0xc0000, ROM_SIZE, ROM_SIZE - 1, 0, MEM_MAPPING_EXTERNAL)) {
+    verite_t   *v = calloc(1, sizeof(*v));
+    const char *fn;
+    v->chip = (int) info->local;
+    switch (v->chip) {
+        case VERITE_V2100:
+            fn          = V2100_ROM;
+            v->rom_size = 0x20000;
+            break;
+        case VERITE_V2200:
+            fn          = V2200_ROM;
+            v->rom_size = 0x10000;
+            break;
+        default:
+            fn          = VERITE_ROM;
+            v->rom_size = ROM_SIZE;
+            break;
+    }
+    v->vram_size = (v->chip == VERITE_V1000) ? 0x400000 : ((uint32_t) device_get_config_int("memory") << 20);
+    if (rom_init(&v->bios, fn, 0xc0000, v->rom_size, v->rom_size - 1, 0, MEM_MAPPING_EXTERNAL)) {
         free(v);
         return NULL;
     }
 
-    v->core   = verite_core_new();
+    v->core = verite_core_new();
+    if (v->chip != VERITE_V1000)
+        verite_core_set_v2x00(v->core, v->bios.rom, v->rom_size);
     v->ramdac = device_add(&bt485_ramdac_device);
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &verite_timing);
-    svga_init(info, &v->vga.svga, v, VRAM_SIZE, verite_recalctimings,
+    svga_init(info, &v->vga.svga, v, v->vram_size, verite_recalctimings,
               verite_vga_in, verite_vga_out, NULL, NULL);
+    if (v->chip != VERITE_V1000) {
+        v->vga.svga.dac_hwcursor.cur_xsize = v->vga.svga.dac_hwcursor.cur_ysize = 64;
+        v->i2c                                                                  = i2c_gpio_init("ddc_verite");
+        v->ddc                                                                  = ddc_init(i2c_gpio_get_bus(v->i2c));
+    }
     v->vga.svga.dac_hwcursor_draw = verite_hwcursor_draw;
     v->vga.svga.ramdac            = v->ramdac;
     v->vga.svga.vsync_callback    = verite_vsync;
@@ -622,8 +862,13 @@ verite_init(const device_t *info)
                     NULL, MEM_MAPPING_EXTERNAL, v);
     mem_mapping_add(&v->banked, 0xa0000, 0x10000, banked_read, NULL, NULL, banked_write, NULL, NULL,
                     NULL, MEM_MAPPING_EXTERNAL, v);
+    mem_mapping_add(&v->mmio, 0, 0, mmio_read, mmio_readw, mmio_readl, mmio_write, mmio_writew, mmio_writel,
+                    NULL, MEM_MAPPING_EXTERNAL, v);
+    mem_mapping_disable(&v->mmio);
     pci_add_card(PCI_ADD_NORMAL, verite_pci_read, verite_pci_write, v, &v->pci_slot);
     verite_reset(v);
+    verite_debug = v;
+    debug_cmd_set_device_hook(verite_debug_hook);
     timer_add(&v->timer, verite_timer, v, 0);
     timer_set_delay_u64(&v->timer, TICK_US * TIMER_USEC);
     return v;
@@ -633,14 +878,23 @@ static void
 verite_close(void *priv)
 {
     verite_t *v = priv;
+    if (verite_debug == v) {
+        debug_cmd_set_device_hook(NULL);
+        verite_debug = NULL;
+    }
     timer_disable(&v->timer);
     timer_disable(&v->vga.svga.timer);
     mem_mapping_disable(&v->vga.svga.mapping);
     verite_decode(v, 0);
     mem_mapping_disable(&v->linear);
     mem_mapping_disable(&v->banked);
+    mem_mapping_disable(&v->mmio);
     mem_mapping_disable(&v->bios.mapping);
     svga_close(&v->vga.svga);
+    if (v->ddc)
+        ddc_close(v->ddc);
+    if (v->i2c)
+        i2c_gpio_close(v->i2c);
     verite_core_free(v->core);
     free(v->bios.rom);
     free(v);
@@ -650,10 +904,78 @@ const device_t verite_v1000_device = {
     .name          = "Rendition Vérité V1000",
     .internal_name = "verite_v1000",
     .flags         = DEVICE_PCI,
+    .local         = VERITE_V1000,
     .init          = verite_init,
     .close         = verite_close,
     .reset         = verite_reset,
     .available     = verite_available,
     .speed_changed = verite_speed_changed,
     .force_redraw  = verite_redraw
+};
+
+static const device_config_t verite_v2100_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 4,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "4 MB",  .value = 4 },
+            { .description = "8 MB",  .value = 8 },
+            { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+static const device_config_t verite_v2x00_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 8,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "4 MB",  .value = 4 },
+            { .description = "8 MB",  .value = 8 },
+            { .description = "16 MB", .value = 16 },
+            { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+const device_t verite_v2100_device = {
+    .name          = "Rendition Vérité V2100 (Diamond Stealth II S220)",
+    .internal_name = "verite_v2100",
+    .flags         = DEVICE_PCI,
+    .local         = VERITE_V2100,
+    .init          = verite_init,
+    .close         = verite_close,
+    .reset         = verite_reset,
+    .available     = verite_v2100_available,
+    .speed_changed = verite_speed_changed,
+    .force_redraw  = verite_redraw,
+    .config        = verite_v2100_config
+};
+
+const device_t verite_v2200_device = {
+    .name          = "Rendition Vérité V2200 (QDI Vision-1)",
+    .internal_name = "verite_v2200",
+    .flags         = DEVICE_PCI,
+    .local         = VERITE_V2200,
+    .init          = verite_init,
+    .close         = verite_close,
+    .reset         = verite_reset,
+    .available     = verite_v2200_available,
+    .speed_changed = verite_speed_changed,
+    .force_redraw  = verite_redraw,
+    .config        = verite_v2x00_config
 };

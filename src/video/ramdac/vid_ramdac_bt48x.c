@@ -491,6 +491,16 @@ bt48x_recalctimings(void *priv, svga_t *svga)
 #endif
 }
 
+/* Beige: the 64 x 64 cursor's planes (512 bytes each, top line first), for a
+   chip that keeps its cursor in its own memory and gives it to the DAC (the
+   Rendition V2x00's integrated one). */
+uint8_t *
+bt48x_cursor64_data(void *priv)
+{
+    bt48x_ramdac_t *ramdac = (bt48x_ramdac_t *) priv;
+    return ramdac->cursor64_data;
+}
+
 void
 bt48x_hwcursor_draw(svga_t *svga, int displine)
 {
