@@ -3120,7 +3120,11 @@ step_op(verite_core *c, uint8_t op, uint8_t d, uint8_t s2, uint8_t s1)
 
     if (op < 0xD8) {
         uint32_t a = src(c, s2), b = src(c, s1);
-        bool     o = (resolve(c, s2) & 1) != 0;
+        /* The odd parameter (y, v, u, b, a) when S2 or S1 is odd: the 2D
+           microcode's colour blits (V10002D.UC 1AB0h, V20002D.UC 1EC4h) set V
+           to 0 with step %0,%0,%1, and its column copies Y with S2 odd and S1
+           even. Inferred. */
+        bool     o = ((resolve(c, s2) | resolve(c, s1)) & 1) != 0;
         int      param;
         switch (op) {
             case 0xD0:
