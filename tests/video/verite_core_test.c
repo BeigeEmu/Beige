@@ -387,6 +387,24 @@ a_parallel_draw_fills_a_span(void)
 }
 
 static void
+a_step_with_an_odd_s1_steps_the_odd_parameter(void)
+{
+    const uint32_t program[] = {
+        a_imm16(0x77, 128, 5),    /* lui    %128, #5 */
+        a_int(0xD2, 0, 0, 1),     /* step   v, %0, %0, %1: V = 0 */
+        a_int(0xD2, 140, 128, 2), /* step   r, %140, %128, %2: R = 5 */
+        HALT,
+    };
+    machine_t mc;
+    machine(&mc, program, COUNT(program), 0);
+    mc.core->pe.v = 0x1230000;
+    run(&mc);
+    CHECK_EQ((uint32_t) mc.core->pe.v, 0);
+    CHECK_EQ((uint32_t) mc.core->pe.r, 0x50000);
+    machine_free(&mc);
+}
+
+static void
 a_parallel_blit_copies_and_xors(void)
 {
     const uint32_t program[] = { HALT };
@@ -741,6 +759,7 @@ main(void)
     dma_feeds_the_fifo_from_a_command_list();
     a_parallel_draw_fills_a_span();
     a_parallel_blit_copies_and_xors();
+    a_step_with_an_odd_s1_steps_the_odd_parameter();
     a_parameterized_draw_iterates_its_parameters();
     five_pair_draws_use_all_ten_values_and_align_register_groups();
     a_parameterized_draw_from_the_fifo_pops_the_values_before_the_deltas();

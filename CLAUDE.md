@@ -1655,8 +1655,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   bit 23 (256-byte FIFO), the 64 x 64 cursor read from CursorBase into the Bt485 model's cursor data
   (`bt48x_cursor64_data`), DDC on CRTCCtl bits 7:5 (EDID through `ddc_init`). Windows 98 SE with the QDI
   driver 4.10.01.3581 (`Driver ISOs`): the desktop, DxDiag's Direct3D tests and Turok (800x600, textured)
-  draw right on both boards. Known: after Turok, the radio buttons of the colour-change warning dialog
-  draw black (the host's AND-mask rows for an `rdrawp` ROP blit come out 0; other radio buttons draw).
+  draw right on both boards, as does the 16 bpp desktop after a restart (the driver ignores a colour
+  change without one). Scalar steps take the odd parameter (y, v, u, b, a) when S2 *or* S1 is odd: the
+  2D microcode's colour blit (V20002D.UC 1EC4h, V10002D.UC 1AB0h) sets V = 0 with `step %0,%0,%1`
+  after SrcMask's VMask = 0; taken as `step r`, rows read a stale V once a 256-colour app had moved it,
+  and radio buttons (AND/XOR ROP blits) drew black. Inferred; no other microcode has such a step.
   The S220 BIOS shows its size as one digit (8 MB reads "0 MB"). debug_cmd `dev trace N` traces the
   RISC (fill and tri with their registers), `dev io N` logs host register writes. Rigs
   `Work-Rigs\verite-v2x00\w98-v2200` and `w98-v2100`; report
