@@ -1,4 +1,4 @@
-# Rendition Vérité V1000
+# Rendition Vérité V1000, V2100 and V2200
 
 The card is always built. Extract `PHX49.ROM` from `biosv1-1.ZIP` as
 `video/verite/phx49.rom` under a Beige ROM search path, then select
@@ -18,3 +18,18 @@ core's tests translated with it.
 Traces, for looking into microcode: `BEIGE_VERITE_RISC_TRACE=count` (or
 `skip:count`) logs the RISC's next instructions, and
 `BEIGE_VERITE_CTL_LOG=count` its control register accesses.
+
+## V2100 and V2200
+
+**Rendition Vérité V2100 (Diamond Stealth II S220)** needs
+`video/verite/v2100_s220_136a.rom` (Stealth II S220 BIOS 1.36, 128 KB) and
+**Rendition Vérité V2200 (QDI Vision-1)** `video/verite/v2200_qdi_144.rom`
+(V2200 BIOS 1.44, 64 KB). Both are PCI cards with 4 or 8 MB (the V2200 also
+16 MB). They follow what Rendition's drivers program (
+Rev B): the BIOS is also the RISC's ROM, and `verite_core_set_v2x00()` adds
+the Triangle Engine (`tri`) and Fill Engine (E7h-EFh) the V2x00 drivers'
+microcode uses. Windows 9x: the QDI or Rendition reference V2x00 driver.
+
+Debugging: debug_cmd `dev trace N` traces the RISC's next N instructions
+(fill and `tri` with their registers), `dev io N` logs the host's next N
+register writes.

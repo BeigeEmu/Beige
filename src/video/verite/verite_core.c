@@ -3418,7 +3418,15 @@ step(verite_core *c, bool has_forced, uint32_t forced, vram_t *m, board_t *board
         c->trace_skip--;
     else if (c->trace_left) {
         c->trace_left--;
-        if ((ir >> 28) >= 0xE) {
+        if (c->v2x00 && ((ir >> 24) >= 0xE7) && ((ir >> 24) <= 0xEF)) {
+            note(c, "[VERITE] %08X: %08X fill s2 %08X %08X s1 %08X fmt %X wmask %08X color %08X offset %X a8-11 %08X %08X %08X %08X",
+                 cur, ir, peek(c, (uint8_t) (ir >> 8)), peek(c, (uint8_t) ((ir >> 8) | 1)), peek(c, (uint8_t) ir),
+                 c->reg[128], c->reg[129], c->reg[130], c->reg[131], c->reg[136], c->reg[137], c->reg[138], c->reg[139]);
+        } else if (c->v2x00 && ((ir >> 24) == 0xFE)) {
+            note(c, "[VERITE] %08X: %08X tri drawctl %04X dX %08X top %08X,%08X mid %08X,%08X ybot %08X dxl %08X dxt %08X dxb %08X src %08X dst %08X",
+                 cur, ir, c->pe.drawctl, c->shadow[32], c->shadow[0], c->shadow[1], c->shadow[16], c->shadow[17], c->shadow[33],
+                 c->shadow[14], c->shadow[30], c->shadow[46], c->pe.src_mode, c->pe.dst_mode);
+        } else if ((ir >> 28) >= 0xE) {
             const pixel_engine_t *pe = &c->pe;
             note(c,
                  "[VERITE] %08X: %08X src %08X dst %08X fmt %X mask %08X u %08X v %08X s2 %08X %08X cnt %X base %08X stride %08X y %08X",
@@ -3789,6 +3797,13 @@ verite_core_set_v2x00(verite_core *core, const uint8_t *rom, size_t len)
     }
     core->v2x00 = true;
     core_reset(core, true);
+}
+
+void
+verite_core_trace(verite_core *core, uint64_t count)
+{
+    core->trace_skip = 0;
+    core->trace_left = count;
 }
 
 void

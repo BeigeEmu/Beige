@@ -5,17 +5,21 @@
 #include <string.h>
 
 #include <beige/beige.h>
+#include <beige/debug_cmd.h>
 #include <beige/device.h>
 #include <beige/dma.h>
+#include <beige/i2c.h>
 #include <beige/io.h>
 #include <beige/mem.h>
 #include <beige/pci.h>
 #include <beige/rom.h>
 #include <beige/timer.h>
 #include <beige/video.h>
+#include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_vga.h>
 
+#include "cpu.h"
 #include "verite/core.h"
 
 #define VERITE_ROM "roms/video/verite/phx49.rom"
@@ -65,6 +69,8 @@ typedef struct {
     uint8_t       bar_hi, io_hi, io_installed, endian, pci_control, mode;
     uint32_t      rom_bar, bank, frame, pitch;
     uint64_t      time_ns;
+    uint64_t      io_log; /* debug_cmd "dev io N": host register writes left to log */
+    void         *i2c, *ddc; /* the V2x00's DDC lines, CRTCCtl bits 7:5 */
     uint32_t      frame_flags;
 } verite_t;
 
@@ -278,8 +284,16 @@ verite_ext_read(void *priv, uint8_t reg, uint8_t len)
             byte = bt48x_ramdac_in(dac_ports[r & 3], r & 4, r & 8, v->ramdac, svga);
         else if (r >= CRTC_STATUS && r < CRTC_STATUS + 4)
             byte = status >> (8 * (r - CRTC_STATUS));
-        else if (r >= CRTC_CTL && r < CRTC_CTL + 4)
+        else if (r >= CRTC_CTL && r < CRTC_CTL + 4) {
             byte |= v->frame_flags >> (8 * (r - CRTC_CTL));
+            /* Beige: the V2x00's DDC pins: the clock (bit 6)
+               and, unless driven (bit 5), the data (bit 7) read the bus. */
+            if (r == CRTC_CTL && v->i2c) {
+                byte = (byte & ~0x40) | (i2c_gpio_get_scl(v->i2c) ? 0x40 : 0);
+                if (!(byte & 0x20))
+                    byte = (byte & ~0x80) | (i2c_gpio_get_sda(v->i2c) ? 0x80 : 0);
+            }
+        }
         value |= (uint32_t) byte << (8 * i);
     }
     return value;
@@ -306,6 +320,12 @@ verite_ext_write(void *priv, uint8_t reg, uint32_t value, uint8_t len)
     }
     if (v->chip != VERITE_V1000 && reg == SUBSYSTEM)
         v->subsystem = value;
+    if (v->i2c && reg <= CRTC_CTL && reg + len > CRTC_CTL) {
+        /* DDC: writing 0 to bit 6 pulls the clock low, 1 lets it go; bit 7
+           drives the data while bit 5 is set. */
+        uint8_t ctl = v->regs[CRTC_CTL];
+        i2c_gpio_set(v->i2c, !!(ctl & 0x40), (ctl & 0x20) ? !!(ctl & 0x80) : 1);
+    }
 }
 
 static uint32_t
@@ -406,6 +426,10 @@ static void
 verite_port_write(uint16_t port, uint32_t value, uint8_t len, verite_t *v)
 {
     uint8_t reg = port & 0xff;
+    if (v->io_log) {
+        v->io_log--;
+        pclog("[VERITE] host %02X/%d = %08X at %04X:%08X\n", reg, len, value, CS, cpu_state.pc);
+    }
     verite_run(v);
     if (reg >= 0x80)
         verite_ext_write(v, reg, value, len);
@@ -774,6 +798,25 @@ verite_reset(void *priv)
     verite_speed_changed(v);
 }
 
+/* Beige: debug_cmd "dev trace N": the RISC's next N instructions into the
+   log (fill and tri instructions with their registers); "dev io N": the
+   host's next N register writes. */
+static verite_t *verite_debug;
+
+static void
+verite_debug_hook(const char *args)
+{
+    unsigned long long count = 0;
+    if (verite_debug && sscanf(args, "trace %llu", &count) == 1) {
+        verite_core_trace(verite_debug->core, count);
+        pclog("debug_cmd: Verite trace %llu\n", count);
+    } else if (verite_debug && sscanf(args, "io %llu", &count) == 1) {
+        verite_debug->io_log = count;
+        pclog("debug_cmd: Verite io %llu\n", count);
+    } else
+        pclog("debug_cmd: dev: Verite: trace N | io N\n");
+}
+
 static void *
 verite_init(const device_t *info)
 {
@@ -807,8 +850,11 @@ verite_init(const device_t *info)
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &verite_timing);
     svga_init(info, &v->vga.svga, v, v->vram_size, verite_recalctimings,
               verite_vga_in, verite_vga_out, NULL, NULL);
-    if (v->chip != VERITE_V1000)
+    if (v->chip != VERITE_V1000) {
         v->vga.svga.dac_hwcursor.cur_xsize = v->vga.svga.dac_hwcursor.cur_ysize = 64;
+        v->i2c                                                                  = i2c_gpio_init("ddc_verite");
+        v->ddc                                                                  = ddc_init(i2c_gpio_get_bus(v->i2c));
+    }
     v->vga.svga.dac_hwcursor_draw = verite_hwcursor_draw;
     v->vga.svga.ramdac            = v->ramdac;
     v->vga.svga.vsync_callback    = verite_vsync;
@@ -821,6 +867,8 @@ verite_init(const device_t *info)
     mem_mapping_disable(&v->mmio);
     pci_add_card(PCI_ADD_NORMAL, verite_pci_read, verite_pci_write, v, &v->pci_slot);
     verite_reset(v);
+    verite_debug = v;
+    debug_cmd_set_device_hook(verite_debug_hook);
     timer_add(&v->timer, verite_timer, v, 0);
     timer_set_delay_u64(&v->timer, TICK_US * TIMER_USEC);
     return v;
@@ -830,6 +878,10 @@ static void
 verite_close(void *priv)
 {
     verite_t *v = priv;
+    if (verite_debug == v) {
+        debug_cmd_set_device_hook(NULL);
+        verite_debug = NULL;
+    }
     timer_disable(&v->timer);
     timer_disable(&v->vga.svga.timer);
     mem_mapping_disable(&v->vga.svga.mapping);
@@ -839,6 +891,10 @@ verite_close(void *priv)
     mem_mapping_disable(&v->mmio);
     mem_mapping_disable(&v->bios.mapping);
     svga_close(&v->vga.svga);
+    if (v->ddc)
+        ddc_close(v->ddc);
+    if (v->i2c)
+        i2c_gpio_close(v->i2c);
     verite_core_free(v->core);
     free(v->bios.rom);
     free(v);
@@ -855,6 +911,25 @@ const device_t verite_v1000_device = {
     .available     = verite_available,
     .speed_changed = verite_speed_changed,
     .force_redraw  = verite_redraw
+};
+
+static const device_config_t verite_v2100_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 4,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "4 MB",  .value = 4 },
+            { .description = "8 MB",  .value = 8 },
+            { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
 };
 
 static const device_config_t verite_v2x00_config[] = {
@@ -888,7 +963,7 @@ const device_t verite_v2100_device = {
     .available     = verite_v2100_available,
     .speed_changed = verite_speed_changed,
     .force_redraw  = verite_redraw,
-    .config        = verite_v2x00_config
+    .config        = verite_v2100_config
 };
 
 const device_t verite_v2200_device = {
