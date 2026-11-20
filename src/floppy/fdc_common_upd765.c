@@ -1229,6 +1229,17 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
             case 5: /*Command register*/
                 if (fdc->flags & FDC_FLAG_5550)
                     fdc_irq(fdc, 0);
+                /*
+                   Abort with no ID address mark found when writing during the
+                   search for the index hole, like the real controller does,
+                   this is used to unhang the controller if it has stalled during
+                   the index pulse watch when there is no disk in the drive.
+                 */
+                if (fdc->find_index) {
+                    fdc_log("Write to command register during index find, command %02X\n",
+                            fdc->command);
+                    fdc_noidam(fdc);
+                }
                 /* The uPD765 does not accept a command until every result byte
                    has been read out, so writes arriving before that is neither
                    a command byte nor one of its parameters. */
@@ -2120,6 +2131,15 @@ fdc_read(uint16_t addr, void *priv)
                     } else
                         ret = 0xf9;
                 } else {
+                    /*
+                       The change line is gated by drive select, not by the
+                       motor: a disk swapped in while the motor is off must
+                       still read as changed, or the guest keeps its cached
+                       media state and never sees the swap.
+
+                       Per the IBM 5160 XT: Motor must be on for drive to
+                       be selected.
+                    */
                     if (fdc->dor & (0x10 << drive)) {
                         if ((drive == 1) && (fdc->flags & FDC_FLAG_TOSHIBA))
                             ret = 0x00;
