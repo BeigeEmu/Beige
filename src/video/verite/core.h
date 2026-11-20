@@ -11,6 +11,9 @@ typedef struct verite_board {
 } verite_board;
 
 verite_core *verite_core_new(void);
+/* A V2100 or V2200: the RISC's ROM is `rom` (the board's BIOS as the host
+   sees it, `len` bytes), and the triangle and fill engines are there. */
+void         verite_core_set_v2x00(verite_core *core, const uint8_t *rom, size_t len);
 void         verite_core_free(verite_core *core);
 void         verite_core_reset(verite_core *core);
 uint32_t     verite_core_read(verite_core *core, uint8_t reg, uint8_t len,

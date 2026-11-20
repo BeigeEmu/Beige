@@ -284,6 +284,10 @@ typedef struct {
     int32_t  r, g, b, a, f;
     uint32_t cnt;
     uint32_t drawctl;
+    /* The V2x00's specular colour, added to a triangle engine primitive's
+       pixels while SrcMode's SpecularEn is set: 0-255 each, red, green, blue. */
+    bool     spec_on;
+    int32_t  spec[3];
 } pixel_engine_t;
 
 /* ---- The core ---- */
@@ -321,6 +325,18 @@ typedef struct {
     uint32_t w[FIFO_RING];
     int      head, len;
 } fifo_t;
+
+/* A V2x00 Fill Engine instruction that takes its data from the input FIFO
+   (mbltf, mbltfo, cbltf), carried out as the words come. */
+typedef struct {
+    bool     active;
+    uint8_t  op;
+    uint32_t addr, left, bytes, wmask, color, bg, fmt, key;
+    /* Source bits or pixels still to skip, and the word being used up. */
+    uint32_t skip;
+    uint32_t word;
+    int      word_left;
+} fill_t;
 
 struct verite_core {
     /* The register file; 0-63 are constants and special registers, read and
@@ -368,6 +384,13 @@ struct verite_core {
     uint32_t polls;
     /* Opcodes seen that the chip doesn't have, logged once each. */
     bool     undefined_seen[256];
+    /* A V2100 or V2200 rather than a V1000: the board's BIOS is
+       the RISC's ROM, and the triangle and fill engines are there. */
+    bool     v2x00;
+    /* The Triangle Engine's copies of %128-%175, written while DrawCtl[3:0] is
+       Bh, and the Fill Engine's FIFO-fed instruction. */
+    uint32_t shadow[48];
+    fill_t   fill;
     /* Instructions to trace into the log (BEIGE_VERITE_RISC_TRACE, "count" or
        "skip:count"), and control register accesses (BEIGE_VERITE_CTL_LOG). */
     uint64_t trace_left, ctl_left, trace_skip;
@@ -1486,6 +1509,8 @@ core_reset(verite_core *c, bool hard)
     c->partial_mask = 0;
     c->has_forced   = false;
     memset(&c->dma, 0, sizeof(c->dma));
+    memset(&c->fill, 0, sizeof(c->fill));
+    memset(c->shadow, 0, sizeof(c->shadow));
     loader_reset(&c->loader);
     if (hard) {
         memset(c->regs, 0, sizeof(c->regs));
@@ -1554,7 +1579,7 @@ flag_value(const verite_core *c)
     uint32_t out_ready = c->out_fifo.len < OUT_FIFO;
     uint32_t sys       = core_byte(c, IO_COMM) & 0x0F;
 
-    return c->flag | (out_ready << 2) | (sys << 8) | ((uint32_t) c->pe.pick_valid << 16) | ((uint32_t) c->pe.pick_hit << 17)
+    return c->flag | ((uint32_t) c->fill.active << 1) | (out_ready << 2) | (sys << 8) | ((uint32_t) c->pe.pick_valid << 16) | ((uint32_t) c->pe.pick_hit << 17)
         | ((uint32_t) (c->in_fifo.len != 0) << 31);
 }
 
@@ -1682,13 +1707,74 @@ src_pair(verite_core *c, uint8_t field, uint32_t *even, uint32_t *odd)
     }
 }
 
+/* DrawCtl[3:0] = Bh: V2000 mode, the Triangle Engine shadowing %128-%175. */
+static inline bool
+v2000_mode(const verite_core *c)
+{
+    return c->v2x00 && ((c->pe.drawctl & 15) == 0xB);
+}
+
+/* A shadowed register written: the Triangle Engine's copy, and
+   the pixel engine's state for the parameters a triangle takes from it when it
+   doesn't iterate them. With DrawCtl's mono bit, a red, green or blue (or its
+   gradient, or specular's) goes to all three. */
+static void
+shadow_write(verite_core *c, int r, uint32_t value)
+{
+    static const uint8_t groups[6][3] = {
+        { 132, 134, 135 }, { 136, 138, 139 }, { 148, 150, 151 },
+        { 152, 154, 155 }, { 164, 166, 167 }, { 168, 170, 171 }
+    };
+    bool mono = (c->pe.drawctl & 0x4000) != 0;
+
+    c->shadow[r - 128] = value;
+    if (mono) {
+        for (int g = 0; g < 6; g++) {
+            if ((r == groups[g][0]) || (r == groups[g][1]) || (r == groups[g][2])) {
+                for (int k = 0; k < 3; k++)
+                    c->shadow[groups[g][k] - 128] = value;
+            }
+        }
+    }
+    switch (r) {
+        case 130:
+            pe_set(&c->pe, P_Z, value);
+            break;
+        case 132:
+            pe_set(&c->pe, mono ? P_I : P_R, value);
+            break;
+        case 133:
+            pe_set(&c->pe, P_A, value);
+            break;
+        case 134:
+            pe_set(&c->pe, mono ? P_I : P_G, value);
+            break;
+        case 135:
+            pe_set(&c->pe, mono ? P_I : P_B, value);
+            break;
+        case 137:
+            pe_set(&c->pe, P_F, value);
+            break;
+        case 140:
+            pe_set(&c->pe, P_U, value);
+            break;
+        case 141:
+            pe_set(&c->pe, P_V, value);
+            break;
+        default:
+            break;
+    }
+}
+
 static inline void
 dst(verite_core *c, uint8_t field, uint32_t value)
 {
     int r = resolve(c, field);
-    if (r >= 64)
+    if (r >= 64) {
         c->reg[r] = value;
-    else
+        if ((r >= 128) && (r < 176) && v2000_mode(c))
+            shadow_write(c, r, value);
+    } else
         special_write(c, r, value);
 }
 
@@ -1786,8 +1872,16 @@ control_write(verite_core *c, uint32_t a, uint32_t value, uint32_t size, board_t
         c->ctl_left--;
         note(c, "[VERITE] RISC at %08X writes %08X: %08X", c->pc, a, value);
     }
-    if ((a & ~7u) == LOADER_PORT) {
+    if (((a & ~7u) == LOADER_PORT) && !c->v2x00) {
         loader_begin(c);
+        return;
+    }
+    if (c->v2x00 && ((a & ~7u) == 0xFFE00700u)) {
+        /* The V2x00's sub-vendor ID (FFE00700h), for configuration space's
+           2Ch, which the BIOS's RISC code writes at reset; FFE00704h's 66 MHz
+           bit is ignored. The board takes the ID as its register E0h. */
+        if (!(a & 4))
+            board_ext_write(board, 0xE0, value, 4);
         return;
     }
     if ((a < BOARD_REGS) || (a >= PE_STATE))
@@ -2264,6 +2358,10 @@ pixel_full(verite_core *c, int32_t x, int32_t y, bool perspective, vram_t *m)
         } else
             memcpy(col, t, sizeof(col));
     }
+    if (pe->spec_on) {
+        for (int k = 0; k < 3; k++)
+            col[k] = (col[k] + pe->spec[k] > 255) ? 255 : (col[k] + pe->spec[k]);
+    }
     if ((pe->dst_mode & DST_TRANSP_REJECT) && (col[3] <= (int32_t) (pe->alpha_thres & 0xFF)))
         return;
     if (pe->dst_mode & DST_FOG) {
@@ -2438,6 +2536,356 @@ draw_param(verite_core *c, uint8_t op, uint8_t d, uint8_t s2, uint8_t s1, vram_t
 }
 
 /* ======================================================================== */
+/* The V2x00's Triangle Engine and Fill Engine                              */
+/*                                                                          */
+/* Both run whole within their instruction, as the draws do, except a fill  */
+/* fed by the input FIFO, which goes on as the host's words come and stalls */
+/* the RISC meanwhile.                                                      */
+/* ======================================================================== */
+
+/* A 16.16 value rounded up to a whole number (still 16.16). */
+static inline int64_t
+ceil16(int64_t v)
+{
+    return (v + 0xFFFF) & ~(int64_t) 0xFFFF;
+}
+
+/* A parameter the Triangle Engine iterates: its start, d/dx and d/dy registers
+   (table 2.10d), DrawCtl's enable (table 2.10c), whether the engine corrects it
+   for the sub-pixel steps to the first scan line and pixel (Z, Q, U, V), and
+   what it is to the pixel engine (-1 to -3: specular red, green, blue). */
+static const struct {
+    uint8_t  start, ddx, ddy;
+    uint16_t enable;
+    bool     subpixel;
+    int8_t   param;
+} tri_params[12] = {
+    { 130, 146, 162, 0x010, true, P_Z },
+    { 131, 147, 163, 0x020, true, P_Q },
+    { 140, 156, 172, 0x040, true, P_U },
+    { 141, 157, 173, 0x080, true, P_V },
+    { 132, 148, 164, 0x100, false, P_R },
+    { 134, 150, 166, 0x100, false, P_G },
+    { 135, 151, 167, 0x100, false, P_B },
+    { 133, 149, 165, 0x200, false, P_A },
+    { 137, 153, 169, 0x800, false, P_F },
+    { 136, 152, 168, 0x400, false, -1 },
+    { 138, 154, 170, 0x400, false, -2 },
+    { 139, 155, 171, 0x400, false, -3 },
+};
+
+static inline int64_t
+tri_reg(const verite_core *c, int r)
+{
+    return (int32_t) c->shadow[r - 128];
+}
+
+/* The iterated parameters' values written to the pixel engine. */
+static void
+tri_set(verite_core *c, const bool on[12], const int64_t value[12])
+{
+    pixel_engine_t *pe = &c->pe;
+
+    for (int k = 0; k < 12; k++) {
+        if (!on[k])
+            continue;
+        if (tri_params[k].param == P_Q)
+            pe->q = (uint32_t) value[k];
+        else if (tri_params[k].param < 0)
+            pe->spec[-tri_params[k].param - 1] = sat((int32_t) value[k]);
+        else
+            pe_set(pe, tri_params[k].param, (uint32_t) value[k]);
+    }
+}
+
+/* One span of a primitive: from the long edge `xl` towards the other edge
+   `xs` (both 16.16), the parameters starting at `edge` on the long edge.
+   Pixels are drawn at whole coordinates from the left edge (included) to the
+   right one (not): from the long edge on the left, the first is the next pixel
+   centre; on the right, the one before it. */
+static void
+tri_span(verite_core *c, int64_t xl, int64_t xs, int32_t line, bool span_dec, bool swap, bool persp,
+         const bool on[12], const int64_t edge[12], vram_t *m)
+{
+    int64_t first, xspc, count, value[12] = { 0 };
+    int     dir;
+
+    if (!span_dec) {
+        first = ceil16(xl);
+        xspc  = first - xl;
+        count = (ceil16(xs) - first) >> 16;
+        dir   = 1;
+    } else {
+        first = ceil16(xl) - 0x10000;
+        xspc  = xl - first;
+        count = ((first - ceil16(xs)) >> 16) + 1;
+        dir   = -1;
+    }
+    if (count <= 0)
+        return;
+    if (count > 2048)
+        count = 2048;
+    for (int k = 0; k < 12; k++) {
+        if (on[k])
+            value[k] = edge[k] + (tri_params[k].subpixel ? ((xspc * tri_reg(c, tri_params[k].ddx)) >> 16) : 0);
+    }
+    for (int64_t j = 0; j < count; j++) {
+        int32_t a = (int32_t) (first >> 16) + dir * (int32_t) j;
+        tri_set(c, on, value);
+        if (swap)
+            pixel_full(c, line, a, persp, m);
+        else
+            pixel_full(c, a, line, persp, m);
+        for (int k = 0; k < 12; k++) {
+            if (on[k])
+                value[k] += tri_reg(c, tri_params[k].ddx);
+        }
+    }
+}
+
+/* tri: the primitive the shadowed registers describe. A triangle
+   walks its long edge from (XTop, YTop) to YBot, one scan line at a time
+   (upwards if dX's bit 0 is set), the other edge from XTop with dXTop/dy until
+   YMid, then from XMid with dXBot/dy; spans run from the long edge, to the
+   right unless dX's bit 31 is set. With swapxy (dX bit 5 or DrawCtl bit 12)
+   X and Y are the screen's Y and X. Scan lines are drawn from YTop (included)
+   to YBot (not), as pixels are across a span. A dot (type 3) is the pixel at
+   (XTop, YTop); the other types (line, span, aaedge: no microcode in use was
+   seen to draw them) are drawn as triangles. */
+static void
+tri_draw(verite_core *c, vram_t *m)
+{
+    pixel_engine_t *pe       = &c->pe;
+    pixel_engine_t  saved    = *pe;
+    uint32_t        ctl      = pe->drawctl, dx = c->shadow[160 - 128];
+    bool            swap     = ((dx & 0x20) != 0) || ((ctl & 0x1000) != 0);
+    bool            span_dec = (dx >> 31) != 0, walk_dec = (dx & 1) != 0;
+    bool            persp    = (ctl & 0x20) != 0;
+    int             type     = (dx >> 1) & 7;
+    int64_t         xtop = tri_reg(c, 128), ytop = tri_reg(c, 129), xmid = tri_reg(c, 144), ymid = tri_reg(c, 145);
+    int64_t         ybot = tri_reg(c, 161), dxl = tri_reg(c, 142), dxt = tri_reg(c, 158), dxb = tri_reg(c, 174);
+    int64_t         yfirst, yspc, ysp2, n, n1, start[12], edge[12] = { 0 };
+    bool            on[12];
+
+    pe->spec_on = (pe->src_mode & (1u << 17)) != 0;
+    pe->spec[0] = (int32_t) ((pe->spec_color >> 16) & 0xFF);
+    pe->spec[1] = (int32_t) ((pe->spec_color >> 8) & 0xFF);
+    pe->spec[2] = (int32_t) (pe->spec_color & 0xFF);
+    for (int k = 0; k < 12; k++) {
+        on[k]    = (ctl & tri_params[k].enable) != 0;
+        start[k] = tri_reg(c, tri_params[k].start);
+    }
+    if ((type != 0) && (type != 3) && !c->undefined_seen[0xFE]) {
+        c->undefined_seen[0xFE] = true;
+        note(c, "[VERITE] tri of type %d drawn as a triangle (dX %08X)", type, dx);
+    }
+    if (type == 3) {
+        tri_set(c, on, start);
+        if (swap)
+            pixel_full(c, (int32_t) (ytop >> 16), (int32_t) (xtop >> 16), persp, m);
+        else
+            pixel_full(c, (int32_t) (xtop >> 16), (int32_t) (ytop >> 16), persp, m);
+        goto done;
+    }
+    if (!walk_dec) {
+        yfirst = ceil16(ytop);
+        yspc   = yfirst - ytop;
+        n      = (ceil16(ybot) - yfirst) >> 16;
+        n1     = (ceil16(ymid) - yfirst) >> 16;
+    } else {
+        yfirst = ceil16(ytop) - 0x10000;
+        yspc   = ytop - yfirst;
+        n      = ((yfirst - ceil16(ybot)) >> 16) + 1;
+        n1     = ((yfirst - ceil16(ymid)) >> 16) + 1;
+    }
+    if (n > 2048)
+        n = 2048;
+    n1   = (n1 < 0) ? 0 : ((n1 > n) ? n : n1);
+    ysp2 = walk_dec ? (ymid - (yfirst - (n1 << 16))) : ((yfirst + (n1 << 16)) - ymid);
+    for (int64_t i = 0; i < n; i++) {
+        int64_t steps = yspc + (i << 16);
+        int64_t xl    = xtop + ((steps * dxl) >> 16);
+        int64_t xs    = (i < n1) ? (xtop + ((steps * dxt) >> 16)) : (xmid + (((ysp2 + ((i - n1) << 16)) * dxb) >> 16));
+        int32_t line  = (int32_t) (yfirst >> 16) + (walk_dec ? -(int32_t) i : (int32_t) i);
+        for (int k = 0; k < 12; k++) {
+            if (on[k])
+                edge[k] = start[k] + (tri_params[k].subpixel ? ((yspc * tri_reg(c, tri_params[k].ddy)) >> 16) : 0)
+                    + i * tri_reg(c, tri_params[k].ddy);
+        }
+        tri_span(c, xl, xs, line, span_dec, swap, persp, on, edge, m);
+    }
+done:
+    /* The engine's iterators are its own: the pixel engine keeps what the RISC
+       last set (but the pattern, and pick, move on). */
+    saved.pat_offset = pe->pat_offset;
+    saved.pick_hit   = pe->pick_hit;
+    *pe              = saved;
+    pe->spec_on      = false;
+}
+
+/* ---- The Fill Engine ---- */
+
+/* The Fill Engine's pixel size from its format register (a0, b2:b0: 1, 2 or 4
+   bytes; cbltf's 32 bpp may also be 3). */
+static inline uint32_t
+fill_bytes(uint32_t fmt)
+{
+    switch (fmt & 7) {
+        case 1:
+            return 1;
+        case 2:
+            return 2;
+        default:
+            return 4;
+    }
+}
+
+static inline uint32_t
+pixel_mask(uint32_t bytes)
+{
+    return (bytes == 4) ? 0xFFFFFFFF : ((1u << (8 * bytes)) - 1);
+}
+
+/* A pixel written by the Fill Engine through the write mask (SGRAM's per bit
+   mask: the board reports SGRAM). */
+static void
+fill_pixel(verite_core *c, vram_t *m, uint32_t at, uint32_t bytes, uint32_t value, uint32_t wmask)
+{
+    uint32_t mask = pixel_mask(bytes);
+
+    wmask &= mask;
+    if (wmask != mask)
+        value = (mem_read(m, at, bytes) & ~wmask) | (value & wmask);
+    mem_write(m, at, bytes, value & mask);
+    c->drew = true;
+}
+
+/* A colour brush's pixel `j` from a8-a15, the left pixel in the high bytes of
+   a8. */
+static uint32_t
+brush_pixel(const verite_core *c, uint32_t j, uint32_t bytes)
+{
+    uint32_t o    = j * bytes;
+    uint32_t word = c->reg[136 + ((o >> 2) & 7)];
+
+    return (word >> (8 * (4 - bytes - (o & 3)))) & pixel_mask(bytes);
+}
+
+/* The FIFO-fed fill takes what words there are; done when its pixels are. */
+static void
+fill_pump(verite_core *c, vram_t *m)
+{
+    fill_t *f = &c->fill;
+
+    while (f->active && f->left) {
+        if (f->op == 0xEF) {
+            /* cbltf: pixels of the destination's size, the first in the word's
+               high bytes; with format bit 7, those matching the key are left. */
+            uint32_t px;
+            if (!f->word_left) {
+                if (!pop_input(c, &f->word))
+                    return;
+                f->word_left = (int) (4 / f->bytes);
+            }
+            px      = (f->word >> (8 * (4 - f->bytes))) & pixel_mask(f->bytes);
+            f->word = (f->bytes == 4) ? 0 : (f->word << (8 * f->bytes));
+            f->word_left--;
+            if (f->skip) {
+                f->skip--;
+                continue;
+            }
+            if (!(f->fmt & 0x80) || (px != (f->key & pixel_mask(f->bytes))))
+                fill_pixel(c, m, f->addr, f->bytes, px, f->wmask);
+        } else {
+            /* mbltf, mbltfo: a bit a pixel, bit 31 first. */
+            uint32_t bit;
+            if (!f->word_left) {
+                if (!pop_input(c, &f->word))
+                    return;
+                f->word_left = 32;
+            }
+            bit = f->word >> 31;
+            f->word <<= 1;
+            f->word_left--;
+            if (f->skip) {
+                f->skip--;
+                continue;
+            }
+            if (bit)
+                fill_pixel(c, m, f->addr, f->bytes, f->color, f->wmask);
+            else if (f->op == 0xE7)
+                fill_pixel(c, m, f->addr, f->bytes, f->bg, f->wmask);
+        }
+        f->addr += f->bytes;
+        f->left--;
+    }
+    f->active = false;
+}
+
+/* The Fill Engine instructions (table 2.11a): one scan line from the address
+   and length (pixels) in the S2 pair, with a0-a3 and a8-a15 as table 2.11b and
+   2.11c have them; D gets the address plus S1, the next line's. */
+static void
+fill_op(verite_core *c, uint8_t op, uint8_t d, uint8_t s2, uint8_t s1, vram_t *m)
+{
+    const uint32_t *a = &c->reg[128];
+    uint32_t        addr, len, delta, bytes, offset;
+
+    src_pair(c, s2, &addr, &len);
+    delta  = src(c, s1);
+    bytes  = fill_bytes(a[0]);
+    offset = a[3];
+    len &= 0xFFFF;
+    if (len > 4096)
+        len = 4096;
+    dst(c, d, addr + delta);
+    addr &= ~(bytes - 1);
+    switch (op) {
+        case 0xE8:
+            for (uint32_t i = 0; i < len; i++)
+                fill_pixel(c, m, addr + i * bytes, bytes, a[2], a[1]);
+            break;
+        case 0xE9:
+            for (uint32_t i = 0; i < len; i++) {
+                if ((a[8] >> (31 - ((i + offset) & 31))) & 1)
+                    fill_pixel(c, m, addr + i * bytes, bytes, a[2], a[1]);
+            }
+            break;
+        case 0xEA:
+            for (uint32_t i = 0; i < len; i++) {
+                uint32_t k = (i + offset) & 255;
+                if ((a[8 + (k >> 5)] >> (31 - (k & 31))) & 1)
+                    fill_pixel(c, m, addr + i * bytes, bytes, a[2], a[1]);
+            }
+            break;
+        case 0xEC:
+        case 0xED:
+        case 0xEE: {
+            uint32_t width = (op == 0xEC) ? 8 : ((op == 0xED) ? 16 : 32);
+            for (uint32_t i = 0; i < len; i++)
+                fill_pixel(c, m, addr + i * bytes, bytes, brush_pixel(c, (i + offset) % width, bytes), a[1]);
+            break;
+        }
+        default:
+            /* mbltfo, mbltf, cbltf: from the input FIFO. */
+            c->fill.active    = len != 0;
+            c->fill.op        = op;
+            c->fill.addr      = addr;
+            c->fill.left      = len;
+            c->fill.bytes     = bytes;
+            c->fill.fmt       = a[0];
+            c->fill.wmask     = a[1];
+            c->fill.color     = a[2];
+            c->fill.key       = a[2];
+            c->fill.bg        = a[8];
+            c->fill.skip      = offset & 63;
+            c->fill.word_left = 0;
+            fill_pump(c, m);
+            break;
+    }
+}
+
+/* ======================================================================== */
 /* Execution                                                                */
 /* ======================================================================== */
 
@@ -2446,7 +2894,7 @@ undefined_op(verite_core *c, uint8_t op, uint32_t ir, uint32_t at)
 {
     if (!c->undefined_seen[op]) {
         c->undefined_seen[op] = true;
-        note(c, "[VERITE] RISC instruction %08X at %08X isn't a V1000's", ir, at);
+        note(c, "[VERITE] RISC instruction %08X at %08X isn't a %s's", ir, at, c->v2x00 ? "V2x00" : "V1000");
     }
 }
 
@@ -2938,6 +3386,15 @@ execute(verite_core *c, uint32_t ir, uint32_t cur, vram_t *m, board_t *board)
         draw_parallel(c, op, d, s2, s1, m);
     else if (((op >= 0xF0) && (op <= 0xF3)) || ((op >= 0xF8) && (op <= 0xFD)))
         draw_param(c, op, d, s2, s1, m);
+    else if ((op == 0xFE) && c->v2x00) {
+        /* tri: the vector add, then the primitive. */
+        uint32_t a0, a1, b0, b1;
+        src_pair(c, s2, &a0, &a1);
+        src_pair(c, s1, &b0, &b1);
+        dst_pair(c, d, a0 + b0, a1 + b1);
+        tri_draw(c, m);
+    } else if ((op >= 0xE7) && (op <= 0xEF) && c->v2x00)
+        fill_op(c, op, d, s2, s1, m);
     else
         undefined_op(c, op, ir, cur);
 }
@@ -3016,9 +3473,9 @@ core_status(const verite_core *c)
     bool    held      = (core_debug(c) & DEBUG_HOLD) != 0;
     bool    stall_in  = c->stalled && !c->in_fifo.len;
     bool    stall_out = c->stalled && c->in_fifo.len;
-    uint8_t status    = (uint8_t) (c->halted | (held << 1) | 0x0C | (stall_in << 4) | (stall_out << 5));
+    uint8_t status    = (uint8_t) (c->halted | (held << 1) | 0x04 | (c->fill.active ? 0 : 0x08) | (stall_in << 4) | (stall_out << 5));
 
-    if (c->halted || held || c->stalled)
+    if ((c->halted || held || c->stalled) && !c->fill.active)
         status |= 0x80;
     return status;
 }
@@ -3155,6 +3612,15 @@ core_run(verite_core *c, vram_t *m, board_t *board, uint64_t budget)
             loader_pump(c, m);
             if (c->loader.active)
                 break;
+        }
+        if (c->fill.active) {
+            /* The RISC waits for a FIFO-fed fill (it would stall soon anyway,
+               on the FIFO, the shifter or the next fill). */
+            fill_pump(c, m);
+            if (c->fill.active) {
+                c->stalled = true;
+                break;
+            }
         }
         if (!core_runnable(c))
             break;
@@ -3301,6 +3767,28 @@ verite_core_new(void)
     env_count("BEIGE_VERITE_CTL_LOG", &skip, &c->ctl_left);
     core_reset(c, true);
     return c;
+}
+
+void
+verite_core_set_v2x00(verite_core *core, const uint8_t *rom, size_t len)
+{
+    size_t size = 1;
+
+    while ((size < len) && (size < ROM_SIZE))
+        size <<= 1;
+    free(core->rom);
+    core->rom     = calloc(1, size);
+    core->rom_len = size;
+    /* The RISC reads the ROM's words as the host sees them, little-endian: the
+       BIOS's RISC code at the reset vector is stored that way. */
+    for (size_t o = 0; (o + 3) < len && (o + 3) < size; o += 4) {
+        core->rom[o]     = rom[o + 3];
+        core->rom[o + 1] = rom[o + 2];
+        core->rom[o + 2] = rom[o + 1];
+        core->rom[o + 3] = rom[o];
+    }
+    core->v2x00 = true;
+    core_reset(core, true);
 }
 
 void
