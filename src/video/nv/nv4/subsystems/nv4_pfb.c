@@ -17,6 +17,8 @@
  *          has, which leads the BIOS to the same result. The timing and
  *          tiling registers are stored; no timing is modeled.
  *
+ *          NV10 tile regions: see nv10_tile_status() below.
+ *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *
  *          Copyright 2026 Marcos Alves
@@ -158,18 +160,118 @@ nv4_pfb_reset(nv4_t *nv4)
         nv4->pfb_nv10[(NV10_PFB_CFG0 - NV4_PFB_START) >> 2] = nv4->board->ddr ? 0x00000001 : 0x00000000;
 }
 
+/* NV10 tile regions. Eight of them in PFB (100240h) and again in PGRAPH
+   (400B00h), each four registers at a 16-byte stride (envytools
+   nv10_pfb.xml and hwtest/nv10_tile.cc, which scans them on real NV1x
+   chips; the NV20's layout differs -- valid at bit 0, odd pitches):
+     TILE    +0  bit 31 enable, 26:14 base (16 KB units); reads 87FFC000h
+     TLIMIT  +4  26:14 the last 16 KB block; reads 07FFC000h, the low
+                 14 bits are implied ones
+     TSIZE   +8  15:8 the pitch in 256-byte units
+     TSTATUS +C  read only: bit 31 enable, 6:4 the pitch's power of two,
+                 1:0 its odd factor (1, 3, 5, 7 -> 0-3); 0 for a pitch the
+                 chip cannot tile -- the NV10 takes 2^n x {1,3,5,7} x 256
+                 with an even multiple of 256, at least 512
+   In an enabled region the memory controller interleaves the banks
+   (the 256-byte blocks of every other bank row swap: envytools
+   tile_translate_addr()). Every client of VRAM -- BAR1, the RMA window,
+   PGRAPH, scan-out, DMA objects -- goes through the same translation, so
+   Beige keeps VRAM linear and the layout is invisible: nothing reads
+   memory at a physical address the regions were not applied to.
+   PRAMIN is the top of VRAM seen through ramin_flip, kept outside any
+   region by every driver. Only what software can see is modelled: the
+   read-back masks and TSTATUS. PFB's and PGRAPH's sets are separate
+   registers (nouveau writes both, PGRAPH's for the 2D/3D engines' own
+   view); no write copies one into the other. */
+#define NV10_TILE_BASE_MASK  0x87ffc000u
+#define NV10_TILE_LIMIT_MASK 0x07ffc000u
+#define NV10_TILE_PITCH_MASK 0x0000ff00u
+
+static uint32_t
+nv10_tile_status(uint32_t tile, uint32_t size)
+{
+    uint32_t pitch = (size & NV10_TILE_PITCH_MASK) >> 8;
+    uint32_t shift = 0;
+
+    if ((pitch < 2) || (pitch & 1))
+        return 0;
+    while (!(pitch & 1)) {
+        pitch >>= 1;
+        shift++;
+    }
+    if (pitch > 7)
+        return 0;
+    /* odd factor 1, 3, 5, 7 -> 0, 1, 2, 3 */
+    return (tile & 0x80000000u) | (shift << 4) | (pitch >> 1);
+}
+
+/* One set of regions, regs[] indexed by dword from its TILE 0. */
+static uint32_t
+nv10_tile_reg_read(const uint32_t *regs, uint32_t off)
+{
+    uint32_t r = off & ~0xfu;
+
+    if ((off & 0xc) == 0xc)
+        return nv10_tile_status(regs[r >> 2], regs[(r + 8) >> 2]);
+    return regs[off >> 2];
+}
+
+static void
+nv10_tile_reg_write(nv4_t *nv4, uint32_t *regs, uint32_t off, uint32_t val, const char *unit)
+{
+    static const uint32_t mask[4] = { NV10_TILE_BASE_MASK, NV10_TILE_LIMIT_MASK, NV10_TILE_PITCH_MASK, 0 };
+    uint32_t              r       = off & ~0xfu;
+
+    regs[off >> 2] = val & mask[(off >> 2) & 3];
+    if (nv4->nv10_tile_log) {
+        nv4->nv10_tile_log--;
+        pclog("NV10 %s tile %u: +%x = %08x -> %s base %08x limit %08x pitch %04x status %08x\n", unit, r >> 4, off & 0xc,
+              val, (regs[r >> 2] & 0x80000000u) ? "on " : "off", regs[r >> 2] & 0x07ffc000u,
+              regs[(r + 4) >> 2] | 0x3fffu, regs[(r + 8) >> 2], nv10_tile_status(regs[r >> 2], regs[(r + 8) >> 2]));
+    }
+}
+
+#define NV10_PFB_TILE_REGS(nv4)    (&(nv4)->pfb_nv10[(NV10_PFB_TILE - NV4_PFB_START) >> 2])
+#define NV10_PGRAPH_TILE_REGS(nv4) (&(nv4)->pgraph_nv10[(NV10_PGRAPH_TILE - NV4_PGRAPH_START) >> 2])
+
+uint32_t
+nv10_pgraph_tile_read(nv4_t *nv4, uint32_t addr)
+{
+    return nv10_tile_reg_read(NV10_PGRAPH_TILE_REGS(nv4), (addr - NV10_PGRAPH_TILE) & 0x7c);
+}
+
+void
+nv10_pgraph_tile_write(nv4_t *nv4, uint32_t addr, uint32_t val)
+{
+    nv10_tile_reg_write(nv4, NV10_PGRAPH_TILE_REGS(nv4), (addr - NV10_PGRAPH_TILE) & 0x7c, val, "PGRAPH");
+}
+
+/* debug_cmd "dev tiles": both sets of regions */
+void
+nv10_tile_dump(nv4_t *nv4)
+{
+    for (int set = 0; set < 2; set++) {
+        const uint32_t *regs = set ? NV10_PGRAPH_TILE_REGS(nv4) : NV10_PFB_TILE_REGS(nv4);
+
+        for (int i = 0; i < NV10_TILE_REGIONS; i++)
+            pclog("nv4: %s tile %d: %08x %08x %08x status %08x\n", set ? "PGRAPH" : "PFB   ", i, regs[i * 4],
+                  regs[i * 4 + 1], regs[i * 4 + 2], nv10_tile_status(regs[i * 4], regs[i * 4 + 2]));
+    }
+}
+
 /* NV10 PFB. Its memory controller has another layout (envytools
-   nv10_pfb.xml; nouveau): CFG0 (100200h) bit 0 is the DDR
-   flag nouveau and the XFree86 nv driver read, CFG1 (100204h) the
-   geometry, 10020Ch the memory size in bytes (bits 31:20 read by the nv
-   driver, 31:24 by nouveau), the eight tile regions at 100240h (TILE,
-   TLIMIT, TSIZE, TSTATUS at 16-byte strides) and the timings. Stored
-   as written; the DDR flag and the size follow the board. */
+   nv10_pfb.xml): CFG0 (100200h) bit 0 is the DDR flag nouveau and the
+   XFree86 nv driver read, CFG1 (100204h) the geometry, 10020Ch the
+   memory size in bytes (bits 31:20 read by the nv driver, 31:24 by
+   nouveau), the eight tile regions at 100240h (above) and the timings.
+   Stored as written; the DDR flag and the size follow the board. */
 static uint32_t
 nv10_pfb_read(nv4_t *nv4, uint32_t addr)
 {
     uint32_t off = addr - NV4_PFB_START;
 
+    if ((addr >= NV10_PFB_TILE) && (addr < NV10_PFB_TILE + NV10_TILE_REGIONS * 16))
+        return nv10_tile_reg_read(NV10_PFB_TILE_REGS(nv4), addr - NV10_PFB_TILE);
     switch (addr) {
         case NV10_PFB_CSTATUS:
             return nv4->vram_size;
@@ -189,6 +291,10 @@ nv10_pfb_write(nv4_t *nv4, uint32_t addr, uint32_t val)
     uint32_t off = addr - NV4_PFB_START;
 
     nv4_log("NV10 PFB: write %06x = %08x\n", addr, val);
+    if ((addr >= NV10_PFB_TILE) && (addr < NV10_PFB_TILE + NV10_TILE_REGIONS * 16)) {
+        nv10_tile_reg_write(nv4, NV10_PFB_TILE_REGS(nv4), addr - NV10_PFB_TILE, val, "PFB");
+        return;
+    }
     if ((addr != NV10_PFB_CSTATUS) && (off < sizeof(nv4->pfb_nv10)))
         nv4->pfb_nv10[off >> 2] = val;
 }

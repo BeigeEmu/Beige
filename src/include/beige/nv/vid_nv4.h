@@ -141,6 +141,9 @@ typedef enum nv4_chip_e {
 #define NV10_PFB_CFG0            0x100200
 #define NV10_PFB_CFG1            0x100204
 #define NV10_PFB_CSTATUS         0x10020c /* memory size in bytes */
+#define NV10_PFB_TILE            0x100240 /* 8 tile regions: TILE, TLIMIT, TSIZE, TSTATUS */
+#define NV10_PGRAPH_TILE         0x400b00 /* PGRAPH's own copy of them */
+#define NV10_TILE_REGIONS        8
 
 /* PCRTC */
 #define NV4_PCRTC_INTR_0         0x600100
@@ -540,6 +543,7 @@ typedef struct nv4_s {
     uint32_t straps;        /* PEXTDEV_BOOT_0 as strapped */
     uint32_t straps_ovr;    /* as overwritten by software (bit 11 set; NV10 bit 31) */
     uint32_t pfb_nv10[0x400 >> 2]; /* NV10 PFB 100000h-1003ffh: CFG, timings, tiles */
+    uint32_t nv10_tile_log;        /* tile register writes still logged (debug_cmd "dev tiles") */
     uint32_t pcrtc_nv10[0x40];     /* NV10 PCRTC 600800h-6008ffh the TNT has not (CURSOR_CONFIG 810h) */
 
     /* PCRTC */
@@ -698,6 +702,9 @@ extern void     nv4_ptimer_write(nv4_t *nv4, uint32_t addr, uint32_t val);
 extern void     nv4_pfb_reset(nv4_t *nv4);
 extern uint32_t nv4_pfb_read(nv4_t *nv4, uint32_t addr);
 extern void     nv4_pfb_write(nv4_t *nv4, uint32_t addr, uint32_t val);
+extern uint32_t nv10_pgraph_tile_read(nv4_t *nv4, uint32_t addr);
+extern void     nv10_pgraph_tile_write(nv4_t *nv4, uint32_t addr, uint32_t val);
+extern void     nv10_tile_dump(nv4_t *nv4);
 extern uint32_t nv4_pextdev_read(nv4_t *nv4, uint32_t addr);
 extern void     nv4_pextdev_write(nv4_t *nv4, uint32_t addr, uint32_t val);
 /* "dev trace N [CH]": log this event of channel <ch>? (counts it) */

@@ -233,6 +233,8 @@ nv4_reg_read32(nv4_t *nv4, uint32_t addr)
         return nv4_pextdev_read(nv4, addr);
     if (addr >= NV4_PME_START && addr <= NV4_PME_END)
         return nv4_pme_read(nv4, addr);
+    if ((nv4->chip == NV4_CHIP_NV10) && (addr >= NV10_PGRAPH_TILE) && (addr < NV10_PGRAPH_TILE + NV10_TILE_REGIONS * 16))
+        return nv10_pgraph_tile_read(nv4, addr);
     if (addr >= NV4_PGRAPH_START && addr <= NV4_PGRAPH_END)
         return nv4_pgraph_read(nv4, addr);
     if (addr >= NV4_PCRTC_START && addr <= NV4_PCRTC_END)
@@ -271,6 +273,8 @@ nv4_reg_write32(nv4_t *nv4, uint32_t addr, uint32_t val)
         nv4_pextdev_write(nv4, addr, val);
     else if (addr >= NV4_PME_START && addr <= NV4_PME_END)
         nv4_pme_write(nv4, addr, val);
+    else if ((nv4->chip == NV4_CHIP_NV10) && (addr >= NV10_PGRAPH_TILE) && (addr < NV10_PGRAPH_TILE + NV10_TILE_REGIONS * 16))
+        nv10_pgraph_tile_write(nv4, addr, val);
     else if (addr >= NV4_PGRAPH_START && addr <= NV4_PGRAPH_END)
         nv4_pgraph_write(nv4, addr, val);
     else if (addr >= NV4_PCRTC_START && addr <= NV4_PCRTC_END)
@@ -937,6 +941,12 @@ nv4_debug_hook(const char *args)
         nv4->dbg_regtrace       = strtoul(args + 4, &end, 0);
         nv4->dbg_regtrace_reads = strchr(end, 'r') != NULL;
         pclog("nv4: logging %u register writes%s\n", nv4->dbg_regtrace, nv4->dbg_regtrace_reads ? " and reads" : "");
+        return;
+    }
+    if (args && !strncmp(args, "tiles", 5)) {
+        /* tiles [N]: the NV10 tile regions; N: log the next N writes to them */
+        nv10_tile_dump(nv4);
+        nv4->nv10_tile_log = strtoul(args + 5, NULL, 0);
         return;
     }
     if (args && !strncmp(args, "3d", 2)) {
