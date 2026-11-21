@@ -214,6 +214,7 @@ codegen_allocator_allocate(mem_block_t *parent, int code_block)
         if (mem_code_block_head == mem_code_block_tail) {
             fatal("Out of memory blocks!\n");
         } else {
+            JSTAT(JSTAT_ALLOC_FLUSH); /* Beige: BEIGE_JIT_STATS */
             mem_code_block_t* mem_code_block = mem_code_block_head;
             while (mem_code_block) {
                 /* Capture next before deleting: codegen_delete_block() frees

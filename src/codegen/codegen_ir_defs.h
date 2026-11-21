@@ -545,6 +545,10 @@ typedef struct uop_t {
     int           jump_list_next;
     void         *jump_dest;
     uint32_t      pc;
+    /*Beige: the x87 rounding control (npxc bits 11:10) its instruction was
+      compiled for when not round to nearest, else 0 (codegen_fp_rc): the
+      x86-64 backend runs the RC-sensitive x87 uops under it*/
+    uint8_t       fp_rc;
 } uop_t;
 
 #define UOP_NR_MAX 4096
@@ -560,6 +564,13 @@ typedef struct ir_data_t {
    block's end. codegen_exit_stamp gives it to the uop just generated, whose
    exit path the backend charges (codegen.c) */
 extern int  codegen_exit_cycles(int held);
+/*Beige: the x87 RC the instruction being compiled was compiled for, 0 for
+  round to nearest (codegen_fpu_rc_nearest() sets it, codegen_generate_call()
+  clears it); copied into each uop allocated*/
+extern int  codegen_fp_rc;
+/*Beige: 0 keeps x87 arithmetic under another RC interpreted
+  (BEIGE_X87_RC_JIT=0; only x86-64 compiles it)*/
+extern int  codegen_x87_rc_jit;
 extern void codegen_exit_stamp(ir_data_t *ir, int held);
 extern void codegen_record_exit(int pos, int held);
 extern void codegen_record_route(int pos, void *p);
@@ -617,6 +628,7 @@ uop_alloc(ir_data_t *ir, uint32_t uop_type)
     uop = &ir->uops[ir->wr_pos++];
 
     uop->is_a16     = 0;
+    uop->fp_rc      = codegen_fp_rc;
     uop->imm_data2  = uop_type_can_fault(uop_type) ? codegen_exit_cycles(EXIT_FAULT_HELD) : 0;
     if (uop_type_can_fault(uop_type))
         codegen_record_exit(ir->wr_pos - 1, EXIT_FAULT_HELD);
@@ -648,6 +660,7 @@ uop_alloc_unroll(ir_data_t *ir, uint32_t uop_type)
     uop = &ir->uops[ir->wr_pos++];
 
     uop->is_a16     = 0;
+    uop->fp_rc      = 0; /*duplicate_uop() copies the original's*/
 
     uop->dest_reg_a = invalid_ir_reg;
     uop->src_reg_a  = invalid_ir_reg;
