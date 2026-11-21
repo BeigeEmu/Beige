@@ -1436,8 +1436,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     Specs\Video\NVIDIA), one reason each (0 FREE write, 5 reserved, then 1/2/3; the order is inferred,
     "caught lying" not modelled); reading an NV_USER method leaves an illegal-access read entry, returns 0.
   - NVIDIA GeForce 256 (NV10, 2026-11-21; plan and phases in `F:\Claude\Beige\Reports\GeForce 256 (NV10) AGP
-    emulation investigation 2026-11-21.md`): `NV4_CHIP_NV10` in the TNT code, so far only what the video BIOS
-    and DOS need -- no NV10 PFIFO/PGRAPH/Celsius yet (Windows drivers will not work). Cards `nv10_geforce256_agp`
+    emulation investigation 2026-11-21.md`): `NV4_CHIP_NV10` in the TNT code: the BIOS, DOS and NVIDIA's Windows
+    2D/DirectDraw driver; no Celsius (class 56h) 3D yet, nor tiling or the NV10 overlay. Cards `nv10_geforce256_agp`
     (10DE:0100, SDR: Leadtek WinFast V03.02.2000 (default), ABIT Siluro, ELSA ERAZOR X 7.06 ASN/PSN -- the PSN
     image differs only in its subsystem ID) and `nv10_geforce_ddr_agp` (0101h: ELSA ERAZOR X2 7.02/7.05), 32/64 MB,
     PCI revision 10h. PMC_BOOT_0 is 010n00B1h (chip 10h, device
@@ -1449,6 +1449,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     BIOSes POST (BMP 5.1 init scripts; no register they poll is missing) and boot DOS; Quake 1.08 runs in the
     BIOS's VESA modes (timedemo 640x480 46.9, 800x600 38.3, 1024x768 21.1 fps on a Pentium II 400). Rig:
     `Work-Rigs\nv10\dos-6bxd` (GA-6BXD, DOS).
+    Windows (phase 2): 32 channels (`nv4_nchannels()`, 5-bit ids: `nv4_chid_mask()` in PUSH1, RAMHT entries,
+    CTX_USER 28:24, the channel areas; MODE/DMA/SIZE 32 bits); RAMFC with REF_CNT at 08h and the rest a word
+    down (DMA_INST with the DMA count in 31:16 at 0Ch); method 50h sets the reference counter in the puller
+    (CACHE1_REF 3248h, channel area 48h); pushbuffer headers 010 in 31:29 are non-increasing (DMA_STATE bit 0).
+    PGRAPH: the NV10's moved registers (CTX_CONTROL 144h, CTX_USER 148h, CTX_SWITCH 14Ch, CTX_CACHE 160h,
+    DEBUG_2 620h, SURFACE/STATE/NOTIFY 710h-718h, FFINTFC_ST2 764h) are translated to the TNT's addresses at
+    the MMIO entry (`nv10_pgraph_xlate()`), its own registers kept in `pgraph_nv10[]`; TRAPPED_ADDR is method
+    12:2, subchannel 18:16, channel 24:20 (`nv4_trapped_addr()`). Its 2D classes are the TNT's renumbered
+    (`nv4_class_alias()`, `NV4_GR_CLASS()`: 62h=42h, 93h=53h, 9Fh=5Fh, 94h/95h=54h/55h, 88h=38h, 8Ah=65h,
+    89h/63h=77h). Cursor: the driver sets PCRTC_CURSOR (60080Ch, address) and CURSOR_CONFIG (600810h; bit 8
+    in the framebuffer, 16 64x64, 28 alpha blend) and writes 32-bit A8R8G8B8 images though CONFIG's CUR_BPP
+    (bit 12) stays clear, so an NV10 cursor set up there is always 32-bit. NVIDIA 21.83 (`Driver ISOs\NVIDIA
+    Detonator XP Win9x driver 21.83.iso`) on Win98 SE (`Work-Rigs\nv10\w98-ax59pro`, AX59Pro, P55C 233):
+    desktop at 1024x768 in 8/32 bpp, DxDiag "NVIDIA GeForce 256", DirectDraw/Direct3D/AGP texturing enabled,
+    DirectDraw test all successful. It binds a Celsius object (56h methods 72Ch-734h logged as not modelled).
   - Capture: Brooktree Bt848/848A/849A and Fusion 878A (`vid_bt848.c`, RISC DMA engine, picture from
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;

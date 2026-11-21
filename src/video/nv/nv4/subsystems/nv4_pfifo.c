@@ -98,6 +98,7 @@
 #define PFIFO_CACHE1_DMA_TLB_PTE    0x00323c
 #define PFIFO_CACHE1_DMA_PUT        0x003240
 #define PFIFO_CACHE1_DMA_GET        0x003244
+#define PFIFO_CACHE1_REF            0x003248 /* NV10 */
 #define PFIFO_CACHE1_PULL0          0x003250
 #define PFIFO_CACHE1_PULL1          0x003254
 #define PFIFO_CACHE1_HASH           0x003258
@@ -136,7 +137,7 @@
 #define RO_CACHE_RAN_OUT    2
 #define RO_FREE_OVERRUN     3
 
-#define CHID(p) ((p)->c1_push1 & 0x0f)
+#define CHID(p) ((p)->c1_push1 & 0x1f) /* the writes keep the TNT to 3:0 */
 
 /* ------------------------------------------------------------------ */
 /* Instance memory structures.                                         */
@@ -205,7 +206,7 @@ nv4_ramht_lookup(nv4_t *nv4, uint32_t handle, int chid)
         uint32_t h   = nv4_ramin_read32(nv4, base + slot * 8);
         uint32_t ctx = nv4_ramin_read32(nv4, base + slot * 8 + 4);
 
-        if ((h == handle) && (ctx & 0x80000000) && (((ctx >> 24) & 0x0f) == (uint32_t) chid))
+        if ((h == handle) && (ctx & 0x80000000) && (((ctx >> 24) & nv4_chid_mask(nv4)) == (uint32_t) chid))
             return ctx;
     }
     return 0;
@@ -225,7 +226,7 @@ nv4_pfifo_ramht_dump(nv4_t *nv4, uint32_t handle)
 
         if (nv4_ramin_read32(nv4, base + slot * 8) == handle)
             pclog("nv4: ramht %08x slot %u ctx %08x: ch %u engine %u inst %04x, word0 %08x%s\n", handle, slot, ctx,
-                  (ctx >> 24) & 0x0f, (ctx >> 16) & 3, ctx & 0xffff, nv4_ramin_read32(nv4, (ctx & 0xffff) << 4),
+                  (ctx >> 24) & nv4_chid_mask(nv4), (ctx >> 16) & 3, ctx & 0xffff, nv4_ramin_read32(nv4, (ctx & 0xffff) << 4),
                   (ctx & 0x80000000) ? "" : " (invalid)");
     }
 }
@@ -295,12 +296,27 @@ nv4_cache1_push(nv4_pfifo_t *p, uint32_t method, uint32_t data)
     p->c1_put               = (p->c1_put + 1) & (NV4_CACHE1_SIZE - 1);
 }
 
-/* RAMFC: 32 bytes per channel. */
+/* RAMFC: 32 bytes per channel. The NV10 puts the reference counter at
+   08h and moves the rest down a word (nouveau's nv10_fifo_ramfc):
+   DMA_PUT, DMA_GET, REF_CNT, DMA_INST with the DMA count in 31:16,
+   DMA_STATE, DMA_FETCH, ENGINE, PULL1. */
 static void
 nv4_ramfc_save(nv4_t *nv4, int chid)
 {
     nv4_pfifo_t *p = &nv4->pfifo;
     uint32_t     a = nv4_ramfc_base(p) + chid * 32;
+
+    if (nv4->chip == NV4_CHIP_NV10) {
+        nv4_ramin_write32(nv4, a + 0x00, p->c1_dma_put);
+        nv4_ramin_write32(nv4, a + 0x04, p->c1_dma_get);
+        nv4_ramin_write32(nv4, a + 0x08, p->c1_ref);
+        nv4_ramin_write32(nv4, a + 0x0c, p->c1_dma_instance | (p->c1_dma_dcount << 16));
+        nv4_ramin_write32(nv4, a + 0x10, p->c1_dma_state);
+        nv4_ramin_write32(nv4, a + 0x14, p->c1_dma_fetch);
+        nv4_ramin_write32(nv4, a + 0x18, p->c1_engine);
+        nv4_ramin_write32(nv4, a + 0x1c, p->c1_pull1);
+        return;
+    }
 
     nv4_ramin_write32(nv4, a + 0x00, p->c1_dma_put);
     nv4_ramin_write32(nv4, a + 0x04, p->c1_dma_get);
@@ -316,6 +332,21 @@ nv4_ramfc_load(nv4_t *nv4, int chid)
 {
     nv4_pfifo_t *p = &nv4->pfifo;
     uint32_t     a = nv4_ramfc_base(p) + chid * 32;
+
+    if (nv4->chip == NV4_CHIP_NV10) {
+        uint32_t w = nv4_ramin_read32(nv4, a + 0x0c);
+
+        p->c1_dma_put      = nv4_ramin_read32(nv4, a + 0x00) & 0x1ffffffc;
+        p->c1_dma_get      = nv4_ramin_read32(nv4, a + 0x04) & 0x1ffffffc;
+        p->c1_ref          = nv4_ramin_read32(nv4, a + 0x08);
+        p->c1_dma_instance = w & 0xffff;
+        p->c1_dma_dcount   = w >> 16;
+        p->c1_dma_state    = nv4_ramin_read32(nv4, a + 0x10);
+        p->c1_dma_fetch    = nv4_ramin_read32(nv4, a + 0x14) & 0x801fe0f8;
+        p->c1_engine       = nv4_ramin_read32(nv4, a + 0x18) & 0x33333333;
+        p->c1_pull1        = nv4_ramin_read32(nv4, a + 0x1c) & 3;
+        return;
+    }
 
     p->c1_dma_put      = nv4_ramin_read32(nv4, a + 0x00) & 0x1ffffffc;
     p->c1_dma_get      = nv4_ramin_read32(nv4, a + 0x04) & 0x1ffffffc;
@@ -380,6 +411,14 @@ nv4_pull_one(nv4_t *nv4, int chid, uint32_t *engines, uint32_t *pull0, uint32_t 
     uint32_t ctx;
 
     *pull0 &= ~(PULL0_HASH_FAILED | PULL0_DEVICE_SW);
+
+    /* NV10: method 50h sets the channel's reference counter, which the
+       driver reads back (CACHE1_REF, the channel's control area at 48h)
+       to see how far the FIFO got; PFIFO takes it, no engine sees it */
+    if ((mthd == 0x50) && (nv4->chip == NV4_CHIP_NV10)) {
+        nv4->pfifo.c1_ref = data;
+        return 1;
+    }
 
     if (mthd == 0) {
         ctx = nv4_ramht_lookup(nv4, data, chid);
@@ -453,7 +492,7 @@ nv4_cache0_pull(nv4_t *nv4)
 
     if (!(p->c0_pull0 & PULL0_ACCESS) || (p->c0_put == p->c0_get))
         return 0;
-    if (!nv4_pull_one(nv4, p->c0_push1 & 0x0f, &p->c0_engine, &p->c0_pull0, &p->c0_pull1, &p->c0_hash,
+    if (!nv4_pull_one(nv4, p->c0_push1 & 0x1f, &p->c0_engine, &p->c0_pull0, &p->c0_pull1, &p->c0_hash,
                       p->c0_method, p->c0_data))
         return 0;
     p->c0_get = p->c0_put;
@@ -545,7 +584,8 @@ nv4_dma_push(nv4_t *nv4)
                 else if (p->c1_pull0 & (PULL0_HASH_FAILED | PULL0_DEVICE_SW))
                     nv4_pfifo_intr(nv4, INTR_CACHE_ERROR);
             }
-            mthd                  = (mthd + 4) & 0x1ffc;
+            if (!(p->c1_dma_state & 1)) /* NV10: non-increasing commands keep the method */
+                mthd = (mthd + 4) & 0x1ffc;
             count--;
             p->c1_dma_state = (p->c1_dma_state & ~0x1ffcfffcu) | mthd | (subc << 13) | (count << 18);
             p->c1_dma_dcount += 4;
@@ -563,6 +603,16 @@ nv4_dma_push(nv4_t *nv4)
                     return work;
                 }
                 p->c1_dma_state  = word & 0x1ffcfffc;
+                p->c1_dma_dcount = 0;
+                break;
+            case 2:
+                /* NV10: non-increasing methods, 010 in 31:29 (envytools
+                   dma-pusher); DMA_STATE bit 0 marks the type */
+                if ((nv4->chip != NV4_CHIP_NV10) || (word & 0x00030003)) {
+                    nv4_dma_error(nv4, DMA_ERR_RESERVED_CMD);
+                    return work;
+                }
+                p->c1_dma_state  = (word & 0x1ffcfffc) | 1;
                 p->c1_dma_dcount = 0;
                 break;
             case 1:
@@ -719,8 +769,8 @@ nv4_pfifo_run(nv4_t *nv4)
            one is idle. */
         if (nv4_pfifo_can_switch(p) && p->dma
             && (!(p->c1_push1 & PUSH1_MODE_DMA) || (p->c1_dma_get == p->c1_dma_put))) {
-            for (int i = 1; i <= NV4_CHANNELS; i++) {
-                int ch = (CHID(p) + i) % NV4_CHANNELS;
+            for (int i = 1; i <= nv4_nchannels(nv4); i++) {
+                int ch = (CHID(p) + i) % nv4_nchannels(nv4);
                 if (p->dma & (1u << ch)) {
                     if (ch == CHID(p))
                         p->dma &= ~(1u << ch);
@@ -747,7 +797,7 @@ uint32_t
 nv4_user_read(nv4_t *nv4, uint32_t addr)
 {
     nv4_pfifo_t *p    = &nv4->pfifo;
-    int          chid = (addr >> 16) & 0x0f;
+    int          chid = (addr >> 16) & nv4_chid_mask(nv4);
     uint32_t     off  = addr & 0x1fff;
 
     nv4->dbg_user[chid].reads++;
@@ -757,6 +807,8 @@ nv4_user_read(nv4_t *nv4, uint32_t addr)
             return (chid == CHID(p)) ? p->c1_dma_put : nv4_ramin_read32(nv4, a);
         if (off == 0x44)
             return (chid == CHID(p)) ? p->c1_dma_get : nv4_ramin_read32(nv4, a + 4);
+        if ((off == 0x48) && (nv4->chip == NV4_CHIP_NV10))
+            return (chid == CHID(p)) ? p->c1_ref : nv4_ramin_read32(nv4, a + 8);
         return 0;
     }
 
@@ -773,7 +825,7 @@ void
 nv4_user_write(nv4_t *nv4, uint32_t addr, uint32_t val)
 {
     nv4_pfifo_t *p    = &nv4->pfifo;
-    int          chid = (addr >> 16) & 0x0f;
+    int          chid = (addr >> 16) & nv4_chid_mask(nv4);
     int          subc = (addr >> 13) & 7;
     uint32_t     off  = addr & 0x1fff;
 
@@ -947,6 +999,8 @@ nv4_pfifo_read(nv4_t *nv4, uint32_t addr)
             return p->c1_dma_put;
         case PFIFO_CACHE1_DMA_GET:
             return p->c1_dma_get;
+        case PFIFO_CACHE1_REF:
+            return (nv4->chip == NV4_CHIP_NV10) ? p->c1_ref : 0;
         case PFIFO_CACHE1_PULL0:
             return p->c1_pull0;
         case PFIFO_CACHE1_PULL1:
@@ -1028,20 +1082,20 @@ nv4_pfifo_write(nv4_t *nv4, uint32_t addr, uint32_t val)
             p->caches = val & 1;
             break;
         case PFIFO_MODE:
-            p->mode = val & 0xffff;
+            p->mode = val & ((nv4->chip == NV4_CHIP_NV10) ? 0xffffffffu : 0xffff);
             break;
         case PFIFO_DMA:
-            p->dma = val & 0xffff;
+            p->dma = val & ((nv4->chip == NV4_CHIP_NV10) ? 0xffffffffu : 0xffff);
             break;
         case PFIFO_SIZE:
-            p->size = val & 0xffff;
+            p->size = val & ((nv4->chip == NV4_CHIP_NV10) ? 0xffffffffu : 0xffff);
             break;
 
         case PFIFO_CACHE0_PUSH0:
             p->c0_push0 = val & 1;
             break;
         case PFIFO_CACHE0_PUSH1:
-            p->c0_push1 = val & 0x0f;
+            p->c0_push1 = val & nv4_chid_mask(nv4);
             break;
         case PFIFO_CACHE0_PUT:
             p->c0_put = val & 4;
@@ -1072,7 +1126,7 @@ nv4_pfifo_write(nv4_t *nv4, uint32_t addr, uint32_t val)
             p->c1_push0 = val & 1;
             break;
         case PFIFO_CACHE1_PUSH1:
-            p->c1_push1 = val & 0x10f;
+            p->c1_push1 = val & (0x100 | nv4_chid_mask(nv4));
             break;
         case PFIFO_CACHE1_PUT:
             p->c1_put = (val >> 2) & (NV4_CACHE1_SIZE - 1);
@@ -1118,6 +1172,10 @@ nv4_pfifo_write(nv4_t *nv4, uint32_t addr, uint32_t val)
             break;
         case PFIFO_CACHE1_DMA_GET:
             p->c1_dma_get = val & 0x1ffffffc;
+            break;
+        case PFIFO_CACHE1_REF:
+            if (nv4->chip == NV4_CHIP_NV10)
+                p->c1_ref = val;
             break;
         case PFIFO_CACHE1_PULL0:
             /* the failure flags are the last pull's and stay until the

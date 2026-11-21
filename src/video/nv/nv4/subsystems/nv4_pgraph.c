@@ -304,11 +304,11 @@ nv4_pgraph_method(nv4_t *nv4, int chid, int subc, uint32_t mthd, uint32_t data)
        driver's handler loads the context and turns access back on, and
        after a PGRAPH reset that is how access comes back at all. */
     user = GR(NV4_PGRAPH_CTX_USER);
-    if ((((user >> 24) & 0x0f) != (uint32_t) chid) || !(GR(NV4_PGRAPH_CTX_CONTROL) & (1u << 16))) {
+    if ((((user >> 24) & nv4_chid_mask(nv4)) != (uint32_t) chid) || !(GR(NV4_PGRAPH_CTX_CONTROL) & (1u << 16))) {
         if (!(GR(NV4_PGRAPH_INTR) & NV4_PGRAPH_INTR_CONTEXT_SWITCH)) {
-            GR(NV4_PGRAPH_TRAPPED_ADDR) = mthd | (subc << 13) | ((uint32_t) chid << 24);
+            GR(NV4_PGRAPH_TRAPPED_ADDR) = nv4_trapped_addr(nv4, mthd, subc, chid);
             GR(NV4_PGRAPH_TRAPPED_DATA) = data;
-            nv4_log("NV4 PGRAPH: channel switch %d -> %d\n", (user >> 24) & 0x0f, chid);
+            nv4_log("NV4 PGRAPH: channel switch %d -> %d\n", (user >> 24) & nv4_chid_mask(nv4), chid);
             nv4_pgraph_intr(nv4, NV4_PGRAPH_INTR_CONTEXT_SWITCH);
         }
         return NV4_MTHD_STALL;
@@ -324,7 +324,7 @@ nv4_pgraph_method(nv4_t *nv4, int chid, int subc, uint32_t mthd, uint32_t data)
     if (GR(NV4_PGRAPH_INTR) & (NV4_PGRAPH_INTR_NOTIFY | NV4_PGRAPH_INTR_BUFFER_NOTIFY | NV4_PGRAPH_INTR_MISSING_HW))
         return NV4_MTHD_STALL;
 
-    GR(NV4_PGRAPH_TRAPPED_ADDR) = mthd | (subc << 13) | ((uint32_t) chid << 24);
+    GR(NV4_PGRAPH_TRAPPED_ADDR) = nv4_trapped_addr(nv4, mthd, subc, chid);
     GR(NV4_PGRAPH_TRAPPED_DATA) = data;
 
     if ((mthd == 0) || (((user >> 13) & 7) != (uint32_t) subc)) {
@@ -350,7 +350,7 @@ nv4_pgraph_method(nv4_t *nv4, int chid, int subc, uint32_t mthd, uint32_t data)
     if (mthd == 0)
         return NV4_MTHD_DONE;
 
-    cls = GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff;
+    cls = NV4_GR_CLASS(nv4);
     nv4->dbg_cls_count[cls]++;
     if (nv4->dbg_trace_novtx && ((cls == 0x54) || (cls == 0x55)) && (mthd >= 0x400) && (mthd < 0x600))
         ;
@@ -396,6 +396,7 @@ nv4_pgraph_reset(nv4_t *nv4)
     if (nv4->dbg_trace)
         pclog("nv4 trace: pgraph reset\n");
     memset(nv4->pgraph_regs, 0, sizeof(nv4->pgraph_regs));
+    memset(nv4->pgraph_nv10, 0, sizeof(nv4->pgraph_nv10));
     for (int i = 0; i < NV4_CHANNELS; i++) {
         memset(&nv4->gr_chan[i], 0, sizeof(nv4->gr_chan[i]));
         nv4_pgraph_2d_reset_chan(&nv4->gr_chan[i]);
@@ -411,10 +412,55 @@ nv4_pgraph_reset(nv4_t *nv4)
         GR(NV4_PGRAPH_BLIMIT + i * 4) = 0x80000000;
 }
 
+/* The NV10 moved some of the TNT's PGRAPH registers: the context
+   registers (CTX_CONTROL 144h, CTX_USER 148h, CTX_SWITCH1-5 14Ch-15Ch,
+   CTX_CACHE1-5 160h-1FCh), DEBUG_2 (620h), SURFACE/STATE/NOTIFY
+   (710h-718h, after TRAPPED_DATA_HIGH at 70Ch) and FFINTFC_ST2 (764h).
+   Its accesses are translated to the TNT's addresses, so the TNT's code
+   runs on them; its registers the TNT has not (CTX_SWITCH5, CTX_CACHE5,
+   DEBUG_4-6, the 3D and transform state, the pipe, the tile regions...)
+   read back as written from their own store. Returns the TNT address,
+   or 0 for one of those. */
+static uint32_t
+nv10_pgraph_xlate(uint32_t a)
+{
+    if (a == 0x400144)
+        return NV4_PGRAPH_CTX_CONTROL;
+    if (a == 0x400148)
+        return NV4_PGRAPH_CTX_USER;
+    if ((a >= 0x40014c) && (a <= 0x400158))
+        return NV4_PGRAPH_CTX_SWITCH1 + (a - 0x40014c);
+    if ((a >= 0x400160) && (a < 0x4001e0))
+        return NV4_PGRAPH_CTX_CACHE1 + (a - 0x400160);
+    if (a == 0x400620)
+        return NV4_PGRAPH_DEBUG_2;
+    if ((a >= 0x400710) && (a <= 0x400718))
+        return NV4_PGRAPH_SURFACE + (a - 0x400710);
+    if ((a == 0x400764) || (a == 0x400768))
+        return NV4_PGRAPH_FFINTFC_ST2 + (a - 0x400764);
+    /* the NV10's own: DEBUG_4/5 and what the TNT kept where they are now */
+    if (((a >= 0x400088) && (a < 0x400100) && (a != 0x40008c)) || ((a >= 0x40015c) && (a < 0x400160))
+        || ((a >= 0x4001e0) && (a < 0x400200)) || (a == 0x40070c))
+        return 0;
+    /* its 3D, combiner, transform and DMA state, tile regions, the pipe */
+    if ((a >= 0x400f00) || ((a >= 0x400728) && (a < 0x400800)) || ((a >= 0x400570) && (a < 0x400600))
+        || ((a >= 0x400610) && (a < 0x400640)) || ((a >= 0x400820) && (a < 0x400830))
+        || ((a >= 0x400b00) && (a < 0x400c00)))
+        return 0;
+    return a;
+}
+
 uint32_t
 nv4_pgraph_read(nv4_t *nv4, uint32_t addr)
 {
     addr &= ~3u;
+    if (nv4->chip == NV4_CHIP_NV10) {
+        uint32_t t = nv10_pgraph_xlate(addr);
+
+        if (!t)
+            return nv4->pgraph_nv10[(addr - NV4_PGRAPH_START) >> 2];
+        addr = t;
+    }
     switch (addr) {
         case NV4_PGRAPH_STATUS:
             /* STATE: busy until the last method's time is up */
@@ -430,6 +476,15 @@ nv4_pgraph_write(nv4_t *nv4, uint32_t addr, uint32_t val)
     int resume = 0;
 
     addr &= ~3u;
+    if (nv4->chip == NV4_CHIP_NV10) {
+        uint32_t t = nv10_pgraph_xlate(addr);
+
+        if (!t) {
+            nv4->pgraph_nv10[(addr - NV4_PGRAPH_START) >> 2] = val;
+            return;
+        }
+        addr = t;
+    }
     switch (addr) {
         case NV4_PGRAPH_INTR:
             GR(addr) &= ~val;
@@ -441,7 +496,7 @@ nv4_pgraph_write(nv4_t *nv4, uint32_t addr, uint32_t val)
             resume = 1;
             break;
         case NV4_PGRAPH_INTR_EN:
-            GR(addr) = val & 0x00011311;
+            GR(addr) = val & ((nv4->chip == NV4_CHIP_NV10) ? 0x01113711 : 0x00011311);
             nv4_pmc_update_irq(nv4);
             break;
         case NV4_PGRAPH_NSOURCE:
@@ -464,7 +519,7 @@ nv4_pgraph_write(nv4_t *nv4, uint32_t addr, uint32_t val)
             GR(addr) = val & 0x11010003;
             break;
         case NV4_PGRAPH_CTX_USER:
-            GR(addr) = val & 0x0f00e000;
+            GR(addr) = val & ((nv4->chip == NV4_CHIP_NV10) ? 0x9f00e000 : 0x0f00e000);
             break;
         case NV4_PGRAPH_ROP3:
             GR(addr) = val & 0xff;
