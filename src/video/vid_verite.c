@@ -18,6 +18,8 @@
 #include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_vga.h>
+#include <beige/vid_vinput.h>
+#include <beige/vid_vpx3225.h>
 
 #include "cpu.h"
 #include "verite/core.h"
@@ -44,7 +46,9 @@ enum {
     RAMDAC      = 0xb0,
     PCLK_PLL    = 0xc0,
     SUBSYSTEM   = 0xe0, /* Beige: the V2x00's sub-vendor ID, as the RISC stores it */
-    PCI_66MHZ   = 0xe4  /* Beige: the V2x00's 66 MHz bit (FFE00704h bit 0) */
+    PCI_66MHZ   = 0xe4, /* Beige: the V2x00's 66 MHz bit (FFE00704h bit 0) */
+    VIN_EVEN    = 0xd0, /* Beige: the V2200's video input */
+    VIN_ODD     = 0xd4
 };
 
 /* The boards (device_t local). */
@@ -73,6 +77,12 @@ typedef struct {
     uint64_t      io_log; /* debug_cmd "dev io N": host register writes left to log */
     void         *i2c, *ddc; /* the V2x00's DDC lines, CRTCCtl bits 7:5 */
     uint32_t      frame_flags;
+    /* The V2200's video input port, fed by a VPX 3225D on the DDC lines
+       (the Hercules Thriller 3D's capture), and the source it decodes. */
+    vinput_t     *vin;
+    vpx3225_t    *vpx;
+    pc_timer_t    vin_timer;
+    uint8_t       vin_line[VPX3225_MAX_LINE];
 } verite_t;
 
 static const uint16_t dac_ports[] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
@@ -411,6 +421,64 @@ verite_vsync(svga_t *svga)
         verite_core_retrace(v->core);
         verite_settle(v);
     }
+}
+
+/* Beige: a field of the V2200's video input: the decoder's
+   active bytes of each line go to VInEvenBase or VInOddBase plus the line
+   times VInStride, reordered by VInOrder, scissored to VInStride bytes and
+   VInMaxVert lines; then the field's interrupt. VBI capture, the store
+   queue reservation and the memory write interrupts are not modelled. */
+static void
+verite_vin_field(void *priv)
+{
+    static const uint16_t max_vert[8] = { 240, 263, 287, 313, 540, 590, 720, 788 };
+    static const uint16_t strides[8]  = { 1280, 1536, 1600, 2048, 2560, 3072, 3200, 4096 };
+    static const uint8_t  orders[4][4] = { { 3, 0, 1, 2 }, { 1, 0, 3, 2 }, { 0, 1, 2, 3 }, { 0, 3, 2, 1 } };
+    verite_t *v      = priv;
+    double    period = v->vin ? vinput_field_period(v->vin) : 16683.0;
+    uint32_t  even   = verite_reg(v, VIN_EVEN);
+    uint32_t  odd    = verite_reg(v, VIN_ODD);
+    int       field_odd;
+
+    timer_advance_u64(&v->vin_timer, (uint64_t) (period * TIMER_USEC));
+    vpx3225_next_field(v->vpx);
+    field_odd = !vpx3225_field(v->vpx);
+    if (!(odd >> 30))
+        return;
+    if (!(field_odd && (odd & (1u << 29)))) {
+        uint32_t       base   = ((field_odd ? odd : even) & 0x1fffff) << 3;
+        uint32_t       stride = strides[(even >> 27) & 7];
+        int            lines  = vpx3225_field_lines(v->vpx);
+        const uint8_t *order  = orders[(odd >> 24) & 3];
+        uint32_t       mask   = v->vram_size - 1;
+
+        for (int l = 0; l < lines; l++) {
+            /* The line address moves on every scan line from the end of
+               VSync, with or without active data. */
+            int      row = vpx3225_line_row(v->vpx, l);
+            int      n;
+            uint32_t addr;
+            if ((row < 0) || (row >= max_vert[(even >> 24) & 7]))
+                continue;
+            n    = vpx3225_line(v->vpx, l, v->vin_line);
+            addr = base + (uint32_t) row * stride;
+            if ((uint32_t) n > stride)
+                n = (int) stride;
+            for (int i = 0; i + 3 < n; i += 4) {
+                for (int k = 0; k < 4; k++) {
+                    /* Byte addresses as the chip has them: its words are
+                       big-endian, kept byte-swapped in vram (the core's
+                       mem_write8()). */
+                    uint32_t a                         = ((addr + i + order[k]) & mask) ^ 3;
+                    v->vga.svga.vram[a]                = v->vin_line[i + k];
+                    v->vga.svga.changedvram[a >> 12] = changeframecount;
+                }
+            }
+        }
+    }
+    verite_run(v);
+    verite_core_vin_field(v->core, field_odd);
+    verite_settle(v);
 }
 
 static uint32_t
@@ -860,6 +928,10 @@ verite_init(const device_t *info)
         v->vga.svga.dac_hwcursor.cur_xsize = v->vga.svga.dac_hwcursor.cur_ysize = 64;
         v->i2c                                                                  = i2c_gpio_init("ddc_verite");
         v->ddc                                                                  = ddc_init(i2c_gpio_get_bus(v->i2c));
+        if ((v->chip == VERITE_V2200) && device_get_config_int("video_decoder")) {
+            v->vin = vinput_init();
+            v->vpx = vpx3225_init(i2c_gpio_get_bus(v->i2c), VPX3225_I2C_ADDR, v->vin);
+        }
     }
     v->vga.svga.dac_hwcursor_draw = verite_hwcursor_draw;
     v->vga.svga.ramdac            = v->ramdac;
@@ -880,6 +952,10 @@ verite_init(const device_t *info)
     debug_cmd_set_device_hook(verite_debug_hook);
     timer_add(&v->timer, verite_timer, v, 0);
     timer_set_delay_u64(&v->timer, TICK_US * TIMER_USEC);
+    if (v->vpx) {
+        timer_add(&v->vin_timer, verite_vin_field, v, 0);
+        timer_set_delay_u64(&v->vin_timer, (uint64_t) ((v->vin ? vinput_field_period(v->vin) : 16683.0) * TIMER_USEC));
+    }
     return v;
 }
 
@@ -892,6 +968,11 @@ verite_close(void *priv)
         verite_debug = NULL;
     }
     timer_disable(&v->timer);
+    if (v->vpx) {
+        timer_disable(&v->vin_timer);
+        vpx3225_close(v->vpx);
+        vinput_close(v->vin);
+    }
     timer_disable(&v->vga.svga.timer);
     mem_mapping_disable(&v->vga.svga.mapping);
     verite_decode(v, 0);
@@ -958,6 +1039,22 @@ static const device_config_t verite_v2x00_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "video_decoder",
+        .description    = "Video capture decoder",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "None",                                         .value = 0 },
+            { .description = "ITT VPX 3225D (Hercules Thriller 3D capture)", .value = 1 },
+            { .description = ""                                                         }
+        },
+        .bios           = { { 0 } }
+    },
+    VINPUT_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
