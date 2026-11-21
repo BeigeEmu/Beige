@@ -1258,10 +1258,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   uops (`codegen_fp_rc`, `uop_t.fp_rc`), and the backend runs their FADD/FSUB/FMUL/FSQRT/FROUND_S/single store
   in an x87 MXCSR run on `new_fp_control`, the run-time RC, beside the SSE runs in `codegen_mxcsr_*`; the FDIV
   family goes through `x87_dyn_fdiv` (`x87_legacy_divide`, by RC) instead of the in-block divide. So one block
-  serves chop, up and down: the key's RC_NZ class is enough. Left approximate: PC24 still clamps to the single's
-  exponent range (the chip keeps 15 bits) and PC64 is a double. Test: `Test-Programs-rc-rc.img`
-  (counters at 7000h; the 12 RC x PC checksums must equal a `BEIGE_X87_RC_JIT=0` run's, 7034h must stay 0; at
-  PC53/64, and PC24 under RC nearest, they equal the softfloat FPU's too).
+  serves chop, up and down: the key's RC_NZ class is enough. PC24 rounds without the single's exponent range
+  (`x87_round_pc24()`, the compiled FROUND_S the same on x86-64: significand rounded as a single in [1, 2),
+  exponent put back as an integer; a double denormal kept). Left approximate: PC64 is a double, and arm64's
+  FROUND_S still clamps. Test: `Test-Programs-rc-rc.img` (counters at 7000h; the 12 RC x PC checksums
+  must equal a `BEIGE_X87_RC_JIT=0` run's and the softfloat FPU's, 7034h must stay 0).
   Quake 1.01 timedemo on a P55C 233 (Win98): 260% -> 304% of real time.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly

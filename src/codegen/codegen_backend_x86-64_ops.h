@@ -6,6 +6,8 @@ void host_x86_ADD8_REG_IMM(codeblock_t *block, int dst_reg, uint8_t imm_data);
 void host_x86_ADD16_REG_IMM(codeblock_t *block, int dst_reg, uint16_t imm_data);
 void host_x86_ADD32_REG_IMM(codeblock_t *block, int dst_reg, uint32_t imm_data);
 void host_x86_ADD64_REG_IMM(codeblock_t *block, int dst_reg, uint64_t imm_data);
+void host_x86_ADD64_REG_REG(codeblock_t *block, int dst_reg, int src_reg);
+void host_x86_SUB64_REG_REG(codeblock_t *block, int dst_reg, int src_reg);
 
 void host_x86_ADD8_REG_REG(codeblock_t *block, int dst_reg, int src_reg);
 void host_x86_ADD16_REG_REG(codeblock_t *block, int dst_reg, int src_reg);

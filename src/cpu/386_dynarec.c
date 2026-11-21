@@ -537,7 +537,7 @@ x87_dyn_fdiv(uint32_t imm)
     if (x87_legacy_divide(dst, num, den, flags))
         return 1;
     if (!(cpu_state.npxc & 0x300))
-        *dst = (double) x87_to_single(*dst); /* Beige: by RC, as FP_ROUND_PC */
+        *dst = x87_round_pc24(*dst); /* Beige: as FP_ROUND_PC */
     cpu_state.tag[(cpu_state.TOP + dest) & 7] = TAG_VALID;
     return 0;
 }
