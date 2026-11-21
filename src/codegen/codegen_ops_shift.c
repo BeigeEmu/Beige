@@ -10,6 +10,7 @@
 #include "x86_flags.h"
 #include "386_common.h"
 #include "codegen.h"
+#include "codegen_accumulate.h"
 #include "codegen_backend.h"
 #include "codegen_ir.h"
 #include "codegen_ops.h"
@@ -474,8 +475,9 @@ shift_common_variable_32(ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc, x86se
     return op_pc + 1;
 }
 
-/*RCL and RCR by 1 (D0/D1 /2 /3), the multi-word shift idiom. As the
-  interpreter: the flags are rebuilt, then CF takes the bit shifted out and
+/*RCL and RCR by 1 (D0/D1 /2 /3) where rcx_common() below is off
+  (BEIGE_RCX_JIT=0, and hosts other than x86-64), the multi-word shift idiom.
+  As the interpreter: the flags are rebuilt, then CF takes the bit shifted out and
   OF is CF XOR the result's top bit (RCL) or the result's top two bits XORed
   (RCR); the other flags keep their values. Worked zero-extended in 32-bit
   temporaries.*/
@@ -509,6 +511,10 @@ rcx1_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32
         }
     }
 
+    /*The handler's CLOCK_CYCLES_ALWAYS(count) on a 486 or later*/
+    if (is486)
+        codegen_accumulate(ir, ACCREG_cycles, -1);
+
     uop_MOVZX(ir, IREG_temp1, IREG_flags);
     uop_AND_IMM(ir, IREG_temp1, IREG_temp1, C_FLAG); /*the old CF, 0 or 1*/
     if (is_rcr) {
@@ -540,6 +546,277 @@ rcx1_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32
     uop_OR(ir, IREG_flags, IREG_flags, IREG_temp2_W);
 
     return op_pc + 1;
+}
+
+/*RCL and RCR by 1, by an immediate and by CL (D0-D3, C0-C1 /2 /3), as the
+  interpreter (x86_ops_shift.h) does them on every CPU type:
+  - the count is masked to 5 bits; a zero count changes nothing, flags
+    included, but the operand is still read (it can fault);
+  - otherwise the flags are rebuilt, the operand and CF rotate as one
+    9/17/33-bit value by the count (the interpreter's loop: mod 9 and 17 for
+    bytes and words), CF takes the bit rotated into it and OF is set for every
+    count, 9/17 and their multiples included: CF XOR the result's top bit
+    (RCL), the result's top two bits XORed (RCR); the other flags keep their
+    rebuilt values;
+  - a 486 or later charges the handler's CLOCK_CYCLES_ALWAYS(count), the
+    5-bit count before any mod.
+  Worked on the operand zero-extended in temp0. Bytes and words: V = CF:value
+  (at most 17 bits) rotated by k with (V << k) | (V >> (size + 1 - k)), any
+  bits above size + 1 dropped, k = 0 included. Dwords (k = 1..31) never shift
+  a 32-bit register by 32: value >> (33 - k) is (value >> (32 - k)) >> 1, and
+  value << (33 - k) is (value << (32 - k)) << 1.*/
+enum {
+    RCX_IMM, /*the count compiled in (an immediate, or the 1 of D0/D1)*/
+    RCX_VAR  /*the count in temp2 at run time (CL, or an immediate read from RAM)*/
+};
+
+/*Room for this instruction's register versions (at most 12 of temp0, 12 of
+  temp1, 10 of temp2, 14 of temp3, 4 of the flags, 1 of the cycles), the flags
+  rebuild (codegen_flags_rebuild_known(): at most 20 of temp1, 4 of temp3, 8 of
+  the flags) and an EA, without passing REG_VERSION_MAX, which only ends the
+  block after the current instruction*/
+static int
+rcx_room(void)
+{
+    return (reg_last_version[IREG_GET_REG(IREG_temp0)] + 12 <= REG_VERSION_MAX) && (reg_last_version[IREG_GET_REG(IREG_temp1)] + 34 <= REG_VERSION_MAX) &&
+           (reg_last_version[IREG_GET_REG(IREG_temp2)] + 10 <= REG_VERSION_MAX) && (reg_last_version[IREG_GET_REG(IREG_temp3)] + 18 <= REG_VERSION_MAX) &&
+           (reg_last_version[IREG_GET_REG(IREG_flags)] + 14 <= REG_VERSION_MAX) && (reg_last_version[IREG_GET_REG(IREG_cycles)] + 2 <= REG_VERSION_MAX) &&
+           (reg_last_version[IREG_GET_REG(IREG_eaaddr)] + 8 <= REG_VERSION_MAX) && (reg_last_version[IREG_GET_REG(IREG_oldpc)] + 2 <= REG_VERSION_MAX) &&
+           (reg_last_version[IREG_GET_REG(IREG_flags_op)] + 2 <= REG_VERSION_MAX);
+}
+
+/*Bytes and words, the count k (0..size) compiled in*/
+static void
+rcx_rotate_imm_bw(ir_data_t *ir, int is_rcr, int size, int k)
+{
+    uop_MOVZX(ir, IREG_temp1, IREG_flags);
+    uop_AND_IMM(ir, IREG_temp1, IREG_temp1, C_FLAG);
+    uop_SHL_IMM(ir, IREG_temp1, IREG_temp1, size);
+    uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp1); /*V*/
+    if (k) {
+        if (is_rcr) {
+            uop_SHR_IMM(ir, IREG_temp1, IREG_temp0, k);
+            uop_SHL_IMM(ir, IREG_temp0, IREG_temp0, size + 1 - k);
+        } else {
+            uop_SHL_IMM(ir, IREG_temp1, IREG_temp0, k);
+            uop_SHR_IMM(ir, IREG_temp0, IREG_temp0, size + 1 - k);
+        }
+        uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp1);
+    }
+    uop_SHR_IMM(ir, IREG_temp2, IREG_temp0, size); /*the new CF*/
+    uop_AND_IMM(ir, IREG_temp2, IREG_temp2, 1);
+    uop_AND_IMM(ir, IREG_temp0, IREG_temp0, (size == 8) ? 0xff : 0xffff);
+}
+
+/*Dwords, the count k (1..31) compiled in*/
+static void
+rcx_rotate_imm_l(ir_data_t *ir, int is_rcr, int k)
+{
+    uop_MOVZX(ir, IREG_temp3, IREG_flags);
+    uop_AND_IMM(ir, IREG_temp3, IREG_temp3, C_FLAG); /*the old CF*/
+    if (is_rcr) {
+        uop_SHL_IMM(ir, IREG_temp1, IREG_temp0, 32 - k); /*bit 31 the new CF*/
+        uop_SHR_IMM(ir, IREG_temp0, IREG_temp0, k);
+        uop_SHL_IMM(ir, IREG_temp3, IREG_temp3, 32 - k);
+        uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp3);
+        uop_SHR_IMM(ir, IREG_temp2, IREG_temp1, 31);
+        uop_SHL_IMM(ir, IREG_temp1, IREG_temp1, 1);
+        uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp1);
+    } else {
+        uop_SHR_IMM(ir, IREG_temp1, IREG_temp0, 32 - k); /*bit 0 the new CF*/
+        uop_SHL_IMM(ir, IREG_temp0, IREG_temp0, k);
+        if (k > 1)
+            uop_SHL_IMM(ir, IREG_temp3, IREG_temp3, k - 1);
+        uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp3);
+        uop_SHR_IMM(ir, IREG_temp3, IREG_temp1, 1);
+        uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp3);
+        uop_AND_IMM(ir, IREG_temp2, IREG_temp1, 1);
+    }
+}
+
+/*The count (1..31) in temp2*/
+static void
+rcx_rotate_var(ir_data_t *ir, int is_rcr, int size)
+{
+    if (size == 32) {
+        uop_MOV_IMM(ir, IREG_temp3, 32);
+        uop_SUB(ir, IREG_temp3, IREG_temp3, IREG_temp2); /*32 - k, 1..31*/
+        if (is_rcr) {
+            uop_SHL(ir, IREG_temp1, IREG_temp0, IREG_temp3); /*bit 31 the new CF*/
+            uop_SHR(ir, IREG_temp0, IREG_temp0, IREG_temp2);
+            uop_MOVZX(ir, IREG_temp2, IREG_flags);
+            uop_AND_IMM(ir, IREG_temp2, IREG_temp2, C_FLAG);
+            uop_SHL(ir, IREG_temp2, IREG_temp2, IREG_temp3);
+            uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp2);
+            uop_SHR_IMM(ir, IREG_temp2, IREG_temp1, 31);
+            uop_SHL_IMM(ir, IREG_temp1, IREG_temp1, 1);
+            uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp1);
+        } else {
+            uop_SHR(ir, IREG_temp1, IREG_temp0, IREG_temp3); /*bit 0 the new CF*/
+            uop_SHL(ir, IREG_temp0, IREG_temp0, IREG_temp2);
+            uop_MOVZX(ir, IREG_temp3, IREG_flags);
+            uop_AND_IMM(ir, IREG_temp3, IREG_temp3, C_FLAG);
+            uop_SHL(ir, IREG_temp3, IREG_temp3, IREG_temp2); /*CF << k, then >> 1*/
+            uop_SHR_IMM(ir, IREG_temp3, IREG_temp3, 1);
+            uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp3);
+            uop_SHR_IMM(ir, IREG_temp3, IREG_temp1, 1);
+            uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp3);
+            uop_AND_IMM(ir, IREG_temp2, IREG_temp1, 1);
+        }
+        return;
+    }
+
+    /*k = count mod (size + 1): q = count / 9 as (count * 57) >> 9, exact for
+      0..31; q = count / 17 as (count + 15) >> 5, exact for 1..31*/
+    if (size == 8) {
+        uop_SHL_IMM(ir, IREG_temp1, IREG_temp2, 6);
+        uop_SHL_IMM(ir, IREG_temp3, IREG_temp2, 3);
+        uop_SUB(ir, IREG_temp1, IREG_temp1, IREG_temp3);
+        uop_ADD(ir, IREG_temp1, IREG_temp1, IREG_temp2);
+        uop_SHR_IMM(ir, IREG_temp1, IREG_temp1, 9);
+        uop_SHL_IMM(ir, IREG_temp3, IREG_temp1, 3);
+    } else {
+        uop_ADD_IMM(ir, IREG_temp1, IREG_temp2, 15);
+        uop_SHR_IMM(ir, IREG_temp1, IREG_temp1, 5);
+        uop_SHL_IMM(ir, IREG_temp3, IREG_temp1, 4);
+    }
+    uop_ADD(ir, IREG_temp3, IREG_temp3, IREG_temp1);
+    uop_SUB(ir, IREG_temp2, IREG_temp2, IREG_temp3); /*k, 0..size*/
+
+    uop_MOVZX(ir, IREG_temp1, IREG_flags);
+    uop_AND_IMM(ir, IREG_temp1, IREG_temp1, C_FLAG);
+    uop_SHL_IMM(ir, IREG_temp1, IREG_temp1, size);
+    uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp1); /*V*/
+    uop_MOV_IMM(ir, IREG_temp3, size + 1);
+    uop_SUB(ir, IREG_temp3, IREG_temp3, IREG_temp2); /*size + 1 - k*/
+    if (is_rcr) {
+        uop_SHR(ir, IREG_temp1, IREG_temp0, IREG_temp2);
+        uop_SHL(ir, IREG_temp0, IREG_temp0, IREG_temp3);
+    } else {
+        uop_SHL(ir, IREG_temp1, IREG_temp0, IREG_temp2);
+        uop_SHR(ir, IREG_temp0, IREG_temp0, IREG_temp3);
+    }
+    uop_OR(ir, IREG_temp0, IREG_temp0, IREG_temp1);
+    uop_SHR_IMM(ir, IREG_temp2, IREG_temp0, size); /*the new CF*/
+    uop_AND_IMM(ir, IREG_temp2, IREG_temp2, 1);
+    uop_AND_IMM(ir, IREG_temp0, IREG_temp0, (size == 8) ? 0xff : 0xffff);
+}
+
+/*The result in temp0, the new CF in temp2: OF, the store, then CF and OF
+  into the flags (a faulting store leaves them as rebuilt, as the handler
+  returns before it sets them)*/
+static void
+rcx_finish(ir_data_t *ir, int is_rcr, int size, x86seg *target_seg, int dest)
+{
+    int tmp_sz = (size == 8) ? IREG_temp0_B : ((size == 16) ? IREG_temp0_W : IREG_temp0);
+    int reg_sz = (size == 8) ? IREG_8(dest) : ((size == 16) ? IREG_16(dest) : IREG_32(dest));
+
+    if (is_rcr) {
+        uop_SHR_IMM(ir, IREG_temp3, IREG_temp0, 1); /*OF: the top two bits differ*/
+        uop_XOR(ir, IREG_temp3, IREG_temp3, IREG_temp0);
+        uop_SHR_IMM(ir, IREG_temp3, IREG_temp3, size - 2);
+    } else {
+        uop_SHR_IMM(ir, IREG_temp3, IREG_temp0, size - 1); /*OF: CF XOR the top bit*/
+        uop_XOR(ir, IREG_temp3, IREG_temp3, IREG_temp2);
+    }
+    uop_AND_IMM(ir, IREG_temp3, IREG_temp3, 1);
+
+    if (target_seg)
+        uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, tmp_sz);
+    else
+        uop_MOV(ir, reg_sz, tmp_sz);
+
+    uop_SHL_IMM(ir, IREG_temp3, IREG_temp3, 11); /*V_FLAG*/
+    uop_OR(ir, IREG_temp2, IREG_temp2, IREG_temp3);
+    uop_AND_IMM(ir, IREG_flags, IREG_flags, ~(C_FLAG | V_FLAG));
+    uop_OR(ir, IREG_flags, IREG_flags, IREG_temp2_W);
+}
+
+/*has_imm: C0/C1 (an imm8 count after the ModR/M and displacement); else the
+  count is 1 (D0/D1, mode RCX_IMM) or CL (D2/D3, mode RCX_VAR)*/
+static uint32_t
+rcx_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int size, int mode, int has_imm)
+{
+    x86seg *target_seg = NULL;
+    int     is_rcr     = fetchdat & 0x08;
+    int     dest       = fetchdat & 7;
+    int     count      = 1;
+    int     jump_uop;
+
+    if (!rcx_room())
+        return 0;
+
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    if (mode == RCX_VAR)
+        uop_AND_IMM(ir, IREG_temp2, REG_ECX, 0x1f);
+
+    if ((fetchdat & 0xc0) != 0xc0) {
+        uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
+        target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);
+        codegen_check_seg_write(block, ir, target_seg);
+        if (has_imm)
+            codegen_fetch_walk_mark(block, cs + op_pc + 1, 1);
+        CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, (size / 8) - 1);
+    }
+
+    if (has_imm) {
+        if (block->flags & CODEBLOCK_NO_IMMEDIATES) {
+            LOAD_IMMEDIATE_FROM_RAM_8(block, ir, IREG_temp2, cs + op_pc + 1);
+            uop_AND_IMM(ir, IREG_temp2, IREG_temp2, 0x1f);
+            mode = RCX_VAR;
+        } else {
+            count = fastreadb(cs + op_pc + 1) & 0x1f;
+            codegen_mark_code_present(block, cs + op_pc + 1, 1);
+        }
+    }
+
+    /*The flags rebuilt before the operand is read, as rcx1_common: the same
+      flags whatever the count, a fault included. Left out for a count of 0
+      compiled in, which changes nothing*/
+    if ((mode == RCX_VAR) || count) {
+        if (!codegen_flags_rebuild_known(ir, 0))
+            uop_CALL_FUNC(ir, jit_flags_rebuild);
+    }
+
+    if (target_seg) {
+        if (size == 32)
+            uop_MEM_LOAD_REG(ir, IREG_temp0, ireg_seg_base(target_seg), IREG_eaaddr);
+        else {
+            uop_MEM_LOAD_REG(ir, (size == 8) ? IREG_temp3_B : IREG_temp3_W, ireg_seg_base(target_seg), IREG_eaaddr);
+            uop_MOVZX(ir, IREG_temp0, (size == 8) ? IREG_temp3_B : IREG_temp3_W);
+        }
+    } else if ((mode == RCX_VAR) || count) {
+        if (size == 32)
+            uop_MOV(ir, IREG_temp0, IREG_32(dest));
+        else
+            uop_MOVZX(ir, IREG_temp0, (size == 8) ? IREG_8(dest) : IREG_16(dest));
+    }
+
+    if (mode == RCX_IMM) {
+        if (count) {
+            /*The handler's CLOCK_CYCLES_ALWAYS(count) on a 486 or later,
+              after the read that can fault, as there*/
+            if (is486)
+                codegen_accumulate(ir, ACCREG_cycles, -count);
+            if (size == 32)
+                rcx_rotate_imm_l(ir, is_rcr, count);
+            else
+                rcx_rotate_imm_bw(ir, is_rcr, size, count % (size + 1));
+            rcx_finish(ir, is_rcr, size, target_seg, dest);
+        }
+    } else {
+        jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp2, 0);
+        if (is486)
+            uop_SUB(ir, IREG_cycles, IREG_cycles, IREG_temp2);
+        rcx_rotate_var(ir, is_rcr, size);
+        rcx_finish(ir, is_rcr, size, target_seg, dest);
+        uop_NOP_BARRIER(ir);
+        uop_set_jump_dest(ir, jump_uop);
+        /*What follows can't assume either state of the flags*/
+        codegen_flags_changed = 0;
+    }
+
+    return op_pc + (has_imm ? 2 : 1);
 }
 
 static uint32_t shift_common_variable_8(ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc, x86seg *target_seg, int count_reg);
@@ -585,7 +862,7 @@ ropC0(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchd
     uint8_t imm;
 
     if ((fetchdat & 0x30) == 0x10) /*RCL/RCR*/
-        return 0;
+        return codegen_rcx_jit ? rcx_common(block, ir, fetchdat, op_32, op_pc, 8, RCX_IMM, 1) : 0;
 
     codegen_mark_code_present(block, cs + op_pc, 1);
     if ((fetchdat & 0xc0) != 0xc0) {
@@ -613,7 +890,7 @@ ropC1_w(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetc
     uint8_t imm;
 
     if ((fetchdat & 0x30) == 0x10) /*RCL/RCR*/
-        return 0;
+        return codegen_rcx_jit ? rcx_common(block, ir, fetchdat, op_32, op_pc, 16, RCX_IMM, 1) : 0;
 
     codegen_mark_code_present(block, cs + op_pc, 1);
     if ((fetchdat & 0xc0) != 0xc0) {
@@ -641,7 +918,7 @@ ropC1_l(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetc
     uint8_t imm;
 
     if ((fetchdat & 0x30) == 0x10) /*RCL/RCR*/
-        return 0;
+        return codegen_rcx_jit ? rcx_common(block, ir, fetchdat, op_32, op_pc, 32, RCX_IMM, 1) : 0;
 
     codegen_mark_code_present(block, cs + op_pc, 1);
     if ((fetchdat & 0xc0) != 0xc0) {
@@ -669,7 +946,7 @@ ropD0(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchd
     x86seg *target_seg = NULL;
 
     if ((fetchdat & 0x30) == 0x10) /*RCL/RCR*/
-        return rcx1_common(block, ir, fetchdat, op_32, op_pc, 8);
+        return codegen_rcx_jit ? rcx_common(block, ir, fetchdat, op_32, op_pc, 8, RCX_IMM, 0) : rcx1_common(block, ir, fetchdat, op_32, op_pc, 8);
 
     codegen_mark_code_present(block, cs + op_pc, 1);
     if ((fetchdat & 0xc0) != 0xc0) {
@@ -688,7 +965,7 @@ ropD1_w(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetc
     x86seg *target_seg = NULL;
 
     if ((fetchdat & 0x30) == 0x10) /*RCL/RCR*/
-        return rcx1_common(block, ir, fetchdat, op_32, op_pc, 16);
+        return codegen_rcx_jit ? rcx_common(block, ir, fetchdat, op_32, op_pc, 16, RCX_IMM, 0) : rcx1_common(block, ir, fetchdat, op_32, op_pc, 16);
 
     codegen_mark_code_present(block, cs + op_pc, 1);
     if ((fetchdat & 0xc0) != 0xc0) {
@@ -707,7 +984,7 @@ ropD1_l(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetc
     x86seg *target_seg = NULL;
 
     if ((fetchdat & 0x30) == 0x10) /*RCL/RCR*/
-        return rcx1_common(block, ir, fetchdat, op_32, op_pc, 32);
+        return codegen_rcx_jit ? rcx_common(block, ir, fetchdat, op_32, op_pc, 32, RCX_IMM, 0) : rcx1_common(block, ir, fetchdat, op_32, op_pc, 32);
 
     codegen_mark_code_present(block, cs + op_pc, 1);
     if ((fetchdat & 0xc0) != 0xc0) {
@@ -839,7 +1116,7 @@ ropD2(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchd
     int     jump_uop;
 
     if ((fetchdat & 0x30) == 0x10) /*RCL/RCR*/
-        return 0;
+        return codegen_rcx_jit ? rcx_common(block, ir, fetchdat, op_32, op_pc, 8, RCX_VAR, 0) : 0;
 
     uop_AND_IMM(ir, IREG_temp2, REG_ECX, 0x1f);
 
@@ -969,7 +1246,7 @@ ropD3_w(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetc
     int     jump_uop;
 
     if ((fetchdat & 0x30) == 0x10) /*RCL/RCR*/
-        return 0;
+        return codegen_rcx_jit ? rcx_common(block, ir, fetchdat, op_32, op_pc, 16, RCX_VAR, 0) : 0;
 
     uop_AND_IMM(ir, IREG_temp2, REG_ECX, 0x1f);
 
@@ -995,7 +1272,7 @@ ropD3_l(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetc
     int jump_uop;
 
     if ((fetchdat & 0x30) == 0x10) /*RCL/RCR*/
-        return 0;
+        return codegen_rcx_jit ? rcx_common(block, ir, fetchdat, op_32, op_pc, 32, RCX_VAR, 0) : 0;
 
     uop_AND_IMM(ir, IREG_temp2, REG_ECX, 0x1f);
 

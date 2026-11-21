@@ -571,6 +571,10 @@ extern int  codegen_fp_rc;
 /*Beige: 0 keeps x87 arithmetic under another RC interpreted
   (BEIGE_X87_RC_JIT=0; only x86-64 compiles it)*/
 extern int  codegen_x87_rc_jit;
+/*Beige: 0 keeps RCL/RCR by an immediate or CL, and CMOVcc, interpreted
+  (BEIGE_RCX_JIT=0, BEIGE_CMOV_JIT=0; only x86-64 compiles them)*/
+extern int  codegen_rcx_jit;
+extern int  codegen_cmov_jit;
 extern void codegen_exit_stamp(ir_data_t *ir, int held);
 extern void codegen_record_exit(int pos, int held);
 extern void codegen_record_route(int pos, void *p);
