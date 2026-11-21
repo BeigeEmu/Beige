@@ -1012,6 +1012,65 @@ codegen_fpu_handover(ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t 
     codegen_exit_stamp(ir, 1);
 }
 
+/* Beige (Phase 2e): an x87 instruction compiled as a call to the
+   interpreter's own function for it (codegen_fpu_handler: this processor's
+   and this FPU's table, so its variant of the instruction), and the block
+   goes on after it. Its result, C0-C3, EFLAGS, tags, TOP and exceptions are
+   the interpreter's by construction: the call is a barrier, so the
+   registers, the lazy flags and TOP are in cpu_state for it and read back
+   after it. interp_pc: op_pc - 1 for a register form, op_pc once
+   codegen_generate_ea has run for a memory one (target_seg); next_pc: the
+   instruction's end. The function returns nonzero on a fault (#PF, #GP on
+   the operand: the block ends, abrt set); its FPU pointers are recorded
+   before the call, as the escape wrapper records them whatever it answers.
+   An unmasked exception sets ES and the instruction completes (the
+   masked-off response, no push or pop for a stack fault): the block ends
+   past it with precise state, the next instruction taking the pending
+   exception, as interpreted code would; a static-TOP block never goes on
+   with a TOP the instruction did not move as compiled. On the MediaGX a
+   pending SMI is taken after it, as after any interpreter handler
+   (codegen_smi_exits, below). */
+#if defined __aarch64__ || defined _M_ARM64 || defined __amd64__ || defined _M_X64
+#    define codegen_smi_exits() is_gxm
+#else
+#    define codegen_smi_exits() 0
+#endif
+void
+codegen_fpu_call_handler(ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t interp_pc, x86seg *target_seg, uint32_t next_pc)
+{
+    int jump_uop;
+
+    codegen_accumulate_flush(ir);
+    uop_MOV_IMM(ir, IREG_rm_mod_reg, (fetchdat & 7) | (((fetchdat >> 6) & 3) << 8) | (((fetchdat >> 3) & 7) << 16));
+    uop_MOV_IMM(ir, IREG_pc, interp_pc);
+    uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
+    uop_MOV_IMM(ir, IREG_op32, op_32);
+    last_op_32 = op_32;
+    if (target_seg) {
+        uop_MOV_PTR(ir, IREG_ea_seg, (void *) target_seg);
+        last_op_ea_seg = target_seg;
+        /* The EA's displacement walk was made as the address was formed
+           (codegen_generate_ea): none for the function's fetch_ea */
+        uop_STORE_PTR_IMM(ir, &cpu_state.handover_walk, 0);
+    }
+    codegen_fpu_record_pointers(ir);
+    uop_CALL_INSTRUCTION_FUNC(ir, codegen_fpu_handler, fetchdat);
+    if (codegen_smi_exits())
+        uop_SMI_EXIT_IMM(ir, next_pc);
+    uop_MOVZX(ir, IREG_temp0, IREG_NPXS);
+    uop_AND_IMM(ir, IREG_temp0, IREG_temp0, FPU_SW_Summary);
+    jump_uop = uop_GUARD_JZ_DEST(ir, IREG_temp0, 0);
+    uop_MOV_IMM(ir, IREG_pc, next_pc);
+    uop_JMP(ir, codegen_exit_rout);
+    codegen_exit_stamp(ir, 1);
+    uop_set_jump_dest(ir, jump_uop);
+    /* The function may have changed any tag and TOP at run time; it
+       rebuilt the flags (FCOMI) */
+    codegen_fpu_tag_valid = 0;
+    codegen_fpu_tag_empty = 0;
+    codegen_flags_changed = 0;
+}
+
 /* A store from ST(0) when it is empty, a stack underflow: the interpreter
    does it (x87_empty_store, opFST: IE and SF, the indefinite stored when
    masked). An extended denormal in ST(0) goes to it too. */
@@ -1232,6 +1291,16 @@ int             codegen_fp_rc;
 int             codegen_x87_rc_jit = 1;
 #else
 int             codegen_x87_rc_jit = 0;
+#endif
+/*Beige: RCL/RCR by an immediate or CL (codegen_ops_shift.c) and CMOVcc
+  (codegen_ops_mov.c) compiled; BEIGE_RCX_JIT=0 / BEIGE_CMOV_JIT=0 leave them
+  to the interpreter. Only x86-64 has been tested with them*/
+#if defined __amd64__ || defined _M_X64
+int codegen_rcx_jit  = 1;
+int codegen_cmov_jit = 1;
+#else
+int codegen_rcx_jit  = 0;
+int codegen_cmov_jit = 0;
 #endif
 static uint32_t codegen_instr_pc;
 

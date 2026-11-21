@@ -170,6 +170,11 @@ int mem_a20_chipset = 0;
 int mem_a20_state   = 0;
 
 int mmuflush        = 0;
+/* Beige: bumped by every flush of the lookup tables (flushmmucache*): an A20
+   change, a memory mapping recalculated, SMRAM or shadowing switched. The
+   recompiler's compiled IN and OUT leave the block when a port access
+   changed it (dynarec_io_call, 386_dynarec_ops.c). */
+uint32_t mem_map_gen = 0;
 
 uint64_t *byte_dirty_mask;
 uint64_t *byte_code_present_mask;
@@ -436,6 +441,7 @@ mem_tlb_invalidate(int n)
 void
 flushmmucache(void)
 {
+    mem_map_gen++;
     flush_read_lookup();
     flush_write_lookup();
     mmuflush++;
@@ -451,6 +457,7 @@ flushmmucache(void)
 void
 flushmmucache_write(void)
 {
+    mem_map_gen++;
     flush_write_lookup();
     mmuflush++;
 }
@@ -458,6 +465,7 @@ flushmmucache_write(void)
 void
 flushmmucache_pc(void)
 {
+    mem_map_gen++;
     mmuflush++;
 
     pccache  = (uint32_t) 0xffffffff;
@@ -471,6 +479,7 @@ flushmmucache_pc(void)
 void
 flushmmucache_nopc(void)
 {
+    mem_map_gen++;
     flush_read_lookup();
     flush_write_lookup();
 }

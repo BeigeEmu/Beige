@@ -182,3 +182,59 @@ ropFXCH(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint3
 
     return op_pc;
 }
+
+/* Beige (Phase 2e): x87 instructions compiled as a call to the
+   interpreter's own function for them (codegen_fpu_call_handler): FCOMI,
+   FCOMIP, FUCOMI, FUCOMIP, FCMOVcc, FXAM, FRNDINT, FSIN, FCOS, FLD m80 and
+   FSTP m80. The function is this processor's (its FPU's table: a CPU
+   without FCMOV/FCOMI has FPU_ILLEGAL there, which codegen_generate_call
+   leaves to the interpreter), so the result, C0-C3, EFLAGS, tags, TOP and
+   every exception are the interpreter's; the block goes on after it
+   instead of handing the instruction over. x86-64 only: elsewhere they
+   stay interpreted. */
+#if defined __amd64__ || defined _M_X64
+#    define FPU_CALL_HANDLER_JIT 1
+#else
+#    define FPU_CALL_HANDLER_JIT 0
+#endif
+
+static uint32_t
+fpu_call_reg(ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    if (!FPU_CALL_HANDLER_JIT)
+        return 0;
+    uop_FP_ENTER(ir);
+    codegen_fpu_call_handler(ir, fetchdat, op_32, op_pc - 1, NULL, op_pc);
+
+    return op_pc;
+}
+
+static uint32_t
+fpu_call_mem(ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    x86seg *target_seg;
+
+    if (!FPU_CALL_HANDLER_JIT)
+        return 0;
+    uop_FP_ENTER(ir);
+    uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
+    op_pc--;
+    target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);
+    /* The function makes the segment, limit and page checks itself, in its
+       order (SEG_CHECK_READ/WRITE, CHECK_READ_EA/CHECK_WRITE_EA(10)) */
+    codegen_fpu_call_handler(ir, fetchdat, op_32, op_pc, target_seg, op_pc + 1);
+
+    return op_pc + 1;
+}
+
+uint32_t
+ropFPU_CALL_REG(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return fpu_call_reg(ir, fetchdat, op_32, op_pc);
+}
+
+uint32_t
+ropFPU_CALL_MEM(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return fpu_call_mem(ir, fetchdat, op_32, op_pc);
+}
