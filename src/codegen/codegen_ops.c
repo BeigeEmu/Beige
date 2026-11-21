@@ -93,7 +93,7 @@ RecompOpFn recomp_opcodes_0f[512] = {
 /*00*/  NULL,           rop0F01_16,     NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           ARM64_ROP_PREFETCH, ARM64_ROP_FEMMS, NULL,
 /*10*/  NULL,  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
 /*20*/  rop0F20,        rop0F21,        rop0F22,        rop0F23,        NULL,           NULL,           NULL,           NULL,  NULL,  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
-/*30*/  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
+/*30*/  NULL,           ropRDTSC,       NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
 
 /*40*/  ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,
 /*50*/  NULL,  NULL,           NULL,           NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,           NULL,           NULL,  NULL,  NULL,  NULL,  NULL,
@@ -119,7 +119,7 @@ RecompOpFn recomp_opcodes_0f[512] = {
 /*00*/  NULL,           rop0F01_32,     NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           ARM64_ROP_PREFETCH, ARM64_ROP_FEMMS, NULL,
 /*10*/  NULL,  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
 /*20*/  rop0F20,        rop0F21,        rop0F22,        rop0F23,        NULL,           NULL,           NULL,           NULL,  NULL,  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
-/*30*/  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
+/*30*/  NULL,           ropRDTSC,       NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
 
 /*40*/  ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,
 /*50*/  NULL,  NULL,           NULL,           NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,           NULL,           NULL,  NULL,  NULL,  NULL,  NULL,
@@ -149,7 +149,7 @@ RecompOpFn recomp_opcodes_0f_no_mmx[512] = {
 /*00*/  NULL,           rop0F01_16,     NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           ARM64_ROP_PREFETCH, ARM64_ROP_FEMMS, NULL,
 /*10*/  NULL,  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
 /*20*/  rop0F20,        rop0F21,        rop0F22,        rop0F23,        NULL,           NULL,           NULL,           NULL,  NULL,  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
-/*30*/  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
+/*30*/  NULL,           ropRDTSC,       NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
 
 /*40*/  ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,      ropCMOV_w,
 /*50*/  NULL,  NULL,           NULL,           NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,           NULL,           NULL,  NULL,  NULL,  NULL,  NULL,
@@ -171,7 +171,7 @@ RecompOpFn recomp_opcodes_0f_no_mmx[512] = {
 /*00*/  NULL,           rop0F01_32,     NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           ARM64_ROP_PREFETCH, ARM64_ROP_FEMMS, NULL,
 /*10*/  NULL,  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
 /*20*/  rop0F20,        rop0F21,        rop0F22,        rop0F23,        NULL,           NULL,           NULL,           NULL,  NULL,  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
-/*30*/  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
+/*30*/  NULL,           ropRDTSC,       NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           NULL,
 
 /*40*/  ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,      ropCMOV_l,
 /*50*/  NULL,  NULL,           NULL,           NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,           NULL,           NULL,  NULL,  NULL,  NULL,  NULL,

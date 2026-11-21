@@ -97,3 +97,74 @@ ropIN_OUT(codeblock_t *block, ir_data_t *ir, uint8_t opcode, UNUSED(uint32_t fet
     return 0;
 #endif
 }
+
+#if defined __amd64__ || defined _M_X64
+extern OpFn dynarec_rdtsc_call_for(OpFn handler); /*386_dynarec_ops.c*/
+
+/*BEIGE_RDTSC_JIT=0 hands RDTSC over to the interpreter as before (read once,
+  at the first one compiled)*/
+static int
+codegen_rdtsc_jit(void)
+{
+    static int on = -1;
+
+    if (on < 0)
+        on = (getenv("BEIGE_RDTSC_JIT") == NULL) || (atoi(getenv("BEIGE_RDTSC_JIT")) != 0);
+    return on;
+}
+#endif
+
+/*Beige (dynarec Phase 2f): RDTSC (0F 31). As IN and OUT above: the
+  interpreter's own opRDTSC, called through dynarec_rdtsc_call_for()'s
+  wrapper as an ordered call (UOP_CALL_REP_STRING) instead of the hand-over's
+  full barrier. Everything the hand-over gives the handler is given the same
+  way and in the same order: the cycles so far (codegen_accumulate_flush, the
+  hand-over's own first step), pc past the instruction, oldpc at it, and
+  every register, written back by the order barrier. So the handler's
+  update_tsc() adds exactly the cycles a hand-over's would, the value read is
+  the same, and a due timer runs at the same point; its #UD (no TSC: pc put
+  back to oldpc by the handler) and its #GP (CR4.TSD at CPL > 0) see the state
+  before the instruction. A nonzero answer leaves the block (the fault, a
+  reset from the timer run, see dynarec_rdtsc_call()), and an SMI the timer
+  run raised leaves through the SMI exit after the call, as after a
+  hand-over. EDX:EAX and the cycle count are read back after it. The timing
+  model charges the instruction, as for a hand-over (CLOCK_CYCLES is empty
+  in the dynarec's handlers).
+  Left to the hand-over: arm64 and the other backends, the 486 debug
+  registers option (the hand-over's after-op RF handling), and a table that
+  holds another handler for 0F 31.*/
+uint32_t
+ropRDTSC(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(uint32_t fetchdat), uint32_t op_32, uint32_t op_pc)
+{
+#if defined __amd64__ || defined _M_X64
+    OpFn call;
+
+    if (cpu_debug_regs_486 || !codegen_rdtsc_jit())
+        return 0;
+    call = dynarec_rdtsc_call_for(x86_dynarec_opcodes_0f[(0x31 | op_32) & 0x3ff]);
+    if (!call)
+        return 0;
+
+    codegen_accumulate_flush(ir);
+    uop_MOV_IMM(ir, IREG_pc, op_pc);
+    uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
+    uop_CALL_REP_STRING(ir, call, 0);
+    /*The MediaGX takes a pending SMI after an interpreter handler
+      (codegen_smi_exits() in codegen.c)*/
+    if (is_gxm)
+        uop_SMI_EXIT(ir);
+    uop_MOV_REG_PTR(ir, IREG_EAX, &EAX);
+    uop_MOV_REG_PTR(ir, IREG_EDX, &EDX);
+    uop_MOV_REG_PTR(ir, IREG_cycles, &cpu_state._cycles);
+    /*As after a hand-over (codegen.c): the tags are not taken as known*/
+    codegen_fpu_tag_valid = 0;
+    codegen_fpu_tag_empty = 0;
+
+    return op_pc;
+#else
+    (void) ir;
+    (void) op_32;
+    (void) op_pc;
+    return 0;
+#endif
+}
