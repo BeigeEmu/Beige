@@ -1210,9 +1210,28 @@ codegen_fpu_guard_cw_unmasks(ir_data_t *ir, uint32_t next_pc, int cw_reg)
    instruction that may have loaded another control word by a check in the
    first compiled instruction that depends on them, which leaves the block
    before it if they changed. FLDCW, FISTP, FLDCW (_ftol) needs none: FIST
-   takes the rounding when it runs. Returns 0 for RC other than nearest,
-   left to the interpreter. */
+   takes the rounding when it runs.
+
+   Beige: RC other than nearest (Quake's renderer runs with chop) is compiled
+   too on x86-64 (codegen_x87_rc_jit), rounding exactly where the legacy
+   interpreter does (x87_ops_arith.h): FADD and FIADD from memory (DO_FADD)
+   under RC -- their uop is marked (codegen_fp_rc, uop_t.fp_rc) and the
+   backend runs it under the host MXCSR with the guest's run-time RC
+   (new_fp_control, which every control word write keeps:
+   x87_set_control_word(), the compiled FLDCW, the resets), as FIST does --
+   and the FDIV family through the call (x87_dyn_fdiv, x87_legacy_divide's
+   softfloat rounding) instead of the in-block divide; the register FADD,
+   FSUB, FMUL, FSQRT, the PC24 rounding and FST m32 round to nearest there,
+   and so here. So one block serves chop, up and down alike, and the key's
+   nearest-or-not class is all it is built for. Returns 0 (left to the
+   interpreter) for RC other than nearest where that is off. */
 int             codegen_fpu_class_dirty;
+int             codegen_fp_rc;
+#if defined __amd64__ || defined _M_X64
+int             codegen_x87_rc_jit = 1;
+#else
+int             codegen_x87_rc_jit = 0;
+#endif
 static uint32_t codegen_instr_pc;
 
 /*Beige: compiled SSE arithmetic is built only while every MXCSR exception is
@@ -1245,9 +1264,10 @@ int             codegen_instr_first_uop;
 int
 codegen_fpu_rc_nearest(ir_data_t *ir)
 {
-    int jump_uop;
+    int            jump_uop;
+    const uint32_t rc = (cpu_state.npxc >> 10) & 3;
 
-    if ((cpu_state.npxc >> 10) & 3)
+    if (rc && !codegen_x87_rc_jit)
         return 0;
     if (!codegen_fpu_class_dirty)
         return 1;
@@ -1255,7 +1275,21 @@ codegen_fpu_rc_nearest(ir_data_t *ir)
     codegen_accumulate_flush(ir);
     uop_MOV_IMM(ir, IREG_pc, codegen_instr_pc);
     uop_MOVZX(ir, IREG_temp0, IREG_NPXC);
-    if (!(cpu_state.npxc & 0x300)) {
+    if (rc) {
+        /*Beige: the classes of the key: RC still not nearest (which of the
+          three is the run-time one: the uops read new_fp_control), PC 24 or
+          not as compiled*/
+        uop_AND_IMM(ir, IREG_temp1, IREG_temp0, 0xc00);
+        uop_CMP_IMM_JZ(ir, IREG_temp1, 0, codegen_exit_rout);
+        uop_AND_IMM(ir, IREG_temp1, IREG_temp0, 0x300);
+        if (!(cpu_state.npxc & 0x300)) {
+            jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp1, 0);
+            uop_JMP(ir, codegen_exit_rout);
+            codegen_exit_stamp(ir, EXIT_FAULT_HELD);
+            uop_set_jump_dest(ir, jump_uop);
+        } else
+            uop_CMP_IMM_JZ(ir, IREG_temp1, 0, codegen_exit_rout);
+    } else if (!(cpu_state.npxc & 0x300)) {
         uop_AND_IMM(ir, IREG_temp0, IREG_temp0, 0xf00);
         jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0);
         uop_JMP(ir, codegen_exit_rout);

@@ -562,4 +562,67 @@ extern int      codegen_instruction_room(void);
 extern int  codegen_interp_stats;
 extern void codegen_interp_stats_dump(int reset);
 
+/* Beige: BEIGE_JIT_STATS=1 counts what the dispatcher and the link routine
+   do (codegen_block.c): blocks entered from C and by a link, why a link
+   missed (the link routine's checks, made again in C at the return, in the
+   routine's order), lookups, compiles and flushes. debug_cmd "jitstats"
+   logs them with the interpreted-instruction counts. For measuring only:
+   plain counters, which two processors on threads may race on. */
+enum {
+    JSTAT_C_ENTRY = 0,  /*compiled blocks entered from the C dispatcher*/
+    JSTAT_C_INS,        /*their guest instructions (block->ins)*/
+    JSTAT_LINK_HIT,     /*link hops (the routine's hit path)*/
+    JSTAT_EXIT_NOLINK,  /*returns to C not through the link routine*/
+    JSTAT_MISS_FIRST,
+    JSTAT_MISS_KEY = JSTAT_MISS_FIRST, /*exit pc/CS base not the slot's (nor its set's)*/
+    JSTAT_MISS_EMPTY,   /*slot not filled yet*/
+    JSTAT_MISS_GEN,     /*target freed or changed*/
+    JSTAT_MISS_EVENT,   /*abrt/SMI, reset, flush, INIT, #MF, settings, DR, clock control, lock*/
+    JSTAT_MISS_NMI,
+    JSTAT_MISS_TRAP,    /*TF*/
+    JSTAT_MISS_IRQ_PIC, /*IF and the PIC's int_pending*/
+    JSTAT_MISS_IRQ_APIC,/*IF and an ExtINT or IRR bit at the local APIC*/
+    JSTAT_MISS_STATUS,  /*cpu_cur_status or the control word's PC/RC*/
+    JSTAT_MISS_TSC,     /*the TSC moved inside the block (update_tsc())*/
+    JSTAT_MISS_NOTIME,  /*no cycles used since the loop top*/
+    JSTAT_MISS_TIMER,   /*a timer due*/
+    JSTAT_MISS_SLICE,   /*the turn's cycles used up*/
+    JSTAT_MISS_CR0,     /*paging or cache-disable changed*/
+    JSTAT_MISS_XLAT,    /*the target's page translates elsewhere*/
+    JSTAT_MISS_MEMEXEC, /*the target's page is not executable RAM*/
+    JSTAT_MISS_DIRTY,   /*the target's code was written*/
+    JSTAT_MISS_TOP,     /*static TOP differs*/
+    JSTAT_MISS_PAGE2,   /*the target's second page*/
+    JSTAT_MISS_OTHER,   /*none of these (unclassified)*/
+    JSTAT_MISS_LAST = JSTAT_MISS_OTHER,
+    JSTAT_LOOKUP_TREE,  /*hash slot missed, the page tree had the block*/
+    JSTAT_MARK,         /*first visits: interpreted and marked*/
+    JSTAT_COMPILE,      /*blocks compiled*/
+    JSTAT_COMPILE_INS,  /*their guest instructions*/
+    JSTAT_SMC_RECOMPILE,/*compiled blocks sent back for a recompile (dirty list)*/
+    JSTAT_SMC_COOLDOWN, /*blocks interpreted in an SMC cooldown*/
+    JSTAT_CHECK_FLUSH,  /*codegen_check_flush() calls*/
+    JSTAT_ALLOC_FLUSH,  /*code memory full: every block deleted*/
+    JSTAT_RESET,        /*codegen_reset() calls*/
+    JSTAT_DEVICE_INT,   /*blocks interpreted for running from device memory*/
+    JSTAT_NR
+};
+extern int      codegen_jit_stats;
+extern uint64_t codegen_jstat[JSTAT_NR];
+#define JSTAT(n)                                    \
+    do {                                            \
+        if (__builtin_expect(codegen_jit_stats, 0)) \
+            codegen_jstat[n]++;                     \
+    } while (0)
+#define JSTAT_ADD(n, v)                             \
+    do {                                            \
+        if (__builtin_expect(codegen_jit_stats, 0)) \
+            codegen_jstat[n] += (v);                \
+    } while (0)
+/* Beige: the x87 RC of the instruction being compiled (codegen_ir_defs.h) */
+extern int codegen_fp_rc;
+/* After a compiled block returned to C with link_from (its slot, or NULL) */
+extern void codegen_jit_stats_after_block(void *link_slot);
+extern void codegen_jit_stats_dump(int reset);
+
 #endif

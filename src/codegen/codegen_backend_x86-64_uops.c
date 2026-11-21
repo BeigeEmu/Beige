@@ -1282,6 +1282,10 @@ codegen_FCHS(codeblock_t *block, uop_t *uop)
 #    endif
     return 0;
 }
+/*Beige: the host MXCSR for an x87 uop compiled under another RC (uop->fp_rc;
+  codegen_mxcsr_* below)*/
+static void codegen_x87_rc_run(codeblock_t *block, const uop_t *uop);
+
 static int
 codegen_FP_CONTROL_SET(codeblock_t *block, uop_t *uop)
 {
@@ -1314,6 +1318,7 @@ codegen_FSQRT(codeblock_t *block, uop_t *uop)
     int dest_size  = IREG_GET_SIZE(uop->dest_reg_a_real);
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
+    codegen_x87_rc_run(block, uop);
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a)) {
         host_x86_SQRTSD_XREG_XREG(block, dest_reg, src_reg_a);
     }
@@ -1331,6 +1336,7 @@ codegen_FROUND_S(codeblock_t *block, uop_t *uop)
     int dest_size  = IREG_GET_SIZE(uop->dest_reg_a_real);
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
+    codegen_x87_rc_run(block, uop);
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a)) {
         host_x86_CVTSD2SS_XREG_XREG(block, REG_XMM_TEMP, src_reg_a);
         host_x86_CVTSS2SD_XREG_XREG(block, dest_reg, REG_XMM_TEMP);
@@ -1379,6 +1385,7 @@ codegen_FADD(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
     int src_size_b = IREG_GET_SIZE(uop->src_reg_b_real);
 
+    codegen_x87_rc_run(block, uop);
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a) && REG_IS_D(src_size_b) && dest_reg == src_reg_a) {
         host_x86_ADDSD_XREG_XREG(block, dest_reg, src_reg_b);
     }
@@ -1426,6 +1433,7 @@ codegen_FDIV(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
     int src_size_b = IREG_GET_SIZE(uop->src_reg_b_real);
 
+    codegen_x87_rc_run(block, uop);
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a) && REG_IS_D(src_size_b) && dest_reg == src_reg_a) {
         host_x86_DIVSD_XREG_XREG(block, dest_reg, src_reg_b);
     } else if (REG_IS_D(dest_size) && REG_IS_D(src_size_a) && REG_IS_D(src_size_b)) {
@@ -1449,6 +1457,7 @@ codegen_FMUL(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
     int src_size_b = IREG_GET_SIZE(uop->src_reg_b_real);
 
+    codegen_x87_rc_run(block, uop);
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a) && REG_IS_D(src_size_b) && dest_reg == src_reg_a) {
         host_x86_MULSD_XREG_XREG(block, dest_reg, src_reg_b);
     } else if (REG_IS_D(dest_size) && REG_IS_D(src_size_a) && REG_IS_D(src_size_b)) {
@@ -1472,6 +1481,7 @@ codegen_FSUB(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
     int src_size_b = IREG_GET_SIZE(uop->src_reg_b_real);
 
+    codegen_x87_rc_run(block, uop);
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a) && REG_IS_D(src_size_b) && dest_reg == src_reg_a) {
         host_x86_SUBSD_XREG_XREG(block, dest_reg, src_reg_b);
     } else if (REG_IS_D(dest_size) && REG_IS_D(src_size_a) && REG_IS_D(src_size_b)) {
@@ -2230,7 +2240,14 @@ codegen_MEM_STORE_SINGLE(codeblock_t *block, uop_t *uop)
     host_x86_LEA_REG_REG(block, REG_ESI, seg_reg, addr_reg);
     if (uop->imm_data)
         host_x86_ADD32_REG_IMM(block, REG_ESI, uop->imm_data);
+    /*Beige: FST(P) m32 rounds by RC (uop->fp_rc: compiled under RC other
+      than nearest, new_fp_control the run-time one; a memory access is never
+      inside a run of the x87's MXCSR, codegen_mxcsr_before)*/
+    if (uop->fp_rc)
+        host_x86_LDMXCSR(block, &cpu_state.new_fp_control);
     host_x86_CVTSD2SS_XREG_XREG(block, REG_XMM_TEMP, src_reg);
+    if (uop->fp_rc)
+        host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
     codegen_mem_store(block, uop, MEM_SINGLE, codegen_mem_store_single);
 
     return 0;
@@ -2268,6 +2285,12 @@ codegen_MEM_STORE_DOUBLE(codeblock_t *block, uop_t *uop)
   op run only while every guest exception is masked (codegen_sse_math_class):
   no exception is taken, and the host's IEEE results and flags are the
   guest's (the test floppies compare them with softfloat's).*/
+/*Beige: 0 the host's own MXCSR, 1 the guest's SSE run, MXCSR_X87 an x87
+  run: new_fp_control, the host's own with the guest's run-time x87 RC in
+  its RC field, for FADD...FROUND_S compiled under RC other than nearest
+  (uop->fp_rc). An x87 run's flags are not kept: the x87 code takes none
+  from the host.*/
+#    define MXCSR_X87 2
 static int codegen_mxcsr_guest;
 
 void
@@ -2281,6 +2304,11 @@ codegen_mxcsr_leave(codeblock_t *block)
 {
     if (!codegen_mxcsr_guest)
         return;
+    if (codegen_mxcsr_guest == MXCSR_X87) {
+        codegen_mxcsr_guest = 0;
+        host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
+        return;
+    }
     codegen_mxcsr_guest = 0;
     host_x86_STMXCSR(block, &cpu_state.pc_sse_mx_tmp);
     host_x86_MOV32_REG_ABS(block, REG_ECX, &cpu_state.pc_sse_mx_tmp);
@@ -2328,8 +2356,9 @@ codegen_sse_approx(codeblock_t *block, int dest_reg, int src_reg_a, int src_reg_
 static void
 codegen_mxcsr_enter(codeblock_t *block)
 {
-    if (codegen_mxcsr_guest)
+    if (codegen_mxcsr_guest == 1)
         return;
+    codegen_mxcsr_leave(block); /*Beige: an x87 run*/
     codegen_mxcsr_guest = 1;
     host_x86_MOV32_REG_ABS(block, REG_ECX, &cpu_state.pc_sse.mxcsr);
     host_x86_AND32_REG_IMM(block, REG_ECX, 0xe000);
@@ -2338,9 +2367,26 @@ codegen_mxcsr_enter(codeblock_t *block)
     host_x86_LDMXCSR(block, &cpu_state.pc_sse_mx_tmp);
 }
 
+/*Beige: an x87 uop that rounds: compiled under RC other than nearest, in an
+  x87 run (begun here if not); compiled for nearest, outside any*/
+static void
+codegen_x87_rc_run(codeblock_t *block, const uop_t *uop)
+{
+    const int want = uop->fp_rc ? MXCSR_X87 : 0;
+
+    if (codegen_mxcsr_guest == want)
+        return;
+    codegen_mxcsr_leave(block);
+    if (want) {
+        host_x86_LDMXCSR(block, &cpu_state.new_fp_control);
+        codegen_mxcsr_guest = want;
+    }
+}
+
 /*The uops a run of guest MXCSR may span: SSE's and plain register work,
   none of which calls out, leaves the block or uses the host's floating
-  point*/
+  point. Beige: an x87 run spans the x87's register uops too (the rounding
+  ones check their RC, codegen_x87_rc_run()); an SSE run ends at them.*/
 void
 codegen_mxcsr_before(codeblock_t *block, uop_t *uop)
 {
@@ -2349,6 +2395,23 @@ codegen_mxcsr_before(codeblock_t *block, uop_t *uop)
     if (((uop->type & UOP_MASK) == UOP_INVALID) && !(uop->type & UOP_TYPE_JUMP_DEST))
         return;
     if (!(uop->type & (UOP_TYPE_BARRIER | UOP_TYPE_ORDER_BARRIER | UOP_TYPE_JUMP | UOP_TYPE_JUMP_DEST | UOP_TYPE_PARAMS_POINTER))) {
+        if (codegen_mxcsr_guest == MXCSR_X87) {
+            switch (uop->type & UOP_MASK) {
+                case UOP_FADD & UOP_MASK:
+                case UOP_FSUB & UOP_MASK:
+                case UOP_FMUL & UOP_MASK:
+                case UOP_FDIV & UOP_MASK:
+                case UOP_FSQRT & UOP_MASK:
+                case UOP_FROUND_S & UOP_MASK:
+                case UOP_FABS & UOP_MASK:
+                case UOP_FCHS & UOP_MASK:
+                case UOP_FCOM & UOP_MASK:
+                case UOP_FTST & UOP_MASK:
+                    return;
+                default:
+                    break;
+            }
+        }
         switch (uop->type & UOP_MASK) {
             case UOP_SSE_MATH & UOP_MASK:
             case UOP_SSE_INT & UOP_MASK:

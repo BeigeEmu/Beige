@@ -1242,6 +1242,22 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `tools/sse-jit/` (`sandra_time.py` times Sandra on `Work-Rigs\sse-jit\w98-p3`, P III, and `w98-p4`, P4B; `sandra_bench.py` on a running
   rig: `w2k-smp`, two P IIIs under Windows 2000, `w98-k62`, a K6-2 for MMX/3DNow!). A rig's `.stage-keep-images`
   needs an image's path as `beige.cfg` has it: Beige rewrites paths as relative ones when it saves.
+- Recompiler speed work (2026-11-21; plan, profiles and results in `F:\Claude\Beige\Reports\Dynarec speed plan
+  2026-11-21.md`; rigs and scripts in `F:\Claude\Beige\Work-Rigs\dynarec-perf`). `BEIGE_JIT_STATS=1` (+ debug_cmd
+  `jitstats [reset]`, which logs before it clears) counts block runs from C and by link (the x86-64 link routine's
+  hit path gets an INC only then), guest instructions per block, returns to C without a link, link misses by
+  reason (`codegen_backend_link_miss_reason()`: the routine's checks again in C, in its order, as the block
+  returns), page-tree lookups, first visits, compiles, SMC recompiles/cooldowns, `codegen_check_flush` calls,
+  code-memory flushes and resets (`JSTAT_*`, codegen.h). x87 arithmetic under RC other than nearest is compiled
+  on x86-64 (`codegen_x87_rc_jit`, `BEIGE_X87_RC_JIT=0` turns it off): it was handed to the interpreter whole
+  (Quake's renderer runs with chop: 620 M handovers in 60 s of `timedemo demo1`). Rounding follows the legacy
+  interpreter exactly: FADD/FIADD from memory by RC (`DO_FADD`; their uop carries `uop_t.fp_rc` and runs in an
+  x87 MXCSR run on `new_fp_control`, the run-time RC, beside the SSE runs in `codegen_mxcsr_*`), the FDIV family
+  through `x87_dyn_fdiv` (softfloat, by RC) instead of the in-block divide, and the register FADD, FSUB, FMUL,
+  FSQRT, PC24 rounding and FST m32 to nearest as the interpreter does them (the softfloat FPU is the exact one).
+  So one block serves chop, up and down: the key's RC_NZ class is enough. Test: `Test-Programs\x87-rc\x87-rc.img`
+  (counters at 7000h; the 12 RC x PC checksums must equal a `BEIGE_X87_RC_JIT=0` run's, 7034h must stay 0).
+  Quake 1.01 timedemo on a P55C 233 (Win98): 260% -> 304% of real time.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with

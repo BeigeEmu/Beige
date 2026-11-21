@@ -70,6 +70,11 @@ void codegen_lazy_stubs_emit(codeblock_t *block);
 /* A slot whose target changes keeps the targets it held before in a set,
    tried after a key mismatch (codegen_link.h). */
 #    define CODEGEN_BACKEND_HAS_LINK_SETS
+/* Beige: why the link routine missed, for BEIGE_JIT_STATS (a JSTAT_MISS_*
+   of codegen.h): its checks again, in its order */
+#    define CODEGEN_BACKEND_HAS_LINK_MISS_REASON
+struct codegen_link_slot_t;
+int codegen_backend_link_miss_reason(const struct codegen_link_slot_t *slot);
 void codegen_link_exit(codeblock_t *block);
 /* 0: blocks end with the plain return and the loop never links them. */
 extern int codegen_block_link;

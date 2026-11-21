@@ -1741,6 +1741,13 @@ build_link_routine(codeblock_t *block, const int one)
         rx_rm(block, 0, 0, 0xd0, 5, REG_RDI, LINK_BLOCK(runs_left));  /*SHR byte, 1*/
         rx_patch(unchanged, rx_here());
     }
+    /* Beige: BEIGE_JIT_STATS counts the hop (R9 is free here); without it
+       the routine is as before */
+    if (codegen_jit_stats) {
+        lx_abs(block, 0, 1, 0x8b, REG_R9, &codegen_jstat[JSTAT_LINK_HIT]); /*MOV R9, [hits]*/
+        rx_rr(block, 0, 1, 0xff, 0, REG_R9);                                  /*INC R9*/
+        lx_abs(block, 0, 1, 0x89, REG_R9, &codegen_jstat[JSTAT_LINK_HIT]); /*MOV [hits], R9*/
+    }
     rx_bytes(block, jmp_r15, 3);
 
     /*Miss: the block's own epilogue, RAX still the slots*/
@@ -1949,6 +1956,80 @@ codegen_backend_link_select(void)
 {
     if (codegen_link_rout_one && codegen_link_rout_smp)
         codegen_link_rout = (cpu_smp_count < 2) ? codegen_link_rout_one : codegen_link_rout_smp;
+}
+
+/* Beige: BEIGE_JIT_STATS. Called as the block that missed returns to C,
+   before the loop touches anything: the state is the routine's. The checks
+   are build_link_routine()'s, in its order; the first that fails is the
+   reason. A key mismatch the routine's set resolved has already swapped
+   the slot's record, so the slot then matches and the next check decides. */
+int
+codegen_backend_link_miss_reason(const codegen_link_slot_t *slot)
+{
+    const uint32_t  virt = cs + cpu_state.pc;
+    const int       one  = (codegen_link_rout == codegen_link_rout_one);
+    const uint64_t  now  = one ? tsc : *cpu_state.pc_tscp;
+    const uint64_t  tgt  = one ? timer_target : *cpu_state.pc_timer_targetp;
+    const int32_t   used = cpu_state._cycles_old - cpu_state._cycles;
+    uint32_t        status;
+    uint32_t        phys;
+
+    if ((slot->exit_pc != cpu_state.pc) || (slot->exit_cs != cs))
+        return JSTAT_MISS_KEY;
+    if (slot->entry == NULL)
+        return JSTAT_MISS_EMPTY;
+    if (slot->block->link_gen != slot->gen)
+        return JSTAT_MISS_GEN;
+    if (cpu_state.abrt || smi_line || x86_was_reset || cpu_flush_pending || cpu_init || new_ne ||
+        (*(volatile uint64_t *) &cpu_settings) || cpu_dr_armed || cpu_stpclk || cpu_throttle_run || cpu_bus_hung ||
+        (!one && codegen_mutating))
+        return JSTAT_MISS_EVENT;
+    if (nmi && ((nmi & 2) | nmi_mask) && nmi_enable)
+        return JSTAT_MISS_NMI;
+    if (cpu_state.flags & T_FLAG)
+        return JSTAT_MISS_TRAP;
+    if (cpu_state.flags & I_FLAG) {
+        if (pic.int_pending)
+            return JSTAT_MISS_IRQ_PIC;
+        if (ioapic_irq_path_active && (cpu_lapic_extint_live[0] || (cpu_lapic_irr_live & cpu_lapic_irr_link_mask)))
+            return JSTAT_MISS_IRQ_APIC;
+    }
+    status = cpu_cur_status | ((uint32_t) (cpu_state.npxc & 0x0f00) << 16);
+    if ((status ^ (slot->status | ((uint32_t) slot->npxc << 16))) & ~(uint32_t) (CPU_STATUS_FPU_PC24 | CPU_STATUS_FPU_RC_NZ))
+        return JSTAT_MISS_STATUS;
+    if (now != cpu_state._tsc_old)
+        return JSTAT_MISS_TSC;
+    if (used <= 0)
+        return JSTAT_MISS_NOTIME;
+    if ((int64_t) (tgt - (now + (uint64_t) used)) <= 0)
+        return JSTAT_MISS_TIMER;
+    if (cpu_state._cycles <= 0)
+        return JSTAT_MISS_SLICE;
+    if ((cpu_state.CR0.l & 0xc0000000) != slot->cr0_bits)
+        return JSTAT_MISS_CR0;
+    if (((get_phys_virt ^ virt) & 0xfffff000) == 0)
+        phys = get_phys_phys;
+    else if (cpu_state.CR0.l & 0x80000000) {
+        if (*(uintptr_t *) ((uint8_t *) readlookup2 + slot->xlat) != slot->xlat_val)
+            return JSTAT_MISS_XLAT;
+        phys = slot->phys_page;
+    } else {
+        if (rammask != slot->rammask)
+            return JSTAT_MISS_XLAT;
+        phys = slot->phys_page;
+    }
+    if ((phys & ~0xfff) != slot->phys_page)
+        return JSTAT_MISS_XLAT;
+    if (*slot->mem_exec == NULL)
+        return JSTAT_MISS_MEMEXEC;
+    if (*slot->dirty_mask & slot->page_mask)
+        return JSTAT_MISS_DIRTY;
+    if ((cpu_state.TOP & slot->top_mask) != slot->top)
+        return JSTAT_MISS_TOP;
+    if (slot->two_page && (slot->block->page_mask2 & *slot->block->dirty_mask2))
+        return JSTAT_MISS_PAGE2;
+    /*the second page's translation, or a reason not modelled here*/
+    return JSTAT_MISS_OTHER;
 }
 #    endif
 

@@ -597,6 +597,77 @@ block_free_list_get(void)
 extern int cpu_smp_count;   /* cpu_smp.c */
 extern int cpu_smp_threads; /* cpu_smp.c */
 
+/* Beige: BEIGE_JIT_STATS (codegen.h) */
+int      codegen_jit_stats;
+uint64_t codegen_jstat[JSTAT_NR];
+
+void
+codegen_jit_stats_after_block(void *link_slot)
+{
+    if (link_slot == NULL) {
+        codegen_jstat[JSTAT_EXIT_NOLINK]++;
+        return;
+    }
+#ifdef CODEGEN_BACKEND_HAS_LINK_MISS_REASON
+    codegen_jstat[codegen_backend_link_miss_reason((const codegen_link_slot_t *) link_slot)]++;
+#else
+    codegen_jstat[JSTAT_MISS_OTHER]++;
+#endif
+}
+
+static double
+jstat_pct(uint64_t n, uint64_t of)
+{
+    return of ? (100.0 * (double) n / (double) of) : 0.0;
+}
+
+void
+codegen_jit_stats_dump(int reset)
+{
+    static const char *const miss_names[JSTAT_MISS_LAST - JSTAT_MISS_FIRST + 1] = {
+        "key", "empty slot", "target changed", "event", "NMI", "trap flag", "IRQ (PIC)", "IRQ (APIC)",
+        "status/CW", "TSC moved", "no time used", "timer due", "slice end", "CR0", "translation",
+        "not RAM", "dirty", "TOP", "second page", "other"
+    };
+    const uint64_t *s = codegen_jstat;
+    uint64_t        misses = 0;
+    uint64_t        runs;
+
+    if (!codegen_jit_stats) {
+        always_log("jitstats: dispatcher counts off (start with BEIGE_JIT_STATS=1)\n");
+        return;
+    }
+    for (int i = JSTAT_MISS_FIRST; i <= JSTAT_MISS_LAST; i++)
+        misses += s[i];
+    runs = s[JSTAT_C_ENTRY] + s[JSTAT_LINK_HIT];
+    always_log("jitstats: block runs %llu: %llu from C (%.1f%%), %llu linked (%.1f%%)\n", (unsigned long long) runs,
+               (unsigned long long) s[JSTAT_C_ENTRY], jstat_pct(s[JSTAT_C_ENTRY], runs),
+               (unsigned long long) s[JSTAT_LINK_HIT], jstat_pct(s[JSTAT_LINK_HIT], runs));
+    always_log("jitstats: guest instructions per block entered from C %.2f, per compiled block %.2f\n",
+               s[JSTAT_C_ENTRY] ? ((double) s[JSTAT_C_INS] / (double) s[JSTAT_C_ENTRY]) : 0.0,
+               s[JSTAT_COMPILE] ? ((double) s[JSTAT_COMPILE_INS] / (double) s[JSTAT_COMPILE]) : 0.0);
+    always_log("jitstats: returns to C %llu: no link %llu (%.1f%%), link misses %llu (%.1f%%)\n",
+               (unsigned long long) (s[JSTAT_EXIT_NOLINK] + misses), (unsigned long long) s[JSTAT_EXIT_NOLINK],
+               jstat_pct(s[JSTAT_EXIT_NOLINK], s[JSTAT_EXIT_NOLINK] + misses), (unsigned long long) misses,
+               jstat_pct(misses, s[JSTAT_EXIT_NOLINK] + misses));
+    for (int i = JSTAT_MISS_FIRST; i <= JSTAT_MISS_LAST; i++) {
+        if (s[i])
+            always_log("jitstats:   miss %-15s %12llu (%5.1f%%)\n", miss_names[i - JSTAT_MISS_FIRST],
+                       (unsigned long long) s[i], jstat_pct(s[i], misses));
+    }
+    always_log("jitstats: lookups found in the page tree %llu; first visits (interpreted) %llu; "
+               "from device memory %llu\n",
+               (unsigned long long) s[JSTAT_LOOKUP_TREE], (unsigned long long) s[JSTAT_MARK],
+               (unsigned long long) s[JSTAT_DEVICE_INT]);
+    always_log("jitstats: compiles %llu; SMC recompiles %llu, cooldown runs %llu, check_flush %llu; "
+               "code memory flushes %llu; resets %llu\n",
+               (unsigned long long) s[JSTAT_COMPILE], (unsigned long long) s[JSTAT_SMC_RECOMPILE],
+               (unsigned long long) s[JSTAT_SMC_COOLDOWN], (unsigned long long) s[JSTAT_CHECK_FLUSH],
+               (unsigned long long) s[JSTAT_ALLOC_FLUSH], (unsigned long long) s[JSTAT_RESET]);
+    if (reset)
+        memset(codegen_jstat, 0, sizeof(codegen_jstat));
+}
+
 void
 codegen_init(void)
 {
@@ -604,11 +675,16 @@ codegen_init(void)
     codegen_allocator_init();
     /* Beige: the interpreted-instruction counts (codegen.c) */
     codegen_interp_stats = (getenv("BEIGE_JIT_INTERP_STATS") != NULL);
+    /* Beige: the dispatcher's counts; before the link routine is built */
+    codegen_jit_stats = (getenv("BEIGE_JIT_STATS") != NULL) && (atoi(getenv("BEIGE_JIT_STATS")) != 0);
     codegen_sse_tables_init(); /* Beige: codegen_ops_sse.c */
 #if defined __amd64__ || defined _M_X64
     /* Beige: which SSE instructions are compiled (codegen_ops_sse.c) */
     if (getenv("BEIGE_SSE_JIT") != NULL)
         codegen_sse_jit = (int) strtol(getenv("BEIGE_SSE_JIT"), NULL, 0);
+    /* Beige: x87 arithmetic under RC other than nearest (codegen.c) */
+    if (getenv("BEIGE_X87_RC_JIT") != NULL)
+        codegen_x87_rc_jit = (atoi(getenv("BEIGE_X87_RC_JIT")) != 0);
 #endif
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     /* Beige: with two processors only where the link routine tests the
@@ -636,6 +712,7 @@ void
 codegen_reset(void)
 {
     CODEGEN_LOCK_ASSERT("codegen_reset");
+    JSTAT(JSTAT_RESET);
     int c;
 
     for (c = 1; c < BLOCK_SIZE; c++) {
@@ -961,6 +1038,7 @@ void
 codegen_check_flush(page_t *page, UNUSED(uint64_t mask), UNUSED(uint32_t phys_addr))
 {
     CODEGEN_LOCK_ASSERT("codegen_check_flush");
+    JSTAT(JSTAT_CHECK_FLUSH);
     uint32_t       block_nr               = page->block;
     int            remove_from_evict_list = 0;
     const int      has_bytes              = (page->mem != page_ff) && (page->byte_dirty_mask != NULL);
@@ -1071,6 +1149,7 @@ void
 codegen_block_start_recompile(codeblock_t *block)
 {
     CODEGEN_LOCK_ASSERT("codegen_block_start_recompile");
+    JSTAT(JSTAT_COMPILE);
     page_t *page = &pages[block->phys >> 12];
 
     if (!page->block)
@@ -1131,6 +1210,7 @@ codegen_block_start_recompile(codeblock_t *block)
     codegen_sse_entered   = 0;
     codegen_sse_class_dirty = 1;
     codegen_fpu_class_dirty = 0;
+    codegen_fp_rc           = 0; /* Beige: codegen_fpu_rc_nearest() */
 
     codegen_fpu_loaded_iq[0] = codegen_fpu_loaded_iq[1] = codegen_fpu_loaded_iq[2] = codegen_fpu_loaded_iq[3] = codegen_fpu_loaded_iq[4] = codegen_fpu_loaded_iq[5] = codegen_fpu_loaded_iq[6] = codegen_fpu_loaded_iq[7] = 0;
 
@@ -1326,6 +1406,8 @@ void
 codegen_block_end_recompile(codeblock_t *block)
 {
     uint64_t page_mask2_compiled = block->page_mask2;
+
+    JSTAT_ADD(JSTAT_COMPILE_INS, block->ins);
 
     codegen_accumulate_record(ACC_END, 0, 0, 0, 0, 0);
     codegen_timing_block_end();

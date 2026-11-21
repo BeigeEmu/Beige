@@ -46,6 +46,9 @@
  *                                  processor's memory map (memory traps included)
  *                 jitstats [reset] the instructions compiled blocks handed to the
  *                                  interpreter, by opcode (BEIGE_JIT_INTERP_STATS=1)
+ *                                  and, with BEIGE_JIT_STATS=1, the dispatcher's counts:
+ *                                  blocks run from C and linked, why links missed,
+ *                                  compiles, SMC recompiles and flushes
  *                 gt args          Beige Guest Tools: "pointer x y" (0-1, x < 0 = left the
  *                                  display), "clip text" (a stand-in host clipboard; the
  *                                  guest's text is logged), "buttons mask" (1 left, 2 right),
@@ -85,6 +88,8 @@
 #include "cpu_profile.h"
 #ifdef USE_DYNAREC
 extern void codegen_interp_stats_dump(int reset); /* codegen.c */
+extern int  codegen_jit_stats;                     /* codegen_block.c */
+extern void codegen_jit_stats_dump(int reset);      /* codegen_block.c */
 #endif
 #include <beige/timer.h>
 #include <beige/nvr.h>
@@ -686,8 +691,13 @@ debug_cmd_run(char *line)
     } else if (!strcmp(line, "cpu"))
         debug_cmd_cpu();
 #ifdef USE_DYNAREC
-    else if (!strcmp(line, "jitstats"))
+    else if (!strcmp(line, "jitstats")) {
+        /* Beige: the dispatcher's counts (BEIGE_JIT_STATS) only when on, so
+           a run with the interpreted counts alone logs what it did before */
+        if (codegen_jit_stats)
+            codegen_jit_stats_dump(!strcmp(arg, "reset"));
         codegen_interp_stats_dump(!strcmp(arg, "reset"));
+    }
 #endif
     else if (!strcmp(line, "profile") && !strcmp(arg, "reset")) {
         cpu_profile_reset();

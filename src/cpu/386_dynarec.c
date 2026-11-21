@@ -905,6 +905,7 @@ exec386_dynarec_dyn(const int dbg)
        fetched through the device's read handlers, and nothing tracks writes
        there, so it is interpreted every time rather than kept in a block. */
     if (!cpu_state.abrt && (_mem_exec[phys_addr >> MEM_GRANULARITY_BITS] == NULL)) {
+        JSTAT(JSTAT_DEVICE_INT);
         exec386_dynarec_int_marked();
         return;
     }
@@ -959,6 +960,7 @@ exec386_dynarec_dyn(const int dbg)
                     break;
                 block                = new_block;
                 codeblock_hash[hash] = get_block_nr(block);
+                JSTAT(JSTAT_LOOKUP_TREE);
             }
             if (((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_IN_DIRTY_LIST)) != CODEBLOCK_WAS_RECOMPILED) ||
                 (block->page_mask & *block->dirty_mask) ||
@@ -993,6 +995,8 @@ exec386_dynarec_dyn(const int dbg)
                 if (block->runs_left)
                     block->runs_left >>= 1;
                 x86_was_reset = 0;
+                JSTAT(JSTAT_C_ENTRY);
+                JSTAT_ADD(JSTAT_C_INS, block->ins);
                 inrecomp      = 1;
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
                 /* A link the block left by is patched at the next lookup,
@@ -1005,6 +1009,10 @@ exec386_dynarec_dyn(const int dbg)
 #    endif
                     fast_code((uint8_t *) &cpu_state + 128);
                 inrecomp = 0;
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+                if (UNLIKELY(codegen_jit_stats))
+                    codegen_jit_stats_after_block(codegen_block_link ? (void *) link_from : NULL);
+#    endif
                 __atomic_store_n(mark, 0, __ATOMIC_RELEASE);
                 if (x86_was_reset) {
                     codegen_lock();
@@ -1052,6 +1060,7 @@ exec386_dynarec_dyn(const int dbg)
                     if (valid_block) {
                         block = new_block;
                         codeblock_hash[hash] = get_block_nr(block);
+                        JSTAT(JSTAT_LOOKUP_TREE);
                     }
                 }
             }
@@ -1072,6 +1081,7 @@ exec386_dynarec_dyn(const int dbg)
             if (UNLIKELY(cpu_atomic_active))
                 __atomic_store_n(&codegen_in_block[cpu_state.pc_index].v, 1, __ATOMIC_SEQ_CST);
             codegen_unlock();
+            JSTAT(JSTAT_SMC_COOLDOWN);
             exec386_dynarec_int();
             if (UNLIKELY(cpu_atomic_active))
                 __atomic_store_n(&codegen_in_block[cpu_state.pc_index].v, 0, __ATOMIC_RELEASE);
@@ -1117,6 +1127,7 @@ exec386_dynarec_dyn(const int dbg)
             }
         }
         if (valid_block && (block->flags & CODEBLOCK_IN_DIRTY_LIST)) {
+            JSTAT(JSTAT_SMC_RECOMPILE);
             block->flags &= ~CODEBLOCK_WAS_RECOMPILED;
             if (block->flags & CODEBLOCK_BYTE_MASK)
                 block->flags |= CODEBLOCK_NO_IMMEDIATES;
@@ -1169,6 +1180,8 @@ exec386_dynarec_dyn(const int dbg)
            left the flag set; the instructions that test it in the block
            (RDTSC, RDMSR, OUT) must see only a reset raised by this one. */
         x86_was_reset = 0;
+        JSTAT(JSTAT_C_ENTRY);
+        JSTAT_ADD(JSTAT_C_INS, block->ins);
         /* Beige (MTTCG phase 4b): the block runs inside this processor's
            mark, set while the lock is still held, so no holder of the lock
            changes or frees it meanwhile (cpu_lock.c); taking the lock again
@@ -1183,6 +1196,9 @@ exec386_dynarec_dyn(const int dbg)
             link_from = code((uint8_t *) &cpu_state + 128);
         else
             code((uint8_t *) &cpu_state + 128);
+        /* Beige: BEIGE_JIT_STATS, before the loop moves anything on */
+        if (UNLIKELY(codegen_jit_stats))
+            codegen_jit_stats_after_block(link ? (void *) link_from : NULL);
 #    else
         code((uint8_t *) &cpu_state + 128);
 #    endif
@@ -1251,7 +1267,9 @@ exec386_dynarec_dyn(const int dbg)
 
                 cpu_state.pc++;
 
+                codegen_fp_rc = 0; /*Beige: nearest until codegen_fpu_rc_nearest() says otherwise*/
                 codegen_generate_call(cpu_opcode, x86_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff], fetchdat, cpu_state.pc, cpu_state.pc - 1);
+                codegen_fp_rc = 0;
                 codegen_block_version_check_ins(cs + cpu_state.oldpc);
 
                 if (dbg)
@@ -1354,6 +1372,7 @@ exec386_dynarec_dyn(const int dbg)
         int record_discarded = 0;
 
         codegen_record_faulted = 0;
+        JSTAT(JSTAT_MARK);
         codegen_block_init(phys_addr);
 
         while (!cpu_block_end) {
