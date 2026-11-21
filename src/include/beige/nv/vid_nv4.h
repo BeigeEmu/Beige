@@ -206,7 +206,7 @@ typedef enum nv4_chip_e {
 /* ------------------------------------------------------------------ */
 /* PFIFO.                                                              */
 /* ------------------------------------------------------------------ */
-#define NV4_CHANNELS    16
+#define NV4_CHANNELS    32 /* 16 on the TNT/TNT2, 32 on the NV10 */
 #define NV4_SUBCHANNELS 8
 #define NV4_CACHE1_SIZE 32 /* entries; PIO channels see 124 bytes free */
 
@@ -253,7 +253,8 @@ typedef struct nv4_pfifo_s {
 
     /* CACHE1 and its channel's DMA pusher */
     uint32_t c1_push0;
-    uint32_t c1_push1;     /* CHID 3:0, MODE 8 */
+    uint32_t c1_push1;     /* CHID 3:0 (NV10 4:0), MODE 8 */
+    uint32_t c1_ref;       /* NV10 reference counter (CACHE1_REF, RAMFC 08h) */
     uint32_t c1_dma_push;  /* ACCESS 0, STATE 4, BUFFER 8, STATUS 12 */
     uint32_t c1_dma_fetch;
     uint32_t c1_dma_put;
@@ -522,6 +523,7 @@ typedef struct nv4_s {
     uint32_t straps;        /* PEXTDEV_BOOT_0 as strapped */
     uint32_t straps_ovr;    /* as overwritten by software (bit 11 set; NV10 bit 31) */
     uint32_t pfb_nv10[0x400 >> 2]; /* NV10 PFB 100000h-1003ffh: CFG, timings, tiles */
+    uint32_t pcrtc_nv10[0x40];     /* NV10 PCRTC 600800h-6008ffh the TNT has not (CURSOR_CONFIG 810h) */
 
     /* PCRTC */
     uint32_t pcrtc_intr;
@@ -567,6 +569,7 @@ typedef struct nv4_s {
 
     /* PGRAPH: the register file is the engine's state */
     uint32_t      pgraph_regs[0x2000 / 4];
+    uint32_t      pgraph_nv10[0x2000 / 4]; /* NV10 registers the TNT has not (by NV10 address) */
     nv4_gr_chan_t gr_chan[NV4_CHANNELS];
     nv4_d3d_t     d3d[NV4_CHANNELS];
     struct nv4_3d_batch_s *batch3d; /* triangles set up, not yet drawn */
@@ -584,7 +587,7 @@ typedef struct nv4_s {
     /* channel control area accesses, for the debug hook */
     struct {
         uint32_t reads, writes, last_off, last_val;
-    } dbg_user[16];
+    } dbg_user[NV4_CHANNELS];
     uint32_t      dbg_trace;          /* methods left to log */
     int           dbg_trace_ch;       /* only this channel's, or -1 */
     int           dbg_trace_novtx;    /* methods and binds only, no 3D vertices or pushes */
@@ -678,6 +681,79 @@ extern void     nv4_pextdev_write(nv4_t *nv4, uint32_t addr, uint32_t val);
 
 extern uint32_t nv4_straps(const nv4_t *nv4);
 extern uint32_t nv4_straps_cur(const nv4_t *nv4);
+
+/* Channels: 16 on the TNT/TNT2, 32 on the NV10 (5-bit channel ids in
+   PUSH1, RAMHT, CTX_USER and the trapped address). */
+static inline int
+nv4_nchannels(const nv4_t *nv4)
+{
+    return (nv4->chip == NV4_CHIP_NV10) ? 32 : 16;
+}
+
+static inline uint32_t
+nv4_chid_mask(const nv4_t *nv4)
+{
+    return (nv4->chip == NV4_CHIP_NV10) ? 0x1f : 0x0f;
+}
+
+/* PGRAPH_TRAPPED_ADDR: the TNT's method 12:2, subchannel 15:13, channel
+   27:24; the NV10's method 12:2, subchannel 18:16, channel 24:20. */
+/* The NV10's 2D and old 3D classes are the TNT/TNT2's under new numbers,
+   with the same methods: 62h the 2D surfaces (42h), 93h the 3D surfaces
+   (53h), 9Fh the blit (5Fh), 94h/95h the DX5 and DX6 triangles (54h/55h),
+   88h the DVD subpicture (38h), 8Ah the image from CPU with colour
+   conversion (the TNT2's 65h), 89h and 63h the scaled image from memory
+   with colour conversion (77h). */
+static inline int
+nv4_class_alias(const nv4_t *nv4, int cls)
+{
+    if (nv4->chip != NV4_CHIP_NV10)
+        return cls;
+    switch (cls) {
+        case 0x62: return 0x42;
+        case 0x93: return 0x53;
+        case 0x9f: return 0x5f;
+        case 0x94: return 0x54;
+        case 0x95: return 0x55;
+        case 0x88: return 0x38;
+        case 0x8a: return 0x65;
+        case 0x89:
+        case 0x63: return 0x77;
+        default:   return cls;
+    }
+}
+
+/* The class bound to the current subchannel, as the TNT code knows it. */
+#define NV4_GR_CLASS(nv4) nv4_class_alias((nv4), (int) (NV4_GR((nv4), NV4_PGRAPH_CTX_SWITCH1) & 0xff))
+
+/* The hardware cursor: 32x32 A1R5G5B5 on the TNT; on the NV10, set up
+   through PCRTC_CURSOR/CURSOR_CONFIG (60080Ch/600810h), 32-bit A8R8G8B8,
+   64x64 with CONFIG bit 16, alpha-blended with bit 28. */
+#define NV10_PCRTC_CURSOR        0x60080c /* the image address */
+#define NV10_PCRTC_CURSOR_CONFIG 0x600810
+
+static inline int
+nv4_cursor_size(const nv4_t *nv4)
+{
+    return ((nv4->chip == NV4_CHIP_NV10) && (nv4->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2] & (1u << 16))) ? 64 : 32;
+}
+
+static inline int
+nv4_cursor_bpp(const nv4_t *nv4)
+{
+    /* NVIDIA's 21.83 driver writes 32-bit A8R8G8B8 images with CUR_BPP
+       (bit 12) clear: the NV10 reads 32-bit pixels whenever the cursor
+       is set up through PCRTC (the header's CUR_BPP is a later chip's) */
+    return ((nv4->chip == NV4_CHIP_NV10) && nv4->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2]) ? 4 : 2;
+}
+
+static inline uint32_t
+nv4_trapped_addr(const nv4_t *nv4, uint32_t mthd, int subc, int chid)
+{
+    if (nv4->chip == NV4_CHIP_NV10)
+        return (mthd & 0x1ffc) | ((uint32_t) subc << 16) | ((uint32_t) chid << 20);
+    return mthd | ((uint32_t) subc << 13) | ((uint32_t) chid << 24);
+}
 extern void     nv4_pfifo_ramht_dump(nv4_t *nv4, uint32_t handle);
 extern const nv4_board_t *nv4_board_find(const char *name);
 extern double   nv4_crystal_hz(const nv4_t *nv4);

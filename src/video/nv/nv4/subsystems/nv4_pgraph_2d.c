@@ -583,7 +583,7 @@ nv4_draw_begin_fill(nv4_t *nv4, nv4_draw_t *d, int oclip, int use_uclip, int fil
            here */
         d->touch = !d->defer;
         if (d->touch && !d->plain && !d->ropfill) {
-            nv4_3d_touch(nv4, lo, hi, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+            nv4_3d_touch(nv4, lo, hi, NV4_GR_CLASS(nv4));
             d->touch = 0;
         }
     }
@@ -619,7 +619,7 @@ nv4_pgraph_2d_flush_run(nv4_t *nv4)
     if (nv4_3d_fill(nv4, base, pitch, lim, bpp, x0, y, x1, y + 1, v))
         return;
     nv4_3d_touch(nv4, base + (uint32_t) y * pitch + (uint32_t) x0 * bpp, base + (uint32_t) y * pitch + (uint32_t) x1 * bpp - 1,
-                 GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+                 NV4_GR_CLASS(nv4));
     for (int32_t x = x0; x < x1; x++) {
         uint32_t a = base + (uint32_t) y * pitch + (uint32_t) x * bpp;
 
@@ -752,7 +752,7 @@ nv4_put(nv4_draw_t *d, int32_t x, int32_t y, nv4_px_t sp, uint32_t s)
         d->touch = 1;
     }
     if (d->touch) {
-        nv4_3d_touch(nv4, d->lo, d->hi, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+        nv4_3d_touch(nv4, d->lo, d->hi, NV4_GR_CLASS(nv4));
         d->touch = 0;
     }
     if (d->dst.swz)
@@ -810,7 +810,7 @@ nv4_fill_rows(nv4_draw_t *d, int32_t x0, int32_t y0, int32_t x1, int32_t y1, nv4
         c = (d->op == 1) ? tb[0] : nv4_px_op(d, sp, s, 0, 0);
 
     if (d->touch) {
-        nv4_3d_touch(nv4, d->lo, d->hi, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+        nv4_3d_touch(nv4, d->lo, d->hi, NV4_GR_CLASS(nv4));
         d->touch = 0;
     }
     for (int32_t y = y0; y < y1; y++) {
@@ -1264,12 +1264,12 @@ nv4_blit_rows(nv4_t *nv4, nv4_gr_chan_t *ch, nv4_draw_t *d, const nv4_surf_t *sr
         nv4->eng_bytes += (uint64_t) n * rows * bpp * 2;
         return 1;
     }
-    nv4_3d_touch(nv4, sa, src->base + s_end, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+    nv4_3d_touch(nv4, sa, src->base + s_end, NV4_GR_CLASS(nv4));
     /* A copy cannot join as a fill: it reads a source as well. */
     d->touch = 1;
     d->defer = 0;
     if (d->touch) {
-        nv4_3d_touch(nv4, d->lo, d->hi, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+        nv4_3d_touch(nv4, d->lo, d->hi, NV4_GR_CLASS(nv4));
         d->touch = 0;
     }
     /* the source is read before it is overwritten, as the per-pixel
@@ -1304,7 +1304,7 @@ nv4_blit(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t size)
         return;
     /* The general path may read wrapped source addresses; synchronize
        conservatively before taking its snapshot. */
-    nv4_3d_sync(nv4, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+    nv4_3d_sync(nv4, NV4_GR_CLASS(nv4));
     d.defer = 0;
     d.touch = 0;
     /* read it all first: the rectangles may overlap */
@@ -1433,7 +1433,7 @@ nv4_img_plain_data(nv4_t *nv4, nv4_draw_t *d, nv4_gr_chan_t *ch, int cfmt, uint3
     if (end > d->dst.limit || (uint64_t) d->dst.base + end > nv4->vram_mask)
         return 0;
     uint32_t addr = d->dst.base + (uint32_t) rel;
-    nv4_3d_touch(nv4, addr, addr + n * d->dst.bpp - 1, GR(NV4_PGRAPH_CTX_SWITCH1) & 0xff);
+    nv4_3d_touch(nv4, addr, addr + n * d->dst.bpp - 1, NV4_GR_CLASS(nv4));
     for (uint32_t i = 0; i < n; i++) {
         uint32_t pixel = nv4_pack(nv4_color((data >> (i * bits)) & mask, cfmt), d->dst.fmt);
         nv4_vram_wr(nv4, addr + i * d->dst.bpp, d->dst.bpp, pixel);

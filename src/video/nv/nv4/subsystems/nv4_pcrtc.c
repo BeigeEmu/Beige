@@ -55,6 +55,7 @@ nv4_pcrtc_reset(nv4_t *nv4)
     nv4->pcrtc_start     = 0;
     nv4->pcrtc_start_vga = 1;
     nv4->pcrtc_config    = 0;
+    memset(nv4->pcrtc_nv10, 0, sizeof(nv4->pcrtc_nv10));
 }
 
 uint32_t
@@ -75,6 +76,8 @@ nv4_pcrtc_read(nv4_t *nv4, uint32_t addr)
             /* position 10:0, vertical blank 16 */
             return (svga->displine & 0x7ff) | ((svga->cgastat & 8) ? 0x10000 : 0);
         default:
+            if ((nv4->chip == NV4_CHIP_NV10) && (addr >= 0x600800) && (addr < 0x600900))
+                return nv4->pcrtc_nv10[(addr - 0x600800) >> 2];
             nv4_log("NV4 PCRTC: read %06x\n", addr);
             return 0;
     }
@@ -108,6 +111,12 @@ nv4_pcrtc_write(nv4_t *nv4, uint32_t addr, uint32_t val)
             svga_recalctimings(&nv4->svga);
             break;
         default:
+            if ((nv4->chip == NV4_CHIP_NV10) && (addr >= 0x600800) && (addr < 0x600900)) {
+                nv4->pcrtc_nv10[(addr - 0x600800) >> 2] = val;
+                if ((addr == NV10_PCRTC_CURSOR_CONFIG) || (addr == NV10_PCRTC_CURSOR))
+                    svga_recalctimings(&nv4->svga);
+                break;
+            }
             nv4_log("NV4 PCRTC: write %06x = %08x\n", addr, val);
             break;
     }
@@ -399,14 +408,18 @@ nv4_recalctimings(svga_t *svga)
        instance memory or, with CR30 bit 7, in the framebuffer. The
        TNT2's later drivers keep it in the top 16 MB of a 32 MB card. */
     svga->hwcursor.ena       = (svga->crtc[NV4_CR_HCUR_ADDR1] & 0x01) && format;
-    svga->hwcursor.cur_xsize = NV4_CURSOR_SIZE;
-    svga->hwcursor.cur_ysize = NV4_CURSOR_SIZE;
+    svga->hwcursor.cur_xsize = nv4_cursor_size(nv4);
+    svga->hwcursor.cur_ysize = nv4_cursor_size(nv4);
     svga->hwcursor.xoff      = (svga->hwcursor.x < 0) ? -svga->hwcursor.x : 0;
     svga->hwcursor.yoff      = (svga->hwcursor.y < 0) ? -svga->hwcursor.y : 0;
     svga->hwcursor.addr      = ((uint32_t) svga->crtc[NV4_CR_HCUR_ADDR2] << 24)
                              | ((svga->crtc[NV4_CR_HCUR_ADDR0] & 0x7f) << 17)
                              | ((svga->crtc[NV4_CR_HCUR_ADDR1] & 0xfc) << 9);
-    svga->hwcursor.addr += svga->hwcursor.yoff * NV4_CURSOR_SIZE * 2;
+    /* The NV10's driver gives the image's address in PCRTC_CURSOR
+       (60080Ch), in the framebuffer with CURSOR_CONFIG bit 8 */
+    if ((nv4->chip == NV4_CHIP_NV10) && nv4->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2])
+        svga->hwcursor.addr = nv4->pcrtc_nv10[(NV10_PCRTC_CURSOR - 0x600800) >> 2];
+    svga->hwcursor.addr += svga->hwcursor.yoff * nv4_cursor_size(nv4) * nv4_cursor_bpp(nv4);
 }
 
 /* One line of the cursor: 32 pixels of A1R5G5B5. A set alpha bit
@@ -420,7 +433,41 @@ nv4_hwcursor_draw(svga_t *svga, int displine)
     int       x_pos = svga->hwcursor_latch.x + svga->x_add;
     int       in_fb = !!(svga->crtc[NV4_CR_HCUR_ADDR0] & 0x80);
 
-    for (int x = 0; x < NV4_CURSOR_SIZE; x++, addr += 2) {
+    if ((nv4->chip == NV4_CHIP_NV10) && nv4->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2])
+        in_fb = !!(nv4->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2] & (1u << 8));
+
+    int size = nv4_cursor_size(nv4);
+
+    /* NV10: 32-bit A8R8G8B8 pixels, blended by their alpha with
+       CURSOR_CONFIG bit 28 (BLEND_ALPHA), else a ROP cursor: an opaque
+       pixel replaces the screen, a transparent one XORs it */
+    if (nv4_cursor_bpp(nv4) == 4) {
+        int blend = !!(nv4->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2] & (1u << 28));
+
+        for (int x = 0; x < size; x++, addr += 4) {
+            uint32_t pixel = in_fb ? *(uint32_t *) &svga->vram[addr & nv4->vram_mask & ~3] : nv4_ramin_read32(nv4, addr);
+            int      px    = x_pos + x;
+            uint32_t a     = pixel >> 24;
+
+            if ((px < 0) || (px > 2047))
+                continue;
+            if (blend) {
+                uint32_t d = line[px];
+                uint32_t r = (((pixel >> 16) & 0xff) * a + ((d >> 16) & 0xff) * (255 - a)) / 255;
+                uint32_t g = (((pixel >> 8) & 0xff) * a + ((d >> 8) & 0xff) * (255 - a)) / 255;
+                uint32_t b = ((pixel & 0xff) * a + (d & 0xff) * (255 - a)) / 255;
+
+                line[px] = (r << 16) | (g << 8) | b;
+            } else if (a)
+                line[px] = pixel & 0xffffff;
+            else
+                line[px] ^= pixel & 0xffffff;
+        }
+        svga->hwcursor_latch.addr += size * 4;
+        return;
+    }
+
+    for (int x = 0; x < size; x++, addr += 2) {
         uint16_t pixel;
         int      px = x_pos + x;
         uint32_t rgb;
@@ -443,5 +490,5 @@ nv4_hwcursor_draw(svga_t *svga, int displine)
             line[px] ^= rgb;
     }
 
-    svga->hwcursor_latch.addr += NV4_CURSOR_SIZE * 2;
+    svga->hwcursor_latch.addr += size * 2;
 }
