@@ -77,6 +77,24 @@ nv4_straps(const nv4_t *nv4)
 {
     uint32_t straps = 0x02 | (3u << 7);
 
+    /* NV10 (PEXTDEV_BOOT_0): bit 0 PCI_AD normal, 1 SUB_VENDOR, 5:2
+       RAMCFG (looked up by the video BIOS), 6 crystal, 8:7 TV mode (3
+       disabled), 9 AGP 4x, 10 sideband and 11 fast writes -- each
+       DISABLED when set --, 13:12 the low device id bits, 14 the AGP
+       bus, 15 the flat panel interface, 17:16 the framebuffer aperture
+       (01: 128 MB). */
+    if (nv4->chip == NV4_CHIP_NV10) {
+        straps |= 0x01 | (1u << 16);
+        if (nv4->board->crystal_14m)
+            straps |= 0x40;
+        if (nv4->is_agp)
+            straps |= 1u << 14;
+        else
+            straps |= (1u << 9) | (1u << 10) | (1u << 11);
+        straps |= (nv4->board->device_id & 3u) << 12;
+        return straps;
+    }
+
     if (nv4->chip == NV4_CHIP_TNT2) {
         straps |= 0x01 | (1u << 14) | (1u << 15);
         if (nv4->board->mem_64bit)
@@ -100,10 +118,20 @@ nv4_straps(const nv4_t *nv4)
     return straps;
 }
 
+/* The straps as read: the NV4/NV5 OVERWRITE bit is 11 (bits 10:0 take
+   the written value), the NV10's is 31 (bits 15:0). */
+uint32_t
+nv4_straps_cur(const nv4_t *nv4)
+{
+    if (nv4->chip == NV4_CHIP_NV10)
+        return (nv4->straps_ovr & 0x80000000u) ? nv4->straps_ovr : nv4_straps(nv4);
+    return (nv4->straps_ovr & 0x800) ? nv4->straps_ovr : nv4_straps(nv4);
+}
+
 double
 nv4_crystal_hz(const nv4_t *nv4)
 {
-    uint32_t straps = (nv4->straps_ovr & 0x800) ? nv4->straps_ovr : nv4_straps(nv4);
+    uint32_t straps = nv4_straps_cur(nv4);
     return (straps & 0x40) ? 14318180.0 : 13500000.0;
 }
 
@@ -124,11 +152,52 @@ nv4_pfb_reset(nv4_t *nv4)
     nv4->pfb_config_1 = 0xc1016293;
     nv4->pfb_rtl      = 0;
     nv4->straps_ovr   = 0;
+
+    memset(nv4->pfb_nv10, 0, sizeof(nv4->pfb_nv10));
+    if (nv4->chip == NV4_CHIP_NV10)
+        nv4->pfb_nv10[(NV10_PFB_CFG0 - NV4_PFB_START) >> 2] = nv4->board->ddr ? 0x00000001 : 0x00000000;
+}
+
+/* NV10 PFB. Its memory controller has another layout (envytools
+   nv10_pfb.xml; nouveau): CFG0 (100200h) bit 0 is the DDR
+   flag nouveau and the XFree86 nv driver read, CFG1 (100204h) the
+   geometry, 10020Ch the memory size in bytes (bits 31:20 read by the nv
+   driver, 31:24 by nouveau), the eight tile regions at 100240h (TILE,
+   TLIMIT, TSIZE, TSTATUS at 16-byte strides) and the timings. Stored
+   as written; the DDR flag and the size follow the board. */
+static uint32_t
+nv10_pfb_read(nv4_t *nv4, uint32_t addr)
+{
+    uint32_t off = addr - NV4_PFB_START;
+
+    switch (addr) {
+        case NV10_PFB_CSTATUS:
+            return nv4->vram_size;
+        case NV10_PFB_CFG0:
+            return (nv4->pfb_nv10[off >> 2] & ~1u) | (nv4->board->ddr ? 1u : 0u);
+        default:
+            if (off < sizeof(nv4->pfb_nv10))
+                return nv4->pfb_nv10[off >> 2];
+            nv4_log("NV10 PFB: read %06x\n", addr);
+            return 0;
+    }
+}
+
+static void
+nv10_pfb_write(nv4_t *nv4, uint32_t addr, uint32_t val)
+{
+    uint32_t off = addr - NV4_PFB_START;
+
+    nv4_log("NV10 PFB: write %06x = %08x\n", addr, val);
+    if ((addr != NV10_PFB_CSTATUS) && (off < sizeof(nv4->pfb_nv10)))
+        nv4->pfb_nv10[off >> 2] = val;
 }
 
 uint32_t
 nv4_pfb_read(nv4_t *nv4, uint32_t addr)
 {
+    if (nv4->chip == NV4_CHIP_NV10)
+        return nv10_pfb_read(nv4, addr);
     switch (addr) {
         case NV4_PFB_BOOT_0:
             return nv4->pfb_boot_0;
@@ -151,6 +220,10 @@ nv4_pfb_read(nv4_t *nv4, uint32_t addr)
 void
 nv4_pfb_write(nv4_t *nv4, uint32_t addr, uint32_t val)
 {
+    if (nv4->chip == NV4_CHIP_NV10) {
+        nv10_pfb_write(nv4, addr, val);
+        return;
+    }
     switch (addr) {
         case NV4_PFB_BOOT_0:
             nv4->pfb_boot_0 = nv4_pfb_clamp_boot_0(nv4, val & 0xf13f);
@@ -184,14 +257,17 @@ uint32_t
 nv4_pextdev_read(nv4_t *nv4, uint32_t addr)
 {
     if (addr == NV4_PEXTDEV_BOOT_0)
-        return (nv4->straps_ovr & 0x800) ? nv4->straps_ovr : nv4_straps(nv4);
+        return nv4_straps_cur(nv4);
     return 0;
 }
 
 void
 nv4_pextdev_write(nv4_t *nv4, uint32_t addr, uint32_t val)
 {
-    if (addr == NV4_PEXTDEV_BOOT_0)
+    if ((addr == NV4_PEXTDEV_BOOT_0) && (nv4->chip == NV4_CHIP_NV10))
+        /* OVERWRITE is bit 31, the value bits 15:0 */
+        nv4->straps_ovr = (val & 0x80000000u) ? (0x80000000u | (val & 0xffff) | (nv4_straps(nv4) & 0x7fff0000u)) : 0;
+    else if (addr == NV4_PEXTDEV_BOOT_0)
         /* bits 15:12 are not overwritten */
         nv4->straps_ovr = (val & 0x800) ? ((val & 0xfff) | (nv4_straps(nv4) & 0xf000)) : 0;
 }

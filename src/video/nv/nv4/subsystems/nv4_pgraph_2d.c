@@ -305,7 +305,7 @@ nv4_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d)
 static uint32_t
 nv4_offset_mask(const nv4_t *nv4)
 {
-    return (nv4->chip == NV4_CHIP_TNT2) ? 0x01ffffff : 0x00ffffff;
+    return (nv4->chip >= NV4_CHIP_TNT2) ? 0x01ffffff : 0x00ffffff;
 }
 
 static int
@@ -1035,7 +1035,7 @@ nv4_ctx_method(nv4_t *nv4, int bit, uint32_t inst)
 {
     uint32_t cls;
 
-    if ((nv4->chip != NV4_CHIP_TNT2) || !(GR(NV4_PGRAPH_DEBUG_3) & (1u << 29)))
+    if ((nv4->chip < NV4_CHIP_TNT2) || !(GR(NV4_PGRAPH_DEBUG_3) & (1u << 29)))
         return NV4_GR_ILLEGAL;
     cls = inst ? (nv4_ramin_read32(nv4, inst << 4) & 0xfff) : 0x30;
     if (bit >= 0)
@@ -1054,7 +1054,7 @@ nv4_ctx_method(nv4_t *nv4, int bit, uint32_t inst)
 static int
 nv4_color_conv_method(nv4_t *nv4, uint32_t data)
 {
-    if ((nv4->chip != NV4_CHIP_TNT2) || (data > 2))
+    if ((nv4->chip < NV4_CHIP_TNT2) || (data > 2))
         return NV4_GR_ILLEGAL;
     nv4_pgraph_set_grobj(nv4, 0, 20, 2, data + 1);
     return NV4_GR_OK;
@@ -1063,7 +1063,7 @@ nv4_color_conv_method(nv4_t *nv4, uint32_t data)
 static int
 nv4_operation_method(nv4_t *nv4, uint32_t data)
 {
-    if ((nv4->chip != NV4_CHIP_TNT2) || !(GR(NV4_PGRAPH_DEBUG_3) & (1u << 30)))
+    if ((nv4->chip < NV4_CHIP_TNT2) || !(GR(NV4_PGRAPH_DEBUG_3) & (1u << 30)))
         return NV4_GR_ILLEGAL;
     nv4_pgraph_set_grobj(nv4, 0, 15, 3, data);
     return NV4_GR_OK;
@@ -2044,7 +2044,7 @@ nv4_class_surf3d(nv4_t *nv4, uint32_t mthd, uint32_t data)
             return NV4_GR_OK;
         case 0x2f8:
         case 0x2fc:
-            if (nv4->chip != NV4_CHIP_TNT2)
+            if (nv4->chip < NV4_CHIP_TNT2)
                 return NV4_GR_ILLEGAL;
             nv4_uclip_write(nv4, 0, (mthd - 0x2f8) >> 2, data & 0xffff);
             nv4_uclip_write(nv4, 0, (mthd - 0x2f8) >> 2, (data & 0xffff) + (int16_t) (data >> 16));
@@ -3087,31 +3087,31 @@ nv4_pgraph_2d_method(nv4_t *nv4, nv4_gr_chan_t *ch, int cls, uint32_t mthd, uint
            own 56.73) bind the TNT's class numbers and send it there. */
         case 0x21:
         case 0x61:
-            if ((cls == 0x61) && (mthd == 0x2f8) && (nv4->chip == NV4_CHIP_TNT2))
+            if ((cls == 0x61) && (mthd == 0x2f8) && (nv4->chip >= NV4_CHIP_TNT2))
                 return nv4_color_conv_method(nv4, data);
             return nv4_class_ifc(nv4, ch, cls, mthd, data);
         case 0x36:
         case 0x76:
-            if ((cls == 0x76) && (mthd == 0x2f8) && (nv4->chip == NV4_CHIP_TNT2))
+            if ((cls == 0x76) && (mthd == 0x2f8) && (nv4->chip >= NV4_CHIP_TNT2))
                 return nv4_color_conv_method(nv4, data);
             return nv4_class_sifc(nv4, ch, cls, mthd, data);
         case 0x60:
-            if ((mthd == 0x3e0) && (nv4->chip == NV4_CHIP_TNT2))
+            if ((mthd == 0x3e0) && (nv4->chip >= NV4_CHIP_TNT2))
                 return nv4_color_conv_method(nv4, data);
             return nv4_class_iifc(nv4, ch, mthd, data);
         /* The TNT2's own image classes: the TNT's with the colour
            conversion method. On the TNT these numbers are not image
            classes. */
         case 0x64:
-            if (nv4->chip != NV4_CHIP_TNT2)
+            if (nv4->chip < NV4_CHIP_TNT2)
                 break;
             return (mthd == 0x3e0) ? nv4_color_conv_method(nv4, data) : nv4_class_iifc(nv4, ch, mthd, data);
         case 0x65:
-            if (nv4->chip != NV4_CHIP_TNT2)
+            if (nv4->chip < NV4_CHIP_TNT2)
                 break;
             return (mthd == 0x2f8) ? nv4_color_conv_method(nv4, data) : nv4_class_ifc(nv4, ch, 0x61, mthd, data);
         case 0x66:
-            if (nv4->chip != NV4_CHIP_TNT2)
+            if (nv4->chip < NV4_CHIP_TNT2)
                 break;
             return (mthd == 0x2f8) ? nv4_color_conv_method(nv4, data) : nv4_class_sifc(nv4, ch, 0x76, mthd, data);
         case 0x4a:

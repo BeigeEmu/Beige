@@ -1435,6 +1435,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     logs reads too. RIVA 128: RAMRO entries per envytools' rnndb (`nv1_pfifo.xml`, local zip in
     Specs\Video\NVIDIA), one reason each (0 FREE write, 5 reserved, then 1/2/3; the order is inferred,
     "caught lying" not modelled); reading an NV_USER method leaves an illegal-access read entry, returns 0.
+  - NVIDIA GeForce 256 (NV10, 2026-11-21; plan and phases in `F:\Claude\Beige\Reports\GeForce 256 (NV10) AGP
+    emulation investigation 2026-11-21.md`): `NV4_CHIP_NV10` in the TNT code, so far only what the video BIOS
+    and DOS need -- no NV10 PFIFO/PGRAPH/Celsius yet (Windows drivers will not work). Cards `nv10_geforce256_agp`
+    (10DE:0100, SDR: Leadtek WinFast V03.02.2000 (default), ABIT Siluro, ELSA ERAZOR X 7.06 ASN/PSN -- the PSN
+    image differs only in its subsystem ID) and `nv10_geforce_ddr_agp` (0101h: ELSA ERAZOR X2 7.02/7.05), 32/64 MB,
+    PCI revision 10h. PMC_BOOT_0 is 010n00B1h (chip 10h, device
+    id bits 17:16, mask B1); the straps (PEXTDEV_BOOT_0) have AGP 4x/sideband/fast writes at bits 9/10/11,
+    DISABLED when set, 17:16 the BAR1 size (128 MB here), OVERWRITE at bit 31 (value 15:0; `nv4_straps_cur()`);
+    the AGP status adds FW (bit 4) and the command register keeps FW_ENABLE. PFB is a register file
+    (`pfb_nv10[]`, 100000h-1003FFh): CFG0 bit 0 the DDR flag, 10020Ch the memory size in bytes (as nouveau and
+    XFree86 `nv` read them), tile regions stored only. The RMA window reaches 64 MB above the registers. All six
+    BIOSes POST (BMP 5.1 init scripts; no register they poll is missing) and boot DOS; Quake 1.08 runs in the
+    BIOS's VESA modes (timedemo 640x480 46.9, 800x600 38.3, 1024x768 21.1 fps on a Pentium II 400). Rig:
+    `Work-Rigs\nv10\dos-6bxd` (GA-6BXD, DOS).
   - Capture: Brooktree Bt848/848A/849A and Fusion 878A (`vid_bt848.c`, RISC DMA engine, picture from
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
