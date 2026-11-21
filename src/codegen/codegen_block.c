@@ -685,6 +685,11 @@ codegen_init(void)
     /* Beige: x87 arithmetic under RC other than nearest (codegen.c) */
     if (getenv("BEIGE_X87_RC_JIT") != NULL)
         codegen_x87_rc_jit = (atoi(getenv("BEIGE_X87_RC_JIT")) != 0);
+    /* Beige: RCL/RCR by an immediate or CL, and CMOVcc (codegen.c) */
+    if (getenv("BEIGE_RCX_JIT") != NULL)
+        codegen_rcx_jit = (atoi(getenv("BEIGE_RCX_JIT")) != 0);
+    if (getenv("BEIGE_CMOV_JIT") != NULL)
+        codegen_cmov_jit = (atoi(getenv("BEIGE_CMOV_JIT")) != 0);
 #endif
     /* Beige: DIV and IDIV (codegen_ops_misc.c) */
     if (getenv("BEIGE_DIV_JIT") != NULL)

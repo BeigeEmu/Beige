@@ -1233,6 +1233,16 @@ int             codegen_x87_rc_jit = 1;
 #else
 int             codegen_x87_rc_jit = 0;
 #endif
+/*Beige: RCL/RCR by an immediate or CL (codegen_ops_shift.c) and CMOVcc
+  (codegen_ops_mov.c) compiled; BEIGE_RCX_JIT=0 / BEIGE_CMOV_JIT=0 leave them
+  to the interpreter. Only x86-64 has been tested with them*/
+#if defined __amd64__ || defined _M_X64
+int codegen_rcx_jit  = 1;
+int codegen_cmov_jit = 1;
+#else
+int codegen_rcx_jit  = 0;
+int codegen_cmov_jit = 0;
+#endif
 static uint32_t codegen_instr_pc;
 
 /*Beige: compiled SSE arithmetic is built only while every MXCSR exception is
