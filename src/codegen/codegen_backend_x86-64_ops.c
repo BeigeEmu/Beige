@@ -215,6 +215,17 @@ host_x86_ADD64_REG_IMM(codeblock_t *block, int dst_reg, uint64_t imm_data)
     else
         fatal("ADD64_REG_IMM !is_imm8 %016" PRIx64 "\n", imm_data);
 }
+/*Beige: FROUND_S's exponent arithmetic*/
+void
+host_x86_ADD64_REG_REG(codeblock_t *block, int dst_reg, int src_reg)
+{
+    emit_rr(block, 0, 1, 0, 1, 0x01, src_reg, dst_reg); /*ADD dst_reg, src_reg (64-bit)*/
+}
+void
+host_x86_SUB64_REG_REG(codeblock_t *block, int dst_reg, int src_reg)
+{
+    emit_rr(block, 0, 1, 0, 1, 0x29, src_reg, dst_reg); /*SUB dst_reg, src_reg (64-bit)*/
+}
 void
 host_x86_ADD8_REG_REG(codeblock_t *block, int dst_reg, int src_reg)
 {

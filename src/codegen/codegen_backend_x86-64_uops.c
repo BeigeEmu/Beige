@@ -1285,6 +1285,7 @@ codegen_FCHS(codeblock_t *block, uop_t *uop)
 /*Beige: the host MXCSR for an x87 uop compiled under another RC (uop->fp_rc;
   codegen_mxcsr_* below)*/
 static void codegen_x87_rc_run(codeblock_t *block, const uop_t *uop);
+static inline void jump_here(uint32_t *jump_p);
 
 static int
 codegen_FP_CONTROL_SET(codeblock_t *block, uop_t *uop)
@@ -1338,8 +1339,51 @@ codegen_FROUND_S(codeblock_t *block, uop_t *uop)
 
     codegen_x87_rc_run(block, uop);
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a)) {
+        /*Beige: as x87_round_pc24 (x87_ops.h): no clamp to the single's
+          range. RSI the bits, RDI the exponent, RCX 0x3ff << 52*/
+        uint32_t *in_range_p;
+        uint32_t *denormal_p;
+        uint32_t *outside_p;
+        uint32_t *done_p;
+        uint32_t *done2_p;
+
+        host_x86_MOVQ_REG_XREG(block, REG_RSI, src_reg_a);
+        host_x86_MOV64_REG_REG(block, REG_RDI, REG_RSI);
+        host_x86_SHR64_IMM(block, REG_RDI, 52);
+        host_x86_AND32_REG_IMM(block, REG_EDI, 0x7ff);
+        host_x86_MOV32_REG_REG(block, REG_ECX, REG_EDI);
+        host_x86_SUB32_REG_IMM(block, REG_ECX, 0x381);
+        host_x86_CMP32_REG_IMM(block, REG_ECX, 0xfd);
+        in_range_p = host_x86_JB_long(block); /*a single's normal exponent*/
+        host_x86_MOV32_REG_REG(block, REG_ECX, REG_EDI);
+        host_x86_SUB32_REG_IMM(block, REG_ECX, 1);
+        host_x86_CMP32_REG_IMM(block, REG_ECX, 0x7fd);
+        outside_p = host_x86_JB_long(block); /*1..0x7fe outside it*/
+        host_x86_TEST32_REG(block, REG_EDI, REG_EDI);
+        denormal_p = host_x86_JZ_long(block); /*0: a zero or a denormal*/
+        /*0x7ff, an infinity or a NaN: the cast*/
+        jump_here(in_range_p);
         host_x86_CVTSD2SS_XREG_XREG(block, REG_XMM_TEMP, src_reg_a);
         host_x86_CVTSS2SD_XREG_XREG(block, dest_reg, REG_XMM_TEMP);
+        done_p = host_x86_JMP_long(block);
+        jump_here(denormal_p); /*kept; a zero is too*/
+        if (dest_reg != src_reg_a)
+            host_x86_MOVQ_XREG_XREG(block, dest_reg, src_reg_a);
+        done2_p = host_x86_JMP_long(block);
+        jump_here(outside_p); /*the significand in [1, 2) rounded, the exponent back*/
+        host_x86_SHL64_IMM(block, REG_RDI, 52);
+        host_x86_MOV64_REG_IMM(block, REG_RCX, UINT64_C(0x3ff) << 52);
+        host_x86_SUB64_REG_REG(block, REG_RSI, REG_RDI);
+        host_x86_ADD64_REG_REG(block, REG_RSI, REG_RCX);
+        host_x86_MOVQ_XREG_REG(block, REG_XMM_TEMP, REG_RSI);
+        host_x86_CVTSD2SS_XREG_XREG(block, REG_XMM_TEMP, REG_XMM_TEMP);
+        host_x86_CVTSS2SD_XREG_XREG(block, REG_XMM_TEMP, REG_XMM_TEMP);
+        host_x86_MOVQ_REG_XREG(block, REG_RSI, REG_XMM_TEMP);
+        host_x86_SUB64_REG_REG(block, REG_RSI, REG_RCX);
+        host_x86_ADD64_REG_REG(block, REG_RSI, REG_RDI);
+        host_x86_MOVQ_XREG_REG(block, dest_reg, REG_RSI);
+        jump_here(done_p);
+        jump_here(done2_p);
     }
 #    ifdef RECOMPILER_DEBUG
     else

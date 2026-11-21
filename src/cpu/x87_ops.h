@@ -173,14 +173,39 @@ x87_to_single(double a)
 
 /* Precision control: a host double already matches PC=53 (and is the
    closest we can get to PC=64); PC=24 must round the result of
-   ADD/SUB/MUL/DIV/SQRT to single. Approximations: the float cast clamps
-   to the single exponent range (the chip keeps 15 exponent bits) and sets
-   no PE/OE/UE flags. It rounds by RC (x87_to_single). */
-#define FP_ROUND_PC(r)                        \
-    do {                                      \
-        if (!(cpu_state.npxc & 0x300))        \
-            (r) = (double) x87_to_single(r);  \
-    } while (0)
+   ADD/SUB/MUL/DIV/SQRT to 24 bits. The chip keeps its 15-bit exponent
+   there, so the rounding must not clamp to the single's range (Beige,
+   2026-11-21; it used a float cast): the significand is rounded as a single
+   in [1, 2) -- by RC (x87_to_single) -- and the exponent put back by integer
+   arithmetic, which is exact (a carry to 2.0 raises it; past the double's
+   range it gives the infinity the double must hold). A double denormal is
+   kept as it is (its 24-bit rounding needs a wider exponent than the
+   double's: nearer the chip than the float cast's 0 or 2^-149), a zero, an
+   infinity or a NaN goes through the float cast as before, and so does a
+   value already inside the single's normal range. No PE/OE/UE flags. The
+   compiled FROUND_S does the same (codegen_backend_x86-64_uops.c). */
+static inline double
+x87_round_pc24(double x)
+{
+    union {
+        double   d;
+        uint64_t u;
+    } v;
+    uint64_t e;
+
+    v.d = x;
+    e   = (v.u >> 52) & 0x7ff;
+    if (e == 0 && x != 0.0)
+        return x;
+    if ((e - 0x381) < 0xfd || e == 0 || e == 0x7ff)
+        return (double) x87_to_single(x);
+    v.u = v.u - (e << 52) + (UINT64_C(0x3ff) << 52);
+    v.d = (double) x87_to_single(v.d);
+    v.u = v.u - (UINT64_C(0x3ff) << 52) + (e << 52);
+    return v.d;
+}
+
+#define FP_ROUND_PC(r)                            do {                                              if (!(cpu_state.npxc & 0x300))                    (r) = x87_round_pc24(r);              } while (0)
 
 /* Dynarec blocks are keyed on PC=24 and RC!=nearest, but FLDCW/FLDENV/
    FRSTOR/FSAVE/FINIT run as helper calls inside a block: a change to either

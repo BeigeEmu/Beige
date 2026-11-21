@@ -1218,7 +1218,7 @@ codegen_fpu_guard_cw_unmasks(ir_data_t *ir, uint32_t next_pc, int cw_reg)
    and FIADD from memory did): the uops of an instruction that passes this
    check under RC other than nearest are marked (codegen_fp_rc,
    uop_t.fp_rc), and the backend runs their FADD, FSUB, FMUL, FSQRT, PC24
-   rounding (FROUND_S) and single store under the host MXCSR with the
+   rounding (FROUND_S, with no clamp to the single's range: x87_round_pc24) and single store under the host MXCSR with the
    guest's run-time RC (new_fp_control, which every control word write
    keeps: x87_set_control_word(), the compiled FLDCW, the resets), as FIST
    does. The FDIV family goes through the call (x87_dyn_fdiv,
