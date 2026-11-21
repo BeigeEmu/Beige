@@ -86,6 +86,10 @@ typedef struct {
     int      cull, dither;
     int      wr_a, wr_r, wr_g, wr_b;
     int      sten, sfunc, sref, smask_r, smask_w, sop_fail, sop_zfail, sop_zpass, swrite;
+    /* NV10 Celsius: register combiners in place of the DX5/DX6 blend,
+       specular and fog (the final combiner does those) */
+    int      celsius, rc_stages;
+    uint32_t rc_in_a[2], rc_in_c[2], rc_out_a[2], rc_out_c[2], rc_k[2], rc_f0, rc_f1;
     /* 2D rectangle fills queued with the 3D work: col_* is their
        destination, each fill's triangle record carries its packed pixel
        in the bits of c[0] */

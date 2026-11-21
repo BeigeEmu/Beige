@@ -1096,6 +1096,8 @@ nv4_init(const device_t *info)
     if (getenv("NV4_GPU") && *getenv("NV4_GPU"))
         nv4->gpu_raster = atoi(getenv("NV4_GPU"));
     nv4_3d_init(nv4);
+    if (nv4->chip == NV4_CHIP_NV10)
+        nv4->cel = calloc(NV4_CHANNELS, sizeof(nv10_cel_t));
     nv4_reset(nv4);
 
     nv4_debug_dev = nv4;
@@ -1121,6 +1123,7 @@ nv4_close(void *priv)
     if (nv4->i2c1)
         i2c_gpio_close(nv4->i2c1);
     nv4_3d_close(nv4);
+    free(nv4->cel);
     svga_close(&nv4->svga);
     free(nv4->bios_rom.rom);
     free(nv4);

@@ -246,6 +246,7 @@ add_library(vid OBJECT
     nv/nv4/subsystems/nv4_pgraph.c
     nv/nv4/subsystems/nv4_pgraph_2d.c
     nv/nv4/subsystems/nv4_pgraph_3d.c
+    nv/nv4/subsystems/nv10_celsius.c
     nv/nv4/subsystems/nv4_pgraph_3d_gpu.c
     nv/nv4/subsystems/nv4_pvideo.c
     nv/nv4/subsystems/nv4_pme.c
