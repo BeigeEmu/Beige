@@ -1940,7 +1940,7 @@ static int
 nv4_class_surf2d(nv4_t *nv4, uint32_t mthd, uint32_t data)
 {
     static const int fmts[12] = { 0, 0x1, 0x2, 0x3, 0x5, 0x6, 0x7, 0xb, 0x9, 0xa, 0xc, 0xd };
-    uint32_t         pmask    = 0x1ff0;
+    uint32_t         pmask    = nv4_pitch_mask(nv4);
 
     switch (mthd) {
         case 0x184:
@@ -1994,7 +1994,7 @@ nv4_class_surf(nv4_t *nv4, int cls, uint32_t mthd, uint32_t data)
                 nv4_set_surf_fmt(nv4, which, 0x6);
             return NV4_GR_OK;
         case 0x308:
-            GR(NV4_PGRAPH_BPITCH + which * 4) = data & 0x1ff0;
+            GR(NV4_PGRAPH_BPITCH + which * 4) = data & nv4_pitch_mask(nv4);
             return NV4_GR_OK;
         case 0x30c:
             GR(NV4_PGRAPH_BOFFSET + which * 4) = data & nv4_offset_mask(nv4);
@@ -2068,8 +2068,8 @@ nv4_class_surf3d(nv4_t *nv4, uint32_t mthd, uint32_t data)
             nv4_uclip_write(nv4, 0, 1, data >> 16);
             return NV4_GR_OK;
         case 0x308:
-            GR(NV4_PGRAPH_BPITCH + NV4_SURF_COLOR * 4) = data & 0x1ff0;
-            GR(NV4_PGRAPH_BPITCH + NV4_SURF_ZETA * 4)  = (data >> 16) & 0x1ff0;
+            GR(NV4_PGRAPH_BPITCH + NV4_SURF_COLOR * 4) = data & nv4_pitch_mask(nv4);
+            GR(NV4_PGRAPH_BPITCH + NV4_SURF_ZETA * 4)  = (data >> 16) & nv4_pitch_mask(nv4);
             return NV4_GR_OK;
         case 0x30c:
             GR(NV4_PGRAPH_BOFFSET + NV4_SURF_COLOR * 4) = data & nv4_offset_mask(nv4);

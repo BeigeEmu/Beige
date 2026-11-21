@@ -711,6 +711,14 @@ nv4_nchannels(const nv4_t *nv4)
     return (nv4->chip == NV4_CHIP_NV10) ? 32 : 16;
 }
 
+/* Surface pitches: 13 bits on the TNT/TNT2 (to 8176 bytes), 16 on the
+   NV10, whose driver uses 8192 at 2048x1536x32 */
+static inline uint32_t
+nv4_pitch_mask(const nv4_t *nv4)
+{
+    return (nv4->chip == NV4_CHIP_NV10) ? 0xfff0 : 0x1ff0;
+}
+
 static inline uint32_t
 nv4_chid_mask(const nv4_t *nv4)
 {
