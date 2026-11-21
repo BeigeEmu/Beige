@@ -4404,6 +4404,102 @@ codegen_IMUL_HI(codeblock_t *block, uop_t *uop)
 {
     return codegen_MUL_HI_common(block, uop, 1);
 }
+/*Beige: DIV, IDIV and IDIV_OV (codegen_ir_defs.h), the quotient of the
+  64-bit src_reg_a:src_reg_b by src_reg_c. RCX and RSI, which the allocator
+  never hands out, hold the divisor and the result; RAX and RDX, which it
+  does, are saved around the host division and restored before the result
+  is moved to dest_reg. The host division never traps: DIV runs only with
+  the high half below the divisor (the IR tests it), IDIV is done in 64 bits
+  with a divisor of -1 negated instead, and IDIV_OV divides nothing by 0.*/
+enum {
+    DIV_UNSIGNED = 0,
+    DIV_SIGNED,
+    DIV_SIGNED_OV
+};
+static int
+codegen_DIV_common(codeblock_t *block, uop_t *uop, int mode)
+{
+    int       dest_reg   = HOST_REG_GET(uop->dest_reg_a_real);
+    int       src_reg_a  = HOST_REG_GET(uop->src_reg_a_real);
+    int       src_reg_b  = HOST_REG_GET(uop->src_reg_b_real);
+    int       src_reg_c  = HOST_REG_GET(uop->src_reg_c_real);
+    uint32_t *zero_jump  = NULL;
+    uint32_t *end_jump   = NULL;
+    uint32_t *div_jump;
+    uint32_t *neg_jump;
+
+    if (!REG_IS_L(IREG_GET_SIZE(uop->dest_reg_a_real)) || !REG_IS_L(IREG_GET_SIZE(uop->src_reg_a_real)) ||
+        !REG_IS_L(IREG_GET_SIZE(uop->src_reg_b_real)) || !REG_IS_L(IREG_GET_SIZE(uop->src_reg_c_real)))
+        fatal("DIV %02x %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real, uop->src_reg_c_real);
+
+    /*The sources are read before RAX and RDX change, either may hold one*/
+    if (mode == DIV_UNSIGNED)
+        host_x86_MOV32_REG_REG(block, REG_ECX, src_reg_c);
+    else
+        host_x86_MOVSXD_REG_REG(block, REG_RCX, src_reg_c);
+    host_x86_MOV32_REG_REG(block, REG_ESI, src_reg_a);
+    host_x86_PUSH(block, REG_RAX);
+    host_x86_PUSH(block, REG_RDX);
+    host_x86_MOV32_REG_REG(block, REG_EAX, src_reg_b);
+
+    if (mode == DIV_UNSIGNED) {
+        host_x86_MOV32_REG_REG(block, REG_EDX, REG_ESI);
+        host_x86_DIV32_REG(block, REG_ECX);
+        host_x86_MOV32_REG_REG(block, REG_ESI, REG_EAX);
+    } else {
+        host_x86_SHL64_IMM(block, REG_RSI, 32);
+        host_x86_OR64_REG_REG(block, REG_RAX, REG_RSI);
+        if (mode == DIV_SIGNED_OV) {
+            host_x86_TEST64_REG(block, REG_RCX, REG_RCX);
+            zero_jump = host_x86_JZ_long(block);
+        }
+        /*-1: the quotient is the dividend negated, which 64 bits hold but
+          for INT64_MIN, whose negation is itself and doesn't fit 32 bits
+          either. Any other divisor's 64-bit quotient fits*/
+        host_x86_CMP64_REG_IMM(block, REG_RCX, (uint64_t) -1);
+        div_jump = host_x86_JNZ_long(block);
+        host_x86_NEG64_REG(block, REG_RAX);
+        neg_jump = host_x86_JMP_long(block);
+        *div_jump = (uint32_t) ((uintptr_t) &block_write_data[block_pos] - (uintptr_t) div_jump) - 4;
+        host_x86_CQO(block);
+        host_x86_IDIV64_REG(block, REG_RCX);
+        *neg_jump = (uint32_t) ((uintptr_t) &block_write_data[block_pos] - (uintptr_t) neg_jump) - 4;
+        if (mode == DIV_SIGNED)
+            host_x86_MOV32_REG_REG(block, REG_ESI, REG_EAX);
+        else {
+            /*1 unless the 64-bit quotient is its low half sign-extended*/
+            host_x86_MOVSXD_REG_REG(block, REG_RCX, REG_EAX);
+            host_x86_CMP64_REG_REG(block, REG_RCX, REG_RAX);
+            host_x86_SETcc_REG(block, UOP_CC_NZ, REG_ECX);
+            host_x86_MOVZX_REG_32_8(block, REG_ESI, REG_ECX);
+            end_jump = host_x86_JMP_long(block);
+            *zero_jump = (uint32_t) ((uintptr_t) &block_write_data[block_pos] - (uintptr_t) zero_jump) - 4;
+            host_x86_MOV32_REG_IMM(block, REG_ESI, 1);
+            *end_jump = (uint32_t) ((uintptr_t) &block_write_data[block_pos] - (uintptr_t) end_jump) - 4;
+        }
+    }
+
+    host_x86_POP(block, REG_RDX);
+    host_x86_POP(block, REG_RAX);
+    host_x86_MOV32_REG_REG(block, dest_reg, REG_ESI);
+
+    return 0;
+}
+static int
+codegen_DIV(codeblock_t *block, uop_t *uop)
+{
+    return codegen_DIV_common(block, uop, DIV_UNSIGNED);
+}
+static int
+codegen_IDIV(codeblock_t *block, uop_t *uop)
+{
+    return codegen_DIV_common(block, uop, DIV_SIGNED);
+}
+static int
+codegen_IDIV_OV(codeblock_t *block, uop_t *uop)
+{
+    return codegen_DIV_common(block, uop, DIV_SIGNED_OV);
+}
 static int
 codegen_BS_common(codeblock_t *block, uop_t *uop, int reverse)
 {
@@ -4822,6 +4918,15 @@ const uOpFn uop_handlers[UOP_MAX] = {
     [UOP_BSR &
         UOP_MASK]
     = codegen_BSR,
+    [UOP_DIV &
+        UOP_MASK]
+    = codegen_DIV,
+    [UOP_IDIV &
+        UOP_MASK]
+    = codegen_IDIV,
+    [UOP_IDIV_OV &
+        UOP_MASK]
+    = codegen_IDIV_OV,
 
     [UOP_FP_ENTER &
         UOP_MASK]

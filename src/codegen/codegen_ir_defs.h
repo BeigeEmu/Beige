@@ -251,6 +251,17 @@
 #define UOP_BSF (UOP_TYPE_PARAMS_REGS | 0x79)
 /*UOP_BSR - dest_reg = src_reg_a ? index of its highest set bit : src_reg_b; all L*/
 #define UOP_BSR (UOP_TYPE_PARAMS_REGS | 0x7a)
+/*Beige: the division uops (CODEGEN_BACKEND_HAS_DIV_UOPS); the dividend is
+  the 64 bits src_reg_a:src_reg_b, the divisor src_reg_c; all L. None traps.
+  UOP_DIV - dest_reg = unsigned quotient; src_reg_a below src_reg_c, which
+  the caller tests (so the divisor is not 0 and the quotient fits 32 bits)*/
+#define UOP_DIV (UOP_TYPE_PARAMS_REGS | 0x5c)
+/*UOP_IDIV - dest_reg = low 32 bits of the signed quotient, truncated toward
+  zero, of any dividend by a divisor that is not 0*/
+#define UOP_IDIV (UOP_TYPE_PARAMS_REGS | 0x5d)
+/*UOP_IDIV_OV - dest_reg = 1 if the signed division would raise #DE with a
+  32-bit quotient (divisor 0, or the quotient out of range), else 0*/
+#define UOP_IDIV_OV (UOP_TYPE_PARAMS_REGS | 0x5e)
 
 /*UOP_FP_ENTER - must be called before any FPU register accessed*/
 #define UOP_FP_ENTER (UOP_TYPE_PARAMS_IMM | 0x80 | UOP_TYPE_BARRIER)
@@ -571,6 +582,9 @@ extern int  codegen_fp_rc;
 /*Beige: 0 keeps x87 arithmetic under another RC interpreted
   (BEIGE_X87_RC_JIT=0; only x86-64 compiles it)*/
 extern int  codegen_x87_rc_jit;
+/*Beige: 0 keeps DIV and IDIV interpreted (BEIGE_DIV_JIT=0; only a backend
+  with CODEGEN_BACKEND_HAS_DIV_UOPS compiles them)*/
+extern int  codegen_div_jit;
 extern void codegen_exit_stamp(ir_data_t *ir, int held);
 extern void codegen_record_exit(int pos, int held);
 extern void codegen_record_route(int pos, void *p);
@@ -1337,6 +1351,9 @@ extern void codegen_fpu_record_pointers(ir_data_t *ir);
 #define uop_IMUL_OV(ir, dst_reg, src_reg_a, src_reg_b)                   uop_gen_reg_dst_src2(UOP_IMUL_OV, ir, dst_reg, src_reg_a, src_reg_b)
 #define uop_MUL_HI(ir, dst_reg, src_reg_a, src_reg_b)                    uop_gen_reg_dst_src2(UOP_MUL_HI, ir, dst_reg, src_reg_a, src_reg_b)
 #define uop_IMUL_HI(ir, dst_reg, src_reg_a, src_reg_b)                   uop_gen_reg_dst_src2(UOP_IMUL_HI, ir, dst_reg, src_reg_a, src_reg_b)
+#define uop_DIV(ir, dst_reg, hi_reg, lo_reg, div_reg)                     uop_gen_reg_dst_src3(UOP_DIV, ir, dst_reg, hi_reg, lo_reg, div_reg)
+#define uop_IDIV(ir, dst_reg, hi_reg, lo_reg, div_reg)                    uop_gen_reg_dst_src3(UOP_IDIV, ir, dst_reg, hi_reg, lo_reg, div_reg)
+#define uop_IDIV_OV(ir, dst_reg, hi_reg, lo_reg, div_reg)                 uop_gen_reg_dst_src3(UOP_IDIV_OV, ir, dst_reg, hi_reg, lo_reg, div_reg)
 #define uop_BSF(ir, dst_reg, src_reg, old_reg)                           uop_gen_reg_dst_src2(UOP_BSF, ir, dst_reg, src_reg, old_reg)
 #define uop_BSR(ir, dst_reg, src_reg, old_reg)                           uop_gen_reg_dst_src2(UOP_BSR, ir, dst_reg, src_reg, old_reg)
 

@@ -110,6 +110,144 @@ mul_one_operand(ir_data_t *ir, int size, int is_signed, int src)
     uop_OR(ir, IREG_flags, IREG_flags, IREG_temp3_W);
 }
 
+/*Beige: DIV and IDIV (F6/F7 /6 /7) compiled; 0 leaves them to the
+  interpreter (BEIGE_DIV_JIT=0)*/
+int codegen_div_jit = 1;
+
+#ifdef CODEGEN_BACKEND_HAS_DIV_UOPS
+/*#DE when fault_reg is not 0, as the interpreter's opF6/opF7 raise it:
+  x86_int(0) with nothing of the instruction done, then the block is left
+  as after a hand-over that answered 1 (which leaves before
+  dynarec_rf_after_op). A cold region: the block goes on with its registers
+  as they were*/
+static void
+div_fault_guard(ir_data_t *ir, int fault_reg)
+{
+    int jump_uop;
+
+#    ifdef CODEGEN_BACKEND_HAS_COLD_REGION
+    jump_uop = uop_CMP_IMM_JZ_DEST_COLD(ir, fault_reg, 0);
+#    else
+    jump_uop = uop_CMP_IMM_JZ_DEST(ir, fault_reg, 0);
+#    endif
+    uop_LOAD_FUNC_ARG_IMM(ir, 0, 0);
+    uop_CALL_FUNC(ir, x86_int);
+    uop_JMP(ir, codegen_exit_rout);
+    codegen_exit_stamp(ir, EXIT_FAULT_HELD);
+    uop_set_jump_dest(ir, jump_uop);
+}
+
+/*DIV and IDIV with one operand (F6/F7 /6 /7), as x86_ops_misc.h does them
+  (divl() and idivl() in 386_common.c for 32 bits): #DE for a divisor of 0
+  or a quotient out of range, tested before anything changes and before
+  any host division that could trap; the remainder is the dividend less
+  quotient times divisor, which its low bits hold exactly. The flags as the
+  interpreter leaves them per CPU: untouched on a Cyrix (and the 6117),
+  else for a byte divide all of OF SF ZF AF PF set and CF clear, flags_op
+  unknown, and for a word or dword ZF SF PF from the quotient
+  (setznp16/32). src is the operand, already a register or loaded into
+  temp0. The cycles come from the timing model, as for the interpreted op*/
+static void
+div_one_operand(ir_data_t *ir, int size, int is_signed, int src)
+{
+    /*As the hand-over did: the cycles so far are charged before the
+      instruction can fault*/
+    codegen_accumulate_flush(ir);
+    uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
+
+    /*EAX, EDX and the temps are all held in the three host registers with
+      byte forms, so no uop here reads three of them and writes a fourth:
+      each division writes its quotient over its high half, a source read
+      there for the last time*/
+    if (size == 32) {
+        uop_MOV(ir, IREG_temp1, src);
+        if (is_signed) {
+            uop_MOV(ir, IREG_temp2, IREG_temp1);
+            uop_IDIV_OV(ir, IREG_temp2, IREG_EDX, IREG_EAX, IREG_temp2);
+            div_fault_guard(ir, IREG_temp2);
+            uop_IDIV(ir, IREG_EDX, IREG_EDX, IREG_EAX, IREG_temp1);
+        } else {
+            /*The quotient fits 32 bits, and the divisor is not 0, exactly
+              when EDX is below the divisor*/
+            uop_CMP_SET(ir, IREG_temp0, IREG_EDX, IREG_temp1, UOP_CC_NB);
+            div_fault_guard(ir, IREG_temp0);
+            uop_DIV(ir, IREG_EDX, IREG_EDX, IREG_EAX, IREG_temp1);
+        }
+        /*The quotient in EDX; the remainder is EAX less quotient x divisor*/
+        uop_IMUL(ir, IREG_temp0, IREG_EDX, IREG_temp1);
+        uop_SUB(ir, IREG_temp0, IREG_EAX, IREG_temp0);
+        uop_MOV(ir, IREG_EAX, IREG_EDX);
+        uop_MOV(ir, IREG_EDX, IREG_temp0);
+    } else {
+        /*Divisor in temp1, dividend (32 bits) in temp2*/
+        if (is_signed)
+            uop_MOVSX(ir, IREG_temp1, src);
+        else
+            uop_MOVZX(ir, IREG_temp1, src);
+        if (size == 8) {
+            if (is_signed)
+                uop_MOVSX(ir, IREG_temp2, IREG_AX);
+            else
+                uop_MOVZX(ir, IREG_temp2, IREG_AX);
+        } else {
+            uop_MOVZX(ir, IREG_temp2, IREG_AX);
+            uop_MOVZX(ir, IREG_temp0, IREG_DX);
+            uop_SHL_IMM(ir, IREG_temp0, IREG_temp0, 16);
+            uop_OR(ir, IREG_temp2, IREG_temp2, IREG_temp0);
+        }
+        uop_TEST_SET(ir, IREG_temp0, IREG_temp1, UOP_CC_Z);
+        div_fault_guard(ir, IREG_temp0);
+
+        /*The quotient into temp0, over the high half*/
+        if (is_signed) {
+            /*Its low 32 bits: 80000000h / -1 reads as -2^31, out of range
+              as its true value is*/
+            uop_SAR_IMM(ir, IREG_temp0, IREG_temp2, 31);
+            uop_IDIV(ir, IREG_temp0, IREG_temp0, IREG_temp2, IREG_temp1);
+            if (size == 8)
+                uop_MOVSX(ir, IREG_temp3, IREG_temp0_B);
+            else
+                uop_MOVSX(ir, IREG_temp3, IREG_temp0_W);
+            uop_CMP_SET(ir, IREG_temp3, IREG_temp3, IREG_temp0, UOP_CC_NZ);
+        } else {
+            uop_MOV_IMM(ir, IREG_temp0, 0);
+            uop_DIV(ir, IREG_temp0, IREG_temp0, IREG_temp2, IREG_temp1);
+            uop_SHR_IMM(ir, IREG_temp3, IREG_temp0, size);
+        }
+        div_fault_guard(ir, IREG_temp3);
+
+        uop_IMUL(ir, IREG_temp3, IREG_temp0, IREG_temp1);
+        uop_SUB(ir, IREG_temp2, IREG_temp2, IREG_temp3);
+        if (size == 8) {
+            /*AL the quotient, AH the remainder*/
+            uop_AND_IMM(ir, IREG_temp0, IREG_temp0, 0xff);
+            uop_SHL_IMM(ir, IREG_temp2, IREG_temp2, 8);
+            uop_OR(ir, IREG_temp2, IREG_temp2, IREG_temp0);
+            uop_MOV(ir, IREG_AX, IREG_temp2_W);
+        } else {
+            uop_MOV(ir, IREG_AX, IREG_temp0_W);
+            uop_MOV(ir, IREG_DX, IREG_temp2_W);
+        }
+    }
+
+    if (!cpu_iscyrix && !is6117) {
+        if (size == 8) {
+            uop_AND_IMM(ir, IREG_flags, IREG_flags, (uint16_t) ~0x8d5);
+            uop_OR_IMM(ir, IREG_flags, IREG_flags, 0x8d4);
+            uop_MOV_IMM(ir, IREG_flags_op, FLAGS_UNKNOWN);
+        } else if (size == 16) {
+            uop_MOVZX(ir, IREG_flags_res, IREG_AX);
+            uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ZN16);
+        } else {
+            uop_MOV(ir, IREG_flags_res, IREG_EAX);
+            uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ZN32);
+        }
+        /*What the block knew of the flags op no longer holds*/
+        codegen_flags_changed = 0;
+    }
+}
+#endif
+
 uint32_t
 ropF6(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
@@ -117,8 +255,13 @@ ropF6(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchd
     uint8_t imm_data;
     int     reg;
 
+#ifdef CODEGEN_BACKEND_HAS_DIV_UOPS
+    if (((fetchdat & 0x30) == 0x30) && !codegen_div_jit) /*DIV/IDIV*/
+        return 0;
+#else
     if ((fetchdat & 0x30) == 0x30) /*DIV/IDIV*/
         return 0;
+#endif
 #ifndef CODEGEN_BACKEND_HAS_INT_UOPS
     if ((fetchdat & 0x30) == 0x20) /*MUL/IMUL*/
         return 0;
@@ -189,6 +332,13 @@ ropF6(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchd
             mul_one_operand(ir, 8, (fetchdat & 0x08) ? 1 : 0, reg);
             return op_pc + 1;
 
+#ifdef CODEGEN_BACKEND_HAS_DIV_UOPS
+        case 0x30: /*DIV*/
+        case 0x38: /*IDIV*/
+            div_one_operand(ir, 8, (fetchdat & 0x08) ? 1 : 0, reg);
+            return op_pc + 1;
+#endif
+
         default:
             break;
     }
@@ -201,8 +351,13 @@ ropF7_16(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
     uint16_t imm_data;
     int      reg;
 
+#ifdef CODEGEN_BACKEND_HAS_DIV_UOPS
+    if (((fetchdat & 0x30) == 0x30) && !codegen_div_jit) /*DIV/IDIV*/
+        return 0;
+#else
     if ((fetchdat & 0x30) == 0x30) /*DIV/IDIV*/
         return 0;
+#endif
 #ifndef CODEGEN_BACKEND_HAS_INT_UOPS
     if ((fetchdat & 0x30) == 0x20) /*MUL/IMUL*/
         return 0;
@@ -273,6 +428,13 @@ ropF7_16(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
             mul_one_operand(ir, 16, (fetchdat & 0x08) ? 1 : 0, reg);
             return op_pc + 1;
 
+#ifdef CODEGEN_BACKEND_HAS_DIV_UOPS
+        case 0x30: /*DIV*/
+        case 0x38: /*IDIV*/
+            div_one_operand(ir, 16, (fetchdat & 0x08) ? 1 : 0, reg);
+            return op_pc + 1;
+#endif
+
         default:
             break;
     }
@@ -285,8 +447,13 @@ ropF7_32(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
     uint32_t imm_data;
     int      reg;
 
+#ifdef CODEGEN_BACKEND_HAS_DIV_UOPS
+    if (((fetchdat & 0x30) == 0x30) && !codegen_div_jit) /*DIV/IDIV*/
+        return 0;
+#else
     if ((fetchdat & 0x30) == 0x30) /*DIV/IDIV*/
         return 0;
+#endif
 #ifndef CODEGEN_BACKEND_HAS_INT_UOPS
     if ((fetchdat & 0x30) == 0x20) /*MUL/IMUL*/
         return 0;
@@ -355,6 +522,13 @@ ropF7_32(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
         case 0x28: /*IMUL*/
             mul_one_operand(ir, 32, (fetchdat & 0x08) ? 1 : 0, reg);
             return op_pc + 1;
+
+#ifdef CODEGEN_BACKEND_HAS_DIV_UOPS
+        case 0x30: /*DIV*/
+        case 0x38: /*IDIV*/
+            div_one_operand(ir, 32, (fetchdat & 0x08) ? 1 : 0, reg);
+            return op_pc + 1;
+#endif
 
         default:
             break;
