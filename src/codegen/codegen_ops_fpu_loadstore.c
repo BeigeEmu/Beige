@@ -73,8 +73,8 @@ ropFSTs(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetc
     x86seg *target_seg;
 
     /* The single is rounded "according to the RC field of the control
-       word" (80387 PRM, 4.3.2); the host conversion rounds to nearest, so
-       another RC is the interpreter's (codegen_fpu_rc_nearest). */
+       word" (80387 PRM, 4.3.2): under RC other than nearest the store is
+       marked by codegen_fpu_rc_nearest and converts by it. */
     if (!codegen_fpu_rc_nearest(ir))
         return 0;
     uop_FP_ENTER(ir);
@@ -95,8 +95,8 @@ ropFSTPs(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
     x86seg *target_seg;
 
     /* The single is rounded "according to the RC field of the control
-       word" (80387 PRM, 4.3.2); the host conversion rounds to nearest, so
-       another RC is the interpreter's (codegen_fpu_rc_nearest). */
+       word" (80387 PRM, 4.3.2): under RC other than nearest the store is
+       marked by codegen_fpu_rc_nearest and converts by it. */
     if (!codegen_fpu_rc_nearest(ir))
         return 0;
     uop_FP_ENTER(ir);

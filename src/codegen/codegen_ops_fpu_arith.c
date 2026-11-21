@@ -537,9 +537,7 @@ ropFUCOMPP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t f
         codegen_check_seg_read(block, ir, target_seg);                                         \
         CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, (size) - 1);                      \
         load_uop(ir, IREG_temp0_D, ireg_seg_base(target_seg), IREG_eaaddr);                    \
-        codegen_fp_rc = (cpu_state.npxc >> 10) & 3; /*Beige: as DO_FADD, by RC*/                \
         uop_FADD(ir, IREG_ST(0), IREG_ST(0), IREG_temp0_D);                                    \
-        codegen_fp_rc = 0;                                                                     \
         uop_FROUND_PC(ir, IREG_ST(0));                                                         \
         uop_MOV_IMM(ir, IREG_tag(0), TAG_VALID);                                               \
                                                                                                \
@@ -714,9 +712,7 @@ ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE, 8)
         CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, (size) - 1);                      \
         uop_MEM_LOAD_REG(ir, temp_reg, ireg_seg_base(target_seg), IREG_eaaddr);                \
         uop_MOV_DOUBLE_INT(ir, IREG_temp0_D, temp_reg);                                        \
-        codegen_fp_rc = (cpu_state.npxc >> 10) & 3; /*Beige: as DO_FADD, by RC*/                \
         uop_FADD(ir, IREG_ST(0), IREG_ST(0), IREG_temp0_D);                                    \
-        codegen_fp_rc = 0;                                                                     \
         uop_FROUND_PC(ir, IREG_ST(0));                                                         \
         uop_MOV_IMM(ir, IREG_tag(0), TAG_VALID);                                               \
                                                                                                \
