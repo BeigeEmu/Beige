@@ -1264,6 +1264,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   FROUND_S still clamps. Test: `Test-Programs-rc-rc.img` (counters at 7000h; the 12 RC x PC checksums
   must equal a `BEIGE_X87_RC_JIT=0` run's and the softfloat FPU's, 7034h must stay 0).
   Quake 1.01 timedemo on a P55C 233 (Win98): 260% -> 304% of real time.
+  Phase 2e (`F:\Claude\Beige\Reports\Phase 2e x87 2026-11-21.md`): FLDL2T/L2E/PI/LG2/LN2 inline; FXAM, FRNDINT,
+  FSIN, FCOS, FCMOVcc, F(U)COMI(P), FLD/FSTP m80 call the interpreter's own function from the CPU's table
+  (`codegen_fpu_call_handler()`, x86-64 only) and the block goes on; an unmasked exception (ES set after the call)
+  ends the block past the instruction. Test: `Test-Programs\p2e-x87\p2e-x87.img` (counters at 7000h, dynarec
+  0 and 1 must agree, 702Ch must stay 0).
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
