@@ -1463,3 +1463,67 @@ ropSETcc(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, u
 
     return op_pc + 1;
 }
+
+/*Beige: CMOVcc (0F 40-4F), 16 and 32 bits. Compiled only where the CPU's own
+  opcode table has it: codegen_generate_call() hands an ILLEGAL entry to the
+  interpreter, which raises #UD. As the handlers (x86_ops_mov.h): the source
+  is read whatever the condition -- a memory one with its segment and limit
+  checks, so it faults either way, as on the chips -- and the destination
+  takes it only when the condition holds; a false one leaves a 32-bit
+  destination as it was. The condition is SETcc's (setcc_value()), made a
+  mask: dest ^= (src ^ dest) & mask, no branch*/
+static uint32_t
+cmov_common(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc, int is32)
+{
+    int dest  = is32 ? IREG_32((fetchdat >> 3) & 7) : IREG_16((fetchdat >> 3) & 7);
+    int src   = is32 ? IREG_temp1 : IREG_temp1_W;
+    int mask  = is32 ? IREG_temp0 : IREG_temp0_W;
+
+#ifndef CODEGEN_BACKEND_HAS_INT_UOPS
+    return 0;
+#endif
+    if (!codegen_cmov_jit)
+        return 0;
+    /*Room for the register versions below and setcc_value()'s (at most 4 of
+      temp0, 4 of temp1, 2 of temp2, 2 of temp3) and an EA, without passing
+      REG_VERSION_MAX, which only ends the block after the current
+      instruction*/
+    if ((reg_last_version[IREG_GET_REG(IREG_temp0)] + 6 > REG_VERSION_MAX) || (reg_last_version[IREG_GET_REG(IREG_temp1)] + 6 > REG_VERSION_MAX) ||
+        (reg_last_version[IREG_GET_REG(IREG_temp2)] + 4 > REG_VERSION_MAX) || (reg_last_version[IREG_GET_REG(IREG_temp3)] + 4 > REG_VERSION_MAX) ||
+        (reg_last_version[IREG_GET_REG(IREG_eaaddr)] + 8 > REG_VERSION_MAX) || (reg_last_version[IREG_GET_REG(IREG_oldpc)] + 2 > REG_VERSION_MAX))
+        return 0;
+
+    codegen_mark_code_present(block, cs + op_pc, 1);
+    if ((fetchdat & 0xc0) == 0xc0) {
+        setcc_value(ir, opcode & 0xf);
+        uop_MOV(ir, src, is32 ? IREG_32(fetchdat & 7) : IREG_16(fetchdat & 7));
+    } else {
+        x86seg *target_seg;
+
+        uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
+        target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);
+        codegen_check_seg_read(block, ir, target_seg);
+        CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, is32 ? 3 : 1);
+        /*The condition first: its calls may use every temporary*/
+        setcc_value(ir, opcode & 0xf);
+        uop_MEM_LOAD_REG(ir, src, ireg_seg_base(target_seg), IREG_eaaddr);
+    }
+    uop_SHL_IMM(ir, IREG_temp0, IREG_temp0, 31);
+    uop_SAR_IMM(ir, IREG_temp0, IREG_temp0, 31);
+    uop_XOR(ir, src, src, dest);
+    uop_AND(ir, src, src, mask);
+    uop_XOR(ir, dest, dest, src);
+
+    return op_pc + 1;
+}
+
+uint32_t
+ropCMOV_w(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return cmov_common(block, ir, opcode, fetchdat, op_32, op_pc, 0);
+}
+uint32_t
+ropCMOV_l(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    return cmov_common(block, ir, opcode, fetchdat, op_32, op_pc, 1);
+}
