@@ -1046,6 +1046,10 @@ extern void codegen_fpu_guard_cw_unmasks(ir_data_t *ir, uint32_t next_pc, int cw
    leave the block before its end: emitted ahead of that exit, in place of
    codegen_generate_call's record after the handler (codegen.c) */
 extern void codegen_fpu_record_pointers(ir_data_t *ir);
+/* Beige (Phase 2e): an x87 instruction compiled as a call to the
+   interpreter's function for it, the block going on after it unless it
+   faults or sets ES (codegen.c) */
+extern void codegen_fpu_call_handler(ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, uint32_t interp_pc, x86seg *target_seg, uint32_t next_pc);
 
 #define uop_LOAD_FUNC_ARG_REG(ir, arg, reg)                      uop_gen_reg_src1(UOP_LOAD_FUNC_ARG_0 + arg, ir, reg)
 
