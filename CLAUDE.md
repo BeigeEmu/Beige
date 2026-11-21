@@ -1469,7 +1469,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (bit 12) stays clear, so an NV10 cursor set up there is always 32-bit. NVIDIA 21.83 (`Driver ISOs\NVIDIA
     Detonator XP Win9x driver 21.83.iso`) on Win98 SE (`Work-Rigs\nv10\w98-ax59pro`, AX59Pro, P55C 233):
     desktop at 1024x768 in 8/32 bpp, DxDiag "NVIDIA GeForce 256", DirectDraw/Direct3D/AGP texturing enabled,
-    DirectDraw test all successful. It binds a Celsius object (56h methods 72Ch-734h logged as not modelled).
+    DirectDraw test all successful.
+    Celsius 3D (class 56h, phase 3, first stage): `nv10_celsius.c` keeps the methods per channel (`nv4->cel[]`,
+    `nv10_cel_t`, by method / 4) and assembles primitives (triangles, strips, fans, quads, quad strips, polygons;
+    no points or lines yet) from inline arrays (BEGIN_END 17FCh, data from 1800h: a dword per attribute word
+    from the HIGHEST attribute down, the position last -- 21.83 sends u, v, specular, diffuse, x, y, z, 1/w),
+    vertex buffers (13FCh, BATCH 1400h, element indices E00h/1100h, through DMA_VTXBUF 18Ch/190h) and
+    immediate-mode attributes (DFCh, C00h-CECh). Vertices are taken as transformed (a 4-field position is
+    window x, y, z, 1/w); others are logged as "vertices that need the transform engine" and drawn wrong.
+    Triangles go through the TNT batch (`nv4_3d_cel_triangle()`, cls 56h) with a draw state from
+    `nv10_cel_make_state()`: render target from DMA_COLOR/ZETA + offsets, RT_PITCH, RT_FORMAT (3 R5G6B5,
+    5 X8R8G8B8, 8 A8R8G8B8), RT_HORIZ/VERT and viewport clip window 0 (window space biased by 2048; the
+    driver's -2047.5 offset makes D3D pixel centres, origin 0); textures 0/1 (swizzled formats, NV10 format 3
+    = X1R5G5B5 though rnndb lacks it; RECT and DXT off); GL enums mapped to the TNT's D3D codes. Shading:
+    `nv10_rc_shade()`, the register combiners (NV_register_combiners: 8 mappings, dot products, mux, scale
+    and bias, spare0 alpha from texture 0, final combiner with E*F and spare0 + secondary); RC_OUT_RGB(1)
+    29:28 is the number of general stages (envytools' hardware tests: 1 or 2; 21.83 uses 1). Celsius batches
+    stay off the Vulkan GPU lane (no combiners there). `NV10_CEL_DEBUG=n` logs the first n triangles and
+    their state. DxDiag's DirectX 7 test draws its spinning textured cube right; the DirectX 8/9 tests use
+    hardware T&L and draw nothing yet (phase 4).
   - Capture: Brooktree Bt848/848A/849A and Fusion 878A (`vid_bt848.c`, RISC DMA engine, picture from
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
