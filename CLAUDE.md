@@ -1443,7 +1443,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     "caught lying" not modelled); reading an NV_USER method leaves an illegal-access read entry, returns 0.
   - NVIDIA GeForce 256 (NV10, 2026-11-21; plan and phases in `F:\Claude\Beige\Reports\GeForce 256 (NV10) AGP
     emulation investigation 2026-11-21.md`): `NV4_CHIP_NV10` in the TNT code: the BIOS, DOS and NVIDIA's Windows
-    2D/DirectDraw driver; no Celsius (class 56h) 3D yet, nor tiling or the NV10 overlay. Cards `nv10_geforce256_agp`
+    2D/DirectDraw driver, its video overlay and (phase 3) pre-transformed Celsius 3D; no tiling yet. Cards `nv10_geforce256_agp`
     (10DE:0100, SDR: Leadtek WinFast V03.02.2000 (default), ABIT Siluro, ELSA ERAZOR X 7.06 ASN/PSN -- the PSN
     image differs only in its subsystem ID) and `nv10_geforce_ddr_agp` (0101h: ELSA ERAZOR X2 7.02/7.05), 32/64 MB,
     PCI revision 10h. PMC_BOOT_0 is 010n00B1h (chip 10h, device
@@ -1488,6 +1488,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     stay off the Vulkan GPU lane (no combiners there). `NV10_CEL_DEBUG=n` logs the first n triangles and
     their state. DxDiag's DirectX 7 test draws its spinning textured cube right; the DirectX 8/9 tests use
     hardware T&L and draw nothing yet (phase 4).
+    Overlay (`nv4_pvideo.c`, 2026-11-21): the NV10's own PVIDEO at 008000h-008FFFh (`pvideo_nv10[]`, routed in
+    `nv4_reg_read32/write32` for the NV10 only; the TNT's at 680000h unchanged), as
+    21.83, XFree86 `nv` and nouveau program it: two buffers, each BASE (900h) + OFFSET (920h), FORMAT (958h: pitch
+    12:6, 16 YUY2 else UYVY, 20 destination colour key COLOR_KEY B00h, 24 BT.709), SIZE_IN (928h), POINT_IN
+    (930h, sixteenths), DS_DX/DT_DY (938h/940h, source per screen pixel in 12.20), POINT_OUT/SIZE_OUT (948h/950h),
+    LUMINANCE (910h: contrast 12:3, 1000h unity; brightness 25:16, taken as quarter steps -- a guess) and
+    CHROMINANCE (918h: saturation x cos/sin(hue), 1000h unity). BUFFER (700h) bit 4n asks for buffer n; at
+    vertical blank the scanout takes one (the one not shown first), clears its bit and raises INTR bit 4n (100h,
+    write 1 to clear; INTR_EN 140h; PMC bit 16). Any write to STOP (704h) stops the overlay at once (bit 4: at the
+    vertical blank): 21.83 hides with STOP = 0 alone and shows with STOP = 0 then BUFFER. Bilinear scaling, source
+    clamped to SIZE_IN. debug_cmd `dev pvlog N` logs the next N overlay writes; `dev` dumps both buffers. Verified on
+    `Work-Rigs\nv10-overlay\w98-ax59pro`: ovltest (`tools/nv3/ovltest`, `Driver ISOs\OVLTEST DirectDraw overlay
+    test.iso`: scaled, 1:1, keyed, hidden) and Media Player with open.avi, keyboard.mpg and mcmi5.avi, windowed
+    (keyed, 1:1) and full screen (320x240 to 1024x768, flipping between both buffers).
   - Capture: Brooktree Bt848/848A/849A and Fusion 878A (`vid_bt848.c`, RISC DMA engine, picture from
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
