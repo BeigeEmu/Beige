@@ -1511,7 +1511,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     so it is invisible (PRAMIN sits at the top of VRAM, outside every region). 21.83 tiles the primary surface
     (tile 0 at 0, the screen pitch padded to a tileable one: 848x480x32 gets E00h) and DirectDraw's back buffer
     (tile 1 at 8 MB), and clears all eight at shutdown. debug_cmd `dev tiles [N]` dumps both sets and logs the
-    next N writes. 2048x1536x32 draws black: PGRAPH's 2D surface pitches are masked to 1FF0h (8192 -> 0).
+    next N writes. 2048x1536x32 (tile pitch 2000h) works since the 2D surface pitches are 16-bit (`nv4_pitch_mask()`).
   - Capture: Brooktree Bt848/848A/849A and Fusion 878A (`vid_bt848.c`, RISC DMA engine, picture from
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
