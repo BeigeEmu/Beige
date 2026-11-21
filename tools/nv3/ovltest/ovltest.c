@@ -2,7 +2,8 @@
  *
  * Fullscreen 800x600x16; shows a 320x240 YUY2 (or UYVY) overlay with colour bars in three phases,
  * 8 s each: A scaled to 480x360 at (100,100); B 1:1 at (400,250); C scaled to 640x480 at (80,60)
- * with a destination colour key (magenta) painted as a rectangle and a frame on a grey primary.
+ * with a destination colour key (magenta) painted as a rectangle and a frame on a grey primary;
+ * then D: 1:1 at (0,0) without a key for 3 s, hidden for 5 s.
  * Logs caps and every HRESULT to C:\OVLTEST.TXT.
  *
  * No C runtime: MinGW's prebuilt CRT uses CMOV, which the Pentium MMX lacks.
@@ -247,6 +248,15 @@ WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 
     hr = IDirectDrawSurface_UpdateOverlay(ovl, NULL, prim, NULL, DDOVER_HIDE, NULL);
     LOG("hide: %08lx\n", hr);
+    /* D: no key, 1:1 at (0,0) for 3 s, then hidden for 5 s on a grey primary */
+    fill_primary(prim, 0, 0, 800, 600, grey);
+    SetRect(&dst, 0, 0, 320, 240);
+    hr = IDirectDrawSurface_UpdateOverlay(ovl, NULL, prim, &dst, DDOVER_SHOW, NULL);
+    LOG("D UpdateOverlay 320x240 at 0,0: %08lx\n", hr);
+    pump(3000);
+    hr = IDirectDrawSurface_UpdateOverlay(ovl, NULL, prim, NULL, DDOVER_HIDE, NULL);
+    LOG("D hide: %08lx\n", hr);
+    pump(5000);
 
 out:
     if (ovl)

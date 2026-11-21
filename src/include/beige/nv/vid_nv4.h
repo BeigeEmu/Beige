@@ -75,6 +75,8 @@ typedef enum nv4_chip_e {
 #define NV4_PRMCIO_END           0x601fff
 #define NV4_PVIDEO_START         0x680000
 #define NV4_PVIDEO_END           0x6802ff
+#define NV10_PVIDEO_START        0x008000 /* the GeForce 256's overlay */
+#define NV10_PVIDEO_END          0x008fff
 #define NV4_PRAMDAC_START        0x680300
 #define NV4_PRAMDAC_END          0x680fff
 #define NV4_PRMDIO_START         0x681000 /* VGA DAC ports */
@@ -637,6 +639,12 @@ typedef struct nv4_s {
     uint32_t pvideo_regs[0x300 / 4];
     uint32_t pvideo_intr, pvideo_intr_en;
     uint32_t pvideo_shown;
+    /* the GeForce 256's own overlay, 008000h-008FFFh: its registers,
+       whether a buffer has been taken since the last STOP, and how many
+       writes are left to log */
+    uint32_t pvideo_nv10[0x1000 / 4];
+    int      pvideo_nv10_on;
+    int      pvideo_nv10_log;
 
     /* PME (nv4_pme.c), INTR_0 and INTR_EN_0 among them; with the media
        port idle the engine changes none of them */
@@ -880,6 +888,7 @@ extern void     nv4_pvideo_write(nv4_t *nv4, uint32_t addr, uint32_t val);
 extern uint32_t nv4_pvideo_pending(nv4_t *nv4);
 extern void     nv4_pvideo_vblank(nv4_t *nv4);
 extern void     nv4_pvideo_draw(svga_t *svga, int displine);
+extern void     nv4_pvideo_dump(nv4_t *nv4);
 extern void     nv4_pme_reset(nv4_t *nv4);
 extern uint32_t nv4_pme_read(nv4_t *nv4, uint32_t addr);
 extern void     nv4_pme_write(nv4_t *nv4, uint32_t addr, uint32_t val);

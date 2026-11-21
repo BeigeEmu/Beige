@@ -223,6 +223,8 @@ nv4_reg_read32(nv4_t *nv4, uint32_t addr)
         return nv4_pfifo_read(nv4, addr);
     if (addr >= NV4_PRMIO_START && addr <= NV4_PRMIO_END)
         return nv4_prmio_read(nv4, addr);
+    if (addr >= NV10_PVIDEO_START && addr <= NV10_PVIDEO_END && nv4->chip == NV4_CHIP_NV10)
+        return nv4_pvideo_read(nv4, addr);
     if (addr >= NV4_PTIMER_START && addr <= NV4_PTIMER_END)
         return nv4_ptimer_read(nv4, addr);
     if (addr >= NV4_PFB_START && addr <= NV4_PFB_END)
@@ -259,6 +261,8 @@ nv4_reg_write32(nv4_t *nv4, uint32_t addr, uint32_t val)
         nv4_pfifo_write(nv4, addr, val);
     else if (addr >= NV4_PRMIO_START && addr <= NV4_PRMIO_END)
         nv4_prmio_write(nv4, addr, val);
+    else if (addr >= NV10_PVIDEO_START && addr <= NV10_PVIDEO_END && nv4->chip == NV4_CHIP_NV10)
+        nv4_pvideo_write(nv4, addr, val);
     else if (addr >= NV4_PTIMER_START && addr <= NV4_PTIMER_END)
         nv4_ptimer_write(nv4, addr, val);
     else if (addr >= NV4_PFB_START && addr <= NV4_PFB_END)
@@ -919,6 +923,12 @@ nv4_debug_hook(const char *args)
         pclog("nv4: counting %u register reads\n", nv4->dbg_reads_left);
         return;
     }
+    if (args && !strncmp(args, "pvlog", 5)) {
+        /* pvlog N: log the next N writes to the GeForce 256's overlay */
+        nv4->pvideo_nv10_log = strtoul(args + 5, NULL, 0);
+        pclog("nv4: logging %d overlay writes\n", nv4->pvideo_nv10_log);
+        return;
+    }
     if (args && !strncmp(args, "regs", 4)) {
         /* regs N [r]: log the next N register writes (MMIO and VGA ports);
            r: and MMIO register reads, but PTIMER's */
@@ -994,11 +1004,7 @@ nv4_debug_hook(const char *args)
             pclog("nv4: user ch %d: %u reads, %u writes, last %04x = %08x%s\n", i, nv4->dbg_user[i].reads,
                   nv4->dbg_user[i].writes, nv4->dbg_user[i].last_off, nv4->dbg_user[i].last_val,
                   (nv4->pfifo.mode & (1u << i)) ? " (DMA)" : "");
-    pclog("nv4: pvideo overlay %08x point %08x size %08x scale %08x start %06x/%06x pitch %x/%x key %08x shown %u intr %x/%x\n",
-          nv4->pvideo_regs[0x244 >> 2], nv4->pvideo_regs[0x230 >> 2], nv4->pvideo_regs[0x234 >> 2],
-          nv4->pvideo_regs[0x200 >> 2], nv4->pvideo_regs[0x20c >> 2], nv4->pvideo_regs[0x210 >> 2],
-          nv4->pvideo_regs[0x214 >> 2], nv4->pvideo_regs[0x218 >> 2], nv4->pvideo_regs[0x240 >> 2],
-          nv4->pvideo_shown, nv4->pvideo_intr, nv4->pvideo_intr_en);
+    nv4_pvideo_dump(nv4);
     pclog("nv4: dma to system memory: %u writes, %u through not-present PTEs (last inst %04x offset %08x pte %08x)\n",
           nv4->dbg_sysw_n, nv4->dbg_dma_np, nv4->dbg_np_inst, nv4->dbg_np_offset, nv4->dbg_np_pte);
     for (uint32_t i = 0; (i < 8) && (i < nv4->dbg_sysw_n); i++) {
