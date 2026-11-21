@@ -433,6 +433,21 @@ typedef struct nv4_d3d_s {
 
 struct nv4_3d_batch_s;
 
+/* NV10 Celsius (class 56h), per channel: the methods as written (by
+   method / 4), and the primitive being assembled. */
+#define NV10_CEL_REGS 0x800
+typedef struct nv10_cel_s {
+    uint32_t      r[NV10_CEL_REGS];
+    int           prim;      /* nv10_begin_end, 0: none */
+    int           nv;        /* vertices so far in the primitive */
+    uint32_t      w[32];     /* an inline vertex's words being gathered */
+    int           nw;
+    nv4_d3d_vtx_t first;     /* fans and polygons pivot on it */
+    nv4_d3d_vtx_t hist[4];   /* the last vertices, by index mod 4 */
+    nv4_d3d_vtx_t cur;       /* immediate-mode attributes so far */
+    int           state;     /* its draw state in the batch, -1: none */
+} nv10_cel_t;
+
 /* ------------------------------------------------------------------ */
 /* Board options.                                                      */
 /* ------------------------------------------------------------------ */
@@ -572,6 +587,8 @@ typedef struct nv4_s {
     uint32_t      pgraph_nv10[0x2000 / 4]; /* NV10 registers the TNT has not (by NV10 address) */
     nv4_gr_chan_t gr_chan[NV4_CHANNELS];
     nv4_d3d_t     d3d[NV4_CHANNELS];
+    nv10_cel_t   *cel;            /* NV10: NV4_CHANNELS of them */
+    const nv10_cel_t *cel_cur;    /* the channel's Celsius state a triangle is drawn with */
     struct nv4_3d_batch_s *batch3d; /* triangles set up, not yet drawn */
     int           render_threads;     /* 3D span shading threads, 1 = inline */
     int           gpu_raster;         /* 3D span shading on the host GPU */
@@ -681,6 +698,10 @@ extern void     nv4_pextdev_write(nv4_t *nv4, uint32_t addr, uint32_t val);
 
 extern uint32_t nv4_straps(const nv4_t *nv4);
 extern uint32_t nv4_straps_cur(const nv4_t *nv4);
+extern int      nv10_celsius_method(nv4_t *nv4, int chid, uint32_t mthd, uint32_t data);
+extern void     nv10_celsius_reset(nv4_t *nv4);
+extern void     nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0,
+                                    const nv4_d3d_vtx_t *v1, const nv4_d3d_vtx_t *v2);
 
 /* Channels: 16 on the TNT/TNT2, 32 on the NV10 (5-bit channel ids in
    PUSH1, RAMHT, CTX_USER and the trapped address). */

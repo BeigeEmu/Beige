@@ -254,6 +254,7 @@ nv4_pgraph_state_only(int cls)
         case 0x5b:
         case 0x54: /* the 3D classes: their own batch */
         case 0x55:
+        case 0x56: /* NV10 Celsius */
             return 1;
         default:
             return 0;
@@ -368,7 +369,9 @@ nv4_pgraph_method(nv4_t *nv4, int chid, int subc, uint32_t mthd, uint32_t data)
         nv4_3d_sync(nv4, cls);
     r = nv4_pgraph_common_method(nv4, mthd, data);
     if (r < 0) {
-        if ((cls == 0x54) || (cls == 0x55))
+        if ((cls == 0x56) && (nv4->chip == NV4_CHIP_NV10))
+            r = nv10_celsius_method(nv4, chid, mthd, data);
+        else if ((cls == 0x54) || (cls == 0x55))
             r = nv4_pgraph_3d_method(nv4, chid, cls, mthd, data);
         else
             r = nv4_pgraph_2d_method(nv4, &nv4->gr_chan[chid], cls, mthd, data);
@@ -402,6 +405,7 @@ nv4_pgraph_reset(nv4_t *nv4)
         nv4_pgraph_2d_reset_chan(&nv4->gr_chan[i]);
     }
     nv4_3d_reset(nv4);
+    nv10_celsius_reset(nv4);
     /* 2D pixels still waiting to join the batch go with it */
     nv4->run2d.n = 0;
     /* no channel until the driver loads one */

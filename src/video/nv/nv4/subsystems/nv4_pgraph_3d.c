@@ -465,6 +465,266 @@ nv4_3d_find_state(nv4_t *nv4, const nv4_3d_batch_t *b, const nv4_3d_state_t *s)
     return -1;
 }
 
+/* ------------------------------------------------------------------ */
+/* NV10 Celsius draw state.                                            */
+/* ------------------------------------------------------------------ */
+#define CR(m) (c->r[(m) >> 2])
+
+/* GL comparison (200h + n) to the TNT's D3D codes (n + 1) */
+static int
+nv10_cmp(uint32_t v)
+{
+    return ((v & 0xfff8) == 0x200) ? (int) (v & 7) + 1 : 8;
+}
+
+/* GL blend factor to the TNT's D3D codes; the constant colour factors
+   are taken as ONE (not emulated yet) */
+static int
+nv10_blend(uint32_t v)
+{
+    switch (v) {
+        case 0x0000: return 1;
+        case 0x0001: return 2;
+        case 0x0300: return 3;
+        case 0x0301: return 4;
+        case 0x0302: return 5;
+        case 0x0303: return 6;
+        case 0x0304: return 7;
+        case 0x0305: return 8;
+        case 0x0306: return 9;
+        case 0x0307: return 10;
+        case 0x0308: return 11;
+        default:     return 2;
+    }
+}
+
+/* GL stencil op to the TNT's D3D codes */
+static int
+nv10_sop(uint32_t v)
+{
+    switch (v) {
+        case 0x0000: return 2; /* ZERO */
+        case 0x1e01: return 3; /* REPLACE */
+        case 0x1e02: return 4; /* INCR (saturate) */
+        case 0x1e03: return 5; /* DECR (saturate) */
+        case 0x150a: return 6; /* INVERT */
+        case 0x8507: return 7; /* INCR_WRAP */
+        case 0x8508: return 8; /* DECR_WRAP */
+        default:     return 1; /* KEEP */
+    }
+}
+
+/* A texture unit: swizzled formats only for now (the TNT's sampler);
+   the RECT (linear) and DXT formats are left off. */
+static void
+nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
+{
+    /* L8 I8 A1R5G5B5 X1R5G5B5 A4R4G4B4 R5G6B5 A8R8G8B8 X8R8G8B8; 3 is not in
+       rnndb's list, but NVIDIA's driver gives it 16-bit RGB textures */
+    static const int fmts[8] = { 1, 1, 2, 3, 4, 5, 6, 7 };
+    static const int bpps[8] = { 0, 1, 2, 2, 2, 2, 4, 4 };
+    uint32_t         en      = CR(0x228 + n * 4);
+    uint32_t         tf      = CR(0x220 + n * 4);
+    uint32_t         filt    = CR(0x248 + n * 4);
+    int              f10     = (tf >> 7) & 0x1f;
+    uint32_t         lo      = 0;
+
+    (void) nv4;
+    memset(t, 0, sizeof(*t));
+    if (!(en & (1u << 30)) || (f10 > 7) || !fmts[f10])
+        return;
+    t->fmt    = fmts[f10];
+    t->bpp    = bpps[t->fmt];
+    t->dma    = ((tf & 2) ? CR(0x188) : CR(0x184)) & 0xffff;
+    t->offset = CR(0x218 + n * 4);
+    t->wlog   = (tf >> 16) & 0xf;
+    t->hlog   = (tf >> 20) & 0xf;
+    if (t->wlog > 11)
+        t->wlog = 11;
+    if (t->hlog > 11)
+        t->hlog = 11;
+    t->levels = (tf & 0x8000) ? ((t->wlog > t->hlog) ? t->wlog : t->hlog) + 1 : 1;
+    for (int l = 0; l < t->levels; l++) {
+        int wl = t->wlog - l;
+        int hl = t->hlog - l;
+
+        t->level_off[l] = lo;
+        lo += (uint32_t) t->bpp << (((wl > 0) ? wl : 0) + ((hl > 0) ? hl : 0));
+    }
+    t->size   = lo;
+    t->wrap_u = (tf >> 24) & 0xf;
+    t->wrap_v = (tf >> 28) & 0xf;
+    if ((t->wrap_u < 1) || (t->wrap_u > 4))
+        t->wrap_u = 3;
+    if ((t->wrap_v < 1) || (t->wrap_v > 4))
+        t->wrap_v = 3;
+    t->center = 1;
+    t->min    = (filt >> 24) & 7;
+    t->mag    = (filt >> 28) & 7;
+    t->on     = t->dma != 0;
+}
+
+static int nv4_3d_find_state(nv4_t *nv4, const nv4_3d_batch_t *b, const nv4_3d_state_t *s);
+static int nv4_3d_place_state(nv4_t *nv4, nv4_3d_batch_t *b, nv4_3d_state_t *s);
+
+/* The draw state for a Celsius primitive, from its methods: the render
+   target (DMA_COLOR/ZETA, offsets, RT_PITCH/FORMAT, RT_HORIZ/VERT and the
+   first viewport clip window, in the window space biased by 2048), the
+   two texture units, the register combiners and the fragment state. */
+static int
+nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
+{
+    nv4_3d_state_t st;
+    nv4_3d_state_t *s = &st;
+    uint32_t        fmt = CR(0x208);
+    uint32_t        pitch = CR(0x20c);
+    uint32_t        dma, base;
+    int             tgt;
+    int32_t         vx0, vx1, vy0, vy1;
+
+    if (!c)
+        return -1;
+    memset(s, 0, sizeof(*s));
+    s->dx6     = 1;
+    s->celsius = 1;
+    switch (fmt & 0xf) {
+        case 3:
+            s->col_fmt = 5; /* R5G6B5 */
+            break;
+        case 5:
+            s->col_fmt = 0xb; /* X8R8G8B8 */
+            break;
+        case 8:
+            s->col_fmt = 0xc; /* A8R8G8B8 */
+            break;
+        default:
+            b->st_nosurf++;
+            return -1;
+    }
+    s->bpp = bpp_of(s->col_fmt);
+    s->swz = ((fmt >> 8) & 0xf) == 2;
+    if (s->swz) {
+        s->swz_wl = (fmt >> 16) & 0xf;
+        s->swz_hl = (fmt >> 24) & 0xf;
+    }
+    dma = CR(0x194) & 0xffff;
+    if (!dma || (nv4_dma_translate(nv4, dma, CR(0x210), 1, &base, &tgt) != NV4_DMA_OK) || tgt) {
+        b->st_nosurf++;
+        return -1;
+    }
+    s->col_base  = base;
+    s->col_pitch = pitch & 0xffff;
+    s->col_lim   = base + (nv4_dma_limit(nv4, dma) - CR(0x210));
+    dma          = CR(0x198) & 0xffff;
+    if (dma && (nv4_dma_translate(nv4, dma, CR(0x214), 1, &base, &tgt) == NV4_DMA_OK) && !tgt) {
+        s->z_base  = base;
+        s->z_pitch = pitch >> 16;
+        s->z_lim   = base + (nv4_dma_limit(nv4, dma) - CR(0x214));
+        s->z_on    = s->z_pitch || s->swz;
+    }
+
+    /* the render target's rectangle and the first clip window */
+    s->cx0 = CR(0x200) & 0xffff;
+    s->cx1 = s->cx0 + (int32_t) (CR(0x200) >> 16);
+    s->cy0 = CR(0x204) & 0xffff;
+    s->cy1 = s->cy0 + (int32_t) (CR(0x204) >> 16);
+    vx0    = (int32_t) (CR(0x2c0) & 0xfff) - 2048;
+    vx1    = (int32_t) ((CR(0x2c0) >> 16) & 0xfff) - 2048 + 1;
+    vy0    = (int32_t) (CR(0x2e0) & 0xfff) - 2048;
+    vy1    = (int32_t) ((CR(0x2e0) >> 16) & 0xfff) - 2048 + 1;
+    if (CR(0x2c0) || CR(0x2e0)) {
+        if (vx0 > s->cx0)
+            s->cx0 = vx0;
+        if (vx1 < s->cx1)
+            s->cx1 = vx1;
+        if (vy0 > s->cy0)
+            s->cy0 = vy0;
+        if (vy1 < s->cy1)
+            s->cy1 = vy1;
+    }
+    if (s->cx0 < 0)
+        s->cx0 = 0;
+    if (s->cy0 < 0)
+        s->cy0 = 0;
+    if (s->swz) {
+        if (s->cx1 > (1 << s->swz_wl))
+            s->cx1 = 1 << s->swz_wl;
+        if (s->cy1 > (1 << s->swz_hl))
+            s->cy1 = 1 << s->swz_hl;
+    } else if (s->col_pitch && (s->cx1 > (int32_t) (s->col_pitch / s->bpp)))
+        s->cx1 = s->col_pitch / s->bpp;
+    if (s->cx1 > 4096)
+        s->cx1 = 4096;
+    if (s->cy1 > 4096)
+        s->cy1 = 4096;
+    s->origin = 0.0f; /* D3D pixel centres: the driver's window offset is 2048 - 0.5 */
+
+    nv10_cel_tex(nv4, c, 0, &s->tex[0]);
+    nv10_cel_tex(nv4, c, 1, &s->tex[1]);
+
+    for (int i = 0; i < 2; i++) {
+        s->rc_in_a[i]  = CR(0x260 + i * 4);
+        s->rc_in_c[i]  = CR(0x268 + i * 4);
+        s->rc_k[i]     = CR(0x270 + i * 4);
+        s->rc_out_a[i] = CR(0x278 + i * 4);
+        s->rc_out_c[i] = CR(0x280 + i * 4);
+    }
+    s->rc_f0 = CR(0x288);
+    s->rc_f1 = CR(0x28c);
+    /* RC_OUT_RGB(1) 29:28: how many general combiners run (envytools'
+       hardware tests take 1 and 2 as the valid values) */
+    s->rc_stages = (s->rc_out_c[1] >> 28) & 3;
+    if ((s->rc_stages < 1) || (s->rc_stages > 2))
+        s->rc_stages = 2;
+    /* FOG_COLOR is A8B8G8R8 */
+    s->fog_color = (CR(0x2a8) & 0xff00ff00) | ((CR(0x2a8) >> 16) & 0xff) | ((CR(0x2a8) & 0xff) << 16);
+
+    s->persp  = 1;
+    s->flat   = CR(0x37c) == 0x1d00;
+    s->ablend = !!CR(0x304);
+    s->sblend = nv10_blend(CR(0x344));
+    s->dblend = nv10_blend(CR(0x348));
+    s->atest  = !!CR(0x300);
+    s->afunc  = nv10_cmp(CR(0x33c));
+    s->aref   = CR(0x340) & 0xff;
+    s->zen    = CR(0x30c) && s->z_on;
+    s->zfunc  = nv10_cmp(CR(0x354));
+    s->zwrite = CR(0x35c) && s->z_on;
+    s->dither = !!CR(0x310);
+    s->wr_b   = !!(CR(0x358) & 0x00000001);
+    s->wr_g   = !!(CR(0x358) & 0x00000100);
+    s->wr_r   = !!(CR(0x358) & 0x00010000);
+    s->wr_a   = !!(CR(0x358) & 0x01000000);
+    if (CR(0x308)) {
+        /* CULL_FACE (404h front, 405h back) and FRONT_FACE (900h CW,
+           901h CCW); a positive area runs clockwise on screen */
+        int front_cw = CR(0x3a0) != 0x901;
+        int face     = CR(0x39c);
+
+        if (face == 0x405)
+            s->cull = front_cw ? 3 : 2;
+        else if (face == 0x404)
+            s->cull = front_cw ? 2 : 3;
+    }
+    s->sten      = CR(0x32c) && s->z_on && (s->bpp == 4);
+    s->sfunc     = nv10_cmp(CR(0x364));
+    s->sref      = CR(0x368) & 0xff;
+    s->smask_r   = CR(0x36c) & 0xff;
+    s->smask_w   = CR(0x360) & 0xff;
+    s->swrite    = s->sten;
+    s->sop_fail  = nv10_sop(CR(0x370));
+    s->sop_zfail = nv10_sop(CR(0x374));
+    s->sop_zpass = nv10_sop(CR(0x378));
+
+    if (!s->zwrite && !s->sten && (!s->zen || s->zfunc == 0 || s->zfunc >= 8)) {
+        s->z_on = 0;
+        s->zen  = 0;
+    }
+    int si = nv4_3d_find_state(nv4, b, s);
+    return si >= 0 ? si : nv4_3d_place_state(nv4, b, s);
+}
+#undef CR
+
 static int
 nv4_3d_make_state(nv4_t *nv4, nv4_3d_batch_t *b, int cls, const nv4_d3d_t *d)
 {
@@ -475,6 +735,8 @@ nv4_3d_make_state(nv4_t *nv4, nv4_3d_batch_t *b, int cls, const nv4_d3d_t *d)
     int             zfmt;
     nv4_3d_state_t  st;
 
+    if (cls == 0x56)
+        return nv10_cel_make_state(nv4, b, nv4->cel_cur);
     s = &st;
     memset(s, 0, sizeof(*s));
 
@@ -1169,6 +1431,200 @@ nv4_lod(const nv4_3d_tri_t *t, int au, int av, float q, float uq, float vq, int 
     return (r > 0.0f) ? 0.5f * nv4_log2_bits(r) : -16.0f;
 }
 
+/* NV10 register combiners (NVIDIA's NV_register_combiners): registers
+   hold signed values in [-1, 1]. Variables: 0 zero, 1/2 constant colours,
+   3 fog (fog colour, fog factor in alpha), 4 primary, 5 secondary, 8/9
+   textures, 12/13 spare0/1 (spare0's alpha starts as texture 0's); the
+   final combiner also reads 14 (spare0 + secondary) and 15 (E times F). */
+typedef struct {
+    float r, g, b, a;
+} rcv_t;
+
+static float
+nv10_rc_map(float x, int m)
+{
+    float p = (x < 0.0f) ? 0.0f : x;
+
+    switch (m & 7) {
+        case 0: /* UNSIGNED_IDENTITY */
+            return p;
+        case 1: /* UNSIGNED_INVERT */
+            return 1.0f - ((p > 1.0f) ? 1.0f : p);
+        case 2: /* EXPAND_NORMAL */
+            return 2.0f * p - 1.0f;
+        case 3: /* EXPAND_NEGATE */
+            return -2.0f * p + 1.0f;
+        case 4: /* HALF_BIAS_NORMAL */
+            return p - 0.5f;
+        case 5: /* HALF_BIAS_NEGATE */
+            return -p + 0.5f;
+        case 6: /* SIGNED_IDENTITY */
+            return x;
+        default: /* SIGNED_NEGATE */
+            return -x;
+    }
+}
+
+static float
+nv10_rc_clamp(float x)
+{
+    return (x < -1.0f) ? -1.0f : ((x > 1.0f) ? 1.0f : x);
+}
+
+static rcv_t
+rcv(rgba_t c)
+{
+    return (rcv_t) { c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f };
+}
+
+/* One input: an 8-bit field of the RC_IN words, variable 3:0, usage 4
+   (RGB: replicate alpha; alpha: blue or alpha), mapping 7:5 */
+static rcv_t
+nv10_rc_in(const rcv_t *reg, uint32_t f, int alpha_portion)
+{
+    rcv_t v = reg[f & 0xf];
+    rcv_t o;
+
+    if (alpha_portion) {
+        float x = (f & 0x10) ? v.a : v.b;
+
+        o.a = nv10_rc_map(x, f >> 5);
+        o.r = o.g = o.b = o.a;
+    } else if (f & 0x10) {
+        o.r = o.g = o.b = nv10_rc_map(v.a, f >> 5);
+        o.a = 0.0f;
+    } else {
+        o.r = nv10_rc_map(v.r, f >> 5);
+        o.g = nv10_rc_map(v.g, f >> 5);
+        o.b = nv10_rc_map(v.b, f >> 5);
+        o.a = 0.0f;
+    }
+    return o;
+}
+
+static float
+nv10_rc_scale(float x, uint32_t out)
+{
+    static const float k[4] = { 1.0f, 2.0f, 4.0f, 0.5f };
+
+    if (out & (1u << 15))
+        x -= 0.5f;
+    return nv10_rc_clamp(x * k[(out >> 16) & 3]);
+}
+
+static rgba_t
+nv10_rc_shade(const nv4_3d_state_t *s, rgba_t prim, rgba_t sec, rgba_t t0, rgba_t t1, int fogf)
+{
+    rcv_t  reg[16];
+    rgba_t out;
+
+    memset(reg, 0, sizeof(reg));
+    reg[1]   = rcv(rgba(s->rc_k[0]));
+    reg[2]   = rcv(rgba(s->rc_k[1]));
+    reg[3]   = rcv(rgba(s->fog_color));
+    reg[3].a = fogf / 255.0f;
+    reg[4]   = rcv(prim);
+    reg[5]   = rcv(sec);
+    reg[8]   = rcv(t0);
+    reg[9]   = rcv(t1);
+    reg[12].a = reg[8].a;
+
+    for (int st = 0; st < s->rc_stages; st++) {
+        uint32_t ic = s->rc_in_c[st], ia = s->rc_in_a[st];
+        uint32_t oc = s->rc_out_c[st], oa = s->rc_out_a[st];
+        rcv_t    A = nv10_rc_in(reg, ic >> 24, 0), B = nv10_rc_in(reg, ic >> 16, 0);
+        rcv_t    C = nv10_rc_in(reg, ic >> 8, 0), D = nv10_rc_in(reg, ic, 0);
+        float    Aa = nv10_rc_in(reg, ia >> 24, 1).a, Ba = nv10_rc_in(reg, ia >> 16, 1).a;
+        float    Ca = nv10_rc_in(reg, ia >> 8, 1).a, Da = nv10_rc_in(reg, ia, 1).a;
+        int      mux = reg[12].a >= 0.5f;
+        rcv_t    ab, cd, sum;
+        float    aba, cda, suma;
+
+        /* RGB portion: products or dot products */
+        if (oc & (1u << 13))
+            ab.r = ab.g = ab.b = A.r * B.r + A.g * B.g + A.b * B.b;
+        else {
+            ab.r = A.r * B.r;
+            ab.g = A.g * B.g;
+            ab.b = A.b * B.b;
+        }
+        if (oc & (1u << 12))
+            cd.r = cd.g = cd.b = C.r * D.r + C.g * D.g + C.b * D.b;
+        else {
+            cd.r = C.r * D.r;
+            cd.g = C.g * D.g;
+            cd.b = C.b * D.b;
+        }
+        if (oc & (1u << 14))
+            sum = mux ? cd : ab;
+        else {
+            sum.r = ab.r + cd.r;
+            sum.g = ab.g + cd.g;
+            sum.b = ab.b + cd.b;
+        }
+        aba  = Aa * Ba;
+        cda  = Ca * Da;
+        suma = (oa & (1u << 14)) ? (mux ? cda : aba) : aba + cda;
+
+        /* every output is computed before any is written */
+        {
+            int   o_ab = (oc >> 4) & 0xf, o_cd = oc & 0xf, o_sum = (oc >> 8) & 0xf;
+            int   a_ab = (oa >> 4) & 0xf, a_cd = oa & 0xf, a_sum = (oa >> 8) & 0xf;
+            rcv_t w_ab = { nv10_rc_scale(ab.r, oc), nv10_rc_scale(ab.g, oc), nv10_rc_scale(ab.b, oc), 0 };
+            rcv_t w_cd = { nv10_rc_scale(cd.r, oc), nv10_rc_scale(cd.g, oc), nv10_rc_scale(cd.b, oc), 0 };
+            rcv_t w_s  = { nv10_rc_scale(sum.r, oc), nv10_rc_scale(sum.g, oc), nv10_rc_scale(sum.b, oc), 0 };
+            float x_ab = nv10_rc_scale(aba, oa), x_cd = nv10_rc_scale(cda, oa), x_s = nv10_rc_scale(suma, oa);
+
+            if (o_ab) {
+                reg[o_ab].r = w_ab.r; reg[o_ab].g = w_ab.g; reg[o_ab].b = w_ab.b;
+            }
+            if (o_cd) {
+                reg[o_cd].r = w_cd.r; reg[o_cd].g = w_cd.g; reg[o_cd].b = w_cd.b;
+            }
+            if (o_sum) {
+                reg[o_sum].r = w_s.r; reg[o_sum].g = w_s.g; reg[o_sum].b = w_s.b;
+            }
+            if (a_ab)
+                reg[a_ab].a = x_ab;
+            if (a_cd)
+                reg[a_cd].a = x_cd;
+            if (a_sum)
+                reg[a_sum].a = x_s;
+        }
+    }
+
+    /* final combiner: A*B + (1-A)*C + D in RGB, G in alpha; its inputs
+       are unsigned (identity or invert) */
+    {
+        rcv_t E = nv10_rc_in(reg, s->rc_f1 >> 24, 0);
+        rcv_t F = nv10_rc_in(reg, s->rc_f1 >> 16, 0);
+        rcv_t A, B, C, D;
+        float G;
+
+        reg[15].r = E.r * F.r;
+        reg[15].g = E.g * F.g;
+        reg[15].b = E.b * F.b;
+        reg[14].r = reg[12].r + reg[5].r;
+        reg[14].g = reg[12].g + reg[5].g;
+        reg[14].b = reg[12].b + reg[5].b;
+        if (s->rc_f1 & 0x80) {
+            reg[14].r = (reg[14].r > 1.0f) ? 1.0f : reg[14].r;
+            reg[14].g = (reg[14].g > 1.0f) ? 1.0f : reg[14].g;
+            reg[14].b = (reg[14].b > 1.0f) ? 1.0f : reg[14].b;
+        }
+        A = nv10_rc_in(reg, (s->rc_f0 >> 24) & 0xff, 0);
+        B = nv10_rc_in(reg, (s->rc_f0 >> 16) & 0xff, 0);
+        C = nv10_rc_in(reg, (s->rc_f0 >> 8) & 0xff, 0);
+        D = nv10_rc_in(reg, s->rc_f0 & 0xff, 0);
+        G = nv10_rc_in(reg, (s->rc_f1 >> 8) & 0xff, 1).a;
+        out.r = clamp255(nv4_f2i((A.r * B.r + (1.0f - A.r) * C.r + D.r) * 255.0f));
+        out.g = clamp255(nv4_f2i((A.g * B.g + (1.0f - A.g) * C.g + D.g) * 255.0f));
+        out.b = clamp255(nv4_f2i((A.b * B.b + (1.0f - A.b) * C.b + D.b) * 255.0f));
+        out.a = clamp255(nv4_f2i(G * 255.0f));
+    }
+    return out;
+}
+
 static void
 nv4_3d_span(nv4_t *nv4, const nv4_3d_state_t *states, const nv4_3d_tri_t *tris, const nv4_3d_span_t *sp)
 {
@@ -1277,7 +1733,9 @@ nv4_3d_span(nv4_t *nv4, const nv4_3d_state_t *states, const nv4_3d_tri_t *tris, 
         if (killed)
             continue;
 
-        if (s->dx6) {
+        if (s->celsius)
+            out = nv10_rc_shade(s, d, spec, src[5], src[6], spec.a);
+        else if (s->dx6) {
             int    co[3], ao[3];
             rgba_t input = d;
 
@@ -1517,8 +1975,14 @@ nv4_3d_shade_serial(nv4_t *nv4, nv4_3d_batch_t *b)
 static int
 nv4_3d_shade_parallel(nv4_t *nv4, nv4_3d_batch_t *b)
 {
+    int cel = 0;
+
+    /* the GPU kernel has no register combiners: Celsius batches are
+       shaded on the CPU */
+    for (int i = 0; i < b->nstates; i++)
+        cel |= b->states[i].celsius;
     if (b->gpu) {
-        if (nv4_gpu_shade(b->gpu, nv4, b))
+        if (!cel && nv4_gpu_shade(b->gpu, nv4, b))
             return 1;
         /* the CPU draws it: the GPU's batches in flight first */
         nv4_gpu_wait(b->gpu, nv4);
@@ -1854,8 +2318,57 @@ nv4_3d_flush(nv4_t *nv4)
     b->tex_lo   = 0xffffffff;
     b->tex_hi   = 0;
     b->bus_tex  = 0;
-    for (int c = 0; c < NV4_CHANNELS; c++)
+    for (int c = 0; c < NV4_CHANNELS; c++) {
         nv4->d3d[c].state = -1;
+        if (nv4->cel)
+            nv4->cel[c].state = -1;
+    }
+}
+
+static void nv4_3d_triangle(nv4_t *nv4, int chid, int cls, int i0, int i1, int i2);
+
+/* A Celsius triangle: three vertices in the TNT's TL form, drawn with
+   the channel's Celsius draw state through the DX6 triangle setup. The
+   DX5/DX6 classes' own vertices and state index are kept aside. */
+void
+nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0, const nv4_d3d_vtx_t *v1,
+                    const nv4_d3d_vtx_t *v2)
+{
+    nv4_d3d_t     *d = &nv4->d3d[chid];
+    nv4_d3d_vtx_t  keep[3];
+    int            saved   = d->state;
+    uint64_t       flushes = nv4->batch3d ? nv4->batch3d->st_flushes : 0;
+
+    memcpy(keep, d->vtx, sizeof(keep));
+    d->vtx[0]    = *v0;
+    d->vtx[1]    = *v1;
+    d->vtx[2]    = *v2;
+    d->state     = c->state;
+    nv4->cel_cur = c;
+    nv4_3d_triangle(nv4, chid, 0x56, 0, 1, 2);
+    c->state = d->state;
+    {
+        static int dbg = -1;
+
+        if (dbg < 0)
+            dbg = getenv("NV10_CEL_DEBUG") ? atoi(getenv("NV10_CEL_DEBUG")) : 0;
+        if ((dbg > 0) && nv4->batch3d && (c->state >= 0)) {
+            const nv4_3d_state_t *s = &nv4->batch3d->states[c->state];
+
+            dbg--;
+            pclog("nv10 cel: tri (%.1f,%.1f %.3f %.3f c%08x s%08x t%.3f,%.3f) (%.1f,%.1f) (%.1f,%.1f)\n", v0->sx, v0->sy,
+                  v0->sz, v0->rhw, v0->color, v0->specular, v0->tu[0], v0->tv[0], v1->sx, v1->sy, v2->sx, v2->sy);
+            pclog("nv10 cel:   state col %08x pitch %u fmt %x clip %d,%d-%d,%d z %d/%d/%d tex0 %d fmt %d dma %04x off %08x "
+                  "%dx%d rc %d in %08x/%08x out %08x/%08x f %08x/%08x cull %d blend %d %d/%d\n",
+                  s->col_base, s->col_pitch, s->col_fmt, s->cx0, s->cy0, s->cx1, s->cy1, s->z_on, s->zen, s->zwrite,
+                  s->tex[0].on, s->tex[0].fmt, s->tex[0].dma, s->tex[0].offset, 1 << s->tex[0].wlog, 1 << s->tex[0].hlog,
+                  s->rc_stages, s->rc_in_c[0], s->rc_in_a[0], s->rc_out_c[0], s->rc_out_a[0], s->rc_f0, s->rc_f1, s->cull,
+                  s->ablend, s->sblend, s->dblend);
+        }
+    }
+    /* a flush on the way dropped every state index */
+    d->state = (nv4->batch3d && (nv4->batch3d->st_flushes != flushes)) ? -1 : saved;
+    memcpy(d->vtx, keep, sizeof(keep));
 }
 
 /* Draw the batch and, when the GPU has one in flight, wait for its
