@@ -1674,8 +1674,29 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   every one draws only type 0 (triangles): no driver, D3D or GL program was seen using line, span or aaedge.
   DOS: VBE 2.0 reports 8 MB, VIDSPEED sets and writes every VESA mode up to 1280x1024x16. The AGP card
   (rig `w98-v2200-agp`, bus 1 behind the MVP3's bridge) is found and installed by Windows and runs Direct3D
-  as the PCI card does. Video input (the Thriller 3D's VPX3225D decoder on I2C, the V2200's Vin port) is not
-  emulated.
+  as the PCI card does.
+  Video input (2026-11-21, later; `F:\Claude\Beige\Reports\Verite V2200 video input 2026-11-21.md`): the V2200
+  cards' option "Video capture decoder" = ITT VPX 3225D (`video_decoder` 1, with the `vid_vinput.c` options
+  `vin_source`/`vin_standard`/`vin_file`) puts `src/video/vid_vpx3225.c` (Micronas VPX 3225D, data sheet
+  6251-432-2PD, `Info\Specs\Need Sorting\vpx322xd.pdf`) on the DDC lines at 86h, as on the Hercules Thriller 3D,
+  whose capture driver (I2CREND.DLL) bit-bangs CRTCCtl (I/O base + 84h) bits 7:5. The VPX: chip ID ECh/7230h,
+  FPSTA never busy, FPRD/FPWR/FPDAT 16-bit high byte first with auto-increment, sdt/insel bit 11 and the
+  control word's and vbicontrol's latch bits (the driver polls FP 138h bit 11) clear themselves, windows 1/2
+  latched by 140h bits 5/6, asr/nlpf/vcnt from the source; it cuts and scales vid_vinput.c's picture per
+  window (vbeg, vlinein/out line dropping, npix scaling, hbeg/hlen crop, contrast, brightness -- default taken as
+  no offset, the data sheet's 0 would be -127 --, peaking bit 8 chroma swap) and sends it chroma first (8-bit
+  double clock, fig. 2-24; the shuffler, 150h bit 2, swaps), Cb first. The V2200 side (`verite_vin_field()`):
+  a field timer at the source's rate copies each line to VInEvenBase/VInOddBase + scan line x VInStride, the
+  scan line counted from the end of VREF (field line - 10 for 525 lines, - 7 for 625; the line address moves
+  on blank lines too), scissored to VInStride and VInMaxVert, bytes placed by VInOrder at the chip's byte
+  addresses (vram index ^ 3, as the core's mem_write8()), VInNoOdd; then Intr bit 8/9 and riscintr 2/3 (bit 14
+  odd-last, `verite_core_vin_field()`). Not modelled: VBI capture, the store queue, WriteIntr0/1. Verified:
+  Win98 SE, Hercules Thriller 3D capture driver 1.52 (`Driver ISOs\Hercules Thriller 3D video capture 1.52
+  Win9x (VPX3225D).iso`, Add New Hardware > Sound, video and game controllers > Have Disk): its VPXTV demo
+  shows the NTSC colour bars live and in the right colours, windowed and full screen ("3D"); its default
+  standard is PAL (with an NTSC source the lower lines then stay empty: set VideoIn > TV Standard > NTSC).
+  `BEIGE_VPX3225_LOG=1` logs the I2C and FP traffic. A hand-written cfg section for a "Vérité" card must
+  carry the name as Beige writes it (UTF-8 read back through the C locale: `VÃ©ritÃ©`, plus ` #1`).
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

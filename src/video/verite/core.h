@@ -25,6 +25,9 @@ void         verite_core_write(verite_core *core, uint8_t reg, uint32_t value, u
 void         verite_core_run(verite_core *core, uint64_t now_ns, uint8_t *vram, size_t size,
                              const verite_board *board, void *opaque);
 void         verite_core_retrace(verite_core *core);
+/* The end of a captured video input field (`odd` or even): Intr's and
+   riscintr's VideoInOddIntr/VideoInEvenIntr. */
+void         verite_core_vin_field(verite_core *core, int odd);
 uint32_t     verite_core_status(verite_core *core);
 uint32_t     verite_core_bank(const verite_core *core);
 uint8_t      verite_core_mode(const verite_core *core);

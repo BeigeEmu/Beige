@@ -30,6 +30,12 @@ AGP bus (the chip is a 66 MHz PCI device with no AGP capability). The BIOS is al
 the Triangle Engine (`tri`) and Fill Engine (E7h-EFh) the V2x00 drivers'
 microcode uses. Windows 9x: the QDI or Rendition reference V2x00 driver.
 
+Video input: on the V2200 cards, "Video capture decoder" set to the ITT VPX
+3225D adds the Hercules Thriller 3D's capture decoder (`../vid_vpx3225.c`) on
+the DDC lines, fed by the "Video input" source (colour bars or a YUYV file),
+and the chip's video input port writes its fields to local memory with their
+interrupts. Windows 9x: the Thriller 3D's capture driver 1.52.
+
 Debugging: debug_cmd `dev trace N` traces the RISC's next N instructions
 (fill and `tri` with their registers), `dev io N` logs the host's next N
 register writes. The log names each `tri` primitive type the first time it

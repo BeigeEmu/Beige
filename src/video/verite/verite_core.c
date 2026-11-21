@@ -68,6 +68,8 @@ int verite_core_do_log = ENABLE_VERITE_CORE_LOG;
 #define INTR_FIFO_ERROR 0x0010
 #define INTR_DMA        0x0040
 #define INTR_IDLE       0x0400
+#define INTR_VIN_EVEN   0x0100
+#define INTR_VIN_ODD    0x0200
 
 /* The bits of Debug. */
 #define DEBUG_SOFT_RESET 0x01
@@ -3859,6 +3861,19 @@ verite_core_retrace(verite_core *core)
     /* The vertical retrace began: Intr's and riscintr's VertIntr. */
     core->intr |= INTR_VERT;
     core->riscintr |= 1;
+}
+
+void
+verite_core_vin_field(verite_core *core, int odd)
+{
+    /* riscintr bit 14 (VInOddIntrLast) says which field came last. */
+    if (odd) {
+        core->intr |= INTR_VIN_ODD;
+        core->riscintr |= 0x4008;
+    } else {
+        core->intr |= INTR_VIN_EVEN;
+        core->riscintr = (core->riscintr & ~0x4000u) | 0x0004;
+    }
 }
 
 uint32_t
