@@ -384,6 +384,8 @@ struct verite_core {
     uint32_t polls;
     /* Opcodes seen that the chip doesn't have, logged once each. */
     bool     undefined_seen[256];
+    /* tri primitive types drawn so far (bit n for type n), logged once each. */
+    uint32_t tri_types_seen;
     /* A V2100 or V2200 rather than a V1000: the board's BIOS is
        the RISC's ROM, and the triangle and fill engines are there. */
     bool     v2x00;
@@ -1878,10 +1880,10 @@ control_write(verite_core *c, uint32_t a, uint32_t value, uint32_t size, board_t
     }
     if (c->v2x00 && ((a & ~7u) == 0xFFE00700u)) {
         /* The V2x00's sub-vendor ID (FFE00700h), for configuration space's
-           2Ch, which the BIOS's RISC code writes at reset; FFE00704h's 66 MHz
-           bit is ignored. The board takes the ID as its register E0h. */
-        if (!(a & 4))
-            board_ext_write(board, 0xE0, value, 4);
+           2Ch, which the BIOS's RISC code writes at reset, and FFE00704h's
+           66 MHz bit (bit 0: configuration space's status says 66 MHz). The
+           board takes them as its registers E0h and E4h. */
+        board_ext_write(board, (a & 4) ? 0xE4 : 0xE0, value, 4);
         return;
     }
     if ((a < BOARD_REGS) || (a >= PE_STATE))
@@ -2675,9 +2677,10 @@ tri_draw(verite_core *c, vram_t *m)
         on[k]    = (ctl & tri_params[k].enable) != 0;
         start[k] = tri_reg(c, tri_params[k].start);
     }
-    if ((type != 0) && (type != 3) && !c->undefined_seen[0xFE]) {
-        c->undefined_seen[0xFE] = true;
-        note(c, "[VERITE] tri of type %d drawn as a triangle (dX %08X)", type, dx);
+    if (!(c->tri_types_seen & (1u << type))) {
+        c->tri_types_seen |= 1u << type;
+        pclog("[VERITE] first tri of type %d%s (dX %08X, DrawCtl %08X)\n", type,
+              ((type != 0) && (type != 3)) ? ", drawn as a triangle" : "", dx, ctl);
     }
     if (type == 3) {
         tri_set(c, on, start);

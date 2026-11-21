@@ -1634,7 +1634,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     report `F:\Claude\Beige\Reports\i815 graphics 2026-11-14.md`.
 - **Rendition Verite V2100 and V2200** (`verite_v2100`: Diamond Stealth II S220, BIOS 1.36,
   `video/verite/v2100_s220_136a.rom`, 4 MB; `verite_v2200`: QDI Vision-1 as a PCI card, BIOS 1.44,
-  `video/verite/v2200_qdi_144.rom`, 8 MB), on the V1000's core (`vid_verite.c`,
+  `video/verite/v2200_qdi_144.rom`, 8 MB; `verite_v2200_agp`: the same board on the AGP bus, `DEVICE_AGP`,
+  `PCI_ADD_AGP` -- the V2200 is a 66 MHz PCI device with no AGP capability, config 34h reserved, so the QDI
+  "AGP" card is that chip in an AGP slot), on the V1000's core (`vid_verite.c`,
   `verite/verite_core.c`).
   `verite_core_set_v2x00()` makes the BIOS image the RISC's ROM, word-swapped (the RISC reads its words
   little-endian): its reset code at FFFFFFF0h stores the sub-vendor ID to FFE00700h (the board's register
@@ -1665,6 +1667,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   RISC (fill and tri with their registers), `dev io N` logs host register writes. Rigs
   `Work-Rigs\verite-v2x00\w98-v2200` and `w98-v2100`; report
   `F:\Claude\Beige\Reports\Verite V2x00 port 2026-11-20.md`.
+  2026-11-21 (`F:\Claude\Beige\Reports\Verite V2x00 tests 2026-11-21.md`): FFE00704h bit 0 (66 MHz) is the
+  board's register E4h and sets config status bit 5 (the QDI BIOS leaves it clear); the log names each `tri`
+  type the first time it is drawn. Forsaken, Incoming, Final Reality (all tests, "Visual appearance 100%") and
+  GLQuake through the driver's VERITEGL.DLL (as its opengl32.dll; the RISC's `tri` draws the world) run right;
+  every one draws only type 0 (triangles): no driver, D3D or GL program was seen using line, span or aaedge.
+  DOS: VBE 2.0 reports 8 MB, VIDSPEED sets and writes every VESA mode up to 1280x1024x16. The AGP card
+  (rig `w98-v2200-agp`, bus 1 behind the MVP3's bridge) is found and installed by Windows and runs Direct3D
+  as the PCI card does. Video input (the Thriller 3D's VPX3225D decoder on I2C, the V2200's Vin port) is not
+  emulated.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
