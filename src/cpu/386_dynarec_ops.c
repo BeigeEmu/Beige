@@ -476,3 +476,88 @@ dynarec_mov_drx(uint32_t op)
 
     return 0;
 }
+
+/*Beige (dynarec Phase 2b): IN and OUT (E4-E7, EC-EF) in compiled code, as an
+  ordered call (codegen_ops_io.c) of the interpreter's own handler instead of
+  a hand-over: the handler runs exactly as a hand-over runs it, its I/O
+  permission check and #GP, its SMP locking (inb()/outb() take the BQL) and
+  its answer included, while the block keeps its cached registers. The
+  block stores pc (the immediate's address for E4-E7, as the hand-over does:
+  getbytef() steps it) and oldpc, flushes the pending cycles and writes back
+  every register before the call; it reloads EAX and the cycle count after
+  it (the handler charges no cycles, CLOCK_CYCLES being empty here as for a
+  hand-over; io_delay is taken from cpu_state._cycles by inb() and the like).
+  Nonzero leaves the block, at the fault or past the instruction:
+  - the handler's own answer: its #GP or the #PF of the bitmap's read; an SMI
+    or NMI the access raised; a reset (x86_was_reset, done once the block has
+    returned); a stopped clock (cpu_stpclk: ACPI P_LVL2/P_LVL3); see
+    io_op_end() in x86_ops_io.h;
+  - a flush of the lookup tables during the access (mem_map_gen): A20, a
+    mapping recalculated (shadow RAM, SMRAM, a device's window, PAM), which
+    the rest of the block may have been built on;
+  - a change of the block key's status bits or of the processor model (a
+    speed or model switch through cpu_set(): cpu_s);
+  - a debug trap the access set (cpu_trap: a CR4.DE I/O breakpoint), taken at
+    this instruction's boundary by the dispatch loop;
+  - a port of the processor itself: 22h/23h (the Cyrix configuration
+    registers, the chipsets' index/data pairs there) and F0h-FFh (the
+    coprocessor's: FERR#, IGNNE#, IRQ 13), whatever the access did.*/
+static __inline int
+dynarec_io_call(OpFn op, uint32_t fetchdat, uint16_t port)
+{
+    const uint32_t gen    = mem_map_gen;
+    const uint16_t status = cpu_cur_status;
+    const CPU     *s      = cpu_s;
+    const int      trap   = cpu_trap;
+
+    if (op(fetchdat))
+        return 1;
+    return (mem_map_gen != gen) || (cpu_cur_status != status) || (cpu_s != s) || (cpu_trap != trap) ||
+           ((port & 0xfffe) == 0x0022) || ((port & 0xfff0) == 0x00f0);
+}
+
+#define DYNAREC_IO(name, port)                                 \
+    static int dynarec_io_##name(uint32_t fetchdat)            \
+    {                                                          \
+        return dynarec_io_call(op##name, fetchdat, (port));    \
+    }
+
+DYNAREC_IO(IN_AL_imm, (uint8_t) fetchdat)
+DYNAREC_IO(IN_AX_imm, (uint8_t) fetchdat)
+DYNAREC_IO(IN_EAX_imm, (uint8_t) fetchdat)
+DYNAREC_IO(OUT_AL_imm, (uint8_t) fetchdat)
+DYNAREC_IO(OUT_AX_imm, (uint8_t) fetchdat)
+DYNAREC_IO(OUT_EAX_imm, (uint8_t) fetchdat)
+DYNAREC_IO(IN_AL_DX, DX)
+DYNAREC_IO(IN_AX_DX, DX)
+DYNAREC_IO(IN_EAX_DX, DX)
+DYNAREC_IO(OUT_AL_DX, DX)
+DYNAREC_IO(OUT_AX_DX, DX)
+DYNAREC_IO(OUT_EAX_DX, DX)
+
+/*The compiled form's call for the handler a dynarec table holds for an IN
+  or OUT; NULL for any other handler, which is then handed over as before*/
+OpFn
+dynarec_io_call_for(OpFn handler)
+{
+    static const OpFn map[][2] = {
+        { opIN_AL_imm, dynarec_io_IN_AL_imm },
+        { opIN_AX_imm, dynarec_io_IN_AX_imm },
+        { opIN_EAX_imm, dynarec_io_IN_EAX_imm },
+        { opOUT_AL_imm, dynarec_io_OUT_AL_imm },
+        { opOUT_AX_imm, dynarec_io_OUT_AX_imm },
+        { opOUT_EAX_imm, dynarec_io_OUT_EAX_imm },
+        { opIN_AL_DX, dynarec_io_IN_AL_DX },
+        { opIN_AX_DX, dynarec_io_IN_AX_DX },
+        { opIN_EAX_DX, dynarec_io_IN_EAX_DX },
+        { opOUT_AL_DX, dynarec_io_OUT_AL_DX },
+        { opOUT_AX_DX, dynarec_io_OUT_AX_DX },
+        { opOUT_EAX_DX, dynarec_io_OUT_EAX_DX },
+    };
+
+    for (unsigned c = 0; c < (sizeof(map) / sizeof(map[0])); c++) {
+        if (map[c][0] == handler)
+            return map[c][1];
+    }
+    return NULL;
+}
