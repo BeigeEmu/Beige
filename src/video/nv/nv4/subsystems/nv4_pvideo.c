@@ -15,6 +15,14 @@
  *          window, colour-keyed against the primary surface. The buffer
  *          start reaches the TNT2's 32 MB.
  *
+ *          The GeForce 256 has a new unit at 008000h (envytools'
+ *          nv10_pvideo.xml): two buffers, each with its own base, offset,
+ *          pitch and format, source point and size, 12.20 steps,
+ *          destination point and size and colour controls; BUFFER hands a
+ *          buffer to the scanout, which takes it at vertical blank and
+ *          raises that buffer's interrupt; STOP ends it. The meanings
+ *          follow how XFree86's nv and nouveau program it.
+ *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *          Connor Hyde, <mario64crashed@gmail.com>
  *
@@ -62,11 +70,47 @@
 
 #define PV(r) (nv4->pvideo_regs[(r)])
 
+/* GeForce 256: 008000h-008FFFh, as indexes into pvideo_nv10 */
+#define NV10_PV_INTR      (0x100 >> 2) /* 0 buffer 0, 4 buffer 1: taken (write 1 to clear) */
+#define NV10_PV_INTR_EN   (0x140 >> 2)
+#define NV10_PV_BUFFER    (0x700 >> 2) /* 4n USE: set by the driver, cleared when the scanout takes buffer n */
+#define NV10_PV_STOP      (0x704 >> 2) /* a write stops the overlay; 4: at the next vertical blank (else at once) */
+#define NV10_PV_BASE      (0x900 >> 2) /* each [2]: 26:6 */
+#define NV10_PV_LIMIT     (0x908 >> 2)
+#define NV10_PV_LUMA      (0x910 >> 2) /* contrast 12:3 (1000h unity), brightness 25:16 */
+#define NV10_PV_CHROMA    (0x918 >> 2) /* saturation x cos(hue) 15:0, x sin(hue) 31:16, 1000h unity */
+#define NV10_PV_OFFSET    (0x920 >> 2) /* added to BASE */
+#define NV10_PV_SIZE_IN   (0x928 >> 2) /* width 10:1, height 26:16 */
+#define NV10_PV_POINT_IN  (0x930 >> 2) /* x 15:0, y 31:16, in sixteenths */
+#define NV10_PV_DS_DX     (0x938 >> 2) /* source pixels per screen pixel, 12.20 */
+#define NV10_PV_DT_DY     (0x940 >> 2)
+#define NV10_PV_POINT_OUT (0x948 >> 2) /* x 11:0, y 27:16 */
+#define NV10_PV_SIZE_OUT  (0x950 >> 2) /* width 11:0, height 27:16 */
+#define NV10_PV_FORMAT    (0x958 >> 2) /* pitch 12:6, 16 YUY2 (else UYVY), 20 colour key, 24 BT.709 */
+#define NV10_PV_KEY       (0xB00 >> 2)
+
+#define PV10(r) (nv4->pvideo_nv10[(r)])
+
 /* The lines the svga core runs the overlay on (latched at the next frame) */
 static void
 nv4_pvideo_update(nv4_t *nv4)
 {
     svga_t *svga = &nv4->svga;
+
+    if (nv4->chip == NV4_CHIP_NV10) {
+        uint32_t b    = nv4->pvideo_shown;
+        uint32_t pt   = PV10(NV10_PV_POINT_OUT + b);
+        uint32_t size = PV10(NV10_PV_SIZE_OUT + b);
+
+        svga->overlay.ena       = nv4->pvideo_nv10_on && (size & 0xFFF) && ((size >> 16) & 0xFFF);
+        svga->overlay.x         = pt & 0xFFF;
+        svga->overlay.y         = (pt >> 16) & 0xFFF;
+        svga->overlay.cur_xsize = size & 0xFFF;
+        svga->overlay.cur_ysize = (size >> 16) & 0xFFF;
+        svga->overlay.xoff      = 0;
+        svga->overlay.yoff      = 0;
+        return;
+    }
 
     svga->overlay.ena       = (PV(PV_CONTROL) & 1) && (PV(PV_SIZE) & 0x7FF) && ((PV(PV_SIZE) >> 16) & 0x7FF);
     svga->overlay.x         = PV(PV_POINT) & 0x7FF;
@@ -91,12 +135,20 @@ nv4_pvideo_reset(nv4_t *nv4)
     PV(PV_CSC_G)        = 62;
     PV(PV_CSC_B)        = 137;
     PV(PV_CSC_ADJ)      = 0x10000;
+    memset(nv4->pvideo_nv10, 0, sizeof(nv4->pvideo_nv10));
+    nv4->pvideo_nv10_on = 0;
+    for (int b = 0; b < 2; b++) {
+        PV10(NV10_PV_LUMA + b)   = 0x1000;
+        PV10(NV10_PV_CHROMA + b) = 0x1000;
+    }
     nv4_pvideo_update(nv4);
 }
 
 uint32_t
 nv4_pvideo_pending(nv4_t *nv4)
 {
+    if (nv4->chip == NV4_CHIP_NV10)
+        return PV10(NV10_PV_INTR) & PV10(NV10_PV_INTR_EN);
     return nv4->pvideo_intr & nv4->pvideo_intr_en;
 }
 
@@ -109,9 +161,40 @@ nv4_pvideo_pending(nv4_t *nv4)
    so the buffer scanned out is kept apart, in pvideo_shown. One buffer
    per vertical retrace: taking it at once lets the handler's next
    submission raise the interrupt again before it returns, without end. */
+/* GeForce 256: a stop asked for at vertical blank happens; then a buffer
+   with its USE bit set is taken -- the one not shown first -- its bit
+   cleared and its interrupt raised, one buffer per frame as on the TNT. */
+static void
+nv10_pvideo_vblank(nv4_t *nv4)
+{
+    uint32_t use  = PV10(NV10_PV_BUFFER);
+    uint32_t next = nv4->pvideo_shown ^ 1;
+
+    if ((PV10(NV10_PV_STOP) & 0x11) == 0x11) {
+        PV10(NV10_PV_STOP) &= ~1;
+        nv4->pvideo_nv10_on = 0;
+        nv4_pvideo_update(nv4);
+    }
+    if (!(use & 0x11))
+        return;
+    if (!(use & (1u << (4 * next))))
+        next ^= 1;
+    PV10(NV10_PV_BUFFER) &= ~(1u << (4 * next));
+    PV10(NV10_PV_INTR) |= 1u << (4 * next);
+    nv4->pvideo_shown   = next;
+    nv4->pvideo_nv10_on = 1;
+    nv4_pvideo_update(nv4);
+    nv4_pmc_update_irq(nv4);
+}
+
 void
 nv4_pvideo_vblank(nv4_t *nv4)
 {
+    if (nv4->chip == NV4_CHIP_NV10) {
+        nv10_pvideo_vblank(nv4);
+        return;
+    }
+
     uint32_t cur  = (PV(PV_STATUS) >> 24) & 1;
     uint32_t next = cur ^ 1;
     uint32_t bit  = 1u << (16 + 4 * next);
@@ -134,6 +217,8 @@ nv4_pvideo_vblank(nv4_t *nv4)
 uint32_t
 nv4_pvideo_read(nv4_t *nv4, uint32_t addr)
 {
+    if (addr < NV4_PVIDEO_START)
+        return nv4->pvideo_nv10[(addr - NV10_PVIDEO_START) >> 2];
     switch (addr) {
         case NV4_PVIDEO_INTR:
             return nv4->pvideo_intr;
@@ -146,9 +231,56 @@ nv4_pvideo_read(nv4_t *nv4, uint32_t addr)
     }
 }
 
+static void
+nv10_pvideo_write(nv4_t *nv4, uint32_t addr, uint32_t val)
+{
+    uint32_t r = (addr - NV10_PVIDEO_START) >> 2;
+
+    if (nv4->pvideo_nv10_log > 0) {
+        nv4->pvideo_nv10_log--;
+        pclog("nv10 pvideo: %06x = %08x (vblank %u)\n", addr, val, nv4->vblank_count);
+    }
+    switch (r) {
+        case NV10_PV_INTR:
+            PV10(r) &= ~val;
+            nv4_pmc_update_irq(nv4);
+            return;
+        case NV10_PV_INTR_EN:
+            PV10(r) = val & 0x11;
+            nv4_pmc_update_irq(nv4);
+            return;
+        case NV10_PV_BUFFER:
+            PV10(r) |= val & 0x11;
+            return;
+        case NV10_PV_STOP:
+            /* Any write stops the overlay: NVIDIA's driver hides it with
+               STOP = 0 alone and shows it with STOP = 0 then BUFFER;
+               XFree86 and nouveau stop with 1. Bit 4 waits for the
+               vertical blank; otherwise it stops at once, buffers not
+               yet taken included. */
+            if (val & 0x10) {
+                PV10(r) = 0x11;
+                return;
+            }
+            PV10(r)              = 0;
+            PV10(NV10_PV_BUFFER) = 0;
+            nv4->pvideo_nv10_on  = 0;
+            nv4_pvideo_update(nv4);
+            return;
+        default:
+            PV10(r) = val;
+            nv4_pvideo_update(nv4);
+            return;
+    }
+}
+
 void
 nv4_pvideo_write(nv4_t *nv4, uint32_t addr, uint32_t val)
 {
+    if (addr < NV4_PVIDEO_START) {
+        nv10_pvideo_write(nv4, addr, val);
+        return;
+    }
     switch (addr) {
         case NV4_PVIDEO_INTR:
             nv4->pvideo_intr &= ~val;
@@ -195,10 +327,183 @@ nv4_pvideo_rgb(const nv4_t *nv4, int Y, int U, int V)
    chroma interpolated while CSC_ADJUST CHROMA is on (else each pair's U
    and V are replicated), converted, drawn where the primary surface
    holds the key colour if keying is on. */
+/* GeForce 256: Y offset by 16 and scaled by the contrast, the brightness
+   added (taken as quarter steps: its 10 bits are signed and the drivers'
+   range is -512..511); U and V rotated and scaled by the saturation x
+   cos/sin(hue) pair; then BT.601 or BT.709. */
+static inline uint32_t
+nv10_pvideo_rgb(int Y, int U, int V, int contrast, int bright, int scos, int ssin, int bt709)
+{
+    int y  = (((Y - 16) * contrast) >> 12) + (bright >> 2);
+    int u  = U - 128;
+    int v  = V - 128;
+    int cu = (u * scos - v * ssin) >> 12;
+    int cv = (v * scos + u * ssin) >> 12;
+    int r, g, b;
+
+    y *= 298; /* 1.164, in 1/256 */
+    if (bt709) {
+        r = (y + 459 * cv) >> 8;
+        g = (y - 55 * cu - 136 * cv) >> 8;
+        b = (y + 541 * cu) >> 8;
+    } else {
+        r = (y + 409 * cv) >> 8;
+        g = (y - 100 * cu - 208 * cv) >> 8;
+        b = (y + 516 * cu) >> 8;
+    }
+    return (nv4_pvideo_clamp(r) << 16) | (nv4_pvideo_clamp(g) << 8) | nv4_pvideo_clamp(b);
+}
+
+/* One screen line of the GeForce 256's overlay: the shown buffer's
+   4:2:2 source from POINT_IN on, stepped by DS_DX/DT_DY, filtered
+   bilinearly (chroma interpolated between pairs' samples), clamped to
+   SIZE_IN, converted, drawn where the primary surface holds the key
+   colour if FORMAT asks for it. */
+static void
+nv10_pvideo_draw(svga_t *svga, int displine)
+{
+    nv4_t   *nv4    = (nv4_t *) svga->priv;
+    uint32_t b      = nv4->pvideo_shown;
+    uint32_t fmt    = PV10(NV10_PV_FORMAT + b);
+    uint32_t start  = (PV10(NV10_PV_BASE + b) & 0x07FFFFC0) + PV10(NV10_PV_OFFSET + b);
+    uint32_t pitch  = fmt & 0x1FC0;
+    uint32_t sizein = PV10(NV10_PV_SIZE_IN + b);
+    int      win    = sizein & 0x7FE;
+    int      hin    = (sizein >> 16) & 0x7FF;
+    uint32_t ptin   = PV10(NV10_PV_POINT_IN + b);
+    uint32_t xstep  = PV10(NV10_PV_DS_DX + b) & 0xFFFFF8;
+    uint32_t ystep  = PV10(NV10_PV_DT_DY + b) & 0xFFFFF0;
+    uint32_t luma   = PV10(NV10_PV_LUMA + b);
+    uint32_t chroma = PV10(NV10_PV_CHROMA + b);
+    int      contr  = luma & 0x1FF8;
+    int      bright = ((int32_t) (luma << 6)) >> 22; /* 25:16, signed */
+    int      scos   = (int16_t) (chroma & 0xFFFC);
+    int      ssin   = (int16_t) ((chroma >> 16) & 0xFFFC);
+    int      bt709  = (fmt >> 24) & 1;
+    int      yuy2   = (fmt >> 16) & 1;
+    int      keyed  = (fmt >> 20) & 1;
+    int      ox     = svga->overlay_latch.x;
+    int      sy     = displine - svga->y_add;
+    int      line   = sy - svga->overlay_latch.y;
+    int      w      = svga->overlay_latch.cur_xsize;
+    uint32_t mask   = svga->vram_mask;
+    int      bpp    = svga->bpp;
+    int      bytes  = (bpp + 7) >> 3;
+    uint32_t kmask  = (bpp == 8) ? 0xFF : ((bpp == 15) ? 0x7FFF : ((bpp == 16) ? 0xFFFF : 0xFFFFFF));
+    uint32_t key    = PV10(NV10_PV_KEY) & kmask;
+    uint32_t fb     = (svga->memaddr_latch << 2) + (uint32_t) sy * (svga->rowoffset << 3);
+
+    if ((line < 0) || !win || !hin || !pitch)
+        return;
+    if (!xstep)
+        xstep = 0x100000;
+    if (!ystep)
+        ystep = 0x100000;
+    if (ox + w > svga->hdisp)
+        w = svga->hdisp - ox;
+
+    /* source positions in 1/2^20 of a line or pixel; POINT_IN is in sixteenths */
+    uint64_t  yf  = ((uint64_t) (ptin >> 16) << 16) + (uint64_t) line * ystep;
+    int       y0  = (int) (yf >> 20);
+    int       fy  = (int) ((yf >> 12) & 0xFF);
+    uint64_t  xf0 = (uint64_t) (ptin & 0xFFFF) << 16;
+    uint32_t *p   = &(buffer32->line[displine])[svga->x_add];
+
+    if (y0 >= hin - 1) {
+        y0 = hin - 1;
+        fy = 0;
+    }
+
+    for (int x = (ox < 0) ? -ox : 0; x < w; x++) {
+        int sx = ox + x;
+
+        if (keyed) {
+            uint32_t a = fb + (uint32_t) sx * bytes;
+            uint32_t pix;
+
+            if (bytes == 1)
+                pix = svga->vram[a & mask];
+            else if (bytes == 2)
+                pix = *(uint16_t *) &svga->vram[a & mask & ~1];
+            else
+                pix = *(uint32_t *) &svga->vram[a & mask & ~3];
+            if ((pix & kmask) != key)
+                continue;
+        }
+
+        uint64_t xf = xf0 + (uint64_t) x * xstep;
+        int      px = (int) (xf >> 20);
+        int      fx = (int) ((xf >> 12) & 0xFF);
+        int      c[2][3];
+
+        if (px >= win - 1) {
+            px = win - 1;
+            fx = 0;
+        }
+        for (int l = 0; l < (fy ? 2 : 1); l++) {
+            uint32_t row = start + (uint32_t) (y0 + l) * pitch;
+            int      yv[2], uv[2], vv[2];
+
+            for (int k = 0; k < 2; k++) {
+                int            q = px + k;
+                const uint8_t *m;
+
+                if (q >= win)
+                    q = win - 1;
+                m = &svga->vram[(row + (uint32_t) (q & ~1) * 2) & mask & ~3];
+                if (yuy2) {
+                    yv[k] = m[(q & 1) ? 2 : 0];
+                    uv[k] = m[1];
+                    vv[k] = m[3];
+                } else {
+                    yv[k] = m[(q & 1) ? 3 : 1];
+                    uv[k] = m[0];
+                    vv[k] = m[2];
+                }
+            }
+            c[l][0] = (yv[0] * (256 - fx) + yv[1] * fx) >> 8;
+            c[l][1] = (uv[0] * (256 - fx) + uv[1] * fx) >> 8;
+            c[l][2] = (vv[0] * (256 - fx) + vv[1] * fx) >> 8;
+        }
+        if (!fy)
+            memcpy(c[1], c[0], sizeof(c[0]));
+        int Y = (c[0][0] * (256 - fy) + c[1][0] * fy) >> 8;
+        int U = (c[0][1] * (256 - fy) + c[1][1] * fy) >> 8;
+        int V = (c[0][2] * (256 - fy) + c[1][2] * fy) >> 8;
+
+        p[sx] = nv10_pvideo_rgb(Y, U, V, contr, bright, scos, ssin, bt709);
+    }
+}
+
+/* For the "dev" debug command */
+void
+nv4_pvideo_dump(nv4_t *nv4)
+{
+    if (nv4->chip != NV4_CHIP_NV10) {
+        pclog("nv4: pvideo overlay %08x point %08x size %08x scale %08x start %06x/%06x pitch %x/%x key %08x shown %u intr %x/%x\n",
+              PV(PV_CONTROL), PV(PV_POINT), PV(PV_SIZE), PV(PV_SCALE), PV(PV_START0), PV(PV_START1),
+              PV(PV_PITCH0), PV(PV_PITCH1), PV(PV_KEY), nv4->pvideo_shown, nv4->pvideo_intr, nv4->pvideo_intr_en);
+        return;
+    }
+    pclog("nv10 pvideo: on %d shown %u buffer %x stop %x intr %x/%x key %08x\n", nv4->pvideo_nv10_on,
+          nv4->pvideo_shown, PV10(NV10_PV_BUFFER), PV10(NV10_PV_STOP), PV10(NV10_PV_INTR), PV10(NV10_PV_INTR_EN),
+          PV10(NV10_PV_KEY));
+    for (int b = 0; b < 2; b++)
+        pclog("nv10 pvideo %d: base %08x+%08x limit %08x fmt %08x in %08x@%08x step %06x/%06x out %08x@%08x luma %08x chroma %08x\n",
+              b, PV10(NV10_PV_BASE + b), PV10(NV10_PV_OFFSET + b), PV10(NV10_PV_LIMIT + b), PV10(NV10_PV_FORMAT + b),
+              PV10(NV10_PV_SIZE_IN + b), PV10(NV10_PV_POINT_IN + b), PV10(NV10_PV_DS_DX + b), PV10(NV10_PV_DT_DY + b),
+              PV10(NV10_PV_SIZE_OUT + b), PV10(NV10_PV_POINT_OUT + b), PV10(NV10_PV_LUMA + b), PV10(NV10_PV_CHROMA + b));
+}
+
 void
 nv4_pvideo_draw(svga_t *svga, int displine)
 {
-    nv4_t   *nv4    = (nv4_t *) svga->priv;
+    nv4_t *nv4 = (nv4_t *) svga->priv;
+
+    if (nv4->chip == NV4_CHIP_NV10) {
+        nv10_pvideo_draw(svga, displine);
+        return;
+    }
     uint32_t buf    = nv4->pvideo_shown;
     uint32_t start  = PV(buf ? PV_START1 : PV_START0) & 0x1FFFFFC;
     uint32_t pitch  = PV(buf ? PV_PITCH1 : PV_PITCH0) & 0x3FF0;
