@@ -43,7 +43,8 @@ enum {
     CURSOR_BASE = 0xac,
     RAMDAC      = 0xb0,
     PCLK_PLL    = 0xc0,
-    SUBSYSTEM   = 0xe0 /* Beige: the V2x00's sub-vendor ID, as the RISC stores it */
+    SUBSYSTEM   = 0xe0, /* Beige: the V2x00's sub-vendor ID, as the RISC stores it */
+    PCI_66MHZ   = 0xe4  /* Beige: the V2x00's 66 MHz bit (FFE00704h bit 0) */
 };
 
 /* The boards (device_t local). */
@@ -60,7 +61,7 @@ typedef struct {
     mem_mapping_t banked;
     mem_mapping_t mmio;
     int           chip;
-    uint32_t      vram_size, rom_size, mmio_base, subsystem;
+    uint32_t      vram_size, rom_size, mmio_base, subsystem, pci_66mhz;
     pc_timer_t    timer;
     verite_core  *core;
     void         *ramdac;
@@ -320,6 +321,8 @@ verite_ext_write(void *priv, uint8_t reg, uint32_t value, uint8_t len)
     }
     if (v->chip != VERITE_V1000 && reg == SUBSYSTEM)
         v->subsystem = value;
+    if (v->chip != VERITE_V1000 && reg == PCI_66MHZ)
+        v->pci_66mhz = value & 1;
     if (v->i2c && reg <= CRTC_CTL && reg + len > CRTC_CTL) {
         /* DDC: writing 0 to bit 6 pulls the clock low, 1 lets it go; bit 7
            drives the data while bit 5 is set. */
@@ -640,6 +643,9 @@ verite_pci_read(int func, int addr, int len, void *priv)
         switch (addr) {
             case 0x02:
                 return 0x00;
+            case 0x06:
+                /* Status: 66 MHz capable once the RISC's reset code says so. */
+                return v->pci_66mhz ? 0x20 : 0x00;
             case 0x03:
                 return 0x20;
             case 0x08:
@@ -779,7 +785,7 @@ verite_reset(void *priv)
     v->bar_hi = v->io_hi = v->irq_line = v->pci_control = 0;
     v->rom_bar                                          = 0xc0001;
     v->frame_flags                                      = 0;
-    v->mmio_base = v->subsystem = 0;
+    v->mmio_base = v->subsystem = v->pci_66mhz = 0;
     if (v->chip != VERITE_V1000) {
         /* Beige: what the V2x00's reset straps leave:
            SGRAM (the Fill Engine's per bit write mask), a 3-cycle latency at
@@ -865,7 +871,10 @@ verite_init(const device_t *info)
     mem_mapping_add(&v->mmio, 0, 0, mmio_read, mmio_readw, mmio_readl, mmio_write, mmio_writew, mmio_writel,
                     NULL, MEM_MAPPING_EXTERNAL, v);
     mem_mapping_disable(&v->mmio);
-    pci_add_card(PCI_ADD_NORMAL, verite_pci_read, verite_pci_write, v, &v->pci_slot);
+    /* Beige: the QDI Vision-1 AGP's V2200 is a 66 MHz PCI device (no AGP
+       capability) on the AGP bus. */
+    pci_add_card((info->flags & DEVICE_AGP) ? PCI_ADD_AGP : PCI_ADD_NORMAL, verite_pci_read, verite_pci_write, v,
+                 &v->pci_slot);
     verite_reset(v);
     verite_debug = v;
     debug_cmd_set_device_hook(verite_debug_hook);
@@ -970,6 +979,20 @@ const device_t verite_v2200_device = {
     .name          = "Rendition Vérité V2200 (QDI Vision-1)",
     .internal_name = "verite_v2200",
     .flags         = DEVICE_PCI,
+    .local         = VERITE_V2200,
+    .init          = verite_init,
+    .close         = verite_close,
+    .reset         = verite_reset,
+    .available     = verite_v2200_available,
+    .speed_changed = verite_speed_changed,
+    .force_redraw  = verite_redraw,
+    .config        = verite_v2x00_config
+};
+
+const device_t verite_v2200_agp_device = {
+    .name          = "Rendition Vérité V2200 (QDI Vision-1 AGP)",
+    .internal_name = "verite_v2200_agp",
+    .flags         = DEVICE_AGP,
     .local         = VERITE_V2200,
     .init          = verite_init,
     .close         = verite_close,

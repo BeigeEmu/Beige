@@ -56,6 +56,7 @@ static int was_reset = 0;
 extern const device_t verite_v1000_device;
 extern const device_t verite_v2100_device;
 extern const device_t verite_v2200_device;
+extern const device_t verite_v2200_agp_device;
 
 static const VIDEO_CARD
 video_cards[] = {
@@ -182,6 +183,7 @@ video_cards[] = {
     { .device = &verite_v1000_device,                            .flags = VIDEO_FLAG_TYPE_SPECIAL   },
     { .device = &verite_v2100_device,                            .flags = VIDEO_FLAG_TYPE_SPECIAL   },
     { .device = &verite_v2200_device,                            .flags = VIDEO_FLAG_TYPE_SPECIAL   },
+    { .device = &verite_v2200_agp_device,                        .flags = VIDEO_FLAG_TYPE_SPECIAL   },
     { .device = &voodoo_banshee_pci_device,                     .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &voodoo_3_1000_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &voodoo_3_2000_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
