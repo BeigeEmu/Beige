@@ -8,7 +8,9 @@ rig, prefix = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 p4 = len(sys.argv) > 3 and sys.argv[3] == "p4"
 size = 232448 if p4 else 223232
 marker, exc_addr, exc_n = (b"SSE2DONE", 0x18000, 40) if p4 else (b"SSEDONE!", 0x10000, 24)
-port = 47000 + (sum(map(ord, os.path.basename(rig))) % 1000)
+# Beige: a port the OS says is free, not one from the rig's name: rigs whose names
+# sum alike (or are alike) got the same port, and one run reached another's emulator
+port = (lambda s: (s.bind(("127.0.0.1", 0)), s.getsockname()[1], s.close())[1])(__import__("socket").socket())
 si = subprocess.STARTUPINFO(); si.dwFlags |= subprocess.STARTF_USESHOWWINDOW; si.wShowWindow = 7
 tok = os.path.join(rig, "automation.token")
 if os.path.exists(tok): os.remove(tok)
