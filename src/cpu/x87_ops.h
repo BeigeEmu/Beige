@@ -73,16 +73,113 @@ typedef union {
     };
 } double_decompose_t;
 
+/* Beige: rounding control (owner, 2026-11-21). As the chips do, FADD, FSUB,
+   FMUL and FSQRT (memory, integer and register forms), the PC24 rounding
+   and FST m32 round by the control word's RC; until then only FADD/FIADD
+   from memory did, the rest rounded to nearest. The FDIV family rounds by RC
+   in x87_legacy_divide, FIST and FRNDINT by their own code. Under RC other
+   than nearest each operation runs between two LDMXCSR with the guest RC in
+   the host's (the x87 and MXCSR RC fields have the same encoding), in one
+   asm so the compiler cannot move the arithmetic out of it; without inline
+   asm, fesetround around volatile operands. A double rounded by a directed
+   RC and then rounded again to single by the same RC is the single rounded
+   once, so the PC24 result is exact under directed RC. The recompiler
+   follows the same (codegen_fpu_rc_nearest marks the instruction's uops,
+   codegen_fp_rc). */
+#ifdef X87_INLINE_ASM
+#    define X87_RC_MXCSR(host) (((host) & ~0x6000u) | ((uint32_t) (cpu_state.npxc & 0xc00) << 3))
+
+#    define X87_RC_BINOP(fn, insn)                                                                            \
+        static inline double fn(double a, double b)                                                            \
+        {                                                                                                      \
+            uint32_t host_ = _mm_getcsr();                                                                     \
+            uint32_t rc_   = X87_RC_MXCSR(host_);                                                              \
+            __asm__ volatile("ldmxcsr %2\n\t" insn " %1, %0\n\tldmxcsr %3" : "+x"(a) : "xm"(b), "m"(rc_), "m"(host_)); \
+            return a;                                                                                          \
+        }
+X87_RC_BINOP(x87_rc_add, "addsd")
+X87_RC_BINOP(x87_rc_sub, "subsd")
+X87_RC_BINOP(x87_rc_mul, "mulsd")
+
+static inline double
+x87_rc_sqrt(double a)
+{
+    uint32_t host_ = _mm_getcsr();
+    uint32_t rc_   = X87_RC_MXCSR(host_);
+    __asm__ volatile("ldmxcsr %1\n\tsqrtsd %0, %0\n\tldmxcsr %2" : "+x"(a) : "m"(rc_), "m"(host_));
+    return a;
+}
+
+static inline float
+x87_rc_to_single(double a)
+{
+    uint32_t host_ = _mm_getcsr();
+    uint32_t rc_   = X87_RC_MXCSR(host_);
+    float    r;
+    __asm__ volatile("ldmxcsr %2\n\tcvtsd2ss %1, %0\n\tldmxcsr %3" : "=&x"(r) : "x"(a), "m"(rc_), "m"(host_));
+    return r;
+}
+#else
+#    define X87_RC_BINOP(fn, op)                                       \
+        static inline double fn(double a, double b)                     \
+        {                                                               \
+            volatile double va = a, vb = b, vr;                         \
+            fesetround(rounding_modes[(cpu_state.npxc >> 10) & 3]);     \
+            vr = va op vb;                                              \
+            fesetround(FE_TONEAREST);                                   \
+            return vr;                                                  \
+        }
+X87_RC_BINOP(x87_rc_add, +)
+X87_RC_BINOP(x87_rc_sub, -)
+X87_RC_BINOP(x87_rc_mul, *)
+
+static inline double
+x87_rc_sqrt(double a)
+{
+    volatile double va = a, vr;
+    fesetround(rounding_modes[(cpu_state.npxc >> 10) & 3]);
+    vr = sqrt(va);
+    fesetround(FE_TONEAREST);
+    return vr;
+}
+
+static inline float
+x87_rc_to_single(double a)
+{
+    volatile double va = a;
+    volatile float  vr;
+    fesetround(rounding_modes[(cpu_state.npxc >> 10) & 3]);
+    vr = (float) va;
+    fesetround(FE_TONEAREST);
+    return vr;
+}
+#endif
+#undef X87_RC_BINOP
+
+#define X87_RC_DIRECTED (cpu_state.npxc & 0xc00)
+
+/* x87 ST(0) to a single, as FST m32 stores it: by RC. A value the single
+   holds exactly (the PC24 quotient of x87_legacy_divide, a stored single)
+   converts the same under every RC: no MXCSR switch for it. */
+static inline float
+x87_to_single(double a)
+{
+    const float f = (float) a;
+
+    if (!X87_RC_DIRECTED || ((double) f == a))
+        return f;
+    return x87_rc_to_single(a);
+}
+
 /* Precision control: a host double already matches PC=53 (and is the
    closest we can get to PC=64); PC=24 must round the result of
    ADD/SUB/MUL/DIV/SQRT to single. Approximations: the float cast clamps
-   to the single exponent range (the chip keeps 15 exponent bits), rounds
-   in the host mode of the moment (nearest where the op already restored
-   it), and sets no PE/OE/UE flags. */
+   to the single exponent range (the chip keeps 15 exponent bits) and sets
+   no PE/OE/UE flags. It rounds by RC (x87_to_single). */
 #define FP_ROUND_PC(r)                        \
     do {                                      \
         if (!(cpu_state.npxc & 0x300))        \
-            (r) = (double) (float) (r);       \
+            (r) = (double) x87_to_single(r);  \
     } while (0)
 
 /* Dynarec blocks are keyed on PC=24 and RC!=nearest, but FLDCW/FLDENV/

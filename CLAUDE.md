@@ -1250,13 +1250,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   returns), page-tree lookups, first visits, compiles, SMC recompiles/cooldowns, `codegen_check_flush` calls,
   code-memory flushes and resets (`JSTAT_*`, codegen.h). x87 arithmetic under RC other than nearest is compiled
   on x86-64 (`codegen_x87_rc_jit`, `BEIGE_X87_RC_JIT=0` turns it off): it was handed to the interpreter whole
-  (Quake's renderer runs with chop: 620 M handovers in 60 s of `timedemo demo1`). Rounding follows the legacy
-  interpreter exactly: FADD/FIADD from memory by RC (`DO_FADD`; their uop carries `uop_t.fp_rc` and runs in an
-  x87 MXCSR run on `new_fp_control`, the run-time RC, beside the SSE runs in `codegen_mxcsr_*`), the FDIV family
-  through `x87_dyn_fdiv` (softfloat, by RC) instead of the in-block divide, and the register FADD, FSUB, FMUL,
-  FSQRT, PC24 rounding and FST m32 to nearest as the interpreter does them (the softfloat FPU is the exact one).
-  So one block serves chop, up and down: the key's RC_NZ class is enough. Test: `Test-Programs\x87-rc\x87-rc.img`
-  (counters at 7000h; the 12 RC x PC checksums must equal a `BEIGE_X87_RC_JIT=0` run's, 7034h must stay 0).
+  (Quake's renderer runs with chop: 620 M handovers in 60 s of `timedemo demo1`). The legacy FPU rounds by RC
+  as the chips do (owner, 2026-11-21; before, only FADD/FIADD from memory, the FDIV family and FIST did): FADD,
+  FSUB, FMUL, FSQRT in every form, the PC24 rounding (`FP_ROUND_PC`) and FST m32 (`x87_to_single`) go through
+  `x87_rc_*` in x87_ops.h under RC other than nearest (one asm with LDMXCSR around the SSE op; fesetround
+  without inline asm). The recompiler matches: `codegen_fpu_rc_nearest()` marks the rest of the instruction's
+  uops (`codegen_fp_rc`, `uop_t.fp_rc`), and the backend runs their FADD/FSUB/FMUL/FSQRT/FROUND_S/single store
+  in an x87 MXCSR run on `new_fp_control`, the run-time RC, beside the SSE runs in `codegen_mxcsr_*`; the FDIV
+  family goes through `x87_dyn_fdiv` (`x87_legacy_divide`, by RC) instead of the in-block divide. So one block
+  serves chop, up and down: the key's RC_NZ class is enough. Left approximate: PC24 still clamps to the single's
+  exponent range (the chip keeps 15 bits) and PC64 is a double. Test: `Test-Programs-rc-rc.img`
+  (counters at 7000h; the 12 RC x PC checksums must equal a `BEIGE_X87_RC_JIT=0` run's, 7034h must stay 0; at
+  PC53/64, and PC24 under RC nearest, they equal the softfloat FPU's too).
   Quake 1.01 timedemo on a P55C 233 (Win98): 260% -> 304% of real time.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly

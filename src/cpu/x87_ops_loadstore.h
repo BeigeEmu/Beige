@@ -802,7 +802,7 @@ opFSTs_a16(UNUSED(uint32_t fetchdat))
     SEG_CHECK_WRITE(cpu_state.ea_seg);
     if (x87_empty_store(4, 0, 0))
         return cpu_state.abrt;
-    ts.s = (float) ST(0);
+    ts.s = x87_to_single(ST(0));
     seteal(ts.i);
     if (!cpu_state.abrt)
         x87_store_done(0);
@@ -820,7 +820,7 @@ opFSTs_a32(uint32_t fetchdat)
     SEG_CHECK_WRITE(cpu_state.ea_seg);
     if (x87_empty_store(4, 0, 0))
         return cpu_state.abrt;
-    ts.s = (float) ST(0);
+    ts.s = x87_to_single(ST(0));
     seteal(ts.i);
     if (!cpu_state.abrt)
         x87_store_done(0);
@@ -839,7 +839,7 @@ opFSTPs_a16(UNUSED(uint32_t fetchdat))
     SEG_CHECK_WRITE(cpu_state.ea_seg);
     if (x87_empty_store(4, 0, 1))
         return cpu_state.abrt;
-    ts.s = (float) ST(0);
+    ts.s = x87_to_single(ST(0));
     seteal(ts.i);
     if (cpu_state.abrt)
         return 1;
@@ -859,7 +859,7 @@ opFSTPs_a32(uint32_t fetchdat)
     SEG_CHECK_WRITE(cpu_state.ea_seg);
     if (x87_empty_store(4, 0, 1))
         return cpu_state.abrt;
-    ts.s = (float) ST(0);
+    ts.s = x87_to_single(ST(0));
     seteal(ts.i);
     if (cpu_state.abrt)
         return 1;

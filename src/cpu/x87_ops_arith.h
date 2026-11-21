@@ -14,27 +14,6 @@
 #endif
 
 #ifdef X87_INLINE_ASM
-static inline double float_add(double src, double val, int round)
-{
-    int rounding_mode_orig;
-
-    __m128d xmm_src = _mm_load_sd(&src);
-    __m128d xmm_dst = _mm_load_sd(&val);
-    __m128d xmm_res;
-
-    rounding_mode_orig = _MM_GET_ROUNDING_MODE();
-    if (round == 0) _MM_SET_ROUNDING_MODE(_MM_ROUND_NEAREST);
-    if (round == 1) _MM_SET_ROUNDING_MODE(_MM_ROUND_DOWN);
-    if (round == 2) _MM_SET_ROUNDING_MODE(_MM_ROUND_UP);
-    if (round == 3) _MM_SET_ROUNDING_MODE(_MM_ROUND_TOWARD_ZERO);
-
-    xmm_res = _mm_add_sd(xmm_src, xmm_dst);
-
-    _MM_SET_ROUNDING_MODE(rounding_mode_orig);
-
-    return _mm_cvtsd_f64(xmm_res);
-}
-
 /* With two NaN operands, ADDSD/MULSD return the first one. A C operator or
    an intrinsic lets the compiler swap the operands, so pin the order here. */
 static inline double x87_add_sd(double a, double b)
@@ -48,16 +27,6 @@ static inline double x87_mul_sd(double a, double b)
     __asm__("mulsd %1, %0" : "+x"(a) : "xm"(b));
     return a;
 }
-
-#define DO_FADD(use_var)                                               \
-    do                                                                 \
-    {                                                                  \
-        ST(0) = float_add(ST(0), use_var, (cpu_state.npxc >> 10) & 3); \
-    }                                                                  \
-    while (0)
-
-#define DO_FMUL(use_var) ST(0) = x87_mul_sd(ST(0), use_var)
-
 #else
 static inline double x87_add_sd(double a, double b)
 {
@@ -68,20 +37,26 @@ static inline double x87_mul_sd(double a, double b)
 {
     return a * b;
 }
-
-#define DO_FADD(use_var)                                               \
-    do                                                                 \
-    {                                                                  \
-        if ((cpu_state.npxc >> 10) & 3)                                \
-            fesetround(rounding_modes[(cpu_state.npxc >> 10) & 3]);    \
-        ST(0) += use_var;                                              \
-        if ((cpu_state.npxc >> 10) & 3)                                \
-            fesetround(FE_TONEAREST);                                  \
-    }                                                                  \
-    while (0)
-
-#define DO_FMUL(use_var) ST(0) *= use_var
 #endif
+
+/* Beige: by the control word's RC (x87_ops.h, X87_RC_DIRECTED) */
+static inline double x87_add(double a, double b)
+{
+    return X87_RC_DIRECTED ? x87_rc_add(a, b) : x87_add_sd(a, b);
+}
+
+static inline double x87_sub(double a, double b)
+{
+    return X87_RC_DIRECTED ? x87_rc_sub(a, b) : (a - b);
+}
+
+static inline double x87_mul(double a, double b)
+{
+    return X87_RC_DIRECTED ? x87_rc_mul(a, b) : x87_mul_sd(a, b);
+}
+
+#define DO_FADD(use_var) ST(0) = x87_add(ST(0), use_var)
+#define DO_FMUL(use_var) ST(0) = x87_mul(ST(0), use_var)
 
 #define opFPU(name, optype, a_size, load_var, get, use_var, cycle_postfix)                                                                         \
     static int opFADD##name##_a##a_size(UNUSED(uint32_t fetchdat))                                                                                 \
@@ -196,7 +171,7 @@ static inline double x87_mul_sd(double a, double b)
         if (cpu_state.abrt)                                                                                                                        \
             return 1;                                                                                                                              \
         X87_CHECK_UNDERFLOW(X87_ST_EMPTY(0), 0, 0, fadd##cycle_postfix);                                                                           \
-        ST(0) -= use_var; FP_ROUND_PC(ST(0));                                                                                                                          \
+        ST(0) = x87_sub(ST(0), use_var); FP_ROUND_PC(ST(0));                                                                                                                          \
         FP_TAG_VALID;                                                                                                                              \
         CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fadd##cycle_postfix) : ((x87_timings.fadd##cycle_postfix) * cpu_multi));           \
         CONCURRENCY_CYCLES((fpu_type >= FPU_487SX) ? (x87_concurrency.fadd##cycle_postfix) : ((x87_concurrency.fadd##cycle_postfix) * cpu_multi)); \
@@ -213,7 +188,7 @@ static inline double x87_mul_sd(double a, double b)
         if (cpu_state.abrt)                                                                                                                        \
             return 1;                                                                                                                              \
         X87_CHECK_UNDERFLOW(X87_ST_EMPTY(0), 0, 0, fadd##cycle_postfix);                                                                           \
-        ST(0) = use_var - ST(0); FP_ROUND_PC(ST(0));                                                                                                                   \
+        ST(0) = x87_sub(use_var, ST(0)); FP_ROUND_PC(ST(0));                                                                                                                   \
         FP_TAG_VALID;                                                                                                                              \
         CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fadd##cycle_postfix) : ((x87_timings.fadd##cycle_postfix) * cpu_multi));           \
         CONCURRENCY_CYCLES((fpu_type >= FPU_487SX) ? (x87_concurrency.fadd##cycle_postfix) : ((x87_concurrency.fadd##cycle_postfix) * cpu_multi)); \
@@ -246,7 +221,7 @@ static int opFADD(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), 0, 0, fadd);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FADD_st0_stj);
-    ST(0) = x87_add_sd(ST(0), ST(fetchdat & 7)); FP_ROUND_PC(ST(0));
+    ST(0) = x87_add(ST(0), ST(fetchdat & 7)); FP_ROUND_PC(ST(0));
     FP_TAG_VALID;
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fadd) : (x87_timings.fadd * cpu_multi));
     CONCURRENCY_CYCLES((fpu_type >= FPU_487SX) ? (x87_concurrency.fadd) : (x87_concurrency.fadd * cpu_multi));
@@ -259,7 +234,7 @@ opFADDr(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), fetchdat & 7, 0, fadd);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FADD_sti_st0);
-    ST(fetchdat & 7) = x87_add_sd(ST(fetchdat & 7), ST(0)); FP_ROUND_PC(ST(fetchdat & 7));
+    ST(fetchdat & 7) = x87_add(ST(fetchdat & 7), ST(0)); FP_ROUND_PC(ST(fetchdat & 7));
     FP_TAG_VALID_F;
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fadd) : (x87_timings.fadd * cpu_multi));
     CONCURRENCY_CYCLES((fpu_type >= FPU_487SX) ? (x87_concurrency.fadd) : (x87_concurrency.fadd * cpu_multi));
@@ -272,7 +247,7 @@ opFADDP(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), fetchdat & 7, 1, fadd);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FADDP_sti_st0);
-    ST(fetchdat & 7) = x87_add_sd(ST(fetchdat & 7), ST(0)); FP_ROUND_PC(ST(fetchdat & 7));
+    ST(fetchdat & 7) = x87_add(ST(fetchdat & 7), ST(0)); FP_ROUND_PC(ST(fetchdat & 7));
     FP_TAG_VALID_F;
     x87_pop();
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fadd) : (x87_timings.fadd * cpu_multi));
@@ -478,7 +453,7 @@ opFMUL(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), 0, 0, fmul);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FMUL_st0_stj);
-    ST(0) = x87_mul_sd(ST(0), ST(fetchdat & 7)); FP_ROUND_PC(ST(0));
+    ST(0) = x87_mul(ST(0), ST(fetchdat & 7)); FP_ROUND_PC(ST(0));
     FP_TAG_VALID;
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fmul) : (x87_timings.fmul * cpu_multi));
     CONCURRENCY_CYCLES((fpu_type >= FPU_487SX) ? (x87_concurrency.fmul) : (x87_concurrency.fmul * cpu_multi));
@@ -491,7 +466,7 @@ opFMULr(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), fetchdat & 7, 0, fmul);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FMUL_sti_st0);
-    ST(fetchdat & 7) = x87_mul_sd(ST(0), ST(fetchdat & 7)); FP_ROUND_PC(ST(fetchdat & 7));
+    ST(fetchdat & 7) = x87_mul(ST(0), ST(fetchdat & 7)); FP_ROUND_PC(ST(fetchdat & 7));
     FP_TAG_VALID_F;
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fmul) : (x87_timings.fmul * cpu_multi));
     CONCURRENCY_CYCLES((fpu_type >= FPU_487SX) ? (x87_concurrency.fmul) : (x87_concurrency.fmul * cpu_multi));
@@ -504,7 +479,7 @@ opFMULP(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), fetchdat & 7, 1, fmul);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FMULP_sti_st0);
-    ST(fetchdat & 7) = x87_mul_sd(ST(0), ST(fetchdat & 7)); FP_ROUND_PC(ST(fetchdat & 7));
+    ST(fetchdat & 7) = x87_mul(ST(0), ST(fetchdat & 7)); FP_ROUND_PC(ST(fetchdat & 7));
     FP_TAG_VALID_F;
     x87_pop();
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fmul) : (x87_timings.fmul * cpu_multi));
@@ -519,7 +494,7 @@ opFSUB(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), 0, 0, fadd);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FSUB_st0_stj);
-    ST(0) = ST(0) - ST(fetchdat & 7); FP_ROUND_PC(ST(0));
+    ST(0) = x87_sub(ST(0), ST(fetchdat & 7)); FP_ROUND_PC(ST(0));
     FP_TAG_VALID;
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fadd) : (x87_timings.fadd * cpu_multi));
     CONCURRENCY_CYCLES((fpu_type >= FPU_487SX) ? (x87_concurrency.fadd) : (x87_concurrency.fadd * cpu_multi));
@@ -532,7 +507,7 @@ opFSUBr(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), fetchdat & 7, 0, fadd);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FSUB_sti_st0);
-    ST(fetchdat & 7) = ST(fetchdat & 7) - ST(0); FP_ROUND_PC(ST(fetchdat & 7));
+    ST(fetchdat & 7) = x87_sub(ST(fetchdat & 7), ST(0)); FP_ROUND_PC(ST(fetchdat & 7));
     FP_TAG_VALID_F;
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fadd) : (x87_timings.fadd * cpu_multi));
     CONCURRENCY_CYCLES((fpu_type >= FPU_487SX) ? (x87_concurrency.fadd) : (x87_concurrency.fadd * cpu_multi));
@@ -545,7 +520,7 @@ opFSUBP(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), fetchdat & 7, 1, fadd);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FSUBP_sti_st0);
-    ST(fetchdat & 7) = ST(fetchdat & 7) - ST(0); FP_ROUND_PC(ST(fetchdat & 7));
+    ST(fetchdat & 7) = x87_sub(ST(fetchdat & 7), ST(0)); FP_ROUND_PC(ST(fetchdat & 7));
     FP_TAG_VALID_F;
     x87_pop();
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fadd) : (x87_timings.fadd * cpu_multi));
@@ -560,7 +535,7 @@ opFSUBR(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), 0, 0, fadd);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FSUBR_st0_stj);
-    ST(0) = ST(fetchdat & 7) - ST(0); FP_ROUND_PC(ST(0));
+    ST(0) = x87_sub(ST(fetchdat & 7), ST(0)); FP_ROUND_PC(ST(0));
     FP_TAG_VALID;
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fadd) : (x87_timings.fadd * cpu_multi));
     CONCURRENCY_CYCLES((fpu_type >= FPU_487SX) ? (x87_concurrency.fadd) : (x87_concurrency.fadd * cpu_multi));
@@ -573,7 +548,7 @@ opFSUBRr(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), fetchdat & 7, 0, fadd);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FSUBR_sti_st0);
-    ST(fetchdat & 7) = ST(0) - ST(fetchdat & 7); FP_ROUND_PC(ST(fetchdat & 7));
+    ST(fetchdat & 7) = x87_sub(ST(0), ST(fetchdat & 7)); FP_ROUND_PC(ST(fetchdat & 7));
     FP_TAG_VALID_F;
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fadd) : (x87_timings.fadd * cpu_multi));
     CONCURRENCY_CYCLES((fpu_type >= FPU_487SX) ? (x87_concurrency.fadd) : (x87_concurrency.fadd * cpu_multi));
@@ -586,7 +561,7 @@ opFSUBRP(uint32_t fetchdat)
     cpu_state.pc++;
     X87_CHECK_UNDERFLOW(X87_ST_EMPTY2(0, fetchdat & 7), fetchdat & 7, 1, fadd);
     X87_CHECK_DENORMAL(X87_ST_DENORMAL2(0, fetchdat & 7), sf_FSUBRP_sti_st0);
-    ST(fetchdat & 7) = ST(0) - ST(fetchdat & 7); FP_ROUND_PC(ST(fetchdat & 7));
+    ST(fetchdat & 7) = x87_sub(ST(0), ST(fetchdat & 7)); FP_ROUND_PC(ST(fetchdat & 7));
     FP_TAG_VALID_F;
     x87_pop();
     CLOCK_CYCLES_FPU((fpu_type >= FPU_487SX) ? (x87_timings.fadd) : (x87_timings.fadd * cpu_multi));
