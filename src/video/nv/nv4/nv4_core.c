@@ -550,10 +550,14 @@ nv4_agp_status(const nv4_t *nv4)
        straps' AGP mode decides: bit 9 exposes 4x, bit 10 sideband. */
     uint32_t straps;
 
-    if (nv4->chip != NV4_CHIP_TNT2)
+    if (nv4->chip == NV4_CHIP_TNT)
         return (0x1fu << 24) | (1u << 9) | 0x03;
 
-    straps = (nv4->straps_ovr & 0x800) ? nv4->straps_ovr : nv4_straps(nv4);
+    straps = nv4_straps_cur(nv4);
+    /* NV10: the 4x, sideband and fast-write straps are DISABLED when set
+       (configuration register 48h: SBA bit 9, FW bit 4, RATE 2:0) */
+    if (nv4->chip == NV4_CHIP_NV10)
+        return (0x1fu << 24) | ((straps & (1u << 10)) ? 0 : (1u << 9)) | ((straps & (1u << 11)) ? 0 : (1u << 4)) | ((straps & (1u << 9)) ? 0x03 : 0x07);
     return (0x1fu << 24) | ((straps & (1u << 10)) ? (1u << 9) : 0) | ((straps & (1u << 9)) ? 0x07 : 0x03);
 }
 
@@ -650,7 +654,7 @@ nv4_pci_cfg_read(nv4_t *nv4, int addr)
         case 0x45:
             return 0x00;
         case 0x46:
-            return nv4->is_agp ? ((nv4->chip == NV4_CHIP_TNT2) ? 0x20 : 0x10) : 0x00;
+            return nv4->is_agp ? ((nv4->chip >= NV4_CHIP_TNT2) ? 0x20 : 0x10) : 0x00;
         case 0x47:
             return 0x00;
         case 0x48:
@@ -761,9 +765,10 @@ nv4_pci_cfg_write(nv4_t *nv4, int addr, uint8_t val)
             nv4->subsys_id = (nv4->subsys_id & 0x00ff) | (val << 8);
             break;
         case 0x4c:
-            /* AGP command: DATA_RATE 2:0 */
+            /* AGP command: DATA_RATE 2:0, FW_ENABLE 4 on the NV10 (taken,
+               but writes still go as ordinary PCI writes) */
             if (nv4->is_agp)
-                nv4->pci_regs[0x4c] = val & 0x07;
+                nv4->pci_regs[0x4c] = val & ((nv4->chip == NV4_CHIP_NV10) ? 0x17 : 0x07);
             break;
         case 0x4d:
             /* SBA_ENABLE 9, AGP_ENABLE 8 */
@@ -1022,13 +1027,19 @@ nv4_init(const device_t *info)
     nv4->is_agp = !!(info->flags & DEVICE_AGP);
 
     mb = device_get_config_int("memory");
-    if ((mb != 4) && (mb != 8) && (mb != 16) && (mb != 32))
+    if ((mb != 4) && (mb != 8) && (mb != 16) && (mb != 32) && (mb != 64))
         mb = 16;
+    if ((nv4->chip != NV4_CHIP_NV10) && (mb > 32))
+        mb = 32;
+    if ((nv4->chip == NV4_CHIP_NV10) && (mb < 32))
+        mb = 32;
     if ((nv4->chip == NV4_CHIP_TNT) && (mb > 16))
         mb = 16;
     nv4->vram_size  = (uint32_t) mb << 20;
     nv4->vram_mask  = nv4->vram_size - 1;
-    nv4->lfb_size   = (nv4->chip == NV4_CHIP_TNT2) ? 0x02000000 : 0x01000000;
+    /* BAR1: 16 MB on the TNT, 32 MB on the TNT2, 128 MB on the NV10
+       (its straps' framebuffer aperture) */
+    nv4->lfb_size   = (nv4->chip == NV4_CHIP_NV10) ? 0x08000000 : (nv4->chip == NV4_CHIP_TNT2) ? 0x02000000 : 0x01000000;
     /* PRAMIN offset x is VRAM (x ^ (size - 64)): instance memory sits at
        the top of VRAM in reverse, 64-byte units. The unit is modeled on
        the later chips (the RIVA 128 reverses 16-byte units); software
@@ -1046,7 +1057,7 @@ nv4_init(const device_t *info)
 
     nv4->i2c = i2c_gpio_init("ddc_nv4");
     nv4->ddc = ddc_init(i2c_gpio_get_bus(nv4->i2c));
-    if (nv4->chip == NV4_CHIP_TNT2)
+    if (nv4->chip >= NV4_CHIP_TNT2)
         nv4->i2c1 = i2c_gpio_init("i2c_nv5_sp1");
 
     mem_mapping_add(&nv4->mmio_mapping, 0, 0,
@@ -1154,6 +1165,14 @@ static const nv4_board_t board_nv5_vanta_gainward = { .name = "nv5_vanta_gainwar
 static const nv4_board_t board_nv5_vanta_inno3d = { .name = "nv5_vanta_inno3d", .rom_path = "roms/video/nvidia/nv4/vanta_inno3d_tornado_v3.05.00.10.rom", .device_id = NV4_PCI_DEVICE_VANTA, .chip = NV4_CHIP_TNT2, .revision = 0x15, .crystal_14m = 1, .mem_64bit = 1 };
 static const nv4_board_t board_nv5_vanta_lt_sparkle = { .name = "nv5_vanta_lt_sparkle", .rom_path = "roms/video/nvidia/nv4/vanta_lt_sparkle_sp5200_v2.05.20.02.59.bin", .device_id = NV4_PCI_DEVICE_VANTA, .chip = NV4_CHIP_TNT2, .revision = 0x15, .crystal_14m = 1, .mem_64bit = 1 };
 
+/* GeForce 256 (NV10): PCI revision 10h (mask B), 14.318 MHz crystal. */
+static const nv4_board_t board_nv10_winfast_gf256 = { .name = "nv10_winfast_gf256", .rom_path = "roms/video/nvidia/nv10/2820-742.rom", .device_id = NV4_PCI_DEVICE_GF256, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1 };
+static const nv4_board_t board_nv10_siluro_gf256 = { .name = "nv10_siluro_gf256", .rom_path = "roms/video/nvidia/nv10/abit256.bin", .device_id = NV4_PCI_DEVICE_GF256, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1 };
+static const nv4_board_t board_nv10_erazor_x = { .name = "nv10_erazor_x", .rom_path = "roms/video/nvidia/nv10/ES170600.ASN", .device_id = NV4_PCI_DEVICE_GF256, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1 };
+static const nv4_board_t board_nv10_erazor_x_psn = { .name = "nv10_erazor_x_psn", .rom_path = "roms/video/nvidia/nv10/ES170600.PSN", .device_id = NV4_PCI_DEVICE_GF256, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1 };
+static const nv4_board_t board_nv10_erazor_x2_702 = { .name = "nv10_erazor_x2_702", .rom_path = "roms/video/nvidia/nv10/elsa-68c076dff1361896972312.rom", .device_id = NV4_PCI_DEVICE_GF256_DDR, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1, .ddr = 1 };
+static const nv4_board_t board_nv10_erazor_x2 = { .name = "nv10_erazor_x2", .rom_path = "roms/video/nvidia/nv10/erazorx2-66ccaf01dfe46640392391.vbi", .device_id = NV4_PCI_DEVICE_GF256_DDR, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1, .ddr = 1 };
+
 static const nv4_board_t *const nv4_boards[] = {
     &board_nv4_erazor2_pci,
     &board_nv4_erazor2_agp_203,
@@ -1176,6 +1195,12 @@ static const nv4_board_t *const nv4_boards[] = {
     &board_nv5_vanta_gainward,
     &board_nv5_vanta_inno3d,
     &board_nv5_vanta_lt_sparkle,
+    &board_nv10_winfast_gf256,
+    &board_nv10_siluro_gf256,
+    &board_nv10_erazor_x,
+    &board_nv10_erazor_x_psn,
+    &board_nv10_erazor_x2_702,
+    &board_nv10_erazor_x2,
     NULL
 };
 
@@ -1563,6 +1588,142 @@ static const device_config_t nv5_vanta_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
+static const device_config_t nv10_gf256_config[] = {
+    {
+        .name           = "bios",
+        .description    = "Model",
+        .type           = CONFIG_BIOS,
+        .default_string = "nv10_winfast_gf256",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            { .name = "Leadtek WinFast GeForce256 - Version 03.02.2000 (V7.42)", .internal_name = "nv10_winfast_gf256", .bios_type = BIOS_NORMAL,
+              .files_no = 1, .local = 0, .size = 0, .files = { "roms/video/nvidia/nv10/2820-742.rom", "" } },
+            { .name = "ABIT Siluro GF256 - Version 1.00.12.22.00", .internal_name = "nv10_siluro_gf256", .bios_type = BIOS_NORMAL,
+              .files_no = 1, .local = 0, .size = 0, .files = { "roms/video/nvidia/nv10/abit256.bin", "" } },
+            { .name = "ELSA ERAZOR X - Version 7.06.00", .internal_name = "nv10_erazor_x", .bios_type = BIOS_NORMAL,
+              .files_no = 1, .local = 0, .size = 0, .files = { "roms/video/nvidia/nv10/ES170600.ASN", "" } },
+            { .name = "ELSA ERAZOR X - Version 7.06.00 (PSN, other subsystem ID)", .internal_name = "nv10_erazor_x_psn", .bios_type = BIOS_NORMAL,
+              .files_no = 1, .local = 0, .size = 0, .files = { "roms/video/nvidia/nv10/ES170600.PSN", "" } },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 32,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "32 MB", .value = 32 },
+            { .description = "64 MB", .value = 64 },
+            { .description = "" }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "render_threads",
+        .description    = "Render threads",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1", .value = 1 },
+            { .description = "2", .value = 2 },
+            { .description = "3", .value = 3 },
+            { .description = "4", .value = 4 },
+            { .description = "6", .value = 6 },
+            { .description = "8", .value = 8 },
+            { .description = "" }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+static const device_config_t nv10_gf256_ddr_config[] = {
+    {
+        .name           = "bios",
+        .description    = "Model",
+        .type           = CONFIG_BIOS,
+        .default_string = "nv10_erazor_x2",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            { .name = "ELSA ERAZOR X2 - Version 7.02.00", .internal_name = "nv10_erazor_x2_702", .bios_type = BIOS_NORMAL,
+              .files_no = 1, .local = 0, .size = 0, .files = { "roms/video/nvidia/nv10/elsa-68c076dff1361896972312.rom", "" } },
+            { .name = "ELSA ERAZOR X2 - Version 7.05.00", .internal_name = "nv10_erazor_x2", .bios_type = BIOS_NORMAL,
+              .files_no = 1, .local = 0, .size = 0, .files = { "roms/video/nvidia/nv10/erazorx2-66ccaf01dfe46640392391.vbi", "" } },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 32,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "32 MB", .value = 32 },
+            { .description = "64 MB", .value = 64 },
+            { .description = "" }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "render_threads",
+        .description    = "Render threads",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1", .value = 1 },
+            { .description = "2", .value = 2 },
+            { .description = "3", .value = 3 },
+            { .description = "4", .value = 4 },
+            { .description = "6", .value = 6 },
+            { .description = "8", .value = 8 },
+            { .description = "" }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
 const device_t nv4_tnt_pci_device = {
     .name          = "nVIDIA RIVA TNT (NV4) PCI",
     .internal_name = "nv4_tnt_pci",
@@ -1673,6 +1834,34 @@ const device_t nv5_vanta_agp_device = {
     .speed_changed = nv4_speed_changed,
     .force_redraw  = nv4_force_redraw,
     .config        = nv5_vanta_config
+};
+
+const device_t nv10_geforce256_agp_device = {
+    .name          = "nVIDIA GeForce 256 (NV10) AGP",
+    .internal_name = "nv10_geforce256_agp",
+    .flags         = DEVICE_AGP,
+    .local         = (uintptr_t) &board_nv10_winfast_gf256,
+    .init          = nv4_init,
+    .close         = nv4_close,
+    .reset         = nv4_reset,
+    .available     = NULL,
+    .speed_changed = nv4_speed_changed,
+    .force_redraw  = nv4_force_redraw,
+    .config        = nv10_gf256_config
+};
+
+const device_t nv10_geforce_ddr_agp_device = {
+    .name          = "nVIDIA GeForce DDR (NV10) AGP",
+    .internal_name = "nv10_geforce_ddr_agp",
+    .flags         = DEVICE_AGP,
+    .local         = (uintptr_t) &board_nv10_erazor_x2,
+    .init          = nv4_init,
+    .close         = nv4_close,
+    .reset         = nv4_reset,
+    .available     = NULL,
+    .speed_changed = nv4_speed_changed,
+    .force_redraw  = nv4_force_redraw,
+    .config        = nv10_gf256_ddr_config
 };
 
 /* clang-format on */

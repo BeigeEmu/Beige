@@ -65,7 +65,7 @@
 static uint32_t
 nv4_ctxc_mask(const nv4_t *nv4)
 {
-    return (nv4->chip == NV4_CHIP_TNT2) ? NV5_CTXC_MASK : NV4_CTXC_MASK;
+    return (nv4->chip >= NV4_CHIP_TNT2) ? NV5_CTXC_MASK : NV4_CTXC_MASK;
 }
 
 uint32_t

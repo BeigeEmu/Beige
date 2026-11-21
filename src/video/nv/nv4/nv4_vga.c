@@ -232,6 +232,8 @@ nv4_vga_update_mapping(nv4_t *nv4)
 static uint32_t
 nv4_rma_ptr_mask(const nv4_t *nv4)
 {
+    if (nv4->chip == NV4_CHIP_NV10)
+        return 0x07fffffc; /* 64 MB above the registers */
     return (nv4->chip == NV4_CHIP_TNT2) ? 0x03fffffc : 0x01fffffc;
 }
 

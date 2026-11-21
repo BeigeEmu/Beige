@@ -27,6 +27,7 @@ Extra features
   * 2D acceleration up to 1600x1200 in 32-bit colour;
   * Direct3D (DirectX 5 and 6 triangles, multitexturing) and the **OpenGL ICD**: 3DMark 99 and 2000, Unreal Tournament and Quake III Arena run on NVIDIA's Windows 98 driver;
   * the 3D is drawn on worker threads (1 to 8), or on the **host's GPU** through Vulkan ("Draw 3D on the host GPU" in the card's settings), with the same pixels either way.
+* **GeForce 256 and GeForce DDR** (NV10), AGP, early work: the cards POST with six boards' own BIOSes (Leadtek WinFast GeForce256, ABIT Siluro GF256, ELSA ERAZOR X and ERAZOR X²) and run DOS in VGA and VESA modes (Quake in VESA modes up to 1024x768). Windows drivers and 3D are not emulated yet.
 
 #### RIVA TNT / TNT2: what has been tested
 

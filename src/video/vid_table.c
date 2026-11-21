@@ -274,6 +274,8 @@ video_cards[] = {
     { .device = &nv5_tnt2_agp_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &nv5_tnt2_ultra_agp_device,                     .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &nv5_vanta_agp_device,                          .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &nv10_geforce256_agp_device,                    .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &nv10_geforce_ddr_agp_device,                   .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
 #ifdef USE_G100
     { .device = &productiva_g100_device,                        .flags = VIDEO_FLAG_TYPE_SEC       },
 #endif /*USE_G100 */

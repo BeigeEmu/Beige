@@ -31,10 +31,13 @@
 #define NV4_PCI_DEVICE_TNT2_U    0x0029 /* RIVA TNT2 Ultra (NV5) */
 #define NV4_PCI_DEVICE_VANTA     0x002c /* Vanta (NV5, 64-bit memory) */
 #define NV4_PCI_DEVICE_TNT2_M64  0x002d /* RIVA TNT2 M64 (NV5, 64-bit memory) */
+#define NV4_PCI_DEVICE_GF256     0x0100 /* GeForce 256 (NV10, SDR) */
+#define NV4_PCI_DEVICE_GF256_DDR 0x0101 /* GeForce DDR (NV10, DDR) */
 
 typedef enum nv4_chip_e {
     NV4_CHIP_TNT  = 4, /* NV4 */
-    NV4_CHIP_TNT2 = 5  /* NV5 and its 64-bit variants */
+    NV4_CHIP_TNT2 = 5, /* NV5 and its 64-bit variants */
+    NV4_CHIP_NV10 = 10 /* GeForce 256: the NV5 units plus Celsius */
 } nv4_chip_t;
 
 /* ------------------------------------------------------------------ */
@@ -133,6 +136,9 @@ typedef enum nv4_chip_e {
 
 /* PEXTDEV */
 #define NV4_PEXTDEV_BOOT_0       0x101000
+#define NV10_PFB_CFG0            0x100200
+#define NV10_PFB_CFG1            0x100204
+#define NV10_PFB_CSTATUS         0x10020c /* memory size in bytes */
 
 /* PCRTC */
 #define NV4_PCRTC_INTR_0         0x600100
@@ -438,6 +444,7 @@ typedef struct nv4_board_s {
     uint8_t     mem_64bit;    /* 64-bit memory bus (M64, Vanta) */
     uint8_t     sgram;        /* SGRAM rather than SDRAM */
     uint8_t     crystal_14m;  /* 14.318 MHz crystal rather than 13.5 MHz */
+    uint8_t     ddr;          /* DDR memory (NV10) */
 } nv4_board_t;
 
 /* ------------------------------------------------------------------ */
@@ -513,7 +520,8 @@ typedef struct nv4_s {
     uint32_t pfb_config_1;
     uint32_t pfb_rtl;
     uint32_t straps;        /* PEXTDEV_BOOT_0 as strapped */
-    uint32_t straps_ovr;    /* as overwritten by software (bit 11 set) */
+    uint32_t straps_ovr;    /* as overwritten by software (bit 11 set; NV10 bit 31) */
+    uint32_t pfb_nv10[0x400 >> 2]; /* NV10 PFB 100000h-1003ffh: CFG, timings, tiles */
 
     /* PCRTC */
     uint32_t pcrtc_intr;
@@ -669,6 +677,7 @@ extern void     nv4_pextdev_write(nv4_t *nv4, uint32_t addr, uint32_t val);
     ((nv4)->dbg_trace && (((nv4)->dbg_trace_ch < 0) || ((nv4)->dbg_trace_ch == (int) (ch))) && (nv4)->dbg_trace--)
 
 extern uint32_t nv4_straps(const nv4_t *nv4);
+extern uint32_t nv4_straps_cur(const nv4_t *nv4);
 extern void     nv4_pfifo_ramht_dump(nv4_t *nv4, uint32_t handle);
 extern const nv4_board_t *nv4_board_find(const char *name);
 extern double   nv4_crystal_hz(const nv4_t *nv4);
