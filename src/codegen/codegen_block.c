@@ -686,6 +686,9 @@ codegen_init(void)
     if (getenv("BEIGE_X87_RC_JIT") != NULL)
         codegen_x87_rc_jit = (atoi(getenv("BEIGE_X87_RC_JIT")) != 0);
 #endif
+    /* Beige: DIV and IDIV (codegen_ops_misc.c) */
+    if (getenv("BEIGE_DIV_JIT") != NULL)
+        codegen_div_jit = (atoi(getenv("BEIGE_DIV_JIT")) != 0);
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     /* Beige: with two processors only where the link routine tests the
        running processor's own IRR (x86-64: cpu_lapic_irr_link_mask). An AP's
