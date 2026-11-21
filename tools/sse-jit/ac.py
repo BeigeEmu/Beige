@@ -4,7 +4,9 @@ import os, sys, json
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bisect"))
 from beige_automation import Beige
 rig = os.path.abspath(sys.argv[1])
-port = 47000 + (sum(map(ord, os.path.basename(rig))) % 1000)
+# Beige: a port the OS says is free, not one from the rig's name: rigs whose names
+# sum alike (or are alike) got the same port, and one run reached another's emulator
+port = (lambda s: (s.bind(("127.0.0.1", 0)), s.getsockname()[1], s.close())[1])(__import__("socket").socket())
 b = Beige(port=port, token_file=os.path.join(rig, "automation.token"))
 # Set-1 make codes, Portuguese layout (ground rules): ':' is Shift+'.', '\' left of 1
 SC = {c: v for c, v in zip("1234567890", range(0x02, 0x0c))}

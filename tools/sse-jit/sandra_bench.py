@@ -5,7 +5,9 @@ import os, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bisect"))
 from beige_automation import Beige
 rig, shot = os.path.abspath(sys.argv[1]), sys.argv[2]
-port = 47000 + (sum(map(ord, os.path.basename(rig))) % 1000)
+# Beige: a port the OS says is free, not one from the rig's name: rigs whose names
+# sum alike (or are alike) got the same port, and one run reached another's emulator
+port = (lambda s: (s.bind(("127.0.0.1", 0)), s.getsockname()[1], s.close())[1])(__import__("socket").socket())
 b = Beige(port=port, token_file=os.path.join(rig, "automation.token"))
 SC = {c: v for c, v in zip("sandr", (0x1f, 0x1e, 0x31, 0x20, 0x13))}
 def combo(*k):
