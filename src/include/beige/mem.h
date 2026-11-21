@@ -469,6 +469,7 @@ extern void     mem_tlb_invalidate(int n);
 
 extern void mem_reset_page_blocks(void);
 
+extern uint32_t mem_map_gen;
 extern void flushmmucache(void);
 extern int      pae_check_load(uint32_t cr3_val);
 extern void     pae_load_pdptes(void);
