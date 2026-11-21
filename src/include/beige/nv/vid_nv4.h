@@ -439,18 +439,34 @@ typedef struct nv4_d3d_s {
 struct nv4_3d_batch_s;
 
 /* NV10 Celsius (class 56h), per channel: the methods as written (by
-   method / 4), and the primitive being assembled. */
+   method / 4), and the primitive being assembled. A vertex after the
+   transform engine: clip-space position (or, passed through, window x,
+   y, z and 1/w), colours 0-1 (secondary alpha: the fog factor) and two
+   texture coordinates. */
 #define NV10_CEL_REGS 0x800
+typedef struct nv10_cvtx_s {
+    float c[4];
+    float col0[4], col1[4];
+    float tex[2][2];
+    int   pass;
+} nv10_cvtx_t;
+
+/* the current ("immediate") attributes: position, colours, two texture
+   coordinate sets, normal, fog, weight */
+typedef struct nv10_attr_s {
+    float pos[4], col0[4], col1[4], tex[2][4], nrm[3], fog, wgt;
+} nv10_attr_t;
+
 typedef struct nv10_cel_s {
-    uint32_t      r[NV10_CEL_REGS];
-    int           prim;      /* nv10_begin_end, 0: none */
-    int           nv;        /* vertices so far in the primitive */
-    uint32_t      w[32];     /* an inline vertex's words being gathered */
-    int           nw;
-    nv4_d3d_vtx_t first;     /* fans and polygons pivot on it */
-    nv4_d3d_vtx_t hist[4];   /* the last vertices, by index mod 4 */
-    nv4_d3d_vtx_t cur;       /* immediate-mode attributes so far */
-    int           state;     /* its draw state in the batch, -1: none */
+    uint32_t    r[NV10_CEL_REGS];
+    int         prim;      /* nv10_begin_end, 0: none */
+    int         nv;        /* vertices so far in the primitive */
+    uint32_t    w[32];     /* an inline vertex's words being gathered */
+    int         nw;
+    nv10_cvtx_t first;     /* fans and polygons pivot on it */
+    nv10_cvtx_t hist[4];   /* the last vertices, by index mod 4 */
+    nv10_attr_t cur;
+    int         state;     /* its draw state in the batch, -1: none */
 } nv10_cel_t;
 
 /* ------------------------------------------------------------------ */

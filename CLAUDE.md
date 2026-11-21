@@ -1475,8 +1475,22 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     no points or lines yet) from inline arrays (BEGIN_END 17FCh, data from 1800h: a dword per attribute word
     from the HIGHEST attribute down, the position last -- 21.83 sends u, v, specular, diffuse, x, y, z, 1/w),
     vertex buffers (13FCh, BATCH 1400h, element indices E00h/1100h, through DMA_VTXBUF 18Ch/190h) and
-    immediate-mode attributes (DFCh, C00h-CECh). Vertices are taken as transformed (a 4-field position is
-    window x, y, z, 1/w); others are logged as "vertices that need the transform engine" and drawn wrong.
+    immediate-mode attributes (DFCh, C00h-CECh, the position's last word sends the vertex; begins DFCh, 10FCh,
+    13FCh, 17FCh); an attribute with no fields takes its current (immediate) value (`nv10_attr_t cur`).
+    Transform and lighting (phase 4, `process()`; from `Reports\NV10 Celsius reference 2026-11-21.md`, the
+    envytools model and Mesa's NV10 driver): TL_MODE (3E8h) bit 0 = pass-through (window x, y, z, 1/w, what
+    21.83 sends for D3D TL vertices), bits 1/2 = divide texture unit 0/1 by q (rnndb's "VIEW_MATRIX_ENABLE"
+    names are wrong). Transformed: clip = PROJECTION (500h, the whole MVP-viewport product, rows 4 words
+    each) x pos; window = clip.xyz / w + VIEWPORT_TRANSLATE (6E8h) + 2047.5 (D3D centres; Mesa's depth range
+    in depth-buffer units is scaled back to 0-1 when DEPTH_RANGE far > 1); eye position = MODELVIEW (400h) x
+    pos, normal = INVERSE_MODELVIEW rows (480h) x normal. Lighting (314h): ENABLED_LIGHTS (3BCh, 2 bits: 1
+    infinite: direction +34h and half vector +28h; 2 local / 3 spot: position +5Ch, attenuation +68h; no spot
+    falloff yet), light colours (+0, +0Ch, +18h) already light x material, scene = LIGHT_MODEL_AMBIENT (6C4h) +
+    MATERIAL_FACTOR (3A8h) per COLOR_MATERIAL (298h), specular = the driver's rational fit of s^shininess
+    (MATERIAL_SHININESS 6A0h-6B4h), separate specular (294h bit 1). Texgen (3C0h, planes 600h) and texture
+    matrices (3E0h, 540h); fog from the eye distance (2A0h, 29Ch, coefficients 680h, Mesa's fits). Primitives
+    are clipped (polygon clipping in clip space) against w, the near plane and a guard band. Plain float, not
+    the chip's reduced-precision lighting floats; no vertex blending, points or lines.
     Triangles go through the TNT batch (`nv4_3d_cel_triangle()`, cls 56h) with a draw state from
     `nv10_cel_make_state()`: render target from DMA_COLOR/ZETA + offsets, RT_PITCH, RT_FORMAT (3 R5G6B5,
     5 X8R8G8B8, 8 A8R8G8B8), RT_HORIZ/VERT and viewport clip window 0 (window space biased by 2048; the
@@ -1486,8 +1500,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     and bias, spare0 alpha from texture 0, final combiner with E*F and spare0 + secondary); RC_OUT_RGB(1)
     29:28 is the number of general stages (envytools' hardware tests: 1 or 2; 21.83 uses 1). Celsius batches
     stay off the Vulkan GPU lane (no combiners there). `NV10_CEL_DEBUG=n` logs the first n triangles and
-    their state. DxDiag's DirectX 7 test draws its spinning textured cube right; the DirectX 8/9 tests use
-    hardware T&L and draw nothing yet (phase 4).
+    their state. DxDiag's Direct3D 7, 8 and 9 tests all pass (the 8/9 ones through hardware T&L: a lit,
+    textured, perspective cube).
     Overlay (`nv4_pvideo.c`, 2026-11-21): the NV10's own PVIDEO at 008000h-008FFFh (`pvideo_nv10[]`, routed in
     `nv4_reg_read32/write32` for the NV10 only; the TNT's at 680000h unchanged), as
     21.83, XFree86 `nv` and nouveau program it: two buffers, each BASE (900h) + OFFSET (920h), FORMAT (958h: pitch
