@@ -100,6 +100,22 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (speed, game fixes, Voodoo over NV3, new NV tests). That branch starts from an Oct. snapshot of Beige's
   NV code: b0e30c8de, cac43d1d4 and d413bc3a7 were already in Beige in its own form and were skipped.
   Details: `Reports\Cacodemon345 fork ports 2026-11-18.md`.
+  2026-11-22: from upstream after 86Box@3c0ab9155 up to 6d3d9392e, the owner picked (interactive
+  picker) 37 PRs and 10 direct commits; all taken, many adapted (`Reports\Upstream sync 2026-11-22.md`
+  and the per-group reports beside it). Not picked: 8882 (upstream's PCMCIA: Beige has its own), 9011
+  (upstream's Weitek), 9043 (EMU8000 rewrite), the USB PRs (8981, 8989, 9003, 9013), 8998 (SC-55 LCD),
+  5d0c3efc8 (CD burning; its FDC part taken as the prerequisite of 5dc8922ec/2ae9966c1), CI and
+  translation updates. Notes: 8996 (fault/limit checks per CPU class, held lookup entries) is per
+  processor in `mem_tlb_t`/`cpu_state`; `cpu_table.h` (a97d63bb9) has its own guard `EMU_CPU_TABLE_H`.
+  9035's 67DIAG fixes went into Beige's own `weitek3167.c` (no 4167). 8958 replaced the round-3
+  FatFs/miniz folder and ZIP mounts with libarchive (`fat_image.c`, `media_archive.c`; linked static
+  from MSYS2's `libarchive.a`); its USB flash parts left out; `MACHINE_JAPANESE` is bit 36. 9005 moved
+  the Sony MDM110/MDH-10 out of the MO table into MD DATA drives (`md.c`, status bar group "md"); a
+  config without `mo_types = 2` in [Other removable devices] has the old MO numbering and is migrated
+  at load (28/29 become MD DATA drives, 30 the Hi-MD 28). 9033's early zlib lookup is CONFIG-only here
+  (it cached `libz.dll.a` and Beige.exe imported zlib1.dll). 8985 keeps Beige's PIIX4/M1543C IRQ resume
+  sampling; 8871 only adds DAC2's end-of-loop increment; the Vortex 2/AWE64D close without
+  `sound_in_remove_handler()` (Beige has none).
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
