@@ -19,9 +19,7 @@
 
 extern int call_far_rm_fault(uint32_t new_pc, int is32);
 
-extern int      call_far_a_pending;
-extern uint32_t call_far_a_addr;
-extern uint16_t call_far_a_word;
+/* call_far_a_pending, call_far_a_addr, call_far_a_word: in cpu_state (cpu.h). */
 extern int      call_far_set_accessed(void);
 extern int      call_far_set_accessed_2386(void);
 

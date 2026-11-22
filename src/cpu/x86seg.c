@@ -111,8 +111,8 @@ extern uint64_t mmutranslate_noabrt_2386(uint32_t addr, int rw);
 
 /* Where the last Busy bit set went: the translation of its byte taken just
    before the write, while the page tables are as the read found them (the
-   write may change them: the byte can be part of a page table entry). */
-static uint64_t tss_busy_a64;
+   write may change them: the byte can be part of a page table entry).
+   Beige: tss_busy_a64, the processor's own (cpu.h). */
 
 /* A TSS descriptor's Busy bit (the access byte's bit 1), set or cleared by
    a task switch (19.1.2). Answers 0 on a fault. */
@@ -1217,10 +1217,8 @@ call_far_rm_fault(uint32_t new_pc, int is32)
 
 /* The Accessed-bit write of the code segment a far CALL has loaded, held
    back for the caller where the processor's manual pushes the return
-   address before it loads the descriptor. */
-int      call_far_a_pending;
-uint32_t call_far_a_addr;
-uint16_t call_far_a_word;
+   address before it loads the descriptor. Beige: call_far_a_pending,
+   call_far_a_addr and call_far_a_word are the processor's own (cpu.h). */
 #endif
 
 /* Returns 1 when the write faults. Neither kind of CALL that holds the

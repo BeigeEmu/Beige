@@ -545,6 +545,12 @@ typedef struct {
     uint32_t  _mmut_hit_r_page;
     uint32_t  _mmut_hit_r2_page;
     uint32_t  _mmut_hit_w_page;
+    /* A far CALL's Accessed-bit write held back (x86seg.c), and where a
+       task switch's last Busy bit went (upstream PR 8996). */
+    int       _call_far_a_pending;
+    uint32_t  _call_far_a_addr;
+    uint16_t  _call_far_a_word;
+    uint64_t  _tss_busy_a64;
     /* Beige (MTTCG phase 4): the rest of the processor's own state, which
        C code reaches under the old names (macros below): one per
        processor, so that each thread runs on its own (cpu_cur) */
@@ -885,6 +891,10 @@ static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
 #define mmut_hit_r_page         cpu_state._mmut_hit_r_page
 #define mmut_hit_r2_page        cpu_state._mmut_hit_r2_page
 #define mmut_hit_w_page         cpu_state._mmut_hit_w_page
+#define call_far_a_pending      cpu_state._call_far_a_pending
+#define call_far_a_addr         cpu_state._call_far_a_addr
+#define call_far_a_word         cpu_state._call_far_a_word
+#define tss_busy_a64            cpu_state._tss_busy_a64
 
 /*The cpu_state.flags below must match in both cpu_cur_status and block->status for a block
   to be valid*/
