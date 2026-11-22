@@ -176,6 +176,11 @@ int mmuflush        = 0;
    changed it (dynarec_io_call, 386_dynarec_ops.c). */
 uint32_t mem_map_gen = 0;
 
+static void mem_xlat_bump(void); /* Beige (Phase 4a) */
+#ifdef USE_DYNAREC
+extern void codegen_link_xlat_wrap(void); /* codegen_block.c */
+#endif
+
 uint64_t *byte_dirty_mask;
 uint64_t *byte_code_present_mask;
 
@@ -261,6 +266,7 @@ mem_tlb_others_stale(void)
 static void
 mem_tlb_reset(mem_tlb_t *t)
 {
+    mem_xlat_bump();
     memset(t->page, 0x00, (1 << 20) * sizeof(page_t *));
     memset(t->read, 0xff, (2 << 20) * sizeof(uintptr_t));
     memset(t->write, 0xff, (1 << 20) * sizeof(uintptr_t));
@@ -309,9 +315,33 @@ resetreadlookup(void)
    bump it: that only evicts the running processor's own. */
 uint32_t mem_tlb_gen;
 
+/* Beige (Phase 4a): bumped by every invalidation of the running processor's
+   translations: the read table emptied (CR3 load, INVLPG, the flushes, a
+   mapping or A20 change, another processor's invalidation honoured), a TLB
+   reset, a switch to another processor's TLB. Not by entering ring 3, which
+   empties the tables only because their entries carry no user bit
+   (flushmmucache_ring3()), nor by an entry the ring evicts. A block link
+   keeps the translation of its target's page while this has not moved,
+   as an instruction TLB would (codegen_link_patch()). */
+uint32_t mem_xlat_gen = 1;
+
+/* 31 bits: bit 31 marks a link key filled outside ring 3 (codegen_link.h) */
+static void
+mem_xlat_bump(void)
+{
+    mem_xlat_gen = (mem_xlat_gen + 1) & 0x7fffffff;
+    if (!mem_xlat_gen) {
+        mem_xlat_gen = 1;
+#ifdef USE_DYNAREC
+        codegen_link_xlat_wrap();
+#endif
+    }
+}
+
 static void
 clear_read_lookup(void)
 {
+    mem_xlat_bump();
     /* The page tables may have changed (CR3 load, INVLPG), so the last walk
        no longer describes them. */
     mmu_walk_page        = 0xffffffff;
@@ -396,6 +426,7 @@ mem_tlb_select(int n)
         clear_write_lookup();
     }
     t->gen = mem_tlb_gen;
+    mem_xlat_bump(); /* another processor's translations (Phase 4a) */
 }
 
 /* Beige (MTTCG phase 4b): with processors at the same time, an
@@ -533,7 +564,11 @@ flushmmucache_ring3(void)
     if (keep < 0)
         keep = (getenv("BEIGE_RING3_KEEP") != NULL);
     if (!keep) {
+        /* No translation changes: a link's target keeps its own (Phase 4a) */
+        const uint32_t xlat_gen = mem_xlat_gen;
+
         flushmmucache_nopc();
+        mem_xlat_gen = xlat_gen;
         return;
     }
     if (readlookup_ring0_num > 512) {
