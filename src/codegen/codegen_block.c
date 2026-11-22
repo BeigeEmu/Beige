@@ -394,6 +394,7 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     uintptr_t            xlat     = 0;
     uintptr_t            xlat_val = 0;
     codegen_link_slot_t *slot;
+    uint8_t              two_page = !!block->page_mask2;
 
     /*Only a compiled block the hash already points to.*/
     if ((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_IN_DIRTY_LIST)) != CODEBLOCK_WAS_RECOMPILED)
@@ -422,6 +423,20 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
         return;
     }
 
+    /*Beige (Phase 4a): the second page's translation as the link routine
+      makes it (from the address the C loop takes from the block's pc), from
+      readlookup2 as that routine reads it: if it is phys_2 now, it holds while
+      the first page's does (codegen_link_slot_t::xlat_gen)*/
+#    if defined __amd64__ || defined _M_X64
+    if (two_page && codegen_link_xlat_gen && (cr0 >> 31) && (block->phys_2 != (uint32_t) -1)) {
+        const uint32_t  pc_2 = block->pc + ((block->flags & CODEBLOCK_BYTE_MASK) ? 0x40 : 0x400);
+        const uintptr_t e    = readlookup2[pc_2 >> 12];
+
+        if (((int) e != -1) && (((((uint32_t) ((e + (pc_2 & ~0xfff)) - (uintptr_t) ram)) ^ block->phys_2) & ~0xfff) == 0))
+            two_page |= 2;
+    }
+#    endif
+
     /*The exit's own slot, whatever it held*/
     slot = from;
 
@@ -436,7 +451,7 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
         && (slot->block_nr == (uint32_t) get_block_nr(block))
         && (slot->top_mask == ((block->flags & CODEBLOCK_STATIC_TOP) ? 7 : 0))
         && (slot->top == (uint8_t) ((block->flags & CODEBLOCK_STATIC_TOP) ? block->TOP : 0))
-        && (slot->two_page == (uint8_t) !!block->page_mask2) && (slot->page_mask == block->page_mask)
+        && (slot->two_page == two_page) && (slot->page_mask == block->page_mask)
         && (slot->dirty_mask == block->dirty_mask)
         && (slot->entry == &block->data[BLOCK_START + CODEGEN_LINK_ENTRY_OFFSET])) {
         JSTAT(JSTAT_LINK_PATCH_SAME);
@@ -465,7 +480,7 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     slot->block_nr   = get_block_nr(block);
     slot->top_mask   = (block->flags & CODEBLOCK_STATIC_TOP) ? 7 : 0;
     slot->top        = (block->flags & CODEBLOCK_STATIC_TOP) ? block->TOP : 0;
-    slot->two_page   = !!block->page_mask2;
+    slot->two_page   = two_page;
     slot->page_mask  = block->page_mask;
     slot->dirty_mask = block->dirty_mask;
     slot->entry      = &block->data[BLOCK_START + CODEGEN_LINK_ENTRY_OFFSET];

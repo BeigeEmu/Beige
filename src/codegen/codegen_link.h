@@ -53,7 +53,9 @@ typedef struct codegen_link_slot_t {
 #endif
     uint8_t      top_mask;    /*7 if the block has a static TOP, otherwise 0*/
     uint8_t      top;         /*block->TOP if top_mask is 7, otherwise 0*/
-    uint8_t      two_page;    /*1 if block->page_mask2 is set*/
+    uint8_t      two_page;    /*1 if block->page_mask2 is set; Beige (Phase 4a, x86-64): 3 if the
+                                second page's translation was block->phys_2 when the slot was
+                                filled, so it holds with the first's (xlat_gen)*/
 #if defined(CODEGEN_BACKEND_HAS_LINK_SETS) && (defined(__aarch64__) || defined(_M_ARM64))
     /*In the padding of the word block_nr starts, which the routine's hit
       path tests only below bit 33. Every slot record of a set holds the
