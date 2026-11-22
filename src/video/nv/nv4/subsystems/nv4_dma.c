@@ -142,6 +142,23 @@ nv4_dma_read(nv4_t *nv4, uint32_t inst, uint32_t offset, uint8_t *buf, uint32_t 
     return NV4_DMA_OK;
 }
 
+/* A read whose offsets count from the start of the object's first page,
+   not from the window's start: the adjust is not added. The GeForce
+   256's vertex buffer fetch takes its offsets so; NVIDIA's 21.83 driver
+   puts 3DMark 99's vertices in a PCI object with an adjust of 100h, and
+   they draw right only this way (with the adjust, every index lands six
+   40-byte vertices and 16 bytes past its vertex). Offsets in the bytes
+   before the window fault. */
+int
+nv4_dma_read_page(nv4_t *nv4, uint32_t inst, uint32_t offset, uint8_t *buf, uint32_t len)
+{
+    uint32_t adjust = nv4_ramin_read32(nv4, inst << 4) >> 20;
+
+    if (offset < adjust)
+        return NV4_DMA_FAULT;
+    return nv4_dma_read(nv4, inst, offset - adjust, buf, len);
+}
+
 int
 nv4_dma_write(nv4_t *nv4, uint32_t inst, uint32_t offset, const uint8_t *buf, uint32_t len)
 {

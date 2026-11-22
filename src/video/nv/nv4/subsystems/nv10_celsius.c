@@ -981,17 +981,9 @@ inline_word(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t data)
 }
 
 /* Vertex <idx> of the vertex buffers: each attribute at its offset +
-   idx * stride, through DMA_VTXBUF (18Ch; offset bit 31 picks 190h) */
-static int
-nv10_vtx_bias(void)
-{
-    static int b = 0x7fffffff;
-
-    if (b == 0x7fffffff)
-        b = getenv("NV10_VTX_BIAS") ? (int) strtol(getenv("NV10_VTX_BIAS"), NULL, 0) : 0;
-    return b;
-}
-
+   idx * stride, through DMA_VTXBUF (18Ch; offset bit 31 picks 190h).
+   The offsets count from the start of the DMA object's first page: the
+   fetch does not add the object's adjust (nv4_dma_read_page). */
 static void
 buffer_vertex(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t idx)
 {
@@ -1009,26 +1001,19 @@ buffer_vertex(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t idx)
         if (!n || (n > 4) || !dma)
             continue;
         memset(buf[a], 0, sizeof(buf[a]));
-        if (nv4_dma_read(nv4, dma, (off & 0x0ffffffc) + nv10_vtx_bias() + idx * ((fmt >> 8) & 0xff), (uint8_t *) buf[a], n * 4) != NV4_DMA_OK)
+        if (nv4_dma_read_page(nv4, dma, (off & 0x0ffffffc) + idx * ((fmt >> 8) & 0xff), (uint8_t *) buf[a], n * 4) != NV4_DMA_OK)
             continue;
         words[a] = buf[a];
     }
+    /* for "dev pick" */
+    nv10_dbg_idx[0] = nv10_dbg_idx[1];
+    nv10_dbg_idx[1] = nv10_dbg_idx[2];
+    nv10_dbg_idx[2] = idx;
+    nv10_dbg_off    = CR(0xd00);
     if (nv10_cel_dbg_tris > 0)
         pclog("nv10 cel: vtx %u pos @%08x fmt %08x dma %04x: %08x %08x %08x %08x  col @%08x %08x  tex0 @%08x %08x %08x\n", idx,
               CR(0xd00), CR(0xd04), CR(0x18c) & 0xffff, buf[0][0], buf[0][1], buf[0][2], buf[0][3], CR(0xd08), buf[1][0],
               CR(0xd18), buf[3][0], buf[3][1]);
-    if (nv10_cel_dbg_tris > 0) {
-        uint32_t d = CR(0x18c) & 0xffff;
-        uint32_t raw[16];
-
-        if (nv4_dma_read(nv4, d, (CR(0xd00) & 0x0ffffffc) + idx * ((CR(0xd04) >> 8) & 0xff) - 0x20, (uint8_t *) raw, 64) == NV4_DMA_OK)
-            pclog("nv10 cel: raw-20: %08x %08x %08x %08x %08x %08x %08x %08x | %08x %08x %08x %08x %08x %08x %08x %08x\n", raw[0],
-                  raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7], raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14],
-                  raw[15]);
-
-        pclog("nv10 cel: dma %04x bound w0 %08x words %08x %08x %08x %08x\n", d, c->vtxdma_w0, nv4_ramin_read32(nv4, d << 4), nv4_ramin_read32(nv4, (d << 4) + 4),
-              nv4_ramin_read32(nv4, (d << 4) + 8), nv4_ramin_read32(nv4, (d << 4) + 12));
-    }
     gather(c, words, &at);
     emit_vertex(nv4, chid, c, &at);
 }
@@ -1150,8 +1135,6 @@ nv10_celsius_method(nv4_t *nv4, int chid, uint32_t mthd, uint32_t data)
     c = &nv4->cel[chid];
     if (mthd < 0x2000)
         c->r[mthd >> 2] = data;
-    if (mthd == 0x18c)
-        c->vtxdma_w0 = nv4_ramin_read32(nv4, (data & 0xffff) << 4);
 
     /* the state a draw state is made from: methods from 180h up to the
        vertex methods, and the vertex formats */

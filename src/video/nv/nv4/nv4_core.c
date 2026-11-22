@@ -899,6 +899,28 @@ nv4_debug_hook(const char *args)
         nv4_pfifo_ramht_dump(nv4, strtoul(args + 5, NULL, 16));
         return;
     }
+    if (args && !strncmp(args, "vram", 4)) {
+        /* vram OFFSET LENGTH FILE: VRAM bytes to a file (hex offset, length) */
+        uint32_t off = 0, len = 0;
+        char     fn[260] = "";
+
+        if ((sscanf(args + 4, "%x %x %259s", &off, &len, fn) == 3) && (len <= nv4->vram_size)) {
+            FILE *f = fopen(fn, "wb");
+
+            if (f) {
+                for (uint32_t i = 0; i < len; i++)
+                    fputc(nv4->svga.vram[(off + i) & nv4->vram_mask], f);
+                fclose(f);
+            }
+            pclog("nv4: vram %08x+%x to %s\n", off, len, fn);
+        }
+        return;
+    }
+    if (args && !strncmp(args, "pick", 4)) {
+        /* pick X Y N: log the next N Celsius triangles over pixel X, Y */
+        sscanf(args + 4, "%d %d %d", &nv10_pick_x, &nv10_pick_y, &nv10_pick_n);
+        return;
+    }
     if (args && !strncmp(args, "celtris", 7)) {
         nv10_cel_dbg_tris = atoi(args + 7);
         return;
