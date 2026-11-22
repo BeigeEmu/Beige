@@ -548,6 +548,8 @@ nv10_tex_log(const nv10_cel_t *c, int n, const nv4_3d_tex_t *t)
           n, k[0], CR(0x228 + n * 4), CR(0x248 + n * 4), CR(0x230 + n * 4), k[1], k[2], t->layout, t->dxt, t->cube,
           t->fmt, 1 << t->wlog, 1 << t->hlog, t->rw, t->rh, t->levels, t->size, t->face_size, t->wrap_u, t->wrap_v,
           t->min, t->mag);
+    if (t->pal)
+        pclog("nv10 tex%d:   INDEX8, palette at %08x through DMA %04x\n", n, t->pal_off, t->pal_dma);
 }
 
 static void
@@ -570,7 +572,17 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
         return;
     if (f10 <= 7)
         t->fmt = fmts[f10];
-    else if ((f10 == 0xc) || (f10 == 0xe) || (f10 == 0xf)) {
+    else if (f10 == 0xb) {
+        /* INDEX8: swizzled 8-bit indices; the palette's A8R8G8B8 words
+           (21.83's OpenGL ICD, GL_EXT_paletted_texture: PALETTE_OFFSET
+           bit 0 clear with the palette in DMA A) */
+        uint32_t pv = CR(0x250 + n * 4);
+
+        t->fmt     = 6;
+        t->pal     = 1;
+        t->pal_dma = ((pv & 1) ? CR(0x188) : CR(0x184)) & 0xffff;
+        t->pal_off = pv & ~0x3fu;
+    } else if ((f10 == 0xc) || (f10 == 0xe) || (f10 == 0xf)) {
         t->layout = 2;
         t->dxt    = (f10 == 0xc) ? 1 : ((f10 == 0xe) ? 3 : 5);
         t->fmt    = 6;
@@ -579,7 +591,7 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
         t->fmt    = rects[f10 - 0x10];
     } else
         return;
-    t->bpp    = bpps[t->fmt];
+    t->bpp    = t->pal ? 1 : bpps[t->fmt];
     t->dma    = ((tf & 2) ? CR(0x188) : CR(0x184)) & 0xffff;
     t->offset = CR(0x218 + n * 4);
     t->min    = (filt >> 24) & 7;
@@ -1014,6 +1026,9 @@ typedef struct {
     uint32_t       blk;    /* NV10 DXT: DMA offset of the decoded block,
                               ~0: none */
     uint32_t       texel[16];
+    /* NV10 INDEX8: the palette entries read so far */
+    uint32_t       pal[256];
+    uint8_t        pal_have[256];
 } nv4_3d_tcache_t;
 
 #define NV4_TCACHE_INIT { ~0u, 0, 0, NULL, ~0u, ~0u, { 0 } }
@@ -1111,6 +1126,30 @@ nv4_texel_argb(uint32_t v, int fmt)
     }
 }
 
+/* NV10 INDEX8: palette entry <i> (A8R8G8B8), read once per cache */
+static uint32_t
+nv10_pal_entry(nv4_t *nv4, const nv4_3d_tex_t *t, nv4_3d_tcache_t *tc, uint32_t i)
+{
+    i &= 0xff;
+    if (!tc->pal_have[i]) {
+        uint32_t a, v = 0;
+        int      target;
+
+        if (nv4_dma_translate(nv4, t->pal_dma, t->pal_off + i * 4, 0, &a, &target) == NV4_DMA_OK) {
+            if (!target) {
+                uint8_t *m = nv4->svga.vram;
+                uint32_t k = nv4->vram_mask;
+
+                v = m[a & k] | (m[(a + 1) & k] << 8) | (m[(a + 2) & k] << 16) | ((uint32_t) m[(a + 3) & k] << 24);
+            } else
+                v = mem_readl_phys(a);
+        }
+        tc->pal[i]      = v;
+        tc->pal_have[i] = 1;
+    }
+    return tc->pal[i];
+}
+
 static int
 nv4_wrap(int i, int n, int mode, int *border)
 {
@@ -1142,6 +1181,8 @@ nv4_texel_at(nv4_t *nv4, const nv4_3d_tex_t *t, nv4_3d_tcache_t *tc, uint32_t ba
     raw = nv4_3d_tex_read(nv4, t, tc, base + sw * t->bpp, t->bpp);
     if (t->ckey && killed && (raw == (key & ((t->bpp == 4) ? 0xffffffff : ((t->bpp == 2) ? 0xffff : 0xff)))))
         *killed = 1;
+    if (t->pal)
+        raw = nv10_pal_entry(nv4, t, tc, raw);
     return nv4_texel_argb(raw, t->fmt);
 }
 

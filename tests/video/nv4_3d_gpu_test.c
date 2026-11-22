@@ -858,6 +858,54 @@ test_nv10_cube_mixed(void)
     cel_flush("NV10 cube maps mixed");
 }
 
+/* INDEX8: swizzled 8-bit indices with their mip chains through two
+   palettes (PALETTE_OFFSET 250h/254h), on either unit, under every
+   filter, mixed with ordinary swizzled textures in one batch */
+#define NV10_INDEX8 0x0b
+
+static void
+test_nv10_index8(void)
+{
+    static const int mins[6] = { 1, 2, 3, 4, 5, 6 };
+    int              k       = 0;
+
+    fill_vram();
+    tex_bytes(0x40000, 0xa0000, 3); /* indices, other textures */
+    tex_bytes(0xa0000, 0xa0800, 4); /* two palettes of 256 words */
+    cel_setup(1);
+    for (int unit = 0; unit < 2; unit++)
+        for (int sq = 0; sq < 2; sq++)
+            for (int m = 0; m < 6; m++, k++) {
+                int      wl = sq ? 6 : 5, hl = sq ? 6 : 3;
+                uint32_t off = 0x40000 + (uint32_t) k * 0x2000;
+                float    x = (float) ((k % 8) * 16), y = (float) ((k / 8) * 16);
+
+                cel_tex(unit, tfmt(NV10_INDEX8, 0, 15, wl, hl, 1 + (k % 4), 1 + ((k / 4) % 4)), off, mins[m],
+                        1 + (m & 1), 0, 0, 0);
+                CW(0x250 + unit * 4, 0xa0000 + (uint32_t) (k & 1) * 0x400);
+                if (k % 3 == 0)
+                    cel_tex(!unit, tfmt(NV10_A8R8G8B8, 0, 1, 3, 3, 1, 2), 0x9a000 + (uint32_t) k * 256, 1, 2, 0, 0,
+                            0);
+                else
+                    cel_tex(!unit, 0, 0, 0, 0, 0, 0, 0);
+                cel_quad(x, y, x + 16, y + 16, 1.2f, 0.2f, -0.4f, -0.3f, 2.3f + 0.4f * (float) m, 3.1f, NULL,
+                         0xffc0a060, 0xff4080f0);
+            }
+    cel_flush("NV10 INDEX8");
+    /* paletted and ordinary textures interleaved, the palettes switching */
+    for (int r = 0; r < 8; r++) {
+        float x = (float) (r * 16);
+
+        cel_tex(0, tfmt(NV10_INDEX8, 0, 1, 5, 5, 1, 1), 0x40000 + (uint32_t) r * 0x400, 1 + (r & 1), 2, 0, 0, 0);
+        CW(0x250, 0xa0000 + (uint32_t) (r & 1) * 0x400);
+        cel_tex(1, 0, 0, 0, 0, 0, 0, 0);
+        cel_quad(x, 0, x + 16, 20, 1.0f, 0.3f, 0.0f, 0.0f, 2.0f, 2.0f, NULL, 0xffffffff, 0xff808080);
+        cel_tex(0, tfmt(NV10_R5G6B5, 0, 1, 4, 4, 1, 1), 0x60000 + (uint32_t) r * 0x200, 1, 2, 0, 0, 0);
+        cel_quad(x, 20, x + 16, 40, 1.0f, 0.3f, 0.0f, 0.0f, 2.0f, 2.0f, NULL, 0xffffffff, 0xff808080);
+    }
+    cel_flush("NV10 INDEX8 mixed");
+}
+
 static void
 test_nv10(void)
 {
@@ -867,6 +915,7 @@ test_nv10(void)
     test_nv10_mixed();
     test_nv10_cube();
     test_nv10_cube_mixed();
+    test_nv10_index8();
     printf("NV10 textures on the lane: %d triangles' states drawn\n", cel_states);
     free(cel);
 }

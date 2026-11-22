@@ -65,6 +65,8 @@ struct tex_t {
     uint  pitch;                /* RECT row pitch */
     int   cube;                 /* a cube map: six faces +X -X +Y -Y +Z -Z, */
     uint  face_size;            /* face_size bytes apart */
+    int   pal;                  /* NV10 INDEX8: 256 A8R8G8B8 words */
+    uint  pal_base;             /* at pal_base in the arena */
 };
 
 struct state_t {
@@ -440,6 +442,8 @@ texel(int n, int l, int iu, int iv, uint key, inout bool killed, bool cankill)
     raw = tread(S.tex[n].base + g_face + S.tex[n].level_off[l] + swizzle(uint(iu), uint(iv), wl, hl) * uint(bpp), bpp);
     if ((S.tex[n].ckey != 0) && cankill && (raw == (key & ((bpp == 4) ? 0xffffffffu : ((bpp == 2) ? 0xffffu : 0xffu)))))
         killed = true;
+    if ((V_TEX > 2) && (S.tex[n].pal != 0))
+        raw = texm[(S.tex[n].pal_base >> 2) + (raw & 0xffu)];
     return texel_argb(raw, S.tex[n].fmt);
 }
 

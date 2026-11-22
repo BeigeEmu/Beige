@@ -126,6 +126,9 @@ typedef struct {
     uint32_t pitch;
     int32_t  cube;
     uint32_t face_size;
+    /* NV10 INDEX8: the palette's 256 A8R8G8B8 words in the arena */
+    int32_t  pal;
+    uint32_t pal_base;
 } nv4_gpu_tex_t;
 
 typedef struct {
@@ -157,8 +160,8 @@ typedef struct {
     uint32_t first, count;
 } nv4_gpu_row_t;
 
-_Static_assert(sizeof(nv4_gpu_tex_t) == 33 * 4, "nv4_gpu_tex_t layout");
-_Static_assert(sizeof(nv4_gpu_state_t) == 131 * 4, "nv4_gpu_state_t layout");
+_Static_assert(sizeof(nv4_gpu_tex_t) == 35 * 4, "nv4_gpu_tex_t layout");
+_Static_assert(sizeof(nv4_gpu_state_t) == 135 * 4, "nv4_gpu_state_t layout");
 /* the kernel's triangle record: nv4_3d_tri_t's attributes, the NV10
    cube-map coordinates (AT_RT0/AT_RT1) included */
 typedef struct {
@@ -599,6 +602,7 @@ gpu_pack_tex(nv4_gpu_tex_t *o, const nv4_3d_tex_t *t, uint32_t base)
     o->pitch  = t->pitch;
     o->cube      = t->cube;
     o->face_size = t->face_size;
+    o->pal       = t->pal;
 }
 
 static void
@@ -793,8 +797,8 @@ gpu_state_key(const nv4_3d_state_t *s)
         return 0;
     tex = s->tex[1].on ? 2 : (s->tex[0].on ? 1 : 0);
     for (int n = 0; n < 2; n++)
-        if (s->tex[n].on && (s->tex[n].layout || s->tex[n].cube))
-            tex = 3; /* NV10 RECT, DXT or a cube map */
+        if (s->tex[n].on && (s->tex[n].layout || s->tex[n].cube || s->tex[n].pal))
+            tex = 3; /* NV10 RECT, DXT, a cube map or a palette */
     dst = s->ablend || !(s->wr_r && s->wr_g && s->wr_b && s->wr_a);
     z   = s->z_on || s->zen || s->sten;
     return GPU_KEY(tex, s->dx6 ? 1 : 0, dst, z);
@@ -1053,6 +1057,21 @@ nv4_gpu_shade(struct nv4_gpu_s *g, nv4_t *nv4, const nv4_3d_batch_t *b)
                     break;
                 }
                 gpu_pack_tex(&gs[i].tex[n], &s->tex[n], base);
+                if (s->tex[n].on && s->tex[n].pal) {
+                    /* the palette: 1 KB gathered like a texture of its own */
+                    nv4_3d_tex_t pt;
+
+                    memset(&pt, 0, sizeof(pt));
+                    pt.on     = 1;
+                    pt.dma    = s->tex[n].pal_dma;
+                    pt.offset = s->tex[n].pal_off;
+                    pt.size   = 1024;
+                    if ((base = gpu_gather_tex(g, nv4, &pt)) == UINT32_MAX) {
+                        full = 1;
+                        break;
+                    }
+                    gs[i].tex[n].pal_base = base;
+                }
             }
         }
         if (!full)

@@ -75,6 +75,10 @@ typedef struct {
     int      layout, dxt, cube;
     int      rw, rh;
     uint32_t pitch, face_size;
+    /* NV10 INDEX8: 8-bit indices into a palette of 256 A8R8G8B8 words at
+       pal_off through DMA object pal_dma (PALETTE_OFFSET, 250h + 4n) */
+    int      pal;
+    uint32_t pal_dma, pal_off;
 } nv4_3d_tex_t;
 
 typedef struct {

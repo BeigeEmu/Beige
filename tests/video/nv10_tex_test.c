@@ -371,6 +371,41 @@ test_rect(void)
     CHECK_EQ(sample(&t, 0.2f, 2.7f, 0.0f), 0xff000000);
 }
 
+/* INDEX8 (0Bh) 4x4, swizzled: each index through the palette at
+   PALETTE_OFFSET (A8R8G8B8 words; bit 0 picks the DMA object) */
+static void
+test_index8(void)
+{
+    nv4_3d_tex_t t;
+    uint32_t     fmt = (0x0bu << 7) | 0x1000 | (2u << 16) | (2u << 20) | (1u << 24) | (1u << 28);
+
+    memset(nv4->svga.vram, 0, VRAM_SIZE);
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++)
+            nv4->svga.vram[0x3000 + nv4_swizzle(x, y, 2, 2)] = (uint8_t) (y * 4 + x) * 13;
+    for (int i = 0; i < 256; i++)
+        put32(0x4000 + i * 4, ((uint32_t) (255 - i) << 24) | ((uint32_t) i * 0x010203u & 0xffffff));
+    CW(0x250, 0x4000);
+    tex_setup(&t, fmt, 0x3000, 1, 1);
+    CHECK(t.on && t.pal && (t.bpp == 1) && (t.fmt == 6) && (t.size == 16));
+    CHECK_EQ(t.pal_off, 0x4000);
+    CHECK_EQ(t.pal_dma, 0x1234);
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) {
+            uint32_t i = (uint32_t) ((y * 4 + x) * 13) & 0xff;
+
+            CHECK_EQ(sample(&t, ((float) x + 0.5f) / 4.0f, ((float) y + 0.5f) / 4.0f, 0.0f),
+                     ((255 - i) << 24) | ((i * 0x010203u) & 0xffffff));
+        }
+    /* bit 0: the palette through DMA_TEX1 (188h); the low six bits are
+       not part of the offset */
+    CW(0x188, 0x5678);
+    CW(0x250, 0x4000 | 0x3f);
+    tex_setup(&t, fmt, 0x3000, 1, 1);
+    CHECK_EQ(t.pal_dma, 0x5678);
+    CHECK_EQ(t.pal_off, 0x4000);
+}
+
 /* DXT1 8x8 with its mip chain (levels 32, 8, 8, 8 bytes); DXT5 16x16 */
 static void
 test_dxt_tex(void)
@@ -479,6 +514,7 @@ main(void)
     test_rect();
     test_dxt_tex();
     test_cube();
+    test_index8();
 
     free(nv4->svga.vram);
     free(nv4->svga.changedvram);
