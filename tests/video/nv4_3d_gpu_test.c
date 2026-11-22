@@ -12,8 +12,9 @@
  *          states running different kernel variants, ROP fills joining
  *          a batch, a swizzled target (rows that alias: one
  *          workgroup in order), and the GeForce 256's texture types
- *          (RECT, DXT1/3/5 with mips, point and bilinear, mixed with
- *          swizzled textures in one batch). Skipped without a Vulkan device.
+ *          (RECT, DXT1/3/5 with mips, cube maps under perspective,
+ *          point and bilinear, mixed with swizzled textures in one
+ *          batch). Skipped without a Vulkan device.
  *
  *          The 3D code is included as C, as in nv4_3d_swizzle_test.c,
  *          whose stand-ins for the rest of the card this repeats; the
@@ -499,8 +500,8 @@ test_texture_cache(void)
     NV4_GR(nv4, NV4_PGRAPH_CTX_SWITCH3) = 0;
 }
 
-/* ---- GeForce 256 (NV10 Celsius) textures on the lane: RECT and DXT,
-   alone and with swizzled textures in one batch ---- */
+/* ---- GeForce 256 (NV10 Celsius) textures on the lane: RECT, DXT and
+   cube maps, alone and with swizzled textures in one batch ---- */
 
 static nv10_cel_t *cel;
 static int         cel_states; /* states drawn by the NV10 tests */
@@ -767,6 +768,96 @@ test_nv10_mixed(void)
     cel_flush("NV10 mixed");
 }
 
+/* Cube maps (A8R8G8B8 32x32, R5G6B5 16x16, DXT1 and DXT5 16x16, full
+   mip chains) under perspective, the direction sweeping across faces,
+   on either unit, point and bilinear, with mips and without */
+static void
+test_nv10_cube(void)
+{
+    static const int   fm[4][2]   = { { NV10_A8R8G8B8, 5 }, { NV10_R5G6B5, 4 }, { NV10_DXT1, 4 }, { NV10_DXT5, 4 } };
+    static const int   filt[5][2] = { { 1, 1 }, { 2, 2 }, { 3, 1 }, { 6, 2 }, { 4, 2 } };
+    static const float dirs[4][3][4] = {
+        /* s, t, r per corner (times q in the setup) */
+        { { 1.0f, 0.9f, -0.8f, 0.7f }, { 0.2f, -0.6f, 1.0f, 0.9f }, { -0.5f, 0.8f, 0.6f, -1.0f } },
+        { { -1.0f, -0.2f, 0.3f, 0.1f }, { 0.4f, 1.0f, -1.0f, 0.2f }, { 0.9f, -0.3f, 0.2f, 1.0f } },
+        { { 0.05f, 0.1f, -0.1f, 0.02f }, { 0.08f, -0.03f, 0.1f, 0.1f }, { 1.0f, 1.0f, 1.0f, 1.0f } },
+        { { 3.0f, -2.0f, 0.5f, -0.4f }, { -0.5f, 2.5f, 3.0f, -2.0f }, { -1.0f, 0.5f, -3.0f, 2.0f } },
+    };
+    int k = 0;
+
+    fill_vram();
+    tex_bytes(0x40000, 0xc0000, 3);
+    cel_setup(1);
+    for (int f = 0; f < 4; f++)
+        for (int fl = 0; fl < 5; fl++)
+            for (int unit = 0; unit < 2; unit++, k++) {
+                uint32_t     off = 0x40000 + (uint32_t) k * 0x4000;
+                float        x = (float) ((k % 8) * 16), y = (float) ((k / 8) * 13);
+                cv_t         v[4];
+
+                cel_tex(unit, tfmt(fm[f][0], 1, 15, fm[f][1], fm[f][1], 3, 3), off, filt[fl][0], filt[fl][1], 0, 0, 0);
+                if (k & 2)
+                    cel_tex(unit ^ 1, tfmt(NV10_A4R4G4B4, 0, 15, 4, 4, 2, 1), 0xb0000 + (uint32_t) k * 32, 6, 2, 0, 0,
+                            0);
+                else
+                    cel_tex(unit ^ 1, 0, 0, 0, 0, 0, 0, 0);
+                /* the corners' directions (s, t, r) */
+                for (int i = 0; i < 4; i++) {
+                    float q = (i & 1) ? 0.25f : 1.2f;
+
+                    memset(&v[i], 0, sizeof(v[i]));
+                    v[i].x           = x + (((i == 1) || (i == 2)) ? 16.0f : 0.0f);
+                    v[i].y           = y + ((i >= 2) ? 13.0f : 0.0f);
+                    v[i].z           = 0.5f;
+                    v[i].rhw         = q;
+                    v[i].s[unit]     = dirs[k % 4][0][i];
+                    v[i].t[unit]     = dirs[k % 4][1][i];
+                    v[i].r[unit]     = dirs[k % 4][2][i];
+                    v[i].s[unit ^ 1] = 0.3f * (float) i - 0.2f;
+                    v[i].t[unit ^ 1] = 1.1f - 0.4f * (float) i;
+                    v[i].color       = 0xff000000 | (0x40302010u * (uint32_t) (i + 1));
+                }
+                cel_tri(&v[0], &v[1], &v[2]);
+                cel_tri(&v[0], &v[2], &v[3]);
+            }
+    cel_flush("NV10 cube maps");
+    /* both units cube maps, one big perspective quad */
+    cel_tex(0, tfmt(NV10_A8R8G8B8, 1, 15, 5, 5, 3, 3), 0x40000, 6, 2, 0, 0, 0);
+    cel_tex(1, tfmt(NV10_DXT5, 1, 15, 4, 4, 3, 3), 0x60000, 3, 1, 0, 0, 0);
+    {
+        static const float rr[4] = { 1.0f, -0.5f, -1.0f, 0.5f };
+
+        cel_quad(0, 0, 128, 64, 1.5f, 0.2f, -1.0f, -0.8f, 1.0f, 0.9f, rr, 0xff806040, 0xff4080c0);
+    }
+    cel_flush("NV10 two cube maps");
+}
+
+/* Cube maps in one batch with RECT, DXT and swizzled textures, the
+   direction on unit 0 and unit 1 by turns */
+static void
+test_nv10_cube_mixed(void)
+{
+    static const float rr[4] = { 0.7f, -0.9f, 0.4f, 1.0f };
+
+    fill_vram();
+    tex_bytes(0x40000, 0xc0000, 5);
+    cel_setup(1);
+    for (int i = 0; i < 8; i++) {
+        float x = (float) (i * 16);
+
+        cel_tex(0, tfmt(0x11, 0, 1, 0, 0, 1, 1), 0x40003 + (uint32_t) i * 0x800, 2, 1 + (i & 1), 51, 23, 9);
+        cel_tex(1, 0, 0, 0, 0, 0, 0, 0);
+        cel_quad(x, 0, x + 16, 16, 1.0f, 0.5f, -1.0f, -1.0f, 25.0f, 10.0f, NULL, 0xffffffff, 0xff000000);
+        cel_tex(i & 1, tfmt(NV10_R5G6B5, 1, 15, 3, 3, 3, 3), 0x70000 + (uint32_t) i * 0x800, 6 - (i & 2), 2, 0, 0, 0);
+        cel_tex((i & 1) ^ 1, tfmt(NV10_DXT1, 0, 15, 4, 4, 1, 2), 0x80000 + (uint32_t) i * 0x400, 3, 1, 0, 0, 0);
+        cel_quad(x, 16, x + 16, 40, 1.4f, 0.3f, -0.6f, 0.5f, 0.9f, -0.7f, rr, 0xff8080ff, 0xffff8080);
+        cel_tex(0, tfmt(NV10_A8R8G8B8, 0, 15, 4, 4, 1, 1), 0x50000 + (uint32_t) i * 0x800, 6, 2, 0, 0, 0);
+        cel_tex(1, 0, 0, 0, 0, 0, 0, 0);
+        cel_quad(x, 40, x + 16, 64, 1.0f, 0.3f, 0.0f, 0.0f, 3.0f, 2.0f, NULL, 0xff102030, 0xffa0b0c0);
+    }
+    cel_flush("NV10 cube maps mixed");
+}
+
 static void
 test_nv10(void)
 {
@@ -774,6 +865,8 @@ test_nv10(void)
     test_nv10_rect();
     test_nv10_dxt();
     test_nv10_mixed();
+    test_nv10_cube();
+    test_nv10_cube_mixed();
     printf("NV10 textures on the lane: %d triangles' states drawn\n", cel_states);
     free(cel);
 }

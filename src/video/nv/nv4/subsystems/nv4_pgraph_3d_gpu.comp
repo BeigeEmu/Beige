@@ -45,7 +45,7 @@
 layout(local_size_x = 64) in;
 
 layout(constant_id = 0) const int V_TEX    = 3; /* texture stages a state may use: 0, 1 or 2; 3: both, and the
-                                                   NV10 RECT and DXT layouts */
+                                                   NV10 RECT and DXT layouts and cube maps */
 layout(constant_id = 1) const int V_DX6    = 1; /* combiners (the DX6 class, NV10 Celsius) */
 layout(constant_id = 2) const int V_DST    = 1; /* blending or write masks read the destination */
 layout(constant_id = 3) const int V_Z      = 1; /* depth test, depth buffer or stencil */
@@ -63,6 +63,8 @@ struct tex_t {
     uint  level_off[12];
     int   tlayout, dxt, rw, rh; /* NV10: 0 swizzled, 1 RECT, 2 DXT; DXT 1/3/5; RECT size */
     uint  pitch;                /* RECT row pitch */
+    int   cube;                 /* a cube map: six faces +X -X +Y -Y +Z -Z, */
+    uint  face_size;            /* face_size bytes apart */
 };
 
 struct state_t {
@@ -99,11 +101,13 @@ struct state_t {
 #define AT_SG  11
 #define AT_SB  12
 #define AT_FOG 13
+#define AT_RT0 14 /* r * q of units 0 and 1: the cube maps' third coordinate */
+#define AT_RT1 15
 
 struct tri_t {
     int   state;
     float x0, y0;
-    float c[14], dx[14], dy[14];
+    float c[16], dx[16], dy[16];
 };
 
 layout(std430, binding = 0) buffer Vram { uint vram[]; };
@@ -121,6 +125,8 @@ layout(push_constant) uniform PC {
 
 uint g_si; /* state of the span being shaded */
 uint g_ti; /* its triangle */
+uint  g_face;       /* arena bytes to the face a cube map samples (0 otherwise) */
+float g_rt0, g_rt1; /* the pixel's AT_RT0/AT_RT1 (tex_stage's signature stays) */
 #define S st[g_si]
 #define T tris[g_ti]
 
@@ -402,7 +408,7 @@ texel10(int n, int l, int wl, int hl, int iu, int iv)
 {
     int  w      = (S.tex[n].tlayout == 1) ? S.tex[n].rw : (1 << wl);
     int  h      = (S.tex[n].tlayout == 1) ? S.tex[n].rh : (1 << hl);
-    uint b      = S.tex[n].base + S.tex[n].level_off[l];
+    uint b      = S.tex[n].base + g_face + S.tex[n].level_off[l];
     bool border = false;
 
     iu = wrap10(iu, w, S.tex[n].wrap_u, border);
@@ -431,7 +437,7 @@ texel(int n, int l, int iu, int iv, uint key, inout bool killed, bool cankill)
     iv = wrap(iv, 1 << hl, S.tex[n].wrap_v, border);
     if (border)
         return 0u;
-    raw = tread(S.tex[n].base + S.tex[n].level_off[l] + swizzle(uint(iu), uint(iv), wl, hl) * uint(bpp), bpp);
+    raw = tread(S.tex[n].base + g_face + S.tex[n].level_off[l] + swizzle(uint(iu), uint(iv), wl, hl) * uint(bpp), bpp);
     if ((S.tex[n].ckey != 0) && cankill && (raw == (key & ((bpp == 4) ? 0xffffffffu : ((bpp == 2) ? 0xffffu : 0xffu)))))
         killed = true;
     return texel_argb(raw, S.tex[n].fmt);
@@ -969,19 +975,125 @@ unpack_color(uint v)
     return c;
 }
 
-/* One texture stage; white when off. */
+/* nv10_cube_face: the major axis of direction x,y,z (+X -X +Y -Y +Z -Z) */
+int
+cube_face(float x, float y, float z)
+{
+    float ax = abs(x), ay = abs(y), az = abs(z);
+
+    if ((ax >= ay) && (ax >= az))
+        return (x < 0.0) ? 1 : 0;
+    if (ay >= az)
+        return (y < 0.0) ? 3 : 2;
+    return (z < 0.0) ? 5 : 4;
+}
+
+/* nv10_cube_st: the coordinates 0-1 of direction x,y,z on face f */
+vec2
+cube_st(int f, float x, float y, float z)
+{
+    float         sc, tc, ma;
+    precise float s, t;
+
+    switch (f) {
+        case 0:
+            sc = -z;
+            tc = -y;
+            ma = x;
+            break;
+        case 1:
+            sc = z;
+            tc = -y;
+            ma = -x;
+            break;
+        case 2:
+            sc = x;
+            tc = z;
+            ma = y;
+            break;
+        case 3:
+            sc = x;
+            tc = -z;
+            ma = -y;
+            break;
+        case 4:
+            sc = x;
+            tc = -y;
+            ma = z;
+            break;
+        default:
+            sc = -x;
+            tc = -y;
+            ma = -z;
+            break;
+    }
+    if (!(ma > 1e-20))
+        ma = 1e-20;
+    s = 0.5 * (fdiv_cr(sc, ma) + 1.0);
+    t = 0.5 * (fdiv_cr(tc, ma) + 1.0);
+    return vec2(s, t);
+}
+
+/* nv10_sample_cube's set-up: unit n's direction (s, t, r times q,
+   undivided) picks the face (g_face, the arena bytes to it) and the
+   coordinates there (u, v); the level of detail comes from the face
+   coordinates one pixel right and one down */
+void
+cube_coords(int n, int au, int av, int ar, float uq, float vq, float rq, out float u, out float v, out float lod)
+{
+    int           f  = cube_face(uq, vq, rq);
+    precise float xx = uq + T.dx[au];
+    precise float xy = vq + T.dx[av];
+    precise float xz = rq + T.dx[ar];
+    precise float yx = uq + T.dy[au];
+    precise float yy = vq + T.dy[av];
+    precise float yz = rq + T.dy[ar];
+    vec2          p0 = cube_st(f, uq, vq, rq);
+    vec2          p1 = cube_st(f, xx, xy, xz);
+    vec2          p2 = cube_st(f, yx, yy, yz);
+    precise float sz = float(1 << S.tex[n].wlog);
+    precise float s1 = p1.x - p0.x;
+    precise float t1 = p1.y - p0.y;
+    precise float s2 = p2.x - p0.x;
+    precise float t2 = p2.y - p0.y;
+    precise float rx = (s1 * s1 + t1 * t1) * sz * sz;
+    precise float ry = (s2 * s2 + t2 * t2) * sz * sz;
+    precise float r  = (rx > ry) ? rx : ry;
+    precise float h  = -16.0;
+
+    if (r > 0.0)
+        h = 0.5 * log2_bits(r);
+    g_face = uint(f) * S.tex[n].face_size;
+    u      = p0.x;
+    v      = p0.y;
+    lod    = h;
+}
+
+/* One texture stage; white when off. One sample_tex for a plain
+   texture or a cube map (a cube map is NV10's, whose textures have no
+   colour key: ckey 0, so it keys nothing out, as on the CPU). */
 ivec4
 tex_stage(int n, int au, int av, float q, float iq, float uq, float vq, inout bool killed)
 {
+    float u, v, lod;
+    bool  cube = (V_TEX > 2) && (S.tex[n].cube != 0);
+    uint  c;
+
     if ((n >= V_TEX) || (S.tex[n].on == 0))
         return ivec4(255);
-    {
-        precise float u   = uq * iq;
-        precise float v   = vq * iq;
-        float         lod = lod_of(au, av, (S.persp != 0) ? q : 1.0, iq, uq, vq, S.tex[n].wlog, S.tex[n].hlog);
+    if (cube)
+        cube_coords(n, au, av, (n != 0) ? AT_RT1 : AT_RT0, uq, vq, (n != 0) ? g_rt1 : g_rt0, u, v, lod);
+    else {
+        precise float pu = uq * iq;
+        precise float pv = vq * iq;
 
-        return rgba(sample_tex(n, u, v, lod, S.color_key, killed));
+        u   = pu;
+        v   = pv;
+        lod = lod_of(au, av, (S.persp != 0) ? q : 1.0, iq, uq, vq, S.tex[n].wlog, S.tex[n].hlog);
     }
+    c      = sample_tex(n, u, v, lod, S.color_key, killed);
+    g_face = 0u;
+    return rgba(c);
 }
 
 /* nv4_3d_pix: pixel x,y of a surface of <pitch>, or of the swizzled
@@ -1000,7 +1112,7 @@ shade(int x, int y)
 {
     precise float px = float(x) + S.origin - T.x0;
     precise float py = float(y) + S.origin - T.y0;
-    precise float at[14];
+    precise float at[16];
     int           bpp  = S.bpp;
     uint          ca   = S.col_base + pix(S.col_pitch, x, y);
     uint          za   = S.z_base + pix(S.z_pitch, x, y);
@@ -1037,6 +1149,15 @@ shade(int x, int y)
     }
     for (int i = 0; i < 14; i++)
         at[i] = T.c[i] + T.dx[i] * px + T.dy[i] * py;
+    /* the cube maps' third coordinates, only for a cube map (as the CPU) */
+    at[AT_RT0] = 0.0;
+    at[AT_RT1] = 0.0;
+    if ((V_TEX > 2) && ((S.tex[0].cube != 0) || (S.tex[1].cube != 0)))
+        for (int i = 14; i < 16; i++)
+            at[i] = T.c[i] + T.dx[i] * px + T.dy[i] * py;
+    g_rt0  = at[AT_RT0];
+    g_rt1  = at[AT_RT1];
+    g_face = 0u;
     if (at[AT_Q] <= 0.0)
         at[AT_Q] = 1e-6;
 

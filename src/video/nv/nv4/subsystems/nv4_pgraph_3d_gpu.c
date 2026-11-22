@@ -121,9 +121,11 @@ typedef struct {
     uint32_t base; /* level 0 in the texture arena */
     uint32_t level_off[12];
     /* NV10: layout (0 swizzled, 1 RECT, 2 DXT), DXT kind, RECT size
-       and row pitch */
+       and row pitch; a cube map and its faces' distance */
     int32_t  layout, dxt, rw, rh;
     uint32_t pitch;
+    int32_t  cube;
+    uint32_t face_size;
 } nv4_gpu_tex_t;
 
 typedef struct {
@@ -155,10 +157,10 @@ typedef struct {
     uint32_t first, count;
 } nv4_gpu_row_t;
 
-_Static_assert(sizeof(nv4_gpu_tex_t) == 31 * 4, "nv4_gpu_tex_t layout");
-_Static_assert(sizeof(nv4_gpu_state_t) == 127 * 4, "nv4_gpu_state_t layout");
-/* the kernel's triangle record: nv4_3d_tri_t's first AT_KERNEL
-   attributes (the NV10 cube-map coordinates after them stay on the CPU) */
+_Static_assert(sizeof(nv4_gpu_tex_t) == 33 * 4, "nv4_gpu_tex_t layout");
+_Static_assert(sizeof(nv4_gpu_state_t) == 131 * 4, "nv4_gpu_state_t layout");
+/* the kernel's triangle record: nv4_3d_tri_t's attributes, the NV10
+   cube-map coordinates (AT_RT0/AT_RT1) included */
 typedef struct {
     int   state;
     float x0, y0;
@@ -166,7 +168,7 @@ typedef struct {
 } nv4_gpu_tri_t;
 
 _Static_assert(sizeof(nv4_gpu_tri_t) == (3 + 3 * AT_KERNEL) * 4, "nv4_gpu_tri_t layout");
-_Static_assert(AT_KERNEL == 14, "the kernel interpolates 14 attributes");
+_Static_assert(AT_KERNEL == 16, "the kernel interpolates 16 attributes");
 
 /* The ranges of VRAM a batch reads and writes: its regions, or for rows
    that alias the merged reach of its states */
@@ -203,8 +205,8 @@ typedef struct {
 #    define GPU_UPLOADS (GPU_DOWNS * (1 + NV_GPU_SLOTS * GPU_DOWNS))
 
 /* Kernel variants: V_TEX (0-2 stages; 3 both stages and the NV10 RECT
-   and DXT layouts), V_DX6, V_DST, V_Z as an index (gpu_state_key), and
-   the serial kernel after them */
+   and DXT layouts and cube maps), V_DX6, V_DST, V_Z as an index
+   (gpu_state_key), and the serial kernel after them */
 #    define GPU_KEY(tex, dx6, dst, z) (((tex) << 3) | ((dx6) << 2) | ((dst) << 1) | (z))
 #    define GPU_KEY_TEX(k)            ((k) >> 3)
 #    define GPU_KEY_BITS(k)           ((k) &7)
@@ -595,6 +597,8 @@ gpu_pack_tex(nv4_gpu_tex_t *o, const nv4_3d_tex_t *t, uint32_t base)
     o->rw     = t->rw;
     o->rh     = t->rh;
     o->pitch  = t->pitch;
+    o->cube      = t->cube;
+    o->face_size = t->face_size;
 }
 
 static void
@@ -789,8 +793,8 @@ gpu_state_key(const nv4_3d_state_t *s)
         return 0;
     tex = s->tex[1].on ? 2 : (s->tex[0].on ? 1 : 0);
     for (int n = 0; n < 2; n++)
-        if (s->tex[n].on && s->tex[n].layout)
-            tex = 3; /* NV10 RECT or DXT */
+        if (s->tex[n].on && (s->tex[n].layout || s->tex[n].cube))
+            tex = 3; /* NV10 RECT, DXT or a cube map */
     dst = s->ablend || !(s->wr_r && s->wr_g && s->wr_b && s->wr_a);
     z   = s->z_on || s->zen || s->sten;
     return GPU_KEY(tex, s->dx6 ? 1 : 0, dst, z);
