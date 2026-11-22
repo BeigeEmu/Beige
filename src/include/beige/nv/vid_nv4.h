@@ -491,6 +491,7 @@ typedef struct nv10_cel_s {
     nv10_cvtx_t hist[4];   /* the last vertices, by index mod 4 */
     nv10_attr_t cur;
     int         state;     /* its draw state in the batch, -1: none */
+    uint32_t    vtxdma_w0; /* DMA_VTXBUF's word 0 as it was bound (the chip latches it) */
     nv10_xf_t   xf;
 } nv10_cel_t;
 
@@ -756,6 +757,7 @@ extern uint32_t nv4_straps(const nv4_t *nv4);
 extern uint32_t nv4_straps_cur(const nv4_t *nv4);
 extern int      nv10_celsius_method(nv4_t *nv4, int chid, uint32_t mthd, uint32_t data);
 extern void     nv10_celsius_reset(nv4_t *nv4);
+extern int      nv10_cel_dbg_tris;
 extern void     nv10_xf_build(nv10_cel_t *c);
 extern void     nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o);
 extern void     nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0,

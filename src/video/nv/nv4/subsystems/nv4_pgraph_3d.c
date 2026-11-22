@@ -2345,6 +2345,8 @@ static void nv4_3d_triangle(nv4_t *nv4, int chid, int cls, int i0, int i1, int i
 /* A Celsius triangle: three vertices in the TNT's TL form, drawn with
    the channel's Celsius draw state through the DX6 triangle setup. The
    DX5/DX6 classes' own vertices and state index are kept aside. */
+int nv10_cel_dbg_tris = -1; /* triangles still logged (NV10_CEL_DEBUG, debug_cmd "dev celtris N") */
+
 void
 nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0, const nv4_d3d_vtx_t *v1,
                     const nv4_d3d_vtx_t *v2)
@@ -2363,14 +2365,15 @@ nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0
     nv4_3d_triangle(nv4, chid, 0x56, 0, 1, 2);
     c->state = d->state;
     {
-        static int dbg = -1;
+        int dbg;
 
-        if (dbg < 0)
-            dbg = getenv("NV10_CEL_DEBUG") ? atoi(getenv("NV10_CEL_DEBUG")) : 0;
+        if (nv10_cel_dbg_tris < 0)
+            nv10_cel_dbg_tris = getenv("NV10_CEL_DEBUG") ? atoi(getenv("NV10_CEL_DEBUG")) : 0;
+        dbg = nv10_cel_dbg_tris;
         if ((dbg > 0) && nv4->batch3d && (c->state >= 0)) {
             const nv4_3d_state_t *s = &nv4->batch3d->states[c->state];
 
-            dbg--;
+            nv10_cel_dbg_tris--;
             pclog("nv10 cel: tri (%.1f,%.1f %.3f %.3f c%08x s%08x t%.3f,%.3f) (%.1f,%.1f) (%.1f,%.1f)\n", v0->sx, v0->sy,
                   v0->sz, v0->rhw, v0->color, v0->specular, v0->tu[0], v0->tv[0], v1->sx, v1->sy, v2->sx, v2->sy);
             pclog("nv10 cel:   state col %08x pitch %u fmt %x clip %d,%d-%d,%d z %d/%d/%d tex0 %d fmt %d dma %04x off %08x "
