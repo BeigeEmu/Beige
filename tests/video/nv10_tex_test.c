@@ -261,7 +261,7 @@ tex_setup(nv4_3d_tex_t *t, uint32_t fmt, uint32_t off, int min, int mag)
     CW(0x184, 0x1234); /* DMA_TEX0 */
     CW(0x218, off);
     CW(0x220, fmt | 1);
-    CW(0x228, 1u << 30);
+    CW(0x228, (1u << 30) | (15u << 14)); /* enabled, MIPMAP_MAX_LOD 15 */
     CW(0x248, ((uint32_t) mag << 28) | ((uint32_t) min << 24));
     nv10_cel_tex(nv4, &cel, 0, t);
 }
@@ -442,6 +442,51 @@ test_dxt_tex(void)
     }
 }
 
+/* TEX_ENABLE's MIPMAP_MIN_LOD (29:26) / MAX_LOD (17:14): an A8R8G8B8 8x8
+   with four levels (0, 256, 320, 336), level l filled with FF0000F0h + l.
+   21.83's OpenGL ICD sets min = max = n for GL_TEXTURE_BASE_LEVEL =
+   GL_TEXTURE_MAX_LEVEL = n; its D3D sets max = levels - 1. */
+static void
+test_lod_clamp(void)
+{
+    static const uint32_t off[4] = { 0, 256, 320, 336 };
+    static const int      sz[4]  = { 64, 16, 4, 1 };
+    uint32_t              fmt    = (6u << 7) | (4u << 12) | (3u << 16) | (3u << 20) | (1u << 24) | (1u << 28);
+    nv4_3d_tex_t          t;
+
+    memset(nv4->svga.vram, 0, VRAM_SIZE);
+    for (int l = 0; l < 4; l++)
+        for (int i = 0; i < sz[l]; i++)
+            put32(0x6000 + off[l] + i * 4, 0xff0000f0 + l);
+    tex_setup(&t, fmt, 0x6000, 3, 1);
+    CHECK_EQ(t.levels, 4);
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, 0.0f), 0xff0000f0);
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, 2.1f), 0xff0000f2);
+
+    /* min = max = 2: level 2 whatever the LOD */
+    CW(0x228, (1u << 30) | (2u << 26) | (2u << 14));
+    nv10_cel_tex(nv4, &cel, 0, &t);
+    CHECK(t.levels == 1 && t.wlog == 1 && t.hlog == 1 && t.offset == 0x6000 + 320 && t.size == 20);
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, -1.0f), 0xff0000f2);
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, 0.0f), 0xff0000f2);
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, 3.0f), 0xff0000f2);
+
+    /* min 1, max 2: levels 1 and 2 */
+    CW(0x228, (1u << 30) | (1u << 26) | (2u << 14));
+    nv10_cel_tex(nv4, &cel, 0, &t);
+    CHECK(t.levels == 2 && t.wlog == 2 && t.offset == 0x6000 + 256 && t.level_off[1] == 64);
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, -2.0f), 0xff0000f1);
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, 1.0f), 0xff0000f2);
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, 6.0f), 0xff0000f2);
+
+    /* max 0: level 0 only */
+    CW(0x228, 1u << 30);
+    nv10_cel_tex(nv4, &cel, 0, &t);
+    CHECK(t.levels == 1 && t.wlog == 3 && t.offset == 0x6000);
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, 3.0f), 0xff0000f0);
+    CW(0x228, (1u << 30) | (15u << 14));
+}
+
 /* Face selection and coordinates; an A8R8G8B8 4x4 cube map, one level
    (64 bytes, faces 128 bytes apart), face f filled with FF0000F0h + f */
 static void
@@ -513,6 +558,7 @@ main(void)
     test_dxt_decode();
     test_rect();
     test_dxt_tex();
+    test_lod_clamp();
     test_cube();
     test_index8();
 

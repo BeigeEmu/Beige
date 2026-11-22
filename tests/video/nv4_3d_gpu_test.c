@@ -576,7 +576,7 @@ cel_tex(int n, uint32_t fmt, uint32_t off, int min, int mag, uint32_t pitch, int
 {
     CW(0x218 + n * 4, off);
     CW(0x220 + n * 4, fmt);
-    CW(0x228 + n * 4, fmt ? (1u << 30) : 0);
+    CW(0x228 + n * 4, fmt ? ((1u << 30) | (15u << 14)) : 0); /* MIPMAP_MAX_LOD 15 */
     CW(0x230 + n * 4, pitch << 16);
     CW(0x240 + n * 4, ((uint32_t) rw << 16) | (uint32_t) rh);
     CW(0x248 + n * 4, ((uint32_t) mag << 28) | ((uint32_t) min << 24));
@@ -906,6 +906,43 @@ test_nv10_index8(void)
     cel_flush("NV10 INDEX8 mixed");
 }
 
+/* W-buffering (290h bit 16): the depth is 1/q per pixel, the vertices'
+   1/w already scaled so it runs 0-1 over the buffer (nv10_celsius.c
+   to_window). Interpenetrating perspective quads with depth LEQUAL on
+   the lane and the CPU; then a flat quad at 1/w = 4 (w 0.25) leaves
+   0.25 x (2^24 - 1) in the depth buffer's bits 31:8. */
+static void
+test_nv10_wbuf(void)
+{
+    uint32_t z;
+
+    fill_vram();
+    cel_setup(1);
+    CW(0x290, 0x10000);
+    for (int i = 0; i < 6; i++) {
+        float o = (float) i * 9.0f;
+
+        cel_quad(2 + o, 2, 70 + o, 60, 1.3f + 0.2f * (float) i, 1.05f, 0, 0, 1, 1, NULL, 0xff2040c0 + (uint32_t) i,
+                 0xffc04020);
+        cel_quad(5, 1 + o * 0.5f, 120, 40 + o * 0.5f, 1.02f, 1.6f - 0.1f * (float) i, 0, 0, 1, 1, NULL, 0xff40c040,
+                 0xff808000 + (uint32_t) i);
+    }
+    cel_flush("NV10 W-buffer");
+
+    fill_vram();
+    cel_setup(1);
+    CW(0x290, 0x10000);
+    CW(0x354, 0x207); /* ALWAYS */
+    cel_quad(0, 0, 16, 16, 4.0f, 4.0f, 0, 0, 1, 1, NULL, 0xffffffff, 0xffffffff);
+    cel_flush("NV10 W-buffer value");
+    nv4_gpu_wait(nv4->batch3d->gpu, nv4);
+    memcpy(&z, nv4->svga.vram + Z_BASE + 5 * 512 + 5 * 4, 4);
+    if ((z >> 8) != (uint32_t) (0.25f * 16777215.0f)) {
+        fprintf(stderr, "  NV10 W-buffer value: depth %06x, want %06x\n", z >> 8, (uint32_t) (0.25f * 16777215.0f));
+        failures++;
+    }
+}
+
 static void
 test_nv10(void)
 {
@@ -916,6 +953,7 @@ test_nv10(void)
     test_nv10_cube();
     test_nv10_cube_mixed();
     test_nv10_index8();
+    test_nv10_wbuf();
     printf("NV10 textures on the lane: %d triangles' states drawn\n", cel_states);
     free(cel);
 }
