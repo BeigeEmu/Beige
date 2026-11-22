@@ -55,10 +55,10 @@ call_gate_undo_save(void)
     call_gate_undo.stack_seg = cpu_state.seg_ss;
     call_gate_undo.code_seg  = cpu_state.seg_cs;
     call_gate_undo.esp       = ESP;
-    call_gate_undo.stack32   = stack32;
-    call_gate_undo.use32     = use32;
+    call_gate_undo.stack32_v   = stack32;
+    call_gate_undo.use32_v     = use32;
     call_gate_undo.status    = cpu_cur_status;
-    call_gate_undo.oldcpl    = oldcpl;
+    call_gate_undo.oldcpl_v    = oldcpl;
     call_gate_undo.active    = 1;
 }
 
@@ -69,14 +69,14 @@ call_gate_undo_restore(void)
     cpu_state.seg_cs = call_gate_undo.code_seg;
     mem_held_release();
     ESP              = call_gate_undo.esp;
-    stack32          = call_gate_undo.stack32;
-    use32            = call_gate_undo.use32;
+    stack32          = call_gate_undo.stack32_v;
+    use32            = call_gate_undo.use32_v;
     cpu_cur_status   = (cpu_cur_status & ~CALL_GATE_STATUS) | (call_gate_undo.status & CALL_GATE_STATUS);
     /* Back in ring 3: what the transfer added to the lookup tables at the
        gate's level skipped the ring 3 checks of the page walk */
     if ((CPL == 3) && (oldcpl != 3))
         flushmmucache_ring3();
-    oldcpl           = call_gate_undo.oldcpl;
+    oldcpl           = call_gate_undo.oldcpl_v;
     call_gate_undo.active = 0;
 }
 

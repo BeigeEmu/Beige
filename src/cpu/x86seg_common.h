@@ -43,10 +43,10 @@ typedef struct call_gate_undo_t {
     x86seg   stack_seg;
     x86seg   code_seg;
     uint32_t esp;
-    int      stack32;
-    uint32_t use32;
+    int      stack32_v; /* Beige: not stack32 and use32, which are cpu_state macros */
+    uint32_t use32_v;
     uint32_t status;
-    int      oldcpl;
+    int      oldcpl_v; /* Beige: oldcpl is a cpu_state macro */
     int      active;
 } call_gate_undo_t;
 

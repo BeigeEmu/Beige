@@ -402,6 +402,11 @@ mem_xlat_bump(void)
     }
 }
 
+#endif /* CPU_FX */
+
+/* Beige: from here to mem_held_promote() in both copies of the CPU core
+   (cpu_fx.c): the accesses and the walks use them. */
+
 /* The bus pages those two walks translated to: mmu_walk_frame and
    mmu_walk_prev_frame, the processor's own (mem_tlb_t). */
 
@@ -707,6 +712,8 @@ mem_held_promote(void)
     mem_held_list_num = 0;
     mem_held_num      = 0;
 }
+
+#ifndef CPU_FX
 
 
 static void

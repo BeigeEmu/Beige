@@ -193,6 +193,11 @@ extern int           fpu_get_type_from_index(const cpu_family_t *cpu_family, int
 
 extern int cpu_override_interpreter;
 
+/* Beige: what the Settings dialog asks of a CPU (cpu.h has the rest). */
+extern int cpu_pentium_f00f;
+extern int cpu_family_has_f00f(const cpu_family_t *family, int cpu);
+extern int cpu_smp_cpu_type_capable(const cpu_family_t *family, int cpu);
+
 extern int cpu_dyn_accurate_fpu_env;
 extern int cpu_dyn_block_link;
 /* 1 if this build's recompiler can link blocks (codegen_block.c). */
