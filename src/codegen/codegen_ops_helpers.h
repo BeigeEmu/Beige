@@ -88,12 +88,13 @@ CHECK_SEG_LIMITS(UNUSED(codeblock_t *block), ir_data_t *ir, x86seg *seg, int add
     /*#SS(0) through SS, #GP(0) through the others*/
     void *rout = (seg == &cpu_state.seg_ss) ? codegen_ss_rout : codegen_gpf_rout;
 
-    /*A wide DS or SS has limit_high 0xffffffff, which the 32-bit end of the
-      access can't exceed: only the low bound is tested*/
-    if ((seg == &cpu_state.seg_ds && codegen_wide_ds && !(cpu_cur_status & CPU_STATUS_NOTWIDEDS)) || (seg == &cpu_state.seg_ss && codegen_wide_ss && !(cpu_cur_status & CPU_STATUS_NOTWIDESS))) {
-        uop_CMP_JB(ir, addr_reg, ireg_seg_limit_low(seg), rout);
+    /*A wide DS or SS spans 0 to 0xffffffff (Beige: cpu_wide_status() wants
+      limit_low 0 too), which no 32-bit address or end leaves: no test, as
+      for a flat one. Before, the low bound was tested, and that exit was a
+      write-back of every dirty register and the end of an MXCSR run at each
+      access through a segment with a base (DOS extenders, Win9x DOS boxes)*/
+    if ((seg == &cpu_state.seg_ds && codegen_wide_ds && !(cpu_cur_status & CPU_STATUS_NOTWIDEDS)) || (seg == &cpu_state.seg_ss && codegen_wide_ss && !(cpu_cur_status & CPU_STATUS_NOTWIDESS)))
         return;
-    }
 
 #ifdef CODEGEN_BACKEND_HAS_STACK_LIMIT_UOPS
     /*Limits 0..0xffff (codegen_v86_64k): an address known to be at most
@@ -146,10 +147,9 @@ CHECK_STACK_LIMITS(codeblock_t *block, ir_data_t *ir, int addr_reg, int n, int t
     }
 #ifdef CODEGEN_BACKEND_HAS_STACK_LIMIT_UOPS
     (void) temp_reg;
-    if (codegen_flat_ss && !(cpu_cur_status & CPU_STATUS_NOTFLATSS))
+    /*Beige: a wide SS starts at 0 as a flat one does (cpu_wide_status())*/
+    if ((codegen_flat_ss && !(cpu_cur_status & CPU_STATUS_NOTFLATSS)) || (codegen_wide_ss && !(cpu_cur_status & CPU_STATUS_NOTWIDESS)))
         uop_CMN_IMM_JC(ir, addr_reg, n - 1, codegen_ss_rout);
-    else if (codegen_wide_ss && !(cpu_cur_status & CPU_STATUS_NOTWIDESS))
-        uop_CMP_JNWITHIN_TOP(ir, addr_reg, ireg_seg_limit_low(&cpu_state.seg_ss), n - 1, codegen_ss_rout);
     else {
         /*A 32-bit end that wrapped passes the high limit test*/
         CHECK_SEG_LIMITS(block, ir, &cpu_state.seg_ss, addr_reg, n - 1);

@@ -921,6 +921,10 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 #    endif
                 codegen_reg_cold_restore();
             }
+#    ifdef CODEGEN_BACKEND_HAS_SSE_MXCSR
+            /*Beige: the MXCSR run as at the branch*/
+            codegen_mxcsr_cold_end(block, cold_rejoin);
+#    endif
             for (uop_t *uop_dest = uop; uop_dest->jump_list_next != -1;) {
                 uop_dest = &ir->uops[uop_dest->jump_list_next];
                 codegen_set_jump_dest(block, uop_dest->p);
@@ -1027,6 +1031,10 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
                     JSTAT(JSTAT_COLD_PLAIN);
                     codegen_reg_flush(ir, block);
                 }
+#    ifdef CODEGEN_BACKEND_HAS_SSE_MXCSR
+                /*Beige: an x87 run goes on past the region, or ends here*/
+                codegen_mxcsr_cold_branch(block, cold_plain);
+#    endif
             }
 #endif
 

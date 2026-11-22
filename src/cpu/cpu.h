@@ -972,19 +972,21 @@ extern int cpu_soft_reset_keeps_fpu(void);
 
 
 /* The NOTWIDEDS/NOTWIDESS bit of a segment just loaded, set wherever its
-   NOTFLAT bit is: status with that bit updated */
+   NOTFLAT bit is: status with that bit updated. Beige: wide is the whole
+   4 GB from 0 (limit_low 0 too, so not an expand-down segment), whatever
+   the base: compiled accesses through it test no limit (CHECK_SEG_LIMITS) */
 __attribute__((always_inline)) static inline uint16_t
 cpu_wide_status(const x86seg *s, uint16_t status)
 {
     if (s == &cpu_state.seg_ds) {
         /*A base of 0xffffffff is the null selector's mark, faulted on
           every access (SEG_CHECK_READ/WRITE) whatever the descriptor*/
-        if ((s->limit_high == 0xffffffff) && ((s->access & 0x0a) == 0x02) && (s->base != 0xffffffff))
+        if ((s->limit_high == 0xffffffff) && (s->limit_low == 0) && ((s->access & 0x0a) == 0x02) && (s->base != 0xffffffff))
             status &= ~CPU_STATUS_NOTWIDEDS;
         else
             status |= CPU_STATUS_NOTWIDEDS;
     } else if (s == &cpu_state.seg_ss) {
-        if (s->limit_high == 0xffffffff)
+        if ((s->limit_high == 0xffffffff) && (s->limit_low == 0))
             status &= ~CPU_STATUS_NOTWIDESS;
         else
             status |= CPU_STATUS_NOTWIDESS;
