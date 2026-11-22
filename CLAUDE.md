@@ -405,6 +405,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the voice frames: `'A'` 20 ms of 8000 Hz mu-law, `'D'` a digit), and a plain TCP line reaches its
   ISP (PPP from the first byte). Beige ISP keeps its own copy of `modem_voice.c/.h`: a change to
   the voice frames or codecs here must be made there too.
+- EMU8000 (Sound Blaster AWE32/AWE64, `src/sound/snd_emu8k.c`, 2026-11-22): the chip of the
+  AWE32Emu project, taken from turican0/86Box-AWE32 (branch `masterAWE32`, commit `616801d3`);
+  the same file is used in AWE32Emu and turican0/dosbox-x-AWE32. It is upstream's EMU8000
+  corrected against recordings of a real card: Chamberlin filter, 0.75 dB sustain steps,
+  B-spline interpolation, reverb fitted per preset, measured chorus, the INIT3/INIT4 equaliser,
+  the card's output level and clipping (changes marked `AWE32Emu:`). Keep it close to theirs so
+  their updates drop in: Beige differs only in the include path (`beige/`, `beige.h`) and in
+  its fix of odd-address byte reads (`>> 8`, theirs still `>> 1`). Effects always run, even with
+  no voice active (on purpose: otherwise the output depends on how updates are split), and
+  the filter computes its coefficients per sample -- about 10-25% more emulation time on a
+  P200 DOS rig playing MIDI. `EMU8K_TRACE=<file>` (port writes, for AWE32Emu `--replay`),
+  `AWE32_WAV=<file>` (the chip's output) and `EMU8K_STATE_DUMP=<file>` (+ `EMU8K_STATE_STEP`)
+  write files only when set (`snd_emu8k_trace.c`, `awe32_trace.h`).
 - Roland Sound Canvas MIDI out (`src/sound/midi_soundcanvas.c`, replacing upstream's CLAP-plugin
   device and `src/sound/clap/`, and MUNT's MT-32/CM-32L devices (removed with `src/sound/munt`,
   the MUNT options; `load_sound()` moves `mt32`/`mt32_new`/`cm32l`/`cm32ln` to `soundcanvas`
