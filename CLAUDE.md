@@ -2045,7 +2045,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   10h start address 19:16 (bit 4 enables), 11h overflow/interlace, 15h pitch 9:8, 77h the packed modes, VCLK
   14.31818 MHz x (B0h+1) / (B1h[4:0]+1) >> B1h[7:6] (clock selects 2/3). Sprite 50h-56h, 7Eh/7Fh its address
   in KB, 2 bpp from the low bits, 16-byte rows in both 32x32 and 64x64 (IGSMINI's 32x32 arrow needs that);
-  56h bit 2 puts the hidden RAMDAC control on 3C6 (bit 1 8-bit DAC) and the two sprite colours on 3C8/3C9.
+  56h bit 2 puts the hidden RAMDAC control on 3C6 (bit 1 8-bit DAC, bit 4 bypass) and the two sprite colours on
+  3C8/3C9; without the bypass high colour goes through the palette by component (5-bit red/blue at index c << 3,
+  6-bit green at g << 2: cyber2000fb's direct colour; `cyberpro_conv_16to32()`, and the core's LUT at 24/32 bpp).
   BIOS details: it sizes memory through 64 KB banks with 72h at 4 MB, so addresses past the fitted memory must
   read FFh (a wrap passed a 2 MB card as 4 MB); it samples BEh bits 6/5 as monitor sense at POST, and with them
   clear takes the CRT for missing, writes CBh to FBh and drives the TV, after which IGA2K.DRV's ValidateMode
@@ -2064,7 +2066,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   writes. Verified (rigs `Work-Rigs\igs-cyberpro\`, driver CD `Driver ISOs\IGS CyberPro 2000 drivers (Win31
   Win95 NT351 NT4).iso`): DOS VBE 2.0 modes 640x480-1280x1024 at 8/16/24 bpp (`VBET.COM`, 1024x768x24 and up
   need 4 MB); Windows 95 OSR2 with IGA2K.DRV 2.06 at 640x480 and 1024x768x16, accelerated, DDC monitor; NT4 with
-  IGSMINI 4.0.100 at 640x480x8 and 800x600x16 (test bitmap, menus, hardware cursor). Linux cyber2000fb untried.
+  IGSMINI 4.0.100 at 640x480x8 and 800x600x16 (test bitmap, menus, hardware cursor); Linux 6.1 cyber2000fb
+  (Slax 32-bit, rig `igs-cp2k-linux`: modprobe it, twice if the first prints nothing) at 640x480 in 8/16/24/32 bpp
+  and 800x600x16 set through FBIOPUT_VSCREENINFO (fbcon pans and fills; 6.x fbcon no longer copies).
   Report: `F:\Claude\Beige\Reports\CyberPro 2000 emulation 2026-11-22.md`.
 
 ## Layout and the staged rig
