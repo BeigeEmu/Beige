@@ -275,6 +275,7 @@ static const SOUND_CARD sound_cards[] = {
     { &ymf740c_device               }, /* Beige */
     { &ymf744b_device               }, /* Beige */
     { &ymf754_device                }, /* Beige */
+    { &vortex2_device               },
     /* AC97 */
     { &ad1881_device                },
     { &ad1881a_device               }, /* Beige */
