@@ -806,6 +806,8 @@ codegen_init(void)
        branches; FROUND_S casts first */
     if (getenv("BEIGE_X87_RUN_MEM") != NULL)
         codegen_x87_run_mem = (atoi(getenv("BEIGE_X87_RUN_MEM")) != 0);
+    if (getenv("BEIGE_LAZY_FP") != NULL)
+        codegen_lazy_fp_on = (atoi(getenv("BEIGE_LAZY_FP")) != 0);
     if (getenv("BEIGE_FROUND_CAST") != NULL) {
         extern int codegen_fround_cast_first;
 

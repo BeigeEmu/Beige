@@ -1965,11 +1965,24 @@ codegen_mem_slow(codeblock_t *block, const mem_slow_t *slow)
       the C it calls, and the abort exit, have the host's own MXCSR*/
     if (slow->x87_run)
         host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
+    /*Beige: the FP registers the access kept (codegen_lazy_list_t::fp): the
+      dirty ones stored before the call, which every FP register is lost
+      to, so a fault's exit finds them in memory; all loaded back after*/
+    if (slow->lazy) {
+        for (int i = 0; i < slow->lazy->fp_nr; i++) {
+            if (slow->lazy->fp[i].store)
+                codegen_direct_write_double(block, slow->lazy->fp[i].p, slow->lazy->fp[i].host_reg);
+        }
+    }
     host_x86_CALL(block, slow->rout);
     host_x86_TEST32_REG(block, REG_ESI, REG_ESI);
     codegen_exit_Jcc_add(block, slow->add, codegen_exit_rout, host_x86_JNZ_long, host_x86_JZ_long);
     if (slow->x87_run)
         host_x86_LDMXCSR(block, &cpu_state.new_fp_control);
+    if (slow->lazy) {
+        for (int i = 0; i < slow->lazy->fp_nr; i++)
+            codegen_direct_read_double(block, slow->lazy->fp[i].host_reg, slow->lazy->fp[i].p);
+    }
     if (!slow->store) {
         switch (slow->kind) {
             case MEM_B:

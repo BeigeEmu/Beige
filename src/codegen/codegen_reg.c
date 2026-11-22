@@ -39,6 +39,11 @@ typedef struct host_reg_set_t {
 
 static host_reg_set_t host_reg_set;
 static host_reg_set_t host_fp_reg_set;
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+extern codegen_lazy_list_t *codegen_lazy_site;
+int codegen_lazy_fp    = 0;
+int codegen_lazy_fp_on = 1;
+#endif
 
 /*Every store to regs[] goes through here to keep slots[] in step*/
 static inline void
@@ -52,6 +57,23 @@ host_reg_assign(host_reg_set_t *reg_set, int c, ir_reg_t ir_reg)
     if (new_reg != IREG_INVALID)
         reg_set->slots[new_reg] |= (1 << c);
     reg_set->regs[c] = ir_reg;
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+    /*Beige: a host register a memory access keeps (codegen_lazy_list_t::fp)
+      given to another IR register by that access's own allocation: its
+      slow path must neither store it nor load it back*/
+    if (codegen_lazy_site && codegen_lazy_site->fp_nr && (reg_set == &host_fp_reg_set)) {
+        codegen_lazy_list_t *list = codegen_lazy_site;
+
+        for (int i = 0; i < list->fp_nr;) {
+            if (list->fp[i].host_reg == reg_set->reg_list[c].reg) {
+                list->fp_nr--;
+                for (int j = i; j < list->fp_nr; j++)
+                    list->fp[j] = list->fp[j + 1];
+            } else
+                i++;
+        }
+    }
+#endif
 }
 
 uint64_t dirty_ir_regs[2] = { 0, 0 };
@@ -1340,8 +1362,31 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
         reg_set->dirty[c] = 0;
     }
 
+    list         = &lazy_lists[nr_lazy_lists];
+    list->nr     = 0;
+    list->fp_nr  = 0;
     reg_set = &host_fp_reg_set;
     for (c = 0; c < reg_set->nr_regs; c++) {
+        /*Beige: a memory access's slow path keeps an ST register (a block
+          with a static TOP: its home is fixed) or a permanent double where
+          it is, storing it before its call and loading it back after
+          (codegen_mem_slow); the path that skips it does neither*/
+        if (codegen_lazy_fp && !ir_reg_is_invalid(reg_set->regs[c])) {
+            const int ir_reg = IREG_GET_REG(reg_set->regs[c].reg);
+            void     *home   = NULL;
+
+            if ((ireg_data[ir_reg].native_size == REG_FPU_ST_DOUBLE) && (block->flags & CODEBLOCK_STATIC_TOP))
+                home = &cpu_state.ST[reg_set->regs[c].reg & 7];
+            else if ((ireg_data[ir_reg].native_size == REG_DOUBLE) && (ireg_data[ir_reg].is_volatile == REG_PERMANENT) && ((uintptr_t) ireg_p(ir_reg) >= 256))
+                home = ireg_p(ir_reg);
+            if (home && (list->fp_nr < 8)) {
+                list->fp[list->fp_nr].p        = home;
+                list->fp[list->fp_nr].host_reg = reg_set->reg_list[c].reg;
+                list->fp[list->fp_nr].store    = reg_set->dirty[c];
+                list->fp_nr++;
+                continue;
+            }
+        }
         if (!ir_reg_is_invalid(reg_set->regs[c]) && reg_set->dirty[c]) {
             codegen_reg_writeback(reg_set, block, c, 0);
         }
@@ -1351,8 +1396,6 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
         }
     }
 
-    list     = &lazy_lists[nr_lazy_lists];
-    list->nr = 0;
     for (c = 0; c < nr_lazy_pending; c++) {
         list->stores[list->nr].ireg     = lazy_pending[c].ireg;
         list->stores[list->nr].host_reg = CODEGEN_LAZY_IMM;
@@ -1367,7 +1410,7 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
         list->stores[list->nr].imm      = 0;
         list->nr++;
     }
-    if (list->nr) {
+    if (list->nr || list->fp_nr) {
         nr_lazy_lists++;
         codegen_lazy_site = list;
     }
