@@ -1511,8 +1511,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     = X1R5G5B5 though rnndb lacks it; DXT, RECT and cube maps below); GL enums mapped to the TNT's D3D codes. Shading:
     `nv10_rc_shade()`, the register combiners (NV_register_combiners: 8 mappings, dot products, mux, scale
     and bias, spare0 alpha from texture 0, final combiner with E*F and spare0 + secondary); RC_OUT_RGB(1)
-    29:28 is the number of general stages (envytools' hardware tests: 1 or 2; 21.83 uses 1). Celsius batches
-    stay off the Vulkan GPU lane (no combiners there). `NV10_CEL_DEBUG=n` logs the first n triangles and
+    29:28 is the number of general stages (envytools' hardware tests: 1 or 2; 21.83 uses 1). The combiners
+    work in integers at the hardware's precision (signed 9-bit components, -255..255 for -1..1; products
+    rounded as mul8, magnitude-symmetric; bias -128, x1/2 halves toward zero; outputs clamped), mirrored
+    operation for operation in the Vulkan kernel (`rc_shade` in `nv4_pgraph_3d_gpu.comp`, the RC words in
+    `nv4_gpu_state_t`), so Celsius batches take the GPU lane too (2026-11-21, bit-exact under
+    `NV4_3D_VERIFY=1`). `NV10_CEL_DEBUG=n` logs the first n triangles and
     their state. DxDiag's Direct3D 7, 8 and 9 tests all pass (the 8/9 ones through hardware T&L: a lit,
     textured, perspective cube).
     Textures (2026-11-22, `nv10_cel_tex()`, report `Reports\GeForce 256 (NV10) textures 2026-11-22.md`): DXT1/3/5

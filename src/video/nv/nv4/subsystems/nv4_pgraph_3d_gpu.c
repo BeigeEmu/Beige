@@ -136,6 +136,10 @@ typedef struct {
     int32_t       sten, sfunc, sref, smask_r, smask_w, sop_fail, sop_zfail, sop_zpass, swrite;
     int32_t       fill;
     int32_t       swz, swz_wl, swz_hl;
+    /* NV10 Celsius register combiners */
+    int32_t       celsius, rc_stages;
+    uint32_t      rc_in_a0, rc_in_a1, rc_in_c0, rc_in_c1, rc_out_a0, rc_out_a1, rc_out_c0, rc_out_c1;
+    uint32_t      rc_k0, rc_k1, rc_f0, rc_f1;
     nv4_gpu_tex_t tex[2];
 } nv4_gpu_state_t;
 
@@ -148,7 +152,7 @@ typedef struct {
 } nv4_gpu_row_t;
 
 _Static_assert(sizeof(nv4_gpu_tex_t) == 26 * 4, "nv4_gpu_tex_t layout");
-_Static_assert(sizeof(nv4_gpu_state_t) == 103 * 4, "nv4_gpu_state_t layout");
+_Static_assert(sizeof(nv4_gpu_state_t) == 117 * 4, "nv4_gpu_state_t layout");
 /* the kernel's triangle record: nv4_3d_tri_t's first AT_KERNEL
    attributes (the NV10 cube-map coordinates after them stay on the CPU) */
 typedef struct {
@@ -638,6 +642,20 @@ gpu_pack_state(nv4_gpu_state_t *o, const nv4_3d_state_t *s)
     o->swz       = s->swz;
     o->swz_wl    = s->swz_wl;
     o->swz_hl    = s->swz_hl;
+    o->celsius   = s->celsius;
+    o->rc_stages = s->rc_stages;
+    o->rc_in_a0  = s->rc_in_a[0];
+    o->rc_in_a1  = s->rc_in_a[1];
+    o->rc_in_c0  = s->rc_in_c[0];
+    o->rc_in_c1  = s->rc_in_c[1];
+    o->rc_out_a0 = s->rc_out_a[0];
+    o->rc_out_a1 = s->rc_out_a[1];
+    o->rc_out_c0 = s->rc_out_c[0];
+    o->rc_out_c1 = s->rc_out_c[1];
+    o->rc_k0     = s->rc_k[0];
+    o->rc_k1     = s->rc_k[1];
+    o->rc_f0     = s->rc_f0;
+    o->rc_f1     = s->rc_f1;
 }
 
 /* Wait for one batch in flight and copy its rows back into VRAM. */

@@ -1788,50 +1788,52 @@ nv10_sample_cube(nv4_t *nv4, const nv4_3d_tex_t *tx, nv4_3d_tcache_t *tc, const 
     return nv4_sample(nv4, &face, tc, s0, t0, lod, 0, NULL);
 }
 
-/* NV10 register combiners (NVIDIA's NV_register_combiners): registers
-   hold signed values in [-1, 1]. Variables: 0 zero, 1/2 constant colours,
-   3 fog (fog colour, fog factor in alpha), 4 primary, 5 secondary, 8/9
-   textures, 12/13 spare0/1 (spare0's alpha starts as texture 0's); the
-   final combiner also reads 14 (spare0 + secondary) and 15 (E times F). */
+/* NV10 register combiners (NVIDIA's NV_register_combiners), at the
+   hardware's precision: a register component is signed 9-bit, -255..255
+   for -1..1 in 1/255 steps; products round (signed, magnitude-symmetric,
+   as mul8), and stage outputs are clamped back to -255..255 after the
+   bias (-128, a half) and the scale. Integers only, so the GPU kernel
+   (nv4_pgraph_3d_gpu.comp, rc_shade) computes the same bytes.
+   Variables: 0 zero, 1/2 constant colours, 3 fog (fog colour, fog
+   factor in alpha), 4 primary, 5 secondary, 8/9 textures, 12/13
+   spare0/1 (spare0's alpha starts as texture 0's); the final combiner
+   also reads 14 (spare0 + secondary) and 15 (E times F). */
 typedef struct {
-    float r, g, b, a;
+    int r, g, b, a;
 } rcv_t;
 
-static float
-nv10_rc_map(float x, int m)
+/* a/255 * b/255 in 1/255 steps */
+static int
+nv10_rc_mul(int a, int b)
 {
-    float p = (x < 0.0f) ? 0.0f : x;
+    int p = mul8((a < 0) ? -a : a, (b < 0) ? -b : b);
+
+    return ((a < 0) != (b < 0)) ? -p : p;
+}
+
+static int
+nv10_rc_map(int x, int m)
+{
+    int p = (x < 0) ? 0 : x;
 
     switch (m & 7) {
         case 0: /* UNSIGNED_IDENTITY */
             return p;
         case 1: /* UNSIGNED_INVERT */
-            return 1.0f - ((p > 1.0f) ? 1.0f : p);
+            return 255 - ((p > 255) ? 255 : p);
         case 2: /* EXPAND_NORMAL */
-            return 2.0f * p - 1.0f;
+            return 2 * p - 255;
         case 3: /* EXPAND_NEGATE */
-            return -2.0f * p + 1.0f;
+            return 255 - 2 * p;
         case 4: /* HALF_BIAS_NORMAL */
-            return p - 0.5f;
+            return p - 128;
         case 5: /* HALF_BIAS_NEGATE */
-            return -p + 0.5f;
+            return 128 - p;
         case 6: /* SIGNED_IDENTITY */
             return x;
         default: /* SIGNED_NEGATE */
             return -x;
     }
-}
-
-static float
-nv10_rc_clamp(float x)
-{
-    return (x < -1.0f) ? -1.0f : ((x > 1.0f) ? 1.0f : x);
-}
-
-static rcv_t
-rcv(rgba_t c)
-{
-    return (rcv_t) { c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f };
 }
 
 /* One input: an 8-bit field of the RC_IN words, variable 3:0, usage 4
@@ -1841,32 +1843,50 @@ nv10_rc_in(const rcv_t *reg, uint32_t f, int alpha_portion)
 {
     rcv_t v = reg[f & 0xf];
     rcv_t o;
+    int   m = (f >> 5) & 7;
 
     if (alpha_portion) {
-        float x = (f & 0x10) ? v.a : v.b;
-
-        o.a = nv10_rc_map(x, f >> 5);
+        o.a = nv10_rc_map((f & 0x10) ? v.a : v.b, m);
         o.r = o.g = o.b = o.a;
     } else if (f & 0x10) {
-        o.r = o.g = o.b = nv10_rc_map(v.a, f >> 5);
-        o.a = 0.0f;
+        o.r = o.g = o.b = nv10_rc_map(v.a, m);
+        o.a = 0;
     } else {
-        o.r = nv10_rc_map(v.r, f >> 5);
-        o.g = nv10_rc_map(v.g, f >> 5);
-        o.b = nv10_rc_map(v.b, f >> 5);
-        o.a = 0.0f;
+        o.r = nv10_rc_map(v.r, m);
+        o.g = nv10_rc_map(v.g, m);
+        o.b = nv10_rc_map(v.b, m);
+        o.a = 0;
     }
     return o;
 }
 
-static float
-nv10_rc_scale(float x, uint32_t out)
+/* An output: bias (bit 15: -1/2), scale (17:16: x1, x2, x4, x1/2,
+   halving toward zero), clamped to [-1, 1] */
+static int
+nv10_rc_scale(int x, uint32_t out)
 {
-    static const float k[4] = { 1.0f, 2.0f, 4.0f, 0.5f };
-
     if (out & (1u << 15))
-        x -= 0.5f;
-    return nv10_rc_clamp(x * k[(out >> 16) & 3]);
+        x -= 128;
+    switch ((out >> 16) & 3) {
+        case 1:
+            x *= 2;
+            break;
+        case 2:
+            x *= 4;
+            break;
+        case 3:
+            x = (x < 0) ? -((-x) >> 1) : (x >> 1);
+            break;
+        default:
+            break;
+    }
+    return (x < -255) ? -255 : ((x > 255) ? 255 : x);
+}
+
+static rcv_t
+rcv(rgba_t c)
+{
+    return (rcv_t) { c.r, c.g, c.b, c.a };
 }
 
 static rgba_t
@@ -1876,14 +1896,14 @@ nv10_rc_shade(const nv4_3d_state_t *s, rgba_t prim, rgba_t sec, rgba_t t0, rgba_
     rgba_t out;
 
     memset(reg, 0, sizeof(reg));
-    reg[1]   = rcv(rgba(s->rc_k[0]));
-    reg[2]   = rcv(rgba(s->rc_k[1]));
-    reg[3]   = rcv(rgba(s->fog_color));
-    reg[3].a = fogf / 255.0f;
-    reg[4]   = rcv(prim);
-    reg[5]   = rcv(sec);
-    reg[8]   = rcv(t0);
-    reg[9]   = rcv(t1);
+    reg[1]    = rcv(rgba(s->rc_k[0]));
+    reg[2]    = rcv(rgba(s->rc_k[1]));
+    reg[3]    = rcv(rgba(s->fog_color));
+    reg[3].a  = fogf;
+    reg[4]    = rcv(prim);
+    reg[5]    = rcv(sec);
+    reg[8]    = rcv(t0);
+    reg[9]    = rcv(t1);
     reg[12].a = reg[8].a;
 
     for (int st = 0; st < s->rc_stages; st++) {
@@ -1891,26 +1911,26 @@ nv10_rc_shade(const nv4_3d_state_t *s, rgba_t prim, rgba_t sec, rgba_t t0, rgba_
         uint32_t oc = s->rc_out_c[st], oa = s->rc_out_a[st];
         rcv_t    A = nv10_rc_in(reg, ic >> 24, 0), B = nv10_rc_in(reg, ic >> 16, 0);
         rcv_t    C = nv10_rc_in(reg, ic >> 8, 0), D = nv10_rc_in(reg, ic, 0);
-        float    Aa = nv10_rc_in(reg, ia >> 24, 1).a, Ba = nv10_rc_in(reg, ia >> 16, 1).a;
-        float    Ca = nv10_rc_in(reg, ia >> 8, 1).a, Da = nv10_rc_in(reg, ia, 1).a;
-        int      mux = reg[12].a >= 0.5f;
+        int      Aa = nv10_rc_in(reg, ia >> 24, 1).a, Ba = nv10_rc_in(reg, ia >> 16, 1).a;
+        int      Ca = nv10_rc_in(reg, ia >> 8, 1).a, Da = nv10_rc_in(reg, ia, 1).a;
+        int      mux = reg[12].a >= 128;
         rcv_t    ab, cd, sum;
-        float    aba, cda, suma;
+        int      aba, cda, suma;
 
         /* RGB portion: products or dot products */
         if (oc & (1u << 13))
-            ab.r = ab.g = ab.b = A.r * B.r + A.g * B.g + A.b * B.b;
+            ab.r = ab.g = ab.b = nv10_rc_mul(A.r, B.r) + nv10_rc_mul(A.g, B.g) + nv10_rc_mul(A.b, B.b);
         else {
-            ab.r = A.r * B.r;
-            ab.g = A.g * B.g;
-            ab.b = A.b * B.b;
+            ab.r = nv10_rc_mul(A.r, B.r);
+            ab.g = nv10_rc_mul(A.g, B.g);
+            ab.b = nv10_rc_mul(A.b, B.b);
         }
         if (oc & (1u << 12))
-            cd.r = cd.g = cd.b = C.r * D.r + C.g * D.g + C.b * D.b;
+            cd.r = cd.g = cd.b = nv10_rc_mul(C.r, D.r) + nv10_rc_mul(C.g, D.g) + nv10_rc_mul(C.b, D.b);
         else {
-            cd.r = C.r * D.r;
-            cd.g = C.g * D.g;
-            cd.b = C.b * D.b;
+            cd.r = nv10_rc_mul(C.r, D.r);
+            cd.g = nv10_rc_mul(C.g, D.g);
+            cd.b = nv10_rc_mul(C.b, D.b);
         }
         if (oc & (1u << 14))
             sum = mux ? cd : ab;
@@ -1919,8 +1939,8 @@ nv10_rc_shade(const nv4_3d_state_t *s, rgba_t prim, rgba_t sec, rgba_t t0, rgba_
             sum.g = ab.g + cd.g;
             sum.b = ab.b + cd.b;
         }
-        aba  = Aa * Ba;
-        cda  = Ca * Da;
+        aba  = nv10_rc_mul(Aa, Ba);
+        cda  = nv10_rc_mul(Ca, Da);
         suma = (oa & (1u << 14)) ? (mux ? cda : aba) : aba + cda;
 
         /* every output is computed before any is written */
@@ -1930,7 +1950,7 @@ nv10_rc_shade(const nv4_3d_state_t *s, rgba_t prim, rgba_t sec, rgba_t t0, rgba_
             rcv_t w_ab = { nv10_rc_scale(ab.r, oc), nv10_rc_scale(ab.g, oc), nv10_rc_scale(ab.b, oc), 0 };
             rcv_t w_cd = { nv10_rc_scale(cd.r, oc), nv10_rc_scale(cd.g, oc), nv10_rc_scale(cd.b, oc), 0 };
             rcv_t w_s  = { nv10_rc_scale(sum.r, oc), nv10_rc_scale(sum.g, oc), nv10_rc_scale(sum.b, oc), 0 };
-            float x_ab = nv10_rc_scale(aba, oa), x_cd = nv10_rc_scale(cda, oa), x_s = nv10_rc_scale(suma, oa);
+            int   x_ab = nv10_rc_scale(aba, oa), x_cd = nv10_rc_scale(cda, oa), x_s = nv10_rc_scale(suma, oa);
 
             if (o_ab) {
                 reg[o_ab].r = w_ab.r; reg[o_ab].g = w_ab.g; reg[o_ab].b = w_ab.b;
@@ -1951,33 +1971,34 @@ nv10_rc_shade(const nv4_3d_state_t *s, rgba_t prim, rgba_t sec, rgba_t t0, rgba_
     }
 
     /* final combiner: A*B + (1-A)*C + D in RGB, G in alpha; its inputs
-       are unsigned (identity or invert) */
+       are unsigned (identity or invert: the hardware keeps only the
+       mapping's low bit) */
     {
-        rcv_t E = nv10_rc_in(reg, s->rc_f1 >> 24, 0);
-        rcv_t F = nv10_rc_in(reg, s->rc_f1 >> 16, 0);
+        rcv_t E = nv10_rc_in(reg, (s->rc_f1 >> 24) & 0x3f, 0);
+        rcv_t F = nv10_rc_in(reg, (s->rc_f1 >> 16) & 0x3f, 0);
         rcv_t A, B, C, D;
-        float G;
+        int   G;
 
-        reg[15].r = E.r * F.r;
-        reg[15].g = E.g * F.g;
-        reg[15].b = E.b * F.b;
+        reg[15].r = nv10_rc_mul(E.r, F.r);
+        reg[15].g = nv10_rc_mul(E.g, F.g);
+        reg[15].b = nv10_rc_mul(E.b, F.b);
         reg[14].r = reg[12].r + reg[5].r;
         reg[14].g = reg[12].g + reg[5].g;
         reg[14].b = reg[12].b + reg[5].b;
         if (s->rc_f1 & 0x80) {
-            reg[14].r = (reg[14].r > 1.0f) ? 1.0f : reg[14].r;
-            reg[14].g = (reg[14].g > 1.0f) ? 1.0f : reg[14].g;
-            reg[14].b = (reg[14].b > 1.0f) ? 1.0f : reg[14].b;
+            reg[14].r = (reg[14].r > 255) ? 255 : reg[14].r;
+            reg[14].g = (reg[14].g > 255) ? 255 : reg[14].g;
+            reg[14].b = (reg[14].b > 255) ? 255 : reg[14].b;
         }
-        A = nv10_rc_in(reg, (s->rc_f0 >> 24) & 0xff, 0);
-        B = nv10_rc_in(reg, (s->rc_f0 >> 16) & 0xff, 0);
-        C = nv10_rc_in(reg, (s->rc_f0 >> 8) & 0xff, 0);
-        D = nv10_rc_in(reg, s->rc_f0 & 0xff, 0);
-        G = nv10_rc_in(reg, (s->rc_f1 >> 8) & 0xff, 1).a;
-        out.r = clamp255(nv4_f2i((A.r * B.r + (1.0f - A.r) * C.r + D.r) * 255.0f));
-        out.g = clamp255(nv4_f2i((A.g * B.g + (1.0f - A.g) * C.g + D.g) * 255.0f));
-        out.b = clamp255(nv4_f2i((A.b * B.b + (1.0f - A.b) * C.b + D.b) * 255.0f));
-        out.a = clamp255(nv4_f2i(G * 255.0f));
+        A = nv10_rc_in(reg, (s->rc_f0 >> 24) & 0x3f, 0);
+        B = nv10_rc_in(reg, (s->rc_f0 >> 16) & 0x3f, 0);
+        C = nv10_rc_in(reg, (s->rc_f0 >> 8) & 0x3f, 0);
+        D = nv10_rc_in(reg, s->rc_f0 & 0x3f, 0);
+        G = nv10_rc_in(reg, (s->rc_f1 >> 8) & 0x3f, 1).a;
+        out.r = clamp255(nv10_rc_mul(A.r, B.r) + nv10_rc_mul(255 - A.r, C.r) + D.r);
+        out.g = clamp255(nv10_rc_mul(A.g, B.g) + nv10_rc_mul(255 - A.g, C.g) + D.g);
+        out.b = clamp255(nv10_rc_mul(A.b, B.b) + nv10_rc_mul(255 - A.b, C.b) + D.b);
+        out.a = clamp255(G);
     }
     return out;
 }
@@ -2339,18 +2360,13 @@ nv4_3d_shade_serial(nv4_t *nv4, nv4_3d_batch_t *b)
 static int
 nv4_3d_shade_parallel(nv4_t *nv4, nv4_3d_batch_t *b)
 {
-    int cel = 0;
     int ext = 0;
 
-    /* the GPU kernel has no register combiners: Celsius batches are
-       shaded on the CPU */
-    for (int i = 0; i < b->nstates; i++)
-        cel |= b->states[i].celsius;
-    /* nor NV10 RECT, DXT or cube-map textures */
+    /* the GPU kernel samples no NV10 RECT, DXT or cube-map texture */
     for (int i = 0; i < b->nstates; i++)
         ext |= nv4_3d_tex_ext(&b->states[i]);
     if (b->gpu) {
-        if (!cel && !ext && nv4_gpu_shade(b->gpu, nv4, b))
+        if (!ext && nv4_gpu_shade(b->gpu, nv4, b))
             return 1;
         /* the CPU draws it: the GPU's batches in flight first */
         nv4_gpu_wait(b->gpu, nv4);
@@ -3446,6 +3462,14 @@ nv4_3d_close(nv4_t *nv4)
         return;
     nv4_3d_copy_wait(nv4);
     nv4_3d_fly_wait(b, -1);
+    if (b->verify)
+        pclog("nv4 3D verify: %u flushes compared (%u over all of VRAM), %u differed\n", b->vflushes, b->vfull, b->vbad);
+    if (b->gpu) {
+        uint64_t n, f;
+
+        nv4_gpu_counts(b->gpu, &n, &f);
+        pclog("nv4 3D: GPU took %llu batches, left %llu to the CPU\n", (unsigned long long) n, (unsigned long long) f);
+    }
     if (b->nthreads > 1) {
         b->run = 0;
         for (int i = 0; i < b->nthreads; i++)

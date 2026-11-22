@@ -45,7 +45,7 @@
 layout(local_size_x = 64) in;
 
 layout(constant_id = 0) const int V_TEX    = 2; /* texture stages a state may use: 0, 1 or 2 */
-layout(constant_id = 1) const int V_DX6    = 1; /* combiners (the DX6 class) */
+layout(constant_id = 1) const int V_DX6    = 1; /* combiners (the DX6 class, NV10 Celsius) */
 layout(constant_id = 2) const int V_DST    = 1; /* blending or write masks read the destination */
 layout(constant_id = 3) const int V_Z      = 1; /* depth test, depth buffer or stencil */
 layout(constant_id = 4) const int V_SERIAL = 0; /* one workgroup, every span in order */
@@ -76,6 +76,9 @@ struct state_t {
     int   sten, sfunc, sref, smask_r, smask_w, sop_fail, sop_zfail, sop_zpass, swrite;
     int   fill;     /* 2D rectangle fills: the triangle's c[] (nv4_3d_fill_words) */
     int   swz, swz_wl, swz_hl; /* a swizzled target, 2^wl by 2^hl */
+    int   celsius, rc_stages; /* NV10 register combiners (rc_shade) */
+    uint  rc_in_a0, rc_in_a1, rc_in_c0, rc_in_c1, rc_out_a0, rc_out_a1, rc_out_c0, rc_out_c1;
+    uint  rc_k0, rc_k1, rc_f0, rc_f1;
     tex_t tex[2];
 };
 
@@ -519,6 +522,182 @@ combine(uint ctl, bool alpha, ivec4 src[8])
     return o;
 }
 
+/* ---- NV10 register combiners, as nv10_rc_* in nv4_pgraph_3d.c:
+   signed 9-bit components (-255..255), integers only ---- */
+int
+rc_mul(int a, int b)
+{
+    int p = mul8(abs(a), abs(b));
+
+    return ((a < 0) != (b < 0)) ? -p : p;
+}
+
+int
+rc_map(int x, int m)
+{
+    int p = max(x, 0);
+
+    switch (m & 7) {
+        case 0:
+            return p;
+        case 1:
+            return 255 - min(p, 255);
+        case 2:
+            return 2 * p - 255;
+        case 3:
+            return 255 - 2 * p;
+        case 4:
+            return p - 128;
+        case 5:
+            return 128 - p;
+        case 6:
+            return x;
+        default:
+            return -x;
+    }
+}
+
+/* RGB portion: (r, g, b) mapped, or alpha replicated; a is 0 */
+ivec4
+rc_in(ivec4 reg[16], uint f)
+{
+    ivec4 v = reg[int(f & 0xfu)];
+    int   m = int((f >> 5) & 7u);
+
+    if ((f & 0x10u) != 0u) {
+        int x = rc_map(v.a, m);
+
+        return ivec4(x, x, x, 0);
+    }
+    return ivec4(rc_map(v.r, m), rc_map(v.g, m), rc_map(v.b, m), 0);
+}
+
+/* alpha portion: blue or alpha */
+int
+rc_in_a(ivec4 reg[16], uint f)
+{
+    ivec4 v = reg[int(f & 0xfu)];
+
+    return rc_map(((f & 0x10u) != 0u) ? v.a : v.b, int((f >> 5) & 7u));
+}
+
+/* bias (-1/2), scale (x1, x2, x4, x1/2 toward zero), clamp to [-1, 1] */
+int
+rc_scale(int x, uint o)
+{
+    if ((o & (1u << 15)) != 0u)
+        x -= 128;
+    switch ((o >> 16) & 3u) {
+        case 1u:
+            x *= 2;
+            break;
+        case 2u:
+            x *= 4;
+            break;
+        case 3u:
+            x = (x < 0) ? -((-x) >> 1) : (x >> 1);
+            break;
+        default:
+            break;
+    }
+    return clamp(x, -255, 255);
+}
+
+ivec4
+rc_shade(ivec4 prim, ivec4 sec, ivec4 t0, ivec4 t1, int fogf)
+{
+    ivec4 reg[16];
+
+    for (int i = 0; i < 16; i++)
+        reg[i] = ivec4(0);
+    reg[1]    = rgba(S.rc_k0);
+    reg[2]    = rgba(S.rc_k1);
+    reg[3]    = ivec4(rgba(S.fog_color).rgb, fogf);
+    reg[4]    = prim;
+    reg[5]    = sec;
+    reg[8]    = t0;
+    reg[9]    = t1;
+    reg[12].a = t0.a;
+
+    for (int stg = 0; stg < S.rc_stages; stg++) {
+        uint  ic  = (stg != 0) ? S.rc_in_c1 : S.rc_in_c0;
+        uint  ia  = (stg != 0) ? S.rc_in_a1 : S.rc_in_a0;
+        uint  oc  = (stg != 0) ? S.rc_out_c1 : S.rc_out_c0;
+        uint  oa  = (stg != 0) ? S.rc_out_a1 : S.rc_out_a0;
+        ivec4 A   = rc_in(reg, (ic >> 24) & 0xffu);
+        ivec4 B   = rc_in(reg, (ic >> 16) & 0xffu);
+        ivec4 C   = rc_in(reg, (ic >> 8) & 0xffu);
+        ivec4 D   = rc_in(reg, ic & 0xffu);
+        int   Aa  = rc_in_a(reg, (ia >> 24) & 0xffu);
+        int   Ba  = rc_in_a(reg, (ia >> 16) & 0xffu);
+        int   Ca  = rc_in_a(reg, (ia >> 8) & 0xffu);
+        int   Da  = rc_in_a(reg, ia & 0xffu);
+        bool  mux = reg[12].a >= 128;
+        ivec3 ab, cd, sm;
+        int   aba, cda, suma;
+
+        /* products, or dot products replicated (RGB portion only) */
+        ab = ivec3(rc_mul(A.r, B.r), rc_mul(A.g, B.g), rc_mul(A.b, B.b));
+        if ((oc & (1u << 13)) != 0u)
+            ab = ivec3(ab.r + ab.g + ab.b);
+        cd = ivec3(rc_mul(C.r, D.r), rc_mul(C.g, D.g), rc_mul(C.b, D.b));
+        if ((oc & (1u << 12)) != 0u)
+            cd = ivec3(cd.r + cd.g + cd.b);
+        if ((oc & (1u << 14)) != 0u)
+            sm = mux ? cd : ab;
+        else
+            sm = ab + cd;
+        aba  = rc_mul(Aa, Ba);
+        cda  = rc_mul(Ca, Da);
+        suma = ((oa & (1u << 14)) != 0u) ? (mux ? cda : aba) : aba + cda;
+
+        /* every output is computed before any is written */
+        {
+            int   o_ab = int((oc >> 4) & 0xfu), o_cd = int(oc & 0xfu), o_sum = int((oc >> 8) & 0xfu);
+            int   a_ab = int((oa >> 4) & 0xfu), a_cd = int(oa & 0xfu), a_sum = int((oa >> 8) & 0xfu);
+            ivec3 w_ab = ivec3(rc_scale(ab.r, oc), rc_scale(ab.g, oc), rc_scale(ab.b, oc));
+            ivec3 w_cd = ivec3(rc_scale(cd.r, oc), rc_scale(cd.g, oc), rc_scale(cd.b, oc));
+            ivec3 w_s  = ivec3(rc_scale(sm.r, oc), rc_scale(sm.g, oc), rc_scale(sm.b, oc));
+            int   x_ab = rc_scale(aba, oa), x_cd = rc_scale(cda, oa), x_s = rc_scale(suma, oa);
+
+            if (o_ab != 0)
+                reg[o_ab].rgb = w_ab;
+            if (o_cd != 0)
+                reg[o_cd].rgb = w_cd;
+            if (o_sum != 0)
+                reg[o_sum].rgb = w_s;
+            if (a_ab != 0)
+                reg[a_ab].a = x_ab;
+            if (a_cd != 0)
+                reg[a_cd].a = x_cd;
+            if (a_sum != 0)
+                reg[a_sum].a = x_s;
+        }
+    }
+
+    /* final combiner: A*B + (1-A)*C + D in RGB, G in alpha; unsigned
+       inputs (the mapping's low bit only) */
+    {
+        ivec4 E = rc_in(reg, (S.rc_f1 >> 24) & 0x3fu);
+        ivec4 F = rc_in(reg, (S.rc_f1 >> 16) & 0x3fu);
+        ivec4 A, B, C, D;
+        int   G;
+
+        reg[15] = ivec4(rc_mul(E.r, F.r), rc_mul(E.g, F.g), rc_mul(E.b, F.b), 0);
+        reg[14] = ivec4(reg[12].rgb + reg[5].rgb, 0);
+        if ((S.rc_f1 & 0x80u) != 0u)
+            reg[14].rgb = min(reg[14].rgb, ivec3(255));
+        A = rc_in(reg, (S.rc_f0 >> 24) & 0x3fu);
+        B = rc_in(reg, (S.rc_f0 >> 16) & 0x3fu);
+        C = rc_in(reg, (S.rc_f0 >> 8) & 0x3fu);
+        D = rc_in(reg, S.rc_f0 & 0x3fu);
+        G = rc_in_a(reg, (S.rc_f1 >> 8) & 0x3fu);
+        return ivec4(clamp255(rc_mul(A.r, B.r) + rc_mul(255 - A.r, C.r) + D.r),
+                     clamp255(rc_mul(A.g, B.g) + rc_mul(255 - A.g, C.g) + D.g),
+                     clamp255(rc_mul(A.b, B.b) + rc_mul(255 - A.b, C.b) + D.b), clamp255(G));
+    }
+}
+
 bool
 cmpf(int func, uint a, uint ref)
 {
@@ -764,7 +943,9 @@ shade(int x, int y)
     if (killed)
         return;
 
-    if ((V_DX6 != 0) && (S.dx6 != 0)) {
+    if ((V_DX6 != 0) && (S.celsius != 0))
+        outc = rc_shade(d, spec, src[5], src[6], spec.a);
+    else if ((V_DX6 != 0) && (S.dx6 != 0)) {
         ivec4 inp = d;
         ivec3 co, ao;
 
