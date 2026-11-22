@@ -461,17 +461,6 @@ typedef struct nv10_attr_s {
     float pos[4], col0[4], col1[4], tex[2][4], nrm[3], fog, wgt;
 } nv10_attr_t;
 
-/* the transform engine's state as the chip holds it (nv10_xf.c): the
-   vec4 file, the lighting vec3 file and scalars (lighting floats), the
-   two mode words; rebuilt from the methods when one changes */
-typedef struct nv10_xf_s {
-    uint32_t xfrm[0x3c][4];
-    uint32_t lv[0x30][3];
-    uint32_t sa[4], sb[20], sc[12], sd[12];
-    uint32_t misc_a, misc_b;
-    int      built;
-} nv10_xf_t;
-
 /* one vertex out of it: the window position as fp32 bits (x, y, z,
    1/w), clip space for the clipper, 8-bit colours, texture coordinates
    (s/q, t/q, r/q, and s, t, r, q before the divide for a cube map), the
@@ -484,6 +473,40 @@ typedef struct nv10_xf_out_s {
     float    texraw[2][4];
     float    fog, fogd;
 } nv10_xf_out_t;
+
+/* the last vertices through the transform engine, by their attributes'
+   bits: indexed primitives send the same vertex again and again, and its
+   result depends on nothing else while the state stays (nv10_xf.c) */
+#define NV10_XF_VCACHE 128
+typedef struct nv10_xf_vc_s {
+    nv10_attr_t   a;
+    nv10_xf_out_t o;
+    uint32_t      gen; /* the nv10_xf_t vc_gen it was made under */
+} nv10_xf_vc_t;
+
+/* the transform engine's state as the chip holds it (nv10_xf.c): the
+   vec4 file, the lighting vec3 file and scalars (lighting floats), the
+   two mode words; rebuilt from the methods when one changes */
+typedef struct nv10_xf_s {
+    uint32_t xfrm[0x3c][4];
+    uint32_t lv[0x30][4]; /* x, y, z; the fourth word 0 (four-lane loads) */
+    uint32_t sa[4], sb[20], sc[12], sd[12];
+    uint32_t misc_a, misc_b;
+    int      built;
+    /* worked out from the mode words by nv10_xf_build(), so that
+       nv10_xf_vertex() computes only what reaches its outputs */
+    uint8_t  light, weight, fog_mode, eye_local;
+    uint8_t  need_nrm, need_epos, need_epos3, need_ev, need_refl;
+    uint8_t  tg[2][4];           /* texgen mode per unit and coordinate */
+    uint8_t  nl, li[8], lm[8];   /* the lights the lighting loop reaches, their modes */
+    uint32_t spot_k[8][4];       /* the spot vectors in lighting floats */
+    uint32_t xt[9][4][4];        /* the matrices (vec4 slots 0-23h) by column */
+    uint8_t  xt_special[9];      /* a matrix holds an infinity or NaN */
+    /* kept by nv10_xf_build(), which only moves vc_gen on (it clears
+       everything above): an entry of an older generation is empty */
+    uint32_t     vc_gen;
+    nv10_xf_vc_t vc[NV10_XF_VCACHE];
+} nv10_xf_t;
 
 typedef struct nv10_cel_s {
     uint32_t    r[NV10_CEL_REGS];

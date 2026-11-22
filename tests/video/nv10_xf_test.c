@@ -16,7 +16,11 @@
  *          many vertices each; every output byte must be the same
  *          (memcmp of nv10_xf_out_t). Then a timing loop, old against new.
  *
+ *          The arithmetic helpers are compared alone too, on operands
+ *          made to reach their edges.
+ *
  *          nv10_xf_test [states] [vertices per state] [bench vertices]
+ *                       [helper operand sets]
  *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *
@@ -42,6 +46,20 @@
 
 extern void nv10_xf_ref_build(nv10_cel_t *c);
 extern void nv10_xf_ref_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o);
+
+/* the arithmetic helpers of both (nv10_xf_test_ref.c, nv10_xf_test_new.c) */
+#define HELPERS(p)                                                     \
+    extern uint32_t p##x_mul(uint32_t a, uint32_t b);                  \
+    extern uint32_t p##xf_sum(const uint32_t *v, int n);               \
+    extern uint32_t p##x_dp4(const uint32_t *a, const uint32_t *b);    \
+    extern uint32_t p##x_dp3(const uint32_t *a, const uint32_t *b);    \
+    extern uint32_t p##lt_mul(uint32_t a, uint32_t b, int sat);        \
+    extern uint32_t p##lt_add3(const uint32_t *v);                     \
+    extern uint32_t p##lts_add(uint32_t a, uint32_t b);                \
+    extern uint32_t p##lt_dp(const uint32_t *a, const uint32_t *b);    \
+    extern void     p##x_vnorm(uint32_t *d, const uint32_t *a);
+HELPERS(ref_)
+HELPERS(new_)
 
 /* ------------------------------------------------------------------ */
 /* Random numbers and fp32 patterns.                                   */
@@ -113,6 +131,114 @@ static float
 rnd_f(void)
 {
     return fbits(rnd_bits());
+}
+
+/* ------------------------------------------------------------------ */
+/* The arithmetic helpers alone, on operands made to reach their edges: */
+/* exponents near 0 and FFh, sums that cancel, results that under- or */
+/* overflow.                                                           */
+/* ------------------------------------------------------------------ */
+static long helper_cases, helper_failures;
+
+static uint32_t
+edge_exp(void)
+{
+    switch (rnd() % 8) {
+        case 0:
+            return rnd() % 12; /* zero, denormal, tiny */
+        case 1:
+            return 0xf4 + rnd() % 12; /* huge, infinite, NaN */
+        case 2:
+            return 0x3c + rnd() % 8; /* products near the bottom */
+        case 3:
+            return 0xbc + rnd() % 8; /* products near the top */
+        case 4:
+            return rnd() & 0xff;
+        default:
+            return 0x70 + rnd() % 32;
+    }
+}
+
+static uint32_t
+edge_bits(void)
+{
+    uint32_t f;
+
+    switch (rnd() % 6) {
+        case 0:
+            f = 0;
+            break;
+        case 1:
+            f = 0x7fffff;
+            break;
+        case 2:
+            f = (rnd() & 0x7fffff) | 0x3fc00; /* s2lt carry */
+            break;
+        case 3:
+            f = rnd() & 0x7fe000; /* exact in lighting floats */
+            break;
+        default:
+            f = rnd() & 0x7fffff;
+            break;
+    }
+    return (rnd() & 0x80000000u) | edge_exp() << 23 | f;
+}
+
+/* n operands, often with sums that (nearly) cancel or exponents close together */
+static void
+edge_vec(uint32_t *v, int n)
+{
+    for (int i = 0; i < n; i++)
+        v[i] = (rnd() % 4) ? edge_bits() : rnd_bits();
+    switch (rnd() % 4) {
+        case 0: /* v1 = -v0 (+ a few ulps) */
+            v[1] = (v[0] ^ 0x80000000u) + (rnd() % 5) - 2;
+            break;
+        case 1: /* all within a few exponents of v0 */
+            for (int i = 1; i < n; i++)
+                v[i] = (v[0] & 0xff800000u) + ((rnd() % 7 - 3) << 23) + (rnd() & 0x7fffff) + (rnd() & 0x80000000u);
+            break;
+        default:
+            break;
+    }
+}
+
+#define HCHECK(name, r, n)                                                                    \
+    do {                                                                                      \
+        uint32_t r_ = (r), n_ = (n);                                                          \
+        helper_cases++;                                                                       \
+        if (r_ != n_) {                                                                       \
+            if (helper_failures < 10)                                                         \
+                fprintf(stderr, "%s(%08x %08x %08x %08x): ref %08x, new %08x\n", name, v[0], \
+                        v[1], v[2], v[3], r_, n_);                                            \
+            helper_failures++;                                                                \
+        }                                                                                     \
+    } while (0)
+
+static void
+helpers(long n)
+{
+    uint32_t v[4], w[4], d0[4], d1[4];
+
+    for (long k = 0; k < n; k++) {
+        edge_vec(v, 4);
+        edge_vec(w, 4);
+        HCHECK("x_mul", ref_x_mul(v[0], v[1]), new_x_mul(v[0], v[1]));
+        HCHECK("lt_mul", ref_lt_mul(v[0], v[1], 0), new_lt_mul(v[0], v[1], 0));
+        HCHECK("lts_mul", ref_lt_mul(v[2], v[3], 1), new_lt_mul(v[2], v[3], 1));
+        HCHECK("xf_sum2", ref_xf_sum(v, 2), new_xf_sum(v, 2));
+        HCHECK("xf_sum3", ref_xf_sum(v, 3), new_xf_sum(v, 3));
+        HCHECK("xf_sum4", ref_xf_sum(v, 4), new_xf_sum(v, 4));
+        HCHECK("lt_add3", ref_lt_add3(v), new_lt_add3(v));
+        HCHECK("lts_add", ref_lts_add(v[0], v[1]), new_lts_add(v[0], v[1]));
+        HCHECK("x_dp4", ref_x_dp4(v, w), new_x_dp4(v, w));
+        HCHECK("x_dp3", ref_x_dp3(v, w), new_x_dp3(v, w));
+        HCHECK("lt_dp", ref_lt_dp(v, w), new_lt_dp(v, w));
+        ref_x_vnorm(d0, v);
+        new_x_vnorm(d1, v);
+        HCHECK("x_vnorm", memcmp(d0, d1, 16), 0);
+    }
+    printf("NV10 T&L helpers: %ld results compared, %ld differ\n", helper_cases, helper_failures);
 }
 
 /* ------------------------------------------------------------------ */
@@ -426,7 +552,9 @@ compare(const nv10_attr_t *a, const char *what)
 static void
 build_both(void)
 {
-    memcpy(&c_new, &c_ref, sizeof(c_ref));
+    /* the methods only: c_new's engine state, its vertex cache with it,
+       carries over from state to state as in the emulator */
+    memcpy(c_new.r, c_ref.r, sizeof(c_ref.r));
     nv10_xf_ref_build(&c_ref);
     nv10_xf_build(&c_new);
 }
@@ -448,16 +576,44 @@ now_ns(void)
 static nv10_attr_t   bench_a[BENCH_VTX];
 static nv10_xf_out_t bench_o[BENCH_VTX];
 
+/* an indexed triangle list over a 32 x 32 grid of vertices, as a mesh
+   drawn with DrawIndexedPrimitive sends them: each vertex about six times */
+#define GRID_W 32
+static uint16_t bench_idx[(GRID_W - 1) * (GRID_W - 1) * 6];
+
+static void
+bench_grid(void)
+{
+    int n = 0;
+
+    for (int y = 0; y < GRID_W - 1; y++)
+        for (int x = 0; x < GRID_W - 1; x++) {
+            int v = y * GRID_W + x;
+
+            bench_idx[n++] = v;
+            bench_idx[n++] = v + 1;
+            bench_idx[n++] = v + GRID_W;
+            bench_idx[n++] = v + 1;
+            bench_idx[n++] = v + GRID_W + 1;
+            bench_idx[n++] = v + GRID_W;
+        }
+}
+
 static double
-bench_one(void (*fn)(const nv10_xf_t *, const nv10_attr_t *, nv10_xf_out_t *), const nv10_xf_t *x, long n)
+bench_one(void (*fn)(const nv10_xf_t *, const nv10_attr_t *, nv10_xf_out_t *), const nv10_xf_t *x, long n, int indexed)
 {
     double best = 1e30;
+    long   ni   = sizeof(bench_idx) / sizeof(bench_idx[0]);
 
     for (int rep = 0; rep < 5; rep++) {
         double t0 = now_ns();
 
-        for (long i = 0; i < n; i++)
-            fn(x, &bench_a[i & (BENCH_VTX - 1)], &bench_o[i & (BENCH_VTX - 1)]);
+        if (indexed)
+            for (long i = 0; i < n; i++)
+                fn(x, &bench_a[bench_idx[i % ni]], &bench_o[i & (BENCH_VTX - 1)]);
+        else
+            for (long i = 0; i < n; i++)
+                fn(x, &bench_a[i & (BENCH_VTX - 1)], &bench_o[i & (BENCH_VTX - 1)]);
         t0 = (now_ns() - t0) / n;
         if (t0 < best)
             best = t0;
@@ -468,7 +624,7 @@ bench_one(void (*fn)(const nv10_xf_t *, const nv10_attr_t *, nv10_xf_out_t *), c
 /* realistic setups: lights (2 bits each), lighting, fog mode, texgen */
 typedef struct {
     const char *name;
-    uint32_t    lights, light, fog, fogmode, texgen0, normalize, eye_local, weight;
+    uint32_t    lights, light, fog, fogmode, texgen0, normalize, eye_local, weight, indexed;
 } bench_cfg_t;
 
 static const bench_cfg_t bench_cfgs[] = {
@@ -479,6 +635,8 @@ static const bench_cfg_t bench_cfgs[] = {
     { "8 mixed lights, local viewer", 0xe6a5, 1, 1, 1, 0, 1, 1, 0 },
     { "1 light, sphere map", 0x1, 1, 0, 0, 0x2402, 1, 0, 0 },
     { "1 light, blending", 0x1, 1, 1, 2, 0, 1, 0, 1 },
+    { "1 infinite light, indexed mesh", 0x1, 1, 1, 2, 0, 1, 0, 0, 1 },
+    { "2 inf. + 1 local, indexed mesh", 0x25, 1, 1, 2, 0, 1, 0, 0, 1 },
 };
 
 static void
@@ -486,7 +644,9 @@ bench(long n)
 {
     double sum_ref = 0.0, sum_new = 0.0;
 
-    printf("timing, %ld vertices each (best of 5), ns per vertex:\n", n);
+    printf("timing, %ld vertices each (best of 5), ns per vertex\n"
+           "(indexed meshes: per vertex sent, each sent about six times):\n", n);
+    bench_grid();
     for (size_t k = 0; k < sizeof(bench_cfgs) / sizeof(bench_cfgs[0]); k++) {
         const bench_cfg_t *b = &bench_cfgs[k];
         double             t_ref, t_new;
@@ -509,13 +669,13 @@ bench(long n)
         build_both();
         for (int i = 0; i < BENCH_VTX; i++)
             real_vertex(&bench_a[i]);
-        t_ref = bench_one(nv10_xf_ref_vertex, &c_ref.xf, n);
-        t_new = bench_one(nv10_xf_vertex, &c_new.xf, n);
+        t_ref = bench_one(nv10_xf_ref_vertex, &c_ref.xf, n, b->indexed);
+        t_new = bench_one(nv10_xf_vertex, &c_new.xf, n, b->indexed);
         sum_ref += t_ref;
         sum_new += t_new;
-        printf("  %-30s old %7.1f  new %7.1f  (%.2fx)\n", b->name, t_ref, t_new, t_ref / t_new);
+        printf("  %-31s old %7.1f  new %7.1f  (%.2fx)\n", b->name, t_ref, t_new, t_ref / t_new);
     }
-    printf("  %-30s old %7.1f  new %7.1f  (%.2fx)\n", "all (sum)", sum_ref, sum_new, sum_ref / sum_new);
+    printf("  %-31s old %7.1f  new %7.1f  (%.2fx)\n", "all (sum)", sum_ref, sum_new, sum_ref / sum_new);
 }
 
 int
@@ -524,7 +684,10 @@ main(int argc, char **argv)
     long        states = (argc > 1) ? atol(argv[1]) : 20000;
     long        verts  = (argc > 2) ? atol(argv[2]) : 40;
     long        nbench = (argc > 3) ? atol(argv[3]) : 100000;
-    nv10_attr_t a;
+    long        nhelp  = (argc > 4) ? atol(argv[4]) : 2000000;
+    nv10_attr_t a, pool[16];
+
+    helpers(nhelp);
 
     for (long s = 0; s < states; s++) {
         switch (s % 4) {
@@ -544,6 +707,15 @@ main(int argc, char **argv)
                 rnd_modes(&c_ref);
                 break;
         }
+        /* a few vertices sent again and again, kept over several states:
+           the engine's vertex cache must give each state's own result */
+        if (!(s % 8))
+            for (int k = 0; k < 16; k++) {
+                if (k & 1)
+                    rnd_vertex(&pool[k]);
+                else
+                    real_vertex(&pool[k]);
+            }
         build_both();
         if (memcmp(&c_ref.xf, &c_new.xf, offsetof(nv10_xf_t, built))) {
             if (failures < 10)
@@ -551,6 +723,10 @@ main(int argc, char **argv)
             failures++;
         }
         for (long v = 0; v < verts; v++) {
+            if (rnd() & 1) {
+                compare(&pool[rnd() % 16], "repeated vertex");
+                continue;
+            }
             switch (v % 3) {
                 case 0:
                     rnd_vertex(&a);
@@ -570,5 +746,5 @@ main(int argc, char **argv)
     printf("NV10 T&L: %ld states, %ld vertices compared, %ld differ\n", states, cases, failures);
     if (nbench > 0)
         bench(nbench);
-    return failures ? 1 : 0;
+    return (failures || helper_failures) ? 1 : 0;
 }
