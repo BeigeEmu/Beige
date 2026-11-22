@@ -693,9 +693,14 @@ to_window(const nv10_cel_t *c, const nv10_cvtx_t *v, nv4_d3d_vtx_t *o)
             o->rhw = iw;
         }
         /* Mesa's depth range is in the depth buffer's units, Direct3D's
-           0 to 1 */
+           0 to 1. The depth buffer is 16-bit under a 16-bit colour format
+           (1-3) and 24-bit otherwise, as the rasterizer has it: 21.83
+           leaves RT_FORMAT's depth field at 0 (Z24S8) for 3DMark 2000's
+           R5G6B5 + Z16 target and sets DEPTH_RANGE_FAR to 65535, and a
+           divide by 2^24 - 1 crushed every depth into 1/256 of the
+           buffer (the fountain in Game 2 z-fought the floor). */
         if (zr > 1.5f)
-            o->sz /= ((CR(0x208) & 0x30) == 0x10) ? 65535.0f : 16777215.0f;
+            o->sz /= (((CR(0x208) & 0xf) >= 1) && ((CR(0x208) & 0xf) <= 3)) ? 65535.0f : 16777215.0f;
     }
     o->color    = pack(v->col0);
     o->specular = pack(v->col1);
