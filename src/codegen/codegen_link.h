@@ -31,7 +31,15 @@ typedef struct codegen_link_slot_t {
     uint32_t     cr0_bits;    /*cr0 & 0xc0000000 (CD can only be clear here)*/
     uint32_t     virt;        /*exit_cs + exit_pc*/
     uint32_t     phys_page;   /*get_phys(virt) & ~0xfff*/
-    uint32_t     rammask;     /*rammask, compared when paging is off*/
+    /*Beige (Phase 4a): with paging on, the translation (phys_page) holds
+      while mem_xlat_gen has not moved, whatever readlookup2 holds now: the
+      slot keeps mem_xlat_gen as it was, with bit 31 set if it was filled
+      outside ring 3, where the entry it came from had no user check, so it
+      is not taken from ring 3 (codegen_link_xlat_key())*/
+    union {
+        uint32_t rammask;     /*rammask, compared when paging is off*/
+        uint32_t xlat_gen;    /*the key, compared when paging is on*/
+    };
     uintptr_t    xlat;        /*(virt >> 12) * 8, the entry's offset in readlookup2, compared when paging is on*/
     uintptr_t    xlat_val;    /*readlookup2[virt >> 12], never (int)-1*/
     uint8_t    **mem_exec;    /*&_mem_exec[phys >> MEM_GRANULARITY_BITS]*/
@@ -57,6 +65,15 @@ typedef struct codegen_link_slot_t {
     uint64_t     page_mask;   /*block->page_mask*/
     uint64_t    *dirty_mask;  /*block->dirty_mask*/
 } codegen_link_slot_t;
+
+/*Beige (Phase 4a): codegen_block.c*/
+extern int codegen_link_xlat_gen;
+#define CODEGEN_LINK_XLAT_RING0 0x80000000u
+static inline uint32_t
+codegen_link_xlat_key(void)
+{
+    return mem_xlat_gen | ((CPL == 3) ? 0 : CODEGEN_LINK_XLAT_RING0);
+}
 
 /*Loop-top state of exec386_dynarec(), stored by the link routine.*/
 

@@ -617,6 +617,9 @@ enum {
     JSTAT_COLD_PLAIN,   /*cold regions compiled as a full write-back (block end, register held twice)*/
     JSTAT_CONT_JCC,     /*blocks that went on through a taken Jcc (Phase 4d)*/
     JSTAT_CONT_JMP,     /*blocks that went on through a JMP rel*/
+    JSTAT_XLAT_INV,     /*translation misses with no readlookup2 entry for the target page (Phase 4a)*/
+    JSTAT_LINK_PATCH_NOXLAT, /*link patches refused: no readlookup2 entry for the target page*/
+    JSTAT_LINK_PATCH_STALE,  /*link patches refused: the translation gave another page*/
     JSTAT_NR
 };
 extern int      codegen_jit_stats;

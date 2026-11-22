@@ -1802,6 +1802,32 @@ build_link_routine(codeblock_t *block, const int one)
     rx_patch(uncached, rx_here());
     rx_rr(block, 0, 0, 0x85, REG_R9, REG_R9);
     no_paging = rx_jcc(block, RX_CC_NS);
+    /*Beige (Phase 4a): no translation invalidated since the slot was filled
+      (mem_xlat_gen), and the slot filled in ring 3 or CPL not 3: its page
+      holds, whether or not readlookup2 still has the entry (ring 3's flush
+      and the ring's evictions take it). Otherwise the entry decides*/
+    if (codegen_link_xlat_gen) {
+        int32_t *gen_stale;
+        int32_t *gen_ring3;
+        int32_t *gen_hit;
+
+        /*Filled in ring 3: the key is mem_xlat_gen. Otherwise it has bit 31
+          set as well, and CPL must not be 3*/
+        lx_abs(block, 0, 0, 0x8b, REG_RDX, &mem_xlat_gen);
+        rx_rm(block, 0, 0, 0x3b, REG_RDX, REG_RBX, LINK_SLOT(xlat_gen));
+        gen_hit = rx_jcc(block, RX_CC_Z);
+        rx_patch(gen_hit, xlat_done);
+        rx_alu_ri(block, 0, 6, REG_RDX, CODEGEN_LINK_XLAT_RING0); /*XOR*/
+        rx_rm(block, 0, 0, 0x3b, REG_RDX, REG_RBX, LINK_SLOT(xlat_gen));
+        gen_stale = rx_jcc(block, RX_CC_NZ);
+        rx_rm(block, 0, 0, 0x0fb6, REG_RDX, REG_RBP, rx_state(&cpu_state.seg_cs.access));
+        rx_alu_ri(block, 0, 4, REG_RDX, 0x60);
+        rx_alu_ri(block, 0, 7, REG_RDX, 0x60);
+        gen_ring3 = rx_jcc(block, RX_CC_Z);
+        rx_patch(rx_jmp(block), xlat_done);
+        rx_patch(gen_stale, rx_here());
+        rx_patch(gen_ring3, rx_here());
+    }
     rx_rm(block, 0, 1, 0x8b, REG_RDX, REG_RBX, LINK_SLOT(xlat));
     rx_rm(block, 0, 1, 0x03, REG_RDX, REG_RBP, rx_state(&readlookup2)); /*the running processor's table*/
     rx_rm(block, 0, 1, 0x8b, REG_RDX, REG_RDX, 0);
@@ -2009,9 +2035,14 @@ codegen_backend_link_miss_reason(const codegen_link_slot_t *slot)
         return JSTAT_MISS_CR0;
     if (((get_phys_virt ^ virt) & 0xfffff000) == 0)
         phys = get_phys_phys;
+    else if (codegen_link_xlat_gen && (cpu_state.CR0.l & 0x80000000) && ((slot->xlat_gen == mem_xlat_gen) || ((slot->xlat_gen == (mem_xlat_gen | CODEGEN_LINK_XLAT_RING0)) && (CPL != 3))))
+        phys = slot->phys_page; /*Beige (Phase 4a)*/
     else if (cpu_state.CR0.l & 0x80000000) {
-        if (*(uintptr_t *) ((uint8_t *) readlookup2 + slot->xlat) != slot->xlat_val)
+        if (*(uintptr_t *) ((uint8_t *) readlookup2 + slot->xlat) != slot->xlat_val) {
+            if ((int) *(uintptr_t *) ((uint8_t *) readlookup2 + slot->xlat) == -1)
+                codegen_jstat[JSTAT_XLAT_INV]++;
             return JSTAT_MISS_XLAT;
+        }
         phys = slot->phys_page;
     } else {
         if (rammask != slot->rammask)

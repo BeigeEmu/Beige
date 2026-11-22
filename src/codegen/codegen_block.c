@@ -379,6 +379,12 @@ link_slots_clear(codeblock_t *block)
     memset(codegen_link_slots[get_block_nr(block)], 0, sizeof(codegen_link_slots[0]));
 }
 
+/*Beige (Phase 4a): the link routine takes a slot's translation while
+  mem_xlat_gen has not moved (codegen_link_slot_t::xlat_gen); 0 leaves it
+  to readlookup2 alone (BEIGE_LINK_XLAT_GEN=0). Read before the routine is
+  built.*/
+int codegen_link_xlat_gen = 1;
+
 void
 codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
 {
@@ -399,16 +405,22 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
           running processor's, so the slot keeps the entry's offset in it*/
         xlat     = (uintptr_t) (virt >> 12) * sizeof(uintptr_t);
         xlat_val = readlookup2[virt >> 12];
-        if ((int) xlat_val == -1)
+        if ((int) xlat_val == -1) {
+            JSTAT(JSTAT_LINK_PATCH_NOXLAT);
             return;
+        }
     }
     /*phys may have come from get_phys()'s one-entry cache, which can be
       stale. Only fill if a fresh translation gives the same page.*/
     if (cr0 >> 31) {
-        if ((((uint32_t) ((xlat_val + (virt & ~0xfff)) - (uintptr_t) ram)) & ~0xfff) != (phys & ~0xfff))
+        if ((((uint32_t) ((xlat_val + (virt & ~0xfff)) - (uintptr_t) ram)) & ~0xfff) != (phys & ~0xfff)) {
+            JSTAT(JSTAT_LINK_PATCH_STALE);
             return;
-    } else if (((virt & rammask) & ~0xfff) != (phys & ~0xfff))
+        }
+    } else if (((virt & rammask) & ~0xfff) != (phys & ~0xfff)) {
+        JSTAT(JSTAT_LINK_PATCH_STALE);
         return;
+    }
 
     /*The exit's own slot, whatever it held*/
     slot = from;
@@ -419,7 +431,7 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     if (slot->entry && (slot->block == block) && (slot->gen == block->link_gen) && (slot->exit_pc == cpu_state.pc)
         && (slot->exit_cs == cs) && (slot->status == (uint16_t) cpu_cur_status) && (slot->npxc == (uint16_t) (cpu_state.npxc & 0x0f00))
         && (slot->cr0_bits == (cr0 & 0xc0000000)) && (slot->virt == virt) && (slot->phys_page == (phys & ~0xfff))
-        && (slot->rammask == rammask) && (slot->xlat == xlat) && (slot->xlat_val == xlat_val)
+        && (slot->rammask == ((cr0 >> 31) ? codegen_link_xlat_key() : rammask)) && (slot->xlat == xlat) && (slot->xlat_val == xlat_val)
         && (slot->mem_exec == &_mem_exec[phys >> MEM_GRANULARITY_BITS]) && (slot->hash == &codeblock_hash[HASH(phys)])
         && (slot->block_nr == (uint32_t) get_block_nr(block))
         && (slot->top_mask == ((block->flags & CODEBLOCK_STATIC_TOP) ? 7 : 0))
@@ -445,7 +457,7 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     slot->cr0_bits   = cr0 & 0xc0000000;
     slot->virt       = virt;
     slot->phys_page  = phys & ~0xfff;
-    slot->rammask    = rammask;
+    slot->rammask    = (cr0 >> 31) ? codegen_link_xlat_key() : rammask;
     slot->xlat       = xlat;
     slot->xlat_val   = xlat_val;
     slot->mem_exec   = &_mem_exec[phys >> MEM_GRANULARITY_BITS];
@@ -461,6 +473,16 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
 #else
 const int codegen_has_block_link = 0;
 #endif
+
+/*Beige (Phase 4a): mem_xlat_gen wrapped (mem.c): no link key given out
+  before can come back*/
+void
+codegen_link_xlat_wrap(void)
+{
+#ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+    codegen_link_reset();
+#endif
+}
 
 static void
 block_free_list_add(codeblock_t *block)
@@ -691,6 +713,9 @@ codegen_jit_stats_dump(int reset)
     always_log("jitstats: Jcc/LOOP/JCXZ compiled %llu, exit made cold %llu (%.1f%%); cold regions compiled plain %llu\n",
                (unsigned long long) s[JSTAT_JCC], (unsigned long long) s[JSTAT_JCC_COLD],
                jstat_pct(s[JSTAT_JCC_COLD], s[JSTAT_JCC]), (unsigned long long) s[JSTAT_COLD_PLAIN]);
+    always_log("jitstats: translation misses with no readlookup2 entry %llu; link patches refused: no entry %llu, stale %llu\n",
+               (unsigned long long) s[JSTAT_XLAT_INV], (unsigned long long) s[JSTAT_LINK_PATCH_NOXLAT],
+               (unsigned long long) s[JSTAT_LINK_PATCH_STALE]);
     always_log("jitstats: blocks went on through a taken Jcc %llu, through a JMP %llu\n",
                (unsigned long long) s[JSTAT_CONT_JCC], (unsigned long long) s[JSTAT_CONT_JMP]);
     if (reset)
@@ -744,6 +769,9 @@ codegen_init(void)
        running processor's own IRR (x86-64: cpu_lapic_irr_link_mask). An AP's
        turn puts back the TSC its linked blocks moved (cpu_smp.c). */
     codegen_block_link = cpu_dyn_block_link && ((cpu_smp_count < 2) || CODEGEN_LINK_SMP);
+    /* Beige (Phase 4a): a link keeps its target's translation (mem_xlat_gen) */
+    if (getenv("BEIGE_LINK_XLAT_GEN") != NULL)
+        codegen_link_xlat_gen = (atoi(getenv("BEIGE_LINK_XLAT_GEN")) != 0);
 #endif
 
     codegen_backend_init();
