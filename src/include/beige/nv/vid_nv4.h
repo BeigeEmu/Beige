@@ -758,6 +758,9 @@ extern uint32_t nv4_straps(const nv4_t *nv4);
 extern uint32_t nv4_straps_cur(const nv4_t *nv4);
 extern int      nv10_celsius_method(nv4_t *nv4, int chid, uint32_t mthd, uint32_t data);
 extern void     nv10_celsius_reset(nv4_t *nv4);
+extern int      nv10_cel_dbg_tris;
+extern int      nv10_pick_x, nv10_pick_y, nv10_pick_n;
+extern uint32_t nv10_dbg_idx[3], nv10_dbg_off;
 extern void     nv10_xf_build(nv10_cel_t *c);
 extern void     nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o);
 extern void     nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0,
@@ -877,6 +880,7 @@ extern int      nv4_dma_translate(nv4_t *nv4, uint32_t inst, uint32_t offset, in
 extern int      nv4_dma_read32(nv4_t *nv4, uint32_t inst, uint32_t offset, uint32_t *val);
 extern int      nv4_dma_write32(nv4_t *nv4, uint32_t inst, uint32_t offset, uint32_t val);
 extern int      nv4_dma_read(nv4_t *nv4, uint32_t inst, uint32_t offset, uint8_t *buf, uint32_t len);
+extern int      nv4_dma_read_page(nv4_t *nv4, uint32_t inst, uint32_t offset, uint8_t *buf, uint32_t len);
 extern int      nv4_dma_write(nv4_t *nv4, uint32_t inst, uint32_t offset, const uint8_t *buf, uint32_t len);
 extern uint32_t nv4_dma_class(nv4_t *nv4, uint32_t inst);
 extern uint32_t nv4_dma_limit(nv4_t *nv4, uint32_t inst);

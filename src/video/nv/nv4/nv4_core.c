@@ -899,6 +899,56 @@ nv4_debug_hook(const char *args)
         nv4_pfifo_ramht_dump(nv4, strtoul(args + 5, NULL, 16));
         return;
     }
+    if (args && !strncmp(args, "vram", 4)) {
+        /* vram OFFSET LENGTH FILE: VRAM bytes to a file (hex offset, length) */
+        uint32_t off = 0, len = 0;
+        char     fn[260] = "";
+
+        if ((sscanf(args + 4, "%x %x %259s", &off, &len, fn) == 3) && (len <= nv4->vram_size)) {
+            FILE *f = fopen(fn, "wb");
+
+            if (f) {
+                for (uint32_t i = 0; i < len; i++)
+                    fputc(nv4->svga.vram[(off + i) & nv4->vram_mask], f);
+                fclose(f);
+            }
+            pclog("nv4: vram %08x+%x to %s\n", off, len, fn);
+        }
+        return;
+    }
+    if (args && !strncmp(args, "pick", 4)) {
+        /* pick X Y N: log the next N Celsius triangles over pixel X, Y */
+        sscanf(args + 4, "%d %d %d", &nv10_pick_x, &nv10_pick_y, &nv10_pick_n);
+        return;
+    }
+    if (args && !strncmp(args, "celtris", 7)) {
+        nv10_cel_dbg_tris = atoi(args + 7);
+        return;
+    }
+    if (args && !strncmp(args, "cel", 3) && nv4->cel) {
+        /* cel: the Celsius methods (180h-D3Ch) of every channel that set any */
+        for (int ch = 0; ch < NV4_CHANNELS; ch++) {
+            const nv10_cel_t *c = &nv4->cel[ch];
+            int               any = 0;
+
+            for (uint32_t m = 0x180; m < 0xd40; m += 4)
+                any |= (c->r[m >> 2] != 0);
+            if (!any)
+                continue;
+            pclog("nv10 cel: channel %d prim %d\n", ch, c->prim);
+            for (uint32_t m = 0x180; m < 0xd40; m += 32) {
+                int nz = 0;
+
+                for (int k = 0; k < 8; k++)
+                    nz |= (c->r[(m >> 2) + k] != 0);
+                if (nz)
+                    pclog("nv10 cel: %03x: %08x %08x %08x %08x %08x %08x %08x %08x\n", m, c->r[m >> 2], c->r[(m >> 2) + 1],
+                          c->r[(m >> 2) + 2], c->r[(m >> 2) + 3], c->r[(m >> 2) + 4], c->r[(m >> 2) + 5], c->r[(m >> 2) + 6],
+                          c->r[(m >> 2) + 7]);
+            }
+        }
+        return;
+    }
     if (args && !strncmp(args, "logclass", 8)) {
         /* logclass C: log every method of class C (hex); "logclass" alone stops */
         nv4->dbg_log_cls = args[8] ? (int) strtol(args + 8, NULL, 16) : -1;

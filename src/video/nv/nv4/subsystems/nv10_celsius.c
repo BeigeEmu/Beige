@@ -585,7 +585,7 @@ process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
 /* ------------------------------------------------------------------ */
 /* Clipping and setup.                                                 */
 /* ------------------------------------------------------------------ */
-#define NCLIP 6
+#define NCLIP 7
 
 /* distance of a clip-space vertex from plane p (inside >= 0): w, the
    near plane (window z >= 0) and a guard band around the window */
@@ -605,8 +605,10 @@ plane_dist(const nv10_cel_t *c, const nv10_cvtx_t *v, int p)
             return (4000.0f - tx) * v->c[3] - v->c[0]; /* window x <= 4000 */
         case 4:
             return v->c[1] + (ty + 2000.0f) * v->c[3];
-        default:
+        case 5:
             return (4000.0f - ty) * v->c[3] - v->c[1];
+        default:
+            return 1.0f; /* the far plane: passed-through vertices only */
     }
 }
 
@@ -621,7 +623,7 @@ lerp_v(const nv10_cvtx_t *a, const nv10_cvtx_t *b, float t, nv10_cvtx_t *o)
     for (int u = 0; u < 2; u++)
         for (int i = 0; i < 3; i++)
             o->tex[u][i] = a->tex[u][i] + (b->tex[u][i] - a->tex[u][i]) * t;
-    o->pass    = 0;
+    o->pass    = (a->pass == 2) ? 2 : 0;
     o->has_win = 0;
 }
 
@@ -638,7 +640,15 @@ static void
 to_window(const nv10_cel_t *c, const nv10_cvtx_t *v, nv4_d3d_vtx_t *o)
 {
     memset(o, 0, sizeof(*o));
-    if (v->pass) {
+    if (v->pass == 2) {
+        /* a passed-through vertex made homogeneous for clipping */
+        float iw = 1.0f / v->c[3];
+
+        o->sx  = v->c[0] * iw;
+        o->sy  = v->c[1] * iw;
+        o->sz  = v->c[2] * iw;
+        o->rhw = iw;
+    } else if (v->pass) {
         o->sx  = v->c[0];
         o->sy  = v->c[1];
         o->sz  = v->c[2];
@@ -675,6 +685,53 @@ to_window(const nv10_cel_t *c, const nv10_cvtx_t *v, nv4_d3d_vtx_t *o)
     o->tr[1]    = v->tex[1][2];
 }
 
+/* a passed-through vertex needs no clipping (1/w > 0, z in 0-1) */
+static int
+pass_inside(const nv10_cvtx_t *v)
+{
+    return (v->pass != 1) || ((v->c[3] > 0.0f) && (v->c[2] >= 0.0f) && (v->c[2] <= 1.0f));
+}
+
+/* window x, y, z and 1/w back to homogeneous: (x, y, z, 1) / (1/w) */
+static void
+pass_homogeneous(const nv10_cvtx_t *v, nv10_cvtx_t *o)
+{
+    float w = (v->c[3] != 0.0f) ? 1.0f / v->c[3] : -1e30f;
+
+    *o      = *v;
+    o->pass = 2;
+    o->c[0] = v->c[0] * w;
+    o->c[1] = v->c[1] * w;
+    o->c[2] = v->c[2] * w;
+    o->c[3] = w;
+}
+
+/* the clip planes for either kind: a passed-through vertex's are w > 0,
+   0 <= z <= w and the same guard band in window pixels; the
+   transformed ones' plane_dist() */
+static float
+vtx_dist(const nv10_cel_t *c, const nv10_cvtx_t *v, int p)
+{
+    if (v->pass != 2)
+        return plane_dist(c, v, p);
+    switch (p) {
+        case 0:
+            return v->c[3] - 1e-6f;
+        case 1:
+            return v->c[2] + 1e-7f * v->c[3];
+        case 2:
+            return v->c[0] + 2000.0f * v->c[3];
+        case 3:
+            return 4000.0f * v->c[3] - v->c[0];
+        case 4:
+            return v->c[1] + 2000.0f * v->c[3];
+        case 5:
+            return 4000.0f * v->c[3] - v->c[1];
+        default:
+            return (1.0f + 1e-6f) * v->c[3] - v->c[2];
+    }
+}
+
 static void
 triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_cvtx_t *b, const nv10_cvtx_t *d)
 {
@@ -683,27 +740,35 @@ triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_c
     nv4_d3d_vtx_t w0, w1, w2;
 
     if (a->pass || b->pass || d->pass) {
-        to_window(c, a, &w0);
-        to_window(c, b, &w1);
-        to_window(c, d, &w2);
-        nv4_3d_cel_triangle(nv4, chid, c, &w0, &w1, &w2);
-        return;
+        if (pass_inside(a) && pass_inside(b) && pass_inside(d)) {
+            to_window(c, a, &w0);
+            to_window(c, b, &w1);
+            to_window(c, d, &w2);
+            nv4_3d_cel_triangle(nv4, chid, c, &w0, &w1, &w2);
+            return;
+        }
+        /* the chip clips passed-through vertices too, in the space their
+           1/w gives them: behind the eye (1/w <= 0), z outside 0-1 */
+        pass_homogeneous(a, &buf[0][0]);
+        pass_homogeneous(b, &buf[0][1]);
+        pass_homogeneous(d, &buf[0][2]);
+    } else {
+        buf[0][0] = *a;
+        buf[0][1] = *b;
+        buf[0][2] = *d;
     }
-    buf[0][0] = *a;
-    buf[0][1] = *b;
-    buf[0][2] = *d;
     for (int p = 0; p < NCLIP; p++) {
         int out = 0, m = 0;
 
         for (int i = 0; i < n; i++)
-            out |= plane_dist(c, &buf[cur][i], p) < 0.0f;
+            out |= vtx_dist(c, &buf[cur][i], p) < 0.0f;
         if (!out)
             continue;
         for (int i = 0; i < n; i++) {
             const nv10_cvtx_t *v0 = &buf[cur][i];
             const nv10_cvtx_t *v1 = &buf[cur][(i + 1) % n];
-            float              d0 = plane_dist(c, v0, p);
-            float              d1 = plane_dist(c, v1, p);
+            float              d0 = vtx_dist(c, v0, p);
+            float              d1 = vtx_dist(c, v1, p);
 
             if ((d0 >= 0.0f) && (m < 16))
                 buf[cur ^ 1][m++] = *v0;
@@ -916,7 +981,9 @@ inline_word(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t data)
 }
 
 /* Vertex <idx> of the vertex buffers: each attribute at its offset +
-   idx * stride, through DMA_VTXBUF (18Ch; offset bit 31 picks 190h) */
+   idx * stride, through DMA_VTXBUF (18Ch; offset bit 31 picks 190h).
+   The offsets count from the start of the DMA object's first page: the
+   fetch does not add the object's adjust (nv4_dma_read_page). */
 static void
 buffer_vertex(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t idx)
 {
@@ -934,10 +1001,19 @@ buffer_vertex(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t idx)
         if (!n || (n > 4) || !dma)
             continue;
         memset(buf[a], 0, sizeof(buf[a]));
-        if (nv4_dma_read(nv4, dma, (off & 0x0ffffffc) + idx * ((fmt >> 8) & 0xff), (uint8_t *) buf[a], n * 4) != NV4_DMA_OK)
+        if (nv4_dma_read_page(nv4, dma, (off & 0x0ffffffc) + idx * ((fmt >> 8) & 0xff), (uint8_t *) buf[a], n * 4) != NV4_DMA_OK)
             continue;
         words[a] = buf[a];
     }
+    /* for "dev pick" */
+    nv10_dbg_idx[0] = nv10_dbg_idx[1];
+    nv10_dbg_idx[1] = nv10_dbg_idx[2];
+    nv10_dbg_idx[2] = idx;
+    nv10_dbg_off    = CR(0xd00);
+    if (nv10_cel_dbg_tris > 0)
+        pclog("nv10 cel: vtx %u pos @%08x fmt %08x dma %04x: %08x %08x %08x %08x  col @%08x %08x  tex0 @%08x %08x %08x\n", idx,
+              CR(0xd00), CR(0xd04), CR(0x18c) & 0xffff, buf[0][0], buf[0][1], buf[0][2], buf[0][3], CR(0xd08), buf[1][0],
+              CR(0xd18), buf[3][0], buf[3][1]);
     gather(c, words, &at);
     emit_vertex(nv4, chid, c, &at);
 }

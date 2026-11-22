@@ -2714,6 +2714,21 @@ static void nv4_3d_triangle(nv4_t *nv4, int chid, int cls, int i0, int i1, int i
 /* A Celsius triangle: three vertices in the TNT's TL form, drawn with
    the channel's Celsius draw state through the DX6 triangle setup. The
    DX5/DX6 classes' own vertices and state index are kept aside. */
+int nv10_cel_dbg_tris = -1; /* triangles still logged (NV10_CEL_DEBUG, debug_cmd "dev celtris N") */
+int nv10_pick_x, nv10_pick_y, nv10_pick_n; /* debug_cmd "dev pick X Y N": the next N triangles over pixel X, Y */
+uint32_t nv10_dbg_idx[3], nv10_dbg_off;    /* the last three vertex buffer indices and their offset */
+
+static int
+nv10_pick_hit(const nv4_d3d_vtx_t *a, const nv4_d3d_vtx_t *b, const nv4_d3d_vtx_t *c)
+{
+    float px = nv10_pick_x + 0.5f, py = nv10_pick_y + 0.5f;
+    float e0 = (b->sx - a->sx) * (py - a->sy) - (b->sy - a->sy) * (px - a->sx);
+    float e1 = (c->sx - b->sx) * (py - b->sy) - (c->sy - b->sy) * (px - b->sx);
+    float e2 = (a->sx - c->sx) * (py - c->sy) - (a->sy - c->sy) * (px - c->sx);
+
+    return ((e0 >= 0) && (e1 >= 0) && (e2 >= 0)) || ((e0 <= 0) && (e1 <= 0) && (e2 <= 0));
+}
+
 void
 nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0, const nv4_d3d_vtx_t *v1,
                     const nv4_d3d_vtx_t *v2)
@@ -2732,14 +2747,26 @@ nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0
     nv4_3d_triangle(nv4, chid, 0x56, 0, 1, 2);
     c->state = d->state;
     {
-        static int dbg = -1;
+        int dbg;
 
-        if (dbg < 0)
-            dbg = getenv("NV10_CEL_DEBUG") ? atoi(getenv("NV10_CEL_DEBUG")) : 0;
+        if (nv10_cel_dbg_tris < 0)
+            nv10_cel_dbg_tris = getenv("NV10_CEL_DEBUG") ? atoi(getenv("NV10_CEL_DEBUG")) : 0;
+        dbg = nv10_cel_dbg_tris;
+        if ((nv10_pick_n > 0) && nv4->batch3d && (c->state >= 0) && nv10_pick_hit(v0, v1, v2)) {
+            const nv4_3d_state_t *s = &nv4->batch3d->states[c->state];
+
+            nv10_pick_n--;
+            pclog("nv10 pick: prim %d off %08x idx %u %u %u (%.1f,%.1f %.4f %.4f c%08x s%08x t%.3f,%.3f) (%.1f,%.1f %.4f %.4f c%08x) "
+                  "(%.1f,%.1f %.4f %.4f c%08x) z %d/%d/%d blend %d %d/%d tex %08x f %08x\n",
+                  c->prim, nv10_dbg_off, nv10_dbg_idx[0], nv10_dbg_idx[1], nv10_dbg_idx[2], v0->sx, v0->sy, v0->sz, v0->rhw,
+                  v0->color, v0->specular, v0->tu[0], v0->tv[0], v1->sx, v1->sy, v1->sz, v1->rhw, v1->color, v2->sx, v2->sy,
+                  v2->sz, v2->rhw, v2->color, s->z_on, s->zen, s->zwrite, s->ablend, s->sblend, s->dblend, s->tex[0].offset,
+                  s->rc_f0);
+        }
         if ((dbg > 0) && nv4->batch3d && (c->state >= 0)) {
             const nv4_3d_state_t *s = &nv4->batch3d->states[c->state];
 
-            dbg--;
+            nv10_cel_dbg_tris--;
             pclog("nv10 cel: tri (%.1f,%.1f %.3f %.3f c%08x s%08x t%.3f,%.3f,%.3f) (%.1f,%.1f t%.3f,%.3f,%.3f) (%.1f,%.1f)\n",
                   v0->sx, v0->sy, v0->sz, v0->rhw, v0->color, v0->specular, v0->tu[0], v0->tv[0], v0->tr[0], v1->sx,
                   v1->sy, v1->tu[0], v1->tv[0], v1->tr[0], v2->sx, v2->sy);

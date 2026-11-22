@@ -1503,9 +1503,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     DirectDraw test all successful.
     Celsius 3D (class 56h, phase 3, first stage): `nv10_celsius.c` keeps the methods per channel (`nv4->cel[]`,
     `nv10_cel_t`, by method / 4) and assembles primitives (triangles, strips, fans, quads, quad strips, polygons;
-    no points or lines yet) from inline arrays (BEGIN_END 17FCh, data from 1800h: a dword per attribute word
+    points and lines as screen-aligned quads, POINT_SIZE 3ECh / LINE_WIDTH 380h in eighths of a pixel, never
+    culled) from inline arrays (BEGIN_END 17FCh, data from 1800h: a dword per attribute word
     from the HIGHEST attribute down, the position last -- 21.83 sends u, v, specular, diffuse, x, y, z, 1/w),
-    vertex buffers (13FCh, BATCH 1400h, element indices E00h/1100h, through DMA_VTXBUF 18Ch/190h) and
+    vertex buffers (13FCh, BATCH 1400h, element indices E00h/1100h, through DMA_VTXBUF 18Ch/190h; the fetch
+    counts VTXBUF_OFFSET from the start of the DMA object's first page WITHOUT the object's adjust,
+    `nv4_dma_read_page()`, unlike the pusher: 21.83 puts D3D vertex buffers in a PCI page-table object with
+    adjust 100h, and with the adjust added 3DMark 99's game tests drew shards / nothing, 2026-11-22) and
     immediate-mode attributes (DFCh, C00h-CECh, the position's last word sends the vertex; begins DFCh, 10FCh,
     13FCh, 17FCh); an attribute with no fields takes its current (immediate) value (`nv10_attr_t cur`).
     Transform and lighting (phase 4, `process()`; from `Reports\NV10 Celsius reference 2026-11-21.md`, the
@@ -1515,13 +1519,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     each) x pos; window = clip.xyz / w + VIEWPORT_TRANSLATE (6E8h) + 2047.5 (D3D centres; Mesa's depth range
     in depth-buffer units is scaled back to 0-1 when DEPTH_RANGE far > 1); eye position = MODELVIEW (400h) x
     pos, normal = INVERSE_MODELVIEW rows (480h) x normal. Lighting (314h): ENABLED_LIGHTS (3BCh, 2 bits: 1
-    infinite: direction +34h and half vector +28h; 2 local / 3 spot: position +5Ch, attenuation +68h; no spot
-    falloff yet), light colours (+0, +0Ch, +18h) already light x material, scene = LIGHT_MODEL_AMBIENT (6C4h) +
+    infinite: direction +34h and half vector +28h; 2 local / 3 spot: position +5Ch, attenuation +68h; spot
+    factor (s + k0) / (s k1 + k2), s = k3..5 . L + k6, from +40h-+4Ch), light colours (+0, +0Ch, +18h)
+    already light x material, scene = LIGHT_MODEL_AMBIENT (6C4h) +
     MATERIAL_FACTOR (3A8h) per COLOR_MATERIAL (298h), specular = the driver's rational fit of s^shininess
     (MATERIAL_SHININESS 6A0h-6B4h), separate specular (294h bit 1). Texgen (3C0h, planes 600h) and texture
     matrices (3E0h, 540h); fog from the eye distance (2A0h, 29Ch, coefficients 680h, Mesa's fits). Primitives
-    are clipped (polygon clipping in clip space) against w, the near plane and a guard band. Plain float, not
-    the chip's reduced-precision lighting floats; no vertex blending, points or lines.
+    are clipped (polygon clipping in clip space) against w, the near plane and a guard band; passed-through
+    vertices with 1/w <= 0 or z outside 0-1 are made homogeneous ((x, y, z, 1) / (1/w)) and clipped the same
+    way. The default T&L path is exact (`nv10_xf.c`, 2026-11-21): envytools' NV10 pipe model (MIT) ported --
+    the transform's reduced-precision sums and its RCP/RSQ tables, the lighting unit's own float format, f2b
+    colour conversion, vertex blending with MODELVIEW1 (440h/4C0h) and the weight, spotlights, texgen and the
+    NV10 texture-matrix q quirk, fog inputs; `nv10_xf_build()` loads the methods into the pipe's registers
+    once per state change. `BEIGE_NV10_FLOAT_TL=1` takes the plain-float path above instead.
     Triangles go through the TNT batch (`nv4_3d_cel_triangle()`, cls 56h) with a draw state from
     `nv10_cel_make_state()`: render target from DMA_COLOR/ZETA + offsets, RT_PITCH, RT_FORMAT (1/2 X1R5G5B5,
     3 R5G6B5, 4/5 X8R8G8B8 -- 21.83 renders D3D's X8R8G8B8 into 4 --, 8 A8R8G8B8), RT_HORIZ/VERT and viewport clip window 0 (window space biased by 2048; the
@@ -1535,8 +1545,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     operation for operation in the Vulkan kernel (`rc_shade` in `nv4_pgraph_3d_gpu.comp`, the RC words in
     `nv4_gpu_state_t`), so Celsius batches take the GPU lane too (2026-11-21, bit-exact under
     `NV4_3D_VERIFY=1`). `NV10_CEL_DEBUG=n` logs the first n triangles and
-    their state. DxDiag's Direct3D 7, 8 and 9 tests all pass (the 8/9 ones through hardware T&L: a lit,
-    textured, perspective cube).
+    their state; debug_cmd `dev celtris N` does the same at run time, `dev cel` dumps every channel's Celsius
+    methods (180h-D3Ch), `dev pick X Y N` logs the next N triangles over pixel X, Y (vertex indices, offset,
+    state), `dev vram OFFSET LENGTH FILE` (hex) saves VRAM bytes to a file (textures: swizzled, Morton order
+    with x in the low bit). DxDiag's Direct3D 7, 8 and 9 tests all pass (the 8/9 ones through hardware T&L: a lit,
+    textured, perspective cube). 3DMark 99 MAX draws both game tests right (2026-11-22; a Riva 128 rig,
+    `Work-Rigs\nv10\w98-nv3-3dm`, gave the reference frames).
     Textures (2026-11-22, `nv10_cel_tex()`, report `Reports\GeForce 256 (NV10) textures 2026-11-22.md`): DXT1/3/5
     (0Ch/0Eh/0Fh: 4x4 blocks, linear, decoded per block with a one-block cache in the texel cache; DXT1 with
     colour0 <= colour1 has transparent black), RECT 10h-13h (linear, NPOT_SIZE 240h / NPOT_PITCH 230h, one level,
