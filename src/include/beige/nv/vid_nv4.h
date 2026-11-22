@@ -419,6 +419,7 @@ typedef struct nv4_d3d_vtx_s {
     uint32_t color;    /* A8R8G8B8 */
     uint32_t specular; /* fog 31:24, R8G8B8 */
     float    tu[2], tv[2];
+    float    tr[2];    /* NV10: a cube map's third coordinate */
 } nv4_d3d_vtx_t;
 
 typedef struct nv4_d3d_s {
@@ -447,7 +448,7 @@ struct nv4_3d_batch_s;
 typedef struct nv10_cvtx_s {
     float c[4];
     float col0[4], col1[4];
-    float tex[2][2];
+    float tex[2][3]; /* s, t, r (r: cube maps) */
     int   pass;
 } nv10_cvtx_t;
 

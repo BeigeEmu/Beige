@@ -40,8 +40,13 @@ enum {
     AT_SG,
     AT_SB,
     AT_FOG,
+    AT_RT0,     /* r * q of texture unit 0 and 1 (NV10 cube maps); */
+    AT_RT1,     /* evaluated per pixel only for a cube map */
     AT_COUNT
 };
+/* the attributes the GPU kernel interpolates (its triangle record ends
+   there: nv4_gpu_tri_t) */
+#define AT_KERNEL (AT_FOG + 1)
 
 typedef struct {
     int      on;
@@ -57,7 +62,15 @@ typedef struct {
     float    lod_bias;
     int      center;   /* texel centers at +0.5 */
     int      ckey;
-    uint32_t size;     /* bytes of all levels */
+    uint32_t size;     /* bytes of all levels (and cube faces) */
+    /* NV10: the layout (0 swizzled, as the TNT's; 1 linear, a RECT
+       texture of rw by rh texels, row pitch <pitch>, sampled with
+       unnormalised coordinates; 2 DXT blocks, 4x4 texels each, linear),
+       the DXT kind (1, 3, 5) and a cube map's six faces, face_size bytes
+       apart (+X, -X, +Y, -Y, +Z, -Z), each with its mip chain */
+    int      layout, dxt, cube;
+    int      rw, rh;
+    uint32_t pitch, face_size;
 } nv4_3d_tex_t;
 
 typedef struct {

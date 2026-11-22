@@ -514,54 +514,149 @@ nv10_sop(uint32_t v)
     }
 }
 
-/* A texture unit: swizzled formats only for now (the TNT's sampler);
-   the RECT (linear) and DXT formats are left off. */
+/* A texture unit (TEX_FORMAT 220h: DMA 1:0, CUBE_MAP 2, format 11:7,
+   level count 15:12, log2 size 23:16, wraps 31:24). Formats: 0-7 the
+   TNT's swizzled ones (3 is X1R5G5B5: not in rnndb's list, but NVIDIA's
+   driver gives it 16-bit RGB textures); 0Ch/0Eh/0Fh DXT1/3/5, linear in
+   4x4 blocks; 10h-13h RECT (A1R5G5B5, R5G6B5, A8R8G8B8, I8): linear, of
+   any size (NPOT_SIZE 240h, W 31:16, H 15:0; NPOT_PITCH 230h, 31:16),
+   one level, clamped, addressed in texels (Mesa's NV10 driver passes
+   GL_TEXTURE_RECTANGLE coordinates unscaled). Levels follow each other,
+   a level over 16 bytes at a 64-byte boundary (Mesa's layout); a cube
+   map's six faces follow each other, each with its mip chain, 128-byte
+   aligned. INDEX8 (0Bh) is left off. */
+/* NV10_TEX_DEBUG: logs each texture setup (format, NPOT words, size,
+   offset) not seen lately */
+static void
+nv10_tex_log(const nv10_cel_t *c, int n, const nv4_3d_tex_t *t)
+{
+    static int      dbg = -1;
+    static uint32_t seen[64][3];
+    static int      nseen;
+    uint32_t        k[3] = { CR(0x220 + n * 4), CR(0x240 + n * 4), CR(0x218 + n * 4) };
+
+    if (dbg < 0)
+        dbg = getenv("NV10_TEX_DEBUG") ? 1 : 0;
+    if (!dbg)
+        return;
+    for (int i = 0; i < 64; i++)
+        if (!memcmp(seen[i], k, sizeof(k)))
+            return;
+    memcpy(seen[nseen++ & 63], k, sizeof(k));
+    pclog("nv10 tex%d: format %08x enable %08x filter %08x npot %08x/%08x offset %08x -> layout %d dxt %d cube %d "
+          "fmt %d %dx%d (%dx%d) levels %d size %x face %x wrap %d/%d min %d mag %d\n",
+          n, k[0], CR(0x228 + n * 4), CR(0x248 + n * 4), CR(0x230 + n * 4), k[1], k[2], t->layout, t->dxt, t->cube,
+          t->fmt, 1 << t->wlog, 1 << t->hlog, t->rw, t->rh, t->levels, t->size, t->face_size, t->wrap_u, t->wrap_v,
+          t->min, t->mag);
+}
+
 static void
 nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
 {
-    /* L8 I8 A1R5G5B5 X1R5G5B5 A4R4G4B4 R5G6B5 A8R8G8B8 X8R8G8B8; 3 is not in
-       rnndb's list, but NVIDIA's driver gives it 16-bit RGB textures */
-    static const int fmts[8] = { 1, 1, 2, 3, 4, 5, 6, 7 };
-    static const int bpps[8] = { 0, 1, 2, 2, 2, 2, 4, 4 };
-    uint32_t         en      = CR(0x228 + n * 4);
-    uint32_t         tf      = CR(0x220 + n * 4);
-    uint32_t         filt    = CR(0x248 + n * 4);
-    int              f10     = (tf >> 7) & 0x1f;
-    uint32_t         lo      = 0;
+    /* L8 I8 A1R5G5B5 X1R5G5B5 A4R4G4B4 R5G6B5 A8R8G8B8 X8R8G8B8 */
+    static const int fmts[8]  = { 1, 1, 2, 3, 4, 5, 6, 7 };
+    static const int bpps[8]  = { 0, 1, 2, 2, 2, 2, 4, 4 };
+    static const int rects[4] = { 2, 5, 6, 1 }; /* 10h-13h */
+    uint32_t         en       = CR(0x228 + n * 4);
+    uint32_t         tf       = CR(0x220 + n * 4);
+    uint32_t         filt     = CR(0x248 + n * 4);
+    int              f10      = (tf >> 7) & 0x1f;
+    uint32_t         lo       = 0;
+    int              maxl;
 
     (void) nv4;
     memset(t, 0, sizeof(*t));
-    if (!(en & (1u << 30)) || (f10 > 7) || !fmts[f10])
+    if (!(en & (1u << 30)))
         return;
-    t->fmt    = fmts[f10];
+    if (f10 <= 7)
+        t->fmt = fmts[f10];
+    else if ((f10 == 0xc) || (f10 == 0xe) || (f10 == 0xf)) {
+        t->layout = 2;
+        t->dxt    = (f10 == 0xc) ? 1 : ((f10 == 0xe) ? 3 : 5);
+        t->fmt    = 6;
+    } else if ((f10 >= 0x10) && (f10 <= 0x13)) {
+        t->layout = 1;
+        t->fmt    = rects[f10 - 0x10];
+    } else
+        return;
     t->bpp    = bpps[t->fmt];
     t->dma    = ((tf & 2) ? CR(0x188) : CR(0x184)) & 0xffff;
     t->offset = CR(0x218 + n * 4);
-    t->wlog   = (tf >> 16) & 0xf;
-    t->hlog   = (tf >> 20) & 0xf;
+    t->min    = (filt >> 24) & 7;
+    t->mag    = (filt >> 28) & 7;
+    /* NV10's minify codes are GL's order (4 LINEAR_MIPMAP_NEAREST, 5
+       NEAREST_MIPMAP_LINEAR); nv4_sample takes 5 as bilinear in the
+       nearest level and 4 as point samples of two levels */
+    if ((t->min == 4) || (t->min == 5))
+        t->min ^= 1;
+    t->center = 1;
+
+    if (t->layout == 1) {
+        t->rw     = (CR(0x240 + n * 4) >> 16) & 0x7ff;
+        t->rh     = CR(0x240 + n * 4) & 0x7ff;
+        t->pitch  = CR(0x230 + n * 4) >> 16;
+        t->levels = 1;
+        t->wrap_u = t->wrap_v = 3;
+        if (!t->rw || !t->rh || (t->pitch < (uint32_t) t->rw * t->bpp))
+            return;
+        t->size = t->pitch * (uint32_t) (t->rh - 1) + (uint32_t) t->rw * t->bpp;
+        t->on   = t->dma != 0;
+        nv10_tex_log(c, n, t);
+        return;
+    }
+
+    t->wlog = (tf >> 16) & 0xf;
+    t->hlog = (tf >> 20) & 0xf;
     if (t->wlog > 11)
         t->wlog = 11;
     if (t->hlog > 11)
         t->hlog = 11;
-    t->levels = (tf & 0x8000) ? ((t->wlog > t->hlog) ? t->wlog : t->hlog) + 1 : 1;
+    /* the level count (hwtest clamps it to the full chain) */
+    maxl      = ((t->wlog > t->hlog) ? t->wlog : t->hlog) + 1;
+    t->levels = (tf >> 12) & 0xf;
+    if (!t->levels)
+        t->levels = 1;
+    if (t->levels > maxl)
+        t->levels = maxl;
     for (int l = 0; l < t->levels; l++) {
-        int wl = t->wlog - l;
-        int hl = t->hlog - l;
+        int      wl = (t->wlog - l > 0) ? t->wlog - l : 0;
+        int      hl = (t->hlog - l > 0) ? t->hlog - l : 0;
+        uint32_t sz;
 
+        if (t->layout == 2)
+            sz = (uint32_t) (((1 << wl) + 3) >> 2) * (uint32_t) (((1 << hl) + 3) >> 2) * ((t->dxt == 1) ? 8 : 16);
+        else
+            sz = (uint32_t) t->bpp << (wl + hl);
+        if (sz > 16)
+            lo = (lo + 63) & ~63u;
         t->level_off[l] = lo;
-        lo += (uint32_t) t->bpp << (((wl > 0) ? wl : 0) + ((hl > 0) ? hl : 0));
+        lo += sz;
     }
-    t->size   = lo;
+    t->size = lo;
+    if ((tf & 4) && (t->wlog == t->hlog)) {
+        t->cube      = 1;
+        t->face_size = (lo + 127) & ~127u;
+        t->size      = t->face_size * 5 + lo;
+    }
     t->wrap_u = (tf >> 24) & 0xf;
     t->wrap_v = (tf >> 28) & 0xf;
     if ((t->wrap_u < 1) || (t->wrap_u > 4))
         t->wrap_u = 3;
     if ((t->wrap_v < 1) || (t->wrap_v > 4))
         t->wrap_v = 3;
-    t->center = 1;
-    t->min    = (filt >> 24) & 7;
-    t->mag    = (filt >> 28) & 7;
-    t->on     = t->dma != 0;
+    t->on = t->dma != 0;
+    nv10_tex_log(c, n, t);
+}
+
+/* Does the state use a texture the GPU kernel cannot sample (NV10
+   RECT, DXT or cube map)? */
+static int
+nv4_3d_tex_ext(const nv4_3d_state_t *s)
+{
+    for (int n = 0; n < 2; n++)
+        if (s->tex[n].on && (s->tex[n].layout || s->tex[n].cube))
+            return 1;
+    return 0;
 }
 
 static int nv4_3d_find_state(nv4_t *nv4, const nv4_3d_batch_t *b, const nv4_3d_state_t *s);
@@ -911,9 +1006,12 @@ typedef struct {
                               through the bus */
     uint32_t       adj;    /* the window's start in its first page
                               (nv4_dma_page_left), ~0: not read yet */
+    uint32_t       blk;    /* NV10 DXT: DMA offset of the decoded block,
+                              ~0: none */
+    uint32_t       texel[16];
 } nv4_3d_tcache_t;
 
-#define NV4_TCACHE_INIT { ~0u, 0, 0, NULL, ~0u }
+#define NV4_TCACHE_INIT { ~0u, 0, 0, NULL, ~0u, ~0u, { 0 } }
 
 static uint32_t
 nv4_3d_tex_read(nv4_t *nv4, const nv4_3d_tex_t *t, nv4_3d_tcache_t *tc, uint32_t off, int bytes)
@@ -1053,6 +1151,176 @@ nv4_lerp4(uint32_t a, uint32_t b, int f) /* f 0-256 */
     return rb | ag;
 }
 
+/* ---- NV10 textures: linear (RECT) and DXT layouts, cube maps ---- */
+
+/* R5G6B5 to A8R8G8B8 */
+static inline uint32_t
+nv10_565(uint32_t c)
+{
+    uint32_t r = (c >> 11) & 0x1f, g = (c >> 5) & 0x3f, b = c & 0x1f;
+
+    return 0xff000000 | ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+}
+
+/* (2a + b) / 3 per channel, or (a + b) / 2 with <half> */
+static inline uint32_t
+nv10_mix(uint32_t a, uint32_t b, int half)
+{
+    uint32_t o = 0xff000000;
+
+    for (int sh = 0; sh < 24; sh += 8) {
+        uint32_t x = (a >> sh) & 0xff, y = (b >> sh) & 0xff;
+
+        o |= (half ? (x + y) / 2 : (2 * x + y) / 3) << sh;
+    }
+    return o;
+}
+
+/* Decodes a DXT block (8 bytes DXT1, 16 DXT3/5: alpha first) into 16
+   A8R8G8B8 texels, row by row. DXT1 with colour0 <= colour1 has three
+   colours and transparent black; DXT3/5 colours always have four. */
+static void
+nv10_dxt_decode(int kind, const uint8_t *b, uint32_t out[16])
+{
+    const uint8_t *cb = (kind == 1) ? b : b + 8;
+    uint32_t       c0 = cb[0] | (cb[1] << 8), c1 = cb[2] | (cb[3] << 8);
+    uint32_t       bits = cb[4] | (cb[5] << 8) | (cb[6] << 16) | ((uint32_t) cb[7] << 24);
+    uint32_t       pal[4];
+    uint32_t       al[8];
+
+    pal[0] = nv10_565(c0);
+    pal[1] = nv10_565(c1);
+    if ((kind != 1) || (c0 > c1)) {
+        pal[2] = nv10_mix(pal[0], pal[1], 0);
+        pal[3] = nv10_mix(pal[1], pal[0], 0);
+    } else {
+        pal[2] = nv10_mix(pal[0], pal[1], 1);
+        pal[3] = 0;
+    }
+    for (int i = 0; i < 16; i++)
+        out[i] = pal[(bits >> (2 * i)) & 3];
+    if (kind == 3) {
+        for (int i = 0; i < 16; i++) {
+            uint32_t a = (b[i >> 1] >> ((i & 1) * 4)) & 0xf;
+
+            out[i] = (out[i] & 0xffffff) | ((a * 0x11) << 24);
+        }
+    } else if (kind == 5) {
+        uint64_t ab = 0;
+
+        al[0] = b[0];
+        al[1] = b[1];
+        if (al[0] > al[1])
+            for (int i = 1; i < 7; i++)
+                al[1 + i] = ((7 - i) * al[0] + i * al[1]) / 7;
+        else {
+            for (int i = 1; i < 5; i++)
+                al[1 + i] = ((5 - i) * al[0] + i * al[1]) / 5;
+            al[6] = 0;
+            al[7] = 255;
+        }
+        for (int i = 0; i < 6; i++)
+            ab |= (uint64_t) b[2 + i] << (8 * i);
+        for (int i = 0; i < 16; i++)
+            out[i] = (out[i] & 0xffffff) | (al[(ab >> (3 * i)) & 7] << 24);
+    }
+}
+
+/* i wrapped into 0..n-1 for any n (RECT sizes need not be powers of 2) */
+static int
+nv10_wrap(int i, int n, int mode, int *border)
+{
+    switch (mode) {
+        case 2: /* mirror */
+            i %= 2 * n;
+            if (i < 0)
+                i += 2 * n;
+            return (i >= n) ? (2 * n - 1 - i) : i;
+        case 3:
+            return (i < 0) ? 0 : ((i >= n) ? n - 1 : i);
+        case 4:
+            if ((i < 0) || (i >= n))
+                *border = 1;
+            return (i < 0) ? 0 : ((i >= n) ? n - 1 : i);
+        default:
+            i %= n;
+            return (i < 0) ? i + n : i;
+    }
+}
+
+/* texel x,y of a linear or DXT level at <base>, <w> texels wide */
+static uint32_t
+nv10_texel(nv4_t *nv4, const nv4_3d_tex_t *t, nv4_3d_tcache_t *tc, uint32_t base, int w, int x, int y, int border)
+{
+    if (border)
+        return 0;
+    if (t->layout == 1)
+        return nv4_texel_argb(nv4_3d_tex_read(nv4, t, tc, base + (uint32_t) y * t->pitch + (uint32_t) x * t->bpp, t->bpp),
+                              t->fmt);
+    {
+        int      bs  = (t->dxt == 1) ? 8 : 16;
+        uint32_t off = base + ((uint32_t) (y >> 2) * (uint32_t) ((w + 3) >> 2) + (uint32_t) (x >> 2)) * bs;
+
+        if (off != tc->blk) {
+            uint8_t raw[16];
+
+            for (int i = 0; i < bs; i += 4) {
+                uint32_t d = nv4_3d_tex_read(nv4, t, tc, off + i, 4);
+
+                raw[i]     = d;
+                raw[i + 1] = d >> 8;
+                raw[i + 2] = d >> 16;
+                raw[i + 3] = d >> 24;
+            }
+            nv10_dxt_decode(t->dxt, raw, tc->texel);
+            tc->blk = off;
+        }
+        return tc->texel[((y & 3) << 2) | (x & 3)];
+    }
+}
+
+static uint32_t
+nv10_sample_level(nv4_t *nv4, const nv4_3d_tex_t *t, nv4_3d_tcache_t *tc, int l, float u, float v, int linear)
+{
+    int      wl   = (t->wlog - l > 0) ? t->wlog - l : 0;
+    int      hl   = (t->hlog - l > 0) ? t->hlog - l : 0;
+    int      w    = (t->layout == 1) ? t->rw : (1 << wl);
+    int      h    = (t->layout == 1) ? t->rh : (1 << hl);
+    /* RECT coordinates are in texels already (wlog = hlog = 0) */
+    float    fu   = u * (float) (1 << wl);
+    float    fv   = v * (float) (1 << hl);
+    uint32_t base = t->offset + t->level_off[l];
+
+    if (!linear) {
+        int bu = 0, bv = 0;
+        int iu = nv10_wrap(nv4_f2i(floorf(fu)), w, t->wrap_u, &bu);
+        int iv = nv10_wrap(nv4_f2i(floorf(fv)), h, t->wrap_v, &bv);
+
+        return nv10_texel(nv4, t, tc, base, w, iu, iv, bu | bv);
+    }
+    if (t->center) {
+        fu -= 0.5f;
+        fv -= 0.5f;
+    }
+    {
+        int      iu  = nv4_f2i(floorf(fu));
+        int      iv  = nv4_f2i(floorf(fv));
+        int      au  = nv4_f2i((fu - (float) iu) * 256.0f);
+        int      av  = nv4_f2i((fv - (float) iv) * 256.0f);
+        int      bu0 = 0, bu1 = 0, bv0 = 0, bv1 = 0;
+        int      u0  = nv10_wrap(iu, w, t->wrap_u, &bu0);
+        int      u1  = nv10_wrap(iu + 1, w, t->wrap_u, &bu1);
+        int      v0  = nv10_wrap(iv, h, t->wrap_v, &bv0);
+        int      v1  = nv10_wrap(iv + 1, h, t->wrap_v, &bv1);
+        uint32_t t00 = nv10_texel(nv4, t, tc, base, w, u0, v0, bu0 | bv0);
+        uint32_t t10 = nv10_texel(nv4, t, tc, base, w, u1, v0, bu1 | bv0);
+        uint32_t t01 = nv10_texel(nv4, t, tc, base, w, u0, v1, bu0 | bv1);
+        uint32_t t11 = nv10_texel(nv4, t, tc, base, w, u1, v1, bu1 | bv1);
+
+        return nv4_lerp4(nv4_lerp4(t00, t10, au), nv4_lerp4(t01, t11, au), av);
+    }
+}
+
 static uint32_t
 nv4_sample_level(nv4_t *nv4, const nv4_3d_tex_t *t, nv4_3d_tcache_t *tc, int l, float u, float v, int linear,
                  uint32_t key, int *killed)
@@ -1062,6 +1330,9 @@ nv4_sample_level(nv4_t *nv4, const nv4_3d_tex_t *t, nv4_3d_tcache_t *tc, int l, 
     float    fu   = u * (float) (1 << wl);
     float    fv   = v * (float) (1 << hl);
     uint32_t base = t->offset + t->level_off[l];
+
+    if (t->layout)
+        return nv10_sample_level(nv4, t, tc, l, u, v, linear);
 
     if (!linear) {
         int bu = 0, bv = 0;
@@ -1431,6 +1702,76 @@ nv4_lod(const nv4_3d_tri_t *t, int au, int av, float q, float uq, float vq, int 
     return (r > 0.0f) ? 0.5f * nv4_log2_bits(r) : -16.0f;
 }
 
+/* A cube map's face for direction x,y,z (the major axis: +X, -X, +Y,
+   -Y, +Z, -Z, as Direct3D and OpenGL number them) */
+static int
+nv10_cube_face(float x, float y, float z)
+{
+    float ax = fabsf(x), ay = fabsf(y), az = fabsf(z);
+
+    if ((ax >= ay) && (ax >= az))
+        return (x < 0.0f) ? 1 : 0;
+    if (ay >= az)
+        return (y < 0.0f) ? 3 : 2;
+    return (z < 0.0f) ? 5 : 4;
+}
+
+/* the face coordinates 0-1 of direction x,y,z on face f */
+static void
+nv10_cube_st(int f, float x, float y, float z, float *s, float *t)
+{
+    float sc, tc, ma;
+
+    switch (f) {
+        case 0:
+            sc = -z, tc = -y, ma = x;
+            break;
+        case 1:
+            sc = z, tc = -y, ma = -x;
+            break;
+        case 2:
+            sc = x, tc = z, ma = y;
+            break;
+        case 3:
+            sc = x, tc = -z, ma = -y;
+            break;
+        case 4:
+            sc = x, tc = -y, ma = z;
+            break;
+        default:
+            sc = -x, tc = -y, ma = -z;
+            break;
+    }
+    if (!(ma > 1e-20f))
+        ma = 1e-20f;
+    *s = 0.5f * (sc / ma + 1.0f);
+    *t = 0.5f * (tc / ma + 1.0f);
+}
+
+/* Samples cube map <tx> of unit n at the pixel whose attributes are
+   <at> (s, t, r times q: the direction needs no divide), its level of
+   detail from the face coordinates one pixel right and down */
+static uint32_t
+nv10_sample_cube(nv4_t *nv4, const nv4_3d_tex_t *tx, nv4_3d_tcache_t *tc, const nv4_3d_tri_t *t, const float *at, int n)
+{
+    int          au = n ? AT_U1 : AT_U0, av = n ? AT_V1 : AT_V0, ar = n ? AT_RT1 : AT_RT0;
+    int          f  = nv10_cube_face(at[au], at[av], at[ar]);
+    float        s0, t0, s1, t1, s2, t2, sz = (float) (1 << tx->wlog);
+    float        rx, ry, lod;
+    nv4_3d_tex_t face = *tx;
+
+    nv10_cube_st(f, at[au], at[av], at[ar], &s0, &t0);
+    nv10_cube_st(f, at[au] + t->dx[au], at[av] + t->dx[av], at[ar] + t->dx[ar], &s1, &t1);
+    nv10_cube_st(f, at[au] + t->dy[au], at[av] + t->dy[av], at[ar] + t->dy[ar], &s2, &t2);
+    rx  = ((s1 - s0) * (s1 - s0) + (t1 - t0) * (t1 - t0)) * sz * sz;
+    ry  = ((s2 - s0) * (s2 - s0) + (t2 - t0) * (t2 - t0)) * sz * sz;
+    lod = (rx > ry) ? rx : ry;
+    lod = (lod > 0.0f) ? 0.5f * nv4_log2_bits(lod) : -16.0f;
+    face.cube = 0;
+    face.offset += (uint32_t) f * tx->face_size;
+    return nv4_sample(nv4, &face, tc, s0, t0, lod, 0, NULL);
+}
+
 /* NV10 register combiners (NVIDIA's NV_register_combiners): registers
    hold signed values in [-1, 1]. Variables: 0 zero, 1/2 constant colours,
    3 fog (fog colour, fog factor in alpha), 4 primary, 5 secondary, 8/9
@@ -1673,8 +2014,11 @@ nv4_3d_span(nv4_t *nv4, const nv4_3d_state_t *states, const nv4_3d_tri_t *tris, 
                 vram[(ca + i) & vm] = fv >> (i * 8);
             continue;
         }
-        for (int i = 0; i < AT_COUNT; i++)
+        for (int i = 0; i < AT_KERNEL; i++)
             at[i] = t->c[i] + t->dx[i] * px + t->dy[i] * py;
+        if (s->tex[0].cube || s->tex[1].cube)
+            for (int i = AT_KERNEL; i < AT_COUNT; i++)
+                at[i] = t->c[i] + t->dx[i] * px + t->dy[i] * py;
         if (at[AT_Q] <= 0.0f)
             at[AT_Q] = 1e-6f;
 
@@ -1719,6 +2063,10 @@ nv4_3d_span(nv4_t *nv4, const nv4_3d_state_t *states, const nv4_3d_tri_t *tris, 
             src[5 + n] = (rgba_t) { 255, 255, 255, 255 };
             if (!tx->on)
                 continue;
+            if (tx->cube) {
+                src[5 + n] = rgba(nv10_sample_cube(nv4, tx, &tc[n], t, at, n));
+                continue;
+            }
             iq = s->persp ? 1.0f / at[AT_Q] : 1.0f;
             {
                 int   au  = n ? AT_U1 : AT_U0;
@@ -1976,13 +2324,17 @@ static int
 nv4_3d_shade_parallel(nv4_t *nv4, nv4_3d_batch_t *b)
 {
     int cel = 0;
+    int ext = 0;
 
     /* the GPU kernel has no register combiners: Celsius batches are
        shaded on the CPU */
     for (int i = 0; i < b->nstates; i++)
         cel |= b->states[i].celsius;
+    /* nor NV10 RECT, DXT or cube-map textures */
+    for (int i = 0; i < b->nstates; i++)
+        ext |= nv4_3d_tex_ext(&b->states[i]);
     if (b->gpu) {
-        if (!cel && nv4_gpu_shade(b->gpu, nv4, b))
+        if (!cel && !ext && nv4_gpu_shade(b->gpu, nv4, b))
             return 1;
         /* the CPU draws it: the GPU's batches in flight first */
         nv4_gpu_wait(b->gpu, nv4);
@@ -2534,6 +2886,8 @@ nv4_3d_triangle(nv4_t *nv4, int chid, int cls, int i0, int i1, int i2)
             a[i][AT_SG]  = (float) ((col->specular >> 8) & 0xff);
             a[i][AT_SB]  = (float) (col->specular & 0xff);
             a[i][AT_FOG] = (float) (vx->specular >> 24);
+            a[i][AT_RT0] = vx->tr[0] * q;
+            a[i][AT_RT1] = vx->tr[1] * q;
         }
         for (int k = 0; k < AT_COUNT; k++)
             nv4_plane(t, k, a[0][k], a[1][k], a[2][k], x10, y10, x20, y20, inv);

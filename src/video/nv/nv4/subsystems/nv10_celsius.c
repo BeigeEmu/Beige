@@ -372,7 +372,7 @@ light(const nv10_cel_t *c, const float ep[4], const float n[3], const nv10_attr_
 /* A texture coordinate set: texgen per component, the texture matrix,
    the divide by q */
 static void
-texcoord(const nv10_cel_t *c, int u, const nv10_attr_t *a, const float ep[4], const float n[3], float out[2], int divide)
+texcoord(const nv10_cel_t *c, int u, const nv10_attr_t *a, const float ep[4], const float n[3], float out[3], int divide)
 {
     float tc[4]  = { a->tex[u][0], a->tex[u][1], a->tex[u][2], a->tex[u][3] };
     float r[3]   = { 0.0f, 0.0f, 0.0f };
@@ -426,9 +426,11 @@ texcoord(const nv10_cel_t *c, int u, const nv10_attr_t *a, const float ep[4], co
     if (divide && (tc[3] != 0.0f) && (tc[3] != 1.0f)) {
         tc[0] /= tc[3];
         tc[1] /= tc[3];
+        tc[2] /= tc[3];
     }
     out[0] = tc[0];
     out[1] = tc[1];
+    out[2] = tc[2];
 }
 
 /* fog from a distance: FOG_MODE with FOG_COEFF (Mesa's fits: linear
@@ -474,9 +476,11 @@ process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
         for (int u = 0; u < 2; u++) {
             o->tex[u][0] = a->tex[u][0];
             o->tex[u][1] = a->tex[u][1];
+            o->tex[u][2] = a->tex[u][2];
             if ((tl & (2 << u)) && (a->tex[u][3] != 0.0f) && (a->tex[u][3] != 1.0f)) {
                 o->tex[u][0] /= a->tex[u][3];
                 o->tex[u][1] /= a->tex[u][3];
+                o->tex[u][2] /= a->tex[u][3];
             }
         }
         o->col1[3] = (CR(0xd3c) & 0xf0) ? a->fog : a->col1[3];
@@ -571,7 +575,7 @@ lerp_v(const nv10_cvtx_t *a, const nv10_cvtx_t *b, float t, nv10_cvtx_t *o)
         o->col1[i] = a->col1[i] + (b->col1[i] - a->col1[i]) * t;
     }
     for (int u = 0; u < 2; u++)
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < 3; i++)
             o->tex[u][i] = a->tex[u][i] + (b->tex[u][i] - a->tex[u][i]) * t;
     o->pass = 0;
 }
@@ -613,6 +617,8 @@ to_window(const nv10_cel_t *c, const nv10_cvtx_t *v, nv4_d3d_vtx_t *o)
     o->tv[0]    = v->tex[0][1];
     o->tu[1]    = v->tex[1][0];
     o->tv[1]    = v->tex[1][1];
+    o->tr[0]    = v->tex[0][2];
+    o->tr[1]    = v->tex[1][2];
 }
 
 static void

@@ -149,8 +149,16 @@ typedef struct {
 
 _Static_assert(sizeof(nv4_gpu_tex_t) == 26 * 4, "nv4_gpu_tex_t layout");
 _Static_assert(sizeof(nv4_gpu_state_t) == 103 * 4, "nv4_gpu_state_t layout");
-_Static_assert(sizeof(nv4_3d_tri_t) == (3 + 3 * AT_COUNT) * 4, "nv4_3d_tri_t layout");
-_Static_assert(AT_COUNT == 14, "the kernel interpolates 14 attributes");
+/* the kernel's triangle record: nv4_3d_tri_t's first AT_KERNEL
+   attributes (the NV10 cube-map coordinates after them stay on the CPU) */
+typedef struct {
+    int   state;
+    float x0, y0;
+    float c[AT_KERNEL], dx[AT_KERNEL], dy[AT_KERNEL];
+} nv4_gpu_tri_t;
+
+_Static_assert(sizeof(nv4_gpu_tri_t) == (3 + 3 * AT_KERNEL) * 4, "nv4_gpu_tri_t layout");
+_Static_assert(AT_KERNEL == 14, "the kernel interpolates 14 attributes");
 
 /* The ranges of VRAM a batch reads and writes: its regions, or for rows
    that alias the merged reach of its states */
@@ -257,7 +265,7 @@ nv4_gpu_init(nv4_t *nv4)
         .app_name  = "Beige RIVA TNT",
         .vram_size = nv4->vram_size,
         .tex_arena = GPU_TEX_ARENA,
-        .rec_size  = { sizeof(nv4_gpu_state_t) * B3D_STATES, sizeof(nv4_3d_tri_t) * B3D_TRIS,
+        .rec_size  = { sizeof(nv4_gpu_state_t) * B3D_STATES, sizeof(nv4_gpu_tri_t) * B3D_TRIS,
                        sizeof(nv4_gpu_span_t) * B3D_SPANS, sizeof(nv4_gpu_row_t) * 4096 * GPU_RUNS },
         .spv       = (const uint32_t *) nv4_gpu_spv,
         .spv_size  = sizeof(nv4_gpu_spv),
@@ -1022,7 +1030,18 @@ nv4_gpu_shade(struct nv4_gpu_s *g, nv4_t *nv4, const nv4_3d_batch_t *b)
     }
     t1 = nv_gpu_now_us();
     g->us_gather += t1 - t0;
-    memcpy(sl->vk->rech[NV_GPU_R_TRIS].map, b->tris, sizeof(nv4_3d_tri_t) * b->ntris);
+    {
+        nv4_gpu_tri_t *gt = (nv4_gpu_tri_t *) sl->vk->rech[NV_GPU_R_TRIS].map;
+
+        for (int i = 0; i < b->ntris; i++) {
+            gt[i].state = b->tris[i].state;
+            gt[i].x0    = b->tris[i].x0;
+            gt[i].y0    = b->tris[i].y0;
+            memcpy(gt[i].c, b->tris[i].c, sizeof(gt[i].c));
+            memcpy(gt[i].dx, b->tris[i].dx, sizeof(gt[i].dx));
+            memcpy(gt[i].dy, b->tris[i].dy, sizeof(gt[i].dy));
+        }
+    }
 
     if (b->serial) {
         /* every span in submission order, one workgroup */
@@ -1111,7 +1130,7 @@ nv4_gpu_shade(struct nv4_gpu_s *g, nv4_t *nv4, const nv4_3d_batch_t *b)
             /* the records, read many times per pixel, to device memory */
             VkBufferCopy rc[4] = {
                 { 0, 0, sizeof(nv4_gpu_state_t) * b->nstates },
-                { 0, 0, sizeof(nv4_3d_tri_t) * b->ntris },
+                { 0, 0, sizeof(nv4_gpu_tri_t) * b->ntris },
                 { 0, 0, sizeof(nv4_gpu_span_t) * b->nspans },
                 { 0, 0, sizeof(nv4_gpu_row_t) * nrows }
             };
