@@ -1024,6 +1024,8 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
         {
             float q = bf(txc[u][3]);
 
+            for (int j = 0; j < 4; j++)
+                o->texraw[u][j] = bf(mtxc[j]);
             o->tex[u][0] = bf(txc[u][0]);
             o->tex[u][1] = bf(txc[u][1]);
             o->tex[u][2] = bf(txc[u][2]);

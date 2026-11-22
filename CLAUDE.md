@@ -1546,8 +1546,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `nv4_gpu_state_t`), so Celsius batches take the GPU lane too (2026-11-21, bit-exact under
     `NV4_3D_VERIFY=1`). `NV10_CEL_DEBUG=n` logs the first n triangles and
     their state; debug_cmd `dev celtris N` does the same at run time, `dev cel` dumps every channel's Celsius
-    methods (180h-D3Ch), `dev pick X Y N` logs the next N triangles over pixel X, Y (vertex indices, offset,
-    state), `dev vram OFFSET LENGTH FILE` (hex) saves VRAM bytes to a file (textures: swizzled, Morton order
+    methods (180h-D3Ch; it has shown power-on values while a program ran, so prefer pick's dump), `dev pick X Y N`
+    logs the next N triangles over pixel X, Y (vertex indices, offset, state, r, and the channel's Celsius
+    methods as the triangle saw them), `dev vram OFFSET LENGTH FILE` (hex) saves VRAM bytes to a file (textures: swizzled, Morton order
     with x in the low bit). DxDiag's Direct3D 7, 8 and 9 tests all pass (the 8/9 ones through hardware T&L: a lit,
     textured, perspective cube). 3DMark 99 MAX draws both game tests right (2026-11-22; a Riva 128 rig,
     `Work-Rigs\nv10\w98-nv3-3dm`, gave the reference frames).
@@ -1560,12 +1561,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     level over 16 bytes 64-aligned), the level count is 15:12 clamped to the full chain, NV10 minify 4/5 are GL's
     order (swapped for `nv4_sample()`). Cube maps need a third coordinate: `nv10_cvtx_t.tex[u][2]`,
     `nv4_d3d_vtx_t.tr[]`, attributes `AT_RT0/AT_RT1` (evaluated only for a cube state; the GPU kernel's record
-    keeps the first `AT_KERNEL` 14, `nv4_gpu_tri_t`). 21.83 sends a cube map's q = r with TL_MODE's divide on, so
-    a cube unit's s, t, r are not divided (`TEX_CUBE()` in nv10_celsius.c; nv10_xf.c's exact path still divides).
+    keeps the first `AT_KERNEL` 14, `nv4_gpu_tri_t`). A cube unit's direction is (s, t, q), undivided: r is not
+    used (`TEX_CUBE()` in nv10_celsius.c, inferred from 21.83, which sends q = r for pretransformed vertices and,
+    for D3D's CAMERASPACEPOSITION under hardware T&L, eye-linear S/T/R with a texture matrix that makes r = 0 and
+    q = eye z, always with TL_MODE's divide on). A vertex format with fewer than 4 coordinates keeps r; the exact
+    path hands the undivided coordinates over in `nv10_xf_out_t.texraw`.
     States with these textures stay off the GPU lane (`nv4_3d_tex_ext()`). `NV10_TEX_DEBUG=1` logs each new texture
     setup. Tests: NV10.Textures (`tests/video/nv10_tex_test.c`); `Test-Programs\nv10-tex` (`Driver ISOs\NV10
     texture test (nv10tex).iso`, a C-runtime-free D3D9 program for a P55C) draws DXT1 mips, DXT3/5 alpha and
-    pretransformed cube maps correctly on `Work-Rigs\nv10-tiling\nv10-tiling-w98-ax59pro`. INDEX8 (0Bh) is not done.
+    cube maps (pretransformed and hardware T&L, 2026-11-22) correctly on `Work-Rigs\nv10-tiling\nv10-tiling-w98-ax59pro`. INDEX8 (0Bh) is not done.
     Overlay (`nv4_pvideo.c`, 2026-11-21): the NV10's own PVIDEO at 008000h-008FFFh (`pvideo_nv10[]`, routed in
     `nv4_reg_read32/write32` for the NV10 only; the TNT's at 680000h unchanged), as
     21.83, XFree86 `nv` and nouveau program it: two buffers, each BASE (900h) + OFFSET (920h), FORMAT (958h: pitch

@@ -2762,6 +2762,18 @@ nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0
                   v0->color, v0->specular, v0->tu[0], v0->tv[0], v1->sx, v1->sy, v1->sz, v1->rhw, v1->color, v2->sx, v2->sy,
                   v2->sz, v2->rhw, v2->color, s->z_on, s->zen, s->zwrite, s->ablend, s->sblend, s->dblend, s->tex[0].offset,
                   s->rc_f0);
+            pclog("nv10 pick:   r %.3f %.3f %.3f\n", v0->tr[0], v1->tr[0], v2->tr[0]);
+            /* the channel's Celsius methods as the triangle saw them */
+            for (uint32_t m = 0x180; m < 0xd40; m += 32) {
+                int nz = 0;
+
+                for (int k = 0; k < 8; k++)
+                    nz |= (c->r[(m >> 2) + k] != 0);
+                if (nz)
+                    pclog("nv10 pick:   %03x: %08x %08x %08x %08x %08x %08x %08x %08x\n", m, c->r[m >> 2],
+                          c->r[(m >> 2) + 1], c->r[(m >> 2) + 2], c->r[(m >> 2) + 3], c->r[(m >> 2) + 4],
+                          c->r[(m >> 2) + 5], c->r[(m >> 2) + 6], c->r[(m >> 2) + 7]);
+            }
         }
         if ((dbg > 0) && nv4->batch3d && (c->state >= 0)) {
             const nv4_3d_state_t *s = &nv4->batch3d->states[c->state];
