@@ -372,7 +372,8 @@ light(const nv10_cel_t *c, const float ep[4], const float n[3], const nv10_attr_
 /* A texture coordinate set: texgen per component, the texture matrix,
    the divide by q */
 static void
-texcoord(const nv10_cel_t *c, int u, const nv10_attr_t *a, const float ep[4], const float n[3], float out[3], int divide)
+texcoord(const nv10_cel_t *c, int u, const nv10_attr_t *a, const float ep[4], const float n[3], float out[3], int divide,
+         int cube)
 {
     float tc[4]  = { a->tex[u][0], a->tex[u][1], a->tex[u][2], a->tex[u][3] };
     float r[3]   = { 0.0f, 0.0f, 0.0f };
@@ -423,6 +424,13 @@ texcoord(const nv10_cel_t *c, int u, const nv10_attr_t *a, const float ep[4], co
         mat4(c, 0x540 + u * 0x40, tc, t);
         memcpy(tc, t, sizeof(tc));
     }
+    if (cube) {
+        /* a cube map's direction is s, t, q (see TEX_CUBE) */
+        out[0] = tc[0];
+        out[1] = tc[1];
+        out[2] = tc[3];
+        return;
+    }
     if (divide && (tc[3] != 0.0f) && (tc[3] != 1.0f)) {
         tc[0] /= tc[3];
         tc[1] /= tc[3];
@@ -472,9 +480,17 @@ nv10_exact_tl(void)
     return exact;
 }
 
-/* A cube-map unit takes s, t, r undivided: NVIDIA's driver sends q = r with
-   TL_MODE's divide on, which would turn a direction with r < 0 around */
-#define TEX_CUBE(u) ((CR(0x228 + (u) * 4) & (1u << 30)) && (CR(0x220 + (u) * 4) & 4))
+/* A cube-map unit looks up the direction (s, t, q), undivided: r is not
+   part of it. Inferred from NVIDIA's driver (21.83), which always puts the
+   direction's third component in q with TL_MODE's divide on (a divide would
+   turn a direction with q < 0 around):
+   - pretransformed vertices: four coordinates with q = r;
+   - hardware T&L with D3DTSS_TCI_CAMERASPACEPOSITION: eye-linear S, T, R
+     and a texture matrix whose rows 2 and 3 are 0 and (0, 0, 1, 0), so
+     r = 0 and q = eye z.
+   A vertex format with fewer than four coordinates (no q sent) keeps r. */
+#define TEX_CUBE(u)     ((CR(0x228 + (u) * 4) & (1u << 30)) && (CR(0x220 + (u) * 4) & 4))
+#define TEX_CUBE_DIR(u) ((((CR(0xd1c + (u) * 8) >> 4) & 0xf) >= 4) ? 3 : 2)
 
 /* One vertex through the engine */
 static void
@@ -495,7 +511,7 @@ process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
         for (int u = 0; u < 2; u++) {
             o->tex[u][0] = a->tex[u][0];
             o->tex[u][1] = a->tex[u][1];
-            o->tex[u][2] = a->tex[u][2];
+            o->tex[u][2] = a->tex[u][TEX_CUBE(u) ? TEX_CUBE_DIR(u) : 2];
             if ((tl & (2 << u)) && !TEX_CUBE(u) && (a->tex[u][3] != 0.0f) && (a->tex[u][3] != 1.0f)) {
                 o->tex[u][0] /= a->tex[u][3];
                 o->tex[u][1] /= a->tex[u][3];
@@ -520,9 +536,15 @@ process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
             o->col1[i] = xo.col1[i] / 255.0f;
         }
         for (int u = 0; u < 2; u++) {
-            o->tex[u][0] = xo.tex[u][0];
-            o->tex[u][1] = xo.tex[u][1];
-            o->tex[u][2] = xo.tex[u][2];
+            if (TEX_CUBE(u)) {
+                o->tex[u][0] = xo.texraw[u][0];
+                o->tex[u][1] = xo.texraw[u][1];
+                o->tex[u][2] = xo.texraw[u][3];
+            } else {
+                o->tex[u][0] = xo.tex[u][0];
+                o->tex[u][1] = xo.tex[u][1];
+                o->tex[u][2] = xo.tex[u][2];
+            }
         }
         if (CR(0x2a4))
             o->col1[3] = fog_factor(c, xo.fogd);
@@ -556,7 +578,7 @@ process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
         }
 
         for (int u = 0; u < 2; u++)
-            texcoord(c, u, a, ep, n, o->tex[u], (tl & (2 << u)) && !TEX_CUBE(u));
+            texcoord(c, u, a, ep, n, o->tex[u], (tl & (2 << u)) && !TEX_CUBE(u), TEX_CUBE(u));
 
         /* fog: the fog coordinate, the eye distance (radial) or eye z */
         if (CR(0x2a4)) {

@@ -473,12 +473,14 @@ typedef struct nv10_xf_s {
 
 /* one vertex out of it: the window position as fp32 bits (x, y, z,
    1/w), clip space for the clipper, 8-bit colours, texture coordinates
-   (s/q, t/q, r/q), the fog distance and polynomial */
+   (s/q, t/q, r/q, and s, t, r, q before the divide for a cube map), the
+   fog distance and polynomial */
 typedef struct nv10_xf_out_s {
     uint32_t pos[4];
     float    clip[4];
     uint8_t  col0[4], col1[4];
     float    tex[2][3];
+    float    texraw[2][4];
     float    fog, fogd;
 } nv10_xf_out_t;
 
