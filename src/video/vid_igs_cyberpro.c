@@ -1,0 +1,1590 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          IGS (InteGraphics Systems) CyberPro 2000, PCI 10EA:2000.
+ *
+ *          Sources (F:\Claude\Beige\Info\IGS): the CyberPro2010 Software
+ *          Programmer's Guide to Register Definitions rev 1.1E (the 2010 has a
+ *          CyberPro2000 mode), Linux cyber2000fb, the NetWinder XFree86 3.3.3.1
+ *          and svgalib IGS drivers, Corel's NetWinder register notes.
+ *
+ *          Extended registers sit behind the graphics controller, 3CE/3CF
+ *          index 10h and up; 40h-4Fh are banked by FAh. The 16 MB PCI window
+ *          holds the frame buffer in its lower 8 MB and the MMIO space at
+ *          8 MB: the I/O ports at their own offsets, the bus master and TV
+ *          registers at BC000h-BEFFFh and the 2D engine ("CoP", an XGA-derived
+ *          coprocessor with IGS's linear pointers) at BF000h. With 3CF/33 bit 2
+ *          the engine is also reached at AF000h or BF000h in the legacy window.
+ *
+ *          The engine runs each command at once; status reads idle unless a
+ *          host transfer is waiting for data.
+ *
+ * Authors: Beige contributors.
+ *
+ *          Copyright 2026 Beige contributors.
+ */
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+#define HAVE_STDARG_H
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include "cpu.h"
+#include <beige/plat.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
+
+#define ROM_CYBERPRO2000 "roms/video/igs/cyberpro2000_expertcolor_v201.vbi"
+
+#define CP_LINEAR_SIZE   0x1000000
+#define CP_MMIO_OFFSET   0x800000
+
+/* 3CF/33 Extended BIU Miscellaneous Control */
+#define BIU_LINEAREN     0x01
+#define BIU_LIN2MEM      0x02
+#define BIU_COPREN       0x04
+#define BIU_COPASELB     0x08
+#define BIU_SEGON        0x10
+#define BIU_SEG2MEM      0x20
+#define BIU_DISABSEG     0x80
+
+/* RAMDAC control (3C6 with 3CF/56 bit 2) */
+#define RAMDAC_DAC8BIT   0x02
+#define RAMDAC_BYPASS    0x10
+
+static video_timings_t timing_cyberpro = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 4, .read_b = 10, .read_w = 10, .read_l = 20 };
+
+typedef struct cyberpro_t {
+    svga_t svga;
+
+    rom_t         bios_rom;
+    mem_mapping_t linear_mapping;
+    mem_mapping_t cop_mapping;
+
+    uint8_t  pci_regs[256];
+    uint8_t  pci_slot;
+    uint8_t  int_line;
+    uint32_t linear_base;
+    int      io_on;
+
+    uint32_t vram_size;
+    uint32_t vram_mask;
+
+    uint8_t ext[256];
+    uint8_t ext_bank[8][16]; /* 40h-4Fh, by FAh */
+
+    uint8_t ramdac_ctrl;
+    uint8_t cur_pal[2][3];
+    int     cur_pal_w_idx;
+    int     cur_pal_w_pos;
+    int     cur_pal_r_idx;
+    int     cur_pal_r_pos;
+
+    uint8_t port_46e8;
+    uint8_t port_102;
+
+    uint8_t mmio_ext[0x3000]; /* BC000h-BEFFFh: bus master, TV encoder (stored only) */
+
+    struct {
+        uint8_t regs[0x400];
+
+        /* host transfer */
+        int      host_dir; /* 0 none, 1 CPU reads, 2 CPU writes */
+        int      host_mono;
+        int      host_x;
+        int      host_y;
+        int      host_w;
+        int      host_h;
+        uint32_t host_line_bytes;
+        uint32_t host_pos;
+        uint8_t  host_buf[16384];
+        uint32_t host_cmd;
+    } cop;
+
+    int log;
+} cyberpro_t;
+
+static void    cyberpro_out(uint16_t addr, uint8_t val, void *priv);
+static uint8_t cyberpro_in(uint16_t addr, void *priv);
+static void    cyberpro_recalcmapping(cyberpro_t *cp);
+
+#define cp_log(cp, ...)          \
+    do {                         \
+        if ((cp)->log)           \
+            pclog(__VA_ARGS__);  \
+    } while (0)
+
+/* ------------------------------------------------------------------------ */
+/* Clocks                                                                   */
+/* ------------------------------------------------------------------------ */
+
+/* fpll = 14.31818 MHz * (B0h + 1) / (B1h[4:0] + 1); the dot clock is fpll >> B1h[7:6]
+   (cyber2000fb's decode_clock). */
+static double
+cyberpro_vclk(const cyberpro_t *cp)
+{
+    double mult = (double) cp->ext[0xb0] + 1.0;
+    double div  = (double) (cp->ext[0xb1] & 0x1f) + 1.0;
+    int    post = (cp->ext[0xb1] >> 6) & 3;
+
+    return (14318180.0 * mult / div) / (double) (1 << post);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Hardware cursor (sprite)                                                 */
+/* ------------------------------------------------------------------------ */
+
+static uint32_t
+cyberpro_cur_colour(const cyberpro_t *cp, int n)
+{
+    uint8_t r = cp->cur_pal[n][0];
+    uint8_t g = cp->cur_pal[n][1];
+    uint8_t b = cp->cur_pal[n][2];
+
+    if (!(cp->ramdac_ctrl & RAMDAC_DAC8BIT)) {
+        r = (r << 2) | (r >> 4);
+        g = (g << 2) | (g >> 4);
+        b = (b << 2) | (b >> 4);
+    }
+    return (r << 16) | (g << 8) | b;
+}
+
+static void
+cyberpro_update_cursor(cyberpro_t *cp)
+{
+    svga_t *svga = &cp->svga;
+    int     big  = !!(cp->ext[0x56] & 0x02);
+    int     size = big ? 64 : 32;
+    int     xoff = cp->ext[0x52] & (big ? 0x3f : 0x1f);
+    int     yoff = cp->ext[0x55] & (big ? 0x3f : 0x1f);
+    int     bpl  = size >> 2;
+
+    svga->hwcursor.ena       = (cp->ext[0x56] & 0x01) && !(cp->ext[0x51] & 0x80) && !(cp->ext[0x54] & 0x80);
+    svga->hwcursor.x         = cp->ext[0x50] | ((cp->ext[0x51] & 0x07) << 8);
+    svga->hwcursor.y         = cp->ext[0x53] | ((cp->ext[0x54] & 0x07) << 8);
+    svga->hwcursor.xoff      = xoff;
+    svga->hwcursor.yoff      = yoff;
+    svga->hwcursor.cur_xsize = size;
+    svga->hwcursor.cur_ysize = size;
+    svga->hwcursor.addr      = ((((cp->ext[0x7f] & 0x0f) << 8) | cp->ext[0x7e]) << 10) + (yoff * bpl);
+    svga->hwcursor.pitch     = bpl;
+}
+
+/* 2 bits a pixel, packed from the low bits (XFree86 igs_cursor.c's igsByteExpand):
+   0 colour 0, 1 colour 1, 2 transparent, 3 inverted. */
+static void
+cyberpro_hwcursor_draw(svga_t *svga, int displine)
+{
+    const cyberpro_t *cp   = (cyberpro_t *) svga->priv;
+    int               size = svga->hwcursor_latch.cur_xsize;
+    int               bpl  = size >> 2;
+    uint32_t          addr = svga->hwcursor_latch.addr;
+    uint32_t          c0   = cyberpro_cur_colour(cp, 0);
+    uint32_t          c1   = cyberpro_cur_colour(cp, 1);
+    int               xpos = svga->x_add + svga->hwcursor_latch.x;
+    uint32_t         *line = buffer32->line[displine];
+
+    if (svga->interlace && svga->hwcursor_oddeven)
+        addr += bpl;
+
+    for (int x = svga->hwcursor_latch.xoff; x < size; x++) {
+        uint8_t   b  = svga->vram[(addr + (x >> 2)) & svga->vram_mask];
+        int       p  = (b >> ((x & 3) << 1)) & 3;
+        int       px = xpos + x - svga->hwcursor_latch.xoff;
+        uint32_t *d;
+
+        if ((px < 0) || (px >= 2048))
+            continue;
+        d = &line[px];
+
+        switch (p) {
+            case 0:
+                *d = c0;
+                break;
+            case 1:
+                *d = c1;
+                break;
+            case 3:
+                *d ^= 0xffffff;
+                break;
+            default:
+                break;
+        }
+    }
+
+    svga->hwcursor_latch.addr += bpl;
+    if (svga->interlace && !svga->hwcursor_oddeven)
+        svga->hwcursor_latch.addr += bpl;
+}
+
+/* ------------------------------------------------------------------------ */
+/* CRTC and display                                                         */
+/* ------------------------------------------------------------------------ */
+
+static void
+cyberpro_recalctimings(svga_t *svga)
+{
+    cyberpro_t *cp  = (cyberpro_t *) svga->priv;
+    uint8_t     ofl = cp->ext[0x11];
+    int         msl = cp->ext[0x77] & 0x0f;
+    int         sel = (svga->miscout >> 2) & 3;
+
+    if (ofl & 0x01)
+        svga->vtotal |= 0x400;
+    if (ofl & 0x02)
+        svga->dispend |= 0x400;
+    if (ofl & 0x04)
+        svga->vsyncstart |= 0x400;
+    if (ofl & 0x08)
+        svga->vblankstart |= 0x400;
+    if (ofl & 0x10)
+        svga->split |= 0x400;
+    svga->interlace = !!(ofl & 0x20);
+
+    if (cp->ext[0x10] & 0x10)
+        svga->memaddr_latch |= (cp->ext[0x10] & 0x0f) << 16;
+
+    svga->rowoffset |= (cp->ext[0x15] & 0x30) << 4;
+
+    if (sel >= 2) {
+        double f = cyberpro_vclk(cp);
+        if (f > 1000000.0)
+            svga->clock = (cpuclock * (double) (1ULL << 32)) / f;
+    }
+
+    /* Extended packed-pixel modes: 3CF/77 MSL with MODE256 (GR05 bit 6). */
+    svga->packed_chain4 = (msl != 0);
+    if (msl && (svga->gdcreg[6] & 1) && (svga->gdcreg[5] & 0x40) && (svga->crtc[0x17] & 0x80) && !svga->scrblank) {
+        switch (msl) {
+            case 0x01:
+            case 0x09:
+                svga->bpp    = 8;
+                svga->map8   = svga->pallook;
+                svga->render = svga_render_8bpp_highres;
+                break;
+            case 0x02:
+            case 0x0a:
+                svga->bpp    = 16;
+                svga->render = svga_render_16bpp_highres;
+                break;
+            case 0x06:
+                svga->bpp    = 15;
+                svga->render = svga_render_15bpp_highres;
+                break;
+            case 0x04:
+                svga->bpp    = 24;
+                svga->render = svga_render_24bpp_highres;
+                break;
+            case 0x03:
+                svga->bpp    = 32;
+                svga->render = svga_render_32bpp_highres;
+                break;
+            default:
+                break;
+        }
+        svga->lowres = 0;
+    } else
+        svga->bpp = 8;
+}
+
+static void
+cyberpro_recalcbanks(cyberpro_t *cp)
+{
+    svga_t *svga = &cp->svga;
+
+    if (cp->ext[0x33] & BIU_SEGON) {
+        svga->write_bank = (cp->ext[0x31] & 0x3f) << 16;
+        svga->read_bank  = (cp->ext[0x32] & 0x3f) << 16;
+    } else {
+        svga->write_bank = 0;
+        svga->read_bank  = 0;
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* 2D engine                                                                */
+/* ------------------------------------------------------------------------ */
+
+static uint32_t
+cop_reg32(const cyberpro_t *cp, int r)
+{
+    return cp->cop.regs[r] | (cp->cop.regs[r + 1] << 8) | (cp->cop.regs[r + 2] << 16) | ((uint32_t) cp->cop.regs[r + 3] << 24);
+}
+
+static uint16_t
+cop_reg16(const cyberpro_t *cp, int r)
+{
+    return cp->cop.regs[r] | (cp->cop.regs[r + 1] << 8);
+}
+
+static int
+cop_bpp(const cyberpro_t *cp)
+{
+    static const int b[4] = { 1, 2, 3, 4 };
+    return b[cp->cop.regs[0x1c] & 3];
+}
+
+static uint32_t
+cop_px_mask(int bpp)
+{
+    return (bpp >= 4) ? 0xffffffff : ((1u << (bpp * 8)) - 1);
+}
+
+static uint32_t
+cop_read_px(const cyberpro_t *cp, uint32_t addr, int bpp)
+{
+    const svga_t *svga = &cp->svga;
+    uint32_t      v    = 0;
+
+    for (int i = 0; i < bpp; i++)
+        v |= svga->vram[(addr + i) & cp->vram_mask] << (i * 8);
+    return v;
+}
+
+static void
+cop_write_px(cyberpro_t *cp, uint32_t addr, int bpp, uint32_t v)
+{
+    svga_t *svga = &cp->svga;
+
+    for (int i = 0; i < bpp; i++) {
+        uint32_t a   = (addr + i) & cp->vram_mask;
+        svga->vram[a] = v >> (i * 8);
+        svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+    }
+}
+
+/* XGA mixes 00h-0Fh (the X11 GX codes). */
+static uint32_t
+cop_mix(int mix, uint32_t s, uint32_t d)
+{
+    switch (mix & 0x0f) {
+        case 0x0: return 0;
+        case 0x1: return s & d;
+        case 0x2: return s & ~d;
+        case 0x3: return s;
+        case 0x4: return ~s & d;
+        case 0x5: return d;
+        case 0x6: return s ^ d;
+        case 0x7: return s | d;
+        case 0x8: return ~(s | d);
+        case 0x9: return ~(s ^ d);
+        case 0xa: return ~d;
+        case 0xb: return s | ~d;
+        case 0xc: return ~s;
+        case 0xd: return ~s | d;
+        case 0xe: return ~(s & d);
+        default:  return 0xffffffff;
+    }
+}
+
+static uint32_t
+cop_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d)
+{
+    uint32_t r = 0;
+
+    for (int i = 0; i < 8; i++) {
+        uint32_t m = ((i & 4) ? p : ~p) & ((i & 2) ? s : ~s) & ((i & 1) ? d : ~d);
+        if (rop & (1 << i))
+            r |= m;
+    }
+    return r;
+}
+
+/* Colour compare (+4Ah condition, +4Ch value): a pixel whose destination meets the
+   condition is left alone. 0 and 4 compare nothing (cyber2000fb never sets it; IGS's
+   igsDontCompare is 4). */
+static int
+cop_cc_skip(const cyberpro_t *cp, uint32_t d, uint32_t pmask)
+{
+    uint32_t cc = cop_reg32(cp, 0x4c) & pmask;
+
+    d &= pmask;
+    switch (cp->cop.regs[0x4a] & 7) {
+        case 1: return d > cc;
+        case 2: return d == cc;
+        case 3: return d < cc;
+        case 5: return d >= cc;
+        case 6: return d != cc;
+        case 7: return d <= cc;
+        default: return 0;
+    }
+}
+
+static void
+cop_plot(cyberpro_t *cp, uint32_t addr, int bpp, int fg, uint32_t fgval, uint32_t bgval, uint32_t pat, int ternary)
+{
+    uint32_t pmask = cop_px_mask(bpp);
+    uint32_t d     = cop_read_px(cp, addr, bpp);
+    uint32_t pm    = cop_reg32(cp, 0x50) & pmask;
+    uint32_t r;
+
+    if (cop_cc_skip(cp, d, pmask))
+        return;
+
+    if (ternary)
+        r = cop_rop3(cp->cop.regs[fg ? 0x48 : 0x49], pat, fg ? fgval : bgval, d);
+    else
+        r = cop_mix(cp->cop.regs[fg ? 0x48 : 0x49], fg ? fgval : bgval, d);
+
+    r = (r & pm) | (d & ~pm);
+    cop_write_px(cp, addr, bpp, r & pmask);
+}
+
+typedef struct cop_op_t {
+    uint32_t cmd;
+    int      op;
+    int      bpp;
+    int      unit;  /* bytes per pointer unit: bpp, or 1 at 24 bpp */
+    int      w;
+    int      h;
+    int      xdec;
+    int      ydec;
+    int      fg_src; /* 2 = source pixmap */
+    int      bg_src;
+    int      pat;
+    int      tra;
+    uint32_t dst;
+    uint32_t src;
+    int32_t  dpitch; /* bytes */
+    int32_t  spitch;
+    uint32_t fgcol;
+    uint32_t bgcol;
+} cop_op_t;
+
+static void
+cop_setup(cyberpro_t *cp, cop_op_t *o)
+{
+    o->cmd    = cop_reg32(cp, 0x7c);
+    o->op     = (o->cmd >> 24) & 0x0f;
+    o->bpp    = cop_bpp(cp);
+    o->unit   = (o->bpp == 3) ? 1 : o->bpp;
+    o->w      = cop_reg16(cp, 0x60) + 1;
+    o->h      = cop_reg16(cp, 0x62) + 1;
+    o->xdec   = !!(o->cmd & 0x04);
+    o->ydec   = !!(o->cmd & 0x02);
+    o->fg_src = (o->cmd >> 28) & 3;
+    o->bg_src = (o->cmd >> 30) & 3;
+    o->pat    = (o->cmd >> 12) & 0x0f;
+    o->tra    = ((o->pat >= 5) && (o->pat <= 7)) || (o->pat == 0x0d) || ((o->cmd & 0x00500000) == 0x00500000);
+    o->dst    = (cop_reg32(cp, 0x178) & 0x3fffff) * o->unit;
+    o->src    = (cop_reg32(cp, 0x170) & 0x3fffff) * o->unit;
+    o->dpitch = (cop_reg16(cp, 0x218) + 1) * o->unit;
+    o->spitch = (cop_reg16(cp, 0x18) + 1) * o->unit;
+    o->fgcol  = cop_reg32(cp, 0x58);
+    o->bgcol  = cop_reg32(cp, 0x5c);
+}
+
+/* One pixel of a blit at column x, row y of the rectangle; mono is the host's
+   colour-expansion bit (-1 when none), host_px a host colour pixel (-1 when none). */
+static void
+cop_blit_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_t host_px)
+{
+    int      dx    = o->xdec ? -x : x;
+    int      dy    = o->ydec ? -y : y;
+    uint32_t daddr = o->dst + (int32_t) (dx * o->bpp) + dy * o->dpitch;
+    uint32_t saddr = o->src + (int32_t) (dx * o->bpp) + dy * o->spitch;
+    uint32_t sval  = 0;
+    uint32_t pat   = o->fgcol;
+    int      fg    = 1;
+    int      px    = cp->cop.regs[0x150] & 7;
+    int      py    = cp->cop.regs[0x7a] & 7;
+
+    if (mono >= 0)
+        fg = mono;
+    else {
+        switch (o->pat) {
+            case 0x2: /* mono 8x8 pattern tile, MSB first */
+            case 0x6: {
+                uint8_t b = cp->svga.vram[(o->src + ((y + py) & 7)) & cp->vram_mask];
+                fg        = !!(b & (0x80 >> ((x + px) & 7)));
+                break;
+            }
+            case 0x1: /* text: a mono bitmap at the source */
+            case 0x5: {
+                uint32_t rb = (o->w + 7) >> 3;
+                uint8_t  b  = cp->svga.vram[(o->src + y * rb + (x >> 3)) & cp->vram_mask];
+                fg          = !!(b & (0x80 >> (x & 7)));
+                break;
+            }
+            case 0x9: /* colour 8x8 pattern tile from the source */
+            case 0xd:
+                sval = cop_read_px(cp, o->src + ((((y + py) & 7) * 8) + ((x + px) & 7)) * o->bpp, o->bpp);
+                pat  = sval;
+                break;
+            default:
+                break;
+        }
+    }
+
+    if (!fg && o->tra)
+        return;
+
+    if (host_px >= 0)
+        sval = (uint32_t) host_px;
+    else if ((o->pat != 0x9) && (o->pat != 0xd) && ((fg ? o->fg_src : o->bg_src) == 2))
+        sval = cop_read_px(cp, saddr, o->bpp);
+
+    {
+        uint32_t fgval = ((o->fg_src == 2) || (host_px >= 0) || (o->pat == 0x9) || (o->pat == 0xd)) ? sval : o->fgcol;
+        uint32_t bgval = (o->bg_src == 2) ? sval : o->bgcol;
+        int      tern  = (o->op == 0x0b);
+
+        if (tern && (host_px < 0) && (o->fg_src != 2))
+            fgval = o->fgcol;
+        if ((o->pat != 0x9) && (o->pat != 0xd))
+            pat = fg ? o->fgcol : o->bgcol;
+        cop_plot(cp, daddr, o->bpp, fg, fgval, bgval, pat, tern);
+    }
+}
+
+static void
+cop_line(cyberpro_t *cp, const cop_op_t *o)
+{
+    int      len  = o->w;
+    int16_t  err  = (int16_t) cop_reg16(cp, 0x20);
+    int16_t  k1   = (int16_t) cop_reg16(cp, 0x24);
+    int16_t  k2   = (int16_t) cop_reg16(cp, 0x28);
+    int      oct  = o->cmd & 7;
+    int32_t  sx   = (oct & 4) ? -o->bpp : o->bpp;
+    int32_t  sy   = (oct & 2) ? -o->dpitch : o->dpitch;
+    uint32_t addr = o->dst;
+
+    /* sign-extend the 14-bit terms */
+    err = (int16_t) (err << 2) >> 2;
+    k1  = (int16_t) (k1 << 2) >> 2;
+    k2  = (int16_t) (k2 << 2) >> 2;
+
+    for (int i = 0; i < len; i++) {
+        cop_plot(cp, addr, o->bpp, 1, o->fgcol, o->bgcol, o->fgcol, 0);
+        if (err >= 0) {
+            addr += sx + sy;
+            err += k2;
+        } else {
+            addr += (oct & 1) ? sy : sx;
+            err += k1;
+        }
+    }
+}
+
+static void
+cop_host_line(cyberpro_t *cp)
+{
+    cop_op_t o;
+    int      y = cp->cop.host_y;
+
+    cop_setup(cp, &o);
+    o.cmd = cp->cop.host_cmd;
+    for (int x = 0; x < cp->cop.host_w; x++) {
+        if (cp->cop.host_mono) {
+            int bit = (cp->cop.host_buf[x >> 3] >> (7 - (x & 7))) & 1;
+            cop_blit_px(cp, &o, x, y, bit, -1);
+        } else {
+            uint32_t v = 0;
+            for (int i = 0; i < o.bpp; i++)
+                v |= cp->cop.host_buf[x * o.bpp + i] << (i * 8);
+            cop_blit_px(cp, &o, x, y, -1, v);
+        }
+    }
+}
+
+static void
+cop_host_read_fill(cyberpro_t *cp)
+{
+    cop_op_t o;
+    int      y = cp->cop.host_y;
+
+    cop_setup(cp, &o);
+    memset(cp->cop.host_buf, 0, cp->cop.host_line_bytes);
+    for (int x = 0; x < cp->cop.host_w; x++) {
+        int      dx    = o.xdec ? -x : x;
+        int      dy    = o.ydec ? -y : y;
+        uint32_t saddr = o.src + (int32_t) (dx * o.bpp) + dy * o.spitch;
+        uint32_t v     = cop_read_px(cp, saddr, o.bpp);
+        for (int i = 0; i < o.bpp; i++)
+            cp->cop.host_buf[x * o.bpp + i] = v >> (i * 8);
+    }
+}
+
+static void
+cop_host_write(cyberpro_t *cp, uint8_t val)
+{
+    if (cp->cop.host_dir != 2)
+        return;
+
+    cp->cop.host_buf[cp->cop.host_pos++] = val;
+    if (cp->cop.host_pos >= cp->cop.host_line_bytes) {
+        cop_host_line(cp);
+        cp->cop.host_pos = 0;
+        if (++cp->cop.host_y >= cp->cop.host_h)
+            cp->cop.host_dir = 0;
+    }
+}
+
+static uint8_t
+cop_host_read(cyberpro_t *cp)
+{
+    uint8_t ret;
+
+    if (cp->cop.host_dir != 1)
+        return 0xff;
+
+    ret = cp->cop.host_buf[cp->cop.host_pos++];
+    if (cp->cop.host_pos >= cp->cop.host_line_bytes) {
+        cp->cop.host_pos = 0;
+        if (++cp->cop.host_y >= cp->cop.host_h)
+            cp->cop.host_dir = 0;
+        else
+            cop_host_read_fill(cp);
+    }
+    return ret;
+}
+
+static void
+cop_start(cyberpro_t *cp)
+{
+    cop_op_t o;
+    int      host;
+
+    cop_setup(cp, &o);
+    host = (o.cmd >> 16) & 3;
+
+    cp_log(cp, "CyberPro CoP: cmd %08X op %X %dx%d dst %06X src %06X dp %d sp %d fg %08X bg %08X mix %02X/%02X fmt %d\n",
+           o.cmd, o.op, o.w, o.h, o.dst, o.src, o.dpitch, o.spitch, o.fgcol, o.bgcol,
+           cp->cop.regs[0x48], cp->cop.regs[0x49], cp->cop.regs[0x1c] & 3);
+
+    cp->cop.host_dir = 0;
+
+    switch (o.op) {
+        case 0x8: /* PxBlt */
+        case 0x9: /* inverting PxBlt */
+        case 0xa: /* area fill */
+        case 0xb: /* ternary */
+            if (host) {
+                cp->cop.host_cmd  = o.cmd;
+                cp->cop.host_mono = !!(o.cmd & 0x00100000);
+                cp->cop.host_x    = 0;
+                cp->cop.host_y    = 0;
+                cp->cop.host_w    = o.w;
+                cp->cop.host_h    = o.h;
+                cp->cop.host_pos  = 0;
+                if (cp->cop.host_mono)
+                    cp->cop.host_line_bytes = ((o.w + 31) >> 5) << 2;
+                else
+                    cp->cop.host_line_bytes = ((o.w * o.bpp) + 3) & ~3;
+                if (cp->cop.host_line_bytes > sizeof(cp->cop.host_buf))
+                    cp->cop.host_line_bytes = sizeof(cp->cop.host_buf);
+                if (host == 1) {
+                    cp->cop.host_dir = 1;
+                    cop_host_read_fill(cp);
+                } else
+                    cp->cop.host_dir = 2;
+                break;
+            }
+            for (int y = 0; y < o.h; y++)
+                for (int x = 0; x < o.w; x++)
+                    cop_blit_px(cp, &o, x, y, -1, -1);
+            if (o.op == 0x9) {
+                /* inverting PxBlt: draw, then invert the destination */
+                for (int y = 0; y < o.h; y++)
+                    for (int x = 0; x < o.w; x++) {
+                        uint32_t a = o.dst + (int32_t) ((o.xdec ? -x : x) * o.bpp) + (o.ydec ? -y : y) * o.dpitch;
+                        cop_write_px(cp, a, o.bpp, ~cop_read_px(cp, a, o.bpp) & cop_px_mask(o.bpp));
+                    }
+            }
+            break;
+
+        case 0x3: /* line draw read */
+        case 0x5: /* line draw write */
+            cop_line(cp, &o);
+            break;
+
+        default:
+            cp_log(cp, "CyberPro CoP: unhandled operation %X (cmd %08X)\n", o.op, o.cmd);
+            break;
+    }
+}
+
+static void
+cop_reset(cyberpro_t *cp)
+{
+    cp->cop.host_dir = 0;
+    cp->cop.regs[0x50] = cp->cop.regs[0x51] = cp->cop.regs[0x52] = cp->cop.regs[0x53] = 0xff;
+}
+
+static uint8_t
+cop_readb(cyberpro_t *cp, uint32_t reg)
+{
+    reg &= 0x3ff;
+    if (reg == 0x11)
+        return (cp->cop.host_dir ? 0x80 : 0x00);
+    return cp->cop.regs[reg];
+}
+
+static void
+cop_writeb(cyberpro_t *cp, uint32_t reg, uint8_t val)
+{
+    reg &= 0x3ff;
+    if (reg == 0x11) {
+        /* control: a write ends a pending host transfer */
+        cp->cop.host_dir = 0;
+        cp->cop.regs[0x11] = val;
+        return;
+    }
+    cp->cop.regs[reg] = val;
+    if (reg == 0x7f)
+        cop_start(cp);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Memory windows                                                           */
+/* ------------------------------------------------------------------------ */
+
+static uint8_t
+cyberpro_mmio_readb(cyberpro_t *cp, uint32_t off)
+{
+    if (off < 0x10000)
+        return cyberpro_in(off, cp);
+    if ((off >= 0xbf000) && (off < 0xc0000))
+        return cop_readb(cp, off - 0xbf000);
+    if ((off >= 0xbc000) && (off < 0xbf000))
+        return cp->mmio_ext[off - 0xbc000];
+    return 0xff;
+}
+
+static void
+cyberpro_mmio_writeb(cyberpro_t *cp, uint32_t off, uint8_t val)
+{
+    if (off < 0x10000) {
+        cyberpro_out(off, val, cp);
+        return;
+    }
+    if ((off >= 0xbf000) && (off < 0xc0000)) {
+        cop_writeb(cp, off - 0xbf000, val);
+        return;
+    }
+    if ((off >= 0xbc000) && (off < 0xbf000)) {
+        cp->mmio_ext[off - 0xbc000] = val;
+        return;
+    }
+    cp_log(cp, "CyberPro: MMIO write %06X = %02X\n", off, val);
+}
+
+static int
+cyberpro_host_target(const cyberpro_t *cp, int seg)
+{
+    if (!cp->cop.host_dir)
+        return 0;
+    return !(cp->ext[0x33] & (seg ? BIU_SEG2MEM : BIU_LIN2MEM));
+}
+
+static uint8_t
+cyberpro_linear_readb(uint32_t addr, void *priv)
+{
+    cyberpro_t *cp  = (cyberpro_t *) priv;
+    uint32_t    off = addr - cp->linear_base;
+
+    if (off >= CP_MMIO_OFFSET)
+        return cyberpro_mmio_readb(cp, off - CP_MMIO_OFFSET);
+    if (cyberpro_host_target(cp, 0) && (cp->cop.host_dir == 1))
+        return cop_host_read(cp);
+    return svga_read_linear(off, &cp->svga);
+}
+
+static uint16_t
+cyberpro_linear_readw(uint32_t addr, void *priv)
+{
+    cyberpro_t *cp  = (cyberpro_t *) priv;
+    uint32_t    off = addr - cp->linear_base;
+
+    if ((off >= CP_MMIO_OFFSET) || cyberpro_host_target(cp, 0))
+        return cyberpro_linear_readb(addr, priv) | (cyberpro_linear_readb(addr + 1, priv) << 8);
+    return svga_readw_linear(off, &cp->svga);
+}
+
+static uint32_t
+cyberpro_linear_readl(uint32_t addr, void *priv)
+{
+    cyberpro_t *cp  = (cyberpro_t *) priv;
+    uint32_t    off = addr - cp->linear_base;
+
+    if ((off >= CP_MMIO_OFFSET) || cyberpro_host_target(cp, 0))
+        return cyberpro_linear_readw(addr, priv) | (cyberpro_linear_readw(addr + 2, priv) << 16);
+    return svga_readl_linear(off, &cp->svga);
+}
+
+static void
+cyberpro_linear_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    cyberpro_t *cp  = (cyberpro_t *) priv;
+    uint32_t    off = addr - cp->linear_base;
+
+    if (off >= CP_MMIO_OFFSET) {
+        cyberpro_mmio_writeb(cp, off - CP_MMIO_OFFSET, val);
+        return;
+    }
+    if (cyberpro_host_target(cp, 0)) {
+        cop_host_write(cp, val);
+        return;
+    }
+    svga_write_linear(off, val, &cp->svga);
+}
+
+static void
+cyberpro_linear_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    cyberpro_t *cp  = (cyberpro_t *) priv;
+    uint32_t    off = addr - cp->linear_base;
+
+    if ((off >= CP_MMIO_OFFSET) || cyberpro_host_target(cp, 0)) {
+        cyberpro_linear_writeb(addr, val & 0xff, priv);
+        cyberpro_linear_writeb(addr + 1, val >> 8, priv);
+        return;
+    }
+    svga_writew_linear(off, val, &cp->svga);
+}
+
+static void
+cyberpro_linear_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    cyberpro_t *cp  = (cyberpro_t *) priv;
+    uint32_t    off = addr - cp->linear_base;
+
+    if ((off >= CP_MMIO_OFFSET) || cyberpro_host_target(cp, 0)) {
+        cyberpro_linear_writew(addr, val & 0xffff, priv);
+        cyberpro_linear_writew(addr + 2, val >> 16, priv);
+        return;
+    }
+    svga_writel_linear(off, val, &cp->svga);
+}
+
+/* The legacy A0000h window: VGA memory, or the engine's host data during a host
+   transfer (SEG2MEM clear). */
+static uint8_t
+cyberpro_seg_readb(uint32_t addr, void *priv)
+{
+    cyberpro_t *cp = (cyberpro_t *) priv;
+
+    if (cyberpro_host_target(cp, 1) && (cp->cop.host_dir == 1))
+        return cop_host_read(cp);
+    return svga_read(addr, &cp->svga);
+}
+
+static uint16_t
+cyberpro_seg_readw(uint32_t addr, void *priv)
+{
+    cyberpro_t *cp = (cyberpro_t *) priv;
+
+    if (cyberpro_host_target(cp, 1))
+        return cyberpro_seg_readb(addr, priv) | (cyberpro_seg_readb(addr + 1, priv) << 8);
+    return svga_readw(addr, &cp->svga);
+}
+
+static uint32_t
+cyberpro_seg_readl(uint32_t addr, void *priv)
+{
+    cyberpro_t *cp = (cyberpro_t *) priv;
+
+    if (cyberpro_host_target(cp, 1))
+        return cyberpro_seg_readw(addr, priv) | (cyberpro_seg_readw(addr + 2, priv) << 16);
+    return svga_readl(addr, &cp->svga);
+}
+
+static void
+cyberpro_seg_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    cyberpro_t *cp = (cyberpro_t *) priv;
+
+    if (cyberpro_host_target(cp, 1)) {
+        cop_host_write(cp, val);
+        return;
+    }
+    svga_write(addr, val, &cp->svga);
+}
+
+static void
+cyberpro_seg_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    cyberpro_t *cp = (cyberpro_t *) priv;
+
+    if (cyberpro_host_target(cp, 1)) {
+        cop_host_write(cp, val & 0xff);
+        cop_host_write(cp, val >> 8);
+        return;
+    }
+    svga_writew(addr, val, &cp->svga);
+}
+
+static void
+cyberpro_seg_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    cyberpro_t *cp = (cyberpro_t *) priv;
+
+    if (cyberpro_host_target(cp, 1)) {
+        for (int i = 0; i < 4; i++)
+            cop_host_write(cp, val >> (i * 8));
+        return;
+    }
+    svga_writel(addr, val, &cp->svga);
+}
+
+/* The engine in the legacy window (3CF/33 bit 2): AF000h or BF000h (bit 3), the
+   register offset in the low 10 bits (the guide's 1 KB at xFC00h, XFree86's xF000h). */
+static uint8_t
+cyberpro_cop_readb(uint32_t addr, void *priv)
+{
+    return cop_readb((cyberpro_t *) priv, addr & 0x3ff);
+}
+
+static uint16_t
+cyberpro_cop_readw(uint32_t addr, void *priv)
+{
+    return cyberpro_cop_readb(addr, priv) | (cyberpro_cop_readb(addr + 1, priv) << 8);
+}
+
+static uint32_t
+cyberpro_cop_readl(uint32_t addr, void *priv)
+{
+    return cyberpro_cop_readw(addr, priv) | (cyberpro_cop_readw(addr + 2, priv) << 16);
+}
+
+static void
+cyberpro_cop_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    cop_writeb((cyberpro_t *) priv, addr & 0x3ff, val);
+}
+
+static void
+cyberpro_cop_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    cyberpro_cop_writeb(addr, val & 0xff, priv);
+    cyberpro_cop_writeb(addr + 1, val >> 8, priv);
+}
+
+static void
+cyberpro_cop_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    cyberpro_cop_writew(addr, val & 0xffff, priv);
+    cyberpro_cop_writew(addr + 2, val >> 16, priv);
+}
+
+static void
+cyberpro_recalcmapping(cyberpro_t *cp)
+{
+    svga_t *svga = &cp->svga;
+    uint8_t biu  = cp->ext[0x33];
+
+    if (!(cp->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
+        mem_mapping_disable(&svga->mapping);
+        mem_mapping_disable(&cp->linear_mapping);
+        mem_mapping_disable(&cp->cop_mapping);
+        return;
+    }
+
+    if (biu & BIU_DISABSEG)
+        mem_mapping_disable(&svga->mapping);
+    else {
+        switch (svga->gdcreg[6] & 0x0c) {
+            case 0x0: /*128k at A0000*/
+                mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x20000);
+                svga->banked_mask = 0xffff;
+                break;
+            case 0x4: /*64k at A0000*/
+                mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
+                svga->banked_mask = 0xffff;
+                break;
+            case 0x8: /*32k at B0000*/
+                mem_mapping_set_addr(&svga->mapping, 0xb0000, 0x08000);
+                svga->banked_mask = 0x7fff;
+                break;
+            case 0xc: /*32k at B8000*/
+                mem_mapping_set_addr(&svga->mapping, 0xb8000, 0x08000);
+                svga->banked_mask = 0x7fff;
+                break;
+            default:
+                break;
+        }
+    }
+
+    if (cp->linear_base && (biu & BIU_LINEAREN))
+        mem_mapping_set_addr(&cp->linear_mapping, cp->linear_base, CP_LINEAR_SIZE);
+    else
+        mem_mapping_disable(&cp->linear_mapping);
+
+    if (biu & BIU_COPREN)
+        mem_mapping_set_addr(&cp->cop_mapping, (biu & BIU_COPASELB) ? 0xbf000 : 0xaf000, 0x1000);
+    else
+        mem_mapping_disable(&cp->cop_mapping);
+
+    cyberpro_recalcbanks(cp);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Extended registers                                                       */
+/* ------------------------------------------------------------------------ */
+
+static uint8_t
+cyberpro_ext_read(cyberpro_t *cp, uint8_t idx)
+{
+    svga_t *svga = &cp->svga;
+
+    if ((idx >= 0x40) && (idx <= 0x4f))
+        return cp->ext_bank[cp->ext[0xfa] & 7][idx & 0x0f];
+
+    switch (idx) {
+        case 0x18:
+            return svga->vc & 0xff;
+        case 0x19:
+            return (svga->vc >> 8) & 0x07;
+        case 0x35:
+            return cp->linear_base >> 24;
+        case 0x73:
+            return cp->ext[0x73] & 0x7e; /* FIFO under/overflow status clear */
+        case 0x91:
+            return 0xa1;
+        case 0x92:
+            return 0x07; /* CyberPro 2000 (XFree86 igs_driver.c: 2000 = 7, 2010 = 8) */
+        case 0x93:
+            return 0x00;
+        case 0xb6: {
+            /* jumper latch 2: I2C lines read high (nothing on the bus) */
+            return (cp->ext[0xb6] & 0x5f) | 0xa0;
+        }
+        default:
+            break;
+    }
+    return cp->ext[idx];
+}
+
+static void
+cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
+{
+    svga_t *svga = &cp->svga;
+    uint8_t old  = cp->ext[idx];
+
+    if ((idx >= 0x40) && (idx <= 0x4f)) {
+        cp->ext_bank[cp->ext[0xfa] & 7][idx & 0x0f] = val;
+        return;
+    }
+
+    switch (idx) {
+        case 0x18:
+        case 0x19:
+        case 0x35:
+        case 0x91:
+        case 0x92:
+        case 0x93:
+            return; /* read only */
+        default:
+            break;
+    }
+
+    cp->ext[idx] = val;
+
+    switch (idx) {
+        case 0x10:
+        case 0x11:
+        case 0x14:
+        case 0x15:
+        case 0x77:
+        case 0xb0:
+        case 0xb1:
+        case 0xb9:
+        case 0xba:
+            if (old != val)
+                svga_recalctimings(svga);
+            break;
+
+        case 0x30:
+        case 0x33:
+            cyberpro_recalcmapping(cp);
+            break;
+
+        case 0x31:
+        case 0x32:
+            cyberpro_recalcbanks(cp);
+            break;
+
+        case 0x50:
+        case 0x51:
+        case 0x52:
+        case 0x53:
+        case 0x54:
+        case 0x55:
+        case 0x7e:
+        case 0x7f:
+            cyberpro_update_cursor(cp);
+            break;
+
+        case 0x56:
+            if (val & 0x08)
+                cop_reset(cp);
+            cyberpro_update_cursor(cp);
+            break;
+
+        default:
+            if ((idx >= 0x12) && (idx <= 0x3f))
+                break;
+            if ((idx >= 0x57) && (idx <= 0x5c))
+                break;
+            if ((idx >= 0x70) && (idx <= 0x7f))
+                break;
+            if ((idx >= 0xb2) && (idx <= 0xbf))
+                break;
+            if ((idx >= 0x94) && (idx <= 0x97))
+                break;
+            cp_log(cp, "CyberPro: ext %02X = %02X\n", idx, val);
+            break;
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* I/O                                                                      */
+/* ------------------------------------------------------------------------ */
+
+static void
+cyberpro_out(uint16_t addr, uint8_t val, void *priv)
+{
+    cyberpro_t *cp   = (cyberpro_t *) priv;
+    svga_t     *svga = &cp->svga;
+    uint8_t     old;
+
+    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    switch (addr) {
+        case 0x102:
+            cp->port_102 = val;
+            return;
+        case 0x46e8:
+            cp->port_46e8 = val;
+            return;
+
+        case 0x3c6:
+            if (cp->ext[0x56] & 0x04) {
+                cp->ramdac_ctrl = val;
+                svga_set_ramdac_type(svga, (val & RAMDAC_DAC8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
+                return;
+            }
+            break;
+        case 0x3c7:
+            if (cp->ext[0x56] & 0x04) {
+                cp->cur_pal_r_idx = val & 1;
+                cp->cur_pal_r_pos = 0;
+                return;
+            }
+            break;
+        case 0x3c8:
+            if (cp->ext[0x56] & 0x04) {
+                cp->cur_pal_w_idx = val & 1;
+                cp->cur_pal_w_pos = 0;
+                return;
+            }
+            break;
+        case 0x3c9:
+            if (cp->ext[0x56] & 0x04) {
+                cp->cur_pal[cp->cur_pal_w_idx][cp->cur_pal_w_pos] = val;
+                if (++cp->cur_pal_w_pos == 3) {
+                    cp->cur_pal_w_pos = 0;
+                    cp->cur_pal_w_idx ^= 1;
+                }
+                return;
+            }
+            break;
+
+        case 0x3cf:
+            if (svga->gdcaddr >= 0x10) {
+                cyberpro_ext_write(cp, svga->gdcaddr, val);
+                return;
+            }
+            if (svga->gdcaddr == 0x06) {
+                old = svga->gdcreg[6];
+                svga_out(addr, val, svga);
+                if ((old ^ val) & 0x0c)
+                    cyberpro_recalcmapping(cp);
+                return;
+            }
+            break;
+
+        case 0x3d4:
+            svga->crtcreg = val;
+            return;
+        case 0x3d5:
+            if ((svga->crtcreg < 7) && (svga->crtc[0x11] & 0x80))
+                return;
+            if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
+                val = (svga->crtc[7] & ~0x10) | (val & 0x10);
+            old                       = svga->crtc[svga->crtcreg];
+            svga->crtc[svga->crtcreg] = val;
+            if (old != val) {
+                if ((svga->crtcreg < 0x0e) || (svga->crtcreg > 0x10)) {
+                    if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d)) {
+                        svga->fullchange = 3;
+                        svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
+                        if (cp->ext[0x10] & 0x10)
+                            svga->memaddr_latch |= (cp->ext[0x10] & 0x0f) << 16;
+                    } else {
+                        svga->fullchange = svga->monitor->mon_changeframecount;
+                        svga_recalctimings(svga);
+                    }
+                }
+            }
+            return;
+
+        default:
+            break;
+    }
+
+    svga_out(addr, val, svga);
+}
+
+static uint8_t
+cyberpro_in(uint16_t addr, void *priv)
+{
+    cyberpro_t *cp   = (cyberpro_t *) priv;
+    svga_t     *svga = &cp->svga;
+    uint8_t     ret;
+
+    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    switch (addr) {
+        case 0x102:
+            return cp->port_102;
+        case 0x46e8:
+            return cp->port_46e8;
+
+        case 0x3c6:
+            if (cp->ext[0x56] & 0x04)
+                return cp->ramdac_ctrl;
+            break;
+        case 0x3c9:
+            if (cp->ext[0x56] & 0x04) {
+                ret = cp->cur_pal[cp->cur_pal_r_idx][cp->cur_pal_r_pos];
+                if (++cp->cur_pal_r_pos == 3) {
+                    cp->cur_pal_r_pos = 0;
+                    cp->cur_pal_r_idx ^= 1;
+                }
+                return ret;
+            }
+            break;
+
+        case 0x3cf:
+            if (svga->gdcaddr >= 0x10)
+                return cyberpro_ext_read(cp, svga->gdcaddr);
+            break;
+
+        case 0x3d4:
+            return svga->crtcreg;
+        case 0x3d5:
+            switch (svga->crtcreg) {
+                case 0x24: /* attribute toggle readback */
+                    return svga->attrff ? 0x80 : 0x00;
+                case 0x26: /* attribute index readback */
+                    return svga->attraddr | (svga->attr_palette_enable ? 0x20 : 0x00);
+                default:
+                    break;
+            }
+            return svga->crtc[svga->crtcreg];
+
+        default:
+            break;
+    }
+
+    return svga_in(addr, svga);
+}
+
+static void
+cyberpro_io_remove(cyberpro_t *cp)
+{
+    if (!cp->io_on)
+        return;
+    io_removehandler(0x03c0, 0x0020, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
+    io_removehandler(0x0102, 0x0001, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
+    io_removehandler(0x46e8, 0x0001, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
+    cp->io_on = 0;
+}
+
+static void
+cyberpro_io_set(cyberpro_t *cp)
+{
+    cyberpro_io_remove(cp);
+    io_sethandler(0x03c0, 0x0020, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
+    io_sethandler(0x0102, 0x0001, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
+    io_sethandler(0x46e8, 0x0001, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
+    cp->io_on = 1;
+}
+
+/* ------------------------------------------------------------------------ */
+/* PCI                                                                      */
+/* ------------------------------------------------------------------------ */
+
+static uint8_t
+cyberpro_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
+{
+    const cyberpro_t *cp = (cyberpro_t *) priv;
+
+    switch (addr) {
+        case 0x00:
+            return 0xea;
+        case 0x01:
+            return 0x10;
+        case 0x02:
+            return 0x00;
+        case 0x03:
+            return 0x20;
+        case PCI_REG_COMMAND:
+            return cp->pci_regs[PCI_REG_COMMAND];
+        case 0x05:
+            return cp->pci_regs[0x05];
+        case 0x06:
+            return 0x00;
+        case 0x07:
+            return 0x02; /* medium DEVSEL */
+        case 0x08:
+            return 0x00;
+        case 0x09:
+            return 0x00;
+        case 0x0a:
+            return 0x00;
+        case 0x0b:
+            return 0x03;
+        case 0x10:
+        case 0x11:
+        case 0x12:
+            return 0x00;
+        case 0x13:
+            return cp->linear_base >> 24;
+        case 0x30:
+            return cp->pci_regs[0x30] & 0x01;
+        case 0x31:
+            return 0x00;
+        case 0x32:
+            return cp->pci_regs[0x32];
+        case 0x33:
+            return cp->pci_regs[0x33];
+        case 0x3c:
+            return cp->int_line;
+        case 0x3d:
+            return PCI_INTA;
+        default:
+            break;
+    }
+    return 0x00;
+}
+
+static void
+cyberpro_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *priv)
+{
+    cyberpro_t *cp = (cyberpro_t *) priv;
+
+    switch (addr) {
+        case PCI_REG_COMMAND:
+            cp->pci_regs[PCI_REG_COMMAND] = val & 0x27;
+            if (val & PCI_COMMAND_IO)
+                cyberpro_io_set(cp);
+            else
+                cyberpro_io_remove(cp);
+            cyberpro_recalcmapping(cp);
+            break;
+        case 0x05:
+            cp->pci_regs[0x05] = val & 0x01;
+            break;
+        case 0x13:
+            cp->linear_base = val << 24;
+            cyberpro_recalcmapping(cp);
+            break;
+        case 0x30:
+        case 0x32:
+        case 0x33:
+            cp->pci_regs[addr] = val;
+            if (cp->pci_regs[0x30] & 0x01) {
+                uint32_t biosaddr = (cp->pci_regs[0x32] << 16) | (cp->pci_regs[0x33] << 24);
+                mem_mapping_set_addr(&cp->bios_rom.mapping, biosaddr, 0x8000);
+            } else
+                mem_mapping_disable(&cp->bios_rom.mapping);
+            break;
+        case 0x3c:
+            cp->int_line = val;
+            break;
+        default:
+            break;
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Device                                                                   */
+/* ------------------------------------------------------------------------ */
+
+static void
+cyberpro_reset_regs(cyberpro_t *cp)
+{
+    uint8_t memsz;
+
+    memset(cp->ext, 0, sizeof(cp->ext));
+    memset(cp->ext_bank, 0, sizeof(cp->ext_bank));
+
+    switch (cp->vram_size >> 20) {
+        case 1:
+            memsz = 0x00;
+            break;
+        case 2:
+            memsz = 0x01;
+            break;
+        default:
+            memsz = 0x02;
+            break;
+    }
+
+    cp->ext[0x30] = memsz;                                     /* linear size follows memory */
+    cp->ext[0x71] = 0x00;                                      /* parallel DRAM */
+    cp->ext[0x72] = memsz | ((cp->vram_size >= (2 << 20)) ? 0x04 : 0x00); /* size, 64-bit bus */
+    cp->ext[0x74] = 0x0b;
+    cp->ext[0x75] = 0x17;
+    cp->ext[0xb0] = 0xd2;                                      /* ~25.18 MHz */
+    cp->ext[0xb1] = 0x9d;
+    cp->ext[0xb2] = 0x83;                                      /* MCLK */
+    cp->ext[0xb3] = 0x1f;
+    cp->ext[0xb6] = 0x50;                                      /* I2C enables high (off) */
+    cp->ext[0xb7] = 0x80;                                      /* PCI, feature connector */
+    cp->ext[0x7e] = ((cp->vram_size - 1024) >> 10) & 0xff;     /* sprite in the last 1 KB */
+    cp->ext[0x7f] = ((cp->vram_size - 1024) >> 18) & 0x0f;
+
+    cp->ramdac_ctrl = 0;
+    memset(&cp->cop, 0, sizeof(cp->cop));
+    cop_reset(cp);
+}
+
+static void *
+cyberpro_init(const device_t *info)
+{
+    cyberpro_t *cp   = calloc(1, sizeof(cyberpro_t));
+    svga_t     *svga = &cp->svga;
+
+    cp->log       = !!getenv("BEIGE_CYBERPRO_LOG");
+    cp->vram_size = device_get_config_int("memory") << 20;
+    cp->vram_mask = cp->vram_size - 1;
+
+    rom_init(&cp->bios_rom, ROM_CYBERPRO2000, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+    mem_mapping_disable(&cp->bios_rom.mapping);
+
+    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_cyberpro);
+
+    svga_init(info, svga, cp, cp->vram_size,
+              cyberpro_recalctimings,
+              cyberpro_in, cyberpro_out,
+              cyberpro_hwcursor_draw,
+              NULL);
+
+    svga->decode_mask = cp->vram_mask;
+
+    mem_mapping_set_handler(&svga->mapping,
+                            cyberpro_seg_readb, cyberpro_seg_readw, cyberpro_seg_readl,
+                            cyberpro_seg_writeb, cyberpro_seg_writew, cyberpro_seg_writel);
+    mem_mapping_set_p(&svga->mapping, cp);
+
+    mem_mapping_add(&cp->linear_mapping, 0, 0,
+                    cyberpro_linear_readb, cyberpro_linear_readw, cyberpro_linear_readl,
+                    cyberpro_linear_writeb, cyberpro_linear_writew, cyberpro_linear_writel,
+                    NULL, MEM_MAPPING_EXTERNAL, cp);
+    mem_mapping_disable(&cp->linear_mapping);
+
+    mem_mapping_add(&cp->cop_mapping, 0, 0,
+                    cyberpro_cop_readb, cyberpro_cop_readw, cyberpro_cop_readl,
+                    cyberpro_cop_writeb, cyberpro_cop_writew, cyberpro_cop_writel,
+                    NULL, MEM_MAPPING_EXTERNAL, cp);
+    mem_mapping_disable(&cp->cop_mapping);
+
+    cyberpro_reset_regs(cp);
+    cyberpro_update_cursor(cp);
+
+    cp->pci_regs[PCI_REG_COMMAND] = 0x03;
+    cp->pci_regs[0x30]            = 0x00;
+    cp->pci_regs[0x32]            = 0x0c;
+    cp->pci_regs[0x33]            = 0x00;
+
+    cyberpro_io_set(cp);
+    pci_add_card(PCI_ADD_NORMAL, cyberpro_pci_read, cyberpro_pci_write, cp, &cp->pci_slot);
+
+    return cp;
+}
+
+static int
+cyberpro2000_available(void)
+{
+    return rom_present(ROM_CYBERPRO2000);
+}
+
+static void
+cyberpro_close(void *priv)
+{
+    cyberpro_t *cp = (cyberpro_t *) priv;
+
+    svga_close(&cp->svga);
+    free(cp);
+}
+
+static void
+cyberpro_speed_changed(void *priv)
+{
+    cyberpro_t *cp = (cyberpro_t *) priv;
+
+    svga_recalctimings(&cp->svga);
+}
+
+static void
+cyberpro_force_redraw(void *priv)
+{
+    cyberpro_t *cp = (cyberpro_t *) priv;
+
+    cp->svga.fullchange = cp->svga.monitor->mon_changeframecount;
+}
+
+// clang-format off
+static const device_config_t cyberpro_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1 MB", .value = 1 },
+            { .description = "2 MB", .value = 2 },
+            { .description = "4 MB", .value = 4 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+// clang-format on
+
+const device_t cyberpro2000_pci_device = {
+    .name          = "IGS CyberPro 2000 (PCI)",
+    .internal_name = "cyberpro2000_pci",
+    .flags         = DEVICE_PCI,
+    .local         = 0,
+    .init          = cyberpro_init,
+    .close         = cyberpro_close,
+    .reset         = NULL,
+    .available     = cyberpro2000_available,
+    .speed_changed = cyberpro_speed_changed,
+    .force_redraw  = cyberpro_force_redraw,
+    .config        = cyberpro_config
+};
