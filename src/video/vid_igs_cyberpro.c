@@ -113,9 +113,12 @@ typedef struct cyberpro_t {
         uint32_t host_pos;
         uint8_t  host_buf[16384];
         uint32_t host_cmd;
+        uint32_t host_pad; /* bytes after the last row, swallowed (host_dir 3) */
     } cop;
 
     int log;
+    int log_reads;  /* reads still to log (BEIGE_CYBERPRO_LOG=2) */
+    int log_writes; /* engine writes and host data still to log */
 } cyberpro_t;
 
 static void    cyberpro_out(uint16_t addr, uint8_t val, void *priv);
@@ -622,15 +625,25 @@ cop_host_read_fill(cyberpro_t *cp)
 static void
 cop_host_write(cyberpro_t *cp, uint8_t val)
 {
+    if (cp->cop.host_dir == 3) {
+        if (!cp->cop.host_pad || !--cp->cop.host_pad)
+            cp->cop.host_dir = 0;
+        return;
+    }
     if (cp->cop.host_dir != 2)
         return;
+
+    if (cp->log_writes > 0) {
+        cp->log_writes--;
+        pclog("CyberPro CoP: host data %02X (line %d, byte %d)\n", val, cp->cop.host_y, (int) cp->cop.host_pos);
+    }
 
     cp->cop.host_buf[cp->cop.host_pos++] = val;
     if (cp->cop.host_pos >= cp->cop.host_line_bytes) {
         cop_host_line(cp);
         cp->cop.host_pos = 0;
         if (++cp->cop.host_y >= cp->cop.host_h)
-            cp->cop.host_dir = 0;
+            cp->cop.host_dir = cp->cop.host_pad ? 3 : 0;
     }
 }
 
@@ -662,9 +675,9 @@ cop_start(cyberpro_t *cp)
     cop_setup(cp, &o);
     host = (o.cmd >> 16) & 3;
 
-    cp_log(cp, "CyberPro CoP: cmd %08X op %X %dx%d dst %06X src %06X dp %d sp %d fg %08X bg %08X mix %02X/%02X fmt %d\n",
+    cp_log(cp, "CyberPro CoP: cmd %08X op %X %dx%d dst %06X src %06X dp %d sp %d fg %08X bg %08X mix %02X/%02X fmt %d 13C %04X 174 %08X 118 %08X 33 %02X\n",
            o.cmd, o.op, o.w, o.h, o.dst, o.src, o.dpitch, o.spitch, o.fgcol, o.bgcol,
-           cp->cop.regs[0x48], cp->cop.regs[0x49], cp->cop.regs[0x1c] & 3);
+           cp->cop.regs[0x48], cp->cop.regs[0x49], cp->cop.regs[0x1c] & 3, cop_reg16(cp, 0x13c), cop_reg32(cp, 0x174), cop_reg32(cp, 0x118), cp->ext[0x33]);
 
     cp->cop.host_dir = 0;
 
@@ -681,10 +694,13 @@ cop_start(cyberpro_t *cp)
                 cp->cop.host_w    = o.w;
                 cp->cop.host_h    = o.h;
                 cp->cop.host_pos  = 0;
+                /* Rows are packed (IGA2K.DRV sends a 6x10 glyph as 10 bytes, 13Ch = 9: the
+                   count less one), and only the whole transfer is padded to a dword. */
                 if (cp->cop.host_mono)
-                    cp->cop.host_line_bytes = ((o.w + 31) >> 5) << 2;
+                    cp->cop.host_line_bytes = (o.w + 7) >> 3;
                 else
-                    cp->cop.host_line_bytes = ((o.w * o.bpp) + 3) & ~3;
+                    cp->cop.host_line_bytes = o.w * o.bpp;
+                cp->cop.host_pad = ((cp->cop.host_line_bytes * o.h + 3) & ~3) - (cp->cop.host_line_bytes * o.h);
                 if (cp->cop.host_line_bytes > sizeof(cp->cop.host_buf))
                     cp->cop.host_line_bytes = sizeof(cp->cop.host_buf);
                 if (host == 1) {
@@ -728,10 +744,21 @@ cop_reset(cyberpro_t *cp)
 static uint8_t
 cop_readb(cyberpro_t *cp, uint32_t reg)
 {
+    uint8_t ret;
+
     reg &= 0x3ff;
-    if (reg == 0x11)
-        return (cp->cop.host_dir ? 0x80 : 0x00);
-    return cp->cop.regs[reg];
+    if (reg == 0x11) {
+        /* Status: bit 7 busy (cyber2000fb), bit 6 ready for a command -- IGA2K.DRV waits
+           for bit 6 set and bits 2:0 clear before each one (CS 0317:80BA in Windows 95). */
+        ret = ((cp->cop.host_dir == 1) || (cp->cop.host_dir == 2)) ? 0x80 : 0x40;
+    }
+    else
+        ret = cp->cop.regs[reg];
+    if ((reg != 0x11) && (cp->log_reads > 0)) {
+        cp->log_reads--;
+        pclog("CyberPro CoP: read %03X = %02X\n", reg, ret);
+    }
+    return ret;
 }
 
 static void
@@ -744,6 +771,10 @@ cop_writeb(cyberpro_t *cp, uint32_t reg, uint8_t val)
         cp->cop.regs[0x11] = val;
         return;
     }
+    if (cp->log_writes > 0) {
+        cp->log_writes--;
+        pclog("CyberPro CoP: write %03X = %02X\n", reg, val);
+    }
     cp->cop.regs[reg] = val;
     if (reg == 0x7f)
         cop_start(cp);
@@ -753,9 +784,19 @@ cop_writeb(cyberpro_t *cp, uint32_t reg, uint8_t val)
 /* Memory windows                                                           */
 /* ------------------------------------------------------------------------ */
 
+static void
+cyberpro_log_mmio_read(cyberpro_t *cp, uint32_t off)
+{
+    if ((cp->log_reads > 0) && (off >= 0x10000) && ((off < 0xbf000) || (off >= 0xc0000))) {
+        cp->log_reads--;
+        pclog("CyberPro: MMIO read %06X\n", off);
+    }
+}
+
 static uint8_t
 cyberpro_mmio_readb(cyberpro_t *cp, uint32_t off)
 {
+    cyberpro_log_mmio_read(cp, off);
     if (off < 0x10000)
         return cyberpro_in(off, cp);
     if ((off >= 0xbf000) && (off < 0xc0000))
@@ -840,6 +881,10 @@ cyberpro_linear_writeb(uint32_t addr, uint8_t val, void *priv)
         cop_host_write(cp, val);
         return;
     }
+    if (cp->cop.host_dir && (cp->log_writes > 0)) {
+        cp->log_writes--;
+        pclog("CyberPro: linear write %06X = %02X during a host transfer\n", off, val);
+    }
     svga_write_linear(off, val, &cp->svga);
 }
 
@@ -911,6 +956,10 @@ cyberpro_seg_writeb(uint32_t addr, uint8_t val, void *priv)
     if (cyberpro_host_target(cp, 1)) {
         cop_host_write(cp, val);
         return;
+    }
+    if (cp->cop.host_dir && (cp->log_writes > 0)) {
+        cp->log_writes--;
+        pclog("CyberPro: segment write %05X = %02X during a host transfer\n", addr, val);
     }
     svga_write(addr, val, &cp->svga);
 }
@@ -1036,8 +1085,22 @@ cyberpro_recalcmapping(cyberpro_t *cp)
 /* Extended registers                                                       */
 /* ------------------------------------------------------------------------ */
 
+static uint8_t cyberpro_ext_read_(cyberpro_t *cp, uint8_t idx);
+
 static uint8_t
 cyberpro_ext_read(cyberpro_t *cp, uint8_t idx)
+{
+    uint8_t ret = cyberpro_ext_read_(cp, idx);
+
+    if (cp->log_reads > 0) {
+        cp->log_reads--;
+        pclog("CyberPro: ext read %02X = %02X\n", idx, ret);
+    }
+    return ret;
+}
+
+static uint8_t
+cyberpro_ext_read_(cyberpro_t *cp, uint8_t idx)
 {
     svga_t *svga = &cp->svga;
 
@@ -1475,6 +1538,8 @@ cyberpro_init(const device_t *info)
     svga_t     *svga = &cp->svga;
 
     cp->log       = !!getenv("BEIGE_CYBERPRO_LOG");
+    if (cp->log && (atoi(getenv("BEIGE_CYBERPRO_LOG")) >= 2))
+        cp->log_reads = cp->log_writes = 20000;
     cp->vram_size = device_get_config_int("memory") << 20;
     cp->vram_mask = cp->vram_size - 1;
 
@@ -1489,7 +1554,9 @@ cyberpro_init(const device_t *info)
               cyberpro_hwcursor_draw,
               NULL);
 
-    svga->decode_mask = cp->vram_mask;
+    /* Addresses past the fitted memory read FFh and drop writes (svga_init's 8 MB decode):
+       the BIOS sizes memory by banking through 64 KB pages with 3CF/72 set to 4 MB, and a
+       2 MB card that wrapped there passed as 4 MB. */
 
     mem_mapping_set_handler(&svga->mapping,
                             cyberpro_seg_readb, cyberpro_seg_readw, cyberpro_seg_readl,
