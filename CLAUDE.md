@@ -2015,6 +2015,39 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   standard is PAL (with an NTSC source the lower lines then stay empty: set VideoIn > TV Standard > NTSC).
   `BEIGE_VPX3225_LOG=1` logs the I2C and FP traffic. A hand-written cfg section for a "Vérité" card must
   carry the name as Beige writes it (UTF-8 read back through the C locale: `VÃ©ritÃ©`, plus ` #1`).
+- IGS CyberPro 2000 (2026-11-22, `src/video/vid_igs_cyberpro.c`, `cyberpro2000_pci`, PCI 10EA:2000, 1/2/4 MB,
+  default 2): ExpertColor BIOS 2.01 (`roms/video/igs/cyberpro2000_expertcolor_v201.vbi`). No CyberPro 2000
+  datasheet exists; the registers come from the CyberPro2010 programmer's guide (the 2010 has a 2000 mode),
+  Linux cyber2000fb and the NetWinder XFree86/svgalib drivers (`F:\Claude\Beige\Info\IGS`), and what the
+  BIOS and drivers were seen to need. Extended registers are 3CE/3CF index 10h and up; 40h-4Fh are banked by
+  FAh; B0h-B2h with BFh bit 0 are the "XB" page, B0h there the DDC port (bits 0/4 pull SCL/SDA low, 2/6 read
+  them; the shared DDC monitor). Chip ID 91h-93h = A1/07/00 (2010: 08). The 16 MB BAR0 holds the frame buffer
+  below 8 MB and the MMIO space above (+0 the I/O ports, BC000h-BEFFFh stored only, BF000h the 2D engine);
+  3CF/33 bit 0 enables it, bit 2 also puts the engine at AF000h/BF000h (bit 3) in the legacy window. Display:
+  10h start address 19:16 (bit 4 enables), 11h overflow/interlace, 15h pitch 9:8, 77h the packed modes, VCLK
+  14.31818 MHz x (B0h+1) / (B1h[4:0]+1) >> B1h[7:6] (clock selects 2/3). Sprite 50h-56h, 7Eh/7Fh its address
+  in KB, 2 bpp from the low bits, 16-byte rows in both 32x32 and 64x64 (IGSMINI's 32x32 arrow needs that);
+  56h bit 2 puts the hidden RAMDAC control on 3C6 (bit 1 8-bit DAC) and the two sprite colours on 3C8/3C9.
+  BIOS details: it sizes memory through 64 KB banks with 72h at 4 MB, so addresses past the fitted memory must
+  read FFh (a wrap passed a 2 MB card as 4 MB); it samples BEh bits 6/5 as monitor sense at POST, and with them
+  clear takes the CRT for missing, writes CBh to FBh and drives the TV, after which IGA2K.DRV's ValidateMode
+  allows only 640-wide modes -- BEh reads both set. The 2D engine (XGA-derived: mixes, step codes, Bresenham
+  terms; IGS's linear pointers +170h/+174h/+178h in pixels -- bytes at 24 bpp -- widths +18h/+118h/+218h less
+  one, sizes +60h/+62h, command +7Ch started by writing +7Fh): status +11h bit 6 idle/ready, bit 7 busy during a
+  host transfer (IGA2K.DRV waits for 40h before a command and for 47h clear before host data); host data goes
+  through the frame buffer window (33h bits 1/5 clear). Colour expansion (bit 20, transparent with bit 22) sends
+  packed rows, the whole transfer padded to a dword (13Ch = bytes less one); text out (pattern 1/5) sends command
+  dwords instead: 04h pixels (19:16 count less one, bits from 15 down), 08h end of row, 0Fh end of data. The
+  ternary op (Bh) indexes its ROP with the source as the top bit (S.4 + P.2 + D: the driver sends ACh for GDI's
+  B8h); its source is the host data or the second map (+174h/+118h), its pattern the foreground or a tile.
+  Commands run at once. Not modelled: video window/capture/PIP/TV encoder (registers stored only), bus master,
+  the vertical interrupt, colour pattern tiles beyond what the drivers used. `BEIGE_CYBERPRO_LOG=1` logs the
+  engine's commands and unknown registers; 2 also register reads, engine writes and host data; 3 frame buffer
+  writes. Verified (rigs `Work-Rigs\igs-cyberpro\`, driver CD `Driver ISOs\IGS CyberPro 2000 drivers (Win31
+  Win95 NT351 NT4).iso`): DOS VBE 2.0 modes 640x480-1280x1024 at 8/16/24 bpp (`VBET.COM`, 1024x768x24 and up
+  need 4 MB); Windows 95 OSR2 with IGA2K.DRV 2.06 at 640x480 and 1024x768x16, accelerated, DDC monitor; NT4 with
+  IGSMINI 4.0.100 at 640x480x8 and 800x600x16 (test bitmap, menus, hardware cursor). Linux cyber2000fb untried.
+  Report: `F:\Claude\Beige\Reports\CyberPro 2000 emulation 2026-11-22.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
