@@ -1021,8 +1021,10 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
                     codegen_cold_drop_written(ir, block, c);
                     cold_plain = !codegen_reg_cold_can_rejoin();
                 }
-                if (cold_plain)
+                if (cold_plain) {
+                    JSTAT(JSTAT_COLD_PLAIN);
                     codegen_reg_flush(ir, block);
+                }
             }
 #endif
 

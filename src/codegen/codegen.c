@@ -1303,6 +1303,8 @@ int codegen_rcx_jit  = 0;
 int codegen_cmov_jit = 0;
 #endif
 int codegen_hint_jit = 1;
+/* Beige (Phase 3a): a conditional branch's exit compiled as a cold region (codegen_ops_branch.c) */
+int codegen_cold_jcc = 1;
 /*Beige (Phase 3b): codegen_mem_seg() (codegen_ir_defs.h)*/
 int codegen_flat_base_jit = 1;
 

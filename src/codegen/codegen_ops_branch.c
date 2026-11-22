@@ -87,6 +87,47 @@ jcc_exit(ir_data_t *ir, uint32_t dest_addr)
     uop_NOP_BARRIER(ir);
 }
 
+/* Beige (Phase 3a): a branch that skips the taken exit of a Jcc, LOOP or JCXZ
+   (MOV pc, JMP to the exit routine) becomes a branch over a cold region
+   (UOP_TYPE_COLD). Before, the branch and its destination were full
+   write-backs, so every dirty register was stored whichever way the branch
+   went; now only the exit stores them, and the path that goes on keeps them
+   loaded and dirty. Only the plain shape qualifies: the branch is the last
+   jump the instruction made, lands right after the exit, and no other branch
+   of the instruction lands past it (the two-branch forms, whose first branch
+   enters the exit, and the CODEBLOCK_NO_IMMEDIATES exit, which loads its
+   displacement, stay as they were). The region writes only pc, which no uop
+   reads. A region at the block's end is compiled as before (codegen_ir.c).
+   x86-64 only for now; BEIGE_COLD_JCC=0 turns it off. */
+static void
+jcc_cold(ir_data_t *ir, int start)
+{
+#if defined(CODEGEN_BACKEND_HAS_COLD_REGION) && (defined __amd64__ || defined _M_X64)
+    int    j = ir->wr_pos - 3;
+    uop_t *branch;
+
+    JSTAT(JSTAT_JCC);
+    if (!codegen_cold_jcc || (j < start))
+        return;
+    branch = &ir->uops[j];
+    if (!(branch->type & UOP_TYPE_JUMP) || !(branch->type & UOP_TYPE_ORDER_BARRIER) || (branch->type & (UOP_TYPE_COLD | UOP_TYPE_BARRIER)) || (branch->jump_dest_uop != ir->wr_pos))
+        return;
+    if (((ir->uops[j + 1].type & UOP_MASK) != (UOP_MOV_IMM & UOP_MASK)) || (IREG_GET_REG(ir->uops[j + 1].dest_reg_a.reg) != IREG_pc))
+        return;
+    if (((ir->uops[j + 2].type & UOP_MASK) != (UOP_JMP & UOP_MASK)) || (ir->uops[j + 2].p != codegen_exit_rout))
+        return;
+    for (int c = start; c < j; c++) {
+        if ((ir->uops[c].type & UOP_TYPE_JUMP) && (ir->uops[c].jump_dest_uop > j))
+            return;
+    }
+    branch->type = (branch->type & ~UOP_TYPE_ORDER_BARRIER) | UOP_TYPE_COLD;
+    JSTAT(JSTAT_JCC_COLD);
+#else
+    (void) ir;
+    (void) start;
+#endif
+}
+
 static int
 NF_SET_01(void)
 {
@@ -1045,12 +1086,14 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
         uint32_t offset    = (int32_t) (int8_t) fastreadb(cs + op_pc);  \
         uint32_t dest_addr = op_pc + 1 + offset;                        \
         int      ret;                                                   \
+        int      start = ir->wr_pos;                                    \
                                                                         \
         if (!(op_32 & 0x100))                                           \
             dest_addr &= 0xffff;                                        \
         jcc_dynamic_start(block, op_pc, 1, op_pc + 1,                   \
                           !(op_32 & 0x100));                            \
         ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 1);     \
+        jcc_cold(ir, start);                                            \
         jcc_dynamic_end(block, op_pc, ret);                             \
                                                                         \
         return ret ? dest_addr : (op_pc + 1);                           \
@@ -1065,9 +1108,11 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
         uint32_t offset    = (int32_t) (int16_t) fastreadw(cs + op_pc); \
         uint32_t dest_addr = (op_pc + 2 + offset) & 0xffff;             \
         int      ret;                                                   \
+        int      start = ir->wr_pos;                                    \
                                                                         \
         jcc_dynamic_start(block, op_pc, 2, op_pc + 2, 1);               \
         ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 2);     \
+        jcc_cold(ir, start);                                            \
         jcc_dynamic_end(block, op_pc, ret);                             \
                                                                         \
         return ret ? dest_addr : (op_pc + 2);                           \
@@ -1082,9 +1127,11 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
         uint32_t offset    = fastreadl(cs + op_pc);                     \
         uint32_t dest_addr = op_pc + 4 + offset;                        \
         int      ret;                                                   \
+        int      start = ir->wr_pos;                                    \
                                                                         \
         jcc_dynamic_start(block, op_pc, 4, op_pc + 4, 0);               \
         ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 4);     \
+        jcc_cold(ir, start);                                            \
         jcc_dynamic_end(block, op_pc, ret);                             \
                                                                         \
         return ret ? dest_addr : (op_pc + 4);                           \
@@ -1126,6 +1173,7 @@ ropJCXZ(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(uint32
     uop_MOV_IMM(ir, IREG_pc, dest_addr);
     uop_JMP(ir, codegen_exit_rout);
     uop_set_jump_dest(ir, jump_uop);
+    jcc_cold(ir, jump_uop);
 
     codegen_mark_code_present(block, cs + op_pc, 1);
     return op_pc + 1;
@@ -1166,6 +1214,7 @@ ropLOOP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(uint32
     }
     uop_JMP(ir, codegen_exit_rout);
     uop_set_jump_dest(ir, jump_uop);
+    jcc_cold(ir, jump_uop);
 
     codegen_mark_code_present(block, cs + op_pc, 1);
     return ret_addr;
