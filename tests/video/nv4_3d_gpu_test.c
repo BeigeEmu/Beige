@@ -576,7 +576,7 @@ cel_tex(int n, uint32_t fmt, uint32_t off, int min, int mag, uint32_t pitch, int
 {
     CW(0x218 + n * 4, off);
     CW(0x220 + n * 4, fmt);
-    CW(0x228 + n * 4, fmt ? (1u << 30) : 0);
+    CW(0x228 + n * 4, fmt ? ((1u << 30) | (15u << 14)) : 0); /* MIPMAP_MAX_LOD 15 */
     CW(0x230 + n * 4, pitch << 16);
     CW(0x240 + n * 4, ((uint32_t) rw << 16) | (uint32_t) rh);
     CW(0x248 + n * 4, ((uint32_t) mag << 28) | ((uint32_t) min << 24));

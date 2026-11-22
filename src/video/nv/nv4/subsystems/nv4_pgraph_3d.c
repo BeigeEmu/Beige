@@ -526,14 +526,15 @@ nv10_sop(uint32_t v)
    map's six faces follow each other, each with its mip chain, 128-byte
    aligned. INDEX8 (0Bh) is left off. */
 /* NV10_TEX_DEBUG: logs each texture setup (format, NPOT words, size,
-   offset) not seen lately */
+   offset, the DMA object's words 0-2: adjust 31:20, target 17:16) not
+   seen lately */
 static void
-nv10_tex_log(const nv10_cel_t *c, int n, const nv4_3d_tex_t *t)
+nv10_tex_log(nv4_t *nv4, const nv10_cel_t *c, int n, const nv4_3d_tex_t *t)
 {
     static int      dbg = -1;
-    static uint32_t seen[64][3];
+    static uint32_t seen[64][4];
     static int      nseen;
-    uint32_t        k[3] = { CR(0x220 + n * 4), CR(0x240 + n * 4), CR(0x218 + n * 4) };
+    uint32_t        k[4] = { CR(0x220 + n * 4), CR(0x240 + n * 4), CR(0x218 + n * 4), CR(0x228 + n * 4) };
 
     if (dbg < 0)
         dbg = getenv("NV10_TEX_DEBUG") ? 1 : 0;
@@ -548,8 +549,11 @@ nv10_tex_log(const nv10_cel_t *c, int n, const nv4_3d_tex_t *t)
           n, k[0], CR(0x228 + n * 4), CR(0x248 + n * 4), CR(0x230 + n * 4), k[1], k[2], t->layout, t->dxt, t->cube,
           t->fmt, 1 << t->wlog, 1 << t->hlog, t->rw, t->rh, t->levels, t->size, t->face_size, t->wrap_u, t->wrap_v,
           t->min, t->mag);
+    pclog("nv10 tex%d:   DMA %04x: %08x %08x %08x\n", n, t->dma, nv4_ramin_read32(nv4, t->dma << 4),
+          nv4_ramin_read32(nv4, (t->dma << 4) + 4), nv4_ramin_read32(nv4, (t->dma << 4) + 8));
     if (t->pal)
-        pclog("nv10 tex%d:   INDEX8, palette at %08x through DMA %04x\n", n, t->pal_off, t->pal_dma);
+        pclog("nv10 tex%d:   INDEX8, palette at %08x through DMA %04x: %08x\n", n, t->pal_off, t->pal_dma,
+              nv4_ramin_read32(nv4, t->pal_dma << 4));
 }
 
 static void
@@ -613,7 +617,7 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
             return;
         t->size = t->pitch * (uint32_t) (t->rh - 1) + (uint32_t) t->rw * t->bpp;
         t->on   = t->dma != 0;
-        nv10_tex_log(c, n, t);
+        nv10_tex_log(nv4, c, n, t);
         return;
     }
 
@@ -650,6 +654,34 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
         t->face_size = (lo + 127) & ~127u;
         t->size      = t->face_size * 5 + lo;
     }
+    {
+        /* TEX_ENABLE's MIPMAP_MIN_LOD (29:26) and MAX_LOD (17:14), whole
+           levels: the LOD is clamped to them. 21.83's OpenGL ICD sets
+           both to n for GL_TEXTURE_BASE_LEVEL = MAX_LEVEL = n (the NV10
+           has no base level), 0 and 15 otherwise. Taken as the texture
+           starting at level min with max - min + 1 levels: the sampler
+           then works out the LOD against that level's size. (Below the
+           minimum it is the magnification filter on level min here,
+           where GL would keep the minification filter; they differ only
+           for a NEAREST/LINEAR pair that does not match.) */
+        int mn = (int) ((en >> 26) & 0xf), mx = (int) ((en >> 14) & 0xf);
+
+        if (mx > t->levels - 1)
+            mx = t->levels - 1;
+        if (mn > mx)
+            mn = mx;
+        if (mn > 0) {
+            uint32_t base = t->level_off[mn];
+
+            t->offset += base;
+            t->size -= base;
+            for (int l = 0; l + mn < t->levels; l++)
+                t->level_off[l] = t->level_off[l + mn] - base;
+            t->wlog = (t->wlog > mn) ? t->wlog - mn : 0;
+            t->hlog = (t->hlog > mn) ? t->hlog - mn : 0;
+        }
+        t->levels = mx - mn + 1;
+    }
     t->wrap_u = (tf >> 24) & 0xf;
     t->wrap_v = (tf >> 28) & 0xf;
     if ((t->wrap_u < 1) || (t->wrap_u > 4))
@@ -657,7 +689,7 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
     if ((t->wrap_v < 1) || (t->wrap_v > 4))
         t->wrap_v = 3;
     t->on = t->dma != 0;
-    nv10_tex_log(c, n, t);
+    nv10_tex_log(nv4, c, n, t);
 }
 
 static int nv4_3d_find_state(nv4_t *nv4, const nv4_3d_batch_t *b, const nv4_3d_state_t *s);
