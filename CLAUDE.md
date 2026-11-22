@@ -1552,6 +1552,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     setup. Tests: NV10.Textures (`tests/video/nv10_tex_test.c`); `Test-Programs\nv10-tex` (`Driver ISOs\NV10
     texture test (nv10tex).iso`, a C-runtime-free D3D9 program for a P55C) draws DXT1 mips, DXT3/5 alpha and
     cube maps (pretransformed and hardware T&L, 2026-11-22) correctly on `Work-Rigs\nv10-tiling\nv10-tiling-w98-ax59pro`. INDEX8 (0Bh) is not done.
+    Texture from CPU (class 7Bh, `nv4_class_tfc()` in nv4_pgraph_2d.c, 2026-11-22): how 21.83's OpenGL ICD loads
+    every texture level. Surface context 184h (a swizzled or pitch surface), point 304h, size 308h (h 31:16,
+    w 15:0), clip 30Ch/310h (x or y 15:0, width or height 31:16), data from 400h: raw texels in the destination
+    surface's own format (so format 300h is ignored), written as a straight copy. Inferred from the ICD's pushes;
+    without it Quake III drew with stale VRAM. 3DMark 2000 (DX7 hardware T&L, 1024x768x16) scores 3086 and the
+    Quake III demo's timedemo (demo001, 640x480) runs at 33.2 fps on the P55C-233 rig, both drawing correctly.
     Overlay (`nv4_pvideo.c`, 2026-11-21): the NV10's own PVIDEO at 008000h-008FFFh (`pvideo_nv10[]`, routed in
     `nv4_reg_read32/write32` for the NV10 only; the TNT's at 680000h unchanged), as
     21.83, XFree86 `nv` and nouveau program it: two buffers, each BASE (900h) + OFFSET (920h), FORMAT (958h: pitch
