@@ -41,7 +41,7 @@ extern "C" {
 #include <beige/machine.h>
 #include <beige/plat.h>
 #include <beige/sound.h>
-#include <cpu.h>
+#include <cpu_table.h>
 #include <beige/thread.h> // required for network.h
 #include <beige/timer.h>  // required for network.h and fdd.h
 #include <beige/cdrom.h>

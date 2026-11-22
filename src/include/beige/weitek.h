@@ -16,7 +16,7 @@
    which the 121-pin socket sits (weitek_fitted()). */
 extern int weitek_3167;
 
-#ifdef EMU_CPU_H
+#if defined(EMU_CPU_H) || defined(EMU_CPU_TABLE_H) /* cpu_family_t */
 extern int weitek_cpu_family_ok(const cpu_family_t *family);
 #endif
 extern int weitek_fitted(void);

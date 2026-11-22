@@ -20,6 +20,7 @@ extern "C" {
 #include <beige/rdisk.h>
 #include <beige/mo.h>
 #include <beige/scsi_tape.h>
+#include <beige/md.h>
 #include <beige/hdd.h>
 #include <beige/thread.h>
 #include <beige/network.h>
@@ -62,6 +63,13 @@ machine_status_init(void)
         machine_status.tape[i].active       = false;
         machine_status.tape[i].write_active = false;
         machine_status.tape[i].write_prot   = !!tape_drives[i].read_only;
+    }
+
+    for (size_t i = 0; i < MD_NUM; i++) {
+        machine_status.md[i].empty        = (strlen(md_drives[i].image_path) == 0);
+        machine_status.md[i].active       = false;
+        machine_status.md[i].write_active = false;
+        machine_status.md[i].write_prot   = !!md_drives[i].read_only;
     }
 
     for (size_t i = 0; i < 2; i++)

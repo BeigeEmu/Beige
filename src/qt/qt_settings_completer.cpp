@@ -28,8 +28,6 @@
 #endif
 
 extern "C" {
-#include "../cpu/cpu.h"
-
 #include <beige/beige.h>
 #include <beige/config.h>
 #include <beige/device.h>

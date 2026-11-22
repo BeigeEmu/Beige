@@ -255,6 +255,12 @@ fdc_ctrl_get_format_write(void *priv)
     return fdc_get_format_write((fdc_t *) priv);
 }
 
+static void
+fdc_ctrl_index_pulse(void *priv)
+{
+    fdc_index_pulse((fdc_t *) priv);
+}
+
 /* ------------------------------------------------------------------------- */
 /* The table                                                                 */
 /* ------------------------------------------------------------------------- */
@@ -302,5 +308,6 @@ const fdd_ctrl_t fdc_ctrl = {
     .stop_id_request         = fdc_ctrl_stop_id_request,
 
     .get_format_n            = fdc_ctrl_get_format_n,
-    .get_format_write        = fdc_ctrl_get_format_write
+    .get_format_write        = fdc_ctrl_get_format_write,
+    .index_pulse             = fdc_ctrl_index_pulse
 };

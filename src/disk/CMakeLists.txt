@@ -16,6 +16,7 @@
 #
 
 add_library(hdd OBJECT
+    fat_image.c
     hdd.c
     hdd_image.c
     hdd_table.c
@@ -47,6 +48,7 @@ add_library(hdd OBJECT
 add_library(rdisk OBJECT rdisk.c)
 
 add_library(mo OBJECT mo.c)
+add_library(md OBJECT md.c)
 
 add_subdirectory(minivhd)
 target_link_libraries(Beige minivhd)

@@ -33,7 +33,7 @@
 #include <algorithm>
 
 extern "C" {
-#include "../cpu/cpu.h"
+#include "cpu_table.h"
 #include "../cpu/cpu_smp.h"
 
 #include <beige/beige.h>

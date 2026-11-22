@@ -29,6 +29,7 @@
 #    include <windows.h>
 #endif
 
+#include <beige/fs_name.h>
 #include <beige/beige.h>
 #include <beige/keyboard.h>
 #include <beige/mouse.h>
@@ -377,6 +378,7 @@ main(int argc, char **argv)
     SDL_Event event;
     int       ret = 0;
 
+    fs_codepage_init();
     SDL_Init(0);
     ret = pc_init(argc, argv);
     if (ret == 0)

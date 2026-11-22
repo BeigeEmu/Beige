@@ -87,6 +87,7 @@
 #include <beige/rdisk.h>
 #include <beige/mo.h>
 #include <beige/scsi_tape.h>
+#include <beige/md.h>
 #include <beige/sound.h>
 #include <beige/midi.h>
 #include <beige/snd_mpu401.h>
@@ -100,6 +101,7 @@
 #include <beige/plat_floppy_ioctl.h>
 #include <beige/vfio.h>
 #include <beige/weitek.h>
+#include <beige/fat_image.h>
 
 #ifndef USE_SDL_UI
 /* Deliberate to not make the beige.h header kitchen-sink. */
@@ -2382,6 +2384,11 @@ load_other_removable_devices(void)
     unsigned int  dev = 0;
     int           c;
     int           legacy_zip_drives = 0;
+    /* Beige: MO drive type numbers before upstream PR 9005 (no "mo_types" key): 28 was the
+       Sony MDM110, 29 the MDH-10 -- now MD DATA drives of their own -- and 30 the Hi-MD WALKMAN,
+       now 28. The two MD DATA ones become MD drives once those are loaded (md_from_mo). */
+    int           mo_types_layout = ini_section_get_int(cat, "mo_types", 1);
+    int           md_from_mo[MO_NUM];
 
     memset(temp, 0x00, sizeof(temp));
     for (c = 0; c < RDISK_NUM; c++) {
@@ -2629,6 +2636,18 @@ go_to_mo:
             sscanf("00, none", "%u, %s", &mo_drives[c].type, s);
         mo_drives[c].bus_type = hdd_string_to_bus(s, 1);
 
+        md_from_mo[c] = -1;
+        if (mo_types_layout < 2) {
+            if (mo_drives[c].type == 28)
+                md_from_mo[c] = MD_TYPE_SONY_MDM110;
+            else if (mo_drives[c].type == 29)
+                md_from_mo[c] = MD_TYPE_SONY_MDH10;
+            else if (mo_drives[c].type == 30)
+                mo_drives[c].type = MO_TYPE_SONY_HIMD;
+        }
+        if ((md_from_mo[c] < 0) && (mo_drives[c].type >= KNOWN_MO_DRIVE_TYPES))
+            mo_drives[c].type = 0;
+
         /* Default values, needed for proper operation of the Settings dialog. */
         mo_drives[c].ide_channel = mo_drives[c].scsi_device_id = c + 2;
 
@@ -2856,6 +2875,110 @@ go_to_mo:
                 sprintf(temp, "tape_%02i_image_history_%02i", c + 1, i + 1);
                 ini_section_delete_var(cat, temp);
             }
+        }
+    }
+    /* MD DATA drives. */
+    memset(temp, 0x00, sizeof(temp));
+    for (c = 0; c < MD_NUM; c++) {
+        sprintf(temp, "md_%02i_parameters", c + 1);
+        p = ini_section_get_string(cat, temp, NULL);
+        if (p != NULL)
+            sscanf(p, "%u, %s", &md_drives[c].type, s);
+        else
+            sscanf("01, none", "%u, %s", &md_drives[c].type, s);
+        md_drives[c].bus_type = (hdd_string_to_bus(s, 1) == HDD_BUS_SCSI) ? MD_BUS_SCSI : MD_BUS_DISABLED;
+
+        if (md_drives[c].type >= KNOWN_MD_DRIVE_TYPES)
+            md_drives[c].type = MD_TYPE_SONY_MDH10;
+
+        /* Default values, needed for proper operation of the Settings dialog. */
+        md_drives[c].scsi_device_id = c + 2;
+
+        sprintf(temp, "md_%02i_scsi_location", c + 1);
+        if (md_drives[c].bus_type == MD_BUS_SCSI) {
+            sprintf(tmp2, "%01u:%02u", 0, c + 2);
+            p = ini_section_get_string(cat, temp, tmp2);
+            sscanf(p, "%01u:%02u", &board, &dev);
+            board %= SCSI_BUS_MAX;
+            dev &= 15;
+            md_drives[c].scsi_device_id = (board << 4) + dev;
+        } else
+            ini_section_delete_var(cat, temp);
+
+        sprintf(temp, "md_%02i_image_path", c + 1);
+        p = ini_section_get_string(cat, temp, "");
+
+        if (!strcmp(p, usr_path))
+            p[0] = 0x00;
+
+        if (p[0] != 0x00) {
+            if (load_image_file(md_drives[c].image_path, p, &(md_drives[c].read_only)))
+                fatal("Configuration: Length of md_%02i_image_path is more than 511\n", c + 1);
+        }
+
+        for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+            md_drives[c].image_history[i] = (char *) calloc((MAX_IMAGE_PATH_LEN + 1) << 1, sizeof(char));
+            sprintf(temp, "md_%02i_image_history_%02i", c + 1, i + 1);
+            p = ini_section_get_string(cat, temp, NULL);
+            if (p) {
+                if (load_image_file(md_drives[c].image_history[i], p, NULL))
+                    fatal("Configuration: Length of md_%02i_image_history_%02i is more than %i\n",
+                          c + 1, i + 1, MAX_IMAGE_PATH_LEN - 1);
+            }
+        }
+
+        /* If the MD drive is disabled, delete all its variables. */
+        if (md_drives[c].bus_type == MD_BUS_DISABLED) {
+            sprintf(temp, "md_%02i_parameters", c + 1);
+            ini_section_delete_var(cat, temp);
+
+            sprintf(temp, "md_%02i_image_path", c + 1);
+            ini_section_delete_var(cat, temp);
+
+            for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+                sprintf(temp, "md_%02i_image_history_%02i", c + 1, i + 1);
+                ini_section_delete_var(cat, temp);
+            }
+        }
+    }
+
+    /* Beige: an MO drive saved as the Sony MDM110 or MDH-10 (old numbering) becomes an MD DATA
+       drive of that model on the first free MD slot, with its SCSI ID, image and history;
+       the MO drive is turned off. The MD DATA drives are SCSI only. */
+    for (c = 0; c < MO_NUM; c++) {
+        int m;
+
+        if (md_from_mo[c] < 0)
+            continue;
+
+        for (m = 0; m < MD_NUM; m++) {
+            if (md_drives[m].bus_type == MD_BUS_DISABLED)
+                break;
+        }
+
+        if ((m < MD_NUM) && (mo_drives[c].bus_type == MO_BUS_SCSI)) {
+            md_drives[m].type           = md_from_mo[c];
+            md_drives[m].bus_type       = MD_BUS_SCSI;
+            md_drives[m].scsi_device_id = mo_drives[c].scsi_device_id;
+            md_drives[m].read_only      = mo_drives[c].read_only;
+            snprintf(md_drives[m].image_path, sizeof(md_drives[m].image_path), "%s", mo_drives[c].image_path);
+            for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+                if (md_drives[m].image_history[i] && mo_drives[c].image_history[i])
+                    strcpy(md_drives[m].image_history[i], mo_drives[c].image_history[i]);
+            }
+            pclog("Configuration: MO drive %i (%s) moved to MD DATA drive %i\n",
+                       c + 1, md_drive_types[md_from_mo[c]].name, m + 1);
+        } else
+            pclog("Configuration: MO drive %i (%s) dropped: %s\n", c + 1,
+                       md_drive_types[md_from_mo[c]].name,
+                       (m < MD_NUM) ? "not on SCSI" : "no free MD DATA drive");
+
+        mo_drives[c].type        = 0;
+        mo_drives[c].bus_type    = MO_BUS_DISABLED;
+        mo_drives[c].image_path[0] = '\0';
+        for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+            if (mo_drives[c].image_history[i])
+                mo_drives[c].image_history[i][0] = '\0';
         }
     }
 }
@@ -5217,7 +5340,7 @@ save_other_removable_devices(void)
             ini_section_set_string(cat, temp, hdd_lpt_bridge_get_internal_name(rdisk_drives[c].lpt_bridge));
 
         sprintf(temp, "rdisk_%02i_image_path", c + 1);
-        if ((rdisk_drives[c].bus_type == 0) || (strlen(rdisk_drives[c].image_path) == 0))
+        if ((rdisk_drives[c].bus_type == 0) || (strlen(rdisk_drives[c].image_path) == 0) || rdisk_drives[c].folder_image)
             ini_section_delete_var(cat, temp);
         else
             save_image_file(cat, temp, rdisk_drives[c].image_path);
@@ -5266,7 +5389,7 @@ save_other_removable_devices(void)
         }
 
         sprintf(temp, "mo_%02i_image_path", c + 1);
-        if ((mo_drives[c].bus_type == 0) || (strlen(mo_drives[c].image_path) == 0))
+        if ((mo_drives[c].bus_type == 0) || (strlen(mo_drives[c].image_path) == 0) || mo_drives[c].folder_image)
             ini_section_delete_var(cat, temp);
         else
             save_image_file(cat, temp, mo_drives[c].image_path);
@@ -5344,6 +5467,47 @@ save_other_removable_devices(void)
                 ini_section_delete_var(cat, temp);
             else
                 save_image_file(cat, temp, tape_drives[c].image_history[i]);
+        }
+    }
+
+    for (c = 0; c < MD_NUM; c++) {
+        sprintf(temp, "md_%02i_parameters", c + 1);
+        if (md_drives[c].bus_type == MD_BUS_DISABLED)
+            ini_section_delete_var(cat, temp);
+        else {
+            sprintf(tmp2, "%u, %s", md_drives[c].type, hdd_bus_to_string(HDD_BUS_SCSI, 1));
+            ini_section_set_string(cat, temp, tmp2);
+        }
+
+        sprintf(temp, "md_%02i_scsi_location", c + 1);
+        if (md_drives[c].bus_type != MD_BUS_SCSI)
+            ini_section_delete_var(cat, temp);
+        else {
+            sprintf(tmp2, "%01u:%02u", md_drives[c].scsi_device_id >> 4, md_drives[c].scsi_device_id & 15);
+            ini_section_set_string(cat, temp, tmp2);
+        }
+
+        sprintf(temp, "md_%02i_image_path", c + 1);
+        if ((md_drives[c].bus_type == MD_BUS_DISABLED) || (strlen(md_drives[c].image_path) == 0))
+            ini_section_delete_var(cat, temp);
+        else
+            save_image_file(cat, temp, md_drives[c].image_path);
+
+        for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+            sprintf(temp, "md_%02i_image_history_%02i", c + 1, i + 1);
+            if ((md_drives[c].image_history[i] == 0) || strlen(md_drives[c].image_history[i]) == 0)
+                ini_section_delete_var(cat, temp);
+            else
+                save_image_file(cat, temp, md_drives[c].image_history[i]);
+        }
+    }
+
+    /* Beige: the MO drive type numbers are upstream PR 9005's (load_other_removable_devices()). */
+    ini_section_delete_var(cat, "mo_types");
+    for (c = 0; c < MO_NUM; c++) {
+        if (mo_drives[c].bus_type != MO_BUS_DISABLED) {
+            ini_section_set_int(cat, "mo_types", 2);
+            break;
         }
     }
 

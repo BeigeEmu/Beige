@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <map>
 
+#include <QLocale>
 #include <QDebug>
 
 #include <QApplication>
@@ -154,13 +155,11 @@ extern "C" {
 #include <beige/hdd.h>
 #include <beige/ui.h>
 
-#ifdef __HAIKU__
-/* Haiku's <termios.h>, pulled in by <sys/ioctl.h>, defines CR0 as a
-   delay constant, which clashes with the CR0 member in cpu.h. */
-#    undef CR0
-#endif
-#include "../cpu/cpu.h"
 #include <beige/plat.h>
+
+extern "C" {
+extern void x86_sub_cycles(int cycs);
+}
 
 volatile int cpu_thread_run  = 1;
 int          mouse_capture   = 0;
@@ -865,7 +864,7 @@ plat_power_off(void)
 
     /* Deduct a sufficiently large number of cycles that no instructions will
        run before the main thread is terminated */
-    cycles -= 99999999;
+    x86_sub_cycles(99999999);
 
     cpu_thread_run = 0;
     QTimer::singleShot(0, (const QWidget *) main_window, &QMainWindow::close);
@@ -884,6 +883,15 @@ plat_language_code_r(int id, char *outbuf, int len)
 {
     qstrncpy(outbuf, Preferences::languageIdToCode(id).toUtf8().constData(), len);
     return;
+}
+
+void
+plat_ui_language(char *outbuf, int len)
+{
+    QString code = Preferences::languageIdToCode(lang_id);
+    if (code == "system")
+        code = QLocale::system().uiLanguages().value(0, QLocale::system().name());
+    qstrncpy(outbuf, code.toUtf8().constData(), len);
 }
 
 #ifndef Q_OS_WINDOWS

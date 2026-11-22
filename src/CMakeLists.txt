@@ -163,6 +163,7 @@ target_link_libraries(Beige
     cdrom
     rdisk
     mo
+    md
     hdd
     net
     print
