@@ -145,6 +145,14 @@ if(BUILD_TESTING)
     target_link_libraries(nv4_3d_ropfill_tests PRIVATE m)
     add_test(NAME NV4.RopFill3D COMMAND nv4_3d_ropfill_tests)
 
+    add_executable(nv10_tex_tests nv10_tex_test.c)
+    target_include_directories(nv10_tex_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_link_libraries(nv10_tex_tests PRIVATE m)
+    add_test(NAME NV10.Textures COMMAND nv10_tex_tests)
+
     # The GPU lane against the CPU (skips itself without a Vulkan device)
     get_filename_component(NV4_TEST_CC_DIR ${CMAKE_C_COMPILER} DIRECTORY)
     find_path(NV4_TEST_VK_INCLUDE_DIR vulkan/vulkan.h HINTS ${NV4_TEST_CC_DIR}/../include NO_DEFAULT_PATH)

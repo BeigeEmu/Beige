@@ -419,6 +419,7 @@ typedef struct nv4_d3d_vtx_s {
     uint32_t color;    /* A8R8G8B8 */
     uint32_t specular; /* fog 31:24, R8G8B8 */
     float    tu[2], tv[2];
+    float    tr[2];    /* NV10: a cube map's third coordinate */
 } nv4_d3d_vtx_t;
 
 typedef struct nv4_d3d_s {
@@ -447,7 +448,7 @@ struct nv4_3d_batch_s;
 typedef struct nv10_cvtx_s {
     float c[4];
     float col0[4], col1[4];
-    float tex[2][2];
+    float tex[2][3]; /* s, t, r (r: cube maps) */
     int   pass;
     int   has_win;     /* win[] holds the engine's exact window position */
     float win[4];      /* x, y, z after the divide and viewport, 1/w */
@@ -585,6 +586,7 @@ typedef struct nv4_s {
     uint32_t straps_ovr;    /* as overwritten by software (bit 11 set; NV10 bit 31) */
     uint32_t pfb_nv10[0x400 >> 2]; /* NV10 PFB 100000h-1003ffh: CFG, timings, tiles */
     uint32_t nv10_tile_log;        /* tile register writes still logged (debug_cmd "dev tiles") */
+    uint32_t nv10_bad_rt;          /* the last Celsius RT_FORMAT logged as not drawn */
     uint32_t pcrtc_nv10[0x40];     /* NV10 PCRTC 600800h-6008ffh the TNT has not (CURSOR_CONFIG 810h) */
 
     /* PCRTC */
