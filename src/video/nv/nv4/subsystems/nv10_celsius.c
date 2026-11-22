@@ -702,6 +702,23 @@ to_window(const nv10_cel_t *c, const nv10_cvtx_t *v, nv4_d3d_vtx_t *o)
         if (zr > 1.5f)
             o->sz /= (((CR(0x208) & 0xf) >= 1) && ((CR(0x208) & 0xf) <= 3)) ? 65535.0f : 16777215.0f;
     }
+    if (CR(0x290) & 0x10000) {
+        /* W-buffering (290h bit 16, what 21.83 sets for D3DZB_USEW): the
+           depth is w in depth-buffer units, 0 to 65535 or 2^24 - 1.
+           Transformed, the driver scales the whole projection so clip w
+           is that (w row 65535/far for Z16, 16777215/far for Z24).
+           Passed through, the vertex's 1/w is the application's and the
+           driver sets 44Ch (1.0 otherwise) to far/65535 or far/16777215:
+           1/w times it is the reciprocal in buffer units. The rasterizer
+           takes 1/q per pixel as the depth (zfloat 2), so 1/w is scaled
+           here to make that 0-1; a uniform scale of q leaves the
+           perspective-correct attributes alone. */
+        float dmax = (((CR(0x208) & 0xf) >= 1) && ((CR(0x208) & 0xf) <= 3)) ? 65535.0f : 16777215.0f;
+
+        if (v->pass)
+            o->rhw *= CF(0x44c);
+        o->rhw *= dmax;
+    }
     o->color    = pack(v->col0);
     o->specular = pack(v->col1);
     o->tu[0]    = v->tex[0][0];

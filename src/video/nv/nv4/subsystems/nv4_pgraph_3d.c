@@ -802,6 +802,8 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
     s->zen    = CR(0x30c) && s->z_on;
     s->zfunc  = nv10_cmp(CR(0x354));
     s->zwrite = CR(0x35c) && s->z_on;
+    /* W-buffering: method 290h bit 16 (21.83 sets it for D3DZB_USEW) */
+    s->zfloat = (CR(0x290) & 0x10000) ? 2 : 0;
     s->dither = !!CR(0x310);
     s->wr_b   = !!(CR(0x358) & 0x00000001);
     s->wr_g   = !!(CR(0x358) & 0x00000100);
@@ -2090,7 +2092,14 @@ nv4_3d_span(nv4_t *nv4, const nv4_3d_state_t *states, const nv4_3d_tri_t *tris, 
             at[AT_Q] = 1e-6f;
 
         /* depth */
-        if (s->zfloat) {
+        if (s->zfloat == 2) {
+            /* NV10 W-buffer: the depth is w, 1/q; the vertices' 1/w was
+               scaled so that w runs 0 to 1 over the buffer's range */
+            float w = 1.0f / at[AT_Q];
+
+            w     = (w < 0.0f) ? 0.0f : ((w > 1.0f) ? 1.0f : w);
+            depth = (uint32_t) (w * ((s->bpp == 2) ? 65535.0f : 16777215.0f));
+        } else if (s->zfloat) {
             float w = 1.0f - at[AT_Q];
 
             w     = (w < 0.0f) ? 0.0f : ((w > 1.0f) ? 1.0f : w);

@@ -1167,7 +1167,7 @@ shade(int x, int y)
 
     /* depth (none of it without V_Z: no depth buffer, test or stencil) */
     if (V_Z != 0) {
-        precise float w = (S.zfloat != 0) ? (1.0 - at[AT_Q]) : at[AT_Z];
+        precise float w = (S.zfloat == 2) ? fdiv_cr(1.0, at[AT_Q]) : ((S.zfloat != 0) ? (1.0 - at[AT_Q]) : at[AT_Z]);
         precise float sc;
 
         w     = (w < 0.0) ? 0.0 : ((w > 1.0) ? 1.0 : w);
