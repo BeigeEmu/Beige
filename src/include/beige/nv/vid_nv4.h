@@ -450,6 +450,8 @@ typedef struct nv10_cvtx_s {
     float col0[4], col1[4];
     float tex[2][3]; /* s, t, r (r: cube maps) */
     int   pass;
+    int   has_win;     /* win[] holds the engine's exact window position */
+    float win[4];      /* x, y, z after the divide and viewport, 1/w */
 } nv10_cvtx_t;
 
 /* the current ("immediate") attributes: position, colours, two texture
@@ -457,6 +459,28 @@ typedef struct nv10_cvtx_s {
 typedef struct nv10_attr_s {
     float pos[4], col0[4], col1[4], tex[2][4], nrm[3], fog, wgt;
 } nv10_attr_t;
+
+/* the transform engine's state as the chip holds it (nv10_xf.c): the
+   vec4 file, the lighting vec3 file and scalars (lighting floats), the
+   two mode words; rebuilt from the methods when one changes */
+typedef struct nv10_xf_s {
+    uint32_t xfrm[0x3c][4];
+    uint32_t lv[0x30][3];
+    uint32_t sa[4], sb[20], sc[12], sd[12];
+    uint32_t misc_a, misc_b;
+    int      built;
+} nv10_xf_t;
+
+/* one vertex out of it: the window position as fp32 bits (x, y, z,
+   1/w), clip space for the clipper, 8-bit colours, texture coordinates
+   (s/q, t/q, r/q), the fog distance and polynomial */
+typedef struct nv10_xf_out_s {
+    uint32_t pos[4];
+    float    clip[4];
+    uint8_t  col0[4], col1[4];
+    float    tex[2][3];
+    float    fog, fogd;
+} nv10_xf_out_t;
 
 typedef struct nv10_cel_s {
     uint32_t    r[NV10_CEL_REGS];
@@ -468,6 +492,7 @@ typedef struct nv10_cel_s {
     nv10_cvtx_t hist[4];   /* the last vertices, by index mod 4 */
     nv10_attr_t cur;
     int         state;     /* its draw state in the batch, -1: none */
+    nv10_xf_t   xf;
 } nv10_cel_t;
 
 /* ------------------------------------------------------------------ */
@@ -732,6 +757,8 @@ extern uint32_t nv4_straps(const nv4_t *nv4);
 extern uint32_t nv4_straps_cur(const nv4_t *nv4);
 extern int      nv10_celsius_method(nv4_t *nv4, int chid, uint32_t mthd, uint32_t data);
 extern void     nv10_celsius_reset(nv4_t *nv4);
+extern void     nv10_xf_build(nv10_cel_t *c);
+extern void     nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o);
 extern void     nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0,
                                     const nv4_d3d_vtx_t *v1, const nv4_d3d_vtx_t *v2);
 

@@ -457,6 +457,21 @@ fog_factor(const nv10_cel_t *c, float d)
     }
 }
 
+/* The chip's own arithmetic (nv10_xf.c) unless BEIGE_NV10_FLOAT_TL=1
+   asks for the plain float engine below */
+static int
+nv10_exact_tl(void)
+{
+    static int exact = -1;
+
+    if (exact < 0) {
+        const char *e = getenv("BEIGE_NV10_FLOAT_TL");
+
+        exact = !(e && atoi(e));
+    }
+    return exact;
+}
+
 /* One vertex through the engine */
 static void
 process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
@@ -484,6 +499,30 @@ process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
             }
         }
         o->col1[3] = (CR(0xd3c) & 0xf0) ? a->fog : a->col1[3];
+        return;
+    }
+
+    if (nv10_exact_tl()) {
+        nv10_xf_out_t xo;
+
+        if (!c->xf.built)
+            nv10_xf_build((nv10_cel_t *) c);
+        nv10_xf_vertex(&c->xf, a, &xo);
+        memcpy(o->c, xo.clip, sizeof(o->c));
+        o->has_win = 1;
+        for (int i = 0; i < 4; i++) {
+            memcpy(&o->win[i], &xo.pos[i], 4);
+            o->col0[i] = xo.col0[i] / 255.0f;
+            o->col1[i] = xo.col1[i] / 255.0f;
+        }
+        for (int u = 0; u < 2; u++) {
+            o->tex[u][0] = xo.tex[u][0];
+            o->tex[u][1] = xo.tex[u][1];
+        }
+        if (CR(0x2a4))
+            o->col1[3] = fog_factor(c, xo.fogd);
+        else
+            o->col1[3] = (CR(0xd3c) & 0xf0) ? a->fog : a->col1[3];
         return;
     }
 
@@ -577,7 +616,8 @@ lerp_v(const nv10_cvtx_t *a, const nv10_cvtx_t *b, float t, nv10_cvtx_t *o)
     for (int u = 0; u < 2; u++)
         for (int i = 0; i < 3; i++)
             o->tex[u][i] = a->tex[u][i] + (b->tex[u][i] - a->tex[u][i]) * t;
-    o->pass = 0;
+    o->pass    = 0;
+    o->has_win = 0;
 }
 
 static uint32_t
@@ -599,17 +639,26 @@ to_window(const nv10_cel_t *c, const nv10_cvtx_t *v, nv4_d3d_vtx_t *o)
         o->sz  = v->c[2];
         o->rhw = v->c[3];
     } else {
-        float iw = 1.0f / v->c[3];
         float zr = CF(0x398);
 
-        o->sx = v->c[0] * iw + CF(0x6e8) + 2047.5f;
-        o->sy = v->c[1] * iw + CF(0x6ec) + 2047.5f;
-        o->sz = v->c[2] * iw + CF(0x6f0);
+        if (v->has_win) {
+            /* the engine's own result: VIEWPORT_TRANSLATE is in it */
+            o->sx  = v->win[0] + 2047.5f;
+            o->sy  = v->win[1] + 2047.5f;
+            o->sz  = v->win[2];
+            o->rhw = v->win[3];
+        } else {
+            float iw = 1.0f / v->c[3];
+
+            o->sx  = v->c[0] * iw + CF(0x6e8) + 2047.5f;
+            o->sy  = v->c[1] * iw + CF(0x6ec) + 2047.5f;
+            o->sz  = v->c[2] * iw + CF(0x6f0);
+            o->rhw = iw;
+        }
         /* Mesa's depth range is in the depth buffer's units, Direct3D's
            0 to 1 */
         if (zr > 1.5f)
             o->sz /= ((CR(0x208) & 0x30) == 0x10) ? 65535.0f : 16777215.0f;
-        o->rhw = iw;
     }
     o->color    = pack(v->col0);
     o->specular = pack(v->col1);
@@ -669,6 +718,104 @@ triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_c
     }
 }
 
+/* Points and lines, drawn as screen-aligned quads (POINT_SIZE 3ECh and
+   LINE_WIDTH 380h in eighths of a pixel, as Mesa's driver writes them;
+   smoothing and stipples are not done). Their quads are never culled:
+   each triangle is turned to face the viewer. */
+static void
+cel_tri_nocull(nv4_t *nv4, int chid, nv10_cel_t *c, int cull, nv4_d3d_vtx_t *p, nv4_d3d_vtx_t *q, nv4_d3d_vtx_t *r)
+{
+    float area = (q->sx - p->sx) * (r->sy - p->sy) - (r->sx - p->sx) * (q->sy - p->sy);
+
+    if (((cull == 2) && (area > 0.0f)) || ((cull == 3) && (area < 0.0f)))
+        nv4_3d_cel_triangle(nv4, chid, c, p, r, q);
+    else
+        nv4_3d_cel_triangle(nv4, chid, c, p, q, r);
+}
+
+static int
+cel_cull(const nv10_cel_t *c)
+{
+    int front_cw = CR(0x3a0) != 0x901;
+
+    if (!CR(0x308))
+        return 0;
+    if (CR(0x39c) == 0x405)
+        return front_cw ? 3 : 2;
+    if (CR(0x39c) == 0x404)
+        return front_cw ? 2 : 3;
+    return 0;
+}
+
+/* a point or line end behind the eye is dropped (no clipping) */
+static int
+cel_visible(const nv10_cel_t *c, const nv10_cvtx_t *v)
+{
+    return v->pass || ((v->c[3] > 1e-6f) && (plane_dist(c, v, 1) >= 0.0f));
+}
+
+static void
+point_line(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_cvtx_t *b)
+{
+    nv4_d3d_vtx_t wa, wb, q[4];
+    float         hw, ox[4], oy[4];
+
+    if (!cel_visible(c, a) || (b && !cel_visible(c, b)))
+        return;
+    to_window(c, a, &wa);
+    if (!b) {
+        hw = (CR(0x3ec) & 0x1ff) / 16.0f;
+        if (hw < 0.5f)
+            hw = 0.5f;
+        for (int i = 0; i < 4; i++)
+            q[i] = wa;
+        ox[0] = -hw;
+        oy[0] = -hw;
+        ox[1] = hw;
+        oy[1] = -hw;
+        ox[2] = hw;
+        oy[2] = hw;
+        ox[3] = -hw;
+        oy[3] = hw;
+    } else {
+        float dx, dy, len, nx, ny;
+
+        to_window(c, b, &wb);
+        hw = (CR(0x380) & 0x1ff) / 16.0f;
+        if (hw < 0.5f)
+            hw = 0.5f;
+        dx  = wb.sx - wa.sx;
+        dy  = wb.sy - wa.sy;
+        len = sqrtf(dx * dx + dy * dy);
+        if (len < 1e-6f)
+            return;
+        nx    = -dy / len * hw;
+        ny    = dx / len * hw;
+        q[0]  = wa;
+        q[1]  = wb;
+        q[2]  = wb;
+        q[3]  = wa;
+        ox[0] = nx;
+        oy[0] = ny;
+        ox[1] = nx;
+        oy[1] = ny;
+        ox[2] = -nx;
+        oy[2] = -ny;
+        ox[3] = -nx;
+        oy[3] = -ny;
+    }
+    for (int i = 0; i < 4; i++) {
+        q[i].sx += ox[i];
+        q[i].sy += oy[i];
+    }
+    {
+        int cull = cel_cull(c);
+
+        cel_tri_nocull(nv4, chid, c, cull, &q[0], &q[1], &q[2]);
+        cel_tri_nocull(nv4, chid, c, cull, &q[0], &q[2], &q[3]);
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* Primitive assembly.                                                 */
 /* ------------------------------------------------------------------ */
@@ -713,10 +860,19 @@ emit_vertex(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_attr_t *attr)
                 triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &v, &c->hist[(n - 1) & 3]);
             }
             break;
-        case PRIM_NONE:
+        case PRIM_POINTS:
+            point_line(nv4, chid, c, &v, NULL);
+            break;
+        case PRIM_LINES:
+            if (n & 1)
+                point_line(nv4, chid, c, &c->hist[(n - 1) & 3], &v);
+            break;
+        case PRIM_LINE_STRIP:
+        case PRIM_LINE_LOOP:
+            if (n >= 1)
+                point_line(nv4, chid, c, &c->hist[(n - 1) & 3], &v);
             break;
         default:
-            nv4_gap(nv4, 0x56, 0x13fc, "points and lines");
             break;
     }
 }
@@ -878,8 +1034,11 @@ immediate(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t mthd, uint32_t data)
 }
 
 static void
-begin_end(nv10_cel_t *c, uint32_t data)
+begin_end(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t data)
 {
+    /* the end of a line loop: its closing segment */
+    if ((c->prim == PRIM_LINE_LOOP) && (c->nv >= 2))
+        point_line(nv4, chid, c, &c->hist[(c->nv - 1) & 3], &c->first);
     c->prim = (data <= PRIM_POLYGON) ? (int) data : PRIM_NONE;
     c->nv   = 0;
     c->nw   = 0;
@@ -898,12 +1057,14 @@ nv10_celsius_method(nv4_t *nv4, int chid, uint32_t mthd, uint32_t data)
 
     /* the state a draw state is made from: methods from 180h up to the
        vertex methods, and the vertex formats */
-    if (((mthd >= 0x180) && (mthd < 0xc00)) || ((mthd >= 0xd00) && (mthd < 0xd40)))
-        c->state = -1;
+    if (((mthd >= 0x180) && (mthd < 0xc00)) || ((mthd >= 0xd00) && (mthd < 0xd40))) {
+        c->state    = -1;
+        c->xf.built = 0;
+    }
 
     /* the four begin/end words in front of the data windows */
     if ((mthd == 0xdfc) || (mthd == 0x10fc) || (mthd == 0x13fc) || (mthd == 0x17fc)) {
-        begin_end(c, data);
+        begin_end(nv4, chid, c, data);
         return NV4_GR_OK;
     }
     if ((mthd >= 0x1800) && (mthd < 0x2000)) {
@@ -956,5 +1117,12 @@ nv10_celsius_reset(nv4_t *nv4)
         c->r[0x284 >> 2] = 0x10000000;
         c->r[0x358 >> 2] = 0x01010101;
         c->r[0x3e8 >> 2] = 1;
+        /* the engine's power-on constants nouveau's context init loads:
+           eye position w 1.0, fog plane (0, 0, 1, 0), every light's
+           local range 1e30 */
+        c->r[0x724 >> 2] = 0x3f800000;
+        c->r[0x694 >> 2] = 0x3f800000;
+        for (int l = 0; l < 8; l++)
+            c->r[(0x824 + l * 0x80) >> 2] = 0x7149f2ca;
     }
 }

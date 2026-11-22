@@ -14,7 +14,9 @@ rig = os.path.abspath(sys.argv[1])
 out = os.path.abspath(sys.argv[2])
 steps = sys.argv[3:] or ["40000", "40000"]  # a number runs that many ms; key:0x1c presses a key
 os.makedirs(out, exist_ok=True)
-port = 47000 + (sum(map(ord, os.path.basename(rig))) % 1000)
+# Beige: a port the OS says is free, not one from the rig's name: rigs whose names
+# sum alike (or are alike) got the same port, and one run reached another's emulator
+port = (lambda s: (s.bind(("127.0.0.1", 0)), s.getsockname()[1], s.close())[1])(__import__("socket").socket())
 env = dict(os.environ, BEIGE_JIT_INTERP_STATS="1",
            BEIGE_DEBUG_CMD=os.path.join(rig, "debug_cmd.txt"),
            BEIGE_PROFILE=os.path.join(out, "profile.txt"))
