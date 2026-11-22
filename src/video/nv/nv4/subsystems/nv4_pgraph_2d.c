@@ -1336,6 +1336,7 @@ nv4_blit(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t size)
 #define IMG_MONO1 3 /* GDI: 1 bits in color 1, 0 bits transparent */
 #define IMG_MONO2 4 /* GDI: both colors */
 #define IMG_IIFC  5 /* palette indexes */
+#define IMG_TFC   6 /* NV10 texture from CPU: raw texels in the surface's format */
 
 static void
 nv4_img_start(nv4_gr_chan_t *ch, int kind, uint32_t point)
@@ -1390,6 +1391,8 @@ nv4_img_pixel(nv4_draw_t *d, nv4_gr_chan_t *ch, nv4_px_t sp, int draw)
                 nv4_put(d, px, py, sp, s);
         return;
     }
+    if ((ch->img_kind == IMG_TFC) && ((x < ch->tfc_cx) || (y < ch->tfc_cy)))
+        return;
     if ((x < ch->out_w) && (y < ch->out_h))
         nv4_put_color(d, ch->img_x + x, ch->img_y + y, sp);
 }
@@ -1476,6 +1479,48 @@ nv4_img_color_data(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t data, int oclip)
             break;
         default:
             nv4_img_pixel(&d, ch, nv4_color(data, cfmt), ok);
+            break;
+    }
+}
+
+/* A data word of the NV10's texture from CPU: texels already in the
+   destination surface's format, 4, 2 or 1 a word by its depth. 21.83's
+   OpenGL ICD loads every texture level this way, into a swizzled surface
+   (Y8 or A8R8G8B8 in Quake III) and the smallest mips through a pitch
+   surface. Inferred from the ICD's pushes: a 64x64 level into a Y8
+   surface is 1024 words, into an A8R8G8B8 one 4096. */
+static nv4_px_t
+nv4_tfc_texel(uint32_t raw, int sfmt)
+{
+    nv4_px_t p;
+
+    p.raw  = raw;
+    p.argb = nv4_unpack(raw, sfmt);
+    return p;
+}
+
+static void
+nv4_img_tfc_data(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t data)
+{
+    nv4_draw_t d;
+    int        ok;
+    int        bpp;
+
+    if (nv4_img_done(ch))
+        return;
+    ok  = nv4_draw_begin(nv4, &d, 0, 0);
+    bpp = ok ? d.dst.bpp : 4;
+    switch (bpp) {
+        case 1:
+            for (int i = 0; i < 4 && !nv4_img_done(ch); i++)
+                nv4_img_pixel(&d, ch, nv4_tfc_texel((data >> (i * 8)) & 0xff, d.dst.fmt), ok);
+            break;
+        case 2:
+            for (int i = 0; i < 2 && !nv4_img_done(ch); i++)
+                nv4_img_pixel(&d, ch, nv4_tfc_texel((data >> (i * 16)) & 0xffff, d.dst.fmt), ok);
+            break;
+        default:
+            nv4_img_pixel(&d, ch, nv4_tfc_texel(data, ok ? d.dst.fmt : 0xd), ok);
             break;
     }
 }
@@ -2421,6 +2466,53 @@ nv4_class_ifc(nv4_t *nv4, nv4_gr_chan_t *ch, int cls, uint32_t mthd, uint32_t da
     }
 }
 
+/* NV10 texture from CPU: 0x7b (envytools' hwtest: surface context 184h,
+   a swizzled or pitch surface; format 300h; point 304h; size 308h;
+   clip 30Ch (x, width) and 310h (y, height); data from 400h) */
+static int
+nv4_class_tfc(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t mthd, uint32_t data)
+{
+    if ((mthd >= 0x400) && (mthd < 0x2000)) {
+        if (ch->img_kind == IMG_TFC)
+            nv4_img_tfc_data(nv4, ch, data);
+        return NV4_GR_OK;
+    }
+    switch (mthd) {
+        case 0x184:
+            return nv4_ctx_method(nv4, 25, data);
+        case 0x2fc:
+            return NV4_GR_OK;
+        case 0x300:
+            /* the texels' format: the surface's own decides */
+            return NV4_GR_OK;
+        case 0x304:
+            /* a straight copy: the class has no operation, chroma or
+               user clip */
+            nv4_pgraph_set_grobj(nv4, 0, 15, 3, 3);
+            nv4_pgraph_set_grobj(nv4, 0, 12, 2, 0);
+            nv4_img_start(ch, IMG_TFC, data);
+            return NV4_GR_OK;
+        case 0x308:
+            ch->in_w = data & 0xffff;
+            ch->in_h = data >> 16;
+            ch->pos  = 0;
+            return NV4_GR_OK;
+        case 0x30c:
+            ch->tfc_cx = data & 0xffff;
+            ch->out_w  = (data & 0xffff) + (data >> 16);
+            return NV4_GR_OK;
+        case 0x310:
+            ch->tfc_cy = data & 0xffff;
+            ch->out_h  = (data & 0xffff) + (data >> 16);
+            return NV4_GR_OK;
+        case 0x10c:
+        case 0x200:
+            return NV4_GR_MISSING;
+        default:
+            return NV4_GR_ILLEGAL;
+    }
+}
+
 /* Stretched image from CPU: 0x76, 0x36 */
 static int
 nv4_class_sifc(nv4_t *nv4, nv4_gr_chan_t *ch, int cls, uint32_t mthd, uint32_t data)
@@ -3124,6 +3216,10 @@ nv4_pgraph_2d_method(nv4_t *nv4, nv4_gr_chan_t *ch, int cls, uint32_t mthd, uint
         case 0x37:
         case 0x77:
             return nv4_class_sifm(nv4, ch, cls, mthd, data);
+        case 0x7b:
+            if (nv4->chip < NV4_CHIP_NV10)
+                break;
+            return nv4_class_tfc(nv4, ch, mthd, data);
         default:
             break;
     }

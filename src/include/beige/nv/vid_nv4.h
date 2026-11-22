@@ -381,6 +381,7 @@ typedef struct nv4_gr_chan_s {
     int32_t  img_fx, img_fy;   /* SIFC: 12.4 output origin */
     uint32_t in_w, in_h;
     uint32_t out_w, out_h;
+    uint32_t tfc_cx, tfc_cy;   /* TFC: the clip's left and top (its right and bottom in out_w, out_h) */
     uint32_t pos;              /* pixels received */
     uint32_t sifc_size;        /* SIFC input size, latched until the point */
     int      img_kind;         /* which GDI block or class is streaming */
