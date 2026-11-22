@@ -183,7 +183,8 @@ cyberpro_update_cursor(cyberpro_t *cp)
     int     size = big ? 64 : 32;
     int     xoff = cp->ext[0x52] & (big ? 0x3f : 0x1f);
     int     yoff = cp->ext[0x55] & (big ? 0x3f : 0x1f);
-    int     bpl  = size >> 2;
+    int     bpl  = 16; /* 64 pixels a row in both sizes: IGSMINI's 32x32 arrow came out on
+                          every other line with 8 */
 
     svga->hwcursor.ena       = (cp->ext[0x56] & 0x01) && !(cp->ext[0x51] & 0x80) && !(cp->ext[0x54] & 0x80);
     svga->hwcursor.x         = cp->ext[0x50] | ((cp->ext[0x51] & 0x07) << 8);
@@ -203,7 +204,7 @@ cyberpro_hwcursor_draw(svga_t *svga, int displine)
 {
     const cyberpro_t *cp   = (cyberpro_t *) svga->priv;
     int               size = svga->hwcursor_latch.cur_xsize;
-    int               bpl  = size >> 2;
+    int               bpl  = 16;
     uint32_t          addr = svga->hwcursor_latch.addr;
     uint32_t          c0   = cyberpro_cur_colour(cp, 0);
     uint32_t          c1   = cyberpro_cur_colour(cp, 1);
