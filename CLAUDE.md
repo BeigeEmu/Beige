@@ -1285,6 +1285,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`codegen_fpu_call_handler()`, x86-64 only) and the block goes on; an unmasked exception (ES set after the call)
   ends the block past the instruction. Test: `Test-Programs\p2e-x87\p2e-x87.img` (counters at 7000h, dynarec
   0 and 1 must agree, 702Ch must stay 0).
+  Phases 1c-1e and 3b (2026-11-22, `F:\Claude\Beige\Reports\Dynarec Phase 1c-1e 3b 2026-11-22.md`):
+  `codegen_link_patch()` returns at once when the slot already holds the same record (jitstats "link patches");
+  `codegen_check_flush()` exchanges only dirty words that are nonzero (a plain load first); PREFETCH (0F 0D),
+  FEMMS (0F 0E) and the hint NOPs 0F 19-1F compiled on every backend's tables, but only where the running
+  processor's own 0F table has the op (`codegen_0f_op_valid()`: the recompiler's tables are the same for every
+  CPU, and FEMMS was compiled on a P55C's arm64 path; `BEIGE_HINT_JIT=0` hands them over); a memory uop through
+  a flat DS/ES/SS adds no segment base on x86-64 (`codegen_mem_seg()` gives IREG_INVALID under the same
+  condition CHECK_SEG_LIMITS skips the limits on; the `uop_gen_mem_*` builders and the backend's
+  `codegen_mem_addr_reg/imm()` take a missing base; `BEIGE_FLAT_BASE_JIT=0`). Test:
+  `Test-Programs\p1e-hint\p1e-hint.img` (rigs `Work-Rigs\p1e-hint`: P55C, P III, K6, K6-2 on the AX59Pro).
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with

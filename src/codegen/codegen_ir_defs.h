@@ -589,6 +589,13 @@ extern int  codegen_div_jit;
   (BEIGE_RCX_JIT=0, BEIGE_CMOV_JIT=0; only x86-64 compiles them)*/
 extern int  codegen_rcx_jit;
 extern int  codegen_cmov_jit;
+/*Beige (Phase 1e): 0 keeps PREFETCH (0F 0D), FEMMS (0F 0E) and the hint NOPs
+  (0F 19-1F) interpreted (BEIGE_HINT_JIT=0)*/
+extern int  codegen_hint_jit;
+/*Beige (Phase 1e): whether the running processor's own 0F table has the op
+  (not ILLEGAL), and the hint switch is on. The recompiler's 0F tables are
+  the same for every processor, so an op only some have checks this.*/
+extern int  codegen_0f_op_valid(uint8_t opcode, uint32_t op_32);
 extern void codegen_exit_stamp(ir_data_t *ir, int held);
 extern void codegen_record_exit(int pos, int held);
 extern void codegen_record_route(int pos, void *p);
@@ -633,6 +640,35 @@ uop_type_can_fault(uint32_t uop_type)
         default:
             return 0;
     }
+}
+
+/*Beige (Phase 3b): the segment base a memory uop adds, or IREG_INVALID for
+  none: DS, ES or SS while the block is keyed with that segment flat (base 0,
+  limits 0..4G) and nothing in it has reloaded the segment yet -- the same
+  condition under which CHECK_SEG_LIMITS leaves the limit test out. A block
+  keyed flat only runs while the segment is flat, and every load of it clears
+  codegen_flat_* for the rest of the block. x86-64 only (its memory uops know
+  a missing base); BEIGE_FLAT_BASE_JIT=0 turns it off.*/
+extern int codegen_flat_base_jit;
+static inline int
+codegen_mem_seg(int seg_reg)
+{
+#if defined __amd64__ || defined _M_X64
+    if (codegen_flat_base_jit
+        && (((seg_reg == IREG_DS_base) && codegen_flat_ds && !(cpu_cur_status & CPU_STATUS_NOTFLATDS))
+            || ((seg_reg == IREG_SS_base) && codegen_flat_ss && !(cpu_cur_status & CPU_STATUS_NOTFLATSS))
+            || ((seg_reg == IREG_ES_base) && codegen_flat_es && !(cpu_cur_status & CPU_STATUS_NOTFLATES))))
+        return IREG_INVALID;
+#endif
+    return seg_reg;
+}
+
+static inline ir_reg_t
+codegen_reg_read_opt(int reg)
+{
+    if (reg == IREG_INVALID)
+        return invalid_ir_reg;
+    return codegen_reg_read(reg);
 }
 
 static inline uop_t *
@@ -828,7 +864,25 @@ uop_gen_reg_dst_src2_imm(uint32_t uop_type, ir_data_t *ir, int dest_reg, int src
 
     uop->type       = uop_type;
     uop->is_a16     = 0;    
-    uop->src_reg_a  = codegen_reg_read(src_reg_a);
+    uop->src_reg_a = codegen_reg_read(src_reg_a);
+    if (src_reg_b == IREG_eaa16) {
+        uop->src_reg_b  = codegen_reg_read(IREG_eaaddr);
+        uop->is_a16     = 1;
+    } else
+        uop->src_reg_b  = codegen_reg_read(src_reg_b);
+    uop->is_a16     = 0;    
+    uop->dest_reg_a = codegen_reg_write(dest_reg, ir->wr_pos - 1);
+    uop->imm_data   = imm;
+}
+
+static inline void
+uop_gen_mem_dst_src2_imm(uint32_t uop_type, ir_data_t *ir, int dest_reg, int src_reg_a, int src_reg_b, uint32_t imm)
+{
+    uop_t *uop = uop_alloc(ir, uop_type);
+
+    uop->type       = uop_type;
+    uop->is_a16     = 0;    
+    uop->src_reg_a = codegen_reg_read_opt(src_reg_a);
     if (src_reg_b == IREG_eaa16) {
         uop->src_reg_b  = codegen_reg_read(IREG_eaaddr);
         uop->is_a16     = 1;
@@ -857,7 +911,18 @@ uop_gen_reg_dst_src_imm(uint32_t uop_type, ir_data_t *ir, int dest_reg, int src_
     uop_t *uop = uop_alloc(ir, uop_type);
 
     uop->type       = uop_type;
-    uop->src_reg_a  = codegen_reg_read(src_reg);
+    uop->src_reg_a = codegen_reg_read(src_reg);
+    uop->dest_reg_a = codegen_reg_write(dest_reg, ir->wr_pos - 1);
+    uop->imm_data   = imm;
+}
+
+static inline void
+uop_gen_mem_dst_src_imm(uint32_t uop_type, ir_data_t *ir, int dest_reg, int src_reg, uint32_t imm)
+{
+    uop_t *uop = uop_alloc(ir, uop_type);
+
+    uop->type       = uop_type;
+    uop->src_reg_a = codegen_reg_read_opt(src_reg);
     uop->dest_reg_a = codegen_reg_write(dest_reg, ir->wr_pos - 1);
     uop->imm_data   = imm;
 }
@@ -885,6 +950,17 @@ uop_gen_reg_src2_imm(uint32_t uop_type, ir_data_t *ir, int src_reg_a, int src_re
     uop->imm_data  = imm;
 }
 
+static inline void
+uop_gen_mem_src2_imm(uint32_t uop_type, ir_data_t *ir, int src_reg_a, int src_reg_b, uint32_t imm)
+{
+    uop_t *uop = uop_alloc(ir, uop_type);
+
+    uop->type      = uop_type;
+    uop->src_reg_a = codegen_reg_read_opt(src_reg_a);
+    uop->src_reg_b = codegen_reg_read(src_reg_b);
+    uop->imm_data  = imm;
+}
+
 static inline int
 uop_gen_reg_src3(uint32_t uop_type, ir_data_t *ir, int src_reg_a, int src_reg_b, int src_reg_c)
 {
@@ -905,6 +981,20 @@ uop_gen_reg_src3_imm(uint32_t uop_type, ir_data_t *ir, int src_reg_a, int src_re
 
     uop->type      = uop_type;
     uop->src_reg_a = codegen_reg_read(src_reg_a);
+    uop->src_reg_b = codegen_reg_read(src_reg_b);
+    uop->src_reg_c = codegen_reg_read(src_reg_c);
+    uop->imm_data  = imm;
+
+    return ir->wr_pos - 1;
+}
+
+static inline int
+uop_gen_mem_src3_imm(uint32_t uop_type, ir_data_t *ir, int src_reg_a, int src_reg_b, int src_reg_c, uint32_t imm)
+{
+    uop_t *uop = uop_alloc(ir, uop_type);
+
+    uop->type      = uop_type;
+    uop->src_reg_a = codegen_reg_read_opt(src_reg_a);
     uop->src_reg_b = codegen_reg_read(src_reg_b);
     uop->src_reg_c = codegen_reg_read(src_reg_c);
     uop->imm_data  = imm;
@@ -1247,20 +1337,20 @@ extern void codegen_fpu_call_handler(ir_data_t *ir, uint32_t fetchdat, uint32_t 
 
 #define uop_LOAD_SEG(ir, p, src_reg)                                     uop_gen_reg_src_pointer(UOP_LOAD_SEG, ir, src_reg, p)
 
-#define uop_MEM_LOAD_ABS(ir, dst_reg, seg_reg, imm)                      uop_gen_reg_dst_src_imm(UOP_MEM_LOAD_ABS, ir, dst_reg, seg_reg, imm)
-#define uop_MEM_LOAD_REG(ir, dst_reg, seg_reg, addr_reg)                 uop_gen_reg_dst_src2_imm(UOP_MEM_LOAD_REG, ir, dst_reg, seg_reg, addr_reg, 0)
-#define uop_MEM_LOAD_REG_OFFSET(ir, dst_reg, seg_reg, addr_reg, offset)  uop_gen_reg_dst_src2_imm(UOP_MEM_LOAD_REG, ir, dst_reg, seg_reg, addr_reg, offset)
-#define uop_MEM_LOAD_REG_EA(ir, dst_reg, seg_reg, addr_reg)              uop_gen_reg_dst_src2_imm(UOP_MEM_LOAD_REG_EA, ir, dst_reg, seg_reg, addr_reg, 0)
-#define uop_MEM_LOAD_SINGLE(ir, dst_reg, seg_reg, addr_reg)              uop_gen_reg_dst_src2_imm(UOP_MEM_LOAD_SINGLE, ir, dst_reg, seg_reg, addr_reg, 0)
-#define uop_MEM_LOAD_DOUBLE(ir, dst_reg, seg_reg, addr_reg)              uop_gen_reg_dst_src2_imm(UOP_MEM_LOAD_DOUBLE, ir, dst_reg, seg_reg, addr_reg, 0)
-#define uop_MEM_STORE_ABS(ir, seg_reg, imm, src_reg)                     uop_gen_reg_src2_imm(UOP_MEM_STORE_ABS, ir, seg_reg, src_reg, imm)
-#define uop_MEM_STORE_REG(ir, seg_reg, addr_reg, src_reg)                uop_gen_reg_src3_imm(UOP_MEM_STORE_REG, ir, seg_reg, addr_reg, src_reg, 0)
-#define uop_MEM_STORE_REG_OFFSET(ir, seg_reg, addr_reg, offset, src_reg) uop_gen_reg_src3_imm(UOP_MEM_STORE_REG, ir, seg_reg, addr_reg, src_reg, offset)
-#define uop_MEM_STORE_IMM_8(ir, seg_reg, addr_reg, imm)                  uop_gen_reg_src2_imm(UOP_MEM_STORE_IMM_8, ir, seg_reg, addr_reg, imm)
-#define uop_MEM_STORE_IMM_16(ir, seg_reg, addr_reg, imm)                 uop_gen_reg_src2_imm(UOP_MEM_STORE_IMM_16, ir, seg_reg, addr_reg, imm)
-#define uop_MEM_STORE_IMM_32(ir, seg_reg, addr_reg, imm)                 uop_gen_reg_src2_imm(UOP_MEM_STORE_IMM_32, ir, seg_reg, addr_reg, imm)
-#define uop_MEM_STORE_SINGLE(ir, seg_reg, addr_reg, src_reg)             uop_gen_reg_src3_imm(UOP_MEM_STORE_SINGLE, ir, seg_reg, addr_reg, src_reg, 0)
-#define uop_MEM_STORE_DOUBLE(ir, seg_reg, addr_reg, src_reg)             uop_gen_reg_src3_imm(UOP_MEM_STORE_DOUBLE, ir, seg_reg, addr_reg, src_reg, 0)
+#define uop_MEM_LOAD_ABS(ir, dst_reg, seg_reg, imm)                      uop_gen_mem_dst_src_imm(UOP_MEM_LOAD_ABS, ir, dst_reg, codegen_mem_seg(seg_reg), imm)
+#define uop_MEM_LOAD_REG(ir, dst_reg, seg_reg, addr_reg)                 uop_gen_mem_dst_src2_imm(UOP_MEM_LOAD_REG, ir, dst_reg, codegen_mem_seg(seg_reg), addr_reg, 0)
+#define uop_MEM_LOAD_REG_OFFSET(ir, dst_reg, seg_reg, addr_reg, offset)  uop_gen_mem_dst_src2_imm(UOP_MEM_LOAD_REG, ir, dst_reg, codegen_mem_seg(seg_reg), addr_reg, offset)
+#define uop_MEM_LOAD_REG_EA(ir, dst_reg, seg_reg, addr_reg)              uop_gen_mem_dst_src2_imm(UOP_MEM_LOAD_REG_EA, ir, dst_reg, codegen_mem_seg(seg_reg), addr_reg, 0)
+#define uop_MEM_LOAD_SINGLE(ir, dst_reg, seg_reg, addr_reg)              uop_gen_mem_dst_src2_imm(UOP_MEM_LOAD_SINGLE, ir, dst_reg, codegen_mem_seg(seg_reg), addr_reg, 0)
+#define uop_MEM_LOAD_DOUBLE(ir, dst_reg, seg_reg, addr_reg)              uop_gen_mem_dst_src2_imm(UOP_MEM_LOAD_DOUBLE, ir, dst_reg, codegen_mem_seg(seg_reg), addr_reg, 0)
+#define uop_MEM_STORE_ABS(ir, seg_reg, imm, src_reg)                     uop_gen_mem_src2_imm(UOP_MEM_STORE_ABS, ir, codegen_mem_seg(seg_reg), src_reg, imm)
+#define uop_MEM_STORE_REG(ir, seg_reg, addr_reg, src_reg)                uop_gen_mem_src3_imm(UOP_MEM_STORE_REG, ir, codegen_mem_seg(seg_reg), addr_reg, src_reg, 0)
+#define uop_MEM_STORE_REG_OFFSET(ir, seg_reg, addr_reg, offset, src_reg) uop_gen_mem_src3_imm(UOP_MEM_STORE_REG, ir, codegen_mem_seg(seg_reg), addr_reg, src_reg, offset)
+#define uop_MEM_STORE_IMM_8(ir, seg_reg, addr_reg, imm)                  uop_gen_mem_src2_imm(UOP_MEM_STORE_IMM_8, ir, codegen_mem_seg(seg_reg), addr_reg, imm)
+#define uop_MEM_STORE_IMM_16(ir, seg_reg, addr_reg, imm)                 uop_gen_mem_src2_imm(UOP_MEM_STORE_IMM_16, ir, codegen_mem_seg(seg_reg), addr_reg, imm)
+#define uop_MEM_STORE_IMM_32(ir, seg_reg, addr_reg, imm)                 uop_gen_mem_src2_imm(UOP_MEM_STORE_IMM_32, ir, codegen_mem_seg(seg_reg), addr_reg, imm)
+#define uop_MEM_STORE_SINGLE(ir, seg_reg, addr_reg, src_reg)             uop_gen_mem_src3_imm(UOP_MEM_STORE_SINGLE, ir, codegen_mem_seg(seg_reg), addr_reg, src_reg, 0)
+#define uop_MEM_STORE_DOUBLE(ir, seg_reg, addr_reg, src_reg)             uop_gen_mem_src3_imm(UOP_MEM_STORE_DOUBLE, ir, codegen_mem_seg(seg_reg), addr_reg, src_reg, 0)
 
 #define uop_MOV(ir, dst_reg, src_reg)                                    uop_gen_reg_dst_src1(UOP_MOV, ir, dst_reg, src_reg)
 #define uop_MOV_IMM(ir, reg, imm)                                        uop_gen_reg_dst_imm(UOP_MOV_IMM, ir, reg, imm)

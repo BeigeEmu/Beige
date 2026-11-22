@@ -30,13 +30,11 @@
 #include "codegen_ops_shift.h"
 #include "codegen_ops_stack.h"
 
-#if defined __ARM_EABI__ || defined _ARM_ || defined _M_ARM || defined __aarch64__ || defined _M_ARM64 || defined __loongarch_lp64
-#    define ARM64_ROP_PREFETCH ropPREFETCH
-#    define ARM64_ROP_FEMMS    ropFEMMS
-#else
-#    define ARM64_ROP_PREFETCH NULL
-#    define ARM64_ROP_FEMMS    NULL
-#endif
+/*Beige (Phase 1e): 0F 0D (PREFETCH) and 0F 0E (FEMMS) were only in the arm64
+  tables; the handlers leave an op the processor's own table has as ILLEGAL
+  to the interpreter's #UD (codegen_0f_op_valid()).*/
+#define ARM64_ROP_PREFETCH ropPREFETCH
+#define ARM64_ROP_FEMMS    ropFEMMS
 
 RecompOpFn recomp_opcodes[512] = {
     // clang-format off

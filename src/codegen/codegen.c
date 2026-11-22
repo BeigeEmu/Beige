@@ -1302,6 +1302,15 @@ int codegen_cmov_jit = 1;
 int codegen_rcx_jit  = 0;
 int codegen_cmov_jit = 0;
 #endif
+int codegen_hint_jit = 1;
+/*Beige (Phase 3b): codegen_mem_seg() (codegen_ir_defs.h)*/
+int codegen_flat_base_jit = 1;
+
+int
+codegen_0f_op_valid(uint8_t opcode, uint32_t op_32)
+{
+    return codegen_hint_jit && (x86_dynarec_opcodes_0f[(opcode | op_32) & 0x3ff] != dynarec_op_illegal);
+}
 static uint32_t codegen_instr_pc;
 
 /*Beige: compiled SSE arithmetic is built only while every MXCSR exception is

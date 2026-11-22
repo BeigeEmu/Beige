@@ -605,6 +605,8 @@ enum {
     JSTAT_ALLOC_FLUSH,  /*code memory full: every block deleted*/
     JSTAT_RESET,        /*codegen_reset() calls*/
     JSTAT_DEVICE_INT,   /*blocks interpreted for running from device memory*/
+    JSTAT_LINK_PATCH,   /*codegen_link_patch() calls*/
+    JSTAT_LINK_PATCH_SAME, /*of them, the slot already held the same record (Phase 1c)*/
     JSTAT_NR
 };
 extern int      codegen_jit_stats;

@@ -1411,6 +1411,21 @@ ropPREFETCHh(codeblock_t *block, UNUSED(ir_data_t *ir), UNUSED(uint8_t opcode), 
     return op_pc + len;
 }
 
+/*Beige (Phase 1e): 0F 19-1F, the hint NOPs (NOPL; opHINT_NOP on the P6 on):
+  the address decoded, nothing accessed, a register form too. Only where the
+  processor's own table has them*/
+static uint32_t
+ropHINT_NOP(codeblock_t *block, UNUSED(ir_data_t *ir), uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+{
+    const int len = 1 + sse_ea_len(fetchdat, op_32);
+
+    if (!codegen_0f_op_valid(opcode, op_32))
+        return 0;
+
+    codegen_mark_code_present(block, cs + op_pc, len);
+    return op_pc + len;
+}
+
 /* ---------------------------------------------------------------- tables */
 
 static void
@@ -1556,6 +1571,8 @@ codegen_sse_tables_init(void)
     set(recomp_opcodes_0f_f2, 0xd6, ropMOVDQ2Q);
     set_0f(0xae, rop0FAE, 0);
     set_0f(0x18, ropPREFETCHh, 0);
+    for (int op = 0x19; op <= 0x1f; op++)
+        set_0f(op, ropHINT_NOP, 0);
 }
 
 #else
