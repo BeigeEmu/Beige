@@ -44,9 +44,13 @@ enum {
     AT_RT1,     /* evaluated per pixel only for a cube map */
     AT_COUNT
 };
-/* the attributes the GPU kernel interpolates (its triangle record ends
-   there: nv4_gpu_tri_t) */
-#define AT_KERNEL (AT_FOG + 1)
+/* the attributes every pixel evaluates (the CPU adds AT_RT0/AT_RT1 only
+   for a cube map) */
+#define AT_PLAIN (AT_FOG + 1)
+/* the attributes of the GPU kernel's triangle record (nv4_gpu_tri_t):
+   all of them, the cube coordinates evaluated there too only for a cube
+   map */
+#define AT_KERNEL AT_COUNT
 
 typedef struct {
     int      on;

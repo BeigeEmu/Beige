@@ -770,6 +770,14 @@ codegen_init(void)
     if (getenv("BEIGE_FLAT_BASE_JIT") != NULL)
         codegen_flat_base_jit = (atoi(getenv("BEIGE_FLAT_BASE_JIT")) != 0);
 #endif
+    /* Beige: the most guest instructions in a block (codegen.c) */
+    if (getenv("BEIGE_BLOCK_INS") != NULL) {
+        codegen_block_max_ins = atoi(getenv("BEIGE_BLOCK_INS"));
+        if (codegen_block_max_ins < 1)
+            codegen_block_max_ins = 1;
+        if (codegen_block_max_ins > MAX_INSTRUCTION_COUNT)
+            codegen_block_max_ins = MAX_INSTRUCTION_COUNT;
+    }
     /* Beige (Phase 4d): blocks go on through a forward Jcc or JMP on their page (codegen.c) */
     if (getenv("BEIGE_LONG_BLOCKS") != NULL)
         codegen_long_blocks = (atoi(getenv("BEIGE_LONG_BLOCKS")) != 0);

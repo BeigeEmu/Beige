@@ -193,7 +193,7 @@ uint32_t codegen_mov_ss_pair_pc    = 0;
 int
 codegen_instruction_room(void)
 {
-    return (codeblock[block_current].ins + 1) < MAX_INSTRUCTION_COUNT;
+    return ((codeblock[block_current].ins + 1) < codegen_block_max_ins) && (codegen_get_ir_data()->wr_pos < CODEGEN_UOP_BLOCK_END);
 }
 
 
@@ -1350,6 +1350,10 @@ int codegen_cold_jcc = 1;
    (386_dynarec.c) goes on recording when the interpreter took the branch to
    codegen_continue_pc, and ends the block otherwise. */
 int      codegen_long_blocks   = 1;
+
+/* Beige: the most guest instructions a block is compiled from (it was 50),
+   BEIGE_BLOCK_INS=1..255 (codegen_block.c) */
+int codegen_block_max_ins = 100;
 int      codegen_continue_kind = 0; /* 0 none, 1 Jcc, 2 JMP */
 uint32_t codegen_continue_pc   = 0;
 /*Beige (Phase 3b): codegen_mem_seg() (codegen_ir_defs.h)*/
@@ -2252,7 +2256,7 @@ generate_call:
 
             block->ins++;
 
-            if (block->ins >= MAX_INSTRUCTION_COUNT)
+            if ((block->ins >= codegen_block_max_ins) || (ir->wr_pos >= CODEGEN_UOP_BLOCK_END))
                 CPU_BLOCK_END();
 
             return;
@@ -2437,7 +2441,7 @@ codegen_skip:
 
     block->ins++;
 
-    if (block->ins >= MAX_INSTRUCTION_COUNT)
+    if ((block->ins >= codegen_block_max_ins) || (ir->wr_pos >= CODEGEN_UOP_BLOCK_END))
         CPU_BLOCK_END();
 
     /*MOV CR0 can switch protected mode, which the block is keyed on, change

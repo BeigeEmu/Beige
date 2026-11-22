@@ -562,7 +562,7 @@ typedef struct uop_t {
     uint8_t       fp_rc;
 } uop_t;
 
-#define UOP_NR_MAX 4096
+#define UOP_NR_MAX 8192
 
 typedef struct ir_data_t {
     uop_t               uops[UOP_NR_MAX];

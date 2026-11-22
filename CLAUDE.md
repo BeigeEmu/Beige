@@ -421,6 +421,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the voice frames: `'A'` 20 ms of 8000 Hz mu-law, `'D'` a digit), and a plain TCP line reaches its
   ISP (PPP from the first byte). Beige ISP keeps its own copy of `modem_voice.c/.h`: a change to
   the voice frames or codecs here must be made there too.
+- EMU8000 (Sound Blaster AWE32/AWE64, `src/sound/snd_emu8k.c`, 2026-11-22): the chip of the
+  AWE32Emu project, taken from turican0/86Box-AWE32 (branch `masterAWE32`, commit `616801d3`);
+  the same file is used in AWE32Emu and turican0/dosbox-x-AWE32. It is upstream's EMU8000
+  corrected against recordings of a real card: Chamberlin filter, 0.75 dB sustain steps,
+  B-spline interpolation, reverb fitted per preset, measured chorus, the INIT3/INIT4 equaliser,
+  the card's output level and clipping (changes marked `AWE32Emu:`). Keep it close to theirs so
+  their updates drop in: Beige differs only in the include path (`beige/`, `beige.h`) and in
+  its fix of odd-address byte reads (`>> 8`, theirs still `>> 1`). Effects always run, even with
+  no voice active (on purpose: otherwise the output depends on how updates are split), and
+  the filter computes its coefficients per sample -- about 10-25% more emulation time on a
+  P200 DOS rig playing MIDI. `EMU8K_TRACE=<file>` (port writes, for AWE32Emu `--replay`),
+  `AWE32_WAV=<file>` (the chip's output) and `EMU8K_STATE_DUMP=<file>` (+ `EMU8K_STATE_STEP`)
+  write files only when set (`snd_emu8k_trace.c`, `awe32_trace.h`).
 - Roland Sound Canvas MIDI out (`src/sound/midi_soundcanvas.c`, replacing upstream's CLAP-plugin
   device and `src/sound/clap/`, and MUNT's MT-32/CM-32L devices (removed with `src/sound/munt`,
   the MUNT options; `load_sound()` moves `mt32`/`mt32_new`/`cm32l`/`cm32ln` to `soundcanvas`
@@ -1340,6 +1353,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   less when q is on the grid and |x| < |q| by r's sign, one unit away when inexact in the rounding's direction);
   Quake's divides are 24-bit chop/up. `BEIGE_X87_DIV_DIRECTED=0` turns it off; `BEIGE_X87_DIV_CHECK=1` checks every
   fast divide against the software one (`x87_divide_soft()`) after a random self-test, logging mismatches.
+  Block cap (2026-11-22, `F:\Claude\Beige\Reports\Dynarec block cap 2026-11-22.md`): a block holds up to
+  `codegen_block_max_ins` = 100 guest instructions (was 50; `BEIGE_BLOCK_INS=1..255`; MAX_INSTRUCTION_COUNT 255 is
+  only the table bound). UOP_NR_MAX is 8192 and a block also ends at CODEGEN_UOP_BLOCK_END (5120) uops, which keeps
+  room for one more instruction and an unrolled loop: before, only the instruction count kept the IR from the fatal
+  "Exceeded uOP max". Profiling: `BEIGE_PROFILE` attributes generated-code samples to guest blocks and names the
+  shared routines; `tools/jit-block-report.py` reports them (capstone).
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
@@ -1615,13 +1634,29 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     each with its mip chain, 128-byte aligned; the face and its LOD per pixel). Levels follow Mesa's layout (a
     level over 16 bytes 64-aligned), the level count is 15:12 clamped to the full chain, NV10 minify 4/5 are GL's
     order (swapped for `nv4_sample()`). Cube maps need a third coordinate: `nv10_cvtx_t.tex[u][2]`,
-    `nv4_d3d_vtx_t.tr[]`, attributes `AT_RT0/AT_RT1` (evaluated only for a cube state; the GPU kernel's record
-    keeps the first `AT_KERNEL` 14, `nv4_gpu_tri_t`). A cube unit's direction is (s, t, q), undivided: r is not
+    `nv4_d3d_vtx_t.tr[]`, attributes `AT_RT0/AT_RT1` (evaluated per pixel only for a cube state, on the CPU after
+    the first `AT_PLAIN` 14; the GPU kernel's record `nv4_gpu_tri_t` carries all `AT_KERNEL` = 16). A cube unit's direction is (s, t, q), undivided: r is not
     used (`TEX_CUBE()` in nv10_celsius.c, inferred from 21.83, which sends q = r for pretransformed vertices and,
     for D3D's CAMERASPACEPOSITION under hardware T&L, eye-linear S/T/R with a texture matrix that makes r = 0 and
     q = eye z, always with TL_MODE's divide on). A vertex format with fewer than 4 coordinates keeps r; the exact
     path hands the undivided coordinates over in `nv10_xf_out_t.texraw`.
-    States with these textures stay off the GPU lane (`nv4_3d_tex_ext()`). `NV10_TEX_DEBUG=1` logs each new texture
+    The GPU lane samples RECT and DXT too (2026-11-22, bit-exact): `texel()` in `nv4_pgraph_3d_gpu.comp` hands
+    them to `texel10` (`wrap10` = `nv10_wrap` for any size, RECT's linear addressing, `dxt_texel` decoding the one
+    texel per fetch in integers as `nv10_dxt_decode`, DXT1 three-colour mode and transparent black included); the
+    arena holds `t->size` bytes, which cover the DXT blocks and every level. `nv4_gpu_tex_t` gained layout, dxt,
+    rw, rh and pitch at its end (31 words; the state 127). Their states take kernel variants with V_TEX 3 (both
+    stages plus these paths; `gpu_state_key`, 32 variants + serial), so TNT runs compile them out; a bilinear
+    footprint's four texels are one `texel()` in a loop, which keeps the SPIR-V near its old size. Cube maps
+    too (`nv4_3d_tex_ext()` is gone): `cube_face`/`cube_st` (divides through `fdiv_cr`) and the LOD from the
+    face coordinates one pixel over in `cube_coords`, the face reached through `g_face` (`face * face_size` in
+    the arena), one `sample_tex` per stage; `nv4_gpu_tex_t` adds cube and face_size (33 words; the state 131)
+    and `nv4_gpu_tri_t` grows to 16 attributes (204 bytes). Proof: NV4.Gpu3D (`tests/video/nv4_3d_gpu_test.c`,
+    `test_nv10_rect/dxt/mixed/cube/cube_mixed`, the cube ones: A8R8G8B8, R5G6B5, DXT1 and DXT5 cube maps with
+    mips under perspective on either unit, five filters, mixed with RECT, DXT and swizzled textures);
+    RECT of all four formats at odd sizes and odd pitches with coordinates past
+    every edge, DXT1/3/5 with mips (square and not) under all six minify filters, both magnify filters and every
+    wrap, a DXT1 of three-colour blocks only (transparent black), and both mixed with swizzled textures in one
+    batch, each batch on the lane and on the CPU with no byte differing. `NV10_TEX_DEBUG=1` logs each new texture
     setup. Tests: NV10.Textures (`tests/video/nv10_tex_test.c`); `Test-Programs\nv10-tex` (`Driver ISOs\NV10
     texture test (nv10tex).iso`, a C-runtime-free D3D9 program for a P55C) draws DXT1 mips, DXT3/5 alpha and
     cube maps (pretransformed and hardware T&L, 2026-11-22) correctly on `Work-Rigs\nv10-tiling\nv10-tiling-w98-ax59pro`. INDEX8 (0Bh) is not done.
