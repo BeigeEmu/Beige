@@ -252,6 +252,14 @@ RecompOpFn recomp_opcodes_REPE[512] = {
     [0x1a5] = ropREP_MOVSL,
     [0x1aa] = ropREP_STOSB,
     [0x1ab] = ropREP_STOSL,
+    [0x0a6] = ropREPE_CMPSB,
+    [0x0a7] = ropREPE_CMPSW,
+    [0x0ae] = ropREPE_SCASB,
+    [0x0af] = ropREPE_SCASW,
+    [0x1a6] = ropREPE_CMPSB,
+    [0x1a7] = ropREPE_CMPSL,
+    [0x1ae] = ropREPE_SCASB,
+    [0x1af] = ropREPE_SCASL,
 };
 
 RecompOpFn recomp_opcodes_REPNE[512] = {
@@ -263,6 +271,14 @@ RecompOpFn recomp_opcodes_REPNE[512] = {
     [0x1a5] = ropREP_MOVSL,
     [0x1aa] = ropREP_STOSB,
     [0x1ab] = ropREP_STOSL,
+    [0x0a6] = ropREPNE_CMPSB,
+    [0x0a7] = ropREPNE_CMPSW,
+    [0x0ae] = ropREPNE_SCASB,
+    [0x0af] = ropREPNE_SCASW,
+    [0x1a6] = ropREPNE_CMPSB,
+    [0x1a7] = ropREPNE_CMPSL,
+    [0x1ae] = ropREPNE_SCASB,
+    [0x1af] = ropREPNE_SCASL,
 };
 
 RecompOpFn recomp_opcodes_d8[512] = {
