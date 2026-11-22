@@ -1418,7 +1418,7 @@ vortex2_close(void *priv)
 {
     vortex2_t *dev = (vortex2_t *) priv;
 
-    sound_in_remove_handler(vortex2_in_put_buffer, dev);
+    /* Beige: no sound_in_remove_handler(); sound_reset() clears the input handlers. */
     if (dev->in_started)
         sound_in_stop_input();
     v2_destroy(dev->chip);

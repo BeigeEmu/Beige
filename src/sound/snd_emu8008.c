@@ -671,7 +671,7 @@ emu8008_close(void *priv)
         dev->cap_active = 0;
         sound_in_stop_input();
     }
-    sound_in_remove_handler(emu8008_put_buffer, dev);
+    /* Beige: no sound_in_remove_handler(); sound_reset() clears the input handlers. */
     emu8008_io_remap(dev, 0);
     if (dev->log != NULL) {
         log_close(dev->log);
