@@ -209,6 +209,7 @@ video_cards[] = {
     { .device = &chips_65550_pci_device,                        .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &chips_65554_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &chips_69000_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &cyberpro2000_pci_device,                       .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &gd5430_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5434_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5436_pci_device,                             .flags = VIDEO_FLAG_TYPE_SEC       },

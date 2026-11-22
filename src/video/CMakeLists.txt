@@ -167,6 +167,9 @@ add_library(vid OBJECT
     # Cirrus Logic
     vid_cl54xx.c
 
+    # IGS
+    vid_igs_cyberpro.c
+
     # Tseng Labs
     vid_et3000.c
     vid_et4000.c

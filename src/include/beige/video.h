@@ -676,6 +676,9 @@ extern const device_t sis5597_onboard_device;
 /* Trident TGUI 94x0 */
 extern const device_t tgui9400cxi_device;
 extern const device_t tgui9440_vlb_device;
+/* IGS */
+extern const device_t cyberpro2000_pci_device;
+
 extern const device_t tgui9440_pci_device;
 extern const device_t tgui9440_onboard_pci_device;
 extern const device_t tgui9660_pci_device;
