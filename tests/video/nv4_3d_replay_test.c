@@ -206,6 +206,14 @@ nv4_dma_translate(nv4_t *card, uint32_t inst, uint32_t offset, int write, uint32
     return NV4_DMA_OK;
 }
 
+/* the NV10 render target's DMA objects (recordings hold TNT batches) */
+uint32_t
+nv4_dma_limit(nv4_t *card, uint32_t inst)
+{
+    (void) inst;
+    return card->vram_mask;
+}
+
 uint32_t
 nv4_dma_page_left(nv4_t *card, uint32_t inst, uint32_t offset)
 {

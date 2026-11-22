@@ -648,17 +648,6 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
     nv10_tex_log(c, n, t);
 }
 
-/* Does the state use a texture the GPU kernel cannot sample (NV10
-   RECT, DXT or cube map)? */
-static int
-nv4_3d_tex_ext(const nv4_3d_state_t *s)
-{
-    for (int n = 0; n < 2; n++)
-        if (s->tex[n].on && (s->tex[n].layout || s->tex[n].cube))
-            return 1;
-    return 0;
-}
-
 static int nv4_3d_find_state(nv4_t *nv4, const nv4_3d_batch_t *b, const nv4_3d_state_t *s);
 static int nv4_3d_place_state(nv4_t *nv4, nv4_3d_batch_t *b, nv4_3d_state_t *s);
 
@@ -2051,10 +2040,10 @@ nv4_3d_span(nv4_t *nv4, const nv4_3d_state_t *states, const nv4_3d_tri_t *tris, 
                 vram[(ca + i) & vm] = fv >> (i * 8);
             continue;
         }
-        for (int i = 0; i < AT_KERNEL; i++)
+        for (int i = 0; i < AT_PLAIN; i++)
             at[i] = t->c[i] + t->dx[i] * px + t->dy[i] * py;
         if (s->tex[0].cube || s->tex[1].cube)
-            for (int i = AT_KERNEL; i < AT_COUNT; i++)
+            for (int i = AT_PLAIN; i < AT_COUNT; i++)
                 at[i] = t->c[i] + t->dx[i] * px + t->dy[i] * py;
         if (at[AT_Q] <= 0.0f)
             at[AT_Q] = 1e-6f;
@@ -2360,13 +2349,8 @@ nv4_3d_shade_serial(nv4_t *nv4, nv4_3d_batch_t *b)
 static int
 nv4_3d_shade_parallel(nv4_t *nv4, nv4_3d_batch_t *b)
 {
-    int ext = 0;
-
-    /* the GPU kernel samples no NV10 RECT, DXT or cube-map texture */
-    for (int i = 0; i < b->nstates; i++)
-        ext |= nv4_3d_tex_ext(&b->states[i]);
     if (b->gpu) {
-        if (!ext && nv4_gpu_shade(b->gpu, nv4, b))
+        if (nv4_gpu_shade(b->gpu, nv4, b))
             return 1;
         /* the CPU draws it: the GPU's batches in flight first */
         nv4_gpu_wait(b->gpu, nv4);

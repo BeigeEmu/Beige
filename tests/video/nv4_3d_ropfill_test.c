@@ -99,6 +99,14 @@ nv4_dma_translate(nv4_t *nv4, uint32_t inst, uint32_t offset, int write, uint32_
     return NV4_DMA_OK;
 }
 
+/* the NV10 render target's DMA objects (unused here) */
+uint32_t
+nv4_dma_limit(nv4_t *nv4, uint32_t inst)
+{
+    (void) inst;
+    return nv4->vram_mask;
+}
+
 uint32_t
 nv4_dma_page_left(nv4_t *nv4, uint32_t inst, uint32_t offset)
 {
