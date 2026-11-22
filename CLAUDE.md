@@ -1310,6 +1310,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   blocks; room for one more instruction. Timing: `codegen_accumulate_continue()` (ACC_CONTINUE, replayed by the
   unrolling) times what follows as a new block: a Jcc takes back the not-taken credit, a JMP charges a block end.
   All backends; `BEIGE_LONG_BLOCKS=0` turns it off; jitstats counts it. Quake +3.5%, 6.0 -> 8.7 ins per block.
+  Phase 4a (2026-11-22, `F:\Claude\Beige\Reports\Dynarec Phase 4a link misses 2026-11-22.md`): every entry to
+  ring 3 empties readlookup2 (`flushmmucache_ring3()`), which made the link routine's translation check miss on
+  ~58% of returns to C. `mem_xlat_gen` (mem.c) counts real invalidations (`clear_read_lookup()`,
+  `mem_tlb_reset()`, every `mem_tlb_select()`), not ring 3's flush nor ring evictions; a link slot keeps it in
+  its `rammask` word (union `xlat_gen`, bit 31 = filled outside ring 3, then not taken from ring 3,
+  `codegen_link_xlat_key()`), and the x86-64 routine takes the slot's page while it holds, before the
+  readlookup2 check. Any new path that changes translations must empty the read table or bump
+  `mem_xlat_gen` (`mem_xlat_bump()`). `BEIGE_LINK_XLAT_GEN=0` turns it off. Returns to C halved in Quake.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
