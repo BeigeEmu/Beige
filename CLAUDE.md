@@ -1295,6 +1295,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   condition CHECK_SEG_LIMITS skips the limits on; the `uop_gen_mem_*` builders and the backend's
   `codegen_mem_addr_reg/imm()` take a missing base; `BEIGE_FLAT_BASE_JIT=0`). Test:
   `Test-Programs\p1e-hint\p1e-hint.img` (rigs `Work-Rigs\p1e-hint`: P55C, P III, K6, K6-2 on the AX59Pro).
+  Phase 3a (2026-11-22, `F:\Claude\Beige\Reports\Dynarec Phase 3a cold exits 2026-11-22.md`): the branch over a
+  Jcc/LOOP/JCXZ exit (MOV_IMM pc + JMP exit) is a branch over a cold region (`jcc_cold()` in codegen_ops_branch.c:
+  UOP_TYPE_COLD instead of the order barrier), so only the exit stores the dirty registers and the path that goes
+  on keeps them; only the one-branch shape qualifies (the two-branch JBE/JNBE/LOOPE forms and the NO_IMMEDIATES
+  exit stay full write-backs). x86-64 only, `BEIGE_COLD_JCC=0` turns it off; jitstats counts it. Quake +5%.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with

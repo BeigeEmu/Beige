@@ -592,6 +592,9 @@ extern int  codegen_cmov_jit;
 /*Beige (Phase 1e): 0 keeps PREFETCH (0F 0D), FEMMS (0F 0E) and the hint NOPs
   (0F 19-1F) interpreted (BEIGE_HINT_JIT=0)*/
 extern int  codegen_hint_jit;
+/*Beige (Phase 3a): 0 keeps the branch over a Jcc/LOOP/JCXZ exit a full write-back
+  (BEIGE_COLD_JCC=0; only x86-64 makes it a cold region)*/
+extern int  codegen_cold_jcc;
 /*Beige (Phase 1e): whether the running processor's own 0F table has the op
   (not ILLEGAL), and the hint switch is on. The recompiler's 0F tables are
   the same for every processor, so an op only some have checks this.*/

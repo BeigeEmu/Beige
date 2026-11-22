@@ -688,6 +688,9 @@ codegen_jit_stats_dump(int reset)
     always_log("jitstats: link patches %llu, already holding the target %llu (%.1f%%)\n",
                (unsigned long long) s[JSTAT_LINK_PATCH], (unsigned long long) s[JSTAT_LINK_PATCH_SAME],
                jstat_pct(s[JSTAT_LINK_PATCH_SAME], s[JSTAT_LINK_PATCH]));
+    always_log("jitstats: Jcc/LOOP/JCXZ compiled %llu, exit made cold %llu (%.1f%%); cold regions compiled plain %llu\n",
+               (unsigned long long) s[JSTAT_JCC], (unsigned long long) s[JSTAT_JCC_COLD],
+               jstat_pct(s[JSTAT_JCC_COLD], s[JSTAT_JCC]), (unsigned long long) s[JSTAT_COLD_PLAIN]);
     if (reset)
         memset(codegen_jstat, 0, sizeof(codegen_jstat));
 }
@@ -718,6 +721,9 @@ codegen_init(void)
         codegen_rcx_jit = (atoi(getenv("BEIGE_RCX_JIT")) != 0);
     if (getenv("BEIGE_CMOV_JIT") != NULL)
         codegen_cmov_jit = (atoi(getenv("BEIGE_CMOV_JIT")) != 0);
+    /* Beige (Phase 3a): a conditional branch's exit as a cold region (codegen_ops_branch.c) */
+    if (getenv("BEIGE_COLD_JCC") != NULL)
+        codegen_cold_jcc = (atoi(getenv("BEIGE_COLD_JCC")) != 0);
     /* Beige (Phase 3b): no segment base added for a flat DS/ES/SS */
     if (getenv("BEIGE_FLAT_BASE_JIT") != NULL)
         codegen_flat_base_jit = (atoi(getenv("BEIGE_FLAT_BASE_JIT")) != 0);

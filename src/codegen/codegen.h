@@ -607,6 +607,9 @@ enum {
     JSTAT_DEVICE_INT,   /*blocks interpreted for running from device memory*/
     JSTAT_LINK_PATCH,   /*codegen_link_patch() calls*/
     JSTAT_LINK_PATCH_SAME, /*of them, the slot already held the same record (Phase 1c)*/
+    JSTAT_JCC,          /*Jcc/LOOP/JCXZ compiled (Phase 3a)*/
+    JSTAT_JCC_COLD,     /*of them, their exit made a cold region*/
+    JSTAT_COLD_PLAIN,   /*cold regions compiled as a full write-back (block end, register held twice)*/
     JSTAT_NR
 };
 extern int      codegen_jit_stats;

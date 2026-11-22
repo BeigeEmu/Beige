@@ -729,9 +729,12 @@ codegen_CMP_JNWITHIN_TOP(codeblock_t *block, uop_t *uop)
         jump_p = host_x86_JB_long(block);
         host_x86_CMP32_REG_IMM(block, src_reg, ~uop->imm_data);
         /*Both branches leave through one exit, the second one's arm when it
-          has one*/
-        exit_p  = codegen_exit_Jcc(block, uop, uop->p, host_x86_JNBE_long, host_x86_JBE_long);
-        *jump_p = (uintptr_t) exit_p - ((uintptr_t) jump_p + 4);
+          has one (Beige, Phase 3a: and when it has none, as CMP_JNWITHIN)*/
+        exit_p = codegen_exit_Jcc(block, uop, uop->p, host_x86_JNBE_long, host_x86_JBE_long);
+        if (exit_p)
+            *jump_p = (uintptr_t) exit_p - ((uintptr_t) jump_p + 4);
+        else
+            codegen_lazy_exit_also(jump_p);
     }
 #    ifdef RECOMPILER_DEBUG
     else
