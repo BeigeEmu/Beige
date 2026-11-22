@@ -128,6 +128,19 @@ jcc_cold(ir_data_t *ir, int start)
 #endif
 }
 
+/* Beige (Phase 4d): a Jcc the interpreter is about to take is compiled with its
+   not-taken side as the exit, as an unrolled one is, when the block can go on
+   at its target (codegen_can_continue()); the handler's macro notes it. */
+static int
+jcc_invert(codeblock_t *block, ir_data_t *ir, int taken, uint32_t next_pc, uint32_t dest_addr)
+{
+    if (!taken)
+        return 0;
+    if (codegen_can_unroll(block, ir, next_pc, dest_addr))
+        return 1;
+    return codegen_can_continue(block, next_pc, dest_addr);
+}
+
 static int
 NF_SET_01(void)
 {
@@ -224,7 +237,7 @@ ropJB_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t nex
 {
     int jump_uop;
     int cf_reg;
-    int do_unroll = (CF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_invert(block, ir, CF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -302,7 +315,7 @@ ropJNB_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
 {
     int jump_uop;
     int cf_reg;
-    int do_unroll = (!CF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_invert(block, ir, !CF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -384,7 +397,7 @@ ropJE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t nex
     int jump_uop;
     int zf_reg;
 
-    if (ZF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr)) {
+    if (jcc_invert(block, ir, ZF_SET(), next_pc, dest_addr)) {
         if (codegen_flags_changed && flags_res_valid())
             codegen_flags_known_use(ir, 0);
         if (!codegen_flags_changed || !flags_res_valid()) {
@@ -417,7 +430,7 @@ ropJNE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
     int jump_uop;
     int zf_reg;
 
-    if (!ZF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr)) {
+    if (jcc_invert(block, ir, !ZF_SET(), next_pc, dest_addr)) {
         if (codegen_flags_changed && flags_res_valid())
             codegen_flags_known_use(ir, 0);
         if (!codegen_flags_changed || !flags_res_valid()) {
@@ -451,7 +464,7 @@ ropJBE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
     int jump_uop;
     int jump_uop2 = -1;
     int flag_reg;
-    int do_unroll = ((CF_SET() || ZF_SET()) && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_invert(block, ir, (CF_SET() || ZF_SET()), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -544,7 +557,7 @@ ropJNBE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
     int jump_uop;
     int jump_uop2 = -1;
     int flag_reg;
-    int do_unroll = ((!CF_SET() && !ZF_SET()) && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_invert(block, ir, (!CF_SET() && !ZF_SET()), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -635,7 +648,7 @@ static int
 ropJS_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t next_pc)
 {
     int jump_uop;
-    int do_unroll = (NF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_invert(block, ir, NF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -703,7 +716,7 @@ static int
 ropJNS_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t next_pc)
 {
     int jump_uop;
-    int do_unroll = (!NF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_invert(block, ir, !NF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -795,7 +808,7 @@ static int
 ropJL_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t next_pc)
 {
     int jump_uop;
-    int do_unroll = ((NF_SET() ? 1 : 0) != (VF_SET() ? 1 : 0) && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_invert(block, ir, (NF_SET() ? 1 : 0) != (VF_SET() ? 1 : 0), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -866,7 +879,7 @@ static int
 ropJNL_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t next_pc)
 {
     int jump_uop;
-    int do_unroll = ((NF_SET() ? 1 : 0) == (VF_SET() ? 1 : 0) && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_invert(block, ir, (NF_SET() ? 1 : 0) == (VF_SET() ? 1 : 0), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -939,7 +952,7 @@ ropJLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
 {
     int jump_uop;
     int jump_uop2 = -1;
-    int do_unroll = (((NF_SET() ? 1 : 0) != (VF_SET() ? 1 : 0) || ZF_SET()) && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_invert(block, ir, ((NF_SET() ? 1 : 0) != (VF_SET() ? 1 : 0) || ZF_SET()), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -1009,7 +1022,7 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
 {
     int jump_uop;
     int jump_uop2 = -1;
-    int do_unroll = ((NF_SET() ? 1 : 0) == (VF_SET() ? 1 : 0) && !ZF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_invert(block, ir, (NF_SET() ? 1 : 0) == (VF_SET() ? 1 : 0) && !ZF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -1094,6 +1107,8 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
                           !(op_32 & 0x100));                            \
         ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 1);     \
         jcc_cold(ir, start);                                            \
+        if (ret && ((cs + dest_addr) >= (cs + op_pc + 1)))              \
+            codegen_continue_note(1, dest_addr);                        \
         jcc_dynamic_end(block, op_pc, ret);                             \
                                                                         \
         return ret ? dest_addr : (op_pc + 1);                           \
@@ -1113,6 +1128,8 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
         jcc_dynamic_start(block, op_pc, 2, op_pc + 2, 1);               \
         ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 2);     \
         jcc_cold(ir, start);                                            \
+        if (ret && ((cs + dest_addr) >= (cs + op_pc + 2)))              \
+            codegen_continue_note(1, dest_addr);                        \
         jcc_dynamic_end(block, op_pc, ret);                             \
                                                                         \
         return ret ? dest_addr : (op_pc + 2);                           \
@@ -1132,6 +1149,8 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
         jcc_dynamic_start(block, op_pc, 4, op_pc + 4, 0);               \
         ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 4);     \
         jcc_cold(ir, start);                                            \
+        if (ret && ((cs + dest_addr) >= (cs + op_pc + 4)))              \
+            codegen_continue_note(1, dest_addr);                        \
         jcc_dynamic_end(block, op_pc, ret);                             \
                                                                         \
         return ret ? dest_addr : (op_pc + 4);                           \

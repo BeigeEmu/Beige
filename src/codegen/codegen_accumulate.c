@@ -164,6 +164,16 @@ codegen_accumulate_unroll(ir_data_t *ir, int first, int start, int branch)
             case ACC_ROUTE:
                 copy_cycles[event->pos].imm_data2 = deferred;
                 break;
+            case ACC_CONTINUE:
+                if (event->pos)
+                    pending -= codegen_timing_jump_cycles ? codegen_timing_jump_cycles() : (int) event->a;
+                else {
+                    codegen_timing_block_end();
+                    pending -= codegen_block_cycles;
+                    codegen_block_cycles = 0;
+                }
+                codegen_timing_block_start();
+                break;
             case ACC_END:
                 taken = pending + deferred - credit;
                 codegen_timing_block_end();
@@ -207,6 +217,26 @@ codegen_accumulate_flush(ir_data_t *ir)
     }
 
     acc_regs[0].count = 0;
+}
+
+/*Beige (Phase 4d): the block goes on at a taken branch's target. What follows
+  is timed as the block that would have started there. A Jcc's taken side owes
+  the jump cycles charged ahead of its exit, which codegen_generate_call()
+  credited back to the side that falls through; a JMP owes what a block's end
+  charges, as when the block ended at it. Then the timing model starts afresh,
+  as for a new block.*/
+void
+codegen_accumulate_continue(UNUSED(ir_data_t *ir), int conditional, int fallback)
+{
+    codegen_accumulate_record(ACC_CONTINUE, conditional, fallback, 0, 0, 0);
+    if (conditional)
+        acc_regs[ACCREG_cycles].count -= codegen_timing_jump_cycles ? codegen_timing_jump_cycles() : fallback;
+    else {
+        codegen_timing_block_end();
+        acc_regs[ACCREG_cycles].count -= codegen_block_cycles;
+        codegen_block_cycles = 0;
+    }
+    codegen_timing_block_start();
 }
 
 void

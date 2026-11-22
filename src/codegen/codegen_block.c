@@ -691,6 +691,8 @@ codegen_jit_stats_dump(int reset)
     always_log("jitstats: Jcc/LOOP/JCXZ compiled %llu, exit made cold %llu (%.1f%%); cold regions compiled plain %llu\n",
                (unsigned long long) s[JSTAT_JCC], (unsigned long long) s[JSTAT_JCC_COLD],
                jstat_pct(s[JSTAT_JCC_COLD], s[JSTAT_JCC]), (unsigned long long) s[JSTAT_COLD_PLAIN]);
+    always_log("jitstats: blocks went on through a taken Jcc %llu, through a JMP %llu\n",
+               (unsigned long long) s[JSTAT_CONT_JCC], (unsigned long long) s[JSTAT_CONT_JMP]);
     if (reset)
         memset(codegen_jstat, 0, sizeof(codegen_jstat));
 }
@@ -728,6 +730,9 @@ codegen_init(void)
     if (getenv("BEIGE_FLAT_BASE_JIT") != NULL)
         codegen_flat_base_jit = (atoi(getenv("BEIGE_FLAT_BASE_JIT")) != 0);
 #endif
+    /* Beige (Phase 4d): blocks go on through a forward Jcc or JMP on their page (codegen.c) */
+    if (getenv("BEIGE_LONG_BLOCKS") != NULL)
+        codegen_long_blocks = (atoi(getenv("BEIGE_LONG_BLOCKS")) != 0);
     /* Beige (Phase 1e): PREFETCH, FEMMS and the hint NOPs (codegen.c) */
     if (getenv("BEIGE_HINT_JIT") != NULL)
         codegen_hint_jit = (atoi(getenv("BEIGE_HINT_JIT")) != 0);
@@ -1252,6 +1257,7 @@ codegen_block_start_recompile(codeblock_t *block)
 
     codegen_block_cycles = 0;
     codegen_timing_block_start();
+    codegen_continue_kind = 0; /*Beige (Phase 4d)*/
 
     recomp_page = block->phys & ~0xfff;
 

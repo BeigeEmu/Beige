@@ -1305,6 +1305,15 @@ int codegen_cmov_jit = 0;
 int codegen_hint_jit = 1;
 /* Beige (Phase 3a): a conditional branch's exit compiled as a cold region (codegen_ops_branch.c) */
 int codegen_cold_jcc = 1;
+
+/* Beige (Phase 4d): a block goes on through a taken Jcc or a JMP rel whose
+   target is further on the block's first page, instead of ending there.
+   Set by the branch's handler (codegen_continue_note()); the recompile loop
+   (386_dynarec.c) goes on recording when the interpreter took the branch to
+   codegen_continue_pc, and ends the block otherwise. */
+int      codegen_long_blocks   = 1;
+int      codegen_continue_kind = 0; /* 0 none, 1 Jcc, 2 JMP */
+uint32_t codegen_continue_pc   = 0;
 /*Beige (Phase 3b): codegen_mem_seg() (codegen_ir_defs.h)*/
 int codegen_flat_base_jit = 1;
 
@@ -2181,6 +2190,13 @@ generate_call:
            of its handler call below */
         if (new_pc && is_fpu && !codegen_fpu_pointers_recorded)
             codegen_fpu_record_pointers(ir);
+        /*Beige (Phase 4d): the block goes on at the branch's target*/
+        if (codegen_continue_kind) {
+            if (new_pc)
+                codegen_accumulate_continue(ir, codegen_continue_kind == 1, jump_cycles);
+            else
+                codegen_continue_kind = 0;
+        }
         if (new_pc) {
             /*An instruction that sets pc itself (-1) is a jump or call,
               whose only store is to the stack, which nothing traps*/

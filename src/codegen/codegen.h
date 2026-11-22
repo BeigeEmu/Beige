@@ -409,6 +409,11 @@ extern int codegen_purge_purgable_list(void);
 extern void codegen_delete_random_block(int required_mem_block);
 
 extern uint32_t codegen_endpc;
+/* Beige (Phase 4d): a block goes on through a taken forward Jcc or JMP rel
+   (BEIGE_LONG_BLOCKS=0 turns it off); codegen.c */
+extern int      codegen_long_blocks;
+extern int      codegen_continue_kind;
+extern uint32_t codegen_continue_pc;
 
 extern int cpu_reps;
 extern int cpu_notreps;
@@ -610,6 +615,8 @@ enum {
     JSTAT_JCC,          /*Jcc/LOOP/JCXZ compiled (Phase 3a)*/
     JSTAT_JCC_COLD,     /*of them, their exit made a cold region*/
     JSTAT_COLD_PLAIN,   /*cold regions compiled as a full write-back (block end, register held twice)*/
+    JSTAT_CONT_JCC,     /*blocks that went on through a taken Jcc (Phase 4d)*/
+    JSTAT_CONT_JMP,     /*blocks that went on through a JMP rel*/
     JSTAT_NR
 };
 extern int      codegen_jit_stats;

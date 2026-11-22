@@ -27,6 +27,8 @@ ropJMP_r8(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(uint
 
     if (offset < 0)
         codegen_can_unroll(block, ir, op_pc + 1, dest_addr);
+    else if (codegen_can_continue(block, op_pc + 1, dest_addr))
+        codegen_continue_note(2, dest_addr); /*Beige (Phase 4d)*/
     codegen_mark_code_present(block, cs + op_pc, 1);
     return dest_addr;
 }
@@ -40,6 +42,8 @@ ropJMP_r16(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(uin
 
     if (offset < 0)
         codegen_can_unroll(block, ir, op_pc + 1, dest_addr);
+    else if (codegen_can_continue(block, op_pc + 2, dest_addr))
+        codegen_continue_note(2, dest_addr);
     codegen_mark_code_present(block, cs + op_pc, 2);
     return dest_addr;
 }
@@ -51,6 +55,8 @@ ropJMP_r32(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(uin
 
     if (offset < 0)
         codegen_can_unroll(block, ir, op_pc + 1, dest_addr);
+    else if (codegen_can_continue(block, op_pc + 4, dest_addr))
+        codegen_continue_note(2, dest_addr);
     codegen_mark_code_present(block, cs + op_pc, 4);
     return dest_addr;
 }

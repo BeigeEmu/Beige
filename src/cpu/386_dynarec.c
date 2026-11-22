@@ -1278,6 +1278,20 @@ exec386_dynarec_dyn(const int dbg)
 
                 if (x86_was_reset)
                     break;
+
+                /* Beige (Phase 4d): a branch compiled to go on at its target
+                   (codegen_continue_note()) goes on being recorded there when
+                   the interpreter took it to that target. Otherwise the block
+                   ends here, with the target as its pc, which is where the
+                   compiled path goes. The checks below can still end it. */
+                if (codegen_continue_kind) {
+                    if (cpu_block_end && !cpu_state.abrt && (cpu_state.pc == codegen_continue_pc) && (CS == oldcs)) {
+                        cpu_block_end = 0;
+                        JSTAT((codegen_continue_kind == 1) ? JSTAT_CONT_JCC : JSTAT_CONT_JMP);
+                    } else
+                        CPU_BLOCK_END();
+                    codegen_continue_kind = 0;
+                }
             }
 
             if (dbg && !cpu_state.abrt) {

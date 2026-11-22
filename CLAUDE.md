@@ -1300,6 +1300,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   UOP_TYPE_COLD instead of the order barrier), so only the exit stores the dirty registers and the path that goes
   on keeps them; only the one-branch shape qualifies (the two-branch JBE/JNBE/LOOPE forms and the NO_IMMEDIATES
   exit stay full write-backs). x86-64 only, `BEIGE_COLD_JCC=0` turns it off; jitstats counts it. Quake +5%.
+  Phase 4d (2026-11-22, `F:\Claude\Beige\Reports\Dynarec Phase 4d longer blocks 2026-11-22.md`): a block goes on
+  through a taken Jcc (the 12 with an unroll form, not JO/JNO/JP/JNP) or JMP rel8/16/32 whose target is forward
+  (or the next instruction) on the block's first page, instead of ending there (`codegen_can_continue()` in
+  codegen_ops_helpers.h, `codegen_continue_note()`; the recompile loop in 386_dynarec.c clears the interpreter's
+  block end when it took the branch to that target, and ends the block otherwise). The Jcc is compiled in its
+  unroll shape (exit to the not-taken pc, `jcc_invert()`). Rules: forward only, so a block's instructions keep
+  rising addresses (the unrolling finds a loop's start by pc); first page only; not in BYTE_MASK or NO_IMMEDIATES
+  blocks; room for one more instruction. Timing: `codegen_accumulate_continue()` (ACC_CONTINUE, replayed by the
+  unrolling) times what follows as a new block: a Jcc takes back the not-taken credit, a JMP charges a block end.
+  All backends; `BEIGE_LONG_BLOCKS=0` turns it off; jitstats counts it. Quake +3.5%, 6.0 -> 8.7 ins per block.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
