@@ -1864,6 +1864,33 @@ build_link_routine(codeblock_t *block, const int one)
     rx_patch(byte_mask, rx_here());
     rx_rr(block, 0, 0, 0x85, REG_R9, REG_R9);
     no_paging_2 = rx_jcc(block, RX_CC_NS);
+    /*Beige (Phase 4a): the second page checked when the slot was filled
+      (two_page 3) holds with the first's key, as on the first page*/
+    if (codegen_link_xlat_gen) {
+        int32_t *p2_unchecked;
+        int32_t *p2_hit;
+        int32_t *p2_stale;
+        int32_t *p2_ring3;
+
+        rx_rm(block, 0, 0, 0x0fb6, REG_RDX, REG_RBX, LINK_SLOT(two_page));
+        rx_test_ri(block, REG_RDX, 2);
+        p2_unchecked = rx_jcc(block, RX_CC_Z);
+        lx_abs(block, 0, 0, 0x8b, REG_RDX, &mem_xlat_gen);
+        rx_rm(block, 0, 0, 0x3b, REG_RDX, REG_RBX, LINK_SLOT(xlat_gen));
+        p2_hit = rx_jcc(block, RX_CC_Z);
+        rx_patch(p2_hit, two_page_done);
+        rx_alu_ri(block, 0, 6, REG_RDX, CODEGEN_LINK_XLAT_RING0); /*XOR*/
+        rx_rm(block, 0, 0, 0x3b, REG_RDX, REG_RBX, LINK_SLOT(xlat_gen));
+        p2_stale = rx_jcc(block, RX_CC_NZ);
+        rx_rm(block, 0, 0, 0x0fb6, REG_RDX, REG_RBP, rx_state(&cpu_state.seg_cs.access));
+        rx_alu_ri(block, 0, 4, REG_RDX, 0x60);
+        rx_alu_ri(block, 0, 7, REG_RDX, 0x60);
+        p2_ring3 = rx_jcc(block, RX_CC_Z);
+        rx_patch(rx_jmp(block), two_page_done);
+        rx_patch(p2_unchecked, rx_here());
+        rx_patch(p2_stale, rx_here());
+        rx_patch(p2_ring3, rx_here());
+    }
     rx_rr(block, 0, 0, 0x89, REG_RCX, REG_RDX); /*MOV EDX, ECX*/
     rx_shift_ri(block, 5, REG_RDX, 12);
     rx_rm(block, 0, 1, 0x8b, REG_R11, REG_RBP, rx_state(&readlookup2));
