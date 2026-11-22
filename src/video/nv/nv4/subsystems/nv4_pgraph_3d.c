@@ -682,9 +682,21 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
     memset(s, 0, sizeof(*s));
     s->dx6     = 1;
     s->celsius = 1;
+    /* the NV4 surface formats: 1/2 X1R5G5B5 with the X bit zero/one, 4/5
+       X8R8G8B8 with X zero/one (rnndb names only 3, 5 and 8; NVIDIA's
+       21.83 renders Direct3D's X8R8G8B8 into format 4) */
     switch (fmt & 0xf) {
+        case 1:
+            s->col_fmt = 2; /* X1R5G5B5, X 0 */
+            break;
+        case 2:
+            s->col_fmt = 3; /* X1R5G5B5, X 1 */
+            break;
         case 3:
             s->col_fmt = 5; /* R5G6B5 */
+            break;
+        case 4:
+            s->col_fmt = 7; /* X8R8G8B8, X 0 */
             break;
         case 5:
             s->col_fmt = 0xb; /* X8R8G8B8 */
@@ -693,6 +705,10 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
             s->col_fmt = 0xc; /* A8R8G8B8 */
             break;
         default:
+            if (fmt != nv4->nv10_bad_rt) {
+                nv4->nv10_bad_rt = fmt;
+                pclog("nv10 cel: render target format %08x not drawn\n", fmt);
+            }
             b->st_nosurf++;
             return -1;
     }
@@ -2708,8 +2724,9 @@ nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0
             const nv4_3d_state_t *s = &nv4->batch3d->states[c->state];
 
             dbg--;
-            pclog("nv10 cel: tri (%.1f,%.1f %.3f %.3f c%08x s%08x t%.3f,%.3f) (%.1f,%.1f) (%.1f,%.1f)\n", v0->sx, v0->sy,
-                  v0->sz, v0->rhw, v0->color, v0->specular, v0->tu[0], v0->tv[0], v1->sx, v1->sy, v2->sx, v2->sy);
+            pclog("nv10 cel: tri (%.1f,%.1f %.3f %.3f c%08x s%08x t%.3f,%.3f,%.3f) (%.1f,%.1f t%.3f,%.3f,%.3f) (%.1f,%.1f)\n",
+                  v0->sx, v0->sy, v0->sz, v0->rhw, v0->color, v0->specular, v0->tu[0], v0->tv[0], v0->tr[0], v1->sx,
+                  v1->sy, v1->tu[0], v1->tv[0], v1->tr[0], v2->sx, v2->sy);
             pclog("nv10 cel:   state col %08x pitch %u fmt %x clip %d,%d-%d,%d z %d/%d/%d tex0 %d fmt %d dma %04x off %08x "
                   "%dx%d rc %d in %08x/%08x out %08x/%08x f %08x/%08x cull %d blend %d %d/%d\n",
                   s->col_base, s->col_pitch, s->col_fmt, s->cx0, s->cy0, s->cx1, s->cy1, s->z_on, s->zen, s->zwrite,

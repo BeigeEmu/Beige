@@ -472,6 +472,10 @@ nv10_exact_tl(void)
     return exact;
 }
 
+/* A cube-map unit takes s, t, r undivided: NVIDIA's driver sends q = r with
+   TL_MODE's divide on, which would turn a direction with r < 0 around */
+#define TEX_CUBE(u) ((CR(0x228 + (u) * 4) & (1u << 30)) && (CR(0x220 + (u) * 4) & 4))
+
 /* One vertex through the engine */
 static void
 process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
@@ -492,7 +496,7 @@ process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
             o->tex[u][0] = a->tex[u][0];
             o->tex[u][1] = a->tex[u][1];
             o->tex[u][2] = a->tex[u][2];
-            if ((tl & (2 << u)) && (a->tex[u][3] != 0.0f) && (a->tex[u][3] != 1.0f)) {
+            if ((tl & (2 << u)) && !TEX_CUBE(u) && (a->tex[u][3] != 0.0f) && (a->tex[u][3] != 1.0f)) {
                 o->tex[u][0] /= a->tex[u][3];
                 o->tex[u][1] /= a->tex[u][3];
                 o->tex[u][2] /= a->tex[u][3];
@@ -518,6 +522,7 @@ process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
         for (int u = 0; u < 2; u++) {
             o->tex[u][0] = xo.tex[u][0];
             o->tex[u][1] = xo.tex[u][1];
+            o->tex[u][2] = xo.tex[u][2];
         }
         if (CR(0x2a4))
             o->col1[3] = fog_factor(c, xo.fogd);
@@ -551,7 +556,7 @@ process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
         }
 
         for (int u = 0; u < 2; u++)
-            texcoord(c, u, a, ep, n, o->tex[u], tl & (2 << u));
+            texcoord(c, u, a, ep, n, o->tex[u], (tl & (2 << u)) && !TEX_CUBE(u));
 
         /* fog: the fog coordinate, the eye distance (radial) or eye z */
         if (CR(0x2a4)) {

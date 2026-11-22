@@ -586,6 +586,7 @@ typedef struct nv4_s {
     uint32_t straps_ovr;    /* as overwritten by software (bit 11 set; NV10 bit 31) */
     uint32_t pfb_nv10[0x400 >> 2]; /* NV10 PFB 100000h-1003ffh: CFG, timings, tiles */
     uint32_t nv10_tile_log;        /* tile register writes still logged (debug_cmd "dev tiles") */
+    uint32_t nv10_bad_rt;          /* the last Celsius RT_FORMAT logged as not drawn */
     uint32_t pcrtc_nv10[0x40];     /* NV10 PCRTC 600800h-6008ffh the TNT has not (CURSOR_CONFIG 810h) */
 
     /* PCRTC */
