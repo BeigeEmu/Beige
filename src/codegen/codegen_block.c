@@ -385,6 +385,9 @@ link_slots_clear(codeblock_t *block)
   built.*/
 int codegen_link_xlat_gen = 1;
 
+/*Beige (4b): a set hit trades records with the slot (codegen_link.h)*/
+int codegen_link_set_trade = 0;
+
 void
 codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
 {
@@ -795,6 +798,9 @@ codegen_init(void)
     /* Beige (Phase 4a): a link keeps its target's translation (mem_xlat_gen) */
     if (getenv("BEIGE_LINK_XLAT_GEN") != NULL)
         codegen_link_xlat_gen = (atoi(getenv("BEIGE_LINK_XLAT_GEN")) != 0);
+    /* Beige (4b): a set hit goes on in place, or trades as before */
+    if (getenv("BEIGE_LINK_SET_TRADE") != NULL)
+        codegen_link_set_trade = (atoi(getenv("BEIGE_LINK_SET_TRADE")) != 0);
 #endif
 
     codegen_backend_init();

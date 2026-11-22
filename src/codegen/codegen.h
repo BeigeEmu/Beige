@@ -38,6 +38,16 @@ typedef struct codeblock_t {
     uint16_t flags;
     uint8_t  ins;
     uint8_t  TOP;
+    /*Beige (4b): used and runs_left sit beside link_gen, so a link hop
+      reads and writes one cache line of its target block.*/
+    /*Run since eviction's sweep last passed it: the sweep passes it over
+      once (codegen_delete_random_block).*/
+    uint8_t used;
+
+    /*One bit per run from block->data still needed to pay for compiling.
+      Each dispatcher or linked entry shifts right, saturating at zero
+      without a branch. The compile pass itself does not count as a run.*/
+    uint8_t runs_left;
 #if defined(__aarch64__) || defined(_M_ARM64) || defined(__amd64__) || defined(_M_X64)
     /*Changes whenever the block is freed, recompiled or has a field a link
       slot relies on changed; never 0. See codegen_link.h.*/
@@ -63,15 +73,6 @@ typedef struct codeblock_t {
     /*First mem_block_t used by this block. Any subsequent mem_block_ts
       will be in the list starting at head_mem_block->next.*/
     struct mem_block_t *head_mem_block;
-
-    /*Run since eviction's sweep last passed it: the sweep passes it over
-      once (codegen_delete_random_block).*/
-    uint8_t used;
-
-    /*One bit per run from block->data still needed to pay for compiling.
-      Each dispatcher or linked entry shifts right, saturating at zero
-      without a branch. The compile pass itself does not count as a run.*/
-    uint8_t runs_left;
 
     /*Self-modifying-code thrash tracking: each time this block is compiled
       and then rewritten before it paid for itself (runs_left still not 0),

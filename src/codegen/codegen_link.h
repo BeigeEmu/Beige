@@ -70,6 +70,10 @@ typedef struct codegen_link_slot_t {
 
 /*Beige (Phase 4a): codegen_block.c*/
 extern int codegen_link_xlat_gen;
+/*Beige (4b): 1 = a key found in the slot's set trades records with the slot
+  (BEIGE_LINK_SET_TRADE=1, as before); 0 = the routine goes on with the
+  set's entry where it is. Read before the routine is built.*/
+extern int codegen_link_set_trade;
 #define CODEGEN_LINK_XLAT_RING0 0x80000000u
 static inline uint32_t
 codegen_link_xlat_key(void)

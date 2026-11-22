@@ -1474,7 +1474,7 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*run
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
 #        define LINK_SLOT(field) ((int32_t) offsetof(codegen_link_slot_t, field))
 #        define LINK_BLOCK(field) ((int32_t) offsetof(codeblock_t, field))
-#        define LINK_MAX_MISS    32
+#        define LINK_MAX_MISS    40
 #        define LX_CC_LE         0xe
 
 _Static_assert(offsetof(codegen_link_slot_t, npxc) == offsetof(codegen_link_slot_t, status) + 2,
@@ -1488,6 +1488,14 @@ _Static_assert(offsetof(codegen_link_slot_t, exit_pc) == 0 && offsetof(codegen_l
 _Static_assert((uint32_t) (13u * 0xc4ec4ec5u) == 1 && (uint64_t) sizeof(codegen_link_slots) < 0x100000000ull,
                "the set lookup finds a slot's site from its 32-bit offset with the inverse of 13");
 _Static_assert(CODEGEN_LINK_SET_ONE >= CODEGEN_LINK_SETS, "the set lookup takes CODEGEN_LINK_SET_ONE for no set");
+_Static_assert(offsetof(cpu_events_t, flush_pending) == offsetof(cpu_events_t, was_reset) + 4
+                   && offsetof(cpu_events_t, ne) == offsetof(cpu_events_t, init) + 4 && !(offsetof(cpu_events_t, was_reset) & 7)
+                   && !(offsetof(cpu_events_t, init) & 7),
+               "the event flags are read as quadwords of two adjacent fields");
+_Static_assert(!(sizeof(codeblock_t) & 63) && ((offsetof(codeblock_t, used) >> 6) == (offsetof(codeblock_t, link_gen) >> 6)),
+               "a hop touches one cache line of its target block (the array is page-aligned)");
+_Static_assert(offsetof(codegen_link_slot_t, two_page) == offsetof(codegen_link_slot_t, top) + 1,
+               "top and two_page are compared as one word");
 #        define LINK_SET_E(n) ((int32_t) offsetof(codegen_link_set_t, e[n]))
 
 /*op reg, [p] for a global p: RBP-relative in cpu_state, RIP-relative for the
@@ -1526,7 +1534,7 @@ build_link_routine(codeblock_t *block, const int one)
     int32_t *uncached;
     int32_t *no_paging;
     int32_t *cached;
-    int32_t *two_page;
+    int32_t *top_or_two;
     int32_t *one_page;
     int32_t *byte_mask;
     int32_t *no_paging_2;
@@ -1579,12 +1587,10 @@ build_link_routine(codeblock_t *block, const int one)
       Beige: below) is a miss too: the loop stops the processor or stalls it
       after each block while it is on, and a P_LVL2/P_LVL3 read by INS does
       not end its block*/
+    /*Beige (4b, upstream ea0524179): the 32-bit ORs first, since each clears
+      R9's top half, then the event pairs (was_reset and flush_pending, init
+      and ne) and the two settings as quadwords*/
     rx_rm(block, 0, 0, 0x0fb7, REG_R9, REG_RBP, rx_state(&cpu_state.abrt)); /*abrt and smi_line*/
-    lx_abs(block, 0, 0, 0x0b, REG_R9, &x86_was_reset);
-    lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_flush_pending);
-    lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_init);
-    lx_abs(block, 0, 0, 0x0b, REG_R9, &new_ne);
-    lx_abs(block, 0, 1, 0x0b, REG_R9, &cpu_settings); /*both settings, one OR R9, qword*/
     lx_abs(block, 0, 0, 0x0b, REG_R9, &cpu_dr_armed);
     /* Beige: STPCLK# (a P_LVL2/P_LVL3 read) and the F00F bus hang stop the
        processor in the loop, so neither may run on into a linked block. */
@@ -1596,6 +1602,9 @@ build_link_routine(codeblock_t *block, const int one)
        next one (always 0 with the processors in turns) */
     if (!one)
         lx_abs(block, 0, 0, 0x0b, REG_R9, &codegen_mutating);
+    lx_abs(block, 0, 1, 0x0b, REG_R9, &x86_was_reset); /*and cpu_flush_pending*/
+    lx_abs(block, 0, 1, 0x0b, REG_R9, &cpu_init);      /*and new_ne*/
+    lx_abs(block, 0, 1, 0x0b, REG_R9, &cpu_settings);  /*both settings*/
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
 
     /*NMI_TAKEABLE(): nmi here, the rest out of line*/
@@ -1650,8 +1659,7 @@ build_link_routine(codeblock_t *block, const int one)
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
     rx_rm(block, 0, 0, 0x8b, REG_R14, REG_RBP, rx_state(&cpu_state._cycles));
     lx_abs(block, 0, 0, 0x8b, REG_R9, &cpu_state._cycles_old);
-    rx_rr(block, 0, 0, 0x29, REG_R14, REG_R9); /*SUB R9D, R14D*/
-    rx_rr(block, 0, 0, 0x85, REG_R9, REG_R9);
+    rx_rr(block, 0, 0, 0x29, REG_R14, REG_R9); /*SUB R9D, R14D: flags as R9D's sign, both small*/
     miss[nr_miss++] = rx_jcc(block, LX_CC_LE);
     rx_rr(block, 0, 1, 0x01, REG_R9, REG_R10); /*ADD R10, R9: R9 is positive and zero-extended*/
     /*No timer due at the new TSC*/
@@ -1661,8 +1669,7 @@ build_link_routine(codeblock_t *block, const int one)
         rx_rm(block, 0, 1, 0x8b, REG_R9, REG_RBP, rx_state(&cpu_state.pc_timer_targetp));
         rx_rm(block, 0, 1, 0x8b, REG_R9, REG_R9, 0);
     }
-    rx_rr(block, 0, 1, 0x29, REG_R10, REG_R9); /*SUB R9, R10*/
-    rx_rr(block, 0, 1, 0x85, REG_R9, REG_R9);
+    rx_rr(block, 0, 1, 0x29, REG_R10, REG_R9); /*SUB R9, R10: no overflow, both below 2^63*/
     miss[nr_miss++] = rx_jcc(block, LX_CC_LE);
     /*Slice not used up*/
     rx_rr(block, 0, 0, 0x85, REG_R14, REG_R14);
@@ -1695,14 +1702,14 @@ build_link_routine(codeblock_t *block, const int one)
     rx_rm(block, 0, 1, 0x8b, REG_RDX, REG_RDX, 0);
     rx_rm(block, 0, 1, 0x85, REG_RDX, REG_RBX, LINK_SLOT(page_mask));
     miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
+    /*Beige (4b): TOP and two_page in one compare: EDX = top | two_page << 8,
+      so a one-page target with its TOP goes on, and anything else sorts
+      itself out of line*/
     rx_rm(block, 0, 0, 0x0fb6, REG_RCX, REG_RBX, LINK_SLOT(top_mask));
     rx_rm(block, 0, 0, 0x23, REG_RCX, REG_RBP, rx_state(&cpu_state.TOP));
-    rx_rm(block, 0, 0, 0x0fb6, REG_RDX, REG_RBX, LINK_SLOT(top));
-    rx_rr(block, 0, 0, 0x39, REG_RDX, REG_RCX); /*CMP ECX, EDX*/
-    miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
-    rx_rm(block, 0, 0, 0x0fb6, REG_RCX, REG_RBX, LINK_SLOT(two_page));
-    rx_rr(block, 0, 0, 0x85, REG_RCX, REG_RCX);
-    two_page      = rx_jcc(block, RX_CC_NZ);
+    rx_rm(block, 0, 0, 0x0fb7, REG_RDX, REG_RBX, LINK_SLOT(top)); /*and two_page*/
+    rx_rr(block, 0, 0, 0x39, REG_RDX, REG_RCX);                   /*CMP ECX, EDX*/
+    top_or_two  = rx_jcc(block, RX_CC_NZ);
     two_page_done = rx_here();
 
     /*Every check passed: the C loop's stores, then the next block*/
@@ -1851,7 +1858,14 @@ build_link_routine(codeblock_t *block, const int one)
       them. A readlookup2[] miss would make get_phys_noabrt() walk the page
       tables, so it is a miss here. ECX = the address, EDX = its physical
       address*/
-    rx_patch(two_page, rx_here());
+    rx_patch(top_or_two, rx_here());
+    /*Beige (4b): a one-page target here has the wrong TOP; a two-page one
+      must still have its TOP. ECX = TOP & top_mask, EDX = top | two_page << 8*/
+    rx_test_ri(block, REG_RDX, 0xff00);
+    miss[nr_miss++] = rx_jcc(block, RX_CC_Z);
+    rx_alu_ri(block, 0, 4, REG_RDX, 0xff);
+    rx_rr(block, 0, 0, 0x39, REG_RDX, REG_RCX); /*CMP ECX, EDX*/
+    miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
     rx_rm(block, 0, 1, 0x8b, REG_RCX, REG_RDI, LINK_BLOCK(page_mask2));
     rx_rr(block, 0, 1, 0x85, REG_RCX, REG_RCX);
     one_page = rx_jcc(block, RX_CC_Z);
@@ -1930,7 +1944,7 @@ build_link_routine(codeblock_t *block, const int one)
       below would rewrite records another processor may be reading or
       trading at once: a miss instead, and the C loop patches the slot
       under the code lock, which no processor holds while one runs here*/
-    if (!one) {
+    if (!one && codegen_link_set_trade) {
         lx_abs(block, 0, 0, 0x8b, REG_R9, &cpu_atomic_active);
         rx_rr(block, 0, 0, 0x85, REG_R9, REG_R9);
         miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
@@ -1981,23 +1995,33 @@ build_link_routine(codeblock_t *block, const int one)
     rx_mov_ri(block, REG_R12, sizeof(codegen_link_slot_t));
     rx_rr(block, 0, 0, 0x0faf, REG_R12, REG_RCX); /*IMUL R12D, ECX*/
     rx_rr(block, 0, 1, 0x01, REG_RDI, REG_R12);   /*ADD R12, RDI*/
-    /*The two records trade places, five words at a time*/
-    for (int k = 0; k < (int) sizeof(codegen_link_slot_t); k += 40) {
-        static const int slot_regs[5]  = { REG_RAX, REG_RCX, REG_RDX, REG_RDI, REG_R8 };
-        static const int entry_regs[5] = { REG_R9, REG_R10, REG_R11, REG_R13, REG_R14 };
-        const int        nr            = ((int) sizeof(codegen_link_slot_t) - k) < 40 ? ((int) sizeof(codegen_link_slot_t) - k) / 8 : 5;
+    /*Beige (4b): the checks go on with the entry's record where it is (RBX),
+      RAX still the exit's slot: no trade, so nothing but the order is
+      written, and with processors at the same time too. A miss from there
+      returns with the slot, and codegen_link_patch() makes the trade then
+      (link_set_keep() finds the entry by its key)*/
+    if (!codegen_link_set_trade) {
+        rx_rm(block, 0, 1, 0x8d, REG_RBX, REG_R12, LINK_SET_E(0)); /*LEA RBX, [R12 + e]*/
+        rx_patch(rx_jmp(block), key_done);
+    } else {
+        /*The two records trade places, five words at a time*/
+        for (int k = 0; k < (int) sizeof(codegen_link_slot_t); k += 40) {
+            static const int slot_regs[5]  = { REG_RAX, REG_RCX, REG_RDX, REG_RDI, REG_R8 };
+            static const int entry_regs[5] = { REG_R9, REG_R10, REG_R11, REG_R13, REG_R14 };
+            const int        nr            = ((int) sizeof(codegen_link_slot_t) - k) < 40 ? ((int) sizeof(codegen_link_slot_t) - k) / 8 : 5;
 
-        for (int c = 0; c < nr; c++)
-            rx_rm(block, 0, 1, 0x8b, slot_regs[c], REG_RBX, k + c * 8);
-        for (int c = 0; c < nr; c++)
-            rx_rm(block, 0, 1, 0x8b, entry_regs[c], REG_R12, LINK_SET_E(0) + k + c * 8);
-        for (int c = 0; c < nr; c++)
-            rx_rm(block, 0, 1, 0x89, entry_regs[c], REG_RBX, k + c * 8);
-        for (int c = 0; c < nr; c++)
-            rx_rm(block, 0, 1, 0x89, slot_regs[c], REG_R12, LINK_SET_E(0) + k + c * 8);
+            for (int c = 0; c < nr; c++)
+                rx_rm(block, 0, 1, 0x8b, slot_regs[c], REG_RBX, k + c * 8);
+            for (int c = 0; c < nr; c++)
+                rx_rm(block, 0, 1, 0x8b, entry_regs[c], REG_R12, LINK_SET_E(0) + k + c * 8);
+            for (int c = 0; c < nr; c++)
+                rx_rm(block, 0, 1, 0x89, entry_regs[c], REG_RBX, k + c * 8);
+            for (int c = 0; c < nr; c++)
+                rx_rm(block, 0, 1, 0x89, slot_regs[c], REG_R12, LINK_SET_E(0) + k + c * 8);
+        }
+        rx_rr(block, 0, 1, 0x89, REG_RBX, REG_RAX); /*MOV RAX, RBX*/
+        rx_patch(rx_jmp(block), key_done);
     }
-    rx_rr(block, 0, 1, 0x89, REG_RBX, REG_RAX); /*MOV RAX, RBX*/
-    rx_patch(rx_jmp(block), key_done);
 
     if (nr_miss > LINK_MAX_MISS)
         fatal("build_link_routine - too many miss branches\n");
@@ -2019,8 +2043,9 @@ codegen_backend_link_select(void)
 /* Beige: BEIGE_JIT_STATS. Called as the block that missed returns to C,
    before the loop touches anything: the state is the routine's. The checks
    are build_link_routine()'s, in its order; the first that fails is the
-   reason. A key mismatch the routine's set resolved has already swapped
-   the slot's record, so the slot then matches and the next check decides. */
+   reason. A key mismatch the routine's set resolved went on with the set's
+   entry (Beige 4b; with BEIGE_LINK_SET_TRADE=1 it swapped the slot's
+   record, so the slot then matches), and the next check decides. */
 int
 codegen_backend_link_miss_reason(const codegen_link_slot_t *slot)
 {
@@ -2032,8 +2057,23 @@ codegen_backend_link_miss_reason(const codegen_link_slot_t *slot)
     uint32_t        status;
     uint32_t        phys;
 
-    if ((slot->exit_pc != cpu_state.pc) || (slot->exit_cs != cs))
-        return JSTAT_MISS_KEY;
+    if ((slot->exit_pc != cpu_state.pc) || (slot->exit_cs != cs)) {
+        /*Beige (4b): the routine went on with the set's entry that has the
+          key, where it is*/
+        const int      site = ((uintptr_t) slot - (uintptr_t) codegen_link_slots) / sizeof(codegen_link_slot_t);
+        const uint16_t set  = codegen_link_site_set[site];
+        int            n;
+
+        if (codegen_link_set_trade || !set || (set >= CODEGEN_LINK_SETS))
+            return JSTAT_MISS_KEY;
+        for (n = 0; n < 3; n++) {
+            if ((codegen_link_sets[set].e[n].exit_pc == cpu_state.pc) && (codegen_link_sets[set].e[n].exit_cs == cs))
+                break;
+        }
+        if (n == 3)
+            return JSTAT_MISS_KEY;
+        slot = &codegen_link_sets[set].e[n];
+    }
     if (slot->entry == NULL)
         return JSTAT_MISS_EMPTY;
     if (slot->block->link_gen != slot->gen)
