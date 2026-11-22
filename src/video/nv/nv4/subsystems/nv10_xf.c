@@ -49,11 +49,16 @@
  */
 #include <math.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#if defined(__SSE2__) && !defined(NV10_XF_SCALAR)
+#    include <emmintrin.h>
+#    define NV10_XF_SSE2 1
+#endif
 #include <beige/beige.h>
 #include <beige/device.h>
 #include <beige/mem.h>
@@ -83,6 +88,8 @@
 #define FP32_ISNAN(x) (FP32_EXP(x) == FP32_MAXE && FP32_FRACT(x) != 0)
 #define FP32_ISINF(x) (FP32_EXP(x) == FP32_MAXE && FP32_FRACT(x) == 0)
 #define FP32_INF(s)   ((uint32_t) (s) << 31 | 0x7f800000u)
+
+#define XF_ALWAYS_INLINE static inline __attribute__((always_inline))
 
 static inline uint32_t
 extr(uint32_t a, int b, int c)
@@ -178,7 +185,7 @@ xf_s2lt(uint32_t x)
 }
 
 static uint32_t
-xf_sum(const uint32_t *v, int n, int version)
+xf_sum_slow(const uint32_t *v, int n, int version)
 {
     bool     infn = false, infp = false, sv[4], sr;
     int      ev[4], er = 0;
@@ -228,12 +235,69 @@ xf_sum(const uint32_t *v, int n, int version)
     return fp32_mkfin(sr, er, (uint32_t) res, FP_FTZ | ((version < 3) ? FP_RZ : FP_RZO));
 }
 
-static uint32_t
+/* The same sum for version 1 (the NV10's), with the inputs neither NaN
+   nor infinite taken without the general code: the operands' implicit
+   bits, the shifts to the largest exponent + 2 (truncating), the signed
+   sum normalized to bit 30 and cut to 24 bits, then fp32_mkfin()'s FTZ
+   and RZ cases worked out for a 24-bit significand. */
+/* xf_sum()'s end: res the signed sum of the shifted significands, emax
+   the largest exponent */
+XF_ALWAYS_INLINE uint32_t
+xf_sum_tail(int32_t res, int emax)
+{
+    uint32_t u;
+    int      sh, er;
+
+    if (res == 0)
+        return 0;
+    u  = (res < 0) ? (uint32_t) -res : (uint32_t) res;
+    sh = __builtin_clz(u) - 1;
+    er = emax + 2 - sh;
+    u  = (u << sh) >> 7;
+    if (er <= 0)
+        return (uint32_t) (res < 0) << 31;
+    if (er >= FP32_MAXE)
+        return (uint32_t) (res < 0) << 31 | 0x7f7fffffu;
+    return (uint32_t) (res < 0) << 31 | (uint32_t) er << 23 | (u - FP32_IONE);
+}
+
+XF_ALWAYS_INLINE uint32_t
+xf_sum(const uint32_t *v, int n)
+{
+    uint32_t amax = 0;
+    int32_t  res = 0;
+    int      emax, sh;
+
+    for (int i = 0; i < n; i++) {
+        uint32_t a = v[i] & 0x7fffffffu;
+
+        if (a > amax)
+            amax = a;
+    }
+    if (amax >= 0x7f800000u)
+        return xf_sum_slow(v, n, 1);
+    emax = (int) (amax >> 23);
+    for (int i = 0; i < n; i++) {
+        int      e = (int) FP32_EXP(v[i]);
+        uint32_t f = FP32_FRACT(v[i]) | (e ? FP32_IONE : 0);
+        uint32_t m = 0u - (v[i] >> 31);
+
+        /* shr32(f, emax + 2 - e - 7, FP_RZ) -- from -5 (a left shift) up,
+           truncating -- as (f << 5) >> (emax - e), exact for f < 2^24,
+           and 0 once that is 31 or more; then the sign, without branches */
+        sh = emax - e;
+        f  = (f << 5) >> ((sh < 31) ? sh : 31);
+        res += (int32_t) ((f ^ m) - m);
+    }
+    return xf_sum_tail(res, emax);
+}
+
+XF_ALWAYS_INLINE uint32_t
 xf_add(uint32_t a, uint32_t b)
 {
     uint32_t v[2] = { a, b };
 
-    return xf_sum(v, 2, 1);
+    return xf_sum(v, 2);
 }
 
 static const uint8_t xf_rcp_lut_v1[0x40] = {
@@ -324,7 +388,7 @@ xf_rsq(uint32_t x)
 /* Transform (pgraph_celsius_xfrm.c: xfrm_*).                          */
 /* ------------------------------------------------------------------ */
 static uint32_t
-x_mul(uint32_t a, uint32_t b)
+x_mul_slow(uint32_t a, uint32_t b)
 {
     bool     sign = extr(a, 31, 1) ^ extr(b, 31, 1);
     int      expa = extr(a, 23, 8), expb = extr(b, 23, 8);
@@ -357,8 +421,30 @@ x_mul(uint32_t a, uint32_t b)
     return (uint32_t) sign << 31 | (uint32_t) exp << 23 | (fr & 0x7fffff);
 }
 
+/* x_mul_slow() with both exponents 1-FEh (neither zero nor infinite
+   nor NaN) worked out without the special cases */
+XF_ALWAYS_INLINE uint32_t
+x_mul(uint32_t a, uint32_t b)
+{
+    uint32_t ea = FP32_EXP(a), eb = FP32_EXP(b), sign = (a ^ b) & 0x80000000u;
+    uint64_t frx;
+    uint32_t hi;
+    int      exp;
+
+    if (((ea - 1) >= 0xfe) || ((eb - 1) >= 0xfe))
+        return x_mul_slow(a, b);
+    frx = ((uint64_t) (FP32_FRACT(a) | FP32_IONE) * (FP32_FRACT(b) | FP32_IONE)) >> 23;
+    hi  = (uint32_t) (frx >> 24);
+    exp = (int) (ea + eb) - 0x7f + (int) hi;
+    if (exp <= 0)
+        return sign;
+    if (exp >= 0xff)
+        return sign | 0x7f7fffffu;
+    return sign | (uint32_t) exp << 23 | ((uint32_t) (frx >> hi) & 0x7fffff);
+}
+
 static void
-x_vmul(uint32_t d[4], const uint32_t a[4], const uint32_t b[4])
+x_vmul_s(uint32_t d[4], const uint32_t a[4], const uint32_t b[4])
 {
     for (int i = 0; i < 4; i++)
         d[i] = x_mul(a[i], b[i]);
@@ -375,7 +461,7 @@ x_vmula(uint32_t d[4], const uint32_t a[4], const uint32_t b[4])
 }
 
 static void
-x_vadda(uint32_t d[4], const uint32_t a[4], const uint32_t b[4])
+x_vadda_s(uint32_t d[4], const uint32_t a[4], const uint32_t b[4])
 {
     uint32_t w = a[3];
 
@@ -406,8 +492,8 @@ x_dp4(const uint32_t a[4], const uint32_t b[4])
 {
     uint32_t t[4];
 
-    x_vmul(t, a, b);
-    return xf_sum(t, 4, 1);
+    x_vmul_s(t, a, b);
+    return xf_sum(t, 4);
 }
 
 static uint32_t
@@ -415,8 +501,8 @@ x_dp3(const uint32_t a[4], const uint32_t b[4])
 {
     uint32_t t[4];
 
-    x_vmul(t, a, b);
-    return xf_sum(t, 3, 1);
+    x_vmul_s(t, a, b);
+    return xf_sum(t, 3);
 }
 
 static void
@@ -445,7 +531,154 @@ x_vnormf(uint32_t d[4], const uint32_t a[4])
     x_vsmr(d, xf_rsq(x_dp3(a, a) & 0x7fffffffu));
 }
 
-static void
+/* ------------------------------------------------------------------ */
+/* The same operations four lanes at a time (SSE2), for operands with  */
+/* no exponent FFh: x_mul() and xf_sum() are integer work on the bit   */
+/* patterns, done here with the same steps, so the results are the    */
+/* scalar functions' bit for bit. Any infinity or NaN in the operands  */
+/* takes the scalar code instead.                                      */
+/* ------------------------------------------------------------------ */
+#ifdef NV10_XF_SSE2
+/* any lane of v with exponent FFh */
+XF_ALWAYS_INLINE int
+xv_special(__m128i v)
+{
+    const __m128i e = _mm_set1_epi32(0x7f800000);
+
+    return _mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(v, e), e));
+}
+
+/* the low 32 bits of each 64-bit lane's x * y >> sh, x and y the low
+   halves of the 32-bit lanes (lanes 0 and 2, then 1 and 3) */
+#define XV_MULSHR(x, y, sh)                                                                                              \
+    _mm_or_si128(_mm_srli_epi64(_mm_mul_epu32((x), (y)), (sh)),                                                          \
+                 _mm_slli_epi64(_mm_srli_epi64(_mm_mul_epu32(_mm_srli_epi64((x), 32), _mm_srli_epi64((y), 32)), (sh)), 32))
+
+XF_ALWAYS_INLINE __m128i
+xv_blend(__m128i m, __m128i a, __m128i b)
+{
+    return _mm_or_si128(_mm_and_si128(m, a), _mm_andnot_si128(m, b));
+}
+
+/* x_mul() on four lanes */
+XF_ALWAYS_INLINE __m128i
+xv_mul(__m128i a, __m128i b)
+{
+    const __m128i ff = _mm_set1_epi32(0xff), fm = _mm_set1_epi32(0x7fffff), one = _mm_set1_epi32(FP32_IONE);
+    const __m128i z  = _mm_setzero_si128();
+    __m128i       ea = _mm_and_si128(_mm_srli_epi32(a, 23), ff), eb = _mm_and_si128(_mm_srli_epi32(b, 23), ff);
+    __m128i       sign = _mm_and_si128(_mm_xor_si128(a, b), _mm_set1_epi32(0x80000000));
+    __m128i       fa = _mm_or_si128(_mm_and_si128(a, fm), one), fb = _mm_or_si128(_mm_and_si128(b, fm), one);
+    __m128i       frx = XV_MULSHR(fa, fb, 23); /* 24 x 24 bits >> 23: below 2^25 */
+    __m128i       hi  = _mm_srli_epi32(frx, 24);
+    __m128i       fr  = xv_blend(_mm_sub_epi32(z, hi), _mm_srli_epi32(frx, 1), frx);
+    __m128i       exp = _mm_add_epi32(_mm_sub_epi32(_mm_add_epi32(ea, eb), _mm_set1_epi32(0x7f)), hi);
+    __m128i       r   = _mm_or_si128(_mm_or_si128(sign, _mm_slli_epi32(exp, 23)), _mm_and_si128(fr, fm));
+
+    r = xv_blend(_mm_cmplt_epi32(exp, _mm_set1_epi32(1)), sign, r);
+    r = xv_blend(_mm_cmpgt_epi32(exp, _mm_set1_epi32(0xfe)), _mm_or_si128(sign, _mm_set1_epi32(0x7f7fffff)), r);
+    /* a zero exponent on either side: +0 */
+    return _mm_andnot_si128(_mm_or_si128(_mm_cmpeq_epi32(ea, z), _mm_cmpeq_epi32(eb, z)), r);
+}
+
+/* xf_sum() of p[0..n-1], lane by lane: the signed sums of the shifted
+   significands and the largest exponents; xf_sum_tail() finishes them */
+XF_ALWAYS_INLINE void
+xv_sum(uint32_t d[4], const __m128i *p, int n)
+{
+    const __m128i ff = _mm_set1_epi32(0xff), fm = _mm_set1_epi32(0x7fffff), one = _mm_set1_epi32(FP32_IONE);
+    const __m128i abs = _mm_set1_epi32(0x7fffffff), z = _mm_setzero_si128(), c31 = _mm_set1_epi32(31);
+    __m128i       amax = _mm_and_si128(p[0], abs), emax, res = z;
+    union {
+        __m128i  v;
+        uint32_t u[4];
+    } r, e;
+
+    for (int k = 1; k < n; k++) {
+        __m128i a = _mm_and_si128(p[k], abs);
+
+        amax = xv_blend(_mm_cmpgt_epi32(a, amax), a, amax);
+    }
+    emax = _mm_srli_epi32(amax, 23);
+    for (int k = 0; k < n; k++) {
+        __m128i ek = _mm_and_si128(_mm_srli_epi32(p[k], 23), ff);
+        __m128i f  = _mm_or_si128(_mm_and_si128(p[k], fm), _mm_andnot_si128(_mm_cmpeq_epi32(ek, z), one));
+        __m128i sh = _mm_sub_epi32(emax, ek);
+        __m128i m, sg;
+
+        /* (f << 5) >> min(emax - e, 31) as xf_sum(): a multiply by
+           2^(31 - shift), made as a float and converted (2^31 comes out
+           as 80000000h, the unsigned 2^31), then >> 31 */
+        sh = xv_blend(_mm_cmpgt_epi32(sh, c31), c31, sh);
+        m  = _mm_cvttps_epi32(_mm_castsi128_ps(_mm_slli_epi32(_mm_sub_epi32(_mm_set1_epi32(127 + 31), sh), 23)));
+        f  = XV_MULSHR(_mm_slli_epi32(f, 5), m, 31);
+        sg = _mm_srai_epi32(p[k], 31);
+        res = _mm_add_epi32(res, _mm_sub_epi32(_mm_xor_si128(f, sg), sg));
+    }
+    r.v = res;
+    e.v = emax;
+    for (int i = 0; i < 4; i++)
+        d[i] = xf_sum_tail((int32_t) r.u[i], (int) e.u[i]);
+}
+#endif
+
+/* x_vmul(): four products */
+XF_ALWAYS_INLINE void
+x_vmul(uint32_t d[4], const uint32_t a[4], const uint32_t b[4])
+{
+#ifdef NV10_XF_SSE2
+    __m128i va = _mm_loadu_si128((const __m128i *) a), vb = _mm_loadu_si128((const __m128i *) b);
+
+    if (!(xv_special(va) | xv_special(vb))) {
+        _mm_storeu_si128((__m128i *) d, xv_mul(va, vb));
+        return;
+    }
+#endif
+    x_vmul_s(d, a, b);
+}
+
+/* x_vadda(): three sums, w from a */
+XF_ALWAYS_INLINE void
+x_vadda(uint32_t d[4], const uint32_t a[4], const uint32_t b[4])
+{
+#ifdef NV10_XF_SSE2
+    __m128i p[2] = { _mm_loadu_si128((const __m128i *) a), _mm_loadu_si128((const __m128i *) b) };
+
+    if (!(xv_special(p[0]) | xv_special(p[1]))) {
+        uint32_t w = a[3];
+
+        xv_sum(d, p, 2);
+        d[3] = w;
+        return;
+    }
+#endif
+    x_vadda_s(d, a, b);
+}
+
+/* x_mmul() (n 4) and x_mmul3() (n 3) by the matrix at vec4 slot
+   4 * blk, from its columns (nv10_xf_build()) */
+XF_ALWAYS_INLINE void
+x_mmul_x(const nv10_xf_t *x, uint32_t d[4], const uint32_t a[4], int blk, int n)
+{
+#ifdef NV10_XF_SSE2
+    __m128i va = _mm_loadu_si128((const __m128i *) a);
+
+    if (!x->xt_special[blk] && !xv_special(va)) {
+        __m128i p[4];
+
+        for (int k = 0; k < n; k++)
+            p[k] = xv_mul(_mm_set1_epi32((int) a[k]), _mm_loadu_si128((const __m128i *) x->xt[blk][k]));
+        xv_sum(d, p, n);
+        return;
+    }
+#endif
+    if (n == 4)
+        x_mmul(d, a, &x->xfrm[blk * 4]);
+    else
+        x_mmul3(d, a, &x->xfrm[blk * 4]);
+}
+
+XF_ALWAYS_INLINE void
 x_vnorm(uint32_t d[4], const uint32_t a[4])
 {
     uint32_t r[4];
@@ -474,7 +707,7 @@ lt_sx(uint32_t v)
 }
 
 static uint32_t
-lt_mul_x(uint32_t a, uint32_t b, int sat)
+lt_mul_slow(uint32_t a, uint32_t b, int sat)
 {
     bool     sign = extr(a, 31, 1) ^ extr(b, 31, 1);
     int      expa = extr(a, 23, 8), expb = extr(b, 23, 8);
@@ -507,11 +740,34 @@ lt_mul_x(uint32_t a, uint32_t b, int sat)
     return (uint32_t) sign << 31 | (uint32_t) exp << 23 | (fr & 0x1fff) << 10;
 }
 
+/* lt_mul_slow() for two finite non-zero exponents */
+XF_ALWAYS_INLINE uint32_t
+lt_mul_x(uint32_t a, uint32_t b, int sat)
+{
+    uint32_t ea = FP32_EXP(a), eb = FP32_EXP(b), sign = (a ^ b) & 0x80000000u;
+    uint32_t fr, hi;
+    int      exp;
+
+    if (((ea - 1) >= 0xfe) || ((eb - 1) >= 0xfe))
+        return lt_mul_slow(a, b, sat);
+    exp = (int) (ea + eb) - 0x7f;
+    if (sat && (exp >= 0xff))
+        return sign | 0x7f800000u;
+    fr = ((extr(a, 10, 13) | 1u << 13) * (extr(b, 10, 13) | 1u << 13)) >> 13;
+    hi = fr >> 14;
+    exp += (int) hi;
+    if (exp <= 0)
+        return sign;
+    if (exp >= 0xff)
+        return sign | 0xfeu << 23 | 0x1fffu << 10;
+    return sign | (uint32_t) exp << 23 | ((fr >> hi) & 0x1fff) << 10;
+}
+
 #define lt_mul(a, b)  lt_mul_x((a), (b), 0)
 #define lts_mul(a, b) lt_mul_x((a), (b), 1)
 
 static uint32_t
-lt_add3(const uint32_t *v)
+lt_add3_slow(const uint32_t *v)
 {
     bool     pinf = false, ninf = false, sv[3], sr;
     int      ev[3], er = 0;
@@ -564,6 +820,52 @@ lt_add3(const uint32_t *v)
     return fp32_mkfin(sr, er, (uint32_t) res << 10, FP_RZ | FP_FTZ);
 }
 
+/* lt_add3_slow() with no NaN or infinity among the inputs: 14-bit
+   significands shifted to the largest exponent + 2, the sum normalized
+   to bit 20 and cut to 14 bits, then fp32_mkfin()'s RZ/FTZ cases */
+XF_ALWAYS_INLINE uint32_t
+lt_add3(const uint32_t *v)
+{
+    uint32_t amax = 0, u;
+    int32_t  res = 0;
+    int      emax, er, sh;
+
+    for (int i = 0; i < 3; i++) {
+        uint32_t a = v[i] & 0x7fffffffu;
+
+        if (a > amax)
+            amax = a;
+    }
+    if (amax >= 0x7f800000u)
+        return lt_add3_slow(v);
+    emax = (int) (amax >> 23);
+    for (int i = 0; i < 3; i++) {
+        int      e = (int) FP32_EXP(v[i]);
+        uint32_t f = (FP32_FRACT(v[i]) | (e ? FP32_IONE : 0)) >> 10;
+        uint32_t m = 0u - (v[i] >> 31);
+
+        /* shr32(f, emax + 2 - e - 7, FP_RZ) -- from -5 (a left shift) up,
+           truncating -- as (f << 5) >> (emax - e), exact for f < 2^24,
+           and 0 once that is 31 or more; then the sign, without branches */
+        sh = emax - e;
+        f  = (f << 5) >> ((sh < 31) ? sh : 31);
+        res += (int32_t) ((f ^ m) - m);
+    }
+    if (res == 0)
+        return 0;
+    u  = (res < 0) ? (uint32_t) -res : (uint32_t) res;
+    sh = __builtin_clz(u) - 11; /* to bit 20 */
+    er = emax + 2 - sh;
+    u  = (u << sh) >> 7;
+    if (er >= 0xff) {
+        er = 0xfe;
+        u  = 0x3fff;
+    }
+    if (er <= 0)
+        return (uint32_t) (res < 0) << 31;
+    return (uint32_t) (res < 0) << 31 | (uint32_t) er << 23 | ((u << 10) - FP32_IONE);
+}
+
 static uint32_t
 lt_add(uint32_t a, uint32_t b)
 {
@@ -573,7 +875,7 @@ lt_add(uint32_t a, uint32_t b)
 }
 
 static uint32_t
-lts_add(uint32_t a, uint32_t b)
+lts_add_slow(uint32_t a, uint32_t b)
 {
     bool     sa, sb, sr;
     int      ea, eb, er;
@@ -610,6 +912,39 @@ lts_add(uint32_t a, uint32_t b)
     return fp32_mkfin(sr, er, (uint32_t) res << 10, FP_RZ | FP_FTZ);
 }
 
+/* lts_add_slow() with neither input NaN nor infinite */
+XF_ALWAYS_INLINE uint32_t
+lts_add(uint32_t a, uint32_t b)
+{
+    int      ea = (int) FP32_EXP(a), eb = (int) FP32_EXP(b), emax, er, sh;
+    uint32_t fa, fb, ma, mb, u;
+    int32_t  res;
+
+    if (((a & 0x7fffffffu) >= 0x7f800000u) || ((b & 0x7fffffffu) >= 0x7f800000u))
+        return lts_add_slow(a, b);
+    emax = (ea > eb) ? ea : eb;
+    fa   = ea ? ((FP32_FRACT(a) >> 10) | 0x2000) : 0;
+    fb   = eb ? ((FP32_FRACT(b) >> 10) | 0x2000) : 0;
+    sh   = emax - ea;
+    fa   = fa >> ((sh < 31) ? sh : 31); /* fa < 2^14: 0 from 14 on */
+    sh   = emax - eb;
+    fb   = fb >> ((sh < 31) ? sh : 31);
+    ma   = 0u - (a >> 31);
+    mb   = 0u - (b >> 31);
+    res  = (int32_t) (((fa ^ ma) - ma) + ((fb ^ mb) - mb));
+    if (res == 0)
+        return 0;
+    u  = (res < 0) ? (uint32_t) -res : (uint32_t) res;
+    sh = __builtin_clz(u) - 17; /* to bit 14 */
+    er = emax + 1 - sh;
+    u  = (u << sh) >> 1;
+    if (er <= 0)
+        return (uint32_t) (res < 0) << 31;
+    if (er >= FP32_MAXE)
+        return (uint32_t) (res < 0) << 31 | 0x7f7fffffu;
+    return (uint32_t) (res < 0) << 31 | (uint32_t) er << 23 | ((u << 10) - FP32_IONE);
+}
+
 static uint32_t
 lt_rcp(uint32_t x)
 {
@@ -642,7 +977,7 @@ lt_rcp(uint32_t x)
 }
 
 static uint32_t
-lt_dp(const uint32_t a[3], const uint32_t b[3])
+lt_dp_s(const uint32_t a[3], const uint32_t b[3])
 {
     uint32_t t[3];
 
@@ -652,17 +987,154 @@ lt_dp(const uint32_t a[3], const uint32_t b[3])
 }
 
 static void
-lt_vmul(uint32_t d[3], const uint32_t a[3], const uint32_t b[3])
+lt_vmul_s(uint32_t d[3], const uint32_t a[3], const uint32_t b[3])
 {
     for (int i = 0; i < 3; i++)
         d[i] = lt_mul(a[i], b[i]);
 }
 
 static void
-lt_vadd(uint32_t d[3], const uint32_t a[3], const uint32_t b[3])
+lt_vadd_s(uint32_t d[3], const uint32_t a[3], const uint32_t b[3])
 {
     for (int i = 0; i < 3; i++)
         d[i] = lt_add(a[i], b[i]);
+}
+
+/* The lighting unit's three-lane operations four lanes at a time
+   (SSE2), lanes 0-2 meaningful: lt_mul() and lt_add() worked out with the
+   same integer steps; an infinity or NaN in lanes 0-2 takes the scalar
+   code. Every array passed has four words; lane 3 is computed and thrown
+   away (stored, but never read as a result). */
+#ifdef NV10_XF_SSE2
+XF_ALWAYS_INLINE int
+xv_special3(__m128i v)
+{
+    return xv_special(v) & 0xfff;
+}
+
+/* lt_mul() (sat 0) on four lanes, no exponent FFh */
+XF_ALWAYS_INLINE __m128i
+xv_ltmul(__m128i a, __m128i b)
+{
+    const __m128i ff = _mm_set1_epi32(0xff), m13 = _mm_set1_epi32(0x1fff), one = _mm_set1_epi32(0x2000);
+    const __m128i z  = _mm_setzero_si128();
+    __m128i       ea = _mm_and_si128(_mm_srli_epi32(a, 23), ff), eb = _mm_and_si128(_mm_srli_epi32(b, 23), ff);
+    __m128i       sign = _mm_and_si128(_mm_xor_si128(a, b), _mm_set1_epi32(0x80000000));
+    __m128i       fa = _mm_or_si128(_mm_and_si128(_mm_srli_epi32(a, 10), m13), one);
+    __m128i       fb = _mm_or_si128(_mm_and_si128(_mm_srli_epi32(b, 10), m13), one);
+    __m128i       fr = _mm_srli_epi32(_mm_madd_epi16(fa, fb), 13); /* 14 x 14 bits, the high halves 0 */
+    __m128i       hi = _mm_srli_epi32(fr, 14);
+    __m128i       exp = _mm_add_epi32(_mm_sub_epi32(_mm_add_epi32(ea, eb), _mm_set1_epi32(0x7f)), hi);
+    __m128i       r;
+
+    fr = xv_blend(_mm_sub_epi32(z, hi), _mm_srli_epi32(fr, 1), fr);
+    r  = _mm_or_si128(_mm_or_si128(sign, _mm_slli_epi32(exp, 23)), _mm_slli_epi32(_mm_and_si128(fr, m13), 10));
+    r  = xv_blend(_mm_cmplt_epi32(exp, _mm_set1_epi32(1)), sign, r);
+    r  = xv_blend(_mm_cmpgt_epi32(exp, _mm_set1_epi32(0xfe)), _mm_or_si128(sign, _mm_set1_epi32(0x7f7ffc00)), r);
+    return _mm_andnot_si128(_mm_or_si128(_mm_cmpeq_epi32(ea, z), _mm_cmpeq_epi32(eb, z)), r);
+}
+
+/* 2^(31 - s) for s 0-31 (2^31 converts to 80000000h, the unsigned 2^31) */
+XF_ALWAYS_INLINE __m128i
+xv_pow2_31(__m128i s)
+{
+    return _mm_cvttps_epi32(_mm_castsi128_ps(_mm_slli_epi32(_mm_sub_epi32(_mm_set1_epi32(127 + 31), s), 23)));
+}
+
+/* lt_add() (lt_add3() with a third operand 0) on four lanes, no exponent
+   FFh. The sum is below 2^20, so its conversion to float is exact and
+   gives the leading bit (the exponent) and the 13 bits below it (the top
+   of the fraction): the normalization and the cut to 14 bits at once. */
+XF_ALWAYS_INLINE __m128i
+xv_ltadd(__m128i a, __m128i b)
+{
+    const __m128i ff = _mm_set1_epi32(0xff), fm = _mm_set1_epi32(0x7fffff), one = _mm_set1_epi32(FP32_IONE);
+    const __m128i z  = _mm_setzero_si128(), c31 = _mm_set1_epi32(31);
+    __m128i       ea = _mm_and_si128(_mm_srli_epi32(a, 23), ff), eb = _mm_and_si128(_mm_srli_epi32(b, 23), ff);
+    __m128i       emax = xv_blend(_mm_cmpgt_epi32(ea, eb), ea, eb);
+    __m128i       fa = _mm_srli_epi32(_mm_or_si128(_mm_and_si128(a, fm), _mm_andnot_si128(_mm_cmpeq_epi32(ea, z), one)), 10);
+    __m128i       fb = _mm_srli_epi32(_mm_or_si128(_mm_and_si128(b, fm), _mm_andnot_si128(_mm_cmpeq_epi32(eb, z), one)), 10);
+    __m128i       sa = _mm_sub_epi32(emax, ea), sb = _mm_sub_epi32(emax, eb);
+    __m128i       ga = _mm_srai_epi32(a, 31), gb = _mm_srai_epi32(b, 31);
+    __m128i       res, sr, u, fl, er, r;
+
+    sa  = xv_blend(_mm_cmpgt_epi32(sa, c31), c31, sa);
+    sb  = xv_blend(_mm_cmpgt_epi32(sb, c31), c31, sb);
+    fa  = XV_MULSHR(_mm_slli_epi32(fa, 5), xv_pow2_31(sa), 31);
+    fb  = XV_MULSHR(_mm_slli_epi32(fb, 5), xv_pow2_31(sb), 31);
+    res = _mm_add_epi32(_mm_sub_epi32(_mm_xor_si128(fa, ga), ga), _mm_sub_epi32(_mm_xor_si128(fb, gb), gb));
+    sr  = _mm_srai_epi32(res, 31);
+    u   = _mm_sub_epi32(_mm_xor_si128(res, sr), sr);
+    fl  = _mm_castps_si128(_mm_cvtepi32_ps(u));
+    /* er = emax + 2 - (20 - h), h the leading bit: fl's exponent - 127 */
+    er = _mm_sub_epi32(_mm_add_epi32(emax, _mm_srli_epi32(fl, 23)), _mm_set1_epi32(127 + 18));
+    sr = _mm_and_si128(sr, _mm_set1_epi32(0x80000000));
+    r  = _mm_or_si128(_mm_or_si128(sr, _mm_slli_epi32(er, 23)), _mm_and_si128(fl, _mm_set1_epi32(0x7ffc00)));
+    r  = xv_blend(_mm_cmpgt_epi32(er, _mm_set1_epi32(0xfe)), _mm_or_si128(sr, _mm_set1_epi32(0x7f7ffc00)), r);
+    r  = xv_blend(_mm_cmplt_epi32(er, _mm_set1_epi32(1)), sr, r);
+    return _mm_andnot_si128(_mm_cmpeq_epi32(u, z), r);
+}
+#endif
+
+XF_ALWAYS_INLINE void
+lt_vmul(uint32_t d[4], const uint32_t a[4], const uint32_t b[4])
+{
+#ifdef NV10_XF_SSE2
+    __m128i va = _mm_loadu_si128((const __m128i *) a), vb = _mm_loadu_si128((const __m128i *) b);
+
+    if (!(xv_special3(va) | xv_special3(vb))) {
+        _mm_storeu_si128((__m128i *) d, xv_ltmul(va, vb));
+        return;
+    }
+#endif
+    lt_vmul_s(d, a, b);
+}
+
+/* d = s * b, lane by lane */
+XF_ALWAYS_INLINE void
+lt_vsmul(uint32_t d[4], uint32_t s, const uint32_t b[4])
+{
+#ifdef NV10_XF_SSE2
+    __m128i va = _mm_set1_epi32((int) s), vb = _mm_loadu_si128((const __m128i *) b);
+
+    if (!(xv_special3(va) | xv_special3(vb))) {
+        _mm_storeu_si128((__m128i *) d, xv_ltmul(va, vb));
+        return;
+    }
+#endif
+    for (int k = 0; k < 3; k++)
+        d[k] = lt_mul(s, b[k]);
+}
+
+XF_ALWAYS_INLINE void
+lt_vadd(uint32_t d[4], const uint32_t a[4], const uint32_t b[4])
+{
+#ifdef NV10_XF_SSE2
+    __m128i va = _mm_loadu_si128((const __m128i *) a), vb = _mm_loadu_si128((const __m128i *) b);
+
+    if (!(xv_special3(va) | xv_special3(vb))) {
+        _mm_storeu_si128((__m128i *) d, xv_ltadd(va, vb));
+        return;
+    }
+#endif
+    lt_vadd_s(d, a, b);
+}
+
+/* lt_dp(): the products four lanes at a time, then lt_add3() */
+XF_ALWAYS_INLINE uint32_t
+lt_dp(const uint32_t a[4], const uint32_t b[4])
+{
+#ifdef NV10_XF_SSE2
+    __m128i va = _mm_loadu_si128((const __m128i *) a), vb = _mm_loadu_si128((const __m128i *) b);
+
+    if (!(xv_special3(va) | xv_special3(vb))) {
+        uint32_t t[4];
+
+        _mm_storeu_si128((__m128i *) t, xv_ltmul(va, vb));
+        return lt_add3(t);
+    }
+#endif
+    return lt_dp_s(a, b);
 }
 
 /* f2b: a lighting float to an 8-bit colour */
@@ -727,7 +1199,12 @@ nv10_xf_build(nv10_cel_t *c)
     nv10_xf_t *x = &c->xf;
     uint32_t   lights = R(0x3bc);
 
-    memset(x, 0, sizeof(*x));
+    memset(x, 0, offsetof(nv10_xf_t, vc_gen));
+    /* a new generation empties the vertex cache (0 is never one) */
+    if (!++x->vc_gen) {
+        memset(x->vc, 0, sizeof(x->vc));
+        x->vc_gen = 1;
+    }
     /* the vec4 file: matrices row by row as the methods give them */
     for (int r = 0; r < 4; r++) {
         xv(x->xfrm[0x00 + r], c, 0x400 + r * 16, 4, 0);
@@ -805,6 +1282,58 @@ nv10_xf_build(nv10_cel_t *c)
         x->misc_b |= t << (14 * u);
     }
     x->misc_b |= ((R(0x294) >> 16) & 1) << 28 | (R(0x314) & 1) << 29 | (R(0x3a4) & 1) << 30 | (R(0x2a4) & 1) << 31;
+
+    /* what a vertex needs, from the mode words alone */
+    {
+        bool tg1 = false, tg4 = false, local = false, was_off = false;
+
+        x->light     = extr(x->misc_b, 29, 1);
+        x->weight    = extr(x->misc_a, 27, 1);
+        x->fog_mode  = extr(x->misc_a, 16, 2);
+        x->eye_local = extr(x->misc_b, 28, 1);
+        for (int u = 0; u < 2; u++) {
+            uint32_t tconf = extr(x->misc_b, u * 14, 14);
+
+            for (int j = 0; j < 4; j++) {
+                uint8_t m = extr(tconf, j * 3 + 3, 3);
+
+                x->tg[u][j] = m;
+                tg1 |= (m == 1);
+                tg4 |= (m == 4);
+                if (((m == 3) && (j < 2)) || (m == 5))
+                    x->need_refl = 1;
+            }
+        }
+        /* the lighting loop: lights up to the first disabled one, none
+           if a light after it is enabled (nv10_xf_vertex()'s break) */
+        for (int i = 0; x->light && (i < 8); i++) {
+            int mode = extr(x->misc_a, i * 2, 2);
+
+            if (!mode) {
+                was_off = true;
+                continue;
+            }
+            if (was_off)
+                break;
+            x->li[x->nl]   = i;
+            x->lm[x->nl++] = mode;
+            local |= (mode >= 2);
+        }
+        for (int i = 0; i < 8; i++)
+            for (int k = 0; k < 4; k++)
+                x->spot_k[i][k] = lt_v(x->xfrm[0x2c + i][k]);
+        for (int b = 0; b < 9; b++)
+            for (int r = 0; r < 4; r++)
+                for (int k = 0; k < 4; k++) {
+                    x->xt[b][k][r] = x->xfrm[b * 4 + r][k];
+                    if (FP32_EXP(x->xt[b][k][r]) == FP32_MAXE)
+                        x->xt_special[b] = 1;
+                }
+        x->need_ev    = x->need_refl || (x->fog_mode == 1) || (x->light && x->eye_local);
+        x->need_epos3 = x->need_ev || local || (x->fog_mode >= 2);
+        x->need_epos  = x->weight || tg1 || x->need_epos3;
+        x->need_nrm   = x->need_refl || tg4 || x->light;
+    }
     x->built = 1;
 }
 
@@ -838,10 +1367,9 @@ bf(uint32_t u)
    power. Taken here as the same rational function, (s + k0) / (s k1 +
    k2), 0 outside the cone -- inferred, not from hardware tests. */
 static uint32_t
-nv10_spot(const nv10_xf_t *x, int i, const uint32_t lv[3])
+nv10_spot(const nv10_xf_t *x, int i, const uint32_t lv[4])
 {
-    uint32_t k[3] = { lt_v(x->xfrm[0x2c + i][0]), lt_v(x->xfrm[0x2c + i][1]), lt_v(x->xfrm[0x2c + i][2]) };
-    uint32_t s    = lt_add(lt_dp(k, lv), lt_v(x->xfrm[0x2c + i][3]));
+    uint32_t s = lt_add(lt_dp(x->spot_k[i], lv), x->spot_k[i][3]);
     uint32_t t, b;
 
     if (s & 0x80000000)
@@ -854,79 +1382,72 @@ nv10_spot(const nv10_xf_t *x, int i, const uint32_t lv[3])
     return (bf(t) > 1.0f) ? FP32_ONE : t;
 }
 
-void
-nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
+/* One vertex, as envytools' pipe model computes it, but only the parts
+   that reach an output under the current modes (nv10_xf_build()'s need_*
+   flags): every value computed is computed the same way, so the outputs
+   are the model's bit for bit (tests/video/nv10_xf_test.c compares them
+   with the model as first ported, nv10_xf_ref.c). */
+static void
+xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
 {
     uint32_t vab[7][4];
     uint32_t mode_a = x->misc_a, mode_b = x->misc_b;
-    bool     light = extr(mode_b, 29, 1);
-    bool     weight = extr(mode_a, 27, 1);
-    uint32_t vwei[4], viwei[4], rw[4], epos[4], cpos[4], nrm[4], ev[4], ed, epos3[4];
-    uint32_t lvv[8][4], ld[8], rp[4] = { 0 }, rm[4], sm[4];
+    bool     light  = x->light;
+    bool     weight = x->weight;
+    uint32_t vwei[4], viwei[4], rw[4], epos[4], cpos[4], nrm[4], ev[4], ed = 0, epos3[4];
+    uint32_t rm[4], sm[4];
     uint32_t txc[2][4], fogv[3];
-    int      lm[8];
 
-    for (int i = 0; i < 4; i++) {
-        vab[0][i] = fb(a->pos[i]);
-        vab[1][i] = fb(a->col0[i]);
-        vab[2][i] = fb(a->col1[i]);
-        vab[3][i] = fb(a->tex[0][i]);
-        vab[4][i] = fb(a->tex[1][i]);
-    }
-    vab[2][3] = fb(a->fog);
-    vab[5][0] = fb(a->nrm[0]);
-    vab[5][1] = fb(a->nrm[1]);
-    vab[5][2] = fb(a->nrm[2]);
+    memcpy(vab[0], a->pos, 16);
+    memcpy(vab[1], a->col0, 16);
+    memcpy(vab[2], a->col1, 12);
+    memcpy(&vab[2][3], &a->fog, 4);
+    memcpy(vab[3], a->tex[0], 16);
+    memcpy(vab[4], a->tex[1], 16);
+    memcpy(vab[5], a->nrm, 12);
     vab[5][3] = 0;
-    x_vsmr(vab[6], fb(a->wgt));
-
-    for (int i = 0; i < 8; i++)
-        lm[i] = light ? extr(mode_a, 2 * i, 2) : 0;
 
     /* weights */
     if (weight) {
+        x_vsmr(vab[6], fb(a->wgt));
         x_vsmr(vwei, vab[6][0]);
         x_vsuba(viwei, x->xfrm[0x3a], vwei);
     }
 
     /* position: eye and clip, then 1/w and the viewport translate */
-    {
-        uint32_t mepos[2][4];
+    if (weight) {
+        uint32_t mepos[2][4], t0[4], t1[4];
 
-        x_mmul(mepos[0], vab[0], &x->xfrm[0]);
-        x_mmul(mepos[1], vab[0], &x->xfrm[0xc]);
-        if (weight) {
-            uint32_t t0[4], t1[4];
-
-            x_vmula(t0, mepos[0], vwei);
-            x_vmula(t1, mepos[1], viwei);
-            x_vadda(epos, t0, t1);
-            x_mmul(cpos, epos, &x->xfrm[8]);
-        } else {
-            memcpy(epos, mepos[0], sizeof(epos));
-            x_mmul(cpos, vab[0], &x->xfrm[8]);
-        }
-        x_vsmr(rw, xf_rcp(cpos[3], true));
-        x_vmula(o->pos, rw, cpos);
-        x_vadda(o->pos, o->pos, x->xfrm[0x39]);
-        for (int i = 0; i < 4; i++)
-            o->clip[i] = bf(cpos[i]);
+        x_mmul_x(x, mepos[0], vab[0], 0, 4);
+        x_mmul_x(x, mepos[1], vab[0], 3, 4);
+        x_vmula(t0, mepos[0], vwei);
+        x_vmula(t1, mepos[1], viwei);
+        x_vadda(epos, t0, t1);
+        x_mmul_x(x, cpos, epos, 2, 4);
+    } else {
+        if (x->need_epos)
+            x_mmul_x(x, epos, vab[0], 0, 4);
+        x_mmul_x(x, cpos, vab[0], 2, 4);
     }
+    x_vsmr(rw, xf_rcp(cpos[3], true));
+    x_vmula(o->pos, rw, cpos);
+    x_vadda(o->pos, o->pos, x->xfrm[0x39]);
+    memcpy(o->clip, cpos, sizeof(o->clip));
 
     /* normal */
-    {
+    if (x->need_nrm) {
         uint32_t enrm[4];
 
         if (weight) {
             uint32_t m0[4], m1[4], t0[4], t1[4];
 
-            x_mmul3(m0, vab[5], &x->xfrm[4]);
-            x_mmul3(m1, vab[5], &x->xfrm[0x10]);
+            x_mmul_x(x, m0, vab[5], 1, 3);
+            x_mmul_x(x, m1, vab[5], 4, 3);
             x_vmula(t0, m0, vwei);
             x_vmula(t1, m1, viwei);
             x_vadda(enrm, t0, t1);
         } else
-            x_mmul3(enrm, vab[5], &x->xfrm[4]);
+            x_mmul_x(x, enrm, vab[5], 1, 3);
         if (extr(mode_b, 30, 1))
             x_vnorm(nrm, enrm);
         else
@@ -934,19 +1455,23 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
     }
 
     /* eye vector */
-    {
-        uint32_t rwe[4], uev[4];
+    if (x->need_epos3) {
+        uint32_t rwe[4];
 
         x_vsmr(rwe, xf_rcp(epos[3], false));
         x_vmul(epos3, epos, rwe);
+    }
+    if (x->need_ev) {
+        uint32_t uev[4];
+
         x_vsuba(uev, x->xfrm[0x34], epos3);
         ed = uev[3] = x_dp3(uev, uev);
         x_vnorm(ev, uev);
     }
 
     /* reflection and sphere map */
-    {
-        uint32_t t[4], dp[4], rs[4];
+    if (x->need_refl) {
+        uint32_t t[4], dp[4], rs[4], rp[4];
 
         x_vmul(t, x->xfrm[0x35], nrm);
         x_vsmr(dp, x_dp3(ev, t));
@@ -960,20 +1485,6 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
         x_vadda(sm, t, x->xfrm[0x37]);
     }
 
-    /* light vectors */
-    for (int i = 0; i < 8; i++) {
-        if ((lm[i] == 0) || (lm[i] == 1)) {
-            memcpy(lvv[i], x->xfrm[0x24 + i], sizeof(lvv[i]));
-            ld[i] = 0;
-        } else {
-            uint32_t ulv[4];
-
-            x_vsuba(ulv, x->xfrm[0x24 + i], epos3);
-            ld[i] = ulv[3] = x_dp3(ulv, ulv);
-            x_vnorm(lvv[i], ulv);
-        }
-    }
-
     /* texture coordinates: texgen, matrix, divide */
     for (int u = 0; u < 2; u++) {
         uint32_t tconf  = extr(mode_b, u * 14, 14);
@@ -983,7 +1494,7 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
 
         memcpy(ptxc, vab[3 + u], sizeof(ptxc));
         for (int j = 0; j < 4; j++) {
-            switch (extr(tconf, j * 3 + 3, 3)) {
+            switch (x->tg[u][j]) {
                 case 1:
                     ptxc[j] = x_dp4(epos, x->xfrm[0x14 + u * 8 + j]);
                     break;
@@ -1007,7 +1518,7 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
         if (mat_en) {
             uint32_t ftxc[4];
 
-            x_mmul(mtxc, ptxc, &x->xfrm[0x18 + u * 8]);
+            x_mmul_x(x, mtxc, ptxc, 6 + u * 2, 4);
             /* the NV10's q: the matrix's last row against s already
                transformed (envytools: "chipset == 0x10") */
             memcpy(ftxc, ptxc, sizeof(ftxc));
@@ -1024,8 +1535,7 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
         {
             float q = bf(txc[u][3]);
 
-            for (int j = 0; j < 4; j++)
-                o->texraw[u][j] = bf(mtxc[j]);
+            memcpy(o->texraw[u], mtxc, sizeof(o->texraw[u]));
             o->tex[u][0] = bf(txc[u][0]);
             o->tex[u][1] = bf(txc[u][1]);
             o->tex[u][2] = bf(txc[u][2]);
@@ -1038,7 +1548,7 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
     }
 
     /* fog inputs: (constant, distance, distance squared) */
-    switch (extr(mode_a, 16, 2)) {
+    switch (x->fog_mode) {
         case 0:
             fogv[0] = x->xfrm[0x36][2];
             fogv[1] = vab[2][3];
@@ -1053,7 +1563,7 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
             fogv[0] = x->xfrm[0x36][2];
             fogv[1] = x_dp4(epos3, x->xfrm[0x38]);
             fogv[2] = x_mul(fogv[1], fogv[1]);
-            if (extr(mode_a, 16, 2) == 3) {
+            if (x->fog_mode == 3) {
                 fogv[0] &= 0x7fffffff;
                 fogv[1] &= 0x7fffffff;
                 fogv[2] &= 0x7fffffff;
@@ -1065,14 +1575,12 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
     {
         bool     att_mode = extr(mode_a, 18, 1), spec_in = extr(mode_a, 19, 1), spec_out = extr(mode_a, 20, 1);
         bool     lm_e = extr(mode_a, 21, 1), lm_a = extr(mode_a, 22, 1), lm_d = extr(mode_a, 23, 1);
-        bool     lm_s = extr(mode_a, 24, 1), eye_local = extr(mode_b, 28, 1);
-        uint32_t in_col0[3], in_col1[3], in_nrm[3], in_ev[3], in_fog[3], col0[3], col1[3], alpha;
+        bool     lm_s = extr(mode_a, 24, 1), eye_local = x->eye_local;
+        uint32_t in_col0[4] = { 0 }, in_col1[4] = { 0 }, in_fog[4] = { 0 }, col0[4], col1[4], alpha;
 
         for (int i = 0; i < 3; i++) {
             in_col0[i] = lt_v(vab[1][i]);
             in_col1[i] = lt_v(vab[2][i]);
-            in_nrm[i]  = lt_v(nrm[i]);
-            in_ev[i]   = lt_v(ev[i]);
             in_fog[i]  = lt_v(fogv[i]);
         }
         o->fog  = bf(lt_dp(x->lv[0x2b], in_fog));
@@ -1086,9 +1594,10 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
                 memcpy(col1, x->lv[0x2c], sizeof(col1));
             alpha = vab[1][3];
         } else {
-            uint32_t evv[3];
-            bool     was_off = false;
+            uint32_t in_nrm[4] = { 0 }, evv[4] = { 0 };
 
+            for (int i = 0; i < 3; i++)
+                in_nrm[i] = lt_v(nrm[i]);
             if (lm_a) {
                 lt_vmul(col0, in_col0, x->lv[0x29]);
                 lt_vadd(col0, col0, x->lv[0x2a]);
@@ -1099,30 +1608,30 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
             }
             memcpy(col1, x->lv[0x2c], sizeof(col1));
             if (eye_local)
-                memcpy(evv, in_ev, sizeof(evv));
+                for (int i = 0; i < 3; i++)
+                    evv[i] = lt_v(ev[i]);
             else
                 memcpy(evv, x->lv[0x28], sizeof(evv));
 
-            for (int i = 0; i < 8; i++) {
-                int      mode = extr(mode_a, i * 2, 2);
-                uint32_t lvl[3], ca, cd, cs, tmp[3], sca[3], scd[3], scs[3];
+            for (int n = 0; n < x->nl; n++) {
+                int      i = x->li[n], mode = x->lm[n];
+                uint32_t lvl[4] = { 0 }, ca, cd, cs, tmp[4];
                 bool     zero = false;
 
-                if (!mode) {
-                    was_off = true;
-                    continue;
-                }
-                if (was_off)
-                    break; /* lights after a disabled one: the chip's result is undefined */
                 if (mode == 1) {
                     memcpy(lvl, x->lv[i * 5 + 4], sizeof(lvl));
                     ca = FP32_ONE;
                 } else {
-                    uint32_t ldv[3] = { FP32_ONE, lt_v(lvv[i][3]), lt_v(ld[i]) };
-                    uint32_t att, dr;
+                    uint32_t ulv[4], lvv[4], ldv[4] = { 0 }, att, dr;
 
+                    x_vsuba(ulv, x->xfrm[0x24 + i], epos3);
+                    ulv[3] = x_dp3(ulv, ulv);
+                    x_vnorm(lvv, ulv);
+                    ldv[0] = FP32_ONE;
+                    ldv[1] = lt_v(lvv[3]);
+                    ldv[2] = lt_v(ulv[3]);
                     for (int k = 0; k < 3; k++)
-                        lvl[k] = lt_v(lvv[i][k]);
+                        lvl[k] = lt_v(lvv[k]);
                     att = lt_dp(ldv, x->lv[i * 5 + 3]);
                     ca  = att_mode ? att : lt_rcp(att);
                     dr  = lts_add(lts_mul(ldv[1], x->sa[1]), x->sb[3 + i]);
@@ -1142,15 +1651,15 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
                 cd = lt_mul(ca, cd);
 
                 if (!eye_local && (mode == 1)) {
-                    uint32_t s  = lt_dp(in_nrm, x->lv[i * 5 + 3]);
-                    uint32_t t  = lts_add(s, x->sb[1]);
-                    uint32_t b  = lts_add(lts_mul(s, x->sc[1]), x->sd[2]);
+                    uint32_t s = lt_dp(in_nrm, x->lv[i * 5 + 3]);
+                    uint32_t t = lts_add(s, x->sb[1]);
+                    uint32_t b = lts_add(lts_mul(s, x->sc[1]), x->sd[2]);
 
                     if (extr(t, 31, 1))
                         zero = true;
                     cs = lts_mul(t, lt_rcp(b));
                 } else {
-                    uint32_t hi[3], hd, s, ss, t, bl, br, b;
+                    uint32_t hi[4], hd, s, ss, t, bl, br, b;
 
                     lt_vadd(hi, evv, lvl);
                     hd = lt_dp(hi, hi);
@@ -1170,20 +1679,15 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
                     cs = 0;
                 cs = lt_mul(ca, cs);
 
-                for (int k = 0; k < 3; k++) {
-                    sca[k] = ca;
-                    scd[k] = cd;
-                    scs[k] = cs;
-                }
-                lt_vmul(tmp, sca, x->lv[i * 5 + 0]);
+                lt_vsmul(tmp, ca, x->lv[i * 5 + 0]);
                 if (lm_a)
                     lt_vmul(tmp, tmp, in_col0);
                 lt_vadd(col0, col0, tmp);
-                lt_vmul(tmp, scd, x->lv[i * 5 + 1]);
+                lt_vsmul(tmp, cd, x->lv[i * 5 + 1]);
                 if (lm_d)
                     lt_vmul(tmp, tmp, in_col0);
                 lt_vadd(col0, col0, tmp);
-                lt_vmul(tmp, scs, x->lv[i * 5 + 2]);
+                lt_vsmul(tmp, cs, x->lv[i * 5 + 2]);
                 if (lm_s)
                     lt_vmul(tmp, tmp, (spec_in && spec_out) ? in_col1 : in_col0);
                 if (spec_out)
@@ -1199,4 +1703,31 @@ nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
         }
         o->col0[3] = x_f2b(alpha);
     }
+}
+
+/* One vertex, from the vertex cache when the same attributes (bit for
+   bit) went through since the state was last built (the same vc_gen):
+   nothing else goes into xf_vertex()'s result. The cache is the only part of the engine's
+   state written here (x points into a nv10_cel_t, never a const object). */
+_Static_assert(sizeof(nv10_attr_t) == 25 * 4, "nv10_attr_t is 25 words");
+
+void
+nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
+{
+    nv10_xf_vc_t *e;
+    uint32_t      w[25], hash;
+
+    memcpy(w, a, sizeof(w));
+    /* position, the first texture coordinates and the normal */
+    hash = (w[0] * 0x9e3779b1u) ^ (w[1] * 0x85ebca77u) ^ (w[2] * 0xc2b2ae3du) ^ (w[12] * 0x27d4eb2fu)
+        ^ (w[13] * 0x165667b1u) ^ (w[20] * 0xd3a2646cu) ^ (w[21] * 0xfd7046c5u) ^ (w[22] * 0xb55a4f09u);
+    e = &((nv10_xf_t *) x)->vc[(hash ^ (hash >> 15)) % NV10_XF_VCACHE];
+    if ((e->gen == x->vc_gen) && !memcmp(&e->a, a, sizeof(*a))) {
+        *o = e->o;
+        return;
+    }
+    xf_vertex(x, a, o);
+    e->a     = *a;
+    e->o     = *o;
+    e->gen = x->vc_gen;
 }

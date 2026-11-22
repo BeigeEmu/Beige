@@ -1555,6 +1555,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     colour conversion, vertex blending with MODELVIEW1 (440h/4C0h) and the weight, spotlights, texgen and the
     NV10 texture-matrix q quirk, fog inputs; `nv10_xf_build()` loads the methods into the pipe's registers
     once per state change. `BEIGE_NV10_FLOAT_TL=1` takes the plain-float path above instead.
+    Made faster with the same output bits (2026-11-22, branch `nv10-xf-speed`): fast paths for finite operands in the
+    multiply/sum helpers (the general code kept for infinities and NaNs), `nv10_xf_build()` working out what a vertex
+    needs from the mode words (`need_*`, the lights the loop reaches, texgen modes, spot vectors, matrices by column)
+    so `nv10_xf_vertex()` computes only that, SSE2 for the matrix products and the vec4/lighting lane operations
+    (`NV10_XF_SCALAR` compiles it out), and a 128-entry vertex cache keyed on the attributes' bits (`vc`, a
+    generation `vc_gen` bumped by every build). About 3x per vertex, 7-8x on indexed meshes. Proof:
+    NV10.TransformLighting (`tests/video/nv10_xf_test.c`, `nv10_xf_tests [states] [vertices] [bench] [helpers]`)
+    compares it with `tests/video/nv10_xf_ref.c`, the engine as first ported (frozen: never edit it), on random
+    and realistic states and vertices (memcmp of every output) and the helpers on edge operands, then times both;
+    NV10.TransformLightingScalar the same without SSE2. Any change to nv10_xf.c must keep both passing.
     Triangles go through the TNT batch (`nv4_3d_cel_triangle()`, cls 56h) with a draw state from
     `nv10_cel_make_state()`: render target from DMA_COLOR/ZETA + offsets, RT_PITCH, RT_FORMAT (1/2 X1R5G5B5,
     3 R5G6B5, 4/5 X8R8G8B8 -- 21.83 renders D3D's X8R8G8B8 into 4 --, 8 A8R8G8B8), RT_HORIZ/VERT and viewport clip window 0 (window space biased by 2048; the
