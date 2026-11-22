@@ -224,6 +224,8 @@ static double akm4531_gain_2dbstep_5bits[0x20];
 #define INT_ES1370_ADC_STOP       (1u << 31)
 #define INT_ES1371_ADC_STOP       (1 << 13)
 
+#define SI_P2_END_INC_SHIFT       19
+#define SI_P2_END_INC_MASK        (7 << SI_P2_END_INC_SHIFT)
 #define SI_R1_LOOP_SEL            (1 << 15)
 #define SI_P2_LOOP_SEL            (1 << 14)
 #define SI_P1_LOOP_SEL            (1 << 13)
@@ -2184,6 +2186,22 @@ es137x_io_set(es137x_t *dev, int set)
     }
 }
 
+/* Drivers rewrite the command register often, and remapping the 64 ports costs
+   an allocation and a free per port, so only remap when the decoding changes. */
+static void
+es137x_io_update(es137x_t *dev, uint8_t command, uint32_t base_addr)
+{
+    if (((command ^ dev->pci_command) & PCI_COMMAND_IO) || ((base_addr ^ dev->base_addr) & 0xffff)) {
+        es137x_io_set(dev, 0);
+        dev->pci_command = command;
+        dev->base_addr   = base_addr;
+        es137x_io_set(dev, 1);
+    } else {
+        dev->pci_command = command;
+        dev->base_addr   = base_addr;
+    }
+}
+
 static void
 es1370_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 {
@@ -2194,23 +2212,17 @@ es1370_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 
     switch (addr) {
         case 0x04:
-            es137x_io_set(dev, 0);
-            dev->pci_command = val & 0x05;
-            es137x_io_set(dev, 1);
+            es137x_io_update(dev, val & 0x05, dev->base_addr);
             break;
         case 0x05:
             dev->pci_serr = val & 1;
             break;
 
         case 0x10:
-            es137x_io_set(dev, 0);
-            dev->base_addr = (dev->base_addr & 0xffffff00) | (val & 0xc0);
-            es137x_io_set(dev, 1);
+            es137x_io_update(dev, dev->pci_command, (dev->base_addr & 0xffffff00) | (val & 0xc0));
             break;
         case 0x11:
-            es137x_io_set(dev, 0);
-            dev->base_addr = (dev->base_addr & 0xffff00c0) | (val << 8);
-            es137x_io_set(dev, 1);
+            es137x_io_update(dev, dev->pci_command, (dev->base_addr & 0xffff00c0) | (val << 8));
             break;
         /* Bits 31:16 of the ES1370's I/O base are read-only zeroes. */
 
@@ -2244,23 +2256,17 @@ es1371_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 
     switch (addr) {
         case 0x04:
-            es137x_io_set(dev, 0);
-            dev->pci_command = val & 0x05;
-            es137x_io_set(dev, 1);
+            es137x_io_update(dev, val & 0x05, dev->base_addr);
             break;
         case 0x05:
             dev->pci_serr = val & 1;
             break;
 
         case 0x10:
-            es137x_io_set(dev, 0);
-            dev->base_addr = (dev->base_addr & 0xffffff00) | (val & 0xc0);
-            es137x_io_set(dev, 1);
+            es137x_io_update(dev, dev->pci_command, (dev->base_addr & 0xffffff00) | (val & 0xc0));
             break;
         case 0x11:
-            es137x_io_set(dev, 0);
-            dev->base_addr = (dev->base_addr & 0xffff00c0) | (val << 8);
-            es137x_io_set(dev, 1);
+            es137x_io_update(dev, dev->pci_command, (dev->base_addr & 0xffff00c0) | (val << 8));
             break;
         case 0x12:
             dev->base_addr = (dev->base_addr & 0xff00ffc0) | (val << 16);
@@ -2488,6 +2494,27 @@ es137x_update(es137x_t *dev)
     }
 }
 
+/* At the end of each loop, DAC2's sample address advances by P2_END_INC bytes
+   instead of the usual 1 (8-bit) or 2 (16-bit). Drivers set it higher to skip
+   the padding of a buffer whose length is not a whole number of longwords (the
+   frame size is in longwords): the DOS SB emulation does this for odd-sized
+   auto-init DMA buffers, alternating END_INC between 1 and 3 for an 8-bit
+   buffer of 4n + 2 bytes. */
+static void
+es137x_dac2_loop_end(es137x_t *dev)
+{
+    int format = (dev->si_cr >> 2) & 3;
+    int width  = (format & 2) ? 2 : 1; /* bytes per channel sample */
+    int frame  = width << (format & 1);
+    int skip   = ((int) ((dev->si_cr & SI_P2_END_INC_MASK) >> SI_P2_END_INC_SHIFT) - width) / frame;
+
+    while (skip-- > 0) {
+        if (dev->dac[1].buffer_pos >= dev->dac[1].buffer_pos_end)
+            es137x_fetch(dev, 1);
+        dev->dac[1].buffer_pos++;
+    }
+}
+
 static void
 es137x_sample_count(es137x_t *dev, int dac_nr)
 {
@@ -2503,8 +2530,11 @@ es137x_sample_count(es137x_t *dev, int dac_nr)
         if (dev->si_cr & (dac_nr ? SI_P2_LOOP_SEL : SI_P1_LOOP_SEL)) {
             dev->dac[dac_nr].curr_samp_ct = 0;
             dev->dac[dac_nr].stopped      = 1;
-        } else
+        } else {
             dev->dac[dac_nr].curr_samp_ct = dev->dac[dac_nr].samp_ct;
+            if (dac_nr)
+                es137x_dac2_loop_end(dev);
+        }
     }
 }
 
@@ -2915,7 +2945,12 @@ es1370_init(const device_t *info)
 
     pci_add_card((info->local & 1) ? PCI_ADD_SOUND : PCI_ADD_NORMAL, es1370_pci_read, es1370_pci_write, dev, &dev->pci_slot);
 
-    timer_add(&dev->dac[1].timer, es137x_poll, dev, 1);
+    /* Run the poll half a sample behind the core poll timer: a timer started
+       together with it alternates order with it on every tick, which makes
+       es137x_update() write two samples, then none. */
+    timer_add(&dev->dac[1].timer, es137x_poll, dev, 0);
+    es137x_speed_changed(dev);
+    timer_set_delay_u64(&dev->dac[1].timer, dev->dac[1].latch / 2);
 
     generate_es137x_filter();
 
@@ -2960,7 +2995,12 @@ es1371_init(const device_t *info)
 
     pci_add_card((info->local & 1) ? PCI_ADD_SOUND : PCI_ADD_NORMAL, es1371_pci_read, es1371_pci_write, dev, &dev->pci_slot);
 
-    timer_add(&dev->dac[1].timer, es137x_poll, dev, 1);
+    /* Run the poll half a sample behind the core poll timer: a timer started
+       together with it alternates order with it on every tick, which makes
+       es137x_update() write two samples, then none. */
+    timer_add(&dev->dac[1].timer, es137x_poll, dev, 0);
+    es137x_speed_changed(dev);
+    timer_set_delay_u64(&dev->dac[1].timer, dev->dac[1].latch / 2);
 
     generate_es137x_filter();
 
