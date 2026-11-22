@@ -1,13 +1,18 @@
+#include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <beige/beige.h>
 #include "cpu.h"
 #include <beige/mem.h>
+#include <beige/nmi.h>
 #include <beige/plat_unused.h>
 
 #include "x86.h"
 #include "x86seg_common.h"
 #include "x86seg.h"
 #include "386_common.h"
+#include "x86_flags.h"
+#include "x86_interrupt.h"
 #include "codegen.h"
 #include "codegen_accumulate.h"
 #include "codegen_ir.h"
@@ -389,3 +394,318 @@ ropREP_STOSL(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), 
 {
     return rep_string(ir, 1, 2, op_32, op_pc);
 }
+
+/*Beige (dynarec Phase 2h): REP CMPS and REP SCAS compiled as a call of a
+  routine that runs the whole instruction, as the interpreter's handlers in
+  x86_ops_rep_dyn.h do, without leaving the block. The elements are compared
+  in host loops over runs that stay inside one page of each operand, both
+  with direct lookups, aligned, inside both segment limits, without wrapping
+  an offset and inside the cycle budget, so a run does exactly what the
+  handler's fast path does for each of its elements (the CMPS destination and
+  the SCAS operand through the read lookups, the CMPS source through the
+  compare lookups, as readmem*_n2). Any other element is the handler's own,
+  checks, translation and faults included. The flags are those of the last
+  element compared (setsub*), the registers step per element, the cycles are
+  the handler's per element, and the instruction ends at the same element on
+  the cycle budget or the trap flag; it also ends early, to be restarted, on
+  a pending SMI, NMI or external interrupt, checked after each run.
+  BEIGE_REP_CMP_JIT=0 leaves REP CMPS/SCAS to the interpreter's handler.*/
+#if defined __amd64__ || defined _M_X64
+static int
+codegen_rep_cmp_jit(void)
+{
+    static int on = -1;
+
+    if (on < 0)
+        on = (getenv("BEIGE_REP_CMP_JIT") == NULL) || (atoi(getenv("BEIGE_REP_CMP_JIT")) != 0);
+    return on;
+}
+
+/*The number of elements from the current ones that a host loop compares:
+  each operand (one for SCAS) aligned, in a page with a direct lookup, and
+  passing the checks rep_room() makes and those of SEG_CHECK_READ and
+  CHECK_READ that do not depend on the offset; 0 for the element to run
+  itself*/
+static __inline uint32_t
+rep_cmp_room(const x86seg *seg, int is_scas, int shift, uint32_t mask, uint32_t cnt, uint32_t src, uint32_t dst)
+{
+    const int     down = !!(cpu_state.flags & D_FLAG);
+    const x86seg *s_es = &cpu_state.seg_es;
+    const int     np   = (msw & 1) && !(cpu_state.eflags & VM_FLAG);
+    uint32_t      n    = cnt;
+    uint32_t      room;
+    uint32_t      lin;
+
+    if (!n || cpu_dr_armed)
+        return 0;
+    if ((s_es->base == 0xffffffff) || (np && (((s_es->access & 10) == 8) || !(s_es->access & 0x80))))
+        return 0;
+    lin = s_es->base + dst;
+    if ((lin & ((1 << shift) - 1)) || (readlookup2[lin >> 12] == (uintptr_t) LOOKUP_INV))
+        return 0;
+    room = rep_room(s_es, dst, mask, shift, down);
+    if (room < n)
+        n = room;
+    if (!is_scas) {
+        if ((seg->base == 0xffffffff) || (np && (((seg->access & 10) == 8) || !(seg->access & 0x80))))
+            return 0;
+        lin = seg->base + src;
+        if ((lin & ((1 << shift) - 1)) || (readlookup2[1048576 | (lin >> 12)] == (uintptr_t) LOOKUP_INV))
+            return 0;
+        room = rep_room(seg, src, mask, shift, down);
+        if (room < n)
+            n = room;
+    }
+    return n;
+}
+
+/*Ends the instruction with elements left, for the dispatch loop to take an
+  event that came meanwhile*/
+static __inline int
+rep_cmp_event(void)
+{
+    return smi_line || NMI_TAKEABLE() || cpu_trap || ((cpu_state.flags & I_FLAG) && x86_external_interrupt_pending());
+}
+
+/*One element of CMPS, as in opREP_CMPS* (x86_ops_rep_dyn.h); non-zero if it faulted*/
+#    define REP_CMPS_ELEM(tag, T, n, rd_mmut, rd_mmut2, rd, rd2, setsub, a1, a2, b1, b2, CNT_REG, SRC_REG, DEST_REG) \
+        static __attribute__((always_inline)) __inline int                                                  \
+        rep_cmps##n##_elem_##tag(x86seg *seg, int *tempz)                                               \
+        {                                                                                                   \
+            T temp;                                                                                         \
+            T temp2;                                                                                        \
+                                                                                                            \
+            addr64 = addr64_2 = 0x00000000;                                                                 \
+            addr64a[0] = addr64a[1] = addr64a[2] = addr64a[3] = 0x00000000;                                 \
+            addr64a_2[0] = addr64a_2[1] = addr64a_2[2] = addr64a_2[3] = 0x00000000;                         \
+            SEG_CHECK_READ(&cpu_state.seg_es);                                                              \
+            CHECK_READ(&cpu_state.seg_es, DEST_REG, DEST_REG + (n - 1UL));                                  \
+            high_page = 0;                                                                                  \
+            rd_mmut(es, DEST_REG, a1);                                                                      \
+            if (cpu_state.abrt)                                                                             \
+                return 1;                                                                                   \
+            SEG_CHECK_READ(seg);                                                                            \
+            CHECK_READ(seg, SRC_REG, SRC_REG + (n - 1UL));                                                  \
+            high_page = 0;                                                                                  \
+            rd_mmut2(seg->base, SRC_REG, a2);                                                               \
+            if (cpu_state.abrt)                                                                             \
+                return 1;                                                                                   \
+            temp       = rd(es, DEST_REG, b1);                                                              \
+            is_compare = 1;                                                                                 \
+            temp2      = rd2(seg->base, SRC_REG, b2);                                                       \
+            is_compare = 0;                                                                                 \
+            if (cpu_state.flags & D_FLAG) {                                                                 \
+                DEST_REG -= n;                                                                              \
+                SRC_REG -= n;                                                                               \
+            } else {                                                                                        \
+                DEST_REG += n;                                                                              \
+                SRC_REG += n;                                                                               \
+            }                                                                                               \
+            CNT_REG--;                                                                                      \
+            cycles -= is486 ? 7 : 9;                                                                        \
+            setsub(temp2, temp);                                                                            \
+            *tempz = (ZF_SET()) ? 1 : 0;                                                                    \
+            return 0;                                                                                       \
+        }
+
+/*One element of SCAS, as in opREP_SCAS*'s loop body, which breaks on a fault*/
+#    define REP_SCAS_ELEM(tag, T, n, rdm, setsub, ACC, CNT_REG, DEST_REG)                                    \
+        static __attribute__((always_inline)) __inline int                                              \
+        rep_scas##n##_elem_##tag(UNUSED(x86seg *seg), int *tempz)                                   \
+        {                                                                                               \
+            do {                                                                                        \
+                SEG_CHECK_READ_REP(&cpu_state.seg_es);                                                  \
+                CHECK_READ_REP(&cpu_state.seg_es, DEST_REG, DEST_REG + (n - 1UL));                      \
+                T temp = rdm(es, DEST_REG);                                                             \
+                if (cpu_state.abrt)                                                                     \
+                    break;                                                                              \
+                                                                                                        \
+                setsub(ACC, temp);                                                                      \
+                *tempz = (ZF_SET()) ? 1 : 0;                                                            \
+                if (cpu_state.flags & D_FLAG)                                                           \
+                    DEST_REG -= n;                                                                      \
+                else                                                                                    \
+                    DEST_REG += n;                                                                      \
+                CNT_REG--;                                                                              \
+                cycles -= is486 ? 5 : 8;                                                                \
+            } while (0);                                                                                \
+            return cpu_state.abrt;                                                                      \
+        }
+
+#    define REP_CMP_ELEMS(tag, CNT_REG, SRC_REG, DEST_REG)                                                                      \
+        REP_CMPS_ELEM(tag, uint8_t, 1, do_mmut_rb, do_mmut_rb2, readmemb_n, readmemb_n2, setsub8, &addr64, &addr64_2, addr64,  \
+                      addr64_2, CNT_REG, SRC_REG, DEST_REG)                                                              \
+        REP_CMPS_ELEM(tag, uint16_t, 2, do_mmut_rw, do_mmut_rw2, readmemw_n, readmemw_n2, setsub16, addr64a, addr64a_2,       \
+                      addr64a, addr64a_2, CNT_REG, SRC_REG, DEST_REG)                                                    \
+        REP_CMPS_ELEM(tag, uint32_t, 4, do_mmut_rl, do_mmut_rl2, readmeml_n, readmeml_n2, setsub32, addr64a, addr64a_2,       \
+                      addr64a, addr64a_2, CNT_REG, SRC_REG, DEST_REG)                                                    \
+        REP_SCAS_ELEM(tag, uint8_t, 1, readmemb, setsub8, AL, CNT_REG, DEST_REG)                                               \
+        REP_SCAS_ELEM(tag, uint16_t, 2, readmemw, setsub16, AX, CNT_REG, DEST_REG)                                             \
+        REP_SCAS_ELEM(tag, uint32_t, 4, readmeml, setsub32, EAX, CNT_REG, DEST_REG)
+
+REP_CMP_ELEMS(a16, CX, SI, DI)
+REP_CMP_ELEMS(a32, ECX, ESI, EDI)
+
+/*The routine: imm = the CMPS source segment's offset in cpu_state (bits
+  0-11) and the cycle limit (bits 12-23). Returns non-zero to leave the
+  block: with cpu_state.pc set back to the instruction when elements are
+  left or an element faulted, or past it (the caller's pc) for an SMI*/
+#    define REP_CMP_ROUT(tag, name, T, n, shift, is_scas, fv, setsub, ACC, CNT_REG, SRC_REG, DEST_REG, mask)               \
+        static int rep_##name##n##_##tag##_##fv(uint32_t imm)                                                   \
+        {                                                                                                           \
+            x86seg   *seg         = (x86seg *) ((uintptr_t) &cpu_state + (imm & 0xfff));                           \
+            const int elem_cycles = (is_scas) ? (is486 ? 5 : 8) : (is486 ? 7 : 9);                                 \
+            const int down        = !!(cpu_state.flags & D_FLAG);                                                   \
+            int32_t   cycles_end  = cycles - (int32_t) ((imm >> 12) & 0xfff);                                       \
+            int       tempz       = fv;                                                                             \
+                                                                                                                    \
+            if (cpu_trap)                                                                                           \
+                cycles_end = cycles + 1; /*One element with the trap flag set*/                                     \
+            while ((CNT_REG > 0) && ((fv) == tempz)) {                                                              \
+                uint32_t run = rep_cmp_room(seg, is_scas, shift, mask, CNT_REG, SRC_REG, DEST_REG);                 \
+                                                                                                                    \
+                if (run) {                                                                                          \
+                    const int32_t   c      = cycles - cycles_end;                                                   \
+                    const uint32_t  budget = (c < 0) ? 1 : ((uint32_t) c / (uint32_t) elem_cycles + 1);             \
+                    const uint32_t  dlin   = cpu_state.seg_es.base + DEST_REG;                                      \
+                    const T        *pd     = (const T *) (readlookup2[dlin >> 12] + (uintptr_t) dlin);              \
+                    const T        *ps     = pd;                                                                    \
+                    const ptrdiff_t d      = down ? -1 : 1;                                                         \
+                    const T         acc    = (T) ACC;                                                               \
+                    uint32_t        k      = 0;                                                                     \
+                    int32_t         bytes;                                                                          \
+                    T               a;                                                                              \
+                    T               b;                                                                              \
+                                                                                                                    \
+                    if (budget < run)                                                                               \
+                        run = budget;                                                                               \
+                    if (!(is_scas)) {                                                                               \
+                        const uint32_t slin = seg->base + SRC_REG;                                                  \
+                                                                                                                    \
+                        ps = (const T *) (readlookup2[1048576 | (slin >> 12)] + (uintptr_t) slin);                  \
+                    }                                                                                               \
+                    do {                                                                                            \
+                        a = *pd;                                                                                    \
+                        b = (is_scas) ? acc : *ps;                                                                  \
+                        k++;                                                                                        \
+                        if ((a == b) != (fv))                                                                       \
+                            break;                                                                                  \
+                        pd += d;                                                                                    \
+                        ps += d;                                                                                    \
+                    } while (k < run);                                                                              \
+                    bytes = (int32_t) (k * n);                                                                      \
+                    if (down)                                                                                       \
+                        bytes = -bytes;                                                                             \
+                    if (!(is_scas))                                                                                 \
+                        SRC_REG += bytes;                                                                           \
+                    DEST_REG += bytes;                                                                              \
+                    CNT_REG -= k;                                                                                   \
+                    cycles -= (int32_t) k * elem_cycles;                                                            \
+                    setsub(b, a);                                                                                   \
+                    tempz = (a == b);                                                                               \
+                } else if (rep_##name##n##_elem_##tag(seg, &tempz)) {                                           \
+                    cpu_state.pc = cpu_state.oldpc;                                                                 \
+                    return 1;                                                                                       \
+                }                                                                                                   \
+                if ((cycles < cycles_end) || rep_cmp_event())                                                       \
+                    break;                                                                                          \
+            }                                                                                                       \
+            if ((CNT_REG > 0) && ((fv) == tempz)) {                                                                 \
+                CPU_BLOCK_END();                                                                                    \
+                cpu_state.pc = cpu_state.oldpc;                                                                     \
+                return 1;                                                                                           \
+            }                                                                                                       \
+            return smi_line;                                                                                        \
+        }
+
+#    define REP_CMP_ROUTS(tag, CNT_REG, SRC_REG, DEST_REG, mask, fv)                                    \
+        REP_CMP_ROUT(tag, cmps, uint8_t, 1, 0, 0, fv, setsub8, AL, CNT_REG, SRC_REG, DEST_REG, mask)     \
+        REP_CMP_ROUT(tag, cmps, uint16_t, 2, 1, 0, fv, setsub16, AX, CNT_REG, SRC_REG, DEST_REG, mask)   \
+        REP_CMP_ROUT(tag, cmps, uint32_t, 4, 2, 0, fv, setsub32, EAX, CNT_REG, SRC_REG, DEST_REG, mask)  \
+        REP_CMP_ROUT(tag, scas, uint8_t, 1, 0, 1, fv, setsub8, AL, CNT_REG, SRC_REG, DEST_REG, mask)     \
+        REP_CMP_ROUT(tag, scas, uint16_t, 2, 1, 1, fv, setsub16, AX, CNT_REG, SRC_REG, DEST_REG, mask)   \
+        REP_CMP_ROUT(tag, scas, uint32_t, 4, 2, 1, fv, setsub32, EAX, CNT_REG, SRC_REG, DEST_REG, mask)
+
+REP_CMP_ROUTS(a16, CX, SI, DI, 0xffff, 0)
+REP_CMP_ROUTS(a16, CX, SI, DI, 0xffff, 1)
+REP_CMP_ROUTS(a32, ECX, ESI, EDI, 0xffffffff, 0)
+REP_CMP_ROUTS(a32, ECX, ESI, EDI, 0xffffffff, 1)
+
+/*[SCAS][log2 element size][32-bit addressing][REPE]*/
+static int (*const rep_cmp_rout[2][3][2][2])(uint32_t imm) = {
+    {
+        { { rep_cmps1_a16_0, rep_cmps1_a16_1 }, { rep_cmps1_a32_0, rep_cmps1_a32_1 } },
+        { { rep_cmps2_a16_0, rep_cmps2_a16_1 }, { rep_cmps2_a32_0, rep_cmps2_a32_1 } },
+        { { rep_cmps4_a16_0, rep_cmps4_a16_1 }, { rep_cmps4_a32_0, rep_cmps4_a32_1 } },
+    },
+    {
+        { { rep_scas1_a16_0, rep_scas1_a16_1 }, { rep_scas1_a32_0, rep_scas1_a32_1 } },
+        { { rep_scas2_a16_0, rep_scas2_a16_1 }, { rep_scas2_a32_0, rep_scas2_a32_1 } },
+        { { rep_scas4_a16_0, rep_scas4_a16_1 }, { rep_scas4_a32_0, rep_scas4_a32_1 } },
+    },
+};
+
+/*The call stores what the handover would: oldpc, pc past the instruction
+  and the cycles so far; the order barrier writes every register back, so a
+  fault or the count left at 0 sees the state before the instruction. After
+  it ECX, ESI (CMPS), EDI, the four flags words and the cycle count are read
+  back, and the flags op is no longer known when compiling.*/
+static uint32_t
+rep_cmp(ir_data_t *ir, int is_scas, int shift, int fv, uint32_t op_32, uint32_t op_pc)
+{
+    const int a32         = (op_32 & 0x200) ? 1 : 0;
+    uint32_t  seg_offset  = 0;
+    uint32_t  cycle_limit = (is386 && cpu_use_dynarec) ? 1000 : 100;
+
+    if (!codegen_rep_cmp_jit())
+        return 0;
+    if (!is_scas) {
+        seg_offset = (uint32_t) ((uintptr_t) op_ea_seg - (uintptr_t) &cpu_state);
+        if (seg_offset > 0xfff)
+            return 0;
+    }
+
+    uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
+    uop_MOV_IMM(ir, IREG_pc, op_pc);
+    codegen_accumulate_flush(ir);
+    uop_CALL_REP_STRING(ir, rep_cmp_rout[is_scas][shift][a32][fv], seg_offset | (cycle_limit << 12));
+    uop_MOV_REG_PTR(ir, IREG_ECX, &ECX);
+    if (!is_scas)
+        uop_MOV_REG_PTR(ir, IREG_ESI, &ESI);
+    uop_MOV_REG_PTR(ir, IREG_EDI, &EDI);
+    uop_MOV_REG_PTR(ir, IREG_flags_op, &cpu_state.flags_op);
+    uop_MOV_REG_PTR(ir, IREG_flags_res, &cpu_state.flags_res);
+    uop_MOV_REG_PTR(ir, IREG_flags_op1, &cpu_state.flags_op1);
+    uop_MOV_REG_PTR(ir, IREG_flags_op2, &cpu_state.flags_op2);
+    uop_MOV_REG_PTR(ir, IREG_cycles, &cpu_state._cycles);
+    codegen_flags_changed = 0;
+
+    return op_pc;
+}
+#else
+static uint32_t
+rep_cmp(UNUSED(ir_data_t *ir), UNUSED(int is_scas), UNUSED(int shift), UNUSED(int fv), UNUSED(uint32_t op_32), UNUSED(uint32_t op_pc))
+{
+    return 0;
+}
+#endif
+
+#define ROP_REP_CMP(name, is_scas, shift, fv)                                                                        \
+    uint32_t ropREP##name(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(uint32_t fetchdat), \
+                          uint32_t op_32, uint32_t op_pc)                                                            \
+    {                                                                                                                \
+        return rep_cmp(ir, is_scas, shift, fv, op_32, op_pc);                                                        \
+    }
+
+ROP_REP_CMP(E_CMPSB, 0, 0, 1)
+ROP_REP_CMP(E_CMPSW, 0, 1, 1)
+ROP_REP_CMP(E_CMPSL, 0, 2, 1)
+ROP_REP_CMP(E_SCASB, 1, 0, 1)
+ROP_REP_CMP(E_SCASW, 1, 1, 1)
+ROP_REP_CMP(E_SCASL, 1, 2, 1)
+ROP_REP_CMP(NE_CMPSB, 0, 0, 0)
+ROP_REP_CMP(NE_CMPSW, 0, 1, 0)
+ROP_REP_CMP(NE_CMPSL, 0, 2, 0)
+ROP_REP_CMP(NE_SCASB, 1, 0, 0)
+ROP_REP_CMP(NE_SCASW, 1, 1, 0)
+ROP_REP_CMP(NE_SCASL, 1, 2, 0)

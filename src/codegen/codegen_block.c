@@ -27,6 +27,8 @@
 #include "codegen_ir.h"
 #include "codegen_link.h"
 #include "codegen_reg.h"
+#include "codegen_ops_mmx_shift.h" /* Beige: Phase 2g's table set-up */
+#include "codegen_ops_3dnow.h"
 
 /*Blocks made since start: BEIGE_SMP_STATS shows the rate (cpu_smp.c).*/
 uint64_t codegen_blocks_made;
@@ -678,6 +680,10 @@ codegen_init(void)
     /* Beige: the dispatcher's counts; before the link routine is built */
     codegen_jit_stats = (getenv("BEIGE_JIT_STATS") != NULL) && (atoi(getenv("BEIGE_JIT_STATS")) != 0);
     codegen_sse_tables_init(); /* Beige: codegen_ops_sse.c */
+    /* Beige (Phase 2g): MMX shifts by register/m64 and the rest of 3DNow!,
+       x86-64 only; BEIGE_MMXSHIFT_JIT=0 / BEIGE_3DNOW_JIT=0 leave them out */
+    codegen_mmx_shift_tables_init();
+    codegen_3dnow_tables_init();
 #if defined __amd64__ || defined _M_X64
     /* Beige: which SSE instructions are compiled (codegen_ops_sse.c) */
     if (getenv("BEIGE_SSE_JIT") != NULL)

@@ -21,3 +21,10 @@ uint32_t ropPAVGUSB(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t 
 uint32_t ropPI2FD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc);
 uint32_t ropPI2FW(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc);
 uint32_t ropPSWAPD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc);
+
+/*Beige (Phase 2g): the 3DNow! ops x86-64 did not compile (PI2FW, PF2IW,
+  PFNACC, PFPNACC, PFACC, PMULHRW, PSWAPD, PAVGUSB), put in
+  recomp_opcodes_3DNOW by codegen_3dnow_tables_init() unless
+  BEIGE_3DNOW_JIT=0*/
+extern int codegen_3dnow_jit;
+void       codegen_3dnow_tables_init(void);

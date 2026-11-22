@@ -2039,7 +2039,10 @@ generate_call:
         codegen_fetch_walk_off = 1;
         codegen_mark_code_present(block, cs + opcode_pc, 1);
         codegen_fetch_walk_off = 0;
-        if (!fpu_softfloat && recomp_opcodes_3DNOW[opcode_3dnow]) {
+        /*Beige: only an op this processor's 3DNow! table has (the
+          extensions are 3DNow!+'s alone): the others go through op3DNOW,
+          which does MMX_ENTER before their #UD*/
+        if (!fpu_softfloat && recomp_opcodes_3DNOW[opcode_3dnow] && (x86_dynarec_opcodes_3DNOW[opcode_3dnow] != dynarec_op_illegal)) {
             next_pc = opcode_pc + 1;
 
             op_table           = x86_dynarec_opcodes_3DNOW;

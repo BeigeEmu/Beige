@@ -1272,6 +1272,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   flush (`mem_map_gen`, bumped by every `flushmmucache*`), a changed `cpu_cur_status`/`cpu_s`/`cpu_trap`, or
   ports 22h/23h and F0h-FFh; RCL/RCR by imm/CL (`BEIGE_RCX_JIT`) and CMOVcc (`BEIGE_CMOV_JIT`) compiled. The
   interpreter's CMOVcc reads a memory source whatever the condition (it faults either way, as the chips do).
+  Phase 2 round 2 (reports `F:\Claude\Beige\Reports\Phase 2f RDTSC`, `Phase 2g MMX shifts 3DNow`, `Phase 1b-2h
+  REP loops 2026-11-21.md`): RDTSC calls the interpreter's opRDTSC from the block as IN/OUT do
+  (`BEIGE_RDTSC_JIT`, codegen_ops_io.c, `dynarec_rdtsc_call()`); the MMX shifts by register/m64 and PFACC,
+  PMULHRW, PAVGUSB, PI2FW, PF2IW, PFNACC, PFPNACC, PSWAPD compiled on x86-64 (`BEIGE_MMXSHIFT_JIT`,
+  `BEIGE_3DNOW_JIT`; the 3DNow! dispatch also needs the CPU's own 3DNow! table to have the op); REP INS/OUTS/CMPS
+  loop inside one call up to the cycle budget (`BEIGE_REP_IO_LOOP`, x86_ops_rep_dyn.h; it stops on SMI, NMI,
+  reset, STPCLK, a trap, a pending IRQ with IF, a timer event due, and 2b's I/O-change conditions) and REP
+  CMPS/SCAS run as host loops over aligned single-page runs (`BEIGE_REP_CMP_JIT`, codegen_ops_rep.c).
   Phase 2e (`F:\Claude\Beige\Reports\Phase 2e x87 2026-11-21.md`): FLDL2T/L2E/PI/LG2/LN2 inline; FXAM, FRNDINT,
   FSIN, FCOS, FCMOVcc, F(U)COMI(P), FLD/FSTP m80 call the interpreter's own function from the CPU's table
   (`codegen_fpu_call_handler()`, x86-64 only) and the block goes on; an unmasked exception (ES set after the call)

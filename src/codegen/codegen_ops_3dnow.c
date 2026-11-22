@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stdlib.h>
 #include <beige/beige.h>
 #include "cpu.h"
 #include <beige/mem.h>
@@ -263,6 +264,23 @@ ropPFNACC(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fe
     return op_pc + 2;
 }
 
+/* PFPNACC: dest[0] = dst[0] - dst[1] (dst copied to IREG_temp1_Q), dest[1] =
+   src[0] + src[1]. The x86-64 backend has no PFPNACC: PFACC of the source
+   with itself (lane 0) in IREG_temp2_Q, PFNACC of the copy with itself
+   (lane 0 again), and their low doublewords put together. */
+static void
+pfpnacc(ir_data_t *ir, int dest, int src)
+{
+#if defined __amd64__ || defined _M_X64
+    uop_PFACC(ir, IREG_temp2_Q, src, src); /*first: src may be IREG_temp1_Q*/
+    uop_PFNACC(ir, IREG_temp1_Q, IREG_temp1_Q, IREG_temp1_Q);
+    uop_MOV(ir, dest, IREG_temp1_Q);
+    uop_PUNPCKLDQ(ir, dest, dest, IREG_temp2_Q);
+#else
+    uop_PFPNACC(ir, dest, IREG_temp1_Q, src);
+#endif
+}
+
 uint32_t
 ropPFPNACC(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
@@ -275,7 +293,7 @@ ropPFPNACC(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t f
     if ((fetchdat & 0xc0) == 0xc0) {
         int src_reg      = fetchdat & 7;
         int src_reg_ireg = (src_reg == dest_reg) ? IREG_temp1_Q : IREG_MM(src_reg);
-        uop_PFPNACC(ir, IREG_MM(dest_reg), IREG_temp1_Q, src_reg_ireg);
+        pfpnacc(ir, IREG_MM(dest_reg), src_reg_ireg);
     } else {
         x86seg *target_seg;
 
@@ -285,7 +303,7 @@ ropPFPNACC(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t f
         codegen_check_seg_read(block, ir, target_seg);
         CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, 7);
         uop_MEM_LOAD_REG(ir, IREG_temp0_Q, ireg_seg_base(target_seg), IREG_eaaddr);
-        uop_PFPNACC(ir, IREG_MM(dest_reg), IREG_temp1_Q, IREG_temp0_Q);
+        pfpnacc(ir, IREG_MM(dest_reg), IREG_temp0_Q);
     }
 
     codegen_mark_code_present(block, cs + op_pc + 1, 1);
@@ -498,4 +516,28 @@ ropPFRSQIT1(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t 
 
     codegen_mark_code_present(block, cs + op_pc + 1, 1);
     return op_pc + 2;
+}
+
+int codegen_3dnow_jit = 1;
+
+void
+codegen_3dnow_tables_init(void)
+{
+#if defined __amd64__ || defined _M_X64
+    if (getenv("BEIGE_3DNOW_JIT") != NULL)
+        codegen_3dnow_jit = (atoi(getenv("BEIGE_3DNOW_JIT")) != 0);
+    if (!codegen_3dnow_jit)
+        return;
+    /* Only on a processor whose 3DNow! table has the op (codegen.c): the
+       extensions (PI2FW, PF2IW, PFNACC, PFPNACC, PSWAPD) are the 3DNow!+
+       table's alone */
+    recomp_opcodes_3DNOW[0x0c] = ropPI2FW;
+    recomp_opcodes_3DNOW[0x1c] = ropPF2IW;
+    recomp_opcodes_3DNOW[0x8a] = ropPFNACC;
+    recomp_opcodes_3DNOW[0x8e] = ropPFPNACC;
+    recomp_opcodes_3DNOW[0xae] = ropPFACC;
+    recomp_opcodes_3DNOW[0xb7] = ropPMULHRW;
+    recomp_opcodes_3DNOW[0xbb] = ropPSWAPD;
+    recomp_opcodes_3DNOW[0xbf] = ropPAVGUSB;
+#endif
 }

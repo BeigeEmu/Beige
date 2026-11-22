@@ -561,3 +561,37 @@ dynarec_io_call_for(OpFn handler)
     }
     return NULL;
 }
+
+/*Beige (dynarec Phase 2f): RDTSC (0F 31) in compiled code, as an ordered
+  call (ropRDTSC, codegen_ops_io.c) of the interpreter's own opRDTSC instead
+  of a hand-over, the way IN and OUT are called above. The handler runs as a
+  hand-over runs it: its #UD where the processor has no TSC, its #GP for
+  CR4.TSD at CPL > 0, update_tsc() with the block's cycles so far (flushed and
+  written back before the call, as the hand-over does) and the timer run it
+  may make, and the reset that run may cause (x86_was_reset: its nonzero
+  answer). Nonzero leaves the block, at the fault or past the instruction:
+  the handler's own answer, or a change the timer run made that the rest of
+  the block may have been built on (the lookup tables flushed: mem_map_gen;
+  the block key's status bits; the processor model; a debug trap), as for IN
+  and OUT. A timer run that raises an SMI leaves through the SMI exit after
+  the call, as after a hand-over.*/
+static int
+dynarec_rdtsc_call(uint32_t fetchdat)
+{
+    const uint32_t gen    = mem_map_gen;
+    const uint16_t status = cpu_cur_status;
+    const CPU     *s      = cpu_s;
+    const int      trap   = cpu_trap;
+
+    if (opRDTSC(fetchdat))
+        return 1;
+    return (mem_map_gen != gen) || (cpu_cur_status != status) || (cpu_s != s) || (cpu_trap != trap);
+}
+
+/*The compiled form's call for the handler a dynarec table holds for 0F 31;
+  NULL for any other, which is then handed over as before*/
+OpFn
+dynarec_rdtsc_call_for(OpFn handler)
+{
+    return (handler == opRDTSC) ? dynarec_rdtsc_call : NULL;
+}

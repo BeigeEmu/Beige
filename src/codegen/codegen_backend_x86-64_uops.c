@@ -3441,6 +3441,121 @@ codegen_PI2FD(codeblock_t *block, uop_t *uop)
     return 0;
 }
 
+/*Beige (Phase 2g): the 3DNow! ops the x86-64 backend lacked, each the
+  interpreter's result (x86_ops_3dnow.h) bit for bit. Any of dest, src_a and
+  src_b may share a host register: the sources are read into XMM_TEMP before
+  dest is written. An MMX value is the low quadword of its XMM register.*/
+
+/*Lane 0 = a[0] op a[1], lane 1 = b[0] op b[1] (PFACC: ADDPS, PFNACC: SUBPS),
+  the first of each pair the host instruction's destination operand as in
+  the interpreter's dst->f[0] op dst->f[1] (it decides which NaN comes out)*/
+static void
+pf_pair_op(codeblock_t *block, uop_t *uop, uint32_t op)
+{
+    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+    int src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
+
+    host_x86_MOVAPS_XREG_XREG(block, REG_XMM_TEMP, src_reg_a);
+    emit_rr(block, 0, 0, 0, 2, 0x0f14, REG_XMM_TEMP, src_reg_b);  /*UNPCKLPS: a0 b0 a1 b1*/
+    emit_rr(block, 0, 0, 0, 2, 0x0f12, dest_reg, REG_XMM_TEMP);   /*MOVHLPS: dest = a1 b1*/
+    emit_rr(block, 0, 0, 0, 2, 0x0f00 | op, REG_XMM_TEMP, dest_reg); /*a0 op a1, b0 op b1*/
+    host_x86_MOVAPS_XREG_XREG(block, dest_reg, REG_XMM_TEMP);
+}
+static int
+codegen_PFACC(codeblock_t *block, uop_t *uop)
+{
+    pf_pair_op(block, uop, 0x58);
+    return 0;
+}
+static int
+codegen_PFNACC(codeblock_t *block, uop_t *uop)
+{
+    pf_pair_op(block, uop, 0x5c);
+    return 0;
+}
+/*dest's low two words = (int32_t) src_b.f[0], (int32_t) src_b.f[1] truncated
+  to 16 bits (out of range and NaN give 80000000h, so 0000h: the host's
+  CVTTSS2SI the interpreter's cast compiles to), its high doubleword src_a's*/
+static int
+codegen_PF2IW(codeblock_t *block, uop_t *uop)
+{
+    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+    int src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
+
+    emit_rr(block, 0xf3, 0, 0, 2, 0x0f5b, REG_XMM_TEMP, src_reg_b);                 /*CVTTPS2DQ*/
+    host_x86_PSHUFLW_XREG_XREG_IMM(block, REG_XMM_TEMP, REG_XMM_TEMP, 0x08); /*words 0, 2 low*/
+    if (dest_reg != src_reg_a)
+        host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
+    emit_rr(block, 0xf3, 0, 0, 2, 0x0f10, dest_reg, REG_XMM_TEMP); /*MOVSS: the low doubleword only*/
+    return 0;
+}
+/*dest.f[i] = (float) src.sw[i] for words 0 and 1 (the interpreter's words)*/
+static int
+codegen_PI2FW(codeblock_t *block, uop_t *uop)
+{
+    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+
+    host_x86_MOVAPS_XREG_XREG(block, REG_XMM_TEMP, src_reg_a);
+    host_x86_SSE_66_XREG_XREG(block, 0x61, REG_XMM_TEMP, REG_XMM_TEMP); /*PUNPCKLWD: w0 w0 w1 w1*/
+    emit_rr_ib(block, 0x66, 2, 0x0f72, 4, REG_XMM_TEMP, 16);           /*PSRAD 16*/
+    emit_rr(block, 0, 0, 0, 2, 0x0f5b, dest_reg, REG_XMM_TEMP);         /*CVTDQ2PS*/
+    return 0;
+}
+/*dest = src's doublewords swapped*/
+static int
+codegen_PSWAPD(codeblock_t *block, uop_t *uop)
+{
+    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+
+    host_x86_PSHUFLW_XREG_XREG_IMM(block, dest_reg, src_reg_a, 0x4e);
+    return 0;
+}
+/*dest.w[i] = (a.sw[i] * b.sw[i] + 8000h) >> 16: the product's high word plus
+  bit 15 of its low word (the carry out of adding 8000h), modulo 2^16*/
+static int
+codegen_PMULHRW(codeblock_t *block, uop_t *uop)
+{
+    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+    int src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
+
+    host_x86_MOVAPS_XREG_XREG(block, REG_XMM_TEMP, src_reg_a);
+    host_x86_SSE_66_XREG_XREG(block, 0xd5, REG_XMM_TEMP, src_reg_b); /*PMULLW*/
+    emit_rr_ib(block, 0x66, 2, 0x0f71, 2, REG_XMM_TEMP, 15);        /*PSRLW 15*/
+    if (dest_reg == src_reg_a)
+        host_x86_SSE_66_XREG_XREG(block, 0xe5, dest_reg, src_reg_b); /*PMULHW*/
+    else if (dest_reg == src_reg_b)
+        host_x86_SSE_66_XREG_XREG(block, 0xe5, dest_reg, src_reg_a);
+    else {
+        host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
+        host_x86_SSE_66_XREG_XREG(block, 0xe5, dest_reg, src_reg_b);
+    }
+    host_x86_SSE_66_XREG_XREG(block, 0xfd, dest_reg, REG_XMM_TEMP); /*PADDW*/
+    return 0;
+}
+/*dest.b[i] = (a.b[i] + b.b[i] + 1) >> 1: the host's PAVGB*/
+static int
+codegen_PAVGUSB(codeblock_t *block, uop_t *uop)
+{
+    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+    int src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
+
+    if (dest_reg == src_reg_a)
+        host_x86_SSE_66_XREG_XREG(block, 0xe0, dest_reg, src_reg_b);
+    else if (dest_reg == src_reg_b)
+        host_x86_SSE_66_XREG_XREG(block, 0xe0, dest_reg, src_reg_a);
+    else {
+        host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
+        host_x86_SSE_66_XREG_XREG(block, 0xe0, dest_reg, src_reg_b);
+    }
+    return 0;
+}
+
 static int
 codegen_PMADDWD(codeblock_t *block, uop_t *uop)
 {
@@ -5081,6 +5196,28 @@ const uOpFn uop_handlers[UOP_MAX] = {
     [UOP_PI2FD &
         UOP_MASK]
     = codegen_PI2FD,
+    /*Beige (Phase 2g)*/
+    [UOP_PFACC &
+        UOP_MASK]
+    = codegen_PFACC,
+    [UOP_PFNACC &
+        UOP_MASK]
+    = codegen_PFNACC,
+    [UOP_PF2IW &
+        UOP_MASK]
+    = codegen_PF2IW,
+    [UOP_PI2FW &
+        UOP_MASK]
+    = codegen_PI2FW,
+    [UOP_PSWAPD &
+        UOP_MASK]
+    = codegen_PSWAPD,
+    [UOP_PMULHRW &
+        UOP_MASK]
+    = codegen_PMULHRW,
+    [UOP_PAVGUSB &
+        UOP_MASK]
+    = codegen_PAVGUSB,
 
     [UOP_PMADDWD &
         UOP_MASK]
