@@ -1,0 +1,492 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          Tests of the GeForce 256's (NV10 Celsius) texture types: the
+ *          DXT1/3/5 block decoder against hand-worked blocks, and RECT
+ *          (linear, any size), DXT and cube-map textures set up from the
+ *          Celsius texture methods and sampled from video memory.
+ *
+ *          The 3D code is included as C.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../src/video/nv/nv4/subsystems/nv4_pgraph_3d.c"
+
+#define VRAM_SIZE (1 << 20)
+
+#define CHECK(cond)                                                    \
+    do {                                                               \
+        if (!(cond)) {                                                 \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            failures++;                                                \
+        }                                                              \
+    } while (0)
+
+#define CHECK_EQ(a, b)                                                                             \
+    do {                                                                                           \
+        uint32_t a_ = (a), b_ = (b);                                                               \
+        if (a_ != b_) {                                                                            \
+            fprintf(stderr, "%s:%d: %s = %08x, expected %08x\n", __FILE__, __LINE__, #a, a_, b_); \
+            failures++;                                                                            \
+        }                                                                                          \
+    } while (0)
+
+static int failures;
+
+/* What the 3D code reaches outside itself: textures are read from VRAM
+   through an identity DMA window; no threads, no GPU lane. */
+uint64_t tsc;
+double   cpuclock = 1.0;
+uint32_t mem_size;
+uint8_t *ram;
+
+void
+pclog(const char *fmt, ...)
+{
+    (void) fmt;
+}
+
+int
+agpgart_resolve(uint32_t addr, uint32_t *ram_addr)
+{
+    (void) addr;
+    (void) ram_addr;
+    return 0;
+}
+
+uint8_t
+mem_readb_phys(uint32_t addr)
+{
+    (void) addr;
+    return 0;
+}
+
+uint16_t
+mem_readw_phys(uint32_t addr)
+{
+    (void) addr;
+    return 0;
+}
+
+uint32_t
+mem_readl_phys(uint32_t addr)
+{
+    (void) addr;
+    return 0;
+}
+
+int
+nv4_dma_translate(nv4_t *nv4, uint32_t inst, uint32_t offset, int write, uint32_t *addr, int *target)
+{
+    (void) nv4;
+    (void) inst;
+    (void) write;
+    /* the texture DMA object is VRAM from 0 */
+    *addr   = offset;
+    *target = 0;
+    return NV4_DMA_OK;
+}
+
+uint32_t
+nv4_dma_limit(nv4_t *nv4, uint32_t inst)
+{
+    (void) nv4;
+    (void) inst;
+    return 0xffffffff;
+}
+
+uint32_t
+nv4_dma_page_left(nv4_t *nv4, uint32_t inst, uint32_t offset)
+{
+    (void) nv4;
+    (void) inst;
+    (void) offset;
+    return 0x1000;
+}
+
+void
+nv4_pgraph_2d_flush_run(nv4_t *nv4)
+{
+    (void) nv4;
+}
+
+void
+nv4_pgraph_set_grobj(nv4_t *nv4, int word, int shift, int bits, uint32_t val)
+{
+    (void) nv4;
+    (void) word;
+    (void) shift;
+    (void) bits;
+    (void) val;
+}
+
+uint32_t
+nv4_ramin_read32(nv4_t *nv4, uint32_t off)
+{
+    (void) nv4;
+    (void) off;
+    return 0;
+}
+
+struct nv4_gpu_s *
+nv4_gpu_init(nv4_t *nv4)
+{
+    (void) nv4;
+    return NULL;
+}
+
+int
+nv4_gpu_shade(struct nv4_gpu_s *g, nv4_t *nv4, const nv4_3d_batch_t *b)
+{
+    (void) g;
+    (void) nv4;
+    (void) b;
+    return 0;
+}
+
+void
+nv4_gpu_close(struct nv4_gpu_s *g)
+{
+    (void) g;
+}
+
+void
+nv4_gpu_wait(struct nv4_gpu_s *g, nv4_t *nv4)
+{
+    (void) g;
+    (void) nv4;
+}
+
+int
+nv4_gpu_pending_overlaps(struct nv4_gpu_s *g, uint32_t lo, uint32_t hi)
+{
+    (void) g;
+    (void) lo;
+    (void) hi;
+    return 0;
+}
+
+void
+nv4_gpu_counts(struct nv4_gpu_s *g, uint64_t *batches, uint64_t *fallbacks)
+{
+    (void) g;
+    *batches = *fallbacks = 0;
+}
+
+thread_t *
+thread_create_named(void (*thread_func)(void *param), void *param, const char *name)
+{
+    (void) thread_func;
+    (void) param;
+    (void) name;
+    return NULL;
+}
+
+int
+thread_wait(thread_t *arg)
+{
+    (void) arg;
+    return 0;
+}
+
+event_t *
+thread_create_event(void)
+{
+    return NULL;
+}
+
+void
+thread_set_event(event_t *arg)
+{
+    (void) arg;
+}
+
+void
+thread_reset_event(event_t *arg)
+{
+    (void) arg;
+}
+
+int
+thread_wait_event(event_t *arg, int timeout)
+{
+    (void) arg;
+    (void) timeout;
+    return 0;
+}
+
+void
+thread_destroy_event(event_t *arg)
+{
+    (void) arg;
+}
+
+
+/* ------------------------------------------------------------------ */
+static nv4_t     *nv4;
+static nv10_cel_t cel;
+
+static void
+put32(uint32_t a, uint32_t v)
+{
+    memcpy(nv4->svga.vram + a, &v, 4);
+}
+
+static void
+put16(uint32_t a, uint16_t v)
+{
+    memcpy(nv4->svga.vram + a, &v, 2);
+}
+
+#define CW(m, v) (cel.r[(m) >> 2] = (v))
+
+/* texture unit 0 from its methods: format word <fmt> (DMA0 added),
+   enabled, filters min/mag */
+static void
+tex_setup(nv4_3d_tex_t *t, uint32_t fmt, uint32_t off, int min, int mag)
+{
+    CW(0x184, 0x1234); /* DMA_TEX0 */
+    CW(0x218, off);
+    CW(0x220, fmt | 1);
+    CW(0x228, 1u << 30);
+    CW(0x248, ((uint32_t) mag << 28) | ((uint32_t) min << 24));
+    nv10_cel_tex(nv4, &cel, 0, t);
+}
+
+static uint32_t
+sample(const nv4_3d_tex_t *t, float u, float v, float lod)
+{
+    nv4_3d_tcache_t tc = NV4_TCACHE_INIT;
+
+    return nv4_sample(nv4, t, &tc, u, v, lod, 0, NULL);
+}
+
+static void
+test_dxt_decode(void)
+{
+    uint8_t  b[16];
+    uint32_t o[16];
+
+    /* DXT1, colour0 > colour1: red, blue, 2/3 red + 1/3 blue, 1/3 red +
+       2/3 blue; texel i has index i & 3 */
+    memset(b, 0, sizeof(b));
+    b[0] = 0x00, b[1] = 0xf8; /* F800h red */
+    b[2] = 0x1f, b[3] = 0x00; /* 001Fh blue */
+    b[4] = b[5] = b[6] = b[7] = 0xe4;
+    nv10_dxt_decode(1, b, o);
+    CHECK_EQ(o[0], 0xffff0000);
+    CHECK_EQ(o[1], 0xff0000ff);
+    CHECK_EQ(o[2], 0xffaa0055);
+    CHECK_EQ(o[3], 0xff5500aa);
+    CHECK_EQ(o[15], 0xff5500aa);
+
+    /* DXT1, colour0 <= colour1: three colours, index 3 transparent black */
+    b[0] = 0x1f, b[1] = 0x00;
+    b[2] = 0x00, b[3] = 0xf8;
+    nv10_dxt_decode(1, b, o);
+    CHECK_EQ(o[0], 0xff0000ff);
+    CHECK_EQ(o[1], 0xffff0000);
+    CHECK_EQ(o[2], 0xff7f007f);
+    CHECK_EQ(o[3], 0x00000000);
+
+    /* DXT3: explicit 4-bit alpha, texel i alpha i; four colours even with
+       colour0 <= colour1 */
+    for (int i = 0; i < 8; i++)
+        b[i] = (uint8_t) ((2 * i) | ((2 * i + 1) << 4));
+    b[8] = 0x1f, b[9] = 0x00;
+    b[10] = 0x00, b[11] = 0xf8;
+    b[12] = b[13] = b[14] = b[15] = 0xe4;
+    nv10_dxt_decode(3, b, o);
+    for (int i = 0; i < 16; i++)
+        CHECK_EQ(o[i] >> 24, (uint32_t) i * 0x11);
+    CHECK_EQ(o[2] & 0xffffff, 0x5500aa);
+    CHECK_EQ(o[3] & 0xffffff, 0xaa0055);
+
+    /* DXT5, alpha0 > alpha1: eight steps; texel i has index i & 7 */
+    {
+        static const uint32_t a8[8] = { 255, 0, 218, 182, 145, 109, 72, 36 };
+        static const uint32_t a6[8] = { 0, 255, 51, 102, 153, 204, 0, 255 };
+        uint64_t              ab    = 0;
+
+        for (int i = 0; i < 16; i++)
+            ab |= (uint64_t) (i & 7) << (3 * i);
+        b[0] = 255, b[1] = 0;
+        for (int i = 0; i < 6; i++)
+            b[2 + i] = (uint8_t) (ab >> (8 * i));
+        nv10_dxt_decode(5, b, o);
+        for (int i = 0; i < 16; i++)
+            CHECK_EQ(o[i] >> 24, a8[i & 7]);
+        /* alpha0 <= alpha1: six steps, then 0 and 255 */
+        b[0] = 0, b[1] = 255;
+        nv10_dxt_decode(5, b, o);
+        for (int i = 0; i < 16; i++)
+            CHECK_EQ(o[i] >> 24, a6[i & 7]);
+    }
+}
+
+/* A8R8G8B8_RECT (12h), 3 x 5 texels, pitch 16: texel x,y = FF0000yxh;
+   coordinates in texels, clamped */
+static void
+test_rect(void)
+{
+    nv4_3d_tex_t t;
+
+    memset(nv4->svga.vram, 0, VRAM_SIZE);
+    for (int y = 0; y < 5; y++)
+        for (int x = 0; x < 3; x++)
+            put32(0x1000 + y * 16 + x * 4, 0xff000000 | (y << 8) | x);
+    CW(0x230, 16 << 16);
+    CW(0x240, (3 << 16) | 5);
+    tex_setup(&t, (0x12 << 7) | (3u << 24) | (3u << 28) | 0x1000 | 0x50, 0x1000, 1, 1);
+    CHECK(t.on && (t.layout == 1) && (t.rw == 3) && (t.rh == 5) && (t.pitch == 16));
+    CHECK_EQ(t.size, 16 * 4 + 12);
+    CHECK_EQ(sample(&t, 1.5f, 2.5f, 0.0f), 0xff000201);
+    CHECK_EQ(sample(&t, 2.9f, 4.9f, 0.0f), 0xff000402);
+    CHECK_EQ(sample(&t, 7.0f, -3.0f, 0.0f), 0xff000002); /* clamped */
+    /* bilinear: on a texel centre, and half way down between rows 1 and 2 */
+    tex_setup(&t, (0x12 << 7) | (3u << 24) | (3u << 28) | 0x1000 | 0x50, 0x1000, 2, 2);
+    CHECK_EQ(sample(&t, 1.5f, 0.5f, 0.0f), 0xff000001);
+    CHECK_EQ(sample(&t, 2.5f, 2.0f, 0.0f), 0xff000102);
+
+    /* R5G6B5_RECT (11h), 6 x 3, pitch 32 */
+    put16(0x2000 + 2 * 32 + 2 * 1, 0xf800);
+    CW(0x230, 32 << 16);
+    CW(0x240, (6 << 16) | 3);
+    tex_setup(&t, (0x11 << 7) | (3u << 24) | (3u << 28) | 0x1000 | 0x50, 0x2000, 1, 1);
+    CHECK(t.on && (t.bpp == 2));
+    CHECK_EQ(sample(&t, 1.2f, 2.7f, 0.0f), 0xffff0000);
+    CHECK_EQ(sample(&t, 0.2f, 2.7f, 0.0f), 0xff000000);
+}
+
+/* DXT1 8x8 with its mip chain (levels 32, 8, 8, 8 bytes); DXT5 16x16 */
+static void
+test_dxt_tex(void)
+{
+    nv4_3d_tex_t t;
+    uint8_t      blk[8] = { 0x00, 0xf8, 0x1f, 0x00, 0, 0, 0, 0 }; /* all colour0: red */
+
+    memset(nv4->svga.vram, 0, VRAM_SIZE);
+    /* level 0: block (1,1) red, the others black */
+    memcpy(nv4->svga.vram + 0x4000 + 3 * 8, blk, 8);
+    /* level 1 (4x4, one block): blue */
+    blk[0] = 0x1f, blk[1] = 0x00, blk[2] = 0x00, blk[3] = 0x00;
+    memcpy(nv4->svga.vram + 0x4000 + 32, blk, 8);
+    tex_setup(&t, (0x0c << 7) | (3u << 16) | (3u << 20) | (1u << 24) | (1u << 28) | 0x4000 | 0x50, 0x4000, 3, 1);
+    CHECK(t.on && (t.layout == 2) && (t.dxt == 1) && (t.levels == 4));
+    CHECK_EQ(t.level_off[1], 32);
+    CHECK_EQ(t.level_off[2], 40);
+    CHECK_EQ(t.level_off[3], 48);
+    CHECK_EQ(t.size, 56);
+    CHECK_EQ(sample(&t, 5.5f / 8, 6.5f / 8, 0.0f), 0xffff0000);
+    CHECK_EQ(sample(&t, 1.5f / 8, 6.5f / 8, 0.0f), 0xff000000);
+    CHECK_EQ(sample(&t, 5.5f / 8 + 1.0f, 6.5f / 8 - 1.0f, 0.0f), 0xffff0000); /* repeat */
+    CHECK_EQ(sample(&t, 0.3f, 0.3f, 0.9f), 0xff0000ff); /* level 1 */
+
+    /* DXT5 16x16, one level: block (3,2) green with alpha 80h, the rest 0 */
+    {
+        uint8_t b5[16] = { 0x80, 0x80, 0, 0, 0, 0, 0, 0, 0xe0, 0x07, 0xe0, 0x07, 0, 0, 0, 0 };
+
+        memcpy(nv4->svga.vram + 0x5000 + (2 * 4 + 3) * 16, b5, 16);
+        tex_setup(&t, (0x0f << 7) | (4u << 16) | (4u << 20) | (1u << 24) | (1u << 28) | 0x1000 | 0x50, 0x5000, 1, 1);
+        CHECK(t.on && (t.dxt == 5) && (t.size == 256));
+        CHECK_EQ(sample(&t, 13.5f / 16, 9.5f / 16, 0.0f), 0x8000ff00);
+        CHECK_EQ(sample(&t, 9.5f / 16, 9.5f / 16, 0.0f), 0x00000000);
+    }
+}
+
+/* Face selection and coordinates; an A8R8G8B8 4x4 cube map, one level
+   (64 bytes, faces 128 bytes apart), face f filled with FF0000F0h + f */
+static void
+test_cube(void)
+{
+    static const float dir[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0.1f, 0, 1 }, { 0, 0, -1 } };
+    nv4_3d_tex_t       t;
+    nv4_3d_tri_t       tri;
+    float              at[AT_COUNT];
+    float              s, tt;
+
+    CHECK_EQ(nv10_cube_face(1.0f, 0.2f, -0.3f), 0);
+    CHECK_EQ(nv10_cube_face(-1.0f, 0.2f, 0.1f), 1);
+    CHECK_EQ(nv10_cube_face(0.1f, 1.0f, 0.3f), 2);
+    CHECK_EQ(nv10_cube_face(0.1f, -1.0f, 0.3f), 3);
+    CHECK_EQ(nv10_cube_face(0.1f, 0.2f, 1.0f), 4);
+    CHECK_EQ(nv10_cube_face(0.1f, 0.2f, -1.0f), 5);
+    nv10_cube_st(0, 1.0f, 0.5f, -0.5f, &s, &tt);
+    CHECK((s == 0.75f) && (tt == 0.25f));
+    nv10_cube_st(2, 0.5f, 1.0f, 0.5f, &s, &tt);
+    CHECK((s == 0.75f) && (tt == 0.75f));
+    nv10_cube_st(5, 0.5f, -0.5f, -2.0f, &s, &tt);
+    CHECK((s == 0.375f) && (tt == 0.625f));
+
+    memset(nv4->svga.vram, 0, VRAM_SIZE);
+    for (int f = 0; f < 6; f++)
+        for (int i = 0; i < 16; i++)
+            put32(0x8000 + f * 128 + i * 4, 0xff0000f0 + f);
+    /* face 4 (+Z): texel (3, 0), swizzled index 5, marked */
+    put32(0x8000 + 4 * 128 + 5 * 4, 0xff123456);
+    tex_setup(&t, 4 | (6 << 7) | (2u << 16) | (2u << 20) | (3u << 24) | (3u << 28) | 0x1000 | 0x50, 0x8000, 1, 1);
+    CHECK(t.on && t.cube && (t.face_size == 128));
+    CHECK_EQ(t.size, 128 * 5 + 64);
+    memset(&tri, 0, sizeof(tri));
+    memset(at, 0, sizeof(at));
+    for (int f = 0; f < 6; f++) {
+        nv4_3d_tcache_t tc = NV4_TCACHE_INIT;
+
+        /* times q = 2: the direction needs no divide */
+        at[AT_U0]  = 2.0f * dir[f][0];
+        at[AT_V0]  = 2.0f * dir[f][1];
+        at[AT_RT0] = 2.0f * dir[f][2];
+        CHECK_EQ(nv10_sample_cube(nv4, &t, &tc, &tri, at, 0), 0xff0000f0 + f);
+    }
+    /* +Z, s = 0.95, t = 0.05: texel (3, 0) */
+    {
+        nv4_3d_tcache_t tc = NV4_TCACHE_INIT;
+
+        at[AT_U0]  = 0.9f;
+        at[AT_V0]  = 0.9f;
+        at[AT_RT0] = 1.0f;
+        CHECK_EQ(nv10_sample_cube(nv4, &t, &tc, &tri, at, 0), 0xff123456);
+    }
+}
+
+int
+main(void)
+{
+    static monitor_t mon;
+
+    nv4                      = calloc(1, sizeof(nv4_t));
+    nv4->vram_size           = VRAM_SIZE;
+    nv4->vram_mask           = VRAM_SIZE - 1;
+    nv4->svga.vram           = calloc(1, VRAM_SIZE);
+    nv4->svga.changedvram    = calloc(1, VRAM_SIZE >> 12);
+    nv4->svga.monitor        = &mon;
+    mon.mon_changeframecount = 2;
+
+    test_dxt_decode();
+    test_rect();
+    test_dxt_tex();
+    test_cube();
+
+    free(nv4->svga.vram);
+    free(nv4->svga.changedvram);
+    free(nv4);
+    if (failures) {
+        fprintf(stderr, "%d failures\n", failures);
+        return 1;
+    }
+    printf("NV10 texture tests passed\n");
+    return 0;
+}

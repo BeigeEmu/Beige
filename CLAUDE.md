@@ -1505,10 +1505,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     are clipped (polygon clipping in clip space) against w, the near plane and a guard band. Plain float, not
     the chip's reduced-precision lighting floats; no vertex blending, points or lines.
     Triangles go through the TNT batch (`nv4_3d_cel_triangle()`, cls 56h) with a draw state from
-    `nv10_cel_make_state()`: render target from DMA_COLOR/ZETA + offsets, RT_PITCH, RT_FORMAT (3 R5G6B5,
-    5 X8R8G8B8, 8 A8R8G8B8), RT_HORIZ/VERT and viewport clip window 0 (window space biased by 2048; the
+    `nv10_cel_make_state()`: render target from DMA_COLOR/ZETA + offsets, RT_PITCH, RT_FORMAT (1/2 X1R5G5B5,
+    3 R5G6B5, 4/5 X8R8G8B8 -- 21.83 renders D3D's X8R8G8B8 into 4 --, 8 A8R8G8B8), RT_HORIZ/VERT and viewport clip window 0 (window space biased by 2048; the
     driver's -2047.5 offset makes D3D pixel centres, origin 0); textures 0/1 (swizzled formats, NV10 format 3
-    = X1R5G5B5 though rnndb lacks it; RECT and DXT off); GL enums mapped to the TNT's D3D codes. Shading:
+    = X1R5G5B5 though rnndb lacks it; DXT, RECT and cube maps below); GL enums mapped to the TNT's D3D codes. Shading:
     `nv10_rc_shade()`, the register combiners (NV_register_combiners: 8 mappings, dot products, mux, scale
     and bias, spare0 alpha from texture 0, final combiner with E*F and spare0 + secondary); RC_OUT_RGB(1)
     29:28 is the number of general stages (envytools' hardware tests: 1 or 2; 21.83 uses 1). The combiners
@@ -1519,6 +1519,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `NV4_3D_VERIFY=1`). `NV10_CEL_DEBUG=n` logs the first n triangles and
     their state. DxDiag's Direct3D 7, 8 and 9 tests all pass (the 8/9 ones through hardware T&L: a lit,
     textured, perspective cube).
+    Textures (2026-11-22, `nv10_cel_tex()`, report `Reports\GeForce 256 (NV10) textures 2026-11-22.md`): DXT1/3/5
+    (0Ch/0Eh/0Fh: 4x4 blocks, linear, decoded per block with a one-block cache in the texel cache; DXT1 with
+    colour0 <= colour1 has transparent black), RECT 10h-13h (linear, NPOT_SIZE 240h / NPOT_PITCH 230h, one level,
+    clamped, texel coordinates as Mesa's GL_TEXTURE_RECTANGLE uses them; 21.83's Direct3D reports no NPOT, so only
+    the unit test covers them) and cube maps (TEX_FORMAT bit 2: six faces +X -X +Y -Y +Z -Z one after another,
+    each with its mip chain, 128-byte aligned; the face and its LOD per pixel). Levels follow Mesa's layout (a
+    level over 16 bytes 64-aligned), the level count is 15:12 clamped to the full chain, NV10 minify 4/5 are GL's
+    order (swapped for `nv4_sample()`). Cube maps need a third coordinate: `nv10_cvtx_t.tex[u][2]`,
+    `nv4_d3d_vtx_t.tr[]`, attributes `AT_RT0/AT_RT1` (evaluated only for a cube state; the GPU kernel's record
+    keeps the first `AT_KERNEL` 14, `nv4_gpu_tri_t`). 21.83 sends a cube map's q = r with TL_MODE's divide on, so
+    a cube unit's s, t, r are not divided (`TEX_CUBE()` in nv10_celsius.c; nv10_xf.c's exact path still divides).
+    States with these textures stay off the GPU lane (`nv4_3d_tex_ext()`). `NV10_TEX_DEBUG=1` logs each new texture
+    setup. Tests: NV10.Textures (`tests/video/nv10_tex_test.c`); `Test-Programs\nv10-tex` (`Driver ISOs\NV10
+    texture test (nv10tex).iso`, a C-runtime-free D3D9 program for a P55C) draws DXT1 mips, DXT3/5 alpha and
+    pretransformed cube maps correctly on `Work-Rigs\nv10-tiling\nv10-tiling-w98-ax59pro`. INDEX8 (0Bh) is not done.
     Overlay (`nv4_pvideo.c`, 2026-11-21): the NV10's own PVIDEO at 008000h-008FFFh (`pvideo_nv10[]`, routed in
     `nv4_reg_read32/write32` for the NV10 only; the TNT's at 680000h unchanged), as
     21.83, XFree86 `nv` and nouveau program it: two buffers, each BASE (900h) + OFFSET (920h), FORMAT (958h: pitch
