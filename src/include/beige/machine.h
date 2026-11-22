@@ -125,6 +125,7 @@
 #define MACHINE_DUAL              0x0000002000000000ULL /* sys takes two processors */
 #define MACHINE_QUAD              0x0000004000000000ULL /* sys takes four processors */
 #define MACHINE_HEX               0x0000008000000000ULL /* sys takes six processors */
+#define MACHINE_JAPANESE          0x0000001000000000ULL /* sys is Japanese: its DOS uses code page 932 */
 /* Combined flags. */
 #define MACHINE_LPT               (MACHINE_LPT_PRI | MACHINE_LPT_SEC | MACHINE_LPT_TER)
 #define MACHINE_UART              (MACHINE_UART_PRI | MACHINE_UART_SEC | \

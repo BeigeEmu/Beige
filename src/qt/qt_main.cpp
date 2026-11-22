@@ -56,6 +56,7 @@ Q_IMPORT_PLUGIN(QWindowsVistaStylePlugin)
 #endif
 
 extern "C" {
+#include <beige/fs_name.h>
 #include <beige/beige.h>
 #include <beige/config.h>
 #include <beige/plat.h>
@@ -584,6 +585,7 @@ WindowsDarkModeFilter *vmm_dark_mode_filter = nullptr;
 int
 main(int argc, char *argv[])
 {
+    fs_codepage_init();
 #ifdef Q_OS_WINDOWS
 #    ifdef USE_QDARKSTYLE
     bool wasDarkTheme = false;
