@@ -579,6 +579,17 @@ typedef struct codegen_lazy_list_t {
         uint8_t host_reg;
         uint8_t store;
     } fp[8];
+    /*Beige (x86-64): the same for integer host registers the C call keeps:
+      the cycle count (loaded back after the call, which charges its own
+      cycles) and the tags of a block with a static TOP (size 1)*/
+    int ik_nr;
+    struct {
+        void   *p;
+        uint8_t host_reg;
+        uint8_t store;
+        uint8_t size;
+        uint8_t reload;
+    } ik[8];
 } codegen_lazy_list_t;
 
 /*Beige: set by codegen_ir.c around the flush of a memory access whose only
