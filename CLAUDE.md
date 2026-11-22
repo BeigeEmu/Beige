@@ -1659,7 +1659,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     batch, each batch on the lane and on the CPU with no byte differing. `NV10_TEX_DEBUG=1` logs each new texture
     setup. Tests: NV10.Textures (`tests/video/nv10_tex_test.c`); `Test-Programs\nv10-tex` (`Driver ISOs\NV10
     texture test (nv10tex).iso`, a C-runtime-free D3D9 program for a P55C) draws DXT1 mips, DXT3/5 alpha and
-    cube maps (pretransformed and hardware T&L, 2026-11-22) correctly on `Work-Rigs\nv10-tiling\nv10-tiling-w98-ax59pro`. INDEX8 (0Bh) is not done.
+    cube maps (pretransformed and hardware T&L, 2026-11-22) correctly on `Work-Rigs\nv10-tiling\nv10-tiling-w98-ax59pro`. INDEX8 (0Bh, 2026-11-22): swizzled 8-bit indices into a
+    palette of 256 A8R8G8B8 words at PALETTE_OFFSET (250h + 4n; bits 31:6 the offset, bit 0 the DMA object: clear
+    DMA_TEX0 at 184h, set 188h), looked up after the colour-key test and before filtering (`nv10_pal_entry()`,
+    cached per `nv4_3d_tcache_t`; on the GPU lane the palette is gathered into the arena as a 1 KB texture of its
+    own, `nv4_gpu_tex_t.pal_base`). Seen from 21.83's OpenGL ICD (GL_EXT_paletted_texture: the palette 400h before
+    the indices, bit 0 clear); bit 0 selecting DMA_TEX1 is inferred from envytools' valid-bit mask. Tests:
+    `test_index8` (nv10_tex_test.c), `test_nv10_index8` (nv4_3d_gpu_test.c) and `Test-Programs\nv10-palette`
+    (`Driver ISOs\NV10 palette test (nv10pal).iso`: paletted vs RGBA reference panels, identical pixel for pixel).
     Texture from CPU (class 7Bh, `nv4_class_tfc()` in nv4_pgraph_2d.c, 2026-11-22): how 21.83's OpenGL ICD loads
     every texture level. Surface context 184h (a swizzled or pitch surface), point 304h, size 308h (h 31:16,
     w 15:0), clip 30Ch/310h (x or y 15:0, width or height 31:16), data from 400h: raw texels in the destination
