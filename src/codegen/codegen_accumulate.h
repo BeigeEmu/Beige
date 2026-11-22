@@ -12,6 +12,7 @@ void codegen_accumulate(struct ir_data_t *ir, int acc_reg, int delta);
 int  codegen_accumulate_pending(int acc_reg);
 void codegen_accumulate_flush(struct ir_data_t *ir);
 void codegen_accumulate_reset(void);
+void codegen_accumulate_continue(struct ir_data_t *ir, int conditional, int fallback);
 
 enum {
     ACC_START,
@@ -23,6 +24,7 @@ enum {
     ACC_FLUSH,
     ACC_EXIT,
     ACC_ROUTE,
+    ACC_CONTINUE, /*Beige (Phase 4d): codegen_accumulate_continue()*/
     ACC_END
 };
 

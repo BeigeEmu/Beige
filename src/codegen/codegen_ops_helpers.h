@@ -240,3 +240,36 @@ codegen_can_unroll(codeblock_t *block, ir_data_t *ir, uint32_t next_pc, uint32_t
 
     return codegen_can_unroll_full(block, ir, next_pc, dest_addr);
 }
+
+/*Beige (Phase 4d): whether the block can go on at a taken branch's target
+  instead of ending there. Only forward, on the block's first page, so the
+  instructions compiled into a block keep rising addresses (the unrolling
+  finds a loop's start by address, codegen_get_instruction_uop()), its marks
+  stay on the two pages a block may span, and no second page is reached that
+  the interpreter would not reach in order. Not in a byte-mask block (64-byte
+  chunks) or one whose displacements are read at run time
+  (CODEBLOCK_NO_IMMEDIATES, jcc_exit()). Room for one more instruction, so
+  the block does not end on its count here.*/
+static inline int
+codegen_can_continue(codeblock_t *block, uint32_t next_pc, uint32_t dest_addr)
+{
+    if (!codegen_long_blocks || codegen_continue_kind)
+        return 0;
+    if (block->flags & (CODEBLOCK_BYTE_MASK | CODEBLOCK_NO_IMMEDIATES))
+        return 0;
+    if (!codegen_instruction_room())
+        return 0;
+    if ((cs + dest_addr) <= (cs + next_pc))
+        return 0;
+    if (((cs + dest_addr) ^ block->pc) & ~0xfff)
+        return 0;
+    if (((cs + next_pc) ^ block->pc) & ~0xfff)
+        return 0;
+    return 1;
+}
+static inline void
+codegen_continue_note(int kind, uint32_t dest_addr)
+{
+    codegen_continue_kind = kind;
+    codegen_continue_pc   = dest_addr;
+}
