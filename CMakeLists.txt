@@ -108,7 +108,10 @@ endif()
 # then link libz-1.dll. Define ZLIB::ZLIB up front as the static library;
 # the zlib config and FindZLIB both leave an existing ZLIB::ZLIB alone.
 if(STATIC_BUILD AND MINGW)
-    find_package(ZLIB COMPONENTS static QUIET)
+    # Beige: CONFIG only. With zlib 1.3 (no config package, MSYS2 today) a plain
+    # find_package() fell back to FindZLIB here, before the static library
+    # suffixes are set, and cached libz.dll.a for every later find_package(ZLIB).
+    find_package(ZLIB CONFIG COMPONENTS static QUIET)
     if(TARGET ZLIB::ZLIBSTATIC AND NOT TARGET ZLIB::ZLIB)
         add_library(ZLIB::ZLIB INTERFACE IMPORTED)
         target_link_libraries(ZLIB::ZLIB INTERFACE ZLIB::ZLIBSTATIC)
