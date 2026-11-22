@@ -153,6 +153,16 @@ if(BUILD_TESTING)
     target_link_libraries(nv10_tex_tests PRIVATE m)
     add_test(NAME NV10.Textures COMMAND nv10_tex_tests)
 
+    # The exact T&L engine against its frozen pre-speed-work copy
+    add_executable(nv10_xf_tests nv10_xf_test.c nv10_xf_ref.c
+        ../../src/video/nv/nv4/subsystems/nv10_xf.c)
+    target_include_directories(nv10_xf_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_link_libraries(nv10_xf_tests PRIVATE m)
+    add_test(NAME NV10.TransformLighting COMMAND nv10_xf_tests)
+
     # The GPU lane against the CPU (skips itself without a Vulkan device)
     get_filename_component(NV4_TEST_CC_DIR ${CMAKE_C_COMPILER} DIRECTORY)
     find_path(NV4_TEST_VK_INCLUDE_DIR vulkan/vulkan.h HINTS ${NV4_TEST_CC_DIR}/../include NO_DEFAULT_PATH)
