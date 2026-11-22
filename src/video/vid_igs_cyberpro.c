@@ -120,7 +120,8 @@ typedef struct cyberpro_t {
         uint8_t  host_buf[16384];
         uint32_t host_cmd;
         uint32_t host_pad;  /* bytes after the last row, swallowed (host_dir 3) */
-        int      host_word; /* mono rows in 16-bit words, bit 15 leftmost (text out) */
+        int      host_text; /* text out: a stream of command dwords (IGS_TXT_*) */
+        uint32_t text_dword;
     } cop;
 
     int log;
@@ -675,8 +676,7 @@ cop_host_line(cyberpro_t *cp)
     o.cmd = cp->cop.host_cmd;
     for (int x = 0; x < cp->cop.host_w; x++) {
         if (cp->cop.host_mono) {
-            int bi  = cp->cop.host_word ? ((x >> 3) ^ 1) : (x >> 3);
-            int bit = (cp->cop.host_buf[bi] >> (7 - (x & 7))) & 1;
+            int bit = (cp->cop.host_buf[x >> 3] >> (7 - (x & 7))) & 1;
             cop_blit_px(cp, &o, x, y, bit, -1);
         } else {
             uint32_t v = 0;
@@ -715,6 +715,38 @@ cop_host_write(cyberpro_t *cp, uint8_t val)
     }
     if (cp->cop.host_dir != 2)
         return;
+
+    if (cp->cop.host_text) {
+        cp->cop.text_dword |= (uint32_t) val << (8 * (cp->cop.host_pos & 3));
+        if ((++cp->cop.host_pos & 3) == 0) {
+            uint32_t d = cp->cop.text_dword;
+            cop_op_t o;
+
+            cp->cop.text_dword = 0;
+            switch ((d >> 24) & 0x0f) {
+                case 0x4: {
+                    int n = ((d >> 16) & 0x0f) + 1;
+
+                    cop_setup(cp, &o);
+                    o.cmd = cp->cop.host_cmd;
+                    for (int i = 0; i < n; i++, cp->cop.host_x++)
+                        if ((cp->cop.host_x < o.w) && (cp->cop.host_y < o.h))
+                            cop_blit_px(cp, &o, cp->cop.host_x, cp->cop.host_y, (d >> (15 - i)) & 1, -1);
+                    break;
+                }
+                case 0x8:
+                    cp->cop.host_x = 0;
+                    cp->cop.host_y++;
+                    break;
+                case 0xf:
+                    cp->cop.host_dir = 0;
+                    break;
+                default:
+                    break;
+            }
+        }
+        return;
+    }
 
     if (cp->log_writes > 0) {
         cp->log_writes--;
@@ -757,13 +789,13 @@ cop_start(cyberpro_t *cp)
 
     cop_setup(cp, &o);
     host = (o.cmd >> 16) & 3;
-    cp->cop.host_word = 0;
+    cp->cop.host_text = 0;
     if (!host && ((o.pat == 0x1) || (o.pat == 0x5))) {
-        /* Text out: mono data from the host whatever bits 17:16 say. IGA2K.DRV sends a
-           32x32 mask as 128 bytes, each 16-bit word byte-swapped from the DIB's rows:
-           rows of words, bit 15 the leftmost pixel. */
+        /* Text out: the host sends a stream of dwords (XFree86 igs_accel.h's IGS_TXT_*,
+           IGA2K.DRV's mask and glyph loops): bits 27:24 4 = pixels (bits 19:16 the count
+           less one, the bits from bit 15 down), 8 = end of row, Fh = end of data. */
         host              = 2;
-        cp->cop.host_word = 1;
+        cp->cop.host_text = 1;
     }
 
     cp_log(cp, "CyberPro CoP: cmd %08X op %X %dx%d dst %06X src %06X dp %d sp %d fg %08X bg %08X mix %02X/%02X fmt %d 13C %04X 174 %08X 118 %08X 33 %02X\n",
@@ -779,17 +811,16 @@ cop_start(cyberpro_t *cp)
         case 0xb: /* ternary */
             if (host) {
                 cp->cop.host_cmd  = o.cmd;
-                cp->cop.host_mono = cp->cop.host_word || !!(o.cmd & 0x00100000);
+                cp->cop.host_mono = cp->cop.host_text || !!(o.cmd & 0x00100000);
                 cp->cop.host_x    = 0;
                 cp->cop.host_y    = 0;
                 cp->cop.host_w    = o.w;
                 cp->cop.host_h    = o.h;
                 cp->cop.host_pos  = 0;
+                cp->cop.text_dword = 0;
                 /* Rows are packed (IGA2K.DRV sends a 6x10 glyph as 10 bytes, 13Ch = 9: the
                    count less one), and only the whole transfer is padded to a dword. */
-                if (cp->cop.host_word)
-                    cp->cop.host_line_bytes = ((o.w + 15) >> 4) << 1;
-                else if (cp->cop.host_mono)
+                if (cp->cop.host_mono)
                     cp->cop.host_line_bytes = (o.w + 7) >> 3;
                 else
                     cp->cop.host_line_bytes = o.w * o.bpp;
