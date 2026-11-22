@@ -648,13 +648,13 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
     nv10_tex_log(c, n, t);
 }
 
-/* Does the state use a texture the GPU kernel cannot sample (NV10
-   RECT, DXT or cube map)? */
+/* Does the state use a texture the GPU kernel cannot sample (an NV10
+   cube map; it samples RECT and DXT)? */
 static int
 nv4_3d_tex_ext(const nv4_3d_state_t *s)
 {
     for (int n = 0; n < 2; n++)
-        if (s->tex[n].on && (s->tex[n].layout || s->tex[n].cube))
+        if (s->tex[n].on && s->tex[n].cube)
             return 1;
     return 0;
 }
@@ -2362,7 +2362,7 @@ nv4_3d_shade_parallel(nv4_t *nv4, nv4_3d_batch_t *b)
 {
     int ext = 0;
 
-    /* the GPU kernel samples no NV10 RECT, DXT or cube-map texture */
+    /* the GPU kernel samples no NV10 cube map */
     for (int i = 0; i < b->nstates; i++)
         ext |= nv4_3d_tex_ext(&b->states[i]);
     if (b->gpu) {

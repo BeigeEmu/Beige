@@ -120,6 +120,10 @@ typedef struct {
     int32_t  center, ckey;
     uint32_t base; /* level 0 in the texture arena */
     uint32_t level_off[12];
+    /* NV10: layout (0 swizzled, 1 RECT, 2 DXT), DXT kind, RECT size
+       and row pitch */
+    int32_t  layout, dxt, rw, rh;
+    uint32_t pitch;
 } nv4_gpu_tex_t;
 
 typedef struct {
@@ -151,8 +155,8 @@ typedef struct {
     uint32_t first, count;
 } nv4_gpu_row_t;
 
-_Static_assert(sizeof(nv4_gpu_tex_t) == 26 * 4, "nv4_gpu_tex_t layout");
-_Static_assert(sizeof(nv4_gpu_state_t) == 117 * 4, "nv4_gpu_state_t layout");
+_Static_assert(sizeof(nv4_gpu_tex_t) == 31 * 4, "nv4_gpu_tex_t layout");
+_Static_assert(sizeof(nv4_gpu_state_t) == 127 * 4, "nv4_gpu_state_t layout");
 /* the kernel's triangle record: nv4_3d_tri_t's first AT_KERNEL
    attributes (the NV10 cube-map coordinates after them stay on the CPU) */
 typedef struct {
@@ -198,12 +202,13 @@ typedef struct {
    every batch in flight */
 #    define GPU_UPLOADS (GPU_DOWNS * (1 + NV_GPU_SLOTS * GPU_DOWNS))
 
-/* Kernel variants: V_TEX (0-2), V_DX6, V_DST, V_Z as an index
-   (gpu_state_key), and the serial kernel after them */
+/* Kernel variants: V_TEX (0-2 stages; 3 both stages and the NV10 RECT
+   and DXT layouts), V_DX6, V_DST, V_Z as an index (gpu_state_key), and
+   the serial kernel after them */
 #    define GPU_KEY(tex, dx6, dst, z) (((tex) << 3) | ((dx6) << 2) | ((dst) << 1) | (z))
 #    define GPU_KEY_TEX(k)            ((k) >> 3)
 #    define GPU_KEY_BITS(k)           ((k) &7)
-#    define GPU_VARIANTS              24
+#    define GPU_VARIANTS              32
 #    define GPU_V_SERIAL              GPU_VARIANTS
 
 /* A batch is one dispatch per run (at most GPU_RUNS); a run shorter
@@ -585,6 +590,11 @@ gpu_pack_tex(nv4_gpu_tex_t *o, const nv4_3d_tex_t *t, uint32_t base)
     o->base     = base;
     for (int l = 0; l < 12; l++)
         o->level_off[l] = t->level_off[l];
+    o->layout = t->layout;
+    o->dxt    = t->dxt;
+    o->rw     = t->rw;
+    o->rh     = t->rh;
+    o->pitch  = t->pitch;
 }
 
 static void
@@ -778,6 +788,9 @@ gpu_state_key(const nv4_3d_state_t *s)
     if (s->fill)
         return 0;
     tex = s->tex[1].on ? 2 : (s->tex[0].on ? 1 : 0);
+    for (int n = 0; n < 2; n++)
+        if (s->tex[n].on && s->tex[n].layout)
+            tex = 3; /* NV10 RECT or DXT */
     dst = s->ablend || !(s->wr_r && s->wr_g && s->wr_b && s->wr_a);
     z   = s->z_on || s->zen || s->sten;
     return GPU_KEY(tex, s->dx6 ? 1 : 0, dst, z);
@@ -834,7 +847,7 @@ gpu_compile_variants(void *priv)
     uint64_t   t0 = nv_gpu_now_us();
 
     for (int i = GPU_V_SERIAL; (i >= 0) && !atomic_load(&g->stop); i--) {
-        int32_t spec[5] = { 2, 1, 1, 1, 1 }; /* the serial one: everything, in order */
+        int32_t spec[5] = { 3, 1, 1, 1, 1 }; /* the serial one: everything, in order */
 
         if (i != GPU_V_SERIAL) {
             spec[0] = GPU_KEY_TEX(i);

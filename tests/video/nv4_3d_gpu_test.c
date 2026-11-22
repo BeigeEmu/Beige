@@ -10,8 +10,10 @@
  *          the CPU: every batch is shaded by the lane and again by the
  *          CPU (NV4_3D_VERIFY), and no byte may differ -- a batch of
  *          states running different kernel variants, ROP fills joining
- *          a batch, and a swizzled target (rows that alias: one
- *          workgroup in order). Skipped without a Vulkan device.
+ *          a batch, a swizzled target (rows that alias: one
+ *          workgroup in order), and the GeForce 256's texture types
+ *          (RECT, DXT1/3/5 with mips, point and bilinear, mixed with
+ *          swizzled textures in one batch). Skipped without a Vulkan device.
  *
  *          The 3D code is included as C, as in nv4_3d_swizzle_test.c,
  *          whose stand-ins for the rest of the card this repeats; the
@@ -135,6 +137,14 @@ nv4_dma_page_left(nv4_t *nv4, uint32_t inst, uint32_t offset)
     (void) inst;
     (void) offset;
     return 0x1000 - (offset & 0xfff);
+}
+
+/* the NV10 render target's DMA objects: VRAM */
+uint32_t
+nv4_dma_limit(nv4_t *nv4, uint32_t inst)
+{
+    (void) inst;
+    return nv4->vram_mask;
 }
 
 void
@@ -489,6 +499,285 @@ test_texture_cache(void)
     NV4_GR(nv4, NV4_PGRAPH_CTX_SWITCH3) = 0;
 }
 
+/* ---- GeForce 256 (NV10 Celsius) textures on the lane: RECT and DXT,
+   alone and with swizzled textures in one batch ---- */
+
+static nv10_cel_t *cel;
+static int         cel_states; /* states drawn by the NV10 tests */
+
+#define CW(m, v) (cel->r[(m) >> 2] = (v))
+
+/* Celsius texture formats (TEX_FORMAT 11:7) */
+#define NV10_A8R8G8B8 6
+#define NV10_R5G6B5   5
+#define NV10_A4R4G4B4 4
+#define NV10_DXT1     0x0c
+#define NV10_DXT3     0x0e
+#define NV10_DXT5     0x0f
+
+/* pseudo-random texture bytes from <lo> to <hi> (exclusive) */
+static void
+tex_bytes(uint32_t lo, uint32_t hi, uint32_t seed)
+{
+    uint32_t x = seed * 2654435761u + 1;
+
+    for (uint32_t a = lo; a < hi; a++) {
+        x                  = x * 1664525u + 1013904223u;
+        nv4->svga.vram[a] = (uint8_t) (x >> 24);
+    }
+}
+
+/* the render target: A8R8G8B8 128 x 64 at COL_BASE (pitch 512), depth
+   at Z_BASE when <zeta>; register combiners giving
+   primary * tex0 + (1 - primary) * tex1 in RGB and tex0.a * tex1.a in
+   alpha (one general stage writes the alpha product to spare0) */
+static void
+cel_setup(int zeta)
+{
+    memset(cel->r, 0, sizeof(cel->r));
+    CW(0x184, 1); /* DMA_TEX0/1: the identity window */
+    CW(0x188, 1);
+    CW(0x194, 1); /* DMA_COLOR, DMA_ZETA */
+    CW(0x198, zeta ? 1 : 0);
+    CW(0x200, 128u << 16);
+    CW(0x204, 64u << 16);
+    CW(0x208, 0x108); /* pitch layout, A8R8G8B8 */
+    CW(0x20c, 512 | (512u << 16));
+    CW(0x210, COL_BASE);
+    CW(0x214, Z_BASE);
+    CW(0x260, (0x18u << 24) | (0x19u << 16)); /* stage 0 alpha: tex0.a * tex1.a */
+    CW(0x278, 12u << 4);                       /* AB to spare0 alpha */
+    CW(0x284, 1u << 28);                       /* one general stage */
+    CW(0x288, (0x04u << 24) | (0x08u << 16) | (0x09u << 8));
+    CW(0x28c, 0x1cu << 8);                     /* alpha: spare0 */
+    CW(0x358, 0x01010101);
+    CW(0x37c, 0x1d01);
+    if (zeta) {
+        CW(0x30c, 1);
+        CW(0x354, 0x203); /* LEQUAL */
+        CW(0x35c, 1);
+    }
+    cel->state = -1;
+}
+
+/* NV_TEX format word: format, levels, log2 size, wraps; cube bit 2 */
+static uint32_t
+tfmt(int f10, int cube, int levels, int wl, int hl, int wu, int wv)
+{
+    return 1 | (cube ? 4u : 0) | ((uint32_t) f10 << 7) | ((uint32_t) levels << 12) | ((uint32_t) wl << 16)
+        | ((uint32_t) hl << 20) | ((uint32_t) wu << 24) | ((uint32_t) wv << 28);
+}
+
+/* texture unit n: format word, offset, GL-order filters (min 1-6, mag
+   1-2), RECT pitch and size; off when fmt is 0 */
+static void
+cel_tex(int n, uint32_t fmt, uint32_t off, int min, int mag, uint32_t pitch, int rw, int rh)
+{
+    CW(0x218 + n * 4, off);
+    CW(0x220 + n * 4, fmt);
+    CW(0x228 + n * 4, fmt ? (1u << 30) : 0);
+    CW(0x230 + n * 4, pitch << 16);
+    CW(0x240 + n * 4, ((uint32_t) rw << 16) | (uint32_t) rh);
+    CW(0x248 + n * 4, ((uint32_t) mag << 28) | ((uint32_t) min << 24));
+    cel->state = -1;
+}
+
+typedef struct {
+    float x, y, z, rhw;
+    float s[2], t[2], r[2];
+    uint32_t color;
+} cv_t;
+
+static void
+cel_tri(const cv_t *a, const cv_t *b, const cv_t *c)
+{
+    nv4_d3d_vtx_t v[3];
+    const cv_t   *in[3] = { a, b, c };
+
+    memset(v, 0, sizeof(v));
+    for (int i = 0; i < 3; i++) {
+        v[i].sx       = in[i]->x;
+        v[i].sy       = in[i]->y;
+        v[i].sz       = in[i]->z;
+        v[i].rhw      = in[i]->rhw;
+        v[i].color    = in[i]->color;
+        v[i].specular = 0xff000000;
+        for (int u = 0; u < 2; u++) {
+            v[i].tu[u] = in[i]->s[u];
+            v[i].tv[u] = in[i]->t[u];
+            v[i].tr[u] = in[i]->r[u];
+        }
+    }
+    nv4_3d_cel_triangle(nv4, 0, cel, &v[0], &v[1], &v[2]);
+    if (cel->state >= 0)
+        cel_states++;
+}
+
+/* A perspective quad over x0,y0-x1,y1 (two triangles): rhw from <q0>
+   at the left to <q1> at the right, both units' s,t from s0,t0 to
+   s1,t1 (unit 1's mirrored), r per corner from <r> */
+static void
+cel_quad(float x0, float y0, float x1, float y1, float q0, float q1, float s0, float t0, float s1, float t1,
+         const float r[4], uint32_t c0, uint32_t c1)
+{
+    cv_t v[4];
+
+    for (int i = 0; i < 4; i++) {
+        int   right = (i == 1) || (i == 2);
+        int   down  = (i >= 2);
+        float q     = right ? q1 : q0;
+
+        memset(&v[i], 0, sizeof(v[i]));
+        v[i].x     = right ? x1 : x0;
+        v[i].y     = down ? y1 : y0;
+        v[i].z     = 0.25f + 0.1f * (float) i;
+        v[i].rhw   = q;
+        v[i].s[0]  = right ? s1 : s0;
+        v[i].t[0]  = down ? t1 : t0;
+        v[i].s[1]  = right ? s0 : s1;
+        v[i].t[1]  = down ? t0 : t1;
+        v[i].r[0]  = r ? r[i] : 0.0f;
+        v[i].r[1]  = r ? -r[3 - i] : 0.0f;
+        v[i].color = (i & 1) ? c1 : c0;
+    }
+    cel_tri(&v[0], &v[1], &v[2]);
+    cel_tri(&v[0], &v[2], &v[3]);
+}
+
+/* the batch's pixels went through the lane, as the CPU draws them */
+static void
+cel_flush(const char *what)
+{
+    nv4_3d_flush(nv4);
+    check_gpu(1, what);
+}
+
+/* RECT (10h-13h: A1R5G5B5, R5G6B5, A8R8G8B8, I8) of odd sizes and odd
+   pitches, coordinates in texels past every edge (clamped), point and
+   bilinear; a swizzled texture on the other unit in half of them */
+static void
+test_nv10_rect(void)
+{
+    static const int sizes[4][2] = { { 13, 7 }, { 37, 5 }, { 5, 29 }, { 1, 3 } };
+    static const int bpp[4]      = { 2, 2, 4, 1 };
+    int              k           = 0;
+
+    fill_vram();
+    tex_bytes(0x40000, 0xc0000, 1);
+    cel_setup(0);
+    for (int f = 0; f < 4; f++)
+        for (int sz = 0; sz < 4; sz++) {
+            int      rw = sizes[sz][0], rh = sizes[sz][1];
+            uint32_t pitch = (uint32_t) (rw * bpp[f]) + 2 * (uint32_t) sz + 1; /* odd, past the row */
+            uint32_t off   = 0x40000 + (uint32_t) k * 0x1000 + (uint32_t) sz;
+
+            for (int lin = 0; lin < 2; lin++, k++) {
+                float x = (float) ((k % 8) * 16), y = (float) ((k / 8) * 16);
+
+                cel_tex(0, tfmt(0x10 + f, 0, 1, 0, 0, 1, 1), off, lin ? 2 : 1, lin ? 2 : 1, pitch, rw, rh);
+                if (k & 1)
+                    cel_tex(1, tfmt(NV10_A8R8G8B8, 0, 1, 3, 3, 1, 2), 0x60000 + (uint32_t) k * 256, 1, 1, 0, 0, 0);
+                else
+                    cel_tex(1, 0, 0, 0, 0, 0, 0, 0);
+                cel_quad(x, y, x + 16, y + 16, 1.0f, 0.4f, -2.3f, -1.7f, (float) rw + 3.1f, (float) rh + 2.6f, NULL,
+                         0xff808080, 0xff20e040);
+            }
+        }
+    cel_flush("NV10 RECT");
+}
+
+/* DXT1/3/5 with their mip chains, square and not, under every filter
+   and the wraps, minified through the levels by perspective; texture 1
+   a swizzled one or another DXT; one DXT1 of three-colour blocks only
+   (index 3: transparent black) */
+static void
+test_nv10_dxt(void)
+{
+    static const int kinds[3] = { NV10_DXT1, NV10_DXT3, NV10_DXT5 };
+    static const int mins[6]  = { 1, 2, 3, 4, 5, 6 };
+    int              k        = 0;
+
+    fill_vram();
+    tex_bytes(0x40000, 0xc0000, 2);
+    /* 0x80000: DXT1 64x64 + mips of three-colour blocks, every index
+       used (index 3 transparent) */
+    for (uint32_t a = 0x80000; a < 0x80000 + 0x1000; a += 8) {
+        uint8_t *b = nv4->svga.vram + a;
+
+        if (b[0] | (b[1] << 8)) /* colour0 <= colour1 */
+            b[0] = 0, b[1] = 0;
+        b[4] |= 0xc0; /* texel 3 index 3 */
+    }
+    cel_setup(1);
+    for (int d = 0; d < 3; d++)
+        for (int sq = 0; sq < 2; sq++)
+            for (int m = 0; m < 6; m++, k++) {
+                int      wl = sq ? 6 : 5, hl = sq ? 6 : 3;
+                uint32_t off = 0x40000 + (uint32_t) k * 0x2000;
+                float    x = (float) ((k % 9) * 14), y = (float) ((k / 9) * 14);
+
+                cel_tex(0, tfmt(kinds[d], 0, 15, wl, hl, 1 + (k % 4), 1 + ((k / 4) % 4)), off, mins[m], 1 + (m & 1), 0,
+                        0, 0);
+                if (k % 3 == 0)
+                    cel_tex(1, tfmt(NV10_DXT1, 0, 15, 6, 6, 1, 1), 0x80000, 6, 2, 0, 0, 0);
+                else if (k % 3 == 1)
+                    cel_tex(1, tfmt(NV10_R5G6B5, 0, 15, 4, 5, 2, 1), 0xa0000 + (uint32_t) k * 64, mins[5 - m], 2, 0, 0,
+                            0);
+                else
+                    cel_tex(1, 0, 0, 0, 0, 0, 0, 0);
+                cel_quad(x, y, x + 14, y + 14, 1.3f, 0.15f, -0.6f, -0.35f, 2.7f + 0.3f * (float) m, 3.9f, NULL,
+                         0xffc04080, 0xff3070f0);
+            }
+    cel_flush("NV10 DXT");
+    /* the three-colour DXT1 alone, magnified and minified */
+    for (int m = 0; m < 6; m++) {
+        cel_tex(0, tfmt(NV10_DXT1, 0, 15, 6, 6, 1, 1), 0x80000, mins[m], 1 + (m & 1), 0, 0, 0);
+        cel_tex(1, 0, 0, 0, 0, 0, 0, 0);
+        cel_quad((float) (m * 20), 0, (float) (m * 20 + 20), 64, 2.0f, 0.1f, 0.1f, 0.05f, 1.4f, 6.0f, NULL, 0xffffffff,
+                 0xff808080);
+    }
+    cel_flush("NV10 DXT1 transparent");
+}
+
+/* Every kind in one batch, interleaved with plain swizzled textures
+   (other kernel variants): RECT, swizzled, DXT, swizzled, again and again */
+static void
+test_nv10_mixed(void)
+{
+    fill_vram();
+    tex_bytes(0x40000, 0xc0000, 4);
+    cel_setup(1);
+    for (int i = 0; i < 8; i++) {
+        float x = (float) (i * 16);
+
+        cel_tex(0, tfmt(0x12, 0, 1, 0, 0, 1, 1), 0x40001 + (uint32_t) i * 0x800, 2, 2, 63, 11, 9);
+        cel_tex(1, 0, 0, 0, 0, 0, 0, 0);
+        cel_quad(x, 0, x + 16, 16, 1.0f, 0.5f, -1.0f, -1.0f, 12.0f, 10.0f, NULL, 0xffffffff, 0xff000000);
+        cel_tex(0, tfmt(NV10_A8R8G8B8, 0, 15, 4, 4, 1, 1), 0x50000 + (uint32_t) i * 0x800, 6, 2, 0, 0, 0);
+        cel_quad(x, 16, x + 16, 32, 1.0f, 0.3f, 0.0f, 0.0f, 3.0f, 2.0f, NULL, 0xff102030, 0xffa0b0c0);
+        cel_tex(1, tfmt(NV10_DXT3, 0, 15, 5, 4, 2, 1), 0x60000 + (uint32_t) i * 0x800, 4 + (i & 1), 2, 0, 0, 0);
+        cel_quad(x, 32, x + 16, 48, 0.8f, 0.2f, -0.5f, 0.2f, 2.0f, 3.0f, NULL, 0xff00ff00, 0xffff00ff);
+        cel_tex(0, tfmt(NV10_DXT5, 0, 15, 3, 5, 4, 2), 0x70000 + (uint32_t) i * 0x800, 6 - (i & 2), 2, 0, 0, 0);
+        cel_quad(x, 48, x + 16, 64, 1.4f, 0.3f, -0.6f, 0.5f, 0.9f, -0.7f, NULL, 0xff8080ff, 0xffff8080);
+        /* and a TNT-style swizzled-only state */
+        cel_tex(0, tfmt(NV10_A8R8G8B8, 0, 1, 3, 3, 1, 1), 0x90000, 1, 1, 0, 0, 0);
+        cel_tex(1, 0, 0, 0, 0, 0, 0, 0);
+        cel_quad(x + 3, 3, x + 13, 61, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, NULL, 0xff445566, 0xff665544);
+    }
+    cel_flush("NV10 mixed");
+}
+
+static void
+test_nv10(void)
+{
+    cel = calloc(1, sizeof(*cel));
+    test_nv10_rect();
+    test_nv10_dxt();
+    test_nv10_mixed();
+    printf("NV10 textures on the lane: %d triangles' states drawn\n", cel_states);
+    free(cel);
+}
+
 int
 main(void)
 {
@@ -506,6 +795,7 @@ main(void)
     test_adjacent_depth();
     test_texture_cache();
     test_deferred_gpu_copy();
+    test_nv10();
     card_free();
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);
