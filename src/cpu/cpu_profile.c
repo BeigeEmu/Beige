@@ -20,6 +20,13 @@
 
 #include "cpu_profile.h"
 
+#ifdef USE_DYNAREC
+/* Beige: samples in generated code, by guest block (codegen_block.c) */
+extern int  codegen_profile_sample(uint64_t rip);
+extern void codegen_profile_write(FILE *f);
+extern void codegen_profile_reset(void);
+#endif
+
 #ifdef _WIN32
 #    define WIN32_LEAN_AND_MEAN
 #    include <windows.h>
@@ -75,6 +82,9 @@ prof_main(LPVOID arg)
             memset(prof_table, 0, PROF_SLOTS * sizeof(prof_slot_t));
             prof_samples = 0;
             prof_lost    = 0;
+#    ifdef USE_DYNAREC
+            codegen_profile_reset();
+#    endif
         }
         if (SuspendThread(prof_target) == (DWORD) -1)
             break;
@@ -83,6 +93,9 @@ prof_main(LPVOID arg)
         if (GetThreadContext(prof_target, &ctx)) {
 #    if defined(_M_X64) || defined(__x86_64__)
             prof_add(ctx.Rip);
+#        ifdef USE_DYNAREC
+            codegen_profile_sample(ctx.Rip);
+#        endif
 #    elif defined(_M_ARM64) || defined(__aarch64__)
             prof_add(ctx.Pc);
 #    endif
@@ -115,6 +128,9 @@ prof_write(void)
         if (prof_table[i].addr)
             fprintf(f, "%016llx %u\n", (unsigned long long) prof_table[i].addr, prof_table[i].count);
     }
+#    ifdef USE_DYNAREC
+    codegen_profile_write(f);
+#    endif
     fclose(f);
 }
 

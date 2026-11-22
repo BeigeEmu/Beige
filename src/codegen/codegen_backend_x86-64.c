@@ -2216,6 +2216,36 @@ codegen_backend_init(void)
     codegen_fx_recording = 0;
     block_write_data = NULL;
 
+    /* Beige: the shared routines, by name, for BEIGE_PROFILE (codegen_block.c) */
+    codegen_profile_routines(codeblock[0].head_mem_block);
+    codegen_profile_routine("mem_load_byte", codegen_mem_load_byte);
+    codegen_profile_routine("mem_load_word", codegen_mem_load_word);
+    codegen_profile_routine("mem_load_long", codegen_mem_load_long);
+    codegen_profile_routine("mem_load_quad", codegen_mem_load_quad);
+    codegen_profile_routine("mem_load_single", codegen_mem_load_single);
+    codegen_profile_routine("mem_load_double", codegen_mem_load_double);
+    codegen_profile_routine("mem_load_dq", codegen_mem_load_dq);
+    codegen_profile_routine("mem_store_byte", codegen_mem_store_byte);
+    codegen_profile_routine("mem_store_word", codegen_mem_store_word);
+    codegen_profile_routine("mem_store_long", codegen_mem_store_long);
+    codegen_profile_routine("mem_load_word_ea", codegen_mem_load_word_ea);
+    codegen_profile_routine("mem_load_long_ea", codegen_mem_load_long_ea);
+    codegen_profile_routine("mem_store_quad", codegen_mem_store_quad);
+    codegen_profile_routine("mem_store_single", codegen_mem_store_single);
+    codegen_profile_routine("mem_store_double", codegen_mem_store_double);
+    codegen_profile_routine("mem_store_dq", codegen_mem_store_dq);
+    codegen_profile_routine("gpf_rout", codegen_gpf_rout);
+    codegen_profile_routine("ss_rout", codegen_ss_rout);
+    codegen_profile_routine("exit_rout", codegen_exit_rout);
+    for (int is_stos = 0; is_stos < 2; is_stos++)
+        for (int shift = 0; shift < 3; shift++)
+            for (int a32 = 0; a32 < 2; a32++)
+                codegen_profile_routine(is_stos ? "rep_stos" : "rep_movs", codegen_rep_rout[is_stos][shift][a32]);
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+    codegen_profile_routine("link_rout_one", codegen_link_rout_one);
+    codegen_profile_routine("link_rout_smp", codegen_link_rout_smp);
+#    endif
+
     asm(
         "stmxcsr %0\n"
         : "=m"(cpu_state.old_fp_control));

@@ -1769,3 +1769,149 @@ codegen_mark_code_present_multibyte(codeblock_t *block, uint32_t start_pc, int l
         }
     }
 }
+
+/* Beige: BEIGE_PROFILE's samples in generated code, by the guest block they
+   ran (cpu_profile.c). The profiler's thread calls codegen_profile_sample()
+   with the emulation thread suspended, and the block a sample lands in is
+   counted under its identity at that moment (physical address, linear pc,
+   CS base, status), so a block recompiled or reused later keeps its own
+   count. Block 0 is the shared routines (link, exits, memory slow paths).
+   codegen_profile_write() adds them to the profile file as "#B" lines, the
+   hottest with their guest bytes and host code (tools/jit-block-report.py). */
+#define PROF_BLOCKS (1u << 16)
+
+typedef struct prof_block_t {
+    uint64_t key;    /* phys << 32 | pc; 0 = empty, 1 = shared routines */
+    uint32_t cs_base;
+    uint16_t cpu_status;
+    uint16_t block_nr; /* the block's number at its last sample */
+    uint32_t samples;
+} prof_block_t;
+
+static prof_block_t *prof_blocks;
+static uint64_t      prof_blocks_lost;
+static uint8_t      *prof_rout_chunk[64];
+static int           prof_rout_chunks;
+static struct {
+    const char *name;
+    const void *addr;
+} prof_rout[64];
+static int           prof_routs;
+static volatile int  prof_blocks_reset;
+
+/* The shared routines' chunks and entry points, as the backend builds them */
+void
+codegen_profile_routines(struct mem_block_t *head)
+{
+    prof_rout_chunks = codegen_allocator_chain(head, prof_rout_chunk, 64);
+}
+
+void
+codegen_profile_routine(const char *name, const void *addr)
+{
+    if (addr && (prof_routs < 64)) {
+        prof_rout[prof_routs].name = name;
+        prof_rout[prof_routs].addr = addr;
+        prof_routs++;
+    }
+}
+
+/* cpu_profile_reset(), on the profiler's thread */
+void
+codegen_profile_reset(void)
+{
+    if (prof_blocks)
+        memset(prof_blocks, 0, PROF_BLOCKS * sizeof(prof_block_t));
+    prof_blocks_lost = 0;
+}
+
+int
+codegen_profile_sample(uint64_t rip)
+{
+    const int          nr = codegen_allocator_owner_of((uintptr_t) rip);
+    const codeblock_t *b;
+    uint64_t           key;
+    uint32_t           h;
+
+    if (nr < 0)
+        return 0;
+    if (!prof_blocks) {
+        prof_blocks = calloc(PROF_BLOCKS, sizeof(prof_block_t));
+        if (!prof_blocks)
+            return 1;
+    }
+    b   = &codeblock[nr];
+    key = (nr == 0) ? 1 : (((uint64_t) b->phys << 32) | b->pc);
+    if (key == 0)
+        key = 2;
+    h = (uint32_t) (((key ^ b->_cs ^ ((uint64_t) b->status << 48)) * 0x9e3779b97f4a7c15ULL) >> 48) & (PROF_BLOCKS - 1);
+    for (uint32_t n = 0; n < 256; n++) {
+        prof_block_t *p = &prof_blocks[(h + n) & (PROF_BLOCKS - 1)];
+
+        if (!p->key) {
+            p->key    = key;
+            p->cs_base     = b->_cs;
+            p->cpu_status = b->status;
+        } else if ((p->key != key) || (p->cs_base != b->_cs) || (p->cpu_status != b->status))
+            continue;
+        p->block_nr = (uint16_t) nr;
+        p->samples++;
+        return 1;
+    }
+    prof_blocks_lost++;
+    return 1;
+}
+
+static int
+prof_block_cmp(const void *a, const void *b)
+{
+    const uint32_t ca = ((const prof_block_t *) a)->samples;
+    const uint32_t cb = ((const prof_block_t *) b)->samples;
+
+    return (ca < cb) - (ca > cb);
+}
+
+void
+codegen_profile_write(FILE *f)
+{
+    if (!prof_blocks)
+        return;
+    qsort(prof_blocks, PROF_BLOCKS, sizeof(prof_block_t), prof_block_cmp);
+    fprintf(f, "#L blocks lost %llu\n", (unsigned long long) prof_blocks_lost);
+    for (int c = 0; c < prof_routs; c++)
+        fprintf(f, "#R %s %016llx\n", prof_rout[c].name, (unsigned long long) (uintptr_t) prof_rout[c].addr);
+    for (uint32_t i = 0; (i < PROF_BLOCKS) && prof_blocks[i].key; i++) {
+        const prof_block_t *p   = &prof_blocks[i];
+        const codeblock_t  *b   = &codeblock[p->block_nr];
+        const uint32_t      phys = (uint32_t) (p->key >> 32);
+        const uint32_t      pc   = (uint32_t) p->key;
+        /* still the same block: its code and its guest bytes can be shown */
+        const int           same = (p->key > 2) && b->valid && (b->phys == phys) && (b->pc == pc) && (b->_cs == p->cs_base) &&
+                                   (b->status == p->cpu_status) && (b->flags & CODEBLOCK_WAS_RECOMPILED);
+
+        fprintf(f, "#B %u %u %08x %08x %08x %04x %u %d", p->samples, p->block_nr, phys, pc, p->cs_base, p->cpu_status, same ? b->ins : 0,
+                (p->key == 1) ? -1 : same);
+        if ((i < 60) && (same || (p->key == 1))) {
+            uint8_t  *chunk[64];
+            const int n = (p->key == 1) ? prof_rout_chunks : codegen_allocator_chain(b->head_mem_block, chunk, 16);
+
+            if (p->key == 1)
+                memcpy(chunk, prof_rout_chunk, sizeof(chunk));
+
+            fprintf(f, " C");
+            for (int c = 0; c < n; c++)
+                fprintf(f, "%s%016llx", c ? "," : " ", (unsigned long long) (uintptr_t) chunk[c]);
+            if (same && mem_addr_is_ram(phys) && ((uint64_t) phys + 192 <= (uint64_t) mem_size * 1024)) {
+                fprintf(f, " G ");
+                for (int c = 0; c < 192; c++)
+                    fprintf(f, "%02x", ram[phys + c]);
+            }
+            for (int c = 0; c < n; c++) {
+                fprintf(f, " H%d ", c);
+                for (int k = 0; k < MEM_BLOCK_BYTES; k++)
+                    fprintf(f, "%02x", chunk[c][k]);
+            }
+        }
+        fprintf(f, "\n");
+    }
+}
