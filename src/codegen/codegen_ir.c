@@ -158,6 +158,29 @@ duplicate_flags_read(ir_data_t *ir, uop_t *uop, const codegen_flags_read_t *rd)
 }
 
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+static int
+codegen_uop_mem_inline(const uop_t *uop)
+{
+    /*Beige: the accesses codegen_mem_load/store make (x86-64), whose fault
+      exit and C call are in codegen_mem_slow; not MEM_LOAD_REG_EA*/
+    switch (uop->type & UOP_MASK) {
+        case UOP_MEM_LOAD_ABS & UOP_MASK:
+        case UOP_MEM_LOAD_REG & UOP_MASK:
+        case UOP_MEM_LOAD_SINGLE & UOP_MASK:
+        case UOP_MEM_LOAD_DOUBLE & UOP_MASK:
+        case UOP_MEM_STORE_ABS & UOP_MASK:
+        case UOP_MEM_STORE_REG & UOP_MASK:
+        case UOP_MEM_STORE_IMM_8 & UOP_MASK:
+        case UOP_MEM_STORE_IMM_16 & UOP_MASK:
+        case UOP_MEM_STORE_IMM_32 & UOP_MASK:
+        case UOP_MEM_STORE_SINGLE & UOP_MASK:
+        case UOP_MEM_STORE_DOUBLE & UOP_MASK:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 /*An order barrier whose C, if any, reads none of the guest's state on the
   way on, and whose only branch leaves the block for a fault: an access, or
   a check that branches to a fault route. Everything else that orders (the
@@ -921,6 +944,10 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 #    endif
                 codegen_reg_cold_restore();
             }
+#    ifdef CODEGEN_BACKEND_HAS_SSE_MXCSR
+            /*Beige: the MXCSR run as at the branch*/
+            codegen_mxcsr_cold_end(block, cold_rejoin);
+#    endif
             for (uop_t *uop_dest = uop; uop_dest->jump_list_next != -1;) {
                 uop_dest = &ir->uops[uop_dest->jump_list_next];
                 codegen_set_jump_dest(block, uop_dest->p);
@@ -1007,9 +1034,15 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 
             if (uop->type & UOP_TYPE_ORDER_BARRIER) {
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
-                if (codegen_uop_is_lazy(uop))
+                if (codegen_uop_is_lazy(uop)) {
+#    if defined __amd64__ || defined _M_X64
+                    /*Beige: a memory access through the inline lookup, whose
+                      only way out is its slow path: FP registers stay too*/
+                    codegen_lazy_fp = codegen_lazy_fp_on && codegen_uop_mem_inline(uop);
+#    endif
                     codegen_reg_flush_lazy(ir, block);
-                else
+                    codegen_lazy_fp = 0;
+                } else
 #endif
                     codegen_reg_flush(ir, block);
             }
@@ -1027,6 +1060,10 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
                     JSTAT(JSTAT_COLD_PLAIN);
                     codegen_reg_flush(ir, block);
                 }
+#    ifdef CODEGEN_BACKEND_HAS_SSE_MXCSR
+                /*Beige: an x87 run goes on past the region, or ends here*/
+                codegen_mxcsr_cold_branch(block, cold_plain);
+#    endif
             }
 #endif
 

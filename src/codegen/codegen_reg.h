@@ -569,7 +569,23 @@ typedef struct codegen_lazy_store_t {
 typedef struct codegen_lazy_list_t {
     int                  nr;
     codegen_lazy_store_t stores[CODEGEN_LAZY_STORES_MAX];
+    /*Beige (x86-64): FP host registers a memory access keeps across its
+      slow path (codegen_lazy_fp): stored to p before its C call when store
+      is set (dirty), loaded back from p after it (codegen_mem_slow). Not
+      for the fault stub's stores, which run after the call*/
+    int fp_nr;
+    struct {
+        void   *p;
+        uint8_t host_reg;
+        uint8_t store;
+    } fp[8];
 } codegen_lazy_list_t;
+
+/*Beige: set by codegen_ir.c around the flush of a memory access whose only
+  way out is its slow path (x86-64); codegen_lazy_fp_on is the switch,
+  BEIGE_LAZY_FP=0 writes FP registers back at every access, as before*/
+extern int codegen_lazy_fp;
+extern int codegen_lazy_fp_on;
 
 /*The list of the lazy uop being compiled, NULL when it has no stores (its
   exit is then emitted as for any other uop)*/

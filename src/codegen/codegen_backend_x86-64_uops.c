@@ -1313,6 +1313,7 @@ codegen_FCHS(codeblock_t *block, uop_t *uop)
 /*Beige: the host MXCSR for an x87 uop compiled under another RC (uop->fp_rc;
   codegen_mxcsr_* below)*/
 static void codegen_x87_rc_run(codeblock_t *block, const uop_t *uop);
+extern int  codegen_fround_cast_first;
 static inline void jump_here(uint32_t *jump_p);
 
 static int
@@ -1374,7 +1375,25 @@ codegen_FROUND_S(codeblock_t *block, uop_t *uop)
         uint32_t *outside_p;
         uint32_t *done_p;
         uint32_t *done2_p;
+        uint32_t *done3_p = NULL;
 
+        /*Beige (x87 blocks): the cast first; a single with an exponent of 2
+          to 254 is the answer (exponent 1 may come from below, rounded at a
+          denormal's coarser step), anything else is worked out again from
+          src below. src is not written before that*/
+        if (codegen_fround_cast_first) {
+            uint32_t *slow_p;
+
+            host_x86_CVTSD2SS_XREG_XREG(block, REG_XMM_TEMP, src_reg_a);
+            host_x86_MOVQ_REG_XREG(block, REG_RCX, REG_XMM_TEMP);
+            host_x86_AND32_REG_IMM(block, REG_ECX, 0x7f800000);
+            host_x86_SUB32_REG_IMM(block, REG_ECX, 0x01000000);
+            host_x86_CMP32_REG_IMM(block, REG_ECX, 0x7e800000);
+            slow_p = host_x86_JNB_long(block);
+            host_x86_CVTSS2SD_XREG_XREG(block, dest_reg, REG_XMM_TEMP);
+            done3_p = host_x86_JMP_long(block);
+            jump_here(slow_p);
+        }
         host_x86_MOVQ_REG_XREG(block, REG_RSI, src_reg_a);
         host_x86_MOV64_REG_REG(block, REG_RDI, REG_RSI);
         host_x86_SHR64_IMM(block, REG_RDI, 52);
@@ -1412,6 +1431,8 @@ codegen_FROUND_S(codeblock_t *block, uop_t *uop)
         host_x86_MOVQ_XREG_REG(block, dest_reg, REG_RSI);
         jump_here(done_p);
         jump_here(done2_p);
+        if (done3_p)
+            jump_here(done3_p);
     }
 #    ifdef RECOMPILER_DEBUG
     else
@@ -1926,9 +1947,11 @@ typedef struct mem_slow_t {
     int                  dest_reg;
     int                  store;
     int                  add;
+    int                  x87_run; /*Beige: inside an x87 MXCSR run*/
 } mem_slow_t;
 
 static mem_slow_t mem_slow[MEM_SLOW_MAX];
+static int        codegen_mxcsr_in_x87_run(void);
 static int        nr_mem_slow;
 
 static void
@@ -1938,9 +1961,28 @@ codegen_mem_slow(codeblock_t *block, const mem_slow_t *slow)
         jump_here(slow->misaligned_p);
     jump_here(slow->miss_p);
     host_x86_MOV32_REG_REG(block, REG_ESI, slow->store ? REG_EDI : REG_ECX);
+    /*Beige: an x87 run goes on through the access (codegen_mxcsr_before):
+      the C it calls, and the abort exit, have the host's own MXCSR*/
+    if (slow->x87_run)
+        host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
+    /*Beige: the FP registers the access kept (codegen_lazy_list_t::fp): the
+      dirty ones stored before the call, which every FP register is lost
+      to, so a fault's exit finds them in memory; all loaded back after*/
+    if (slow->lazy) {
+        for (int i = 0; i < slow->lazy->fp_nr; i++) {
+            if (slow->lazy->fp[i].store)
+                codegen_direct_write_double(block, slow->lazy->fp[i].p, slow->lazy->fp[i].host_reg);
+        }
+    }
     host_x86_CALL(block, slow->rout);
     host_x86_TEST32_REG(block, REG_ESI, REG_ESI);
     codegen_exit_Jcc_add(block, slow->add, codegen_exit_rout, host_x86_JNZ_long, host_x86_JZ_long);
+    if (slow->x87_run)
+        host_x86_LDMXCSR(block, &cpu_state.new_fp_control);
+    if (slow->lazy) {
+        for (int i = 0; i < slow->lazy->fp_nr; i++)
+            codegen_direct_read_double(block, slow->lazy->fp[i].host_reg, slow->lazy->fp[i].p);
+    }
     if (!slow->store) {
         switch (slow->kind) {
             case MEM_B:
@@ -1979,6 +2021,7 @@ codegen_mem_slow_add(codeblock_t *block, uop_t *uop, uint32_t *misaligned_p, uin
     slow->dest_reg     = dest_reg;
     slow->store        = store;
     slow->add          = uop->imm_data2;
+    slow->x87_run      = codegen_mxcsr_in_x87_run();
     if (slow != &inline_slow) {
         slow->ret = &block_write_data[block_pos];
         return;
@@ -2325,13 +2368,11 @@ codegen_MEM_STORE_SINGLE(codeblock_t *block, uop_t *uop)
     if (uop->imm_data)
         host_x86_ADD32_REG_IMM(block, REG_ESI, uop->imm_data);
     /*Beige: FST(P) m32 rounds by RC (uop->fp_rc: compiled under RC other
-      than nearest, new_fp_control the run-time one; a memory access is never
-      inside a run of the x87's MXCSR, codegen_mxcsr_before)*/
-    if (uop->fp_rc)
-        host_x86_LDMXCSR(block, &cpu_state.new_fp_control);
+      than nearest, new_fp_control the run-time one): in an x87 run, which
+      goes on through the store (codegen_mxcsr_before; its slow path leaves
+      the run around its call, codegen_mem_slow)*/
+    codegen_x87_rc_run(block, uop);
     host_x86_CVTSD2SS_XREG_XREG(block, REG_XMM_TEMP, src_reg);
-    if (uop->fp_rc)
-        host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
     codegen_mem_store(block, uop, MEM_SINGLE, codegen_mem_store_single);
 
     return 0;
@@ -2375,11 +2416,55 @@ codegen_MEM_STORE_DOUBLE(codeblock_t *block, uop_t *uop)
   from the host.*/
 #    define MXCSR_X87 2
 static int codegen_mxcsr_guest;
+/*Beige: the run at a branch over a cold region (codegen_mxcsr_cold_*), and
+  that the next uop's JUMP_DEST is that region's end only*/
+static int codegen_mxcsr_cold_saved;
+static int codegen_mxcsr_cold_join;
+/*Beige: an x87 run goes on through memory accesses and cold branches (0:
+  it ends at them, as before; BEIGE_X87_RUN_MEM=0)*/
+int codegen_x87_run_mem = 1;
+/*Beige: FROUND_S casts first and checks the single's exponent (0: the
+  double's exponent first, as before; BEIGE_FROUND_CAST=0)*/
+int codegen_fround_cast_first = 1;
+
+static int
+codegen_mxcsr_in_x87_run(void)
+{
+    return codegen_mxcsr_guest == MXCSR_X87;
+}
+
+/*At a branch over a cold region (codegen_ir.c): the path that skips the
+  region keeps the run; the region ends it at its first call or exit, as
+  anywhere. A region at the block's end (cold_plain) is a plain exit*/
+void
+codegen_mxcsr_cold_branch(codeblock_t *block, int plain)
+{
+    if (plain || !codegen_x87_run_mem)
+        codegen_mxcsr_leave(block);
+    codegen_mxcsr_cold_saved = codegen_mxcsr_guest;
+}
+
+/*At the region's end, where the branch lands: the run as at the branch. A
+  region that goes on gets it back on its own path first*/
+void
+codegen_mxcsr_cold_end(codeblock_t *block, int rejoin)
+{
+    if (rejoin && (codegen_mxcsr_guest != codegen_mxcsr_cold_saved)) {
+        codegen_mxcsr_leave(block);
+        if (codegen_mxcsr_cold_saved == MXCSR_X87)
+            host_x86_LDMXCSR(block, &cpu_state.new_fp_control);
+        else if (codegen_mxcsr_cold_saved)
+            fatal("codegen_mxcsr_cold_end: SSE run\n");
+    }
+    codegen_mxcsr_guest     = codegen_mxcsr_cold_saved;
+    codegen_mxcsr_cold_join = 1;
+}
 
 void
 codegen_mxcsr_reset(void)
 {
-    codegen_mxcsr_guest = 0;
+    codegen_mxcsr_guest     = 0;
+    codegen_mxcsr_cold_join = 0;
 }
 
 void
@@ -2473,11 +2558,42 @@ codegen_x87_rc_run(codeblock_t *block, const uop_t *uop)
 void
 codegen_mxcsr_before(codeblock_t *block, uop_t *uop)
 {
+    uint32_t type = uop->type;
+
+    /*Beige: a cold region's end, which only its branch lands on, has the
+      run the branch had (codegen_mxcsr_cold_end)*/
+    if (codegen_mxcsr_cold_join) {
+        codegen_mxcsr_cold_join = 0;
+        type &= ~UOP_TYPE_JUMP_DEST;
+    }
     if (!codegen_mxcsr_guest)
         return;
-    if (((uop->type & UOP_MASK) == UOP_INVALID) && !(uop->type & UOP_TYPE_JUMP_DEST))
+    if (((type & UOP_MASK) == UOP_INVALID) && !(type & UOP_TYPE_JUMP_DEST))
         return;
-    if (!(uop->type & (UOP_TYPE_BARRIER | UOP_TYPE_ORDER_BARRIER | UOP_TYPE_JUMP | UOP_TYPE_JUMP_DEST | UOP_TYPE_PARAMS_POINTER))) {
+    /*Beige: an x87 run goes on through a memory access, whose slow path
+      leaves it around its call (codegen_mem_slow), and through a branch over
+      a cold region (codegen_mxcsr_cold_branch, from codegen_ir.c)*/
+    if ((codegen_mxcsr_guest == MXCSR_X87) && codegen_x87_run_mem && !(type & (UOP_TYPE_BARRIER | UOP_TYPE_JUMP_DEST))) {
+        if (type & UOP_TYPE_COLD)
+            return;
+        switch (type & UOP_MASK) {
+            case UOP_MEM_LOAD_ABS & UOP_MASK:
+            case UOP_MEM_LOAD_REG & UOP_MASK:
+            case UOP_MEM_LOAD_SINGLE & UOP_MASK:
+            case UOP_MEM_LOAD_DOUBLE & UOP_MASK:
+            case UOP_MEM_STORE_ABS & UOP_MASK:
+            case UOP_MEM_STORE_REG & UOP_MASK:
+            case UOP_MEM_STORE_IMM_8 & UOP_MASK:
+            case UOP_MEM_STORE_IMM_16 & UOP_MASK:
+            case UOP_MEM_STORE_IMM_32 & UOP_MASK:
+            case UOP_MEM_STORE_SINGLE & UOP_MASK:
+            case UOP_MEM_STORE_DOUBLE & UOP_MASK:
+                return;
+            default:
+                break;
+        }
+    }
+    if (!(type & (UOP_TYPE_BARRIER | UOP_TYPE_ORDER_BARRIER | UOP_TYPE_JUMP | UOP_TYPE_JUMP_DEST | UOP_TYPE_PARAMS_POINTER))) {
         if (codegen_mxcsr_guest == MXCSR_X87) {
             switch (uop->type & UOP_MASK) {
                 case UOP_FADD & UOP_MASK:

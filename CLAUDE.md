@@ -1368,6 +1368,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   two_page in one compare, two redundant TESTs gone from the time checks, and `codeblock_t`'s `used`/`runs_left`
   moved beside `link_gen` (asserted) so a hop touches one line of its target. Upstream's f0ea2dd02 (`cpu_events.irq`)
   and 8a1b98ea6 are not taken: Beige's per-processor `cpu_events` has no irq flag.
+  x87 blocks (2026-11-22, `F:\Claude\Beige\Reports\Dynarec x87 block cost 2026-11-22.md`): a wide DS/SS
+  (`cpu_wide_status()`) also has `limit_low` 0, so compiled accesses through one test no limit (DOS extenders and
+  Win9x DOS boxes: a base with a 4 GB limit); an x87 MXCSR run spans memory accesses and cold branches
+  (`BEIGE_X87_RUN_MEM=0`); FROUND_S casts first (`BEIGE_FROUND_CAST=0`); and a memory access through the inline
+  lookup (`codegen_uop_mem_inline()`) keeps the FP registers it can (ST with a static TOP, permanent doubles) in
+  their host registers: its slow path stores the dirty ones before its C call and loads all back after
+  (`codegen_lazy_list_t::fp`, `codegen_mem_slow`; `host_reg_assign()` drops one the access's own allocation
+  reuses). `BEIGE_LAZY_FP=0` writes them back at every access, as before. x86-64 only.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with

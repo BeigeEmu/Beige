@@ -801,6 +801,19 @@ codegen_init(void)
     /* Beige (4b): a set hit goes on in place, or trades as before */
     if (getenv("BEIGE_LINK_SET_TRADE") != NULL)
         codegen_link_set_trade = (atoi(getenv("BEIGE_LINK_SET_TRADE")) != 0);
+#    if defined __amd64__ || defined _M_X64
+    /* Beige (x87 blocks): an x87 MXCSR run spans memory accesses and cold
+       branches; FROUND_S casts first */
+    if (getenv("BEIGE_X87_RUN_MEM") != NULL)
+        codegen_x87_run_mem = (atoi(getenv("BEIGE_X87_RUN_MEM")) != 0);
+    if (getenv("BEIGE_LAZY_FP") != NULL)
+        codegen_lazy_fp_on = (atoi(getenv("BEIGE_LAZY_FP")) != 0);
+    if (getenv("BEIGE_FROUND_CAST") != NULL) {
+        extern int codegen_fround_cast_first;
+
+        codegen_fround_cast_first = (atoi(getenv("BEIGE_FROUND_CAST")) != 0);
+    }
+#    endif
 #endif
 
     codegen_backend_init();

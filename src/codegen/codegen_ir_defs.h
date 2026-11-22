@@ -1500,6 +1500,9 @@ struct uop_t;
 void codegen_mxcsr_reset(void);
 void codegen_mxcsr_before(codeblock_t *block, struct uop_t *uop);
 void codegen_mxcsr_leave(codeblock_t *block);
+void codegen_mxcsr_cold_branch(codeblock_t *block, int plain);
+void codegen_mxcsr_cold_end(codeblock_t *block, int rejoin);
+extern int codegen_x87_run_mem;
 #endif
 
 void codegen_direct_write_8(codeblock_t *block, void *p, int host_reg);
