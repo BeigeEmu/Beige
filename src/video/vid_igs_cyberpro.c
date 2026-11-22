@@ -248,6 +248,31 @@ cyberpro_hwcursor_draw(svga_t *svga, int displine)
 /* CRTC and display                                                         */
 /* ------------------------------------------------------------------------ */
 
+/* With the RAMDAC bypass (3C6 hidden bit 4) clear, high colour goes through the palette
+   component by component, each component in the top bits of the 8-bit index: cyber2000fb's
+   direct colour (5-bit red/blue at c << 3, 6-bit green at g << 2). */
+static uint32_t
+cyberpro_conv_16to32(svga_t *svga, uint16_t color, uint8_t bpp)
+{
+    const cyberpro_t *cp = (cyberpro_t *) svga->priv;
+    uint8_t           r;
+    uint8_t           g;
+    uint8_t           b;
+
+    if (cp->ramdac_ctrl & RAMDAC_BYPASS)
+        return (bpp == 15) ? video_15to32[color] : video_16to32[color];
+
+    b = getcolb(svga->pallook[(color & 0x1f) << 3]);
+    if (bpp == 15) {
+        g = getcolg(svga->pallook[((color >> 5) & 0x1f) << 3]);
+        r = getcolr(svga->pallook[((color >> 10) & 0x1f) << 3]);
+    } else {
+        g = getcolg(svga->pallook[((color >> 5) & 0x3f) << 2]);
+        r = getcolr(svga->pallook[((color >> 11) & 0x1f) << 3]);
+    }
+    return makecol32(r, g, b);
+}
+
 static void
 cyberpro_recalctimings(svga_t *svga)
 {
@@ -281,6 +306,7 @@ cyberpro_recalctimings(svga_t *svga)
 
     /* Extended packed-pixel modes: 3CF/77 MSL with MODE256 (GR05 bit 6). */
     svga->packed_chain4 = (msl != 0);
+    svga->lut_map       = !(cp->ramdac_ctrl & RAMDAC_BYPASS);
     if (msl && (svga->gdcreg[6] & 1) && (svga->gdcreg[5] & 0x40) && (svga->crtc[0x17] & 0x80) && !svga->scrblank) {
         switch (msl) {
             case 0x01:
@@ -1401,8 +1427,13 @@ cyberpro_out(uint16_t addr, uint8_t val, void *priv)
 
         case 0x3c6:
             if (cp->ext[0x56] & 0x04) {
+                old             = cp->ramdac_ctrl;
                 cp->ramdac_ctrl = val;
                 svga_set_ramdac_type(svga, (val & RAMDAC_DAC8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
+                if ((old ^ val) & RAMDAC_BYPASS) {
+                    svga_recalctimings(svga);
+                    svga->fullchange = svga->monitor->mon_changeframecount;
+                }
                 return;
             }
             break;
@@ -1718,6 +1749,7 @@ cyberpro_init(const device_t *info)
               cyberpro_in, cyberpro_out,
               cyberpro_hwcursor_draw,
               NULL);
+    svga->conv_16to32 = cyberpro_conv_16to32;
 
     /* Addresses past the fitted memory read FFh and drop writes (svga_init's 8 MB decode):
        the BIOS sizes memory by banking through 64 KB pages with 3CF/72 set to 4 MB, and a
