@@ -259,6 +259,7 @@ fdc_ctrl_reset(void *priv, int reset_power_down)
     fdc->st0              = 0;
     fdc->head             = 0;
     fdc->step             = 0;
+    fdc->find_index       = 0;
     if (reset_power_down)
         fdc->power_down       = 0;
 
@@ -914,6 +915,7 @@ fdc_io_command_phase1(fdc_t *fdc, int out)
     fdc->gap             = fdc->params[6];
     fdc->dtl             = fdc->params[7];
     fdc->rw_track        = fdc->params[1];
+    fdc->find_index      = 1;
 
     int implied_seek = 0;
     /* Treat as an implied seek, unless it's a tape drive, which will treat it as a QIC-117 command. */
@@ -2747,6 +2749,13 @@ fdc_error(fdc_t *fdc, int st5, int st6)
 }
 
 void
+fdc_index_pulse(fdc_t *fdc)
+{
+    fdc_log("FDC: Index pulse\n");
+    fdc->find_index = 0;
+}
+
+void
 fdc_overrun(fdc_t *fdc)
 {
     fdd_stop(fdc->fdd[fdc->drive]);
@@ -3261,6 +3270,7 @@ fdc_reset(void *priv)
     fdc->res_end       = 0;
     /* Beige: only a hardware reset clears the 82078's drive specification. */
     memset(fdc->drive_spec, 0x00, sizeof(fdc->drive_spec));
+    fdc->find_index    = 0;
 
     fdc->swwp          = 0;
     fdc->disable_write = 0;

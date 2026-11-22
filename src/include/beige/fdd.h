@@ -192,6 +192,7 @@ typedef struct fdd_ctrl_t {
     /* Beige: the 82078's FORMAT AND WRITE (NULL: a controller without it). */
     int         (*get_format_n)(void *priv);
     int         (*get_format_write)(void *priv);
+    void        (*index_pulse)(void *priv);
 } fdd_ctrl_t;
 
 /* One command's parameters, as the controller holds them. The controller
