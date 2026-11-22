@@ -13,7 +13,9 @@ s = open(cfg, encoding="utf-8").read()
 if img.lower().endswith(".img"):
     s = re.sub(r"(?m)^fdd_01_fn = .*$", "fdd_01_fn = " + img.replace("\\", "/"), s)
 open(cfg, "w", encoding="utf-8", newline="").write(s)
-port = 47000 + (sum(map(ord, os.path.basename(rig))) % 1000)
+# Beige: a port the OS says is free, not one from the rig's name: rigs whose names
+# sum alike (or are alike) got the same port, and one run reached another's emulator
+port = (lambda s: (s.bind(("127.0.0.1", 0)), s.getsockname()[1], s.close())[1])(__import__("socket").socket())
 si = subprocess.STARTUPINFO(); si.dwFlags |= subprocess.STARTF_USESHOWWINDOW; si.wShowWindow = 7
 tok = os.path.join(rig, "automation.token")
 if os.path.exists(tok): os.remove(tok)
