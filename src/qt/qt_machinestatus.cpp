@@ -35,6 +35,7 @@ extern "C" {
 #include <beige/rdisk.h>
 #include <beige/mo.h>
 #include <beige/scsi_tape.h>
+#include <beige/md.h>
 #include <beige/plat.h>
 #include <beige/machine.h>
 #include <beige/thread.h>
@@ -130,6 +131,7 @@ struct Pixmaps {
     PixmapSetEmptyActive syquest;
     PixmapSetEmptyActive mo;
     PixmapSetEmptyActive tape;
+    PixmapSetEmptyActive md;
     PixmapSetActive      hd;
     PixmapSetEmptyActive net;
     PixmapSetDisabled    sound;
@@ -391,6 +393,7 @@ struct MachineStatus::States {
         pixmaps.syquest.load(QIcon(":/settings/qt/icons/syquest.ico"));
         pixmaps.mo.load(QIcon(":/settings/qt/icons/mo.ico"));
         pixmaps.tape.load(QIcon(":/settings/qt/icons/tape.ico"));
+        pixmaps.md.load(QIcon(":/settings/qt/icons/mo.ico"));
         pixmaps.hd.load(QIcon(":/settings/qt/icons/hard_disk.ico"));
         pixmaps.net.load(QIcon(":/settings/qt/icons/network.ico"));
         pixmaps.sound.load(QIcon(":/settings/qt/icons/sound.ico"));
@@ -419,6 +422,9 @@ struct MachineStatus::States {
         for (auto &t : tape) {
             t.pixmaps = &pixmaps.tape;
         }
+        for (auto &m : md) {
+            m.pixmaps = &pixmaps.md;
+        }
         for (auto &h : hdds) {
             h.pixmaps = &pixmaps.hd;
         }
@@ -434,6 +440,7 @@ struct MachineStatus::States {
     std::array<StateEmptyActive, RDISK_NUM>    rdisk;
     std::array<StateEmptyActive, MO_NUM>       mo;
     std::array<StateEmptyActive, TAPE_NUM>     tape;
+    std::array<StateEmptyActive, MD_NUM>       md;
     std::array<StateActive, HDD_BUS_USB>       hdds;
     std::array<StateEmptyActive, NET_CARD_MAX> net;
     std::unique_ptr<ClickableLabel>            sound;
@@ -711,6 +718,15 @@ MachineStatus::iterateTape(const std::function<void(int)> &cb)
 }
 
 void
+MachineStatus::iterateMD(const std::function<void(int)> &cb)
+{
+    for (size_t i = 0; i < MD_NUM; i++) {
+        if ((md_drives[i].bus_type == MD_BUS_SCSI) && hasAnySCSI())
+            cb(i);
+    }
+}
+
+void
 MachineStatus::iterateNIC(const std::function<void(int)> &cb)
 {
     for (int i = 0; i < NET_CARD_MAX; i++) {
@@ -758,6 +774,10 @@ MachineStatus::refreshEmptyIcons()
     for (size_t i = 0; i < TAPE_NUM; i++) {
         d->tape[i].setEmpty(machine_status.tape[i].empty);
         d->tape[i].setWriteProtected(machine_status.tape[i].write_prot);
+    }
+    for (size_t i = 0; i < MD_NUM; i++) {
+        d->md[i].setEmpty(machine_status.md[i].empty);
+        d->md[i].setWriteProtected(machine_status.md[i].write_prot);
     }
 
     d->cassette.setEmpty(machine_status.cassette.empty);
@@ -854,6 +874,14 @@ MachineStatus::refreshIcons()
         if (machine_status.tape[i].write_active)
             ui_sb_update_icon_write(SB_TAPE | i, 0);
     }
+    for (size_t i = 0; i < MD_NUM; i++) {
+        d->md[i].setActive(machine_status.md[i].active);
+        d->md[i].setWriteActive(machine_status.md[i].write_active);
+        if (machine_status.md[i].active)
+            ui_sb_update_icon(SB_MD | i, 0);
+        if (machine_status.md[i].write_active)
+            ui_sb_update_icon_write(SB_MD | i, 0);
+    }
 
     for (size_t i = 0; i < HDD_BUS_USB; i++) {
         d->hdds[i].setActive(machine_status.hdd[i].active);
@@ -893,6 +921,10 @@ MachineStatus::clearActivity()
         tape.setActive(false);
         tape.setWriteActive(false);
     }
+    for (auto &md : d->md) {
+        md.setActive(false);
+        md.setWriteActive(false);
+    }
     for (auto &hdd : d->hdds) {
         hdd.setActive(false);
         hdd.setWriteActive(false);
@@ -908,7 +940,7 @@ QStringList
 MachineStatus::iconGroups()
 {
     return { "midi", "cassette", "cartridge", "floppy", "cdrom", "rdisk", "mo", "tape",
-             "network", "hdd", "pccard", "usb", "modem", "boardled", "sound", "dynarec" };
+             "md", "network", "hdd", "pccard", "usb", "modem", "boardled", "sound", "dynarec" };
 }
 
 QStringList
@@ -946,6 +978,8 @@ MachineStatus::iconGroupName(const QString &key)
         return tr("MO drives");
     if (key == "tape")
         return tr("Tape drives");
+    if (key == "md")
+        return tr("MD DATA drives");
     if (key == "network")
         return tr("Network");
     if (key == "hdd")
@@ -997,6 +1031,9 @@ MachineStatus::refresh(QStatusBar *sbar)
     }
     for (size_t i = 0; i < TAPE_NUM; i++) {
         sbar->removeWidget(d->tape[i].label.get());
+    }
+    for (size_t i = 0; i < MD_NUM; i++) {
+        sbar->removeWidget(d->md[i].label.get());
     }
     for (size_t i = 0; i < HDD_BUS_USB; i++) {
         sbar->removeWidget(d->hdds[i].label.get());
@@ -1209,6 +1246,29 @@ MachineStatus::refresh(QStatusBar *sbar)
         d->tape[i].label->setToolTip(MediaMenu::ptr->tapeMenus[i]->toolTip());
         d->tape[i].label->setAcceptDrops(true);
         groups["tape"].append(d->tape[i].label.get());
+    });
+
+    iterateMD([this, &groups](int i) {
+        d->md[i].label = std::make_unique<ClickableLabel>();
+        d->md[i].setEmpty(QString(md_drives[i].image_path).isEmpty());
+        if (QString(md_drives[i].image_path).isEmpty())
+            d->md[i].setWriteProtected(false);
+        else if (QString(md_drives[i].image_path).left(5) == "wp://")
+            d->md[i].setWriteProtected(true);
+        else
+            d->md[i].setWriteProtected(md_drives[i].read_only);
+        d->md[i].setActive(false);
+        d->md[i].setWriteActive(false);
+        d->md[i].refresh();
+        connect((ClickableLabel *) d->md[i].label.get(), &ClickableLabel::clicked, [i](QPoint pos) {
+            MediaMenu::ptr->mdMenus[i]->popup(pos - QPoint(0, MediaMenu::ptr->mdMenus[i]->sizeHint().height()));
+        });
+        connect((ClickableLabel *) d->md[i].label.get(), &ClickableLabel::dropped, [i](QString str) {
+            MediaMenu::ptr->mdMount(i, str, false);
+        });
+        d->md[i].label->setToolTip(MediaMenu::ptr->mdMenus[i]->toolTip());
+        d->md[i].label->setAcceptDrops(true);
+        groups["md"].append(d->md[i].label.get());
     });
 
     iterateNIC([this, &groups](int i) {
@@ -1475,6 +1535,10 @@ MachineStatus::updateTip(int tag)
         case SB_TAPE:
             if (d->tape[item].label && MediaMenu::ptr->tapeMenus[item])
                 d->tape[item].label->setToolTip(MediaMenu::ptr->tapeMenus[item]->toolTip());
+            break;
+        case SB_MD:
+            if (d->md[item].label && MediaMenu::ptr->mdMenus[item])
+                d->md[item].label->setToolTip(MediaMenu::ptr->mdMenus[item]->toolTip());
             break;
         case SB_HDD:
             break;
