@@ -1,6 +1,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 #define fplog 0
@@ -569,6 +570,8 @@ x87_dumpregs(void)
 }
 #endif
 
+/* Beige: BEIGE_X87_DIV_DIRECTED=0 leaves directed rounding to the software divide */
+extern int x87_div_directed_off;
 /* The common divide of x87_legacy_divide without the software arithmetic:
    two operands well inside the double range, round to nearest. The host
    quotient q is rounded once to 53 bits, and r = num - q * den is exact, so
@@ -579,7 +582,14 @@ x87_dumpregs(void)
    q only when the 64-bit value lands on a 53-bit midpoint; at 24 bits, only
    when q is a 24-bit midpoint. Those, near-ties and a power-of-two q (whose
    lower neighbours are closer) go to the software divide: 0 is returned.
-   C1 is the round-up of the rounding at the control word's precision.*/
+   C1 is the round-up of the rounding at the control word's precision.
+   Beige: directed rounding (chop, up, down) too, at 24 and 53 bits: q is
+   the nearest 53-bit value to x, so no grid point of either precision lies
+   strictly between them, and x truncated to the precision is q truncated,
+   or the grid point below it when q is on the grid and |x| < |q| (r's
+   sign). The direction then adds one unit away from zero when inexact.
+   Quake divides at 24 bits under chop and up. Checked against the software
+   divide by BEIGE_X87_DIV_CHECK=1 (x87_div_check_run()).*/
 static int
 x87_divide_fast(double num, double den, double *res, unsigned *flags)
 {
@@ -589,10 +599,13 @@ x87_divide_fast(double num, double den, double *res, unsigned *flags)
     union { double d; uint64_t u; } a = { .d = num }, b = { .d = den }, q, ulp;
     const unsigned ea = (unsigned) (a.u >> 52) & 0x7ff;
     const unsigned eb = (unsigned) (b.u >> 52) & 0x7ff;
+    const unsigned rc = cpu_state.npxc & 0xc00;
+    const unsigned pc = cpu_state.npxc & 0x300;
     double r;
     int    up;
 
-    if ((cpu_state.npxc & 0xc00) || (ea < 553) || (ea > 1493) || (eb < 553) || (eb > 1493))
+    if ((rc && x87_div_directed_off) || (rc && (pc != 0x000) && (pc != 0x200)) ||
+        (ea < 553) || (ea > 1493) || (eb < 553) || (eb > 1493))
         return 0;
     q.d = num / den;
     if (!(q.u & UINT64_C(0x000fffffffffffff)))
@@ -618,6 +631,27 @@ x87_divide_fast(double num, double den, double *res, unsigned *flags)
 #    endif
     /* |x| > |q|: x - q has the quotient's sign */
     up = (r != 0.0) && (signbit(r) != signbit(num));
+
+    if (rc) {
+        /* up: |x| < |q|. One unit of the precision in q's mantissa field; q
+           is not a power of two (above), so a unit below a grid q stays in
+           its binade, and a unit above carries into the next correctly */
+        const uint64_t unit = (pc == 0x000) ? (UINT64_C(1) << 29) : 1;
+        uint64_t       m    = q.u & ~(unit - 1);
+        int            inexact;
+        int            away;
+
+        if ((m == q.u) && up)
+            m -= unit;
+        inexact = (r != 0.0) || (m != q.u);
+        away    = inexact && (((rc == 0x800) && !signbit(q.d)) || ((rc == 0x400) && signbit(q.d)));
+        if (away)
+            m += unit;
+        q.u    = m;
+        *res   = q.d;
+        *flags = inexact ? (FPU_SW_Precision | (away ? FPU_SW_C1 : 0)) : 0;
+        return 1;
+    }
 
     switch (cpu_state.npxc & 0x300) {
         case 0x000: /* 24 bits */
@@ -663,6 +697,100 @@ x87_divide_fast(double num, double den, double *res, unsigned *flags)
 #endif
 }
 
+/* The software divide of x87_legacy_divide: the softfloat flags it leaves */
+static unsigned
+x87_divide_soft(double numerator, double denominator, int empty, double *res)
+{
+    union { double d; uint64_t u; } a = { .d = numerator }, b = { .d = denominator }, result;
+    struct softfloat_status_t status = i387cw_to_softfloat_status_word(cpu_state.npxc);
+    extFloat80_t x = f64_to_extF80(a.u, &status);
+    extFloat80_t y = f64_to_extF80(b.u, &status);
+
+    /* A subnormal double is normal in the x87 extended register
+       format. DE applies to a denormal memory operand, not to the
+       legacy host representation of a register. Preserve SNaN IE. */
+    status.softfloat_exceptionFlags &= FPU_SW_Invalid;
+    if (empty & 2)
+        status.softfloat_exceptionFlags |= FPU_SW_Denormal_Op;
+    extFloat80_t q = extF80_div(x, y, &status);
+    /* Converting the representation back must not invent guest x87
+       exceptions caused solely by the legacy double register file. */
+    struct softfloat_status_t conversion = i387cw_to_softfloat_status_word(cpu_state.npxc);
+    result.u = extF80_to_f64(q, &conversion);
+    *res     = result.d;
+    return status.softfloat_exceptionFlags;
+}
+
+/* Beige: BEIGE_X87_DIV_CHECK=1 checks every divide the fast path makes
+   against the software divide (result bits, and the flags with C1), and
+   first runs random and near-grid operands through both under every
+   rounding and precision control. Mismatches are logged. The second CPU
+   core copy (CPU_FX) shares these. */
+#ifndef CPU_FX
+int      x87_div_check        = -1;
+int      x87_div_directed_off = 0;
+uint64_t x87_div_check_n;
+uint64_t x87_div_check_bad;
+#else
+extern int      x87_div_check;
+extern int      x87_div_directed_off;
+extern uint64_t x87_div_check_n;
+extern uint64_t x87_div_check_bad;
+#endif
+
+static void
+x87_div_check_one(double num, double den, double fast, unsigned fast_flags)
+{
+    double   soft;
+    unsigned soft_flags = x87_divide_soft(num, den, 0, &soft) & (0x3f | FPU_SW_C1);
+
+    if (!(++x87_div_check_n & 0x3fffff))
+        pclog("x87 div check: %llu checked, %llu mismatches\n",(unsigned long long) x87_div_check_n, (unsigned long long) x87_div_check_bad);
+    if ((memcmp(&soft, &fast, sizeof(double)) != 0) || (soft_flags != (fast_flags & (0x3f | FPU_SW_C1)))) {
+        if (x87_div_check_bad++ < 50)
+            pclog("x87 div check: %a / %a cw %04X: fast %a flags %02X, soft %a flags %02X\n", num, den, cpu_state.npxc, fast,
+                  fast_flags, soft, soft_flags);
+    }
+}
+
+static void
+x87_div_check_run(void)
+{
+    const uint16_t saved = cpu_state.npxc;
+    uint64_t       s     = UINT64_C(0x9e3779b97f4a7c15);
+    uint64_t       fast_n = 0;
+
+    for (int mode = 0; mode < 12; mode++) {
+        cpu_state.npxc = (uint16_t) ((saved & ~0xf00) | ((mode & 3) << 10) | ((mode >> 2) == 0 ? 0x000 : ((mode >> 2) == 1 ? 0x200 : 0x300)));
+        for (int i = 0; i < 400000; i++) {
+            union { double d; uint64_t u; } a, b;
+            double   res;
+            unsigned fl = 0;
+
+            s ^= s << 13; s ^= s >> 7; s ^= s << 17;
+            a.u = (s & UINT64_C(0x800fffffffffffff)) | ((uint64_t) (900 + (s >> 53) % 250) << 52);
+            s ^= s << 13; s ^= s >> 7; s ^= s << 17;
+            b.u = (s & UINT64_C(0x800fffffffffffff)) | ((uint64_t) (900 + (s >> 53) % 250) << 52);
+            if (i & 1) {
+                /* near a 24-bit quotient: t * b, nudged by a few units */
+                union { double d; uint64_t u; } t;
+
+                t.u = a.u;
+                t.u &= ~((UINT64_C(1) << 29) - 1);
+                a.d = t.d * b.d;
+                a.u += (int64_t) ((s >> 40) % 7) - 3;
+            }
+            if (x87_divide_fast(a.d, b.d, &res, &fl)) {
+                fast_n++;
+                x87_div_check_one(a.d, b.d, res, fl);
+            }
+        }
+    }
+    cpu_state.npxc = saved;
+    pclog("x87 div check: self-test %llu fast divides, %llu mismatches\n", (unsigned long long) fast_n,
+          (unsigned long long) x87_div_check_bad);
+}
+
 /* The legacy register file is double based, but guest exception classes
    still follow x87 rules. Use the existing software arithmetic rather than
    treating every zero denominator as divide-by-zero. Unmasked exceptions
@@ -670,31 +798,26 @@ x87_divide_fast(double num, double den, double *res, unsigned *flags)
 int
 x87_legacy_divide(double *dest, double numerator, double denominator, int empty)
 {
-    union { double d; uint64_t u; } a = { .d = numerator }, b = { .d = denominator }, result;
+    union { double d; uint64_t u; } result;
     struct softfloat_status_t status = i387cw_to_softfloat_status_word(cpu_state.npxc);
     unsigned fast_flags = 0;
     cpu_state.npxs &= ~FPU_SW_C1;
-    if (!empty && x87_divide_fast(numerator, denominator, &result.d, &fast_flags))
+    if (__builtin_expect(x87_div_check < 0, 0)) {
+        x87_div_check        = (getenv("BEIGE_X87_DIV_CHECK") != NULL) && atoi(getenv("BEIGE_X87_DIV_CHECK"));
+        x87_div_directed_off = (getenv("BEIGE_X87_DIV_DIRECTED") != NULL) && !atoi(getenv("BEIGE_X87_DIV_DIRECTED"));
+        if (x87_div_check)
+            x87_div_check_run();
+    }
+    if (!empty && x87_divide_fast(numerator, denominator, &result.d, &fast_flags)) {
         status.softfloat_exceptionFlags = fast_flags;
-    else if (empty & 1) {
+        if (__builtin_expect(x87_div_check, 0))
+            x87_div_check_one(numerator, denominator, result.d, fast_flags);
+    } else if (empty & 1) {
         cpu_state.npxs |= FPU_SW_Stack_Fault | FPU_SW_Invalid;
         result.u = UINT64_C(0xfff8000000000000);
         status.softfloat_exceptionFlags = FPU_SW_Invalid;
-    } else {
-        extFloat80_t x = f64_to_extF80(a.u, &status);
-        extFloat80_t y = f64_to_extF80(b.u, &status);
-        /* A subnormal double is normal in the x87 extended register
-           format. DE applies to a denormal memory operand, not to the
-           legacy host representation of a register. Preserve SNaN IE. */
-        status.softfloat_exceptionFlags &= FPU_SW_Invalid;
-        if (empty & 2)
-            status.softfloat_exceptionFlags |= FPU_SW_Denormal_Op;
-        extFloat80_t q = extF80_div(x, y, &status);
-        /* Converting the representation back must not invent guest x87
-           exceptions caused solely by the legacy double register file. */
-        struct softfloat_status_t conversion = i387cw_to_softfloat_status_word(cpu_state.npxc);
-        result.u = extF80_to_f64(q, &conversion);
-    }
+    } else
+        status.softfloat_exceptionFlags = x87_divide_soft(numerator, denominator, empty, &result.d);
     unsigned exceptions = status.softfloat_exceptionFlags & (0x3f | FPU_SW_C1);
     if (exceptions & FPU_SW_Invalid)
         exceptions &= FPU_SW_Invalid;

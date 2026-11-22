@@ -1318,6 +1318,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `codegen_link_xlat_key()`), and the x86-64 routine takes the slot's page while it holds, before the
   readlookup2 check. Any new path that changes translations must empty the read table or bump
   `mem_xlat_gen` (`mem_xlat_bump()`). `BEIGE_LINK_XLAT_GEN=0` turns it off. Returns to C halved in Quake.
+  Round 2: a two-page target's second page too (slot `two_page` 3, x86-64).
+  FDIV fast path (2026-11-22, `F:\Claude\Beige\Reports\Dynarec FDIV directed rounding 2026-11-22.md`):
+  `x87_divide_fast()` (x87.c) also takes chop/up/down at 24 and 53 bits (q truncated to the precision, one unit
+  less when q is on the grid and |x| < |q| by r's sign, one unit away when inexact in the rounding's direction);
+  Quake's divides are 24-bit chop/up. `BEIGE_X87_DIV_DIRECTED=0` turns it off; `BEIGE_X87_DIV_CHECK=1` checks every
+  fast divide against the software one (`x87_divide_soft()`) after a random self-test, logging mismatches.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
