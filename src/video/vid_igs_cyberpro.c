@@ -45,6 +45,8 @@
 #include "cpu.h"
 #include <beige/plat.h>
 #include <beige/video.h>
+#include <beige/i2c.h>
+#include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 
@@ -86,6 +88,10 @@ typedef struct cyberpro_t {
 
     uint8_t ext[256];
     uint8_t ext_bank[8][16]; /* 40h-4Fh, by FAh */
+    uint8_t ext_xb[3];       /* B0h-B2h with BFh bit 0: programmable bits, B0h the DDC port */
+
+    void *i2c;
+    void *ddc;
 
     uint8_t ramdac_ctrl;
     uint8_t cur_pal[2][3];
@@ -113,7 +119,8 @@ typedef struct cyberpro_t {
         uint32_t host_pos;
         uint8_t  host_buf[16384];
         uint32_t host_cmd;
-        uint32_t host_pad; /* bytes after the last row, swallowed (host_dir 3) */
+        uint32_t host_pad;  /* bytes after the last row, swallowed (host_dir 3) */
+        int      host_word; /* mono rows in 16-bit words, bit 15 leftmost (text out) */
     } cop;
 
     int log;
@@ -668,7 +675,8 @@ cop_host_line(cyberpro_t *cp)
     o.cmd = cp->cop.host_cmd;
     for (int x = 0; x < cp->cop.host_w; x++) {
         if (cp->cop.host_mono) {
-            int bit = (cp->cop.host_buf[x >> 3] >> (7 - (x & 7))) & 1;
+            int bi  = cp->cop.host_word ? ((x >> 3) ^ 1) : (x >> 3);
+            int bit = (cp->cop.host_buf[bi] >> (7 - (x & 7))) & 1;
             cop_blit_px(cp, &o, x, y, bit, -1);
         } else {
             uint32_t v = 0;
@@ -749,6 +757,14 @@ cop_start(cyberpro_t *cp)
 
     cop_setup(cp, &o);
     host = (o.cmd >> 16) & 3;
+    cp->cop.host_word = 0;
+    if (!host && ((o.pat == 0x1) || (o.pat == 0x5))) {
+        /* Text out: mono data from the host whatever bits 17:16 say. IGA2K.DRV sends a
+           32x32 mask as 128 bytes, each 16-bit word byte-swapped from the DIB's rows:
+           rows of words, bit 15 the leftmost pixel. */
+        host              = 2;
+        cp->cop.host_word = 1;
+    }
 
     cp_log(cp, "CyberPro CoP: cmd %08X op %X %dx%d dst %06X src %06X dp %d sp %d fg %08X bg %08X mix %02X/%02X fmt %d 13C %04X 174 %08X 118 %08X 33 %02X\n",
            o.cmd, o.op, o.w, o.h, o.dst, o.src, o.dpitch, o.spitch, o.fgcol, o.bgcol,
@@ -763,7 +779,7 @@ cop_start(cyberpro_t *cp)
         case 0xb: /* ternary */
             if (host) {
                 cp->cop.host_cmd  = o.cmd;
-                cp->cop.host_mono = !!(o.cmd & 0x00100000);
+                cp->cop.host_mono = cp->cop.host_word || !!(o.cmd & 0x00100000);
                 cp->cop.host_x    = 0;
                 cp->cop.host_y    = 0;
                 cp->cop.host_w    = o.w;
@@ -771,7 +787,9 @@ cop_start(cyberpro_t *cp)
                 cp->cop.host_pos  = 0;
                 /* Rows are packed (IGA2K.DRV sends a 6x10 glyph as 10 bytes, 13Ch = 9: the
                    count less one), and only the whole transfer is padded to a dword. */
-                if (cp->cop.host_mono)
+                if (cp->cop.host_word)
+                    cp->cop.host_line_bytes = ((o.w + 15) >> 4) << 1;
+                else if (cp->cop.host_mono)
                     cp->cop.host_line_bytes = (o.w + 7) >> 3;
                 else
                     cp->cop.host_line_bytes = o.w * o.bpp;
@@ -1194,6 +1212,19 @@ cyberpro_ext_read_(cyberpro_t *cp, uint8_t idx)
     if ((idx >= 0x40) && (idx <= 0x4f))
         return cp->ext_bank[cp->ext[0xfa] & 7][idx & 0x0f];
 
+    if ((idx >= 0xb0) && (idx <= 0xb2) && (cp->ext[0xbf] & 0x01)) {
+        uint8_t ret = cp->ext_xb[idx - 0xb0];
+        if (idx == 0xb0) {
+            /* DDC (cyber2000fb's DDC_REG): bit 2 SCL in, bit 6 SDA in */
+            ret &= ~0x44;
+            if (i2c_gpio_get_scl(cp->i2c))
+                ret |= 0x04;
+            if (i2c_gpio_get_sda(cp->i2c))
+                ret |= 0x40;
+        }
+        return ret;
+    }
+
     switch (idx) {
         case 0x18:
             return svga->vc & 0xff;
@@ -1209,6 +1240,12 @@ cyberpro_ext_read_(cyberpro_t *cp, uint8_t idx)
             return 0x07; /* CyberPro 2000 (XFree86 igs_driver.c: 2000 = 7, 2010 = 8) */
         case 0x93:
             return 0x00;
+        case 0xbe:
+            /* Bits 6 and 5 are monitor sense: the BIOS samples them 16 times at POST (C000:02FE)
+               and with both clear takes the screen for missing, writes CBh to FBh and drives the TV
+               instead -- IGA2K.DRV's ValidateMode then offers only 640-wide modes. Both set is a
+               colour CRT. */
+            return cp->ext[0xbe] | 0x60;
         case 0xb6: {
             /* jumper latch 2: I2C lines read high (nothing on the bus) */
             return (cp->ext[0xb6] & 0x5f) | 0xa0;
@@ -1227,6 +1264,13 @@ cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
 
     if ((idx >= 0x40) && (idx <= 0x4f)) {
         cp->ext_bank[cp->ext[0xfa] & 7][idx & 0x0f] = val;
+        return;
+    }
+
+    if ((idx >= 0xb0) && (idx <= 0xb2) && (cp->ext[0xbf] & 0x01)) {
+        cp->ext_xb[idx - 0xb0] = val;
+        if (idx == 0xb0) /* bits 0 (SCL) and 4 (SDA) pull the line low */
+            i2c_gpio_set(cp->i2c, !(val & 0x01), !(val & 0x10));
         return;
     }
 
@@ -1664,6 +1708,9 @@ cyberpro_init(const device_t *info)
                     NULL, MEM_MAPPING_EXTERNAL, cp);
     mem_mapping_disable(&cp->cop_mapping);
 
+    cp->i2c = i2c_gpio_init("ddc_cyberpro");
+    cp->ddc = ddc_init(i2c_gpio_get_bus(cp->i2c));
+
     cyberpro_reset_regs(cp);
     cyberpro_update_cursor(cp);
 
@@ -1690,6 +1737,8 @@ cyberpro_close(void *priv)
     cyberpro_t *cp = (cyberpro_t *) priv;
 
     svga_close(&cp->svga);
+    ddc_close(cp->ddc);
+    i2c_gpio_close(cp->i2c);
     free(cp);
 }
 
