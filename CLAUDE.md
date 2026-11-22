@@ -1673,6 +1673,29 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     surface's own format (so format 300h is ignored), written as a straight copy. Inferred from the ICD's pushes;
     without it Quake III drew with stale VRAM. 3DMark 2000 (DX7 hardware T&L, 1024x768x16) scores 3086 and the
     Quake III demo's timedemo (demo001, 640x480) runs at 33.2 fps on the P55C-233 rig, both drawing correctly.
+    Inferred rules checked (2026-11-22, `Reports\GeForce 256 (NV10) inferred rules checked 2026-11-22.md`,
+    `Test-Programs\nv10-verify`: `nv10v caps|tex|cube|depth [16] [d16|d24|d32]` (D3D9) and `nv10mip [16|32]` (OpenGL),
+    `Driver ISOs\NV10 verify test (nv10v).iso`, rig `Work-Rigs\nv10-verify\nv10v-w98-ax59pro`):
+    - Textures DO add the DMA object's adjust (unlike the vertex fetch): 21.83 puts D3D textures that no longer fit
+      in VRAM in system memory through the same PCI page-table object as the vertex buffers (word 0 10021002h, adjust
+      100h; offsets 420400h, 520500h...), and they draw like the VRAM copies only with the adjust (without it every
+      texel moved). Palettes, render targets and TFC uploads were only ever seen through adjust-0 VRAM objects.
+    - Cube maps under hardware T&L: CAMERASPACENORMAL and CAMERASPACEREFLECTIONVECTOR (also through a texture
+      matrix and TTFF_DISABLE) match CPU-computed coordinates pixel for pixel; 21.83 sends REFLECTION_MAP texgen
+      with a texture matrix putting r in q. LOCALVIEWER FALSE changes nothing in what the driver sends (the
+      chip's reflection always uses the local eye vector), so that panel differs from D3D's non-local formula.
+    - TFC (7Bh): every level of 9 GL internal formats, 64x64 and 64x8 chains down to 1x1, at 16 and 32 bpp, draws
+      right; the small levels come through a pitch surface (62h) as whole short rows with the clip picking the
+      level. TEX_ENABLE's MIPMAP_MIN_LOD (29:26) / MAX_LOD (17:14) are honoured (`nv10_cel_tex()`: the texture is
+      described from level min, max - min + 1 levels): the ICD sets min = max = n for GL_TEXTURE_BASE_LEVEL =
+      MAX_LEVEL = n, D3D max = levels - 1.
+    - Depth follows the colour format: 21.83 accepts X8R8G8B8 + D16 (CheckDepthStencilMatch) but allocates a
+      4-byte Z24S8 buffer for it (RT_FORMAT depth field 0, DEPTH_RANGE_FAR 16777215); R5G6B5 + D24S8 is refused.
+      The RT_FORMAT depth field stayed 0 in every case.
+    - W-buffering (D3DZB_USEW; WBUFFER in the caps): method 290h bit 16. Transformed, the driver scales the
+      projection so clip w is in depth-buffer units (w row 65535/far or 16777215/far); passed through, it sets 44Ch
+      (1.0 otherwise) to far/65535 or far/16777215. `to_window()` scales 1/w so 1/q runs 0-1 over the buffer and
+      the rasterizer's `zfloat` 2 (CPU and lane, `fdiv_cr`) stores 1/q. Test `test_nv10_wbuf` (NV4.Gpu3D).
     Overlay (`nv4_pvideo.c`, 2026-11-21): the NV10's own PVIDEO at 008000h-008FFFh (`pvideo_nv10[]`, routed in
     `nv4_reg_read32/write32` for the NV10 only; the TNT's at 680000h unchanged), as
     21.83, XFree86 `nv` and nouveau program it: two buffers, each BASE (900h) + OFFSET (920h), FORMAT (958h: pitch
