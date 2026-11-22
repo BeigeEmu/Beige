@@ -1324,6 +1324,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   less when q is on the grid and |x| < |q| by r's sign, one unit away when inexact in the rounding's direction);
   Quake's divides are 24-bit chop/up. `BEIGE_X87_DIV_DIRECTED=0` turns it off; `BEIGE_X87_DIV_CHECK=1` checks every
   fast divide against the software one (`x87_divide_soft()`) after a random self-test, logging mismatches.
+  Block cap (2026-11-22, `F:\Claude\Beige\Reports\Dynarec block cap 2026-11-22.md`): a block holds up to
+  `codegen_block_max_ins` = 100 guest instructions (was 50; `BEIGE_BLOCK_INS=1..255`; MAX_INSTRUCTION_COUNT 255 is
+  only the table bound). UOP_NR_MAX is 8192 and a block also ends at CODEGEN_UOP_BLOCK_END (5120) uops, which keeps
+  room for one more instruction and an unrolled loop: before, only the instruction count kept the IR from the fatal
+  "Exceeded uOP max". Profiling: `BEIGE_PROFILE` attributes generated-code samples to guest blocks and names the
+  shared routines; `tools/jit-block-report.py` reports them (capstone).
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with

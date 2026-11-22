@@ -95,8 +95,16 @@ typedef struct codeblock_t {
 #    error SMC reuse tracking must fit in one byte
 #endif
 
-/*Most guest instructions a block is compiled from.*/
-#define MAX_INSTRUCTION_COUNT 50
+/*Most guest instructions a block is compiled from: the bound of the
+  per-instruction table (block->ins is 8 bits). The limit in force is
+  codegen_block_max_ins (Beige: BEIGE_BLOCK_INS, codegen.c).*/
+#define MAX_INSTRUCTION_COUNT 255
+extern int codegen_block_max_ins;
+/*Beige: a block ends once its IR holds this many uops, which leaves room
+  for one more instruction and for the unrolled copies of a loop
+  (UNROLL_MAX_UOPS) below UOP_NR_MAX: before, only the instruction count
+  kept a block's IR from the fatal "Exceeded uOP max".*/
+#define CODEGEN_UOP_BLOCK_END 5120
 
 extern codeblock_t *codeblock;
 
