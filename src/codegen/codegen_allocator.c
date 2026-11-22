@@ -465,3 +465,29 @@ codegen_allocator_can_branch_imm19(const uint8_t *src_insn_addr, const void *dst
         return false;
     return (offset >= -(1 << 20)) && (offset < (1 << 20));
 }
+
+/* Beige: BEIGE_PROFILE's view of the code memory (codegen_block.c). The
+   compiled block owning the chunk an address lies in, -1 outside the code
+   memory. Read from the profiler's thread while the emulation thread is
+   suspended. */
+int
+codegen_allocator_owner_of(uintptr_t addr)
+{
+    if (!mem_block_alloc || (addr < (uintptr_t) codegen_code_start) || (addr >= (uintptr_t) codegen_code_end))
+        return -1;
+    return (int) mem_blocks[(addr - (uintptr_t) mem_block_alloc) / MEM_BLOCK_SIZE].code_block;
+}
+
+/* The chunks of a block's code, first to last: up to max of their addresses */
+int
+codegen_allocator_chain(struct mem_block_t *head, uint8_t **ptrs, int max)
+{
+    int n = 0;
+
+    if (!head)
+        return 0;
+    ptrs[n++] = &mem_block_alloc[head->offset];
+    for (uint32_t nr = head->next; nr && (n < max); nr = mem_blocks[nr - 1].next)
+        ptrs[n++] = &mem_block_alloc[mem_blocks[nr - 1].offset];
+    return n;
+}

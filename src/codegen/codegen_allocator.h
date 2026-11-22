@@ -79,6 +79,13 @@ bool codegen_allocator_can_branch_imm26(const uint8_t *src_insn_addr, const void
 
 extern int codegen_allocator_usage;
 
+/*Beige: BEIGE_PROFILE's view of the code memory (codegen_block.c)*/
+int codegen_allocator_owner_of(uintptr_t addr);
+int codegen_allocator_chain(struct mem_block_t *head, uint8_t **ptrs, int max);
+void codegen_profile_routines(struct mem_block_t *head);       /*codegen_block.c*/
+void codegen_profile_routine(const char *name, const void *addr);
+#define MEM_BLOCK_BYTES MEM_BLOCK_SIZE
+
 /*The code memory's bounds (codegen_allocator_init())*/
 extern uint8_t *codegen_code_start;
 extern uint8_t *codegen_code_end;
