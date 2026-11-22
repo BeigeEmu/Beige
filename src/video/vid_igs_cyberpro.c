@@ -119,6 +119,7 @@ typedef struct cyberpro_t {
     int log;
     int log_reads;  /* reads still to log (BEIGE_CYBERPRO_LOG=2) */
     int log_writes; /* engine writes and host data still to log */
+    int log_lin;    /* frame buffer writes still to log (BEIGE_CYBERPRO_LOG=3) */
 } cyberpro_t;
 
 static void    cyberpro_out(uint16_t addr, uint8_t val, void *priv);
@@ -427,6 +428,19 @@ cop_cc_skip(const cyberpro_t *cp, uint32_t d, uint32_t pmask)
     }
 }
 
+/* Write a result through colour compare and the plane mask. */
+static void
+cop_store(cyberpro_t *cp, uint32_t addr, int bpp, uint32_t d, uint32_t r)
+{
+    uint32_t pmask = cop_px_mask(bpp);
+    uint32_t pm    = cop_reg32(cp, 0x50) & pmask;
+
+    if (cop_cc_skip(cp, d, pmask))
+        return;
+    r = (r & pm) | (d & ~pm);
+    cop_write_px(cp, addr, bpp, r & pmask);
+}
+
 static void
 cop_plot(cyberpro_t *cp, uint32_t addr, int bpp, int fg, uint32_t fgval, uint32_t bgval, uint32_t pat, int ternary)
 {
@@ -462,8 +476,10 @@ typedef struct cop_op_t {
     int      tra;
     uint32_t dst;
     uint32_t src;
+    uint32_t src2;
     int32_t  dpitch; /* bytes */
     int32_t  spitch;
+    int32_t  s2pitch;
     uint32_t fgcol;
     uint32_t bgcol;
 } cop_op_t;
@@ -487,8 +503,62 @@ cop_setup(cyberpro_t *cp, cop_op_t *o)
     o->src    = (cop_reg32(cp, 0x170) & 0x3fffff) * o->unit;
     o->dpitch = (cop_reg16(cp, 0x218) + 1) * o->unit;
     o->spitch = (cop_reg16(cp, 0x18) + 1) * o->unit;
+    o->src2    = (cop_reg32(cp, 0x174) & 0x3fffff) * o->unit;
+    o->s2pitch = (cop_reg16(cp, 0x118) + 1) * o->unit;
     o->fgcol  = cop_reg32(cp, 0x58);
     o->bgcol  = cop_reg32(cp, 0x5c);
+}
+
+/* The ternary operation (step code Bh). Its ROP takes the source as the top bit of
+   the index (S.4 + P.2 + D), not GDI's P.4 + S.2 + D: IGA2K.DRV draws Windows 95's
+   Marlett menu arrows from a black-on-white bitmap with ACh, GDI's "S ? D : P" (B8h)
+   with P and S swapped. S is the host data (colour, or the mono bits expanded with the
+   foreground/background colours) or else the second source map (+174h pointer, +118h
+   width); P the foreground colour or a pattern tile. */
+static void
+cop_ternary_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_t host_px)
+{
+    int      dx    = o->xdec ? -x : x;
+    int      dy    = o->ydec ? -y : y;
+    uint32_t daddr = o->dst + (int32_t) (dx * o->bpp) + dy * o->dpitch;
+    int      fg    = 1;
+    int      px    = cp->cop.regs[0x150] & 7;
+    int      py    = cp->cop.regs[0x7a] & 7;
+    uint32_t s;
+    uint32_t p;
+    uint32_t d;
+
+    if (mono >= 0) {
+        fg = mono;
+        if (!fg && o->tra)
+            return;
+        s = fg ? o->fgcol : o->bgcol;
+    } else if (host_px >= 0)
+        s = (uint32_t) host_px;
+    else
+        s = cop_read_px(cp, o->src2 + (int32_t) (dx * o->bpp) + dy * o->s2pitch, o->bpp);
+
+    switch (o->pat) {
+        case 0x2:
+        case 0x6: {
+            uint8_t b  = cp->svga.vram[(o->src + ((y + py) & 7)) & cp->vram_mask];
+            int     pb = !!(b & (0x80 >> ((x + px) & 7)));
+            if (!pb && (o->pat == 0x6))
+                return;
+            p = pb ? o->fgcol : o->bgcol;
+            break;
+        }
+        case 0x9:
+        case 0xd:
+            p = cop_read_px(cp, o->src + ((y + py) & 7) * o->spitch + ((x + px) & 7) * o->bpp, o->bpp);
+            break;
+        default:
+            p = o->fgcol;
+            break;
+    }
+
+    d = cop_read_px(cp, daddr, o->bpp);
+    cop_store(cp, daddr, o->bpp, d, cop_rop3(cp->cop.regs[fg ? 0x48 : 0x49], s, p, d));
 }
 
 /* One pixel of a blit at column x, row y of the rectangle; mono is the host's
@@ -505,6 +575,11 @@ cop_blit_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_t h
     int      fg    = 1;
     int      px    = cp->cop.regs[0x150] & 7;
     int      py    = cp->cop.regs[0x7a] & 7;
+
+    if (o->op == 0x0b) {
+        cop_ternary_px(cp, o, x, y, mono, host_px);
+        return;
+    }
 
     if (mono >= 0)
         fg = mono;
@@ -525,7 +600,7 @@ cop_blit_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_t h
             }
             case 0x9: /* colour 8x8 pattern tile from the source */
             case 0xd:
-                sval = cop_read_px(cp, o->src + ((((y + py) & 7) * 8) + ((x + px) & 7)) * o->bpp, o->bpp);
+                sval = cop_read_px(cp, o->src + ((y + py) & 7) * o->spitch + ((x + px) & 7) * o->bpp, o->bpp);
                 pat  = sval;
                 break;
             default:
@@ -885,6 +960,10 @@ cyberpro_linear_writeb(uint32_t addr, uint8_t val, void *priv)
         cp->log_writes--;
         pclog("CyberPro: linear write %06X = %02X during a host transfer\n", off, val);
     }
+    if (cp->log_lin > 0) {
+        cp->log_lin--;
+        pclog("CyberPro: lin %06X = %02X\n", off, val);
+    }
     svga_write_linear(off, val, &cp->svga);
 }
 
@@ -899,6 +978,10 @@ cyberpro_linear_writew(uint32_t addr, uint16_t val, void *priv)
         cyberpro_linear_writeb(addr + 1, val >> 8, priv);
         return;
     }
+    if (cp->log_lin > 0) {
+        cp->log_lin--;
+        pclog("CyberPro: linw %06X = %04X\n", off, val);
+    }
     svga_writew_linear(off, val, &cp->svga);
 }
 
@@ -912,6 +995,10 @@ cyberpro_linear_writel(uint32_t addr, uint32_t val, void *priv)
         cyberpro_linear_writew(addr, val & 0xffff, priv);
         cyberpro_linear_writew(addr + 2, val >> 16, priv);
         return;
+    }
+    if (cp->log_lin > 0) {
+        cp->log_lin--;
+        pclog("CyberPro: linl %06X = %08X\n", off, val);
     }
     svga_writel_linear(off, val, &cp->svga);
 }
@@ -1540,6 +1627,8 @@ cyberpro_init(const device_t *info)
     cp->log       = !!getenv("BEIGE_CYBERPRO_LOG");
     if (cp->log && (atoi(getenv("BEIGE_CYBERPRO_LOG")) >= 2))
         cp->log_reads = cp->log_writes = 20000;
+    if (cp->log && (atoi(getenv("BEIGE_CYBERPRO_LOG")) >= 3))
+        cp->log_lin = 200000;
     cp->vram_size = device_get_config_int("memory") << 20;
     cp->vram_mask = cp->vram_size - 1;
 
