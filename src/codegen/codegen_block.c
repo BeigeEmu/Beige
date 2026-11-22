@@ -383,6 +383,7 @@ void
 codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
 {
     CODEGEN_LOCK_ASSERT("codegen_link_patch");
+    JSTAT(JSTAT_LINK_PATCH);
     const uint32_t       virt     = cs + cpu_state.pc;
     uintptr_t            xlat     = 0;
     uintptr_t            xlat_val = 0;
@@ -411,6 +412,24 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
 
     /*The exit's own slot, whatever it held*/
     slot = from;
+
+    /*Beige (Phase 1c): most returns that reach here are a link that missed for
+      time or an interrupt, with the slot already holding this very target:
+      every store below would write what is there. Nothing to do then.*/
+    if (slot->entry && (slot->block == block) && (slot->gen == block->link_gen) && (slot->exit_pc == cpu_state.pc)
+        && (slot->exit_cs == cs) && (slot->status == (uint16_t) cpu_cur_status) && (slot->npxc == (uint16_t) (cpu_state.npxc & 0x0f00))
+        && (slot->cr0_bits == (cr0 & 0xc0000000)) && (slot->virt == virt) && (slot->phys_page == (phys & ~0xfff))
+        && (slot->rammask == rammask) && (slot->xlat == xlat) && (slot->xlat_val == xlat_val)
+        && (slot->mem_exec == &_mem_exec[phys >> MEM_GRANULARITY_BITS]) && (slot->hash == &codeblock_hash[HASH(phys)])
+        && (slot->block_nr == (uint32_t) get_block_nr(block))
+        && (slot->top_mask == ((block->flags & CODEBLOCK_STATIC_TOP) ? 7 : 0))
+        && (slot->top == (uint8_t) ((block->flags & CODEBLOCK_STATIC_TOP) ? block->TOP : 0))
+        && (slot->two_page == (uint8_t) !!block->page_mask2) && (slot->page_mask == block->page_mask)
+        && (slot->dirty_mask == block->dirty_mask)
+        && (slot->entry == &block->data[BLOCK_START + CODEGEN_LINK_ENTRY_OFFSET])) {
+        JSTAT(JSTAT_LINK_PATCH_SAME);
+        return;
+    }
 #    ifdef CODEGEN_BACKEND_HAS_LINK_SETS
     if (slot->entry && ((slot->exit_pc != cpu_state.pc) || (slot->exit_cs != cs)))
         link_set_keep(slot);
@@ -666,6 +685,9 @@ codegen_jit_stats_dump(int reset)
                (unsigned long long) s[JSTAT_COMPILE], (unsigned long long) s[JSTAT_SMC_RECOMPILE],
                (unsigned long long) s[JSTAT_SMC_COOLDOWN], (unsigned long long) s[JSTAT_CHECK_FLUSH],
                (unsigned long long) s[JSTAT_ALLOC_FLUSH], (unsigned long long) s[JSTAT_RESET]);
+    always_log("jitstats: link patches %llu, already holding the target %llu (%.1f%%)\n",
+               (unsigned long long) s[JSTAT_LINK_PATCH], (unsigned long long) s[JSTAT_LINK_PATCH_SAME],
+               jstat_pct(s[JSTAT_LINK_PATCH_SAME], s[JSTAT_LINK_PATCH]));
     if (reset)
         memset(codegen_jstat, 0, sizeof(codegen_jstat));
 }
@@ -696,7 +718,13 @@ codegen_init(void)
         codegen_rcx_jit = (atoi(getenv("BEIGE_RCX_JIT")) != 0);
     if (getenv("BEIGE_CMOV_JIT") != NULL)
         codegen_cmov_jit = (atoi(getenv("BEIGE_CMOV_JIT")) != 0);
+    /* Beige (Phase 3b): no segment base added for a flat DS/ES/SS */
+    if (getenv("BEIGE_FLAT_BASE_JIT") != NULL)
+        codegen_flat_base_jit = (atoi(getenv("BEIGE_FLAT_BASE_JIT")) != 0);
 #endif
+    /* Beige (Phase 1e): PREFETCH, FEMMS and the hint NOPs (codegen.c) */
+    if (getenv("BEIGE_HINT_JIT") != NULL)
+        codegen_hint_jit = (atoi(getenv("BEIGE_HINT_JIT")) != 0);
     /* Beige: DIV and IDIV (codegen_ops_misc.c) */
     if (getenv("BEIGE_DIV_JIT") != NULL)
         codegen_div_jit = (atoi(getenv("BEIGE_DIV_JIT")) != 0);
@@ -1057,11 +1085,16 @@ codegen_check_flush(page_t *page, UNUSED(uint64_t mask), UNUSED(uint32_t phys_ad
     int            remove_from_evict_list = 0;
     const int      has_bytes              = (page->mem != page_ff) && (page->byte_dirty_mask != NULL);
     uint64_t       bsnap[64];
-    const uint64_t dirty                  = __atomic_exchange_n(&page->dirty_mask, 0, __ATOMIC_ACQ_REL);
+    /* Beige (Phase 1d): a plain load first, and the locked exchange only for a
+       word with a mark in it. A mark set after the load is left for the next
+       check, as one set after the exchange always was. */
+    const uint64_t dirty = __atomic_load_n(&page->dirty_mask, __ATOMIC_ACQUIRE) ?
+                               __atomic_exchange_n(&page->dirty_mask, 0, __ATOMIC_ACQ_REL) : 0;
 
     if (has_bytes) {
         for (uint8_t c = 0; c < 64; c++)
-            bsnap[c] = __atomic_exchange_n(&page->byte_dirty_mask[c], 0, __ATOMIC_ACQ_REL);
+            bsnap[c] = __atomic_load_n(&page->byte_dirty_mask[c], __ATOMIC_ACQUIRE) ?
+                           __atomic_exchange_n(&page->byte_dirty_mask[c], 0, __ATOMIC_ACQ_REL) : 0;
     }
 
     while (block_nr) {

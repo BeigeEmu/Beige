@@ -951,9 +951,9 @@ ropSTD(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED
 }
 
 uint32_t
-ropPREFETCH(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
+ropPREFETCH(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
-    if ((fetchdat & 0xc0) == 0xc0)
+    if (((fetchdat & 0xc0) == 0xc0) || !codegen_0f_op_valid(opcode, op_32))
         return 0;
 
     codegen_mark_code_present(block, cs + op_pc, 1);
@@ -975,8 +975,10 @@ ropEMMS(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), UNUSE
 }
 
 uint32_t
-ropFEMMS(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(uint32_t fetchdat), UNUSED(uint32_t op_32), uint32_t op_pc)
+ropFEMMS(UNUSED(codeblock_t *block), ir_data_t *ir, uint8_t opcode, UNUSED(uint32_t fetchdat), uint32_t op_32, uint32_t op_pc)
 {
+    if (!codegen_0f_op_valid(opcode, op_32))
+        return 0;
     uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
     uop_CALL_FUNC_RESULT(ir, IREG_temp0, codegen_femms);
     uop_CMP_IMM_JZ(ir, IREG_temp0, 1, codegen_exit_rout);
