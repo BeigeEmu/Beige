@@ -334,6 +334,12 @@ nv4_dma_surf(nv4_t *nv4, int which, uint32_t inst)
         GR(NV4_PGRAPH_BLIMIT + which * 4) = 0x8000000f;
         return;
     }
+    {
+        static const char *const uses[6] = { "2D surface (destination)", "2D surface (source)", "2D surface (colour)",
+                                             "2D surface (zeta)", "2D surface 4", "swizzled surface" };
+
+        nv4_dma_note(nv4, uses[(which >= 0 && which < 6) ? which : 4], inst);
+    }
     w0    = nv4_ramin_read32(nv4, inst << 4);
     limit = nv4_ramin_read32(nv4, (inst << 4) + 4);
     w2    = nv4_ramin_read32(nv4, (inst << 4) + 8);

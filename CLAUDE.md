@@ -1713,6 +1713,24 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
       projection so clip w is in depth-buffer units (w row 65535/far or 16777215/far); passed through, it sets 44Ch
       (1.0 otherwise) to far/65535 or far/16777215. `to_window()` scales 1/w so 1/q runs 0-1 over the buffer and
       the rasterizer's `zfloat` 2 (CPU and lane, `fdiv_cr`) stores 1/q. Test `test_nv10_wbuf` (NV4.Gpu3D).
+    - Method 290h (envytools: "config", unnamed) bit 0 is the provoking vertex for flat shading (2026-11-22): set
+      (21.83's OpenGL ICD, always), OpenGL's -- the last vertex of each triangle, strip or fan step, quad, quad-strip
+      step and line, a polygon's first and a line loop's closing segment's first (`flat_from()`, the `pv` argument
+      of `triangle()`/`point_line()` in nv10_celsius.c, which copies its colours onto the primitive's vertices);
+      clear (Direct3D), the rasterizer's first as before. Seen with `Test-Programs\nv10-config` (nv10cfg: GL flat
+      triangle, strip, quad and polygon of red/green/blue/yellow vertices; before, all four came out red). Bit 20 is
+      texture perspective correction (envytools' D3D5/6 emulation sets config B bit 6 from the TNT's BLEND
+      TEXTUREPERSPECTIVE, and the per-unit perspective divide follows it), but 21.83 sets it from both APIs always
+      (OpenGL's FASTEST perspective hint too), so Beige stays perspective-correct; bits 0 and 20 land in config A
+      bit 25 and config B bit 6 (envytools' hwtest). The pixel centre is the drivers' viewport offset (6E8h:
+      Direct3D's -2047.53, OpenGL's half a pixel the other way), not a bit: GL edges at x.00-x.99 and 1:1 textures
+      shifted by quarter pixels cover exactly what the GL spec says.
+    - DMA adjust, settled as far as this driver shows: vertex fetch no, textures yes (above), 2D surfaces yes
+      (`nv4_dma_surf()`). Palettes, render targets, depth buffers and TFC destinations: 21.83 never puts one behind
+      a non-zero adjust -- palettes stay in VRAM even for P8 textures in system memory, and its OpenGL ICD swaps
+      textures through VRAM (nv10pal2: 160 paletted textures, 40 MB, all through the adjust-0 VRAM object, every
+      quad right) -- so the chip's handling there cannot be seen; Beige adds it, as for textures. debug_cmd-free
+      check: `NV10_DMA_DEBUG=1` logs each distinct (use, DMA object) once with its words and adjust.
     Overlay (`nv4_pvideo.c`, 2026-11-21): the NV10's own PVIDEO at 008000h-008FFFh (`pvideo_nv10[]`, routed in
     `nv4_reg_read32/write32` for the NV10 only; the TNT's at 680000h unchanged), as
     21.83, XFree86 `nv` and nouveau program it: two buffers, each BASE (900h) + OFFSET (920h), FORMAT (958h: pitch

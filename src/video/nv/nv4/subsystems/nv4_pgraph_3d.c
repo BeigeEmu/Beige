@@ -618,6 +618,7 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
         t->size = t->pitch * (uint32_t) (t->rh - 1) + (uint32_t) t->rw * t->bpp;
         t->on   = t->dma != 0;
         nv10_tex_log(nv4, c, n, t);
+        nv4_dma_note(nv4, "texture", t->dma);
         return;
     }
 
@@ -690,6 +691,9 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
         t->wrap_v = 3;
     t->on = t->dma != 0;
     nv10_tex_log(nv4, c, n, t);
+    nv4_dma_note(nv4, "texture", t->dma);
+    if (t->pal)
+        nv4_dma_note(nv4, "palette", t->pal_dma);
 }
 
 static int nv4_3d_find_state(nv4_t *nv4, const nv4_3d_batch_t *b, const nv4_3d_state_t *s);
@@ -752,6 +756,7 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
         s->swz_hl = (fmt >> 24) & 0xf;
     }
     dma = CR(0x194) & 0xffff;
+    nv4_dma_note(nv4, "render target", dma);
     if (!dma || (nv4_dma_translate(nv4, dma, CR(0x210), 1, &base, &tgt) != NV4_DMA_OK) || tgt) {
         b->st_nosurf++;
         return -1;
@@ -760,6 +765,7 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
     s->col_pitch = pitch & 0xffff;
     s->col_lim   = base + (nv4_dma_limit(nv4, dma) - CR(0x210));
     dma          = CR(0x198) & 0xffff;
+    nv4_dma_note(nv4, "depth buffer", dma);
     if (dma && (nv4_dma_translate(nv4, dma, CR(0x214), 1, &base, &tgt) == NV4_DMA_OK) && !tgt) {
         s->z_base  = base;
         s->z_pitch = pitch >> 16;

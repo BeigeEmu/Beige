@@ -776,12 +776,46 @@ vtx_dist(const nv10_cel_t *c, const nv10_cvtx_t *v, int p)
     }
 }
 
+/* Flat shading takes the colours of one vertex. 290h bit 0 clear (what
+   21.83's Direct3D sends) leaves that to the rasterizer, which takes the
+   triangle's first; set (its OpenGL ICD, always) makes it OpenGL's
+   provoking vertex <pv>: the last of each triangle, line, quad or strip
+   step, a polygon's first. Seen with Test-Programs/nv10-config: the ICD
+   sends GL_TRIANGLES, strips, quads and polygons in their own order with
+   bit 0 set; envytools names the bit nowhere (config A bit 25). */
+static int
+flat_from(const nv10_cel_t *c)
+{
+    return (CR(0x290) & 1) && (CR(0x37c) == 0x1d00);
+}
+
 static void
-triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_cvtx_t *b, const nv10_cvtx_t *d)
+flat_colours(nv10_cvtx_t *v, const nv10_cvtx_t *pv)
+{
+    memcpy(v->col0, pv->col0, sizeof(v->col0));
+    memcpy(v->col1, pv->col1, sizeof(v->col1));
+}
+
+static void
+triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_cvtx_t *b, const nv10_cvtx_t *d,
+         const nv10_cvtx_t *pv)
 {
     nv10_cvtx_t   buf[2][16];
+    nv10_cvtx_t   fa, fb, fd;
     int           n = 3, cur = 0;
     nv4_d3d_vtx_t w0, w1, w2;
+
+    if (pv && flat_from(c)) {
+        fa = *a;
+        fb = *b;
+        fd = *d;
+        flat_colours(&fa, pv);
+        flat_colours(&fb, pv);
+        flat_colours(&fd, pv);
+        a = &fa;
+        b = &fb;
+        d = &fd;
+    }
 
     if (a->pass || b->pass || d->pass) {
         if (pass_inside(a) && pass_inside(b) && pass_inside(d)) {
@@ -869,10 +903,20 @@ cel_visible(const nv10_cel_t *c, const nv10_cvtx_t *v)
 }
 
 static void
-point_line(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_cvtx_t *b)
+point_line(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_cvtx_t *b, const nv10_cvtx_t *pv)
 {
     nv4_d3d_vtx_t wa, wb, q[4];
+    nv10_cvtx_t   fa, fb;
     float         hw, ox[4], oy[4];
+
+    if (pv && b && flat_from(c)) {
+        fa = *a;
+        fb = *b;
+        flat_colours(&fa, pv);
+        flat_colours(&fb, pv);
+        a = &fa;
+        b = &fb;
+    }
 
     if (!cel_visible(c, a) || (b && !cel_visible(c, b)))
         return;
@@ -947,44 +991,47 @@ emit_vertex(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_attr_t *attr)
     switch (c->prim) {
         case PRIM_TRIANGLES:
             if ((n % 3) == 2)
-                triangle(nv4, chid, c, &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3], &v);
+                triangle(nv4, chid, c, &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3], &v, &v);
             break;
         case PRIM_TRIANGLE_STRIP:
             if (n >= 2) {
                 if (n & 1)
-                    triangle(nv4, chid, c, &c->hist[(n - 1) & 3], &c->hist[(n - 2) & 3], &v);
+                    triangle(nv4, chid, c, &c->hist[(n - 1) & 3], &c->hist[(n - 2) & 3], &v, &v);
                 else
-                    triangle(nv4, chid, c, &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3], &v);
+                    triangle(nv4, chid, c, &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3], &v, &v);
             }
             break;
         case PRIM_TRIANGLE_FAN:
+            if (n >= 2)
+                triangle(nv4, chid, c, &c->first, &c->hist[(n - 1) & 3], &v, &v);
+            break;
         case PRIM_POLYGON:
             if (n >= 2)
-                triangle(nv4, chid, c, &c->first, &c->hist[(n - 1) & 3], &v);
+                triangle(nv4, chid, c, &c->first, &c->hist[(n - 1) & 3], &v, &c->first);
             break;
         case PRIM_QUADS:
             if ((n & 3) == 3) {
-                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3]);
-                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 1) & 3], &v);
+                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3], &v);
+                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 1) & 3], &v, &v);
             }
             break;
         case PRIM_QUAD_STRIP:
             if ((n >= 3) && (n & 1)) {
-                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 2) & 3], &v);
-                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &v, &c->hist[(n - 1) & 3]);
+                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 2) & 3], &v, &v);
+                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &v, &c->hist[(n - 1) & 3], &v);
             }
             break;
         case PRIM_POINTS:
-            point_line(nv4, chid, c, &v, NULL);
+            point_line(nv4, chid, c, &v, NULL, NULL);
             break;
         case PRIM_LINES:
             if (n & 1)
-                point_line(nv4, chid, c, &c->hist[(n - 1) & 3], &v);
+                point_line(nv4, chid, c, &c->hist[(n - 1) & 3], &v, &v);
             break;
         case PRIM_LINE_STRIP:
         case PRIM_LINE_LOOP:
             if (n >= 1)
-                point_line(nv4, chid, c, &c->hist[(n - 1) & 3], &v);
+                point_line(nv4, chid, c, &c->hist[(n - 1) & 3], &v, &v);
             break;
         default:
             break;
@@ -1163,7 +1210,7 @@ begin_end(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t data)
 {
     /* the end of a line loop: its closing segment */
     if ((c->prim == PRIM_LINE_LOOP) && (c->nv >= 2))
-        point_line(nv4, chid, c, &c->hist[(c->nv - 1) & 3], &c->first);
+        point_line(nv4, chid, c, &c->hist[(c->nv - 1) & 3], &c->first, &c->first);
     c->prim = (data <= PRIM_POLYGON) ? (int) data : PRIM_NONE;
     c->nv   = 0;
     c->nw   = 0;

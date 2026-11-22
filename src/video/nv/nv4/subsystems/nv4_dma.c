@@ -149,6 +149,34 @@ nv4_dma_read(nv4_t *nv4, uint32_t inst, uint32_t offset, uint8_t *buf, uint32_t 
    they draw right only this way (with the adjust, every index lands six
    40-byte vertices and 16 bytes past its vertex). Offsets in the bytes
    before the window fault. */
+/* NV10_DMA_DEBUG=1: each distinct (use, DMA object) once, with its words:
+   word 0 bits 31:20 are the adjust, 17:16 the target, 13 the page table;
+   for finding which engine reads ever go through a non-zero adjust */
+void
+nv4_dma_note(nv4_t *nv4, const char *use, uint32_t inst)
+{
+    static int         on = -1;
+    static const char *seen_use[64];
+    static uint32_t    seen_inst[64];
+    static int         nseen;
+
+    if (on < 0)
+        on = getenv("NV10_DMA_DEBUG") ? 1 : 0;
+    if (!on || !inst)
+        return;
+    for (int i = 0; i < nseen; i++)
+        if ((seen_use[i] == use) && (seen_inst[i] == inst))
+            return;
+    if (nseen < 64) {
+        seen_use[nseen]  = use;
+        seen_inst[nseen] = inst;
+        nseen++;
+    }
+    pclog("nv4 dma: %s through %04x: %08x %08x %08x (adjust %03x)\n", use, inst, nv4_ramin_read32(nv4, inst << 4),
+          nv4_ramin_read32(nv4, (inst << 4) + 4), nv4_ramin_read32(nv4, (inst << 4) + 8),
+          nv4_ramin_read32(nv4, inst << 4) >> 20);
+}
+
 int
 nv4_dma_read_page(nv4_t *nv4, uint32_t inst, uint32_t offset, uint8_t *buf, uint32_t len)
 {

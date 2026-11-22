@@ -907,6 +907,7 @@ extern int      nv4_dma_read32(nv4_t *nv4, uint32_t inst, uint32_t offset, uint3
 extern int      nv4_dma_write32(nv4_t *nv4, uint32_t inst, uint32_t offset, uint32_t val);
 extern int      nv4_dma_read(nv4_t *nv4, uint32_t inst, uint32_t offset, uint8_t *buf, uint32_t len);
 extern int      nv4_dma_read_page(nv4_t *nv4, uint32_t inst, uint32_t offset, uint8_t *buf, uint32_t len);
+extern void     nv4_dma_note(nv4_t *nv4, const char *use, uint32_t inst);
 extern int      nv4_dma_write(nv4_t *nv4, uint32_t inst, uint32_t offset, const uint8_t *buf, uint32_t len);
 extern uint32_t nv4_dma_class(nv4_t *nv4, uint32_t inst);
 extern uint32_t nv4_dma_limit(nv4_t *nv4, uint32_t inst);
