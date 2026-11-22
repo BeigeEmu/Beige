@@ -1330,6 +1330,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   room for one more instruction and an unrolled loop: before, only the instruction count kept the IR from the fatal
   "Exceeded uOP max". Profiling: `BEIGE_PROFILE` attributes generated-code samples to guest blocks and names the
   shared routines; `tools/jit-block-report.py` reports them (capstone).
+  Cheaper link hop (2026-11-22, `F:\Claude\Beige\Reports\Dynarec cheaper link hop 2026-11-22.md`; x86-64 routine): a
+  key the slot's set holds is taken where it is -- RBX points at the set's entry, RAX stays the exit's slot, only the
+  set's order byte is written -- instead of the two 104-byte records trading places; a miss from there returns with
+  the slot and `codegen_link_patch()`'s `link_set_keep()` makes the trade in C. With processors at the same time the
+  set lookup is no longer a miss. `BEIGE_LINK_SET_TRADE=1` trades as before. Also: the event flags read as quadword
+  pairs (upstream ea0524179; `cpu_halted` deliberately not read, or every idle HLT would return to C), TOP and
+  two_page in one compare, two redundant TESTs gone from the time checks, and `codeblock_t`'s `used`/`runs_left`
+  moved beside `link_gen` (asserted) so a hop touches one line of its target. Upstream's f0ea2dd02 (`cpu_events.irq`)
+  and 8a1b98ea6 are not taken: Beige's per-processor `cpu_events` has no irq flag.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
