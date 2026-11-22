@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
 #include <beige/beige.h>
@@ -102,6 +103,16 @@ typedef struct mem_tlb_t {
     uintptr_t *read;       /* readlookup2: 2 << 20 entries, set 1 from 1048576 */
     uintptr_t *write;      /* writelookup2 */
     page_t   **page;       /* page_lookup */
+    /* Upstream PR 8996 (entries held out of the tables while in ring 3,
+       mem_held_*()), per processor here: per page (read: per set), the
+       slot + 1 of the entry held (2 << 20 and 1 << 20 entries), then per
+       slot whether it holds one and what it holds. */
+    uint16_t  *rl_held;    /* readlookup_held */
+    uint16_t  *wl_held;    /* writelookup_held */
+    /* Upstream PR 8996 (code fetches through the read table), per
+       processor here: whether a code fetch may take the read entry of each
+       page (1 << 20 entries, set 0 only). */
+    uint8_t   *rl_fetch;   /* readlookup_fetch */
     int        rl[512];    /* readlookup: the read ring, 256 a set */
     int        rl_next[2]; /* readlnext */
     int        rl_used[2]; /* readl_used: slots filled since the last flush */
@@ -122,6 +133,19 @@ typedef struct mem_tlb_t {
     int        wl_ring0_num;
     uint32_t   walk_page;
     uint32_t   walk_flags;
+    uint32_t   walk_prev_page;  /* mmu_walk_prev_page: the walk before the last */
+    uint32_t   walk_prev_flags; /* mmu_walk_prev_flags */
+    uint64_t   walk_frame;      /* mmu_walk_frame: the bus page of the last walk */
+    uint64_t   walk_prev_frame; /* mmu_walk_prev_frame */
+    uint8_t    rl_held_slot[512];
+    uint8_t    wl_held_slot[256];
+    uintptr_t  rl_held_ptr[512];
+    uintptr_t  wl_held_ptr[256];
+    page_t    *wl_held_page[256];
+    uint16_t   held_list[64]; /* mem_held_list: the held slots (write slots from 512) */
+    int        held_list_num; /* mem_held_list_num */
+    int        held_mode;     /* mem_held_mode */
+    uintptr_t  held_hit;      /* mem_held_hit */
 } mem_tlb_t;
 
 #ifdef CPU_FX
@@ -132,11 +156,19 @@ extern int       cachesize;
 static uintptr_t mem_tlb0_read[2097152];
 static uintptr_t mem_tlb0_write[1048576];
 static page_t   *mem_tlb0_page[1048576];
+static uint16_t  mem_tlb0_rl_held[2097152];
+static uint16_t  mem_tlb0_wl_held[1048576];
+static uint8_t   mem_tlb0_rl_fetch[1048576];
 
-mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_page } };
+mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_page, mem_tlb0_rl_held, mem_tlb0_wl_held, mem_tlb0_rl_fetch } };
 #endif
 /* The running processor's: its number is in cpu_state (phase 4). */
 #define mem_tlb (&mem_tlbs[cpu_state.pc_index])
+
+/* Beige: a thread that runs a processor (the emulation thread, or an AP's
+   turn on its own thread), where the processor's own state is cpu_state;
+   upstream's is_cpu_thread. */
+#define mem_on_cpu_thread() (is_cpu_thread || cpu_lock_in_turn)
 
 #define readlookup  (mem_tlb->rl)
 #define readlnext   (mem_tlb->rl_next)
@@ -152,6 +184,22 @@ mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_p
 #define writelookup_ring0_num (mem_tlb->wl_ring0_num)
 #define mmu_walk_page         (mem_tlb->walk_page)
 #define mmu_walk_flags        (mem_tlb->walk_flags)
+#define mmu_walk_prev_page    (mem_tlb->walk_prev_page)
+#define mmu_walk_prev_flags   (mem_tlb->walk_prev_flags)
+#define mmu_walk_frame        (mem_tlb->walk_frame)
+#define mmu_walk_prev_frame   (mem_tlb->walk_prev_frame)
+#define readlookup_fetch      (mem_tlb->rl_fetch)
+#define readlookup_held       (mem_tlb->rl_held)
+#define writelookup_held      (mem_tlb->wl_held)
+#define readlookup_held_slot  (mem_tlb->rl_held_slot)
+#define writelookup_held_slot (mem_tlb->wl_held_slot)
+#define readlookup_held_ptr   (mem_tlb->rl_held_ptr)
+#define writelookup_held_ptr  (mem_tlb->wl_held_ptr)
+#define writelookup_held_page (mem_tlb->wl_held_page)
+#define mem_held_list         (mem_tlb->held_list)
+#define mem_held_list_num     (mem_tlb->held_list_num)
+#define mem_held_mode         (mem_tlb->held_mode)
+#define mem_held_hit          (mem_tlb->held_hit)
 
 #ifndef CPU_FX
 
@@ -281,6 +329,16 @@ mem_tlb_reset(mem_tlb_t *t)
     t->stale   = 0;
     t->rl_ring0_num = t->wl_ring0_num = 0;
     t->walk_page    = 0xffffffff;
+    /* No entry held: a page's held slot counts only while the slot is
+       marked (readlookup_held_at()), so the per-page tables need no
+       clearing. The processor's mem_held_num may stay up until it next
+       leaves ring 3, which costs only the test. */
+    t->walk_prev_page = 0xffffffff;
+    t->walk_frame = t->walk_prev_frame = 0xffffffffffffffffULL;
+    memset(t->rl_fetch, 0x00, 1 << 20);
+    memset(t->rl_held_slot, 0x00, sizeof(t->rl_held_slot));
+    memset(t->wl_held_slot, 0x00, sizeof(t->wl_held_slot));
+    t->held_list_num = 0;
 }
 
 /* Beige: the running processor's tables in cpu_state, where the C code's
@@ -291,6 +349,12 @@ mem_tlb_point(void)
     cpu_state._readlookup2  = mem_tlb->read;
     cpu_state._writelookup2 = mem_tlb->write;
     cpu_state._page_lookup  = mem_tlb->page;
+    /* No string instruction's lookup entry (386_common.h) survives a change
+       of tables; this also gives a processor's state its first values, which
+       are not 0 (a valid entry). */
+    mmut_hit_r  = (uintptr_t) LOOKUP_INV;
+    mmut_hit_r2 = (uintptr_t) LOOKUP_INV;
+    mmut_hit_w  = (uintptr_t) LOOKUP_INV;
 }
 
 void
@@ -338,6 +402,320 @@ mem_xlat_bump(void)
     }
 }
 
+#endif /* CPU_FX */
+
+/* Beige: from here to mem_held_promote() in both copies of the CPU core
+   (cpu_fx.c): the accesses and the walks use them. */
+
+/* The bus pages those two walks translated to: mmu_walk_frame and
+   mmu_walk_prev_frame, the processor's own (mem_tlb_t). */
+
+/* An access that reaches memory without a walk that records (the 386 loop's
+   walks, the walk that raises nothing, physical accesses) leaves no frame,
+   so an entry its read handler makes proves nothing from an older walk. */
+void
+mmu_walk_forget(void)
+{
+    mmu_walk_frame      = 0xffffffffffffffffULL;
+    mmu_walk_prev_frame = 0xffffffffffffffffULL;
+}
+
+static __inline uint64_t
+mmu_walk_frame_of(uint32_t virt)
+{
+    if (mmu_walk_page == (virt >> 12))
+        return mmu_walk_frame;
+    if (mmu_walk_prev_page == (virt >> 12))
+        return mmu_walk_prev_frame;
+    return 0xffffffffffffffffULL;
+}
+
+/* Whether the page's own walk, when it is one of the last two, found it
+   without the bits in need. */
+static __inline int
+mmu_walk_denies(uint32_t virt, uint32_t need)
+{
+    if (!(cr0 & 0x80000000))
+        return 0;
+    if (mmu_walk_page == (virt >> 12))
+        return (mmu_walk_flags & need) != need;
+    if (mmu_walk_prev_page == (virt >> 12))
+        return (mmu_walk_prev_flags & need) != need;
+    return 0;
+}
+
+#define MMU_WALK_WP_EXEMPT 8
+
+/* MMU_WALK_WP_EXEMPT for a walk of a write that passes with R/W clear
+   while CR0.WP is set, which only an exempt cpl_override kind gets past. */
+static __inline uint32_t
+mmu_walk_wp_exempt(int rw, uint64_t flags)
+{
+    return (rw && (cpl_override & cpl_override_wp_exempt) && !(flags & 2) && (cr0 & WP_FLAG)) ? MMU_WALK_WP_EXEMPT : 0;
+}
+
+/* Whether the page's own walk, when it is one of the last two, let the
+   write that is now being made through only because of its kind. */
+static __inline int
+mmu_walk_wp_exempted(uint32_t virt)
+{
+    if (!(cpl_override & cpl_override_wp_exempt))
+        return 0;
+    if (mmu_walk_page == (virt >> 12))
+        return !!(mmu_walk_flags & MMU_WALK_WP_EXEMPT);
+    if (mmu_walk_prev_page == (virt >> 12))
+        return !!(mmu_walk_prev_flags & MMU_WALK_WP_EXEMPT);
+    return 0;
+}
+
+static __inline void
+mem_held_listed(int slot)
+{
+    if (mem_held_list_num < 64)
+        mem_held_list[mem_held_list_num] = slot;
+    if (mem_held_list_num <= 64)
+        mem_held_list_num++;
+}
+
+/* The slot of the entry held for a read index or a write page, or -1. */
+static __inline int
+readlookup_held_at(uint32_t index)
+{
+    int slot = (int) readlookup_held[index] - 1;
+
+    if ((slot < 0) || !readlookup_held_slot[slot] || (readlookup[slot] != (int) (index & 0xfffff)) ||
+        ((uint32_t) (slot >> 8) != (index >> 20)))
+        return -1;
+    return slot;
+}
+
+static __inline int
+writelookup_held_at(uint32_t page)
+{
+    int slot = (int) writelookup_held[page] - 1;
+
+    if ((slot < 0) || !writelookup_held_slot[slot] || (writelookup[slot] != (int) page))
+        return -1;
+    return slot;
+}
+
+static void mem_held_promote_read(int slot);
+static void mem_held_promote_write(int slot);
+
+/* Taken by the move of a held entry into the tables and by a flush while
+   it clears the slots. A flush may come from a device thread
+   (mem_mapping_recalc()): it has either cleared the slot before the move
+   looks at it, and nothing goes in, or it finds the entry in the table. */
+#ifdef CPU_FX
+extern atomic_flag mem_held_lock;
+#else
+atomic_flag mem_held_lock = ATOMIC_FLAG_INIT; /* Beige: one for every processor's TLB */
+#endif
+
+static __inline void
+mem_held_lock_take(void)
+{
+    while (atomic_flag_test_and_set_explicit(&mem_held_lock, memory_order_acquire))
+        ;
+}
+
+static __inline void
+mem_held_lock_drop(void)
+{
+    atomic_flag_clear_explicit(&mem_held_lock, memory_order_release);
+}
+
+/* How the caller would have used the entry before calling, had it been in
+   the table. The memory macros and the recompiler's ordinary routines
+   (MEM_HELD_MACRO) use it for an aligned access and call for the rest.
+   MEM_HELD_CALLED: the call is made whatever the tables hold (a segment
+   base of FFFFFFFFh, an access with no test before it). The operand
+   pointer rule (fetch_ea's eal_r and eal_w, the recompiler's routines of
+   that name) uses it up to page offset FFCh, aligned or not, and past that
+   the macro's rule applies (MEM_HELD_PTR_MACRO, geteab(), seteab() and
+   their like). */
+enum {
+    MEM_HELD_MACRO = 0,
+    MEM_HELD_CALLED,
+    MEM_HELD_PTR_MACRO
+};
+/* Beige: mem_held_mode is the processor's own (mem_tlb_t). */
+
+static __inline int
+mem_held_before_call(uint32_t addr, uint32_t mask)
+{
+    switch (mem_held_mode) {
+        case MEM_HELD_MACRO:
+            return !(addr & mask);
+        case MEM_HELD_CALLED:
+            return 0;
+        default:
+            return ((addr & 0xfff) <= 0xffc) || !(addr & mask);
+    }
+}
+
+/* What the last test for a held entry found: mem_held_hit, the
+   processor's own (mem_tlb_t). */
+
+/* What readlookup2 / writelookup2 would hold for addr, from the entry held:
+   for an access the entry is held for, and for a ring 3 access when the
+   page tables as they are now let ring 3 make it. That one is the table's
+   hit like any other, and the entry goes into the table: it is looked at
+   with the walk that writes nothing and raises nothing, and only that
+   walk's refusal keeps it held: a frame above 4 GB is an answer. */
+static __inline uintptr_t
+mem_held_r(uint32_t addr)
+{
+    uintptr_t ptr;
+    int       slot;
+
+    /* Beige: a host-atomic instruction reaches memory through
+       mem_atomic_access() alone (mem_atomic_begin()). */
+    if ((CPL != 3) || cpu_state.pc_atomic_rmw)
+        return (uintptr_t) LOOKUP_INV;
+    slot = readlookup_held_at((is_compare ? 1048576 : 0) | (addr >> 12));
+    if (slot < 0)
+        return (uintptr_t) LOOKUP_INV;
+    ptr = readlookup_held_ptr[slot];
+    if (!cpl_override) {
+        if (mmutranslate_noabrt(addr, 0) == 0xffffffffffffffffULL)
+            return (uintptr_t) LOOKUP_INV;
+        mem_held_promote_read(slot);
+    }
+    return ptr;
+}
+
+static __inline uintptr_t
+mem_held_w(uint32_t addr)
+{
+    uintptr_t ptr;
+    int       slot;
+
+    /* Beige: a host-atomic instruction reaches memory through
+       mem_atomic_access() alone (mem_atomic_begin()). */
+    if ((CPL != 3) || cpu_state.pc_atomic_rmw)
+        return (uintptr_t) LOOKUP_INV;
+    slot = writelookup_held_at(addr >> 12);
+    if (slot < 0)
+        return (uintptr_t) LOOKUP_INV;
+    ptr = writelookup_held_ptr[slot];
+    if (!cpl_override) {
+        if (mmutranslate_noabrt(addr, 1) == 0xffffffffffffffffULL)
+            return (uintptr_t) LOOKUP_INV;
+        mem_held_promote_write(slot);
+    }
+    return ptr;
+}
+
+uintptr_t
+mem_held_read(uint32_t addr)
+{
+    return mem_held_r(addr);
+}
+
+page_t *
+mem_held_write_page(uint32_t page)
+{
+    page_t *pl;
+    int     slot;
+
+    if ((CPL != 3) || cpu_state.pc_atomic_rmw)
+        return NULL;
+    slot = writelookup_held_at(page);
+    if (slot < 0)
+        return NULL;
+    pl = writelookup_held_page[slot];
+    if (pl && !cpl_override) {
+        if (mmutranslate_noabrt(page << 12, 1) == 0xffffffffffffffffULL)
+            return NULL;
+        mem_held_promote_write(slot);
+    }
+    return pl;
+}
+
+/* The entry a slot holds, if it still does, into the tables; with
+   mem_held_lock taken, so the slot's page is read once and stays. */
+static void
+mem_held_promote_read_locked(int slot)
+{
+    uint32_t index;
+
+    if (!readlookup_held_slot[slot])
+        return;
+    readlookup_held_slot[slot] = 0;
+    if (readlookup[slot] == (int) 0xffffffff)
+        return;
+    index = ((slot & 256) ? 1048576 : 0) | (uint32_t) readlookup[slot];
+    if (readlookup_held[index] == (slot + 1)) {
+        mem_tlb->read[index]   = readlookup_held_ptr[slot]; /* Beige: the own table, also within a host-atomic instruction */
+        readlookup_held[index] = 0;
+    }
+}
+
+static void
+mem_held_promote_write_locked(int slot)
+{
+    uint32_t page;
+
+    if (!writelookup_held_slot[slot])
+        return;
+    writelookup_held_slot[slot] = 0;
+    if (writelookup[slot] == (int) 0xffffffff)
+        return;
+    page = (uint32_t) writelookup[slot];
+    if (writelookup_held[page] == (slot + 1)) {
+        if (writelookup_held_page[slot])
+            mem_tlb->page[page] = writelookup_held_page[slot];
+        if (writelookup_held_ptr[slot] != (uintptr_t) LOOKUP_INV)
+            mem_tlb->write[page] = writelookup_held_ptr[slot];
+        writelookup_held[page] = 0;
+    }
+}
+
+static void
+mem_held_promote_read(int slot)
+{
+    mem_held_lock_take();
+    mem_held_promote_read_locked(slot);
+    mem_held_lock_drop();
+}
+
+static void
+mem_held_promote_write(int slot)
+{
+    mem_held_lock_take();
+    mem_held_promote_write_locked(slot);
+    mem_held_lock_drop();
+}
+
+/* The CPU has left ring 3: every entry held goes into the tables, which
+   are from here on what they would be had nothing been held. No walk and
+   no charge: the slots were taken and charged when the entries were added. */
+void
+mem_held_promote(void)
+{
+    mem_held_lock_take();
+    if (mem_held_list_num > 64) {
+        for (int c = 0; c < 512; c++)
+            mem_held_promote_read_locked(c);
+        for (int c = 0; c < 256; c++)
+            mem_held_promote_write_locked(c);
+    } else {
+        for (int c = 0; c < mem_held_list_num; c++) {
+            if (mem_held_list[c] >= 512)
+                mem_held_promote_write_locked(mem_held_list[c] - 512);
+            else
+                mem_held_promote_read_locked(mem_held_list[c]);
+        }
+    }
+    mem_held_lock_drop();
+    mem_held_list_num = 0;
+    mem_held_num      = 0;
+}
+
+#ifndef CPU_FX
+
+
 static void
 clear_read_lookup(void)
 {
@@ -345,26 +723,37 @@ clear_read_lookup(void)
     /* The page tables may have changed (CR3 load, INVLPG), so the last walk
        no longer describes them. */
     mmu_walk_page        = 0xffffffff;
+    mmu_walk_prev_page   = 0xffffffff;
     readlookup_ring0_num = 0;
+    if (mem_on_cpu_thread()) {
+        mmut_hit_r  = (uintptr_t) LOOKUP_INV;
+        mmut_hit_r2 = (uintptr_t) LOOKUP_INV;
+    }
 
+    mem_held_lock_take();
     for (int set = 0; set < 2; set++) {
         for (int c = set << 8; c < ((set << 8) + readl_used[set]); c++) {
             if (readlookup[c] != (int) 0xffffffff) {
                 readlookup2[readlookup[c]]           = LOOKUP_INV;
                 readlookup2[readlookup[c] | 1048576] = LOOKUP_INV;
+                readlookup_fetch[readlookup[c]]      = 0;
                 readlookup[c]                        = 0xffffffff;
             }
         }
         readl_used[set] = 0;
         readlnext[set]  = 0;
     }
+    mem_held_lock_drop();
 }
 
 static void
 clear_write_lookup(void)
 {
     writelookup_ring0_num = 0;
+    if (mem_on_cpu_thread())
+        mmut_hit_w = (uintptr_t) LOOKUP_INV;
 
+    mem_held_lock_take();
     for (int c = 0; c < writel_used; c++) {
         if (writelookup[c] != (int) 0xffffffff) {
             page_lookup[writelookup[c]]  = NULL;
@@ -374,6 +763,7 @@ clear_write_lookup(void)
     }
     writel_used = 0;
     writelnext  = 0;
+    mem_held_lock_drop();
 }
 
 static void
@@ -415,7 +805,10 @@ mem_tlb_select(int n)
         t->read  = (uintptr_t *) malloc((2 << 20) * sizeof(uintptr_t));
         t->write = (uintptr_t *) malloc((1 << 20) * sizeof(uintptr_t));
         t->page  = (page_t **) malloc((1 << 20) * sizeof(page_t *));
-        if ((t->read == NULL) || (t->write == NULL) || (t->page == NULL))
+        t->rl_held = (uint16_t *) calloc(2 << 20, sizeof(uint16_t));
+        t->wl_held = (uint16_t *) calloc(1 << 20, sizeof(uint16_t));
+        t->rl_fetch = (uint8_t *) calloc(1 << 20, sizeof(uint8_t));
+        if ((t->read == NULL) || (t->write == NULL) || (t->page == NULL) || (t->rl_held == NULL) || (t->wl_held == NULL) || (t->rl_fetch == NULL))
             fatal("mem_tlb_select: no memory for processor %i's TLB\n", n);
         mem_tlb_reset(t);
         t->gen = mem_tlb_gen;
@@ -520,6 +913,7 @@ drop_ring0_read_entry(int c)
 {
     if ((readlookup[c] != (int) 0xffffffff) && !readlookup_ring3[c]) {
         readlookup2[readlookup[c]]           = LOOKUP_INV;
+        readlookup_fetch[readlookup[c]]      = 0;
         readlookup2[readlookup[c] | 1048576] = LOOKUP_INV;
         readlookup[c]                        = 0xffffffff;
     }
@@ -559,6 +953,9 @@ drop_ring0_write_entry(int c)
 void
 flushmmucache_ring3(void)
 {
+    mmut_hit_r  = (uintptr_t) LOOKUP_INV;
+    mmut_hit_r2 = (uintptr_t) LOOKUP_INV;
+    mmut_hit_w  = (uintptr_t) LOOKUP_INV;
     static int keep = -1;
 
     if (keep < 0)
@@ -601,17 +998,39 @@ mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
 
     /* Beige: another processor's saved TLB may map the page too. */
     mem_tlb_others_stale();
+    mmut_hit_w = (uintptr_t) LOOKUP_INV;
+
     for (uint16_t c = 0; c < 256; c++) {
         if (writelookup[c] != (int) 0xffffffff) {
             /* Match every virtual alias of the physical page, not only the
                one being compiled, as each holds its own RAM offset. */
-            uintptr_t virt_page = (uintptr_t) (uint32_t) writelookup[c] << 12;
-            uintptr_t target    = (uintptr_t) &ram[(uintptr_t) (addr & ~0xfff) - virt_page];
-            if ((writelookup2[writelookup[c]] == target) || ((mem != NULL) && (writelookup2[writelookup[c]] == ((uintptr_t) mem - virt_page))) ||
-                (page_lookup[writelookup[c]] == page_target)) {
-                writelookup2[writelookup[c]] = LOOKUP_INV;
-                page_lookup[writelookup[c]]  = NULL;
-                writelookup[c]               = 0xffffffff;
+            uintptr_t     virt_page = (uintptr_t) (uint32_t) writelookup[c] << 12;
+            uintptr_t     target    = (uintptr_t) &ram[(uintptr_t) (addr & ~0xfff) - virt_page];
+            uintptr_t     w2        = writelookup2[writelookup[c]];
+            const page_t *pl        = page_lookup[writelookup[c]];
+            int           held      = mem_held_num ? writelookup_held_at(writelookup[c]) : -1;
+
+            /* An entry held counts as what it would have put in the tables. */
+            if (held >= 0) {
+                if (pl == NULL)
+                    pl = writelookup_held_page[held];
+                if (w2 == (uintptr_t) LOOKUP_INV)
+                    w2 = writelookup_held_ptr[held];
+            }
+            /* The translation stays where it is, as the processor's TLB
+               keeps it: dropping it would make the next write walk the
+               page tables again. Writes through it take the page's
+               tracked path instead, the form an entry made for a page
+               holding code has. */
+            if ((w2 == target) || ((mem != NULL) && (w2 == ((uintptr_t) mem - virt_page))) || (pl == page_target)) {
+                if ((writelookup2[writelookup[c]] != (uintptr_t) LOOKUP_INV) || (page_lookup[writelookup[c]] != NULL)) {
+                    writelookup2[writelookup[c]] = LOOKUP_INV;
+                    page_lookup[writelookup[c]]  = (page_t *) page_target;
+                }
+                if (held >= 0) {
+                    writelookup_held_page[held] = (page_t *) page_target;
+                    writelookup_held_ptr[held]  = LOOKUP_INV;
+                }
             }
         }
     }
@@ -771,7 +1190,7 @@ mmutranslatereal_normal(uint32_t addr, int rw)
 
     if ((temp & 0x80) && (cr4 & CR4_PSE)) {
         /*4MB page*/
-        if (((CPL == 3) && !(temp & 4) && !cpl_override) || (rw && !cpl_override && !(temp & 2) && (((CPL == 3) && !cpl_override) || ((is486 || isibm486) && (cr0 & WP_FLAG))))) {
+        if (((CPL == 3) && !(temp & 4) && !cpl_override) || (rw && !(cpl_override & cpl_override_wp_exempt) && !(temp & 2) && (((CPL == 3) && !cpl_override) || ((is486 || isibm486) && (cr0 & WP_FLAG))))) {
             cr2 = addr;
             temp &= 1;
             if (CPL == 3)
@@ -786,19 +1205,23 @@ mmutranslatereal_normal(uint32_t addr, int rw)
 
         if (!mmu_set_bits32(&rammap(addr2), temp, rw ? 0x60 : 0x20))
             return MMU_WALK_AGAIN;
+        mmu_walk_prev_page  = mmu_walk_page;
+        mmu_walk_prev_flags = mmu_walk_flags;
+        mmu_walk_prev_frame = mmu_walk_frame;
         mmu_walk_page  = addr >> 12;
-        mmu_walk_flags = temp & 6;
+        mmu_walk_flags = (temp & 6) | mmu_walk_wp_exempt(rw, temp);
 
         uint64_t page = temp & ~0x3fffff;
         if (cpu_features & CPU_FEATURE_PSE36)
             page |= (uint64_t) (temp & 0x1e000) << 19;
+        mmu_walk_frame = page + (addr & 0x3ff000);
         return page + (addr & 0x3fffff);
     }
 
     const uint32_t addr_pte = (temp & ~0xfff) + ((addr >> 10) & 0xffc);
     temp  = rammap(addr_pte);
     temp3 = temp & temp2;
-    if (!(temp & 1) || ((CPL == 3) && !(temp3 & 4) && !cpl_override) || (rw && !cpl_override && !(temp3 & 2) && (((CPL == 3) && !cpl_override) || ((is486 || isibm486) && (cr0 & WP_FLAG))))) {
+    if (!(temp & 1) || ((CPL == 3) && !(temp3 & 4) && !cpl_override) || (rw && !(cpl_override & cpl_override_wp_exempt) && !(temp3 & 2) && (((CPL == 3) && !cpl_override) || ((is486 || isibm486) && (cr0 & WP_FLAG))))) {
         cr2 = addr;
         temp &= 1;
         if (CPL == 3)
@@ -812,8 +1235,12 @@ mmutranslatereal_normal(uint32_t addr, int rw)
 
     if (!mmu_set_bits32(&rammap(addr2), temp2, 0x20) || !mmu_set_bits32(&rammap(addr_pte), temp, rw ? 0x60 : 0x20))
         return MMU_WALK_AGAIN;
+    mmu_walk_prev_page  = mmu_walk_page;
+    mmu_walk_prev_flags = mmu_walk_flags;
+    mmu_walk_prev_frame = mmu_walk_frame;
     mmu_walk_page  = addr >> 12;
-    mmu_walk_flags = temp3 & 6;
+    mmu_walk_flags = (temp3 & 6) | mmu_walk_wp_exempt(rw, temp3);
+    mmu_walk_frame = temp & ~0xfff;
 
     return (uint64_t) ((temp & ~0xfff) + (addr & 0xfff));
 }
@@ -863,7 +1290,7 @@ mmutranslatereal_pae(uint32_t addr, int rw)
 
     if (temp & 0x80) {
         /*2MB page*/
-        if (((CPL == 3) && !(temp & 4) && !cpl_override) || (rw && !cpl_override && !(temp & 2) && (((CPL == 3) && !cpl_override) || (cr0 & WP_FLAG)))) {
+        if (((CPL == 3) && !(temp & 4) && !cpl_override) || (rw && !(cpl_override & cpl_override_wp_exempt) && !(temp & 2) && (((CPL == 3) && !cpl_override) || (cr0 & WP_FLAG)))) {
             cr2 = addr;
             temp &= 1;
             if (CPL == 3)
@@ -877,8 +1304,12 @@ mmutranslatereal_pae(uint32_t addr, int rw)
         }
         if (!mmu_set_bits64(&rammap64(addr3), raw3, rw ? 0x60 : 0x20))
             return MMU_WALK_AGAIN;
+        mmu_walk_prev_page  = mmu_walk_page;
+        mmu_walk_prev_flags = mmu_walk_flags;
+        mmu_walk_prev_frame = mmu_walk_frame;
         mmu_walk_page  = addr >> 12;
-        mmu_walk_flags = (uint32_t) (temp & 6);
+        mmu_walk_flags = (uint32_t) (temp & 6) | mmu_walk_wp_exempt(rw, temp);
+        mmu_walk_frame = ((temp & ~0x1fffffULL) + (addr & 0x1ff000ULL)) & 0x000000ffffffffffULL;
 
         return ((temp & ~0x1fffffULL) + (addr & 0x1fffffULL)) & 0x000000ffffffffffULL;
     }
@@ -887,7 +1318,7 @@ mmutranslatereal_pae(uint32_t addr, int rw)
     const uint64_t raw4 = rammap64(addr4);
     temp  = raw4 & 0x000000ffffffffffULL;
     temp3 = temp & temp4;
-    if (!(temp & 1) || ((CPL == 3) && !(temp3 & 4) && !cpl_override) || (rw && !cpl_override && !(temp3 & 2) && (((CPL == 3) && !cpl_override) || (cr0 & WP_FLAG)))) {
+    if (!(temp & 1) || ((CPL == 3) && !(temp3 & 4) && !cpl_override) || (rw && !(cpl_override & cpl_override_wp_exempt) && !(temp3 & 2) && (((CPL == 3) && !cpl_override) || (cr0 & WP_FLAG)))) {
         cr2 = addr;
         temp &= 1;
         if (CPL == 3)
@@ -901,8 +1332,12 @@ mmutranslatereal_pae(uint32_t addr, int rw)
 
     if (!mmu_set_bits64(&rammap64(addr3), raw3, 0x20) || !mmu_set_bits64(&rammap64(addr4), raw4, rw ? 0x60 : 0x20))
         return MMU_WALK_AGAIN;
+    mmu_walk_prev_page  = mmu_walk_page;
+    mmu_walk_prev_flags = mmu_walk_flags;
+    mmu_walk_prev_frame = mmu_walk_frame;
     mmu_walk_page  = addr >> 12;
-    mmu_walk_flags = (uint32_t) (temp3 & 6);
+    mmu_walk_flags = (uint32_t) (temp3 & 6) | mmu_walk_wp_exempt(rw, temp3);
+    mmu_walk_frame = temp & ~0xfffULL;
 
     return ((temp & ~0xfffULL) + ((uint64_t) (addr & 0xfff))) & 0x000000ffffffffffULL;
 }
@@ -1018,6 +1453,8 @@ mmutranslate_noabrt_pae(uint32_t addr, int rw)
 uint64_t
 mmutranslate_noabrt(uint32_t addr, int rw)
 {
+    mmu_walk_forget();
+
     /* Fast path to return invalid without any call if an exception has occurred beforehand. */
     if (cpu_state.abrt)
         return 0xffffffffffffffffULL;
@@ -1055,6 +1492,8 @@ addreadlookup(uint32_t virt, uint32_t phys)
     uint32_t index        = large_offset | (virt >> 12);
     int *    rln          = &(readlnext[is_compare]);
     int      cur_rln      = *rln | (int) small_offset;
+    int      held         = -1;
+    uintptr_t ptr;
 
     /* Nothing goes in while a debug register breakpoint is armed, so that
        every access is checked (cpu_dr7_update()). */
@@ -1067,10 +1506,45 @@ addreadlookup(uint32_t virt, uint32_t phys)
     if (readlookup2[index] != (uintptr_t) LOOKUP_INV)
         return;
 
-    if (readlookup[cur_rln] != (int) 0xffffffff)
-        readlookup2[large_offset | readlookup[cur_rln]] = LOOKUP_INV;
+    /* Held: the page is in already. An access that is not one of those the
+       entry is held for has passed its own walk and lets it into the table. */
+    if (mem_held_num)
+        held = readlookup_held_at(index);
+    if (held >= 0) {
+        if (!cpl_override || (CPL != 3))
+            mem_held_promote_read(held);
+        return;
+    }
 
-    readlookup2[index] = (uintptr_t) &ram[(uintptr_t) (phys & ~0xFFF) - (uintptr_t) (virt & ~0xfff)];
+    if (readlookup[cur_rln] != (int) 0xffffffff) {
+        /* An entry a string instruction saved for this page goes with it
+           (386_common.h). */
+        if (mem_on_cpu_thread() && ((uint32_t) readlookup[cur_rln] == (is_compare ? mmut_hit_r2_page : mmut_hit_r_page)))
+            *(is_compare ? &mmut_hit_r2 : &mmut_hit_r) = (uintptr_t) LOOKUP_INV;
+        readlookup2[large_offset | readlookup[cur_rln]] = LOOKUP_INV;
+        if (!large_offset)
+            readlookup_fetch[readlookup[cur_rln]] = 0;
+        if (mem_held_num)
+            readlookup_held[large_offset | readlookup[cur_rln]] = 0;
+    }
+
+    /* Held when the page's own walk says ring 3 may not read it; the bit
+       below, from the last walk alone, stays what it was. */
+    ptr = (uintptr_t) &ram[(uintptr_t) (phys & ~0xFFF) - (uintptr_t) (virt & ~0xfff)];
+    if (!large_offset)
+        readlookup_fetch[index] = (cr0 >> 31) && (mmu_walk_frame_of(virt) == (uint64_t) ((ptr + (virt & ~0xfff)) - (uintptr_t) ram));
+    if (cpl_override && (CPL == 3) && mmu_walk_denies(virt, 4)) {
+        readlookup_held_ptr[cur_rln]  = ptr;
+        readlookup_held[index]        = cur_rln + 1;
+        readlookup_held_slot[cur_rln] = 1;
+        if (mem_held_num < INT_MAX)
+            mem_held_num++;
+        mem_held_listed(cur_rln);
+    } else {
+        readlookup2[index] = ptr;
+        if (mem_held_num)
+            readlookup_held_slot[cur_rln] = 0;
+    }
 
     readlookup[cur_rln]       = virt >> 12;
     readlookup_ring3[cur_rln] = mmu_ring3_may_use(virt, 4);
@@ -1098,6 +1572,11 @@ addwritelookup(uint32_t virt, uint32_t phys)
 void
 addwritelookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
 {
+    page_t   *pl    = NULL;
+    uintptr_t ptr   = (uintptr_t) LOOKUP_INV;
+    uintptr_t carry = (uintptr_t) LOOKUP_INV;
+    int       held  = -1;
+
     /* As in addreadlookup(). The RAM write handlers mark code pages dirty
        themselves, so page_lookup is not needed for that meanwhile. */
     if ((virt == 0xffffffff) || cpu_dr_armed)
@@ -1109,10 +1588,40 @@ addwritelookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
     if (page_lookup[virt >> 12])
         return;
 
+    /* No entry for a write that its walk let through only because its kind
+       is exempt from CR0.WP, on a processor where descriptor and stack
+       writes are not: the entry would let those through without a walk. */
+    if (!(cpl_override_wp_exempt & CPL_OVERRIDE_ON) && mmu_walk_wp_exempted(virt))
+        return;
+
+    /* Held, as in addreadlookup(). Only page_lookup ends the call above, so
+       a page held for writelookup2 alone gets a new entry as one in that
+       table does; what it holds for writelookup2 stays with it. */
+    if (mem_held_num)
+        held = writelookup_held_at(virt >> 12);
+    if (held >= 0) {
+        if (!cpl_override || (CPL != 3)) {
+            mem_held_promote_write(held);
+            if (page_lookup[virt >> 12])
+                return;
+        } else if (writelookup_held_page[held])
+            return;
+        else
+            carry = writelookup_held_ptr[held];
+    }
+
     if (writelookup[writelnext] != -1) {
+        /* An entry a string instruction saved for this page goes with it
+           (386_common.h). */
+        if (mem_on_cpu_thread() && ((uint32_t) writelookup[writelnext] == mmut_hit_w_page))
+            mmut_hit_w = (uintptr_t) LOOKUP_INV;
         page_lookup[writelookup[writelnext]]  = NULL;
         writelookup2[writelookup[writelnext]] = LOOKUP_INV;
+        if (mem_held_num)
+            writelookup_held[writelookup[writelnext]] = 0;
     }
+    if ((carry != (uintptr_t) LOOKUP_INV) && (writelookup_held_at(virt >> 12) < 0))
+        carry = (uintptr_t) LOOKUP_INV;
 
     /* A page holds code not only when a block starts in it (block) but also
        when a block crossing a page boundary ends in it (block_2). Writes to
@@ -1123,9 +1632,31 @@ addwritelookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
 #else
     if (pages[phys >> 12].block || pages[phys >> 12].block_2) {
 #endif
-        page_lookup[virt >> 12]  = &pages[phys >> 12];
+        pl = &pages[phys >> 12];
     } else
-        writelookup2[virt >> 12] = (uintptr_t) &ram[(uintptr_t) (ram_addr & ~0xFFF) - (uintptr_t) (virt & ~0xfff)];
+        ptr = (uintptr_t) &ram[(uintptr_t) (ram_addr & ~0xFFF) - (uintptr_t) (virt & ~0xfff)];
+
+    /* Held when the page's own walk says ring 3 may not write it. */
+    if (cpl_override && (CPL == 3) && mmu_walk_denies(virt, 6)) {
+        writelookup_held_page[writelnext] = pl;
+        writelookup_held_ptr[writelnext]  = pl ? carry : ptr;
+        writelookup_held[virt >> 12]      = writelnext + 1;
+        writelookup_held_slot[writelnext] = 1;
+        if (mem_held_num < INT_MAX)
+            mem_held_num++;
+        mem_held_listed(512 + writelnext);
+    } else {
+        if (pl) {
+            page_lookup[virt >> 12] = pl;
+            if (carry != (uintptr_t) LOOKUP_INV)
+                writelookup2[virt >> 12] = carry;
+        } else
+            writelookup2[virt >> 12] = ptr;
+        if (mem_held_num) {
+            writelookup_held_slot[writelnext] = 0;
+            writelookup_held[virt >> 12]      = 0;
+        }
+    }
 
     writelookup_ring3[writelnext] = mmu_ring3_may_use(virt, 6);
     if (!writelookup_ring3[writelnext] && (writelookup_ring0_num <= 256)) {
@@ -1196,6 +1727,46 @@ mem_read_misaligned_cycles(uint32_t addr)
     return timing_misaligned;
 }
 
+/* addreadlookup() for an entry the processor did not make. */
+void
+addreadlookup_quiet(uint32_t virt, uint32_t phys)
+{
+    const int fresh = (readlookup2[virt >> 12] == (uintptr_t) LOOKUP_INV) && !is_compare;
+
+    addreadlookup(virt, phys);
+    if (fresh)
+        readlookup_fetch[virt >> 12] = 0;
+}
+
+/* A code fetch has walked linear addr to bus address phys: the page's entry
+   may serve fetches from now on if its RAM page is that bus page. */
+void
+mem_fetch_walked(uint32_t addr, uint64_t phys)
+{
+    uintptr_t e = readlookup2[addr >> 12];
+
+    if ((e != (uintptr_t) LOOKUP_INV) && !(phys >> 32) &&
+        !((((uint32_t) ((e + addr) - (uintptr_t) ram)) ^ (uint32_t) phys) & ~0xfff))
+        readlookup_fetch[addr >> 12] = 1;
+}
+
+/* The physical address a code fetch at linear addr takes from the lookup
+   tables, or from an entry held, as get_phys() does before it walks; -1 when
+   neither has an entry readlookup_fetch[] allows, which walks as before. */
+uint64_t
+mem_fetch_lookup(uint32_t addr)
+{
+    uintptr_t e = readlookup2[addr >> 12];
+
+    if (!readlookup_fetch[addr >> 12])
+        return 0xffffffffffffffffULL;
+    if ((e == (uintptr_t) LOOKUP_INV) && mem_held_num)
+        e = mem_held_read(addr);
+    if (e == (uintptr_t) LOOKUP_INV)
+        return 0xffffffffffffffffULL;
+    return (uint32_t) ((e + addr) - (uintptr_t) ram);
+}
+
 uint8_t *
 getpccache(uint32_t a)
 {
@@ -1228,7 +1799,13 @@ getpccache(uint32_t a)
     }
 
     if (cr0 >> 31) {
-        a64 = mmutranslate_read(a64);
+        /* A page in the lookup tables is the TLB's hit: no walk. */
+        a64 = mem_fetch_lookup(a);
+        if (a64 == 0xffffffffffffffffULL) {
+            a64 = mmutranslate_read(a);
+            if (a64 != 0xffffffffffffffffULL)
+                mem_fetch_walked(a, a64);
+        }
 
         if (a64 == 0xffffffffffffffffULL)
             return ram;
@@ -1267,6 +1844,7 @@ read_mem_b(uint32_t addr)
     mem_mapping_t *map;
     uint8_t        ret        = 0xff;
 
+    mmu_walk_forget();
     mem_logical_addr = addr;
     addr &= rammask;
 
@@ -1284,6 +1862,7 @@ read_mem_w(uint32_t addr)
     mem_mapping_t *map;
     uint16_t       ret        = 0xffff;
 
+    mmu_walk_forget();
     mem_logical_addr = addr;
     addr &= rammask;
 
@@ -1499,6 +2078,10 @@ readmembl(uint32_t addr)
     mem_mapping_t *map;
     uint64_t       a;
 
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 0) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+        return *(uint8_t *) (mem_held_hit + addr);
+
     GDBSTUB_MEM_ACCESS(addr, GDBSTUB_MEM_READ, 1);
     if (cpu_dr_armed)
         mem_debug_check_addr(addr, cpu_read_type);
@@ -1535,6 +2118,12 @@ writemembl(uint32_t addr, uint8_t val)
     mem_mapping_t *map;
     uint64_t       a;
 
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 0) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+        *(uint8_t *) (mem_held_hit + addr) = val;
+        return;
+    }
+
     GDBSTUB_MEM_ACCESS(addr, GDBSTUB_MEM_WRITE, 1);
     if (cpu_dr_armed)
         mem_debug_check_addr(addr, 2);
@@ -1544,8 +2133,8 @@ writemembl(uint32_t addr, uint8_t val)
 
     high_page = 0;
 
-    if (page_lookup[addr >> 12] && page_lookup[addr >> 12]->write_b) {
-        page_lookup[addr >> 12]->write_b(addr, val, page_lookup[addr >> 12]);
+    if (mem_page_lookup(addr >> 12) && mem_page_lookup(addr >> 12)->write_b) {
+        mem_page_lookup(addr >> 12)->write_b(addr, val, mem_page_lookup(addr >> 12));
         return;
     }
 
@@ -1563,9 +2152,43 @@ writemembl(uint32_t addr, uint8_t val)
         map->write_b(addr, val, map->priv);
 }
 
+/* The physical address of an aligned access whose translate step walked
+   nothing (MMUT_UNWALKED) and whose entry is gone: a flush or an eviction on
+   the CPU thread came between the two, such as an I/O read handler's that
+   remaps memory. No such handler changes the page tables, so the walk finds
+   what the translate step's entry stood for; the access then goes through
+   the memory map as it is now. A fault leaves cpu_state.abrt set: the access
+   is not made, and the instruction stops there as it would at a fault of
+   its translate step. */
+static uint32_t
+mem_no_mmut_walk(uint32_t addr, int write)
+{
+    const uint64_t a = mmutranslatereal(addr, write);
+
+    if (cpu_state.abrt)
+        return MMUT_UNWALKED;
+    high_page = high_page || (a > 0xffffffffULL);
+    return (uint32_t) a;
+}
+
+/* Non-zero if the walk faulted. */
+static __inline int
+mem_no_mmut_walk_n(uint32_t addr, uint32_t *a64, int num, int write)
+{
+    if ((cr0 >> 31) && (a64[0] == MMUT_UNWALKED) && !(addr & (num - 1))) {
+        const uint32_t a = mem_no_mmut_walk(addr, write);
+
+        if (cpu_state.abrt)
+            return 1;
+        for (int i = 0; i < num; i++)
+            a64[i] = a + i;
+    }
+    return 0;
+}
+
 /* Read a byte from memory without MMU translation - result of previous MMU translation passed as value. */
-uint8_t
-readmembl_no_mmut(uint32_t addr, uint32_t a64)
+static uint8_t
+readmembl_no_mmut_body(uint32_t addr, uint32_t a64)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
@@ -1589,9 +2212,25 @@ readmembl_no_mmut(uint32_t addr, uint32_t a64)
     return 0xff;
 }
 
+uint8_t
+readmembl_no_mmut(uint32_t addr, uint32_t a64)
+{
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 0) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+        return *(uint8_t *) (mem_held_hit + addr);
+
+    if ((cr0 >> 31) && (a64 == MMUT_UNWALKED)) {
+        a64 = mem_no_mmut_walk(addr, 0);
+        if (cpu_state.abrt)
+            return 0xff;
+    }
+
+    return readmembl_no_mmut_body(addr, a64);
+}
+
 /* Write a byte to memory without MMU translation - result of previous MMU translation passed as value. */
-void
-writemembl_no_mmut(uint32_t addr, uint32_t a64, uint8_t val)
+static void
+writemembl_no_mmut_body(uint32_t addr, uint32_t a64, uint8_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
@@ -1600,8 +2239,8 @@ writemembl_no_mmut(uint32_t addr, uint32_t a64, uint8_t val)
 
     mem_logical_addr = addr;
 
-    if (page_lookup[addr >> 12] && page_lookup[addr >> 12]->write_b) {
-        page_lookup[addr >> 12]->write_b(addr, val, page_lookup[addr >> 12]);
+    if (mem_page_lookup(addr >> 12) && mem_page_lookup(addr >> 12)->write_b) {
+        mem_page_lookup(addr >> 12)->write_b(addr, val, mem_page_lookup(addr >> 12));
         return;
     }
 
@@ -1618,6 +2257,24 @@ writemembl_no_mmut(uint32_t addr, uint32_t a64, uint8_t val)
         map->write_b(addr, val, map->priv);
 }
 
+void
+writemembl_no_mmut(uint32_t addr, uint32_t a64, uint8_t val)
+{
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 0) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+        *(uint8_t *) (mem_held_hit + addr) = val;
+        return;
+    }
+
+    if ((cr0 >> 31) && (a64 == MMUT_UNWALKED)) {
+        a64 = mem_no_mmut_walk(addr, 1);
+        if (cpu_state.abrt)
+            return;
+    }
+
+    writemembl_no_mmut_body(addr, a64, val);
+}
+
 uint16_t
 readmemwl(uint32_t addr)
 {
@@ -1626,6 +2283,10 @@ readmemwl(uint32_t addr)
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
     uint64_t       a;
+
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 1) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+        return *(uint16_t *) (mem_held_hit + addr);
 
     addr64a[0] = addr;
     addr64a[1] = addr + 1;
@@ -1656,9 +2317,11 @@ readmemwl(uint32_t addr)
                 }
             }
 
-            return readmembl_no_mmut(addr, addr64a[0]) | (((uint16_t) readmembl_no_mmut(addr + 1, addr64a[1])) << 8);
+            return readmembl_no_mmut_body(addr, addr64a[0]) | (((uint16_t) readmembl_no_mmut_body(addr + 1, addr64a[1])) << 8);
         } else if (*rl2 != (uintptr_t) LOOKUP_INV)
             return *(uint16_t *) (*rl2 + addr);
+        else if (UNLIKELY(mem_held_num) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+            return *(uint16_t *) (mem_held_hit + addr);
     }
 
     if (cr0 >> 31) {
@@ -1695,6 +2358,12 @@ writememwl(uint32_t addr, uint16_t val)
     mem_mapping_t *map;
     uint64_t       a;
 
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 1) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+        *(uint16_t *) (mem_held_hit + addr) = val;
+        return;
+    }
+
     addr64a[0] = addr;
     addr64a[1] = addr + 1;
     if (cpu_dr_armed) {
@@ -1716,8 +2385,8 @@ writememwl(uint32_t addr, uint16_t val)
                     /* A page with a valid lookup is already translated: take its physical
                        address from the lookup, since writing the first half can recycle
                        the entry and the second half then falls back to addr64a[]. */
-                    if (page_lookup[(addr + i) >> 12] && page_lookup[(addr + i) >> 12]->write_b) {
-                        a          = ((uint64_t) (page_lookup[(addr + i) >> 12] - pages) << 12) | ((addr + i) & 0xfff);
+                    if (mem_page_lookup((addr + i) >> 12) && mem_page_lookup((addr + i) >> 12)->write_b) {
+                        a          = ((uint64_t) (mem_page_lookup((addr + i) >> 12) - pages) << 12) | ((addr + i) & 0xfff);
                         addr64a[i] = (uint32_t) a;
                     } else {
                         a          = mmutranslate_write(addr + i);
@@ -1731,17 +2400,20 @@ writememwl(uint32_t addr, uint16_t val)
 
             /* No need to waste precious CPU host cycles on mmutranslate's that were already done, just pass
                their result as a parameter to be used if needed. */
-            writemembl_no_mmut(addr, addr64a[0], val);
-            writemembl_no_mmut(addr + 1, addr64a[1], val >> 8);
+            writemembl_no_mmut_body(addr, addr64a[0], val);
+            writemembl_no_mmut_body(addr + 1, addr64a[1], val >> 8);
             return;
         } else if (writelookup2[addr >> 12] != (uintptr_t) LOOKUP_INV) {
             *(uint16_t *) (writelookup2[addr >> 12] + addr) = val;
             return;
+        } else if (UNLIKELY(mem_held_num) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+            *(uint16_t *) (mem_held_hit + addr) = val;
+            return;
         }
     }
 
-    if (page_lookup[addr >> 12] && page_lookup[addr >> 12]->write_w) {
-        page_lookup[addr >> 12]->write_w(addr, val, page_lookup[addr >> 12]);
+    if (mem_page_lookup(addr >> 12) && mem_page_lookup(addr >> 12)->write_w) {
+        mem_page_lookup(addr >> 12)->write_w(addr, val, mem_page_lookup(addr >> 12));
         return;
     }
 
@@ -1770,8 +2442,8 @@ writememwl(uint32_t addr, uint16_t val)
 }
 
 /* Read a word from memory without MMU translation - results of previous MMU translation passed as array. */
-uint16_t
-readmemwl_no_mmut(uint32_t addr, uint32_t *a64)
+static uint16_t
+readmemwl_no_mmut_body(uint32_t addr, uint32_t *a64)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
@@ -1792,9 +2464,11 @@ readmemwl_no_mmut(uint32_t addr, uint32_t *a64)
                     return 0xffff;
             }
 
-            return readmembl_no_mmut(addr, a64[0]) | (((uint16_t) readmembl_no_mmut(addr + 1, a64[1])) << 8);
+            return readmembl_no_mmut_body(addr, a64[0]) | (((uint16_t) readmembl_no_mmut_body(addr + 1, a64[1])) << 8);
         } else if (*rl2 != (uintptr_t) LOOKUP_INV)
             return *(uint16_t *) (*rl2 + addr);
+        else if (UNLIKELY(mem_held_num) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+            return *(uint16_t *) (mem_held_hit + addr);
     }
 
     if (cr0 >> 31) {
@@ -1817,9 +2491,22 @@ readmemwl_no_mmut(uint32_t addr, uint32_t *a64)
     return 0xffff;
 }
 
+uint16_t
+readmemwl_no_mmut(uint32_t addr, uint32_t *a64)
+{
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 1) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+        return *(uint16_t *) (mem_held_hit + addr);
+
+    if (mem_no_mmut_walk_n(addr, a64, 2, 0))
+        return 0xffff;
+
+    return readmemwl_no_mmut_body(addr, a64);
+}
+
 /* Write a word to memory without MMU translation - results of previous MMU translation passed as array. */
-void
-writememwl_no_mmut(uint32_t addr, uint32_t *a64, uint16_t val)
+static void
+writememwl_no_mmut_body(uint32_t addr, uint32_t *a64, uint16_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
@@ -1837,17 +2524,20 @@ writememwl_no_mmut(uint32_t addr, uint32_t *a64, uint16_t val)
                     return;
             }
 
-            writemembl_no_mmut(addr, a64[0], val);
-            writemembl_no_mmut(addr + 1, a64[1], val >> 8);
+            writemembl_no_mmut_body(addr, a64[0], val);
+            writemembl_no_mmut_body(addr + 1, a64[1], val >> 8);
             return;
         } else if (writelookup2[addr >> 12] != (uintptr_t) LOOKUP_INV) {
             *(uint16_t *) (writelookup2[addr >> 12] + addr) = val;
             return;
+        } else if (UNLIKELY(mem_held_num) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+            *(uint16_t *) (mem_held_hit + addr) = val;
+            return;
         }
     }
 
-    if (page_lookup[addr >> 12] && page_lookup[addr >> 12]->write_w) {
-        page_lookup[addr >> 12]->write_w(addr, val, page_lookup[addr >> 12]);
+    if (mem_page_lookup(addr >> 12) && mem_page_lookup(addr >> 12)->write_w) {
+        mem_page_lookup(addr >> 12)->write_w(addr, val, mem_page_lookup(addr >> 12));
         return;
     }
 
@@ -1873,6 +2563,21 @@ writememwl_no_mmut(uint32_t addr, uint32_t *a64, uint16_t val)
     }
 }
 
+void
+writememwl_no_mmut(uint32_t addr, uint32_t *a64, uint16_t val)
+{
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 1) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+        *(uint16_t *) (mem_held_hit + addr) = val;
+        return;
+    }
+
+    if (mem_no_mmut_walk_n(addr, a64, 2, 1))
+        return;
+
+    writememwl_no_mmut_body(addr, a64, val);
+}
+
 uint32_t
 readmemll(uint32_t addr)
 {
@@ -1882,6 +2587,10 @@ readmemll(uint32_t addr)
     mem_mapping_t *map;
     int            i;
     uint64_t       a = 0x0000000000000000ULL;
+
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 3) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+        return *(uint32_t *) (mem_held_hit + addr);
 
     for (i = 0; i < 4; i++)
         addr64a[i] = (uint64_t) (addr + i);
@@ -1925,9 +2634,11 @@ readmemll(uint32_t addr)
 
             /* No need to waste precious CPU host cycles on mmutranslate's that were already done, just pass
                their result as a parameter to be used if needed. */
-            return readmemwl_no_mmut(addr, addr64a) | (((uint32_t) readmemwl_no_mmut(addr + 2, &(addr64a[2]))) << 16);
+            return readmemwl_no_mmut_body(addr, addr64a) | (((uint32_t) readmemwl_no_mmut_body(addr + 2, &(addr64a[2]))) << 16);
         } else if (*rl2 != (uintptr_t) LOOKUP_INV)
             return *(uint32_t *) (*rl2 + addr);
+        else if (UNLIKELY(mem_held_num) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+            return *(uint32_t *) (mem_held_hit + addr);
     }
 
     if (cr0 >> 31) {
@@ -1966,6 +2677,12 @@ writememll(uint32_t addr, uint32_t val)
     int            i;
     uint64_t       a = 0x0000000000000000ULL;
 
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 3) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+        *(uint32_t *) (mem_held_hit + addr) = val;
+        return;
+    }
+
     for (i = 0; i < 4; i++)
         addr64a[i] = (uint64_t) (addr + i);
     if (cpu_dr_armed)
@@ -1986,8 +2703,8 @@ writememll(uint32_t addr, uint32_t val)
                     /* A page with a valid lookup is already translated: take its physical
                        address from the lookup, since writing the first part can recycle
                        the entry and the rest then falls back to addr64a[]. */
-                    if (page_lookup[(addr + i) >> 12] && page_lookup[(addr + i) >> 12]->write_b) {
-                        a          = ((uint64_t) (page_lookup[(addr + i) >> 12] - pages) << 12) | ((addr + i) & 0xfff);
+                    if (mem_page_lookup((addr + i) >> 12) && mem_page_lookup((addr + i) >> 12)->write_b) {
+                        a          = ((uint64_t) (mem_page_lookup((addr + i) >> 12) - pages) << 12) | ((addr + i) & 0xfff);
                         addr64a[i] = (uint32_t) a;
                     } else {
                         if (i == 0) {
@@ -2013,17 +2730,20 @@ writememll(uint32_t addr, uint32_t val)
 
             /* No need to waste precious CPU host cycles on mmutranslate's that were already done, just pass
                their result as a parameter to be used if needed. */
-            writememwl_no_mmut(addr, &(addr64a[0]), val);
-            writememwl_no_mmut(addr + 2, &(addr64a[2]), val >> 16);
+            writememwl_no_mmut_body(addr, &(addr64a[0]), val);
+            writememwl_no_mmut_body(addr + 2, &(addr64a[2]), val >> 16);
             return;
         } else if (writelookup2[addr >> 12] != (uintptr_t) LOOKUP_INV) {
             *(uint32_t *) (writelookup2[addr >> 12] + addr) = val;
             return;
+        } else if (UNLIKELY(mem_held_num) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+            *(uint32_t *) (mem_held_hit + addr) = val;
+            return;
         }
     }
 
-    if (page_lookup[addr >> 12] && page_lookup[addr >> 12]->write_l) {
-        page_lookup[addr >> 12]->write_l(addr, val, page_lookup[addr >> 12]);
+    if (mem_page_lookup(addr >> 12) && mem_page_lookup(addr >> 12)->write_l) {
+        mem_page_lookup(addr >> 12)->write_l(addr, val, mem_page_lookup(addr >> 12));
         return;
     }
 
@@ -2058,8 +2778,8 @@ writememll(uint32_t addr, uint32_t val)
 }
 
 /* Read a long from memory without MMU translation - results of previous MMU translation passed as array. */
-uint32_t
-readmemll_no_mmut(uint32_t addr, uint32_t *a64)
+static uint32_t
+readmemll_no_mmut_body(uint32_t addr, uint32_t *a64)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
@@ -2080,9 +2800,11 @@ readmemll_no_mmut(uint32_t addr, uint32_t *a64)
                     return 0xffffffff;
             }
 
-            return readmemwl_no_mmut(addr, a64) | ((uint32_t) (readmemwl_no_mmut(addr + 2, &(a64[2]))) << 16);
+            return readmemwl_no_mmut_body(addr, a64) | ((uint32_t) (readmemwl_no_mmut_body(addr + 2, &(a64[2]))) << 16);
         } else if (*rl2 != (uintptr_t) LOOKUP_INV)
             return *(uint32_t *) (*rl2 + addr);
+        else if (UNLIKELY(mem_held_num) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+            return *(uint32_t *) (mem_held_hit + addr);
     }
 
     if (cr0 >> 31) {
@@ -2107,9 +2829,22 @@ readmemll_no_mmut(uint32_t addr, uint32_t *a64)
     return 0xffffffff;
 }
 
+uint32_t
+readmemll_no_mmut(uint32_t addr, uint32_t *a64)
+{
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 3) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+        return *(uint32_t *) (mem_held_hit + addr);
+
+    if (mem_no_mmut_walk_n(addr, a64, 4, 0))
+        return 0xffffffff;
+
+    return readmemll_no_mmut_body(addr, a64);
+}
+
 /* Write a long to memory without MMU translation - results of previous MMU translation passed as array. */
-void
-writememll_no_mmut(uint32_t addr, uint32_t *a64, uint32_t val)
+static void
+writememll_no_mmut_body(uint32_t addr, uint32_t *a64, uint32_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     mem_mapping_t *map;
@@ -2127,17 +2862,20 @@ writememll_no_mmut(uint32_t addr, uint32_t *a64, uint32_t val)
                     return;
             }
 
-            writememwl_no_mmut(addr, &(a64[0]), val);
-            writememwl_no_mmut(addr + 2, &(a64[2]), val >> 16);
+            writememwl_no_mmut_body(addr, &(a64[0]), val);
+            writememwl_no_mmut_body(addr + 2, &(a64[2]), val >> 16);
             return;
         } else if (writelookup2[addr >> 12] != (uintptr_t) LOOKUP_INV) {
             *(uint32_t *) (writelookup2[addr >> 12] + addr) = val;
             return;
+        } else if (UNLIKELY(mem_held_num) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+            *(uint32_t *) (mem_held_hit + addr) = val;
+            return;
         }
     }
 
-    if (page_lookup[addr >> 12] && page_lookup[addr >> 12]->write_l) {
-        page_lookup[addr >> 12]->write_l(addr, val, page_lookup[addr >> 12]);
+    if (mem_page_lookup(addr >> 12) && mem_page_lookup(addr >> 12)->write_l) {
+        mem_page_lookup(addr >> 12)->write_l(addr, val, mem_page_lookup(addr >> 12));
         return;
     }
 
@@ -2169,6 +2907,21 @@ writememll_no_mmut(uint32_t addr, uint32_t *a64, uint32_t val)
     }
 }
 
+void
+writememll_no_mmut(uint32_t addr, uint32_t *a64, uint32_t val)
+{
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 3) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+        *(uint32_t *) (mem_held_hit + addr) = val;
+        return;
+    }
+
+    if (mem_no_mmut_walk_n(addr, a64, 4, 1))
+        return;
+
+    writememll_no_mmut_body(addr, a64, val);
+}
+
 uint64_t
 readmemql(uint32_t addr)
 {
@@ -2178,6 +2931,10 @@ readmemql(uint32_t addr)
     mem_mapping_t *map;
     int            i;
     uint64_t       a = 0x0000000000000000ULL;
+
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 7) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+        return *(uint64_t *) (mem_held_hit + addr);
 
     for (i = 0; i < 8; i++)
         addr64a[i] = (uint64_t) (addr + i);
@@ -2220,9 +2977,11 @@ readmemql(uint32_t addr)
 
             /* No need to waste precious CPU host cycles on mmutranslate's that were already done, just pass
                their result as a parameter to be used if needed. */
-            return readmemll_no_mmut(addr, addr64a) | (((uint64_t) readmemll_no_mmut(addr + 4, &(addr64a[4]))) << 32);
+            return readmemll_no_mmut_body(addr, addr64a) | (((uint64_t) readmemll_no_mmut_body(addr + 4, &(addr64a[4]))) << 32);
         } else if (*rl2 != (uintptr_t) LOOKUP_INV)
             return *(uint64_t *) (*rl2 + addr);
+        else if (UNLIKELY(mem_held_num) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
+            return *(uint64_t *) (mem_held_hit + addr);
     }
 
     if (cr0 >> 31) {
@@ -2272,6 +3031,12 @@ writememql(uint32_t addr, uint64_t val)
     int            i;
     uint64_t       a = 0x0000000000000000ULL;
 
+    /* A held entry, as the table's hit before the call. */
+    if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 7) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+        *(uint64_t *) (mem_held_hit + addr) = val;
+        return;
+    }
+
     for (i = 0; i < 8; i++)
         addr64a[i] = (uint64_t) (addr + i);
     if (cpu_dr_armed)
@@ -2291,8 +3056,8 @@ writememql(uint32_t addr, uint64_t val)
                     /* A page with a valid lookup is already translated: take its physical
                        address from the lookup, since writing the first part can recycle
                        the entry and the rest then falls back to addr64a[]. */
-                    if (page_lookup[(addr + i) >> 12] && page_lookup[(addr + i) >> 12]->write_b) {
-                        a          = ((uint64_t) (page_lookup[(addr + i) >> 12] - pages) << 12) | ((addr + i) & 0xfff);
+                    if (mem_page_lookup((addr + i) >> 12) && mem_page_lookup((addr + i) >> 12)->write_b) {
+                        a          = ((uint64_t) (mem_page_lookup((addr + i) >> 12) - pages) << 12) | ((addr + i) & 0xfff);
                         addr64a[i] = (uint32_t) a;
                     } else {
                         if (i == 0) {
@@ -2318,18 +3083,21 @@ writememql(uint32_t addr, uint64_t val)
 
             /* No need to waste precious CPU host cycles on mmutranslate's that were already done, just pass
                their result as a parameter to be used if needed. */
-            writememll_no_mmut(addr, addr64a, val);
-            writememll_no_mmut(addr + 4, &(addr64a[4]), val >> 32);
+            writememll_no_mmut_body(addr, addr64a, val);
+            writememll_no_mmut_body(addr + 4, &(addr64a[4]), val >> 32);
             return;
         } else if (writelookup2[addr >> 12] != (uintptr_t) LOOKUP_INV) {
             *(uint64_t *) (writelookup2[addr >> 12] + addr) = val;
             return;
+        } else if (UNLIKELY(mem_held_num) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
+            *(uint64_t *) (mem_held_hit + addr) = val;
+            return;
         }
     }
 
-    if (page_lookup[addr >> 12] && page_lookup[addr >> 12]->write_l) {
-        page_lookup[addr >> 12]->write_l(addr, val, page_lookup[addr >> 12]);
-        page_lookup[addr >> 12]->write_l(addr + 4, val >> 32, page_lookup[addr >> 12]);
+    if (mem_page_lookup(addr >> 12) && mem_page_lookup(addr >> 12)->write_l) {
+        mem_page_lookup(addr >> 12)->write_l(addr, val, mem_page_lookup(addr >> 12));
+        mem_page_lookup(addr >> 12)->write_l(addr + 4, val >> 32, mem_page_lookup(addr >> 12));
         return;
     }
 
@@ -2376,6 +3144,14 @@ do_mmutranslate(uint32_t addr, uint32_t *a64, int num, int write)
     uint32_t last_addr = addr + (num - 1);
     uint64_t a         = 0x0000000000000000ULL;
 
+    /* A held entry, as the table's hit that keeps an aligned access from
+       coming here. */
+    if (UNLIKELY(mem_held_num) && (mem_held_mode != MEM_HELD_CALLED) && ((num == 1) || !(addr & (num - 1))) &&
+        ((write ? mem_held_w(addr) : mem_held_r(addr)) != (uintptr_t) LOOKUP_INV)) {
+        a64[0] = MMUT_UNWALKED;
+        return;
+    }
+
     for (i = 0; i < num; i++)
         a64[i] = (uint64_t) (addr + i);
     if (cpu_dr_armed)
@@ -2384,7 +3160,7 @@ do_mmutranslate(uint32_t addr, uint32_t *a64, int num, int write)
 
     if (cr0 >> 31)  for (i = 0; i < num; i++) {
         if (write && ((i == 0) || !(addr & 0xfff)))
-            cond = (!page_lookup[addr >> 12] || !page_lookup[addr >> 12]->write_b);
+            cond = (!mem_page_lookup(addr >> 12) || !mem_page_lookup(addr >> 12)->write_b);
 
         if (cond) {
             /* If we have encountered at least one page fault, mark all subsequent addresses as
@@ -2417,6 +3193,78 @@ do_mmutranslate(uint32_t addr, uint32_t *a64, int num, int write)
         addr++;
     }
 }
+
+/* The same accesses for the memory macros when the segment base is
+   FFFFFFFFh: they call these whatever the tables hold. */
+#define MEM_HELD_NH_R(type, name, params, args) \
+    type name##_nh params                       \
+    {                                           \
+        type ret;                               \
+                                                \
+        mem_held_mode = MEM_HELD_CALLED;        \
+        ret           = name args;              \
+        mem_held_mode = MEM_HELD_MACRO;         \
+        return ret;                             \
+    }
+#define MEM_HELD_NH_W(name, params, args) \
+    void name##_nh params                 \
+    {                                     \
+        mem_held_mode = MEM_HELD_CALLED;  \
+        name args;                        \
+        mem_held_mode = MEM_HELD_MACRO;   \
+    }
+MEM_HELD_NH_R(uint8_t, readmembl, (uint32_t addr), (addr))
+MEM_HELD_NH_R(uint16_t, readmemwl, (uint32_t addr), (addr))
+MEM_HELD_NH_R(uint32_t, readmemll, (uint32_t addr), (addr))
+MEM_HELD_NH_R(uint64_t, readmemql, (uint32_t addr), (addr))
+MEM_HELD_NH_R(uint8_t, readmembl_no_mmut, (uint32_t addr, uint32_t a64), (addr, a64))
+MEM_HELD_NH_R(uint16_t, readmemwl_no_mmut, (uint32_t addr, uint32_t *a64), (addr, a64))
+MEM_HELD_NH_R(uint32_t, readmemll_no_mmut, (uint32_t addr, uint32_t *a64), (addr, a64))
+MEM_HELD_NH_W(writemembl, (uint32_t addr, uint8_t val), (addr, val))
+MEM_HELD_NH_W(writememwl, (uint32_t addr, uint16_t val), (addr, val))
+MEM_HELD_NH_W(writememll, (uint32_t addr, uint32_t val), (addr, val))
+MEM_HELD_NH_W(writememql, (uint32_t addr, uint64_t val), (addr, val))
+MEM_HELD_NH_W(writemembl_no_mmut, (uint32_t addr, uint32_t a64, uint8_t val), (addr, a64, val))
+MEM_HELD_NH_W(writememwl_no_mmut, (uint32_t addr, uint32_t *a64, uint16_t val), (addr, a64, val))
+MEM_HELD_NH_W(writememll_no_mmut, (uint32_t addr, uint32_t *a64, uint32_t val), (addr, a64, val))
+MEM_HELD_NH_W(do_mmutranslate, (uint32_t addr, uint32_t *a64, int num, int write), (addr, a64, num, write))
+
+/* For the memory macros that test the second read set (the compare
+   operand of CMPS): the caller sets is_compare only for the read itself. */
+void
+do_mmutranslate_set2(uint32_t addr, uint32_t *a64, int num, int write)
+{
+    const int compare = is_compare;
+
+    is_compare = 1;
+    do_mmutranslate(addr, a64, num, write);
+    is_compare = compare;
+}
+
+/* For the callers with the operand pointer rule. */
+#define MEM_HELD_PTR_R(type, name, suffix, mode) \
+    type name##suffix(uint32_t addr)             \
+    {                                            \
+        type ret;                                \
+                                                 \
+        mem_held_mode = mode;                    \
+        ret           = name(addr);              \
+        mem_held_mode = MEM_HELD_MACRO;          \
+        return ret;                              \
+    }
+#define MEM_HELD_PTR_W(type, name)               \
+    void name##_eam(uint32_t addr, type val)     \
+    {                                            \
+        mem_held_mode = MEM_HELD_PTR_MACRO;      \
+        name(addr, val);                         \
+        mem_held_mode = MEM_HELD_MACRO;          \
+    }
+MEM_HELD_PTR_R(uint8_t, readmembl, _eam, MEM_HELD_PTR_MACRO)
+MEM_HELD_PTR_R(uint16_t, readmemwl, _eam, MEM_HELD_PTR_MACRO)
+MEM_HELD_PTR_R(uint32_t, readmemll, _eam, MEM_HELD_PTR_MACRO)
+MEM_HELD_PTR_W(uint8_t, writemembl)
+MEM_HELD_PTR_W(uint16_t, writememwl)
+MEM_HELD_PTR_W(uint32_t, writememll)
 
 #ifndef CPU_FX
 
@@ -2473,6 +3321,7 @@ mem_readb_phys(uint32_t addr)
     mem_mapping_t *map = read_mapping_bus[addr >> MEM_GRANULARITY_BITS];
     uint8_t        ret = 0xff;
 
+    mmu_walk_forget();
     mem_logical_addr = 0xffffffff;
 
     if (map) {
@@ -2495,6 +3344,7 @@ mem_readw_phys(uint32_t addr)
     uint16_t        ret;
     const uint16_t *p;
 
+    mmu_walk_forget();
     mem_logical_addr = 0xffffffff;
 
     if (((addr & MEM_GRANULARITY_MASK) <= MEM_GRANULARITY_HBOUND) && (p = (uint16_t *) mem_phys_exec(map, addr, 2))) {
@@ -2517,6 +3367,7 @@ mem_readl_phys(uint32_t addr)
     uint32_t        ret;
     const uint32_t *p;
 
+    mmu_walk_forget();
     mem_logical_addr = 0xffffffff;
 
     if (((addr & MEM_GRANULARITY_MASK) <= MEM_GRANULARITY_QBOUND) && (p = (uint32_t *) mem_phys_exec(map, addr, 4))) {
@@ -2560,6 +3411,7 @@ mem_read_phys_block(void *dest, uint32_t addr, uint32_t len)
     uint8_t *p    = (uint8_t *) dest;
     uint32_t done = 0;
 
+    mmu_walk_forget();
     mem_logical_addr = 0xffffffff;
 
     if (!cpu_use_exec)
@@ -3766,6 +4618,8 @@ mem_mapping_set(mem_mapping_t *map,
     map->priv    = priv;
     map->next    = NULL;
 
+    map->write_l_run = NULL;
+
     /*
        The ALi M6117 puts the RAM directly onto the internal 32-bit
        address bus but the external address bus is still 24-bit.
@@ -3848,6 +4702,8 @@ mem_mapping_set_handler(mem_mapping_t *map,
     map->write_w = write_w;
     map->write_l = write_l;
 
+    map->write_l_run = NULL;
+
     mem_mapping_recalc(map->base, map->size, map->base_ignore);
 }
 
@@ -3861,7 +4717,16 @@ mem_mapping_set_write_handler(mem_mapping_t *map,
     map->write_w = write_w;
     map->write_l = write_l;
 
+    map->write_l_run = NULL;
+
     mem_mapping_recalc(map->base, map->size, map->base_ignore);
+}
+
+void
+mem_mapping_set_write_l_run(mem_mapping_t *map,
+                            uint32_t (*write_l_run)(uint32_t addr, const uint32_t *src, uint32_t n, void *priv))
+{
+    map->write_l_run = write_l_run;
 }
 
 void

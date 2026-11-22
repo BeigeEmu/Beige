@@ -316,6 +316,7 @@ cpu_throttle_stall(int32_t ran)
     cpu_throttle_cycles += stall;
 }
 
+#ifdef USE_DYNAREC
 /* Compiled blocks hold no debug-register checks. Data and I/O breakpoints can
    fire on any access, so they still disable the recompiler outright; an
    execution breakpoint only blocks the block covering it, and a block spans at
@@ -346,7 +347,6 @@ dr_blocks_cache(void)
 #define CACHE_ON_DBG(dbg) (!(cr0 & (1 << 30)) && !(cpu_state.flags & T_FLAG) && !((dbg) && cpu_dr_armed && dr_blocks_cache()))
 #define CACHE_ON()        CACHE_ON_DBG(cpu_debug_regs_486)
 
-#ifdef USE_DYNAREC
 #    ifndef CPU_FX /* the CPU_FX copy shares the data (cpu_fx.c) */
 int32_t         cycles_main = 0;
 #    endif
@@ -1046,22 +1046,18 @@ exec386_dynarec_dyn(const int dbg)
            also catch any page faults at this stage */
         valid_block = (block->pc == cs + cpu_state.pc) && (block->_cs == cs) && (block->phys == phys_addr) && !((block->status ^ cpu_cur_status) & CPU_STATUS_FLAGS) && ((block->status & cpu_cur_status & CPU_STATUS_MASK) == (cpu_cur_status & CPU_STATUS_MASK));
         if (!valid_block) {
-            uint64_t mask = (uint64_t) 1 << ((phys_addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
-            int      byte_offset = (phys_addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
-            uint64_t byte_mask   = 1ULL << (phys_addr & PAGE_BYTE_MASK_MASK);
-
-            if ((page->code_present_mask & mask) ||
-                ((page->mem != page_ff) && (page->byte_code_present_mask[byte_offset] & byte_mask)))
-            {
-                /* Walk page tree to see if we find the correct block */
-                codeblock_t *new_block = codeblock_tree_find(phys_addr, cs, cs + cpu_state.pc);
-                if (new_block) {
-                    valid_block = (new_block->pc == cs + cpu_state.pc) && (new_block->_cs == cs) && (new_block->phys == phys_addr) && !((new_block->status ^ cpu_cur_status) & CPU_STATUS_FLAGS) && ((new_block->status & cpu_cur_status & CPU_STATUS_MASK) == (cpu_cur_status & CPU_STATUS_MASK));
-                    if (valid_block) {
-                        block = new_block;
-                        codeblock_hash[hash] = get_block_nr(block);
-                        JSTAT(JSTAT_LOOKUP_TREE);
-                    }
+            /* Walk page tree to see if we find the correct block. Whatever
+               the page's code-present bits say: a flush clears them over the
+               blocks it puts on the dirty list, which stay in the tree, and
+               the hash finds such a block whenever no other one took its
+               slot. */
+            codeblock_t *new_block = codeblock_tree_find(phys_addr, cs, cs + cpu_state.pc);
+            if (new_block) {
+                valid_block = (new_block->pc == cs + cpu_state.pc) && (new_block->_cs == cs) && (new_block->phys == phys_addr) && !((new_block->status ^ cpu_cur_status) & CPU_STATUS_FLAGS) && ((new_block->status & cpu_cur_status & CPU_STATUS_MASK) == (cpu_cur_status & CPU_STATUS_MASK));
+                if (valid_block) {
+                    block = new_block;
+                    codeblock_hash[hash] = get_block_nr(block);
+                    JSTAT(JSTAT_LOOKUP_TREE);
                 }
             }
         }

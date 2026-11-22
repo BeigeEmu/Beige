@@ -37,6 +37,27 @@ extern uint8_t opcode2;
 
 
 
+#include "cpu_smp.h"
+
+typedef struct call_gate_undo_t {
+    x86seg   stack_seg;
+    x86seg   code_seg;
+    uint32_t esp;
+    int      stack32_v; /* Beige: not stack32 and use32, which are cpu_state macros */
+    uint32_t use32_v;
+    uint32_t status;
+    int      oldcpl_v; /* Beige: oldcpl is a cpu_state macro */
+    int      active;
+} call_gate_undo_t;
+
+/* Beige: one per processor (cpu_smp.h), the running processor's under the
+   upstream name. */
+extern call_gate_undo_t call_gate_undo_pc[CPU_SMP_MAX];
+#define call_gate_undo (call_gate_undo_pc[cpu_state.pc_index])
+
+extern void    call_gate_undo_save(void);
+extern void    call_gate_undo_restore(void);
+
 extern void    x86seg_reset(void);
 extern void    x86gen(void);
 extern void    x86de(char *s, uint16_t error);

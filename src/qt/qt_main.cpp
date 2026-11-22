@@ -103,7 +103,7 @@ extern MainWindow   *main_window;
 
 extern "C" {
 #include <beige/keyboard.h>
-#include "cpu.h"
+#include "cpu_table.h"
 #include "cpu_profile.h"
 #include <beige/timer.h>
 #include <beige/io.h>
