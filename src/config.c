@@ -2384,6 +2384,11 @@ load_other_removable_devices(void)
     unsigned int  dev = 0;
     int           c;
     int           legacy_zip_drives = 0;
+    /* Beige: MO drive type numbers before upstream PR 9005 (no "mo_types" key): 28 was the
+       Sony MDM110, 29 the MDH-10 -- now MD DATA drives of their own -- and 30 the Hi-MD WALKMAN,
+       now 28. The two MD DATA ones become MD drives once those are loaded (md_from_mo). */
+    int           mo_types_layout = ini_section_get_int(cat, "mo_types", 1);
+    int           md_from_mo[MO_NUM];
 
     memset(temp, 0x00, sizeof(temp));
     for (c = 0; c < RDISK_NUM; c++) {
@@ -2630,6 +2635,18 @@ go_to_mo:
         else
             sscanf("00, none", "%u, %s", &mo_drives[c].type, s);
         mo_drives[c].bus_type = hdd_string_to_bus(s, 1);
+
+        md_from_mo[c] = -1;
+        if (mo_types_layout < 2) {
+            if (mo_drives[c].type == 28)
+                md_from_mo[c] = MD_TYPE_SONY_MDM110;
+            else if (mo_drives[c].type == 29)
+                md_from_mo[c] = MD_TYPE_SONY_MDH10;
+            else if (mo_drives[c].type == 30)
+                mo_drives[c].type = MO_TYPE_SONY_HIMD;
+        }
+        if ((md_from_mo[c] < 0) && (mo_drives[c].type >= KNOWN_MO_DRIVE_TYPES))
+            mo_drives[c].type = 0;
 
         /* Default values, needed for proper operation of the Settings dialog. */
         mo_drives[c].ide_channel = mo_drives[c].scsi_device_id = c + 2;
@@ -2922,6 +2939,46 @@ go_to_mo:
                 sprintf(temp, "md_%02i_image_history_%02i", c + 1, i + 1);
                 ini_section_delete_var(cat, temp);
             }
+        }
+    }
+
+    /* Beige: an MO drive saved as the Sony MDM110 or MDH-10 (old numbering) becomes an MD DATA
+       drive of that model on the first free MD slot, with its SCSI ID, image and history;
+       the MO drive is turned off. The MD DATA drives are SCSI only. */
+    for (c = 0; c < MO_NUM; c++) {
+        int m;
+
+        if (md_from_mo[c] < 0)
+            continue;
+
+        for (m = 0; m < MD_NUM; m++) {
+            if (md_drives[m].bus_type == MD_BUS_DISABLED)
+                break;
+        }
+
+        if ((m < MD_NUM) && (mo_drives[c].bus_type == MO_BUS_SCSI)) {
+            md_drives[m].type           = md_from_mo[c];
+            md_drives[m].bus_type       = MD_BUS_SCSI;
+            md_drives[m].scsi_device_id = mo_drives[c].scsi_device_id;
+            md_drives[m].read_only      = mo_drives[c].read_only;
+            snprintf(md_drives[m].image_path, sizeof(md_drives[m].image_path), "%s", mo_drives[c].image_path);
+            for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+                if (md_drives[m].image_history[i] && mo_drives[c].image_history[i])
+                    strcpy(md_drives[m].image_history[i], mo_drives[c].image_history[i]);
+            }
+            pclog("Configuration: MO drive %i (%s) moved to MD DATA drive %i\n",
+                       c + 1, md_drive_types[md_from_mo[c]].name, m + 1);
+        } else
+            pclog("Configuration: MO drive %i (%s) dropped: %s\n", c + 1,
+                       md_drive_types[md_from_mo[c]].name,
+                       (m < MD_NUM) ? "not on SCSI" : "no free MD DATA drive");
+
+        mo_drives[c].type        = 0;
+        mo_drives[c].bus_type    = MO_BUS_DISABLED;
+        mo_drives[c].image_path[0] = '\0';
+        for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+            if (mo_drives[c].image_history[i])
+                mo_drives[c].image_history[i][0] = '\0';
         }
     }
 }
@@ -5442,6 +5499,15 @@ save_other_removable_devices(void)
                 ini_section_delete_var(cat, temp);
             else
                 save_image_file(cat, temp, md_drives[c].image_history[i]);
+        }
+    }
+
+    /* Beige: the MO drive type numbers are upstream PR 9005's (load_other_removable_devices()). */
+    ini_section_delete_var(cat, "mo_types");
+    for (c = 0; c < MO_NUM; c++) {
+        if (mo_drives[c].bus_type != MO_BUS_DISABLED) {
+            ini_section_set_int(cat, "mo_types", 2);
+            break;
         }
     }
 
