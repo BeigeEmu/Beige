@@ -63,6 +63,7 @@
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
 #include <beige/plat_unused.h>
+#include <beige/debug_cmd.h>
 
 #define N9_T2R  0
 #define N9_T2R4 1
@@ -304,6 +305,18 @@ n9_log(const char *fmt, ...)
 }
 
 static void n9_update_mappings(n9_t *n9);
+
+/* debug_cmd "dev log <n>": the log level (BEIGE_N9_LOG) while running. */
+static void
+n9_debug_hook(const char *args)
+{
+    int l;
+
+    if (args && (sscanf(args, "log %i", &l) == 1)) {
+        n9_do_log = l;
+        pclog("N9: log level %i\n", l);
+    }
+}
 
 /* The VGA core drives the DAC: VGA_CTRL vid_mux (bit 2) on the Series 3; on
    the Series 4 its vga_mux (bit 0) switches memory and video together. */
@@ -1555,12 +1568,54 @@ typedef struct n9_tex_t {
     uint32_t key_hi;
 } n9_tex_t;
 
+static uint32_t n9_texel(n9_t *n9, n9_tex_t *t, int lod, int u, int v, int *keyed);
+
+/* BEIGE_N9_TEXDUMP=<dir>: each new texture's LOD0 as <dir>/n9tex_NNN_<org>_<fmt>.ppm and its
+   alpha as .pgm, decoded as the 3D engine reads it. */
+static void
+n9_tex_dump(n9_t *n9, n9_tex_t *t, uint32_t tc)
+{
+    static int  n;
+    const char *dir = getenv("BEIGE_N9_TEXDUMP");
+    char        fn[1024];
+    int         w = 1 << t->lw2, h = 1 << t->lh2;
+    FILE       *f, *fa;
+
+    if (!dir || (n >= 400))
+        return;
+    snprintf(fn, sizeof(fn), "%s/n9tex_%03i_%06X_%02X_%08X.ppm", dir, n, t->org[0], t->tsize, tc);
+    f = fopen(fn, "wb");
+    fn[strlen(fn) - 3] = 'p';
+    fn[strlen(fn) - 2] = 'g';
+    fa = fopen(fn, "wb");
+    n++;
+    if (f && fa) {
+        fprintf(f, "P6\n%i %i\n255\n", w, h);
+        fprintf(fa, "P5\n%i %i\n255\n", w, h);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                uint32_t c = n9_texel(n9, t, 0, x, y, NULL);
+
+                fputc((c >> 16) & 0xff, f);
+                fputc((c >> 8) & 0xff, f);
+                fputc(c & 0xff, f);
+                fputc(c >> 24, fa);
+            }
+    }
+    if (f)
+        fclose(f);
+    if (fa)
+        fclose(fa);
+}
+
 static void
 n9_3d_tex_setup(n9_t *n9, n9_tex_t *t)
 {
     uint32_t tc  = n9_dreg(n9, DE_TEXCNTRL);
     uint32_t c3d = n9_dreg(n9, DE_3DCNTRL);
+    uint32_t tptch;
     int      maxlod;
+    int      dump = 0;
 
     t->on = tc & 1;
     if (!t->on)
@@ -1600,25 +1655,55 @@ n9_3d_tex_setup(n9_t *n9, n9_tex_t *t)
         if (t->lods > maxlod)
             t->lods = maxlod;
     }
+    /* Texture pitch: TPTCH (38h) on the Series 4; the Series 3 has no TPTCH
+       (38h reserved) and REV3DD32.DLL loads the pitch into SPTCH (40h) beside
+       LOD0_ORG, each LOD's origin into 104h + 4n. There every level has
+       that pitch: the driver lays a mipmap chain out in two dimensions, LOD1
+       right of LOD0, LOD2 under LOD1 and so on (128x128 at 16 bpp: pitch 180h,
+       LOD1 at +100h, LOD2 at +6000h). On the Series 4 each level has half the
+       previous pitch (16-byte aligned). Zero: rows packed. */
+    tptch = n9_dreg(n9, (n9->type == N9_T2R4) ? DE_TPTCH : DE_SPTCH) & 0xffff;
     for (int i = 0; i < t->lods; i++) {
-        uint32_t p = n9_dreg(n9, DE_TPTCH) & 0xffff;
+        uint32_t p = tptch;
         int      w = t->lw2 - i;
 
-        /* The Series 3's Win9x driver leaves TPTCH at 0: its rows are then
-           taken as packed, each level's width at 128-bit alignment. */
         if (!p)
             p = ((((w < 0) ? 1 : (1 << w)) * t->bits) >> 3);
-        else
+        else if (n9->type == N9_T2R4)
             p >>= i;
         p = (p + 15) & ~15;
         t->org[i]   = n9_dreg(n9, ((n9->type == N9_T2R4) ? DE_LOD0_T2R4 : DE_LOD0_T2R) + i * 4) & 0x1fffff0;
         t->pitch[i] = (p < 16) ? 16 : p;
     }
-    if (n9_dreg(n9, DE_TPTCH) & 0xffff)
-        t->pitch[0] = n9_dreg(n9, DE_TPTCH) & 0xffff;
+    if (tptch)
+        t->pitch[0] = tptch;
+    if (n9_do_log) {
+        /* Each texture set-up once (by control word and origin). */
+        static uint32_t seen[512][2];
+        static int      nseen;
+        int             found = 0;
+
+        for (int i = 0; i < nseen; i++)
+            if ((seen[i][0] == tc) && (seen[i][1] == t->org[0]))
+                found = 1;
+        if (!found && (nseen < 512)) {
+            seen[nseen][0]   = tc;
+            seen[nseen++][1] = t->org[0];
+            n9_log("N9: texture tc %08X fmt %02X %ibpp %ix%i lods %i tptch %04X org %06X %06X %06X pitch %i %i\n", tc,
+                   t->tsize, t->bits, 1 << t->lw2, 1 << t->lh2, t->lods, tptch, t->org[0], t->org[1],
+                   t->org[2], t->pitch[0], t->pitch[1]);
+            dump = 1;
+        }
+    }
     t->border     = n9_dreg(n9, DE_TBORD);
     t->key_on     = !!(c3d & 0x8000);
     t->key_out    = !!(c3d & 0x4000);
+    if (n9->type != N9_T2R4) {
+        /* Series 3: 15:14 01 inclusive, 10 exclusive (the Series 4: 15 enable,
+           14 exclusive). */
+        t->key_on  = (((c3d >> 14) & 3) == 1) || (((c3d >> 14) & 3) == 2);
+        t->key_out = ((c3d >> 14) & 3) == 2;
+    }
     t->key_lo     = n9_dreg(n9, DE_KEY3D_LO) & 0xffffff;
     t->key_hi     = n9_dreg(n9, DE_KEY3D_HI) & 0xffffff;
     if (t->pal) {
@@ -1629,6 +1714,8 @@ n9_3d_tex_setup(n9_t *n9, n9_tex_t *t)
         for (int i = 0; i < n; i++)
             t->palette[i] = n9_expand(t->fmt, n9_px_read(n9, po + i * esz, esz));
     }
+    if (dump)
+        n9_tex_dump(n9, t, tc);
 }
 
 /* One texel, ARGB 8888; *keyed set when it falls in the 3D key range. */
@@ -1830,10 +1917,10 @@ static const uint8_t n9_bayer8[8][8] = {
 };
 
 static inline uint32_t
-n9_dither(uint32_t argb, int dsize, int x, int y)
+n9_dither(uint32_t argb, int dsize, int x, int y, int m)
 {
     static const uint8_t drop[4][3] = { { 3, 3, 2 }, { 3, 3, 3 }, { 0, 0, 0 }, { 3, 2, 3 } };
-    int t = n9_bayer8[y & 7][x & 7];
+    int t = n9_bayer8[y & m][x & m]; /* the 2x2/4x4 Bayer matrices are its corner, scaled */
     uint32_t o = argb & 0xff000000;
 
     if (dsize == 2)
@@ -1925,6 +2012,8 @@ typedef struct n9_3d_t {
     uint32_t alpha;
     int      rop;
     int      solid;
+    int      dmask; /* ordered dither: 0 off, 1 2x2, 3 4x4, 7 8x8 */
+    int      afog;  /* Series 3 AMSK: alpha fogged too */
 } n9_3d_t;
 
 static void
@@ -1932,6 +2021,23 @@ n9_3d_init(n9_t *n9, n9_3d_t *s)
 {
     s->n9    = n9;
     s->c3d   = n9_dreg(n9, DE_3DCNTRL);
+    s->dmask = (s->c3d & 0x10000) ? 7 : 0;
+    s->afog  = 0;
+    if (n9->type != N9_T2R4) {
+        /* Series 3 3D_CTRL where it differs:
+           17:16 DOP, dither 0 off / 1 2x2 / 2 4x4 / 3 8x8 (the Series 4 has DOP
+           16 and ABS, alpha blend select, at 17 -- REV3DD32 sets 30000h with
+           D3D's dithering, which as ABS inverted every alpha-tested texel);
+           21 reserved (SSC on the Series 4), 26 AMSK, alpha fogged (RSC on
+           the Series 4); 15:14 3D keying, taken in n9_3d_tex_setup(). */
+        static const int dm[4] = { 0, 1, 3, 7 };
+
+        s->dmask = dm[(s->c3d >> 16) & 3];
+        s->afog  = !!(s->c3d & 0x4000000);
+        s->c3d &= ~(0x30000 | 0x200000 | 0x4000000);
+        if (s->dmask)
+            s->c3d |= 0x10000;
+    }
     s->tc    = n9_dreg(n9, DE_TEXCNTRL);
     s->ac    = n9_dreg(n9, DE_ACNTRL);
     s->dsize = (n9_dreg(n9, DE_BUF_CTRL) >> 24) & 3;
@@ -2040,6 +2146,8 @@ n9_3d_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *sp
         r = (r * f + (int) ((s->fog >> 16) & 0xff) * (255 - f)) / 255;
         g = (g * f + (int) ((s->fog >> 8) & 0xff) * (255 - f)) / 255;
         b = (b * f + (int) (s->fog & 0xff) * (255 - f)) / 255;
+        if (s->afog)
+            a = (a * f + (int) (s->fog >> 24) * (255 - f)) / 255;
     }
 
     if (a < 0) a = 0;
@@ -2099,7 +2207,7 @@ n9_3d_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *sp
         res = texel & 0xff; /* 8-bit index mode: the index straight to the DAC */
     else {
         if (c3d & 0x10000)
-            res = n9_dither(res, s->dsize, x, y);
+            res = n9_dither(res, s->dsize, x, y, s->dmask);
         res = n9_pack(res, s->dsize);
     }
 
@@ -2118,9 +2226,13 @@ n9_3d_lod(n9_3d_t *s, float dudx, float dvdx, float dudy, float dvdy, int *frac)
     int   li;
 
     *frac = 0;
-    if (rho <= 1.0f)
+    if (!(rho > 1.0f)) /* NaN too */
         return 0;
-    l  = 0.5f * log2f(rho);
+    l = 0.5f * log2f(rho);
+    if (!(l < (float) (s->tex.lods - 1))) { /* also infinite: (int) inf is INT_MIN */
+        *frac = 0;
+        return s->tex.lods - 1;
+    }
     li = (int) l;
     *frac = (int) ((l - (float) li) * 256.0f);
     if (li >= s->tex.lods - 1) {
@@ -2152,6 +2264,25 @@ n9_trian3d(n9_t *n9)
                v[0].x, v[0].y, v[0].z, v[0].w, n9_dreg(n9, DE_CP0 + 5 * 4), v[0].u, v[0].v,
                v[1].x, v[1].y, v[1].z, v[1].w, n9_dreg(n9, DE_CP0 + 13 * 4), v[1].u, v[1].v,
                v[2].x, v[2].y, v[2].z, v[2].w, n9_dreg(n9, DE_CP0 + 21 * 4), v[2].u, v[2].v);
+
+    if (n9_do_log) {
+        /* Each 3D state once (3D_CNTRL, ACNTRL, TEX_CNTRL's low half and format). */
+        static uint32_t seen[256][3];
+        static int      nseen;
+        int             found = 0;
+        uint32_t        k2    = s.tc & 0x1f00ffff;
+
+        for (int i = 0; i < nseen; i++)
+            if ((seen[i][0] == s.c3d) && (seen[i][1] == s.ac) && (seen[i][2] == k2))
+                found = 1;
+        if (!found && (nseen < 256)) {
+            seen[nseen][0]   = s.c3d;
+            seen[nseen][1]   = s.ac;
+            seen[nseen++][2] = k2;
+            n9_log("N9: 3D state c3d %08X ac %08X tc %08X buf %08X alpha %08X fog %08X glb %08X\n", s.c3d, s.ac, s.tc,
+                   n9_dreg(n9, DE_BUF_CTRL), s.alpha, s.fog, n9_dreg(n9, DE_GLBLENDC));
+        }
+    }
 
     area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
     if (!(area != 0.0f) || (fabsf(area) > 1e12f))
@@ -3847,6 +3978,7 @@ n9_init(const device_t *info)
     n9_update_mappings(n9);
 
     n9_log("N9: %s, %i MB %s\n", info->name, memory, n9->wram ? "WRAM" : "SGRAM");
+    debug_cmd_set_device_hook(n9_debug_hook);
 
     return n9;
 }
@@ -3856,6 +3988,7 @@ n9_close(void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
+    debug_cmd_set_device_hook(NULL);
     ddc_close(n9->ddc_dev);
     i2c_gpio_close(n9->i2c);
     svga_close(&n9->svga);
