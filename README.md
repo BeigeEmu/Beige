@@ -1,11 +1,26 @@
-# ⚠️ No support or instructions will be given for this project.
-
-# This was AI coded... grab an AI to sort it out.
-
----
-
 Beige
 =====
+
+A low-level emulator of IBM PCs and compatibles, from the 1981 PC to the early 2000s.
+
+<table>
+  <tr>
+    <td><img src="Docs/screenshots/geforce256-quake3.jpg" alt="Quake III Arena on the emulated GeForce 256"></td>
+    <td><img src="Docs/screenshots/geforce256-3dmark2000.jpg" alt="3DMark 2000 on the emulated GeForce 256"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Quake III Arena on the NVIDIA GeForce 256</sub></td>
+    <td align="center"><sub>3DMark 2000 on the GeForce 256, with hardware transform and lighting</sub></td>
+  </tr>
+  <tr>
+    <td><img src="Docs/screenshots/verite-v2200-turok.jpg" alt="Turok on the Rendition Verite V2200"></td>
+    <td><img src="Docs/screenshots/intel810-3dmark99.jpg" alt="3DMark 99 on Intel 815 integrated graphics"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Turok on the Rendition Verite V2200</sub></td>
+    <td align="center"><sub>3DMark 99 on the Intel 815's integrated graphics</sub></td>
+  </tr>
+</table>
 
 Windows x64 builds are on the [releases page](https://github.com/BeigeEmu/Beige/releases). They are static: one `Beige.exe`, no DLLs. The ROMs are not included: use [Xeon3D/roms](https://github.com/Xeon3D/roms), which also has the NVIDIA BIOSes (`roms/video/nvidia/nv3` and `nv4`).
 
@@ -28,6 +43,9 @@ Graphics cards
 
 ### Others
 * **IGS CyberPro 2000** (PCI): VBE modes up to 1280x1024, the 2D engine and hardware cursor with IGS's drivers for Windows 3.1, 95, NT 3.51 and NT 4.0, and Linux's `cyber2000fb`.
+
+  <img src="Docs/screenshots/cyberpro-wfw311.png" alt="Windows for Workgroups 3.11 with IGS's accelerated driver" width="480">
+
 * **S3 Savage3D** (STB Nitro 3200) and **Savage4** (Manli), AGP: 2D, command DMA and the 3D engine.
 * **S3 ViRGE/MX** (STB Symmetry 3D, generic AGP) and **ViRGE/MX+**.
 * **3Dlabs Permedia 2** (STB GLyder MAX-2+, ELSA WINNER 2000/Office, GLoria Synergy).
@@ -48,6 +66,17 @@ Processors
 * **Multiprocessor machines:** two processors on the dual-socket boards (ASUS P/I-P65UP5 and P/I-P54NP4D, AIR 54TDP and P6KDI, Micronics Dual Fortress, Supermicro S2DGE, Siemens-Nixdorf D823, Intergraph TD-3), four on the **Acer AcerAltos 19000Pro4** and six on the **ALR Revolution 6X6**, with its touch LCD front panel running ALR's own firmware. Linux runs on every processor of all of them; Windows NT 4.0 and 2000 and BeOS on several.
 * Each emulated processor can run on a **host core of its own**.
 
+<table>
+  <tr>
+    <td><img src="Docs/screenshots/smp-windows2000.png" alt="Windows 2000 Task Manager with two processors busy" width="560"></td>
+    <td><img src="Docs/screenshots/alr6x6-front-panel.png" alt="The ALR 6X6 front panel showing six processors" width="200"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Windows 2000 keeping two Pentium Pros busy on the ASUS P/I-P65UP5</sub></td>
+    <td align="center"><sub>The ALR 6X6's front panel with its six processors</sub></td>
+  </tr>
+</table>
+
 Machines and chipsets
 ---------------------
 * **Intel 815EP / ICH2** (ASUS CUSL2-C, Jetway J-815EPDA, 6A815EPQ), **Intel 815E** (Biostar M6TSL) and **Intel 845** (ASUS P4B).
@@ -59,6 +88,8 @@ Machines and chipsets
 Sound
 -----
 * **Roland Sound Canvas** MIDI output: the boards of [88emu](https://github.com/dsp56300/gearmulator) (SC-55 to SC-8850, the MT-32s, CM-32L/CM-32P/CM-64), running their own firmware, with each synthesizer's front panel in a window of its own. Its Configure window lists the ROM images each board needs and which are found.
+
+  <img src="Docs/screenshots/sound-canvas-sc8850.png" alt="The SC-8850's front panel in its own window" width="720">
 * **Sound Blaster AWE32/AWE64:** the EMU8000 from the AWE32Emu project, corrected against recordings of a real card (filter, envelopes, interpolation, reverb, chorus, equaliser, output level).
 * Audio input on every card whose real hardware could record.
 * **C-Media CMI8330** (ISA PnP), **Yamaha DS-1** YMF724F/740C/744B/754 (PCI) and the **Intel ICH AC'97** controller.
@@ -76,6 +107,19 @@ PC Cards, USB and capture
 * **PC Card controllers:** Cirrus CL-PD6722, Intel 82365SL and the PCI Intel 82092AA, with cards inserted and removed from the status bar while the machine runs: 3Com 3C589D, TRENDnet TE100-PC16, 3Com 3C562D LAN + modem, Hayes Accura 56K, Adaptec APA-1460 SlimSCSI.
 * **USB:** UHCI, OHCI and EHCI controllers, the chipsets' on-board USB (with legacy keyboard support), USB 1.1 and 2.0 hubs, a USB keyboard and mouse, and host device passthrough (libusb, or UsbDk on Windows) including isochronous transfers. USB ports are assigned in Settings > Ports > USB.
 * **Video capture:** Brooktree Bt848/848A/849A and Conexant Fusion 878A, fed by the video input.
+
+<table>
+  <tr>
+    <td><img src="Docs/screenshots/settings-modems.png" alt="Settings: Modems"></td>
+    <td><img src="Docs/screenshots/settings-usb.png" alt="Settings: Ports, USB"></td>
+    <td><img src="Docs/screenshots/settings-pc-cards.png" alt="Settings: Other peripherals, PCMCIA"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Modems on COM ports and the internal modem</sub></td>
+    <td align="center"><sub>USB ports, with a USB 2.0 hub on a VIA card</sub></td>
+    <td align="center"><sub>Two PC Card sockets: a 3Com LAN + modem card and an Adaptec SCSI card</sub></td>
+  </tr>
+</table>
 
 Guest integration
 -----------------
