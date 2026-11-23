@@ -20,7 +20,7 @@
  *          the video pipeline (format, windows, hardware cursor, tiling) at
  *          B0h-FFh, the V-Port, the Rambus interface (200h-240h), DDC at 280h,
  *          a copy of PCI configuration space at 300h-3FFh and the 2D engine at
- *          400h-FFFh; 4000h-7FFFh is the 3D engine (stored, not rendered).
+ *          400h-FFFh; 4000h-7FFFh is the 3D engine.
  *          Each half is four 4 KB apertures with no, word or dword byte swap.
  *          BAR 1 is the frame buffer: four 8 MB apertures with the same swaps.
  *          The 5465 swapped them: BAR 0 the frame buffer, BAR 1 the
@@ -33,7 +33,21 @@
  *          operation before it sends a host blit's data.
  *
  *          BEIGE_LAGUNA_LOG=1 logs MMIO writes below 400h, Rambus transactions
- *          and every blit; 2 also 2D register writes; 3 the clipped rows.
+ *          and every blit; 2 also 2D/3D register writes and display list
+ *          starts; 3 the clipped rows, display list instructions and 3D draws;
+ *          4 register reads. debug_cmd "dev log N" changes it while running,
+ *          "dev state" logs the display list engine and video registers.
+ *
+ *          Second stage: the prefetch unit runs display lists from host memory
+ *          at once when a BRANCH/CALL reaches PF_INST_3D (the 5465 driver,
+ *          CLGDD32.DLL, does DirectDraw through them: 2D blits through the
+ *          COMMAND port 480h, resize BitBLTs, and retires lists by the
+ *          sequence it leaves in PF_CTL_3D 15:8); the 3D engine draws the
+ *          DRAW_POLY/LINE/POINT instructions (spans from the main slope,
+ *          Gouraud, Z, tiled host textures, quadratic perspective, lighting,
+ *          alpha); resize BitBLTs with format conversion (UYVY to RGB) and the
+ *          chroma key; the CR11 vertical interrupt and the prefetch engine's
+ *          on INTA#.
  *
  *          Memory model: RDRAM is organised in 2 KB pages that the hardware
  *          maps as tiles (128x16 or 256x8 bytes) with bank interleave; the
@@ -3220,7 +3234,8 @@ laguna_pf_inst_write(laguna_t *dev, uint32_t inst)
     if ((op >= 0x07) && (op <= 0x0a)) {
         if (!(laguna_r3d32(dev, 0x404) & 1))
             return; /* Enable_Instruction_Fetch clear */
-        laguna_log("Laguna: display list start %08x base %08x\n", inst, laguna_r3d32(dev, 0x400));
+        if (laguna_log_level >= 2)
+            laguna_log("Laguna: display list start %08x base %08x\n", inst, laguna_r3d32(dev, 0x400));
         dev->pf_pc   = 0;
         dev->pf_mode = PF_MODE_RUN;
         laguna_pf_exec(dev, inst, NULL, 0, 0);
@@ -3981,7 +3996,7 @@ laguna_reg_write(laguna_t *dev, int reg, uint32_t val, int size)
     if (reg & 0x4000) {
         int r = reg & 0xfff;
 
-        if (laguna_log_level >= 2 || (r >= 0x400 && r < 0x800))
+        if (laguna_log_level >= 2)
             laguna_log("Laguna: 3D write %03x <- %08x (%d) @%04x:%08x\n", r, val, size, CS, cpu_state.pc);
         laguna_3d_reg_write(dev, r, val, size);
         return;
@@ -4301,6 +4316,10 @@ laguna_debug_hook(const char *args)
               laguna_r3d32(dev, 0x424), dev->pf_int_en, dev->pf_irq, dev->irq_state, dev->svga.vert_int, dev->svga.crtc[0x11]);
         pclog("Laguna: format %04x ext_ovl %02x key %02x/%02x vs_control %08x\n", dev->format, dev->mmio[0xb4],
               dev->mmio[0xb8], dev->mmio[0xbc], dev->vs_control);
+        pclog("Laguna: CR08 %02x AR13 %02x memaddr_latch %x scrollcache %d x_add %d hdisp %d htotal %d hblank %d-%d ovsc %d\n",
+              dev->svga.crtc[8], dev->svga.attrregs[0x13], dev->svga.memaddr_latch, dev->svga.scrollcache,
+              dev->svga.x_add, dev->svga.hdisp, dev->svga.htotal, dev->svga.hblankstart, dev->svga.hblank_end_val,
+              dev->svga.monitor->mon_overscan_x);
         for (int i = 0x80; i < 0x200; i += 16) {
             pclog("Laguna: %03x:", i);
             for (int j = 0; j < 16; j++)
