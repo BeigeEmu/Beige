@@ -2121,6 +2121,32 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   dialogs, window restore and Solitaire, text, icons and the hardware pointer. There is no OS/2 driver for the
   CyberPro 2000 (13xos2.zip is IGS's 1994 IGA168x one).
   Report: `F:\Claude\Beige\Reports\CyberPro 2000 emulation 2026-11-22.md`.
+- Cirrus Logic Laguna (2026-11-23, first stage; `src/video/vid_cl_gd546x.c`, not the 54xx code): CL-GD5464
+  (`cl_gd5464_pci`, 1013:00D4; BIOSes CL 1.63a default, CL 1.45a 5934-1, DSystems Wizard 3D 1.44a) and CL-GD5465
+  (`cl_gd5465_agp`, 1013:00D6, AGP 1.0 capability at 80h; CL 1.70d default, Chaintech 1.62c, PINE PT-5965 1.71e;
+  `cl_gd5465_pci`: Cornerstone ImageAccel 3 2.00 b1 default, CL 1.70d), 2/4/6/8 MB (default 4), ROMs in
+  `roms/video/laguna/`. No ROM is a 5462's (00D0): not offered. References: the GD546x hardware/software manuals
+  (`Info\Specs\Video\Cirrus\cl-gd546x_manuals.zip`) and Xorg's lg driver. VGA core plus SR6 (12h), SR7 bit 0
+  (packed 8 bpp), GR9/GRA offsets (GRB bit 0 dual, bit 5 16 KB granularity -- the BIOS's VBE 4F05h), CR19-CR1E;
+  everything else in the 32 KB MMIO BAR (4 KB apertures with byte swaps; 4000h-7FFFh the 3D engine, stored only).
+  The 5465 swaps the BARs (BAR 0 frame buffer 32 MB, BAR 1 registers). VRAM is kept in the linear layout: tiling
+  is transparent to the LFB, the engine and the display; only the hardware cursor address (E8h) is physical and is
+  found back through the Xorg driver's tile formulas (5465: bank = (xt + yt) mod IL, 1 MB banks). Display: the
+  format register (C0h) drives the depth with VS_CONTROL (PCI FCh) EXT_DISP, or with GR5 bit 6 / SR7 bit 0 when it
+  names more than 8 bpp (the BIOS's banked VBE hi-colour modes); tiled pitch from DTTC (5462/4) or TileCtrl 2C4h
+  (5465); CR1B bit 5 blanks on display enable. The BIOS sizes memory over the Rambus registers (200h-240h):
+  emulated 16 Mbit RDRAMs answer DeviceId/Mode/DeviceType through the SIN/SOUT chain; 5462/4 acknowledge in RIF
+  bits 15:14, on the 5465 those bits read back (concurrent RDRAM). DDC at 280h. 2D engine: byte-based (OPn_opRDRAM
+  and BLTEXT X are converted by the pixel size on write; opMRDRAM/MBLTEXT not), three operands from RDRAM, SRAM,
+  host data or a fill, LSB-first mono expansion, 8x8 patterns with PATOFF, ternary ROPs, BITMASK, colour/mono
+  transparency, results to RDRAM, host or SRAM, the 5465's clip rectangle (590h-597h, DRAWDEF bit 11); a blit
+  latches its registers when it starts (the Win9x driver sets up the next one before sending host data). Not done:
+  resize/auto BLTs, the 3D engine and display lists, V-Port/video windows, interrupts. Verified: POST with all
+  seven BIOSes (AX6BC); Win98 SE with Cirrus's 5465 driver 2.00 (`Driver ISOs\Cirrus Logic Laguna GD5465 Win9x
+  driver 2.00 (w98-2-00).iso`) at 1024x768 in 8, 16 and 24 bpp, accelerated, hardware cursor; DOS VBE modes banked
+  and LFB 640x480-1280x1024 in 8/16/24 bpp (`Test-Programs\laguna-vbe`). DirectDraw reports disabled. Rig
+  `Work-Rigs\laguna-gd546x\laguna-w98`. `BEIGE_LAGUNA_LOG=1|2|3`. Report:
+  `F:\Claude\Beige\Reports\Cirrus Laguna GD546x - first stage 2026-11-23.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

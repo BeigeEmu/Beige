@@ -23,6 +23,17 @@
  *          400h-FFFh; 4000h-7FFFh is the 3D engine (stored, not rendered).
  *          Each half is four 4 KB apertures with no, word or dword byte swap.
  *          BAR 1 is the frame buffer: four 8 MB apertures with the same swaps.
+ *          The 5465 swapped them: BAR 0 the frame buffer, BAR 1 the
+ *          registers (its BIOS remaps BAR 1 into A0000h/B0000h itself). Its
+ *          2D engine adds a clip rectangle (590h-597h, DRAWDEF bit 11) and
+ *          keeps the tiling controls in TileCtrl (2C4h).
+ *
+ *          The engine's registers are double buffered: a blit latches them
+ *          when it starts (bltp), as the Windows driver programs the next
+ *          operation before it sends a host blit's data.
+ *
+ *          BEIGE_LAGUNA_LOG=1 logs MMIO writes below 400h, Rambus transactions
+ *          and every blit; 2 also 2D register writes; 3 the clipped rows.
  *
  *          Memory model: RDRAM is organised in 2 KB pages that the hardware
  *          maps as tiles (128x16 or 256x8 bytes) with bank interleave; the
