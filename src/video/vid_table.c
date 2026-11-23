@@ -216,6 +216,8 @@ video_cards[] = {
     { .device = &gd5440_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5446_pci_device,                             .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &gd5480_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &gd5464_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &gd5465_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &millennium_device,                             .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &millennium_ii_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mystique_device,                               .flags = VIDEO_FLAG_TYPE_SEC       },
@@ -254,6 +256,7 @@ video_cards[] = {
     { .device = &p9100_viper_se_pci_device,                     .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &p9100_papilio_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      },
     /* AGP */
+    { .device = &gd5465_agp_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mach64gtc_agp_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64ragepro_device,                          .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mach64ragelt_agp_device,                       .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
