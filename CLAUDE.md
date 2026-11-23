@@ -2078,10 +2078,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   one, sizes +60h/+62h, command +7Ch started by writing +7Fh): status +11h bit 6 idle/ready, bit 7 busy during a
   host transfer (IGA2K.DRV waits for 40h before a command and for 47h clear before host data); host data goes
   through the frame buffer window (33h bits 1/5 clear). Colour expansion (bit 20, transparent with bit 22) sends
-  packed rows, the whole transfer padded to a dword (13Ch = bytes less one); text out (pattern 1/5) sends command
-  dwords instead: 04h pixels (19:16 count less one, bits from 15 down), 08h end of row, 0Fh end of data. The
-  ternary op (Bh) indexes its ROP with the source as the top bit (S.4 + P.2 + D: the driver sends ACh for GDI's
-  B8h); its source is the host data or the second map (+174h/+118h), its pattern the foreground or a tile.
+  packed rows, the whole transfer padded to a dword (13Ch = bytes less one); colour host data sends each row as
+  whole dwords. Text out (pattern 1/5) sends command dwords instead, each dword's bytes taken by address in any
+  order (IGA168X.DRV writes the high word first): 04h pixels (23:16 count less one; the first 16 bits from bit 15
+  down, then the low words of further dwords), 01h a gap of count pixels, 08h end of row, 0Fh end of data; only
+  the height bounds it (IGA168X.DRV leaves +60h as the last operation set it). The ternary op (Bh) indexes its
+  ROP with the source as the top bit (S.4 + P.2 + D: the driver sends ACh for GDI's B8h); its source is the host
+  data or the second map (+174h/+118h), its pattern the foreground, a tile or with pattern field 8 the first map
+  as a pixmap (IGA168X.DRV's screen copies send GDI's ROP, CCh, that way). The 32x32 sprite (3CF/56 bit 1 clear)
+  is the last 256 bytes of the 1 KB block, 8 bytes a row; 64x64 the whole block, 16 a row.
   Commands run at once. Not modelled: video window/capture/PIP/TV encoder (registers stored only), bus master,
   the vertical interrupt, colour pattern tiles beyond what the drivers used. `BEIGE_CYBERPRO_LOG=1` logs the
   engine's commands and unknown registers; 2 also register reads, engine writes and host data; 3 frame buffer
@@ -2098,10 +2103,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   CyberPro 2000 NT 3.51 driver.img`; the image's layout is UK) with IGA168X.SYS at 800x600x8 -- an unaccelerated
   ET4000-sample miniport on Microsoft's VGA/VGA256/VGA64K DLLs; it reads 92h, any value is accepted. Windows 3.1
   (WfW 3.11, rig `igs-cp2k-w31`, IGA168X.DRV installed with DOS Setup's Other display from C:\IGS31\DISK1\WIN31;
-  EMM386 must exclude B000-BFFF, IGAVDD.386 refuses to start otherwise) runs with colour icons right but no text,
-  a black square for the pointer and stray pixels on the top line: its text-out commands (pattern 1/5) come with
-  no data at all through any window the model sees -- open. There is no OS/2 driver for the CyberPro 2000
-  (13xos2.zip is IGS's 1994 IGA168x one).
+  EMM386 must exclude B000-BFFF, IGAVDD.386 refuses to start otherwise) at 640x480x8: Program Manager, menus,
+  dialogs, window restore and Solitaire, text, icons and the hardware pointer. There is no OS/2 driver for the
+  CyberPro 2000 (13xos2.zip is IGS's 1994 IGA168x one).
   Report: `F:\Claude\Beige\Reports\CyberPro 2000 emulation 2026-11-22.md`.
 
 ## Layout and the staged rig
