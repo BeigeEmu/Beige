@@ -374,7 +374,9 @@ i740_update_cursor(i740_t *dev)
     if (dev->xr[XR_CURSOR_Y_HI] & 0x80)
         y = -y;
 
-    base = ((dev->xr[XR_CURSOR_BASE_LO] & 0xf0) << 8) | (dev->xr[XR_CURSOR_BASE_HI] << 16);
+    /* XRA2 is address bits 15:8 (as the 69000; XFree86 only sets 15:12, Intel's
+       driver puts the cursor right after a 720x576x16 screen, at CA800h). */
+    base = (dev->xr[XR_CURSOR_BASE_LO] << 8) | ((dev->xr[XR_CURSOR_BASE_HI] & 0x3f) << 16);
 
     svga->hwcursor.ena       = mode && (dev->xr[XR_PIXPIPE_0] & 0x10);
     svga->hwcursor.cur_xsize = size;
