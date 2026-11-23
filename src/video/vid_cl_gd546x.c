@@ -3419,14 +3419,17 @@ typedef struct laguna_3d_t {
 static int
 laguna_texel_bytes(int mode)
 {
+    /* TX_CTL0_3D 10:8: 0 4-bpp TLUT, 1 reserved, 2 8-bpp TLUT, 3 3:3:2,
+       4 5:6:5, 5 a:5:5:5, 6 a:8:8:8 */
     switch (mode) {
         case 0:
             return 0; /* 4 bpp, two per byte */
         case 1:
         case 2:
-            return 1;
         case 3:
+            return 1;
         case 4:
+        case 5:
             return 2;
         default:
             return 4;
@@ -3471,16 +3474,32 @@ laguna_3d_tex_load(laguna_t *dev, laguna_3d_t *s)
         uint32_t base = laguna_r3d32(dev, 0x210);
         uint32_t off  = laguna_r3d32(dev, 0x214) & 0x3ffffc;
 
+        static uint8_t raw[LAGUNA_TEX_CACHE];
+        uint32_t       rowb = s->tbpp ? (s->tw * s->tbpp) : (s->tw / 2);
+
         if (base & 1) {
             for (uint32_t o = 0; o < size; o += 4096) {
                 uint32_t pte;
                 uint32_t a = off + o;
 
                 dma_bm_read((base & ~0xfff) + ((a >> 12) << 2), (uint8_t *) &pte, 4, 4);
-                dma_bm_read((pte & ~0xfff) | (a & 0xfff), &dev->tex_cache[o], (size - o < 4096) ? (size - o) : 4096, 4);
+                dma_bm_read((pte & ~0xfff) | (a & 0xfff), &raw[o], (size - o < 4096) ? (size - o) : 4096, 4);
             }
         } else
-            dma_bm_read((base & ~0xfff) + off, dev->tex_cache, size, 4);
+            dma_bm_read((base & ~0xfff) + off, raw, size, 4);
+        /* Host maps are tiled in 64-byte tiles, 16 bytes by 4 lines, the
+           tiles row after row (worked out from the DxDiag cube's texture:
+           the 64-byte fetches HXY_BASE1_LENGTH_3D speaks of). */
+        for (uint32_t v = 0; v < (uint32_t) s->th; v++) {
+            for (uint32_t b = 0; b < rowb; b += 16) {
+                uint32_t tile = (v >> 2) * (rowb >> 4) + (b >> 4);
+                uint32_t src  = tile * 64 + (v & 3) * 16;
+                uint32_t dst  = v * rowb + b;
+
+                if ((src + 16 <= size) && (dst + 16 <= size))
+                    memcpy(&dev->tex_cache[dst], &raw[src], 16);
+            }
+        }
     } else {
         /* RDRAM: TX_XYBASE's X byte offset (12:5) and Y line (28:20, 16s) */
         uint32_t xb  = ((s->txbase >> 5) & 0xff) << 5;
@@ -3520,22 +3539,23 @@ laguna_texel(laguna_t *dev, const laguna_3d_t *s, int u, int v, int *rgb, int *m
             break;
         }
         case 1:
+        case 2:
             t = s->tdata[v * s->tw + u];
             rgb[0] = rgb[1] = rgb[2] = t;
             break;
-        case 2:
+        case 3:
             t      = s->tdata[v * s->tw + u];
             rgb[0] = (t & 0xe0);
             rgb[1] = (t & 0x1c) << 3;
             rgb[2] = (t & 0x03) << 6;
             break;
-        case 3:
+        case 4:
             t      = s->tdata[(v * s->tw + u) * 2] | (s->tdata[(v * s->tw + u) * 2 + 1] << 8);
             rgb[0] = (t >> 11) << 3;
             rgb[1] = ((t >> 5) & 0x3f) << 2;
             rgb[2] = (t & 0x1f) << 3;
             break;
-        case 4:
+        case 5:
             t      = s->tdata[(v * s->tw + u) * 2] | (s->tdata[(v * s->tw + u) * 2 + 1] << 8);
             rgb[0] = ((t >> 10) & 0x1f) << 3;
             rgb[1] = ((t >> 5) & 0x1f) << 3;
@@ -3864,14 +3884,20 @@ laguna_3d_draw(laguna_t *dev, uint32_t inst)
     /* DRAW_POLY: area 1 then area 2, a span per scanline from the main
        slope towards X_3D bit 31's side. */
     {
-        int32_t vm = v, um = u, dvo_l = dvo, duo_l = duo, dvm_l = dvm, dum_l = dum;
+        /* Texture coordinates with 24 bits of fraction: the first-order
+           deltas are 16.16, the second-order ones (D2*, *_ORTHO_ADD) 8.24
+           -- the 5465 driver's values only add up across a face that way. */
+        int64_t vm = (int64_t) v << 8, um = (int64_t) u << 8;
+        int64_t dvo_l = (int64_t) dvo << 8, duo_l = (int64_t) duo << 8;
+        int64_t dvm_l = (int64_t) dvm << 8, dum_l = (int64_t) dum << 8;
         int     lines = n1 + n2;
 
         for (int i = 0; i < lines; i++) {
             int     y    = y0 + i;
             int32_t ww   = (i < n1) ? w : w;
             int     xa, xb, nx;
-            int32_t cc[3], zz = z, aa = a, uu = um, vv = vm, dvs = dvo_l, dus = duo_l;
+            int32_t cc[3], zz = z, aa = a;
+            int64_t uu = um, vv = vm, dvs = dvo_l, dus = duo_l;
 
             if (i == n1)
                 w = w2 ? w2 : w;
@@ -3894,7 +3920,7 @@ laguna_3d_draw(laguna_t *dev, uint32_t inst)
                 if (nx > 0) {
                     if (!left) {
                         for (int x = xa; x <= xb; x++) {
-                            laguna_3d_pixel(dev, &s, x, y, cc, zz, aa, uu, vv);
+                            laguna_3d_pixel(dev, &s, x, y, cc, zz, aa, (int32_t) (uu >> 8), (int32_t) (vv >> 8));
                             for (int k = 0; k < 3; k++)
                                 cc[k] += dco[k];
                             zz += dzo;
@@ -3908,7 +3934,7 @@ laguna_3d_draw(laguna_t *dev, uint32_t inst)
                         }
                     } else {
                         for (int x = xb; x >= xa; x--) {
-                            laguna_3d_pixel(dev, &s, x, y, cc, zz, aa, uu, vv);
+                            laguna_3d_pixel(dev, &s, x, y, cc, zz, aa, (int32_t) (uu >> 8), (int32_t) (vv >> 8));
                             for (int k = 0; k < 3; k++)
                                 cc[k] += dco[k];
                             zz += dzo;
