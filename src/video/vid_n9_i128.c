@@ -469,30 +469,6 @@ n9_pixels_per_vclk(n9_t *n9, int bpp)
     return bits / bpp;
 }
 
-/* 8 bpp from the CRT controller: linear, through the DAC's palette. */
-static void
-n9_render_8bpp(svga_t *svga)
-{
-    uint32_t *p;
-    uint32_t  addr = svga->memaddr;
-
-    if ((svga->displine + svga->y_add) < 0)
-        return;
-
-    if (svga->changedvram[(addr & svga->vram_display_mask) >> 12] || svga->changedvram[((addr + svga->hdisp) & svga->vram_display_mask) >> 12] ||
-        svga->fullchange) {
-        p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
-
-        if (svga->firstline_draw == 2000)
-            svga->firstline_draw = svga->displine;
-        svga->lastline_draw = svga->displine;
-
-        for (int x = 0; x < svga->hdisp; x++)
-            p[x] = svga->pallook[svga->vram[(addr + x) & svga->vram_display_mask] & svga->dac_mask];
-    }
-    svga->memaddr = (addr + svga->hdisp) & svga->vram_display_mask;
-}
-
 static void
 n9_recalctimings(svga_t *svga)
 {
@@ -601,7 +577,9 @@ n9_recalctimings(svga_t *svga)
     switch (bpp) {
         default:
             svga->map8   = svga->pallook;
-            svga->render = getenv("BEIGE_N9_SVGA8") ? svga_render_8bpp_highres : n9_render_8bpp;
+            /* Beige's shared renderer, now that it ignores the VGA's CRTC and
+               attribute state under a native CRTC (svga->native_crtc). */
+            svga->render = svga_render_8bpp_highres;
             break;
         case 15:
             svga->render = svga_render_15bpp_highres;
