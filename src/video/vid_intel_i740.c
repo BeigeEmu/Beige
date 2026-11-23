@@ -852,8 +852,13 @@ i740_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
     i740_t *dev = (i740_t *) priv;
 
     addr &= I740_LFB_SIZE - 1;
-    if (addr >= dev->vram_size)
+    if (addr >= dev->vram_size) {
+        if (i740_trace || (i740_unk_n < 200)) {
+            i740_unk_n++;
+            pclog("i740: LFB write past the memory %06X at %04X:%08X\n", addr, CS, cpu_state.pc);
+        }
         return;
+    }
     dev->svga.changedvram[addr >> 12] = dev->svga.monitor->mon_changeframecount;
     dev->vram_base[addr]              = val;
 }
@@ -934,31 +939,43 @@ i740_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d)
     }
 }
 
+/* A BLT address: the local memory below 16 MB, anything above a system
+   (AGP) address -- Intel's driver keeps the DIB engine's bitmaps in AGP
+   memory and copies them with source addresses in the aperture. */
+static inline uint8_t
+i740_blt_readb(const i740_t *dev, uint32_t a)
+{
+    if (a < I740_LFB_SIZE)
+        return dev->vram_base[a & (dev->vram_size - 1)];
+    return mem_readb_phys(a);
+}
+
+static inline void
+i740_blt_writeb(i740_t *dev, uint32_t a, uint8_t val)
+{
+    if (a < I740_LFB_SIZE) {
+        a &= dev->vram_size - 1;
+        dev->vram_base[a]              = val;
+        dev->svga.changedvram[a >> 12] = dev->svga.monitor->mon_changeframecount;
+    } else
+        mem_writeb_phys(a, val);
+}
+
 static inline uint32_t
 i740_px_read(const i740_t *dev, uint32_t a, int bpp)
 {
-    const uint8_t *v = dev->vram_base;
-    const uint32_t m = dev->vram_size - 1;
+    uint32_t r = 0;
 
-    switch (bpp) {
-        case 1:
-            return v[a & m];
-        case 2:
-            return v[a & m] | (v[(a + 1) & m] << 8);
-        default:
-            return v[a & m] | (v[(a + 1) & m] << 8) | (v[(a + 2) & m] << 16);
-    }
+    for (int i = 0; i < bpp; i++)
+        r |= i740_blt_readb(dev, a + i) << (i << 3);
+    return r;
 }
 
 static inline void
 i740_px_write(i740_t *dev, uint32_t a, int bpp, uint32_t val)
 {
-    for (int i = 0; i < bpp; i++) {
-        const uint32_t b = (a + i) & (dev->vram_size - 1);
-
-        dev->vram_base[b]              = val >> (i << 3);
-        dev->svga.changedvram[b >> 12]   = dev->svga.monitor->mon_changeframecount;
-    }
+    for (int i = 0; i < bpp; i++)
+        i740_blt_writeb(dev, a + i, val >> (i << 3));
 }
 
 /* The colour depth of a BLT in bytes: BR04's dynamic depth if enabled, else
@@ -1016,8 +1033,8 @@ i740_blt_run(i740_t *dev)
     const int      malign = i740_mono_align(br03);
     const uint32_t mfg    = (br03 & 0x08000000) ? dev->br[BR0A] : dev->br[BR02];
     const uint32_t mbg    = (br03 & 0x08000000) ? dev->br[BR09] : dev->br[BR01];
-    uint32_t       dst    = dev->br[BR07] & 0x00ffffff;
-    uint32_t       src    = dev->br[BR06] & 0x00ffffff;
+    uint32_t       dst    = dev->br[BR07];
+    uint32_t       src    = dev->br[BR06];
     uint8_t        mpat[8];
     uint32_t       cpat[8][8];
     int            px0;
@@ -1025,7 +1042,7 @@ i740_blt_run(i740_t *dev)
     dev->blt_count++;
     if (i740_trace)
         pclog("i740: BLT #%u ctl %08X rop %02X bpp %d %dx%d dst %06X/%d src %06X/%d pat %06X br01 %08X br02 %08X br03 %08X host %u\n",
-              dev->blt_count, ctl, rop, bpp, w, h, dst, dpitch, src, spitch, dev->br[BR05], dev->br[BR01], dev->br[BR02], br03,
+              dev->blt_count, ctl, rop, bpp, w, h, dev->br[BR07], dpitch, dev->br[BR06], spitch, dev->br[BR05], dev->br[BR01], dev->br[BR02], br03,
               dev->host_n);
 
     if ((w <= 0) || (h <= 0))
@@ -1040,11 +1057,11 @@ i740_blt_run(i740_t *dev)
 
     /* The pattern: 8 mono bytes or 8x8 pixels at BR05. */
     if (uses_pat && !(ctl & BLT_SOLID_PAT)) {
-        const uint32_t pa = dev->br[BR05] & 0x00ffffff;
+        const uint32_t pa = dev->br[BR05];
 
         if (ctl & BLT_PAT_MONO) {
             for (int i = 0; i < 8; i++)
-                mpat[i] = dev->vram_base[(pa + i) & (dev->vram_size - 1)];
+                mpat[i] = i740_blt_readb(dev, pa + i);
         } else {
             for (int y = 0; y < 8; y++)
                 for (int x = 0; x < 8; x++)
@@ -1094,7 +1111,7 @@ i740_blt_run(i740_t *dev)
                     if (src_host)
                         on = ((bit >> 3) < dev->host_n) ? ((dev->host[bit >> 3] >> (7 - (bit & 7))) & 1) : 0;
                     else
-                        on = (dev->vram_base[(src + (bit >> 3)) & (dev->vram_size - 1)] >> (7 - (bit & 7))) & 1;
+                        on = (i740_blt_readb(dev, src + (bit >> 3)) >> (7 - (bit & 7))) & 1;
                     if (!on && (ctl & BLT_SRC_TRANSP))
                         continue;
                     s = on ? mfg : mbg;
