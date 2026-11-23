@@ -453,9 +453,14 @@ laguna_recalc_banking(laguna_t *dev)
 {
     svga_t *svga = &dev->svga;
 
-    svga->extra_banks[0] = svga->gdcreg[0x09] << 12;
+    /* GRB bit 5: 16 KB offset granularity, as on the CL-GD543x (not in the
+       Laguna manual, but its BIOS's VBE 4F05h sets it and writes the bank
+       times four). */
+    int shift = (svga->gdcreg[0x0b] & 0x20) ? 14 : 12;
+
+    svga->extra_banks[0] = svga->gdcreg[0x09] << shift;
     if (svga->gdcreg[0x0b] & 0x01)
-        svga->extra_banks[1] = svga->gdcreg[0x0a] << 12;
+        svga->extra_banks[1] = svga->gdcreg[0x0a] << shift;
     else
         svga->extra_banks[1] = svga->extra_banks[0] + 0x8000;
 
@@ -495,6 +500,16 @@ laguna_recalctimings(svga_t *svga)
         svga->hblank_end_val  = (svga->crtc[3] & 0x1f) | ((svga->crtc[5] & 0x80) ? 0x20 : 0x00) |
                                 (((svga->crtc[0x1a] >> 4) & 3) << 6);
         svga->hblank_end_mask = 0xff;
+        if (svga->crtc[0x1b] & 0x20) {
+            /* CR1B bit 5: the DAC blanks on display enable; the blank
+               registers are left to the window logic (the BIOS's 1024x768
+               values end the blank past the horizontal total). */
+            svga->hblankstart    = svga->crtc[1];
+            svga->hblank_end_val = svga->htotal - 1;
+            svga->monitor->mon_overscan_y = 0;
+            svga->monitor->mon_overscan_x = 0;
+            svga->vblankstart             = svga->dispend;
+        }
     }
 
     svga->interlace = graphics ? (svga->crtc[0x1a] & 0x01) : 0;
@@ -520,8 +535,15 @@ laguna_recalctimings(svga_t *svga)
 
     svga->vram_display_mask = (svga->crtc[0x1b] & 0x02) ? dev->vram_mask : 0x3ffff;
 
+    /* The pixel format register drives the display in the extended display
+       modes, and in the 256-colour shift mode whenever it names more than
+       8 bpp: the BIOS's banked VBE hi-colour modes leave EXT_DISP clear
+       (16 bpp with GR5 bit 6, 24 bpp with SR7 bit 0). */
+    int use_format = (dev->vs_control & VSC_EXT_DISP) ||
+                     (((svga->gdcreg[5] & 0x40) || (svga->seqregs[0x07] & 0x01)) && (((dev->format >> 12) & 3) != 0));
+
     if (graphics && !svga->scrblank && svga->attr_palette_enable) {
-        if (dev->vs_control & VSC_EXT_DISP) {
+        if (use_format) {
             int depth = (dev->format >> 12) & 3;
             int fmt   = (dev->format >> 9) & 7;
 
@@ -826,6 +848,16 @@ laguna_in(uint16_t addr, void *priv)
 /* VGA aperture                                                             */
 /* ------------------------------------------------------------------------ */
 
+/* Packed pixels through A0000h: SR7 bit 0 (8 bpp), and every extended display
+   mode (VS_CONTROL EXT_DISP) -- the BIOS's banked VBE modes above 8 bpp. */
+static inline int
+laguna_packed(svga_t *svga)
+{
+    const laguna_t *dev = (const laguna_t *) svga->priv;
+
+    return (svga->seqregs[0x07] & 0x01) || (dev->vs_control & VSC_EXT_DISP);
+}
+
 static inline uint32_t
 laguna_packed_addr(svga_t *svga, uint32_t addr)
 {
@@ -838,7 +870,16 @@ laguna_vga_write(uint32_t addr, uint8_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    if (svga->seqregs[0x07] & 0x01)
+    const laguna_t *dev = (const laguna_t *) svga->priv;
+
+    if (dev->vs_control & VSC_EXT_DISP) {
+        /* Extended display: the window goes straight to the frame buffer. */
+        uint32_t a = laguna_packed_addr(svga, addr) & dev->vram_mask;
+
+        cycles -= svga->monitor->mon_video_timing_write_b;
+        svga->vram[a] = val;
+        svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+    } else if (laguna_packed(svga))
         svga_write_linear(laguna_packed_addr(svga, addr), val, svga);
     else
         svga_write(addr, val, svga);
@@ -849,7 +890,7 @@ laguna_vga_writew(uint32_t addr, uint16_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    if (svga->seqregs[0x07] & 0x01) {
+    if (laguna_packed(svga)) {
         laguna_vga_write(addr, val & 0xff, priv);
         laguna_vga_write(addr + 1, val >> 8, priv);
     } else
@@ -861,7 +902,7 @@ laguna_vga_writel(uint32_t addr, uint32_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    if (svga->seqregs[0x07] & 0x01) {
+    if (laguna_packed(svga)) {
         laguna_vga_writew(addr, val & 0xffff, priv);
         laguna_vga_writew(addr + 2, val >> 16, priv);
     } else
@@ -873,7 +914,13 @@ laguna_vga_read(uint32_t addr, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    if (svga->seqregs[0x07] & 0x01)
+    const laguna_t *dev = (const laguna_t *) svga->priv;
+
+    if (dev->vs_control & VSC_EXT_DISP) {
+        cycles -= svga->monitor->mon_video_timing_read_b;
+        return svga->vram[laguna_packed_addr(svga, addr) & dev->vram_mask];
+    }
+    if (laguna_packed(svga))
         return svga_read_linear(laguna_packed_addr(svga, addr), svga);
     return svga_read(addr, svga);
 }
@@ -883,7 +930,7 @@ laguna_vga_readw(uint32_t addr, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    if (svga->seqregs[0x07] & 0x01)
+    if (laguna_packed(svga))
         return laguna_vga_read(addr, priv) | (laguna_vga_read(addr + 1, priv) << 8);
     return svga_readw(addr, svga);
 }
@@ -893,7 +940,7 @@ laguna_vga_readl(uint32_t addr, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    if (svga->seqregs[0x07] & 0x01)
+    if (laguna_packed(svga))
         return laguna_vga_readw(addr, priv) | (laguna_vga_readw(addr + 2, priv) << 16);
     return svga_readl(addr, svga);
 }
