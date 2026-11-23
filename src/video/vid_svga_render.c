@@ -758,8 +758,12 @@ svga_render_indexed_gfx(svga_t *svga, bool highres, bool combine8bits)
         (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
         return;
 
+    /* Beige: with the card's own CRT controller in charge (svga->native_crtc) the
+       VGA's attribute controller and CRTC addressing are bypassed: no plane enable,
+       blink or CR17 bit 0/1 address substitution applies to its pixels. */
+    const bool native    = !!svga->native_crtc;
     const bool blinked   = !!(svga->blink & 0x10);
-    const bool attrblink = (!svga->disable_blink) && ((svga->attrregs[0x10] & 0x08) != 0);
+    const bool attrblink = !native && (!svga->disable_blink) && ((svga->attrregs[0x10] & 0x08) != 0);
 
     /*
        The following is likely how it works on an IBM VGA - that is, it works with its BIOS.
@@ -792,7 +796,7 @@ svga_render_indexed_gfx(svga_t *svga, bool highres, bool combine8bits)
     const int      dwshift   = highres ? 0 : 1;
     const int      dotwidth  = 1 << dwshift;
     const int      charwidth = dotwidth * ((combine8bits && !svga->packed_4bpp) ? 4 : 8);
-    const uint32_t planemask = 0x11111111 * (uint32_t) (svga->plane_mask);
+    const uint32_t planemask = native ? 0xffffffff : (0x11111111 * (uint32_t) (svga->plane_mask));
     const uint32_t blinkmask = (attrblink ? 0x88888888 : 0x0);
     const uint32_t blinkval  = (attrblink && blinked ? 0x88888888 : 0x0);
 
@@ -816,7 +820,7 @@ svga_render_indexed_gfx(svga_t *svga, bool highres, bool combine8bits)
         return;
 
     if (svga->force_old_addr)
-        changed_offset = (svga->memaddr + (svga->scanline & ~svga->crtc[0x17] & 3) * 0x8000) >> 12;
+        changed_offset = (svga->memaddr + (native ? 0 : (svga->scanline & ~svga->crtc[0x17] & 3) * 0x8000)) >> 12;
     else
         changed_offset = svga->remap_func(svga, svga->memaddr) >> 12;
 
@@ -865,9 +869,9 @@ svga_render_indexed_gfx(svga_t *svga, bool highres, bool combine8bits)
                     /* Nothing */
                 }
 
-                if (!(svga->crtc[0x17] & 0x01))
+                if (!native && !(svga->crtc[0x17] & 0x01))
                     addr = (addr & ~0x8000) | ((svga->scanline & 1) ? 0x8000 : 0);
-                if (!(svga->crtc[0x17] & 0x02))
+                if (!native && !(svga->crtc[0x17] & 0x02))
                     addr = (addr & ~0x10000) | ((svga->scanline & 2) ? 0x10000 : 0);
             } else if (svga->remap_required)
                 addr = svga->remap_func(svga, svga->memaddr);
