@@ -253,6 +253,8 @@ typedef struct n9_t {
         uint32_t pitch;
     } xfer;
 
+    uint32_t dl_ptr; /* display list processor's next instruction */
+
     int line_last_x;
     int line_last_y;
     int pat_ptr; /* line pattern position, in pattern bits * scale */
@@ -422,11 +424,49 @@ n9_pixels_per_vclk(n9_t *n9, int bpp)
 
     if (bpp == 15)
         bpp = 16;
-    if (n9->type == N9_T2R && !n9->wram)
-        bits = 32; /* SGRAM T2R: 32-bit DAC bus (X.Org's iclock) */
+    if (n9->type == N9_T2R) {
+        /* The RGB526's pixel port width, Misc Control 1 bits 1:0 (VRAM size):
+           the BIOS leaves 32 bits on SGRAM boards, Number Nine's Windows
+           driver selects 64 on either. */
+        switch (ibm_rgb528_ramdac_get_indexed(n9->svga.ramdac, 0x70) & 3) {
+            case 0:
+                bits = 32;
+                break;
+            case 1:
+                bits = 64;
+                break;
+            default:
+                bits = 128;
+                break;
+        }
+    }
     if (bpp >= bits)
         return 1;
     return bits / bpp;
+}
+
+/* 8 bpp from the CRT controller: linear, through the DAC's palette. */
+static void
+n9_render_8bpp(svga_t *svga)
+{
+    uint32_t *p;
+    uint32_t  addr = svga->memaddr;
+
+    if ((svga->displine + svga->y_add) < 0)
+        return;
+
+    if (svga->changedvram[(addr & svga->vram_display_mask) >> 12] || svga->changedvram[((addr + svga->hdisp) & svga->vram_display_mask) >> 12] ||
+        svga->fullchange) {
+        p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+
+        if (svga->firstline_draw == 2000)
+            svga->firstline_draw = svga->displine;
+        svga->lastline_draw = svga->displine;
+
+        for (int x = 0; x < svga->hdisp; x++)
+            p[x] = svga->pallook[svga->vram[(addr + x) & svga->vram_display_mask] & svga->dac_mask];
+    }
+    svga->memaddr = (addr + svga->hdisp) & svga->vram_display_mask;
 }
 
 static void
@@ -448,6 +488,7 @@ n9_recalctimings(svga_t *svga)
     if (n9->vga_ctrl & VC_VID_MUX) {
         /* The VGA core drives the DAC. */
         svga->hoverride        = 0;
+        svga->native_crtc      = 0;
         svga->fb_only          = 0;
         svga->force_old_addr   = 0;
         svga->adv_flags       &= ~FLAG_NO_SHIFT3;
@@ -477,6 +518,7 @@ n9_recalctimings(svga_t *svga)
     freq /= (double) ppc;
 
     svga->hoverride      = 1;
+    svga->native_crtc    = 1;
     svga->fb_only        = 1;
     svga->force_old_addr = 1;
     svga->adv_flags     |= FLAG_NO_SHIFT3;
@@ -515,10 +557,27 @@ n9_recalctimings(svga_t *svga)
         return;
     }
 
+    /* The palette may have been loaded before the DAC was put in 8-bit mode
+       (RGB52x Misc Control 2 bit 2): rebuild the lookup from the DAC's
+       entries as the DAC now reads them. */
+    for (int i = 0; i < 256; i++) {
+        uint32_t c;
+
+        if (svga->ramdac_type == RAMDAC_8BIT)
+            c = makecol32(svga->vgapal[i].r, svga->vgapal[i].g, svga->vgapal[i].b);
+        else
+            c = makecol32(video_6to8[svga->vgapal[i].r & 0x3f], video_6to8[svga->vgapal[i].g & 0x3f],
+                          video_6to8[svga->vgapal[i].b & 0x3f]);
+        if (svga->pallook[i] != c) {
+            svga->pallook[i] = c;
+            svga->fullchange = changeframecount;
+        }
+    }
+
     switch (bpp) {
         default:
             svga->map8   = svga->pallook;
-            svga->render = svga_render_8bpp_highres;
+            svga->render = n9_render_8bpp;
             break;
         case 15:
             svga->render = svga_render_15bpp_highres;
@@ -534,8 +593,9 @@ n9_recalctimings(svga_t *svga)
             break;
     }
 
-    n9_log("N9: native %ix%i bpp %i ppc %i pitch %i start %06X %f MHz/vclk\n",
-           svga->hdisp, vac, bpp, ppc, svga->rowoffset, svga->memaddr_latch, freq / 1000000.0);
+    n9_log("N9: native %ix%i bpp %i ppc %i pitch %i start %06X %f MHz/vclk misc1 %02X\n",
+           svga->hdisp, vac, bpp, ppc, svga->rowoffset, svga->memaddr_latch, freq / 1000000.0,
+           ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70));
 }
 
 static void
@@ -548,6 +608,20 @@ n9_vblank_start(svga_t *svga)
         n9->db_adr_pending = 0;
         if (!(n9->vga_ctrl & VC_VID_MUX))
             svga->memaddr_latch = n9->gregs[G_DB_ADR >> 2] & 0x1fffff0;
+    }
+
+    if (n9_do_log) {
+        static int fc;
+
+        if (!(++fc % 600))
+            n9_log("N9: frame: render %s map8 %s pallook[6] %06X pal6 %02X%02X%02X dac_type %i mask %02X bpp %i\n",
+                   (svga->render == n9_render_8bpp) ? "8bpp" : "other",
+                   (svga->map8 == svga->pallook) ? "pallook" : "other", svga->pallook[6],
+                   svga->vgapal[6].r, svga->vgapal[6].g, svga->vgapal[6].b, svga->ramdac_type, svga->dac_mask, svga->bpp);
+        if (!(fc % 600) && (svga->monitor->target_buffer != NULL) && (svga->hdisp > 400) && (svga->dispend > 300))
+            n9_log("N9: frame: line 300: vram %02X target %08X x_add %i y_add %i\n",
+                   svga->vram[(svga->memaddr_latch + 300 * svga->rowoffset + 400) & n9->vram_mask],
+                   svga->monitor->target_buffer->line[300 + svga->y_add][400 + svga->x_add], svga->x_add, svga->y_add);
     }
 
     n9->gintp |= 0x01; /* VB_INT */
@@ -804,16 +878,21 @@ n9_de_pixel(n9_t *n9, int x, int y, uint32_t src, int bpp)
     dst  = n9_px_read(n9, addr, bpp);
 
     switch (kc) {
-        case 5: /* source keying, mask on key colour */
+        /* KY_CTRL, taken as the same on the Series 3 and 4: 0xx none. */
+        case 4: /* source keying, mask on key colour */
             if ((src & pm & 0xffffff) == (key & pm & 0xffffff))
                 return;
             break;
-        case 6: /* destination keying, mask on key colour */
+        case 5: /* destination keying, mask on key colour */
             if ((dst & pm & 0xffffff) == (key & pm & 0xffffff))
                 return;
             break;
-        case 7: /* source keying, mask on not key colour */
+        case 6: /* source keying, mask on not key colour */
             if ((src & pm & 0xffffff) != (key & pm & 0xffffff))
+                return;
+            break;
+        case 7: /* destination keying, mask on not key colour */
+            if ((dst & pm & 0xffffff) != (key & pm & 0xffffff))
                 return;
             break;
         default:
@@ -857,7 +936,11 @@ n9_bitblt(n9_t *n9)
     if ((w <= 0) || (h <= 0))
         return;
 
-    if (apat || (style & 0x0c))
+    /* Packed (stipple) blits always scan left to right, top to bottom. */
+    if (style & 0x0c)
+        xs = ys = 1;
+
+    if ((apat || (style & 0x0c)) && (n9_do_log > 1))
         n9_log("N9: BITBLT pattern %i style %02X src %i,%i dst %i,%i %ix%i\n", apat, style, sx, sy, dx, dy, w, h);
 
     for (int j = 0; j < h; j++) {
@@ -872,13 +955,21 @@ n9_bitblt(n9_t *n9)
             if (style & 0x01)
                 src = fore;
             else if (style & 0x0c) {
-                /* Stipple from the frame buffer: one bit per pixel, rows at
-                   the source pitch. */
-                int      size = apat ? ((apat == 1) ? 8 : 32) : 0;
-                int      bx   = size ? (x & (size - 1)) : xx;
-                int      by   = size ? (y & (size - 1)) : yy;
-                uint32_t a    = n9->dregs[DE_SORG >> 2] + (uint32_t) by * (n9->dregs[DE_SPTCH >> 2] & 0xffff) + (bx >> 3);
-                int      bit  = (n9->svga.vram[a & n9->vram_mask] >> (bx & 7)) & 1;
+                /* Packed stipple from the frame buffer: one bit per pixel,
+                   most significant first, from SORG + XY0 (y rows at the
+                   source pitch, x in bits); its rows follow one another,
+                   each padded to a byte (style bits 3:2 = 3) or a dword (2).
+                   An 8x8 or 32x32 area pattern (1 or 4 bytes a row) is
+                   locked to the screen. Number Nine's driver keeps glyphs
+                   and brushes so. */
+                int      size  = apat ? ((apat == 1) ? 8 : 32) : 0;
+                int      row   = size ? (y & (size - 1)) : j;
+                int      col   = size ? (x & (size - 1)) : i;
+                uint32_t rowb  = size ? (size >> 3) : (((style & 0x0c) == 0x0c) ? ((w + 7) >> 3) : (((w + 31) >> 5) << 2));
+                uint32_t bitn  = (sx & 7) + col;
+                uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) + (sx >> 3) +
+                             row * rowb + (bitn >> 3);
+                int      bit   = (n9->svga.vram[a & n9->vram_mask] >> (7 - (bitn & 7))) & 1;
 
                 if (!bit && (style & 0x02))
                     continue;
@@ -886,7 +977,7 @@ n9_bitblt(n9_t *n9)
             } else if (apat) {
                 int size = (apat == 1) ? 8 : 32;
 
-                src = n9_de_src_pixel(n9, xx & (size - 1), yy & (size - 1), bpp);
+                src = n9_de_src_pixel(n9, sx + (x & (size - 1)), sy + (y & (size - 1)), bpp);
             } else
                 src = n9_de_src_pixel(n9, xx, yy, bpp);
 
@@ -1120,6 +1211,27 @@ n9_de_execute(n9_t *n9)
                n9->dregs[DE_DPTCH >> 2], n9->dregs[DE_FORE >> 2], n9->dregs[DE_BACK >> 2], n9->dregs[DE_MASK >> 2],
                xy0, xy1, n9->dregs[DE_XY2 >> 2], n9->dregs[DE_XY3 >> 2]);
 
+    if (n9_do_log == 1) {
+        /* Each kind of command once. */
+        static uint32_t seen[256];
+        static int      nseen;
+        uint32_t        key = opc | ((n9->dregs[DE_CMD_ROP >> 2] & 0xff) << 8) | ((n9->dregs[DE_CMD_STY >> 2] & 0x1f) << 16) |
+                       ((n9->dregs[DE_CMD_PAT >> 2] & 0xf) << 21) | ((n9->dregs[DE_CMD_CLP >> 2] & 7) << 25) |
+                       ((n9->dregs[DE_BUF_CTRL >> 2] & 7) << 28);
+        int             found = 0;
+
+        for (int i = 0; i < nseen; i++)
+            found |= (seen[i] == key);
+        if (!found && (nseen < 256)) {
+            seen[nseen++] = key;
+            n9_log("N9: new DE kind: op %02X rop %X sty %X pat %X clp %X buf %08X hdf %X sorg %X dorg %X sp %X dp %X fg %X bg %X key %X xy0 %08X xy1 %08X xy2 %08X xy3 %X\n",
+                   opc, n9->dregs[DE_CMD_ROP >> 2], n9->dregs[DE_CMD_STY >> 2], n9->dregs[DE_CMD_PAT >> 2], n9->dregs[DE_CMD_CLP >> 2],
+                   n9->dregs[DE_BUF_CTRL >> 2], n9->dregs[DE_CMD_HDF >> 2], n9->dregs[DE_SORG >> 2], n9->dregs[DE_DORG >> 2],
+                   n9->dregs[DE_SPTCH >> 2], n9->dregs[DE_DPTCH >> 2], n9->dregs[DE_FORE >> 2], n9->dregs[DE_BACK >> 2],
+                   n9->dregs[DE_KEY >> 2], xy0, xy1, n9->dregs[DE_XY2 >> 2], n9->dregs[DE_XY3 >> 2]);
+        }
+    }
+
     n9->xfer.active = 0;
 
     switch (opc) {
@@ -1161,6 +1273,17 @@ n9_de_read(n9_t *n9, uint32_t off)
             return n9->xfer.active ? (n9->xfer.read ? 0x01 : 0x09) : 0x00;
         case DE_BUSY:
             return 0;
+        case DE_DL_ADR:
+        case DE_DL_ADR + 0x100:
+            return n9->dregs[DE_DL_ADR >> 2]; /* never busy */
+        case DE_DL_CNTRL:
+        case DE_DL_CNTRL + 0x100: {
+            /* Read back: OVD 7, DLF 8, SEN 9, STOP 10 (the list ran to its end:
+               it runs whole as it is triggered). */
+            uint32_t c = n9->dregs[DE_DL_CNTRL >> 2];
+
+            return ((c >> 21) & 0x100) | ((c >> 21) & 0x200) | 0x400;
+        }
         case DE_CMD:
         case DE_CMD2:
             return (n9->dregs[DE_CMD_OPC >> 2] & 0xff) | ((n9->dregs[DE_CMD_ROP >> 2] & 0xff) << 8) |
@@ -1168,6 +1291,92 @@ n9_de_read(n9_t *n9, uint32_t off)
                    ((n9->dregs[DE_CMD_PAT >> 2] & 0xf) << 24) | ((n9->dregs[DE_CMD_HDF >> 2] & 7) << 28);
         default:
             return n9->dregs[off >> 2];
+    }
+}
+
+static void n9_de_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask);
+
+static inline uint32_t
+n9_vram_l(n9_t *n9, uint32_t addr)
+{
+    return n9_px_read(n9, addr, 4);
+}
+
+/* Display list processor: runs the list from its current address to the end
+   address, at once. */
+static void
+n9_dlp_run(n9_t *n9, uint32_t end)
+{
+    uint32_t cntrl = n9->dregs[DE_DL_CNTRL >> 2];
+    int      fmt1  = !!(cntrl & 0x20000000);
+    int      count = 0;
+
+    if (n9_do_log > 1)
+        n9_log("N9: DLP %06X-%06X fmt %i\n", n9->dl_ptr, end, fmt1);
+
+    while ((n9->dl_ptr != end) && (count++ < 0x100000)) {
+        uint32_t a  = n9->dl_ptr;
+        uint32_t w0 = n9_vram_l(n9, a);
+        uint32_t w1 = n9_vram_l(n9, a + 4);
+        uint32_t w2 = n9_vram_l(n9, a + 8);
+        uint32_t w3 = n9_vram_l(n9, a + 12);
+
+        n9->dl_ptr = (n9->dl_ptr + 16) & n9->vram_mask & ~15;
+
+        if (fmt1) {
+            /* XY0, XY2, XY3, XY1 (the trigger). */
+            n9_de_write(n9, DE_XY0, w0, 0xffffffff);
+            n9_de_write(n9, DE_XY2, w1, 0xffffffff);
+            n9_de_write(n9, DE_XY3, w2, 0xffffffff);
+            n9_de_write(n9, DE_XY1, w3, 0xffffffff);
+            continue;
+        }
+
+        if (w0 & 0x02000000) {
+            /* Text: one or two glyphs from text tables. */
+            for (int c = 0; c < ((w0 & 0x08000000) ? 2 : 1); c++) {
+                uint32_t org  = c ? (w2 & 0x1ffffff) : (w0 & 0x1ffffff);
+                uint32_t dst  = c ? w3 : w1;
+                uint32_t t0   = n9_vram_l(n9, org);
+                uint32_t t1   = n9_vram_l(n9, org + 4);
+                int      dx   = (int16_t) (dst >> 16);
+                int      dy   = (int16_t) (dst & 0xffff);
+                int      w    = (t1 >> 8) & 0xff;
+                int      h    = t1 & 0xff;
+                int      yoff = (int8_t) ((t1 >> 16) & 0xff);
+                int      xoff = (int8_t) (t1 >> 24);
+                static int logged;
+
+                if (logged < 40) {
+                    logged++;
+                    n9_log("N9: DLP text org %07X dst %08X entry %08X %08X cmd %08X\n", org, dst, t0, t1, n9_de_read(n9, DE_CMD));
+                }
+
+                n9_de_write(n9, DE_SORG, t0 & 0x1ffffff, 0xffffffff);
+                n9_de_write(n9, DE_XY3, (t0 >> 28) & 0xf, 0xffffffff);
+                n9_de_write(n9, DE_XY2, (w << 16) | h, 0xffffffff);
+                n9_de_write(n9, DE_XY1, (((dx + xoff) & 0xffff) << 16) | ((dy - yoff) & 0xffff), 0xffffffff);
+            }
+            continue;
+        }
+
+        if ((w0 & 0x03000000) == 0x01000000) {
+            n9_log("N9: DLP DMA instruction %08X %08X %08X %08X (not emulated)\n", w0, w1, w2, w3);
+            continue;
+        }
+
+        {
+            /* Up to three register writes: A, B, C. */
+            static const int words[4] = { 3, 1, 2, 3 };
+            int      n    = words[(w0 >> 26) & 3];
+            uint32_t data[3] = { w1, w2, w3 };
+
+            for (int i = 0; i < n; i++) {
+                uint32_t reg = ((w0 >> (i * 8)) & 0xfc) | (((w0 >> (28 + i)) & 1) << 8);
+
+                n9_de_write(n9, reg, data[i], 0xffffffff);
+            }
+        }
     }
 }
 
@@ -1213,9 +1422,16 @@ n9_de_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
             if (bmask & 0xff000000)
                 n9_de_execute(n9);
             return;
+        case DE_DL_ADR:
+        case DE_DL_ADR + 0x100:
+            n9->dregs[DE_DL_ADR >> 2] = val & 0x21fffff0;
+            n9->dl_ptr                = val & 0x1fffff0;
+            return;
         case DE_DL_CNTRL:
-            n9->dregs[off >> 2] = val;
-            n9_log("N9: display list start %08X end/cntrl %08X (not emulated)\n", n9->dregs[DE_DL_ADR >> 2], val);
+        case DE_DL_CNTRL + 0x100:
+            n9->dregs[DE_DL_CNTRL >> 2] = val;
+            if (!(val & 0x80000000))
+                n9_dlp_run(n9, val & 0x1fffff0);
             return;
         case DE_3D_TRIG:
             n9_log("N9: 3D trigger, opcode %02X (not emulated)\n", n9->dregs[DE_CMD_OPC >> 2]);
@@ -1688,8 +1904,12 @@ n9_i_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
 static n9_blk_t *
 n9_blk_find(n9_t *n9, uint32_t addr)
 {
-    for (int i = 0; i < 5; i++) {
-        n9_blk_t *b = &n9->blk[i];
+    /* RBASE_C last: Number Nine's driver points it at the interrupt block's
+       address (+32 KB), where the interrupt block must answer. */
+    static const int order[5] = { 0, 1, 2, 4, 3 };
+
+    for (int j = 0; j < 5; j++) {
+        n9_blk_t *b = &n9->blk[order[j]];
 
         if (b->enabled && (addr >= b->base) && (addr < (b->base + b->size)))
             return b;
@@ -2204,7 +2424,7 @@ n9_init(const device_t *info)
         n9->id = 0x0003 /* rev */ | (3 << 6) | (2 << 8) | (3 << 11) | (1 << 21) | (1 << 27) | (1u << 30);
         n9->config2 = 0x00000002 | 0x00000f00 | 0x00030000 | 0x00100000;
     } else {
-        n9->id = 0x0002 /* rev */ | (3 << 6) | ((n9->wram ? 1 : 2) << 8) | (3 << 11) | (0 << 13) | (0 << 21) | (1 << 27) | (1u << 30);
+        n9->id = 0x0001 /* rev: REV3D.DRV balances its stack only for 0 or 1 */ | (3 << 6) | ((n9->wram ? 1 : 2) << 8) | (3 << 11) | (0 << 13) | (0 << 21) | (1 << 27) | (1u << 30);
         if (memory >= 8)
             n9->id |= 0x0400; /* two banks */
         n9->config2 = (n9->wram ? 0x00000000 : 0x00000002) | 0x10 | 0x00000f00 | 0x00030000 | 0x00100000;
@@ -2217,7 +2437,7 @@ n9_init(const device_t *info)
 
     n9_reset_regs(n9);
 
-    pci_add_card(n9->agp ? PCI_ADD_AGP : PCI_ADD_VIDEO, n9_pci_read, n9_pci_write, n9, &n9->slot);
+    pci_add_card(n9->agp ? PCI_ADD_AGP : PCI_ADD_NORMAL, n9_pci_read, n9_pci_write, n9, &n9->slot);
 
     n9_update_mappings(n9);
 

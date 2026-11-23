@@ -1184,6 +1184,14 @@ ibm_rgb528_ramdac_get_port_bpp(void *priv)
     return ramdac ? ibm_rgb528_port_bpp(ramdac) : 0;
 }
 
+uint8_t
+ibm_rgb528_ramdac_get_indexed(void *priv, uint16_t index)
+{
+    const ibm_rgb528_ramdac_t *ramdac = (ibm_rgb528_ramdac_t *) priv;
+
+    return ramdac ? ramdac->indexed_data[index & 0x7ff] : 0;
+}
+
 void *
 ibm_rgb528_ramdac_init(const device_t *info)
 {
