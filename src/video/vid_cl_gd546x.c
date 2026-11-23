@@ -49,6 +49,7 @@
  */
 #include <stdarg.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -177,8 +178,10 @@ typedef struct laguna_t {
     void    *i2c;
     void    *ddc;
 
-    /* 2D engine */
-    struct {
+    /* 2D engine: blt the registers as written, bltp a copy latched when a
+       blit starts (the engine's registers are double buffered: drivers set
+       up the next operation while the host data of a blit still comes). */
+    struct laguna_blt_t {
         uint16_t control;
         uint8_t  offset_2d;
         uint8_t  timeout;
@@ -194,6 +197,10 @@ typedef struct laguna_t {
         uint32_t fgcolor;
         uint32_t bgcolor;
         uint32_t bitmask;
+        uint16_t clip_ul_x; /* 5465: 590h-597h, DRAWDEF bit 11 */
+        uint16_t clip_ul_y;
+        uint16_t clip_lr_x;
+        uint16_t clip_lr_y;
         uint16_t ext_x; /* bytes */
         uint16_t ext_y;
 
@@ -217,7 +224,7 @@ typedef struct laguna_t {
         int      wpix;   /* width in pixels */
         int      ydir;
         int      rop;
-    } blt;
+    } blt, bltp;
 
     uint8_t sram[3][128];
 
@@ -311,11 +318,13 @@ static void
 laguna_cursor_update_lines(laguna_t *dev)
 {
     uint32_t phys  = (dev->cursor_addr & 0x7ffc) << 8;
-    int      tiled = !!(dev->dttc & 0x80);
+    /* The 5465 keeps the tiling controls in TileCtrl (2C4h); its DTTC
+       counts 128-byte fetches. */
+    int      tiled = !!(((dev->chip == LAGUNA_5465) ? dev->tile_ctrl65 : dev->dttc) & 0x80);
     uint32_t key[4];
 
     key[0] = phys;
-    key[1] = dev->dttc;
+    key[1] = dev->dttc | (dev->tile_ctrl65 << 16);
     key[2] = dev->blt.tile_ctrl;
     key[3] = dev->blt.control & 0x1800;
     if (dev->cursor_cache_valid && !memcmp(key, dev->cursor_cache_key, sizeof(key)))
@@ -545,14 +554,13 @@ laguna_recalctimings(svga_t *svga)
             svga_set_ramdac_type(svga, ((depth == 0) && (dev->format & 0x0100)) ? RAMDAC_8BIT : RAMDAC_6BIT);
 
             /* Tiled display: the pitch is the tile row. */
-            if (dev->dttc & 0x80) {
-                uint32_t fetches = (dev->dttc >> 8) & 0x3f;
+            if (((dev->chip == LAGUNA_5465) ? dev->tile_ctrl65 : dev->dttc) & 0x80) {
                 uint32_t pitch;
 
                 if (dev->chip == LAGUNA_5465)
-                    pitch = fetches * 128;
+                    pitch = ((dev->tile_ctrl65 >> 8) & 0x3f) * ((dev->tile_ctrl65 & 0x40) ? 256 : 128);
                 else
-                    pitch = fetches * ((dev->dttc & 0x40) ? 256 : 128);
+                    pitch = ((dev->dttc >> 8) & 0x3f) * ((dev->dttc & 0x40) ? 256 : 128);
                 if (pitch)
                     svga->rowoffset = pitch >> 3;
             }
@@ -1139,18 +1147,26 @@ laguna_cfg_read(laguna_t *dev, int addr)
         case 0x0d:
             ret = (dev->chip != LAGUNA_5462) ? (dev->pci_regs[0x0d] & 0xf8) : 0x00;
             break;
-        case 0x11:
-            ret = (dev->mmio_base >> 8) & 0x80;
+        case 0x10 ... 0x17: {
+            /* The 5465 swapped them (Xorg's lg driver): BAR 0 the frame
+               buffer, BAR 1 the registers. */
+            int is_mmio = ((addr < 0x14) != (dev->chip == LAGUNA_5465));
+
+            switch (addr & 3) {
+                case 1:
+                    ret = is_mmio ? ((dev->mmio_base >> 8) & 0x80) : 0x00;
+                    break;
+                case 2:
+                    ret = is_mmio ? (dev->mmio_base >> 16) : 0x00;
+                    break;
+                case 3:
+                    ret = is_mmio ? (dev->mmio_base >> 24) : ((dev->lfb_base >> 24) & 0xfe);
+                    break;
+                default:
+                    break;
+            }
             break;
-        case 0x12:
-            ret = dev->mmio_base >> 16;
-            break;
-        case 0x13:
-            ret = dev->mmio_base >> 24;
-            break;
-        case 0x17:
-            ret = (dev->lfb_base >> 24) & 0xfe;
-            break;
+        }
         case 0x2c:
             ret = dev->subsys_vendor & 0xff;
             break;
@@ -1257,28 +1273,52 @@ laguna_cfg_write(laguna_t *dev, int addr, uint8_t val)
         case 0x0d:
             dev->pci_regs[0x0d] = val & 0xf8;
             break;
-        case 0x11:
-            dev->mmio_base = (dev->mmio_base & 0xffff0000) | ((val & 0x80) << 8);
+        case 0x10 ... 0x17: {
+            int is_mmio = ((addr < 0x14) != (dev->chip == LAGUNA_5465));
+
+            if (is_mmio) {
+                switch (addr & 3) {
+                    case 1:
+                        dev->mmio_base = (dev->mmio_base & 0xffff0000) | ((val & 0x80) << 8);
+                        break;
+                    case 2:
+                        dev->mmio_base = (dev->mmio_base & 0xff00ffff) | (val << 16);
+                        break;
+                    case 3:
+                        dev->mmio_base = (dev->mmio_base & 0x00ffffff) | (val << 24);
+                        break;
+                    default:
+                        return;
+                }
+            } else if ((addr & 3) == 3)
+                dev->lfb_base = (val & 0xfe) << 24;
+            else
+                return;
             laguna_recalc_mapping(dev);
             break;
-        case 0x12:
-            dev->mmio_base = (dev->mmio_base & 0xff00ffff) | (val << 16);
-            laguna_recalc_mapping(dev);
-            break;
-        case 0x13:
-            dev->mmio_base = (dev->mmio_base & 0x00ffffff) | (val << 24);
-            laguna_recalc_mapping(dev);
-            break;
-        case 0x17:
-            dev->lfb_base = (val & 0xfe) << 24;
-            laguna_recalc_mapping(dev);
-            break;
+        }
         case 0x30:
         case 0x31:
         case 0x32:
         case 0x33:
             dev->pci_regs[addr] = val;
             laguna_recalc_mapping(dev);
+            break;
+        case 0x2c:
+        case 0x2d:
+        case 0x2e:
+        case 0x2f:
+            /* The 5465's BIOS writes the subsystem IDs through MMIO 32Ch
+               with VS_CONTROL bit 1 set. */
+            if ((dev->chip == LAGUNA_5465) && (dev->vs_control & 0x02)) {
+                if (addr < 0x2e) {
+                    int sh = (addr & 1) << 3;
+                    dev->subsys_vendor = (dev->subsys_vendor & ~(0xff << sh)) | (val << sh);
+                } else {
+                    int sh = (addr & 1) << 3;
+                    dev->subsys_id = (dev->subsys_id & ~(0xff << sh)) | (val << sh);
+                }
+            }
             break;
         case 0x3c:
             dev->pci_regs[0x3c] = val;
@@ -1472,14 +1512,14 @@ laguna_color_byte(laguna_t *dev, uint32_t color, int k)
 static void
 laguna_fetch(laguna_t *dev, int op, int type, int pattern, int r, int dy, uint8_t *out, uint8_t *mono)
 {
-    int      Bpp   = dev->blt.bpp_bytes;
-    int      wb    = dev->blt.wb;
-    int      wpix  = dev->blt.wpix;
-    int      sat   = (op == 1) ? !!(dev->blt.drawdef & 0x8000) : !!(dev->blt.drawdef & 0x4000);
-    uint32_t x     = dev->blt.op_x[op];
-    int      sy    = dev->blt.op_y[op] + (dev->blt.ydir ? -r : r);
-    int      px0   = (dev->blt.op_x[0] / Bpp) + (dev->blt.patoff & 7);
-    int      py    = (dy + ((dev->blt.patoff >> 8) & 7)) & 7;
+    int      Bpp   = dev->bltp.bpp_bytes;
+    int      wb    = dev->bltp.wb;
+    int      wpix  = dev->bltp.wpix;
+    int      sat   = (op == 1) ? !!(dev->bltp.drawdef & 0x8000) : !!(dev->bltp.drawdef & 0x4000);
+    uint32_t x     = dev->bltp.op_x[op];
+    int      sy    = dev->bltp.op_y[op] + (dev->bltp.ydir ? -r : r);
+    int      px0   = (dev->bltp.op_x[0] / Bpp) + (dev->bltp.patoff & 7);
+    int      py    = (dy + ((dev->bltp.patoff >> 8) & 7)) & 7;
     const uint8_t *host = dev->blt.host_line;
 
     switch (type) {
@@ -1487,11 +1527,11 @@ laguna_fetch(laguna_t *dev, int op, int type, int pattern, int r, int dy, uint8_
             if (pattern) {
                 for (int b = 0; b < wb; b++) {
                     int px = ((b / Bpp) + px0) & 7;
-                    out[b] = dev->sram[op][(dev->blt.op_sram[op] + (py * 8 + px) * Bpp + (b % Bpp)) & 127];
+                    out[b] = dev->sram[op][(dev->bltp.op_sram[op] + (py * 8 + px) * Bpp + (b % Bpp)) & 127];
                 }
             } else {
                 for (int b = 0; b < wb; b++)
-                    out[b] = dev->sram[op][(dev->blt.op_sram[op] + b) & 127];
+                    out[b] = dev->sram[op][(dev->bltp.op_sram[op] + b) & 127];
             }
             break;
 
@@ -1502,9 +1542,9 @@ laguna_fetch(laguna_t *dev, int op, int type, int pattern, int r, int dy, uint8_
                     uint32_t a;
 
                     if (Bpp <= 2)
-                        a = laguna_lin(dev, x + (py * 8 + px) * Bpp + (b % Bpp), dev->blt.op_y[op]);
+                        a = laguna_lin(dev, x + (py * 8 + px) * Bpp + (b % Bpp), dev->bltp.op_y[op]);
                     else
-                        a = laguna_lin(dev, x + ((py & 3) * 8 + px) * Bpp + (b % Bpp), dev->blt.op_y[op] + (py >> 2));
+                        a = laguna_lin(dev, x + ((py & 3) * 8 + px) * Bpp + (b % Bpp), dev->bltp.op_y[op] + (py >> 2));
                     out[b] = dev->svga.vram[a];
                 }
             } else {
@@ -1516,7 +1556,7 @@ laguna_fetch(laguna_t *dev, int op, int type, int pattern, int r, int dy, uint8_
             break;
 
         case OPS_HOST: {
-            int phase = dev->blt.op_x[op] & 3;
+            int phase = dev->bltp.op_x[op] & 3;
 
             for (int b = 0; b < wb; b++)
                 out[b] = host[phase + b];
@@ -1526,8 +1566,8 @@ laguna_fetch(laguna_t *dev, int op, int type, int pattern, int r, int dy, uint8_
         case OPS_SRAM_MONO:
         case OPS_RDRAM_MONO:
         case OPS_HOST_MONO: {
-            uint32_t fg = sat ? 0xffffffff : dev->blt.fgcolor;
-            uint32_t bg = sat ? 0x00000000 : dev->blt.bgcolor;
+            uint32_t fg = sat ? 0xffffffff : dev->bltp.fgcolor;
+            uint32_t bg = sat ? 0x00000000 : dev->bltp.bgcolor;
 
             for (int p = 0; p < wpix; p++) {
                 int bit;
@@ -1537,20 +1577,20 @@ laguna_fetch(laguna_t *dev, int op, int type, int pattern, int r, int dy, uint8_
                     uint8_t row;
 
                     if (type == OPS_SRAM_MONO)
-                        row = dev->sram[op][((dev->blt.op_msram[op] >> 3) + py) & 127];
+                        row = dev->sram[op][((dev->bltp.op_msram[op] >> 3) + py) & 127];
                     else if (type == OPS_RDRAM_MONO)
-                        row = dev->svga.vram[laguna_lin(dev, (x >> 3) + py, dev->blt.op_y[op])];
+                        row = dev->svga.vram[laguna_lin(dev, (x >> 3) + py, dev->bltp.op_y[op])];
                     else
                         row = host[py & 7];
                     bit = (row >> px) & 1;
                 } else if (type == OPS_SRAM_MONO) {
-                    uint32_t bi = dev->blt.op_msram[op] + p;
+                    uint32_t bi = dev->bltp.op_msram[op] + p;
                     bit = (dev->sram[op][(bi >> 3) & 127] >> (bi & 7)) & 1;
                 } else if (type == OPS_RDRAM_MONO) {
                     uint32_t bi = x + p;
                     bit = (dev->svga.vram[laguna_lin(dev, bi >> 3, sy)] >> (bi & 7)) & 1;
                 } else {
-                    uint32_t bi = (dev->blt.op_x[op] & 31) + p;
+                    uint32_t bi = (dev->bltp.op_x[op] & 31) + p;
                     bit = (host[bi >> 3] >> (bi & 7)) & 1;
                 }
                 if (mono)
@@ -1564,7 +1604,7 @@ laguna_fetch(laguna_t *dev, int op, int type, int pattern, int r, int dy, uint8_
         case OPS_FILL:
         default:
             for (int b = 0; b < wb; b++)
-                out[b] = laguna_color_byte(dev, dev->blt.bgcolor, b % Bpp);
+                out[b] = laguna_color_byte(dev, dev->bltp.bgcolor, b % Bpp);
             break;
     }
 }
@@ -1587,48 +1627,57 @@ laguna_blt_row(laguna_t *dev, int r)
 {
     static uint8_t D[LAGUNA_MAX_ROW], S[LAGUNA_MAX_ROW], P[LAGUNA_MAX_ROW], R[LAGUNA_MAX_ROW];
     static uint8_t monoP[LAGUNA_MAX_ROW];
-    int            Bpp    = dev->blt.bpp_bytes;
-    int            wb     = dev->blt.wb;
-    int            wpix   = dev->blt.wpix;
-    uint8_t        rop    = dev->blt.rop;
-    int            op1    = (dev->blt.bltdef >> 4) & 7;
-    int            op2    = dev->blt.bltdef & 7;
-    int            pat1   = !!(dev->blt.bltdef & 0x0080);
-    int            pat2   = !!(dev->blt.bltdef & 0x0008);
-    int            res    = (dev->blt.bltdef >> 12) & 7;
-    int            trans  = !!(dev->blt.drawdef & 0x0100);
-    int            transne = !!(dev->blt.drawdef & 0x0200);
-    int            dy     = dev->blt.op_y[0] + (dev->blt.ydir ? -r : r);
+    int            Bpp    = dev->bltp.bpp_bytes;
+    int            wb     = dev->bltp.wb;
+    int            wpix   = dev->bltp.wpix;
+    uint8_t        rop    = dev->bltp.rop;
+    int            op1    = (dev->bltp.bltdef >> 4) & 7;
+    int            op2    = dev->bltp.bltdef & 7;
+    int            pat1   = !!(dev->bltp.bltdef & 0x0080);
+    int            pat2   = !!(dev->bltp.bltdef & 0x0008);
+    int            res    = (dev->bltp.bltdef >> 12) & 7;
+    int            trans  = !!(dev->bltp.drawdef & 0x0100);
+    int            transne = !!(dev->bltp.drawdef & 0x0200);
+    int            dy     = dev->bltp.op_y[0] + (dev->bltp.ydir ? -r : r);
     int            need_d = ((rop >> 1) ^ rop) & 0x55;
     int            need_s = ((rop >> 2) ^ rop) & 0x33;
     int            need_p = ((rop >> 4) ^ rop) & 0x0f;
-    uint32_t       bm     = dev->blt.bitmask;
+    uint32_t       bm     = dev->bltp.bitmask;
+    int            clip   = (dev->chip == LAGUNA_5465) && (dev->bltp.drawdef & 0x0800);
+    int            px0    = dev->bltp.op_x[0] / Bpp;
 
     if (wb > LAGUNA_MAX_ROW)
         wb = LAGUNA_MAX_ROW;
 
     /* Fast paths: solid fill and plain copies into the frame buffer. */
-    if ((res == 1) && !trans && (bm == 0xffffffff) && !pat1 && !pat2) {
-        uint32_t da = laguna_lin(dev, dev->blt.op_x[0], dy);
+    if (clip && (laguna_log_level >= 3))
+        laguna_log("Laguna: clip row %d dy %d px0 %d wpix %d res %d\n", r, dy, px0, wpix, res);
+    if (clip && (res == 1)) {
+        if ((dy < dev->bltp.clip_ul_y) || (dy >= dev->bltp.clip_lr_y))
+            return;
+    }
+
+    if ((res == 1) && !trans && !clip && (bm == 0xffffffff) && !pat1 && !pat2) {
+        uint32_t da = laguna_lin(dev, dev->bltp.op_x[0], dy);
 
         if ((da + wb) <= dev->vram_size) {
             if ((rop == 0xcc) && (op1 == OPS_FILL)) {
                 for (int b = 0; b < wb; b++)
-                    dev->svga.vram[da + b] = laguna_color_byte(dev, dev->blt.bgcolor, b % Bpp);
+                    dev->svga.vram[da + b] = laguna_color_byte(dev, dev->bltp.bgcolor, b % Bpp);
                 laguna_mark(dev, da);
                 laguna_mark(dev, da + wb - 1);
                 return;
             }
             if ((rop == 0xf0) && (op2 == OPS_FILL)) {
                 for (int b = 0; b < wb; b++)
-                    dev->svga.vram[da + b] = laguna_color_byte(dev, dev->blt.bgcolor, b % Bpp);
+                    dev->svga.vram[da + b] = laguna_color_byte(dev, dev->bltp.bgcolor, b % Bpp);
                 laguna_mark(dev, da);
                 laguna_mark(dev, da + wb - 1);
                 return;
             }
             if (((rop == 0xcc) && (op1 == OPS_RDRAM)) || ((rop == 0xf0) && (op2 == OPS_RDRAM))) {
                 int      op = (rop == 0xcc) ? 1 : 2;
-                uint32_t sa = laguna_lin(dev, dev->blt.op_x[op], dev->blt.op_y[op] + (dev->blt.ydir ? -r : r));
+                uint32_t sa = laguna_lin(dev, dev->bltp.op_x[op], dev->bltp.op_y[op] + (dev->bltp.ydir ? -r : r));
 
                 if ((sa + wb) <= dev->vram_size) {
                     memmove(&dev->svga.vram[da], &dev->svga.vram[sa], wb);
@@ -1652,14 +1701,14 @@ laguna_blt_row(laguna_t *dev, int r)
         laguna_fetch(dev, 2, op2, pat2, r, dy, P, monoP);
 
     if (need_d) {
-        if (dev->blt.bltdef & 0x0100) {
-            uint32_t a = laguna_lin(dev, dev->blt.op_x[0], dy);
+        if (dev->bltp.bltdef & 0x0100) {
+            uint32_t a = laguna_lin(dev, dev->bltp.op_x[0], dy);
 
             for (int b = 0; b < wb; b++)
                 D[b] = dev->svga.vram[(a + b) & dev->vram_mask];
         } else {
             for (int b = 0; b < wb; b++)
-                D[b] = dev->sram[0][(dev->blt.op_sram[0] + b) & 127];
+                D[b] = dev->sram[0][(dev->bltp.op_sram[0] + b) & 127];
         }
     }
 
@@ -1668,9 +1717,11 @@ laguna_blt_row(laguna_t *dev, int r)
 
     switch (res) {
         case 1: { /* frame buffer */
-            uint32_t a = laguna_lin(dev, dev->blt.op_x[0], dy);
+            uint32_t a = laguna_lin(dev, dev->bltp.op_x[0], dy);
 
             for (int p = 0; p < wpix; p++) {
+                if (clip && (((px0 + p) < dev->bltp.clip_ul_x) || ((px0 + p) >= dev->bltp.clip_lr_x)))
+                    continue;
                 if (trans) {
                     int eq;
 
@@ -1679,7 +1730,7 @@ laguna_blt_row(laguna_t *dev, int r)
                     else {
                         eq = 1;
                         for (int k = 0; k < Bpp; k++) {
-                            if (P[p * Bpp + k] != laguna_color_byte(dev, dev->blt.bgcolor, k)) {
+                            if (P[p * Bpp + k] != laguna_color_byte(dev, dev->bltp.bgcolor, k)) {
                                 eq = 0;
                                 break;
                             }
@@ -1709,7 +1760,7 @@ laguna_blt_row(laguna_t *dev, int r)
         }
 
         case 2: { /* host */
-            int     phase = dev->blt.op_x[0] & 7;
+            int     phase = dev->bltp.op_x[0] & 7;
             int     n     = ((wb + phase + 7) >> 3) << 3;
             uint8_t buf[LAGUNA_MAX_ROW + 16];
 
@@ -1725,7 +1776,7 @@ laguna_blt_row(laguna_t *dev, int r)
         case 6:
         case 7:
             for (int b = 0; b < wb; b++) {
-                int o = (dev->blt.op_x[0] + b) & 127;
+                int o = (dev->bltp.op_x[0] + b) & 127;
 
                 if (res == 7) {
                     dev->sram[1][o] = R[b];
@@ -1770,10 +1821,17 @@ laguna_blt_start(laguna_t *dev, int byte_extent)
     if (dev->blt.wb > LAGUNA_MAX_ROW)
         dev->blt.wb = LAGUNA_MAX_ROW;
 
-    laguna_log("Laguna: BLT bltdef %04x drawdef %04x op0 %x,%d op1 %x,%d op2 %x,%d ext %dx%d fg %08x bg %08x ctl %04x tile %02x\n",
+    memcpy(&dev->bltp, &dev->blt, offsetof(struct laguna_blt_t, host_active));
+    dev->bltp.bpp_bytes = dev->blt.bpp_bytes;
+    dev->bltp.wb        = dev->blt.wb;
+    dev->bltp.wpix      = dev->blt.wpix;
+    dev->bltp.ydir      = dev->blt.ydir;
+    dev->bltp.rop       = dev->blt.rop;
+
+    laguna_log("Laguna: BLT bltdef %04x drawdef %04x op0 %x,%d op1 %x,%d op2 %x,%d ext %dx%d fg %08x bg %08x ctl %04x tile %02x clip %d,%d-%d,%d\n",
                dev->blt.bltdef, dev->blt.drawdef, dev->blt.op_x[0], dev->blt.op_y[0], dev->blt.op_x[1], dev->blt.op_y[1],
                dev->blt.op_x[2], dev->blt.op_y[2], dev->blt.ext_x, dev->blt.ext_y, dev->blt.fgcolor, dev->blt.bgcolor,
-               dev->blt.control, dev->blt.tile_ctrl);
+               dev->blt.control, dev->blt.tile_ctrl, dev->blt.clip_ul_x, dev->blt.clip_ul_y, dev->blt.clip_lr_x, dev->blt.clip_lr_y);
 
     if (((dev->blt.bltdef >> 12) & 7) == 2) {
         /* A new read: whatever was left unread goes. */
@@ -1818,7 +1876,7 @@ laguna_hostdata_write(laguna_t *dev, uint32_t val)
     if (!dev->blt.host_active)
         return;
 
-    if (dev->blt.control & 0x0400) {
+    if (dev->bltp.control & 0x0400) {
         val = laguna_swizzle(val & 0xff) | (laguna_swizzle((val >> 8) & 0xff) << 8) |
               (laguna_swizzle((val >> 16) & 0xff) << 16) | ((uint32_t) laguna_swizzle(val >> 24) << 24);
     }
@@ -1895,14 +1953,14 @@ laguna_2d_write16(laguna_t *dev, int reg, uint16_t val)
         case 0x540:
         case 0x560:
             val = (val & 0x1fff) * Bpp;
-            dev->blt.op_x[(reg >> 5) & 3] = val;
+            dev->blt.op_x[((reg - 0x520) >> 5) & 3] = val;
             laguna_s16(dev, reg, val);
             laguna_s16(dev, reg + 4, val);
             return;
         case 0x524:
         case 0x544:
         case 0x564:
-            dev->blt.op_x[(reg >> 5) & 3] = val;
+            dev->blt.op_x[((reg - 0x520) >> 5) & 3] = val;
             laguna_s16(dev, reg, val);
             laguna_s16(dev, reg - 4, val);
             return;
@@ -1913,7 +1971,7 @@ laguna_2d_write16(laguna_t *dev, int reg, uint16_t val)
         case 0x546:
         case 0x566:
             val &= 0x3fff;
-            dev->blt.op_y[(reg >> 5) & 3] = val;
+            dev->blt.op_y[((reg - 0x520) >> 5) & 3] = val;
             laguna_s16(dev, (reg & ~4), val);
             laguna_s16(dev, (reg | 4), val);
             return;
@@ -1921,14 +1979,26 @@ laguna_2d_write16(laguna_t *dev, int reg, uint16_t val)
         case 0x548:
         case 0x568:
             val = (val & 0x7f) * Bpp;
-            dev->blt.op_sram[(reg >> 5) & 3] = val & 0x7f;
+            dev->blt.op_sram[((reg - 0x520) >> 5) & 3] = val & 0x7f;
             break;
         case 0x54a:
         case 0x56a:
-            dev->blt.op_msram[(reg >> 5) & 3] = val & 0x1fff;
+            dev->blt.op_msram[((reg - 0x520) >> 5) & 3] = val & 0x1fff;
             break;
         case 0x52a:
             dev->blt.patoff = val & 0x0707;
+            break;
+        case 0x590:
+            dev->blt.clip_ul_x = val;
+            break;
+        case 0x592:
+            dev->blt.clip_ul_y = val;
+            break;
+        case 0x594:
+            dev->blt.clip_lr_x = val;
+            break;
+        case 0x596:
+            dev->blt.clip_lr_y = val;
             break;
         case 0x584:
             dev->blt.drawdef = val;
@@ -2144,6 +2214,7 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
             break;
         case 0x2c4:
             dev->tile_ctrl65 = laguna_r16(dev, 0x2c4);
+            svga_recalctimings(svga);
             break;
         default:
             break;
@@ -2263,8 +2334,7 @@ laguna_reg_write(laguna_t *dev, int reg, uint32_t val, int size)
 
     if (reg >= 0x400) {
         if (laguna_log_level >= 2)
-            laguna_log("Laguna: 2D write %03x <- %08x (%d)
-", reg, val, size);
+            laguna_log("Laguna: 2D write %03x <- %08x (%d)\n", reg, val, size);
         if (size == 1) {
             uint16_t v = laguna_r16(dev, reg);
 
