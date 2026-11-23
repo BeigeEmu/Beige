@@ -192,6 +192,15 @@ piece_at(uint32_t inst, uint32_t offset)
     return NULL;
 }
 
+/* the DMA debug log (NV10_DMA_DEBUG) is not part of these tests */
+void
+nv4_dma_note(nv4_t *nv4, const char *use, uint32_t inst)
+{
+    (void) nv4;
+    (void) use;
+    (void) inst;
+}
+
 int
 nv4_dma_translate(nv4_t *card, uint32_t inst, uint32_t offset, int write, uint32_t *addr, int *target)
 {
