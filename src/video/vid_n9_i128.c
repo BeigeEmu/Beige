@@ -513,7 +513,7 @@ n9_recalctimings(svga_t *svga)
     zoom = g[G_CRT_ZOOM >> 2] & 0x0f;
 
     freq = ibm_rgb528_getclock(2, svga->clock_gen);
-    if (freq < 1000000.0)
+    if (!(freq >= 1000000.0) || (freq > 1000000000.0)) /* PLL not programmed yet (N = 0 gives inf) */
         freq = 25175000.0;
     freq /= (double) ppc;
 
@@ -966,9 +966,12 @@ n9_bitblt(n9_t *n9)
                 int      row   = size ? (y & (size - 1)) : j;
                 int      col   = size ? (x & (size - 1)) : i;
                 uint32_t rowb  = size ? (size >> 3) : (((style & 0x0c) == 0x0c) ? ((w + 7) >> 3) : (((w + 31) >> 5) << 2));
-                uint32_t bitn  = (sx & 7) + col;
-                uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) + (sx >> 3) +
-                             row * rowb + (bitn >> 3);
+                /* An area pattern starts at its row's first byte (XY0's x
+                   seen only in multiples of 8 so far: taken as a screen
+                   alignment, not a bit offset). */
+                uint32_t bitn  = (size ? 0 : (sx & 7)) + col;
+                uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
+                             (size ? 0 : (sx >> 3)) + row * rowb + (bitn >> 3);
                 int      bit   = (n9->svga.vram[a & n9->vram_mask] >> (7 - (bitn & 7))) & 1;
 
                 if (!bit && (style & 0x02))
@@ -977,7 +980,13 @@ n9_bitblt(n9_t *n9)
             } else if (apat) {
                 int size = (apat == 1) ? 8 : 32;
 
-                src = n9_de_src_pixel(n9, sx + (x & (size - 1)), sy + (y & (size - 1)), bpp);
+                /* Colour area pattern: taken as packed like the stipple
+                   ones, its rows one after another from the start of
+                   row sy (a guess; not seen from a driver yet). */
+                uint32_t a = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
+                             (uint32_t) (((y & (size - 1)) * size) + (x & (size - 1))) * bpp;
+
+                src = n9_px_read(n9, a, bpp);
             } else
                 src = n9_de_src_pixel(n9, xx, yy, bpp);
 
