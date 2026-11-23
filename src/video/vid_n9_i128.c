@@ -285,6 +285,14 @@ n9_log(const char *fmt, ...)
 }
 
 static void n9_update_mappings(n9_t *n9);
+
+/* The VGA core drives the DAC: VGA_CTRL vid_mux (bit 2) on the Series 3; on
+   the Series 4 its vga_mux (bit 0) switches memory and video together. */
+static inline int
+n9_vga_shown(const n9_t *n9)
+{
+    return !!(n9->vga_ctrl & ((n9->type == N9_T2R4) ? VC_MEM_MUX : VC_VID_MUX));
+}
 static void n9_recalc_mw(n9_t *n9, int idx);
 static void n9_update_irq(n9_t *n9);
 
@@ -354,7 +362,7 @@ n9_vga_out(uint16_t addr, uint8_t val, void *priv)
                 if ((svga->crtcreg < 0xe) || (svga->crtcreg > 0x10)) {
                     if ((svga->crtcreg == 0xc) || (svga->crtcreg == 0xd)) {
                         svga->fullchange = 3;
-                        if (n9->vga_ctrl & VC_VID_MUX)
+                        if (n9_vga_shown(n9))
                             svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
                     } else {
                         svga->fullchange = changeframecount;
@@ -485,7 +493,7 @@ n9_recalctimings(svga_t *svga)
 
     svga->interlace = 0;
 
-    if (n9->vga_ctrl & VC_VID_MUX) {
+    if (n9_vga_shown(n9)) {
         /* The VGA core drives the DAC. */
         svga->hoverride        = 0;
         svga->native_crtc      = 0;
@@ -606,7 +614,7 @@ n9_vblank_start(svga_t *svga)
     /* Display start address and source select are taken at vertical blank. */
     if (n9->db_adr_pending) {
         n9->db_adr_pending = 0;
-        if (!(n9->vga_ctrl & VC_VID_MUX))
+        if (!n9_vga_shown(n9))
             svga->memaddr_latch = n9->gregs[G_DB_ADR >> 2] & 0x1fffff0;
     }
 
@@ -1834,7 +1842,7 @@ n9_g_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
             n9->db_adr_pending  = 1;
             break;
         case G_DB_PTCH:
-            if (!(n9->vga_ctrl & VC_VID_MUX))
+            if (!n9_vga_shown(n9))
                 svga->rowoffset = val & 0xfffff0;
             svga->fullchange = changeframecount;
             break;
@@ -2428,18 +2436,19 @@ n9_init(const device_t *info)
     n9->pci_regs[0x2f] = subsys >> 8;
 
     if (n9->type == N9_T2R4) {
-        /* BAR0/1 32 MB windows (prefetchable), BAR2 4 KB XY window, BAR3 64 KB
-           registers, BAR4 256 bytes of I/O, 64 KB expansion ROM. */
+        /* BAR0/1 32 MB windows (prefetchable), BAR2 (18h) 4 KB XY window, 1Ch reserved,
+           BAR3 (20h) 64 KB registers, BAR4 (24h) 256 bytes of I/O, 64 KB ROM. */
         n9->bar_mask[0] = 0xfe000000;
         n9->bar_mask[1] = 0xfe000000;
         n9->bar_mask[2] = 0xfffff000;
-        n9->bar_mask[3] = 0xffff0000;
-        n9->bar_mask[4] = 0xffffff00;
+        n9->bar_mask[3] = 0;
+        n9->bar_mask[4] = 0xffff0000;
+        n9->bar_mask[5] = 0xffffff00;
         n9->bar[0]      = 0x08;
         n9->bar[1]      = 0x08;
-        n9->bar[4]      = 0x01;
-        n9->bar_reg     = 3;
-        n9->bar_io      = 4;
+        n9->bar[5]      = 0x01;
+        n9->bar_reg     = 4;
+        n9->bar_io      = 5;
         if (n9->agp) {
             n9->pci_regs[0x34] = 0x80;
             n9->pci_regs[0x80] = 0x02;
