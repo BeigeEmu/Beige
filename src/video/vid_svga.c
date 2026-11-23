@@ -1469,13 +1469,13 @@ svga_do_render(svga_t *svga)
     if (svga->dpms) {
         if (svga->dpms_render != NULL)
             svga->dpms_render(svga);
-        else if (svga->crtc[0x17] & 0x80)
+        else if ((svga->crtc[0x17] & 0x80) || svga->native_crtc)
             svga_render_blank(svga);
 
         return;
     }
 
-    if (!svga->override && (svga->crtc[0x17] & 0x80)) {
+    if (!svga->override && ((svga->crtc[0x17] & 0x80) || svga->native_crtc)) {
         uint32_t memaddr = svga->memaddr;
 
         svga->render_line_offset = svga->start_retrace_latch - svga->crtc[0x4];
@@ -1509,7 +1509,7 @@ svga_do_render(svga_t *svga)
             svga->hwcursor_on--;
     }
 
-    if (!svga->override && (svga->crtc[0x17] & 0x80)) {
+    if (!svga->override && ((svga->crtc[0x17] & 0x80) || svga->native_crtc)) {
         svga->x_add = svga->left_overscan;
         svga_render_overscan_left(svga);
         svga_render_overscan_right(svga);
@@ -2421,7 +2421,7 @@ svga_doblit(int wx, int wy, svga_t *svga)
     if (ys_temp < 32)
         ys_temp = 200;
 
-    if ((svga->crtc[0x17] & 0x80) && ((xs_temp != svga->monitor->mon_xsize) || (ys_temp != svga->monitor->mon_ysize) || video_force_resize_get_monitor(svga->monitor_index))) {
+    if (((svga->crtc[0x17] & 0x80) || svga->native_crtc) && ((xs_temp != svga->monitor->mon_xsize) || (ys_temp != svga->monitor->mon_ysize) || video_force_resize_get_monitor(svga->monitor_index))) {
         /* Screen res has changed.. fix up, and let them know. */
         svga->monitor->mon_xsize = xs_temp;
         svga->monitor->mon_ysize = ys_temp;

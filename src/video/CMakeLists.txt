@@ -204,6 +204,7 @@ add_library(vid OBJECT
 
     # Weitek
     vid_p9100.c
+    vid_n9_i128.c
 
     # SiS
     vid_sis6306.c

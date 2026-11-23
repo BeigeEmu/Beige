@@ -326,6 +326,10 @@ typedef struct svga_t {
     int remap_required;
     uint32_t (*remap_func)(struct svga_t *svga, uint32_t in_addr);
 
+    /* Beige: the card's own CRT controller drives the display (Number Nine I-128):
+       the VGA CRTC's CR17 bit 7 (hardware reset) does not blank it. */
+    int native_crtc;
+
     void *ramdac;
     void *clock_gen;
 
@@ -496,6 +500,10 @@ extern float   ibm_rgb528_getclock(int clock, void *priv);
 extern float   ibm_rgb528_getclock_pll(int clock, void *priv);
 extern void    ibm_rgb528_ramdac_set_ref_clock(void *priv, svga_t *svga, float ref_clock);
 extern void    ibm_rgb528_ramdac_set_port_sel_only(void *priv, svga_t *svga, int port_sel_only);
+/* Beige: bits per pixel of the pixel port format, 0 while the VGA port is selected. */
+extern int     ibm_rgb528_ramdac_get_port_bpp(void *priv);
+/* Beige: an indexed register, read without side effects. */
+extern uint8_t ibm_rgb528_ramdac_get_indexed(void *priv, uint16_t index);
 extern int     ibm_rgb528_ramdac_set_render(void *priv, svga_t *svga, int bytes_pp);
 
 extern float icd2047_getclock(int clock, void *priv);

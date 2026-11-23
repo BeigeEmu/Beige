@@ -255,11 +255,14 @@ video_cards[] = {
     { .device = &et4000w32p_pci_device,                         .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &p9100_viper_se_pci_device,                     .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &p9100_papilio_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &n9_revolution3d_pci_device,                    .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &n9_revolution4_pci_device,                     .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     /* AGP */
     { .device = &gd5465_agp_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mach64gtc_agp_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64ragepro_device,                          .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mach64ragelt_agp_device,                       .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &n9_revolution4_agp_device,                     .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &velocity_100_agp_device,                       .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &velocity_200_agp_device,                       .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &voodoo_banshee_agp_device,                     .flags = VIDEO_FLAG_TYPE_SEC       },

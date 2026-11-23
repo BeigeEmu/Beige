@@ -1175,6 +1175,23 @@ ibm_rgb528_ramdac_set_port_sel_only(void *priv, svga_t *svga, int port_sel_only)
     svga_recalctimings(svga);
 }
 
+/* Beige: the pixel port format for a chip whose own CRTC feeds the DAC (Number Nine I-128). */
+int
+ibm_rgb528_ramdac_get_port_bpp(void *priv)
+{
+    const ibm_rgb528_ramdac_t *ramdac = (ibm_rgb528_ramdac_t *) priv;
+
+    return ramdac ? ibm_rgb528_port_bpp(ramdac) : 0;
+}
+
+uint8_t
+ibm_rgb528_ramdac_get_indexed(void *priv, uint16_t index)
+{
+    const ibm_rgb528_ramdac_t *ramdac = (ibm_rgb528_ramdac_t *) priv;
+
+    return ramdac ? ramdac->indexed_data[index & 0x7ff] : 0;
+}
+
 void *
 ibm_rgb528_ramdac_init(const device_t *info)
 {
