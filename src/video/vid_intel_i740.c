@@ -299,8 +299,10 @@ i740_recalc_banking(i740_t *dev)
 
     /* XR0E pages the A0000h window in 16 KB units of the window's address
        (the BIOS's bank switch writes the address's bits 23:16 shifted left
-       2; its memory sizing, in planar mode, steps 64 KB of memory a page). */
-    svga->read_bank = svga->write_bank = dev->xr[XR_PAGE] << 14;
+       2); with XR0A bit 2 (packed, as the BIOS sizes the memory: XR0A = 05h,
+       its marker at page DRB x 8 must land at DRB/2 MB to find a 2 or 4 MB
+       card's wrap) in 64 KB units. */
+    svga->read_bank = svga->write_bank = dev->xr[XR_PAGE] << ((dev->xr[XR_ADDR_MAPPING] & 0x04) ? 16 : 14);
 }
 
 /* The local memory as the DRAM registers configure it (XR50: each row's
