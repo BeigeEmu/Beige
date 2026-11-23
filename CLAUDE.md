@@ -2053,7 +2053,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and 800x600x16 set through FBIOPUT_VSCREENINFO (fbcon pans and fills; 6.x fbcon no longer copies), and X
   (Xorg fbdev on /dev/fb0: Slax's 01-xautodetected.conf moved aside, a Device/Screen section for fbdev) drawing
   Slax's desktop and launcher; Windows 95 also at 1024x768x8 and 800x600x24 (BitsPerPixel/Resolution set in
-  HKLM\ConfigConfig 1001\Display\Settings, its palette box never takes the keyboard); NT 3.51 (rig `igs-cp2k-nt351`,
+  HKLM\Config\0001\Display\Settings, its palette box never takes the keyboard); NT 3.51 (rig `igs-cp2k-nt351`,
   the VMware image converted to VHD on a BusLogic BT-958D with its BIOS on, driver floppy `Driver ISOs\IGS
   CyberPro 2000 NT 3.51 driver.img`; the image's layout is UK) with IGA168X.SYS at 800x600x8 -- an unaccelerated
   ET4000-sample miniport on Microsoft's VGA/VGA256/VGA64K DLLs; it reads 92h, any value is accepted. Windows 3.1
