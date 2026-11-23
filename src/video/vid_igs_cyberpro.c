@@ -122,6 +122,8 @@ typedef struct cyberpro_t {
         uint32_t host_pad;  /* bytes after the last row, swallowed (host_dir 3) */
         int      host_text; /* text out: a stream of command dwords (IGS_TXT_*) */
         uint32_t text_dword;
+        uint8_t  text_mask; /* bytes of text_dword written so far */
+        int      text_more; /* pixels still to come in continuation dwords */
     } cop;
 
     int log;
@@ -183,8 +185,11 @@ cyberpro_update_cursor(cyberpro_t *cp)
     int     size = big ? 64 : 32;
     int     xoff = cp->ext[0x52] & (big ? 0x3f : 0x1f);
     int     yoff = cp->ext[0x55] & (big ? 0x3f : 0x1f);
-    int     bpl  = 16; /* 64 pixels a row in both sizes: IGSMINI's 32x32 arrow came out on
-                          every other line with 8 */
+    /* The 1 KB sprite block holds 64x64 at 16 bytes a row; a 32x32 sprite takes only its
+       last 256 bytes, 8 bytes a row (the CyberPro2010 guide, 3CF/56 MHC64). IGA168X.DRV
+       (Windows 3.1) writes just those; IGSMINI (NT4) writes both layouts. */
+    int      bpl  = size >> 2;
+    uint32_t base = (((cp->ext[0x7f] & 0x0f) << 8) | cp->ext[0x7e]) << 10;
 
     svga->hwcursor.ena       = (cp->ext[0x56] & 0x01) && !(cp->ext[0x51] & 0x80) && !(cp->ext[0x54] & 0x80);
     svga->hwcursor.x         = cp->ext[0x50] | ((cp->ext[0x51] & 0x07) << 8);
@@ -193,7 +198,7 @@ cyberpro_update_cursor(cyberpro_t *cp)
     svga->hwcursor.yoff      = yoff;
     svga->hwcursor.cur_xsize = size;
     svga->hwcursor.cur_ysize = size;
-    svga->hwcursor.addr      = ((((cp->ext[0x7f] & 0x0f) << 8) | cp->ext[0x7e]) << 10) + (yoff * bpl);
+    svga->hwcursor.addr      = base + (big ? 0 : 0x300) + (yoff * bpl);
     svga->hwcursor.pitch     = bpl;
 }
 
@@ -204,7 +209,7 @@ cyberpro_hwcursor_draw(svga_t *svga, int displine)
 {
     const cyberpro_t *cp   = (cyberpro_t *) svga->priv;
     int               size = svga->hwcursor_latch.cur_xsize;
-    int               bpl  = 16;
+    int               bpl  = size >> 2;
     uint32_t          addr = svga->hwcursor_latch.addr;
     uint32_t          c0   = cyberpro_cur_colour(cp, 0);
     uint32_t          c1   = cyberpro_cur_colour(cp, 1);
@@ -549,7 +554,7 @@ cop_setup(cyberpro_t *cp, cop_op_t *o)
    Marlett menu arrows from a black-on-white bitmap with ACh, GDI's "S ? D : P" (B8h)
    with P and S swapped. S is the host data (colour, or the mono bits expanded with the
    foreground/background colours) or else the second source map (+174h pointer, +118h
-   width); P the foreground colour or a pattern tile. */
+   width); P the foreground colour, a pattern tile or (pattern field 8) the first map. */
 static void
 cop_ternary_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_t host_px)
 {
@@ -586,6 +591,12 @@ cop_ternary_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_
         case 0x9:
         case 0xd:
             p = cop_read_px(cp, o->src + ((y + py) & 7) * o->spitch + ((x + px) & 7) * o->bpp, o->bpp);
+            break;
+        case 0x8:
+            /* the first map as a whole pixmap, as in a PxBlt: IGA168X.DRV's screen copies
+               (Windows 3.1, segment 2 11BCh: 2B008000 with GDI's ROP as it is, CCh for a
+               copy, +174h left at 0) -- GDI's source is this middle bit of the index */
+            p = cop_read_px(cp, o->src + (int32_t) (dx * o->bpp) + dy * o->spitch, o->bpp);
             break;
         default:
             p = o->fgcol;
@@ -732,8 +743,55 @@ cop_host_read_fill(cyberpro_t *cp)
     }
 }
 
+/* One text-out dword: a command, or (after a pixel command for more than 16) the next
+   16 pixels in its low word -- IGA168X.DRV's glyph loop (segment 2, 4B3Fh, in Windows 3.1) sends
+   pixel counts up to 256 in bits 23:16 that way, leaving the high word as it was. */
 static void
-cop_host_write(cyberpro_t *cp, uint8_t val)
+cop_text_dword(cyberpro_t *cp, uint32_t d)
+{
+    cop_op_t o;
+    int      n;
+
+    if (cp->cop.text_more > 0) {
+        n = MIN(cp->cop.text_more, 16);
+        cp->cop.text_more -= n;
+    } else {
+        switch ((d >> 24) & 0x0f) {
+            case 0x4:
+                n                  = ((d >> 16) & 0xff) + 1;
+                cp->cop.text_more  = MAX(n - 16, 0);
+                n                  = MIN(n, 16);
+                break;
+            case 0x1:
+                /* a gap of n pixels, as clear bits (IGA168X.DRV between glyphs whose
+                   cells don't touch: 0101xxxx, the low word left from the glyph before) */
+                n = ((d >> 16) & 0xff) + 1;
+                d = 0;
+                break;
+            case 0x8:
+                cp->cop.host_x = 0;
+                cp->cop.host_y++;
+                return;
+            case 0xf:
+                cp->cop.host_dir = 0;
+                return;
+            default:
+                cp_log(cp, "CyberPro CoP: text dword %08X\n", d);
+                return;
+        }
+    }
+
+    /* Only the height bounds the text: the rows end with 8 (end of row) and IGA168X.DRV
+       leaves the width (+60h) as the operation before it set it (an opaque box, or any). */
+    cop_setup(cp, &o);
+    o.cmd = cp->cop.host_cmd;
+    for (int i = 0; i < n; i++, cp->cop.host_x++)
+        if (cp->cop.host_y < o.h)
+            cop_blit_px(cp, &o, cp->cop.host_x, cp->cop.host_y, (i < 16) ? ((d >> (15 - i)) & 1) : 0, -1);
+}
+
+static void
+cop_host_write(cyberpro_t *cp, uint32_t addr, uint8_t val)
 {
     if (cp->cop.host_dir == 3) {
         if (!cp->cop.host_pad || !--cp->cop.host_pad)
@@ -744,33 +802,16 @@ cop_host_write(cyberpro_t *cp, uint8_t val)
         return;
 
     if (cp->cop.host_text) {
-        cp->cop.text_dword |= (uint32_t) val << (8 * (cp->cop.host_pos & 3));
-        if ((++cp->cop.host_pos & 3) == 0) {
+        /* The data window takes each dword's bytes by address, in any order: the
+           Windows 3.1 driver writes the high word (the command) before the low one. */
+        cp->cop.text_dword |= (uint32_t) val << (8 * (addr & 3));
+        cp->cop.text_mask |= 1 << (addr & 3);
+        if (cp->cop.text_mask == 0x0f) {
             uint32_t d = cp->cop.text_dword;
-            cop_op_t o;
 
             cp->cop.text_dword = 0;
-            switch ((d >> 24) & 0x0f) {
-                case 0x4: {
-                    int n = ((d >> 16) & 0x0f) + 1;
-
-                    cop_setup(cp, &o);
-                    o.cmd = cp->cop.host_cmd;
-                    for (int i = 0; i < n; i++, cp->cop.host_x++)
-                        if ((cp->cop.host_x < o.w) && (cp->cop.host_y < o.h))
-                            cop_blit_px(cp, &o, cp->cop.host_x, cp->cop.host_y, (d >> (15 - i)) & 1, -1);
-                    break;
-                }
-                case 0x8:
-                    cp->cop.host_x = 0;
-                    cp->cop.host_y++;
-                    break;
-                case 0xf:
-                    cp->cop.host_dir = 0;
-                    break;
-                default:
-                    break;
-            }
+            cp->cop.text_mask  = 0;
+            cop_text_dword(cp, d);
         }
         return;
     }
@@ -845,12 +886,17 @@ cop_start(cyberpro_t *cp)
                 cp->cop.host_h    = o.h;
                 cp->cop.host_pos  = 0;
                 cp->cop.text_dword = 0;
-                /* Rows are packed (IGA2K.DRV sends a 6x10 glyph as 10 bytes, 13Ch = 9: the
-                   count less one), and only the whole transfer is padded to a dword. */
+                cp->cop.text_mask  = 0;
+                cp->cop.text_more  = 0;
+                /* Mono rows are packed (IGA2K.DRV sends a 6x10 glyph as 10 bytes, 13Ch = 9:
+                   the count less one), and only the whole transfer is padded to a dword.
+                   Colour rows are whole dwords each: IGA168X.DRV (Windows 3.1, segment 2,
+                   12BAh) and IGA2K.DRV (Windows 95, BB0Ah) send (w * bpp + 3) / 4 a row,
+                   and Windows 3.1's 18x18 control-menu box came out sheared when packed. */
                 if (cp->cop.host_mono)
                     cp->cop.host_line_bytes = (o.w + 7) >> 3;
                 else
-                    cp->cop.host_line_bytes = o.w * o.bpp;
+                    cp->cop.host_line_bytes = (o.w * o.bpp + 3) & ~3;
                 cp->cop.host_pad = ((cp->cop.host_line_bytes * o.h + 3) & ~3) - (cp->cop.host_line_bytes * o.h);
                 if (cp->cop.host_line_bytes > sizeof(cp->cop.host_buf))
                     cp->cop.host_line_bytes = sizeof(cp->cop.host_buf);
@@ -1029,7 +1075,7 @@ cyberpro_linear_writeb(uint32_t addr, uint8_t val, void *priv)
         return;
     }
     if (cyberpro_host_target(cp, 0)) {
-        cop_host_write(cp, val);
+        cop_host_write(cp, off, val);
         return;
     }
     if (cp->cop.host_dir && (cp->log_writes > 0)) {
@@ -1117,7 +1163,7 @@ cyberpro_seg_writeb(uint32_t addr, uint8_t val, void *priv)
     cyberpro_t *cp = (cyberpro_t *) priv;
 
     if (cyberpro_host_target(cp, 1)) {
-        cop_host_write(cp, val);
+        cop_host_write(cp, addr, val);
         return;
     }
     if (cp->cop.host_dir && (cp->log_writes > 0)) {
@@ -1133,8 +1179,8 @@ cyberpro_seg_writew(uint32_t addr, uint16_t val, void *priv)
     cyberpro_t *cp = (cyberpro_t *) priv;
 
     if (cyberpro_host_target(cp, 1)) {
-        cop_host_write(cp, val & 0xff);
-        cop_host_write(cp, val >> 8);
+        cop_host_write(cp, addr, val & 0xff);
+        cop_host_write(cp, addr + 1, val >> 8);
         return;
     }
     svga_writew(addr, val, &cp->svga);
@@ -1147,7 +1193,7 @@ cyberpro_seg_writel(uint32_t addr, uint32_t val, void *priv)
 
     if (cyberpro_host_target(cp, 1)) {
         for (int i = 0; i < 4; i++)
-            cop_host_write(cp, val >> (i * 8));
+            cop_host_write(cp, addr + i, val >> (i * 8));
         return;
     }
     svga_writel(addr, val, &cp->svga);
