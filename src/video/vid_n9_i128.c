@@ -28,10 +28,14 @@
  *          internal "SilverHammer" DAC, which X.Org programs as an RGB52x with a
  *          37.5 MHz reference) driven through Beige's RGB528 model.
  *
- *          Not emulated yet: the 3D engine (LINE_3D, TRIAN_3D, textures), the
- *          display list processor, the AGP/PCI bus-master DMA of the T2R4, the
- *          YUV colour space conversion of the memory windows, interlace,
- *          the virtual buffer (one frame buffer serves both).
+ *          Also: the display list processor (with its wait for vertical
+ *          blank), the 3D setup engine (TRIAN_3D, LINE_3D, textures, fog,
+ *          blending, Z), the T2R4's host DMA, the 2D cache and the YUV
+ *          conversion of the memory windows.
+ *
+ *          Not emulated yet: the T2R's PCI DMA, the PCI bus master status
+ *          write, interlace, stereo, zoom, the virtual buffer (one frame
+ *          buffer serves both).
  *
  * Authors: Claude (Anthropic) for the Beige project.
  *
