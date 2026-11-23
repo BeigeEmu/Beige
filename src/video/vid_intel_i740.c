@@ -1428,12 +1428,13 @@ i740_dma_writel(i740_t *dev, uint32_t addr, uint32_t val)
                triangle count - 1); a vertex is D3DTLVERTEX's 8 DWords (x, y,
                z, 1/w, diffuse, specular -- its alpha the fog factor --, u, v).
 
-   The texture format DWord: bits 25:23 the pitch (16 << n bytes), 18 RGB (else
+   The texture format DWord: bits 25:23 (always 5), 18 RGB (else
    palettized, 17:16 the index size: 3 eight bits), RGB formats in 21:19 (0
    1555, 1 565, 2 4444, 3/4 YUV 4:2:2), bit 8 tiled. Textures live in AGP
    memory (the SDM: never in local memory), tiled by the driver (tilel2t.c):
-   columns of 16 bytes by 32 rows, side by side along the pitch -- found from
-   DxDiag's DirectX logo. The colour buffer is RGB 565, the Z buffer 16 bits.
+   columns of 16 bytes by 32 rows, side by side along the level's width --
+   found from DxDiag's DirectX logo and 3DMark 99's textures; each mip level
+   has its own address. The colour buffer is RGB 565, the Z buffer 16 bits.
    Rasterisation: pixel centres at integer coordinates, the top-left rule,
    1/w-corrected texture coordinates, colours and Z linear in screen space. */
 
@@ -1465,10 +1466,16 @@ static void
 i740_3d_texel(i740_t *dev, int lvl, int x, int y, uint8_t *out, uint32_t *raw)
 {
     const uint32_t fmt   = dev->r3d.tex[1];
-    const uint32_t pitch = 16u << ((fmt >> 23) & 7);
     const int      rgb   = !!(fmt & 0x40000);
     const int      bpp   = rgb ? 2 : 1;
+    const int      lw    = (dev->r3d.tex[2] >> 16) & 0xf;
+    /* A level's rows are its own width apart (the driver packs the levels
+       one after the other; bits 25:23 stay 5 whatever the size). */
+    uint32_t       pitch = (1u << ((lw > lvl) ? (lw - lvl) : 0)) * bpp;
     const uint32_t xb    = (uint32_t) x * bpp;
+
+    if (pitch < 16)
+        pitch = 16;
     uint32_t       a     = dev->r3d.tex[3 + lvl];
     uint32_t       v;
 
