@@ -441,6 +441,8 @@ extern const device_t chips_65550_pci_device;
 extern const device_t chips_65550_vlb_device;
 extern const device_t chips_65554_device;
 extern const device_t chips_69000_device;
+/* Intel 740 (AGP) */
+extern const device_t intel_i740_agp_device;
 /* Intel 810/815 internal graphics */
 extern const device_t i810_gfx_device;
 extern const device_t i810e_gfx_device;

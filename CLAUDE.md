@@ -2004,6 +2004,42 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     debug_cmd `dev ovl` logs the active overlay registers. Not done: YUV 4:1:1 overlay sources, the macroblock
     GFXBLOCK type (reserved). Rig `Work-Rigs\i810\m6tsl-gfx`;
     report `F:\Claude\Beige\Reports\i815 graphics 2026-11-14.md`.
+- **Intel 740** (`src/video/vid_intel_i740.c`, `intel_i740_agp`, "Intel 740", 2026-11-23, first stage): the AGP
+  card (8086:7800, revision 21h = A2, subsystem 8086:0100), 2/4/8 MB (default 8; 8 MB as two 4 MB rows),
+  from the i740 datasheet (PCI space, the DRAM XRs), XFree86 3.3.6's i740 driver (XR/CR extensions, VCLK
+  formula, cursor, BLT registers, the 6000000Ah full BLT load) and Intel's own BIOS and Win9x driver (reverse
+  engineered: what is not in a document is marked so in the source). BARs: LMADR 16 MB prefetchable (local
+  memory; the window above the memory reads FFh), MMADR 512 KB (VGA/XR/MR registers at their port offsets,
+  LP FIFO 1000h, HP FIFO 2000h, interrupts 3030h-3036h, COMPARS 3038h, FWATER_BLC 6000h, BLT registers
+  40000h, BLT host data 50000h), a 256 KB ROM BAR. BIOS choice (`bios`): Intel reference VB239 (default),
+  VB233, 231, 230, 220, 212, 195, Leadtek WinFast S900, STB LightSpeed 740, ZIDA ZL-V3I1
+  (`roms/video/intel/`); the A-Trend ATC-6250/7110 images there are motherboard BIOSes, not offered.
+  HiQV-style VGA extensions: XR index/data 3D6h/3D7h, MR 3D2h/3D3h, CR30-33/35/39/40-42/70 (XR09 bit 0),
+  XR0E the A0000h page in 16 KB units (planar: 64 KB of memory, as the BIOS's memory sizing expects), XR40
+  bit 0 GUI mode (linear scan-out from the CR0C/0D/40/42 start address, latched at VSYNC; pitch CR13/CR41
+  in QWords), XR81 3:0 the depth (2 8 bpp, 4/5 15/16, 6 24, 7 32), XR80 bit 7 8-bit DAC, bit 4 cursor on,
+  bit 0 the extended palette at the DAC ports (cursor colours 4-7), XRA0-A7 the cursor (modes 1, 2-6),
+  XRC0-CB VCLK0-2 (66.67 MHz reference, unprogrammed VCLK0/1 = 25.175/28.322), XR50-56 the DRAM rows (the
+  window shows only enabled rows, each wrapping at its real size; the BIOS sizes them that way). XR00-03 read
+  86h 80h 00h 78h, XR04 the revision (the BIOS prints it, "1.2"), XR05/06 and XR0C/0D mirror LMADR's and
+  MMADR's bits 23:16/31:24 (the BIOS's INT 10h 5F10h/5F11h return them; GFX.VXD and the display driver map
+  the card from there). No legacy C0000h ROM decode: the AX6BC's Award BIOS takes a ROM already at C0000h for
+  an ISA VGA and turns every PCI/AGP display off (6000:7092h), which made Windows' devnode fail (code 23).
+  Instructions (LP/HP FIFO, batch buffers): bits 31:29 the client -- 3 2D (bits 23:16 which registers
+  follow: 00 the full load BR00-07,09,0A,08; 02 BR03,06,07,08; 03 BR00,01,02,04,05; 04 BR06,07,08; 05 host
+  data, a 16-bit count), 4 parser (8000000xh store DWords at an address -- the driver's progress counters in
+  its status page; 8002xxxxh batch buffer of xxxx+1 QWords at an address, nested; 8007/8008xxxxh markers),
+  5 no-op, 1 (one DWord) and 2 (16-bit count) 3D, decoded for their length and dropped. A load ending with
+  BR08 starts the BLT, run at once (ROP3, solid/mono/colour patterns, colour or mono sources from memory or
+  host data with BR03's alignment/clips, transparency, both directions, depth from BR04 bit 23 or XR20).
+  BLT and parser addresses below 16 MB are local memory, above it system (AGP) memory -- Intel's driver
+  keeps its bitmaps in AGP memory (sources at E21xxxxxh) and its batches there. Verified (rig
+  `Work-Rigs\intel-i740\i740-w98`, AX6BC, Win98 SE): BIOS sign-on ("Video memory: 8 MB  Device Revision:
+  1.2", as a real card's dump), text and VGA graphics, Intel's PV2.1 driver (`Driver ISOs\Intel i740 Win9x
+  driver PV2.1 (21win9x).iso`) at 640x480x8/16, 720x576x16, 800x600x16 with the hardware cursor, modes
+  switched live. Not done: 3D, the overlay/video capture (MRs stored only), DDC, interrupts beyond VBLANK/
+  VSYNC/flip, stretch BLT. `I740_TRACE=1` (2: every MMIO access and XR read) logs; debug_cmd `dev` dumps the
+  XRs, BLT state and timings, `dev trace on|off`. Report: `Reports\Intel i740 - first stage 2026-11-23.md`.
 - **Rendition Verite V2100 and V2200** (`verite_v2100`: Diamond Stealth II S220, BIOS 1.36,
   `video/verite/v2100_s220_136a.rom`, 4 MB; `verite_v2200`: QDI Vision-1 as a PCI card, BIOS 1.44,
   `video/verite/v2200_qdi_144.rom`, 8 MB; `verite_v2200_agp`: the same board on the AGP bus, `DEVICE_AGP`,
