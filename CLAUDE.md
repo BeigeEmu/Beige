@@ -2121,6 +2121,42 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   dialogs, window restore and Solitaire, text, icons and the hardware pointer. There is no OS/2 driver for the
   CyberPro 2000 (13xos2.zip is IGS's 1994 IGA168x one).
   Report: `F:\Claude\Beige\Reports\CyberPro 2000 emulation 2026-11-22.md`.
+- **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first stage; report
+  `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`): the Imagine 128 Series 3
+  "Ticket to Ride" (`n9_revolution3d`, 105D:493D, PCI, 4/8 MB; BIOS 3.03.04 SGRAM default, 3.03.03 WRAM) and Series 4
+  "SilverHammer" (`n9_revolution4_pci` / `n9_revolution4_agp`, 105D:5348, 8/16/32 MB SGRAM; BIOS 3.06.04 default,
+  3.06.00), ROMs `video/numbernine/`, register usage as in X.Org's i128 driver. BARs: T2R 10h/14h memory windows (32 MB), 18h XY window
+  (4 MB), 1Ch unused, 20h 64 KB registers, 24h 256 bytes of I/O; T2R4 the same but an 4 KB XY window and 1Ch reserved
+  (BAR0-4 in the chip's own numbering). Register BAR writes are shadowed into RBASE_G/W/D/C/I (+0/8/16/24/32 KB), but the
+  RBASE_x I/O registers move each block (256-byte granules) anywhere: both BIOSes put them at A0000-A04FF to reach
+  them from real mode, so all blocks go through one dispatcher (`n9_blk_find()`; RBASE_C, I/O 0Ch, last: the driver
+  points it at the interrupt block), and an address no block takes falls to VGA memory. CONFIG1 decoder bits: EG 8,
+  EW 9, ED 10, EC 11, EI 12, EE 13, EW0 16, EW1 17, EXA 20. ID: T2R revision 1 (REV3D.DRV's stack is balanced only
+  for 0/1: a GPF at 034F:231C otherwise), banks in bits 10/31 (the BIOS's memory size), CONFIG2 bits 2:1 the memory
+  type (00 WRAM, 01 SGRAM); the subsystem ID is the memory size strap (T2R4: MB/4 - 1). VGA: Beige's core behind
+  VGA_CTRL (vga_en 1, mem_en 3, vde 7; the VGA drives the DAC with vid_mux bit 2 on the T2R, vga_mux bit 0 on the T2R4,
+  `n9_vga_shown()`), A0000 window re-gated after every GDC 6 write. Memory windows MW0/MW1 (MWx_AD/SZ/ORG/PGE/MASK; MW1
+  also through I/O 40h-64h, the BIOS's banked VESA window at A0000 and its LFB at BAR0's address) with the host data
+  format swaps of MWx_CTRL 18:16 -- the driver loads its glyph cache through MW1 with the bit swap. RAMDAC: Beige's
+  IBM RGB528 for the T2R's RGB526 (ref 25.175 MHz) and the T2R4's internal DAC (programmed as an RGB52x, ref 37.5 MHz),
+  its 16 register selects at I/O 80h+, RBASE_G+0 (0-7) and +70h; its cursor is the hardware cursor
+  (`ibm_rgb528_hwcursor_draw`); native timing from CRT_HAC.. in VCLKs of (pixel port width / bpp) pixels, the port
+  width from the DAC's Misc Control 1 bits 1:0 on the T2R (the BIOS leaves 32 bits on SGRAM boards, the driver sets
+  64), 64 on the T2R4 (`ibm_rgb528_ramdac_get_indexed()` / `_get_port_bpp()` added); the pixel clock from PLL pair 2;
+  CRT_ZOOM the line repeat; DB_ADR taken at vblank. `svga->native_crtc` (Beige, `vid_svga.c`): the card's CRTC ignores
+  VGA CR17 bit 7, which the driver clears. 8 bpp uses its own renderer (`n9_render_8bpp`): through
+  `svga_render_8bpp_highres` the desktop came out in wrong colours with pallook right (not run down). Drawing engine,
+  synchronous: BITBLT (ROPs as a 4-bit truth table, directions, plane mask, KY_CTRL keying
+  it, clipping inside/outside), packed stipple from memory (SORG + XY0.y x SPTCH, rows packed per byte or dword, bits
+  least significant first, DIR ignored), 8x8/32x32 area patterns (stipple: from the row's start, screen locked;
+  colour: a guess, unseen), LINE/ELINE/PLINE (Bresenham, LPAT/PCTRL), WXFER/RXFER through the XY window (HDF swaps), the
+  display list processor (DL_ADR/DL_CNTRL run at once; register, XY and text formats; DMA lists logged and skipped;
+  DL_CNTRL reads STOP bit 10 set) -- the T2R4 driver draws its text with DLP text lists. INTP/GINTP with vblank, PCI
+  INTA. Not done: 3D (LINE_3D, TRIAN_3D, textures, 3D_TRIG only completes), DLP/bus-master DMA, YUV conversion,
+  interlace, the virtual buffer. Verified (rig `Work-Rigs\n9-revolution\n9rev-w98`, AX6BC, Win98 SE, drivers on
+  `Driver ISOs\Number Nine Revolution 3D and IV Win9x drivers (...).iso`): both POST with their sign-on, VGA text and
+  graphics, VESA 101h/105h/111h/112h/114h with the LFB from DOS, Win98's REV3D 06.061.201 at 640x480x8 and
+  800x600x16/32, REV4 2.14 at 800x600x32. `BEIGE_N9_LOG=1` (2: every drawing command and register write) logs.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

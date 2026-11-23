@@ -618,20 +618,6 @@ n9_vblank_start(svga_t *svga)
             svga->memaddr_latch = n9->gregs[G_DB_ADR >> 2] & 0x1fffff0;
     }
 
-    if (n9_do_log) {
-        static int fc;
-
-        if (!(++fc % 600))
-            n9_log("N9: frame: render %s map8 %s pallook[6] %06X pal6 %02X%02X%02X dac_type %i mask %02X bpp %i\n",
-                   (svga->render == n9_render_8bpp) ? "8bpp" : "other",
-                   (svga->map8 == svga->pallook) ? "pallook" : "other", svga->pallook[6],
-                   svga->vgapal[6].r, svga->vgapal[6].g, svga->vgapal[6].b, svga->ramdac_type, svga->dac_mask, svga->bpp);
-        if (!(fc % 600) && (svga->monitor->target_buffer != NULL) && (svga->hdisp > 400) && (svga->dispend > 300))
-            n9_log("N9: frame: line 300: vram %02X target %08X x_add %i y_add %i\n",
-                   svga->vram[(svga->memaddr_latch + 300 * svga->rowoffset + 400) & n9->vram_mask],
-                   svga->monitor->target_buffer->line[300 + svga->y_add][400 + svga->x_add], svga->x_add, svga->y_add);
-    }
-
     n9->gintp |= 0x01; /* VB_INT */
     n9_update_irq(n9);
 }
