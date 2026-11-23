@@ -256,6 +256,18 @@ typedef struct n9_t {
     } xfer;
 
     uint32_t dl_ptr; /* display list processor's next instruction */
+    /* Lists waiting behind an instruction that waits for vertical blank:
+       start/end pairs, run in order at the next vblank. */
+    struct {
+        uint32_t start;
+        uint32_t end;
+        int      fmt1;
+    } dl_q[64];
+    int      dl_qn;
+    int      dl_wait;     /* stopped before an instruction with WV set */
+    int      dl_vb;       /* the vertical blank it waited for has come */
+    int      dl_newstart; /* DL_ADR written since the last end address */
+    uint32_t dl_pending;  /* that start address */
 
     int line_last_x;
     int line_last_y;
@@ -297,6 +309,7 @@ n9_vga_shown(const n9_t *n9)
 }
 static void n9_recalc_mw(n9_t *n9, int idx);
 static void n9_update_irq(n9_t *n9);
+static void n9_dlp_vblank(n9_t *n9);
 
 /* ------------------------------------------------------------------------ */
 /* RAMDAC: the 16 register selects of the chip's DAC port.                   */
@@ -616,12 +629,21 @@ n9_vblank_start(svga_t *svga)
     /* Display start address and source select are taken at vertical blank. */
     if (n9->db_adr_pending) {
         n9->db_adr_pending = 0;
-        if (!n9_vga_shown(n9))
-            svga->memaddr_latch = n9->gregs[G_DB_ADR >> 2] & 0x1fffff0;
+        if (!n9_vga_shown(n9)) {
+            uint32_t a = n9->gregs[G_DB_ADR >> 2] & 0x1fffff0;
+
+            /* A flip shows lines the change tracking knows nothing of:
+               redraw them all, or the other buffer's lines stay. */
+            if (a != svga->memaddr_latch)
+                svga->fullchange = changeframecount;
+            svga->memaddr_latch = a;
+        }
     }
 
     n9->gintp |= 0x01; /* VB_INT */
     n9_update_irq(n9);
+
+    n9_dlp_vblank(n9);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1403,10 +1425,32 @@ n9_3d_vtx(n9_t *n9, int cp, n9_vtx_t *v)
     }
 }
 
+static uint32_t n9_expand_calc(int fmt, uint32_t t);
+
+/* 16-bit formats through tables (1555, 565, 4444, 8332), built once. */
+static uint32_t *n9_expand_lut[5];
+
 /* Expands a texel of the given TSIZE format (or a palette entry of a
    palettized one's) to ARGB 8888. */
-static uint32_t
+static inline uint32_t
 n9_expand(int fmt, uint32_t t)
+{
+    if ((fmt == 3) || (fmt > 4))
+        return t;
+    if (!n9_expand_lut[fmt]) {
+        uint32_t *l = malloc(65536 * sizeof(uint32_t));
+
+        if (!l)
+            return n9_expand_calc(fmt, t);
+        for (uint32_t i = 0; i < 65536; i++)
+            l[i] = n9_expand_calc(fmt, i);
+        n9_expand_lut[fmt] = l;
+    }
+    return n9_expand_lut[fmt][t & 0xffff];
+}
+
+static uint32_t
+n9_expand_calc(int fmt, uint32_t t)
 {
     uint32_t a = 0xff, r, g, b;
 
@@ -2128,8 +2172,39 @@ n9_trian3d(n9_t *n9)
 
     for (int y = miny; y <= maxy; y++) {
         float py = (float) y + ctr;
+        int   xl = minx;
+        int   xr = maxx;
 
-        for (int x = minx; x <= maxx; x++) {
+        if (!(s.c3d & 0x10000000)) {
+            /* Narrow the row to the span the edges allow (a pixel of margin:
+               the exact test with the fill rule is below). */
+            float sg = (area < 0.0f) ? -1.0f : 1.0f;
+
+            for (int e = 0; e < 3; e++) {
+                const n9_vtx_t *a = &v[e], *b = &v[(e + 1) % 3];
+                float           d = -(b->y - a->y) * sg;
+                float           c = ((b->x - a->x) * (py - a->y) + (b->y - a->y) * a->x) * sg;
+
+                if (d > 0.0f) {
+                    float lim = -c / d - ctr;
+
+                    if (lim > (float) xl)
+                        xl = (lim > 8192.0f) ? 8192 : ((int) ceilf(lim) - 1);
+                } else if (d < 0.0f) {
+                    float lim = -c / d - ctr;
+
+                    if (lim < (float) xr)
+                        xr = (lim < -8192.0f) ? -8192 : ((int) floorf(lim) + 1);
+                } else if (c < 0.0f)
+                    xr = xl - 1;
+            }
+            if (xl < minx)
+                xl = minx;
+            if (xr > maxx)
+                xr = maxx;
+        }
+
+        for (int x = xl; x <= xr; x++) {
             float px = (float) x + ctr;
             float col[4], spec[4];
             int   inside;
@@ -2360,20 +2435,25 @@ n9_de_read(n9_t *n9, uint32_t off)
 
     switch (off) {
         case DE_FLOW:
-            /* PRV during a write transfer: the cache can take data. */
-            return n9->xfer.active ? (n9->xfer.read ? 0x01 : 0x09) : 0x00;
+            /* PRV during a write transfer: the cache can take data. DEB
+               while a list waits for vertical blank. */
+            return (n9->xfer.active ? (n9->xfer.read ? 0x01 : 0x09) : 0x00) | (n9->dl_qn ? 0x01 : 0x00);
         case DE_BUSY:
             return 0;
         case DE_DL_ADR:
         case DE_DL_ADR + 0x100:
-            return n9->dregs[DE_DL_ADR >> 2]; /* never busy */
+            /* BUSY (30) while a list waits for vertical blank. */
+            return n9->dregs[DE_DL_ADR >> 2] | (n9->dl_qn ? 0x40000000 : 0);
         case DE_DL_CNTRL:
         case DE_DL_CNTRL + 0x100: {
             /* Read back: OVD 7, DLF 8, SEN 9, STOP 10 (the list ran to its end:
                it runs whole as it is triggered). */
             uint32_t c = n9->dregs[DE_DL_CNTRL >> 2];
 
-            return ((c >> 21) & 0x100) | ((c >> 21) & 0x200) | 0x400;
+            /* DL_STP (31, also 10) once every list has run to its end: Number
+               Nine's 16-bit driver waits for bit 31 when it found the engine
+               busy. */
+            return ((c >> 21) & 0x100) | ((c >> 21) & 0x200) | (n9->dl_qn ? 0 : 0x80000400) | (c & 0x1fffff0);
         }
         case DE_CMD:
         case DE_CMD2:
@@ -2394,14 +2474,16 @@ n9_vram_l(n9_t *n9, uint32_t addr)
     return n9_px_read(n9, addr, 4);
 }
 
-/* Display list processor: runs the list from its current address to the end
-   address, at once. */
-static void
-n9_dlp_run(n9_t *n9, uint32_t end)
+/* Display list processor: runs a list from its current address to its end
+   address at once, but for an instruction with WV (bit 31, wait for vertical
+   blank): there it stops until the next vertical blank, and lists given in
+   the meantime queue behind it. Number Nine's Direct3D HAL flips through
+   DB_ADR, then puts a WV instruction before the next frame's commands, which
+   draw into the buffer shown until then. Returns 0 when it stopped. */
+static int
+n9_dlp_exec(n9_t *n9, uint32_t end, int fmt1)
 {
-    uint32_t cntrl = n9->dregs[DE_DL_CNTRL >> 2];
-    int      fmt1  = !!(cntrl & 0x20000000);
-    int      count = 0;
+    int count = 0;
 
     if (n9_do_log > 1)
         n9_log("N9: DLP %06X-%06X fmt %i\n", n9->dl_ptr, end, fmt1);
@@ -2413,6 +2495,11 @@ n9_dlp_run(n9_t *n9, uint32_t end)
         uint32_t w2 = n9_vram_l(n9, a + 8);
         uint32_t w3 = n9_vram_l(n9, a + 12);
 
+        if (!fmt1 && (w0 & 0x80000000) && !(w0 & 0x02000000) && !n9->dl_vb) {
+            n9->dl_wait = 1;
+            return 0;
+        }
+        n9->dl_vb  = 0;
         n9->dl_ptr = (n9->dl_ptr + 16) & n9->vram_mask & ~15;
 
         if (fmt1) {
@@ -2475,6 +2562,90 @@ n9_dlp_run(n9_t *n9, uint32_t end)
             }
         }
     }
+    return 1;
+}
+
+/* Runs the waiting lists in order until one stops again. */
+static void
+n9_dlp_resume(n9_t *n9)
+{
+    while (n9->dl_qn && !n9->dl_wait) {
+        if (n9->dl_ptr == n9->dl_q[0].end) {
+            n9->dl_qn--;
+            memmove(&n9->dl_q[0], &n9->dl_q[1], n9->dl_qn * sizeof(n9->dl_q[0]));
+            if (n9->dl_qn)
+                n9->dl_ptr = n9->dl_q[0].start;
+            continue;
+        }
+        if (!n9_dlp_exec(n9, n9->dl_q[0].end, n9->dl_q[0].fmt1))
+            return;
+    }
+}
+
+/* An end address written (DL_CNTRL with STOP clear). */
+static void
+n9_dlp_run(n9_t *n9, uint32_t end)
+{
+    int fmt1 = !!(n9->dregs[DE_DL_CNTRL >> 2] & 0x20000000);
+
+    if (!n9->dl_qn) {
+        n9->dl_newstart   = 0;
+        n9->dl_q[0].start = n9->dl_ptr;
+        n9->dl_q[0].end   = end;
+        n9->dl_q[0].fmt1  = fmt1;
+        n9->dl_qn         = 1;
+        n9_dlp_resume(n9);
+        return;
+    }
+    /* A list is waiting: queue this one (an end address alone extends the
+       last list). */
+    if (!n9->dl_newstart && (n9->dl_q[n9->dl_qn - 1].fmt1 == fmt1))
+        n9->dl_q[n9->dl_qn - 1].end = end;
+    else if (n9->dl_qn < (int) (sizeof(n9->dl_q) / sizeof(n9->dl_q[0]))) {
+        n9->dl_q[n9->dl_qn].start = n9->dl_pending;
+        n9->dl_q[n9->dl_qn].end   = end;
+        n9->dl_q[n9->dl_qn].fmt1  = fmt1;
+        n9->dl_qn++;
+    } else {
+        n9_log("N9: DLP queue full, not waiting for vertical blank\n");
+        n9->dl_vb   = 1;
+        n9->dl_wait = 0;
+        n9_dlp_resume(n9);
+        n9_dlp_run(n9, end);
+        return;
+    }
+    n9->dl_newstart = 0;
+}
+
+/* Vertical blank: a list waiting for it goes on. */
+static void
+n9_dlp_vblank(n9_t *n9)
+{
+    if (n9->dl_wait) {
+        n9->dl_wait = 0;
+        n9->dl_vb   = 1;
+        n9_dlp_resume(n9);
+    }
+}
+
+/* The processor writes the drawing engine directly: what the lists still hold
+   goes first (the hardware would hold the access). */
+static void
+n9_dlp_flush(n9_t *n9)
+{
+    static int logged;
+
+    if (!n9->dl_qn)
+        return;
+    if (!logged) {
+        logged = 1;
+        n9_log("N9: drawing engine written while a display list waits for vertical blank: list run first\n");
+    }
+    while (n9->dl_qn) {
+        n9->dl_wait = 0;
+        n9->dl_vb   = 1;
+        n9_dlp_resume(n9);
+    }
 }
 
 static void
@@ -2522,13 +2693,23 @@ n9_de_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
         case DE_DL_ADR:
         case DE_DL_ADR + 0x100:
             n9->dregs[DE_DL_ADR >> 2] = val & 0x21fffff0;
-            n9->dl_ptr                = val & 0x1fffff0;
+            if (n9->dl_qn) {
+                /* A list is running (waiting): this starts the pending one. */
+                n9->dl_pending  = val & 0x1fffff0;
+                n9->dl_newstart = 1;
+            } else
+                n9->dl_ptr = val & 0x1fffff0;
             return;
         case DE_DL_CNTRL:
         case DE_DL_CNTRL + 0x100:
             n9->dregs[DE_DL_CNTRL >> 2] = val;
             if (!(val & 0x80000000))
                 n9_dlp_run(n9, val & 0x1fffff0);
+            else {
+                /* STOP: every list, the pending ones too. */
+                n9->dl_qn   = 0;
+                n9->dl_wait = 0;
+            }
             return;
         case DE_3D_TRIG:
             if (bmask & 0xff000000)
@@ -3101,6 +3282,8 @@ n9_blk_write_int(n9_t *n9, uint32_t addr, uint32_t val, uint32_t bmask)
             n9_w_write(n9, off, val, bmask);
             break;
         case 2:
+            if (n9->dl_qn && ((off & 0xfc) != DE_DL_ADR) && ((off & 0xfc) != DE_DL_CNTRL) && (off != DE_INTP) && (off != DE_INTM))
+                n9_dlp_flush(n9);
             n9_de_write(n9, off, val, bmask);
             break;
         case 3:
