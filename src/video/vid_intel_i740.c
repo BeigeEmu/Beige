@@ -269,17 +269,18 @@ i740_recalc_banking(i740_t *dev)
 }
 
 /* The local memory as the DRAM registers configure it (XR50: each row's
-   type, 7 empty; XR55/XR56: the rows' boundaries in MB). The card's rows:
-   2 or 4 MB in row 0, 8 MB as two rows of 4 MB. The BIOS sizes each row
-   alone (the other set empty), then both: the window then sees only the
-   rows enabled, each wrapping at its real size, and nothing for a row the
-   card lacks. */
+   type, 7 empty; XR55/XR56: the rows' boundaries in MB). The card's memory
+   is one row (row 0; a 64-bit row of four x16 SDRAMs: 16 Mbit parts make
+   the 8 MB card). The BIOS sizes each row alone (the other set empty), then
+   both: the window sees only the rows enabled, each wrapping at its real
+   size, and nothing for a row the card lacks. (With 8 MB as two rows of
+   4 MB the BIOS found 8 MB in row 0, and only 4 MB answered.) */
 static void
 i740_dram_update(i740_t *dev)
 {
     svga_t        *svga = &dev->svga;
-    const uint32_t r0   = (dev->vram_size > (4 << 20)) ? (4 << 20) : dev->vram_size;
-    const uint32_t r1   = dev->vram_size - r0;
+    const uint32_t r0   = dev->vram_size;
+    const uint32_t r1   = 0;
     const int      on0  = (dev->xr[XR_DRAM_ROW_TYPE] & 0x07) != 0x07;
     const int      on1  = (dev->xr[XR_DRAM_ROW_TYPE] & 0x38) != 0x38;
 
@@ -344,8 +345,8 @@ i740_update_cursor(i740_t *dev)
 /* DDC (the BIOS's VBE 4F15h, VB239 C000:2A8D): GPIO2 is DDCDATA, GPIO3
    DDCCLK. XR62 bit n drives pin n (with XR63 bit n, which the BIOS leaves
    0: the open-drain low), clear lets it float high; XR63 reads the pins.
-   GPIO0/1 (Intel's I2C bus for a TV encoder or video decoder, driven low
-   by XR1C bits 3/6) have nothing on them here and read high. */
+   GPIO0/1 (Intel's I2C bus for a TV encoder or video decoder; XR1C bits 3/6
+   drive them with XR63 bits 0/1) have nothing on them here. */
 static void
 i740_ddc_update(i740_t *dev)
 {
@@ -362,9 +363,9 @@ i740_gpio_read(i740_t *dev)
 {
     uint8_t ret = dev->xr[XR_GPIO_DATA] & ~0x0f;
 
-    if (!(dev->xr[0x1c] & 0x08))
+    if (!(dev->xr[0x1c] & 0x08) || (dev->xr[XR_GPIO_DATA] & 0x01))
         ret |= 0x01;
-    if (!(dev->xr[0x1c] & 0x40))
+    if (!(dev->xr[0x1c] & 0x40) || (dev->xr[XR_GPIO_DATA] & 0x02))
         ret |= 0x02;
     if (i2c_gpio_get_sda(dev->i2c))
         ret |= 0x04;
@@ -477,6 +478,20 @@ i740_xr_read(i740_t *dev, uint8_t idx)
     }
 }
 
+/* MISC bit 0 clear moves the CRTC and status ports to 3Bxh; the MR (3D2h/
+   3D3h) and XR (3D6h/3D7h) ports stay where they are (the BIOS sizes the
+   memory, XR50-56, with MISC = 02h: those writes were lost, XRE0 kept its
+   1 MB default and the driver refused 1024x768 at 16 bpp). */
+static int
+i740_mono_swap(const svga_t *svga, uint16_t addr)
+{
+    const int reg = addr & 0x0f;
+
+    if ((svga->miscout & 1) || (((addr & 0xfff0) != 0x3b0) && ((addr & 0xfff0) != 0x3d0)))
+        return 0;
+    return (reg != 0x02) && (reg != 0x03) && (reg != 0x06) && (reg != 0x07);
+}
+
 static void
 i740_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -484,7 +499,7 @@ i740_out(uint16_t addr, uint8_t val, void *priv)
     svga_t *svga = &dev->svga;
     uint8_t old;
 
-    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+    if (i740_mono_swap(svga, addr))
         addr ^= 0x60;
 
     switch (addr) {
@@ -622,7 +637,7 @@ i740_in(uint16_t addr, void *priv)
     svga_t *svga = &dev->svga;
     uint8_t ret;
 
-    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+    if (i740_mono_swap(svga, addr))
         addr ^= 0x60;
 
     switch (addr) {
@@ -1075,6 +1090,19 @@ i740_mono_align(uint32_t br03)
     }
 }
 
+/* The bits of one row of a mono source: BR03's left and right clips are
+   pixels of the data outside the destination (the driver clips a glyph by
+   narrowing the BLT and sending the whole glyph: a 5-pixel 'v' cut at its
+   third pixel is a 3-pixel BLT with left clip 2), so each row holds
+   left clip + width + right clip bits, rounded to the alignment. */
+static int
+i740_mono_row_bits(int w, int lclip, int rclip, int malign)
+{
+    const int n = lclip + w + rclip;
+
+    return (malign == 1) ? n : (((n + malign - 1) / malign) * malign);
+}
+
 /* Runs the BLT the registers describe; host data (if any) in dev->host. */
 static void
 i740_blt_run(i740_t *dev)
@@ -1153,10 +1181,6 @@ i740_blt_run(i740_t *dev)
             uint32_t       d;
             uint32_t       r;
 
-            /* Mono source clipping at the left and right edges. */
-            if (src_mono && ((x < lclip) || (x >= (w - rclip))))
-                continue;
-
             if (uses_pat && !(ctl & BLT_SOLID_PAT)) {
                 const int pcol = (px0 + (xdir ? -i : i)) & 7;
 
@@ -1175,8 +1199,8 @@ i740_blt_run(i740_t *dev)
                     int on;
 
                     if (src_host || !spitch) {
-                        const int      lbits = malign == 1 ? w : (((w + malign - 1) / malign) * malign);
-                        const uint32_t bit   = discard + (uint32_t) yy * lbits + x;
+                        const int      lbits = i740_mono_row_bits(w, lclip, rclip, malign);
+                        const uint32_t bit   = discard + (uint32_t) yy * lbits + lclip + x;
 
                         if (src_host)
                             on = ((bit >> 3) < dev->host_n) ? ((dev->host[bit >> 3] >> (7 - (bit & 7))) & 1) : 0;
@@ -1186,7 +1210,7 @@ i740_blt_run(i740_t *dev)
                         /* A mono source in memory has its own pitch (BR00
                            bits 12:0, in bytes): the driver's disabled text
                            (DrawState's ROP B8h) is a 1 bpp DIB 8 bytes a row. */
-                        const uint32_t bit = discard + x;
+                        const uint32_t bit = discard + lclip + x;
 
                         on = (i740_blt_readb(dev, sline + (bit >> 3)) >> (7 - (bit & 7))) & 1;
                     }
@@ -1239,7 +1263,7 @@ i740_blt_host_bytes(const i740_t *dev)
 
     if (ctl & BLT_SRC_MONO) {
         const uint32_t w     = wbytes / bpp;
-        const uint32_t lbits = (malign == 1) ? w : (((w + malign - 1) / malign) * malign);
+        const uint32_t lbits = i740_mono_row_bits(w, dev->br[BR03] & 0x3f, (dev->br[BR03] >> 8) & 0x3f, malign);
 
         bits = ((dev->br[BR03] >> 16) & 0x3f) + (uint64_t) lbits * h;
     } else {
