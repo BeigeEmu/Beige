@@ -256,6 +256,7 @@ typedef struct n9_t {
     } xfer;
 
     uint32_t dl_ptr; /* display list processor's next instruction */
+    uint8_t  cache2d[0x1000]; /* the drawing engine's 2D cache (BUF_CTRL SEN 3) */
     /* Lists waiting behind an instruction that waits for vertical blank:
        start/end pairs, run in order at the next vblank. */
     struct {
@@ -1130,7 +1131,22 @@ n9_bitblt(n9_t *n9)
                 uint32_t bitn  = (size ? 0 : (sx & 7)) + col;
                 uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
                              (size ? 0 : (sx >> 3)) + row * rowb + (bitn >> 3);
-                int      bit   = (n9->svga.vram[a & n9->vram_mask] >> (bitn & 7)) & 1;
+                int      bit;
+
+                if (((n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3) == 3) {
+                    /* From the 2D cache (SEN 3), loaded through the XY window
+                       while no transfer runs: XY0's x is a byte offset, the
+                       rows packed one after another, bits as CMD_HDF has them
+                       (the Series 3 driver sends glyphs MSB first with the bit
+                       swap; it falls back to this once DirectDraw took its
+                       glyph cache in video memory). */
+                    uint8_t b = n9->cache2d[(sx + row * rowb + (col >> 3)) & 0xfff];
+
+                    if (n9->dregs[DE_CMD_HDF >> 2] & 1)
+                        b = n9_rev8[b];
+                    bit = (b >> (col & 7)) & 1;
+                } else
+                    bit = (n9->svga.vram[a & n9->vram_mask] >> (bitn & 7)) & 1;
 
                 if (!bit && (style & 0x02))
                     continue;
@@ -2761,10 +2777,26 @@ n9_xy_readl(UNUSED(uint32_t addr), void *priv)
     return n9_xfer_read((n9_t *) priv);
 }
 
+/* XY window writes with no transfer running land in the 2D cache. */
 static void
-n9_xy_writel(UNUSED(uint32_t addr), uint32_t val, void *priv)
+n9_cache2d_write(n9_t *n9, uint32_t addr, uint32_t val, int bytes)
 {
-    n9_xfer_write((n9_t *) priv, val);
+    if (n9_do_log > 1)
+        n9_log("N9: XY window [%03X] = %08X (%i)\n", addr & 0xfff, val, bytes);
+    for (int i = 0; i < bytes; i++)
+        n9->cache2d[(addr + i) & 0xfff] = val >> (i * 8);
+}
+
+static void
+n9_xy_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    n9_t *n9 = (n9_t *) priv;
+
+    if (!n9->xfer.active) {
+        n9_cache2d_write(n9, addr, val, 4);
+        return;
+    }
+    n9_xfer_write(n9, val);
 }
 
 static void
@@ -2775,6 +2807,10 @@ n9_xy_writew(uint32_t addr, uint16_t val, void *priv)
     /* Host data is taken a dword at a time; pair word writes. */
     static uint32_t lo;
 
+    if (!n9->xfer.active) {
+        n9_cache2d_write(n9, addr, val, 2);
+        return;
+    }
     if (!(addr & 2))
         lo = val;
     else
@@ -2787,6 +2823,10 @@ n9_xy_writeb(uint32_t addr, uint8_t val, void *priv)
     n9_t           *n9 = (n9_t *) priv;
     static uint32_t acc;
 
+    if (!n9->xfer.active) {
+        n9_cache2d_write(n9, addr, val, 1);
+        return;
+    }
     acc = (acc & ~(0xffu << ((addr & 3) << 3))) | ((uint32_t) val << ((addr & 3) << 3));
     if ((addr & 3) == 3)
         n9_xfer_write(n9, acc);
