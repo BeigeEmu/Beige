@@ -267,7 +267,14 @@ typedef struct laguna_t {
     uint32_t hp_params[64];
     uint8_t  line_cmp_flag;  /* PF_STATUS_3D bit 2 */
     uint8_t  mbuf_pending;   /* PF_STATUS_3D bit 3: a display buffer switch armed */
+
+    /* 3D texture cache */
+    int      tex_valid;
+    uint32_t tex_key[4];
+    uint8_t *tex_cache; /* LAGUNA_TEX_CACHE bytes */
 } laguna_t;
+
+#define LAGUNA_TEX_CACHE (1 << 20)
 
 static video_timings_t timing_laguna_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 3, .read_b = 20, .read_w = 20, .read_l = 35 };
 static video_timings_t timing_laguna_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 3, .read_b = 20, .read_w = 20, .read_l = 35 };
@@ -3274,6 +3281,13 @@ laguna_3d_reg_write(laguna_t *dev, int r, uint32_t val, int size)
         dev->regs3d[(r + i) & 0xfff] = val >> (i * 8);
 
     switch (r & ~3) {
+        case 0x120: /* TX_CTL0_3D .. TX_CTL2_3D: the texture cache */
+        case 0x124:
+        case 0x128:
+        case 0x12c:
+        case 0x214:
+            dev->tex_valid = 0;
+            break;
         case 0x0fc: /* OPCODE_3D: start the execution engine */
             if ((r & 3) + size >= 4)
                 laguna_3d_draw(dev, laguna_r3d32(dev, 0x0fc));
@@ -3352,7 +3366,7 @@ laguna_3d_load_params(laguna_t *dev, uint32_t inst, const uint32_t *p, int n)
 {
     int      op    = inst >> 27;
     int      first = ((inst >> 6) & 0x3f) << 2;
-    uint32_t ctl0  = laguna_r3d32(dev, 0x10c);
+    uint32_t ctl0  = laguna_r3d32(dev, 0x104); /* CONTROL0_3D */
     uint8_t  skip  = 0;
     int      k     = 0;
 
@@ -3384,13 +3398,551 @@ laguna_3d_load_params(laguna_t *dev, uint32_t inst, const uint32_t *p, int n)
         laguna_log("Laguna: 3D %08x: %d parameters left over\n", inst, n - k);
 }
 
+/* The 3D engine's state for one primitive. Everything is 16.16 fixed point
+   but Z (16.16 too) and the texture coordinates (16 bits of fraction). */
+typedef struct laguna_3d_t {
+    uint32_t inst;
+    uint32_t ctl0, base0, base1, tx0, txbase, clipx, clipy;
+    int      bpp;       /* bytes per colour buffer pixel */
+    int      pmode;     /* CONTROL0 pixel mode */
+    uint32_t pitch;
+    uint32_t cx_off;    /* colour buffer X byte offset */
+    uint32_t cy_off;    /* colour buffer Y line offset */
+    uint32_t zy_off;    /* Z buffer Y line offset */
+    int      tex;       /* texture mapping: 0 off, 2 linear, 3 perspective */
+    int      tw, th;    /* texture size */
+    int      tmode;     /* texel mode */
+    int      tbpp;
+    const uint8_t *tdata;
+} laguna_3d_t;
+
+static int
+laguna_texel_bytes(int mode)
+{
+    switch (mode) {
+        case 0:
+            return 0; /* 4 bpp, two per byte */
+        case 1:
+        case 2:
+            return 1;
+        case 3:
+        case 4:
+            return 2;
+        default:
+            return 4;
+    }
+}
+
+/* The texture cache: the whole map, fetched once per display list run (or
+   after a write to the texture registers) from RDRAM or host memory. */
+static void
+laguna_3d_tex_load(laguna_t *dev, laguna_3d_t *s)
+{
+    uint32_t key[4];
+    uint32_t size;
+
+    s->tmode = (s->tx0 >> 8) & 7;
+    s->tw    = 16 << (s->tx0 & 7);
+    s->th    = 16 << ((s->tx0 >> 4) & 7);
+    if (s->tw > 1024)
+        s->tw = 1024;
+    if (s->th > 1024)
+        s->th = 1024;
+    s->tbpp = laguna_texel_bytes(s->tmode);
+    size    = s->tbpp ? (s->tw * s->th * s->tbpp) : (s->tw * s->th / 2);
+
+    key[0] = s->tx0;
+    key[1] = s->txbase;
+    key[2] = (s->base0 & 0x8000) ? (laguna_r3d32(dev, 0x210) + laguna_r3d32(dev, 0x214)) : 0;
+    key[3] = s->base0 & 0x8000;
+    if (dev->tex_valid && !memcmp(key, dev->tex_key, sizeof(key))) {
+        s->tdata = dev->tex_cache;
+        return;
+    }
+    memcpy(dev->tex_key, key, sizeof(key));
+    dev->tex_valid = 1;
+    if (size > LAGUNA_TEX_CACHE)
+        size = LAGUNA_TEX_CACHE;
+
+    if (s->base0 & 0x8000) {
+        /* Host memory: HXY_BASE1_ADDRESS_PTR + Linear_Offset0, the map
+           stored row after row (taken as linear; the manual leaves the
+           host "tiled" format TBD). */
+        uint32_t base = laguna_r3d32(dev, 0x210);
+        uint32_t off  = laguna_r3d32(dev, 0x214) & 0x3ffffc;
+
+        if (base & 1) {
+            for (uint32_t o = 0; o < size; o += 4096) {
+                uint32_t pte;
+                uint32_t a = off + o;
+
+                dma_bm_read((base & ~0xfff) + ((a >> 12) << 2), (uint8_t *) &pte, 4, 4);
+                dma_bm_read((pte & ~0xfff) | (a & 0xfff), &dev->tex_cache[o], (size - o < 4096) ? (size - o) : 4096, 4);
+            }
+        } else
+            dma_bm_read((base & ~0xfff) + off, dev->tex_cache, size, 4);
+    } else {
+        /* RDRAM: TX_XYBASE's X byte offset (12:5) and Y line (28:20, 16s) */
+        uint32_t xb  = ((s->txbase >> 5) & 0xff) << 5;
+        uint32_t yb  = ((s->txbase >> 20) & 0x1ff) << 4;
+        uint32_t rowb = s->tbpp ? (s->tw * s->tbpp) : (s->tw / 2);
+
+        for (int v = 0; v < s->th; v++) {
+            uint32_t a = ((yb + v) * s->pitch + xb) & dev->vram_mask;
+
+            for (uint32_t b = 0; b < rowb; b++)
+                dev->tex_cache[(v * rowb + b) % LAGUNA_TEX_CACHE] = dev->svga.vram[(a + b) & dev->vram_mask];
+        }
+    }
+    s->tdata = dev->tex_cache;
+}
+
+static inline void
+laguna_texel(laguna_t *dev, const laguna_3d_t *s, int u, int v, int *rgb, int *mask)
+{
+    uint32_t t;
+
+    if (s->tx0 & 0x08)
+        u = (u < 0) ? 0 : ((u >= s->tw) ? (s->tw - 1) : u);
+    else
+        u &= s->tw - 1;
+    if (s->tx0 & 0x80)
+        v = (v < 0) ? 0 : ((v >= s->th) ? (s->th - 1) : v);
+    else
+        v &= s->th - 1;
+
+    *mask = 0;
+    switch (s->tmode) {
+        case 0: { /* 4 bpp through the TLUT: not loaded, grey */
+            uint8_t b = s->tdata[(v * s->tw + u) >> 1];
+            t = (u & 1) ? (b >> 4) : (b & 15);
+            rgb[0] = rgb[1] = rgb[2] = t * 17;
+            break;
+        }
+        case 1:
+            t = s->tdata[v * s->tw + u];
+            rgb[0] = rgb[1] = rgb[2] = t;
+            break;
+        case 2:
+            t      = s->tdata[v * s->tw + u];
+            rgb[0] = (t & 0xe0);
+            rgb[1] = (t & 0x1c) << 3;
+            rgb[2] = (t & 0x03) << 6;
+            break;
+        case 3:
+            t      = s->tdata[(v * s->tw + u) * 2] | (s->tdata[(v * s->tw + u) * 2 + 1] << 8);
+            rgb[0] = (t >> 11) << 3;
+            rgb[1] = ((t >> 5) & 0x3f) << 2;
+            rgb[2] = (t & 0x1f) << 3;
+            break;
+        case 4:
+            t      = s->tdata[(v * s->tw + u) * 2] | (s->tdata[(v * s->tw + u) * 2 + 1] << 8);
+            rgb[0] = ((t >> 10) & 0x1f) << 3;
+            rgb[1] = ((t >> 5) & 0x1f) << 3;
+            rgb[2] = (t & 0x1f) << 3;
+            *mask  = !!(t & 0x8000);
+            break;
+        default: {
+            const uint8_t *p = &s->tdata[(v * s->tw + u) * 4];
+            rgb[0] = p[2];
+            rgb[1] = p[1];
+            rgb[2] = p[0];
+            *mask  = !!(p[3] & 0x80);
+            break;
+        }
+    }
+    (void) dev;
+}
+
+static inline void
+laguna_3d_unpack(const laguna_3d_t *s, uint32_t d, int *rgb)
+{
+    switch (s->pmode) {
+        case 1:
+            rgb[0] = d & 0xe0;
+            rgb[1] = (d & 0x1c) << 3;
+            rgb[2] = (d & 3) << 6;
+            break;
+        case 2:
+            rgb[0] = (d >> 11) << 3;
+            rgb[1] = ((d >> 5) & 0x3f) << 2;
+            rgb[2] = (d & 0x1f) << 3;
+            break;
+        case 3:
+            rgb[0] = ((d >> 10) & 0x1f) << 3;
+            rgb[1] = ((d >> 5) & 0x1f) << 3;
+            rgb[2] = (d & 0x1f) << 3;
+            break;
+        case 4:
+        case 5:
+            rgb[0] = (d >> 16) & 0xff;
+            rgb[1] = (d >> 8) & 0xff;
+            rgb[2] = d & 0xff;
+            break;
+        default:
+            rgb[0] = rgb[1] = rgb[2] = d & 0xff;
+            break;
+    }
+}
+
+static inline uint32_t
+laguna_3d_pack(const laguna_3d_t *s, const int *rgb, uint32_t old)
+{
+    switch (s->pmode) {
+        case 1:
+            return (rgb[0] & 0xe0) | ((rgb[1] >> 3) & 0x1c) | (rgb[2] >> 6);
+        case 2:
+            return ((rgb[0] >> 3) << 11) | ((rgb[1] >> 2) << 5) | (rgb[2] >> 3);
+        case 3:
+            return (old & 0x8000) | ((rgb[0] >> 3) << 10) | ((rgb[1] >> 3) << 5) | (rgb[2] >> 3);
+        case 4:
+        case 5:
+            return (old & 0xff000000) | (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+        default:
+            return rgb[0] & 0xff;
+    }
+}
+
+static inline int
+laguna_z_pass(uint32_t mode, uint32_t znew, uint32_t zold)
+{
+    switch (mode) {
+        case 0:
+            return znew >= zold;
+        case 1:
+            return znew > zold;
+        case 2:
+            return znew <= zold;
+        case 3:
+            return znew < zold;
+        case 4:
+            return znew != zold;
+        case 5:
+            return znew == zold;
+        default:
+            return 1;
+    }
+}
+
+/* One pixel of a span: the colour (Gouraud or texel, lit), Z, alpha, and
+   the write. */
+static void
+laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t *c, uint32_t z, int32_t a,
+                int32_t u, int32_t v)
+{
+    uint32_t inst = s->inst;
+    int      rgb[3], src[3];
+    uint32_t addr, old = 0;
+    int      write_z = 0;
+
+    /* clipping */
+    if ((s->clipx & 0x80000000) && (x > (int) ((s->clipx >> 16) & 0x7ff)))
+        return;
+    if ((s->clipx & 0x8000) && (x < (int) (s->clipx & 0x7ff)))
+        return;
+    if ((s->clipy & 0x80000000) && (y > (int) ((s->clipy >> 16) & 0x7ff)))
+        return;
+    if ((s->clipy & 0x8000) && (y < (int) (s->clipy & 0x7ff)))
+        return;
+    if ((x < 0) || (y < 0))
+        return;
+
+    addr = ((y + s->cy_off) * s->pitch + s->cx_off + x * s->bpp) & dev->vram_mask;
+
+    /* Z */
+    if (inst & 0x2000) {
+        uint32_t zmode  = (s->ctl0 >> 28) & 7;
+        uint32_t zaddr  = ((y + s->zy_off) * s->pitch + s->cx_off + x * 2) & dev->vram_mask;
+        uint32_t zold   = dev->svga.vram[zaddr] | (dev->svga.vram[(zaddr + 1) & dev->vram_mask] << 8);
+        uint32_t znew   = (z >> 16) & 0xffff;
+        int      pass   = (zmode == 2) ? 1 : laguna_z_pass((s->ctl0 >> 20) & 0xf, znew, zold);
+
+        if ((s->ctl0 & 0x01000000) && (znew == zold))
+            dev->z_compare_flag = 1;
+        if (zmode == 4)
+            return;
+        if (!pass && (zmode != 2))
+            return;
+        if ((zmode == 0) || (zmode == 2) || (zmode == 3))
+            write_z = 1;
+        if (write_z) {
+            dev->svga.vram[zaddr]                         = znew;
+            dev->svga.vram[(zaddr + 1) & dev->vram_mask] = znew >> 8;
+        }
+        if (zmode == 3)
+            return;
+    }
+
+    /* source colour */
+    for (int k = 0; k < 3; k++)
+        src[k] = laguna_clamp255(c[k] >> 16);
+    if (s->tex && !(s->tx0 & 0x20000)) {
+        int t[3], m;
+
+        laguna_texel(dev, s, u >> 16, v >> 16, t, &m);
+        if ((s->tx0 & 0x200000) && (m != !!(s->tx0 & 0x100000)))
+            return; /* texel mask */
+        if (inst & 0x40000) { /* LIGHTING: texel times the light source */
+            int lsel = (s->ctl0 >> 25) & 3;
+            int light[3];
+
+            if (lsel == 1)
+                light[0] = light[1] = light[2] = laguna_clamp255(a >> 16);
+            else if (lsel == 2) {
+                uint32_t c1 = laguna_r3d32(dev, 0x134);
+                light[0] = (c1 >> 16) & 0xff;
+                light[1] = (c1 >> 8) & 0xff;
+                light[2] = c1 & 0xff;
+            } else {
+                light[0] = src[0];
+                light[1] = src[1];
+                light[2] = src[2];
+            }
+            for (int k = 0; k < 3; k++)
+                src[k] = (t[k] * (light[k] + 1)) >> 8;
+        } else
+            memcpy(src, t, sizeof(src));
+    }
+
+    if (s->bpp == 1)
+        old = dev->svga.vram[addr];
+    else if (s->bpp == 2)
+        old = dev->svga.vram[addr] | (dev->svga.vram[(addr + 1) & dev->vram_mask] << 8);
+    else
+        old = *(uint32_t *) &dev->svga.vram[addr & ~3];
+
+    /* alpha blending */
+    if (s->ctl0 & 0x8000) {
+        int amode = (s->ctl0 >> 11) & 3;
+        int sa, da, dst[3];
+        int dsel = (s->ctl0 >> 13) & 3;
+
+        if (amode == 0) {
+            sa = (laguna_r3d32(dev, 0xc4) >> 16) & 0x1ff;
+            da = (laguna_r3d32(dev, 0xc8) >> 16) & 0x1ff;
+        } else if (amode == 2) {
+            sa = laguna_clamp255(a >> 16) + 1;
+            da = 256 - sa + 1;
+        } else {
+            sa = (s->pmode >= 4) ? ((old >> 24) + 1) : 256;
+            da = 257 - sa;
+        }
+        if (sa > 256)
+            sa = 256;
+        if (da > 256)
+            da = 256;
+        if (dsel == 1) {
+            uint32_t c0 = laguna_r3d32(dev, 0x130);
+            dst[0] = (c0 >> 16) & 0xff;
+            dst[1] = (c0 >> 8) & 0xff;
+            dst[2] = c0 & 0xff;
+        } else if (dsel == 2) {
+            for (int k = 0; k < 3; k++)
+                dst[k] = laguna_clamp255(c[k] >> 16);
+        } else
+            laguna_3d_unpack(s, old, dst);
+        for (int k = 0; k < 3; k++)
+            src[k] = laguna_clamp255((src[k] * sa + dst[k] * da) >> 8);
+    }
+
+    for (int k = 0; k < 3; k++)
+        rgb[k] = src[k];
+    {
+        uint32_t px = laguna_3d_pack(s, rgb, old);
+
+        if (s->bpp == 1)
+            dev->svga.vram[addr] = px;
+        else if (s->bpp == 2) {
+            dev->svga.vram[addr]                         = px;
+            dev->svga.vram[(addr + 1) & dev->vram_mask] = px >> 8;
+        } else
+            *(uint32_t *) &dev->svga.vram[addr & ~3] = px;
+    }
+    laguna_mark(dev, addr);
+}
+
+static inline int32_t
+laguna_sx(uint32_t v, int bits)
+{
+    /* sign-extend a field of 'bits' bits */
+    return (int32_t) (v << (32 - bits)) >> (32 - bits);
+}
+
 static void
 laguna_3d_draw(laguna_t *dev, uint32_t inst)
 {
-    laguna_log("Laguna: 3D draw %08x X %08x Y %08x DX %08x YC %08x W1 %08x W2 %08x DW1 %08x DW2 %08x ctl0 %08x\n",
-               inst, laguna_r3d32(dev, 0x00), laguna_r3d32(dev, 0x04), laguna_r3d32(dev, 0x14), laguna_r3d32(dev, 0x18),
-               laguna_r3d32(dev, 0x1c), laguna_r3d32(dev, 0x20), laguna_r3d32(dev, 0x24), laguna_r3d32(dev, 0x28),
-               laguna_r3d32(dev, 0x10c));
+    laguna_3d_t s;
+    int         op   = (inst >> 27) & 3;
+    uint32_t    xr   = laguna_r3d32(dev, 0x00);
+    uint32_t    yr   = laguna_r3d32(dev, 0x04);
+    int32_t     xm   = xr & 0x07ffffff;
+    int32_t     y0   = (yr >> 16) & 0x7ff;
+    int32_t     dx   = laguna_sx(laguna_r3d32(dev, 0x14), 29);
+    uint32_t    yc   = laguna_r3d32(dev, 0x18);
+    int         left = !!(xr & 0x80000000);
+    int         n1   = yc & 0x7ff, n2 = (yc >> 16) & 0x7ff;
+    int32_t     w    = (inst & 0x01000000) ? (int32_t) (laguna_r3d32(dev, 0x1c) & 0x07ffffff) : 0;
+    int32_t     w2   = (int32_t) (laguna_r3d32(dev, 0x20) & 0x07ffffff);
+    int32_t     dw1  = laguna_sx(laguna_r3d32(dev, 0x24), 29);
+    int32_t     dw2  = laguna_sx(laguna_r3d32(dev, 0x28), 29);
+    int         gour = !!(inst & 0x1000);
+    int32_t     c[3], dcm[3], dco[3];
+    uint32_t    z    = laguna_r3d32(dev, 0x44);
+    int32_t     dzm  = laguna_r3d32(dev, 0x48), dzo = laguna_r3d32(dev, 0x4c);
+    int32_t     a    = (laguna_r3d32(dev, 0xc0) & 0xffff00) << 0;
+    int32_t     dam  = laguna_sx(laguna_r3d32(dev, 0xc4), 25), dao = laguna_sx(laguna_r3d32(dev, 0xc8), 25);
+    int32_t     v    = laguna_r3d32(dev, 0x50), u = laguna_r3d32(dev, 0x54);
+    int32_t     dvm  = laguna_r3d32(dev, 0x58), dum = laguna_r3d32(dev, 0x5c);
+    int32_t     dvo  = laguna_r3d32(dev, 0x60), duo = laguna_r3d32(dev, 0x64);
+    int32_t     d2vm = laguna_r3d32(dev, 0x68), d2um = laguna_r3d32(dev, 0x6c);
+    int32_t     d2vo = laguna_r3d32(dev, 0x70), d2uo = laguna_r3d32(dev, 0x74);
+    int32_t     dvoa = laguna_r3d32(dev, 0x78), duoa = laguna_r3d32(dev, 0x7c);
+    int         persp;
+
+    if (laguna_log_level >= 3)
+        laguna_log("Laguna: 3D draw %08x X %08x Y %08x DX %08x YC %08x W %08x/%08x DW %08x/%08x ctl0 %08x tx0 %08x\n",
+                   inst, xr, yr, laguna_r3d32(dev, 0x14), yc, laguna_r3d32(dev, 0x1c), w2, dw1, dw2,
+                   laguna_r3d32(dev, 0x104), laguna_r3d32(dev, 0x120));
+
+    memset(&s, 0, sizeof(s));
+    s.inst   = inst;
+    s.ctl0   = laguna_r3d32(dev, 0x104);
+    s.base0  = laguna_r3d32(dev, 0x114);
+    s.base1  = laguna_r3d32(dev, 0x118);
+    s.tx0    = laguna_r3d32(dev, 0x120);
+    s.txbase = laguna_r3d32(dev, 0x124);
+    s.clipx  = laguna_r3d32(dev, 0x160);
+    s.clipy  = laguna_r3d32(dev, 0x164);
+    s.pmode  = s.ctl0 & 7;
+    s.bpp    = (s.pmode <= 1) ? 1 : ((s.pmode <= 3) ? 2 : 4);
+    s.pitch  = laguna_pitch(dev);
+    s.cx_off = ((s.base0 >> 6) & 0x7f) << 6;
+    s.cy_off = ((s.base1 >> 5) & 0xff) << 5;
+    s.zy_off = ((s.base1 >> 21) & 0xff) << 5;
+    s.tex    = (inst >> 16) & 3;
+    persp    = (s.tex == 3);
+    if (s.tex)
+        laguna_3d_tex_load(dev, &s);
+
+    c[0] = laguna_r3d32(dev, 0x08) & 0xffffff;
+    c[1] = laguna_r3d32(dev, 0x0c) & 0xffffff;
+    c[2] = laguna_r3d32(dev, 0x10) & 0xffffff;
+    if (!(s.ctl0 & 7)) /* mapped colour: the red interpolator */
+        c[1] = c[2] = c[0];
+    for (int k = 0; k < 3; k++) {
+        dcm[k] = gour ? (int32_t) laguna_r3d32(dev, 0x2c + k * 4) : 0;
+        dco[k] = gour ? (int32_t) laguna_r3d32(dev, 0x38 + k * 4) : 0;
+    }
+
+    if (op == 0) { /* DRAW_POINT */
+        laguna_3d_pixel(dev, &s, xm >> 16, y0, c, z, a, u, v);
+        return;
+    }
+
+    if (op == 1) { /* DRAW_LINE: Y major steps of DX_MAIN; X major: DY in DWIDTH2 */
+        int     cnt = n1 ? n1 : n2;
+        int32_t yy  = yr & 0x07ffffff;
+        int32_t dy  = laguna_sx(laguna_r3d32(dev, 0x28), 29);
+        int     xmaj = !!(yc & 0x8000);
+
+        for (int i = 0; i <= cnt; i++) {
+            laguna_3d_pixel(dev, &s, xm >> 16, yy >> 16, c, z, a, u, v);
+            if (xmaj) {
+                xm += left ? -0x10000 : 0x10000;
+                yy += dy;
+            } else {
+                yy += 0x10000;
+                xm += dx;
+            }
+            for (int k = 0; k < 3; k++)
+                c[k] += dcm[k];
+            z += dzm;
+        }
+        return;
+    }
+
+    /* DRAW_POLY: area 1 then area 2, a span per scanline from the main
+       slope towards X_3D bit 31's side. */
+    {
+        int32_t vm = v, um = u, dvo_l = dvo, duo_l = duo, dvm_l = dvm, dum_l = dum;
+        int     lines = n1 + n2;
+
+        for (int i = 0; i < lines; i++) {
+            int     y    = y0 + i;
+            int32_t ww   = (i < n1) ? w : w;
+            int     xa, xb, nx;
+            int32_t cc[3], zz = z, aa = a, uu = um, vv = vm, dvs = dvo_l, dus = duo_l;
+
+            if (i == n1)
+                w = w2 ? w2 : w;
+            ww = w;
+
+            if (left) {
+                xb = xm >> 16; /* the main slope's pixel is the rightmost */
+                xa = (xm - ww) >> 16;
+            } else {
+                xa = xm >> 16;
+                xb = (xm + ww) >> 16;
+            }
+            if ((xr & 0x40000000) && (xa <= xb))
+                xa++;
+            if ((xr & 0x20000000) && (xa <= xb))
+                xb--;
+            if (!((i == 0) && (yr & 0x40000000)) && !((i == lines - 1) && (yr & 0x20000000))) {
+                memcpy(cc, c, sizeof(cc));
+                nx = xb - xa + 1;
+                if (nx > 0) {
+                    if (!left) {
+                        for (int x = xa; x <= xb; x++) {
+                            laguna_3d_pixel(dev, &s, x, y, cc, zz, aa, uu, vv);
+                            for (int k = 0; k < 3; k++)
+                                cc[k] += dco[k];
+                            zz += dzo;
+                            aa += dao;
+                            uu += dus;
+                            vv += dvs;
+                            if (persp) {
+                                dus += d2uo;
+                                dvs += d2vo;
+                            }
+                        }
+                    } else {
+                        for (int x = xb; x >= xa; x--) {
+                            laguna_3d_pixel(dev, &s, x, y, cc, zz, aa, uu, vv);
+                            for (int k = 0; k < 3; k++)
+                                cc[k] += dco[k];
+                            zz += dzo;
+                            aa += dao;
+                            uu += dus;
+                            vv += dvs;
+                            if (persp) {
+                                dus += d2uo;
+                                dvs += d2vo;
+                            }
+                        }
+                    }
+                }
+            }
+
+            /* step the main slope */
+            xm += dx;
+            w += (i < n1) ? dw1 : dw2;
+            if (w < 0)
+                w = 0;
+            for (int k = 0; k < 3; k++)
+                c[k] += dcm[k];
+            z += dzm;
+            a += dam;
+            vm += dvm_l;
+            um += dum_l;
+            if (persp) {
+                dvm_l += d2vm;
+                dum_l += d2um;
+                dvo_l += dvoa;
+                duo_l += duoa;
+            }
+        }
+    }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -3740,6 +4292,7 @@ laguna_init(const device_t *info)
 
     laguna_log_level = getenv("BEIGE_LAGUNA_LOG") ? atoi(getenv("BEIGE_LAGUNA_LOG")) : 0;
 
+    dev->tex_cache = (uint8_t *) calloc(1, LAGUNA_TEX_CACHE);
     dev->chip = info->local & 0xff;
     dev->agp  = !!(info->flags & DEVICE_AGP);
 
@@ -3817,6 +4370,7 @@ laguna_close(void *priv)
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
     free(dev->blt.rdq);
+    free(dev->tex_cache);
     free(dev);
 }
 
