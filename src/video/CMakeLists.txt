@@ -166,6 +166,7 @@ add_library(vid OBJECT
 
     # Cirrus Logic
     vid_cl54xx.c
+    vid_cl_gd546x.c
 
     # IGS
     vid_igs_cyberpro.c
