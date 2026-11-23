@@ -72,6 +72,8 @@
 #include <beige/io.h>
 #include <beige/timer.h>
 #include <beige/mem.h>
+#include <beige/dma.h>
+#include <beige/debug_cmd.h>
 #include <beige/pci.h>
 #include <beige/rom.h>
 #include <beige/device.h>
@@ -238,9 +240,33 @@ typedef struct laguna_t {
     } blt, bltp;
 
     uint8_t sram[3][128];
+    int     stretch_last; /* STRETCH_CNTL written after LNCNTL */
 
     /* 3D register file (4000h-4FFFh) */
     uint8_t regs3d[0x1000];
+
+    /* Interrupts: INTA# state, PF_STATUS_3D event latches. */
+    uint8_t  irq_state;
+    uint8_t  pf_irq;         /* the prefetch engine's interrupt (INTA#) */
+    uint8_t  pf_status_irq;  /* PF_STATUS_3D bit 14, cleared by a read */
+    uint8_t  z_compare_flag; /* PF_STATUS_3D bit 4 */
+
+    /* Prefetch unit / execution engine */
+    int      pf_mode;
+    int      pf_running;
+    uint32_t pf_pc;
+    uint32_t pf_ret;
+    int      pf_cflag;
+    uint32_t pf_wait;
+    uint32_t pf_int_en;
+
+    /* HOST_3D_DATA_PORT instruction assembly */
+    uint32_t hp_inst;
+    int      hp_have;
+    int      hp_need;
+    uint32_t hp_params[64];
+    uint8_t  line_cmp_flag;  /* PF_STATUS_3D bit 2 */
+    uint8_t  mbuf_pending;   /* PF_STATUS_3D bit 3: a display buffer switch armed */
 } laguna_t;
 
 static video_timings_t timing_laguna_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 3, .read_b = 20, .read_w = 20, .read_l = 35 };
@@ -295,6 +321,19 @@ static inline uint32_t
 laguna_lin(const laguna_t *dev, uint32_t xbytes, uint32_t y)
 {
     return ((y + (dev->blt.offset_2d << 4)) * laguna_pitch(dev) + xbytes) & dev->vram_mask;
+}
+
+static inline uint16_t
+laguna_r16(laguna_t *dev, int reg)
+{
+    return dev->mmio[reg & 0x7ffe] | (dev->mmio[(reg & 0x7ffe) + 1] << 8);
+}
+
+static inline void
+laguna_s16(laguna_t *dev, int reg, uint16_t val)
+{
+    dev->mmio[reg & 0x7ffe]       = val;
+    dev->mmio[(reg & 0x7ffe) + 1] = val >> 8;
 }
 
 static inline void
@@ -480,6 +519,55 @@ laguna_recalc_banking(laguna_t *dev)
     } else {
         svga->write_bank = svga->read_bank = svga->extra_banks[0];
     }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Interrupts and vertical events                                           */
+/* ------------------------------------------------------------------------ */
+
+/* INTA#: the VGA vertical interrupt (CR11 bits 4/5, pending in 3C2h bit 7),
+   and the prefetch engine's (PF_CTL_3D bit 2, see the 3D engine). */
+static void
+laguna_update_irq(laguna_t *dev)
+{
+    int irq = svga_vert_int_active(&dev->svga) || dev->pf_irq;
+
+    if (irq)
+        pci_set_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
+    else
+        pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
+}
+
+static void
+laguna_vert_int_update(svga_t *svga)
+{
+    laguna_update_irq((laguna_t *) svga->priv);
+}
+
+/* The start of vertical blanking: a display buffer switch armed through the
+   secondary start address takes effect. */
+static void
+laguna_vblank_start(svga_t *svga)
+{
+    laguna_t *dev = (laguna_t *) svga->priv;
+
+    if (dev->mbuf_pending) {
+        dev->mbuf_pending = 0;
+        dev->mbuf_ctrl &= ~0x01;
+        svga_recalctimings(svga);
+    }
+}
+
+static void laguna_pf_crt_event(laguna_t *dev, uint32_t ev);
+
+/* Vertical sync: the CRT events of the display list engine. */
+static void
+laguna_vsync(svga_t *svga)
+{
+    laguna_t *dev = (laguna_t *) svga->priv;
+
+    dev->line_cmp_flag = 0;
+    laguna_pf_crt_event(dev, 0x0b);
 }
 
 static void
@@ -762,6 +850,11 @@ laguna_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             old                       = svga->crtc[svga->crtcreg];
             svga->crtc[svga->crtcreg] = val;
+            if (svga->crtcreg == 0x11) {
+                if ((old ^ val) & 0x30)
+                    laguna_log("Laguna: CR11 %02x -> %02x @%04x:%08x\n", old, val, CS, cpu_state.pc);
+                svga_vert_int_crtc_write(svga);
+            }
             if (old != val) {
                 if ((svga->crtcreg < 0x0e) || (svga->crtcreg > 0x10)) {
                     if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d)) {
@@ -799,6 +892,9 @@ laguna_in(uint16_t addr, void *priv)
                 ret = 0;
             else
                 ret = 0x10;
+            /* Bit 7: the vertical interrupt is pending (CR11). */
+            if (svga->vert_int)
+                ret |= 0x80;
             break;
 
         case 0x3c5:
@@ -1928,6 +2024,351 @@ laguna_blt_start(laguna_t *dev, int byte_extent)
         laguna_blt_row(dev, r);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Resize (stretch/shrink) BitBLTs                                          */
+/* ------------------------------------------------------------------------ */
+
+/* The resize engine's registers (2D programmer's guide's register file and
+   the 5465 driver's command stream): MIN_Y 500h, MAJ_Y 502h, ACCUM_Y 504h,
+   MIN_X 508h, MAJ_X 50Ah, ACCUM_X 50Ch, LNCNTL 50Eh, STRETCH_CNTL 510h,
+   CHROMA_CNTL 512h, SRCX 580h, SHRINKINC 582h, CHROMA_LOWER/UPPER 5F0h/5F4h. */
+#define SF_8BIT    0x0
+#define SF_RGB555  0x1
+#define SF_RGB565  0x2
+#define SF_RGB888  0x3
+#define SF_RGBA888 0x4
+#define SF_YUV411  0x8
+#define SF_YUV422  0x9
+#define SF_YUV444  0xa
+#define SF_YUVA444 0xb
+
+/* LNCNTL's three-bit format in STRETCH_CNTL's terms (software manual
+   table 4-1). */
+static const uint8_t laguna_ln_format[8] = { SF_8BIT, SF_RGB555, SF_RGB565, SF_YUV422, SF_RGBA888, SF_RGB888, SF_YUV411, SF_8BIT };
+
+static int
+laguna_sf_bytes(int f)
+{
+    switch (f) {
+        case SF_RGB555:
+        case SF_RGB565:
+        case SF_YUV422:
+            return 2;
+        case SF_RGB888:
+        case SF_YUV444:
+            return 3;
+        case SF_RGBA888:
+        case SF_YUVA444:
+            return 4;
+        default:
+            return 1;
+    }
+}
+
+typedef struct laguna_px_t {
+    int c[3]; /* R, G, B or Y, U, V, 0-255 */
+    int a;
+} laguna_px_t;
+
+/* One source pixel; YUV 4:2:2 is U Y0 V Y1 (UYVY), as the CL-GD5446's. */
+static void
+laguna_px_fetch(laguna_t *dev, int fmt, uint32_t row, int x, laguna_px_t *px)
+{
+    const uint8_t *v = dev->svga.vram;
+    uint32_t       m = dev->vram_mask;
+    uint32_t       a;
+    uint16_t       w;
+
+    px->a = 0xff;
+    switch (fmt) {
+        case SF_RGB555:
+            a        = row + x * 2;
+            w        = v[a & m] | (v[(a + 1) & m] << 8);
+            px->c[0] = ((w >> 10) & 0x1f) << 3;
+            px->c[1] = ((w >> 5) & 0x1f) << 3;
+            px->c[2] = (w & 0x1f) << 3;
+            px->a    = (w & 0x8000) ? 0xff : 0;
+            break;
+        case SF_RGB565:
+            a        = row + x * 2;
+            w        = v[a & m] | (v[(a + 1) & m] << 8);
+            px->c[0] = (w >> 11) << 3;
+            px->c[1] = ((w >> 5) & 0x3f) << 2;
+            px->c[2] = (w & 0x1f) << 3;
+            break;
+        case SF_RGB888:
+        case SF_YUV444:
+            a        = row + x * 3;
+            px->c[2] = v[a & m];
+            px->c[1] = v[(a + 1) & m];
+            px->c[0] = v[(a + 2) & m];
+            break;
+        case SF_RGBA888:
+        case SF_YUVA444:
+            a        = row + x * 4;
+            px->c[2] = v[a & m];
+            px->c[1] = v[(a + 1) & m];
+            px->c[0] = v[(a + 2) & m];
+            px->a    = v[(a + 3) & m];
+            break;
+        case SF_YUV422:
+            a        = row + (x & ~1) * 2;
+            px->c[1] = v[a & m];
+            px->c[0] = v[(a + ((x & 1) ? 3 : 1)) & m];
+            px->c[2] = v[(a + 2) & m];
+            break;
+        default: /* 8 bpp, AccuPak taken as grey */
+            px->c[0] = px->c[1] = px->c[2] = v[(row + x) & m];
+            break;
+    }
+}
+
+static inline int
+laguna_clamp255(int v)
+{
+    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+}
+
+static void
+laguna_yuv_to_rgb(laguna_px_t *px)
+{
+    int y = (298 * (px->c[0] - 16)) >> 8;
+    int u = px->c[1] - 128;
+    int v = px->c[2] - 128;
+
+    px->c[0] = laguna_clamp255(y + ((409 * v) >> 8));
+    px->c[1] = laguna_clamp255(y - ((100 * u + 208 * v) >> 8));
+    px->c[2] = laguna_clamp255(y + ((516 * u) >> 8));
+}
+
+static void
+laguna_px_store(laguna_t *dev, int fmt, uint32_t a, const laguna_px_t *px, uint32_t pair_u, uint32_t pair_v, int x)
+{
+    uint8_t *v = dev->svga.vram;
+    uint32_t m = dev->vram_mask;
+    uint16_t w;
+
+    switch (fmt) {
+        case SF_RGB555:
+            w = ((px->c[0] >> 3) << 10) | ((px->c[1] >> 3) << 5) | (px->c[2] >> 3) | ((px->a & 0x80) << 8);
+            v[a & m] = w;
+            v[(a + 1) & m] = w >> 8;
+            break;
+        case SF_RGB565:
+            w = ((px->c[0] >> 3) << 11) | ((px->c[1] >> 2) << 5) | (px->c[2] >> 3);
+            v[a & m] = w;
+            v[(a + 1) & m] = w >> 8;
+            break;
+        case SF_RGB888:
+        case SF_YUV444:
+            v[a & m] = px->c[2];
+            v[(a + 1) & m] = px->c[1];
+            v[(a + 2) & m] = px->c[0];
+            break;
+        case SF_RGBA888:
+        case SF_YUVA444:
+            v[a & m] = px->c[2];
+            v[(a + 1) & m] = px->c[1];
+            v[(a + 2) & m] = px->c[0];
+            v[(a + 3) & m] = px->a;
+            break;
+        case SF_YUV422:
+            /* a is the pixel's own address: Y at +1, the pair's U/V */
+            v[(a + 1) & m] = px->c[0];
+            if (!(x & 1))
+                v[a & m] = pair_u;
+            else
+                v[a & m] = pair_v;
+            break;
+        default:
+            v[a & m] = px->c[0];
+            break;
+    }
+}
+
+/* The chroma key comparator (CHROMA_CNTL, software manual 4.5): true writes
+   the pixel. */
+static int
+laguna_chroma_pass(laguna_t *dev, const laguna_px_t *raw, const laguna_px_t *conv)
+{
+    uint16_t cc = laguna_r16(dev, 0x512);
+    uint32_t lo = laguna_r16(dev, 0x5f0) | (laguna_r16(dev, 0x5f2) << 16);
+    uint32_t hi = laguna_r16(dev, 0x5f4) | (laguna_r16(dev, 0x5f6) << 16);
+    const laguna_px_t *p = (cc & 0x4000) ? conv : raw;
+    int      res = -1;
+
+    if (!(cc & 0x8000))
+        return 1;
+    /* channels: bit 6 R (byte 2), 5 G (byte 1), 4 B (byte 0) */
+    for (int ch = 0; ch < 3; ch++) {
+        int sh = 16 - ch * 8;
+        int v  = p->c[ch];
+        int in;
+
+        if (!(cc & (0x40 >> ch)))
+            continue;
+        in = (v >= ((lo >> sh) & 0xff)) && (v <= ((hi >> sh) & 0xff));
+        if (!(cc & (0x04 >> ch)))
+            in = !in;
+        if (res < 0)
+            res = in;
+        else if (cc & 0x0200)
+            res = res || in;
+        else
+            res = res && in;
+    }
+    return (res < 0) ? 1 : res;
+}
+
+/* A resize BitBLT: OP1 (source) to OP0 (destination) through the X and Y
+   DDAs, with format conversion (STRETCH_CNTL) or in the frame buffer's
+   format (LNCNTL), quarter-phase interpolation, the chroma key and OP2
+   transparency. */
+static void
+laguna_resize_blt(laguna_t *dev, int byte_extent)
+{
+    uint16_t lncntl = laguna_r16(dev, 0x50e);
+    uint16_t sc     = laguna_r16(dev, 0x510);
+    uint16_t ctl    = dev->stretch_last ? sc : lncntl;
+    int      sfmt   = dev->stretch_last ? (sc >> 12) : laguna_ln_format[(lncntl >> 4) & 7];
+    int      dfmt   = dev->stretch_last ? ((sc >> 8) & 0xf) : sfmt;
+    int      sbpp   = laguna_sf_bytes(sfmt);
+    int      dbpp   = laguna_sf_bytes(dfmt);
+    int      xinterp = ctl & 1, yinterp = !!(ctl & 2);
+    int      xshrink = !!(ctl & 4), yshrink = !!(ctl & 8);
+    int      min_y = (int16_t) laguna_r16(dev, 0x500), maj_y = laguna_r16(dev, 0x502), accum_y = laguna_r16(dev, 0x504);
+    int      min_x = (int16_t) laguna_r16(dev, 0x508), maj_x = laguna_r16(dev, 0x50a), accum_x = laguna_r16(dev, 0x50c);
+    uint16_t shrinkinc = laguna_r16(dev, 0x582);
+    int      srcx   = laguna_r16(dev, 0x580);
+    int      dw     = (dev->blt.ext_x & 0x1fff) / dbpp;
+    int      dh     = dev->blt.ext_y;
+    int      swpix  = srcx / sbpp;
+    int      to_rgb = ((sfmt & 8) && !(dfmt & 8));
+    int      trans  = !!(dev->blt.drawdef & 0x0100);
+    int      op2    = dev->blt.bltdef & 7;
+    int      sy     = 0;
+    int      acc_y  = accum_y;
+    static laguna_px_t row0[LAGUNA_MAX_ROW], row1[LAGUNA_MAX_ROW];
+
+    (void) byte_extent;
+
+    laguna_log("Laguna: RESIZE %s %x->%x ctl %04x op0 %x,%d op1 %x,%d ext %dx%d srcx %d X %d/%d/%d Y %d/%d/%d inc %04x chroma %04x drawdef %04x bltdef %04x\n",
+               dev->stretch_last ? "STRETCH" : "LNCNTL", sfmt, dfmt, ctl, dev->blt.op_x[0], dev->blt.op_y[0],
+               dev->blt.op_x[1], dev->blt.op_y[1], dw, dh, srcx, accum_x, min_x, maj_x, accum_y, min_y, maj_y,
+               shrinkinc, laguna_r16(dev, 0x512), dev->blt.drawdef, dev->blt.bltdef);
+
+    if ((dw <= 0) || (dh <= 0) || (swpix <= 0) || (maj_x <= 0) || (maj_y <= 0))
+        return;
+    if (dw > LAGUNA_MAX_ROW)
+        dw = LAGUNA_MAX_ROW;
+    if (swpix > LAGUNA_MAX_ROW - 1)
+        swpix = LAGUNA_MAX_ROW - 1;
+
+    for (int r = 0; r < dh; r++) {
+        int      qy   = 0;
+        uint32_t srow = laguna_lin(dev, dev->blt.op_x[1], dev->blt.op_y[1] + sy);
+        uint32_t srow1 = laguna_lin(dev, dev->blt.op_x[1], dev->blt.op_y[1] + sy + 1);
+        uint32_t drow = laguna_lin(dev, dev->blt.op_x[0], dev->blt.op_y[0] + r);
+        int      sx   = 0;
+        int      acc_x = accum_x;
+
+        if (yinterp && !yshrink) {
+            qy = ((maj_y - 1 - acc_y) * 4) / maj_y;
+            if (qy < 0)
+                qy = 0;
+            if (qy > 3)
+                qy = 3;
+        }
+        for (int x = 0; x <= swpix; x++) {
+            laguna_px_fetch(dev, sfmt, srow, (x < swpix) ? x : (swpix - 1), &row0[x]);
+            if (qy)
+                laguna_px_fetch(dev, sfmt, srow1, (x < swpix) ? x : (swpix - 1), &row1[x]);
+        }
+
+        for (int x = 0; x < dw; x++) {
+            laguna_px_t p, raw;
+            int         i0 = (sx < swpix) ? sx : (swpix - 1);
+            int         i1 = (i0 + 1 < swpix) ? (i0 + 1) : i0;
+            int         qx = 0;
+
+            if (xinterp && !xshrink) {
+                qx = ((maj_x - 1 - acc_x) * 4) / maj_x;
+                if (qx < 0)
+                    qx = 0;
+                if (qx > 3)
+                    qx = 3;
+            }
+            for (int c = 0; c < 3; c++) {
+                int a = row0[i0].c[c] * (4 - qx) + row0[i1].c[c] * qx;
+
+                if (qy) {
+                    int b = row1[i0].c[c] * (4 - qx) + row1[i1].c[c] * qx;
+
+                    a = (a * (4 - qy) + b * qy) >> 2;
+                }
+                p.c[c] = a >> 2;
+            }
+            p.a = row0[i0].a;
+            raw = p;
+            if (to_rgb)
+                laguna_yuv_to_rgb(&p);
+
+            if (laguna_chroma_pass(dev, &raw, &p)) {
+                int write = 1;
+
+                if (trans && ((op2 == OPS_RDRAM_MONO) || (op2 == OPS_SRAM_MONO))) {
+                    uint32_t bi = dev->blt.op_x[2] + x;
+                    int      bit = (dev->svga.vram[laguna_lin(dev, bi >> 3, dev->blt.op_y[2] + r)] >> (bi & 7)) & 1;
+
+                    write = (dev->blt.drawdef & 0x0200) ? bit : !bit;
+                }
+                if (write) {
+                    if (dfmt == SF_YUV422) {
+                        laguna_px_t pu = p;
+
+                        laguna_px_store(dev, dfmt, drow + x * 2, &pu, pu.c[1], pu.c[2], x);
+                    } else
+                        laguna_px_store(dev, dfmt, drow + x * dbpp, &p, 0, 0, x);
+                }
+            }
+
+            /* X DDA */
+            if (xshrink) {
+                sx += (shrinkinc & 0xff) + (xinterp ? 1 : 0);
+                acc_x += min_x;
+                if (acc_x < 0) {
+                    acc_x += maj_x;
+                    sx++;
+                }
+            } else {
+                acc_x += min_x;
+                if (acc_x < 0) {
+                    acc_x += maj_x;
+                    sx++;
+                }
+            }
+        }
+        laguna_mark(dev, drow);
+        laguna_mark(dev, drow + dw * dbpp - 1);
+
+        /* Y DDA */
+        if (yshrink) {
+            sy += shrinkinc >> 8;
+            acc_y += min_y;
+            if (acc_y < 0) {
+                acc_y += maj_y;
+                sy++;
+            }
+        } else {
+            acc_y += min_y;
+            if (acc_y < 0) {
+                acc_y += maj_y;
+                sy++;
+            }
+        }
+    }
+}
+
 static void
 laguna_hostdata_write(laguna_t *dev, uint32_t val)
 {
@@ -1970,19 +2411,6 @@ laguna_hostdata_read(laguna_t *dev)
 /* ------------------------------------------------------------------------ */
 /* 2D register file                                                         */
 /* ------------------------------------------------------------------------ */
-
-static inline uint16_t
-laguna_r16(laguna_t *dev, int reg)
-{
-    return dev->mmio[reg & 0x7ffe] | (dev->mmio[(reg & 0x7ffe) + 1] << 8);
-}
-
-static inline void
-laguna_s16(laguna_t *dev, int reg, uint16_t val)
-{
-    dev->mmio[reg & 0x7ffe]       = val;
-    dev->mmio[(reg & 0x7ffe) + 1] = val >> 8;
-}
 
 /* A 16-bit write to the 2D engine (reg 400h-7FFh, even). */
 static void
@@ -2086,19 +2514,33 @@ laguna_2d_write16(laguna_t *dev, int reg, uint16_t val)
             dev->blt.bitmask = (dev->blt.bitmask & 0x0000ffff) | (val << 16);
             break;
 
-        /* Extents: _XEX start on the X half, _EX on the Y half. */
+        case 0x50e: /* LNCNTL */
+            dev->stretch_last = 0;
+            break;
+        case 0x510: /* STRETCH_CNTL */
+            dev->stretch_last = 1;
+            break;
+
+        /* Extents: _XEX start on the X half, _EX on the Y half; the R
+           forms (608h/708h, 628h/728h) are resize BitBLTs. */
         case 0x600:
         case 0x604:
         case 0x608:
             dev->blt.ext_x = (val & 0xfff) * Bpp;
             laguna_s16(dev, reg, dev->blt.ext_x);
-            laguna_blt_start(dev, 0);
+            if (reg == 0x608)
+                laguna_resize_blt(dev, 0);
+            else
+                laguna_blt_start(dev, 0);
             return;
         case 0x620:
         case 0x628:
-            dev->blt.ext_x = val & 0xfff;
+            dev->blt.ext_x = val & 0x1fff;
             laguna_s16(dev, reg, val);
-            laguna_blt_start(dev, 1);
+            if (reg == 0x628)
+                laguna_resize_blt(dev, 1);
+            else
+                laguna_blt_start(dev, 1);
             return;
         case 0x700:
         case 0x704:
@@ -2108,7 +2550,7 @@ laguna_2d_write16(laguna_t *dev, int reg, uint16_t val)
             return;
         case 0x720:
         case 0x728:
-            dev->blt.ext_x = val & 0xfff;
+            dev->blt.ext_x = val & 0x1fff;
             break;
         case 0x602:
         case 0x606:
@@ -2124,7 +2566,10 @@ laguna_2d_write16(laguna_t *dev, int reg, uint16_t val)
         case 0x72a:
             dev->blt.ext_y = val & 0x1fff;
             laguna_s16(dev, reg, val);
-            laguna_blt_start(dev, (reg & 0x20) != 0);
+            if ((reg & ~0x20) == 0x70a)
+                laguna_resize_blt(dev, (reg & 0x20) != 0);
+            else
+                laguna_blt_start(dev, (reg & 0x20) != 0);
             return;
 
         default:
@@ -2212,6 +2657,16 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
         return;
     }
 
+    /* The 5465 moved the scanline counter, the secondary start address and
+       the multi-buffer control to C4h, D8h and ECh (its DirectDraw driver,
+       CLGDD32.DLL; the 5462/5464 have them at 140h, 144h and 148h). */
+    if (dev->chip == LAGUNA_5465) {
+        if ((reg & ~1) == 0xd8)
+            reg = 0x144 | (reg & 1);
+        else if (reg == 0xec)
+            reg = 0x148;
+    }
+
     dev->mmio[reg] = val;
 
     switch (reg & ~1) {
@@ -2245,9 +2700,11 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
             svga_recalctimings(svga);
             break;
         case 0x144:
+            /* The secondary start address takes effect at the next vertical
+               sync (PF_STATUS_3D bit 3 until then). */
             dev->ssa = laguna_r16(dev, 0x144);
             dev->mbuf_ctrl |= 0x01;
-            svga_recalctimings(svga);
+            dev->mbuf_pending = 1;
             break;
         case 0x148:
             dev->mbuf_ctrl = (dev->mbuf_ctrl & 0xc0) | (dev->mmio[0x148] & 0x33);
@@ -2290,6 +2747,15 @@ laguna_low_read8(laguna_t *dev, int reg)
             return laguna_in(0x3d5, dev);
         }
         return 0x00;
+    }
+
+    if (dev->chip == LAGUNA_5465) {
+        if ((reg & ~1) == 0xc4)
+            reg = 0x140 | (reg & 1);
+        else if ((reg & ~1) == 0xd8)
+            reg = 0x144 | (reg & 1);
+        else if (reg == 0xec)
+            reg = 0x148;
     }
 
     switch (reg) {
@@ -2364,6 +2830,570 @@ laguna_low_read8(laguna_t *dev, int reg)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Prefetch unit and execution engine (display lists)                       */
+/* ------------------------------------------------------------------------ */
+
+static void     laguna_reg_write(laguna_t *dev, int reg, uint32_t val, int size);
+static uint32_t laguna_reg_read(laguna_t *dev, int reg, int size);
+
+#define PF_MODE_IDLE 0
+#define PF_MODE_RUN  1
+#define PF_MODE_WAIT 2
+
+#define LAGUNA_PF_BUDGET 262144 /* instructions per run before yielding */
+
+static inline uint32_t
+laguna_r3d32(const laguna_t *dev, int r)
+{
+    r &= 0xffc;
+    return dev->regs3d[r] | (dev->regs3d[r + 1] << 8) | (dev->regs3d[r + 2] << 16) | ((uint32_t) dev->regs3d[r + 3] << 24);
+}
+
+static inline void
+laguna_s3d32(laguna_t *dev, int r, uint32_t v)
+{
+    r &= 0xffc;
+    dev->regs3d[r]     = v;
+    dev->regs3d[r + 1] = v >> 8;
+    dev->regs3d[r + 2] = v >> 16;
+    dev->regs3d[r + 3] = v >> 24;
+}
+
+/* Host memory as the prefetch engine sees it: PF_BASE_ADDR_3D bit 0 picks a
+   4 KB page table of physical page addresses, else a contiguous buffer. */
+static uint32_t
+laguna_pf_phys(laguna_t *dev, uint32_t off)
+{
+    uint32_t base = laguna_r3d32(dev, 0x400);
+
+    off &= 0x3ffffc;
+    if (base & 1) {
+        uint32_t pte;
+
+        dma_bm_read((base & ~0xfff) + ((off >> 12) << 2), (uint8_t *) &pte, 4, 4);
+        return (pte & ~0xfff) | (off & 0xfff);
+    }
+    return (base & ~0xfff) + off;
+}
+
+static uint32_t
+laguna_pf_swap(laguna_t *dev, uint32_t v)
+{
+    switch ((laguna_r3d32(dev, 0x440) >> 8) & 3) {
+        case 1:
+            return ((v & 0x00ff00ff) << 8) | ((v >> 8) & 0x00ff00ff);
+        case 2:
+        case 3:
+            return (v >> 24) | ((v >> 8) & 0xff00) | ((v << 8) & 0xff0000) | (v << 24);
+        default:
+            return v;
+    }
+}
+
+static uint32_t
+laguna_pf_read(laguna_t *dev, uint32_t off)
+{
+    uint32_t v;
+
+    dma_bm_read(laguna_pf_phys(dev, off), (uint8_t *) &v, 4, 4);
+    return laguna_pf_swap(dev, v);
+}
+
+static void
+laguna_pf_write(laguna_t *dev, uint32_t off, uint32_t v)
+{
+    v = laguna_pf_swap(dev, v);
+    dma_bm_write(laguna_pf_phys(dev, off), (uint8_t *) &v, 4, 4);
+}
+
+/* The events TEST and WAIT look at (EVENT_MASK, 3D Programmer's Guide
+   table 3-42). Everything runs at once, so the engines are never busy. */
+static uint32_t
+laguna_pf_events(laguna_t *dev)
+{
+    uint32_t ev = 0;
+
+    if (dev->svga.cgastat & 0x08)
+        ev |= 0x003; /* CRT_VSYNC, CRT_EVSYNC */
+    if (dev->line_cmp_flag)
+        ev |= 0x004;
+    if (!dev->mbuf_pending)
+        ev |= 0x008; /* the display buffer switch has happened */
+    if (dev->z_compare_flag)
+        ev |= 0x010;
+    if (dev->regs3d[0x425] & 0x04)
+        ev |= 0x400; /* DISPLAY_LIST_SWITCH (PF_STATUS_3D bit 10) */
+    /* The engine events 5-9 (command FIFO, BitBLT, HostXY, execution and
+       polygon engines) read true when idle: the 5465 driver ends its lists
+       with WAIT_AND 3E0h to wait for every engine to finish. */
+    ev |= 0x3e0;
+    return ev;
+}
+
+static int
+laguna_pf_cond(laguna_t *dev, uint32_t inst)
+{
+    uint32_t mask = inst & 0x7ff;
+    uint32_t ev   = laguna_pf_events(dev) & mask;
+    int      and  = !!(inst & (1u << 25));
+    int      not  = !!(inst & (1u << 24));
+    int      r;
+
+    if (not)
+        ev = ~ev & mask;
+    if (and)
+        r = (ev == mask);
+    else
+        r = (ev != 0);
+    return r;
+}
+
+static void
+laguna_pf_irq(laguna_t *dev)
+{
+    dev->pf_status_irq = 1;
+    if (laguna_r3d32(dev, 0x404) & 0x04) {
+        dev->pf_irq = 1;
+        laguna_update_irq(dev);
+    }
+}
+
+/* A register in another unit, for WRITE_DEV_REGS and READ_DEV_REGS: the
+   module (table 3-43) and the byte address within it -- the register's
+   MMIO offset (the 5465 driver writes the 2D COMMAND port as module 5,
+   address 480h, and MBLTEXTR_EX as 728h). */
+static int
+laguna_pf_dev_reg(laguna_t *dev, int module, int addr, uint32_t *fb)
+{
+    *fb = 0;
+    switch (module) {
+        case 0: /* VGAMEM: the low register block (VGA, pipeline, cursor) */
+            return addr & 0x3fc;
+        case 2: /* VPORT */
+            return 0x100 | (addr & 0xfc);
+        case 4: /* MISC: Rambus, serial, GPIO */
+            return 0x200 | (addr & 0x1fc);
+        case 5: /* ENG2D */
+            return 0x400 | (addr & 0x3fc);
+        case 6: /* HD: the 2D host data port */
+            return 0x800;
+        case 9: /* ENG3D */
+            return 0x4000 | (addr & 0x1fc);
+        case 10: /* HOST_XY */
+            return 0x4200 | (addr & 0xfc);
+        case 11: /* HDATA_3D */
+            return 0x4800;
+        case 7: /* FB: PF_FB_SEG_3D selects a 2 KB segment */
+            *fb = 1;
+            return ((laguna_r3d32(dev, 0x40c) & 0x7ff) << 11) | (addr & 0x7fc);
+        default:
+            return -1;
+    }
+}
+
+static void laguna_3d_draw(laguna_t *dev, uint32_t inst);
+static void laguna_3d_load_params(laguna_t *dev, uint32_t inst, const uint32_t *p, int n);
+
+/* Executes one instruction with its parameter words. Returns 0 to go on, 1
+   when the engine stops (IDLE), 2 when it waits for an event. */
+static int
+laguna_pf_exec(laguna_t *dev, uint32_t inst, const uint32_t *p, int n, int from_list)
+{
+    int op = inst >> 27;
+
+    if (laguna_log_level >= 3)
+        laguna_log("Laguna: PF %06x: %08x (%d words)\n", dev->pf_pc, inst, n);
+
+    switch (op) {
+        case 0x00: /* DRAW_POINT */
+        case 0x01: /* DRAW_LINE */
+        case 0x02: /* DRAW_POLY */
+            laguna_3d_load_params(dev, inst, p, n);
+            laguna_3d_draw(dev, inst);
+            break;
+
+        case 0x03: { /* WRITE_REGISTER */
+            int base = (inst & 0x1000) ? 0x100 : 0x000;
+            int addr = base + (((inst >> 6) & 0x3f) << 2);
+
+            for (int i = 0; i < n; i++)
+                laguna_reg_write(dev, 0x4000 | ((addr + (i << 2)) & 0xffc), p[i], 4);
+            break;
+        }
+
+        case 0x05: { /* WRITE_DEV_REGS */
+            int      module = (inst >> 21) & 0x1f;
+            int      be     = ~(inst >> 17) & 0x0f; /* active low, as C/BE# */
+            int      addr   = (inst >> 6) & 0x7ff;
+            uint32_t fb;
+
+            for (int i = 0; i < n; i++) {
+                int reg = laguna_pf_dev_reg(dev, module, addr + ((module == 6 || module == 11) ? 0 : (i << 2)), &fb);
+
+                if (laguna_log_level >= 3)
+                    laguna_log("Laguna: PF WRITE_DEV_REGS module %d reg %04x <- %08x be %x\n", module, reg, p[i], be);
+                if (reg < 0)
+                    continue;
+                if (fb) {
+                    for (int k = 0; k < 4; k++)
+                        if (be & (1 << k))
+                            dev->svga.vram[(reg + k) & dev->vram_mask] = p[i] >> (k * 8);
+                    laguna_mark(dev, reg);
+                } else if (be == 0x0f)
+                    laguna_reg_write(dev, reg, p[i], 4);
+                else {
+                    for (int k = 0; k < 4; k++)
+                        if (be & (1 << k))
+                            laguna_reg_write(dev, reg + k, (p[i] >> (k * 8)) & 0xff, 1);
+                }
+            }
+            break;
+        }
+
+        case 0x04:   /* READ_REGISTER */
+        case 0x06: { /* READ_DEV_REGS */
+            int      module = (op == 0x04) ? 9 : ((inst >> 21) & 0x1f);
+            int      addr   = (op == 0x04) ? (((inst & 0x1000) ? 0x100 : 0) + (((inst >> 6) & 0x3f) << 2)) : ((inst >> 6) & 0x7ff);
+            int      cnt    = (op == 0x04) ? (inst & 0x3f) : 1;
+            uint32_t fb;
+
+            if (!cnt)
+                cnt = 1;
+            for (int i = 0; i < cnt; i++) {
+                int      reg = laguna_pf_dev_reg(dev, module, addr + (i << 2), &fb);
+                uint32_t v   = 0;
+                uint32_t d   = laguna_r3d32(dev, 0x408);
+
+                if (fb)
+                    v = *(uint32_t *) &dev->svga.vram[reg & dev->vram_mask & ~3];
+                else if (reg >= 0)
+                    v = (reg == 0x4404) ? laguna_r3d32(dev, 0x404) : laguna_reg_read(dev, reg, 4);
+                laguna_pf_write(dev, d & 0x3ffffc, v);
+                if (laguna_log_level >= 3)
+                    laguna_log("Laguna: PF READ_DEV_REGS module %d reg %04x = %08x -> host %06x\n", module, reg, v, d & 0x3ffffc);
+                if (!(d & 1))
+                    laguna_s3d32(dev, 0x408, (d & ~0x3ffffc) | ((d + 4) & 0x3ffffc));
+            }
+            break;
+        }
+
+        case 0x07: /* BRANCH */
+            dev->pf_pc = inst & 0x3ffffc;
+            break;
+        case 0x08: /* C_BRANCH */
+            if (dev->pf_cflag)
+                dev->pf_pc = inst & 0x3ffffc;
+            break;
+        case 0x09: /* NC_BRANCH */
+            if (!dev->pf_cflag)
+                dev->pf_pc = inst & 0x3ffffc;
+            break;
+        case 0x0a: /* CALL */
+            dev->pf_ret = dev->pf_pc;
+            dev->pf_pc  = inst & 0x3ffffc;
+            break;
+        case 0x0b: /* WRITE_DEST_ADDR */
+            laguna_s3d32(dev, 0x408, inst & 0x3fffff);
+            break;
+
+        case 0x0d: /* IDLE, IDLE_INT, NOP, RETURN, RETURN_INT, CLEAR */
+            switch ((inst >> 22) & 0x0f) {
+                case 0x0: /* IDLE */
+                    return 1;
+                case 0x1: /* IDLE_INT */
+                    laguna_pf_irq(dev);
+                    return 1;
+                case 0x3: /* RETURN */
+                case 0x4: /* RETURN_INT */
+                    dev->pf_pc = dev->pf_ret;
+                    break;
+                case 0x5: /* CLEAR: the execution engine's registers */
+                    memset(&dev->regs3d[0x000], 0, 0x100);
+                    break;
+                default: /* NOP */
+                    break;
+            }
+            break;
+
+        case 0x0e: /* WAIT */
+            if (!laguna_pf_cond(dev, inst)) {
+                dev->pf_wait = inst;
+                return 2;
+            }
+            break;
+
+        case 0x0f: /* CLEAR_INT / SET_INT: event interrupt enables */
+            if (inst & (1u << 25))
+                dev->pf_int_en |= inst & 0x1f;
+            else
+                dev->pf_int_en &= ~(inst & 0x1f);
+            break;
+
+        case 0x10: /* TEST */
+            dev->pf_cflag = laguna_pf_cond(dev, inst);
+            break;
+
+        case 0x11: /* WRITE_PREFETCH_CONTROL: PF_CTL_3D or PF_FB_SEG_3D */
+            if (inst & (1u << 25))
+                laguna_s3d32(dev, 0x40c, inst & 0x7ff);
+            else
+                laguna_s3d32(dev, 0x404, (laguna_r3d32(dev, 0x404) & 0xffff0000) | (inst & 0xffff));
+            break;
+
+        default:
+            laguna_log("Laguna: PF unknown instruction %08x at %06x\n", inst, dev->pf_pc);
+            if (from_list)
+                return 1;
+            break;
+    }
+    return 0;
+}
+
+/* The number of parameter words after an instruction. */
+static inline int
+laguna_pf_nparams(uint32_t inst)
+{
+    switch (inst >> 27) {
+        case 0x00:
+        case 0x01:
+        case 0x02:
+        case 0x03:
+        case 0x05:
+            return inst & 0x3f;
+        default:
+            return 0;
+    }
+}
+
+/* Runs the display list from PF_INST_ADDR until it idles or waits. */
+static void
+laguna_pf_run(laguna_t *dev)
+{
+    uint32_t p[64];
+
+    if (dev->pf_mode == PF_MODE_WAIT) {
+        if (!laguna_pf_cond(dev, dev->pf_wait))
+            return;
+        dev->pf_mode = PF_MODE_RUN;
+    }
+    if (dev->pf_running)
+        return; /* reentered from an instruction (WRITE_DEV_REGS) */
+    dev->pf_running = 1;
+
+    for (int budget = LAGUNA_PF_BUDGET; budget > 0; budget--) {
+        uint32_t inst = laguna_pf_read(dev, dev->pf_pc);
+        int      n    = laguna_pf_nparams(inst);
+        int      r;
+
+        for (int i = 0; i < n; i++)
+            p[i] = laguna_pf_read(dev, dev->pf_pc + 4 + (i << 2));
+        dev->pf_pc = (dev->pf_pc + 4 + (n << 2)) & 0x3ffffc;
+        r          = laguna_pf_exec(dev, inst, p, n, 1);
+        if (r == 1) {
+            dev->pf_mode = PF_MODE_IDLE;
+            break;
+        }
+        if (r == 2) {
+            dev->pf_mode = PF_MODE_WAIT;
+            break;
+        }
+    }
+    laguna_s3d32(dev, 0x420, dev->pf_pc);
+    dev->pf_running = 0;
+    if (dev->pf_mode == PF_MODE_RUN)
+        laguna_log("Laguna: display list still running at %06x after %d instructions\n", dev->pf_pc, LAGUNA_PF_BUDGET);
+}
+
+/* An instruction written to PF_INST_3D in coprocessor mode. */
+static void
+laguna_pf_inst_write(laguna_t *dev, uint32_t inst)
+{
+    int op = inst >> 27;
+
+    if ((op >= 0x07) && (op <= 0x0a)) {
+        if (!(laguna_r3d32(dev, 0x404) & 1))
+            return; /* Enable_Instruction_Fetch clear */
+        laguna_log("Laguna: display list start %08x base %08x\n", inst, laguna_r3d32(dev, 0x400));
+        dev->pf_pc   = 0;
+        dev->pf_mode = PF_MODE_RUN;
+        laguna_pf_exec(dev, inst, NULL, 0, 0);
+        laguna_pf_run(dev);
+        return;
+    }
+    if ((op == 0x0d) && (((inst >> 22) & 0x0f) <= 1)) {
+        dev->pf_mode = PF_MODE_IDLE;
+        if (inst & 0x00400000)
+            laguna_pf_irq(dev);
+        return;
+    }
+    laguna_pf_exec(dev, inst, NULL, 0, 0);
+}
+
+/* HOST_3D_DATA_PORT (4800h-4BFFh): instructions and their parameters from
+   the host, in coprocessor mode. */
+static void
+laguna_3d_port_write(laguna_t *dev, uint32_t val)
+{
+    if (!dev->hp_need) {
+        dev->hp_inst = val;
+        dev->hp_have = 0;
+        dev->hp_need = laguna_pf_nparams(val);
+        if (!dev->hp_need) {
+            laguna_pf_exec(dev, val, NULL, 0, 0);
+            return;
+        }
+        return;
+    }
+    dev->hp_params[dev->hp_have++] = val;
+    if (dev->hp_have >= dev->hp_need) {
+        dev->hp_need = 0;
+        laguna_pf_exec(dev, dev->hp_inst, dev->hp_params, dev->hp_have, 0);
+    }
+}
+
+/* CRT events: a waiting display list may go on. */
+static void
+laguna_pf_crt_event(laguna_t *dev, uint32_t ev)
+{
+    if (dev->pf_int_en & ev & 0x1f)
+        laguna_pf_irq(dev);
+    if (dev->pf_mode == PF_MODE_WAIT)
+        laguna_pf_run(dev);
+}
+
+static void
+laguna_3d_reg_write(laguna_t *dev, int r, uint32_t val, int size)
+{
+    if (r >= 0x800) {
+        if ((r < 0xc00) && (size == 4))
+            laguna_3d_port_write(dev, val);
+        return; /* HOST_TEXTURE_DATA_PORT: not yet */
+    }
+
+    for (int i = 0; i < size; i++)
+        dev->regs3d[(r + i) & 0xfff] = val >> (i * 8);
+
+    switch (r & ~3) {
+        case 0x0fc: /* OPCODE_3D: start the execution engine */
+            if ((r & 3) + size >= 4)
+                laguna_3d_draw(dev, laguna_r3d32(dev, 0x0fc));
+            break;
+        case 0x424: /* PF_STATUS_3D: only Display_List_Switch is writable */
+            if (dev->pf_mode == PF_MODE_WAIT)
+                laguna_pf_run(dev);
+            break;
+        case 0x480: /* PF_INST_3D */
+            if ((r & 3) + size >= 4)
+                laguna_pf_inst_write(dev, laguna_r3d32(dev, 0x480));
+            break;
+        default:
+            break;
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* 3D engine                                                                */
+/* ------------------------------------------------------------------------ */
+
+/* DRAW_POLYGON's parameter order (3D Programmer's Guide table 3-56): the
+   execution engine registers, and the conditions that skip them. */
+#define SK_MAPPED  0x01 /* CLUT mapped colour: no green or blue */
+#define SK_SHADE   0x02 /* no Gouraud shading: no colour deltas */
+#define SK_Z       0x04 /* Z off */
+#define SK_WIDTH   0x08 /* no initial width */
+#define SK_TEX     0x10 /* texture off */
+#define SK_PERSP   0x20 /* perspective off */
+#define SK_ALPHA   0x40 /* ALPHA_LOAD off */
+#define SK_POINT   0x80 /* not used by DRAW_POINT */
+
+static const struct {
+    uint8_t reg;
+    uint8_t skip;
+} laguna_poly_params[] = {
+    { 0x00, 0 },                             /* X_3D */
+    { 0x04, 0 },                             /* Y_3D */
+    { 0x08, 0 },                             /* R_3D */
+    { 0x0c, SK_MAPPED },                     /* G_3D */
+    { 0x10, SK_MAPPED },                     /* B_3D */
+    { 0x14, SK_POINT },                      /* DX_MAIN_3D */
+    { 0x18, SK_POINT },                      /* Y_COUNT_3D */
+    { 0x1c, SK_POINT | SK_WIDTH },           /* WIDTH1_3D */
+    { 0x20, SK_POINT | SK_WIDTH },           /* WIDTH2_3D */
+    { 0x24, SK_POINT },                      /* DWIDTH1_3D */
+    { 0x28, SK_POINT },                      /* DWIDTH2_3D */
+    { 0x2c, SK_POINT | SK_SHADE },           /* DR_MAIN_3D */
+    { 0x30, SK_POINT | SK_SHADE | SK_MAPPED }, /* DG_MAIN_3D */
+    { 0x34, SK_POINT | SK_SHADE | SK_MAPPED }, /* DB_MAIN_3D */
+    { 0x38, SK_POINT | SK_SHADE },           /* DR_ORTHO_3D */
+    { 0x3c, SK_POINT | SK_SHADE | SK_MAPPED }, /* DG_ORTHO_3D */
+    { 0x40, SK_POINT | SK_SHADE | SK_MAPPED }, /* DB_ORTHO_3D */
+    { 0x44, SK_Z },                          /* Z_3D */
+    { 0x48, SK_POINT | SK_Z },               /* DZ_MAIN_3D */
+    { 0x4c, SK_POINT | SK_Z },               /* DZ_ORTHO_3D */
+    { 0x50, SK_TEX },                        /* V_3D */
+    { 0x54, SK_TEX },                        /* U_3D */
+    { 0x58, SK_POINT | SK_TEX },             /* DV_MAIN_3D */
+    { 0x5c, SK_POINT | SK_TEX },             /* DU_MAIN_3D */
+    { 0x60, SK_POINT | SK_TEX },             /* DV_ORTHO_3D */
+    { 0x64, SK_POINT | SK_TEX },             /* DU_ORTHO_3D */
+    { 0x68, SK_POINT | SK_TEX | SK_PERSP },  /* D2V_MAIN_3D */
+    { 0x6c, SK_POINT | SK_TEX | SK_PERSP },  /* D2U_MAIN_3D */
+    { 0x70, SK_POINT | SK_TEX | SK_PERSP },  /* D2V_ORTHO_3D */
+    { 0x74, SK_POINT | SK_TEX | SK_PERSP },  /* D2U_ORTHO_3D */
+    { 0x78, SK_POINT | SK_TEX | SK_PERSP },  /* DV_ORTHO_ADD_3D */
+    { 0x7c, SK_POINT | SK_TEX | SK_PERSP },  /* DU_ORTHO_ADD_3D */
+    { 0xc0, SK_ALPHA },                      /* A_3D */
+    { 0xc4, SK_POINT | SK_ALPHA },           /* DA_MAIN_3D */
+    { 0xc8, SK_POINT | SK_ALPHA },           /* DA_ORTHO_3D */
+};
+
+static void
+laguna_3d_load_params(laguna_t *dev, uint32_t inst, const uint32_t *p, int n)
+{
+    int      op    = inst >> 27;
+    int      first = ((inst >> 6) & 0x3f) << 2;
+    uint32_t ctl0  = laguna_r3d32(dev, 0x10c);
+    uint8_t  skip  = 0;
+    int      k     = 0;
+
+    if (!(ctl0 & 7))
+        skip |= SK_MAPPED;
+    if (!(inst & 0x1000) || (op == 0))
+        skip |= SK_SHADE;
+    if (!(inst & 0x2000))
+        skip |= SK_Z;
+    if (!(inst & 0x01000000))
+        skip |= SK_WIDTH;
+    if (!(inst & 0x00030000))
+        skip |= SK_TEX;
+    if (((inst >> 16) & 3) != 3)
+        skip |= SK_PERSP;
+    if (!(inst & 0x00400000))
+        skip |= SK_ALPHA;
+    if (op == 0)
+        skip |= SK_POINT;
+
+    for (size_t i = 0; (i < sizeof(laguna_poly_params) / sizeof(laguna_poly_params[0])) && (k < n); i++) {
+        if (laguna_poly_params[i].reg < first)
+            continue;
+        if (laguna_poly_params[i].skip & skip)
+            continue;
+        laguna_s3d32(dev, laguna_poly_params[i].reg, p[k++]);
+    }
+    if (k < n)
+        laguna_log("Laguna: 3D %08x: %d parameters left over\n", inst, n - k);
+}
+
+static void
+laguna_3d_draw(laguna_t *dev, uint32_t inst)
+{
+    laguna_log("Laguna: 3D draw %08x X %08x Y %08x DX %08x YC %08x W1 %08x W2 %08x DW1 %08x DW2 %08x ctl0 %08x\n",
+               inst, laguna_r3d32(dev, 0x00), laguna_r3d32(dev, 0x04), laguna_r3d32(dev, 0x14), laguna_r3d32(dev, 0x18),
+               laguna_r3d32(dev, 0x1c), laguna_r3d32(dev, 0x20), laguna_r3d32(dev, 0x24), laguna_r3d32(dev, 0x28),
+               laguna_r3d32(dev, 0x10c));
+}
+
+/* ------------------------------------------------------------------------ */
 /* MMIO dispatch                                                            */
 /* ------------------------------------------------------------------------ */
 
@@ -2373,10 +3403,9 @@ laguna_reg_write(laguna_t *dev, int reg, uint32_t val, int size)
     if (reg & 0x4000) {
         int r = reg & 0xfff;
 
-        if (r >= 0x800)
-            return; /* 3D host data and texture ports */
-        for (int i = 0; i < size; i++)
-            dev->regs3d[(r + i) & 0xfff] = val >> (i * 8);
+        if (laguna_log_level >= 2 || (r >= 0x400 && r < 0x800))
+            laguna_log("Laguna: 3D write %03x <- %08x (%d) @%04x:%08x\n", r, val, size, CS, cpu_state.pc);
+        laguna_3d_reg_write(dev, r, val, size);
         return;
     }
 
@@ -2392,7 +3421,20 @@ laguna_reg_write(laguna_t *dev, int reg, uint32_t val, int size)
 
     if (reg >= 0x400) {
         if (laguna_log_level >= 2)
-            laguna_log("Laguna: 2D write %03x <- %08x (%d)\n", reg, val, size);
+            laguna_log("Laguna: 2D write %03x <- %08x (%d) @%04x:%08x\n", reg, val, size, CS, cpu_state.pc);
+        /* COMMAND (480h-4FCh): a command code and 16 bits of data pushed
+           into the write FIFO -- the code is the 16-bit register's index
+           from 400h (the 5465 driver's display lists program the engine
+           this way). */
+        if ((reg >= 0x480) && (reg < 0x500)) {
+            if (size == 4) {
+                uint32_t r16 = 0x400 + ((val >> 15) & 0x3fe);
+
+                if (r16 < 0x800)
+                    laguna_reg_write(dev, r16, val & 0xffff, 2);
+            }
+            return;
+        }
         if (size == 1) {
             uint16_t v = laguna_r16(dev, reg);
 
@@ -2441,8 +3483,45 @@ laguna_reg_write(laguna_t *dev, int reg, uint32_t val, int size)
         laguna_low_write8(dev, reg + i, val >> (i * 8));
 }
 
+/* PF_STATUS_3D (4424h): the engines' busy bits (all idle: everything runs
+   at once) and the CRT events the drivers poll -- the DirectDraw driver
+   waits on bit 0 (in vertical sync) before a flip and on bit 3 (a display
+   buffer switch still armed). */
 static uint32_t
-laguna_reg_read(laguna_t *dev, int reg, int size)
+laguna_pf_status(laguna_t *dev)
+{
+    uint32_t ret = 0;
+
+    if (dev->svga.cgastat & 0x08)
+        ret |= 0x03;
+    if (dev->line_cmp_flag)
+        ret |= 0x04;
+    if (dev->mbuf_pending)
+        ret |= 0x08;
+    if (dev->z_compare_flag)
+        ret |= 0x10;
+    if (dev->regs3d[0x424 + 1] & 0x04)
+        ret |= 0x400; /* Display_List_Switch: read/write */
+    /* Fetch_Mode while a display list runs or waits; bit 12 otherwise: the
+       5465 driver (CLGDD32.DLL) starts a list with a BRANCH only while it
+       reads 1 and chains onto the running list's end otherwise. */
+    if (dev->pf_mode != PF_MODE_IDLE)
+        ret |= 0x800;
+    else
+        ret |= 0x1000;
+    if (dev->pf_status_irq) {
+        ret |= 0x4000;
+        dev->pf_status_irq = 0;
+        if (dev->pf_irq) {
+            dev->pf_irq = 0;
+            laguna_update_irq(dev);
+        }
+    }
+    return ret;
+}
+
+static uint32_t
+laguna_reg_read_i(laguna_t *dev, int reg, int size)
 {
     uint32_t ret = 0;
 
@@ -2451,8 +3530,8 @@ laguna_reg_read(laguna_t *dev, int reg, int size)
 
         if ((r & ~3) == 0x13c) /* STATUS0_3D: idle */
             return 0;
-        if ((r & ~3) == 0x424) /* PF_STATUS_3D: idle, coprocessor mode */
-            return 0;
+        if ((r & ~3) == 0x424) /* PF_STATUS_3D */
+            return laguna_pf_status(dev) >> ((r & 3) << 3);
         for (int i = 0; i < size; i++)
             ret |= dev->regs3d[(r + i) & 0xfff] << (i * 8);
         return ret;
@@ -2481,6 +3560,16 @@ laguna_reg_read(laguna_t *dev, int reg, int size)
 
     for (int i = 0; i < size; i++)
         ret |= laguna_low_read8(dev, reg + i) << (i * 8);
+    return ret;
+}
+
+static uint32_t
+laguna_reg_read(laguna_t *dev, int reg, int size)
+{
+    uint32_t ret = laguna_reg_read_i(dev, reg, size);
+
+    if ((laguna_log_level >= 4) && ((reg & 0x4fff) < 0x800 || (reg & 0x4000)))
+        laguna_log("Laguna: read %04x = %08x (%d) @%04x:%08x\n", reg, ret, size, CS, cpu_state.pc);
     return ret;
 }
 
@@ -2587,6 +3676,14 @@ laguna_reset_regs(laguna_t *dev)
     dev->rif_ctrl       = 0x1ac1;
     dev->rac_ctrl       = 0x8000 | 0x0800 | 0x0080;
     dev->cursor_cache_valid = 0;
+    dev->mbuf_pending       = 0;
+    dev->line_cmp_flag      = 0;
+    dev->pf_irq             = 0;
+    dev->pf_status_irq      = 0;
+    dev->pf_mode            = PF_MODE_IDLE;
+    dev->pf_int_en          = 0;
+    dev->hp_need            = 0;
+    svga->vert_int          = 0;
 
     /* VCLK reset values (HRM 4.24) */
     svga->seqregs[0x0b] = 0x3b;
@@ -2603,6 +3700,36 @@ laguna_reset_regs(laguna_t *dev)
     laguna_rdram_reset(dev);
     laguna_update_cursor(dev);
     laguna_recalc_banking(dev);
+}
+
+/* debug_cmd "dev": "log N" sets BEIGE_LAGUNA_LOG's level while running,
+   "state" logs the display list engine, interrupts and video windows. */
+static laguna_t *laguna_debug_dev;
+
+static void
+laguna_debug_hook(const char *args)
+{
+    laguna_t *dev = laguna_debug_dev;
+
+    if (!dev)
+        return;
+    if (!strncmp(args, "log", 3)) {
+        laguna_log_level = atoi(args + 3);
+        laguna_log_count = 0;
+        pclog("Laguna: log level %d\n", laguna_log_level);
+    } else {
+        pclog("Laguna: PF mode %d pc %06x base %08x ctl %08x dest %08x status %08x int_en %02x irq %d/%d vert_int %d CR11 %02x\n",
+              dev->pf_mode, dev->pf_pc, laguna_r3d32(dev, 0x400), laguna_r3d32(dev, 0x404), laguna_r3d32(dev, 0x408),
+              laguna_r3d32(dev, 0x424), dev->pf_int_en, dev->pf_irq, dev->irq_state, dev->svga.vert_int, dev->svga.crtc[0x11]);
+        pclog("Laguna: format %04x ext_ovl %02x key %02x/%02x vs_control %08x\n", dev->format, dev->mmio[0xb4],
+              dev->mmio[0xb8], dev->mmio[0xbc], dev->vs_control);
+        for (int i = 0x80; i < 0x200; i += 16) {
+            pclog("Laguna: %03x:", i);
+            for (int j = 0; j < 16; j++)
+                pclog(" %02x", dev->mmio[i + j]);
+            pclog("\n");
+        }
+    }
 }
 
 static void *
@@ -2641,6 +3768,9 @@ laguna_init(const device_t *info)
     dev->svga.vram_mask          = dev->vram_mask;
     dev->svga.vram_max           = dev->vram_size;
     dev->svga.force_old_addr     = 1;
+    dev->svga.vert_int_update    = laguna_vert_int_update;
+    dev->svga.vblank_start       = laguna_vblank_start;
+    dev->svga.vsync_callback     = laguna_vsync;
     mem_mapping_set_handler(&dev->svga.mapping, laguna_vga_read, laguna_vga_readw, laguna_vga_readl,
                             laguna_vga_write, laguna_vga_writew, laguna_vga_writel);
 
@@ -2668,6 +3798,9 @@ laguna_init(const device_t *info)
     for (int i = 0; i < 16; i++)
         dev->extpallook[i] = 0xff000000;
 
+    laguna_debug_dev = dev;
+    debug_cmd_set_device_hook(laguna_debug_hook);
+
     return dev;
 }
 
@@ -2676,6 +3809,10 @@ laguna_close(void *priv)
 {
     laguna_t *dev = (laguna_t *) priv;
 
+    if (laguna_debug_dev == dev) {
+        laguna_debug_dev = NULL;
+        debug_cmd_set_device_hook(NULL);
+    }
     svga_close(&dev->svga);
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
