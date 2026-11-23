@@ -232,6 +232,7 @@ nv4_dma_page_left(nv4_t *card, uint32_t inst, uint32_t offset)
     return p ? (p->left - (offset - p->off)) : (0x1000 - (offset & 0xfff));
 }
 
+
 uint8_t
 mem_readb_phys(uint32_t addr)
 {

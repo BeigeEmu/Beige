@@ -1730,7 +1730,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
       a non-zero adjust -- palettes stay in VRAM even for P8 textures in system memory, and its OpenGL ICD swaps
       textures through VRAM (nv10pal2: 160 paletted textures, 40 MB, all through the adjust-0 VRAM object, every
       quad right) -- so the chip's handling there cannot be seen; Beige adds it, as for textures. debug_cmd-free
-      check: `NV10_DMA_DEBUG=1` logs each distinct (use, DMA object) once with its words and adjust.
+      check: `NV10_DMA_DEBUG=1` logs each distinct (use, DMA object) once with its words and adjust, again
+      when the words at an instance change (instances are reused), the DMA pusher's pushbuffers too.
     Three oddities of the capture kit checked, all the driver's (2026-11-22, `Reports\GeForce 256 (NV10) minor
     oddities 2026-11-22.md`): (1) OpenGL 24-bit depth "cleared to 1.0" reads back 0xFFFFF7: 21.83's ICD clears
     depth with a 2D rectangle (62h surface Y32 on the zeta buffer, 4Ah fill FFFFFF00h, stored as sent) and
@@ -1742,6 +1743,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     an AX6BC (440BX) reads `GeForce 256/AGP` with the same picture. (3) nv10tex's 100x60 A8R8G8B8 NPOT texture
     fails CreateTexture because 21.83 hard-codes the Celsius TextureCaps 34C8Fh (POW2, no NONPOW2CONDITIONAL;
     NVDD32's per-architecture caps), so Direct3D 9 refuses every non-power-of-two texture on a GeForce 256.
+    - Long runs (2026-11-23, `Reports\GeForce 256 (NV10) long-run crash after textures 2026-11-22.md`):
+      nv10cfg's "illegal operation" after `nv10v tex` (c0000006 in-page error at the return from
+      glReadPixels) is the guest out of memory, not an emulation fault. 21.83 loses memory for every
+      3D context made in a mode other than the desktop's: 8.2 MB of commit per program at 64 MB, 16.4
+      MB at 128 MB, with some of it kept locked. It does not depend on the GPU lane or the
+      recompiler. Each full-screen test adds to it until Windows thrashes; the cause is not mode
+      changes alone or GL contexts at the desktop mode. Every pushbuffer is a PCI DMA object here
+      (no AGP-target object, the MVP3's GART base never written): 21.83's own VIA policy (see the /PCI oddity
+      above; on an AX6BC it runs AGP) -- whether the loss also happens in AGP mode is not checked. Tools: `Test-Programs\nv10-memstat` (MEMSTAT, GLLOOP,
+      MODELOOP; `Driver ISOs\NV10 kit with memstat (nv10lr).iso`).
     Overlay (`nv4_pvideo.c`, 2026-11-21): the NV10's own PVIDEO at 008000h-008FFFh (`pvideo_nv10[]`, routed in
     `nv4_reg_read32/write32` for the NV10 only; the TNT's at 680000h unchanged), as
     21.83, XFree86 `nv` and nouveau program it: two buffers, each BASE (900h) + OFFSET (920h), FORMAT (958h: pitch

@@ -216,3 +216,4 @@ nv4_dma_page_left(nv4_t *card, uint32_t inst, uint32_t offset)
 {
     return 4096 - ((offset + 3) & 4095);
 }
+

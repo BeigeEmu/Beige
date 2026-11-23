@@ -149,6 +149,7 @@ nv4_dma_page_left(nv4_t *nv4, uint32_t inst, uint32_t offset)
     return 0x1000 - (offset & 0xfff);
 }
 
+
 /* the NV10 render target's DMA objects: VRAM */
 uint32_t
 nv4_dma_limit(nv4_t *nv4, uint32_t inst)

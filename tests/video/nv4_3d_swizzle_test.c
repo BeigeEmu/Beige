@@ -113,6 +113,7 @@ nv4_dma_page_left(nv4_t *nv4, uint32_t inst, uint32_t offset)
     return 0x1000;
 }
 
+
 void
 nv4_pgraph_2d_flush_run(nv4_t *nv4)
 {
