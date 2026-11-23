@@ -231,6 +231,65 @@ nv4_pfifo_ramht_dump(nv4_t *nv4, uint32_t handle)
     }
 }
 
+/* For "dev objs": RAMHT's valid entries per channel and engine, the big
+   DMA objects among them, and the channels' push buffer objects. */
+void
+nv4_pfifo_objs_dump(nv4_t *nv4)
+{
+    nv4_pfifo_t *p       = &nv4->pfifo;
+    uint32_t     entries = nv4_ramht_entries(p);
+    uint32_t     base    = nv4_ramht_base(p);
+    uint32_t     per_ch[NV4_CHANNELS] = { 0 };
+    uint32_t     valid = 0;
+    uint64_t     dma_bytes[4] = { 0 };
+
+    for (uint32_t slot = 0; slot < entries; slot++) {
+        uint32_t h   = nv4_ramin_read32(nv4, base + slot * 8);
+        uint32_t ctx = nv4_ramin_read32(nv4, base + slot * 8 + 4);
+        uint32_t inst, w0, cls;
+
+        if (!(ctx & 0x80000000))
+            continue;
+        valid++;
+        per_ch[(ctx >> 24) & nv4_chid_mask(nv4)]++;
+        inst = ctx & 0xffff;
+        w0   = nv4_ramin_read32(nv4, inst << 4);
+        cls  = w0 & 0xfff;
+        if ((cls == 0x02) || (cls == 0x03) || (cls == 0x3d)) {
+            uint32_t limit = nv4_ramin_read32(nv4, (inst << 4) + 4);
+
+            dma_bytes[(w0 >> 16) & 3] += (uint64_t) limit + 1;
+            if (limit >= 0xffff)
+                pclog("nv4 objs: ch %u handle %08x inst %04x dma class %02x target %u limit %08x adjust %03x pte0 %08x\n",
+                      (ctx >> 24) & nv4_chid_mask(nv4), h, inst, cls, (w0 >> 16) & 3, limit, w0 >> 20,
+                      nv4_ramin_read32(nv4, (inst << 4) + 8));
+            if ((limit >= 0xfffff) && !(w0 & (1u << 13)) && (((w0 >> 16) & 3) >= 2)) {
+                /* a sample of its pages, to look for them in the guest's page tables later */
+                char     line[1024];
+                int      n = 0;
+                uint32_t pages = (limit + (w0 >> 20)) / 4096 + 1;
+
+                for (uint32_t pg = 0; (pg < pages) && (n < (int) sizeof(line) - 16); pg += 64)
+                    n += snprintf(line + n, sizeof(line) - n, " %05x", nv4_ramin_read32(nv4, (inst << 4) + 8 + pg * 4) >> 12);
+                pclog("nv4 objs:   frames%s\n", line);
+            }
+        }
+    }
+    pclog("nv4 objs: %u valid RAMHT entries of %u; DMA object bytes: vram %llu pci %llu agp %llu\n", valid, entries,
+          (unsigned long long) dma_bytes[0], (unsigned long long) dma_bytes[2], (unsigned long long) dma_bytes[3]);
+    for (int ch = 0; ch < nv4_nchannels(nv4); ch++) {
+        uint32_t a = nv4_ramfc_base(p) + ch * 32;
+        uint32_t pb = (nv4->chip == NV4_CHIP_NV10) ? (nv4_ramin_read32(nv4, a + 0x0c) & 0xffff)
+                                                   : (nv4_ramin_read32(nv4, a + 0x08) & 0xffff);
+
+        if (ch == CHID(p))
+            pb = p->c1_dma_instance;
+        if (per_ch[ch] || (p->mode & (1u << ch)))
+            pclog("nv4 objs: channel %d: %u entries, %s, push buffer inst %04x limit %08x\n", ch, per_ch[ch],
+                  (p->mode & (1u << ch)) ? "DMA" : "PIO", pb, pb ? nv4_ramin_read32(nv4, (pb << 4) + 4) : 0);
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* Interrupts and RAMRO.                                               */
 /* ------------------------------------------------------------------ */

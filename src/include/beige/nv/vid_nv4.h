@@ -873,6 +873,7 @@ nv4_trapped_addr(const nv4_t *nv4, uint32_t mthd, int subc, int chid)
     return mthd | ((uint32_t) subc << 13) | ((uint32_t) chid << 24);
 }
 extern void     nv4_pfifo_ramht_dump(nv4_t *nv4, uint32_t handle);
+extern void     nv4_pfifo_objs_dump(nv4_t *nv4);
 extern const nv4_board_t *nv4_board_find(const char *name);
 extern double   nv4_crystal_hz(const nv4_t *nv4);
 

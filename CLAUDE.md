@@ -1751,8 +1751,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
       recompiler. Each full-screen test adds to it until Windows thrashes; the cause is not mode
       changes alone or GL contexts at the desktop mode. Every pushbuffer is a PCI DMA object here
       (no AGP-target object, the MVP3's GART base never written): 21.83's own VIA policy (see the /PCI oddity
-      above; on an AX6BC it runs AGP) -- whether the loss also happens in AGP mode is not checked. Tools: `Test-Programs\nv10-memstat` (MEMSTAT, GLLOOP,
+      above; on an AX6BC it runs AGP) -- in AGP mode (AX6BC) nothing is lost (next paragraph). Tools: `Test-Programs\nv10-memstat` (MEMSTAT, GLLOOP,
       MODELOOP; `Driver ISOs\NV10 kit with memstat (nv10lr).iso`).
+    Long runs on the VIA MVP3 (AX59Pro) rigs run out of guest memory (2026-11-23, `Reports\GeForce 256 (NV10) long-run
+    hang 2026-11-22.md`): there 21.83 runs in PCI mode by its own chipset policy (NVDD32's Super7Compat for 1106:0597/
+    0598; the ICD says "GeForce 256/PCI") and every 3D context made in a mode other than the desktop's leaves its
+    DirectDraw driver's PCI vertex/texture buffer (handle D3D00202h, a page-table PCI object of RAM size / 8: 8 MB at
+    64 MB) mapped in the shared arena after the program exits -- 8.2 MB of commit per OpenGL program, 16.4 MB per
+    Direct3D 9 one -- although every RAMHT object and channel is freed. After a few dozen full-screen tests Windows
+    thrashes: windows stay white, programs time out and die with in-page errors. The same disk on the AX6BC (440BX,
+    "/AGP") loses nothing. Not Beige: the GPU is idle with nothing pending, and neither `NV4_GPU=0` nor the interpreter
+    changes the loss. debug_cmd `dev objs` lists RAMHT's entries per channel and every DMA object of 64 KB or
+    more (target, size, a sample of its page frames), to watch what the resman leaves behind.
     Overlay (`nv4_pvideo.c`, 2026-11-21): the NV10's own PVIDEO at 008000h-008FFFh (`pvideo_nv10[]`, routed in
     `nv4_reg_read32/write32` for the NV10 only; the TNT's at 680000h unchanged), as
     21.83, XFree86 `nv` and nouveau program it: two buffers, each BASE (900h) + OFFSET (920h), FORMAT (958h: pitch
