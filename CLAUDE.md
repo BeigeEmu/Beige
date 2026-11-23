@@ -2176,13 +2176,37 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and BLTEXT X are converted by the pixel size on write; opMRDRAM/MBLTEXT not), three operands from RDRAM, SRAM,
   host data or a fill, LSB-first mono expansion, 8x8 patterns with PATOFF, ternary ROPs, BITMASK, colour/mono
   transparency, results to RDRAM, host or SRAM, the 5465's clip rectangle (590h-597h, DRAWDEF bit 11); a blit
-  latches its registers when it starts (the Win9x driver sets up the next one before sending host data). Not done:
-  resize/auto BLTs, the 3D engine and display lists, V-Port/video windows, interrupts. Verified: POST with all
-  seven BIOSes (AX6BC); Win98 SE with Cirrus's 5465 driver 2.00 (`Driver ISOs\Cirrus Logic Laguna GD5465 Win9x
-  driver 2.00 (w98-2-00).iso`) at 1024x768 in 8, 16 and 24 bpp, accelerated, hardware cursor; DOS VBE modes banked
-  and LFB 640x480-1280x1024 in 8/16/24 bpp (`Test-Programs\laguna-vbe`). DirectDraw reports disabled. Rig
-  `Work-Rigs\laguna-gd546x\laguna-w98`. `BEIGE_LAGUNA_LOG=1|2|3`. Report:
-  `F:\Claude\Beige\Reports\Cirrus Laguna GD546x - first stage 2026-11-23.md`.
+  latches its registers when it starts (the Win9x driver sets up the next one before sending host data).
+  Second stage (2026-11-23, branch `laguna-stage2`): the 5465 driver's DirectDraw (CLGDD32.DLL) runs through
+  display lists in host memory, so the prefetch unit (4400h-4480h) executes them at once when a BRANCH/CALL is
+  written to PF_INST_3D: WRITE_REGISTER, WRITE_DEV_REGS (module 25:21, byte enables 20:17 active low, the
+  register's MMIO offset in 16:6, count 5:0), READ_DEV_REGS to PF_DEST, TEST/WAIT on the CRT and engine events
+  (engine events 5-9 read true when idle: lists end with WAIT_AND 3E0h), BRANCH/CALL/RETURN, IDLE/IDLE_INT,
+  WRITE_PREFETCH_CONTROL (the driver retires lists by the sequence number it writes to PF_CTL 15:8); PF_STATUS
+  bit 12 reads 1 while idle (the driver kicks with a BRANCH only then, else chains onto the running list), bit 0
+  vsync; HOST_3D_DATA_PORT (4800h) takes the same stream. 2D COMMAND port 480h-4FCh: (16-bit register index
+  from 400h) << 16 | data. Resize BitBLTs (BLTEXTR/MBLTEXTR 608h/708h/628h/728h): DDAs MIN/MAJ/ACCUM_Y at
+  500h/502h/504h and _X at 508h/50Ah/50Ch, LNCNTL 50Eh or STRETCH_CNTL 510h (the last written wins; formats
+  15:12/11:8), quarter-phase interpolation, SHRINKINC 582h, SRCX 580h, CHROMA_CNTL 512h; YUV 4:2:2 is UYVY.
+  Media Player plays AVI/MPEG through them (YUV 4:2:2 offscreen to RGB 5:6:5). The 5465's scanline/secondary
+  start/multi-buffer registers are C4h/D8h/ECh (140h/144h/148h on the 5464). 3D engine: control registers on the
+  5465 map are CONTROL0 4104h, BASE0/1 4114h/4118h, TX_CTL0 4120h, X/Y_CLIP 4160h/4164h (not
+  410Ch...); DRAW_POLY spans from the main slope (X_3D bit 31 the side), Y_COUNT area 1 in 10:0 and area 2 in
+  26:16, WIDTH2 the width area 2 starts with; textures from RDRAM (TX_XYBASE) or host memory (HXY_BASE1 +
+  OFFSET0) in 64-byte tiles of 16 bytes x 4 lines, texel modes 0 4-bpp TLUT, 2 8-bpp TLUT, 3 3:3:2, 4 5:6:5, 5
+  1:5:5:5, 6 8:8:8:8; second-order texture deltas (D2*, *_ORTHO_ADD) 8.24, first-order 16.16; Gouraud, Z
+  (16-bit, compare modes), lighting, alpha (constants in DA_MAIN/DA_ORTHO 24:16). Interrupts: CR11 vertical
+  interrupt (3C2h bit 7) and IDLE_INT / PF events on INTA#. Not done: the TLUT (palettized textures show grey),
+  dither/pattern/stipple, texture filtering, the 5465's own video windows/overlay registers (no guest path seen:
+  the driver plays video by resize BitBLTs), auto-BitBLTs, V-Port, NT4/Win3.x drivers, the 5464 under Windows.
+  Verified: POST with all seven BIOSes (AX6BC); Win98 SE with Cirrus's 5465 driver 2.00 (`Driver ISOs\Cirrus
+  Logic Laguna GD5465 Win9x driver 2.00 (w98-2-00).iso`) at 1024x768 in 8, 16 and 24 bpp, accelerated, hardware
+  cursor; DxDiag (DirectX 9.0c) DirectDraw and Direct3D 7 tests all successful (textured, lit, perspective
+  cube); DOS VBE modes banked and LFB 640x480-1280x1024 in 8/16/24 bpp (`Test-Programs\laguna-vbe`). With the
+  merged master DxDiag reports DirectDraw enabled from the start (the first stage's "Disabled" was most likely
+  DxDiag's own bypass after an earlier hang); its test hung only because display lists did not run. Rig `Work-Rigs\laguna-gd546x\laguna-w98`
+  (screenshots in `stage2-shots`). `BEIGE_LAGUNA_LOG=1..4`, debug_cmd `dev log N` / `dev state`. Reports:
+  `F:\Claude\Beige\Reports\Cirrus Laguna GD546x - first stage 2026-11-23.md` and `... - second stage 2026-11-23.md`.
 - **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first stage; report
   `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`): the Imagine 128 Series 3
   "Ticket to Ride" (`n9_revolution3d`, 105D:493D, PCI, 4/8 MB; BIOS 3.03.04 SGRAM default, 3.03.03 WRAM) and Series 4
