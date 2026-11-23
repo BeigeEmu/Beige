@@ -839,7 +839,9 @@ ibm_rgb528_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
             temp = ramdac->indexed_data[ramdac->index];
             switch (ramdac->index) {
                 case 0x0000: /* Revision */
-                    temp = (ramdac->type == 525) ? 0xf0 : 0xe0;
+                    /* Beige: the RGB526 (Number Nine T2R) reads C0h, ID 02h, as
+                       X.Org's IBMramdacProbe() tells them apart. */
+                    temp = (ramdac->type == 525) ? 0xf0 : ((ramdac->type == 526) ? 0xc0 : 0xe0);
                     break;
                 case 0x0001: /* ID */
                     temp = (ramdac->type == 525) ? 0x01 : 0x02;
@@ -1238,6 +1240,22 @@ const device_t ibm_rgb525_ramdac_device = {
     .internal_name = "ibm_rgb525_ramdac",
     .flags         = 0,
     .local         = 525,
+    .init          = ibm_rgb528_ramdac_init,
+    .close         = ibm_rgb528_ramdac_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+/* Beige: the RGB526 (the Number Nine Revolution 3D's), the RGB528's register
+   set with its own revision code. */
+const device_t ibm_rgb526_ramdac_device = {
+    .name          = "IBM RGB526 RAMDAC",
+    .internal_name = "ibm_rgb526_ramdac",
+    .flags         = 0,
+    .local         = 526,
     .init          = ibm_rgb528_ramdac_init,
     .close         = ibm_rgb528_ramdac_close,
     .reset         = NULL,

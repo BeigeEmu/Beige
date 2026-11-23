@@ -1819,6 +1819,38 @@ n9_pack(uint32_t argb, int dsize)
     }
 }
 
+/* 3D_CNTRL DOP (bit 16): an 8x8 ordered dither before a 332/1555/565 store
+   (inferred: the matrix is the usual Bayer one). The value
+   added is the threshold scaled to each channel's dropped bits. */
+static const uint8_t n9_bayer8[8][8] = {
+    { 0, 32, 8, 40, 2, 34, 10, 42 }, { 48, 16, 56, 24, 50, 18, 58, 26 },
+    { 12, 44, 4, 36, 14, 46, 6, 38 }, { 60, 28, 52, 20, 62, 30, 54, 22 },
+    { 3, 35, 11, 43, 1, 33, 9, 41 }, { 51, 19, 59, 27, 49, 17, 57, 25 },
+    { 15, 47, 7, 39, 13, 45, 5, 37 }, { 63, 31, 55, 23, 61, 29, 53, 21 }
+};
+
+static inline uint32_t
+n9_dither(uint32_t argb, int dsize, int x, int y)
+{
+    static const uint8_t drop[4][3] = { { 3, 3, 2 }, { 3, 3, 3 }, { 0, 0, 0 }, { 3, 2, 3 } };
+    int t = n9_bayer8[y & 7][x & 7];
+    uint32_t o = argb & 0xff000000;
+
+    if (dsize == 2)
+        return argb;
+    for (int i = 0; i < 3; i++) {
+        int sh = 16 - i * 8;
+        int v  = (int) ((argb >> sh) & 0xff);
+        int d  = drop[dsize][i];
+
+        v += t >> (6 - d);
+        if (v > 255)
+            v = 255;
+        o |= (uint32_t) v << sh;
+    }
+    return o;
+}
+
 static inline uint32_t
 n9_unpack(uint32_t p, int dsize)
 {
@@ -2065,8 +2097,11 @@ n9_3d_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *sp
 
     if ((c3d & 0x20000000) && have_tex && (s->bpp == 1))
         res = texel & 0xff; /* 8-bit index mode: the index straight to the DAC */
-    else
+    else {
+        if (c3d & 0x10000)
+            res = n9_dither(res, s->dsize, x, y);
         res = n9_pack(res, s->dsize);
+    }
 
     res = n9_rop(s->rop, res, dst);
     res = (dst & ~mask) | (res & mask);
@@ -3172,7 +3207,14 @@ n9_w_read(n9_t *n9, uint32_t off)
     switch (off) {
         case 0x00:
         case 0x28:
-            return n9->wregs[off >> 2] & ~0x100; /* never busy */
+            /* Bit 8 (BSY). The T2R's REV3DD32.DLL spins until it
+               reads 1 before every MW0_CTRL write that starts or ends a YUV
+               surface (test [regs+2000h],100h / jz), so on the Series 3 it reads
+               as "ready". The T2R4's SHD32.DLL never polls it: there it stays 0,
+               "not busy". */
+            if (n9->type == N9_T2R4)
+                return n9->wregs[off >> 2] & ~0x100;
+            return n9->wregs[off >> 2] | 0x100;
         case 0x14:
             return n9->wregs[0x10 >> 2];
         case 0x3c:
@@ -3685,7 +3727,7 @@ n9_init(const device_t *info)
     svga->decode_mask       = n9->vram_mask;
     svga->vram_display_mask = n9->vram_mask;
     svga->vblank_start      = n9_vblank_start;
-    svga->ramdac            = device_add(&ibm_rgb528_ramdac_device);
+    svga->ramdac            = device_add((n9->type == N9_T2R4) ? &ibm_rgb528_ramdac_device : &ibm_rgb526_ramdac_device);
     svga->clock_gen         = svga->ramdac;
     svga->getclock          = ibm_rgb528_getclock;
     svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
