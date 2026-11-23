@@ -27,6 +27,18 @@
 #define VERITE_ROM "roms/video/verite/phx49.rom"
 #define V2100_ROM  "roms/video/verite/v2100_s220_136a.rom"
 #define V2200_ROM  "roms/video/verite/v2200_qdi_144.rom"
+/* Beige: the other boards' BIOSes (2026-11-23), as the ROM set names them. */
+#define V1000_CANOPUS_ROM   "roms/video/verite/Canopus Total3D (V1000) CAN76.rom"
+#define V1000_MIRO_ROM      "roms/video/verite/Hercules Thriller 3D V1000 MIR379 (from MIR379.EXE).rom"
+#define V1000_I3D_74_ROM    "roms/video/verite/Intergraph Intense 3D 100 (V1000) 74.rom"
+#define V1000_I3D_103A_ROM  "roms/video/verite/Intergraph Intense 3D 100 (V1000) 1.03a.rom"
+#define V1000_2105_ROM      "roms/video/verite/Intergraph Intense 3D 100 (V1000) phx2105.rom"
+#define V2100_135_ROM       "roms/video/verite/Diamond Stealth II S220 (V2100) PHX4135B 1.35.rom"
+#define V2100_131_ROM       "roms/video/verite/Diamond Stealth II S220 (V2100) PHX4131 1.31.rom"
+#define V2200_HERC_8N_ROM   "roms/video/verite/Hercules Thriller 3D (V2200) 1.41 FT141_8N.rom"
+#define V2200_HERC_8P_ROM   "roms/video/verite/Hercules Thriller 3D (V2200) 1.41 FT141_8P.rom"
+#define V2200_HERC_4_ROM    "roms/video/verite/Hercules Thriller 3D (V2200) 1.41 (from thb141_4.exe).rom"
+#define V2200_161_ROM       "roms/video/verite/Rendition V2200 Phoenix 01_07_99 AxlePCI.vbi"
 #define ROM_SIZE   0x8000 /* the x86 image, and the V1000's ROM */
 #define BAR_SIZE   0x1000000
 #define MMIO_SIZE  0x40000
@@ -818,24 +830,6 @@ verite_pci_write(int func, int addr, int len, uint8_t value, void *priv)
     verite_decode(v, 1);
 }
 
-static int
-verite_available(void)
-{
-    return rom_present(VERITE_ROM);
-}
-
-static int
-verite_v2100_available(void)
-{
-    return rom_present(V2100_ROM);
-}
-
-static int
-verite_v2200_available(void)
-{
-    return rom_present(V2200_ROM);
-}
-
 static void
 verite_speed_changed(void *priv)
 {
@@ -891,25 +885,48 @@ verite_debug_hook(const char *args)
         pclog("debug_cmd: dev: Verite: trace N | io N\n");
 }
 
+/* Beige: the V2x00 BIOS's last 64 bytes, the RISC's reset code
+   as Rendition's reference BIOS 1.44 has it (QDI Vision-1): it stores the
+   sub-vendor ID 1163:2000 to FFE00700h and FFFF0000h to FFE00704h, then
+   spins. An image from a flash file (.vbi) holds only the x86 BIOS and lacks
+   it; the flash part keeps it, so such an image gets this one (inferred). */
+static const uint32_t v2x00_reset_tail[16] = {
+    0x00FEFE70, 0x45FEFE04, 0x76C81163, 0x77C92000, 0x15CAC9C8, 0x7A00CAFE, 0x00FEFE04, 0x77CCFFFF,
+    0x7A00CCFE, 0x00000000, 0x00000000, 0x00000000, 0x76FF7FC0, 0x15FFFF08, 0x6FFF00FF, 0x77FEFFFE
+};
+
+/* Beige: the BIOS image's size in bytes, 0 if it is missing. */
+static long
+verite_rom_file_size(const char *fn)
+{
+    FILE *fp = rom_fopen(fn, "rb");
+    long  n  = 0;
+    if (fp) {
+        if (fseek(fp, 0, SEEK_END) == 0)
+            n = ftell(fp);
+        fclose(fp);
+    }
+    return n;
+}
+
 static void *
 verite_init(const device_t *info)
 {
     verite_t   *v = calloc(1, sizeof(*v));
     const char *fn;
+    long        file_size;
     v->chip = (int) info->local;
-    switch (v->chip) {
-        case VERITE_V2100:
-            fn          = V2100_ROM;
-            v->rom_size = 0x20000;
-            break;
-        case VERITE_V2200:
-            fn          = V2200_ROM;
-            v->rom_size = 0x10000;
-            break;
-        default:
-            fn          = VERITE_ROM;
-            v->rom_size = ROM_SIZE;
-            break;
+    /* Beige: the BIOS is a choice on every board (device_config "bios"). */
+    fn = device_get_bios_file(info, device_get_config_bios("bios"), 0);
+    if (!fn)
+        fn = (v->chip == VERITE_V2100) ? V2100_ROM : ((v->chip == VERITE_V2200) ? V2200_ROM : VERITE_ROM);
+    file_size   = verite_rom_file_size(fn);
+    v->rom_size = ROM_SIZE;
+    if (v->chip != VERITE_V1000) {
+        /* The V2x00's BIOS is the RISC's ROM too: as large as the image, up
+           to the 128 KB the ROM BAR decodes. */
+        while ((v->rom_size < (uint32_t) file_size) && (v->rom_size < 0x20000))
+            v->rom_size <<= 1;
     }
     v->vram_size = (v->chip == VERITE_V1000) ? 0x400000 : ((uint32_t) device_get_config_int("memory") << 20);
     if (rom_init(&v->bios, fn, 0xc0000, v->rom_size, v->rom_size - 1, 0, MEM_MAPPING_EXTERNAL)) {
@@ -918,8 +935,24 @@ verite_init(const device_t *info)
     }
 
     v->core = verite_core_new();
-    if (v->chip != VERITE_V1000)
-        verite_core_set_v2x00(v->core, v->bios.rom, v->rom_size);
+    if (v->chip != VERITE_V1000) {
+        uint8_t *risc_rom = malloc(v->rom_size);
+        int      blank    = 1;
+        memcpy(risc_rom, v->bios.rom, v->rom_size);
+        for (uint32_t i = v->rom_size - 64; i < v->rom_size; i++)
+            blank &= (risc_rom[i] == 0xff);
+        if (blank) {
+            for (int i = 0; i < 16; i++) {
+                uint32_t w                       = v2x00_reset_tail[i];
+                risc_rom[v->rom_size - 64 + 4 * i]     = w;
+                risc_rom[v->rom_size - 64 + 4 * i + 1] = w >> 8;
+                risc_rom[v->rom_size - 64 + 4 * i + 2] = w >> 16;
+                risc_rom[v->rom_size - 64 + 4 * i + 3] = w >> 24;
+            }
+        }
+        verite_core_set_v2x00(v->core, risc_rom, v->rom_size);
+        free(risc_rom);
+    }
     v->ramdac = device_add(&bt485_ramdac_device);
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &verite_timing);
     svga_init(info, &v->vga.svga, v, v->vram_size, verite_recalctimings,
@@ -990,20 +1023,118 @@ verite_close(void *priv)
     free(v);
 }
 
-const device_t verite_v1000_device = {
-    .name          = "Rendition Vérité V1000",
-    .internal_name = "verite_v1000",
-    .flags         = DEVICE_PCI,
-    .local         = VERITE_V1000,
-    .init          = verite_init,
-    .close         = verite_close,
-    .reset         = verite_reset,
-    .available     = verite_available,
-    .speed_changed = verite_speed_changed,
-    .force_redraw  = verite_redraw
+static const device_config_t verite_v1000_config[] = {
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "phx49",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Rendition reference (09/11/96)",
+                .internal_name = "phx49",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { VERITE_ROM, "" }
+            },
+            {
+                .name          = "Rendition 2.105 (11/11/97)",
+                .internal_name = "phx2105",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { V1000_2105_ROM, "" }
+            },
+            {
+                .name          = "Canopus Total3D (12/05/96)",
+                .internal_name = "canopus",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { V1000_CANOPUS_ROM, "" }
+            },
+            {
+                .name          = "Intergraph Intense 3D 100 (11/15/96)",
+                .internal_name = "i3d100_74",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { V1000_I3D_74_ROM, "" }
+            },
+            {
+                .name          = "Intergraph Intense 3D 100 1.03a (07/30/97)",
+                .internal_name = "i3d100_103a",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { V1000_I3D_103A_ROM, "" }
+            },
+            {
+                .name          = "miroCRYSTAL VRX 1.00 (12/18/96)",
+                .internal_name = "miro_vrx",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { V1000_MIRO_ROM, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
 };
 
 static const device_config_t verite_v2100_config[] = {
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "s220_136",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Diamond Stealth II S220 1.36 (02/13/98)",
+                .internal_name = "s220_136",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 131072,
+                .files         = { V2100_ROM, "" }
+            },
+            {
+                .name          = "Diamond Stealth II S220 1.35 (12/12/97)",
+                .internal_name = "s220_135",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 131072,
+                .files         = { V2100_135_ROM, "" }
+            },
+            {
+                .name          = "Diamond Stealth II S220 1.31 (10/06/97)",
+                .internal_name = "s220_131",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 131072,
+                .files         = { V2100_131_ROM, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
     {
         .name           = "memory",
         .description    = "Memory size",
@@ -1023,6 +1154,64 @@ static const device_config_t verite_v2100_config[] = {
 };
 
 static const device_config_t verite_v2x00_config[] = {
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "qdi_144",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "QDI Vision-1 1.44 (04/08/98)",
+                .internal_name = "qdi_144",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 65536,
+                .files         = { V2200_ROM, "" }
+            },
+            {
+                .name          = "Rendition 1.61 (01/07/99)",
+                .internal_name = "rendition_161",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32256,
+                .files         = { V2200_161_ROM, "" }
+            },
+            {
+                .name          = "Hercules Thriller 3D 1.41, 8 MB (03/06/98)",
+                .internal_name = "herc_141_8n",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { V2200_HERC_8N_ROM, "" }
+            },
+            {
+                .name          = "Hercules Thriller 3D 1.41, 8 MB, ID 0004 (03/06/98)",
+                .internal_name = "herc_141_8p",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { V2200_HERC_8P_ROM, "" }
+            },
+            {
+                .name          = "Hercules Thriller 3D 1.41, 4 MB (03/06/98)",
+                .internal_name = "herc_141_4",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { V2200_HERC_4_ROM, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
     {
         .name           = "memory",
         .description    = "Memory size",
@@ -1058,6 +1247,20 @@ static const device_config_t verite_v2x00_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
+const device_t verite_v1000_device = {
+    .name          = "Rendition Vérité V1000",
+    .internal_name = "verite_v1000",
+    .flags         = DEVICE_PCI,
+    .local         = VERITE_V1000,
+    .init          = verite_init,
+    .close         = verite_close,
+    .reset         = verite_reset,
+    .available     = NULL,
+    .speed_changed = verite_speed_changed,
+    .force_redraw  = verite_redraw,
+    .config        = verite_v1000_config
+};
+
 const device_t verite_v2100_device = {
     .name          = "Rendition Vérité V2100 (Diamond Stealth II S220)",
     .internal_name = "verite_v2100",
@@ -1066,7 +1269,7 @@ const device_t verite_v2100_device = {
     .init          = verite_init,
     .close         = verite_close,
     .reset         = verite_reset,
-    .available     = verite_v2100_available,
+    .available     = NULL,
     .speed_changed = verite_speed_changed,
     .force_redraw  = verite_redraw,
     .config        = verite_v2100_config
@@ -1080,7 +1283,7 @@ const device_t verite_v2200_device = {
     .init          = verite_init,
     .close         = verite_close,
     .reset         = verite_reset,
-    .available     = verite_v2200_available,
+    .available     = NULL,
     .speed_changed = verite_speed_changed,
     .force_redraw  = verite_redraw,
     .config        = verite_v2x00_config
@@ -1094,7 +1297,7 @@ const device_t verite_v2200_agp_device = {
     .init          = verite_init,
     .close         = verite_close,
     .reset         = verite_reset,
-    .available     = verite_v2200_available,
+    .available     = NULL,
     .speed_changed = verite_speed_changed,
     .force_redraw  = verite_redraw,
     .config        = verite_v2x00_config
