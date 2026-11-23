@@ -234,10 +234,20 @@ typedef struct i740_t {
     void *ddc;
 
     i740_3d_t r3d;
+
+    struct {
+        int      video;
+        int      x_start, x_end;
+        int      y_top, y_bottom;
+        int      src_width;
+        uint32_t h_step, v_step;
+        uint8_t  cur_buffer;
+    } ovl;
 } i740_t;
 
 static i740_t *i740_active;
 static void    i740_fifo_resume(i740_t *dev);
+static void    i740_ovl_update(i740_t *dev);
 static int     i740_trace;
 static int     i740_unk_n;
 static int     i740_3dlog; /* 3D instructions still to log (debug_cmd "dev 3dlog n") */
@@ -592,7 +602,11 @@ i740_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3d3:
             if (i740_trace)
                 pclog("i740: MR%02X = %02X\n", dev->mr_idx, val);
+            if ((dev->mr_idx == 0x20) && !(val & 0x20))
+                dev->ovl.cur_buffer = !!(val & 0x10);
             dev->mr[dev->mr_idx] = val;
+            if ((dev->mr_idx >= 0x1e) && (dev->mr_idx <= 0x42))
+                i740_ovl_update(dev);
             return;
 
         case 0x3d6:
@@ -891,6 +905,15 @@ i740_vsync(svga_t *svga)
         dev->isr &= ~I740_INT_FLIP;
     }
 
+    /* Double-buffered overlay playback switches buffers at VSYNC. */
+    if (dev->mr[0x20] & 0x20) {
+        if (dev->mr[0x20] & 0x08)
+            dev->ovl.cur_buffer ^= 1;
+        else if (dev->mr[0x20] & 0x04)
+            dev->ovl.cur_buffer = !!(dev->mr[0x20] & 0x10);
+        i740_ovl_update(dev);
+    }
+
     i740_irq_event(dev, I740_INT_VBLANK);
     i740_irq_event(dev, I740_INT_VSYNC);
     dev->isr &= ~(I740_INT_VBLANK | I740_INT_VSYNC);
@@ -961,6 +984,230 @@ i740_hwcursor_draw(svga_t *svga, int displine)
         svga->hwcursor_latch.addr += (svga->hwcursor_latch.addr & 4) ? 12 : 4;
     else
         svga->hwcursor_latch.addr += (size == 128) ? 32 : 16;
+}
+
+/* --------------------------------------------------------------- overlay */
+
+/* The video overlay: the multimedia registers are the C&T HiQV ones (the
+   69000's, vid_chips_69000.c, whose overlay this follows): MR1E/1F control
+   and format (1F bit 3 RGB 555/565, else YUV 4:2:2 Y0 U Y1 V; bit 0 swaps
+   U/V or picks 555, bit 1 signed chroma, bits 5/7 horizontal/vertical
+   interpolation), MR20 the buffer (bit 4, at once without bit 5), MR22-24 /
+   MR25-27 the two buffers' addresses, MR28 the pitch in QWords - 1, MR2A-31
+   the window (left, right, top, bottom, from the end of blanking / sync as on
+   the 69000), MR32/33 the zoom steps (1E bits 2/3), MR3C bit 0 on, bit 1 the
+   colour key, MR3D-3F the key and MR40-42 its mask. Intel's driver (Media
+   Player's MPEG through DirectShow) keys RGB 565 with 080008h, mask 070307h. */
+
+static uint32_t
+i740_ovl_ptr(const i740_t *dev)
+{
+    const uint8_t *mr = dev->mr;
+
+    if (dev->ovl.cur_buffer)
+        return mr[0x25] | (mr[0x26] << 8) | ((mr[0x27] & 0x7f) << 16);
+    return mr[0x22] | (mr[0x23] << 8) | ((mr[0x24] & 0x7f) << 16);
+}
+
+static void
+i740_ovl_update(i740_t *dev)
+{
+    svga_t        *svga     = &dev->svga;
+    const uint8_t *mr       = dev->mr;
+    int            x_left   = mr[0x2a] | ((mr[0x2b] & 7) << 8);
+    int            x_right  = mr[0x2c] | ((mr[0x2d] & 7) << 8);
+    int            y_top    = mr[0x2e] | ((mr[0x2f] & 7) << 8);
+    int            y_bottom = mr[0x30] | ((mr[0x31] & 7) << 8);
+    int            width_qw = (mr[0x20] & 0x40) ? mr[0x34] : mr[0x28];
+    const int      vss      = svga->vsyncstart - 1;
+    const int      vlen     = ((svga->crtc[0x11] & 0xf) - vss) & 0xf;
+    const int      vse      = vss + (vlen ? vlen : 16);
+    const int      skew_x   = (svga->htotal - svga->hblankstart - 1) * svga->char_width - 9;
+    const int      skew_y   = svga->vtotal - vse - 2;
+
+    x_left -= skew_x;
+    x_right -= skew_x;
+    y_top -= skew_y;
+    y_bottom -= skew_y;
+
+    dev->ovl.video    = (mr[0x3c] & 0x01) && (x_right >= x_left) && (y_bottom >= y_top) && (y_bottom >= 0);
+    dev->ovl.h_step   = (mr[0x1e] & 0x04) ? (mr[0x32] & 0xfc) : 0x100;
+    dev->ovl.v_step   = (mr[0x1e] & 0x08) ? (mr[0x33] & 0xfc) : 0x100;
+    if (!dev->ovl.h_step)
+        dev->ovl.h_step = 0x100;
+    if (!dev->ovl.v_step)
+        dev->ovl.v_step = 0x100;
+    dev->ovl.x_start   = x_left;
+    dev->ovl.x_end     = x_right;
+    dev->ovl.y_top     = y_top;
+    dev->ovl.y_bottom  = y_bottom;
+    dev->ovl.src_width = ((width_qw + 1) << 3) / 2;
+
+    svga->overlay.pitch = (mr[0x28] + 1) << 3;
+    svga->overlay.addr  = i740_ovl_ptr(dev);
+    svga->overlay.yoff  = 0;
+    if (dev->ovl.video) {
+        const int first = (y_top < 0) ? 0 : (y_top & ~1);
+
+        svga->overlay.ena       = 1;
+        svga->overlay.y         = first;
+        svga->overlay.cur_ysize = y_bottom - first + 2;
+    } else
+        svga->overlay.ena = 0;
+}
+
+static inline int
+i740_ovl_key(const i740_t *dev, uint32_t gfx_ma, int x)
+{
+    const svga_t  *svga = &dev->svga;
+    const uint8_t *mr   = dev->mr;
+    const uint8_t *vram = svga->vram;
+    const uint32_t mask = svga->vram_display_mask;
+    const uint32_t key  = (mr[0x3d] << 16) | (mr[0x3e] << 8) | mr[0x3f];
+    const uint32_t kmsk = (mr[0x40] << 16) | (mr[0x41] << 8) | mr[0x42];
+    uint32_t       val;
+    uint32_t       pix;
+
+    switch (svga->bpp) {
+        case 15:
+            gfx_ma += x << 1;
+            pix = vram[gfx_ma & mask] | (vram[(gfx_ma + 1) & mask] << 8);
+            val = ((pix & 0x7c00) << 9) | ((pix & 0x03e0) << 6) | ((pix & 0x001f) << 3);
+            break;
+        case 16:
+            gfx_ma += x << 1;
+            pix = vram[gfx_ma & mask] | (vram[(gfx_ma + 1) & mask] << 8);
+            val = ((pix & 0xf800) << 8) | ((pix & 0x07e0) << 5) | ((pix & 0x001f) << 3);
+            break;
+        case 24:
+            gfx_ma += x * 3;
+            val = vram[gfx_ma & mask] | (vram[(gfx_ma + 1) & mask] << 8) | (vram[(gfx_ma + 2) & mask] << 16);
+            break;
+        case 32:
+            gfx_ma += x << 2;
+            val = vram[gfx_ma & mask] | (vram[(gfx_ma + 1) & mask] << 8) | (vram[(gfx_ma + 2) & mask] << 16);
+            break;
+        default:
+            val = vram[(gfx_ma + x) & mask];
+            break;
+    }
+    return !((val ^ key) & ~kmsk & 0xffffff);
+}
+
+static inline uint32_t
+i740_ovl_yuv(int y, int u, int v)
+{
+    int r, g, b;
+
+    y = 298 * (y - 16);
+    r = (y + 409 * v + 128) >> 8;
+    g = (y - 100 * u - 208 * v + 128) >> 8;
+    b = (y + 516 * u + 128) >> 8;
+    r = (r < 0) ? 0 : ((r > 255) ? 255 : r);
+    g = (g < 0) ? 0 : ((g > 255) ? 255 : g);
+    b = (b < 0) ? 0 : ((b > 255) ? 255 : b);
+    return (r << 16) | (g << 8) | b;
+}
+
+static inline uint32_t
+i740_ovl_pixel(const i740_t *dev, uint32_t line, int sx)
+{
+    const svga_t  *svga = &dev->svga;
+    const uint8_t *mr   = dev->mr;
+    const uint8_t *vram = svga->vram;
+    uint32_t       pa;
+    int            y, u, v;
+
+    if (sx >= dev->ovl.src_width)
+        sx = dev->ovl.src_width - 1;
+    pa = (mr[0x1e] & 0x01) ? (line - (sx << 1)) : (line + (sx << 1));
+    if (mr[0x1f] & 0x08) {
+        const uint16_t pix = vram[pa & svga->vram_mask] | (vram[(pa + 1) & svga->vram_mask] << 8);
+
+        return (mr[0x1f] & 0x01) ? video_15to32[pix & 0x7fff] : video_16to32[pix];
+    }
+    y = vram[pa & svga->vram_mask];
+    pa &= ~3;
+    u = vram[(pa + 1) & svga->vram_mask];
+    v = vram[(pa + 3) & svga->vram_mask];
+    if (mr[0x1f] & 0x01) {
+        const int t = u;
+
+        u = v;
+        v = t;
+    }
+    if (mr[0x1f] & 0x02) {
+        u = (int8_t) u;
+        v = (int8_t) v;
+    } else {
+        u -= 128;
+        v -= 128;
+    }
+    return i740_ovl_yuv(y, u, v);
+}
+
+static inline uint32_t
+i740_ovl_mix(uint32_t a, uint32_t b, uint32_t frac)
+{
+    const uint32_t rb = ((a & 0xff00ff) * (256 - frac) + (b & 0xff00ff) * frac) >> 8;
+    const uint32_t g  = ((a & 0x00ff00) * (256 - frac) + (b & 0x00ff00) * frac) >> 8;
+
+    return (rb & 0xff00ff) | (g & 0x00ff00);
+}
+
+static void
+i740_ovl_draw(svga_t *svga, int displine)
+{
+    i740_t        *dev      = (i740_t *) svga->priv;
+    const uint8_t *mr       = dev->mr;
+    uint32_t      *p        = &svga->monitor->target_buffer->line[displine][svga->x_add];
+    const uint32_t gfx_ma   = svga->memaddr_backup;
+    const int      line     = svga->displine;
+    int            x_start  = dev->ovl.x_start;
+    int            x_end    = dev->ovl.x_end;
+    const int      keyed    = mr[0x3c] & 0x02;
+    const int      h_interp = mr[0x1f] & 0x20;
+    const int      v_interp = mr[0x1f] & 0x80;
+    const uint32_t pitch    = svga->overlay_latch.pitch;
+    uint32_t       h_acc    = 0;
+    uint32_t       v_pos, v_frac, src, next, c;
+
+    if (!dev->ovl.video || (line < dev->ovl.y_top) || (line > dev->ovl.y_bottom))
+        return;
+    v_pos  = (line - dev->ovl.y_top) * dev->ovl.v_step;
+    v_frac = v_pos & 0xff;
+    if (mr[0x1e] & 0x02) {
+        src  = svga->overlay_latch.addr - (v_pos >> 8) * pitch;
+        next = src - pitch;
+    } else {
+        src  = svga->overlay_latch.addr + (v_pos >> 8) * pitch;
+        next = src + pitch;
+    }
+    if (line == dev->ovl.y_bottom)
+        next = src;
+    if (x_start < 0) {
+        h_acc   = -x_start * dev->ovl.h_step;
+        x_start = 0;
+    }
+    if (x_end >= svga->hdisp)
+        x_end = svga->hdisp - 1;
+    for (int x = x_start; x <= x_end; x++, h_acc += dev->ovl.h_step) {
+        const int sx = h_acc >> 8;
+
+        if (keyed && !i740_ovl_key(dev, gfx_ma, x))
+            continue;
+        c = i740_ovl_pixel(dev, src, sx);
+        if (h_interp && (h_acc & 0xff))
+            c = i740_ovl_mix(c, i740_ovl_pixel(dev, src, sx + 1), h_acc & 0xff);
+        if (v_interp) {
+            uint32_t n = i740_ovl_pixel(dev, next, sx);
+
+            if (h_interp && (h_acc & 0xff))
+                n = i740_ovl_mix(n, i740_ovl_pixel(dev, next, sx + 1), h_acc & 0xff);
+            c = i740_ovl_mix(c, n, (mr[0x1f] & 0x40) ? 0x80 : v_frac);
+        }
+        p[x] = c;
+    }
 }
 
 /* --------------------------------------------------------------- the LFB */
@@ -2611,6 +2858,8 @@ i740_reset(void *priv)
     memset(dev->br, 0, sizeof(dev->br));
     memset(dev->regs, 0, sizeof(dev->regs));
     memset(&dev->r3d, 0, sizeof(dev->r3d));
+    memset(&dev->ovl, 0, sizeof(dev->ovl));
+    dev->svga.overlay.ena = 0;
 
     /* The DRAM registers' defaults (datasheet 3.2); the BIOS sizes the rows.
        A card's memory: row 0 up to 4 MB, row 1 the rest. */
@@ -2721,7 +2970,7 @@ i740_init(const device_t *info)
 
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_i740_agp);
 
-    svga_init(info, &dev->svga, dev, dev->vram_size, i740_recalctimings, i740_in, i740_out, i740_hwcursor_draw, NULL);
+    svga_init(info, &dev->svga, dev, dev->vram_size, i740_recalctimings, i740_in, i740_out, i740_hwcursor_draw, i740_ovl_draw);
     dev->svga.bpp            = 8;
     dev->svga.miscout        = 1;
     dev->svga.getclock       = i740_getclock;
