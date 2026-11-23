@@ -3778,7 +3778,9 @@ n9_init(const device_t *info)
     /* Straps. ID: BASE0/BASE1 32 MB, DDEN per memory, banks, ROM size, VGA
        class, EPROM enabled, interrupt capable. */
     if (n9->type == N9_T2R4) {
-        n9->id = 0x0003 /* rev */ | (3 << 6) | (2 << 8) | (3 << 11) | (1 << 21) | (1 << 27) | (1u << 30);
+        /* HBT (bit 3) is the host bus strap: 0 AGP, 1 PCI (the
+           BIOS signs on "on AGP" with it clear). */
+        n9->id = 0x0003 /* rev */ | (n9->agp ? 0 : 0x08) | (3 << 6) | (2 << 8) | (3 << 11) | (1 << 21) | (1 << 27) | (1u << 30);
         n9->config2 = 0x00000002 | 0x00000f00 | 0x00030000 | 0x00100000;
     } else {
         n9->id = 0x0001 /* rev: REV3D.DRV balances its stack only for 0 or 1 */ | (3 << 6) | ((n9->wram ? 1 : 2) << 8) | (3 << 11) | (0 << 13) | (0 << 21) | (1 << 27) | (1u << 30);
