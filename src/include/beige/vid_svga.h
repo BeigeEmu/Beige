@@ -496,6 +496,8 @@ extern float   ibm_rgb528_getclock(int clock, void *priv);
 extern float   ibm_rgb528_getclock_pll(int clock, void *priv);
 extern void    ibm_rgb528_ramdac_set_ref_clock(void *priv, svga_t *svga, float ref_clock);
 extern void    ibm_rgb528_ramdac_set_port_sel_only(void *priv, svga_t *svga, int port_sel_only);
+/* Beige: bits per pixel of the pixel port format, 0 while the VGA port is selected. */
+extern int     ibm_rgb528_ramdac_get_port_bpp(void *priv);
 extern int     ibm_rgb528_ramdac_set_render(void *priv, svga_t *svga, int bytes_pp);
 
 extern float icd2047_getclock(int clock, void *priv);
