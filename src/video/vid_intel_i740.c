@@ -86,6 +86,8 @@
 #define XR_DRAM_BNDRY_0   0x55
 #define XR_DRAM_BNDRY_1   0x56
 #define XR_DPMS           0x61
+#define XR_GPIO_DIR       0x62 /* GPIO pin direction: 1 drives the pin */
+#define XR_GPIO_DATA      0x63 /* GPIO data: written, the level driven; read, the pins */
 #define XR_PIXPIPE_0      0x80
 #define XR_PIXPIPE_1      0x81
 #define XR_PIXPIPE_2      0x82
@@ -170,6 +172,8 @@ typedef struct i740_t {
     uint16_t iir;
     uint16_t imr;
     uint16_t isr;
+    uint32_t hws_addr; /* 3028h: the status page (physical) */
+    uint16_t hwstam;   /* 302Ch: status bits kept off the page */
 
     uint32_t fwater_blc;
     uint8_t  compars;
@@ -226,12 +230,23 @@ i740_update_irq(i740_t *dev)
         pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
 }
 
+/* The status page (3028h, a physical page; GFXDRV.DRV puts it in system
+   memory and unmasks the flip bit in 302Ch, as the 810's HWS_PGA/HWSTAM):
+   DWord 0 the interrupt status, as on the 810. */
+static void
+i740_hws_status(i740_t *dev, uint16_t bit)
+{
+    if (dev->hws_addr && (~dev->hwstam & bit))
+        mem_writel_phys(dev->hws_addr & ~0xfffu, dev->isr);
+}
+
 static void
 i740_irq_event(i740_t *dev, uint16_t bit)
 {
     dev->isr |= bit;
     if (!(dev->imr & bit))
         dev->iir |= bit;
+    i740_hws_status(dev, bit);
     i740_update_irq(dev);
 }
 
@@ -326,6 +341,38 @@ i740_update_cursor(i740_t *dev)
         svga->hwcursor.addr = base + svga->hwcursor.yoff * pitch;
 }
 
+/* DDC (the BIOS's VBE 4F15h, VB239 C000:2A8D): GPIO2 is DDCDATA, GPIO3
+   DDCCLK. XR62 bit n drives pin n (with XR63 bit n, which the BIOS leaves
+   0: the open-drain low), clear lets it float high; XR63 reads the pins.
+   GPIO0/1 (Intel's I2C bus for a TV encoder or video decoder, driven low
+   by XR1C bits 3/6) have nothing on them here and read high. */
+static void
+i740_ddc_update(i740_t *dev)
+{
+    const uint8_t dir  = dev->xr[XR_GPIO_DIR];
+    const uint8_t data = dev->xr[XR_GPIO_DATA];
+    const int     sda  = !((dir & 0x04) && !(data & 0x04));
+    const int     scl  = !((dir & 0x08) && !(data & 0x08));
+
+    i2c_gpio_set(dev->i2c, scl, sda);
+}
+
+static uint8_t
+i740_gpio_read(i740_t *dev)
+{
+    uint8_t ret = dev->xr[XR_GPIO_DATA] & ~0x0f;
+
+    if (!(dev->xr[0x1c] & 0x08))
+        ret |= 0x01;
+    if (!(dev->xr[0x1c] & 0x40))
+        ret |= 0x02;
+    if (i2c_gpio_get_sda(dev->i2c))
+        ret |= 0x04;
+    if (i2c_gpio_get_scl(dev->i2c))
+        ret |= 0x08;
+    return ret;
+}
+
 static void
 i740_xr_write(i740_t *dev, uint8_t idx, uint8_t val)
 {
@@ -378,6 +425,10 @@ i740_xr_write(i740_t *dev, uint8_t idx, uint8_t val)
                 svga_recalctimings(svga);
             }
             break;
+        case XR_GPIO_DIR:
+        case XR_GPIO_DATA:
+            i740_ddc_update(dev);
+            break;
         case XR_PIXPIPE_0:
             svga_set_ramdac_type(svga, (val & 0x80) ? RAMDAC_8BIT : RAMDAC_6BIT);
             i740_update_cursor(dev);
@@ -419,6 +470,8 @@ i740_xr_read(i740_t *dev, uint8_t idx)
             return dev->pci_regs[0x17];
         case XR_BITBLT_CNTL:
             return (dev->xr[idx] & ~0x01) | (dev->blt_busy ? 0x01 : 0x00);
+        case XR_GPIO_DATA:
+            return i740_gpio_read(dev);
         default:
             return dev->xr[idx];
     }
@@ -592,6 +645,20 @@ i740_in(uint16_t addr, void *priv)
             ret = dev->mr_idx;
             break;
         case 0x3d3:
+            /* MR1C/MR1D: the scan line and vertical blank, as gfxdd32.dll's
+               GetScanLine (B00B2870h) and GetVerticalBlankStatus read them:
+               MR1C bit 0 in vertical blank, bits 7:1 the line's bits 6:0,
+               MR1D bits 2:0 its bits 9:7. */
+            if ((dev->mr_idx == 0x1c) || (dev->mr_idx == 0x1d)) {
+                const int line = svga->vc & 0x3ff;
+                const int vbl  = (svga->vc >= svga->dispend);
+
+                if (dev->mr_idx == 0x1c)
+                    ret = ((line & 0x7f) << 1) | (vbl ? 1 : 0);
+                else
+                    ret = (dev->mr[0x1d] & ~0x07) | ((line >> 7) & 0x07);
+                break;
+            }
             ret = dev->mr[dev->mr_idx];
             break;
         case 0x3d6:
@@ -743,6 +810,7 @@ i740_vsync(svga_t *svga)
     i740_irq_event(dev, I740_INT_VBLANK);
     i740_irq_event(dev, I740_INT_VSYNC);
     dev->isr &= ~(I740_INT_VBLANK | I740_INT_VSYNC | I740_INT_FLIP);
+    i740_hws_status(dev, I740_INT_VBLANK | I740_INT_VSYNC | I740_INT_FLIP);
 }
 
 /* The hardware cursor (XRA0 bits 2:0): 32x32 two-colour AND/XOR (1), 64x64
@@ -1041,9 +1109,9 @@ i740_blt_run(i740_t *dev)
 
     dev->blt_count++;
     if (i740_trace)
-        pclog("i740: BLT #%u ctl %08X rop %02X bpp %d %dx%d dst %06X/%d src %06X/%d pat %06X br01 %08X br02 %08X br03 %08X host %u\n",
+        pclog("i740: BLT #%u ctl %08X rop %02X bpp %d %dx%d dst %06X/%d src %06X/%d pat %06X br01 %08X br02 %08X br03 %08X br09 %08X br0a %08X host %u\n",
               dev->blt_count, ctl, rop, bpp, w, h, dev->br[BR07], dpitch, dev->br[BR06], spitch, dev->br[BR05], dev->br[BR01], dev->br[BR02], br03,
-              dev->host_n);
+              dev->br[BR09], dev->br[BR0A], dev->host_n);
 
     if ((w <= 0) || (h <= 0))
         return;
@@ -1104,14 +1172,24 @@ i740_blt_run(i740_t *dev)
 
             if (uses_src || src_mono || src_host) {
                 if (src_mono) {
-                    const int      lbits = malign == 1 ? w : (((w + malign - 1) / malign) * malign);
-                    const uint32_t bit   = discard + (uint32_t) yy * lbits + x;
-                    int            on;
+                    int on;
 
-                    if (src_host)
-                        on = ((bit >> 3) < dev->host_n) ? ((dev->host[bit >> 3] >> (7 - (bit & 7))) & 1) : 0;
-                    else
-                        on = (i740_blt_readb(dev, src + (bit >> 3)) >> (7 - (bit & 7))) & 1;
+                    if (src_host || !spitch) {
+                        const int      lbits = malign == 1 ? w : (((w + malign - 1) / malign) * malign);
+                        const uint32_t bit   = discard + (uint32_t) yy * lbits + x;
+
+                        if (src_host)
+                            on = ((bit >> 3) < dev->host_n) ? ((dev->host[bit >> 3] >> (7 - (bit & 7))) & 1) : 0;
+                        else
+                            on = (i740_blt_readb(dev, src + (bit >> 3)) >> (7 - (bit & 7))) & 1;
+                    } else {
+                        /* A mono source in memory has its own pitch (BR00
+                           bits 12:0, in bytes): the driver's disabled text
+                           (DrawState's ROP B8h) is a 1 bpp DIB 8 bytes a row. */
+                        const uint32_t bit = discard + x;
+
+                        on = (i740_blt_readb(dev, sline + (bit >> 3)) >> (7 - (bit & 7))) & 1;
+                    }
                     if (!on && (ctl & BLT_SRC_TRANSP))
                         continue;
                     s = on ? mfg : mbg;
@@ -1258,7 +1336,14 @@ i740_cmd_len(uint32_t h)
             }
         case 2: /* 3D with data (the driver's 40000001h carries two DWords) */
             return (h & 0xffff) + 2;
-        case 1: /* 3D state, one DWord (2xxxyyyyh: state xx, value yyyy) */
+        case 1:
+            /* 3D state 2SSxVVVVh: states below 80h are one DWord (the value
+               in bits 15:0); from 80h on (bit 23) the low bits are the count
+               of DWords that follow less one (gfxdd32.dll: 20840000h fog
+               colour + 1, 20810001h + 2, 2080xxxxh the texture map). */
+            if (h & 0x00800000)
+                return (h & 0xffff) + 2;
+            return 1;
         default:
             return 1;
     }
@@ -1289,12 +1374,16 @@ i740_batch(i740_t *dev, uint32_t addr, uint32_t qwords, int depth)
             addr += len << 2;
             continue;
         }
-        if (len > 64)
-            len = 64;
-        for (int i = 1; i < len; i++)
-            c[i] = i740_dma_readl(dev, addr + (i << 2));
-        addr += len << 2;
-        i740_cmd_exec(dev, c, len, depth + 1);
+        {
+            /* Longer instructions (a palette load: 258 DWords) keep their
+               first 64 DWords; the parser moves on past all of them. */
+            const int n = (len > 64) ? 64 : len;
+
+            for (int i = 1; i < n; i++)
+                c[i] = i740_dma_readl(dev, addr + (i << 2));
+            addr += len << 2;
+            i740_cmd_exec(dev, c, n, depth + 1);
+        }
     }
 }
 
@@ -1407,12 +1496,13 @@ i740_fifo_write(i740_t *dev, int f, uint32_t val)
             dev->fifo_stream[f] = dev->fifo_len[f] - 1;
             return;
         }
-        if (dev->fifo_len[f] > 64)
-            dev->fifo_len[f] = 64;
     }
-    dev->fifo[f][dev->fifo_n[f]++] = val;
+    /* Instructions longer than the buffer keep their first 64 DWords. */
+    if (dev->fifo_n[f] < 64)
+        dev->fifo[f][dev->fifo_n[f]] = val;
+    dev->fifo_n[f]++;
     if (dev->fifo_n[f] >= dev->fifo_len[f]) {
-        const int n = dev->fifo_n[f];
+        const int n = (dev->fifo_n[f] > 64) ? 64 : dev->fifo_n[f];
 
         dev->fifo_n[f] = 0;
         i740_cmd_exec(dev, dev->fifo[f], n, 0);
@@ -1441,6 +1531,10 @@ i740_mmio_readl_int(i740_t *dev, uint32_t addr)
     switch (addr) {
         case 0x3030:
             return dev->ier | (dev->iir << 16);
+        case 0x3028:
+            return dev->hws_addr;
+        case 0x302c:
+            return dev->hwstam | (dev->regs[0x302c >> 2] & 0xffff0000);
         case 0x3034:
             return dev->imr | (dev->isr << 16);
         case 0x3038:
@@ -1511,6 +1605,14 @@ i740_mmio_writel_int(i740_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
         case 0x3038:
             if (mask & 0xff)
                 dev->compars = val & 0xff;
+            return;
+        case 0x3028:
+            dev->hws_addr = (dev->hws_addr & ~mask) | (val & mask);
+            return;
+        case 0x302c:
+            if (mask & 0xffff)
+                dev->hwstam = val & 0xffff;
+            dev->regs[0x302c >> 2] = (dev->regs[0x302c >> 2] & ~(mask & 0xffff0000)) | (val & mask & 0xffff0000);
             return;
         case 0x6000:
             dev->fwater_blc = (dev->fwater_blc & ~mask) | (val & mask);
@@ -1766,6 +1868,9 @@ i740_reset(void *priv)
 
     dev->ier = dev->iir = dev->isr = 0;
     dev->imr = 0xffff;
+    dev->hwstam    = 0xffff;
+    dev->hws_addr  = 0;
+    i740_ddc_update(dev);
     dev->blt_busy  = 0;
     dev->host_n    = dev->host_need = dev->host_skip = 0;
     dev->fifo_n[0] = dev->fifo_n[1] = 0;
@@ -1813,8 +1918,8 @@ i740_debug_hook(const char *arg)
     pclog("i740: BR00-0A %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X busy %d host %u/%u BLTs %u 3D %u\n",
           dev->br[0], dev->br[1], dev->br[2], dev->br[3], dev->br[4], dev->br[5], dev->br[6], dev->br[7], dev->br[8],
           dev->br[9], dev->br[10], dev->blt_busy, dev->host_n, dev->host_need, dev->blt_count, dev->cmd3d_count);
-    pclog("i740: IER %04X IIR %04X IMR %04X ISR %04X COMPARS %02X FWATER %08X\n", dev->ier, dev->iir, dev->imr, dev->isr,
-          dev->compars, dev->fwater_blc);
+    pclog("i740: IER %04X IIR %04X IMR %04X ISR %04X HWS %08X HWSTAM %04X COMPARS %02X FWATER %08X\n", dev->ier, dev->iir,
+          dev->imr, dev->isr, dev->hws_addr, dev->hwstam, dev->compars, dev->fwater_blc);
     pclog("i740: htotal %d hdisp %d vtotal %d dispend %d rowoffset %d bpp %d clock %f misc %02X SR01 %02X CR00-07 %02X %02X %02X %02X %02X %02X %02X %02X CR09 %02X CR13 %02X CR14 %02X CR17 %02X\n",
           dev->svga.htotal, dev->svga.hdisp, dev->svga.vtotal, dev->svga.dispend, dev->svga.rowoffset, dev->svga.bpp,
           dev->svga.getclock((dev->svga.miscout >> 2) & 3, dev), dev->svga.miscout, dev->svga.seqregs[1], dev->svga.crtc[0],
