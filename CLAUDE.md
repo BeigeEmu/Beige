@@ -1375,7 +1375,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   lookup (`codegen_uop_mem_inline()`) keeps the FP registers it can (ST with a static TOP, permanent doubles) in
   their host registers: its slow path stores the dirty ones before its C call and loads all back after
   (`codegen_lazy_list_t::fp`, `codegen_mem_slow`; `host_reg_assign()` drops one the access's own allocation
-  reuses). `BEIGE_LAZY_FP=0` writes them back at every access, as before. x86-64 only.
+  reuses). With it the access also keeps the cycle count and a static-TOP block's tags in their callee-saved host
+  registers (`codegen_lazy_list_t::ik`: stored before the call when dirty, the cycle count loaded back after, as the
+  call charges its own cycles); no measurable gain, kept for the fewer instructions. The fault floppy
+  `F:\Claude\Beige\Test-Programs\x87-pf` checks all this against the interpreter. `BEIGE_LAZY_FP=0` writes them back
+  at every access, as before. x86-64 only.
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
