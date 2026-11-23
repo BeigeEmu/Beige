@@ -1731,6 +1731,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
       textures through VRAM (nv10pal2: 160 paletted textures, 40 MB, all through the adjust-0 VRAM object, every
       quad right) -- so the chip's handling there cannot be seen; Beige adds it, as for textures. debug_cmd-free
       check: `NV10_DMA_DEBUG=1` logs each distinct (use, DMA object) once with its words and adjust.
+    Three oddities of the capture kit checked, all the driver's (2026-11-22, `Reports\GeForce 256 (NV10) minor
+    oddities 2026-11-22.md`): (1) OpenGL 24-bit depth "cleared to 1.0" reads back 0xFFFFF7: 21.83's ICD clears
+    depth with a 2D rectangle (62h surface Y32 on the zeta buffer, 4Ah fill FFFFFF00h, stored as sent) and
+    otherwise partitions the depth range per frame (eight slices of 2097150, 394h/398h/6F0h move each frame,
+    GL_LESS), so its glReadPixels maps raw Z through the current slice (out = 2048 x (raw - near - 9), the
+    background clamped to FFFFF700h); same output on a card storing the same raw values. (2) `GeForce 256/PCI`
+    on the AX59Pro is the driver's VIA policy: NVDD32 turns `Super7Compat` on for host bridges 1106:0597/0598
+    (push buffer in system memory) and the RM makes no AGP DMA object there even with it off; the same disk on
+    an AX6BC (440BX) reads `GeForce 256/AGP` with the same picture. (3) nv10tex's 100x60 A8R8G8B8 NPOT texture
+    fails CreateTexture because 21.83 hard-codes the Celsius TextureCaps 34C8Fh (POW2, no NONPOW2CONDITIONAL;
+    NVDD32's per-architecture caps), so Direct3D 9 refuses every non-power-of-two texture on a GeForce 256.
     Overlay (`nv4_pvideo.c`, 2026-11-21): the NV10's own PVIDEO at 008000h-008FFFh (`pvideo_nv10[]`, routed in
     `nv4_reg_read32/write32` for the NV10 only; the TNT's at 680000h unchanged), as
     21.83, XFree86 `nv` and nouveau program it: two buffers, each BASE (900h) + OFFSET (920h), FORMAT (958h: pitch
