@@ -1478,7 +1478,8 @@ svga_do_render(svga_t *svga)
     if (!svga->override && ((svga->crtc[0x17] & 0x80) || svga->native_crtc)) {
         uint32_t memaddr = svga->memaddr;
 
-        svga->render_line_offset = svga->start_retrace_latch - svga->crtc[0x4];
+        /* Beige: the VGA's retrace start shifts nothing the card's own CRTC shows. */
+        svga->render_line_offset = svga->native_crtc ? 0 : (svga->start_retrace_latch - svga->crtc[0x4]);
         svga->render(svga);
         if (svga->dac_render_post)
             svga->dac_render_post(svga, memaddr);
