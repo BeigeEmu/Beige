@@ -113,6 +113,15 @@ nv4_dma_page_left(nv4_t *nv4, uint32_t inst, uint32_t offset)
     return dma_fixture ? 4096 - ((offset + 7) & 4095) : 4096;
 }
 
+/* NV10_DMA_DEBUG's note (nv4_dma.c): nothing to log here */
+void
+nv4_dma_note(nv4_t *card, const char *use, uint32_t inst)
+{
+    (void) card;
+    (void) use;
+    (void) inst;
+}
+
 void
 nv4_pgraph_2d_flush_run(nv4_t *nv4)
 {

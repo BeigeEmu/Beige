@@ -305,3 +305,12 @@ nv4_dma_page_left(nv4_t *card, uint32_t inst, uint32_t offset)
 {
     return 4096 - ((offset + 3) & 4095);
 }
+
+/* NV10_DMA_DEBUG's note (nv4_dma.c): nothing to log here */
+void
+nv4_dma_note(nv4_t *card, const char *use, uint32_t inst)
+{
+    (void) card;
+    (void) use;
+    (void) inst;
+}

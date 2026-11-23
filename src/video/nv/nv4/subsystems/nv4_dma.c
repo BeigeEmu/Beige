@@ -156,25 +156,33 @@ void
 nv4_dma_note(nv4_t *nv4, const char *use, uint32_t inst)
 {
     static int         on = -1;
-    static const char *seen_use[64];
-    static uint32_t    seen_inst[64];
+    static const char *seen_use[256];
+    static uint32_t    seen_inst[256];
+    static uint32_t    seen_w0[256];
+    static uint32_t    seen_w2[256];
     static int         nseen;
+    uint32_t           w0, w2;
 
     if (on < 0)
         on = getenv("NV10_DMA_DEBUG") ? 1 : 0;
     if (!on || !inst)
         return;
+    /* the same instance holds other objects over time (an object freed and
+       another made there): a change of its words is logged again */
+    w0 = nv4_ramin_read32(nv4, inst << 4);
+    w2 = nv4_ramin_read32(nv4, (inst << 4) + 8);
     for (int i = 0; i < nseen; i++)
-        if ((seen_use[i] == use) && (seen_inst[i] == inst))
+        if ((seen_use[i] == use) && (seen_inst[i] == inst) && (seen_w0[i] == w0) && (seen_w2[i] == w2))
             return;
-    if (nseen < 64) {
+    if (nseen < 256) {
         seen_use[nseen]  = use;
         seen_inst[nseen] = inst;
+        seen_w0[nseen]   = w0;
+        seen_w2[nseen]   = w2;
         nseen++;
     }
-    pclog("nv4 dma: %s through %04x: %08x %08x %08x (adjust %03x)\n", use, inst, nv4_ramin_read32(nv4, inst << 4),
-          nv4_ramin_read32(nv4, (inst << 4) + 4), nv4_ramin_read32(nv4, (inst << 4) + 8),
-          nv4_ramin_read32(nv4, inst << 4) >> 20);
+    pclog("nv4 dma: %s through %04x: %08x %08x %08x (adjust %03x)\n", use, inst, w0, nv4_ramin_read32(nv4, (inst << 4) + 4),
+          w2, w0 >> 20);
 }
 
 int

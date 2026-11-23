@@ -542,6 +542,7 @@ nv4_dma_push(nv4_t *nv4)
         if ((p->c1_dma_get - run_off) >= run_bytes) {
             uint32_t lim = nv4_dma_limit(nv4, p->c1_dma_instance);
 
+            nv4_dma_note(nv4, "pushbuffer", p->c1_dma_instance);
             run_off   = p->c1_dma_get;
             run_bytes = nv4_dma_page_left(nv4, p->c1_dma_instance, run_off) & ~3u;
             if (!run_bytes)
