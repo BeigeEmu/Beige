@@ -1865,13 +1865,29 @@ n9_tex_sample(n9_t *n9, n9_tex_t *t, int lod, float u, float v, int nearest, int
         uint32_t t11;
 
         /* 3D keying acts on the nearest texel, before filtering. */
-        n9_texel(n9, t, lod, x0 + (ffu >= 128), y0 + (ffv >= 128), &k);
-        if (k && keyed)
-            *keyed = 1;
-        t00 = n9_texel(n9, t, lod, x0, y0, NULL);
-        t10 = n9_texel(n9, t, lod, x0 + 1, y0, NULL);
-        t01 = n9_texel(n9, t, lod, x0, y0 + 1, NULL);
-        t11 = n9_texel(n9, t, lod, x0 + 1, y0 + 1, NULL);
+        if (t->key_on && keyed) {
+            n9_texel(n9, t, lod, x0 + (ffu >= 128), y0 + (ffv >= 128), &k);
+            if (k)
+                *keyed = 1;
+        }
+        if ((t->bits == 16) && !t->pal && (t->fmt <= 4) && (x0 >= 0) && (y0 >= 0) &&
+            ((x0 + 1) < (1 << ((t->lw2 > lod) ? (t->lw2 - lod) : 0))) &&
+            ((y0 + 1) < (1 << ((t->lh2 > lod) ? (t->lh2 - lod) : 0)))) {
+            /* The 2x2 block inside the map, 16-bit texels: what n9_texel()
+               would read (no wrap, clamp or mirror applies there). */
+            uint32_t a0 = t->org[lod] + (uint32_t) y0 * t->pitch[lod] + (uint32_t) x0 * 2;
+            uint32_t a1 = a0 + t->pitch[lod];
+
+            t00 = n9_expand(t->fmt, n9_px_read(n9, a0, 2));
+            t10 = n9_expand(t->fmt, n9_px_read(n9, a0 + 2, 2));
+            t01 = n9_expand(t->fmt, n9_px_read(n9, a1, 2));
+            t11 = n9_expand(t->fmt, n9_px_read(n9, a1 + 2, 2));
+        } else {
+            t00 = n9_texel(n9, t, lod, x0, y0, NULL);
+            t10 = n9_texel(n9, t, lod, x0 + 1, y0, NULL);
+            t01 = n9_texel(n9, t, lod, x0, y0 + 1, NULL);
+            t11 = n9_texel(n9, t, lod, x0 + 1, y0 + 1, NULL);
+        }
         return n9_lerp_argb(n9_lerp_argb(t00, t10, ffu), n9_lerp_argb(t01, t11, ffu), ffv);
     }
 }
@@ -2252,6 +2268,9 @@ n9_trian3d(n9_t *n9)
     float      ctr;
     n9_plane_t pz, pc[4], ps[4], pu, pv, pw;
     float      tw, th;
+    float      edx[3], edy[3], erow[3] = { 0.0f, 0.0f, 0.0f };
+    int        etl[3];
+    int        need_col, need_spec;
 
     n9_3d_init(n9, &s);
     n9_3d_vtx(n9, 1, &v[0]);
@@ -2343,6 +2362,21 @@ n9_trian3d(n9_t *n9)
     if (maxx > 4095) maxx = 4095;
     if (maxy > 4095) maxy = 4095;
 
+    /* Per edge: its deltas and whether a pixel exactly on it is inside
+       (top-left rule: a top edge, horizontal with the interior below, or a
+       left edge). */
+    for (int e = 0; e < 3; e++) {
+        const n9_vtx_t *a = &v[e], *b = &v[(e + 1) % 3];
+        float           dy = (area > 0.0f) ? (b->y - a->y) : (a->y - b->y);
+        float           dx = (area > 0.0f) ? (b->x - a->x) : (a->x - b->x);
+
+        edx[e] = b->x - a->x;
+        edy[e] = b->y - a->y;
+        etl[e] = (dy == 0.0f && dx < 0.0f) || (dy > 0.0f);
+    }
+    need_col  = !s.solid;
+    need_spec = (s.c3d & 0x2000000) || ((s.c3d & 0x8000000) && !(s.tc & 0x08));
+
     for (int y = miny; y <= maxy; y++) {
         float py = (float) y + ctr;
         int   xl = minx;
@@ -2377,9 +2411,13 @@ n9_trian3d(n9_t *n9)
                 xr = maxx;
         }
 
+        for (int e = 0; e < 3; e++)
+            erow[e] = edx[e] * (py - v[e].y);
+
         for (int x = xl; x <= xr; x++) {
             float px = (float) x + ctr;
-            float col[4], spec[4];
+            float col[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
+            float spec[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
             int   inside;
 
             if (s.c3d & 0x10000000) {
@@ -2390,36 +2428,34 @@ n9_trian3d(n9_t *n9)
                 /* Edge functions with the top-left rule. */
                 inside = 1;
                 for (int e = 0; e < 3; e++) {
-                    const n9_vtx_t *a = &v[e], *b = &v[(e + 1) % 3];
-                    float           ef = (b->x - a->x) * (py - a->y) - (b->y - a->y) * (px - a->x);
+                    float ef = erow[e] - edy[e] * (px - v[e].x);
 
                     if (area < 0.0f)
                         ef = -ef;
-                    if (ef < 0.0f) {
+                    if ((ef < 0.0f) || ((ef == 0.0f) && !etl[e])) {
                         inside = 0;
                         break;
-                    }
-                    if (ef == 0.0f) {
-                        float dy = (area > 0.0f) ? (b->y - a->y) : (a->y - b->y);
-                        float dx = (area > 0.0f) ? (b->x - a->x) : (a->x - b->x);
-                        /* Top edge (horizontal, interior below) or left edge. */
-                        if (!((dy == 0.0f && dx < 0.0f) || (dy > 0.0f))) {
-                            inside = 0;
-                            break;
-                        }
                     }
                 }
             }
             if (!inside)
                 continue;
 
-            for (int i = 0; i < 4; i++) {
-                col[i]  = n9_pl(&pc[i], px, py);
-                spec[i] = n9_pl(&ps[i], px, py);
-                if (col[i] < 0.0f) col[i] = 0.0f;
-                if (col[i] > 255.0f) col[i] = 255.0f;
-                if (spec[i] < 0.0f) spec[i] = 0.0f;
-                if (spec[i] > 255.0f) spec[i] = 255.0f;
+            /* Only what the pixel uses: no colour planes under SOLID, no
+               specular/fog planes when neither is on. */
+            if (need_col) {
+                for (int i = 0; i < 4; i++) {
+                    col[i] = n9_pl(&pc[i], px, py);
+                    if (col[i] < 0.0f) col[i] = 0.0f;
+                    if (col[i] > 255.0f) col[i] = 255.0f;
+                }
+            }
+            if (need_spec) {
+                for (int i = 0; i < 4; i++) {
+                    spec[i] = n9_pl(&ps[i], px, py);
+                    if (spec[i] < 0.0f) spec[i] = 0.0f;
+                    if (spec[i] > 255.0f) spec[i] = 255.0f;
+                }
             }
 
             if (s.tex.on) {
