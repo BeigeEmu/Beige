@@ -1603,12 +1603,21 @@ n9_3d_tex_setup(n9_t *n9, n9_tex_t *t)
             t->lods = maxlod;
     }
     for (int i = 0; i < t->lods; i++) {
-        uint32_t p = n9_dreg(n9, DE_TPTCH) >> i;
+        uint32_t p = n9_dreg(n9, DE_TPTCH) & 0xffff;
+        int      w = t->lw2 - i;
 
+        /* The Series 3's Win9x driver leaves TPTCH at 0: its rows are then
+           taken as packed, each level's width at 128-bit alignment. */
+        if (!p)
+            p = ((((w < 0) ? 1 : (1 << w)) * t->bits) >> 3);
+        else
+            p >>= i;
+        p = (p + 15) & ~15;
         t->org[i]   = n9_dreg(n9, ((n9->type == N9_T2R4) ? DE_LOD0_T2R4 : DE_LOD0_T2R) + i * 4) & 0x1fffff0;
         t->pitch[i] = (p < 16) ? 16 : p;
     }
-    t->pitch[0] = n9_dreg(n9, DE_TPTCH) & 0xffff;
+    if (n9_dreg(n9, DE_TPTCH) & 0xffff)
+        t->pitch[0] = n9_dreg(n9, DE_TPTCH) & 0xffff;
     t->border     = n9_dreg(n9, DE_TBORD);
     t->key_on     = !!(c3d & 0x8000);
     t->key_out    = !!(c3d & 0x4000);
@@ -2823,8 +2832,11 @@ n9_dma_reg_read(n9_t *n9, uint32_t off)
 {
     uint32_t v = n9->dma_regs[(off - 0xd0) >> 2];
 
-    if (off == 0xd8)
-        v = (v & ~0x30000000u) | 0x20000000; /* idle, pipeline free */
+    /* Series 4 DMA_CMD: idle, pipeline free. (The Series 3's DMA block,
+       DMA_SRC/DST/CNT/CMD/TRG, is not documented: it reads back as written,
+       and its Win9x driver, seeing D8h read 0, does not use it.) */
+    if ((off == 0xd8) && (n9->type == N9_T2R4))
+        v = (v & ~0x30000000u) | 0x20000000;
     return v;
 }
 
