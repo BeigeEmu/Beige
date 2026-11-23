@@ -2018,7 +2018,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 - IGS CyberPro 2000 (2026-11-22, `src/video/vid_igs_cyberpro.c`, `cyberpro2000_pci`, PCI 10EA:2000, 1/2/4 MB,
   default 2): ExpertColor BIOS 2.01 (`roms/video/igs/cyberpro2000_expertcolor_v201.vbi`). No CyberPro 2000
   datasheet exists; the registers come from the CyberPro2010 programmer's guide (the 2010 has a 2000 mode),
-  Linux cyber2000fb and the NetWinder XFree86/svgalib drivers (`F:\Claude\Beige\Info\IGS`), and what the
+  Linux cyber2000fb and the NetWinder XFree86/svgalib drivers (`F:\Claude\Beige\Info\Specs\Video\IGS`), and what the
   BIOS and drivers were seen to need. Extended registers are 3CE/3CF index 10h and up; 40h-4Fh are banked by
   FAh; B0h-B2h with BFh bit 0 are the "XB" page, B0h there the DDC port (bits 0/4 pull SCL/SDA low, 2/6 read
   them; the shared DDC monitor). Chip ID 91h-93h = A1/07/00 (2010: 08). The 16 MB BAR0 holds the frame buffer
@@ -2050,7 +2050,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   need 4 MB); Windows 95 OSR2 with IGA2K.DRV 2.06 at 640x480 and 1024x768x16, accelerated, DDC monitor; NT4 with
   IGSMINI 4.0.100 at 640x480x8 and 800x600x16 (test bitmap, menus, hardware cursor); Linux 6.1 cyber2000fb
   (Slax 32-bit, rig `igs-cp2k-linux`: modprobe it, twice if the first prints nothing) at 640x480 in 8/16/24/32 bpp
-  and 800x600x16 set through FBIOPUT_VSCREENINFO (fbcon pans and fills; 6.x fbcon no longer copies).
+  and 800x600x16 set through FBIOPUT_VSCREENINFO (fbcon pans and fills; 6.x fbcon no longer copies), and X
+  (Xorg fbdev on /dev/fb0: Slax's 01-xautodetected.conf moved aside, a Device/Screen section for fbdev) drawing
+  Slax's desktop and launcher; Windows 95 also at 1024x768x8 and 800x600x24 (BitsPerPixel/Resolution set in
+  HKLM\Config 1\Display\Settings, its palette box never takes the keyboard); NT 3.51 (rig `igs-cp2k-nt351`,
+  the VMware image converted to VHD on a BusLogic BT-958D with its BIOS on, driver floppy `Driver ISOs\IGS
+  CyberPro 2000 NT 3.51 driver.img`; the image's layout is UK) with IGA168X.SYS at 800x600x8 -- an unaccelerated
+  ET4000-sample miniport on Microsoft's VGA/VGA256/VGA64K DLLs; it reads 92h, any value is accepted. Windows 3.1
+  (WfW 3.11, rig `igs-cp2k-w31`, IGA168X.DRV installed with DOS Setup's Other display from C:\IGS31\DISK1\WIN31;
+  EMM386 must exclude B000-BFFF, IGAVDD.386 refuses to start otherwise) runs with colour icons right but no text,
+  a black square for the pointer and stray pixels on the top line: its text-out commands (pattern 1/5) come with
+  no data at all through any window the model sees -- open. There is no OS/2 driver for the CyberPro 2000
+  (13xos2.zip is IGS's 1994 IGA168x one).
   Report: `F:\Claude\Beige\Reports\CyberPro 2000 emulation 2026-11-22.md`.
 
 ## Layout and the staged rig
