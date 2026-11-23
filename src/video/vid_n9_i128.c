@@ -720,12 +720,38 @@ n9_mw_addr(n9_mw_t *mw, uint32_t addr)
     return ((pge << 20) + (org & ~(size - 1) & 0x1fff000) + (addr & (size - 1))) & n9->vram_mask;
 }
 
+static const uint8_t n9_rev8[256] = {
+#define R2(n) n, n + 2 * 64, n + 1 * 64, n + 3 * 64
+#define R4(n) R2(n), R2(n + 2 * 16), R2(n + 1 * 16), R2(n + 3 * 16)
+#define R6(n) R4(n), R4(n + 2 * 4), R4(n + 1 * 4), R4(n + 3 * 4)
+    R6(0), R6(2), R6(1), R6(3)
+#undef R2
+#undef R4
+#undef R6
+};
+
+/* MWx_CTRL bits 18:16, the host data format: bit 16 reverses the bits of each
+   byte, 17 swaps the bytes of each word, 18 the words of each dword. Number
+   Nine's driver loads its glyphs with the bit swap. */
+static inline uint32_t
+n9_mw_hdf(n9_mw_t *mw)
+{
+    return (mw->n9->wregs[(mw->idx ? 0x28 : 0x00) >> 2] >> 16) & 7;
+}
+
 static uint8_t
 n9_mw_readb(uint32_t addr, void *priv)
 {
-    n9_mw_t *mw = (n9_mw_t *) priv;
+    n9_mw_t *mw  = (n9_mw_t *) priv;
+    uint32_t hdf = n9_mw_hdf(mw);
+    uint8_t  v;
 
-    return mw->n9->svga.vram[n9_mw_addr(mw, addr)];
+    if (hdf & 2)
+        addr ^= 1;
+    if (hdf & 4)
+        addr ^= 2;
+    v = mw->n9->svga.vram[n9_mw_addr(mw, addr)];
+    return (hdf & 1) ? n9_rev8[v] : v;
 }
 
 static uint16_t
@@ -734,7 +760,7 @@ n9_mw_readw(uint32_t addr, void *priv)
     n9_mw_t *mw = (n9_mw_t *) priv;
     uint32_t a  = n9_mw_addr(mw, addr);
 
-    if ((a & 1) == 0)
+    if (((a & 1) == 0) && !n9_mw_hdf(mw))
         return *(uint16_t *) &mw->n9->svga.vram[a];
     return n9_mw_readb(addr, priv) | (n9_mw_readb(addr + 1, priv) << 8);
 }
@@ -745,7 +771,7 @@ n9_mw_readl(uint32_t addr, void *priv)
     n9_mw_t *mw = (n9_mw_t *) priv;
     uint32_t a  = n9_mw_addr(mw, addr);
 
-    if ((a & 3) == 0)
+    if (((a & 3) == 0) && !n9_mw_hdf(mw))
         return *(uint32_t *) &mw->n9->svga.vram[a];
     return n9_mw_readw(addr, priv) | (n9_mw_readw(addr + 2, priv) << 16);
 }
@@ -755,9 +781,19 @@ n9_mw_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     n9_mw_t *mw   = (n9_mw_t *) priv;
     n9_t    *n9   = mw->n9;
-    uint32_t a    = n9_mw_addr(mw, addr);
+    uint32_t hdf  = n9_mw_hdf(mw);
+    uint32_t a;
     uint32_t mask = n9->wregs[((mw->idx ? 0x28 : 0x00) + 0x24) >> 2];
-    uint8_t  m    = mask >> ((a & 3) << 3);
+    uint8_t  m;
+
+    if (hdf & 2)
+        addr ^= 1;
+    if (hdf & 4)
+        addr ^= 2;
+    if (hdf & 1)
+        val = n9_rev8[val];
+    a = n9_mw_addr(mw, addr);
+    m = mask >> ((a & 3) << 3);
 
     n9->svga.vram[a] = (n9->svga.vram[a] & ~m) | (val & m);
     n9_vram_dirty(n9, a);
@@ -778,7 +814,7 @@ n9_mw_writel(uint32_t addr, uint32_t val, void *priv)
     uint32_t a  = n9_mw_addr(mw, addr);
     uint32_t mask = n9->wregs[((mw->idx ? 0x28 : 0x00) + 0x24) >> 2];
 
-    if (((a & 3) == 0) && (mask == 0xffffffff)) {
+    if (((a & 3) == 0) && (mask == 0xffffffff) && !n9_mw_hdf(mw)) {
         *(uint32_t *) &n9->svga.vram[a] = val;
         n9_vram_dirty(n9, a);
         return;
@@ -956,7 +992,7 @@ n9_bitblt(n9_t *n9)
                 src = fore;
             else if (style & 0x0c) {
                 /* Packed stipple from the frame buffer: one bit per pixel,
-                   most significant first, from SORG + XY0 (y rows at the
+                   least significant first, from SORG + XY0 (y rows at the
                    source pitch, x in bits); its rows follow one another,
                    each padded to a byte (style bits 3:2 = 3) or a dword (2).
                    An 8x8 or 32x32 area pattern (1 or 4 bytes a row) is
@@ -972,7 +1008,7 @@ n9_bitblt(n9_t *n9)
                 uint32_t bitn  = (size ? 0 : (sx & 7)) + col;
                 uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
                              (size ? 0 : (sx >> 3)) + row * rowb + (bitn >> 3);
-                int      bit   = (n9->svga.vram[a & n9->vram_mask] >> (7 - (bitn & 7))) & 1;
+                int      bit   = (n9->svga.vram[a & n9->vram_mask] >> (bitn & 7)) & 1;
 
                 if (!bit && (style & 0x02))
                     continue;
@@ -1147,8 +1183,8 @@ n9_xfer_write(n9_t *n9, uint32_t val)
 
         n9->xfer.first = 0;
         for (; (b < 32) && n9->xfer.active; b++) {
-            /* Bits go out most significant first within each byte. */
-            int bit = (val >> ((b & ~7) + (7 - (b & 7)))) & 1;
+            /* Bits go out least significant first (after CMD_HDF). */
+            int bit = (val >> b) & 1;
 
             if (bit)
                 n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, fore, bpp);
