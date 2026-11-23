@@ -182,6 +182,7 @@ typedef struct i740_t {
     uint32_t fifo[2][64];
     int      fifo_n[2];
     int      fifo_len[2];
+    uint32_t fifo_stream[2]; /* host data DWords still to come */
 
     /* The BLT engine. */
     uint32_t br[BR_N];
@@ -336,7 +337,9 @@ i740_xr_write(i740_t *dev, uint8_t idx, uint8_t val)
 
     switch (idx) {
         case 0x00 ... 0x08:
-            /* Read only (identification). */
+        case 0x0c:
+        case 0x0d:
+            /* Read only (identification, the BARs' mirrors). */
             return;
         case XR_BITBLT_CNTL:
             /* Bit 1 resets the BLT engine; bit 0 is the busy status. */
@@ -401,13 +404,19 @@ i740_xr_read(i740_t *dev, uint8_t idx)
             return 0x78;
         case 0x04:
             return dev->pci_regs[0x08]; /* revision */
-        case 0x0c:
-            /* XR0C/XR0D: the local memory window's base, bits 23:16 and
-               31:24 (Intel's display driver reads its frame buffer's
-               address from them). */
+        /* The BARs as the BIOS and drivers read them back (its INT 10h
+           5F10h returns XR06:XR05 as the frame buffer's address, 5F11h
+           XR0D:XR0C as the registers'; Intel's display driver and GFX.VXD
+           map them from there): XR05/XR06 LMADR bits 23:16/31:24, XR0C/XR0D
+           MMADR bits 23:16/31:24. */
+        case 0x05:
             return dev->pci_regs[0x12];
-        case 0x0d:
+        case 0x06:
             return dev->pci_regs[0x13];
+        case 0x0c:
+            return dev->pci_regs[0x16];
+        case 0x0d:
+            return dev->pci_regs[0x17];
         case XR_BITBLT_CNTL:
             return (dev->xr[idx] & ~0x01) | (dev->blt_busy ? 0x01 : 0x00);
         default:
@@ -590,6 +599,8 @@ i740_in(uint16_t addr, void *priv)
             break;
         case 0x3d7:
             ret = i740_xr_read(dev, dev->xr_idx);
+            if (i740_trace > 1)
+                pclog("i740: XR%02X read %02X at %04X:%08X%c", dev->xr_idx, ret, CS, cpu_state.pc, 10);
             break;
         case 0x3d4:
             ret = svga->crtcreg;
@@ -1215,7 +1226,9 @@ static int
 i740_cmd_len(uint32_t h)
 {
     switch (h >> 29) {
-        case 3: /* 2D */
+        case 3: /* 2D (6005xxxxh: host data, a 16-bit count) */
+            if (((h >> 16) & 0xff) == 0x05)
+                return (h & 0xffff) + 2;
             return (h & 0xff) + 2;
         case 4: /* parser */
             switch ((h >> 16) & 0x1fff) {
@@ -1252,6 +1265,13 @@ i740_batch(i740_t *dev, uint32_t addr, uint32_t qwords, int depth)
 
         c[0] = i740_dma_readl(dev, addr);
         len  = i740_cmd_len(c[0]);
+        if (((c[0] >> 29) == 3) && (((c[0] >> 16) & 0xff) == 0x05)) {
+            /* Host data for the BLT waiting for it, streamed. */
+            for (int i = 1; i < len; i++)
+                i740_blt_host_write(dev, i740_dma_readl(dev, addr + (i << 2)), 4);
+            addr += len << 2;
+            continue;
+        }
         if (len > 64)
             len = 64;
         for (int i = 1; i < len; i++)
@@ -1285,6 +1305,11 @@ i740_cmd_exec(i740_t *dev, const uint32_t *c, int n, int depth)
                     if (n >= 2)
                         i740_batch(dev, c[1], (h & 0xffff) + 1, depth);
                     return;
+                case 0x0007:
+                case 0x0008:
+                    /* 80070000h/80080000h: the driver's flush/wait markers;
+                       nothing is ever pending here. */
+                    return;
                 default:
                     if (i740_trace || (i740_unk_n < 200)) {
                         i740_unk_n++;
@@ -1293,20 +1318,46 @@ i740_cmd_exec(i740_t *dev, const uint32_t *c, int n, int depth)
                     return;
             }
         case 3: {
-            const int op = (h >> 22) & 0x7f;
+            /* The 2D instructions: bits 23:16 say which BLT registers
+               follow, in this order (Intel's display driver; the full load
+               is XFree86's). A load ending with BR08 starts the BLT. */
+            static const int full[11]   = { BR00, BR01, BR02, BR03, BR04, BR05, BR06, BR07, BR09, BR0A, BR08 };
+            static const int src_dst[4] = { BR03, BR06, BR07, BR08 };     /* 6002xxxxh */
+            static const int setup[5]   = { BR00, BR01, BR02, BR04, BR05 }; /* 6003xxxxh */
+            static const int copy[3]    = { BR06, BR07, BR08 };             /* 6004xxxxh */
+            const int        op         = (h >> 16) & 0xff;
+            const int       *regs;
+            int              nregs;
 
-            if (op == 0x00) {
-                /* The full BLT load: BR00-BR07, BR09, BR0A, BR08 (which
-                   starts it). */
-                static const int order[11] = { BR00, BR01, BR02, BR03, BR04, BR05, BR06, BR07, BR09, BR0A, BR08 };
-
-                for (int i = 1; (i < n) && (i <= 11); i++)
-                    dev->br[order[i - 1]] = c[i];
-                if (n >= 12)
-                    i740_blt_start(dev);
-                return;
+            switch (op) {
+                case 0x00:
+                    regs  = full;
+                    nregs = 11;
+                    break;
+                case 0x02:
+                    regs  = src_dst;
+                    nregs = 4;
+                    break;
+                case 0x03:
+                    regs  = setup;
+                    nregs = 5;
+                    break;
+                case 0x04:
+                    regs  = copy;
+                    nregs = 3;
+                    break;
+                case 0x05:
+                    for (int i = 1; i < n; i++)
+                        i740_blt_host_write(dev, c[i], 4);
+                    return;
+                default:
+                    I740_LOG_UNK("i740: 2D instruction %08X (op %02X, %d DWords) not handled\n", h, op, n);
+                    return;
             }
-            I740_LOG_UNK("i740: 2D instruction %08X (op %02X, %d DWords) not handled\n", h, op, n);
+            for (int i = 1; (i < n) && (i <= nregs); i++)
+                dev->br[regs[i - 1]] = c[i];
+            if ((regs[nregs - 1] == BR08) && (n > nregs))
+                i740_blt_start(dev);
             return;
         }
         case 1:
@@ -1327,8 +1378,18 @@ i740_cmd_exec(i740_t *dev, const uint32_t *c, int n, int depth)
 static void
 i740_fifo_write(i740_t *dev, int f, uint32_t val)
 {
+    if (dev->fifo_stream[f]) {
+        /* Host data DWords of a 6005xxxxh instruction. */
+        dev->fifo_stream[f]--;
+        i740_blt_host_write(dev, val, 4);
+        return;
+    }
     if (!dev->fifo_n[f]) {
         dev->fifo_len[f] = i740_cmd_len(val);
+        if (((val >> 29) == 3) && (((val >> 16) & 0xff) == 0x05)) {
+            dev->fifo_stream[f] = dev->fifo_len[f] - 1;
+            return;
+        }
         if (dev->fifo_len[f] > 64)
             dev->fifo_len[f] = 64;
     }
@@ -1347,6 +1408,9 @@ static uint32_t
 i740_mmio_readl_int(i740_t *dev, uint32_t addr)
 {
     uint32_t ret;
+
+    if (i740_trace > 1)
+        pclog("i740: MMIO rd %05X at %04X:%08X\n", addr, CS, cpu_state.pc);
 
     if ((addr >= 0x40000) && (addr < 0x40000 + (BR_N << 2))) {
         ret = dev->br[(addr - 0x40000) >> 2];
@@ -1384,6 +1448,8 @@ i740_mmio_readl_int(i740_t *dev, uint32_t addr)
 static void
 i740_mmio_writel_int(i740_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
 {
+    if (i740_trace > 1)
+        pclog("i740: MMIO wr %05X = %08X/%08X at %04X:%08X\n", addr, val, mask, CS, cpu_state.pc);
     if ((addr >= 0x1000) && (addr < 0x3000)) {
         if (mask == 0xffffffff)
             i740_fifo_write(dev, (addr >= 0x2000), val);
@@ -1559,9 +1625,11 @@ i740_update_mappings(i740_t *dev)
         else
             mem_mapping_disable(&dev->bios_rom.mapping);
     } else {
-        /* The ROM BAR off: the legacy C0000h decode (the shadow RAM the
-           system BIOS copies it to takes precedence once enabled). */
-        mem_mapping_set_addr(&dev->bios_rom.mapping, 0xc0000, dev->rom_size);
+        /* No legacy C0000h decode of the ROM: the system BIOS reaches it
+           through the BAR. The AX6BC's Award BIOS takes a ROM signature
+           already at C0000h for an ISA VGA and then turns off every PCI/AGP
+           display's decoding (6000:7092h). */
+        mem_mapping_disable(&dev->bios_rom.mapping);
     }
 }
 
@@ -1594,6 +1662,9 @@ i740_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *p
 
     if (func)
         return;
+
+    if (i740_trace)
+        pclog("i740: PCI %02X = %02X at %04X:%08X\n", addr, val, CS, cpu_state.pc);
 
     switch (addr) {
         case 0x04:
@@ -1685,6 +1756,8 @@ i740_reset(void *priv)
     dev->compars   = 0;
     dev->fwater_blc = 0;
 
+    /* PCICMD: decoding off until the BIOS turns it on (bus mastering is
+       hard-wired on). */
     dev->pci_regs[0x04] = 0x04;
     dev->pci_regs[0x07] = 0x02;
     dev->pci_regs[0x13] = 0x00;
@@ -1725,6 +1798,11 @@ i740_debug_hook(const char *arg)
           dev->br[9], dev->br[10], dev->blt_busy, dev->host_n, dev->host_need, dev->blt_count, dev->cmd3d_count);
     pclog("i740: IER %04X IIR %04X IMR %04X ISR %04X COMPARS %02X FWATER %08X\n", dev->ier, dev->iir, dev->imr, dev->isr,
           dev->compars, dev->fwater_blc);
+    pclog("i740: htotal %d hdisp %d vtotal %d dispend %d rowoffset %d bpp %d clock %f misc %02X SR01 %02X CR00-07 %02X %02X %02X %02X %02X %02X %02X %02X CR09 %02X CR13 %02X CR14 %02X CR17 %02X\n",
+          dev->svga.htotal, dev->svga.hdisp, dev->svga.vtotal, dev->svga.dispend, dev->svga.rowoffset, dev->svga.bpp,
+          dev->svga.getclock((dev->svga.miscout >> 2) & 3, dev), dev->svga.miscout, dev->svga.seqregs[1], dev->svga.crtc[0],
+          dev->svga.crtc[1], dev->svga.crtc[2], dev->svga.crtc[3], dev->svga.crtc[4], dev->svga.crtc[5], dev->svga.crtc[6],
+          dev->svga.crtc[7], dev->svga.crtc[9], dev->svga.crtc[0x13], dev->svga.crtc[0x14], dev->svga.crtc[0x17]);
 }
 
 static void *
@@ -1754,7 +1832,7 @@ i740_init(const device_t *info)
     dev->vram_base           = dev->svga.vram;
     dev->svga.decode_mask    = dev->vram_size - 1;
 
-    i740_trace = (getenv("I740_TRACE") != NULL);
+    i740_trace = getenv("I740_TRACE") ? atoi(getenv("I740_TRACE")) : 0;
 
     mem_mapping_add(&dev->lfb_mapping, 0, 0, i740_lfb_readb, i740_lfb_readw, i740_lfb_readl, i740_lfb_writeb,
                     i740_lfb_writew, i740_lfb_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
