@@ -43,6 +43,9 @@ static host_reg_set_t host_fp_reg_set;
 extern codegen_lazy_list_t *codegen_lazy_site;
 int codegen_lazy_fp    = 0;
 int codegen_lazy_fp_on = 1;
+/*Beige: the cycle count's host register kept by the last lazy flush, which
+  the drop after its uop leaves alone*/
+static int lazy_cycles_kept;
 #endif
 
 /*Every store to regs[] goes through here to keep slots[] in step*/
@@ -69,6 +72,18 @@ host_reg_assign(host_reg_set_t *reg_set, int c, ir_reg_t ir_reg)
                 list->fp_nr--;
                 for (int j = i; j < list->fp_nr; j++)
                     list->fp[j] = list->fp[j + 1];
+            } else
+                i++;
+        }
+    }
+    if (codegen_lazy_site && codegen_lazy_site->ik_nr && (reg_set == &host_reg_set)) {
+        codegen_lazy_list_t *list = codegen_lazy_site;
+
+        for (int i = 0; i < list->ik_nr;) {
+            if (list->ik[i].host_reg == reg_set->reg_list[c].reg) {
+                list->ik_nr--;
+                for (int j = i; j < list->ik_nr; j++)
+                    list->ik[j] = list->ik[j + 1];
             } else
                 i++;
         }
@@ -1283,6 +1298,13 @@ codegen_reg_drop_cycles(void)
 {
     host_reg_set_t *reg_set = &host_reg_set;
 
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+    /*Beige: kept by a memory access, whose slow path loads it back*/
+    if (lazy_cycles_kept) {
+        lazy_cycles_kept = 0;
+        return;
+    }
+#endif
     for (int c = 0; c < reg_set->nr_regs; c++) {
         if (!ir_reg_is_invalid(reg_set->regs[c]) && IREG_GET_REG(reg_set->regs[c].reg) == IREG_cycles && !reg_set->dirty[c])
             host_reg_assign(reg_set, c, invalid_ir_reg);
@@ -1326,6 +1348,17 @@ codegen_reg_flush(UNUSED(ir_data_t *ir), codeblock_t *block)
 }
 
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+/*Beige: host register host_reg is on the list's integer keeps*/
+static int
+lazy_kept_int(const codegen_lazy_list_t *list, int host_reg)
+{
+    for (int i = 0; i < list->ik_nr; i++) {
+        if (list->ik[i].host_reg == host_reg)
+            return 1;
+    }
+    return 0;
+}
+
 void
 codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
 {
@@ -1341,12 +1374,43 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
         return;
     }
 
+    list        = &lazy_lists[nr_lazy_lists];
+    list->ik_nr = 0;
+    /*Beige: a memory access's slow path keeps the cycle count and the tags
+      of a block with a static TOP in their host registers when the C call
+      keeps those: it stores the dirty ones before its call and loads the
+      cycle count back after (codegen_mem_slow)*/
+    reg_set = &host_reg_set;
+    if (codegen_lazy_fp) {
+        for (c = 0; c < reg_set->nr_regs; c++) {
+            int ir_reg;
+
+            if (ir_reg_is_invalid(reg_set->regs[c]) || (lazy_volatile_slots & (1 << c)) || (list->ik_nr >= 8))
+                continue;
+            ir_reg = IREG_GET_REG(reg_set->regs[c].reg);
+            if (ir_reg == IREG_cycles) {
+                list->ik[list->ik_nr].p      = ireg_p(ir_reg);
+                list->ik[list->ik_nr].size   = 4;
+                list->ik[list->ik_nr].reload = 1;
+            } else if ((ireg_data[ir_reg].native_size == REG_FPU_ST_BYTE) && (block->flags & CODEBLOCK_STATIC_TOP)) {
+                list->ik[list->ik_nr].p      = &cpu_state.tag[reg_set->regs[c].reg & 7];
+                list->ik[list->ik_nr].size   = 1;
+                list->ik[list->ik_nr].reload = 0;
+            } else
+                continue;
+            list->ik[list->ik_nr].host_reg = reg_set->reg_list[c].reg;
+            list->ik[list->ik_nr].store    = reg_set->dirty[c];
+            list->ik_nr++;
+        }
+    }
+
     /*What is not deferred goes first, as codegen_reg_flush does it, so the
       pending immediates it stores are off the list. A write-back changes
       only its own host register's dirty flag, so the dirty registers can be
       sorted before any is written back*/
-    reg_set = &host_reg_set;
     for (c = 0; c < reg_set->nr_regs; c++) {
+        if (lazy_kept_int(list, reg_set->reg_list[c].reg))
+            continue;
         if (!ir_reg_is_invalid(reg_set->regs[c]) && reg_set->dirty[c]) {
             if (!(lazy_volatile_slots & (1 << c)) && ireg_lazy_deferrable[IREG_GET_REG(reg_set->regs[c].reg)])
                 deferred |= (1 << c);
@@ -1358,11 +1422,14 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
         codegen_reg_writeback(reg_set, block, __builtin_ctz(written), 0);
     for (uint16_t dropped = lazy_volatile_slots | reg_set->slots[IREG_cycles]; dropped; dropped &= dropped - 1) {
         c = __builtin_ctz(dropped);
+        if (lazy_kept_int(list, reg_set->reg_list[c].reg)) {
+            lazy_cycles_kept = 1;
+            continue;
+        }
         host_reg_assign(reg_set, c, invalid_ir_reg);
         reg_set->dirty[c] = 0;
     }
 
-    list         = &lazy_lists[nr_lazy_lists];
     list->nr     = 0;
     list->fp_nr  = 0;
     reg_set = &host_fp_reg_set;
@@ -1410,7 +1477,7 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
         list->stores[list->nr].imm      = 0;
         list->nr++;
     }
-    if (list->nr || list->fp_nr) {
+    if (list->nr || list->fp_nr || list->ik_nr) {
         nr_lazy_lists++;
         codegen_lazy_site = list;
     }

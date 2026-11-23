@@ -1973,6 +1973,14 @@ codegen_mem_slow(codeblock_t *block, const mem_slow_t *slow)
             if (slow->lazy->fp[i].store)
                 codegen_direct_write_double(block, slow->lazy->fp[i].p, slow->lazy->fp[i].host_reg);
         }
+        for (int i = 0; i < slow->lazy->ik_nr; i++) {
+            if (!slow->lazy->ik[i].store)
+                continue;
+            if (slow->lazy->ik[i].size == 1)
+                codegen_direct_write_8(block, slow->lazy->ik[i].p, slow->lazy->ik[i].host_reg);
+            else
+                codegen_direct_write_32(block, slow->lazy->ik[i].p, slow->lazy->ik[i].host_reg);
+        }
     }
     host_x86_CALL(block, slow->rout);
     host_x86_TEST32_REG(block, REG_ESI, REG_ESI);
@@ -1982,6 +1990,10 @@ codegen_mem_slow(codeblock_t *block, const mem_slow_t *slow)
     if (slow->lazy) {
         for (int i = 0; i < slow->lazy->fp_nr; i++)
             codegen_direct_read_double(block, slow->lazy->fp[i].host_reg, slow->lazy->fp[i].p);
+        for (int i = 0; i < slow->lazy->ik_nr; i++) {
+            if (slow->lazy->ik[i].reload)
+                codegen_direct_read_32(block, slow->lazy->ik[i].host_reg, slow->lazy->ik[i].p);
+        }
     }
     if (!slow->store) {
         switch (slow->kind) {
