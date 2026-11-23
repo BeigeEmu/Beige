@@ -1731,6 +1731,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
       textures through VRAM (nv10pal2: 160 paletted textures, 40 MB, all through the adjust-0 VRAM object, every
       quad right) -- so the chip's handling there cannot be seen; Beige adds it, as for textures. debug_cmd-free
       check: `NV10_DMA_DEBUG=1` logs each distinct (use, DMA object) once with its words and adjust.
+    Long runs on the VIA MVP3 (AX59Pro) rigs run out of guest memory (2026-11-23, `Reports\GeForce 256 (NV10) long-run
+    hang 2026-11-22.md`): there 21.83 runs in PCI mode by its own chipset policy (NVDD32's Super7Compat for 1106:0597/
+    0598; the ICD says "GeForce 256/PCI") and every 3D context made in a mode other than the desktop's leaves its
+    DirectDraw driver's PCI vertex/texture buffer (handle D3D00202h, a page-table PCI object of RAM size / 8: 8 MB at
+    64 MB) mapped in the shared arena after the program exits -- 8.2 MB of commit per OpenGL program, 16.4 MB per
+    Direct3D 9 one -- although every RAMHT object and channel is freed. After a few dozen full-screen tests Windows
+    thrashes: windows stay white, programs time out and die with in-page errors. The same disk on the AX6BC (440BX,
+    "/AGP") loses nothing. Not Beige: the GPU is idle with nothing pending, and neither `NV4_GPU=0` nor the interpreter
+    changes the loss. debug_cmd `dev objs` lists RAMHT's entries per channel and every DMA object of 64 KB or
+    more (target, size, a sample of its page frames), to watch what the resman leaves behind.
     Overlay (`nv4_pvideo.c`, 2026-11-21): the NV10's own PVIDEO at 008000h-008FFFh (`pvideo_nv10[]`, routed in
     `nv4_reg_read32/write32` for the NV10 only; the TNT's at 680000h unchanged), as
     21.83, XFree86 `nv` and nouveau program it: two buffers, each BASE (900h) + OFFSET (920h), FORMAT (958h: pitch

@@ -899,6 +899,13 @@ nv4_debug_hook(const char *args)
         nv4_pfifo_ramht_dump(nv4, strtoul(args + 5, NULL, 16));
         return;
     }
+    if (args && !strncmp(args, "objs", 4)) {
+        /* objs: what RAMHT holds -- entries per channel, and every DMA
+           object over 64 KB with its target and size (for watching what
+           the resman leaves behind when programs exit) */
+        nv4_pfifo_objs_dump(nv4);
+        return;
+    }
     if (args && !strncmp(args, "vram", 4)) {
         /* vram OFFSET LENGTH FILE: VRAM bytes to a file (hex offset, length) */
         uint32_t off = 0, len = 0;
