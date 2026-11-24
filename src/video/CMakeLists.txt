@@ -215,6 +215,9 @@ add_library(vid OBJECT
 
     # NVidia core
     nv/nv_base.c
+
+    # Beige: NVidia NV1 / SGS-Thomson STG2000
+    nv/nv1/nv1_core.c
     nv/nv_rivatimer.c
 
     # NVidia RIVA 128 - Subsystems

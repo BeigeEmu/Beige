@@ -1,0 +1,1364 @@
+/*
+ * Beige: NVIDIA NV1 / SGS-Thomson STG2000 (Diamond Edge 3D).
+ *
+ * Stage 1: the PCI functions, the VGA core, the native register map in BAR0,
+ * the real-mode register window the VGA BIOS uses, and native scan-out.
+ * No PFIFO/PGRAPH engine yet: their registers are a store.
+ *
+ * Sources (Info\Specs\Video\NVIDIA\NV1 (STG2000)):
+ *  - SGS-Thomson STG2000 datasheets (PCI configuration, appendix A; VGA, D/E).
+ *  - XFree86 3.3.6's NV1 driver (nv1ref.h, nv1driver.c, nv1setup.c; MIT).
+ *  - envytools (rnndb and hwdocs, MIT): the MMIO map, PFB, PDAC, PRM, RAMIN.
+ *  - The Edge 3D BIOS 1.00 itself (its real-mode window, below).
+ *
+ * The chip is two PCI functions (datasheet A): function 0 the VGA emulation
+ * (device chip << 3 | 0 = 0008h, class 030000h, no BARs) and function 1 the NV
+ * engine (0009h, class 048000h, BAR0 a 32 MB prefetchable block). The vendor
+ * is 10DEh on NVIDIA's NV1 (VRAM boards: Edge 3D 3xxx) and 104Ah on
+ * SGS-Thomson's STG2000 (DRAM: Edge 3D 2xxx). The ROM BAR (4 MB aligned) is
+ * shared by both functions.
+ *
+ * On real hardware the VGA is emulated: PRM logs the VGA register accesses
+ * and the BIOS's timer tick (INT 1Ch) replays them into the native display
+ * (PFB/PDAC), the text being drawn by PRM's renderer into a shadow
+ * framebuffer at VRAM 40000h (envytools nv1-vram). Here the VGA is Beige's
+ * VGA core, shown while the native display is not in use (nv1_native()).
+ *
+ * The BIOS reaches the native registers in real mode through B0000h-B3FFFh
+ * (its code at C000:1448 and on): B0000h-B1FFFh is PRM's first 8 KB
+ * (6C0000h-6C1FFFh), the dword at B1E40h (PRM 6C1E40h) selects an 8 KB page
+ * of NV space, and B2000h-B3FFFh is that page. B1E04h gets "GoNV"/"NoNV"
+ * around its use (stored only). Decoded while the VGA memory map does not
+ * cover B0000h (GR06 map 1 or 3).
+ */
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <beige/beige.h>
+#include <beige/debug_cmd.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pci.h>
+#include <beige/rom.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
+
+#include "cpu.h"
+
+#define NV1_ROM_3000 "roms/video/nvidia/nv1/Diamond Edge 3D 3000 (NV1) 1.00.bin"
+#define NV1_ROM_2000 "roms/video/nvidia/nv1/Diamond Edge 3D 2000 (STG2000) 1.00.bin"
+#define NV1_ROM_SIZE 0x8000
+
+#define NV1_BAR_SIZE 0x2000000
+
+enum {
+    NV1_CHIP_NV1 = 0, /* NVIDIA, VRAM */
+    NV1_CHIP_STG2000  /* SGS-Thomson, DRAM */
+};
+
+/* Engine ranges (envytools nv1-mmio). */
+#define NV1_PMC      0x000000
+#define NV1_PFIFO    0x002000
+#define NV1_PDMA     0x100000
+#define NV1_PTIMER   0x101000
+#define NV1_PAUDIO   0x300000
+#define NV1_PGRAPH   0x400000
+#define NV1_PFB      0x600000
+#define NV1_PRAM     0x602000
+#define NV1_PDAC     0x609000
+#define NV1_PEEPROM  0x60a000
+#define NV1_PROM     0x610000
+#define NV1_PALT     0x618000
+#define NV1_PRAMHT   0x640000
+#define NV1_PRAMFC   0x648000
+#define NV1_PRAMRO   0x650000
+#define NV1_PRM      0x6c0000
+#define NV1_PRMIO    0x6d0000
+#define NV1_PRMFB    0x6e0000
+#define NV1_PRAMIN   0x700000
+#define NV1_USER     0x800000
+#define NV1_FB       0x1000000
+
+/* PFB (nv1ref.h, envytools nv1-pfb). */
+#define PFB_BOOT_0          0x000
+#define PFB_GREEN_0         0x0c0
+#define PFB_CONFIG_0        0x200
+#define PFB_START           0x400
+#define PFB_HOR_FRONT_PORCH 0x500
+#define PFB_HOR_SYNC_WIDTH  0x510
+#define PFB_HOR_BACK_PORCH  0x520
+#define PFB_HOR_DISP_WIDTH  0x530
+#define PFB_VER_FRONT_PORCH 0x540
+#define PFB_VER_SYNC_WIDTH  0x550
+#define PFB_VER_BACK_PORCH  0x560
+#define PFB_VER_DISP_WIDTH  0x570
+
+/* PRM. */
+#define PRM_INTR        0x0100
+#define PRM_INTR_EN     0x0140
+#define PRM_CONFIG_0    0x0200
+#define PRM_RM_FLAG     0x1e04 /* "GoNV"/"NoNV" (the BIOS's) */
+#define PRM_RM_WINDOW   0x1e40 /* real-mode window: the NV address shown at B2000h */
+#define PRM_TRACE       0x1f00 /* ALOG_CONFIG */
+#define PRM_SIZE        0x8000
+
+/* PDAC indexed registers (STG1732/1764). */
+#define DAC_COMPANY_ID   0x00
+#define DAC_DEVICE_ID    0x01
+#define DAC_REVISION     0x02
+#define DAC_CONF_0       0x04
+#define DAC_CONF_1       0x05
+#define DAC_RGB_PAL_CTRL 0x09
+#define DAC_MPLL_M       0x10
+#define DAC_VPLL_M       0x18
+#define DAC_VPLL_N       0x19
+#define DAC_VPLL_O       0x1a
+#define DAC_VPLL_P       0x1b
+#define DAC_EXT_SIZE     0x600
+
+typedef struct nv1_t {
+    svga_t svga;
+
+    rom_t         bios;
+    mem_mapping_t mmio;
+    mem_mapping_t rmwin;
+    mem_mapping_t rombar;
+
+    int      chip;
+    uint16_t vendor;
+    uint32_t vram_size;
+    uint8_t  pci_slot;
+
+    uint8_t  command[2];
+    uint8_t  status_hi[2];
+    uint32_t bar0;
+    uint32_t rom_bar;
+    uint8_t  irq_line[2];
+
+    /* PMC */
+    uint32_t pmc_boot0;
+    uint32_t pmc_intr;
+    uint32_t pmc_enable;
+
+    /* Register files: everything not handled specially is stored. */
+    uint32_t r_pmc[0x4000 / 4];    /* PMC, PBUS, PFIFO */
+    uint32_t r_pdma[0x2000 / 4];   /* PDMA, PTIMER */
+    uint32_t r_paudio[0x1000 / 4]; /* PAUDIO */
+    uint32_t r_pgraph[0x1000 / 4]; /* PGRAPH */
+    uint32_t r_pfb[0x10000 / 4];   /* PFB .. PALT */
+    uint32_t r_prm[PRM_SIZE / 4];  /* PRM */
+    uint32_t r_ramht[0x8000 / 4];
+    uint32_t r_ramfc[0x4000 / 4];
+    uint32_t r_ramro[0x4000 / 4];
+
+    /* PDAC */
+    uint8_t  dac_index_lo;
+    uint8_t  dac_index_hi;
+    uint8_t  dac_ext[DAC_EXT_SIZE];
+
+    int      native;
+    uint32_t frame;
+    uint32_t pitch;
+    uint64_t time_base;
+
+    int pci_log;  /* BEIGE_NV1_PCI_LOG=1: PCI configuration writes */
+    int rm_live;  /* the real-mode window is live ("GoNV") */
+    int log_left; /* debug_cmd "dev log N": the next N register writes */
+} nv1_t;
+
+static nv1_t *nv1_debug;
+
+static const video_timings_t nv1_timing = { VIDEO_PCI, 2, 2, 1, 20, 20, 21 };
+
+#ifdef ENABLE_NV1_LOG
+int nv1_do_log = ENABLE_NV1_LOG;
+static void
+nv1_log(const char *fmt, ...)
+{
+    va_list ap;
+    if (nv1_do_log) {
+        va_start(ap, fmt);
+        pclog_ex(fmt, ap);
+        va_end(ap);
+    }
+}
+#else
+#    define nv1_log(fmt, ...)
+#endif
+
+static void    nv1_vga_out(uint16_t addr, uint8_t val, void *priv);
+static uint8_t nv1_vga_in(uint16_t addr, void *priv);
+static void    nv1_decode(nv1_t *nv1);
+
+/* ------------------------------------------------------------------------ */
+/* Display                                                                  */
+/* ------------------------------------------------------------------------ */
+
+static uint32_t
+nv1_pfb(const nv1_t *nv1, uint32_t reg)
+{
+    return nv1->r_pfb[reg >> 2];
+}
+
+/* Which picture is shown: the native one unless the VGA is being emulated --
+   PRM's text renderer on (CONFIG_0 bit 0) or its access log on (TRACE, ALOG
+   bit 0: the BIOS's timer tick then replays VGA accesses and points PFB at a
+   picture of its own, here the VGA core's) -- or PFB has no display yet.
+   XFree86's native mode writes TRACE 0 and CONFIG_0 without TEXT. Inferred;
+   see the header. */
+static int
+nv1_native(const nv1_t *nv1)
+{
+    if (nv1->r_prm[PRM_CONFIG_0 >> 2] & 1)
+        return 0;
+    if (nv1->r_prm[PRM_TRACE >> 2] & 1)
+        return 0;
+    if (nv1_pfb(nv1, PFB_HOR_DISP_WIDTH) < 320 || nv1_pfb(nv1, PFB_VER_DISP_WIDTH) < 200)
+        return 0;
+    return 1;
+}
+
+static void
+nv1_render(svga_t *svga)
+{
+    const nv1_t *nv1 = svga->priv;
+    int          y   = svga->displine + svga->y_add;
+    if (y < 0 || y >= 2048 || !svga->monitor->target_buffer)
+        return;
+
+    uint32_t      *pixel = &svga->monitor->target_buffer->line[y][svga->x_add];
+    uint32_t       addr  = nv1->frame + nv1->pitch * svga->displine;
+    const uint8_t *ram   = svga->vram;
+    uint32_t       vmask = nv1->vram_size - 1;
+
+    if (svga->firstline_draw == 2000)
+        svga->firstline_draw = svga->displine;
+    svga->lastline_draw = svga->displine;
+
+    for (int x = 0; x < svga->hdisp; x++) {
+        uint32_t a = addr & vmask;
+        switch (svga->bpp) {
+            case 8:
+                pixel[x] = svga->map8[ram[a] & svga->dac_mask];
+                addr++;
+                break;
+            case 15:
+            case 16:
+                {
+                    uint16_t c = ram[a] | ((uint16_t) ram[(a + 1) & vmask] << 8);
+                    pixel[x]   = (svga->bpp == 15 ? video_15to32 : video_16to32)[c];
+                    addr += 2;
+                    break;
+                }
+            default:
+                pixel[x] = ((uint32_t) ram[(a + 2) & vmask] << 16) | ((uint32_t) ram[(a + 1) & vmask] << 8) | ram[a];
+                addr += 4;
+                break;
+        }
+    }
+}
+
+static void
+nv1_recalctimings(svga_t *svga)
+{
+    nv1_t *nv1 = svga->priv;
+
+    nv1->native = nv1_native(nv1);
+    if (!nv1->native)
+        return;
+
+    int bpp;
+    switch ((nv1_pfb(nv1, PFB_CONFIG_0) >> 8) & 3) {
+        case 2:
+            bpp = 15;
+            break;
+        case 3:
+            bpp = 32;
+            break;
+        default:
+            bpp = 8;
+            break;
+    }
+
+    int hdisp  = nv1_pfb(nv1, PFB_HOR_DISP_WIDTH) & 0xfff;
+    int vdisp  = nv1_pfb(nv1, PFB_VER_DISP_WIDTH) & 0xfff;
+    /* XFree86's nv1driver.c: front = sync start - display + 1, sync = end -
+       start + 1, back = total - sync end + 1. */
+    int htotal = hdisp + (nv1_pfb(nv1, PFB_HOR_FRONT_PORCH) & 0xfff) + (nv1_pfb(nv1, PFB_HOR_SYNC_WIDTH) & 0xfff) + (nv1_pfb(nv1, PFB_HOR_BACK_PORCH) & 0xfff) - 3;
+    int vfront = nv1_pfb(nv1, PFB_VER_FRONT_PORCH) & 0xfff;
+    int vtotal = vdisp + vfront + (nv1_pfb(nv1, PFB_VER_SYNC_WIDTH) & 0xfff) + (nv1_pfb(nv1, PFB_VER_BACK_PORCH) & 0xfff) - 3;
+    if (htotal <= hdisp)
+        htotal = hdisp + 160;
+    if (vtotal <= vdisp)
+        vtotal = vdisp + 45;
+
+    nv1->frame = nv1_pfb(nv1, PFB_START) & (nv1->vram_size - 1);
+    nv1->pitch = hdisp * ((bpp + 7) / 8);
+
+    svga->render = nv1_render;
+    svga->bpp    = bpp;
+    svga->hdisp = svga->hdisp_time = hdisp;
+    svga->htotal                   = htotal;
+    svga->hblankstart              = hdisp - 1;
+    svga->hblank_end_val           = htotal - 1;
+    svga->hblank_end_mask          = 0xfff;
+    svga->dots_per_clock           = 1;
+    svga->dispend = svga->vblankstart = vdisp;
+    svga->vsyncstart                  = vdisp + (vfront ? vfront - 1 : 0);
+    svga->vtotal                      = vtotal;
+
+    /* VPLL: fout = N / (M * P) * 12.096 MHz (nv1driver.c). */
+    double hz = 0.0;
+    uint8_t m = nv1->dac_ext[DAC_VPLL_M], n = nv1->dac_ext[DAC_VPLL_N], p = nv1->dac_ext[DAC_VPLL_P];
+    if (m && n && p)
+        hz = 12096000.0 * n / ((double) m * p);
+    double refresh = hz / ((double) htotal * vtotal);
+    if (refresh < 40.0 || refresh > 200.0)
+        hz = 60.0 * htotal * vtotal;
+    svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
+
+    svga->char_width = 1;
+    svga->interlace = svga->linedbl = svga->rowcount = 0;
+    svga->split                                      = 0x1000;
+    svga->monitor->mon_overscan_x = svga->monitor->mon_overscan_y = 0;
+}
+
+static void
+nv1_redraw(void *priv)
+{
+    nv1_t *nv1           = priv;
+    nv1->svga.fullchange = changeframecount;
+}
+
+/* The DAC's palette width (RGB_PAL_CTRL bit 7: 1 = 6 bits) and the VGA
+   ports' conversion (PRM CONFIG_0 bit 4: 0 = 6-bit data, shifted). */
+static void
+nv1_update_palette_mode(nv1_t *nv1)
+{
+    svga_t *svga = &nv1->svga;
+    int     type = (nv1->dac_ext[DAC_RGB_PAL_CTRL] & 0x80) ? RAMDAC_6BIT : RAMDAC_8BIT;
+    if (svga->ramdac_type != type) {
+        svga->ramdac_type = type;
+        for (int i = 0; i < 256; i++) {
+            if (type == RAMDAC_8BIT)
+                svga->pallook[i] = makecol32(svga->vgapal[i].r, svga->vgapal[i].g, svga->vgapal[i].b);
+            else
+                svga->pallook[i] = makecol32(video_6to8[svga->vgapal[i].r & 0x3f], video_6to8[svga->vgapal[i].g & 0x3f], video_6to8[svga->vgapal[i].b & 0x3f]);
+        }
+        svga->fullchange = changeframecount;
+    }
+}
+
+static void
+nv1_set_vga_shift(nv1_t *nv1, int shift)
+{
+    if (shift)
+        nv1->svga.adv_flags |= FLAG_RAMDAC_SHIFT;
+    else
+        nv1->svga.adv_flags &= ~FLAG_RAMDAC_SHIFT;
+}
+
+static int
+nv1_vga_port_shift(const nv1_t *nv1)
+{
+    /* VGA data is 6-bit unless PRM says full width; shifted only into an
+       8-bit palette. */
+    return !(nv1->r_prm[PRM_CONFIG_0 >> 2] & 0x10) && (nv1->svga.ramdac_type == RAMDAC_8BIT);
+}
+
+/* ------------------------------------------------------------------------ */
+/* PDAC                                                                     */
+/* ------------------------------------------------------------------------ */
+
+static uint8_t
+nv1_dac_read(nv1_t *nv1, uint32_t reg)
+{
+    uint16_t idx;
+    uint8_t  ret;
+    switch (reg & 0x1c) {
+        case 0x00: /* WRITE_PALETTE */
+            return svga_in(0x3c8, &nv1->svga);
+        case 0x04: /* COLOUR_DATA: the DAC's own width, no conversion */
+            nv1_set_vga_shift(nv1, 0);
+            ret = svga_in(0x3c9, &nv1->svga);
+            return ret;
+        case 0x08:
+            return svga_in(0x3c6, &nv1->svga);
+        case 0x0c:
+            return svga_in(0x3c7, &nv1->svga);
+        case 0x10:
+            return nv1->dac_index_lo;
+        case 0x14:
+            return nv1->dac_index_hi;
+        case 0x18:
+            idx = nv1->dac_index_lo | (nv1->dac_index_hi << 8);
+            ret = (idx < DAC_EXT_SIZE) ? nv1->dac_ext[idx] : 0x00;
+            /* The cursor planes read back at 500h/580h. */
+            if (idx >= 0x500 && idx < 0x600)
+                ret = nv1->dac_ext[idx - 0x400];
+            if (++nv1->dac_index_lo == 0)
+                nv1->dac_index_hi++;
+            return ret;
+        case 0x1c: /* GAME_PORT */
+        default:
+            return 0xff;
+    }
+}
+
+static void
+nv1_dac_write(nv1_t *nv1, uint32_t reg, uint8_t val)
+{
+    uint16_t idx;
+    switch (reg & 0x1c) {
+        case 0x00:
+            svga_out(0x3c8, val, &nv1->svga);
+            break;
+        case 0x04:
+            nv1_set_vga_shift(nv1, 0);
+            svga_out(0x3c9, val, &nv1->svga);
+            break;
+        case 0x08:
+            svga_out(0x3c6, val, &nv1->svga);
+            break;
+        case 0x0c:
+            svga_out(0x3c7, val, &nv1->svga);
+            break;
+        case 0x10:
+            nv1->dac_index_lo = val;
+            break;
+        case 0x14:
+            nv1->dac_index_hi = val;
+            break;
+        case 0x18:
+            idx = nv1->dac_index_lo | (nv1->dac_index_hi << 8);
+            if (idx < DAC_EXT_SIZE && idx > DAC_REVISION)
+                nv1->dac_ext[idx] = val;
+            if (++nv1->dac_index_lo == 0)
+                nv1->dac_index_hi++;
+            if (idx == DAC_RGB_PAL_CTRL)
+                nv1_update_palette_mode(nv1);
+            if (idx == DAC_CONF_0 || idx == DAC_CONF_1 || (idx >= DAC_VPLL_M && idx <= DAC_VPLL_P))
+                svga_recalctimings(&nv1->svga);
+            break;
+        default:
+            break;
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* NV space                                                                 */
+/* ------------------------------------------------------------------------ */
+
+/* RAMIN grows from the end of VRAM in reversed dwords (envytools nv1-vram);
+   double buffer mode (PFB CONFIG_0 bit 12) interleaves the halves. */
+static uint32_t
+nv1_ramin_to_vram(const nv1_t *nv1, uint32_t addr)
+{
+    /* Every bit but the low two flipped: dwords stored from the end, in
+       reverse ("flip all bits of address, except the low 2"). */
+    addr ^= ~3u;
+    if (nv1_pfb(nv1, PFB_CONFIG_0) & 0x1000) {
+        uint32_t half = nv1->vram_size >> 1;
+        uint32_t buf  = (addr >> 8) & 1;
+        addr          = (addr & 0xff) | ((addr >> 1) & ~0xffu);
+        return (addr % half) + half * buf;
+    }
+    return addr & (nv1->vram_size - 1);
+}
+
+static uint32_t
+nv1_ptimer_ns(nv1_t *nv1)
+{
+    return (uint32_t) ((tsc - nv1->time_base) * 1000000000.0 / cpuclock);
+}
+
+static uint64_t
+nv1_ptimer_ns64(nv1_t *nv1)
+{
+    return (uint64_t) ((double) (tsc - nv1->time_base) * 1000000000.0 / cpuclock);
+}
+
+static uint32_t
+nv1_reg_read(nv1_t *nv1, uint32_t addr)
+{
+    uint32_t off;
+
+    if (addr < 0x4000) {
+        switch (addr) {
+            case 0x000:
+                return nv1->pmc_boot0;
+            case 0x100:
+                return nv1->pmc_intr;
+            case 0x200:
+                return nv1->pmc_enable;
+            default:
+                return nv1->r_pmc[addr >> 2];
+        }
+    }
+    if (addr >= NV1_PDMA && addr < NV1_PDMA + 0x2000) {
+        off = addr - NV1_PDMA;
+        if (addr == NV1_PTIMER + 0x400)
+            return nv1_ptimer_ns(nv1) & ~0x1fu;
+        if (addr == NV1_PTIMER + 0x410)
+            return (uint32_t) (nv1_ptimer_ns64(nv1) >> 32) & 0x1fffffff;
+        return nv1->r_pdma[off >> 2];
+    }
+    if (addr >= NV1_PAUDIO && addr < NV1_PAUDIO + 0x1000)
+        return nv1->r_paudio[(addr - NV1_PAUDIO) >> 2];
+    if (addr >= NV1_PGRAPH && addr < NV1_PGRAPH + 0x1000) {
+        if (addr == 0x4006b0) /* STATUS: idle */
+            return 0;
+        return nv1->r_pgraph[(addr - NV1_PGRAPH) >> 2];
+    }
+    if (addr >= NV1_PFB && addr < NV1_PFB + 0x10000) {
+        off = addr - NV1_PFB;
+        if (off == PFB_CONFIG_0) {
+            /* bit 0: in vertical blank */
+            uint32_t v = nv1->r_pfb[off >> 2] & ~1u;
+            if (nv1->svga.cgastat & 8)
+                v |= 1;
+            return v;
+        }
+        if (addr >= NV1_PDAC && addr < NV1_PDAC + 0x1000)
+            return nv1_dac_read(nv1, addr - NV1_PDAC);
+        if (addr >= NV1_PROM && addr < NV1_PROM + NV1_ROM_SIZE) {
+            off = addr - NV1_PROM;
+            return nv1->bios.rom[off] | (nv1->bios.rom[off + 1] << 8) | (nv1->bios.rom[off + 2] << 16) | ((uint32_t) nv1->bios.rom[off + 3] << 24);
+        }
+        if (addr >= NV1_PEEPROM && addr < NV1_PEEPROM + 0x1000)
+            return 0;
+        return nv1->r_pfb[off >> 2];
+    }
+    if (addr >= NV1_PRAMHT && addr < NV1_PRAMHT + 0x8000)
+        return nv1->r_ramht[(addr - NV1_PRAMHT) >> 2];
+    if (addr >= NV1_PRAMFC && addr < NV1_PRAMFC + 0x4000)
+        return nv1->r_ramfc[(addr - NV1_PRAMFC) >> 2];
+    if (addr >= NV1_PRAMRO && addr < NV1_PRAMRO + 0x4000)
+        return nv1->r_ramro[(addr - NV1_PRAMRO) >> 2];
+    if (addr >= NV1_PRM && addr < NV1_PRM + PRM_SIZE)
+        return nv1->r_prm[(addr - NV1_PRM) >> 2];
+    if (addr >= NV1_PRAMIN && addr < NV1_USER) {
+        uint32_t v = nv1_ramin_to_vram(nv1, addr - NV1_PRAMIN);
+        return *(uint32_t *) &nv1->svga.vram[v & ~3u];
+    }
+    return 0;
+}
+
+static void
+nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
+{
+    uint32_t off;
+
+    if (nv1->log_left > 0) {
+        nv1->log_left--;
+        pclog("NV1: write %06X = %08X (%04X:%08X)\n", addr, val, CS, cpu_state.pc);
+    }
+
+    if (addr < 0x4000) {
+        switch (addr) {
+            case 0x000:
+                return;
+            case 0x100:
+                nv1->pmc_intr &= ~(val & 0x10000000);
+                nv1->pmc_intr |= val & 0x10000000;
+                return;
+            case 0x200:
+                nv1->pmc_enable = val;
+                return;
+            default:
+                nv1->r_pmc[addr >> 2] = val;
+                return;
+        }
+    }
+    if (addr >= NV1_PDMA && addr < NV1_PDMA + 0x2000) {
+        nv1->r_pdma[(addr - NV1_PDMA) >> 2] = val;
+        return;
+    }
+    if (addr >= NV1_PAUDIO && addr < NV1_PAUDIO + 0x1000) {
+        nv1->r_paudio[(addr - NV1_PAUDIO) >> 2] = val;
+        return;
+    }
+    if (addr >= NV1_PGRAPH && addr < NV1_PGRAPH + 0x1000) {
+        nv1->r_pgraph[(addr - NV1_PGRAPH) >> 2] = val;
+        return;
+    }
+    if (addr >= NV1_PFB && addr < NV1_PFB + 0x10000) {
+        off = addr - NV1_PFB;
+        if (addr >= NV1_PDAC && addr < NV1_PDAC + 0x1000) {
+            nv1_dac_write(nv1, addr - NV1_PDAC, val);
+            return;
+        }
+        if (addr >= NV1_PROM && addr < NV1_PALT)
+            return;
+        nv1->r_pfb[off >> 2] = val;
+        if (off == PFB_CONFIG_0 || off == PFB_START || (off >= PFB_HOR_FRONT_PORCH && off <= PFB_VER_DISP_WIDTH))
+            svga_recalctimings(&nv1->svga);
+        return;
+    }
+    if (addr >= NV1_PRAMHT && addr < NV1_PRAMHT + 0x8000) {
+        nv1->r_ramht[(addr - NV1_PRAMHT) >> 2] = val;
+        return;
+    }
+    if (addr >= NV1_PRAMFC && addr < NV1_PRAMFC + 0x4000) {
+        nv1->r_ramfc[(addr - NV1_PRAMFC) >> 2] = val;
+        return;
+    }
+    if (addr >= NV1_PRAMRO && addr < NV1_PRAMRO + 0x4000) {
+        nv1->r_ramro[(addr - NV1_PRAMRO) >> 2] = val;
+        return;
+    }
+    if (addr >= NV1_PRM && addr < NV1_PRM + PRM_SIZE) {
+        off                  = addr - NV1_PRM;
+        nv1->r_prm[off >> 2] = val;
+        if (off == PRM_CONFIG_0 || off == PRM_TRACE) {
+            nv1_set_vga_shift(nv1, nv1_vga_port_shift(nv1));
+            svga_recalctimings(&nv1->svga);
+        }
+        return;
+    }
+    if (addr >= NV1_PRAMIN && addr < NV1_USER) {
+        uint32_t v                              = nv1_ramin_to_vram(nv1, addr - NV1_PRAMIN);
+        *(uint32_t *) &nv1->svga.vram[v & ~3u] = val;
+        nv1->svga.changedvram[v >> 12]         = changeframecount;
+        return;
+    }
+    /* USER (PFIFO channels): not yet. */
+}
+
+/* VRAM through the FB range. With PFB BOOT_0 set to more memory than the
+   board has, the missing banks read nothing: the BIOS sizes VRAM that way
+   (C000:16F1: BOOT_0 = 4 MB, then "B1VN" written at FB 0, 4 and 8; 8 read
+   back means 4 MB, 4 means 2 MB, else 1 MB), so dword bank (addr >> 2) &
+   (configured MB - 1) exists below the installed MB (inferred). */
+static int
+nv1_fb_present(const nv1_t *nv1, uint32_t addr)
+{
+    uint32_t cfg_mb  = 1u << (nv1->r_pfb[PFB_BOOT_0 >> 2] & 3);
+    uint32_t inst_mb = nv1->vram_size >> 20;
+    if (cfg_mb > 4)
+        cfg_mb = 4;
+    if (cfg_mb <= inst_mb)
+        return 1;
+    return ((addr >> 2) & (cfg_mb - 1)) < inst_mb;
+}
+
+static uint8_t
+nv1_fb_readb(nv1_t *nv1, uint32_t addr)
+{
+    if (!nv1_fb_present(nv1, addr))
+        return 0x00;
+    return nv1->svga.vram[addr & (nv1->vram_size - 1)];
+}
+
+static void
+nv1_fb_writeb(nv1_t *nv1, uint32_t addr, uint8_t val)
+{
+    if (!nv1_fb_present(nv1, addr))
+        return;
+    addr &= nv1->vram_size - 1;
+    nv1->svga.vram[addr]               = val;
+    nv1->svga.changedvram[addr >> 12] = changeframecount;
+}
+
+/* An access anywhere in NV space; addr is the offset in BAR0. */
+static uint8_t
+nv1_space_readb(nv1_t *nv1, uint32_t addr)
+{
+    addr &= NV1_BAR_SIZE - 1;
+    if (addr >= NV1_FB)
+        return nv1_fb_readb(nv1, addr - NV1_FB);
+    if (addr >= NV1_PRMIO && addr < NV1_PRMIO + 0x1000)
+        return ((addr & 0xfff) >= 0x3b0 && (addr & 0xfff) < 0x3e0) ? nv1_vga_in(addr & 0xfff, nv1) : 0xff;
+    if (addr >= NV1_PRMFB && addr < NV1_PRMFB + 0x20000)
+        return svga_read(0xa0000 + (addr - NV1_PRMFB), &nv1->svga);
+    if (addr >= NV1_PDAC && addr < NV1_PDAC + 0x1000)
+        return (addr & 3) ? 0 : nv1_dac_read(nv1, addr - NV1_PDAC);
+    return nv1_reg_read(nv1, addr & ~3u) >> ((addr & 3) * 8);
+}
+
+static uint32_t
+nv1_space_readl(nv1_t *nv1, uint32_t addr)
+{
+    addr &= NV1_BAR_SIZE - 1;
+    if (addr >= NV1_FB || (addr >= NV1_PRMIO && addr < NV1_PRMFB + 0x20000))
+        return nv1_space_readb(nv1, addr) | (nv1_space_readb(nv1, addr + 1) << 8) | (nv1_space_readb(nv1, addr + 2) << 16) | ((uint32_t) nv1_space_readb(nv1, addr + 3) << 24);
+    return nv1_reg_read(nv1, addr & ~3u);
+}
+
+static void
+nv1_space_writeb(nv1_t *nv1, uint32_t addr, uint8_t val)
+{
+    addr &= NV1_BAR_SIZE - 1;
+    if (addr >= NV1_FB) {
+        nv1_fb_writeb(nv1, addr - NV1_FB, val);
+        return;
+    }
+    if (addr >= NV1_PRMIO && addr < NV1_PRMIO + 0x1000) {
+        if ((addr & 0xfff) >= 0x3b0 && (addr & 0xfff) < 0x3e0)
+            nv1_vga_out(addr & 0xfff, val, nv1);
+        return;
+    }
+    if (addr >= NV1_PRMFB && addr < NV1_PRMFB + 0x20000) {
+        svga_write(0xa0000 + (addr - NV1_PRMFB), val, &nv1->svga);
+        return;
+    }
+    if (addr >= NV1_PDAC && addr < NV1_PDAC + 0x1000) {
+        /* An 8-bit bus: only the low byte of a register reaches the DAC. */
+        if (!(addr & 3))
+            nv1_reg_write(nv1, addr, val);
+        return;
+    }
+    uint32_t a     = addr & ~3u;
+    int      shift = (addr & 3) * 8;
+    uint32_t cur   = nv1_reg_read(nv1, a);
+    nv1_reg_write(nv1, a, (cur & ~(0xffu << shift)) | ((uint32_t) val << shift));
+}
+
+static void
+nv1_space_writel(nv1_t *nv1, uint32_t addr, uint32_t val)
+{
+    addr &= NV1_BAR_SIZE - 1;
+    if (addr >= NV1_FB || (addr >= NV1_PRMIO && addr < NV1_PRMFB + 0x20000)) {
+        for (int i = 0; i < 4; i++)
+            nv1_space_writeb(nv1, addr + i, val >> (i * 8));
+        return;
+    }
+    if (addr & 3) {
+        for (int i = 0; i < 4; i++)
+            nv1_space_writeb(nv1, addr + i, val >> (i * 8));
+        return;
+    }
+    nv1_reg_write(nv1, addr, val);
+}
+
+/* BAR0 */
+static uint8_t
+nv1_mmio_readb(uint32_t addr, void *priv)
+{
+    nv1_t *nv1 = priv;
+    return nv1_space_readb(nv1, addr - nv1->bar0);
+}
+
+static uint16_t
+nv1_mmio_readw(uint32_t addr, void *priv)
+{
+    nv1_t *nv1 = priv;
+    addr -= nv1->bar0;
+    if (addr >= NV1_FB || (addr & 3) == 3)
+        return nv1_space_readb(nv1, addr) | (nv1_space_readb(nv1, addr + 1) << 8);
+    return nv1_space_readl(nv1, addr & ~3u) >> ((addr & 2) * 8);
+}
+
+static uint32_t
+nv1_mmio_readl(uint32_t addr, void *priv)
+{
+    nv1_t *nv1 = priv;
+    return nv1_space_readl(nv1, addr - nv1->bar0);
+}
+
+static void
+nv1_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    nv1_t *nv1 = priv;
+    nv1_space_writeb(nv1, addr - nv1->bar0, val);
+}
+
+static void
+nv1_mmio_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    nv1_t *nv1 = priv;
+    addr -= nv1->bar0;
+    nv1_space_writeb(nv1, addr, val & 0xff);
+    nv1_space_writeb(nv1, addr + 1, val >> 8);
+}
+
+static void
+nv1_mmio_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    nv1_t *nv1 = priv;
+    nv1_space_writel(nv1, addr - nv1->bar0, val);
+}
+
+/* The real-mode window at B0000h-B3FFFh. It is live only between the
+   BIOS's "GoNV" and "NoNV" dword writes to B1E04h (inferred from the BIOS:
+   its INT 1Ch handler at C000:1448 writes FFFFFFFFh to B1E40h and reads it
+   back; 01FFE000h, the window register's bits, means the window is already
+   live and it does not write "GoNV" again). Outside, B0000h-B3FFFh is the VGA
+   memory, or nothing, and a "GoNV" write there is snooped. */
+#define NV1_RM_GO 0x564e6f47 /* "GoNV" */
+#define NV1_RM_NO 0x564e6f4e /* "NoNV" */
+#define NV1_RM_WINDOW_MASK 0x01ffe000
+
+static int
+nv1_vga_maps(const nv1_t *nv1, uint32_t addr)
+{
+    const mem_mapping_t *m = &nv1->svga.mapping;
+    return m->enable && addr >= m->base && addr < m->base + m->size;
+}
+
+static uint32_t
+nv1_rm_addr(nv1_t *nv1, uint32_t addr)
+{
+    addr &= 0x3fff;
+    if (addr < 0x2000)
+        return NV1_PRM + addr;
+    return (nv1->r_prm[PRM_RM_WINDOW >> 2] & NV1_RM_WINDOW_MASK) + (addr & 0x1fff);
+}
+
+static uint8_t
+nv1_rm_readb(uint32_t addr, void *priv)
+{
+    nv1_t *nv1 = priv;
+    if (!nv1->rm_live)
+        return nv1_vga_maps(nv1, addr) ? svga_read(addr, &nv1->svga) : 0xff;
+    return nv1_space_readb(nv1, nv1_rm_addr(nv1, addr));
+}
+
+static uint16_t
+nv1_rm_readw(uint32_t addr, void *priv)
+{
+    return nv1_rm_readb(addr, priv) | (nv1_rm_readb(addr + 1, priv) << 8);
+}
+
+static uint32_t
+nv1_rm_readl(uint32_t addr, void *priv)
+{
+    nv1_t   *nv1 = priv;
+    uint32_t a   = nv1_rm_addr(nv1, addr);
+    if (nv1->rm_live && !(a & 3)) {
+        if (a == NV1_PRM + PRM_RM_WINDOW)
+            return nv1->r_prm[PRM_RM_WINDOW >> 2] & NV1_RM_WINDOW_MASK;
+        return nv1_space_readl(nv1, a);
+    }
+    return nv1_rm_readw(addr, priv) | ((uint32_t) nv1_rm_readw(addr + 2, priv) << 16);
+}
+
+static void
+nv1_rm_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    nv1_t *nv1 = priv;
+    if (!nv1->rm_live) {
+        if (nv1_vga_maps(nv1, addr))
+            svga_write(addr, val, &nv1->svga);
+        return;
+    }
+    nv1_space_writeb(nv1, nv1_rm_addr(nv1, addr), val);
+}
+
+static void
+nv1_rm_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    nv1_rm_writeb(addr, val & 0xff, priv);
+    nv1_rm_writeb(addr + 1, val >> 8, priv);
+}
+
+static void
+nv1_rm_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    nv1_t   *nv1 = priv;
+    uint32_t a   = nv1_rm_addr(nv1, addr);
+    if ((addr & 0x3fff) == PRM_RM_FLAG) {
+        if (val == NV1_RM_GO)
+            nv1->rm_live = 1;
+        else if (val == NV1_RM_NO) {
+            nv1_space_writel(nv1, a, val);
+            nv1->rm_live = 0;
+            return;
+        }
+    }
+    if (nv1->rm_live && !(a & 3)) {
+        nv1_space_writel(nv1, a, val);
+        return;
+    }
+    nv1_rm_writew(addr, val & 0xffff, priv);
+    nv1_rm_writew(addr + 2, val >> 16, priv);
+}
+
+/* The ROM through the ROM BAR. */
+static uint8_t
+nv1_rombar_readb(uint32_t addr, void *priv)
+{
+    const nv1_t *nv1 = priv;
+    return nv1->bios.rom[addr & (NV1_ROM_SIZE - 1)];
+}
+
+static uint16_t
+nv1_rombar_readw(uint32_t addr, void *priv)
+{
+    return nv1_rombar_readb(addr, priv) | (nv1_rombar_readb(addr + 1, priv) << 8);
+}
+
+static uint32_t
+nv1_rombar_readl(uint32_t addr, void *priv)
+{
+    return nv1_rombar_readw(addr, priv) | ((uint32_t) nv1_rombar_readw(addr + 2, priv) << 16);
+}
+
+/* ------------------------------------------------------------------------ */
+/* VGA                                                                      */
+/* ------------------------------------------------------------------------ */
+
+static void
+nv1_update_rmwin(nv1_t *nv1)
+{
+    mem_mapping_set_addr(&nv1->rmwin, 0xb0000, 0x4000);
+}
+
+static void
+nv1_vga_out(uint16_t addr, uint8_t val, void *priv)
+{
+    nv1_t  *nv1  = priv;
+    svga_t *svga = &nv1->svga;
+    uint8_t old;
+
+    if (nv1->log_left > 0) {
+        nv1->log_left--;
+        pclog("NV1: out %03X = %02X (%04X:%08X)\n", addr, val, CS, cpu_state.pc);
+    }
+
+    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    switch (addr) {
+        case 0x3c9:
+            nv1_set_vga_shift(nv1, nv1_vga_port_shift(nv1));
+            svga_out(addr, val, svga);
+            return;
+        case 0x3cf:
+            svga_out(addr, val, svga);
+            if (svga->gdcaddr == 6)
+                nv1_update_rmwin(nv1);
+            return;
+        /* The CRTC: standard VGA, 00h-18h (datasheet D.3). */
+        case 0x3d4:
+            svga->crtcreg = val & 0x1f;
+            return;
+        case 0x3d5:
+            if (svga->crtcreg > 0x18)
+                return;
+            if ((svga->crtcreg < 7) && (svga->crtc[0x11] & 0x80))
+                return;
+            if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
+                val = (svga->crtc[7] & ~0x10) | (val & 0x10);
+            old                       = svga->crtc[svga->crtcreg];
+            svga->crtc[svga->crtcreg] = val;
+            if (old != val) {
+                if (svga->crtcreg < 0x0e || svga->crtcreg > 0x10) {
+                    if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d)) {
+                        svga->fullchange    = 3;
+                        svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
+                    } else {
+                        svga->fullchange = changeframecount;
+                        svga_recalctimings(svga);
+                    }
+                }
+            }
+            return;
+        default:
+            break;
+    }
+    svga_out(addr, val, svga);
+}
+
+static uint8_t
+nv1_vga_in(uint16_t addr, void *priv)
+{
+    nv1_t  *nv1  = priv;
+    svga_t *svga = &nv1->svga;
+
+    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    switch (addr) {
+        case 0x3c9:
+            nv1_set_vga_shift(nv1, nv1_vga_port_shift(nv1));
+            return svga_in(addr, svga);
+        case 0x3d4:
+            return svga->crtcreg;
+        case 0x3d5:
+            return (svga->crtcreg > 0x18) ? 0xff : svga->crtc[svga->crtcreg];
+        default:
+            return svga_in(addr, svga);
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* PCI                                                                      */
+/* ------------------------------------------------------------------------ */
+
+static void
+nv1_decode(nv1_t *nv1)
+{
+    svga_t *svga = &nv1->svga;
+
+    /* The VGA function's legacy decode does not follow its command register
+       (inferred): the P/I-P54TP4XE's Award BIOS writes 0 there (it enables
+       only functions with BARs) and still runs this card's VGA BIOS. */
+    io_removehandler(0x3b0, 0x30, nv1_vga_in, NULL, NULL, nv1_vga_out, NULL, NULL, nv1);
+    io_sethandler(0x3b0, 0x30, nv1_vga_in, NULL, NULL, nv1_vga_out, NULL, NULL, nv1);
+
+    switch (svga->gdcreg[6] & 0x0c) {
+        case 0x0: /* 128k at A0000 */
+            mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x20000);
+            break;
+        case 0x4: /* 64k at A0000 */
+            mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
+            break;
+        case 0x8: /* 32k at B0000 */
+            mem_mapping_set_addr(&svga->mapping, 0xb0000, 0x08000);
+            break;
+        case 0xC: /* 32k at B8000 */
+            mem_mapping_set_addr(&svga->mapping, 0xb8000, 0x08000);
+            break;
+        default:
+            break;
+    }
+    nv1_update_rmwin(nv1);
+
+    if ((nv1->command[1] & 2) && nv1->bar0)
+        mem_mapping_set_addr(&nv1->mmio, nv1->bar0, NV1_BAR_SIZE);
+    else
+        mem_mapping_disable(&nv1->mmio);
+
+    if ((nv1->rom_bar & 1) && ((nv1->command[0] | nv1->command[1]) & 2) && (nv1->rom_bar & 0xffc00000))
+        mem_mapping_set_addr(&nv1->rombar, nv1->rom_bar & 0xffc00000, NV1_ROM_SIZE);
+    else
+        mem_mapping_disable(&nv1->rombar);
+}
+
+static uint8_t
+nv1_pci_read(int func, int addr, int len, void *priv)
+{
+    const nv1_t *nv1 = priv;
+    uint16_t     dev = 0x0008 | (func & 1);
+    (void) len;
+
+    if (func > 1)
+        return 0xff;
+
+    switch (addr) {
+        case 0x00:
+            return nv1->vendor & 0xff;
+        case 0x01:
+            return nv1->vendor >> 8;
+        case 0x02:
+            return dev & 0xff;
+        case 0x03:
+            return dev >> 8;
+        case 0x04:
+            return nv1->command[func];
+        case 0x05:
+        case 0x06:
+            return 0;
+        case 0x07:
+            /* DEVSEL timing: medium on the VGA function, fast on NV. */
+            return func ? (nv1->status_hi[1] & 0x70) : 0x02;
+        case 0x08:
+            return nv1->pmc_boot0 & 0xff;
+        case 0x09:
+            return 0x00;
+        case 0x0a:
+            return func ? 0x80 : 0x00;
+        case 0x0b:
+            return func ? 0x04 : 0x03;
+        case 0x0e:
+            return 0x80;
+        case 0x10:
+            return func ? 0x08 : 0x00;
+        case 0x13:
+            return func ? (nv1->bar0 >> 24) : 0x00;
+        case 0x30:
+            return nv1->rom_bar & 0x01;
+        case 0x31:
+            return 0x00;
+        case 0x32:
+            return (nv1->rom_bar >> 16) & 0xc0;
+        case 0x33:
+            return nv1->rom_bar >> 24;
+        case 0x3c:
+            return nv1->irq_line[func];
+        case 0x3d:
+            return PCI_INTA;
+        case 0x3e:
+            return func ? 0x03 : 0x00;
+        case 0x3f:
+            return func ? 0x01 : 0x00;
+        default:
+            return 0x00;
+    }
+}
+
+static void
+nv1_pci_write(int func, int addr, int len, uint8_t value, void *priv)
+{
+    nv1_t *nv1 = priv;
+    (void) len;
+
+    if (func > 1)
+        return;
+
+    if (nv1->pci_log)
+        pclog("NV1: PCI write func %d [%02X] = %02X (%04X:%08X)\n", func, addr, value, CS, cpu_state.pc);
+
+    switch (addr) {
+        case 0x04:
+            nv1->command[func] = func ? (value & 0x17) : (value & 0x23);
+            break;
+        case 0x07:
+            if (func)
+                nv1->status_hi[1] &= ~(value & 0x70);
+            return;
+        case 0x13:
+            if (!func)
+                return;
+            nv1->bar0 = (uint32_t) (value & 0xfe) << 24;
+            break;
+        case 0x30:
+            nv1->rom_bar = (nv1->rom_bar & ~1u) | (value & 1);
+            break;
+        case 0x32:
+            nv1->rom_bar = (nv1->rom_bar & ~0x00c00000u) | ((uint32_t) (value & 0xc0) << 16);
+            break;
+        case 0x33:
+            nv1->rom_bar = (nv1->rom_bar & 0x00ffffffu) | ((uint32_t) value << 24);
+            break;
+        case 0x3c:
+            nv1->irq_line[func] = value;
+            return;
+        default:
+            return;
+    }
+    nv1_decode(nv1);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Device                                                                   */
+/* ------------------------------------------------------------------------ */
+
+static void
+nv1_speed_changed(void *priv)
+{
+    nv1_t *nv1 = priv;
+    svga_recalctimings(&nv1->svga);
+}
+
+static void
+nv1_reset(void *priv)
+{
+    nv1_t *nv1 = priv;
+
+    memset(nv1->r_pmc, 0, sizeof(nv1->r_pmc));
+    memset(nv1->r_pdma, 0, sizeof(nv1->r_pdma));
+    memset(nv1->r_paudio, 0, sizeof(nv1->r_paudio));
+    memset(nv1->r_pgraph, 0, sizeof(nv1->r_pgraph));
+    memset(nv1->r_pfb, 0, sizeof(nv1->r_pfb));
+    memset(nv1->r_prm, 0, sizeof(nv1->r_prm));
+    memset(nv1->dac_ext, 0, sizeof(nv1->dac_ext));
+
+    /* PMC_BOOT_0 (envytools pmc-id-nv1): NV1, implementation 1, revision
+       B (01h, also the PCI revision; datasheet A: 00h A, 01h B, 02h C);
+       foundry 0 = SGS. */
+    nv1->pmc_boot0  = 0x00010101;
+    nv1->pmc_intr   = 0;
+    nv1->pmc_enable = 0;
+
+    /* PFB BOOT_0 bits 1:0: 0 1 MB, 1 2 MB, 2 4 MB. */
+    nv1->r_pfb[PFB_BOOT_0 >> 2]   = (nv1->vram_size >= 0x400000) ? 2 : ((nv1->vram_size >= 0x200000) ? 1 : 0);
+    nv1->r_pfb[PFB_GREEN_0 >> 2]  = 3; /* MEMORY_DISABLED at reset (nv1ref.h) */
+
+    nv1->dac_ext[DAC_COMPANY_ID] = 0x44;
+    nv1->dac_ext[DAC_DEVICE_ID]  = (nv1->chip == NV1_CHIP_NV1) ? 0x64 : 0x32;
+    nv1->dac_ext[DAC_REVISION]   = 0x00;
+    nv1->dac_index_lo = nv1->dac_index_hi = 0;
+
+    nv1->command[0]  = 3;
+    nv1->command[1]  = 0;
+    nv1->status_hi[1] = 0;
+    nv1->bar0        = 0;
+    nv1->rom_bar     = 0;
+    nv1->irq_line[0] = nv1->irq_line[1] = 0xff;
+    nv1->time_base   = tsc;
+    nv1->rm_live     = 0;
+
+    nv1->svga.ramdac_type = RAMDAC_6BIT;
+    nv1_update_palette_mode(nv1);
+    nv1_set_vga_shift(nv1, nv1_vga_port_shift(nv1));
+
+    nv1_decode(nv1);
+    svga_recalctimings(&nv1->svga);
+}
+
+static void
+nv1_dump(nv1_t *nv1)
+{
+    pclog("NV1: native %d, PFB CONFIG_0 %08X START %08X GREEN %08X H %d/%d/%d/%d V %d/%d/%d/%d\n", nv1->native,
+          nv1_pfb(nv1, PFB_CONFIG_0), nv1_pfb(nv1, PFB_START), nv1_pfb(nv1, PFB_GREEN_0),
+          nv1_pfb(nv1, PFB_HOR_DISP_WIDTH), nv1_pfb(nv1, PFB_HOR_FRONT_PORCH), nv1_pfb(nv1, PFB_HOR_SYNC_WIDTH), nv1_pfb(nv1, PFB_HOR_BACK_PORCH),
+          nv1_pfb(nv1, PFB_VER_DISP_WIDTH), nv1_pfb(nv1, PFB_VER_FRONT_PORCH), nv1_pfb(nv1, PFB_VER_SYNC_WIDTH), nv1_pfb(nv1, PFB_VER_BACK_PORCH));
+    pclog("NV1: PRM CONFIG_0 %08X INTR %08X/%08X TRACE %08X WINDOW %08X; DAC CONF %02X/%02X PAL %02X VPLL %02X %02X %02X %02X\n",
+          nv1->r_prm[PRM_CONFIG_0 >> 2], nv1->r_prm[PRM_INTR >> 2], nv1->r_prm[PRM_INTR_EN >> 2], nv1->r_prm[PRM_TRACE >> 2],
+          nv1->r_prm[PRM_RM_WINDOW >> 2], nv1->dac_ext[DAC_CONF_0], nv1->dac_ext[DAC_CONF_1], nv1->dac_ext[DAC_RGB_PAL_CTRL],
+          nv1->dac_ext[DAC_VPLL_M], nv1->dac_ext[DAC_VPLL_N], nv1->dac_ext[DAC_VPLL_O], nv1->dac_ext[DAC_VPLL_P]);
+    pclog("NV1: svga htotal %d hdisp %d vtotal %d dispend %d clock %f bpp %d crtc0 %02X miscout %02X seq1 %02X\n", nv1->svga.htotal,
+          nv1->svga.hdisp, nv1->svga.vtotal, nv1->svga.dispend, nv1->svga.clock, nv1->svga.bpp, nv1->svga.crtc[0], nv1->svga.miscout,
+          nv1->svga.seqregs[1]);
+    pclog("NV1: PCI cmd %02X/%02X BAR0 %08X ROM %08X PMC ENABLE %08X\n", nv1->command[0], nv1->command[1], nv1->bar0,
+          nv1->rom_bar, nv1->pmc_enable);
+}
+
+/* debug_cmd "dev": the state; "dev log N": the next N register writes. */
+static void
+nv1_debug_hook(const char *args)
+{
+    int n = 0;
+    if (!nv1_debug)
+        return;
+    if (sscanf(args, "log %d", &n) == 1) {
+        nv1_debug->log_left = n;
+        pclog("debug_cmd: NV1 log %d\n", n);
+    } else
+        nv1_dump(nv1_debug);
+}
+
+static void *
+nv1_init(const device_t *info)
+{
+    nv1_t      *nv1 = calloc(1, sizeof(nv1_t));
+    const char *fn;
+
+    nv1->chip      = (int) info->local;
+    nv1->vendor    = (nv1->chip == NV1_CHIP_NV1) ? 0x10de : 0x104a;
+    nv1->vram_size = (uint32_t) device_get_config_int("memory") << 20;
+    nv1->pci_log   = getenv("BEIGE_NV1_PCI_LOG") != NULL;
+    fn             = (nv1->chip == NV1_CHIP_NV1) ? NV1_ROM_3000 : NV1_ROM_2000;
+
+    if (rom_init(&nv1->bios, fn, 0xc0000, NV1_ROM_SIZE, NV1_ROM_SIZE - 1, 0, MEM_MAPPING_EXTERNAL)) {
+        free(nv1);
+        return NULL;
+    }
+
+    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv1_timing);
+    svga_init(info, &nv1->svga, nv1, nv1->vram_size, nv1_recalctimings, nv1_vga_in, nv1_vga_out, NULL, NULL);
+    nv1->svga.decode_mask = nv1->vram_size - 1;
+
+    mem_mapping_add(&nv1->mmio, 0, 0, nv1_mmio_readb, nv1_mmio_readw, nv1_mmio_readl,
+                    nv1_mmio_writeb, nv1_mmio_writew, nv1_mmio_writel, NULL, MEM_MAPPING_EXTERNAL, nv1);
+    mem_mapping_disable(&nv1->mmio);
+    mem_mapping_add(&nv1->rmwin, 0, 0, nv1_rm_readb, nv1_rm_readw, nv1_rm_readl,
+                    nv1_rm_writeb, nv1_rm_writew, nv1_rm_writel, NULL, MEM_MAPPING_EXTERNAL, nv1);
+    mem_mapping_disable(&nv1->rmwin);
+    mem_mapping_add(&nv1->rombar, 0, 0, nv1_rombar_readb, nv1_rombar_readw, nv1_rombar_readl,
+                    NULL, NULL, NULL, NULL, MEM_MAPPING_EXTERNAL, nv1);
+    mem_mapping_disable(&nv1->rombar);
+
+    pci_add_card(PCI_ADD_NORMAL, nv1_pci_read, nv1_pci_write, nv1, &nv1->pci_slot);
+
+    nv1_reset(nv1);
+
+    nv1_debug = nv1;
+    debug_cmd_set_device_hook(nv1_debug_hook);
+
+    return nv1;
+}
+
+static void
+nv1_close(void *priv)
+{
+    nv1_t *nv1 = priv;
+
+    if (nv1_debug == nv1) {
+        debug_cmd_set_device_hook(NULL);
+        nv1_debug = NULL;
+    }
+    io_removehandler(0x3b0, 0x30, nv1_vga_in, NULL, NULL, nv1_vga_out, NULL, NULL, nv1);
+    mem_mapping_disable(&nv1->mmio);
+    mem_mapping_disable(&nv1->rmwin);
+    mem_mapping_disable(&nv1->rombar);
+    svga_close(&nv1->svga);
+    free(nv1->bios.rom);
+    free(nv1);
+}
+
+static int
+nv1_available(void)
+{
+    return rom_present(NV1_ROM_3000);
+}
+
+static int
+stg2000_available(void)
+{
+    return rom_present(NV1_ROM_2000);
+}
+
+static const device_config_t nv1_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 4,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "2 MB", .value = 2 },
+            { .description = "4 MB", .value = 4 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+static const device_config_t stg2000_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1 MB", .value = 1 },
+            { .description = "2 MB", .value = 2 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+const device_t nv1_device_pci = {
+    .name          = "NVIDIA NV1 (Diamond Edge 3D 3400)",
+    .internal_name = "nv1",
+    .flags         = DEVICE_PCI,
+    .local         = NV1_CHIP_NV1,
+    .init          = nv1_init,
+    .close         = nv1_close,
+    .reset         = nv1_reset,
+    .available     = nv1_available,
+    .speed_changed = nv1_speed_changed,
+    .force_redraw  = nv1_redraw,
+    .config        = nv1_config
+};
+
+const device_t stg2000_device_pci = {
+    .name          = "SGS-Thomson STG2000 (Diamond Edge 3D 2200)",
+    .internal_name = "stg2000",
+    .flags         = DEVICE_PCI,
+    .local         = NV1_CHIP_STG2000,
+    .init          = nv1_init,
+    .close         = nv1_close,
+    .reset         = nv1_reset,
+    .available     = stg2000_available,
+    .speed_changed = nv1_speed_changed,
+    .force_redraw  = nv1_redraw,
+    .config        = stg2000_config
+};
