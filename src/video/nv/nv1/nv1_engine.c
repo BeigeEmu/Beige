@@ -1181,6 +1181,31 @@ tex_point(nv1_t *nv1, int quad, double u, double v, double *x, double *y)
         }
 }
 
+/* The blend factor of a BETA class texel: the vertex betas interpolated
+   like the positions, 1.15 -> the 8 bits PGRAPH_BETA keeps (bits 30:23). */
+static uint32_t
+tex_beta(nv1_t *nv1, int quad, double u, double v)
+{
+    double b[9], r = 0;
+    for (int i = 0; i < (quad ? 9 : 4); i++)
+        b[i] = (nv1->eng.vtx_beta[i] & 0x8000) ? 0 : (nv1->eng.vtx_beta[i] & 0x7fff) / 32768.0;
+    if (!quad)
+        r = (1 - u) * (1 - v) * b[0] + u * (1 - v) * b[1] + (1 - u) * v * b[2] + u * v * b[3];
+    else {
+        double bu[3] = { (1 - u) * (1 - u), 2 * u * (1 - u), u * u };
+        double bv[3] = { (1 - v) * (1 - v), 2 * v * (1 - v), v * v };
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++)
+                r += bu[i] * bv[j] * b[i * 3 + j];
+    }
+    int f = (int) (r * 256.0);
+    if (f > 0xff)
+        f = 0xff;
+    if (f < 0)
+        f = 0;
+    return (uint32_t) f << 23;
+}
+
 static double
 cross2(double ax, double ay, double bx, double by, double cx, double cy)
 {
@@ -1213,7 +1238,10 @@ nv1_texel(nv1_t *nv1, int quad, uint32_t data)
         if (cy[i] < miny) miny = cy[i];
         if (cy[i] > maxy) maxy = cy[i];
     }
-    double orient = cross2(cx[0], cy[0], cx[1], cy[1], cx[2], cy[2]);
+    double   orient   = cross2(cx[0], cy[0], cx[1], cy[1], cx[2], cy[2]);
+    uint32_t old_beta = PG(PGRAPH_BETA);
+    if (nv1->eng.beta_class)
+        PG(PGRAPH_BETA) = tex_beta(nv1, quad, (s + 0.5) / ns, (t + 0.5) / nt);
     for (int yy = (int) (miny - 0.5); yy <= (int) (maxy + 0.5); yy++)
         for (int xx = (int) (minx - 0.5); xx <= (int) (maxx + 0.5); xx++) {
             double fx = xx + 0.5, fy = yy + 0.5;
@@ -1227,6 +1255,7 @@ nv1_texel(nv1_t *nv1, int quad, uint32_t data)
             if (in && in_clip(nv1, xx, yy))
                 nv1_put(nv1, xx, yy, c);
         }
+    PG(PGRAPH_BETA) = old_beta;
     if (nv1->eng.pix == ns * nt)
         nv1_op_done(nv1);
 }
@@ -1501,13 +1530,79 @@ nv1_pgraph_method(nv1_t *nv1, int cls, uint32_t chid, uint32_t subch, uint32_t m
                 nv1->eng.poly_have = 1;
                 return;
             }
-            if (cls == CLS_TRI && mthd >= 0x310 && mthd <= 0x318) {
-                nv1->eng.tri[(mthd - 0x310) / 4] = data;
-                if (mthd == 0x318) {
-                    nv1_triangle(nv1, nv1->eng.tri, c);
-                    nv1_op_done(nv1);
+            if (cls == CLS_TRI) {
+                /* envytools rnndb nv1_solid.xml: TRIANGLE 310h, TRIANGLE32
+                   320h, TRIMESH 400h (a strip: each vertex makes a triangle
+                   with the previous two), TRIMESH32 480h, CTRIANGLE 500h and
+                   CTRIMESH 580h (colour, then the vertices). */
+                uint32_t v = data;
+                int      have = 0;
+                if (mthd >= 0x310 && mthd <= 0x318) {
+                    nv1->eng.tri[(mthd - 0x310) / 4] = data;
+                    nv1->eng.tri_n                   = (mthd - 0x310) / 4 + 1;
+                    if (mthd == 0x318) {
+                        nv1_triangle(nv1, nv1->eng.tri, c);
+                        nv1_op_done(nv1);
+                    }
+                    return;
                 }
-                return;
+                if (mthd >= 0x320 && mthd < 0x338) {
+                    int i                  = (mthd - 0x320) / 4;
+                    nv1->eng.tri32[i]      = (int32_t) data;
+                    if (i & 1)
+                        nv1->eng.tri[i / 2] = ((uint32_t) (nv1->eng.tri32[i] & 0xffff) << 16) | (nv1->eng.tri32[i - 1] & 0xffff);
+                    nv1->eng.tri_n = i / 2 + 1;
+                    if (i == 5) {
+                        nv1_triangle(nv1, nv1->eng.tri, c);
+                        nv1_op_done(nv1);
+                    }
+                    return;
+                }
+                if (mthd >= 0x400 && mthd < 0x480)
+                    have = 1;
+                else if (mthd >= 0x480 && mthd < 0x500) {
+                    int i = (mthd >> 2) & 1;
+                    nv1->eng.tri32[i] = (int32_t) data;
+                    if (!i)
+                        return;
+                    v    = ((uint32_t) (nv1->eng.tri32[1] & 0xffff) << 16) | (nv1->eng.tri32[0] & 0xffff);
+                    have = 1;
+                } else if (mthd >= 0x500 && mthd < 0x580) {
+                    int i = (mthd >> 2) & 3;
+                    if (!i) {
+                        nv1->eng.tri_color = data;
+                        nv1->eng.tri_n     = 0;
+                        return;
+                    }
+                    nv1->eng.tri[i - 1] = data;
+                    nv1->eng.tri_n      = i;
+                    if (i == 3) {
+                        nv1_triangle(nv1, nv1->eng.tri, nv1_expand_color(nv1, nv1->eng.tri_color));
+                        nv1_op_done(nv1);
+                    }
+                    return;
+                } else if (mthd >= 0x580 && mthd < 0x600) {
+                    if (!(mthd & 4)) {
+                        nv1->eng.tri_color = data;
+                        return;
+                    }
+                    c    = nv1_expand_color(nv1, nv1->eng.tri_color);
+                    have = 1;
+                }
+                if (have) {
+                    if (nv1->eng.tri_n < 3)
+                        nv1->eng.tri[nv1->eng.tri_n++] = v;
+                    else {
+                        nv1->eng.tri[0] = nv1->eng.tri[1];
+                        nv1->eng.tri[1] = nv1->eng.tri[2];
+                        nv1->eng.tri[2] = v;
+                    }
+                    if (nv1->eng.tri_n == 3) {
+                        nv1_triangle(nv1, nv1->eng.tri, c);
+                        nv1_op_done(nv1);
+                    }
+                    return;
+                }
             }
             break;
         case CLS_BLIT:
@@ -1612,6 +1707,7 @@ nv1_pgraph_method(nv1_t *nv1, int cls, uint32_t chid, uint32_t subch, uint32_t m
         case CLS_TEXQUADBETA:
             {
                 int quad = (cls == CLS_TEXQUAD || cls == CLS_TEXQUADBETA);
+                nv1->eng.beta_class = (cls == CLS_TEXLINBETA || cls == CLS_TEXQUADBETA);
                 int nv   = quad ? 9 : 4;
                 if (mthd == 0x304) {
                     nv1->eng.subdivide = data;
@@ -1627,10 +1723,25 @@ nv1_pgraph_method(nv1_t *nv1, int cls, uint32_t chid, uint32_t subch, uint32_t m
                     nv1->eng.vtx_fract[(mthd - 0x350) / 4] = data;
                     return;
                 }
-                if (mthd >= 0x380 && mthd < 0x394)
-                    return; /* VTX_BETA: lighting, not applied */
+                if (mthd >= 0x380 && mthd < 0x394) {
+                    /* VTX_BETA: two 16-bit (1.15) vertex betas per word. */
+                    int k                          = (mthd - 0x380) / 4;
+                    nv1->eng.vtx_beta[2 * k]     = data & 0xffff;
+                    nv1->eng.vtx_beta[2 * k + 1] = data >> 16;
+                    return;
+                }
                 if (mthd >= 0x400 && mthd < 0x480) {
-                    nv1_texel(nv1, quad, data);
+                    /* Texels per word by the source format, as for IFC:
+                       driver 4.02.101 sends 16 bpp icons as A1R5G5B5 pairs. */
+                    int fmt = extr(opts(nv1), 9, 4) % 5;
+                    if (fmt == 0 || fmt == 4) {
+                        nv1_texel(nv1, quad, data & 0xffff);
+                        nv1_texel(nv1, quad, data >> 16);
+                    } else if (fmt == 3) {
+                        for (int b = 0; b < 4; b++)
+                            nv1_texel(nv1, quad, ((data >> (8 * b)) & 0xff) | 0xff00);
+                    } else
+                        nv1_texel(nv1, quad, data);
                     return;
                 }
                 break;
