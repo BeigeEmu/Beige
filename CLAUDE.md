@@ -2345,12 +2345,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   NV3/NV4 framework; report `F:\Claude\Beige\Reports\NV1 first stage 2026-11-24.md`): "NVIDIA NV1 (Diamond Edge 3D
   3400)" (`nv1`, 10DEh, 2/4 MB VRAM) and "SGS-Thomson STG2000 (Diamond Edge 3D 2200)" (`stg2000`, 104Ah, 1/2 MB),
   BIOSes `video/nvidia/nv1/Diamond Edge 3D 3000|2000 ... 1.00.bin`. Sources in `Info\Specs\Video\NVIDIA\NV1 (STG2000)`
-  (STG2000 datasheets, XFree86 3.3.6's nv1ref.h/nv1driver.c, envytools). Two PCI functions (datasheet A): 0 the VGA
+  (STG2000 datasheets -- the 102-page early edition, VL-Bus and Sound Blaster emulation, also as `stg2000.pdf`; rev C
+  preliminary; Sep 1996, as text in `stg2000_sep96.pdf` and as a scan -- XFree86 3.3.6's nv1ref.h/nv1driver.c, envytools). Two PCI functions (datasheet A): 0 the VGA
   (device 0008h, class 030000h, no BARs), 1 the NV engine (0009h, class 048000h, BAR0 32 MB: registers to FFFFFFh, VRAM
   from 1000000h); one ROM BAR (4 MB aligned) for both. The VGA is Beige's VGA core (on the chip it is emulated: PRM's
   access log, TRACE 6C1F00h bit 0, is replayed by the BIOS's INT 1Ch handler into PFB/PDAC); `nv1_native()` shows PFB's
   native scan-out only while TRACE and PRM CONFIG_0's TEXT bit are clear. The VGA function's legacy decode ignores its
-  command register (the P/I-P54TP4XE's Award BIOS writes 0 there). The BIOS's real-mode window: B0000h-B1FFFh = PRM's
+  command register (the P/I-P54TP4XE's Award BIOS writes 0 there; every datasheet edition says IO_SPACE gates it).
+  PSTRAPS (608000h) holds the datasheet's power-on strap byte MD[4:0] (section 7: 04h NV1, 07h STG2000; placement inferred). The BIOS's real-mode window: B0000h-B1FFFh = PRM's
   first 8 KB, B1E40h selects an 8 KB NV page shown at B2000h, live only between "GoNV" and "NoNV" dword writes to B1E04h
   (else VGA memory); the BIOS sizes VRAM through PFB BOOT_0 and FB dword banks (`nv1_fb_present()`). PDAC is the
   STG1732/1764 (palette through the VGA core's, 6/8-bit by RGB_PAL_CTRL and PRM CONFIG_0 bit 4; VPLL = N / (M * P) x
