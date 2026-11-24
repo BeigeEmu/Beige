@@ -839,7 +839,9 @@ ibm_rgb528_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
             temp = ramdac->indexed_data[ramdac->index];
             switch (ramdac->index) {
                 case 0x0000: /* Revision */
-                    temp = (ramdac->type == 525) ? 0xf0 : 0xe0;
+                    /* Beige: the RGB526 (Number Nine T2R) reads C0h, ID 02h, as
+                       X.Org's IBMramdacProbe() tells them apart. */
+                    temp = (ramdac->type == 525) ? 0xf0 : ((ramdac->type == 526) ? 0xc0 : 0xe0);
                     break;
                 case 0x0001: /* ID */
                     temp = (ramdac->type == 525) ? 0x01 : 0x02;
@@ -1184,6 +1186,25 @@ ibm_rgb528_ramdac_get_port_bpp(void *priv)
     return ramdac ? ibm_rgb528_port_bpp(ramdac) : 0;
 }
 
+/* Beige: the current index register, for debugging the Number Nine. */
+uint16_t
+ibm_rgb528_ramdac_get_indexed_index(void *priv)
+{
+    const ibm_rgb528_ramdac_t *ramdac = (ibm_rgb528_ramdac_t *) priv;
+
+    return ramdac ? ramdac->index : 0;
+}
+
+/* Beige: a palette entry (ch 0 red, 1 green, 2 blue), for debugging the
+   Number Nine. */
+uint8_t
+ibm_rgb528_ramdac_get_palette(void *priv, int ch, int index)
+{
+    const ibm_rgb528_ramdac_t *ramdac = (ibm_rgb528_ramdac_t *) priv;
+
+    return ramdac ? ramdac->palettes[ch % 3][index & 0xff] : 0;
+}
+
 uint8_t
 ibm_rgb528_ramdac_get_indexed(void *priv, uint16_t index)
 {
@@ -1238,6 +1259,22 @@ const device_t ibm_rgb525_ramdac_device = {
     .internal_name = "ibm_rgb525_ramdac",
     .flags         = 0,
     .local         = 525,
+    .init          = ibm_rgb528_ramdac_init,
+    .close         = ibm_rgb528_ramdac_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+/* Beige: the RGB526 (the Number Nine Revolution 3D's), the RGB528's register
+   set with its own revision code. */
+const device_t ibm_rgb526_ramdac_device = {
+    .name          = "IBM RGB526 RAMDAC",
+    .internal_name = "ibm_rgb526_ramdac",
+    .flags         = 0,
+    .local         = 526,
     .init          = ibm_rgb528_ramdac_init,
     .close         = ibm_rgb528_ramdac_close,
     .reset         = NULL,

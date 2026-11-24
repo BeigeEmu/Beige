@@ -63,6 +63,8 @@
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
 #include <beige/plat_unused.h>
+#include <beige/debug_cmd.h>
+#include "cpu.h"
 
 #define N9_T2R  0
 #define N9_T2R4 1
@@ -305,6 +307,46 @@ n9_log(const char *fmt, ...)
 
 static void n9_update_mappings(n9_t *n9);
 
+static n9_t *n9_dbg;
+static inline int n9_vga_shown(const n9_t *n9);
+
+/* debug_cmd "dev log <n>": the log level (BEIGE_N9_LOG) while running;
+   "dev dac": the RAMDAC's state. */
+static void
+n9_debug_hook(const char *args)
+{
+    int l;
+
+    if (args && (sscanf(args, "log %i", &l) == 1)) {
+        n9_do_log = l;
+        pclog("N9: log level %i\n", l);
+    } else if (args && !strncmp(args, "dac", 3) && n9_dbg) {
+        /* The RAMDAC's mode registers and palette, the VGA DAC state. */
+        svga_t *svga = &n9_dbg->svga;
+
+        pclog("N9: DAC 0A %02X 0B %02X 0C %02X 0D %02X 0E %02X 07 %02X 70 %02X 71 %02X 72 %02X; dac_mask %02X type %i vga_ctrl %08X shown %i\n",
+              ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0a), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0b),
+              ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0c), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0d),
+              ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0e), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x07),
+              ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x71),
+              ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x72), svga->dac_mask, svga->ramdac_type, n9_dbg->vga_ctrl,
+              n9_vga_shown(n9_dbg));
+        pclog("N9: svga render %s bpp %i hdisp %i dispend %i vtotal %i latch %06X rowoffset %i dpms %i override %i "
+              "fullchange %i lowres %i crtc17 %02X scrblank %02X attr_pal %02X 1CON %08X 2CON %08X\n",
+              (svga->render == svga_render_blank) ? "blank" : ((svga->render == svga_render_15bpp_highres) ? "15" : "other"),
+              svga->bpp, svga->hdisp, svga->dispend, svga->vtotal, svga->memaddr_latch, svga->rowoffset, svga->dpms,
+              svga->override, svga->fullchange, svga->lowres, svga->crtc[0x17], svga->scrblank, svga->attr_palette_enable,
+              n9_dbg->gregs[G_CRT_1CON >> 2], n9_dbg->gregs[G_CRT_2CON >> 2]);
+        for (int i = 0; i < 256; i += 64) {
+            pclog("N9: pal %02X:", i);
+            for (int j = 0; j < 16; j += 4)
+                pclog(" %02X%02X%02X", ibm_rgb528_ramdac_get_palette(svga->ramdac, 0, i + j),
+                      ibm_rgb528_ramdac_get_palette(svga->ramdac, 1, i + j), ibm_rgb528_ramdac_get_palette(svga->ramdac, 2, i + j));
+            pclog("\n");
+        }
+    }
+}
+
 /* The VGA core drives the DAC: VGA_CTRL vid_mux (bit 2) on the Series 3; on
    the Series 4 its vga_mux (bit 0) switches memory and video together. */
 static inline int
@@ -329,6 +371,10 @@ n9_dac_write(n9_t *n9, int rs, uint8_t val)
     rs &= 0x0f;
     if (rs >= 8)
         return; /* The IBM DAC decodes three register selects. */
+    if (n9_do_log && (rs >= 4))
+        n9_log("N9: DAC rs %i = %02X (index lo %02X hi %02X) at %04X:%08X\n", rs, val,
+               ibm_rgb528_ramdac_get_indexed_index(svga->ramdac) & 0xff, ibm_rgb528_ramdac_get_indexed_index(svga->ramdac) >> 8,
+               CS, cpu_state.pc);
     ibm_rgb528_ramdac_out(n9_dac_port[rs & 3], rs & 4, val, svga->ramdac, svga);
 }
 
@@ -1555,12 +1601,54 @@ typedef struct n9_tex_t {
     uint32_t key_hi;
 } n9_tex_t;
 
+static uint32_t n9_texel(n9_t *n9, n9_tex_t *t, int lod, int u, int v, int *keyed);
+
+/* BEIGE_N9_TEXDUMP=<dir>: each new texture's LOD0 as <dir>/n9tex_NNN_<org>_<fmt>.ppm and its
+   alpha as .pgm, decoded as the 3D engine reads it. */
+static void
+n9_tex_dump(n9_t *n9, n9_tex_t *t, uint32_t tc)
+{
+    static int  n;
+    const char *dir = getenv("BEIGE_N9_TEXDUMP");
+    char        fn[1024];
+    int         w = 1 << t->lw2, h = 1 << t->lh2;
+    FILE       *f, *fa;
+
+    if (!dir || (n >= 400))
+        return;
+    snprintf(fn, sizeof(fn), "%s/n9tex_%03i_%06X_%02X_%08X.ppm", dir, n, t->org[0], t->tsize, tc);
+    f = fopen(fn, "wb");
+    fn[strlen(fn) - 3] = 'p';
+    fn[strlen(fn) - 2] = 'g';
+    fa = fopen(fn, "wb");
+    n++;
+    if (f && fa) {
+        fprintf(f, "P6\n%i %i\n255\n", w, h);
+        fprintf(fa, "P5\n%i %i\n255\n", w, h);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                uint32_t c = n9_texel(n9, t, 0, x, y, NULL);
+
+                fputc((c >> 16) & 0xff, f);
+                fputc((c >> 8) & 0xff, f);
+                fputc(c & 0xff, f);
+                fputc(c >> 24, fa);
+            }
+    }
+    if (f)
+        fclose(f);
+    if (fa)
+        fclose(fa);
+}
+
 static void
 n9_3d_tex_setup(n9_t *n9, n9_tex_t *t)
 {
     uint32_t tc  = n9_dreg(n9, DE_TEXCNTRL);
     uint32_t c3d = n9_dreg(n9, DE_3DCNTRL);
+    uint32_t tptch;
     int      maxlod;
+    int      dump = 0;
 
     t->on = tc & 1;
     if (!t->on)
@@ -1600,25 +1688,55 @@ n9_3d_tex_setup(n9_t *n9, n9_tex_t *t)
         if (t->lods > maxlod)
             t->lods = maxlod;
     }
+    /* Texture pitch: TPTCH (38h) on the Series 4; the Series 3 has no TPTCH
+       (38h reserved) and REV3DD32.DLL loads the pitch into SPTCH (40h) beside
+       LOD0_ORG, each LOD's origin into 104h + 4n. There every level has
+       that pitch: the driver lays a mipmap chain out in two dimensions, LOD1
+       right of LOD0, LOD2 under LOD1 and so on (128x128 at 16 bpp: pitch 180h,
+       LOD1 at +100h, LOD2 at +6000h). On the Series 4 each level has half the
+       previous pitch (16-byte aligned). Zero: rows packed. */
+    tptch = n9_dreg(n9, (n9->type == N9_T2R4) ? DE_TPTCH : DE_SPTCH) & 0xffff;
     for (int i = 0; i < t->lods; i++) {
-        uint32_t p = n9_dreg(n9, DE_TPTCH) & 0xffff;
+        uint32_t p = tptch;
         int      w = t->lw2 - i;
 
-        /* The Series 3's Win9x driver leaves TPTCH at 0: its rows are then
-           taken as packed, each level's width at 128-bit alignment. */
         if (!p)
             p = ((((w < 0) ? 1 : (1 << w)) * t->bits) >> 3);
-        else
+        else if (n9->type == N9_T2R4)
             p >>= i;
         p = (p + 15) & ~15;
         t->org[i]   = n9_dreg(n9, ((n9->type == N9_T2R4) ? DE_LOD0_T2R4 : DE_LOD0_T2R) + i * 4) & 0x1fffff0;
         t->pitch[i] = (p < 16) ? 16 : p;
     }
-    if (n9_dreg(n9, DE_TPTCH) & 0xffff)
-        t->pitch[0] = n9_dreg(n9, DE_TPTCH) & 0xffff;
+    if (tptch)
+        t->pitch[0] = tptch;
+    if (n9_do_log) {
+        /* Each texture set-up once (by control word and origin). */
+        static uint32_t seen[512][2];
+        static int      nseen;
+        int             found = 0;
+
+        for (int i = 0; i < nseen; i++)
+            if ((seen[i][0] == tc) && (seen[i][1] == t->org[0]))
+                found = 1;
+        if (!found && (nseen < 512)) {
+            seen[nseen][0]   = tc;
+            seen[nseen++][1] = t->org[0];
+            n9_log("N9: texture tc %08X fmt %02X %ibpp %ix%i lods %i tptch %04X org %06X %06X %06X pitch %i %i\n", tc,
+                   t->tsize, t->bits, 1 << t->lw2, 1 << t->lh2, t->lods, tptch, t->org[0], t->org[1],
+                   t->org[2], t->pitch[0], t->pitch[1]);
+            dump = 1;
+        }
+    }
     t->border     = n9_dreg(n9, DE_TBORD);
     t->key_on     = !!(c3d & 0x8000);
     t->key_out    = !!(c3d & 0x4000);
+    if (n9->type != N9_T2R4) {
+        /* Series 3: 15:14 01 inclusive, 10 exclusive (the Series 4: 15 enable,
+           14 exclusive). */
+        t->key_on  = (((c3d >> 14) & 3) == 1) || (((c3d >> 14) & 3) == 2);
+        t->key_out = ((c3d >> 14) & 3) == 2;
+    }
     t->key_lo     = n9_dreg(n9, DE_KEY3D_LO) & 0xffffff;
     t->key_hi     = n9_dreg(n9, DE_KEY3D_HI) & 0xffffff;
     if (t->pal) {
@@ -1629,6 +1747,8 @@ n9_3d_tex_setup(n9_t *n9, n9_tex_t *t)
         for (int i = 0; i < n; i++)
             t->palette[i] = n9_expand(t->fmt, n9_px_read(n9, po + i * esz, esz));
     }
+    if (dump)
+        n9_tex_dump(n9, t, tc);
 }
 
 /* One texel, ARGB 8888; *keyed set when it falls in the 3D key range. */
@@ -1778,13 +1898,29 @@ n9_tex_sample(n9_t *n9, n9_tex_t *t, int lod, float u, float v, int nearest, int
         uint32_t t11;
 
         /* 3D keying acts on the nearest texel, before filtering. */
-        n9_texel(n9, t, lod, x0 + (ffu >= 128), y0 + (ffv >= 128), &k);
-        if (k && keyed)
-            *keyed = 1;
-        t00 = n9_texel(n9, t, lod, x0, y0, NULL);
-        t10 = n9_texel(n9, t, lod, x0 + 1, y0, NULL);
-        t01 = n9_texel(n9, t, lod, x0, y0 + 1, NULL);
-        t11 = n9_texel(n9, t, lod, x0 + 1, y0 + 1, NULL);
+        if (t->key_on && keyed) {
+            n9_texel(n9, t, lod, x0 + (ffu >= 128), y0 + (ffv >= 128), &k);
+            if (k)
+                *keyed = 1;
+        }
+        if ((t->bits == 16) && !t->pal && (t->fmt <= 4) && (x0 >= 0) && (y0 >= 0) &&
+            ((x0 + 1) < (1 << ((t->lw2 > lod) ? (t->lw2 - lod) : 0))) &&
+            ((y0 + 1) < (1 << ((t->lh2 > lod) ? (t->lh2 - lod) : 0)))) {
+            /* The 2x2 block inside the map, 16-bit texels: what n9_texel()
+               would read (no wrap, clamp or mirror applies there). */
+            uint32_t a0 = t->org[lod] + (uint32_t) y0 * t->pitch[lod] + (uint32_t) x0 * 2;
+            uint32_t a1 = a0 + t->pitch[lod];
+
+            t00 = n9_expand(t->fmt, n9_px_read(n9, a0, 2));
+            t10 = n9_expand(t->fmt, n9_px_read(n9, a0 + 2, 2));
+            t01 = n9_expand(t->fmt, n9_px_read(n9, a1, 2));
+            t11 = n9_expand(t->fmt, n9_px_read(n9, a1 + 2, 2));
+        } else {
+            t00 = n9_texel(n9, t, lod, x0, y0, NULL);
+            t10 = n9_texel(n9, t, lod, x0 + 1, y0, NULL);
+            t01 = n9_texel(n9, t, lod, x0, y0 + 1, NULL);
+            t11 = n9_texel(n9, t, lod, x0 + 1, y0 + 1, NULL);
+        }
         return n9_lerp_argb(n9_lerp_argb(t00, t10, ffu), n9_lerp_argb(t01, t11, ffu), ffv);
     }
 }
@@ -1817,6 +1953,38 @@ n9_pack(uint32_t argb, int dsize)
         default:
             return argb;
     }
+}
+
+/* 3D_CNTRL DOP (bit 16): an 8x8 ordered dither before a 332/1555/565 store
+   (inferred: the matrix is the usual Bayer one). The value
+   added is the threshold scaled to each channel's dropped bits. */
+static const uint8_t n9_bayer8[8][8] = {
+    { 0, 32, 8, 40, 2, 34, 10, 42 }, { 48, 16, 56, 24, 50, 18, 58, 26 },
+    { 12, 44, 4, 36, 14, 46, 6, 38 }, { 60, 28, 52, 20, 62, 30, 54, 22 },
+    { 3, 35, 11, 43, 1, 33, 9, 41 }, { 51, 19, 59, 27, 49, 17, 57, 25 },
+    { 15, 47, 7, 39, 13, 45, 5, 37 }, { 63, 31, 55, 23, 61, 29, 53, 21 }
+};
+
+static inline uint32_t
+n9_dither(uint32_t argb, int dsize, int x, int y, int m)
+{
+    static const uint8_t drop[4][3] = { { 3, 3, 2 }, { 3, 3, 3 }, { 0, 0, 0 }, { 3, 2, 3 } };
+    int t = n9_bayer8[y & m][x & m]; /* the 2x2/4x4 Bayer matrices are its corner, scaled */
+    uint32_t o = argb & 0xff000000;
+
+    if (dsize == 2)
+        return argb;
+    for (int i = 0; i < 3; i++) {
+        int sh = 16 - i * 8;
+        int v  = (int) ((argb >> sh) & 0xff);
+        int d  = drop[dsize][i];
+
+        v += t >> (6 - d);
+        if (v > 255)
+            v = 255;
+        o |= (uint32_t) v << sh;
+    }
+    return o;
 }
 
 static inline uint32_t
@@ -1893,6 +2061,8 @@ typedef struct n9_3d_t {
     uint32_t alpha;
     int      rop;
     int      solid;
+    int      dmask; /* ordered dither: 0 off, 1 2x2, 3 4x4, 7 8x8 */
+    int      afog;  /* Series 3 AMSK: alpha fogged too */
 } n9_3d_t;
 
 static void
@@ -1900,6 +2070,23 @@ n9_3d_init(n9_t *n9, n9_3d_t *s)
 {
     s->n9    = n9;
     s->c3d   = n9_dreg(n9, DE_3DCNTRL);
+    s->dmask = (s->c3d & 0x10000) ? 7 : 0;
+    s->afog  = 0;
+    if (n9->type != N9_T2R4) {
+        /* Series 3 3D_CTRL where it differs:
+           17:16 DOP, dither 0 off / 1 2x2 / 2 4x4 / 3 8x8 (the Series 4 has DOP
+           16 and ABS, alpha blend select, at 17 -- REV3DD32 sets 30000h with
+           D3D's dithering, which as ABS inverted every alpha-tested texel);
+           21 reserved (SSC on the Series 4), 26 AMSK, alpha fogged (RSC on
+           the Series 4); 15:14 3D keying, taken in n9_3d_tex_setup(). */
+        static const int dm[4] = { 0, 1, 3, 7 };
+
+        s->dmask = dm[(s->c3d >> 16) & 3];
+        s->afog  = !!(s->c3d & 0x4000000);
+        s->c3d &= ~(0x30000 | 0x200000 | 0x4000000);
+        if (s->dmask)
+            s->c3d |= 0x10000;
+    }
     s->tc    = n9_dreg(n9, DE_TEXCNTRL);
     s->ac    = n9_dreg(n9, DE_ACNTRL);
     s->dsize = (n9_dreg(n9, DE_BUF_CTRL) >> 24) & 3;
@@ -2008,6 +2195,8 @@ n9_3d_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *sp
         r = (r * f + (int) ((s->fog >> 16) & 0xff) * (255 - f)) / 255;
         g = (g * f + (int) ((s->fog >> 8) & 0xff) * (255 - f)) / 255;
         b = (b * f + (int) (s->fog & 0xff) * (255 - f)) / 255;
+        if (s->afog)
+            a = (a * f + (int) (s->fog >> 24) * (255 - f)) / 255;
     }
 
     if (a < 0) a = 0;
@@ -2065,8 +2254,11 @@ n9_3d_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *sp
 
     if ((c3d & 0x20000000) && have_tex && (s->bpp == 1))
         res = texel & 0xff; /* 8-bit index mode: the index straight to the DAC */
-    else
+    else {
+        if (c3d & 0x10000)
+            res = n9_dither(res, s->dsize, x, y, s->dmask);
         res = n9_pack(res, s->dsize);
+    }
 
     res = n9_rop(s->rop, res, dst);
     res = (dst & ~mask) | (res & mask);
@@ -2083,9 +2275,13 @@ n9_3d_lod(n9_3d_t *s, float dudx, float dvdx, float dudy, float dvdy, int *frac)
     int   li;
 
     *frac = 0;
-    if (rho <= 1.0f)
+    if (!(rho > 1.0f)) /* NaN too */
         return 0;
-    l  = 0.5f * log2f(rho);
+    l = 0.5f * log2f(rho);
+    if (!(l < (float) (s->tex.lods - 1))) { /* also infinite: (int) inf is INT_MIN */
+        *frac = 0;
+        return s->tex.lods - 1;
+    }
     li = (int) l;
     *frac = (int) ((l - (float) li) * 256.0f);
     if (li >= s->tex.lods - 1) {
@@ -2105,6 +2301,9 @@ n9_trian3d(n9_t *n9)
     float      ctr;
     n9_plane_t pz, pc[4], ps[4], pu, pv, pw;
     float      tw, th;
+    float      edx[3], edy[3], erow[3] = { 0.0f, 0.0f, 0.0f };
+    int        etl[3];
+    int        need_col, need_spec;
 
     n9_3d_init(n9, &s);
     n9_3d_vtx(n9, 1, &v[0]);
@@ -2117,6 +2316,25 @@ n9_trian3d(n9_t *n9)
                v[0].x, v[0].y, v[0].z, v[0].w, n9_dreg(n9, DE_CP0 + 5 * 4), v[0].u, v[0].v,
                v[1].x, v[1].y, v[1].z, v[1].w, n9_dreg(n9, DE_CP0 + 13 * 4), v[1].u, v[1].v,
                v[2].x, v[2].y, v[2].z, v[2].w, n9_dreg(n9, DE_CP0 + 21 * 4), v[2].u, v[2].v);
+
+    if (n9_do_log) {
+        /* Each 3D state once (3D_CNTRL, ACNTRL, TEX_CNTRL's low half and format). */
+        static uint32_t seen[256][3];
+        static int      nseen;
+        int             found = 0;
+        uint32_t        k2    = s.tc & 0x1f00ffff;
+
+        for (int i = 0; i < nseen; i++)
+            if ((seen[i][0] == s.c3d) && (seen[i][1] == s.ac) && (seen[i][2] == k2))
+                found = 1;
+        if (!found && (nseen < 256)) {
+            seen[nseen][0]   = s.c3d;
+            seen[nseen][1]   = s.ac;
+            seen[nseen++][2] = k2;
+            n9_log("N9: 3D state c3d %08X ac %08X tc %08X buf %08X alpha %08X fog %08X glb %08X\n", s.c3d, s.ac, s.tc,
+                   n9_dreg(n9, DE_BUF_CTRL), s.alpha, s.fog, n9_dreg(n9, DE_GLBLENDC));
+        }
+    }
 
     area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
     if (!(area != 0.0f) || (fabsf(area) > 1e12f))
@@ -2177,6 +2395,25 @@ n9_trian3d(n9_t *n9)
     if (maxx > 4095) maxx = 4095;
     if (maxy > 4095) maxy = 4095;
 
+    /* Per edge: its deltas and whether a pixel exactly on it is inside
+       (top-left rule: a top edge, horizontal with the interior below, or a
+       left edge; with the edges oriented so the interior is on the positive
+       side, y down, those run +x or -y. The second stage's test took the
+       bottom-right edges, the opposite of the bounding box's, which drops the
+       last column and row: 3DMark 99's polygon tests showed a 1-pixel grid
+       between quads). */
+    for (int e = 0; e < 3; e++) {
+        const n9_vtx_t *a = &v[e], *b = &v[(e + 1) % 3];
+        float           dy = (area > 0.0f) ? (b->y - a->y) : (a->y - b->y);
+        float           dx = (area > 0.0f) ? (b->x - a->x) : (a->x - b->x);
+
+        edx[e] = b->x - a->x;
+        edy[e] = b->y - a->y;
+        etl[e] = (dy == 0.0f && dx > 0.0f) || (dy < 0.0f);
+    }
+    need_col  = !s.solid;
+    need_spec = (s.c3d & 0x2000000) || ((s.c3d & 0x8000000) && !(s.tc & 0x08));
+
     for (int y = miny; y <= maxy; y++) {
         float py = (float) y + ctr;
         int   xl = minx;
@@ -2211,9 +2448,13 @@ n9_trian3d(n9_t *n9)
                 xr = maxx;
         }
 
+        for (int e = 0; e < 3; e++)
+            erow[e] = edx[e] * (py - v[e].y);
+
         for (int x = xl; x <= xr; x++) {
             float px = (float) x + ctr;
-            float col[4], spec[4];
+            float col[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
+            float spec[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
             int   inside;
 
             if (s.c3d & 0x10000000) {
@@ -2224,36 +2465,34 @@ n9_trian3d(n9_t *n9)
                 /* Edge functions with the top-left rule. */
                 inside = 1;
                 for (int e = 0; e < 3; e++) {
-                    const n9_vtx_t *a = &v[e], *b = &v[(e + 1) % 3];
-                    float           ef = (b->x - a->x) * (py - a->y) - (b->y - a->y) * (px - a->x);
+                    float ef = erow[e] - edy[e] * (px - v[e].x);
 
                     if (area < 0.0f)
                         ef = -ef;
-                    if (ef < 0.0f) {
+                    if ((ef < 0.0f) || ((ef == 0.0f) && !etl[e])) {
                         inside = 0;
                         break;
-                    }
-                    if (ef == 0.0f) {
-                        float dy = (area > 0.0f) ? (b->y - a->y) : (a->y - b->y);
-                        float dx = (area > 0.0f) ? (b->x - a->x) : (a->x - b->x);
-                        /* Top edge (horizontal, interior below) or left edge. */
-                        if (!((dy == 0.0f && dx < 0.0f) || (dy > 0.0f))) {
-                            inside = 0;
-                            break;
-                        }
                     }
                 }
             }
             if (!inside)
                 continue;
 
-            for (int i = 0; i < 4; i++) {
-                col[i]  = n9_pl(&pc[i], px, py);
-                spec[i] = n9_pl(&ps[i], px, py);
-                if (col[i] < 0.0f) col[i] = 0.0f;
-                if (col[i] > 255.0f) col[i] = 255.0f;
-                if (spec[i] < 0.0f) spec[i] = 0.0f;
-                if (spec[i] > 255.0f) spec[i] = 255.0f;
+            /* Only what the pixel uses: no colour planes under SOLID, no
+               specular/fog planes when neither is on. */
+            if (need_col) {
+                for (int i = 0; i < 4; i++) {
+                    col[i] = n9_pl(&pc[i], px, py);
+                    if (col[i] < 0.0f) col[i] = 0.0f;
+                    if (col[i] > 255.0f) col[i] = 255.0f;
+                }
+            }
+            if (need_spec) {
+                for (int i = 0; i < 4; i++) {
+                    spec[i] = n9_pl(&ps[i], px, py);
+                    if (spec[i] < 0.0f) spec[i] = 0.0f;
+                    if (spec[i] > 255.0f) spec[i] = 255.0f;
+                }
             }
 
             if (s.tex.on) {
@@ -3172,7 +3411,14 @@ n9_w_read(n9_t *n9, uint32_t off)
     switch (off) {
         case 0x00:
         case 0x28:
-            return n9->wregs[off >> 2] & ~0x100; /* never busy */
+            /* Bit 8 (BSY). The T2R's REV3DD32.DLL spins until it
+               reads 1 before every MW0_CTRL write that starts or ends a YUV
+               surface (test [regs+2000h],100h / jz), so on the Series 3 it reads
+               as "ready". The T2R4's SHD32.DLL never polls it: there it stays 0,
+               "not busy". */
+            if (n9->type == N9_T2R4)
+                return n9->wregs[off >> 2] & ~0x100;
+            return n9->wregs[off >> 2] | 0x100;
         case 0x14:
             return n9->wregs[0x10 >> 2];
         case 0x3c:
@@ -3685,7 +3931,7 @@ n9_init(const device_t *info)
     svga->decode_mask       = n9->vram_mask;
     svga->vram_display_mask = n9->vram_mask;
     svga->vblank_start      = n9_vblank_start;
-    svga->ramdac            = device_add(&ibm_rgb528_ramdac_device);
+    svga->ramdac            = device_add((n9->type == N9_T2R4) ? &ibm_rgb528_ramdac_device : &ibm_rgb526_ramdac_device);
     svga->clock_gen         = svga->ramdac;
     svga->getclock          = ibm_rgb528_getclock;
     svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
@@ -3805,6 +4051,8 @@ n9_init(const device_t *info)
     n9_update_mappings(n9);
 
     n9_log("N9: %s, %i MB %s\n", info->name, memory, n9->wram ? "WRAM" : "SGRAM");
+    n9_dbg = n9;
+    debug_cmd_set_device_hook(n9_debug_hook);
 
     return n9;
 }
@@ -3814,6 +4062,9 @@ n9_close(void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
+    debug_cmd_set_device_hook(NULL);
+    if (n9_dbg == n9)
+        n9_dbg = NULL;
     ddc_close(n9->ddc_dev);
     i2c_gpio_close(n9->i2c);
     svga_close(&n9->svga);
