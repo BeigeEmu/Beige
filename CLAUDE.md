@@ -2382,8 +2382,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   back to VGA. PGRAPH must trap INVALID_METHOD for the methods a class does not do in hardware (below 300h but NOTIFY):
   NVRM does them in software, among them the patch connections (SetImageOutput 200h); dropped, NVRM's patch check
   (C0061120h -> C0060BAFh -> C00615CDh in NVRM.VXD) failed and it kept every drawing object in software (black screen).
-  IFC/BITMAP data comes in vertical stripes SIZE_IN wide (inferred from NVDISP's 11-wide glyphs with SIZE_IN 8). Not
-  yet tried: other resolutions and depths, DirectDraw, the 3D (textured quad) classes, IFM, the audio side. Windows
+  IFC/BITMAP data comes in vertical stripes SIZE_IN wide (inferred from NVDISP's 11-wide glyphs with SIZE_IN 8).
+  640x480, 800x600 and 1024x768 work at 8, 16 and 32 bpp. NVDISP draws desktop icons with TEXLIN (class 0Dh): texels
+  pushed T-first over 2^S_LOG2 x 2^T_LOG2 cells, each filling its cell of the quad (bilinear; TEXQUAD's 9-point patch
+  form is a guess, BETA lighting ignored). 32 bpp scan-out is D1X1R10G10B10, and ITM converts framebuffer pixels to the
+  object's colour format (NVDISP saves screen areas by ITM and restores them by an A8R8G8B8 IFC; inferred). Not yet
+  tried: DirectDraw, Direct3D/the 3D classes in games, IFM, the audio side. Windows
   falls back to VGA (and Safe Mode) after a forced stop: shut it down from the Start menu. debug_cmd `dev` dumps the state (and PFIFO/PGRAPH),
   `dev log N` the next N NV register writes, `dev rlog N` reads, `dev vlog N` VGA port writes, `dev mlog N` the next N
   methods PGRAPH executes (with hash misses, traps, runouts, notifications), `dev view vga|native|auto` forces the

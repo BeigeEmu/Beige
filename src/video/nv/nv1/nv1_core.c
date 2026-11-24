@@ -140,9 +140,14 @@ nv1_render(svga_t *svga)
                     break;
                 }
             default:
-                pixel[x] = ((uint32_t) ram[(a + 2) & vmask] << 16) | ((uint32_t) ram[(a + 1) & vmask] << 8) | ram[a];
-                addr += 4;
-                break;
+                {
+                    /* D1X1R10G10B10 (envytools nv1/pgraph.rst); bit 31 is the
+                       DAC LUT bypass, taken as a linear ramp here. */
+                    uint32_t c = ram[a] | ((uint32_t) ram[(a + 1) & vmask] << 8) | ((uint32_t) ram[(a + 2) & vmask] << 16) | ((uint32_t) ram[(a + 3) & vmask] << 24);
+                    pixel[x]   = (((c >> 22) & 0xff) << 16) | (((c >> 12) & 0xff) << 8) | ((c >> 2) & 0xff);
+                    addr += 4;
+                    break;
+                }
         }
     }
 }
