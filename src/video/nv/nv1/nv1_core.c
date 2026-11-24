@@ -1223,10 +1223,12 @@ nv1_reset(void *priv)
     memset(nv1->r_ramro, 0, sizeof(nv1->r_ramro));
     nv1_engine_reset(nv1);
 
-    /* PMC_BOOT_0 (envytools pmc-id-nv1): NV1, implementation 1, revision
-       B (01h, also the PCI revision; datasheet A: 00h A, 01h B, 02h C);
-       foundry 0 = SGS. */
-    nv1->pmc_boot0  = 0x00010101;
+    /* PMC_BOOT_0 (envytools pmc-id-nv1): NV1, implementation 1, foundry 0 =
+       SGS; the low byte is also the PCI revision. Revision 03h = "NV1 Rev.
+       B03" in Diamond's NVRM.VXD: the 1.00 driver accepts 1-3, the 4.02.101
+       driver only 2 (B02), 3 (B03) and 4 (C01) -- with 01h it reports "Wrong
+       NV chip revision" and deadlocks at boot. */
+    nv1->pmc_boot0  = 0x00010103;
     nv1->pmc_intr   = 0;
     nv1->pmc_enable = 0;
 

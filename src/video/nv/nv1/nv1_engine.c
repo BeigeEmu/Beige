@@ -1630,7 +1630,17 @@ nv1_pgraph_method(nv1_t *nv1, int cls, uint32_t chid, uint32_t subch, uint32_t m
                 if (mthd >= 0x380 && mthd < 0x394)
                     return; /* VTX_BETA: lighting, not applied */
                 if (mthd >= 0x400 && mthd < 0x480) {
-                    nv1_texel(nv1, quad, data);
+                    /* Texels per word by the source format, as for IFC:
+                       driver 4.02.101 sends 16 bpp icons as A1R5G5B5 pairs. */
+                    int fmt = extr(opts(nv1), 9, 4) % 5;
+                    if (fmt == 0 || fmt == 4) {
+                        nv1_texel(nv1, quad, data & 0xffff);
+                        nv1_texel(nv1, quad, data >> 16);
+                    } else if (fmt == 3) {
+                        for (int b = 0; b < 4; b++)
+                            nv1_texel(nv1, quad, ((data >> (8 * b)) & 0xff) | 0xff00);
+                    } else
+                        nv1_texel(nv1, quad, data);
                     return;
                 }
                 break;
