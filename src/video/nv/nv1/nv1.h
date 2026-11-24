@@ -22,6 +22,7 @@ enum {
 #define NV1_PDMA     0x100000
 #define NV1_PTIMER   0x101000
 #define NV1_PAUDIO   0x300000
+#define NV1_CODEC    0x300500 /* AD1848-class codec: index, data, status, PIO at +0/10h/20h/30h */
 #define NV1_PGRAPH   0x400000
 #define NV1_PFB      0x600000
 #define NV1_PRAM     0x602000
@@ -105,6 +106,8 @@ typedef struct nv1_t {
     uint32_t r_pmc[0x4000 / 4];    /* PMC, PBUS, PFIFO */
     uint32_t r_pdma[0x2000 / 4];   /* PDMA, PTIMER */
     uint32_t r_paudio[0x1000 / 4]; /* PAUDIO */
+    uint8_t  codec_idx;      /* R0: index, MCE (bit 6), TRD (bit 5) */
+    uint8_t  codec_regs[32]; /* indirect registers I0-I31 */
     uint32_t r_pgraph[0x1000 / 4]; /* PGRAPH */
     uint32_t r_pfb[0x10000 / 4];   /* PFB .. PALT */
     uint32_t r_prm[PRM_SIZE / 4];  /* PRM */

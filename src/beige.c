@@ -2300,6 +2300,7 @@ pc_run(void)
     }
 #endif
     joystick_process(0); // Gameport 0
+    automation_joystick();
     endblit();
 
     debug_cmd_poll();

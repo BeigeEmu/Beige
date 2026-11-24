@@ -1303,6 +1303,13 @@ dma_wr8(nv1_t *nv1, uint32_t inst, uint32_t off, uint8_t v)
         mem_writeb_phys(p, v);
 }
 
+static uint8_t
+dma_rd8(nv1_t *nv1, uint32_t inst, uint32_t off)
+{
+    uint32_t p;
+    return dma_xlat(nv1, inst, off, 0, &p) ? mem_readb_phys(p) : 0;
+}
+
 static void
 dma_wr32(nv1_t *nv1, uint32_t inst, uint32_t off, uint32_t v)
 {
@@ -1330,6 +1337,33 @@ nv1_op_done(nv1_t *nv1)
         for (int i = 0; i < 16; i += 4)
             dma_wr32(nv1, n & 0xffff, i, 0);
     nv1_raise(nv1, PGRAPH_INTR, PGRAPH_INTR_NOTIFY);
+}
+
+/* IFM: a rectangle from the image DMA object to the framebuffer, rows pitch
+   bytes apart (0: packed), in the object's colour format (envytools rnndb
+   nv1_ifm.xml; the per-pixel source format is inferred from IFC/ITM). */
+static void
+nv1_ifm(nv1_t *nv1, uint32_t offset)
+{
+    int      ox, oy;
+    uint32_t inst = PG(PGRAPH_DMA) & 0xffff;
+    int      fmt  = extr(opts(nv1), 9, 4) % 5;
+    int      bpp  = (fmt == 0 || fmt == 4) ? 2 : ((fmt == 3) ? 1 : 4);
+    canvas_origin(nv1, &ox, &oy);
+    int      x0 = (int16_t) (nv1->eng.itm_point & 0xffff) + ox, y0 = (int16_t) (nv1->eng.itm_point >> 16) + oy;
+    int      w = nv1->eng.itm_size & 0xffff, h = nv1->eng.itm_size >> 16;
+    uint32_t pitch = nv1->eng.itm_pitch ? nv1->eng.itm_pitch : (uint32_t) (w * bpp);
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            uint32_t a = offset + j * pitch + i * bpp, p = 0;
+            for (int b = 0; b < bpp; b++)
+                p |= (uint32_t) dma_rd8(nv1, inst, a + b) << (8 * b);
+            if (fmt == 3)
+                p |= 0xff00;
+            int x = x0 + i, y = y0 + j;
+            if (in_clip(nv1, x, y))
+                nv1_put(nv1, x, y, nv1_expand_color(nv1, p));
+        }
 }
 
 /* ITM: a framebuffer rectangle to the image DMA object, rows pitch bytes
@@ -1746,6 +1780,7 @@ nv1_pgraph_method(nv1_t *nv1, int cls, uint32_t chid, uint32_t subch, uint32_t m
                 }
                 break;
             }
+        case CLS_IFM:
         case CLS_ITM:
             switch (mthd) {
                 case 0x308:
@@ -1758,7 +1793,10 @@ nv1_pgraph_method(nv1_t *nv1, int cls, uint32_t chid, uint32_t subch, uint32_t m
                     nv1->eng.itm_pitch = data;
                     return;
                 case 0x314:
-                    nv1_itm(nv1, data);
+                    if (cls == CLS_IFM)
+                        nv1_ifm(nv1, data);
+                    else
+                        nv1_itm(nv1, data);
                     nv1_op_done(nv1);
                     return;
                 default:
