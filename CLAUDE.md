@@ -2207,9 +2207,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   DxDiag's own bypass after an earlier hang); its test hung only because display lists did not run. Rig `Work-Rigs\laguna-gd546x\laguna-w98`
   (screenshots in `stage2-shots`). `BEIGE_LAGUNA_LOG=1..4`, debug_cmd `dev log N` / `dev state`. Reports:
   `F:\Claude\Beige\Reports\Cirrus Laguna GD546x - first stage 2026-11-23.md` and `... - second stage 2026-11-23.md`.
-- **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first and second stages;
-  reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md` and `... - second
-  stage 2026-11-23.md`): the Imagine 128 Series 3
+- **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first to third stages;
+  reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
+  stage 2026-11-23.md` and `... - third stage 2026-11-23.md`): the Imagine 128 Series 3
   "Ticket to Ride" (`n9_revolution3d`, 105D:493D, PCI, 4/8 MB; BIOS 3.03.04 SGRAM default, 3.03.03 WRAM) and Series 4
   "SilverHammer" (`n9_revolution4_pci` / `n9_revolution4_agp`, 105D:5348, 8/16/32 MB SGRAM; BIOS 3.06.04 default,
   3.06.00), ROMs `video/numbernine/`, register usage as in X.Org's i128 driver. BARs: T2R 10h/14h memory windows (32 MB), 18h XY window
@@ -2268,11 +2268,30 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   unverified). Memory windows: MWx_CTRL CSC_EN (20) converts YUV 4:2:2 (Y0 U Y1 V; 23 4:4:4; 22 full-range YUV, else
   YCbCr) to PSIZE 16 (MD16 565/555) or 32 bpp, the address scaled by the output size -- the T2R4's Media Player AVI path
   (ctrl 08120000h); its HDF swap is ignored there (colours come out right). INTP/GINTP with vblank, PCI
-  INTA. Not done: the T2R's PCI DMA and its video path (Media Player
-  hangs in REV3D.VXD polling bit 16 of physical E93FF000, 4 KB below the register BAR, which nothing decodes), the PCI bus
-  master status write (PCI_BMWA/BMTM), dithering, area patterns and stipple in 3D, VQ/tiled texture cache, interlace,
-  stereo (DB_ADR2), zoom, the virtual buffer; the RAMDAC still identifies as an RGB528 (the RGB526 datasheet gives no
-  revision value; drivers do not care), banked VESA modes untried. Verified (rig `Work-Rigs\n9-revolution\n9rev-w98`, AX6BC, Win98 SE, drivers on
+  INTA. Third stage: MWx_CTRL bit 8 (BSY) reads 1 on the T2R, 0 on the T2R4 -- the T2R's REV3DD32.DLL (not
+  REV3D.VXD) spins on `test [regs+2000h],100h` until it is set before each MW0_CTRL write that starts or ends a YUV
+  surface (the second stage's "hang at E93FF000" was this loop; the T2R4's SHD32.DLL never polls), so Media Player
+  plays AVI and MPEG on the T2R. The T2R's DAC is an RGB526 (`ibm_rgb526_ramdac_device`: the RGB528 code with
+  revision C0h, ID 02h, X.Org IBM.c's values; the T2R4 keeps the RGB528). Series 3 3D differences (REV3DD32 at B00CD130): no TPTCH -- the texture pitch is SPTCH (40h), loaded beside LOD0_ORG, and
+  every LOD has that pitch (the driver lays a mipmap chain out in 2D: LOD1 right of LOD0, LOD2 under LOD1...; the T2R4
+  halves TPTCH per level); 3D_CTRL 17:16 DOP dither (0 off, 2x2, 4x4, 8x8; the Series 4's bit 17 ABS does not exist
+  there -- taken as ABS it inverted every alpha-tested texel), 21 reserved (no SSC), 26 AMSK alpha fog (not RSC),
+  15:14 keying (01 inclusive, 10 exclusive). Both chips: ordered dither (the Bayer 2x2/4x4/8x8 corners) before
+  332/1555/565 stores; the fill rule is top-left like the bounding box (it took the bottom-right edges: a 1-pixel grid
+  between adjacent quads in 3DMark 99's polygon tests); an infinite LOD derivative no longer indexes LOD INT_MIN (a
+  crash in 3DMark 99's race); cheaper software 3D with the same arithmetic (edge constants per row, planes only when
+  used, key texel only with keying, direct 16-bit bilinear fetch). 3DMark 99 Max runs on the T2R (race, first person,
+  CPU, texture filtering, polygon and image tests; ~40% of real time in the race, 3D ~40% of host time); on the
+  4 MB T2R its fill-rate and texture-rendering tests draw black (800x600x16 with three buffers and Z leaves no room
+  for their textures and REV3DD32 then draws untextured: TEX_CNTRL 0); with 8 MB they draw (rig now 8 MB). On the
+  T2R4 3DMark 99 exits silently when the benchmark starts (mode set to 16 bpp and back, no 3D drawn: open).
+  Debug: `BEIGE_N9_TEXDUMP=<dir>` writes each new texture's LOD0 (PPM + alpha PGM), `BEIGE_N9_LOG=1` logs each new
+  texture set-up and 3D state and the DAC's indexed writes with CS:EIP, debug_cmd `dev log <n>` sets the log level
+  while running, `dev dac` dumps the RAMDAC, palette and display state. Not done: the T2R's PCI DMA (no Win9x
+  driver code uses it), the PCI bus master status write (PCI_BMWA/BMTM), area patterns and stipple in 3D, VQ/tiled
+  texture cache, interlace, stereo (DB_ADR2), zoom, the virtual buffer, banked VESA modes; NT4 drivers on
+  `Driver ISOs\Number Nine Revolution 3D and IV WinNT4 drivers (n9i3d, t2r4mini).iso` (rig
+  `Work-Rigs\n9-revolution\n9-nt4`); Number Nine made no Windows 2000 driver. Verified (rig `Work-Rigs\n9-revolution\n9rev-w98`, AX6BC, Win98 SE, drivers on
   `Driver ISOs\Number Nine Revolution 3D and IV Win9x drivers (...).iso`): both POST with their sign-on, VGA text and
   graphics, VESA 101h/105h/111h/112h/114h with the LFB from DOS, Win98's REV3D 06.061.201 at 640x480x8 and
   800x600x16/32, REV4 2.14 at 800x600x32 and 800x600x8; second stage (DirectX 9.0c's DxDiag): DirectDraw tests on the T2R4
