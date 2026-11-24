@@ -1114,24 +1114,33 @@ nv1_blit(nv1_t *nv1)
         }
 }
 
-/* IFC/BITMAP: the next pixel of an upload. Rows are size_in wide (the pixels
-   past size_out are dropped), drawn at point. */
+/* IFC/BITMAP: the next pixel of an upload, drawn at point. The image
+   (size_out) comes in vertical stripes as wide as size_in: all the rows of
+   the first size_in.w columns, then all the rows of the next ones, every
+   row size_in.w pixels long (padding past size_out's width is not drawn).
+   Inferred from NVDISP.DRV's glyphs: an 11-wide "W" with size_in 8 comes as
+   13 rows of columns 0-7, then 13 rows of columns 8-10, a byte a row; and
+   XFree86's size_in = width rounded up to 32 is the one-stripe case. */
 static void
 nv1_upload_pixel(nv1_t *nv1, nv1_color_t c, int draw)
 {
-    int ox, oy;
+    int      ox, oy;
+    uint32_t sw = nv1->eng.size_in & 0xffff;
+    uint32_t wout = nv1->eng.size_out & 0xffff, hout = nv1->eng.size_out >> 16;
     canvas_origin(nv1, &ox, &oy);
-    uint32_t win = nv1->eng.size_in & 0xffff, hin = nv1->eng.size_in >> 16;
-    uint32_t wout = nv1->eng.size_out & 0xffff;
-    if (!win || !hin)
+    if (!sw || !wout || !hout)
         return;
-    int px = nv1->eng.pix % win, py = nv1->eng.pix / win;
-    if ((uint32_t) py >= hin)
+    uint32_t nstripes = (wout + sw - 1) / sw;
+    uint32_t total    = nstripes * sw * hout;
+    uint32_t p        = nv1->eng.pix;
+    if (p >= total)
         return;
     nv1->eng.pix++;
-    if ((uint32_t) nv1->eng.pix == win * hin)
+    if (nv1->eng.pix == total)
         nv1->eng.upload_done = 1;
-    if (!draw || (uint32_t) px >= wout || (uint32_t) py >= (nv1->eng.size_out >> 16))
+    uint32_t stripe = p / (sw * hout), in = p % (sw * hout);
+    uint32_t py = in / sw, px = stripe * sw + in % sw;
+    if (!draw || px >= wout)
         return;
     int x = (int16_t) (nv1->eng.point & 0xffff) + ox + px, y = (int16_t) (nv1->eng.point >> 16) + oy + py;
     if (in_clip(nv1, x, y))
@@ -1292,8 +1301,15 @@ nv1_pgraph_method(nv1_t *nv1, int cls, uint32_t chid, uint32_t subch, uint32_t m
             PG(PGRAPH_NOTIFY) |= 0x10000;
         return;
     }
-    if (mthd < 0x300)
+    /* Methods the class does not implement in hardware -- the patch methods
+       (SetImageOutput 200h and the like), anything else below 300h -- trap
+       INVALID_METHOD for NVRM, which does them in software (it connects
+       the patches that way; with them dropped, every drawing object's patch
+       stayed incomplete and NVRM kept the objects in software). */
+    if (mthd < 0x300) {
+        nv1_invalid(nv1, chid, subch, mthd, data, 0x1);
         return;
+    }
 
     switch (cls) {
         case CLS_BETA:
@@ -1516,6 +1532,7 @@ nv1_pgraph_method(nv1_t *nv1, int cls, uint32_t chid, uint32_t subch, uint32_t m
         nv1->eng.unknown_logs++;
         pclog("NV1: unhandled method cls %02X %04X = %08X\n", cls, mthd, data);
     }
+    nv1_invalid(nv1, chid, subch, mthd, data, 0x1);
 }
 
 /* A method from a cache. The object is switched first if it is not the
