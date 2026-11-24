@@ -1,0 +1,174 @@
+/*
+ * Beige: NVIDIA NV1 / SGS-Thomson STG2000 -- shared definitions of the
+ * device (nv1_core.c) and its engine (nv1_engine.c: PFIFO and PGRAPH).
+ */
+#ifndef BEIGE_NV1_H
+#define BEIGE_NV1_H
+
+#define NV1_ROM_3000 "roms/video/nvidia/nv1/Diamond Edge 3D 3000 (NV1) 1.00.bin"
+#define NV1_ROM_2000 "roms/video/nvidia/nv1/Diamond Edge 3D 2000 (STG2000) 1.00.bin"
+#define NV1_ROM_SIZE 0x8000
+
+#define NV1_BAR_SIZE 0x2000000
+
+enum {
+    NV1_CHIP_NV1 = 0, /* NVIDIA, VRAM */
+    NV1_CHIP_STG2000  /* SGS-Thomson, DRAM */
+};
+
+/* Engine ranges (envytools nv1-mmio). */
+#define NV1_PMC      0x000000
+#define NV1_PFIFO    0x002000
+#define NV1_PDMA     0x100000
+#define NV1_PTIMER   0x101000
+#define NV1_PAUDIO   0x300000
+#define NV1_PGRAPH   0x400000
+#define NV1_PFB      0x600000
+#define NV1_PRAM     0x602000
+#define NV1_PSTRAPS  0x608000
+#define NV1_PDAC     0x609000
+#define NV1_PEEPROM  0x60a000
+#define NV1_PROM     0x610000
+#define NV1_PALT     0x618000
+#define NV1_PRAMHT   0x640000
+#define NV1_PRAMFC   0x648000
+#define NV1_PRAMRO   0x650000
+#define NV1_PRM      0x6c0000
+#define NV1_PRMIO    0x6d0000
+#define NV1_PRMFB    0x6e0000
+#define NV1_PRAMIN   0x700000
+#define NV1_USER     0x800000
+#define NV1_FB       0x1000000
+
+/* PFB (nv1ref.h, envytools nv1-pfb). */
+#define PFB_BOOT_0          0x000
+#define PFB_GREEN_0         0x0c0
+#define PFB_CONFIG_0        0x200
+#define PFB_START           0x400
+#define PFB_HOR_FRONT_PORCH 0x500
+#define PFB_HOR_SYNC_WIDTH  0x510
+#define PFB_HOR_BACK_PORCH  0x520
+#define PFB_HOR_DISP_WIDTH  0x530
+#define PFB_VER_FRONT_PORCH 0x540
+#define PFB_VER_SYNC_WIDTH  0x550
+#define PFB_VER_BACK_PORCH  0x560
+#define PFB_VER_DISP_WIDTH  0x570
+
+/* PRM. */
+#define PRM_INTR        0x0100
+#define PRM_INTR_EN     0x0140
+#define PRM_CONFIG_0    0x0200
+#define PRM_RM_FLAG     0x1e04 /* "GoNV"/"NoNV" (the BIOS's) */
+#define PRM_RM_WINDOW   0x1e40 /* real-mode window: the NV address shown at B2000h */
+#define PRM_TRACE       0x1f00 /* ALOG_CONFIG */
+#define PRM_SIZE        0x8000
+
+/* PDAC indexed registers (STG1732/1764). */
+#define DAC_COMPANY_ID   0x00
+#define DAC_DEVICE_ID    0x01
+#define DAC_REVISION     0x02
+#define DAC_CONF_0       0x04
+#define DAC_CONF_1       0x05
+#define DAC_RGB_PAL_CTRL 0x09
+#define DAC_MPLL_M       0x10
+#define DAC_VPLL_M       0x18
+#define DAC_VPLL_N       0x19
+#define DAC_VPLL_O       0x1a
+#define DAC_VPLL_P       0x1b
+#define DAC_EXT_SIZE     0x600
+
+typedef struct nv1_t {
+    svga_t svga;
+
+    rom_t         bios;
+    mem_mapping_t mmio;
+    mem_mapping_t rmwin;
+    mem_mapping_t rombar;
+
+    int      chip;
+    uint16_t vendor;
+    uint32_t vram_size;
+    uint8_t  pci_slot;
+
+    uint8_t  command[2];
+    uint8_t  status_hi[2];
+    uint32_t bar0;
+    uint32_t rom_bar;
+    uint8_t  irq_line[2];
+
+    /* PMC */
+    uint32_t pmc_boot0;
+    uint32_t pmc_intr;
+    uint32_t pmc_enable;
+
+    /* Register files: everything not handled specially is stored. */
+    uint32_t r_pmc[0x4000 / 4];    /* PMC, PBUS, PFIFO */
+    uint32_t r_pdma[0x2000 / 4];   /* PDMA, PTIMER */
+    uint32_t r_paudio[0x1000 / 4]; /* PAUDIO */
+    uint32_t r_pgraph[0x1000 / 4]; /* PGRAPH */
+    uint32_t r_pfb[0x10000 / 4];   /* PFB .. PALT */
+    uint32_t r_prm[PRM_SIZE / 4];  /* PRM */
+    uint32_t r_ramht[0x8000 / 4];
+    uint32_t r_ramfc[0x4000 / 4];
+    uint32_t r_ramro[0x4000 / 4];
+
+    /* PDAC */
+    uint8_t  dac_index_lo;
+    uint8_t  dac_index_hi;
+    uint8_t  dac_ext[DAC_EXT_SIZE];
+
+    int      native;
+    uint32_t frame;
+    uint32_t pitch;
+    uint64_t time_base;
+    uint64_t time_offset;
+    pc_timer_t alarm_timer;
+    uint8_t  irq_state;
+
+    int pci_log;  /* BEIGE_NV1_PCI_LOG=1: PCI configuration writes */
+    int rm_live;  /* the real-mode window is live ("GoNV") */
+    int log_left;  /* debug_cmd "dev log N": the next N register writes */
+    int vlog_left; /* "dev vlog N": the next N VGA port writes */
+    int rlog_left; /* "dev rlog N": the next N register reads */
+    int view;      /* "dev view": 0 auto, 1 VGA, 2 native */
+
+    /* The engine (nv1_engine.c). PFIFO's registers, CACHE1's entries among
+       them, live in r_pmc; PGRAPH's in r_pgraph. This is what has no
+       register of its own. */
+    struct {
+        uint32_t point;      /* IFC/BITMAP: destination, size, size in */
+        uint32_t size_out;
+        uint32_t size_in;
+        uint32_t color[2];   /* BITMAP colours */
+        uint32_t blit_in;    /* BLIT source */
+        uint32_t blit_out;
+        uint32_t rect_xy;    /* RECT: the pending position */
+        uint32_t line_xy;    /* LINE/LIN: the pending first point */
+        uint32_t poly_xy;
+        int      poly_have;
+        uint32_t tri[3];
+        int      pix;        /* IFC/BITMAP: pixels done in the current upload */
+        int      upload_done;
+        int      mlog_left;  /* debug_cmd "dev mlog N": the next N methods */
+        int      unknown_logs;
+        uint32_t itm_point;  /* ITM: rectangle, pitch */
+        uint32_t itm_size;
+        uint32_t itm_pitch;
+    } eng;
+} nv1_t;
+
+/* nv1_engine.c */
+extern void     nv1_engine_reset(nv1_t *nv1);
+extern uint32_t nv1_user_read(nv1_t *nv1, uint32_t addr);
+extern void     nv1_user_write(nv1_t *nv1, uint32_t addr, uint32_t val);
+extern int      nv1_pfifo_read(nv1_t *nv1, uint32_t addr, uint32_t *val);
+extern int      nv1_pfifo_write(nv1_t *nv1, uint32_t addr, uint32_t val);
+extern int      nv1_pgraph_read(nv1_t *nv1, uint32_t addr, uint32_t *val);
+extern int      nv1_pgraph_write(nv1_t *nv1, uint32_t addr, uint32_t val);
+extern void     nv1_engine_dump(nv1_t *nv1);
+
+/* nv1_core.c */
+extern void     nv1_raise(nv1_t *nv1, uint32_t intr_reg, uint32_t bits);
+extern uint32_t nv1_ramin_to_vram(const nv1_t *nv1, uint32_t addr);
+
+#endif

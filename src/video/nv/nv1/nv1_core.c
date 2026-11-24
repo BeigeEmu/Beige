@@ -51,133 +51,7 @@
 
 #include "cpu.h"
 
-#define NV1_ROM_3000 "roms/video/nvidia/nv1/Diamond Edge 3D 3000 (NV1) 1.00.bin"
-#define NV1_ROM_2000 "roms/video/nvidia/nv1/Diamond Edge 3D 2000 (STG2000) 1.00.bin"
-#define NV1_ROM_SIZE 0x8000
-
-#define NV1_BAR_SIZE 0x2000000
-
-enum {
-    NV1_CHIP_NV1 = 0, /* NVIDIA, VRAM */
-    NV1_CHIP_STG2000  /* SGS-Thomson, DRAM */
-};
-
-/* Engine ranges (envytools nv1-mmio). */
-#define NV1_PMC      0x000000
-#define NV1_PFIFO    0x002000
-#define NV1_PDMA     0x100000
-#define NV1_PTIMER   0x101000
-#define NV1_PAUDIO   0x300000
-#define NV1_PGRAPH   0x400000
-#define NV1_PFB      0x600000
-#define NV1_PRAM     0x602000
-#define NV1_PSTRAPS  0x608000
-#define NV1_PDAC     0x609000
-#define NV1_PEEPROM  0x60a000
-#define NV1_PROM     0x610000
-#define NV1_PALT     0x618000
-#define NV1_PRAMHT   0x640000
-#define NV1_PRAMFC   0x648000
-#define NV1_PRAMRO   0x650000
-#define NV1_PRM      0x6c0000
-#define NV1_PRMIO    0x6d0000
-#define NV1_PRMFB    0x6e0000
-#define NV1_PRAMIN   0x700000
-#define NV1_USER     0x800000
-#define NV1_FB       0x1000000
-
-/* PFB (nv1ref.h, envytools nv1-pfb). */
-#define PFB_BOOT_0          0x000
-#define PFB_GREEN_0         0x0c0
-#define PFB_CONFIG_0        0x200
-#define PFB_START           0x400
-#define PFB_HOR_FRONT_PORCH 0x500
-#define PFB_HOR_SYNC_WIDTH  0x510
-#define PFB_HOR_BACK_PORCH  0x520
-#define PFB_HOR_DISP_WIDTH  0x530
-#define PFB_VER_FRONT_PORCH 0x540
-#define PFB_VER_SYNC_WIDTH  0x550
-#define PFB_VER_BACK_PORCH  0x560
-#define PFB_VER_DISP_WIDTH  0x570
-
-/* PRM. */
-#define PRM_INTR        0x0100
-#define PRM_INTR_EN     0x0140
-#define PRM_CONFIG_0    0x0200
-#define PRM_RM_FLAG     0x1e04 /* "GoNV"/"NoNV" (the BIOS's) */
-#define PRM_RM_WINDOW   0x1e40 /* real-mode window: the NV address shown at B2000h */
-#define PRM_TRACE       0x1f00 /* ALOG_CONFIG */
-#define PRM_SIZE        0x8000
-
-/* PDAC indexed registers (STG1732/1764). */
-#define DAC_COMPANY_ID   0x00
-#define DAC_DEVICE_ID    0x01
-#define DAC_REVISION     0x02
-#define DAC_CONF_0       0x04
-#define DAC_CONF_1       0x05
-#define DAC_RGB_PAL_CTRL 0x09
-#define DAC_MPLL_M       0x10
-#define DAC_VPLL_M       0x18
-#define DAC_VPLL_N       0x19
-#define DAC_VPLL_O       0x1a
-#define DAC_VPLL_P       0x1b
-#define DAC_EXT_SIZE     0x600
-
-typedef struct nv1_t {
-    svga_t svga;
-
-    rom_t         bios;
-    mem_mapping_t mmio;
-    mem_mapping_t rmwin;
-    mem_mapping_t rombar;
-
-    int      chip;
-    uint16_t vendor;
-    uint32_t vram_size;
-    uint8_t  pci_slot;
-
-    uint8_t  command[2];
-    uint8_t  status_hi[2];
-    uint32_t bar0;
-    uint32_t rom_bar;
-    uint8_t  irq_line[2];
-
-    /* PMC */
-    uint32_t pmc_boot0;
-    uint32_t pmc_intr;
-    uint32_t pmc_enable;
-
-    /* Register files: everything not handled specially is stored. */
-    uint32_t r_pmc[0x4000 / 4];    /* PMC, PBUS, PFIFO */
-    uint32_t r_pdma[0x2000 / 4];   /* PDMA, PTIMER */
-    uint32_t r_paudio[0x1000 / 4]; /* PAUDIO */
-    uint32_t r_pgraph[0x1000 / 4]; /* PGRAPH */
-    uint32_t r_pfb[0x10000 / 4];   /* PFB .. PALT */
-    uint32_t r_prm[PRM_SIZE / 4];  /* PRM */
-    uint32_t r_ramht[0x8000 / 4];
-    uint32_t r_ramfc[0x4000 / 4];
-    uint32_t r_ramro[0x4000 / 4];
-
-    /* PDAC */
-    uint8_t  dac_index_lo;
-    uint8_t  dac_index_hi;
-    uint8_t  dac_ext[DAC_EXT_SIZE];
-
-    int      native;
-    uint32_t frame;
-    uint32_t pitch;
-    uint64_t time_base;
-    uint64_t time_offset;
-    pc_timer_t alarm_timer;
-    uint8_t  irq_state;
-
-    int pci_log;  /* BEIGE_NV1_PCI_LOG=1: PCI configuration writes */
-    int rm_live;  /* the real-mode window is live ("GoNV") */
-    int log_left;  /* debug_cmd "dev log N": the next N register writes */
-    int vlog_left; /* "dev vlog N": the next N VGA port writes */
-    int rlog_left; /* "dev rlog N": the next N register reads */
-    int view;      /* "dev view": 0 auto, 1 VGA, 2 native */
-} nv1_t;
+#include "nv1.h"
 
 static nv1_t *nv1_debug;
 
@@ -466,7 +340,7 @@ nv1_dac_write(nv1_t *nv1, uint32_t reg, uint8_t val)
 
 /* RAMIN grows from the end of VRAM in reversed dwords (envytools nv1-vram);
    double buffer mode (PFB CONFIG_0 bit 12) interleaves the halves. */
-static uint32_t
+uint32_t
 nv1_ramin_to_vram(const nv1_t *nv1, uint32_t addr)
 {
     /* Every bit but the low two flipped: dwords stored from the end, in
@@ -490,13 +364,15 @@ nv1_ramin_to_vram(const nv1_t *nv1, uint32_t addr)
 static const struct {
     uint32_t intr;
     int      bit;
+    uint32_t mask;
 } nv1_intr_src[] = {
-    { 0x300100, 0 },  { 0x300104, 0 },                      /* PAUDIO INTR_0, INTR_1 */
-    { 0x100100, 4 },  { 0x100108, 4 },  { 0x100110, 4 },    /* PDMA */
-    { 0x002100, 8 },                                        /* PFIFO */
-    { 0x400100, 12 },                                       /* PGRAPH */
-    { 0x6c0100, 16 },                                       /* PRM */
-    { 0x101100, 20 },                                       /* PTIMER */
+    { 0x300100, 0, ~0u },  { 0x300104, 0, ~0u },                      /* PAUDIO INTR_0, INTR_1 */
+    { 0x100100, 4, ~0u },  { 0x100108, 4, ~0u },  { 0x100110, 4, ~0u }, /* PDMA */
+    { 0x002100, 8, ~0u },                                             /* PFIFO */
+    { 0x400100, 12, ~0x100u }, { 0x400104, 12, ~0u },                 /* PGRAPH INTR, INVALID */
+    { 0x6c0100, 16, ~0u },                                            /* PRM */
+    { 0x101100, 20, ~0u },                                            /* PTIMER */
+    { 0x400100, 24, 0x100u },                                         /* PGRAPH VBLANK: PFB's line (envytools) */
 };
 
 static uint32_t *
@@ -531,7 +407,7 @@ nv1_pmc_intr(nv1_t *nv1)
     for (unsigned i = 0; i < sizeof(nv1_intr_src) / sizeof(nv1_intr_src[0]); i++) {
         uint32_t *intr = nv1_store(nv1, nv1_intr_src[i].intr);
         uint32_t *en   = nv1_store(nv1, nv1_intr_src[i].intr + 0x40);
-        if (*intr & *en)
+        if (*intr & *en & nv1_intr_src[i].mask)
             pending |= 1u << nv1_intr_src[i].bit;
     }
     return pending | (nv1->pmc_intr & 0x10000000);
@@ -549,7 +425,7 @@ nv1_update_irq(nv1_t *nv1)
         pci_clear_irq(nv1->pci_slot, PCI_INTA, &nv1->irq_state);
 }
 
-static void
+void
 nv1_raise(nv1_t *nv1, uint32_t intr_reg, uint32_t bits)
 {
     *nv1_store(nv1, intr_reg) |= bits;
@@ -605,6 +481,12 @@ nv1_reg_read_raw(nv1_t *nv1, uint32_t addr)
 {
     uint32_t off;
 
+    if (addr >= 0x2000 && addr < 0x4000 && nv1_pfifo_read(nv1, addr, &off))
+        return off;
+    if (addr >= NV1_PGRAPH && addr < NV1_PGRAPH + 0x1000 && nv1_pgraph_read(nv1, addr, &off))
+        return off;
+    if (addr >= NV1_USER && addr < NV1_FB)
+        return nv1_user_read(nv1, addr);
     if (addr < 0x4000) {
         switch (addr) {
             case 0x000:
@@ -613,13 +495,6 @@ nv1_reg_read_raw(nv1_t *nv1, uint32_t addr)
                 return nv1_pmc_intr(nv1);
             case 0x200:
                 return nv1->pmc_enable;
-            /* PFIFO RUNOUT_STATUS (2400h), CACHE0/CACHE1 STATUS (3020h,
-               3220h; envytools nv1_pfifo): bit 4 EMPTY. Nothing is queued
-               yet, so always empty. */
-            case 0x2400:
-            case 0x3020:
-            case 0x3220:
-                return 0x10;
             default:
                 return nv1->r_pmc[addr >> 2];
         }
@@ -706,6 +581,14 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
         return;
     }
 
+    if (addr >= 0x2000 && addr < 0x4000 && nv1_pfifo_write(nv1, addr, val))
+        return;
+    if (addr >= NV1_PGRAPH && addr < NV1_PGRAPH + 0x1000 && nv1_pgraph_write(nv1, addr, val))
+        return;
+    if (addr >= NV1_USER && addr < NV1_FB) {
+        nv1_user_write(nv1, addr, val);
+        return;
+    }
     if (addr < 0x4000) {
         switch (addr) {
             case 0x000:
@@ -793,7 +676,6 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
         nv1->svga.changedvram[v >> 12]         = changeframecount;
         return;
     }
-    /* USER (PFIFO channels): not yet. */
 }
 
 /* VRAM through the FB range. With PFB BOOT_0 set to more memory than the
@@ -1331,6 +1213,10 @@ nv1_reset(void *priv)
     memset(nv1->r_pfb, 0, sizeof(nv1->r_pfb));
     memset(nv1->r_prm, 0, sizeof(nv1->r_prm));
     memset(nv1->dac_ext, 0, sizeof(nv1->dac_ext));
+    memset(nv1->r_ramht, 0, sizeof(nv1->r_ramht));
+    memset(nv1->r_ramfc, 0, sizeof(nv1->r_ramfc));
+    memset(nv1->r_ramro, 0, sizeof(nv1->r_ramro));
+    nv1_engine_reset(nv1);
 
     /* PMC_BOOT_0 (envytools pmc-id-nv1): NV1, implementation 1, revision
        B (01h, also the PCI revision; datasheet A: 00h A, 01h B, 02h C);
@@ -1405,6 +1291,8 @@ nv1_debug_hook(const char *args)
     } else if (sscanf(args, "vlog %d", &n) == 1) {
         nv1_debug->vlog_left = n;
         pclog("debug_cmd: NV1 vlog %d\n", n);
+    } else if (sscanf(args, "mlog %d", &n) == 1) {
+        nv1_debug->eng.mlog_left = n;
     } else if (!strncmp(args, "view ", 5)) {
         /* "dev view vga|native|auto": force the picture shown. */
         nv1_debug->view = !strncmp(args + 5, "vga", 3) ? 1 : (!strncmp(args + 5, "native", 6) ? 2 : 0);
@@ -1413,8 +1301,10 @@ nv1_debug_hook(const char *args)
     } else if (sscanf(args, "rlog %d", &n) == 1) {
         nv1_debug->rlog_left = n;
         pclog("debug_cmd: NV1 rlog %d\n", n);
-    } else
+    } else {
         nv1_dump(nv1_debug);
+        nv1_engine_dump(nv1_debug);
+    }
 }
 
 static void *
