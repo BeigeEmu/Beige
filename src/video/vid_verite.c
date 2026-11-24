@@ -215,6 +215,14 @@ verite_recalctimings(svga_t *svga)
         default:
             return;
     }
+    if ((v->chip == VERITE_V1000) && ((bpp == 15) || (bpp == 16))) {
+        /* Beige: the V1000 sends 16-bit pixels to its Bt485 as they are, and
+           the Bt485 decodes them as 5:5:5 or 5:6:5 by its command register 1
+           bit 3 (XFree86's vramdac.c sets both to match). Scorched Planet's
+           Speedy3D build leaves CRTCCtl at 565 (4) with the Bt485 at 555 and
+           draws 1555: shown as 565 its colours were wrong (pink, olive). */
+        bpp = (bt48x_ramdac_in(0x3c8, 0, 1, v->ramdac, svga) & 0x08) ? 16 : 15;
+    }
 
     uint32_t horz  = verite_reg(v, CRTC_HORZ);
     uint32_t vert  = verite_reg(v, CRTC_VERT);
@@ -881,8 +889,10 @@ verite_debug_hook(const char *args)
     } else if (verite_debug && sscanf(args, "io %llu", &count) == 1) {
         verite_debug->io_log = count;
         pclog("debug_cmd: Verite io %llu\n", count);
-    } else
-        pclog("debug_cmd: dev: Verite: trace N | io N\n");
+    } else if (verite_debug && !strncmp(args, "state", 5))
+        verite_core_dump(verite_debug->core);
+    else
+        pclog("debug_cmd: dev: Verite: trace N | io N | state\n");
 }
 
 /* Beige: the V2x00 BIOS's last 64 bytes, the RISC's reset code

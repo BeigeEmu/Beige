@@ -374,6 +374,16 @@ struct verite_core {
        ahead). */
     uint32_t mhz;
     uint64_t last_ns;
+    /* The engines' timing: clocks the RISC stalls in the
+       instruction being run (a draw it waits for, or the Triangle Engine it
+       must wait out), the Triangle Engine's clocks still to run, and those of
+       the triangle just launched. */
+    uint64_t stall, te_busy, te_launch;
+    /* The RISC clock last logged, and how many changes were logged. */
+    uint32_t mhz_logged, mhz_logs;
+    /* Whether the engines' clocks count (BEIGE_VERITE_TIMING=0: draws take
+       one clock, as before 2026-11-23). */
+    bool     timing;
     int64_t  credit;
 
     /* Whether it wrote the card's memory since the board last looked. */
@@ -432,6 +442,8 @@ typedef struct {
 } vram_t;
 
 /* ---- Small helpers ---- */
+
+static inline void te_wait(verite_core *c);
 
 static inline uint32_t
 bswap32(uint32_t w)
@@ -1656,6 +1668,7 @@ special_write(verite_core *c, int r, uint32_t value)
             c->timer = value;
             break;
         case R_DRAWCTL:
+            te_wait(c);
             c->pe.drawctl = value & 0xFFFF;
             break;
         case R_RISCINTR:
@@ -1731,6 +1744,7 @@ shadow_write(verite_core *c, int r, uint32_t value)
     };
     bool mono = (c->pe.drawctl & 0x4000) != 0;
 
+    te_wait(c);
     c->shadow[r - 128] = value;
     if (mono) {
         for (int g = 0; g < 6; g++) {
@@ -2202,6 +2216,37 @@ spr(verite_core *c, uint32_t index, uint32_t value, const vram_t *m)
     }
 }
 
+/* The RISC waits for the Triangle Engine to finish (a write to a
+   shadowed register, DrawCtl, another tri, a draw or a fill while it runs). */
+static inline void
+te_wait(verite_core *c)
+{
+    c->stall += c->te_busy;
+    c->te_busy = 0;
+}
+
+/* An instruction's clocks: its own and its stalls, added to `used` (and the
+   timer); the Triangle Engine runs meanwhile, and a tri just launched starts
+   on its 4 + 1 a scan line + 1 a pixel clocks. */
+static inline void
+engine_clocks(verite_core *c, uint64_t *used)
+{
+    uint64_t cost = 1 + c->stall;
+
+    if (!c->timing) {
+        c->stall = c->te_busy = c->te_launch = 0;
+        return;
+    }
+    c->stall = 0;
+    *used += cost - 1;
+    c->timer += (uint32_t) (cost - 1);
+    c->te_busy = (c->te_busy > cost) ? (c->te_busy - cost) : 0;
+    if (c->te_launch) {
+        c->te_busy += c->te_launch;
+        c->te_launch = 0;
+    }
+}
+
 /* A register pair the parameterized draws read: field + offset. */
 static inline uint32_t
 draw_reg(verite_core *c, uint8_t field, uint8_t offset)
@@ -2295,6 +2340,12 @@ draw_parallel(verite_core *c, uint8_t op, uint8_t d, uint8_t s2, uint8_t s1, vra
         uint32_t bytes = pe_dst_bytes(pe);
         uint32_t left  = pe->x_dir ? ((at & 3) / bytes + 1) : ((4 - (at & 3)) / bytes);
         n              = (left < cnt) ? left : cnt;
+    }
+    te_wait(c);
+    if (n) {
+        /* 4 / sizeof(pixel) pixels a clock; the RISC waits. */
+        uint64_t per = 4 / pe_dst_bytes(pe);
+        c->stall += (n + per - 1) / per;
     }
     for (uint32_t i = 0; i < n; i++) {
         int32_t x = pe->x_shadow >> 16, y = pe->y >> 16;
@@ -2510,6 +2561,10 @@ draw_param(verite_core *c, uint8_t op, uint8_t d, uint8_t s2, uint8_t s1, vram_t
     }
     step = pe->x_dir ? 0xFFFF0000u : 0x10000u;
     n    = (op & 1) ? cnt : 1;
+    /* A draw takes 3 clocks, an rdraw 2 + 2 x pairs + 1 a pixel, and the RISC
+       waits for it. */
+    te_wait(c);
+    c->stall += (op & 1) ? (uint64_t) (1 + 2 * pairs + n) : 2;
     for (int i = 0; i < n; i++) {
         uint32_t next_q = pe->q;
         int32_t  x, y;
@@ -2590,15 +2645,42 @@ tri_set(verite_core *c, const bool on[12], const int64_t value[12])
 {
     pixel_engine_t *pe = &c->pe;
 
+    /* Beige: the iterators set directly, as pe_set() would but for FGColor,
+       which tri_draw() puts back afterwards anyway (a pixel's colour comes
+       from the iterators): this runs for every pixel. */
     for (int k = 0; k < 12; k++) {
+        int32_t v;
         if (!on[k])
             continue;
-        if (tri_params[k].param == P_Q)
-            pe->q = (uint32_t) value[k];
-        else if (tri_params[k].param < 0)
-            pe->spec[-tri_params[k].param - 1] = sat((int32_t) value[k]);
-        else
-            pe_set(pe, tri_params[k].param, (uint32_t) value[k]);
+        v = (int32_t) value[k];
+        switch (tri_params[k].param) {
+            case P_Q:
+                pe->q = (uint32_t) v;
+                break;
+            case P_R:
+                pe->r = v;
+                break;
+            case P_G:
+                pe->g = v;
+                break;
+            case P_B:
+                pe->b = v;
+                break;
+            case P_A:
+                pe->a = v;
+                break;
+            case P_F:
+                pe->f = v;
+                break;
+            case P_Z:
+            case P_U:
+            case P_V:
+                pe_set(pe, tri_params[k].param, (uint32_t) v);
+                break;
+            default:
+                pe->spec[-tri_params[k].param - 1] = sat(v);
+                break;
+        }
     }
 }
 
@@ -2633,6 +2715,7 @@ tri_span(verite_core *c, int64_t xl, int64_t xs, int32_t line, bool span_dec, bo
         if (on[k])
             value[k] = edge[k] + (tri_params[k].subpixel ? ((xspc * tri_reg(c, tri_params[k].ddx)) >> 16) : 0);
     }
+    c->te_launch += (uint64_t) count;
     for (int64_t j = 0; j < count; j++) {
         int32_t a = (int32_t) (first >> 16) + dir * (int32_t) j;
         tri_set(c, on, value);
@@ -2671,6 +2754,10 @@ tri_draw(verite_core *c, vram_t *m)
     int64_t         yfirst, yspc, ysp2, n, n1, start[12], edge[12] = { 0 };
     bool            on[12];
 
+    /* A tri waits for the one before; this one takes 4 + 1 a scan line + 1 a
+       pixel clocks, the pixels counted by tri_span(). */
+    te_wait(c);
+    c->te_launch += 4;
     pe->spec_on = (pe->src_mode & (1u << 17)) != 0;
     pe->spec[0] = (int32_t) ((pe->spec_color >> 16) & 0xFF);
     pe->spec[1] = (int32_t) ((pe->spec_color >> 8) & 0xFF);
@@ -2685,6 +2772,7 @@ tri_draw(verite_core *c, vram_t *m)
               ((type != 0) && (type != 3)) ? ", drawn as a triangle" : "", dx, ctl);
     }
     if (type == 3) {
+        c->te_launch += 2;
         tri_set(c, on, start);
         if (swap)
             pixel_full(c, (int32_t) (ytop >> 16), (int32_t) (xtop >> 16), persp, m);
@@ -2717,6 +2805,7 @@ tri_draw(verite_core *c, vram_t *m)
                 edge[k] = start[k] + (tri_params[k].subpixel ? ((yspc * tri_reg(c, tri_params[k].ddy)) >> 16) : 0)
                     + i * tri_reg(c, tri_params[k].ddy);
         }
+        c->te_launch++;
         tri_span(c, xl, xs, line, span_dec, swap, persp, on, edge, m);
     }
 done:
@@ -2836,6 +2925,8 @@ fill_op(verite_core *c, uint8_t op, uint8_t d, uint8_t s2, uint8_t s1, vram_t *m
     const uint32_t *a = &c->reg[128];
     uint32_t        addr, len, delta, bytes, offset;
 
+    /* The Triangle Engine and the Pixel Engine must be idle. */
+    te_wait(c);
     src_pair(c, s2, &addr, &len);
     delta  = src(c, s1);
     bytes  = fill_bytes(a[0]);
@@ -3438,10 +3529,12 @@ step(verite_core *c, bool has_forced, uint32_t forced, vram_t *m, board_t *board
         } else if ((ir >> 28) >= 0xE) {
             const pixel_engine_t *pe = &c->pe;
             note(c,
-                 "[VERITE] %08X: %08X src %08X dst %08X fmt %X mask %08X u %08X v %08X s2 %08X %08X cnt %X base %08X stride %08X y %08X",
+                 "[VERITE] %08X: %08X src %08X dst %08X fmt %X mask %08X u %08X v %08X s2 %08X %08X cnt %X base %08X stride %08X y %08X "
+                 "drawctl %04X srcbase %08X f %08X fog %08X fg %08X q %08X chroma %08X/%08X athres %02X",
                  cur, ir, pe->src_mode, pe->dst_mode, pe->dst_fmt, pe->src_mask, (uint32_t) pe->u, (uint32_t) pe->v,
                  peek(c, (uint8_t) (ir >> 8)), peek(c, (uint8_t) ((ir >> 8) | 1)), pe->cnt, pe->dst_base, pe->stride,
-                 (uint32_t) pe->y);
+                 (uint32_t) pe->y, pe->drawctl, pe->src_base, (uint32_t) pe->f, pe->fog_color, pe->fg, pe->q,
+                 pe->chroma_color, pe->chroma_mask, pe->alpha_thres & 0xFF);
         } else
             note(c, "[VERITE] %08X: %08X", cur, ir);
     }
@@ -3644,6 +3737,7 @@ core_run(verite_core *c, vram_t *m, board_t *board, uint64_t budget)
         if (!step(c, false, 0, m, board))
             break;
         used++;
+        engine_clocks(c, &used);
     }
     c->instructions += used;
     return used;
@@ -3697,6 +3791,12 @@ debug_written(verite_core *c, vram_t *m, board_t *board)
                 c->forced     = ir;
                 return;
             }
+            {
+                /* The step's clocks, engines' included. */
+                uint64_t used = 1;
+                engine_clocks(c, &used);
+                c->credit -= (int64_t) used;
+            }
         }
         c->regs[IO_DEBUG] &= ~DEBUG_STEP;
     }
@@ -3743,15 +3843,46 @@ io_write(verite_core *c, uint8_t reg, uint32_t value, uint8_t len, vram_t *m, bo
 
 /* Run the RISC up to the emulated time `now_ns`, at `mhz` million instructions
    a second. Returns the instructions run. */
+/* The RISC's clock in MHz: the V1000's 25; a V2x00's SClk from SClkPLL
+   (14.318 MHz x M / N / P; 66.8 MHz after reset), kept within
+   25-100 MHz. */
+static uint32_t
+core_mhz(const verite_core *c)
+{
+    uint32_t pll, m, p, n;
+    double   mhz;
+
+    if (!c->v2x00)
+        return c->mhz;
+    pll = core_dword(c, 0x68);
+    m   = pll & 0x1FF;
+    p   = (pll >> 9) & 15;
+    n   = (pll >> 17) & 63;
+    if (!m || !p || !n)
+        return c->mhz;
+    mhz = 14.31818 * m / n / p;
+    if (mhz < 25.0)
+        mhz = 25.0;
+    if (mhz > 100.0)
+        mhz = 100.0;
+    return (uint32_t) (mhz + 0.5);
+}
+
 static uint64_t
 catch_up(verite_core *c, uint64_t now_ns, vram_t *m, board_t *board)
 {
     uint64_t elapsed = (now_ns > c->last_ns) ? (now_ns - c->last_ns) : 0;
     uint64_t used    = 0;
+    uint32_t mhz     = core_mhz(c);
 
     if (now_ns > c->last_ns)
         c->last_ns = now_ns;
-    c->credit += (int64_t) (elapsed * c->mhz / 1000);
+    if ((mhz != c->mhz_logged) && (c->mhz_logs < 16)) {
+        c->mhz_logged = mhz;
+        c->mhz_logs++;
+        pclog("[VERITE] RISC clock %u MHz (SClkPLL %08X)\n", mhz, core_dword(c, 0x68));
+    }
+    c->credit += (int64_t) (elapsed * mhz / 1000);
     if (c->credit > MOST_OWED)
         c->credit = MOST_OWED;
     if ((c->credit + AHEAD) > 0) {
@@ -3782,6 +3913,7 @@ verite_core_new(void)
     c->mhz     = 25;
     env_count("BEIGE_VERITE_RISC_TRACE", &c->trace_skip, &c->trace_left);
     env_count("BEIGE_VERITE_CTL_LOG", &skip, &c->ctl_left);
+    c->timing = !getenv("BEIGE_VERITE_TIMING") || (atoi(getenv("BEIGE_VERITE_TIMING")) != 0);
     core_reset(c, true);
     return c;
 }
@@ -3813,6 +3945,17 @@ verite_core_trace(verite_core *core, uint64_t count)
 {
     core->trace_skip = 0;
     core->trace_left = count;
+}
+
+void
+verite_core_dump(const verite_core *c)
+{
+    pclog("[VERITE] pc %08X npc %08X halted %d stalled %d credit %lld stall %llu te_busy %llu instructions %llu "
+          "in %d out %d dma %d (addr %08X left %u) fill %d loader %d mode %02X debug %02X intr %04X flag %08X\n",
+          c->pc, c->npc, c->halted, c->stalled, (long long) c->credit, (unsigned long long) c->stall,
+          (unsigned long long) c->te_busy, (unsigned long long) c->instructions, c->in_fifo.len, c->out_fifo.len,
+          c->dma.busy, c->dma.addr, c->dma.left, c->fill.active, c->loader.active, core_byte(c, IO_MODE),
+          core_byte(c, IO_DEBUG), c->intr, flag_value(c));
 }
 
 void

@@ -17,6 +17,8 @@ void         verite_core_set_v2x00(verite_core *core, const uint8_t *rom, size_t
 void         verite_core_free(verite_core *core);
 /* Trace the RISC's next `count` instructions into the log (debug_cmd dev trace). */
 void         verite_core_trace(verite_core *core, uint64_t count);
+/* The RISC's and the engines' state into the log (debug_cmd dev state). */
+void         verite_core_dump(const verite_core *core);
 void         verite_core_reset(verite_core *core);
 uint32_t     verite_core_read(verite_core *core, uint8_t reg, uint8_t len,
                               const uint8_t *vram, size_t size);

@@ -746,6 +746,79 @@ the_clamp_fields_follow_the_microcode(void)
     machine_free(&mc);
 }
 
+/* The pixel engine draws a pixel a clock and the RISC waits for it: an rdraw
+   takes 2 + 2 x pairs + 1 a pixel clocks (2026-11-23). */
+static void
+draws_take_a_clock_a_pixel(void)
+{
+    const uint32_t program[] = {
+        a_int(0xF3, 192, 160, 176), /* rdraw2 */
+        HALT,
+    };
+    machine_t mc;
+    machine(&mc, program, COUNT(program), 0x1000);
+    sixteen_bit(mc.core);
+    mc.core->pe.dst_mode = 0xC;
+    mc.core->pe.drawctl  = 6;
+    mc.core->reg[160]    = 0;
+    mc.core->reg[161]    = 10 << 16;
+    mc.core->reg[176]    = 1 << 16;
+    mc.core->reg[177]    = 0;
+    mc.core->pe.cnt      = 100;
+    CHECK_EQ(run(&mc), 106 + 1);
+    CHECK(mc.core->halted);
+    CHECK_EQ(mem_read16(&mc.m, 0x10000 + 2 * 99), mem_read16(&mc.m, 0x10000));
+    machine_free(&mc);
+}
+
+/* The RISC goes on while the Triangle Engine draws, and waits for it only
+   when it writes a shadowed register (2026-11-23). */
+static void
+the_risc_waits_for_the_triangle_engine_only_at_a_shadowed_register(void)
+{
+    const uint32_t program[] = {
+        a_int(0x00, 128, 0, 1), a_int(0x00, 128, 0, 1), a_int(0x00, 128, 0, 1), a_int(0x00, 128, 0, 1),
+        a_int(0x00, 128, 0, 1), a_int(0x00, 128, 0, 1), a_int(0x00, 128, 0, 1), a_int(0x00, 128, 0, 1),
+        a_int(0x00, 200, 0, 1), a_int(0x00, 201, 0, 1), /* ten clocks, the last two not shadowed */
+        a_imm16(0x76, 130, 7), /* li %130: shadowed, waits */
+        HALT,
+    };
+    machine_t mc;
+    machine(&mc, program, COUNT(program), 0x1000);
+    mc.core->v2x00      = true;
+    mc.core->pe.drawctl = 0xB;
+    mc.core->te_busy    = 50;
+    /* The first eight write %128 too: shadowed. So wait at the first. */
+    CHECK_EQ(run(&mc), 12 + 50);
+    machine_free(&mc);
+    machine(&mc, program + 8, COUNT(program) - 8, 0x1000);
+    mc.core->v2x00      = true;
+    mc.core->pe.drawctl = 0xB;
+    mc.core->te_busy    = 50;
+    /* Two clocks pass, then the shadowed write waits out the other 48. */
+    CHECK_EQ(run(&mc), 4 + 48);
+    machine_free(&mc);
+}
+
+/* A V2x00's RISC runs at SClk, from SClkPLL; the V1000 at
+   25 MHz (2026-11-23). */
+static void
+the_v2x00_risc_runs_at_sclk(void)
+{
+    verite_core *c   = verite_core_new();
+    uint32_t     pll = 70 | (3 << 9) | (2 << 13) | (5 << 17); /* reset: 66.8 MHz */
+    CHECK_EQ(core_mhz(c), 25);
+    c->v2x00 = true;
+    for (int i = 0; i < 4; i++)
+        c->regs[0x68 + i] = (uint8_t) (pll >> (8 * i));
+    CHECK_EQ(core_mhz(c), 67);
+    pll = 88 | (3 << 9) | (2 << 13) | (5 << 17); /* 84 MHz */
+    for (int i = 0; i < 4; i++)
+        c->regs[0x68 + i] = (uint8_t) (pll >> (8 * i));
+    CHECK_EQ(core_mhz(c), 84);
+    verite_core_free(c);
+}
+
 int
 main(void)
 {
@@ -770,6 +843,9 @@ main(void)
     risc_units();
     pixel_units();
     loader_units();
+    draws_take_a_clock_a_pixel();
+    the_v2x00_risc_runs_at_sclk();
+    the_risc_waits_for_the_triangle_engine_only_at_a_shadowed_register();
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;
