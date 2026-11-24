@@ -770,6 +770,9 @@ extern const device_t permedia2_stb_glyder_max2_pci_device;
 extern const device_t permedia2_stb_glyder_max2_agp_device;
 
 /* Nvidia */
+/* Beige: NVIDIA NV1 / SGS-Thomson STG2000 */
+extern const device_t nv1_device_pci;
+extern const device_t stg2000_device_pci;
 extern const device_t nv3_device_pci;
 extern const device_t nv3_device_agp;
 extern const device_t nv3t_device_pci;

@@ -2341,6 +2341,24 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   800x600x16/32, REV4 2.14 at 800x600x32 and 800x600x8; second stage (DirectX 9.0c's DxDiag): DirectDraw tests on the T2R4
   (windowed, full-screen flipping), Direct3D 7 test on both (textured cube, flips at vblank), Media Player AVI on the
   T2R4 (YUV memory window), the tray clock right, the T2R4 PCI card and the T2R WRAM BIOS to the desktop. `BEIGE_N9_LOG=1` (2: every drawing command and register write) logs.
+- **NVIDIA NV1 / SGS-Thomson STG2000** (2026-11-24, first stage; `src/video/nv/nv1/nv1_core.c`, standalone, not the
+  NV3/NV4 framework; report `F:\Claude\Beige\Reports\NV1 first stage 2026-11-24.md`): "NVIDIA NV1 (Diamond Edge 3D
+  3400)" (`nv1`, 10DEh, 2/4 MB VRAM) and "SGS-Thomson STG2000 (Diamond Edge 3D 2200)" (`stg2000`, 104Ah, 1/2 MB),
+  BIOSes `video/nvidia/nv1/Diamond Edge 3D 3000|2000 ... 1.00.bin`. Sources in `Info\Specs\Video\NVIDIA\NV1 (STG2000)`
+  (STG2000 datasheets, XFree86 3.3.6's nv1ref.h/nv1driver.c, envytools). Two PCI functions (datasheet A): 0 the VGA
+  (device 0008h, class 030000h, no BARs), 1 the NV engine (0009h, class 048000h, BAR0 32 MB: registers to FFFFFFh, VRAM
+  from 1000000h); one ROM BAR (4 MB aligned) for both. The VGA is Beige's VGA core (on the chip it is emulated: PRM's
+  access log, TRACE 6C1F00h bit 0, is replayed by the BIOS's INT 1Ch handler into PFB/PDAC); `nv1_native()` shows PFB's
+  native scan-out only while TRACE and PRM CONFIG_0's TEXT bit are clear. The VGA function's legacy decode ignores its
+  command register (the P/I-P54TP4XE's Award BIOS writes 0 there). The BIOS's real-mode window: B0000h-B1FFFh = PRM's
+  first 8 KB, B1E40h selects an 8 KB NV page shown at B2000h, live only between "GoNV" and "NoNV" dword writes to B1E04h
+  (else VGA memory); the BIOS sizes VRAM through PFB BOOT_0 and FB dword banks (`nv1_fb_present()`). PDAC is the
+  STG1732/1764 (palette through the VGA core's, 6/8-bit by RGB_PAL_CTRL and PRM CONFIG_0 bit 4; VPLL = N / (M * P) x
+  12.096 MHz), RAMIN at the end of VRAM in reversed dwords. PFIFO, PGRAPH, PDMA, PAUDIO and USER are register stores
+  only. Verified (rig `Work-Rigs\nv1\nv1-w95`, P/I-P54TP4XE, Win95): the Edge 3D sign-on with "4 MB VRAM Installed", DOS
+  text, Windows 95's VGA desktop (640x480x16). Not yet: Diamond's Win95 driver (the Update Driver wizard finds no driver
+  on the Edge 3D CD 1.0 for either function; INF IDs PCI\VEN_10DE&DEV_0008/0009). debug_cmd `dev` dumps the state, `dev
+  log N` logs the next N register and VGA port writes; `BEIGE_NV1_PCI_LOG=1` logs PCI configuration writes.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
