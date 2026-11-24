@@ -71,6 +71,7 @@ enum {
 #define NV1_PGRAPH   0x400000
 #define NV1_PFB      0x600000
 #define NV1_PRAM     0x602000
+#define NV1_PSTRAPS  0x608000
 #define NV1_PDAC     0x609000
 #define NV1_PEEPROM  0x60a000
 #define NV1_PROM     0x610000
@@ -594,7 +595,7 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
             nv1_dac_write(nv1, addr - NV1_PDAC, val);
             return;
         }
-        if (addr >= NV1_PROM && addr < NV1_PALT)
+        if ((addr >= NV1_PROM && addr < NV1_PALT) || (addr >= NV1_PSTRAPS && addr < NV1_PDAC))
             return;
         nv1->r_pfb[off >> 2] = val;
         if (off == PFB_CONFIG_0 || off == PFB_START || (off >= PFB_HOR_FRONT_PORCH && off <= PFB_VER_DISP_WIDTH))
@@ -634,8 +635,10 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
 /* VRAM through the FB range. With PFB BOOT_0 set to more memory than the
    board has, the missing banks read nothing: the BIOS sizes VRAM that way
    (C000:16F1: BOOT_0 = 4 MB, then "B1VN" written at FB 0, 4 and 8; 8 read
-   back means 4 MB, 4 means 2 MB, else 1 MB), so dword bank (addr >> 2) &
-   (configured MB - 1) exists below the installed MB (inferred). */
+   back means 4 MB, 4 means 2 MB, else 1 MB). The memory is one to four
+   1 MB banks, interleaved (STG2000 datasheet 5.1, figure 13), so dword bank
+   (addr >> 2) & (configured MB - 1) exists below the installed MB (the
+   interleave unit inferred from the BIOS's probe). */
 static int
 nv1_fb_present(const nv1_t *nv1, uint32_t addr)
 {
@@ -1171,6 +1174,11 @@ nv1_reset(void *priv)
     /* PFB BOOT_0 bits 1:0: 0 1 MB, 1 2 MB, 2 4 MB. */
     nv1->r_pfb[PFB_BOOT_0 >> 2]   = (nv1->vram_size >= 0x400000) ? 2 : ((nv1->vram_size >= 0x200000) ? 1 : 0);
     nv1->r_pfb[PFB_GREEN_0 >> 2]  = 3; /* MEMORY_DISABLED at reset (nv1ref.h) */
+    /* PSTRAPS (608000h): the power-on configuration latched from MD[4:0]
+       (STG2000 datasheet 7): bit 4 bus (0 PCI), 3:2 board (01 adapter #1,
+       what add-in cards use), 1:0 frame buffer (00 VRAM, 11 DRAM). Where the
+       chip shows it is inferred: envytools names PSTRAPS but not its bits. */
+    nv1->r_pfb[(NV1_PSTRAPS - NV1_PFB) >> 2] = 0x04 | ((nv1->chip == NV1_CHIP_STG2000) ? 0x03 : 0x00);
 
     nv1->dac_ext[DAC_COMPANY_ID] = 0x44;
     nv1->dac_ext[DAC_DEVICE_ID]  = (nv1->chip == NV1_CHIP_NV1) ? 0x64 : 0x32;
