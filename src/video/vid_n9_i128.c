@@ -331,7 +331,13 @@ n9_debug_hook(const char *args)
               ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x71),
               ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x72), svga->dac_mask, svga->ramdac_type, n9_dbg->vga_ctrl,
               n9_vga_shown(n9_dbg));
-        for (int i = 0; i < 256; i += 16) {
+        pclog("N9: svga render %s bpp %i hdisp %i dispend %i vtotal %i latch %06X rowoffset %i dpms %i override %i "
+              "fullchange %i lowres %i crtc17 %02X scrblank %02X attr_pal %02X 1CON %08X 2CON %08X\n",
+              (svga->render == svga_render_blank) ? "blank" : ((svga->render == svga_render_15bpp_highres) ? "15" : "other"),
+              svga->bpp, svga->hdisp, svga->dispend, svga->vtotal, svga->memaddr_latch, svga->rowoffset, svga->dpms,
+              svga->override, svga->fullchange, svga->lowres, svga->crtc[0x17], svga->scrblank, svga->attr_palette_enable,
+              n9_dbg->gregs[G_CRT_1CON >> 2], n9_dbg->gregs[G_CRT_2CON >> 2]);
+        for (int i = 0; i < 256; i += 64) {
             pclog("N9: pal %02X:", i);
             for (int j = 0; j < 16; j += 4)
                 pclog(" %02X%02X%02X", ibm_rgb528_ramdac_get_palette(svga->ramdac, 0, i + j),
