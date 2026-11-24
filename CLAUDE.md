@@ -2377,11 +2377,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Edge 3D sign-on with "4 MB VRAM Installed", DOS text, Windows 95's VGA desktop; Diamond's driver (Edge 3D CD 1.0
   `DRIVERS\WIN95`, display INF only: NV1MM.INF needs the 6 MB MIDI bank) installs through New Hardware Found > "Driver
   from disk"; at 256 colours NVRM.VXD starts (reads its register table from the ROM at PROM+1950h, turns PRM's VGA
-  emulation off, services the vblank and timer interrupts) and NVDISP.DRV sets 640x480x8 natively, creates its objects
-  through NVRM's software classes, runs ITM line reads with notifications -- but the screen stays black: NVRM puts only
-  CHROMA, CLIP, PATTERN, ROP and ITM objects in RAMHT and keeps the drawing objects (handles 1100h-1400h...) in
-  software, consuming their methods without drawing (why is open: NVRM's object code). Windows falls back to VGA (and
-  Safe Mode) after a forced stop: shut it down from the Start menu. debug_cmd `dev` dumps the state (and PFIFO/PGRAPH),
+  emulation off, services the vblank and timer interrupts) and NVDISP.DRV runs the Windows 95 desktop at 640x480x8
+  drawn by the emulated engine (BITMAP text, IFC images, RECT, BLIT, ROP/PATTERN/CLIP), and Windows shuts down cleanly
+  back to VGA. PGRAPH must trap INVALID_METHOD for the methods a class does not do in hardware (below 300h but NOTIFY):
+  NVRM does them in software, among them the patch connections (SetImageOutput 200h); dropped, NVRM's patch check
+  (C0061120h -> C0060BAFh -> C00615CDh in NVRM.VXD) failed and it kept every drawing object in software (black screen).
+  IFC/BITMAP data comes in vertical stripes SIZE_IN wide (inferred from NVDISP's 11-wide glyphs with SIZE_IN 8). Not
+  yet tried: other resolutions and depths, DirectDraw, the 3D (textured quad) classes, IFM, the audio side. Windows
+  falls back to VGA (and Safe Mode) after a forced stop: shut it down from the Start menu. debug_cmd `dev` dumps the state (and PFIFO/PGRAPH),
   `dev log N` the next N NV register writes, `dev rlog N` reads, `dev vlog N` VGA port writes, `dev mlog N` the next N
   methods PGRAPH executes (with hash misses, traps, runouts, notifications), `dev view vga|native|auto` forces the
   picture; `BEIGE_NV1_PCI_LOG=1` logs PCI configuration writes.
