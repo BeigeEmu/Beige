@@ -88,7 +88,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   2026-11-18, from Cacodemon345's fork (remote `caco86`): `aaru-fixes-more` (Mode 2 forms), the Rendition
   Verite V1000 (`vid_verite.c`; its RISC and pixel engine translated from the Rust core to C in
   `src/video/verite/verite_core.c` behind `core.h`, always built, tests `Verite.Core`; ROM
-  `video/verite/phx49.rom`; an add-in PCI card; Windows 98's own driver runs (640x480 to
+  `video/verite/phx49.rom`, other BIOSes and engine timing since 2026-11-23: see the V2100/V2200 entry;
+  an add-in PCI card; Windows 98's own driver runs (640x480 to
   1024x768 at 8/16 bpp, 800x600x32, DirectDraw tests, DOS boxes) once CRTCStatus follows XFree86's
   v1kregs.h -- but not under `DISPLAY.SYS` code pages: renduc.dll finds the video BIOS through INT 43h;
   Mode register 72h bit 1 VGA, bit 0 the native A0000h window; the Bt485 cursor only in native mode;
@@ -2069,6 +2070,28 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   standard is PAL (with an NTSC source the lower lines then stay empty: set VideoIn > TV Standard > NTSC).
   `BEIGE_VPX3225_LOG=1` logs the I2C and FP traffic. A hand-written cfg section for a "Vérité" card must
   carry the name as Beige writes it (UTF-8 read back through the C locale: `VÃ©ritÃ©`, plus ` #1`).
+  2026-11-23/24 (branch `verite-stage-next`; report "Rendition Verite - improvements 2026-11-23"):
+  BIOS choices (`bios`, CONFIG_BIOS first, files by their ROM-set names under `video/verite/`): V1000
+  phx49 (default), Rendition 2.105 (`phx2105`), Canopus Total3D, Intergraph Intense 3D 100 (74, 1.03a),
+  miroCRYSTAL VRX 1.00 (the file named "Hercules Thriller 3D V1000 MIR379" is Miro's); V2100 S220 1.36
+  (default)/1.35/1.31; V2200 QDI 1.44 (default), Rendition 1.61 (AxlePCI .vbi), Hercules Thriller 3D 1.41
+  (8 MB, 8 MB sub-ID 0004, 4 MB; sub-vendor 4843h). All POST on the AX59Pro; Win98's QDI driver runs on the
+  Hercules BIOS. The V2x00 ROM is sized from the image; an image whose last 64 bytes are blank (a .vbi
+  holds only the x86 BIOS) gets the reference BIOS's RISC reset code (`v2x00_reset_tail`, inferred).
+  Engine clocks (`engine_clocks()`, `te_wait()`): parallel draws 4/sizeof(pixel) pixels a
+  clock, draw 3, rdraw 2 + 2 x pairs + pixels, the RISC waiting; tri 4 + scan lines + pixels, run beside
+  the RISC until it writes a shadowed register or DrawCtl, or reaches a tri/draw/fill (`te_busy`);
+  `BEIGE_VERITE_TIMING=0` = draws take one clock. A V2x00's RISC runs at SClk from SClkPLL (`core_mhz()`;
+  the QDI driver programs 43/50 MHz, the S220 55; logged as "RISC clock"), the V1000 at 25. Final Reality
+  on the V2200: 3D 2.07 -> 3.06, overall 2.54 -> 4.30. V1000 16 bpp: the Bt485 decodes the pixels, so
+  CR1 bit 3 picks 555/565, not CRTCCtl's format (Scorched Planet sets CRTCCtl 565, Bt485 555, draws 1555;
+  its colours were pink/olive). debug_cmd `dev state` logs RISC/FIFO/DMA/engine state. Verified: Rebel
+  Moon (Speedy3D and `-3dblaster` CGL) and the Scorched Planet demo in Win98's MS-DOS mode; in a Win98 DOS
+  box Rebel Moon's start hangs at times and Scorched Planet's DMA-uploaded textures and text come out white
+  (its command lists point at memory the DOS box does not map 1:1; as Flight Unlimited, run them in DOS).
+  NT4: not verified -- on the NT4 Workstation source image (P6BAP, AHA-2944UW) every CD/floppy access
+  from the Have Disk dialog hangs, so no Rendition NT4 driver was installed (`Driver ISOs\Rendition Verite
+  NT4 drivers (...).iso` holds S220 1381.0101, Thriller 3D 0.65.5127 and the 3D Blaster PCI's).
 - IGS CyberPro 2000 (2026-11-22, `src/video/vid_igs_cyberpro.c`, `cyberpro2000_pci`, PCI 10EA:2000, 1/2/4 MB,
   default 2): ExpertColor BIOS 2.01 (`roms/video/igs/cyberpro2000_expertcolor_v201.vbi`). No CyberPro 2000
   datasheet exists; the registers come from the CyberPro2010 programmer's guide (the 2010 has a 2000 mode),

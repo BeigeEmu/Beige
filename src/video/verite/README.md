@@ -36,7 +36,17 @@ the DDC lines, fed by the "Video input" source (colour bars or a YUYV file),
 and the chip's video input port writes its fields to local memory with their
 interrupts. Windows 9x: the Thriller 3D's capture driver 1.52.
 
-Debugging: debug_cmd `dev trace N` traces the RISC's next N instructions
+BIOS choices (2026-11-23): V1000 Rendition 09/11/96 (default) and 2.105,
+Canopus Total3D, Intergraph Intense 3D 100, miroCRYSTAL VRX; V2100 Diamond
+S220 1.36/1.35/1.31; V2200 QDI 1.44, Rendition 1.61, Hercules Thriller 3D
+1.41.
+
+Timing: the RISC runs at 25 MHz on the V1000 and at SClk (from SClkPLL) on
+a V2x00; draws and triangles take the chip's clocks
+(`BEIGE_VERITE_TIMING=0` turns that off). The V1000's 16 bpp format is the
+Bt485's (command register 1 bit 3).
+
+Debugging: debug_cmd `dev state` logs the RISC and engine state; `dev trace N` traces the RISC's next N instructions
 (fill and `tri` with their registers), `dev io N` logs the host's next N
 register writes. The log names each `tri` primitive type the first time it
 is drawn.
