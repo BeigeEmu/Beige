@@ -2356,21 +2356,35 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   first 8 KB, B1E40h selects an 8 KB NV page shown at B2000h, live only between "GoNV" and "NoNV" dword writes to B1E04h
   (else VGA memory); the BIOS sizes VRAM through PFB BOOT_0 and FB dword banks (`nv1_fb_present()`). PDAC is the
   STG1732/1764 (palette through the VGA core's, 6/8-bit by RGB_PAL_CTRL and PRM CONFIG_0 bit 4; VPLL = N / (M * P) x
-  12.096 MHz), RAMIN at the end of VRAM in reversed dwords. PFIFO, PGRAPH, PDMA, PAUDIO and USER are register stores
-  only, but for the interrupts: each engine's INTR (write 1 to clear) and INTR_EN at +40h (PAUDIO, PDMA, PFIFO, PGRAPH,
-  PRM, PTIMER) gather into PMC INTR_0 and INTA as PMC 140h enables; PTIMER counts nanoseconds (TIME_LOW/HIGH
-  101400h/101404h, ALARM 101410h raises INTR bit 0); PGRAPH INTR bit 8 at every vblank. PFIFO's CACHE0/CACHE1/RUNOUT
-  STATUS read EMPTY (nothing is queued yet). The VGA function's command register reads I/O and memory as enabled (with
+  12.096 MHz), RAMIN at the end of VRAM in reversed dwords. Interrupts: each engine's INTR (write 1 to clear) and
+  INTR_EN at +40h (PAUDIO, PDMA, PFIFO, PGRAPH and its INVALID, PRM, PTIMER) gather into PMC INTR_0 and INTA as PMC 140h
+  enables; PGRAPH's VBLANK (bit 8, set every vblank) goes to PMC line 24 (envytools). PTIMER counts nanoseconds
+  (TIME_LOW/HIGH 101400h/101404h, ALARM 101410h raises INTR bit 0). The engine is `nv1_engine.c` (2026-11-24, third
+  stage): PFIFO -- USER writes into a 32-entry CACHE1 whose PUT/GET are a Gray code that is also the entry index
+  (3300h + 8 x code, as NVRM reads them), CACHE0 for NVRM's own methods, RAMHT by XFree86's hash (row = handle bytes
+  XORed ^ channel, 2 << PRAM size columns of {handle, context}), RAMRO with envytools' reasons, RAMFC; a hash miss or a
+  software object (context device bits 22:16 not a PGRAPH class 41h-5Eh) stops the puller with CACHE_ERROR and the
+  subchannel in PULL1 for NVRM. PGRAPH -- object options (CTX bits 15:0: operation, chroma, plane, clip, notify-valid,
+  colour format/buffer, alpha, bitmap order, subcontext) per envytools; a new object of another channel (or with
+  CHID_VALID clear) traps CONTEXT_SWITCH and puts the new object and channel in CTX_SWITCH (NVRM reads it there to
+  know what to load; inferred); ACCESS's write gates; the 2D classes and ITM through DMA objects (FLAGS, LIMIT, 4 KB
+  page entries; instance = RAMIN address >> 4), NOTIFY written after the next operation through NOTIFY's instance
+  (bit 16 pending); the per-pixel stage is envytools' nvhw model ported. XY logic simplified (relative to CANVAS_MIN,
+  canvas and user clip). The VGA function's command register reads I/O and memory as enabled (with
   them clear Windows 95 marks the display "disabled in the hardware", Code 29). Verified (rig `Work-Rigs\nv1\nv1-w95`,
   P/I-P54TP4XE, the true Windows 95 disk `Source Images\Windows 95\Alternative\Windows 95 Hard Disk.vhd` -- the Source
   Images' `vhd01.vhd` is a Windows 98 "Memphis" pre-release; US layout; logon password unknown, Cancel logs on): the
   Edge 3D sign-on with "4 MB VRAM Installed", DOS text, Windows 95's VGA desktop; Diamond's driver (Edge 3D CD 1.0
   `DRIVERS\WIN95`, display INF only: NV1MM.INF needs the 6 MB MIDI bank) installs through New Hardware Found > "Driver
   from disk"; at 256 colours NVRM.VXD starts (reads its register table from the ROM at PROM+1950h, turns PRM's VGA
-  emulation off, services the vblank and timer interrupts) and NVDISP.DRV sets 640x480x8 natively -- black, as it then
-  waits on channel 0's FIFO free count (USER 800010h): PFIFO/PGRAPH are the next stage. debug_cmd `dev` dumps the state,
-  `dev log N` the next N NV register writes, `dev rlog N` reads, `dev vlog N` VGA port writes, `dev view
-  vga|native|auto` forces the picture; `BEIGE_NV1_PCI_LOG=1` logs PCI configuration writes.
+  emulation off, services the vblank and timer interrupts) and NVDISP.DRV sets 640x480x8 natively, creates its objects
+  through NVRM's software classes, runs ITM line reads with notifications -- but the screen stays black: NVRM puts only
+  CHROMA, CLIP, PATTERN, ROP and ITM objects in RAMHT and keeps the drawing objects (handles 1100h-1400h...) in
+  software, consuming their methods without drawing (why is open: NVRM's object code). Windows falls back to VGA (and
+  Safe Mode) after a forced stop: shut it down from the Start menu. debug_cmd `dev` dumps the state (and PFIFO/PGRAPH),
+  `dev log N` the next N NV register writes, `dev rlog N` reads, `dev vlog N` VGA port writes, `dev mlog N` the next N
+  methods PGRAPH executes (with hash misses, traps, runouts, notifications), `dev view vga|native|auto` forces the
+  picture; `BEIGE_NV1_PCI_LOG=1` logs PCI configuration writes.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
