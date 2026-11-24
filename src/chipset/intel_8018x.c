@@ -58,8 +58,9 @@
 #define I8018X_DMA1_BASE        0xD0u /* channel 1 descriptor, 0xD0-0xDE */
 #define I8018X_DMA1_END         0xDEu
 
-/* Descriptor word indices from a channel base (270788-001 Figure 66): source
-   pointer, destination pointer, transfer count, control word. */
+/* Descriptor word indices from a channel base (270788-001 Figure 66):
+   source pointer, destination pointer, transfer count, control word. Unlike the
+   register offsets above these index regs[], so compare them against off / 2. */
 #define I8018X_DMA_SRC_LO(i)    ((I8018X_DMA0_BASE + ((i) * 0x10u)) / 2)
 #define I8018X_DMA_SRC_HI(i)    ((I8018X_DMA0_BASE + ((i) * 0x10u) + 2u) / 2)
 #define I8018X_DMA_DST_LO(i)    ((I8018X_DMA0_BASE + ((i) * 0x10u) + 4u) / 2)
