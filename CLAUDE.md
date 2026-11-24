@@ -2385,9 +2385,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   IFC/BITMAP data comes in vertical stripes SIZE_IN wide (inferred from NVDISP's 11-wide glyphs with SIZE_IN 8).
   640x480, 800x600 and 1024x768 work at 8, 16 and 32 bpp. NVDISP draws desktop icons with TEXLIN (class 0Dh): texels
   pushed T-first over 2^S_LOG2 x 2^T_LOG2 cells, each filling its cell of the quad (bilinear; TEXQUAD's 9-point patch
-  form is a guess, BETA lighting ignored). 32 bpp scan-out is D1X1R10G10B10, and ITM converts framebuffer pixels to the
-  object's colour format (NVDISP saves screen areas by ITM and restores them by an A8R8G8B8 IFC; inferred). Not yet
-  tried: DirectDraw, Direct3D/the 3D classes in games, IFM, the audio side. Windows
+  form is a guess). The BETA texture classes interpolate their VTX_BETA (1.15, two per word) over the quad as each
+  texel's blend factor (BLEND_PS_B draws Virtua Fighter Remix's fighters; without it they are black). TEXLIN/TEXQUAD
+  COLOR words carry two A1R5G5B5 (or four Y8) texels, as IFC. TRI has TRIMESH (a strip), TRIANGLE32, TRIMESH32,
+  CTRIANGLE, CTRIMESH. 32 bpp scan-out is D1X1R10G10B10, and ITM converts framebuffer pixels to the object's colour
+  format (NVDISP saves screen areas by ITM and restores them by an A8R8G8B8 IFC; inferred). PMC_BOOT_0 revision is
+  03h (B03): Diamond's 4.02.101 NVRM.VXD accepts only 2-4 and deadlocks at boot on anything else; the 1.00 one takes
+  1-3. Tested with the 4.02.101 driver (Edge 3D CD 2.00): Virtua Fighter Remix and Panzer Dragoon run on the native
+  3D classes, NASCAR Racing stops at joystick calibration (no NV1 game port); DirectX 2 DirectDraw works (DDCAPS,
+  FoxBear at 60 fps on hardware BLIT/CHROMA/RECT, STRETCH). Not yet tried: IFM, the audio side. Windows
   falls back to VGA (and Safe Mode) after a forced stop: shut it down from the Start menu. debug_cmd `dev` dumps the state (and PFIFO/PGRAPH),
   `dev log N` the next N NV register writes, `dev rlog N` reads, `dev vlog N` VGA port writes, `dev mlog N` the next N
   methods PGRAPH executes (with hash misses, traps, runouts, notifications), `dev view vga|native|auto` forces the
