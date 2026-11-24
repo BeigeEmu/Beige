@@ -2393,7 +2393,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   03h (B03): Diamond's 4.02.101 NVRM.VXD accepts only 2-4 and deadlocks at boot on anything else; the 1.00 one takes
   1-3. Tested with the 4.02.101 driver (Edge 3D CD 2.00): Virtua Fighter Remix and Panzer Dragoon run on the native
   3D classes, NASCAR Racing stops at joystick calibration (no NV1 game port); DirectX 2 DirectDraw works (DDCAPS,
-  FoxBear at 60 fps on hardware BLIT/CHROMA/RECT, STRETCH). Not yet tried: IFM, the audio side. Windows
+  FoxBear at 60 fps on hardware BLIT/CHROMA/RECT, STRETCH, whose 3x3 Blt stretches through TEXLIN). The NV1 adds a
+  game port at I/O 201h (gameport_201_device; PRMIO 201h and PDAC GAME_PORT 60901Ch forwarded): the port times right,
+  but Win95's VJOYD still says "not connected" (unsolved). PAUDIO 300500h/10h/20h/30h is the AD1848-class codec
+  (index, data, status, PIO; datasheet section 6), modelled only enough for Diamond's probe: the driver runs it in PIO
+  mode, so the STG2000 audio engine feeds samples, and that engine is not modelled; Diamond's multimedia driver
+  (NV1MM.INF on PCI function 1) does not stay installed after a restart (Code 28). IFM (13h) is the reverse of ITM;
+  nothing tested uses it yet. Automation `joy <n> <x> <y> <buttons>` drives a game-port joystick without a host one. Windows
   falls back to VGA (and Safe Mode) after a forced stop: shut it down from the Start menu. debug_cmd `dev` dumps the state (and PFIFO/PGRAPH),
   `dev log N` the next N NV register writes, `dev rlog N` reads, `dev vlog N` VGA port writes, `dev mlog N` the next N
   methods PGRAPH executes (with hash misses, traps, runouts, notifications), `dev view vga|native|auto` forces the

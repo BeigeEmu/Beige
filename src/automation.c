@@ -74,6 +74,7 @@ typedef int sock_t;
 #include <beige/io.h>
 #include <beige/mem.h>
 #include <beige/mouse.h>
+#include <beige/gameport.h>
 #include <beige/path.h>
 #include <beige/pci.h>
 #include <beige/plat.h>
@@ -109,6 +110,27 @@ typedef int sock_t;
    in scan code set 2 (fake shifts around extended keys); delivering many at
    the same instant overflows the keyboard's 16-byte FIFO and loses keys. */
 #define KEY_GAP_MS 2
+
+/* joy <n> <x> <y> <buttons>: drives emulated joystick n of game port 0 as if
+   a host joystick were mapped to it (axes -32767..32767, buttons a bit mask),
+   until "joy <n> off". Applied after each host poll (automation_joystick). */
+static int joy_ovr[MAX_JOYSTICKS];
+static int joy_saved_nr[MAX_JOYSTICKS];
+static int joy_x[MAX_JOYSTICKS], joy_y[MAX_JOYSTICKS], joy_btn[MAX_JOYSTICKS];
+
+void
+automation_joystick(void)
+{
+    for (int js = 0; js < MAX_JOYSTICKS; js++) {
+        if (!joy_ovr[js])
+            continue;
+        joystick_state[0][js].axis[0] = joy_x[js];
+        joystick_state[0][js].axis[1] = joy_y[js];
+        for (int b = 0; b < MAX_JOY_BUTTONS; b++)
+            joystick_state[0][js].button[b] = (joy_btn[js] >> b) & 1;
+    }
+}
+
 
 #ifdef ENABLE_AUTOMATION_LOG
 int automation_do_log = ENABLE_AUTOMATION_LOG;
@@ -2194,6 +2216,30 @@ handle_request(char *line)
             key_head    = 1;
             key_next_ms = emu_ms + KEY_GAP_MS;
             return; /* completed by automation_quantum() */
+        }
+    } else if (!strcmp(argv[0], "joy") && ((argc == 5) || ((argc == 3) && !strcmp(argv[2], "off")))) {
+        int js = atoi(argv[1]);
+        if ((js < 0) || (js >= MAX_JOYSTICKS))
+            respond_error("joystick number out of range");
+        else if (argc == 3) {
+            if (joy_ovr[js])
+                joystick_state[0][js].plat_joystick_nr = joy_saved_nr[js];
+            joy_ovr[js] = 0;
+            respond_ok_time();
+        } else {
+            if (!joy_ovr[js]) {
+                joy_saved_nr[js] = joystick_state[0][js].plat_joystick_nr;
+                /* Present to the joystick code (JOYSTICK_PRESENT); with no
+                   host device behind it the poll reads zeros, overwritten. */
+                if (!joystick_state[0][js].plat_joystick_nr)
+                    joystick_state[0][js].plat_joystick_nr = 1;
+            }
+            joy_ovr[js] = 1;
+            joy_x[js]   = atoi(argv[2]);
+            joy_y[js]   = atoi(argv[3]);
+            joy_btn[js] = atoi(argv[4]);
+            automation_joystick();
+            respond_ok_time();
         }
     } else if (!strcmp(argv[0], "mouse") && (argc == 4)) {
         /* mouse <dx> <dy> <buttons> */

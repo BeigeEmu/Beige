@@ -42,6 +42,7 @@ extern void automation_init(void);
 extern void automation_close(void);
 /* Called by the main loop on the CPU thread, once per scheduler pass. */
 extern void automation_poll(void);
+extern void automation_joystick(void); /* the "joy" override, after each host joystick poll */
 extern int  automation_run_state(void);
 /* Called by the main loop on the CPU thread after each pc_run(). */
 extern void automation_quantum(void);

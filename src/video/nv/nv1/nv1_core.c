@@ -40,6 +40,7 @@
 #include <beige/beige.h>
 #include <beige/debug_cmd.h>
 #include <beige/device.h>
+#include <beige/gameport.h>
 #include <beige/io.h>
 #include <beige/mem.h>
 #include <beige/pci.h>
@@ -293,7 +294,8 @@ nv1_dac_read(nv1_t *nv1, uint32_t reg)
             if (++nv1->dac_index_lo == 0)
                 nv1->dac_index_hi++;
             return ret;
-        case 0x1c: /* GAME_PORT */
+        case 0x1c: /* GAME_PORT: the ISA-style port at 201h (datasheet app. B) */
+            return inb(0x201);
         default:
             return 0xff;
     }
@@ -303,6 +305,10 @@ static void
 nv1_dac_write(nv1_t *nv1, uint32_t reg, uint8_t val)
 {
     uint16_t idx;
+    if ((reg & 0x1c) == 0x1c) { /* GAME_PORT: a write fires the axis one-shots */
+        outb(0x201, val);
+        return;
+    }
     switch (reg & 0x1c) {
         case 0x00:
             svga_out(0x3c8, val, &nv1->svga);
@@ -358,6 +364,57 @@ nv1_ramin_to_vram(const nv1_t *nv1, uint32_t addr)
         return (addr % half) + half * buf;
     }
     return addr & (nv1->vram_size - 1);
+}
+
+/* The audio codec behind PAUDIO. The STG2000 datasheet (section 6): "supports
+   the Analog Devices AD1848 or equivalent", 8-bit data and two address bits.
+   NVRM reaches the four registers at PAUDIO 500h/510h/520h/530h (index, data,
+   status, PIO data; the stride inferred from its index/data accesses). Enough
+   of the AD1848/CS4231 register file for the driver's probe: INIT always clear
+   (calibration is instant), I12 reads the ID (0Ah) and a writable MODE2 bit
+   (40h, CS4231), I25 the CS4231 version. Samples are not played yet. */
+static uint8_t
+nv1_codec_read(nv1_t *nv1, int reg)
+{
+    switch (reg & 3) {
+        case 0:
+            return nv1->codec_idx & 0x7f;
+        case 1:
+            {
+                int i = nv1->codec_idx & ((nv1->codec_regs[12] & 0x40) ? 0x1f : 0x0f);
+                if (i == 11)
+                    return nv1->codec_regs[11] & ~0x20; /* ACI: calibration done */
+                if (i == 12)
+                    return 0x8a | (nv1->codec_regs[12] & 0x40);
+                if (i == 25)
+                    return 0xa0;
+                return nv1->codec_regs[i];
+            }
+        case 2:
+            return 0x02; /* PRDY: the playback PIO register is ready */
+        default:
+            return 0x80;
+    }
+}
+
+static void
+nv1_codec_write(nv1_t *nv1, int reg, uint8_t val)
+{
+    switch (reg & 3) {
+        case 0:
+            nv1->codec_idx = val & 0x7f;
+            break;
+        case 1:
+            {
+                int i = nv1->codec_idx & ((nv1->codec_regs[12] & 0x40) ? 0x1f : 0x0f);
+                if (i == 12)
+                    val &= 0x40;
+                nv1->codec_regs[i] = val;
+                break;
+            }
+        default: /* status writes clear the interrupt; PIO data has no consumer yet */
+            break;
+    }
 }
 
 /* Interrupts. Each engine has INTR registers (write 1 to clear) with an
@@ -516,6 +573,8 @@ nv1_reg_read_raw(nv1_t *nv1, uint32_t addr)
         off = addr - NV1_PROM;
         return nv1->bios.rom[off] | (nv1->bios.rom[off + 1] << 8) | (nv1->bios.rom[off + 2] << 16) | ((uint32_t) nv1->bios.rom[off + 3] << 24);
     }
+    if (addr >= NV1_CODEC && addr < NV1_CODEC + 0x40)
+        return nv1_codec_read(nv1, (addr - NV1_CODEC) >> 4);
     if (addr >= NV1_PAUDIO && addr < NV1_PAUDIO + 0x1000)
         return nv1->r_paudio[(addr - NV1_PAUDIO) >> 2];
     if (addr >= NV1_PGRAPH && addr < NV1_PGRAPH + 0x1000) {
@@ -633,6 +692,10 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
             nv1_ptimer_schedule(nv1);
         return;
     }
+    if (addr >= NV1_CODEC && addr < NV1_CODEC + 0x40) {
+        nv1_codec_write(nv1, (addr - NV1_CODEC) >> 4, val);
+        return;
+    }
     if (addr >= NV1_PAUDIO && addr < NV1_PAUDIO + 0x1000) {
         nv1->r_paudio[(addr - NV1_PAUDIO) >> 2] = val;
         return;
@@ -728,7 +791,8 @@ nv1_space_readb(nv1_t *nv1, uint32_t addr)
     if (addr >= NV1_FB)
         return nv1_fb_readb(nv1, addr - NV1_FB);
     if (addr >= NV1_PRMIO && addr < NV1_PRMIO + 0x1000)
-        return ((addr & 0xfff) >= 0x3b0 && (addr & 0xfff) < 0x3e0) ? nv1_vga_in(addr & 0xfff, nv1) : 0xff;
+        return ((addr & 0xfff) >= 0x3b0 && (addr & 0xfff) < 0x3e0) ? nv1_vga_in(addr & 0xfff, nv1)
+                                                                   : (((addr & 0xfff) == 0x201) ? inb(0x201) : 0xff);
     if (addr >= NV1_PRMFB && addr < NV1_PRMFB + 0x20000)
         return svga_read(0xa0000 + (addr - NV1_PRMFB), &nv1->svga);
     if (addr >= NV1_PDAC && addr < NV1_PDAC + 0x1000)
@@ -756,6 +820,8 @@ nv1_space_writeb(nv1_t *nv1, uint32_t addr, uint8_t val)
     if (addr >= NV1_PRMIO && addr < NV1_PRMIO + 0x1000) {
         if ((addr & 0xfff) >= 0x3b0 && (addr & 0xfff) < 0x3e0)
             nv1_vga_out(addr & 0xfff, val, nv1);
+        else if ((addr & 0xfff) == 0x201) /* PRM forwards the game port (envytools prm.rst) */
+            outb(0x201, val);
         return;
     }
     if (addr >= NV1_PRMFB && addr < NV1_PRMFB + 0x20000) {
@@ -1214,6 +1280,8 @@ nv1_reset(void *priv)
     memset(nv1->r_pmc, 0, sizeof(nv1->r_pmc));
     memset(nv1->r_pdma, 0, sizeof(nv1->r_pdma));
     memset(nv1->r_paudio, 0, sizeof(nv1->r_paudio));
+    memset(nv1->codec_regs, 0, sizeof(nv1->codec_regs));
+    nv1->codec_idx = 0;
     memset(nv1->r_pgraph, 0, sizeof(nv1->r_pgraph));
     memset(nv1->r_pfb, 0, sizeof(nv1->r_pfb));
     memset(nv1->r_prm, 0, sizeof(nv1->r_prm));
@@ -1332,6 +1400,9 @@ nv1_init(const device_t *info)
     }
 
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv1_timing);
+    /* The NV1's game port: the chip decodes I/O 201h (and forwards PRMIO
+       201h and PDAC GAME_PORT to it); a joystick is set in the usual place. */
+    gameport_add(&gameport_201_device);
     svga_init(info, &nv1->svga, nv1, nv1->vram_size, nv1_recalctimings, nv1_vga_in, nv1_vga_out, NULL, NULL);
     nv1->svga.decode_mask = nv1->vram_size - 1;
 
