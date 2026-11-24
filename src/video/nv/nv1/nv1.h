@@ -149,6 +149,9 @@ typedef struct nv1_t {
         uint32_t tri[3];
         int      pix;        /* IFC/BITMAP: pixels done in the current upload */
         int      upload_done;
+        uint32_t subdivide;  /* TEXLIN/TEXQUAD */
+        uint32_t vtx[9];
+        uint32_t vtx_fract[9];
         int      mlog_left;  /* debug_cmd "dev mlog N": the next N methods */
         int      unknown_logs;
         uint32_t itm_point;  /* ITM: rectangle, pitch */

@@ -133,6 +133,7 @@ enum {
 };
 
 static void nv1_pull(nv1_t *nv1);
+static void nv1_op_done(nv1_t *nv1);
 
 static void
 nv1_eng_log(nv1_t *nv1, const char *fmt, ...)
@@ -1147,6 +1148,89 @@ nv1_upload_pixel(nv1_t *nv1, nv1_color_t c, int draw)
         nv1_put(nv1, x, y, c);
 }
 
+/* TEXLIN/TEXQUAD: forward texture mapping (envytools rnndb nv1_3d.xml:
+   SUBDIVIDE gives 2^S_LOG2 x 2^T_LOG2 texels, the corners are VTX_POS,
+   the texels come through COLOR "T-first"). Each texel fills its cell of the
+   quad: bilinear between the four corners for TEXLIN, a biquadratic Bezier
+   patch on the nine control points for TEXQUAD (the patch form is a guess).
+   Corner order inferred from NVDISP.DRV's icons: vertex 1 is vertex 0 moved
+   along S, vertex 2 along T. Sub-pixel FRACT (12.4) is added. */
+static void
+tex_point(nv1_t *nv1, int quad, double u, double v, double *x, double *y)
+{
+    int    ox, oy;
+    double px[9], py[9];
+    canvas_origin(nv1, &ox, &oy);
+    for (int i = 0; i < (quad ? 9 : 4); i++) {
+        px[i] = (int16_t) (nv1->eng.vtx[i] & 0xffff) + ox + ((nv1->eng.vtx_fract[i] & 0xf) / 16.0);
+        py[i] = (int16_t) (nv1->eng.vtx[i] >> 16) + oy + (((nv1->eng.vtx_fract[i] >> 16) & 0xf) / 16.0);
+    }
+    if (!quad) {
+        *x = (1 - u) * (1 - v) * px[0] + u * (1 - v) * px[1] + (1 - u) * v * px[2] + u * v * px[3];
+        *y = (1 - u) * (1 - v) * py[0] + u * (1 - v) * py[1] + (1 - u) * v * py[2] + u * v * py[3];
+        return;
+    }
+    /* Control points row by row along S: index = s * 3 + t (guess). */
+    double bu[3] = { (1 - u) * (1 - u), 2 * u * (1 - u), u * u };
+    double bv[3] = { (1 - v) * (1 - v), 2 * v * (1 - v), v * v };
+    *x = *y = 0;
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) {
+            *x += bu[i] * bv[j] * px[i * 3 + j];
+            *y += bu[i] * bv[j] * py[i * 3 + j];
+        }
+}
+
+static double
+cross2(double ax, double ay, double bx, double by, double cx, double cy)
+{
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+static void
+nv1_texel(nv1_t *nv1, int quad, uint32_t data)
+{
+    uint32_t sub = nv1->eng.subdivide;
+    int      sl = sub & 0xf, tl = (sub >> 4) & 0xf;
+    if (sl < 1 || sl > 10 || tl < 1 || tl > 10)
+        return;
+    uint32_t ns = 1u << sl, nt = 1u << tl;
+    uint32_t p  = nv1->eng.pix;
+    if (p >= ns * nt)
+        return;
+    nv1->eng.pix++;
+    uint32_t    s = p / nt, t = p % nt;
+    nv1_color_t c = nv1_expand_color(nv1, data);
+    double      cx[4], cy[4];
+    tex_point(nv1, quad, (double) s / ns, (double) t / nt, &cx[0], &cy[0]);
+    tex_point(nv1, quad, (double) (s + 1) / ns, (double) t / nt, &cx[1], &cy[1]);
+    tex_point(nv1, quad, (double) (s + 1) / ns, (double) (t + 1) / nt, &cx[2], &cy[2]);
+    tex_point(nv1, quad, (double) s / ns, (double) (t + 1) / nt, &cx[3], &cy[3]);
+    double minx = cx[0], maxx = cx[0], miny = cy[0], maxy = cy[0];
+    for (int i = 1; i < 4; i++) {
+        if (cx[i] < minx) minx = cx[i];
+        if (cx[i] > maxx) maxx = cx[i];
+        if (cy[i] < miny) miny = cy[i];
+        if (cy[i] > maxy) maxy = cy[i];
+    }
+    double orient = cross2(cx[0], cy[0], cx[1], cy[1], cx[2], cy[2]);
+    for (int yy = (int) (miny - 0.5); yy <= (int) (maxy + 0.5); yy++)
+        for (int xx = (int) (minx - 0.5); xx <= (int) (maxx + 0.5); xx++) {
+            double fx = xx + 0.5, fy = yy + 0.5;
+            int    in = 1;
+            for (int k = 0; k < 4 && in; k++) {
+                double cr = cross2(cx[k], cy[k], cx[(k + 1) & 3], cy[(k + 1) & 3], fx, fy);
+                /* Top-left style rule: a centre on an edge belongs to one cell. */
+                if ((orient >= 0) ? (cr < 0 || (cr == 0 && k >= 2)) : (cr > 0 || (cr == 0 && k >= 2)))
+                    in = 0;
+            }
+            if (in && in_clip(nv1, xx, yy))
+                nv1_put(nv1, xx, yy, c);
+        }
+    if (nv1->eng.pix == ns * nt)
+        nv1_op_done(nv1);
+}
+
 /* ------------------------------------------------------------------------ */
 /* DMA objects and notifications                                            */
 /* ------------------------------------------------------------------------ */
@@ -1234,6 +1318,22 @@ nv1_itm(nv1_t *nv1, uint32_t offset)
     for (int j = 0; j < h; j++)
         for (int i = 0; i < w; i++) {
             uint32_t p = fb_read(nv1, nv1_pixel_addr(nv1, (x0 + i) & 0xfff, (y0 + j) & 0xfff, 0));
+            /* At 32 bpp the framebuffer is D1X1R10G10B10; NVDISP.DRV saves
+               screen areas with ITM and restores them with an A8R8G8B8 IFC,
+               so ITM must convert to the object's format (inferred, envytools
+               leaves ITM undocumented). */
+            if (cpp == 4) {
+                switch (extr(opts(nv1), 9, 4) % 5) {
+                    case 0:
+                        p = (p >> 31) << 15 | extr(p, 25, 5) << 10 | extr(p, 15, 5) << 5 | extr(p, 5, 5);
+                        break;
+                    case 2:
+                        break;
+                    default:
+                        p = (p >> 31) * 0xff000000 | extr(p, 22, 8) << 16 | extr(p, 12, 8) << 8 | extr(p, 2, 8);
+                        break;
+                }
+            }
             for (int b = 0; b < cpp; b++)
                 dma_wr8(nv1, inst, offset + j * pitch + i * cpp + b, p >> (8 * b));
         }
@@ -1506,6 +1606,35 @@ nv1_pgraph_method(nv1_t *nv1, int cls, uint32_t chid, uint32_t subch, uint32_t m
                     break;
             }
             break;
+        case CLS_TEXLIN:
+        case CLS_TEXQUAD:
+        case CLS_TEXLINBETA:
+        case CLS_TEXQUADBETA:
+            {
+                int quad = (cls == CLS_TEXQUAD || cls == CLS_TEXQUADBETA);
+                int nv   = quad ? 9 : 4;
+                if (mthd == 0x304) {
+                    nv1->eng.subdivide = data;
+                    nv1->eng.pix       = 0;
+                    return;
+                }
+                if (mthd >= 0x310 && mthd < 0x310 + 4 * (uint32_t) nv) {
+                    nv1->eng.vtx[(mthd - 0x310) / 4] = data;
+                    nv1->eng.pix                     = 0;
+                    return;
+                }
+                if (mthd >= 0x350 && mthd < 0x350 + 4 * (uint32_t) nv) {
+                    nv1->eng.vtx_fract[(mthd - 0x350) / 4] = data;
+                    return;
+                }
+                if (mthd >= 0x380 && mthd < 0x394)
+                    return; /* VTX_BETA: lighting, not applied */
+                if (mthd >= 0x400 && mthd < 0x480) {
+                    nv1_texel(nv1, quad, data);
+                    return;
+                }
+                break;
+            }
         case CLS_ITM:
             switch (mthd) {
                 case 0x308:
