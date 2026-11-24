@@ -64,6 +64,7 @@
 #include <beige/vid_ddc.h>
 #include <beige/plat_unused.h>
 #include <beige/debug_cmd.h>
+#include "cpu.h"
 
 #define N9_T2R  0
 #define N9_T2R4 1
@@ -306,7 +307,11 @@ n9_log(const char *fmt, ...)
 
 static void n9_update_mappings(n9_t *n9);
 
-/* debug_cmd "dev log <n>": the log level (BEIGE_N9_LOG) while running. */
+static n9_t *n9_dbg;
+static inline int n9_vga_shown(const n9_t *n9);
+
+/* debug_cmd "dev log <n>": the log level (BEIGE_N9_LOG) while running;
+   "dev dac": the RAMDAC's state. */
 static void
 n9_debug_hook(const char *args)
 {
@@ -315,6 +320,24 @@ n9_debug_hook(const char *args)
     if (args && (sscanf(args, "log %i", &l) == 1)) {
         n9_do_log = l;
         pclog("N9: log level %i\n", l);
+    } else if (args && !strncmp(args, "dac", 3) && n9_dbg) {
+        /* The RAMDAC's mode registers and palette, the VGA DAC state. */
+        svga_t *svga = &n9_dbg->svga;
+
+        pclog("N9: DAC 0A %02X 0B %02X 0C %02X 0D %02X 0E %02X 07 %02X 70 %02X 71 %02X 72 %02X; dac_mask %02X type %i vga_ctrl %08X shown %i\n",
+              ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0a), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0b),
+              ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0c), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0d),
+              ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0e), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x07),
+              ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x71),
+              ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x72), svga->dac_mask, svga->ramdac_type, n9_dbg->vga_ctrl,
+              n9_vga_shown(n9_dbg));
+        for (int i = 0; i < 256; i += 16) {
+            pclog("N9: pal %02X:", i);
+            for (int j = 0; j < 16; j += 4)
+                pclog(" %02X%02X%02X", ibm_rgb528_ramdac_get_palette(svga->ramdac, 0, i + j),
+                      ibm_rgb528_ramdac_get_palette(svga->ramdac, 1, i + j), ibm_rgb528_ramdac_get_palette(svga->ramdac, 2, i + j));
+            pclog("\n");
+        }
     }
 }
 
@@ -342,6 +365,10 @@ n9_dac_write(n9_t *n9, int rs, uint8_t val)
     rs &= 0x0f;
     if (rs >= 8)
         return; /* The IBM DAC decodes three register selects. */
+    if (n9_do_log && (rs >= 4))
+        n9_log("N9: DAC rs %i = %02X (index lo %02X hi %02X) at %04X:%08X\n", rs, val,
+               ibm_rgb528_ramdac_get_indexed_index(svga->ramdac) & 0xff, ibm_rgb528_ramdac_get_indexed_index(svga->ramdac) >> 8,
+               CS, cpu_state.pc);
     ibm_rgb528_ramdac_out(n9_dac_port[rs & 3], rs & 4, val, svga->ramdac, svga);
 }
 
@@ -2364,7 +2391,11 @@ n9_trian3d(n9_t *n9)
 
     /* Per edge: its deltas and whether a pixel exactly on it is inside
        (top-left rule: a top edge, horizontal with the interior below, or a
-       left edge). */
+       left edge; with the edges oriented so the interior is on the positive
+       side, y down, those run +x or -y. The second stage's test took the
+       bottom-right edges, the opposite of the bounding box's, which drops the
+       last column and row: 3DMark 99's polygon tests showed a 1-pixel grid
+       between quads). */
     for (int e = 0; e < 3; e++) {
         const n9_vtx_t *a = &v[e], *b = &v[(e + 1) % 3];
         float           dy = (area > 0.0f) ? (b->y - a->y) : (a->y - b->y);
@@ -2372,7 +2403,7 @@ n9_trian3d(n9_t *n9)
 
         edx[e] = b->x - a->x;
         edy[e] = b->y - a->y;
-        etl[e] = (dy == 0.0f && dx < 0.0f) || (dy > 0.0f);
+        etl[e] = (dy == 0.0f && dx > 0.0f) || (dy < 0.0f);
     }
     need_col  = !s.solid;
     need_spec = (s.c3d & 0x2000000) || ((s.c3d & 0x8000000) && !(s.tc & 0x08));
@@ -4014,6 +4045,7 @@ n9_init(const device_t *info)
     n9_update_mappings(n9);
 
     n9_log("N9: %s, %i MB %s\n", info->name, memory, n9->wram ? "WRAM" : "SGRAM");
+    n9_dbg = n9;
     debug_cmd_set_device_hook(n9_debug_hook);
 
     return n9;
@@ -4025,6 +4057,8 @@ n9_close(void *priv)
     n9_t *n9 = (n9_t *) priv;
 
     debug_cmd_set_device_hook(NULL);
+    if (n9_dbg == n9)
+        n9_dbg = NULL;
     ddc_close(n9->ddc_dev);
     i2c_gpio_close(n9->i2c);
     svga_close(&n9->svga);

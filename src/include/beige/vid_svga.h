@@ -504,6 +504,8 @@ extern void    ibm_rgb528_ramdac_set_port_sel_only(void *priv, svga_t *svga, int
 extern int     ibm_rgb528_ramdac_get_port_bpp(void *priv);
 /* Beige: an indexed register, read without side effects. */
 extern uint8_t ibm_rgb528_ramdac_get_indexed(void *priv, uint16_t index);
+extern uint8_t ibm_rgb528_ramdac_get_palette(void *priv, int ch, int index);
+extern uint16_t ibm_rgb528_ramdac_get_indexed_index(void *priv);
 extern int     ibm_rgb528_ramdac_set_render(void *priv, svga_t *svga, int bytes_pp);
 
 extern float icd2047_getclock(int clock, void *priv);

@@ -1186,6 +1186,25 @@ ibm_rgb528_ramdac_get_port_bpp(void *priv)
     return ramdac ? ibm_rgb528_port_bpp(ramdac) : 0;
 }
 
+/* Beige: the current index register, for debugging the Number Nine. */
+uint16_t
+ibm_rgb528_ramdac_get_indexed_index(void *priv)
+{
+    const ibm_rgb528_ramdac_t *ramdac = (ibm_rgb528_ramdac_t *) priv;
+
+    return ramdac ? ramdac->index : 0;
+}
+
+/* Beige: a palette entry (ch 0 red, 1 green, 2 blue), for debugging the
+   Number Nine. */
+uint8_t
+ibm_rgb528_ramdac_get_palette(void *priv, int ch, int index)
+{
+    const ibm_rgb528_ramdac_t *ramdac = (ibm_rgb528_ramdac_t *) priv;
+
+    return ramdac ? ramdac->palettes[ch % 3][index & 0xff] : 0;
+}
+
 uint8_t
 ibm_rgb528_ramdac_get_indexed(void *priv, uint16_t index)
 {
