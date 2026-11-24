@@ -167,10 +167,16 @@ typedef struct nv1_t {
     uint32_t frame;
     uint32_t pitch;
     uint64_t time_base;
+    uint64_t time_offset;
+    pc_timer_t alarm_timer;
+    uint8_t  irq_state;
 
     int pci_log;  /* BEIGE_NV1_PCI_LOG=1: PCI configuration writes */
     int rm_live;  /* the real-mode window is live ("GoNV") */
-    int log_left; /* debug_cmd "dev log N": the next N register writes */
+    int log_left;  /* debug_cmd "dev log N": the next N register writes */
+    int vlog_left; /* "dev vlog N": the next N VGA port writes */
+    int rlog_left; /* "dev rlog N": the next N register reads */
+    int view;      /* "dev view": 0 auto, 1 VGA, 2 native */
 } nv1_t;
 
 static nv1_t *nv1_debug;
@@ -216,6 +222,8 @@ nv1_pfb(const nv1_t *nv1, uint32_t reg)
 static int
 nv1_native(const nv1_t *nv1)
 {
+    if (nv1->view)
+        return nv1->view == 2;
     if (nv1->r_prm[PRM_CONFIG_0 >> 2] & 1)
         return 0;
     if (nv1->r_prm[PRM_TRACE >> 2] & 1)
@@ -473,20 +481,127 @@ nv1_ramin_to_vram(const nv1_t *nv1, uint32_t addr)
     return addr & (nv1->vram_size - 1);
 }
 
-static uint32_t
-nv1_ptimer_ns(nv1_t *nv1)
+/* Interrupts. Each engine has INTR registers (write 1 to clear) with an
+   enable beside them at +40h; PMC INTR_0 (100h) gathers them (nv1ref.h:
+   PAUDIO bit 0, PDMA 4, PFIFO 8, PGRAPH 12, PRM 16, PTIMER 20, PFB 24,
+   SOFTWARE 28), and PMC 140h enables INTA: bit 0 the hardware ones, bit 1 the
+   software one (envytools pmc-intr-enable-host). The engines' INTR/INTR_EN
+   pairs are the ones NVRM.VXD reads at start-up (envytools rnndb). */
+static const struct {
+    uint32_t intr;
+    int      bit;
+} nv1_intr_src[] = {
+    { 0x300100, 0 },  { 0x300104, 0 },                      /* PAUDIO INTR_0, INTR_1 */
+    { 0x100100, 4 },  { 0x100108, 4 },  { 0x100110, 4 },    /* PDMA */
+    { 0x002100, 8 },                                        /* PFIFO */
+    { 0x400100, 12 },                                       /* PGRAPH */
+    { 0x6c0100, 16 },                                       /* PRM */
+    { 0x101100, 20 },                                       /* PTIMER */
+};
+
+static uint32_t *
+nv1_store(nv1_t *nv1, uint32_t addr)
 {
-    return (uint32_t) ((tsc - nv1->time_base) * 1000000000.0 / cpuclock);
+    if (addr < 0x4000)
+        return &nv1->r_pmc[addr >> 2];
+    if (addr >= NV1_PDMA && addr < NV1_PDMA + 0x2000)
+        return &nv1->r_pdma[(addr - NV1_PDMA) >> 2];
+    if (addr >= NV1_PAUDIO && addr < NV1_PAUDIO + 0x1000)
+        return &nv1->r_paudio[(addr - NV1_PAUDIO) >> 2];
+    if (addr >= NV1_PGRAPH && addr < NV1_PGRAPH + 0x1000)
+        return &nv1->r_pgraph[(addr - NV1_PGRAPH) >> 2];
+    if (addr >= NV1_PRM && addr < NV1_PRM + PRM_SIZE)
+        return &nv1->r_prm[(addr - NV1_PRM) >> 2];
+    return NULL;
 }
+
+static int
+nv1_intr_index(uint32_t addr)
+{
+    for (unsigned i = 0; i < sizeof(nv1_intr_src) / sizeof(nv1_intr_src[0]); i++)
+        if (nv1_intr_src[i].intr == addr)
+            return i;
+    return -1;
+}
+
+static uint32_t
+nv1_pmc_intr(nv1_t *nv1)
+{
+    uint32_t pending = 0;
+    for (unsigned i = 0; i < sizeof(nv1_intr_src) / sizeof(nv1_intr_src[0]); i++) {
+        uint32_t *intr = nv1_store(nv1, nv1_intr_src[i].intr);
+        uint32_t *en   = nv1_store(nv1, nv1_intr_src[i].intr + 0x40);
+        if (*intr & *en)
+            pending |= 1u << nv1_intr_src[i].bit;
+    }
+    return pending | (nv1->pmc_intr & 0x10000000);
+}
+
+static void
+nv1_update_irq(nv1_t *nv1)
+{
+    uint32_t intr = nv1_pmc_intr(nv1);
+    uint32_t en   = nv1->r_pmc[0x140 >> 2];
+    int      line = ((en & 1) && (intr & 0x0fffffff)) || ((en & 2) && (intr & 0x10000000));
+    if (line)
+        pci_set_irq(nv1->pci_slot, PCI_INTA, &nv1->irq_state);
+    else
+        pci_clear_irq(nv1->pci_slot, PCI_INTA, &nv1->irq_state);
+}
+
+static void
+nv1_raise(nv1_t *nv1, uint32_t intr_reg, uint32_t bits)
+{
+    *nv1_store(nv1, intr_reg) |= bits;
+    nv1_update_irq(nv1);
+}
+
+/* PTIMER (envytools ptimer, NV1:NV3 at 101000h): TIME_LOW 400h, TIME_HIGH
+   404h, ALARM 410h, INTR 100h bit 0 when TIME_LOW passes ALARM. Kept in
+   nanoseconds (CLOCK_DIV/MUL are stored only). */
+#define NV1_PTIMER_INTR  (NV1_PTIMER + 0x100)
+#define NV1_PTIMER_LOW   (NV1_PTIMER + 0x400)
+#define NV1_PTIMER_HIGH  (NV1_PTIMER + 0x404)
+#define NV1_PTIMER_ALARM (NV1_PTIMER + 0x410)
 
 static uint64_t
-nv1_ptimer_ns64(nv1_t *nv1)
+nv1_ptimer_now(nv1_t *nv1)
 {
-    return (uint64_t) ((double) (tsc - nv1->time_base) * 1000000000.0 / cpuclock);
+    return nv1->time_offset + (uint64_t) ((double) (tsc - nv1->time_base) * 1000000000.0 / cpuclock);
+}
+
+static void
+nv1_ptimer_set(nv1_t *nv1, uint64_t t)
+{
+    nv1->time_base   = tsc;
+    nv1->time_offset = t;
+}
+
+static void
+nv1_ptimer_schedule(nv1_t *nv1)
+{
+    uint32_t now   = (uint32_t) nv1_ptimer_now(nv1);
+    uint32_t delta = nv1->r_pdma[(NV1_PTIMER_ALARM - NV1_PDMA) >> 2] - now;
+    timer_disable(&nv1->alarm_timer);
+    timer_set_delay_u64(&nv1->alarm_timer, ((uint64_t) delta * TIMER_USEC) / 1000 + 1);
+}
+
+static void
+nv1_ptimer_alarm(void *priv)
+{
+    nv1_t *nv1 = priv;
+    nv1_raise(nv1, NV1_PTIMER_INTR, 1);
+}
+
+/* PGRAPH INTR_0 bit 8: vertical blank (nv1ref.h). */
+static void
+nv1_vsync(svga_t *svga)
+{
+    nv1_raise(svga->priv, NV1_PGRAPH + 0x100, 0x100);
 }
 
 static uint32_t
-nv1_reg_read(nv1_t *nv1, uint32_t addr)
+nv1_reg_read_raw(nv1_t *nv1, uint32_t addr)
 {
     uint32_t off;
 
@@ -495,20 +610,31 @@ nv1_reg_read(nv1_t *nv1, uint32_t addr)
             case 0x000:
                 return nv1->pmc_boot0;
             case 0x100:
-                return nv1->pmc_intr;
+                return nv1_pmc_intr(nv1);
             case 0x200:
                 return nv1->pmc_enable;
+            /* PFIFO RUNOUT_STATUS (2400h), CACHE0/CACHE1 STATUS (3020h,
+               3220h; envytools nv1_pfifo): bit 4 EMPTY. Nothing is queued
+               yet, so always empty. */
+            case 0x2400:
+            case 0x3020:
+            case 0x3220:
+                return 0x10;
             default:
                 return nv1->r_pmc[addr >> 2];
         }
     }
     if (addr >= NV1_PDMA && addr < NV1_PDMA + 0x2000) {
         off = addr - NV1_PDMA;
-        if (addr == NV1_PTIMER + 0x400)
-            return nv1_ptimer_ns(nv1) & ~0x1fu;
-        if (addr == NV1_PTIMER + 0x410)
-            return (uint32_t) (nv1_ptimer_ns64(nv1) >> 32) & 0x1fffffff;
+        if (addr == NV1_PTIMER_LOW)
+            return (uint32_t) nv1_ptimer_now(nv1) & ~0x1fu;
+        if (addr == NV1_PTIMER_HIGH)
+            return (uint32_t) (nv1_ptimer_now(nv1) >> 32) & 0x1fffffff;
         return nv1->r_pdma[off >> 2];
+    }
+    if (addr >= NV1_PROM && addr < NV1_PROM + NV1_ROM_SIZE) {
+        off = addr - NV1_PROM;
+        return nv1->bios.rom[off] | (nv1->bios.rom[off + 1] << 8) | (nv1->bios.rom[off + 2] << 16) | ((uint32_t) nv1->bios.rom[off + 3] << 24);
     }
     if (addr >= NV1_PAUDIO && addr < NV1_PAUDIO + 0x1000)
         return nv1->r_paudio[(addr - NV1_PAUDIO) >> 2];
@@ -528,10 +654,6 @@ nv1_reg_read(nv1_t *nv1, uint32_t addr)
         }
         if (addr >= NV1_PDAC && addr < NV1_PDAC + 0x1000)
             return nv1_dac_read(nv1, addr - NV1_PDAC);
-        if (addr >= NV1_PROM && addr < NV1_PROM + NV1_ROM_SIZE) {
-            off = addr - NV1_PROM;
-            return nv1->bios.rom[off] | (nv1->bios.rom[off + 1] << 8) | (nv1->bios.rom[off + 2] << 16) | ((uint32_t) nv1->bios.rom[off + 3] << 24);
-        }
         if (addr >= NV1_PEEPROM && addr < NV1_PEEPROM + 0x1000)
             return 0;
         return nv1->r_pfb[off >> 2];
@@ -551,6 +673,17 @@ nv1_reg_read(nv1_t *nv1, uint32_t addr)
     return 0;
 }
 
+static uint32_t
+nv1_reg_read(nv1_t *nv1, uint32_t addr)
+{
+    uint32_t ret = nv1_reg_read_raw(nv1, addr);
+    if (nv1->rlog_left > 0) {
+        nv1->rlog_left--;
+        pclog("NV1: read  %06X = %08X (%04X:%08X)\n", addr, ret, CS, cpu_state.pc);
+    }
+    return ret;
+}
+
 static void
 nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
 {
@@ -561,13 +694,30 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
         pclog("NV1: write %06X = %08X (%04X:%08X)\n", addr, val, CS, cpu_state.pc);
     }
 
+    /* Engine interrupt status: write 1 to clear; their enables at +40h. */
+    if (nv1_intr_index(addr) >= 0) {
+        *nv1_store(nv1, addr) &= ~val;
+        nv1_update_irq(nv1);
+        return;
+    }
+    if (nv1_intr_index(addr - 0x40) >= 0) {
+        *nv1_store(nv1, addr) = val;
+        nv1_update_irq(nv1);
+        return;
+    }
+
     if (addr < 0x4000) {
         switch (addr) {
             case 0x000:
                 return;
             case 0x100:
-                nv1->pmc_intr &= ~(val & 0x10000000);
-                nv1->pmc_intr |= val & 0x10000000;
+                /* Only SOFTWARE (bit 28) is written here. */
+                nv1->pmc_intr = val & 0x10000000;
+                nv1_update_irq(nv1);
+                return;
+            case 0x140:
+                nv1->r_pmc[addr >> 2] = val;
+                nv1_update_irq(nv1);
                 return;
             case 0x200:
                 nv1->pmc_enable = val;
@@ -578,7 +728,21 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
         }
     }
     if (addr >= NV1_PDMA && addr < NV1_PDMA + 0x2000) {
+        uint64_t now = nv1_ptimer_now(nv1);
+        switch (addr) {
+            case NV1_PTIMER_LOW:
+                nv1_ptimer_set(nv1, (now & 0xffffffff00000000ULL) | (val & ~0x1fu));
+                nv1_ptimer_schedule(nv1);
+                return;
+            case NV1_PTIMER_HIGH:
+                nv1_ptimer_set(nv1, (now & 0xffffffffULL) | ((uint64_t) (val & 0x1fffffff) << 32));
+                return;
+            default:
+                break;
+        }
         nv1->r_pdma[(addr - NV1_PDMA) >> 2] = val;
+        if (addr == NV1_PTIMER_ALARM)
+            nv1_ptimer_schedule(nv1);
         return;
     }
     if (addr >= NV1_PAUDIO && addr < NV1_PAUDIO + 0x1000) {
@@ -920,8 +1084,8 @@ nv1_vga_out(uint16_t addr, uint8_t val, void *priv)
     svga_t *svga = &nv1->svga;
     uint8_t old;
 
-    if (nv1->log_left > 0) {
-        nv1->log_left--;
+    if (nv1->vlog_left > 0) {
+        nv1->vlog_left--;
         pclog("NV1: out %03X = %02X (%04X:%08X)\n", addr, val, CS, cpu_state.pc);
     }
 
@@ -1055,7 +1219,11 @@ nv1_pci_read(int func, int addr, int len, void *priv)
         case 0x03:
             return dev >> 8;
         case 0x04:
-            return nv1->command[func];
+            /* The VGA function decodes whatever is written here (see
+               nv1_decode()), so its I/O and memory bits read as set: with
+               them clear Windows 95 marks the display "disabled in the
+               hardware" (Code 29) and never loads the Edge 3D driver. */
+            return func ? nv1->command[1] : (nv1->command[0] | 0x03);
         case 0x05:
         case 0x06:
             return 0;
@@ -1192,6 +1360,10 @@ nv1_reset(void *priv)
     nv1->rom_bar     = 0;
     nv1->irq_line[0] = nv1->irq_line[1] = 0xff;
     nv1->time_base   = tsc;
+    nv1->time_offset = 0;
+    timer_disable(&nv1->alarm_timer);
+    nv1->pmc_intr = 0;
+    pci_clear_irq(nv1->pci_slot, PCI_INTA, &nv1->irq_state);
     nv1->rm_live     = 0;
 
     nv1->svga.ramdac_type = RAMDAC_6BIT;
@@ -1230,6 +1402,17 @@ nv1_debug_hook(const char *args)
     if (sscanf(args, "log %d", &n) == 1) {
         nv1_debug->log_left = n;
         pclog("debug_cmd: NV1 log %d\n", n);
+    } else if (sscanf(args, "vlog %d", &n) == 1) {
+        nv1_debug->vlog_left = n;
+        pclog("debug_cmd: NV1 vlog %d\n", n);
+    } else if (!strncmp(args, "view ", 5)) {
+        /* "dev view vga|native|auto": force the picture shown. */
+        nv1_debug->view = !strncmp(args + 5, "vga", 3) ? 1 : (!strncmp(args + 5, "native", 6) ? 2 : 0);
+        svga_recalctimings(&nv1_debug->svga);
+        pclog("debug_cmd: NV1 view %d\n", nv1_debug->view);
+    } else if (sscanf(args, "rlog %d", &n) == 1) {
+        nv1_debug->rlog_left = n;
+        pclog("debug_cmd: NV1 rlog %d\n", n);
     } else
         nv1_dump(nv1_debug);
 }
@@ -1266,6 +1449,8 @@ nv1_init(const device_t *info)
     mem_mapping_disable(&nv1->rombar);
 
     pci_add_card(PCI_ADD_NORMAL, nv1_pci_read, nv1_pci_write, nv1, &nv1->pci_slot);
+    timer_add(&nv1->alarm_timer, nv1_ptimer_alarm, nv1, 0);
+    nv1->svga.vsync_callback = nv1_vsync;
 
     nv1_reset(nv1);
 
@@ -1288,6 +1473,7 @@ nv1_close(void *priv)
     mem_mapping_disable(&nv1->mmio);
     mem_mapping_disable(&nv1->rmwin);
     mem_mapping_disable(&nv1->rombar);
+    timer_disable(&nv1->alarm_timer);
     svga_close(&nv1->svga);
     free(nv1->bios.rom);
     free(nv1);
