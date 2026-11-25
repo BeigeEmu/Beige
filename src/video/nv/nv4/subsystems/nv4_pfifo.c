@@ -719,16 +719,40 @@ nv4_eng_charge(nv4_t *nv4)
         nv4->eng_k_base  = (nv4->nvclk_hz > 0.0) ? cpuclock / nv4->nvclk_hz : 0.0;
         nv4->eng_k_byte  = (nv4->mclk_hz > 0.0) ? cpuclock / (16.0 * nv4->mclk_hz) : 0.0;
         nv4->eng_k_px    = (nv4->nvclk_hz > 0.0) ? cpuclock / (2.0 * nv4->nvclk_hz) : 0.0;
+        nv4->eng_base_ticks = (uint64_t) nv4->eng_k_base;
+    }
+    if (cpuclock <= 0.0) {
+        nv4->eng_bytes = 0;
+        nv4->eng_px3d  = 0;
+        return;
+    }
+    if (nv4->eng_tsc < now)
+        nv4->eng_tsc = now;
+    /* Beige: most methods (a vertex's data words) move nothing: the base
+       charge, as an integer (the same value the doubles give) */
+    if (!nv4->eng_bytes && !nv4->eng_px3d) {
+        nv4->eng_tsc += nv4->eng_base_ticks;
+        return;
     }
     mem            = (double) nv4->eng_bytes * nv4->eng_k_byte;
     px             = (double) nv4->eng_px3d * nv4->eng_k_px;
     nv4->eng_bytes = 0;
     nv4->eng_px3d  = 0;
-    if (cpuclock <= 0.0)
-        return;
-    if (nv4->eng_tsc < now)
-        nv4->eng_tsc = now;
     nv4->eng_tsc += (uint64_t) (nv4->eng_k_base + ((mem > px) ? mem : px));
+}
+
+/* Beige: the slack and the reset limit in TSC ticks, worked out again only
+   when the CPU clock changes (a divide and an int-to-double conversion per
+   method were hot spots of the puller). For a whole number of ticks d,
+   d > 2 x cpuclock exactly when d > floor(2 x cpuclock). */
+static void
+nv4_eng_clk_update(nv4_t *nv4)
+{
+    if (nv4->eng_slack_clk != cpuclock) {
+        nv4->eng_slack_clk   = cpuclock;
+        nv4->eng_slack_ticks = (uint64_t) (cpuclock * NV4_ENG_SLACK_US / 1000000.0);
+        nv4->eng_reset_ticks = (cpuclock > 0.0) ? (uint64_t) (2.0 * cpuclock) : 0;
+    }
 }
 
 /* Whether PGRAPH is still busy with the work it was given. */
@@ -739,7 +763,8 @@ nv4_pfifo_engine_busy(nv4_t *nv4)
 
     if (nv4->eng_tsc <= now)
         return 0;
-    if ((double) (nv4->eng_tsc - now) > 2.0 * cpuclock) {
+    nv4_eng_clk_update(nv4);
+    if ((nv4->eng_tsc - now) > nv4->eng_reset_ticks) {
         /* the TSC was reset (a speed change) */
         nv4->eng_tsc = now;
         return 0;
@@ -752,9 +777,11 @@ nv4_pfifo_engine_busy(nv4_t *nv4)
 static int
 nv4_eng_ready(nv4_t *nv4)
 {
-    uint64_t now   = tsc;
-    uint64_t slack = (uint64_t) (cpuclock * NV4_ENG_SLACK_US / 1000000.0);
+    uint64_t now = tsc;
+    uint64_t slack;
 
+    nv4_eng_clk_update(nv4);
+    slack = nv4->eng_slack_ticks;
     if (!nv4_pfifo_engine_busy(nv4) || (nv4->eng_tsc <= now + slack))
         return 1;
     if (!timer_is_on(&nv4->eng_timer))

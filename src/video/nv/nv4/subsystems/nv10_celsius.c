@@ -1360,10 +1360,14 @@ nv10_tl_close(nv4_t *nv4)
 static void
 inline_word(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t data)
 {
-    int total = 0;
+    int total = c->inline_total;
 
-    for (int a = 0; a < 8; a++)
-        total += attr_words(CR(0xd04 + a * 8));
+    /* Beige: summed again only after a vertex format changed */
+    if (!total) {
+        for (int a = 0; a < 8; a++)
+            total += attr_words(CR(0xd04 + a * 8));
+        c->inline_total = total;
+    }
     if (!total || (total > 32))
         return;
     c->w[c->nw++] = data;
@@ -1550,6 +1554,8 @@ nv10_celsius_method(nv4_t *nv4, int chid, uint32_t mthd, uint32_t data)
     if (((mthd >= 0x180) && (mthd < 0xc00)) || ((mthd >= 0xd00) && (mthd < 0xd40))) {
         c->state    = -1;
         c->xf.built = 0;
+        if (mthd >= 0xd00)
+            c->inline_total = 0;
     }
 
     /* the four begin/end words in front of the data windows */

@@ -515,6 +515,7 @@ typedef struct nv10_cel_s {
     int         nv;        /* vertices so far in the primitive */
     uint32_t    w[32];     /* an inline vertex's words being gathered */
     int         nw;
+    int         inline_total; /* Beige: an inline vertex's words for the formats (0: work it out again) */
     nv10_cvtx_t first;     /* fans and polygons pivot on it */
     nv10_cvtx_t hist[4];   /* the last vertices, by index mod 4 */
     nv10_attr_t cur;
@@ -601,6 +602,10 @@ typedef struct nv4_s {
        eng_clk (nvclk, mclk, CPU) */
     double     eng_k_base, eng_k_byte, eng_k_px;
     double     eng_clk[3];
+    uint64_t   eng_base_ticks;  /* (uint64_t) eng_k_base: a method that moved nothing */
+    uint64_t   eng_slack_ticks; /* NV4_ENG_SLACK_US in TSC ticks at eng_slack_clk */
+    uint64_t   eng_reset_ticks; /* floor(2 x cpuclock): a busy time past it means the TSC was reset */
+    double     eng_slack_clk;
 
     /* PFB and PEXTDEV */
     uint32_t pfb_boot_0;
