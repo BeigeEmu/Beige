@@ -2745,6 +2745,9 @@ nv4_3d_flush(nv4_t *nv4)
     nv4_3d_batch_t *b = nv4->batch3d;
     uint64_t        t0;
 
+    /* NV10 vertices queued for T&L make their triangles first */
+    if (nv4->tlq)
+        nv10_tl_drain(nv4);
     /* 2D pixels waiting to join come first */
     nv4_pgraph_2d_flush_run(nv4);
     if (!b || (!b->nspans && !b->ntris && !b->nstates))

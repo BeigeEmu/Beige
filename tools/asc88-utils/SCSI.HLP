@@ -1,0 +1,115 @@
+@SCSITEST - single SCSI command tester for the ASC-88
+
+SCSITEST issues one SCSI command at a time through the ASC-88 host
+adapter's BIOS and shows what came back: the adapter's completion code,
+the target's SCSI status, the sense data of a failed command and the data
+transferred.  The lower half of the screen is a pseudo logic analyser: it
+reads the NCR 5380's bus status registers over and over and draws the SCSI
+control lines as traces, newest sample on the right.
+
+@The screen
+
+  Target ID   SCSI ID of the device (0-7).  Not the host adapter's own ID.
+  LUN         Logical unit (0-7).  Also placed in CDB byte 1, bits 7-5,
+              for 6- and 10-byte commands.
+  Data        IN   data comes from the target into the buffer
+              OUT  the buffer is sent to the target
+              NONE the command moves no data
+              Space changes it.
+  Length      Bytes to transfer, in hex (up to 1000h = 4096).
+  CDB         The command descriptor block, in hex.  Its length (6, 10 or
+              12 bytes) follows the operation code's group, byte 0.
+  Result      Adapter code, SCSI status, and the sense key / additional
+              sense code when the target returned CHECK CONDITION (SCSITEST
+              sends REQUEST SENSE by itself then).
+  Data buffer The 4096-byte buffer, 64 bytes at a time.  Bright bytes lie
+              within Length.
+  Bus monitor The SCSI lines: 1 (raised block) asserted, 0 (line) not.
+
+@Keys
+
+  Tab, Right  next field             Left        previous field
+  0-9, A-F    type into the field    Space       change the Data field
+  F1          this help              F3          preset commands
+  F4          edit the data buffer (arrows move, hex digits change bytes,
+              F4 or Tab leaves)
+  F5, Enter   execute the command
+  F6          reset the SCSI bus (RST)
+  F7          start / stop the live bus monitor
+  F8          capture: arms the analyser for the next command (F5); the
+              bus is sampled about 10000 times a second while it runs and
+              the picture is held, starting just before SEL or BSY rose
+  F9          clear the data buffer
+  PgUp, PgDn  scroll the data buffer
+  Esc, F10    leave
+
+@Adapter completion codes
+
+  00  command complete (the SCSI status is valid)
+  40  timed out waiting for the target's REQ
+  41  phase error: unexpected bus phase
+  44  aborted
+  4A  phase error in the data phase (more data than expected)
+  4B  phase error in the data phase (less data than expected)
+  60  the target disconnected
+  85  the SCSI bus is busy
+  86  selection timeout: no device answers at that ID
+  87  the target ID is the host adapter's own ID
+  88  the command ended without status
+
+@SCSI status
+
+  00  GOOD                  02  CHECK CONDITION (see the sense data)
+  04  CONDITION MET         08  BUSY
+  10  INTERMEDIATE          18  RESERVATION CONFLICT
+
+@Sense keys
+
+  0 NO SENSE          1 RECOVERED ERROR    2 NOT READY
+  3 MEDIUM ERROR      4 HARDWARE ERROR     5 ILLEGAL REQUEST
+  6 UNIT ATTENTION    7 DATA PROTECT       8 BLANK CHECK
+  B ABORTED COMMAND   D VOLUME OVERFLOW    E MISCOMPARE
+
+  Common additional sense codes: 04 not ready, 11 unrecovered read error,
+  1A parameter list length, 20 invalid command, 21 block out of range,
+  24 invalid field in CDB, 25 LUN not supported, 28 medium changed,
+  29 power on or reset, 3A medium not present.
+
+@The bus monitor
+
+  RST  bus reset                 BSY  the bus is in use
+  SEL  selection / reselection   REQ  the target asks for a transfer
+  ACK  the initiator answers     ATN  the initiator has a message
+  MSG, C/D, I/O  the phase, set by the target:
+
+     MSG C/D I/O   phase
+      0   0   0    DATA OUT
+      0   0   1    DATA IN
+      0   1   0    COMMAND
+      0   1   1    STATUS
+      1   1   0    MESSAGE OUT
+      1   1   1    MESSAGE IN
+
+  With BSY off the bus is free; SEL with BSY off is a selection.
+  The monitor's line also shows the 5380's Current SCSI Data, Bus and
+  Status (BSR) and Current SCSI Bus Status (CSCR) registers in hex.
+  Live, the monitor samples between keystrokes, so a command (which the
+  BIOS runs while SCSITEST waits) is over between two samples: arm a
+  capture with F8, then press F5.  The capture speeds the PC's timer up
+  to sample during the command; data moves by DMA, so a long transfer
+  shows as a stretch of DATA IN or DATA OUT with REQ/ACK caught at
+  random points.
+
+@Preset commands (F3)
+
+  TEST UNIT READY, REQUEST SENSE, INQUIRY, READ CAPACITY, MODE SENSE(6)
+  of all pages, READ(6)/READ(10)/WRITE(6) of block 0, VERIFY(10), SEEK(6),
+  REZERO UNIT, START UNIT, STOP UNIT, SEND DIAGNOSTIC (self test) and READ
+  BUFFER.  WRITE(6) block 0 writes the data buffer over the disk's first
+  block: on an ASC-88 disk that is the drive parameter block.
+
+@Notes
+
+  SCSITEST uses the ASC-88 BIOS's programmer interface (INT 40h, AH=99h
+  with a command block) and reads the 5380 directly in the card's memory
+  window.  The card is found by its ROM between C000h and EC00h.

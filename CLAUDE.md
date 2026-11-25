@@ -815,6 +815,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
   resvg-py) draws it and writes every copy -- the Windows .ico files, macOS .icns, Linux PNGs and the VM
   wizard's images; change the drawing there, never the outputs by hand.
+- Advanced Storage Concepts ASC-88 (2026-11-25, `src/scsi/scsi_asc88.c`, `asc88`, 8-bit ISA): NCR 5380, BIOS
+  SCSIBIOS 4.0N (`roms/scsi/ncr5380/asc88_bios_v4.0n.bin`) in a 16 KB window with 2 KB SRAM, the 5380 at 3FF0h and a
+  latch at 3FF8h bit-banging a 93C06 EEPROM (settings; `nvr\asc88_<seg>.nvr`) and routing IRQ 2/3/5 and DMA 1/3;
+  data by 8237 DMA (a receive stopped by terminal count holds the next byte and ACK until DMA MODE goes off); loss
+  of BSY with Monitor Busy interrupts. The BIOS uses only a disk with its parameter block in LBA 0 (ASC_MODE's F5,
+  `Work-Rigs\asc88\asc88prep.py`) and is drive 80h alone; test it on an XT (GLaBIOS: rig `Work-Rigs\asc88\asc88-xt`).
+  Its lost DOS utilities, rewritten: `tools/asc88-utils/` (ASC_MODE, SCSITEST + SCSI.HLP, SCSI_MAP; Open Watcom).
+  Everything: `F:\Claude\Beige\Reports\ASC-88 SCSI host adapter.md`.
 - Removed devices (2026-10-31): the Savage Quest HASP dongle (LPT), the Novell NetWare 2.x Key
   Card, the Beige Unit Tester and the ISABugger -- code, options and config keys (`load_other_peripherals()`
   drops `bugger_enabled`, `unittester_enabled`, `novell_keycard_enabled`).
@@ -1599,7 +1607,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     span (a workgroup shades as often as its deepest pixel is covered: Bubble's sphere 14.9 -> 6.5 ms of GPU
     time a frame), screen-to-screen copies only GPU batches touch go on the GPU queue (`nv4_gpu_copy`,
     `NV4_GPU_NO_COPY=1`), vblank/touch waits stop at the last batch reaching their bytes
-    (`nv4_gpu_wait_range`), 8 batches in flight; 'dev 3d' gives GPU waits by cause. NVIDIA 21.83 (`Driver ISOs\NVIDIA
+    (`nv4_gpu_wait_range`), 8 batches in flight; 'dev 3d' gives GPU waits by cause. T&L on worker threads
+    (same day, `nv10_celsius.c`'s T&L queue): vertex methods gather attributes on the emulation thread and queue
+    them; chunks of 128 go to `NV10_TL_THREADS` workers (default 3, 0 = none) running `nv10_xf_compute()`
+    (`xf_vertex` without the cache, which stays on the emulation thread: hits and repeats within the queue are
+    not computed; `nv10_xf_vc_t.pend`). `nv10_tl_drain()` waits for them and runs `exact_out()`, clipping and
+    setup in submission order before any other method (`nv10_tl_keeps()` in `nv4_pgraph_method()`), at every
+    `nv4_3d_flush()` and at close; a reset drops the queue. Same bytes (Boxster and Fire Truck screenshots
+    identical with 0 and 3 workers); Boxster 7% -> 22%, Fire Truck 8% -> 25% (6 workers no better: the
+    emulation thread is then the guest's command writes, the FIFO and setup). NVIDIA 21.83 (`Driver ISOs\NVIDIA
     Detonator XP Win9x driver 21.83.iso`) on Win98 SE (`Work-Rigs\nv10\w98-ax59pro`, AX59Pro, P55C 233):
     desktop at 1024x768 in 8/32 bpp, DxDiag "NVIDIA GeForce 256", DirectDraw/Direct3D/AGP texturing enabled,
     DirectDraw test all successful.

@@ -482,6 +482,7 @@ typedef struct nv10_xf_vc_s {
     nv10_attr_t   a;
     nv10_xf_out_t o;
     uint32_t      gen; /* the nv10_xf_t vc_gen it was made under */
+    uint32_t      pend; /* Beige: 1 + the queued vertex computing o (nv10_celsius.c's T&L queue), 0: o holds it */
 } nv10_xf_vc_t;
 
 /* the transform engine's state as the chip holds it (nv10_xf.c): the
@@ -663,6 +664,7 @@ typedef struct nv4_s {
     nv4_gr_chan_t gr_chan[NV4_CHANNELS];
     nv4_d3d_t     d3d[NV4_CHANNELS];
     nv10_cel_t   *cel;            /* NV10: NV4_CHANNELS of them */
+    struct nv10_tlq_s *tlq;       /* NV10: vertices waiting for T&L on worker threads (nv10_celsius.c) */
     const nv10_cel_t *cel_cur;    /* the channel's Celsius state a triangle is drawn with */
     struct nv4_3d_batch_s *batch3d; /* triangles set up, not yet drawn */
     int           render_threads;     /* 3D span shading threads, 1 = inline */
@@ -784,11 +786,16 @@ extern uint32_t nv4_straps(const nv4_t *nv4);
 extern uint32_t nv4_straps_cur(const nv4_t *nv4);
 extern int      nv10_celsius_method(nv4_t *nv4, int chid, uint32_t mthd, uint32_t data);
 extern void     nv10_celsius_reset(nv4_t *nv4);
+extern void     nv10_tl_drain(nv4_t *nv4);
+extern int      nv10_tl_keeps(nv4_t *nv4, int cls, int chid, uint32_t mthd);
+extern void     nv10_tl_close(nv4_t *nv4);
 extern int      nv10_cel_dbg_tris;
 extern int      nv10_pick_x, nv10_pick_y, nv10_pick_n;
 extern uint32_t nv10_dbg_idx[3], nv10_dbg_off;
 extern void     nv10_xf_build(nv10_cel_t *c);
 extern void     nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o);
+extern void     nv10_xf_compute(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o);
+extern nv10_xf_vc_t *nv10_xf_vc_slot(nv10_xf_t *x, const nv10_attr_t *a);
 extern void     nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0,
                                     const nv4_d3d_vtx_t *v1, const nv4_d3d_vtx_t *v2);
 
