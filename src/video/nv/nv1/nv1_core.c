@@ -591,6 +591,12 @@ nv1_ptimer_now(nv1_t *nv1)
     return nv1->time_offset + (uint64_t) ((double) (tsc - nv1->time_base) * 1000000000.0 / cpuclock);
 }
 
+uint64_t
+nv1_ptimer_ns(nv1_t *nv1)
+{
+    return nv1_ptimer_now(nv1);
+}
+
 static void
 nv1_ptimer_set(nv1_t *nv1, uint64_t t)
 {
@@ -1460,6 +1466,8 @@ nv1_debug_hook(const char *args)
         nv1_debug->view = !strncmp(args + 5, "vga", 3) ? 1 : (!strncmp(args + 5, "native", 6) ? 2 : 0);
         svga_recalctimings(&nv1_debug->svga);
         pclog("debug_cmd: NV1 view %d\n", nv1_debug->view);
+    } else if (!strncmp(args, "audio", 5)) {
+        nv1_audio_debug(nv1_debug, args + 5);
     } else if (sscanf(args, "rlog %d", &n) == 1) {
         nv1_debug->rlog_left = n;
         pclog("debug_cmd: NV1 rlog %d\n", n);
@@ -1509,6 +1517,7 @@ nv1_init(const device_t *info)
     nv1->svga.vsync_callback = nv1_vsync;
 
     nv1_reset(nv1);
+    nv1_audio_init(nv1);
 
     nv1_debug = nv1;
     debug_cmd_set_device_hook(nv1_debug_hook);
@@ -1530,6 +1539,7 @@ nv1_close(void *priv)
     mem_mapping_disable(&nv1->rmwin);
     mem_mapping_disable(&nv1->rombar);
     timer_disable(&nv1->alarm_timer);
+    nv1_audio_close(nv1);
     svga_close(&nv1->svga);
     free(nv1->bios.rom);
     free(nv1);

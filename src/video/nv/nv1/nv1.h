@@ -199,6 +199,8 @@ typedef struct nv1_t {
     } eng;
 
     nv1_saturn_t saturn[2];
+
+    void *audio; /* PAUDIO's engine (nv1_audio.c) */
 } nv1_t;
 
 /* nv1_engine.c */
@@ -217,8 +219,14 @@ extern void    nv1_saturn_init(nv1_t *nv1);
 extern uint8_t nv1_saturn_read(nv1_t *nv1, int port);
 extern void    nv1_saturn_write(nv1_t *nv1, int port, uint8_t val);
 
+/* nv1_audio.c */
+extern void nv1_audio_init(nv1_t *nv1);
+extern void nv1_audio_close(nv1_t *nv1);
+extern void nv1_audio_debug(nv1_t *nv1, const char *args);
+
 /* nv1_core.c */
 extern void     nv1_raise(nv1_t *nv1, uint32_t intr_reg, uint32_t bits);
 extern uint32_t nv1_ramin_to_vram(const nv1_t *nv1, uint32_t addr);
+extern uint64_t nv1_ptimer_ns(nv1_t *nv1);
 
 #endif
