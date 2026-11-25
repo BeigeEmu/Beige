@@ -2402,8 +2402,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   modelled enough for Diamond's probe (I12 ID 8Ah, MODE2, I25); the driver runs it in PIO mode, so the STG2000 audio
   engine feeds samples, and that engine is not modelled. Diamond's multimedia driver (NV1MM.INF, PCI function 1)
   installs and works with the codec answering; with all-zero codec reads it fails its probe and Windows flags it
-  FAILEDINSTALL (Code 28) for good. NASCAR double-buffers (DOUBLE_BUFFER, START flipped 0/200000h at vblank), so on a
-  desktop larger than its window the surround flickers between buffers (likely as on hardware). IFM (13h) is the reverse of ITM;
+  FAILEDINSTALL (Code 28) for good. NVRM double-buffers when VRAM allows (DOUBLE_BUFFER, START flipped 0/half at vblank);
+  when a client starts using both buffers it copies buffer 0 into buffer 1 through the direct class window UBLIT
+  (BAR0 500000h; C0054D09h). BAR0 410000h-5EFFFFh are those per-class windows (envytools UBETA..UTEXQUADBETA): offset 0
+  loads the object, methods from 300h run at once (nv1_pgraph_direct); dropping them made NASCAR flicker outside its
+  window. Digital game port buttons (DAC 3Eh) are active-high. TEXQUAD control points are S-fastest (t*3+s), as
+  NASCAR's 3D track shows. IFM (13h) is the reverse of ITM;
   nothing tested uses it yet. Automation `joy <n> <x> <y> <buttons>` drives a game-port joystick without a host one. Windows
   falls back to VGA (and Safe Mode) after a forced stop: shut it down from the Start menu. debug_cmd `dev` dumps the state (and PFIFO/PGRAPH),
   `dev log N` the next N NV register writes, `dev rlog N` reads, `dev vlog N` VGA port writes, `dev mlog N` the next N
