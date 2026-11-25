@@ -267,7 +267,8 @@ nv1_vga_port_shift(const nv1_t *nv1)
 
 /* The digital game port (datasheet 3.5, "8-channel digital game port"),
    read through the DAC's indexed registers as NVRM.VXD 4.02.101 does
-   (C00594F3h, used by NVJOY.VXD): 3Eh a port-201h-style byte (buttons in 7:4,
+   (C00594F3h, used by NVJOY.VXD): 3Eh a port-201h-style byte (buttons in 7:4
+   but active-high,
    the axis one-shots in 3:0; all four set with 3Fh 0 means "no joystick"),
    3Fh a second status byte, 40h-4Fh eight 16-bit axis counts, channels 0-3
    the analog axes. Writes from 30Bh re-arm it (ignored: the counts are always
@@ -279,7 +280,8 @@ nv1_dgp_read(uint16_t idx)
     int     us[4];
     uint8_t st = gameport_snapshot(us);
     if (idx == 0x3e)
-        return st;
+        return st ^ 0xf0; /* buttons active-high here, unlike 201h: NASCAR's
+                             menus only take presses this way */
     if (idx == 0x3f)
         return 0xff; /* the digital side idle (lines high); inferred */
     int ch = (idx - 0x40) >> 1;
