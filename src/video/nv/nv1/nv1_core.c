@@ -675,6 +675,10 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
         return;
     if (addr >= NV1_PGRAPH && addr < NV1_PGRAPH + 0x1000 && nv1_pgraph_write(nv1, addr, val))
         return;
+    if (addr >= 0x410000 && addr < 0x5f0000) { /* UBETA..UTEXQUADBETA */
+        nv1_pgraph_direct(nv1, addr, val);
+        return;
+    }
     if (addr >= NV1_USER && addr < NV1_FB) {
         nv1_user_write(nv1, addr, val);
         return;

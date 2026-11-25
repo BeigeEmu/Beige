@@ -176,6 +176,7 @@ extern int      nv1_pfifo_read(nv1_t *nv1, uint32_t addr, uint32_t *val);
 extern int      nv1_pfifo_write(nv1_t *nv1, uint32_t addr, uint32_t val);
 extern int      nv1_pgraph_read(nv1_t *nv1, uint32_t addr, uint32_t *val);
 extern int      nv1_pgraph_write(nv1_t *nv1, uint32_t addr, uint32_t val);
+extern void     nv1_pgraph_direct(nv1_t *nv1, uint32_t addr, uint32_t val);
 extern void     nv1_engine_dump(nv1_t *nv1);
 
 /* nv1_core.c */

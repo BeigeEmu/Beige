@@ -1815,6 +1815,28 @@ nv1_pgraph_method(nv1_t *nv1, int cls, uint32_t chid, uint32_t subch, uint32_t m
     nv1_invalid(nv1, chid, subch, mthd, data, 0x1);
 }
 
+/* The direct class windows (envytools mmio.rst: UBETA 410000h ... UBLIT
+   500000h ... UTEXQUADBETA 5E0000h, one 64 KiB window per class): offset 0
+   (OBJECT) loads the object (its options into CTX_SWITCH), methods from 300h
+   run at once, bypassing PFIFO. NVRM.VXD 4.02.101 uses UBLIT when a client
+   starts double buffering (C0054D09h, from C00511ABh): OBJECT 807F0007h |
+   0A00h (BUF1) | 2000h (source buffer 1 when set), then a full-screen copy,
+   which puts the desktop into buffer 1 before the first flip. Lower offsets
+   are ignored here (no traps from direct access; not seen used). */
+void
+nv1_pgraph_direct(nv1_t *nv1, uint32_t addr, uint32_t val)
+{
+    int      cls  = ((addr >> 16) - 0x40) & 0x1f;
+    uint32_t mthd = addr & 0xfffc;
+    if (!mthd) {
+        PG(PGRAPH_CTX_SWITCH) = val;
+        return;
+    }
+    if (mthd < 0x300)
+        return;
+    nv1_pgraph_method(nv1, cls, (PG(PGRAPH_CTX_SWITCH) >> 16) & 0x7f, 0, mthd, val);
+}
+
 /* A method from a cache. The object is switched first if it is not the
    active one; a different channel (or none valid) traps for NVRM's context
    switch, and the method stays queued. 1 if it was taken. */
