@@ -2400,7 +2400,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   come from gameport_snapshot() (counts in us of the one-shot; absent channels FFFFh), and NASCAR calibrates 24/578/1133
   through it. PAUDIO 300500h/10h/20h/30h is the AD1848-class codec (index, data, status, PIO; datasheet section 6),
   modelled enough for Diamond's probe (I12 ID 8Ah, MODE2, I25); the driver runs it in PIO mode, so the STG2000 audio
-  engine feeds samples, and that engine is not modelled. Diamond's multimedia driver (NV1MM.INF, PCI function 1)
+  engine feeds samples (`nv1_audio.c`, below). Diamond's multimedia driver (NV1MM.INF, PCI function 1)
   installs and works with the codec answering; with all-zero codec reads it fails its probe and Windows flags it
   FAILEDINSTALL (Code 28) for good. NVRM double-buffers when VRAM allows (DOUBLE_BUFFER, START flipped 0/half at vblank);
   when a client starts using both buffers it copies buffer 0 into buffer 1 through the direct class window UBLIT
@@ -2415,6 +2415,22 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `dev log N` the next N NV register writes, `dev rlog N` reads, `dev vlog N` VGA port writes, `dev mlog N` the next N
   methods PGRAPH executes (with hash misses, traps, runouts, notifications), `dev view vga|native|auto` forces the
   picture; `BEIGE_NV1_PCI_LOG=1` logs PCI configuration writes.
+  The audio engine (PAUDIO, 2026-11-25, `nv1_audio.c`; report `Reports\NV1 audio 2026-11-25.md`), as Diamond's NVRM
+  drives it -- read from the CD 2.00 NVRM.VXD, which carries Watcom symbols (`auInitXferOut_`, `auServicePlayLists_`,
+  `auInitXferNote_`...): every codec frame it walks three lists of objects in RAMIN (instance n at n << 4), headed by
+  PAUDIO 800h (capture), 804h (wave out) and 808h (wavetable notes, which NVMM.DRV's MIDI and NVMPU401.VXD's DOS-box
+  MPU-401 both use: no MIDI hardware is involved). Wave out/capture objects are 64 bytes (00h status, 04h frame, 0Ch
+  link + acknowledges, 10h/18h gains with 1000h unity, 14h 16.16 step, 1Ch control: 29:28 format 0 = 16-bit, 3 =
+  8-bit unsigned, 30 stereo, 24/25 buffer handed over; buffers at 24h/30h: DMA object, start, end frames); a buffer is
+  the engine's while bit 24+n of 00h and 1Ch differ, and once played the engine toggles it back, toggles event bit
+  20+n and raises INTR_0 bit 0; INTR_1 bit 0 is raised per pass while enabled (NVRM reclaims objects then). Notes are
+  128 bytes: 0Ch step, 48h/24h gains, 2Ch DMA object, 4Ch/5Ch sample, 54h/58h loop, 60h-68h envelope codes (NVRM's
+  auConvertAttack/RetreatRate inverted; its tables taken as 100 ns), start / stop-looping / release times as PTIMER
+  bits 63:16 (all ones none). The mix goes to the host at the codec's I8 rate, converted to 48 kHz. Inferred: the
+  envelope's shape (attack linear, decay/sustain/release exponential), the gain scale of notes (DOS-box drums clip),
+  mu-law/A-law for formats 1/2; not modelled: vibrato, tremolo, portamento, the over-budget interrupts (INTR_1 bits
+  8/12), recording (capture buffers get silence). `BEIGE_NV1_AUDIO_WAV=<file>` writes the engine's output; debug_cmd
+  `dev audio` dumps the lists, `dev audio log N` logs buffers and notes, `dev audio wav <file>` starts a new capture.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
