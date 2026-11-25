@@ -1189,6 +1189,7 @@ nv4_close(void *priv)
     i2c_gpio_close(nv4->i2c);
     if (nv4->i2c1)
         i2c_gpio_close(nv4->i2c1);
+    nv10_tl_close(nv4); /* (its last vertices into the batch before it goes) */
     nv4_3d_close(nv4);
     free(nv4->cel);
     svga_close(&nv4->svga);

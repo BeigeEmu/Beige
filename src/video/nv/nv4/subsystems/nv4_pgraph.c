@@ -358,6 +358,10 @@ nv4_pgraph_method(nv4_t *nv4, int chid, int subc, uint32_t mthd, uint32_t data)
     else if (NV4_TRACE(nv4, chid) || (cls == nv4->dbg_log_cls)) {
         pclog("nv4 trace: ch %d sub %d class %02x mthd %04x data %08x\n", chid, subc, cls, mthd, data);
     }
+    /* Beige: NV10 vertices queued for T&L go through before any method
+       but another vertex of their channel (nv10_celsius.c) */
+    if (nv4->tlq && !nv10_tl_keeps(nv4, cls, chid, mthd))
+        nv10_tl_drain(nv4);
     /* 2D pixels waiting to join the 3D batch go before this method */
     nv4_pgraph_2d_flush_run(nv4);
     /* a 3D batch is drawn before anything else touches memory; the

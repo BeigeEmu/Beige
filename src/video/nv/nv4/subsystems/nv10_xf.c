@@ -1711,23 +1711,39 @@ xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
    state written here (x points into a nv10_cel_t, never a const object). */
 _Static_assert(sizeof(nv10_attr_t) == 25 * 4, "nv10_attr_t is 25 words");
 
-void
-nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
+/* the cache entry a vertex's attributes map to */
+nv10_xf_vc_t *
+nv10_xf_vc_slot(nv10_xf_t *x, const nv10_attr_t *a)
 {
-    nv10_xf_vc_t *e;
-    uint32_t      w[25], hash;
+    uint32_t w[25], hash;
 
     memcpy(w, a, sizeof(w));
     /* position, the first texture coordinates and the normal */
     hash = (w[0] * 0x9e3779b1u) ^ (w[1] * 0x85ebca77u) ^ (w[2] * 0xc2b2ae3du) ^ (w[12] * 0x27d4eb2fu)
         ^ (w[13] * 0x165667b1u) ^ (w[20] * 0xd3a2646cu) ^ (w[21] * 0xfd7046c5u) ^ (w[22] * 0xb55a4f09u);
-    e = &((nv10_xf_t *) x)->vc[(hash ^ (hash >> 15)) % NV10_XF_VCACHE];
-    if ((e->gen == x->vc_gen) && !memcmp(&e->a, a, sizeof(*a))) {
+    return &x->vc[(hash ^ (hash >> 15)) % NV10_XF_VCACHE];
+}
+
+void
+nv10_xf_vertex(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
+{
+    nv10_xf_vc_t *e = nv10_xf_vc_slot((nv10_xf_t *) x, a);
+
+    if ((e->gen == x->vc_gen) && !e->pend && !memcmp(&e->a, a, sizeof(*a))) {
         *o = e->o;
         return;
     }
     xf_vertex(x, a, o);
-    e->a     = *a;
-    e->o     = *o;
-    e->gen = x->vc_gen;
+    e->a    = *a;
+    e->o    = *o;
+    e->gen  = x->vc_gen;
+    e->pend = 0;
+}
+
+/* Beige: the engine's result without the cache: it reads the engine's
+   state only, so worker threads run it (nv10_celsius.c's T&L queue) */
+void
+nv10_xf_compute(const nv10_xf_t *x, const nv10_attr_t *a, nv10_xf_out_t *o)
+{
+    xf_vertex(x, a, o);
 }
