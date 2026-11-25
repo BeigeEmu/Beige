@@ -580,8 +580,8 @@ au_tick(void *priv)
 
     timer_advance_u64(&au->timer, AU_TICK_US * TIMER_USEC);
 
-    /* The engine runs while PAUDIO is enabled (PMC ENABLE bit 0) and the
-       codec is out of reset (300080h bit 0 ... NVRM writes 3000C0h = 111h). */
+    /* The engine runs while PAUDIO is enabled (PMC ENABLE bit 0), at the
+       codec's frame rate. */
     int rate = au_codec_rate(nv1);
     if (rate != au->rate) {
         au->rate = rate;
