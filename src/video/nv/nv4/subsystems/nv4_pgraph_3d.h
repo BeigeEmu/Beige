@@ -261,5 +261,9 @@ extern void              nv4_gpu_close(struct nv4_gpu_s *g);
 extern void              nv4_gpu_wait(struct nv4_gpu_s *g, nv4_t *nv4);
 extern int               nv4_gpu_pending_overlaps(struct nv4_gpu_s *g, uint32_t lo, uint32_t hi);
 extern void              nv4_gpu_counts(struct nv4_gpu_s *g, uint64_t *batches, uint64_t *fallbacks);
+extern void              nv4_gpu_wait_range(struct nv4_gpu_s *g, nv4_t *nv4, uint32_t lo, uint32_t hi);
+/* A screen-to-screen copy queued on the GPU behind its batches; 0: not taken */
+extern int               nv4_gpu_copy(struct nv4_gpu_s *g, nv4_t *nv4, uint32_t src, uint32_t dst, uint32_t spitch,
+                                      uint32_t dpitch, uint32_t len, uint32_t rows);
 
 #endif

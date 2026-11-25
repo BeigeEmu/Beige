@@ -2717,6 +2717,10 @@ nv4_3d_copy(nv4_t *nv4, uint32_t src, uint32_t dst, uint32_t spitch, uint32_t dp
     if (!nv4_3d_fly_overlaps(b, src, shi) && !nv4_3d_fly_overlaps(b, dst, dhi)
         && !(b->gpu && (nv4_gpu_pending_overlaps(b->gpu, src, shi) || nv4_gpu_pending_overlaps(b->gpu, dst, dhi))))
         return 0;
+    /* Beige: only GPU batches touch it: the GPU copies it after them */
+    if (b->gpu && !nv4_3d_fly_overlaps(b, src, shi) && !nv4_3d_fly_overlaps(b, dst, dhi)
+        && nv4_gpu_copy(b->gpu, nv4, src, dst, spitch, dpitch, len, rows))
+        return 1;
     b->copy.src     = src;
     b->copy.dst     = dst;
     b->copy.spitch  = spitch;
@@ -2870,14 +2874,14 @@ nv4_3d_cel_triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *v0
 /* Draw the batch and, when the GPU has one in flight, wait for its
    pixels: for anything that reads or writes VRAM itself. */
 static void
-nv4_3d_gpu_wait(nv4_t *nv4, int cause)
+nv4_3d_gpu_wait(nv4_t *nv4, int cause, uint32_t lo, uint32_t hi)
 {
     nv4_3d_batch_t *b  = nv4->batch3d;
     uint64_t        t0 = nv4_3d_now_us();
 
-    if (!nv4_gpu_pending_overlaps(b->gpu, 0, 0xffffffff))
+    if (!nv4_gpu_pending_overlaps(b->gpu, lo, hi))
         return;
-    nv4_gpu_wait(b->gpu, nv4);
+    nv4_gpu_wait_range(b->gpu, nv4, lo, hi); /* Beige: only the batches reaching lo..hi */
     b->st_sync_us[cause] += nv4_3d_now_us() - t0;
     b->st_sync_n[cause]++;
 }
@@ -2900,7 +2904,7 @@ nv4_3d_sync(nv4_t *nv4, int cause)
     if (nv4->batch3d)
         nv4_3d_fly_wait(nv4->batch3d, cause);
     if (nv4->batch3d && nv4->batch3d->gpu)
-        nv4_3d_gpu_wait(nv4, cause);
+        nv4_3d_gpu_wait(nv4, cause, 0, 0xffffffff);
 }
 
 /* Vertical blank: the batch is drawn, and waited for only if it draws
@@ -2914,7 +2918,7 @@ nv4_3d_vblank(nv4_t *nv4, uint32_t lo, uint32_t hi)
     if (nv4->batch3d && nv4_3d_fly_overlaps(nv4->batch3d, lo, hi))
         nv4_3d_fly_wait(nv4->batch3d, NV4_SYNC_VBLANK);
     if (nv4->batch3d && nv4->batch3d->gpu && nv4_gpu_pending_overlaps(nv4->batch3d->gpu, lo, hi))
-        nv4_3d_gpu_wait(nv4, NV4_SYNC_VBLANK);
+        nv4_3d_gpu_wait(nv4, NV4_SYNC_VBLANK, lo, hi);
 }
 
 /* ------------------------------------------------------------------ */
@@ -3179,7 +3183,7 @@ nv4_3d_touch(nv4_t *nv4, uint32_t lo, uint32_t hi, int cause)
     if (nv4_3d_fly_overlaps(b, lo, hi))
         nv4_3d_fly_wait(b, cause);
     if (b->gpu && nv4_gpu_pending_overlaps(b->gpu, lo, hi))
-        nv4_3d_gpu_wait(nv4, cause);
+        nv4_3d_gpu_wait(nv4, cause, lo, hi);
 }
 
 /* The guest's CPU is about to read or write VRAM bytes lo..hi through a

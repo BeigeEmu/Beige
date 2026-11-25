@@ -1334,11 +1334,20 @@ main()
     row = rows[pc.first + gl_WorkGroupID.x];
     x   = int(gl_WorkGroupID.y) * 64 + int(gl_LocalInvocationID.x);
 
+    /* Beige: each invocation finds its own next covering span before the
+       shade, so the invocations shade together, each its own span: a
+       workgroup runs shade() as many times as its deepest pixel is
+       covered, not once per span crossing its 64 pixels (many small
+       triangles: a cube-mapped sphere of ~25000 spans took 13 ms). Each
+       pixel still meets its spans in submission order. */
     for (uint k = 0u; k < row.y; k++) {
         ivec4 sp = spans[row.x + k];
 
-        if ((x < sp.y) || (x >= sp.z))
-            continue;
+        while ((x < sp.y) || (x >= sp.z)) {
+            if (++k >= row.y)
+                return;
+            sp = spans[row.x + k];
+        }
         g_ti = uint(sp.w);
         g_si = uint(tris[g_ti].state);
         shade(x, sp.x);

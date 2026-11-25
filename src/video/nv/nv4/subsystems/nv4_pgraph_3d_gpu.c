@@ -106,6 +106,18 @@ nv4_gpu_counts(UNUSED(struct nv4_gpu_s *g), uint64_t *batches, uint64_t *fallbac
     *fallbacks = 0;
 }
 
+void
+nv4_gpu_wait_range(UNUSED(struct nv4_gpu_s *g), UNUSED(nv4_t *nv4), UNUSED(uint32_t lo), UNUSED(uint32_t hi))
+{
+}
+
+int
+nv4_gpu_copy(UNUSED(struct nv4_gpu_s *g), UNUSED(nv4_t *nv4), UNUSED(uint32_t src), UNUSED(uint32_t dst),
+             UNUSED(uint32_t spitch), UNUSED(uint32_t dpitch), UNUSED(uint32_t len), UNUSED(uint32_t rows))
+{
+    return 0;
+}
+
 #else
 
 #    include <beige/nv/nv_gpu_vk.h>
@@ -229,6 +241,9 @@ typedef struct {
     int      chunks;       /* workgroups across */
 } gpu_run_t;
 
+/* Why a batch in flight was completed (the wait statistics) */
+enum { GPU_WAIT_SLOT, GPU_WAIT_RTT, GPU_WAIT_STAGE, GPU_WAIT_SYNC, GPU_WAITS };
+
 typedef struct nv4_gpu_s {
     nv_gpu_vk_t           vk;
     gpu_slot_t            slot[NV_GPU_SLOTS];
@@ -251,6 +266,9 @@ typedef struct nv4_gpu_s {
     uint32_t      row_first[4096];
     uint64_t      batches, fallbacks;
     uint64_t      us_gather, us_copy, us_wait, tex_bytes; /* where the time goes */
+    int           wait_why;                    /* GPU_WAIT_*: why the next completion waits */
+    uint64_t      us_wait_by[GPU_WAITS];       /* us_wait by that */
+    uint32_t      n_wait_by[GPU_WAITS];        /* completions that waited, by that */
     uint64_t      row_bytes;
     uint64_t      ts_ns[3];  /* uploads, kernel, download */
     int           prof_left; /* flushes left to log one by one (NV4_GPU_PROFILE=n) */
@@ -266,6 +284,8 @@ typedef struct nv4_gpu_s {
     event_t      *compiled; /* set once the compiler thread is done: thread_wait cannot tell (on
                                Windows _beginthread closes a finished thread's handle) */
     uint64_t      serial_batches, runs_total, var_runs;
+    uint64_t      copies;  /* screen-to-screen copies done on the GPU */
+    int           no_copy; /* NV4_GPU_NO_COPY: leave them to the CPU */
 } nv4_gpu_t;
 
 static void gpu_compile_variants(void *priv);
@@ -284,6 +304,7 @@ nv4_gpu_init(nv4_t *nv4)
         .spv       = (const uint32_t *) nv4_gpu_spv,
         .spv_size  = sizeof(nv4_gpu_spv),
         .queries    = 4,
+        .slots      = NV_GPU_SLOTS, /* Beige: batches and the copies behind them (4 waited on slots in Bubble) */
         .push_size  = 12,
         .vram       = &nv4->svga.vram,
         .vram_alloc = nv4->vram_size + 4096 /* svga_init's */
@@ -292,6 +313,7 @@ nv4_gpu_init(nv4_t *nv4)
     g->vram_size = nv4->vram_size;
     if (getenv("NV4_GPU_PROFILE"))
         g->prof_left = atoi(getenv("NV4_GPU_PROFILE"));
+    g->no_copy = getenv("NV4_GPU_NO_COPY") != NULL;
     g->run_min = getenv("NV4_GPU_RUN_MIN") ? atoi(getenv("NV4_GPU_RUN_MIN")) : GPU_RUN_MIN;
     if (!nv_gpu_vk_open(&g->vk, &d)) {
         free(g);
@@ -313,15 +335,22 @@ nv4_gpu_counts(struct nv4_gpu_s *g, uint64_t *batches, uint64_t *fallbacks)
           (unsigned long long) g->us_gather, (unsigned long long) (g->hash_bytes >> 10),
           (unsigned long long) (g->tex_bytes >> 10),
           (unsigned long long) g->us_copy, (unsigned long long) g->us_wait);
+    nv_gpu_log("nv4 3D: GPU waits: slot reuse %u (%llu us), render to texture %u (%llu us), texture staging %u (%llu us), sync %u (%llu us)\n",
+               g->n_wait_by[GPU_WAIT_SLOT], (unsigned long long) g->us_wait_by[GPU_WAIT_SLOT],
+               g->n_wait_by[GPU_WAIT_RTT], (unsigned long long) g->us_wait_by[GPU_WAIT_RTT],
+               g->n_wait_by[GPU_WAIT_STAGE], (unsigned long long) g->us_wait_by[GPU_WAIT_STAGE],
+               g->n_wait_by[GPU_WAIT_SYNC], (unsigned long long) g->us_wait_by[GPU_WAIT_SYNC]);
+    memset(g->us_wait_by, 0, sizeof(g->us_wait_by));
+    memset(g->n_wait_by, 0, sizeof(g->n_wait_by));
     nv_gpu_log("nv4 3D: GPU rows %llu KB in and out; on the GPU: uploads %llu us, kernel %llu us, download %llu us\n",
           (unsigned long long) (g->row_bytes >> 10), (unsigned long long) (g->ts_ns[0] / 1000),
           (unsigned long long) (g->ts_ns[1] / 1000), (unsigned long long) (g->ts_ns[2] / 1000));
-    nv_gpu_log("nv4 3D: GPU %llu dispatches (%llu by a variant), %llu batches whose rows alias\n", (unsigned long long) g->runs_total,
-          (unsigned long long) g->var_runs, (unsigned long long) g->serial_batches);
+    nv_gpu_log("nv4 3D: GPU %llu dispatches (%llu by a variant), %llu batches whose rows alias, %llu copies\n", (unsigned long long) g->runs_total,
+          (unsigned long long) g->var_runs, (unsigned long long) g->serial_batches, (unsigned long long) g->copies);
     g->us_gather = g->us_copy = g->us_wait = g->tex_bytes = g->row_bytes = g->hash_bytes = 0;
     g->ts_ns[0] = g->ts_ns[1] = g->ts_ns[2] = 0;
     nv_gpu_vk_fallbacks(&g->vk, 0);
-    g->runs_total = g->var_runs = g->serial_batches = 0;
+    g->runs_total = g->var_runs = g->serial_batches = g->copies = 0;
 }
 
 void
@@ -410,6 +439,7 @@ gpu_tex_settle(nv4_gpu_t *g, nv4_t *nv4, const nv4_3d_tex_t *t)
             uint32_t va = addr & nv4->vram_mask;
 
             if (nv4_gpu_pending_overlaps(g, va, va + chunk - 1)) {
+                g->wait_why = GPU_WAIT_RTT;
                 gpu_complete_upto(g, nv4, UINT64_MAX);
                 return;
             }
@@ -505,8 +535,10 @@ gpu_tex_copy(nv4_gpu_t *g, nv4_t *nv4, const nv4_3d_tex_t *t, uint32_t base)
                 && (sl->seq > seq))
                 seq = sl->seq;
     }
-    if (seq)
+    if (seq) {
+        g->wait_why = GPU_WAIT_STAGE;
         gpu_complete_upto(g, nv4, seq);
+    }
 
     for (uint32_t done = 0; done < t->size;) {
         uint32_t off   = t->offset + done;
@@ -687,6 +719,8 @@ gpu_complete(nv4_gpu_t *g, nv4_t *nv4, gpu_slot_t *sl)
     g->vk.vkWaitForFences(g->vk.dev, 1, &sl->vk->fence, VK_TRUE, UINT64_MAX);
     t1 = nv_gpu_now_us();
     g->us_wait += t1 - t0;
+    g->us_wait_by[g->wait_why] += t1 - t0;
+    g->n_wait_by[g->wait_why]++;
     if (sl->vk->qpool) {
         uint64_t ts[4];
 
@@ -734,7 +768,121 @@ gpu_complete_upto(nv4_gpu_t *g, nv4_t *nv4, uint64_t seq)
 void
 nv4_gpu_wait(struct nv4_gpu_s *g, nv4_t *nv4)
 {
+    g->wait_why = GPU_WAIT_SYNC;
     gpu_complete_upto(g, nv4, UINT64_MAX);
+}
+
+/* Beige: a screen-to-screen copy whose bytes a batch in flight draws or
+   reads, done on the GPU after those batches, in the VRAM mirror, as a
+   batch of its own: its destination rows come back when a later batch
+   needs the slot or a sync point waits, so the emulation does not wait
+   for the GPU at every windowed frame's present. The caller has made
+   source and destination disjoint (vkCmdCopyBuffer needs it). 0: not
+   taken, nothing done. */
+#    define GPU_COPY_ROWS 4096
+static void gpu_upload_range(nv4_gpu_t *g, nv4_t *nv4, uint32_t lo, uint32_t hi, VkBufferCopy *up, int *nup, int max);
+
+int
+nv4_gpu_copy(struct nv4_gpu_s *g, nv4_t *nv4, uint32_t src, uint32_t dst, uint32_t spitch, uint32_t dpitch,
+             uint32_t len, uint32_t rows)
+{
+    static VkBufferCopy      cp[GPU_COPY_ROWS];
+    gpu_slot_t              *sl;
+    VkCommandBuffer          cb;
+    VkCommandBufferBeginInfo bi  = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    VkSubmitInfo             si  = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+    uint32_t                 shi = src + (rows - 1) * spitch + len - 1;
+    uint32_t                 dhi = dst + (rows - 1) * dpitch + len - 1;
+    VkBufferCopy             down;
+    int                      nup = 0;
+
+    if (!g || !rows || !len || (rows > GPU_COPY_ROWS) || (shi >= g->vram_size) || (dhi >= g->vram_size) || g->no_copy)
+        return 0;
+    sl = &g->slot[g->next];
+    if (sl->pending) {
+        g->wait_why = GPU_WAIT_SLOT;
+        gpu_complete_upto(g, nv4, sl->seq);
+    }
+    cb = sl->vk->cb;
+
+    /* the mirror's bytes of both ranges are VRAM's or a batch in flight's */
+    gpu_upload_range(g, nv4, src, shi, g->up, &nup, GPU_UPLOADS);
+    gpu_upload_range(g, nv4, dst, dhi, g->up, &nup, GPU_UPLOADS);
+    for (uint32_t r = 0; r < rows; r++) {
+        cp[r].srcOffset = src + r * spitch;
+        cp[r].dstOffset = dst + r * dpitch;
+        cp[r].size      = len;
+    }
+    down.srcOffset = down.dstOffset = dst;
+    down.size                       = dhi - dst + 1;
+
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    g->vk.vkResetCommandBuffer(cb, 0);
+    g->vk.vkBeginCommandBuffer(cb, &bi);
+    if (sl->vk->qpool) {
+        g->vk.vkCmdResetQueryPool(cb, sl->vk->qpool, 0, 4);
+        g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, sl->vk->qpool, 0);
+    }
+    /* after the earlier batches' kernels and copies on this queue */
+    nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+    if (nup) {
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, nup, g->up);
+        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+    }
+    if (sl->vk->qpool)
+        g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, sl->vk->qpool, 1);
+    g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VRAM].buf, rows, cp);
+    nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      VK_ACCESS_TRANSFER_READ_BIT);
+    if (sl->vk->qpool)
+        g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, sl->vk->qpool, 2);
+    g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VSTAGE].buf, 1, &down);
+    if (sl->vk->qpool)
+        g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, sl->vk->qpool, 3);
+    nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                      VK_ACCESS_HOST_READ_BIT);
+    g->vk.vkEndCommandBuffer(cb);
+    si.commandBufferCount = 1;
+    si.pCommandBuffers    = &cb;
+    g->vk.vkResetFences(g->vk.dev, 1, &sl->vk->fence);
+    if (g->vk.vkQueueSubmit(g->vk.queue, 1, &si, sl->vk->fence) != VK_SUCCESS)
+        return 0; /* nothing reached the mirror: VRAM still holds every byte but the batches' in flight */
+
+    sl->pending  = 1;
+    sl->seq      = ++g->seq;
+    sl->pndown   = 1;
+    sl->pdown[0] = down;
+    sl->pntex    = 0;
+    sl->p_spans  = 0;
+    sl->p_rows   = rows;
+    sl->p_chunks = 0;
+    sl->p_px     = 0;
+    g->next      = (g->next + 1) % g->vk.nslots;
+    g->copies++;
+    return 1;
+}
+
+/* Beige: wait only for the batches in flight that reach bytes lo..hi
+   (and the older ones: they complete in order), not for any newer one */
+void
+nv4_gpu_wait_range(struct nv4_gpu_s *g, nv4_t *nv4, uint32_t lo, uint32_t hi)
+{
+    uint64_t seq = 0;
+
+    for (int s = 0; s < g->vk.nslots; s++) {
+        const gpu_slot_t *sl = &g->slot[s];
+
+        for (int i = 0; sl->pending && (i < sl->pndown); i++)
+            if ((sl->pdown[i].srcOffset <= hi) && (lo < sl->pdown[i].srcOffset + sl->pdown[i].size) && (sl->seq > seq))
+                seq = sl->seq;
+    }
+    if (seq) {
+        g->wait_why = GPU_WAIT_SYNC;
+        gpu_complete_upto(g, nv4, seq);
+    }
 }
 
 int
@@ -1006,8 +1154,10 @@ nv4_gpu_shade(struct nv4_gpu_s *g, nv4_t *nv4, const nv4_3d_batch_t *b)
     int              why = NV_GPU_FB_NOREGION;
 
     /* this slot's last batch (and any older one) first */
-    if (sl->pending)
+    if (sl->pending) {
+        g->wait_why = GPU_WAIT_SLOT;
         gpu_complete_upto(g, nv4, sl->seq);
+    }
     gs  = (nv4_gpu_state_t *) sl->vk->rech[NV_GPU_R_STATES].map;
     gsp = (nv4_gpu_span_t *) sl->vk->rech[NV_GPU_R_SPANS].map;
     gr  = (nv4_gpu_row_t *) sl->vk->rech[NV_GPU_R_ROWS].map;
