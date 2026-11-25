@@ -265,6 +265,28 @@ nv1_vga_port_shift(const nv1_t *nv1)
 /* PDAC                                                                     */
 /* ------------------------------------------------------------------------ */
 
+/* The digital game port (datasheet 3.5, "8-channel digital game port"),
+   read through the DAC's indexed registers as NVRM.VXD 4.02.101 does
+   (C00594F3h, used by NVJOY.VXD): 3Eh a port-201h-style byte (buttons in 7:4,
+   the axis one-shots in 3:0; all four set with 3Fh 0 means "no joystick"),
+   3Fh a second status byte, 40h-4Fh eight 16-bit axis counts, channels 0-3
+   the analog axes. Writes from 30Bh re-arm it (ignored: the counts are always
+   current). The count unit is not documented: microseconds of the 555
+   one-shot, as the 201h port times them, which NVJOY calibrates against. */
+static uint8_t
+nv1_dgp_read(uint16_t idx)
+{
+    int     us[4];
+    uint8_t st = gameport_snapshot(us);
+    if (idx == 0x3e)
+        return st;
+    if (idx == 0x3f)
+        return 0xff; /* the digital side idle (lines high); inferred */
+    int ch = (idx - 0x40) >> 1;
+    int v  = (ch < 4 && us[ch] >= 0) ? us[ch] : 0xffff; /* absent: never times out */
+    return (idx & 1) ? (v >> 8) : (v & 0xff);
+}
+
 static uint8_t
 nv1_dac_read(nv1_t *nv1, uint32_t reg)
 {
@@ -288,6 +310,8 @@ nv1_dac_read(nv1_t *nv1, uint32_t reg)
         case 0x18:
             idx = nv1->dac_index_lo | (nv1->dac_index_hi << 8);
             ret = (idx < DAC_EXT_SIZE) ? nv1->dac_ext[idx] : 0x00;
+            if (idx >= 0x3e && idx < 0x50)
+                ret = nv1_dgp_read(idx);
             /* The cursor planes read back at 500h/580h. */
             if (idx >= 0x500 && idx < 0x600)
                 ret = nv1->dac_ext[idx - 0x400];
