@@ -129,6 +129,12 @@ typedef struct nv1_audio_t {
 
     double   debt;      /* budget: instructions the engine is behind */
     double   mips;      /* its speed (BEIGE_NV1_AUDIO_MIPS, for tests) */
+    /* Budget statistics since the last "dev audio" (frames, over budget,
+       lost; peaks of busy streams, notes started, notes waiting to start,
+       objects on the note list; the highest cost a frame). */
+    uint32_t st_frames, st_over, st_lost;
+    int      st_streams, st_started, st_waiting, st_listed;
+    double   st_cost;
 
     au_note_state_t *ns; /* by instance */
 
@@ -763,20 +769,40 @@ au_frame(nv1_t *nv1, nv1_audio_t *au, uint64_t now)
             inst = OW(inst, 0x0c) & 0xffff;
         }
     }
+    int streams = 0, started = 0, waiting = 0, listed = 0;
     inst = PA(PAUDIO_HEAD_OUT) & 0xffff;
     for (int n = 0; inst && n < 64; n++) {
-        if (AU_BUSY(inst, 0x1c, 3))
+        if (AU_BUSY(inst, 0x1c, 3)) {
             cost += AU_COST_PCM;
+            streams++;
+        }
         au_out_frame(nv1, inst, &mix_l, &mix_r, &irq);
         inst = OW(inst, 0x0c) & 0xffff;
     }
     inst = PA(PAUDIO_HEAD_NOTE) & 0xffff;
     for (int n = 0; inst && n < 64; n++) {
-        if (AU_BUSY(inst, 0x28, 1))
+        listed++;
+        if (AU_BUSY(inst, 0x28, 1)) {
             cost += AU_COST_NOTE;
+            if (OW(inst, 0x00) & 0x10)
+                started++;
+            else
+                waiting++;
+        }
         au_note_frame(nv1, au, inst, now, &mix_l, &mix_r, &irq);
         inst = OW(inst, 0x20) & 0xffff;
     }
+    au->st_frames++;
+    if (streams > au->st_streams)
+        au->st_streams = streams;
+    if (started > au->st_started)
+        au->st_started = started;
+    if (waiting > au->st_waiting)
+        au->st_waiting = waiting;
+    if (listed > au->st_listed)
+        au->st_listed = listed;
+    if (cost > au->st_cost)
+        au->st_cost = cost;
 
     if (irq && !(PA(0x100) & 1))
         nv1_raise(nv1, PAUDIO_INTR_0, 1);
@@ -794,6 +820,8 @@ au_frame(nv1_t *nv1, nv1_audio_t *au, uint64_t now)
     double cap = au->mips / (double) au->rate;
     int    lost = 0;
     if (cost > cap)
+        au->st_over++;
+    if (cost > cap)
         au->debt += cost - cap;
     else
         au->debt = (au->debt > cap - cost) ? au->debt - (cap - cost) : 0.0;
@@ -802,6 +830,7 @@ au_frame(nv1_t *nv1, nv1_audio_t *au, uint64_t now)
         if (au->debt > lead * cap) {
             lost     = 1;
             au->debt = 0.0;
+            au->st_lost++;
             if (!(PA(0x104) & 0x1000))
                 nv1_raise(nv1, PAUDIO_INTR_1, 0x1000);
         } else if (!(PA(0x104) & 0x100))
@@ -933,6 +962,12 @@ nv1_audio_debug(nv1_t *nv1, const char *args)
     pclog("NV1 audio: rate %d, heads in %04X out %04X note %04X, INTR %08X/%08X EN %08X/%08X, 400h %08X, ring %u\n",
           au->rate, PA(PAUDIO_HEAD_IN), PA(PAUDIO_HEAD_OUT), PA(PAUDIO_HEAD_NOTE), PA(0x100), PA(0x104), PA(0x140),
           PA(0x144), PA(0x400), au->wr - au->rd);
+    pclog("NV1 audio: budget %.0f a frame; since the last dump %u frames, %u over, %u lost; peaks: cost %.0f, streams %d, notes started %d, waiting %d, listed %d\n",
+          au->mips / au->rate, au->st_frames, au->st_over, au->st_lost, au->st_cost, au->st_streams, au->st_started,
+          au->st_waiting, au->st_listed);
+    au->st_frames = au->st_over = au->st_lost = 0;
+    au->st_streams = au->st_started = au->st_waiting = au->st_listed = 0;
+    au->st_cost                                                         = 0.0;
     pclog("NV1 audio: codec I0-I15 %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n",
           nv1->codec_regs[0], nv1->codec_regs[1], nv1->codec_regs[2], nv1->codec_regs[3], nv1->codec_regs[4],
           nv1->codec_regs[5], nv1->codec_regs[6], nv1->codec_regs[7], nv1->codec_regs[8], nv1->codec_regs[9],
