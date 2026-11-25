@@ -371,7 +371,13 @@ asc88_read(uint32_t addr, void *priv)
                    on (the BIOS waits for it after Command Complete); the
                    common core only shows the Busy Error bit. */
                 if ((ret & STATUS_BUSY_ERROR) && !dev->busy_int_done) {
+                    /* NCR 5380 design manual 6.5/8.6: the loss of BSY also
+                       resets DMA MODE and the ICR's lower six bits. */
                     dev->busy_int_done = 1;
+                    ncr->icr &= 0xc0;
+                    if (ncr->mode & MODE_DMA)
+                        asc88_dma_mode_ext(ncr, dev, ncr->mode & ~MODE_DMA);
+                    ncr->mode &= ~MODE_DMA;
                     ncr->isr |= STATUS_INT;
                     asc88_irq_enable(ncr, dev, 1);
                     ret |= STATUS_INT;

@@ -815,6 +815,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
   resvg-py) draws it and writes every copy -- the Windows .ico files, macOS .icns, Linux PNGs and the VM
   wizard's images; change the drawing there, never the outputs by hand.
+- Advanced Storage Concepts ASC-88 (2026-11-25, `src/scsi/scsi_asc88.c`, `asc88`, 8-bit ISA): NCR 5380, BIOS
+  SCSIBIOS 4.0N (`roms/scsi/ncr5380/asc88_bios_v4.0n.bin`) in a 16 KB window with 2 KB SRAM, the 5380 at 3FF0h and a
+  latch at 3FF8h bit-banging a 93C06 EEPROM (settings; `nvr\asc88_<seg>.nvr`) and routing IRQ 2/3/5 and DMA 1/3;
+  data by 8237 DMA (a receive stopped by terminal count holds the next byte and ACK until DMA MODE goes off); loss
+  of BSY with Monitor Busy interrupts. The BIOS uses only a disk with its parameter block in LBA 0 (ASC_MODE's F5,
+  `Work-Rigs\asc88\asc88prep.py`) and is drive 80h alone; test it on an XT (GLaBIOS: rig `Work-Rigs\asc88\asc88-xt`).
+  Its lost DOS utilities, rewritten: `tools/asc88-utils/` (ASC_MODE, SCSITEST + SCSI.HLP, SCSI_MAP; Open Watcom).
+  Everything: `F:\Claude\Beige\Reports\ASC-88 SCSI host adapter.md`.
 - Removed devices (2026-10-31): the Savage Quest HASP dongle (LPT), the Novell NetWare 2.x Key
   Card, the Beige Unit Tester and the ISABugger -- code, options and config keys (`load_other_peripherals()`
   drops `bugger_enabled`, `unittester_enabled`, `novell_keycard_enabled`).
