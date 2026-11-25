@@ -269,7 +269,7 @@ static void
 draw_all(void)
 {
     scr_fill(0, 0, 80, A_TITLE, ' ');
-    scr_printf(1, 0, A_TITLE, "SCSITEST  -  ASC-88 at %04X  -  single SCSI command tester", asc_seg);
+    scr_printf(1, 0, A_TITLE, "SCSITEST  -  ASC-88 at %04X  -  single SCSI command tester  (c) Xeon3D 2026", asc_seg);
     draw_fields();
     draw_result();
     draw_dump();
@@ -528,7 +528,7 @@ help(void)
     for (;;) {
         scr_clear(A_NORM);
         scr_fill(0, 0, 80, A_TITLE, ' ');
-        scr_put(1, 0, A_TITLE, "SCSITEST help (SCSI.HLP)");
+        scr_put(1, 0, A_TITLE, "SCSITEST help (SCSI.HLP)  (c) Xeon3D 2026");
         for (i = 0; i < 23 && top + i < n; i++)
             scr_put(0, 1 + i, (lines[top + i][0] == '@') ? A_HI : A_NORM,
                     (lines[top + i][0] == '@') ? lines[top + i] + 1 : lines[top + i]);

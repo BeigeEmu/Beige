@@ -182,7 +182,7 @@ show_text(void)
     char v[40];
     int  i;
 
-    printf("ASC-88 host adapter at %04X:0000\n", asc_seg);
+    printf("ASC_MODE  (c) Xeon3D 2026\nASC-88 host adapter at %04X:0000\n", asc_seg);
     if (ee[0] != 0x0f)
         printf("  The EEPROM is not set up (the BIOS reports \"ASC-88 NOT INSTALLED\").\n");
     for (i = 0; i < NITEMS; i++) {
@@ -231,7 +231,7 @@ prepare_disk(void)
 
     scr_clear(A_NORM);
     scr_fill(0, 0, 80, A_TITLE, ' ');
-    scr_put(1, 0, A_TITLE, "ASC_MODE  -  Prepare a SCSI disk for the ASC-88 BIOS");
+    scr_put(1, 0, A_TITLE, "ASC_MODE  -  Prepare a SCSI disk for the ASC-88 BIOS  (c) Xeon3D 2026");
     scr_put(2, 2, A_NORM, "Writes the ASC-88 drive parameter block into block 0 of a disk. The BIOS");
     scr_put(2, 3, A_NORM, "boots and serves INT 13h only from a disk that has it; the DOS drive then");
     scr_put(2, 4, A_NORM, "starts at block 1 (run FDISK and FORMAT /S afterwards).");
@@ -314,7 +314,7 @@ draw(int sel, const char *msg, u8 ma)
     int  i;
 
     scr_fill(0, 0, 80, A_TITLE, ' ');
-    scr_printf(1, 0, A_TITLE, "ASC_MODE  -  ASC-88 host adapter parameters  (card at %04X)", asc_seg);
+    scr_printf(1, 0, A_TITLE, "ASC_MODE  -  ASC-88 host adapter parameters  (c) Xeon3D 2026  (card at %04X)", asc_seg);
     scr_put(2, 2, A_NORM, "Settings are kept in the card's EEPROM and used from the next boot on.");
     if (ee[0] != 0x0f)
         scr_put(2, 3, A_ERR, "EEPROM not set up: F3 loads the factory settings.");

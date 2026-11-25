@@ -154,7 +154,7 @@ main(void)
     scr_init();
     scr_clear(A_NORM);
     scr_fill(0, 0, 80, A_TITLE, ' ');
-    scr_put(2, 0, A_TITLE, "SCSI_MAP  -  ASC-88 SCSI address matrix");
+    scr_put(2, 0, A_TITLE, "SCSI_MAP  -  ASC-88 SCSI address matrix  (c) Xeon3D 2026");
     scr_put(2, 16, A_DIM, "D disk  T tape  P printer  R processor  W WORM  C CD-ROM  S scanner");
     scr_put(2, 17, A_DIM, "O optical  M changer  X comms  ? other  - no LUN  ! error  H host  \xfa none");
     scr_fill(0, 24, 80, A_TITLE, ' ');
