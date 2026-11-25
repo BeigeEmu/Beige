@@ -46,6 +46,7 @@
  *          Copyright 2026 Marcos Alves
  */
 #include <math.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -492,6 +493,35 @@ nv10_exact_tl(void)
 #define TEX_CUBE(u)     ((CR(0x228 + (u) * 4) & (1u << 30)) && (CR(0x220 + (u) * 4) & 4))
 #define TEX_CUBE_DIR(u) ((((CR(0xd1c + (u) * 8) >> 4) & 0xf) >= 4) ? 3 : 2)
 
+/* The exact engine's result <xo> as the clipper's vertex */
+static void
+exact_out(const nv10_cel_t *c, const nv10_attr_t *a, const nv10_xf_out_t *xo, nv10_cvtx_t *o)
+{
+    memset(o, 0, sizeof(*o));
+    memcpy(o->c, xo->clip, sizeof(o->c));
+    o->has_win = 1;
+    for (int i = 0; i < 4; i++) {
+        memcpy(&o->win[i], &xo->pos[i], 4);
+        o->col0[i] = xo->col0[i] / 255.0f;
+        o->col1[i] = xo->col1[i] / 255.0f;
+    }
+    for (int u = 0; u < 2; u++) {
+        if (TEX_CUBE(u)) {
+            o->tex[u][0] = xo->texraw[u][0];
+            o->tex[u][1] = xo->texraw[u][1];
+            o->tex[u][2] = xo->texraw[u][3];
+        } else {
+            o->tex[u][0] = xo->tex[u][0];
+            o->tex[u][1] = xo->tex[u][1];
+            o->tex[u][2] = xo->tex[u][2];
+        }
+    }
+    if (CR(0x2a4))
+        o->col1[3] = fog_factor(c, xo->fogd);
+    else
+        o->col1[3] = (CR(0xd3c) & 0xf0) ? a->fog : a->col1[3];
+}
+
 /* One vertex through the engine */
 static void
 process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
@@ -528,28 +558,7 @@ process(const nv10_cel_t *c, const nv10_attr_t *a, nv10_cvtx_t *o)
         if (!c->xf.built)
             nv10_xf_build((nv10_cel_t *) c);
         nv10_xf_vertex(&c->xf, a, &xo);
-        memcpy(o->c, xo.clip, sizeof(o->c));
-        o->has_win = 1;
-        for (int i = 0; i < 4; i++) {
-            memcpy(&o->win[i], &xo.pos[i], 4);
-            o->col0[i] = xo.col0[i] / 255.0f;
-            o->col1[i] = xo.col1[i] / 255.0f;
-        }
-        for (int u = 0; u < 2; u++) {
-            if (TEX_CUBE(u)) {
-                o->tex[u][0] = xo.texraw[u][0];
-                o->tex[u][1] = xo.texraw[u][1];
-                o->tex[u][2] = xo.texraw[u][3];
-            } else {
-                o->tex[u][0] = xo.tex[u][0];
-                o->tex[u][1] = xo.tex[u][1];
-                o->tex[u][2] = xo.tex[u][2];
-            }
-        }
-        if (CR(0x2a4))
-            o->col1[3] = fog_factor(c, xo.fogd);
-        else
-            o->col1[3] = (CR(0xd3c) & 0xf0) ? a->fog : a->col1[3];
+        exact_out(c, a, &xo, o);
         return;
     }
 
@@ -977,13 +986,13 @@ point_line(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10
 /* ------------------------------------------------------------------ */
 /* Primitive assembly.                                                 */
 /* ------------------------------------------------------------------ */
+/* Primitive assembly of one vertex out of the engine */
 static void
-emit_vertex(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_attr_t *attr)
+assemble(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *vin)
 {
-    nv10_cvtx_t v;
+    nv10_cvtx_t v = *vin;
     int         n = c->nv;
 
-    process(c, attr, &v);
     c->hist[n & 3] = v;
     if (!n)
         c->first = v;
@@ -1036,6 +1045,315 @@ emit_vertex(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_attr_t *attr)
         default:
             break;
     }
+}
+
+/* ------------------------------------------------------------------ */
+/* Beige: the T&L queue.                                               */
+/* ------------------------------------------------------------------ */
+/* The exact engine's arithmetic (nv10_xf_compute) is a pure function of
+   the channel's built engine state and a vertex's attributes, and is
+   most of what a lit, transformed vertex costs. Vertex methods gather
+   their attributes here, on the emulation thread (the vertex buffers are
+   guest memory), and queue them; every TLQ_CHUNK queued vertices go to
+   worker threads while the emulation runs on. Before anything that
+   could see the result -- any other method (state, begin/end, another
+   class or channel: nv4_pgraph_method asks nv10_tl_keeps) and any 3D
+   flush -- nv10_tl_drain waits for the workers and runs the rest of each
+   vertex (exact_out, clipping, setup) in submission order, as it ran
+   before: the bytes drawn are the same. The engine's vertex cache stays
+   on the emulation thread: a hit or a vertex already queued is not
+   computed again. NV10_TL_THREADS sets the workers (0: none, every
+   vertex at once as before); default 3. */
+#define TLQ_MAX    8192
+#define TLQ_CHUNK  128
+#define TLQ_CHUNKS (TLQ_MAX / TLQ_CHUNK + 2)
+
+enum { TLR_COMPUTE, TLR_CACHED, TLR_DUP, TLR_PROCESS };
+
+typedef struct {
+    nv10_attr_t   a;
+    nv10_xf_out_t xo;
+    int           kind; /* TLR_* */
+    int           dup;  /* TLR_DUP: the earlier record with the same attributes */
+} nv10_tlr_t;
+
+typedef struct nv10_tlq_s {
+    nv4_t      *nv4;
+    nv10_cel_t *c;
+    int         chid;
+    nv10_tlr_t *rec;
+    int         n;      /* records queued */
+    int         sent;   /* records handed to the workers in chunks */
+    int         draining;
+    /* chunks: [first, last) record ranges; published, claimed and done
+       count up for ever, a chunk being slot (k % TLQ_CHUNKS) */
+    int         cfirst[TLQ_CHUNKS], clast[TLQ_CHUNKS];
+    atomic_int  published, claimed, done;
+    atomic_int  stop;
+    atomic_int  alive; /* workers not yet out (thread_wait cannot tell on Windows) */
+    int         nworkers;
+    thread_t   *workers[8];
+    event_t    *wake;
+    uint64_t    st_vertices, st_computed, st_drains;
+} nv10_tlq_t;
+
+static void
+tlq_run_chunk(nv10_tlq_t *q, int k)
+{
+    const nv10_xf_t *x = &q->c->xf;
+
+    for (int i = q->cfirst[k % TLQ_CHUNKS]; i < q->clast[k % TLQ_CHUNKS]; i++)
+        if (q->rec[i].kind == TLR_COMPUTE)
+            nv10_xf_compute(x, &q->rec[i].a, &q->rec[i].xo);
+}
+
+/* claim the next published chunk, or -1 */
+static int
+tlq_claim(nv10_tlq_t *q)
+{
+    int k = atomic_load(&q->claimed);
+
+    while (k < atomic_load(&q->published)) {
+        if (atomic_compare_exchange_weak(&q->claimed, &k, k + 1))
+            return k;
+    }
+    return -1;
+}
+
+static void
+tlq_worker(void *priv)
+{
+    nv10_tlq_t *q = (nv10_tlq_t *) priv;
+
+    while (!atomic_load(&q->stop)) {
+        int k = tlq_claim(q);
+
+        if (k < 0) {
+            thread_wait_event(q->wake, 1);
+            continue;
+        }
+        tlq_run_chunk(q, k);
+        atomic_fetch_add(&q->done, 1);
+    }
+    atomic_fetch_sub(&q->alive, 1);
+}
+
+static void
+tlq_publish(nv10_tlq_t *q)
+{
+    int k = atomic_load(&q->published);
+
+    if (q->sent >= q->n)
+        return;
+    q->cfirst[k % TLQ_CHUNKS] = q->sent;
+    q->clast[k % TLQ_CHUNKS]  = q->n;
+    q->sent                   = q->n;
+    atomic_store(&q->published, k + 1);
+    for (int i = 0; i < q->nworkers; i++)
+        thread_set_event(q->wake);
+}
+
+static nv10_tlq_t *
+tlq_get(nv4_t *nv4)
+{
+    nv10_tlq_t *q = nv4->tlq;
+    const char *e;
+    int         n = 3;
+
+    if (q)
+        return q;
+    if ((e = getenv("NV10_TL_THREADS")) && *e)
+        n = atoi(e);
+    if (n <= 0)
+        return NULL;
+    if (n > 8)
+        n = 8;
+    q = calloc(1, sizeof(nv10_tlq_t));
+    q->rec = calloc(TLQ_MAX, sizeof(nv10_tlr_t));
+    if (!q->rec) {
+        free(q);
+        return NULL;
+    }
+    q->nv4      = nv4;
+    q->chid     = -1;
+    q->wake     = thread_create_event();
+    q->nworkers = n;
+    atomic_store(&q->alive, n);
+    for (int i = 0; i < n; i++)
+        q->workers[i] = thread_create_named(tlq_worker, q, "NV10 T&L");
+    nv4->tlq = q;
+    pclog("NV10: T&L on %d worker thread(s)\n", n);
+    return q;
+}
+
+/* Every queued vertex through the rest of the pipeline, in order */
+void
+nv10_tl_drain(nv4_t *nv4)
+{
+    nv10_tlq_t *q = nv4->tlq;
+    nv10_cel_t *c;
+    int         k;
+
+    if (!q || !q->n || q->draining)
+        return;
+    q->draining = 1;
+    c           = q->c;
+    tlq_publish(q);
+    /* help the workers, then wait for the chunks they hold */
+    while ((k = tlq_claim(q)) >= 0) {
+        tlq_run_chunk(q, k);
+        atomic_fetch_add(&q->done, 1);
+    }
+    while (atomic_load(&q->done) < atomic_load(&q->published))
+        ;
+    q->st_drains++;
+    /* the cache gets each computed result (the entry still pointing at
+       its record) before assembly, which may run no T&L of its own */
+    for (int i = 0; i < q->n; i++) {
+        nv10_tlr_t *r = &q->rec[i];
+
+        if (r->kind == TLR_COMPUTE) {
+            nv10_xf_vc_t *e = nv10_xf_vc_slot(&c->xf, &r->a);
+
+            if (e->pend == (uint32_t) (i + 1)) {
+                e->o    = r->xo;
+                e->pend = 0;
+            }
+        }
+    }
+    for (int i = 0; i < q->n; i++) {
+        nv10_tlr_t *r = &q->rec[i];
+        nv10_cvtx_t v;
+
+        switch (r->kind) {
+            case TLR_PROCESS:
+                process(c, &r->a, &v);
+                break;
+            case TLR_DUP:
+                exact_out(c, &r->a, &q->rec[r->dup].xo, &v);
+                break;
+            default:
+                exact_out(c, &r->a, &r->xo, &v);
+                break;
+        }
+        assemble(nv4, q->chid, c, &v);
+    }
+    q->n        = 0;
+    q->sent     = 0;
+    q->chid     = -1;
+    q->c        = NULL;
+    q->draining = 0;
+}
+
+/* nv4_pgraph_method: may this method go on while vertices are queued
+   (a vertex method of the channel they came from)? */
+int
+nv10_tl_keeps(nv4_t *nv4, int cls, int chid, uint32_t mthd)
+{
+    const nv10_tlq_t *q = nv4->tlq;
+
+    if (!q || !q->n)
+        return 1;
+    if ((cls != 0x56) || (chid != q->chid))
+        return 0;
+    if ((mthd == 0xdfc) || (mthd == 0x10fc) || (mthd == 0x13fc) || (mthd == 0x17fc))
+        return 0; /* begin/end */
+    return ((mthd >= 0xc00) && (mthd < 0xd00)) || ((mthd >= 0xe00) && (mthd < 0x2000));
+}
+
+static void
+tlq_enqueue(nv10_tlq_t *q, int chid, nv10_cel_t *c, const nv10_attr_t *a)
+{
+    nv10_tlr_t *r;
+
+    if (q->n && ((q->c != c) || (q->chid != chid)))
+        nv10_tl_drain(q->nv4);
+    if (q->n >= TLQ_MAX)
+        nv10_tl_drain(q->nv4);
+    q->c    = c;
+    q->chid = chid;
+    r       = &q->rec[q->n];
+    r->a    = *a;
+    q->st_vertices++;
+    if ((CR(0x3e8) & 1) || !nv10_exact_tl())
+        r->kind = TLR_PROCESS;
+    else {
+        nv10_xf_vc_t *e;
+
+        if (!c->xf.built)
+            nv10_xf_build(c);
+        e = nv10_xf_vc_slot(&c->xf, a);
+        if ((e->gen == c->xf.vc_gen) && !memcmp(&e->a, a, sizeof(*a))) {
+            if (e->pend) {
+                r->kind = TLR_DUP;
+                r->dup  = (int) e->pend - 1;
+            } else {
+                r->kind = TLR_CACHED;
+                r->xo   = e->o;
+            }
+        } else {
+            r->kind = TLR_COMPUTE;
+            e->a    = *a;
+            e->gen  = c->xf.vc_gen;
+            e->pend = (uint32_t) (q->n + 1);
+            q->st_computed++;
+        }
+    }
+    q->n++;
+    if (q->n - q->sent >= TLQ_CHUNK)
+        tlq_publish(q);
+}
+
+static void
+emit_vertex(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_attr_t *attr)
+{
+    nv10_tlq_t *q = tlq_get(nv4);
+    nv10_cvtx_t v;
+
+    if (q) {
+        tlq_enqueue(q, chid, c, attr);
+        return;
+    }
+    process(c, attr, &v);
+    assemble(nv4, chid, c, &v);
+}
+
+/* A reset: what is queued is dropped (the channels' state goes too) once
+   the workers are done with it */
+static void
+tlq_discard(nv4_t *nv4)
+{
+    nv10_tlq_t *q = nv4->tlq;
+
+    if (!q)
+        return;
+    while (atomic_load(&q->done) < atomic_load(&q->published))
+        ;
+    q->n    = 0;
+    q->sent = 0;
+    q->chid = -1;
+    q->c    = NULL;
+}
+
+void
+nv10_tl_close(nv4_t *nv4)
+{
+    nv10_tlq_t *q = nv4->tlq;
+
+    if (!q)
+        return;
+    nv10_tl_drain(nv4);
+    atomic_store(&q->stop, 1);
+    for (int i = 0; i < q->nworkers; i++)
+        thread_set_event(q->wake);
+    while (atomic_load(&q->alive) > 0)
+        thread_set_event(q->wake);
+    pclog("NV10: T&L queue: %llu vertices, %llu computed, %llu drains\n", (unsigned long long) q->st_vertices,
+          (unsigned long long) q->st_computed, (unsigned long long) q->st_drains);
+    thread_destroy_event(q->wake);
+    free(q->rec);
+    free(q);
+    nv4->tlq = NULL;
 }
 
 /* Inline array words: a vertex once every enabled attribute has its */
@@ -1271,6 +1589,7 @@ nv10_celsius_reset(nv4_t *nv4)
 {
     if (!nv4->cel)
         return;
+    tlq_discard(nv4);
     for (int i = 0; i < NV4_CHANNELS; i++) {
         nv10_cel_t *c = &nv4->cel[i];
 

@@ -1599,7 +1599,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     span (a workgroup shades as often as its deepest pixel is covered: Bubble's sphere 14.9 -> 6.5 ms of GPU
     time a frame), screen-to-screen copies only GPU batches touch go on the GPU queue (`nv4_gpu_copy`,
     `NV4_GPU_NO_COPY=1`), vblank/touch waits stop at the last batch reaching their bytes
-    (`nv4_gpu_wait_range`), 8 batches in flight; 'dev 3d' gives GPU waits by cause. NVIDIA 21.83 (`Driver ISOs\NVIDIA
+    (`nv4_gpu_wait_range`), 8 batches in flight; 'dev 3d' gives GPU waits by cause. T&L on worker threads
+    (same day, `nv10_celsius.c`'s T&L queue): vertex methods gather attributes on the emulation thread and queue
+    them; chunks of 128 go to `NV10_TL_THREADS` workers (default 3, 0 = none) running `nv10_xf_compute()`
+    (`xf_vertex` without the cache, which stays on the emulation thread: hits and repeats within the queue are
+    not computed; `nv10_xf_vc_t.pend`). `nv10_tl_drain()` waits for them and runs `exact_out()`, clipping and
+    setup in submission order before any other method (`nv10_tl_keeps()` in `nv4_pgraph_method()`), at every
+    `nv4_3d_flush()` and at close; a reset drops the queue. Same bytes (Boxster and Fire Truck screenshots
+    identical with 0 and 3 workers); Boxster 7% -> 22%, Fire Truck 8% -> 25% (6 workers no better: the
+    emulation thread is then the guest's command writes, the FIFO and setup). NVIDIA 21.83 (`Driver ISOs\NVIDIA
     Detonator XP Win9x driver 21.83.iso`) on Win98 SE (`Work-Rigs\nv10\w98-ax59pro`, AX59Pro, P55C 233):
     desktop at 1024x768 in 8/32 bpp, DxDiag "NVIDIA GeForce 256", DirectDraw/Direct3D/AGP texturing enabled,
     DirectDraw test all successful.
