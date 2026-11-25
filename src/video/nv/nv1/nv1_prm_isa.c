@@ -224,24 +224,35 @@ isa_out(uint16_t port, uint8_t val, void *priv)
 /* The ISA DMA snoop. The chip cannot read the 8237's state, so it watches
    the CPU program it: NVIDIA's DOS Sound Blaster TSR takes the game's
    transfer from PBUS 1480h (15:0 the address, 19:16 the page, bit 25 auto-
-   initialize) and 1484h (15:0 the count, bit 28 "programmed", which the TSR
-   clears by writing the word back with 31:28 clear) when its DSP command
+   initialize, bit 24 the channel masked: the TSR pauses the transfer then,
+   as for DSP D0h) and 1484h (15:0 the count, bit 28 "programmed", which the
+   TSR clears by writing the word back with 31:28 clear) when its DSP command
    starts a transfer. Which channel is watched is not known: channels 1 and 3
-   (the TSR's D1/D3) are, the last one whose count was written wins. The
-   flip-flop follows every access to ports 00h-07h, 0Ch and 0Dh. Inferred. */
+   (the TSR's D1/D3) are, the last one whose count was written wins; later
+   address, page, mode and mask writes to it update the words without setting
+   bit 28. The flip-flop follows every access to ports 00h-07h, 0Ch and 0Dh;
+   masks follow 0Ah, 0Dh (master clear: all masked) and 0Fh. Inferred. */
 #define PBUS_DMA_ADDR  0x1480
 #define PBUS_DMA_COUNT 0x1484
 
 static int isa_dma_ff;
 static uint16_t isa_dma_addr[4], isa_dma_count[4];
 static uint8_t  isa_dma_page[4], isa_dma_mode[4];
+static uint8_t  isa_dma_mask = 0x0f;
+static int      isa_dma_cur  = -1; /* the channel latched */
 
+/* Refresh the latched words; "programmed" only when the count was written. */
 static void
-isa_dma_latch(nv1_t *nv1, int ch)
+isa_dma_latch(nv1_t *nv1, int ch, int programmed)
 {
+    isa_dma_cur                     = ch;
     nv1->r_pmc[PBUS_DMA_ADDR >> 2]  = isa_dma_addr[ch] | ((uint32_t) (isa_dma_page[ch] & 0x0f) << 16)
+                                     | ((isa_dma_mask & (1 << ch)) ? 0x01000000 : 0)
                                      | ((isa_dma_mode[ch] & 0x10) ? 0x02000000 : 0);
-    nv1->r_pmc[PBUS_DMA_COUNT >> 2] = isa_dma_count[ch] | 0x10000000;
+    if (programmed)
+        nv1->r_pmc[PBUS_DMA_COUNT >> 2] = isa_dma_count[ch] | 0x10000000;
+    else
+        return;
     if (isa_log_left > 0) {
         isa_log_left--;
         pclog("NV1 ISA: DMA %d snooped: %08X %08X\n", ch, nv1->r_pmc[PBUS_DMA_ADDR >> 2], nv1->r_pmc[PBUS_DMA_COUNT >> 2]);
@@ -257,19 +268,31 @@ isa_dma_out(uint16_t port, uint8_t val, void *priv)
         if (port & 1) {
             isa_dma_count[ch] = isa_dma_ff ? ((isa_dma_count[ch] & 0xff) | (val << 8)) : ((isa_dma_count[ch] & 0xff00) | val);
             if (isa_dma_ff && (ch == 1 || ch == 3))
-                isa_dma_latch(nv1, ch);
-        } else
+                isa_dma_latch(nv1, ch, 1);
+        } else {
             isa_dma_addr[ch] = isa_dma_ff ? ((isa_dma_addr[ch] & 0xff) | (val << 8)) : ((isa_dma_addr[ch] & 0xff00) | val);
+            if (ch == isa_dma_cur)
+                isa_dma_latch(nv1, ch, 0);
+        }
         isa_dma_ff ^= 1;
         return;
     }
     switch (port) {
+        case 0x0a:
+            isa_dma_mask = (val & 4) ? (isa_dma_mask | (1 << (val & 3))) : (isa_dma_mask & ~(1 << (val & 3)));
+            break;
         case 0x0b:
             isa_dma_mode[val & 3] = val;
             break;
         case 0x0c:
-        case 0x0d:
             isa_dma_ff = 0;
+            break;
+        case 0x0d:
+            isa_dma_ff   = 0;
+            isa_dma_mask = 0x0f;
+            break;
+        case 0x0f:
+            isa_dma_mask = val & 0x0f;
             break;
         case 0x87:
             isa_dma_page[0] = val;
@@ -286,6 +309,8 @@ isa_dma_out(uint16_t port, uint8_t val, void *priv)
         default:
             break;
     }
+    if (isa_dma_cur >= 0)
+        isa_dma_latch(nv1, isa_dma_cur, 0);
 }
 
 static uint8_t
@@ -366,7 +391,8 @@ nv1_prm_isa_init(nv1_t *nv1)
     io_sethandler(0x224, 12, isa_in, NULL, NULL, isa_out, NULL, NULL, nv1);
     io_sethandler(0x388, 2, isa_in, NULL, NULL, isa_out, NULL, NULL, nv1);
     io_sethandler(0x00, 8, isa_dma_in, NULL, NULL, isa_dma_out, NULL, NULL, nv1);
-    io_sethandler(0x0b, 3, NULL, NULL, NULL, isa_dma_out, NULL, NULL, nv1);
+    io_sethandler(0x0a, 4, NULL, NULL, NULL, isa_dma_out, NULL, NULL, nv1);
+    io_sethandler(0x0f, 1, NULL, NULL, NULL, isa_dma_out, NULL, NULL, nv1);
     io_sethandler(0x81, 3, NULL, NULL, NULL, isa_dma_out, NULL, NULL, nv1);
     io_sethandler(0x87, 1, NULL, NULL, NULL, isa_dma_out, NULL, NULL, nv1);
 }
