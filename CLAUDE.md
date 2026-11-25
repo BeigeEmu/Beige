@@ -1583,11 +1583,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (`nv4_class_alias()`, `NV4_GR_CLASS()`: 62h=42h, 93h=53h, 9Fh=5Fh, 94h/95h=54h/55h, 88h=38h, 8Ah=65h,
     89h/63h=77h). Cursor: the driver sets PCRTC_CURSOR (60080Ch, address) and CURSOR_CONFIG (600810h; bit 8
     in the framebuffer, 16 64x64, 28 alpha blend). An NV10 cursor set up there is 32-bit A8R8G8B8 when CUR_BPP
-    (bit 12) or PRAMDAC_GENERAL_CONTROL bit 12 (ALT_MODE) is set, else 16-bit A1R5G5B5 (`nv4_cursor_bpp()`;
-    inferred, 2026-11-25: 21.83 and the Win2000 45.23 both write CONFIG 02000100h at 32 bpp, 21.83 with ALT_MODE
-    set and ARGB images, 45.23 with it clear and A1R5G5B5 ones -- read as 32-bit they showed as two half-size
-    copies -- and on its 16 bpp desktop, where ALT_MODE picks 565, 45.23 parks the hardware cursor off-screen
-    and draws its own; `Reports\GeForce 256 launch demos 2026-11-25.md`). NVIDIA 21.83 (`Driver ISOs\NVIDIA
+    (bit 12) is set, or on a 32 bpp display with PRAMDAC_GENERAL_CONTROL bit 12 (ALT_MODE) set; else 16-bit
+    A1R5G5B5 (`nv4_cursor_bpp()`; inferred, 2026-11-25). Both drivers' resource managers (21.83 nvcore.vxd,
+    45.23 nv4_mini.sys) share one cursor routine: CUR_BPP and GENERAL_CONTROL bit 29 only on chips past the NV10,
+    so a GeForce 256 always gets 02000100h (32x32) or 04010100h (64x64). 21.83 at 32 bpp sets ALT_MODE and
+    writes ARGB images; 45.23 at 32 bpp clears it and writes A1R5G5B5 ones, and at 16 bpp (ALT_MODE = 565:
+    the Bubble demo, 64x64) writes A1R5G5B5 too -- each read as 32-bit showed as two half-size copies.
+    21.83 at 16 bpp is unchecked. GENERAL_CONTROL keeps only bits 11131131h of a write (bits 29/30 dropped);
+    `Reports\GeForce 256 launch demos 2026-11-25.md`. NVIDIA 21.83 (`Driver ISOs\NVIDIA
     Detonator XP Win9x driver 21.83.iso`) on Win98 SE (`Work-Rigs\nv10\w98-ax59pro`, AX59Pro, P55C 233):
     desktop at 1024x768 in 8/32 bpp, DxDiag "NVIDIA GeForce 256", DirectDraw/Direct3D/AGP texturing enabled,
     DirectDraw test all successful.

@@ -860,17 +860,22 @@ static inline int
 nv4_cursor_bpp(const nv4_t *nv4)
 {
     /* Beige: set up through PCRTC, the NV10's cursor is 32-bit A8R8G8B8
-       with CURSOR_CONFIG CUR_BPP (bit 12) or PRAMDAC_GENERAL_CONTROL bit 12
-       (ALT_MODE) set, else 16-bit A1R5G5B5. Inferred from NVIDIA's drivers,
-       both writing CURSOR_CONFIG 02000100h at 32 bpp: 21.83 (Win9x) sets
-       ALT_MODE and writes ARGB images; 45.23 (Win2000) clears it and writes
-       A1R5G5B5 ones, and on its 16 bpp desktop, where ALT_MODE picks 565,
-       parks the hardware cursor off-screen and draws its own. */
+       with CURSOR_CONFIG CUR_BPP (bit 12) set, or on a 32 bpp display with
+       PRAMDAC_GENERAL_CONTROL bit 12 (ALT_MODE) set; else 16-bit A1R5G5B5.
+       Inferred, not documented. Both drivers' resource managers (21.83
+       nvcore.vxd, 45.23 nv4_mini.sys) share one cursor routine that sets
+       CUR_BPP only on chips past the NV10, so a GeForce 256 always gets
+       02000100h/04010100h. 21.83 (Win9x) at 32 bpp sets ALT_MODE and writes
+       ARGB images; 45.23 (Win2000) at 32 bpp clears it and writes A1R5G5B5
+       ones; at 16 bpp (ALT_MODE = 565) 45.23 writes A1R5G5B5 ones too (the
+       Bubble demo, 64x64). */
     uint32_t cfg = nv4->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2];
 
     if ((nv4->chip != NV4_CHIP_NV10) || !cfg)
         return 2;
-    return ((cfg & (1u << 12)) || (nv4->general_control & NV4_PRAMDAC_GC_ALT_MODE)) ? 4 : 2;
+    if (cfg & (1u << 12))
+        return 4;
+    return ((nv4->svga.bpp == 32) && (nv4->general_control & NV4_PRAMDAC_GC_ALT_MODE)) ? 4 : 2;
 }
 
 static inline uint32_t
