@@ -1620,6 +1620,7 @@ static const device_config_t nv1_config[] = {
             { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
             { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
             { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = "Multi-tap",         .value = NV1_SAT_MULTITAP },
             { .description = ""                                           }
         },
         .bios           = { { 0 } }
@@ -1642,6 +1643,23 @@ static const device_config_t nv1_config[] = {
         .bios           = { { 0 } }
     },
     {
+        .name           = "saturn_a_tap",
+        .description    = "Saturn port A multi-tap devices",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = NV1_SAT_PAD,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Control Pad",       .value = NV1_SAT_PAD    },
+            { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
+            { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
+            { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = ""                                           }
+        },
+        .bios           = { { 0 } }
+    },
+    {
         .name           = "saturn_b",
         .description    = "Saturn port B",
         .type           = CONFIG_SELECTION,
@@ -1655,6 +1673,7 @@ static const device_config_t nv1_config[] = {
             { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
             { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
             { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = "Multi-tap",         .value = NV1_SAT_MULTITAP },
             { .description = ""                                           }
         },
         .bios           = { { 0 } }
@@ -1673,6 +1692,23 @@ static const device_config_t nv1_config[] = {
             { .description = "Joystick 3", .value = 2 },
             { .description = "Joystick 4", .value = 3 },
             { .description = ""                       }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "saturn_b_tap",
+        .description    = "Saturn port B multi-tap devices",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = NV1_SAT_PAD,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Control Pad",       .value = NV1_SAT_PAD    },
+            { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
+            { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
+            { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = ""                                           }
         },
         .bios           = { { 0 } }
     },
@@ -1709,6 +1745,7 @@ static const device_config_t stg2000_config[] = {
             { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
             { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
             { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = "Multi-tap",         .value = NV1_SAT_MULTITAP },
             { .description = ""                                           }
         },
         .bios           = { { 0 } }
@@ -1731,6 +1768,23 @@ static const device_config_t stg2000_config[] = {
         .bios           = { { 0 } }
     },
     {
+        .name           = "saturn_a_tap",
+        .description    = "Saturn port A multi-tap devices",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = NV1_SAT_PAD,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Control Pad",       .value = NV1_SAT_PAD    },
+            { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
+            { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
+            { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = ""                                           }
+        },
+        .bios           = { { 0 } }
+    },
+    {
         .name           = "saturn_b",
         .description    = "Saturn port B",
         .type           = CONFIG_SELECTION,
@@ -1744,6 +1798,7 @@ static const device_config_t stg2000_config[] = {
             { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
             { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
             { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = "Multi-tap",         .value = NV1_SAT_MULTITAP },
             { .description = ""                                           }
         },
         .bios           = { { 0 } }
@@ -1762,6 +1817,23 @@ static const device_config_t stg2000_config[] = {
             { .description = "Joystick 3", .value = 2 },
             { .description = "Joystick 4", .value = 3 },
             { .description = ""                       }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "saturn_b_tap",
+        .description    = "Saturn port B multi-tap devices",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = NV1_SAT_PAD,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Control Pad",       .value = NV1_SAT_PAD    },
+            { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
+            { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
+            { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = ""                                           }
         },
         .bios           = { { 0 } }
     },

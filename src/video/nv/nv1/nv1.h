@@ -94,7 +94,8 @@ enum {
     NV1_SAT_PAD,
     NV1_SAT_ANALOG,
     NV1_SAT_STICK,
-    NV1_SAT_RACER
+    NV1_SAT_RACER,
+    NV1_SAT_MULTITAP
 };
 
 typedef struct nv1_saturn_t {
@@ -107,6 +108,9 @@ typedef struct nv1_saturn_t {
     uint8_t  in;
     uint16_t buttons; /* active low */
     uint8_t  x, y, z;
+    int      tap_type; /* a multi-tap's devices */
+    uint8_t  nib[96];  /* the report latched as TH fell */
+    int      nlen;
 } nv1_saturn_t;
 
 typedef struct nv1_t {

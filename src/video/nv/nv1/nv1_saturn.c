@@ -17,7 +17,9 @@
  * Control Pad, 3D Control Pad (analog mode), Mission Stick (three axes) and
  * Arcade Racer; buttons are active low. Each port reads the emulated
  * joystick its configuration names (joystick_state[0][n]), which a host
- * joystick or automation's joy command drives.
+ * joystick or automation's joy command drives. A port may hold a multi-tap
+ * instead, as NVRM reads it (C005A215h): six ports, the first that many
+ * emulated joysticks from the configured one, each a device of one type.
  */
 #include <stdint.h>
 #include <beige/beige.h>
@@ -113,17 +115,20 @@ sat_sample(nv1_saturn_t *p)
     p->buttons = btn;
 }
 
-/* The handshake report, a nibble per TR edge after TH falls: the type (1,
-   analog), the size in bytes, the two button bytes, then a byte per axis --
-   the Saturn's own IDs, 13h Arcade Racer, 15h Mission Stick, 16h 3D Control
-   Pad. NVRM reads the type on the first edge (C005B0F1h) and then takes the
-   size as the number of byte pairs to read (C0059AE3h), so it must be the
-   real one: Ymir sends 1, 5 for the Racer too (marked unchecked there), which
-   would make NVRM read two more axes. Past the end: 0, 1, as Ymir. */
+/* The handshake report, a nibble per TR edge after TH falls, latched as TH
+   falls. An analog device sends its type (1), its size in bytes, the two
+   button bytes, then a byte per axis -- the Saturn's own IDs, 13h Arcade
+   Racer, 15h Mission Stick, 16h 3D Control Pad. NVRM reads the type on the
+   first edge (C005B0F1h) and then takes the size as the number of byte pairs
+   to read (C0059AE3h), so it must be the real one: Ymir sends 1, 5 for the
+   Racer too (marked unchecked there), which would make NVRM read two more
+   axes. Past the end: 0, 1, as Ymir. */
 static int
-sat_report_len(const nv1_saturn_t *p)
+sat_report_len(int type)
 {
-    switch (p->type) {
+    switch (type) {
+        case NV1_SAT_PAD:
+            return 2;
         case NV1_SAT_RACER:
             return 3;
         case NV1_SAT_STICK:
@@ -133,38 +138,72 @@ sat_report_len(const nv1_saturn_t *p)
     }
 }
 
+/* A device's bytes, high nibble first: buttons, then the axes in report
+   order -- Racer the wheel; Mission Stick X, Y, throttle; 3D Control Pad X,
+   Y, then the R and L triggers (released, 0). */
+static int
+sat_put_data(const nv1_saturn_t *d, uint8_t *nib)
+{
+    uint16_t b    = d->buttons;
+    int      size = sat_report_len(d->type);
+    uint8_t  bytes[6];
+    bytes[0] = b >> 8;
+    bytes[1] = (b & 0xf8) | 0x4;
+    bytes[2] = d->x;
+    bytes[3] = d->y;
+    bytes[4] = (d->type == NV1_SAT_STICK) ? d->z : 0;
+    bytes[5] = 0;
+    for (int i = 0; i < size; i++) {
+        nib[2 * i]     = bytes[i] >> 4;
+        nib[2 * i + 1] = bytes[i] & 0xf;
+    }
+    return 2 * size;
+}
+
+/* The multi-tap (NVRM's type 4, C005A215h): 4, 1 (the ID byte 41h), then 6,
+   0 (six ports), then per port a header -- type (0 a Control Pad, 1 an
+   analog device, Fh none) and size in bytes -- and the device's bytes. NVRM
+   keeps the first six players; a pad on the tap is read the analog way.
+   Port n of the tap is the emulated joystick joy + n, with the tap's device
+   type, while that joystick is present; the rest are empty. */
+static void
+sat_latch(nv1_saturn_t *p)
+{
+    int n = 0;
+    if (p->type != NV1_SAT_MULTITAP) {
+        sat_sample(p);
+        p->nib[n++] = 0x1;
+        p->nib[n++] = sat_report_len(p->type);
+        n += sat_put_data(p, &p->nib[n]);
+    } else {
+        p->nib[n++] = 0x4;
+        p->nib[n++] = 0x1;
+        p->nib[n++] = 0x6;
+        p->nib[n++] = 0x0;
+        for (int port = 0; port < 6; port++) {
+            nv1_saturn_t d = { 0 };
+            d.type         = p->tap_type;
+            d.joy          = p->joy + port;
+            if (d.type == NV1_SAT_NONE || d.joy >= MAX_JOYSTICKS || !JOYSTICK_PRESENT(0, d.joy)) {
+                p->nib[n++] = 0xf;
+                p->nib[n++] = 0x0;
+                continue;
+            }
+            sat_sample(&d);
+            p->nib[n++] = (d.type == NV1_SAT_PAD) ? 0x0 : 0x1;
+            p->nib[n++] = sat_report_len(d.type);
+            n += sat_put_data(&d, &p->nib[n]);
+        }
+    }
+    p->nlen = n;
+}
+
 static uint8_t
 sat_nibble(const nv1_saturn_t *p, int pos)
 {
-    uint16_t b    = p->buttons;
-    int      size = sat_report_len(p);
-    uint8_t  axis[4];
-    switch (pos) {
-        case 0:
-            return 0x1;
-        case 1:
-            return size;
-        case 2:
-            return (b >> 12) & 0xf;
-        case 3:
-            return (b >> 8) & 0xf;
-        case 4:
-            return (b >> 4) & 0xf;
-        case 5:
-            return (b & 0x8) | 0x4;
-        default:
-            break;
-    }
-    /* Axes in report order: Racer the wheel; Mission Stick X, Y, throttle;
-       3D Control Pad X, Y, then the R and L triggers (released, 0). */
-    axis[0] = p->x;
-    axis[1] = p->y;
-    axis[2] = (p->type == NV1_SAT_STICK) ? p->z : 0;
-    axis[3] = 0;
-    int n   = (pos - 6) >> 1;
-    if (n < size - 2)
-        return (pos & 1) ? (axis[n] & 0xf) : (axis[n] >> 4);
-    return (pos - 2 * size - 2) & 1;
+    if (pos < p->nlen)
+        return p->nib[pos];
+    return (pos - p->nlen) & 1;
 }
 
 /* The pins' response to a write of TH/TR; returns D3-D0 and TL (bit 4).
@@ -198,14 +237,14 @@ sat_respond(nv1_saturn_t *p, uint8_t out)
                 p->in  = 0x1;
             } else if (p->pos < 0) {
                 /* TH just fell: the report is latched, nothing sent yet. */
-                sat_sample(p);
+                sat_latch(p);
                 p->pos = 0;
                 p->tl  = tr;
                 p->in  = 0x1;
             } else if (tr != p->tl) {
                 p->tl = tr;
                 p->in = sat_nibble(p, p->pos);
-                if (p->pos < 64)
+                if (p->pos < 255)
                     p->pos++;
             }
             return (p->tl << 4) | p->in;
@@ -236,10 +275,12 @@ nv1_saturn_init(nv1_t *nv1)
 {
     static const char *const type_cfg[2] = { "saturn_a", "saturn_b" };
     static const char *const joy_cfg[2]  = { "saturn_a_joy", "saturn_b_joy" };
+    static const char *const tap_cfg[2]  = { "saturn_a_tap", "saturn_b_tap" };
     for (int i = 0; i < 2; i++) {
         nv1_saturn_t *p = &nv1->saturn[i];
         p->type         = device_get_config_int(type_cfg[i]);
         p->joy          = device_get_config_int(joy_cfg[i]);
+        p->tap_type     = device_get_config_int(tap_cfg[i]);
         p->out          = 0x60;
         p->pos = -1;
         p->tl = 1;
