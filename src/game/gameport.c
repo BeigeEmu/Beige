@@ -329,6 +329,31 @@ gameport_read(UNUSED(uint16_t addr), void *priv)
     return ret;
 }
 
+uint8_t
+gameport_snapshot(int us[4])
+{
+    joystick_instance_t *joystick = joystick_instance[0];
+    uint8_t              ret      = 0xff;
+
+    for (uint8_t i = 0; i < 4; i++)
+        us[i] = -1;
+    if (!joystick)
+        return ret;
+    ret = (joystick->intf->read(joystick->dat) & 0xf0) | 0x0f;
+    for (uint8_t i = 0; i < 4; i++) {
+        int axis = joystick->intf->read_axis(joystick->dat, i);
+        if (axis == AXIS_NOT_PRESENT)
+            continue;
+        /* The 555 timing of gameport_time(). */
+        axis += 32768;
+        axis = (axis * 100) / 65;
+        axis = (axis * 11) / 1000;
+        us[i] = axis + 24;
+        ret &= ~(1 << i);
+    }
+    return ret;
+}
+
 static void
 timer_over(void *priv)
 {

@@ -2394,11 +2394,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   1-3. Tested with the 4.02.101 driver (Edge 3D CD 2.00): Virtua Fighter Remix and Panzer Dragoon run on the native
   3D classes, NASCAR Racing stops at joystick calibration (no NV1 game port); DirectX 2 DirectDraw works (DDCAPS,
   FoxBear at 60 fps on hardware BLIT/CHROMA/RECT, STRETCH, whose 3x3 Blt stretches through TEXLIN). The NV1 adds a
-  game port at I/O 201h (gameport_201_device; PRMIO 201h and PDAC GAME_PORT 60901Ch forwarded): the port times right,
-  but Win95's VJOYD still says "not connected" (unsolved). PAUDIO 300500h/10h/20h/30h is the AD1848-class codec
-  (index, data, status, PIO; datasheet section 6), modelled only enough for Diamond's probe: the driver runs it in PIO
-  mode, so the STG2000 audio engine feeds samples, and that engine is not modelled; Diamond's multimedia driver
-  (NV1MM.INF on PCI function 1) does not stay installed after a restart (Code 28). IFM (13h) is the reverse of ITM;
+  game port at I/O 201h (gameport_201_device; PRMIO 201h and PDAC GAME_PORT 60901Ch forwarded). Diamond's NVJOY.VXD
+  ("NVidia Digital Gameport") reads the stick through NVRM from the DAC's indexed registers instead: 3Eh a port-201h
+  style byte, 3Fh status, 40h-4Fh eight 16-bit axis counts, re-armed through 30Bh (NVRM C00594F3h, C0058A97h); they
+  come from gameport_snapshot() (counts in us of the one-shot; absent channels FFFFh), and NASCAR calibrates 24/578/1133
+  through it. PAUDIO 300500h/10h/20h/30h is the AD1848-class codec (index, data, status, PIO; datasheet section 6),
+  modelled enough for Diamond's probe (I12 ID 8Ah, MODE2, I25); the driver runs it in PIO mode, so the STG2000 audio
+  engine feeds samples, and that engine is not modelled. Diamond's multimedia driver (NV1MM.INF, PCI function 1)
+  installs and works with the codec answering; with all-zero codec reads it fails its probe and Windows flags it
+  FAILEDINSTALL (Code 28) for good. NASCAR double-buffers (DOUBLE_BUFFER, START flipped 0/200000h at vblank), so on a
+  desktop larger than its window the surround flickers between buffers (likely as on hardware). IFM (13h) is the reverse of ITM;
   nothing tested uses it yet. Automation `joy <n> <x> <y> <buttons>` drives a game-port joystick without a host one. Windows
   falls back to VGA (and Safe Mode) after a forced stop: shut it down from the Start menu. debug_cmd `dev` dumps the state (and PFIFO/PGRAPH),
   `dev log N` the next N NV register writes, `dev rlog N` reads, `dev vlog N` VGA port writes, `dev mlog N` the next N
