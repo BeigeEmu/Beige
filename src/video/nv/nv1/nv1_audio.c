@@ -41,17 +41,19 @@
  * bits 63:16: 30h 15:0 / 31:16 the start's / stop-looping's bits 31:16, 34h /
  * 38h their bits 63:32), 3Ch 31:16 + 44h the release time, 60h attack
  * (15:0) / decay (31:16) rates, 64h release (15:0) / sustain (31:16) rates,
- * 68h 15:0 sustain level, 31:16 portamento, 6Ch-74h vibrato and tremolo.
+ * 68h 15:0 sustain level, 31:16 portamento, 50h the step asked for (0Ch
+ * glides to it), 6Ch-74h vibrato and tremolo, 3Ch 15:0 / 40h their start.
  *
  * Interrupts: INTR_0 (300100h) bit 0 buffer events; INTR_1 (300104h) bit 0
  * once per pass over the lists (NVRM enables it while it has objects to
  * reclaim, then frees them: they are off the lists by then), bits 8/12 the
- * engine over budget (never raised here).
+ * engine behind its budget / a frame lost (au_frame).
  *
  * The engine feeds the codec (the AD1848-class part at 300500h, run by the
  * driver in PIO mode); here the mix goes to the host at the codec's rate
  * (its I8 clock and format), converted to 48 kHz.
  *
+ * BEIGE_NV1_AUDIO_MIPS=<n> sets the engine's speed (350; for tests of the budget).
  * BEIGE_NV1_AUDIO_WAV=<file> writes the engine's output (16-bit stereo at
  * the codec's rate, only while it has objects) to a WAV file, debug_cmd
  * "dev audio wav <file>" starts a new one; "dev audio" dumps the lists,
@@ -86,7 +88,25 @@
 #define PAUDIO_HEAD_NOTE 0x808
 
 #define AU_RING   16384 /* frames at the codec's rate */
+#define AU_IN_RING 16384 /* host input frames */
 #define AU_TICK_US 1000 /* the engine runs in 1 ms steps */
+
+/* The engine's budget (datasheet 3.4: "Hardware 350MIPS Audio Engine
+   supporting 32 channels of 16-bit wavetable sound", "up to 50 channels of
+   digital audio"): instructions a frame, and what a note or a wave stream
+   costs, taken so that 32 notes or 50 streams fill a 22.05 kHz frame. */
+#define AU_MIPS      350000000.0
+#define AU_COST_NOTE (AU_MIPS / (32.0 * 22050.0))
+#define AU_COST_PCM  (AU_MIPS / (50.0 * 22050.0))
+/* Only objects with work cost anything: a wave stream with a buffer handed
+   over, a note not yet given back (control/status bits 24/25 differ). */
+#define AU_BUSY(inst, ctl_off, mask) (((OW(inst, 0x00) ^ OW(inst, ctl_off)) >> 24) & (mask))
+
+/* A note's LFO state, the engine's own (NVRM zeroes nothing it could hold). */
+typedef struct au_note_state_t {
+    uint32_t vph, tph; /* vibrato, tremolo phase: a cycle is 2^22 */
+    uint32_t ramp;     /* their attack, 0..10000h */
+} au_note_state_t;
 
 typedef struct nv1_audio_t {
     nv1_t     *nv1;
@@ -98,6 +118,19 @@ typedef struct nv1_audio_t {
     uint32_t wr, rd;    /* frames */
     double   rd_frac;
     int16_t  last[2];
+
+    /* Recording: host input frames, read at the codec's rate. */
+    int      in_started;
+    int16_t  in_ring[AU_IN_RING * 2];
+    uint32_t in_wr, in_rd;
+    double   in_frac;
+    int      in_rate;
+    int      in_primed;
+
+    double   debt;      /* budget: instructions the engine is behind */
+    double   mips;      /* its speed (BEIGE_NV1_AUDIO_MIPS, for tests) */
+
+    au_note_state_t *ns; /* by instance */
 
     int      log_left;  /* "dev audio log N" */
     FILE    *wav;
@@ -193,8 +226,20 @@ au_alaw(uint8_t b)
     return (int16_t) ((b & 0x80) ? t : -t);
 }
 
+/* A sample byte: from the DMA object, or with control bit 31 from the frame
+   buffer at that offset (Diamond's DOS support loads its MIDI bank into the
+   frame buffer of a card with more than 1 MB and gives its notes bit 31 and
+   no DMA object: inferred from the bank's samples found there). */
+static uint8_t
+au_src_rd8(nv1_t *nv1, uint32_t ctl, uint32_t dma, uint32_t off)
+{
+    if (ctl & 0x80000000)
+        return nv1->svga.vram[off & (nv1->vram_size - 1)];
+    return au_dma_rd8(nv1, dma, off);
+}
+
 /* One frame (left, right) of a buffer: format 29:28 / stereo bit 30 of the
-   control word, frame index in the DMA object. */
+   control word, frame index in the DMA object (or the frame buffer). */
 static void
 au_fetch(nv1_t *nv1, uint32_t ctl, uint32_t dma, uint32_t frame, int *l, int *r)
 {
@@ -205,13 +250,13 @@ au_fetch(nv1_t *nv1, uint32_t ctl, uint32_t dma, uint32_t frame, int *l, int *r)
     int s[2];
     for (int c = 0; c <= stereo; c++, a += bps) {
         if (fmt == 0)
-            s[c] = (int16_t) (au_dma_rd8(nv1, dma, a) | (au_dma_rd8(nv1, dma, a + 1) << 8));
+            s[c] = (int16_t) (au_src_rd8(nv1, ctl, dma, a) | (au_src_rd8(nv1, ctl, dma, a + 1) << 8));
         else if (fmt == 3)
-            s[c] = (int8_t) (au_dma_rd8(nv1, dma, a) ^ 0x80) * 256;
+            s[c] = (int8_t) (au_src_rd8(nv1, ctl, dma, a) ^ 0x80) * 256;
         else if (fmt == 1)
-            s[c] = au_ulaw(au_dma_rd8(nv1, dma, a));
+            s[c] = au_ulaw(au_src_rd8(nv1, ctl, dma, a));
         else
-            s[c] = au_alaw(au_dma_rd8(nv1, dma, a));
+            s[c] = au_alaw(au_src_rd8(nv1, ctl, dma, a));
     }
     *l = s[0];
     *r = stereo ? s[1] : s[0];
@@ -276,12 +321,122 @@ au_out_frame(nv1_t *nv1, uint32_t inst, int *mix_l, int *mix_r, int *irq)
 /* Capture                                                                  */
 /* ------------------------------------------------------------------------ */
 
-/* Capture objects (auInitXferIn/auStartXferIn): as wave out but for the
-   control word at 10h and the buffers at 1Ch-24h / 28h-30h. Nothing is
-   recorded here: the frames are written as silence, so recording programs
-   get their buffers back at the right pace. */
+static uint8_t
+au_to_ulaw(int s)
+{
+    int sign = (s < 0) ? 0x80 : 0;
+    if (s < 0)
+        s = -s;
+    if (s > 32635)
+        s = 32635;
+    s += 0x84;
+    int e = 7;
+    for (int m = 0x4000; e > 0 && !(s & m); m >>= 1)
+        e--;
+    return (uint8_t) ~(sign | (e << 4) | ((s >> (e + 3)) & 0x0f));
+}
+
+static uint8_t
+au_to_alaw(int s)
+{
+    int sign = (s >= 0) ? 0x80 : 0;
+    if (s < 0)
+        s = -s - 1;
+    if (s > 32767)
+        s = 32767;
+    int e = 7;
+    for (int m = 0x4000; e > 0 && !(s & m); m >>= 1)
+        e--;
+    int mant = (e ? (s >> (e + 3)) : (s >> 4)) & 0x0f;
+    return (uint8_t) ((sign | (e << 4) | mant) ^ 0x55);
+}
+
+/* The host's input, one frame at the codec's rate (the AudioPCI's scheme:
+   40 ms in hand before reading, silence while short). The codec's input
+   control I0/I1 applies: gain 3:0 in 1.5 dB steps, bit 5 the microphone's
+   +20 dB when the source (7:6) is the microphone. */
 static void
-au_in_frame(nv1_t *nv1, uint32_t inst, int *irq)
+au_in_sample(nv1_t *nv1, nv1_audio_t *au, int *l, int *r)
+{
+    *l = *r = 0;
+    if (!au->in_started)
+        return;
+    uint32_t avail = au->in_wr - au->in_rd;
+    if (!au->in_primed && avail >= (uint32_t) (au->in_rate / 25))
+        au->in_primed = 1;
+    if (!au->in_primed || avail < 2) {
+        au->in_primed = 0;
+        return;
+    }
+    uint32_t i0 = au->in_rd % AU_IN_RING, i1 = (au->in_rd + 1) % AU_IN_RING;
+    double   f  = au->in_frac;
+    double   s[2];
+    s[0] = au->in_ring[i0 * 2] * (1.0 - f) + au->in_ring[i1 * 2] * f;
+    s[1] = au->in_ring[i0 * 2 + 1] * (1.0 - f) + au->in_ring[i1 * 2 + 1] * f;
+    au->in_frac += (double) au->in_rate / (double) au->rate;
+    while (au->in_frac >= 1.0 && (au->in_wr - au->in_rd) > 1) {
+        au->in_frac -= 1.0;
+        au->in_rd++;
+    }
+    if (au->in_frac >= 1.0)
+        au->in_frac = 0.0;
+    for (int c = 0; c < 2; c++) {
+        uint8_t ic = nv1->codec_regs[c];
+        double  db = (ic & 0x0f) * 1.5 + ((((ic >> 6) & 3) == 2 && (ic & 0x20)) ? 20.0 : 0.0);
+        double  v  = s[c] * pow(10.0, db / 20.0);
+        if (v > 32767.0)
+            v = 32767.0;
+        else if (v < -32768.0)
+            v = -32768.0;
+        *(c ? r : l) = (int) v;
+    }
+}
+
+static void
+au_put_buffer(int16_t *buffer, int len, void *priv)
+{
+    nv1_audio_t *au      = priv;
+    const int    cap_rate = al_capture_get_rate();
+    if (!au->in_started)
+        return;
+    au->in_rate = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
+    for (int c = 0; c < len; c++) {
+        uint32_t i            = au->in_wr % AU_IN_RING;
+        au->in_ring[i * 2]     = buffer[c * 2];
+        au->in_ring[i * 2 + 1] = buffer[c * 2 + 1];
+        au->in_wr++;
+    }
+    uint32_t keep = (uint32_t) (au->in_rate / 4);
+    if (keep > AU_IN_RING / 2)
+        keep = AU_IN_RING / 2;
+    if (au->in_wr - au->in_rd > keep) {
+        au->in_rd   = au->in_wr - keep / 2;
+        au->in_frac = 0.0;
+    }
+}
+
+/* The host's input is open only while the capture list has objects. */
+static void
+au_in_input(nv1_audio_t *au, int on)
+{
+    if (on && !au->in_started) {
+        au->in_wr = au->in_rd = 0;
+        au->in_frac           = 0.0;
+        au->in_primed         = 0;
+        sound_in_start_input();
+        au->in_started = 1;
+    } else if (!on && au->in_started) {
+        sound_in_stop_input();
+        au->in_started = 0;
+    }
+}
+
+/* Capture objects (auInitXferIn/auStartXferIn): as wave out but for the
+   control word at 10h, the step at 18h (auLoadSampleRateIn) and the buffers
+   at 1Ch-24h / 28h-30h. Each frame stores the codec's input (in_l, in_r)
+   in the object's format. */
+static void
+au_in_frame(nv1_t *nv1, uint32_t inst, int in_l, int in_r, int *irq)
 {
     uint32_t w0  = OW(inst, 0x00);
     uint32_t ctl = OW(inst, 0x10);
@@ -300,15 +455,30 @@ au_in_frame(nv1_t *nv1, uint32_t inst, int *irq)
         pos = OW(inst, bo + 4);
         frc = 0;
         w0 |= 2;
+        au_log(au_of(nv1), "NV1 audio: in %04X buffer %d dma %04X frames %X-%X ctl %08X w0 %08X step %08X words %08X %08X %08X %08X\n",
+               inst, cur, OW(inst, bo) & 0xffff, pos, OW(inst, bo + 8), ctl, w0, OW(inst, 0x18), OW(inst, 0x0c), OW(inst, 0x14),
+               OW(inst, 0x34), OW(inst, 0x38));
     }
     int      fmt    = (ctl >> 28) & 3;
     int      stereo = (ctl >> 30) & 1;
-    uint32_t bpf    = (fmt ? 1 : 2) * (stereo + 1);
-    uint8_t  fill   = (fmt == 3) ? 0x80 : (fmt == 1) ? 0xff : (fmt == 2) ? 0xd5 : 0;
-    for (uint32_t i = 0; i < bpf; i++)
-        au_dma_wr8(nv1, OW(inst, bo) & 0xffff, pos * bpf + i, fill);
+    int      bps    = fmt ? 1 : 2;
+    uint32_t bpf    = bps * (stereo + 1);
+    uint32_t dma    = OW(inst, bo) & 0xffff;
+    for (int c = 0; c <= stereo; c++) {
+        int      s = stereo ? (c ? in_r : in_l) : (in_l + in_r) / 2;
+        uint32_t a = pos * bpf + c * bps;
+        if (fmt == 0) {
+            au_dma_wr8(nv1, dma, a, s & 0xff);
+            au_dma_wr8(nv1, dma, a + 1, (s >> 8) & 0xff);
+        } else if (fmt == 3)
+            au_dma_wr8(nv1, dma, a, (uint8_t) ((s >> 8) ^ 0x80));
+        else if (fmt == 1)
+            au_dma_wr8(nv1, dma, a, au_to_ulaw(s));
+        else
+            au_dma_wr8(nv1, dma, a, au_to_alaw(s));
+    }
 
-    frc += OW(inst, 0x14) ? OW(inst, 0x14) : 0x10000;
+    frc += OW(inst, 0x18) ? OW(inst, 0x18) : 0x10000; /* auLoadSampleRateIn */
     pos += frc >> 16;
     frc &= 0xffff;
     if (pos >= OW(inst, bo + 8)) {
@@ -398,6 +568,7 @@ au_note_frame(nv1_t *nv1, nv1_audio_t *au, uint32_t inst, uint64_t now, int *mix
         OWW(inst, 0x04, 0);
         OWW(inst, 0x08, OW(inst, 0x4c)); /* frame */
         OWW(inst, 0x10, 0);              /* fraction */
+        memset(&au->ns[inst & 0xffff], 0, sizeof(au_note_state_t));
         au_log(au, "NV1 audio: note %04X dma %04X %X-%X loop %X-%X ctl %08X step %08X gain %08X/%08X/%08X env %08X %08X %08X start %04X:%08X rel %04X:%08X stop %04X:%08X vib %08X %08X %08X\n",
                inst, OW(inst, 0x2c) & 0xffff, OW(inst, 0x4c), OW(inst, 0x5c), OW(inst, 0x54), OW(inst, 0x58), ctl,
                OW(inst, 0x0c), OW(inst, 0x48), OW(inst, 0x24), OW(inst, 0x1c), OW(inst, 0x60), OW(inst, 0x64), OW(inst, 0x68),
@@ -449,6 +620,57 @@ au_note_frame(nv1_t *nv1, nv1_audio_t *au, uint32_t inst, uint64_t now, int *mix
     if (st >= 1 && lvl < 0x100)
         ended = 1;
 
+    /* Portamento: NVRM writes a pitch change to 50h (auLoadSampleRateNote);
+       0Ch, the step played, moves to it at the rate in 68h 31:16, a retreat
+       code (inferred: the step's distance falls as a level does, 96 dB in
+       the code's time); 0 jumps. */
+    uint32_t step = OW(inst, 0x0c), tgt = OW(inst, 0x50);
+    if (tgt && step != tgt) {
+        double t = au_rate_s(OW(inst, 0x68) >> 16, 0, rate44);
+        if (t < 0)
+            step = tgt;
+        else {
+            double d = ((double) step - (double) tgt) * pow(10.0, -96.0 / 20.0 / (t * fs + 1.0));
+            step     = (fabs(d) < 1.0) ? tgt : (uint32_t) ((double) tgt + d);
+        }
+        OWW(inst, 0x0c, step);
+    }
+
+    /* Vibrato and tremolo (auLoadTremoloVibrato): 6Ch 15:0 the vibrato's
+       depth, 31:16 the attack (auConvertLinearRate: 10000h / frames); 70h
+       15:0 / 31:16 the vibrato's / tremolo's frequency (auConvertFrequency:
+       Hz x 2^22 / codec rate, so a cycle is 2^22 of phase); 74h 15:0 the
+       tremolo's depth, 31:16 FFFFh - depth / 2. Both start after the attack
+       time (3Ch 15:0 / 40h, PTIMER bits 31:16 / 63:32; all ones at once) and
+       grow over the attack. Inferred: triangle waves; the tremolo's gain
+       swings from FFFFh - depth to FFFFh about 74h 31:16; the vibrato moves
+       the step by +/- depth / 2 in 1/10000h of it. */
+    au_note_state_t *ns   = &au->ns[inst & 0xffff];
+    uint32_t         w6c  = OW(inst, 0x6c), w70 = OW(inst, 0x70), w74 = OW(inst, 0x74);
+    double           vmul = 1.0, tmul = 1.0;
+    if ((w6c & 0xffff) || (w74 & 0xffff)) {
+        uint64_t at = au_time(OW(inst, 0x3c), OW(inst, 0x40));
+        if ((OW(inst, 0x3c) & 0xffff) == 0xffff && OW(inst, 0x40) == 0xffffffff)
+            at = AU_NO_TIME;
+        if (at == AU_NO_TIME || (now & ~0xffffull) >= at) {
+            uint32_t inc = w6c >> 16;
+            ns->ramp     = (!inc || ns->ramp + inc >= 0x10000) ? 0x10000 : ns->ramp + inc;
+        }
+        double ramp = ns->ramp / 65536.0;
+        ns->vph += (w70 & 0xffff) << 10;
+        ns->tph += (w70 >> 16) << 10;
+        /* Triangles from -1 (phase 0) to 1 (half way). */
+        double tv = 1.0 - 4.0 * fabs((ns->vph / 4294967296.0) - 0.5);
+        double tt = 1.0 - 4.0 * fabs((ns->tph / 4294967296.0) - 0.5);
+        vmul      = 1.0 + ramp * ((w6c & 0xffff) / 2.0 / 65536.0) * tv;
+        if (w74 & 0xffff) {
+            double m = ((w74 >> 16) + (w74 & 0xffff) / 2.0 * tt) / 65535.0;
+            if (m > 1.0)
+                m = 1.0;
+            tmul = 1.0 - ramp * (1.0 - m);
+        }
+    }
+
     uint32_t pos = OW(inst, 0x08);
     uint32_t frc = OW(inst, 0x10);
     int      l = 0, r = 0;
@@ -456,11 +678,11 @@ au_note_frame(nv1_t *nv1, nv1_audio_t *au, uint32_t inst, uint64_t now, int *mix
         au_fetch(nv1, ctl, OW(inst, 0x2c) & 0xffff, pos, &l, &r);
         uint32_t g = OW(inst, 0x48);
         uint32_t m = OW(inst, 0x24);
-        int64_t  e = lvl >> 8;
+        int64_t  e = (int64_t) ((lvl >> 8) * tmul);
         *mix_l += (int) (((((int64_t) l * (g >> 16) * (m >> 16)) >> 24) * e) >> 16);
         *mix_r += (int) (((((int64_t) r * (g & 0xffff) * (m & 0xffff)) >> 24) * e) >> 16);
 
-        frc += OW(inst, 0x0c);
+        frc += (vmul == 1.0) ? step : (uint32_t) (step * vmul);
         pos += frc >> 16;
         frc &= 0xffff;
         uint32_t ls = OW(inst, 0x54), le = OW(inst, 0x58);
@@ -526,20 +748,32 @@ au_wav_header(nv1_audio_t *au)
 static void
 au_frame(nv1_t *nv1, nv1_audio_t *au, uint64_t now)
 {
-    int mix_l = 0, mix_r = 0, irq = 0;
+    int    mix_l = 0, mix_r = 0, irq = 0;
+    double cost  = 0.0;
 
     uint32_t inst = PA(PAUDIO_HEAD_IN) & 0xffff;
-    for (int n = 0; inst && n < 64; n++) {
-        au_in_frame(nv1, inst, &irq);
-        inst = OW(inst, 0x0c) & 0xffff;
+    au_in_input(au, inst != 0);
+    if (inst) {
+        int in_l, in_r;
+        au_in_sample(nv1, au, &in_l, &in_r);
+        for (int n = 0; inst && n < 64; n++) {
+            if (AU_BUSY(inst, 0x10, 3))
+                cost += AU_COST_PCM;
+            au_in_frame(nv1, inst, in_l, in_r, &irq);
+            inst = OW(inst, 0x0c) & 0xffff;
+        }
     }
     inst = PA(PAUDIO_HEAD_OUT) & 0xffff;
     for (int n = 0; inst && n < 64; n++) {
+        if (AU_BUSY(inst, 0x1c, 3))
+            cost += AU_COST_PCM;
         au_out_frame(nv1, inst, &mix_l, &mix_r, &irq);
         inst = OW(inst, 0x0c) & 0xffff;
     }
     inst = PA(PAUDIO_HEAD_NOTE) & 0xffff;
     for (int n = 0; inst && n < 64; n++) {
+        if (AU_BUSY(inst, 0x28, 1))
+            cost += AU_COST_NOTE;
         au_note_frame(nv1, au, inst, now, &mix_l, &mix_r, &irq);
         inst = OW(inst, 0x20) & 0xffff;
     }
@@ -550,6 +784,31 @@ au_frame(nv1_t *nv1, nv1_audio_t *au, uint64_t now)
        while it waits to reclaim objects it took off the lists. */
     if ((nv1->r_paudio[0x144 >> 2] & 1) && !(PA(0x104) & 1))
         nv1_raise(nv1, PAUDIO_INTR_1, 1);
+
+    /* The budget (inferred from NVRM's auService): a frame whose objects
+       cost more than the engine has falls behind; the codec's FIFO covers
+       400h frames of that (NVRM's lead, 10h-80h). Behind but covered raises
+       INTR_1 bit 8, past the lead bit 12 and the frame is lost (silence).
+       NVRM answers both by killing its quietest note (or the last stream),
+       and moves 400h: +10h after a loss, -1 otherwise. */
+    double cap = au->mips / (double) au->rate;
+    int    lost = 0;
+    if (cost > cap)
+        au->debt += cost - cap;
+    else
+        au->debt = (au->debt > cap - cost) ? au->debt - (cap - cost) : 0.0;
+    if (cost > cap) {
+        uint32_t lead = PA(0x400) & 0xff;
+        if (au->debt > lead * cap) {
+            lost     = 1;
+            au->debt = 0.0;
+            if (!(PA(0x104) & 0x1000))
+                nv1_raise(nv1, PAUDIO_INTR_1, 0x1000);
+        } else if (!(PA(0x104) & 0x100))
+            nv1_raise(nv1, PAUDIO_INTR_1, 0x100);
+    }
+    if (lost)
+        mix_l = mix_r = 0;
 
     if (mix_l > 32767)
         mix_l = 32767;
@@ -593,6 +852,7 @@ au_tick(void *priv)
     au->acc -= n;
     if (!(nv1->pmc_enable & 1) || (!PA(PAUDIO_HEAD_IN) && !PA(PAUDIO_HEAD_OUT) && !PA(PAUDIO_HEAD_NOTE) && !(nv1->r_paudio[0x144 >> 2] & 1))) {
         /* Idle: keep the output flowing as silence. */
+        au_in_input(au, 0);
         for (int i = 0; i < n && ((au->wr - au->rd) & 0xffffffffu) < AU_RING; i++) {
             au->ring[(au->wr % AU_RING) * 2] = au->ring[(au->wr % AU_RING) * 2 + 1] = 0;
             au->wr++;
@@ -679,6 +939,12 @@ nv1_audio_init(nv1_t *nv1)
     nv1_audio_t *au = calloc(1, sizeof(nv1_audio_t));
     au->nv1         = nv1;
     au->rate        = 22050;
+    au->in_rate     = SOUND_FREQ;
+    au->mips        = AU_MIPS;
+    const char *mips = getenv("BEIGE_NV1_AUDIO_MIPS");
+    if (mips && atof(mips) > 0.0)
+        au->mips = atof(mips) * 1000000.0;
+    au->ns          = calloc(0x10000, sizeof(au_note_state_t));
     nv1->audio      = au;
     const char *fn  = getenv("BEIGE_NV1_AUDIO_WAV");
     if (fn && *fn) {
@@ -688,6 +954,7 @@ nv1_audio_init(nv1_t *nv1)
     }
     timer_add(&au->timer, au_tick, au, 1);
     sound_add_handler(au_get_buffer, au);
+    sound_in_add_handler(au_put_buffer, au);
 }
 
 void
@@ -697,10 +964,12 @@ nv1_audio_close(nv1_t *nv1)
     if (!au)
         return;
     timer_disable(&au->timer);
+    au_in_input(au, 0);
     if (au->wav) {
         au_wav_header(au);
         fclose(au->wav);
     }
+    free(au->ns);
     free(au);
     nv1->audio = NULL;
 }

@@ -2423,14 +2423,40 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   link + acknowledges, 10h/18h gains with 1000h unity, 14h 16.16 step, 1Ch control: 29:28 format 0 = 16-bit, 3 =
   8-bit unsigned, 30 stereo, 24/25 buffer handed over; buffers at 24h/30h: DMA object, start, end frames); a buffer is
   the engine's while bit 24+n of 00h and 1Ch differ, and once played the engine toggles it back, toggles event bit
-  20+n and raises INTR_0 bit 0; INTR_1 bit 0 is raised per pass while enabled (NVRM reclaims objects then). Notes are
-  128 bytes: 0Ch step, 48h/24h gains, 2Ch DMA object, 4Ch/5Ch sample, 54h/58h loop, 60h-68h envelope codes (NVRM's
+  20+n and raises INTR_0 bit 0; INTR_1 bit 0 is raised per pass while enabled (NVRM reclaims objects then). Capture
+  objects: control 10h, step 18h (auLoadSampleRateIn; 14h is not the step), buffers 1Ch-24h / 28h-30h; they record the
+  host's input (`DEVICE_AUDIO_IN`, opened while the capture list has objects; the codec's I0/I1 gain applies), checked
+  with Sound Recorder and automation `audio tone`. Notes are 128 bytes: 0Ch the step played, 50h the step asked for
+  (NVRM's pitch changes, auLoadSampleRateNote: 0Ch glides to it at the portamento rate 68h 31:16, a retreat code, 0 a
+  jump), 48h/24h gains, 2Ch DMA object (control bit 31: the samples are in the frame buffer, no DMA object: Diamond's
+  DOS support loads its bank there), 4Ch/5Ch sample, 54h/58h loop, 60h-68h envelope codes (NVRM's
   auConvertAttack/RetreatRate inverted; its tables taken as 100 ns), start / stop-looping / release times as PTIMER
-  bits 63:16 (all ones none). The mix goes to the host at the codec's I8 rate, converted to 48 kHz. Inferred: the
-  envelope's shape (attack linear, decay/sustain/release exponential), the gain scale of notes (DOS-box drums clip),
-  mu-law/A-law for formats 1/2; not modelled: vibrato, tremolo, portamento, the over-budget interrupts (INTR_1 bits
-  8/12), recording (capture buffers get silence). `BEIGE_NV1_AUDIO_WAV=<file>` writes the engine's output; debug_cmd
-  `dev audio` dumps the lists, `dev audio log N` logs buffers and notes, `dev audio wav <file>` starts a new capture.
+  bits 63:16 (all ones none), vibrato/tremolo (auLoadTremoloVibrato): 6Ch depth 15:0 and attack 31:16 (10000h /
+  frames), 70h the vibrato's 15:0 and tremolo's 31:16 frequency (Hz x 2^22 / codec rate), 74h tremolo depth 15:0 and
+  FFFFh - depth/2 31:16, starting at 3Ch 15:0 / 40h (all ones at once). Budget (datasheet: "350MIPS", 32 wavetable
+  voices or 50 streams): a frame whose busy objects cost more falls behind; INTR_1 bit 8 while the lag is within 400h
+  frames, bit 12 (frame lost) past it -- NVRM moves 400h (+10h / -1, seen) and kills its quietest voice, RM.EXE lowers
+  its polyphony; `BEIGE_NV1_AUDIO_MIPS=<n>` shrinks the engine for tests. The mix goes to the host at the codec's I8
+  rate, converted to 48 kHz. Inferred: the envelope's shape (attack linear, decay/sustain/release exponential), the gain
+  scale of notes (DOS-box drums clip), mu-law/A-law for formats 1/2, triangle LFOs, the vibrato depth's unit (+/-
+  depth/2 in 1/10000h of the step: the bank's flute gives ~6 cents, the modulation wheel ~4%), the cost model and what
+  400h counts. `BEIGE_NV1_AUDIO_WAV=<file>` writes the engine's output; debug_cmd `dev audio` dumps the lists, `dev
+  audio log N` logs buffers and notes, `dev audio wav <file>` starts a new capture.
+  Real-mode DOS sound (`nv1_prm_isa.c`, 2026-11-25): the chip has no Sound Blaster or MPU-401; PRM decodes their ports
+  and logs the accesses for software. Diamond's DOS support RM.EXE (Edge 3D CDs, "allows general MIDI MPU-401 to work";
+  nothing of Diamond's does Sound Blaster) sets ALOG 1F00h = 3, IGNORE 1F20h/1F24h = 233h/3330333h (MPU writes only) and
+  PRM INTR_EN 101000h when Windows exits; each logged access (FB E0000h + 4 x ALOG_POS: data 7:0, bit 14 read, port
+  31:16) raises PRM INTR bit 12, and its handler feeds 330h data to its MIDI code (the same wavetable notes) and rewinds
+  ALOG_POS. MPU_STATE (PRM 400h): 7:0 what 330h reads, bit 16 set once read; 331h reads bit 7 from bit 16. RM answers
+  commands but FFh/3Fh with FEh there; the chip acknowledges FFh/3Fh itself (inferred). A class is decoded while the log
+  is on and its writes are not ignored; the Sound Blaster/FM ports keep rnndb's RM_STATE layout (FB F0000h) but no
+  software uses them (untested). RM.EXE also needs the real-mode window's other pages (PRM 1E50h/1E60h at
+  B4000h/B6000h: the window is B0000h-B7FFFh) and PCI configuration through PBUS (1800h function 0, 1900h function 1;
+  RM reads the interrupt lines at 183Ch/193Ch). Verified in MS-DOS mode (rig `Work-Rigs
+v1-audio
+v1aud-dos`, F8 ->
+  Command prompt only, RM.EXE + NVMIDISM.BNK from a floppy): MPU probe, scale/chord/drums, vibrato and pitch bend.
+  debug_cmd `dev isa` dumps PRM's ISA state, `dev isa log N` logs the next N port accesses.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

@@ -224,6 +224,10 @@ extern void nv1_audio_init(nv1_t *nv1);
 extern void nv1_audio_close(nv1_t *nv1);
 extern void nv1_audio_debug(nv1_t *nv1, const char *args);
 
+/* nv1_prm_isa.c */
+extern void nv1_prm_isa_init(nv1_t *nv1);
+extern void nv1_prm_isa_debug(nv1_t *nv1, const char *args);
+
 /* nv1_core.c */
 extern void     nv1_raise(nv1_t *nv1, uint32_t intr_reg, uint32_t bits);
 extern uint32_t nv1_ramin_to_vram(const nv1_t *nv1, uint32_t addr);
