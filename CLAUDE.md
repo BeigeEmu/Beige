@@ -1590,7 +1590,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     writes ARGB images; 45.23 at 32 bpp clears it and writes A1R5G5B5 ones, and at 16 bpp (ALT_MODE = 565:
     the Bubble demo, 64x64) writes A1R5G5B5 too -- each read as 32-bit showed as two half-size copies.
     21.83 at 16 bpp is unchecked. GENERAL_CONTROL keeps only bits 11131131h of a write (bits 29/30 dropped);
-    `Reports\GeForce 256 launch demos 2026-11-25.md`. NVIDIA 21.83 (`Driver ISOs\NVIDIA
+    `Reports\GeForce 256 launch demos 2026-11-25.md`. Also 2026-11-25: cube map faces clamp at their edges
+    whatever the address mode (`nv10_cel_tex()`; inferred: Crystal Ball sets wrap and drew dotted face seams).
+    A PCRTC_START write with PCRTC_CONFIG bit 0 clear takes effect at once (`nv4_flip()`): svga loads the next
+    frame's first line at vertical sync, 45.23 flips later in the blank (line 771 of 768), and the flip came a
+    frame late while the program redrew the old buffer (X-Isle's half-drawn frames); the CRTC start registers
+    stay latched at vertical sync. GPU lane (same day): each kernel invocation walks to its own next covering
+    span (a workgroup shades as often as its deepest pixel is covered: Bubble's sphere 14.9 -> 6.5 ms of GPU
+    time a frame), screen-to-screen copies only GPU batches touch go on the GPU queue (`nv4_gpu_copy`,
+    `NV4_GPU_NO_COPY=1`), vblank/touch waits stop at the last batch reaching their bytes
+    (`nv4_gpu_wait_range`), 8 batches in flight; 'dev 3d' gives GPU waits by cause. NVIDIA 21.83 (`Driver ISOs\NVIDIA
     Detonator XP Win9x driver 21.83.iso`) on Win98 SE (`Work-Rigs\nv10\w98-ax59pro`, AX59Pro, P55C 233):
     desktop at 1024x768 in 8/32 bpp, DxDiag "NVIDIA GeForce 256", DirectDraw/Direct3D/AGP texturing enabled,
     DirectDraw test all successful.
