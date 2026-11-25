@@ -112,8 +112,8 @@ nv1_native(const nv1_t *nv1)
    (20h) bits 1:0 pick the type, X/Y at 22h-25h are the top-left corner as
    signed 16-bit, colours 1-3 at 50h/54h/58h. Plane 0 at 100h, plane 1 at
    180h, 4 bytes a row; the pixel value is plane1 << 1 | plane0. XFree86
-   loads plane 1 with the AND/mask and plane 0 with the source. The bit
-   order (bit 7 leftmost) is inferred from the Windows driver's arrow. */
+   loads plane 1 with the AND/mask and plane 0 with the source. Bit 0 is
+   the leftmost pixel (bit 7 first mirrored the Windows arrow). */
 static void
 nv1_cursor_draw(const nv1_t *nv1, uint32_t *pixel, int line, int width)
 {
@@ -138,7 +138,7 @@ nv1_cursor_draw(const nv1_t *nv1, uint32_t *pixel, int line, int width)
         if (px < 0 || px >= width)
             continue;
         int     byte = row * 4 + (x >> 3);
-        int     bit  = 7 - (x & 7);
+        int     bit  = x & 7;
         uint8_t v    = ((d[DAC_CURSOR_PLANE_0 + byte] >> bit) & 1) | (((d[DAC_CURSOR_PLANE_1 + byte] >> bit) & 1) << 1);
         switch (type) {
             case 1: /* three colour */

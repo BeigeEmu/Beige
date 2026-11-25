@@ -2409,7 +2409,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   window. Digital game port buttons (DAC 3Eh) are active-high. TEXQUAD control points are S-fastest (t*3+s), as
   NASCAR's 3D track shows. IFM (13h) is the reverse of ITM;
   nothing tested uses it yet. The Windows driver uses the DAC's 32x32 hardware cursor (nv1_cursor_draw: CTRL_A 20h
-  type 1 three-colour, 2 Windows, 3 X; X/Y 22h-25h signed top-left; colours 50h/54h/58h; planes 100h/180h, bit 7
+  type 1 three-colour, 2 Windows, 3 X; X/Y 22h-25h signed top-left; colours 50h/54h/58h; planes 100h/180h, bit 0
   leftmost, value plane1<<1|plane0): without it there is no mouse pointer. Automation `joy <n> <x> <y> <buttons>` drives a game-port joystick without a host one. Windows
   falls back to VGA (and Safe Mode) after a forced stop: shut it down from the Start menu. debug_cmd `dev` dumps the state (and PFIFO/PGRAPH),
   `dev log N` the next N NV register writes, `dev rlog N` reads, `dev vlog N` VGA port writes, `dev mlog N` the next N
