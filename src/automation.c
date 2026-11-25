@@ -111,12 +111,15 @@ typedef int sock_t;
    the same instant overflows the keyboard's 16-byte FIFO and loses keys. */
 #define KEY_GAP_MS 2
 
-/* joy <n> <x> <y> <buttons>: drives emulated joystick n of game port 0 as if
-   a host joystick were mapped to it (axes -32767..32767, buttons a bit mask),
-   until "joy <n> off". Applied after each host poll (automation_joystick). */
+/* joy <n> <x> <y> <buttons> [<z> [<pov>]]: drives emulated joystick n of game
+   port 0 as if a host joystick were mapped to it (axes -32767..32767, buttons a
+   bit mask, the hat in hundredths of a degree, -1 centred, the default; z 0
+   unless given), until "joy <n> off". Applied after each host poll
+   (automation_joystick). */
 static int joy_ovr[MAX_JOYSTICKS];
 static int joy_saved_nr[MAX_JOYSTICKS];
 static int joy_x[MAX_JOYSTICKS], joy_y[MAX_JOYSTICKS], joy_btn[MAX_JOYSTICKS];
+static int joy_z[MAX_JOYSTICKS], joy_pov[MAX_JOYSTICKS];
 
 void
 automation_joystick(void)
@@ -126,6 +129,8 @@ automation_joystick(void)
             continue;
         joystick_state[0][js].axis[0] = joy_x[js];
         joystick_state[0][js].axis[1] = joy_y[js];
+        joystick_state[0][js].axis[2] = joy_z[js];
+        joystick_state[0][js].pov[0]  = joy_pov[js];
         for (int b = 0; b < MAX_JOY_BUTTONS; b++)
             joystick_state[0][js].button[b] = (joy_btn[js] >> b) & 1;
     }
@@ -2217,7 +2222,7 @@ handle_request(char *line)
             key_next_ms = emu_ms + KEY_GAP_MS;
             return; /* completed by automation_quantum() */
         }
-    } else if (!strcmp(argv[0], "joy") && ((argc == 5) || ((argc == 3) && !strcmp(argv[2], "off")))) {
+    } else if (!strcmp(argv[0], "joy") && ((argc >= 5 && argc <= 7) || ((argc == 3) && !strcmp(argv[2], "off")))) {
         int js = atoi(argv[1]);
         if ((js < 0) || (js >= MAX_JOYSTICKS))
             respond_error("joystick number out of range");
@@ -2238,6 +2243,8 @@ handle_request(char *line)
             joy_x[js]   = atoi(argv[2]);
             joy_y[js]   = atoi(argv[3]);
             joy_btn[js] = atoi(argv[4]);
+            joy_z[js]   = (argc > 5) ? atoi(argv[5]) : 0;
+            joy_pov[js] = (argc > 6) ? atoi(argv[6]) : -1;
             automation_joystick();
             respond_ok_time();
         }

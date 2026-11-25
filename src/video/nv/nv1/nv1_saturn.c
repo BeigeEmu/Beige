@@ -48,8 +48,10 @@ enum {
     SAT_L     = 0x0008
 };
 
-/* Host button n (of the emulated joystick) to Saturn button. */
-static const uint16_t sat_button_map[] = { SAT_A, SAT_B, SAT_C, SAT_X, SAT_Y, SAT_Z, SAT_L, SAT_R, SAT_START };
+/* Host button n (of the emulated joystick) to Saturn button, in the order of
+   NVIDIA's drivers' Windows buttons (NVSGAPD1.VXD: A B C X Y Z R L Start), so
+   host button n is Windows button n. */
+static const uint16_t sat_button_map[] = { SAT_A, SAT_B, SAT_C, SAT_X, SAT_Y, SAT_Z, SAT_R, SAT_L, SAT_START };
 
 static uint8_t
 sat_axis8(int v)
@@ -99,20 +101,49 @@ sat_sample(nv1_saturn_t *p)
                 btn &= ~SAT_LEFT;
         }
     }
+    /* The Arcade Racer has no L/R, and its wheel gives Left/Right past a
+       fixed band (Ymir: 111 and 143); Up/Down are its gear paddles. */
+    if (p->type == NV1_SAT_RACER) {
+        btn |= SAT_L | SAT_R | SAT_LEFT | SAT_RIGHT;
+        if (p->x <= 111)
+            btn &= ~SAT_LEFT;
+        if (p->x >= 143)
+            btn &= ~SAT_RIGHT;
+    }
     p->buttons = btn;
 }
 
-/* The handshake report, a nibble per TR edge: ID 1, size 5 (or 9), the
-   buttons, then the axes, ending 0, 1 (Ymir's three-wire sequences). */
+/* The handshake report, a nibble per TR edge after TH falls: the type (1,
+   analog), the size in bytes, the two button bytes, then a byte per axis --
+   the Saturn's own IDs, 13h Arcade Racer, 15h Mission Stick, 16h 3D Control
+   Pad. NVRM reads the type on the first edge (C005B0F1h) and then takes the
+   size as the number of byte pairs to read (C0059AE3h), so it must be the
+   real one: Ymir sends 1, 5 for the Racer too (marked unchecked there), which
+   would make NVRM read two more axes. Past the end: 0, 1, as Ymir. */
+static int
+sat_report_len(const nv1_saturn_t *p)
+{
+    switch (p->type) {
+        case NV1_SAT_RACER:
+            return 3;
+        case NV1_SAT_STICK:
+            return 5;
+        default:
+            return 6;
+    }
+}
+
 static uint8_t
 sat_nibble(const nv1_saturn_t *p, int pos)
 {
-    uint16_t b = p->buttons;
+    uint16_t b    = p->buttons;
+    int      size = sat_report_len(p);
+    uint8_t  axis[4];
     switch (pos) {
         case 0:
             return 0x1;
         case 1:
-            return 0x5;
+            return size;
         case 2:
             return (b >> 12) & 0xf;
         case 3:
@@ -124,72 +155,23 @@ sat_nibble(const nv1_saturn_t *p, int pos)
         default:
             break;
     }
-    switch (p->type) {
-        case NV1_SAT_RACER:
-            switch (pos) {
-                case 6:
-                    return p->x >> 4;
-                case 7:
-                    return p->x & 0xf;
-                case 8:
-                    return 0x0;
-                default:
-                    return 0x1;
-            }
-        case NV1_SAT_STICK:
-            switch (pos) {
-                case 6:
-                    return p->x >> 4;
-                case 7:
-                    return p->x & 0xf;
-                case 8:
-                    return p->y >> 4;
-                case 9:
-                    return p->y & 0xf;
-                case 10:
-                    return p->z >> 4;
-                case 11:
-                    return p->z & 0xf;
-                default:
-                    return 0x0;
-            }
-        default: /* 3D Control Pad, analog: X, Y, L, R */
-            switch (pos) {
-                case 6:
-                    return p->x >> 4;
-                case 7:
-                    return p->x & 0xf;
-                case 8:
-                    return p->y >> 4;
-                case 9:
-                    return p->y & 0xf;
-                case 10:
-                case 11:
-                case 12:
-                case 13:
-                    return 0x0; /* L and R triggers released */
-                case 14:
-                    return 0x0;
-                default:
-                    return 0x1;
-            }
-    }
+    /* Axes in report order: Racer the wheel; Mission Stick X, Y, throttle;
+       3D Control Pad X, Y, then the R and L triggers (released, 0). */
+    axis[0] = p->x;
+    axis[1] = p->y;
+    axis[2] = (p->type == NV1_SAT_STICK) ? p->z : 0;
+    axis[3] = 0;
+    int n   = (pos - 6) >> 1;
+    if (n < size - 2)
+        return (pos & 1) ? (axis[n] & 0xf) : (axis[n] >> 4);
+    return (pos - 2 * size - 2) & 1;
 }
 
-static int
-sat_report_len(const nv1_saturn_t *p)
-{
-    switch (p->type) {
-        case NV1_SAT_RACER:
-            return 10;
-        case NV1_SAT_STICK:
-            return 14;
-        default:
-            return 16;
-    }
-}
-
-/* The pins' response to a write of TH/TR; returns D3-D0 and TL (bit 4). */
+/* The pins' response to a write of TH/TR; returns D3-D0 and TL (bit 4).
+   NVRM tells the devices apart by the Saturn ID (C005AF04h): D3|D2 and
+   D1|D0 read with TH high, then with TH low and TR high -- 1011b (Bh) a
+   Control Pad, 0101b (5) a handshake device, which so answers 0001b with TH
+   high and again when TH falls, before any TR edge. */
 static uint8_t
 sat_respond(nv1_saturn_t *p, uint8_t out)
 {
@@ -211,16 +193,20 @@ sat_respond(nv1_saturn_t *p, uint8_t out)
             }
         default:
             if (th) {
+                p->pos = -1;
+                p->tl  = 1;
+                p->in  = 0x1;
+            } else if (p->pos < 0) {
+                /* TH just fell: the report is latched, nothing sent yet. */
+                sat_sample(p);
                 p->pos = 0;
-                p->tl  = 0;
-                return 0x1f;
-            }
-            if (p->pos == 0 || tr != p->tl) {
-                if (p->pos == 0)
-                    sat_sample(p);
-                p->tl     = tr;
-                p->in     = sat_nibble(p, p->pos);
-                p->pos    = (p->pos + 1) % sat_report_len(p);
+                p->tl  = tr;
+                p->in  = 0x1;
+            } else if (tr != p->tl) {
+                p->tl = tr;
+                p->in = sat_nibble(p, p->pos);
+                if (p->pos < 64)
+                    p->pos++;
             }
             return (p->tl << 4) | p->in;
     }
@@ -255,7 +241,9 @@ nv1_saturn_init(nv1_t *nv1)
         p->type         = device_get_config_int(type_cfg[i]);
         p->joy          = device_get_config_int(joy_cfg[i]);
         p->out          = 0x60;
-        p->pos = p->tl = p->in = 0;
+        p->pos = -1;
+        p->tl = 1;
+        p->in = 0x1;
         p->buttons         = 0xffff;
         p->x = p->y = 0x80;
         p->resp     = sat_respond(p, p->out);
