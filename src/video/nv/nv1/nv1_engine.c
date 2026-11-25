@@ -1170,14 +1170,16 @@ tex_point(nv1_t *nv1, int quad, double u, double v, double *x, double *y)
         *y = (1 - u) * (1 - v) * py[0] + u * (1 - v) * py[1] + (1 - u) * v * py[2] + u * v * py[3];
         return;
     }
-    /* Control points row by row along S: index = s * 3 + t (guess). */
+    /* Control points with S fastest, index = t * 3 + s, as TEXLIN's corners
+       (v1 = v0 moved along S): NASCAR Racing's TEXQUAD track surfaces only
+       join up in this order. The biquadratic patch form is still inferred. */
     double bu[3] = { (1 - u) * (1 - u), 2 * u * (1 - u), u * u };
     double bv[3] = { (1 - v) * (1 - v), 2 * v * (1 - v), v * v };
     *x = *y = 0;
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++) {
-            *x += bu[i] * bv[j] * px[i * 3 + j];
-            *y += bu[i] * bv[j] * py[i * 3 + j];
+            *x += bu[i] * bv[j] * px[j * 3 + i];
+            *y += bu[i] * bv[j] * py[j * 3 + i];
         }
 }
 
@@ -1196,7 +1198,7 @@ tex_beta(nv1_t *nv1, int quad, double u, double v)
         double bv[3] = { (1 - v) * (1 - v), 2 * v * (1 - v), v * v };
         for (int i = 0; i < 3; i++)
             for (int j = 0; j < 3; j++)
-                r += bu[i] * bv[j] * b[i * 3 + j];
+                r += bu[i] * bv[j] * b[j * 3 + i];
     }
     int f = (int) (r * 256.0);
     if (f > 0xff)
