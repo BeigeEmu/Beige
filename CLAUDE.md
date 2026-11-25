@@ -2440,7 +2440,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   rate, converted to 48 kHz. Inferred: the envelope's shape (attack linear, decay/sustain/release exponential), the gain
   scale of notes (DOS-box drums clip), mu-law/A-law for formats 1/2, triangle LFOs, the vibrato depth's unit (+/-
   depth/2 in 1/10000h of the step: the bank's flute gives ~6 cents, the modulation wheel ~4%), the cost model and what
-  400h counts. `BEIGE_NV1_AUDIO_WAV=<file>` writes the engine's output; debug_cmd `dev audio` dumps the lists, `dev
+  400h counts. Seen in use: Doom 1.2's General MIDI title song through the DOS SB TSR reaches 33-36 voices; the engine
+  falls behind (bit 8, latched, not enabled in DOS), loses 11 frames, and the TSR's bit 12 handler halves its polyphony
+  -- the TSR allows more than 32 voices and relies on that. `dev audio` prints budget counters since the last dump
+  (frames over, lost; peaks of streams, notes sounding/waiting/listed, cost).
+  `BEIGE_NV1_AUDIO_WAV=<file>` writes the engine's output; debug_cmd `dev audio` dumps the lists, `dev
   audio log N` logs buffers and notes, `dev audio wav <file>` starts a new capture.
   Real-mode DOS sound (`nv1_prm_isa.c`, 2026-11-25): the chip has no Sound Blaster or MPU-401; PRM decodes their ports
   and logs the accesses for software. Diamond's DOS support RM.EXE (Edge 3D CDs, "allows general MIDI MPU-401 to work";
