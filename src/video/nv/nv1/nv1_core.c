@@ -108,6 +108,57 @@ nv1_native(const nv1_t *nv1)
     return 1;
 }
 
+/* The DAC's 32x32 hardware cursor (nv1ref.h, XFree86 nv1cursor.c): CTRL_A
+   (20h) bits 1:0 pick the type, X/Y at 22h-25h are the top-left corner as
+   signed 16-bit, colours 1-3 at 50h/54h/58h. Plane 0 at 100h, plane 1 at
+   180h, 4 bytes a row; the pixel value is plane1 << 1 | plane0. XFree86
+   loads plane 1 with the AND/mask and plane 0 with the source. The bit
+   order (bit 7 leftmost) is inferred from the Windows driver's arrow. */
+static void
+nv1_cursor_draw(const nv1_t *nv1, uint32_t *pixel, int line, int width)
+{
+    const uint8_t *d    = nv1->dac_ext;
+    int            type = d[DAC_CURSOR_CTRL_A] & 3;
+    if (!type)
+        return;
+    int cx = (int16_t) (d[DAC_CURSOR_X_LO] | (d[DAC_CURSOR_X_HI] << 8));
+    int cy = (int16_t) (d[DAC_CURSOR_Y_LO] | (d[DAC_CURSOR_Y_HI] << 8));
+    int row = line - cy;
+    if (row < 0 || row >= 32)
+        return;
+
+    uint32_t clr[4];
+    for (int i = 1; i < 4; i++) {
+        const uint8_t *c = &d[DAC_CURSOR_COLOUR + (i - 1) * 4];
+        clr[i]           = (c[0] << 16) | (c[1] << 8) | c[2];
+    }
+
+    for (int x = 0; x < 32; x++) {
+        int px = cx + x;
+        if (px < 0 || px >= width)
+            continue;
+        int     byte = row * 4 + (x >> 3);
+        int     bit  = 7 - (x & 7);
+        uint8_t v    = ((d[DAC_CURSOR_PLANE_0 + byte] >> bit) & 1) | (((d[DAC_CURSOR_PLANE_1 + byte] >> bit) & 1) << 1);
+        switch (type) {
+            case 1: /* three colour */
+                if (v)
+                    pixel[px] = clr[v];
+                break;
+            case 2: /* Windows: 0, 1 colours, 2 transparent, 3 inverted */
+                if (v == 3)
+                    pixel[px] ^= 0xffffff;
+                else if (v != 2)
+                    pixel[px] = clr[v + 1];
+                break;
+            default: /* X Windows: 2, 3 colours */
+                if (v & 2)
+                    pixel[px] = clr[v];
+                break;
+        }
+    }
+}
+
 static void
 nv1_render(svga_t *svga)
 {
@@ -151,6 +202,8 @@ nv1_render(svga_t *svga)
                 }
         }
     }
+
+    nv1_cursor_draw(nv1, pixel, svga->displine, svga->hdisp);
 }
 
 static void

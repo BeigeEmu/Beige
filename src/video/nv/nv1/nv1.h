@@ -76,6 +76,14 @@ enum {
 #define DAC_VPLL_N       0x19
 #define DAC_VPLL_O       0x1a
 #define DAC_VPLL_P       0x1b
+#define DAC_CURSOR_CTRL_A 0x20
+#define DAC_CURSOR_X_LO  0x22
+#define DAC_CURSOR_X_HI  0x23
+#define DAC_CURSOR_Y_LO  0x24
+#define DAC_CURSOR_Y_HI  0x25
+#define DAC_CURSOR_COLOUR 0x50
+#define DAC_CURSOR_PLANE_0 0x100
+#define DAC_CURSOR_PLANE_1 0x180
 #define DAC_EXT_SIZE     0x600
 
 typedef struct nv1_t {
