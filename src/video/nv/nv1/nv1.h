@@ -85,6 +85,29 @@ enum {
 #define DAC_CURSOR_PLANE_0 0x100
 #define DAC_CURSOR_PLANE_1 0x180
 #define DAC_EXT_SIZE     0x600
+#define DAC_SATURN_A     0x300 /* data; 301h mode */
+#define DAC_SATURN_B     0x302 /* data; 303h mode */
+
+/* Sega Saturn controller ports (nv1_saturn.c) */
+enum {
+    NV1_SAT_NONE = 0,
+    NV1_SAT_PAD,
+    NV1_SAT_ANALOG,
+    NV1_SAT_STICK,
+    NV1_SAT_RACER
+};
+
+typedef struct nv1_saturn_t {
+    int      type;
+    int      joy;     /* joystick_state[0][joy] */
+    uint8_t  out;     /* TH (40h), TR (20h) as last written */
+    uint8_t  resp;    /* TL (10h), D3-D0 */
+    int      pos;     /* handshake nibble */
+    int      tl;
+    uint8_t  in;
+    uint16_t buttons; /* active low */
+    uint8_t  x, y, z;
+} nv1_saturn_t;
 
 typedef struct nv1_t {
     svga_t svga;
@@ -174,6 +197,8 @@ typedef struct nv1_t {
         uint32_t itm_size;
         uint32_t itm_pitch;
     } eng;
+
+    nv1_saturn_t saturn[2];
 } nv1_t;
 
 /* nv1_engine.c */
@@ -186,6 +211,11 @@ extern int      nv1_pgraph_read(nv1_t *nv1, uint32_t addr, uint32_t *val);
 extern int      nv1_pgraph_write(nv1_t *nv1, uint32_t addr, uint32_t val);
 extern void     nv1_pgraph_direct(nv1_t *nv1, uint32_t addr, uint32_t val);
 extern void     nv1_engine_dump(nv1_t *nv1);
+
+/* nv1_saturn.c */
+extern void    nv1_saturn_init(nv1_t *nv1);
+extern uint8_t nv1_saturn_read(nv1_t *nv1, int port);
+extern void    nv1_saturn_write(nv1_t *nv1, int port, uint8_t val);
 
 /* nv1_core.c */
 extern void     nv1_raise(nv1_t *nv1, uint32_t intr_reg, uint32_t bits);

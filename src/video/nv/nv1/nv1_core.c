@@ -367,6 +367,8 @@ nv1_dac_read(nv1_t *nv1, uint32_t reg)
             ret = (idx < DAC_EXT_SIZE) ? nv1->dac_ext[idx] : 0x00;
             if (idx >= 0x3e && idx < 0x50)
                 ret = nv1_dgp_read(idx);
+            if (idx == DAC_SATURN_A || idx == DAC_SATURN_B)
+                ret = nv1_saturn_read(nv1, idx == DAC_SATURN_B);
             /* The cursor planes read back at 500h/580h. */
             if (idx >= 0x500 && idx < 0x600)
                 ret = nv1->dac_ext[idx - 0x400];
@@ -412,6 +414,8 @@ nv1_dac_write(nv1_t *nv1, uint32_t reg, uint8_t val)
             idx = nv1->dac_index_lo | (nv1->dac_index_hi << 8);
             if (idx < DAC_EXT_SIZE && idx > DAC_REVISION)
                 nv1->dac_ext[idx] = val;
+            if (idx == DAC_SATURN_A || idx == DAC_SATURN_B)
+                nv1_saturn_write(nv1, idx == DAC_SATURN_B, val);
             if (++nv1->dac_index_lo == 0)
                 nv1->dac_index_hi++;
             if (idx == DAC_RGB_PAL_CTRL)
@@ -1474,6 +1478,7 @@ nv1_init(const device_t *info)
     nv1->chip      = (int) info->local;
     nv1->vendor    = (nv1->chip == NV1_CHIP_NV1) ? 0x10de : 0x104a;
     nv1->vram_size = (uint32_t) device_get_config_int("memory") << 20;
+    nv1_saturn_init(nv1);
     nv1->pci_log   = getenv("BEIGE_NV1_PCI_LOG") != NULL;
     fn             = (nv1->chip == NV1_CHIP_NV1) ? NV1_ROM_3000 : NV1_ROM_2000;
 
@@ -1558,6 +1563,76 @@ static const device_config_t nv1_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "saturn_a",
+        .description    = "Saturn port A",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = NV1_SAT_PAD,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "None",              .value = NV1_SAT_NONE   },
+            { .description = "Control Pad",       .value = NV1_SAT_PAD    },
+            { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
+            { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
+            { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = ""                                           }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "saturn_a_joy",
+        .description    = "Saturn port A joystick",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Joystick 1", .value = 0 },
+            { .description = "Joystick 2", .value = 1 },
+            { .description = "Joystick 3", .value = 2 },
+            { .description = "Joystick 4", .value = 3 },
+            { .description = ""                       }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "saturn_b",
+        .description    = "Saturn port B",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = NV1_SAT_NONE,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "None",              .value = NV1_SAT_NONE   },
+            { .description = "Control Pad",       .value = NV1_SAT_PAD    },
+            { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
+            { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
+            { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = ""                                           }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "saturn_b_joy",
+        .description    = "Saturn port B joystick",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Joystick 1", .value = 0 },
+            { .description = "Joystick 2", .value = 1 },
+            { .description = "Joystick 3", .value = 2 },
+            { .description = "Joystick 4", .value = 3 },
+            { .description = ""                       }
+        },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -1574,6 +1649,76 @@ static const device_config_t stg2000_config[] = {
             { .description = "1 MB", .value = 1 },
             { .description = "2 MB", .value = 2 },
             { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "saturn_a",
+        .description    = "Saturn port A",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = NV1_SAT_PAD,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "None",              .value = NV1_SAT_NONE   },
+            { .description = "Control Pad",       .value = NV1_SAT_PAD    },
+            { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
+            { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
+            { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = ""                                           }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "saturn_a_joy",
+        .description    = "Saturn port A joystick",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Joystick 1", .value = 0 },
+            { .description = "Joystick 2", .value = 1 },
+            { .description = "Joystick 3", .value = 2 },
+            { .description = "Joystick 4", .value = 3 },
+            { .description = ""                       }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "saturn_b",
+        .description    = "Saturn port B",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = NV1_SAT_NONE,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "None",              .value = NV1_SAT_NONE   },
+            { .description = "Control Pad",       .value = NV1_SAT_PAD    },
+            { .description = "3D Control Pad",    .value = NV1_SAT_ANALOG },
+            { .description = "Mission Stick",     .value = NV1_SAT_STICK  },
+            { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
+            { .description = ""                                           }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "saturn_b_joy",
+        .description    = "Saturn port B joystick",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Joystick 1", .value = 0 },
+            { .description = "Joystick 2", .value = 1 },
+            { .description = "Joystick 3", .value = 2 },
+            { .description = "Joystick 4", .value = 3 },
+            { .description = ""                       }
         },
         .bios           = { { 0 } }
     },
