@@ -97,6 +97,7 @@ extern void     ncr5380_write(uint16_t port, uint8_t val, ncr_t *ncr);
 extern uint8_t  ncr5380_read(uint16_t port, ncr_t *ncr);
 
 #ifdef EMU_DEVICE_H
+extern const device_t scsi_asc88_device;
 extern const device_t scsi_lcs6821n_device;
 extern const device_t scsi_pas_device;
 extern const device_t scsi_rt1000b_device;

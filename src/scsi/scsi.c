@@ -63,6 +63,7 @@ static SCSI_CARD scsi_cards[] = {
     { &device_none,              },
     { &device_internal,          },
     /* ISA */
+    { &scsi_asc88_device,        },
     { &scsi_lcs6821n_device,     },
     { &scsi_rt1000b_device,      },
     { &scsi_t128_device,         },

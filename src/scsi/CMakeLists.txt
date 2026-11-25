@@ -27,6 +27,7 @@ add_library(scsi OBJECT
     scsi_aic6360.c
     scsi_aic7xxx.c
     scsi_buslogic.c
+    scsi_asc88.c
     scsi_ncr5380.c
     scsi_ncr53c400.c
     scsi_t128.c
