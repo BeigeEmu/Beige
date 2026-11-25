@@ -221,6 +221,7 @@ add_library(vid OBJECT
     nv/nv1/nv1_engine.c
     nv/nv1/nv1_saturn.c
     nv/nv1/nv1_audio.c
+    nv/nv1/nv1_prm_isa.c
     nv/nv_rivatimer.c
 
     # NVidia RIVA 128 - Subsystems

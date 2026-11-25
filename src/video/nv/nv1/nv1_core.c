@@ -627,6 +627,19 @@ nv1_vsync(svga_t *svga)
     nv1_raise(svga->priv, NV1_PGRAPH + 0x100, 0x100);
 }
 
+static uint8_t nv1_pci_read(int func, int addr, int len, void *priv);
+static void    nv1_pci_write(int func, int addr, int len, uint8_t value, void *priv);
+
+/* PBUS (1000h) +800h/+900h: the PCI configuration of functions 0 and 1
+   (Beige: inferred from NV3's PBUS mirror at 1800h; Diamond's DOS support
+   RM.EXE reads both functions' interrupt lines at 183Ch/193Ch and clears
+   SERR# enable in 1904h). */
+static int
+nv1_pbus_pci(uint32_t addr)
+{
+    return addr >= 0x1800 && addr < 0x1a00;
+}
+
 static uint32_t
 nv1_reg_read_raw(nv1_t *nv1, uint32_t addr)
 {
@@ -638,6 +651,12 @@ nv1_reg_read_raw(nv1_t *nv1, uint32_t addr)
         return off;
     if (addr >= NV1_USER && addr < NV1_FB)
         return nv1_user_read(nv1, addr);
+    if (nv1_pbus_pci(addr)) {
+        uint32_t v = 0;
+        for (int i = 0; i < 4; i++)
+            v |= (uint32_t) nv1_pci_read((addr >> 8) & 1, (addr & 0xfc) + i, 1, nv1) << (i * 8);
+        return v;
+    }
     if (addr < 0x4000) {
         switch (addr) {
             case 0x000:
@@ -744,6 +763,11 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
     }
     if (addr >= NV1_USER && addr < NV1_FB) {
         nv1_user_write(nv1, addr, val);
+        return;
+    }
+    if (nv1_pbus_pci(addr)) {
+        for (int i = 0; i < 4; i++)
+            nv1_pci_write((addr >> 8) & 1, (addr & 0xfc) + i, 1, val >> (i * 8), nv1);
         return;
     }
     if (addr < 0x4000) {
@@ -998,11 +1022,11 @@ nv1_mmio_writel(uint32_t addr, uint32_t val, void *priv)
     nv1_space_writel(nv1, addr - nv1->bar0, val);
 }
 
-/* The real-mode window at B0000h-B3FFFh. It is live only between the
+/* The real-mode window at B0000h-B7FFFh. It is live only between the
    BIOS's "GoNV" and "NoNV" dword writes to B1E04h (inferred from the BIOS:
    its INT 1Ch handler at C000:1448 writes FFFFFFFFh to B1E40h and reads it
    back; 01FFE000h, the window register's bits, means the window is already
-   live and it does not write "GoNV" again). Outside, B0000h-B3FFFh is the VGA
+   live and it does not write "GoNV" again). Outside, B0000h-B7FFFh is the VGA
    memory, or nothing, and a "GoNV" write there is snooped. */
 #define NV1_RM_GO 0x564e6f47 /* "GoNV" */
 #define NV1_RM_NO 0x564e6f4e /* "NoNV" */
@@ -1015,13 +1039,17 @@ nv1_vga_maps(const nv1_t *nv1, uint32_t addr)
     return m->enable && addr >= m->base && addr < m->base + m->size;
 }
 
+/* B0000h-B1FFFh is PRM; B2000h, B4000h and B6000h are 8 KB pages of NV
+   space chosen by PRM 1E40h, 1E50h and 1E60h (Beige: the last two from
+   Diamond's DOS support, RM.EXE, which reads the access log and PRM through
+   them). */
 static uint32_t
 nv1_rm_addr(nv1_t *nv1, uint32_t addr)
 {
-    addr &= 0x3fff;
+    addr &= 0x7fff;
     if (addr < 0x2000)
         return NV1_PRM + addr;
-    return (nv1->r_prm[PRM_RM_WINDOW >> 2] & NV1_RM_WINDOW_MASK) + (addr & 0x1fff);
+    return (nv1->r_prm[(PRM_RM_WINDOW + ((addr >> 13) - 1) * 0x10) >> 2] & NV1_RM_WINDOW_MASK) + (addr & 0x1fff);
 }
 
 static uint8_t
@@ -1045,8 +1073,8 @@ nv1_rm_readl(uint32_t addr, void *priv)
     nv1_t   *nv1 = priv;
     uint32_t a   = nv1_rm_addr(nv1, addr);
     if (nv1->rm_live && !(a & 3)) {
-        if (a == NV1_PRM + PRM_RM_WINDOW)
-            return nv1->r_prm[PRM_RM_WINDOW >> 2] & NV1_RM_WINDOW_MASK;
+        if (a == NV1_PRM + PRM_RM_WINDOW || a == NV1_PRM + PRM_RM_WINDOW + 0x10 || a == NV1_PRM + PRM_RM_WINDOW + 0x20)
+            return nv1->r_prm[(a - NV1_PRM) >> 2] & NV1_RM_WINDOW_MASK;
         return nv1_space_readl(nv1, a);
     }
     return nv1_rm_readw(addr, priv) | ((uint32_t) nv1_rm_readw(addr + 2, priv) << 16);
@@ -1076,7 +1104,7 @@ nv1_rm_writel(uint32_t addr, uint32_t val, void *priv)
 {
     nv1_t   *nv1 = priv;
     uint32_t a   = nv1_rm_addr(nv1, addr);
-    if ((addr & 0x3fff) == PRM_RM_FLAG) {
+    if ((addr & 0x7fff) == PRM_RM_FLAG) {
         if (val == NV1_RM_GO)
             nv1->rm_live = 1;
         else if (val == NV1_RM_NO) {
@@ -1120,7 +1148,7 @@ nv1_rombar_readl(uint32_t addr, void *priv)
 static void
 nv1_update_rmwin(nv1_t *nv1)
 {
-    mem_mapping_set_addr(&nv1->rmwin, 0xb0000, 0x4000);
+    mem_mapping_set_addr(&nv1->rmwin, 0xb0000, 0x8000);
 }
 
 static void
@@ -1468,6 +1496,8 @@ nv1_debug_hook(const char *args)
         pclog("debug_cmd: NV1 view %d\n", nv1_debug->view);
     } else if (!strncmp(args, "audio", 5)) {
         nv1_audio_debug(nv1_debug, args + 5);
+    } else if (!strncmp(args, "isa", 3)) {
+        nv1_prm_isa_debug(nv1_debug, args + 3);
     } else if (sscanf(args, "rlog %d", &n) == 1) {
         nv1_debug->rlog_left = n;
         pclog("debug_cmd: NV1 rlog %d\n", n);
@@ -1518,6 +1548,7 @@ nv1_init(const device_t *info)
 
     nv1_reset(nv1);
     nv1_audio_init(nv1);
+    nv1_prm_isa_init(nv1);
 
     nv1_debug = nv1;
     debug_cmd_set_device_hook(nv1_debug_hook);
@@ -1738,7 +1769,7 @@ static const device_config_t stg2000_config[] = {
 const device_t nv1_device_pci = {
     .name          = "NVIDIA NV1 (Diamond Edge 3D 3400)",
     .internal_name = "nv1",
-    .flags         = DEVICE_PCI,
+    .flags         = DEVICE_PCI | DEVICE_AUDIO_IN, /* Beige: PAUDIO records the host input */
     .local         = NV1_CHIP_NV1,
     .init          = nv1_init,
     .close         = nv1_close,
@@ -1752,7 +1783,7 @@ const device_t nv1_device_pci = {
 const device_t stg2000_device_pci = {
     .name          = "SGS-Thomson STG2000 (Diamond Edge 3D 2200)",
     .internal_name = "stg2000",
-    .flags         = DEVICE_PCI,
+    .flags         = DEVICE_PCI | DEVICE_AUDIO_IN, /* Beige: PAUDIO records the host input */
     .local         = NV1_CHIP_STG2000,
     .init          = nv1_init,
     .close         = nv1_close,
