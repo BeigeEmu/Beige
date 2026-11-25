@@ -438,7 +438,7 @@ nv4_hwcursor_draw(svga_t *svga, int displine)
 
     int size = nv4_cursor_size(nv4);
 
-    /* NV10: 32-bit A8R8G8B8 pixels, blended by their alpha with
+    /* NV10 in 32-bit mode (nv4_cursor_bpp()): A8R8G8B8 pixels, blended by their alpha with
        CURSOR_CONFIG bit 28 (BLEND_ALPHA), else a ROP cursor: an opaque
        pixel replaces the screen, a transparent one XORs it */
     if (nv4_cursor_bpp(nv4) == 4) {

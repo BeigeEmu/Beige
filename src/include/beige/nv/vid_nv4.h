@@ -859,10 +859,18 @@ nv4_cursor_size(const nv4_t *nv4)
 static inline int
 nv4_cursor_bpp(const nv4_t *nv4)
 {
-    /* NVIDIA's 21.83 driver writes 32-bit A8R8G8B8 images with CUR_BPP
-       (bit 12) clear: the NV10 reads 32-bit pixels whenever the cursor
-       is set up through PCRTC (the header's CUR_BPP is a later chip's) */
-    return ((nv4->chip == NV4_CHIP_NV10) && nv4->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2]) ? 4 : 2;
+    /* Beige: set up through PCRTC, the NV10's cursor is 32-bit A8R8G8B8
+       with CURSOR_CONFIG CUR_BPP (bit 12) or PRAMDAC_GENERAL_CONTROL bit 12
+       (ALT_MODE) set, else 16-bit A1R5G5B5. Inferred from NVIDIA's drivers,
+       both writing CURSOR_CONFIG 02000100h at 32 bpp: 21.83 (Win9x) sets
+       ALT_MODE and writes ARGB images; 45.23 (Win2000) clears it and writes
+       A1R5G5B5 ones, and on its 16 bpp desktop, where ALT_MODE picks 565,
+       parks the hardware cursor off-screen and draws its own. */
+    uint32_t cfg = nv4->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2];
+
+    if ((nv4->chip != NV4_CHIP_NV10) || !cfg)
+        return 2;
+    return ((cfg & (1u << 12)) || (nv4->general_control & NV4_PRAMDAC_GC_ALT_MODE)) ? 4 : 2;
 }
 
 static inline uint32_t
