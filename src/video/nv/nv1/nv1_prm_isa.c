@@ -221,6 +221,129 @@ isa_out(uint16_t port, uint8_t val, void *priv)
     isa_log(nv1, port, val, 0);
 }
 
+/* The ISA DMA snoop. The chip cannot read the 8237's state, so it watches
+   the CPU program it: NVIDIA's DOS Sound Blaster TSR takes the game's
+   transfer from PBUS 1480h (15:0 the address, 19:16 the page, bit 25 auto-
+   initialize) and 1484h (15:0 the count, bit 28 "programmed", which the TSR
+   clears by writing the word back with 31:28 clear) when its DSP command
+   starts a transfer. Which channel is watched is not known: channels 1 and 3
+   (the TSR's D1/D3) are, the last one whose count was written wins. The
+   flip-flop follows every access to ports 00h-07h, 0Ch and 0Dh. Inferred. */
+#define PBUS_DMA_ADDR  0x1480
+#define PBUS_DMA_COUNT 0x1484
+
+static int isa_dma_ff;
+static uint16_t isa_dma_addr[4], isa_dma_count[4];
+static uint8_t  isa_dma_page[4], isa_dma_mode[4];
+
+static void
+isa_dma_latch(nv1_t *nv1, int ch)
+{
+    nv1->r_pmc[PBUS_DMA_ADDR >> 2]  = isa_dma_addr[ch] | ((uint32_t) (isa_dma_page[ch] & 0x0f) << 16)
+                                     | ((isa_dma_mode[ch] & 0x10) ? 0x02000000 : 0);
+    nv1->r_pmc[PBUS_DMA_COUNT >> 2] = isa_dma_count[ch] | 0x10000000;
+    if (isa_log_left > 0) {
+        isa_log_left--;
+        pclog("NV1 ISA: DMA %d snooped: %08X %08X\n", ch, nv1->r_pmc[PBUS_DMA_ADDR >> 2], nv1->r_pmc[PBUS_DMA_COUNT >> 2]);
+    }
+}
+
+static void
+isa_dma_out(uint16_t port, uint8_t val, void *priv)
+{
+    nv1_t *nv1 = priv;
+    if (port < 8) {
+        int ch = (port >> 1) & 3;
+        if (port & 1) {
+            isa_dma_count[ch] = isa_dma_ff ? ((isa_dma_count[ch] & 0xff) | (val << 8)) : ((isa_dma_count[ch] & 0xff00) | val);
+            if (isa_dma_ff && (ch == 1 || ch == 3))
+                isa_dma_latch(nv1, ch);
+        } else
+            isa_dma_addr[ch] = isa_dma_ff ? ((isa_dma_addr[ch] & 0xff) | (val << 8)) : ((isa_dma_addr[ch] & 0xff00) | val);
+        isa_dma_ff ^= 1;
+        return;
+    }
+    switch (port) {
+        case 0x0b:
+            isa_dma_mode[val & 3] = val;
+            break;
+        case 0x0c:
+        case 0x0d:
+            isa_dma_ff = 0;
+            break;
+        case 0x87:
+            isa_dma_page[0] = val;
+            break;
+        case 0x83:
+            isa_dma_page[1] = val;
+            break;
+        case 0x81:
+            isa_dma_page[2] = val;
+            break;
+        case 0x82:
+            isa_dma_page[3] = val;
+            break;
+        default:
+            break;
+    }
+}
+
+static uint8_t
+isa_dma_in(uint16_t port, void *priv)
+{
+    (void) priv;
+    if (port < 8)
+        isa_dma_ff ^= 1;
+    return 0xff; /* the 8237's own answer is ANDed with this */
+}
+
+/* PRMIO (BAR0 6D0000h + port) from the NV side: software sets what the
+   ports read. NVIDIA's DOS Sound Blaster TSR (RM.EXE of the Edge 2.21/2.30
+   DOS_SB folder) puts a DSP answer at RM_STATE 31Ah and then writes FFh to
+   PRMIO 22Eh for "data available"; elsewhere it writes RM_STATE 31Eh itself.
+   So a write to a sound port's PRMIO address is taken as setting the byte
+   that port reads (RM_STATE 310h + port - 220h; MPU 330h: MPU_STATE 7:0,
+   unread). Inferred. */
+void
+nv1_prm_isa_prmio_write(nv1_t *nv1, uint16_t port, uint8_t val)
+{
+    switch (isa_class(port)) {
+        case CLS_MPU:
+            if (!(port & 1))
+                PRM(PRM_MPU_STATE) = (PRM(PRM_MPU_STATE) & ~(MPU_READ_BIT | 0xff)) | val;
+            break;
+        case CLS_FM_IDX:
+            fb_wr8(nv1, RM_STATE + 0x318, val);
+            break;
+        case CLS_FM_DAT:
+        case CLS_SB:
+            fb_wr8(nv1, RM_STATE + 0x310 + ((port - 0x220) & 0x1f), val);
+            break;
+        default:
+            break;
+    }
+    if (isa_log_left > 0) {
+        isa_log_left--;
+        pclog("NV1 ISA: PRMIO %03X = %02X\n", port, val);
+    }
+}
+
+uint8_t
+nv1_prm_isa_prmio_read(nv1_t *nv1, uint16_t port)
+{
+    switch (isa_class(port)) {
+        case CLS_MPU:
+            return (port & 1) ? ((PRM(PRM_MPU_STATE) & MPU_READ_BIT) ? 0x80 : 0x00) : (PRM(PRM_MPU_STATE) & 0xff);
+        case CLS_FM_IDX:
+            return fb_rd8(nv1, RM_STATE + 0x318);
+        case CLS_FM_DAT:
+        case CLS_SB:
+            return fb_rd8(nv1, RM_STATE + 0x310 + ((port - 0x220) & 0x1f));
+        default:
+            return 0xff;
+    }
+}
+
 void
 nv1_prm_isa_debug(nv1_t *nv1, const char *args)
 {
@@ -242,4 +365,8 @@ nv1_prm_isa_init(nv1_t *nv1)
     io_sethandler(0x330, 2, isa_in, NULL, NULL, isa_out, NULL, NULL, nv1);
     io_sethandler(0x224, 12, isa_in, NULL, NULL, isa_out, NULL, NULL, nv1);
     io_sethandler(0x388, 2, isa_in, NULL, NULL, isa_out, NULL, NULL, nv1);
+    io_sethandler(0x00, 8, isa_dma_in, NULL, NULL, isa_dma_out, NULL, NULL, nv1);
+    io_sethandler(0x0b, 3, NULL, NULL, NULL, isa_dma_out, NULL, NULL, nv1);
+    io_sethandler(0x81, 3, NULL, NULL, NULL, isa_dma_out, NULL, NULL, nv1);
+    io_sethandler(0x87, 1, NULL, NULL, NULL, isa_dma_out, NULL, NULL, nv1);
 }

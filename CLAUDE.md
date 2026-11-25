@@ -2457,6 +2457,19 @@ v1-audio
 v1aud-dos`, F8 ->
   Command prompt only, RM.EXE + NVMIDISM.BNK from a floppy): MPU probe, scale/chord/drums, vibrato and pitch bend.
   debug_cmd `dev isa` dumps PRM's ISA state, `dev isa log N` logs the next N port accesses.
+  Sound Blaster Pro and OPL2 in DOS (2026-11-25): NVIDIA's unsupported DOS TSR, the RM.EXE "FCS 2.00SB" in the
+  `DOS_SB` folder of Diamond's driver packages 2.21/2.30 and `nv1d3d.zip` (filed in `F:\Claude\Beige\Drivers\Video\
+  NVIDIA\NV1 (Diamond Edge 3D)\DOS`; it needs NV_FM.BNK and NVMIDISM.BNK in `\WINDOWS\CONFIG` and `BLASTER=A220 I5 D1
+  T4 P330`), logs FM/SB writes and SB reads (IGNORE_1 3330022h). It sets what the ports read by writing their PRMIO
+  addresses (BAR0 6D0000h + port) from the NV side (22Eh = FFh: data available; taken as RM_STATE 310h + port - 220h),
+  raises the game's IRQ in software (special mask mode, `pushf; call far` to the vector), fakes terminal count with the
+  8237's software request, and takes the game's DMA from an ISA DMA snoop: PBUS 1480h (address, page 19:16, bit 25
+  auto-init) and 1484h (count, bit 28 "programmed", cleared by writing back 31:28 clear), latched here from the CPU's
+  writes to the 8237 (channels 1 and 3; inferred). The early 102-page datasheet's Appendix C only lists a Sound Blaster
+  Pro register set (mixer, DSP, OPL). Verified (`Work-Rigs\nv1-audio\nv1aud-dos`, floppy `nv1-audio-sb.img`, SB.BAT):
+  DSP reset AAh, version 3.01, an 8-bit DMA block played exactly with IRQ 5 at its end, AdLib timer detection 06h/C6h,
+  an FM note in tune, MPU-401 through the same TSR. The codec's I6/I7 DAC attenuation and mute apply to the engine's
+  output (the TSR sets -6 dB).
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

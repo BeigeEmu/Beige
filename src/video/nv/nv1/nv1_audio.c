@@ -810,6 +810,18 @@ au_frame(nv1_t *nv1, nv1_audio_t *au, uint64_t now)
     if (lost)
         mix_l = mix_r = 0;
 
+    /* The codec's DAC output control (AD1848 data sheet: I6 left, I7 right;
+       5:0 attenuation in 1.5 dB steps, bit 7 mute). Its PIO data path and the
+       playback enable (I9) are not followed: the engine's mix is the output. */
+    for (int c = 0; c < 2; c++) {
+        uint8_t i6 = nv1->codec_regs[6 + c];
+        int    *m  = c ? &mix_r : &mix_l;
+        if (i6 & 0x80)
+            *m = 0;
+        else if (i6 & 0x3f)
+            *m = (int) (*m * pow(10.0, -1.5 * (i6 & 0x3f) / 20.0));
+    }
+
     if (mix_l > 32767)
         mix_l = 32767;
     else if (mix_l < -32768)
@@ -921,6 +933,11 @@ nv1_audio_debug(nv1_t *nv1, const char *args)
     pclog("NV1 audio: rate %d, heads in %04X out %04X note %04X, INTR %08X/%08X EN %08X/%08X, 400h %08X, ring %u\n",
           au->rate, PA(PAUDIO_HEAD_IN), PA(PAUDIO_HEAD_OUT), PA(PAUDIO_HEAD_NOTE), PA(0x100), PA(0x104), PA(0x140),
           PA(0x144), PA(0x400), au->wr - au->rd);
+    pclog("NV1 audio: codec I0-I15 %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n",
+          nv1->codec_regs[0], nv1->codec_regs[1], nv1->codec_regs[2], nv1->codec_regs[3], nv1->codec_regs[4],
+          nv1->codec_regs[5], nv1->codec_regs[6], nv1->codec_regs[7], nv1->codec_regs[8], nv1->codec_regs[9],
+          nv1->codec_regs[10], nv1->codec_regs[11], nv1->codec_regs[12], nv1->codec_regs[13], nv1->codec_regs[14],
+          nv1->codec_regs[15]);
     for (int list = 0; list < 2; list++) {
         uint32_t inst = PA(list ? PAUDIO_HEAD_NOTE : PAUDIO_HEAD_OUT) & 0xffff;
         for (int k = 0; inst && k < 64; k++) {
