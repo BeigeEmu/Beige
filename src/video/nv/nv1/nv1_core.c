@@ -909,7 +909,7 @@ nv1_space_readb(nv1_t *nv1, uint32_t addr)
         return nv1_fb_readb(nv1, addr - NV1_FB);
     if (addr >= NV1_PRMIO && addr < NV1_PRMIO + 0x1000)
         return ((addr & 0xfff) >= 0x3b0 && (addr & 0xfff) < 0x3e0) ? nv1_vga_in(addr & 0xfff, nv1)
-                                                                   : (((addr & 0xfff) == 0x201) ? inb(0x201) : 0xff);
+                                                                   : (((addr & 0xfff) == 0x201) ? inb(0x201) : nv1_prm_isa_prmio_read(nv1, addr & 0xfff));
     if (addr >= NV1_PRMFB && addr < NV1_PRMFB + 0x20000)
         return svga_read(0xa0000 + (addr - NV1_PRMFB), &nv1->svga);
     if (addr >= NV1_PDAC && addr < NV1_PDAC + 0x1000)
@@ -939,6 +939,8 @@ nv1_space_writeb(nv1_t *nv1, uint32_t addr, uint8_t val)
             nv1_vga_out(addr & 0xfff, val, nv1);
         else if ((addr & 0xfff) == 0x201) /* PRM forwards the game port (envytools prm.rst) */
             outb(0x201, val);
+        else
+            nv1_prm_isa_prmio_write(nv1, addr & 0xfff, val);
         return;
     }
     if (addr >= NV1_PRMFB && addr < NV1_PRMFB + 0x20000) {
