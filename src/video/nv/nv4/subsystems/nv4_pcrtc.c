@@ -58,6 +58,42 @@ nv4_pcrtc_reset(nv4_t *nv4)
     memset(nv4->pcrtc_nv10, 0, sizeof(nv4->pcrtc_nv10));
 }
 
+/* A new start address <start> (the old one still in pcrtc_start).
+   With PCRTC_CONFIG bit 0 set it takes effect at the next frame (scan-out
+   reloads memaddr_latch at vertical sync), and the vertical blank waits
+   for what is queued for it. Clear, it takes effect at once: Beige: the
+   lines left of this frame come from the new buffer (tearing between two
+   finished frames), and what the 3D engine still has queued or in flight
+   for that buffer lands first, as at a vertical blank. Before, svga had
+   already loaded the next frame's first line at vertical sync, so a flip
+   later in the blank (where 45.23 flips: line 771 of 768) took effect a
+   frame late, and scan-out read the old buffer while the program, which
+   had flipped, cleared and redrew it: X-Isle showed a 25-line strip of
+   the last frame over the next one's clear and terrain, every other
+   frame for seconds. */
+static void
+nv4_flip(nv4_t *nv4, uint32_t start)
+{
+    svga_t  *svga  = &nv4->svga;
+    uint32_t pitch = svga->rowoffset << 3;
+
+    if (!pitch)
+        pitch = (uint32_t) svga->hdisp * ((svga->bpp + 7) >> 3);
+    if (nv4->pcrtc_config & 1)
+        nv4_3d_flush(nv4);
+    else {
+        nv4_3d_vblank(nv4, start, start + pitch * svga->dispend);
+        /* in the frame, or in the blank after vertical sync already
+           loaded the next frame's first line from the old start (the
+           drivers flip there: line 771 of 768 in X-Isle) */
+        if (svga->dispon || (svga->memaddr == svga->memaddr_backup)) {
+            svga->memaddr        = (svga->memaddr + start - nv4->pcrtc_start) & svga->vram_display_mask;
+            svga->memaddr_backup = (svga->memaddr_backup + start - nv4->pcrtc_start) & svga->vram_display_mask;
+        }
+    }
+    svga->fullchange = svga->monitor->mon_changeframecount;
+}
+
 uint32_t
 nv4_pcrtc_read(nv4_t *nv4, uint32_t addr)
 {
@@ -98,10 +134,8 @@ nv4_pcrtc_write(nv4_t *nv4, uint32_t addr, uint32_t val)
         case NV4_PCRTC_START_ADDR:
             /* a flip: the buffer now shown was drawn frames ago, so the
                frame must be redrawn whole, not just its changed rows */
-            if ((val & 0x01fffffc) != nv4->pcrtc_start) {
-                nv4_3d_flush(nv4);
-                nv4->svga.fullchange = nv4->svga.monitor->mon_changeframecount;
-            }
+            if ((val & 0x01fffffc) != nv4->pcrtc_start)
+                nv4_flip(nv4, val & 0x01fffffc);
             nv4->pcrtc_start     = val & 0x01fffffc;
             nv4->pcrtc_start_vga = 0;
             svga_recalctimings(&nv4->svga);
@@ -160,6 +194,7 @@ nv4_pcrtc_crtc_start_write(nv4_t *nv4, uint8_t idx)
       | ((uint32_t) (crtc[NV4_CR_RPC0] & 0x1f) << 18)
       | ((uint32_t) ((crtc[NV4_CR_HEB] >> 5) & 1) << 23);
     if (s != nv4->pcrtc_start) {
+        /* (latched at vertical sync, as a VGA's start registers are) */
         nv4_3d_flush(nv4);
         nv4->pcrtc_start     = s;
         nv4->svga.fullchange = nv4->svga.monitor->mon_changeframecount;
