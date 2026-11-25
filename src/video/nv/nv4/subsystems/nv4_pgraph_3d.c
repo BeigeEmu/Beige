@@ -689,6 +689,12 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
         t->wrap_u = 3;
     if ((t->wrap_v < 1) || (t->wrap_v > 4))
         t->wrap_v = 3;
+    /* Beige: a cube map's faces clamp at their edges whatever the
+       address mode (inferred: NVIDIA's Crystal Ball sets wrap 1/1 on its
+       cube maps, and wrapping drew each face boundary as a dotted line of
+       the opposite edge's texels; Direct3D 10 later wrote that rule down) */
+    if (t->cube)
+        t->wrap_u = t->wrap_v = 3;
     t->on = t->dma != 0;
     nv10_tex_log(nv4, c, n, t);
     nv4_dma_note(nv4, "texture", t->dma);
