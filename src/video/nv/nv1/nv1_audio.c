@@ -37,9 +37,9 @@
  * 04h, when out of voices), 0Ch the step, 20h link + acknowledges, 24h master
  * gain, 28h control (as 1Ch above; bit 24 "playing", toggled by the engine
  * when the note ends), 2Ch DMA object, 4Ch start, 5Ch end, 54h/58h the loop's
- * start/end, 48h gain, 30h-38h start and stop-looping times (48-bit PTIMER
- * nanoseconds: 30h 15:0 / 31:16 the start's / stop-looping's high 16 bits,
- * 34h / 38h their low words), 3Ch 31:16 + 44h the release time, 60h attack
+ * start/end, 48h gain, 30h-38h start and stop-looping times (PTIMER's
+ * bits 63:16: 30h 15:0 / 31:16 the start's / stop-looping's bits 31:16, 34h /
+ * 38h their bits 63:32), 3Ch 31:16 + 44h the release time, 60h attack
  * (15:0) / decay (31:16) rates, 64h release (15:0) / sustain (31:16) rates,
  * 68h 15:0 sustain level, 31:16 portamento, 6Ch-74h vibrato and tremolo.
  *
@@ -328,22 +328,30 @@ au_in_frame(nv1_t *nv1, uint32_t inst, int *irq)
 /* Notes                                                                    */
 /* ------------------------------------------------------------------------ */
 
+/* A note's times are PTIMER's bits 63:16: a word with bits 63:32 and a
+   half word with 31:16 (NVRM copies a time object's TIME_HIGH and the top
+   of its TIME_LOW; MIDI notes come with start times a quarter second apart
+   by 0EE3h there). All ones is "none": NVRM's default for a note with no
+   time object (it then starts at once, is never released or stopped
+   looping by time). */
+#define AU_NO_TIME 0xffffffffffff0000ull
+
 static uint64_t
-au_time48(uint32_t hi16, uint32_t lo)
+au_time(uint32_t bits31_16, uint32_t bits63_32)
 {
-    return ((uint64_t) (hi16 & 0xffff) << 32) | lo;
+    return ((uint64_t) bits63_32 << 32) | ((uint64_t) (bits31_16 & 0xffff) << 16);
 }
 
-/* Envelope (inferred: see nv1_audio's report): levels in 0..65535 << 8, kept
-   in 04h; state in status bits 3:2 (0 attack, 1 decay, 2 sustain, 3
-   release), bit 4 started, bit 5 released. */
+/* NVRM's auConvertAttackRate/RetreatRate inverted, with its 44.1 kHz
+   tables: a code is 0FFFFh << k (k = 1..15) at time t[k], interpolated
+   between, linear below 8000h; 0 is "never". The tables' unit is taken as
+   100 ns (what makes the General MIDI bank's envelopes musical: a piano's
+   decay of seconds, its release of half a second, a drum's of 0.3 s).
+   At 22.05 kHz NVRM uses the tables a step slower: the engine counts
+   frames, so a code lasts twice as long. Returns seconds, < 0 for never. */
 static double
-au_rate_ns(uint16_t code, int attack, int rate44)
+au_rate_s(uint16_t code, int attack, int rate44)
 {
-    /* NVRM's auConvertAttackRate/RetreatRate inverted: the 44.1 kHz tables
-       (times in what NVRM calls them, taken as nanoseconds). A code is
-       0FFFFh << k (k = 1..15) at time t[k], interpolated between, linear
-       below 8000h; 0 is "never". */
     static const uint32_t att44[16] = { 2029227392u, 1014613184u, 507306112u, 253652576u, 126825800u, 63412416u,
                                         31705726u, 15852379u, 7925705u, 3962369u, 1980700u, 989866u, 494448u,
                                         246739u, 122884u, 60954u };
@@ -351,23 +359,28 @@ au_rate_ns(uint16_t code, int attack, int rate44)
                                         107237088u, 53617724u, 26808044u, 13403204u, 6700784u, 3349573u,
                                         1673968u, 836165u, 417262u, 207810u, 103080u };
     const uint32_t *t = attack ? att44 : ret44;
-    double          ns;
+    double          u;
     if (code == 0)
         return -1.0;
     if (code < 0x8000)
-        ns = (double) code * t[15] / 32768.0;
+        u = (double) code * t[15] / 32768.0;
     else {
         int k = 15;
         while (k > 1 && code >= (uint16_t) (0xffff << (k - 1)))
             k--;
         uint32_t lo = (uint16_t) (0xffff << k), hi = (uint16_t) (0xffff << (k - 1));
-        ns = t[k] + (double) (code - lo) * ((double) t[k - 1] - t[k]) / (double) (hi - lo);
+        u = t[k] + (double) (code - lo) * ((double) t[k - 1] - t[k]) / (double) (hi - lo);
     }
-    /* At 22.05 kHz NVRM uses tables a step slower: the engine counts
-       frames, so a code lasts twice as long. */
-    return rate44 ? ns : ns * 2.0;
+    return u * 1e-7 * (rate44 ? 1.0 : 2.0);
 }
 
+/* A note frame. The envelope (inferred; see the report): attack linear
+   from 0 to full, decay exponential (a retreat time is a 96 dB fall) down
+   to the sustain level (68h), then the sustain rate's fall, and the release
+   rate's once PTIMER passes the release time; the note ends below -96 dB or
+   at the sample's end. Level in 04h (16.8), state in status bits 3:2 (0
+   attack, 1 decay, 2 sustain, 3 release), bit 4 started; position in 08h,
+   its fraction in 10h. */
 static void
 au_note_frame(nv1_t *nv1, nv1_audio_t *au, uint32_t inst, uint64_t now, int *mix_l, int *mix_r, int *irq)
 {
@@ -377,38 +390,41 @@ au_note_frame(nv1_t *nv1, nv1_audio_t *au, uint32_t inst, uint64_t now, int *mix
     if (!(((w0 ^ ctl) >> 24) & 1))
         return; /* ended */
 
-    uint64_t start = au_time48(OW(inst, 0x30), OW(inst, 0x34));
     if (!(w0 & 0x10)) {
-        if (start && now < start)
+        uint64_t start = au_time(OW(inst, 0x30), OW(inst, 0x34));
+        if (start != AU_NO_TIME && (now & ~0xffffull) < start)
             return;
         w0 = (w0 & ~0x3cu) | 0x10;
         OWW(inst, 0x04, 0);
         OWW(inst, 0x08, OW(inst, 0x4c)); /* frame */
         OWW(inst, 0x10, 0);              /* fraction */
-        au_log(au, "NV1 audio: note %04X dma %04X %X-%X loop %X-%X ctl %08X step %08X gain %08X m %08X env %08X %08X %08X rel %04X:%08X stop %04X:%08X vib %08X %08X %08X\n",
+        au_log(au, "NV1 audio: note %04X dma %04X %X-%X loop %X-%X ctl %08X step %08X gain %08X/%08X/%08X env %08X %08X %08X start %04X:%08X rel %04X:%08X stop %04X:%08X vib %08X %08X %08X\n",
                inst, OW(inst, 0x2c) & 0xffff, OW(inst, 0x4c), OW(inst, 0x5c), OW(inst, 0x54), OW(inst, 0x58), ctl,
-               OW(inst, 0x0c), OW(inst, 0x48), OW(inst, 0x24), OW(inst, 0x60), OW(inst, 0x64), OW(inst, 0x68),
-               OW(inst, 0x3c) >> 16, OW(inst, 0x44), OW(inst, 0x30) >> 16, OW(inst, 0x38),
+               OW(inst, 0x0c), OW(inst, 0x48), OW(inst, 0x24), OW(inst, 0x1c), OW(inst, 0x60), OW(inst, 0x64), OW(inst, 0x68),
+               OW(inst, 0x30) & 0xffff, OW(inst, 0x34), OW(inst, 0x3c) >> 16, OW(inst, 0x44), OW(inst, 0x30) >> 16, OW(inst, 0x38),
                OW(inst, 0x6c), OW(inst, 0x70), OW(inst, 0x74));
     }
 
     int      rate44 = au->rate > 30000;
     uint32_t lvl    = OW(inst, 0x04);
     int      st     = (w0 >> 2) & 3;
-    uint64_t rel    = au_time48(OW(inst, 0x3c) >> 16, OW(inst, 0x44));
+    uint64_t rel    = au_time(OW(inst, 0x3c) >> 16, OW(inst, 0x44));
     uint32_t env60 = OW(inst, 0x60), env64 = OW(inst, 0x64);
     uint32_t sus   = (OW(inst, 0x68) & 0xffff) << 8;
     const uint32_t full = 0xffffu << 8;
 
-    if (st != 3 && rel && now >= rel)
+    if (st != 3 && rel != AU_NO_TIME && (now & ~0xffffull) >= rel) {
         st = 3;
+        au_log(au, "NV1 audio: note %04X released, level %06X, pos %X, stop %04X:%08X, now %llX\n", inst, lvl,
+               OW(inst, 0x08), OW(inst, 0x30) >> 16, OW(inst, 0x38), (unsigned long long) now);
+    }
     double fs = (double) au->rate;
     switch (st) {
         case 0: { /* attack: linear to full */
-            double ns = au_rate_ns(env60 & 0xffff, 1, rate44);
-            if (ns < 0)
+            double t = au_rate_s(env60 & 0xffff, 1, rate44);
+            if (t < 0)
                 break;
-            double inc = (ns <= 0) ? full : full / (ns * 1e-9 * fs + 1.0);
+            double inc = full / (t * fs + 1.0);
             lvl        = (lvl + inc >= full) ? full : (uint32_t) (lvl + inc);
             if (lvl >= full)
                 st = 1;
@@ -418,13 +434,9 @@ au_note_frame(nv1_t *nv1, nv1_audio_t *au, uint32_t inst, uint64_t now, int *mix
         case 2:   /* sustain: down at the sustain rate */
         case 3: { /* release */
             uint16_t code = (st == 1) ? (env60 >> 16) : (st == 2) ? (env64 >> 16) : (env64 & 0xffff);
-            double   ns   = au_rate_ns(code, 0, rate44);
-            if (ns >= 0) {
-                /* A retreat time takes the level from full to nothing,
-                   96 dB, exponentially. */
-                double k = pow(10.0, -96.0 / 20.0 / (ns * 1e-9 * fs + 1.0));
-                lvl      = (uint32_t) (lvl * k);
-            }
+            double   t    = au_rate_s(code, 0, rate44);
+            if (t >= 0)
+                lvl = (uint32_t) (lvl * pow(10.0, -96.0 / 20.0 / (t * fs + 1.0)));
             if (st == 1 && lvl <= sus) {
                 lvl = sus;
                 st  = 2;
@@ -452,8 +464,8 @@ au_note_frame(nv1_t *nv1, nv1_audio_t *au, uint32_t inst, uint64_t now, int *mix
         pos += frc >> 16;
         frc &= 0xffff;
         uint32_t ls = OW(inst, 0x54), le = OW(inst, 0x58);
-        uint64_t stop = au_time48(OW(inst, 0x30) >> 16, OW(inst, 0x38));
-        int      looping = le > ls && !(stop && now >= stop);
+        uint64_t stop = au_time(OW(inst, 0x30) >> 16, OW(inst, 0x38));
+        int      looping = le > ls && !(stop != AU_NO_TIME && (now & ~0xffffull) >= stop);
         if (looping && pos >= le)
             pos = ls + (pos - le) % (le - ls);
         else if (pos >= OW(inst, 0x5c))
@@ -461,6 +473,7 @@ au_note_frame(nv1_t *nv1, nv1_audio_t *au, uint32_t inst, uint64_t now, int *mix
     }
 
     if (ended) {
+        au_log(au, "NV1 audio: note %04X ended (%s)\n", inst, lvl < 0x100 ? "silent" : "sample end");
         /* The note is over: give it back (bit 24) and raise the event. */
         w0 ^= 1u << 24;
         lvl = 0;
