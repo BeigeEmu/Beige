@@ -4229,21 +4229,21 @@ run_dma(mystique_t *mystique)
                         break;
 
                     case DMA_MODE_VERTEX:
-                        if (mystique->type == MGA_G200) {
-                            /* Beige: vertices for the WARP setup engine, which is not
-                               emulated: the list is read to its end and dropped, and the
-                               primary channel goes on. */
-                            mystique->dma.secaddress = (mystique->dma.secend & DMA_ADDR_MASK) | (mystique->dma.secaddress & DMA_MODE_MASK);
-                            if ((mystique->dma.primaddress & DMA_ADDR_MASK) == (mystique->dma.primend & DMA_ADDR_MASK)) {
-                                mystique->endprdmasts_pending = 1;
-                                mystique->dma.state           = MGA_DMA_STATE_IDLE;
-                            } else
-                                mystique->dma.state = MGA_DMA_STATE_PRI;
-                            mystique->dma.words_expected = 0;
-                            mystique->dma.pri_state      = 0;
-                            break;
-                        }
-                        fallthrough;
+                        /* Beige: on the G200, vertices for the WARP setup engine, which
+                           is not emulated; on the earlier chips the mode is reserved and
+                           cannot supply a secondary payload (upstream PR 9124). Either
+                           way the list is skipped to its end and the primary channel
+                           goes on. */
+                        mystique->dma.secaddress = (mystique->dma.secend & DMA_ADDR_MASK) | (mystique->dma.secaddress & DMA_MODE_MASK);
+                        if ((mystique->dma.primaddress & DMA_ADDR_MASK) == (mystique->dma.primend & DMA_ADDR_MASK)) {
+                            mystique->endprdmasts_pending = 1;
+                            mystique->dma.state           = MGA_DMA_STATE_IDLE;
+                        } else
+                            mystique->dma.state = MGA_DMA_STATE_PRI;
+                        mystique->dma.words_expected = 0;
+                        mystique->dma.pri_state      = 0;
+                        break;
+
                     default:
                         mystique_unsupported("MGA_DMA_STATE_SEC: mode %i\n", mystique->dma.secaddress & DMA_MODE_MASK);
                         mystique->dma.state = MGA_DMA_STATE_IDLE;
