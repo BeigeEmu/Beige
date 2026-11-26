@@ -5274,8 +5274,10 @@ static const device_config_t mach64ragelt_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
-/* Beige: the on-board 3D Rage Pro Turbo of the Intel BL440ZX, 8 MB of
-   SDRAM (TPS 1.7); its BIOS is in the system BIOS. */
+/* Beige: the on-board 3D Rage Pro Turbo. The Intel BL440ZX has 8 MB of
+   SDRAM (TPS 1.7), so 8 MB stays the default; boards that fitted 4 MB
+   can choose it (upstream PR 9129 made 4 MB the default). Its BIOS is in
+   the system BIOS. */
 static const device_config_t mach64ragepro_onboard_config[] = {
     {
         .name           = "memory",
@@ -5286,6 +5288,7 @@ static const device_config_t mach64ragepro_onboard_config[] = {
         .file_filter    = NULL,
         .spinner        = { 0 },
         .selection      = {
+            { .description = "4 MB", .value = 4 },
             { .description = "8 MB", .value = 8 },
             { .description = ""                 }
         },
