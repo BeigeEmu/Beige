@@ -4115,7 +4115,8 @@ run_dma(mystique_t *mystique)
                         fallthrough;
                     default:
                         mystique_unsupported("MGA_DMA_STATE_PRI: mode %i\n", mystique->dma.primaddress & DMA_MODE_MASK);
-                        mystique->dma.state = MGA_DMA_STATE_IDLE;
+                        mystique->endprdmasts_pending = 1;
+                        mystique->dma.state           = MGA_DMA_STATE_IDLE;
                         break;
                 }
                 break;
@@ -4246,7 +4247,8 @@ run_dma(mystique_t *mystique)
 
                     default:
                         mystique_unsupported("MGA_DMA_STATE_SEC: mode %i\n", mystique->dma.secaddress & DMA_MODE_MASK);
-                        mystique->dma.state = MGA_DMA_STATE_IDLE;
+                        mystique->endprdmasts_pending = 1;
+                        mystique->dma.state           = MGA_DMA_STATE_IDLE;
                         break;
                 }
                 break;
@@ -6464,6 +6466,7 @@ static uint16_t texture_texel_fetch(mystique_t *mystique, int *tex_r, int *tex_g
             break;
         default:
             mystique_unsupported("Unknown texture format %i\n", mystique->dwgreg.texctl & TEXCTL_TEXFORMAT_MASK);
+            *atransp = 1;
             break;
     }
     return src;
@@ -6767,6 +6770,7 @@ blit_texture_trap(mystique_t *mystique)
 
                                 default:
                                     mystique_unsupported("Bad TEXCTL %08x %08x\n", mystique->dwgreg.texctl, mystique->dwgreg.texctl & (TEXCTL_TMODULATE | TEXCTL_STRANS | TEXCTL_ITRANS | TEXCTL_DECALCKEY));
+                                    goto skip_pixel;
                             }
 
                             if (mystique->type >= MGA_G100 && (mystique->maccess_running & MACCESS_FOGEN))
@@ -7339,6 +7343,7 @@ blit_iload(mystique_t *mystique)
                 case DWGCTRL_BLTMOD_BMONOWF:
                 case DWGCTRL_BLTMOD_BU24BGR:
                 case DWGCTRL_BLTMOD_BU24RGB:
+                case DWGCTRL_BLTMOD_BU32BGR:
                 case DWGCTRL_BLTMOD_BU32RGB:
                 case DWGCTRL_BLTMOD_BUYUV:
                     mystique->dwgreg.length_cur      = mystique->dwgreg.length;
@@ -7368,6 +7373,15 @@ blit_idump(mystique_t *mystique)
 {
     switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK) {
         case DWGCTRL_ATYPE_RPL:
+            switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK) {
+                case DWGCTRL_BLTMOD_BU32BGR:
+                case DWGCTRL_BLTMOD_BU32RGB:
+                case DWGCTRL_BLTMOD_BFCOL:
+                    break;
+                default:
+                    mystique_unsupported("IDUMP bltmod %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK);
+                    return;
+            }
             mystique->dwgreg.length_cur        = mystique->dwgreg.length;
             mystique->dwgreg.xdst              = mystique->dwgreg.fxleft;
             mystique->dwgreg.src_addr          = mystique->dwgreg.ar[3];
@@ -7636,6 +7650,14 @@ mystique_start_blit(mystique_t *mystique)
     svga_t *svga = &mystique->svga;
     uint64_t start_time = plat_timer_read();
     uint64_t end_time;
+    int      completed;
+
+    /* A new drawing command supersedes an unfinished host transfer. */
+    if (mystique->busy) {
+        mystique->busy = 0;
+        mystique->blitter_complete_refcount++;
+    }
+    completed = mystique->blitter_complete_refcount;
 
     /*Make sure we don't get any artifacts.*/
     svga->chain2_write = 0;
@@ -7718,6 +7740,9 @@ mystique_start_blit(mystique_t *mystique)
 
     if (!mystique->busy)
         mystique_g200_org_undo(mystique);
+    /* Count commands that were rejected before drawing or starting a host transfer. */
+    if (!mystique->busy && mystique->blitter_complete_refcount == completed)
+        mystique->blitter_complete_refcount++;
 
     end_time = plat_timer_read();
     mystique->blitter_time += end_time - start_time;
