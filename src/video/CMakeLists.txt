@@ -172,6 +172,9 @@ add_library(vid OBJECT
     # IGS
     vid_igs_cyberpro.c
 
+    # Compaq QVision
+    vid_compaq_qvision.c
+
     # Tseng Labs
     vid_et3000.c
     vid_et4000.c
