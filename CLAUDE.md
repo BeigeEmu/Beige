@@ -2272,7 +2272,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   OFFSET0) in 64-byte tiles of 16 bytes x 4 lines, texel modes 0 4-bpp TLUT, 2 8-bpp TLUT, 3 3:3:2, 4 5:6:5, 5
   1:5:5:5, 6 8:8:8:8; second-order texture deltas (D2*, *_ORTHO_ADD) 8.24, first-order 16.16; Gouraud, Z
   (16-bit, compare modes), lighting, alpha (constants in DA_MAIN/DA_ORTHO 24:16). Interrupts: CR11 vertical
-  interrupt (3C2h bit 7) and IDLE_INT / PF events on INTA#. Not done: the TLUT (palettized textures show grey),
+  interrupt (3C2h bit 7) and IDLE_INT / PF events on INTA#. Not done then (see the third stage): the TLUT (palettized textures show grey),
   dither/pattern/stipple, texture filtering, the 5465's own video windows/overlay registers (no guest path seen:
   the driver plays video by resize BitBLTs), auto-BitBLTs, V-Port, NT4/Win3.x drivers, the 5464 under Windows.
   Verified: POST with all seven BIOSes (AX6BC); Win98 SE with Cirrus's 5465 driver 2.00 (`Driver ISOs\Cirrus
@@ -2280,9 +2280,37 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   cursor; DxDiag (DirectX 9.0c) DirectDraw and Direct3D 7 tests all successful (textured, lit, perspective
   cube); DOS VBE modes banked and LFB 640x480-1280x1024 in 8/16/24 bpp (`Test-Programs\laguna-vbe`). With the
   merged master DxDiag reports DirectDraw enabled from the start (the first stage's "Disabled" was most likely
-  DxDiag's own bypass after an earlier hang); its test hung only because display lists did not run. Rig `Work-Rigs\laguna-gd546x\laguna-w98`
+  DxDiag's own bypass after an earlier hang); its test hung only because display lists did not run. Rig `Work-Rigs\laguna\lag-w98` (was `laguna-gd546x\laguna-w98`)
   (screenshots in `stage2-shots`). `BEIGE_LAGUNA_LOG=1..4`, debug_cmd `dev log N` / `dev state`. Reports:
   `F:\Claude\Beige\Reports\Cirrus Laguna GD546x - first stage 2026-11-23.md` and `... - second stage 2026-11-23.md`.
+  Third stage (2026-11-27, branch `laguna-stage3`): TLUT_LOAD 9Ch (index 31:24, RGB 23:0, as CLVMD3D.DLL
+  writes it; B0h bit 3 toggled around loads, meaning unknown) and TX_CTL0 Texel_Lookup_En/offset; Fil_Tex_En
+  (5464: the HRM's quarter-texel merge; 5465: bilinear -- its driver also sets TX_CTL0 bit 23 and TX_CTL2
+  26:24 = TextureJet level, not modelled); 5465 Texel_Mode is 11:8, mode 12 = 4:4:4:4, Alpha_Mode 01 = the
+  texel's alpha (Turok); DITHER (21, PATTERN_RAM 8x8 nibbles, added as eighths of the dropped LSB --
+  inferred), PATTERN (20, COLOR_REG1 for 1 bits -- inferred), STIPPLE (19, line mask on lines), FETCH_COLOR
+  pixel masks, destination and texture colour compares (TX_CTL1 27 mode, 26:24 B/G/R), colour saturate,
+  CONTROL_MASK_3D write protection (HRM 9.2.1's list), Z_Hit/collision with CONTROL1 masks (STATUS0_3D bit 0
+  cleared by a read, Z_COLLIDE_3D), 8-bit Z stride, colour/Z buffers in host memory (HXY_BASE0 + Host
+  YPitch), components expanded by replication, Z written only for drawn pixels, lines stepped by DX_MAIN and
+  DY (DWIDTH2) per the manual. Y_COUNT: both chips' drivers put Area 1's count in 10:0 and Area 2's in 26:16
+  (the HRM says the opposite) and Area 1 is that count + 1 lines (TR2's 256-line tiles: 0FFh); the 5462/5464
+  take WIDTH2 only with INITIAL_WIDTH. The texture cache follows RDRAM writes into the map (`laguna_mark`) and
+  drops host maps at each display list. AR13 writes are logged (the 3-pixel shift: AR13 6-8 is a 3-pixel pan
+  at 16+ bpp; the BIOS leaves 08h in text mode). Verified: 5465 DxDiag D3D7 (filtered, dithered), Tomb Raider
+  II (title, Lara's Home; Z, 1555 alpha-masked textures, dither, bilinear) and Turok (4:4:4:4, texel alpha,
+  fog by COLOR_REG0) from `Work-Rigs
+9
+9-3d-tests.iso`; the 5464 under Windows 98 SE with its own
+  cirruslg.drv 4.10.1637 (DirectDraw + Direct3D, DxDiag cube). Cirrus 1.71 (`Driver ISOs\Cirrus Logic Laguna
+  GD5464-GD5465 Win9x driver 1.71 (Laguna_171).iso`) also lists 00D4, not tried. NT4 (`Driver ISOs\Cirrus
+  Logic Laguna GD546x WinNT4 driver (nt4).iso`, 1.71a) installs but its miniport never touches the card (PCI
+  5465, P6BAP): NT stays on VGA. The 5465 driver's VxD imports no VPICD service: Win9x never uses the card's
+  interrupt (why CR11 stays 83h). DirectDraw reports one overlay (FourCC UYVY/YUY2/CLPL) but OVLTEST's
+  overlay CreateSurface gets DDERR_CURRENTLYNOTAVAIL (CLGDD32 b00bd7ba's window-in-use check). Not done: the
+  overlay/video windows, mipmaps, the TextureJet levels, palettized textures in a guest (no TLUT user found),
+  NT4. Rigs `Work-Rigs\laguna\lag-w98` (5465 AGP), `lag-w98-64` (5464 PCI), `lag-nt4`, `lag-post`; shots in
+  `Work-Rigs\laguna\stage3-shots`. Report: `F:\Claude\Beige\Reports\Cirrus Laguna GD546x - third stage 2026-11-27.md`.
 - **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first to third stages;
   reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
   stage 2026-11-23.md` and `... - third stage 2026-11-23.md`): the Imagine 128 Series 3

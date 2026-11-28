@@ -49,6 +49,12 @@
  *          chroma key; the CR11 vertical interrupt and the prefetch engine's
  *          on INTA#.
  *
+ *          Third stage: the TLUT (TLUT_LOAD, 9Ch), texture filtering, the
+ *          5465's 4:4:4:4 texels and texel alpha, dither/pattern/stipple from
+ *          PATTERN_RAM, colour compares and pixel masks, CONTROL_MASK_3D,
+ *          Z collision, host-memory colour/Z buffers, and Y_COUNT as both
+ *          chips' drivers use it (Area 1: 10:0 + 1 lines).
+ *
  *          Memory model: RDRAM is organised in 2 KB pages that the hardware
  *          maps as tiles (128x16 or 256x8 bytes) with bank interleave; the
  *          translation is transparent to the linear aperture, the 2D engine
