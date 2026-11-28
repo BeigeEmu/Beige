@@ -1709,8 +1709,8 @@ i740_dma_writel(i740_t *dev, uint32_t addr, uint32_t val)
                80 the texture: [levels] [format] [log2 height << 16 | log2
                width] (gfxdd32.dll b00cf9f8-cfa31: wHeight's log2 high,
                wWidth's low; the second stage had them swapped, unseen on
-               square textures: 3DMark 99's 256x128 HUD and font textures
-               came out garbled) [level addresses...]; 81 the colour buffer: [address]
+               square textures: 3DMark 99's 128x256 HUD digits came out
+               garbled) [level addresses...]; 81 the colour buffer: [address]
                [bit 26, pitch / 8 in 25:17, height / 4 - 1 in 16:9, width / 4
                - 1 in 8:0]; 82 the flip; 83 the Z buffer: [address] [pitch /
                8]; 84 the fog colour.
