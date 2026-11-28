@@ -4400,19 +4400,15 @@ laguna_3d_draw(laguna_t *dev, uint32_t inst)
         return;
     }
 
-    /* Y_COUNT_3D: Area 1 is Y_Count1 + 1 lines, Area 2 Y_Count2 lines
-       (HRM 9.1.7). The 5462/5464 keep Y_Count1 in 26:16 and Y_Count2 in
-       10:0 (the HRM, the 3D Programmer's Guide's samples); the 5465
-       driver's triangles have them the other way round. The + 1 on the
-       5465: Tomb Raider II's 256-line background tiles come as Y_COUNT 0FFh
-       and the next row of tiles starts 256 lines down. */
-    if (op == 2) {
-        if (dev->chip != LAGUNA_5465) {
-            n1 = ((yc >> 16) & 0x7ff) + 1;
-            n2 = yc & 0x7ff;
-        } else
-            n1++;
-    }
+    /* Y_COUNT_3D: Area 1 is a count + 1 lines, Area 2 a count of lines
+       (HRM 9.1.7). The HRM puts Area 1's count in 26:16; the drivers of
+       both chips (Windows 98's cirruslg.drv on the 5464, the 5465's
+       CLVMD3D.DLL) put it in 10:0 and Area 2's in 26:16 -- the shapes only
+       close that way. The + 1: Tomb Raider II's 256-line background tiles
+       come as Y_COUNT 0FFh and the next row of tiles starts 256 lines down;
+       cirruslg.drv's triangles reach their opposite vertex after it. */
+    if (op == 2)
+        n1++;
 
     if (op == 1) {
         /* DRAW_LINE (3D Programmer's Guide table 3-51): every step adds
