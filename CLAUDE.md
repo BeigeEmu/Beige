@@ -2462,7 +2462,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the CD copy, not the card). Sixth stage (2026-11-28): with triple buffering the HAL sees CreateSurface (flip
   chain, Z) and ContextCreate, then only DestroySurface at process detach -- no Flip, Lock, Blt, GetFlipStatus,
   GetBltStatus, WaitForVerticalBlank or GetScanLine call comes; 3DMark's "Texture Memory Available 13956 KB" is
-  DirectDraw's free memory with the 800x600x32 desktop allocated (15831 - 1875 KB), not an over-report. Open.
+  DirectDraw's free memory with the 800x600x32 desktop allocated (15831 - 1875 KB), not an over-report. Seventh
+  stage: followed through 3DMark's own DLLs (e2mfc.dll at its 10000000h base, e2_d3d_driver_mfc.dll and grphmfc.dll
+  relocated -- 01570000h / 00540000h in that run; breakpoints on return addresses taken from the stack while the CPU
+  was parked at ContextCreate): the D3D device, viewport and the rest of P_D3D::setFullscreenMode all succeed and
+  return to e2mfc (1003001D); the next call, P_D3D::DRV_setGamma -> G_DisplayDriver::setGamma(1.0) (grphmfc
+  +3360h), builds a ramp and calls IDirectDrawGammaControl::SetGammaRamp on the primary (DDRAW.DLL BAAFCF60), which
+  never returns -- ring-0 and 16-bit work (SH.DRV segments among it) follows and the process is gone, through none
+  of KERNEL32's ExitProcess/termination entry points. The T2R's REV3D.DRV takes the same DDIGAMMARAMP path and
+  works; SH.DRV's gamma escape is where to look next. Open.
+  The DLP's DMA instruction (IW[25:24] = 01, SRC, DST, the DMA_CMD word) was run directly
+  from a list in the frame buffer through automation (`n9dt.py dlpdma`, DOS, T2R4): 512 and 4096 bytes copied from
+  system memory, DL_CNTRL reading idle (bit 31, bit 10) afterwards.
   Windows 2000's inbox drivers (n9i3d/n9i3disp 5.01.103, t2r4mini/t2r4disp 5.01.104) pass DxDiag's DirectDraw tests
   on both chips at 1024x768x16; they have no Direct3D ("Not Available"). The T2R shows "IBM RGB526 SGRAM" there now.
   Display stage and 3D extras (sixth stage, no driver seen using them; checked by direct
