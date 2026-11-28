@@ -298,6 +298,11 @@ typedef struct laguna_t {
 
     uint32_t tlut[256]; /* texture lookup table, loaded through TLUT_LOAD (9Ch) */
     uint8_t  zc_status; /* STATUS0_3D bit 0, cleared by a read */
+
+    /* 5465 video windows (MMIO 8000h-8FFFh: window n at 8000h + n * 100h) */
+    uint32_t mmio_mask; /* 7FFFh, or FFFFh on the 5465 (a 64 KB register BAR) */
+    uint8_t  vwregs[0x1000];
+    uint8_t  vw_pending; /* windows with a register load (80E4h bit 0) waiting for vertical blank */
 } laguna_t;
 
 #define LAGUNA_TEX_CACHE (1 << 20)
@@ -591,6 +596,15 @@ laguna_vblank_start(svga_t *svga)
         dev->mbuf_ctrl &= ~0x01;
         svga_recalctimings(svga);
     }
+    /* video window register loads complete at vertical blank; while a
+       window is on every line is drawn again (its source changes) */
+    for (int w = 0; w < 8; w++) {
+        if (dev->vw_pending & (1 << w))
+            dev->vwregs[(w << 8) + 0xe4] &= ~0x01;
+        if (dev->vwregs[(w << 8) + 0xe4] & 0x02)
+            svga->fullchange = changeframecount;
+    }
+    dev->vw_pending = 0;
 }
 
 static void laguna_pf_crt_event(laguna_t *dev, uint32_t ev);
@@ -1348,7 +1362,7 @@ laguna_cfg_read(laguna_t *dev, int addr)
 
             switch (addr & 3) {
                 case 1:
-                    ret = is_mmio ? ((dev->mmio_base >> 8) & 0x80) : 0x00;
+                    ret = (is_mmio && (dev->chip != LAGUNA_5465)) ? ((dev->mmio_base >> 8) & 0x80) : 0x00;
                     break;
                 case 2:
                     ret = is_mmio ? (dev->mmio_base >> 16) : 0x00;
@@ -1473,7 +1487,8 @@ laguna_cfg_write(laguna_t *dev, int addr, uint8_t val)
             if (is_mmio) {
                 switch (addr & 3) {
                     case 1:
-                        dev->mmio_base = (dev->mmio_base & 0xffff0000) | ((val & 0x80) << 8);
+                        if (dev->chip != LAGUNA_5465)
+                            dev->mmio_base = (dev->mmio_base & 0xffff0000) | ((val & 0x80) << 8);
                         break;
                     case 2:
                         dev->mmio_base = (dev->mmio_base & 0xff00ffff) | (val << 16);
@@ -1601,7 +1616,7 @@ laguna_recalc_mapping(laguna_t *dev)
     }
 
     if (dev->mmio_base)
-        mem_mapping_set_addr(&dev->mmio_mapping, dev->mmio_base, 0x8000);
+        mem_mapping_set_addr(&dev->mmio_mapping, dev->mmio_base, dev->mmio_mask + 1);
     else
         mem_mapping_disable(&dev->mmio_mapping);
 
@@ -4528,9 +4543,177 @@ laguna_3d_draw(laguna_t *dev, uint32_t inst)
 /* MMIO dispatch                                                            */
 /* ------------------------------------------------------------------------ */
 
+/* 5465 video windows (MMIO 8000h, 100h a window), as CLGDD32.DLL programs
+   them: 80E4h is the control (bit 0 a register load the hardware completes,
+   bit 1 the window on: the driver takes a window whose bit 1 is clear and
+   waits for bit 0 to clear before writing the others). */
+static void
+laguna_vw_write(laguna_t *dev, int r, uint32_t val, int size)
+{
+    for (int i = 0; i < size; i++)
+        dev->vwregs[(r + i) & 0xfff] = val >> (i * 8);
+    if (laguna_log_level >= 1)
+        laguna_log("Laguna: VW write %04x <- %08x (%d) @%04x:%08x\n", 0x8000 | r, val, size, CS, cpu_state.pc);
+    if (((r & 0xff) <= 0xe4) && (((r & 0xff) + size) > 0xe4)) {
+        dev->vw_pending |= 1 << ((r >> 8) & 7);
+        dev->svga.fullchange = changeframecount;
+    }
+}
+
+static uint32_t
+laguna_vw_read(laguna_t *dev, int r, int size)
+{
+    uint32_t ret = 0;
+
+    for (int i = 0; i < size; i++)
+        ret |= dev->vwregs[(r + i) & 0xfff] << (i * 8);
+    return ret;
+}
+
+static inline uint32_t
+laguna_vw32(const laguna_t *dev, int w, int r)
+{
+    const uint8_t *p = &dev->vwregs[(w << 8) + r];
+
+    return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t) p[3] << 24);
+}
+
+static inline uint32_t
+laguna_vw16(const laguna_t *dev, int w, int r)
+{
+    return dev->vwregs[(w << 8) + r] | (dev->vwregs[(w << 8) + r + 1] << 8);
+}
+
+static inline uint32_t
+laguna_yuv_px(int y, int u, int v)
+{
+    y = (298 * (y - 16)) >> 8;
+    u -= 128;
+    v -= 128;
+    return (laguna_clamp255(y + ((409 * v) >> 8)) << 16) | (laguna_clamp255(y - ((100 * u + 208 * v) >> 8)) << 8) |
+           laguna_clamp255(y + ((516 * u) >> 8));
+}
+
+/* One source pixel of a video window, as 24-bit RGB. Formats (80E4h
+   11:8, from CLGDD32.DLL's UpdateOverlay): 0 YUV 4:2:2, 3 CLPL (planar
+   4:2:0, U and V at 8028h/802Ch), 8 RGB 5:6:5, 9 RGB 5:5:5 (inferred: the
+   driver's FourCC 3), B RGB 8:8:8:8. */
+static uint32_t
+laguna_vw_pixel(laguna_t *dev, int w, int fmt, uint32_t row, uint32_t pitch, int sy, int sx)
+{
+    uint8_t *vram = dev->svga.vram;
+    uint32_t m    = dev->vram_mask;
+    uint32_t t;
+
+    switch (fmt) {
+        case 0x8:
+            t = vram[(row + sx * 2) & m] | (vram[(row + sx * 2 + 1) & m] << 8);
+            return (laguna_x5(t >> 11) << 16) | (laguna_x6(t >> 5) << 8) | laguna_x5(t);
+        case 0x9:
+            t = vram[(row + sx * 2) & m] | (vram[(row + sx * 2 + 1) & m] << 8);
+            return (laguna_x5(t >> 10) << 16) | (laguna_x5(t >> 5) << 8) | laguna_x5(t);
+        case 0xb:
+            return *(uint32_t *) &vram[(row + sx * 4) & m & ~3] & 0xffffff;
+        case 0x3: {
+            /* CLPL: Y plane, then quarter-size U and V planes (pitch / 2) */
+            uint32_t uo = laguna_vw32(dev, w, 0x28), vo = laguna_vw32(dev, w, 0x2c);
+            uint32_t ci = (sy >> 1) * (pitch >> 1) + (sx >> 1);
+
+            return laguna_yuv_px(vram[(row + sx) & m], vram[(uo + ci) & m], vram[(vo + ci) & m]);
+        }
+        default: {
+            /* YUV 4:2:2 as U Y0 V Y1 in RDRAM: the driver gives YUY2 and
+               UYVY surfaces the same format, and a YUY2 surface is locked
+               through the 16-bit byte-swap aperture (OVLTEST's YUY2 colour
+               bars come out right this way) */
+            uint32_t a = (row + (sx & ~1) * 2) & m;
+
+            return laguna_yuv_px(vram[(a + ((sx & 1) ? 3 : 1)) & m], vram[a], vram[(a + 2) & m]);
+        }
+    }
+}
+
+/* The video windows over the primary display, a line at a time (svga's
+   dac_render_post, with the primary line already drawn). Registers, as
+   CLGDD32.DLL programs window n at 8000h + n * 100h (inferred from its
+   UpdateOverlay and OVLTEST's rectangles): 00h/04h X start/end, 06h source
+   width (pixels), 08h X step (16-bit fraction), 0Ch X phase, 10h/12h Y
+   start/end, 14h Y step, 18h Y phase, 20h source address, 40h source
+   pitch, 44h/48h the destination colour key range, E4h control (bit 1 on,
+   bit 4 destination colour key, 11:8 format). */
+static void
+laguna_vw_render(svga_t *svga, uint32_t memaddr)
+{
+    laguna_t *dev  = (laguna_t *) svga->priv;
+    int       line = svga->displine;
+    uint32_t *p;
+
+    if ((dev->chip != LAGUNA_5465) || ((line + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[line + svga->y_add] == NULL))
+        return;
+    p = &svga->monitor->target_buffer->line[line + svga->y_add][svga->x_add];
+
+    for (int w = 0; w < 1; w++) {
+        uint32_t ctl = laguna_vw32(dev, w, 0xe4);
+        int      x0, x1, y0, y1, sw, fmt, sy;
+        uint32_t xs, ys, pitch, base, row, ylo, yhi;
+        int      bpp = (svga->bpp + 7) >> 3;
+
+        if (!(ctl & 0x02))
+            continue;
+        x0 = laguna_vw16(dev, w, 0x00) & 0xfff;
+        x1 = laguna_vw16(dev, w, 0x04) & 0xfff;
+        y0 = laguna_vw16(dev, w, 0x10) & 0xfff;
+        y1 = laguna_vw16(dev, w, 0x12) & 0xfff;
+        if ((line < y0) || (line > y1))
+            continue;
+        sw    = laguna_vw16(dev, w, 0x06) & 0xfff;
+        xs    = laguna_vw32(dev, w, 0x08) & 0x3ffff;
+        ys    = laguna_vw32(dev, w, 0x14) & 0x3ffff;
+        pitch = laguna_vw16(dev, w, 0x40) & 0x7fff;
+        base  = laguna_vw32(dev, w, 0x20);
+        fmt   = (ctl >> 8) & 0x0f;
+        if (!xs)
+            xs = 0x10000;
+        if (!ys)
+            ys = 0x10000;
+        sy  = (int) ((laguna_vw32(dev, w, 0x18) + (uint64_t) (line - y0) * ys) >> 16);
+        row = base + sy * pitch;
+        ylo = laguna_vw32(dev, w, 0x44);
+        yhi = laguna_vw32(dev, w, 0x48);
+        if (x1 >= svga->hdisp)
+            x1 = svga->hdisp - 1;
+
+        for (int x = x0; x <= x1; x++) {
+            uint32_t fx = laguna_vw32(dev, w, 0x0c) + (uint32_t) (x - x0) * xs;
+            int      sx = (int) (fx >> 16);
+
+            if (sw && (sx >= sw))
+                sx = sw - 1;
+            if (ctl & 0x10) {
+                /* destination colour key: the primary pixel's own bits */
+                uint32_t a  = (memaddr + x * bpp) & svga->vram_display_mask;
+                uint32_t pk = svga->vram[a];
+
+                if (bpp >= 2)
+                    pk |= svga->vram[(a + 1) & svga->vram_display_mask] << 8;
+                if (bpp >= 3)
+                    pk |= svga->vram[(a + 2) & svga->vram_display_mask] << 16;
+                if ((pk < ylo) || (pk > yhi))
+                    continue;
+            }
+            p[x] = laguna_vw_pixel(dev, w, fmt, row, pitch, sy, sx);
+        }
+    }
+}
+
 static void
 laguna_reg_write(laguna_t *dev, int reg, uint32_t val, int size)
 {
+    if (reg & 0x8000) {
+        laguna_vw_write(dev, reg & 0xfff, val, size);
+        return;
+    }
     if (reg & 0x4000) {
         int r = reg & 0xfff;
 
@@ -4674,6 +4857,9 @@ laguna_reg_read_i(laguna_t *dev, int reg, int size)
 {
     uint32_t ret = 0;
 
+    if (reg & 0x8000)
+        return laguna_vw_read(dev, reg & 0xfff, size);
+
     if (reg & 0x4000) {
         int r = reg & 0xfff;
 
@@ -4730,9 +4916,9 @@ static void
 laguna_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     laguna_t *dev = (laguna_t *) priv;
-    uint32_t  off = addr & 0x7fff;
+    uint32_t  off = addr & dev->mmio_mask;
     uint32_t  ap  = (off >> 12) & 3;
-    uint32_t  reg = (off & 0x4000) | (off & 0xfff);
+    uint32_t  reg = (off & 0xc000) | (off & 0xfff);
 
     laguna_swap_ap(ap, &reg, 1);
     laguna_reg_write(dev, reg, val, 1);
@@ -4742,9 +4928,9 @@ static void
 laguna_mmio_writew(uint32_t addr, uint16_t val, void *priv)
 {
     laguna_t *dev = (laguna_t *) priv;
-    uint32_t  off = addr & 0x7fff;
+    uint32_t  off = addr & dev->mmio_mask;
     uint32_t  ap  = (off >> 12) & 3;
-    uint32_t  reg = (off & 0x4000) | (off & 0xfff);
+    uint32_t  reg = (off & 0xc000) | (off & 0xfff);
 
     laguna_swap_ap(ap, &reg, 2);
     laguna_reg_write(dev, reg, laguna_swap16(ap, val), 2);
@@ -4754,9 +4940,9 @@ static void
 laguna_mmio_writel(uint32_t addr, uint32_t val, void *priv)
 {
     laguna_t *dev = (laguna_t *) priv;
-    uint32_t  off = addr & 0x7fff;
+    uint32_t  off = addr & dev->mmio_mask;
     uint32_t  ap  = (off >> 12) & 3;
-    uint32_t  reg = (off & 0x4000) | (off & 0xfff);
+    uint32_t  reg = (off & 0xc000) | (off & 0xfff);
 
     laguna_reg_write(dev, reg, laguna_swap32(ap, val), 4);
 }
@@ -4765,9 +4951,9 @@ static uint8_t
 laguna_mmio_readb(uint32_t addr, void *priv)
 {
     laguna_t *dev = (laguna_t *) priv;
-    uint32_t  off = addr & 0x7fff;
+    uint32_t  off = addr & dev->mmio_mask;
     uint32_t  ap  = (off >> 12) & 3;
-    uint32_t  reg = (off & 0x4000) | (off & 0xfff);
+    uint32_t  reg = (off & 0xc000) | (off & 0xfff);
 
     laguna_swap_ap(ap, &reg, 1);
     return laguna_reg_read(dev, reg, 1);
@@ -4777,9 +4963,9 @@ static uint16_t
 laguna_mmio_readw(uint32_t addr, void *priv)
 {
     laguna_t *dev = (laguna_t *) priv;
-    uint32_t  off = addr & 0x7fff;
+    uint32_t  off = addr & dev->mmio_mask;
     uint32_t  ap  = (off >> 12) & 3;
-    uint32_t  reg = (off & 0x4000) | (off & 0xfff);
+    uint32_t  reg = (off & 0xc000) | (off & 0xfff);
 
     laguna_swap_ap(ap, &reg, 2);
     return laguna_swap16(ap, laguna_reg_read(dev, reg, 2));
@@ -4789,9 +4975,9 @@ static uint32_t
 laguna_mmio_readl(uint32_t addr, void *priv)
 {
     laguna_t *dev = (laguna_t *) priv;
-    uint32_t  off = addr & 0x7fff;
+    uint32_t  off = addr & dev->mmio_mask;
     uint32_t  ap  = (off >> 12) & 3;
-    uint32_t  reg = (off & 0x4000) | (off & 0xfff);
+    uint32_t  reg = (off & 0xc000) | (off & 0xfff);
 
     return laguna_swap32(ap, laguna_reg_read(dev, reg, 4));
 }
@@ -4880,6 +5066,11 @@ laguna_debug_hook(const char *args)
               dev->svga.crtc[8], dev->svga.attrregs[0x13], dev->svga.memaddr_latch, dev->svga.scrollcache,
               dev->svga.x_add, dev->svga.hdisp, dev->svga.htotal, dev->svga.hblankstart, dev->svga.hblank_end_val,
               dev->svga.monitor->mon_overscan_x);
+        for (int w = 0; w < 1; w++)
+            pclog("Laguna: video window %d: ctl %08x x %d-%d y %d-%d src w %d step %08x/%08x addr %06x pitch %d key %08x-%08x\n", w,
+                  laguna_vw32(dev, w, 0xe4), laguna_vw16(dev, w, 0), laguna_vw16(dev, w, 4), laguna_vw16(dev, w, 0x10),
+                  laguna_vw16(dev, w, 0x12), laguna_vw16(dev, w, 6), laguna_vw32(dev, w, 8), laguna_vw32(dev, w, 0x14),
+                  laguna_vw32(dev, w, 0x20), laguna_vw16(dev, w, 0x40), laguna_vw32(dev, w, 0x44), laguna_vw32(dev, w, 0x48));
         for (int i = 0x80; i < 0x200; i += 16) {
             pclog("Laguna: %03x:", i);
             for (int j = 0; j < 16; j++)
@@ -4900,6 +5091,10 @@ laguna_init(const device_t *info)
     dev->tex_cache = (uint8_t *) calloc(1, LAGUNA_TEX_CACHE);
     dev->chip = info->local & 0xff;
     dev->agp  = !!(info->flags & DEVICE_AGP);
+    /* The 5465's registers reach past 32 KB: its DirectDraw driver
+       (CLGDD32.DLL) keeps the video windows at 8000h and its NT4 miniport
+       maps 40 KB (inferred: a 64 KB register BAR). */
+    dev->mmio_mask = (dev->chip == LAGUNA_5465) ? 0xffff : 0x7fff;
 
     rom = device_get_bios_file(info, device_get_config_bios("bios"), 0);
 
@@ -4928,6 +5123,7 @@ laguna_init(const device_t *info)
     dev->svga.force_old_addr     = 1;
     dev->svga.vert_int_update    = laguna_vert_int_update;
     dev->svga.vblank_start       = laguna_vblank_start;
+    dev->svga.dac_render_post    = laguna_vw_render;
     dev->svga.vsync_callback     = laguna_vsync;
     mem_mapping_set_handler(&dev->svga.mapping, laguna_vga_read, laguna_vga_readw, laguna_vga_readl,
                             laguna_vga_write, laguna_vga_writew, laguna_vga_writel);
