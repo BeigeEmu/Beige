@@ -4784,7 +4784,7 @@ laguna_reg_write(laguna_t *dev, int reg, uint32_t val, int size)
         return;
     }
 
-    if (((reg & ~3) != 0xac) && ((reg & ~3) != 0x9c))
+    if (((((reg & ~3) != 0xac) || (size != 1)) && ((reg & ~3) != 0x9c)) || (laguna_log_level >= 4))
         laguna_log("Laguna: MMIO write %03x <- %08x (%d) @%04x:%08x\n", reg, val, size, CS, cpu_state.pc);
 
     /* TLUT_LOAD (9Ch): index in 31:24, red 23:16, green 15:8, blue 7:0 --
