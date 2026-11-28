@@ -358,6 +358,7 @@ n9_vga_shown(const n9_t *n9)
 static void n9_recalc_mw(n9_t *n9, int idx);
 static void n9_update_irq(n9_t *n9);
 static void n9_dlp_vblank(n9_t *n9);
+static uint32_t n9_w_read(n9_t *n9, uint32_t off);
 
 /* ------------------------------------------------------------------------ */
 /* RAMDAC: the 16 register selects of the chip's DAC port.                   */
@@ -3255,8 +3256,12 @@ n9_cfg_read(n9_t *n9, uint32_t off)
             ret = n9->vga_ctrl;
             break;
         case 0x40 ... 0x64:
-            /* Memory window 1, shadowed. */
-            ret = n9->wregs[(0x28 + (off - 0x40)) >> 2];
+            /* Memory window 1, shadowed -- read as through RBASE_W, so MW1_CTRL
+               bit 8 reads as the memory-mapped register does: the T2R BIOS's
+               banked VESA code (C000:072F) spins on IN EAX from I/O 40h until
+               bit 8 is set before each 4F05h window move; it read 0 here and
+               every banked mode hung with a black screen. */
+            ret = n9_w_read(n9, 0x28 + (off - 0x40));
             break;
         case 0x68 ... 0x74:
             ret = n9->bios_scratch[(off - 0x68) >> 2];
@@ -3513,10 +3518,11 @@ n9_w_read(n9_t *n9, uint32_t off)
             /* Bit 8 (BSY). The T2R's REV3DD32.DLL spins until it
                reads 1 before every MW0_CTRL write that starts or ends a YUV
                surface (test [regs+2000h],100h / jz), so on the Series 3 it reads
-               as "ready". The T2R4's SHD32.DLL never polls it: there it stays 0,
-               "not busy". */
-            if (n9->type == N9_T2R4)
-                return n9->wregs[off >> 2] & ~0x100;
+               as "ready". The T2R4 reads the same: its BIOS 3.06.04 (C000:0748)
+               spins on IN EAX from MW1_CTRL (I/O 40h) until bit 8 is set
+               before each banked VESA window move, just as the T2R BIOS does
+               (whatever its name, BSY, suggests); with 0
+               every banked mode hung. SHD32.DLL never polls it. */
             return n9->wregs[off >> 2] | 0x100;
         case 0x14:
             return n9->wregs[0x10 >> 2];
