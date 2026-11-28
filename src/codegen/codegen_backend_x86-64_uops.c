@@ -3641,24 +3641,28 @@ codegen_PFNACC(codeblock_t *block, uop_t *uop)
     pf_pair_op(block, uop, 0x5c);
     return 0;
 }
-/*dest's low two words = (int32_t) src_b.f[0], (int32_t) src_b.f[1] truncated
-  to 16 bits (out of range and NaN give 80000000h, so 0000h: the host's
-  CVTTSS2SI the interpreter's cast compiles to), its high doubleword src_a's*/
+/*PF2IW as AMD defines it (the interpreter's pf2iw_convert()): each single
+  truncated to a signed word, saturated, sign-extended into its doubleword.
+  MAXPS returns its second operand when either is a NaN, so a NaN becomes
+  -32768.0 (8000h) as in the interpreter; then MINPS clamps the top, and
+  CVTTPS2DQ of a value in [-32768, 32767] is the truncated, sign-extended
+  word*/
+static const uint32_t pf2iw_lo[4] __attribute__((aligned(16))) = { 0xc7000000, 0xc7000000, 0xc7000000, 0xc7000000 }; /*-32768.0*/
+static const uint32_t pf2iw_hi[4] __attribute__((aligned(16))) = { 0x46fffe00, 0x46fffe00, 0x46fffe00, 0x46fffe00 }; /*32767.0*/
 static int
 codegen_PF2IW(codeblock_t *block, uop_t *uop)
 {
     int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
     int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
-    int src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
 
-    emit_rr(block, 0xf3, 0, 0, 2, 0x0f5b, REG_XMM_TEMP, src_reg_b);                 /*CVTTPS2DQ*/
-    host_x86_PSHUFLW_XREG_XREG_IMM(block, REG_XMM_TEMP, REG_XMM_TEMP, 0x08); /*words 0, 2 low*/
-    if (dest_reg != src_reg_a)
-        host_x86_MOVAPS_XREG_XREG(block, dest_reg, src_reg_a);
-    emit_rr(block, 0xf3, 0, 0, 2, 0x0f10, dest_reg, REG_XMM_TEMP); /*MOVSS: the low doubleword only*/
+    host_x86_MOVAPS_XREG_XREG(block, REG_XMM_TEMP, src_reg_a);
+    host_x86_SSE_PS_XREG_ABS(block, 0x5f, REG_XMM_TEMP, pf2iw_lo);      /*MAXPS: NaN -> -32768*/
+    host_x86_SSE_PS_XREG_ABS(block, 0x5d, REG_XMM_TEMP, pf2iw_hi);      /*MINPS*/
+    emit_rr(block, 0xf3, 0, 0, 2, 0x0f5b, dest_reg, REG_XMM_TEMP);     /*CVTTPS2DQ*/
     return 0;
 }
-/*dest.f[i] = (float) src.sw[i] for words 0 and 1 (the interpreter's words)*/
+/*dest.f[i] = (float) the low signed word of src's doubleword i (words 0
+  and 2, as AMD defines PI2FW)*/
 static int
 codegen_PI2FW(codeblock_t *block, uop_t *uop)
 {
@@ -3666,7 +3670,7 @@ codegen_PI2FW(codeblock_t *block, uop_t *uop)
     int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
 
     host_x86_MOVAPS_XREG_XREG(block, REG_XMM_TEMP, src_reg_a);
-    host_x86_SSE_66_XREG_XREG(block, 0x61, REG_XMM_TEMP, REG_XMM_TEMP); /*PUNPCKLWD: w0 w0 w1 w1*/
+    emit_rr_ib(block, 0x66, 2, 0x0f72, 6, REG_XMM_TEMP, 16);           /*PSLLD 16*/
     emit_rr_ib(block, 0x66, 2, 0x0f72, 4, REG_XMM_TEMP, 16);           /*PSRAD 16*/
     emit_rr(block, 0, 0, 0, 2, 0x0f5b, dest_reg, REG_XMM_TEMP);         /*CVTDQ2PS*/
     return 0;

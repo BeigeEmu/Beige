@@ -391,11 +391,11 @@
 #define UOP_PFCMPGT (UOP_TYPE_PARAMS_REGS | 0xc1)
 /*UOP_PF2ID - (packed long)dest_reg = (packed float)src_reg_a*/
 #define UOP_PF2ID (UOP_TYPE_PARAMS_REGS | 0xc2)
-/*UOP_PF2IW - dest_reg keeps high 32-bit lane from src_reg_a; low 32 bits get truncated low words from src_reg_b floats*/
+/*UOP_PF2IW - (packed long)dest_reg = (packed float)src_reg_a truncated to signed words, saturated (NaN 8000h), sign-extended*/
 #define UOP_PF2IW (UOP_TYPE_PARAMS_REGS | 0xc9)
 /*UOP_PI2FD - (packed float)dest_reg = (packed long)src_reg_a*/
 #define UOP_PI2FD (UOP_TYPE_PARAMS_REGS | 0xc3)
-/*UOP_PI2FW - (packed float)dest_reg = sign-extended low words from src_reg_a*/
+/*UOP_PI2FW - (packed float)dest_reg = the low signed word of each doubleword of src_reg_a (words 0 and 2)*/
 #define UOP_PI2FW (UOP_TYPE_PARAMS_REGS | 0xca)
 /*UOP_PFRCP - (packed float) dest_reg[0] = dest_reg[1] = 1.0 / src_reg[0]*/
 #define UOP_PFRCP (UOP_TYPE_PARAMS_REGS | 0xc4)
@@ -1409,7 +1409,7 @@ extern void codegen_fpu_call_handler(ir_data_t *ir, uint32_t fetchdat, uint32_t 
 #define uop_PCMPGTD(ir, dst_reg, src_reg_a, src_reg_b)                   uop_gen_reg_dst_src2(UOP_PCMPGTD, ir, dst_reg, src_reg_a, src_reg_b)
 
 #define uop_PF2ID(ir, dst_reg, src_reg)                                  uop_gen_reg_dst_src1(UOP_PF2ID, ir, dst_reg, src_reg)
-#define uop_PF2IW(ir, dst_reg, src_reg_a, src_reg_b)                     uop_gen_reg_dst_src2(UOP_PF2IW, ir, dst_reg, src_reg_a, src_reg_b)
+#define uop_PF2IW(ir, dst_reg, src_reg)                                  uop_gen_reg_dst_src1(UOP_PF2IW, ir, dst_reg, src_reg)
 #define uop_SSE_INT(ir, dst_reg, src_reg_a, src_reg_b, imm)           uop_gen_reg_dst_src2_imm(UOP_SSE_INT, ir, dst_reg, src_reg_a, src_reg_b, imm)
 #define uop_SSE_MATH(ir, dst_reg, src_reg_a, src_reg_b, imm)          uop_gen_reg_dst_src2_imm(UOP_SSE_MATH, ir, dst_reg, src_reg_a, src_reg_b, imm)
 #define uop_PFADD(ir, dst_reg, src_reg_a, src_reg_b)                     uop_gen_reg_dst_src2(UOP_PFADD, ir, dst_reg, src_reg_a, src_reg_b)

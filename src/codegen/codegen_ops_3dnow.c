@@ -192,7 +192,7 @@ ropPF2IW(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
     codegen_mark_code_present(block, cs + op_pc, 1);
     if ((fetchdat & 0xc0) == 0xc0) {
         int src_reg = fetchdat & 7;
-        uop_PF2IW(ir, IREG_MM(dest_reg), IREG_MM(dest_reg), IREG_MM(src_reg));
+        uop_PF2IW(ir, IREG_MM(dest_reg), IREG_MM(src_reg));
     } else {
         x86seg *target_seg;
 
@@ -201,8 +201,9 @@ ropPF2IW(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
         codegen_fetch_walk_mark(block, cs + op_pc + 1, 1);
         codegen_check_seg_read(block, ir, target_seg);
         CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, 7);
-        uop_MEM_LOAD_REG(ir, IREG_temp0_Q, ireg_seg_base(target_seg), IREG_eaaddr);
-        uop_PF2IW(ir, IREG_MM(dest_reg), IREG_MM(dest_reg), IREG_temp0_Q);
+        /* The whole result comes from the source (AMD's PF2IW), so the memory operand can load directly into dst. */
+        uop_MEM_LOAD_REG(ir, IREG_MM(dest_reg), ireg_seg_base(target_seg), IREG_eaaddr);
+        uop_PF2IW(ir, IREG_MM(dest_reg), IREG_MM(dest_reg));
     }
 
     codegen_mark_code_present(block, cs + op_pc + 1, 1);

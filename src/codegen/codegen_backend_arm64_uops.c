@@ -2394,25 +2394,33 @@ codegen_PF2ID(codeblock_t *block, uop_t *uop)
 
     return 0;
 }
+/*PF2IW as AMD defines it (the interpreter's pf2iw_convert()): FCVTZS
+  saturates to 32 bits (NaN 0), SQXTN to 16, ZIP1 + SSHR sign-extend each
+  word back into its doubleword; a NaN lane (FCMEQ of the source with itself
+  clear) then takes FFFF8000h. Beige: not built or run here (no arm64 host)*/
 static int
 codegen_PF2IW(codeblock_t *block, uop_t *uop)
 {
     int dest_reg   = HOST_REG_GET(uop->dest_reg_a_real);
     int src_reg_a  = HOST_REG_GET(uop->src_reg_a_real);
-    int src_reg_b  = HOST_REG_GET(uop->src_reg_b_real);
     int dest_size  = IREG_GET_SIZE(uop->dest_reg_a_real);
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
-    int src_size_b = IREG_GET_SIZE(uop->src_reg_b_real);
 
-    if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a) && REG_IS_Q(src_size_b)) {
-        host_arm64_FCVTZS_V2S(block, REG_V_TEMP, src_reg_b);
-        host_arm64_XTN_V4H_4S(block, REG_V_TEMP, REG_V_TEMP);
-        host_arm64_FMOV_W_S(block, REG_TEMP, REG_V_TEMP);
-        host_arm64_FMOV_D_D(block, dest_reg, src_reg_a);
-        host_arm64_FMOV_S_W(block, REG_V_TEMP, REG_TEMP);
-        host_arm64_INS_S(block, dest_reg, REG_V_TEMP, 0, 0);
+    if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a)) {
+        host_arm64_FCVTZS_V2S(block, REG_V_TEMP, src_reg_a);
+        host_arm64_SQXTN_V4H_4S(block, REG_V_TEMP, REG_V_TEMP);
+        host_arm64_ZIP1_V4H(block, REG_V_TEMP, REG_V_TEMP, REG_V_TEMP);
+        host_arm64_SSHR_V2S(block, REG_V_TEMP, REG_V_TEMP, 16);
+        host_arm64_FCMEQ_V2S(block, REG_V1, src_reg_a, src_reg_a);
+        host_arm64_MOVZ_IMM(block, REG_TEMP, 0x8000);
+        host_arm64_MOVK_IMM(block, REG_TEMP, 0xffff0000);
+        host_arm64_FMOV_S_W(block, REG_V2, REG_TEMP);
+        host_arm64_DUP_V2S(block, REG_V2, REG_V2, 0);
+        host_arm64_BIT_V(block, REG_V2, REG_V_TEMP, REG_V1); /*the conversion where not a NaN*/
+        host_arm64_FMOV_D_D(block, dest_reg, REG_V2);
     } else
-        fatal("PF2IW %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real);
+        fatal("PF2IW %02x %02x
+", uop->dest_reg_a_real, uop->src_reg_a_real);
 
     return 0;
 }
@@ -2715,6 +2723,8 @@ codegen_PI2FD(codeblock_t *block, uop_t *uop)
 
     return 0;
 }
+/*PI2FW as AMD defines it: the low signed word of each doubleword (words 0
+  and 2). Beige: not built or run here (no arm64 host)*/
 static int
 codegen_PI2FW(codeblock_t *block, uop_t *uop)
 {
@@ -2724,16 +2734,12 @@ codegen_PI2FW(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
     if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a)) {
-        host_arm64_FMOV_W_S(block, REG_TEMP, src_reg_a);
-        host_arm64_MOV_REG_ASR(block, REG_TEMP2, REG_TEMP, 16);
-        host_arm64_MOV_REG_ROR(block, REG_TEMP, REG_TEMP, 16);
-        host_arm64_MOV_REG_ASR(block, REG_TEMP, REG_TEMP, 16);
-        host_arm64_FMOV_S_W(block, dest_reg, REG_TEMP);
-        host_arm64_FMOV_S_W(block, REG_V_TEMP, REG_TEMP2);
-        host_arm64_INS_S(block, dest_reg, REG_V_TEMP, 1, 0);
-        host_arm64_SCVTF_V2S(block, dest_reg, dest_reg);
+        host_arm64_SHL_V2S(block, REG_V_TEMP, src_reg_a, 16);
+        host_arm64_SSHR_V2S(block, REG_V_TEMP, REG_V_TEMP, 16);
+        host_arm64_SCVTF_V2S(block, dest_reg, REG_V_TEMP);
     } else
-        fatal("PI2FW %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real);
+        fatal("PI2FW %02x %02x
+", uop->dest_reg_a_real, uop->src_reg_a_real);
 
     return 0;
 }
