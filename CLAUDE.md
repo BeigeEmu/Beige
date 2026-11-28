@@ -2459,7 +2459,22 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   only its first 64 colours; not checked against a real card). Tomb Raider II runs Direct3D on both chips (title,
   demo; the fourth stage's T2R4 "hang" was a debug_cmd spin breakpoint left armed on RaiseException); Turok 1.0's
   Direct3D faults in its own VIDEO_D3D.DLL (1000AD47, a null table) identically on both chips (the game, run from
-  the CD copy, not the card).
+  the CD copy, not the card). Sixth stage (2026-11-28): with triple buffering the HAL sees CreateSurface (flip
+  chain, Z) and ContextCreate, then only DestroySurface at process detach -- no Flip, Lock, Blt, GetFlipStatus,
+  GetBltStatus, WaitForVerticalBlank or GetScanLine call comes; 3DMark's "Texture Memory Available 13956 KB" is
+  DirectDraw's free memory with the 800x600x32 desktop allocated (15831 - 1875 KB), not an over-report. Open.
+  Windows 2000's inbox drivers (n9i3d/n9i3disp 5.01.103, t2r4mini/t2r4disp 5.01.104) pass DxDiag's DirectDraw tests
+  on both chips at 1024x768x16; they have no Direct3D ("Not Available"). The T2R shows "IBM RGB526 SGRAM" there now.
+  Display stage and 3D extras (sixth stage, no driver seen using them; checked by direct
+  register writes through automation on the T2R4 in DOS, `n9dt.py` in the session scratchpad): CRT_1CON INL
+  (bit 3) doubles the frame's lines (the vertical registers count field lines, CRT_VAC "Vertical Field Active";
+  shown progressively); CRT_1CON SM (bit 30) + DB_ADR2 (RBASE_G 60h) line sequential stereo (output lines
+  alternate DB_ADR / DB_ADR2, row displine/2; `n9_render_ext()` wraps the renderer); CRT_ZOOM HSFT (19:16)
+  shifts the horizontal parameters right and shows each fetched pixel 2/4/8/16 wide; TRIAN_3D/LINE_3D with CMD
+  PATRN APAT take an 8x8/32x32 pattern at SORG locked to the screen -- with STYLE STPL a 1 bpp screen door (0 bits
+  leave the destination with TRNSP, else BACK), otherwise a colour tile replacing the shaded colour (the 2D
+  engine's layout). TEX_CNTRL 30 "Texture Cache Tile Mode" only arranges the texture cache: nothing to draw
+  differently; VQ textures and what the T2R's DMA block (D0h-E0h) does are not known.
   Fourth stage (2026-11-28; report `Reports\Number Nine Revolution 3D and IV - fourth stage 2026-11-27.md`): the
   T2R's BAR3 (1Ch, XYW_AD[B], "reserved") is a sized 4 MB memory BAR that decodes nothing (4-32 MB by CJ[7:6]) -- NT's VideoPortGetAccessRanges packs the BARs it finds and n9i3d.sys maps ranges 4
   and 5 as registers and I/O; T2R subsystem ID bit 4 = SGRAM (n9i3d.sys 5.01 names the DAC "IBM RGB526 SGRAM" with
