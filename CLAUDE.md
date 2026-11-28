@@ -2392,9 +2392,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   drops host maps at each display list. AR13 writes are logged (the 3-pixel shift: AR13 6-8 is a 3-pixel pan
   at 16+ bpp; the BIOS leaves 08h in text mode). Verified: 5465 DxDiag D3D7 (filtered, dithered), Tomb Raider
   II (title, Lara's Home; Z, 1555 alpha-masked textures, dither, bilinear) and Turok (4:4:4:4, texel alpha,
-  fog by COLOR_REG0) from `Work-Rigs
-9
-9-3d-tests.iso`; the 5464 under Windows 98 SE with its own
+  fog by COLOR_REG0) from `Work-Rigs\n9\n9-3d-tests.iso`; the 5464 under Windows 98 SE with its own
   cirruslg.drv 4.10.1637 (DirectDraw + Direct3D, DxDiag cube). Cirrus 1.71 (`Driver ISOs\Cirrus Logic Laguna
   GD5464-GD5465 Win9x driver 1.71 (Laguna_171).iso`) also lists 00D4, not tried. NT4 (`Driver ISOs\Cirrus
   Logic Laguna GD546x WinNT4 driver (nt4).iso`, 1.71a) installs but its miniport never touches the card (PCI
@@ -2425,6 +2423,33 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   only disk 1, so its INSTALL.INF's disk 2/3 font lines are commented out). Open: at 8 bpp under NT4 and Win3.x
   the drivers draw unexpected palette indices (WfW's title bars index 9; palette and pixels read back as
   written), cause not found. Rig `lag-wfw` (430VX, GD5465 PCI); shots in `Work-Rigs\laguna\stage4-shots`.
+  Fifth stage (2026-11-28, branch `laguna-stage5`): NT4's 8 bpp colours were the VGA attribute controller: its
+  miniport sets extended modes leaving the text mode's AR10 = 0Ch (blink on) and the generic paletted renderer
+  XORed 88h into every pixel -- with VS_CONTROL EXT_DISP the card's pipeline is in charge (`svga->native_crtc`).
+  WfW's 8 bpp colours were never wrong: the Win3.x 1.70 driver's own default scheme (OEMBIN resource 8001h:
+  desktop A0A0A4h, title bars and highlight A4C8F0h, black title text). svga: pel panning 8-15 in 256-colour/
+  packed modes uses bits 2:0 (was clamped to 7: the 3-pixel shift with the BIOS's AR13 = 08h). 3D: the Z buffer
+  has no X offset (HRM 9.2.6/9.2.7; NT4's OpenGL MCD keeps its back buffer at X 640 bytes, Z at X 0: FlowerBox
+  now draws). 3DMark 99 Game 1's grey roof opening is the Cirrus 2.00 driver putting the roof texture at
+  TX_XYBASE line 2544, past a 4 MB card's 2520 lines at the 1664-byte tiled pitch (its heap arithmetic seems to
+  use 1600): it wraps into the front buffer; with 8 MB it is right (driver behaviour, inferred; nothing changed).
+  5462/5464 (HRM ch. 5/6/8, appendix C2, SRM 4.6-4.8): auto-BitBLTs (RESIZEA/B/C_opRDRAM 408h/40Ch/410h: bit 31
+  TRIGGER runs the 68-byte header at X bytes/Y lines -- the SRM's autoblt_regs, X values in STRETCH_CNTL's
+  formats, bit 6 resize, bit 7 chain to NEXT_HEAD; bit 30 ARM runs it once in the window's safe time
+  START_BLT..STOP_BLT (DEh/DFh, D4h/D5h, CAh/CBh, 64-line units, ENABLE bit 7), then clears; CONTROL bit 8
+  gates all); window 2 (CCh-D2h, START_BLT_2 bits 7/6) shows the video format of C0h 5:0 with the internal
+  overlay (B4h 7:6 00/11), a 16 bpp video window in 8 bpp graphics two pixels a YUV pixel; windows 1/3 need
+  9-bit RDRAM: always graphics. 5464 V-Port (100h-118h) captures Beige's video input (`vin_source`, 5464 only):
+  DCLK mode, capture modes, window in PCLKs, display-pitch lines, double buffering, X decimation, teletext,
+  110h status bits 17/16/11/10/5, external IRQ on INTA# with bit 19, arms window 2's auto-BitBLT (even field from
+  RESIZEB Y + 1). Signature generator SR18-SR1A (also MMIO 90h/94h/98h): one frame of the selected pixel bit
+  into a CRC-16 (polynomial inferred, values will not match a real card). GPIO: timing 1FCh stored, data
+  180h-1FBh reads FFh (strapped off). No TV-out registers are documented (only the GD1052/1053 encoder pins).
+  debug_cmd `dev pix X Y` (how one displayed pixel was made), `dev pix3d X Y` (the 3D pixels drawn there).
+  Verified: NT4 1024x768x8 colours, FlowerBox through the MCD at 16 bpp; direct register tests of the 5464
+  features from DOS (VBE 101h, automation memw/iow); Win98 on the 5464 and 5465 unchanged. Shots in
+  `Work-Rigs\laguna\stage5-shots`. Open: Cirrus 1.71 on the 5464, Win3.x at 16 bpp (not tried), the 5462's
+  auto-BitBLT header layout, V-Port feature-connector/overlay modes.
 - **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first to third stages;
   reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
   stage 2026-11-23.md`, `... - third stage 2026-11-23.md` and `... - fourth stage 2026-11-27.md`): the Imagine 128 Series 3

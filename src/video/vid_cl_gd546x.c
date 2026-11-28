@@ -103,6 +103,7 @@
 #include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vinput.h>
 
 #define LAGUNA_5462 0
 #define LAGUNA_5464 1
@@ -303,6 +304,25 @@ typedef struct laguna_t {
     uint32_t mmio_mask; /* 7FFFh, or FFFFh on the 5465 (a 64 KB register BAR) */
     uint8_t  vwregs[0x1000];
     uint8_t  vw_pending; /* windows with a register load (80E4h bit 0) waiting for vertical blank */
+
+    /* 5462/5464 auto-BitBLTs (RESIZEA-C_opRDRAM 408h/40Ch/410h, windows 1-3) */
+    uint8_t  ab_armed;   /* bit n: window n + 1 armed (RESIZE bit 30), waiting for its safe time */
+    uint32_t ab_count;   /* auto-BitBLTs run, for `dev state` */
+    uint8_t  ab_vport;   /* window 2 armed by a captured field (RESIZEB ARM clear) */
+    uint8_t  ab_vport_y; /* that field's header line offset: an even field takes RESIZEB Y + 1 */
+
+    /* 5464 V-Port capture (100h-118h) from Beige's video input */
+    vinput_t  *vin;
+    pc_timer_t vin_timer;
+    uint8_t    vp_buffer;   /* the buffer the next field goes to */
+    uint8_t    vp_status;   /* 110h bits 11:10 as read: odd field, buffer of the last field */
+    uint8_t    vp_ext_irq;  /* 110h bit 17, the external VSYNC latch */
+    uint64_t   vp_vsync_end;
+    uint8_t    vp_frame_odd; /* interlaced capture: an odd field has started the frame */
+
+    /* Signature generator (SR18-SR1A) */
+    uint8_t  sg_state;  /* 0 idle, 1 waiting for VSYNC, 2 accumulating */
+    uint16_t sg_sig;
 } laguna_t;
 
 #define LAGUNA_TEX_CACHE (1 << 20)
@@ -311,6 +331,10 @@ static video_timings_t timing_laguna_pci = { .type = VIDEO_PCI, .write_b = 2, .w
 static video_timings_t timing_laguna_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 3, .read_b = 20, .read_w = 20, .read_l = 35 };
 
 static int laguna_log_count = 0;
+static int laguna_pix_line = -1; /* debug_cmd "dev pix x y": log how one pixel is displayed */
+static int laguna_pix_x    = 0;
+static int laguna_pix3d_x  = -1; /* debug_cmd "dev pix3d x y": log the 3D pixels drawn there */
+static int laguna_pix3d_y  = -1;
 static int laguna_log_level = -1;
 
 static void
@@ -570,7 +594,14 @@ laguna_recalc_banking(laguna_t *dev)
 static void
 laguna_update_irq(laguna_t *dev)
 {
-    int irq = svga_vert_int_active(&dev->svga) || dev->pf_irq;
+    int irq;
+
+    /* V-Port Mode bit 19: the external (decoder) VSYNC latch drives INTA#
+       instead of the CRTC's vertical interrupt (HRM 6.10) */
+    if ((dev->chip == LAGUNA_5464) && (dev->mmio[0x112] & 0x08))
+        irq = dev->vp_ext_irq || dev->pf_irq;
+    else
+        irq = svga_vert_int_active(&dev->svga) || dev->pf_irq;
 
     if (irq)
         pci_set_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
@@ -583,6 +614,10 @@ laguna_vert_int_update(svga_t *svga)
 {
     laguna_update_irq((laguna_t *) svga->priv);
 }
+
+static void laguna_autoblt_poll(laguna_t *dev, int line);
+static void laguna_sg_write(laguna_t *dev, uint8_t val);
+static void laguna_sg_line(laguna_t *dev, uint32_t memaddr, const uint32_t *p);
 
 /* The start of vertical blanking: a display buffer switch armed through the
    secondary start address takes effect. */
@@ -605,6 +640,9 @@ laguna_vblank_start(svga_t *svga)
             svga->fullchange = changeframecount;
     }
     dev->vw_pending = 0;
+    /* the lines of vertical blank render nothing: their auto-BitBLT safe
+       times are looked at here */
+    laguna_autoblt_poll(dev, svga->dispend);
 }
 
 static void laguna_pf_crt_event(laguna_t *dev, uint32_t ev);
@@ -617,6 +655,17 @@ laguna_vsync(svga_t *svga)
 
     dev->line_cmp_flag = 0;
     laguna_pf_crt_event(dev, 0x0b);
+
+    /* the signature generator runs from one VSYNC to the next */
+    if (dev->sg_state == 1) {
+        dev->sg_state = 2;
+        dev->sg_sig   = 0;
+    } else if (dev->sg_state == 2) {
+        dev->sg_state             = 0;
+        svga->seqregs[0x18]      &= ~0x01;
+        svga->seqregs[0x19]       = dev->sg_sig & 0xff;
+        svga->seqregs[0x1a]       = dev->sg_sig >> 8;
+    }
 }
 
 /* The YUV graphics formats of the format register (C0h 11:9, HRM 5.5):
@@ -747,6 +796,15 @@ laguna_recalctimings(svga_t *svga)
        (16 bpp with GR5 bit 6, 24 bpp with SR7 bit 0). */
     int use_format = (dev->vs_control & VSC_EXT_DISP) ||
                      (((svga->gdcreg[5] & 0x40) || (svga->seqregs[0x07] & 0x01)) && (((dev->format >> 12) & 3) != 0));
+
+    /* In the extended display modes the pixels go from the display FIFO
+       through the format register to the palette: the VGA attribute
+       controller (blink, plane enables) and the CRTC's address substitution
+       are bypassed (inferred: NT4's cl546x miniport sets its modes leaving
+       the text mode's AR10 = 0Ch, blink on, and the generic paletted
+       renderer then XORed 88h into every 8 bpp pixel -- its desktop showed
+       palette entry 8Eh for 06h). */
+    svga->native_crtc = !!(dev->vs_control & VSC_EXT_DISP);
 
     if (graphics && !svga->scrblank && svga->attr_palette_enable) {
         if (use_format) {
@@ -911,6 +969,9 @@ laguna_out(uint16_t addr, uint8_t val, void *priv)
                     case 0x1e:
                         svga->seqregs[svga->seqaddr] = val;
                         svga_recalctimings(svga);
+                        return;
+                    case 0x18:
+                        laguna_sg_write(dev, val);
                         return;
                     case 0x19:
                     case 0x1a:
@@ -2529,6 +2590,287 @@ laguna_hostdata_read(laguna_t *dev)
 /* ------------------------------------------------------------------------ */
 
 /* A 16-bit write to the 2D engine (reg 400h-7FFh, even). */
+/* Auto-BitBLTs (5462/5464; HRM 8.28 and appendix C2 4.4-4.5, SRM 4.6-4.7).
+   RESIZEA/B/C_opRDRAM (windows 1, 2, 3) point at a 68-byte header in RDRAM
+   (X in bytes, Y in lines) holding the registers of one BitBLT, laid out as
+   the SRM's autoblt_regs (the 5464's; the 5462's differs and is not
+   modelled): STRETCH_CNTL, SHRINKINC, DRAWDEF, BLTDEF, FG/BGCOLOR, OP0, MAJ_Y,
+   MIN_Y, OP1, ACCUM_Y, PATOFF, OP2, MAJ_X, MIN_X, BLTEXT, ACCUM_X, OP0_opSRAM,
+   SRCX, OP2_opSRAM, NEXT_HEAD, CHROMA_LOWER/UPPER, CHROMA_CNTL. STRETCH_CNTL
+   bit 6 makes it a resize BitBLT, bit 7 chains to NEXT_HEAD's header. Pointer
+   and extent X values are pixels of STRETCH_CNTL's formats (source format for
+   OP1, destination format for the rest), not of CONTROL's depth. Nothing runs
+   unless CONTROL bit 8 (AUTO_BLT_EN) is set. */
+static void
+laguna_autoblt_run(laguna_t *dev, int win, int yadd)
+{
+    uint32_t hx = laguna_r16(dev, 0x408 + win * 4);
+    uint32_t hy = (laguna_r16(dev, 0x40a + win * 4) & 0x3fff) + yadd;
+
+    if (!(dev->blt.control & 0x0100))
+        return;
+
+    /* a chain is bounded: a header pointing at itself would never end */
+    for (int n = 0; n < 64; n++) {
+        uint8_t  h[68];
+        uint32_t a = laguna_lin(dev, hx, hy);
+        uint16_t sc;
+        int      sb, db;
+
+        for (int i = 0; i < 68; i++)
+            h[i] = dev->svga.vram[(a + i) & dev->vram_mask];
+#define LAGUNA_HW(o) ((uint16_t) (h[o] | (h[(o) + 1] << 8)))
+        sc = LAGUNA_HW(0);
+        sb = laguna_sf_bytes(sc >> 12);
+        db = laguna_sf_bytes((sc >> 8) & 0x0f);
+
+        laguna_blt_finish_host(dev);
+        laguna_s16(dev, 0x510, sc);
+        laguna_s16(dev, 0x582, LAGUNA_HW(2));
+        dev->blt.drawdef = LAGUNA_HW(4);
+        dev->blt.bltdef  = LAGUNA_HW(6);
+        dev->blt.fgcolor = LAGUNA_HW(8) | ((uint32_t) LAGUNA_HW(10) << 16);
+        dev->blt.bgcolor = LAGUNA_HW(12) | ((uint32_t) LAGUNA_HW(14) << 16);
+        dev->blt.op_x[0] = (LAGUNA_HW(16) & 0x1fff) * db;
+        dev->blt.op_y[0] = LAGUNA_HW(18) & 0x3fff;
+        laguna_s16(dev, 0x502, LAGUNA_HW(20));
+        laguna_s16(dev, 0x500, LAGUNA_HW(22));
+        dev->blt.op_x[1] = (LAGUNA_HW(24) & 0x1fff) * sb;
+        dev->blt.op_y[1] = LAGUNA_HW(26) & 0x3fff;
+        laguna_s16(dev, 0x504, LAGUNA_HW(28));
+        dev->blt.patoff  = LAGUNA_HW(30) & 0x0707;
+        dev->blt.op_x[2] = (LAGUNA_HW(32) & 0x1fff) * db;
+        dev->blt.op_y[2] = LAGUNA_HW(34) & 0x3fff;
+        laguna_s16(dev, 0x50a, LAGUNA_HW(36));
+        laguna_s16(dev, 0x508, LAGUNA_HW(38));
+        dev->blt.ext_x = ((LAGUNA_HW(40) & 0xfff) * db) & 0x1fff;
+        dev->blt.ext_y = LAGUNA_HW(42) & 0x1fff;
+        laguna_s16(dev, 0x50c, LAGUNA_HW(44));
+        dev->blt.op_sram[0] = LAGUNA_HW(46) & 0x7f;
+        laguna_s16(dev, 0x580, LAGUNA_HW(48));
+        dev->blt.op_sram[2] = LAGUNA_HW(50) & 0x7f;
+        laguna_s16(dev, 0x5f0, LAGUNA_HW(56));
+        laguna_s16(dev, 0x5f2, LAGUNA_HW(58));
+        laguna_s16(dev, 0x5f4, LAGUNA_HW(60));
+        laguna_s16(dev, 0x5f6, LAGUNA_HW(62));
+        laguna_s16(dev, 0x512, LAGUNA_HW(64));
+        dev->stretch_last = 1;
+        dev->ab_count++;
+
+        laguna_log("Laguna: auto-BitBLT window %d header %x,%d stretch %04x\n", win + 1, hx, hy, sc);
+        if (sc & 0x0040)
+            laguna_resize_blt(dev, 1);
+        else {
+            int op1 = (dev->blt.bltdef >> 4) & 7, op2 = dev->blt.bltdef & 7;
+
+            /* host data cannot come into an auto-BitBLT */
+            if ((op1 != OPS_HOST) && (op1 != OPS_HOST_MONO) && (op2 != OPS_HOST) && (op2 != OPS_HOST_MONO) &&
+                (((dev->blt.bltdef >> 12) & 7) != 2))
+                laguna_blt_start(dev, 1);
+        }
+        if (!(sc & 0x0080))
+            break;
+        hx = LAGUNA_HW(52);
+        hy = LAGUNA_HW(54) & 0x3fff;
+#undef LAGUNA_HW
+    }
+}
+
+/* An armed auto-BitBLT runs once the display reaches its window's safe time:
+   START_BLT_n 5:0 to STOP_BLT_n 5:0, in units of 64 lines (wrapping past the
+   frame end when START > STOP), with ENABLE_n (START_BLT bit 7) set. It runs
+   once per arming (inferred: the HRM says the CRT controller starts it; the
+   V-Port's field arming is not modelled). */
+static void
+laguna_autoblt_poll(laguna_t *dev, int line)
+{
+    static const uint16_t start_reg[3] = { 0xde, 0xd4, 0xca };
+    int                   band         = (line >> 6) & 0x3f;
+
+    if ((!dev->ab_armed && !dev->ab_vport) || (dev->chip == LAGUNA_5465))
+        return;
+    for (int w = 0; w < 3; w++) {
+        uint8_t st  = dev->mmio[start_reg[w]], sp = dev->mmio[start_reg[w] + 1] & 0x3f;
+        int     s   = st & 0x3f, in;
+        int     ext = (w == 1) && dev->ab_vport;
+
+        if ((!(dev->ab_armed & (1 << w)) && !ext) || !(st & 0x80) || (s == sp))
+            continue;
+        in = (s < sp) ? ((band >= s) && (band < sp)) : ((band >= s) || (band < sp));
+        if (in) {
+            if (ext) {
+                dev->ab_vport = 0;
+                laguna_autoblt_run(dev, w, dev->ab_vport_y);
+            } else {
+                dev->ab_armed &= ~(1 << w);
+                laguna_s16(dev, 0x40a + w * 4, laguna_r16(dev, 0x40a + w * 4) & ~0x4000);
+                laguna_autoblt_run(dev, w, 0);
+            }
+        }
+    }
+}
+
+/* The 5464's V-Port (HRM chapter 6, appendix C2) fed by Beige's video input
+   (vid_vinput.c: YUYV fields, odd first). A field is stored when the DCLK
+   mode (110h 7:6) is not 00b (feature connector) and the capture mode (3:2)
+   takes it: 11b both fields, 10b even only, 01b odd only, 00b interlaced
+   (odd lines at buffer Y + 1, even at Y, every other line). Buffers 0/1 are
+   X 100h/102h (12:8, 256-byte units) and Y 104h/106h (lines of the display
+   pitch, HRM 6.3), alternating
+   with double buffering (bit 8). The capture window 108h-10Eh is in PCLK
+   cycles (two a pixel on an 8-bit bus clocked on one edge) and field lines;
+   a stop of 0 takes the whole field (inferred: the decoder's own active
+   video). Data is stored as YUV 4:2:2 in the Laguna's U Y0 V Y1 order; X
+   decimation (bit 13) keeps every other pixel, teletext capture (bit 24)
+   only Y below Video Y Start (114h). Each field sets the external IRQ latch
+   (bit 17; INTA# with bit 19) and arms window 2's auto-BitBLT when RESIZEB's
+   ARM bit is clear, the even field from the header line after (SRM 4.8). */
+static void
+laguna_vport_field(void *priv)
+{
+    laguna_t *dev  = (laguna_t *) priv;
+    uint32_t  mode = dev->mmio[0x110] | (dev->mmio[0x111] << 8) | (dev->mmio[0x112] << 16) | ((uint32_t) dev->mmio[0x113] << 24);
+    int       dclk = (mode >> 6) & 3, cm = (mode >> 2) & 3;
+    int       odd, cpp, width, lines, xs, xe, ys, ye, vys, b, interl;
+    uint32_t  bx, by;
+
+    timer_on_auto(&dev->vin_timer, vinput_field_period(dev->vin));
+    vinput_next_field(dev->vin);
+    odd = (vinput_field(dev->vin) == 0) ^ !!(mode & 0x1000);
+
+    dev->vp_ext_irq   = 1;
+    dev->vp_vsync_end = tsc + (uint64_t) (TIMER_USEC * 190.0);
+    laguna_update_irq(dev);
+
+    if (!dclk || ((cm == 1) && !odd) || ((cm == 2) && odd))
+        return;
+    interl = (cm == 0);
+    if (interl) {
+        if (odd)
+            dev->vp_frame_odd = 1;
+        else if (!dev->vp_frame_odd)
+            return; /* interlaced capture starts with an odd field */
+    }
+
+    b  = (mode & 0x100) ? dev->vp_buffer : 0;
+    bx = laguna_r16(dev, 0x100 + b * 2) & 0x1f00;
+    by = laguna_r16(dev, 0x104 + b * 2) & 0x3fff;
+    if (interl && odd)
+        by++;
+
+    cpp   = ((mode & 0x10) || (dclk == 3)) ? 1 : 2;
+    width = vinput_width(dev->vin);
+    lines = vinput_field_lines(dev->vin);
+    xs    = (laguna_r16(dev, 0x108) & 0x3ff) / cpp;
+    xe    = (laguna_r16(dev, 0x10a) & 0x3ff) / cpp;
+    ys    = laguna_r16(dev, 0x10c) & 0x1ff;
+    ye    = laguna_r16(dev, 0x10e) & 0x1ff;
+    vys   = laguna_r16(dev, 0x114) & 0x1ff;
+    if (!xe || (xe > width))
+        xe = width;
+    if (!ye || (ye > lines))
+        ye = lines;
+    xs &= ~1;
+
+    for (int l = ys; l < ye; l++) {
+        const uint8_t *src  = vinput_line(dev->vin, l); /* Y0 U Y1 V */
+        int            ttx  = (mode & 0x1000000) && vys && (l < vys);
+        int            dec  = (mode & 0x2000) && !ttx;
+        uint32_t       a    = (by + (l - ys) * (interl ? 2 : 1)) * (dev->svga.rowoffset << 3) + bx;
+        int            step = dec ? 4 : 2;
+
+        laguna_mark(dev, a);
+        for (int x = xs; (x + 1) < xe; x += step) {
+            const uint8_t *p  = &src[x * 2];
+            uint8_t        y1 = (dec && ((x + 2) < xe)) ? src[(x + 2) * 2] : p[2];
+
+            if (ttx) {
+                dev->svga.vram[a++ & dev->vram_mask] = p[0];
+                dev->svga.vram[a++ & dev->vram_mask] = p[2];
+            } else {
+                dev->svga.vram[a++ & dev->vram_mask] = p[1];
+                dev->svga.vram[a++ & dev->vram_mask] = p[0];
+                dev->svga.vram[a++ & dev->vram_mask] = p[3];
+                dev->svga.vram[a++ & dev->vram_mask] = y1;
+            }
+        }
+        laguna_mark(dev, a);
+    }
+    dev->svga.fullchange = changeframecount;
+
+    dev->vp_status = (odd ? 0x08 : 0x00) | (b ? 0x04 : 0x00);
+    if ((mode & 0x100) && (!interl || !odd))
+        dev->vp_buffer ^= 1;
+    if (interl && !odd)
+        dev->vp_frame_odd = 0;
+
+    if ((dev->mmio[0xd4] & 0x80) && !(laguna_r16(dev, 0x40e) & 0x4000) && (!interl || !odd)) {
+        dev->ab_vport   = 1;
+        dev->ab_vport_y = (!odd && !interl && !(laguna_r16(dev, 0x40e) & 1)) ? 1 : 0;
+    }
+}
+
+/* The signature generator (SR18-SR1A, HRM 4.22-4.23 and appendix B4): SR18
+   bit 1 resets it, bit 0 starts it at the next VSYNC; it accumulates one bit
+   of every displayed pixel (byte 7:6, bit 4:2) for a frame, then clears
+   bit 0 and leaves a 16-bit signature in SR19/SR1A. The pixel bus is the
+   pixel as stored in packed modes (the index at 8 bpp: the HRM calls bit 22
+   useless there) and the DAC index in VGA modes (found back from the
+   palette). Inferred: the signature register is a CRC-16 (x^16 + x^12 + x^5
+   + 1) shifting in one bit a pixel from 0 -- the HRM gives no polynomial, so
+   values will not match a real card's. */
+static void
+laguna_sg_write(laguna_t *dev, uint8_t val)
+{
+    svga_t *svga = &dev->svga;
+
+    if (val & 0x02) {
+        dev->sg_state       = 0;
+        dev->sg_sig         = 0;
+        svga->seqregs[0x18] = val & ~0x01;
+        return;
+    }
+    if ((val & 0x01) && !dev->sg_state)
+        dev->sg_state = 1;
+    else if (!(val & 0x01))
+        dev->sg_state = 0;
+    svga->seqregs[0x18] = val;
+}
+
+static void
+laguna_sg_line(laguna_t *dev, uint32_t memaddr, const uint32_t *p)
+{
+    svga_t  *svga   = &dev->svga;
+    int      bitpos = ((svga->seqregs[0x18] >> 6) & 3) * 8 + ((svga->seqregs[0x18] >> 2) & 7);
+    int      packed = (dev->vs_control & VSC_EXT_DISP) || (svga->seqregs[0x07] & 0x01);
+    int      bpp    = (svga->bpp + 7) >> 3;
+    uint16_t sig    = dev->sg_sig;
+
+    if (bpp < 1)
+        bpp = 1;
+    for (int x = 0; x < svga->hdisp; x++) {
+        uint32_t px = 0;
+        int      bit;
+
+        if (packed) {
+            uint32_t a = memaddr + x * bpp;
+
+            for (int k = 0; k < bpp; k++)
+                px |= svga->vram[(a + k) & svga->vram_display_mask] << (8 * k);
+        } else if (p) {
+            for (int i = 0; i < 256; i++) {
+                if ((svga->pallook[i] & 0xffffff) == (p[x] & 0xffffff)) {
+                    px = i;
+                    break;
+                }
+            }
+        }
+        bit = (px >> bitpos) & 1;
+        sig = (sig << 1) ^ ((((sig >> 15) ^ bit) & 1) ? 0x1021 : 0);
+    }
+    dev->sg_sig = sig;
+}
+
 static void
 laguna_2d_write16(laguna_t *dev, int reg, uint16_t val)
 {
@@ -2628,6 +2970,25 @@ laguna_2d_write16(laguna_t *dev, int reg, uint16_t val)
             break;
         case 0x5ea:
             dev->blt.bitmask = (dev->blt.bitmask & 0x0000ffff) | (val << 16);
+            break;
+
+        /* RESIZEA-C_opRDRAM (5462/5464): X in 408h/40Ch/410h, Y and the
+           TRIGGER (31) / ARM (30) bits in the high halves. */
+        case 0x40a:
+        case 0x40e:
+        case 0x412:
+            if (dev->chip != LAGUNA_5465) {
+                int w = (reg - 0x40a) >> 2;
+
+                laguna_s16(dev, reg, val & 0x7fff);
+                if (val & 0x4000)
+                    dev->ab_armed |= 1 << w;
+                else
+                    dev->ab_armed &= ~(1 << w);
+                if (val & 0x8000)
+                    laguna_autoblt_run(dev, w, 0);
+                return;
+            }
             break;
 
         case 0x50e: /* LNCNTL */
@@ -2746,7 +3107,7 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
             dev->bclk = val;
             return;
         case 0x90:
-            svga->seqregs[0x18] = val & ~0x01;
+            laguna_sg_write(dev, val);
             return;
         case 0xa0:
             laguna_out(0x3c6, val, dev);
@@ -2826,6 +3187,16 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
             dev->mbuf_ctrl = (dev->mbuf_ctrl & 0xc0) | (dev->mmio[0x148] & 0x33);
             svga_recalctimings(svga);
             break;
+        case 0x112:
+            /* V-Port Mode 23:16 (5464): bit 18 a strobe clearing the
+               external IRQ, 17/16 read only */
+            if ((dev->chip == LAGUNA_5464) && (reg == 0x112)) {
+                if (val & 0x04)
+                    dev->vp_ext_irq = 0;
+                dev->mmio[0x112] = val & 0xf8;
+                laguna_update_irq(dev);
+            }
+            break;
         case 0x200:
             dev->rif_ctrl = laguna_r16(dev, 0x200);
             break;
@@ -2886,8 +3257,9 @@ laguna_low_read8(laguna_t *dev, int reg)
         case 0x90:
             return svga->seqregs[0x18];
         case 0x94:
+            return svga->seqregs[0x19];
         case 0x98:
-            return 0x00;
+            return svga->seqregs[0x1a];
         case 0xa0:
             return laguna_in(0x3c6, dev);
         case 0xa4:
@@ -2906,10 +3278,27 @@ laguna_low_read8(laguna_t *dev, int reg)
             uint8_t ret = (dev->mbuf_ctrl & 0x33) | ((svga->cgastat & 0x08) ? 0xc0 : 0x00);
             return ret;
         }
-        case 0x1fe: /* GPIO configuration: disabled */
+        case 0x1fe: /* GPIO configuration (RA[6:4] straps, HRM 10.4): 011b, GPIO disabled */
             return 0x03;
         case 0x1ff:
             return 0x00;
+        case 0x1fc: /* GPIO timing: read/write */
+        case 0x1fd:
+            return dev->mmio[reg];
+        case 0x110:
+            /* V-Port Mode (5464): bit 5 reads PRESENT#, low with a decoder
+               (the video input) on the V-Port */
+            if (dev->chip == LAGUNA_5464)
+                return (dev->mmio[0x110] & ~0x20) | (dev->vin ? 0x00 : 0x20);
+            return dev->mmio[0x110];
+        case 0x111:
+            if (dev->chip == LAGUNA_5464)
+                return (dev->mmio[0x111] & ~0x0c) | dev->vp_status;
+            return dev->mmio[0x111];
+        case 0x112:
+            if (dev->chip == LAGUNA_5464)
+                return dev->mmio[0x112] | (dev->vp_ext_irq ? 0x02 : 0x00) | ((tsc < dev->vp_vsync_end) ? 0x01 : 0x00);
+            return dev->mmio[0x112];
         case 0x200:
             return dev->rif_ctrl & 0xff;
         case 0x201:
@@ -2941,6 +3330,10 @@ laguna_low_read8(laguna_t *dev, int reg)
 
     if ((reg >= 0x300) && (reg < 0x400))
         return laguna_cfg_read(dev, reg & 0xff);
+    /* GPIO data (180h-1FBh): the port is strapped off and nothing answers
+       (inferred: a floating bus) */
+    if ((reg >= 0x180) && (reg < 0x1fc))
+        return 0xff;
 
     return dev->mmio[reg];
 }
@@ -4134,6 +4527,11 @@ laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t
     int      xp = x + s->pat_x, yp = y + s->pat_y;
     int      talpha = 255; /* the texel's alpha */
 
+    if ((x == laguna_pix3d_x) && (y == laguna_pix3d_y))
+        pclog("Laguna: pix3d %d,%d inst %08x ctl0 %08x ctl1 %08x tx0 %08x tx1 %08x tx2 %08x txbase %08x base %08x/%08x c %06x/%06x/%06x z %08x a %08x u %08x v %08x\n",
+                   x, y, inst, s->ctl0, s->ctl1, s->tx0, s->tx1, s->tx2, s->txbase, s->base0, s->base1,
+                   c[0] >> 8, c[1] >> 8, c[2] >> 8, z, a, u, v);
+
     /* clipping */
     if ((s->clipx & 0x80000000) && (x > (int) ((s->clipx >> 16) & 0x7ff)))
         return;
@@ -4176,10 +4574,13 @@ laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t
             zold  = laguna_buf_read(dev, s->host_color, zaddr, 1);
             znew >>= 8;
         } else {
+            /* HRM 9.2.6-9.2.7: the Z buffer has a Y offset only; its X is
+               the pixel's (the colour X offset is not added -- NT4's OpenGL
+               MCD keeps its back buffer at X 640 bytes and Z at X 0) */
             if (s->host_z)
-                zaddr = (y + s->zy_off) * s->host_pitch + s->cx_off + x * 2;
+                zaddr = (y + s->zy_off) * s->host_pitch + x * 2;
             else
-                zaddr = ((y + s->zy_off) * s->pitch + s->cx_off + x * 2) & dev->vram_mask;
+                zaddr = ((y + s->zy_off) * s->pitch + x * 2) & dev->vram_mask;
             zold = laguna_buf_read(dev, s->host_z, zaddr, 2);
         }
         pass = laguna_z_pass((s->ctl0 >> 20) & 0xf, znew, zold);
@@ -4240,6 +4641,8 @@ laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t
         int pol     = !!(s->tx0 & 0x100000);
 
         laguna_texel(dev, s, u, v, t, &mbit, &mall, &many, &ta);
+        if ((x == laguna_pix3d_x) && (y == laguna_pix3d_y))
+            pclog("Laguna: pix3d %d,%d texel %02x%02x%02x a %02x mask %d/%d\n", x, y, t[0], t[1], t[2], ta, mbit, many);
         (void) mall;
 
         /* SOURCE_RGB (HRM 9.2.8, the Tex_Mask_En table) */
@@ -4373,6 +4776,9 @@ laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t
     {
         int      d  = s->dither ? (int) ((s->pat[yp & 7] >> ((xp & 7) << 2)) & 0xf) : -1;
         uint32_t px = laguna_3d_pack(s, src, old, d);
+
+        if ((x == laguna_pix3d_x) && (y == laguna_pix3d_y))
+            pclog("Laguna: pix3d %d,%d written %08x (src %02x%02x%02x old %08x)\n", x, y, px, src[0], src[1], src[2], old);
 
         if (s->bpp == 4)
             laguna_buf_write(dev, s->host_color, addr & ~3, px, 4);
@@ -4715,6 +5121,88 @@ laguna_vw_pixel(laguna_t *dev, int w, int fmt, uint32_t row, uint32_t pitch, int
    start/end, 14h Y step, 18h Y phase, 20h source address, 40h source
    pitch, 44h/48h the destination colour key range, E4h control (bit 1 on,
    bit 4 destination colour key, 11:8 format). */
+/* One pixel of the 5462/5464's video format (C0h 5:0) at screen pixel x of
+   the line at memaddr: depth 5:4 (8/16/24/32 bpp), format 3:1 as the
+   graphics field (0 palettized, 1 greyscale, 4 AccuPak at 8 bpp; 3 RGB 5:5:5,
+   5 YUV 4:2:2, else 5:6:5 at 16 bpp). A 16 bpp video window in an 8 bpp
+   frame buffer shows each pixel for two pixel periods (HRM 5.5). */
+static uint32_t
+laguna_vfmt_pixel(laguna_t *dev, uint32_t memaddr, int x, int gbytes)
+{
+    svga_t  *svga  = &dev->svga;
+    uint32_t m     = svga->vram_display_mask;
+    int      depth = (dev->format >> 4) & 3, fmt = (dev->format >> 1) & 7;
+    int      vb    = depth + 1;
+    uint32_t a;
+    uint32_t t;
+
+    if (vb == gbytes)
+        a = memaddr + x * vb;
+    else if ((gbytes == 1) && (vb == 2))
+        a = memaddr + (x & ~1);
+    else
+        a = memaddr + x * gbytes;
+    a &= m;
+    switch (depth) {
+        case 0:
+            if (fmt == 1)
+                return video_8togs[svga->vram[a]] & 0xffffff;
+            if (fmt == 4) {
+                uint32_t pk = *(uint32_t *) &svga->vram[a & ~3];
+
+                return laguna_yuv_rgb(((pk >> (12 + 5 * (x & 3))) & 0x1f) << 3, (pk >> 4) & 0xfc, (pk << 2) & 0xfc);
+            }
+            return svga->pallook[svga->vram[a]] & 0xffffff;
+        case 1:
+            if (fmt == 5) {
+                const uint8_t *s = &svga->vram[a & ~3];
+
+                return laguna_yuv_rgb(((a >> 1) & 1) ? s[3] : s[1], s[0], s[2]);
+            }
+            t = svga->vram[a] | (svga->vram[(a + 1) & m] << 8);
+            if (fmt == 3)
+                return (laguna_x5(t >> 10) << 16) | (laguna_x5(t >> 5) << 8) | laguna_x5(t);
+            return (laguna_x5(t >> 11) << 16) | (laguna_x6(t >> 5) << 8) | laguna_x5(t);
+        default:
+            return svga->vram[a] | (svga->vram[(a + 1) & m] << 8) | (svga->vram[(a + 2) & m] << 16);
+    }
+}
+
+/* Window 2 of the 5462/5464 (HRM 5.8-5.13, appendix C2): with ENABLE_2 and
+   FORMAT_2 (START_BLT_2 D4h bits 7/6) the pixels inside X_START_2..X_END_2,
+   Y_START_2..Y_END_2 (end exclusive; a start past the end wraps around the
+   screen edge) are shown in the video format, when the overlay control (B4h
+   7:6) selects the internal overlay (00b/11b). The 01b/10b external overlay
+   (feature connector, colour key) has no source here. Windows 1 and 3 can
+   only use the video format with 9-bit RDRAMs (a pixel tag): not modelled,
+   so they are always graphics. */
+static void
+laguna_win2_render(laguna_t *dev, uint32_t memaddr, uint32_t *p, int line)
+{
+    svga_t *svga = &dev->svga;
+    uint8_t st2  = dev->mmio[0xd4];
+    int     ovl  = dev->mmio[0xb4] >> 6;
+    int     x0, x1, y0, y1, inx, iny, gbytes;
+
+    if (((st2 & 0xc0) != 0xc0) || (ovl == 1) || (ovl == 2) || !(dev->vs_control & VSC_EXT_DISP))
+        return;
+    x0 = laguna_r16(dev, 0xcc) & 0xfff;
+    y0 = laguna_r16(dev, 0xce) & 0xfff;
+    x1 = laguna_r16(dev, 0xd0) & 0xff8;
+    y1 = laguna_r16(dev, 0xd2) & 0xfff;
+    if ((x0 == x1) || (y0 == y1))
+        return;
+    iny = (y0 < y1) ? ((line >= y0) && (line < y1)) : ((line >= y0) || (line < y1));
+    if (!iny)
+        return;
+    gbytes = ((dev->format >> 12) & 3) + 1;
+    for (int x = 0; x < svga->hdisp; x++) {
+        inx = (x0 < x1) ? ((x >= x0) && (x < x1)) : ((x >= x0) || (x < x1));
+        if (inx)
+            p[x] = laguna_vfmt_pixel(dev, memaddr, x, gbytes);
+    }
+}
+
 static void
 laguna_vw_render(svga_t *svga, uint32_t memaddr)
 {
@@ -4722,7 +5210,29 @@ laguna_vw_render(svga_t *svga, uint32_t memaddr)
     int       line = svga->displine;
     uint32_t *p;
 
-    if ((dev->chip != LAGUNA_5465) || ((line + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+    if (laguna_pix_line == line) {
+        uint32_t *t = svga->monitor->target_buffer->line[line + svga->y_add];
+        uint8_t   b = svga->vram[(memaddr + laguna_pix_x) & svga->vram_display_mask];
+
+        pclog("Laguna: pix line %d x %d memaddr %x byte %02x out %06x pallook[b] %06x map8[b] %06x render %p map8 %p pallook %p dac_mask %02x bpp %d x_add %d\n",
+              line, laguna_pix_x, memaddr, b, t[svga->x_add + laguna_pix_x] & 0xffffff, svga->pallook[b] & 0xffffff,
+              svga->map8[b] & 0xffffff, (void *) svga->render, (void *) svga->map8, (void *) svga->pallook, svga->dac_mask, svga->bpp, svga->x_add);
+        pclog("Laguna: pix render8 %d fullchange %d changed %d displine %d y_add %d tb %p\n", svga->render == svga_render_8bpp_highres,
+              svga->fullchange, svga->changedvram[memaddr >> 12], svga->displine, svga->y_add, (void *) svga->monitor->target_buffer);
+        laguna_pix_line = -1;
+    }
+    if (dev->sg_state == 2)
+        laguna_sg_line(dev, memaddr, (((line + svga->y_add) >= 0) && svga->monitor->target_buffer &&
+                                      svga->monitor->target_buffer->line[line + svga->y_add]) ?
+                                         &svga->monitor->target_buffer->line[line + svga->y_add][svga->x_add] : NULL);
+    if (dev->chip != LAGUNA_5465) {
+        laguna_autoblt_poll(dev, line);
+        if (((line + svga->y_add) >= 0) && (svga->monitor->target_buffer != NULL) &&
+            (svga->monitor->target_buffer->line[line + svga->y_add] != NULL))
+            laguna_win2_render(dev, memaddr, &svga->monitor->target_buffer->line[line + svga->y_add][svga->x_add], line);
+        return;
+    }
+    if (((line + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
         (svga->monitor->target_buffer->line[line + svga->y_add] == NULL))
         return;
     p = &svga->monitor->target_buffer->line[line + svga->y_add][svga->x_add];
@@ -5126,7 +5636,14 @@ laguna_debug_hook(const char *args)
 
     if (!dev)
         return;
-    if (!strncmp(args, "log", 3)) {
+    if (!strncmp(args, "pix3d", 5)) {
+        if (sscanf(args + 5, "%d %d", &laguna_pix3d_x, &laguna_pix3d_y) != 2)
+            laguna_pix3d_x = laguna_pix3d_y = -1;
+    } else if (!strncmp(args, "pix", 3)) {
+        if (sscanf(args + 3, "%d %d", &laguna_pix_x, &laguna_pix_line) != 2)
+            laguna_pix_line = -1;
+        dev->svga.fullchange = changeframecount;
+    } else if (!strncmp(args, "log", 3)) {
         laguna_log_level = atoi(args + 3);
         laguna_log_count = 0;
         pclog("Laguna: log level %d\n", laguna_log_level);
@@ -5136,12 +5653,26 @@ laguna_debug_hook(const char *args)
               laguna_r3d32(dev, 0x424), dev->pf_int_en, dev->pf_irq, dev->irq_state, dev->svga.vert_int, dev->svga.crtc[0x11]);
         pclog("Laguna: format %04x ext_ovl %02x key %02x/%02x vs_control %08x\n", dev->format, dev->mmio[0xb4],
               dev->mmio[0xb8], dev->mmio[0xbc], dev->vs_control);
+        if (dev->chip != LAGUNA_5465)
+            pclog("Laguna: windows START/STOP 1 %02x/%02x 2 %02x/%02x 3 %02x/%02x win2 %d,%d-%d,%d RESIZE %08x %08x %08x armed %x auto-BitBLTs %u\n",
+                  dev->mmio[0xde], dev->mmio[0xdf], dev->mmio[0xd4], dev->mmio[0xd5], dev->mmio[0xca], dev->mmio[0xcb],
+                  laguna_r16(dev, 0xcc), laguna_r16(dev, 0xce), laguna_r16(dev, 0xd0), laguna_r16(dev, 0xd2),
+                  laguna_r16(dev, 0x408) | (laguna_r16(dev, 0x40a) << 16), laguna_r16(dev, 0x40c) | (laguna_r16(dev, 0x40e) << 16),
+                  laguna_r16(dev, 0x410) | (laguna_r16(dev, 0x412) << 16), dev->ab_armed, dev->ab_count);
         pclog("Laguna: CR08 %02x AR13 %02x memaddr_latch %x scrollcache %d x_add %d hdisp %d htotal %d hblank %d-%d ovsc %d\n",
               dev->svga.crtc[8], dev->svga.attrregs[0x13], dev->svga.memaddr_latch, dev->svga.scrollcache,
               dev->svga.x_add, dev->svga.hdisp, dev->svga.htotal, dev->svga.hblankstart, dev->svga.hblank_end_val,
               dev->svga.monitor->mon_overscan_x);
         pclog("Laguna: lfb %08x mmio %08x ramdac %d bpp %d rowoffset %d ma_latch %x\n", dev->lfb_base, dev->mmio_base,
               dev->svga.ramdac_type, dev->svga.bpp, dev->svga.rowoffset, dev->svga.memaddr_latch);
+        pclog("Laguna: render %s map8 %s dac_mask %02x AR10 %02x AR14 %02x GR5 %02x SR7 %02x\n",
+              (dev->svga.render == svga_render_8bpp_highres) ? "8bpp_highres" :
+              (dev->svga.render == svga_render_8bpp_lowres) ? "8bpp_lowres" :
+              (dev->svga.render == svga_render_16bpp_highres) ? "16bpp_highres" :
+              (dev->svga.render == svga_render_4bpp_highres) ? "4bpp_highres" :
+              (dev->svga.render == svga_render_text_80) ? "text_80" : "other",
+              (dev->svga.map8 == dev->svga.pallook) ? "pallook" : "other", dev->svga.dac_mask,
+              dev->svga.attrregs[0x10], dev->svga.attrregs[0x14], dev->svga.gdcreg[5], dev->svga.seqregs[7]);
         for (int i = 0; i < 16; i++)
             pclog("Laguna: pal %02x = %02x %02x %02x -> %06x\n", i, dev->svga.vgapal[i].r, dev->svga.vgapal[i].g,
                   dev->svga.vgapal[i].b, dev->svga.pallook[i] & 0xffffff);
@@ -5231,6 +5762,15 @@ laguna_init(const device_t *info)
     for (int i = 0; i < 16; i++)
         dev->extpallook[i] = 0xff000000;
 
+    /* the 5464's V-Port takes Beige's video input (none by default) */
+    if (dev->chip == LAGUNA_5464) {
+        dev->vin = vinput_init();
+        if (dev->vin) {
+            timer_add(&dev->vin_timer, laguna_vport_field, dev, 0);
+            timer_on_auto(&dev->vin_timer, vinput_field_period(dev->vin));
+        }
+    }
+
     laguna_debug_dev = dev;
     debug_cmd_set_device_hook(laguna_debug_hook);
 
@@ -5245,6 +5785,10 @@ laguna_close(void *priv)
     if (laguna_debug_dev == dev) {
         laguna_debug_dev = NULL;
         debug_cmd_set_device_hook(NULL);
+    }
+    if (dev->vin) {
+        timer_disable(&dev->vin_timer);
+        vinput_close(dev->vin);
     }
     svga_close(&dev->svga);
     ddc_close(dev->ddc);
@@ -5321,6 +5865,7 @@ static const device_config_t gd5464_config[] = {
         }
     },
     LAGUNA_MEMORY_CONFIG(4),
+    VINPUT_CONFIG, /* the V-Port's video input */
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };

@@ -1546,8 +1546,12 @@ svga_latch_panning(svga_t *svga)
             svga->half_pixel  = 0;
             svga->scrollcache &= 0x07;
         } else {
-            if (svga->scrollcache > 7)
-                svga->scrollcache = 7;
+            /* Beige: bit 3 of the pel panning is a 9-dot text mode bit; the
+               IBM VGA table has no shift for 8-15 in the 256-colour mode,
+               and the hardware uses bits 2:0 (as the 16-colour modes above
+               and DOSBox's (val & 7) / 2). Clamping to 7 shifted 3 pixels
+               where a BIOS's text-mode 08h was left in AR13 (Cirrus Laguna). */
+            svga->scrollcache &= 0x07;
             svga->half_pixel  = svga->scrollcache & 0x01;
             svga->scrollcache = (svga->scrollcache & 0x06) >> 1;
         }
@@ -1684,8 +1688,7 @@ svga_poll(void *priv)
                     svga->half_pixel  = 0;
                     svga->scrollcache &= 0x07;
                 } else {
-                    if (svga->scrollcache > 7)
-                        svga->scrollcache = 7;
+                    svga->scrollcache &= 0x07; /* Beige: as in svga_latch_panning() */
                     svga->half_pixel  = svga->scrollcache & 0x01;
                     svga->scrollcache = (svga->scrollcache & 0x06) >> 1;
                 }
