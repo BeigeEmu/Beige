@@ -43,6 +43,20 @@ static host_reg_set_t host_fp_reg_set;
 extern codegen_lazy_list_t *codegen_lazy_site;
 int codegen_lazy_fp    = 0;
 int codegen_lazy_fp_on = 1;
+/*Beige (Phase 3e): the XMM registers too (BEIGE_LAZY_XMM=0: written back at
+  every access, as before)*/
+int codegen_lazy_xmm_on = 1;
+/*Beige (Phase 3e): a fault check (CMP_JNBE) keeps them too, its exit storing
+  them (BEIGE_LAZY_CHECK=0: written back at the check, as before)*/
+int codegen_lazy_check_on = 1;
+#endif
+#if defined __amd64__ || defined _M_X64
+/*Beige (Phase 3c): R12 allocatable (BEIGE_HOST_R12=0: not, as before), and
+  not in the block being compiled (NO_IMMEDIATES: set by codegen_block.c)*/
+int codegen_host_r12   = 1;
+int codegen_reg_no_r12 = 0;
+#endif
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
 /*Beige: the cycle count's host register kept by the last lazy flush, which
   the drop after its uop leaves alone*/
 static int lazy_cycles_kept;
@@ -470,6 +484,12 @@ codegen_reg_reset(void)
     host_reg_set.reg_list    = codegen_host_reg_list;
     host_reg_set.locked      = 0;
     host_reg_set.nr_regs     = CODEGEN_HOST_REGS;
+#if defined __amd64__ || defined _M_X64
+    /*Beige (Phase 3c): R12, the list's last, holds the RAM base in a
+      NO_IMMEDIATES block (BEIGE_HOST_R12=0: never allocated, as before)*/
+    if (!codegen_host_r12 || codegen_reg_no_r12)
+        host_reg_set.nr_regs = CODEGEN_HOST_REGS - 1;
+#endif
     host_fp_reg_set.regs     = host_fp_regs;
     host_fp_reg_set.dirty    = host_fp_reg_dirty;
     host_fp_reg_set.reg_list = codegen_host_fp_reg_list;
@@ -1442,14 +1462,24 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
             const int ir_reg = IREG_GET_REG(reg_set->regs[c].reg);
             void     *home   = NULL;
 
+            int       dq     = 0;
+
             if ((ireg_data[ir_reg].native_size == REG_FPU_ST_DOUBLE) && (block->flags & CODEBLOCK_STATIC_TOP))
                 home = &cpu_state.ST[reg_set->regs[c].reg & 7];
             else if ((ireg_data[ir_reg].native_size == REG_DOUBLE) && (ireg_data[ir_reg].is_volatile == REG_PERMANENT) && ((uintptr_t) ireg_p(ir_reg) >= 256))
                 home = ireg_p(ir_reg);
+            /*Beige (Phase 3e): an XMM register, whose home is cpu_sse.xmm[]:
+              SSE loops with memory operands kept them in host registers only
+              between accesses*/
+            else if (codegen_lazy_xmm_on && (ireg_data[ir_reg].native_size == REG_DQWORD) && (ireg_data[ir_reg].is_volatile == REG_PERMANENT)) {
+                home = ireg_p(ir_reg);
+                dq   = 1;
+            }
             if (home && (list->fp_nr < 8)) {
                 list->fp[list->fp_nr].p        = home;
                 list->fp[list->fp_nr].host_reg = reg_set->reg_list[c].reg;
                 list->fp[list->fp_nr].store    = reg_set->dirty[c];
+                list->fp[list->fp_nr].dq       = dq;
                 list->fp_nr++;
                 continue;
             }

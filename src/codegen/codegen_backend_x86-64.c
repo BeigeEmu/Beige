@@ -102,7 +102,13 @@ host_reg_def_t codegen_host_reg_list[CODEGEN_HOST_REGS] = {
   them across funcion calls*/
     { REG_EAX, 0},
     { REG_EBX, 0},
-    { REG_EDX, 0}
+    { REG_EDX, 0},
+  /*Beige (Phase 3c): R12, callee-saved and saved by the prologue, last, so it
+  is taken only when the others are busy. A NO_IMMEDIATES block keeps the RAM
+  base in it and allocates without it (codegen_reg_reset_block()). No
+  routine a block calls corrupts it: the REP routine saves it, the link
+  routine runs once the block's registers are written back*/
+    { REG_R12, HOST_REG_FLAG_NO_BYTE}
 };
 
 /* The Windows x64 frame: the 32 bytes of home space a called function may

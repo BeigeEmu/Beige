@@ -1038,7 +1038,10 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 #    if defined __amd64__ || defined _M_X64
                     /*Beige: a memory access through the inline lookup, whose
                       only way out is its slow path: FP registers stay too*/
-                    codegen_lazy_fp = codegen_lazy_fp_on && codegen_uop_mem_inline(uop);
+                    codegen_lazy_fp = codegen_lazy_fp_on && (codegen_uop_mem_inline(uop) ||
+                                                             /*Beige (3e): a fault check, whose exit stores them
+                                                               (codegen_check_exit())*/
+                                                             (codegen_lazy_check_on && ((uop->type & UOP_MASK) == (UOP_CMP_JNBE & UOP_MASK))));
 #    endif
                     codegen_reg_flush_lazy(ir, block);
                     codegen_lazy_fp = 0;
