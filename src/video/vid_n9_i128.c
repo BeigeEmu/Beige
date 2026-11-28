@@ -234,6 +234,7 @@ typedef struct n9_t {
     uint32_t gintp;
     uint32_t gintm;
     uint32_t dma_regs[8];
+    uint32_t bm_last; /* Series 4 bus master status, last seen (edges) */
 
     uint32_t db_adr_pending; /* written, not yet taken at vblank */
 
@@ -650,6 +651,67 @@ n9_recalctimings(svga_t *svga)
            ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70));
 }
 
+/* Series 4 PCI bus master status write: on an edge
+   of a status bit that PCI_BMTM (RBASE_I E4h) leaves unmasked (mask bit 0),
+   the chip writes the status dword, bit 31 set, to PCI_BMWA (E0h) in system
+   memory. The engine runs synchronously here, so a command is a busy pulse:
+   DEB/MCB/PRV/RPB rise and fall around it, DLPB around a list run, the DMA
+   idle bit falls and rises around a host DMA. The mask table's bit order is
+   taken from its names (its rising/falling descriptions for VBLANK disagree
+   with the names). No Win9x driver of Number Nine's programs it. */
+#define N9_BM_DEB    0x001
+#define N9_BM_MCB    0x002
+#define N9_BM_PRV    0x008
+#define N9_BM_RPB    0x010
+#define N9_BM_DLPB   0x040
+#define N9_BM_DMAI   0x100
+#define N9_BM_VBLANK 0x800
+#define N9_BM_ENGINE (N9_BM_DEB | N9_BM_MCB | N9_BM_PRV | N9_BM_RPB)
+
+static uint32_t
+n9_bm_status(n9_t *n9, uint32_t set, uint32_t clr)
+{
+    uint32_t st = N9_BM_DMAI;
+
+    if (n9->dl_qn)
+        st |= N9_BM_DLPB;
+    st |= (n9->gintp & 2) << 8; /* HBINT 9 */
+    st |= (n9->gintp & 1) << 10; /* VBINT 10 */
+    if (n9->svga.cgastat & 8)
+        st |= N9_BM_VBLANK;
+    return (st | set) & ~clr;
+}
+
+static void
+n9_bm_update(n9_t *n9, uint32_t st)
+{
+    /* Mask bit n: status bit, rising (1) or falling (0) edge. */
+    static const uint8_t map[21][2] = {
+        { 7, 0 }, { 7, 1 }, { 8, 0 }, { 8, 1 }, { 0, 0 }, { 0, 1 }, { 9, 1 }, { 10, 1 }, { 11, 0 }, { 11, 1 }, { 1, 0 },
+        { 1, 1 }, { 2, 1 }, { 3, 0 }, { 3, 1 }, { 4, 0 }, { 4, 1 }, { 5, 0 }, { 5, 1 }, { 6, 0 }, { 6, 1 }
+    };
+    uint32_t old  = n9->bm_last;
+    uint32_t mask = n9->dma_regs[(0xe4 - 0xd0) >> 2];
+    uint32_t addr = n9->dma_regs[(0xe0 - 0xd0) >> 2] & ~3u;
+    int      trig = 0;
+
+    if (n9->type != N9_T2R4)
+        return;
+    n9->bm_last = st;
+    if ((old == st) || ((mask & 0x1fffff) == 0x1fffff))
+        return;
+    for (int i = 0; i < 21; i++)
+        if (!(mask & (1u << i)) && (((map[i][1] ? (st & ~old) : (old & ~st)) >> map[i][0]) & 1))
+            trig = 1;
+    if (trig && addr && (n9->pci_regs[0x04] & 0x04)) {
+        uint32_t v = st | 0x80000000;
+
+        dma_bm_write(addr, (uint8_t *) &v, 4, 4);
+        if (n9_do_log > 1)
+            n9_log("N9: bus master status %08X -> %08X\n", v, addr);
+    }
+}
+
 static void
 n9_vblank_start(svga_t *svga)
 {
@@ -671,8 +733,19 @@ n9_vblank_start(svga_t *svga)
 
     n9->gintp |= 0x01; /* VB_INT */
     n9_update_irq(n9);
+    n9_bm_update(n9, n9_bm_status(n9, N9_BM_VBLANK, 0));
 
     n9_dlp_vblank(n9);
+}
+
+/* The bus master's VBLANK falling edge. */
+static void
+n9_line_callback(svga_t *svga)
+{
+    n9_t *n9 = (n9_t *) svga->priv;
+
+    if ((n9->bm_last & N9_BM_VBLANK) && !(svga->cgastat & 8))
+        n9_bm_update(n9, n9_bm_status(n9, 0, 0));
 }
 
 /* ------------------------------------------------------------------------ */
@@ -2331,8 +2404,9 @@ n9_trian3d(n9_t *n9)
             seen[nseen][0]   = s.c3d;
             seen[nseen][1]   = s.ac;
             seen[nseen++][2] = k2;
-            n9_log("N9: 3D state c3d %08X ac %08X tc %08X buf %08X alpha %08X fog %08X glb %08X\n", s.c3d, s.ac, s.tc,
-                   n9_dreg(n9, DE_BUF_CTRL), s.alpha, s.fog, n9_dreg(n9, DE_GLBLENDC));
+            n9_log("N9: 3D state c3d %08X ac %08X tc %08X buf %08X alpha %08X fog %08X glb %08X style %02X pat %02X\n",
+                   s.c3d, s.ac, s.tc, n9_dreg(n9, DE_BUF_CTRL), s.alpha, s.fog, n9_dreg(n9, DE_GLBLENDC),
+                   n9_dreg(n9, DE_CMD_STY), n9_dreg(n9, DE_CMD_PAT));
         }
     }
 
@@ -2599,7 +2673,7 @@ n9_3d_fp_colour(n9_t *n9, uint32_t off, uint32_t val)
 }
 
 static void
-n9_de_execute(n9_t *n9)
+n9_de_execute_cmd(n9_t *n9)
 {
     int      opc = n9->dregs[DE_CMD_OPC >> 2] & 0xff;
     uint32_t xy0 = n9->dregs[DE_XY0 >> 2];
@@ -2672,6 +2746,17 @@ n9_de_execute(n9_t *n9)
 
     n9->dregs[DE_INTP >> 2] |= 1;
     n9_update_irq(n9);
+}
+
+/* A drawing command, a busy pulse for the Series 4 bus master. */
+static void
+n9_de_execute(n9_t *n9)
+{
+    if (n9->type == N9_T2R4)
+        n9_bm_update(n9, n9_bm_status(n9, N9_BM_ENGINE, 0));
+    n9_de_execute_cmd(n9);
+    if (n9->type == N9_T2R4)
+        n9_bm_update(n9, n9_bm_status(n9, 0, 0));
 }
 
 static uint32_t
@@ -2829,8 +2914,18 @@ n9_dlp_resume(n9_t *n9)
 }
 
 /* An end address written (DL_CNTRL with STOP clear). */
+static void n9_dlp_run_list(n9_t *n9, uint32_t end);
+
 static void
 n9_dlp_run(n9_t *n9, uint32_t end)
+{
+    n9_bm_update(n9, n9_bm_status(n9, N9_BM_DLPB, 0));
+    n9_dlp_run_list(n9, end);
+    n9_bm_update(n9, n9_bm_status(n9, 0, 0));
+}
+
+static void
+n9_dlp_run_list(n9_t *n9, uint32_t end)
 {
     int fmt1 = !!(n9->dregs[DE_DL_CNTRL >> 2] & 0x20000000);
 
@@ -2857,7 +2952,7 @@ n9_dlp_run(n9_t *n9, uint32_t end)
         n9->dl_vb   = 1;
         n9->dl_wait = 0;
         n9_dlp_resume(n9);
-        n9_dlp_run(n9, end);
+        n9_dlp_run_list(n9, end);
         return;
     }
     n9->dl_newstart = 0;
@@ -2871,6 +2966,7 @@ n9_dlp_vblank(n9_t *n9)
         n9->dl_wait = 0;
         n9->dl_vb   = 1;
         n9_dlp_resume(n9);
+        n9_bm_update(n9, n9_bm_status(n9, 0, 0));
     }
 }
 
@@ -3069,6 +3165,8 @@ n9_dma_reg_write(n9_t *n9, uint32_t off, uint32_t val)
         uint32_t len = (val & 0x3ffff) * 8;
         uint8_t  buf[4096];
 
+        n9_bm_update(n9, n9_bm_status(n9, 0x80, N9_BM_DMAI));
+
         if (n9_do_log)
             n9_log("N9: DMA %08X -> %07X, %u bytes\n", src, dst, len);
         while (len) {
@@ -3085,6 +3183,7 @@ n9_dma_reg_write(n9_t *n9, uint32_t off, uint32_t val)
             len -= n;
         }
         n9->dma_regs[2] = val & ~0x3ffffu;
+        n9_bm_update(n9, n9_bm_status(n9, 0, 0));
     }
 }
 
@@ -3881,6 +3980,10 @@ n9_reset_regs(n9_t *n9)
     n9->wregs[0x4c >> 2] = 0xffffffff;
     n9->dregs[DE_MASK >> 2] = 0xffffffff;
     n9->xfer.active = 0;
+    if (n9->type == N9_T2R4) {
+        n9->dma_regs[(0xe4 - 0xd0) >> 2] = 0x1fffff; /* bus master: every trigger masked */
+        n9->dma_regs[(0xe0 - 0xd0) >> 2] = 0;
+    }
 }
 
 static void
@@ -3931,6 +4034,8 @@ n9_init(const device_t *info)
     svga->decode_mask       = n9->vram_mask;
     svga->vram_display_mask = n9->vram_mask;
     svga->vblank_start      = n9_vblank_start;
+    if (n9->type == N9_T2R4)
+        svga->line_callback = n9_line_callback;
     svga->ramdac            = device_add((n9->type == N9_T2R4) ? &ibm_rgb528_ramdac_device : &ibm_rgb526_ramdac_device);
     svga->clock_gen         = svga->ramdac;
     svga->getclock          = ibm_rgb528_getclock;
@@ -3982,7 +4087,11 @@ n9_init(const device_t *info)
     if (n9->type == N9_T2R4)
         subsys = ((memory >> 2) - 1) & 7;
     else
-        subsys = (memory >= 8) ? 0x04 : 0x00;
+        /* Bits 2:0 the memory size, bit 4 SGRAM: Windows 2000's n9i3d.sys
+           (5.01.104, also Number Nine's own) names the DAC "IBM RGB526
+           SGRAM" with bit 4 set and "... WRAM" without (inferred from the
+           miniport; Win2000 showed WRAM for the SGRAM board before). */
+        subsys = ((memory >= 8) ? 0x04 : 0x00) | ((bios_local & N9_BIOS_WRAM) ? 0x00 : 0x10);
     n9->pci_regs[0x2c] = 0x5d;
     n9->pci_regs[0x2d] = 0x10;
     n9->pci_regs[0x2e] = subsys & 0xff;
@@ -4012,12 +4121,18 @@ n9_init(const device_t *info)
         } else
             n9->pci_regs[0x06] = 0x80;
     } else {
-        /* BAR0/1 32 MB windows, BAR2 4 MB XY window, BAR3 reserved, BAR4 64 KB
-           registers, BAR5 256 bytes of I/O, 32 KB expansion ROM. */
+        /* BAR0/1 32 MB windows, BAR2 4 MB XY window, BAR3 (1Ch) a reserved
+           memory BAR that still requests space (XYW_AD[B]: 4-32 MB by CJ[7:6],
+           4 MB at CJ 00) and decodes nothing here,
+           BAR4 64 KB registers, BAR5 256 bytes of I/O, 32 KB expansion ROM.
+           BAR3 must be sized: NT4's VideoPortGetAccessRanges packs the BARs
+           it finds, and n9i3d.sys maps ranges 4 and 5 as the registers and
+           the I/O -- with BAR3 empty they were range 3 and 4, range 5 was
+           empty, VideoPortGetDeviceBase failed and FindAdapter gave up. */
         n9->bar_mask[0] = 0xfe000000;
         n9->bar_mask[1] = 0xfe000000;
         n9->bar_mask[2] = 0xffc00000;
-        n9->bar_mask[3] = 0;
+        n9->bar_mask[3] = 0xffc00000;
         n9->bar_mask[4] = 0xffff0000;
         n9->bar_mask[5] = 0xffffff00;
         n9->bar[5]      = 0x01;

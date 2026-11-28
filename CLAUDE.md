@@ -2348,7 +2348,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `Work-Rigs\laguna\stage3-shots`. Report: `F:\Claude\Beige\Reports\Cirrus Laguna GD546x - third stage 2026-11-27.md`.
 - **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first to third stages;
   reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
-  stage 2026-11-23.md` and `... - third stage 2026-11-23.md`): the Imagine 128 Series 3
+  stage 2026-11-23.md`, `... - third stage 2026-11-23.md` and `... - fourth stage 2026-11-27.md`): the Imagine 128 Series 3
   "Ticket to Ride" (`n9_revolution3d`, 105D:493D, PCI, 4/8 MB; BIOS 3.03.04 SGRAM default, 3.03.03 WRAM) and Series 4
   "SilverHammer" (`n9_revolution4_pci` / `n9_revolution4_agp`, 105D:5348, 8/16/32 MB SGRAM; BIOS 3.06.04 default,
   3.06.00), ROMs `video/numbernine/`, register usage as in X.Org's i128 driver. BARs: T2R 10h/14h memory windows (32 MB), 18h XY window
@@ -2423,14 +2423,34 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   CPU, texture filtering, polygon and image tests; ~40% of real time in the race, 3D ~40% of host time); on the
   4 MB T2R its fill-rate and texture-rendering tests draw black (800x600x16 with three buffers and Z leaves no room
   for their textures and REV3DD32 then draws untextured: TEX_CNTRL 0); with 8 MB they draw (rig now 8 MB). On the
-  T2R4 3DMark 99 exits silently when the benchmark starts (mode set to 16 bpp and back, no 3D drawn: open).
+  T2R4 3DMark 99 exits silently when the benchmark starts (mode set to 16 bpp and back, no 3D drawn: open; fourth
+  stage, traced with debug_cmd bps in SHD32.DLL: the flip chain, the 16-bit Z buffer and the D3D context are all
+  created without error -- ContextCreate B00B7860 returns at B00B7B49 -- and then no further HAL call comes, no C++
+  exception is raised, no unhandled-exception filter runs; the context goes at DLL detach).
+  Fourth stage (2026-11-28; report `Reports\Number Nine Revolution 3D and IV - fourth stage 2026-11-27.md`): the
+  T2R's BAR3 (1Ch, XYW_AD[B], "reserved") is a sized 4 MB memory BAR that decodes nothing (4-32 MB by CJ[7:6]) -- NT's VideoPortGetAccessRanges packs the BARs it finds and n9i3d.sys maps ranges 4
+  and 5 as registers and I/O; T2R subsystem ID bit 4 = SGRAM (n9i3d.sys 5.01 names the DAC "IBM RGB526 SGRAM" with
+  it, "WRAM" without; set unless the WRAM BIOS is chosen; inferred). T2R4 PCI bus master status write (PCI_BMWA
+  E0h / PCI_BMTM E4h in RBASE_I): on an unmasked edge (mask bit 0; reset all masked) of a status bit
+  the status dword with bit 31 is written to BMWA through `dma_bm_write`, with PCI command bit 2; engine commands
+  are DEB/MCB/PRV/RPB busy pulses, list runs DLPB, host DMA the DMA-idle bit, VBLANK from vblank start and a
+  line callback; the mask table's bit order taken from its names. No Number Nine driver programs it. The 3D state
+  log shows CMD STYLE/PATRN (no 3D stipple or area pattern seen from any driver yet).
+  Software 3D keeps its exact per-pixel rounding (owner, 2026-11-27): no incremental span interpolation or other
+  change of the arithmetic, even for speed; speed work only if bit-exact.
   Debug: `BEIGE_N9_TEXDUMP=<dir>` writes each new texture's LOD0 (PPM + alpha PGM), `BEIGE_N9_LOG=1` logs each new
   texture set-up and 3D state and the DAC's indexed writes with CS:EIP, debug_cmd `dev log <n>` sets the log level
   while running, `dev dac` dumps the RAMDAC, palette and display state. Not done: the T2R's PCI DMA (no Win9x
-  driver code uses it), the PCI bus master status write (PCI_BMWA/BMTM), area patterns and stipple in 3D, VQ/tiled
-  texture cache, interlace, stereo (DB_ADR2), zoom, the virtual buffer, banked VESA modes; NT4 drivers on
-  `Driver ISOs\Number Nine Revolution 3D and IV WinNT4 drivers (n9i3d, t2r4mini).iso` (rig
-  `Work-Rigs\n9-revolution\n9-nt4`); Number Nine made no Windows 2000 driver. Verified (rig `Work-Rigs\n9-revolution\n9rev-w98`, AX6BC, Win98 SE, drivers on
+  driver code uses it), area patterns and stipple in 3D, VQ/tiled texture cache, interlace, stereo (DB_ADR2),
+  zoom, the virtual buffer. NT4: the `n9i3d.sys`/`t2r4mini.sys` that sat in `WinNT\Revolution*_nt4` are Windows 2000
+  miniports (subsystem 5.0, a 50h-byte VIDEO_HW_INITIALIZATION_DATA passed once, which NT4's videoprt refuses: NT
+  kept vga.sys), now in `Drivers\...\Win2000\` and on `Driver ISOs\Number Nine Revolution 3D and IV Win2000 drivers
+  (n9i3d 5.01.104, t2r4mini 5.01.105.01).iso`; Number Nine's NT4 drivers (`410338.exe` 4.103.38, `04062027.exe`
+  04.062.027) are on `Driver ISOs\Number Nine Revolution 3D and IV WinNT4 drivers (4.103.38, 04.062.027).iso` and
+  run on NT4 (rig `Work-Rigs\n9\n9-nt4`, P6BAP): the T2R at 640x480x8 and 800x600x16 (test bitmap right), the T2R4
+  PCI at 640x400x8 and 800x600x16. Windows 2000's own inbox driver ("Number Nine Visual Technologies Revolution
+  3D" / "... Revolution 4") runs both at 1024x768x16 (rig `Work-Rigs\n9\n9-w2k`). Verified (rig
+  `Work-Rigs\n9\n9-w98`, until 2026-11-27 `Work-Rigs\n9-revolution\n9rev-w98`, AX6BC, Win98 SE, drivers on
   `Driver ISOs\Number Nine Revolution 3D and IV Win9x drivers (...).iso`): both POST with their sign-on, VGA text and
   graphics, VESA 101h/105h/111h/112h/114h with the LFB from DOS, Win98's REV3D 06.061.201 at 640x480x8 and
   800x600x16/32, REV4 2.14 at 800x600x32 and 800x600x8; second stage (DirectX 9.0c's DxDiag): DirectDraw tests on the T2R4
