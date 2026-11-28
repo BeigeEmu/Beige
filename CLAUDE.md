@@ -2450,7 +2450,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   T2R4 3DMark 99 exits silently when the benchmark starts (mode set to 16 bpp and back, no 3D drawn: open; fourth
   stage, traced with debug_cmd bps in SHD32.DLL: the flip chain, the 16-bit Z buffer and the D3D context are all
   created without error -- ContextCreate B00B7860 returns at B00B7B49 -- and then no further HAL call comes, no C++
-  exception is raised, no unhandled-exception filter runs; the context goes at DLL detach).
+  exception is raised, no unhandled-exception filter runs; the context goes at DLL detach). Fifth stage
+  (2026-11-28): only with triple buffering -- with Frame Buffer "Double" 3DMark 99 runs on the T2R4 (race and first
+  person drawn right); triple stays open. Banked VESA (4F05h) works on both chips from DOS (VBET.COM 101/111):
+  both BIOSes spin on MW1_CTRL bit 8 read through I/O 40h (T2R C000:072F, T2R4 C000:0748) before each window
+  move, so that I/O read goes through `n9_w_read()` and bit 8 reads 1 on the T2R4 too (it read 0: every banked
+  mode hung black). The T2R BIOS leaves DAC entries 40h-FFh black after a VESA 8 bpp mode set (VBET's 101 shows
+  only its first 64 colours; not checked against a real card). Tomb Raider II runs Direct3D on both chips (title,
+  demo; the fourth stage's T2R4 "hang" was a debug_cmd spin breakpoint left armed on RaiseException); Turok 1.0's
+  Direct3D faults in its own VIDEO_D3D.DLL (1000AD47, a null table) identically on both chips (the game, run from
+  the CD copy, not the card).
   Fourth stage (2026-11-28; report `Reports\Number Nine Revolution 3D and IV - fourth stage 2026-11-27.md`): the
   T2R's BAR3 (1Ch, XYW_AD[B], "reserved") is a sized 4 MB memory BAR that decodes nothing (4-32 MB by CJ[7:6]) -- NT's VideoPortGetAccessRanges packs the BARs it finds and n9i3d.sys maps ranges 4
   and 5 as registers and I/O; T2R subsystem ID bit 4 = SGRAM (n9i3d.sys 5.01 names the DAC "IBM RGB526 SGRAM" with
