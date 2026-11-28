@@ -2054,8 +2054,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     debug_cmd `dev ovl` logs the active overlay registers. Not done: YUV 4:1:1 overlay sources, the macroblock
     GFXBLOCK type (reserved). Rig `Work-Rigs\i810\m6tsl-gfx`;
     report `F:\Claude\Beige\Reports\i815 graphics 2026-11-14.md`.
-- **Intel 740** (`src/video/vid_intel_i740.c`, `intel_i740_agp`, "Intel 740", 2026-11-23, second stage; third stage
-  2026-11-28, branch `i740-stage3`): the AGP
+- **Intel 740** (`src/video/vid_intel_i740.c`, `intel_i740_agp`, "Intel 740", 2026-11-23, second stage; third and
+  fourth stages 2026-11-28, branches `i740-stage3`/`i740-stage4`): the AGP
   card (8086:7800, revision 21h = A2, subsystem 8086:0100), 2/4/8 MB (default 8) in one DRAM row (8 MB = 16 Mbit
   parts: with two 4 MB rows the BIOS found 8 MB in row 0 and only 4 MB answered), from the i740 datasheet (PCI
   space, the DRAM XRs), XFree86 3.3.6's i740 driver (XR/CR extensions, VCLK formula, cursor, BLT registers, the
@@ -2091,7 +2091,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   with 080008h/070307h). Instructions (LP/HP FIFO, batch buffers): bits 31:29 the client -- 3 2D (bits 23:16
   which registers follow: 00 the full load BR00-07,09,0A,08; 02 BR03,06,07,08; 03 BR00,01,02,04,05; 04
   BR06,07,08; 05 host data, a 16-bit count), 4 parser (8000000xh store DWords at an address -- the driver's
-  counters in its status page; 8002xxxxh batch buffer of xxxx+1 QWords at an address, nested; 8009xxxxh waits
+  counters in its status page; 8002xxxxh batch buffer of xxxx+1 QWords at an address, nested -- one that is
+  its batch's last instruction (an A0000000h pad aside) chains instead: gfxdd32 links a submission's 128 KB
+  buffers so, more than six of them under the 3D timing, and the old six-deep stack dropped the rest; 8009xxxxh waits
   for a queued flip; 8007/8008xxxxh flush markers), 5 no-op, 0/1/2 3D. Batch buffers run from a stack and FIFO
   DWords queue behind a stalled parser; instruction buffers grow as needed. 2D: a load ending with BR08 starts
   the BLT, run at once (ROP3, solid/mono/colour patterns, colour or mono sources from memory -- mono with BR00's
@@ -2112,29 +2114,32 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   indices first texel in the high bits, inferred); bit 8 tiled; 25:23 a 1-64 log2 code from the driver's
   context, always 5, meaning unknown. The SDM's compressed AYUV formats are never made by this driver.
   Software rasteriser into RGB 565 with 16-bit Z: Gouraud/flat, 1/w texture coordinates, the level of detail
-  per pixel from the perspective-correct derivatives, the D3DFILTER modes (MIPNEAREST/MIPLINEAR the nearest
-  level, LINEARMIP* two levels blended; magnification level 0), wrap/mirror/clamp, the map blends, specular,
-  fog, alpha test, the D3DBLEND factors, D3DCMP Z, culling, colour key. Textures (always AGP) are tiled by the
-  driver: 16-byte columns of 32 rows along the level's width, by bytes whatever the texel size (Intel's Y-major
-  layout; checked for 16-bit textures, inferred for 8-bit and smaller). A flip (state 82) shows its buffer at the
-  next VSYNC and stalls the parser until then (the flip counter stored after it is what DirectDraw waits on); a
-  flip redraws every line. 3D timing (SDM 290617-001 Table 4-1's measured rates: max(1480 ns, 290 ns + pixels x
-  15.2-21.7 ns) a triangle; flips wait for the engine) only with `I740_3D_TIMING=1`: with it 3DMark 99 hangs at
-  Game 2 in gfxdd32's command-buffer recycling (its pool of 32 x 128 KB full, it spins on the newest buffer's
-  last DWord, b00d0baf) and its status text comes out garbled. Verified (rig `Work-Rigs\i740\i740-w98`, AX6BC,
-  Win98 SE with DirectX 9.0c, driver `Driver ISOs\Intel i740 Win9x driver PV2.1 (21win9x).iso`): 640x480 to
-  1024x768 at 8/16/24 bpp (1152x864x16 offered), DDC monitor, DxDiag's DirectDraw tests all pass and its
-  Direct3D 7 cube, a full 3DMark 99 Max run (3529 3DMarks, 3625 CPU 3DMarks at 800x600x16 on a P II 300; the 3D
-  costs no time, so the score is not a real card's), Tomb Raider 2 in Direct3D (levels right), GLQuake through
-  Intel's OpenGL ICD (GFXGLICD.DLL), Moto Racer at 320x240, Media Player's MPEG in the overlay, Windows' restart.
-  Open: textures the application changes after loading come out wrong -- 3DMark 99's status-screen font at
-  800x600 (the texture's memory holds noise when it is drawn), GLQuake's status bar and console text, TR2's title
-  picture (smeared in memory already; the same with the interpreter); no BLT writes them, the CPU does, cause
-  not found. Not done: video capture, stretch BLT (gfxdd32 only ever sends 6000000Ah full BLTs), 3D lines/points
-  (the driver sends triangles), the LOD bias. `I740_TRACE=1` (2: every MMIO access and XR read) logs; debug_cmd
-  `dev` dumps the XRs, BLT, 3D and parser state, `dev trace on|off`, `dev 3dlog n` logs the next n 3D
-  instructions. Reports: `Reports\Intel i740 - first stage 2026-11-23.md`, `... - second stage 2026-11-23.md`,
-  `... - third stage 2026-11-27.md`.
+  per pixel from the perspective-correct derivatives plus the LOD bias (state 13h: gfxdd32 sends trunc((-1 -
+  bias) x 16), FFF0h = 0), the D3DFILTER modes (MIPNEAREST/MIPLINEAR the nearest level, LINEARMIP* two levels
+  blended; magnification level 0), wrap/mirror/clamp, the map blends, specular, fog, alpha test, the D3DBLEND
+  factors, D3DCMP Z, culling, colour key. Textures (always AGP) are tiled by the driver: 8-byte (QWord) columns
+  of 32 rows side by side along the level's width, by bytes whatever the texel size -- 3DMark 99's 128x128 4444
+  font, dumped as the driver left it (debug_cmd `dev texdump n prefix [address]`: PPM, raw bytes and the AGP
+  pages), is clean only so; the stages before had 16-byte columns and every texture smeared in 8-texel runs
+  (3DMark's status text and HUD, TR2's title, GLQuake's text). `I740_TILE_COL=16` gives the old layout. A flip
+  (state 82) shows its buffer at the next VSYNC and stalls the parser until then (the flip counter stored after
+  it is what DirectDraw waits on); a flip redraws every line. 3D timing (on by default, `I740_3D_TIMING=0` off;
+  SDM 290617-001 Table 4-1's measured rates: max(1480 ns, 290 ns + pixels x 15.2-21.7 ns) a triangle): the
+  engine stays busy that long on a timer, and a flip waits for the first VSYNC after it is idle. XR0A bit 3
+  maps 64 KB of the registers at A0000h, XR0E picking which (inferred; Intel's BIOSes reach MMIO 3000h-304Ch
+  so). Verified (rig `Work-Rigs\i740\i740-w98`, AX6BC, Win98 SE with DirectX 9.0c, driver `Driver ISOs\Intel
+  i740 Win9x driver PV2.1 (21win9x).iso`): 640x480 to 1024x768 at 8/16/24 bpp (1152x864x16 offered), DDC
+  monitor, DxDiag's DirectDraw tests all pass and its Direct3D 7 cube, a full 3DMark 99 Max run (2323
+  3DMarks, 3621 CPU 3DMarks at 800x600x16 on a P II 300 with the timing; 3529 without), Tomb Raider 2 and
+  Turok in Direct3D, GLQuake through Intel's OpenGL ICD (GFXGLICD.DLL), Moto Racer at 320x240, Media Player's
+  MPEG in the overlay, Windows' restart. NT4 (rig `i740-nt4`, the NT4 Workstation source image on the P6BAP):
+  Intel's gfx40 (pv30w-nt) installs but NT keeps VGA, as the Savage3D's and Rage Pro's miniports on that AGP
+  board. Not done: video capture, stretch BLT (gfxdd32 only ever sends 6000000Ah full BLTs), 3D lines/points
+  (the driver sends triangles), 80010000h (once, before overlay MR writes through the parser; one DWord,
+  ignored). `I740_TRACE=1` (2: every MMIO access and XR read) logs; debug_cmd `dev` dumps the XRs, BLT, 3D and
+  parser state, `dev trace on|off`, `dev 3dlog n` logs the next n 3D instructions. Reports: `Reports\Intel i740
+  - first stage 2026-11-23.md`, `... - second stage 2026-11-23.md`, `... - third stage 2026-11-27.md`,
+  `... - fourth stage 2026-11-28.md`.
 - **Rendition Verite V2100 and V2200** (`verite_v2100`: Diamond Stealth II S220, BIOS 1.36,
   `video/verite/v2100_s220_136a.rom`, 4 MB; `verite_v2200`: QDI Vision-1 as a PCI card, BIOS 1.44,
   `video/verite/v2200_qdi_144.rom`, 8 MB; `verite_v2200_agp`: the same board on the AGP bus, `DEVICE_AGP`,

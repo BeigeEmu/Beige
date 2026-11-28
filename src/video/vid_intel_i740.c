@@ -54,6 +54,7 @@
 #include <beige/vid_svga_render.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
+#include <beige/agpgart.h>
 #include <beige/debug_cmd.h>
 
 #define I740_ROM_DIR "roms/video/intel/"
@@ -164,6 +165,7 @@ typedef struct i740_t {
     rom_t         bios_rom;
     mem_mapping_t lfb_mapping;
     mem_mapping_t mmio_mapping;
+    mem_mapping_t mmio_win_mapping; /* XR0A bit 3: the registers at A0000h */
 
     uint8_t  pci_regs[256];
     uint8_t  pci_slot;
@@ -268,6 +270,9 @@ static void    i740_ovl_update(i740_t *dev);
 static int     i740_trace;
 static int     i740_unk_n;
 static int     i740_3dlog; /* 3D instructions still to log (debug_cmd "dev 3dlog n") */
+static int     i740_texdump_n;           /* textures still to dump (debug_cmd "dev texdump n prefix") */
+static char    i740_texdump_prefix[256];
+static unsigned i740_texdump_tex;         /* only this level-0 address, if not 0 */
 
 static video_timings_t timing_i740_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 10, .read_w = 10, .read_l = 10 };
 
@@ -339,6 +344,17 @@ i740_recalc_banking(i740_t *dev)
        its marker at page DRB x 8 must land at DRB/2 MB to find a 2 or 4 MB
        card's wrap) in 64 KB units. */
     svga->read_bank = svga->write_bank = dev->xr[XR_PAGE] << ((dev->xr[XR_ADDR_MAPPING] & 0x04) ? 16 : 14);
+
+    /* XR0A bit 3: the memory-mapped registers in the A0000h window, 64 KB
+       of them, XR0E picking which (inferred: Intel's BIOSes set XR0A = 09h,
+       XR0E = 0 and reach MMIO 3000h-304Ch at A000:3000h-304Ch -- the Leadtek
+       one writes 301Ch and 304Ch so; the 69000 calls the bit reserved). */
+    if (dev->mmio_win_mapping.base) {
+        if (dev->xr[XR_ADDR_MAPPING] & 0x08)
+            mem_mapping_enable(&dev->mmio_win_mapping);
+        else
+            mem_mapping_disable(&dev->mmio_win_mapping);
+    }
 }
 
 /* The local memory as the DRAM registers configure it (XR50: each row's
@@ -1725,9 +1741,9 @@ i740_dma_writel(i740_t *dev, uint32_t addr, uint32_t val)
    palettized, 17:16 the index size: 3 eight bits), RGB formats in 21:19 (0
    1555, 1 565, 2 4444, 3/4 YUV 4:2:2), bit 8 tiled. Textures live in AGP
    memory (the SDM: never in local memory), tiled by the driver (tilel2t.c):
-   columns of 16 bytes by 32 rows, side by side along the level's width --
-   found from DxDiag's DirectX logo and 3DMark 99's textures; each mip level
-   has its own address. The colour buffer is RGB 565, the Z buffer 16 bits.
+   columns of 8 bytes by 32 rows, side by side along the level's width --
+   found from 3DMark 99's status-screen font as the driver left it (see
+   i740_3d_texaddr); each mip level has its own address. The colour buffer is RGB 565, the Z buffer 16 bits.
    Rasterisation: pixel centres at integer coordinates, the top-left rule,
    1/w-corrected texture coordinates, colours and Z linear in screen space. */
 
@@ -1771,18 +1787,25 @@ i740_3d_yuv(int y, int u, int v, uint8_t *out)
 }
 
 /* The byte address of byte xb of row y of a level: tiled (format bit 8) in
-   columns of 16 bytes by 32 rows side by side along the level's width -- by
-   bytes, whatever the texel size, which is the Y-major tiling of Intel's
-   later chips (the 81x PRM's fence registers); found from DxDiag's and 3DMark
-   99's 16-bit textures, and taken (inferred) for the 8-bit and smaller
-   palettized ones and YUV. */
+   columns of 8 bytes (a QWord) by 32 rows, side by side along the level's
+   width, by bytes whatever the texel size. Found from 3DMark 99's 128x128
+   4444 status-screen font as the driver left it in memory (the only layout
+   of seven that gives clean glyphs); the second stage's 16-byte columns
+   (the Y-major tiling of Intel's later chips) smeared every texture
+   horizontally in 8-texel runs, unnoticed on photographic ones.
+   I740_TILE_COL=16 brings the old layout back for comparison. */
+static int i740_tile_col = 8;
+
 static inline uint32_t
 i740_3d_texaddr(const i740_t *dev, int lvl, uint32_t xb, int y, uint32_t pitch)
 {
     const uint32_t a = dev->r3d.tex[3 + lvl];
 
-    if (dev->r3d.tex[1] & 0x100)
-        return a + (y >> 5) * pitch * 32 + (xb >> 4) * 512 + (y & 31) * 16 + (xb & 15);
+    if (dev->r3d.tex[1] & 0x100) {
+        if (i740_tile_col == 16)
+            return a + (y >> 5) * pitch * 32 + (xb >> 4) * 512 + (y & 31) * 16 + (xb & 15);
+        return a + (y >> 5) * pitch * 32 + (xb >> 3) * 256 + (y & 31) * 8 + (xb & 7);
+    }
     return a + y * pitch + xb;
 }
 
@@ -1810,8 +1833,8 @@ i740_3d_texel(i740_t *dev, int lvl, int x, int y, uint8_t *out, uint32_t *raw)
     uint32_t       pitch = ((1u << ((lw > lvl) ? (lw - lvl) : 0)) * bits) >> 3;
     uint32_t       v;
 
-    if (pitch < 16)
-        pitch = 16;
+    if (pitch < 8)
+        pitch = 8;
 
     if (!rgb) {
         const uint32_t xbit = (uint32_t) x * bits;
@@ -2124,6 +2147,7 @@ i740_3d_tri(i740_t *dev, const i740_vtx_t *v0, const i740_vtx_t *v1, const i740_
     /* Screen-space gradients of W (1/w), U*W and V*W in texels: the pixel's
        level of detail comes from them (see below). */
     const int   lodq   = tex;
+    const float lod_bias = -(float) (int16_t) (r->state[0x13] & 0xffff) / 16.0f - 1.0f;
     const float ex1    = v1->x - v0->x, ey1 = v1->y - v0->y;
     const float ex2    = v2->x - v0->x, ey2 = v2->y - v0->y;
 #define I740_DX(a0, a1, a2) ((((a1) - (a0)) * ey2 - ((a2) - (a0)) * ey1) * iarea)
@@ -2222,6 +2246,10 @@ i740_3d_tri(i740_t *dev, const i740_vtx_t *v0, const i740_vtx_t *v1, const i740_
                     const float rho2 = (rx > ry) ? rx : ry;
 
                     lod = (rho2 > 0.0f) ? (0.5f * log2f(rho2)) : -1.0f;
+                    /* State 13h, the LOD bias: gfxdd32 (b00bca8c) sends
+                       trunc((-1 - D3D bias) x 16) clamped to -64..63, so the
+                       D3D bias is -v/16 - 1 (FFF0h, the default, is 0). */
+                    lod += lod_bias;
                 }
                 if (!i740_3d_sample(dev, u, vv, lod, col))
                     continue;
@@ -2314,19 +2342,15 @@ i740_3d_tri(i740_t *dev, const i740_vtx_t *v0, const i740_vtx_t *v1, const i740_
    out); a flip (state 82h) is shown only at the first VSYNC after the
    engine has finished the frame, so a scene's fill and set-up time bound
    the frame rate as on the chip. Pixels appear at once.
-   Off by default: I740_3D_TIMING=1 turns it on. With it, 3DMark 99 Max
-   hangs at the start of Game 2 -- gfxdd32.dll recycles its 128 KB command
-   buffers through store DWords at their heads (b00d0ab0/b00d0b50) and, its
-   pool of 32 full, spins on the newest buffer's last DWord (b00d0baf),
-   which only a buffer not yet submitted would set -- and its status-screen
-   text comes out garbled; holding the parser itself behind the 3D work
-   (the first attempt) did the same. What the chip does that keeps the
-   driver out of that wait is not known (the driver reads no busy or FIFO
-   register; it goes by its status-page counters alone). */
+   On by default (I740_3D_TIMING=0 turns it off). It used to hang 3DMark 99
+   at Game 2: deferred flips let gfxdd32 chain more of its 128 KB command
+   buffers per submission than the parser's six-deep batch stack held, the
+   rest were dropped and never freed, and the driver spun at b00d0baf with
+   its pool of 32 taken. A batch ending in a batch start now chains. */
 #define I740_3D_SETUP_NS 1480.0
 #define I740_3D_TRI_NS   290.0
 
-static int i740_3d_timing = 0; /* I740_3D_TIMING=1 turns the model on */
+static int i740_3d_timing = 1; /* I740_3D_TIMING=0 turns the model off */
 
 static void
 i740_busy_timer(void *priv)
@@ -2396,6 +2420,61 @@ i740_3d_tris(i740_t *dev, const uint32_t *c, int n)
     i740_3d_charge(dev, ns);
 }
 
+/* debug_cmd "dev texdump": the bound texture's level 0 as a PPM (alpha
+   ignored), and where the AGP aperture sends its first page. */
+static void
+i740_texdump(i740_t *dev)
+{
+    static int     seq;
+    const int      lw = dev->r3d.tex[2] & 0xf;
+    const int      lh = (dev->r3d.tex[2] >> 16) & 0xf;
+    const int      w  = 1 << lw;
+    const int      h  = 1 << lh;
+    char           fn[300];
+    FILE          *f;
+    uint32_t       ram = 0;
+    const uint32_t a  = dev->r3d.tex[3];
+
+    if (i740_texdump_tex && (a != i740_texdump_tex))
+        return;
+    i740_texdump_n--;
+    if (!agpgart_resolve(a, &ram))
+        ram = 0xffffffff;
+    snprintf(fn, sizeof(fn), "%s_%03d_%dx%d_%08X_%08X.ppm", i740_texdump_prefix, seq++, w, h, dev->r3d.tex[1], a);
+    pclog("i740: texdump %s (aperture page -> %08X)\n", fn, ram);
+    for (uint32_t o = 0; o < (uint32_t) (w * h * 2); o += 4096) {
+        uint32_t r = 0;
+
+        if (!agpgart_resolve(a + o, &r))
+            r = 0xffffffff;
+        pclog("i740:   page %08X -> %08X: %08X %08X\n", a + o, r, mem_readl_phys(a + o), mem_readl_phys(a + o + 4));
+    }
+    f = fopen(fn, "wb");
+    if (!f)
+        return;
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint8_t  t[4];
+            uint32_t raw;
+
+            i740_3d_texel(dev, 0, x, y, t, &raw);
+            fputc(t[2], f);
+            fputc(t[1], f);
+            fputc(t[0], f);
+        }
+    }
+    fclose(f);
+    /* And the raw bytes behind it, as laid out in memory. */
+    snprintf(fn, sizeof(fn), "%s_%03d_raw.bin", i740_texdump_prefix, seq - 1);
+    f = fopen(fn, "wb");
+    if (f) {
+        for (uint32_t o = 0; o < (uint32_t) (w * h * 2); o++)
+            fputc(i740_3d_rb(dev, a + o), f);
+        fclose(f);
+    }
+}
+
 static void
 i740_3d_cmd(i740_t *dev, const uint32_t *c, int n)
 {
@@ -2430,6 +2509,8 @@ i740_3d_cmd(i740_t *dev, const uint32_t *c, int n)
                     memset(r->tex, 0, sizeof(r->tex));
                     for (int i = 1; (i < n) && (i <= 16); i++)
                         r->tex[i - 1] = c[i];
+                    if (i740_texdump_n > 0)
+                        i740_texdump(dev);
                     break;
                 case 0x81: /* colour buffer */
                     if (n >= 3) {
@@ -2540,8 +2621,10 @@ i740_batch_push(i740_t *dev, uint32_t addr, uint32_t qwords)
 {
     if (i740_trace)
         pclog("i740: batch %08X, %u QWords\n", addr, qwords);
-    if (dev->bst_n >= 6)
+    if (dev->bst_n >= 6) {
+        pclog("i740: batch %08X dropped: batch buffers nested six deep\n", addr);
         return;
+    }
     dev->bst_addr[dev->bst_n] = addr;
     dev->bst_end[dev->bst_n]  = addr + (qwords << 3);
     dev->bst_n++;
@@ -2603,6 +2686,17 @@ i740_cmd_exec(i740_t *dev, const uint32_t *c, int n, int depth)
                         i740_dma_writel(dev, c[1] + ((i - 2) << 2), c[i]);
                     return;
                 case 0x0002:
+                    /* A batch buffer that ends with a batch start goes on
+                       into the next one rather than returning to it:
+                       gfxdd32 links a submission's 128 KB command buffers
+                       that way (08d0: an 8002xxxxh at the end of each), and
+                       with eight or more of them chained the old nesting
+                       stack (six deep) dropped the rest -- their head store
+                       DWords never ran, the buffers were never freed, and
+                       the driver spun at b00d0baf once all 32 were taken
+                       (3DMark 99's Game 2 with the 3D timing on). */
+                    if ((depth > 0) && (dev->bst_n == depth) && ((dev->bst_addr[depth - 1] + 4) >= dev->bst_end[depth - 1]))
+                        dev->bst_n--; /* at most an A0000000h pad left */
                     if (n >= 2)
                         i740_batch_push(dev, c[1], (h & 0xffff) + 1);
                     return;
@@ -2969,6 +3063,49 @@ i740_mmio_writel(uint32_t addr, uint32_t val, void *priv)
     i740_mmio_writel_int(dev, addr & ~3, val, 0xffffffff);
 }
 
+/* The A0000h register window (XR0A bit 3). */
+static inline uint32_t
+i740_win_addr(const i740_t *dev, uint32_t addr)
+{
+    return ((addr - 0xa0000) & 0xffff) | ((dev->xr[XR_PAGE] & 0x07) << 16);
+}
+
+static uint8_t
+i740_win_readb(uint32_t addr, void *priv)
+{
+    return i740_mmio_readb(i740_win_addr((i740_t *) priv, addr), priv);
+}
+
+static uint16_t
+i740_win_readw(uint32_t addr, void *priv)
+{
+    return i740_mmio_readw(i740_win_addr((i740_t *) priv, addr), priv);
+}
+
+static uint32_t
+i740_win_readl(uint32_t addr, void *priv)
+{
+    return i740_mmio_readl(i740_win_addr((i740_t *) priv, addr), priv);
+}
+
+static void
+i740_win_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    i740_mmio_writeb(i740_win_addr((i740_t *) priv, addr), val, priv);
+}
+
+static void
+i740_win_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    i740_mmio_writew(i740_win_addr((i740_t *) priv, addr), val, priv);
+}
+
+static void
+i740_win_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    i740_mmio_writel(i740_win_addr((i740_t *) priv, addr), val, priv);
+}
+
 /* -------------------------------------------------------------------- PCI */
 
 static void
@@ -3122,6 +3259,7 @@ i740_reset(void *priv)
     memset(dev->br, 0, sizeof(dev->br));
     memset(dev->regs, 0, sizeof(dev->regs));
     memset(&dev->r3d, 0, sizeof(dev->r3d));
+    dev->r3d.state[0x13] = 0xfff0; /* LOD bias 0 until the driver sets one */
     memset(&dev->ovl, 0, sizeof(dev->ovl));
     dev->svga.overlay.ena = 0;
 
@@ -3180,6 +3318,20 @@ i740_debug_hook(const char *arg)
     if (!strncmp(arg, "3dlog", 5)) {
         i740_3dlog = atoi(arg + 5);
         pclog("i740: logging the next %d 3D instructions\n", i740_3dlog);
+        return;
+    }
+    if (!strncmp(arg, "texdump", 7)) {
+        /* "texdump <n> <prefix>": the next n textures bound, level 0 as
+           the 3D engine reads it, written as <prefix>_NNN_WxH_FFFFFFFF.ppm. */
+        char p[256] = "";
+
+        i740_texdump_n   = 0;
+        i740_texdump_tex = 0;
+        if ((sscanf(arg + 7, "%d %255s %x", &i740_texdump_n, p, &i740_texdump_tex) >= 2) && p[0])
+            snprintf(i740_texdump_prefix, sizeof(i740_texdump_prefix), "%s", p);
+        else
+            i740_texdump_n = 0;
+        pclog("i740: dumping the next %d textures to %s\n", i740_texdump_n, i740_texdump_prefix);
         return;
     }
     if (!strncmp(arg, "trace", 5)) {
@@ -3248,7 +3400,8 @@ i740_init(const device_t *info)
     dev->svga.decode_mask    = dev->vram_size - 1;
 
     i740_trace = getenv("I740_TRACE") ? atoi(getenv("I740_TRACE")) : 0;
-    i740_3d_timing = getenv("I740_3D_TIMING") ? atoi(getenv("I740_3D_TIMING")) : 0;
+    i740_3d_timing = getenv("I740_3D_TIMING") ? atoi(getenv("I740_3D_TIMING")) : 1;
+    i740_tile_col  = (getenv("I740_TILE_COL") && (atoi(getenv("I740_TILE_COL")) == 16)) ? 16 : 8;
 
     dev->q_size = 4096;
     dev->q      = (uint64_t *) malloc(dev->q_size * sizeof(uint64_t));
@@ -3260,6 +3413,9 @@ i740_init(const device_t *info)
                     i740_mmio_writew, i740_mmio_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
     mem_mapping_disable(&dev->lfb_mapping);
     mem_mapping_disable(&dev->mmio_mapping);
+    mem_mapping_add(&dev->mmio_win_mapping, 0xa0000, 0x10000, i740_win_readb, i740_win_readw, i740_win_readl,
+                    i740_win_writeb, i740_win_writew, i740_win_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
+    mem_mapping_disable(&dev->mmio_win_mapping);
     mem_mapping_disable(&dev->svga.mapping);
 
     dev->i2c = i2c_gpio_init("ddc_i740");
