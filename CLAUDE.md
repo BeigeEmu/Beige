@@ -2217,10 +2217,39 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   data or the second map (+174h/+118h), its pattern the foreground, a tile or with pattern field 8 the first map
   as a pixmap (IGA168X.DRV's screen copies send GDI's ROP, CCh, that way). The 32x32 sprite (3CF/56 bit 1 clear)
   is the last 256 bytes of the 1 KB block, 8 bytes a row; 64x64 the whole block, 16 a row.
-  Commands run at once. Not modelled: video window/capture/PIP/TV encoder (registers stored only), bus master,
-  the vertical interrupt, colour pattern tiles beyond what the drivers used. `BEIGE_CYBERPRO_LOG=1` logs the
-  engine's commands and unknown registers; 2 also register reads, engine writes and host data; 3 frame buffer
-  writes. Verified (rigs `Work-Rigs\igs-cyberpro\`, driver CD `Driver ISOs\IGS CyberPro 2000 drivers (Win31
+  Commands run at once, then +11h reads busy (80h) for the time they would take: 16 MCLKs plus 4 bytes a clock
+  for every byte written or read, MCLK from B2h/B3h (an estimate; `BEIGE_CYBERPRO_NOTIMING=1` turns it off; a
+  write of 0 to +11h, cyber2000fb's reset, ends it). Step draw (codes 2/4) runs the four +2Ch vectors as the
+  XGA's short strokes when +2Fh is written; lines and steps take drawing mode bits 5:4 (first/last pixel null).
+  Stage 2 (2026-11-27, branch `igs-stage2`): the video window (C0h-DCh) is drawn after each rendered line
+  (`cyberpro_render_post()` as `dac_render_post`; every line redrawn while it is on), as Windows 95's DirectDraw
+  HAL (DD2IGS32.DLL) programs it: C0h-C2h[3:0] start in dwords, C2h[7:5] pixel phase, C3h/C4h[1:0] pitch and
+  CDh/C4h[5:4] fetch in qwords, C5h-CCh first and last + 1 pixel/line (halved interlaced), DDAs D1h-D8h
+  (increment (source - 2) * 1000h / destination, 1000h 1:1; linear interpolation unless DBh 4:3 or DCh bit 5),
+  DBh format (YUV 4:2:2 in YUY2 order, 555, 565, 24, 32, 3:3:2, 4444, palette; bit 6 doubled pixels, 7 signed
+  U/V), DCh (7 on, 1 no colour compare, 2 no 16-235 clip, 4 signed Y, 6 full window). The colour compare
+  CEh-D0h is of the raw graphics pixel as the HAL splits DirectDraw's key (index in all three at 8 bpp; 16 bpp
+  bits 15:11/10:5/4:0 in CEh[7:3]/CFh[7:2]/D0h[7:3]; bytes 0-2 at 24/32 bpp); EAh bit 5 a chroma key on the
+  video's RGB against the 8Ah-8Fh high/low ranges (inferred); ACh/ADh with Y41h/42h/45h/46h double buffering,
+  flipped at vertical display end (FLIPSTAT/FLIPIRQ, CLRFST). The V2/X2 windows (banks X/Y/J/K) are the 2010's
+  and stored only. Capture (`VINPUT_CONFIG` options: the shared `vid_vinput.c` source) writes each field while
+  E8h bit 0 is set and no freeze (bits 2/3, E5h bit 1 reads it): window 60h-67h, scaling-down DDAs 68h-6Fh
+  (keep a pixel at each carry past 1000h), start EBh-EDh[3:0] in dwords, pitch EEh/EDh[7:6] in qwords, EAh
+  bit 1 interlaced, A4h bits 5-7 swap U/V and mirrors, A6h bits 6/7 RGB 555/565; YUY2 otherwise. PIP (80h-87h,
+  88h bit 7), the second capture area and the VAFC display path are stored only. Interrupts: 3CF/12 bit 0 puts
+  the VGA retrace interrupt (CR11 4/5, 3C2 bit 7), the video interrupt (EAh bit 6 at each vertical display end
+  and, with 89h bits 0/1, after captured fields; E5h bit 5; cleared by writing EAh with bit 6 clear or by
+  writing E5h, inferred) and the bus master's on INTA. Bus master (BC040h video address, BC080h system address,
+  BC088h length, BC08Ch control: start, interrupt, reset count; BC090h count) copies system memory into the
+  frame buffer at once when 3E bit 0 and the PCI master bit are set -- direction and units inferred, no driver
+  uses it. `cyberpro2010_pci` (10EA:2010, 92h = 08h) uses the 2000's BIOS with its PCI data structure's
+  device ID patched (37h; checksum byte 7FFFh adjusted): POST, DOS and VBE work. Not modelled: TV encoder,
+  colour pattern tiles beyond what the drivers used. `BEIGE_CYBERPRO_LOG=1` logs the
+  engine's commands (with +4Ah/+4Ch and the plane mask), unknown registers, video window and capture changes;
+  2 also register reads, engine writes and host data; 3 frame buffer writes. Verified (rigs `Work-Rigs\igs\`,
+  formerly `Work-Rigs\igs-cyberpro\`; stage 2's in `Reports\CyberPro 2000 - second stage 2026-11-27.md`:
+  Windows 95's DirectDraw overlay with ovltest -- scaled, moved, destination-keyed, hidden -- and the window,
+  scaling, colour compare, capture and retrace interrupt from DOS through automation), driver CD `Driver ISOs\IGS CyberPro 2000 drivers (Win31
   Win95 NT351 NT4).iso`): DOS VBE 2.0 modes 640x480-1280x1024 at 8/16/24 bpp (`VBET.COM`, 1024x768x24 and up
   need 4 MB); Windows 95 OSR2 with IGA2K.DRV 2.06 at 640x480 and 1024x768x16, accelerated, DDC monitor; NT4 with
   IGSMINI 4.0.100 at 640x480x8 and 800x600x16 (test bitmap, menus, hardware cursor); Linux 6.1 cyber2000fb
@@ -2228,7 +2257,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and 800x600x16 set through FBIOPUT_VSCREENINFO (fbcon pans and fills; 6.x fbcon no longer copies), and X
   (Xorg fbdev on /dev/fb0: Slax's 01-xautodetected.conf moved aside, a Device/Screen section for fbdev) drawing
   Slax's desktop and launcher; Windows 95 also at 1024x768x8 and 800x600x24 (BitsPerPixel/Resolution set in
-  HKLM\Config\0001\Display\Settings, its palette box never takes the keyboard); NT 3.51 (rig `igs-cp2k-nt351`,
+  HKLM\Config\0001\Display\Settings; its palette box does take the keyboard when keys are held ~80 ms); NT 3.51
+  (its startup "service failed" is the image's VMware PCnet driver, AMDPCN, finding no card; rig `igs-cp2k-nt351`,
   the VMware image converted to VHD on a BusLogic BT-958D with its BIOS on, driver floppy `Driver ISOs\IGS
   CyberPro 2000 NT 3.51 driver.img`; the image's layout is UK) with IGA168X.SYS at 800x600x8 -- an unaccelerated
   ET4000-sample miniport on Microsoft's VGA/VGA256/VGA64K DLLs; it reads 92h, any value is accepted. Windows 3.1
@@ -2236,7 +2266,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   EMM386 must exclude B000-BFFF, IGAVDD.386 refuses to start otherwise) at 640x480x8: Program Manager, menus,
   dialogs, window restore and Solitaire, text, icons and the hardware pointer. There is no OS/2 driver for the
   CyberPro 2000 (13xos2.zip is IGS's 1994 IGA168x one).
-  Report: `F:\Claude\Beige\Reports\CyberPro 2000 emulation 2026-11-22.md`.
+  Reports: `F:\Claude\Beige\Reports\CyberPro 2000 emulation 2026-11-22.md`, `...\CyberPro 2000 - second stage
+  2026-11-27.md`.
 - Cirrus Logic Laguna (2026-11-23, first stage; `src/video/vid_cl_gd546x.c`, not the 54xx code): CL-GD5464
   (`cl_gd5464_pci`, 1013:00D4; BIOSes CL 1.63a default, CL 1.45a 5934-1, DSystems Wizard 3D 1.44a) and CL-GD5465
   (`cl_gd5465_agp`, 1013:00D6, AGP 1.0 capability at 80h; CL 1.70d default, Chaintech 1.62c, PINE PT-5965 1.71e;
