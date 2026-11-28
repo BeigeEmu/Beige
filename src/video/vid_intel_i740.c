@@ -3262,6 +3262,15 @@ i740_init(const device_t *info)
     /* The Intel reference board's subsystem IDs (Intel's INF: SUBSYS_01008086). */
     dev->subsys_vendor = 0x8086;
     dev->subsys_id     = 0x0100;
+    /* Leadtek's BIOS runs only on its own boards: its init (offset 7EB6h)
+       reads the subsystem vendor (PCI BIOS B109h, register 2Ch) and, unless
+       it is Leadtek's 107Dh, returns to a garbage address (it went on into
+       its own strings, faulting in the system BIOS). The subsystem ID is
+       not checked; 2900h, the model in its sign-on, is an inference. */
+    if (!strcmp(device_get_config_bios("bios"), "leadtek_s900")) {
+        dev->subsys_vendor = 0x107d;
+        dev->subsys_id     = 0x2900;
+    }
 
     dev->pci_regs[0x00] = 0x86;
     dev->pci_regs[0x01] = 0x80;
