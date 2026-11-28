@@ -333,6 +333,8 @@ static video_timings_t timing_laguna_agp = { .type = VIDEO_AGP, .write_b = 2, .w
 static int laguna_log_count = 0;
 static int laguna_pix_line = -1; /* debug_cmd "dev pix x y": log how one pixel is displayed */
 static int laguna_pix_x    = 0;
+static int laguna_pix3d_x  = -1; /* debug_cmd "dev pix3d x y": log the 3D pixels drawn there */
+static int laguna_pix3d_y  = -1;
 static int laguna_log_level = -1;
 
 static void
@@ -2713,7 +2715,8 @@ laguna_autoblt_poll(laguna_t *dev, int line)
    mode (110h 7:6) is not 00b (feature connector) and the capture mode (3:2)
    takes it: 11b both fields, 10b even only, 01b odd only, 00b interlaced
    (odd lines at buffer Y + 1, even at Y, every other line). Buffers 0/1 are
-   X 100h/102h (12:8, 256-byte units) and Y 104h/106h (lines), alternating
+   X 100h/102h (12:8, 256-byte units) and Y 104h/106h (lines of the display
+   pitch, HRM 6.3), alternating
    with double buffering (bit 8). The capture window 108h-10Eh is in PCLK
    cycles (two a pixel on an 8-bit bus clocked on one edge) and field lines;
    a stop of 0 takes the whole field (inferred: the decoder's own active
@@ -2773,7 +2776,7 @@ laguna_vport_field(void *priv)
         const uint8_t *src  = vinput_line(dev->vin, l); /* Y0 U Y1 V */
         int            ttx  = (mode & 0x1000000) && vys && (l < vys);
         int            dec  = (mode & 0x2000) && !ttx;
-        uint32_t       a    = laguna_lin(dev, bx, by + (l - ys) * (interl ? 2 : 1));
+        uint32_t       a    = (by + (l - ys) * (interl ? 2 : 1)) * (dev->svga.rowoffset << 3) + bx;
         int            step = dec ? 4 : 2;
 
         laguna_mark(dev, a);
@@ -4524,6 +4527,11 @@ laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t
     int      xp = x + s->pat_x, yp = y + s->pat_y;
     int      talpha = 255; /* the texel's alpha */
 
+    if ((x == laguna_pix3d_x) && (y == laguna_pix3d_y))
+        pclog("Laguna: pix3d %d,%d inst %08x ctl0 %08x ctl1 %08x tx0 %08x tx1 %08x tx2 %08x txbase %08x base %08x/%08x c %06x/%06x/%06x z %08x a %08x u %08x v %08x\n",
+                   x, y, inst, s->ctl0, s->ctl1, s->tx0, s->tx1, s->tx2, s->txbase, s->base0, s->base1,
+                   c[0] >> 8, c[1] >> 8, c[2] >> 8, z, a, u, v);
+
     /* clipping */
     if ((s->clipx & 0x80000000) && (x > (int) ((s->clipx >> 16) & 0x7ff)))
         return;
@@ -4633,6 +4641,8 @@ laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t
         int pol     = !!(s->tx0 & 0x100000);
 
         laguna_texel(dev, s, u, v, t, &mbit, &mall, &many, &ta);
+        if ((x == laguna_pix3d_x) && (y == laguna_pix3d_y))
+            pclog("Laguna: pix3d %d,%d texel %02x%02x%02x a %02x mask %d/%d\n", x, y, t[0], t[1], t[2], ta, mbit, many);
         (void) mall;
 
         /* SOURCE_RGB (HRM 9.2.8, the Tex_Mask_En table) */
@@ -4766,6 +4776,9 @@ laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t
     {
         int      d  = s->dither ? (int) ((s->pat[yp & 7] >> ((xp & 7) << 2)) & 0xf) : -1;
         uint32_t px = laguna_3d_pack(s, src, old, d);
+
+        if ((x == laguna_pix3d_x) && (y == laguna_pix3d_y))
+            pclog("Laguna: pix3d %d,%d written %08x (src %02x%02x%02x old %08x)\n", x, y, px, src[0], src[1], src[2], old);
 
         if (s->bpp == 4)
             laguna_buf_write(dev, s->host_color, addr & ~3, px, 4);
@@ -5623,7 +5636,10 @@ laguna_debug_hook(const char *args)
 
     if (!dev)
         return;
-    if (!strncmp(args, "pix", 3)) {
+    if (!strncmp(args, "pix3d", 5)) {
+        if (sscanf(args + 5, "%d %d", &laguna_pix3d_x, &laguna_pix3d_y) != 2)
+            laguna_pix3d_x = laguna_pix3d_y = -1;
+    } else if (!strncmp(args, "pix", 3)) {
         if (sscanf(args + 3, "%d %d", &laguna_pix_x, &laguna_pix_line) != 2)
             laguna_pix_line = -1;
         dev->svga.fullchange = changeframecount;
