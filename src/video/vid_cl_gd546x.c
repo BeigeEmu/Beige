@@ -4566,10 +4566,13 @@ laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t
             zold  = laguna_buf_read(dev, s->host_color, zaddr, 1);
             znew >>= 8;
         } else {
+            /* HRM 9.2.6-9.2.7: the Z buffer has a Y offset only; its X is
+               the pixel's (the colour X offset is not added -- NT4's OpenGL
+               MCD keeps its back buffer at X 640 bytes and Z at X 0) */
             if (s->host_z)
-                zaddr = (y + s->zy_off) * s->host_pitch + s->cx_off + x * 2;
+                zaddr = (y + s->zy_off) * s->host_pitch + x * 2;
             else
-                zaddr = ((y + s->zy_off) * s->pitch + s->cx_off + x * 2) & dev->vram_mask;
+                zaddr = ((y + s->zy_off) * s->pitch + x * 2) & dev->vram_mask;
             zold = laguna_buf_read(dev, s->host_z, zaddr, 2);
         }
         pass = laguna_z_pass((s->ctl0 >> 20) & 0xf, znew, zold);
