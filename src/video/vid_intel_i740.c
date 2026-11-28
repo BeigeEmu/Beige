@@ -841,27 +841,33 @@ i740_recalctimings(svga_t *svga)
         svga->memaddr_latch     = dev->start_act >> 2;
         svga->vram_display_mask = svga->vram_mask;
         svga->force_old_addr    = 1;
+        /* SR01 bit 3 (the VGA's half dot clock) doubles every pixel: the
+           driver's 320x200/320x240 DirectDraw modes (CR01 = 27h, CR13 a
+           320-pixel pitch); Moto Racer showed each line twice side by side
+           without it. */
+        const int lowres = !!(svga->seqregs[1] & 0x08);
+
         switch (dev->xr[XR_PIXPIPE_1] & 0x0f) {
             default:
             case 0x2:
                 svga->bpp    = 8;
-                svga->render = svga_render_8bpp_highres;
+                svga->render = lowres ? svga_render_8bpp_lowres : svga_render_8bpp_highres;
                 break;
             case 0x4:
                 svga->bpp    = 15;
-                svga->render = svga_render_15bpp_highres;
+                svga->render = lowres ? svga_render_15bpp_lowres : svga_render_15bpp_highres;
                 break;
             case 0x5:
                 svga->bpp    = 16;
-                svga->render = svga_render_16bpp_highres;
+                svga->render = lowres ? svga_render_16bpp_lowres : svga_render_16bpp_highres;
                 break;
             case 0x6:
                 svga->bpp    = 24;
-                svga->render = svga_render_24bpp_highres;
+                svga->render = lowres ? svga_render_24bpp_lowres : svga_render_24bpp_highres;
                 break;
             case 0x7:
                 svga->bpp    = 32;
-                svga->render = svga_render_32bpp_highres;
+                svga->render = lowres ? svga_render_32bpp_lowres : svga_render_32bpp_highres;
                 break;
         }
         if (svga->interlace) {
