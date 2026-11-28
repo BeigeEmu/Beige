@@ -43,6 +43,14 @@ static host_reg_set_t host_fp_reg_set;
 extern codegen_lazy_list_t *codegen_lazy_site;
 int codegen_lazy_fp    = 0;
 int codegen_lazy_fp_on = 1;
+#endif
+#if defined __amd64__ || defined _M_X64
+/*Beige (Phase 3c): R12 allocatable (BEIGE_HOST_R12=0: not, as before), and
+  not in the block being compiled (NO_IMMEDIATES: set by codegen_block.c)*/
+int codegen_host_r12   = 1;
+int codegen_reg_no_r12 = 0;
+#endif
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
 /*Beige: the cycle count's host register kept by the last lazy flush, which
   the drop after its uop leaves alone*/
 static int lazy_cycles_kept;
@@ -470,6 +478,12 @@ codegen_reg_reset(void)
     host_reg_set.reg_list    = codegen_host_reg_list;
     host_reg_set.locked      = 0;
     host_reg_set.nr_regs     = CODEGEN_HOST_REGS;
+#if defined __amd64__ || defined _M_X64
+    /*Beige (Phase 3c): R12, the list's last, holds the RAM base in a
+      NO_IMMEDIATES block (BEIGE_HOST_R12=0: never allocated, as before)*/
+    if (!codegen_host_r12 || codegen_reg_no_r12)
+        host_reg_set.nr_regs = CODEGEN_HOST_REGS - 1;
+#endif
     host_fp_reg_set.regs     = host_fp_regs;
     host_fp_reg_set.dirty    = host_fp_reg_dirty;
     host_fp_reg_set.reg_list = codegen_host_fp_reg_list;

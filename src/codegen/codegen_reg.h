@@ -533,6 +533,13 @@ ir_reg_is_invalid(ir_reg_t ir_reg)
 struct ir_data_t;
 
 void codegen_reg_reset(void);
+#if defined __amd64__ || defined _M_X64
+/*Beige (Phase 3c): R12 allocatable (BEIGE_HOST_R12), and not in the block
+  being compiled (a NO_IMMEDIATES block keeps the RAM base there), set before
+  codegen_reg_reset()*/
+extern int codegen_host_r12;
+extern int codegen_reg_no_r12;
+#endif
 /*Write back all dirty registers*/
 void codegen_reg_flush(struct ir_data_t *ir, codeblock_t *block);
 /*Write back and evict all registers*/
