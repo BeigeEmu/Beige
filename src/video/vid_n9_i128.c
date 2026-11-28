@@ -152,6 +152,7 @@
 #define G_CRT_ZOOM 0x54
 #define G_CRT_1CON 0x58
 #define G_CRT_2CON 0x5c
+#define G_DB_ADR2  0x60
 
 enum {
     OP_NOOP    = 0x00,
@@ -235,6 +236,12 @@ typedef struct n9_t {
     uint32_t gintm;
     uint32_t dma_regs[8];
     uint32_t bm_last; /* Series 4 bus master status, last seen (edges) */
+
+    /* Display output stage extras: the renderer they wrap, the horizontal
+       zoom (CRT_ZOOM HSFT) and line sequential stereo (CRT_1CON SM). */
+    void (*render_base)(struct svga_t *svga);
+    int      hzoom;
+    int      stereo;
 
     uint32_t db_adr_pending; /* written, not yet taken at vblank */
 
@@ -521,6 +528,33 @@ n9_pixels_per_vclk(n9_t *n9, int bpp)
     return bits / bpp;
 }
 
+/* The display stage's extras around the plain renderer: line sequential
+   stereo (each output line from DB_ADR or DB_ADR2, row displine / 2) and the
+   horizontal zoom (the line drawn hdisp / hzoom wide, then each pixel
+   repeated). */
+static void
+n9_render_ext(svga_t *svga)
+{
+    n9_t     *n9    = (n9_t *) svga->priv;
+    int       hdisp = svga->hdisp;
+    uint32_t *p;
+
+    if (n9->stereo) {
+        uint32_t base = ((svga->displine & 1) ? n9->gregs[G_DB_ADR2 >> 2] : svga->memaddr_latch) & 0x1fffff0;
+
+        svga->memaddr = (base + (uint32_t) (svga->displine >> 1) * svga->rowoffset) & svga->vram_display_mask;
+    }
+    if (n9->hzoom > 1)
+        svga->hdisp = hdisp / n9->hzoom;
+    n9->render_base(svga);
+    svga->hdisp = hdisp;
+    if (n9->hzoom > 1) {
+        p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+        for (int x = hdisp - 1; x >= 0; x--)
+            p[x] = p[x / n9->hzoom];
+    }
+}
+
 static void
 n9_recalctimings(svga_t *svga)
 {
@@ -577,13 +611,40 @@ n9_recalctimings(svga_t *svga)
     svga->clock          = (cpuclock * (double) (1ULL << 32)) / freq;
     svga->char_width     = 1;
     svga->dots_per_clock = 1;
+    /* CRT_ZOOM 19:16 HSFT shifts every horizontal parameter right
+       (divides it by 2/4/8/16); the line then fetches that many fewer
+       pixels, each shown hzoom wide (a horizontal zoom when the VCLK is
+       divided by as much: inferred). */
+    {
+        int hsft = (g[G_CRT_ZOOM >> 2] >> 16) & 0x0f;
+        int sh   = (hsft >= 0x0f) ? 4 : (hsft >= 0x07) ? 3 : (hsft >= 0x03) ? 2 : (hsft >= 0x01) ? 1 : 0;
+
+        n9->hzoom = 1 << sh;
+        hac >>= sh;
+        hbl >>= sh;
+    }
     svga->htotal         = hac + hbl;
     svga->hdisp_time     = hac;
-    svga->hdisp          = hac * ppc;
+    svga->hdisp          = hac * ppc * n9->hzoom;
     svga->vtotal         = vac + vbl;
     svga->dispend        = vac;
     svga->vblankstart    = vac;
     svga->vsyncstart     = vac + (g[G_CRT_VFP >> 2] & 0xfff);
+    /* CRT_1CON bit 3 INL: the vertical registers count field lines (CRT_VAC
+       is "Vertical Field Active"); two fields make a frame of twice the
+       lines. Shown as the whole frame, progressively (the woven fields look
+       the same; the frame rate halves). Bit 30 SM, line sequential stereo:
+       output lines alternate between DB_ADR and DB_ADR2, each buffer's rows
+       taken once (n9_render_ext); vertical zoom does not apply. */
+    n9->stereo = !!(g[G_CRT_1CON >> 2] & 0x40000000);
+    if ((g[G_CRT_1CON >> 2] & 0x08) && !n9->stereo) {
+        svga->vtotal      = svga->vtotal * 2 + 1;
+        svga->dispend    *= 2;
+        svga->vblankstart = svga->dispend;
+        svga->vsyncstart *= 2;
+    }
+    if (n9->stereo)
+        zoom = 0;
     svga->split          = 0xffffff;
     svga->rowoffset      = g[G_DB_PTCH >> 2] & 0xfffff0;
     svga->memaddr_latch  = g[G_DB_ADR >> 2] & 0x1fffff0;
@@ -645,6 +706,11 @@ n9_recalctimings(svga_t *svga)
         case 32:
             svga->render = svga_render_32bpp_highres;
             break;
+    }
+
+    if ((n9->hzoom > 1) || n9->stereo) {
+        n9->render_base = svga->render;
+        svga->render    = n9_render_ext;
     }
 
     n9_log("N9: native %ix%i bpp %i ppc %i pitch %i start %06X %f MHz/vclk misc1 %02X\n",
@@ -2137,6 +2203,9 @@ typedef struct n9_3d_t {
     int      solid;
     int      dmask; /* ordered dither: 0 off, 1 2x2, 3 4x4, 7 8x8 */
     int      afog;  /* Series 3 AMSK: alpha fogged too */
+    int      pat;   /* area pattern size (8, 32) or 0 */
+    int      stpl;  /* stipple: the pattern is 1 bpp, a screen door */
+    int      trnsp; /* stipple 0 bits leave the destination */
 } n9_3d_t;
 
 static void
@@ -2175,6 +2244,22 @@ n9_3d_init(n9_t *n9, n9_3d_t *s)
     s->alpha = n9_dreg(n9, DE_ALPHA);
     s->rop   = n9_dreg(n9, DE_CMD_ROP) & 0x0f;
     s->solid = n9_dreg(n9, DE_CMD_STY) & 1;
+    /* Area pattern and stipple in TRIAN_3D/LINE_3D: CMD PATRN APAT picks an 8x8 or 32x32 pattern at SORG,
+       locked to the screen as for BITBLT; with STYLE STPL it is a 1 bpp
+       stipple whose 0 bits leave the destination (TRNSP) or draw BACK, else
+       a colour tile that takes the place of the shaded colour. The pattern's
+       layout is the 2D engine's (n9_bitblt); no driver was seen using it in
+       3D, so this is untried by software. */
+    {
+        int apat = n9_dreg(n9, DE_CMD_PAT) & 3;
+        int sty  = n9_dreg(n9, DE_CMD_STY);
+
+        s->pat   = apat ? ((apat == 1) ? 8 : 32) : 0;
+        s->stpl  = s->pat && (sty & 0x0c);
+        s->trnsp = !!(sty & 0x02);
+        if (s->solid)
+            s->pat = s->stpl = 0;
+    }
     memset(&s->tex, 0, sizeof(s->tex));
     n9_3d_tex_setup(n9, &s->tex);
 }
@@ -2197,8 +2282,42 @@ n9_3d_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *sp
     if (n9_clipped(n9, x, y) || (x < 0) || (y < 0))
         return;
 
+    if (s->pat) {
+        uint32_t org = n9_dreg(n9, DE_SORG);
+        int      px  = x & (s->pat - 1);
+        int      py  = y & (s->pat - 1);
+
+        if (s->stpl) {
+            int bit = (n9->svga.vram[(org + (uint32_t) py * (s->pat >> 3) + (px >> 3)) & n9->vram_mask] >> (px & 7)) & 1;
+
+            if (!bit) {
+                if (s->trnsp)
+                    return;
+                /* Opaque stipple: BACK takes the place of the colour. */
+                col      = NULL;
+                have_tex = 0;
+            }
+        } else {
+            uint32_t t = n9_px_read(n9, org + (uint32_t) (py * s->pat + px) * s->bpp, s->bpp);
+
+            texel    = n9_unpack(t, s->dsize) | ((s->bpp == 4) ? 0 : 0xff000000);
+            have_tex = 0;
+            col      = NULL;
+            a        = (texel >> 24) & 0xff;
+            r        = (texel >> 16) & 0xff;
+            g        = (texel >> 8) & 0xff;
+            b        = texel & 0xff;
+            goto shaded;
+        }
+    }
+
     /* Non-texel colour. */
-    if (s->solid) {
+    if (!col) {
+        a = (s->back >> 24) & 0xff;
+        r = (s->back >> 16) & 0xff;
+        g = (s->back >> 8) & 0xff;
+        b = s->back & 0xff;
+    } else if (s->solid) {
         a = (s->fore >> 24) & 0xff;
         r = (s->fore >> 16) & 0xff;
         g = (s->fore >> 8) & 0xff;
@@ -2247,6 +2366,7 @@ n9_3d_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *sp
         }
     }
 
+shaded:
     if (c3d & 0x2000000) { /* specular */
         r += (int) spec[1];
         g += (int) spec[2];
@@ -3489,6 +3609,10 @@ n9_g_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
         case G_DB_ADR:
             n9->gregs[off >> 2] = val & 0x1ffffff;
             n9->db_adr_pending  = 1;
+            break;
+        case G_DB_ADR2:
+            n9->gregs[off >> 2] = val & 0x1ffffff;
+            svga->fullchange    = changeframecount;
             break;
         case G_DB_PTCH:
             if (!n9_vga_shown(n9))
