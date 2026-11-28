@@ -316,6 +316,7 @@ do_stop(void)
 }
 
 
+
 extern void sdl_blit(int x, int y, int w, int h);
 
 typedef struct mouseinputdata {
@@ -417,7 +418,7 @@ main(int argc, char **argv)
     do_start();
 
 #ifndef USE_CLI
-    thread_create(monitor_thread, NULL);
+    thread_detach(thread_create(monitor_thread, NULL));
 #endif
 
     SDL_AddTimer(1000, timer_onesec, NULL);

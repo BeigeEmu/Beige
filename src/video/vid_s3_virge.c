@@ -258,6 +258,7 @@ typedef struct s3d_thread_arg_t {
 } s3d_thread_arg_t;
 
 typedef struct virge_t {
+    struct virge_t *reset_state;
     mem_mapping_t linear_mapping;
     mem_mapping_t mmio_mapping;
     mem_mapping_t new_mmio_mapping;
@@ -518,8 +519,6 @@ s3d_engine_busy(virge_t *virge)
        of rest if nothing got queued meanwhile. */
     return atomic_load(&render->write_idx) != write_idx;
 }
-
-static virge_t *reset_state = NULL;
 
 /* Beige: the Local Peripheral Bus (ViRGE data book DB019-B, section 11 and
    B.9, MMFF00-MMFF5C). Its video input is the card's video input source, as
@@ -6748,16 +6747,16 @@ s3_virge_disable_handlers(virge_t *dev)
     mem_mapping_disable(&dev->bios_rom.mapping);
 
     /* Save all the mappings and the timers because they are part of linked lists. */
-    reset_state->linear_mapping   = dev->linear_mapping;
-    reset_state->mmio_mapping     = dev->mmio_mapping;
-    reset_state->new_mmio_mapping = dev->new_mmio_mapping;
-    reset_state->svga.mapping     = dev->svga.mapping;
-    reset_state->bios_rom.mapping = dev->bios_rom.mapping;
+    dev->reset_state->linear_mapping   = dev->linear_mapping;
+    dev->reset_state->mmio_mapping     = dev->mmio_mapping;
+    dev->reset_state->new_mmio_mapping = dev->new_mmio_mapping;
+    dev->reset_state->svga.mapping     = dev->svga.mapping;
+    dev->reset_state->bios_rom.mapping = dev->bios_rom.mapping;
 
-    reset_state->svga.timer     = dev->svga.timer;
-    reset_state->svga.timer_8514 = dev->svga.timer_8514;
-    reset_state->svga.timer_xga = dev->svga.timer_xga;
-    reset_state->irq_timer      = dev->irq_timer;
+    dev->reset_state->svga.timer     = dev->svga.timer;
+    dev->reset_state->svga.timer_8514 = dev->svga.timer_8514;
+    dev->reset_state->svga.timer_xga = dev->svga.timer_xga;
+    dev->reset_state->irq_timer      = dev->irq_timer;
 }
 
 static void
@@ -6765,7 +6764,7 @@ s3_virge_reset(void *priv)
 {
     virge_t *dev = (virge_t *) priv;
 
-    if (reset_state != NULL) {
+    if (dev->reset_state != NULL) {
         /* Let both queues run dry first: the FIFO and render threads must
            not be in the middle of them when the state is put back. */
         s3_virge_wait_fifo_idle(dev);
@@ -6779,9 +6778,9 @@ s3_virge_reset(void *priv)
         dev->virge_busy       = 0;
         dev->fifo_write_idx   = 0;
         dev->fifo_read_idx    = 0;
-        reset_state->pci_slot = dev->pci_slot;
+        dev->reset_state->pci_slot = dev->pci_slot;
 
-        *dev = *reset_state;
+        *dev = *dev->reset_state;
 
         /* Beige: the LPB registers back to their power-on values */
         memset(&dev->lpb->r, 0, sizeof(dev->lpb->r));
@@ -6828,7 +6827,6 @@ s3_virge_init(const device_t *info)
 {
     const char *bios_fn = NULL;
     virge_t    *virge   = (virge_t *) calloc(1, sizeof(virge_t));
-    reset_state         = calloc(1, sizeof(virge_t));
     uint32_t    local   = info->local;
 
     if (local == S3_VIRGE_USE_CONFIG_BIOS)
@@ -7144,7 +7142,8 @@ s3_virge_init(const device_t *info)
     virge_debug = virge;
     debug_cmd_set_device_hook(s3_virge_debug_hook);
 
-    *reset_state = *virge;
+    virge->reset_state = malloc(sizeof(*virge->reset_state));
+    *virge->reset_state = *virge;
 
     return virge;
 }
@@ -7177,8 +7176,7 @@ s3_virge_close(void *priv)
     }
     free(virge->lpb);
 
-    free(reset_state);
-    reset_state = NULL;
+    free(virge->reset_state);
 
     free(virge);
 }

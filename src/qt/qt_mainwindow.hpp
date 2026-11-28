@@ -11,6 +11,8 @@
 
 #include <memory>
 #include <vector>
+#include <shared_mutex>
+#include <mutex>
 #include <atomic>
 
 #include "qt_vmmanager_protocol.hpp"
@@ -193,6 +195,9 @@ private:
     class UsbManager              *usbManager  = nullptr; /* Beige */
     class PcCardMenu              *pcCardMenu  = nullptr; /* Beige */
     QActionGroup                  *midiOutGroup = nullptr;
+    QActionGroup                  *mainMonitorActions = nullptr;
+    // Blit workers read monitor-to-window bindings while the GUI can swap them.
+    std::shared_mutex             monitorRoutingMutex;
 
     bool hasKanaLock();
     void refreshMidiOutMenu();
@@ -201,6 +206,10 @@ private:
     void updatePowerOffAction();
     void refreshDisplayRatioActions();
     void releaseCentralWidget(const QSize &size);
+    void updateMainMonitorMenu();
+    void setMainWindowMonitor(int id, int closingId = -1);
+    void updateSecondaryInput(RendererStack *renderer);
+    void repaintPausedMonitor(RendererStack *renderer);
     void processKeyboardInput(bool down, uint32_t keycode);
 #ifdef Q_OS_MACOS
     uint32_t last_modifiers = 0;
