@@ -144,9 +144,6 @@ enum {
 #define I740_INT_FIFO_EMPTY 0x0100
 #define I740_INT_VSYNC     0x0008
 #define I740_INT_3D_FLUSH  0x0001
-/* The 3D timing model holds a flip back only while fewer FIFO DWords than
-   this wait behind it (see the timing model). */
-#define I740_3D_QUEUE_MAX  16
 
 /* The 3D engine's state (see the 3D section). */
 typedef struct i740_3d_t {
@@ -939,7 +936,7 @@ i740_vsync(svga_t *svga)
     const uint32_t s   = i740_start_addr(svga);
 
     svga->crtc[0x40] &= ~0x80;
-    if (dev->flip_pending && dev->busy3d && (((dev->q_tail - dev->q_head) & (dev->q_size - 1)) < I740_3D_QUEUE_MAX)) {
+    if (dev->flip_pending && dev->busy3d) {
         /* The frame's 3D work is not finished yet (the timing model): the
            flip waits for a later VSYNC. */
         dev->flip_waits++;
@@ -2345,19 +2342,15 @@ i740_3d_tri(i740_t *dev, const i740_vtx_t *v0, const i740_vtx_t *v1, const i740_
    out); a flip (state 82h) is shown only at the first VSYNC after the
    engine has finished the frame, so a scene's fill and set-up time bound
    the frame rate as on the chip. Pixels appear at once.
-   Off by default: I740_3D_TIMING=1 turns it on. With it, 3DMark 99 Max
-   hangs at the start of Game 2 -- gfxdd32.dll recycles its 128 KB command
-   buffers through store DWords at their heads (b00d0ab0/b00d0b50) and, its
-   pool of 32 full, spins on the newest buffer's last DWord (b00d0baf),
-   which only a buffer not yet submitted would set -- and its status-screen
-   text comes out garbled; holding the parser itself behind the 3D work
-   (the first attempt) did the same. What the chip does that keeps the
-   driver out of that wait is not known (the driver reads no busy or FIFO
-   register; it goes by its status-page counters alone). */
+   On by default (I740_3D_TIMING=0 turns it off). It used to hang 3DMark 99
+   at Game 2: deferred flips let gfxdd32 chain more of its 128 KB command
+   buffers per submission than the parser's six-deep batch stack held, the
+   rest were dropped and never freed, and the driver spun at b00d0baf with
+   its pool of 32 taken. A batch ending in a batch start now chains. */
 #define I740_3D_SETUP_NS 1480.0
 #define I740_3D_TRI_NS   290.0
 
-static int i740_3d_timing = 0; /* I740_3D_TIMING=1 turns the model on */
+static int i740_3d_timing = 1; /* I740_3D_TIMING=0 turns the model off */
 
 static void
 i740_busy_timer(void *priv)
@@ -3407,7 +3400,7 @@ i740_init(const device_t *info)
     dev->svga.decode_mask    = dev->vram_size - 1;
 
     i740_trace = getenv("I740_TRACE") ? atoi(getenv("I740_TRACE")) : 0;
-    i740_3d_timing = getenv("I740_3D_TIMING") ? atoi(getenv("I740_3D_TIMING")) : 0;
+    i740_3d_timing = getenv("I740_3D_TIMING") ? atoi(getenv("I740_3D_TIMING")) : 1;
     i740_tile_col  = (getenv("I740_TILE_COL") && (atoi(getenv("I740_TILE_COL")) == 16)) ? 16 : 8;
 
     dev->q_size = 4096;
