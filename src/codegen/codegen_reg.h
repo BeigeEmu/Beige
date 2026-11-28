@@ -585,6 +585,7 @@ typedef struct codegen_lazy_list_t {
         void   *p;
         uint8_t host_reg;
         uint8_t store;
+        uint8_t dq; /*Beige (Phase 3e): an XMM register, 128 bits*/
     } fp[8];
     /*Beige (x86-64): the same for integer host registers the C call keeps:
       the cycle count (loaded back after the call, which charges its own
@@ -604,6 +605,10 @@ typedef struct codegen_lazy_list_t {
   BEIGE_LAZY_FP=0 writes FP registers back at every access, as before*/
 extern int codegen_lazy_fp;
 extern int codegen_lazy_fp_on;
+/*Beige (Phase 3e): the XMM registers kept too (BEIGE_LAZY_XMM)*/
+extern int codegen_lazy_xmm_on;
+/*Beige (Phase 3e): and at a fault check (BEIGE_LAZY_CHECK)*/
+extern int codegen_lazy_check_on;
 
 /*The list of the lazy uop being compiled, NULL when it has no stores (its
   exit is then emitted as for any other uop)*/

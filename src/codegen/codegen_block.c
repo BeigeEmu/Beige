@@ -816,6 +816,17 @@ codegen_init(void)
 
         codegen_fround_cast_first = (atoi(getenv("BEIGE_FROUND_CAST")) != 0);
     }
+    /* Beige (Phase 3e): SSE loops: the XMM registers kept across a memory
+       access and a fault check, and an SSE MXCSR run going on through them */
+    if (getenv("BEIGE_LAZY_CHECK") != NULL)
+        codegen_lazy_check_on = (atoi(getenv("BEIGE_LAZY_CHECK")) != 0);
+    if (getenv("BEIGE_LAZY_XMM") != NULL)
+        codegen_lazy_xmm_on = (atoi(getenv("BEIGE_LAZY_XMM")) != 0);
+    if (getenv("BEIGE_SSE_RUN_MEM") != NULL) {
+        extern int codegen_sse_run_mem;
+
+        codegen_sse_run_mem = (atoi(getenv("BEIGE_SSE_RUN_MEM")) != 0);
+    }
 #    endif
 #endif
 

@@ -429,6 +429,46 @@ codegen_exit_Jcc(codeblock_t *block, uop_t *uop, void *route, uint32_t *(*branch
     return codegen_exit_Jcc_add(block, uop->imm_data2, route, branch, inverse);
 }
 
+static int  codegen_mxcsr_in_sse_run(void);
+static void codegen_mem_slow_sse_leave(codeblock_t *block);
+static void codegen_lazy_kept_stores(codeblock_t *block, const codegen_lazy_list_t *list);
+
+/*Beige (Phase 3e): a fault check's exit to uop->p (a check whose only way out
+  is that exit, CMP_JNBE: SSE's 16-byte alignment test), taken when the flags
+  of the compare just made say so. When the site kept registers in their host
+  registers (codegen_lazy_list_t::fp/::ik: the XMM registers, the cycle count)
+  or an SSE MXCSR run goes on through it, the exit is an inline stub the
+  inverse branch jumps over: the run's flags into the guest's MXCSR and the
+  host's MXCSR back, the kept dirty registers stored, then the exit as usual
+  (the lazy stub's stores, the charge, the route). Otherwise as before*/
+static void
+codegen_check_exit(codeblock_t *block, uop_t *uop, uint32_t *(*branch)(codeblock_t *block), uint32_t *(*inverse)(codeblock_t *block))
+{
+    const codegen_lazy_list_t *list = codegen_lazy_site;
+    const int                  run  = codegen_mxcsr_in_sse_run();
+    void                      *dest;
+    uint32_t                  *over;
+
+    if (!run && !(list && (list->fp_nr || list->ik_nr))) {
+        codegen_exit_Jcc(block, uop, uop->p, branch, inverse);
+        return;
+    }
+    over = inverse(block);
+    if (run)
+        codegen_mem_slow_sse_leave(block);
+    if (list)
+        codegen_lazy_kept_stores(block, list);
+    if (list && list->nr)
+        codegen_lazy_exit(uop->imm_data2, host_x86_JMP_long(block), uop->p);
+    else if ((dest = codegen_exit_dest(uop->p, uop->imm_data2)))
+        host_x86_JMP(block, dest);
+    else {
+        codegen_alloc(block, EXIT_ARM_SIZE);
+        codegen_exit_arm(block, uop->imm_data2, uop->p);
+    }
+    *over = (uintptr_t) &block_write_data[block_pos] - ((uintptr_t) over + 4);
+}
+
 static int
 codegen_CALL_FUNC(codeblock_t *block, uop_t *uop)
 {
@@ -677,7 +717,9 @@ codegen_CMP_JNBE(codeblock_t *block, uop_t *uop)
     else
         fatal("CMP_JNBE %02x\n", uop->src_reg_a_real);
 #    endif
-    codegen_exit_Jcc(block, uop, uop->p, host_x86_JNBE_long, host_x86_JBE_long);
+    /*Beige (Phase 3e): with registers kept or an SSE run, through an inline
+      stub (codegen_check_exit())*/
+    codegen_check_exit(block, uop, host_x86_JNBE_long, host_x86_JBE_long);
 
     return 0;
 }
@@ -1948,11 +1990,64 @@ typedef struct mem_slow_t {
     int                  store;
     int                  add;
     int                  x87_run; /*Beige: inside an x87 MXCSR run*/
+    int                  sse_run; /*Beige (Phase 3e): inside an SSE MXCSR run*/
 } mem_slow_t;
 
 static mem_slow_t mem_slow[MEM_SLOW_MAX];
 static int        codegen_mxcsr_in_x87_run(void);
+static int        codegen_mxcsr_in_sse_run(void);
 static int        nr_mem_slow;
+
+/*Beige (Phase 3e): an SSE run goes on through an access (codegen_mxcsr_before);
+  its slow path ends it before the C call, as codegen_mxcsr_leave() does --
+  the flags the run raised into the guest's MXCSR, the host's own loaded --
+  and begins it again after, with the flags clear. The guest's flags only
+  accumulate, so the two parts give what the run would have. R10 and R11 are
+  free there (the routines corrupt them); ESI, EDI and ECX are not*/
+static void
+codegen_mem_slow_sse_leave(codeblock_t *block)
+{
+    host_x86_STMXCSR(block, &cpu_state.pc_sse_mx_tmp);
+    host_x86_MOV32_REG_ABS(block, REG_R10, &cpu_state.pc_sse_mx_tmp);
+    host_x86_AND32_REG_IMM(block, REG_R10, 0x3f);
+    host_x86_MOV32_REG_ABS(block, REG_R11, &cpu_state.pc_sse.mxcsr);
+    host_x86_OR32_REG_REG(block, REG_R11, REG_R10);
+    host_x86_MOV32_ABS_REG(block, &cpu_state.pc_sse.mxcsr, REG_R11);
+    host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
+}
+/*Beige: the stores of the registers a lazy site kept in their host registers
+  (codegen_lazy_list_t::fp and ::ik) that are dirty: before a memory access's
+  C call, and on a fault check's exit (codegen_check_exit())*/
+static void
+codegen_lazy_kept_stores(codeblock_t *block, const codegen_lazy_list_t *list)
+{
+    for (int i = 0; i < list->fp_nr; i++) {
+        if (list->fp[i].store) {
+            if (list->fp[i].dq)
+                codegen_direct_write_128(block, list->fp[i].p, list->fp[i].host_reg);
+            else
+                codegen_direct_write_double(block, list->fp[i].p, list->fp[i].host_reg);
+        }
+    }
+    for (int i = 0; i < list->ik_nr; i++) {
+        if (!list->ik[i].store)
+            continue;
+        if (list->ik[i].size == 1)
+            codegen_direct_write_8(block, list->ik[i].p, list->ik[i].host_reg);
+        else
+            codegen_direct_write_32(block, list->ik[i].p, list->ik[i].host_reg);
+    }
+}
+
+static void
+codegen_mem_slow_sse_enter(codeblock_t *block)
+{
+    host_x86_MOV32_REG_ABS(block, REG_R10, &cpu_state.pc_sse.mxcsr);
+    host_x86_AND32_REG_IMM(block, REG_R10, 0xe000);
+    host_x86_OR32_REG_IMM(block, REG_R10, 0x1f80);
+    host_x86_MOV32_ABS_REG(block, &cpu_state.pc_sse_mx_tmp, REG_R10);
+    host_x86_LDMXCSR(block, &cpu_state.pc_sse_mx_tmp);
+}
 
 static void
 codegen_mem_slow(codeblock_t *block, const mem_slow_t *slow)
@@ -1965,31 +2060,27 @@ codegen_mem_slow(codeblock_t *block, const mem_slow_t *slow)
       the C it calls, and the abort exit, have the host's own MXCSR*/
     if (slow->x87_run)
         host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
+    if (slow->sse_run)
+        codegen_mem_slow_sse_leave(block);
     /*Beige: the FP registers the access kept (codegen_lazy_list_t::fp): the
       dirty ones stored before the call, which every FP register is lost
       to, so a fault's exit finds them in memory; all loaded back after*/
-    if (slow->lazy) {
-        for (int i = 0; i < slow->lazy->fp_nr; i++) {
-            if (slow->lazy->fp[i].store)
-                codegen_direct_write_double(block, slow->lazy->fp[i].p, slow->lazy->fp[i].host_reg);
-        }
-        for (int i = 0; i < slow->lazy->ik_nr; i++) {
-            if (!slow->lazy->ik[i].store)
-                continue;
-            if (slow->lazy->ik[i].size == 1)
-                codegen_direct_write_8(block, slow->lazy->ik[i].p, slow->lazy->ik[i].host_reg);
-            else
-                codegen_direct_write_32(block, slow->lazy->ik[i].p, slow->lazy->ik[i].host_reg);
-        }
-    }
+    if (slow->lazy)
+        codegen_lazy_kept_stores(block, slow->lazy);
     host_x86_CALL(block, slow->rout);
     host_x86_TEST32_REG(block, REG_ESI, REG_ESI);
     codegen_exit_Jcc_add(block, slow->add, codegen_exit_rout, host_x86_JNZ_long, host_x86_JZ_long);
     if (slow->x87_run)
         host_x86_LDMXCSR(block, &cpu_state.new_fp_control);
+    if (slow->sse_run)
+        codegen_mem_slow_sse_enter(block);
     if (slow->lazy) {
-        for (int i = 0; i < slow->lazy->fp_nr; i++)
-            codegen_direct_read_double(block, slow->lazy->fp[i].host_reg, slow->lazy->fp[i].p);
+        for (int i = 0; i < slow->lazy->fp_nr; i++) {
+            if (slow->lazy->fp[i].dq)
+                codegen_direct_read_128(block, slow->lazy->fp[i].host_reg, slow->lazy->fp[i].p);
+            else
+                codegen_direct_read_double(block, slow->lazy->fp[i].host_reg, slow->lazy->fp[i].p);
+        }
         for (int i = 0; i < slow->lazy->ik_nr; i++) {
             if (slow->lazy->ik[i].reload)
                 codegen_direct_read_32(block, slow->lazy->ik[i].host_reg, slow->lazy->ik[i].p);
@@ -2034,6 +2125,7 @@ codegen_mem_slow_add(codeblock_t *block, uop_t *uop, uint32_t *misaligned_p, uin
     slow->store        = store;
     slow->add          = uop->imm_data2;
     slow->x87_run      = codegen_mxcsr_in_x87_run();
+    slow->sse_run      = codegen_mxcsr_in_sse_run();
     if (slow != &inline_slow) {
         slow->ret = &block_write_data[block_pos];
         return;
@@ -2439,10 +2531,21 @@ int codegen_x87_run_mem = 1;
   double's exponent first, as before; BEIGE_FROUND_CAST=0)*/
 int codegen_fround_cast_first = 1;
 
+/*Beige (Phase 3e): an SSE run goes on through memory accesses of the inline
+  lookup that move integer or XMM data (0: it ends at them, as before;
+  BEIGE_SSE_RUN_MEM=0)*/
+int codegen_sse_run_mem = 1;
+
 static int
 codegen_mxcsr_in_x87_run(void)
 {
     return codegen_mxcsr_guest == MXCSR_X87;
+}
+
+static int
+codegen_mxcsr_in_sse_run(void)
+{
+    return codegen_mxcsr_guest == 1;
 }
 
 /*At a branch over a cold region (codegen_ir.c): the path that skips the
@@ -2600,6 +2703,26 @@ codegen_mxcsr_before(codeblock_t *block, uop_t *uop)
             case UOP_MEM_STORE_IMM_32 & UOP_MASK:
             case UOP_MEM_STORE_SINGLE & UOP_MASK:
             case UOP_MEM_STORE_DOUBLE & UOP_MASK:
+                return;
+            default:
+                break;
+        }
+    }
+    /*Beige (Phase 3e): an SSE run goes on through an access that moves
+      integer or XMM data through the inline lookup: its slow path leaves the
+      run around its call (codegen_mem_slow). Not the x87's SINGLE/DOUBLE
+      accesses, whose conversions would raise flags into the guest's MXCSR,
+      nor anything cold: a cold region ends the run as before*/
+    if ((codegen_mxcsr_guest == 1) && codegen_sse_run_mem && !(type & (UOP_TYPE_BARRIER | UOP_TYPE_JUMP_DEST | UOP_TYPE_COLD))) {
+        switch (type & UOP_MASK) {
+            case UOP_MEM_LOAD_ABS & UOP_MASK:
+            case UOP_MEM_LOAD_REG & UOP_MASK:
+            case UOP_MEM_STORE_ABS & UOP_MASK:
+            case UOP_MEM_STORE_REG & UOP_MASK:
+            case UOP_MEM_STORE_IMM_8 & UOP_MASK:
+            case UOP_MEM_STORE_IMM_16 & UOP_MASK:
+            case UOP_MEM_STORE_IMM_32 & UOP_MASK:
+            case UOP_CMP_JNBE & UOP_MASK: /*a fault check, whose exit leaves the run (codegen_check_exit())*/
                 return;
             default:
                 break;
