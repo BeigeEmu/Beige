@@ -5140,6 +5140,11 @@ laguna_debug_hook(const char *args)
               dev->svga.crtc[8], dev->svga.attrregs[0x13], dev->svga.memaddr_latch, dev->svga.scrollcache,
               dev->svga.x_add, dev->svga.hdisp, dev->svga.htotal, dev->svga.hblankstart, dev->svga.hblank_end_val,
               dev->svga.monitor->mon_overscan_x);
+        pclog("Laguna: lfb %08x mmio %08x ramdac %d bpp %d rowoffset %d ma_latch %x\n", dev->lfb_base, dev->mmio_base,
+              dev->svga.ramdac_type, dev->svga.bpp, dev->svga.rowoffset, dev->svga.memaddr_latch);
+        for (int i = 0; i < 16; i++)
+            pclog("Laguna: pal %02x = %02x %02x %02x -> %06x\n", i, dev->svga.vgapal[i].r, dev->svga.vgapal[i].g,
+                  dev->svga.vgapal[i].b, dev->svga.pallook[i] & 0xffffff);
         for (int w = 0; w < 1; w++)
             pclog("Laguna: video window %d: ctl %08x x %d-%d y %d-%d src w %d step %08x/%08x addr %06x pitch %d key %08x-%08x\n", w,
                   laguna_vw32(dev, w, 0xe4), laguna_vw16(dev, w, 0), laguna_vw16(dev, w, 4), laguna_vw16(dev, w, 0x10),
