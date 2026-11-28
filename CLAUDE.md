@@ -2491,7 +2491,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   +3360h), builds a ramp and calls IDirectDrawGammaControl::SetGammaRamp on the primary (DDRAW.DLL BAAFCF60), which
   never returns -- ring-0 and 16-bit work (SH.DRV segments among it) follows and the process is gone, through none
   of KERNEL32's ExitProcess/termination entry points. The T2R's REV3D.DRV takes the same DDIGAMMARAMP path and
-  works; SH.DRV's gamma escape is where to look next. Open.
+  works; SH.DRV's gamma escape is where to look next. Eighth stage (2026-11-28, branch `n9-gamma`; report
+  `Reports\Number Nine T2R4 gamma ramp 2026-11-28.md`): closed as a driver bug, not emulation. SH.DRV 2.14's
+  DDIGAMMARAMP (ordinal 32, segment 5 offset 064Eh, selector 034F in this rig) with a 565 mode ([7196h] = 1)
+  loads 64 palette entries in a loop that steps the red/blue index by 8 entries (DI += 10h) for all 64 passes, so
+  it reads the blue table at ES:[DI+400h] up to offset 7F1h of the 600h-byte ramp (REV3D.DRV loads 256 entries,
+  DI += 2, in bounds). The ramp is DirectDraw's copy in its shared heap: with triple buffering at 82BC3910h, ending
+  at 82BC3F10h before an uncommitted page, so pass 48 (DI = 2F0h) page-faults at 82BC4000h and Windows removes the
+  process (the seventh stage's "never returns"); with double buffering one surface fewer puts it at 82BC2788h and
+  the overread ends at 82BC2F7Ah inside committed memory. Checked: GDI's first two calls (get) return; the set
+  call's loop logs DI 0..2E0h and never reaches 0794h/080Eh. Patching that one read in memory to ES:[SI+400h]
+  (byte 85h -> 84h at segment 5 0783h, file offset 24C63h) let 3DMark 99 run triple-buffered (race 35.4 fps, first
+  person); double buffering runs unpatched. The SH.DRV code and DirectDraw's heap layout decide it, so a real T2R4
+  with the same software would fault the same; nothing changed in the emulator. Workaround: Frame Buffer "Double".
+  The 565 gamma load sets DAC 0Ch to 06h (indirect, sparse) while loading entries 0-63 contiguously -- not
+  looked into.
   The DLP's DMA instruction (IW[25:24] = 01, SRC, DST, the DMA_CMD word) was run directly
   from a list in the frame buffer through automation (`n9dt.py dlpdma`, DOS, T2R4): 512 and 4096 bytes copied from
   system memory, DL_CNTRL reading idle (bit 31, bit 10) afterwards.
