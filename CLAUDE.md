@@ -1314,7 +1314,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   REP loops 2026-11-21.md`): RDTSC calls the interpreter's opRDTSC from the block as IN/OUT do
   (`BEIGE_RDTSC_JIT`, codegen_ops_io.c, `dynarec_rdtsc_call()`); the MMX shifts by register/m64 and PFACC,
   PMULHRW, PAVGUSB, PI2FW, PF2IW, PFNACC, PFPNACC, PSWAPD compiled on x86-64 (`BEIGE_MMXSHIFT_JIT`,
-  `BEIGE_3DNOW_JIT`; the 3DNow! dispatch also needs the CPU's own 3DNow! table to have the op); REP INS/OUTS/CMPS
+  `BEIGE_3DNOW_JIT`; the 3DNow! dispatch also needs the CPU's own 3DNow! table to have the op; since 2026-11-27
+  PF2IW and PI2FW follow AMD's 22466D, the owner's decision -- PF2IW truncates each single to a signed word
+  saturated to 7FFFh/8000h and sign-extends it into its doubleword, infinities by sign, a NaN (undefined there)
+  8000h; PI2FW converts words 0 and 2 -- in the interpreter, x86-64 and arm64 alike (arm64 not built here;
+  `Reports\PF2IW PI2FW to AMD 2026-11-27.md`, test floppy `Test-Programs\pf2iw-amd`); REP INS/OUTS/CMPS
   loop inside one call up to the cycle budget (`BEIGE_REP_IO_LOOP`, x86_ops_rep_dyn.h; it stops on SMI, NMI,
   reset, STPCLK, a trap, a pending IRQ with IF, a timer event due, and 2b's I/O-change conditions) and REP
   CMPS/SCAS run as host loops over aligned single-page runs (`BEIGE_REP_CMP_JIT`, codegen_ops_rep.c).
