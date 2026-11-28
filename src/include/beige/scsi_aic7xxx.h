@@ -23,16 +23,12 @@ extern const device_t aic7880_pci_device;
 /* Beige: an on-board chip's BIOS read from 64 KiB of fn at offset, through its ROM BAR */
 extern void aic7xxx_set_board_rom(void *priv, const char *fn, uint32_t offset);
 extern void aic7xxx_onboard_seeprom_93c46(void);
-#ifdef USE_AIC7890
 extern const device_t aic7890_pci_device;
-#endif /* USE_AIC7890 */
 extern const device_t aha274x_device;
 extern const device_t aha2940_pci_device;
 extern const device_t aha2940u_pci_device;
 extern const device_t aha2944uw_pci_device;
-#ifdef USE_AIC7890
 extern const device_t aha2940u2w_pci_device;
-#endif /* USE_AIC7890 */
 
 /* A card entry from before the models became options: the internal name it
    is now, with its settings moved over (or NULL for any other name). */
