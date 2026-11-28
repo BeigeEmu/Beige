@@ -619,6 +619,64 @@ laguna_vsync(svga_t *svga)
     laguna_pf_crt_event(dev, 0x0b);
 }
 
+/* The YUV graphics formats of the format register (C0h 11:9, HRM 5.5):
+   YUV 4:2:2 at 16 bpp (byte order U Y0 V Y1, as the 5465's resize BitBLTs
+   and video window take it -- inferred for the display) and AccuPak at 8 bpp
+   (four pixels a dword: Y0-Y3 5 bits each in 16:12, 21:17, 26:22, 31:27,
+   U in 11:6, V in 5:0, excess 128 -- the CL-GD5446's definition, which the
+   Laguna's manual names without spelling out). */
+static inline int laguna_clamp255(int v);
+
+static inline uint32_t
+laguna_yuv_rgb(int y, int u, int v)
+{
+    y = (298 * (y - 16)) >> 8;
+    u -= 128;
+    v -= 128;
+    return (laguna_clamp255(y + ((409 * v) >> 8)) << 16) | (laguna_clamp255(y - ((100 * u + 208 * v) >> 8)) << 8) |
+           laguna_clamp255(y + ((516 * u) >> 8));
+}
+
+static void
+laguna_render_yuv422(svga_t *svga)
+{
+    uint32_t *p;
+    uint32_t  m = svga->vram_display_mask;
+
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    for (int x = 0; x <= svga->hdisp; x += 2) {
+        const uint8_t *s = &svga->vram[(svga->memaddr + (x << 1)) & m & ~3];
+
+        p[x]     = laguna_yuv_rgb(s[1], s[0], s[2]);
+        p[x + 1] = laguna_yuv_rgb(s[3], s[0], s[2]);
+    }
+    svga->memaddr = (svga->memaddr + (svga->hdisp << 1)) & m;
+}
+
+static void
+laguna_render_accupak(svga_t *svga)
+{
+    uint32_t *p;
+    uint32_t  m = svga->vram_display_mask;
+
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    for (int x = 0; x <= svga->hdisp; x += 4) {
+        uint32_t pk = *(uint32_t *) &svga->vram[(svga->memaddr + x) & m & ~3];
+        int      u  = (pk >> 4) & 0xfc;
+        int      v  = (pk << 2) & 0xfc;
+
+        for (int c = 0; c < 4; c++)
+            p[x + c] = laguna_yuv_rgb(((pk >> (12 + 5 * c)) & 0x1f) << 3, u, v);
+    }
+    svga->memaddr = (svga->memaddr + svga->hdisp) & m;
+}
+
 static void
 laguna_recalctimings(svga_t *svga)
 {
@@ -700,12 +758,15 @@ laguna_recalctimings(svga_t *svga)
                 case 0:
                     svga->bpp    = 8;
                     svga->map8   = (fmt == 1) ? video_8togs : svga->pallook;
-                    svga->render = svga_render_8bpp_highres;
+                    svga->render = (fmt == 4) ? laguna_render_accupak : svga_render_8bpp_highres;
                     break;
                 case 1:
                     if (fmt == 3) {
                         svga->bpp    = 15;
                         svga->render = svga_render_15bpp_highres;
+                    } else if (fmt == 5) {
+                        svga->bpp    = 16;
+                        svga->render = laguna_render_yuv422;
                     } else {
                         svga->bpp    = 16;
                         svga->render = svga_render_16bpp_highres;
@@ -2982,13 +3043,17 @@ laguna_pf_events(laguna_t *dev)
        polygon engines) read true when idle: the 5465 driver ends its lists
        with WAIT_AND 3E0h to wait for every engine to finish. */
     ev |= 0x3e0;
+    /* Bit 11: the 5465's event mask is 12 bits wide (its driver polls and
+       waits on 0BE0h); 3DMark 99 hung at "loading" on a list waiting for it.
+       Taken as one more engine-idle event (inferred). */
+    ev |= 0x800;
     return ev;
 }
 
 static int
 laguna_pf_cond(laguna_t *dev, uint32_t inst)
 {
-    uint32_t mask = inst & 0x7ff;
+    uint32_t mask = inst & 0xfff;
     uint32_t ev   = laguna_pf_events(dev) & mask;
     int      and  = !!(inst & (1u << 25));
     int      not  = !!(inst & (1u << 24));
@@ -3172,6 +3237,8 @@ laguna_pf_exec(laguna_t *dev, uint32_t inst, const uint32_t *p, int n, int from_
 
         case 0x0e: /* WAIT */
             if (!laguna_pf_cond(dev, inst)) {
+                if (laguna_log_level >= 1)
+                    laguna_log("Laguna: PF WAIT %08x at %06x, events %03x\n", inst, dev->pf_pc, laguna_pf_events(dev));
                 dev->pf_wait = inst;
                 return 2;
             }
@@ -3215,6 +3282,13 @@ laguna_pf_nparams(uint32_t inst)
         case 0x03:
         case 0x05:
             return inst & 0x3f;
+        case 0x0d:
+            /* NOP with a count: the 5465 driver puts data in its lists
+               behind 6880000Bh (eleven words of pattern and clip values)
+               and runs on past them -- taken as words the NOP skips
+               (inferred; the HRM's NOP has 21:0 zero). 3DMark 99 ran the
+               data as instructions and hung on a WAIT it made. */
+            return (((inst >> 22) & 0x0f) == 2) ? (inst & 0x3f) : 0;
         default:
             return 0;
     }
