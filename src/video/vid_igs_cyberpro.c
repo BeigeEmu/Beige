@@ -21,8 +21,16 @@
  *          coprocessor with IGS's linear pointers) at BF000h. With 3CF/33 bit 2
  *          the engine is also reached at AF000h or BF000h in the legacy window.
  *
- *          The engine runs each command at once; status reads idle unless a
- *          host transfer is waiting for data.
+ *          The engine runs each command at once, then reads busy for as long
+ *          as the command would have taken (an estimate from MCLK), and while
+ *          a host transfer waits for data.
+ *
+ *          The video window (3CF/C0h-DCh) is drawn over each rendered line:
+ *          YUV 4:2:2 and RGB sources, DDA scaling with interpolation, the
+ *          destination colour compare (CEh-D0h) and the chroma key (8Ah-8Fh),
+ *          double buffering (ACh/ADh). Capture (60h-6Fh, E8h-EFh, A4h) takes
+ *          the shared video input (vid_vinput.c). The vertical retrace and
+ *          video interrupts reach INTA through 3CF/12.
  *
  * Authors: Beige contributors.
  *
@@ -40,6 +48,7 @@
 #include <beige/timer.h>
 #include <beige/mem.h>
 #include <beige/pci.h>
+#include <beige/dma.h>
 #include <beige/rom.h>
 #include <beige/device.h>
 #include "cpu.h"
@@ -49,8 +58,12 @@
 #include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vinput.h>
 
 #define ROM_CYBERPRO2000 "roms/video/igs/cyberpro2000_expertcolor_v201.vbi"
+
+#define CHIP_CYBERPRO2000 0x07
+#define CHIP_CYBERPRO2010 0x08
 
 #define CP_LINEAR_SIZE   0x1000000
 #define CP_MMIO_OFFSET   0x800000
@@ -104,6 +117,29 @@ typedef struct cyberpro_t {
     uint8_t port_102;
 
     uint8_t mmio_ext[0x3000]; /* BC000h-BEFFFh: bus master, TV encoder (stored only) */
+
+    uint8_t  chip;       /* 3CF/92: 07h CyberPro 2000, 08h CyberPro 2010 */
+    uint16_t device_id;
+
+    /* interrupts (3CF/12 gates them onto INTA) */
+    uint8_t irq_state;
+    int     vid_irq; /* E5h bit 5: the video/capture interrupt is pending */
+    int     bm_irq;  /* the bus master finished with BM_CONTROL_IRQEN */
+
+    /* video window */
+    int ov_was_on;
+    int db_b;        /* double buffer shown: 0 A, 1 B */
+    int ov_logged;
+
+    /* capture */
+    vinput_t  *vin;
+    pc_timer_t vin_timer;
+    int        cap_frozen;
+    int        cap_odd;
+
+    /* 2D engine timing */
+    uint64_t cop_busy_until; /* tsc */
+    int      cop_timing;
 
     struct {
         uint8_t regs[0x400];
@@ -250,6 +286,558 @@ cyberpro_hwcursor_draw(svga_t *svga, int displine)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Interrupts                                                               */
+/* ------------------------------------------------------------------------ */
+
+/* 3CF/12 bit 0 (IGSENIRQ) puts the card's interrupt on INTA: the VGA vertical retrace
+   interrupt (CRTC 11h bits 4/5, 3C2 bit 7), the video/capture interrupt (EAh bit 6,
+   status E5h bit 5) and the bus master's end of transfer. Bit 2 (IRQINV, active high)
+   is stored only: a PCI card's INTA is active low. */
+static void
+cyberpro_update_irq(cyberpro_t *cp)
+{
+    int act = (cp->ext[0x12] & 0x01) && (svga_vert_int_active(&cp->svga) || cp->vid_irq || cp->bm_irq);
+
+    if (act)
+        pci_set_irq(cp->pci_slot, PCI_INTA, &cp->irq_state);
+    else
+        pci_clear_irq(cp->pci_slot, PCI_INTA, &cp->irq_state);
+}
+
+static void
+cyberpro_vert_int_update(svga_t *svga)
+{
+    cyberpro_update_irq((cyberpro_t *) svga->priv);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Video window (overlay)                                                   */
+/* ------------------------------------------------------------------------ */
+
+/* The guide (2.188-2.216) and the Windows 95 DirectDraw HAL (DD2IGS32.DLL 2.06, which
+   programs the window at B00B4050h/B00B4330h/B00B4540h):
+     C0h-C2h[3:0]  start address, in dwords (the HAL writes the surface offset >> 2);
+                   C2h[7:5] XPHASE, source pixels to skip
+     C3h, C4h[1:0] pitch in qwords (offset >> 3); C4h[5:4], CDh the fetch count in qwords
+     C5h-C8h       first and last + 1 screen pixel; C9h-CCh first and last + 1 line
+                   (halved by the HAL in interlaced modes)
+     CEh-D0h       the colour compare: the graphics pixel the window shows through. The
+                   HAL splits a DirectDraw key into them by the desktop's depth: an index
+                   in all three at 8 bpp; at 16 bpp bits 15:11 in CEh[7:3], 10:5 in
+                   CFh[7:2], 4:0 in D0h[7:3]; at 24/32 bpp bytes 0, 1, 2. So the compare is
+                   of the raw pixel, put together the same way.
+     D1h-D8h       the DDAs: increment = (source - 2) * 1000h / destination, 1000h for 1:1
+     DBh           format (2-0: YUV 4:2:2, RGB 555, 565, 24, 32, 8 (3:3:2), 4444, 8 through
+                   the palette), 4-3 zoom (00 interpolate, 01 duplicate), 6 PIXDIV2 (pixels
+                   doubled), 7 YUVOF128 (U and V signed in memory)
+     DCh           0 VNOBPRAM, 1 WINDWKEY (ignore the colour compare: the whole window),
+                   2 DTNOCLP (no 16-235/16-240 clip), 3 YUVLINA, 4 YOFF128 (Y signed too,
+                   with DBh bit 7), 5 vertical interpolation off, 6 full window (no
+                   graphics), 7 enable
+     8Ah-8Fh       chroma key, high and low red, green, blue, with EAh bit 5: a video pixel
+                   inside all three ranges lets the graphics through (inferred: the HAL
+                   fills them from DirectDraw's source colour key)
+     ACh/ADh, Y41h/42h/45h/46h  double buffer A and B (with ACh bit 1), flipped at the
+                   vertical display end when ACh bit 0 is set
+   YUV is taken in YUY2 order (Y0 U Y1 V), what the HAL creates for DirectDraw's YUY2.
+   The V2 and X2 windows (40h-4Fh, banks X/Y/J/K) are the 2010's; they are stored only. */
+static uint32_t
+cyberpro_ov_start(const cyberpro_t *cp)
+{
+    uint32_t a = cp->ext[0xc0] | (cp->ext[0xc1] << 8) | ((cp->ext[0xc2] & 0x0f) << 16);
+
+    if ((cp->ext[0xac] & 0x02) && !(cp->ext[0xac] & 0x04)) {
+        if (cp->db_b)
+            a = cp->ext_bank[1][0x05] | (cp->ext_bank[1][0x06] << 8) | ((cp->ext[0xad] >> 4) << 16);
+        else
+            a = cp->ext_bank[1][0x01] | (cp->ext_bank[1][0x02] << 8) | ((cp->ext[0xad] & 0x0f) << 16);
+    }
+    return a << 2;
+}
+
+static inline int
+cp_clamp(int v, int lo, int hi)
+{
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
+static uint32_t
+cyberpro_yuv_rgb(const cyberpro_t *cp, int y, int u, int v)
+{
+    int r;
+    int g;
+    int b;
+
+    if ((cp->ext[0xdb] & 0x80)) {
+        u ^= 0x80;
+        v ^= 0x80;
+        if (cp->ext[0xdc] & 0x10)
+            y ^= 0x80;
+    }
+    if (!(cp->ext[0xdc] & 0x04)) {
+        y = cp_clamp(y, 16, 235);
+        u = cp_clamp(u, 16, 240);
+        v = cp_clamp(v, 16, 240);
+    }
+    y = (298 * (y - 16)) >> 8;
+    u -= 128;
+    v -= 128;
+    r = y + ((409 * v) >> 8);
+    g = y - ((100 * u + 208 * v) >> 8);
+    b = y + ((516 * u) >> 8);
+    return (cp_clamp(r, 0, 255) << 16) | (cp_clamp(g, 0, 255) << 8) | cp_clamp(b, 0, 255);
+}
+
+/* One source pixel of the window, as RGB. */
+static uint32_t
+cyberpro_ov_pixel(const cyberpro_t *cp, uint32_t line, int sx)
+{
+    const svga_t  *svga = &cp->svga;
+    const uint8_t *vram = svga->vram;
+    uint32_t       m    = cp->vram_mask;
+    uint32_t       a;
+    uint16_t       w;
+
+    switch (cp->ext[0xdb] & 7) {
+        case 0: { /* YUV 4:2:2, Y0 U Y1 V */
+            a = line + ((uint32_t) sx & ~1u) * 2;
+            return cyberpro_yuv_rgb(cp, vram[(a + ((sx & 1) << 1)) & m], vram[(a + 1) & m], vram[(a + 3) & m]);
+        }
+        case 1:
+            a = line + sx * 2;
+            w = vram[a & m] | (vram[(a + 1) & m] << 8);
+            return video_15to32[w & 0x7fff] & 0xffffff;
+        case 2:
+            a = line + sx * 2;
+            w = vram[a & m] | (vram[(a + 1) & m] << 8);
+            return video_16to32[w] & 0xffffff;
+        case 3:
+            a = line + sx * 3;
+            return vram[a & m] | (vram[(a + 1) & m] << 8) | (vram[(a + 2) & m] << 16);
+        case 4:
+            a = line + sx * 4;
+            return vram[a & m] | (vram[(a + 1) & m] << 8) | (vram[(a + 2) & m] << 16);
+        case 5: { /* 8-bit RGB, taken as 3:3:2 */
+            uint8_t c = vram[(line + sx) & m];
+            int     r = (c >> 5) & 7;
+            int     g = (c >> 2) & 7;
+            int     b = c & 3;
+            return (((r << 5) | (r << 2) | (r >> 1)) << 16) | (((g << 5) | (g << 2) | (g >> 1)) << 8) | (b * 0x55);
+        }
+        case 6: { /* 4444, the top nibble unused */
+            a = line + sx * 2;
+            w = vram[a & m] | (vram[(a + 1) & m] << 8);
+            return (((w >> 8) & 0x0f) * 0x110000) | (((w >> 4) & 0x0f) * 0x1100) | ((w & 0x0f) * 0x11);
+        }
+        default: /* 8 bits through the palette */
+            return svga->pallook[vram[(line + sx) & m]] & 0xffffff;
+    }
+}
+
+static uint32_t
+cyberpro_mix(uint32_t a, uint32_t b, int f) /* f of 4096 towards b */
+{
+    uint32_t r = 0;
+
+    for (int s = 0; s < 24; s += 8) {
+        int ca = (a >> s) & 0xff;
+        int cb = (b >> s) & 0xff;
+        r |= (uint32_t) (ca + (((cb - ca) * f) >> 12)) << s;
+    }
+    return r;
+}
+
+static int
+cyberpro_ov_chroma(const cyberpro_t *cp, uint32_t rgb)
+{
+    int r = (rgb >> 16) & 0xff;
+    int g = (rgb >> 8) & 0xff;
+    int b = rgb & 0xff;
+
+    return (r >= cp->ext[0x8b]) && (r <= cp->ext[0x8a]) && (g >= cp->ext[0x8d]) && (g <= cp->ext[0x8c]) &&
+           (b >= cp->ext[0x8f]) && (b <= cp->ext[0x8e]);
+}
+
+/* After each rendered line: draw the window's part of it. */
+static void
+cyberpro_render_post(svga_t *svga, uint32_t memaddr)
+{
+    cyberpro_t *cp = (cyberpro_t *) svga->priv;
+    const uint8_t *e = cp->ext;
+    uint32_t      *p;
+    int            l;
+    int            xs, xe, ys, ye;
+    int            gbytes;
+    uint32_t       key = 0;
+    int            keyed;
+    uint32_t       start, pitch, fetch;
+    int            srcbpp, srcw, xphase;
+    int            hinc, hini, vinc, vini;
+    int            row, vpos, sy, vf;
+    uint32_t       line0, line1;
+    int            hinterp;
+    static const int fmt_bytes[8] = { 2, 2, 2, 3, 4, 1, 2, 1 };
+
+    if (!(e[0xdc] & 0x80))
+        return;
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+
+    l  = svga->interlace ? (svga->displine >> 1) : svga->displine;
+    ys = e[0xc9] | ((e[0xca] & 7) << 8);
+    ye = e[0xcb] | ((e[0xcc] & 7) << 8);
+    if ((l < ys) || (l >= ye))
+        return;
+    xs = e[0xc5] | ((e[0xc6] & 7) << 8);
+    xe = e[0xc7] | ((e[0xc8] & 7) << 8);
+    if (xe > svga->hdisp)
+        xe = svga->hdisp;
+    if (xs >= xe)
+        return;
+
+    start  = cyberpro_ov_start(cp);
+    pitch  = (e[0xc3] | ((e[0xc4] & 0x03) << 8)) << 3;
+    fetch  = (e[0xcd] | ((e[0xc4] & 0x30) << 4)) << 3;
+    srcbpp = fmt_bytes[e[0xdb] & 7];
+    xphase = e[0xc2] >> 5;
+    srcw   = fetch ? (int) (fetch / srcbpp) : 4096;
+    hinc   = e[0xd3] | ((e[0xd4] & 0x1f) << 8);
+    hini   = e[0xd1] | ((e[0xd2] & 0x0f) << 8);
+    vinc   = e[0xd7] | ((e[0xd8] & 0x1f) << 8);
+    vini   = e[0xd5] | ((e[0xd6] & 0x0f) << 8);
+    if (!hinc)
+        hinc = 0x1000;
+    if (!vinc)
+        vinc = 0x1000;
+    if (e[0xdb] & 0x40) /* PIXDIV2: every source pixel twice */
+        hinc >>= 1;
+    hinterp = !(e[0xdb] & 0x18) && (hinc != 0x1000);
+
+    row  = l - ys;
+    vpos = row * vinc + (vini - 0x800);
+    if (vpos < 0)
+        vpos = 0;
+    sy    = vpos >> 12;
+    vf    = (e[0xdc] & 0x20) ? 0 : (vpos & 0xfff);
+    line0 = start + sy * pitch;
+    line1 = line0 + pitch;
+
+    switch (svga->bpp) {
+        case 8:
+            gbytes = 1;
+            key    = e[0xce];
+            break;
+        case 15:
+        case 16:
+            gbytes = 2;
+            key    = ((e[0xce] >> 3) << 11) | ((e[0xcf] >> 2) << 5) | (e[0xd0] >> 3);
+            break;
+        case 24:
+            gbytes = 3;
+            key    = e[0xce] | (e[0xcf] << 8) | (e[0xd0] << 16);
+            break;
+        default:
+            gbytes = 4;
+            key    = e[0xce] | (e[0xcf] << 8) | (e[0xd0] << 16);
+            break;
+    }
+    keyed = !(e[0xdc] & 0x42);
+
+    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    for (int x = xs; x < xe; x++) {
+        int      hpos = (x - xs) * hinc + (hini - 0x800);
+        int      sx;
+        int      hf;
+        uint32_t c;
+
+        if (keyed) {
+            uint32_t ga = memaddr + x * gbytes;
+            uint32_t g  = 0;
+
+            for (int i = 0; i < gbytes; i++)
+                g |= svga->vram[(ga + i) & svga->vram_display_mask] << (i * 8);
+            if (g != key)
+                continue;
+        }
+        if (hpos < 0)
+            hpos = 0;
+        sx = (hpos >> 12) + xphase;
+        hf = hinterp ? (hpos & 0xfff) : 0;
+        if (sx >= srcw)
+            sx = srcw - 1;
+
+        c = cyberpro_ov_pixel(cp, line0, sx);
+        if (hf && ((sx + 1) < srcw))
+            c = cyberpro_mix(c, cyberpro_ov_pixel(cp, line0, sx + 1), hf);
+        if (vf) {
+            uint32_t c1 = cyberpro_ov_pixel(cp, line1, sx);
+
+            if (hf && ((sx + 1) < srcw))
+                c1 = cyberpro_mix(c1, cyberpro_ov_pixel(cp, line1, sx + 1), hf);
+            c = cyberpro_mix(c, c1, vf);
+        }
+        if ((cp->ext[0xea] & 0x20) && cyberpro_ov_chroma(cp, c))
+            continue;
+        p[x] = c;
+    }
+}
+
+/* At the vertical display end: the double buffer flips, the video interrupt is raised
+   and, while the window is on, every line is drawn again (the video changes when the
+   graphics under it don't). */
+static void
+cyberpro_vblank_start(svga_t *svga)
+{
+    cyberpro_t *cp = (cyberpro_t *) svga->priv;
+    int         on = !!(cp->ext[0xdc] & 0x80);
+
+    if ((cp->ext[0xac] & 0x03) == 0x03) {
+        cp->db_b ^= 1;
+        cp->ext[0xac] &= ~0x01;
+        cp->ext[0xac] |= 0x10; /* FLIPSTAT */
+        if (cp->ext[0xac] & 0x80)
+            cp->ext[0xac] |= 0x40; /* FLIPIRQ */
+    }
+
+    if (cp->ext[0xea] & 0x40) {
+        cp->vid_irq = 1;
+        cyberpro_update_irq(cp);
+    }
+
+    if (on || cp->ov_was_on)
+        svga->fullchange = svga->monitor->mon_changeframecount;
+    if (on && !cp->ov_logged && cp->log) {
+        cp->ov_logged = 1;
+        pclog("CyberPro: video window %d,%d-%d,%d start %06X pitch %d fetch %d fmt %02X ctl %02X DDA %04X/%04X key %02X%02X%02X EA %02X\n",
+              cp->ext[0xc5] | ((cp->ext[0xc6] & 7) << 8), cp->ext[0xc9] | ((cp->ext[0xca] & 7) << 8),
+              cp->ext[0xc7] | ((cp->ext[0xc8] & 7) << 8), cp->ext[0xcb] | ((cp->ext[0xcc] & 7) << 8),
+              cyberpro_ov_start(cp), (cp->ext[0xc3] | ((cp->ext[0xc4] & 0x03) << 8)) << 3,
+              (cp->ext[0xcd] | ((cp->ext[0xc4] & 0x30) << 4)) << 3, cp->ext[0xdb], cp->ext[0xdc],
+              cp->ext[0xd3] | (cp->ext[0xd4] << 8), cp->ext[0xd7] | (cp->ext[0xd8] << 8),
+              cp->ext[0xce], cp->ext[0xcf], cp->ext[0xd0], cp->ext[0xea]);
+    }
+    if (!on)
+        cp->ov_logged = 0;
+    cp->ov_was_on = on;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Capture                                                                  */
+/* ------------------------------------------------------------------------ */
+
+/* The VAFC capture port, fed from the shared video input: each field is written to
+   the capture buffer while E8h bit 0 (MCAPEN) is set and no freeze (E8h bits 2/3) holds.
+     60h-67h  the capture window in the source: first/last pixel and line
+     68h-6Fh  the DDAs (scaling down): a pixel or line is kept each time the
+              accumulator, started at the initial value and stepped by the increment,
+              carries past 1000h (1000h keeps every one)
+     EBh-EDh[3:0]  start address in dwords; EDh[7:6], EEh the pitch in qwords (the
+              video window's units: inferred, no capture driver was run)
+     EAh      bit 1 interlaced (both fields, line by line), bit 6 the interrupt
+     89h      bit 0 interrupt after odd fields, bit 1 after any field (with EAh bit 6)
+     A4h      bit 5 swap U/V, 6 mirror vertically, 7 mirror horizontally
+     A6h      bits 6/7 store RGB 555/565 instead of YUV
+   PIP (80h-87h, 88h bit 7), the second capture area (A7h-A9h) and the VAFC display
+   path (E8h bit 1) are stored only. */
+static void
+cyberpro_capture_field(cyberpro_t *cp)
+{
+    const uint8_t *e      = cp->ext;
+    svga_t        *svga   = &cp->svga;
+    const int      width  = vinput_width(cp->vin);
+    const int      lines  = vinput_field_lines(cp->vin);
+    uint32_t       start  = (e[0xeb] | (e[0xec] << 8) | ((e[0xed] & 0x0f) << 16)) << 2;
+    uint32_t       pitch  = (e[0xee] | ((e[0xed] & 0xc0) << 2)) << 3;
+    int            hs     = e[0x60] | ((e[0x61] & 7) << 8);
+    int            he     = e[0x62] | ((e[0x63] & 7) << 8);
+    int            vs     = e[0x64] | ((e[0x65] & 7) << 8);
+    int            ve     = e[0x66] | ((e[0x67] & 7) << 8);
+    int            hini   = e[0x68] | ((e[0x69] & 0x0f) << 8);
+    int            hinc   = e[0x6a] | ((e[0x6b] & 0x1f) << 8);
+    int            vini   = e[0x6c] | ((e[0x6d] & 0x0f) << 8);
+    int            vinc   = e[0x6e] | ((e[0x6f] & 0x1f) << 8);
+    int            inter  = !!(e[0xea] & 0x02);
+    int            rgb    = (e[0xa6] & 0xc0) >> 6; /* 1 555, 2 565 */
+    int            outw   = 0;
+    int            outh   = 0;
+    int            vacc;
+    uint32_t       lineaddr;
+
+    if (!hinc || (hinc > 0x1000))
+        hinc = 0x1000;
+    if (!vinc || (vinc > 0x1000))
+        vinc = 0x1000;
+    if (he <= hs)
+        he = width;
+    if (ve <= vs)
+        ve = lines;
+    if (he > width)
+        he = width;
+    if (ve > lines)
+        ve = lines;
+
+    /* the stored size, for the mirrors */
+    for (int x = hs, acc = hini; x < he; x++) {
+        acc += hinc;
+        if (acc >= 0x1000) {
+            acc -= 0x1000;
+            outw++;
+        }
+    }
+    for (int y = vs, acc = vini; y < ve; y++) {
+        acc += vinc;
+        if (acc >= 0x1000) {
+            acc -= 0x1000;
+            outh++;
+        }
+    }
+
+    vacc = vini;
+    for (int y = vs, oy = 0; y < ve; y++) {
+        const uint8_t *src = vinput_line(cp->vin, y);
+        int            dy;
+        int            hacc = hini;
+        int            ox   = 0;
+
+        vacc += vinc;
+        if (vacc < 0x1000)
+            continue;
+        vacc -= 0x1000;
+
+        dy = (e[0xa4] & 0x40) ? (outh - 1 - oy) : oy;
+        if (inter)
+            dy = dy * 2 + (cp->cap_odd ? 0 : 1);
+        lineaddr = start + dy * pitch;
+
+        for (int x = hs; x < he; x++) {
+            const uint8_t *px = &src[(x & ~1) * 2];
+            int            dx;
+            uint32_t       a;
+            int            yv = px[(x & 1) << 1];
+            int            u  = px[1];
+            int            v  = px[3];
+
+            hacc += hinc;
+            if (hacc < 0x1000)
+                continue;
+            hacc -= 0x1000;
+
+            if (e[0xa4] & 0x20) {
+                int t = u;
+                u     = v;
+                v     = t;
+            }
+            dx = (e[0xa4] & 0x80) ? (outw - 1 - ox) : ox;
+            a  = lineaddr + dx * 2;
+            if (rgb) {
+                uint32_t c = cyberpro_yuv_rgb(cp, yv, u, v);
+                uint16_t w;
+                int      r = (c >> 16) & 0xff;
+                int      g = (c >> 8) & 0xff;
+                int      b = c & 0xff;
+
+                w = (rgb == 1) ? (((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)) :
+                                 (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+                svga->vram[a & cp->vram_mask]       = w & 0xff;
+                svga->vram[(a + 1) & cp->vram_mask] = w >> 8;
+            } else {
+                /* YUY2 order, each pixel with its own Y and U or V by its place */
+                svga->vram[a & cp->vram_mask]       = yv;
+                svga->vram[(a + 1) & cp->vram_mask] = (dx & 1) ? v : u;
+            }
+            svga->changedvram[(a & cp->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
+            ox++;
+        }
+        oy++;
+    }
+}
+
+static void
+cyberpro_vin_timer(void *priv)
+{
+    cyberpro_t *cp = (cyberpro_t *) priv;
+
+    timer_on_auto(&cp->vin_timer, vinput_field_period(cp->vin));
+    vinput_next_field(cp->vin);
+    cp->cap_odd = (vinput_field(cp->vin) == 0);
+
+    if (cp->ext[0xe8] & 0x08) /* synchronous freeze, at the field's start */
+        cp->cap_frozen = 1;
+    if (!(cp->ext[0xe8] & 0x0c))
+        cp->cap_frozen = 0;
+
+    if ((cp->ext[0xe8] & 0x01) && !cp->cap_frozen) {
+        cyberpro_capture_field(cp);
+        if ((cp->ext[0xea] & 0x40) && ((cp->ext[0x89] & 0x02) || ((cp->ext[0x89] & 0x01) && cp->cap_odd))) {
+            cp->vid_irq = 1;
+            cyberpro_update_irq(cp);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Bus master                                                               */
+/* ------------------------------------------------------------------------ */
+
+/* The bus master at BC000h (cyber2000fb.h's BM_*): BC040h the frame buffer address,
+   BC080h/BC084h the system address, BC088h the length, BC08Ch control (bit 0 start,
+   1 interrupt at the end, 2 reset the count), BC090h the count done. No document gives
+   the direction or units, and no driver seen uses it (Linux defines the registers
+   only): taken as bytes from system memory into the frame buffer, done at once, when
+   3CF/3E bit 0 (MSTEREN) and the PCI command's bus master bit are set. Inferred. */
+static uint32_t
+cp_mmio32(const cyberpro_t *cp, uint32_t off)
+{
+    off -= 0xbc000;
+    return cp->mmio_ext[off] | (cp->mmio_ext[off + 1] << 8) | (cp->mmio_ext[off + 2] << 16) | ((uint32_t) cp->mmio_ext[off + 3] << 24);
+}
+
+static void
+cp_mmio32_set(cyberpro_t *cp, uint32_t off, uint32_t v)
+{
+    off -= 0xbc000;
+    for (int i = 0; i < 4; i++)
+        cp->mmio_ext[off + i] = v >> (i * 8);
+}
+
+static void
+cyberpro_bm_control(cyberpro_t *cp, uint8_t val)
+{
+    if (val & 0x04) {
+        cp_mmio32_set(cp, 0xbc090, 0);
+        cp->bm_irq = 0;
+    }
+    if (!(val & 0x02))
+        cp->bm_irq = 0;
+
+    if ((val & 0x01) && (cp->ext[0x3e] & 0x01) && (cp->pci_regs[PCI_REG_COMMAND] & 0x04)) {
+        uint32_t sys = cp_mmio32(cp, 0xbc080);
+        uint32_t vid = cp_mmio32(cp, 0xbc040) & cp->vram_mask;
+        uint32_t len = cp_mmio32(cp, 0xbc088) & 0x3fffff;
+        uint8_t  buf[256];
+
+        cp_log(cp, "CyberPro: bus master %u bytes from %08X to %06X\n", len, sys, vid);
+        for (uint32_t done = 0; done < len;) {
+            uint32_t n = MIN(len - done, (uint32_t) sizeof(buf));
+
+            dma_bm_read(sys + done, buf, n, 4);
+            for (uint32_t i = 0; i < n; i++) {
+                uint32_t a = (vid + done + i) & cp->vram_mask;
+                cp->svga.vram[a] = buf[i];
+                cp->svga.changedvram[a >> 12] = cp->svga.monitor->mon_changeframecount;
+            }
+            done += n;
+        }
+        cp_mmio32_set(cp, 0xbc090, len);
+        cp->mmio_ext[0x08c] &= ~0x01;
+        if (val & 0x02)
+            cp->bm_irq = 1;
+    }
+    cyberpro_update_irq(cp);
+}
+
+/* ------------------------------------------------------------------------ */
 /* CRTC and display                                                         */
 /* ------------------------------------------------------------------------ */
 
@@ -362,6 +950,8 @@ cyberpro_recalcbanks(cyberpro_t *cp)
 /* ------------------------------------------------------------------------ */
 /* 2D engine                                                                */
 /* ------------------------------------------------------------------------ */
+
+static void cop_charge(cyberpro_t *cp, uint64_t bytes);
 
 static uint32_t
 cop_reg32(const cyberpro_t *cp, int r)
@@ -692,8 +1282,13 @@ cop_line(cyberpro_t *cp, const cop_op_t *o)
     k1  = (int16_t) (k1 << 2) >> 2;
     k2  = (int16_t) (k2 << 2) >> 2;
 
+    /* drawing mode, bits 5:4 as on the XGA: 1 first pixel null, 2 last pixel null
+       (the X driver asks for igsAllPixel, 0) */
+    int mode = (o->cmd >> 4) & 3;
+
     for (int i = 0; i < len; i++) {
-        cop_plot(cp, addr, o->bpp, 1, o->fgcol, o->bgcol, o->fgcol, 0);
+        if (!((mode == 1) && !i) && !((mode == 2) && (i == (len - 1))))
+            cop_plot(cp, addr, o->bpp, 1, o->fgcol, o->bgcol, o->fgcol, 0);
         if (err >= 0) {
             addr += sx + sy;
             err += k2;
@@ -702,6 +1297,45 @@ cop_line(cyberpro_t *cp, const cop_op_t *o)
             err += k1;
         }
     }
+}
+
+/* Step draw (codes 2 and 4): the four short-stroke vectors of +2Ch, as on the XGA
+   (vid_xga.c's xga_short_stroke): bits 7:5 the direction (0 = +x, then 45 degrees at
+   a time counter-clockwise, y growing down), bit 4 draw (else move), bits 3:0 the
+   length; a vector covers length + 1 pixels and leaves the position on its last one.
+   The position is the destination pointer +178h, which follows. No driver seen uses
+   it (the X driver's and IGS's Windows drivers draw lines with code 5). */
+static void
+cop_step_draw(cyberpro_t *cp)
+{
+    static const int dirx[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
+    static const int diry[8] = { 0, -1, -1, -1, 0, 1, 1, 1 };
+    cop_op_t         o;
+    int              mode;
+    uint32_t         pos;
+
+    cop_setup(cp, &o);
+    mode = (o.cmd >> 4) & 3;
+    pos  = cop_reg32(cp, 0x178) & 0x3fffff;
+
+    for (int v = 0; v < 4; v++) {
+        uint8_t ssv = cp->cop.regs[0x2c + v];
+        int     len = ssv & 0x0f;
+        int32_t step = dirx[ssv >> 5] * o.bpp + diry[ssv >> 5] * o.dpitch;
+        uint32_t a   = pos * o.unit;
+
+        for (int i = 0; i <= len; i++) {
+            if ((ssv & 0x10) && !((mode == 1) && !i) && !((mode == 2) && (i == len)))
+                cop_plot(cp, a, o.bpp, 1, o.fgcol, o.bgcol, o.fgcol, 0);
+            if (i < len)
+                a += step;
+        }
+        pos = (a / o.unit) & 0x3fffff;
+        cop_charge(cp, (uint64_t) (len + 1) * o.bpp * 2);
+    }
+    cp->cop.regs[0x178] = pos;
+    cp->cop.regs[0x179] = pos >> 8;
+    cp->cop.regs[0x17a] = pos >> 16;
 }
 
 static void
@@ -723,6 +1357,7 @@ cop_host_line(cyberpro_t *cp)
             cop_blit_px(cp, &o, x, y, -1, v);
         }
     }
+    cop_charge(cp, (uint64_t) cp->cop.host_w * o.bpp * 2);
 }
 
 static void
@@ -849,6 +1484,44 @@ cop_host_read(cyberpro_t *cp)
     return ret;
 }
 
+/* MCLK, from B2h/B3h as the dot clock from B0h/B1h (the BIOS's 83h/1Fh: about 59 MHz). */
+static double
+cyberpro_mclk(const cyberpro_t *cp)
+{
+    double mult = (double) cp->ext[0xb2] + 1.0;
+    double div  = (double) (cp->ext[0xb3] & 0x1f) + 1.0;
+    int    post = (cp->ext[0xb3] >> 6) & 3;
+    double f    = (14318180.0 * mult / div) / (double) (1 << post);
+
+    return (f < 20000000.0) ? 20000000.0 : f;
+}
+
+/* The engine has done the work already; it reads busy for as long as the command
+   would have taken. An estimate (no CyberPro timing data exists): 16 MCLKs to set
+   up, then 4 bytes a clock of the 64-bit memory bus for each byte written or read
+   (page breaks and refresh take about half its peak). */
+static void
+cop_charge(cyberpro_t *cp, uint64_t bytes)
+{
+    double   ns;
+    uint64_t t;
+
+    if (!cp->cop_timing)
+        return;
+    ns = (16.0 + (double) bytes / 4.0) * (1.0e9 / cyberpro_mclk(cp));
+    t  = (uint64_t) (ns * cpuclock / 1.0e9); /* tsc counts processor clocks */
+    if (cp->cop_busy_until > tsc)
+        cp->cop_busy_until += t;
+    else
+        cp->cop_busy_until = tsc + t;
+}
+
+static int
+cop_busy(const cyberpro_t *cp)
+{
+    return cp->cop_timing && (cp->cop_busy_until > tsc);
+}
+
 static void
 cop_start(cyberpro_t *cp)
 {
@@ -866,9 +1539,10 @@ cop_start(cyberpro_t *cp)
         cp->cop.host_text = 1;
     }
 
-    cp_log(cp, "CyberPro CoP: cmd %08X op %X %dx%d dst %06X src %06X dp %d sp %d fg %08X bg %08X mix %02X/%02X fmt %d 13C %04X 174 %08X 118 %08X 33 %02X\n",
+    cp_log(cp, "CyberPro CoP: cmd %08X op %X %dx%d dst %06X src %06X dp %d sp %d fg %08X bg %08X mix %02X/%02X fmt %d 13C %04X 174 %08X 118 %08X 33 %02X cc %02X/%08X pm %08X\n",
            o.cmd, o.op, o.w, o.h, o.dst, o.src, o.dpitch, o.spitch, o.fgcol, o.bgcol,
-           cp->cop.regs[0x48], cp->cop.regs[0x49], cp->cop.regs[0x1c] & 3, cop_reg16(cp, 0x13c), cop_reg32(cp, 0x174), cop_reg32(cp, 0x118), cp->ext[0x33]);
+           cp->cop.regs[0x48], cp->cop.regs[0x49], cp->cop.regs[0x1c] & 3, cop_reg16(cp, 0x13c), cop_reg32(cp, 0x174), cop_reg32(cp, 0x118), cp->ext[0x33],
+           cp->cop.regs[0x4a], cop_reg32(cp, 0x4c), cop_reg32(cp, 0x50));
 
     cp->cop.host_dir = 0;
 
@@ -910,6 +1584,19 @@ cop_start(cyberpro_t *cp)
             for (int y = 0; y < o.h; y++)
                 for (int x = 0; x < o.w; x++)
                     cop_blit_px(cp, &o, x, y, -1, -1);
+            {
+                /* written once; a pixmap source (PxBlt, ternary, a colour tile) read too,
+                   and the destination when the mix or ROP needs it */
+                int passes = 1;
+
+                if ((o.fg_src == 2) || (o.bg_src == 2) || (o.op == 0xb) || (o.pat == 0x8) || (o.pat == 0x9) || (o.pat == 0xd))
+                    passes++;
+                if (((cp->cop.regs[0x48] & 0x0f) != 0x3) && ((cp->cop.regs[0x48] & 0x0f) != 0xc) && (cp->cop.regs[0x48] != 0xf0) && (cp->cop.regs[0x48] != 0xcc))
+                    passes++;
+                if (o.op == 0x9)
+                    passes += 2;
+                cop_charge(cp, (uint64_t) o.w * o.h * o.bpp * passes);
+            }
             if (o.op == 0x9) {
                 /* inverting PxBlt: draw, then invert the destination */
                 for (int y = 0; y < o.h; y++)
@@ -923,6 +1610,11 @@ cop_start(cyberpro_t *cp)
         case 0x3: /* line draw read */
         case 0x5: /* line draw write */
             cop_line(cp, &o);
+            cop_charge(cp, (uint64_t) o.w * o.bpp * 2);
+            break;
+
+        case 0x2: /* step draw read */
+        case 0x4: /* step draw write: the vectors come with each write of +2Ch..+2Fh */
             break;
 
         default:
@@ -934,7 +1626,8 @@ cop_start(cyberpro_t *cp)
 static void
 cop_reset(cyberpro_t *cp)
 {
-    cp->cop.host_dir = 0;
+    cp->cop.host_dir   = 0;
+    cp->cop_busy_until = 0;
     cp->cop.regs[0x50] = cp->cop.regs[0x51] = cp->cop.regs[0x52] = cp->cop.regs[0x53] = 0xff;
 }
 
@@ -947,7 +1640,7 @@ cop_readb(cyberpro_t *cp, uint32_t reg)
     if (reg == 0x11) {
         /* Status: bit 7 busy (cyber2000fb), bit 6 ready for a command -- IGA2K.DRV waits
            for bit 6 set and bits 2:0 clear before each one (CS 0317:80BA in Windows 95). */
-        ret = ((cp->cop.host_dir == 1) || (cp->cop.host_dir == 2)) ? 0x80 : 0x40;
+        ret = ((cp->cop.host_dir == 1) || (cp->cop.host_dir == 2) || cop_busy(cp)) ? 0x80 : 0x40;
     }
     else
         ret = cp->cop.regs[reg];
@@ -963,8 +1656,11 @@ cop_writeb(cyberpro_t *cp, uint32_t reg, uint8_t val)
 {
     reg &= 0x3ff;
     if (reg == 0x11) {
-        /* control: a write ends a pending host transfer */
+        /* control: a write ends a pending host transfer (and cyber2000fb's write of 0
+           after a timed-out wait resets the engine) */
         cp->cop.host_dir = 0;
+        if (!val)
+            cp->cop_busy_until = 0;
         cp->cop.regs[0x11] = val;
         return;
     }
@@ -975,6 +1671,8 @@ cop_writeb(cyberpro_t *cp, uint32_t reg, uint8_t val)
     cp->cop.regs[reg] = val;
     if (reg == 0x7f)
         cop_start(cp);
+    else if ((reg == 0x2f) && ((((cp->cop.regs[0x7f] & 0x0f) == 0x2) || ((cp->cop.regs[0x7f] & 0x0f) == 0x4))))
+        cop_step_draw(cp);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1016,6 +1714,10 @@ cyberpro_mmio_writeb(cyberpro_t *cp, uint32_t off, uint8_t val)
     }
     if ((off >= 0xbc000) && (off < 0xbf000)) {
         cp->mmio_ext[off - 0xbc000] = val;
+        if (off == 0xbc08c)
+            cyberpro_bm_control(cp, val);
+        else if ((off >= 0xbc000) && (off < 0xbc100))
+            cp_log(cp, "CyberPro: bus master register %06X = %02X\n", off, val);
         return;
     }
     cp_log(cp, "CyberPro: MMIO write %06X = %02X\n", off, val);
@@ -1341,7 +2043,15 @@ cyberpro_ext_read_(cyberpro_t *cp, uint8_t idx)
         case 0x91:
             return 0xa1;
         case 0x92:
-            return 0x07; /* CyberPro 2000 (XFree86 igs_driver.c: 2000 = 7, 2010 = 8) */
+            return cp->chip; /* XFree86 igs_driver.c: 2000 = 7, 2010 = 8 */
+        case 0x9d:
+            /* bit 7 PCIMST: the PCI command's bus master bit */
+            return (cp->ext[0x9d] & 0x0f) | ((cp->pci_regs[PCI_REG_COMMAND] & 0x04) ? 0x80 : 0x00);
+        case 0xe5:
+            /* bit 1 capture frozen, 2 odd frame captured, 3 first line after VGT, 4 odd
+               frame, 5 the video interrupt (EXT_ROM_UCB4GH_*) */
+            return (cp->ext[0xe5] & 0x01) | (cp->cap_frozen ? 0x02 : 0x00) | (cp->cap_odd ? 0x14 : 0x00) |
+                   (cp->vid_irq ? 0x20 : 0x00);
         case 0x93:
             return 0x00;
         case 0xbe:
@@ -1431,6 +2141,54 @@ cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
             if (val & 0x08)
                 cop_reset(cp);
             cyberpro_update_cursor(cp);
+            break;
+
+        case 0x12:
+            cyberpro_update_irq(cp);
+            break;
+
+        case 0xea:
+            /* clearing bit 6 acknowledges the video interrupt (inferred) */
+            if (!(val & 0x40) && cp->vid_irq) {
+                cp->vid_irq = 0;
+                cyberpro_update_irq(cp);
+            }
+            break;
+
+        case 0xe5:
+            /* a write acknowledges it too (inferred) */
+            cp->ext[0xe5] = old;
+            if (cp->vid_irq) {
+                cp->vid_irq = 0;
+                cyberpro_update_irq(cp);
+            }
+            break;
+
+        case 0xe8:
+            if (val & 0x04) /* asynchronous freeze: at once */
+                cp->cap_frozen = 1;
+            else if (!(val & 0x08))
+                cp->cap_frozen = 0;
+            if ((val ^ old) && cp->log)
+                pclog("CyberPro: capture control E8 = %02X (E9 %02X EA %02X A4 %02X)\n", val, cp->ext[0xe9], cp->ext[0xea], cp->ext[0xa4]);
+            break;
+
+        case 0xac:
+            /* bits 3, 4 and 6 are status; bit 5 clears the flip status, bit 7 clear the
+               flip request */
+            val = (val & ~0x58) | (old & 0x58);
+            if (val & 0x20)
+                val &= ~0x30;
+            if (!(val & 0x80))
+                val &= ~0x40;
+            cp->ext[0xac] = val;
+            break;
+
+        case 0xdc:
+            if ((old ^ val) & 0x80) {
+                svga->fullchange = svga->monitor->mon_changeframecount;
+                cp_log(cp, "CyberPro: video window %s\n", (val & 0x80) ? "on" : "off");
+            }
             break;
 
         default:
@@ -1532,6 +2290,8 @@ cyberpro_out(uint16_t addr, uint8_t val, void *priv)
                 val = (svga->crtc[7] & ~0x10) | (val & 0x10);
             old                       = svga->crtc[svga->crtcreg];
             svga->crtc[svga->crtcreg] = val;
+            if (svga->crtcreg == 0x11)
+                svga_vert_int_crtc_write(svga); /* bit 4 clear clears the retrace interrupt */
             if (old != val) {
                 if ((svga->crtcreg < 0x0e) || (svga->crtcreg > 0x10)) {
                     if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d)) {
@@ -1646,9 +2406,9 @@ cyberpro_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x01:
             return 0x10;
         case 0x02:
-            return 0x00;
+            return cp->device_id & 0xff;
         case 0x03:
-            return 0x20;
+            return cp->device_id >> 8;
         case PCI_REG_COMMAND:
             return cp->pci_regs[PCI_REG_COMMAND];
         case 0x05:
@@ -1765,6 +2525,16 @@ cyberpro_reset_regs(cyberpro_t *cp)
     cp->ext[0xb7] = 0x80;                                      /* PCI, feature connector */
     cp->ext[0x7e] = ((cp->vram_size - 1024) >> 10) & 0xff;     /* sprite in the last 1 KB */
     cp->ext[0x7f] = ((cp->vram_size - 1024) >> 18) & 0x0f;
+    cp->ext[0xd2] = 0x08;                                      /* DDA initial values 0800h */
+    cp->ext[0xd6] = 0x08;
+    cp->ext[0x69] = 0x08;
+    cp->ext[0x6d] = 0x08;
+    cp->ext[0xd9] = 0x0f;                                      /* video FIFO policy */
+    cp->ext[0xda] = 0x1b;
+    cp->vid_irq    = 0;
+    cp->bm_irq     = 0;
+    cp->db_b       = 0;
+    cp->cap_frozen = 0;
 
     cp->ramdac_ctrl = 0;
     memset(&cp->cop, 0, sizeof(cp->cop));
@@ -1782,11 +2552,22 @@ cyberpro_init(const device_t *info)
         cp->log_reads = cp->log_writes = 20000;
     if (cp->log && (atoi(getenv("BEIGE_CYBERPRO_LOG")) >= 3))
         cp->log_lin = 200000;
+    cp->chip       = (info->local == 2010) ? CHIP_CYBERPRO2010 : CHIP_CYBERPRO2000;
+    cp->device_id  = (info->local == 2010) ? 0x2010 : 0x2000;
+    cp->cop_timing = !getenv("BEIGE_CYBERPRO_NOTIMING");
     cp->vram_size = device_get_config_int("memory") << 20;
     cp->vram_mask = cp->vram_size - 1;
 
     rom_init(&cp->bios_rom, ROM_CYBERPRO2000, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
     mem_mapping_disable(&cp->bios_rom.mapping);
+    if ((cp->device_id != 0x2000) && cp->bios_rom.rom && (cp->bios_rom.rom[0x31] == 'P') &&
+        (cp->bios_rom.rom[0x37] == 0x00) && (cp->bios_rom.rom[0x38] == 0x20)) {
+        /* No CyberPro 2010 BIOS is known: the 2000's, with its PCI data structure's device ID
+           made the card's (the system BIOS runs an option ROM only for its own device) and the
+           checksum (last byte) kept. */
+        cp->bios_rom.rom[0x37] = cp->device_id & 0xff; /* "PCIR" at 31h: vendor 35h, device 37h */
+        cp->bios_rom.rom[0x7fff] -= (cp->device_id & 0xff);
+    }
 
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_cyberpro);
 
@@ -1795,7 +2576,10 @@ cyberpro_init(const device_t *info)
               cyberpro_in, cyberpro_out,
               cyberpro_hwcursor_draw,
               NULL);
-    svga->conv_16to32 = cyberpro_conv_16to32;
+    svga->conv_16to32     = cyberpro_conv_16to32;
+    svga->dac_render_post = cyberpro_render_post;
+    svga->vblank_start    = cyberpro_vblank_start;
+    svga->vert_int_update = cyberpro_vert_int_update;
 
     /* Addresses past the fitted memory read FFh and drop writes (svga_init's 8 MB decode):
        the BIOS sizes memory by banking through 64 KB pages with 3CF/72 set to 4 MB, and a
@@ -1832,6 +2616,12 @@ cyberpro_init(const device_t *info)
     cyberpro_io_set(cp);
     pci_add_card(PCI_ADD_NORMAL, cyberpro_pci_read, cyberpro_pci_write, cp, &cp->pci_slot);
 
+    cp->vin = vinput_init();
+    if (cp->vin) {
+        timer_add(&cp->vin_timer, cyberpro_vin_timer, cp, 0);
+        timer_on_auto(&cp->vin_timer, vinput_field_period(cp->vin));
+    }
+
     return cp;
 }
 
@@ -1846,6 +2636,8 @@ cyberpro_close(void *priv)
 {
     cyberpro_t *cp = (cyberpro_t *) priv;
 
+    if (cp->vin)
+        vinput_close(cp->vin);
     svga_close(&cp->svga);
     ddc_close(cp->ddc);
     i2c_gpio_close(cp->i2c);
@@ -1886,6 +2678,7 @@ static const device_config_t cyberpro_config[] = {
         },
         .bios           = { { 0 } }
     },
+    VINPUT_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 // clang-format on
@@ -1895,6 +2688,23 @@ const device_t cyberpro2000_pci_device = {
     .internal_name = "cyberpro2000_pci",
     .flags         = DEVICE_PCI,
     .local         = 0,
+    .init          = cyberpro_init,
+    .close         = cyberpro_close,
+    .reset         = NULL,
+    .available     = cyberpro2000_available,
+    .speed_changed = cyberpro_speed_changed,
+    .force_redraw  = cyberpro_force_redraw,
+    .config        = cyberpro_config
+};
+
+/* The CyberPro 2010 (10EA:2010, chip ID 08h): the same model, with the 2000's BIOS until a
+   2010 BIOS is found. The V2/X2 windows, the 2010's TV FIFO control and its other
+   additions are stored only. */
+const device_t cyberpro2010_pci_device = {
+    .name          = "IGS CyberPro 2010 (PCI)",
+    .internal_name = "cyberpro2010_pci",
+    .flags         = DEVICE_PCI,
+    .local         = 2010,
     .init          = cyberpro_init,
     .close         = cyberpro_close,
     .reset         = NULL,
