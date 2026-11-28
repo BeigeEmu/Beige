@@ -1318,7 +1318,8 @@ voodoo_card_init(const device_t *info)
 
     timer_add(&voodoo->timer, voodoo_callback, voodoo, 1);
 
-    voodoo->svga     = svga_get_pri();
+    voodoo->svga    = svga_get_pri();
+    voodoo->monitor = video_monitor_pending;
 
     voodoo->wake_fifo_thread         = thread_create_event();
     voodoo->wake_render_thread[0]    = thread_create_event();
@@ -1448,11 +1449,12 @@ voodoo_card_init(const device_t *info)
 }
 
 static voodoo_t *
-voodoo_2d3d_core_init(int type, int display_timer)
+voodoo_2d3d_core_init(int type, int display_timer, monitor_t *monitor)
 {
     int       c;
     voodoo_t *voodoo = calloc(1, sizeof(voodoo_t));
 
+    voodoo->monitor = monitor;
     voodoo_init_relax_settings(voodoo);
     voodoo->bilinear_enabled  = device_get_config_int("bilinear");
     voodoo->dithersub_enabled = device_get_config_int("dithersub");
@@ -1613,9 +1615,9 @@ voodoo_2d3d_core_init(int type, int display_timer)
 }
 
 void *
-voodoo_2d3d_card_init(int type)
+voodoo_2d3d_card_init(int type, monitor_t *monitor)
 {
-    return voodoo_2d3d_core_init(type, 1);
+    return voodoo_2d3d_core_init(type, 1, monitor);
 }
 
 /* Beige: the Voodoo Rush's 3D core (vid_voodoo_rush.c): an SST-1 with one
@@ -1624,7 +1626,8 @@ voodoo_2d3d_card_init(int type)
 voodoo_t *
 voodoo_rush_core_init(uint8_t *fb_mem, uint32_t fb_mask, int texture_mb)
 {
-    voodoo_t *voodoo = voodoo_2d3d_core_init(VOODOO_1, 0);
+    voodoo_t *voodoo = voodoo_2d3d_core_init(VOODOO_1, 0, video_monitor_pending);
+
 
     voodoo->rush          = 1;
     voodoo->fb_mem        = fb_mem;
