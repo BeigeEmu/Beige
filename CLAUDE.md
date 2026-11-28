@@ -2041,7 +2041,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     debug_cmd `dev ovl` logs the active overlay registers. Not done: YUV 4:1:1 overlay sources, the macroblock
     GFXBLOCK type (reserved). Rig `Work-Rigs\i810\m6tsl-gfx`;
     report `F:\Claude\Beige\Reports\i815 graphics 2026-11-14.md`.
-- **Intel 740** (`src/video/vid_intel_i740.c`, `intel_i740_agp`, "Intel 740", 2026-11-23, second stage): the AGP
+- **Intel 740** (`src/video/vid_intel_i740.c`, `intel_i740_agp`, "Intel 740", 2026-11-23, second stage; third stage
+  2026-11-28, branch `i740-stage3`): the AGP
   card (8086:7800, revision 21h = A2, subsystem 8086:0100), 2/4/8 MB (default 8) in one DRAM row (8 MB = 16 Mbit
   parts: with two 4 MB rows the BIOS found 8 MB in row 0 and only 4 MB answered), from the i740 datasheet (PCI
   space, the DRAM XRs), XFree86 3.3.6's i740 driver (XR/CR extensions, VCLK formula, cursor, BLT registers, the
@@ -2050,15 +2051,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (local memory; the window above the memory reads FFh), MMADR 512 KB (VGA/XR/MR registers at their port
   offsets, LP FIFO 1000h, HP FIFO 2000h, status page 3028h + HWSTAM 302Ch, interrupts 3030h-3036h, COMPARS
   3038h, FWATER_BLC 6000h, BLT registers 40000h, BLT host data 50000h), a 256 KB ROM BAR. BIOS choice (`bios`):
-  Intel reference VB239 (default), VB233, 231, 230, 220, 212, 195, Leadtek WinFast S900, STB LightSpeed 740, ZIDA
-  ZL-V3I1 (`roms/video/intel/`; the A-Trend ATC-6250/7110 images there are motherboard BIOSes, not offered). All
-  the Intel ones and the ZIDA (Intel VB220) POST with the right size at 2/4/8 MB; the STB image is a dump of a
-  shadowed ROM (its init entry is a RETF) and never runs; the Leadtek one stops in the system BIOS after XR64.
+  Intel reference VB239 (default), VB233, 231, 230, 220, 212, 195, Leadtek WinFast S900, ZIDA ZL-V3I1
+  (`roms/video/intel/`; the A-Trend ATC-6250/7110 images there are motherboard BIOSes, and the STB LightSpeed 740
+  image is a dump of a shadowed ROM whose init entry is a RETF: neither is offered). All POST with the right size
+  at 2/4/8 MB. The Leadtek BIOS runs only on Leadtek boards: its init (7EB6h) reads the subsystem vendor through
+  PCI BIOS B109h and returns to a garbage address unless it is 107Dh, so with that BIOS the card reports
+  107Dh:2900h (the ID inferred from its "Model:2900-2903"). It also writes MMIO 301Ch/304Ch through the A0000h
+  window with XR0A bit 3 (not modelled; the 69000 calls the bit reserved).
   HiQV-style VGA extensions: XR index/data 3D6h/3D7h and MR 3D2h/3D3h -- these stay put when MISC bit 0 moves
   the CRTC to 3Bxh (the BIOS sizes memory with MISC = 02h; the moved writes left XRE0, the BIOS's memory size
   scratch, at its 1 MB default and the driver refused 1024x768x16) --, CR30-33/35/39/40-42/70 (XR09 bit 0), XR0E
   the A0000h page in 16 KB units, 64 KB with XR0A bit 2 (the sizing's packed mode), XR40 bit 0 GUI mode (linear
-  scan-out from the CR0C/0D/40/42 start address, latched at VSYNC; pitch CR13/CR41 in QWords), XR81 3:0 the depth
+  scan-out from the CR0C/0D/40/42 start address, latched at VSYNC; pitch CR13/CR41 in QWords; SR01 bit 3 halves
+  the dot clock there too -- the driver's 320x200/320x240 DirectDraw modes), XR81 3:0 the depth
   (2 8 bpp, 4/5 15/16, 6 24, 7 32), XR80 bit 7 8-bit DAC, bit 4 cursor on, bit 0 the extended palette at the DAC
   ports (cursor colours 4-7), XRA0-A7 the cursor (modes 1, 2-6; XRA2 address bits 15:8, as the 69000),
   XRC0-CB VCLK0-2 (66.67 MHz reference), XR50-56 the DRAM rows (the window shows only enabled rows, each
@@ -2081,23 +2086,42 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   being data pixels outside the BLT (a glyph cut by a window edge), transparency, both directions, depth from
   BR04 bit 23 or XR20). BLT and parser addresses below 16 MB are local memory, above it system (AGP) memory.
   Status page (3028h): DWord 0 the interrupt status unless HWSTAM masks a bit (the driver unmasks the flip).
+  Interrupt bits as XFree86's i740_reg.h names them (2000h VMI ... 0001h 3D pipe flushed); raised: VBLANK,
+  VSYNC, flip, 3D pipe flushed (a flush marker with the engine idle, or the timing model's end) and FIFO empty
+  (the parser run dry) -- when the chip raises the last two is inferred.
   3D (gfxdd32.dll's Direct3D HAL, all reverse engineered; summary at the 3D section of the source):
   2SSxVVVVh states (mostly the D3DRENDERSTATE values; from 80h on with DWords: 80 texture [levels, format,
-  log2 sizes, level addresses], 81 colour buffer, 82 flip, 83 Z buffer, 84 fog colour), 4BBBnnnnh state blocks
+  log2 height << 16 | log2 width (b00cf9f8; the second stage had them swapped, unseen on square textures),
+  level addresses], 81 colour buffer, 82 flip, 83 Z buffer, 84 fog colour), 4BBBnnnnh state blocks
   (0 stipple, 1 texture palette), 0000nnnnh triangle lists of D3DTLVERTEX (the next DWord the count - 1).
-  Software rasteriser into RGB 565 with 16-bit Z: Gouraud/flat, 1/w texture coordinates, nearest/bilinear,
-  wrap/mirror/clamp, mip levels, the map blends, specular, fog, alpha test, the D3DBLEND factors, D3DCMP Z,
-  culling, colour key. Textures (always AGP) are tiled by the driver: 16-byte columns of 32 rows along the
-  level's width. A flip (state 82) shows its buffer at the next VSYNC and stalls the parser until then (the
-  flip counter stored after it is what DirectDraw waits on); a flip redraws every line. Verified (rig
-  `Work-Rigs\intel-i740\i740-w98`, AX6BC, Win98 SE with DirectX 9.0c, driver `Driver ISOs\Intel i740 Win9x
-  driver PV2.1 (21win9x).iso`): 640x480 to 1024x768 at 8/16/24 bpp (1152x864x16 offered), DDC monitor, DxDiag's
-  DirectDraw tests all pass and its Direct3D 7 cube, 3DMark 99 Max's game tests, Media Player's MPEG in the
-  overlay, Windows' restart. Not done: video capture, stretch BLT, interrupts beyond VBLANK/VSYNC/flip, 3D lines/
-  points (the driver sends triangles), texture formats beyond 1555/565/4444/8-bit palette, 3D timing.
-  `I740_TRACE=1` (2: every MMIO access and XR read) logs; debug_cmd `dev` dumps the XRs, BLT, 3D and parser
-  state, `dev trace on|off`, `dev 3dlog n` logs the next n 3D instructions. Reports: `Reports\Intel i740 -
-  first stage 2026-11-23.md`, `Reports\Intel i740 - second stage 2026-11-23.md`.
+  Texture formats (gfxdd32's texture creation, b00cf850): bit 18 RGB/YUV -- 21:19 0 1555 (also 555), 1 565,
+  2 4444, 3 UYVY, 4 YUY2 -- else palettized with 17:16 the index size (1/2/4/8 bits, 565 palette; sub-byte
+  indices first texel in the high bits, inferred); bit 8 tiled; 25:23 a 1-64 log2 code from the driver's
+  context, always 5, meaning unknown. The SDM's compressed AYUV formats are never made by this driver.
+  Software rasteriser into RGB 565 with 16-bit Z: Gouraud/flat, 1/w texture coordinates, the level of detail
+  per pixel from the perspective-correct derivatives, the D3DFILTER modes (MIPNEAREST/MIPLINEAR the nearest
+  level, LINEARMIP* two levels blended; magnification level 0), wrap/mirror/clamp, the map blends, specular,
+  fog, alpha test, the D3DBLEND factors, D3DCMP Z, culling, colour key. Textures (always AGP) are tiled by the
+  driver: 16-byte columns of 32 rows along the level's width, by bytes whatever the texel size (Intel's Y-major
+  layout; checked for 16-bit textures, inferred for 8-bit and smaller). A flip (state 82) shows its buffer at the
+  next VSYNC and stalls the parser until then (the flip counter stored after it is what DirectDraw waits on); a
+  flip redraws every line. 3D timing (SDM 290617-001 Table 4-1's measured rates: max(1480 ns, 290 ns + pixels x
+  15.2-21.7 ns) a triangle; flips wait for the engine) only with `I740_3D_TIMING=1`: with it 3DMark 99 hangs at
+  Game 2 in gfxdd32's command-buffer recycling (its pool of 32 x 128 KB full, it spins on the newest buffer's
+  last DWord, b00d0baf) and its status text comes out garbled. Verified (rig `Work-Rigs\i740\i740-w98`, AX6BC,
+  Win98 SE with DirectX 9.0c, driver `Driver ISOs\Intel i740 Win9x driver PV2.1 (21win9x).iso`): 640x480 to
+  1024x768 at 8/16/24 bpp (1152x864x16 offered), DDC monitor, DxDiag's DirectDraw tests all pass and its
+  Direct3D 7 cube, a full 3DMark 99 Max run (3529 3DMarks, 3625 CPU 3DMarks at 800x600x16 on a P II 300; the 3D
+  costs no time, so the score is not a real card's), Tomb Raider 2 in Direct3D (levels right), GLQuake through
+  Intel's OpenGL ICD (GFXGLICD.DLL), Moto Racer at 320x240, Media Player's MPEG in the overlay, Windows' restart.
+  Open: textures the application changes after loading come out wrong -- 3DMark 99's status-screen font at
+  800x600 (the texture's memory holds noise when it is drawn), GLQuake's status bar and console text, TR2's title
+  picture (smeared in memory already; the same with the interpreter); no BLT writes them, the CPU does, cause
+  not found. Not done: video capture, stretch BLT (gfxdd32 only ever sends 6000000Ah full BLTs), 3D lines/points
+  (the driver sends triangles), the LOD bias. `I740_TRACE=1` (2: every MMIO access and XR read) logs; debug_cmd
+  `dev` dumps the XRs, BLT, 3D and parser state, `dev trace on|off`, `dev 3dlog n` logs the next n 3D
+  instructions. Reports: `Reports\Intel i740 - first stage 2026-11-23.md`, `... - second stage 2026-11-23.md`,
+  `... - third stage 2026-11-27.md`.
 - **Rendition Verite V2100 and V2200** (`verite_v2100`: Diamond Stealth II S220, BIOS 1.36,
   `video/verite/v2100_s220_136a.rom`, 4 MB; `verite_v2200`: QDI Vision-1 as a PCI card, BIOS 1.44,
   `video/verite/v2200_qdi_144.rom`, 8 MB; `verite_v2200_agp`: the same board on the AGP bus, `DEVICE_AGP`,
