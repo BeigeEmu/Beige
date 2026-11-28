@@ -4087,10 +4087,11 @@ n9_init(const device_t *info)
     if (n9->type == N9_T2R4)
         subsys = ((memory >> 2) - 1) & 7;
     else
-        /* Bits 2:0 the memory size, bit 4 WRAM: n9i3d.sys takes the
-           I128_reset_wram path and its "IBM RGB526 WRAM" name with bit 4
-           (inferred from the NT4 miniport; the Win9x drivers ignore it). */
-        subsys = ((memory >= 8) ? 0x04 : 0x00) | (((bios_local & N9_BIOS_WRAM) && (n9->type == N9_T2R)) ? 0x10 : 0x00);
+        /* Bits 2:0 the memory size, bit 4 SGRAM: Windows 2000's n9i3d.sys
+           (5.01.104, also Number Nine's own) names the DAC "IBM RGB526
+           SGRAM" with bit 4 set and "... WRAM" without (inferred from the
+           miniport; Win2000 showed WRAM for the SGRAM board before). */
+        subsys = ((memory >= 8) ? 0x04 : 0x00) | ((bios_local & N9_BIOS_WRAM) ? 0x00 : 0x10);
     n9->pci_regs[0x2c] = 0x5d;
     n9->pci_regs[0x2d] = 0x10;
     n9->pci_regs[0x2e] = subsys & 0xff;
