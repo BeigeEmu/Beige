@@ -932,24 +932,30 @@ drop_ring0_write_entry(int c)
 /* Entering ring 3. The lookup tables carry no user/supervisor bit, and an
    entry added in ring 0 skipped the ring 3 checks of the page walk, so it
    must not be used from ring 3 unless the page allows it: user, and also
-   writable for a write entry. Those entries stay. A processor's TLB keeps
-   them as well and checks the cached bits on each access.
-   Windows 9x maps nearly everything as user pages and enters ring 3 for
-   every V86 call, every return to an application and every CLI or STI a
-   DOS extender traps on, so flushing all entries there made each switch
-   start from empty tables.
-   Beige: turned off (2026-11-13) -- entering ring 3 empties both tables
-   again, as before PR 8707. With the entries kept, the ArcaOS 5.0
-   installer failed in most runs on the AX6BC (OS2KRNL traps 0003, 0008,
-   000D and 000E in its 16-bit kernel code at 0148:xxxx, unzip CRC errors,
-   the installer's own error dialog or a stall at 78%); with this flush it
-   finished every time. The kept entries were checked against the page
-   tables at every entry to ring 3 and at every ring 0 fault and always
-   matched, keeping only the write ones was enough to fail, and 64-entry
-   tables (a Pentium II's) failed too: not understood yet, most likely a
-   timing difference (fewer refills, each costing 9 cycles) exposing a race
-   elsewhere. Report: Reports\ArcaOS regression - PR 8707 2026-11-13.md.
-   Set BEIGE_RING3_KEEP=1 to keep the entries, for that investigation. */
+   writable for a write entry. Upstream PR 8707 keeps those entries, as a
+   processor's TLB does: Windows 9x maps nearly everything as user pages and
+   enters ring 3 for every V86 call, every return to an application and
+   every CLI or STI a DOS extender traps on, so flushing all entries there
+   made each switch start from empty tables.
+   Beige (2026-11-28): the read entries ring 3 may use are kept, but every
+   write entry goes. OS/2 (ArcaOS 5.0's OS2KRNL) clears a page's Dirty bit,
+   and at times its User bit with it, with no INVLPG or CR3 load after; a
+   write entry kept from before let ring 3 write the page on, the Dirty bit
+   never set again, and OS/2 took the page for clean (seen with a check of
+   every kept entry at each entry to ring 3: translations always right, but
+   write entries alive over PTEs with D clear, the PTE changed by kernel
+   code at FFF1624Dh). The installer then failed in most runs: RPM/YUM's
+   unzip CRC errors, stalls in the copy, OS2KRNL traps. With the write
+   entries flushed here a write from ring 3 walks again and sets D, as
+   a real processor's small TLB presumably does by evicting the entry;
+   ArcaOS installs every time. Quake under Windows 98 SE: 297% -> 327% of
+   real time on 290fb7bbe (334% keeping both); on 31f354b54, after the
+   recompiler work of 2026-11-28, 334% flushing both and 336% keeping the
+   reads: the gain is gone there.
+   BEIGE_RING3_KEEP=0 empties both tables (as from 2026-11-13 to now),
+   =1 keeps the write entries too (PR 8707 as upstream has it: breaks
+   ArcaOS). Report: Reports\PR 8707 RING3_KEEP retest 2026-11-28.md;
+   the first one: Reports\ArcaOS regression - PR 8707 2026-11-13.md. */
 void
 flushmmucache_ring3(void)
 {
@@ -958,8 +964,11 @@ flushmmucache_ring3(void)
     mmut_hit_w  = (uintptr_t) LOOKUP_INV;
     static int keep = -1;
 
-    if (keep < 0)
-        keep = (getenv("BEIGE_RING3_KEEP") != NULL);
+    if (keep < 0) {
+        /* 0: flush both tables, 1: keep both (PR 8707), 2: keep the reads (default) */
+        const char *e = getenv("BEIGE_RING3_KEEP");
+        keep          = e ? atoi(e) : 2;
+    }
     if (!keep) {
         /* No translation changes: a link's target keeps its own (Phase 4a) */
         const uint32_t xlat_gen = mem_xlat_gen;
@@ -979,7 +988,9 @@ flushmmucache_ring3(void)
     }
     readlookup_ring0_num = 0;
 
-    if (writelookup_ring0_num > 256) {
+    if (keep != 1)
+        flush_write_lookup();
+    else if (writelookup_ring0_num > 256) {
         for (int c = 0; c < writel_used; c++)
             drop_ring0_write_entry(c);
     } else {
