@@ -948,8 +948,10 @@ drop_ring0_write_entry(int c)
    unzip CRC errors, stalls in the copy, OS2KRNL traps. With the write
    entries flushed here a write from ring 3 walks again and sets D, as
    a real processor's small TLB presumably does by evicting the entry;
-   ArcaOS installs every time and Quake under Windows 98 SE keeps most of
-   8707's speed-up (297% -> 327% of real time; 334% keeping everything).
+   ArcaOS installs every time. Quake under Windows 98 SE: 297% -> 327% of
+   real time on 290fb7bbe (334% keeping both); on 31f354b54, after the
+   recompiler work of 2026-11-28, 334% flushing both and 336% keeping the
+   reads: the gain is gone there.
    BEIGE_RING3_KEEP=0 empties both tables (as from 2026-11-13 to now),
    =1 keeps the write entries too (PR 8707 as upstream has it: breaks
    ArcaOS). Report: Reports\PR 8707 RING3_KEEP retest 2026-11-28.md;

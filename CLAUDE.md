@@ -49,7 +49,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   PTE's Dirty bit (at times its User bit too) with no INVLPG or CR3 load after, and a kept write entry let
   ring 3 write the page on without D ever being set again, so OS/2 took it for clean. Translations were
   always right, which is why the first check found nothing. Keeping the reads only: ArcaOS installs 3 of 3,
-  Quake under Windows 98 SE 297% -> 327% of real time (334% keeping both). Details and the experiments:
+  Quake under Windows 98 SE 297% -> 327% of real time on 290fb7bbe, but 334% -> 336% on 31f354b54 (the
+  recompiler work of 2026-11-28 took the gap away). Details and the experiments:
   `Reports\PR 8707 RING3_KEEP retest 2026-11-28.md`.
   `mem_a20_reset_line` and its opening sit outside mem.c's CPU_FX copy; `reset_deferred_src` and
   `x87_sf_written` are per processor, in `cpu_state`. 8661 (upstream's Rage Pro/IIC/XL/LT Pro work, much
