@@ -54,6 +54,7 @@
 #include <beige/vid_svga_render.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
+#include <beige/agpgart.h>
 #include <beige/debug_cmd.h>
 
 #define I740_ROM_DIR "roms/video/intel/"
@@ -268,6 +269,9 @@ static void    i740_ovl_update(i740_t *dev);
 static int     i740_trace;
 static int     i740_unk_n;
 static int     i740_3dlog; /* 3D instructions still to log (debug_cmd "dev 3dlog n") */
+static int     i740_texdump_n;           /* textures still to dump (debug_cmd "dev texdump n prefix") */
+static char    i740_texdump_prefix[256];
+static unsigned i740_texdump_tex;         /* only this level-0 address, if not 0 */
 
 static video_timings_t timing_i740_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 10, .read_w = 10, .read_l = 10 };
 
@@ -1771,18 +1775,25 @@ i740_3d_yuv(int y, int u, int v, uint8_t *out)
 }
 
 /* The byte address of byte xb of row y of a level: tiled (format bit 8) in
-   columns of 16 bytes by 32 rows side by side along the level's width -- by
-   bytes, whatever the texel size, which is the Y-major tiling of Intel's
-   later chips (the 81x PRM's fence registers); found from DxDiag's and 3DMark
-   99's 16-bit textures, and taken (inferred) for the 8-bit and smaller
-   palettized ones and YUV. */
+   columns of 8 bytes (a QWord) by 32 rows, side by side along the level's
+   width, by bytes whatever the texel size. Found from 3DMark 99's 128x128
+   4444 status-screen font as the driver left it in memory (the only layout
+   of seven that gives clean glyphs); the second stage's 16-byte columns
+   (the Y-major tiling of Intel's later chips) smeared every texture
+   horizontally in 8-texel runs, unnoticed on photographic ones.
+   I740_TILE_COL=16 brings the old layout back for comparison. */
+static int i740_tile_col = 8;
+
 static inline uint32_t
 i740_3d_texaddr(const i740_t *dev, int lvl, uint32_t xb, int y, uint32_t pitch)
 {
     const uint32_t a = dev->r3d.tex[3 + lvl];
 
-    if (dev->r3d.tex[1] & 0x100)
-        return a + (y >> 5) * pitch * 32 + (xb >> 4) * 512 + (y & 31) * 16 + (xb & 15);
+    if (dev->r3d.tex[1] & 0x100) {
+        if (i740_tile_col == 16)
+            return a + (y >> 5) * pitch * 32 + (xb >> 4) * 512 + (y & 31) * 16 + (xb & 15);
+        return a + (y >> 5) * pitch * 32 + (xb >> 3) * 256 + (y & 31) * 8 + (xb & 7);
+    }
     return a + y * pitch + xb;
 }
 
@@ -1810,8 +1821,8 @@ i740_3d_texel(i740_t *dev, int lvl, int x, int y, uint8_t *out, uint32_t *raw)
     uint32_t       pitch = ((1u << ((lw > lvl) ? (lw - lvl) : 0)) * bits) >> 3;
     uint32_t       v;
 
-    if (pitch < 16)
-        pitch = 16;
+    if (pitch < 8)
+        pitch = 8;
 
     if (!rgb) {
         const uint32_t xbit = (uint32_t) x * bits;
@@ -2396,6 +2407,61 @@ i740_3d_tris(i740_t *dev, const uint32_t *c, int n)
     i740_3d_charge(dev, ns);
 }
 
+/* debug_cmd "dev texdump": the bound texture's level 0 as a PPM (alpha
+   ignored), and where the AGP aperture sends its first page. */
+static void
+i740_texdump(i740_t *dev)
+{
+    static int     seq;
+    const int      lw = dev->r3d.tex[2] & 0xf;
+    const int      lh = (dev->r3d.tex[2] >> 16) & 0xf;
+    const int      w  = 1 << lw;
+    const int      h  = 1 << lh;
+    char           fn[300];
+    FILE          *f;
+    uint32_t       ram = 0;
+    const uint32_t a  = dev->r3d.tex[3];
+
+    if (i740_texdump_tex && (a != i740_texdump_tex))
+        return;
+    i740_texdump_n--;
+    if (!agpgart_resolve(a, &ram))
+        ram = 0xffffffff;
+    snprintf(fn, sizeof(fn), "%s_%03d_%dx%d_%08X_%08X.ppm", i740_texdump_prefix, seq++, w, h, dev->r3d.tex[1], a);
+    pclog("i740: texdump %s (aperture page -> %08X)\n", fn, ram);
+    for (uint32_t o = 0; o < (uint32_t) (w * h * 2); o += 4096) {
+        uint32_t r = 0;
+
+        if (!agpgart_resolve(a + o, &r))
+            r = 0xffffffff;
+        pclog("i740:   page %08X -> %08X: %08X %08X\n", a + o, r, mem_readl_phys(a + o), mem_readl_phys(a + o + 4));
+    }
+    f = fopen(fn, "wb");
+    if (!f)
+        return;
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint8_t  t[4];
+            uint32_t raw;
+
+            i740_3d_texel(dev, 0, x, y, t, &raw);
+            fputc(t[2], f);
+            fputc(t[1], f);
+            fputc(t[0], f);
+        }
+    }
+    fclose(f);
+    /* And the raw bytes behind it, as laid out in memory. */
+    snprintf(fn, sizeof(fn), "%s_%03d_raw.bin", i740_texdump_prefix, seq - 1);
+    f = fopen(fn, "wb");
+    if (f) {
+        for (uint32_t o = 0; o < (uint32_t) (w * h * 2); o++)
+            fputc(i740_3d_rb(dev, a + o), f);
+        fclose(f);
+    }
+}
+
 static void
 i740_3d_cmd(i740_t *dev, const uint32_t *c, int n)
 {
@@ -2430,6 +2496,8 @@ i740_3d_cmd(i740_t *dev, const uint32_t *c, int n)
                     memset(r->tex, 0, sizeof(r->tex));
                     for (int i = 1; (i < n) && (i <= 16); i++)
                         r->tex[i - 1] = c[i];
+                    if (i740_texdump_n > 0)
+                        i740_texdump(dev);
                     break;
                 case 0x81: /* colour buffer */
                     if (n >= 3) {
@@ -3182,6 +3250,20 @@ i740_debug_hook(const char *arg)
         pclog("i740: logging the next %d 3D instructions\n", i740_3dlog);
         return;
     }
+    if (!strncmp(arg, "texdump", 7)) {
+        /* "texdump <n> <prefix>": the next n textures bound, level 0 as
+           the 3D engine reads it, written as <prefix>_NNN_WxH_FFFFFFFF.ppm. */
+        char p[256] = "";
+
+        i740_texdump_n   = 0;
+        i740_texdump_tex = 0;
+        if ((sscanf(arg + 7, "%d %255s %x", &i740_texdump_n, p, &i740_texdump_tex) >= 2) && p[0])
+            snprintf(i740_texdump_prefix, sizeof(i740_texdump_prefix), "%s", p);
+        else
+            i740_texdump_n = 0;
+        pclog("i740: dumping the next %d textures to %s\n", i740_texdump_n, i740_texdump_prefix);
+        return;
+    }
     if (!strncmp(arg, "trace", 5)) {
         i740_trace = (strstr(arg, "on") != NULL);
         pclog("i740: trace %s\n", i740_trace ? "on" : "off");
@@ -3249,6 +3331,7 @@ i740_init(const device_t *info)
 
     i740_trace = getenv("I740_TRACE") ? atoi(getenv("I740_TRACE")) : 0;
     i740_3d_timing = getenv("I740_3D_TIMING") ? atoi(getenv("I740_3D_TIMING")) : 0;
+    i740_tile_col  = (getenv("I740_TILE_COL") && (atoi(getenv("I740_TILE_COL")) == 16)) ? 16 : 8;
 
     dev->q_size = 4096;
     dev->q      = (uint64_t *) malloc(dev->q_size * sizeof(uint64_t));
