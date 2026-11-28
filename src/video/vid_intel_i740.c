@@ -1741,9 +1741,9 @@ i740_dma_writel(i740_t *dev, uint32_t addr, uint32_t val)
    palettized, 17:16 the index size: 3 eight bits), RGB formats in 21:19 (0
    1555, 1 565, 2 4444, 3/4 YUV 4:2:2), bit 8 tiled. Textures live in AGP
    memory (the SDM: never in local memory), tiled by the driver (tilel2t.c):
-   columns of 16 bytes by 32 rows, side by side along the level's width --
-   found from DxDiag's DirectX logo and 3DMark 99's textures; each mip level
-   has its own address. The colour buffer is RGB 565, the Z buffer 16 bits.
+   columns of 8 bytes by 32 rows, side by side along the level's width --
+   found from 3DMark 99's status-screen font as the driver left it (see
+   i740_3d_texaddr); each mip level has its own address. The colour buffer is RGB 565, the Z buffer 16 bits.
    Rasterisation: pixel centres at integer coordinates, the top-left rule,
    1/w-corrected texture coordinates, colours and Z linear in screen space. */
 
