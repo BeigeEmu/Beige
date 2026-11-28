@@ -654,10 +654,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   per frame. The Win9x driver also draws palettized DIBs at 16 bpp that way. Direct3D
   verified: DxDiag 6.1 cube, Tomb Raider 2 (matches its software renderer; with the
   driver's HKCC\Display\Settings AC=ON and AT=ON it draws with S3TC and trilinear). Win98 SE (S3
-  4.11.01) and NT4 (S3 6.10.04) run accelerated; NT4's s3mini does not load on the AGP card --
-  VideoPortVerifyAccessRanges rejects its legacy VGA/ROM ranges on bus 1 because NT4's HAL only
-  accepts the AGP bridge's windows and the BIOS leaves its I/O window empty (as on real
-  hardware); use the PCI card. Secondary stream (overlay, `savage_overlay_*`, composed by a
+  4.11.01) and NT4 (S3 6.10.04) run accelerated. NT4 and AGP cards (2026-11-28, branch `nt4-agp`, report
+  `Reports\NT4 miniports behind the AGP bridge 2026-11-28.md`): an NT4 miniport for a card behind the AGP
+  bridge needs a Service Pack HAL (SP6a verified). NT4 RTM's hal.dll (the SP1 media carry the same one)
+  gives bus 1 only the bridge's I/O and memory windows as its supported ranges, so translating the legacy
+  VGA ranges (3B0h, 3C0h, A0000h) on bus 1 fails and VideoPortVerifyAccessRanges rejects the miniport (the
+  BIOS leaves the I/O window empty, as real BIOSes do); its VGA Enable code only writes the "VGA cronk"
+  alias list. SP6a's HAL adds A0000-BFFFFh, 3B0-3BBh and 3C0-3DFh to the bus when the bridge's 3Eh bit 3 is
+  set, and the emulated bridges have it set by the BIOS (440BX 88h, VIA 8598 0Ch): no emulation fault. With
+  SP6a s3mini runs the AGP Savage3D at 1024x768x16 on the AX6BC (`Work-Rigs\nt4agp\na-sav-bx`). Secondary stream (overlay, `savage_overlay_*`, composed by a
   wrapper around the primary line renderer): GX3 register meanings as the drivers use them -- scale
   factors are 1.15 source steps (MM8198/81E0), MM81E8 is the source line count (bit 15 vertical
   filter), MM81EC bit 0 horizontal interpolation, MM8190 source width + format (YVYU, YUY2
@@ -725,8 +730,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   AGP_BASE and 2x. NT4 (copy of the "Windows NT4 - NV3" disk on the P6BAP): ATI's NT miniport from
   `ati-rageiic.zip` (WINNT, ATI.INF via Display Type > Have Disk) runs the PCI card at 1024x768 in 24 and
   16 bpp, and its OpenGL MCD (ATIMCDR3) draws 3D Pipes through the setup engine with Z at 16 bpp (at
-  24 bpp OpenGL is software). On the AGP card NT4's miniport does not start, as with the Savage3D (NT4's
-  HAL and legacy ranges behind the AGP bridge): use the PCI card. NT4 needed the 2D engine's packed
+  24 bpp OpenGL is software). On the AGP card NT4's miniport does not start on that RTM install: a card
+  behind the AGP bridge needs a Service Pack HAL (see the Savage3D's NT4 and AGP note; not yet tried with
+  SP6a on the Rage Pro). NT4 needed the 2D engine's packed
   24 bpp mono host expansion fixed for every Mach64 (`mach64_blit()`: with DST_24_ROT_EN a mono host
   bit is a whole 3-byte pixel; the miniport hung waiting for idle). Windows 2000 SP4 (a copy of the
   "Windows 2000" disk): inbox "ATI Technologies Inc. 3D RAGE PRO PCI" / "3D RAGE PRO AGP 2X" (atidrab.dll,
@@ -2133,8 +2139,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   3DMarks, 3621 CPU 3DMarks at 800x600x16 on a P II 300 with the timing; 3529 without), Tomb Raider 2 and
   Turok in Direct3D, GLQuake through Intel's OpenGL ICD (GFXGLICD.DLL), Moto Racer at 320x240, Media Player's
   MPEG in the overlay, Windows' restart. NT4 (rig `i740-nt4`, the NT4 Workstation source image on the P6BAP):
-  Intel's gfx40 (pv30w-nt) installs but NT keeps VGA, as the Savage3D's and Rage Pro's miniports on that AGP
-  board. Not done: video capture, stretch BLT (gfxdd32 only ever sends 6000000Ah full BLTs), 3D lines/points
+  Intel's gfx40 (pv30w-nt) installs but NT keeps VGA: the RTM HAL (see the Savage3D's NT4 and AGP note). With
+  SP6a on the P6BAP the miniport loads but the display driver stops the system (0x1E, a write to 3D0h in
+  gfx40.dll): gfx40.sys knows only Intel's AGP host bridges (8086:7180/7190/71A0 on bus 0; it claims their
+  aperture and builds its own GART there), so on the VIA Apollo Pro 133A its batch buffer in AGP memory is
+  never made -- Intel's driver, not the emulation. On the AX6BC (440BX) with SP6a (`Work-Rigs\nt4agp\na-i740-bx`)
+  gfx40 runs accelerated (2D BLT engine). Not done: video capture, stretch BLT (gfxdd32 only ever sends 6000000Ah full BLTs), 3D lines/points
   (the driver sends triangles), 80010000h (once, before overlay MR writes through the parser; one DWord,
   ignored). `I740_TRACE=1` (2: every MMIO access and XR read) logs; debug_cmd `dev` dumps the XRs, BLT, 3D and
   parser state, `dev trace on|off`, `dev 3dlog n` logs the next n 3D instructions. Reports: `Reports\Intel i740
