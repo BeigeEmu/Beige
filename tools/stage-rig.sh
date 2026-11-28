@@ -237,9 +237,39 @@ strip_images() {
     fi
 }
 
+# A moved or copied rig keeps the uuid of the folder it came from.  Beige
+# (qt_util.cpp's generateUuid()) makes the uuid from the rig's own folder:
+# a v5 UUID in the null namespace over the folder's canonical path with a
+# trailing '/'.  With a network card configured, a uuid that doesn't match
+# makes Beige ask "moved or copied?" in a box before its window -- an
+# automation start since b6bc7289f answers "moved" by itself, an older exe
+# waits there for ever.  So a uuid line that doesn't match the rig's folder
+# goes; Beige writes the right one at its next start (no question then).
+# Matching is by the path as this shell sees it; a false mismatch (a case
+# difference, say) only costs a uuid Beige writes back unchanged.  Needs
+# Python; without it the uuid is left as it is.
+strip_stale_uuid() {
+    RIG=$1
+    CFG="$RIG/beige.cfg"
+    [ -f "$CFG" ] || return 0
+    old=$(sed -n 's/^[ \t]*uuid[ \t]*=[ \t]*\([0-9A-Fa-f-]*\).*/\1/p' "$CFG" | head -n 1)
+    [ -n "$old" ] || return 0
+    PY=$(command -v python3 || command -v python || command -v py) || return 0
+    dir=$(cd "$RIG" && pwd -P) || return 0
+    dir=$(cygpath -m "$dir")
+    want=$("$PY" -c 'import sys, uuid; print(uuid.uuid5(uuid.UUID(int=0), sys.argv[1].rstrip("/") + "/"))' "$dir" 2>/dev/null | tr -d '\r') || return 0
+    [ -n "$want" ] || return 0
+    if [ "$(echo "$old" | tr 'A-F' 'a-f')" != "$want" ]; then
+        awk -v BINMODE=3 '{ line = $0; sub(/\r$/, "", line) } line !~ /^[ \t]*uuid[ \t]*=/ { print }' "$CFG" >"$TMP/cfg" &&
+            cp "$TMP/cfg" "$CFG" &&
+            echo "  $CFG: uuid of another folder removed (Beige writes this one's)"
+    fi
+}
+
 stage_rig() {
     RIG=$1
     strip_images "$RIG"
+    strip_stale_uuid "$RIG"
     R="$RIG/roms"
     target=$(link_target "$R")
     if [ -n "$target" ]; then
