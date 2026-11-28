@@ -1389,6 +1389,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   call charges its own cycles); no measurable gain, kept for the fewer instructions. The fault floppy
   `F:\Claude\Beige\Test-Programs\x87-pf` checks all this against the interpreter. `BEIGE_LAZY_FP=0` writes them back
   at every access, as before. x86-64 only.
+  Phases 3c and 3e (2026-11-28, branch `dynarec-p3c-5`; reports in the coordinator's `Reports\Dynarec Phase 3c-3g`,
+  `Phase 4c 4e`, `Phase 5` of 2026-11-28). 3c: R12 is the seventh integer host register (last in
+  `codegen_host_reg_list`, NO_BYTE; `CODEGEN_HOST_REGS` 7); a NO_IMMEDIATES block keeps the RAM base there and
+  allocates six (`codegen_reg_no_r12`, set before `codegen_reg_reset()`); `BEIGE_HOST_R12=0`. 3e: the inline memory
+  access keeps the XMM registers too (`codegen_lazy_list_t::fp[].dq`, `BEIGE_LAZY_XMM=0`); a CMP_JNBE fault check
+  (SSE's alignment test) keeps FP/XMM registers and the cycle count, its exit an inline stub that stores the kept
+  dirty ones (`codegen_check_exit()`, `BEIGE_LAZY_CHECK=0`); an SSE MXCSR run goes on through integer/XMM accesses
+  and those checks, left around the slow path's C call and in the check's stub (`codegen_mem_slow_sse_leave/enter()`,
+  `BEIGE_SSE_RUN_MEM=0`). Any new exit from a site with a lazy list must store `fp`/`ik` entries whose `store` is
+  set (`codegen_lazy_kept_stores()`). Tests `Test-Programs\sse-mem`, `sse-gp` (compiled = interpreted). Tried and
+  dropped (no measurable effect, patches in `F:\Claude\Beige\Work-Rigs\dynarec`): refilling readlookup2 in
+  `codegen_link_patch()` when the target has no entry (the refused patches cost no links), and taking the exit
+  slot's block before `codeblock_hash[]` in the dispatcher (the hash line's miss moves to the block's).
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with
