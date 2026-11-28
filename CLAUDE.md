@@ -2782,7 +2782,21 @@ release build): it starts the rig with `--logfile beige.log`, `BEIGE_DEBUG_CMD=d
 `--automation tcp:<port>` (47000 + cksum of the rig's name mod 1000, in the file; token in the rig's
 `automation.token`) -- what a running machine is inspected through. It refuses while Beige runs from a rig.
 A clean checkout's staged exe is also kept in `Builds\<hash>\` (below), so bisects of recent history
-need no build.
+need no build. `BEIGE_ONLY_RIG=<rig folder>` stages that one rig and no other (and only a Beige running
+from it blocks the copy).
+
+New rigs (2026-11-28): `tools/new-rig.sh [--full] <Source Images machine> <new rig folder>` copies the
+machine's `beige.cfg` and `nvr/` (no uuid) and stages the build in it alone. A hard disk with a base in
+`Source Images\Bases\` (same name, `.vhd`) is not copied: the rig gets a differencing VHD on it
+(`hdd_NN_fn` a `.vhd` in the rig that does not exist yet, `hdd_NN_vhd_parent` the base's absolute path),
+which Beige creates at the first start (`hdd_image_load()`, MiniVHD `create_sparse_diff()`) and which
+holds only the sectors the rig writes. Other disks, or all with `--full`, are copied whole. A base is a
+read-only fixed VHD made by `tools/make-base-vhd.py <raw image> <base.vhd> <spt> <heads> <cylinders>`
+(the raw image plus a footer with the rig's own geometry; the source is not changed). Never write to a
+base: every rig on it reads it, and a changed base breaks them all. MiniVHD's
+`mvhd_file_mod_timestamp()` used the 32-bit `_wstat`, which fails on a file over 2 GB, so no
+differencing disk could be made on (or opened with) a parent that size; an exe from before that fix
+(2026-11-28) silently makes an empty dynamic disk instead (`retry_vhd`) -- stage a newer build.
 
 ## Bisecting a regression
 `tools/bisect-*.sh` (Git Bash, repo root; shared code in `tools/bisect/common.sh`) find the commit

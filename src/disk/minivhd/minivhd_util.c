@@ -462,14 +462,16 @@ mvhd_file_mod_timestamp(const char* path, int *err)
 {
     *err = 0;
 #ifdef _WIN32
-    struct _stat file_stat = { 0 };
+    /* Beige: the 64-bit stat -- _wstat's 32-bit st_size fails (EOVERFLOW) on a
+       parent over 2 GB, and a differencing disk on one could not be made or opened. */
+    struct _stat64 file_stat = { 0 };
     size_t path_len = strlen(path);
     mvhd_utf16 new_path[260] = {0};
     int new_path_len = (sizeof new_path) - 2;
     int path_res = UTF8ToUTF16LE((unsigned char*)new_path, &new_path_len, (const unsigned char*)path, (int*)&path_len);
 
     if (path_res > 0) {
-        int stat_res = _wstat(new_path, &file_stat);
+        int stat_res = _wstat64(new_path, &file_stat);
         if (stat_res != 0) {
             mvhd_errno = errno;
             *err = MVHD_ERR_FILE;

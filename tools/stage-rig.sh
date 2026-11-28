@@ -42,6 +42,7 @@
 #
 # Usage: tools/stage-rig.sh [build-dir]
 #        (run from the repo root, Git Bash)
+#        BEIGE_ONLY_RIG=<rig folder> stages that one rig alone.
 set -e
 BUILD=${1:-build-static}
 # The workspace, F:\Claude\Beige: the main checkout's parent, also from a
@@ -75,8 +76,11 @@ ROOTS=$(echo "$RIG_ROOTS" | tr ';' '\n' | while IFS= read -r r; do
 done)
 [ -n "$ROOTS" ] || { echo "no rig folders: none of $RIG_ROOTS exists" >&2; exit 1; }
 
-# Only a Beige running from a rig blocks the copy.
-ROOTS_WIN=$(echo "$ROOTS" | while IFS= read -r r; do printf '%s\\;' "$(cygpath -w "$r")"; done)
+# Only a Beige running from a rig blocks the copy (with $BEIGE_ONLY_RIG, only
+# one running from that rig).
+BUSY_ROOTS=$ROOTS
+[ -n "$BEIGE_ONLY_RIG" ] && BUSY_ROOTS=$(cd "$BEIGE_ONLY_RIG" && pwd)
+ROOTS_WIN=$(echo "$BUSY_ROOTS" | while IFS= read -r r; do printf '%s\\;' "$(cygpath -w "$r")"; done)
 if ! powershell.exe -NoProfile -Command "\$roots = '$ROOTS_WIN'.Split(';') | Where-Object { \$_ }; if (Get-CimInstance Win32_Process -Filter \"Name='Beige.exe'\" | Where-Object { \$p = \$_.ExecutablePath; \$p -and (\$roots | Where-Object { \$p.StartsWith(\$_, 'OrdinalIgnoreCase') }) }) { exit 1 }" >/dev/null 2>&1; then
     echo "Beige is running from a rig; close it and stage again" >&2
     exit 2
@@ -118,6 +122,11 @@ RIGS=$(echo "$CANDS" | while IFS= read -r d; do
     [ -z "$OWNER" ] && [ "$OWNED" = 1 ] && continue
     echo "$d"
 done)
+# $BEIGE_ONLY_RIG: stage that one rig folder and no other (tools/new-rig.sh).
+if [ -n "$BEIGE_ONLY_RIG" ]; then
+    is_rig "$BEIGE_ONLY_RIG" || { echo "$BEIGE_ONLY_RIG is not a rig" >&2; exit 1; }
+    RIGS=$(cd "$BEIGE_ONLY_RIG" && pwd)
+fi
 [ -n "$RIGS" ] || { echo "no rigs in $(echo "$ROOTS" | tr '\n' ' ')" >&2; exit 1; }
 
 # A development build has "pos-v" in its title; one built without the
