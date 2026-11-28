@@ -2772,7 +2772,9 @@ gives every rig its `roms` junction (`$BEIGE_ROMS` overrides the set): a rig who
 real folder first copies the ROMs the shared set lacks into the clone (uncommitted, logged in
 `F:\Claude\Beige-roms\GitHub\new-roms.log`) and, only when every file is then there byte for byte,
 gives up the folder for the junction; a file that differs keeps the folder and is reported. When it
-copied ROMs, tell the Beige-roms session (ground rules). It also removes every CD/DVD and floppy
+copied ROMs, tell the Beige-roms session (ground rules). It drops a `uuid` line that isn't the
+rig's own folder's (v5 over the canonical path + '/', as `generateUuid()`; since 2026-11-28), so a
+moved or copied rig with a network card never meets the "moved or copied" box. It also removes every CD/DVD and floppy
 image from a rig's `beige.cfg` (`cdrom_NN_image_path`/`_iso_path`, `fdd_NN_fn` and their
 `_image_history_NN`; the drives stay); a rig anywhere under `Work-Rigs\` (also `Work-Rigs\<work>\<rig>`) keeps the paths listed in its
 `.stage-keep-images`. A development build gives every rig a `Beige-Debug.bat` (removed for a
