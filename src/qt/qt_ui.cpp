@@ -65,6 +65,7 @@ extern "C" {
 #include <beige/thread.h>
 #include <beige/network.h>
 #include <beige/machine_status.h>
+#include <beige/automation.h>
 
 #ifdef Q_OS_WINDOWS
 #    include <beige/win.h>
@@ -191,6 +192,18 @@ ui_msgbox_header(int flags, char *header, char *message)
 
     // any error in early init
     if (main_window == nullptr) {
+#ifdef USE_AUTOMATION
+        /* Beige: before the main window, a box is modal and comes before the
+           automation server answers anything (pcap with no Npcap, from the
+           config): a scripted start would wait for ever on a box nobody sees.
+           Log it instead, as pclog_ex()/warning_ex() do under automation. */
+        if (automation_path[0]) {
+            pclog("%s%s%s\n", hdr.isEmpty() ? "" : hdr.toUtf8().constData(), hdr.isEmpty() ? "" : ": ",
+                  msg.toUtf8().constData());
+            return 0;
+        }
+#endif
+
         auto defaultheader = QString();
         if (hdr.isEmpty()) {
             if (flags & MBX_FATAL)

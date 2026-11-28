@@ -755,6 +755,18 @@ main(int argc, char *argv[])
     }
 
     // UUID / copy / move detection
+#ifdef USE_AUTOMATION
+    /* Beige: with an automation client nobody may be there to answer the
+       question below, and while it is up the client gets no replies and the
+       machine never starts (a rig with a network card whose folder was moved
+       or renamed: without a card the uuid is just updated). Take it as moved,
+       keeping the cards' MAC addresses; --assume_copied_vm gives new ones. */
+    if (automation_path[0] && !util::compareUuid()) {
+        util::storeCurrentUuid();
+        pclog("This machine might have been moved or copied (its uuid does not match its folder): "
+              "taken as moved, the network cards keep their MAC addresses (--assume_copied_vm gives new ones)\n");
+    }
+#endif
     if (!util::compareUuid()) {
         QMessageBox movewarnbox;
         movewarnbox.setIcon(QMessageBox::Icon::Warning);
