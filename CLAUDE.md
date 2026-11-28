@@ -2370,6 +2370,27 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   overlay/video windows, mipmaps, the TextureJet levels, palettized textures in a guest (no TLUT user found),
   NT4. Rigs `Work-Rigs\laguna\lag-w98` (5465 AGP), `lag-w98-64` (5464 PCI), `lag-nt4`, `lag-post`; shots in
   `Work-Rigs\laguna\stage3-shots`. Report: `F:\Claude\Beige\Reports\Cirrus Laguna GD546x - third stage 2026-11-27.md`.
+  Fourth stage (2026-11-28, branch `laguna-stage4`): the 5465's register BAR is 64 KB (its NT4 miniport maps
+  40 KB; with 32 KB its VideoPortVerifyAccessRanges failed and NT stayed on VGA) and MMIO 8000h-8FFFh holds the
+  video windows (window n at 8000h + 100h n, CLGDD32.DLL's register use; meanings inferred from its UpdateOverlay
+  and OVLTEST's rectangles): 00h/04h X start/end, 06h source width, 08h/14h X/Y steps (16-bit fractions), 0Ch/18h
+  phases, 10h/12h Y start/end, 20h source address, 28h/2Ch CLPL's U/V planes, 40h pitch, 44h/48h destination
+  colour key range, E4h control (bit 0 a register load completed at vertical blank, bit 1 on -- the driver takes
+  a window whose bit 1 is clear, which is why every overlay CreateSurface failed with DDERR_CURRENTLYNOTAVAIL
+  while 8000h+ read FFh --, bit 4 the destination key, 11:8 format: 0 UYVY (DirectDraw's YUY2 surfaces are
+  locked through the 16-bit swap aperture), 3 CLPL, 8 RGB 565, 9 RGB 555 (inferred), B RGB 8888). The window is
+  drawn over the primary line by line (`laguna_vw_render`, svga's `dac_render_post`). Display lists: a NOP with a
+  count (6880000Bh) skips that many words (the 5465 driver puts data behind it; inferred) and TEST/WAIT event bit
+  11 (the event mask is 12 bits) reads as engine idle -- 3DMark 99 hung at "loading" on both. The format
+  register's YUV 4:2:2 (16 bpp) and AccuPak (8 bpp) graphics formats display. Mip-mapping needs nothing more:
+  CLVMD3D.DLL picks a level per triangle and reprograms TX_CTL0/HXY_BASE1 itself. Verified: OVLTEST (scaled
+  overlay, colour key; its 1:1 phases are refused by the driver, min stretch 1.3x), Media Player MPEG, 3DMark 99
+  Max complete on the 5465 (3129 3DMarks; Game 1's sky opening shows flat grey), NT4 with cl546x 1.71a at
+  1024x768x16 (dynamic mode change), WfW 3.11 with the 1.70 Win3.x driver at 640x480x8 (installed from `Driver
+  ISOs\Cirrus Logic Laguna GD546x Win3.x driver (win3-x, disk 1 only, font lines removed).iso`: the library has
+  only disk 1, so its INSTALL.INF's disk 2/3 font lines are commented out). Open: at 8 bpp under NT4 and Win3.x
+  the drivers draw unexpected palette indices (WfW's title bars index 9; palette and pixels read back as
+  written), cause not found. Rig `lag-wfw` (430VX, GD5465 PCI); shots in `Work-Rigs\laguna\stage4-shots`.
 - **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first to third stages;
   reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
   stage 2026-11-23.md`, `... - third stage 2026-11-23.md` and `... - fourth stage 2026-11-27.md`): the Imagine 128 Series 3
