@@ -233,6 +233,14 @@ be loaded) to its log and carries on, without the warning dialog it otherwise
 shows. A client with no window couldn't dismiss it, and the machine and the
 socket would be stuck until someone did.
 
+The same goes for two start-up questions. An error raised before the main
+window exists (a pcap card when no pcap devices are found, for one) is
+logged instead of shown. And a machine with a network card whose `uuid`
+doesn't match its folder (it was moved or renamed) is taken as moved,
+without the "moved or copied" question: its uuid is updated, its network
+cards keep their MAC addresses, and the log says so. Start it with
+`--assume_copied_vm` to give the cards new MAC addresses instead.
+
 ## When Beige stops
 
 On a fatal error, Beige writes the message to its log and closes the
