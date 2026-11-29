@@ -1693,7 +1693,11 @@ load_storage_controllers(void)
         if (p != NULL) {
             /* The integrated ESDI controller became a planar device, so a config
                that picked this from the list now means the Internal controller. */
-            const char *hdc_name = !strcmp(p, "esdi_integrated_mca") ? "internal" : p;
+            const char *hdc_name = p;
+            if (!strcmp(p, "esdi_integrated_mca"))
+                hdc_name = "internal";
+            else if (!strcmp(p, "pc9801_27"))
+                hdc_name = "none";
 
             hdc_current[c] = config_known(hdc_get_from_internal_name(hdc_name), STRING_UNSUPPORTED_HDC, hdc_name);
         } else
@@ -1724,6 +1728,8 @@ load_storage_controllers(void)
                             sprintf(temp, "PC/AT XTIDE #%i", j + 1);
                             migration_cat = ini_find_or_create_section(config, temp);
                             ini_section_set_string(migration_cat, "bios", "at_386");
+                        } else if (!strcmp(p, "pc9801_27")) {
+                            hdc_current[j] = 0;
                         } else {
                             hdc_current[j] = config_known(hdc_get_from_internal_name(p), STRING_UNSUPPORTED_HDC, p);
                         }
@@ -1896,14 +1902,6 @@ load_hard_disks(void)
                 max_tracks = 2047;
                 break;
 
-            case HDD_BUS_SASI:
-                /* Host-image CHS only.  The PC-9801-27 wrapper
-                 * supplies the guest-visible SASI geometry. */
-                max_spt    = 255;
-                max_hpc    = 255;
-                max_tracks = 266305;
-                break;
-
             case HDD_BUS_XTA:
                 max_spt    = 63;
                 max_hpc    = 16;
@@ -1973,12 +1971,9 @@ load_hard_disks(void)
         else
             ini_section_delete_var(cat, temp);
 
-        /* SASI */
+        /* Remove the obsolete channel setting from older configurations. */
         sprintf(temp, "hdd_%02i_sasi_channel", c + 1);
-        if (hdd[c].bus_type == HDD_BUS_SASI)
-            hdd[c].sasi_channel = !!ini_section_get_int(cat, temp, c & 1);
-        else
-            ini_section_delete_var(cat, temp);
+        ini_section_delete_var(cat, temp);
 
         /* ESDI */
         sprintf(temp, "hdd_%02i_esdi_channel", c + 1);
@@ -2086,9 +2081,6 @@ load_hard_disks(void)
             ini_section_delete_var(cat, temp);
 
             sprintf(temp, "hdd_%02i_xta_channel", c + 1);
-            ini_section_delete_var(cat, temp);
-
-            sprintf(temp, "hdd_%02i_sasi_channel", c + 1);
             ini_section_delete_var(cat, temp);
 
             sprintf(temp, "hdd_%02i_esdi_channel", c + 1);
@@ -5039,12 +5031,6 @@ save_hard_disks(void)
         sprintf(temp, "hdd_%02i_xta_channel", c + 1);
         if (hdd_is_valid(c) && (hdd[c].bus_type == HDD_BUS_XTA))
             ini_section_set_int(cat, temp, hdd[c].xta_channel);
-        else
-            ini_section_delete_var(cat, temp);
-
-        sprintf(temp, "hdd_%02i_sasi_channel", c + 1);
-        if (hdd_is_valid(c) && (hdd[c].bus_type == HDD_BUS_SASI))
-            ini_section_set_int(cat, temp, hdd[c].sasi_channel);
         else
             ini_section_delete_var(cat, temp);
 
