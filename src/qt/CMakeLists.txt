@@ -793,3 +793,8 @@ endforeach()
 
 configure_file(qt_translations.qrc.in ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
 target_sources(ui PRIVATE ${QM_FILES} ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
+
+if(BUILD_TESTING)
+    # Added here, as the Qt targets are only visible in this directory and below.
+    add_subdirectory(${PROJECT_SOURCE_DIR}/tests/ui/pc98 ${PROJECT_BINARY_DIR}/tests/ui/pc98)
+endif()
