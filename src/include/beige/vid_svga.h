@@ -519,6 +519,7 @@ extern uint8_t ibm_rgb528_ramdac_get_palette(void *priv, int ch, int index);
 extern uint16_t ibm_rgb528_ramdac_get_indexed_index(void *priv);
 extern int     ibm_rgb528_ramdac_set_render(void *priv, svga_t *svga, int bytes_pp);
 
+extern float icd2042_getclock(int clock, void *priv);
 extern float icd2047_getclock(int clock, void *priv);
 
 extern void  icd2061_write(void *priv, int val);
@@ -616,6 +617,7 @@ extern const device_t ati18811_0_mach32_device;
 extern const device_t ati18811_1_mach32_device;
 extern const device_t ati18811_1_mach32_vga_device;
 extern const device_t ics2595_device;
+extern const device_t icd2042_6_device;
 extern const device_t icd2047_20_device;
 extern const device_t icd2061_device;
 extern const device_t ics90c64a_903_device;
