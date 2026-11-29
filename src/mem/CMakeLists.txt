@@ -25,6 +25,8 @@ add_library(mem OBJECT
     mem_trap.c
     mmu_2386.c
     nmc93cxx.c
+    pc98_bios_patch.c
+    pc98_rom.c
     rom.c
     row.c
     smram.c

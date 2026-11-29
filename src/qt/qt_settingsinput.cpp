@@ -262,7 +262,7 @@ SettingsInput::onCurrentMachineChanged(int machineId)
         if ((dev == &mouse_usb_device) && !usb)
             continue;
 
-        QString name = DeviceConfig::DeviceName(dev, mouse_get_internal_name(i), 0);
+        QString name = DeviceConfig::MouseName(i, machineId);
         int     row  = mouseRows.add(name, i);
 
         scMouse->addDevice(nullptr, name);

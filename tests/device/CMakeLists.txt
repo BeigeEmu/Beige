@@ -1,4 +1,5 @@
 if(BUILD_TESTING)
+    add_subdirectory(pc98)
     add_executable(kbc_irq_tests kbc_irq_test.c ../../src/timer.c)
     target_include_directories(kbc_irq_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include

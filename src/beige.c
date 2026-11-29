@@ -44,6 +44,7 @@
 #endif
 
 #define HAVE_STDARG_H
+#define PCLOG_IMPLEMENTATION
 #include <beige/beige.h>
 #include <beige/config.h>
 #include <beige/mem.h>

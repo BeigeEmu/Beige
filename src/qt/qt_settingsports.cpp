@@ -567,7 +567,8 @@ SettingsPorts::onCurrentMachineChanged(int machineId)
         if (checkBox != NULL)
             checkBox->setChecked(lpt_ports[i].enabled > 0);
         if (cbox[i] != NULL) {
-            cbox[i]->setEnabled(lpt_ports[i].enabled > 0);
+            /* PC-98: only the first printer port; the native 8251 has no host connection yet. */
+            cbox[i]->setEnabled((lpt_ports[i].enabled > 0) && (!machine_has_bus(machineId, MACHINE_PC98) || (i == 0)));
             if (buttonCfg != NULL) {
                 int lptDevice = cbox[i]->currentData().toInt();
                 buttonCfg->setEnabled(device_has_config(char_get_device(lptDevice)) && (lpt_ports[i].enabled > 0));
@@ -613,7 +614,7 @@ SettingsPorts::onCurrentMachineChanged(int machineId)
         if (checkBox != NULL)
             checkBox->setChecked(com_ports[i].enabled > 0);
         if (cbox[i] != NULL) {
-            cbox[i]->setEnabled(com_ports[i].enabled > 0);
+            cbox[i]->setEnabled((com_ports[i].enabled > 0) && !machine_has_bus(machineId, MACHINE_PC98));
             if (buttonCfg != NULL) {
                 int comDevice = cbox[i]->currentData().toInt();
                 buttonCfg->setEnabled(device_has_config(char_get_device(comDevice)) && (com_ports[i].enabled > 0));
