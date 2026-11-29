@@ -135,6 +135,7 @@ option(GDBSTUB      "Enable GDB stub server for debugging"                      
 option(AUTOMATION   "Enable the automation control socket"                       OFF)
 option(DEV_BRANCH   "Development branch"                                         OFF)
 option(DISCORD      "Discord Rich Presence support"                              ON)
+option(ENABLE_PC98_LOG "Enable PC-98 diagnostics in logging builds"                OFF)
 option(LIBASAN      "Enable compilation with the addresss sanitizer"             OFF)
 option(QT           "Use the Qt-based user interface"                            ON)
 if(HAIKU)
@@ -304,6 +305,10 @@ if(LIBASAN)
 endif()
 
 set(CMAKE_TOP_LEVEL_PROCESSED TRUE)
+
+if(ENABLE_PC98_LOG)
+    add_compile_definitions(ENABLE_PC98_LOG=1)
+endif()
 
 add_subdirectory(src)
 
