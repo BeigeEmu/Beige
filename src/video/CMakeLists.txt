@@ -30,6 +30,7 @@ add_library(vid OBJECT
     ramdac/vid_ramdac_ati68875.c 
     ramdac/vid_ramdac_att20c49x.c
     ramdac/vid_ramdac_att2xc498.c
+    ramdac/vid_ramdac_bt473.c
     ramdac/vid_ramdac_bt48x.c 
     ramdac/vid_ramdac_bt481.c 
     ramdac/vid_ramdac_ibm_rgb528.c
@@ -116,6 +117,9 @@ add_library(vid OBJECT
     # (Real IBM) VGA 
     vid_vga.c
     vid_mcga.c
+
+    # Hercules Graphics Station GB1024 (TMS34010 + 82706 VGA)
+    vid_gb1024.c
 
     # Super VGA core
     vid_svga.c
@@ -210,6 +214,10 @@ add_library(vid OBJECT
     # Weitek
     vid_p9100.c
     vid_n9_i128.c
+
+    # Texas Instruments TMS34010 (TIGA)
+    vid_tms34010.c
+    vid_tms34010_ops.c
 
     # SiS
     vid_sis6306.c
