@@ -63,6 +63,7 @@ extern void ui_progress_wait(const char *message, int total,
 #define SB_SOUND      0x90
 #define SB_TEXT       0xA0
 #define SB_MD         0xB0
+#define SB_SASI       0xC0 /* PC-98 SASI: HDD_BUS_SASI (16) does not fit SB_HDD's item nibble */
 
 extern void  ui_emu_status(int speed_percent);
 extern void  ui_hard_reset_completed(void);

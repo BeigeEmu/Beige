@@ -568,6 +568,11 @@ ui_sb_update_icon(int tag, int active)
         case SB_MD:
             machine_status.md[item].active = active > 0 ? true : false;
             break;
+        case SB_SASI:
+            machine_status.hdd[HDD_BUS_SASI].active = active > 0 ? true : false;
+            if (active > 0)
+                hdd_activity = hdd_activity + 1; /* Beige: see hdd.c */
+            break;
         case SB_HDD:
             machine_status.hdd[item].active = active > 0 ? true : false;
             if (active > 0)
@@ -611,6 +616,9 @@ ui_sb_update_icon_write(int tag, int write)
             break;
         case SB_MD:
             machine_status.md[item].write_active = write > 0 ? true : false;
+            break;
+        case SB_SASI:
+            machine_status.hdd[HDD_BUS_SASI].write_active = write > 0 ? true : false;
             break;
         case SB_HDD:
             machine_status.hdd[item].write_active = write > 0 ? true : false;

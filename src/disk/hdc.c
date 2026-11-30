@@ -28,6 +28,7 @@
 #include <beige/hdc_ide.h>
 #include <beige/hdd.h>
 #include <beige/lpt.h>
+#include <beige/pc98_sasi.h>
 
 int hdc_current[HDC_MAX] = { 0, 0 };
 
@@ -107,6 +108,8 @@ static const struct {
     { &ide_pci_2ch_device                   },
     { &pdc20269_device                      },
     { &ide_w83769f_pci_device               }, /* PCI variant? TODO: to add implement W83759 IDE controller */
+    /* NEC C-BUS */
+    { &pc98_sasi_device                     },
     { NULL                                  }
     // clang-format on
 };
@@ -131,7 +134,8 @@ hdc_reset(void)
         hdc_log("HDC %i: reset(current=%d, internal=%d)\n", i,
                 hdc_current[i], hdc_current[i] == HDC_INTERNAL);
 
-        /* If we have a valid controller, add its device. */
+        /* Install controllers selected in settings. A SASI disk entry alone
+           leaves the PC-9801-27 slot empty. */
         if (hdc_current[i] > HDC_INTERNAL)
             device_add_inst(controllers[hdc_current[i]].device, i + 1);
     }
