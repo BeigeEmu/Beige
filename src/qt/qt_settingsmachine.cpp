@@ -37,11 +37,12 @@ extern "C" {
 #include "../cpu/cpu_smp.h"
 
 #include <beige/beige.h>
+#include <beige/ini.h>
 #include <beige/config.h>
 #include <beige/device.h>
-#include <beige/weitek.h>
 #include <beige/machine.h>
 #include <beige/nvr.h>
+#include <beige/weitek.h>
 }
 
 #include "qt_deviceconfig.hpp"
@@ -55,8 +56,6 @@ SettingsMachine::SettingsMachine(QWidget *parent)
     , ui(new Ui::SettingsMachine)
 {
     ui->setupUi(this);
-
-    machine_cfg_changed             = 0;
 
     sc                              = new SettingsCompleter(ui->comboBoxMachine, ui->comboBoxMachineType);
 
@@ -239,7 +238,7 @@ SettingsMachine::changed()
     int temp;
 
     has_changed |= (machine                    != ui->comboBoxMachine->currentData().toInt());
-    has_changed |= machine_cfg_changed;
+    has_changed |= !originalMachineConfig.isEmpty();
     has_changed |= (cpu_f                      != const_cast<cpu_family_t *>(&cpu_families[ui->comboBoxCPU->currentData().toInt()]));
     has_changed |= (cpu                        != ui->comboBoxSpeed->currentData().toInt());
     has_changed |= (fpu_type                   != ui->comboBoxFPU->currentData().toInt());
@@ -303,6 +302,18 @@ SettingsMachine::changed()
 void
 SettingsMachine::restore()
 {
+    auto ini = config_get_ini();
+    for (auto device = originalMachineConfig.cbegin(); device != originalMachineConfig.cend(); ++device) {
+        const char *section = device.key()->name;
+        for (auto value = device.value().cbegin(); value != device.value().cend(); ++value) {
+            if (value.value().isNull())
+                ini_delete_var(ini, section, value.key().constData());
+            else
+                ini_set_string(ini, section, value.key().constData(), value.value().constData());
+        }
+        ini_delete_section_if_empty(ini, ini_find_section(ini, section));
+    }
+    originalMachineConfig.clear();
 }
 
 int
@@ -319,6 +330,7 @@ SettingsMachine::save(int soft)
     if (soft)
         return;
 
+    originalMachineConfig.clear();
     machine                  = ui->comboBoxMachine->currentData().toInt();
     cpu_f                    = const_cast<cpu_family_t *>(&cpu_families[ui->comboBoxCPU->currentData().toInt()]);
     cpu                      = ui->comboBoxSpeed->currentData().toInt();
@@ -439,27 +451,7 @@ SettingsMachine::on_comboBoxMachine_currentIndexChanged(int index)
             ui->labelBiosVendor->setText(tr("%1 (default); %2 selectable in Configure")
                                              .arg(biosVendors.first(), biosVendors.mid(1).join(", ")));
 
-        auto *modelCpu   = ui->comboBoxCPU->model();
-        int   removeRows = modelCpu->rowCount();
-
-        int i                    = 0;
-        int eligibleRows         = 0;
-        int selectedCpuFamilyRow = 0;
-        Models::Batch cpuRows(modelCpu);
-        while (cpu_families[i].package != 0) {
-            if (cpu_family_is_eligible(&cpu_families[i], machineId)) {
-                cpuRows.add(QString("%1 %2").arg(cpu_families[i].manufacturer, cpu_families[i].name), i);
-                if (&cpu_families[i] == cpu_f)
-                    selectedCpuFamilyRow = eligibleRows;
-                ++eligibleRows;
-            }
-            ++i;
-        }
-        cpuRows.commit();
-        modelCpu->removeRows(0, removeRows);
-        ui->comboBoxCPU->setEnabled(eligibleRows > 1);
-        ui->comboBoxCPU->setCurrentIndex(-1);
-        ui->comboBoxCPU->setCurrentIndex(selectedCpuFamilyRow);
+        updateCpuChoices(machineId, false);
 
         int divisor;
         if (machine_get_ram_granularity(machineId) < 1024) {
@@ -477,6 +469,38 @@ SettingsMachine::on_comboBoxMachine_currentIndexChanged(int index)
 
         emit currentMachineChanged(machineId);
     }
+}
+
+/* The CPU families the machine takes (upstream 159c5ac14, on Beige's list:
+   the saved family is preferred on a machine change, the one shown after the
+   machine's Configure, whose options can change what is eligible). */
+void
+SettingsMachine::updateCpuChoices(int machineId, bool keepCurrent)
+{
+    const QVariant currentFamily   = ui->comboBoxCPU->currentData();
+    const auto    *preferredFamily = (keepCurrent && currentFamily.isValid()) ? &cpu_families[currentFamily.toInt()] : cpu_f;
+
+    auto *modelCpu   = ui->comboBoxCPU->model();
+    int   removeRows = modelCpu->rowCount();
+
+    int i                    = 0;
+    int eligibleRows         = 0;
+    int selectedCpuFamilyRow = 0;
+    Models::Batch cpuRows(modelCpu);
+    while (cpu_families[i].package != 0) {
+        if (cpu_family_is_eligible(&cpu_families[i], machineId)) {
+            cpuRows.add(QString("%1 %2").arg(cpu_families[i].manufacturer, cpu_families[i].name), i);
+            if (&cpu_families[i] == preferredFamily)
+                selectedCpuFamilyRow = eligibleRows;
+            ++eligibleRows;
+        }
+        ++i;
+    }
+    cpuRows.commit();
+    modelCpu->removeRows(0, removeRows);
+    ui->comboBoxCPU->setEnabled(eligibleRows > 1);
+    ui->comboBoxCPU->setCurrentIndex(-1);
+    ui->comboBoxCPU->setCurrentIndex(selectedCpuFamilyRow);
 }
 
 void
@@ -636,10 +660,28 @@ SettingsMachine::on_comboBoxFPU_currentIndexChanged(int index)
 void
 SettingsMachine::on_pushButtonConfigure_clicked()
 {
-    // deviceconfig_inst_open
-    int         machineId = ui->comboBoxMachine->currentData().toInt();
+    const int   machineId = currentMachineId();
     const auto *device    = machine_get_device(machineId);
-    machine_cfg_changed |= DeviceConfig::ConfigureDevice(device);
+    if (!device || !device->config)
+        return;
+
+    // DeviceConfig edits the live INI so CPU eligibility can see the pending settings.
+    const bool remember = !originalMachineConfig.contains(device);
+    QHash<QByteArray, QByteArray> original;
+    if (remember) {
+        for (auto *option = device->config; option->type != CONFIG_END; ++option) {
+            if (option->name && option->name[0])
+                original.insert(option->name, config_get_string(device->name, option->name, nullptr));
+        }
+    }
+    const bool skipTimerChecks = config_get_int(device->name, "skip_timer_checks", 0) != 0;
+    if (!DeviceConfig::ConfigureDevice(device))
+        return;
+
+    if (remember)
+        originalMachineConfig.insert(device, original);
+    if (skipTimerChecks != (config_get_int(device->name, "skip_timer_checks", 0) != 0))
+        updateCpuChoices(machineId, true);
 }
 
 void
