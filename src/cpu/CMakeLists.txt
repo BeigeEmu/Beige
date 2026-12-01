@@ -44,16 +44,6 @@ add_library(cpu OBJECT
     i8080.c
 )
 
-if(AMD_K5)
-    target_compile_definitions(cpu PRIVATE USE_AMD_K5)
-
-if(DYNAREC)
-    add_library(ctk5 OBJECT codegen_timing_k5.c)
-    target_link_libraries(Beige ctk5)
-endif()
-
-endif()
-
 if(DYNAREC)
     target_sources(cpu PRIVATE 386_dynarec_ops.c)
 
@@ -61,12 +51,18 @@ if(DYNAREC)
         codegen_timing_486.c
         codegen_timing_686.c
         codegen_timing_common.c
+        codegen_timing_k5.c
         codegen_timing_k6.c
         codegen_timing_pentium.c
         codegen_timing_p6.c
         codegen_timing_winchip.c
         codegen_timing_winchip2.c
+        codegen_timing_xdeps.c
     )
+endif()
+
+if(TIMING_TESTS)
+    add_subdirectory(tests)
 endif()
 
 add_subdirectory(softfloat3e)
@@ -114,10 +110,6 @@ if(DYNAREC)
     target_compile_definitions(cpu_fx PRIVATE CPU_FX)
     target_compile_options(cpu_fx PRIVATE -include ${CPU_FX_NAMES})
     add_dependencies(cpu_fx cpu_fx_names)
-    if(AMD_K5)
-        target_compile_definitions(cpu_fx PRIVATE USE_AMD_K5)
-        target_compile_definitions(cpu_fx_scan PRIVATE USE_AMD_K5)
-    endif()
     target_link_libraries(Beige cpu_fx)
 
     target_sources(cpu PRIVATE cpu_fx.c)
