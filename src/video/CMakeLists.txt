@@ -213,6 +213,7 @@ add_library(vid OBJECT
 
     # Matrox
     vid_mga.c
+    vid_mga_athena.c
 
     # NVidia core
     nv/nv_base.c
