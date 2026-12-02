@@ -436,47 +436,19 @@ acpi_raise_smi(void *priv, int do_smi)
     }
 }
 
-/* Beige: whether the guest armed a wake event that needs emulated time to
-   pass, so that pause_on_sleep must not pause: the RTC alarm with RTC_EN
-   (and the alarm interrupt on in the RTC), or one of the chip's GPE and
-   resume events that acpi_wake_source() takes, by its enable bits alone. The
-   power button wakes a paused machine too (acpi_pwrbut_unpause()). */
+/* Beige: whether the guest armed a timed wake, so that pause_on_sleep must
+   not pause: the RTC alarm with RTC_EN and the alarm interrupt on in the RTC
+   needs emulated time to pass. Not the GPEs: guests arm them as a matter of
+   course (Linux sets the PIIX4's USB and GPI enables before every sleep), so
+   checking them would keep a machine from ever pausing. A GPE event raised
+   while the machine is paused (automation or debug_cmd "acpi gpe", or the
+   power button) unpauses it and wakes it (acpi_sleep_unpause()); devices
+   whose events need the machine running (a modem's ring, a USB remote
+   wakeup, a network wake packet) cannot raise one while it is paused. */
 static int
 acpi_wake_armed(const acpi_t *dev)
 {
-    if ((dev->regs.pmen & RTC_EN) && (dev->nvr != NULL) && (dev->nvr->regs[0x0b] & 0x20))
-        return 1;
-
-    switch (dev->vendor) {
-        case VEN_INTEL:
-            if (dev->regs.gpen & 0x0e00)
-                return 1;
-            if (dev->sleep_flags & SUS_NVR)
-                return 0;
-            return !!(dev->regs.gpen & 0x0100) || !!(dev->regs.glben & 0x0800);
-        case VEN_VIA:
-        case VEN_VIA_596B: {
-            uint16_t gp = dev->regs.gpscien | dev->regs.gpsmien;
-
-            if (dev->sleep_flags & SUS_NVR)
-                gp &= (dev->vendor == VEN_VIA_596B) ? ~0x0200 : 0xffff;
-            else if ((dev->regs.pmen & TMROF_EN) || (dev->regs.glben & 0x0080))
-                return 1;
-            return !!gp;
-        }
-        case VEN_ALI:
-            return !!(dev->regs.gpen & 0x0d04) ||
-                   !!(dev->regs.gpen1 & (dev->ali_m1543c ? 0xff00 : 0x0c00));
-        case VEN_INTEL_ICH2:
-            return !!(dev->regs.gpen & 0x09b8) || !!dev->regs.gpen1;
-        case VEN_SIS_5582:
-            return !!dev->regs.reg_16;
-        case VEN_SIS_5595_1997:
-        case VEN_SIS_5595:
-            return !!dev->regs.gpe_en;
-        default:
-            return 0;
-    }
+    return (dev->regs.pmen & RTC_EN) && (dev->nvr != NULL) && (dev->nvr->regs[0x0b] & 0x20);
 }
 
 /* Beige: the machine sleeps: from the end of this block of CPU time, the CPU
@@ -3867,11 +3839,10 @@ acpi_set_event_hook(acpi_t *dev, int (*hook)(void *priv, int event), void *priv)
     dev->event_hook_priv = priv;
 }
 
-/* Beige: the power button wakes a machine paused while it sleeps
-   (pause_on_sleep): the press is the wake event, so resuming does not make
-   another (acpi_sleep_run()). */
+/* Beige: a wake event (the power button, a GPE) unpauses a machine paused
+   while it sleeps (pause_on_sleep); the event itself wakes it. */
 static void
-acpi_pwrbut_unpause(void)
+acpi_sleep_unpause(void)
 {
     if ((atomic_load(&acpi_sleep_pause) == ACPI_SLEEP_PAUSED) && dopause)
         plat_pause(0);
@@ -3881,7 +3852,7 @@ void
 acpi_pwrbut_press(void)
 {
     acpi_pwrbut_pressed = 1;
-    acpi_pwrbut_unpause();
+    acpi_sleep_unpause();
 }
 
 static void
@@ -3894,7 +3865,7 @@ void
 acpi_pwrbut_hold(void)
 {
     acpi_pwrbut_hold_req = 1;
-    acpi_pwrbut_unpause();
+    acpi_sleep_unpause();
 }
 
 /* Beige: a press of the power button. It always sets PWRBTN_STS; PWRBTN_EN
@@ -4195,8 +4166,10 @@ acpi_gpe_event(int source)
     if ((source == ACPI_GPE_USB) &&
         ((dev->vendor == VEN_SIS_5582) || (dev->vendor == VEN_SIS_5595_1997) || (dev->vendor == VEN_SIS_5595))) {
         acpi_sis_usb_event(dev);
-        if (dev->sleeping && acpi_wake_source(dev))
+        if (dev->sleeping && acpi_wake_source(dev)) {
             dev->wake_pending = 1;
+            acpi_sleep_unpause();
+        }
         return;
     }
 
@@ -4213,8 +4186,10 @@ acpi_gpe_event(int source)
         dev->regs.gpsts |= bit;
 
     if (dev->sleeping) {
-        if (acpi_wake_source(dev))
+        if (acpi_wake_source(dev)) {
             dev->wake_pending = 1;
+            acpi_sleep_unpause();
+        }
         return;
     }
 
