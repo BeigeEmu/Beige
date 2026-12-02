@@ -1609,10 +1609,10 @@ msgid "Power &off"
 msgstr "&Απενεργοποίηση"
 
 msgid "Suspen&d"
-msgstr ""
+msgstr "&Αναστολή"
 
 msgid "Suspend"
-msgstr ""
+msgstr "Αναστολή"
 
 msgid "Powering off the emulated machine may cause data loss. Are you sure you want to continue?"
 msgstr ""

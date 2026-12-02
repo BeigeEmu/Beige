@@ -158,7 +158,7 @@ msgid "4:3 Cen&ter"
 msgstr "Că&n giữa 4:3"
 
 msgid "4:3 Integer scale (&vertical)"
-msgstr ""
+msgstr "Căn tỷ lệ 4:3 số nguyên (theo chiề&u dọc)"
 
 msgid "Inverted VGA monitor"
 msgstr "Đảo màu VGA"
@@ -248,10 +248,10 @@ msgid "Sound &gain…"
 msgstr "Bộ &tăng âm…"
 
 msgid "M&IDI output device"
-msgstr ""
+msgstr "Thiết bị ra M&IDI"
 
 msgid "Restart &device"
-msgstr ""
+msgstr "Khởi động lại t&hiết bị"
 
 msgid "Send MIDI &command"
 msgstr ""
