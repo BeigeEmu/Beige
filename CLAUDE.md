@@ -133,6 +133,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   bus is `HDD_BUS_SASI` 16, its activity through `indicator_set()`. CPU group: 9126 (in Beige's `weitek3167.c`) and
   9293 (K5 timing; the AMD_K5 option gone, K5 REP CMPS credit in Beige's one-call loop) taken; 9102 (content-checked
   SMC blocks) not, by the owner's choice: its port on `upstream-sync-1202-cpu` made Quake 5-8% slower (unprofiled).
+  2026-12-02, open (unmerged) upstream PRs picked by the owner (`Reports\Upstream open PRs 2026-12-02.md`), from the
+  PR heads of that day: 8984 (timers due together run in arming order), 8383 (`ATOMIC_INC/DEC/ADD/SUB` are locked
+  read-modify-writes on x86, void), 8917 and 8829 in part (see the dynarec group's entry below), and 9162: monitors
+  are allocated dynamically and handed to video devices (`monitor_t *`, `svga->monitor`; a device takes
+  `video_monitor_pending` at init), `GFXCARD_MAX` 4 with a main-window monitor choice. Every video device uses that
+  API: a new or changed device must too -- a leftover `monitors[]`/`monitor_index` does not build, a literal 0 for a
+  monitor builds as a null pointer. A guest resize of the main window's monitor goes through 8829's resize throttle.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
@@ -1458,6 +1465,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   dropped (no measurable effect, patches in `F:\Claude\Beige\Work-Rigs\dynarec`): refilling readlookup2 in
   `codegen_link_patch()` when the target has no entry (the refused patches cost no links), and taking the exit
   slot's block before `codeblock_hash[]` in the dispatcher (the hash line's miss moves to the block's).
+- Open upstream PRs 8917/8829, dynarec group (2026-12-02, `F:\Claude\Beige\Reports\Upstream open PRs 2026-12-02 dynarec.md`):
+  blocks are found in a chained hash keyed by physical and linear address (`codeblock_chain[]`; `codeblock_tree_*()`
+  keep their names), walked by the lock-free lookup inside its mark as the page trees were; `mem_flush_write_page()`
+  visits only used write slots and returns early for a page none of the processor's entries may point to (slot and page
+  bitmaps in each processor's `mem_tlb_t`, set where an entry is made: any new place that fills `writelookup2[]` or
+  `page_lookup[]` must set them); a page whose last block goes gets its tracked write entries back as direct ones
+  (`mem_write_page_uncoded()`, the running processor's only). #AC is raised (CR0.AM + EFLAGS.AC, CPL 3 or V86) in the
+  word/dword/qword helpers, which every misaligned access reaches, and while AC is armed the loop interprets
+  (`CPU_AC_ARMED()` in `CACHE_ON`); a PSE-36 4 MB PDE with bits 21:17 set faults with RSVD. Code memory hands out its
+  lowest free block first. The pacing loops catch up on up to 250 ms (the Turbo IDE throttle stays at 25 ms).
 - Dynamic recompiler: upstream removed the old recompiler ("R.I.P. Old recompiler", f50f8cdf7)
   and so has this repo; `DYNAREC=ON` builds the only one (upstream's `src/codegen`, formerly
   `codegen_new`). There is no `NEW_DYNAREC` option any more: old build trees configured with

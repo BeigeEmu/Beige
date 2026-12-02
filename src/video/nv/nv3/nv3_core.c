@@ -883,7 +883,7 @@ void nv3_force_redraw(UNUSED(void* priv))
     if (!nv3)
         return; 
 
-    nv3->nvbase.svga.fullchange = changeframecount; 
+    nv3->nvbase.svga.fullchange = nv3->nvbase.svga.monitor->mon_changeframecount; 
 }
 
 // Read from SVGA core memory
@@ -1063,7 +1063,7 @@ void nv3_svga_write(uint16_t addr, uint8_t val, UNUSED(void* priv))
                 {
                     /* the whole recalculation: nv3_recalc_timings() adds the extended bits to the
                        core's start address and row offset, so it must not run on its own */
-                    nv3->nvbase.svga.fullchange = changeframecount;
+                    nv3->nvbase.svga.fullchange = nv3->nvbase.svga.monitor->mon_changeframecount;
                     svga_recalctimings(&nv3->nvbase.svga);
                 }
             }
@@ -1117,7 +1117,7 @@ void nv3_dfb_write8(uint32_t addr, uint8_t val, UNUSED(void* priv))
     addr &= (nv3->nvbase.svga.vram_mask);
     nv3_watch(addr, val, 8);
     nv3->nvbase.svga.vram[addr] = val;
-    nv3->nvbase.svga.changedvram[addr >> 12] = changeframecount;
+    nv3->nvbase.svga.changedvram[addr >> 12] = nv3->nvbase.svga.monitor->mon_changeframecount;
 }
 
 void nv3_dfb_write16(uint32_t addr, uint16_t val, UNUSED(void* priv))
@@ -1127,7 +1127,7 @@ void nv3_dfb_write16(uint32_t addr, uint16_t val, UNUSED(void* priv))
     nv3_watch(addr, val, 16);
     nv3->nvbase.svga.vram[addr + 1] = (val >> 8) & 0xFF;
     nv3->nvbase.svga.vram[addr] = (val) & 0xFF;
-    nv3->nvbase.svga.changedvram[addr >> 12] = changeframecount;
+    nv3->nvbase.svga.changedvram[addr >> 12] = nv3->nvbase.svga.monitor->mon_changeframecount;
 }
 
 void nv3_dfb_write32(uint32_t addr, uint32_t val, UNUSED(void* priv))
@@ -1139,7 +1139,7 @@ void nv3_dfb_write32(uint32_t addr, uint32_t val, UNUSED(void* priv))
     nv3->nvbase.svga.vram[addr + 2] = (val >> 16) & 0xFF;
     nv3->nvbase.svga.vram[addr + 1] = (val >> 8) & 0xFF;
     nv3->nvbase.svga.vram[addr] = (val) & 0xFF;
-    nv3->nvbase.svga.changedvram[addr >> 12] = changeframecount;
+    nv3->nvbase.svga.changedvram[addr >> 12] = nv3->nvbase.svga.monitor->mon_changeframecount;
 }
 
 /* Hardware cursor, called by the SVGA core for each of its lines.
@@ -1850,7 +1850,7 @@ void* nv3_init(UNUSED(const device_t *info))
     svga_init(device_id, &nv3->nvbase.svga, nv3, nv3->nvbase.vram_amount, 
         nv3_recalc_timings, nv3_svga_read, nv3_svga_write, nv3_draw_cursor, nv3_pvideo_draw);
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, timing_id);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, timing_id, video_monitor_pending);
     
     // set vram
     nv_log("VRAM=%d bytes\n", nv3->nvbase.svga.vram_max);

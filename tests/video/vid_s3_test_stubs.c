@@ -98,7 +98,7 @@ int svga_init(const device_t *info, svga_t *svga, void *priv, int memsize,
     return 0;
 }
 void video_clamp_vram(uint64_t bios_flags, int *vram) { }
-void video_inform_monitor(int type, const video_timings_t *ptr, int monitor_index) { }
+void video_inform_monitor(int type, const video_timings_t *ptr, monitor_t *monitor) { }
 
 int rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int file_offset, uint32_t flags) { abort(); }
 void thread_destroy_event(event_t *arg) { abort(); }
@@ -118,3 +118,5 @@ uint32_t tvp3026_conv_16to32(svga_t *svga, uint16_t color, uint8_t bpp) { abort(
 float tvp3026_getclock(int clock, void *priv) { abort(); }
 void tvp3026_hwcursor_draw(svga_t *svga, int displine) { abort(); }
 // clang-format on
+
+monitor_t *video_monitor_pending;

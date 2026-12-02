@@ -119,5 +119,3 @@ void thread_destroy_event(event_t *e) { abort(); }
 uint8_t mem_readb_phys(uint32_t a) { abort(); }
 uint32_t mem_size;
 uint8_t *ram;
-monitor_t monitors[MONITORS_NUM];
-int monitor_index_global;

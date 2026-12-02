@@ -259,7 +259,12 @@ void
 runctl_run_loop(void (*pass)(void))
 {
     const int64_t quantum_ns  = force_10ms ? 10000000LL : 1000000LL;
-    const int64_t max_debt_ns = 50000000LL;
+    /* Upstream PR 8829 (19737f5f4, upstream's runctl): the thread catches up on
+       up to 250 ms behind, not 50 ms, still one pc_run() per pass: code run for
+       the first time can cost far more than its emulated time for a while. The
+       Turbo IDE throttle keeps its 25 ms. */
+    const int64_t max_debt_ns = 250000000LL;
+    const int64_t turbo_debt_ns = 25000000LL;
     int64_t       debt_ns     = 0;
     int           frames      = 0;
     int           turbo_ok    = 0;
@@ -301,7 +306,7 @@ runctl_run_loop(void (*pass)(void))
             else
                 debt_ns = 0;
 
-            if (debt_ns >= (max_debt_ns / 2)) {
+            if (debt_ns >= turbo_debt_ns) {
                 io_turbo_throttle = 1;
                 turbo_ok          = 0;
             } else if (io_turbo_throttle && (debt_ns < quantum_ns)) {

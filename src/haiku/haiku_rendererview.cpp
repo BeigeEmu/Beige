@@ -68,7 +68,7 @@ static const int MAX_H = 2112;
 
 /* The view of each monitor; the lock keeps a view from going away while a
    blit thread draws into it. */
-static RendererView *renderer_views[MONITORS_NUM] = { nullptr };
+static RendererView *renderer_views[HAIKU_MONITORS] = { nullptr };
 static std::mutex     views_lock;
 
 enum : uint32 {
@@ -138,17 +138,24 @@ private:
 /* The blit hook. It must always end with video_blit_complete_monitor(), or
    the emulation waits forever for the buffer. */
 extern "C" void
-haiku_blit(int x, int y, int w, int h, int monitor_index)
+haiku_blit(int x, int y, int w, int h, monitor_t *monitor)
 {
     std::lock_guard<std::mutex> guard(views_lock);
 
-    RendererView *view = ((monitor_index >= 0) && (monitor_index < MONITORS_NUM)) ? renderer_views[monitor_index] : nullptr;
-    if ((view == nullptr) || (w <= 0) || (h <= 0) || (monitors[monitor_index].target_buffer == nullptr)) {
-        video_blit_complete_monitor(monitor_index);
+    const int     monitor_index = video_monitor_id(monitor);
+    RendererView *view          = ((monitor_index >= 0) && (monitor_index < HAIKU_MONITORS)) ? renderer_views[monitor_index] : nullptr;
+    if ((view == nullptr) || (w <= 0) || (h <= 0) || (monitor->target_buffer == nullptr)) {
+        video_blit_complete_monitor(monitor);
         return;
     }
 
     view->Blit(x, y, w, h);
+}
+
+monitor_t *
+RendererView::MonitorPtr() const
+{
+    return (monitor == 0) ? video_primary_monitor : video_monitor_by_id(monitor);
 }
 
 /* Copy a frame to the clipboard as an archived BBitmap, the form ShowImage
@@ -217,7 +224,8 @@ RendererView::RendererView(BRect frame, int monitor_index)
     memset(bitmap->Bits(), 0, bitmap->BitsLength());
 
     std::lock_guard<std::mutex> guard(views_lock);
-    renderer_views[monitor] = this;
+    if ((monitor >= 0) && (monitor < HAIKU_MONITORS))
+        renderer_views[monitor] = this;
 }
 
 RendererView::~RendererView()
@@ -226,7 +234,7 @@ RendererView::~RendererView()
 
     {
         std::lock_guard<std::mutex> guard(views_lock);
-        if (renderer_views[monitor] == this)
+        if ((monitor >= 0) && (monitor < HAIKU_MONITORS) && (renderer_views[monitor] == this))
             renderer_views[monitor] = nullptr;
     }
 
@@ -355,7 +363,8 @@ RendererView::SetBackend(RendererBackend *next)
 void
 RendererView::Blit(int x, int y, int w, int h)
 {
-    bool size_changed = false;
+    bool       size_changed = false;
+    monitor_t *mon          = MonitorPtr();
 
     {
         std::lock_guard<std::mutex> guard(bitmap_lock);
@@ -373,7 +382,7 @@ RendererView::Blit(int x, int y, int w, int h)
 
             const int32 bpr  = bitmap->BytesPerRow();
             uint8      *bits = static_cast<uint8 *>(bitmap->Bits());
-            bitmap_t   *src  = monitors[monitor].target_buffer;
+            bitmap_t   *src  = mon->target_buffer;
 
             for (int row = y; row < y + h; row++)
                 memcpy(bits + (row * bpr) + (x * 4), &src->line[row][x], w * sizeof(uint32_t));
@@ -390,26 +399,26 @@ RendererView::Blit(int x, int y, int w, int h)
                raw requests). The OpenGL renderer saves the scaled ones
                itself, as in Qt. */
             const bool scaled = !backend_screenshots;
-            if (scaled && (monitors[monitor].mon_screenshots > 0)) {
-                monitors[monitor].mon_screenshots--;
-                monitors[monitor].mon_screenshots_raw++;
+            if (scaled && (mon->mon_screenshots > 0)) {
+                mon->mon_screenshots--;
+                mon->mon_screenshots_raw++;
             }
-            while (monitors[monitor].mon_screenshots_raw > 0)
-                video_screenshot_monitor(reinterpret_cast<uint32_t *>(bits), x, y, bpr / 4, monitor);
-            const bool clip     = scaled && monitors[monitor].mon_screenshots_clipboard;
-            const bool raw_clip = monitors[monitor].mon_screenshots_raw_clipboard;
+            while (mon->mon_screenshots_raw > 0)
+                video_screenshot_monitor(reinterpret_cast<uint32_t *>(bits), x, y, bpr / 4, mon);
+            const bool clip     = scaled && mon->mon_screenshots_clipboard;
+            const bool raw_clip = mon->mon_screenshots_raw_clipboard;
             if (clip || raw_clip) {
                 haiku_copy_to_clipboard(bitmap, source);
                 if (clip)
-                    monitors[monitor].mon_screenshots_clipboard--;
+                    mon->mon_screenshots_clipboard--;
                 if (raw_clip)
-                    monitors[monitor].mon_screenshots_raw_clipboard--;
+                    mon->mon_screenshots_raw_clipboard--;
             }
         }
     }
 
     /* The frame is copied; let the emulation reuse its buffer. */
-    video_blit_complete_monitor(0);
+    video_blit_complete_monitor(mon);
 
     if (size_changed || !frame_pending.exchange(true)) {
         BMessage msg(MSG_FRAME);
@@ -431,8 +440,13 @@ RendererView::UpdateDestination()
         src = source;
     }
 
+    const monitor_t *mon_ptr = MonitorPtr();
+    if (mon_ptr == nullptr)
+        return;
+
     const bool apply_scale = video_fullscreen || (video_fullscreen_scale_maximized && maximized);
-    const auto &mon        = monitors[monitor];
+    const auto &mon        = *mon_ptr;
+
     const bool  unscaled   = !apply_scale && !dpi_scale && (vid_resize == 0) && (width >= mon.mon_scrnsz_x)
         && ((width - mon.mon_scrnsz_x) <= 1) && (height >= mon.mon_scrnsz_y)
         && ((height - mon.mon_scrnsz_y) <= 1);
@@ -768,7 +782,7 @@ RendererView::UpdateAbsolute(BPoint where)
 
     mouse_x_abs = (x < 0) ? 0 : ((x > 1) ? 1 : x);
     mouse_y_abs = (y < 0) ? 0 : ((y > 1) ? 1 : y);
-    mouse_tablet_in_proximity = 1;
+    mouse_set_input_monitor(MonitorPtr());
 }
 
 void
@@ -855,8 +869,9 @@ RendererView::MouseMoved(BPoint where, uint32 transit, const BMessage *)
 
     if (mouse_input_mode >= 1) {
         if ((transit == B_EXITED_VIEW) || (transit == B_OUTSIDE_VIEW)) {
-            mouse_tablet_in_proximity = 0;
-            be_app->SetCursor(B_CURSOR_SYSTEM_DEFAULT);
+            mouse_clear_input_monitor(MonitorPtr());
+            be_app->SetCursor
+(B_CURSOR_SYSTEM_DEFAULT);
         } else {
             if (transit == B_ENTERED_VIEW && mouse_input_mode == 2) {
                 BCursor cross(B_CURSOR_ID_CROSS_HAIR);

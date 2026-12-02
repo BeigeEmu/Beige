@@ -10,14 +10,19 @@
 #include <QIcon>
 
 #include <memory>
-#include <array>
+#include <vector>
+#include <shared_mutex>
+#include <mutex>
 #include <atomic>
 
 #include "qt_vmmanager_protocol.hpp"
 
+struct monitor_t;
+
 class MediaMenu;
 class RendererStack;
 class QActionGroup;
+class QTimer;
 
 namespace Ui {
 class MainWindow;
@@ -34,7 +39,7 @@ public:
 
     void         showMessage(int flags, const QString &header, const QString &message, bool richText);
     QString      getTitle();
-    void         blitToWidget(int x, int y, int w, int h, int monitor_index);
+    void         blitToWidget(int x, int y, int w, int h, monitor_t *monitor);
     QSize        getRenderWidgetSize();
     void         setSendKeyboardInput(bool enabled);
     void         reloadAllRenderers();
@@ -46,10 +51,12 @@ public:
     QString mouseStringCaptured;
     void    updateMouseStrings();
 
-    std::array<std::unique_ptr<RendererStack>, 8> renderers;
+    std::vector<std::unique_ptr<RendererStack>> renderers;
 signals:
     void paint(const QImage &image);
     void resizeContents(int w, int h);
+    /* As resizeContents, for a video mode change: resize_settle_ms apart */
+    void resizeContentsGuest(int w, int h);
     void resizeContentsMonitor(int w, int h, int monitor_index);
     void statusBarMessage(const QString &msg);
     void updateStatusBarPanes();
@@ -58,9 +65,9 @@ signals:
     void updateStatusBarTip(int tag);
     void updateMenuResizeOptions();
     void updateWindowRememberOption();
-    void initRendererMonitor(int monitor_index);
+    void initRendererMonitor(monitor_t *monitor);
     void destroyRendererMonitor(int monitor_index);
-    void initRendererMonitorForNonQtThread(int monitor_index);
+    void initRendererMonitorForNonQtThread(monitor_t *monitor);
     void destroyRendererMonitorForNonQtThread(int monitor_index);
     void forceInterpretationCompleted();
     void hardResetCompleted();
@@ -81,7 +88,7 @@ public slots:
     void showSettings();
     void hardReset();
     void togglePause();
-    void initRendererMonitorSlot(int monitor_index);
+    void initRendererMonitorSlot(monitor_t *monitor);
     void destroyRendererMonitorSlot(int monitor_index);
     void updateStatusEmptyIcons();
     void updateUiPauseState();
@@ -191,6 +198,9 @@ private:
     class UsbManager              *usbManager  = nullptr; /* Beige */
     class PcCardMenu              *pcCardMenu  = nullptr; /* Beige */
     QActionGroup                  *midiOutGroup = nullptr;
+    QActionGroup                  *mainMonitorActions = nullptr;
+    // Blit workers read monitor-to-window bindings while the GUI can swap them.
+    std::shared_mutex             monitorRoutingMutex;
 
     bool hasKanaLock();
     void refreshMidiOutMenu();
@@ -199,6 +209,10 @@ private:
     void updatePowerOffAction();
     void refreshDisplayRatioActions();
     void releaseCentralWidget(const QSize &size);
+    void updateMainMonitorMenu();
+    void setMainWindowMonitor(int id, int closingId = -1);
+    void updateSecondaryInput(RendererStack *renderer);
+    void repaintPausedMonitor(RendererStack *renderer);
     void processKeyboardInput(bool down, uint32_t keycode);
 #ifdef Q_OS_MACOS
     uint32_t last_modifiers = 0;
@@ -210,6 +224,14 @@ private:
     bool shownonce           = false;
     bool resizableonce       = false;
     bool vnc_enabled         = false;
+
+    /* A video mode change resizes the window at most once in this long, to
+       the size asked for last (resizeContentsGuest) */
+    static constexpr int resize_settle_ms = 100;
+    QTimer              *resize_timer     = nullptr;
+    int                  resize_pending_w = 0;
+    int                  resize_pending_h = 0;
+    void                 applyResizeContents(int w, int h);
 
     /* Full screen ON and OFF signals */
     bool fs_on_signal  = false;

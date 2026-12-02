@@ -1175,7 +1175,9 @@ codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg)
     host_reg_set_t *reg_set = get_reg_set(ir_reg);
     int             c;
 
-    if (!reg_is_native_size(ir_reg)) {
+    /*A temporary's value on block entry is undefined, so its first partial
+      write in the block has no parent to read in*/
+    if (!reg_is_native_size(ir_reg) && !(ireg_data[IREG_GET_REG(ir_reg.reg)].is_volatile && ir_reg.version == 1)) {
         /*Read in parent register so we can do partial accesses to it*/
         ir_reg_t parent_reg;
 
@@ -1220,10 +1222,28 @@ codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg)
         }
 
         if (c == reg_set->nr_regs) {
-            /*No unused registers. Search for an unlocked register*/
-            for (c = 0; c < reg_set->nr_regs; c++) {
-                if (!(reg_set->locked & (1 << c)) && host_reg_can_hold(reg_set, c, ir_reg))
-                    break;
+            /*No unused registers. Take an unlocked register, preferring one
+              no uop reads any more (it is not loaded again later), and of
+              those one that needs no writeback*/
+            int best = 3;
+
+            for (int s = 0; s < reg_set->nr_regs; s++) {
+                int cost;
+
+                if ((reg_set->locked & (1 << s)) || !host_reg_can_hold(reg_set, s, ir_reg))
+                    continue;
+                if (ir_get_refcount(reg_set->regs[s]))
+                    cost = 2;
+                else if (reg_set->dirty[s] && !ireg_data[IREG_GET_REG(reg_set->regs[s].reg)].is_volatile)
+                    cost = 1;
+                else
+                    cost = 0;
+                if (cost < best) {
+                    best = cost;
+                    c    = s;
+                    if (!cost)
+                        break;
+                }
             }
 #ifndef RELEASE_BUILD
             if (c == reg_set->nr_regs)
@@ -1263,6 +1283,45 @@ codegen_reg_is_loaded(ir_reg_t ir_reg)
     return 0;
 }
 #endif
+
+/*dest was just loaded from its own location in cpu_state at its native size,
+  so memory already holds it and it need not be stored back. Leaving it dirty
+  would store it again before the next order barrier, where a helper may then
+  change that location and the generated code reload it: a store and reload
+  around another store that host store forwarding predicts badly.*/
+void
+codegen_reg_loaded_from_home(ir_reg_t dest, const void *p, int bytes)
+{
+    const int       reg_idx = IREG_GET_REG(dest.reg);
+    host_reg_set_t *reg_set;
+    int             native_bytes;
+
+    if (ireg_data[reg_idx].p != p || ireg_data[reg_idx].type != REG_INTEGER || !reg_is_native_size(dest))
+        return;
+    switch (ireg_data[reg_idx].native_size) {
+        case REG_BYTE:
+            native_bytes = 1;
+            break;
+        case REG_WORD:
+            native_bytes = 2;
+            break;
+        case REG_DWORD:
+            native_bytes = 4;
+            break;
+        default:
+            return;
+    }
+    if (native_bytes != bytes)
+        return;
+
+    reg_set = get_reg_set(dest);
+    for (int c = 0; c < reg_set->nr_regs; c++) {
+        if (!ir_reg_is_invalid(reg_set->regs[c]) && reg_set->regs[c].reg == dest.reg && reg_set->regs[c].version == dest.version) {
+            reg_set->dirty[c] = 0;
+            return;
+        }
+    }
+}
 
 void
 codegen_reg_rename(codeblock_t *block, ir_reg_t src, ir_reg_t dst)

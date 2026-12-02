@@ -129,7 +129,7 @@ fb_wr8(nv1_t *nv1, uint32_t off, uint8_t v)
 {
     off &= nv1->vram_size - 1;
     nv1->svga.vram[off]               = v;
-    nv1->svga.changedvram[off >> 12] = changeframecount;
+    nv1->svga.changedvram[off >> 12] = nv1->svga.monitor->mon_changeframecount;
 }
 
 static uint8_t

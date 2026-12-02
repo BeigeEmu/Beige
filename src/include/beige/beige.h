@@ -33,7 +33,7 @@
 #endif
 
 /* Configuration values. */
-#define GFXCARD_MAX  2
+#define GFXCARD_MAX  4
 #define SERIAL_MAX   8
 #define PARALLEL_MAX 4
 #define SCREEN_RES_X 640
@@ -116,17 +116,26 @@
 
 /* Platform-specific atomic handling */
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
-    /* On x86/x64, aligned int/uint32_t accesses are naturally atomic */
-    /* Use volatile for performance, as the original code did */
+    /* Aligned 32-bit integer loads/stores are atomic on x86 without locking;
+       read-modify-write ops are not (they lose updates across threads). */
     #define ATOMIC_INT volatile int
     #define ATOMIC_UINT volatile uint32_t
     #define ATOMIC_DOUBLE volatile double
     #define ATOMIC_LOAD(var) (var)
     #define ATOMIC_STORE(var, val) ((var) = (val))
-    #define ATOMIC_INC(var) (++(var))
-    #define ATOMIC_DEC(var) (--(var))
-    #define ATOMIC_ADD(var, val) ((var) += (val))
-    #define ATOMIC_SUB(var, val) ((var) -= (val))
+#ifdef _MSC_VER
+    #include <intrin.h>
+    #define ATOMIC_INC(var) (void)_InterlockedIncrement((long volatile *) &(var))
+    #define ATOMIC_DEC(var) (void)_InterlockedDecrement((long volatile *) &(var))
+    #define ATOMIC_ADD(var, val) (void)_InterlockedExchangeAdd((long volatile *) &(var), (long) (val))
+    #define ATOMIC_SUB(var, val) (void)_InterlockedExchangeAdd((long volatile *) &(var), (long) -(val))
+#else
+    #define ATOMIC_INC(var) (void)__atomic_add_fetch(&(var), 1, __ATOMIC_SEQ_CST)
+    #define ATOMIC_DEC(var) (void)__atomic_sub_fetch(&(var), 1, __ATOMIC_SEQ_CST)
+    #define ATOMIC_ADD(var, val) (void)__atomic_add_fetch(&(var), (val), __ATOMIC_SEQ_CST)
+    #define ATOMIC_SUB(var, val) (void)__atomic_sub_fetch(&(var), (val), __ATOMIC_SEQ_CST)
+#endif
+    /* Plain +=, not an atomic RMW on x86: cross-thread writers can lose updates. */
     #define ATOMIC_DOUBLE_ADD(var, val) ((var) += (val))
 #else
     /* On ARM and other architectures, use proper atomics */
@@ -149,11 +158,11 @@
     #define ATOMIC_DOUBLE _Atomic double
     #define ATOMIC_LOAD(var) atomic_load(&(var))
     #define ATOMIC_STORE(var, val) atomic_store(&(var), (val))
-    #define ATOMIC_INC(var) atomic_fetch_add(&(var), 1)
-    #define ATOMIC_DEC(var) atomic_fetch_sub(&(var), 1)
-    #define ATOMIC_ADD(var, val) atomic_fetch_add(&(var), val)
-    #define ATOMIC_SUB(var, val) atomic_fetch_sub(&(var), val)
-    #define ATOMIC_DOUBLE_ADD(var, val) atomic_double_add(&(var), val)
+    #define ATOMIC_INC(var) (void)atomic_fetch_add(&(var), 1)
+    #define ATOMIC_DEC(var) (void)atomic_fetch_sub(&(var), 1)
+    #define ATOMIC_ADD(var, val) (void)atomic_fetch_add(&(var), (val))
+    #define ATOMIC_SUB(var, val) (void)atomic_fetch_sub(&(var), (val))
+    #define ATOMIC_DOUBLE_ADD(var, val) (void)atomic_double_add(&(var), (val))
 #endif
 
 #ifdef __cplusplus
@@ -161,6 +170,8 @@ extern "C" {
 #endif
 
 /* Global variables. */
+struct monitor_t;
+
 extern int dump_on_exit;          /* (O) dump regs on exit */
 extern int start_in_fullscreen;   /* (O) start in fullscreen */
 extern int start_fast_forward;    /* (O) start in fast forward mode */
@@ -183,10 +194,10 @@ extern uint8_t  instru_enabled;
 extern uint64_t instru_run_ms;
 #endif
 
-#define window_x monitor_settings[0].mon_window_x
-#define window_y monitor_settings[0].mon_window_y
-#define window_w monitor_settings[0].mon_window_w
-#define window_h monitor_settings[0].mon_window_h
+#define window_x monitor_primary_settings.mon_window_x
+#define window_y monitor_primary_settings.mon_window_y
+#define window_w monitor_primary_settings.mon_window_w
+#define window_h monitor_primary_settings.mon_window_h
 extern int      inhibit_multimedia_keys;    /* (G) Inhibit multimedia keys on Windows. */
 extern int      window_remember;
 extern int      vid_resize;                 /* (C) allow resizing */
@@ -329,10 +340,8 @@ extern void warning(const char *fmt, ...) __attribute__ ((format (printf, 1, 2))
 #    define pclog(...)    ((void) 0)
 #    define pclog_ex(...) ((void) 0)
 #endif
-extern void set_screen_size(int x, int y);
-extern void set_screen_size_monitor(int x, int y, int monitor_index);
+extern void set_screen_size_monitor(int x, int y, struct monitor_t *monitor);
 extern void reset_screen_size(void);
-extern void reset_screen_size_monitor(int monitor_index);
 extern void set_screen_size_natural(void);
 extern int  pc_init_roms(void);
 extern int  pc_init_modules(void);

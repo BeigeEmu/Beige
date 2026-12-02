@@ -131,7 +131,10 @@ fetch_ea_32_long(uint32_t rmdat)
             cpu_state.eaaddr = getlong();
         }
     }
-    if (easeg != 0xFFFFFFFF && ((easeg + cpu_state.eaaddr) & 0xFFF) <= 0xFFC) {
+    /* A misaligned operand while alignment checking is on goes through the
+       memory helpers, which raise #AC. */
+    if (easeg != 0xFFFFFFFF && ((easeg + cpu_state.eaaddr) & 0xFFF) <= 0xFFC &&
+        (!((easeg + cpu_state.eaaddr) & 3) || !CPU_AC_ARMED())) {
         uint32_t addr = easeg + cpu_state.eaaddr;
         if (readlookup2[addr >> 12] != (uintptr_t) -1)
             eal_r = (uint32_t *) (readlookup2[addr >> 12] + addr);
@@ -167,7 +170,10 @@ fetch_ea_16_long(uint32_t rmdat)
         }
         cpu_state.eaaddr &= 0xFFFF;
     }
-    if (easeg != 0xFFFFFFFF && ((easeg + cpu_state.eaaddr) & 0xFFF) <= 0xFFC) {
+    /* A misaligned operand while alignment checking is on goes through the
+       memory helpers, which raise #AC. */
+    if (easeg != 0xFFFFFFFF && ((easeg + cpu_state.eaaddr) & 0xFFF) <= 0xFFC &&
+        (!((easeg + cpu_state.eaaddr) & 3) || !CPU_AC_ARMED())) {
         uint32_t addr = easeg + cpu_state.eaaddr;
         if (readlookup2[addr >> 12] != (uintptr_t) -1)
             eal_r = (uint32_t *) (readlookup2[addr >> 12] + addr);
@@ -202,7 +208,7 @@ fetch_ea_16_long(uint32_t rmdat)
 #define PREFETCH_RUN(instr_cycles, bytes, modrm, reads, reads_l, writes, writes_l, ea32)      \
     do {                                                                                      \
         if (cpu_prefetch_cycles)                                                              \
-            prefetch_run(instr_cycles, bytes, modrm, reads, reads_l, writes, writes_l, ea32); \
+            prefetch_run_inline(instr_cycles, bytes, modrm, reads, reads_l, writes, writes_l, ea32); \
     } while (0)
 
 #define PREFETCH_PREFIX()        \
@@ -343,8 +349,10 @@ dr_blocks_cache(void)
 }
 
 /* dbg is a constant in the dispatch loop (exec386_dynarec_common()), so that
-   with the option off the per-block test is not compiled in. */
-#define CACHE_ON_DBG(dbg) (!(cr0 & (1 << 30)) && !(cpu_state.flags & T_FLAG) && !((dbg) && cpu_dr_armed && dr_blocks_cache()))
+   with the option off the per-block test is not compiled in. With alignment
+   checking on, code is interpreted: generated code does misaligned accesses
+   inline, without the #AC check the memory helpers make. */
+#define CACHE_ON_DBG(dbg) (!(cr0 & (1 << 30)) && !CPU_AC_ARMED() && !(cpu_state.flags & T_FLAG) && !((dbg) && cpu_dr_armed && dr_blocks_cache()))
 #define CACHE_ON()        CACHE_ON_DBG(cpu_debug_regs_486)
 
 #    ifndef CPU_FX /* the CPU_FX copy shares the data (cpu_fx.c) */
@@ -994,7 +1002,10 @@ exec386_dynarec_dyn(const int dbg)
                     block->used = 1;
                 if (block->runs_left)
                     block->runs_left >>= 1;
-                x86_was_reset = 0;
+                /* Stored only when set: the link routine reads it as part
+                   of a quadword, which a fresh 32-bit store would stall. */
+                if (x86_was_reset)
+                    x86_was_reset = 0;
                 JSTAT(JSTAT_C_ENTRY);
                 JSTAT_ADD(JSTAT_C_INS, block->ins);
                 inrecomp      = 1;
@@ -1174,8 +1185,11 @@ exec386_dynarec_dyn(const int dbg)
             block->runs_left >>= 1;
         /* A reset the slice's timer run raised after the previous block
            left the flag set; the instructions that test it in the block
-           (RDTSC, RDMSR, OUT) must see only a reset raised by this one. */
-        x86_was_reset = 0;
+           (RDTSC, RDMSR, OUT) must see only a reset raised by this one.
+           Stored only when set: the link routine reads it as part of a
+           quadword, which a fresh 32-bit store would stall. */
+        if (x86_was_reset)
+            x86_was_reset = 0;
         JSTAT(JSTAT_C_ENTRY);
         JSTAT_ADD(JSTAT_C_INS, block->ins);
         /* Beige (MTTCG phase 4b): the block runs inside this processor's

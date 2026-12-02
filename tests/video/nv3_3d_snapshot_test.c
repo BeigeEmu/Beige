@@ -49,8 +49,6 @@ int main(void)
     return 0;
 }
 
-monitor_t monitors[MONITORS_NUM];
-int monitor_index_global;
 char usr_path[1024];
 void nv3_render_copy_run(const nv3_render_copy_t *c) { abort(); }
 void fatal(const char *fmt, ...) { abort(); }
