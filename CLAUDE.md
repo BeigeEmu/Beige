@@ -658,11 +658,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   bit 4 masks whole pixels (GR08's top four bits) in 256-colour expansion. Host address + offset wraps at 4 MB
   (`decode_mask` 3FFFFFh, 20-bit plane address): NCR's 1993 N4768 uses offsets like FDD0h. Clocks: the
   ICS2494N-253, ICS's NCR 77C22E pattern (`Info\Specs\Video\Clock generators`), 25.175/28.322/40/65/44.9/50/130/75
-  MHz on MISC 3:2 + SR1F bit 6; the drivers confirm 7 = 75 MHz, though the BIOS's interlaced 1024x768 (also 7)
-  wants 44.9. SR08 = 20h: nothing reads the revision but for the 77C22E/E+ split. Verified: every BIOS
+  MHz on MISC 3:2 + SR1F bit 6; the drivers confirm 7 = 75 MHz. SR1F bit 5 is a strap, reset 1 (clock output
+  enable = a synthesizer): HIGH_RES.SYS reads it and then replaces the BIOS's discrete-oscillator tables (its
+  interlaced 1024x768 on 7) with its own: 800x600 on 5 (50 MHz, 72 Hz), interlaced 1024x768 on 4 (44.9 MHz).
+  SR08 = 20h: nothing reads the revision but for the 77C22E/E+ split. Verified: every BIOS
   mode, HIGH_RES.SYS 2.10's VESA 101h-105h, and in WfW 3.11 NCR's 1992 drivers at 640x480 to 1280x1024x256
   and 640x480/800x600x32K and the 1993 ones (N4600, N4768, N8480, N8600, N8768, with their HIGH_RES.SYS)
-  (`Drivers\Video\NCR\77C22E`). The 1280x1024 driver's black block at line 960 and VESA 104h's INT 10h pixels
+  (`Drivers\Video\NCR\77C22E`); NCR's OS/2 drivers: 1.3's 800x600x16/1024x768x16 (DDINSTAL, rig
+  `Work-Rigs\ncr77c22\ncr-os213`) and 2.1's 32-bit 1024x768x16/256 with WIN-OS/2 and DOS full screen (rig `ncr-os221`). The 1280x1024 driver's black block at line 960 and VESA 104h's INT 10h pixels
   stopping at line 512 are the guest software's (traced). Report: `F:\Claude\Beige\Reports\Aquarius VGA-22 (NCR 77C22E) 2026-12-02.md`.
 - S3 Savage3D, the STB Nitro 3200 (`src/video/vid_s3_savage.c`, AGP and PCI, 5333:8A21, 8 MB;
   BIOS `roms/video/s3savage/n32_110.rom` in `Roms`): ViRGE-style VGA

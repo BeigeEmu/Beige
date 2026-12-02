@@ -89,8 +89,10 @@ static const uint8_t ncr_font_width[16] = { 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 
    28.322, ext, ext, 60, 80, ext, ext) are out of reach. NCR's 800x600 32K
    driver selects 7 with a 2052 x 650 byte frame: 75 MHz makes it 56 Hz. The
    BIOS's interlaced 1024x768 modes (5Bh, 61h) select 7 too, with 8514/A
-   timings (1264 x 408 a field) that want 44.9 MHz (4): at 75 MHz their field
-   rate is 145 Hz. Only refresh rates depend on this. */
+   timings (1264 x 408 a field) that want 44.9 MHz: its tables suit cards with
+   discrete oscillators. On a card with a synthesizer (SR1F bit 5, below)
+   HIGH_RES.SYS puts in its own: 1024x768 interlaced on 4 (44.9 MHz), 800x600
+   on 5 (50 MHz, 1040 x 666: VESA's 72 Hz). */
 static const double ncr_clocks[8] = {
     25175000.0, 28322000.0, 40000000.0, 65000000.0,
     44900000.0, 50000000.0, 130000000.0, 75000000.0
@@ -683,6 +685,7 @@ ncr77c22_init(const device_t *info)
     ncr->sr[0x08] = 0x20;                                   /* 77C22E, revision 0 */
     ncr->sr[0x17] = 0xff;                                   /* cursor pixel mask (unknown; the BIOS's mode set writes 00h, NCR's drivers FFh) */
     ncr->sr[0x1e] = (ncr->vram_size >= (1 << 20)) ? 0x01 : 0x00; /* 256K x 4 DRAMs */
+    ncr->sr[0x1f] = 0x20;                                   /* strap: clock output enable, a clock synthesizer (HIGH_RES.SYS reads it) */
     ncr->sr[0x22] = 0x03;                                   /* 16-bit memory and I/O */
     ncr->sr[0x23] = (ncr->vram_size >= (1 << 20)) ? 0x01 : 0x00; /* 32-bit memory path */
 
