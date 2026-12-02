@@ -481,7 +481,12 @@ main_thread_fn()
     qint64 debt_ns;
     int    turbo_ok_passes   = 0;
     const qint64 quantum_ns  = force_10ms ? 10000000LL : 1000000LL;
-    const qint64 max_debt_ns = 50000000LL;
+    /* Upstream PR 8829 (19737f5f4, upstream's runctl): the thread catches up on
+       up to 250 ms behind, not 50 ms, still one pc_run() per pass: code run for
+       the first time can cost far more than its emulated time for a while. The
+       Turbo IDE throttle keeps its 25 ms. */
+    const qint64 max_debt_ns = 250000000LL;
+    const qint64 turbo_debt_ns = 25000000LL;
     frames                   = 0;
     debt_ns                  = 0;
     is_cpu_thread            = 1;
@@ -545,7 +550,7 @@ main_thread_fn()
 
             /* Drop the Turbo IDE string-I/O shortcut while the host is behind, and bring it
                back only after it has kept up for a while, so it cannot flap every frame. */
-            if (debt_ns >= (max_debt_ns / 2)) {
+            if (debt_ns >= turbo_debt_ns) {
                 io_turbo_throttle = 1;
                 turbo_ok_passes   = 0;
             } else if (io_turbo_throttle && (debt_ns < quantum_ns)) {
