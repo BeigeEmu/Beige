@@ -654,7 +654,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   extensions. NCR's Windows 3.1 drivers also need SR26 colour expansion (SR24/25; the planar view's top four
   bits a byte = four 8-bit pixels), the 64-bit read latch (SR26 bit 6: write mode 1 and expansion use the
   address's half) and the hardware cursor (SR0A-17: AND then XOR map per line, LSB first on the 77C22E; blink
-  SR0C bits 4/3; the SR17 pixel mask in the 8-bit path, from the line address `dac_render_post` gives). SR26
+  SR0C bits 4/3; the SR17 pixel mask in the 8-bit path, from the line address `dac_render_post` gives;
+  interlaced, each field draws every other cursor row). SR26
   bit 4 masks whole pixels (GR08's top four bits) in 256-colour expansion. Host address + offset wraps at 4 MB
   (`decode_mask` 3FFFFFh, 20-bit plane address): NCR's 1993 N4768 uses offsets like FDD0h. Clocks: the
   ICS2494N-253, ICS's NCR 77C22E pattern (`Info\Specs\Video\Clock generators`), 25.175/28.322/40/65/44.9/50/130/75

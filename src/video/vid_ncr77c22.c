@@ -188,7 +188,7 @@ static void
 ncr77c22_hwcursor_draw(svga_t *svga, int displine)
 {
     const ncr77c22_t *ncr  = (ncr77c22_t *) svga->priv;
-    uint32_t          addr = svga->hwcursor_latch.addr;
+    uint32_t          addr;
     uint32_t          and_map;
     uint32_t          xor_map;
     uint8_t           mask = ncr->sr[0x17];
@@ -198,13 +198,17 @@ ncr77c22_hwcursor_draw(svga_t *svga, int displine)
     uint32_t         *p;
     int               idx_ok;
 
+    /* Interlaced, each field draws every other cursor row: the odd field
+       starts at row 1, and every line steps two rows (8 bytes a row). */
+    if (svga->interlace && svga->hwcursor_oddeven)
+        svga->hwcursor_latch.addr += 8;
+    addr = svga->hwcursor_latch.addr;
+
     /* Blink (SR0C bit 4): on for 8 frames and off for 8, or 16 and 16 with
        bit 3. The cursor's lines stay marked changed, so they are drawn again
        without it. */
-    if ((ncr->sr[0x0c] & 0x10) && (svga->blink & ((ncr->sr[0x0c] & 0x08) ? 0x10 : 0x08))) {
-        svga->hwcursor_latch.addr += 8;
-        return;
-    }
+    if ((ncr->sr[0x0c] & 0x10) && (svga->blink & ((ncr->sr[0x0c] & 0x08) ? 0x10 : 0x08)))
+        goto next_row;
 
     /* The pixel mask (SR17) takes only its bits of a pixel from the cursor,
        the others from the screen. That needs the screen's index, which the
@@ -238,7 +242,10 @@ ncr77c22_hwcursor_draw(svga_t *svga, int displine)
             *p ^= 0xffffff;
     }
 
+next_row:
     svga->hwcursor_latch.addr += 8;
+    if (svga->interlace && !svga->hwcursor_oddeven)
+        svga->hwcursor_latch.addr += 8;
 }
 
 static void
