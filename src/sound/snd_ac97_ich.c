@@ -137,6 +137,9 @@ typedef struct ac97_ich_t {
     int      in_rate;
     int      in_started;
     int      in_primed;
+
+    void      *src_snd; /* the output's sound source, at the host rate */
+    const int *clock;
 } ac97_ich_t;
 
 #ifdef ENABLE_AC97_ICH_LOG
@@ -314,7 +317,7 @@ ac97_ich_update_out(ac97_ich_t *dev, ac97_ich_chan_t *ch)
     l = (l < -32768) ? -32768 : ((l > 32767) ? 32767 : l);
     r = (r < -32768) ? -32768 : ((r > 32767) ? 32767 : r);
 
-    for (; ch->pos < sound_pos_global; ch->pos++) {
+    for (; ch->pos < SOUND_CLOCK(dev->clock, sound_pos_global); ch->pos++) {
         ch->buffer[ch->pos * 2]     = l;
         ch->buffer[ch->pos * 2 + 1] = r;
     }
@@ -564,7 +567,7 @@ static void
 ac97_ich_put_buffer(int16_t *buffer, int len, void *priv)
 {
     ac97_ich_t *dev      = (ac97_ich_t *) priv;
-    const int   cap_rate = al_capture_get_rate();
+    const int   cap_rate = sound_backend_input_get_rate();
     uint32_t    keep;
 
     if (!dev->in_started)
@@ -1220,7 +1223,8 @@ ac97_ich_init(UNUSED(const device_t *info))
     timer_add(&dev->ch[ICH_MO].timer, ac97_ich_poll_modem, &dev->ch[ICH_MO], 0);
     ac97_ich_speed_changed(dev);
 
-    sound_add_handler(ac97_ich_get_buffer, dev);
+    dev->src_snd = sound_source_add_stream(I_NORMAL, ac97_ich_get_buffer, dev);
+    dev->clock   = sound_source_get_pos_ptr(dev->src_snd);
     sound_in_add_handler(ac97_ich_put_buffer, dev);
 
     ac97_ich_reset(dev);
@@ -1233,6 +1237,7 @@ ac97_ich_close(void *priv)
 {
     ac97_ich_t *dev = (ac97_ich_t *) priv;
 
+    sound_source_remove(dev->src_snd);
     if (dev->in_started)
         sound_in_stop_input();
 

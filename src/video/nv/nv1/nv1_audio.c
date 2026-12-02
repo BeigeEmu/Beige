@@ -141,6 +141,7 @@ typedef struct nv1_audio_t {
     int      log_left;  /* "dev audio log N" */
     FILE    *wav;
     uint32_t wav_frames;
+    void *src_snd; /* its sound source, at the host rate */
 } nv1_audio_t;
 
 static nv1_audio_t *au_of(nv1_t *nv1) { return (nv1_audio_t *) nv1->audio; }
@@ -402,7 +403,7 @@ static void
 au_put_buffer(int16_t *buffer, int len, void *priv)
 {
     nv1_audio_t *au      = priv;
-    const int    cap_rate = al_capture_get_rate();
+    const int    cap_rate = sound_backend_input_get_rate();
     if (!au->in_started)
         return;
     au->in_rate = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
@@ -909,7 +910,7 @@ static void
 au_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     nv1_audio_t *au   = priv;
-    double       step = (double) (au->rate ? au->rate : 22050) / (double) SOUND_FREQ;
+    double       step = (double) (au->rate ? au->rate : 22050) / (double) sound_source_get_rate(au->src_snd);
 
     for (uint16_t i = 0; i < len; i++) {
         if (((au->wr - au->rd) & 0xffffffffu) >= 2) {
@@ -1005,7 +1006,7 @@ nv1_audio_init(nv1_t *nv1)
             au_wav_header(au);
     }
     timer_add(&au->timer, au_tick, au, 1);
-    sound_add_handler(au_get_buffer, au);
+    au->src_snd = sound_source_add_stream(I_NORMAL, au_get_buffer, au);
     sound_in_add_handler(au_put_buffer, au);
 }
 
@@ -1016,6 +1017,7 @@ nv1_audio_close(nv1_t *nv1)
     if (!au)
         return;
     timer_disable(&au->timer);
+    sound_source_remove(au->src_snd);
     au_in_input(au, 0);
     if (au->wav) {
         au_wav_header(au);

@@ -44,6 +44,7 @@
 #endif
 
 #define HAVE_STDARG_H
+#define PCLOG_IMPLEMENTATION
 #include <beige/beige.h>
 #include <beige/config.h>
 #include <beige/mem.h>
@@ -114,7 +115,7 @@
 #else
 #    define AUTOMATION_ACTIVE 0
 #endif
-#include <beige/machine_status.h>
+#include <beige/indicator.h>
 #include <beige/acpi.h>
 #include <beige/nv/vid_nv_rivatimer.h>
 #include <beige/vfio.h>
@@ -135,6 +136,8 @@ int tracing_on = 0;
 /* Commandline options. */
 int dump_on_exit        = 0; /* (O) dump regs on exit */
 int start_in_fullscreen = 0; /* (O) start in fullscreen */
+int start_fast_forward  = 0; /* (O) start in fast forward mode */
+int start_paused        = 0; /* (O) start paused */
 #ifdef _WIN32
 int force_debug = 0; /* (O) force debug output */
 #endif
@@ -165,6 +168,7 @@ int      auto_dialog_paused                     = 0;
 int      window_remember;
 int      vid_resize;                                              /* (C) allow resizing */
 int      invert_display                         = 0;              /* (C) invert the display */
+int      disable_doubling                       = 0;              /* (C) disable pixel and line doubling */
 int      suppress_overscan                      = 0;              /* (C) suppress overscans */
 int      lang_id                                = 0;              /* (G) language id */
 int      scale                                  = 0;              /* (C) screen scale factor */
@@ -192,7 +196,6 @@ int      isarom_type[ISAROM_MAX]                = { 0, 0, 0, 0 }; /* (C) enable 
 int      isartc_type                            = 0;              /* (C) enable ISA RTC card */
 int      gfxcard[GFXCARD_MAX]                   = { 0, 0 };       /* (C) graphics/video card */
 int      show_second_monitors                   = 1;              /* (C) show non-primary monitors */
-int      sound_is_float                         = 1;              /* (C) sound uses FP values */
 char     sound_input_dev_name[512]              = { 0 };          /* (C) name of sound input device  */
 int      sound_input_enabled                    = 0;              /* (C) enable sound input  */
 int      sound_sample_rate                      = FREQ_48000;     /* (C) sound output sample rate */
@@ -219,7 +222,6 @@ int      confirm_save                           = 1;              /* (G) enable 
 int      chd_precache_level                     = 0;              /* (G) CHD precache level */
 int      soundcanvas_hide_panel                 = 0;              /* (G) Beige: don't open the Sound Canvas panel when its board starts */
 char     status_icon_order[256]                 = { 0 };          /* (G) Beige: status bar icon groups, in order */
-int      fast_forward_new_machines              = 0;              /* (G) New machines start in fast forward */
 int      pit_mode                               = -1;             /* (C) force setting PIT mode */
 int      fm_driver                              = 0;              /* (C) select FM sound driver */
 int      open_dir_usr_path                      = 0;              /* (G) default file open dialog directory
@@ -230,7 +232,8 @@ int      do_auto_pause                          = 0;              /* (G) Auto-pa
                                                                          loss */
 int      do_auto_dialog_pause                   = 0;              /* (G) Auto-pause the emulator on dialog boxes */
 int      force_constant_mouse                   = 0;              /* (C) Force constant updating of the mouse */
-int      fast_forward_on_start                  = 0;              /* (C) Start the machine in fast forward */
+int      pause_on_sleep                         = 1;              /* (C) Pause the emulator while the guest
+                                                                         is in an ACPI sleeping state */
 int      hook_enabled                           = 1;              /* (C) Keyboard hook is enabled */
 int      test_mode                              = 0;              /* (C) Test mode */
 char     uuid[MAX_UUID_LEN]                     = { '\0' };       /* (C) UUID or machine identifier */
@@ -264,7 +267,8 @@ vfio_device_conf_t vfio_device_conf[VFIO_DEVICE_MAX] = { 0 };    /* (C) VFIO pas
 
 double   video_gl_input_scale = 1.0;                              /* (C) OpenGL 3.x input scale */
 int      video_gl_input_scale_mode = FULLSCR_SCALE_FULL;          /* (C) OpenGL 3.x input stretch mode */
-int      color_scheme = 0;                                        /* (C) Color scheme of UI (Windows-only) */
+int      color_scheme = 0;                                        /* (C) Color scheme of UI */
+char     ui_style[64] = { 0 };                                    /* (C) Qt style of UI, empty for the default */
 int      fdd_sounds_enabled = 1;                                  /* (C) Floppy drive sounds enabled */
 int      is_new_808x = 0;                                         /* (C) Use the new 808x code. */
 
@@ -821,6 +825,8 @@ pc_show_usage(void)
             "--automation-insecure\t\t- TCP: accept clients without a token (any local process,\n"
             "\t\t\t\t  or with --automation-allow-remote anyone, controls the machine)\n"
 #endif
+            "--fast-forward\t\t- start with fast forward enabled\n"
+            "--paused\t\t\t- start with the machine paused\n"
             "-A or --assetpath path\t\t- set 'path' to be asset path\n"
 #ifdef SHOW_EXTRA_PARAMS
             "-C or --config path\t\t- set 'path' to be config file\n"
@@ -1036,6 +1042,10 @@ usage:
         } else if (!strcasecmp(argv[c], "--automation-insecure")) {
             automation_insecure = 1;
 #endif
+        } else if (!strcasecmp(argv[c], "--fast-forward")) {
+            start_fast_forward = 1;
+        } else if (!strcasecmp(argv[c], "--paused")) {
+            start_paused = 1;
         } else if (!strcasecmp(argv[c], "--fullscreen") || !strcasecmp(argv[c], "-F")) {
             start_in_fullscreen = 1;
         } else if (!strcasecmp(argv[c], "--logfile") || !strcasecmp(argv[c], "-L")) {
@@ -1773,7 +1783,7 @@ pc_init_modules(void)
 
     video_reset_close();
 
-    machine_status_init();
+    indicator_init();
 
     serial_set_next_inst(0);
 
@@ -1940,7 +1950,7 @@ pc_reset_hard_close(void)
 
     scsi_disk_close();
 
-    closeal();
+    sound_output_close();
 
     video_reset_close();
 

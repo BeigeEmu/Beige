@@ -106,9 +106,14 @@ enum {
 /* Savage4 Rev. B status word 0: the count is 20:0, BCI/3D/2D/MC idle 25-28,
    master engine idle 30. The alternate status word (MM48C60), documented as
    the old layout, has the count in 20:0 too: the Win9x driver waits for bits
-   21-24 and 26 of it, XFree86 for 21 and 23 with 16:0 clear. */
+   21-24 and 26 of it, XFree86 for 21 and 23 with 16:0 clear. Bit 27 must
+   stay clear there: S3's Windows 2000 driver reads it as busy (DirectDraw
+   GetFlipStatus/GetBltStatus return DDERR_WASSTILLDRAWING), and it waits at
+   startup for (MM48C60 & 05FFFFFFh) == 05E00000h (86Box PRs 9222, 9284).
+   MM48C00 reads exactly 5E000000h idle, as S3's Win9x VxD (S3VDD8.VXD)
+   waits for on PBT_APMQUERYSUSPEND. */
 #define S4_STATUS0_IDLE     0x5e000000
-#define S4_ALT_STATUS0_IDLE 0x5fe00000
+#define S4_ALT_STATUS0_IDLE 0x05e00000
 
 #define SERIAL_PORT_SCW (1 << 0)
 #define SERIAL_PORT_SDW (1 << 1)
@@ -121,6 +126,7 @@ enum {
 #define BCI_PAT_TRANSP   0x00000010
 #define BCI_X_POSITIVE   0x01000000
 #define BCI_Y_POSITIVE   0x02000000
+#define BCI_TEXT_WIDE_HDR 0x04000000 /* text: four-dword glyph header */
 
 enum {
     BD_NONE = -1,
@@ -226,6 +232,9 @@ typedef struct savage_t {
     /* Streams processor, MMIO 0x8180-0x83ff. */
     uint32_t streams[0x80];
     uint32_t disp_base; /* primary stream start, latched each frame */
+    int      disp_tiles; /* tiled scan-out: width in tiles */
+    int      disp_dblx;  /* tiled scan-out: each pixel drawn twice */
+    uint32_t disp_row0;  /* tiled scan-out: the CRTC row address at line 0 */
 
     /* Secondary stream (overlay), latched each frame. */
     void (*primary_render)(struct svga_t *svga);
@@ -298,6 +307,8 @@ typedef struct savage_t {
         /* Text glyphs. */
         int      glyph_x, glyph_y, glyph_w, glyph_h;
         int      glyph_bitpacked;
+        int      glyph_hdr_n;    /* dwords of a four-dword glyph header taken */
+        int32_t  glyph_hdr[4];
         uint32_t glyph_dwords, glyph_pos;
         uint8_t  glyph_buf[8192];
 
@@ -318,7 +329,9 @@ typedef struct savage_t {
         uint32_t diff, spec;
         float    u, v;
         float    u1, v1; /* Savage4: texture 1 */
+        int      noz;    /* sent without Z (skip bit 0) */
     } vtx[4];
+    int      s4_z_from_w; /* Savage4: the triangle's vertices carry no Z, depth is W */
     int strip_odd;
     int      nvtx;
     int      prim_count;
@@ -508,11 +521,20 @@ savage4_aperture_addr(savage_t *dev, uint32_t addr)
         case 0:
             shift = 14;
             break;
+        /* With YF the pitch is the surface width rounded up to a power of
+           two, at least 2 KB at 16 bpp and 4 KB at 32 bpp (86Box PR 9222;
+           X.Org GetTileAperturePitch2000); without it 4 / 8 KB. */
         case 2:
             shift = yf ? 11 : 12;
+            if (yf)
+                while ((shift < 13) && ((1u << shift) < (uint32_t) (tiles << 7)))
+                    shift++;
             break;
         case 3:
             shift = yf ? 12 : 13;
+            if (yf)
+                while ((shift < 13) && ((1u << shift) < (uint32_t) (tiles << 7)))
+                    shift++;
             break;
         default:
             shift = 13;
@@ -645,12 +667,69 @@ savage_primary_start(savage_t *dev)
     return dev->streams[((dev->streams[(0x81cc - 0x8180) >> 2] & 1) ? (0x81c4 - 0x8180) : (0x81c0 - 0x8180)) >> 2] & 0x7ffff8;
 }
 
+/* Whether the primary stream scans out a tiled surface, and its width in
+   tiles (dev->disp_tiles). Two ways to say so (86Box PRs 9222, 9284):
+   - MM81C8 bit 31, the width in tiles in bits 29:24; when that is zero, the
+     stride in bytes (12:0) rounded up to whole tiles. After a DPMS off/on
+     S3's Win9x driver writes the unpadded stride (1600 bytes at 800x600x16)
+     with the rounded-up width (13 tiles): the width field is what counts;
+   - Savage4: a tiled surface register (MM48C40-48C50: depth 31:30, width in
+     tiles 25:20, offset 19:0 in 32-byte units) of the display's depth that
+     starts at or below the display start. The Windows 2000 drivers (S3's
+     5.12.01.8011 and the one in Windows 2000) set only tiled surface 0 and
+     leave MM81C0-81C8 at zero. */
+static int
+savage_display_tiling(savage_t *dev, uint32_t stride, uint32_t start)
+{
+    svga_t  *svga = &dev->svga;
+    uint32_t best = 0;
+    int      fmt;
+
+    dev->disp_tiles = 0;
+
+    if (stride & 0x80000000) {
+        dev->disp_tiles = (stride >> 24) & 0x3f;
+        if (!dev->disp_tiles)
+            dev->disp_tiles = ((stride & 0x1fff) + 0x7f) >> 7;
+        if (!dev->disp_tiles)
+            dev->disp_tiles = 1;
+        return 1;
+    }
+
+    if (dev->chip != SAVAGE_4)
+        return 0;
+
+    if ((svga->bpp == 15) || (svga->bpp == 16))
+        fmt = 2;
+    else if (svga->bpp == 32)
+        fmt = 3;
+    else
+        return 0;
+
+    for (int i = 0; i < 5; i++) {
+        uint32_t reg   = dev->tiled_surf[i];
+        uint32_t base  = (reg & 0xfffff) << 5;
+        int      width = (reg >> 20) & 0x3f;
+
+        if (((int) (reg >> 30) != fmt) || !width || (base > start))
+            continue;
+        if (!dev->disp_tiles || (base >= best)) {
+            best            = base;
+            dev->disp_tiles = width;
+        }
+    }
+
+    return !!dev->disp_tiles;
+}
+
 static void
 savage_render_tiled(svga_t *svga, int bytespp)
 {
     savage_t *dev    = (savage_t *) svga->priv;
-    uint32_t  stride = savage_primary_stride(dev);
-    int       tiles  = (stride >> 24) & 0x3f;
+    int       tiles  = dev->disp_tiles;
+    uint32_t  pitch  = svga->rowoffset << 3;
+    int       hdisp  = dev->disp_dblx ? (svga->hdisp >> 1) : svga->hdisp;
+    int       xend   = dev->disp_dblx ? (hdisp - 1) : (svga->hdisp + svga->scrollcache);
     uint32_t  base;
     int       y      = svga->displine;
     uint32_t *p;
@@ -660,6 +739,8 @@ savage_render_tiled(svga_t *svga, int bytespp)
     if ((svga->displine == 0) && (dev->chip == SAVAGE_4))
         dev->disp_base = savage_primary_start(dev);
     base = dev->disp_base;
+    if (svga->displine == 0)
+        dev->disp_row0 = svga->memaddr_backup;
 
     if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
         (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
@@ -668,7 +749,14 @@ savage_render_tiled(svga_t *svga, int bytespp)
     if (!tiles)
         tiles = 1;
 
-    if (svga->interlace)
+    /* The surface row is the CRTC's row counter, not the scan line: in the
+       double-scanned modes (400x300 is 600 scan lines, CR09 bit 7 or a row
+       scan count of 1) each row shows on two scan lines (86Box PR 9287).
+       The row address advances one CRTC offset per row (two, interlaced). */
+    if (pitch)
+        y = (int) (((svga->memaddr_backup - dev->disp_row0) & svga->vram_display_mask) / pitch) +
+            (svga->interlace ? svga->oddeven : 0);
+    else if (svga->interlace)
         y = (y << 1) + svga->oddeven;
 
     p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
@@ -677,17 +765,24 @@ savage_render_tiled(svga_t *svga, int bytespp)
         svga->firstline_draw = svga->displine;
     svga->lastline_draw = svga->displine;
 
-    for (int x = 0; x <= (svga->hdisp + svga->scrollcache); x++) {
+    for (int x = 0; x <= xend; x++) {
         uint32_t va = savage_tiled_addr(base, tiles, x * bytespp, y, bytespp) & svga->vram_mask;
 
         /* Past the tile row's end the next tile row would show; past the
            display width, the padding beyond it. */
-        if ((x >= (tiles * savage_tile_w(bytespp))) || (x >= svga->hdisp))
+        if ((x >= (tiles * savage_tile_w(bytespp))) || (x >= hdisp))
             p[x] = 0;
         else if (bytespp == 2)
             p[x] = svga->conv_16to32(svga, *(uint16_t *) &svga->vram[va], (svga->bpp == 15) ? 15 : 16);
         else
             p[x] = lookup_lut(*(uint32_t *) &svga->vram[va] & 0xffffff);
+    }
+
+    /* Double-width modes: spread the line out to twice its width, from the
+       right end in. */
+    if (dev->disp_dblx) {
+        for (int x = hdisp - 1; x >= 0; x--)
+            p[(x << 1) + 1] = p[x << 1] = p[x];
     }
 }
 
@@ -1679,7 +1774,7 @@ s3_savage_recalctimings(svga_t *svga)
             svga->memaddr_latch = start >> 2;
             if (stride & 0x1fff)
                 svga->rowoffset = (stride & 0x1fff) >> 3;
-            tiled = !!(stride & 0x80000000);
+            tiled = savage_display_tiling(dev, stride, start);
         }
 
         /* CR67 20h/40h: the CRTC counts bytes, two clocks a pixel (the BIOS
@@ -1712,6 +1807,18 @@ s3_savage_recalctimings(svga_t *svga)
 
             default:
                 break;
+        }
+
+        /* The double-scanned low resolution modes, tiled, are drawn twice as
+           wide, as svga_recalctimings() does for the linear renderers (which
+           it cannot do for these; 86Box PR 9287). */
+        dev->disp_dblx = 0;
+        if (tiled && ((svga->render == savage_render_tiled_16bpp) || (svga->render == savage_render_tiled_32bpp)) &&
+            !svga->override &&
+            (((svga->hdisp == 320) && (svga->dispend >= 400)) ||
+             ((svga->hdisp == 400) && (svga->dispend >= 600) && ((svga->rowcount == 1) || svga->linedbl)))) {
+            dev->disp_dblx = 1;
+            svga->hdisp <<= 1;
         }
 
         if (svga->render != savage_render_streams) {
@@ -2499,7 +2606,14 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
         case 0x48c4c:
         case 0x48c50:
         case 0x48c54:
-            dev->tiled_surf[(addr - 0x48c40) >> 2] = val;
+            if (dev->tiled_surf[(addr - 0x48c40) >> 2] != val) {
+                dev->tiled_surf[(addr - 0x48c40) >> 2] = val;
+                /* The Savage4 may scan out a tiled surface (Windows 2000). */
+                if ((dev->chip == SAVAGE_4) && savage_primary_mmio(dev) && !(savage_primary_stride(dev) & 0x80000000)) {
+                    dev->svga.fullchange = changeframecount;
+                    svga_recalctimings(&dev->svga);
+                }
+            }
             break;
         case 0x48c20:
             dev->regs3d[0x3e] = val;
@@ -3413,16 +3527,32 @@ savage_text_dword(savage_t *dev, uint32_t val)
         case BCI_TEXT_XY:
             dev->bci.glyph_x = (int16_t) (val & 0xffff);
             dev->bci.glyph_y = (int16_t) (val >> 16);
+            dev->bci.glyph_hdr_n = 0;
             dev->bci.state   = BCI_TEXT_HEADER;
             break;
 
         case BCI_TEXT_HEADER:
-            /* The DIB engine's glyph header, as the Win9x driver copies it:
-               x origin, y origin (above the baseline), width, height. */
-            dev->bci.glyph_x += (int8_t) (val & 0xff);
-            dev->bci.glyph_y -= (int8_t) ((val >> 8) & 0xff);
-            dev->bci.glyph_w         = (val >> 16) & 0xff;
-            dev->bci.glyph_h         = (val >> 24) & 0xff;
+            if ((dev->chip == SAVAGE_4) && (dev->bci.cmd & BCI_TEXT_WIDE_HDR)) {
+                /* Savage4, command bit 26 (67h, 6Ch): a four-dword glyph
+                   header, x offset and y offset (signed; the glyph's top-left
+                   pixel is the origin plus the offsets), width and height.
+                   S3's Savage4 Windows NT 4 driver sends it besides 63h
+                   (86Box PR 9222). Not known for the Savage3D. */
+                dev->bci.glyph_hdr[dev->bci.glyph_hdr_n++] = (int32_t) val;
+                if (dev->bci.glyph_hdr_n < 4)
+                    break;
+                dev->bci.glyph_x += dev->bci.glyph_hdr[0];
+                dev->bci.glyph_y += dev->bci.glyph_hdr[1];
+                dev->bci.glyph_w = dev->bci.glyph_hdr[2] & 0xfff;
+                dev->bci.glyph_h = dev->bci.glyph_hdr[3] & 0xfff;
+            } else {
+                /* The DIB engine's glyph header, as the Win9x driver copies it:
+                   x origin, y origin (above the baseline), width, height. */
+                dev->bci.glyph_x += (int8_t) (val & 0xff);
+                dev->bci.glyph_y -= (int8_t) ((val >> 8) & 0xff);
+                dev->bci.glyph_w = (val >> 16) & 0xff;
+                dev->bci.glyph_h = (val >> 24) & 0xff;
+            }
             dev->bci.glyph_bitpacked = (savage_cmd_class(dev->bci.cmd) == 0x0d);
             if (dev->bci.glyph_bitpacked)
                 dev->bci.glyph_dwords = (dev->bci.glyph_w * dev->bci.glyph_h + 31) >> 5;
@@ -4743,26 +4873,42 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
         float    depth  = z;
         float    zc;
 
-        /* W buffering: the depth from the vertices' 1/W, nearer smaller as
-           with Z. */
-        if (!(zctrl & 0x80000000))
+        /* Vertices sent without Z: the depth is the eye-space W itself
+           (Unreal Tournament's MeTaL renderer; 86Box PR 9292). W buffering:
+           the depth from the vertices' 1/W, nearer smaller as with Z. */
+        if (dev->s4_z_from_w)
+            depth = (rhw > 0.0f) ? (1.0f / rhw) : 3.0e38f;
+        else if (!(zctrl & 0x80000000))
             depth = (rhw > 0.0f) ? (1.0f - MIN(rhw, 1.0f)) : 1.0f;
         zc = (depth < 0.0f) ? 0.0f : ((depth > 1.0f) ? 1.0f : depth);
 
-        if (z32) {
-            if (zctrl & 0x40000000) {
-                uint32_t bits;
+        if (zctrl & 0x40000000) {
+            /* floatZEn: an unsigned float (Mesa savagespan.h), 16 bits a
+               4-bit exponent and 12-bit mantissa, 32 bits (24 of Z) a 5-bit
+               exponent and 19-bit mantissa; exponent e covers
+               [2^(e - zExpOffset), 2^(e + 1 - zExpOffset)), zExpOffset in
+               ZBufCtrl 14:7. Mesa sends Z in [0, 1] with offsets 16 / 32;
+               the MeTaL renderer W (1..65536) with offset 0. */
+            uint32_t bits;
+            int      e;
 
-                memcpy(&bits, &zc, 4);
-                zval = bits >> 8;
-            } else
-                zval = (uint32_t) (zc * 16777215.0f);
+            memcpy(&bits, &depth, 4);
+            e = (int) (bits >> 23) - 127 + (int) ((zctrl >> 7) & 0xff);
+            if (((int32_t) bits <= 0) || (e < 0))
+                zval = 0;
+            else if (z32)
+                zval = (e > 31) ? 0xffffff : (((uint32_t) e << 19) | ((bits >> 4) & 0x7ffff));
+            else
+                zval = (e > 15) ? 0xffff : (((uint32_t) e << 12) | ((bits >> 11) & 0xfff));
+        } else
+            zval = (uint32_t) (zc * (z32 ? 16777215.0f : 65535.0f));
+
+        if (z32) {
             zaddr = savage_tiled_addr((zoff & 0x3fff) << 11, ztiles ? ztiles : 1, x << 2, y, 4) & dev->svga.vram_mask & ~3;
             zcur  = *(uint32_t *) &dev->svga.vram[zaddr];
             scur  = zcur >> 24;
             zcur &= 0xffffff;
         } else {
-            zval  = (uint32_t) (zc * 65535.0f);
             zaddr = savage_tiled_addr((zoff & 0x3fff) << 11, ztiles ? ztiles : 1, x << 1, y, 2) & dev->svga.vram_mask & ~1;
             zcur  = *(uint16_t *) &dev->svga.vram[zaddr];
         }
@@ -4878,6 +5024,8 @@ savage4_triangle(savage_t *dev, int i0, int i1, int i2)
     int      cull = (dc1 >> 26) & 3;
     int      flat = i2;
     int      minx, miny, maxx, maxy;
+
+    dev->s4_z_from_w = dev->vtx[i0].noz && dev->vtx[i1].noz && dev->vtx[i2].noz;
     int      tl0, tl1, tl2;
     float    cd[3][4], spc[3][4];
     float    w[3];
@@ -5045,6 +5193,7 @@ savage_3d_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
         dev->vtx[slot].y  = y;
         dev->vtx[slot].z  = z;
         dev->vtx[slot].w  = w;
+        dev->vtx[slot].noz = cmd & 0x01;
         dev->vtx[slot].diff = d;
         dev->vtx[slot].spec = s;
         dev->vtx[slot].u  = u;

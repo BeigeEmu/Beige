@@ -23,6 +23,7 @@
 #endif
 
 #include <cstdio>
+#include <cstring>
 
 #include <mutex>
 #include <thread>
@@ -81,6 +82,8 @@
 #endif
 
 #ifdef Q_OS_WINDOWS
+#    include <io.h>
+#    include <fcntl.h>
 #    ifndef NOMINMAX
 #        define NOMINMAX
 #    endif
@@ -250,6 +253,28 @@ plat_fopen(const char *path, const char *mode)
     QString   filename = (fi.isRelative() && !fi.filePath().isEmpty()) ? usr_path + fi.filePath() : fi.filePath();
     return fopen(filename.toUtf8().constData(), mode);
 #else
+#    ifdef Q_OS_WINDOWS
+    /* The legacy Windows CRT used by some MinGW builds rejects fopen's
+     * C11 "x" mode. Preserve exclusive creation with the descriptor API. */
+    if (std::strchr(mode, 'x')) {
+        const QString filename = QString::fromUtf8(path);
+        const int     access   = std::strchr(mode, '+') ? _O_RDWR : _O_WRONLY;
+        const int     fd       = _wopen(reinterpret_cast<const wchar_t *>(filename.utf16()),
+                                        _O_CREAT | _O_EXCL | _O_BINARY | access,
+                                        _S_IREAD | _S_IWRITE);
+        if (fd < 0)
+            return nullptr;
+        char   stream_mode[16] = { 0 };
+        size_t n               = 0;
+        for (const char *p = mode; *p && n + 1 < sizeof(stream_mode); ++p)
+            if (*p != 'x')
+                stream_mode[n++] = *p;
+        FILE *stream = _fdopen(fd, stream_mode);
+        if (!stream)
+            _close(fd);
+        return stream;
+    }
+#    endif
     return fopen(QString::fromUtf8(path).toLocal8Bit(), mode);
 #endif
 }
@@ -788,6 +813,10 @@ gamemode_session_bus_available(void)
 }
 #endif
 
+/* Set while an indicator update is queued for the GUI thread, so a burst
+   of changes collapses into one refresh (indicator.h). */
+static std::atomic_flag indicators_queued = ATOMIC_FLAG_INIT;
+
 void
 plat_pause(int p)
 {
@@ -850,6 +879,30 @@ plat_fast_forward(int on)
 {
     fast_forward = !!on;
     QTimer::singleShot(0, main_window, &MainWindow::updateUiFastForwardState);
+}
+
+/* Beige: no runctl, so only the indicators' notification (upstream PR 9212). */
+void
+ui_notify(int what)
+{
+    if (!main_window)
+        return;
+
+    switch (what) {
+        case UI_NOTIFY_INDICATORS:
+            if (indicators_queued.test_and_set())
+                break;
+            QMetaObject::invokeMethod(
+                main_window, [] {
+                    /* Clear first: a change after this point queues another refresh. */
+                    indicators_queued.clear();
+                    main_window->updateStatusEmptyIcons();
+                },
+                Qt::QueuedConnection);
+            break;
+        default:
+            break;
+    }
 }
 
 void

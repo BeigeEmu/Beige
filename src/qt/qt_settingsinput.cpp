@@ -215,8 +215,9 @@ SettingsInput::onCurrentMachineChanged(int machineId)
         curKeyboardType = machine_has_bus(machineId, MACHINE_BUS_PS2_PORTS) ? KEYBOARD_TYPE_PS2 : KEYBOARD_TYPE_AT;
 
     Models::Batch keyboardRows(keyboardModel);
-    for (int i = 0; i < keyboard_get_ndev(); ++i) {
-        const auto *dev  = keyboard_get_device(i);
+    for (const auto &keyboard : Models::Devices(keyboard_get_device, keyboard_get_internal_name, nullptr, 0)) {
+        const int   i    = keyboard.id;
+        const auto *dev  = keyboard.dev;
         int         ikbd = (i == KEYBOARD_TYPE_INTERNAL);
 
         bool pc5086_filter = (strstr(keyboard_get_internal_name(i), "ps") && machines[machineId].init == machine_xt_pc5086_init);
@@ -226,8 +227,8 @@ SettingsInput::onCurrentMachineChanged(int machineId)
         if ((i == KEYBOARD_TYPE_USB) && !usb)
             continue;
 
-        QString name = DeviceConfig::DeviceName(dev, keyboard_get_internal_name(i), 0);
-        int     row  = keyboardRows.add(name, i);
+        const QString &name = keyboard.name;
+        int            row  = keyboardRows.add(name, i);
 
         scKeyboard->addDevice(nullptr, name);
 
@@ -252,8 +253,9 @@ SettingsInput::onCurrentMachineChanged(int machineId)
 
     selectedRow = 0;
     Models::Batch mouseRows(mouseModel);
-    for (int i = 0; i < mouse_get_ndev(); ++i) {
-        const auto *dev = mouse_get_device(i);
+    for (const auto &mouse : Models::Devices(mouse_get_device, mouse_get_internal_name, nullptr, 0)) {
+        const int   i   = mouse.id;
+        const auto *dev = mouse.dev;
         if ((i == MOUSE_TYPE_INTERNAL) && (machine_has_flags(machineId, MACHINE_MOUSE) == 0))
             continue;
 
@@ -262,7 +264,7 @@ SettingsInput::onCurrentMachineChanged(int machineId)
         if ((dev == &mouse_usb_device) && !usb)
             continue;
 
-        QString name = DeviceConfig::DeviceName(dev, mouse_get_internal_name(i), 0);
+        QString name = DeviceConfig::MouseName(i, machineId);
         int     row  = mouseRows.add(name, i);
 
         scMouse->addDevice(nullptr, name);
@@ -281,8 +283,9 @@ SettingsInput::onCurrentMachineChanged(int machineId)
 
     selectedRow = 0;
     Models::Batch tabletRows(tabletModel);
-    for (int i = 0; i < tablet_get_ndev(); ++i) {
-        const auto *dev = tablet_get_device(i);
+    for (const auto &tablet : Models::Devices(tablet_get_device, tablet_get_internal_name, nullptr, 0)) {
+        const int   i   = tablet.id;
+        const auto *dev = tablet.dev;
         if ((i == TABLET_TYPE_INTERNAL) && (machine_get_tablet_device(machineId) == nullptr))
             continue;
 
@@ -292,8 +295,8 @@ SettingsInput::onCurrentMachineChanged(int machineId)
         if (!has_cga_pen && !strcmp(tablet_get_internal_name(i), "cga_lightpen"))
             continue;
 
-        QString name = DeviceConfig::DeviceName(dev, tablet_get_internal_name(i), 0);
-        int     row  = tabletRows.add(name, i);
+        const QString &name = tablet.name;
+        int            row  = tabletRows.add(name, i);
 
         scTablet->addDevice(nullptr, name); /* Beige: the tablet's completer, not the mouse's */
 

@@ -697,6 +697,20 @@ scsi_cdrom_set_period(scsi_cdrom_t *dev)
         double  bytes_per_second;
         double  period;
 
+        const int num = ((dev->drv->bus_type == CDROM_BUS_SCSI) || (dev->block_len == 0))
+                      ? dev->sectors_num
+                      : ((scsi_cdrom_current_mode(dev) == 2) ? 1 : dev->sectors_num);
+
+        /* With DPM, media reads take their time at any speed. */
+        if (dev->was_cached == 0) {
+            period = cdrom_dpm_period(dev->drv, num);
+            if (period >= 0.0) {
+                dev->callback += period;
+                scsi_cdrom_set_callback(dev);
+                return;
+            }
+        }
+
         int active = cdrom_get_active_speed(dev->drv);
             int turbo = 0;
             if (dev->drv->cd_status == CD_STATUS_DVD) turbo = (active >= 17);
@@ -708,10 +722,6 @@ scsi_cdrom_set_period(scsi_cdrom_t *dev)
             else if (dev->was_cached == -1)
                 dev->callback = 512.0 + (scsi_cdrom_bus_speed(dev) * (double) (dev->packet_len));
             else {
-                const int num = ((dev->drv->bus_type == CDROM_BUS_SCSI) ||
-                                 (dev->block_len == 0)) ? dev->sectors_num :
-                                ((scsi_cdrom_current_mode(dev) == 2) ? 1 : dev->sectors_num);
-
                 dev->callback = scsi_cdrom_bus_speed(dev) * ((double) num) * 2352.0;
             }
         } else {
@@ -744,10 +754,6 @@ scsi_cdrom_set_period(scsi_cdrom_t *dev)
             if (dev->was_cached == -1)
                 period *= (double) dev->packet_len;
             else {
-                const int num = ((dev->drv->bus_type == CDROM_BUS_SCSI) ||
-                                 (dev->block_len == 0)) ? dev->sectors_num :
-                                ((scsi_cdrom_current_mode(dev) == 2) ? 1 : dev->sectors_num);
-
                 period *= ((double) num) * 2352.0;
             }
             scsi_cdrom_log(dev->log, "Sector transfer period: %lf us\n", period);
@@ -1346,7 +1352,14 @@ scsi_command_check_ready(const scsi_cdrom_t *dev, const uint8_t *cdb)
                            check for ready status but they do on Y vendor.
                            Quite confusing I know.
          */
-        if (!dev->drv->is_sony || (cdb[0] != 0xc0))
+        if (dev->drv->is_nec && ((cdb[0] == GPCMD_NO_OPERATION_NEC) ||
+            (cdb[0] == GPCMD_UNKNOWN_SCSI2_NEC) || (cdb[0] == GPCMD_CADDY_EJECT_NEC) ||
+            (cdb[0] == GPCMD_READ_SUBCODEQ_PLAYING_STATUS_NEC) ||
+            (cdb[0] == GPCMD_READ_DISC_INFORMATION_NEC) || (cdb[0] == GPCMD_PREVENT_REMOVAL) ||
+            (cdb[0] == GPCMD_SET_STOP_TIME_NEC)))
+            /* NEC drivers use these to find the drive, with or without a disc. */
+            ret = 0;
+        else if (!dev->drv->is_sony || (cdb[0] != 0xc0))
             ret = 1;
     } else if ((cdb[0] == GPCMD_READ_DVD_STRUCTURE) && (cdb[7] < 0xc0))
         ret = 1;
@@ -2515,6 +2528,16 @@ scsi_cdrom_command_nec(void *sc, const uint8_t *cdb, int32_t *BufLen)
                 len = 22;
 
             scsi_cdrom_buf_alloc(dev, len);
+
+            if (dev->drv->ops == NULL) {
+                /* No disc: report an empty TOC instead of failing, the PC-98 driver probes with this. */
+                memset(dev->buffer, 0x00, len);
+                len = 4;
+                scsi_cdrom_set_buf_len(dev, BufLen, &len);
+                scsi_cdrom_data_command_finish(dev, len, len, len, 0);
+                cmd_stat = 0x01;
+                break;
+            }
 
             ret = cdrom_read_toc_nec(dev->drv, dev->buffer, cdb[2], cdb[1] & 0x03, len);
             if (ret) {

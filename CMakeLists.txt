@@ -31,9 +31,8 @@ if(NOT DEFINED QT OR QT)
     list(APPEND VCPKG_MANIFEST_FEATURES "qt-ui")
 endif()
 
-if(NOT DEFINED OPENAL OR OPENAL)
-    list(APPEND VCPKG_MANIFEST_FEATURES "openal")
-endif()
+# OpenAL is always built; the old OPENAL option is obsolete and ignored.
+list(APPEND VCPKG_MANIFEST_FEATURES "openal")
 
 project(Beige
     VERSION 0.3.5
@@ -118,10 +117,6 @@ if(STATIC_BUILD AND MINGW)
     endif()
 endif()
 
-if(HAIKU)
-    set(OPENAL ON)
-endif()
-
 include(DetectTargetArch)
 include(CompilerFlags)
 
@@ -131,7 +126,6 @@ include(CompilerFlags)
 #      ------       -----------                                                  ----
 option(RELEASE      "Release build"                                              OFF)
 option(DYNAREC      "Dynamic recompiler"                                         ON)
-option(OPENAL       "OpenAL"                                                     ON)
 option(RTMIDI       "RtMidi"                                                     ON)
 option(FLUIDSYNTH   "FluidSynth"                                                 ON)
 option(SOUNDCANVAS  "Roland Sound Canvas (88emu)"                                ON)
@@ -141,6 +135,7 @@ option(GDBSTUB      "Enable GDB stub server for debugging"                      
 option(AUTOMATION   "Enable the automation control socket"                       OFF)
 option(DEV_BRANCH   "Development branch"                                         OFF)
 option(DISCORD      "Discord Rich Presence support"                              ON)
+option(ENABLE_PC98_LOG "Enable PC-98 diagnostics in logging builds"                OFF)
 option(LIBASAN      "Enable compilation with the addresss sanitizer"             OFF)
 option(QT           "Use the Qt-based user interface"                            ON)
 if(HAIKU)
@@ -153,6 +148,12 @@ option(SDL2         "Use SDL2 instead of SDL3"                                  
 option(BUILD_TESTING "Build the unit test suite"                                  OFF)
 option(BUILD_BENCHMARKS "Build performance benchmarks"                            OFF)
 
+if(DEV_BRANCH)
+    add_compile_definitions(PC98_EXPERIMENTAL)
+endif()
+option(POWERVR_PCX_DEV "PowerVR PCX: developer/test settings in the device" OFF)
+option(ENABLE_VORTEX2_LOG "Enable Aureal Vortex 2 logging"                  OFF)
+
 if(BUILD_TESTING)
     enable_testing()
     find_package(GTest CONFIG REQUIRED)
@@ -164,15 +165,26 @@ if(BUILD_TESTING OR BUILD_BENCHMARKS)
     add_subdirectory(tests)
 endif()
 
-if(CMAKE_SYSTEM_NAME STREQUAL "NetBSD")
-    option(AUDIO4 "Use audio(4) as sound backend" ON)
+# Optional sound backends, built when the platform provides them.
+if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|NetBSD|OpenBSD|FreeBSD|DragonFly)$")
+    include(CheckIncludeFile)
+    check_include_file("sys/audioio.h" HAVE_SYS_AUDIOIO_H)
+    option(AUDIO4 "Use audio(4) as sound backend" ${HAVE_SYS_AUDIOIO_H})
+
+    find_package(PkgConfig QUIET)
+    set(SNDIO_DEFAULT OFF)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(SNDIO_PROBE QUIET sndio)
+        if(SNDIO_PROBE_FOUND)
+            set(SNDIO_DEFAULT ON)
+        endif()
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "OpenBSD")
+        set(SNDIO_DEFAULT ON)
+    endif()
+    option(SNDIO "Use sndio as sound backend" ${SNDIO_DEFAULT})
 else()
     set(AUDIO4 OFF)
-endif()
-
-if(CMAKE_SYSTEM_NAME STREQUAL "OpenBSD")
-    option(SNDIO "Use sndio as sound backend" ON)
-else()
     set(SNDIO OFF)
 endif()
 
@@ -208,7 +220,6 @@ endif()
 #
 #                      Option         Description                                Def.  Condition     Otherwise
 #                      ------         -----------                                ----  ------------  ---------
-cmake_dependent_option(AIC7890        "Adaptec AIC-7890"                         ON    "DEV_BRANCH"  OFF)
 cmake_dependent_option(AMD_K5         "AMD K5"                                   ON    "DEV_BRANCH"  OFF)
 cmake_dependent_option(G100           "Matrox Productiva G100"                   ON    "DEV_BRANCH"  OFF)
 cmake_dependent_option(ISAMEM_RAMPAGE "AST Rampage"                              ON    "DEV_BRANCH"  OFF)
@@ -221,7 +232,6 @@ cmake_dependent_option(SOFTMODEM      "AC'97 Softmodem"                         
 
 # Defaults to DEV_BRANCH like the options above, but can also be enabled on its own
 option(RAGE128_MAXX "ATI Rage Fury MAXX" ${DEV_BRANCH})
-option(POWERVR_PCX_DEV "PowerVR PCX: developer/test settings in the device" OFF)
 
 # Ditto but for Qt
 if(QT)
@@ -295,6 +305,10 @@ if(LIBASAN)
 endif()
 
 set(CMAKE_TOP_LEVEL_PROCESSED TRUE)
+
+if(ENABLE_PC98_LOG)
+    add_compile_definitions(ENABLE_PC98_LOG=1)
+endif()
 
 add_subdirectory(src)
 

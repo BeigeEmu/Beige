@@ -674,11 +674,14 @@ MainWindow::MainWindow(QWidget *parent)
     ui->actionHide_tool_bar->setChecked(hide_tool_bar);
     ui->actionShow_non_primary_monitors->setChecked(show_second_monitors);
     ui->actionUpdate_status_bar_icons->setChecked(update_icons);
-    ui->actionFast_forward_on_start->setChecked(fast_forward_on_start);
     ui->actionApply_fullscreen_stretch_mode_when_maximized->setChecked(video_fullscreen_scale_maximized);
 
 #ifdef Q_OS_MACOS
     ui->actionApply_fullscreen_stretch_mode_when_maximized->setVisible(false);
+#else
+    /* Hard power off is the same as exiting. Only macOS needs it, since Qt
+       moves Exit out of the Action menu into the application menu there. */
+    ui->actionPower_off->setVisible(false);
 #endif
 
     if ((QApplication::platformName().contains("eglfs") || QApplication::platformName() == "haiku")) {
@@ -1557,8 +1560,6 @@ MainWindow::on_actionSettings_triggered()
         case QDialog::Rejected:
             break;
     }
-    /* Also changed by soft saves, which reject the dialog */
-    ui->actionFast_forward_on_start->setChecked(fast_forward_on_start);
     plat_pause(currentPause);
 }
 
@@ -1588,6 +1589,14 @@ MainWindow::processKeyboardInput(bool down, uint32_t keycode)
 
     if (skip)
         return;
+
+    /* The PC-98 has its own serial keyboard and scan-code set. Pass the host
+     * scan through unchanged so Print Screen/Pause and keypad keys reach the
+     * PC-98 translator instead of the IBM keyboard-sequence emulation below. */
+    if (machine_has_bus(machine, MACHINE_PC98) > 0) {
+        keyboard_input(down, keycode);
+        return;
+    }
 
     /* Apply special cases. */
     switch (keycode) {
@@ -2045,19 +2054,21 @@ MainWindow::hasKanaLock()
     return machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD) && (keyboard_type == KEYBOARD_TYPE_AX);
 }
 
-/* Labels the power off action, which only asks for confirmation without ACPI. */
+/* Labels the soft power off action after the machine's power button: an ACPI
+   power button event, or the PC Convertible's suspend. Machines without one
+   can only be powered off hard. */
 void
 MainWindow::updatePowerOffAction()
 {
-    const bool has_power_button = device_has_power_button();
-    if (acpi_enabled || has_power_button) {
-        ui->actionACPI_Shutdown->setText(tr("Power &off (soft)"));
-        ui->actionACPI_Shutdown->setToolTip(tr("Power off (soft)"));
+    const int type = machine_power_button_type();
+    if (type == POWER_BUTTON_CONVERTIBLE_SUSPEND) {
+        ui->actionACPI_Shutdown->setText(tr("Suspen&d"));
+        ui->actionACPI_Shutdown->setToolTip(tr("Suspend"));
     } else {
-        ui->actionACPI_Shutdown->setText((confirm_exit && confirm_exit_cmdl) ? tr("Power &off…") : tr("Power &off"));
-        ui->actionACPI_Shutdown->setToolTip(tr("Power off"));
+        ui->actionACPI_Shutdown->setText(tr("&ACPI shutdown"));
+        ui->actionACPI_Shutdown->setToolTip(tr("ACPI shutdown"));
     }
-    ui->actionACPI_Shutdown->setEnabled(true);
+    ui->actionACPI_Shutdown->setEnabled(type >= 0);
 }
 
 void
@@ -2520,14 +2531,6 @@ MainWindow::on_actionFast_forward_triggered()
 }
 
 void
-MainWindow::on_actionFast_forward_on_start_triggered()
-{
-    fast_forward_on_start ^= 1;
-    ui->actionFast_forward_on_start->setChecked(fast_forward_on_start);
-    config_save();
-}
-
-void
 MainWindow::on_actionRemember_size_and_position_triggered()
 {
     window_remember ^= 1;
@@ -2884,16 +2887,18 @@ MainWindow::on_actionPreferences_triggered()
 void
 MainWindow::applyGlobalPreferences()
 {
-#ifdef Q_OS_WINDOWS
-    extern void selectDarkMode();
-    selectDarkMode();
+    const auto size = centralWidget()->size();
+#ifdef HAS_COLOR_SCHEME_HINT
+    util::applyColorScheme();
 #endif
-
-    auto size = centralWidget()->size();
+    /* After the color scheme, which the default style may depend on */
+    util::applyStyle();
 
     Preferences::loadTranslators(QCoreApplication::instance());
     Preferences::reloadStrings();
     ui->retranslateUi(this);
+    /* Beige: retranslateUi() puts the .ui's label back on the soft power off. */
+    updatePowerOffAction();
     QString vmname(vm_name);
     if (vmname.at(vmname.size() - 1) == '"' || vmname.at(vmname.size() - 1) == '\'')
         vmname.truncate(vmname.size() - 1);
@@ -2911,9 +2916,20 @@ MainWindow::applyGlobalPreferences()
 
     /* Keep the size of the screen while the menus and the status bar change. */
     QTimer::singleShot(200, this, [this, size] () {
+        if (video_fullscreen || isMaximized())
+            return;
         centralWidget()->setFixedSize(size);
         QApplication::processEvents();
+        /* Beige: releaseCentralWidget() keeps a fixed-size mode's window
+           fitted to the bars (a style can change their heights); a resizable
+           window is resized to keep the display size (upstream PR 9079). */
         releaseCentralWidget(size);
+        if (vid_resize == 1) {
+            const int barsHeight = menuBar()->height()
+                + (statusBar()->height() * !hide_status_bar)
+                + (ui->toolBar->height() * !hide_tool_bar);
+            resize(size.width(), size.height() + barsHeight);
+        }
     });
 
     updateShortcuts();
@@ -2962,9 +2978,11 @@ MainWindow::changeEvent(QEvent *event)
         auto size = this->centralWidget()->size();
         QApplication::setFont(Preferences::getUIFont());
         processEventsOnlyWhenPausedOrModal();
-        main_window->centralWidget()->setFixedSize(size);
-        processEventsOnlyWhenPausedOrModal();
-        main_window->releaseCentralWidget(size);
+        if (!isFullScreen() && !isMaximized()) {
+            main_window->centralWidget()->setFixedSize(size);
+            processEventsOnlyWhenPausedOrModal();
+            main_window->releaseCentralWidget(size);
+        }
     }
 #endif
     QWidget::changeEvent(event);
@@ -3138,21 +3156,22 @@ MainWindow::on_actionPen_triggered()
 void
 MainWindow::on_actionACPI_Shutdown_triggered()
 {
-    if (acpi_enabled) {
-        acpi_pwrbut_press();
+    if (machine_power_button_type() < 0)
         return;
-    }
 
-    if (device_has_power_button()) {
-        const int was_paused = dopause;
-        plat_pause(1); /* Wait for CPU acknowledgement before changing device state. */
-        device_power_button();
-        plat_pause(was_paused);
-        return;
-    }
+    /* Beige: no runctl. Pressed with the CPU paused; a press that wakes a
+       machine paused while it sleeps (pause_on_sleep) unpauses it, and it
+       stays running. */
+    const int was_paused = dopause;
+    plat_pause(1); /* Wait for CPU acknowledgement before changing device state. */
+    machine_power_button_press();
+    plat_pause(was_paused && dopause);
+}
 
-    /* Without a soft-power method the only way to power the machine off is to
-     * stop the emulator: a hard power off is equivalent to exiting Beige. */
+/* A hard power off is equivalent to exiting Beige. */
+void
+MainWindow::on_actionPower_off_triggered()
+{
     if (confirm_exit && confirm_exit_cmdl) {
         QMessageBox questionbox(QMessageBox::Icon::Warning, EMU_DISPLAY_NAME, tr("Powering off the emulated machine may cause data loss. Are you sure you want to continue?"), QMessageBox::Yes | QMessageBox::No, this);
         questionbox.setDefaultButton(QMessageBox::No);

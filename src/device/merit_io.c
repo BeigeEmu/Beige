@@ -177,6 +177,7 @@ typedef struct merit_io_t {
     mem_mapping_t nv_map;
     uint8_t      *nv;
     int           nv_dirty;
+    void *src_snd; /* the CS4231A's sound source */
 } merit_io_t;
 
 /* ---- cabinet controls ------------------------------------------------- */
@@ -1353,7 +1354,8 @@ merit_io_init(const device_t *info)
         ad1848_setirq(&dev->codec, 5);
         ad1848_setdma(&dev->codec, 1);
         io_sethandler(0x0224, 0x0004, ad1848_read, NULL, NULL, ad1848_write, NULL, NULL, &dev->codec);
-        sound_add_handler(mio_get_buffer, dev);
+        dev->src_snd     = sound_source_add_stream(I_NORMAL, mio_get_buffer, dev);
+        dev->codec.clock = sound_source_get_pos_ptr(dev->src_snd);
         ad1848_speed_changed(&dev->codec);
     }
 
@@ -1372,6 +1374,7 @@ merit_io_close(void *priv)
     win_save(dev);
     nv_save(dev);
     mio_inst = NULL;
+    sound_source_remove(dev->src_snd);
     free(dev->nv);
     free(dev->u12);
     free(dev->flash);

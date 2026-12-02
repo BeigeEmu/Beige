@@ -513,6 +513,10 @@ extern const device_t compaq_cga_device;
 extern const device_t compaq_cga_2_device;
 extern const device_t compaq_plasma_device;
 
+/* Compaq QVision */
+extern const device_t compaq_qvision_1024e_device;
+extern const device_t compaq_qvision_1024i_device;
+
 /* Olivetti OGC */
 extern const device_t ogc_device;
 extern const device_t ogc_m24_device;
@@ -546,6 +550,7 @@ extern const device_t genius_device;
 extern const device_t hercules_device;
 extern const device_t herculesplus_device;
 extern const device_t incolor_device;
+extern const device_t gb1024_device;
 
 /* Headland GC-2xx/HT-2xx */
 extern const device_t g2_gc205_device;
@@ -565,6 +570,9 @@ extern const device_t millennium_device;
 extern const device_t mga_ultima_vlb_device;      /* Beige */
 extern const device_t mga_ultima_pci_device;      /* Beige */
 extern const device_t mga_ultima_plus_pci_device; /* Beige */
+extern const device_t mga_impression_plus_isa_device;
+extern const device_t mga_impression_plus_vlb_device;
+extern const device_t mga_impression_plus_pci_device;
 extern const device_t mystique_device;
 extern const device_t mystique_220_device;
 extern const device_t millennium_ii_device;

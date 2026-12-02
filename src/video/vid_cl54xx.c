@@ -2572,7 +2572,7 @@ gd54xx_hwcursor_draw(svga_t *svga, int displine)
     int             pitch   = (svga->hwcursor.cur_xsize == 64) ? 16 : 4;
     uint32_t        bgcol   = gd54xx->extpallook[0x00];
     uint32_t        fgcol   = gd54xx->extpallook[0x0f];
-    uint8_t         linedbl = svga->dispend * 9 / 10 >= svga->hdisp;
+    uint8_t         linedbl = (svga->dispend * 9 / 10 >= svga->hdisp) && !disable_doubling;
 
     offset <<= linedbl;
 
@@ -6458,7 +6458,7 @@ static const device_config_t gd5480_config[] = {
 const device_t gd5401_isa_device = {
     .name          = "Cirrus Logic GD5401 (ISA)",
     .internal_name = "cl_gd5401_isa",
-    .flags         = DEVICE_ISA,
+    .flags         = DEVICE_ISA | DEVICE_ISA16,
     .local         = CIRRUS_ID_CLGD5401,
     .init          = gd54xx_init,
     .close         = gd54xx_close,
@@ -6488,7 +6488,7 @@ const device_t gd5401_onboard_device = {
 const device_t gd5402_isa_device = {
     .name          = "Cirrus Logic GD5402 (ISA)",
     .internal_name = "cl_gd5402_isa",
-    .flags         = DEVICE_ISA,
+    .flags         = DEVICE_ISA | DEVICE_ISA16,
     .local         = CIRRUS_ID_CLGD5402,
     .init          = gd54xx_init,
     .close         = gd54xx_close,

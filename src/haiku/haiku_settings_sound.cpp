@@ -73,7 +73,6 @@ public:
         : SettingsPage("Sound")
         , machine_id(0)
         , fm(new Choice("fm", "FM synth driver:", MSG_SETTINGS_IGNORE))
-        , float32(new BCheckBox("float32", "Use FLOAT32 sound", nullptr))
         , output(new Choice("output", "Audio output device:", MSG_SS_OUTPUT))
         , sample_rate(new Choice("sample_rate", "Sample rate:", MSG_SETTINGS_IGNORE))
         , input_enable(new BCheckBox("input_enable", "Enable audio input (mic/line-in)",
@@ -108,13 +107,12 @@ public:
         }
         const int r = SOUND_CARD_MAX;
         grid.AddMenuField(fm->field, 0, r, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
-            .Add(float32, 0, r + 1, 2)
-            .AddMenuField(output->field, 0, r + 2, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
-            .AddMenuField(sample_rate->field, 0, r + 3, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
-            .Add(input_enable, 0, r + 4, 2)
-            .AddMenuField(input->field, 0, r + 5, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
-            .AddMenuField(input_rate->field, 0, r + 6, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
-            .AddGlue(0, r + 7, 3);
+            .AddMenuField(output->field, 0, r + 1, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
+            .AddMenuField(sample_rate->field, 0, r + 2, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
+            .Add(input_enable, 0, r + 3, 2)
+            .AddMenuField(input->field, 0, r + 4, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
+            .AddMenuField(input_rate->field, 0, r + 5, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
+            .AddGlue(0, r + 6, 3);
         general->GridLayout()->SetColumnWeight(1, 1.0f);
 
         /* MIDI tab. */
@@ -138,8 +136,6 @@ public:
             .SetInsets(B_USE_DEFAULT_SPACING)
             .Add(tabs);
 
-        float32->SetValue((sound_is_float > 0) ? B_CONTROL_ON : B_CONTROL_OFF);
-
         /* The FM driver does not change with the machine. */
         fm->Add("Nuked (more accurate)", FM_DRV_NUKED);
         fm->Add("YMFM (faster)", FM_DRV_YMFM);
@@ -149,7 +145,7 @@ public:
            they are asked for once, here. Item values index the name lists;
            "" is the system default. */
         out_devices.push_back("");
-        add_device_list(out_devices, sound_get_output_devices());
+        add_device_list(out_devices, sound_backend_get_output_devices_of(sound_backend_current));
         int selected = 0;
         for (size_t i = 0; i < out_devices.size(); i++) {
             output->Add((i == 0) ? "System Default" : out_devices[i].c_str(), (int32) i);
@@ -161,7 +157,7 @@ public:
         FillSampleRates();
 
         in_devices.push_back("");
-        add_device_list(in_devices, sound_get_input_devices());
+        add_device_list(in_devices, sound_backend_get_input_devices_of(sound_backend_current));
         selected = -1;
         for (size_t i = 0; i < in_devices.size(); i++) {
             input->Add((i == 0) ? "System Default" : in_devices[i].c_str(), (int32) i);
@@ -325,7 +321,6 @@ public:
 
         changed |= (fm_driver != fm->Value(fm_driver));
         changed |= (mpu401_standalone_enable != Checked(mpu401)) || mpu401_cfg_changed;
-        changed |= (sound_is_float != Checked(float32));
         changed |= (sound_sample_rate != sample_rate->Value(sound_sample_rate));
 
         changed |= (OutputDevice() != sound_output_device);
@@ -359,7 +354,6 @@ public:
 
         fm_driver                = fm->Value(fm_driver);
         mpu401_standalone_enable = Checked(mpu401);
-        sound_is_float           = Checked(float32);
         sound_sample_rate        = sample_rate->Value(sound_sample_rate);
     }
 
@@ -385,7 +379,7 @@ private:
     void FillSampleRates()
     {
         int       rates[16] = { 0 };
-        const int count     = sound_get_device_supported_rates(OutputDevice().c_str(), rates, 16);
+        const int count     = sound_backend_get_supported_rates_of(sound_backend_current, OutputDevice().c_str(), rates, 16);
 
         int target = sample_rate->Value(0);
         if (target == 0)
@@ -476,7 +470,6 @@ private:
     BButton  *card_button[SOUND_CARD_MAX];
     bool      card_cfg_changed[SOUND_CARD_MAX];
     Choice   *fm;
-    BCheckBox *float32;
     Choice   *output;
     Choice   *sample_rate;
     BCheckBox *input_enable;

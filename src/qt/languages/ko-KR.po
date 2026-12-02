@@ -1246,6 +1246,48 @@ msgstr "CD-ROM 이미지"
 msgid "%1 Device Configuration"
 msgstr "%1 장치 설정"
 
+msgid "Advanced"
+msgstr ""
+
+msgid "Compatibility"
+msgstr ""
+
+msgid "Floppy port switching (SW3-1)"
+msgstr ""
+
+msgid "Automatic port exchange"
+msgstr ""
+
+msgid "Fixed port range"
+msgstr ""
+
+msgid "Floppy density preference (SW3-2)"
+msgstr ""
+
+msgid "From configured drives"
+msgstr ""
+
+msgid "1 MB (2HD)"
+msgstr ""
+
+msgid "640 KB (2DD)"
+msgstr ""
+
+msgid "Raise IRQ 2 on every vertical retrace"
+msgstr ""
+
+msgid "Skip BIOS timer checks (CPU upgrades)"
+msgstr ""
+
+msgid "Graphics GDC clock (SW2-8)"
+msgstr ""
+
+msgid "2.5 MHz"
+msgstr ""
+
+msgid "5 MHz"
+msgstr ""
+
 msgid "Monitor in sleep mode"
 msgstr "모니터 절전 모드"
 
@@ -1617,17 +1659,20 @@ msgstr "오디오:"
 msgid "ACPI shutdown"
 msgstr "ACPI 종료"
 
-msgid "ACP&I shutdown"
-msgstr "ACPI 종료(&I)"
+msgid "&ACPI shutdown"
+msgstr "ACPI 종료(&A)"
 
 msgid "Power off"
 msgstr "전원 끄기"
 
-msgid "Power &off…"
-msgstr "전원 끄기(&o)…"
-
 msgid "Power &off"
 msgstr "전원 끄기(&o)"
+
+msgid "Suspen&d"
+msgstr ""
+
+msgid "Suspend"
+msgstr ""
 
 msgid "Powering off the emulated machine may cause data loss. Are you sure you want to continue?"
 msgstr "에뮬레이션된 컴퓨터의 전원을 끄면 데이터가 손실될 수 있습니다. "
@@ -3060,6 +3105,10 @@ msgstr "%1 꺼내기(&J)"
 msgid "&Unmute"
 msgstr "음소거 해제(&U)"
 
+#, fuzzy
+msgid "Exact 80-bit FPU arithmetic (SoftFloat)"
+msgstr "소프트플로트 FPU"
+
 msgid "Softfloat FPU"
 msgstr "소프트플로트 FPU"
 
@@ -3476,6 +3525,18 @@ msgstr "밝게"
 msgid "Dark"
 msgstr "어둡게"
 
+msgid "Style:"
+msgstr ""
+
+msgid "Windows 11"
+msgstr ""
+
+msgid "Windows Native"
+msgstr ""
+
+msgid "Windows Classic"
+msgstr ""
+
 msgid "Force interpretation"
 msgstr "강제로 해석"
 
@@ -3490,18 +3551,6 @@ msgstr "재컴파일 허용(&A)"
 
 msgid "&Fast forward"
 msgstr "빠른 전진(&F)"
-
-msgid "Fast forward at startup"
-msgstr ""
-
-msgid "Start new machines in fast forward"
-msgstr ""
-
-msgid "Only affects machines created from now on. Each machine can be changed in its settings, under Machine > Performance."
-msgstr ""
-
-msgid "Fast forward at &startup"
-msgstr ""
 
 msgid "Fast forward"
 msgstr "빠른 전진"
@@ -3937,4 +3986,34 @@ msgid "HD/BD speed:"
 msgstr ""
 
 msgid "Software-initiated poweroff device (IBM 5140)"
+msgstr ""
+
+msgid "Accurate"
+msgstr ""
+
+msgid "Accuracy"
+msgstr ""
+
+msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
+msgstr ""
+
+msgid "Track FPU instruction and data pointers"
+msgstr ""
+
+msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
+msgstr ""
+
+msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
+msgstr ""
+
+msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
+msgstr ""
+
+msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
+msgstr ""
+
+msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
+msgstr ""
+
+msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
 msgstr ""

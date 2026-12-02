@@ -47,17 +47,23 @@ typedef struct sn76489_s {
     uint8_t   firstdat;
     sn_type_t type;
     uint8_t   extra_divide;
+    uint8_t   speaker_in; /* AUDIO IN carries the PC speaker. */
 
     int16_t  buffer[SOUNDBUFLEN];
     uint16_t pos;
 
     double psgconst;
+
+    void      *source;
+    const int *clock;
 } sn76489_t;
 
 /* Beige: public so a hot-unpluggable owner can unregister it. */
 extern void sn76489_get_buffer(int32_t *buffer, uint16_t len, void *priv);
 extern void sn76489_init(sn76489_t *sn76489, uint16_t base, uint16_t size, int type, int freq);
+extern void sn76489_close(sn76489_t *sn76489);
 extern void sn76489_write(uint16_t port, uint8_t data, void *priv);
 extern void sn76489_set_extra_divide(sn76489_t *sn76489, uint8_t enable);
+extern void sn76489_connect_speaker(sn76489_t *sn76489);
 
 #endif /*SOUND_SN76489_H*/

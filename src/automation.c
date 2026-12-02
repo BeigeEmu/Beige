@@ -1021,7 +1021,7 @@ aud_close_seg(aud_t *a)
 }
 
 void
-automation_audio(int src, const void *buf, int size, int is_float)
+automation_audio(int src, const void *buf, int size)
 {
     aud_t *a;
     int    n = size / 2;
@@ -1041,14 +1041,7 @@ automation_audio(int src, const void *buf, int size, int is_float)
         aud_scratch     = realloc(aud_scratch, size * sizeof(int16_t));
         aud_scratch_len = size;
     }
-    if (is_float) {
-        const float *f = (const float *) buf;
-        for (int i = 0; i < size; i++) {
-            float v = f[i] * 32768.0f;
-            aud_scratch[i] = (v >= 32767.0f) ? 32767 : ((v <= -32768.0f) ? -32768 : (int16_t) v);
-        }
-    } else
-        memcpy(aud_scratch, buf, size * sizeof(int16_t));
+    memcpy(aud_scratch, buf, size * sizeof(int16_t));
 
     if (!a->ring || (a->rate != rate)) {
         if (a->open) {
@@ -2819,10 +2812,9 @@ handle_request(char *line)
     } else if (!strcmp(argv[0], "quit") && (argc == 2) && !strcmp(argv[1], "soft")) {
         respond_ok_time();
         complete();
-        if (acpi_enabled)
-            acpi_pwrbut_pressed = 1;
-        else if (device_has_power_button())
-            device_power_button();
+        /* Commands run on the CPU thread, at a safe point (automation_poll()). */
+        if (machine_power_button_type() >= 0)
+            machine_power_button_press();
         else
             plat_power_off();
         return;

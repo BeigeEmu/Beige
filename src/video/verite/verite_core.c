@@ -752,6 +752,15 @@ decode(uint32_t fmt, uint32_t raw, bool bgr, bool no_pad, int32_t c[4])
 {
     switch (fmt) {
         case 1:
+            /* BGR moves red to the low bits; red keeps three bits and blue
+               two (BBGGGRRR; RELDIAG5 PET104A/109C/112 per 86Box PR 9296). */
+            if (bgr) {
+                c[0] = widen(raw, 3, no_pad);
+                c[1] = widen(raw >> 3, 3, no_pad);
+                c[2] = widen(raw >> 6, 2, no_pad);
+                c[3] = 255;
+                return;
+            }
             c[0] = widen(raw >> 5, 3, no_pad);
             c[1] = widen(raw >> 2, 3, no_pad);
             c[2] = widen(raw, 2, no_pad);
@@ -815,6 +824,8 @@ encode(uint32_t fmt, const int32_t in[4], uint32_t dither, bool bgr)
 {
     int32_t r = in[0], g = in[1], b = in[2], a = in[3];
 
+    if (bgr && (fmt == 1)) /* BBGGGRRR */
+        return (quant(b, 2, dither) << 6) | (quant(g, 3, dither) << 3) | quant(r, 3, dither);
     if (bgr) {
         int32_t t = r;
         r         = b;
@@ -1228,13 +1239,15 @@ div_floor_255(int32_t v)
 
 /* YCrCb (red = Cr, green = Y, blue = Cb) to RGB. */
 static void
-pe_yuv_to_rgb(const pixel_engine_t *pe, int32_t c[4])
+pe_yuv_to_rgb(const pixel_engine_t *pe, int32_t c[4], bool v1000)
 {
     int32_t cr = c[0] - 128, y = c[1], cb = c[2] - 128;
     int32_t black = (int32_t) ((pe->fog_color >> 8) & 0xFF);
     int32_t sy    = (int32_t) (pe->yuv_contrast & 0xFF) + 256;
 
-    sy   = sy * (y - black) + 128;
+    /* The rounding bias is 128 on the V2x00 and 127 on the
+       V1000 (RELDIAG5 BIK422 and PET123, 86Box PR 9296). */
+    sy   = sy * (y - black) + (v1000 ? 127 : 128);
     c[0] = clamp_i32(div_floor_255(sy + 407 * cr), 0, 255);
     c[1] = clamp_i32(div_floor_255(sy - 207 * cr - 100 * cb), 0, 255);
     c[2] = clamp_i32(div_floor_255(sy + 515 * cb), 0, 255);
@@ -1803,24 +1816,61 @@ dst_pair(verite_core *c, uint8_t field, uint32_t even, uint32_t odd)
     dst(c, field | 1, odd);
 }
 
+/* The seed ROM's word for the 12-bit fraction m (index 1000h + m): the
+   estimate and correction tables of US 6,240,338 B1, built the way 86Box PR
+   9296 found to match all 4,096 words of a V2200 rev 06 capture (RUN0017,
+   doc/hardware/rendition/SEED_ROM_PATENT.md upstream): with
+   r[m] = floor(2^26 / (4096 + m + 1)), the estimate for the top 8 bits is the
+   least r over its 16 fractions, the correction for the top and bottom 4 bits
+   the least r - estimate over the middle 4, and Seed = (estimate + correction)
+   << 17. Upstream also found the V1000's TRALU results to match it. */
+static uint32_t
+seed_rom(uint32_t m)
+{
+    static uint16_t est[256];
+    static uint8_t  corr[256];
+    static int      built = 0;
+
+    if (!built) {
+        for (int a = 0; a < 256; a++) {
+            uint32_t lo = 0xFFFFFFFF;
+
+            for (int k = 0; k < 16; k++)
+                lo = MIN(lo, (1u << 26) / (4096u + (uint32_t) (a * 16 + k) + 1u));
+            est[a] = (uint16_t) lo;
+        }
+        for (int i = 0; i < 256; i++) {
+            uint32_t lo = 0xFFFFFFFF;
+
+            for (int mid = 0; mid < 16; mid++) {
+                uint32_t f = ((uint32_t) (i >> 4) << 8) | ((uint32_t) mid << 4) | (uint32_t) (i & 15);
+
+                lo = MIN(lo, (1u << 26) / (4096u + f + 1u) - est[(i & 0xF0) | mid]);
+            }
+            corr[i] = (uint8_t) lo;
+        }
+        built = 1;
+    }
+    m &= 0xFFF;
+    return ((uint32_t) est[m >> 4] + corr[((m >> 4) & 0xF0) | (m & 15)]) << 17;
+}
+
 /* The seed ROM on x: Scale is the place of its top bit, plus 1;
-   Seed the reciprocal of x normalised to bit 31. */
+   Seed the ROM word at the 13-bit index of x normalised to bit 31 (a
+   reciprocal good to about 15 bits, not the exact one). Zero reads index
+   1000h with Scale 0 on the V2x00 (RUN0017); the V1000 keeps the earlier
+   all-ones seed and index 0 there (Seg reads index 0 on it, per upstream). */
 static void
 seed_op(verite_core *c, uint32_t x)
 {
-    uint32_t m;
-    uint64_t q;
-
     c->scale = 32 - clz32(x);
     if (!x) {
-        c->seed       = 0xFFFFFFFF;
-        c->seed_index = 0;
+        c->seed       = c->v2x00 ? seed_rom(0) : 0xFFFFFFFF;
+        c->seed_index = c->v2x00 ? 0x1000 : 0;
         return;
     }
-    m             = x << clz32(x);
-    c->seed_index = m >> 19;
-    q             = (1ull << 62) / (uint64_t) m;
-    c->seed       = (q > 0xFFFFFFFFull) ? 0xFFFFFFFF : (uint32_t) q;
+    c->seed_index = (x << clz32(x)) >> 19;
+    c->seed       = seed_rom(c->seed_index);
 }
 
 /* ---- Memory ---- */
@@ -2422,8 +2472,16 @@ pixel_full(verite_core *c, int32_t x, int32_t y, bool perspective, vram_t *m)
     if (pe->dst_mode & DST_FOG) {
         int32_t f = sat(pe->f), fog[4];
         argb(pe->fog_color, fog);
-        for (int k = 0; k < 3; k++)
-            col[k] = (f * (col[k] - fog[k])) / 255 + fog[k];
+        /* The V2x00 rounds f x Src + (255 - f) x Fog over 255 to the nearest;
+           the V1000 blends in eighths of a byte,
+           (f x Src + (256 - f) x Fog + 128) >> 8 (RELDIAG5 PET106 and PETEST9,
+           86Box PR 9296). */
+        for (int k = 0; k < 3; k++) {
+            if (c->v2x00)
+                col[k] = (clamp_i32(col[k], 0, 255) * f + fog[k] * (255 - f) + 127) / 255;
+            else
+                col[k] = (clamp_i32(col[k], 0, 255) * f + fog[k] * (256 - f) + 128) >> 8;
+        }
     }
     z_mode = (pe->dst_mode >> 12) & 7;
     z_at   = pe->z_base + line_bytes(pe->stride >> 16) * (uint32_t) y + (uint32_t) x * 2;
@@ -2475,7 +2533,7 @@ pixel_full(verite_core *c, int32_t x, int32_t y, bool perspective, vram_t *m)
             decode(fmt, old, bgr, (pe->dst_mode & DST_NO_PAD) != 0, dc);
         pe_blend(pe, col, dc);
     } else if (pe->dst_mode & DST_YUV2RGB)
-        pe_yuv_to_rgb(pe, col);
+        pe_yuv_to_rgb(pe, col, !c->v2x00);
     if (pe->dst_mode & DST_DITHER) {
         uint32_t ox = pe->dither_offset & 3, oy = (pe->dither_offset >> 4) & 3;
         dither      = dither_matrix[((uint32_t) y + oy) & 3][((uint32_t) x + ox) & 3];
@@ -2585,9 +2643,16 @@ draw_param(verite_core *c, uint8_t op, uint8_t d, uint8_t s2, uint8_t s1, vram_t
                 values[k] += deltas[k];
         }
     }
-    if (op & 1)
+    if (op & 1) {
         pe->cnt = 0;
-    else {
+        /* The V1000 leaves D = S2 + Cnt x S1 after an rdraw, from the operands
+           as they were before it (RELDIAG5 PETEST13 and others, 86Box PR
+           9296); the V2x00 leaves D alone. */
+        if (!c->v2x00) {
+            for (int k = 0; k < count; k++)
+                set_draw_reg(c, d, (uint8_t) k, values[k] + deltas[k]);
+        }
+    } else {
         pe->cnt = (uint32_t) (uint16_t) (cnt - 1);
         for (int k = 0; k < count; k++)
             set_draw_reg(c, d, (uint8_t) k, values[k] + deltas[k]);
@@ -2842,12 +2907,25 @@ pixel_mask(uint32_t bytes)
 
 /* A pixel written by the Fill Engine through the write mask (SGRAM's per bit
    mask: the board reports SGRAM). */
+/* The bytes of a fill's colour or mask word for the pixel at `at`: the word
+   lines up with local memory's byte lanes, so a pixel takes the bytes of its
+   lane, the lowest address the high bytes (a uniform colour is
+   replicated across them). The Win9x Direct3D driver clears
+   RGB565 in byte mode with two packed pixels, 84108410h (86Box PR 9296). */
+static inline uint32_t
+fill_lane(uint32_t word, uint32_t at, uint32_t bytes)
+{
+    return (bytes >= 4) ? word : (word >> (8 * (4 - bytes - (at & 3))));
+}
+
 static void
 fill_pixel(verite_core *c, vram_t *m, uint32_t at, uint32_t bytes, uint32_t value, uint32_t wmask)
 {
     uint32_t mask = pixel_mask(bytes);
 
-    wmask &= mask;
+    /* The write mask's bytes go by local memory lane, the pixel at a word's
+       lowest address taking the high bytes (86Box PR 9296). */
+    wmask = fill_lane(wmask, at, bytes) & mask;
     if (wmask != mask)
         value = (mem_read(m, at, bytes) & ~wmask) | (value & wmask);
     mem_write(m, at, bytes, value & mask);
@@ -2939,7 +3017,7 @@ fill_op(verite_core *c, uint8_t op, uint8_t d, uint8_t s2, uint8_t s1, vram_t *m
     switch (op) {
         case 0xE8:
             for (uint32_t i = 0; i < len; i++)
-                fill_pixel(c, m, addr + i * bytes, bytes, a[2], a[1]);
+                fill_pixel(c, m, addr + i * bytes, bytes, fill_lane(a[2], addr + i * bytes, bytes), a[1]);
             break;
         case 0xE9:
             for (uint32_t i = 0; i < len; i++) {

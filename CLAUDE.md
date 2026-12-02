@@ -123,6 +123,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (it cached `libz.dll.a` and Beige.exe imported zlib1.dll). 8985 keeps Beige's PIIX4/M1543C IRQ resume
   sampling; 8871 only adds DAC2's end-of-loop increment; the Vortex 2/AWE64D close without
   `sound_in_remove_handler()` (Beige has none).
+  2026-12-02: from upstream after 86Box@6d3d9392e up to 13975e7ba, the owner picked 121 PRs, 10 direct
+  commits and the direct merge 436c289e3 (`Reports\Upstream sync 2026-12-02.md` and the per-group reports).
+  Beige keeps its own Savage4 and Verite (upstream's 9206/9296 devices not taken, their fixes ported); upstream's
+  Impression Plus is a second device beside Beige's Athena boards (`vid_mga_impression.c`). 9092's sound backend
+  is ported onto Beige's sound core: `sound_add_handler()` and its siblings are gone, a card adds a source with
+  `sound_source_add_stream()`. PC-98 (9161 and its follow-ups) is in, without its ROMs. `MACHINE_APM` stays
+  removed (dropped from upstream's new entries); `USE_AIC7890` is gone (the 7890 always built). The PC-98 SASI
+  bus is `HDD_BUS_SASI` 16, its activity through `indicator_set()`. The CPU group (9102 content-checked blocks,
+  9126, 9293 K5) waits on its own branch, `upstream-sync-1202-cpu`, for the owner: Quake 5-8% slower with it.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
@@ -868,7 +877,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   where the chip has it turned off). SLP_EN with an S1/S3 type no longer pauses: the machine sleeps
   (`acpi_sleeping`; `pc_run()` calls `acpi_sleep_run()`, timers without the CPU) and the automation
   socket and debug_cmd keep working; the power button, an RTC alarm with RTC_EN or an enabled GPE wakes
-  it, setting WAK_STS, with the CPU/PCI resets of its `suspend_types[]` entry done on the way out. GPE
+  it, setting WAK_STS, with the CPU/PCI resets of its `suspend_types[]` entry done on the way out.
+  2026-12-02 (upstream PR 9056, without runctl): with `pause_on_sleep` (`[General]`, default 1) the Qt
+  UI pauses the emulator once the machine sleeps (`acpi_sleep_pause_requested()`/`_ack()`, the pause
+  made on the UI thread), unless an RTC alarm is armed (RTC_EN + the alarm interrupt: then it sleeps
+  with the timers as above); resuming (UI, automation `wake`, debug_cmd `acpi resume`) is the wake
+  event, and the power button or an enabled GPE event (`acpi gpe`) unpauses and wakes it. Guests arm
+  GPEs routinely (Linux: the PIIX4's USB and GPI enables), so they do not keep it running. A `step`
+  while paused waits for ever, as before. Verified with Tiny Core (`echo standby`) on the SE440BX-2. GPE
   sources (`acpi_gpe_event()`: ring, USB resume, lid, thermal, GPI/PME) on the PIIX4, VIA and M7101 (and
   the SiS 5595's ring); a COM port's RI and a remote wakeup on the board's own USB ports drive them. The
   AX6BC's and P3V4X's DSDTs have a PNP0C0C power button device but use the fixed button (FADT
