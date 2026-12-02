@@ -165,6 +165,10 @@ typedef struct ioapic_legacy_irq_routing_t {
     /* The input PIRQ A-H are wired to, where the board wires them to the
        I/O APIC; 0 where it does not (INTIN0 is the 8259's INTR). */
     uint8_t pirq_to_intin[IOAPIC_PIRQS];
+    /* Whether a steered PIRQ also reaches the input of the IRQ it is
+       steered to, as on an I/O APIC inside the south bridge, where the ISA
+       inputs are the IRQ lines past the steering. */
+    uint8_t pirq_steered_isa;
 } ioapic_legacy_irq_routing_t;
 
 #define IOAPIC_TOPOLOGY_UP_APIC_DEFAULT   0x00000200

@@ -94,6 +94,7 @@ typedef struct ioapic_t {
     uint8_t       legacy_irq_default_to_pin[IOAPIC_LEGACY_IRQ_COUNT];
     uint8_t       legacy_irq_to_pin[IOAPIC_LEGACY_IRQ_COUNT];
     uint8_t       pirq_to_intin[IOAPIC_PIRQS]; /* the board's PIRQ wiring (A-H), 0xff for none */
+    uint8_t       pirq_steered_isa; /* steered PIRQs also reach the inputs of their IRQs */
     uint8_t       ioapic_masked_irq_log_count[24];
     uint8_t       ioapic_irq_log_count[24];
     uint8_t       ioapic_deliver_log_count[24];
