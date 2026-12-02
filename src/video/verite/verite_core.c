@@ -752,6 +752,15 @@ decode(uint32_t fmt, uint32_t raw, bool bgr, bool no_pad, int32_t c[4])
 {
     switch (fmt) {
         case 1:
+            /* BGR moves red to the low bits; red keeps three bits and blue
+               two (BBGGGRRR; RELDIAG5 PET104A/109C/112 per 86Box PR 9296). */
+            if (bgr) {
+                c[0] = widen(raw, 3, no_pad);
+                c[1] = widen(raw >> 3, 3, no_pad);
+                c[2] = widen(raw >> 6, 2, no_pad);
+                c[3] = 255;
+                return;
+            }
             c[0] = widen(raw >> 5, 3, no_pad);
             c[1] = widen(raw >> 2, 3, no_pad);
             c[2] = widen(raw, 2, no_pad);
@@ -815,6 +824,8 @@ encode(uint32_t fmt, const int32_t in[4], uint32_t dither, bool bgr)
 {
     int32_t r = in[0], g = in[1], b = in[2], a = in[3];
 
+    if (bgr && (fmt == 1)) /* BBGGGRRR */
+        return (quant(b, 2, dither) << 6) | (quant(g, 3, dither) << 3) | quant(r, 3, dither);
     if (bgr) {
         int32_t t = r;
         r         = b;
