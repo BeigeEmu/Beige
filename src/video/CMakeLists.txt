@@ -179,6 +179,7 @@ add_library(vid OBJECT
 
     # Headland
     vid_ht216.c
+    vid_ncr77c22.c
     vid_oak_oti.c
 
     # Paradise
