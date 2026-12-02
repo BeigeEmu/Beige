@@ -942,16 +942,17 @@ main(int argc, char *argv[])
         pc_reset_hard_init();
         main_window->updateMouseStrings();
 
-        /* Set the PAUSE mode depending on the renderer. */
+        /* Set the PAUSE mode depending on the renderer, or --paused. */
 #ifdef USE_VNC
         if (vid_api == RENDERER_VNC)
             plat_pause(1);
         else
 #endif
-            plat_pause(0);
+            plat_pause(start_paused ? 1 : 0);
 
-        if (fast_forward_on_start)
-            fast_forward = 1; /* Beige: no runctl; the pacing loop reads fast_forward */
+        /* Beige: no runctl; the pacing loop reads fast_forward. */
+        if (fast_forward_on_start || start_fast_forward)
+            plat_fast_forward(1);
 
         cpu_thread_running = true;
         main_thread        = new std::thread(main_thread_fn);
