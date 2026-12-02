@@ -653,10 +653,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (renders 256 colours whatever GR05 bit 6: NCR's drivers write GR05 with the write mode alone), CR30/CR31
   extensions. NCR's Windows 3.1 drivers also need SR26 colour expansion (SR24/25; the planar view's top four
   bits a byte = four 8-bit pixels), the 64-bit read latch (SR26 bit 6: write mode 1 and expansion use the
-  address's half) and the hardware cursor (SR0A-17: AND then XOR map per line, LSB first on the 77C22E). The
-  ICS2494's mask is unknown: clocks 0-3/7 follow the BIOS's modes, the rest are guesses. Verified: every BIOS
+  address's half) and the hardware cursor (SR0A-17: AND then XOR map per line, LSB first on the 77C22E; blink
+  SR0C bits 4/3; the SR17 pixel mask in the 8-bit path, from the line address `dac_render_post` gives). SR26
+  bit 4 masks whole pixels (GR08's top four bits) in 256-colour expansion. Host address + offset wraps at 4 MB
+  (`decode_mask` 3FFFFFh, 20-bit plane address): NCR's 1993 N4768 uses offsets like FDD0h. Clocks: the
+  ICS2494N-253, ICS's NCR 77C22E pattern (`Info\Specs\Video\Clock generators`), 25.175/28.322/40/65/44.9/50/130/75
+  MHz on MISC 3:2 + SR1F bit 6; the drivers confirm 7 = 75 MHz, though the BIOS's interlaced 1024x768 (also 7)
+  wants 44.9. SR08 = 20h: nothing reads the revision but for the 77C22E/E+ split. Verified: every BIOS
   mode, HIGH_RES.SYS 2.10's VESA 101h-105h, and in WfW 3.11 NCR's 1992 drivers at 640x480 to 1280x1024x256
-  and 640x480/800x600x32K (`Drivers\Video\NCR\77C22E`). Report: `F:\Claude\Beige\Reports\Aquarius VGA-22 (NCR 77C22E) 2026-12-02.md`.
+  and 640x480/800x600x32K and the 1993 ones (N4600, N4768, N8480, N8600, N8768, with their HIGH_RES.SYS)
+  (`Drivers\Video\NCR\77C22E`). The 1280x1024 driver's black block at line 960 and VESA 104h's INT 10h pixels
+  stopping at line 512 are the guest software's (traced). Report: `F:\Claude\Beige\Reports\Aquarius VGA-22 (NCR 77C22E) 2026-12-02.md`.
 - S3 Savage3D, the STB Nitro 3200 (`src/video/vid_s3_savage.c`, AGP and PCI, 5333:8A21, 8 MB;
   BIOS `roms/video/s3savage/n32_110.rom` in `Roms`): ViRGE-style VGA
   core, 128 MB BAR0 (LFB, MMIO at +16 MB with the VGA ports at 8000h + port, six tiled apertures at

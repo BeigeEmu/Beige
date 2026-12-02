@@ -26,11 +26,13 @@
  *          - SR21 bit 0 the 8-bit pixel path of the 256-colour modes.
  *          - CR30 horizontal bit 8s (total, display end, blank, retrace) and
  *            bit 4 interlace; CR31 start address bits 19:16 and offset bit 8.
- *          - SR26 colour expansion (SR24/25 colours) and the 64-bit latch, as
- *            the NCR Windows 3.1 drivers use them; the hardware cursor
- *            (SR0A-17).
- *          Not modelled: the 16-bit pixel modes (SR21 bits 5:4), SR26 bits
- *          2/7 and the colour compare bits, cursor blink and pixel mask.
+ *          - SR26 colour expansion (SR24/25 colours, bit 4's pixel mask) and
+ *            the 64-bit latch, as the NCR Windows 3.1 drivers use them; the
+ *            hardware cursor (SR0A-17, with blink and the pixel mask).
+ *          Not modelled: the 16-bit pixel modes and packed nibbles (SR21 bits
+ *          5:4 and 1), SR26 bit 2 (expansion mode 2), bit 5 (packed colour
+ *          compare: the colour it compares with is not documented) and bit 7
+ *          (address toggle).
  *
  * Authors: Beige contributors.
  *
@@ -72,6 +74,8 @@ typedef struct ncr77c22_t {
        addresses of its pair; SR26 bit 6 makes write mode 1 and the colour
        expansion use the half of the address written. */
     uint32_t qlatch[2];
+
+    uint32_t line_addr; /* the memory address of the line just rendered */
 } ncr77c22_t;
 
 static video_timings_t timing_ncr77c22_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
@@ -79,13 +83,17 @@ static video_timings_t timing_ncr77c22_isa = { .type = VIDEO_ISA, .write_b = 3, 
 /* SR1F bits 3:0 with bit 4 set: the character clock width. */
 static const uint8_t ncr_font_width[16] = { 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16, 16, 16, 16, 16 };
 
-/* The ICS2494 on the card, selected by MISC 3:2 and SR1F bit 6. Its mask
-   (9213-253) is not documented: 0-3 follow the BIOS's modes (640, 800 and
-   1024 non-interlaced), 7 its interlaced 1024x768; the rest are the usual
-   ICS2494 frequencies. */
+/* The ICS2494N-253 on the card, ICS's standard pattern for the NCR 77C22E
+   (ICS2494 data sheet, "Standard Patterns"), selected by MISC 3:2 (FS0, FS1)
+   and SR1F bit 6 (FS2); FS3 has no source on the 77C22E, so 8-F (25.175,
+   28.322, ext, ext, 60, 80, ext, ext) are out of reach. NCR's 800x600 32K
+   driver selects 7 with a 2052 x 650 byte frame: 75 MHz makes it 56 Hz. The
+   BIOS's interlaced 1024x768 modes (5Bh, 61h) select 7 too, with 8514/A
+   timings (1264 x 408 a field) that want 44.9 MHz (4): at 75 MHz their field
+   rate is 145 Hz. Only refresh rates depend on this. */
 static const double ncr_clocks[8] = {
     25175000.0, 28322000.0, 40000000.0, 65000000.0,
-    50350000.0, 56644000.0, 36000000.0, 44900000.0
+    44900000.0, 50000000.0, 130000000.0, 75000000.0
 };
 
 static int
@@ -181,9 +189,27 @@ ncr77c22_hwcursor_draw(svga_t *svga, int displine)
     uint32_t          addr = svga->hwcursor_latch.addr;
     uint32_t          and_map;
     uint32_t          xor_map;
+    uint8_t           mask = ncr->sr[0x17];
     uint32_t          fg   = svga->pallook[ncr->sr[0x0a] & svga->dac_mask];
     uint32_t          bg   = svga->pallook[ncr->sr[0x0b] & svga->dac_mask];
+    uint32_t          line;
     uint32_t         *p;
+    int               idx_ok;
+
+    /* Blink (SR0C bit 4): on for 8 frames and off for 8, or 16 and 16 with
+       bit 3. The cursor's lines stay marked changed, so they are drawn again
+       without it. */
+    if ((ncr->sr[0x0c] & 0x10) && (svga->blink & ((ncr->sr[0x0c] & 0x08) ? 0x10 : 0x08))) {
+        svga->hwcursor_latch.addr += 8;
+        return;
+    }
+
+    /* The pixel mask (SR17) takes only its bits of a pixel from the cursor,
+       the others from the screen. That needs the screen's index, which the
+       8-bit path (packed, a byte a pixel) gives; elsewhere the cursor is
+       drawn whole. */
+    idx_ok = (mask != 0xff) && (ncr->sr[0x21] & 0x01) && (svga->bpp == 8) && svga->attr_palette_enable;
+    line   = ncr->line_addr + svga->hwcursor_latch.x;
 
     and_map = svga->vram[addr & svga->vram_mask] | (svga->vram[(addr + 1) & svga->vram_mask] << 8) |
               (svga->vram[(addr + 2) & svga->vram_mask] << 16) | ((uint32_t) svga->vram[(addr + 3) & svga->vram_mask] << 24);
@@ -197,13 +223,28 @@ ncr77c22_hwcursor_draw(svga_t *svga, int displine)
 
         if (svga->hwcursor_latch.x + px - svga->hwcursor_latch.xoff >= svga->hdisp)
             break;
-        if (!a)
+        if (idx_ok) {
+            uint8_t scr = svga->vram[(line + px - svga->hwcursor_latch.xoff) & svga->vram_display_mask];
+
+            if (!a)
+                *p = svga->pallook[((ncr->sr[b ? 0x0a : 0x0b] & mask) | (scr & ~mask)) & svga->dac_mask];
+            else if (b)
+                *p = svga->pallook[(scr ^ mask) & svga->dac_mask];
+        } else if (!a)
             *p = b ? fg : bg;
         else if (b)
             *p ^= 0xffffff;
     }
 
     svga->hwcursor_latch.addr += 8;
+}
+
+static void
+ncr77c22_render_post(svga_t *svga, uint32_t memaddr)
+{
+    ncr77c22_t *ncr = (ncr77c22_t *) svga->priv;
+
+    ncr->line_addr = memaddr;
 }
 
 /* The plane address a CPU access reaches, or -1 outside the window. */
@@ -261,6 +302,12 @@ ncr_expand_write(ncr77c22_t *ncr, int32_t pa, uint8_t val)
     uint32_t latch = (ncr->sr[0x26] & 0x40) ? ncr->qlatch[pa & 1] : svga->latch.d[0];
     uint32_t vaddr = (pa << 2) & svga->vram_mask;
     uint8_t  mask  = svga->gdcreg[8];
+    /* With 256-colour expansion and SR26 bit 4 (packed pixel mask) a plane
+       byte is a pixel, and GR08's top four bits mask whole pixels, bit 7 the
+       first, as the expansion's four bits pick them (an inference: NCR.TXT
+       only says to set it with bit 1; NCR's drivers write 3Bh with GR08 FFh,
+       the same either way). */
+    int      pmask = (ncr->sr[0x26] & 0x12) == 0x12;
 
     if (vaddr >= svga->vram_max)
         return;
@@ -289,7 +336,10 @@ ncr_expand_write(ncr77c22_t *ncr, int32_t pa, uint8_t val)
             default:
                 break;
         }
-        svga->vram[vaddr | p] = (d & mask) | (l & ~mask);
+        if (pmask)
+            svga->vram[vaddr | p] = (mask & (0x80 >> p)) ? d : l;
+        else
+            svga->vram[vaddr | p] = (d & mask) | (l & ~mask);
     }
 }
 
@@ -619,10 +669,19 @@ ncr77c22_init(const device_t *info)
 
     svga->ramdac = device_add(&sc11483_ramdac_device);
 
+    svga->dac_render_post = ncr77c22_render_post;
+
     svga->packed_chain4 = 1;
+
+    /* The host address plus an offset is a 20-bit plane address (4 MB): it
+       wraps there. NCR's 1993 1024x768x16 driver (N4768) relies on it, with
+       offsets such as FDD0h for a window just below its target; dropping
+       what passes the card's memory left its icons undrawn. */
+    svga->decode_mask = 0x3fffff;
 
     /* Reset and strap values. */
     ncr->sr[0x08] = 0x20;                                   /* 77C22E, revision 0 */
+    ncr->sr[0x17] = 0xff;                                   /* cursor pixel mask (unknown; the BIOS's mode set writes 00h, NCR's drivers FFh) */
     ncr->sr[0x1e] = (ncr->vram_size >= (1 << 20)) ? 0x01 : 0x00; /* 256K x 4 DRAMs */
     ncr->sr[0x22] = 0x03;                                   /* 16-bit memory and I/O */
     ncr->sr[0x23] = (ncr->vram_size >= (1 << 20)) ? 0x01 : 0x00; /* 32-bit memory path */
