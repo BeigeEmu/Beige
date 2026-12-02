@@ -577,6 +577,16 @@ ncr77c22_recalctimings(svga_t *svga)
             svga->map8   = svga->pallook;
             svga->render = svga->lowres ? svga_render_8bpp_lowres : svga_render_8bpp_highres;
         }
+
+        /* HiColor: the SC11483 takes two bytes a pixel from the 8-bit path
+           (NCR's 32K drivers double the horizontal timing of a 256-colour
+           BIOS mode and set the DAC's command register). */
+        if ((svga->bpp == 15) || (svga->bpp == 16)) {
+            svga->hdisp >>= 1;
+            svga->dots_per_clock >>= 1;
+            if (svga->attr_palette_enable)
+                svga->render = (svga->bpp == 15) ? svga_render_15bpp_highres : svga_render_16bpp_highres;
+        }
     }
 
     svga->clock = (cpuclock * (double) (1ULL << 32)) / ncr_clocks[clk];
