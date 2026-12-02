@@ -8,7 +8,7 @@
  *
  *          Native Haiku frontend: the icons in the status bar.
  *
- *          The core records drive state in machine_status (see haiku_ui.cpp);
+ *          The core records drive state in its indicators (indicator.h);
  *          like the Qt status bar, this view polls it, here on the window's
  *          pulse, and redraws only the icons whose state changed. The order
  *          and the rules for which icons appear follow
@@ -64,7 +64,7 @@ extern "C" {
 #include <beige/network.h>
 #include <beige/board_led.h>
 #include <beige/cpu_events.h>
-#include <beige/machine_status.h>
+#include <beige/indicator.h>
 #include "haiku_runctl.hpp"
 #include <beige/sound.h>
 #include <beige/mem.h>
@@ -306,31 +306,33 @@ MachineStatusView::ItemRect(const Item &item) const
 int
 MachineStatusView::ItemState(const Item &item) const
 {
-    auto drive = [](const dev_status_empty_active_t &s) {
-        return (s.empty ? STATE_EMPTY : 0) | (s.active ? STATE_ACTIVE : 0) | (s.write_active ? STATE_WRITE_ACTIVE : 0)
-            | (s.write_prot ? STATE_WRITE_PROT : 0);
+    /* The core's indicators (indicator.h). Access of the kinds the Qt UI
+       latches is cleared once read, so a short burst still shows. */
+    auto drive = [](indicator_kind_t kind, int i, bool latched = false) {
+        const uint32_t f = latched ? indicator_take(kind, i, IND_ACCESS) : indicator_get(kind, i);
+        return ((f & IND_EMPTY) ? STATE_EMPTY : 0) | ((f & IND_READ) ? STATE_ACTIVE : 0)
+            | ((f & IND_WRITE) ? STATE_WRITE_ACTIVE : 0) | ((f & IND_WRITE_PROTECT) ? STATE_WRITE_PROT : 0);
     };
 
     switch (item.kind) {
         case KIND_CASSETTE:
-            return drive(machine_status.cassette);
+            return drive(IND_CASSETTE, 0);
         case KIND_CARTRIDGE:
-            return machine_status.cartridge[item.id].empty ? STATE_EMPTY : 0;
+            return (indicator_get(IND_CARTRIDGE, item.id) & IND_EMPTY) ? STATE_EMPTY : 0;
         case KIND_FLOPPY:
-            return drive(machine_status.fdd[item.id]);
+            return drive(IND_FLOPPY, item.id);
         case KIND_CDROM:
-            return drive(machine_status.cdrom[item.id]) & ~STATE_WRITE_PROT;
+            return drive(IND_CDROM, item.id, true) & ~STATE_WRITE_PROT;
         case KIND_RDISK:
-            return drive(machine_status.rdisk[item.id]);
+            return drive(IND_RDISK, item.id, true);
         case KIND_MO:
-            return drive(machine_status.mo[item.id]);
+            return drive(IND_MO, item.id, true);
         case KIND_TAPE:
-            return drive(machine_status.tape[item.id]);
+            return drive(IND_TAPE, item.id, true);
         case KIND_HDD:
-            return (machine_status.hdd[item.id].active ? STATE_ACTIVE : 0)
-                | (machine_status.hdd[item.id].write_active ? STATE_WRITE_ACTIVE : 0);
+            return drive(IND_HDD, item.id, true) & ~(STATE_EMPTY | STATE_WRITE_PROT);
         case KIND_NETWORK:
-            return drive(machine_status.net[item.id]) & ~STATE_WRITE_PROT;
+            return drive(IND_NETWORK, item.id) & ~STATE_WRITE_PROT;
         case KIND_USB:
             return 0;
         case KIND_BOARD_LED:
@@ -486,7 +488,7 @@ MachineStatusView::ToolTipFor(const Item &item, char *buf, size_t len) const
             break;
         case KIND_NETWORK:
             snprintf(buf, len, "Network card #%i%s", item.id + 1,
-                     machine_status.net[item.id].empty ? " (disconnected)" : "");
+                     (indicator_get(IND_NETWORK, item.id) & IND_EMPTY) ? " (disconnected)" : "");
             break;
         case KIND_USB:
             snprintf(buf, len, "USB");

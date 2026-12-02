@@ -647,7 +647,7 @@ MainWindow::MenusBeginning()
 
     /* As MainWindow::refreshMediaMenu() / updatePowerOffAction() in Qt
        (items Qt hides are disabled here). */
-    const bool soft_power = acpi_enabled || device_has_power_button();
+    const bool soft_power = machine_power_button_type() >= 0;
     for (int32 i = 0; BMenuItem *item = menu_bar->SubmenuAt(0)->ItemAt(i); i++) {
         if ((item->Message() != nullptr) && (item->Message()->what == MSG_ACPI_SHUTDOWN))
             item->SetLabel(soft_power ? "Power off (soft)" : ((confirm_exit && confirm_exit_cmdl) ? "Power off" B_UTF8_ELLIPSIS : "Power off"));
@@ -1066,13 +1066,8 @@ MainWindow::ConfirmExit()
 void
 MainWindow::AcpiShutdown()
 {
-    if (acpi_enabled) {
-        acpi_pwrbut_press();
-        return;
-    }
-
-    if (device_has_power_button()) {
-        runctl_call_wait([](void *) { device_power_button(); }, nullptr);
+    if (machine_power_button_type() >= 0) {
+        runctl_call_wait([](void *) { machine_power_button_press(); }, nullptr);
         return;
     }
 

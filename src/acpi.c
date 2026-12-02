@@ -57,6 +57,14 @@ int        acpi_sleeping       = 0;
    GPE calls; a hold request from another thread. */
 static acpi_t    *acpi_active          = NULL;
 static atomic_int acpi_pwrbut_hold_req = 0;
+/* Beige: pause_on_sleep (upstream PR 9056, on plat_pause() instead of
+   runctl): the emulator pauses while the guest sleeps. ACPI_SLEEP_PAUSE_REQ
+   asks the CPU thread's loop for the pause (acpi_sleep_pause_requested()),
+   ACPI_SLEEP_PAUSED once it is paused (acpi_sleep_pause_ack()). Running
+   again after that is a wake event (acpi_sleep_run()). */
+#define ACPI_SLEEP_PAUSE_REQ 1
+#define ACPI_SLEEP_PAUSED    2
+static atomic_int acpi_sleep_pause = 0;
 
 /* RTC_STS is set by the RTC's interrupt and stays set until software writes
    1 to it (ACPI 1.0 Table 4-9). The PIIX4 sets it only while RTC_EN is set
@@ -428,10 +436,27 @@ acpi_raise_smi(void *priv, int do_smi)
     }
 }
 
-/* Beige: the machine sleeps instead of pausing: from the end of this block
-   of CPU time, the CPU no longer runs and the timers, RTC and devices do,
-   until a wake event (acpi_sleep_run()). The resets the sleeping state
-   implies happen on the way out (acpi_wake_now()). */
+/* Beige: whether the guest armed a timed wake, so that pause_on_sleep must
+   not pause: the RTC alarm with RTC_EN and the alarm interrupt on in the RTC
+   needs emulated time to pass. Not the GPEs: guests arm them as a matter of
+   course (Linux sets the PIIX4's USB and GPI enables before every sleep), so
+   checking them would keep a machine from ever pausing. A GPE event raised
+   while the machine is paused (automation or debug_cmd "acpi gpe", or the
+   power button) unpauses it and wakes it (acpi_sleep_unpause()); devices
+   whose events need the machine running (a modem's ring, a USB remote
+   wakeup, a network wake packet) cannot raise one while it is paused. */
+static int
+acpi_wake_armed(const acpi_t *dev)
+{
+    return (dev->regs.pmen & RTC_EN) && (dev->nvr != NULL) && (dev->nvr->regs[0x0b] & 0x20);
+}
+
+/* Beige: the machine sleeps: from the end of this block of CPU time, the CPU
+   no longer runs and the timers, RTC and devices do, until a wake event
+   (acpi_sleep_run()). The resets the sleeping state implies happen on the
+   way out (acpi_wake_now()). With pause_on_sleep, and no wake event armed
+   that needs time to pass (acpi_wake_armed()), the emulator pauses instead;
+   resuming it, or the power button, wakes the machine. */
 static void
 acpi_enter_sleep(acpi_t *dev, int typ, int sus_typ)
 {
@@ -446,6 +471,26 @@ acpi_enter_sleep(acpi_t *dev, int typ, int sus_typ)
     dev->wake_pending = 0;
     acpi_sleeping     = sus_typ;
     pclog("ACPI: sleeping (SLP_TYP %i)\n", dev->sleep_typ);
+
+    if (pause_on_sleep && !acpi_wake_armed(dev)) {
+        pclog("ACPI: pausing the emulator while the machine sleeps\n");
+        atomic_store(&acpi_sleep_pause, ACPI_SLEEP_PAUSE_REQ);
+    } else
+        atomic_store(&acpi_sleep_pause, 0);
+}
+
+int
+acpi_sleep_pause_requested(void)
+{
+    return (atomic_load(&acpi_sleep_pause) == ACPI_SLEEP_PAUSE_REQ) && (acpi_active != NULL) && acpi_active->sleeping;
+}
+
+void
+acpi_sleep_pause_ack(void)
+{
+    int req = ACPI_SLEEP_PAUSE_REQ;
+
+    atomic_compare_exchange_strong(&acpi_sleep_pause, &req, ACPI_SLEEP_PAUSED);
 }
 
 /* A reserved SLP_TYP held back (VIA, acpi_reg_write_common_regs()): no SMI
@@ -3794,16 +3839,33 @@ acpi_set_event_hook(acpi_t *dev, int (*hook)(void *priv, int event), void *priv)
     dev->event_hook_priv = priv;
 }
 
+/* Beige: a wake event (the power button, a GPE) unpauses a machine paused
+   while it sleeps (pause_on_sleep); the event itself wakes it. */
+static void
+acpi_sleep_unpause(void)
+{
+    if ((atomic_load(&acpi_sleep_pause) == ACPI_SLEEP_PAUSED) && dopause)
+        plat_pause(0);
+}
+
 void
 acpi_pwrbut_press(void)
 {
     acpi_pwrbut_pressed = 1;
+    acpi_sleep_unpause();
+}
+
+static void
+acpi_power_button(UNUSED(void *priv))
+{
+    acpi_pwrbut_press();
 }
 
 void
 acpi_pwrbut_hold(void)
 {
     acpi_pwrbut_hold_req = 1;
+    acpi_sleep_unpause();
 }
 
 /* Beige: a press of the power button. It always sets PWRBTN_STS; PWRBTN_EN
@@ -3931,6 +3993,7 @@ acpi_wake_now(acpi_t *dev)
     dev->sleeping     = 0;
     dev->wake_pending = 0;
     acpi_sleeping     = 0;
+    atomic_store(&acpi_sleep_pause, 0);
 
     if (sus_typ & SUS_RESET_PCI) {
         const acpi_regs_t regs    = dev->regs;
@@ -3999,6 +4062,15 @@ acpi_sleep_run(int32_t cycs)
 {
     acpi_t        *dev = acpi_active;
     const uint64_t end = tsc + (uint64_t) ((cycs > 0) ? cycs : 0);
+
+    /* Running again after the pause_on_sleep pause means the user resumed the
+       emulator: wake the machine, unless a power button press is on its way
+       to do it. */
+    if ((dev != NULL) && dev->sleeping && (atomic_load(&acpi_sleep_pause) == ACPI_SLEEP_PAUSED)) {
+        atomic_store(&acpi_sleep_pause, 0);
+        if (!atomic_load(&acpi_pwrbut_pressed) && !atomic_load(&acpi_pwrbut_hold_req))
+            dev->wake_pending = 1;
+    }
 
     /* The CPU is stopped: time passes for the timers alone. */
     while ((dev != NULL) && dev->sleeping) {
@@ -4094,8 +4166,10 @@ acpi_gpe_event(int source)
     if ((source == ACPI_GPE_USB) &&
         ((dev->vendor == VEN_SIS_5582) || (dev->vendor == VEN_SIS_5595_1997) || (dev->vendor == VEN_SIS_5595))) {
         acpi_sis_usb_event(dev);
-        if (dev->sleeping && acpi_wake_source(dev))
+        if (dev->sleeping && acpi_wake_source(dev)) {
             dev->wake_pending = 1;
+            acpi_sleep_unpause();
+        }
         return;
     }
 
@@ -4112,8 +4186,10 @@ acpi_gpe_event(int source)
         dev->regs.gpsts |= bit;
 
     if (dev->sleeping) {
-        if (acpi_wake_source(dev))
+        if (acpi_wake_source(dev)) {
             dev->wake_pending = 1;
+            acpi_sleep_unpause();
+        }
         return;
     }
 
@@ -4473,6 +4549,7 @@ acpi_reset(void *priv)
     /* Beige: a reset ends any sleeping state and power button hold. */
     if (dev->sleeping)
         acpi_sleeping = 0;
+    atomic_store(&acpi_sleep_pause, 0);
     dev->sleeping     = 0;
     dev->wake_pending = 0;
     dev->pwrbtn_held  = 0;
@@ -4609,6 +4686,7 @@ acpi_close(void *priv)
     if (acpi_active == dev) {
         acpi_active   = NULL;
         acpi_sleeping = 0;
+        atomic_store(&acpi_sleep_pause, 0);
         if (usbn_board_wake_hook == acpi_usb_wake)
             usbn_board_wake_hook = NULL;
     }
@@ -4735,6 +4813,8 @@ acpi_init(const device_t *info)
     dev->power_on        = 1;
     acpi_active          = dev;
     usbn_board_wake_hook = acpi_usb_wake;
+
+    machine_set_power_button(POWER_BUTTON_ACPI, acpi_power_button, NULL);
 
     return dev;
 }

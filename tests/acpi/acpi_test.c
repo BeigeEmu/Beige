@@ -57,6 +57,11 @@ device_add(const device_t *d)
     return NULL;
 }
 void     device_reset_all(UNUSED(uint32_t f)) { }
+/* pause_on_sleep (upstream PR 9056) and the machine's power button (PR 9080). */
+int      pause_on_sleep;
+int      dopause;
+void     plat_pause(UNUSED(int p)) { }
+void     machine_set_power_button(UNUSED(int t), UNUSED(void (*p)(void *)), UNUSED(void *v)) { }
 void     device_reset_all_but(UNUSED(uint32_t f), UNUSED(const device_t *skip)) { }
 const device_t nvr_at_device = { 0 };
 void     dma_reset(void) { }

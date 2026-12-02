@@ -2812,10 +2812,9 @@ handle_request(char *line)
     } else if (!strcmp(argv[0], "quit") && (argc == 2) && !strcmp(argv[1], "soft")) {
         respond_ok_time();
         complete();
-        if (acpi_enabled)
-            acpi_pwrbut_pressed = 1;
-        else if (device_has_power_button())
-            device_power_button();
+        /* Commands run on the CPU thread, at a safe point (automation_poll()). */
+        if (machine_power_button_type() >= 0)
+            machine_power_button_press();
         else
             plat_power_off();
         return;

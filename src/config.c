@@ -166,6 +166,12 @@ load_global_general(void)
         lang_id = plat_language_code(DEFAULT_LANGUAGE);
 
     color_scheme = ini_section_get_int(moved_setting_section(cat, "color_scheme"), "color_scheme", 0);
+
+    p = ini_section_get_string(cat, "ui_style", NULL);
+    if (p != NULL)
+        snprintf(ui_style, sizeof(ui_style), "%s", p);
+    else
+        ui_style[0] = '\0';
 }
 
 static void
@@ -193,8 +199,6 @@ load_global_emulator(void)
 
     p = ini_section_get_string(cat, "status_icon_order", "");
     snprintf(status_icon_order, sizeof(status_icon_order), "%s", p);
-
-    fast_forward_new_machines = !!ini_section_get_int(cat, "fast_forward_new_machines", 0);
 
     p = ini_section_get_string(cat, "vmm_path", NULL);
     if (p != NULL) {
@@ -412,7 +416,8 @@ load_general(void)
     video_grayscale  = ini_section_get_int(cat, "video_grayscale", 0);
     video_graytype   = ini_section_get_int(cat, "video_graytype", 0);
 
-    force_10ms = !!ini_section_get_int(cat, "force_10ms", 0);
+    /* No longer configurable: always the default 1 ms frames. */
+    force_10ms = 0;
 
     rctrl_is_lalt = ini_section_get_int(cat, "rctrl_is_lalt", 0);
     update_icons  = ini_section_get_int(cat, "update_icons", 1);
@@ -472,7 +477,7 @@ load_general(void)
     }
 
     force_constant_mouse = ini_section_get_int(cat, "force_constant_mouse", 0);
-    fast_forward_on_start = !!ini_section_get_int(cat, "fast_forward_on_start", 0);
+    pause_on_sleep        = !!ini_section_get_int(cat, "pause_on_sleep", 1);
     fdd_sounds_enabled = ini_section_get_int(cat, "fdd_sounds_enabled", 1);
 
     p = ini_section_get_string(cat, "uuid", NULL);
@@ -768,7 +773,8 @@ load_machine(void)
     pit_mode = ini_section_get_int(cat, "pit_mode", -1);
 
     cpu_dyn_accurate_fpu_env = ini_section_get_int(cat, "cpu_dyn_accurate_fpu_env", 0);
-    cpu_dyn_block_link = !!ini_section_get_int(cat, "cpu_dyn_block_link", 1);
+    /* No longer configurable: always linked. */
+    cpu_dyn_block_link = 1;
     /* Beige: processors on a board with a second socket (cpu_smp.c). */
     cpu_smp_requested = ini_section_get_int(cat, "cpu_count", 1);
     cpu_smp_mode      = ini_section_get_int(cat, "cpu_smp_mode", CPU_SMP_MODE_TURNS);
@@ -1815,7 +1821,7 @@ load_storage_controllers(void)
         ini_section_delete_var(cat, "cassette_ui_writeprot");
     }
 
-    for (int c = 0; c < 2; c++) {
+    for (int c = 0; c < CART_NUM; c++) {
         sprintf(temp, "cartridge_%02i_fn", c + 1);
         p = ini_section_get_string(cat, temp, "");
 
@@ -3374,7 +3380,7 @@ config_load(void)
         machine              = machine_get_machine_from_internal_name("ibmpc");
         dpi_scale            = 1;
         force_constant_mouse = 0;
-        fast_forward_on_start = fast_forward_new_machines;
+        pause_on_sleep        = 1;
 
         cpu_override_interpreter = 0;
         cpu_debug_regs_486       = 0;
@@ -3539,6 +3545,11 @@ save_global_general(void)
     else
         ini_section_delete_var(cat, "color_scheme");
 
+    if (ui_style[0] != '\0')
+        ini_section_set_string(cat, "ui_style", ui_style);
+    else
+        ini_section_delete_var(cat, "ui_style");
+
     ini_delete_section_if_empty(global, cat);
 }
 
@@ -3597,11 +3608,6 @@ save_global_emulator(void)
         ini_section_set_string(cat, "status_icon_order", status_icon_order);
     else
         ini_section_delete_var(cat, "status_icon_order");
-
-    if (fast_forward_new_machines)
-        ini_section_set_int(cat, "fast_forward_new_machines", fast_forward_new_machines);
-    else
-        ini_section_delete_var(cat, "fast_forward_new_machines");
 
     if (vmm_disabled != 1)
         ini_section_set_int(cat, "vmm_disabled", vmm_disabled);
@@ -3751,9 +3757,7 @@ save_general(void)
 
     const char *va_name;
 
-    ini_section_set_int(cat, "force_10ms", force_10ms);
-    if (force_10ms == 0)
-        ini_section_delete_var(cat, "force_10ms");
+    ini_section_delete_var(cat, "force_10ms");
 
     ini_section_set_int(cat, "sound_muted", sound_muted);
     if (sound_muted == 0)
@@ -3901,10 +3905,10 @@ save_general(void)
     else
         ini_section_delete_var(cat, "force_constant_mouse");
 
-    if (fast_forward_on_start)
-        ini_section_set_int(cat, "fast_forward_on_start", fast_forward_on_start);
+    if (pause_on_sleep)
+        ini_section_delete_var(cat, "pause_on_sleep");
     else
-        ini_section_delete_var(cat, "fast_forward_on_start");
+        ini_section_set_int(cat, "pause_on_sleep", pause_on_sleep);
 
     if (fdd_sounds_enabled == 1)
         ini_section_delete_var(cat, "fdd_sounds_enabled");
@@ -4059,10 +4063,7 @@ save_machine(void)
     else
         ini_section_set_int(cat, "cpu_dyn_accurate_fpu_env", cpu_dyn_accurate_fpu_env);
 
-    if (cpu_dyn_block_link)
-        ini_section_delete_var(cat, "cpu_dyn_block_link");
-    else
-        ini_section_set_int(cat, "cpu_dyn_block_link", 0);
+    ini_section_delete_var(cat, "cpu_dyn_block_link");
 
     if (cpu_smp_requested <= 1)
         ini_section_delete_var(cat, "cpu_count");
@@ -4717,7 +4718,7 @@ save_storage_controllers(void)
 
     ini_section_delete_var(cat, "cassette_writeprot");
 
-    for (c = 0; c < 2; c++) {
+    for (c = 0; c < CART_NUM; c++) {
         sprintf(temp, "cartridge_%02i_fn", c + 1);
 
         if (strlen(cart_fns[c]) == 0)

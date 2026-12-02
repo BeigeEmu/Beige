@@ -65,6 +65,12 @@ extern void ui_progress_wait(const char *message, int total,
 #define SB_MD         0xB0
 
 extern void  ui_emu_status(int speed_percent);
+
+/* ui_notify() events; posted from any thread, handled on the UI thread.
+   Beige has no runctl, so only the indicators' (upstream's 1 and 2 are
+   runctl's run state and speed). */
+#define UI_NOTIFY_INDICATORS 3 /* an indicator's empty or write protect state changed; see indicator.h */
+extern void  ui_notify(int what);
 extern void  ui_hard_reset_completed(void);
 extern void  ui_init_monitor(int monitor_index);
 extern void  ui_deinit_monitor(int monitor_index);
