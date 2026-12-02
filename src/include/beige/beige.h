@@ -161,8 +161,10 @@ extern "C" {
 #endif
 
 /* Global variables. */
-extern int dump_on_exit;        /* (O) dump regs on exit*/
-extern int start_in_fullscreen; /* (O) start in fullscreen */
+extern int dump_on_exit;          /* (O) dump regs on exit */
+extern int start_in_fullscreen;   /* (O) start in fullscreen */
+extern int start_fast_forward;    /* (O) start in fast forward mode */
+extern int start_paused;          /* (O) start paused */
 #ifdef _WIN32
 extern int force_debug; /* (O) force debug output */
 #endif
@@ -262,8 +264,6 @@ extern int    do_auto_pause;                /* (G) Auto-pause the emulator on fo
 extern int    do_auto_dialog_pause;         /* (G) Auto-pause the emulator on dialog boxes */
 extern int    auto_paused;
 extern int    force_constant_mouse;         /* (C) Force constant updating of the mouse */
-extern int    start_fast_forward;           /* (O) --fast-forward: start in fast forward */
-extern int    start_paused;                 /* (O) --paused: start paused */
 extern int    pause_on_sleep;               /* (C) Pause the emulator while the guest is in an ACPI sleeping state */
 extern double mouse_sensitivity;            /* (G) Mouse sensitivity scale */
 #ifdef _Atomic

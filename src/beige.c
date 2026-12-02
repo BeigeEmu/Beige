@@ -135,6 +135,8 @@ int tracing_on = 0;
 /* Commandline options. */
 int dump_on_exit        = 0; /* (O) dump regs on exit */
 int start_in_fullscreen = 0; /* (O) start in fullscreen */
+int start_fast_forward  = 0; /* (O) start in fast forward mode */
+int start_paused        = 0; /* (O) start paused */
 #ifdef _WIN32
 int force_debug = 0; /* (O) force debug output */
 #endif
@@ -367,8 +369,6 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
 char vmm_path[1024] = { '\0' }; /* VM manager path to scan for VMs */
 int  start_vmm = 1;
 int  board_reset_pending = 0; /* Beige: RESET line (chipset, devices, CPU), see merit_io.c */
-int  start_fast_forward  = 0; /* Beige: --fast-forward, read by the UI as the CPU thread starts */
-int  start_paused        = 0; /* Beige: --paused, read by the UI as the CPU thread starts */
 
 /* Statistics. */
 extern int mmuflush;
