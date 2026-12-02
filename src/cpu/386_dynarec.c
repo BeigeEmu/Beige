@@ -994,7 +994,10 @@ exec386_dynarec_dyn(const int dbg)
                     block->used = 1;
                 if (block->runs_left)
                     block->runs_left >>= 1;
-                x86_was_reset = 0;
+                /* Stored only when set: the link routine reads it as part
+                   of a quadword, which a fresh 32-bit store would stall. */
+                if (x86_was_reset)
+                    x86_was_reset = 0;
                 JSTAT(JSTAT_C_ENTRY);
                 JSTAT_ADD(JSTAT_C_INS, block->ins);
                 inrecomp      = 1;
@@ -1174,8 +1177,11 @@ exec386_dynarec_dyn(const int dbg)
             block->runs_left >>= 1;
         /* A reset the slice's timer run raised after the previous block
            left the flag set; the instructions that test it in the block
-           (RDTSC, RDMSR, OUT) must see only a reset raised by this one. */
-        x86_was_reset = 0;
+           (RDTSC, RDMSR, OUT) must see only a reset raised by this one.
+           Stored only when set: the link routine reads it as part of a
+           quadword, which a fresh 32-bit store would stall. */
+        if (x86_was_reset)
+            x86_was_reset = 0;
         JSTAT(JSTAT_C_ENTRY);
         JSTAT_ADD(JSTAT_C_INS, block->ins);
         /* Beige (MTTCG phase 4b): the block runs inside this processor's
