@@ -75,9 +75,6 @@ void mem_mapping_add(mem_mapping_t *map, uint32_t base, uint32_t size,
                      void (*write_l)(uint32_t addr, uint32_t val, void *priv),
                      uint8_t *exec, uint32_t flags, void *priv) { map->base = base; map->size = size; map->priv = priv; }
 void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
-void mem_debug_add(uint8_t (*read_b)(uint32_t addr, void *priv),
-                   void (*write_b)(uint32_t addr, uint8_t val, void *priv),
-                   mem_debug_ptr_t debug_ptr) { }
 void pci_add_card(uint8_t add_type, uint8_t (*read)(int func, int addr, int len, void *priv),
                   void (*write)(int func, int addr, int len, uint8_t val, void *priv), void *priv, uint8_t *slot) { *slot = 0; }
 event_t *thread_create_event(void) { return (event_t *) &dummy; }
