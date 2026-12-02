@@ -88,6 +88,9 @@ typedef struct cmi8330_t {
     uint16_t sb_addr;
 
     int32_t buffer[SOUNDBUFLEN * 2];
+    int32_t sb_buffer[SOUNDBUFLEN * 2];
+
+    void *src_snd; /* the WSS codec's sound source (the SB16's is sb->src_snd) */
     int32_t music_buffer[MUSICBUFLEN * 2];
 
     void *log;
@@ -175,9 +178,6 @@ cmi8330_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 
     memset(dev->buffer, 0, len * 2 * sizeof(int32_t));
 
-    /* SB16 DSP through the SB16 mixer */
-    sb_get_buffer_sb16_awe32(dev->buffer, len, dev->sb);
-
     /* WSS DAC (its I6/I7 attenuation applied by the codec) */
     ad1848_update(&dev->ad1848);
     if (wss_on) {
@@ -189,6 +189,25 @@ cmi8330_get_buffer(int32_t *buffer, uint16_t len, void *priv)
     for (uint16_t c = 0; c < len * 2; c += 2) {
         buffer[c] += (int32_t) (dev->buffer[c] * vol_l);
         buffer[c + 1] += (int32_t) (dev->buffer[c + 1] * vol_r);
+    }
+}
+
+/* The SB16 DSP through the SB16 mixer, on a source of its own: the DSP runs it
+   at the rate the guest programs (snd_sb_dsp.c), the WSS codec's at the host's. */
+static void
+cmi8330_get_sb_buffer(int32_t *buffer, uint16_t len, void *priv)
+{
+    cmi8330_t    *dev    = (cmi8330_t *) priv;
+    const uint8_t master = dev->ad1848.xregs[CMI_REG_MASTER];
+    const double  vol_l  = cmi8330_master_vols[master >> 4];
+    const double  vol_r  = cmi8330_master_vols[master & 0x0f];
+
+    memset(dev->sb_buffer, 0, len * 2 * sizeof(int32_t));
+    sb_get_buffer_sb16_awe32(dev->sb_buffer, len, dev->sb);
+
+    for (uint16_t c = 0; c < len * 2; c += 2) {
+        buffer[c] += (int32_t) (dev->sb_buffer[c] * vol_l);
+        buffer[c + 1] += (int32_t) (dev->sb_buffer[c + 1] * vol_r);
     }
 }
 
@@ -253,7 +272,7 @@ cmi8330_put_buffer(int16_t *buffer, int len, void *priv)
 {
     cmi8330_t *dev    = (cmi8330_t *) priv;
     ad1848_t  *ad1848 = &dev->ad1848;
-    const int  cap_rate = al_capture_get_rate();
+    const int  cap_rate = sound_backend_input_get_rate();
     const int  denom    = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
     const int  rate     = ad1848->freq;
 
@@ -463,8 +482,15 @@ cmi8330_init(UNUSED(const device_t *info))
     sb_dsp_setdma8(&dev->sb->dsp, ISAPNP_DMA_DISABLED);
     sb_dsp_setdma16(&dev->sb->dsp, ISAPNP_DMA_DISABLED);
 
-    sound_add_handler(cmi8330_get_buffer, dev);
-    music_add_handler(cmi8330_get_music_buffer, dev);
+    dev->src_snd = sound_source_add_stream(I_NORMAL, cmi8330_get_buffer, dev);
+    sound_source_set_label(dev->src_snd, "WSS");
+    dev->ad1848.clock = sound_source_get_pos_ptr(dev->src_snd);
+    dev->sb->src_snd = sound_source_add_stream(I_NORMAL, cmi8330_get_sb_buffer, dev);
+    sound_source_set_label(dev->sb->src_snd, "Sound Blaster");
+    dev->sb->dsp.clock = sound_source_get_pos_ptr(dev->sb->src_snd);
+    dev->sb->src_music = sound_source_add_stream(I_MUSIC, cmi8330_get_music_buffer, dev);
+    if (dev->sb->opl.set_clock != NULL)
+        dev->sb->opl.set_clock(dev->sb->opl.priv, sound_source_get_pos_ptr(dev->sb->src_music));
     sound_in_add_handler(cmi8330_put_buffer, dev);
     sound_in_add_handler(cmi8330_put_buffer_sb, dev);
     sound_in_start_input();
@@ -507,7 +533,8 @@ cmi8330_close(void *priv)
 {
     cmi8330_t *dev = (cmi8330_t *) priv;
 
-    sb_close(dev->sb);
+    sound_source_remove(dev->src_snd);
+    sb_close(dev->sb); /* and the SB16's sources */
     free(dev->mpu);
 
     if (dev->log != NULL) {

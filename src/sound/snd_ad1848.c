@@ -30,6 +30,7 @@
 #include <beige/sound.h>
 #include <beige/snd_ad1848.h>
 #include <beige/plat_fallthrough.h>
+#include <beige/filters.h>
 
 #define CS4231 0x80
 #define CS4232 0x02
@@ -107,6 +108,48 @@ ad1848_updatevolmask(ad1848_t *ad1848)
     ad1848_log("AD1848: updatevolmask(%02X)\n", ad1848->wave_vol_mask);
 }
 
+double low_fir_ad1848_coef[SB16_NCoef];
+
+static __inline double
+sinc(double x)
+{
+    return sin(M_PI * x) / (M_PI * x);
+}
+
+static void
+recalc_ad1848_filter(const int playback_freq, void *priv)
+{
+    ad1848_t *ad1848 = (ad1848_t *) priv;
+
+    /* Cutoff frequency = playback * 0.45 (AD1848)/playback * 0.4 (later chips) */
+    int          n;
+    /* The host rate follows the playback rate, so there is nothing above the cutoff to remove. */
+    const double fC = (ad1848->type == AD1848_TYPE_DEFAULT) ? 0.45 : 0.4;
+
+    (void) playback_freq;
+
+    for (n = 0; n < SB16_NCoef; n++) {
+        /* Blackman window */
+        const double w = 0.42 - (0.5 * cos((2.0 * n * M_PI) / (double) (SB16_NCoef - 1))) +
+                     (0.08 * cos((4.0 * n * M_PI) / (double) (SB16_NCoef - 1)));
+        /* Sinc filter */
+        const double h = sinc(2.0 * fC * ((double) n - ((double) (SB16_NCoef - 1) / 2.0)));
+
+        /* Create windowed-sinc filter */
+        low_fir_ad1848_coef[n] = w * h;
+    }
+
+    low_fir_ad1848_coef[(SB16_NCoef - 1) / 2] = 1.0;
+
+    double gain = 0.0;
+    for (n = 0; n < SB16_NCoef; n++)
+        gain += low_fir_ad1848_coef[n];
+
+    /* Normalise filter, to produce unity gain */
+    for (n = 0; n < SB16_NCoef; n++)
+        low_fir_ad1848_coef[n] /= gain;
+}
+
 static double
 ad1848_get_default_freq(ad1848_t *ad1848)
 {
@@ -142,6 +185,7 @@ ad1848_get_default_freq(ad1848_t *ad1848)
             break;
     }
 
+    recalc_ad1848_filter(freq, ad1848);
     ad1848_log("AD1848: Frequency %f through default path\n", freq);
 
     return freq;
@@ -223,6 +267,7 @@ ad1848_updatefreq(ad1848_t *ad1848)
                     break;
             }
 
+            recalc_ad1848_filter(freq, ad1848);
             ad1848_log("AD1848: Frequency %f through CS4236B+ path\n", freq);
         } else if (ad1848->regs[22] & 0x80) {
             const uint8_t set = (ad1848->regs[22] >> 1) & 0x3f;
@@ -242,6 +287,7 @@ ad1848_updatefreq(ad1848_t *ad1848)
                     break;
             }
 
+            recalc_ad1848_filter(freq, ad1848);
             ad1848_log("AD1848: Frequency %f through CS4232+ path\n", freq);
         } else
             freq = ad1848_get_default_freq(ad1848);
@@ -251,12 +297,14 @@ ad1848_updatefreq(ad1848_t *ad1848)
         else {
             uint32_t pcs = (ad1848->regs[8] & 1) ? 16934400.0 : 24576000.0;
             freq = pcs / (16 * (48+ad1848->regs[29]));
+            recalc_ad1848_filter(freq, ad1848);
         }
         rec_freq = ad1848_get_default_rec_freq(ad1848);
     } else if (ad1848->ad1845 && (ad1848->regs[12] & 0x40) && (ad1848->regs[27] & 0x08)) {
         /* Beige: AD1845 MODE2 with FREN (I27 bit 3): the rate in Hz from I22/I23, 1 Hz steps
            (meant for 4-50 kHz). */
         freq = (double) MAX((ad1848->regs[22] << 8) | ad1848->regs[23], 1000);
+        recalc_ad1848_filter(freq, ad1848);
     } else
         freq = ad1848_get_default_freq(ad1848);
 
@@ -352,6 +400,9 @@ ad1848_read(uint16_t addr, void *priv)
 
         case 2:
             ret = ad1848->status;
+            /* PRDY: the playback PIO data register can take a sample */
+            if (ad1848->fifo_enable && !fifo_get_full(ad1848->play_fifo))
+                ret |= 0x02;
             if (ad1848->regs[11] & 0xc0) {
                 ret |= 0x10;
                 ad1848->regs[11] &= 0x3f;
@@ -707,6 +758,9 @@ readonly_i:
             return;
 
         case 2:
+            /* A status write acknowledges the interrupt and deasserts INT. */
+            if (ad1848->status & 0x01)
+                picintc(1 << ad1848->irq);
             ad1848->status &= 0xfe;
             ad1848->regs[24] &= 0x0f;
             break;
@@ -749,7 +803,9 @@ ad1848_speed_changed(ad1848_t *ad1848)
 void
 ad1848_update(ad1848_t *ad1848)
 {
-    for (; ad1848->pos < sound_pos_global; ad1848->pos++) {
+    const int clk = SOUND_CLOCK(ad1848->clock, sound_pos_global);
+
+    for (; ad1848->pos < clk; ad1848->pos++) {
         ad1848->buffer[ad1848->pos * 2]     = ad1848->out_l;
         ad1848->buffer[ad1848->pos * 2 + 1] = ad1848->out_r;
     }
@@ -1125,7 +1181,8 @@ ad1848_pio_poll(void *priv)
             ad1848->regs[24] &= 0xfe;
         }
 
-        int32_t temp;
+        int32_t   temp;
+        const int fifo_before = fifo_get_count(ad1848->play_fifo);
 
         switch (ad1848->regs[8] & ad1848->fmt_mask) {
             case 0x00: /* Mono, 8-bit PCM */
@@ -1243,6 +1300,22 @@ ad1848_pio_poll(void *priv)
             ad1848->out_r = 0;
         else
             ad1848->out_r = (int16_t) ((ad1848->out_r * ad1848_vols_7bits[ad1848->regs[7] & ad1848->wave_vol_mask]) >> 16);
+
+        /* PIO playback counts samples and interrupts like DMA playback does. */
+        if (fifo_get_count(ad1848->play_fifo) != fifo_before) {
+            /* a count of N interrupts after N + 1 samples */
+            if (--ad1848->count < 0) {
+                ad1848->count = ad1848->regs[15] | (ad1848->regs[14] << 8);
+                if (!(ad1848->status & 0x01)) {
+                    ad1848->status |= 0x01;
+                    ad1848->regs[24] |= 0x10;
+                }
+                if (ad1848->regs[10] & 2)
+                    picint(1 << ad1848->irq);
+                else
+                    picintc(1 << ad1848->irq);
+            }
+        }
     } else {
         ad1848->out_l = ad1848->out_r = 0;
         ad1848->cd_vol_l = ad1848->cd_vol_r = 0;

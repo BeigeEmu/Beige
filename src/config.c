@@ -211,6 +211,23 @@ load_global_emulator(void)
 }
 
 static void
+load_global_sound(void)
+{
+    ini_section_t cat = ini_find_section(global, "Sound");
+    char         *p;
+
+    p = ini_section_get_string(cat, "sound_backend", "");
+    if (p[0] == '\0')
+        sound_backend_current = sound_backend_get_default();
+    else
+        sound_backend_current = sound_backend_get_from_internal_name(p);
+
+    p = ini_section_get_string(cat, "sound_output_device", "");
+    strncpy(sound_output_device, p, sizeof(sound_output_device) - 1);
+    sound_output_device[sizeof(sound_output_device) - 1] = '\0';
+}
+
+static void
 load_global_input(void)
 {
     ini_section_t cat = ini_find_section(global, "Input");
@@ -331,6 +348,7 @@ load_global(void)
     load_global_general();
     load_global_emulator();
     load_global_input();
+    load_global_sound();
 
     load_global_keybinds();            /* Load shortcut keybinds */
 
@@ -1051,6 +1069,33 @@ load_sound(void)
     char          temp[512];
     char         *p;
 
+    /* Migrate the separate AWE64D models to the model setting of one card. */
+    static const struct {
+        const char *internal_name;
+        int         model;
+    } awe64d_models[] = {
+        { "emu8008_ct4600", 0x0010 },
+        { "emu8008_ct4650", 0x0030 },
+        { "emu8008_ct4655", 0x0031 }
+    };
+    for (int i = 0; i < SOUND_CARD_MAX; i++) {
+        if (i)
+            sprintf(temp, "sndcard%i", i + 1);
+        else
+            strcpy(temp, "sndcard");
+        p = ini_section_get_string(cat, temp, NULL);
+        if (p == NULL)
+            continue;
+        for (int j = 0; j < (sizeof(awe64d_models) / sizeof(awe64d_models[0])); j++) {
+            if (strcmp(p, awe64d_models[j].internal_name))
+                continue;
+            ini_section_set_string(cat, temp, "sb_awe64d");
+            sprintf(temp, "Sound Blaster AWE64D #%i", i + 1);
+            ini_section_set_int(ini_find_or_create_section(config, temp), "model", awe64d_models[j].model);
+            break;
+        }
+    }
+
     p = ini_section_get_string(cat, "sndcard", NULL);
     if (p != NULL)
         sound_card_current[0] = config_known(sound_card_get_from_internal_name(p), STRING_UNSUPPORTED_SOUND, p);
@@ -1147,16 +1192,7 @@ load_sound(void)
     }
 
 
-    memset(temp, '\0', sizeof(temp));
-    p = ini_section_get_string(cat, "sound_type", "float");
-    if (strlen(p) > 511)
-        fatal("Configuration: Length of sound_type is more than 511\n");
-    else
-        strncpy(temp, p, 511);
-    if (!strcmp(temp, "float") || !strcmp(temp, "1"))
-        sound_is_float = 1;
-    else
-        sound_is_float = 0;
+    ini_section_delete_var(cat, "sound_type");
 
     p = ini_section_get_string(cat, "fm_driver", "nuked");
     if (!strcmp(p, "ymfm")) {
@@ -1174,10 +1210,8 @@ load_sound(void)
 
     sound_input_enabled = !!ini_section_get_int(cat, "sound_input_enabled", 0);
 
-    p = ini_section_get_string(cat, "sound_output_device", "");
-    strncpy(sound_output_device, p, sizeof(sound_output_device) - 1);
-    sound_output_device[sizeof(sound_output_device) - 1] = '\0';
-
+    /* Beige: the rate the main stream is mixed at, selectable; the sources start at it
+       and run at most at it (cards that follow the guest's rate run below it). */
     sound_sample_rate = ini_section_get_int(cat, "sound_sample_rate", FREQ_48000);
     if (sound_sample_rate != FREQ_44100 && sound_sample_rate != FREQ_48000)
         sound_sample_rate = FREQ_48000;
@@ -3588,6 +3622,22 @@ save_global_emulator(void)
 }
 
 static void
+save_global_sound(void)
+{
+    ini_section_t cat = ini_find_or_create_section(global, "Sound");
+
+    if (sound_backend_current == sound_backend_get_default())
+        ini_section_delete_var(cat, "sound_backend");
+    else
+        ini_section_set_string(cat, "sound_backend", sound_backend_get_internal_name(sound_backend_current));
+
+    if (sound_output_device[0] == '\0')
+        ini_section_delete_var(cat, "sound_output_device");
+    else
+        ini_section_set_string(cat, "sound_output_device", sound_output_device);
+}
+
+static void
 save_global_input(void)
 {
     ini_section_t cat = ini_find_or_create_section(global, "Input");
@@ -3665,6 +3715,7 @@ save_global(void)
     save_global_general();
     save_global_emulator();
     save_global_input();
+    save_global_sound();
 
     save_global_keybinds();
 
@@ -4258,20 +4309,16 @@ save_sound(void)
             ini_section_delete_var(cat, legacy_cards[i][0]);
     }
 
-    if (sound_is_float == 1)
-        ini_section_delete_var(cat, "sound_type");
-    else
-        ini_section_set_string(cat, "sound_type", (sound_is_float == 1) ? "float" : "int16");
+    ini_section_delete_var(cat, "sound_type");
 
     if (fm_driver == FM_DRV_NUKED)
         ini_section_delete_var(cat, "fm_driver");
     else
         ini_section_set_string(cat, "fm_driver", "ymfm");
 
-    if (sound_output_device[0] == '\0')
-        ini_section_delete_var(cat, "sound_output_device");
-    else
-        ini_section_set_string(cat, "sound_output_device", sound_output_device);
+    /* These were moved to the global configuration. */
+    ini_section_delete_var(cat, "sound_backend");
+    ini_section_delete_var(cat, "sound_output_device");
 
     if (sound_input_dev_name[0] == '\0')
         ini_section_delete_var(cat, "sound_input_dev_name");

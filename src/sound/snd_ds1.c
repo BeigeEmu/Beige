@@ -207,6 +207,8 @@ typedef struct ds1_t {
     int        ring_level;
     int32_t    mix[DS1_FRAME_MAX * 2];
     int32_t    legacy_buf[SOUNDBUFLEN * 2];
+
+    void *src_snd; /* the native DAC's sound source, at the host rate */
 } ds1_t;
 
 static const uint8_t ds1_legacy_irqs[8] = { 5, 7, 9, 10, 11, 0, 0, 0 };
@@ -1130,24 +1132,12 @@ static void
 ds1_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     ds1_t  *dev     = (ds1_t *) priv;
-    int32_t leg_l   = ds1_vol14(dev, REG_LEGACYOUTVOL, 0);
-    int32_t leg_r   = ds1_vol14(dev, REG_LEGACYOUTVOL, 1);
     int32_t nat_l   = ds1_vol14(dev, REG_NATIVEDACOUTVOL, 0);
     int32_t nat_r   = ds1_vol14(dev, REG_NATIVEDACOUTVOL, 1);
-    int     lpd     = (dev->pci_regs[0x41] & 0x80) != 0;
-
-    /* The SB Pro voice, through the SB Pro mixer, into the digital mixer. */
-    memset(dev->legacy_buf, 0, len * 2 * sizeof(int32_t));
-    sb_get_buffer_sbpro(dev->legacy_buf, len, dev->sb);
 
     for (int c = 0; c < len; c++) {
         int64_t l = 0;
         int64_t r = 0;
-
-        if (!lpd) {
-            l += ((int64_t) dev->legacy_buf[c * 2] * leg_l) >> 14;
-            r += ((int64_t) dev->legacy_buf[c * 2 + 1] * leg_r) >> 14;
-        }
 
         if (dev->ring_level > 0) {
             l += ((int64_t) dev->ring[dev->ring_rp * 2] * nat_l) >> 14;
@@ -1155,6 +1145,36 @@ ds1_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             dev->ring_rp = (dev->ring_rp + 1) % DS1_RING;
             dev->ring_level--;
         }
+
+        /* Then the AC'97: PCM out, master. */
+        l = (((l * dev->pcm_l) >> 15) * dev->master_l) >> 15;
+        r = (((r * dev->pcm_r) >> 15) * dev->master_r) >> 15;
+
+        buffer[c * 2] += (int32_t) l;
+        buffer[c * 2 + 1] += (int32_t) r;
+    }
+}
+
+/* The SB Pro voice, through the SB Pro mixer, into the digital mixer, on a
+   source of its own: the DSP runs it at the rate the guest programs
+   (snd_sb_dsp.c), while the native DAC's ring is read at the host's rate. */
+static void
+ds1_get_legacy_buffer(int32_t *buffer, uint16_t len, void *priv)
+{
+    ds1_t  *dev   = (ds1_t *) priv;
+    int32_t leg_l = ds1_vol14(dev, REG_LEGACYOUTVOL, 0);
+    int32_t leg_r = ds1_vol14(dev, REG_LEGACYOUTVOL, 1);
+    int     lpd   = (dev->pci_regs[0x41] & 0x80) != 0;
+
+    memset(dev->legacy_buf, 0, len * 2 * sizeof(int32_t));
+    sb_get_buffer_sbpro(dev->legacy_buf, len, dev->sb);
+
+    if (lpd)
+        return;
+
+    for (int c = 0; c < len; c++) {
+        int64_t l = ((int64_t) dev->legacy_buf[c * 2] * leg_l) >> 14;
+        int64_t r = ((int64_t) dev->legacy_buf[c * 2 + 1] * leg_r) >> 14;
 
         /* Then the AC'97: PCM out, master. */
         l = (((l * dev->pcm_l) >> 15) * dev->master_l) >> 15;
@@ -1487,8 +1507,14 @@ ds1_init(const device_t *info)
 
     dev->gameport = gameport_add(&gameport_pnp_1io_device);
 
-    sound_add_handler(ds1_get_buffer, dev);
-    music_add_handler(sb_get_music_buffer_sbpro, dev->sb);
+    dev->src_snd = sound_source_add_stream(I_NORMAL, ds1_get_buffer, dev);
+    sound_source_set_label(dev->src_snd, "PCM");
+    dev->sb->src_snd = sound_source_add_stream(I_NORMAL, ds1_get_legacy_buffer, dev);
+    sound_source_set_label(dev->sb->src_snd, "Sound Blaster");
+    dev->sb->dsp.clock = sound_source_get_pos_ptr(dev->sb->src_snd);
+    dev->sb->src_music = sound_source_add_stream(I_MUSIC, sb_get_music_buffer_sbpro, dev->sb);
+    if (dev->sb->opl.set_clock != NULL)
+        dev->sb->opl.set_clock(dev->sb->opl.priv, sound_source_get_pos_ptr(dev->sb->src_music));
     sound_set_cd_audio_filter(NULL, NULL);
     sound_set_cd_audio_filter(ds1_filter_cd_audio, dev);
 
@@ -1521,6 +1547,9 @@ ds1_close(void *priv)
 {
     ds1_t *dev = (ds1_t *) priv;
 
+    sound_source_remove(dev->src_snd);
+    sound_source_remove(dev->sb->src_snd);
+    sound_source_remove(dev->sb->src_music);
     sb_dsp_close(&dev->sb->dsp);
     free(dev->mpu);
     free(dev->sb);

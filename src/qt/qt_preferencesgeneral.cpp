@@ -24,6 +24,7 @@ extern "C" {
 #include <beige/beige.h>
 }
 
+
 PreferencesGeneral::PreferencesGeneral(QWidget *parent)
     : QWidget(parent)
     , ui(new Ui::PreferencesGeneral)

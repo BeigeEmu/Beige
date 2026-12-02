@@ -173,6 +173,7 @@ struct modem_sound_t {
     atomic_int mode;   /* 0 off, 1 until carrier, 2 always, 3 on after dialling */
     atomic_int enabled; /* the device's Speaker option                         */
     int        in_use;  /* claimed by a modem (emulation thread only)          */
+    void      *source;  /* its sound source while claimed                    */
     atomic_int level;  /* 0..3 */
     int        uk;
     int        v90;
@@ -739,8 +740,9 @@ modem_sound_init(int enabled)
     atomic_store(&s->level, 2);
     atomic_store(&s->enabled, !!enabled);
     s->rate = sound_sample_rate > 0 ? sound_sample_rate : SOUND_FREQ;
-    if (!sound_has_handler(modem_sound_get_buffer, s))
-        sound_add_handler(modem_sound_get_buffer, s);
+    /* Beige: the speakers outlive a hard reset, which removes every source. */
+    if ((s->source == NULL) || !sound_source_exists(s->source))
+        s->source = sound_source_add_stream(I_NORMAL, modem_sound_get_buffer, s);
     return s;
 }
 
@@ -750,5 +752,7 @@ modem_sound_close(modem_sound_t *s)
     if (s != NULL) {
         modem_sound_event(s, MODEM_SOUND_HANGUP, NULL, 0);
         s->in_use = 0;
+        sound_source_remove(s->source);
+        s->source = NULL;
     }
 }

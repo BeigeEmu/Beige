@@ -31,6 +31,7 @@
 #ifdef ENABLE_EMU8008_LOG
 #include <stdarg.h>
 #endif
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -80,34 +81,86 @@ emu8008_log(void *priv, const char *fmt, ...)
 /* BAR0 I/O Space Size */
 #define EMU8008_IO_SIZE             0x20
 
+/* Legacy configuration (PCI 40h-43h, as one dword), from EMU8008.VXD and EMU8008.SYS:
+     40h bit 0:    Sound Blaster enable
+     40h bit 1:    AdLib enable
+     40h bit 2:    Joystick enable
+     40h bit 3:    MPU-401 enable
+     40h bit 5:    cleared by both drivers, unknown
+     40h bits 7-6: Sound Blaster DMA channel
+     41h bits 1-0: Sound Blaster IRQ (5, 7, 9, 10)
+     41h bit 6:    set by both drivers with the IRQ, unknown
+     41h bit 7:    legacy disable (set while no legacy device is started)
+     42h bits 1-0: Sound Blaster address (220h + 20h * n)
+     42h bits 3-2: MPU-401 address (300h + 10h * n)
+     42h bits 5-4: AdLib address (388h + 4 * n)
+     43h bits 3-0: Joystick address (200h + n)
+     43h bit 7:    set by both drivers with the IRQ, unknown
+   The legacy DMA and IRQ reach the chipset as PC/PCI DMA and serial IRQ. */
+#define EMU8008_LEG_SB_EN           0x00000001u
+#define EMU8008_LEG_ADLIB_EN        0x00000002u
+#define EMU8008_LEG_JOY_EN          0x00000004u
+#define EMU8008_LEG_MPU_EN          0x00000008u
+#define EMU8008_LEG_DMA_SHIFT       6
+#define EMU8008_LEG_IRQ_SHIFT       8
+#define EMU8008_LEG_DISABLE         0x00008000u
+#define EMU8008_LEG_SB_SHIFT        16
+#define EMU8008_LEG_MPU_SHIFT       18
+#define EMU8008_LEG_ADLIB_SHIFT     20
+#define EMU8008_LEG_JOY_SHIFT       24
+/* What the drivers program for 220h, IRQ 5, DMA 1, 330h, 388h and 200h. */
+#define EMU8008_LEG_DEFAULT         0x800C404Fu
+
 /* Interrupt Status bits (IOBase + 0x10, 32-bit W1C) */
 #define EMU8008_INT_BIT23           0x00800000u /* Callback +0x3E724 */
 #define EMU8008_INT_BIT22_20        0x00700000u /* Callback +0x3E728 */
-#define EMU8008_INT_BIT17_16        0x00030000u /* Callback +0x3E72C */
+#define EMU8008_INT_ADC_HALF        0x00010000u
+#define EMU8008_INT_ADC_FULL        0x00020000u
+#define EMU8008_INT_ADC_MASK        (EMU8008_INT_ADC_HALF | EMU8008_INT_ADC_FULL)
 #define EMU8008_INT_BIT9            0x00000200u /* Callback +0x3E73C */
 #define EMU8008_INT_MPU_RX          0x00000100u /* Callback +0x3E734 (MPU-401) */
 #define EMU8008_INT_BIT7            0x00000080u /* Callback +0x3E738 */
 #define EMU8008_INT_WAV_MASK        0x0000005Fu /* Callback +0x3E730 */
+#define EMU8008_INT_VOICE_LOOP      0x00000040u
 
 /* Interrupt Enable bits (IOBase + 0x18, 16-bit R/W) */
 #define EMU8008_INTE_BIT23          0x1000u
 #define EMU8008_INTE_BIT22_20       0x0E00u
-#define EMU8008_INTE_BIT17_16       0x0080u
+#define EMU8008_INTE_ADC            0x0080u
 #define EMU8008_INTE_BIT9           0x0004u
 #define EMU8008_INTE_MPU_RX         0x0002u
 #define EMU8008_INTE_BIT7           0x0001u
 
 /* Wave Capture (Bank 0, Reg 0x01) field masks */
-#define EMU8008_CAP_PAGE_SHIFT      12
-#define EMU8008_CAP_MODE_MASK       0x0300u /* bits [9:8]: 0=stop, 1=mono, 3=stereo */
-#define EMU8008_CAP_MODE_SHIFT      8
-#define EMU8008_CAP_RATE_MASK       0x00E0u /* bits [7:5]: 0..7 -> 48k..8k Hz */
+#define EMU8008_CAP_CONTROL        0x01
+#define EMU8008_CAP_PAGE_MASK       0xFFFFF000u
+#define EMU8008_CAP_MODE_MASK       0x0300u
+#define EMU8008_CAP_MONO            0x0100u
+#define EMU8008_CAP_STEREO          0x0300u
+#define EMU8008_CAP_RATE_MASK       0x00E0u
 #define EMU8008_CAP_RATE_SHIFT      5
-#define EMU8008_CAP_FRAMES_MASK     0x001Fu /* bits [4:0]: frame count */
+#define EMU8008_CAP_SIZE_MASK       0x001Fu
+#define EMU8008_CAP_INPUT_FRAMES    4096
 
 static const uint32_t emu8008_cap_rates[8] = {
     48000, 44100, 32000, 24000, 22050, 16000, 11025, 8000
 };
+
+#define EMU8008_VOICE_COUNT          32
+#define EMU8008_SAMPLE_ADDR_MASK     0x00FFFFFFu
+#define EMU8008_SAMPLE_PAGE_MASK     0x1FFFu
+#define EMU8008_PAGE_TABLE           0x00
+#define EMU8008_LOOP_IRQ_ENABLE      0xE0
+#define EMU8008_LOOP_START_MASK      0xE4
+#define EMU8008_LOOP_END_MASK        0xE5
+#define EMU8008_LOOP_PENDING         0xE6
+#define EMU8008_LOOP_END_PENDING     0xE7
+
+typedef struct emu8008_voice_t {
+    uint32_t phase;
+    uint32_t step;
+    int      gain;
+} emu8008_voice_t;
 
 typedef struct emu8008_t {
     uint8_t  pci_slot;
@@ -119,7 +172,7 @@ typedef struct emu8008_t {
     /* Core Interrupt & Clock state */
     uint32_t int_status;        /* IOBase + 0x10 */
     uint16_t int_enable;        /* IOBase + 0x18 */
-    uint32_t sample_clock;      /* 48 kHz sample counter (Reg 0xE0 bits[19:8]) */
+    uint16_t sample_clock;      /* 48 kHz sample counter (Bank 5, Reg 0x3B) */
     uint16_t chip_id_reg;       /* Reg 0xE0 low bits (must satisfy & 0x0C == 0x0C) */
 
     /* EMU8000/EMU8008 indexed register state */
@@ -128,23 +181,46 @@ typedef struct emu8008_t {
     uint16_t bank4_regs[256];   /* Bank 4 (Data4) 16-bit registers */
     uint16_t bank5_regs[256];   /* Bank 5 (Data5) 16-bit registers */
 
+    /* Native voice registers. The dword and word registers at +08h differ. */
+    uint32_t voice_regs[256];  /* Dword port +04h */
+    uint32_t addr_regs[256];   /* Dword port +08h */
+    uint16_t voice_attenuation[EMU8008_VOICE_COUNT];
+    emu8008_voice_t voices[EMU8008_VOICE_COUNT];
+    uint32_t active_voices;
+    uint32_t loop_irq_queue;
+    int      playback_pos;
+    int32_t  playback_frame[2];
+    int32_t  playback_buffer[WTBUFLEN * 2];
+    int      playback_gain[2];
+
     /* Wave Capture / ADC DMA state (Bank 0, Reg 0x01) */
-    uint32_t cap_phys_addr;
-    uint8_t  cap_mode;          /* 0=stop, 1=mono, 3=stereo */
-    uint8_t  cap_rate_idx;      /* 0..7 */
-    uint8_t  cap_frames;
+    uint32_t cap_rate;
+    uint32_t cap_size;
     uint32_t cap_buf_pos;
+    uint32_t cap_phase;
+    uint8_t  cap_channels;
     uint8_t  cap_active;
+
+    /* Host samples arrive in blocks and are consumed by the emulated ADC clock. */
+    int16_t  cap_input[EMU8008_CAP_INPUT_FRAMES][2];
+    uint32_t cap_input_read;
+    uint32_t cap_input_write;
+    uint32_t cap_input_rate;
+    uint32_t cap_input_phase;
+    uint8_t  cap_input_ready;
+    uint8_t  cap_source[2];
+    double   cap_gain[2];
+    int      cap_mic_boost;
 
     /* AC97 / Codec Mixer state (IOBase + 0x16/0x1C/0x1E) */
     uint8_t  ac97_latch;
     uint8_t  ac97_index;
-    uint16_t ac97_regs[128];
     uint16_t codec_ext_regs[3]; /* 0xEB..0xED redirected to Bank 0 0x01EB..0x01ED */
     ac97_codec_t *ac97_codec;
 
     /* Sub-devices */
     emu8k_t  *emu8k;
+    void     *src_wt;
     mpu_t    *mpu;
     sb_t     *sb_legacy;
     void     *gameport;
@@ -164,7 +240,7 @@ emu8008_update_irq(emu8008_t *dev)
         assert_irq = 1;
     if ((dev->int_status & EMU8008_INT_BIT22_20) && (dev->int_enable & EMU8008_INTE_BIT22_20))
         assert_irq = 1;
-    if ((dev->int_status & EMU8008_INT_BIT17_16) && (dev->int_enable & EMU8008_INTE_BIT17_16))
+    if ((dev->int_status & EMU8008_INT_ADC_MASK) && (dev->int_enable & EMU8008_INTE_ADC))
         assert_irq = 1;
     if ((dev->int_status & EMU8008_INT_MPU_RX) && (dev->int_enable & EMU8008_INTE_MPU_RX))
         assert_irq = 1;
@@ -195,74 +271,300 @@ emu8008_mpu_irq(void *priv, int state)
     emu8008_update_irq(dev);
 }
 
-static void
-emu8008_clock_tick(void *priv)
-{
-    emu8008_t *dev = (emu8008_t *) priv;
-
-    dev->sample_clock = (dev->sample_clock + 1) & 0x0FFFu;
-    /* ~20.833 us per 48 kHz sample tick */
-    timer_advance_u64(&dev->clock_timer, (uint64_t) (20.833333 * TIMER_USEC));
-}
-
-/* --- EMU8008 Banked Data Port Helpers --- */
+/* --- Wave Capture --- */
 
 static void
 emu8008_put_buffer(int16_t *buffer, int len, void *priv)
 {
     emu8008_t *dev = (emu8008_t *) priv;
-    if (!dev || !dev->cap_mode || !dev->cap_phys_addr || !buffer || len <= 0)
+
+    if (!dev->cap_active)
         return;
 
-    uint32_t rate    = emu8008_cap_rates[dev->cap_rate_idx & 7u];
-    uint32_t step_fp = (SOUND_FREQ << 16) / rate;
-    uint32_t pos_fp  = 0;
-    uint32_t max_fp  = (uint32_t) len << 16;
-    int      stereo  = (dev->cap_mode == 3);
-    int16_t  out_buf[2048];
-    int      out_samples = 0;
+    const int      host_rate = sound_backend_input_get_rate();
+    const uint32_t rate      = (host_rate > 0) ? host_rate : SOUND_FREQ;
 
-    while (pos_fp < max_fp && out_samples < (stereo ? 2046 : 2047)) {
-        int idx = (int) (pos_fp >> 16);
-        if (stereo) {
-            out_buf[out_samples++] = buffer[idx * 2];
-            out_buf[out_samples++] = buffer[idx * 2 + 1];
-        } else {
-            int32_t mono = ((int32_t) buffer[idx * 2] + (int32_t) buffer[idx * 2 + 1]) >> 1;
-            out_buf[out_samples++] = (int16_t) mono;
-        }
-        pos_fp += step_fp;
+    if (dev->cap_input_rate != rate) {
+        dev->cap_input_rate  = rate;
+        dev->cap_input_read  = dev->cap_input_write;
+        dev->cap_input_phase = 0;
+        dev->cap_input_ready = 0;
     }
 
-    uint32_t bytes     = (uint32_t) out_samples * sizeof(int16_t);
-    const uint8_t *src = (const uint8_t *) out_buf;
-    uint32_t prev_half = dev->cap_buf_pos >> 11;
-
-    while (bytes > 0) {
-        uint32_t space = 4096u - dev->cap_buf_pos;
-        uint32_t chunk = (bytes < space) ? bytes : space;
-        dma_bm_write(dev->cap_phys_addr + dev->cap_buf_pos, src, chunk, 4);
-        src += chunk;
-        bytes -= chunk;
-        dev->cap_buf_pos = (dev->cap_buf_pos + chunk) & 0x0FFFu;
-        if ((dev->cap_buf_pos >> 11) != prev_half) {
-            prev_half = dev->cap_buf_pos >> 11;
-            dev->int_status |= 0x00000001u;
-            emu8008_update_irq(dev);
-        }
+    for (int i = 0; i < len; i++) {
+        const uint32_t pos    = dev->cap_input_write++ % EMU8008_CAP_INPUT_FRAMES;
+        dev->cap_input[pos][0] = buffer[i * 2];
+        dev->cap_input[pos][1] = buffer[i * 2 + 1];
+    }
+    if (dev->cap_input_write - dev->cap_input_read > EMU8008_CAP_INPUT_FRAMES) {
+        dev->cap_input_read  = dev->cap_input_write - rate / 25;
+        dev->cap_input_phase = 0;
     }
 }
+
+static void
+emu8008_record_host_frame(emu8008_t *dev, int *left, int *right)
+{
+    const uint32_t available = dev->cap_input_write - dev->cap_input_read;
+    const uint32_t phase     = dev->cap_input_phase + dev->cap_input_rate;
+    const uint32_t advance   = phase / dev->cap_rate;
+
+    *left = *right = 0;
+    /* Prime for two host blocks so capture continues between callbacks. */
+    if (available >= dev->cap_input_rate / 25)
+        dev->cap_input_ready = 1;
+    if (!dev->cap_input_ready || available < 2 || available < advance) {
+        dev->cap_input_ready = 0;
+        return;
+    }
+
+    const int16_t *a        = dev->cap_input[dev->cap_input_read % EMU8008_CAP_INPUT_FRAMES];
+    const int16_t *b        = dev->cap_input[(dev->cap_input_read + 1) % EMU8008_CAP_INPUT_FRAMES];
+    const int64_t  fraction = dev->cap_input_phase;
+
+    *left  = a[0] + (int) ((b[0] - a[0]) * fraction / dev->cap_rate);
+    *right = a[1] + (int) ((b[1] - a[1]) * fraction / dev->cap_rate);
+    dev->cap_input_read += advance;
+    dev->cap_input_phase = phase % dev->cap_rate;
+}
+
+static void
+emu8008_update_record_gain(emu8008_t *dev)
+{
+    if (!dev->ac97_codec)
+        return;
+
+    const uint16_t select = ac97_codec_readw(dev->ac97_codec, 0x1a);
+    const uint16_t gain   = ac97_codec_readw(dev->ac97_codec, 0x1c);
+    const int      muted  = (gain & AC97_MUTE) || (ac97_codec_readw(dev->ac97_codec, 0x26) & 0x0100);
+
+    dev->cap_source[0] = (select >> 8) & 7;
+    dev->cap_source[1] = select & 7;
+    /* The record gain register uses 1.5 dB steps. */
+    dev->cap_gain[0]   = muted ? 0.0 : pow(10.0, ((gain >> 8) & 15) * (1.5 / 20.0));
+    dev->cap_gain[1]   = muted ? 0.0 : pow(10.0, (gain & 15) * (1.5 / 20.0));
+    dev->cap_mic_boost = (ac97_codec_readw(dev->ac97_codec, 0x0e) & 0x0040) ? 10 : 1;
+}
+
+static void
+emu8008_capture_frame(emu8008_t *dev)
+{
+    const unsigned channels = dev->cap_channels;
+    uint8_t        frame[4];
+    int            input[2];
+
+    emu8008_record_host_frame(dev, &input[0], &input[1]);
+    const int mic = (input[0] + input[1]) * dev->cap_mic_boost / 2;
+    for (unsigned c = 0; c < channels; c++) {
+        int sample = 0;
+        if (dev->cap_source[c] == 0)      /* Microphone */
+            sample = mic;
+        else if (dev->cap_source[c] == 4) /* Line In */
+            sample = input[c];
+        sample = (int) (sample * dev->cap_gain[c]);
+        if (sample < INT16_MIN)
+            sample = INT16_MIN;
+        else if (sample > INT16_MAX)
+            sample = INT16_MAX;
+        const uint16_t pcm = (uint16_t) sample;
+        frame[c * 2]     = (uint8_t) pcm;
+        frame[c * 2 + 1] = pcm >> 8;
+    }
+
+    const uint32_t addr = dev->bank0_regs[EMU8008_CAP_CONTROL] & EMU8008_CAP_PAGE_MASK;
+    dma_bm_write(addr + dev->cap_buf_pos, frame, channels * 2, 2);
+    dev->cap_buf_pos += channels * 2;
+
+    if (dev->cap_buf_pos == dev->cap_size) {
+        dev->cap_buf_pos = 0;
+        dev->int_status |= EMU8008_INT_ADC_FULL;
+        emu8008_update_irq(dev);
+    } else if (dev->cap_buf_pos == dev->cap_size / 2) {
+        dev->int_status |= EMU8008_INT_ADC_HALF;
+        emu8008_update_irq(dev);
+    }
+}
+
+static void
+emu8008_capture_enable(emu8008_t *dev, int enable)
+{
+    if (enable && !dev->cap_active) {
+        dev->cap_active      = 1;
+        dev->cap_buf_pos     = 0;
+        dev->cap_phase       = 0;
+        dev->cap_input_read  = dev->cap_input_write;
+        dev->cap_input_phase = 0;
+        dev->cap_input_ready = 0;
+        sound_in_start_input();
+    } else if (!enable && dev->cap_active) {
+        dev->cap_active = 0;
+        sound_in_stop_input();
+    }
+}
+
+static void
+emu8008_capture_update(emu8008_t *dev)
+{
+    const uint32_t mode = dev->bank0_regs[EMU8008_CAP_CONTROL] & EMU8008_CAP_MODE_MASK;
+    emu8008_capture_enable(dev, (mode == EMU8008_CAP_MONO || mode == EMU8008_CAP_STEREO)
+                                && (dev->pci_conf[0x04] & PCI_COMMAND_L_BM));
+}
+
+static void
+emu8008_capture_control(emu8008_t *dev, uint32_t val)
+{
+    /* The VxD programs the ring length per channel. Codes 1–4 select
+       384, 448, 512 and 640 bytes. Every four codes double those lengths. */
+    static const uint16_t sizes[] = { 320, 384, 448, 512 };
+    const unsigned size    = val & EMU8008_CAP_SIZE_MASK;
+    const uint32_t changed  = dev->bank0_regs[EMU8008_CAP_CONTROL] ^ val;
+
+    dev->bank0_regs[EMU8008_CAP_CONTROL] = val;
+    dev->cap_channels = ((val & EMU8008_CAP_MODE_MASK) == EMU8008_CAP_STEREO) ? 2 : 1;
+    dev->cap_size     = (sizes[size & 3] << (size >> 2)) * dev->cap_channels;
+    dev->cap_rate     = emu8008_cap_rates[(val & EMU8008_CAP_RATE_MASK) >> EMU8008_CAP_RATE_SHIFT];
+    if (changed & (EMU8008_CAP_PAGE_MASK | EMU8008_CAP_SIZE_MASK | EMU8008_CAP_MODE_MASK))
+        dev->cap_buf_pos = 0;
+    if (changed & EMU8008_CAP_RATE_MASK) {
+        dev->cap_phase       = 0;
+        dev->cap_input_phase = 0;
+    }
+    emu8008_capture_update(dev);
+}
+
+static void
+emu8008_playback_fill(emu8008_t *dev, int pos)
+{
+    for (; dev->playback_pos < pos; dev->playback_pos++) {
+        dev->playback_buffer[dev->playback_pos * 2]     = dev->playback_frame[0];
+        dev->playback_buffer[dev->playback_pos * 2 + 1] = dev->playback_frame[1];
+    }
+}
+
+static void
+emu8008_voice_enable(emu8008_t *dev, unsigned voice)
+{
+    if ((dev->voice_regs[voice] >> 16) && !(dev->bank4_regs[0xA0 + voice] & 0x80))
+        dev->active_voices |= 1u << voice;
+    else
+        dev->active_voices &= ~(1u << voice);
+}
+
+static void
+emu8008_playback_irq(emu8008_t *dev)
+{
+    if ((dev->int_status & EMU8008_INT_VOICE_LOOP) || !dev->loop_irq_queue)
+        return;
+
+    unsigned voice = 0;
+    while (!(dev->loop_irq_queue & (1u << voice)))
+        voice++;
+
+    dev->loop_irq_queue &= ~(1u << voice);
+    dev->int_status |= EMU8008_INT_VOICE_LOOP | voice;
+    emu8008_update_irq(dev);
+}
+
+static int16_t
+emu8008_playback_sample(uint32_t table, uint32_t addr)
+{
+    uint32_t page = addr >> 11;
+    uint32_t entry;
+    int16_t  sample;
+
+    /* The 8K-entry PCI page table stores the physical page address shifted
+       left one bit, with the virtual page number in the low 13 bits. */
+    dma_bm_read(table + page * 4u, (uint8_t *) &entry, sizeof(entry), 4);
+    if ((entry & EMU8008_SAMPLE_PAGE_MASK) != page)
+        return 0;
+
+    dma_bm_read(((entry & ~EMU8008_SAMPLE_PAGE_MASK) >> 1) + (addr & 0x7FFu) * 2u,
+                (uint8_t *) &sample, sizeof(sample), 2);
+    return sample;
+}
+
+static void
+emu8008_playback_tick(emu8008_t *dev)
+{
+    int32_t left  = 0;
+    int32_t right = 0;
+    const uint32_t table = dev->bank0_regs[EMU8008_PAGE_TABLE] & ~0xFFFu;
+
+    emu8008_playback_fill(dev, SOUND_CLOCK(dev->emu8k ? dev->emu8k->clock : NULL, wavetable_pos_global));
+    if (table && (dev->pci_conf[0x04] & PCI_COMMAND_L_BM)) {
+        for (unsigned i = 0; i < EMU8008_VOICE_COUNT; i++) {
+            const uint32_t bit = 1u << i;
+            if (!(dev->active_voices & bit))
+                continue;
+
+            emu8008_voice_t *voice = &dev->voices[i];
+            const uint32_t addr = dev->addr_regs[i] & EMU8008_SAMPLE_ADDR_MASK;
+            const uint32_t loop_start = dev->voice_regs[0xC0 + i] & EMU8008_SAMPLE_ADDR_MASK;
+            const uint32_t loop_end = dev->voice_regs[0xE0 + i] & EMU8008_SAMPLE_ADDR_MASK;
+            if (loop_end <= loop_start)
+                continue;
+
+            const int pan = dev->voice_regs[0xC0 + i] >> 24;
+            const int sample = (emu8008_playback_sample(table, addr) * voice->gain) >> 15;
+            left  += sample * pan / 255;
+            right += sample * (255 - pan) / 255;
+
+            const uint32_t phase = voice->phase + voice->step;
+            uint32_t next = addr + (phase >> 16);
+            voice->phase = phase & 0xFFFFu;
+            const int crossed_start = addr < loop_start && next >= loop_start;
+            const int crossed_end = next >= loop_end;
+            if (crossed_end)
+                next = loop_start + (next - loop_end) % (loop_end - loop_start);
+
+            dev->addr_regs[i] = (dev->addr_regs[i] & ~EMU8008_SAMPLE_ADDR_MASK) | next;
+            if ((dev->bank0_regs[EMU8008_LOOP_IRQ_ENABLE] & bit) &&
+                ((crossed_start && !(dev->bank0_regs[EMU8008_LOOP_START_MASK] & bit)) ||
+                 (crossed_end && !(dev->bank0_regs[EMU8008_LOOP_END_MASK] & bit)))) {
+                dev->bank0_regs[EMU8008_LOOP_PENDING] |= bit;
+                dev->loop_irq_queue |= bit;
+            }
+        }
+    }
+    dev->playback_frame[0] = (int32_t) (((int64_t) left * dev->playback_gain[0]) >> 15);
+    dev->playback_frame[1] = (int32_t) (((int64_t) right * dev->playback_gain[1]) >> 15);
+    emu8008_playback_irq(dev);
+}
+
+static void
+emu8008_clock_tick(void *priv)
+{
+    emu8008_t *dev = (emu8008_t *) priv;
+
+    dev->sample_clock++;
+    emu8008_playback_tick(dev);
+    if (dev->cap_active) {
+        dev->cap_phase += dev->cap_rate;
+        if (dev->cap_phase >= SOUND_FREQ) {
+            dev->cap_phase -= SOUND_FREQ;
+            emu8008_capture_frame(dev);
+        }
+    }
+    timer_advance_u64(&dev->clock_timer, (1000000 * TIMER_USEC) / SOUND_FREQ);
+}
+
+/* --- EMU8008 Banked Data Port Helpers --- */
 
 static void
 emu8008_get_wt_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     emu8008_t *dev = (emu8008_t *) priv;
-    if (!dev || !dev->emu8k || !buffer || !len)
-        return;
-    emu8k_update(dev->emu8k);
-    for (uint32_t c = 0; c < (uint32_t) len * 2; c++)
-        buffer[c] += dev->emu8k->buffer[c];
-    emu8k_reset_buffer(dev->emu8k);
+    emu8008_playback_fill(dev, len);
+    for (unsigned i = 0; i < len * 2u; i++)
+        buffer[i] += dev->playback_buffer[i];
+    dev->playback_pos = 0;
+
+    if (dev->emu8k) {
+        emu8k_update(dev->emu8k);
+        for (unsigned i = 0; i < len * 2u; i++)
+            buffer[i] += dev->emu8k->buffer[i];
+        emu8k_reset_buffer(dev->emu8k);
+    }
 }
 
 
@@ -270,23 +572,36 @@ static uint32_t
 emu8008_read_reg32(emu8008_t *dev, uint8_t bank, uint8_t idx)
 {
     if ((bank == 6 || bank == 7) && idx == 0xE0) {
-        /* Reg 0xE0: bits[19:8] = sample clock, bits[7:0] = chip ID (0x0C) */
-        return ((dev->sample_clock & 0x0FFFu) << 8) | (dev->chip_id_reg & 0xFFu);
+        /* Reg 0xE0: bits[19:8] = a counter at 32 times the sample rate, with the
+           voice being processed in bits[12:8] and the sample clock above it, and
+           bits[7:0] = chip ID (0x0C). The drivers check that the chip is running
+           by reading the voice up to 32 times for a change, and wait for one of
+           the first voices before some writes. */
+        uint64_t period = (1000000 * TIMER_USEC) / SOUND_FREQ;
+        uint64_t left   = (uint64_t) timer_get_remaining_u64(&dev->clock_timer);
+        uint32_t voice  = (left >= period) ? 0 : (uint32_t) (((period - left) * 32) / period);
+        return (((((uint32_t) dev->sample_clock << 5) | voice) & 0x0FFFu) << 8) | (dev->chip_id_reg & 0xFFu);
     }
 
     static const uint16_t emu8k_bank_ports[4] = { 0x0620, 0x0A20, 0x0A22, 0x0E20 };
 
-    if (bank == 0 && idx == 0x01 && dev->cap_phys_addr) {
-        return (dev->cap_phys_addr & 0xFFFFF000u) |
-               ((uint32_t) (dev->cap_mode & 0x3u) << EMU8008_CAP_MODE_SHIFT) |
-               ((uint32_t) (dev->cap_rate_idx & 0x7u) << EMU8008_CAP_RATE_SHIFT) |
-               (dev->cap_frames & EMU8008_CAP_FRAMES_MASK);
-    }
+    if (bank == 0 && idx == EMU8008_CAP_CONTROL)
+        return dev->bank0_regs[idx];
 
-    if (bank == 4)
+    if (bank == 5 && idx == 0x3B)
+        return dev->sample_clock;
+
+    if (bank == 4) {
+        /* EMU8008.VXD checks bit 6 of 3Eh after sending 26h to 3Fh
+           at the end of chip initialization. */
+        if (idx == 0x3E && (dev->bank4_regs[0x3F] & 0xFF) == 0x26)
+            return dev->bank4_regs[idx] | 0x40;
         return dev->bank4_regs[idx];
+    }
     if (bank == 5)
         return dev->bank5_regs[idx];
+    if (bank == 6 && idx >= 0x20 && idx < 0x40)
+        return dev->voice_attenuation[idx - 0x20];
 
     if (dev->emu8k && bank < 4)
         return emu8k_inl(emu8k_bank_ports[bank], dev->emu8k);
@@ -307,24 +622,13 @@ emu8008_write_reg32(emu8008_t *dev, uint8_t bank, uint8_t idx, uint32_t val)
 
     static const uint16_t emu8k_bank_ports[4] = { 0x0620, 0x0A20, 0x0A22, 0x0E20 };
 
+    if (bank == 0 && idx == EMU8008_CAP_CONTROL) {
+        emu8008_capture_control(dev, val);
+        return;
+    }
+
     if (bank == 0) {
         dev->bank0_regs[idx] = val;
-        if (idx == 0x01) {
-            dev->cap_phys_addr = val & 0xFFFFF000u;
-            dev->cap_mode      = (uint8_t) ((val & EMU8008_CAP_MODE_MASK) >> EMU8008_CAP_MODE_SHIFT);
-            dev->cap_rate_idx  = (uint8_t) ((val & EMU8008_CAP_RATE_MASK) >> EMU8008_CAP_RATE_SHIFT);
-            dev->cap_frames    = (uint8_t) (val & EMU8008_CAP_FRAMES_MASK);
-            if (dev->cap_mode && !dev->cap_active) {
-                dev->cap_buf_pos = 0;
-                dev->cap_active  = 1;
-                sound_in_start_input();
-            } else if (!dev->cap_mode && dev->cap_active) {
-                dev->cap_active = 0;
-                sound_in_stop_input();
-            }
-            emu8008_log(dev->log, "EMU8008: Wave Capture page=%08X mode=%u rate=%uHz frames=%u\n",
-                        dev->cap_phys_addr, dev->cap_mode, emu8008_cap_rates[dev->cap_rate_idx], dev->cap_frames);
-        }
         if (dev->emu8k)
             emu8k_outl(0x0620, val, dev->emu8k);
         return;
@@ -332,11 +636,24 @@ emu8008_write_reg32(emu8008_t *dev, uint8_t bank, uint8_t idx, uint32_t val)
 
     if (bank == 4) {
         dev->bank4_regs[idx] = (uint16_t) val;
+        if (idx >= 0xA0 && idx < 0xC0)
+            emu8008_voice_enable(dev, idx - 0xA0);
         return;
     }
 
     if (bank == 5) {
         dev->bank5_regs[idx] = (uint16_t) val;
+        return;
+    }
+    if (bank == 6 && idx < 0x20) {
+        /* IP is logarithmic, with E000h selecting one source sample per
+           48 kHz tick. The initial CPF/PTRX values only approximate IP. */
+        dev->voices[idx].step = val ? (uint32_t) lround(exp2(((int) (uint16_t) val - 0xE000) / 4096.0) * 65536.0) : 0;
+        return;
+    }
+    if (bank == 6 && idx >= 0x20 && idx < 0x40) {
+        dev->voice_attenuation[idx - 0x20] = (uint16_t) val;
+        dev->voices[idx - 0x20].gain = (int) lround(pow(10.0, -(int) (val & 0xFFu) * 0.375 / 20.0) * 32768.0);
         return;
     }
 
@@ -392,9 +709,7 @@ emu8008_inw(uint16_t port, void *priv)
         case 0x1C:
             if (dev->ac97_index >= 0xEB && dev->ac97_index <= 0xED)
                 return dev->codec_ext_regs[dev->ac97_index - 0xEB];
-            if (dev->ac97_codec)
-                return ac97_codec_readw(dev->ac97_codec, dev->ac97_index);
-            return dev->ac97_regs[dev->ac97_index & 0x7Fu];
+            return dev->ac97_codec ? ac97_codec_readw(dev->ac97_codec, dev->ac97_index) : 0xFFFF;
         default:
             return 0xFFFF;
     }
@@ -408,6 +723,12 @@ emu8008_inl(uint16_t port, void *priv)
 
     if (off <= 0x0D) {
         uint8_t bank = (uint8_t) (off >> 1);
+        switch (bank) {
+            case 0: return dev->bank0_regs[dev->ptr_reg];
+            case 2: return dev->voice_regs[dev->ptr_reg];
+            case 4: return dev->addr_regs[dev->ptr_reg];
+            default: break;
+        }
         return emu8008_read_reg32(dev, bank, dev->ptr_reg);
     }
 
@@ -464,7 +785,10 @@ emu8008_outw(uint16_t port, uint16_t val, void *priv)
 
     if (off <= 0x0D) {
         uint8_t bank = (uint8_t) (off >> 1);
-        emu8008_write_reg32(dev, bank, dev->ptr_reg, val);
+        uint32_t data = val;
+        if (bank == 0 && dev->ptr_reg == EMU8008_CAP_CONTROL)
+            data |= dev->bank0_regs[EMU8008_CAP_CONTROL] & 0xFFFF0000u;
+        emu8008_write_reg32(dev, bank, dev->ptr_reg, data);
         return;
     }
 
@@ -482,10 +806,32 @@ emu8008_outw(uint16_t port, uint16_t val, void *priv)
         case 0x1C:
             if (dev->ac97_index >= 0xEB && dev->ac97_index <= 0xED) {
                 dev->codec_ext_regs[dev->ac97_index - 0xEB] = val;
-            } else {
-                dev->ac97_regs[dev->ac97_index & 0x7Fu] = val;
-                if (dev->ac97_codec)
-                    ac97_codec_writew(dev->ac97_codec, dev->ac97_index, val);
+            } else if (dev->ac97_codec) {
+                ac97_codec_writew(dev->ac97_codec, dev->ac97_index, val);
+                switch (dev->ac97_index) {
+                    case 0x00:
+                        emu8008_update_record_gain(dev);
+                        /* Codec reset also resets master and PCM volume. */
+                        /* fall through */
+                    case 0x02:
+                    case 0x18:
+                        {
+                            int master_l, master_r, pcm_l, pcm_r;
+                            ac97_codec_getattn(dev->ac97_codec, 0x02, &master_l, &master_r);
+                            ac97_codec_getattn(dev->ac97_codec, 0x18, &pcm_l, &pcm_r);
+                            dev->playback_gain[0] = (int) (((int64_t) master_l * pcm_l) >> 15);
+                            dev->playback_gain[1] = (int) (((int64_t) master_r * pcm_r) >> 15);
+                        }
+                        break;
+                    case 0x0E:
+                    case 0x1A:
+                    case 0x1C:
+                    case 0x26:
+                        emu8008_update_record_gain(dev);
+                        break;
+                    default:
+                        break;
+                }
             }
             break;
         default:
@@ -501,6 +847,29 @@ emu8008_outl(uint16_t port, uint32_t val, void *priv)
 
     if (off <= 0x0D) {
         uint8_t bank = (uint8_t) (off >> 1);
+        const uint8_t index = dev->ptr_reg;
+        switch (bank) {
+            case 0:
+                if (index == EMU8008_CAP_CONTROL)
+                    emu8008_capture_control(dev, val);
+                else if (index == EMU8008_LOOP_PENDING || index == EMU8008_LOOP_END_PENDING)
+                    dev->bank0_regs[index] &= ~val;
+                else
+                    dev->bank0_regs[index] = val;
+                return;
+            case 2:
+                dev->voice_regs[index] = val;
+                if (index < EMU8008_VOICE_COUNT)
+                    emu8008_voice_enable(dev, index);
+                return;
+            case 4:
+                dev->addr_regs[index] = val;
+                if (index < EMU8008_VOICE_COUNT)
+                    dev->voices[index].phase = 0;
+                return;
+            default:
+                break;
+        }
         emu8008_write_reg32(dev, bank, dev->ptr_reg, val);
         return;
     }
@@ -508,7 +877,10 @@ emu8008_outl(uint16_t port, uint32_t val, void *priv)
     switch (off) {
         case 0x10:
             /* W1C interrupt acknowledge */
+            if (val & EMU8008_INT_VOICE_LOOP)
+                val |= EMU8008_INT_WAV_MASK;
             dev->int_status &= ~val;
+            emu8008_playback_irq(dev);
             emu8008_update_irq(dev);
             break;
         default:
@@ -517,6 +889,29 @@ emu8008_outl(uint16_t port, uint32_t val, void *priv)
 }
 
 /* --- PCI Configuration Space --- */
+
+static void
+emu8008_legacy_update(emu8008_t *dev)
+{
+    static const int irqs[4] = { 5, 7, 9, 10 };
+    uint32_t         cfg     = dev->pci_conf[0x40] | (dev->pci_conf[0x41] << 8) |
+                               (dev->pci_conf[0x42] << 16) | ((uint32_t) dev->pci_conf[0x43] << 24);
+    int              enable  = !(cfg & EMU8008_LEG_DISABLE);
+    int              sb      = enable && (cfg & EMU8008_LEG_SB_EN);
+    int              adlib   = enable && (cfg & EMU8008_LEG_ADLIB_EN);
+
+    sb_emu8008_legacy_config(dev->sb_legacy,
+                             sb ? (0x220 + (((cfg >> EMU8008_LEG_SB_SHIFT) & 0x03) << 5)) : 0,
+                             adlib ? (0x388 + (((cfg >> EMU8008_LEG_ADLIB_SHIFT) & 0x03) << 2)) : 0,
+                             sb ? irqs[(cfg >> EMU8008_LEG_IRQ_SHIFT) & 0x03] : 0,
+                             sb ? (int) ((cfg >> EMU8008_LEG_DMA_SHIFT) & 0x03) : -1);
+
+    mpu401_change_addr(dev->mpu, (enable && (cfg & EMU8008_LEG_MPU_EN)) ?
+                                 (0x300 + (((cfg >> EMU8008_LEG_MPU_SHIFT) & 0x03) << 4)) : 0);
+
+    gameport_remap(dev->gameport, (enable && (cfg & EMU8008_LEG_JOY_EN)) ?
+                                  (0x200 + ((cfg >> EMU8008_LEG_JOY_SHIFT) & 0x0f)) : 0);
+}
 
 static void
 emu8008_io_remap(emu8008_t *dev, uint16_t new_base)
@@ -533,8 +928,6 @@ emu8008_io_remap(emu8008_t *dev, uint16_t new_base)
         io_sethandler(dev->io_base, EMU8008_IO_SIZE,
                       emu8008_inb, emu8008_inw, emu8008_inl,
                       emu8008_outb, emu8008_outw, emu8008_outl, dev);
-        if (dev->mpu)
-            mpu401_change_addr(dev->mpu, dev->io_base + 0x14);
         emu8008_log(dev->log, "EMU8008: BAR0 mapped at %04X\n", dev->io_base);
     }
 }
@@ -562,6 +955,7 @@ emu8008_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         case 0x04:
             dev->pci_conf[0x04] = val & (PCI_COMMAND_IO | PCI_COMMAND_L_BM);
             emu8008_io_remap(dev, dev->io_base);
+            emu8008_capture_update(dev);
             break;
         case 0x10:
             dev->pci_conf[0x10] = (val & 0xE0u) | 0x01u;
@@ -576,6 +970,10 @@ emu8008_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         case 0x3C:
             dev->pci_conf[0x3C] = val;
             break;
+        case 0x40 ... 0x43:
+            dev->pci_conf[addr] = val;
+            emu8008_legacy_update(dev);
+            break;
         default:
             break;
     }
@@ -588,25 +986,45 @@ emu8008_reset(void *priv)
 {
     emu8008_t *dev = (emu8008_t *) priv;
 
-    dev->int_status  = 0;
-    dev->int_enable  = 0;
-    dev->ptr_reg     = 0;
-    dev->chip_id_reg = 0x0C;
-    dev->cap_mode    = 0;
+    dev->pci_conf[0x40] = EMU8008_LEG_DEFAULT & 0xFF;
+    dev->pci_conf[0x41] = (EMU8008_LEG_DEFAULT >> 8) & 0xFF;
+    dev->pci_conf[0x42] = (EMU8008_LEG_DEFAULT >> 16) & 0xFF;
+    dev->pci_conf[0x43] = EMU8008_LEG_DEFAULT >> 24;
+    emu8008_legacy_update(dev);
+
+    dev->int_status   = 0;
+    dev->int_enable   = 0;
+    dev->ptr_reg      = 0;
+    dev->chip_id_reg  = 0x0C;
+    dev->sample_clock = 0;
+    emu8008_capture_enable(dev, 0);
     memset(dev->bank0_regs, 0, sizeof(dev->bank0_regs));
     memset(dev->bank4_regs, 0, sizeof(dev->bank4_regs));
     memset(dev->bank5_regs, 0, sizeof(dev->bank5_regs));
+    memset(dev->voice_regs, 0, sizeof(dev->voice_regs));
+    memset(dev->addr_regs, 0, sizeof(dev->addr_regs));
+    memset(dev->voice_attenuation, 0, sizeof(dev->voice_attenuation));
+    memset(dev->voices, 0, sizeof(dev->voices));
+    for (unsigned i = 0; i < EMU8008_VOICE_COUNT; i++)
+        dev->voices[i].gain = 32768;
+    dev->active_voices = 0;
+    dev->loop_irq_queue = 0;
+    dev->playback_pos = 0;
+    dev->playback_frame[0] = dev->playback_frame[1] = 0;
+    /* No volume control without a codec. */
+    dev->playback_gain[0] = dev->playback_gain[1] = dev->ac97_codec ? 0 : 32768;
+    emu8008_update_record_gain(dev);
     emu8008_update_irq(dev);
 }
 
 static void *
-emu8008_init(const device_t *info)
+emu8008_init(UNUSED(const device_t *info))
 {
     emu8008_t *dev = calloc(1, sizeof(emu8008_t));
     if (!dev)
         return NULL;
 
-    dev->subsys_id = (uint16_t) info->local;
+    dev->subsys_id = (uint16_t) device_get_config_int("model");
 
     dev->log = log_open("EMU8008");
     emu8008_log(dev->log, "EMU8008: init subsys=%04X\n", dev->subsys_id);
@@ -631,7 +1049,10 @@ emu8008_init(const device_t *info)
     pci_add_card(PCI_ADD_NORMAL, emu8008_pci_read, emu8008_pci_write, dev, &dev->pci_slot);
 
     /* Attach AC97 codec, MPU-401 UART, and legacy SB16 emulation */
-    dev->ac97_codec = device_add(ac97_codec_get(AC97_CODEC_STAC9708));
+    ac97_codec       = &dev->ac97_codec;
+    ac97_codec_count = 1;
+    ac97_codec_id    = 0;
+    device_add(&ct1297_device);
     dev->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));
     if (dev->mpu)
         mpu401_init(dev->mpu, 0, 0, M_UART, 1);
@@ -642,10 +1063,11 @@ emu8008_init(const device_t *info)
     /* EMU8000 wavetable core (ROM-less PCI mode) */
     dev->emu8k = (emu8k_t *) calloc(1, sizeof(emu8k_t));
     if (dev->emu8k)
-        emu8k_init(dev->emu8k, 0, device_get_config_int("onboard_ram"));
+        emu8k_init(dev->emu8k, 0, 0);
 
+    dev->src_wt       = sound_source_add_stream(I_WT, emu8008_get_wt_buffer, dev);
     if (dev->emu8k)
-        wavetable_add_handler(emu8008_get_wt_buffer, dev);
+        dev->emu8k->clock = sound_source_get_pos_ptr(dev->src_wt);
     sound_in_add_handler(emu8008_put_buffer, dev);
 
     /* Creative Gameport Joystick (VIRTUAL\*CTL7009) */
@@ -667,10 +1089,9 @@ emu8008_close(void *priv)
     if (!dev)
         return;
 
-    if (dev->cap_active) {
-        dev->cap_active = 0;
-        sound_in_stop_input();
-    }
+    timer_disable(&dev->clock_timer);
+    sound_source_remove(dev->src_wt);
+    emu8008_capture_enable(dev, 0);
     /* Beige: no sound_in_remove_handler(); sound_reset() clears the input handlers. */
     emu8008_io_remap(dev, 0);
     if (dev->log != NULL) {
@@ -681,61 +1102,32 @@ emu8008_close(void *priv)
         emu8k_close(dev->emu8k);
         free(dev->emu8k);
     }
+    mpu401_change_addr(dev->mpu, 0);
     free(dev->mpu);
     free(dev);
 }
 
 static const device_config_t emu8008_config[] = {
     {
-        .name        = "onboard_ram",
-        .description = "Onboard RAM",
+        .name        = "model",
+        .description = "Model",
         .type        = CONFIG_SELECTION,
-        .default_int = 4096,
+        .default_int = EMU8008_SUBSYS_CT4650,
         .selection   = {
-            { .description = "None",  .value = 0     },
-            { .description = "512 KB", .value = 512  },
-            { .description = "2 MB",  .value = 2048  },
-            { .description = "4 MB",  .value = 4096  },
-            { .description = "8 MB",  .value = 8192  },
-            { .description = ""                      }
+            { .description = "CT4600", .value = EMU8008_SUBSYS_CT4600 },
+            { .description = "CT4650", .value = EMU8008_SUBSYS_CT4650 },
+            { .description = "CT4655", .value = EMU8008_SUBSYS_CT4655 },
+            { .description = ""                                       }
         }
     },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
-const device_t emu8008_ct4600_device = {
-    .name          = "Sound Blaster AWE64D (CT4600)",
-    .internal_name = "emu8008_ct4600",
+const device_t sb_awe64d_device = {
+    .name          = "Sound Blaster AWE64D",
+    .internal_name = "sb_awe64d",
     .flags         = DEVICE_PCI | DEVICE_AUDIO_IN,
-    .local         = EMU8008_SUBSYS_CT4600,
-    .init          = emu8008_init,
-    .close         = emu8008_close,
-    .reset         = emu8008_reset,
-    .available     = NULL,
-    .speed_changed = NULL,
-    .force_redraw  = NULL,
-    .config        = emu8008_config
-};
-
-const device_t emu8008_ct4650_device = {
-    .name          = "Sound Blaster AWE64D (CT4650)",
-    .internal_name = "emu8008_ct4650",
-    .flags         = DEVICE_PCI | DEVICE_AUDIO_IN,
-    .local         = EMU8008_SUBSYS_CT4650,
-    .init          = emu8008_init,
-    .close         = emu8008_close,
-    .reset         = emu8008_reset,
-    .available     = NULL,
-    .speed_changed = NULL,
-    .force_redraw  = NULL,
-    .config        = emu8008_config
-};
-
-const device_t emu8008_ct4655_device = {
-    .name          = "Sound Blaster AWE64D (CT4655)",
-    .internal_name = "emu8008_ct4655",
-    .flags         = DEVICE_PCI | DEVICE_AUDIO_IN,
-    .local         = EMU8008_SUBSYS_CT4655,
+    .local         = 0,
     .init          = emu8008_init,
     .close         = emu8008_close,
     .reset         = emu8008_reset,
