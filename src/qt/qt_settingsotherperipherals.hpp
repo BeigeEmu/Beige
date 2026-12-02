@@ -100,6 +100,7 @@ private slots:
 private:
     Ui::SettingsOtherPeripherals *ui;
     int                           machineId { 0 };
+    bool                          machineSet { false }; /* Beige: a machine was shown (upstream: machineId -1) */
 
     int                           memexp_cfg_changed[4]      = { 0, 0, 0, 0 };
     int                           isarom_cfg_changed[4]      = { 0, 0, 0, 0 };
@@ -107,6 +108,9 @@ private:
     int                           guest_tools_cfg_changed    = 0;
     int                           softpower_cfg_changed      = 0;
     bool                          softpower_card_enabled     = false;
+
+    int                           isaMemoryCards[4] = {};
+    int                           mcaMemoryCards[4] = {};
 
     SettingsCompleter            *scRTC;
     SettingsPcmcia               *pcmcia;   /* the PCMCIA tab */
