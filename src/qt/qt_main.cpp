@@ -65,6 +65,11 @@ extern "C" {
 #include <beige/gdbstub.h>
 #include <beige/version.h>
 #include <beige/renderdefs.h>
+#include <beige/device.h>
+#include <beige/timer.h>
+#include <beige/apm.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
 }
 
 #ifdef Q_OS_WINDOWS
@@ -508,6 +513,15 @@ main_thread_fn()
             pc_run();
             automation_quantum();
 
+            /* Beige: pause_on_sleep (acpi.c): the guest went to sleep. The
+               pause waits for this thread's acknowledgement, so it is made on
+               the UI thread. */
+            if (acpi_sleep_pause_requested())
+                QMetaObject::invokeMethod(main_window, []() {
+                    if (acpi_sleep_pause_requested() && !dopause)
+                        plat_pause(1);
+                }, Qt::QueuedConnection);
+
 #ifdef USE_INSTRUMENT
             if (instru_enabled) {
                 uint64_t elapsed_us       = (elapsed_timer.nsecsElapsed() - start_time) / 1000;
@@ -550,8 +564,10 @@ main_thread_fn()
                 pc_reset_hard_init();
             }
 
-            if (dopause)
+            if (dopause) {
                 ack_pause();
+                acpi_sleep_pause_ack();
+            }
 
             /* Keep answering a GDB client while the machine isn't running. */
             gdbstub_poll();

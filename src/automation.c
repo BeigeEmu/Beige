@@ -2820,7 +2820,7 @@ handle_request(char *line)
         respond_ok_time();
         complete();
         if (acpi_enabled)
-            acpi_pwrbut_pressed = 1;
+            acpi_pwrbut_press();
         else if (device_has_power_button())
             device_power_button();
         else
