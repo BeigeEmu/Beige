@@ -645,6 +645,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     inbox "Chips & Technologies 65550 PCI" driver works at 8 and 16 bpp up to 1024x768x8; the VLB
     card is untested with a guest driver.
   - `debug_cmd dev` dumps both cards' registers.
+- Aquarius VGA-22, an NCR 77C22E on 16-bit ISA (2026-12-02, `src/video/vid_ncr77c22.c`, `aquarius_vga22`;
+  SC11483 RAMDAC, 512 KB/1 MB/2 MB, default 1 MB; BIOS NCR & Award N2.6, `roms/video/ncr/aquarius_vga22_ncr77c22e_n2.6.bin`).
+  Registers from the BIOS and VGADOC's NCR.TXT (no datasheet): SR05 unlock, SR08 = 20h, host/display offsets
+  SR18-1E in 16-unit steps of the plane address (so a bank is `<< 6` in packed chain-4, `<< 4` planar), SR1F
+  character width (4-pixel characters in the 256-colour modes), SR20 extended chain-4, SR21 bit 0 the 8-bit path
+  (renders 256 colours whatever GR05 bit 6: NCR's drivers write GR05 with the write mode alone), CR30/CR31
+  extensions. NCR's Windows 3.1 drivers also need SR26 colour expansion (SR24/25; the planar view's top four
+  bits a byte = four 8-bit pixels), the 64-bit read latch (SR26 bit 6: write mode 1 and expansion use the
+  address's half) and the hardware cursor (SR0A-17: AND then XOR map per line, LSB first on the 77C22E). The
+  ICS2494's mask is unknown: clocks 0-3/7 follow the BIOS's modes, the rest are guesses. Verified: every BIOS
+  mode, HIGH_RES.SYS 2.10's VESA 101h-105h, and in WfW 3.11 NCR's 1992 drivers at 640x480 to 1280x1024x256
+  and 640x480/800x600x32K (`Drivers\Video\NCR\77C22E`). Report: `F:\Claude\Beige\Reports\Aquarius VGA-22 (NCR 77C22E) 2026-12-02.md`.
 - S3 Savage3D, the STB Nitro 3200 (`src/video/vid_s3_savage.c`, AGP and PCI, 5333:8A21, 8 MB;
   BIOS `roms/video/s3savage/n32_110.rom` in `Roms`): ViRGE-style VGA
   core, 128 MB BAR0 (LFB, MMIO at +16 MB with the VGA ports at 8000h + port, six tiled apertures at
