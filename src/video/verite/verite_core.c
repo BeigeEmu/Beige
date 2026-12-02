@@ -1239,13 +1239,15 @@ div_floor_255(int32_t v)
 
 /* YCrCb (red = Cr, green = Y, blue = Cb) to RGB. */
 static void
-pe_yuv_to_rgb(const pixel_engine_t *pe, int32_t c[4])
+pe_yuv_to_rgb(const pixel_engine_t *pe, int32_t c[4], bool v1000)
 {
     int32_t cr = c[0] - 128, y = c[1], cb = c[2] - 128;
     int32_t black = (int32_t) ((pe->fog_color >> 8) & 0xFF);
     int32_t sy    = (int32_t) (pe->yuv_contrast & 0xFF) + 256;
 
-    sy   = sy * (y - black) + 128;
+    /* The rounding bias is 128 on the V2x00 and 127 on the
+       V1000 (RELDIAG5 BIK422 and PET123, 86Box PR 9296). */
+    sy   = sy * (y - black) + (v1000 ? 127 : 128);
     c[0] = clamp_i32(div_floor_255(sy + 407 * cr), 0, 255);
     c[1] = clamp_i32(div_floor_255(sy - 207 * cr - 100 * cb), 0, 255);
     c[2] = clamp_i32(div_floor_255(sy + 515 * cb), 0, 255);
@@ -2470,8 +2472,16 @@ pixel_full(verite_core *c, int32_t x, int32_t y, bool perspective, vram_t *m)
     if (pe->dst_mode & DST_FOG) {
         int32_t f = sat(pe->f), fog[4];
         argb(pe->fog_color, fog);
-        for (int k = 0; k < 3; k++)
-            col[k] = (f * (col[k] - fog[k])) / 255 + fog[k];
+        /* The V2x00 rounds f x Src + (255 - f) x Fog over 255 to the nearest;
+           the V1000 blends in eighths of a byte,
+           (f x Src + (256 - f) x Fog + 128) >> 8 (RELDIAG5 PET106 and PETEST9,
+           86Box PR 9296). */
+        for (int k = 0; k < 3; k++) {
+            if (c->v2x00)
+                col[k] = (clamp_i32(col[k], 0, 255) * f + fog[k] * (255 - f) + 127) / 255;
+            else
+                col[k] = (clamp_i32(col[k], 0, 255) * f + fog[k] * (256 - f) + 128) >> 8;
+        }
     }
     z_mode = (pe->dst_mode >> 12) & 7;
     z_at   = pe->z_base + line_bytes(pe->stride >> 16) * (uint32_t) y + (uint32_t) x * 2;
@@ -2523,7 +2533,7 @@ pixel_full(verite_core *c, int32_t x, int32_t y, bool perspective, vram_t *m)
             decode(fmt, old, bgr, (pe->dst_mode & DST_NO_PAD) != 0, dc);
         pe_blend(pe, col, dc);
     } else if (pe->dst_mode & DST_YUV2RGB)
-        pe_yuv_to_rgb(pe, col);
+        pe_yuv_to_rgb(pe, col, !c->v2x00);
     if (pe->dst_mode & DST_DITHER) {
         uint32_t ox = pe->dither_offset & 3, oy = (pe->dither_offset >> 4) & 3;
         dither      = dither_matrix[((uint32_t) y + oy) & 3][((uint32_t) x + ox) & 3];
