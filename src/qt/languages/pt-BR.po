@@ -1599,10 +1599,10 @@ msgid "Power &off"
 msgstr "&Desligar"
 
 msgid "Suspen&d"
-msgstr ""
+msgstr "Suspen&der"
 
 msgid "Suspend"
-msgstr ""
+msgstr "Suspender"
 
 msgid "Powering off the emulated machine may cause data loss. Are you sure you want to continue?"
 msgstr "Desligar a máquina virtual pode causar perda de dados. Você tem certeza que deseja continuar?"
