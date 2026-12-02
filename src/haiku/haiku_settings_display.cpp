@@ -161,7 +161,9 @@ public:
     {
         for (int i = 0; i < GFXCARD_MAX; i++)
             gfxcard_cfg_changed[i] = false;
-        for (int i = 0; i < 2; i++)
+        /* This page sets the first two slots; the cards of the others are kept
+           for the compatibility checks. */
+        for (int i = 0; i < GFXCARD_MAX; i++)
             video_card[i] = gfxcard[i];
 
         BuildLayout();
@@ -247,10 +249,8 @@ public:
 
         VideoChanged();
 
-        for (int i = 1; i < GFXCARD_MAX; i++) {
-            if (gfxcard[i] == 0)
-                secondary_cfg->SetEnabled(false);
-        }
+        if (gfxcard[1] == 0)
+            secondary_cfg->SetEnabled(false);
     }
 
     bool Handle(BMessage *message) override
@@ -340,8 +340,7 @@ public:
         bool changed = false;
 
         changed |= (gfxcard[0] != video->Value(gfxcard[0]));
-        for (int i = 1; i < GFXCARD_MAX; i++)
-            changed |= (gfxcard[1] != secondary->Value(0));
+        changed |= (gfxcard[1] != secondary->Value(0));
 
         changed |= (voodoo_enabled != Checked(voodoo));
         changed |= (powervr_enabled != Checked(powervr));
@@ -381,8 +380,7 @@ public:
         invert_display   = Checked(inverted);
 
         gfxcard[0] = video->Value(gfxcard[0]);
-        for (int i = 1; i < GFXCARD_MAX; i++)
-            gfxcard[i] = secondary->Value(0);
+        gfxcard[1] = secondary->Value(0);
 
         voodoo_enabled             = Checked(voodoo);
         powervr_enabled            = Checked(powervr);
@@ -394,8 +392,8 @@ public:
         strncpy(monitor_edid_path, edid_path->Text(), sizeof(monitor_edid_path) - 1);
         monitor_edid_path[sizeof(monitor_edid_path) - 1] = '\0';
 
-        for (int i = 0; i < MONITORS_NUM; i++)
-            cgapal_rebuild_monitor(i);
+        video_monitor_for_each([](monitor_t *monitor, void *) { cgapal_rebuild_monitor(monitor); }, nullptr);
+
     }
 
     /* Qt: isLightPenUsable(). */
@@ -545,7 +543,7 @@ private:
                 continue;
 
             const bool secondary_is_agp = (dev != nullptr) && (dev->flags & DEVICE_AGP);
-            if (video_card_available(c) && device_is_valid(dev, m) && video_card_is_secondary(m, video_card[0], c)
+            if (video_card_available(c) && device_is_valid(dev, m) && video_card_can_select(m, video_card, 1, c)
                 && !(primary_is_agp && secondary_is_agp))
                 secondary->Add(name.c_str(), c);
         }
@@ -702,7 +700,8 @@ private:
     std::string                 previous_edid_path;
 
     int  machine_id        = 0;
-    int  video_card[2]     = { 0, 0 };
+    int  video_card[GFXCARD_MAX] = {};
+
     bool secondary_allowed = true;
     /* The primary list is being filled: the secondary one is built once,
        at the end. */

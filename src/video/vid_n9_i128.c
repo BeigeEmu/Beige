@@ -440,7 +440,7 @@ n9_vga_out(uint16_t addr, uint8_t val, void *priv)
                         if (n9_vga_shown(n9))
                             svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
                     } else {
-                        svga->fullchange = changeframecount;
+                        svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);
                     }
                 }
@@ -683,7 +683,7 @@ n9_recalctimings(svga_t *svga)
                           video_6to8[svga->vgapal[i].b & 0x3f]);
         if (svga->pallook[i] != c) {
             svga->pallook[i] = c;
-            svga->fullchange = changeframecount;
+            svga->fullchange = svga->monitor->mon_changeframecount;
         }
     }
 
@@ -793,7 +793,7 @@ n9_vblank_start(svga_t *svga)
             /* A flip shows lines the change tracking knows nothing of:
                redraw them all, or the other buffer's lines stay. */
             if (a != svga->memaddr_latch)
-                svga->fullchange = changeframecount;
+                svga->fullchange = svga->monitor->mon_changeframecount;
             svga->memaddr_latch = a;
         }
     }
@@ -846,7 +846,7 @@ n9_update_irq(n9_t *n9)
 static inline void
 n9_vram_dirty(n9_t *n9, uint32_t addr)
 {
-    n9->svga.changedvram[(addr & n9->vram_mask) >> 12] = changeframecount;
+    n9->svga.changedvram[(addr & n9->vram_mask) >> 12] = n9->svga.monitor->mon_changeframecount;
 }
 
 static inline uint32_t
@@ -3612,12 +3612,12 @@ n9_g_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
             break;
         case G_DB_ADR2:
             n9->gregs[off >> 2] = val & 0x1ffffff;
-            svga->fullchange    = changeframecount;
+            svga->fullchange    = svga->monitor->mon_changeframecount;
             break;
         case G_DB_PTCH:
             if (!n9_vga_shown(n9))
                 svga->rowoffset = val & 0xfffff0;
-            svga->fullchange = changeframecount;
+            svga->fullchange = svga->monitor->mon_changeframecount;
             break;
         case G_CRT_HAC ... G_CRT_VS:
         case G_CRT_ZOOM:
@@ -4157,7 +4157,7 @@ n9_init(const device_t *info)
     rom_init(&n9->bios_rom, bios_fn, 0xc0000, n9->rom_size, n9->rom_size - 1, 0, MEM_MAPPING_EXTERNAL);
     mem_mapping_disable(&n9->bios_rom.mapping);
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, n9->agp ? &timing_n9_agp : &timing_n9_pci);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, n9->agp ? &timing_n9_agp : &timing_n9_pci, video_monitor_pending);
 
     svga_init(info, &n9->svga, n9, n9->vram_size, n9_recalctimings, n9_vga_in, n9_vga_out, NULL, NULL);
     svga                    = &n9->svga;
@@ -4329,7 +4329,7 @@ n9_force_redraw(void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
-    n9->svga.fullchange = changeframecount;
+    n9->svga.fullchange = n9->svga.monitor->mon_changeframecount;
 }
 
 static int

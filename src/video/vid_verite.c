@@ -284,7 +284,7 @@ static void
 verite_redraw(void *priv)
 {
     verite_t *v            = priv;
-    v->vga.svga.fullchange = changeframecount;
+    v->vga.svga.fullchange = v->vga.svga.monitor->mon_changeframecount;
 }
 
 static uint32_t
@@ -493,7 +493,7 @@ verite_vin_field(void *priv)
                        mem_write8()). */
                     uint32_t a                         = ((addr + i + order[k]) & mask) ^ 3;
                     v->vga.svga.vram[a]                = v->vin_line[i + k];
-                    v->vga.svga.changedvram[a >> 12] = changeframecount;
+                    v->vga.svga.changedvram[a >> 12] = v->vga.svga.monitor->mon_changeframecount;
                 }
             }
         }
@@ -606,7 +606,7 @@ verite_vram_write(verite_t *v, uint32_t addr, uint8_t value)
 {
     addr                                = (addr ^ v->endian) & (v->vram_size - 1);
     v->vga.svga.vram[addr]              = value;
-    v->vga.svga.changedvram[addr >> 12] = changeframecount;
+    v->vga.svga.changedvram[addr >> 12] = v->vga.svga.monitor->mon_changeframecount;
 }
 
 static uint8_t
@@ -966,7 +966,7 @@ verite_init(const device_t *info)
         free(risc_rom);
     }
     v->ramdac = device_add(&bt485_ramdac_device);
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &verite_timing);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &verite_timing, video_monitor_pending);
     svga_init(info, &v->vga.svga, v, v->vram_size, verite_recalctimings,
               verite_vga_in, verite_vga_out, NULL, NULL);
     if (v->chip != VERITE_V1000) {

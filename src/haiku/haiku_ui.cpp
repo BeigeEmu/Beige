@@ -119,11 +119,14 @@ ui_emu_status(int speed_percent)
     /* The refresh rate shown at the right of the status bar, once a second
        like Qt's frameRateTimer. */
     char hz[64];
-    if (monitors[0].mon_dpms)
+    const monitor_t *primary = video_primary_monitor;
+    if (primary == nullptr)
+        hz[0] = '\0';
+    else if (primary->mon_dpms)
         strlcpy(hz, "Monitor in sleep mode", sizeof(hz));
     else
-        snprintf(hz, sizeof(hz), "%i Hz%s", static_cast<int>(monitors[0].mon_actualrenderedframes.load()),
-                 monitors[0].mon_interlace ? "i" : "");
+        snprintf(hz, sizeof(hz), "%i Hz%s", static_cast<int>(primary->mon_actualrenderedframes.load()),
+                 primary->mon_interlace ? "i" : "");
 
     if (main_window != nullptr) {
         BMessage msg(MSG_EMU_STATUS);
@@ -140,22 +143,22 @@ ui_hard_reset_completed(void)
 }
 
 void
-plat_resize_request(int w, int h, int monitor_index)
+plat_resize_request(int w, int h, monitor_t *monitor)
 {
     if (video_fullscreen || is_quit)
         return;
 
     if (vid_resize & 2)
-        plat_resize(fixed_size_x, fixed_size_y, monitor_index);
+        plat_resize(fixed_size_x, fixed_size_y, monitor);
     else
-        plat_resize(w, h, monitor_index);
+        plat_resize(w, h, monitor);
 }
 
 void
-plat_resize(int w, int h, int monitor_index)
+plat_resize(int w, int h, monitor_t *monitor)
 {
-    if (monitor_index != 0) {
-        haiku_monitor_resize(monitor_index, w, h);
+    if (monitor != video_primary_monitor) {
+        haiku_monitor_resize(video_monitor_id(monitor), w, h);
         return;
     }
     if (main_window == nullptr)
@@ -183,16 +186,17 @@ plat_mouse_capture(int on)
 }
 
 void
-ui_init_monitor(int monitor_index)
+ui_init_monitor(monitor_t *monitor)
 {
-    haiku_monitor_init(monitor_index);
+    haiku_monitor_init(video_monitor_id(monitor));
 }
 
 void
-ui_deinit_monitor(int monitor_index)
+ui_deinit_monitor(monitor_t *monitor)
 {
-    haiku_monitor_deinit(monitor_index);
+    haiku_monitor_deinit(video_monitor_id(monitor));
 }
+
 
 void
 ui_update_force_interpreter(void)

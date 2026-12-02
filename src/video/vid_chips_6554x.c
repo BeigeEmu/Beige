@@ -238,7 +238,7 @@ chips_6554x_update_mapping(chips_6554x_t *chips)
         svga->packed_chain4 = packed;
         svga->fast          = (svga->gdcreg[8] == 0xff && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1]) &&
                               ((svga->chain4 && (svga->packed_chain4 || svga->force_old_addr)) || svga->fb_only);
-        svga->fullchange    = changeframecount;
+        svga->fullchange    = svga->monitor->mon_changeframecount;
         svga_recalctimings(svga);
     }
 }
@@ -540,7 +540,7 @@ chips_6554x_blt_put(chips_6554x_t *chips, uint32_t dst, uint8_t s, int smono, in
     }
 
     svga->vram[dst]              = chips_6554x_rop3(chips->dr[4] & 0xff, p, s, svga->vram[dst]);
-    svga->changedvram[dst >> 12] = changeframecount;
+    svga->changedvram[dst >> 12] = svga->monitor->mon_changeframecount;
 }
 
 static void
@@ -1084,7 +1084,7 @@ chips_6554x_xr_write(chips_6554x_t *chips, uint8_t val)
         case 0x28:
         case 0x33:
             if (old != val) {
-                svga->fullchange = changeframecount;
+                svga->fullchange = svga->monitor->mon_changeframecount;
                 svga_recalctimings(svga);
             }
             break;
@@ -1205,7 +1205,7 @@ chips_6554x_out(uint16_t addr, uint8_t val, void *priv)
                         svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
                         svga->memaddr_latch |= (chips->xr[0x0c] & 0x03) << 16;
                     } else {
-                        svga->fullchange = changeframecount;
+                        svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);
                     }
                 }
@@ -1656,13 +1656,13 @@ chips_6554x_init(const device_t *info)
 
     switch (chips->bus) {
         case CHIPS_BUS_PCI:
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_chips_6554x_pci);
+            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_chips_6554x_pci, video_monitor_pending);
             break;
         case CHIPS_BUS_VLB:
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_chips_6554x_vlb);
+            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_chips_6554x_vlb, video_monitor_pending);
             break;
         default:
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_chips_6554x_isa);
+            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_chips_6554x_isa, video_monitor_pending);
             break;
     }
 
@@ -1748,7 +1748,7 @@ chips_6554x_force_redraw(void *priv)
 {
     chips_6554x_t *chips = (chips_6554x_t *) priv;
 
-    chips->svga.fullchange = changeframecount;
+    chips->svga.fullchange = chips->svga.monitor->mon_changeframecount;
 }
 
 // clang-format off

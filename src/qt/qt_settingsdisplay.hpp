@@ -4,7 +4,7 @@
 #include <QWidget>
 
 extern "C" {
-#include <86box/86box.h>
+#include <beige/beige.h>
 }
 
 class QComboBox;

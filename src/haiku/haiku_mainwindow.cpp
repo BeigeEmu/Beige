@@ -654,10 +654,11 @@ MainWindow::MenusBeginning()
     }
     set_enabled(root, MSG_MCA_DEVICES, machine_has_bus(machine, MACHINE_BUS_MCA));
     bool composite = false;
-    for (int i = 0; i < MONITORS_NUM; i++)
-        composite |= monitors[i].mon_composite != 0;
+    video_monitor_for_each([](monitor_t *monitor, void *priv) {
+        *static_cast<bool *>(priv) |= monitor->mon_composite != 0;
+    }, &composite);
     set_enabled(root, MSG_CGA_SETTINGS, composite);
-    set_enabled(root, MSG_FORCE_DEVICE_ASPECT, (monitors[0].mon_device_aspect_x > 0) && (monitors[0].mon_device_aspect_y > 0));
+    set_enabled(root, MSG_FORCE_DEVICE_ASPECT, video_primary_monitor && (video_primary_monitor->mon_device_aspect_x > 0) && (video_primary_monitor->mon_device_aspect_y > 0));
     item_mute->SetLabel(sound_muted ? "Unmute" : "Mute");
 
     mark_by_value(scale_menu, "scale", scale);
@@ -856,10 +857,7 @@ MainWindow::VideoOptionChanged()
     config_save();
     reset_screen_size();
     device_force_redraw();
-    for (int i = 0; i < MONITORS_NUM; i++) {
-        if (monitors[i].target_buffer)
-            video_force_resize_set_monitor(1, i);
-    }
+    video_monitor_for_each([](monitor_t *monitor, void *) { video_force_resize_set_monitor(1, monitor); }, nullptr);
     renderer->UpdateDestination();
     haiku_monitors_update();
 }
@@ -877,8 +875,8 @@ MainWindow::ToggleFullscreen()
         ResizeTo(windowed_frame.Width(), windowed_frame.Height());
         LayoutViews();
         if (vid_resize != 1)
-            ResizeContents((vid_resize == 2) ? fixed_size_x : monitors[0].mon_scrnsz_x,
-                           (vid_resize == 2) ? fixed_size_y : monitors[0].mon_scrnsz_y);
+            ResizeContents((vid_resize == 2) ? fixed_size_x : video_primary_monitor->mon_scrnsz_x,
+                           (vid_resize == 2) ? fixed_size_y : video_primary_monitor->mon_scrnsz_y);
     } else {
         if ((mouse_type != MOUSE_TYPE_NONE) || machine_has_mouse())
             plat_mouse_capture(1);
@@ -1121,10 +1119,7 @@ MainWindow::SettingsClosed(bool apply)
         config_save();
         reset_screen_size();
         device_force_redraw();
-        for (int i = 0; i < MONITORS_NUM; i++) {
-            if (monitors[i].target_buffer)
-                video_force_resize_set_monitor(1, i);
-        }
+        video_monitor_for_each([](monitor_t *monitor, void *) { video_force_resize_set_monitor(1, monitor); }, nullptr);
         status_icons->Refresh();
         status_locks->Refresh();
         LayoutViews();
@@ -1359,10 +1354,7 @@ MainWindow::MessageReceived(BMessage *message)
             scale = message->GetInt32("scale", 1);
             reset_screen_size();
             device_force_redraw();
-            for (int i = 0; i < MONITORS_NUM; i++) {
-                if (monitors[i].target_buffer)
-                    video_force_resize_set_monitor(1, i);
-            }
+            video_monitor_for_each([](monitor_t *monitor, void *) { video_force_resize_set_monitor(1, monitor); }, nullptr);
             ResizeContents(emu_w, emu_h);
             config_save();
             break;
@@ -1421,7 +1413,8 @@ MainWindow::MessageReceived(BMessage *message)
         case MSG_RESIZABLE:
             vid_resize = (vid_resize == 1) ? 0 : 1;
             SetResizable(vid_resize == 1);
-            ResizeContents(monitors[0].mon_scrnsz_x, monitors[0].mon_scrnsz_y);
+            ResizeContents(video_primary_monitor->mon_scrnsz_x, video_primary_monitor->mon_scrnsz_y);
+
             renderer->UpdateDestination();
             config_save();
             break;

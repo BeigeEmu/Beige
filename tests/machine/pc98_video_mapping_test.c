@@ -23,8 +23,9 @@ cpu_bus_stall(int clocks)
     tsc += clocks;
     vram_stall_clocks += clocks;
 }
-monitor_t             monitors[MONITORS_NUM];
-int                   monitor_index_global, frames;
+static monitor_t      test_monitor;
+monitor_t            *video_monitor_pending = &test_monitor;
+int                   frames;
 static mem_mapping_t *maps[12];
 static unsigned       map_count;
 static int            vx_roms, bx4_roms, font_roms = 1;
@@ -163,14 +164,14 @@ mem_mapping_add(mem_mapping_t *m, uint32_t base, uint32_t size,
     maps[map_count++] = m;
 }
 void
-video_inform_monitor(int type, const video_timings_t *p, int n)
+video_inform_monitor(int type, const video_timings_t *p, monitor_t *n)
 {
     (void) type;
     (void) p;
     (void) n;
 }
 void
-video_blit_memtoscreen_monitor(int x, int y, int w, int h, int n)
+video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *n)
 {
     (void) x;
     (void) y;
@@ -179,27 +180,28 @@ video_blit_memtoscreen_monitor(int x, int y, int w, int h, int n)
     (void) n;
 }
 void
-video_wait_for_buffer_monitor(int n)
+video_wait_for_buffer_monitor(monitor_t *n)
 {
     (void) n;
 }
 void
-video_force_resize_set_monitor(uint8_t v, int n)
+video_force_resize_set_monitor(uint8_t v, monitor_t *n)
 {
     (void) v;
     (void) n;
 }
 uint8_t
-video_force_resize_get_monitor(int n)
+video_force_resize_get_monitor(monitor_t *n)
 {
     (void) n;
     return 0;
 }
 void
-set_screen_size(int x, int y)
+set_screen_size_monitor(int x, int y, monitor_t *n)
 {
     (void) x;
     (void) y;
+    (void) n;
 }
 
 static void
@@ -291,7 +293,7 @@ test_text_partitions(void)
     b->dat          = calloc(640 * 400, sizeof(*b->dat));
     for (unsigned y = 0; y < 400; y++)
         b->line[y] = b->dat + y * 640;
-    monitors[0].target_buffer = b;
+    test_monitor.target_buffer = b;
     pc98_video_t *v           = &d->core;
     v->font_rom               = calloc(1, PC98_FONT_ADDRESS_SIZE);
     v->video_ff[3]            = 1;
@@ -374,7 +376,7 @@ test_text_partitions(void)
     free(b->dat);
     free(b);
     free(d);
-    monitors[0].target_buffer = NULL;
+    test_monitor.target_buffer = NULL;
 }
 
 static void
@@ -387,7 +389,7 @@ test_raster_page_switch(void)
     b->dat          = calloc(640 * 400, sizeof(*b->dat));
     for (unsigned y = 0; y < 400; y++)
         b->line[y] = b->dat + y * 640;
-    monitors[0].target_buffer = b;
+    test_monitor.target_buffer = b;
     pc98_video_t *v           = &d->core;
     upd7220_t    *g           = &v->graph_gdc;
     v->video_ff[7]            = 1;
@@ -432,7 +434,7 @@ test_raster_page_switch(void)
     free(b->dat);
     free(b);
     free(d);
-    monitors[0].target_buffer = NULL;
+    test_monitor.target_buffer = NULL;
 }
 
 static void

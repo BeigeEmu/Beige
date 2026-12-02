@@ -608,7 +608,7 @@ s3_savage_aperture_write(uint32_t addr, uint8_t val, void *priv)
         pclog("Savage aperture b %08x -> %06x = %02x\n", addr - dev->aperture_base, va, val);
     }
     dev->svga.vram[va]                = val;
-    dev->svga.changedvram[va >> 12] = changeframecount;
+    dev->svga.changedvram[va >> 12] = dev->svga.monitor->mon_changeframecount;
 }
 
 static void
@@ -632,7 +632,7 @@ s3_savage_aperture_writel(uint32_t addr, uint32_t val, void *priv)
             pclog("Savage aperture l %08x -> %06x = %08x\n", off, va, val);
         }
         *(uint32_t *) &dev->svga.vram[va] = val;
-        dev->svga.changedvram[va >> 12] = changeframecount;
+        dev->svga.changedvram[va >> 12] = dev->svga.monitor->mon_changeframecount;
     } else {
         s3_savage_aperture_writew(addr, val & 0xffff, priv);
         s3_savage_aperture_writew(addr + 2, val >> 16, priv);
@@ -1162,7 +1162,7 @@ savage_render_streams(svga_t *svga)
     if (svga->displine == 0) {
         savage_overlay_latch(dev);
         if ((dev->ov.h > 0) && (dev->ov.x < svga->hdisp) && (dev->ov.y < svga->dispend))
-            svga->fullchange = changeframecount;
+            svga->fullchange = svga->monitor->mon_changeframecount;
     }
 
     dev->primary_render(svga);
@@ -1287,7 +1287,7 @@ savage_lpb_frame_done(savage_t *dev)
             *ctrl ^= 0x10;
     }
     lpb->sel = savage_lpb_sel_bits(*ctrl);
-    dev->svga.fullchange = changeframecount;
+    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 }
 
 /* One byte to the frame buffer. */
@@ -1296,7 +1296,7 @@ savage_lpb_put(savage_t *dev, uint32_t addr, uint8_t val)
 {
     addr &= dev->svga.vram_mask;
     dev->svga.vram[addr]               = val;
-    dev->svga.changedvram[addr >> 12] = changeframecount;
+    dev->svga.changedvram[addr >> 12] = dev->svga.monitor->mon_changeframecount;
 }
 
 /* The U (odd = 0) or V (odd = 1) of pixel x's pair in a YUYV line. */
@@ -1877,13 +1877,13 @@ s3_savage_hwcursor_draw(svga_t *svga, int displine)
                 if (svga->crtc[0x55] & 0x10) {
                     /* X11 */
                     if (dat[0] & 0x8000)
-                        buffer32->line[displine][offset + svga->x_add] = (dat[1] & 0x8000) ? fg : bg;
+                        svga->monitor->target_buffer->line[displine][offset + svga->x_add] = (dat[1] & 0x8000) ? fg : bg;
                 } else {
                     /* Windows */
                     if (!(dat[0] & 0x8000))
-                        buffer32->line[displine][offset + svga->x_add] = (dat[1] & 0x8000) ? fg : bg;
+                        svga->monitor->target_buffer->line[displine][offset + svga->x_add] = (dat[1] & 0x8000) ? fg : bg;
                     else if (dat[1] & 0x8000)
-                        buffer32->line[displine][offset + svga->x_add] ^= 0xffffff;
+                        svga->monitor->target_buffer->line[displine][offset + svga->x_add] ^= 0xffffff;
                 }
             }
 
@@ -2149,7 +2149,7 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                         svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) +
                                               ((svga->crtc[8] & 0x60) >> 5) + (dev->ma_ext << 16);
                     } else {
-                        svga->fullchange = changeframecount;
+                        svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);
                     }
                 }
@@ -2553,7 +2553,7 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             savage_lpb_select(dev, val);
         if ((dev->chip == SAVAGE_3D) && ((addr == 0x81c0) || (addr == 0x81c4) || (addr == SS_DBL_BUF)))
             dev->flip_pending = (savage_primary_start(dev) != dev->disp_base);
-        svga->fullchange                   = changeframecount;
+        svga->fullchange                   = svga->monitor->mon_changeframecount;
         svga_recalctimings(svga);
         return;
     }
@@ -2610,7 +2610,7 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
                 dev->tiled_surf[(addr - 0x48c40) >> 2] = val;
                 /* The Savage4 may scan out a tiled surface (Windows 2000). */
                 if ((dev->chip == SAVAGE_4) && savage_primary_mmio(dev) && !(savage_primary_stride(dev) & 0x80000000)) {
-                    dev->svga.fullchange = changeframecount;
+                    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
                     svga_recalctimings(&dev->svga);
                 }
             }
@@ -2952,7 +2952,7 @@ savage_write_pixel(savage_t *dev, uint32_t addr, uint32_t val, int bytespp)
             *(uint32_t *) &dev->svga.vram[addr & ~3] = val;
             break;
     }
-    dev->svga.changedvram[addr >> 12] = changeframecount;
+    dev->svga.changedvram[addr >> 12] = dev->svga.monitor->mon_changeframecount;
 }
 
 static inline uint32_t
@@ -3649,7 +3649,7 @@ savage3d_mit(savage_t *dev)
             uint32_t a = dst & dev->svga.vram_mask & ~3;
 
             *(uint32_t *) &dev->svga.vram[a] = v;
-            dev->svga.changedvram[a >> 12]   = changeframecount;
+            dev->svga.changedvram[a >> 12]   = dev->svga.monitor->mon_changeframecount;
         } else
             mem_writel_phys(dst, v);
     }
@@ -4402,7 +4402,7 @@ savage_3d_pixel(savage_t *dev, int x, int y, float z, float u, float v, float lo
             *(uint32_t *) &dev->svga.vram[daddr] = (sa << 24) | (sr << 16) | (sg << 8) | sb;
         else
             *(uint16_t *) &dev->svga.vram[daddr] = ((sr >> 3) << 11) | ((sg >> 2) << 5) | (sb >> 3);
-        dev->svga.changedvram[daddr >> 12] = changeframecount;
+        dev->svga.changedvram[daddr >> 12] = dev->svga.monitor->mon_changeframecount;
     }
 
     if (zbuf && (zctrl & 0x10)) {
@@ -4410,7 +4410,7 @@ savage_3d_pixel(savage_t *dev, int x, int y, float z, float u, float v, float lo
             *(uint32_t *) &dev->svga.vram[zaddr] = zval;
         else
             *(uint16_t *) &dev->svga.vram[zaddr] = zval;
-        dev->svga.changedvram[zaddr >> 12]   = changeframecount;
+        dev->svga.changedvram[zaddr >> 12]   = dev->svga.monitor->mon_changeframecount;
     }
 }
 
@@ -4921,7 +4921,7 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
             if (!savage_3d_compare(sten & 7, ref & rmsk, scur & rmsk)) {
                 scur = (scur & ~wmsk) | (savage4_stencil_op((sten >> 20) & 7, scur, ref) & wmsk);
                 *(uint32_t *) &dev->svga.vram[zaddr] = (scur << 24) | zcur;
-                dev->svga.changedvram[zaddr >> 12]   = changeframecount;
+                dev->svga.changedvram[zaddr >> 12]   = dev->svga.monitor->mon_changeframecount;
                 return;
             }
             zpass = savage_3d_compare(zctrl & 7, zval, zcur);
@@ -4932,7 +4932,7 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
         if (!zpass) {
             if (sen) {
                 *(uint32_t *) &dev->svga.vram[zaddr] = (scur << 24) | zcur;
-                dev->svga.changedvram[zaddr >> 12]   = changeframecount;
+                dev->svga.changedvram[zaddr >> 12]   = dev->svga.monitor->mon_changeframecount;
             }
             return;
         }
@@ -4976,7 +4976,7 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
             *(uint32_t *) &dev->svga.vram[daddr] = (sa << 24) | (sr << 16) | (sg << 8) | sb;
         else
             *(uint16_t *) &dev->svga.vram[daddr] = ((sr >> 3) << 11) | ((sg >> 2) << 5) | (sb >> 3);
-        dev->svga.changedvram[daddr >> 12] = changeframecount;
+        dev->svga.changedvram[daddr >> 12] = dev->svga.monitor->mon_changeframecount;
     }
 
     if (zbuf && ((dlc & 0x08000000) || sen)) {
@@ -4985,7 +4985,7 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
                                                    ((dlc & 0x08000000) ? zval : zcur);
         else
             *(uint16_t *) &dev->svga.vram[zaddr] = zval;
-        dev->svga.changedvram[zaddr >> 12] = changeframecount;
+        dev->svga.changedvram[zaddr >> 12] = dev->svga.monitor->mon_changeframecount;
     }
 }
 
@@ -6038,7 +6038,7 @@ s3_savage_init(const device_t *info)
     dev->svga.force_old_addr     = 1;
     dev->svga.vblank_start       = s3_savage_vblank_start;
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, dev->is_agp ? &timing_savage_agp : &timing_savage_pci);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, dev->is_agp ? &timing_savage_agp : &timing_savage_pci, video_monitor_pending);
 
     mem_mapping_add(&dev->linear_mapping, 0, 0,
                     svga_read_linear, svga_readw_linear, svga_readl_linear,
@@ -6157,7 +6157,7 @@ s3_savage_force_redraw(void *priv)
 {
     savage_t *dev = (savage_t *) priv;
 
-    dev->svga.fullchange = changeframecount;
+    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 }
 
 static const device_config_t s3_savage3d_config[] = {

@@ -1695,7 +1695,8 @@ GLRendererView::Render()
     }
 
     /* Screenshots of the shaded picture, as far as it is inside the view. */
-    if ((monitors[owner->Monitor()].mon_screenshots > 0) || (monitors[owner->Monitor()].mon_screenshots_clipboard > 0)) {
+    monitor_t *shot_mon = owner->MonitorPtr();
+    if (shot_mon && ((shot_mon->mon_screenshots > 0) || (shot_mon->mon_screenshots_clipboard > 0))) {
         const int rx = (window_rect.x < 0) ? 0 : window_rect.x;
         const int ry = (window_rect.y < 0) ? 0 : window_rect.y;
         const int rr = ((window_rect.x + window_rect.w) > output_w) ? output_w : (window_rect.x + window_rect.w);
@@ -1715,11 +1716,11 @@ GLRendererView::Render()
                        pixels + ((size_t) (height - y - 1) * width * 4), (size_t) width * 4);
             free(pixels);
 
-            if (monitors[owner->Monitor()].mon_screenshots_clipboard > 0) {
+            if (shot_mon->mon_screenshots_clipboard > 0) {
                 haiku_copy_to_clipboard(image, image->Bounds());
-                monitors[owner->Monitor()].mon_screenshots_clipboard--;
+                shot_mon->mon_screenshots_clipboard--;
             }
-            if (monitors[owner->Monitor()].mon_screenshots > 0) {
+            if (shot_mon->mon_screenshots > 0) {
                 char path[1024];
                 char fn[256];
 
@@ -1739,7 +1740,7 @@ GLRendererView::Render()
 
                 save_png(image, path);
                 image = nullptr;
-                monitors[owner->Monitor()].mon_screenshots--;
+                shot_mon->mon_screenshots--;
             }
             delete image;
         }

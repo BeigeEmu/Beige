@@ -1,7 +1,7 @@
 #ifndef _UNIX_SDL_H
 #define _UNIX_SDL_H
 
-#include <86box/video.h>
+#include <beige/video.h>
 
 #ifdef __cplusplus
 extern "C" {
