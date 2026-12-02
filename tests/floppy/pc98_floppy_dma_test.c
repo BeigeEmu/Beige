@@ -38,12 +38,12 @@ mem_write_phys(void *source, uint32_t address, int size)
     memory_writes += size;
 }
 bool
-m808x_86box_active(void)
+m808x_beige_active(void)
 {
     return false;
 }
 bool
-m808x_86box_dma_cancel_request_ex(void (*cb)(void *), void *p)
+m808x_beige_dma_cancel_request_ex(void (*cb)(void *), void *p)
 {
     (void) cb;
     (void) p;

@@ -53,7 +53,7 @@ ibm5140_clock_wake(void)
     abort();
 }
 bool
-m808x_86box_dma_try_request_ex(unsigned n, void (*cb)(void *), void *p)
+m808x_beige_dma_try_request_ex(unsigned n, void (*cb)(void *), void *p)
 {
     (void) n;
     (void) cb;
@@ -147,12 +147,12 @@ mem_read_phys(void *dest, uint32_t addr, int size)
     abort();
 }
 bool
-m808x_86box_active(void)
+m808x_beige_active(void)
 {
     return false;
 }
 bool
-m808x_86box_dma_cancel_request_ex(void (*cb)(void *), void *p)
+m808x_beige_dma_cancel_request_ex(void (*cb)(void *), void *p)
 {
     (void) cb;
     (void) p;

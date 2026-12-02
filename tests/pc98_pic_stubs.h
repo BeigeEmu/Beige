@@ -3,8 +3,8 @@
 
 #include <stdint.h>
 
-#include <86box/cpu_events.h>
-#include <86box/plat_unused.h>
+#include <beige/cpu_events.h>
+#include <beige/plat_unused.h>
 
 /* These fixtures exercise the legacy PIC without ACPI or an I/O APIC. */
 int          acpi_sleeping;

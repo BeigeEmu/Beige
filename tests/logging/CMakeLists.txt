@@ -9,7 +9,7 @@ endif()
 
 foreach(policy debug release)
     add_executable(logging_${policy}_tests logging_test.c
-        ../../src/86box.c ../../src/utils/log.c)
+        ../../src/beige.c ../../src/utils/log.c)
     target_include_directories(logging_${policy}_tests PRIVATE
         ../../src/include ../../src/cpu "${CMAKE_CURRENT_BINARY_DIR}/include"
         "${PROJECT_BINARY_DIR}/src/include")
