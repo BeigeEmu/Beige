@@ -845,6 +845,8 @@ codegen_init(void)
 #endif
 }
 
+uint32_t codeblock_chain[1 << CODEBLOCK_CHAIN_BITS];
+
 void
 codegen_reset(void)
 {
@@ -864,6 +866,7 @@ codegen_reset(void)
 
     memset(codeblock, 0, BLOCK_SIZE * sizeof(codeblock_t));
     memset(codeblock_hash, 0, HASH_SIZE * sizeof(uint32_t));
+    memset(codeblock_chain, 0, sizeof(codeblock_chain));
     mem_reset_page_blocks();
 
     block_free_list = 0;
