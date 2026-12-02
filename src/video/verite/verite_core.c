@@ -2900,12 +2900,25 @@ pixel_mask(uint32_t bytes)
 
 /* A pixel written by the Fill Engine through the write mask (SGRAM's per bit
    mask: the board reports SGRAM). */
+/* The bytes of a fill's colour or mask word for the pixel at `at`: the word
+   lines up with local memory's byte lanes, so a pixel takes the bytes of its
+   lane, the lowest address the high bytes (a uniform colour is
+   replicated across them). The Win9x Direct3D driver clears
+   RGB565 in byte mode with two packed pixels, 84108410h (86Box PR 9296). */
+static inline uint32_t
+fill_lane(uint32_t word, uint32_t at, uint32_t bytes)
+{
+    return (bytes >= 4) ? word : (word >> (8 * (4 - bytes - (at & 3))));
+}
+
 static void
 fill_pixel(verite_core *c, vram_t *m, uint32_t at, uint32_t bytes, uint32_t value, uint32_t wmask)
 {
     uint32_t mask = pixel_mask(bytes);
 
-    wmask &= mask;
+    /* The write mask's bytes go by local memory lane, the pixel at a word's
+       lowest address taking the high bytes (86Box PR 9296). */
+    wmask = fill_lane(wmask, at, bytes) & mask;
     if (wmask != mask)
         value = (mem_read(m, at, bytes) & ~wmask) | (value & wmask);
     mem_write(m, at, bytes, value & mask);
@@ -2997,7 +3010,7 @@ fill_op(verite_core *c, uint8_t op, uint8_t d, uint8_t s2, uint8_t s1, vram_t *m
     switch (op) {
         case 0xE8:
             for (uint32_t i = 0; i < len; i++)
-                fill_pixel(c, m, addr + i * bytes, bytes, a[2], a[1]);
+                fill_pixel(c, m, addr + i * bytes, bytes, fill_lane(a[2], addr + i * bytes, bytes), a[1]);
             break;
         case 0xE9:
             for (uint32_t i = 0; i < len; i++) {
