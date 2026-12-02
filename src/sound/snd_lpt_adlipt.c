@@ -188,7 +188,9 @@ adlipt_init(const device_t *info)
         }
     }
 
-    music_add_handler(adlib_get_buffer, adlipt->adlib);
+    adlipt->adlib->src = sound_source_add_stream(I_MUSIC, adlib_get_buffer, adlipt->adlib);
+    if (adlipt->adlib->opl.set_clock != NULL)
+        adlipt->adlib->opl.set_clock(adlipt->adlib->opl.priv, sound_source_get_pos_ptr(adlipt->adlib->src));
 
     /* Initialize OPL chip to clean state */
     adlipt_reset_opl(adlipt);
@@ -214,7 +216,7 @@ adlipt_close(void *priv)
        OPL chip device it added is still open: quiet it and close it with us.
        At a hard reset the chip (added later) is closed first -- don't touch it. */
     if (adlipt->adlib) {
-        music_remove_handler(adlib_get_buffer, adlipt->adlib);
+        sound_source_remove(adlipt->adlib->src);
         if (adlipt->adlib->opl.priv && device_has_priv(adlipt->adlib->opl.priv)) {
             adlipt_reset_opl(adlipt);
             device_close_priv(adlipt->adlib->opl.priv);

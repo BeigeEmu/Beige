@@ -43,8 +43,7 @@ typedef struct soundcanvas_t {
     emu88h_t *board;
     int       opts[3]; /* model, factory reset, fast boot */
 
-    float   *buffer;       /* BUFFER_SEGMENTS segments of FRAMES stereo frames */
-    int16_t *buffer_int16;
+    int16_t *buffer_int16; /* BUFFER_SEGMENTS segments of FRAMES stereo frames */
     int      buf_size;     /* bytes */
 
     thread_t *thread_h;
@@ -198,24 +197,18 @@ soundcanvas_thread(void *param)
             }
         }
 
-        if (sound_is_float)
-            memcpy(dev->buffer + pos, render, sizeof(render));
-        else
-            for (int i = 0; i < seg; i++) {
-                float s = render[i] * 32767.0f;
-                if (s > 32767.0f)
-                    s = 32767.0f;
-                if (s < -32768.0f)
-                    s = -32768.0f;
-                dev->buffer_int16[pos + i] = (int16_t) s;
-            }
+        for (int i = 0; i < seg; i++) {
+            float s = render[i] * 32767.0f;
+            if (s > 32767.0f)
+                s = 32767.0f;
+            if (s < -32768.0f)
+                s = -32768.0f;
+            dev->buffer_int16[pos + i] = (int16_t) s;
+        }
 
         pos += seg;
         if (pos >= seg * BUFFER_SEGMENTS) {
-            if (sound_is_float)
-                givealbuffer_midi(dev->buffer, seg * BUFFER_SEGMENTS);
-            else
-                givealbuffer_midi(dev->buffer_int16, seg * BUFFER_SEGMENTS);
+            givealbuffer_midi(dev->buffer_int16, seg * BUFFER_SEGMENTS);
             pos = 0;
         }
     }
@@ -262,11 +255,8 @@ soundcanvas_init(UNUSED(const device_t *info))
     dev->board   = take_board(dev->opts[0], dev->opts[1], dev->opts[2]);
     emu88h_set_gain(dev->board, device_get_config_int("output_gain"));
 
-    dev->buf_size = FRAMES * 2 * BUFFER_SEGMENTS * (sound_is_float ? sizeof(float) : sizeof(int16_t));
-    if (sound_is_float)
-        dev->buffer = calloc(1, dev->buf_size);
-    else
-        dev->buffer_int16 = calloc(1, dev->buf_size);
+    dev->buf_size     = FRAMES * 2 * BUFFER_SEGMENTS * sizeof(int16_t);
+    dev->buffer_int16 = calloc(1, dev->buf_size);
     al_set_midi(SOUND_FREQ, dev->buf_size);
 
     mdev             = calloc(1, sizeof(midi_device_t));
@@ -302,7 +292,6 @@ soundcanvas_close(void *priv)
     scdev = NULL;
 
     park_board(dev->board, dev->opts[0], dev->opts[1], dev->opts[2]);
-    free(dev->buffer);
     free(dev->buffer_int16);
     free(dev);
 }

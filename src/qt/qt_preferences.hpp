@@ -7,6 +7,7 @@
 
 class PreferencesGeneral;
 class PreferencesEmulator;
+class PreferencesSound;
 class PreferencesInput;
 class PreferencesKeyBindings;
 class PreferencesStatusBar;
@@ -62,6 +63,7 @@ private:
 
     PreferencesGeneral         *general;
     PreferencesEmulator        *emulator;
+    PreferencesSound           *sound;
     PreferencesInput           *input;
     PreferencesKeyBindings     *key_bindings;
     PreferencesStatusBar       *status_bar; /* Beige */
