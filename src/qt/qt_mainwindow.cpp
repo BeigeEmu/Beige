@@ -2890,13 +2890,12 @@ MainWindow::on_actionPreferences_triggered()
 void
 MainWindow::applyGlobalPreferences()
 {
+    const auto size = centralWidget()->size();
 #ifdef HAS_COLOR_SCHEME_HINT
     util::applyColorScheme();
 #endif
     /* After the color scheme, which the default style may depend on */
     util::applyStyle();
-
-    auto size = centralWidget()->size();
 
     Preferences::loadTranslators(QCoreApplication::instance());
     Preferences::reloadStrings();
@@ -2918,9 +2917,20 @@ MainWindow::applyGlobalPreferences()
 
     /* Keep the size of the screen while the menus and the status bar change. */
     QTimer::singleShot(200, this, [this, size] () {
+        if (video_fullscreen || isMaximized())
+            return;
         centralWidget()->setFixedSize(size);
         QApplication::processEvents();
+        /* Beige: releaseCentralWidget() keeps a fixed-size mode's window
+           fitted to the bars (a style can change their heights); a resizable
+           window is resized to keep the display size (upstream PR 9079). */
         releaseCentralWidget(size);
+        if (vid_resize == 1) {
+            const int barsHeight = menuBar()->height()
+                + (statusBar()->height() * !hide_status_bar)
+                + (ui->toolBar->height() * !hide_tool_bar);
+            resize(size.width(), size.height() + barsHeight);
+        }
     });
 
     updateShortcuts();
@@ -2969,9 +2979,11 @@ MainWindow::changeEvent(QEvent *event)
         auto size = this->centralWidget()->size();
         QApplication::setFont(Preferences::getUIFont());
         processEventsOnlyWhenPausedOrModal();
-        main_window->centralWidget()->setFixedSize(size);
-        processEventsOnlyWhenPausedOrModal();
-        main_window->releaseCentralWidget(size);
+        if (!isFullScreen() && !isMaximized()) {
+            main_window->centralWidget()->setFixedSize(size);
+            processEventsOnlyWhenPausedOrModal();
+            main_window->releaseCentralWidget(size);
+        }
     }
 #endif
     QWidget::changeEvent(event);
