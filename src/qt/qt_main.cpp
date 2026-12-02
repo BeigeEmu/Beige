@@ -32,6 +32,8 @@
 #include <QPushButton>
 #include <QFile>
 
+#include <vector>
+
 #ifdef Q_OS_MACOS
 #    include <pthread/qos.h>
 #endif
@@ -581,8 +583,20 @@ main_thread_fn()
     cpu_profile_stop();
     cpu_thread_running = false;
     is_quit            = 1;
+    /* Beige: close the other monitors' windows first. With is_quit set, a
+       monitor window refuses to close, and that would hold up the quit
+       (upstream closes them later, in pc_close(), which runs only after the
+       Qt event loop has ended). */
+    std::vector<monitor_t *> secondary;
+    video_monitor_for_each([](monitor_t *monitor, void *priv) {
+        if (monitor != video_primary_monitor)
+            static_cast<std::vector<monitor_t *> *>(priv)->push_back(monitor);
+    }, &secondary);
+    for (monitor_t *monitor : secondary)
+        ui_deinit_monitor(monitor);
 
-    QTimer::singleShot(0, QApplication::instance(), []() { QApplication::processEvents(); QApplication::instance()->quit(); });
+    QTimer::singleShot
+(0, QApplication::instance(), []() { QApplication::processEvents(); QApplication::instance()->quit(); });
 }
 
 static std::thread *main_thread;
