@@ -106,7 +106,7 @@ typedef struct weitek_t {
     mem_mapping_t mapping;
 } weitek_t;
 
-int weitek_3167 = 0;
+int weitek_fpu = 0;
 
 #ifdef ENABLE_WEITEK_LOG
 int weitek_do_log = ENABLE_WEITEK_LOG;
@@ -136,7 +136,7 @@ weitek_cpu_family_ok(const cpu_family_t *family)
 int
 weitek_fitted(void)
 {
-    return weitek_3167 && weitek_cpu_family_ok(cpu_f) && !machine_has_flags(machine, MACHINE_NO_FPU_SOCKET);
+    return weitek_fpu && weitek_cpu_family_ok(cpu_f) && !machine_has_flags(machine, MACHINE_NO_FPU_SOCKET);
 }
 
 /* INTR: an exception accumulated in AE whose mask bit in EM is low. It is a
