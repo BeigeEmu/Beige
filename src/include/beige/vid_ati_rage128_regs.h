@@ -402,19 +402,24 @@
    is 0. */
 #define RAGE128_BM_QUEUE_FREE_STATUS 0x0a14
 #define RAGE128_BM_QUEUE_FREE_IDLE   0x00802222
-/* Descriptor-list bus master (vid_ati_rage128_bm.c; Bus Master
-   supplement, pages BM-1 to BM-7). BM_FRAME_BUF_OFFSET to
-   BM_QUEUE_STATUS are read-only. Each of the four VIP channels has a
-   BUF register, [RW], that takes the trigger in [3:0] and the
-   paragraph-aligned physical address of a descriptor table in [31:4],
-   and an ACTIVE register, [R], with the same layout. The three capture
-   buffers, BM_VIDCAP_ACTIVE and BM_GUI have the same layout and are
-   [RW]. Every field resets to 0. */
+/* Descriptor-list bus master (vid_ati_rage128_bm.c).
+   BM_FRAME_BUF_OFFSET to BM_QUEUE_STATUS are read-only. Each of the
+   four VIP channels has a BUF register, [RW], that takes the trigger in
+   [3:0] and the paragraph-aligned physical address of a descriptor
+   table in [31:4], and an ACTIVE register, [R], with the same layout.
+   The three capture buffers, BM_VIDCAP_ACTIVE and BM_GUI have the same
+   layout and are [RW]. Every field resets to 0 except the EMPTY counts
+   of BM_QUEUE_STATUS. */
 #define RAGE128_BM_FRAME_BUF_OFFSET  0x0a00
 #define RAGE128_BM_SYSTEM_MEM_ADDR   0x0a04
 #define RAGE128_BM_COMMAND           0x0a08
 #define RAGE128_BM_STATUS            0x0a0c
 #define RAGE128_BM_QUEUE_STATUS      0x0a10
+/* BM_QUEUE_STATUS at its reset value, every queue empty and idle:
+   BM_VIP0_EMPTY to BM_VIP3_EMPTY [15:0] are 2 each, BM_VIDCAP_EMPTY
+   [23:20] is 8, and the _ACTIVE bits [31:24] are 0. Same bits as the
+   idle BM_QUEUE_FREE_STATUS. */
+#define RAGE128_BM_QUEUE_STATUS_IDLE 0x00802222
 #define RAGE128_BM_VIP0_BUF          0x0a20 /* VIPn_BUF at 0x0a20 + n * 0x10 */
 #define RAGE128_BM_VIP0_ACTIVE       0x0a24 /* VIPn_ACTIVE at 0x0a24 + n * 0x10 */
 #define RAGE128_BM_VIP3_ACTIVE       0x0a54
@@ -568,6 +573,8 @@
 #define RAGE128_OV0_SCALE_CNTL                 0x0420
 #define RAGE128_OV0_SCALER_PIX_EXPAND                0x00000001
 #define RAGE128_OV0_SCALER_Y2R_TEMP                  0x00000002
+#define RAGE128_OV0_SCALER_HORZ_PICK_NEAREST         0x00000004 /* horizontal filter phase 0 */
+#define RAGE128_OV0_SCALER_VERT_PICK_NEAREST         0x00000008 /* vertical filter phase 0 */
 #define RAGE128_OV0_SCALER_SIGNED_UV                 0x00000010
 #define RAGE128_OV0_SCALER_SURFAC_FORMAT             0x00000f00
 #define RAGE128_OV0_SCALER_FORMAT_SHIFT              8
@@ -598,9 +605,18 @@
 #define RAGE128_OV0_AUTO_FLIP_CNTL             0x0470
 #define RAGE128_OV0_SOFT_BUF_NUM                     0x00000007 /* base address register 0-5 */
 #define RAGE128_OV0_SOFT_BUF_ODD                     0x00000010
+#define RAGE128_OV0_IGNORE_REPEAT_FIELD              0x00000020
 #define RAGE128_OV0_SOFT_EOF_TOGGLE                  0x00000040 /* double buffered: a change
                                                                    submits the field above */
+#define RAGE128_OV0_VID_PORT_SELECT_MASK             0x00000300
+#define RAGE128_OV0_VID_PORT_SOFTWARE                0x00000200
+#define RAGE128_OV0_SHIFT_EVEN_DOWN                  0x00040000
+#define RAGE128_OV0_SHIFT_ODD_DOWN                   0x00080000
 #define RAGE128_OV0_DEINTERLACE_PATTERN        0x0474
+#define RAGE128_OV0_DEINT_PAT_MASK                   0x000fffff /* ten 2-bit directives */
+#define RAGE128_OV0_DEINT_PAT_PNTR_SHIFT             24         /* [27:24], read only */
+#define RAGE128_OV0_DEINT_PAT_PNTR_MASK              0x0f000000
+#define RAGE128_OV0_DEINT_PAT_LEN_M1_SHIFT           28
 #define RAGE128_OV0_H_INC                      0x0480
 #define RAGE128_OV0_STEP_BY                    0x0484
 #define RAGE128_OV0_P1_H_ACCUM_INIT            0x0488
@@ -686,12 +702,13 @@
 #define RAGE128_SUBPIC_V_ACC                   0x0588
 
 /* VCLK_ECP_CNTL.ECP_DIV [9:8]: divides the pixel clock down to the
-   overlay scaler clock, ECP, which may not exceed 125 MHz. The X driver folds the divider
-   into OV0_H_INC: it computes h_inc = (src_w << (12 + ecp_div)) /
-   drw_w and halves it, raising OV0_STEP_BY, while it is 2.0 or more
-   (xf86-video-r128 r128_video.c R128ECP and R128DisplayVideo422). The
-   source step per output pixel is therefore (H_INC << (STEP_BY - 1)) >>
-   ECP_DIV. */
+   overlay scaler clock, ECP, which may not exceed 125 MHz. The X driver
+   folds the divider into OV0_H_INC: it computes h_inc = (src_w << (12 +
+   ecp_div)) / drw_w and halves it, raising OV0_STEP_BY, while it is 2.0
+   or more (xf86-video-r128 r128_video.c R128ECP and
+   R128DisplayVideo422). The scaler makes one output pixel per ECP
+   clock, so the source step per ECP clock is H_INC << (STEP_BY - 1),
+   and each output repeats across 2^ECP_DIV screen pixels. */
 #define RAGE128_ECP_DIV_SHIFT 8
 
 /* Surface translation and AGP control. AGP_CNTL_B holds miscellaneous
@@ -808,6 +825,7 @@
    clock. It resets to 0, the PCICLK pin, until a mode set selects the
    PPLL. */
 #define RAGE128_VCLK_SRC_SEL_MASK 0x3
+#define RAGE128_VCLK_SRC_PCICLK   0
 #define RAGE128_VCLK_SRC_PPLL     3
 
 /* ------------------------------------------------------------------ */
