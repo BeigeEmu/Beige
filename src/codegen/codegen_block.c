@@ -974,7 +974,7 @@ remove_from_block_list(codeblock_t *block, UNUSED(uint32_t pc))
         if (block->next)
             codeblock[block->next].prev = BLOCK_INVALID;
         else
-            mem_flush_write_page(block->phys, 0);
+            mem_write_page_uncoded(block->phys);
     }
 
     if (!(block->flags & CODEBLOCK_HAS_PAGE2)) {
@@ -995,7 +995,7 @@ remove_from_block_list(codeblock_t *block, UNUSED(uint32_t pc))
         if (block->next_2)
             codeblock[block->next_2].prev_2 = BLOCK_INVALID;
         else
-            mem_flush_write_page(block->phys_2, 0);
+            mem_write_page_uncoded(block->phys_2);
     }
 }
 
