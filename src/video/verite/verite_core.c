@@ -2643,9 +2643,16 @@ draw_param(verite_core *c, uint8_t op, uint8_t d, uint8_t s2, uint8_t s1, vram_t
                 values[k] += deltas[k];
         }
     }
-    if (op & 1)
+    if (op & 1) {
         pe->cnt = 0;
-    else {
+        /* The V1000 leaves D = S2 + Cnt x S1 after an rdraw, from the operands
+           as they were before it (RELDIAG5 PETEST13 and others, 86Box PR
+           9296); the V2x00 leaves D alone. */
+        if (!c->v2x00) {
+            for (int k = 0; k < count; k++)
+                set_draw_reg(c, d, (uint8_t) k, values[k] + deltas[k]);
+        }
+    } else {
         pe->cnt = (uint32_t) (uint16_t) (cnt - 1);
         for (int k = 0; k < count; k++)
             set_draw_reg(c, d, (uint8_t) k, values[k] + deltas[k]);
