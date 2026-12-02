@@ -1584,16 +1584,19 @@ msgstr "So:"
 msgid "ACPI shutdown"
 msgstr "Apagada ACPI"
 
-msgid "ACP&I shutdown"
-msgstr "Apagada ACP&I"
+msgid "&ACPI shutdown"
+msgstr "Apagada &ACPI"
 
 msgid "Power off"
 msgstr ""
 
-msgid "Power &off…"
+msgid "Power &off"
 msgstr ""
 
-msgid "Power &off"
+msgid "Softw&are shutdown"
+msgstr ""
+
+msgid "Software shutdown"
 msgstr ""
 
 msgid "Powering off the emulated machine may cause data loss. Are you sure you want to continue?"

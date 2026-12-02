@@ -1602,17 +1602,20 @@ msgstr "Аудио:"
 msgid "ACPI shutdown"
 msgstr "Сигнал завершения ACPI"
 
-msgid "ACP&I shutdown"
-msgstr "Сигнал завершения ACP&I"
+msgid "&ACPI shutdown"
+msgstr "Сигнал завершения &ACPI"
 
 msgid "Power off"
 msgstr "Выключить питание"
 
-msgid "Power &off…"
-msgstr "Выключить &питание…"
-
 msgid "Power &off"
 msgstr "Выключить &питание"
+
+msgid "Softw&are shutdown"
+msgstr ""
+
+msgid "Software shutdown"
+msgstr ""
 
 msgid "Powering off the emulated machine may cause data loss. Are you sure you want to continue?"
 msgstr "Выключение эмулируемой машины может привести к потере данных. Вы уверены, что хотите продолжить?"

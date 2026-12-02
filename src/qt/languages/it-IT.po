@@ -1636,17 +1636,20 @@ msgstr "Audio:"
 msgid "ACPI shutdown"
 msgstr "Arresto ACPI"
 
-msgid "ACP&I shutdown"
-msgstr "Arresto ACP&I"
+msgid "&ACPI shutdown"
+msgstr "Arresto &ACPI"
 
 msgid "Power off"
 msgstr "Arresta"
 
-msgid "Power &off…"
-msgstr "&Arresta…"
-
 msgid "Power &off"
 msgstr "&Arresta"
+
+msgid "Softw&are shutdown"
+msgstr ""
+
+msgid "Software shutdown"
+msgstr ""
 
 msgid "Powering off the emulated machine may cause data loss. Are you sure you want to continue?"
 msgstr "L'arresto della macchina emulata potrebbe causare la perdita di dati. Sei sicuro di voler continuare?"

@@ -1580,17 +1580,20 @@ msgstr "音频:"
 msgid "ACPI shutdown"
 msgstr "ACPI 关机"
 
-msgid "ACP&I shutdown"
-msgstr "ACPI 关机(&I)"
+msgid "&ACPI shutdown"
+msgstr "ACPI 关机(&A)"
 
 msgid "Power off"
 msgstr "关机"
 
-msgid "Power &off…"
-msgstr "关机(&O)…"
-
 msgid "Power &off"
 msgstr "关机(&O)"
+
+msgid "Softw&are shutdown"
+msgstr ""
+
+msgid "Software shutdown"
+msgstr ""
 
 msgid "Powering off the emulated machine may cause data loss. Are you sure you want to continue?"
 msgstr "直接关机可能导致数据丢失，确定要继续吗？"

@@ -1595,17 +1595,20 @@ msgstr "音訊:"
 msgid "ACPI shutdown"
 msgstr "ACPI 關機"
 
-msgid "ACP&I shutdown"
-msgstr "ACPI 關機(&I)"
+msgid "&ACPI shutdown"
+msgstr "ACPI 關機(&A)"
 
 msgid "Power off"
 msgstr "關閉電源"
 
-msgid "Power &off…"
-msgstr "關閉電源(&O)…"
-
 msgid "Power &off"
 msgstr "關閉電源(&O)"
+
+msgid "Softw&are shutdown"
+msgstr ""
+
+msgid "Software shutdown"
+msgstr ""
 
 msgid "Powering off the emulated machine may cause data loss. Are you sure you want to continue?"
 msgstr "強制關閉電源可能導致模擬機資料流失，確定要繼續嗎？"
