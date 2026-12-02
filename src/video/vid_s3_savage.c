@@ -106,9 +106,14 @@ enum {
 /* Savage4 Rev. B status word 0: the count is 20:0, BCI/3D/2D/MC idle 25-28,
    master engine idle 30. The alternate status word (MM48C60), documented as
    the old layout, has the count in 20:0 too: the Win9x driver waits for bits
-   21-24 and 26 of it, XFree86 for 21 and 23 with 16:0 clear. */
+   21-24 and 26 of it, XFree86 for 21 and 23 with 16:0 clear. Bit 27 must
+   stay clear there: S3's Windows 2000 driver reads it as busy (DirectDraw
+   GetFlipStatus/GetBltStatus return DDERR_WASSTILLDRAWING), and it waits at
+   startup for (MM48C60 & 05FFFFFFh) == 05E00000h (86Box PRs 9222, 9284).
+   MM48C00 reads exactly 5E000000h idle, as S3's Win9x VxD (S3VDD8.VXD)
+   waits for on PBT_APMQUERYSUSPEND. */
 #define S4_STATUS0_IDLE     0x5e000000
-#define S4_ALT_STATUS0_IDLE 0x5fe00000
+#define S4_ALT_STATUS0_IDLE 0x05e00000
 
 #define SERIAL_PORT_SCW (1 << 0)
 #define SERIAL_PORT_SDW (1 << 1)
