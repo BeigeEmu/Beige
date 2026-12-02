@@ -50,13 +50,13 @@ enum {
 
 /* The windows of monitors 1 and up, by messenger: a window that already
    went away just makes a post fail. */
-static BMessenger monitor_windows[MONITORS_NUM];
+static BMessenger monitor_windows[HAIKU_MONITORS];
 static std::mutex monitor_lock;
 
 void
 haiku_monitor_init(int monitor_index)
 {
-    if ((monitor_index < 1) || (monitor_index >= MONITORS_NUM))
+    if ((monitor_index < 1) || (monitor_index >= HAIKU_MONITORS))
         return;
 
     /* A BWindow can be built on any thread; its own thread starts with the
@@ -80,7 +80,7 @@ haiku_monitor_init(int monitor_index)
 void
 haiku_monitor_deinit(int monitor_index)
 {
-    if ((monitor_index < 1) || (monitor_index >= MONITORS_NUM))
+    if ((monitor_index < 1) || (monitor_index >= HAIKU_MONITORS))
         return;
 
     BMessenger target;
@@ -95,7 +95,7 @@ haiku_monitor_deinit(int monitor_index)
 void
 haiku_monitor_resize(int monitor_index, int w, int h)
 {
-    if ((monitor_index < 1) || (monitor_index >= MONITORS_NUM))
+    if ((monitor_index < 1) || (monitor_index >= HAIKU_MONITORS))
         return;
 
     BMessage msg(MSG_RESIZE);
@@ -111,7 +111,7 @@ haiku_monitors_show(bool show)
     BMessage msg(MSG_MONITOR_SHOW);
     msg.AddBool("show", show);
     std::lock_guard<std::mutex> guard(monitor_lock);
-    for (int i = 1; i < MONITORS_NUM; i++)
+    for (int i = 1; i < HAIKU_MONITORS; i++)
         monitor_windows[i].SendMessage(&msg);
 }
 
@@ -119,7 +119,7 @@ void
 haiku_monitors_update(void)
 {
     std::lock_guard<std::mutex> guard(monitor_lock);
-    for (int i = 1; i < MONITORS_NUM; i++)
+    for (int i = 1; i < HAIKU_MONITORS; i++)
         monitor_windows[i].SendMessage(MSG_MONITOR_UPDATE);
 }
 
@@ -218,7 +218,7 @@ void
 MonitorWindow::ShowRemembered()
 {
     if (window_remember) {
-        const auto &ms = monitor_settings[monitor];
+        const auto &ms = *config_get_monitor_settings(monitor);
         /* Qt keeps the window at least 120 pixels in and at most 2048 big. */
         MoveTo((ms.mon_window_x < 120) ? 120 : ms.mon_window_x, (ms.mon_window_y < 120) ? 120 : ms.mon_window_y);
         if ((vid_resize == 1) && (ms.mon_window_w > 0) && (ms.mon_window_h > 0))
@@ -236,10 +236,10 @@ MonitorWindow::RememberGeometry()
         return;
 
     const BRect frame                         = Frame();
-    monitor_settings[monitor].mon_window_x = static_cast<int>(frame.left);
-    monitor_settings[monitor].mon_window_y = static_cast<int>(frame.top);
-    monitor_settings[monitor].mon_window_w = frame.IntegerWidth() + 1;
-    monitor_settings[monitor].mon_window_h = frame.IntegerHeight() + 1;
+    config_get_monitor_settings(monitor)->mon_window_x = static_cast<int>(frame.left);
+    config_get_monitor_settings(monitor)->mon_window_y = static_cast<int>(frame.top);
+    config_get_monitor_settings(monitor)->mon_window_w = frame.IntegerWidth() + 1;
+    config_get_monitor_settings(monitor)->mon_window_h = frame.IntegerHeight() + 1;
 }
 
 void
@@ -262,6 +262,6 @@ haiku_monitors_switch_renderer(int api)
     BMessage msg(MSG_MONITOR_API);
     msg.AddInt32("api", api);
     std::lock_guard<std::mutex> guard(monitor_lock);
-    for (int i = 1; i < MONITORS_NUM; i++)
+    for (int i = 1; i < HAIKU_MONITORS; i++)
         monitor_windows[i].SendMessage(&msg);
 }

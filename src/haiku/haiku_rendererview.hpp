@@ -68,6 +68,9 @@ public:
     void OsdChanged();
 
     int         Monitor() const { return monitor; }
+    /* The core's monitor of this view, nullptr while it has none. */
+    struct monitor_t *MonitorPtr() const;
+
     BMessenger &Messenger() { return messenger; }
 
     /* For the drawing backends (window thread). The frame is read under

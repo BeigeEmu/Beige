@@ -250,7 +250,7 @@ cyberpro_hwcursor_draw(svga_t *svga, int displine)
     uint32_t          c0   = cyberpro_cur_colour(cp, 0);
     uint32_t          c1   = cyberpro_cur_colour(cp, 1);
     int               xpos = svga->x_add + svga->hwcursor_latch.x;
-    uint32_t         *line = buffer32->line[displine];
+    uint32_t         *line = svga->monitor->target_buffer->line[displine];
 
     if (svga->interlace && svga->hwcursor_oddeven)
         addr += bpl;
@@ -2569,7 +2569,7 @@ cyberpro_init(const device_t *info)
         cp->bios_rom.rom[0x7fff] -= (cp->device_id & 0xff);
     }
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_cyberpro);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_cyberpro, video_monitor_pending);
 
     svga_init(info, svga, cp, cp->vram_size,
               cyberpro_recalctimings,

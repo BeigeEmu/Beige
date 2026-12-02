@@ -637,7 +637,7 @@ laguna_vblank_start(svga_t *svga)
         if (dev->vw_pending & (1 << w))
             dev->vwregs[(w << 8) + 0xe4] &= ~0x01;
         if (dev->vwregs[(w << 8) + 0xe4] & 0x02)
-            svga->fullchange = changeframecount;
+            svga->fullchange = svga->monitor->mon_changeframecount;
     }
     dev->vw_pending = 0;
     /* the lines of vertical blank render nothing: their auto-BitBLT safe
@@ -1037,7 +1037,7 @@ laguna_out(uint16_t addr, uint8_t val, void *priv)
                         svga->fullchange = 3;
                         svga_recalctimings(svga);
                     } else {
-                        svga->fullchange = changeframecount;
+                        svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);
                     }
                 }
@@ -1683,7 +1683,7 @@ laguna_cfg_write(laguna_t *dev, int addr, uint8_t val)
             dev->vs_control = (dev->vs_control & ~0x00f00000) | 0x00800000;
             if ((old ^ dev->vs_control) & VSC_EXT_DISP) {
                 laguna_update_cursor(dev);
-                svga->fullchange = changeframecount;
+                svga->fullchange = svga->monitor->mon_changeframecount;
                 svga_recalctimings(svga);
             }
             break;
@@ -2796,7 +2796,7 @@ laguna_vport_field(void *priv)
         }
         laguna_mark(dev, a);
     }
-    dev->svga.fullchange = changeframecount;
+    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 
     dev->vp_status = (odd ? 0x08 : 0x00) | (b ? 0x04 : 0x00);
     if ((mode & 0x100) && (!interl || !odd))
@@ -3149,7 +3149,7 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
     switch (reg & ~1) {
         case 0xc0:
             dev->format = laguna_r16(dev, 0xc0);
-            svga->fullchange = changeframecount;
+            svga->fullchange = svga->monitor->mon_changeframecount;
             svga_recalctimings(svga);
             laguna_update_cursor(dev);
             break;
@@ -5036,7 +5036,7 @@ laguna_vw_write(laguna_t *dev, int r, uint32_t val, int size)
         laguna_log("Laguna: VW write %04x <- %08x (%d) @%04x:%08x\n", 0x8000 | r, val, size, CS, cpu_state.pc);
     if (((r & 0xff) <= 0xe4) && (((r & 0xff) + size) > 0xe4)) {
         dev->vw_pending |= 1 << ((r >> 8) & 7);
-        dev->svga.fullchange = changeframecount;
+        dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
     }
 }
 
@@ -5642,7 +5642,7 @@ laguna_debug_hook(const char *args)
     } else if (!strncmp(args, "pix", 3)) {
         if (sscanf(args + 3, "%d %d", &laguna_pix_x, &laguna_pix_line) != 2)
             laguna_pix_line = -1;
-        dev->svga.fullchange = changeframecount;
+        dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
     } else if (!strncmp(args, "log", 3)) {
         laguna_log_level = atoi(args + 3);
         laguna_log_count = 0;
@@ -5738,7 +5738,7 @@ laguna_init(const device_t *info)
     mem_mapping_set_handler(&dev->svga.mapping, laguna_vga_read, laguna_vga_readw, laguna_vga_readl,
                             laguna_vga_write, laguna_vga_writew, laguna_vga_writel);
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, dev->agp ? &timing_laguna_agp : &timing_laguna_pci);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, dev->agp ? &timing_laguna_agp : &timing_laguna_pci, video_monitor_pending);
 
     mem_mapping_add(&dev->lfb_mapping, 0, 0,
                     laguna_lfb_readb, laguna_lfb_readw, laguna_lfb_readl,
@@ -5821,7 +5821,7 @@ laguna_force_redraw(void *priv)
 {
     laguna_t *dev = (laguna_t *) priv;
 
-    dev->svga.fullchange = changeframecount;
+    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 }
 
 #define LAGUNA_MEMORY_CONFIG(def)                         \

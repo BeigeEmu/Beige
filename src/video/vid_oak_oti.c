@@ -163,7 +163,7 @@ oti_out(uint16_t addr, uint8_t val, void *priv)
                         svga->memaddr_latch   = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) +
                                                 ((svga->crtc[8] & 0x60) >> 5);
                     } else {
-                        svga->fullchange = changeframecount;
+                        svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);
                     }
                 }
@@ -574,7 +574,7 @@ viper_ctl_write(oti_t *oti, uint8_t val)
     p9000_core_set_base(oti->p9000, viper_bases[val & 0x03]);
     if ((old ^ val) & 0x10) {
         p9000_core_set_shown(oti->p9000, !!(val & 0x10));
-        oti->svga.fullchange = changeframecount;
+        oti->svga.fullchange = oti->svga.monitor->mon_changeframecount;
         svga_recalctimings(&oti->svga);
     }
 }
@@ -674,7 +674,7 @@ oti087_update_memsize(oti_t *oti)
 
     svga->vram_mask         = size - 1;
     svga->vram_display_mask = MIN(size, oti->vram_size << 10) - 1;
-    svga->fullchange        = changeframecount;
+    svga->fullchange        = svga->monitor->mon_changeframecount;
 }
 
 static void
@@ -905,7 +905,7 @@ oti087_out(uint16_t addr, uint8_t val, void *priv)
                                               ((svga->crtc[8] & 0x60) >> 5) +
                                               ((oti->regs[0x17] & 0x07) << 16);
                     } else {
-                        svga->fullchange = changeframecount;
+                        svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);
                     }
                 }
@@ -1447,7 +1447,7 @@ oti087_init(oti_t *oti, const device_t *info)
     if (oti->chip_id == OTI_087_VIPER)
         viper_bios_unscramble(&oti->bios_rom);
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, oti->vlb ? &timing_oti087_vlb : &timing_oti087_isa);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, oti->vlb ? &timing_oti087_vlb : &timing_oti087_isa, video_monitor_pending);
 
     /* The full 2 MB the chip addresses; vram_max is what is fitted. */
     svga_init(info, svga, oti, 0x200000,
@@ -1593,9 +1593,9 @@ oti_init(const device_t *info)
            josephillips: Required to show all BIOS
            information on Acer 100T only
         */
-        video_inform(0x1, &timing_oti);
+        video_inform_monitor(0x1, &timing_oti, video_monitor_pending);
     } else
-        video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_oti);
+        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_oti, video_monitor_pending);
 
     svga_init(info, &oti->svga, oti, oti->vram_size << 10,
               oti_recalctimings, oti_in, oti_out, NULL, NULL);
@@ -1639,7 +1639,7 @@ oti_force_redraw(void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
-    oti->svga.fullchange = changeframecount;
+    oti->svga.fullchange = oti->svga.monitor->mon_changeframecount;
 }
 
 static int

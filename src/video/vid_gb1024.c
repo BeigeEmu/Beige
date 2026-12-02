@@ -605,11 +605,12 @@ gb1024_set_pixel_size(gb1024_t *gb, uint8_t val)
            still has its reset timing (all I/O registers 0, UG p. 6-3 /
            PDF 96) times no frame and never replaces it, so blank it here;
            a timed frame overwrites it at the next vertical blank. */
-        if (tiga && (xsize > 0) && (ysize > 0)) {
-            video_wait_for_buffer();
-            for (int y = 0; (y < ysize) && (y < buffer32->h); y++)
-                memset(buffer32->line[y], 0, MIN(xsize, buffer32->w) * sizeof(uint32_t));
-            video_blit_memtoscreen(0, 0, xsize, ysize);
+        monitor_t *mon = gb->vga.svga.monitor;
+        if (tiga && (mon->mon_xsize > 0) && (mon->mon_ysize > 0)) {
+            video_wait_for_buffer_monitor(mon);
+            for (int y = 0; (y < mon->mon_ysize) && (y < mon->target_buffer->h); y++)
+                memset(mon->target_buffer->line[y], 0, MIN(mon->mon_xsize, mon->target_buffer->w) * sizeof(uint32_t));
+            video_blit_memtoscreen_monitor(0, 0, mon->mon_xsize, mon->mon_ysize, mon);
         }
         gb1024_log("GB1024: display source %s\n", tiga ? "GSP" : "VGA");
     }
@@ -654,25 +655,25 @@ gb1024_dac_pixel(const svga_t *svga, uint8_t cmd, uint8_t r, uint8_t g, uint8_t 
 }
 
 static void
-gb1024_blit(int w, int h, int bpp)
+gb1024_blit(monitor_t *mon, int w, int h, int bpp)
 {
     if ((w <= 0) || (h <= 0))
         return;
 
-    if ((w != xsize) || (h != ysize) || video_force_resize_get()) {
-        xsize = w;
-        ysize = h;
-        set_screen_size(xsize, ysize);
+    if ((w != mon->mon_xsize) || (h != mon->mon_ysize) || video_force_resize_get_monitor(mon)) {
+        mon->mon_xsize = w;
+        mon->mon_ysize = h;
+        set_screen_size_monitor(mon->mon_xsize, mon->mon_ysize, mon);
 
-        if (video_force_resize_get())
-            video_force_resize_set(0);
+        if (video_force_resize_get_monitor(mon))
+            video_force_resize_set_monitor(0, mon);
     }
-    video_blit_memtoscreen(0, 0, xsize, ysize);
+    video_blit_memtoscreen_monitor(0, 0, mon->mon_xsize, mon->mon_ysize, mon);
     frames++;
 
-    video_res_x = w;
-    video_res_y = h;
-    video_bpp   = bpp;
+    mon->mon_res_x = w;
+    mon->mon_res_y = h;
+    mon->mon_bpp   = bpp;
 }
 
 /* The refresh cycle of a line puts SRFADR (DPYADR bits 15-2) out as logical
@@ -718,14 +719,14 @@ gb1024_render_line(gb1024_t *gb, const tms34010_line_t *line)
         width >>= 1;
     if (line->interlaced)
         height <<= 1;
-    if (width > buffer32->w)
-        width = buffer32->w;
-    if (height > buffer32->h)
-        height = buffer32->h;
+    if (width > svga->monitor->target_buffer->w)
+        width = svga->monitor->target_buffer->w;
+    if (height > svga->monitor->target_buffer->h)
+        height = svga->monitor->target_buffer->h;
 
     if (line->vblank) {
         if (!gb->in_vblank && !gb->first_line)
-            gb1024_blit(width, height, fetch * 8);
+            gb1024_blit(svga->monitor, width, height, fetch * 8);
         gb->in_vblank  = 1;
         gb->first_line = 1;
         return;
@@ -733,7 +734,7 @@ gb1024_render_line(gb1024_t *gb, const tms34010_line_t *line)
     gb->in_vblank = 0;
 
     if (gb->first_line) {
-        video_wait_for_buffer();
+        video_wait_for_buffer_monitor(svga->monitor);
         gb->first_line = 0;
     }
 
@@ -746,7 +747,8 @@ gb1024_render_line(gb1024_t *gb, const tms34010_line_t *line)
         y = (y << 1) + !line->field;
     if ((y < 0) || (y >= height))
         return;
-    p = buffer32->line[y];
+    p = svga->monitor->target_buffer->line[y];
+
 
     if (!line->enabled) {
         memset(p, 0, width * sizeof(uint32_t));
@@ -859,7 +861,7 @@ gb1024_init(const device_t *info)
     if (gb->bios_rom.rom != NULL)
         memset(gb->bios_rom.rom + 0x6000, 0x00, 0x1000);
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_vga);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_vga, video_monitor_pending);
 
     /* The 82706 is an IBM VGA with no extended registers (I706 p. 4-625..
        4-626 / PDF 8-9). Its memory is one quarter of the board VRAM; the
@@ -951,7 +953,7 @@ gb1024_force_redraw(void *priv)
 {
     gb1024_t *gb = (gb1024_t *) priv;
 
-    gb->vga.svga.fullchange = changeframecount;
+    gb->vga.svga.fullchange = gb->vga.svga.monitor->mon_changeframecount;
 }
 
 // clang-format off

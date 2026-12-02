@@ -23,8 +23,7 @@ static nv3_t    card;
 nv3_t          *nv3 = &card;
 static uint8_t  vram[8192];
 static uint8_t  changed[2];
-monitor_t       monitors[MONITORS_NUM];
-int             monitor_index_global;
+static monitor_t test_monitor;
 static unsigned fills, touches;
 static bool     queue;
 static int32_t  last_y1;
@@ -46,6 +45,7 @@ main(void)
     card.nvbase.svga.vram        = vram;
     card.nvbase.svga.vram_mask   = sizeof(vram) - 1;
     card.nvbase.svga.changedvram = changed;
+    card.nvbase.svga.monitor     = &test_monitor;
     card.pgraph.bpixel[0]        = bpixel_fmt_16bit;
     card.pgraph.bpitch[0]        = 16;
     card.pgraph.rop              = 0xCC;

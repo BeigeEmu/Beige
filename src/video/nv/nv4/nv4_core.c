@@ -1119,7 +1119,7 @@ nv4_init(const device_t *info)
        reaches instance memory only through PRAMIN, which hides it. */
     nv4->ramin_flip = nv4->vram_size - 64;
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, nv4->is_agp ? &timing_nv4_agp : &timing_nv4_pci);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, nv4->is_agp ? &timing_nv4_agp : &timing_nv4_pci, video_monitor_pending);
 
     svga_init(info, &nv4->svga, nv4, nv4->vram_size,
               nv4_recalctimings, nv4_vga_in, nv4_vga_out,

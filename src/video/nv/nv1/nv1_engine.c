@@ -617,7 +617,7 @@ fb_write(nv1_t *nv1, uint32_t a, uint32_t p)
             v[a + 3] = p >> 24;
             break;
     }
-    nv1->svga.changedvram[a >> 12] = changeframecount;
+    nv1->svga.changedvram[a >> 12] = nv1->svga.monitor->mon_changeframecount;
 }
 
 static int

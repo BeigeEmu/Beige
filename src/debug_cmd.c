@@ -150,8 +150,8 @@ debug_cmd_scancode(char c)
 static void
 debug_cmd_shot(const char *path)
 {
-    const monitor_t *mon = &monitors[0];
-    const bitmap_t  *bmp = mon->target_buffer;
+    monitor_t       *mon = video_primary_monitor;
+    const bitmap_t  *bmp = mon ? mon->target_buffer : NULL;
     int              x, y, w, h;
     FILE            *f;
     uint8_t          hdr[54] = { 0 };
@@ -162,7 +162,8 @@ debug_cmd_shot(const char *path)
     }
     /* What the last blit showed: the overscan only when it is displayed
        (the buffer's border rows are not kept up to date otherwise). */
-    video_get_blit_rect_monitor(0, &x, &y, &w, &h);
+    video_get_blit_rect_monitor(mon, &x, &y, &w, &h);
+
     if ((w <= 0) || (h <= 0)) {
         x = y = 0;
         w = mon->mon_xsize + mon->mon_overscan_x;

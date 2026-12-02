@@ -3388,7 +3388,7 @@ i740_init(const device_t *info)
     rom_init(&dev->bios_rom, bios, 0xc0000, dev->rom_size, dev->rom_size - 1, 0, MEM_MAPPING_EXTERNAL);
     mem_mapping_disable(&dev->bios_rom.mapping);
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_i740_agp);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_i740_agp, video_monitor_pending);
 
     svga_init(info, &dev->svga, dev, dev->vram_size, i740_recalctimings, i740_in, i740_out, i740_hwcursor_draw, i740_ovl_draw);
     dev->svga.bpp            = 8;

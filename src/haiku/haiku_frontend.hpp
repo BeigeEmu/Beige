@@ -70,8 +70,15 @@ enum {
     MEDIA_CDROM  = 1,
 };
 
+/* Monitor numbers (video_monitor_id()) the frontend gives a window: the
+   primary and up to seven more. */
+#define HAIKU_MONITORS 8
+
+struct monitor_t;
+
 /* The blit hook given to video_setblit(); runs on the video blit thread. */
-extern "C" void haiku_blit(int x, int y, int w, int h, int monitor_index);
+extern "C" void haiku_blit(int x, int y, int w, int h, struct monitor_t *monitor);
+
 
 /* Sets the window title (haiku_ui.cpp); with nullptr returns it. ui_notify()
    in src/unix/sdl_plat.c uses it to mark the title while paused, so the

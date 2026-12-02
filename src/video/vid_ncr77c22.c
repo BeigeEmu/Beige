@@ -448,7 +448,7 @@ ncr77c22_out(uint16_t addr, uint8_t val, void *priv)
                     ncr_recalc_banks(ncr);
                     ncr_update_latch(ncr);
                     ncr_update_cursor(ncr);
-                    svga->fullchange = changeframecount;
+                    svga->fullchange = svga->monitor->mon_changeframecount;
                     break;
                 case 0x1a:
                 case 0x1b:
@@ -460,7 +460,7 @@ ncr77c22_out(uint16_t addr, uint8_t val, void *priv)
                     break;
                 case 0x1f:
                 case 0x21:
-                    svga->fullchange = changeframecount;
+                    svga->fullchange = svga->monitor->mon_changeframecount;
                     svga_recalctimings(svga);
                     break;
                 default:
@@ -493,7 +493,7 @@ ncr77c22_out(uint16_t addr, uint8_t val, void *priv)
                 if (old != val) {
                     if (idx == 0x31)
                         ncr_update_latch(ncr);
-                    svga->fullchange = changeframecount;
+                    svga->fullchange = svga->monitor->mon_changeframecount;
                     svga_recalctimings(svga);
                 }
                 return;
@@ -512,7 +512,7 @@ ncr77c22_out(uint16_t addr, uint8_t val, void *priv)
                         svga->fullchange = 3;
                         ncr_update_latch(ncr);
                     } else {
-                        svga->fullchange = changeframecount;
+                        svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);
                     }
                 }
@@ -661,7 +661,7 @@ ncr77c22_init(const device_t *info)
 
     rom_init(&ncr->bios_rom, BIOS_AQUARIUS_VGA22_PATH, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_ncr77c22_isa);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_ncr77c22_isa, video_monitor_pending);
 
     svga_init(info, svga, ncr, ncr->vram_size,
               ncr77c22_recalctimings, ncr77c22_in, ncr77c22_out, ncr77c22_hwcursor_draw, NULL);
@@ -734,7 +734,7 @@ ncr77c22_force_redraw(void *priv)
 {
     ncr77c22_t *ncr = (ncr77c22_t *) priv;
 
-    ncr->svga.fullchange = changeframecount;
+    ncr->svga.fullchange = ncr->svga.monitor->mon_changeframecount;
 }
 
 static const device_config_t ncr77c22_config[] = {

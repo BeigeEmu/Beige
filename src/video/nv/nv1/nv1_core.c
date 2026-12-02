@@ -275,7 +275,7 @@ static void
 nv1_redraw(void *priv)
 {
     nv1_t *nv1           = priv;
-    nv1->svga.fullchange = changeframecount;
+    nv1->svga.fullchange = nv1->svga.monitor->mon_changeframecount;
 }
 
 /* The DAC's palette width (RGB_PAL_CTRL bit 7: 1 = 6 bits) and the VGA
@@ -293,7 +293,7 @@ nv1_update_palette_mode(nv1_t *nv1)
             else
                 svga->pallook[i] = makecol32(video_6to8[svga->vgapal[i].r & 0x3f], video_6to8[svga->vgapal[i].g & 0x3f], video_6to8[svga->vgapal[i].b & 0x3f]);
         }
-        svga->fullchange = changeframecount;
+        svga->fullchange = svga->monitor->mon_changeframecount;
     }
 }
 
@@ -858,7 +858,7 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
     if (addr >= NV1_PRAMIN && addr < NV1_USER) {
         uint32_t v                              = nv1_ramin_to_vram(nv1, addr - NV1_PRAMIN);
         *(uint32_t *) &nv1->svga.vram[v & ~3u] = val;
-        nv1->svga.changedvram[v >> 12]         = changeframecount;
+        nv1->svga.changedvram[v >> 12]         = nv1->svga.monitor->mon_changeframecount;
         return;
     }
 }
@@ -897,7 +897,7 @@ nv1_fb_writeb(nv1_t *nv1, uint32_t addr, uint8_t val)
         return;
     addr &= nv1->vram_size - 1;
     nv1->svga.vram[addr]               = val;
-    nv1->svga.changedvram[addr >> 12] = changeframecount;
+    nv1->svga.changedvram[addr >> 12] = nv1->svga.monitor->mon_changeframecount;
 }
 
 /* An access anywhere in NV space; addr is the offset in BAR0. */
@@ -1197,7 +1197,7 @@ nv1_vga_out(uint16_t addr, uint8_t val, void *priv)
                         svga->fullchange    = 3;
                         svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
                     } else {
-                        svga->fullchange = changeframecount;
+                        svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);
                     }
                 }
@@ -1527,7 +1527,7 @@ nv1_init(const device_t *info)
         return NULL;
     }
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv1_timing);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &nv1_timing, video_monitor_pending);
     /* The NV1's game port: the chip decodes I/O 201h (and forwards PRMIO
        201h and PDAC GAME_PORT to it); a joystick is set in the usual place. */
     gameport_add(&gameport_201_device);
