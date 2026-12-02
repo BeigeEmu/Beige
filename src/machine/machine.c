@@ -101,9 +101,12 @@ machine_init_ex(int m)
 
     is_pcjr = !!machine_has_bus(machine, MACHINE_BUS_SIDECAR);
 
-    machine_set_power_button(-1, NULL, NULL);
-
     if (!bios_only) {
+        /* Beige: not for machine_available()'s ROM probe (bios_only), which
+           left a running machine without its power button (upstream PR 9080
+           clears it there too). */
+        machine_set_power_button(-1, NULL, NULL);
+
         machine_log("Initializing as \"%s\"\n", machine_getname(machine));
 
         machine_init_p1();

@@ -2889,6 +2889,8 @@ MainWindow::applyGlobalPreferences()
     Preferences::loadTranslators(QCoreApplication::instance());
     Preferences::reloadStrings();
     ui->retranslateUi(this);
+    /* Beige: retranslateUi() puts the .ui's label back on the soft power off. */
+    updatePowerOffAction();
     QString vmname(vm_name);
     if (vmname.at(vmname.size() - 1) == '"' || vmname.at(vmname.size() - 1) == '\'')
         vmname.truncate(vmname.size() - 1);
