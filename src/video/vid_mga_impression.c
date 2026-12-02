@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Matrox MGA Impression Plus (MGA ATHENA) ISA / VLB / PCI
  *          graphics card with Gouraud-shaded, Z-buffered polygon
@@ -99,7 +99,9 @@
 #include <beige/vid_svga_render.h>
 
 #define ROM_IMPRESSION_PLUS     "roms/video/matrox/mga_impression_plus_v36p.bin"
-#define ROM_IMPRESSION_PLUS_V40 "roms/video/matrox/mga_impression_plus_pci_v40.bin"
+/* Beige: upstream's mga_impression_plus_pci_v40.bin is in the shared set under this name
+   (same contents, git blob 4b7d1c49). */
+#define ROM_IMPRESSION_PLUS_V40 "roms/video/matrox/Matrox Impression (Athena) VC-004 V4.0.vbi"
 
 /* Power Graphic mode window offsets. */
 #define REG_DWGCTL     0x1c00
@@ -385,7 +387,7 @@ static uint32_t athena_idump_data(athena_t *athena);
 /* Logging                                                             */
 /* ------------------------------------------------------------------ */
 
-/* Diagnostic logging, compiled in with ENABLE_MGA_ATHENA_LOG: the card's
+/* Diagnostic logging, compiled in with ENABLE_MGA_IMPRESSION_LOG: the card's
    settings then offer a log level (summary, registers, every access). */
 static void
 athena_log(athena_t *athena, int level, const char *fmt, ...)
@@ -2610,7 +2612,7 @@ athena_init(const device_t *info)
     athena->is_pci    = !!(info->flags & DEVICE_PCI);
     athena->vram_size = device_get_config_int("memory") << 20;
     athena->vram_mask = athena->vram_size - 1;
-#ifdef ENABLE_MGA_ATHENA_LOG
+#ifdef ENABLE_MGA_IMPRESSION_LOG
     athena->log_level = device_get_config_int("diag_log");
 #else
     athena->log_level = LOG_OFF;
@@ -2656,8 +2658,10 @@ athena_init(const device_t *info)
     } else
         athena->straps = athena_build_straps(athena, mapsel, product, device_get_config_int("pcb_rev"), 0);
 
+    /* Beige: the PCI board falls back to V4.0 when V3.6p is absent (the shared set has only V4.0). */
     rom_init(&athena->bios_rom,
-             (athena->is_pci && device_get_config_int("bios_v40")) ? ROM_IMPRESSION_PLUS_V40 : ROM_IMPRESSION_PLUS,
+             (athena->is_pci && (device_get_config_int("bios_v40") || !rom_present(ROM_IMPRESSION_PLUS))) ?
+                 ROM_IMPRESSION_PLUS_V40 : ROM_IMPRESSION_PLUS,
              0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
     if (athena->is_pci)
         mem_mapping_disable(&athena->bios_rom.mapping); /* placed by ROMBASE */
@@ -2710,6 +2714,13 @@ static int
 athena_available(void)
 {
     return rom_present(ROM_IMPRESSION_PLUS);
+}
+
+/* Beige: the PCI board also runs from the V4.0 BIOS alone. */
+static int
+athena_pci_available(void)
+{
+    return rom_present(ROM_IMPRESSION_PLUS) || rom_present(ROM_IMPRESSION_PLUS_V40);
 }
 
 static void
@@ -2797,7 +2808,7 @@ static const device_config_t athena_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
-#ifdef ENABLE_MGA_ATHENA_LOG
+#ifdef ENABLE_MGA_IMPRESSION_LOG
     {
         .name           = "diag_log",
         .description    = "Diagnostic log",
@@ -2867,7 +2878,7 @@ static const device_config_t athena_pci_config[] = {
         },
         .bios           = { { 0 } }
     },
-#ifdef ENABLE_MGA_ATHENA_LOG
+#ifdef ENABLE_MGA_IMPRESSION_LOG
     {
         .name           = "diag_log",
         .description    = "Diagnostic log",
@@ -2926,7 +2937,7 @@ const device_t mga_impression_plus_pci_device = {
     .init          = athena_init,
     .close         = athena_close,
     .reset         = NULL,
-    .available     = athena_available,
+    .available     = athena_pci_available,
     .speed_changed = athena_speed_changed,
     .force_redraw  = athena_force_redraw,
     .config        = athena_pci_config
