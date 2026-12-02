@@ -316,7 +316,9 @@ verite_ext_read(void *priv, uint8_t reg, uint8_t len)
         else if (r >= CRTC_STATUS && r < CRTC_STATUS + 4)
             byte = status >> (8 * (r - CRTC_STATUS));
         else if (r >= CRTC_CTL && r < CRTC_CTL + 4) {
-            byte |= v->frame_flags >> (8 * (r - CRTC_CTL));
+            /* Bits 14, 16 and 18 are status, read-only: a written 1 does not
+               read back (86Box PR 9296). */
+            byte = (byte & ~(0x54000u >> (8 * (r - CRTC_CTL)))) | (v->frame_flags >> (8 * (r - CRTC_CTL)));
             /* Beige: the V2x00's DDC pins: the clock (bit 6)
                and, unless driven (bit 5), the data (bit 7) read the bus. */
             if (r == CRTC_CTL && v->i2c) {
