@@ -97,7 +97,7 @@
 #define ROM_MIROVIDEO_VISION868        "roms/video/s3/miroVIDEO 20SD PCI (S3 Vision868).bin"
 #define ROM_SPEA_TRIO32                "roms/video/s3/SPEA V7-Mirage P-32 (S3 Trio32 PCI).bin"
 #define ROM_DIAMOND_TRIO64V            "roms/video/s3/Diamond Stealth64 Video 2001 (S3 Trio64V+ PCI).bin"
-#define ROM_ELSAWIN1K_TRIO64V          "roms/video/s3/ELSA Winner 1000 Trio-V (S3 Trio64V+ PCI).bin"
+#define ROM_ELSAWIN1K_TRIO64V          "roms/video/s3/ELSA Winner 1000 Trio_V (Trio64V+) 1.24.01.bin" /* Beige: the shared set's name */
 #define ROM_HERCULES_TRIO64V           "roms/video/s3/Hercules Terminator 64 Video (S3 Trio64V+ PCI).BIN"
 #define ROM_MIROMEDIA_TV               "roms/video/s3/miroMEDIA TV (S3 Trio64V+ PCI).rom"
 #define ROM_MIRO_TRIO64V               "roms/video/s3/miroVIDEO 22SD (S3 Trio64V+ PCI).BIN"

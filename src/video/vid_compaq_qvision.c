@@ -29,8 +29,8 @@
 #include <beige/vid_svga_render.h>
 
 /* The ISA variant currently reuses the available 1024/E ROM dump. */
-#define QVISION_ROM_EVEN "roms/video/compaq_qvision/TMS27PC256@PLCC32_U40.bin"
-#define QVISION_ROM_ODD  "roms/video/compaq_qvision/TMS27PC256@PLCC32_U21.bin"
+#define QVISION_ROM_EVEN "roms/video/compaq/Compaq QVision 1024 U40.bin" /* Beige: the shared set's name */
+#define QVISION_ROM_ODD  "roms/video/compaq/Compaq QVision 1024 U21.bin"
 
 typedef struct {
     bool     active, mono, transparent, primary_only, rop_enabled, invert, packed4;
