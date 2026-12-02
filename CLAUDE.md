@@ -123,6 +123,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (it cached `libz.dll.a` and Beige.exe imported zlib1.dll). 8985 keeps Beige's PIIX4/M1543C IRQ resume
   sampling; 8871 only adds DAC2's end-of-loop increment; the Vortex 2/AWE64D close without
   `sound_in_remove_handler()` (Beige has none).
+  2026-12-02: from upstream after 86Box@6d3d9392e up to 13975e7ba, the owner picked 121 PRs, 10 direct
+  commits and the direct merge 436c289e3 (`Reports\Upstream sync 2026-12-02.md` and the per-group reports).
+  Beige keeps its own Savage4 and Verite (upstream's 9206/9296 devices not taken, their fixes ported); upstream's
+  Impression Plus is a second device beside Beige's Athena boards (`vid_mga_impression.c`). 9092's sound backend
+  is ported onto Beige's sound core: `sound_add_handler()` and its siblings are gone, a card adds a source with
+  `sound_source_add_stream()`. PC-98 (9161 and its follow-ups) is in, without its ROMs. `MACHINE_APM` stays
+  removed (dropped from upstream's new entries); `USE_AIC7890` is gone (the 7890 always built). The PC-98 SASI
+  bus is `HDD_BUS_SASI` 16, its activity through `indicator_set()`. The CPU group (9102 content-checked blocks,
+  9126, 9293 K5) waits on its own branch, `upstream-sync-1202-cpu`, for the owner: Quake 5-8% slower with it.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
