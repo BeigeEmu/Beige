@@ -232,6 +232,7 @@ typedef struct savage_t {
     /* Streams processor, MMIO 0x8180-0x83ff. */
     uint32_t streams[0x80];
     uint32_t disp_base; /* primary stream start, latched each frame */
+    int      disp_tiles; /* tiled scan-out: width in tiles */
 
     /* Secondary stream (overlay), latched each frame. */
     void (*primary_render)(struct svga_t *svga);
@@ -516,11 +517,20 @@ savage4_aperture_addr(savage_t *dev, uint32_t addr)
         case 0:
             shift = 14;
             break;
+        /* With YF the pitch is the surface width rounded up to a power of
+           two, at least 2 KB at 16 bpp and 4 KB at 32 bpp (86Box PR 9222;
+           X.Org GetTileAperturePitch2000); without it 4 / 8 KB. */
         case 2:
             shift = yf ? 11 : 12;
+            if (yf)
+                while ((shift < 13) && ((1u << shift) < (uint32_t) (tiles << 7)))
+                    shift++;
             break;
         case 3:
             shift = yf ? 12 : 13;
+            if (yf)
+                while ((shift < 13) && ((1u << shift) < (uint32_t) (tiles << 7)))
+                    shift++;
             break;
         default:
             shift = 13;
@@ -653,12 +663,66 @@ savage_primary_start(savage_t *dev)
     return dev->streams[((dev->streams[(0x81cc - 0x8180) >> 2] & 1) ? (0x81c4 - 0x8180) : (0x81c0 - 0x8180)) >> 2] & 0x7ffff8;
 }
 
+/* Whether the primary stream scans out a tiled surface, and its width in
+   tiles (dev->disp_tiles). Two ways to say so (86Box PRs 9222, 9284):
+   - MM81C8 bit 31, the width in tiles in bits 29:24; when that is zero, the
+     stride in bytes (12:0) rounded up to whole tiles. After a DPMS off/on
+     S3's Win9x driver writes the unpadded stride (1600 bytes at 800x600x16)
+     with the rounded-up width (13 tiles): the width field is what counts;
+   - Savage4: a tiled surface register (MM48C40-48C50: depth 31:30, width in
+     tiles 25:20, offset 19:0 in 32-byte units) of the display's depth that
+     starts at or below the display start. The Windows 2000 drivers (S3's
+     5.12.01.8011 and the one in Windows 2000) set only tiled surface 0 and
+     leave MM81C0-81C8 at zero. */
+static int
+savage_display_tiling(savage_t *dev, uint32_t stride, uint32_t start)
+{
+    svga_t  *svga = &dev->svga;
+    uint32_t best = 0;
+    int      fmt;
+
+    dev->disp_tiles = 0;
+
+    if (stride & 0x80000000) {
+        dev->disp_tiles = (stride >> 24) & 0x3f;
+        if (!dev->disp_tiles)
+            dev->disp_tiles = ((stride & 0x1fff) + 0x7f) >> 7;
+        if (!dev->disp_tiles)
+            dev->disp_tiles = 1;
+        return 1;
+    }
+
+    if (dev->chip != SAVAGE_4)
+        return 0;
+
+    if ((svga->bpp == 15) || (svga->bpp == 16))
+        fmt = 2;
+    else if (svga->bpp == 32)
+        fmt = 3;
+    else
+        return 0;
+
+    for (int i = 0; i < 5; i++) {
+        uint32_t reg   = dev->tiled_surf[i];
+        uint32_t base  = (reg & 0xfffff) << 5;
+        int      width = (reg >> 20) & 0x3f;
+
+        if (((int) (reg >> 30) != fmt) || !width || (base > start))
+            continue;
+        if (!dev->disp_tiles || (base >= best)) {
+            best            = base;
+            dev->disp_tiles = width;
+        }
+    }
+
+    return !!dev->disp_tiles;
+}
+
 static void
 savage_render_tiled(svga_t *svga, int bytespp)
 {
     savage_t *dev    = (savage_t *) svga->priv;
-    uint32_t  stride = savage_primary_stride(dev);
-    int       tiles  = (stride >> 24) & 0x3f;
+    int       tiles  = dev->disp_tiles;
     uint32_t  base;
     int       y      = svga->displine;
     uint32_t *p;
@@ -1687,7 +1751,7 @@ s3_savage_recalctimings(svga_t *svga)
             svga->memaddr_latch = start >> 2;
             if (stride & 0x1fff)
                 svga->rowoffset = (stride & 0x1fff) >> 3;
-            tiled = !!(stride & 0x80000000);
+            tiled = savage_display_tiling(dev, stride, start);
         }
 
         /* CR67 20h/40h: the CRTC counts bytes, two clocks a pixel (the BIOS
@@ -2507,7 +2571,14 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
         case 0x48c4c:
         case 0x48c50:
         case 0x48c54:
-            dev->tiled_surf[(addr - 0x48c40) >> 2] = val;
+            if (dev->tiled_surf[(addr - 0x48c40) >> 2] != val) {
+                dev->tiled_surf[(addr - 0x48c40) >> 2] = val;
+                /* The Savage4 may scan out a tiled surface (Windows 2000). */
+                if ((dev->chip == SAVAGE_4) && savage_primary_mmio(dev) && !(savage_primary_stride(dev) & 0x80000000)) {
+                    dev->svga.fullchange = changeframecount;
+                    svga_recalctimings(&dev->svga);
+                }
+            }
             break;
         case 0x48c20:
             dev->regs3d[0x3e] = val;
