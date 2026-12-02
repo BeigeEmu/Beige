@@ -126,6 +126,7 @@ enum {
 #define BCI_PAT_TRANSP   0x00000010
 #define BCI_X_POSITIVE   0x01000000
 #define BCI_Y_POSITIVE   0x02000000
+#define BCI_TEXT_WIDE_HDR 0x04000000 /* text: four-dword glyph header */
 
 enum {
     BD_NONE = -1,
@@ -303,6 +304,8 @@ typedef struct savage_t {
         /* Text glyphs. */
         int      glyph_x, glyph_y, glyph_w, glyph_h;
         int      glyph_bitpacked;
+        int      glyph_hdr_n;    /* dwords of a four-dword glyph header taken */
+        int32_t  glyph_hdr[4];
         uint32_t glyph_dwords, glyph_pos;
         uint8_t  glyph_buf[8192];
 
@@ -3418,16 +3421,32 @@ savage_text_dword(savage_t *dev, uint32_t val)
         case BCI_TEXT_XY:
             dev->bci.glyph_x = (int16_t) (val & 0xffff);
             dev->bci.glyph_y = (int16_t) (val >> 16);
+            dev->bci.glyph_hdr_n = 0;
             dev->bci.state   = BCI_TEXT_HEADER;
             break;
 
         case BCI_TEXT_HEADER:
-            /* The DIB engine's glyph header, as the Win9x driver copies it:
-               x origin, y origin (above the baseline), width, height. */
-            dev->bci.glyph_x += (int8_t) (val & 0xff);
-            dev->bci.glyph_y -= (int8_t) ((val >> 8) & 0xff);
-            dev->bci.glyph_w         = (val >> 16) & 0xff;
-            dev->bci.glyph_h         = (val >> 24) & 0xff;
+            if ((dev->chip == SAVAGE_4) && (dev->bci.cmd & BCI_TEXT_WIDE_HDR)) {
+                /* Savage4, command bit 26 (67h, 6Ch): a four-dword glyph
+                   header, x offset and y offset (signed; the glyph's top-left
+                   pixel is the origin plus the offsets), width and height.
+                   S3's Savage4 Windows NT 4 driver sends it besides 63h
+                   (86Box PR 9222). Not known for the Savage3D. */
+                dev->bci.glyph_hdr[dev->bci.glyph_hdr_n++] = (int32_t) val;
+                if (dev->bci.glyph_hdr_n < 4)
+                    break;
+                dev->bci.glyph_x += dev->bci.glyph_hdr[0];
+                dev->bci.glyph_y += dev->bci.glyph_hdr[1];
+                dev->bci.glyph_w = dev->bci.glyph_hdr[2] & 0xfff;
+                dev->bci.glyph_h = dev->bci.glyph_hdr[3] & 0xfff;
+            } else {
+                /* The DIB engine's glyph header, as the Win9x driver copies it:
+                   x origin, y origin (above the baseline), width, height. */
+                dev->bci.glyph_x += (int8_t) (val & 0xff);
+                dev->bci.glyph_y -= (int8_t) ((val >> 8) & 0xff);
+                dev->bci.glyph_w = (val >> 16) & 0xff;
+                dev->bci.glyph_h = (val >> 24) & 0xff;
+            }
             dev->bci.glyph_bitpacked = (savage_cmd_class(dev->bci.cmd) == 0x0d);
             if (dev->bci.glyph_bitpacked)
                 dev->bci.glyph_dwords = (dev->bci.glyph_w * dev->bci.glyph_h + 31) >> 5;
