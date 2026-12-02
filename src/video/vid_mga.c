@@ -4115,7 +4115,8 @@ run_dma(mystique_t *mystique)
                         fallthrough;
                     default:
                         mystique_unsupported("MGA_DMA_STATE_PRI: mode %i\n", mystique->dma.primaddress & DMA_MODE_MASK);
-                        mystique->dma.state = MGA_DMA_STATE_IDLE;
+                        mystique->endprdmasts_pending = 1;
+                        mystique->dma.state           = MGA_DMA_STATE_IDLE;
                         break;
                 }
                 break;
@@ -4229,24 +4230,25 @@ run_dma(mystique_t *mystique)
                         break;
 
                     case DMA_MODE_VERTEX:
-                        if (mystique->type == MGA_G200) {
-                            /* Beige: vertices for the WARP setup engine, which is not
-                               emulated: the list is read to its end and dropped, and the
-                               primary channel goes on. */
-                            mystique->dma.secaddress = (mystique->dma.secend & DMA_ADDR_MASK) | (mystique->dma.secaddress & DMA_MODE_MASK);
-                            if ((mystique->dma.primaddress & DMA_ADDR_MASK) == (mystique->dma.primend & DMA_ADDR_MASK)) {
-                                mystique->endprdmasts_pending = 1;
-                                mystique->dma.state           = MGA_DMA_STATE_IDLE;
-                            } else
-                                mystique->dma.state = MGA_DMA_STATE_PRI;
-                            mystique->dma.words_expected = 0;
-                            mystique->dma.pri_state      = 0;
-                            break;
-                        }
-                        fallthrough;
+                        /* Beige: on the G200, vertices for the WARP setup engine, which
+                           is not emulated; on the earlier chips the mode is reserved and
+                           cannot supply a secondary payload (upstream PR 9124). Either
+                           way the list is skipped to its end and the primary channel
+                           goes on. */
+                        mystique->dma.secaddress = (mystique->dma.secend & DMA_ADDR_MASK) | (mystique->dma.secaddress & DMA_MODE_MASK);
+                        if ((mystique->dma.primaddress & DMA_ADDR_MASK) == (mystique->dma.primend & DMA_ADDR_MASK)) {
+                            mystique->endprdmasts_pending = 1;
+                            mystique->dma.state           = MGA_DMA_STATE_IDLE;
+                        } else
+                            mystique->dma.state = MGA_DMA_STATE_PRI;
+                        mystique->dma.words_expected = 0;
+                        mystique->dma.pri_state      = 0;
+                        break;
+
                     default:
                         mystique_unsupported("MGA_DMA_STATE_SEC: mode %i\n", mystique->dma.secaddress & DMA_MODE_MASK);
-                        mystique->dma.state = MGA_DMA_STATE_IDLE;
+                        mystique->endprdmasts_pending = 1;
+                        mystique->dma.state           = MGA_DMA_STATE_IDLE;
                         break;
                 }
                 break;
@@ -4662,10 +4664,9 @@ blit_fbitblt(mystique_t *mystique)
     int16_t  x_start = mystique->dwgreg.sgn.scanleft ? mystique->dwgreg.fxright : mystique->dwgreg.fxleft;
     int16_t  x_end   = mystique->dwgreg.sgn.scanleft ? mystique->dwgreg.fxleft : mystique->dwgreg.fxright;
 
-    src_addr = mystique->dwgreg.ar[3];
-
     for (uint16_t y = 0; y < mystique->dwgreg.length; y++) {
         int16_t x = x_start;
+        src_addr  = mystique->dwgreg.ar[3];
         while (1) {
             if (x >= mystique->dwgreg.cxleft && x <= mystique->dwgreg.cxright && mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop && mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot) {
                 uint32_t src;
@@ -4706,19 +4707,15 @@ blit_fbitblt(mystique_t *mystique)
                 }
             }
 
-            if (src_addr == mystique->dwgreg.ar[0]) {
-                mystique->dwgreg.ar[0] += mystique->dwgreg.ar[5];
-                mystique->dwgreg.ar[3] += mystique->dwgreg.ar[5];
-                src_addr = mystique->dwgreg.ar[3];
+            if (src_addr == mystique->dwgreg.ar[0] || x == x_end)
                 break;
-            } else
-                src_addr += x_dir;
-
-            if (x != x_end)
-                x += x_dir;
-            else
-                break;
+            src_addr += x_dir;
+            x += x_dir;
         }
+
+        /* The destination can reach its boundary before the source reaches AR0. */
+        mystique->dwgreg.ar[0] += mystique->dwgreg.ar[5];
+        mystique->dwgreg.ar[3] += mystique->dwgreg.ar[5];
 
         if (mystique->dwgreg.sgn.sdy)
             mystique->dwgreg.ydst_lin -= (mystique->dwgreg.pitch & PITCH_MASK);
@@ -6469,6 +6466,7 @@ static uint16_t texture_texel_fetch(mystique_t *mystique, int *tex_r, int *tex_g
             break;
         default:
             mystique_unsupported("Unknown texture format %i\n", mystique->dwgreg.texctl & TEXCTL_TEXFORMAT_MASK);
+            *atransp = 1;
             break;
     }
     return src;
@@ -6772,6 +6770,7 @@ blit_texture_trap(mystique_t *mystique)
 
                                 default:
                                     mystique_unsupported("Bad TEXCTL %08x %08x\n", mystique->dwgreg.texctl, mystique->dwgreg.texctl & (TEXCTL_TMODULATE | TEXCTL_STRANS | TEXCTL_ITRANS | TEXCTL_DECALCKEY));
+                                    goto skip_pixel;
                             }
 
                             if (mystique->type >= MGA_G100 && (mystique->maccess_running & MACCESS_FOGEN))
@@ -7344,6 +7343,7 @@ blit_iload(mystique_t *mystique)
                 case DWGCTRL_BLTMOD_BMONOWF:
                 case DWGCTRL_BLTMOD_BU24BGR:
                 case DWGCTRL_BLTMOD_BU24RGB:
+                case DWGCTRL_BLTMOD_BU32BGR:
                 case DWGCTRL_BLTMOD_BU32RGB:
                 case DWGCTRL_BLTMOD_BUYUV:
                     mystique->dwgreg.length_cur      = mystique->dwgreg.length;
@@ -7373,6 +7373,15 @@ blit_idump(mystique_t *mystique)
 {
     switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK) {
         case DWGCTRL_ATYPE_RPL:
+            switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK) {
+                case DWGCTRL_BLTMOD_BU32BGR:
+                case DWGCTRL_BLTMOD_BU32RGB:
+                case DWGCTRL_BLTMOD_BFCOL:
+                    break;
+                default:
+                    mystique_unsupported("IDUMP bltmod %08x\n", mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK);
+                    return;
+            }
             mystique->dwgreg.length_cur        = mystique->dwgreg.length;
             mystique->dwgreg.xdst              = mystique->dwgreg.fxleft;
             mystique->dwgreg.src_addr          = mystique->dwgreg.ar[3];
@@ -7641,6 +7650,14 @@ mystique_start_blit(mystique_t *mystique)
     svga_t *svga = &mystique->svga;
     uint64_t start_time = plat_timer_read();
     uint64_t end_time;
+    int      completed;
+
+    /* A new drawing command supersedes an unfinished host transfer. */
+    if (mystique->busy) {
+        mystique->busy = 0;
+        mystique->blitter_complete_refcount++;
+    }
+    completed = mystique->blitter_complete_refcount;
 
     /*Make sure we don't get any artifacts.*/
     svga->chain2_write = 0;
@@ -7723,6 +7740,9 @@ mystique_start_blit(mystique_t *mystique)
 
     if (!mystique->busy)
         mystique_g200_org_undo(mystique);
+    /* Count commands that were rejected before drawing or starting a host transfer. */
+    if (!mystique->busy && mystique->blitter_complete_refcount == completed)
+        mystique->blitter_complete_refcount++;
 
     end_time = plat_timer_read();
     mystique->blitter_time += end_time - start_time;
