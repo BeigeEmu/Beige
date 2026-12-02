@@ -52,7 +52,7 @@
 #include <beige/snd_es5506.h>
 #include <beige/plat_unused.h>
 #include "musashi/m68k.h"
-#include <86box/filters.h>
+#include <beige/filters.h>
 
 /* from cpu.h, which defines macros that clash with Musashi */
 extern void nmi_raise(void);

@@ -928,7 +928,7 @@ adgold_mma_follow_rate(adgold_t *adgold)
     if (!adgold->adgold_mma_enable[0] && !adgold->rec_on[0] && (adgold->adgold_mma_enable[1] || adgold->rec_on[1]))
         ch = 1;
 
-    const int period = mma_sample_period(adgold->adgold_mma_regs[ch][9]);
+    const int period = mma_rec_period(adgold->adgold_mma_regs[ch][9]);
 
     if (period > 0)
         sound_source_set_rate(adgold->src_mma, 1000000.0 / (period * 1.88964));
@@ -1418,7 +1418,7 @@ adgold_init(UNUSED(const device_t *info))
     adgold->src_mma = sound_source_add_stream(I_NORMAL, adgold_get_mma_buffer, adgold);
     sound_source_set_label(adgold->src_snd, "FM");
     sound_source_set_label(adgold->src_mma, "PCM");
-    sound_source_set_rate(adgold->src_mma, 1000000.0 / (mma_sample_period(adgold->adgold_mma_regs[0][9]) * 1.88964));
+    sound_source_set_rate(adgold->src_mma, 1000000.0 / (mma_rec_period(adgold->adgold_mma_regs[0][9]) * 1.88964));
     adgold->clock   = sound_source_get_pos_ptr(adgold->src_snd);
     adgold->clock2  = sound_source_get_pos_ptr(adgold->src_mma);
     if (adgold->opl.set_clock != NULL)

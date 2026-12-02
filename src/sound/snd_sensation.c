@@ -1306,7 +1306,7 @@ sensation_get_mma_buffer(int32_t *buffer, uint16_t len, void *priv)
 
     {
         const int ch     = (!dev->sensation_mma_enable[0] && dev->sensation_mma_enable[1]) ? 1 : 0;
-        const int period = mma_sample_period(dev->sensation_mma_regs[ch][9]);
+        const int period = mma_rec_period(dev->sensation_mma_regs[ch][9]);
 
         if (period > 0)
             sound_source_set_rate(dev->src_mma, 1000000.0 / (period * 1.88964));

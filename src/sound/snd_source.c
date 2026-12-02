@@ -12,6 +12,7 @@
  *
  *          Copyright 2026 Miran Grca.
  */
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
