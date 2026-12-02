@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Texas Instruments TMS34010 graphics system processor (GSP),
  *          ported from MAME.
@@ -59,7 +59,7 @@
 #define VIDEO_TMS34010_H
 
 #include <stdint.h>
-#include <86box/timer.h>
+#include <beige/timer.h>
 
 /* I/O register indexes; register n sits at GSP address C0000000h + n * 10h
    (UG p. 6-2 / PDF 95). */
@@ -112,7 +112,7 @@ typedef struct tms34010_t tms34010_t;
 
 /* XY operand: X in the low half of a register, Y in the high half (UG
    p. 4-11 / PDF 60). The union below assumes a little-endian host, like
-   the rest of 86Box. */
+   the rest of Beige. */
 typedef struct tms34010_xy_t {
     int16_t x;
     int16_t y;

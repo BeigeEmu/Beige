@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Tests of the TMS34010 core ported from MAME: known-answer rows
  *          from the examples of the TMS34010 User's Guide (SPVU001A, 1988,
@@ -27,7 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <86box/vid_tms34010.h>
+#include <beige/vid_tms34010.h>
 
 uint64_t tsc;
 double   cpuclock = 33333333.0;

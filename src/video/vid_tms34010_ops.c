@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          TMS34010 instruction set, ported from MAME. TMS34020 opcodes
  *          are not decoded and run as on a TMS34010.
@@ -62,9 +62,9 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/plat_unused.h>
-#include <86box/vid_tms34010.h>
+#include <beige/beige.h>
+#include <beige/plat_unused.h>
+#include <beige/vid_tms34010.h>
 
 #ifdef ENABLE_TMS34010_OPS_LOG
 int tms34010_ops_do_log = ENABLE_TMS34010_OPS_LOG;
