@@ -135,6 +135,7 @@ video_cards[] = {
     { .device = &v7_vram_2_ergo_device,                         .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &ht216_standalone_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &inmos_isa_device,                              .flags = VIDEO_FLAG_TYPE_XGA       },
+    { .device = &mga_impression_plus_isa_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &oti087_isa_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &paradise_wd90c31_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &paradise_wd90c33_device,                       .flags = VIDEO_FLAG_TYPE_NONE      },
@@ -168,6 +169,7 @@ video_cards[] = {
     { .device = &gd5434_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &oti087_vlb_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &ht216_32_standalone_device,                    .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &mga_impression_plus_vlb_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &mga_ultima_vlb_device,                         .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &paradise_wd90c33_vlb_device,                   .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_86c928_vlb_device,                          .flags = VIDEO_FLAG_TYPE_NONE      },
@@ -228,6 +230,7 @@ video_cards[] = {
     { .device = &millennium_ii_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mystique_device,                               .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mystique_220_device,                           .flags = VIDEO_FLAG_TYPE_SEC       },
+    { .device = &mga_impression_plus_pci_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &mga_ultima_pci_device,                         .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mga_ultima_plus_pci_device,                    .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &nv1_device_pci,                                .flags = VIDEO_FLAG_TYPE_SPECIAL   },

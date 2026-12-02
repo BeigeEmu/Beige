@@ -302,7 +302,8 @@ the_host_forces_instructions_through_the_debug_registers(void)
 static void
 the_seed_gives_reciprocals(void)
 {
-    /* seedsr D, S2, #n gives 2^(30 + n) / S2. */
+    /* seedsr D, S2, #n gives about 2^(30 + n) / S2: the seed ROM's word for
+       a power of two is 7FEA0000h (a V2200's, RUN0017), not 80000000h. */
     const uint32_t program[] = {
         a_imm16(0x76, 129, 4),
         a_int(0x42, 128, 129, 0),
@@ -313,8 +314,8 @@ the_seed_gives_reciprocals(void)
     machine(&mc, program, COUNT(program), 0);
     run(&mc);
     CHECK_EQ(mc.core->scale, 3);
-    CHECK_EQ(mc.core->reg[128], 1u << 28);
-    CHECK_EQ(mc.core->reg[130], 1u << 30);
+    CHECK_EQ(mc.core->reg[128], 0x7FEA0000u >> 3);
+    CHECK_EQ(mc.core->reg[130], 0x7FEA0000u >> 1);
     machine_free(&mc);
 }
 
