@@ -788,6 +788,10 @@ gamemode_session_bus_available(void)
 }
 #endif
 
+/* Set while an indicator update is queued for the GUI thread, so a burst
+   of changes collapses into one refresh (indicator.h). */
+static std::atomic_flag indicators_queued = ATOMIC_FLAG_INIT;
+
 void
 plat_pause(int p)
 {
@@ -850,6 +854,30 @@ plat_fast_forward(int on)
 {
     fast_forward = !!on;
     QTimer::singleShot(0, main_window, &MainWindow::updateUiFastForwardState);
+}
+
+/* Beige: no runctl, so only the indicators' notification (upstream PR 9212). */
+void
+ui_notify(int what)
+{
+    if (!main_window)
+        return;
+
+    switch (what) {
+        case UI_NOTIFY_INDICATORS:
+            if (indicators_queued.test_and_set())
+                break;
+            QMetaObject::invokeMethod(
+                main_window, [] {
+                    /* Clear first: a change after this point queues another refresh. */
+                    indicators_queued.clear();
+                    main_window->updateStatusEmptyIcons();
+                },
+                Qt::QueuedConnection);
+            break;
+        default:
+            break;
+    }
 }
 
 void

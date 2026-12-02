@@ -51,7 +51,6 @@ extern "C" {
 #include <beige/hdd.h>
 #include <beige/thread.h> /* network.h needs mutex_t */
 #include <beige/network.h>
-#include <beige/machine_status.h>
 #include "haiku_runctl.hpp"
 #include <beige/version.h>
 #include <beige/video.h>
@@ -377,139 +376,12 @@ ui_sb_update_panes(void)
         main_window->PostMessage(MSG_SB_PANES);
 }
 
-/* The icon functions record the drive state in machine_status, as the Qt
-   UI does, so a status bar can draw it from there. */
+/* Beige (upstream PR 9212): the drive state is the core's (indicator.c,
+   which has the ui_sb_update_icon*() calls); the status view polls it with
+   indicator_get(), so there is nothing to refresh here. */
 void
-ui_sb_update_icon_wp(int tag, int state)
+ui_notify(int)
 {
-    const int category = static_cast<int>(static_cast<unsigned int>(tag) & 0xfffffff0);
-    const int item     = tag & 0xf;
-    const bool on      = state > 0;
-
-    switch (category) {
-        case SB_CASSETTE:
-            machine_status.cassette.write_prot = on;
-            break;
-        case SB_FLOPPY:
-            machine_status.fdd[item].write_prot = on;
-            break;
-        case SB_RDISK:
-            machine_status.rdisk[item].write_prot = on;
-            break;
-        case SB_MO:
-            machine_status.mo[item].write_prot = on;
-            break;
-        case SB_TAPE:
-            machine_status.tape[item].write_prot = on;
-            break;
-        default:
-            break;
-    }
-}
-
-void
-ui_sb_update_icon_state(int tag, int state)
-{
-    const int category = static_cast<int>(static_cast<unsigned int>(tag) & 0xfffffff0);
-    const int item     = tag & 0xf;
-    const bool on      = state > 0;
-
-    switch (category) {
-        case SB_CASSETTE:
-            machine_status.cassette.empty = on;
-            break;
-        case SB_CARTRIDGE:
-            machine_status.cartridge[item].empty = on;
-            break;
-        case SB_FLOPPY:
-            machine_status.fdd[item].empty = on;
-            break;
-        case SB_CDROM:
-            machine_status.cdrom[item].empty = on;
-            break;
-        case SB_RDISK:
-            machine_status.rdisk[item].empty = on;
-            break;
-        case SB_MO:
-            machine_status.mo[item].empty = on;
-            break;
-        case SB_TAPE:
-            machine_status.tape[item].empty = on;
-            break;
-        case SB_NETWORK:
-            machine_status.net[item].empty = on;
-            break;
-        default:
-            break;
-    }
-}
-
-void
-ui_sb_update_icon(int tag, int active)
-{
-    const int category = static_cast<int>(static_cast<unsigned int>(tag) & 0xfffffff0);
-    const int item     = tag & 0xf;
-    const bool on      = active > 0;
-
-    switch (category) {
-        case SB_FLOPPY:
-            machine_status.fdd[item].active = on;
-            break;
-        case SB_CDROM:
-            machine_status.cdrom[item].active = on;
-            break;
-        case SB_RDISK:
-            machine_status.rdisk[item].active = on;
-            break;
-        case SB_MO:
-            machine_status.mo[item].active = on;
-            break;
-        case SB_TAPE:
-            machine_status.tape[item].active = on;
-            break;
-        case SB_HDD:
-            machine_status.hdd[item].active = on;
-            break;
-        case SB_NETWORK:
-            machine_status.net[item].active = on;
-            break;
-        default:
-            break;
-    }
-}
-
-void
-ui_sb_update_icon_write(int tag, int write)
-{
-    const int category = static_cast<int>(static_cast<unsigned int>(tag) & 0xfffffff0);
-    const int item     = tag & 0xf;
-    const bool on      = write > 0;
-
-    switch (category) {
-        case SB_FLOPPY:
-            machine_status.fdd[item].write_active = on;
-            break;
-        case SB_CDROM:
-            machine_status.cdrom[item].write_active = on;
-            break;
-        case SB_RDISK:
-            machine_status.rdisk[item].write_active = on;
-            break;
-        case SB_MO:
-            machine_status.mo[item].write_active = on;
-            break;
-        case SB_TAPE:
-            machine_status.tape[item].write_active = on;
-            break;
-        case SB_HDD:
-            machine_status.hdd[item].write_active = on;
-            break;
-        case SB_NETWORK:
-            machine_status.net[item].write_active = on;
-            break;
-        default:
-            break;
-    }
 }
 
 } /* extern "C" */

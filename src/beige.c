@@ -114,7 +114,7 @@
 #else
 #    define AUTOMATION_ACTIVE 0
 #endif
-#include <beige/machine_status.h>
+#include <beige/indicator.h>
 #include <beige/acpi.h>
 #include <beige/nv/vid_nv_rivatimer.h>
 #include <beige/vfio.h>
@@ -1782,7 +1782,7 @@ pc_init_modules(void)
 
     video_reset_close();
 
-    machine_status_init();
+    indicator_init();
 
     serial_set_next_inst(0);
 
