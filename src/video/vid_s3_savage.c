@@ -329,7 +329,9 @@ typedef struct savage_t {
         uint32_t diff, spec;
         float    u, v;
         float    u1, v1; /* Savage4: texture 1 */
+        int      noz;    /* sent without Z (skip bit 0) */
     } vtx[4];
+    int      s4_z_from_w; /* Savage4: the triangle's vertices carry no Z, depth is W */
     int strip_odd;
     int      nvtx;
     int      prim_count;
@@ -4871,26 +4873,42 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
         float    depth  = z;
         float    zc;
 
-        /* W buffering: the depth from the vertices' 1/W, nearer smaller as
-           with Z. */
-        if (!(zctrl & 0x80000000))
+        /* Vertices sent without Z: the depth is the eye-space W itself
+           (Unreal Tournament's MeTaL renderer; 86Box PR 9292). W buffering:
+           the depth from the vertices' 1/W, nearer smaller as with Z. */
+        if (dev->s4_z_from_w)
+            depth = (rhw > 0.0f) ? (1.0f / rhw) : 3.0e38f;
+        else if (!(zctrl & 0x80000000))
             depth = (rhw > 0.0f) ? (1.0f - MIN(rhw, 1.0f)) : 1.0f;
         zc = (depth < 0.0f) ? 0.0f : ((depth > 1.0f) ? 1.0f : depth);
 
-        if (z32) {
-            if (zctrl & 0x40000000) {
-                uint32_t bits;
+        if (zctrl & 0x40000000) {
+            /* floatZEn: an unsigned float (Mesa savagespan.h), 16 bits a
+               4-bit exponent and 12-bit mantissa, 32 bits (24 of Z) a 5-bit
+               exponent and 19-bit mantissa; exponent e covers
+               [2^(e - zExpOffset), 2^(e + 1 - zExpOffset)), zExpOffset in
+               ZBufCtrl 14:7. Mesa sends Z in [0, 1] with offsets 16 / 32;
+               the MeTaL renderer W (1..65536) with offset 0. */
+            uint32_t bits;
+            int      e;
 
-                memcpy(&bits, &zc, 4);
-                zval = bits >> 8;
-            } else
-                zval = (uint32_t) (zc * 16777215.0f);
+            memcpy(&bits, &depth, 4);
+            e = (int) (bits >> 23) - 127 + (int) ((zctrl >> 7) & 0xff);
+            if (((int32_t) bits <= 0) || (e < 0))
+                zval = 0;
+            else if (z32)
+                zval = (e > 31) ? 0xffffff : (((uint32_t) e << 19) | ((bits >> 4) & 0x7ffff));
+            else
+                zval = (e > 15) ? 0xffff : (((uint32_t) e << 12) | ((bits >> 11) & 0xfff));
+        } else
+            zval = (uint32_t) (zc * (z32 ? 16777215.0f : 65535.0f));
+
+        if (z32) {
             zaddr = savage_tiled_addr((zoff & 0x3fff) << 11, ztiles ? ztiles : 1, x << 2, y, 4) & dev->svga.vram_mask & ~3;
             zcur  = *(uint32_t *) &dev->svga.vram[zaddr];
             scur  = zcur >> 24;
             zcur &= 0xffffff;
         } else {
-            zval  = (uint32_t) (zc * 65535.0f);
             zaddr = savage_tiled_addr((zoff & 0x3fff) << 11, ztiles ? ztiles : 1, x << 1, y, 2) & dev->svga.vram_mask & ~1;
             zcur  = *(uint16_t *) &dev->svga.vram[zaddr];
         }
@@ -5006,6 +5024,8 @@ savage4_triangle(savage_t *dev, int i0, int i1, int i2)
     int      cull = (dc1 >> 26) & 3;
     int      flat = i2;
     int      minx, miny, maxx, maxy;
+
+    dev->s4_z_from_w = dev->vtx[i0].noz && dev->vtx[i1].noz && dev->vtx[i2].noz;
     int      tl0, tl1, tl2;
     float    cd[3][4], spc[3][4];
     float    w[3];
@@ -5173,6 +5193,7 @@ savage_3d_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
         dev->vtx[slot].y  = y;
         dev->vtx[slot].z  = z;
         dev->vtx[slot].w  = w;
+        dev->vtx[slot].noz = cmd & 0x01;
         dev->vtx[slot].diff = d;
         dev->vtx[slot].spec = s;
         dev->vtx[slot].u  = u;
