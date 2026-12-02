@@ -3884,6 +3884,12 @@ acpi_pwrbut_press(void)
     acpi_pwrbut_unpause();
 }
 
+static void
+acpi_power_button(UNUSED(void *priv))
+{
+    acpi_pwrbut_press();
+}
+
 void
 acpi_pwrbut_hold(void)
 {
@@ -4832,6 +4838,8 @@ acpi_init(const device_t *info)
     dev->power_on        = 1;
     acpi_active          = dev;
     usbn_board_wake_hook = acpi_usb_wake;
+
+    machine_set_power_button(POWER_BUTTON_ACPI, acpi_power_button, NULL);
 
     return dev;
 }
