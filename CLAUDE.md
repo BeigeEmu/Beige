@@ -130,8 +130,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   is ported onto Beige's sound core: `sound_add_handler()` and its siblings are gone, a card adds a source with
   `sound_source_add_stream()`. PC-98 (9161 and its follow-ups) is in, without its ROMs. `MACHINE_APM` stays
   removed (dropped from upstream's new entries); `USE_AIC7890` is gone (the 7890 always built). The PC-98 SASI
-  bus is `HDD_BUS_SASI` 16, its activity through `indicator_set()`. The CPU group (9102 content-checked blocks,
-  9126, 9293 K5) waits on its own branch, `upstream-sync-1202-cpu`, for the owner: Quake 5-8% slower with it.
+  bus is `HDD_BUS_SASI` 16, its activity through `indicator_set()`. CPU group: 9126 (in Beige's `weitek3167.c`) and
+  9293 (K5 timing; the AMD_K5 option gone, K5 REP CMPS credit in Beige's one-call loop) taken; 9102 (content-checked
+  SMC blocks) not, by the owner's choice: its port on `upstream-sync-1202-cpu` made Quake 5-8% slower (unprofiled).
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
