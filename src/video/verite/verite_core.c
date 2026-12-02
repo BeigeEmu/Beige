@@ -1803,24 +1803,61 @@ dst_pair(verite_core *c, uint8_t field, uint32_t even, uint32_t odd)
     dst(c, field | 1, odd);
 }
 
+/* The seed ROM's word for the 12-bit fraction m (index 1000h + m): the
+   estimate and correction tables of US 6,240,338 B1, built the way 86Box PR
+   9296 found to match all 4,096 words of a V2200 rev 06 capture (RUN0017,
+   doc/hardware/rendition/SEED_ROM_PATENT.md upstream): with
+   r[m] = floor(2^26 / (4096 + m + 1)), the estimate for the top 8 bits is the
+   least r over its 16 fractions, the correction for the top and bottom 4 bits
+   the least r - estimate over the middle 4, and Seed = (estimate + correction)
+   << 17. Upstream also found the V1000's TRALU results to match it. */
+static uint32_t
+seed_rom(uint32_t m)
+{
+    static uint16_t est[256];
+    static uint8_t  corr[256];
+    static int      built = 0;
+
+    if (!built) {
+        for (int a = 0; a < 256; a++) {
+            uint32_t lo = 0xFFFFFFFF;
+
+            for (int k = 0; k < 16; k++)
+                lo = MIN(lo, (1u << 26) / (4096u + (uint32_t) (a * 16 + k) + 1u));
+            est[a] = (uint16_t) lo;
+        }
+        for (int i = 0; i < 256; i++) {
+            uint32_t lo = 0xFFFFFFFF;
+
+            for (int mid = 0; mid < 16; mid++) {
+                uint32_t f = ((uint32_t) (i >> 4) << 8) | ((uint32_t) mid << 4) | (uint32_t) (i & 15);
+
+                lo = MIN(lo, (1u << 26) / (4096u + f + 1u) - est[(i & 0xF0) | mid]);
+            }
+            corr[i] = (uint8_t) lo;
+        }
+        built = 1;
+    }
+    m &= 0xFFF;
+    return ((uint32_t) est[m >> 4] + corr[((m >> 4) & 0xF0) | (m & 15)]) << 17;
+}
+
 /* The seed ROM on x: Scale is the place of its top bit, plus 1;
-   Seed the reciprocal of x normalised to bit 31. */
+   Seed the ROM word at the 13-bit index of x normalised to bit 31 (a
+   reciprocal good to about 15 bits, not the exact one). Zero reads index
+   1000h with Scale 0 on the V2x00 (RUN0017); the V1000 keeps the earlier
+   all-ones seed and index 0 there (Seg reads index 0 on it, per upstream). */
 static void
 seed_op(verite_core *c, uint32_t x)
 {
-    uint32_t m;
-    uint64_t q;
-
     c->scale = 32 - clz32(x);
     if (!x) {
-        c->seed       = 0xFFFFFFFF;
-        c->seed_index = 0;
+        c->seed       = c->v2x00 ? seed_rom(0) : 0xFFFFFFFF;
+        c->seed_index = c->v2x00 ? 0x1000 : 0;
         return;
     }
-    m             = x << clz32(x);
-    c->seed_index = m >> 19;
-    q             = (1ull << 62) / (uint64_t) m;
-    c->seed       = (q > 0xFFFFFFFFull) ? 0xFFFFFFFF : (uint32_t) q;
+    c->seed_index = (x << clz32(x)) >> 19;
+    c->seed       = seed_rom(c->seed_index);
 }
 
 /* ---- Memory ---- */
