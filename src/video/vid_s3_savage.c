@@ -233,6 +233,8 @@ typedef struct savage_t {
     uint32_t streams[0x80];
     uint32_t disp_base; /* primary stream start, latched each frame */
     int      disp_tiles; /* tiled scan-out: width in tiles */
+    int      disp_dblx;  /* tiled scan-out: each pixel drawn twice */
+    uint32_t disp_row0;  /* tiled scan-out: the CRTC row address at line 0 */
 
     /* Secondary stream (overlay), latched each frame. */
     void (*primary_render)(struct svga_t *svga);
@@ -723,6 +725,9 @@ savage_render_tiled(svga_t *svga, int bytespp)
 {
     savage_t *dev    = (savage_t *) svga->priv;
     int       tiles  = dev->disp_tiles;
+    uint32_t  pitch  = svga->rowoffset << 3;
+    int       hdisp  = dev->disp_dblx ? (svga->hdisp >> 1) : svga->hdisp;
+    int       xend   = dev->disp_dblx ? (hdisp - 1) : (svga->hdisp + svga->scrollcache);
     uint32_t  base;
     int       y      = svga->displine;
     uint32_t *p;
@@ -732,6 +737,8 @@ savage_render_tiled(svga_t *svga, int bytespp)
     if ((svga->displine == 0) && (dev->chip == SAVAGE_4))
         dev->disp_base = savage_primary_start(dev);
     base = dev->disp_base;
+    if (svga->displine == 0)
+        dev->disp_row0 = svga->memaddr_backup;
 
     if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
         (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
@@ -740,7 +747,14 @@ savage_render_tiled(svga_t *svga, int bytespp)
     if (!tiles)
         tiles = 1;
 
-    if (svga->interlace)
+    /* The surface row is the CRTC's row counter, not the scan line: in the
+       double-scanned modes (400x300 is 600 scan lines, CR09 bit 7 or a row
+       scan count of 1) each row shows on two scan lines (86Box PR 9287).
+       The row address advances one CRTC offset per row (two, interlaced). */
+    if (pitch)
+        y = (int) (((svga->memaddr_backup - dev->disp_row0) & svga->vram_display_mask) / pitch) +
+            (svga->interlace ? svga->oddeven : 0);
+    else if (svga->interlace)
         y = (y << 1) + svga->oddeven;
 
     p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
@@ -749,17 +763,24 @@ savage_render_tiled(svga_t *svga, int bytespp)
         svga->firstline_draw = svga->displine;
     svga->lastline_draw = svga->displine;
 
-    for (int x = 0; x <= (svga->hdisp + svga->scrollcache); x++) {
+    for (int x = 0; x <= xend; x++) {
         uint32_t va = savage_tiled_addr(base, tiles, x * bytespp, y, bytespp) & svga->vram_mask;
 
         /* Past the tile row's end the next tile row would show; past the
            display width, the padding beyond it. */
-        if ((x >= (tiles * savage_tile_w(bytespp))) || (x >= svga->hdisp))
+        if ((x >= (tiles * savage_tile_w(bytespp))) || (x >= hdisp))
             p[x] = 0;
         else if (bytespp == 2)
             p[x] = svga->conv_16to32(svga, *(uint16_t *) &svga->vram[va], (svga->bpp == 15) ? 15 : 16);
         else
             p[x] = lookup_lut(*(uint32_t *) &svga->vram[va] & 0xffffff);
+    }
+
+    /* Double-width modes: spread the line out to twice its width, from the
+       right end in. */
+    if (dev->disp_dblx) {
+        for (int x = hdisp - 1; x >= 0; x--)
+            p[(x << 1) + 1] = p[x << 1] = p[x];
     }
 }
 
@@ -1784,6 +1805,18 @@ s3_savage_recalctimings(svga_t *svga)
 
             default:
                 break;
+        }
+
+        /* The double-scanned low resolution modes, tiled, are drawn twice as
+           wide, as svga_recalctimings() does for the linear renderers (which
+           it cannot do for these; 86Box PR 9287). */
+        dev->disp_dblx = 0;
+        if (tiled && ((svga->render == savage_render_tiled_16bpp) || (svga->render == savage_render_tiled_32bpp)) &&
+            !svga->override &&
+            (((svga->hdisp == 320) && (svga->dispend >= 400)) ||
+             ((svga->hdisp == 400) && (svga->dispend >= 600) && ((svga->rowcount == 1) || svga->linedbl)))) {
+            dev->disp_dblx = 1;
+            svga->hdisp <<= 1;
         }
 
         if (svga->render != savage_render_streams) {
