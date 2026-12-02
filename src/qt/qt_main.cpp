@@ -951,7 +951,7 @@ main(int argc, char *argv[])
             plat_pause(start_paused ? 1 : 0);
 
         /* Beige: no runctl; the pacing loop reads fast_forward. */
-        if (fast_forward_on_start || start_fast_forward)
+        if (start_fast_forward)
             plat_fast_forward(1);
 
         cpu_thread_running = true;
