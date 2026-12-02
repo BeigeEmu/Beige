@@ -26,8 +26,11 @@
  *          - SR21 bit 0 the 8-bit pixel path of the 256-colour modes.
  *          - CR30 horizontal bit 8s (total, display end, blank, retrace) and
  *            bit 4 interlace; CR31 start address bits 19:16 and offset bit 8.
- *          Not modelled: the hardware cursor (SR0A-17), colour expansion
- *          (SR24-26) and the 16-bit pixel modes (SR21 bits 5:4).
+ *          - SR26 colour expansion (SR24/25 colours) and the 64-bit latch, as
+ *            the NCR Windows 3.1 drivers use them; the hardware cursor
+ *            (SR0A-17).
+ *          Not modelled: the 16-bit pixel modes (SR21 bits 5:4), SR26 bits
+ *          2/7 and the colour compare bits, cursor blink and pixel mask.
  *
  * Authors: Beige contributors.
  *
@@ -64,6 +67,11 @@ typedef struct ncr77c22_t {
 
     uint8_t vse;   /* 46E8h */
     uint8_t pos2;  /* 102h */
+
+    /* The 64-bit read latch: every read loads the even and odd plane
+       addresses of its pair; SR26 bit 6 makes write mode 1 and the colour
+       expansion use the half of the address written. */
+    uint32_t qlatch[2];
 } ncr77c22_t;
 
 static video_timings_t timing_ncr77c22_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
@@ -136,6 +144,189 @@ ncr_update_latch(ncr77c22_t *ncr)
         svga->memaddr_latch += ((ncr->sr[0x1a] << 8) | ncr->sr[0x1b]) << 4;
 }
 
+/* Hardware cursor (SR0A-17): 32 pixels wide, 16-128 lines, at SR0D/0E, SR0F/10
+   less the hot spot (SR11, SR12). Its bitmap is at plane address SR13/14 (plus
+   the SR15/16 offset times 16 with extended memory on): per line four bytes
+   of the AND map, then four of the XOR map; on the 77C22E (revision below 8)
+   pixel n is bit n & 7 of byte n >> 3 (the NCR driver bit-reverses Windows'
+   masks for it). AND 0 XOR 0 is SR0B, AND 0 XOR 1 SR0A, AND 1 the screen,
+   inverted with XOR 1. */
+static void
+ncr_update_cursor(ncr77c22_t *ncr)
+{
+    svga_t  *svga = &ncr->svga;
+    int      x    = ((ncr->sr[0x0d] & 0x07) << 8) | ncr->sr[0x0e];
+    int      y    = ((ncr->sr[0x0f] & 0x03) << 8) | ncr->sr[0x10];
+    uint32_t base = (ncr->sr[0x13] << 8) | ncr->sr[0x14];
+
+    if (ncr->sr[0x1e] & 0x10)
+        base += ((ncr->sr[0x15] << 8) | ncr->sr[0x16]) << 4;
+
+    svga->hwcursor.ena       = ncr_ext(ncr) && (ncr->sr[0x0c] & 0x01);
+    svga->hwcursor.cur_xsize = 32;
+    svga->hwcursor.cur_ysize = 16 << ((ncr->sr[0x0c] >> 1) & 3);
+    x -= ncr->sr[0x11] & 0x1f;
+    y -= ncr->sr[0x12] & 0x7f;
+    svga->hwcursor.xoff = (x < 0) ? -x : 0;
+    svga->hwcursor.yoff = (y < 0) ? -y : 0;
+    svga->hwcursor.x    = (x < 0) ? 0 : x;
+    svga->hwcursor.y    = (y < 0) ? 0 : y;
+    svga->hwcursor.addr = (base << 2) + svga->hwcursor.yoff * 8;
+}
+
+static void
+ncr77c22_hwcursor_draw(svga_t *svga, int displine)
+{
+    const ncr77c22_t *ncr  = (ncr77c22_t *) svga->priv;
+    uint32_t          addr = svga->hwcursor_latch.addr;
+    uint32_t          and_map;
+    uint32_t          xor_map;
+    uint32_t          fg   = svga->pallook[ncr->sr[0x0a] & svga->dac_mask];
+    uint32_t          bg   = svga->pallook[ncr->sr[0x0b] & svga->dac_mask];
+    uint32_t         *p;
+
+    and_map = svga->vram[addr & svga->vram_mask] | (svga->vram[(addr + 1) & svga->vram_mask] << 8) |
+              (svga->vram[(addr + 2) & svga->vram_mask] << 16) | ((uint32_t) svga->vram[(addr + 3) & svga->vram_mask] << 24);
+    xor_map = svga->vram[(addr + 4) & svga->vram_mask] | (svga->vram[(addr + 5) & svga->vram_mask] << 8) |
+              (svga->vram[(addr + 6) & svga->vram_mask] << 16) | ((uint32_t) svga->vram[(addr + 7) & svga->vram_mask] << 24);
+
+    p = &svga->monitor->target_buffer->line[displine][svga->x_add + svga->hwcursor_latch.x];
+    for (int px = svga->hwcursor_latch.xoff; px < 32; px++, p++) {
+        int a = (and_map >> px) & 1;
+        int b = (xor_map >> px) & 1;
+
+        if (svga->hwcursor_latch.x + px - svga->hwcursor_latch.xoff >= svga->hdisp)
+            break;
+        if (!a)
+            *p = b ? fg : bg;
+        else if (b)
+            *p ^= 0xffffff;
+    }
+
+    svga->hwcursor_latch.addr += 8;
+}
+
+/* The plane address a CPU access reaches, or -1 outside the window. */
+static int32_t
+ncr_plane_addr(ncr77c22_t *ncr, uint32_t addr, int write)
+{
+    svga_t  *svga = &ncr->svga;
+    uint32_t a    = svga_decode_addr(svga, addr, write);
+
+    if (a == 0xffffffff)
+        return -1;
+    if (svga->chain4)
+        a >>= 2;
+    return (int32_t) (a & (svga->vram_mask >> 2));
+}
+
+static void
+ncr_load_qlatch(ncr77c22_t *ncr, int32_t pa)
+{
+    svga_t *svga = &ncr->svga;
+
+    if (pa < 0)
+        return;
+    ncr->qlatch[0] = *(uint32_t *) &svga->vram[((pa & ~1) << 2) & svga->vram_mask];
+    ncr->qlatch[1] = *(uint32_t *) &svga->vram[((pa | 1) << 2) & svga->vram_mask];
+}
+
+static uint8_t
+ncr77c22_mem_read(uint32_t addr, void *priv)
+{
+    ncr77c22_t *ncr = (ncr77c22_t *) priv;
+    uint8_t     ret = svga_read(addr, &ncr->svga);
+
+    ncr_load_qlatch(ncr, ncr_plane_addr(ncr, addr, 0));
+    return ret;
+}
+
+static uint16_t
+ncr77c22_mem_readw(uint32_t addr, void *priv)
+{
+    return ncr77c22_mem_read(addr, priv) | (ncr77c22_mem_read(addr + 1, priv) << 8);
+}
+
+/* Colour expansion (SR26 bit 0) in the planar (not extended chain-4) view: the
+   CPU byte picks SR24 (bit set) or SR25 for each pixel -- with bit 1 the top
+   four bits for the four 8-bit pixels of the plane address (bit 7 the first),
+   without it each bit for a 16-colour pixel. Then the GR03 function with the
+   latch, the GR08 bit mask and the map mask, as write mode 0 does. */
+static void
+ncr_expand_write(ncr77c22_t *ncr, int32_t pa, uint8_t val)
+{
+    svga_t  *svga  = &ncr->svga;
+    uint8_t  fg    = ncr->sr[0x24];
+    uint8_t  bg    = ncr->sr[0x25];
+    uint32_t latch = (ncr->sr[0x26] & 0x40) ? ncr->qlatch[pa & 1] : svga->latch.d[0];
+    uint32_t vaddr = (pa << 2) & svga->vram_mask;
+    uint8_t  mask  = svga->gdcreg[8];
+
+    if (vaddr >= svga->vram_max)
+        return;
+    svga->changedvram[vaddr >> 12] = svga->monitor->mon_changeframecount;
+
+    for (int p = 0; p < 4; p++) {
+        uint8_t l = latch >> (p * 8);
+        uint8_t d;
+
+        if (!(svga->seqregs[2] & (1 << p)))
+            continue;
+        if (ncr->sr[0x26] & 0x02)
+            d = (val & (0x80 >> p)) ? fg : bg;
+        else
+            d = (((fg >> p) & 1) ? val : 0) | (((bg >> p) & 1) ? (uint8_t) ~val : 0);
+        switch (svga->gdcreg[3] & 0x18) {
+            case 0x08:
+                d &= l;
+                break;
+            case 0x10:
+                d |= l;
+                break;
+            case 0x18:
+                d ^= l;
+                break;
+            default:
+                break;
+        }
+        svga->vram[vaddr | p] = (d & mask) | (l & ~mask);
+    }
+}
+
+static void
+ncr77c22_mem_write(uint32_t addr, uint8_t val, void *priv)
+{
+    ncr77c22_t *ncr  = (ncr77c22_t *) priv;
+    svga_t     *svga = &ncr->svga;
+
+    if (ncr->sr[0x26] & 0x41) {
+        int32_t pa = ncr_plane_addr(ncr, addr, 1);
+
+        if (pa < 0)
+            return;
+        if ((ncr->sr[0x26] & 0x01) && !svga->chain4) {
+            cycles -= svga->monitor->mon_video_timing_write_b;
+            ncr_expand_write(ncr, pa, val);
+            return;
+        }
+        if (ncr->sr[0x26] & 0x40)
+            svga->latch.d[0] = ncr->qlatch[pa & 1];
+    }
+    svga_write(addr, val, svga);
+}
+
+static void
+ncr77c22_mem_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    ncr77c22_t *ncr = (ncr77c22_t *) priv;
+
+    if (ncr->sr[0x26] & 0x41) {
+        ncr77c22_mem_write(addr, val & 0xff, priv);
+        ncr77c22_mem_write(addr + 1, val >> 8, priv);
+    } else
+        svga_writew(addr, val, &ncr->svga);
+}
+
 static void
 ncr77c22_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -182,7 +373,12 @@ ncr77c22_out(uint16_t addr, uint8_t val, void *priv)
             ncr->sr[idx] = val;
             if (old == val)
                 return;
+            if ((idx >= 0x0c) && (idx <= 0x16))
+                ncr_update_cursor(ncr);
             switch (idx) {
+                case 0x05:
+                    ncr_update_cursor(ncr);
+                    break;
                 case 0x18:
                 case 0x19:
                 case 0x1c:
@@ -192,6 +388,7 @@ ncr77c22_out(uint16_t addr, uint8_t val, void *priv)
                 case 0x1e:
                     ncr_recalc_banks(ncr);
                     ncr_update_latch(ncr);
+                    ncr_update_cursor(ncr);
                     svga->fullchange = changeframecount;
                     break;
                 case 0x1a:
@@ -373,6 +570,13 @@ ncr77c22_recalctimings(svga_t *svga)
         }
         svga->hdisp = chars * svga->dots_per_clock;
         svga->interlace = !!(cr30 & 0x10);
+
+        /* The 8-bit pixel path shows 256 colours whatever GR05 bit 6 says:
+           NCR's Windows drivers write GR05 with the write mode alone. */
+        if ((ncr->sr[0x21] & 0x01) && svga->attr_palette_enable) {
+            svga->map8   = svga->pallook;
+            svga->render = svga->lowres ? svga_render_8bpp_lowres : svga_render_8bpp_highres;
+        }
     }
 
     svga->clock = (cpuclock * (double) (1ULL << 32)) / ncr_clocks[clk];
@@ -391,7 +595,17 @@ ncr77c22_init(const device_t *info)
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_ncr77c22_isa);
 
     svga_init(info, svga, ncr, ncr->vram_size,
-              ncr77c22_recalctimings, ncr77c22_in, ncr77c22_out, NULL, NULL);
+              ncr77c22_recalctimings, ncr77c22_in, ncr77c22_out, ncr77c22_hwcursor_draw, NULL);
+
+    /* Reads load the 64-bit latch; colour expansion and the 64-bit latch
+       writes go byte by byte. 16-bit ISA: no 32-bit handlers. */
+    svga->read   = ncr77c22_mem_read;
+    svga->readw  = ncr77c22_mem_readw;
+    svga->readl  = NULL;
+    svga->write  = ncr77c22_mem_write;
+    svga->writew = ncr77c22_mem_writew;
+    svga->writel = NULL;
+    mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, NULL, svga->write, svga->writew, NULL);
 
     svga->ramdac = device_add(&sc11483_ramdac_device);
 
