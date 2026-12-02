@@ -25,6 +25,7 @@ extern "C" {
 #include <beige/timer.h>
 #include <beige/config.h>
 #include <beige/ini.h>
+#include <beige/thread.h>
 #include <beige/network.h>
 }
 
