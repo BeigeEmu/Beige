@@ -39,15 +39,18 @@
 #include <beige/scsi_aic6360.h>
 #include <beige/scsi_aic7xxx.h>
 #include <beige/scsi_buslogic.h>
+#include <beige/scsi_maynard.h>
 #include <beige/scsi_ncr5380.h>
 #include <beige/scsi_ncr53c8xx.h>
 #include <beige/scsi_pcscsi.h>
 #include <beige/scsi_qlogic.h>
 #include <beige/scsi_spock.h>
-#include <beige/pcmcia.h>
+#include <beige/mem.h>
+#include <beige/usb.h>
 #include <beige/timer.h>
 #include <beige/thread.h>
 #include <beige/network.h>
+#include <beige/pcmcia.h>
 
 int scsi_card_current[SCSI_CARD_MAX] = { 0, 0, 0, 0 };
 double scsi_bus_speed[SCSI_BUS_MAX] = { 0.0, 0.0, 0.0, 0.0 };
@@ -82,6 +85,7 @@ static SCSI_CARD scsi_cards[] = {
     { &buslogic_542bh_device,    },
     { &buslogic_545s_device,     },
     { &buslogic_545c_device,     },
+    { &maynard_wd33c93_device,   },
     { &sb16_scsi_device,         },
     /* EISA */
     { &aha1740_device,           },
@@ -104,9 +108,7 @@ static SCSI_CARD scsi_cards[] = {
     { &aha2940_pci_device,       },
     { &aha2940u_pci_device,      },
     { &aha2944uw_pci_device,     },
-#ifdef USE_AIC7890
     { &aha2940u2w_pci_device,    },
-#endif /* USE_AIC7890 */
     { &am53c974_pci_device,      },
     { &am53c974a_pci_device,     },
     { &buslogic_958d_pci_device, },
