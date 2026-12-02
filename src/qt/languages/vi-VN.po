@@ -461,7 +461,7 @@ msgid "Match the host"
 msgstr "Chung với máy host"
 
 msgid "Offset the year by:"
-msgstr ""
+msgstr "Bù trừ số năm:"
 
 msgid "(currently %1)"
 msgstr "(hiện tại %1)"
@@ -518,7 +518,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "Đồ họa adaptor xuất hình IBM PS/55"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "Đồ họa PowerVR PCX1/PCX2"
 
 msgid "SCSI:"
 msgstr "SCSI:"
