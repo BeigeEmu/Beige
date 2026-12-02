@@ -19,3 +19,6 @@ mem:logged
 # BEIGE_REP_IO_LOOP read once (x86_ops_rep_dyn.h): every copy reads the same
 # environment variable to the same value.
 rep_io_loop_on
+# The K5's REP CMPS entry credit (x86_ops_rep_dyn.h, PR 9293): no K5 board has
+# a second processor, so only the emulation thread's copy ever runs a K5.
+k5_rep_cmps_credit

@@ -1155,6 +1155,7 @@ extern int timing_jmp_rm;
 extern int timing_jmp_pm;
 extern int timing_jmp_pm_gate;
 extern int timing_misaligned;
+extern int timing_misaligned_x87_state;
 
 extern int      unmask_a20_in_smm;
 extern int      cycles_main;
