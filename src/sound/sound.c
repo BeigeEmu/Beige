@@ -28,6 +28,7 @@
 #include <beige/beige.h>
 #include <beige/cdrom.h>
 #include <beige/device.h>
+#include <beige/machine.h>
 #include <beige/midi.h>
 #include <beige/plat.h>
 #include <beige/thread.h>
@@ -143,6 +144,11 @@ static const SOUND_CARD sound_cards[] = {
     // clang-format off
     { &device_none                  },
     { &device_internal              },
+    /* NEC C-BUS, added by the PC-9801VX integration. */
+    { &pc98_26k_device              },
+    { &pc98_86_device               },
+    { &pc98_speakboard_device       },
+    { &pc98_sparkboard_device       },
     /* ISA */
     { &adgold_device                },
     { &soundmaster_device           },
@@ -1041,7 +1047,7 @@ sound_reset(void)
 void
 sound_card_reset(void)
 {
-    device_add(&speaker_device);
+    device_add(IS_ARCH(machine, MACHINE_PC98) ? &speaker_pc98_device : &speaker_device);
 
     sound_card_init();
 

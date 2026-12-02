@@ -556,7 +556,8 @@ SettingsPorts::onCurrentMachineChanged(int machineId)
         auto *checkBox  = findChild<QCheckBox *>(QString("checkBoxParallel%1").arg(i + 1));
         auto *buttonCfg = findChild<QPushButton *>(QString("pushButtonConfigureLpt%1").arg(i + 1));
         if (cbox[i] != NULL) {
-            cbox[i]->setEnabled((checkBox != NULL) && checkBox->isChecked());
+            /* PC-98: only the first printer port; the native 8251 has no host connection yet. */
+            cbox[i]->setEnabled((checkBox != NULL) && checkBox->isChecked() && (!machine_has_bus(machineId, MACHINE_PC98) || (i == 0)));
             if (buttonCfg != NULL) {
                 int lptDevice = cbox[i]->currentData().toInt();
                 buttonCfg->setEnabled(device_has_config(char_get_device(lptDevice)) && ((checkBox != NULL) && checkBox->isChecked()));
@@ -600,7 +601,7 @@ SettingsPorts::onCurrentMachineChanged(int machineId)
         auto *checkBox  = findChild<QCheckBox *>(QString("checkBoxSerial%1").arg(i + 1));
         auto *buttonCfg = findChild<QPushButton *>(QString("pushButtonConfigureCom%1").arg(i + 1));
         if (cbox[i] != NULL) {
-            cbox[i]->setEnabled((checkBox != NULL) && checkBox->isChecked());
+            cbox[i]->setEnabled((checkBox != NULL) && checkBox->isChecked() && !machine_has_bus(machineId, MACHINE_PC98));
             if (buttonCfg != NULL) {
                 int comDevice = cbox[i]->currentData().toInt();
                 buttonCfg->setEnabled(device_has_config(char_get_device(comDevice)) && ((checkBox != NULL) && checkBox->isChecked()));

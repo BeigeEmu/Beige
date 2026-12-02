@@ -544,3 +544,17 @@ const device_t speaker_device = {
     .force_redraw  = NULL,
     .config        = NULL
 };
+
+const device_t speaker_pc98_device = {
+    .name          = "NEC PC-98 System Speaker",
+    .internal_name = "speaker_pc98",
+    .flags         = 0,
+    .local         = 1,
+    .init          = speaker_init,
+    .close         = speaker_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};

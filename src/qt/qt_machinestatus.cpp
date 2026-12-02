@@ -441,7 +441,7 @@ struct MachineStatus::States {
     std::array<StateEmptyActive, MO_NUM>       mo;
     std::array<StateEmptyActive, TAPE_NUM>     tape;
     std::array<StateEmptyActive, MD_NUM>       md;
-    std::array<StateActive, HDD_BUS_USB>       hdds;
+    std::array<StateActive, HDD_BUS_MAX>       hdds;
     std::array<StateEmptyActive, NET_CARD_MAX> net;
     std::unique_ptr<ClickableLabel>            sound;
     std::unique_ptr<ClickableLabel>            pccard;   /* Beige */
@@ -853,7 +853,7 @@ MachineStatus::refreshIcons()
         showActivity(d->tape[i], IND_TAPE, i, true);
     for (size_t i = 0; i < MD_NUM; i++)
         showActivity(d->md[i], IND_MD, i, true);
-    for (size_t i = 0; i < HDD_BUS_USB; i++)
+    for (size_t i = 0; i < HDD_BUS_MAX; i++)
         showActivity(d->hdds[i], IND_HDD, i, true);
     for (size_t i = 0; i < NET_CARD_MAX; i++)
         showActivity(d->net[i], IND_NETWORK, i, false);
@@ -968,6 +968,7 @@ MachineStatus::refresh(QStatusBar *sbar)
     bool has_esdi = machine_has_flags(machine, MACHINE_ESDI) > 0;
 
     int c_mfm   = hdd_count(HDD_BUS_MFM);
+    int c_sasi  = hdd_count(HDD_BUS_SASI);
     int c_esdi  = hdd_count(HDD_BUS_ESDI);
     int c_xta   = hdd_count(HDD_BUS_XTA);
     int c_ide   = hdd_count(HDD_BUS_IDE);
@@ -996,8 +997,8 @@ MachineStatus::refresh(QStatusBar *sbar)
     for (size_t i = 0; i < MD_NUM; i++) {
         sbar->removeWidget(d->md[i].label.get());
     }
-    for (size_t i = 0; i < HDD_BUS_USB; i++) {
-        sbar->removeWidget(d->hdds[i].label.get());
+    for (const auto &hdd : d->hdds) {
+        sbar->removeWidget(hdd.label.get());
     }
     for (size_t i = 0; i < NET_CARD_MAX; i++) {
         sbar->removeWidget(d->net[i].label.get());
@@ -1261,6 +1262,28 @@ MachineStatus::refresh(QStatusBar *sbar)
         }
         d->hdds[HDD_BUS_MFM].label->setToolTip(tooltip);
         groups["hdd"].append(d->hdds[HDD_BUS_MFM].label.get());
+    }
+    /* Beige: no hdc_plan(); the SASI bus is the PC-9801-27's on a PC-98. */
+    bool has_sasi_hdc = false;
+    for (int i = 0; IS_ARCH(machine, MACHINE_PC98) && (i < HDC_MAX); i++) {
+        if (!strcmp(hdc_get_internal_name(hdc_current[i]), "pc9801_27"))
+            has_sasi_hdc = true;
+    }
+    if ((c_sasi > 0) && has_sasi_hdc) {
+        auto &sasi = d->hdds[HDD_BUS_SASI];
+        sasi.label = std::make_unique<QLabel>();
+        sasi.setActive(false);
+        sasi.setWriteActive(false);
+        sasi.refresh();
+        QString tooltip = tr("Hard disk (%1)").arg("SASI");
+        for (int i = 0; i < HDD_NUM; i++) {
+            if (hdd[i].bus_type == HDD_BUS_SASI && hdd[i].fn[0] != 0) {
+                tooltip.append(QString("\n\nUnit %1: %2")
+                                   .arg(QString::number(hdd[i].sasi_channel), QString::fromUtf8(hdd[i].fn)));
+            }
+        }
+        sasi.label->setToolTip(tooltip);
+        groups["hdd"].append(sasi.label.get());
     }
     if ((has_esdi || (hdc_name.left(4) == QStringLiteral("esdi"))) && (c_esdi > 0)) {
         d->hdds[HDD_BUS_ESDI].label = std::make_unique<QLabel>();

@@ -3,6 +3,8 @@
 
 #include <cstdint>
 
+#include <QByteArray>
+#include <QHash>
 #include <QWidget>
 
 namespace Ui {
@@ -10,6 +12,7 @@ class SettingsMachine;
 }
 
 class SettingsCompleter;
+struct _device_;
 
 class SettingsMachine : public QWidget {
     Q_OBJECT
@@ -46,6 +49,7 @@ private slots:
 
 private:
     void updateProcessorThreads();
+    void updateCpuChoices(int machineId);
     void updateCpuSpeeds(int preferredSpeed);
     uint32_t selectedRamKiB() const;
     void updateGuestYearLabel();
@@ -61,6 +65,7 @@ private:
 #ifdef USE_DYNAREC
     bool                 preferDynarec = false;
 #endif
+    QHash<const _device_ *, QHash<QByteArray, QByteArray>> originalMachineConfig;
     int                  original_years_offset = 0;
     int                  original_fixed_year = 0;
     bool                 years_offset_manipulated = false;

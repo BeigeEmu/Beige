@@ -668,9 +668,8 @@ MediaMenu::floppyMount(int i, const QString &filename, bool wp)
         }
         mhm.addImageToHistory(i, ui::MediaType::Floppy, previous_image.filePath(), QString::fromUtf8(drv->image_path));
     } else {
-        const bool was_folder = drv->folder_image;
-        if (was_folder)
-            floppy_sync_pause();
+        // The CPU thread can poll any disk image while it is mounted.
+        floppy_sync_pause();
         fdd_close(drv);
         drv->read_only = wp ? 1 : 0;
         QByteArray filenameBytes = filename.toUtf8();
@@ -682,8 +681,7 @@ MediaMenu::floppyMount(int i, const QString &filename, bool wp)
                 filenameBytes.prepend("wp://");
             fdd_load(drv, filenameBytes.data());
         }
-        if (was_folder)
-            floppy_sync_resume();
+        floppy_sync_resume();
         mhm.addImageToHistory(i, ui::MediaType::Floppy, previous_image.filePath(), QString(filenameBytes));
     }
     ui_sb_update_icon_state(SB_FLOPPY | i, drv->empty);
@@ -703,12 +701,9 @@ MediaMenu::floppyEject(int i)
     fdd_drive_t *drv = &drives[i];
 
     mhm.addImageToHistory(i, ui::MediaType::Floppy, drv->image_path, QString());
-    const bool was_folder = drv->folder_image;
-    if (was_folder)
-        floppy_sync_pause();
+    floppy_sync_pause();
     fdd_close(drv);
-    if (was_folder)
-        floppy_sync_resume();
+    floppy_sync_resume();
     ui_sb_update_icon_state(SB_FLOPPY | i, 1);
     floppyUpdateMenu(i);
     ui_sb_update_tip(SB_FLOPPY | i);

@@ -49,7 +49,7 @@ static atomic_uint rdisk_slots[RDISK_NUM];
 static atomic_uint mo_slots[MO_NUM];
 static atomic_uint tape_slots[TAPE_NUM];
 static atomic_uint md_slots[MD_NUM];
-static atomic_uint hdd_slots[HDD_BUS_USB + 1]; /* Beige: HDD_BUS_USB is the last bus */
+static atomic_uint hdd_slots[HDD_BUS_MAX];
 static atomic_uint net_slots[NET_CONF_MAX];
 
 /* The flags whose changes are announced. */
@@ -110,7 +110,7 @@ indicator_init(void)
     for (int i = 0; i < CART_NUM; i++)
         slot_init(&cartridge_slots[i], cart_fns[i][0] == '\0', false);
     slot_init(&cassette_slot, cassette_fname[0] == '\0', !!cassette_ui_writeprot);
-    for (int i = 0; i <= HDD_BUS_USB; i++)
+    for (int i = 0; i < HDD_BUS_MAX; i++)
         slot_init(&hdd_slots[i], false, false);
     for (int i = 0; i < NET_CONF_MAX; i++)
         slot_init(&net_slots[i], !network_is_connected(i), false);

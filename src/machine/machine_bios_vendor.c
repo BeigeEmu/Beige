@@ -94,6 +94,8 @@ static const machine_bios_vendor_t machine_bios_vendors[] = {
     { "t1200",               { "Award" } },
     { "v86p",                { "Award" } },
     { "lxt3",                { "Central Point Software" } },
+    { "pc9801vx",            { "NEC" } },             /* by hand: its ROMs are not in the set */
+    { "pc9801bx4",           { "NEC" } },
     { "ibmat",               { "IBM" } },
     { "ibmps1es",            { "IBM" } },
     { "ibmps2_m30_286",      { "IBM" } },

@@ -71,6 +71,8 @@
 #define FDC_FLAG_HOSTED         0x40000000 /* Behind another device: no I/O ports,
                                               DMA and interrupt through its host */
 #define FDC_FLAG_PNP            0x80000000 /* FDC is PnP */
+/* Beige: every bit of the low 32 is taken (82078, IGNORE_DENSEL_FORCE moved); flags are 64-bit. */
+#define FDC_FLAG_PC98           0x100000000ULL /* PC-98 selects drives in command bytes (upstream: 0x20000000) */
 
 typedef struct sector_id_fields_t {
     uint8_t c;
@@ -187,7 +189,7 @@ typedef struct fdc_t {
     int max_track;
     int satisfying_sectors;
 
-    int flags;
+    uint64_t flags; /* Beige: 64-bit, for FDC_FLAG_PC98 */
     int interrupt;
 
     int irq;         /* Should be 6 by default. */
@@ -198,6 +200,7 @@ typedef struct fdc_t {
     void *fifo_p;
     int fifointest;
     uint8_t drive_interface_gated;
+    uint8_t ready_dropped; /* PC-98: units whose media was removed */
 
     sector_id_t read_track_sector;
     sector_id_t format_sector_id;
@@ -276,8 +279,8 @@ extern uint8_t     fdc_get_diswr(fdc_t *fdc);
 extern void        fdc_set_diswr(fdc_t *fdc, uint8_t diswr);
 extern uint8_t     fdc_get_swap(fdc_t *fdc);
 extern void        fdc_set_swap(fdc_t *fdc, uint8_t swap);
-extern void        fdc_set_flags(fdc_t *fdc, int flags);
-extern void        fdc_clear_flags(fdc_t *fdc, int flags);
+extern void        fdc_set_flags(fdc_t *fdc, uint64_t flags);
+extern void        fdc_clear_flags(fdc_t *fdc, uint64_t flags);
 extern void        fdc_set_fdd_changed(fdc_t *fdc, int drive, int changed);
 extern uint8_t     fdc_get_fdd_changed(fdc_t *fdc, int drive);
 extern uint8_t     fdc_get_shadow(fdc_t *fdc);
@@ -309,9 +312,11 @@ extern void    fdc_reset(void *priv);
 extern uint8_t fdc_get_current_drive(void);
 extern void    fdc_seek_complete_interrupt(fdc_t *fdc, int drive);
 extern void    fdc_diskchange_interrupt(fdc_t *fdc, int drive);
+extern void    fdc_media_removed(fdc_t *fdc, int drive);
 
 #ifdef EMU_DEVICE_H
 extern const device_t fdc_xt_device;
+extern const device_t fdc_pc98_device;
 extern const device_t fdc_xt_sec_device;
 extern const device_t fdc_xt_ter_device;
 extern const device_t fdc_xt_qua_device;

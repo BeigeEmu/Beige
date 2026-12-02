@@ -3,7 +3,25 @@ CMakeUserPresets.json
 CMakeCache.txt
 CMakeFiles
 /build
+/build-*/
+build/
+build-*/
 *.a
+*.o
+*.obj
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.idb
+*.lib
+*.map
+.ninja_deps
+.ninja_log
+build.ninja
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
 /src/*.exe
 /src/Beige
 /src/include/beige/version.h
@@ -94,3 +112,16 @@ beige.cfg
 
 # Haiku packages fetched by tools/haiku-vm-build.sh
 /dist-haiku/
+
+# Local firmware, converted disk images and investigation outputs
+/converted/
+/tmp/
+
+# Separate local project and source-installer backup state
+/98bridge-software/
+.pc98-install/
+.pc98-backup-*/
+
+# Python-generated caches
+__pycache__/
+*.py[cod]
