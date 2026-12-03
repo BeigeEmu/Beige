@@ -4812,6 +4812,9 @@ laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t
                 dst[k] = laguna_clamp255(c[k] >> 16);
         } else
             laguna_3d_unpack(s, old, dst);
+        if ((x == laguna_pix3d_x) && (y == laguna_pix3d_y))
+            pclog("Laguna: pix3d %d,%d blend mode %d sa %d da %d dsel %d lit %02x%02x%02x dst %02x%02x%02x\n", x, y, amode, sa,
+                  da, dsel, src[0], src[1], src[2], dst[0], dst[1], dst[2]);
         for (int k = 0; k < 3; k++)
             src[k] = laguna_clamp255((src[k] * sa + dst[k] * da) >> 8);
     }
@@ -4866,7 +4869,9 @@ laguna_3d_draw(laguna_t *dev, uint32_t inst)
     uint32_t    yc   = laguna_r3d32(dev, 0x18);
     int         left = !!(xr & 0x80000000);
     int         n1 = yc & 0x7ff, n2 = (yc >> 16) & 0x7ff;
-    int32_t     w    = (inst & IM_WIDTH) ? (int32_t) (laguna_r3d32(dev, 0x1c) & 0x07ffffff) : 0;
+    /* without INITIAL_WIDTH the width accumulator starts from WIDTH1_3D as
+       it stands: the drivers keep it at 1.0 (one pixel) between polygons */
+    int32_t     w    = (int32_t) (laguna_r3d32(dev, 0x1c) & 0x07ffffff);
     int32_t     w2   = (int32_t) (laguna_r3d32(dev, 0x20) & 0x07ffffff);
     int32_t     dw1  = laguna_sx(laguna_r3d32(dev, 0x24), 29);
     int32_t     dw2  = laguna_sx(laguna_r3d32(dev, 0x28), 29);
@@ -4885,9 +4890,9 @@ laguna_3d_draw(laguna_t *dev, uint32_t inst)
     int         persp;
 
     if (laguna_log_level >= 3)
-        laguna_log("Laguna: 3D draw %08x X %08x Y %08x DX %08x YC %08x W %08x/%08x DW %08x/%08x ctl0 %08x tx0 %08x tx1 %08x tx2 %08x\n",
+        laguna_log("Laguna: 3D draw %08x X %08x Y %08x DX %08x YC %08x W %08x/%08x DW %08x/%08x A %08x DA %08x/%08x ctl0 %08x tx0 %08x tx1 %08x tx2 %08x\n",
                    inst, xr, yr, laguna_r3d32(dev, 0x14), yc, laguna_r3d32(dev, 0x1c), w2, dw1, dw2,
-                   laguna_r3d32(dev, 0x104), laguna_r3d32(dev, 0x120), laguna_r3d32(dev, 0x128), laguna_r3d32(dev, 0x12c));
+                   laguna_r3d32(dev, 0xc0), laguna_r3d32(dev, 0xc4), laguna_r3d32(dev, 0xc8), laguna_r3d32(dev, 0x104), laguna_r3d32(dev, 0x120), laguna_r3d32(dev, 0x128), laguna_r3d32(dev, 0x12c));
 
     memset(&s, 0, sizeof(s));
     s.inst   = inst;
@@ -5020,26 +5025,36 @@ laguna_3d_draw(laguna_t *dev, uint32_t inst)
                 w = w2 ? w2 : w;
             ww = w;
 
+            /* WIDTH is the span's pixel count, not its extent: 1.0 is one
+               pixel, the main slope's (the SRM's sample code keeps WIDTH1_3D
+               at 1.0 between flat-topped polygons, "reset initial width back
+               to 1"). The span covers X .. X + W - 1, its pixels from
+               int(X) to int(X + W - 1). CLVMD3D.DLL's triangles depend on it:
+               two triangles sharing an edge meet at the same real X, and with
+               the Right Edge Disable it sets on all of them every pixel is
+               drawn once (Forsaken's 320x200 video mesh: exactly 64000
+               pixels; one more each, as before, drew the shared edges twice,
+               bright lines under its additive blend). */
             if (left) {
                 xb = xm >> 16; /* the main slope's pixel is the rightmost */
-                xa = (xm - ww) >> 16;
+                xa = (xm - ww + 0x10000) >> 16;
             } else {
                 xa = xm >> 16;
-                xb = (xm + ww) >> 16;
+                xb = (xm + ww - 0x10000) >> 16;
             }
-            if ((xr & 0x40000000) && (xa <= xb))
-                xa++;
-            if ((xr & 0x20000000) && (xa <= xb))
-                xb--;
             if (!((i == 0) && (yr & 0x40000000)) && !((i == lines - 1) && (yr & 0x20000000))) {
                 memcpy(cc, c, sizeof(cc));
                 nx = xb - xa + 1;
                 if (nx > 0) {
                     int x    = left ? xb : xa;
                     int step = left ? -1 : 1;
+                    /* the edge disables drop the span's leftmost / rightmost
+                       pixel; the interpolators still step through it */
+                    int skip_l = !!(xr & 0x40000000), skip_r = !!(xr & 0x20000000);
 
                     for (int k = 0; k < nx; k++, x += step) {
-                        laguna_3d_pixel(dev, &s, x, y, cc, zz, aa, (int32_t) (uu >> 8), (int32_t) (vv >> 8), -1);
+                        if (!((skip_l && (x == xa)) || (skip_r && (x == xb))))
+                            laguna_3d_pixel(dev, &s, x, y, cc, zz, aa, (int32_t) (uu >> 8), (int32_t) (vv >> 8), -1);
                         for (int q = 0; q < 3; q++)
                             cc[q] += dco[q];
                         zz += dzo;
