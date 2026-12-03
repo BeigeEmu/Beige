@@ -475,6 +475,7 @@ extern const device_t gd5440_pci_device;
 extern const device_t gd5440_onboard_pci_device;
 extern const device_t gd5446_pci_device;
 extern const device_t gd5480_pci_device;
+extern const device_t gd5462_pci_device; /* Beige */
 extern const device_t gd5464_pci_device; /* Beige */
 extern const device_t gd5465_pci_device; /* Beige */
 extern const device_t gd5465_agp_device; /* Beige */

@@ -225,6 +225,7 @@ video_cards[] = {
     { .device = &gd5440_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5446_pci_device,                             .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &gd5480_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &gd5462_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &gd5464_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &gd5465_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &millennium_device,                             .flags = VIDEO_FLAG_TYPE_SEC       },

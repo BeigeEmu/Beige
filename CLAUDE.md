@@ -2398,7 +2398,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`cl_gd5464_pci`, 1013:00D4; BIOSes CL 1.63a default, CL 1.45a 5934-1, DSystems Wizard 3D 1.44a) and CL-GD5465
   (`cl_gd5465_agp`, 1013:00D6, AGP 1.0 capability at 80h; CL 1.70d default, Chaintech 1.62c, PINE PT-5965 1.71e;
   `cl_gd5465_pci`: Cornerstone ImageAccel 3 2.00 b1 default, CL 1.70d), 2/4/6/8 MB (default 4), ROMs in
-  `roms/video/laguna/`. No ROM is a 5462's (00D0): not offered. References: the GD546x hardware/software manuals
+  `roms/video/laguna/`. CL-GD5462 (`cl_gd5462_pci`, 1013:00D0, 2026-12-03): its only BIOS is CL 1.47a from the Teknor
+  TEK935 board BIOS 2.0 (`B935_20.BIN`'s first 32 KB); the 3D register space is not cut off, though a real 5462 has
+  no 3D engine. Its PCI revision is 01h (the others 00h): Cirrus's Win9x drivers (Windows 98's cirruslg.drv,
+  Cirrus's 546X.drv 1.30) refuse a 5462 of revision 0 before touching it (Windows then fell back to VGA, and every
+  later load of the driver crashed); the real value is not known. Each BIOS looks for its own device ID: the
+  5462 and 5464 BIOSes do not cross-load. Verified: Win98 SE's inbox "Cirrus Logic 5462 PCI" at 1024x768 16 bpp,
+  a live change to 8 bpp, the Start menu (`Reports\Cirrus Laguna GD5462 card 2026-12-03.md`). References: the GD546x hardware/software manuals
   (`Info\Specs\Video\Cirrus\cl-gd546x_manuals.zip`) and Xorg's lg driver. VGA core plus SR6 (12h), SR7 bit 0
   (packed 8 bpp), GR9/GRA offsets (GRB bit 0 dual, bit 5 16 KB granularity -- the BIOS's VBE 4F05h), CR19-CR1E;
   everything else in the 32 KB MMIO BAR (4 KB apertures with byte swaps; 4000h-7FFFh the 3D engine, stored only).

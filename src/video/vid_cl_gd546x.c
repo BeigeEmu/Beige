@@ -113,6 +113,7 @@
 
 #define LAGUNA_FLAG_PCI 0x100 /* a GD5465 on a PCI card */
 
+#define ROM_GD5462_147A     "roms/video/laguna/Cirrus Logic GD5462 1.47a (Teknor TEK935).bin"
 #define ROM_GD5464_163A     "roms/video/laguna/Cirrus Logic GD5464 1.63a.vbi"
 #define ROM_GD5464_145A     "roms/video/laguna/Cirrus Logic GD5464 1.45a 5934-1.bin"
 #define ROM_GD5464_WIZARD3D "roms/video/laguna/DSystems Wizard 3D (GD5464) 1.44a.vbi"
@@ -5790,7 +5791,12 @@ laguna_init(const device_t *info)
     rom = device_get_bios_file(info, device_get_config_bios("bios"), 0);
 
     dev->device_id = (dev->chip == LAGUNA_5465) ? 0x00d6 : ((dev->chip == LAGUNA_5464) ? 0x00d4 : 0x00d0);
-    dev->revision  = 0x00;
+    /* Cirrus's Windows 9x drivers (the 1996 546X.drv 1.30 and Windows 98's
+       cirruslg.drv) read the PCI revision and refuse a 5462 whose revision
+       is 0 (its Enable fails before touching the chip, and Windows falls
+       back to VGA). Real boards these drivers support must report more;
+       the exact value is not known (inferred: 1). */
+    dev->revision  = (dev->chip == LAGUNA_5462) ? 0x01 : 0x00;
 
     /* The RDRAM is addressed in tiles: a tile row of TILES_PER_LINE tiles
        holds 16 (or 8) lines, and the bank interleave puts 2 or 4 tile rows
@@ -5939,6 +5945,28 @@ laguna_force_redraw(void *priv)
         .bios           = { { 0 } }                       \
     }
 
+static const device_config_t gd5462_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "cl_147a",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            { .name = "Cirrus Logic 1.47a (Teknor TEK935)", .internal_name = "cl_147a", .bios_type = BIOS_NORMAL,
+              .files_no = 1, .local = 0, .size = 32768, .files = { ROM_GD5462_147A, "" } },
+            { .files_no = 0 }
+        }
+    },
+    LAGUNA_MEMORY_CONFIG(4),
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
 static const device_config_t gd5464_config[] = {
     // clang-format off
     {
@@ -6014,6 +6042,20 @@ static const device_config_t gd5465_pci_config[] = {
     LAGUNA_MEMORY_CONFIG(4),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
+};
+
+const device_t gd5462_pci_device = {
+    .name          = "Cirrus Logic GD5462 (Laguna) PCI",
+    .internal_name = "cl_gd5462_pci",
+    .flags         = DEVICE_PCI,
+    .local         = LAGUNA_5462,
+    .init          = laguna_init,
+    .close         = laguna_close,
+    .reset         = laguna_reset,
+    .available     = NULL,
+    .speed_changed = laguna_speed_changed,
+    .force_redraw  = laguna_force_redraw,
+    .config        = gd5462_config
 };
 
 const device_t gd5464_pci_device = {
