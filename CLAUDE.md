@@ -2329,14 +2329,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   one, sizes +60h/+62h, command +7Ch started by writing +7Fh): status +11h bit 6 idle/ready, bit 7 busy during a
   host transfer (IGA2K.DRV waits for 40h before a command and for 47h clear before host data); host data goes
   through the frame buffer window (33h bits 1/5 clear). Colour expansion (bit 20, transparent with bit 22) sends
-  packed rows, the whole transfer padded to a dword (13Ch = bytes less one); colour host data sends each row as
-  whole dwords. Text out (pattern 1/5) sends command dwords instead, each dword's bytes taken by address in any
-  order (IGA168X.DRV writes the high word first): 04h pixels (23:16 count less one; the first 16 bits from bit 15
+  packed rows, the whole transfer padded to a dword (13Ch = bytes less one), or with +130h bit 4 clear whole
+  dwords a row (IGA2K.DRV's mono bitmap blits, used after a dynamic colour depth change; bit 4 set at reset);
+  colour host data sends each row as whole dwords. Text out (pattern 1/5) sends command dwords instead, each
+  dword's bytes taken by address in any order (IGA168X.DRV writes the high word first): 04h pixels (23:16 count less one; the first 16 bits from bit 15
   down, then the low words of further dwords), 01h a gap of count pixels, 08h end of row, 0Fh end of data; only
   the height bounds it (IGA168X.DRV leaves +60h as the last operation set it). The ternary op (Bh) indexes its
-  ROP with the source as the top bit (S.4 + P.2 + D: the driver sends ACh for GDI's B8h); its source is the host
-  data or the second map (+174h/+118h), its pattern the foreground, a tile or with pattern field 8 the first map
-  as a pixmap (IGA168X.DRV's screen copies send GDI's ROP, CCh, that way). The 32x32 sprite (3CF/56 bit 1 clear)
+  ROP with the source as the top bit (S.4 + P.2 + D: the driver sends ACh for GDI's B8h), one ROP (+48h) for
+  a mono source's 0 and 1 bits alike; its source is the host data or the second map (+174h/+118h), its pattern
+  the foreground, a tile or with pattern field 8 the first map as a pixmap (IGA168X.DRV's screen copies send GDI's ROP, CCh, that way). The 32x32 sprite (3CF/56 bit 1 clear)
   is the last 256 bytes of the 1 KB block, 8 bytes a row; 64x64 the whole block, 16 a row.
   Commands run at once, then +11h reads busy (80h) for the time they would take: 16 MCLKs plus 4 bytes a clock
   for every byte written or read, MCLK from B2h/B3h (an estimate; `BEIGE_CYBERPRO_NOTIMING=1` turns it off; a
@@ -2366,8 +2367,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   uses it. `cyberpro2010_pci` (10EA:2010, 92h = 08h) uses the 2000's BIOS with its PCI data structure's
   device ID patched (37h; checksum byte 7FFFh adjusted): POST, DOS and VBE work. Not modelled: TV encoder,
   colour pattern tiles beyond what the drivers used. `BEIGE_CYBERPRO_LOG=1` logs the
-  engine's commands (with +4Ah/+4Ch and the plane mask), unknown registers, video window and capture changes;
-  2 also register reads, engine writes and host data; 3 frame buffer writes. Verified (rigs `Work-Rigs\igs\`,
+  engine's commands (with +4Ah/+4Ch and the plane mask), unknown registers (with CS:EIP), video window and
+  capture changes; 2 also register reads, engine and extended register writes and host data (from power-on;
+  the debug command file's `dev log N` arms the next N later); 3 frame buffer writes. Verified (rigs `Work-Rigs\igs\`,
   formerly `Work-Rigs\igs-cyberpro\`; stage 2's in `Reports\CyberPro 2000 - second stage 2026-11-27.md`:
   Windows 95's DirectDraw overlay with ovltest -- scaled, moved, destination-keyed, hidden -- and the window,
   scaling, colour compare, capture and retrace interrupt from DOS through automation), driver CD `Driver ISOs\IGS CyberPro 2000 drivers (Win31
@@ -2387,8 +2389,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   EMM386 must exclude B000-BFFF, IGAVDD.386 refuses to start otherwise) at 640x480x8: Program Manager, menus,
   dialogs, window restore and Solitaire, text, icons and the hardware pointer. There is no OS/2 driver for the
   CyberPro 2000 (13xos2.zip is IGS's 1994 IGA168x one).
+  EFh bit 7 (undefined in the 2010 guide) is IGA2K.DRV's "video window in use" semaphore, plain storage: set when
+  it hands out the overlay (segment 1, CC90h), cleared on release (D090h); neither the BIOS (cold or warm) nor
+  Windows 95's CPU-only restart touches it, so a semaphore left set stays set until power-off, as on a real board.
   Reports: `F:\Claude\Beige\Reports\CyberPro 2000 emulation 2026-11-22.md`, `...\CyberPro 2000 - second stage
-  2026-11-27.md`.
+  2026-11-27.md`, `...\CyberPro 2000 depth change and overlay flag 2026-12-03.md`.
 - Cirrus Logic Laguna (2026-11-23, first stage; `src/video/vid_cl_gd546x.c`, not the 54xx code): CL-GD5464
   (`cl_gd5464_pci`, 1013:00D4; BIOSes CL 1.63a default, CL 1.45a 5934-1, DSystems Wizard 3D 1.44a) and CL-GD5465
   (`cl_gd5465_agp`, 1013:00D6, AGP 1.0 capability at 80h; CL 1.70d default, Chaintech 1.62c, PINE PT-5965 1.71e;
