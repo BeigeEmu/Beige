@@ -2013,8 +2013,14 @@ msgstr ""
 "\n"
 "Seznam dalších správců, které můžete používat, naleznete na webu beige.net."
 
+msgid "About &Qt"
+msgstr "O platformě &Qt"
+
 msgid "Generate"
 msgstr "Generovat"
+
+msgid "&Tablet tool"
+msgstr "Nástroj &tabletu"
 
 msgid "Joystick configuration"
 msgstr "Nastavení joysticku"
@@ -2028,20 +2034,41 @@ msgstr "%1 (osa X)"
 msgid "%1 (Y axis)"
 msgstr "%1 (osa Y)"
 
+msgid "PCI devices"
+msgstr "Zařízení PCI"
+
+msgid "&PCI devices…"
+msgstr "Zařízení &PCI…"
+
+msgid "No PCI devices."
+msgstr "Žádná zařízení PCI."
+
+msgid "List of PCI devices:"
+msgstr "Seznam zařízení PCI:"
+
 msgid "MCA devices"
 msgstr "Zařízení MCA"
+
+msgid "&MCA devices…"
+msgstr "Zařízení &MCA…"
+
+msgid "No MCA devices."
+msgstr "Žádná zařízení MCA."
 
 msgid "List of MCA devices:"
 msgstr "Seznam zařízení MCA:"
 
-msgid "&Tablet tool"
-msgstr "Nástroj &tabletu"
+msgid "EISA devices"
+msgstr "Zařízení EISA"
 
-msgid "About &Qt"
-msgstr "O platformě &Qt"
+msgid "&EISA devices…"
+msgstr "Zařízení &EISA…"
 
-msgid "&MCA devices…"
-msgstr "Zařízení &MCA…"
+msgid "No EISA devices."
+msgstr "Žádná zařízení EISA."
+
+msgid "List of EISA devices:"
+msgstr "Seznam zařízení EISA:"
 
 msgid "Show non-&primary monitors"
 msgstr "Zobrazit neprimární moni&tory"
@@ -2149,9 +2176,6 @@ msgstr "Byl zkopírován"
 
 msgid "Beige Monitor #%1"
 msgstr "Beige obrazovka %1"
-
-msgid "No MCA devices."
-msgstr "Žádná zařízení MCA."
 
 msgid "MiB"
 msgstr "MiB"

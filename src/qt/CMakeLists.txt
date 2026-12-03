@@ -289,6 +289,10 @@ add_library(ui STATIC
     qt_mcadevicelist.cpp
     qt_mcadevicelist.ui
 
+    qt_eisadevicelist.hpp
+    qt_eisadevicelist.cpp
+    qt_eisadevicelist.ui
+
     qt_mediahistorymanager.cpp
     qt_mediahistorymanager.hpp
 

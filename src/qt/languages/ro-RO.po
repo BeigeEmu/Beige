@@ -2020,8 +2020,14 @@ msgstr ""
 "\n"
 "Accesați beige.net pentru o listă cu alte managere pe care le puteți folosi."
 
+msgid "About &Qt"
+msgstr "Despre &Qt"
+
 msgid "Generate"
 msgstr "Generează"
+
+msgid "&Tablet tool"
+msgstr "&Unealta de tabletă"
 
 msgid "Joystick configuration"
 msgstr "Configurare joystick"
@@ -2035,20 +2041,41 @@ msgstr "%1 (X axe)"
 msgid "%1 (Y axis)"
 msgstr "%1 (Y axe)"
 
+msgid "PCI devices"
+msgstr "Dispozitive PCI"
+
+msgid "&PCI devices…"
+msgstr "Dispozitive &PCI…"
+
+msgid "No PCI devices."
+msgstr "Fără niciun dispozitiv PCI."
+
+msgid "List of PCI devices:"
+msgstr "Lista de dispozitive PCI:"
+
 msgid "MCA devices"
 msgstr "Dispozitive MCA"
+
+msgid "&MCA devices…"
+msgstr "Dispozitive &MCA…"
+
+msgid "No MCA devices."
+msgstr "Fără niciun dispozitiv MCA."
 
 msgid "List of MCA devices:"
 msgstr "Lista de dispozitive MCA:"
 
-msgid "&Tablet tool"
-msgstr "&Unealta de tabletă"
+msgid "EISA devices"
+msgstr "Dispozitive EISA"
 
-msgid "About &Qt"
-msgstr "Despre &Qt"
+msgid "&EISA devices…"
+msgstr "Dispozitive &EISA…"
 
-msgid "&MCA devices…"
-msgstr "Dispozitive &MCA…"
+msgid "No EISA devices."
+msgstr "Fără niciun dispozitiv EISA."
+
+msgid "List of EISA devices:"
+msgstr "Lista de dispozitive EISA:"
 
 msgid "Show non-&primary monitors"
 msgstr "Afișați monitoarele ne&primare"
@@ -2161,9 +2188,6 @@ msgstr "Am copiat-o"
 
 msgid "Beige Monitor #%1"
 msgstr "Monitor Beige #%1"
-
-msgid "No MCA devices."
-msgstr "Fără niciun dispozitiv MCA."
 
 msgid "MiB"
 msgstr "MiB"
