@@ -819,8 +819,11 @@ laguna_recalctimings(svga_t *svga)
     svga->memaddr_latch = ((svga->crtc[0x0c] << 8) | svga->crtc[0x0d]) | ((svga->crtc[0x1b] & 0x01) << 16) |
                           ((svga->crtc[0x1b] & 0x0c) << 15) | ((svga->crtc[0x1d] & 0x18) << 16);
     svga->memaddr_latch += (svga->crtc[8] & 0x60) >> 5;
+    /* The secondary start address counts 1 KB (256 dwords): Windows 98's
+       cirruslg.drv writes 0D98h for a back buffer at 366000h, Cirrus 1.71's
+       0D70h for one at 35C000h. */
     if ((dev->chip != LAGUNA_5462) && (dev->mbuf_ctrl & 0x02))
-        svga->memaddr_latch = (uint32_t) dev->ssa << 5;
+        svga->memaddr_latch = (uint32_t) dev->ssa << 8;
 
     n = svga->seqregs[0x1b + clocksel] & 0x7f;
     d = (svga->seqregs[0x0b + clocksel] >> 1) & 0x7f;
