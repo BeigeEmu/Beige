@@ -269,6 +269,17 @@ i740_stalled(const i740_t *dev)
 static void    i740_ovl_update(i740_t *dev);
 static int     i740_trace;
 static int     i740_unk_n;
+/* The unidentified parser instructions: the last instructions before one
+   and the next few after it, logged (the first 64). 80010000h heads the
+   batch gfxdd32 (b00b6500) and Intel's Win2000 driver send to move the
+   overlay window -- [80010000h] then 8000000xh stores of MR2A-31 through
+   MMIO 3D0h -- so it is most likely a wait for vertical blank (inferred);
+   80040000h is only in GFXVFW.VXD (capture). */
+#define I740_HIST 16
+static uint32_t i740_hist[I740_HIST][5];
+static int      i740_hist_pos;
+static int      i740_post_n;
+static int      i740_unkp_n;
 static int     i740_3dlog; /* 3D instructions still to log (debug_cmd "dev 3dlog n") */
 static int     i740_texdump_n;           /* textures still to dump (debug_cmd "dev texdump n prefix") */
 static char    i740_texdump_prefix[256];
@@ -2670,6 +2681,19 @@ i740_cmd_exec(i740_t *dev, const uint32_t *c, int n, int depth)
 {
     const uint32_t h = c[0];
 
+    if ((h >> 29) != 5) {
+        uint32_t *e = i740_hist[i740_hist_pos++ & (I740_HIST - 1)];
+
+        e[0] = h;
+        e[1] = (n > 1) ? c[1] : 0;
+        e[2] = (n > 2) ? c[2] : 0;
+        e[3] = (n > 3) ? c[3] : 0;
+        e[4] = ((uint32_t) depth << 16) | (n & 0xffff);
+        if (i740_post_n > 0) {
+            i740_post_n--;
+            pclog("i740:   after: %08X n%d depth %d %08X %08X %08X\n", h, n, depth, e[1], e[2], e[3]);
+        }
+    }
     if (i740_trace && ((h >> 29) != 5))
         pclog("i740: cmd %08X n%d %08X %08X %08X %08X\n", h, n, (n > 1) ? c[1] : 0, (n > 2) ? c[2] : 0, (n > 3) ? c[3] : 0,
               (n > 4) ? c[4] : 0);
@@ -2722,9 +2746,17 @@ i740_cmd_exec(i740_t *dev, const uint32_t *c, int n, int depth)
                         i740_irq_pulse(dev, I740_INT_3D_FLUSH);
                     return;
                 default:
-                    if (i740_trace || (i740_unk_n < 200)) {
-                        i740_unk_n++;
-                        pclog("i740: parser instruction %08X\n", h);
+                    if (i740_trace || (i740_unkp_n < 64)) {
+                        i740_unkp_n++;
+                        pclog("i740: parser instruction %08X (n%d, depth %d, next at %08X), after:\n", h, n, depth,
+                              depth ? dev->bst_addr[depth - 1] : 0);
+                        for (int i = I740_HIST - 1; i >= 1; i--) {
+                            const uint32_t *e = i740_hist[(i740_hist_pos - 1 - i) & (I740_HIST - 1)];
+                            if (e[0])
+                                pclog("i740:   before -%d: %08X n%d depth %d %08X %08X %08X\n", i, e[0], e[4] & 0xffff, e[4] >> 16,
+                                      e[1], e[2], e[3]);
+                        }
+                        i740_post_n = 8;
                     }
                     return;
             }
