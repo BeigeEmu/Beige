@@ -59,7 +59,9 @@
  *          maps as tiles (128x16 or 256x8 bytes) with bank interleave; the
  *          translation is transparent to the linear aperture, the 2D engine
  *          and the display, so the emulation keeps VRAM in the linear
- *          (logical) layout. Only the hardware cursor address is physical: it
+ *          (logical) layout, twice the RDRAM in size (a partial last group
+ *          of tile rows reaches past a linear RDRAM's end: see
+ *          laguna_init()). Only the hardware cursor address is physical: it
  *          is translated back through the tiling formulas of the Xorg driver.
  *
  *          The BIOS sizes memory through the Rambus registers: emulated
@@ -162,8 +164,9 @@ typedef struct laguna_t {
 
     uint32_t mmio_base;
     uint32_t lfb_base;
-    uint32_t vram_size;
+    uint32_t vram_size; /* the logical (linear) space, twice the RDRAM: see laguna_init() */
     uint32_t vram_mask;
+    uint32_t phys_size; /* the RDRAM fitted */
 
     uint32_t vs_control;
     uint32_t vga_shadow;
@@ -298,6 +301,9 @@ typedef struct laguna_t {
     int      tex_host;  /* the cached map came from host memory */
 
     uint32_t tlut[256]; /* texture lookup table, loaded through TLUT_LOAD (9Ch) */
+    uint32_t tlut_loads;     /* TLUT_LOAD writes, for `dev state` */
+    uint32_t tex_prims[16];  /* textured primitives by TX_CTL0_3D texel mode, for `dev state` */
+    uint32_t tex_prims_tlut; /* of those, with Texel_Lookup_En */
     uint8_t  zc_status; /* STATUS0_3D bit 0, cleared by a read */
 
     /* 5465 video windows (MMIO 8000h-8FFFh: window n at 8000h + n * 100h) */
@@ -4878,6 +4884,9 @@ laguna_3d_draw(laguna_t *dev, uint32_t inst)
         laguna_3d_tex_load(dev, &s);
         s.tlut     = !!(s.tx0 & 0x10000);
         s.tlut_off = ((s.tx0 >> 28) & 0x0f) << 4;
+        dev->tex_prims[s.tmode & 0x0f]++;
+        if (s.tlut)
+            dev->tex_prims_tlut++;
         if (s.tx0 & 0x40000)
             s.filter = (dev->chip == LAGUNA_5465) ? 2 : 1;
     }
@@ -5383,6 +5392,7 @@ laguna_reg_write(laguna_t *dev, int reg, uint32_t val, int size)
             uint32_t t = dev->mmio[0x9c] | (dev->mmio[0x9d] << 8) | (dev->mmio[0x9e] << 16) | ((uint32_t) dev->mmio[0x9f] << 24);
 
             dev->tlut[t >> 24] = t & 0xffffff;
+            dev->tlut_loads++;
             if (laguna_log_level >= 3)
                 laguna_log("Laguna: TLUT[%02x] = %06x\n", t >> 24, t & 0xffffff);
         }
@@ -5651,6 +5661,11 @@ laguna_debug_hook(const char *args)
         pclog("Laguna: PF mode %d pc %06x base %08x ctl %08x dest %08x status %08x int_en %02x irq %d/%d vert_int %d CR11 %02x\n",
               dev->pf_mode, dev->pf_pc, laguna_r3d32(dev, 0x400), laguna_r3d32(dev, 0x404), laguna_r3d32(dev, 0x408),
               laguna_r3d32(dev, 0x424), dev->pf_int_en, dev->pf_irq, dev->irq_state, dev->svga.vert_int, dev->svga.crtc[0x11]);
+        pclog("Laguna: TLUT loads %u; textured primitives by texel mode:", dev->tlut_loads);
+        for (int i = 0; i < 16; i++)
+            if (dev->tex_prims[i])
+                pclog(" %d:%u", i, dev->tex_prims[i]);
+        pclog("; with TLUT %u\n", dev->tex_prims_tlut);
         pclog("Laguna: format %04x ext_ovl %02x key %02x/%02x vs_control %08x\n", dev->format, dev->mmio[0xb4],
               dev->mmio[0xb8], dev->mmio[0xbc], dev->vs_control);
         if (dev->chip != LAGUNA_5465)
@@ -5663,8 +5678,9 @@ laguna_debug_hook(const char *args)
               dev->svga.crtc[8], dev->svga.attrregs[0x13], dev->svga.memaddr_latch, dev->svga.scrollcache,
               dev->svga.x_add, dev->svga.hdisp, dev->svga.htotal, dev->svga.hblankstart, dev->svga.hblank_end_val,
               dev->svga.monitor->mon_overscan_x);
-        pclog("Laguna: lfb %08x mmio %08x ramdac %d bpp %d rowoffset %d ma_latch %x\n", dev->lfb_base, dev->mmio_base,
-              dev->svga.ramdac_type, dev->svga.bpp, dev->svga.rowoffset, dev->svga.memaddr_latch);
+        pclog("Laguna: lfb %08x mmio %08x ramdac %d bpp %d rowoffset %d ma_latch %x tile_ctrl %02x control %04x pitch %u\n",
+              dev->lfb_base, dev->mmio_base, dev->svga.ramdac_type, dev->svga.bpp, dev->svga.rowoffset,
+              dev->svga.memaddr_latch, dev->blt.tile_ctrl, dev->blt.control, laguna_pitch(dev));
         pclog("Laguna: render %s map8 %s dac_mask %02x AR10 %02x AR14 %02x GR5 %02x SR7 %02x\n",
               (dev->svga.render == svga_render_8bpp_highres) ? "8bpp_highres" :
               (dev->svga.render == svga_render_8bpp_lowres) ? "8bpp_lowres" :
@@ -5711,9 +5727,23 @@ laguna_init(const device_t *info)
     dev->device_id = (dev->chip == LAGUNA_5465) ? 0x00d6 : ((dev->chip == LAGUNA_5464) ? 0x00d4 : 0x00d0);
     dev->revision  = 0x00;
 
-    dev->vram_size = device_get_config_int("memory") << 20;
+    /* The RDRAM is addressed in tiles: a tile row of TILES_PER_LINE tiles
+       holds 16 (or 8) lines, and the bank interleave puts 2 or 4 tile rows
+       on the same tile numbers, so the last group of rows that fits is
+       partial -- only its first few tiles across exist -- but those tiles
+       go down all its lines. At 800x600x16 on 4 MB (13 tiles, interleave
+       4) lines 2496-2559 exist for X below 640 bytes, which a linear
+       layout of 4 MB would have wrapped to the top of the screen at line
+       2521: the 1.71 driver's offscreen cache showed at the top of the
+       desktop and 3DMark 99's roof texture (line 2544) read the screen.
+       The emulation keeps the linear (logical) layout and makes it twice
+       the RDRAM, so every logical address a fitted tile can have is kept;
+       addresses whose tile lies past the RDRAM (which alias on a real
+       card) are kept too, apart, instead. */
+    dev->phys_size = device_get_config_int("memory") << 20;
+    dev->vram_size = dev->phys_size << 1;
     dev->vram_mask = dev->vram_size - 1;
-    dev->n_rdram   = dev->vram_size >> 21;
+    dev->n_rdram   = dev->phys_size >> 21;
     if (dev->n_rdram < 1)
         dev->n_rdram = 1;
 
