@@ -5788,7 +5788,12 @@ laguna_init(const device_t *info)
     rom = device_get_bios_file(info, device_get_config_bios("bios"), 0);
 
     dev->device_id = (dev->chip == LAGUNA_5465) ? 0x00d6 : ((dev->chip == LAGUNA_5464) ? 0x00d4 : 0x00d0);
-    dev->revision  = 0x00;
+    /* Cirrus's Windows 9x drivers (the 1996 546X.drv 1.30 and Windows 98's
+       cirruslg.drv) read the PCI revision and refuse a 5462 whose revision
+       is 0 (its Enable fails before touching the chip, and Windows falls
+       back to VGA). Real boards these drivers support must report more;
+       the exact value is not known (inferred: 1). */
+    dev->revision  = (dev->chip == LAGUNA_5462) ? 0x01 : 0x00;
 
     /* The RDRAM is addressed in tiles: a tile row of TILES_PER_LINE tiles
        holds 16 (or 8) lines, and the bank interleave puts 2 or 4 tile rows
