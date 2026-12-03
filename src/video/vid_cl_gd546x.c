@@ -113,6 +113,7 @@
 
 #define LAGUNA_FLAG_PCI 0x100 /* a GD5465 on a PCI card */
 
+#define ROM_GD5462_147A     "roms/video/laguna/Cirrus Logic GD5462 1.47a (Teknor TEK935).bin"
 #define ROM_GD5464_163A     "roms/video/laguna/Cirrus Logic GD5464 1.63a.vbi"
 #define ROM_GD5464_145A     "roms/video/laguna/Cirrus Logic GD5464 1.45a 5934-1.bin"
 #define ROM_GD5464_WIZARD3D "roms/video/laguna/DSystems Wizard 3D (GD5464) 1.44a.vbi"
@@ -5936,6 +5937,28 @@ laguna_force_redraw(void *priv)
         .bios           = { { 0 } }                       \
     }
 
+static const device_config_t gd5462_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "cl_147a",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            { .name = "Cirrus Logic 1.47a (Teknor TEK935)", .internal_name = "cl_147a", .bios_type = BIOS_NORMAL,
+              .files_no = 1, .local = 0, .size = 32768, .files = { ROM_GD5462_147A, "" } },
+            { .files_no = 0 }
+        }
+    },
+    LAGUNA_MEMORY_CONFIG(4),
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
 static const device_config_t gd5464_config[] = {
     // clang-format off
     {
@@ -6011,6 +6034,20 @@ static const device_config_t gd5465_pci_config[] = {
     LAGUNA_MEMORY_CONFIG(4),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
+};
+
+const device_t gd5462_pci_device = {
+    .name          = "Cirrus Logic GD5462 (Laguna) PCI",
+    .internal_name = "cl_gd5462_pci",
+    .flags         = DEVICE_PCI,
+    .local         = LAGUNA_5462,
+    .init          = laguna_init,
+    .close         = laguna_close,
+    .reset         = laguna_reset,
+    .available     = NULL,
+    .speed_changed = laguna_speed_changed,
+    .force_redraw  = laguna_force_redraw,
+    .config        = gd5462_config
 };
 
 const device_t gd5464_pci_device = {
