@@ -2527,10 +2527,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Solitaire, Clock, DOS box full screen/window and back); the TLUT, first used by a guest: Forsaken (HW exe,
   Select Texture Format: 8-bit palettized) draws its menus and levels through TX_CTL0 mode 2 with
   Texel_Lookup_En like its 5550 and software renderers. `dev state` counts TLUT loads and textured primitives
-  by texel mode. Open: Forsaken's hardware-path intro videos show light vertical/diagonal lines on the mesh's
-  shared edges (both triangles draw the edge pixel, as the HRM says they do without the edge disables; the
-  later one's extrapolated lighting is ~1.5x: not traced). Report: `F:\Claude\Beige\Reports\Cirrus Laguna
-  follow-up 2026-12-03.md`; shots in `Work-Rigs\laguna\followup-shots`.
+  by texel mode. Report: `F:\Claude\Beige\Reports\Cirrus Laguna follow-up 2026-12-03.md`; shots in
+  `Work-Rigs\laguna\followup-shots`.
+  Shared edges (2026-12-03, branch `laguna-shared-edges`): WIDTH1/WIDTH2 count pixels, 1.0 being one (the SRM's
+  sample code keeps WIDTH1_3D at 1.0, "reset initial width back to 1"): a span covers X .. X + W - 1, pixels
+  int(X) to int(X + W - 1) (drawn leftwards int(X - W + 1) to int(X)); without INITIAL_WIDTH the width starts
+  from WIDTH1_3D as it stands. CLVMD3D.DLL gives triangles that share an edge the same real X and sets Right
+  Edge Disable on every one, so each pixel is drawn once (Forsaken's 320x200 intro mesh and its level frames:
+  64000 pixels, none twice, no holes). An edge disable drops a pixel, the interpolators still step through it.
+  The old span, one pixel wider, drew every shared edge twice: the light lines in Forsaken's intro videos,
+  which it draws with fixed alpha 255/255 (additive). Report: `F:\Claude\Beige\Reports\Cirrus Laguna shared
+  edges 2026-12-03.md`.
 - **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first to third stages;
   reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
   stage 2026-11-23.md`, `... - third stage 2026-11-23.md` and `... - fourth stage 2026-11-27.md`): the Imagine 128 Series 3
