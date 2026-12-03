@@ -2426,7 +2426,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   500h/502h/504h and _X at 508h/50Ah/50Ch, LNCNTL 50Eh or STRETCH_CNTL 510h (the last written wins; formats
   15:12/11:8), quarter-phase interpolation, SHRINKINC 582h, SRCX 580h, CHROMA_CNTL 512h; YUV 4:2:2 is UYVY.
   Media Player plays AVI/MPEG through them (YUV 4:2:2 offscreen to RGB 5:6:5). The 5465's scanline/secondary
-  start/multi-buffer registers are C4h/D8h/ECh (140h/144h/148h on the 5464). 3D engine: control registers on the
+  start/multi-buffer registers are C4h/D8h/ECh (140h/144h/148h on the 5464); the secondary start address counts
+  1 KB units (2026-12-03: both Windows 98's cirruslg.drv and Cirrus 1.71 write back buffer / 1 KB; only the inbox
+  driver sets 148h bit 1, so 1.71's flips never showed the old 128-byte units' TR2 roll). 3D engine: control registers on the
   5465 map are CONTROL0 4104h, BASE0/1 4114h/4118h, TX_CTL0 4120h, X/Y_CLIP 4160h/4164h (not
   410Ch...); DRAW_POLY spans from the main slope (X_3D bit 31 the side), Y_COUNT area 1 in 10:0 and area 2 in
   26:16, WIDTH2 the width area 2 starts with; textures from RDRAM (TX_XYBASE) or host memory (HXY_BASE1 +
