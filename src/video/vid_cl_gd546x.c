@@ -248,6 +248,7 @@ typedef struct laguna_t {
         int      host_rows;
         int      host_dwords;  /* per row */
         int      host_fill;    /* dwords received for the current row */
+        int      host_pattern; /* the host data is one 8x8 pattern, not rows */
         uint8_t  host_line[LAGUNA_MAX_ROW + 64];
 
         /* Host read queue (result to host) */
@@ -1948,8 +1949,15 @@ laguna_fetch(laguna_t *dev, int op, int type, int pattern, int r, int dy, uint8_
         case OPS_HOST: {
             int phase = dev->bltp.op_x[op] & 3;
 
-            for (int b = 0; b < wb; b++)
-                out[b] = host[phase + b];
+            if (pattern) {
+                for (int b = 0; b < wb; b++) {
+                    int px = ((b / Bpp) + px0) & 7;
+                    out[b] = host[(py * 8 + px) * Bpp + (b % Bpp)];
+                }
+            } else {
+                for (int b = 0; b < wb; b++)
+                    out[b] = host[phase + b];
+            }
             break;
         }
 
@@ -2249,10 +2257,28 @@ laguna_blt_start(laguna_t *dev, int byte_extent)
         if (((op1 == OPS_HOST_MONO) || (op2 == OPS_HOST_MONO)) && ((op1 & 4) != (op2 & 4)) &&
             ((op1 == OPS_HOST) || (op2 == OPS_HOST)))
             laguna_log("Laguna: mixed colour and mono host operands\n");
-        dev->blt.host_active = 1;
-        dev->blt.host_row    = 0;
-        dev->blt.host_rows   = dev->blt.ext_y;
-        dev->blt.host_fill   = 0;
+        dev->blt.host_active  = 1;
+        dev->blt.host_row     = 0;
+        dev->blt.host_rows    = dev->blt.ext_y;
+        dev->blt.host_fill    = 0;
+        dev->blt.host_pattern = 0;
+
+        /* A host operand used as a pattern (BLTDEF bit 7 for OP1, bit 3 for
+           OP2) is sent once: 8 bytes for a monochrome pattern, 8x8 pixels for
+           a colour one. The blit then runs all its rows. Cirrus's Windows 9x
+           driver brushes this way (PATINVERT with BLTDEF 110Eh and 2 dwords
+           of host data): waiting for a row of host data per line drew a drag
+           outline's first rows at most, and left the rest on the screen. */
+        {
+            int hop  = ((op1 == OPS_HOST) || (op1 == OPS_HOST_MONO)) ? 1 : 2;
+            int hpat = (hop == 1) ? !!(dev->blt.bltdef & 0x0080) : !!(dev->blt.bltdef & 0x0008);
+
+            if (hpat) {
+                dev->blt.host_pattern = 1;
+                dev->blt.host_rows    = 1;
+                dev->blt.host_dwords  = mono ? 2 : (16 * Bpp);
+            }
+        }
         return;
     }
 
@@ -2622,6 +2648,12 @@ laguna_hostdata_write(laguna_t *dev, uint32_t val)
         dev->blt.host_line[i + 3] = val >> 24;
     }
     if (++dev->blt.host_fill >= dev->blt.host_dwords) {
+        if (dev->blt.host_pattern) {
+            dev->blt.host_active = 0;
+            for (int r = 0; r < dev->bltp.ext_y; r++)
+                laguna_blt_row(dev, r);
+            return;
+        }
         laguna_blt_row(dev, dev->blt.host_row);
         dev->blt.host_fill = 0;
         if (++dev->blt.host_row >= dev->blt.host_rows)
