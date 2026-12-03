@@ -2507,6 +2507,24 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   features from DOS (VBE 101h, automation memw/iow); Win98 on the 5464 and 5465 unchanged. Shots in
   `Work-Rigs\laguna\stage5-shots`. Open: Cirrus 1.71 on the 5464, Win3.x at 16 bpp (not tried), the 5462's
   auto-BitBLT header layout, V-Port feature-connector/overlay modes.
+  Follow-up (2026-12-03, branch `followup-laguna`): the 3DMark roof was the emulation, not the driver. The
+  RDRAM's tiles come in groups of interleave (TILE_CTRL 7:6, 4 on 4 MB) tile rows sharing one range of tile
+  numbers, so the last group is partial: only its first (tiles / interleave) % TILES_PER_LINE tiles across exist,
+  but all its 64 lines (800x600x16, 4 MB: lines 2496-2559 below X 640 bytes), where a 4 MB linear layout wraps
+  at line 2521. VRAM is now twice the RDRAM (`phys_size` the RDRAM) and every RDRAM access goes through
+  `laguna_va()`: linear below the RDRAM's size, the partial group's tiles kept past it (`laguna_partial_ok()`),
+  everything else wrapped as before (a whole tile row past the end aliases the top one on a real card too; Win98
+  2.00's Explorer toolbar text needs that at 1024x768x16). Fixed: Cirrus 1.71 on the 5464 at 800x600 (offscreen
+  cache fragments at the top of the desktop, blank Start button at 24/32 bpp) and 3DMark Game 1's roof at 4 MB.
+  Verified: 1.71 (4.10.1.1713) on the 5464 at 800x600 and 1024x768 in 8/16/24/32 bpp, DxDiag DirectDraw and
+  Direct3D 7 (cube) pass; WfW 3.11 with the 1.70 driver at 640x480x16 and 1024x768x16 (Write, Paintbrush,
+  Solitaire, Clock, DOS box full screen/window and back); the TLUT, first used by a guest: Forsaken (HW exe,
+  Select Texture Format: 8-bit palettized) draws its menus and levels through TX_CTL0 mode 2 with
+  Texel_Lookup_En like its 5550 and software renderers. `dev state` counts TLUT loads and textured primitives
+  by texel mode. Open: Forsaken's hardware-path intro videos show light vertical/diagonal lines on the mesh's
+  shared edges (both triangles draw the edge pixel, as the HRM says they do without the edge disables; the
+  later one's extrapolated lighting is ~1.5x: not traced). Report: `F:\Claude\Beige\Reports\Cirrus Laguna
+  follow-up 2026-12-03.md`; shots in `Work-Rigs\laguna\followup-shots`.
 - **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first to third stages;
   reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
   stage 2026-11-23.md`, `... - third stage 2026-11-23.md` and `... - fourth stage 2026-11-27.md`): the Imagine 128 Series 3

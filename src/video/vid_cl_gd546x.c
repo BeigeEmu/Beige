@@ -5783,10 +5783,11 @@ laguna_init(const device_t *info)
        layout of 4 MB would have wrapped to the top of the screen at line
        2521: the 1.71 driver's offscreen cache showed at the top of the
        desktop and 3DMark 99's roof texture (line 2544) read the screen.
-       The emulation keeps the linear (logical) layout and makes it twice
-       the RDRAM, so every logical address a fitted tile can have is kept;
-       addresses whose tile lies past the RDRAM (which alias on a real
-       card) are kept too, apart, instead. */
+       The emulation keeps the linear (logical) layout, twice the RDRAM in
+       size: laguna_va() keeps the partial group's tiles past the RDRAM's
+       end and wraps every other address there by the RDRAM's size (a whole
+       tile row past the end aliases the top one on a real card too; the
+       aliases of the partial group's missing tiles are not modelled). */
     dev->phys_size = device_get_config_int("memory") << 20;
     dev->vram_size = dev->phys_size << 1;
     dev->vram_mask = dev->vram_size - 1;
