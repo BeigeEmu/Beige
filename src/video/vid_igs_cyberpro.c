@@ -59,6 +59,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
+#include <beige/debug_cmd.h>
 
 #define ROM_CYBERPRO2000 "roms/video/igs/cyberpro2000_expertcolor_v201.vbi"
 
@@ -1193,8 +1194,12 @@ cop_ternary_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_
             break;
     }
 
+    /* One ROP for both: the mono source's 0 bits are S = the background colour, not a
+       second mix. IGA2K.DRV's opaque mono bitmap blit (2B138000h, segment 1, 84CEh)
+       writes +48h as a word, F0h with +49h = 0 -- the caption text after a colour depth
+       change came out on black with +49h as the background's ROP. */
     d = cop_read_px(cp, daddr, o->bpp);
-    cop_store(cp, daddr, o->bpp, d, cop_rop3(cp->cop.regs[fg ? 0x48 : 0x49], s, p, d));
+    cop_store(cp, daddr, o->bpp, d, cop_rop3(cp->cop.regs[0x48], s, p, d));
 }
 
 /* One pixel of a blit at column x, row y of the rectangle; mono is the host's
@@ -1567,7 +1572,15 @@ cop_start(cyberpro_t *cp)
                    Colour rows are whole dwords each: IGA168X.DRV (Windows 3.1, segment 2,
                    12BAh) and IGA2K.DRV (Windows 95, BB0Ah) send (w * bpp + 3) / 4 a row,
                    and Windows 3.1's 18x18 control-menu box came out sheared when packed. */
-                if (cp->cop.host_mono)
+                /* With +130h bit 4 clear, mono rows are whole dwords too: IGA2K.DRV clears it
+                   (segment 1, 84E6h) to blit a mono bitmap from the host -- one dword per row
+                   for the bits up to the first byte boundary, then (w + 31) / 32 dwords a row
+                   -- and sets it again after; its glyphs go packed with it set. Its reset value
+                   is not known: set (cyberpro_reset_regs()), so a driver that never writes it
+                   gets packed rows, as everything verified before this did. */
+                if (cp->cop.host_mono && !(cp->cop.regs[0x130] & 0x10))
+                    cp->cop.host_line_bytes = ((o.w + 31) >> 5) << 2;
+                else if (cp->cop.host_mono)
                     cp->cop.host_line_bytes = (o.w + 7) >> 3;
                 else
                     cp->cop.host_line_bytes = (o.w * o.bpp + 3) & ~3;
@@ -2076,6 +2089,11 @@ cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
     svga_t *svga = &cp->svga;
     uint8_t old  = cp->ext[idx];
 
+    if (cp->log_writes > 0) {
+        cp->log_writes--;
+        pclog("CyberPro: ext write %02X = %02X @%04X:%08X\n", idx, val, CS, cpu_state.pc);
+    }
+
     if ((idx >= 0x40) && (idx <= 0x4f)) {
         cp->ext_bank[cp->ext[0xfa] & 7][idx & 0x0f] = val;
         return;
@@ -2202,7 +2220,7 @@ cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
                 break;
             if ((idx >= 0x94) && (idx <= 0x97))
                 break;
-            cp_log(cp, "CyberPro: ext %02X = %02X\n", idx, val);
+            cp_log(cp, "CyberPro: ext %02X = %02X @%04X:%08X\n", idx, val, CS, cpu_state.pc);
             break;
     }
 }
@@ -2539,6 +2557,24 @@ cyberpro_reset_regs(cyberpro_t *cp)
     cp->ramdac_ctrl = 0;
     memset(&cp->cop, 0, sizeof(cp->cop));
     cop_reset(cp);
+    cp->cop.regs[0x130] = 0x10; /* mono host rows packed (see cop_start()) */
+}
+
+/* The debug command file's "dev log N": log the next N register reads and engine writes
+   (as BEIGE_CYBERPRO_LOG=2 does from power-on), to catch one redraw late in a session. */
+static cyberpro_t *cyberpro_dbg;
+
+static void
+cyberpro_debug_hook(const char *args)
+{
+    int n = 0;
+
+    if (cyberpro_dbg && (sscanf(args, "log %d", &n) == 1)) {
+        cyberpro_dbg->log        = 1;
+        cyberpro_dbg->log_reads  = n;
+        cyberpro_dbg->log_writes = n;
+        pclog("CyberPro: logging the next %d register reads and engine writes\n", n);
+    }
 }
 
 static void *
@@ -2616,6 +2652,9 @@ cyberpro_init(const device_t *info)
     cyberpro_io_set(cp);
     pci_add_card(PCI_ADD_NORMAL, cyberpro_pci_read, cyberpro_pci_write, cp, &cp->pci_slot);
 
+    cyberpro_dbg = cp;
+    debug_cmd_set_device_hook(cyberpro_debug_hook);
+
     cp->vin = vinput_init();
     if (cp->vin) {
         timer_add(&cp->vin_timer, cyberpro_vin_timer, cp, 0);
@@ -2636,6 +2675,10 @@ cyberpro_close(void *priv)
 {
     cyberpro_t *cp = (cyberpro_t *) priv;
 
+    if (cyberpro_dbg == cp) {
+        cyberpro_dbg = NULL;
+        debug_cmd_set_device_hook(NULL);
+    }
     if (cp->vin)
         vinput_close(cp->vin);
     svga_close(&cp->svga);
