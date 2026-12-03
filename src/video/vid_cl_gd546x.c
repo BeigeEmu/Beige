@@ -373,6 +373,45 @@ laguna_bpp_bytes(const laguna_t *dev)
     return ((dev->blt.control >> 13) & 3) + 1;
 }
 
+static uint32_t laguna_pitch(const laguna_t *dev);
+
+/* Whether a logical address past the RDRAM's linear end is in the partial
+   last group of tile rows (see laguna_init()): the first tiles across of
+   that group, which a real card has. */
+static int
+laguna_partial_ok(const laguna_t *dev, uint32_t a)
+{
+    int tiled = !!(((dev->chip == LAGUNA_5465) ? dev->tile_ctrl65 : dev->dttc) & 0x80);
+    uint32_t tw, th, tpl, nil, per, y, yt0;
+
+    if (!tiled)
+        return 0;
+    tw  = (dev->blt.control & 0x0800) ? 256 : 128;
+    th  = 2048 / tw;
+    tpl = dev->blt.tile_ctrl & 0x3f;
+    nil = 1 << ((dev->blt.tile_ctrl >> 6) & 3);
+    if (!tpl)
+        return 0;
+    if (nil > 4)
+        nil = 4;
+    per = (dev->phys_size >> 11) / nil; /* tile numbers (5464) or pages (5465) per bank */
+    yt0 = (per / tpl) * nil;            /* the first tile row of the partial group */
+    y   = a / (tpl * tw);
+    return ((y / th) >= yt0) && ((y / th) < (yt0 + nil)) && (((a % (tpl * tw)) / tw) < (per % tpl));
+}
+
+/* A logical address to the emulation's VRAM: the linear layout up to the
+   RDRAM's size, the partial last tile-row group's tiles past it, and
+   anything else past it wrapped, as before. */
+static inline uint32_t
+laguna_va(const laguna_t *dev, uint32_t a)
+{
+    a &= dev->vram_mask;
+    if ((a >= dev->phys_size) && !laguna_partial_ok(dev, a))
+        a -= dev->phys_size;
+    return a;
+}
+
 /* The 2D engine's line pitch in bytes: tiles per line times the tile width. */
 static uint32_t
 laguna_pitch(const laguna_t *dev)
@@ -388,7 +427,7 @@ laguna_pitch(const laguna_t *dev)
 static inline uint32_t
 laguna_lin(const laguna_t *dev, uint32_t xbytes, uint32_t y)
 {
-    return ((y + (dev->blt.offset_2d << 4)) * laguna_pitch(dev) + xbytes) & dev->vram_mask;
+    return laguna_va(dev, (y + (dev->blt.offset_2d << 4)) * laguna_pitch(dev) + xbytes);
 }
 
 static inline uint16_t
@@ -538,8 +577,8 @@ laguna_hwcursor_draw(svga_t *svga, int displine)
     x    = svga->hwcursor_latch.x + svga->x_add;
 
     for (int ix = svga->hwcursor_latch.xoff; ix < 64; ix++, x++) {
-        uint8_t p0 = svga->vram[(base + (ix >> 3)) & dev->vram_mask];
-        uint8_t p1 = svga->vram[(base + 8 + (ix >> 3)) & dev->vram_mask];
+        uint8_t p0 = svga->vram[laguna_va(dev, base + (ix >> 3))];
+        uint8_t p1 = svga->vram[laguna_va(dev, base + 8 + (ix >> 3))];
         int     b0 = (p0 >> (ix & 7)) & 1;
         int     b1 = (p1 >> (ix & 7)) & 1;
 
@@ -1269,6 +1308,16 @@ laguna_swap32(uint32_t ap, uint32_t v)
     return v;
 }
 
+/* An LFB access of `size` bytes at `off` that misses the VRAM: past the
+   RDRAM, outside the partial tile-row group. */
+static inline int
+laguna_lfb_out(const laguna_t *dev, uint32_t off, int size)
+{
+    if ((off + size) <= dev->phys_size)
+        return 0;
+    return (off >= dev->phys_size) ? !(((off + size) <= dev->vram_size) && laguna_partial_ok(dev, off)) : 1;
+}
+
 static void
 laguna_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
 {
@@ -1278,7 +1327,7 @@ laguna_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
 
     off &= 0x7fffff;
     laguna_swap_ap(ap, &off, 1);
-    if (off >= dev->vram_size)
+    if (laguna_lfb_out(dev, off, 1))
         return;
     cycles -= dev->svga.monitor->mon_video_timing_write_b;
     dev->svga.vram[off] = val;
@@ -1295,7 +1344,7 @@ laguna_lfb_writew(uint32_t addr, uint16_t val, void *priv)
     off &= 0x7fffff;
     laguna_swap_ap(ap, &off, 2);
     val = laguna_swap16(ap, val);
-    if (off >= dev->vram_size - 1) {
+    if (laguna_lfb_out(dev, off, 2)) {
         laguna_lfb_writeb(addr, val & 0xff, priv);
         laguna_lfb_writeb(addr + 1, val >> 8, priv);
         return;
@@ -1314,7 +1363,7 @@ laguna_lfb_writel(uint32_t addr, uint32_t val, void *priv)
 
     off &= 0x7fffff;
     val = laguna_swap32(ap, val);
-    if (off >= dev->vram_size - 3)
+    if (laguna_lfb_out(dev, off, 4))
         return;
     cycles -= dev->svga.monitor->mon_video_timing_write_l;
     *(uint32_t *) &dev->svga.vram[off] = val;
@@ -1331,7 +1380,7 @@ laguna_lfb_readb(uint32_t addr, void *priv)
     off &= 0x7fffff;
     laguna_swap_ap(ap, &off, 1);
     cycles -= dev->svga.monitor->mon_video_timing_read_b;
-    if (off >= dev->vram_size)
+    if (laguna_lfb_out(dev, off, 1))
         return 0xff;
     return dev->svga.vram[off];
 }
@@ -1346,7 +1395,7 @@ laguna_lfb_readw(uint32_t addr, void *priv)
     off &= 0x7fffff;
     laguna_swap_ap(ap, &off, 2);
     cycles -= dev->svga.monitor->mon_video_timing_read_w;
-    if (off >= dev->vram_size - 1)
+    if (laguna_lfb_out(dev, off, 2))
         return 0xffff;
     return laguna_swap16(ap, *(uint16_t *) &dev->svga.vram[off]);
 }
@@ -1360,7 +1409,7 @@ laguna_lfb_readl(uint32_t addr, void *priv)
 
     off &= 0x7fffff;
     cycles -= dev->svga.monitor->mon_video_timing_read_l;
-    if (off >= dev->vram_size - 3)
+    if (laguna_lfb_out(dev, off, 4))
         return 0xffffffff;
     return laguna_swap32(ap, *(uint32_t *) &dev->svga.vram[off]);
 }
@@ -1888,7 +1937,7 @@ laguna_fetch(laguna_t *dev, int op, int type, int pattern, int r, int dy, uint8_
                 uint32_t a = laguna_lin(dev, x, sy);
 
                 for (int b = 0; b < wb; b++)
-                    out[b] = dev->svga.vram[(a + b) & dev->vram_mask];
+                    out[b] = dev->svga.vram[laguna_va(dev, a + b)];
             }
             break;
 
@@ -1997,7 +2046,7 @@ laguna_blt_row(laguna_t *dev, int r)
     if ((res == 1) && !trans && !clip && (bm == 0xffffffff) && !pat1 && !pat2) {
         uint32_t da = laguna_lin(dev, dev->bltp.op_x[0], dy);
 
-        if ((da + wb) <= dev->vram_size) {
+        if ((da + wb) <= dev->phys_size) {
             if ((rop == 0xcc) && (op1 == OPS_FILL)) {
                 for (int b = 0; b < wb; b++)
                     dev->svga.vram[da + b] = laguna_color_byte(dev, dev->bltp.bgcolor, b % Bpp);
@@ -2016,7 +2065,7 @@ laguna_blt_row(laguna_t *dev, int r)
                 int      op = (rop == 0xcc) ? 1 : 2;
                 uint32_t sa = laguna_lin(dev, dev->bltp.op_x[op], dev->bltp.op_y[op] + (dev->bltp.ydir ? -r : r));
 
-                if ((sa + wb) <= dev->vram_size) {
+                if ((sa + wb) <= dev->phys_size) {
                     memmove(&dev->svga.vram[da], &dev->svga.vram[sa], wb);
                     laguna_mark(dev, da);
                     laguna_mark(dev, da + wb - 1);
@@ -2042,7 +2091,7 @@ laguna_blt_row(laguna_t *dev, int r)
             uint32_t a = laguna_lin(dev, dev->bltp.op_x[0], dy);
 
             for (int b = 0; b < wb; b++)
-                D[b] = dev->svga.vram[(a + b) & dev->vram_mask];
+                D[b] = dev->svga.vram[laguna_va(dev, a + b)];
         } else {
             for (int b = 0; b < wb; b++)
                 D[b] = dev->sram[0][(dev->bltp.op_sram[0] + b) & 127];
@@ -2078,7 +2127,7 @@ laguna_blt_row(laguna_t *dev, int r)
                 }
                 for (int k = 0; k < Bpp; k++) {
                     int      b  = p * Bpp + k;
-                    uint32_t da = (a + b) & dev->vram_mask;
+                    uint32_t da = laguna_va(dev, a + b);
                     uint8_t  m  = bm >> ((da & 3) << 3);
 
                     dev->svga.vram[da] = (dev->svga.vram[da] & ~m) | (R[b] & m);
@@ -2086,7 +2135,7 @@ laguna_blt_row(laguna_t *dev, int r)
             }
             /* Bytes past the last whole pixel (byte extents) */
             for (int b = wpix * Bpp; b < wb; b++) {
-                uint32_t da = (a + b) & dev->vram_mask;
+                uint32_t da = laguna_va(dev, a + b);
                 uint8_t  m  = bm >> ((da & 3) << 3);
 
                 dev->svga.vram[da] = (dev->svga.vram[da] & ~m) | (R[b] & m);
@@ -2258,7 +2307,6 @@ static void
 laguna_px_fetch(laguna_t *dev, int fmt, uint32_t row, int x, laguna_px_t *px)
 {
     const uint8_t *v = dev->svga.vram;
-    uint32_t       m = dev->vram_mask;
     uint32_t       a;
     uint16_t       w;
 
@@ -2266,7 +2314,7 @@ laguna_px_fetch(laguna_t *dev, int fmt, uint32_t row, int x, laguna_px_t *px)
     switch (fmt) {
         case SF_RGB555:
             a        = row + x * 2;
-            w        = v[a & m] | (v[(a + 1) & m] << 8);
+            w        = v[laguna_va(dev, a)] | (v[laguna_va(dev, a + 1)] << 8);
             px->c[0] = ((w >> 10) & 0x1f) << 3;
             px->c[1] = ((w >> 5) & 0x1f) << 3;
             px->c[2] = (w & 0x1f) << 3;
@@ -2274,7 +2322,7 @@ laguna_px_fetch(laguna_t *dev, int fmt, uint32_t row, int x, laguna_px_t *px)
             break;
         case SF_RGB565:
             a        = row + x * 2;
-            w        = v[a & m] | (v[(a + 1) & m] << 8);
+            w        = v[laguna_va(dev, a)] | (v[laguna_va(dev, a + 1)] << 8);
             px->c[0] = (w >> 11) << 3;
             px->c[1] = ((w >> 5) & 0x3f) << 2;
             px->c[2] = (w & 0x1f) << 3;
@@ -2282,26 +2330,26 @@ laguna_px_fetch(laguna_t *dev, int fmt, uint32_t row, int x, laguna_px_t *px)
         case SF_RGB888:
         case SF_YUV444:
             a        = row + x * 3;
-            px->c[2] = v[a & m];
-            px->c[1] = v[(a + 1) & m];
-            px->c[0] = v[(a + 2) & m];
+            px->c[2] = v[laguna_va(dev, a)];
+            px->c[1] = v[laguna_va(dev, a + 1)];
+            px->c[0] = v[laguna_va(dev, a + 2)];
             break;
         case SF_RGBA888:
         case SF_YUVA444:
             a        = row + x * 4;
-            px->c[2] = v[a & m];
-            px->c[1] = v[(a + 1) & m];
-            px->c[0] = v[(a + 2) & m];
-            px->a    = v[(a + 3) & m];
+            px->c[2] = v[laguna_va(dev, a)];
+            px->c[1] = v[laguna_va(dev, a + 1)];
+            px->c[0] = v[laguna_va(dev, a + 2)];
+            px->a    = v[laguna_va(dev, a + 3)];
             break;
         case SF_YUV422:
             a        = row + (x & ~1) * 2;
-            px->c[1] = v[a & m];
-            px->c[0] = v[(a + ((x & 1) ? 3 : 1)) & m];
-            px->c[2] = v[(a + 2) & m];
+            px->c[1] = v[laguna_va(dev, a)];
+            px->c[0] = v[laguna_va(dev, a + ((x & 1) ? 3 : 1))];
+            px->c[2] = v[laguna_va(dev, a + 2)];
             break;
         default: /* 8 bpp, AccuPak taken as grey */
-            px->c[0] = px->c[1] = px->c[2] = v[(row + x) & m];
+            px->c[0] = px->c[1] = px->c[2] = v[laguna_va(dev, row + x)];
             break;
     }
 }
@@ -2328,43 +2376,42 @@ static void
 laguna_px_store(laguna_t *dev, int fmt, uint32_t a, const laguna_px_t *px, uint32_t pair_u, uint32_t pair_v, int x)
 {
     uint8_t *v = dev->svga.vram;
-    uint32_t m = dev->vram_mask;
     uint16_t w;
 
     switch (fmt) {
         case SF_RGB555:
             w = ((px->c[0] >> 3) << 10) | ((px->c[1] >> 3) << 5) | (px->c[2] >> 3) | ((px->a & 0x80) << 8);
-            v[a & m] = w;
-            v[(a + 1) & m] = w >> 8;
+            v[laguna_va(dev, a)] = w;
+            v[laguna_va(dev, a + 1)] = w >> 8;
             break;
         case SF_RGB565:
             w = ((px->c[0] >> 3) << 11) | ((px->c[1] >> 2) << 5) | (px->c[2] >> 3);
-            v[a & m] = w;
-            v[(a + 1) & m] = w >> 8;
+            v[laguna_va(dev, a)] = w;
+            v[laguna_va(dev, a + 1)] = w >> 8;
             break;
         case SF_RGB888:
         case SF_YUV444:
-            v[a & m] = px->c[2];
-            v[(a + 1) & m] = px->c[1];
-            v[(a + 2) & m] = px->c[0];
+            v[laguna_va(dev, a)] = px->c[2];
+            v[laguna_va(dev, a + 1)] = px->c[1];
+            v[laguna_va(dev, a + 2)] = px->c[0];
             break;
         case SF_RGBA888:
         case SF_YUVA444:
-            v[a & m] = px->c[2];
-            v[(a + 1) & m] = px->c[1];
-            v[(a + 2) & m] = px->c[0];
-            v[(a + 3) & m] = px->a;
+            v[laguna_va(dev, a)] = px->c[2];
+            v[laguna_va(dev, a + 1)] = px->c[1];
+            v[laguna_va(dev, a + 2)] = px->c[0];
+            v[laguna_va(dev, a + 3)] = px->a;
             break;
         case SF_YUV422:
             /* a is the pixel's own address: Y at +1, the pair's U/V */
-            v[(a + 1) & m] = px->c[0];
+            v[laguna_va(dev, a + 1)] = px->c[0];
             if (!(x & 1))
-                v[a & m] = pair_u;
+                v[laguna_va(dev, a)] = pair_u;
             else
-                v[a & m] = pair_v;
+                v[laguna_va(dev, a)] = pair_v;
             break;
         default:
-            v[a & m] = px->c[0];
+            v[laguna_va(dev, a)] = px->c[0];
             break;
     }
 }
@@ -2624,7 +2671,7 @@ laguna_autoblt_run(laguna_t *dev, int win, int yadd)
         int      sb, db;
 
         for (int i = 0; i < 68; i++)
-            h[i] = dev->svga.vram[(a + i) & dev->vram_mask];
+            h[i] = dev->svga.vram[laguna_va(dev, a + i)];
 #define LAGUNA_HW(o) ((uint16_t) (h[o] | (h[(o) + 1] << 8)))
         sc = LAGUNA_HW(0);
         sb = laguna_sf_bytes(sc >> 12);
@@ -2791,13 +2838,13 @@ laguna_vport_field(void *priv)
             uint8_t        y1 = (dec && ((x + 2) < xe)) ? src[(x + 2) * 2] : p[2];
 
             if (ttx) {
-                dev->svga.vram[a++ & dev->vram_mask] = p[0];
-                dev->svga.vram[a++ & dev->vram_mask] = p[2];
+                dev->svga.vram[laguna_va(dev, a++)] = p[0];
+                dev->svga.vram[laguna_va(dev, a++)] = p[2];
             } else {
-                dev->svga.vram[a++ & dev->vram_mask] = p[1];
-                dev->svga.vram[a++ & dev->vram_mask] = p[0];
-                dev->svga.vram[a++ & dev->vram_mask] = p[3];
-                dev->svga.vram[a++ & dev->vram_mask] = y1;
+                dev->svga.vram[laguna_va(dev, a++)] = p[1];
+                dev->svga.vram[laguna_va(dev, a++)] = p[0];
+                dev->svga.vram[laguna_va(dev, a++)] = p[3];
+                dev->svga.vram[laguna_va(dev, a++)] = y1;
             }
         }
         laguna_mark(dev, a);
@@ -3556,7 +3603,7 @@ laguna_pf_exec(laguna_t *dev, uint32_t inst, const uint32_t *p, int n, int from_
                 if (fb) {
                     for (int k = 0; k < 4; k++)
                         if (be & (1 << k))
-                            dev->svga.vram[(reg + k) & dev->vram_mask] = p[i] >> (k * 8);
+                            dev->svga.vram[laguna_va(dev, reg + k)] = p[i] >> (k * 8);
                     laguna_mark(dev, reg);
                 } else if (be == 0x0f)
                     laguna_reg_write(dev, reg, p[i], 4);
@@ -3584,7 +3631,7 @@ laguna_pf_exec(laguna_t *dev, uint32_t inst, const uint32_t *p, int n, int from_
                 uint32_t d   = laguna_r3d32(dev, 0x408);
 
                 if (fb)
-                    v = *(uint32_t *) &dev->svga.vram[reg & dev->vram_mask & ~3];
+                    v = *(uint32_t *) &dev->svga.vram[laguna_va(dev, reg) & ~3];
                 else if (reg >= 0)
                     v = (reg == 0x4404) ? laguna_r3d32(dev, 0x404) : laguna_reg_read(dev, reg, 4);
                 laguna_pf_write(dev, d & 0x3ffffc, v);
@@ -4133,10 +4180,10 @@ laguna_3d_tex_load(laguna_t *dev, laguna_3d_t *s)
         uint32_t rowb = s->tbpp ? (s->tw * s->tbpp) : (s->tw / 2);
 
         for (int v = 0; v < s->th; v++) {
-            uint32_t a = ((yb + v) * s->pitch + xb) & dev->vram_mask;
+            uint32_t a = laguna_va(dev, (yb + v) * s->pitch + xb);
 
             for (uint32_t b = 0; b < rowb; b++)
-                dev->tex_cache[(v * rowb + b) % LAGUNA_TEX_CACHE] = dev->svga.vram[(a + b) & dev->vram_mask];
+                dev->tex_cache[(v * rowb + b) % LAGUNA_TEX_CACHE] = dev->svga.vram[laguna_va(dev, a + b)];
         }
         /* RDRAM writes into the map's lines drop the cache (laguna_mark). */
         dev->tex_lo   = yb * s->pitch;
@@ -4500,7 +4547,7 @@ laguna_buf_read(laguna_t *dev, int host, uint32_t addr, int n)
         dma_bm_read(laguna_hxy_phys(dev, addr), (uint8_t *) &v, n, 4);
     else {
         for (int i = 0; i < n; i++)
-            v |= dev->svga.vram[(addr + i) & dev->vram_mask] << (i * 8);
+            v |= dev->svga.vram[laguna_va(dev, addr + i)] << (i * 8);
     }
     return v;
 }
@@ -4512,7 +4559,7 @@ laguna_buf_write(laguna_t *dev, int host, uint32_t addr, uint32_t v, int n)
         dma_bm_write(laguna_hxy_phys(dev, addr), (uint8_t *) &v, n, 4);
     else {
         for (int i = 0; i < n; i++)
-            dev->svga.vram[(addr + i) & dev->vram_mask] = v >> (i * 8);
+            dev->svga.vram[laguna_va(dev, addr + i)] = v >> (i * 8);
         laguna_mark(dev, addr);
     }
 }
@@ -4567,7 +4614,7 @@ laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t
     if (s->host_color)
         addr = (y + s->cy_off) * s->host_pitch + s->cx_off + x * s->bpp;
     else
-        addr = ((y + s->cy_off) * s->pitch + s->cx_off + x * s->bpp) & dev->vram_mask;
+        addr = laguna_va(dev, (y + s->cy_off) * s->pitch + s->cx_off + x * s->bpp);
 
     /* Z */
     if (inst & IM_Z_ON) {
@@ -4586,7 +4633,7 @@ laguna_3d_pixel(laguna_t *dev, const laguna_3d_t *s, int x, int y, const int32_t
             if (s->host_z)
                 zaddr = (y + s->zy_off) * s->host_pitch + x * 2;
             else
-                zaddr = ((y + s->zy_off) * s->pitch + x * 2) & dev->vram_mask;
+                zaddr = laguna_va(dev, (y + s->zy_off) * s->pitch + x * 2);
             zold = laguna_buf_read(dev, s->host_z, zaddr, 2);
         }
         pass = laguna_z_pass((s->ctl0 >> 20) & 0xf, znew, zold);
