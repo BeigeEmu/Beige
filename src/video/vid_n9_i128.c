@@ -305,12 +305,14 @@ typedef struct n9_t {
    decode their blocks and windows whatever those bits say (inferred): the Series 2 BIOS
    3.02.01 clears bits 8-12, 16, 17 and 20 at every VGA mode set (C000:5F91), and I2.DRV's
    display reset callback sets mode 3 through INT 10h, then goes on using the blocks and
-   windows without setting the bits again (I2.VXD never writes them either). */
+   windows without setting the bits again (I2.VXD never writes them either). Without the
+   gate, a window the BIOS's BAR sizing put at the top of the address space (all ones
+   written) is left undecoded, or it would cover the system BIOS. */
 static inline int
-n9_c1_en(const n9_t *n9, uint32_t en)
+n9_c1_en(const n9_t *n9, uint32_t en, uint32_t base, uint32_t size)
 {
     if ((n9->type == N9_I128) || (n9->type == N9_I128_2))
-        return 1;
+        return ((uint64_t) base + size) <= 0xfffe0000ULL;
     return !!(n9->config1 & en);
 }
 
@@ -1265,7 +1267,7 @@ n9_recalc_mw(n9_t *n9, int idx)
     uint32_t size = n9_mw_size(n9, idx);
     uint32_t base = ad & ~(size - 1);
 
-    if ((n9->pci_regs[0x04] & PCI_COMMAND_MEM) && n9_c1_en(n9, en) && base) {
+    if ((n9->pci_regs[0x04] & PCI_COMMAND_MEM) && n9_c1_en(n9, en, base, size) && base) {
         mem_mapping_set_addr(&mw->mapping, base, size);
         n9_log("N9: MW%i at %08X, %08X bytes\n", idx, base, size);
     } else
@@ -4057,7 +4059,7 @@ n9_set_blk(n9_t *n9, int blk, uint32_t base, uint32_t enable)
     uint32_t  end;
 
     b->base    = base & 0xffffff00;
-    b->enabled = (n9->pci_regs[0x04] & PCI_COMMAND_MEM) && n9_c1_en(n9, enable) && b->base;
+    b->enabled = (n9->pci_regs[0x04] & PCI_COMMAND_MEM) && n9_c1_en(n9, enable, b->base & ~0xfff, b->size + 0x1000) && b->base;
     if (b->enabled) {
         start = b->base & ~0xfff;
         end   = (b->base + b->size + 0xfff) & ~0xfff;
@@ -4135,7 +4137,7 @@ n9_update_mappings(n9_t *n9)
     xysz        = 0x1000u << ((xyw >> 8) & 0x0f);
     n9->xy_base = xyw & 0xfffff000 & ~(xysz - 1);
     n9->xy_size = xysz;
-    if (mem && n9_c1_en(n9, C1_EXA) && n9->xy_base)
+    if (mem && n9_c1_en(n9, C1_EXA, n9->xy_base, xysz) && n9->xy_base)
         mem_mapping_set_addr(&n9->xy_mapping, n9->xy_base, xysz);
     else
         mem_mapping_disable(&n9->xy_mapping);
