@@ -225,6 +225,21 @@ conclude:
     return inputfilter;
 }
 
+bool
+WindowsRawInputFilter::embeddedHasKeyboard(HWND main)
+{
+    if (!main || !(GetWindowLongPtrW(main, GWL_STYLE) & WS_CHILD))
+        return false;
+    HWND fg = GetForegroundWindow();
+    if (!fg || (GetAncestor(main, GA_ROOT) != fg))
+        return false;
+    GUITHREADINFO gti = {};
+    gti.cbSize        = sizeof(gti);
+    if (!GetGUIThreadInfo(GetWindowThreadProcessId(fg, nullptr), &gti) || !gti.hwndFocus)
+        return false;
+    return (gti.hwndFocus == main) || IsChild(main, gti.hwndFocus);
+}
+
 WindowsRawInputFilter::WindowsRawInputFilter(MainWindow *window)
 {
     this->window = window;
@@ -307,7 +322,7 @@ WindowsRawInputFilter::nativeEventFilter(const QByteArray &eventType, void *mess
         if (msg != nullptr)
             switch (msg->message) {
                 case WM_INPUT:
-                    if (window->isActiveWindow() && (menus_open == 0))
+                    if ((window->isActiveWindow() || embeddedHasKeyboard((HWND) window->winId())) && (menus_open == 0))
                         handle_input((HRAWINPUT) msg->lParam);
                     else {
                         for (auto &w : window->renderers) {
@@ -318,6 +333,18 @@ WindowsRawInputFilter::nativeEventFilter(const QByteArray &eventType, void *mess
                         }
                     }
                     return true;
+                case WM_LBUTTONDOWN:
+                case WM_RBUTTONDOWN:
+                case WM_MBUTTONDOWN: {
+                    /* Beige: embedded in another program's window, a click on
+                       us does not move the keyboard focus here by itself (the
+                       other window is the one activated): take it. */
+                    HWND main = (HWND) window->winId();
+                    if ((GetWindowLongPtrW(main, GWL_STYLE) & WS_CHILD) && ((msg->hwnd == main) || IsChild(main, msg->hwnd)) &&
+                        !embeddedHasKeyboard(main))
+                        SetFocus(msg->hwnd);
+                    break;
+                }
                 case WM_SYSKEYDOWN:
                     /* Stop processing of Alt-F4 */
                     if (msg->wParam == 0x73)

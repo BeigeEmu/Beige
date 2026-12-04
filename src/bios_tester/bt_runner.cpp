@@ -93,6 +93,13 @@ BtRunner::start(const Boot &b, QString *err)
     proc = new QProcess(this);
     proc->setWorkingDirectory(dir);
     proc->setProgram(b.beigeExe);
+    if (b.noFatalDialog) {
+        /* Nobody is there to press OK: Beige logs the error, sends it to the
+           automation client and exits (older builds ignore the variable). */
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert("BEIGE_FATAL_NO_DIALOG", "1");
+        proc->setProcessEnvironment(env);
+    }
     QStringList args = { "--vmpath", QDir::toNativeSeparators(dir), "--rompath", QDir::toNativeSeparators(b.romPath),
                          "--noconfirm", "--logfile", QDir::toNativeSeparators(dir + "/beige.log"),
                          b.video ? "--vid-bios" : "--sys-bios", QDir::toNativeSeparators(dir + "/image.bin") };

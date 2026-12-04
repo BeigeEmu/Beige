@@ -145,6 +145,7 @@ BtBatch::next()
         BtRunner::Boot b = jobs[cur].boot;
         b.embed          = false;
         b.minimized      = true;
+        b.noFatalDialog  = true;
         if (!b.automation) {
             r.outcome = "skipped";
             r.detail  = "Beige.exe was built without AUTOMATION";
@@ -170,6 +171,18 @@ BtBatch::onReady()
     guard.start(seconds * 4000 + 60000);
     runner->command("ff on");
     runner->command(QString("step %1").arg(seconds * 1000), [this](const QByteArray &r) {
+        if (r.contains("\"fatal\":true")) {
+            /* Beige stopped on a fatal error: record it and end this image
+               now (a build without BEIGE_FATAL_NO_DIALOG waits behind its
+               message box: stop() kills it 10 s later). */
+            Result &res = results[cur];
+            res.outcome = "Beige fatal error";
+            res.detail  = QJsonDocument::fromJson(r).object().value("error").toString().left(200);
+            if (res.detail.isEmpty())
+                res.detail = QString::fromUtf8(r).left(200);
+            runner->stop();
+            return;
+        }
         if (!r.contains("\"ok\":true"))
             results[cur].detail = "step: " + QString::fromUtf8(r).left(120);
     });

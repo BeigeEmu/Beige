@@ -1287,6 +1287,11 @@ BtMainWindow::onWindow(quintptr hwnd)
     childHwnd = hwnd;
     screenNote->hide();
     fitChild();
+    /* The keyboard goes to the machine from the start (Beige takes keys while
+       the focus is in its window: clicking the screen gives it back later).
+       SetParent joined the two programs' input, so SetFocus reaches it. */
+    if (isActiveWindow())
+        SetFocus(h);
 #else
     (void) hwnd;
 #endif

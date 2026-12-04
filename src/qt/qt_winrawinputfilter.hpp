@@ -55,6 +55,12 @@ public:
 
     static void mouse_handle(RAWMOUSE *raw);
 
+    /* Beige: our main window put inside another program's window (the BIOS
+       tester's "Screen in this window"): it is a child window then, never the
+       foreground or Qt's active window, and has the keyboard while the focus
+       of the foreground window's thread is in it. */
+    static bool embeddedHasKeyboard(HWND main);
+
 private:
     MainWindow *window;
     int         buttons    = 0;
