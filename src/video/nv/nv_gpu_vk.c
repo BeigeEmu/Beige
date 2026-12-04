@@ -382,7 +382,6 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
     const char                *host_ext   = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
     int                        have_host  = 0;
     VkDeviceSize               host_align = 0;
-    VkPhysicalDeviceFeatures   feat;
 
     create_instance = (PFN_vkCreateInstance) vk->gipa(NULL, "vkCreateInstance");
     if (!create_instance)
@@ -455,20 +454,6 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
         host_align                  = hp.minImportedHostPointerAlignment;
         dci.enabledExtensionCount   = 1;
         dci.ppEnabledExtensionNames = &host_ext;
-    }
-    /* 64-bit integers in the shader, for a lane that asks (the Voodoo's) */
-    if (d->int64) {
-        VkPhysicalDeviceFeatures have;
-
-        memset(&have, 0, sizeof(have));
-        vk->vkGetPhysicalDeviceFeatures(vk->pd, &have);
-        if (!have.shaderInt64) {
-            nv_gpu_log("%s: %s has no shaderInt64\n", vk->tag, props.deviceName);
-            return 0;
-        }
-        memset(&feat, 0, sizeof(feat));
-        feat.shaderInt64      = VK_TRUE;
-        dci.pEnabledFeatures = &feat;
     }
     qci.queueFamilyIndex     = vk->qfam;
     qci.queueCount           = 1;

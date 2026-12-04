@@ -90,7 +90,7 @@ voodoo_gpu_flush(UNUSED(voodoo_t *voodoo))
 
 #else
 
-#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/vid_voodoo_vk.h>
 #    include <beige/vid_voodoo_dither.h>
 #    include <beige/vid_voodoo_texture.h>
 #    include <beige/voodoo_gpu_spv.h>
@@ -122,11 +122,6 @@ static const char *vgpu_reason[VGPU_R_COUNT] = {
     "colour and depth bytes meet", "too big for a batch", "out of memory", "vkQueueSubmit failed"
 };
 
-static const int vgpu_reason_fb[VGPU_R_COUNT] = {
-    NV_GPU_FB_NOREGION, NV_GPU_FB_ALIAS_PIECES, NV_GPU_FB_PASTVRAM, NV_GPU_FB_ALIAS_ZCOL, NV_GPU_FB_NOROWS,
-    NV_GPU_FB_ARENA, NV_GPU_FB_SUBMIT
-};
-
 typedef struct {
     uint32_t lo, hi;
 } vgpu_range_t;
@@ -146,7 +141,7 @@ typedef struct {
 } vgpu_tri_book_t;
 
 typedef struct voodoo_gpu_t {
-    nv_gpu_vk_t vk;
+    voodoo_vk_t vk;
 
     /* the batch */
     voodoo_gpu_tri_t  *tris;  /* rech[] maps */
@@ -264,8 +259,7 @@ static void
 vgpu_cpu(voodoo_t *voodoo, vgpu_t *g, voodoo_params_t *params, int why)
 {
     if (!g->reason[why]++)
-        nv_gpu_log("Voodoo GPU: a triangle drawn on the CPU: %s\n", vgpu_reason[why]);
-    nv_gpu_vk_fallback(&g->vk, vgpu_reason_fb[why]);
+        voodoo_vk_log("Voodoo GPU: a triangle drawn on the CPU: %s\n", vgpu_reason[why]);
     g->cpu_tris++;
     voodoo_triangle(voodoo, params, 0);
 }
@@ -327,9 +321,9 @@ vgpu_cp_room(vgpu_t *g, int n)
 static void
 vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
 {
-    nv_gpu_vk_slot_t *sl = &g->vk.slot[0];
+    voodoo_vk_slot_t *sl = &g->vk.slot[0];
     VkCommandBuffer   cb = sl->cb;
-    uint8_t          *stage = (uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
+    uint8_t          *stage = (uint8_t *) g->vk.b[VOODOO_VK_B_VSTAGE].map;
     uint32_t         *cnt   = (uint32_t *) (stage + VGPU_MIRROR);
     uint32_t          pc[4];
     int               nrows = 0;
@@ -351,7 +345,7 @@ vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
         return;
     }
 
-    t0 = nv_gpu_now_us();
+    t0 = voodoo_vk_now_us();
     /* rows: the spans grouped by real_y & 4095, in order */
     memset(g->row_cnt, 0, sizeof(g->row_cnt));
     for (int s = 0; s < g->nspans; s++)
@@ -382,9 +376,9 @@ vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
     for (int i = 0; i < g->up.n; i++)
         memcpy(stage + g->up.r[i].lo, voodoo->fb_mem + g->up.r[i].lo, g->up.r[i].hi - g->up.r[i].lo);
     memset(cnt, 0, 16);
-    g->us_setup += nv_gpu_now_us() - t0;
+    g->us_setup += voodoo_vk_now_us() - t0;
 
-    t0 = nv_gpu_now_us();
+    t0 = voodoo_vk_now_us();
     {
         VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
         VkSubmitInfo             si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
@@ -409,7 +403,7 @@ vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
         }
         g->cp[g->up.n].srcOffset = g->cp[g->up.n].dstOffset = VGPU_MIRROR;
         g->cp[g->up.n].size                                 = 16;
-        g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, ncp, g->cp);
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[VOODOO_VK_B_VSTAGE].buf, g->vk.b[VOODOO_VK_B_VRAM].buf, ncp, g->cp);
         ncp = 0;
         if (g->dither_pending) {
             g->cp[ncp].srcOffset = g->cp[ncp].dstOffset = 0;
@@ -423,11 +417,11 @@ vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
             ncp++;
         }
         if (ncp)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_TSTAGE].buf, g->vk.b[NV_GPU_B_TEX].buf, ncp, g->cp);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[VOODOO_VK_B_TSTAGE].buf, g->vk.b[VOODOO_VK_B_TEX].buf, ncp, g->cp);
         for (int i = 0; i < 4; i++)
             if (rc[i].size)
                 g->vk.vkCmdCopyBuffer(cb, sl->rech[i].buf, sl->rec[i].buf, 1, &rc[i]);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        voodoo_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         g->vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pl, 0, 1, &sl->dset, 0, NULL);
@@ -438,7 +432,7 @@ vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
         pc[3] = 0;
         g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         g->vk.vkCmdDispatch(cb, nrows, chunks, 1);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        voodoo_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
         for (int i = 0; i < g->down.n; i++) {
             g->cp[i].srcOffset = g->cp[i].dstOffset = g->down.r[i].lo;
@@ -447,8 +441,8 @@ vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
         }
         g->cp[g->down.n].srcOffset = g->cp[g->down.n].dstOffset = VGPU_MIRROR;
         g->cp[g->down.n].size                                   = 16;
-        g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VSTAGE].buf, g->down.n + 1, g->cp);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[VOODOO_VK_B_VRAM].buf, g->vk.b[VOODOO_VK_B_VSTAGE].buf, g->down.n + 1, g->cp);
+        voodoo_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_HOST_READ_BIT);
         g->vk.vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
@@ -459,12 +453,12 @@ vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
         g->vk.vkWaitForFences(g->vk.dev, 1, &sl->fence, VK_TRUE, UINT64_MAX);
     }
     g->dither_pending = 0;
-    g->us_gpu += nv_gpu_now_us() - t0;
+    g->us_gpu += voodoo_vk_now_us() - t0;
     g->batches++;
     g->gpu_tris += g->ntris;
     g->spans_total += g->nspans;
 
-    t0 = nv_gpu_now_us();
+    t0 = voodoo_vk_now_us();
     if (g->verify) {
         uint32_t before[4] = { voodoo->fbiChromaFail, voodoo->fbiZFuncFail, voodoo->fbiAFuncFail, voodoo->fbiPixelsOut };
         uint32_t resets    = voodoo->stats_reset;
@@ -482,7 +476,7 @@ vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
                     bad++;
                     if (logged < 8 && (g->verify_bad_batches < 16)) {
                         logged++;
-                        nv_gpu_log("Voodoo GPU verify: batch %llu byte %06X: GPU %02X, CPU %02X (fbzMode %08X fbzColorPath %08X alphaMode %08X textureMode %08X)\n",
+                        voodoo_vk_log("Voodoo GPU verify: batch %llu byte %06X: GPU %02X, CPU %02X (fbzMode %08X fbzColorPath %08X alphaMode %08X textureMode %08X)\n",
                                    (unsigned long long) g->batches, a, stage[a], voodoo->fb_mem[a], g->tris[0].fbzMode,
                                    g->tris[0].fbzColorPath, g->tris[0].alphaMode, g->tris[0].textureMode[0]);
                     }
@@ -493,7 +487,7 @@ vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
             && ((cnt[0] != voodoo->fbiChromaFail - before[0]) || (cnt[1] != voodoo->fbiZFuncFail - before[1])
                 || (cnt[2] != voodoo->fbiAFuncFail - before[2]) || (cnt[3] != voodoo->fbiPixelsOut - before[3]))) {
             if (!g->verify_bad_counters++)
-                nv_gpu_log("Voodoo GPU verify: counters differ: GPU %u/%u/%u/%u, CPU %u/%u/%u/%u (chroma/z/alpha fails, pixels out)\n",
+                voodoo_vk_log("Voodoo GPU verify: counters differ: GPU %u/%u/%u/%u, CPU %u/%u/%u/%u (chroma/z/alpha fails, pixels out)\n",
                            cnt[0], cnt[1], cnt[2], cnt[3], voodoo->fbiChromaFail - before[0], voodoo->fbiZFuncFail - before[1],
                            voodoo->fbiAFuncFail - before[2], voodoo->fbiPixelsOut - before[3]);
         }
@@ -503,7 +497,7 @@ vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
             g->verify_bad_bytes += bad;
         }
         if (!(g->verify_batches & 1023))
-            nv_gpu_log("Voodoo GPU verify: %llu batches, %llu differ (%llu bytes), counters differ in %llu\n",
+            voodoo_vk_log("Voodoo GPU verify: %llu batches, %llu differ (%llu bytes), counters differ in %llu\n",
                        (unsigned long long) g->verify_batches, (unsigned long long) g->verify_bad_batches,
                        (unsigned long long) g->verify_bad_bytes, (unsigned long long) g->verify_bad_counters);
     } else {
@@ -516,15 +510,14 @@ vgpu_submit(voodoo_t *voodoo, vgpu_t *g)
         for (int i = 0; i < g->ntris; i++)
             vgpu_book(voodoo, g, &g->book[i]);
     }
-    g->us_copy += nv_gpu_now_us() - t0;
+    g->us_copy += voodoo_vk_now_us() - t0;
     vgpu_reset_batch(g);
     return;
 
 failed:
     /* draw the batch on the CPU */
     if (!g->reason[VGPU_R_SUBMIT]++)
-        nv_gpu_log("Voodoo GPU: a batch drawn on the CPU: %s\n", vgpu_reason[VGPU_R_SUBMIT]);
-    nv_gpu_vk_fallback(&g->vk, NV_GPU_FB_SUBMIT);
+        voodoo_vk_log("Voodoo GPU: a batch drawn on the CPU: %s\n", vgpu_reason[VGPU_R_SUBMIT]);
     /* the arena may not have what the slots say */
     for (int i = 0; i < 2 * TEX_CACHE_MAX; i++)
         g->tex_start[i] = VGPU_TEX_W;
@@ -557,7 +550,7 @@ vgpu_texture(voodoo_t *voodoo, vgpu_t *g, int tmu, int entry, uint32_t *base)
     if (g->tex_gen[slot] != tc->gpu_gen)
         g->tex_start[slot] = VGPU_TEX_W;
     if (start < g->tex_start[slot]) {
-        uint8_t *ts = (uint8_t *) g->vk.b[NV_GPU_B_TSTAGE].map;
+        uint8_t *ts = (uint8_t *) g->vk.b[VOODOO_VK_B_TSTAGE].map;
         uint32_t lo = (*base + start) * 4;
         uint32_t hi = (*base + g->tex_start[slot]) * 4;
 
@@ -583,7 +576,7 @@ voodoo_gpu_queue(voodoo_t *voodoo, const voodoo_params_t *cparams)
     int                 aux_down = (fbz & FBZ_DEPTH_WMASK) && (fbz & (FBZ_DEPTH_ENABLE | FBZ_ALPHA_ENABLE));
     int                 aux_row_w;
     int                 maxx = 0;
-    uint64_t            t0   = nv_gpu_now_us();
+    uint64_t            t0   = voodoo_vk_now_us();
 
     if (!voodoo_gpu_setup(voodoo, params, o)) {
         vgpu_submit(voodoo, g);
@@ -725,7 +718,7 @@ voodoo_gpu_queue(voodoo_t *voodoo, const voodoo_params_t *cparams)
         if (aux_hi > g->aux_hi)
             g->aux_hi = aux_hi;
     }
-    g->us_setup += nv_gpu_now_us() - t0;
+    g->us_setup += voodoo_vk_now_us() - t0;
 }
 
 void
@@ -739,7 +732,7 @@ void
 voodoo_gpu_init(voodoo_t *voodoo)
 {
     vgpu_t          *g;
-    nv_gpu_vk_desc_t d;
+    voodoo_vk_desc_t d;
     uint32_t         slots = voodoo->dual_tmus ? 2 * TEX_CACHE_MAX : TEX_CACHE_MAX;
     uint8_t         *ts;
 
@@ -756,29 +749,29 @@ voodoo_gpu_init(voodoo_t *voodoo)
     d.app_name                  = "Beige 3dfx Voodoo";
     d.vram_size                 = VGPU_VRAM;
     d.tex_arena                 = (VGPU_DITHER_W + slots * VGPU_TEX_W) * 4;
-    d.rec_size[NV_GPU_R_STATES] = sizeof(voodoo_gpu_tri_t) * VGPU_TRIS;
-    d.rec_size[NV_GPU_R_TRIS]   = sizeof(voodoo_gpu_span_t) * VGPU_SPANS;
-    d.rec_size[NV_GPU_R_SPANS]  = sizeof(uint32_t) * VGPU_POOL;
-    d.rec_size[NV_GPU_R_ROWS]   = sizeof(uint32_t) * 2 * VGPU_ROWS;
+    d.rec_size[VOODOO_VK_R_STATES] = sizeof(voodoo_gpu_tri_t) * VGPU_TRIS;
+    d.rec_size[VOODOO_VK_R_TRIS]   = sizeof(voodoo_gpu_span_t) * VGPU_SPANS;
+    d.rec_size[VOODOO_VK_R_SPANS]  = sizeof(uint32_t) * VGPU_POOL;
+    d.rec_size[VOODOO_VK_R_ROWS]   = sizeof(uint32_t) * 2 * VGPU_ROWS;
     d.spv                       = (const uint32_t *) voodoo_gpu_spv;
     d.spv_size                  = sizeof(voodoo_gpu_spv);
     d.slots                     = 1;
     d.push_size                 = 16;
     d.vram                      = NULL;
     d.int64                     = 1;
-    if (!nv_gpu_vk_open(&g->vk, &d)) {
+    if (!voodoo_vk_open(&g->vk, &d)) {
         free(g);
         pclog("Voodoo GPU: no usable Vulkan device; 3D stays on the CPU\n");
         return;
     }
-    g->tris  = (voodoo_gpu_tri_t *) g->vk.slot[0].rech[NV_GPU_R_STATES].map;
-    g->spans = (voodoo_gpu_span_t *) g->vk.slot[0].rech[NV_GPU_R_TRIS].map;
-    g->pool  = (uint32_t *) g->vk.slot[0].rech[NV_GPU_R_SPANS].map;
-    g->rows  = (uint32_t *) g->vk.slot[0].rech[NV_GPU_R_ROWS].map;
+    g->tris  = (voodoo_gpu_tri_t *) g->vk.slot[0].rech[VOODOO_VK_R_STATES].map;
+    g->spans = (voodoo_gpu_span_t *) g->vk.slot[0].rech[VOODOO_VK_R_TRIS].map;
+    g->pool  = (uint32_t *) g->vk.slot[0].rech[VOODOO_VK_R_SPANS].map;
+    g->rows  = (uint32_t *) g->vk.slot[0].rech[VOODOO_VK_R_ROWS].map;
     g->verify = getenv("VOODOO_GPU_VERIFY") && (*getenv("VOODOO_GPU_VERIFY") == '1');
     g->vparams = (voodoo_params_t *) malloc(sizeof(voodoo_params_t) * VGPU_TRIS);
     if (!g->vparams) {
-        nv_gpu_vk_close(&g->vk);
+        voodoo_vk_close(&g->vk);
         free(g);
         return;
     }
@@ -786,7 +779,7 @@ voodoo_gpu_init(voodoo_t *voodoo)
         g->tex_start[i] = VGPU_TEX_W;
 
     /* the dither tables, as the kernel reads them */
-    ts = (uint8_t *) g->vk.b[NV_GPU_B_TSTAGE].map;
+    ts = (uint8_t *) g->vk.b[VOODOO_VK_B_TSTAGE].map;
     memcpy(ts + 0, dither_rb, 4096);
     memcpy(ts + 4096, dither_g, 4096);
     memcpy(ts + 8192, dither_rb2x2, 1024);
@@ -799,7 +792,7 @@ voodoo_gpu_init(voodoo_t *voodoo)
 
     vgpu_reset_batch(g);
     voodoo->gpu = g;
-    nv_gpu_log("Voodoo GPU: 3D on the host GPU%s (frame buffer %u bytes, %u texture slots)\n",
+    voodoo_vk_log("Voodoo GPU: 3D on the host GPU%s (frame buffer %u bytes, %u texture slots)\n",
                g->verify ? ", every batch checked against the CPU" : "", voodoo->gpu_fb_alloc, slots);
 }
 
@@ -810,21 +803,20 @@ voodoo_gpu_close(voodoo_t *voodoo)
 
     if (!g)
         return;
-    nv_gpu_log("Voodoo GPU: %llu triangles on the GPU in %llu batches (%llu spans), %llu on the CPU; %llu KB up, %llu KB down, %llu KB of textures\n",
+    voodoo_vk_log("Voodoo GPU: %llu triangles on the GPU in %llu batches (%llu spans), %llu on the CPU; %llu KB up, %llu KB down, %llu KB of textures\n",
                (unsigned long long) g->gpu_tris, (unsigned long long) g->batches, (unsigned long long) g->spans_total,
                (unsigned long long) g->cpu_tris, (unsigned long long) (g->up_bytes >> 10), (unsigned long long) (g->down_bytes >> 10),
                (unsigned long long) (g->tex_bytes >> 10));
-    nv_gpu_log("Voodoo GPU: setup %llu us, GPU (submit to fence) %llu us, copy back %llu us\n", (unsigned long long) g->us_setup,
+    voodoo_vk_log("Voodoo GPU: setup %llu us, GPU (submit to fence) %llu us, copy back %llu us\n", (unsigned long long) g->us_setup,
                (unsigned long long) g->us_gpu, (unsigned long long) g->us_copy);
     for (int i = 0; i < VGPU_R_COUNT; i++)
         if (g->reason[i])
-            nv_gpu_log("Voodoo GPU: %llu on the CPU: %s\n", (unsigned long long) g->reason[i], vgpu_reason[i]);
+            voodoo_vk_log("Voodoo GPU: %llu on the CPU: %s\n", (unsigned long long) g->reason[i], vgpu_reason[i]);
     if (g->verify)
-        nv_gpu_log("Voodoo GPU verify: %llu batches checked, %llu differ (%llu bytes), counters differ in %llu\n",
+        voodoo_vk_log("Voodoo GPU verify: %llu batches checked, %llu differ (%llu bytes), counters differ in %llu\n",
                    (unsigned long long) g->verify_batches, (unsigned long long) g->verify_bad_batches,
                    (unsigned long long) g->verify_bad_bytes, (unsigned long long) g->verify_bad_counters);
-    nv_gpu_vk_fallbacks(&g->vk, 1);
-    nv_gpu_vk_close(&g->vk);
+    voodoo_vk_close(&g->vk);
     free(g->o.spans);
     free(g->o.lods);
     free(g->up.r);

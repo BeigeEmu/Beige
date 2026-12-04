@@ -449,9 +449,11 @@ add_library(voodoo OBJECT
     vid_voodoo_setup.c
     vid_voodoo_texture.c
     vid_voodoo_gpu.c
+    vid_voodoo_vk.c
 )
 
-# the Voodoo's GPU lane (vid_voodoo_gpu.c), on the NV lanes' Vulkan plumbing
+# the Voodoo's GPU lane (vid_voodoo_gpu.c) with its own Vulkan plumbing (vid_voodoo_vk.c,
+# kept apart from nv/nv_gpu_vk.c so the NV cards need no retest for Voodoo changes)
 if(R128_VULKAN_INCLUDE_DIR)
     target_compile_definitions(voodoo PRIVATE VOODOO_GPU_HAVE_VULKAN)
     target_include_directories(voodoo PRIVATE ${R128_VULKAN_INCLUDE_DIR})
