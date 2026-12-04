@@ -2868,7 +2868,9 @@ v1aud-dos`, F8 ->
   `PCX_3D_VERIFY=1` draws every GPU frame again serially on the CPU from the snapshot and logs differing pixels.
   `PCX_GPU_CAPTURE=<dir>` (`PCX_GPU_CAPTURE_EVERY` 100, `PCX_GPU_CAPTURE_N` 8) writes frames for the replay test
   `tests/video/powervr_pcx_gpu_test.c` (PowerVR.Gpu3D, `PCX_GPU_REPLAY_DIR`; skips without captures or a Vulkan
-  device). Report: `F:\Claude\Beige\Reports\Vulkan ports\powervr.md`.
+  device). Verified (rig `Work-Rigs\vk-powervr\vk-pvr-w98`, Win98 SE, m3D driver, 3DMark 99 MAX's full benchmark
+  at 800x600x16): 2031 frames on the GPU with `PCX_3D_VERIFY`, 0 pixels different, none left to the CPU; a second
+  run 3661 frames, none left to the CPU. Report: `F:\Claude\Beige\Reports\Vulkan ports\powervr.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

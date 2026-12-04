@@ -54,6 +54,18 @@ pclog(const char *fmt, ...)
     va_end(ap);
 }
 
+/* nv_gpu_vk.c's fatal errors */
+void
+fatal(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    exit(2);
+}
+
 /* nv_gpu_vk.c's telemetry file (NV_GPU_TELEMETRY, never set here) */
 char usr_path[1024];
 
