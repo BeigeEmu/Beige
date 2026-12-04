@@ -73,6 +73,7 @@ extern void automation_fatal(const char *msg);
 #    define automation_init()
 #    define automation_close()
 #    define automation_poll()
+#    define automation_joystick()
 #    define automation_run_state() AUTOMATION_FREE
 #    define automation_quantum()
 #    define automation_frame(x, y, w, h, monitor)
