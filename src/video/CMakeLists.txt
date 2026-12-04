@@ -171,6 +171,7 @@ add_library(vid OBJECT
     vid_chips_45x.c
     vid_chips_69000.c
     vid_intel_i740.c
+    vid_intel_i740_3d.c
     vid_intel_i81x.c
     vid_intel_i81x_3d.c
     vid_chips_6554x.c
@@ -394,12 +395,13 @@ if(NOT MSVC)
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
-# The RIVA TNT's, RIVA 128's and Intel 810/815's CPU span shaders must round as their GPU kernels do.
+# The RIVA TNT's, RIVA 128's, Intel 810/815's and Intel 740's CPU span shaders must round as their GPU kernels do.
 if(NOT MSVC)
     set_source_files_properties(
         nv/nv4/subsystems/nv4_pgraph_3d.c
         nv/nv3/render/nv3_render_d3d.c
         vid_intel_i81x_3d.c
+        vid_intel_i740_3d.c
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
@@ -427,6 +429,8 @@ if(R128_VULKAN_INCLUDE_DIR)
     target_compile_definitions(vid PRIVATE I81X_GPU_HAVE_VULKAN)
     # and the NV1's (nv1_gpu.c)
     target_compile_definitions(vid PRIVATE NV1_GPU_HAVE_VULKAN)
+    # and the Intel 740's (vid_intel_i740_3d.c)
+    target_compile_definitions(vid PRIVATE I740_GPU_HAVE_VULKAN)
     # and the PowerVR PCX2's (vid_powervr_pcx.c)
     target_compile_definitions(vid PRIVATE PCX_GPU_HAVE_VULKAN)
     # and the S3 ViRGE's (vid_s3_virge.c)
