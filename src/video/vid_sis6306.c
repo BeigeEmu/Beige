@@ -8303,8 +8303,7 @@ sis6306_init(const device_t *info)
             if (dev->gpu)
                 dev->svga.vblank_start = sis6326_gpu_vblank;
             else
-                pclog("SiS 6326: the GPU lane cannot run, 3D stays on the CPU
-");
+                pclog("SiS 6326: the GPU lane cannot run, 3D stays on the CPU\n");
         }
     }
 
