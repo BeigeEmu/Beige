@@ -573,7 +573,11 @@ fatal(const char *fmt, ...)
        its connection now, so it knows. */
     automation_fatal(temp);
 
-    ui_msgbox(MBX_ERROR | MBX_FATAL, temp);
+    /* Beige: BEIGE_FATAL_NO_DIALOG (the BIOS tester's batch) skips the
+       message box: the error is in the log and was sent to the automation
+       client, and nobody is there to press OK. */
+    if (!getenv("BEIGE_FATAL_NO_DIALOG"))
+        ui_msgbox(MBX_ERROR | MBX_FATAL, temp);
 
     /* Cleanly terminate all of the emulator's components so as
        to avoid things like threads getting stuck. */
@@ -624,7 +628,11 @@ fatal_ex(const char *fmt, va_list ap)
        its connection now, so it knows. */
     automation_fatal(temp);
 
-    ui_msgbox(MBX_ERROR | MBX_FATAL, temp);
+    /* Beige: BEIGE_FATAL_NO_DIALOG (the BIOS tester's batch) skips the
+       message box: the error is in the log and was sent to the automation
+       client, and nobody is there to press OK. */
+    if (!getenv("BEIGE_FATAL_NO_DIALOG"))
+        ui_msgbox(MBX_ERROR | MBX_FATAL, temp);
 
     /* Cleanly terminate all of the emulator's components so as
        to avoid things like threads getting stuck. */

@@ -34,6 +34,7 @@ public:
         QString    romPath;
         bool       embed = true;
         bool       minimized = false; /* not embedded: start minimized, without focus (batch boots) */
+        bool       noFatalDialog = false; /* BEIGE_FATAL_NO_DIALOG: a fatal error ends Beige without a message box */
         bool       automation = true; /* Beige.exe has the automation socket */
     };
 

@@ -245,7 +245,8 @@ emu_LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam)
     LPKBDLLHOOKSTRUCT lpKdhs = (LPKBDLLHOOKSTRUCT) lParam;
     /* Checks if CTRL was pressed. */
     BOOL bCtrlDown      = GetAsyncKeyState(VK_CONTROL) >> ((sizeof(SHORT) * 8) - 1);
-    BOOL is_over_window = (GetForegroundWindow() == ((HWND) main_window->winId()));
+    BOOL is_over_window = (GetForegroundWindow() == ((HWND) main_window->winId())) ||
+                          WindowsRawInputFilter::embeddedHasKeyboard((HWND) main_window->winId());
     BOOL ret            = TRUE;
 
     static int last = 0;
