@@ -445,7 +445,14 @@ add_library(voodoo OBJECT
     vid_voodoo_rush.c
     vid_voodoo_setup.c
     vid_voodoo_texture.c
+    vid_voodoo_gpu.c
 )
+
+# the Voodoo's GPU lane (vid_voodoo_gpu.c), on the NV lanes' Vulkan plumbing
+if(R128_VULKAN_INCLUDE_DIR)
+    target_compile_definitions(voodoo PRIVATE VOODOO_GPU_HAVE_VULKAN)
+    target_include_directories(voodoo PRIVATE ${R128_VULKAN_INCLUDE_DIR})
+endif()
 
 if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))
     target_compile_options(voodoo PRIVATE "-msse2")

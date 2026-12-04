@@ -257,6 +257,7 @@ typedef struct texture_t {
     ATOMIC_INT refcount_r[4];
     int        is16;
     uint32_t   palette_checksum;
+    uint32_t   gpu_gen; /* Beige: bumped whenever data is filled (the GPU lane's upload check) */
     uint32_t   addr_start[4];
     uint32_t   addr_end[4];
     uint32_t  *data;
@@ -414,6 +415,12 @@ typedef struct voodoo_t {
 
     int render_threads;
     int odd_even_mask;
+
+    /* Beige: the GPU lane (vid_voodoo_gpu.c, option gpu_raster), or NULL */
+    struct voodoo_gpu_t *gpu;
+    uint32_t             gpu_fb_alloc; /* bytes allocated at fb_mem: the lane's ranges stay inside */
+    int                  gpu_want;
+    uint32_t             stats_reset; /* nopCMD count (it clears the fbi counters from the FIFO thread) */     /* the "gpu_raster" option (or VOODOO_GPU=1): one render thread */
 
     int pixel_count[4];
     int texel_count[4];

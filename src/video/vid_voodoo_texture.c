@@ -602,6 +602,7 @@ voodoo_use_texture(voodoo_t *voodoo, voodoo_params_t *params, int tmu)
     }
 
     params->tex_entry[tmu] = c;
+    voodoo->texture_cache[tmu][c].gpu_gen++;
     voodoo->texture_cache[tmu][c].refcount++;
 }
 

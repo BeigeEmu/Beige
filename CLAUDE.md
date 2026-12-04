@@ -2123,6 +2123,28 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     debug_cmd `dev ovl` logs the active overlay registers. Not done: YUV 4:1:1 overlay sources, the macroblock
     GFXBLOCK type (reserved). Rig `Work-Rigs\i810\m6tsl-gfx`;
     report `F:\Claude\Beige\Reports\i815 graphics 2026-11-14.md`.
+  - 3dfx Voodoo 3D on the host GPU (2026-12-04, branch `vk-voodoo`; `vid_voodoo_gpu.c`, `vid_voodoo_gpu.h`): option
+    "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; `VOODOO_GPU=1`) on the Voodoo Graphics, Voodoo 2, Rush,
+    Banshee and Voodoo3 configs (also the Alliance ProMotion + Rush). It forces one render thread and no odd/even
+    split; without Vulkan, or with the option off, the CPU/JIT renderer runs as before. The render thread hands each
+    triangle to `voodoo_gpu_queue()`. CPU setup (`voodoo_gpu_setup()` in vid_voodoo_render.c) makes its spans, and
+    a batch keeps one drawing target. Rows are counting-sorted by real y; the shader `vid_voodoo_gpu.comp` (SPIR-V in
+    `voodoo_gpu_spv.h` via `scripts/regen-voodoo-gpu-spv.sh`) shades 64 pixels of one row per workgroup, the
+    pipeline of the CPU's interpreter bit for bit (shaderInt64 on). The frame buffer is mirrored: the byte ranges a
+    batch reads or writes (tiled pieces, SLI, the Rush's aux rows) go in and out merged through staging. Textures go
+    into a 128-slot arena (TMU x 64 entries, from the triangle's lod_min level), re-sent when the entry's `gpu_gen`
+    changed; the dither tables sit first. The CPU still keeps the statistics counters, `dirty_line` and the deferred
+    `refcount_r`. A new drawing target submits the batch and starts another. A triangle the lane cannot take
+    (pixels outside 0-4095, a row wider than its pitch, rows that wrap or pass the frame buffer's end, colour and
+    depth bytes that meet, too big for a batch, out of memory) first submits the batch before it, then draws on
+    the CPU; the
+    first of each reason is logged, totals at close. A failed submit draws the batch on the CPU. `VOODOO_GPU_VERIFY=1`
+    replays every batch with the interpreter, compares the written bytes and the counters (only when no nopCMD reset
+    them meanwhile: nopCMD clears them from the FIFO thread, `stats_reset`), keeps the CPU's result and logs every
+    1024 batches. 3DMark 99 MAX on a Voodoo 2 (Win98 SE, 3dfx's driver), the whole benchmark: 6.86 M triangles in
+    7239 batches, none on the CPU, 0 bytes different. `nv_gpu_vk.c` gained `int64` in its descriptor (shaderInt64).
+    Untested in a guest: Voodoo Graphics, Rush, Banshee, Voodoo3. Report
+    `F:\Claude\Beige\Reports\Vulkan ports\voodoo.md`.
 - **Intel 740** (`src/video/vid_intel_i740.c`, `intel_i740_agp`, "Intel 740", 2026-11-23, second stage; third and
   fourth stages 2026-11-28, branches `i740-stage3`/`i740-stage4`): the AGP
   card (8086:7800, revision 21h = A2, subsystem 8086:0100), 2/4/8 MB (default 8) in one DRAM row (8 MB = 16 Mbit
