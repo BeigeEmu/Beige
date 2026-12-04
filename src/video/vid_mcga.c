@@ -40,7 +40,6 @@
 #include <beige/video.h>
 #include <beige/vid_mcga.h>
 #include "cpu.h"
-#include "808x_marty_beige.h"
 
 
 #define MCGA_VRAM_SIZE      0x10000
