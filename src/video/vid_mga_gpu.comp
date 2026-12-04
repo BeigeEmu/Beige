@@ -1,0 +1,571 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          Matrox Mystique/G100/G200 -- the 3D trapezoids' GPU kernel.
+ *
+ *          The kernel side of vid_mga_gpu.c: blit_trap()'s and
+ *          blit_texture_trap()'s pixel work in vid_mga.c (ATYPE I/ZI, 16 and
+ *          32 bpp), ported operation for operation so the bytes it writes are
+ *          the CPU's. The CPU walks the rows and gives one span per row with
+ *          the registers at the row's first pixel; a pixel i steps along is
+ *          start + i * step, what the CPU's per-pixel adds give.
+ *
+ *          The texture path's doubles are the CPU's: every operation
+ *          `precise` (vid_mga.c is built with -ffp-contract=off), the one
+ *          divide a correctly rounded reciprocal, x/255. and the Bayer test
+ *          from tables the CPU made, double-to-int as x86-64's cvttsd2si.
+ *          The device must have shaderFloat64.
+ *
+ *          A workgroup covers 64 pixels of one row (spans with one
+ *          ydst_lin); each invocation owns one x and walks the row's spans in
+ *          submission order, so overlapping trapezoids land in draw order.
+ *          16-bit pixels share words: written with atomics.
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-mga-gpu-spv.sh
+ *          after changing this file.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#version 450
+
+layout(local_size_x = 64) in;
+
+/* mga_gpu_state_t and mga_gpu_span_t (vid_mga_gpu.h) */
+struct state_t {
+    uint flags, zmode, dither, plnwt;
+    uint dz_lo, dz_hi;
+    uint dr, dg, db;
+    uint ds, dt, dq;
+    uint dfog, dalpha;
+    uint texctl, texorg, texwidth, texheight, textrans, texfilter;
+    int  ta_key, ta_mask;
+    uint alphactrl, fogcol, tex_pitch, pal;
+};
+
+struct span_t {
+    uint state, ydst_lin, zrow;
+    int  x_l, x_r, cx0, cx1;
+    uint trans, selline;
+    uint z_lo, z_hi;
+    uint r, g, b;
+    uint s, t, q;
+    uint fog, alpha;
+    uint row;
+};
+
+#define GS_TEX    1u
+#define GS_ZWRITE 2u
+#define GS_ZWIDTH 4u
+#define GS_DEST32 8u
+#define GS_G100   16u
+#define GS_FOGEN  32u
+
+/* the tables (vid_mga_gpu.c): k/255. as doubles, the Bayer test, palettes */
+#define TAB_K255  0
+#define TAB_BAYER 512
+#define TAB_PAL   640
+
+layout(std430, binding = 0) buffer Mem { uint mem[]; };
+layout(std430, binding = 1) readonly buffer Texm { uint texm[]; }; /* unused */
+layout(std430, binding = 2) readonly buffer States { state_t st[]; };
+layout(std430, binding = 3) readonly buffer Tabs { uint tabs[]; };
+layout(std430, binding = 4) readonly buffer Spans { span_t spans[]; };
+layout(std430, binding = 5) readonly buffer Rows { uvec2 rows[]; }; /* first span, count */
+
+layout(push_constant) uniform PC {
+    uint nrows;
+    int  xbase;
+    uint vmask; /* VRAM bytes - 1 */
+    uint pad;
+} pc;
+
+uint
+rd8(uint a)
+{
+    return (mem[a >> 2] >> ((a & 3u) * 8u)) & 0xffu;
+}
+
+uint
+rd16(uint a)
+{
+    return rd8(a) | (rd8(a + 1u) << 8);
+}
+
+double
+k255(uint k)
+{
+    return packDouble2x32(uvec2(tabs[TAB_K255 + k * 2u], tabs[TAB_K255 + k * 2u + 1u]));
+}
+
+/* (int) of a double on x86-64: truncation, INT_MIN out of range or NaN */
+int
+d2i(double d)
+{
+    if (!((d > -2147483649.0lf) && (d < 2147483648.0lf)))
+        return int(0x80000000u);
+    return int(d);
+}
+
+double
+next_up(double d)
+{
+    uvec2 b = unpackDouble2x32(d);
+    b.x += 1u;
+    if (b.x == 0u)
+        b.y += 1u;
+    return packDouble2x32(b);
+}
+
+double
+next_down(double d)
+{
+    uvec2 b = unpackDouble2x32(d);
+    if (b.x == 0u)
+        b.y -= 1u;
+    b.x -= 1u;
+    return packDouble2x32(b);
+}
+
+/* 1. / q, correctly rounded (q finite, not 0) */
+double
+rcp_cr(double q)
+{
+    precise double r = 1.0lf / q;
+    precise double e = fma(-q, r, 1.0lf);
+    r                = fma(r, e, r);
+    precise double best = r, be = abs(fma(-q, r, 1.0lf));
+    double         c[2];
+    c[0] = next_up(r);
+    c[1] = next_down(r);
+    for (int i = 0; i < 2; i++) {
+        precise double ce = abs(fma(-q, c[i], 1.0lf));
+        if (ce < be) {
+            be   = ce;
+            best = c[i];
+        }
+    }
+    return best;
+}
+
+double
+lerp_d(double v0, double v1, double t)
+{
+    precise double a = 1.0lf - t;
+    precise double b = a * v0;
+    precise double c = t * v1;
+    return b + c;
+}
+
+/* texture_texel_fetch() */
+uint
+texel(state_t S, int s, int t, out int r, out int g, out int b, inout int a, out bool atr)
+{
+    const uint w_mask = (S.texwidth >> 18) & 0x7ffu;
+    const uint h_mask = (S.texheight >> 18) & 0x7ffu;
+    const uint palsel = S.texctl & 0xf0u;
+    const int  pitch  = int(S.tex_pitch);
+    uint       src    = 0u;
+
+    if ((S.texctl & (1u << 28)) != 0u) {
+        if (s < 0)
+            s = 0;
+        else if (uint(s) > w_mask)
+            s = int(w_mask);
+    } else
+        s = int(uint(s) & w_mask);
+    if ((S.texctl & (1u << 27)) != 0u) {
+        if (t < 0)
+            t = 0;
+        else if (uint(t) > h_mask)
+            t = int(h_mask);
+    } else
+        t = int(uint(t) & h_mask);
+
+    atr = false;
+    switch (S.texctl & 7u) {
+        case 0u: /* TW4 */
+        {
+            uint p;
+            src = rd8((S.texorg + uint(((t * pitch) + s) >> 1)) & pc.vmask);
+            if ((s & 1) != 0)
+                src >>= 4;
+            else
+                src &= 0xfu;
+            p = tabs[TAB_PAL + S.pal * 256u + (src | palsel)];
+            r = int(p & 0xffu);
+            g = int((p >> 8) & 0xffu);
+            b = int((p >> 16) & 0xffu);
+            break;
+        }
+        case 1u: /* TW8 */
+        {
+            uint p;
+            src = rd8((S.texorg + uint((t * pitch) + s)) & pc.vmask);
+            p   = tabs[TAB_PAL + S.pal * 256u + src];
+            r   = int(p & 0xffu);
+            g   = int((p >> 8) & 0xffu);
+            b   = int((p >> 16) & 0xffu);
+            break;
+        }
+        case 2u: /* TW15 */
+            src = rd16((S.texorg + uint(((t * pitch) + s) * 2)) & pc.vmask);
+            r   = int(((src >> 10) & 0x1fu) << 3);
+            g   = int(((src >> 5) & 0x1fu) << 3);
+            b   = int((src & 0x1fu) << 3);
+            atr = ((int(src >> 15) & S.ta_mask) == S.ta_key);
+            break;
+        case 4u: /* TW12 */
+            src = rd16((S.texorg + uint(((t * pitch) + s) * 2)) & pc.vmask);
+            r   = int(((src >> 8) & 0xfu) << 4);
+            g   = int(((src >> 4) & 0xfu) << 4);
+            b   = int((src & 0xfu) << 4);
+            a   = int(((src >> 12) & 0xfu) << 4);
+            if ((S.texctl & (1u << 23)) != 0u)
+                atr = ((int((src >> 12) & 0xfu) & S.ta_mask) == S.ta_key);
+            else {
+                const int m = (S.ta_mask != 0) ? 0xf : 0;
+                const int k = (S.ta_key != 0) ? 0xf : 0;
+                atr         = ((int((src >> 12) & 0xfu) & m) == k);
+            }
+            break;
+        default: /* TW16 (5-7 stay on the CPU) */
+            src = rd16((S.texorg + uint(((t * pitch) + s) * 2)) & pc.vmask);
+            r   = int((src >> 11) << 3);
+            g   = int(((src >> 5) & 0x3fu) << 2);
+            b   = int((src & 0x1fu) << 3);
+            break;
+    }
+    return src;
+}
+
+/* texture_read(): the colour key's test */
+bool
+tex_read(state_t S, uint sv, uint tv, uint qv, out int r, out int g, out int b, out bool atr, out int a)
+{
+    const uint w_mask  = (S.texwidth >> 18) & 0x7ffu;
+    const uint h_mask  = (S.texheight >> 18) & 0x7ffu;
+    const uint tckey   = S.textrans & 0xffffu;
+    const uint tkmask  = S.textrans >> 16;
+    const int  s_shift = 20 - int(S.texwidth & 0x3fu);
+    const int  t_shift = 20 - int(S.texheight & 0x3fu);
+    int        s, t;
+    double     sf = 0.0lf, tf = 0.0lf;
+    uint       src;
+
+    a = 255;
+    if ((S.texctl & (1u << 21)) != 0u) { /* NPCEN */
+        s  = int(sv) >> s_shift;
+        t  = int(tv) >> t_shift;
+        sf = ldexp(double(int(sv) & ((1 << s_shift) - 1)), -s_shift);
+        tf = ldexp(double(int(tv) & ((1 << t_shift) - 1)), -t_shift);
+    } else {
+        precise double s_d = double(int(sv) >> s_shift);
+        precise double t_d = double(int(tv) >> t_shift);
+        precise double q_d = double(int(qv)) * (1.0lf / 65536.0lf);
+        precise double rq  = (q_d == 0.0lf) ? 0.0lf : rcp_cr(q_d); /* 1. / INFINITY */
+
+        s_d = s_d * rq;
+        t_d = t_d * rq;
+        sf  = abs(s_d - trunc(s_d));
+        tf  = sf; /* persp_correct() takes both from s_d */
+        s   = d2i(s_d);
+        t   = d2i(t_d);
+    }
+
+    if ((S.texctl & (1u << 28)) != 0u) {
+        if (s < 0)
+            s = 0;
+        else if (uint(s) > w_mask)
+            s = int(w_mask);
+    } else
+        s = int(uint(s) & w_mask);
+    if ((S.texctl & (1u << 27)) != 0u) {
+        if (t < 0)
+            t = 0;
+        else if (uint(t) > h_mask)
+            t = int(h_mask);
+    } else
+        t = int(uint(t) & h_mask);
+
+    src = texel(S, s, t, r, g, b, a, atr);
+    switch (S.texfilter & 3u) {
+        case 0u:
+            sf = tf = 0.0lf;
+            break;
+        case 3u:
+            sf = tf = 0.25lf;
+            break;
+        default:
+            break;
+    }
+    if ((sf != 0.0lf) && (uint(s) != w_mask)) {
+        int  r2, g2, b2, a2 = 255;
+        bool d;
+        texel(S, s + 1, t, r2, g2, b2, a2, d);
+        r = min(d2i(lerp_d(double(r), double(r2), sf)), 255);
+        g = min(d2i(lerp_d(double(g), double(g2), sf)), 255);
+        b = min(d2i(lerp_d(double(b), double(b2), sf)), 255);
+        a = min(d2i(lerp_d(double(a), double(a2), sf)), 255);
+    }
+    if ((tf != 0.0lf) && (uint(t) != h_mask)) {
+        int  r2, g2, b2, a2 = 255;
+        bool d;
+        texel(S, s, t + 1, r2, g2, b2, a2, d);
+        r = min(d2i(lerp_d(double(r), double(r2), tf)), 255);
+        g = min(d2i(lerp_d(double(g), double(g2), tf)), 255);
+        b = min(d2i(lerp_d(double(b), double(b2), tf)), 255);
+        a = min(d2i(lerp_d(double(a), double(a2), tf)), 255);
+    }
+    return (src & tkmask) == tckey;
+}
+
+/* dither5[c][y][x] / dither6 */
+uint
+dith5(int c, uint x, uint y)
+{
+    const int add = (x == 0u) ? ((y == 0u) ? 0 : 4) : ((y == 0u) ? 6 : 2);
+    return uint(min((c + add) >> 3, 31));
+}
+
+uint
+dith6(int c, uint x, uint y)
+{
+    const int add = (x == 0u) ? ((y == 0u) ? 0 : 2) : ((y == 0u) ? 3 : 1);
+    return uint(min((c + add) >> 2, 63));
+}
+
+uint
+dither(uint mode, int r, int g, int b, uint x, uint y)
+{
+    switch (mode) {
+        case 3u: /* NONE_555 */
+            return uint(b >> 3) | (uint(g >> 3) << 5) | (uint(r >> 3) << 10);
+        case 1u: /* NONE_565 */
+            return uint(b >> 3) | (uint(g >> 2) << 5) | (uint(r >> 3) << 11);
+        case 2u: /* 555 */
+            return dith5(b, x, y) | (dith5(g, x, y) << 5) | (dith5(r, x, y) << 10);
+        default: /* 565 */
+            return dith5(b, x, y) | (dith6(g, x, y) << 5) | (dith5(r, x, y) << 11);
+    }
+}
+
+/* z_check() / z_check_32() */
+bool
+z_pass(uint mode, uint z, uint old)
+{
+    switch (mode) {
+        case 2u:
+            return z == old;
+        case 3u:
+            return z != old;
+        case 4u:
+            return z < old;
+        case 5u:
+            return z <= old;
+        case 6u:
+            return z > old;
+        case 7u:
+            return z >= old;
+        default:
+            return true;
+    }
+}
+
+void
+wr16(uint hidx, uint v)
+{
+    const uint sh = (hidx & 1u) * 16u;
+    atomicAnd(mem[hidx >> 1], ~(0xffffu << sh));
+    atomicOr(mem[hidx >> 1], (v & 0xffffu) << sh);
+}
+
+uint
+rd16h(uint hidx)
+{
+    return (mem[hidx >> 1] >> ((hidx & 1u) * 16u)) & 0xffffu;
+}
+
+void
+put_color(state_t S, span_t P, int x, int r, int g, int b)
+{
+    if ((S.flags & GS_DEST32) != 0u) {
+        const uint w = (P.ydst_lin + uint(x)) & (pc.vmask >> 2);
+        const uint v = uint(b) | (uint(g) << 8) | (uint(r) << 16);
+        mem[w]       = (v & S.plnwt) | (mem[w] & ~S.plnwt);
+    } else {
+        const uint h = (P.ydst_lin + uint(x)) & (pc.vmask >> 1);
+        const uint v = dither(S.dither, r, g, b, uint(x) & 1u, P.selline & 1u);
+        wr16(h, (v & S.plnwt) | (rd16h(h) & ~S.plnwt));
+    }
+}
+
+void
+main()
+{
+    const uint row = gl_WorkGroupID.x;
+    const int  x   = pc.xbase + int(gl_WorkGroupID.y * 64u + gl_LocalInvocationID.x);
+    uvec2      rw;
+
+    if (row >= pc.nrows)
+        return;
+    rw = rows[row];
+    for (uint k = rw.x; k < rw.x + rw.y; k++) {
+        const span_t  P = spans[k];
+        const state_t S = st[P.state];
+        uint          i, zv, zidx;
+        bool          zw32 = (S.flags & GS_ZWIDTH) != 0u;
+        int           ir, ig, ib;
+        uint          r4, g8, b12;
+
+        if ((x < P.cx0) || (x > P.cx1) || (((P.trans >> (uint(x) & 3u)) & 1u) == 0u))
+            continue;
+        i = uint(abs(x - P.x_l));
+
+        /* the Z test */
+        if (zw32) {
+            uvec2 e  = uvec2(P.z_lo, P.z_hi);
+            uint  lo, hi, c;
+            umulExtended(i, S.dz_lo, hi, lo);
+            hi += i * S.dz_hi;
+            e.x = uaddCarry(e.x, lo, c);
+            e.y = e.y + hi + c;
+            zv  = ((e.y & (1u << 15)) != 0u) ? 0u : ((e.x >> 15) | (e.y << 17));
+            zidx = (P.zrow >> 2) + uint(x);
+            if (!z_pass(S.zmode, zv, mem[zidx]))
+                continue;
+        } else {
+            const uint d0 = P.z_lo + i * S.dz_lo;
+            zv   = (int(d0) < 0) ? 0u : ((d0 >> 15) & 0xffffu);
+            zidx = (P.zrow >> 1) + uint(x);
+            if (!z_pass(S.zmode, zv, rd16h(zidx)))
+                continue;
+        }
+
+        r4  = P.r + i * S.dr;
+        g8  = P.g + i * S.dg;
+        b12 = P.b + i * S.db;
+        ir  = ((r4 & (1u << 23)) != 0u) ? 0 : int((r4 >> 15) & 0xffu);
+        ig  = ((g8 & (1u << 23)) != 0u) ? 0 : int((g8 >> 15) & 0xffu);
+        ib  = ((b12 & (1u << 23)) != 0u) ? 0 : int((b12 >> 15) & 0xffu);
+
+        if ((S.flags & GS_TEX) == 0u) {
+            /* blit_trap(): Z, then the colour */
+            if ((S.flags & GS_ZWRITE) != 0u) {
+                if (zw32)
+                    mem[zidx] = zv;
+                else
+                    wr16(zidx, zv);
+            }
+            put_color(S, P, x, ir, ig, ib);
+        } else {
+            int  tr, tg, tb, ta, ia = 255, ifog = 0;
+            bool atr, ctr;
+            uint final_a = 255u;
+
+            if ((S.flags & GS_G100) != 0u) {
+                const uint av = (P.alpha + i * S.dalpha) & 0xffffffu;
+                const uint fv = (P.fog + i * S.dfog) & 0xffffffu;
+                ia            = ((av & (1u << 23)) != 0u) ? 0 : int((av >> 15) & 0xffu);
+                ifog          = ((fv & (1u << 23)) != 0u) ? 0 : int((fv >> 15) & 0xffu);
+            }
+            ctr = tex_read(S, P.s + i * S.ds, P.t + i * S.dt, P.q + i * S.dq, tr, tg, tb, atr, ta);
+
+            if ((S.flags & GS_G100) != 0u) {
+                switch ((S.alphactrl >> 24) & 3u) {
+                    case 0u:
+                        final_a = uint(ta) & 0xffu;
+                        break;
+                    case 2u:
+                        if ((S.alphactrl & (1u << 11)) == 0u)
+                            final_a = uint(ta) & 0xffu;
+                        else
+                            final_a = uint((ia * ta) >> 8) & 0xffu;
+                        break;
+                    default:
+                        if ((S.alphactrl & (1u << 11)) != 0u)
+                            final_a = uint(ia) & 0xffu;
+                        break;
+                }
+            }
+
+            switch (S.texctl & 0xe1000000u) {
+                case 0u:
+                    if (ctr)
+                        continue;
+                    if (atr) {
+                        tr = ir;
+                        tg = ig;
+                        tb = ib;
+                    }
+                    break;
+                case 0x01000000u: /* DECALCKEY */
+                    if (ctr) {
+                        tr = ir;
+                        tg = ig;
+                        tb = ib;
+                    }
+                    break;
+                case 0x41000000u: /* STRANS | DECALCKEY */
+                    if (ctr)
+                        continue;
+                    break;
+                case 0x20000000u: /* TMODULATE */
+                    if (ctr)
+                        continue;
+                    tr = (tr * ir) >> 8;
+                    tg = (tg * ig) >> 8;
+                    tb = (tb * ib) >> 8;
+                    break;
+                case 0x60000000u: /* TMODULATE | STRANS */
+                    if (ctr || atr)
+                        continue;
+                    tr = (tr * ir) >> 8;
+                    tg = (tg * ig) >> 8;
+                    tb = (tb * ib) >> 8;
+                    break;
+                case 0xc1000000u: /* STRANS | ITRANS | DECALCKEY */
+                    if (!ctr)
+                        continue;
+                    tr = ir;
+                    tg = ig;
+                    tb = ib;
+                    break;
+                default: /* (the CPU draws those) */
+                    continue;
+            }
+
+            if ((S.flags & (GS_G100 | GS_FOGEN)) == (GS_G100 | GS_FOGEN)) {
+                const double kf = k255(uint(ifog));
+                const double kc = k255(uint(255 - ifog));
+                precise double vr = double(tr) * kf + double(S.fogcol >> 16) * kc;
+                precise double vg = double(tg) * kf + double((S.fogcol >> 8) & 0xffu) * kc;
+                precise double vb = double(tb) * kf + double(S.fogcol & 0xffu) * kc;
+                tr = d2i(vr);
+                tg = d2i(vg);
+                tb = d2i(vb);
+            }
+
+            if (final_a != 255u) {
+                const uint bits = (tabs[TAB_BAYER + (final_a >> 1)] >> ((final_a & 1u) * 16u)) & 0xffffu;
+                if (((bits >> (((P.selline & 3u) << 2) | (uint(x) & 3u))) & 1u) == 0u)
+                    continue;
+            }
+
+            /* blit_texture_trap(): the colour, then Z */
+            put_color(S, P, x, tr, tg, tb);
+            if ((S.flags & GS_ZWRITE) != 0u) {
+                if (zw32)
+                    mem[zidx] = zv;
+                else
+                    wr16(zidx, zv);
+            }
+        }
+    }
+}

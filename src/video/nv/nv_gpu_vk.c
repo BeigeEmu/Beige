@@ -382,6 +382,7 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
     const char                *host_ext   = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
     int                        have_host  = 0;
     VkDeviceSize               host_align = 0;
+    VkPhysicalDeviceFeatures   feat;
 
     create_instance = (PFN_vkCreateInstance) vk->gipa(NULL, "vkCreateInstance");
     if (!create_instance)
@@ -454,6 +455,18 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
         host_align                  = hp.minImportedHostPointerAlignment;
         dci.enabledExtensionCount   = 1;
         dci.ppEnabledExtensionNames = &host_ext;
+    }
+    /* a lane whose shader uses doubles (the Matrox's) needs shaderFloat64 */
+    if (d->float64) {
+        vk->vkGetPhysicalDeviceFeatures(vk->pd, &feat);
+        if (!feat.shaderFloat64) {
+            nv_gpu_log("%s: %s has no shaderFloat64
+", vk->tag, props.deviceName);
+            return 0;
+        }
+        memset(&feat, 0, sizeof(feat));
+        feat.shaderFloat64    = VK_TRUE;
+        dci.pEnabledFeatures = &feat;
     }
     qci.queueFamilyIndex     = vk->qfam;
     qci.queueCount           = 1;
