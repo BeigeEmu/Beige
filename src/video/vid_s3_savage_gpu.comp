@@ -1,0 +1,1245 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          S3 Savage3D/Savage4 -- GPU lane shader.
+ *
+ *          The kernel side of vid_s3_savage_gpu.c: the CPU renderer's
+ *          raster loop and pixel pipeline (savage_3d_triangle/_pixel,
+ *          savage4_triangle/_pixel and their helpers in vid_s3_savage.c)
+ *          ported operation for operation, so the bytes it writes are the
+ *          CPU's. Binary64 is software (vid_s3_savage_gpu_math.h), floats
+ *          are `precise` (no contraction; vid_s3_savage.c is built with
+ *          -ffp-contract=off), the float divides are the correctly rounded
+ *          fdiv_cr, float-to-integer conversions are x86's (sg_f2i,
+ *          sg_f2u), and log2f is the series plus the host's exceptions.
+ *
+ *          Memory: binding 0 mirrors VRAM, binding 1 is the arena (the
+ *          log2 exceptions, then the batch's copies of textures and
+ *          palettes in system memory). A workgroup is an 8x8 tile of the
+ *          screen; each invocation owns one pixel and walks the tile's
+ *          triangles in submission order, so overlapping triangles land in
+ *          draw order with no barriers. 16-bit pixels share words with
+ *          their neighbours: they are written with atomics.
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-savage-gpu-spv.sh
+ *          after changing this file or the math header.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(local_size_x = 64) in;
+
+#define SAVAGE_GPU_GLSL
+#include "vid_s3_savage_gpu_math.h"
+#include "vid_ati_rage128_gpu_fdiv.glsl"
+
+/* Records: vid_s3_savage_gpu.h, every field 4 bytes, same order. */
+struct tex_t {
+    int   fmt, wlog, hlog, levels;
+    int   umode, vmode, filt, mip;
+    int   bias, key, transp, used;
+    uint  xpr;
+    uint  base;
+    uint  in_arena;
+    uint  pal;
+    uint  pal_arena;
+    float tw, th;
+    uint  mip_off[12];
+};
+
+struct state_t {
+    uint  chip;
+    uint  vram_mask;
+    uint  regs[40];
+    tex_t tex[2];
+};
+
+struct tri_t {
+    uint  state;
+    int   minx, maxx, miny, maxy;
+    uint  flags;
+    uint  area[2];
+    uint  ea[6];
+    uint  eb[6];
+    float ax[3], ay[3];
+    float w[3], z[3];
+    float u[3], v[3], u1[3], v1[3];
+    uint  diff[3], spec[3];
+};
+
+struct tile_t {
+    uint tx, ty, first, count;
+};
+
+layout(std430, binding = 0) buffer Vram { uint vram[]; };
+layout(std430, binding = 1) readonly buffer Arena { uint arena[]; };
+layout(std430, binding = 2) readonly buffer States { state_t S[]; };
+layout(std430, binding = 3) readonly buffer Tris { tri_t T[]; };
+layout(std430, binding = 4) readonly buffer Entries { uint E[]; };
+layout(std430, binding = 5) readonly buffer Tiles { tile_t TL[]; };
+
+layout(push_constant) uniform Push {
+    uint ntiles;
+    uint log2_n;
+    uint log2_keys;
+    uint log2_vals;
+} pc;
+
+uint  st;     /* the state of the triangle being drawn */
+uint  vmask;
+
+#define R(i) S[st].regs[(i) - 0x18]
+
+/* ---------------------------------------------------------------- */
+/* Memory                                                           */
+/* ---------------------------------------------------------------- */
+
+uint
+vrd8(uint a)
+{
+    a &= vmask;
+    return (vram[a >> 2] >> ((a & 3u) << 3)) & 0xffu;
+}
+
+uint
+vrd16(uint a)
+{
+    a = a & vmask & ~1u;
+    return (vram[a >> 2] >> ((a & 2u) << 3)) & 0xffffu;
+}
+
+uint
+vrd32(uint a)
+{
+    return vram[(a & vmask) >> 2];
+}
+
+uint
+ard8(uint o)
+{
+    return (arena[o >> 2] >> ((o & 3u) << 3)) & 0xffu;
+}
+
+uint
+ard16(uint o)
+{
+    return ard8(o) | (ard8(o + 1u) << 8);
+}
+
+uint
+ard32(uint o)
+{
+    if ((o & 3u) == 0u)
+        return arena[o >> 2];
+    return ard16(o) | (ard16(o + 2u) << 16);
+}
+
+void
+vwr16(uint a, uint v)
+{
+    uint sh = (a & 2u) << 3;
+
+    atomicAnd(vram[a >> 2], ~(0xffffu << sh));
+    atomicOr(vram[a >> 2], (v & 0xffffu) << sh);
+}
+
+void
+vwr32(uint a, uint v)
+{
+    vram[a >> 2] = v;
+}
+
+/* a texture's bytes: off from its base */
+uint
+trd(int ti, uint off, int bytes)
+{
+    if (S[st].tex[ti].in_arena != 0u) {
+        uint o = S[st].tex[ti].base + off;
+        return (bytes == 1) ? ard8(o) : ((bytes == 2) ? ard16(o) : ard32(o));
+    }
+    uint a = S[st].tex[ti].base + off;
+    return (bytes == 1) ? vrd8(a) : ((bytes == 2) ? vrd16(a) : vrd32(a));
+}
+
+uint
+prd(int ti, uint c)
+{
+    if (S[st].tex[ti].pal_arena != 0u)
+        return ard16(S[st].tex[ti].pal + (c << 1));
+    return vrd16(S[st].tex[ti].pal + (c << 1));
+}
+
+/* ---------------------------------------------------------------- */
+/* Tiling and texels (savage_tiled_addr, savage_tex_off, ...)        */
+/* ---------------------------------------------------------------- */
+
+int tile_w(int bpp) { return (bpp == 4) ? 32 : 64; }
+int tile_h(int bpp) { return (bpp == 1) ? 32 : 16; }
+
+uint
+block_off(int bpp, uint px, uint y)
+{
+    return ((((px >> 2) & 1u) << 5) + ((y & 7u) << 2) + (px & 3u)) * uint(bpp);
+}
+
+uint
+tiled_addr(uint base, int tiles, uint xb, uint y, int bpp)
+{
+    int  shift = (bpp == 4) ? 2 : (bpp - 1);
+    uint px    = xb >> shift;
+    int  tws   = (bpp == 4) ? 5 : 6;
+    int  ths   = (bpp == 1) ? 5 : 4;
+    uint tile  = (y >> ths) * uint(tiles) + (px >> tws);
+    uint blk   = (((y & ((1u << ths) - 1u)) >> 3) << (tws - 3)) + ((px & ((1u << tws) - 1u)) >> 3);
+
+    return base + (tile << 11) + blk * uint(bpp << 6) + block_off(bpp, px, y) + (xb & uint(bpp - 1));
+}
+
+uint
+tex_off(int bpp, int w, int h, int u, int v)
+{
+    int m = max(w, h);
+
+    if (m <= 4) {
+        if (m == 2)
+            u += 4;
+        else if (m == 1) {
+            u += 4;
+            v += 4;
+        }
+        return block_off(bpp, uint(u), uint(v));
+    }
+    if ((w >= tile_w(bpp)) && (h >= tile_h(bpp)))
+        return tiled_addr(0u, w / tile_w(bpp), uint(u * bpp), uint(v), bpp);
+    return (uint((v >> 3) * ((w + 7) >> 3) + (u >> 3)) * uint(bpp << 6)) + block_off(bpp, uint(u), uint(v));
+}
+
+uint
+s3tc_off(int w, int h, int u, int v)
+{
+    int bx  = u >> 2;
+    int by  = v >> 2;
+    int gx  = bx >> 1;
+    int gy  = by >> 1;
+    int sub = ((bx & 1) << 4) + ((by & 1) << 3);
+
+    if ((w == h) && (w <= 4))
+        return (w == 2) ? 16u : ((w == 1) ? 24u : 0u);
+    if ((w >= 64) && (h >= 64))
+        return uint((((gy >> 3) * (w >> 6) + (gx >> 3)) << 11) + ((((gy & 7) << 3) + (gx & 7)) << 5) + sub);
+    return uint(((gy * max(1, w >> 3) + gx) << 5) + sub);
+}
+
+uint
+c565(uint c)
+{
+    uint r = (c >> 11) & 0x1fu, g = (c >> 5) & 0x3fu, b = c & 0x1fu;
+    return 0xff000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+}
+
+uint
+c1555(uint c)
+{
+    uint r = (c >> 10) & 0x1fu, g = (c >> 5) & 0x1fu, b = c & 0x1fu;
+    return (((c & 0x8000u) != 0u) ? 0xff000000u : 0u) | (((r << 3) | (r >> 2)) << 16) | (((g << 3) | (g >> 2)) << 8) | ((b << 3) | (b >> 2));
+}
+
+uint
+c4444(uint c)
+{
+    return (((c >> 12) & 0xfu) * 0x11000000u) | (((c >> 8) & 0xfu) * 0x110000u) | (((c >> 4) & 0xfu) * 0x1100u) | ((c & 0xfu) * 0x11u);
+}
+
+uint
+dxt1_texel(uint colors, uint indices, int u, int v, bool four)
+{
+    uint c0 = colors & 0xffffu;
+    uint c1 = colors >> 16;
+    uint a  = c565(c0);
+    uint b  = c565(c1);
+    uint i  = (indices >> ((((v & 3) << 2) + (u & 3)) << 1)) & 3u;
+    uint o  = 0xff000000u;
+
+    if (i == 0u)
+        return a;
+    if (i == 1u)
+        return b;
+    if ((c0 <= c1) && !four && (i == 3u))
+        return 0u;
+    for (int sh = 0; sh < 24; sh += 8) {
+        uint ca = (a >> sh) & 0xffu;
+        uint cb = (b >> sh) & 0xffu;
+        uint c;
+
+        if ((c0 > c1) || four)
+            c = (i == 2u) ? ((2u * ca + cb) / 3u) : ((ca + 2u * cb) / 3u);
+        else
+            c = (ca + cb) / 2u;
+        o |= c << sh;
+    }
+    return o;
+}
+
+uint
+s3tc_alpha(int ti, uint off, int fmt, int u, int v)
+{
+    int i = ((v & 3) << 2) + (u & 3);
+
+    if (fmt == 8)
+        return ((trd(ti, off + uint(i >> 1), 1) >> ((i & 1) << 2)) & 0x0fu) * 0x11u;
+    uint     a0  = trd(ti, off, 1);
+    uint     a1  = trd(ti, off + 1u, 1);
+    uint64_t idx = uint64_t(trd(ti, off + 2u, 2)) | (uint64_t(trd(ti, off + 4u, 4)) << 16);
+    uint     k   = uint((idx >> (i * 3)) & uint64_t(7u));
+
+    if (k == 0u)
+        return a0;
+    if (k == 1u)
+        return a1;
+    if (a0 > a1)
+        return ((8u - k) * a0 + (k - 1u) * a1) / 7u;
+    if (k == 6u)
+        return 0u;
+    if (k == 7u)
+        return 255u;
+    return ((6u - k) * a0 + (k - 1u) * a1) / 5u;
+}
+
+uint
+rgb_raw(uint c)
+{
+    return ((c >> 8) & 0xf800u) | ((c >> 5) & 0x07e0u) | ((c >> 3) & 0x001fu);
+}
+
+/* savage_3d_texel: the texel, and its 16-bit colour for the key compare */
+uint
+texel(int ti, int level, int u, int v, out uint raw)
+{
+    int  w    = max(1, (1 << S[st].tex[ti].wlog) >> level);
+    int  h    = max(1, (1 << S[st].tex[ti].hlog) >> level);
+    int  fmt  = S[st].tex[ti].fmt;
+    uint base = S[st].tex[ti].mip_off[level];
+    uint c;
+
+    switch (fmt) {
+        case 1:
+        case 2:
+        case 7:
+            c   = trd(ti, base + tex_off(1, w, h, u, v), 1);
+            c   = prd(ti, c);
+            raw = c;
+            if (fmt == 1)
+                return c565(c);
+            if (fmt == 2)
+                return c1555(c);
+            return c4444(c);
+        case 3:
+            c   = trd(ti, base + tex_off(4, w, h, u, v), 4);
+            raw = rgb_raw(c);
+            return c;
+        case 4:
+        case 5:
+        case 6:
+            c   = trd(ti, base + tex_off(2, w, h, u, v), 2);
+            raw = c;
+            if (fmt == 4)
+                return c1555(c);
+            if (fmt == 5)
+                return c4444(c);
+            return c565(c);
+        case 11:
+        case 12:
+        case 13:
+        case 14:
+        case 15:
+            c = trd(ti, base + tex_off(1, w, h, u, v), 1);
+            if (fmt == 12)
+                c = 0xff000000u | (c * 0x010101u);
+            else if (fmt == 14)
+                c = c * 0x01010101u;
+            else if (fmt == 15)
+                c = (c << 24) | 0xffffffu;
+            else
+                c = (((c >> 4) * 0x11u) << 24) | (((c & 0x0fu) * 0x11u) * 0x010101u);
+            raw = rgb_raw(c);
+            return c;
+        case 8:
+        case 9:
+            {
+                uint off = base + (s3tc_off(w, h, u, v) << 1);
+
+                c   = dxt1_texel(trd(ti, off + 8u, 4), trd(ti, off + 12u, 4), u, v, true);
+                c   = (c & 0xffffffu) | (s3tc_alpha(ti, off, fmt, u, v) << 24);
+                raw = rgb_raw(c);
+                return c;
+            }
+        default:
+            {
+                uint off = base + s3tc_off(w, h, u, v);
+
+                c = dxt1_texel(trd(ti, off, 4), trd(ti, off + 4u, 4), u, v, false);
+                if (fmt == 10)
+                    c = (c & 0xff000000u) | (((c >> 8) & 0xffu) * 0x010101u);
+                raw = rgb_raw(c);
+                return c;
+            }
+    }
+}
+
+uint
+mul8(uint a, uint b)
+{
+    return (a * b + 127u) / 255u;
+}
+
+int
+wrap(int t, int size, int mode)
+{
+    if (mode == 1)
+        return (t < 0) ? 0 : ((t >= size) ? (size - 1) : t);
+    if (mode == 2) {
+        t &= (size << 1) - 1;
+        return (t >= size) ? ((size << 1) - 1 - t) : t;
+    }
+    return t & (size - 1);
+}
+
+uint
+tex_sample_level(int ti, int level, float u, float v, bool bilinear, out uint raw, out uint near_a)
+{
+    int            tw = max(1, (1 << S[st].tex[ti].wlog) >> level);
+    int            th = max(1, (1 << S[st].tex[ti].hlog) >> level);
+    precise float  fu = u * float(tw);
+    precise float  fv = v * float(th);
+    uint           t0, t1, t2, t3, dummy, o;
+    int            u0, v0;
+    uint           a, b;
+    int            um = S[st].tex[ti].umode, vm = S[st].tex[ti].vmode;
+
+    o      = texel(ti, level, wrap(sg_f2i(floor(fu)), tw, um), wrap(sg_f2i(floor(fv)), th, vm), raw);
+    near_a = o >> 24;
+    if (!bilinear)
+        return o;
+
+    o  = 0u;
+    fu = fu - 0.5;
+    fv = fv - 0.5;
+    u0 = sg_f2i(floor(fu));
+    v0 = sg_f2i(floor(fv));
+    {
+        precise float fa = (fu - float(u0)) * 256.0;
+        precise float fb = (fv - float(v0)) * 256.0;
+
+        a = sg_f2u(fa);
+        b = sg_f2u(fb);
+    }
+    t0 = texel(ti, level, wrap(u0, tw, um), wrap(v0, th, vm), dummy);
+    t1 = texel(ti, level, wrap(u0 + 1, tw, um), wrap(v0, th, vm), dummy);
+    t2 = texel(ti, level, wrap(u0, tw, um), wrap(v0 + 1, th, vm), dummy);
+    t3 = texel(ti, level, wrap(u0 + 1, tw, um), wrap(v0 + 1, th, vm), dummy);
+    for (int sh = 0; sh < 32; sh += 8) {
+        uint c0 = (t0 >> sh) & 0xffu, c1 = (t1 >> sh) & 0xffu;
+        uint c2 = (t2 >> sh) & 0xffu, c3 = (t3 >> sh) & 0xffu;
+        uint top = c0 * (256u - a) + c1 * a;
+        uint bot = c2 * (256u - a) + c3 * a;
+
+        o |= (((top * (256u - b) + bot * b) >> 16) & 0xffu) << sh;
+    }
+    return o;
+}
+
+uint
+tex_sample(int ti, float u, float v, float lod_in, out uint raw, out uint near_a)
+{
+    int           filt = S[st].tex[ti].filt;
+    int           levels = S[st].tex[ti].levels;
+    precise float lod    = lod_in;
+    uint          t0, t1, dummy, o = 0u;
+
+    if ((S[st].tex[ti].mip == 0) || (levels <= 1))
+        return tex_sample_level(ti, 0, u, v, filt != 0, raw, near_a);
+    lod = lod + float(S[st].tex[ti].bias) * 0.0625;
+    if (lod <= 0.0)
+        return tex_sample_level(ti, 0, u, v, filt != 0, raw, near_a);
+    if (lod >= float(levels - 1))
+        return tex_sample_level(ti, levels - 1, u, v, filt != 0, raw, near_a);
+    if (filt != 3) {
+        precise float lr = lod + 0.5;
+        return tex_sample_level(ti, sg_f2i(lr), u, v, filt != 0, raw, near_a);
+    }
+    int           level = sg_f2i(lod);
+    precise float frac  = lod - float(level);
+    t0 = tex_sample_level(ti, level, u, v, true, raw, near_a);
+    t1 = tex_sample_level(ti, level + 1, u, v, true, dummy, dummy);
+    for (int sh = 0; sh < 32; sh += 8) {
+        precise float c  = float((t0 >> sh) & 0xffu) * (1.0 - frac) + float((t1 >> sh) & 0xffu) * frac;
+        precise float cr = c + 0.5;
+
+        o |= (sg_f2u(cr) & 0xffu) << sh;
+    }
+    return o;
+}
+
+/* ---------------------------------------------------------------- */
+/* Per-pixel helpers                                                */
+/* ---------------------------------------------------------------- */
+
+uint
+blend_factor(int mode, uint sc, uint dc, uint sa, uint da, bool is_src)
+{
+    switch (mode) {
+        case 0:
+            return 0u;
+        case 1:
+            return 255u;
+        case 2:
+            return is_src ? dc : sc;
+        case 3:
+            return 255u - (is_src ? dc : sc);
+        case 4:
+            return sa;
+        case 5:
+            return 255u - sa;
+        case 6:
+            return da;
+        default:
+            return 255u - da;
+    }
+}
+
+bool
+compare(int func, uint a, uint b)
+{
+    switch (func) {
+        case 0:
+            return false;
+        case 1:
+            return a < b;
+        case 2:
+            return a == b;
+        case 3:
+            return a <= b;
+        case 4:
+            return a > b;
+        case 5:
+            return a != b;
+        case 6:
+            return a >= b;
+        default:
+            return true;
+    }
+}
+
+/* the host's log2f: the series, or the exception the host listed */
+float
+log2x(float x)
+{
+    uint k  = floatBitsToUint(x);
+    uint lo = 0u, hi = pc.log2_n;
+
+    while (lo < hi) {
+        uint mid = (lo + hi) >> 1;
+        uint km  = arena[pc.log2_keys + mid];
+
+        if (km == k)
+            return uintBitsToFloat(arena[pc.log2_vals + mid]);
+        if (km < k)
+            lo = mid + 1u;
+        else
+            hi = mid;
+    }
+    return sg_log2_base(x);
+}
+
+/* 1 / 2^k, exactly */
+float
+inv_pow2(uint k)
+{
+    return uintBitsToFloat((127u - k) << 23);
+}
+
+/* ---------------------------------------------------------------- */
+/* Savage3D pixel (savage_3d_pixel)                                 */
+/* ---------------------------------------------------------------- */
+
+void
+s3d_pixel(int x, int y, float z, float u, float v, float lod, float cd[4], float spc[4])
+{
+    uint draw  = R(0x31);
+    uint tex   = R(0x1c);
+    uint zctrl = R(0x32);
+    uint dst   = R(0x34);
+    uint dbase = ((dst >> 8) & 0x1fffu) << 11;
+    int  dtile = int(dst & 0x7fu);
+    bool d32   = ((dst >> 28) & 3u) == 2u;
+    uint daddr;
+    uint sr, sg, sb, sa;
+    uint dr, dg, db, da;
+    uint zaddr = 0u, zval = 0u;
+    bool z32   = false;
+    bool zbuf  = (zctrl & 0x20u) != 0u;
+
+    if (dtile == 0)
+        dtile = 1;
+
+    sa = sg_f2u(cd[0]);
+    sr = sg_f2u(cd[1]);
+    sg = sg_f2u(cd[2]);
+    sb = sg_f2u(cd[3]);
+
+    if ((tex & 0x10000u) != 0u) {
+        uint raw, near_a;
+        uint t, ta, tr, tg, tb;
+
+        t = tex_sample(0, u, v, lod, raw, near_a);
+        if ((tex & 0x100000u) != 0u) {
+            if (((tex & 0x40000u) != 0u) ? (raw == (R(0x19) & 0xffffu)) : (near_a == 0u))
+                return;
+        }
+        ta = t >> 24;
+        tr = (t >> 16) & 0xffu;
+        tg = (t >> 8) & 0xffu;
+        tb = t & 0xffu;
+        switch ((draw >> 26) & 7u) {
+            case 1u:
+                sr = mul8(tr, sr);
+                sg = mul8(tg, sg);
+                sb = mul8(tb, sb);
+                sa = ta;
+                break;
+            case 3u:
+            case 5u:
+                sr = mul8(tr, sr);
+                sg = mul8(tg, sg);
+                sb = mul8(tb, sb);
+                sa = mul8(ta, sa);
+                break;
+            case 2u:
+                sr = (tr * ta + sr * (255u - ta) + 127u) / 255u;
+                sg = (tg * ta + sg * (255u - ta) + 127u) / 255u;
+                sb = (tb * ta + sb * (255u - ta) + 127u) / 255u;
+                break;
+            case 7u:
+                sr = min(tr + sr, 255u);
+                sg = min(tg + sg, 255u);
+                sb = min(tb + sb, 255u);
+                break;
+            default:
+                sr = tr;
+                sg = tg;
+                sb = tb;
+                sa = ta;
+                break;
+        }
+    }
+
+    if ((draw & 0x40u) != 0u) {
+        sr = min(sr + sg_f2u(spc[1]), 255u);
+        sg = min(sg + sg_f2u(spc[2]), 255u);
+        sb = min(sb + sg_f2u(spc[3]), 255u);
+    }
+
+    /* savage_3d_fog */
+    {
+        uint fog = R(0x30);
+
+        if ((fog & 0x10000000u) != 0u) {
+            uint f;
+
+            if ((fog & 0x20000000u) != 0u)
+                f = sg_f2u(spc[0]);
+            else {
+                precise float start = 1.0 - inv_pow2((fog >> 24) & 7u);
+                precise float pos   = fdiv_cr(z - start, 1.0 - start) * 64.0;
+                int           idx   = (pos < 0.0) ? 0 : ((pos > 63.0) ? 63 : sg_f2i(pos));
+
+                f = (R(0x20 + (idx >> 2)) >> ((idx & 3) << 3)) & 0xffu;
+            }
+            sr = (sr * f + ((fog >> 16) & 0xffu) * (255u - f) + 127u) / 255u;
+            sg = (sg * f + ((fog >> 8) & 0xffu) * (255u - f) + 127u) / 255u;
+            sb = (sb * f + (fog & 0xffu) * (255u - f) + 127u) / 255u;
+        }
+    }
+
+    if ((tex & 0x30000u) == 0x30000u) {
+        precise float d = lod + float(S[st].tex[0].bias) * 0.0625;
+
+        if (d > 0.0) {
+            precise float fr = (d - floor(d)) * 255.0;
+            sa = sg_f2u(fr);
+        } else
+            sa = 0u;
+    }
+
+    if (((draw & 0x20000u) != 0u) && !compare(int((draw >> 14) & 7u), sa, (draw >> 18) & 0xf8u))
+        return;
+
+    if (zbuf) {
+        uint          zoff   = R(0x33);
+        int           ztiles = int((zoff >> 25) & 0x3fu);
+        precise float zc     = (z < 0.0) ? 0.0 : ((z > 1.0) ? 1.0 : z);
+        uint          zcur;
+
+        z32 = (zoff & 0x80000000u) != 0u;
+        if (z32) {
+            zval  = floatBitsToUint(zc) >> 8;
+            zaddr = tiled_addr((zoff & 0x1fffu) << 11, (ztiles != 0) ? ztiles : 1, uint(x) << 2, uint(y), 4) & vmask & ~3u;
+            zcur  = vram[zaddr >> 2] & 0xffffffu;
+        } else {
+            precise float zz = zc * 65535.0;
+
+            zval  = sg_f2u(zz);
+            zaddr = tiled_addr((zoff & 0x1fffu) << 11, (ztiles != 0) ? ztiles : 1, uint(x) << 1, uint(y), 2) & vmask & ~1u;
+            zcur  = (vram[zaddr >> 2] >> ((zaddr & 2u) << 3)) & 0xffffu;
+        }
+        if (!compare(int(zctrl & 7u), zval, zcur))
+            return;
+    }
+
+    if ((zctrl & 0x08u) != 0u) {
+        int src_mode = int((draw >> 10) & 7u);
+        int dst_mode = int((draw >> 7) & 7u);
+
+        if (d32)
+            daddr = tiled_addr(dbase, dtile, uint(x) << 2, uint(y), 4) & vmask & ~3u;
+        else
+            daddr = tiled_addr(dbase, dtile, uint(x) << 1, uint(y), 2) & vmask & ~1u;
+
+        if ((dst_mode != 0) || !((src_mode == 1) || ((src_mode == 4) && (sa == 255u)))) {
+            uint d = d32 ? vram[daddr >> 2] : c565((vram[daddr >> 2] >> ((daddr & 2u) << 3)) & 0xffffu);
+            uint fsr, fsg, fsb, fsa, fdr, fdg, fdb, fda;
+
+            da  = d32 ? (d >> 24) : 255u;
+            dr  = (d >> 16) & 0xffu;
+            dg  = (d >> 8) & 0xffu;
+            db  = d & 0xffu;
+            fsr = blend_factor(src_mode, sr, dr, sa, da, true);
+            fsg = blend_factor(src_mode, sg, dg, sa, da, true);
+            fsb = blend_factor(src_mode, sb, db, sa, da, true);
+            fsa = blend_factor(src_mode, sa, da, sa, da, true);
+            fdr = blend_factor(dst_mode, sr, dr, sa, da, false);
+            fdg = blend_factor(dst_mode, sg, dg, sa, da, false);
+            fdb = blend_factor(dst_mode, sb, db, sa, da, false);
+            fda = blend_factor(dst_mode, sa, da, sa, da, false);
+            sr  = min(mul8(sr, fsr) + mul8(dr, fdr), 255u);
+            sg  = min(mul8(sg, fsg) + mul8(dg, fdg), 255u);
+            sb  = min(mul8(sb, fsb) + mul8(db, fdb), 255u);
+            sa  = min(mul8(sa, fsa) + mul8(da, fda), 255u);
+        }
+
+        if (d32)
+            vwr32(daddr, (sa << 24) | (sr << 16) | (sg << 8) | sb);
+        else
+            vwr16(daddr, ((sr >> 3) << 11) | ((sg >> 2) << 5) | (sb >> 3));
+    }
+
+    if (zbuf && ((zctrl & 0x10u) != 0u)) {
+        if (z32)
+            vwr32(zaddr, zval);
+        else
+            vwr16(zaddr, zval);
+    }
+}
+
+/* ---------------------------------------------------------------- */
+/* Savage4 pixel (savage4_pixel)                                    */
+/* ---------------------------------------------------------------- */
+
+int
+clamp255(int v)
+{
+    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+}
+
+uint
+blend_stage(int n, uint tx, uint cur, uint diff, uint spec)
+{
+    uint ctrl = R(0x20 + n);
+    uint tbc  = R(0x24 + n);
+    uint fac  = R(0x39);
+    uint arg1[4] = uint[4](tx, diff, fac, cur);
+    uint arg2[8] = uint[8](cur, diff, fac, spec, tx, 0u, 0u, 0u);
+    uint c1   = arg1[tbc & 3u];
+    uint c2   = arg2[(tbc >> 2) & 7u];
+    int  a1   = int(arg1[(tbc >> 16) & 3u] >> 24);
+    int  a2   = int(arg2[(tbc >> 18) & 7u] >> 24);
+    int  ca   = int(arg1[(ctrl >> 22) & 3u] >> 24);
+    int  aa   = int(arg1[(ctrl >> 28) & 3u] >> 24);
+    int  shift = int((tbc >> 30) & 3u);
+    uint o    = 0u;
+    int  m1, m2, add, v;
+
+    if (shift == 3)
+        shift = 0;
+    if ((tbc & 0x20u) != 0u)
+        ca = 255 - ca;
+    if ((ctrl & 0x01000000u) != 0u)
+        c1 = (c1 & 0xff000000u) | ((c1 >> 24) * 0x010101u);
+    if ((ctrl & 0x02000000u) != 0u)
+        c2 = (c2 & 0xff000000u) | ((c2 >> 24) * 0x010101u);
+    if ((ctrl & 0x04000000u) != 0u)
+        c1 ^= 0x00ffffffu;
+    if ((ctrl & 0x08000000u) != 0u)
+        c2 ^= 0x00ffffffu;
+    if ((ctrl & 0x40000000u) != 0u)
+        a1 = 255 - a1;
+    if ((ctrl & 0x80000000u) != 0u)
+        a2 = 255 - a2;
+
+    for (int sh = 0; sh < 24; sh += 8) {
+        int x1 = int((c1 >> sh) & 0xffu);
+        int x2 = int((c2 >> sh) & 0xffu);
+
+        m1 = ((tbc & 0x100u) != 0u) ? 0 : x1;
+        switch ((tbc >> 9) & 3u) {
+            case 0u:
+                m2 = ((tbc & 0x40u) != 0u) ? (255 - x2) : x2;
+                break;
+            case 1u:
+                m2 = ca;
+                break;
+            case 2u:
+                m2 = 255;
+                break;
+            default:
+                m2 = ((tbc & 0x80u) != 0u) ? int(c1 >> 24) : x1;
+                break;
+        }
+        switch ((tbc >> 11) & 3u) {
+            case 1u:
+                add = x2;
+                break;
+            case 3u:
+                add = ca;
+                break;
+            default:
+                add = 0;
+                break;
+        }
+        if ((tbc & 0x2000u) != 0u)
+            add = (add * (255 - ca) + 127) / 255;
+        v = (m1 * m2 + 127) / 255;
+        v = ((tbc & 0x4000u) != 0u) ? (v - add) : (v + add);
+        if ((tbc & 0x8000u) != 0u)
+            v -= 128;
+        if ((tbc & 0x20000000u) != 0u)
+            v = (clamp255(v) * int((diff >> sh) & 0xffu) + 127) / 255;
+        o |= uint(clamp255(v << shift)) << sh;
+    }
+
+    m1 = ((tbc & 0x200000u) != 0u) ? 0 : a1;
+    switch ((tbc >> 22) & 3u) {
+        case 0u:
+            m2 = a2;
+            break;
+        case 1u:
+            m2 = aa;
+            break;
+        case 2u:
+            m2 = 255;
+            break;
+        default:
+            m2 = a1;
+            break;
+    }
+    add = ((tbc & 0x1000000u) != 0u) ? a2 : 0;
+    if ((tbc & 0x2000000u) != 0u)
+        add = (add * (255 - aa) + 127) / 255;
+    v = (m1 * m2 + 127) / 255;
+    v = ((tbc & 0x4000000u) != 0u) ? (v - add) : (v + add);
+
+    return o | (uint(clamp255(v)) << 24);
+}
+
+uint
+stencil_op(int op, uint s, uint ref)
+{
+    switch (op) {
+        case 1:
+            return 0u;
+        case 2:
+            return ref;
+        case 3:
+            return (s < 255u) ? (s + 1u) : 255u;
+        case 4:
+            return (s != 0u) ? (s - 1u) : 0u;
+        case 5:
+            return ~s & 0xffu;
+        case 6:
+            return (s + 1u) & 0xffu;
+        case 7:
+            return (s - 1u) & 0xffu;
+        default:
+            return s;
+    }
+}
+
+uint
+pack4(float c[4])
+{
+    return (uint(clamp255(sg_f2i(c[0]))) << 24) | (uint(clamp255(sg_f2i(c[1]))) << 16) | (uint(clamp255(sg_f2i(c[2]))) << 8)
+        | uint(clamp255(sg_f2i(c[3])));
+}
+
+void
+s4_pixel(int x, int y, float z, float rhw, float uv[4], float lod[2], float cd[4], float spc[4], bool z_from_w)
+{
+    uint dlc   = R(0x1e);
+    uint descr = R(0x27);
+    uint zctrl = R(0x32);
+    uint dst   = R(0x34);
+    uint dc0   = R(0x35);
+    uint dc1   = R(0x36);
+    uint sten  = R(0x31);
+    uint diff  = pack4(cd);
+    uint spec  = pack4(spc);
+    uint cur   = diff;
+    uint sr, sg, sb, sa;
+    uint zaddr = 0u, zval = 0u, zcur = 0u, scur = 0u;
+    bool zbuf  = (zctrl & 0x20u) != 0u;
+    bool z32   = (R(0x33) & 0x80000000u) != 0u;
+    bool sen   = z32 && ((sten & 0x08u) != 0u);
+    bool zpass = true;
+
+    for (int n = 0; n < 2; n++) {
+        int  ti = n;
+        uint t, raw, near_a;
+
+        if (n == 0) {
+            if ((descr & 0x02000000u) == 0u)
+                continue;
+        } else {
+            if ((descr & 0x04000000u) == 0u) {
+                if (((descr & 0x03000000u) == 0u) || ((descr & 0x02000000u) == 0u))
+                    break;
+                ti = 0;
+            }
+        }
+        t = tex_sample(ti, uv[ti * 2], uv[ti * 2 + 1], lod[ti], raw, near_a);
+        if ((S[st].tex[ti].transp != 0) && ((S[st].tex[ti].key != 0) ? (raw == S[st].tex[ti].xpr) : (near_a == 0u)))
+            return;
+        cur = blend_stage(n, t, cur, diff, spec);
+    }
+
+    sa = cur >> 24;
+    sr = (cur >> 16) & 0xffu;
+    sg = (cur >> 8) & 0xffu;
+    sb = cur & 0xffu;
+
+    if ((dlc & 0x20000000u) != 0u) {
+        sr = min(sr + sg_f2u(spc[1]), 255u);
+        sg = min(sg + sg_f2u(spc[2]), 255u);
+        sb = min(sb + sg_f2u(spc[3]), 255u);
+    }
+
+    {
+        uint fog = R(0x30);
+
+        if ((fog & 0x10000000u) != 0u) {
+            uint f;
+
+            if ((fog & 0x20000000u) != 0u)
+                f = uint(clamp255(sg_f2i(spc[0])));
+            else {
+                precise float start = 1.0 - inv_pow2((fog >> 24) & 7u);
+                precise float pos   = fdiv_cr(z - start, 1.0 - start) * 32.0;
+                int           idx   = (pos < 0.0) ? 0 : ((pos > 31.0) ? 31 : sg_f2i(pos));
+
+                f = (R(0x28 + (idx >> 2)) >> ((idx & 3) << 3)) & 0xffu;
+            }
+            sr = (sr * f + ((fog >> 16) & 0xffu) * (255u - f) + 127u) / 255u;
+            sg = (sg * f + ((fog >> 8) & 0xffu) * (255u - f) + 127u) / 255u;
+            sb = (sb * f + (fog & 0xffu) * (255u - f) + 127u) / 255u;
+        }
+    }
+
+    if (((dc1 & 0x80000000u) != 0u) && !compare(int((dc1 >> 28) & 7u), sa, dc0 >> 24))
+        return;
+
+    if (zbuf) {
+        uint          zoff   = R(0x33);
+        int           ztiles = int((zoff >> 25) & 0x3fu);
+        precise float depth  = z;
+        precise float zc;
+
+        if (z_from_w)
+            depth = (rhw > 0.0) ? fdiv_cr(1.0, rhw) : 3.0e38;
+        else if ((zctrl & 0x80000000u) == 0u)
+            depth = (rhw > 0.0) ? (1.0 - ((rhw < 1.0) ? rhw : 1.0)) : 1.0;
+        zc = (depth < 0.0) ? 0.0 : ((depth > 1.0) ? 1.0 : depth);
+
+        if ((zctrl & 0x40000000u) != 0u) {
+            uint bits = floatBitsToUint(depth);
+            int  e    = int(bits >> 23) - 127 + int((zctrl >> 7) & 0xffu);
+
+            if ((int(bits) <= 0) || (e < 0))
+                zval = 0u;
+            else if (z32)
+                zval = (e > 31) ? 0xffffffu : ((uint(e) << 19) | ((bits >> 4) & 0x7ffffu));
+            else
+                zval = (e > 15) ? 0xffffu : ((uint(e) << 12) | ((bits >> 11) & 0xfffu));
+        } else {
+            precise float zz = zc * (z32 ? 16777215.0 : 65535.0);
+            zval = sg_f2u(zz);
+        }
+
+        if (z32) {
+            zaddr = tiled_addr((zoff & 0x3fffu) << 11, (ztiles != 0) ? ztiles : 1, uint(x) << 2, uint(y), 4) & vmask & ~3u;
+            zcur  = vram[zaddr >> 2];
+            scur  = zcur >> 24;
+            zcur &= 0xffffffu;
+        } else {
+            zaddr = tiled_addr((zoff & 0x3fffu) << 11, (ztiles != 0) ? ztiles : 1, uint(x) << 1, uint(y), 2) & vmask & ~1u;
+            zcur  = (vram[zaddr >> 2] >> ((zaddr & 2u) << 3)) & 0xffffu;
+        }
+
+        if (sen) {
+            uint ref  = (zctrl >> 16) & 0xffu;
+            uint rmsk = (sten >> 4) & 0xffu;
+            uint wmsk = (sten >> 12) & 0xffu;
+
+            if (!compare(int(sten & 7u), ref & rmsk, scur & rmsk)) {
+                scur = (scur & ~wmsk) | (stencil_op(int((sten >> 20) & 7u), scur, ref) & wmsk);
+                vwr32(zaddr, (scur << 24) | zcur);
+                return;
+            }
+            zpass = compare(int(zctrl & 7u), zval, zcur);
+            scur  = (scur & ~wmsk) | (stencil_op(int((sten >> (zpass ? 26 : 23)) & 7u), scur, ref) & wmsk);
+        } else
+            zpass = compare(int(zctrl & 7u), zval, zcur);
+
+        if (!zpass) {
+            if (sen)
+                vwr32(zaddr, (scur << 24) | zcur);
+            return;
+        }
+    }
+
+    if ((dlc & 0x04000000u) != 0u) {
+        uint dbase    = ((dst >> 8) & 0x3fffu) << 11;
+        int  dtile    = ((dst & 0x7fu) != 0u) ? int(dst & 0x7fu) : 1;
+        bool d32      = (dst & 0x80000000u) != 0u;
+        int  dst_mode = int(dlc & 7u);
+        int  src_mode = int((dlc >> 4) & 7u);
+        uint daddr;
+
+        if (d32)
+            daddr = tiled_addr(dbase, dtile, uint(x) << 2, uint(y), 4) & vmask & ~3u;
+        else
+            daddr = tiled_addr(dbase, dtile, uint(x) << 1, uint(y), 2) & vmask & ~1u;
+
+        if ((dst_mode != 0) || ((dlc & 0x08u) != 0u) || !((src_mode == 1) || ((src_mode == 4) && (sa == 255u)))) {
+            uint d  = d32 ? vram[daddr >> 2] : c565((vram[daddr >> 2] >> ((daddr & 2u) << 3)) & 0xffffu);
+            uint da = d32 ? (d >> 24) : 255u;
+            uint s4[4] = uint[4](sr, sg, sb, sa);
+            uint d4[4] = uint[4]((d >> 16) & 0xffu, (d >> 8) & 0xffu, d & 0xffu, da);
+            uint r4[4];
+
+            for (int k = 0; k < 4; k++) {
+                int fs = int(mul8(s4[k], blend_factor(src_mode, s4[k], d4[k], sa, da, true)));
+                int fd = int(mul8(d4[k], blend_factor(dst_mode, s4[k], d4[k], sa, da, false)));
+
+                r4[k] = uint(clamp255(((dlc & 0x08u) != 0u) ? (fd - fs) : (fs + fd)));
+            }
+            sr = r4[0];
+            sg = r4[1];
+            sb = r4[2];
+            sa = r4[3];
+        }
+
+        if (d32)
+            vwr32(daddr, (sa << 24) | (sr << 16) | (sg << 8) | sb);
+        else
+            vwr16(daddr, ((sr >> 3) << 11) | ((sg >> 2) << 5) | (sb >> 3));
+    }
+
+    if (zbuf && (((dlc & 0x08000000u) != 0u) || sen)) {
+        if (z32)
+            vwr32(zaddr, (sen ? (scur << 24) : (vram[zaddr >> 2] & 0xff000000u)) | (((dlc & 0x08000000u) != 0u) ? zval : zcur));
+        else
+            vwr16(zaddr, zval);
+    }
+}
+
+/* ---------------------------------------------------------------- */
+/* Raster: the triangle loops' bodies, at one pixel                  */
+/* ---------------------------------------------------------------- */
+
+dbl
+tri_d(uint lo, uint hi)
+{
+    return (uint64_t(hi) << 32) | uint64_t(lo);
+}
+
+/* savage_3d_uv_at / savage4_uv_at */
+void
+uv_at(uint t, int n, float w[3], dbl l0, dbl l1, dbl l2, out float u, out float v)
+{
+    dbl b0 = DMUL(l0, DF(w[0]));
+    dbl b1 = DMUL(l1, DF(w[1]));
+    dbl b2 = DMUL(l2, DF(w[2]));
+    dbl q  = DADD(DADD(b0, b1), b2);
+
+    if (DEQ0(q))
+        q = DK(SG_D_ONE);
+    if (n != 0) {
+        u = D2F(DDIV(DADD(DADD(DMUL(b0, DF(T[t].u1[0])), DMUL(b1, DF(T[t].u1[1]))), DMUL(b2, DF(T[t].u1[2]))), q));
+        v = D2F(DDIV(DADD(DADD(DMUL(b0, DF(T[t].v1[0])), DMUL(b1, DF(T[t].v1[1]))), DMUL(b2, DF(T[t].v1[2]))), q));
+    } else {
+        u = D2F(DDIV(DADD(DADD(DMUL(b0, DF(T[t].u[0])), DMUL(b1, DF(T[t].u[1]))), DMUL(b2, DF(T[t].u[2]))), q));
+        v = D2F(DDIV(DADD(DADD(DMUL(b0, DF(T[t].v[0])), DMUL(b1, DF(T[t].v[1]))), DMUL(b2, DF(T[t].v[2]))), q));
+    }
+}
+
+void
+draw_pixel(uint t, int x, int y)
+{
+    dbl   area = tri_d(T[t].area[0], T[t].area[1]);
+    dbl   px   = DF(float(x) + 0.5);
+    dbl   py   = DF(float(y) + 0.5);
+    dbl   e[3], ea[3], eb[3];
+    uint  fl   = T[t].flags;
+    float w[3];
+
+    for (int i = 0; i < 3; i++) {
+        ea[i] = tri_d(T[t].ea[i * 2], T[t].ea[i * 2 + 1]);
+        eb[i] = tri_d(T[t].eb[i * 2], T[t].eb[i * 2 + 1]);
+        e[i]  = DSUB(DMUL(ea[i], DSUB(py, DF(T[t].ay[i]))), DMUL(eb[i], DSUB(px, DF(T[t].ax[i]))));
+    }
+    if (DLT0(e[0]) || DLT0(e[1]) || DLT0(e[2]))
+        return;
+    if ((DEQ0(e[0]) && ((fl & 1u) == 0u)) || (DEQ0(e[1]) && ((fl & 2u) == 0u)) || (DEQ0(e[2]) && ((fl & 4u) == 0u)))
+        return;
+
+    st    = T[t].state;
+    vmask = S[st].vram_mask;
+    for (int i = 0; i < 3; i++)
+        w[i] = T[t].w[i];
+
+    /* barycentric weights (both chips) */
+    precise float b0 = D2F(DDIV(e[0], area)) * w[0];
+    precise float b1 = D2F(DDIV(e[1], area)) * w[1];
+    precise float b2 = D2F(DDIV(e[2], area)) * w[2];
+    precise float q  = b0 + b1 + b2;
+    float         c[4], s[4];
+
+    b0 = fdiv_cr(b0, q);
+    b1 = fdiv_cr(b1, q);
+    b2 = fdiv_cr(b2, q);
+
+    if (S[st].chip == 0u) {
+        precise float u, v, z, lod = 0.0;
+
+        u = b0 * T[t].u[0] + b1 * T[t].u[1] + b2 * T[t].u[2];
+        v = b0 * T[t].v[0] + b1 * T[t].v[1] + b2 * T[t].v[2];
+        if ((fl & 0x10u) != 0u) {
+            precise float dudx, dvdx, dudy, dvdy, rho, ra, rb;
+            float         tw = S[st].tex[0].tw, th = S[st].tex[0].th;
+
+            uv_at(t, 0, w, DDIV(DADD(e[0], eb[0] ^ SG_D_SIGN), area), DDIV(DADD(e[1], eb[1] ^ SG_D_SIGN), area),
+                  DDIV(DADD(e[2], eb[2] ^ SG_D_SIGN), area), dudx, dvdx);
+            uv_at(t, 0, w, DDIV(DADD(e[0], ea[0]), area), DDIV(DADD(e[1], ea[1]), area), DDIV(DADD(e[2], ea[2]), area), dudy,
+                  dvdy);
+            dudx = (dudx - u) * tw;
+            dvdx = (dvdx - v) * th;
+            dudy = (dudy - u) * tw;
+            dvdy = (dvdy - v) * th;
+            ra   = dudx * dudx + dvdx * dvdx;
+            rb   = dudy * dudy + dvdy * dvdy;
+            rho  = (ra > rb) ? ra : rb;
+            lod  = (rho > 0.0) ? (0.5 * log2x(rho)) : 0.0;
+        }
+        z = D2F(DDIV(DADD(DADD(DMUL(e[0], DF(T[t].z[0])), DMUL(e[1], DF(T[t].z[1]))), DMUL(e[2], DF(T[t].z[2]))), area));
+        for (int k = 0; k < 4; k++) {
+            int           sh = 24 - (k << 3);
+            precise float cc = b0 * float((T[t].diff[0] >> sh) & 0xffu) + b1 * float((T[t].diff[1] >> sh) & 0xffu)
+                + b2 * float((T[t].diff[2] >> sh) & 0xffu);
+            precise float ss = b0 * float((T[t].spec[0] >> sh) & 0xffu) + b1 * float((T[t].spec[1] >> sh) & 0xffu)
+                + b2 * float((T[t].spec[2] >> sh) & 0xffu);
+
+            c[k] = cc;
+            s[k] = ss;
+        }
+        s3d_pixel(x, y, z, u, v, lod, c, s);
+    } else {
+        float         uv[4]  = float[4](0.0, 0.0, 0.0, 0.0);
+        float         lod[2] = float[2](0.0, 0.0);
+        precise float z, rhw;
+        dbl           l0 = DDIV(e[0], area), l1 = DDIV(e[1], area), l2 = DDIV(e[2], area);
+
+        for (int k = 0; k < 4; k++) {
+            int           sh = 24 - (k << 3);
+            precise float cc = b0 * float((T[t].diff[0] >> sh) & 0xffu) + b1 * float((T[t].diff[1] >> sh) & 0xffu)
+                + b2 * float((T[t].diff[2] >> sh) & 0xffu);
+            precise float ss = b0 * float((T[t].spec[0] >> sh) & 0xffu) + b1 * float((T[t].spec[1] >> sh) & 0xffu)
+                + b2 * float((T[t].spec[2] >> sh) & 0xffu);
+
+            c[k] = cc;
+            s[k] = ss;
+        }
+        for (int n = 0; n < 2; n++) {
+            precise float du, dv, dudy, dvdy, rho, ra, rb;
+            float         uu, vv;
+
+            if (S[st].tex[n].used == 0)
+                continue;
+            uv_at(t, n, w, l0, l1, l2, uu, vv);
+            uv[n * 2]     = uu;
+            uv[n * 2 + 1] = vv;
+            if (S[st].tex[n].mip == 0)
+                continue;
+            uv_at(t, n, w, DDIV(DADD(e[0], eb[0] ^ SG_D_SIGN), area), DDIV(DADD(e[1], eb[1] ^ SG_D_SIGN), area),
+                  DDIV(DADD(e[2], eb[2] ^ SG_D_SIGN), area), uu, vv);
+            du = uu;
+            dv = vv;
+            uv_at(t, n, w, DDIV(DADD(e[0], ea[0]), area), DDIV(DADD(e[1], ea[1]), area), DDIV(DADD(e[2], ea[2]), area), uu, vv);
+            dudy = uu;
+            dvdy = vv;
+            du   = (du - uv[n * 2]) * S[st].tex[n].tw;
+            dv   = (dv - uv[n * 2 + 1]) * S[st].tex[n].th;
+            dudy = (dudy - uv[n * 2]) * S[st].tex[n].tw;
+            dvdy = (dvdy - uv[n * 2 + 1]) * S[st].tex[n].th;
+            ra   = du * du + dv * dv;
+            rb   = dudy * dudy + dvdy * dvdy;
+            rho  = (ra > rb) ? ra : rb;
+            {
+                precise float l = (rho > 0.0) ? (0.5 * log2x(rho)) : 0.0;
+                lod[n] = l;
+            }
+        }
+        z   = D2F(DDIV(DADD(DADD(DMUL(e[0], DF(T[t].z[0])), DMUL(e[1], DF(T[t].z[1]))), DMUL(e[2], DF(T[t].z[2]))), area));
+        rhw = D2F(DDIV(DADD(DADD(DMUL(e[0], DF(w[0])), DMUL(e[1], DF(w[1]))), DMUL(e[2], DF(w[2]))), area));
+        s4_pixel(x, y, z, rhw, uv, lod, c, s, (fl & 0x08u) != 0u);
+    }
+}
+
+void
+main()
+{
+    uint gi = gl_WorkGroupID.y * 32768u + gl_WorkGroupID.x;
+
+    if (gi >= pc.ntiles)
+        return;
+
+    tile_t tl = TL[gi];
+    int    x  = int(tl.tx * 8u + (gl_LocalInvocationID.x & 7u));
+    int    y  = int(tl.ty * 8u + (gl_LocalInvocationID.x >> 3));
+
+    for (uint i = 0u; i < tl.count; i++) {
+        uint t = E[tl.first + i];
+
+        if ((x < T[t].minx) || (x > T[t].maxx) || (y < T[t].miny) || (y > T[t].maxy))
+            continue;
+        draw_pixel(t, x, y);
+    }
+}
