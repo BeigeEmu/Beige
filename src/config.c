@@ -789,9 +789,11 @@ load_machine(void)
     if (mem_size > machine_get_max_ram(machine))
         mem_size = machine_get_max_ram(machine);
 
-    /* PC-98 factory RAM includes 640 KiB conventional memory.  In particular
-       the RA must not inherit the generic 64 KiB default from an empty INI. */
-    if (IS_ARCH(machine, MACHINE_PC98) && mem_size < machine_get_min_ram(machine))
+    /* Never below the machine's minimum: a config with no mem_size gets the
+       generic 64 KiB default, which most machines can't run with (PC-98 factory
+       RAM includes 640 KiB conventional memory; a 286 or later with less than
+       1 MiB underflows its extended-memory mapping and Beige exits). */
+    if (mem_size < machine_get_min_ram(machine))
         mem_size = machine_get_min_ram(machine);
 
     cpu_use_dynarec = !!ini_section_get_int(cat, "cpu_use_dynarec", 0);
