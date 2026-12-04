@@ -371,6 +371,8 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
     VkPhysicalDevice           pds[16];
     uint32_t                   npd  = 16;
     VkPhysicalDeviceProperties props;
+    VkPhysicalDeviceFeatures   feat;
+    VkPhysicalDeviceFeatures   want;
     float                      prio = 1.0f;
     VkDeviceQueueCreateInfo    qci  = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
     VkDeviceCreateInfo         dci  = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
@@ -454,6 +456,17 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
         host_align                  = hp.minImportedHostPointerAlignment;
         dci.enabledExtensionCount   = 1;
         dci.ppEnabledExtensionNames = &host_ext;
+    }
+    /* a lane whose shader uses doubles (the Mach64's) */
+    if (d->float64) {
+        vk->vkGetPhysicalDeviceFeatures(vk->pd, &feat);
+        if (!feat.shaderFloat64) {
+            nv_gpu_log("%s: %s has no shaderFloat64\n", vk->tag, props.deviceName);
+            return 0;
+        }
+        memset(&want, 0, sizeof(want));
+        want.shaderFloat64   = VK_TRUE;
+        dci.pEnabledFeatures = &want;
     }
     qci.queueFamilyIndex     = vk->qfam;
     qci.queueCount           = 1;

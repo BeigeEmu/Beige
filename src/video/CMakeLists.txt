@@ -392,12 +392,13 @@ if(NOT MSVC)
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
-# The RIVA TNT's, RIVA 128's and Intel 810/815's CPU span shaders must round as their GPU kernels do.
+# The RIVA TNT's, RIVA 128's, Intel 810/815's and Rage Pro's CPU span shaders must round as their GPU kernels do.
 if(NOT MSVC)
     set_source_files_properties(
         nv/nv4/subsystems/nv4_pgraph_3d.c
         nv/nv3/render/nv3_render_d3d.c
         vid_intel_i81x_3d.c
+        vid_ati_mach64_3d.c
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
@@ -423,6 +424,8 @@ if(R128_VULKAN_INCLUDE_DIR)
     target_compile_definitions(vid PRIVATE NV3_GPU_HAVE_VULKAN)
     # and the Intel 810/815's (vid_intel_i81x_3d.c)
     target_compile_definitions(vid PRIVATE I81X_GPU_HAVE_VULKAN)
+    # and the 3D Rage Pro's (vid_ati_mach64_3d.c)
+    target_compile_definitions(vid PRIVATE MACH64_GPU_HAVE_VULKAN)
     # with the Vulkan plumbing both share (nv_gpu_vk.c)
     target_sources(vid PRIVATE nv/nv_gpu_vk.c)
     target_include_directories(vid PRIVATE ${R128_VULKAN_INCLUDE_DIR})
