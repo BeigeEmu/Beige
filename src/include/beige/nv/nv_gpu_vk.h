@@ -161,6 +161,7 @@ typedef struct {
     uint32_t        push_size;  /* push constant bytes, 0 for 8 */
     uint8_t       **vram;       /* &svga.vram: moved and imported when it can be (NULL: never) */
     size_t          vram_alloc; /* the bytes svga allocated there */
+    int             shader_int64; /* the shader uses 64-bit integers: the device must have them */
 } nv_gpu_vk_desc_t;
 
 typedef struct {
