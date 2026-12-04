@@ -212,6 +212,22 @@ if(BUILD_TESTING)
         )
         target_link_libraries(nv4_3d_replay_tests PRIVATE m)
         add_test(NAME NV4.Replay3D COMMAND nv4_3d_replay_tests)
+
+        # The PowerVR PCX2's lane against its CPU renderer, on captured
+        # frames (PCX_GPU_REPLAY_DIR; skips itself without them)
+        add_executable(powervr_pcx_gpu_tests powervr_pcx_gpu_test.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_powervr_pcx_render.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_powervr_pcx_gpu.c
+            ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
+        target_compile_definitions(powervr_pcx_gpu_tests PRIVATE PCX_GPU_HAVE_VULKAN)
+        target_include_directories(powervr_pcx_gpu_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/video
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_BINARY_DIR}/src/include
+            ${NV4_TEST_VK_INCLUDE_DIR}
+        )
+        target_link_libraries(powervr_pcx_gpu_tests PRIVATE m)
+        add_test(NAME PowerVR.Gpu3D COMMAND powervr_pcx_gpu_tests)
     endif()
 
     add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c mach64_busmaster_test_stubs.c)

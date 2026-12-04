@@ -2846,6 +2846,30 @@ v1aud-dos`, F8 ->
   an FM note in tune, MPU-401 through the same TSR. The codec's I6/I7 DAC attenuation and mute apply to the engine's
   output (the TSR sets -6 dB).
 
+- **PowerVR PCX1/PCX2** (`src/video/vid_powervr_pcx.c`, `powervr_pcx`, an add-in PCI 3D card beside the 2D card:
+  `[Video] powervr = 1`; the Matrox/VideoLogic m3D as measured). The PCX2 draws frames with the ISP ("SABRE",
+  hidden surfaces) and TSP ("TEXAS", shading/texturing) of the released simulator in `vid_powervr_pcx_render.c`
+  (no Beige dependencies): `pcxr_prepare()` decodes the tile list, `pcxr_render_tiles()` runs each tile's spans
+  (32 pixels of a row, one per ISP cell) on the render thread and its helpers (option "Render threads", default 3;
+  tiles shared by index, bit-exact). The PCX1's formats are not modelled. Developer options (frame dumps,
+  `tools/pcx_dump.py`) need `cmake -D POWERVR_PCX_DEV=ON`.
+  GPU lane (2026-12-04, option "Draw 3D on the host GPU (Vulkan)", `gpu_raster`, off): `vid_powervr_pcx_gpu.c`
+  (Beige-free, on `nv_gpu_vk.c`) with the kernel `vid_powervr_pcx_gpu.comp` (SPIR-V via
+  `scripts/regen-powervr-gpu-spv.sh` into `src/include/beige/powervr_pcx_gpu_spv.h`). The chip is tile based
+  and deferred, so a workgroup is one span and its 32 invocations the 32 cells: each runs the tile's planes over
+  its own pixel with the schedule `pcxr_gpu_build()` expanded for that span (the instruction decoder's state runs
+  on from span to span, so it is worked out on the CPU in span order), then shades its own pixel at each
+  translucent object and region end -- no barriers, no atomics. The CPU's span-wide shortcuts (a dead polygon,
+  an edge outside every cell) are taken alike by every cell. Plane sums are 64-bit two's complement in `uvec2`
+  (no `shaderInt64`); the rest is the renderer's integer arithmetic, `uint8_t` stores masked. Texture memory is
+  mirrored: BAR1 writes mark 4 KB pages (`tex_dirty`), STARTRENDER copies them into the staging snapshot the
+  frame is drawn from, the next GPU frame uploads them. A frame goes to the render threads, the reason logged
+  once and counted (totals at close), when two tiles cover one span, a record is full or the submit fails.
+  `PCX_3D_VERIFY=1` draws every GPU frame again serially on the CPU from the snapshot and logs differing pixels.
+  `PCX_GPU_CAPTURE=<dir>` (`PCX_GPU_CAPTURE_EVERY` 100, `PCX_GPU_CAPTURE_N` 8) writes frames for the replay test
+  `tests/video/powervr_pcx_gpu_test.c` (PowerVR.Gpu3D, `PCX_GPU_REPLAY_DIR`; skips without captures or a Vulkan
+  device). Report: `F:\Claude\Beige\Reports\Vulkan ports\powervr.md`.
+
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
 The owner's ground rules, `F:\Claude\Beige\Instructions\ground-rules.md`, take precedence over
