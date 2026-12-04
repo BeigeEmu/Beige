@@ -293,6 +293,8 @@ typedef struct laguna_t {
     uint32_t hp_params[64];
     uint8_t  line_cmp_flag;  /* PF_STATUS_3D bit 2 */
     uint8_t  mbuf_pending;   /* PF_STATUS_3D bit 3: a display buffer switch armed */
+    uint8_t  mbuf_vs_read;   /* bit 6 (VSYNC) read since the retrace began: reads 0 until the next */
+    uint8_t  mbuf_bsd_wait;  /* frames left before another buffer switch (Buffer Switch Delay, bits 5:4) */
 
     /* 3D texture cache */
     int      tex_valid;
@@ -667,15 +669,20 @@ static void laguna_sg_write(laguna_t *dev, uint8_t val);
 static void laguna_sg_line(laguna_t *dev, uint32_t memaddr, const uint32_t *p);
 
 /* The start of vertical blanking: a display buffer switch armed through the
-   secondary start address takes effect. */
+   secondary start address takes effect, unless the Buffer Switch Delay (148h
+   bits 5:4, frames after a switch before the next) still holds it. */
 static void
 laguna_vblank_start(svga_t *svga)
 {
     laguna_t *dev = (laguna_t *) svga->priv;
 
-    if (dev->mbuf_pending) {
+    dev->mbuf_vs_read = 0;
+    if (dev->mbuf_bsd_wait)
+        dev->mbuf_bsd_wait--;
+    else if (dev->mbuf_pending) {
         dev->mbuf_pending = 0;
         dev->mbuf_ctrl &= ~0x01;
+        dev->mbuf_bsd_wait = (dev->mbuf_ctrl >> 4) & 3;
         svga_recalctimings(svga);
     }
     /* video window register loads complete at vertical blank; while a
@@ -3273,7 +3280,10 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
             dev->mbuf_pending = 1;
             break;
         case 0x148:
-            dev->mbuf_ctrl = (dev->mbuf_ctrl & 0xc0) | (dev->mmio[0x148] & 0x33);
+            /* bit 0, SSA_ARM, may be written directly (HRM 4.36): it is the
+               switch PF_STATUS_3D bit 3 and WAIT_ON_!ARM see, cleared at VBLANK */
+            dev->mbuf_ctrl    = (dev->mbuf_ctrl & 0xc0) | (dev->mmio[0x148] & 0x33);
+            dev->mbuf_pending = dev->mbuf_ctrl & 0x01;
             svga_recalctimings(svga);
             break;
         case 0x112:
@@ -3364,7 +3374,14 @@ laguna_low_read8(laguna_t *dev, int reg)
         case 0x141:
             return (svga->vc >> 8) & 0x0f;
         case 0x148: {
-            uint8_t ret = (dev->mbuf_ctrl & 0x33) | ((svga->cgastat & 0x08) ? 0xc0 : 0x00);
+            /* bit 7 VBLANK (from the end of the display to the next frame);
+               bit 6 VSYNC, set by its leading edge and cleared by its end or
+               by reading this register (HRM 4.36) */
+            uint8_t ret = (dev->mbuf_ctrl & 0x33) | (svga->dispon ? 0x00 : 0x80);
+            if ((svga->cgastat & 0x08) && !dev->mbuf_vs_read) {
+                ret |= 0x40;
+                dev->mbuf_vs_read = 1;
+            }
             return ret;
         }
         case 0x1fe: /* GPIO configuration (RA[6:4] straps, HRM 10.4): 011b, GPIO disabled */
@@ -5708,6 +5725,8 @@ laguna_reset_regs(laguna_t *dev)
     dev->rac_ctrl       = 0x8000 | 0x0800 | 0x0080;
     dev->cursor_cache_valid = 0;
     dev->mbuf_pending       = 0;
+    dev->mbuf_vs_read       = 0;
+    dev->mbuf_bsd_wait      = 0;
     dev->line_cmp_flag      = 0;
     dev->pf_irq             = 0;
     dev->pf_status_irq      = 0;
