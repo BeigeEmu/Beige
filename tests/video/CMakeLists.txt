@@ -212,6 +212,19 @@ if(BUILD_TESTING)
         )
         target_link_libraries(nv4_3d_replay_tests PRIVATE m)
         add_test(NAME NV4.Replay3D COMMAND nv4_3d_replay_tests)
+
+        # The Laguna3D's GPU lane against its CPU renderer
+        add_executable(laguna_3d_gpu_tests laguna_3d_gpu_test.c
+            ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
+        target_compile_definitions(laguna_3d_gpu_tests PRIVATE LAGUNA_GPU_HAVE_VULKAN)
+        target_include_directories(laguna_3d_gpu_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_SOURCE_DIR}/src/cpu
+            ${PROJECT_BINARY_DIR}/src/include
+            ${NV4_TEST_VK_INCLUDE_DIR}
+        )
+        target_link_libraries(laguna_3d_gpu_tests PRIVATE m)
+        add_test(NAME Laguna.Gpu3D COMMAND laguna_3d_gpu_tests)
     endif()
 
     add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c mach64_busmaster_test_stubs.c)
