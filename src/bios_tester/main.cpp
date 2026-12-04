@@ -46,16 +46,31 @@ main(int argc, char **argv)
     }
     w.show();
     /* BeigeBIOS [folder] [--boot name]: open the folder, then boot the first
-       image whose name contains 'name'. */
+       image whose name contains 'name'.
+       BeigeBIOS folder --batch out [--seconds N] [--recurse]: boot every
+       image of the folder for N emulated seconds (20), write the results to
+       out and quit. */
     const QStringList args = QApplication::arguments();
-    QString           folder, boot;
+    QString           folder, boot, batchOut;
+    int               seconds = 20;
+    bool              recurse = false;
     for (int i = 1; i < args.size(); i++) {
         if ((args[i] == "--boot") && ((i + 1) < args.size()))
             boot = args[++i];
+        else if ((args[i] == "--batch") && ((i + 1) < args.size()))
+            batchOut = args[++i];
+        else if ((args[i] == "--seconds") && ((i + 1) < args.size()))
+            seconds = args[++i].toInt();
+        else if (args[i] == "--recurse")
+            recurse = true;
         else
             folder = args[i];
     }
     w.setPendingBoot(boot);
+    if (!batchOut.isEmpty()) {
+        w.setRecurse(recurse);
+        w.setPendingBatch(batchOut, seconds);
+    }
     if (!folder.isEmpty())
         w.openFolder(folder);
     return app.exec();

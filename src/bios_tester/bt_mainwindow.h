@@ -14,6 +14,7 @@
 #include <QMainWindow>
 #include <QVector>
 
+#include "bt_batch.h"
 #include "bt_hardware.h"
 #include "bt_runner.h"
 
@@ -42,6 +43,10 @@ public:
 
     void openFolder(const QString &path);
     void setPendingBoot(const QString &name) { pendingBoot = name; }
+    /* --batch: once the folder is read, boot every image for 'seconds' and
+       write the results to 'out', then quit. */
+    void setPendingBatch(const QString &out, int seconds) { pendingBatchOut = out; pendingBatchSecs = seconds; }
+    void setRecurse(bool on);
     /* --report: scan a folder (and below) without the window and write every
        image's identification and boot targets to a text file. */
     int  writeReport(const QString &folder, const QString &out);
@@ -65,6 +70,7 @@ private slots:
     void onPost(int code, const QList<int> &trail, quint32 seq);
     void onWindow(quintptr hwnd);
     void onFinished();
+    void batchBoot();
 
 private:
     struct EntryState {
@@ -104,10 +110,17 @@ private:
     int            bootedEntry = -1;
     QString        bootedName;
     QString        pendingBoot;
+    BtBatch        batch;
+    QAction       *batchAct = nullptr;
+    QString        pendingBatchOut;
+    int            pendingBatchSecs = 20;
+    bool           batchCli = false;
 
     int        current() const;
     QString    entryKey(int i) const;
     BtTarget   targetFor(int i) const;
+    bool       prepareBoot(int i, const BtTarget &t, BtRunner::Boot *b, QString *err) const;
+    bool       startBatch(const QString &out, int seconds, QString *err);
     void       setTargetCells(QTreeWidgetItem *it, int i) const;
     QString    hostFor(const HwCard &c) const;
     QString    gfxFor(const HwMachine &m) const;

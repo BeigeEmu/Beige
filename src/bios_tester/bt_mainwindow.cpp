@@ -17,6 +17,7 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
+#include <QDateTime>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
@@ -39,6 +40,7 @@
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -89,6 +91,7 @@ BtMainWindow::BtMainWindow()
     QMenu *file = menuBar()->addMenu("&File");
     file->addAction("&Open folder...", this, &BtMainWindow::browse);
     file->addAction("&Rescan", this, &BtMainWindow::rescan);
+    batchAct = file->addAction("&Batch boot...", this, &BtMainWindow::batchBoot);
     file->addSeparator();
     file->addAction("&Settings...", this, &BtMainWindow::settingsDialog);
     file->addSeparator();
@@ -245,6 +248,19 @@ BtMainWindow::BtMainWindow()
     connect(&runner, &BtRunner::post, this, &BtMainWindow::onPost);
     connect(&runner, &BtRunner::windowFound, this, &BtMainWindow::onWindow);
     connect(&runner, &BtRunner::finished, this, &BtMainWindow::onFinished);
+    connect(&batch, &BtBatch::progress, this, [this](int done, int total, const QString &what) {
+        statusBar()->showMessage(QString("Batch: %1 of %2, %3").arg(done + 1).arg(total).arg(what));
+        qInfo("batch: %d/%d %s", done + 1, total, qPrintable(what));
+    });
+    connect(&batch, &BtBatch::finished, this, [this](bool cancelled) {
+        batchAct->setText("&Batch boot...");
+        updateButtons();
+        const QString msg = QString("Batch %1: %2").arg(cancelled ? "stopped" : "done", batch.reportPath());
+        statusBar()->showMessage(msg);
+        qInfo("batch: %s", qPrintable(msg));
+        if (batchCli)
+            QCoreApplication::exit(0);
+    });
     connect(&runner, &BtRunner::message, this, [this](const QString &m) { statusBar()->showMessage(m, 8000); });
 
     QTimer *fit = new QTimer(this);
@@ -277,6 +293,7 @@ BtMainWindow::closeEvent(QCloseEvent *ev)
         return;
     }
     QApplication::setOverrideCursor(Qt::WaitCursor);
+    batch.abort();
     runner.stopNow();
     QApplication::restoreOverrideCursor();
     settings->setValue("geometry", saveGeometry());
@@ -461,6 +478,16 @@ BtMainWindow::rescan()
                 }
             }
             pendingBoot.clear();
+        }
+        if (!pendingBatchOut.isEmpty()) {
+            QString       berr;
+            const QString out = pendingBatchOut;
+            pendingBatchOut.clear();
+            batchCli = true;
+            if (!startBatch(out, pendingBatchSecs, &berr)) {
+                qWarning("batch: %s", qPrintable(berr));
+                QCoreApplication::exit(1);
+            }
         }
     });
     t->start();
@@ -908,7 +935,7 @@ BtMainWindow::updateButtons()
 {
     const int  i   = current();
     const bool run = runner.running();
-    bootBtn->setEnabled(i >= 0);
+    bootBtn->setEnabled((i >= 0) && !batch.active());
     targetBtn->setEnabled(i >= 0);
     swapBtn->setEnabled((i >= 0) && canSwap(i));
     resetBtn->setEnabled(run && runner.hasAutomation());
@@ -929,27 +956,17 @@ BtMainWindow::boot()
         if (!t.valid())
             return;
     }
-    const HwMachine *m = hw.machine(t.machine);
-    if (!m) {
-        QMessageBox::warning(this, "BeigeBIOS", "Unknown machine " + t.machine);
+    if (batch.active()) {
+        statusBar()->showMessage("A batch is running (File > Stop batch).", 5000);
         return;
     }
-
     BtRunner::Boot b;
-    b.image    = imageFor(i);
-    b.video    = t.video;
-    b.machine  = t.machine;
-    b.card     = t.video ? t.card : gfxFor(*m);
-    b.cpu      = Hardware::cpuFor(*m, list.e[i].info);
-    b.ramKb    = Hardware::ramFor(*m, b.cpu);
-    b.beigeExe = beigeExe();
-    b.romPath  = romPath();
-    b.embed      = embedBox->isChecked();
-    b.automation = hw.automation;
-    if (b.image.isEmpty()) {
-        QMessageBox::warning(this, "BeigeBIOS", "Cannot read the image.");
+    QString        why;
+    if (!prepareBoot(i, t, &b, &why)) {
+        QMessageBox::warning(this, "BeigeBIOS", why);
         return;
     }
+    b.embed = embedBox->isChecked();
 
     if (runner.running()) {
         QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -976,6 +993,134 @@ BtMainWindow::boot()
     statusBar()->showMessage(QString("Booting %1 on %2 (%3 KB image).").arg(bootedName, hw.describe(t)).arg(b.image.size() / 1024));
     tabs->setCurrentIndex(0);
     updateButtons();
+}
+
+bool
+BtMainWindow::prepareBoot(int i, const BtTarget &t, BtRunner::Boot *b, QString *err) const
+{
+    const HwMachine *m = hw.machine(t.machine);
+    if (!m) {
+        *err = "Unknown machine " + t.machine;
+        return false;
+    }
+    b->image      = imageFor(i);
+    b->video      = t.video;
+    b->machine    = t.machine;
+    b->card       = t.video ? t.card : gfxFor(*m);
+    b->cpu        = Hardware::cpuFor(*m, list.e[i].info);
+    b->ramKb      = Hardware::ramFor(*m, b->cpu);
+    b->beigeExe   = beigeExe();
+    b->romPath    = romPath();
+    b->automation = hw.automation;
+    if (b->image.isEmpty()) {
+        *err = "Cannot read the image.";
+        return false;
+    }
+    return true;
+}
+
+void
+BtMainWindow::setRecurse(bool on)
+{
+    recurseBox->setChecked(on);
+}
+
+/* Every image the list shows (the filter applies), in its order. */
+bool
+BtMainWindow::startBatch(const QString &out, int seconds, QString *err)
+{
+    if (!hw.automation) {
+        *err = "This Beige.exe was built without AUTOMATION: a batch needs it.";
+        return false;
+    }
+    QVector<BtBatch::Job> jobs;
+    for (int r = 0; r < tree->topLevelItemCount(); r++) {
+        QTreeWidgetItem *it = tree->topLevelItem(r);
+        if (it->isHidden())
+            continue;
+        const int i = it->data(COL_FILE, Qt::UserRole).toInt();
+        BtBatch::Job j;
+        j.name             = entryName(i);
+        const BtTarget t   = targetFor(i);
+        if (!t.valid()) {
+            j.skip = "no target";
+        } else {
+            j.target = hw.describe(t);
+            j.level  = btLevelName(t.level);
+            if ((t.level == BID_MATCH_CHIPSET) && !settings->contains("targets/" + entryKey(i)))
+                j.level += QString(" %1").arg(t.rank);
+            QString why;
+            if (!prepareBoot(i, t, &j.boot, &why))
+                j.skip = why;
+        }
+        jobs.append(j);
+    }
+    if (jobs.isEmpty()) {
+        *err = "No images to boot.";
+        return false;
+    }
+    if (runner.running())
+        runner.stopNow();
+    if (!batch.start(jobs, out, seconds, scannedFolder, err))
+        return false;
+    batchAct->setText("Stop &batch");
+    updateButtons();
+    qInfo("batch: %d images, %d s each, results in %s", (int) jobs.size(), seconds, qPrintable(out));
+    return true;
+}
+
+void
+BtMainWindow::batchBoot()
+{
+    if (batch.active()) {
+        batch.cancel();
+        statusBar()->showMessage("Stopping the batch after the running machine...");
+        return;
+    }
+    if (list.n == 0) {
+        statusBar()->showMessage("Open a folder first.", 5000);
+        return;
+    }
+    QDialog      d(this);
+    QFormLayout *f = new QFormLayout(&d);
+    d.setWindowTitle("Batch boot");
+    QSpinBox *secs = new QSpinBox;
+    secs->setRange(1, 600);
+    secs->setSuffix(" s");
+    secs->setValue(settings->value("batch_seconds", 20).toInt());
+    QString def = settings->value("batch_dir").toString();
+    if (def.isEmpty())
+        def = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/BeigeBIOS batches";
+    def += "/" + QDir(scannedFolder).dirName() + " " + QDateTime::currentDateTime().toString("yyyy-MM-dd HHmm");
+    QLineEdit   *outEdit = new QLineEdit(def);
+    QPushButton *ob      = new QPushButton("...");
+    QHBoxLayout *ol      = new QHBoxLayout;
+    ol->addWidget(outEdit, 1);
+    ol->addWidget(ob);
+    connect(ob, &QPushButton::clicked, &d, [&]() {
+        const QString s = QFileDialog::getExistingDirectory(&d, "Results folder", outEdit->text());
+        if (!s.isEmpty())
+            outEdit->setText(s);
+    });
+    int shown = 0;
+    for (int r = 0; r < tree->topLevelItemCount(); r++)
+        shown += !tree->topLevelItem(r)->isHidden();
+    f->addRow(new QLabel(QString("Boots the %1 images the list shows, one after the other, each for the time below\n"
+                                 "of emulated time (fast forward on), and saves a screenshot, the last POST code\n"
+                                 "and the screen's text of each in results.md / results.tsv.").arg(shown)));
+    f->addRow("Time per image:", secs);
+    f->addRow("Results folder:", ol);
+    QDialogButtonBox *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    f->addRow(bb);
+    if (d.exec() != QDialog::Accepted)
+        return;
+    settings->setValue("batch_seconds", secs->value());
+    settings->setValue("batch_dir", QFileInfo(outEdit->text()).absolutePath());
+    QString err;
+    if (!startBatch(outEdit->text(), secs->value(), &err))
+        QMessageBox::warning(this, "BeigeBIOS", err);
 }
 
 void
