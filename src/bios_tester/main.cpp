@@ -38,6 +38,12 @@ main(int argc, char **argv)
     QApplication::setOrganizationName("Beige");
 
     BtMainWindow w;
+    {
+        const QStringList a = QApplication::arguments();
+        const int         r = a.indexOf("--report");
+        if ((r > 0) && ((r + 2) < a.size()))
+            return w.writeReport(a[r + 1], a[r + 2]);
+    }
     w.show();
     /* BeigeBIOS [folder] [--boot name]: open the folder, then boot the first
        image whose name contains 'name'. */

@@ -42,6 +42,9 @@ public:
 
     void openFolder(const QString &path);
     void setPendingBoot(const QString &name) { pendingBoot = name; }
+    /* --report: scan a folder (and below) without the window and write every
+       image's identification and boot targets to a text file. */
+    int  writeReport(const QString &folder, const QString &out);
 
 protected:
     void closeEvent(QCloseEvent *ev) override;
@@ -105,6 +108,7 @@ private:
     int        current() const;
     QString    entryKey(int i) const;
     BtTarget   targetFor(int i) const;
+    void       setTargetCells(QTreeWidgetItem *it, int i) const;
     QString    hostFor(const HwCard &c) const;
     QString    gfxFor(const HwMachine &m) const;
     QByteArray imageFor(int i) const;

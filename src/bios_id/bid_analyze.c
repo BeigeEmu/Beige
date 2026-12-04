@@ -175,8 +175,11 @@ split_fields(const char *s, char fields[10][40], int *n)
     memset(fields, 0, 10 * 40);
     for (; *s && f < 10; s++) {
         if (*s == '-') {
-            f++;
-            k = 0;
+            /* Award 6.0 doubles them: 08/21/2002--I845--<P4B> */
+            if (k) {
+                f++;
+                k = 0;
+            }
             continue;
         }
         if (k < 39)
@@ -648,6 +651,7 @@ analyze_region(bid_info_t *info, const uint8_t *buf, uint32_t size, const char *
     scan_optroms(info, buf, size, where);
     scan_microcode(info, buf, size, where);
     scan_tables(info, buf, size, where);
+    bid_chipset_from_parts(info, buf, size, where);
     if (min_str > 0)
         scan_strings(info, buf, size, where, min_str);
 }
@@ -831,6 +835,8 @@ bid_analyze(const uint8_t *buf, uint32_t size, int min_str)
         if (info->modules[i].data)
             analyze_region(info, info->modules[i].data, info->modules[i].orig, info->modules[i].name, min_str);
     }
+
+    bid_chipset_finish(info);
 
     /* Video/option ROM signs. */
     if (info->is_optrom) {

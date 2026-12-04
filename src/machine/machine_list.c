@@ -14,6 +14,7 @@
  *          MB  machine   bios_internal  bios_name  file|file|...
  *          V   internal  name  device_flags  available
  *          VB  card      bios_internal  bios_name  file|file|...
+ *          MV  machine   vendor|vendor|...  (its BIOSes' vendors, default first)
  *          MC  machine   family,family,...  (the CPU families it takes)
  *          F   feature   0|1      (automation: Beige.exe was built with AUTOMATION)
  *
@@ -138,6 +139,11 @@ hardware_list_write(const char *path)
             rom_probe_hook = NULL;
             fprintf(list_fp, "MB\t%s\t*\t\t%s\n", mc->internal_name, probe_files);
         }
+        /* Beige: the vendors of the BIOSes the board runs (Settings > Machine's), default first. */
+        fprintf(list_fp, "MV\t%s\t", mc->internal_name);
+        for (int v = 0; machine_get_bios_vendor(m, v) != NULL; v++)
+            fprintf(list_fp, "%s%s", v ? "|" : "", machine_get_bios_vendor(m, v));
+        fprintf(list_fp, "\n");
         fprintf(list_fp, "MC\t%s\t", mc->internal_name);
         for (int c = 0, n = 0; cpu_families[c].package != 0; c++) {
             if (cpu_family_is_eligible(&cpu_families[c], m))
