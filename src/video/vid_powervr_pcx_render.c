@@ -1797,6 +1797,163 @@ pcxr_render(const pcxr_frame_t *f, uint32_t *rgb, pcxr_result_t *res)
         res->pixels_shaded = pcxr_render_tiles(&job, rgb, 0, 1);
 }
 
+/* ---- GPU records ------------------------------------------------------ */
+
+/* A cell_control and the schedule's flags in one word, as the kernel
+   reads them: i_load 3:0, u_load 5:4, test_shad 7:6, plane_visib 8,
+   delayed_clear_u_id 9, plane_perp 10, mux_sel 11, run 12, edge 13,
+   commit 14. */
+static uint32_t
+gpu_pack_sched(const sched_t *e)
+{
+    const cell_control *w = &e->wi;
+
+    if (!e->run)
+        return 0;
+    return (uint32_t) (w->i_load & 15) | ((uint32_t) (w->u_load & 3) << 4) | ((uint32_t) (w->test_shad & 3) << 6)
+           | ((uint32_t) (w->plane_visib & 1) << 8) | ((uint32_t) (w->delayed_clear_u_id & 1) << 9)
+           | ((uint32_t) (w->plane_perp & 1) << 10) | ((uint32_t) (w->mux_sel & 1) << 11) | (1u << 12)
+           | ((uint32_t) (e->edge & 1) << 13) | ((uint32_t) (e->commit & 1) << 14);
+}
+
+const char *
+pcxr_gpu_reason(int why)
+{
+    static const char *const names[PCXR_GPU_REASONS] = {
+        "ok", "too many planes", "too many objects", "too many tiles", "too many spans",
+        "too many schedules", "tiles overlap", "out of memory", "nothing on the screen"
+    };
+
+    return (why >= 0 && why < PCXR_GPU_REASONS) ? names[why] : "?";
+}
+
+int
+pcxr_gpu_build(pcxr_job_t *job, pcxr_gpu_rec_t *r)
+{
+    const pcxr_frame_t *f = job->f;
+    ctx_t               c;
+    sched_cache_t       sc;
+    /* spans already taken: 32 per row of 1024 pixels */
+    uint32_t            occ[PCXR_MAX_H];
+    int                 why = PCXR_GPU_OK;
+
+    memset(&c, 0, sizeof(c));
+    memset(&sc, 0, sizeof(sc));
+    memset(occ, 0, sizeof(occ));
+    c.f = f;
+    r->n_planes = r->n_objects = r->n_tiles = r->n_spans = 0;
+    r->n_sched  = PCXR_GPU_HDR_WORDS;
+    if (r->cap_sched < PCXR_GPU_HDR_WORDS)
+        return PCXR_GPU_FULL_SCHED;
+
+    /* the frame header */
+    memset(r->sched, 0, PCXR_GPU_HDR_WORDS * sizeof(uint32_t));
+    r->sched[0] = f->camera;
+    r->sched[1] = f->xclip;
+    r->sched[2] = f->bilinear;
+    r->sched[3] = f->fastfog;
+    r->sched[4] = f->fog_shift;
+    r->sched[5] = f->fog_colour;
+    r->sched[6] = f->tex_words - 1;
+    for (int i = 0; i < 128; i++)
+        r->sched[128 + i] = f->fog_table[i];
+
+    if (job->n_planes > r->cap_planes)
+        return PCXR_GPU_FULL_PLANES;
+    if (job->n_objects > r->cap_objects)
+        return PCXR_GPU_FULL_OBJECTS;
+    if (job->n_tiles > r->cap_tiles)
+        return PCXR_GPU_FULL_TILES;
+    for (uint32_t i = 0; i < job->n_planes; i++) {
+        const plane_t    *p = &job->planes[i];
+        pcxr_gpu_plane_t *o = &r->planes[i];
+
+        o->a_lo    = (uint32_t) (uint64_t) p->a;
+        o->a_hi    = (uint32_t) ((uint64_t) p->a >> 32);
+        o->b_lo    = (uint32_t) (uint64_t) p->b;
+        o->b_hi    = (uint32_t) ((uint64_t) p->b >> 32);
+        o->c       = p->c;
+        o->index   = p->index;
+        o->instr   = (uint32_t) p->instr;
+        o->n_edges = p->n_edges;
+    }
+    for (uint32_t i = 0; i < job->n_objects; i++) {
+        r->objects[i].first          = job->objects[i].first;
+        r->objects[i].count          = job->objects[i].count;
+        r->objects[i].last_in_region = (uint32_t) job->objects[i].last_in_region;
+        r->objects[i].pad            = 0;
+    }
+    r->n_planes  = job->n_planes;
+    r->n_objects = job->n_objects;
+    r->n_tiles   = job->n_tiles;
+
+    for (uint32_t ti = 0; ti < job->n_tiles && why == PCXR_GPU_OK; ti++) {
+        const tile_t *t  = &job->tiles[ti];
+        uint32_t      p0 = t->n_objects ? job->objects[t->first_object].first : 0;
+        uint32_t      np = t->n_objects ? job->objects[t->first_object + t->n_objects - 1].first
+                                         + job->objects[t->first_object + t->n_objects - 1].count - p0
+                                       : 0;
+        int           st = pcxr_state(t->prev_intern_out, t->sec_obj, t->first_obj);
+        int32_t       where[32]; /* each state's schedule in r->sched, as sched + p */
+
+        r->tiles[ti].first_object = t->first_object;
+        r->tiles[ti].n_objects    = t->n_objects;
+        r->tiles[ti].plain        = (uint32_t) t->plain;
+        r->tiles[ti].pad          = 0;
+        memset(sc.slot, -1, sizeof(sc.slot));
+        sc.used = 0;
+
+        /* spans in the CPU's order: the decoder state runs on through them */
+        for (int yline = t->ypos; yline < t->ypos + t->ysize && why == PCXR_GPU_OK; yline++) {
+            for (int xspan = t->xpos; xspan < t->xpos + t->xsize; xspan += NUM_CELLS) {
+                int slot = sc.slot[st];
+
+                if (slot < 0) {
+                    if ((slot = build_schedule(&c, job, t, p0, np, &sc, st)) < 0) {
+                        why = PCXR_GPU_NOMEM;
+                        break;
+                    }
+                    if (r->n_sched + np > r->cap_sched) {
+                        why = PCXR_GPU_FULL_SCHED;
+                        break;
+                    }
+                    for (uint32_t k = 0; k < np; k++)
+                        r->sched[r->n_sched + k] = gpu_pack_sched(&sc.buf[(uint32_t) slot * np + k]);
+                    where[st] = (int32_t) r->n_sched - (int32_t) p0;
+                    r->n_sched += np;
+                }
+                {
+                    int cur = st;
+
+                    st = sc.next[st];
+                    /* only spans on the screen are drawn (texas() writes
+                       nothing outside), but every span moves the state on */
+                    if (yline >= PCXR_MAX_H || xspan >= PCXR_MAX_W || !np)
+                        continue;
+                    if (occ[yline] & (1u << (xspan / NUM_CELLS))) {
+                        why = PCXR_GPU_OVERLAP;
+                        break;
+                    }
+                    occ[yline] |= 1u << (xspan / NUM_CELLS);
+                    if (r->n_spans >= r->cap_spans) {
+                        why = PCXR_GPU_FULL_SPANS;
+                        break;
+                    }
+                    r->spans[r->n_spans].tile  = ti;
+                    r->spans[r->n_spans].x     = (uint32_t) xspan;
+                    r->spans[r->n_spans].y     = (uint32_t) yline;
+                    r->spans[r->n_spans].sched = where[cur];
+                    r->n_spans++;
+                }
+            }
+        }
+    }
+    free(sc.buf);
+    if (why == PCXR_GPU_OK && !r->n_spans)
+        why = PCXR_GPU_EMPTY;
+    return why;
+}
+
 /* ---- output ----------------------------------------------------------- */
 
 /* PACKMODE bit 4 dither, measured on the m3D: this offset is added to each
