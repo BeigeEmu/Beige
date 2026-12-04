@@ -713,11 +713,17 @@ mach64_map_aperture(mach64_t *mach64, mem_mapping_t *map, int ap_8m, uint32_t of
 /* The address bits of the PCI ROM BAR's second byte: bit 15, as a 32K ROM
    needs (PCI 2.1, 6.2.5.2), but none on the 3D Rage II+. It decodes bits
    31:16, bits 15:8 being reserved and always 0, so its 36K
-   ROM gets a 64K window and stays below 4 GB wherever the BAR is put. */
+   ROM gets a 64K window and stays below 4 GB wherever the BAR is put.
+   Beige: a ROM larger than 32K (the BIOS tester's --vid-bios grows the ROM
+   to a 64K image) is a card fitted with a 64K part, so its BAR decodes from
+   bit 16 too: sized with FFFFFFFFh, a 32K-aligned base put the 64K ROM at
+   FFFF8000-100007FFF, past 4 GB (mem.c's fatal error). */
 static uint8_t
 mach64_rom_bar_byte1(const mach64_t *mach64)
 {
-    return mach64->pci_regs[0x31] & ((mach64->type == MACH64_GTB) ? 0x00 : 0x80);
+    if ((mach64->type == MACH64_GTB) || (mach64->bios_rom.sz > 0x8000))
+        return 0x00;
+    return mach64->pci_regs[0x31] & 0x80;
 }
 
 /* The video BIOS ROM: at the PCI ROM BAR while it is enabled on PCI, at
