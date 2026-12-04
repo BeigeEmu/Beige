@@ -638,6 +638,13 @@ typedef struct sis6306_t {
     event_t             *d3_not_full_event[SIS6306_MAX_RENDER_THREADS];
     event_t             *d3_idle_event[SIS6306_MAX_RENDER_THREADS];
 
+    /* Beige: the 6326's 3D GPU lane ("Draw 3D on the host GPU"), or NULL.
+       Its batch belongs to the accelerator thread; others ask for a
+       flush (gpu_flush_req) and see gpu_pending, the triangles batched. */
+    struct sis6326_gpu_t *gpu;
+    ATOMIC_INT            gpu_flush_req;
+    ATOMIC_INT            gpu_pending;
+
     /* SiS extended screen-start / fast page-flip state. */
     uint32_t fast_page_start;
     uint32_t fast_page_flip_count;
@@ -4901,9 +4908,11 @@ sis6306_3d_prepare(sis6306_t *dev, sis6306_3d_prepared_t *out)
     return 1;
 }
 
+/* Rows render_lane, render_lane + render_threads... of a triangle (1: all
+   of them, in order -- the GPU lane's serial CPU shading). */
 static void
-sis6306_3d_raster_prepared(sis6306_t *dev, unsigned render_lane,
-                           const sis6306_3d_prepared_t *p)
+sis6306_3d_raster_rows(sis6306_t *dev, unsigned render_lane,
+                       unsigned render_threads, const sis6306_3d_prepared_t *p)
 {
 
     const sis6306_3d_vertex_t *v = p->v;
@@ -4989,7 +4998,6 @@ sis6306_3d_raster_prepared(sis6306_t *dev, unsigned render_lane,
     const float *span_ymax = p->span_ymax;
     const int *span_horizontal = p->span_horizontal;
     int first_y = min_y;
-    const unsigned render_threads = dev->d3_render_threads;
     const unsigned first_class = (unsigned) first_y % render_threads;
     first_y += (int) ((render_lane + render_threads - first_class) %
                      render_threads);
@@ -5847,6 +5855,8 @@ sis6306_d3_pending_lane(const sis6306_t *dev, unsigned lane)
 static inline int
 sis6306_d3_pending(const sis6306_t *dev)
 {
+    if (dev->gpu && ATOMIC_LOAD(dev->gpu_pending))
+        return 1;
     for (unsigned lane = 0; lane < dev->d3_render_threads; lane++) {
         if (sis6306_d3_pending_lane(dev, lane))
             return 1;
@@ -5891,9 +5901,25 @@ sis6306_d3_reserve(sis6306_t *dev)
     return &dev->d3_queue[ATOMIC_LOAD(dev->d3_write_idx) & SIS6306_ACCEL_QUEUE_MASK];
 }
 
+static void sis6326_gpu_add(sis6306_t *dev, const sis6306_3d_prepared_t *p);
+static void sis6326_gpu_flush(sis6306_t *dev);
+
 static void
 sis6306_d3_queue_triangle(sis6306_t *dev, const sis6306_accel_work_t *src)
 {
+    if (dev->gpu) {
+        /* the GPU lane: batched on this (the accelerator) thread */
+        static SIS6306_THREAD_LOCAL sis6306_3d_prepared_t prep;
+
+        sis6306_3d_thread_state = &src->regs.reg3d;
+        if (sis6306_3d_prepare(dev, &prep)) {
+            sis6306_3d_thread_state = NULL;
+            sis6326_gpu_add(dev, &prep);
+        }
+        sis6306_3d_thread_state = NULL;
+        return;
+    }
+
     sis6306_3d_work_t *dst = sis6306_d3_reserve(dev);
 
     sis6306_3d_thread_state = &src->regs.reg3d;
@@ -5928,7 +5954,7 @@ sis6306_d3_render_thread(sis6306_t *dev, unsigned lane)
             const sis6306_3d_work_t *work =
                 &dev->d3_queue[read_idx & SIS6306_ACCEL_QUEUE_MASK];
 
-            sis6306_3d_raster_prepared(dev, lane, &work->prepared);
+            sis6306_3d_raster_rows(dev, lane, dev->d3_render_threads, &work->prepared);
 
             ATOMIC_INC(dev->d3_read_idx[lane]);
             thread_set_event(dev->d3_not_full_event[lane]);
@@ -5971,6 +5997,11 @@ sis6306_d3_thread_3(void *priv)
 static void
 sis6306_d3_sync(sis6306_t *dev)
 {
+    if (dev->gpu) {
+        /* only ever called on the accelerator thread, the batch's owner */
+        sis6326_gpu_flush(dev);
+        return;
+    }
     while (sis6306_d3_pending(dev)) {
         sis6306_d3_wake(dev);
 
@@ -6007,6 +6038,682 @@ static void
 sis6306_accel_wake(sis6306_t *dev)
 {
     thread_set_event(dev->accel_wake_event);
+}
+
+/*
+ * 6326: the GPU lane (device option gpu_raster, or SIS6326_GPU=1).
+ *
+ * Triangles are prepared as for the render threads, then batched here on
+ * the accelerator thread and drawn by a Vulkan compute kernel
+ * (vid_sis6326_3d_gpu.comp) on a mirror of VRAM: a workgroup per screen
+ * row, the batch's triangles in submission order within it, so every
+ * byte comes out as the CPU writes it. The batch is drawn, synchronously,
+ * when anyone needs VRAM as the 3D engine left it: 2D work and texture
+ * uploads (sis6306_d3_sync), the guest touching VRAM or waiting for idle
+ * (sis6306_accel_sync, TSTATUS), every vertical blank, and a batch that
+ * is full or would race with itself.
+ *
+ * What the kernel cannot draw in a batch goes to the CPU, serially and
+ * logged by reason: a triangle whose rows overlap in memory (pitch
+ * shorter than its row), whose colour and depth bytes meet, whose texture
+ * reads what it writes, or that reaches past VRAM; and a batch where a
+ * level of detail fell too near a rounding boundary to be sure of in the
+ * kernel's doubles.
+ *
+ * SIS6326_3D_VERIFY=1 draws every batch on both, keeps the CPU's bytes and
+ * logs every batch whose bytes differ.
+ */
+#ifndef SIS6326_GPU_HAVE_VULKAN
+
+static void
+sis6326_gpu_add(sis6306_t *dev, const sis6306_3d_prepared_t *p)
+{
+    sis6306_3d_raster_rows(dev, 0, 1, p);
+}
+
+static void
+sis6326_gpu_flush(sis6306_t *dev)
+{
+    (void) dev;
+}
+
+static struct sis6326_gpu_t *
+sis6326_gpu_init(sis6306_t *dev, size_t alloc)
+{
+    (void) dev;
+    (void) alloc;
+    pclog("SiS 6326 GPU: built without Vulkan headers, 3D stays on the CPU\n");
+    return NULL;
+}
+
+static void
+sis6326_gpu_close(sis6306_t *dev)
+{
+    (void) dev;
+}
+
+#else
+#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/sis6326_3d_gpu_spv.h>
+
+#    define SIS_GPU_TRIS   2048
+#    define SIS_GPU_RANGES 64
+
+/* The kernel's tri_t: every field 4 bytes, in the shader's order */
+typedef struct {
+    float    vx[3], vy[3], vz[3], vu[3], vv[3], vw[3], va[3], vr[3], vg[3], vb[3], vf[3];
+    uint32_t primitive, dst_base, zbase, fog;
+    int32_t  shade, pitch, zmode, zpitch;
+    int32_t  ztest_en, zwrite_en, alpha_test_en, alpha_test_mode, alpha_ref, fog_en, blend_en, tex_en, persp_en,
+             tex_transparency_en;
+    uint32_t tex_key_low, tex_key_high;
+    int32_t  tex_fmt, tex_min, tex_mag_linear, tex_wrap_u, tex_wrap_v, tex_blend, tex_alpha_blend, blend_dst, blend_src;
+    uint32_t mem_size;
+    int32_t  tex_w, tex_h, tex_max_level;
+    uint32_t tex_level_base[10];
+    int32_t  tex_level_pitch[10], tex_level_w[10], tex_level_h[10];
+    int32_t  bgr, dst_bytespp, min_x, max_x, min_y, max_y;
+    float    area, inv_area;
+    float    tu_num_dx, tv_num_dx, tw_den_dx, tu_num_dy, tv_num_dy, tw_den_dy;
+    float    tu_aff_dx, tv_aff_dx, tu_aff_dy, tv_aff_dy;
+    float    iz_dx, ia_dx, ir_dx, ig_dx, ib_dx, ifog_dx, it0_dx, it1_dx, it2_dx;
+    int32_t  common_fog565_fast, common_texfog565_fast;
+    float    common_fog_r, common_fog_g, common_fog_b;
+    float    e0_dx, e1_dx, e2_dx;
+    float    span_slope[3], span_ymin[3], span_ymax[3];
+    int32_t  span_horizontal[3];
+} sis6326_gpu_tri_t;
+_Static_assert(sizeof(sis6326_gpu_tri_t) == 153 * 4, "the kernel's tri_t is 153 words");
+
+/* A range of VRAM a batch touches: [lo, hi). Write ranges carry the way
+   their rows map to bytes (kind, base, pitch): two with different keys
+   must not meet, or one byte would belong to two rows of the kernel. */
+enum { SIS_GPU_K_DST, SIS_GPU_K_Z };
+
+typedef struct {
+    uint32_t lo, hi;
+    uint32_t kind, base, pitch;
+} sis6326_gpu_range_t;
+
+/* Why a triangle or batch went to the CPU */
+enum {
+    SIS_GPU_FB_PASTVRAM, /* its rows or texture reach past VRAM */
+    SIS_GPU_FB_ROWS,     /* its rows overlap in memory */
+    SIS_GPU_FB_ZCOL,     /* its colour and depth bytes meet */
+    SIS_GPU_FB_TEX,      /* its texture reads bytes it writes */
+    SIS_GPU_FB_LOD,      /* (batch) a level of detail too near a rounding boundary */
+    SIS_GPU_FB_SUBMIT,   /* (batch) vkQueueSubmit failed */
+    SIS_GPU_FB_COUNT
+};
+
+static const char *const sis6326_gpu_fb_name[SIS_GPU_FB_COUNT] = {
+    "rows or texture past VRAM", "rows overlapping in memory", "colour and depth bytes meeting",
+    "texture reading its own writes", "level of detail at a rounding boundary", "vkQueueSubmit failed"
+};
+
+typedef struct sis6326_gpu_t {
+    nv_gpu_vk_t           vk;
+    uint32_t              mirror;     /* bytes of VRAM mirrored */
+    uint32_t              status_off; /* the kernel's status word, past them */
+    sis6306_3d_prepared_t prep[SIS_GPU_TRIS];
+    int                   ntris;
+    int                   min_y, max_y;
+    sis6326_gpu_range_t   wr[SIS_GPU_RANGES]; /* colour and depth */
+    int                   nwr;
+    sis6326_gpu_range_t   tx[SIS_GPU_RANGES]; /* textures */
+    int                   ntx;
+    VkBufferCopy          up[2 * SIS_GPU_RANGES + 1], down[SIS_GPU_RANGES + 1];
+    int                   verify;
+    uint8_t              *vbuf_cpu, *vbuf_old; /* verify: the CPU's bytes, the bytes before */
+    uint64_t              batches, gpu_batches, tris, gpu_tris, up_bytes, down_bytes, us_gpu;
+    uint64_t              fb[SIS_GPU_FB_COUNT];
+    uint64_t              cause_full, cause_hazard;
+    uint64_t              verify_batches, verify_bad, verify_bytes;
+} sis6326_gpu_t;
+
+static struct sis6326_gpu_t *
+sis6326_gpu_init(sis6306_t *dev, size_t alloc)
+{
+    sis6326_gpu_t   *g      = (sis6326_gpu_t *) calloc(1, sizeof(sis6326_gpu_t));
+    const uint32_t   mirror = (uint32_t) ((alloc + 4095) & ~(size_t) 4095);
+    nv_gpu_vk_desc_t d;
+
+    (void) dev;
+    if (!g)
+        return NULL;
+    memset(&d, 0, sizeof(d));
+    d.tag         = "SiS 6326 GPU";
+    d.app_name    = "Beige SiS 6326";
+    d.vram_size   = mirror + 4096;
+    d.tex_arena   = 4096;
+    d.rec_size[0] = 256;
+    d.rec_size[1] = sizeof(sis6326_gpu_tri_t) * SIS_GPU_TRIS;
+    d.rec_size[2] = 256;
+    d.rec_size[3] = 256;
+    d.spv         = (const uint32_t *) sis6326_gpu_spv;
+    d.spv_size    = sizeof(sis6326_gpu_spv);
+    d.queries     = 0;
+    d.slots       = 1;
+    d.push_size   = 12;
+    d.vram        = NULL;
+    d.float64     = 1;
+    if (!nv_gpu_vk_open(&g->vk, &d)) {
+        free(g);
+        return NULL;
+    }
+    g->mirror     = mirror;
+    g->status_off = mirror;
+    g->verify     = getenv("SIS6326_3D_VERIFY") && (*getenv("SIS6326_3D_VERIFY") == '1');
+    if (g->verify) {
+        g->vbuf_cpu = (uint8_t *) malloc(mirror);
+        g->vbuf_old = (uint8_t *) malloc(mirror);
+        if (!g->vbuf_cpu || !g->vbuf_old) {
+            free(g->vbuf_cpu);
+            free(g->vbuf_old);
+            g->vbuf_cpu = g->vbuf_old = NULL;
+            g->verify                 = 0;
+        }
+    }
+    nv_gpu_log("SiS 6326 GPU: 3D on the host GPU%s\n", g->verify ? ", every batch checked against the CPU" : "");
+    return g;
+}
+
+static void
+sis6326_gpu_pack(sis6326_gpu_tri_t *o, const sis6306_3d_prepared_t *p)
+{
+    for (int i = 0; i < 3; i++) {
+        o->vx[i] = p->v[i].x;
+        o->vy[i] = p->v[i].y;
+        o->vz[i] = p->v[i].z;
+        o->vu[i] = p->v[i].u;
+        o->vv[i] = p->v[i].v;
+        o->vw[i] = p->v[i].w;
+        o->va[i] = (float) p->v[i].a;
+        o->vr[i] = (float) p->v[i].r;
+        o->vg[i] = (float) p->v[i].g;
+        o->vb[i] = (float) p->v[i].b;
+        o->vf[i] = (float) p->v[i].fog;
+    }
+    o->primitive           = p->primitive;
+    o->dst_base            = p->dst_base;
+    o->zbase               = p->zbase;
+    o->fog                 = p->fog;
+    o->shade               = (int32_t) p->shade;
+    o->pitch               = (int32_t) p->pitch;
+    o->zmode               = (int32_t) p->zmode;
+    o->zpitch              = (int32_t) p->zpitch;
+    o->ztest_en            = p->ztest_en;
+    o->zwrite_en           = p->zwrite_en;
+    o->alpha_test_en       = p->alpha_test_en;
+    o->alpha_test_mode     = (int32_t) p->alpha_test_mode;
+    o->alpha_ref           = p->alpha_ref;
+    o->fog_en              = p->fog_en;
+    o->blend_en            = p->blend_en;
+    o->tex_en              = p->tex_en;
+    o->persp_en            = p->persp_en;
+    o->tex_transparency_en = p->tex_transparency_en;
+    o->tex_key_low         = p->tex_key_low;
+    o->tex_key_high        = p->tex_key_high;
+    o->tex_fmt             = (int32_t) p->tex_fmt;
+    o->tex_min             = (int32_t) p->tex_min;
+    o->tex_mag_linear      = p->tex_mag_linear;
+    o->tex_wrap_u          = p->tex_wrap_u;
+    o->tex_wrap_v          = p->tex_wrap_v;
+    o->tex_blend           = (int32_t) p->tex_blend;
+    o->tex_alpha_blend     = (int32_t) p->tex_alpha_blend;
+    o->blend_dst           = (int32_t) p->blend_dst;
+    o->blend_src           = (int32_t) p->blend_src;
+    o->mem_size            = p->mem_size;
+    o->tex_w               = p->tex_w;
+    o->tex_h               = p->tex_h;
+    o->tex_max_level       = (int32_t) p->tex_max_level;
+    for (int i = 0; i < 10; i++) {
+        o->tex_level_base[i]  = p->tex_level_base[i];
+        o->tex_level_pitch[i] = (int32_t) p->tex_level_pitch[i];
+        o->tex_level_w[i]     = p->tex_level_w[i];
+        o->tex_level_h[i]     = p->tex_level_h[i];
+    }
+    o->bgr                   = p->bgr;
+    o->dst_bytespp           = (int32_t) p->dst_bytespp;
+    o->min_x                 = p->min_x;
+    o->max_x                 = p->max_x;
+    o->min_y                 = p->min_y;
+    o->max_y                 = p->max_y;
+    o->area                  = p->area;
+    o->inv_area              = p->inv_area;
+    o->tu_num_dx             = p->tu_num_dx;
+    o->tv_num_dx             = p->tv_num_dx;
+    o->tw_den_dx             = p->tw_den_dx;
+    o->tu_num_dy             = p->tu_num_dy;
+    o->tv_num_dy             = p->tv_num_dy;
+    o->tw_den_dy             = p->tw_den_dy;
+    o->tu_aff_dx             = p->tu_aff_dx;
+    o->tv_aff_dx             = p->tv_aff_dx;
+    o->tu_aff_dy             = p->tu_aff_dy;
+    o->tv_aff_dy             = p->tv_aff_dy;
+    o->iz_dx                 = p->iz_dx;
+    o->ia_dx                 = p->ia_dx;
+    o->ir_dx                 = p->ir_dx;
+    o->ig_dx                 = p->ig_dx;
+    o->ib_dx                 = p->ib_dx;
+    o->ifog_dx               = p->ifog_dx;
+    o->it0_dx                = p->it0_dx;
+    o->it1_dx                = p->it1_dx;
+    o->it2_dx                = p->it2_dx;
+    o->common_fog565_fast    = p->common_fog565_fast;
+    o->common_texfog565_fast = p->common_texfog565_fast;
+    o->common_fog_r          = p->common_fog_r;
+    o->common_fog_g          = p->common_fog_g;
+    o->common_fog_b          = p->common_fog_b;
+    o->e0_dx                 = p->e0_dx;
+    o->e1_dx                 = p->e1_dx;
+    o->e2_dx                 = p->e2_dx;
+    for (int i = 0; i < 3; i++) {
+        o->span_slope[i]      = p->span_slope[i];
+        o->span_ymin[i]       = p->span_ymin[i];
+        o->span_ymax[i]       = p->span_ymax[i];
+        o->span_horizontal[i] = p->span_horizontal[i];
+    }
+}
+
+static int
+sis6326_gpu_meet(uint32_t alo, uint32_t ahi, uint32_t blo, uint32_t bhi)
+{
+    return (alo < bhi) && (blo < ahi);
+}
+
+static void
+sis6326_gpu_fallback(sis6326_gpu_t *g, int why)
+{
+    if (!g->fb[why]++)
+        nv_gpu_log("SiS 6326 GPU: first CPU fallback for %s\n", sis6326_gpu_fb_name[why]);
+}
+
+/* The bytes a triangle writes (colour, then depth: n of them) and reads
+   (texture levels: nt), or a fallback reason if it cannot be batched. */
+static int
+sis6326_gpu_ranges(const sis6326_gpu_t *g, const sis6306_3d_prepared_t *p, sis6326_gpu_range_t *w, int *n,
+                   sis6326_gpu_range_t *t, int *nt)
+{
+    const int64_t width = (int64_t) (p->max_x - p->min_x + 1);
+    int64_t       lo, hi;
+
+    *n  = 0;
+    *nt = 0;
+
+    lo = (int64_t) p->dst_base + (int64_t) p->min_y * p->pitch + (int64_t) p->min_x * p->dst_bytespp;
+    hi = (int64_t) p->dst_base + (int64_t) p->max_y * p->pitch + (int64_t) (p->max_x + 1) * p->dst_bytespp;
+    if ((lo < 0) || (hi > (int64_t) g->mirror))
+        return SIS_GPU_FB_PASTVRAM;
+    if ((p->max_y > p->min_y) && (width * p->dst_bytespp > (int64_t) p->pitch))
+        return SIS_GPU_FB_ROWS;
+    w[0] = (sis6326_gpu_range_t) { (uint32_t) lo, (uint32_t) hi, SIS_GPU_K_DST, p->dst_base, p->pitch };
+    *n   = 1;
+
+    if (p->ztest_en) {
+        lo = (int64_t) p->zbase + (int64_t) p->min_y * p->zpitch + (int64_t) p->min_x * 2;
+        hi = (int64_t) p->zbase + (int64_t) p->max_y * p->zpitch + (int64_t) (p->max_x + 1) * 2;
+        if ((lo < 0) || (hi > (int64_t) g->mirror))
+            return SIS_GPU_FB_PASTVRAM;
+        if ((p->max_y > p->min_y) && (width * 2 > (int64_t) p->zpitch))
+            return SIS_GPU_FB_ROWS;
+        w[1] = (sis6326_gpu_range_t) { (uint32_t) lo, (uint32_t) hi, SIS_GPU_K_Z, p->zbase, p->zpitch };
+        *n   = 2;
+        if (sis6326_gpu_meet(w[0].lo, w[0].hi, w[1].lo, w[1].hi))
+            return SIS_GPU_FB_ZCOL;
+    }
+
+    if (p->tex_en) {
+        for (unsigned l = 0; (l <= p->tex_max_level) && (l < 10); l++) {
+            /* every texel of the level, whatever its format (4 bytes at most) */
+            const int64_t h = (p->tex_level_h[l] > 0) ? p->tex_level_h[l] : 1;
+            const int64_t wd = (p->tex_level_w[l] > 0) ? p->tex_level_w[l] : 1;
+
+            lo = p->tex_level_base[l];
+            hi = lo + (h - 1) * (int64_t) p->tex_level_pitch[l] + wd * 4 + 4;
+            if (hi > (int64_t) p->mem_size)
+                hi = p->mem_size;
+            if (lo >= hi)
+                continue;
+            if (hi > (int64_t) g->mirror)
+                return SIS_GPU_FB_PASTVRAM;
+            t[*nt] = (sis6326_gpu_range_t) { (uint32_t) lo, (uint32_t) hi, 0, 0, 0 };
+            for (int i = 0; i < *n; i++) {
+                if (sis6326_gpu_meet(t[*nt].lo, t[*nt].hi, w[i].lo, w[i].hi))
+                    return SIS_GPU_FB_TEX;
+            }
+            (*nt)++;
+        }
+    }
+    return -1;
+}
+
+/* Can these ranges join the batch? */
+static int
+sis6326_gpu_fits(const sis6326_gpu_t *g, const sis6326_gpu_range_t *w, int n, const sis6326_gpu_range_t *t, int nt)
+{
+    if ((g->ntris >= SIS_GPU_TRIS) || (g->nwr + n > SIS_GPU_RANGES) || (g->ntx + nt > SIS_GPU_RANGES))
+        return 0;
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < g->nwr; j++) {
+            const sis6326_gpu_range_t *r = &g->wr[j];
+
+            if (sis6326_gpu_meet(w[i].lo, w[i].hi, r->lo, r->hi) &&
+                ((w[i].kind != r->kind) || (w[i].base != r->base) || (w[i].pitch != r->pitch)))
+                return 0;
+        }
+        for (int j = 0; j < g->ntx; j++) {
+            if (sis6326_gpu_meet(w[i].lo, w[i].hi, g->tx[j].lo, g->tx[j].hi))
+                return 0;
+        }
+    }
+    for (int i = 0; i < nt; i++) {
+        for (int j = 0; j < g->nwr; j++) {
+            if (sis6326_gpu_meet(t[i].lo, t[i].hi, g->wr[j].lo, g->wr[j].hi))
+                return 0;
+        }
+    }
+    return 1;
+}
+
+static void
+sis6326_gpu_merge(sis6326_gpu_range_t *list, int *count, const sis6326_gpu_range_t *r, int keyed)
+{
+    for (int j = 0; j < *count; j++) {
+        sis6326_gpu_range_t *o = &list[j];
+
+        if ((r->lo <= o->hi) && (o->lo <= r->hi) &&
+            (!keyed || ((r->kind == o->kind) && (r->base == o->base) && (r->pitch == o->pitch)))) {
+            o->lo = MIN(o->lo, r->lo);
+            o->hi = MAX(o->hi, r->hi);
+            return;
+        }
+    }
+    list[(*count)++] = *r;
+}
+
+static void
+sis6326_gpu_add(sis6306_t *dev, const sis6306_3d_prepared_t *p)
+{
+    sis6326_gpu_t      *g = dev->gpu;
+    sis6326_gpu_range_t w[2], t[10];
+    int                 n, nt, why;
+
+    /* a triangle with no colour source draws nothing (raster_rows returns
+       at its first pixel) */
+    if ((p->shade != 4) &&
+        ((p->shade < 1) || (p->shade > 3) ||
+         ((((p->shade == 1) ? (p->primitive >> 16) : ((p->shade == 2) ? (p->primitive >> 14) : (p->primitive >> 12))) & 3) > 2)))
+        return;
+    if ((p->max_x < p->min_x) || (p->max_y < p->min_y))
+        return;
+
+    g->tris++;
+    why = sis6326_gpu_ranges(g, p, w, &n, t, &nt);
+    if (why >= 0) {
+        /* in order: what is batched first */
+        sis6326_gpu_flush(dev);
+        sis6326_gpu_fallback(g, why);
+        sis6306_3d_raster_rows(dev, 0, 1, p);
+        return;
+    }
+    if (!sis6326_gpu_fits(g, w, n, t, nt)) {
+        if (g->ntris >= SIS_GPU_TRIS)
+            g->cause_full++;
+        else
+            g->cause_hazard++;
+        sis6326_gpu_flush(dev);
+    }
+
+    if (!g->ntris) {
+        g->min_y = p->min_y;
+        g->max_y = p->max_y;
+    } else {
+        g->min_y = MIN(g->min_y, p->min_y);
+        g->max_y = MAX(g->max_y, p->max_y);
+    }
+    g->prep[g->ntris++] = *p;
+    for (int i = 0; i < n; i++)
+        sis6326_gpu_merge(g->wr, &g->nwr, &w[i], 1);
+    for (int i = 0; i < nt; i++)
+        sis6326_gpu_merge(g->tx, &g->ntx, &t[i], 0);
+    ATOMIC_STORE(dev->gpu_pending, 1);
+}
+
+static int
+sis6326_gpu_copy_cmp(const void *a, const void *b)
+{
+    const VkBufferCopy *x = (const VkBufferCopy *) a, *y = (const VkBufferCopy *) b;
+
+    return (x->srcOffset < y->srcOffset) ? -1 : (x->srcOffset > y->srcOffset);
+}
+
+/* Sorted, with overlapping and touching regions joined (a copy's regions
+   must not overlap) */
+static int
+sis6326_gpu_coalesce(VkBufferCopy *c, int n)
+{
+    int o = 0;
+
+    qsort(c, n, sizeof(VkBufferCopy), sis6326_gpu_copy_cmp);
+    for (int i = 0; i < n; i++) {
+        if (o && (c[i].srcOffset <= c[o - 1].srcOffset + c[o - 1].size)) {
+            const VkDeviceSize end = MAX(c[o - 1].srcOffset + c[o - 1].size, c[i].srcOffset + c[i].size);
+
+            c[o - 1].size = end - c[o - 1].srcOffset;
+        } else
+            c[o++] = c[i];
+    }
+    return o;
+}
+
+static void
+sis6326_gpu_mark(sis6306_t *dev, uint32_t lo, uint32_t hi)
+{
+    const int      cf   = dev->svga.monitor->mon_changeframecount;
+    const uint32_t last = (dev->vram_size >> 12);
+
+    for (uint32_t pg = lo >> 12; (pg <= ((hi - 1) >> 12)) && (pg < last); pg++)
+        dev->svga.changedvram[pg] = cf;
+}
+
+/* The batch on the GPU: 1 when its bytes are in VRAM, 0 when the CPU must
+   draw it */
+static int
+sis6326_gpu_shade(sis6306_t *dev)
+{
+    sis6326_gpu_t           *g     = dev->gpu;
+    uint8_t                 *stage = (uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
+    nv_gpu_vk_slot_t        *sl    = &g->vk.slot[0];
+    VkCommandBuffer          cb    = sl->cb;
+    sis6326_gpu_tri_t       *tris  = (sis6326_gpu_tri_t *) sl->rech[NV_GPU_R_TRIS].map;
+    VkCommandBufferBeginInfo bi    = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    VkSubmitInfo             si    = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+    VkBufferCopy             rc    = { 0, 0, sizeof(sis6326_gpu_tri_t) * (VkDeviceSize) g->ntris };
+    const uint32_t           nrows = (uint32_t) (g->max_y - g->min_y + 1);
+    uint32_t                 pc[3];
+    int                      nup = 0, ndown = 0;
+    uint64_t                 t0 = nv_gpu_now_us();
+
+    for (int i = 0; i < g->nwr; i++) {
+        g->up[nup++]     = (VkBufferCopy) { g->wr[i].lo, g->wr[i].lo, g->wr[i].hi - g->wr[i].lo };
+        g->down[ndown++] = (VkBufferCopy) { g->wr[i].lo, g->wr[i].lo, g->wr[i].hi - g->wr[i].lo };
+    }
+    for (int i = 0; i < g->ntx; i++)
+        g->up[nup++] = (VkBufferCopy) { g->tx[i].lo, g->tx[i].lo, g->tx[i].hi - g->tx[i].lo };
+    nup   = sis6326_gpu_coalesce(g->up, nup);
+    ndown = sis6326_gpu_coalesce(g->down, ndown);
+    for (int i = 0; i < nup; i++) {
+        memcpy(stage + g->up[i].srcOffset, dev->svga.vram + g->up[i].srcOffset, (size_t) g->up[i].size);
+        g->up_bytes += g->up[i].size;
+    }
+    /* the status word, cleared on the way in and read on the way out */
+    *(uint32_t *) (stage + g->status_off) = 0;
+    g->up[nup++]     = (VkBufferCopy) { g->status_off, g->status_off, 4 };
+    g->down[ndown++] = (VkBufferCopy) { g->status_off, g->status_off, 4 };
+
+    for (int i = 0; i < g->ntris; i++)
+        sis6326_gpu_pack(&tris[i], &g->prep[i]);
+
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    g->vk.vkResetCommandBuffer(cb, 0);
+    g->vk.vkBeginCommandBuffer(cb, &bi);
+    g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, nup, g->up);
+    g->vk.vkCmdCopyBuffer(cb, sl->rech[NV_GPU_R_TRIS].buf, sl->rec[NV_GPU_R_TRIS].buf, 1, &rc);
+    nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                      VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    g->vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pl, 0, 1, &sl->dset, 0, NULL);
+    g->vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pipe);
+    pc[0] = (uint32_t) g->ntris;
+    pc[1] = (uint32_t) g->min_y;
+    pc[2] = g->status_off >> 2;
+    g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
+    g->vk.vkCmdDispatch(cb, nrows, 1, 1);
+    nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VSTAGE].buf, ndown, g->down);
+    nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+    g->vk.vkEndCommandBuffer(cb);
+    si.commandBufferCount = 1;
+    si.pCommandBuffers    = &cb;
+    g->vk.vkResetFences(g->vk.dev, 1, &sl->fence);
+    if (g->vk.vkQueueSubmit(g->vk.queue, 1, &si, sl->fence) != VK_SUCCESS) {
+        sis6326_gpu_fallback(g, SIS_GPU_FB_SUBMIT);
+        return 0;
+    }
+    g->vk.vkWaitForFences(g->vk.dev, 1, &sl->fence, VK_TRUE, UINT64_MAX);
+
+    if (*(volatile uint32_t *) (stage + g->status_off)) {
+        sis6326_gpu_fallback(g, SIS_GPU_FB_LOD);
+        g->us_gpu += nv_gpu_now_us() - t0;
+        return 0;
+    }
+    for (int i = 0; i < ndown - 1; i++) {
+        memcpy(dev->svga.vram + g->down[i].srcOffset, stage + g->down[i].srcOffset, (size_t) g->down[i].size);
+        g->down_bytes += g->down[i].size;
+        sis6326_gpu_mark(dev, (uint32_t) g->down[i].srcOffset, (uint32_t) (g->down[i].srcOffset + g->down[i].size));
+    }
+    g->us_gpu += nv_gpu_now_us() - t0;
+    g->gpu_batches++;
+    g->gpu_tris += g->ntris;
+    return 1;
+}
+
+static void
+sis6326_gpu_cpu(sis6306_t *dev)
+{
+    sis6326_gpu_t *g = dev->gpu;
+
+    for (int i = 0; i < g->ntris; i++)
+        sis6306_3d_raster_rows(dev, 0, 1, &g->prep[i]);
+}
+
+/* SIS6326_3D_VERIFY: the batch on the CPU, then on the GPU from the same
+   bytes; the CPU's are kept */
+static void
+sis6326_gpu_verify(sis6306_t *dev)
+{
+    sis6326_gpu_t *g    = dev->gpu;
+    uint64_t       diff = 0;
+    uint32_t       first = 0;
+    int            ok;
+
+    for (int i = 0; i < g->nwr; i++)
+        memcpy(g->vbuf_old + g->wr[i].lo, dev->svga.vram + g->wr[i].lo, g->wr[i].hi - g->wr[i].lo);
+    sis6326_gpu_cpu(dev);
+    for (int i = 0; i < g->nwr; i++) {
+        memcpy(g->vbuf_cpu + g->wr[i].lo, dev->svga.vram + g->wr[i].lo, g->wr[i].hi - g->wr[i].lo);
+        memcpy(dev->svga.vram + g->wr[i].lo, g->vbuf_old + g->wr[i].lo, g->wr[i].hi - g->wr[i].lo);
+    }
+    ok = sis6326_gpu_shade(dev);
+    g->verify_batches++;
+    for (int i = 0; ok && (i < g->nwr); i++) {
+        for (uint32_t a = g->wr[i].lo; a < g->wr[i].hi; a++) {
+            if (dev->svga.vram[a] != g->vbuf_cpu[a]) {
+                if (!diff)
+                    first = a;
+                diff++;
+            }
+        }
+    }
+    if (diff) {
+        g->verify_bad++;
+        g->verify_bytes += diff;
+        if (g->verify_bad <= 32)
+            nv_gpu_log("SiS 6326 GPU verify: batch %llu (%d triangles): %llu bytes differ, first at %06X (GPU %02X, CPU %02X)\n",
+                       (unsigned long long) g->batches, g->ntris, (unsigned long long) diff, first,
+                       dev->svga.vram[first], g->vbuf_cpu[first]);
+    }
+    for (int i = 0; i < g->nwr; i++)
+        memcpy(dev->svga.vram + g->wr[i].lo, g->vbuf_cpu + g->wr[i].lo, g->wr[i].hi - g->wr[i].lo);
+    if (!(g->verify_batches & 1023))
+        nv_gpu_log("SiS 6326 GPU verify: %llu batches checked, %llu differ (%llu bytes)\n",
+                   (unsigned long long) g->verify_batches, (unsigned long long) g->verify_bad,
+                   (unsigned long long) g->verify_bytes);
+}
+
+/* Draw the batch (the accelerator thread only) */
+static void
+sis6326_gpu_flush(sis6306_t *dev)
+{
+    sis6326_gpu_t *g = dev->gpu;
+
+    ATOMIC_STORE(dev->gpu_flush_req, 0);
+    if (g->ntris) {
+        g->batches++;
+        if (g->verify)
+            sis6326_gpu_verify(dev);
+        else if (!sis6326_gpu_shade(dev))
+            sis6326_gpu_cpu(dev);
+        g->ntris = 0;
+        g->nwr   = 0;
+        g->ntx   = 0;
+    }
+    ATOMIC_STORE(dev->gpu_pending, 0);
+}
+
+static void
+sis6326_gpu_close(sis6306_t *dev)
+{
+    sis6326_gpu_t *g = dev->gpu;
+
+    if (!g)
+        return;
+    nv_gpu_log("SiS 6326 GPU: %llu triangles, %llu drawn on the GPU in %llu of %llu batches (%llu us); "
+               "%llu KB up, %llu KB down; batches ended full %llu, by a hazard %llu\n",
+               (unsigned long long) g->tris, (unsigned long long) g->gpu_tris, (unsigned long long) g->gpu_batches,
+               (unsigned long long) g->batches, (unsigned long long) g->us_gpu, (unsigned long long) (g->up_bytes >> 10),
+               (unsigned long long) (g->down_bytes >> 10), (unsigned long long) g->cause_full,
+               (unsigned long long) g->cause_hazard);
+    for (int i = 0; i < SIS_GPU_FB_COUNT; i++) {
+        if (g->fb[i])
+            nv_gpu_log("SiS 6326 GPU: to the CPU for %s: %llu\n", sis6326_gpu_fb_name[i], (unsigned long long) g->fb[i]);
+    }
+    if (g->verify)
+        nv_gpu_log("SiS 6326 GPU verify: %llu batches checked, %llu differ (%llu bytes)\n",
+                   (unsigned long long) g->verify_batches, (unsigned long long) g->verify_bad,
+                   (unsigned long long) g->verify_bytes);
+    nv_gpu_vk_close(&g->vk);
+    free(g->vbuf_cpu);
+    free(g->vbuf_old);
+    free(g);
+    dev->gpu = NULL;
+}
+
+#endif
+
+/* Every vertical blank: the frame's triangles reach VRAM */
+static void
+sis6326_gpu_vblank(svga_t *svga)
+{
+    sis6306_t *dev = (sis6306_t *) svga->priv;
+
+    if (dev->gpu && ATOMIC_LOAD(dev->gpu_pending) && !ATOMIC_LOAD(dev->gpu_flush_req)) {
+        ATOMIC_STORE(dev->gpu_flush_req, 1);
+        sis6306_accel_wake(dev);
+    }
 }
 
 static sis6306_accel_work_t *
@@ -6741,6 +7448,10 @@ sis6306_accel_thread(void *priv)
             thread_set_event(dev->accel_not_full_event);
         }
 
+        /* the GPU lane's batch, when someone needs it drawn */
+        if (dev->gpu && ATOMIC_LOAD(dev->gpu_flush_req))
+            sis6326_gpu_flush(dev);
+
         ATOMIC_STORE(dev->accel_busy, 0);
         thread_set_event(dev->accel_idle_event);
     }
@@ -6756,10 +7467,14 @@ sis6306_accel_sync(sis6306_t *dev)
     if (!dev->accel_needs_sync)
         return;
 
+    /* the GPU lane's batch is drawn by the accelerator thread */
+    if (dev->gpu)
+        ATOMIC_STORE(dev->gpu_flush_req, 1);
+
     while (sis6306_accel_pending(dev)) {
         const int accel_pending =
             (ATOMIC_LOAD(dev->accel_write_idx) != ATOMIC_LOAD(dev->accel_read_idx)) ||
-            ATOMIC_LOAD(dev->accel_busy);
+            ATOMIC_LOAD(dev->accel_busy) || (dev->gpu && ATOMIC_LOAD(dev->gpu_pending));
 
         sis6306_accel_wake(dev);
         sis6306_d3_wake(dev);
@@ -6767,7 +7482,7 @@ sis6306_accel_sync(sis6306_t *dev)
         if (accel_pending) {
             thread_reset_event(dev->accel_idle_event);
             if ((ATOMIC_LOAD(dev->accel_write_idx) != ATOMIC_LOAD(dev->accel_read_idx)) ||
-                ATOMIC_LOAD(dev->accel_busy))
+                ATOMIC_LOAD(dev->accel_busy) || (dev->gpu && ATOMIC_LOAD(dev->gpu_pending)))
                 thread_wait_event(dev->accel_idle_event, 1);
         } else {
             for (unsigned lane = 0; lane < dev->d3_render_threads; lane++) {
@@ -6832,6 +7547,11 @@ sis6306_3d_tstatus(sis6306_t *dev)
     }
 
     idle = (depth == 0U) && !sis6306_accel_pending(dev);
+    /* a driver waiting for idle: the GPU lane's batch goes now */
+    if (!idle && dev->gpu && ATOMIC_LOAD(dev->gpu_pending) && !ATOMIC_LOAD(dev->gpu_flush_req)) {
+        ATOMIC_STORE(dev->gpu_flush_req, 1);
+        sis6306_accel_wake(dev);
+    }
 
     return (available << 16) | (idle ? 0x00000003U : 0U);
 }
@@ -7573,6 +8293,19 @@ sis6306_init(const device_t *info)
             dev->tex_shadow_base = dev->vram_size + 4096;
             memset(&vram[dev->tex_shadow_base], 0, SIS6326_TEX_SLOTS * SIS6326_TEX_SLOT_SIZE);
         }
+
+        /* the GPU lane: draws into VRAM and the texture slots */
+        if (device_get_config_int("gpu_raster") ||
+            (getenv("SIS6326_GPU") && (*getenv("SIS6326_GPU") == '1'))) {
+            dev->gpu = sis6326_gpu_init(dev, dev->tex_shadow_base ?
+                                        (size_t) dev->vram_size + 4096 + SIS6326_TEX_SLOTS * SIS6326_TEX_SLOT_SIZE :
+                                        (size_t) dev->vram_size + 4096);
+            if (dev->gpu)
+                dev->svga.vblank_start = sis6326_gpu_vblank;
+            else
+                pclog("SiS 6326: the GPU lane cannot run, 3D stays on the CPU
+");
+        }
     }
 
     dev->svga.conv_16to32 = sis6306_gamma_conv_16to32;
@@ -7670,6 +8403,7 @@ sis6306_close(void *priv)
     for (unsigned lane = 0; lane < dev->d3_render_threads; lane++)
         thread_wait(dev->d3_thread[lane]);
 
+    sis6326_gpu_close(dev);
 
     io_removehandler(0x03a0, 0x0040,
                      sis6306_in, NULL, NULL,
@@ -7773,6 +8507,17 @@ static const device_config_t sis6326_config[] = {
             { .description = "4", .value = 4 },
             { .description = "" }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }

@@ -1,0 +1,1348 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          SiS 6326 3D engine -- GPU lane row shader.
+ *
+ *          The kernel side of the GPU lane in vid_sis6306.c: its CPU
+ *          rasterizer, sis6306_3d_raster_prepared() and its helpers,
+ *          ported operation for operation, so the bytes it writes are
+ *          the CPU's. Floats are `precise` (no contraction; the C file is
+ *          built with -ffp-contract=off), every divide is the correctly
+ *          rounded fdiv_cr, float-to-int conversions go through f2i (the
+ *          x86-64 CVTTSS2SI, out of range included) and f2u (the 64-bit
+ *          one C uses for an unsigned int). The one double in the CPU
+ *          code, the level of detail's 0.5 * log2(rho2), is computed in
+ *          doubles (shaderFloat64) to well under the distance between
+ *          floats, and when the float it rounds to cannot be told for
+ *          sure the batch is marked (status word) and the CPU shades it.
+ *
+ *          Memory is a mirror of VRAM (the frame buffer and the texture
+ *          slots past it); the CPU copies a batch's ranges in and out.
+ *
+ *          A workgroup is one screen row. For each triangle of the batch
+ *          that covers the row, in submission order, its 64 invocations
+ *          take 8-pixel-aligned pieces of the row's span; each steps the
+ *          row's interpolants to its piece with the same additions the
+ *          CPU makes pixel by pixel, then shades its pixels. A barrier
+ *          after each triangle keeps the draw order. Pixels of a row
+ *          depend on nothing but themselves, but for the RGB565 fog fast
+ *          path's LOD, kept per 8-pixel span -- which is why the pieces
+ *          are whole spans.
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-sis6326-gpu-spv.sh
+ *          after changing this file.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 64) in;
+
+#include "vid_ati_rage128_gpu_fdiv.glsl"
+
+/* sis6326_gpu_tri_t in vid_sis6306.c, every field 4 bytes, same order */
+struct tri_t {
+    float vx[3], vy[3], vz[3], vu[3], vv[3], vw[3], va[3], vr[3], vg[3], vb[3], vf[3];
+    uint  primitive, dst_base, zbase, fog;
+    int   shade, pitch, zmode, zpitch;
+    int   ztest_en, zwrite_en, alpha_test_en, alpha_test_mode, alpha_ref, fog_en, blend_en, tex_en, persp_en,
+          tex_transparency_en;
+    uint  tex_key_low, tex_key_high;
+    int   tex_fmt, tex_min, tex_mag_linear, tex_wrap_u, tex_wrap_v, tex_blend, tex_alpha_blend, blend_dst, blend_src;
+    uint  mem_size;
+    int   tex_w, tex_h, tex_max_level;
+    uint  tex_level_base[10];
+    int   tex_level_pitch[10], tex_level_w[10], tex_level_h[10];
+    int   bgr, dst_bytespp, min_x, max_x, min_y, max_y;
+    float area, inv_area;
+    float tu_num_dx, tv_num_dx, tw_den_dx, tu_num_dy, tv_num_dy, tw_den_dy;
+    float tu_aff_dx, tv_aff_dx, tu_aff_dy, tv_aff_dy;
+    float iz_dx, ia_dx, ir_dx, ig_dx, ib_dx, ifog_dx, it0_dx, it1_dx, it2_dx;
+    int   common_fog565_fast, common_texfog565_fast;
+    float common_fog_r, common_fog_g, common_fog_b;
+    float e0_dx, e1_dx, e2_dx;
+    float span_slope[3], span_ymin[3], span_ymax[3];
+    int   span_horizontal[3];
+};
+
+layout(std430, binding = 0) coherent buffer Mem { uint mem[]; };
+layout(std430, binding = 1) readonly buffer Texm { uint texm[]; }; /* unused */
+layout(std430, binding = 2) readonly buffer Tris { tri_t tris[]; };
+
+layout(push_constant) uniform PC {
+    uint ntris;  /* triangles in the batch */
+    int  y0;     /* the first row: workgroup 0 */
+    uint status; /* word index of the status word in the mirror */
+} pc;
+
+uint g_t; /* the triangle being shaded */
+#define T tris[g_t]
+
+/* ---- memory (byte addresses, any alignment, as memcpy on the CPU) ---- */
+uint
+rd8(uint a)
+{
+    return (mem[a >> 2] >> ((a & 3u) * 8u)) & 0xffu;
+}
+
+uint
+rd16(uint a)
+{
+    if ((a & 1u) == 0u)
+        return (mem[a >> 2] >> ((a & 2u) * 8u)) & 0xffffu;
+    return rd8(a) | (rd8(a + 1u) << 8);
+}
+
+uint
+rd32(uint a)
+{
+    if ((a & 3u) == 0u)
+        return mem[a >> 2];
+    return rd16(a) | (rd16(a + 2u) << 16);
+}
+
+void
+wr8(uint a, uint v)
+{
+    uint sh = (a & 3u) * 8u;
+
+    atomicAnd(mem[a >> 2], ~(0xffu << sh));
+    atomicOr(mem[a >> 2], (v & 0xffu) << sh);
+}
+
+void
+wr16(uint a, uint v)
+{
+    if ((a & 1u) == 0u) {
+        uint sh = (a & 2u) * 8u;
+
+        atomicAnd(mem[a >> 2], ~(0xffffu << sh));
+        atomicOr(mem[a >> 2], (v & 0xffffu) << sh);
+    } else {
+        wr8(a, v);
+        wr8(a + 1u, v >> 8);
+    }
+}
+
+void
+wr32(uint a, uint v)
+{
+    if ((a & 3u) == 0u)
+        atomicExchange(mem[a >> 2], v);
+    else {
+        wr16(a, v);
+        wr16(a + 2u, v >> 16);
+    }
+}
+
+/* ---- conversions, as x86-64 makes them ---- */
+/* (int) f: CVTTSS2SI, 80000000h out of range or NaN */
+int
+f2i(float f)
+{
+    return ((f > -2147483648.0) && (f < 2147483648.0)) ? int(f) : int(0x80000000u);
+}
+
+/* (unsigned) f: CVTTSS2SI to 64 bits, its low 32 (0 out of range or NaN) */
+uint
+f2u(float f)
+{
+    uint b = floatBitsToUint(f);
+    int  e = int((b >> 23) & 0xffu) - 150;
+    uint m = (b & 0x7fffffu) | 0x800000u;
+    uint v;
+
+    if (((b >> 23) & 0xffu) == 0u)
+        return 0u; /* zero or subnormal: truncates to 0 */
+    if (((b >> 23) & 0xffu) >= 190u)
+        return 0u; /* |f| >= 2^63, Inf, NaN: 8000000000000000h */
+    if (e >= 0)
+        v = (e >= 32) ? 0u : (m << uint(e));
+    else
+        v = (e <= -24) ? 0u : (m >> uint(-e));
+    return ((b >> 31) != 0u) ? (0u - v) : v;
+}
+
+float
+fbits(uint b)
+{
+    return uintBitsToFloat(b);
+}
+
+#define F_1EM8 fbits(0x322bcc77u) /* 0.00000001f */
+
+/* ---- helpers, as vid_sis6306.c ---- */
+float
+edge(float ax, float ay, float bx, float by, float px, float py)
+{
+    precise float a = px - ax;
+    precise float b = by - ay;
+    precise float c = py - ay;
+    precise float d = bx - ax;
+    precise float r = a * b - c * d;
+
+    return r;
+}
+
+uint
+clamp8(float value)
+{
+    precise float t = value + 0.5;
+    int           v = f2i(t);
+
+    if (v < 0)
+        v = 0;
+    else if (v > 255)
+        v = 255;
+    return uint(v);
+}
+
+uint
+z16(float z)
+{
+    if (!(z == z) || (z <= 0.0))
+        return 0u;
+    if (z >= 1.0)
+        return 0x7fffu;
+    precise float t = z * 32767.0 + 0.5;
+    return uint(f2i(t)) & 0xffffu;
+}
+
+bool
+ztest(int mode, uint znew, uint zdst)
+{
+    switch (mode & 7) {
+        case 0: return false;
+        case 1: return znew < zdst;
+        case 2: return znew == zdst;
+        case 3: return znew <= zdst;
+        case 4: return znew > zdst;
+        case 5: return znew != zdst;
+        case 6: return znew >= zdst;
+        default: return true;
+    }
+}
+
+bool
+texture_key_match(uint lo, uint hi, uint r, uint g, uint b)
+{
+    return (r >= ((lo >> 16) & 0xffu)) && (r <= ((hi >> 16) & 0xffu)) && (g >= ((lo >> 8) & 0xffu))
+        && (g <= ((hi >> 8) & 0xffu)) && (b >= (lo & 0xffu)) && (b <= (hi & 0xffu));
+}
+
+bool
+alpha_test(int mode, uint anew, uint aref)
+{
+    switch (mode & 7) {
+        case 0: return false;
+        case 1: return anew < aref;
+        case 2: return anew == aref;
+        case 3: return anew <= aref;
+        case 4: return anew > aref;
+        case 5: return anew != aref;
+        case 6: return anew >= aref;
+        default: return true;
+    }
+}
+
+int
+floori(float v)
+{
+    int i = f2i(v);
+
+    if (float(i) > v)
+        i--;
+    return i;
+}
+
+int
+wrap_coord(int v, int size)
+{
+    if (size <= 0)
+        return 0;
+    if ((size & (size - 1)) == 0)
+        return int(uint(v) & uint(size - 1));
+    /* C's truncating % (unreachable: sizes are powers of 2) */
+    v = v - (v / size) * size;
+    if (v < 0)
+        v += size;
+    return v;
+}
+
+int
+clamp_coord(int v, int size)
+{
+    if (v < 0)
+        return 0;
+    if (v >= size)
+        return size - 1;
+    return v;
+}
+
+ivec2
+texcoord_pair(int v0, int size, bool wrap)
+{
+    if (wrap && (size > 0) && ((size & (size - 1)) == 0)) {
+        uint mask = uint(size - 1);
+        uint u0   = uint(v0) & mask;
+
+        return ivec2(int(u0), int((u0 + 1u) & mask));
+    } else if (wrap)
+        return ivec2(wrap_coord(v0, size), wrap_coord(v0 + 1, size));
+    return ivec2(clamp_coord(v0, size), clamp_coord(v0 + 1, size));
+}
+
+/* 565 unpack: (uint8_t) (c * 255 / 31) etc. */
+uvec3
+unpack565(uint p, bool bgr)
+{
+    uint hi = ((p >> 11) & 0x1fu) * 255u / 31u;
+    uint g  = ((p >> 5) & 0x3fu) * 255u / 63u;
+    uint lo = (p & 0x1fu) * 255u / 31u;
+
+    return bgr ? uvec3(lo, g, hi) : uvec3(hi, g, lo); /* r, g, b */
+}
+
+/* ---- texture samplers (each returns false where the CPU returns 0) ---- */
+float g_sa, g_sr, g_sg, g_sb;
+
+bool
+sample565(uint mem_size, uint base, uint pitch, int width, int height, float u, float v, bool wrap_u, bool wrap_v,
+          bool linear, bool bgr)
+{
+    if ((width <= 0) || (height <= 0) || (pitch == 0u))
+        return false;
+    if (!linear) {
+        precise float fu = u * float(width);
+        precise float fv = v * float(height);
+        int           x  = floori(fu);
+        int           y  = floori(fv);
+
+        x = wrap_u ? wrap_coord(x, width) : clamp_coord(x, width);
+        y = wrap_v ? wrap_coord(y, height) : clamp_coord(y, height);
+        uint a = base + uint(y) * pitch + (uint(x) << 1);
+        if (a + 1u >= mem_size)
+            return false;
+        uvec3 c = unpack565(rd16(a), bgr);
+        g_sr    = float(c.x);
+        g_sg    = float(c.y);
+        g_sb    = float(c.z);
+        return true;
+    }
+    precise float sx     = u * float(width) - 0.5;
+    precise float sy     = v * float(height) - 0.5;
+    int           raw_x0 = floori(sx);
+    int           raw_y0 = floori(sy);
+    precise float fx     = sx - float(raw_x0);
+    precise float fy     = sy - float(raw_y0);
+    ivec2         xs     = texcoord_pair(raw_x0, width, wrap_u);
+    ivec2         ys     = texcoord_pair(raw_y0, height, wrap_v);
+    uint          row0   = base + uint(ys.x) * pitch;
+    uint          row1   = base + uint(ys.y) * pitch;
+    uint          xo0    = uint(xs.x) << 1;
+    uint          xo1    = uint(xs.y) << 1;
+    uint          xmax   = max(xo0, xo1) + 1u;
+
+    if ((row0 + xmax >= mem_size) || (row1 + xmax >= mem_size))
+        return false;
+    uvec3 c00 = unpack565(rd16(row0 + xo0), bgr);
+    uvec3 c10 = unpack565(rd16(row0 + xo1), bgr);
+    uvec3 c01 = unpack565(rd16(row1 + xo0), bgr);
+    uvec3 c11 = unpack565(rd16(row1 + xo1), bgr);
+
+    precise float r0 = float(c00.x) + (float(c10.x) - float(c00.x)) * fx;
+    precise float g0 = float(c00.y) + (float(c10.y) - float(c00.y)) * fx;
+    precise float b0 = float(c00.z) + (float(c10.z) - float(c00.z)) * fx;
+    precise float r1 = float(c01.x) + (float(c11.x) - float(c01.x)) * fx;
+    precise float g1 = float(c01.y) + (float(c11.y) - float(c01.y)) * fx;
+    precise float b1 = float(c01.z) + (float(c11.z) - float(c01.z)) * fx;
+    precise float rr = r0 + (r1 - r0) * fy;
+    precise float gg = g0 + (g1 - g0) * fy;
+    precise float bb = b0 + (b1 - b0) * fy;
+    g_sr = rr;
+    g_sg = gg;
+    g_sb = bb;
+    return true;
+}
+
+bool
+texel555x(uint mem_size, uint base, uint pitch, int x, int y, bool has_alpha, out uvec4 c)
+{
+    uint a = base + uint(y) * pitch + (uint(x) << 1);
+
+    if (a + 1u >= mem_size)
+        return false;
+    uint p = rd16(a);
+    c.x    = has_alpha ? (((p & 0x8000u) != 0u) ? 255u : 0u) : 255u;
+    c.y    = ((p >> 10) & 0x1fu) * 255u / 31u;
+    c.z    = ((p >> 5) & 0x1fu) * 255u / 31u;
+    c.w    = (p & 0x1fu) * 255u / 31u;
+    return true;
+}
+
+bool
+sample555x(uint mem_size, uint base, uint pitch, int width, int height, float u, float v, bool wrap_u, bool wrap_v,
+           bool linear, bool has_alpha)
+{
+    uvec4 c00, c10, c01, c11;
+
+    if ((width <= 0) || (height <= 0) || (pitch == 0u))
+        return false;
+    if (!linear) {
+        precise float fu = u * float(width);
+        precise float fv = v * float(height);
+        int           x  = floori(fu);
+        int           y  = floori(fv);
+
+        x = wrap_u ? wrap_coord(x, width) : clamp_coord(x, width);
+        y = wrap_v ? wrap_coord(y, height) : clamp_coord(y, height);
+        if (!texel555x(mem_size, base, pitch, x, y, has_alpha, c00))
+            return false;
+        g_sa = float(c00.x);
+        g_sr = float(c00.y);
+        g_sg = float(c00.z);
+        g_sb = float(c00.w);
+        return true;
+    }
+    precise float sx     = u * float(width) - 0.5;
+    precise float sy     = v * float(height) - 0.5;
+    int           raw_x0 = floori(sx);
+    int           raw_y0 = floori(sy);
+    precise float fx     = sx - float(raw_x0);
+    precise float fy     = sy - float(raw_y0);
+    ivec2         xs     = texcoord_pair(raw_x0, width, wrap_u);
+    ivec2         ys     = texcoord_pair(raw_y0, height, wrap_v);
+
+    if (!texel555x(mem_size, base, pitch, xs.x, ys.x, has_alpha, c00)
+        || !texel555x(mem_size, base, pitch, xs.y, ys.x, has_alpha, c10)
+        || !texel555x(mem_size, base, pitch, xs.x, ys.y, has_alpha, c01)
+        || !texel555x(mem_size, base, pitch, xs.y, ys.y, has_alpha, c11))
+        return false;
+
+    precise float a0 = float(c00.x) + (float(c10.x) - float(c00.x)) * fx;
+    precise float r0 = float(c00.y) + (float(c10.y) - float(c00.y)) * fx;
+    precise float g0 = float(c00.z) + (float(c10.z) - float(c00.z)) * fx;
+    precise float b0 = float(c00.w) + (float(c10.w) - float(c00.w)) * fx;
+    precise float a1 = float(c01.x) + (float(c11.x) - float(c01.x)) * fx;
+    precise float r1 = float(c01.y) + (float(c11.y) - float(c01.y)) * fx;
+    precise float g1 = float(c01.z) + (float(c11.z) - float(c01.z)) * fx;
+    precise float b1 = float(c01.w) + (float(c11.w) - float(c01.w)) * fx;
+    precise float aa = a0 + (a1 - a0) * fy;
+    precise float rr = r0 + (r1 - r0) * fy;
+    precise float gg = g0 + (g1 - g0) * fy;
+    precise float bb = b0 + (b1 - b0) * fy;
+    g_sa = aa;
+    g_sr = rr;
+    g_sg = gg;
+    g_sb = bb;
+    return true;
+}
+
+uvec4
+unpack4444(uint p)
+{
+    return uvec4(((p >> 12) & 0xfu) * 17u, ((p >> 8) & 0xfu) * 17u, ((p >> 4) & 0xfu) * 17u, (p & 0xfu) * 17u);
+}
+
+bool
+sample4444(uint mem_size, uint base, uint pitch, int width, int height, float u, float v, bool wrap_u, bool wrap_v,
+           bool linear)
+{
+    if ((width <= 0) || (height <= 0) || (pitch == 0u))
+        return false;
+    if (!linear) {
+        precise float fu = u * float(width);
+        precise float fv = v * float(height);
+        int           x  = floori(fu);
+        int           y  = floori(fv);
+
+        x = wrap_u ? wrap_coord(x, width) : clamp_coord(x, width);
+        y = wrap_v ? wrap_coord(y, height) : clamp_coord(y, height);
+        uint a = base + uint(y) * pitch + (uint(x) << 1);
+        if (a + 1u >= mem_size)
+            return false;
+        uvec4 c = unpack4444(rd16(a));
+        g_sa    = float(c.x);
+        g_sr    = float(c.y);
+        g_sg    = float(c.z);
+        g_sb    = float(c.w);
+        return true;
+    }
+    precise float sx     = u * float(width) - 0.5;
+    precise float sy     = v * float(height) - 0.5;
+    int           raw_x0 = floori(sx);
+    int           raw_y0 = floori(sy);
+    precise float fx     = sx - float(raw_x0);
+    precise float fy     = sy - float(raw_y0);
+    ivec2         xs     = texcoord_pair(raw_x0, width, wrap_u);
+    ivec2         ys     = texcoord_pair(raw_y0, height, wrap_v);
+    uint          row0   = base + uint(ys.x) * pitch;
+    uint          row1   = base + uint(ys.y) * pitch;
+    uint          xo0    = uint(xs.x) << 1;
+    uint          xo1    = uint(xs.y) << 1;
+    uint          xmax   = max(xo0, xo1) + 1u;
+
+    if ((row0 + xmax >= mem_size) || (row1 + xmax >= mem_size))
+        return false;
+    uvec4 c00 = unpack4444(rd16(row0 + xo0));
+    uvec4 c10 = unpack4444(rd16(row0 + xo1));
+    uvec4 c01 = unpack4444(rd16(row1 + xo0));
+    uvec4 c11 = unpack4444(rd16(row1 + xo1));
+
+    precise float a0 = float(c00.x) + (float(c10.x) - float(c00.x)) * fx;
+    precise float r0 = float(c00.y) + (float(c10.y) - float(c00.y)) * fx;
+    precise float g0 = float(c00.z) + (float(c10.z) - float(c00.z)) * fx;
+    precise float b0 = float(c00.w) + (float(c10.w) - float(c00.w)) * fx;
+    precise float a1 = float(c01.x) + (float(c11.x) - float(c01.x)) * fx;
+    precise float r1 = float(c01.y) + (float(c11.y) - float(c01.y)) * fx;
+    precise float g1 = float(c01.z) + (float(c11.z) - float(c01.z)) * fx;
+    precise float b1 = float(c01.w) + (float(c11.w) - float(c01.w)) * fx;
+    precise float aa = a0 + (a1 - a0) * fy;
+    precise float rr = r0 + (r1 - r0) * fy;
+    precise float gg = g0 + (g1 - g0) * fy;
+    precise float bb = b0 + (b1 - b0) * fy;
+    g_sa = aa;
+    g_sr = rr;
+    g_sg = gg;
+    g_sb = bb;
+    return true;
+}
+
+/* one lane of sis6306_3d_bilerp_argb8888: bytes at <sh> of the four texels */
+float
+bilerp8888(uint p00, uint p10, uint p01, uint p11, uint sh, uint wx, uint wy, uint ix, uint iy)
+{
+    uint c00 = (p00 >> sh) & 0xffu, c10 = (p10 >> sh) & 0xffu;
+    uint c01 = (p01 >> sh) & 0xffu, c11 = (p11 >> sh) & 0xffu;
+    uint l0  = c00 * ix + c10 * wx;
+    uint l1  = c01 * ix + c11 * wx;
+    uint lv  = l0 * iy + l1 * wy;
+
+    precise float r = float(lv) * fbits(0x33800000u); /* 1 / 2^24 */
+    return r;
+}
+
+bool
+sample8888(uint mem_size, uint base, uint pitch, int width, int height, float u, float v, bool wrap_u, bool wrap_v,
+           bool linear)
+{
+    if ((width <= 0) || (height <= 0) || (pitch == 0u))
+        return false;
+    if (!linear) {
+        precise float fu = u * float(width);
+        precise float fv = v * float(height);
+        int           x  = floori(fu);
+        int           y  = floori(fv);
+
+        x = wrap_u ? wrap_coord(x, width) : clamp_coord(x, width);
+        y = wrap_v ? wrap_coord(y, height) : clamp_coord(y, height);
+        uint a = base + uint(y) * pitch + (uint(x) << 2);
+        if (a + 3u >= mem_size)
+            return false;
+        g_sb = float(rd8(a));
+        g_sg = float(rd8(a + 1u));
+        g_sr = float(rd8(a + 2u));
+        g_sa = float(rd8(a + 3u));
+        return true;
+    }
+    precise float sx     = u * float(width) - 0.5;
+    precise float sy     = v * float(height) - 0.5;
+    int           raw_x0 = floori(sx);
+    int           raw_y0 = floori(sy);
+    precise float fx     = sx - float(raw_x0);
+    precise float fy     = sy - float(raw_y0);
+    ivec2         xs     = texcoord_pair(raw_x0, width, wrap_u);
+    ivec2         ys     = texcoord_pair(raw_y0, height, wrap_v);
+    uint          row0   = base + uint(ys.x) * pitch;
+    uint          row1   = base + uint(ys.y) * pitch;
+    uint          xo0    = uint(xs.x) << 2;
+    uint          xo1    = uint(xs.y) << 2;
+    uint          xmax   = max(xo0, xo1) + 3u;
+
+    if ((row0 + xmax >= mem_size) || (row1 + xmax >= mem_size))
+        return false;
+    uint p00 = rd32(row0 + xo0);
+    uint p10 = rd32(row0 + xo1);
+    uint p01 = rd32(row1 + xo0);
+    uint p11 = rd32(row1 + xo1);
+
+    precise float tx = fx * 4096.0 + 0.5;
+    precise float ty = fy * 4096.0 + 0.5;
+    uint          wx = f2u(tx);
+    uint          wy = f2u(ty);
+
+    if (wx > 4096u)
+        wx = 4096u;
+    if (wy > 4096u)
+        wy = 4096u;
+    uint ix = 4096u - wx;
+    uint iy = 4096u - wy;
+
+    g_sb = bilerp8888(p00, p10, p01, p11, 0u, wx, wy, ix, iy);
+    g_sr = bilerp8888(p00, p10, p01, p11, 16u, wx, wy, ix, iy);
+    g_sg = bilerp8888(p00, p10, p01, p11, 8u, wx, wy, ix, iy);
+    g_sa = bilerp8888(p00, p10, p01, p11, 24u, wx, wy, ix, iy);
+    return true;
+}
+
+/* ---- level of detail ---- */
+/* ln(m) for m in [0.7, 1.42], in doubles: 2 atanh((m - 1) / (m + 1)) */
+double
+ln_reduced(double m)
+{
+    precise double d  = m + 1.0LF;
+    precise double r  = double(1.0 / float(d));
+    precise double t;
+
+    t = 2.0LF - d * r;
+    r = r * t;
+    t = 2.0LF - d * r;
+    r = r * t;
+    t = 2.0LF - d * r;
+    r = r * t;
+
+    precise double s  = (m - 1.0LF) * r;
+    precise double s2 = s * s;
+    precise double p  = 1.0LF / 23.0LF;
+
+    p = 1.0LF / 21.0LF + s2 * p;
+    p = 1.0LF / 19.0LF + s2 * p;
+    p = 1.0LF / 17.0LF + s2 * p;
+    p = 1.0LF / 15.0LF + s2 * p;
+    p = 1.0LF / 13.0LF + s2 * p;
+    p = 1.0LF / 11.0LF + s2 * p;
+    p = 1.0LF / 9.0LF + s2 * p;
+    p = 1.0LF / 7.0LF + s2 * p;
+    p = 1.0LF / 5.0LF + s2 * p;
+    p = 1.0LF / 3.0LF + s2 * p;
+    p = 1.0LF + s2 * p;
+    precise double ln = 2.0LF * s * p;
+    return ln;
+}
+
+/* (float) (0.5 * log2(x)) for x > 1, as the CPU's libm rounds it; a value
+   too close to halfway between two floats to be sure marks the batch for
+   the CPU */
+float
+half_log2(double x)
+{
+    int            e;
+    precise double m = frexp(x, e); /* [0.5, 1) */
+
+    if (m < 0.70710678118654752LF) {
+        m = m * 2.0LF;
+        e = e - 1;
+    }
+    precise double l2  = double(e) + ln_reduced(m) * 1.4426950408889634074LF;
+    precise double lam = 0.5LF * l2;
+    float          f   = float(lam);
+    uint           fb  = floatBitsToUint(f);
+    float          fu  = uintBitsToFloat(fb + 1u);
+    float          fd  = uintBitsToFloat(fb - 1u);
+    precise double mu  = (double(f) + double(fu)) * 0.5LF;
+    precise double md  = (double(f) + double(fd)) * 0.5LF;
+    const double   eps = 1.0e-13LF;
+
+    if ((abs(lam - mu) < eps) || (abs(lam - md) < eps))
+        atomicOr(mem[pc.status], 1u);
+    if (lam > mu)
+        return fu;
+    if (lam < md)
+        return fd;
+    return f;
+}
+
+/* the generic path's and the fast path's lambda (0 when not minified) */
+float
+lambda_of(float dudx, float dvdx, float dudy, float dvdy)
+{
+    precise double dxu  = double(dudx) * double(T.tex_w);
+    precise double dxv  = double(dvdx) * double(T.tex_h);
+    precise double dyu  = double(dudy) * double(T.tex_w);
+    precise double dyv  = double(dvdy) * double(T.tex_h);
+    precise double rx2  = dxu * dxu + dxv * dxv;
+    precise double ry2  = dyu * dyu + dyv * dyv;
+    double         rho2 = (rx2 > ry2) ? rx2 : ry2;
+    float          lambda = 0.0;
+
+    if (rho2 > 1.0LF) {
+        lambda = half_log2(rho2);
+        if (lambda < 0.0)
+            lambda = 0.0;
+        if (lambda > float(T.tex_max_level))
+            lambda = float(T.tex_max_level);
+    }
+    return lambda;
+}
+
+/* ---- destination ---- */
+void
+read_dst(uint addr, out float r, out float g, out float b)
+{
+    if (T.dst_bytespp == 2) {
+        uvec3 c = unpack565(rd16(addr), T.bgr != 0);
+        r       = float(c.x);
+        g       = float(c.y);
+        b       = float(c.z);
+    } else if (T.bgr == 0) {
+        b = float(rd8(addr));
+        g = float(rd8(addr + 1u));
+        r = float(rd8(addr + 2u));
+    } else {
+        r = float(rd8(addr));
+        g = float(rd8(addr + 1u));
+        b = float(rd8(addr + 2u));
+    }
+}
+
+uint
+pack565(uint r8, uint g8, uint b8, bool bgr)
+{
+    return bgr ? (((b8 >> 3) << 11) | ((g8 >> 2) << 5) | (r8 >> 3)) : (((r8 >> 3) << 11) | ((g8 >> 2) << 5) | (b8 >> 3));
+}
+
+void
+write_dst(uint addr, uint r, uint g, uint b)
+{
+    if (T.dst_bytespp == 2)
+        wr16(addr, pack565(r, g, b, T.bgr != 0));
+    else if (T.bgr == 0)
+        wr32(addr, b | (g << 8) | (r << 16));
+    else
+        wr32(addr, r | (g << 8) | (b << 16));
+}
+
+void
+write565(uint addr, float r, float g, float b, bool bgr)
+{
+    wr16(addr, pack565(clamp8(r), clamp8(g), clamp8(b), bgr));
+}
+
+/* fog towards the fog colour: ((c * f) + (fc * (255 - f))) / 255 */
+float
+fog1(float c, float ff, float invf, float fc)
+{
+    precise float n = c * ff + fc * invf;
+    return fdiv_cr(n, 255.0);
+}
+
+float
+mul255(float a, float b)
+{
+    precise float n = a * b;
+    return fdiv_cr(n, 255.0);
+}
+
+/* ---- the row ---- */
+
+void
+main()
+{
+    const int  y   = pc.y0 + int(gl_WorkGroupID.x);
+    const uint lid = gl_LocalInvocationID.x;
+
+    for (g_t = 0u; g_t < pc.ntris; g_t++) {
+        if ((y < T.min_y) || (y > T.max_y))
+            continue;
+
+        precise float py = float(y) + 0.5;
+        int row_min_x = T.min_x;
+        int row_max_x = T.max_x;
+        bool row_span_authoritative = false;
+
+        /* the row's span from the edges (use_row_span) */
+        {
+            precise float span_lo = 0.0, span_hi = 0.0;
+            uint          span_hits = 0u;
+
+            for (int se = 0; se < 3; se++) {
+                const int ea = (se == 0) ? 1 : ((se == 1) ? 2 : 0);
+                const int eb = (se == 0) ? 2 : ((se == 1) ? 0 : 1);
+                float     ax = T.vx[ea], ay = T.vy[ea], bx = T.vx[eb];
+
+                if (T.span_horizontal[se] != 0) {
+                    if (py == ay) {
+                        float x0 = ax, x1 = bx;
+
+                        if (span_hits == 0u) {
+                            span_lo = x0;
+                            span_hi = x0;
+                        } else {
+                            if (x0 < span_lo) span_lo = x0;
+                            if (x0 > span_hi) span_hi = x0;
+                        }
+                        span_hits++;
+                        if (x1 < span_lo) span_lo = x1;
+                        if (x1 > span_hi) span_hi = x1;
+                        span_hits++;
+                    }
+                } else if ((py >= T.span_ymin[se]) && (py <= T.span_ymax[se])) {
+                    precise float dyy  = py - ay;
+                    precise float prod = dyy * T.span_slope[se];
+                    precise float xhit = ax + prod;
+
+                    if (span_hits == 0u) {
+                        span_lo = xhit;
+                        span_hi = xhit;
+                    } else {
+                        if (xhit < span_lo) span_lo = xhit;
+                        if (xhit > span_hi) span_hi = xhit;
+                    }
+                    span_hits++;
+                }
+            }
+            if (span_hits >= 2u) {
+                precise float lo_t = 0.5 - span_lo;
+                precise float hi_t = span_hi - 0.5;
+                int           candidate_min = -floori(lo_t);
+                int           candidate_max = floori(hi_t);
+
+                if (candidate_min > row_min_x) row_min_x = candidate_min;
+                if (candidate_max < row_max_x) row_max_x = candidate_max;
+                if (row_max_x < row_min_x)
+                    continue;
+                row_span_authoritative = true;
+            }
+        }
+
+        /* the interpolants at row_min_x, as every invocation computes them */
+        precise float px0 = float(row_min_x) + 0.5;
+        precise float e0  = edge(T.vx[1], T.vy[1], T.vx[2], T.vy[2], px0, py);
+        precise float e1  = edge(T.vx[2], T.vy[2], T.vx[0], T.vy[0], px0, py);
+        precise float e2  = edge(T.vx[0], T.vy[0], T.vx[1], T.vy[1], px0, py);
+        precise float w0  = e0 * T.inv_area;
+        precise float w1  = e1 * T.inv_area;
+        precise float w2  = e2 * T.inv_area;
+        precise float iz = 0.0, ia = 0.0, ir = 0.0, ig = 0.0, ib = 0.0, ifog = 0.0;
+        precise float it0 = 0.0, it1 = 0.0, it2 = 0.0;
+
+        if (T.ztest_en != 0)
+            iz = w0 * T.vz[0] + w1 * T.vz[1] + w2 * T.vz[2];
+        if (T.shade == 4) {
+            ia = w0 * T.va[0] + w1 * T.va[1] + w2 * T.va[2];
+            ir = w0 * T.vr[0] + w1 * T.vr[1] + w2 * T.vr[2];
+            ig = w0 * T.vg[0] + w1 * T.vg[1] + w2 * T.vg[2];
+            ib = w0 * T.vb[0] + w1 * T.vb[1] + w2 * T.vb[2];
+        }
+        if (T.fog_en != 0)
+            ifog = w0 * T.vf[0] + w1 * T.vf[1] + w2 * T.vf[2];
+        if (T.tex_en != 0) {
+            if (T.persp_en != 0) {
+                it0 = w0 * T.vw[0] + w1 * T.vw[1] + w2 * T.vw[2];
+                it1 = w0 * T.vu[0] * T.vw[0] + w1 * T.vu[1] * T.vw[1] + w2 * T.vu[2] * T.vw[2];
+                it2 = w0 * T.vv[0] * T.vw[0] + w1 * T.vv[1] * T.vw[1] + w2 * T.vv[2] * T.vw[2];
+            } else {
+                it0 = w0 * T.vu[0] + w1 * T.vu[1] + w2 * T.vu[2];
+                it1 = w0 * T.vv[0] + w1 * T.vv[1] + w2 * T.vv[2];
+            }
+        }
+
+        const int  path  = (T.common_fog565_fast != 0) ? 1 : ((T.common_texfog565_fast != 0) ? 2 : 0);
+        const int  n     = row_max_x - row_min_x + 1;
+        const int  chunk = ((((n + 63) / 64) + 7) / 8) * 8;
+        const int  xs    = row_min_x + int(lid) * chunk;
+        const int  xe    = min(row_max_x, xs + chunk - 1);
+        const uint bpp   = uint(T.dst_bytespp);
+
+        if (xs <= row_max_x) {
+            /* step to this piece, as the CPU's loop does pixel by pixel */
+            for (int x = row_min_x; x < xs; x++) {
+                if (!row_span_authoritative) {
+                    e0 += T.e0_dx;
+                    e1 += T.e1_dx;
+                    e2 += T.e2_dx;
+                }
+                iz += T.iz_dx;
+                ir += T.ir_dx;
+                ig += T.ig_dx;
+                ib += T.ib_dx;
+                ifog += T.ifog_dx;
+                if (path != 1) {
+                    it0 += T.it0_dx;
+                    it1 += T.it1_dx;
+                    it2 += T.it2_dx;
+                }
+                if (path == 0)
+                    ia += T.ia_dx;
+            }
+
+            uint dst_step = T.dst_base + uint(y) * uint(T.pitch) + uint(xs) * bpp;
+            uint z_step   = (T.ztest_en != 0) ? (T.zbase + uint(y) * uint(T.zpitch) + (uint(xs) << 1)) : 0u;
+
+            /* the RGB565 texture-fog fast path's LOD, per 8-pixel span */
+            int   lod_span_start_x = xs, lod_span_end_x = xs - 1;
+            bool  lod_span_valid   = false;
+            uint  lod_level0 = 0u, lod_level1 = 0u;
+            float lod_level_frac = 0.0;
+
+            for (int x = xs; x <= xe; x++) {
+                const uint dst64 = dst_step;
+                const uint z64   = z_step;
+                const float cz   = iz, ca = ia, cr = ir, cg = ig, cb = ib, cfog = ifog;
+                const float c0   = it0, c1 = it1, c2 = it2;
+                bool  outside    = false;
+
+                /* the CPU's for-loop increments, after the body */
+                dst_step += (path == 0) ? bpp : 2u;
+                z_step += 2u;
+                iz += T.iz_dx;
+                ir += T.ir_dx;
+                ig += T.ig_dx;
+                ib += T.ib_dx;
+                ifog += T.ifog_dx;
+                if (path != 1) {
+                    it0 += T.it0_dx;
+                    it1 += T.it1_dx;
+                    it2 += T.it2_dx;
+                }
+                if (path == 0)
+                    ia += T.ia_dx;
+
+                if ((path == 2) && (((x - row_min_x) & 7) == 0)) {
+                    lod_span_start_x = x;
+                    lod_span_end_x   = min(x + 7, row_max_x);
+                    lod_span_valid   = false;
+                }
+
+                if (!row_span_authoritative) {
+                    if (T.area > 0.0)
+                        outside = (e0 < 0.0) || (e1 < 0.0) || (e2 < 0.0);
+                    else
+                        outside = (e0 > 0.0) || (e1 > 0.0) || (e2 > 0.0);
+                    e0 += T.e0_dx;
+                    e1 += T.e1_dx;
+                    e2 += T.e2_dx;
+                    if (outside)
+                        continue;
+                }
+
+                if (path == 1) {
+                    /* common_fog565_fast */
+                    uint znew = z16(cz);
+                    if (znew > rd16(z64))
+                        continue;
+                    float ff = cfog;
+                    if (ff < 0.0)
+                        ff = 0.0;
+                    else if (ff > 255.0)
+                        ff = 255.0;
+                    precise float invf = 255.0 - ff;
+                    float r = fog1(cr, ff, invf, T.common_fog_r);
+                    float g = fog1(cg, ff, invf, T.common_fog_g);
+                    float b = fog1(cb, ff, invf, T.common_fog_b);
+                    write565(dst64, r, g, b, T.bgr != 0);
+                    wr16(z64, znew);
+                    continue;
+                }
+
+                if (path == 2) {
+                    /* common_texfog565_fast */
+                    uint znew = z16(cz);
+                    if (znew > rd16(z64))
+                        continue;
+                    float rw = c0, un = c1, vn = c2;
+                    if ((rw > -F_1EM8) && (rw < F_1EM8))
+                        continue;
+                    float         inv_rw = fdiv_cr(1.0, rw);
+                    precise float tu     = un * inv_rw;
+                    precise float tv     = vn * inv_rw;
+
+                    if (!lod_span_valid) {
+                        const int     mid_off = (lod_span_end_x - lod_span_start_x) / 2;
+                        precise float k       = float(lod_span_start_x + mid_off - x);
+                        precise float mrw     = c0 + T.it0_dx * k;
+                        precise float mun     = c1 + T.it1_dx * k;
+                        precise float mvn     = c2 + T.it2_dx * k;
+                        float         lambda  = 0.0;
+
+                        if ((mrw > -F_1EM8) && (mrw < F_1EM8)) {
+                            mrw = rw;
+                            mun = un;
+                            mvn = vn;
+                        }
+                        if (T.tex_max_level > 0) {
+                            float         inv_mrw  = fdiv_cr(1.0, mrw);
+                            precise float inv_mrw2 = inv_mrw * inv_mrw;
+                            precise float mdudx    = ((T.tu_num_dx * mrw) - (mun * T.tw_den_dx)) * inv_mrw2;
+                            precise float mdvdx    = ((T.tv_num_dx * mrw) - (mvn * T.tw_den_dx)) * inv_mrw2;
+                            precise float mdudy    = ((T.tu_num_dy * mrw) - (mun * T.tw_den_dy)) * inv_mrw2;
+                            precise float mdvdy    = ((T.tv_num_dy * mrw) - (mvn * T.tw_den_dy)) * inv_mrw2;
+
+                            lambda = lambda_of(mdudx, mdvdx, mdudy, mdvdy);
+                        }
+                        lod_level0     = 0u;
+                        lod_level1     = 0u;
+                        lod_level_frac = 0.0;
+                        if (lambda > 0.0) {
+                            int lo = f2i(lambda);
+                            if (lo < 0) lo = 0;
+                            if (lo > T.tex_max_level) lo = T.tex_max_level;
+                            lod_level0     = uint(lo);
+                            lod_level1     = (lod_level0 < uint(T.tex_max_level)) ? lod_level0 + 1u : lod_level0;
+                            precise float fr = lambda - float(lod_level0);
+                            lod_level_frac = fr;
+                            if (lod_level_frac < 0.0) lod_level_frac = 0.0;
+                            if (lod_level_frac > 1.0) lod_level_frac = 1.0;
+                        }
+                        lod_span_valid = true;
+                    }
+
+                    const uint  level0 = lod_level0, level1 = lod_level1;
+                    const float level_frac = lod_level_frac;
+
+                    if ((level0 > uint(T.tex_max_level)) || (T.tex_level_pitch[level0] == 0)
+                        || (T.tex_level_base[level0] >= T.mem_size))
+                        continue;
+                    if (!sample565(T.mem_size, T.tex_level_base[level0], uint(T.tex_level_pitch[level0]),
+                                   T.tex_level_w[level0], T.tex_level_h[level0], tu, tv, true, true, true, false))
+                        continue;
+                    precise float r0s = g_sr, g0s = g_sg, b0s = g_sb;
+                    if ((level1 != level0) && (level_frac > 0.0)) {
+                        if ((T.tex_level_pitch[level1] == 0) || (T.tex_level_base[level1] >= T.mem_size))
+                            continue;
+                        if (!sample565(T.mem_size, T.tex_level_base[level1], uint(T.tex_level_pitch[level1]),
+                                       T.tex_level_w[level1], T.tex_level_h[level1], tu, tv, true, true, true, false))
+                            continue;
+                        r0s += (g_sr - r0s) * level_frac;
+                        g0s += (g_sg - g0s) * level_frac;
+                        b0s += (g_sb - b0s) * level_frac;
+                    }
+                    float r = mul255(cr, r0s);
+                    float g = mul255(cg, g0s);
+                    float b = mul255(cb, b0s);
+                    float ff = cfog;
+                    if (ff < 0.0)
+                        ff = 0.0;
+                    else if (ff > 255.0)
+                        ff = 255.0;
+                    precise float invf = 255.0 - ff;
+                    r = fog1(r, ff, invf, T.common_fog_r);
+                    g = fog1(g, ff, invf, T.common_fog_g);
+                    b = fog1(b, ff, invf, T.common_fog_b);
+                    write565(dst64, r, g, b, false);
+                    wr16(z64, znew);
+                    continue;
+                }
+
+                /* the generic path */
+                uint  znew = 0u;
+                uint  zaddr = 0u;
+                float a, r, g, b;
+
+                if (T.ztest_en != 0) {
+                    zaddr = z64;
+                    znew  = z16(cz);
+                    if (!ztest(T.zmode, znew, rd16(zaddr)))
+                        continue;
+                }
+
+                if (T.shade == 4) {
+                    a = ca;
+                    r = cr;
+                    g = cg;
+                    b = cb;
+                } else {
+                    /* 1..3 with a vertex 0..2: the CPU drew nothing else */
+                    uint src = (T.shade == 1) ? ((T.primitive >> 16) & 3u)
+                                              : ((T.shade == 2) ? ((T.primitive >> 14) & 3u) : ((T.primitive >> 12) & 3u));
+                    a = T.va[src];
+                    r = T.vr[src];
+                    g = T.vg[src];
+                    b = T.vb[src];
+                }
+
+                if (T.tex_en != 0) {
+                    precise float tu, tv;
+                    float         ta = 255.0, tr = 0.0, tg = 0.0, tb = 0.0;
+                    precise float dudx, dvdx, dudy, dvdy;
+                    float         lambda = 0.0;
+                    uint          level0 = 0u, level1 = 0u;
+                    float         level_frac = 0.0;
+                    bool          linear0 = false, linear1 = false;
+                    bool          sampled = false;
+
+                    if (T.persp_en != 0) {
+                        float rw = c0, un = c1, vn = c2;
+                        if ((rw > -F_1EM8) && (rw < F_1EM8))
+                            continue;
+                        float         inv_rw  = fdiv_cr(1.0, rw);
+                        precise float inv_rw2;
+                        tu      = un * inv_rw;
+                        tv      = vn * inv_rw;
+                        inv_rw2 = inv_rw * inv_rw;
+                        dudx    = ((T.tu_num_dx * rw) - (un * T.tw_den_dx)) * inv_rw2;
+                        dvdx    = ((T.tv_num_dx * rw) - (vn * T.tw_den_dx)) * inv_rw2;
+                        dudy    = ((T.tu_num_dy * rw) - (un * T.tw_den_dy)) * inv_rw2;
+                        dvdy    = ((T.tv_num_dy * rw) - (vn * T.tw_den_dy)) * inv_rw2;
+                    } else {
+                        tu   = c0;
+                        tv   = c1;
+                        dudx = T.tu_aff_dx;
+                        dvdx = T.tv_aff_dx;
+                        dudy = T.tu_aff_dy;
+                        dvdy = T.tv_aff_dy;
+                    }
+
+                    if ((T.tex_max_level > 0) && (T.tex_min >= 2) && (T.tex_min <= 5))
+                        lambda = lambda_of(dudx, dvdx, dudy, dvdy);
+
+                    if (lambda <= 0.0) {
+                        level0 = level1 = 0u;
+                        linear0 = linear1 = (T.tex_mag_linear != 0);
+                    } else if ((T.tex_min == 2) || (T.tex_min == 4)) {
+                        precise float lh = lambda + 0.5;
+                        int nearest = f2i(lh);
+                        if (nearest < 0) nearest = 0;
+                        if (nearest > T.tex_max_level) nearest = T.tex_max_level;
+                        level0 = level1 = uint(nearest);
+                        linear0 = linear1 = (T.tex_min == 4);
+                    } else if ((T.tex_min == 3) || (T.tex_min == 5)) {
+                        int lo = f2i(lambda);
+                        if (lo < 0) lo = 0;
+                        if (lo > T.tex_max_level) lo = T.tex_max_level;
+                        level0 = uint(lo);
+                        level1 = (level0 < uint(T.tex_max_level)) ? level0 + 1u : level0;
+                        precise float fr = lambda - float(level0);
+                        level_frac = fr;
+                        if (level_frac < 0.0) level_frac = 0.0;
+                        if (level_frac > 1.0) level_frac = 1.0;
+                        linear0 = linear1 = (T.tex_min == 5);
+                    } else {
+                        level0 = level1 = 0u;
+                        linear0 = linear1 = (T.tex_min == 1);
+                    }
+
+                    if ((level0 > uint(T.tex_max_level)) || (T.tex_level_pitch[level0] == 0)
+                        || (T.tex_level_base[level0] >= T.mem_size))
+                        continue;
+
+                    const bool wu = T.tex_wrap_u != 0, wv = T.tex_wrap_v != 0;
+                    const bool second = (level1 != level0) && (level_frac > 0.0);
+                    const bool l1ok   = (T.tex_level_pitch[level1] != 0) && (T.tex_level_base[level1] < T.mem_size);
+
+                    if ((T.tex_fmt == 0x50) || (T.tex_fmt == 0x52)) {
+                        const bool has_alpha = T.tex_fmt == 0x52;
+                        sampled = sample555x(T.mem_size, T.tex_level_base[level0], uint(T.tex_level_pitch[level0]),
+                                             T.tex_level_w[level0], T.tex_level_h[level0], tu, tv, wu, wv, linear0,
+                                             has_alpha);
+                        precise float a0s = g_sa, r0s = g_sr, g0s = g_sg, b0s = g_sb;
+                        if (sampled && second) {
+                            if (!l1ok
+                                || !sample555x(T.mem_size, T.tex_level_base[level1], uint(T.tex_level_pitch[level1]),
+                                               T.tex_level_w[level1], T.tex_level_h[level1], tu, tv, wu, wv, linear1,
+                                               has_alpha))
+                                sampled = false;
+                            else {
+                                if (has_alpha)
+                                    a0s += (g_sa - a0s) * level_frac;
+                                r0s += (g_sr - r0s) * level_frac;
+                                g0s += (g_sg - g0s) * level_frac;
+                                b0s += (g_sb - b0s) * level_frac;
+                            }
+                        }
+                        if (has_alpha)
+                            ta = a0s;
+                        tr = r0s;
+                        tg = g0s;
+                        tb = b0s;
+                    } else if (T.tex_fmt == 0x51) {
+                        sampled = sample565(T.mem_size, T.tex_level_base[level0], uint(T.tex_level_pitch[level0]),
+                                            T.tex_level_w[level0], T.tex_level_h[level0], tu, tv, wu, wv, linear0,
+                                            false);
+                        precise float r0s = g_sr, g0s = g_sg, b0s = g_sb;
+                        if (sampled && second) {
+                            if (!l1ok
+                                || !sample565(T.mem_size, T.tex_level_base[level1], uint(T.tex_level_pitch[level1]),
+                                              T.tex_level_w[level1], T.tex_level_h[level1], tu, tv, wu, wv, linear1,
+                                              false))
+                                sampled = false;
+                            else {
+                                r0s += (g_sr - r0s) * level_frac;
+                                g0s += (g_sg - g0s) * level_frac;
+                                b0s += (g_sb - b0s) * level_frac;
+                            }
+                        }
+                        tr = r0s;
+                        tg = g0s;
+                        tb = b0s;
+                    } else {
+                        const bool f4444 = T.tex_fmt == 0x53;
+                        if (f4444)
+                            sampled = sample4444(T.mem_size, T.tex_level_base[level0], uint(T.tex_level_pitch[level0]),
+                                                 T.tex_level_w[level0], T.tex_level_h[level0], tu, tv, wu, wv,
+                                                 linear0);
+                        else
+                            sampled = sample8888(T.mem_size, T.tex_level_base[level0], uint(T.tex_level_pitch[level0]),
+                                                 T.tex_level_w[level0], T.tex_level_h[level0], tu, tv, wu, wv,
+                                                 linear0);
+                        precise float a0s = g_sa, r0s = g_sr, g0s = g_sg, b0s = g_sb;
+                        if (sampled && second) {
+                            bool ok = l1ok;
+                            if (ok) {
+                                if (f4444)
+                                    ok = sample4444(T.mem_size, T.tex_level_base[level1],
+                                                    uint(T.tex_level_pitch[level1]), T.tex_level_w[level1],
+                                                    T.tex_level_h[level1], tu, tv, wu, wv, linear1);
+                                else
+                                    ok = sample8888(T.mem_size, T.tex_level_base[level1],
+                                                    uint(T.tex_level_pitch[level1]), T.tex_level_w[level1],
+                                                    T.tex_level_h[level1], tu, tv, wu, wv, linear1);
+                            }
+                            if (!ok)
+                                sampled = false;
+                            else {
+                                a0s += (g_sa - a0s) * level_frac;
+                                r0s += (g_sr - r0s) * level_frac;
+                                g0s += (g_sg - g0s) * level_frac;
+                                b0s += (g_sb - b0s) * level_frac;
+                            }
+                        }
+                        ta = a0s;
+                        tr = r0s;
+                        tg = g0s;
+                        tb = b0s;
+                    }
+                    if (!sampled)
+                        continue;
+
+                    if ((T.tex_transparency_en != 0)
+                        && texture_key_match(T.tex_key_low, T.tex_key_high, clamp8(tr), clamp8(tg), clamp8(tb)))
+                        continue;
+
+                    if (T.tex_fmt == 0x50) {
+                        if (T.tex_blend == 0) {
+                            r = tr;
+                            g = tg;
+                            b = tb;
+                        } else if (T.tex_blend == 2) {
+                            r = mul255(r, tr);
+                            g = mul255(g, tg);
+                            b = mul255(b, tb);
+                        }
+                    } else if (T.tex_fmt == 0x51) {
+                        if (T.tex_blend == 0) {
+                            r = tr;
+                            g = tg;
+                            b = tb;
+                        } else {
+                            r = mul255(r, tr);
+                            g = mul255(g, tg);
+                            b = mul255(b, tb);
+                        }
+                    } else if ((T.tex_fmt == 0x52) || (T.tex_fmt == 0x53)) {
+                        if (T.tex_blend == 0) {
+                            r = tr;
+                            g = tg;
+                            b = tb;
+                        } else {
+                            r = mul255(r, tr);
+                            g = mul255(g, tg);
+                            b = mul255(b, tb);
+                        }
+                        if (T.tex_alpha_blend == 0)
+                            a = ta;
+                        else if (T.tex_alpha_blend == 2)
+                            a = mul255(a, ta);
+                        else if ((T.tex_fmt == 0x53) && (T.tex_blend == 0))
+                            a = mul255(a, ta); /* 4444 replace: anything but 0 multiplies */
+                    } else {
+                        if (T.tex_blend == 0) {
+                            r = tr;
+                            g = tg;
+                            b = tb;
+                            if (T.tex_alpha_blend == 0)
+                                a = ta;
+                            else if (T.tex_alpha_blend == 2)
+                                a = mul255(a, ta);
+                        } else {
+                            r = mul255(r, tr);
+                            g = mul255(g, tg);
+                            b = mul255(b, tb);
+                            if (T.tex_alpha_blend == 0)
+                                a = ta;
+                        }
+                    }
+                }
+
+                if (T.alpha_test_en != 0) {
+                    if (!alpha_test(T.alpha_test_mode, clamp8(a), uint(T.alpha_ref)))
+                        continue;
+                }
+
+                if (T.fog_en != 0) {
+                    float       ff = cfog;
+                    const float fr = float((T.fog >> 16) & 0xffu);
+                    const float fg = float((T.fog >> 8) & 0xffu);
+                    const float fb = float(T.fog & 0xffu);
+
+                    if (ff < 0.0)
+                        ff = 0.0;
+                    else if (ff > 255.0)
+                        ff = 255.0;
+                    precise float invf = 255.0 - ff;
+                    r = fog1(r, ff, invf, fr);
+                    g = fog1(g, ff, invf, fg);
+                    b = fog1(b, ff, invf, fb);
+                }
+
+                if ((T.blend_en != 0) && !((T.blend_dst == 0) && (T.blend_src == 1))) {
+                    float dr, dg, db;
+
+                    read_dst(dst64, dr, dg, db);
+                    if ((T.blend_dst == 1) && (T.blend_src == 1)) {
+                        precise float rr = r + dr, gg = g + dg, bb = b + db;
+                        r = rr;
+                        g = gg;
+                        b = bb;
+                    } else if ((T.blend_dst == 1) && (T.blend_src == 4)) {
+                        float af = fdiv_cr(a, 255.0);
+                        if (af < 0.0) af = 0.0;
+                        else if (af > 1.0) af = 1.0;
+                        precise float rr = r * af + dr, gg = g * af + dg, bb = b * af + db;
+                        r = rr;
+                        g = gg;
+                        b = bb;
+                    } else if ((T.blend_dst == 5) && (T.blend_src == 4)) {
+                        float af = fdiv_cr(a, 255.0);
+                        if (af < 0.0) af = 0.0;
+                        else if (af > 1.0) af = 1.0;
+                        precise float ia2 = 1.0 - af;
+                        precise float rr  = r * af + dr * ia2;
+                        precise float gg  = g * af + dg * ia2;
+                        precise float bb  = b * af + db * ia2;
+                        r = rr;
+                        g = gg;
+                        b = bb;
+                    } else if ((T.blend_dst == 2) && (T.blend_src == 8)) {
+                        precise float rr = 2.0 * r * dr, gg = 2.0 * g * dg, bb = 2.0 * b * db;
+                        r = fdiv_cr(rr, 255.0);
+                        g = fdiv_cr(gg, 255.0);
+                        b = fdiv_cr(bb, 255.0);
+                    } else {
+                        r = mul255(r, dr);
+                        g = mul255(g, dg);
+                        b = mul255(b, db);
+                    }
+                }
+
+                if ((T.blend_en == 0) && (T.dst_bytespp == 2))
+                    write565(dst64, r, g, b, T.bgr != 0);
+                else
+                    write_dst(dst64, clamp8(r), clamp8(g), clamp8(b));
+
+                if ((T.ztest_en != 0) && (T.zwrite_en != 0))
+                    wr16(zaddr, znew);
+            }
+        }
+        memoryBarrierBuffer();
+        barrier();
+    }
+}
