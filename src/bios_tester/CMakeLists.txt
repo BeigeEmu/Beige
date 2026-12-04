@@ -14,6 +14,8 @@
 
 add_executable(BeigeBIOS WIN32
     main.cpp
+    bt_batch.cpp
+    bt_batch.h
     bt_hardware.cpp
     bt_hardware.h
     bt_mainwindow.cpp

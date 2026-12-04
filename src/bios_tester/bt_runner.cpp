@@ -105,8 +105,9 @@ BtRunner::start(const Boot &b, QString *err)
     automation = b.automation;
     hwnd       = 0;
 #ifdef Q_OS_WIN
-    if (embed) {
-        /* Start minimized and without focus: the window is put into ours. */
+    if (embed || b.minimized) {
+        /* Start minimized and without focus: the window is put into ours,
+           or (batch) left on the task bar out of the way. */
         proc->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) {
             a->startupInfo->dwFlags |= STARTF_USESHOWWINDOW;
             a->startupInfo->wShowWindow = SW_SHOWMINNOACTIVE;
@@ -183,6 +184,8 @@ BtRunner::tick()
                            authed = r.contains("\"ok\":true");
                            if (!authed)
                                emit message("Automation refused the token: " + QString::fromUtf8(r));
+                           else
+                               emit ready();
                        } });
     }
     if (sock && (sock->state() == QAbstractSocket::ConnectedState) && !waiting)

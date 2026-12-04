@@ -33,6 +33,7 @@ public:
         QString    beigeExe;
         QString    romPath;
         bool       embed = true;
+        bool       minimized = false; /* not embedded: start minimized, without focus (batch boots) */
         bool       automation = true; /* Beige.exe has the automation socket */
     };
 
@@ -50,6 +51,7 @@ public:
 
 signals:
     void post(int code, const QList<int> &recent, quint32 seq);
+    void ready(); /* the automation connection took the token */
     void windowFound(quintptr hwnd);
     void message(const QString &text);
     void finished();
