@@ -113,6 +113,46 @@ typedef struct nv1_saturn_t {
     int      nlen;
 } nv1_saturn_t;
 
+/* The "Draw 3D on the host GPU" lane (nv1_engine.c batches, nv1_gpu.c
+   draws them). Records as the kernel (nv1_gpu.comp) reads them, std430,
+   every field 4 bytes. */
+typedef struct {
+    uint32_t opts;       /* PGRAPH_CTX_SWITCH */
+    uint32_t cfg0;       /* PFB CONFIG_0 */
+    uint32_t canvas_cfg; /* PGRAPH_CANVAS_CFG */
+    uint32_t pat_shape;
+    uint32_t pat_bitmap[2];
+    uint32_t pat_rgb[2];
+    uint32_t pat_a[2];
+    uint32_t rop;  /* PGRAPH_ROP */
+    uint32_t rop8; /* xlat_rop() of it for the object's operation */
+    uint32_t debug_a;
+    uint32_t chroma;
+    uint32_t plane;
+    uint32_t clip_cfg;
+    uint32_t clip_min[2];
+    uint32_t clip_max[2];
+    uint32_t vram_size;
+} nv1_gpu_state_t;
+
+typedef struct {
+    uint32_t state;
+    uint32_t r, g, b, a, i, mode; /* the source colour (nv1_color_t) */
+    uint32_t beta;                /* PGRAPH_BETA */
+} nv1_gpu_prim_t;
+
+typedef struct {
+    int32_t y, x0, x1, prim; /* pixels [x0, x1) of row y, absolute */
+} nv1_gpu_span_t;
+
+#define NV1_GPU_STATES 256
+#define NV1_GPU_PRIMS  32768
+#define NV1_GPU_SPANS  131072
+#define NV1_GPU_ROWS   4096
+
+struct nv1_gpu_t;
+struct nv1_batch_t;
+
 typedef struct nv1_t {
     svga_t svga;
 
@@ -205,6 +245,8 @@ typedef struct nv1_t {
     nv1_saturn_t saturn[2];
 
     void *audio; /* PAUDIO's engine (nv1_audio.c) */
+
+    struct nv1_batch_t *batch; /* the GPU lane's batch (option gpu_raster), or NULL */
 } nv1_t;
 
 /* nv1_engine.c */
@@ -217,6 +259,30 @@ extern int      nv1_pgraph_read(nv1_t *nv1, uint32_t addr, uint32_t *val);
 extern int      nv1_pgraph_write(nv1_t *nv1, uint32_t addr, uint32_t val);
 extern void     nv1_pgraph_direct(nv1_t *nv1, uint32_t addr, uint32_t val);
 extern void     nv1_engine_dump(nv1_t *nv1);
+/* The GPU lane: nv1_batch_init() when the option is on (NULL if Vulkan is
+   not there); nv1_batch_flush() draws what is batched; nv1_batch_touch()
+   before VRAM bytes [a, a + len) are read or written from outside the
+   engine (draws the batch first if it covers them). */
+extern void     nv1_batch_init(nv1_t *nv1);
+extern void     nv1_batch_close(nv1_t *nv1);
+extern void     nv1_batch_flush(nv1_t *nv1);
+extern void     nv1_batch_touch_slow(nv1_t *nv1, uint32_t a, uint32_t len);
+static inline void
+nv1_batch_touch(nv1_t *nv1, uint32_t a, uint32_t len)
+{
+    if (nv1->batch)
+        nv1_batch_touch_slow(nv1, a, len);
+}
+
+/* nv1_gpu.c: Vulkan, opened at run time */
+extern struct nv1_gpu_t *nv1_gpu_init(uint32_t vram_size);
+extern void              nv1_gpu_close(struct nv1_gpu_t *g);
+/* Draw a batch: VRAM ranges [lo[i], hi[i]) are read from src, drawn and
+   written to dst (src and dst may be the same). 0 (and *why, NV_GPU_FB_*)
+   if it could not: dst untouched. */
+extern int nv1_gpu_draw(struct nv1_gpu_t *g, const nv1_gpu_state_t *st, int nst, const nv1_gpu_prim_t *pr, int npr,
+                        const nv1_gpu_span_t *sp, int nsp, const uint8_t *src, uint8_t *dst, const uint32_t *lo,
+                        const uint32_t *hi, int nr, int *why);
 
 /* nv1_saturn.c */
 extern void    nv1_saturn_init(nv1_t *nv1);
