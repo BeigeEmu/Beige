@@ -4446,9 +4446,12 @@ n9_init(const device_t *info)
     } else if (n9->type == N9_I128) {
         /* Revision 0 (XFree86: no internal VGA, no VGA_CTL), ID[7:6] the
            windows' size (SuperProbe reads them as the memory size: 0 = 4 MB),
-           bit 10 two banks (8 MB), the rest as the T2R's straps (inferred).
-           CONFIG1 bit 2 (ONE28) set: 128-bit pixel bus, XFree86's 4 MB. */
-        n9->id = 0x0000 | (((memory >= 8) ? 1 : 0) << 6) | ((memory >= 8) ? 0x0400 : 0) | (3 << 11) | (1 << 27) | (1u << 30);
+           the memory as Number Nine's Win95 drivers (I128.DRV, 1.04 and
+           Windows 95's own) and BIOS 3.02.01 read it: 2 MB, doubled by bit 15
+           and again by bit 10 (two banks), so 4 MB is bit 15 alone (with bit
+           15 clear Windows 95 showed 2 MB). The rest as the T2R's straps
+           (inferred). CONFIG1 bit 2 (ONE28) set: 128-bit pixel bus. */
+        n9->id = 0x0000 | (((memory >= 8) ? 1 : 0) << 6) | 0x8000 | ((memory >= 8) ? 0x0400 : 0) | (3 << 11) | (1 << 27) | (1u << 30);
         n9->config2 = 0x00000f00 | 0x00030000 | 0x00100000;
     } else if (n9->type == N9_I128_2) {
         /* Revision 1: an internal VGA (XFree86: ID[2:0] > 0). The memory size
