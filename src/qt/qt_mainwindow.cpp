@@ -231,6 +231,7 @@ haiku_set_keyboard_grab(BWindow *window, bool grab)
 extern void     qt_mouse_capture(int);
 extern "C" int startblit_timeout(int timeout_ms);
 extern "C" void qt_blit(int x, int y, int w, int h, monitor_t *monitor);
+extern void     qt_update_tablet_cursor();
 
 extern MainWindow *main_window;
 
@@ -514,9 +515,7 @@ MainWindow::MainWindow(QWidget *parent)
 
         ui->menuInput_device->menuAction()->setVisible(tablet_type);
 
-        if (mouse_input_mode >= 1 && QApplication::overrideCursor())
-            while (QApplication::overrideCursor())
-                QApplication::restoreOverrideCursor();
+        qt_update_tablet_cursor();
 #ifdef USE_WACOM
         ui->menuTablet_tool->menuAction()->setVisible(tablet_type && (strstr(tablet_get_internal_name(tablet_type), "wacom") != NULL));
 #else
@@ -960,14 +959,13 @@ MainWindow::MainWindow(QWidget *parent)
     actGroup->setExclusive(true);
 
     connect(actGroup, &QActionGroup::triggered, this, [this](QAction *action) {
-        while (QApplication::overrideCursor())
-            QApplication::restoreOverrideCursor();
         if (action == ui->actionMouse)
             mouse_input_mode = 0;
         if (action == ui->actionTablet)
             mouse_input_mode = 1;
         if (action == ui->actionTablet_Crosshair)
             mouse_input_mode = 2;
+        qt_update_tablet_cursor();
     });
 
     auto orig_mouse_input_mode_initial = mouse_input_mode_initial;
