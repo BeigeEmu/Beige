@@ -2168,7 +2168,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     replays every batch with the interpreter, compares the written bytes and the counters (only when no nopCMD reset
     them meanwhile: nopCMD clears them from the FIFO thread, `stats_reset`), keeps the CPU's result and logs every
     1024 batches. 3DMark 99 MAX on a Voodoo 2 (Win98 SE, 3dfx's driver), the whole benchmark: 6.86 M triangles in
-    7239 batches, none on the CPU, 0 bytes different. `nv_gpu_vk.c` gained `int64` in its descriptor (shaderInt64).
+    7239 batches, none on the CPU, 0 bytes different. Its Vulkan plumbing is its own, `vid_voodoo_vk.c/.h` (a copy
+    of `nv/nv_gpu_vk.c` renamed `voodoo_vk_*`, with an `int64` option for shaderInt64 and no NV fallback
+    counters), kept apart on purpose (owner): a Voodoo change needs no NV3/NV4 regression run, and an NV change
+    none on the Voodoo; don't merge them back. `VOODOO_GPU_TELEMETRY` (voodoo-gpu-telemetry.log in the VM folder),
+    `VOODOO_GPU_SLOTS`, `VOODOO_GPU_NO_IMPORT`.
     Untested in a guest: Voodoo Graphics, Rush, Banshee, Voodoo3. Report
     `F:\Claude\Beige\Reports\Vulkan ports\voodoo.md`.
 - **Intel 740** (`src/video/vid_intel_i740.c`, `intel_i740_agp`, "Intel 740", 2026-11-23, second stage; third and
