@@ -1,0 +1,573 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          Intel 740 3D engine -- GPU lane span shader.
+ *
+ *          The kernel side of the GPU lane in vid_intel_i740_3d.c: the CPU
+ *          pixel code there (i740_3d_shade and its helpers) ported
+ *          operation for operation, so the bytes it writes are the CPU's.
+ *          Floats are `precise` (no contraction; the CPU file is built
+ *          with -ffp-contract=off), the divides are the correctly rounded
+ *          fdiv_cr, float-to-int conversions go through f2i (x86's
+ *          out-of-range answer), and the level of detail's log2 is
+ *          i740_log2_det's operations.
+ *
+ *          Memory: binding 0 a mirror of local memory, binding 1 the
+ *          texture arena -- each draw state's levels where the CPU copied
+ *          them, so the kernel reads no system memory.
+ *
+ *          A workgroup covers 64 pixels of one row; each invocation owns
+ *          one pixel and walks the row's spans in submission order,
+ *          shading the ones that cover it, so overlapping triangles land
+ *          in draw order with no barriers. Bytes are written with atomics:
+ *          neighbouring 16-bit pixels share a word.
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-i740-gpu-spv.sh
+ *          after changing this file.
+ *
+ * Authors: Beige contributors.
+ *
+ *          Copyright 2026 Beige contributors.
+ */
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 64) in;
+
+#include "vid_ati_rage128_gpu_fdiv.glsl"
+
+/* Records: gpu_state_t and i740_tri_t in vid_intel_i740_3d.c, every field
+   4 bytes, same order. */
+struct state_t {
+    uint  dst, dpitch, zbase, zpitch;
+    int   zen, zwr, zfunc, tex, gour, blend, atest, afunc, aref, fog, spec, mblend, sfac, dfac;
+    uint  fog_color, ckey;
+    int   ck, lw, lh, tw, th, maxl, fmin, fmag, mu, mv;
+    uint  fmt;
+    int   tcol;
+    float lod_bias;
+    uint  base[12], off[12];
+    uint  pal[256];
+};
+
+struct vtx_t {
+    float x, y, z, w;
+    float c[4];
+    float s[4];
+    float u, v;
+};
+
+struct tri_t {
+    vtx_t v[3];
+    float area, iarea;
+    float dw_dx, dw_dy, duw_dx, duw_dy, dvw_dx, dvw_dy;
+    int   ds;
+};
+
+layout(std430, binding = 0) buffer Mem { uint mem[]; };
+layout(std430, binding = 1) readonly buffer Texm { uint texm[]; };
+layout(std430, binding = 2) readonly buffer States { state_t st[]; };
+layout(std430, binding = 3) readonly buffer Tris { tri_t tris[]; };
+layout(std430, binding = 4) readonly buffer Spans { ivec4 spans[]; }; /* y, x0, x1, tri */
+layout(std430, binding = 5) readonly buffer Rows { uvec2 rows[]; };   /* first span, count */
+
+layout(push_constant) uniform PC {
+    uint nrows; /* rows of this dispatch */
+    uint mask;  /* local memory's size - 2 */
+    uint pad;
+} pc;
+
+uint g_si; /* the draw state of the span being shaded */
+uint g_ti; /* its triangle */
+#define S st[g_si]
+#define T tris[g_ti]
+
+/* ---- memory ---- */
+uint
+rd16(uint a)
+{
+    a &= pc.mask;
+    return (mem[a >> 2] >> ((a & 2u) * 8u)) & 0xffffu;
+}
+
+void
+wr16(uint a, uint v)
+{
+    uint sh;
+
+    a &= pc.mask;
+    sh = (a & 2u) * 8u;
+    atomicAnd(mem[a >> 2], ~(0xffffu << sh));
+    atomicOr(mem[a >> 2], (v & 0xffffu) << sh);
+}
+
+uint
+trd8(uint o)
+{
+    return (texm[o >> 2] >> ((o & 3u) * 8u)) & 0xffu;
+}
+
+/* ---- small helpers, as vid_intel_i740_3d.c ---- */
+int
+f2i(float f)
+{
+    return ((f > -2147483648.0) && (f < 2147483648.0)) ? int(f) : int(0x80000000u);
+}
+
+/* As i740_log2_det(). */
+float
+log2_det(float x)
+{
+    uint u = floatBitsToUint(x);
+    int  e = int((u >> 23) & 0xffu);
+
+    if (e == 0xff)
+        return x;
+    if (e == 0)
+        return -127.0;
+    e -= 127;
+    precise float m = uintBitsToFloat((u & 0x007fffffu) | 0x3f800000u);
+    if (m > uintBitsToFloat(0x3fb504f3u)) {
+        m = m * 0.5;
+        e++;
+    }
+    precise float t  = m - 1.0;
+    precise float r  = fdiv_cr(t, t + 2.0);
+    precise float r2 = r * r;
+    precise float p  = (((r2 * uintBitsToFloat(0x3de38e39u) + uintBitsToFloat(0x3e124925u)) * r2 + uintBitsToFloat(0x3e4ccccdu)) * r2
+                        + uintBitsToFloat(0x3eaaaaabu))
+                           * r2
+                       + 1.0;
+    precise float l  = float(e) + ((2.0 * r) * p) * uintBitsToFloat(0x3fb8aa3bu);
+
+    return l;
+}
+
+int
+yuv_c(int v)
+{
+    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+}
+
+/* ---- textures ---- */
+uint
+texrel(uint xb, int y, uint pitch)
+{
+    if ((S.fmt & 0x100u) != 0u) {
+        if (S.tcol == 16)
+            return uint(y >> 5) * pitch * 32u + (xb >> 4) * 512u + uint(y & 31) * 16u + (xb & 15u);
+        return uint(y >> 5) * pitch * 32u + (xb >> 3) * 256u + uint(y & 31) * 8u + (xb & 7u);
+    }
+    return uint(y) * pitch + xb;
+}
+
+uint
+tex_rb(int lvl, uint rel)
+{
+    return trd8(S.off[lvl] + rel);
+}
+
+uint
+tex_rw(int lvl, uint rel)
+{
+    uint o = S.off[lvl] + rel;
+
+    return trd8(o) | (trd8(o + 1u) << 8);
+}
+
+/* As i740_3d_texel(): B, G, R, A in out, the raw value returned. */
+uint
+texel(int lvl, int x, int y, out uint o[4])
+{
+    uint fmt   = S.fmt;
+    bool rgb   = (fmt & 0x40000u) != 0u;
+    int  bits  = rgb ? 16 : (1 << ((fmt >> 16) & 3u));
+    int  lw    = S.lw;
+    uint pitch = (uint(1 << ((lw > lvl) ? (lw - lvl) : 0)) * uint(bits)) >> 3;
+    uint v;
+
+    if (pitch < 8u)
+        pitch = 8u;
+    if (!rgb) {
+        uint xbit = uint(x) * uint(bits);
+        uint b    = tex_rb(lvl, texrel(xbit >> 3, y, pitch));
+        uint idx  = (bits == 8) ? b : ((b >> (8u - uint(bits) - (xbit & 7u))) & ((1u << uint(bits)) - 1u));
+
+        v    = S.pal[idx];
+        o[0] = ((v & 0x1fu) << 3) | ((v >> 2) & 7u);
+        o[1] = ((v >> 3) & 0xfcu) | ((v >> 9) & 3u);
+        o[2] = ((v >> 8) & 0xf8u) | (v >> 13);
+        o[3] = 255u;
+        return v;
+    }
+    switch ((fmt >> 19) & 7u) {
+        case 0u: /* 1555 */
+            v    = tex_rw(lvl, texrel(uint(x) * 2u, y, pitch));
+            o[0] = ((v & 0x1fu) << 3) | ((v >> 2) & 7u);
+            o[1] = ((v >> 2) & 0xf8u) | ((v >> 7) & 7u);
+            o[2] = ((v >> 7) & 0xf8u) | ((v >> 12) & 7u);
+            o[3] = ((v & 0x8000u) != 0u) ? 255u : 0u;
+            break;
+        case 2u: /* 4444 */
+            v    = tex_rw(lvl, texrel(uint(x) * 2u, y, pitch));
+            o[0] = (v & 0x0fu) * 17u;
+            o[1] = ((v >> 4) & 0x0fu) * 17u;
+            o[2] = ((v >> 8) & 0x0fu) * 17u;
+            o[3] = ((v >> 12) & 0x0fu) * 17u;
+            break;
+        case 3u:
+        case 4u: {
+            uint xb = uint(x & ~1) * 2u;
+            uint lo = tex_rw(lvl, texrel(xb, y, pitch));
+            uint hi = tex_rw(lvl, texrel(xb + 2u, y, pitch));
+            uint m  = lo | (hi << 16);
+            int  yy, uu, vv;
+
+            if (((fmt >> 19) & 7u) == 3u) {
+                uu = int(m & 0xffu);
+                vv = int((m >> 16) & 0xffu);
+                yy = ((x & 1) != 0) ? int(m >> 24) : int((m >> 8) & 0xffu);
+            } else {
+                uu = int((m >> 8) & 0xffu);
+                vv = int(m >> 24);
+                yy = ((x & 1) != 0) ? int((m >> 16) & 0xffu) : int(m & 0xffu);
+            }
+            v = m;
+            {
+                int c = (yy - 16) * 298;
+                int d = uu - 128;
+                int e = vv - 128;
+
+                o[0] = uint(yuv_c((c + 516 * d + 128) >> 8));
+                o[1] = uint(yuv_c((c - 100 * d - 208 * e + 128) >> 8));
+                o[2] = uint(yuv_c((c + 409 * e + 128) >> 8));
+            }
+            o[3] = 255u;
+            break;
+        }
+        default: /* 565 */
+            v    = tex_rw(lvl, texrel(uint(x) * 2u, y, pitch));
+            o[0] = ((v & 0x1fu) << 3) | ((v >> 2) & 7u);
+            o[1] = ((v >> 3) & 0xfcu) | ((v >> 9) & 3u);
+            o[2] = ((v >> 8) & 0xf8u) | (v >> 13);
+            o[3] = 255u;
+            break;
+    }
+    return v;
+}
+
+int
+wrapc(int c, int size, int mode)
+{
+    switch (mode) {
+        case 2:
+            c &= (size << 1) - 1;
+            return (c >= size) ? ((size << 1) - 1 - c) : c;
+        case 3:
+        case 4:
+            return (c < 0) ? 0 : ((c >= size) ? (size - 1) : c);
+        default:
+            return c & (size - 1);
+    }
+}
+
+bool
+sample_level(int lvl, float u, float v, bool linear, out uint o[4])
+{
+    int  w = 1 << ((S.lw > lvl) ? (S.lw - lvl) : 0);
+    int  h = 1 << ((S.lh > lvl) ? (S.lh - lvl) : 0);
+    uint t[4];
+
+    if (linear) {
+        precise float fu = u * float(w) - 0.5;
+        precise float fv = v * float(h) - 0.5;
+        int           x0 = f2i(floor(fu));
+        int           y0 = f2i(floor(fv));
+        precise float gx = (fu - float(x0)) * 256.0;
+        precise float gy = (fv - float(y0)) * 256.0;
+        int           ax = f2i(gx);
+        int           ay = f2i(gy);
+        uint          tc[4][4];
+        int           keyed = 0;
+
+        for (int k = 0; k < 4; k++) {
+            uint raw = texel(lvl, wrapc(x0 + (k & 1), w, S.mu), wrapc(y0 + (k >> 1), h, S.mv), t);
+
+            tc[k] = t;
+            if ((S.ck != 0) && (raw == S.ckey))
+                keyed++;
+        }
+        if (keyed == 4)
+            return false;
+        for (int c = 0; c < 4; c++) {
+            int top = int(tc[0][c]) * (256 - ax) + int(tc[1][c]) * ax;
+            int bot = int(tc[2][c]) * (256 - ax) + int(tc[3][c]) * ax;
+
+            o[c] = uint((top * (256 - ay) + bot * ay) >> 16) & 0xffu;
+        }
+        return true;
+    }
+    {
+        precise float su = u * float(w);
+        precise float sv = v * float(h);
+        uint          raw = texel(lvl, wrapc(f2i(floor(su)), w, S.mu), wrapc(f2i(floor(sv)), h, S.mv), o);
+
+        return !((S.ck != 0) && (raw == S.ckey));
+    }
+}
+
+bool
+sample_tex(float u, float v, float lod, out uint o[4])
+{
+    int maxl = S.maxl;
+    int filt;
+
+    if (lod <= 0.0) {
+        filt = S.fmag;
+        return sample_level(0, u, v, (filt == 2) || (filt == 4) || (filt == 6), o);
+    }
+    filt = S.fmin;
+    if ((filt == 3) || (filt == 4)) {
+        precise float lr  = lod + 0.5;
+        int           lvl = f2i(lr);
+
+        if (lvl > maxl)
+            lvl = maxl;
+        return sample_level(lvl, u, v, filt == 4, o);
+    }
+    if ((filt == 5) || (filt == 6)) {
+        int           l0 = f2i(lod);
+        precise float ff = (lod - float(l0)) * 256.0;
+        int           f  = f2i(ff);
+        uint          a[4], b[4];
+        bool          ka, kb;
+
+        if (l0 >= maxl)
+            return sample_level(maxl, u, v, filt == 6, o);
+        ka = sample_level(l0, u, v, filt == 6, a);
+        kb = sample_level(l0 + 1, u, v, filt == 6, b);
+        if (!ka && !kb)
+            return false;
+        if (!ka)
+            a = b;
+        else if (!kb)
+            b = a;
+        for (int c = 0; c < 4; c++)
+            o[c] = uint((int(a[c]) * (256 - f) + int(b[c]) * f) >> 8) & 0xffu;
+        return true;
+    }
+    return sample_level(0, u, v, filt == 2, o);
+}
+
+bool
+cmpf(int func, uint a, uint b)
+{
+    switch (func) {
+        case 1:
+            return false;
+        case 2:
+            return a < b;
+        case 3:
+            return a == b;
+        case 4:
+            return a <= b;
+        case 5:
+            return a > b;
+        case 6:
+            return a != b;
+        case 7:
+            return a >= b;
+        default:
+            return true;
+    }
+}
+
+int
+factor(int f, int s, int sa, int d)
+{
+    switch (f) {
+        case 1:
+            return 0;
+        case 3:
+            return s;
+        case 4:
+            return 255 - s;
+        case 5:
+        case 12:
+            return sa;
+        case 6:
+        case 13:
+            return 255 - sa;
+        case 7:
+            return 255;
+        case 8:
+            return 0;
+        case 9:
+            return d;
+        case 10:
+            return 255 - d;
+        case 11:
+            return (sa < 255) ? sa : 255;
+        default:
+            return 255;
+    }
+}
+
+/* As i740_3d_shade(). */
+void
+shade(int x, int y)
+{
+    precise float px = float(x);
+    precise float py = float(y);
+    precise float b0 = ((T.v[1].x - px) * (T.v[2].y - py) - (T.v[2].x - px) * (T.v[1].y - py)) * T.iarea;
+    precise float b1 = ((T.v[2].x - px) * (T.v[0].y - py) - (T.v[0].x - px) * (T.v[2].y - py)) * T.iarea;
+    precise float b2 = 1.0 - b0 - b1;
+    uint          row  = S.dst + uint(y * int(S.dpitch));
+    uint          zrow = S.zbase + uint(y * int(S.zpitch));
+    uint          a    = row + uint(x * 2);
+    int           o[4];
+    uint          col[4];
+    precise float zf = b0 * T.v[0].z + b1 * T.v[1].z + b2 * T.v[2].z;
+
+    if (S.zen != 0) {
+        uint za = zrow + uint(x * 2);
+        uint z;
+        uint zo = rd16(za);
+
+        if (zf <= 0.0)
+            z = 0u;
+        else if (zf >= 1.0)
+            z = 0xffffu;
+        else {
+            precise float zs = zf * 65535.0;
+            z                = uint(zs);
+        }
+        if (!cmpf(S.zfunc, z, zo))
+            return;
+        if (S.zwr != 0)
+            wr16(za, z);
+    }
+
+    if (S.gour != 0) {
+        for (int c = 0; c < 4; c++) {
+            precise float cv = b0 * T.v[0].c[c] + b1 * T.v[1].c[c] + b2 * T.v[2].c[c];
+            o[c]             = f2i(cv);
+        }
+    } else {
+        for (int c = 0; c < 4; c++)
+            o[c] = f2i(T.v[0].c[c]);
+    }
+
+    if (S.tex != 0) {
+        precise float w  = b0 * T.v[0].w + b1 * T.v[1].w + b2 * T.v[2].w;
+        precise float iw = (w != 0.0) ? fdiv_cr(1.0, w) : 0.0;
+        precise float u  = (b0 * T.v[0].u * T.v[0].w + b1 * T.v[1].u * T.v[1].w + b2 * T.v[2].u * T.v[2].w) * iw;
+        precise float vv = (b0 * T.v[0].v * T.v[0].w + b1 * T.v[1].v * T.v[1].w + b2 * T.v[2].v * T.v[2].w) * iw;
+        precise float tu   = u * float(S.tw);
+        precise float tv   = vv * float(S.th);
+        precise float dudx = (T.duw_dx - tu * T.dw_dx) * iw;
+        precise float dvdx = (T.dvw_dx - tv * T.dw_dx) * iw;
+        precise float dudy = (T.duw_dy - tu * T.dw_dy) * iw;
+        precise float dvdy = (T.dvw_dy - tv * T.dw_dy) * iw;
+        precise float rx   = dudx * dudx + dvdx * dvdx;
+        precise float ry   = dudy * dudy + dvdy * dvdy;
+        precise float rho2 = (rx > ry) ? rx : ry;
+        precise float lod  = (rho2 > 0.0) ? (0.5 * log2_det(rho2)) : -1.0;
+
+        lod = lod + S.lod_bias;
+        if (!sample_tex(u, vv, lod, col))
+            return;
+        switch (S.mblend) {
+            case 0:
+            case 4:
+                for (int c = 0; c < 3; c++)
+                    o[c] = int(col[c]);
+                if (S.mblend == 0)
+                    o[3] = int(col[3]);
+                break;
+            case 2:
+                for (int c = 0; c < 3; c++)
+                    o[c] = (int(col[c]) * int(col[3]) + o[c] * (255 - int(col[3]))) / 255;
+                break;
+            case 3:
+                for (int c = 0; c < 4; c++)
+                    o[c] = (int(col[c]) * o[c]) / 255;
+                break;
+            default:
+                for (int c = 0; c < 3; c++)
+                    o[c] = (int(col[c]) * o[c]) / 255;
+                if ((S.mblend == 1) && ((S.fmt & 0x40000u) != 0u) && (((S.fmt >> 19) & 7u) != 1u))
+                    o[3] = int(col[3]);
+                break;
+        }
+    }
+
+    if (S.spec != 0) {
+        for (int c = 0; c < 3; c++) {
+            precise float sv = b0 * T.v[0].s[c] + b1 * T.v[1].s[c] + b2 * T.v[2].s[c];
+            o[c] += f2i(sv);
+            if (o[c] > 255)
+                o[c] = 255;
+        }
+    }
+    if (S.fog != 0) {
+        precise float fv = b0 * T.v[0].s[3] + b1 * T.v[1].s[3] + b2 * T.v[2].s[3];
+        int           f  = f2i(fv);
+
+        for (int c = 0; c < 3; c++)
+            o[c] = (o[c] * f + int((S.fog_color >> (c * 8)) & 0xffu) * (255 - f)) / 255;
+    }
+
+    if ((S.atest != 0) && !cmpf(S.afunc, uint(o[3] & 0xf8), uint(S.aref & 0xf8)))
+        return;
+
+    if (S.blend != 0) {
+        uint dd = rd16(a);
+        int  dc[3];
+        int  sf = S.sfac;
+        int  df = S.dfac;
+
+        dc[0] = int(((dd & 0x1fu) << 3) | ((dd >> 2) & 7u));
+        dc[1] = int(((dd >> 3) & 0xfcu) | ((dd >> 9) & 3u));
+        dc[2] = int(((dd >> 8) & 0xf8u) | (dd >> 13));
+        if (sf == 12)
+            df = 6;
+        else if (sf == 13) {
+            sf = 6;
+            df = 5;
+        }
+        for (int c = 0; c < 3; c++) {
+            int v = (o[c] * factor(sf, o[c], o[3], dc[c]) + dc[c] * factor(df, o[c], o[3], dc[c])) / 255;
+
+            o[c] = (v > 255) ? 255 : v;
+        }
+    }
+    for (int c = 0; c < 3; c++)
+        o[c] = (o[c] < 0) ? 0 : ((o[c] > 255) ? 255 : o[c]);
+    wr16(a, (uint(o[2] & 0xf8) << 8) | (uint(o[1] & 0xfc) << 3) | (uint(o[0]) >> 3));
+}
+
+void
+main()
+{
+    uint r = gl_WorkGroupID.x;
+    int  x = int(gl_WorkGroupID.y * 64u + gl_LocalInvocationID.x);
+
+    if (r >= pc.nrows)
+        return;
+    uvec2 rw = rows[r];
+    for (uint i = rw.x; i < (rw.x + rw.y); i++) {
+        ivec4 sp = spans[i];
+
+        if ((x < sp.y) || (x > sp.z))
+            continue;
+        g_ti = uint(sp.w);
+        g_si = uint(T.ds);
+        shade(x, sp.x);
+    }
+}
