@@ -4988,7 +4988,10 @@ p2g_run(p2_t *p2)
         /* VRAM still holds what the batch started from: draw it on the CPU
            there and compare with the GPU's bytes. */
         uint64_t bad = 0;
+        uint8_t  pre[32];
 
+        for (int i = 0; i < 32; i++)
+            pre[i] = ndown ? p2->svga.vram[(down[0].srcOffset + i) % p2->vram_size] : 0;
         p2g_replay(p2);
         for (int i = 0; i < ndown; i++) {
             for (uint64_t a = down[i].srcOffset; a < down[i].srcOffset + down[i].size; a++) {
@@ -5006,6 +5009,51 @@ p2g_run(p2_t *p2)
             g->verify_bad_bytes += bad;
             pclog("Permedia 2 GPU verify: batch %llu: %llu bytes differ (%d primitives, %d spans)\n",
                   (unsigned long long) g->batches, (unsigned long long) bad, g->nprims, g->nspans);
+            if ((g->verify_bad_batches <= 2) && getenv("P2_GPU_VERIFY_DUMP")) {
+                for (int p = 0; p < MIN(g->nprims, 4); p++) {
+                    const p2g_prim_t *pr = &g->prims[p];
+                    const uint32_t   *st = &g->states[pr->state * P2G_STATE_WORDS];
+                    char              buf[54 * 9 + 1];
+
+                    for (int i = 0; i < 54; i++)
+                        sprintf(buf + i * 9, " %08X", st[i]);
+                    pclog("Permedia 2 GPU verify: prim %d cmd %08X shade %08X alpha %08X state%s\n", p, pr->cmd, pr->shade,
+                          pr->alpha, buf);
+                    pclog("Permedia 2 GPU verify: prim %d d %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX\n", p,
+                          (long long) pr->d[0], (long long) pr->d[1], (long long) pr->d[2], (long long) pr->d[3],
+                          (long long) pr->d[4], (long long) pr->d[5], (long long) pr->d[6], (long long) pr->d[7],
+                          (long long) pr->d[8], (long long) pr->d[9]);
+                }
+                {
+                    const p2g_prim_t *pr  = &g->prims[0];
+                    const uint32_t   *st  = &g->states[pr->state * P2G_STATE_WORDS];
+                    const uint32_t    tb  = (st[26] & 0xffffff) << ((st[23] >> 19) & 3);
+                    char              b1[33 * 3 + 1];
+                    char              b2[33 * 3 + 1];
+                    char              b3[33 * 3 + 1];
+
+                    for (int i = 0; i < 32; i++) {
+                        sprintf(b1 + i * 3, " %02X", stage[(down[0].srcOffset + i) % p2->vram_size]);
+                        sprintf(b2 + i * 3, " %02X", p2->svga.vram[(down[0].srcOffset + i) % p2->vram_size]);
+                        sprintf(b3 + i * 3, " %02X", p2->svga.vram[(tb + i) % p2->vram_size]);
+                    }
+                    pclog("Permedia 2 GPU verify: at %06llX GPU%s\n", (unsigned long long) down[0].srcOffset, b1);
+                    pclog("Permedia 2 GPU verify: at %06llX CPU%s\n", (unsigned long long) down[0].srcOffset, b2);
+                    pclog("Permedia 2 GPU verify: tex %06X%s\n", tb, b3);
+                    for (int i = 0; i < 32; i++)
+                        sprintf(b3 + i * 3, " %02X", pre[i]);
+                    pclog("Permedia 2 GPU verify: before%s\n", b3);
+                }
+                for (int s = 0; s < MIN(g->nspans, 4); s++) {
+                    const p2g_span_t *sp = &g->spans[s];
+
+                    pclog("Permedia 2 GPU verify: span %d y %d x0 %d xs %d n %d prim %u v %llX %llX %llX %llX %llX %llX %llX "
+                          "%llX %llX %llX\n",
+                          s, sp->y, sp->x0, sp->xs, sp->ncols, sp->prim, (long long) sp->v[1], (long long) sp->v[2],
+                          (long long) sp->v[3], (long long) sp->v[4], (long long) sp->v[5], (long long) sp->v[6],
+                          (long long) sp->v[7], (long long) sp->v[8], (long long) sp->v[9], (long long) sp->v[10]);
+                }
+            }
         }
     } else {
         for (int i = 0; i < ndown; i++)
