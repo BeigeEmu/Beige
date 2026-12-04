@@ -24,6 +24,7 @@ add_library(vid OBJECT
     # PowerVR PCX1/PCX2 add-on
     vid_powervr_pcx.c
     vid_powervr_pcx_render.c
+    vid_powervr_pcx_gpu.c
 
     # RAMDAC (Should this be its own library?)
     ramdac/vid_ramdac_ati68860.c
@@ -426,6 +427,10 @@ if(R128_VULKAN_INCLUDE_DIR)
     target_compile_definitions(vid PRIVATE I81X_GPU_HAVE_VULKAN)
     # and the NV1's (nv1_gpu.c)
     target_compile_definitions(vid PRIVATE NV1_GPU_HAVE_VULKAN)
+    # and the PowerVR PCX2's (vid_powervr_pcx.c)
+    target_compile_definitions(vid PRIVATE PCX_GPU_HAVE_VULKAN)
+    # and the S3 ViRGE's (vid_s3_virge.c)
+    target_compile_definitions(vid PRIVATE VIRGE_GPU_HAVE_VULKAN)
     # with the Vulkan plumbing both share (nv_gpu_vk.c)
     target_sources(vid PRIVATE nv/nv_gpu_vk.c)
     target_include_directories(vid PRIVATE ${R128_VULKAN_INCLUDE_DIR})
