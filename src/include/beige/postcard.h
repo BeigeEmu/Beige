@@ -24,6 +24,8 @@ extern const device_t postcard_device;
 
 /* Functions. */
 extern void postcard_pc98_diag_write(uint8_t value);
+/* Beige: codes recorded since sequence 'since' (at most max, the newest), *seq the next sequence. */
+extern int  postcard_trail_get(uint32_t since, uint8_t *out, int max, uint32_t *seq);
 
 #ifdef __cplusplus
 }

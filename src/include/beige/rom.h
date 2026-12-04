@@ -115,4 +115,7 @@ extern void bios_override_place(uint8_t *dst, uint32_t win, const uint8_t *img, 
 extern uint32_t bios_override_window(uint32_t size);
 extern void bios_override_swap64k(uint8_t *dst, uint32_t win);
 
+/* Beige: called with every file rom_present()/rom_fopen() is asked for. */
+extern void (*rom_probe_hook)(const char *fn);
+
 #endif /*EMU_ROM_H*/

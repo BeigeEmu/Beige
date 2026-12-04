@@ -94,6 +94,7 @@ typedef int sock_t;
 #include <beige/scsi_device.h>
 #include <beige/rdisk.h>
 #include <beige/mo.h>
+#include <beige/postcard.h>
 #include <zstd.h>
 #ifdef USE_GDBSTUB
 #    include <beige/gdbstub.h>
@@ -2116,6 +2117,19 @@ handle_request(char *line)
         sb_printf(&resp, ",\"ms\":%llu,\"frames\":%llu,\"held\":%s,\"paused\":%s,\"sleep\":%d,\"ff\":%s,\"w\":%d,\"h\":%d,\"bios_mode\":%d,\"quantum_ms\":%d}",
                   (unsigned long long) emu_ms, (unsigned long long) frame_count, held ? "true" : "false",
                   dopause ? "true" : "false", acpi_sleep_state(), fast_forward ? "true" : "false", frame_w, frame_h, mode, force_10ms ? 10 : 1);
+    } else if (!strcmp(argv[0], "post") && (argc <= 2)) {
+        /* post [since]: the POST card's codes and the first port's trail of
+           codes since sequence 'since' (the newest 256 at most). */
+        uint8_t  trail[256];
+        uint32_t seq = 0;
+        int      n   = postcard_trail_get((argc == 2) ? (uint32_t) strtoul(argv[1], NULL, 0) : 0, trail, 256, &seq);
+        resp.len     = 0;
+        sb_printf(&resp, "{\"ok\":true,\"enabled\":%s,\"codes\":[%d,%d,%d,%d],\"seq\":%u,\"trail\":\"",
+                  postcard_enabled ? "true" : "false", postcard_codes[0], postcard_codes[1], postcard_codes[2],
+                  postcard_codes[3], seq);
+        for (int i = 0; i < n; i++)
+            sb_printf(&resp, "%02X", trail[i]);
+        sb_printf(&resp, "\",\"ms\":%llu}", (unsigned long long) emu_ms);
     } else if (!strcmp(argv[0], "hold")) {
         held = 1;
         respond_ok_time();

@@ -176,6 +176,9 @@ asset_get_full_path(char *dest, const char *fn)
     }
 }
 
+/* Beige: --list-hardware records the ROM files a probe asks for. */
+void (*rom_probe_hook)(const char *fn) = NULL;
+
 FILE *
 rom_fopen(const char *fn, char *mode)
 {
@@ -184,6 +187,8 @@ rom_fopen(const char *fn, char *mode)
 
     if ((fn == NULL) || (mode == NULL))
         return NULL;
+    if (rom_probe_hook != NULL)
+        rom_probe_hook(fn);
 
     if (!strncmp(fn, "roms/", 5)) {
         /* Relative path */
@@ -289,6 +294,8 @@ rom_present(const char *fn)
 
     if (fn == NULL)
         return 0;
+    if (rom_probe_hook != NULL)
+        rom_probe_hook(fn);
 
     if (!strncmp(fn, "roms/", 5)) {
         /* Relative path */

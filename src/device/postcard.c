@@ -154,6 +154,35 @@ postcard_reset(void)
     postcard_setui();
 }
 
+/* Beige: the last 256 codes of the first port, for automation's "post". The
+   sequence counts every code ever recorded and survives resets. */
+#define POSTCARD_TRAIL 256
+static uint8_t  postcard_trail_buf[POSTCARD_TRAIL];
+static uint32_t postcard_trail_seq;
+
+static void
+postcard_trail_add(uint8_t val)
+{
+    postcard_trail_buf[postcard_trail_seq % POSTCARD_TRAIL] = val;
+    postcard_trail_seq++;
+}
+
+int
+postcard_trail_get(uint32_t since, uint8_t *out, int max, uint32_t *seq)
+{
+    uint32_t first = postcard_trail_seq - ((postcard_trail_seq < POSTCARD_TRAIL) ? postcard_trail_seq : POSTCARD_TRAIL);
+    int      n     = 0;
+
+    if (since < first)
+        since = first;
+    if ((postcard_trail_seq - since) > (uint32_t) max)
+        since = postcard_trail_seq - max;
+    for (uint32_t i = since; i < postcard_trail_seq; i++)
+        out[n++] = postcard_trail_buf[i % POSTCARD_TRAIL];
+    *seq = postcard_trail_seq;
+    return n;
+}
+
 static void
 postcard_write(uint16_t port, uint8_t val, UNUSED(void *priv))
 {
@@ -170,6 +199,8 @@ postcard_write(uint16_t port, uint8_t val, UNUSED(void *priv))
     postcard_codes[idx]      = val;
     if (postcard_written[idx] < 2)
         postcard_written[idx]++;
+    if (idx == 0)
+        postcard_trail_add(val);
 
     postcard_setui();
 }
@@ -187,6 +218,7 @@ postcard_pc98_diag_write(uint8_t val)
     postcard_codes[0]      = val;
     if (postcard_written[0] < 2)
         postcard_written[0]++;
+    postcard_trail_add(val);
     postcard_setui();
 }
 
