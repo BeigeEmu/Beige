@@ -464,8 +464,7 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
         if (get_features)
             get_features(vk->pd, &have);
         if (!have.shaderInt64) {
-            nv_gpu_log("%s: %s has no 64-bit integers in shaders
-", vk->tag, props.deviceName);
+            nv_gpu_log("%s: %s has no 64-bit integers in shaders\n", vk->tag, props.deviceName);
             return 0;
         }
         feat.shaderInt64      = VK_TRUE;
