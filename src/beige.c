@@ -1065,6 +1065,19 @@ usage:
 
             rpath = argv[++c];
             rom_add_path(rpath);
+        } else if (!strcasecmp(argv[c], "--sys-bios") || !strcasecmp(argv[c], "--vid-bios")) {
+            if ((c + 1) == argc)
+                goto usage;
+
+            bios_override_t *ovr = !strcasecmp(argv[c], "--sys-bios") ? &sys_bios_override : &vid_bios_override;
+            if (!bios_override_load_file(ovr, argv[c + 1])) {
+                printf("
+Unable to read the BIOS image '%s' (1 byte to 1 MB).
+
+", argv[c + 1]);
+                goto usage;
+            }
+            c++;
         } else if (!strcasecmp(argv[c], "--assetpath") || !strcasecmp(argv[c], "-A")) {
             if ((c + 1) == argc)
                 goto usage;
