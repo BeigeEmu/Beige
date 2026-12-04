@@ -219,6 +219,7 @@ add_library(vid OBJECT
     # Weitek
     vid_p9100.c
     vid_n9_i128.c
+    vid_n9_i128_3d.c
 
     # Texas Instruments TMS34010 (TIGA)
     vid_tms34010.c
@@ -401,6 +402,10 @@ if(NOT MSVC)
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
+# The Number Nine Imagine 128's 3D engine too (vid_n9_i128_gpu.comp).
+if(NOT MSVC)
+    set_source_files_properties(vid_n9_i128_3d.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 
 # ATI Rage 128: optional GPU raster backend (vid_ati_rage128_gpu.c) needs
 # Vulkan HEADERS only -- the library is dlopen'd at runtime (after the
@@ -423,6 +428,8 @@ if(R128_VULKAN_INCLUDE_DIR)
     target_compile_definitions(vid PRIVATE NV3_GPU_HAVE_VULKAN)
     # and the Intel 810/815's (vid_intel_i81x_3d.c)
     target_compile_definitions(vid PRIVATE I81X_GPU_HAVE_VULKAN)
+    # and the Number Nine Imagine 128's (vid_n9_i128_3d.c)
+    target_compile_definitions(vid PRIVATE N9_GPU_HAVE_VULKAN)
     # with the Vulkan plumbing both share (nv_gpu_vk.c)
     target_sources(vid PRIVATE nv/nv_gpu_vk.c)
     target_include_directories(vid PRIVATE ${R128_VULKAN_INCLUDE_DIR})
