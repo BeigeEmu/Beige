@@ -337,6 +337,15 @@ n9_debug_hook(const char *args)
     if (args && (sscanf(args, "log %i", &l) == 1)) {
         n9_do_log = l;
         pclog("N9: log level %i\n", l);
+    } else if (args && !strncmp(args, "dac", 3) && n9_dbg && (n9_dbg->type == N9_I128)) {
+        /* Series 1: the TVP3025's mode registers and which picture shows. */
+        svga_t *svga = &n9_dbg->svga;
+
+        pclog("N9: TVP 18 %02X 19 %02X 1A %02X 1B %02X 1E %02X 0F %02X; soft_sw %02X shown %i bpp %i\n",
+              tvp3020_get_indexed(svga->ramdac, 0x18), tvp3020_get_indexed(svga->ramdac, 0x19),
+              tvp3020_get_indexed(svga->ramdac, 0x1a), tvp3020_get_indexed(svga->ramdac, 0x1b),
+              tvp3020_get_indexed(svga->ramdac, 0x1e), tvp3020_get_indexed(svga->ramdac, 0x0f),
+              n9_dbg->soft_sw, n9_vga_shown(n9_dbg), svga->bpp);
     } else if (args && !strncmp(args, "dac", 3) && n9_dbg) {
         /* The RAMDAC's mode registers and palette, the VGA DAC state. */
         svga_t *svga = &n9_dbg->svga;
