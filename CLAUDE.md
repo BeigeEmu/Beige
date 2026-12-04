@@ -2271,6 +2271,28 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   parser state, `dev trace on|off`, `dev 3dlog n` logs the next n 3D instructions. Reports: `Reports\Intel i740
   - first stage 2026-11-23.md`, `... - second stage 2026-11-23.md`, `... - third stage 2026-11-27.md`,
   `... - fourth stage 2026-11-28.md`.
+  The 3D rasteriser is `vid_intel_i740_3d.c` (`vid_intel_i740_3d.h`; the card calls `i740_3d_draw()` per triangle).
+  Option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; `I740_GPU=1` too, 2026-12-04, branch `vk-i740`):
+  triangles are queued in batches as the i81x's lane does -- draw states (the state bytes up to `tris`, decoded,
+  their textures copied into the batch: AGP pages through `agpgart_bus_ptr()`, else byte by byte), triangle
+  records, per-row spans of covered pixels -- and `vid_intel_i740_3d_gpu.comp` (SPIR-V via
+  `scripts/regen-i740-gpu-spv.sh`) shades them, one invocation per pixel walking its row's spans in order, on
+  `nv_gpu_vk.c` (unchanged), 4 batches in flight. The timing model's pixel counts are still found on the CPU at
+  once. With the lane on both sides take the level of detail's log2 from `i740_log2_det()` (an atanh series,
+  constants by bit pattern; the kernel's copy is the same), as GPUs' log2 is not reproducible; off, the CPU
+  path is the old one exactly (libm `log2f`, each triangle drawn at once). Copied textures are copied again
+  (an epoch) when the parser goes idle, after a BLT or a parser store to system memory. A batch is handed over
+  when the parser stops with at least `I740_GPU_KICK` pixels queued (4096), and finished before any CPU
+  access to the local memory it draws into (`I740_3D_TOUCH` in the LFB handlers), a BLT, VSYNC, reset and
+  texdump. Left to the CPU, with the reason logged (first 4 of each; counts in debug_cmd `dev`): a batch with
+  more than 8 surfaces, aliasing surfaces or rows, a surface past local memory or at an odd address; a
+  triangle with a texture in local memory, too big for the batch's 8 MB copy, or mip-mapped with no levels.
+  `I740_3D_VERIFY=1` shades every batch on the GPU and again on the CPU and compares (and each texture copy
+  with what the CPU reads): a full 3DMark 99 Max run, 19 678 batches, none differed, nothing left to the CPU
+  (2324 3DMarks / 3624 CPU, as the CPU renderer's 2323 / 3621: the timing model sets the pace). Test
+  `tests/video/i740_3d_gpu_test.c` (I740.Gpu3D, skipped without a Vulkan device): random scenes with every
+  format, filter, wrap mode and blend through the verified lane, the lane alone and the CPU; the three memories
+  must end the same. Report: `Reports\Vulkan ports\i740.md`.
 - **Rendition Verite V2100 and V2200** (`verite_v2100`: Diamond Stealth II S220, BIOS 1.36,
   `video/verite/v2100_s220_136a.rom`, 4 MB; `verite_v2200`: QDI Vision-1 as a PCI card, BIOS 1.44,
   `video/verite/v2200_qdi_144.rom`, 8 MB; `verite_v2200_agp`: the same board on the AGP bus, `DEVICE_AGP`,
