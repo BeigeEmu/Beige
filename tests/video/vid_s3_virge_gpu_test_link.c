@@ -1,0 +1,126 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          The rest of the emulator, as far as vid_s3_virge_gpu_test.c's
+ *          copy of vid_s3_virge.c names it: kept apart from the other
+ *          stubs, which include the emulator's headers.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+/*
+ * The rest of the device: vid_s3_virge.c's register, SVGA, PCI and thread
+ * code is linked but never run by the test (it drives only the 3D engine's
+ * batch functions), so these stand in for the emulator's symbols. A data
+ * symbol is a zeroed block; a function says which it is and aborts.
+ */
+#define STUB_DATA(n) unsigned char n[4096] __attribute__((aligned(64)));
+#define STUB_FUNC(n)                                                    \
+    void n(void);                                                       \
+    void n(void)                                                        \
+    {                                                                   \
+        fprintf(stderr, "S3 ViRGE GPU test: %s called\n", #n);          \
+        abort();                                                        \
+    }
+
+
+void
+always_log(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+}
+
+STUB_DATA(cpu_states)
+STUB_DATA(cpuclock)
+STUB_FUNC(ddc_close)
+STUB_FUNC(ddc_init)
+STUB_FUNC(debug_cmd_set_device_hook)
+STUB_FUNC(device_get_bios_flags)
+STUB_FUNC(device_get_bios_local)
+STUB_FUNC(device_get_config_bios)
+STUB_FUNC(device_get_config_int)
+STUB_FUNC(dma_bm_read)
+STUB_FUNC(fatal)
+STUB_FUNC(i2c_gpio_close)
+STUB_FUNC(i2c_gpio_get_bus)
+STUB_FUNC(i2c_gpio_get_scl)
+STUB_FUNC(i2c_gpio_get_sda)
+STUB_FUNC(i2c_gpio_init)
+STUB_FUNC(i2c_gpio_set)
+STUB_FUNC(io_removehandler)
+STUB_FUNC(io_sethandler)
+STUB_FUNC(mem_mapping_add)
+STUB_FUNC(mem_mapping_disable)
+STUB_FUNC(mem_mapping_set_addr)
+STUB_FUNC(mem_mapping_set_handler)
+STUB_FUNC(mem_mapping_set_write_l_run)
+STUB_FUNC(pci_add_card)
+STUB_FUNC(pci_irq)
+STUB_FUNC(rom_init)
+STUB_FUNC(rom_present)
+STUB_FUNC(svga_close)
+STUB_FUNC(svga_in)
+STUB_FUNC(svga_init)
+STUB_FUNC(svga_out)
+STUB_FUNC(svga_read_linear)
+STUB_FUNC(svga_readl_linear)
+STUB_FUNC(svga_readw_linear)
+STUB_FUNC(svga_recalctimings)
+STUB_FUNC(svga_render_15bpp_highres)
+STUB_FUNC(svga_render_15bpp_lowres)
+STUB_FUNC(svga_render_16bpp_highres)
+STUB_FUNC(svga_render_16bpp_lowres)
+STUB_FUNC(svga_render_24bpp_highres)
+STUB_FUNC(svga_render_24bpp_lowres)
+STUB_FUNC(svga_render_2bpp_highres)
+STUB_FUNC(svga_render_2bpp_lowres)
+STUB_FUNC(svga_render_2bpp_s3_highres)
+STUB_FUNC(svga_render_2bpp_s3_lowres)
+STUB_FUNC(svga_render_32bpp_highres)
+STUB_FUNC(svga_render_32bpp_lowres)
+STUB_FUNC(svga_render_8bpp_highres)
+STUB_FUNC(svga_render_8bpp_lowres)
+STUB_FUNC(svga_set_ramdac_type)
+STUB_FUNC(svga_vert_int_active)
+STUB_FUNC(svga_vert_int_crtc_write)
+STUB_FUNC(svga_write_linear)
+STUB_FUNC(svga_writel_linear)
+STUB_FUNC(svga_writew_linear)
+STUB_FUNC(thread_create_event)
+STUB_FUNC(thread_create_named)
+STUB_FUNC(thread_destroy_event)
+STUB_FUNC(thread_reset_event)
+STUB_FUNC(thread_wait)
+STUB_FUNC(thread_wait_event)
+STUB_FUNC(timer_add)
+STUB_FUNC(timer_disable)
+STUB_FUNC(timer_on_auto)
+STUB_FUNC(tvp3026_conv_16to32)
+STUB_DATA(video_15to32)
+STUB_DATA(video_16to32)
+STUB_FUNC(video_clamp_vram)
+STUB_FUNC(video_force_resize_set_monitor)
+STUB_FUNC(video_inform_monitor)
+STUB_DATA(video_monitor_pending)
+STUB_FUNC(vinput_close)
+STUB_FUNC(vinput_field_lines)
+STUB_FUNC(vinput_field_period)
+STUB_FUNC(vinput_init)
+STUB_FUNC(vinput_line)
+STUB_FUNC(vinput_next_field)
+STUB_FUNC(vinput_width)
+STUB_DATA(xga_active)

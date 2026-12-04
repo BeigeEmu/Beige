@@ -662,6 +662,32 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     inbox "Chips & Technologies 65550 PCI" driver works at 8 and 16 bpp up to 1024x768x8; the VLB
     card is untested with a guest driver.
   - `debug_cmd dev` dumps both cards' registers.
+- S3 ViRGE 3D engine on the host GPU (2026-12-04, every ViRGE in `vid_s3_virge.c`: ViRGE, /VX, /DX, /GX, /GX2, /MX,
+  /MX+; option "Draw 3D on the host GPU (Vulkan)", `gpu_raster`, off; `VIRGE_GPU=1` turns it on for every card). Off,
+  or with no Vulkan device, the CPU renderer and its render threads run as before. The lane (`s3d_gpu_*`, before
+  `queue_triangle()`) works on the FIFO thread: `queue_triangle()` hands it the triangle, which joins the batch by the
+  render threads' own rules (`s3d_batch_accepts()`: one destination and Z buffer, rows that share no bytes, textures
+  outside them); `s3d_gpu_spans()` walks its lines as `tri()` does (clipping, HC skips) into spans of one row; the
+  batch is shaded synchronously -- the write ranges and textures uploaded to the `nv_gpu_vk.c` VRAM mirror, one
+  workgroup per 64 pixels of a row, each invocation one pixel walking the row's spans in submission order (so overlap
+  keeps the CPU's order), the write ranges copied back and only bytes that changed against the snapshot stored (CPU
+  writes in between survive) -- when a triangle does not fit the batch, before a 2D BitBLT, when the guest polls the
+  engine's busy bits (8504h/8505h; the FIFO thread is woken to flush), after 1 ms idle, and at reset/close. Kernel
+  `vid_s3_virge_gpu.comp` (SPIR-V via `scripts/regen-virge-gpu-spv.sh` into `src/include/beige/virge_3d_gpu_spv.h`):
+  the closed form of `tri()`'s int32 interpolants (line base + (dX x dxs) >> 5 + k dX, mod 2^32), every dest_pixel
+  mode, texel format, sampler (mip, bilinear, perspective with the ViRGE's 12 or the DX/GX2's 8-bit scale), fog,
+  blending, Z function and dither as C has them -- including C's integer quirks: perspective's
+  `((1ULL << 27) << 19) / (int64_t) w` divides unsigned (a negative W gives 0), blending's r in int and g/b in
+  unsigned. A triangle with no clipping rectangle and a line off 0-4095, a texture past VRAM, 32 bpp, aliasing rows
+  or a texture inside its own buffers is drawn on the CPU (`s3d_gpu_fallback()`, reason logged once, totals at close).
+  `VIRGE_3D_VERIFY=1` shades every batch again serially on the CPU over the same VRAM, keeps the CPU's result and
+  logs differing bytes. Test `tests/video/vid_s3_virge_gpu_test.c` (S3.VirgeGpu: random triangles over every command,
+  format, sampler, blend, fog, Z, clip, dither, filter and both perspective scales; `VT_*` pins a feature; exits 77
+  without Vulkan): 25841 triangles in 9428 batches, 0 differ. Verified on `Work-Rigs\vk-virge\vk-virge-w98` (Win98
+  SE's inbox ViRGE/DX driver, 3DMark 99 MAX at 800x600x16): Game 1 with `VIRGE_3D_VERIFY`, 105441 triangles in 2397
+  batches, 0 differ, none on the CPU. The benchmark stops at Game 2's "Processing textures" with the CPU renderer too
+  (EIP frozen at an FLD at B00D4004h with IF set and no interrupt taken: not the lane). Report:
+  `F:\Claude\Beige\Reports\Vulkan ports\virge.md`.
 - Aquarius VGA-22, an NCR 77C22E on 16-bit ISA (2026-12-02, `src/video/vid_ncr77c22.c`, `aquarius_vga22`;
   SC11483 RAMDAC, 512 KB/1 MB/2 MB, default 1 MB; BIOS NCR & Award N2.6, `roms/video/ncr/aquarius_vga22_ncr77c22e_n2.6.bin`).
   Registers from the BIOS and VGADOC's NCR.TXT (no datasheet): SR05 unlock, SR08 = 20h, host/display offsets
