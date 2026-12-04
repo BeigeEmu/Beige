@@ -69,6 +69,64 @@ uint32_t    pcxr_render_tiles(pcxr_job_t *job, uint32_t *rgb, uint32_t first, ui
 
 void pcxr_render(const pcxr_frame_t *f, uint32_t *rgb, pcxr_result_t *res);
 
+/* The GPU lane's records (vid_powervr_pcx_gpu.comp), made from a prepared
+   job by pcxr_gpu_build(): one span record per 32 cells of a row (a
+   workgroup each), the tile it is in, its objects and planes, and the
+   expanded instruction schedule the span runs with (the decoder state runs
+   on from span to span, so spans of one tile can run different ones).
+   Every field is 4 bytes; the layouts are the kernel's. */
+typedef struct {
+    uint32_t a_lo, a_hi, b_lo, b_hi; /* A and B, 64-bit two's complement */
+    int32_t  c;
+    uint32_t index, instr, n_edges;
+} pcxr_gpu_plane_t;
+
+typedef struct {
+    uint32_t first, count, last_in_region, pad;
+} pcxr_gpu_object_t;
+
+typedef struct {
+    uint32_t first_object, n_objects, plain, pad;
+} pcxr_gpu_tile_t;
+
+typedef struct {
+    uint32_t tile, x, y;
+    int32_t  sched; /* schedule word of plane p: sched + p */
+} pcxr_gpu_span_t;
+
+/* Words of the frame header at the start of the schedule buffer. */
+#define PCXR_GPU_HDR_WORDS 256
+
+typedef struct {
+    /* in: where to write, and how much fits */
+    pcxr_gpu_plane_t  *planes;
+    pcxr_gpu_object_t *objects;
+    pcxr_gpu_tile_t   *tiles;
+    pcxr_gpu_span_t   *spans;
+    uint32_t          *sched; /* PCXR_GPU_HDR_WORDS of header, then the schedules */
+    uint32_t           cap_planes, cap_objects, cap_tiles, cap_spans, cap_sched;
+    /* out */
+    uint32_t           n_planes, n_objects, n_tiles, n_spans, n_sched;
+} pcxr_gpu_rec_t;
+
+enum {
+    PCXR_GPU_OK = 0,
+    PCXR_GPU_FULL_PLANES,
+    PCXR_GPU_FULL_OBJECTS,
+    PCXR_GPU_FULL_TILES,
+    PCXR_GPU_FULL_SPANS,
+    PCXR_GPU_FULL_SCHED,
+    PCXR_GPU_OVERLAP, /* two tiles cover one span: only drawn in order */
+    PCXR_GPU_NOMEM,
+    PCXR_GPU_EMPTY,   /* no span on the screen */
+    PCXR_GPU_REASONS
+};
+
+/* Build the records for a job pcxr_prepare() made. Returns PCXR_GPU_OK or
+   why the frame cannot go to the GPU. */
+int         pcxr_gpu_build(pcxr_job_t *job, pcxr_gpu_rec_t *r);
+const char *pcxr_gpu_reason(int why);
+
 /* Pack 0x00RRGGBB into the PACKMODE output format. bytes_per_pixel is
    returned; returns the packed value in *out (little endian). */
 int pcxr_pack(uint32_t packmode, uint32_t rgb, int x, int y, uint32_t *out);
