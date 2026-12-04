@@ -271,6 +271,25 @@ BtBatch::onFinished()
         else
             r.outcome = "Beige exited early";
     }
+    /* A boot that did not end well keeps Beige's log and how Beige ended,
+       to find out why afterwards (the scratch folder is gone by now). */
+    if ((r.outcome == "Beige exited early") || (r.outcome == "timed out") || (r.outcome == "Beige fatal error")) {
+        QString how = runner->lastCrashed() ? QString("crashed (%1)").arg((quint32) runner->lastExitCode(), 8, 16, QChar('0'))
+                                            : QString("exit code %1").arg(runner->lastExitCode());
+        how += QString(", %1 automation connection(s)").arg(runner->lastConnects());
+        r.detail = r.detail.isEmpty() ? how : r.detail + "; " + how;
+        const QByteArray log = runner->lastLog();
+        if (!log.isEmpty()) {
+            r.log = shot_name(cur, jobs[cur].name);
+            r.log.chop(4);
+            r.log += ".log";
+            QFile lf(outDir + "/" + r.log);
+            if (lf.open(QIODevice::WriteOnly))
+                lf.write(log);
+            else
+                r.log.clear();
+        }
+    }
     next();
 }
 
@@ -323,7 +342,8 @@ BtBatch::writeReport() const
             o << "| " << (i + 1) << " | " << QString(jobs[i].name).replace('|', '/') << " | " << jobs[i].target << " | "
               << jobs[i].level << " | " << r.outcome << " | " << ((r.lastCode >= 0) ? hex2(r.lastCode) : "-") << " | "
               << r.codes << " | " << screen << " | "
-              << (r.shot.isEmpty() ? QString("-") : r.shot.startsWith('(') ? r.shot : QString("[png](<%1>)").arg(r.shot)) << " |\n";
+              << (r.shot.isEmpty() ? (r.log.isEmpty() ? QString("-") : QString("[log](<%1>)").arg(r.log))
+                                   : r.shot.startsWith('(') ? r.shot : QString("[png](<%1>)").arg(r.shot)) << " |\n";
         }
         o << "\nLast POST: the POST card's last code; Codes: how many were written. A machine that stops at a "
              "prompt or a missing boot disk has finished its POST; a graphics screen is often a logo still on "
@@ -343,7 +363,7 @@ BtBatch::writeReport() const
             screen.replace('\t', ' ');
             o << jobs[i].name << "\t" << jobs[i].target << "\t" << jobs[i].level << "\t" << r.outcome << "\t"
               << ((r.lastCode >= 0) ? hex2(r.lastCode) : "") << "\t" << r.codes << "\t" << trail.join(' ') << "\t"
-              << screen << "\t" << r.shot << "\t" << r.wallMs << "\n";
+              << screen << "\t" << (r.shot.isEmpty() ? r.log : r.shot) << "\t" << r.wallMs << "\n";
         }
     }
 }
