@@ -390,6 +390,11 @@ endif()
 
 add_subdirectory(osd)
 
+# Beige: BIOS identification and beigebios-scan (the BIOS tester's scanner).
+if(BEIGE_BUILD_BIOS_TESTER)
+    add_subdirectory(bios_id)
+endif()
+
 if (HAIKU_NATIVE)
     # Unlike the SDL UI, the native Haiku UI has the VM manager and the
     # settings-only mode, so it does not define USE_SDL_UI.
