@@ -732,7 +732,7 @@ n9_pl(const n9_plane_t *p, float x, float y)
 }
 
 typedef struct n9_3d_t {
-    n9_t    *n9;
+    n9_3d_ctx_t *n9;
     n9_tex_t tex;
     uint32_t c3d;
     uint32_t tc;
@@ -856,7 +856,7 @@ n9_3d_clipped(const n9_3d_t *s, int x, int y)
 static void
 n9_3d_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *spec, int have_tex, uint32_t texel, int comp_w)
 {
-    n9_t    *n9 = s->n9;
+    n9_3d_ctx_t *n9 = s->n9;
     uint32_t c3d = s->c3d;
     int      a, r, g, b;
     uint32_t addr;
@@ -1529,7 +1529,7 @@ n9_3d_batch_takes(n9_3d_ctx_t *n9, const n9_3d_t *s, const n9_tri_t *t)
 }
 
 #else
-#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/vid_n9_i128_vk.h>
 #    include <beige/n9_i128_gpu_spv.h>
 
 #    define N9B_STATES 128
@@ -1613,7 +1613,7 @@ typedef struct n9_3d_batch_t {
     n9_rng_t   frng[N9B_RNG];
     int        nfrng;
     /* the GPU */
-    nv_gpu_vk_t vk;
+    n9_vk_t vk;
     uint32_t    lodt[N9_LODT];
     uint32_t    row_count[N9B_ROWS], row_first[N9B_ROWS];
     VkBufferCopy up[N9B_RNG], down[N9B_RNG];
@@ -1629,7 +1629,7 @@ static void
 n9_3d_fallback(n9_3d_batch_t *b, int why)
 {
     if (!b->fb[why]++)
-        nv_gpu_log("N9 GPU: to the CPU (first time): %s\n", n9fb_name[why]);
+        n9_vk_log("N9 GPU: to the CPU (first time): %s\n", n9fb_name[why]);
 }
 
 static inline int
@@ -1758,9 +1758,15 @@ n9_batch_conflicts(const n9_3d_batch_t *b, const n9_rng_t *r)
     return 0;
 }
 
+/* The batch's ranges never meet one another: a range of the same buffer
+   near or across another is joined to it, and a joined range takes in any
+   other it now reaches (so the upload and download copies never overlap,
+   as vkCmdCopyBuffer requires, and the verifier reads each byte once). */
 static int
 n9_batch_add_rng(n9_3d_batch_t *b, const n9_rng_t *r)
 {
+    int j = -1;
+
     for (int i = 0; i < b->nrng; i++) {
         n9_rng_t *o = &b->rng[i];
 
@@ -1768,12 +1774,33 @@ n9_batch_add_rng(n9_3d_batch_t *b, const n9_rng_t *r)
             (r->lo <= o->hi + 4096) && (r->hi + 4096 >= o->lo)) {
             o->lo = MIN(o->lo, r->lo);
             o->hi = MAX(o->hi, r->hi);
-            return 1;
+            j     = i;
+            break;
         }
     }
-    if (b->nrng >= N9B_RNG)
-        return 0;
-    b->rng[b->nrng++] = *r;
+    if (j < 0) {
+        if (b->nrng >= N9B_RNG)
+            return 0;
+        b->rng[b->nrng++] = *r;
+        return 1;
+    }
+    for (int again = 1; again;) {
+        again = 0;
+        for (int i = 0; i < b->nrng; i++) {
+            n9_rng_t *o = &b->rng[i], *g = &b->rng[j];
+
+            if ((i == j) || (o->kind != g->kind) || (o->org != g->org) || (o->pitch != g->pitch) || (o->size != g->size) ||
+                (o->lo > g->hi + 4096) || (o->hi + 4096 < g->lo))
+                continue;
+            g->lo = MIN(g->lo, o->lo);
+            g->hi = MAX(g->hi, o->hi);
+            b->rng[i] = b->rng[--b->nrng];
+            if (j == b->nrng)
+                j = i;
+            again = 1;
+            break;
+        }
+    }
     return 1;
 }
 
@@ -1952,16 +1979,16 @@ n9_gpu_wait(n9_3d_ctx_t *c)
 
     if (!b->inflight)
         return;
-    t0 = nv_gpu_now_us();
+    t0 = n9_vk_now_us();
     b->vk.vkWaitForFences(b->vk.dev, 1, &b->vk.slot[0].fence, VK_TRUE, UINT64_MAX);
-    b->us_wait += nv_gpu_now_us() - t0;
+    b->us_wait += n9_vk_now_us() - t0;
     for (int i = 0; i < b->nfrng; i++) {
         const n9_rng_t *r = &b->frng[i];
 
         if (r->kind == RNG_TEX)
             continue;
         if (!b->vk.vram_import)
-            memcpy(c->vram + r->lo, (uint8_t *) b->vk.b[NV_GPU_B_VSTAGE].map + r->lo, r->hi - r->lo);
+            memcpy(c->vram + r->lo, (uint8_t *) b->vk.b[N9_VK_B_VSTAGE].map + r->lo, r->hi - r->lo);
         if (c->changedvram) {
             for (uint32_t pg = r->lo >> 12; pg <= ((r->hi - 1) >> 12); pg++)
                 c->changedvram[pg] = c->framecount;
@@ -1978,12 +2005,12 @@ static int
 n9_gpu_submit(n9_3d_ctx_t *c)
 {
     n9_3d_batch_t    *b  = c->b;
-    nv_gpu_vk_slot_t *sl = &b->vk.slot[0];
-    n9g_state_t      *gs = (n9g_state_t *) sl->rech[NV_GPU_R_STATES].map;
-    n9g_tri_t        *gt = (n9g_tri_t *) sl->rech[NV_GPU_R_TRIS].map;
-    n9_span_t        *gsp = (n9_span_t *) sl->rech[NV_GPU_R_SPANS].map;
-    uint32_t         *gr  = (uint32_t *) sl->rech[NV_GPU_R_ROWS].map;
-    uint8_t          *stage = (uint8_t *) b->vk.b[NV_GPU_B_VSTAGE].map;
+    n9_vk_slot_t *sl = &b->vk.slot[0];
+    n9g_state_t      *gs = (n9g_state_t *) sl->rech[N9_VK_R_STATES].map;
+    n9g_tri_t        *gt = (n9g_tri_t *) sl->rech[N9_VK_R_TRIS].map;
+    n9_span_t        *gsp = (n9_span_t *) sl->rech[N9_VK_R_SPANS].map;
+    uint32_t         *gr  = (uint32_t *) sl->rech[N9_VK_R_ROWS].map;
+    uint8_t          *stage = (uint8_t *) b->vk.b[N9_VK_B_VSTAGE].map;
     VkCommandBuffer   cb  = sl->cb;
     uint32_t          nrows = 0, at = 0, pc[2];
     int               xmax = 0, chunks, nup = 0, ndown = 0;
@@ -2028,7 +2055,7 @@ n9_gpu_submit(n9_3d_ctx_t *c)
         if (r->kind != RNG_TEX)
             b->down[ndown++] = (VkBufferCopy) { r->lo, r->lo, r->hi - r->lo };
     }
-    memcpy(b->vk.b[NV_GPU_B_TSTAGE].map, b->lodt, sizeof(b->lodt));
+    memcpy(b->vk.b[N9_VK_B_TSTAGE].map, b->lodt, sizeof(b->lodt));
 
     {
         VkCommandBufferBeginInfo bi    = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
@@ -2044,12 +2071,12 @@ n9_gpu_submit(n9_3d_ctx_t *c)
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         b->vk.vkResetCommandBuffer(cb, 0);
         b->vk.vkBeginCommandBuffer(cb, &bi);
-        b->vk.vkCmdCopyBuffer(cb, b->vk.b[NV_GPU_B_VSTAGE].buf, b->vk.b[NV_GPU_B_VRAM].buf, nup, b->up);
-        b->vk.vkCmdCopyBuffer(cb, b->vk.b[NV_GPU_B_TSTAGE].buf, b->vk.b[NV_GPU_B_TEX].buf, 1, &lc);
+        b->vk.vkCmdCopyBuffer(cb, b->vk.b[N9_VK_B_VSTAGE].buf, b->vk.b[N9_VK_B_VRAM].buf, nup, b->up);
+        b->vk.vkCmdCopyBuffer(cb, b->vk.b[N9_VK_B_TSTAGE].buf, b->vk.b[N9_VK_B_TEX].buf, 1, &lc);
         for (int i = 0; i < 4; i++)
             if (rc[i].size)
                 b->vk.vkCmdCopyBuffer(cb, sl->rech[i].buf, sl->rec[i].buf, 1, &rc[i]);
-        nv_gpu_vk_barrier(&b->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        n9_vk_barrier(&b->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         b->vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, b->vk.pl, 0, 1, &sl->dset, 0, NULL);
@@ -2058,11 +2085,11 @@ n9_gpu_submit(n9_3d_ctx_t *c)
         pc[1] = c->vram_mask;
         b->vk.vkCmdPushConstants(cb, b->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         b->vk.vkCmdDispatch(cb, nrows, (uint32_t) chunks, 1);
-        nv_gpu_vk_barrier(&b->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        n9_vk_barrier(&b->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
         if (ndown)
-            b->vk.vkCmdCopyBuffer(cb, b->vk.b[NV_GPU_B_VRAM].buf, b->vk.b[NV_GPU_B_VSTAGE].buf, ndown, b->down);
-        nv_gpu_vk_barrier(&b->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+            b->vk.vkCmdCopyBuffer(cb, b->vk.b[N9_VK_B_VRAM].buf, b->vk.b[N9_VK_B_VSTAGE].buf, ndown, b->down);
+        n9_vk_barrier(&b->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_HOST_READ_BIT);
         b->vk.vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
@@ -2117,6 +2144,13 @@ n9_gpu_verify(n9_3d_ctx_t *c)
             size_t n = b->rng[i].hi - b->rng[i].lo;
 
             memcpy(gpu + o, c->vram + b->rng[i].lo, n);
+            o += n;
+        }
+    o = 0; /* restored only once every range is read (they never meet, but be safe) */
+    for (int i = 0; i < b->nrng; i++)
+        if (b->rng[i].kind != RNG_TEX) {
+            size_t n = b->rng[i].hi - b->rng[i].lo;
+
             memcpy(c->vram + b->rng[i].lo, pre + o, n);
             o += n;
         }
@@ -2141,12 +2175,17 @@ n9_gpu_verify(n9_3d_ctx_t *c)
         if (bad) {
             b->v_bad++;
             if (b->v_bad <= 32)
-                nv_gpu_log("N9 3D verify (GPU): flush %llu: %u of %u bytes differ (first at %06X: GPU %02X, CPU %02X), %d triangles\n",
+            {
+                n9_vk_log("N9 3D verify (GPU): flush %llu: %u of %u bytes differ (first at %06X: GPU %02X, CPU %02X, before %02X), %d triangles, %d states, %d ranges\n",
                            (unsigned long long) b->v_flushes, (unsigned) bad, (unsigned) len, (unsigned) first,
-                           gpu[first_o], c->vram[first], b->ntri);
+                           gpu[first_o], c->vram[first], pre[first_o], b->ntri, b->nst, b->nrng);
+                for (int i = 0; i < b->nrng; i++)
+                    n9_vk_log("  range %d: %06X-%06X kind %d org %06X pitch %u size %u\n", i, b->rng[i].lo, b->rng[i].hi, b->rng[i].kind,
+                              b->rng[i].org, b->rng[i].pitch, b->rng[i].size);
+            }
         }
         if (!(b->v_flushes & 1023) || (bad && (b->v_bad <= 32)))
-            nv_gpu_log("N9 3D verify (GPU): %llu flushes compared, %llu differed\n", (unsigned long long) b->v_flushes,
+            n9_vk_log("N9 3D verify (GPU): %llu flushes compared, %llu differed\n", (unsigned long long) b->v_flushes,
                        (unsigned long long) b->v_bad);
     }
     free(pre);
@@ -2221,7 +2260,7 @@ n9_3d_gpu_open(n9_3d_ctx_t *c, int gpu, uint8_t **vram, size_t vram_alloc)
     b->tri_st = (int *) calloc(N9B_TRIS, sizeof(int));
     b->sp     = (n9_span_t *) calloc(N9B_SPANS, sizeof(n9_span_t));
     if (b->st && b->tri && b->tri_st && b->sp) {
-        const nv_gpu_vk_desc_t d = {
+        const n9_vk_desc_t d = {
             .tag        = "N9 GPU",
             .app_name   = "Beige Number Nine Imagine 128",
             .vram_size  = c->vram_size,
@@ -2237,13 +2276,13 @@ n9_3d_gpu_open(n9_3d_ctx_t *c, int gpu, uint8_t **vram, size_t vram_alloc)
             .vram_alloc = vram_alloc
         };
 
-        if (nv_gpu_vk_open(&b->vk, &d)) {
+        if (n9_vk_open(&b->vk, &d)) {
             n9_gpu_lod_table(b->lodt);
             b->verify = v && (*v == '1');
             c->b      = b;
             if (vram)
                 c->vram = *vram;
-            nv_gpu_log("N9 GPU: 3D on the host GPU%s%s\n", b->vk.vram_import ? ", frame buffer imported" : "",
+            n9_vk_log("N9 GPU: 3D on the host GPU%s%s\n", b->vk.vram_import ? ", frame buffer imported" : "",
                        b->verify ? ", every batch verified against the CPU (N9_3D_VERIFY)" : "");
             return 1;
         }
@@ -2264,18 +2303,18 @@ n9_3d_gpu_close(n9_3d_ctx_t *c)
     if (!b)
         return;
     n9_3d_flush(c, 1);
-    nv_gpu_log("N9 GPU: %llu batches on the GPU, %llu on the CPU; %llu triangles batched, %llu drawn at once on the CPU; "
+    n9_vk_log("N9 GPU: %llu batches on the GPU, %llu on the CPU; %llu triangles batched, %llu drawn at once on the CPU; "
                "%llu spans; %llu KB up, %llu KB down, waiting %llu us\n",
                (unsigned long long) b->batches, (unsigned long long) b->cpu_batches, (unsigned long long) b->tris,
                (unsigned long long) b->cpu_tris, (unsigned long long) b->spans, (unsigned long long) (b->up_bytes >> 10),
                (unsigned long long) (b->down_bytes >> 10), (unsigned long long) b->us_wait);
     for (int i = 0; i < N9FB_COUNT; i++)
         if (b->fb[i])
-            nv_gpu_log("N9 GPU: %llu to the CPU: %s\n", (unsigned long long) b->fb[i], n9fb_name[i]);
+            n9_vk_log("N9 GPU: %llu to the CPU: %s\n", (unsigned long long) b->fb[i], n9fb_name[i]);
     if (b->verify)
-        nv_gpu_log("N9 3D verify (GPU): %llu flushes compared, %llu differed\n", (unsigned long long) b->v_flushes,
+        n9_vk_log("N9 3D verify (GPU): %llu flushes compared, %llu differed\n", (unsigned long long) b->v_flushes,
                    (unsigned long long) b->v_bad);
-    nv_gpu_vk_close(&b->vk);
+    n9_vk_close(&b->vk);
     c->b       = NULL;
     c->pending = 0;
     free(b->st);

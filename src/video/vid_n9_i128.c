@@ -254,6 +254,9 @@ typedef struct n9_t {
     n9_3d_ctx_t e3d; /* the 3D engine (vid_n9_i128_3d.c) */
 } n9_t;
 
+static inline n9_3d_ctx_t *n9_3d(n9_t *n9);
+static inline void n9_3d_done(n9_t *n9);
+
 static video_timings_t timing_n9_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 15, .read_w = 15, .read_l = 18 };
 static video_timings_t timing_n9_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 15, .read_w = 15, .read_l = 18 };
 

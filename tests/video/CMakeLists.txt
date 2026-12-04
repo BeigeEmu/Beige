@@ -212,6 +212,19 @@ if(BUILD_TESTING)
         )
         target_link_libraries(nv4_3d_replay_tests PRIVATE m)
         add_test(NAME NV4.Replay3D COMMAND nv4_3d_replay_tests)
+
+        # The Imagine 128's GPU lane against its CPU renderer
+        add_executable(n9_i128_3d_gpu_tests n9_i128_3d_gpu_test.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_n9_i128_vk.c)
+        target_compile_definitions(n9_i128_3d_gpu_tests PRIVATE N9_GPU_HAVE_VULKAN)
+        target_compile_options(n9_i128_3d_gpu_tests PRIVATE -ffp-contract=off)
+        target_include_directories(n9_i128_3d_gpu_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_BINARY_DIR}/src/include
+            ${NV4_TEST_VK_INCLUDE_DIR}
+        )
+        target_link_libraries(n9_i128_3d_gpu_tests PRIVATE m)
+        add_test(NAME N9.Gpu3D COMMAND n9_i128_3d_gpu_tests)
     endif()
 
     add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c mach64_busmaster_test_stubs.c)
