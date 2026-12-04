@@ -393,8 +393,7 @@ n9_tvp_write(n9_t *n9, int rs, uint8_t val)
 {
     rs &= 7;
     if (n9_do_log > 1)
-        n9_log("N9: TVP rs %i = %02X at %04X:%08X
-", rs, val, CS, cpu_state.pc);
+        n9_log("N9: TVP rs %i = %02X at %04X:%08X\n", rs, val, CS, cpu_state.pc);
     tvp3020_ramdac_out(rs, val, n9->svga.ramdac, &n9->svga);
     if ((rs < 4) && n9->clsvga)
         svga_out(n9_dac_port[rs], val, n9->clsvga);
