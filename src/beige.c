@@ -155,6 +155,7 @@ char       log_path[1024]   = { '\0' };     /* (O) full path of logfile */
 char       vm_name[1024]    = { '\0' };     /* (O) display name of the VM */
 int      do_nothing                             = 0;
 int      dump_missing                           = 0;
+static char *list_hardware_path                 = NULL; /* Beige: --list-hardware */
 int      clear_cmos                             = 0;
 #ifdef USE_INSTRUMENT
 uint8_t  instru_enabled                         = 0;
@@ -829,6 +830,7 @@ pc_show_usage(void)
             "--paused\t\t\t- start with the machine paused\n"
             "--sys-bios file\t\t- boot the motherboard BIOS image 'file' instead of the machine's own\n"
             "--vid-bios file\t\t- use the video BIOS image 'file' on the primary add-in video card\n"
+            "--list-hardware file\t- write the machines, video cards and their ROM files to 'file', then exit\n"
             "-A or --assetpath path\t\t- set 'path' to be asset path\n"
 #ifdef SHOW_EXTRA_PARAMS
             "-C or --config path\t\t- set 'path' to be config file\n"
@@ -1067,6 +1069,11 @@ usage:
 
             rpath = argv[++c];
             rom_add_path(rpath);
+        } else if (!strcasecmp(argv[c], "--list-hardware")) {
+            if ((c + 1) == argc)
+                goto usage;
+
+            list_hardware_path = argv[++c];
         } else if (!strcasecmp(argv[c], "--sys-bios") || !strcasecmp(argv[c], "--vid-bios")) {
             if ((c + 1) == argc)
                 goto usage;
@@ -1637,6 +1644,9 @@ pc_init_roms(void)
     int     c;
     int     m;
     char    tempc[512];
+
+    if (list_hardware_path != NULL)
+        exit(hardware_list_write(list_hardware_path) ? 0 : 1);
 
     if (dump_missing) {
         c = 0;

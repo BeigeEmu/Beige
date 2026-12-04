@@ -793,3 +793,9 @@ endforeach()
 
 configure_file(qt_translations.qrc.in ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
 target_sources(ui PRIVATE ${QM_FILES} ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
+
+# Beige: BeigeBIOS.exe, the BIOS tester's window (src/bios_tester). Added from
+# here so Qt's imported targets are visible to it.
+if(BEIGE_BUILD_BIOS_TESTER)
+    add_subdirectory(${CMAKE_SOURCE_DIR}/src/bios_tester ${CMAKE_BINARY_DIR}/src/bios_tester)
+endif()

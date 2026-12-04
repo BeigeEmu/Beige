@@ -447,6 +447,7 @@ enum {
 /* Core functions. */
 extern int             machine_count(void);
 extern int             machine_available(int m);
+extern int             hardware_list_write(const char *path); /* Beige: --list-hardware */
 extern const char *    machine_getname(int m);
 extern const char *    machine_get_internal_name(void);
 extern const char *    machine_get_nvr_name(void);

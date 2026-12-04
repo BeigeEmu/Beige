@@ -307,6 +307,65 @@ append(char *dst, size_t max, const char *s)
     strncat(dst, s, max - strlen(dst) - 1);
 }
 
+/* A set whose pieces are each a single file of one ROM folder: an exact match
+   even when the folder's files were not paired (the PS/2 Model 80's 72X7550,
+   -53, -56, -59 give no set pattern by name). Returns 1 with e->match set. */
+static int
+pieces_match(const bid_index_t *x, bid_entry_t *e)
+{
+    uint32_t crc[8], size[8];
+
+    if ((e->n_pieces < 2) || (e->n_pieces > 8))
+        return 0;
+    for (int p = 0; p < e->n_pieces; p++) {
+        FILE *f = fopen(e->pieces[p], "rb");
+        if (f == NULL)
+            return 0;
+        fseek(f, 0, SEEK_END);
+        long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        uint8_t *buf = (n > 0) ? malloc(n) : NULL;
+        int      ok  = buf && (fread(buf, 1, n, f) == (size_t) n);
+        fclose(f);
+        if (!ok) {
+            free(buf);
+            return 0;
+        }
+        crc[p]  = bid_crc32(buf, (uint32_t) n);
+        size[p] = (uint32_t) n;
+        free(buf);
+    }
+
+    /* Folders holding the first piece, then every other piece in the same one. */
+    for (int i = 0; i < x->n; i++) {
+        const idx_entry_t *ie = &x->e[i];
+        if (!ie->folder[0] || strchr(ie->pieces, ';') || (ie->crc != crc[0]) || (ie->size != size[0]))
+            continue;
+        char item[600];
+        snprintf(item, sizeof(item), "%s/%s", ie->folder, ie->pieces);
+        int all = 1;
+        for (int p = 1; all && (p < e->n_pieces); p++) {
+            int found = 0;
+            for (int k = 0; !found && (k < x->n); k++) {
+                const idx_entry_t *je = &x->e[k];
+                if (je->folder[0] && !strchr(je->pieces, ';') && (je->crc == crc[p]) && (je->size == size[p])
+                    && !strcmp(je->folder, ie->folder)) {
+                    found = 1;
+                    append(item, sizeof(item), ";");
+                    append(item, sizeof(item), je->pieces);
+                }
+            }
+            all = found;
+        }
+        if (all) {
+            snprintf(e->match, sizeof(e->match), "%s", item);
+            e->match_level = BID_MATCH_EXACT;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 void
 bid_index_match(const bid_index_t *x, bid_entry_t *e)
 {
@@ -324,6 +383,14 @@ bid_index_match(const bid_index_t *x, bid_entry_t *e)
             pci = ((uint32_t) in->optroms[r].pci_vendor << 16) | in->optroms[r].pci_device;
     }
 
+    /* The merged image first, then the pieces one by one, then the looser levels. */
+    for (int i = 0; i < x->n; i++)
+        if (x->e[i].folder[0] && (x->e[i].crc == in->crc32) && (x->e[i].size == in->size))
+            goto levels;
+    if (pieces_match(x, e))
+        return;
+
+levels:
     for (level = BID_MATCH_EXACT; level > BID_MATCH_NONE; level--) {
         char seen[64][96];
         int  nseen = 0;
