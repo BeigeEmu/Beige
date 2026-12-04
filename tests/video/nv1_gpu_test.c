@@ -35,6 +35,7 @@
 #include <string.h>
 
 #include "../../src/video/nv/nv1/nv1_engine.c"
+#include <beige/plat_unused.h>
 
 #define CHECK(cond)                                                    \
     do {                                                               \
@@ -60,6 +61,13 @@ pclog(const char *fmt, ...)
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
+}
+
+void
+pclog_ex(const char *fmt, va_list ap)
+{
+    if (getenv("NV1_TEST_LOG"))
+        vfprintf(stderr, fmt, ap);
 }
 
 void
@@ -130,21 +138,29 @@ rnd(void)
     return rng;
 }
 
-static nv1_t *
-card_new(uint32_t cfg0, uint32_t seed)
+/* the card's registers cleared and its VRAM filled from the seed */
+static void
+card_reset(nv1_t *nv1, uint32_t cfg0, uint32_t seed)
 {
-    nv1_t *nv1 = calloc(1, sizeof(nv1_t));
-
-    nv1->vram_size          = VRAM;
-    nv1->svga.vram          = malloc(VRAM);
-    nv1->svga.changedvram   = calloc(VRAM >> 12, 1);
-    nv1->svga.monitor       = &mon;
-    nv1->r_pfb[0x200 >> 2]  = cfg0;
-    rng                     = seed;
+    memset(nv1->r_pgraph, 0, sizeof(nv1->r_pgraph));
+    memset(&nv1->eng, 0, sizeof(nv1->eng));
+    nv1->r_pfb[0x200 >> 2] = cfg0;
+    rng                    = seed;
     for (uint32_t i = 0; i < VRAM; i++)
         nv1->svga.vram[i] = rnd() >> 24;
     PG(PGRAPH_CANVAS_MIN) = 0;
     PG(PGRAPH_CANVAS_MAX) = (1023u << 16) | 2047u;
+}
+
+static nv1_t *
+card_new(void)
+{
+    nv1_t *nv1 = calloc(1, sizeof(nv1_t));
+
+    nv1->vram_size        = VRAM;
+    nv1->svga.vram        = malloc(VRAM);
+    nv1->svga.changedvram = calloc(VRAM >> 12, 1);
+    nv1->svga.monitor     = &mon;
     return nv1;
 }
 
@@ -268,52 +284,47 @@ workload(nv1_t *nv1, uint32_t seed, int w, int h, int db, int nprims)
     }
 }
 
-/* One case: 1 if the GPU was there */
-static int
+/* Two cards: the lane off and on. The lane is opened once: unloading the
+   Vulkan loader and opening it again can crash in a driver's threads. */
+static nv1_t *cpu_card, *gpu_card;
+
+static void
 run_case(const char *name, uint32_t cfg0, int w, int h, uint32_t seed, int nprims, int expect_gpu)
 {
-    int    db  = (cfg0 >> 12) & 1;
-    nv1_t *cpu = card_new(cfg0, seed);
-    nv1_t *gpu = card_new(cfg0, seed);
-    int    bad = 0, first = -1;
+    int          db = (cfg0 >> 12) & 1;
+    int          bad = 0, first = -1;
+    nv1_batch_t *b = gpu_card->batch;
+    uint64_t     f0 = b->flushes, g0 = b->gpu_flushes, c0 = b->cpu_flushes, a0 = b->alias, v0 = b->v_bad;
 
+    card_reset(cpu_card, cfg0, seed);
+    card_reset(gpu_card, cfg0, seed);
     /* the canvas is the screen (the aliasing case draws past its rows) */
     for (int k = 0; k < 2; k++) {
-        nv1_t *c = k ? gpu : cpu;
+        nv1_t *c = k ? gpu_card : cpu_card;
         c->r_pgraph[(PGRAPH_CANVAS_MAX - 0x400000) >> 2] = expect_gpu ? (((uint32_t) (h - 1) << 16) | (uint32_t) (w - 1))
                                                                       : ((1023u << 16) | 2047u);
     }
-    nv1_batch_init(gpu);
-    if (!gpu->batch) {
-        card_free(cpu);
-        card_free(gpu);
-        return 0;
-    }
-    workload(cpu, seed * 7 + 1, w, h, db, nprims);
-    workload(gpu, seed * 7 + 1, w, h, db, nprims);
-    nv1_batch_flush(gpu);
+    workload(cpu_card, seed * 7 + 1, w, h, db, nprims);
+    workload(gpu_card, seed * 7 + 1, w, h, db, nprims);
+    nv1_batch_flush(gpu_card);
     for (uint32_t i = 0; i < VRAM; i++)
-        if (cpu->svga.vram[i] != gpu->svga.vram[i]) {
+        if (cpu_card->svga.vram[i] != gpu_card->svga.vram[i]) {
             if (first < 0)
                 first = i;
             bad++;
         }
-    nv1_batch_t *b = gpu->batch;
-    printf("%-28s %6llu batches, %6llu on the GPU, %4llu on the CPU (%llu aliasing): %s\n", name,
-           (unsigned long long) b->flushes, (unsigned long long) b->gpu_flushes, (unsigned long long) b->cpu_flushes,
-           (unsigned long long) b->alias, bad ? "DIFFERS" : "same bytes");
+    printf("%-22s %4llu batches, %4llu on the GPU, %3llu on the CPU (%llu aliasing): %s\n", name,
+           (unsigned long long) (b->flushes - f0), (unsigned long long) (b->gpu_flushes - g0),
+           (unsigned long long) (b->cpu_flushes - c0), (unsigned long long) (b->alias - a0), bad ? "DIFFERS" : "same bytes");
     if (bad)
-        fprintf(stderr, "  %d bytes differ, first at %06X (CPU %02X, GPU %02X)\n", bad, first, cpu->svga.vram[first],
-                gpu->svga.vram[first]);
+        fprintf(stderr, "  %d bytes differ, first at %06X (CPU %02X, GPU %02X)\n", bad, first, cpu_card->svga.vram[first],
+                gpu_card->svga.vram[first]);
     CHECK(!bad);
-    CHECK(!b->v_bad);
+    CHECK(b->v_bad == v0);
     if (expect_gpu)
-        CHECK(b->gpu_flushes > 0);
+        CHECK(b->gpu_flushes > g0);
     else
-        CHECK(b->alias > 0);
-    card_free(cpu);
-    card_free(gpu);
-    return 1;
+        CHECK(b->alias > a0);
 }
 
 int
@@ -324,12 +335,17 @@ main(void)
 #else
     setenv("NV1_GPU_VERIFY", "1", 1);
 #endif
-    /* PFB CONFIG_0: 9:8 depth (1 8 bpp, 2 16, 3 32), 6:4 width (1 = 640,
-       3 = 1024), 12 double buffer */
-    if (!run_case("640x480x8", 0x0110, 640, 480, 11, 600, 1)) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    cpu_card = card_new();
+    gpu_card = card_new();
+    nv1_batch_init(gpu_card);
+    if (!gpu_card->batch) {
         printf("NV1 GPU test: no Vulkan device, skipped\n");
         return 0;
     }
+    /* PFB CONFIG_0: 9:8 depth (1 8 bpp, 2 16, 3 32), 6:4 width (0 = 576,
+       1 = 640, 2 = 800, 3 = 1024), 12 double buffer */
+    run_case("640x480x8", 0x0110, 640, 480, 11, 600, 1);
     run_case("640x480x16", 0x0210, 640, 480, 12, 600, 1);
     run_case("640x480x32", 0x0310, 640, 480, 13, 600, 1);
     run_case("800x600x16 double", 0x1220, 800, 600, 14, 600, 1);
@@ -338,6 +354,8 @@ main(void)
     run_case("1024x768x8 double", 0x1130, 1024, 768, 17, 400, 1);
     /* 576 wide, drawn up to 2047: pixels past the row alias */
     run_case("576 wide, aliasing", 0x0200, 2000, 400, 18, 200, 0);
+    card_free(cpu_card);
+    card_free(gpu_card);
     printf("NV1 GPU test: %d failure(s), %d verify mismatch line(s)\n", failures, verify_lines);
     return failures || verify_lines;
 }
