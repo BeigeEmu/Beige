@@ -19,7 +19,7 @@
 #include "bios_id.h"
 
 /* Raise when the analysis or grouping changes: the cache is then rebuilt. */
-#define INDEX_HEADER "BEIGEBIOS-INDEX 4"
+#define INDEX_HEADER "BEIGEBIOS-INDEX 10"
 
 typedef struct idx_entry_t {
     char    *folder; /* "machines/p2bls" */

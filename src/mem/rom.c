@@ -798,7 +798,7 @@ bios_override_load_file(bios_override_t *ovr, const char *fn)
 }
 
 static int
-bios_load_override(uint32_t addr, int sz)
+bios_load_override(uint32_t addr, int sz, int invert)
 {
     uint8_t *ptr;
     uint32_t win;
@@ -821,6 +821,10 @@ bios_load_override(uint32_t addr, int sz)
     }
 
     bios_override_place(ptr, win, sys_bios_override.data, sys_bios_override.size);
+    /* An image is in the chip's own order; a board that sees its 64K halves
+       swapped (bios_load_intel()'s invert) sees the override so too. */
+    if (invert)
+        bios_override_swap64k(ptr, win);
     pclog("BIOS override: %u bytes in a %u-byte window at %05X\n",
           sys_bios_override.size, win, biosaddr);
 
@@ -879,7 +883,7 @@ bios_load(const char *fn1, const char *fn2, uint32_t addr, int sz, int off, int 
     int      old_sz = sz;
 
     if ((sys_bios_override.data != NULL) && !(flags & FLAG_AUX))
-        return bios_load_override(addr, sz);
+        return bios_load_override(addr, sz, 0);
 
     /*
         f0000, 65536 = prepare 64k rom starting at f0000, load 64k bios at 0000
@@ -931,7 +935,7 @@ bios_load_quad(const char *fn1, const char *fn2, const char *fn3, const char *fn
     uint8_t *ptr = NULL;
 
     if (sys_bios_override.data != NULL)
-        return bios_load_override(addr, sz);
+        return bios_load_override(addr, sz, 0);
 
     if (!bios_only)
         ptr = rom_reset(addr, sz);
@@ -1184,7 +1188,7 @@ bios_load_intel(const char *fn1, const char *fn2, const int sz, const int invert
     char *   nfn          = NULL;
 
     if (sys_bios_override.data != NULL)
-        return bios_load_override(0x00100000 - sz, sz);
+        return bios_load_override(0x00100000 - sz, sz, invert);
 
     while (next) {
         ret = ret && bios_load_intel_file(fn1, (char *) next_fn, &nfn, &total_size,

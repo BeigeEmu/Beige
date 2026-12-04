@@ -130,6 +130,8 @@ typedef struct bid_entry_t {
     char       *pieces[8];     /* paths, in merge order */
     const char *paired_by;     /* "name", "content", "header" */
     int         ambiguous;     /* another order scored the same */
+    int         a16_swapped;   /* Intel set: analyzed with the 64K halves swapped
+                                  (the board inverts A16); data stays chip order */
     uint8_t    *data;          /* merged image */
     uint32_t    size;
     bid_info_t *info;

@@ -113,5 +113,6 @@ extern void bios_override_clear(bios_override_t *ovr);
    down when smaller, its top win bytes when larger. */
 extern void bios_override_place(uint8_t *dst, uint32_t win, const uint8_t *img, uint32_t size);
 extern uint32_t bios_override_window(uint32_t size);
+extern void bios_override_swap64k(uint8_t *dst, uint32_t win);
 
 #endif /*EMU_ROM_H*/

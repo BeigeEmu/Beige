@@ -661,8 +661,7 @@ video_reset(int card)
         vid_bios_override_armed = (vid_bios_override.data != NULL);
         device_add_inst(video_cards[card].device, 1);
         if (vid_bios_override_armed)
-            pclog("Video BIOS override: '%s' loaded no ROM at C0000-DFFFF, override unused
-",
+            pclog("Video BIOS override: '%s' loaded no ROM at C0000-DFFFF, override unused\n",
                   video_cards[card].device->name);
         vid_bios_override_armed = 0;
     }

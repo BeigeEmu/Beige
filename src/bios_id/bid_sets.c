@@ -429,42 +429,49 @@ group_intel(files_t *fs, bid_list_t *l)
         if (bb)
             chain[n++] = bb;
 
-        /* Laid out as bios_load_intel() does; boards differ in whether the
-           64K halves are swapped (its "invert"), so both are built and the
-           one with a reset vector kept. */
-        uint8_t *img = NULL;
-        int      best = -1;
-        for (int inv = 0; inv < 2; inv++) {
-            const uint32_t base = 0x100000 - total2, x = inv ? 0x10000 : 0;
-            uint8_t       *m    = malloc(total2);
-            memset(m, 0xff, total2);
-            for (int k = 0; k < n_bio; k++) {
-                const uint32_t off = (((base + hdrs[k].pos) ^ x) - base) & (total2 - 1);
-                uint32_t       len = hdrs[k].size;
-                if (off + len > total2)
-                    len = total2 - off;
-                if (hdrs[k].data + len > chain[k]->size)
-                    len = chain[k]->size - hdrs[k].data;
-                memcpy(m + off, chain[k]->data + hdrs[k].data, len);
-            }
-            if (bb) {
-                const uint32_t bbo = bb->size & 0xfff, bbs = bb->size - bbo;
-                if (bbs && (bbs <= total2)) {
-                    const uint32_t off = (((0x100000 - bbs) ^ x) - base) & (total2 - 1);
-                    if (off + bbs <= total2)
-                        memcpy(m + off, bb->data + bbo, bbs);
-                }
-            }
-            int sc = bid_score(m, total2);
-            if (sc > best) {
-                free(img);
-                img  = m;
-                best = sc;
-            } else
-                free(m);
+        /* The chip's own order, as a flash programmer reads it: each piece
+           at its position, the boot block on top.  Boards that invert A16
+           see the 64K halves swapped; bios_load_intel() does that to an
+           override too, so the merge stays board-neutral. */
+        const uint32_t base = 0x100000 - total2;
+        uint8_t       *img  = malloc(total2);
+        memset(img, 0xff, total2);
+        for (int k = 0; k < n_bio; k++) {
+            const uint32_t off = hdrs[k].pos;
+            if (off >= total2)
+                continue;
+            uint32_t       len = hdrs[k].size;
+            if (off + len > total2)
+                len = total2 - off;
+            if (hdrs[k].data + len > chain[k]->size)
+                len = chain[k]->size - hdrs[k].data;
+            memcpy(img + off, chain[k]->data + hdrs[k].data, len);
+        }
+        /* The boot block goes on top: one under 64K covers the chain's top.
+           One of 64K or more is put above the chain, which bios_load_intel()
+           does by moving every block down (SE440BX-2's bare 64K .RCV, RC440BX's
+           .BBO with a "Boot Block" header): the image grows by its size.  A
+           file whose header says "SYSTEM BIOS" is a whole recovery BIOS (the
+           Aurora's), which its board loads without: listed, not merged. */
+        const char *how  = bb ? "header" : "header, no boot block file (.RCV/.BBO)";
+        uint32_t    size = total2;
+        if (bb) {
+            const uint32_t bbo = bb->size & 0xfff, bbs = bb->size - bbo;
+            char           type[32] = "";
+            bio_hdr_t      bh;
+            if (bio_header(bb, &bh))
+                cstr(bb->data, bb->size, 0x28, type, sizeof(type));
+            if (!strcasecmp(type, "SYSTEM BIOS"))
+                how = "header; the recovery BIOS file is not merged";
+            else if (bbs >= 0x10000) {
+                img = realloc(img, total2 + bbs);
+                memcpy(img + total2, bb->data + bbo, bbs);
+                size = total2 + bbs;
+            } else if (bbs && (bbs <= total2))
+                memcpy(img + ((0x100000 - bbs) - base), bb->data + bbo, bbs);
         }
 
-        add_set(l, chain, n, BID_SET_INTEL_BIO, bb ? "header" : "header, no boot block file (.RCV/.BBO)", 0, img, total2);
+        add_set(l, chain, n, BID_SET_INTEL_BIO, how, 0, img, size);
     }
 }
 
@@ -636,8 +643,27 @@ bid_scan_dir(const char *dir, int recurse, int keep_all, int min_str, bid_list_t
         collect(dir, recurse, &fs, &subdirs, &n_sub);
 
     group_folder(&fs, out, keep_all);
-    for (int i = first; i < out->n; i++)
-        out->e[i].info = bid_analyze(out->e[i].data, out->e[i].size, min_str);
+    for (int i = first; i < out->n; i++) {
+        bid_entry_t *e = &out->e[i];
+
+        /* An Intel set is kept in the chip's order, which on boards that
+           invert A16 has the reset vector in the other 64K half: read it
+           the way such a board sees it when only that view is an image. */
+        if ((e->kind == BID_SET_INTEL_BIO) && (e->size >= 0x20000) && !(e->size & 0x1ffff) && !bid_is_image(e->data, e->size)) {
+            uint8_t *sw = malloc(e->size);
+            for (uint32_t o = 0; o < e->size; o += 0x10000)
+                memcpy(sw + (o ^ 0x10000), e->data + o, 0x10000);
+            if (bid_is_image(sw, e->size)) {
+                e->info = bid_analyze(sw, e->size, min_str);
+                e->info->crc32 = bid_crc32(e->data, e->size);
+                bid_sha1(e->data, e->size, e->info->sha1);
+                e->a16_swapped = 1;
+            }
+            free(sw);
+        }
+        if (!e->info)
+            e->info = bid_analyze(e->data, e->size, min_str);
+    }
     qsort(out->e + first, out->n - first, sizeof(bid_entry_t), cmp_entries);
 
     for (int i = 0; i < fs.n; i++) {

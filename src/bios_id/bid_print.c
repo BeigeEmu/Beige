@@ -94,6 +94,9 @@ bid_print_entry(FILE *f, const bid_entry_t *e, int detail)
         for (int i = 0; i < e->n_pieces; i++)
             fprintf(f, "  %d: %s\n", i, e->pieces[i]);
     }
+    if (e->a16_swapped)
+        fprintf(f, "Layout:      read with the 64K halves swapped, as a board that inverts A16 sees it\n"
+                   "             (the merged image stays in the chip's order)\n");
     fprintf(f, "Size:        %u bytes (%uK)\n", in->size, in->size / 1024);
     fprintf(f, "CRC32:       %08X\nSHA-1:       ", in->crc32);
     for (int i = 0; i < 20; i++)

@@ -67,6 +67,18 @@ main(void)
     CHECK(bios_override_window(0x60000) == 0x80000);
     CHECK(bios_override_window(0x200000) == 0x100000);
 
+    /* Inverted A16: each pair of 64K blocks swapped; under 128K untouched. */
+    fill(img, 0x40000, 6);
+    memcpy(win, img, 0x40000);
+    bios_override_swap64k(win, 0x40000);
+    CHECK(!memcmp(win, img + 0x10000, 0x10000));
+    CHECK(!memcmp(win + 0x10000, img, 0x10000));
+    CHECK(!memcmp(win + 0x20000, img + 0x30000, 0x10000));
+    CHECK(!memcmp(win + 0x30000, img + 0x20000, 0x10000));
+    memcpy(win, img, 0x10000);
+    bios_override_swap64k(win, 0x10000);
+    CHECK(!memcmp(win, img, 0x10000));
+
     free(img);
     free(win);
 
