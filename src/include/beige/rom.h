@@ -94,4 +94,25 @@ extern int rom_init_interleaved(rom_t *rom, const char *fn_low,
                                 int size, int mask, int file_offset,
                                 uint32_t flags);
 
+/* Beige: BIOS override (the BIOS tester; --sys-bios / --vid-bios).  When set,
+   the machine's own BIOS files are ignored and this image (pieces already
+   merged) is laid at the top of the BIOS window; the first video BIOS that
+   the primary add-in card maps at C0000-DFFFF gets vid_bios_override. */
+typedef struct bios_override_t {
+    uint8_t *data;
+    uint32_t size;
+} bios_override_t;
+
+extern bios_override_t sys_bios_override;
+extern bios_override_t vid_bios_override;
+extern int             vid_bios_override_armed;
+
+extern int  bios_override_load_file(bios_override_t *ovr, const char *fn);
+extern void bios_override_clear(bios_override_t *ovr);
+/* Lay an image of size bytes at the top of a window of win bytes, mirrored
+   down when smaller, its top win bytes when larger. */
+extern void bios_override_place(uint8_t *dst, uint32_t win, const uint8_t *img, uint32_t size);
+extern uint32_t bios_override_window(uint32_t size);
+extern void bios_override_swap64k(uint8_t *dst, uint32_t win);
+
 #endif /*EMU_ROM_H*/

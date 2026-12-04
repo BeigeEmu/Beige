@@ -17,6 +17,7 @@
 
 add_library(mem OBJECT
     amd_flash.c
+    bios_override.c
     catalyst_flash.c
     i2c_eeprom.c
     intel_flash.c

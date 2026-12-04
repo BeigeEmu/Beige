@@ -1,4 +1,12 @@
 if(BUILD_TESTING)
+    add_executable(bios_override_test bios_override_test.c ../../src/mem/bios_override.c)
+    target_include_directories(bios_override_test PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME bios_override_test COMMAND bios_override_test)
+
     add_executable(remap_top_test remap_top_test.c)
     set_property(TARGET remap_top_test PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
     target_include_directories(remap_top_test PRIVATE

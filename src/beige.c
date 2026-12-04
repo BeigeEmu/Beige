@@ -827,6 +827,8 @@ pc_show_usage(void)
 #endif
             "--fast-forward\t\t- start with fast forward enabled\n"
             "--paused\t\t\t- start with the machine paused\n"
+            "--sys-bios file\t\t- boot the motherboard BIOS image 'file' instead of the machine's own\n"
+            "--vid-bios file\t\t- use the video BIOS image 'file' on the primary add-in video card\n"
             "-A or --assetpath path\t\t- set 'path' to be asset path\n"
 #ifdef SHOW_EXTRA_PARAMS
             "-C or --config path\t\t- set 'path' to be config file\n"
@@ -1065,6 +1067,16 @@ usage:
 
             rpath = argv[++c];
             rom_add_path(rpath);
+        } else if (!strcasecmp(argv[c], "--sys-bios") || !strcasecmp(argv[c], "--vid-bios")) {
+            if ((c + 1) == argc)
+                goto usage;
+
+            bios_override_t *ovr = !strcasecmp(argv[c], "--sys-bios") ? &sys_bios_override : &vid_bios_override;
+            if (!bios_override_load_file(ovr, argv[c + 1])) {
+                printf("\nUnable to read the BIOS image '%s' (1 byte to 1 MB).\n\n", argv[c + 1]);
+                goto usage;
+            }
+            c++;
         } else if (!strcasecmp(argv[c], "--assetpath") || !strcasecmp(argv[c], "-A")) {
             if ((c + 1) == argc)
                 goto usage;

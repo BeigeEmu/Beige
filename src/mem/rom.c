@@ -754,6 +754,126 @@ bios_add(void)
     }
 }
 
+/* Beige: BIOS override. */
+bios_override_t sys_bios_override       = { NULL, 0 };
+bios_override_t vid_bios_override       = { NULL, 0 };
+int             vid_bios_override_armed = 0;
+
+void
+bios_override_clear(bios_override_t *ovr)
+{
+    free(ovr->data);
+    ovr->data = NULL;
+    ovr->size = 0;
+}
+
+int
+bios_override_load_file(bios_override_t *ovr, const char *fn)
+{
+    FILE *fp = plat_fopen(fn, "rb");
+    long  len;
+
+    bios_override_clear(ovr);
+    if (fp == NULL)
+        return 0;
+
+    fseek(fp, 0, SEEK_END);
+    len = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if ((len <= 0) || (len > 0x00100000)) {
+        fclose(fp);
+        return 0;
+    }
+
+    ovr->data = (uint8_t *) malloc(len);
+    if (fread(ovr->data, 1, len, fp) != (size_t) len) {
+        fclose(fp);
+        bios_override_clear(ovr);
+        return 0;
+    }
+    fclose(fp);
+    ovr->size = (uint32_t) len;
+
+    return 1;
+}
+
+static int
+bios_load_override(uint32_t addr, int sz, int invert)
+{
+    uint8_t *ptr;
+    uint32_t win;
+
+    if (bios_only)
+        return 1;
+
+    if ((addr + sz) > 0x00100000)
+        sz = 0x00100000 - addr;
+
+    ptr = rom_reset(addr, sz);
+    win = biosmask + 1;
+    if (sys_bios_override.size > win) {
+        const uint32_t need = bios_override_window(sys_bios_override.size);
+
+        pclog("BIOS override: %u bytes do not fit the machine's %u-byte window, "
+              "growing it to %u\n", sys_bios_override.size, win, need);
+        ptr = rom_reset(0x00100000 - need, need);
+        win = biosmask + 1;
+    }
+
+    bios_override_place(ptr, win, sys_bios_override.data, sys_bios_override.size);
+    /* An image is in the chip's own order; a board that sees its 64K halves
+       swapped (bios_load_intel()'s invert) sees the override so too. */
+    if (invert)
+        bios_override_swap64k(ptr, win);
+    pclog("BIOS override: %u bytes in a %u-byte window at %05X\n",
+          sys_bios_override.size, win, biosaddr);
+
+    bios_add();
+
+    return 1;
+}
+
+/* Lay the video BIOS override into a card's ROM, if this is the call that
+   takes it.  Returns 1 when it did (rom is then set up and mapped). */
+static int
+rom_init_video_override(rom_t *rom, uint32_t addr, int sz, int mask, uint32_t flags)
+{
+    int newsz = sz;
+
+    if (!vid_bios_override_armed || (vid_bios_override.data == NULL) ||
+        (addr < 0x000c0000) || (addr >= 0x000e0000))
+        return 0;
+
+    /* Only the card's first ROM in the option ROM area. */
+    vid_bios_override_armed = 0;
+
+    while ((uint32_t) newsz < vid_bios_override.size)
+        newsz <<= 1;
+    if (newsz != sz) {
+        pclog("Video BIOS override: %u bytes in the card's %i-byte ROM, growing it to %i\n",
+              vid_bios_override.size, sz, newsz);
+        if ((uint32_t) mask < (uint32_t) (newsz - 1))
+            mask = newsz - 1;
+    }
+
+    rom->rom = calloc(1, newsz);
+    memset(rom->rom, 0xff, newsz);
+    memcpy(rom->rom, vid_bios_override.data, vid_bios_override.size);
+
+    rom->sz   = newsz;
+    rom->mask = mask;
+
+    mem_mapping_add(&rom->mapping,
+                    addr, newsz,
+                    rom_read, rom_readw, rom_readl,
+                    NULL, NULL, NULL,
+                    rom->rom, flags | MEM_MAPPING_ROM_WS, rom);
+
+    pclog("Video BIOS override: %u bytes at %05X\n", vid_bios_override.size, addr);
+
+    return 1;
+}
+
 /* These four are for loading the BIOS. */
 int
 bios_load(const char *fn1, const char *fn2, uint32_t addr, int sz, int off, int flags)
@@ -761,6 +881,9 @@ bios_load(const char *fn1, const char *fn2, uint32_t addr, int sz, int off, int 
     uint8_t  ret = 0;
     uint8_t *ptr = NULL;
     int      old_sz = sz;
+
+    if ((sys_bios_override.data != NULL) && !(flags & FLAG_AUX))
+        return bios_load_override(addr, sz, 0);
 
     /*
         f0000, 65536 = prepare 64k rom starting at f0000, load 64k bios at 0000
@@ -810,6 +933,9 @@ bios_load_quad(const char *fn1, const char *fn2, const char *fn3, const char *fn
 {
     uint8_t  ret = 0;
     uint8_t *ptr = NULL;
+
+    if (sys_bios_override.data != NULL)
+        return bios_load_override(addr, sz, 0);
 
     if (!bios_only)
         ptr = rom_reset(addr, sz);
@@ -1061,6 +1187,9 @@ bios_load_intel(const char *fn1, const char *fn2, const int sz, const int invert
     uint8_t  next_fn[256] = { 0 };
     char *   nfn          = NULL;
 
+    if (sys_bios_override.data != NULL)
+        return bios_load_override(0x00100000 - sz, sz, invert);
+
     while (next) {
         ret = ret && bios_load_intel_file(fn1, (char *) next_fn, &nfn, &total_size,
                                           &total_size2, &offs, &next, first, sz, invert);
@@ -1117,6 +1246,9 @@ rom_init(rom_t *rom, const char *fn, uint32_t addr, int sz, int mask, int off, u
 {
     rom_log("rom_init(%08X, %s, %08X, %08X, %08X, %08X, %08X)\n", rom, fn, addr, sz, mask, off, flags);
 
+    if (rom_init_video_override(rom, addr, sz, mask, flags))
+        return 0;
+
     /* Allocate a buffer for the image. */
     rom->rom = calloc(1, sz);
     memset(rom->rom, 0xff, sz);
@@ -1146,6 +1278,9 @@ rom_init_oddeven(rom_t *rom, const char *fn, uint32_t addr, int sz, int mask, in
 {
     rom_log("rom_init(%08X, %08X, %08X, %08X, %08X, %08X, %08X)\n", rom, fn, addr, sz, mask, off, flags);
 
+    if (rom_init_video_override(rom, addr, sz, mask, flags))
+        return 0;
+
     /* Allocate a buffer for the image. */
     rom->rom = calloc(1, sz);
     memset(rom->rom, 0xff, sz);
@@ -1173,6 +1308,9 @@ rom_init_oddeven(rom_t *rom, const char *fn, uint32_t addr, int sz, int mask, in
 int
 rom_init_interleaved(rom_t *rom, const char *fnl, const char *fnh, uint32_t addr, int sz, int mask, int off, uint32_t flags)
 {
+    if (rom_init_video_override(rom, addr, sz, mask, flags))
+        return 0;
+
     /* Allocate a buffer for the image. */
     rom->rom = calloc(1, sz);
     memset(rom->rom, 0xff, sz);

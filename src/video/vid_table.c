@@ -29,6 +29,7 @@
 #include <beige/lpt.h>
 #include <beige/plat.h>
 #include <beige/video.h>
+#include <beige/rom.h>
 #include <beige/mouse.h>
 #include <beige/vid_svga.h>
 
@@ -656,7 +657,13 @@ video_reset(int card)
     if (external_card) {
         vid_table_log("VIDEO: initializing '%s'\n", video_cards[card].device->name);
 
+        /* Beige: the BIOS tester's video BIOS goes to this card's first ROM. */
+        vid_bios_override_armed = (vid_bios_override.data != NULL);
         device_add_inst(video_cards[card].device, 1);
+        if (vid_bios_override_armed)
+            pclog("Video BIOS override: '%s' loaded no ROM at C0000-DFFFF, override unused\n",
+                  video_cards[card].device->name);
+        vid_bios_override_armed = 0;
     }
 
     timer_add(&framerate_timer, video_update_framerates, NULL, 1);

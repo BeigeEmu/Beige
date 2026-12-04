@@ -147,6 +147,7 @@ endif()
 option(SDL2         "Use SDL2 instead of SDL3"                                   OFF)
 option(TIMING_TESTS "Build the headless CPU timing instruments and run them with ctest" OFF)
 option(BUILD_TESTING "Build the unit test suite"                                  OFF)
+option(BEIGE_BUILD_BIOS_TESTER "BIOS identification and beigebios-scan"          ON)
 option(BUILD_BENCHMARKS "Build performance benchmarks"                            OFF)
 
 if(DEV_BRANCH)
