@@ -68,11 +68,15 @@
 
 #define N9_T2R  0
 #define N9_T2R4 1
+#define N9_I128 2 /* Beige: Imagine 128 Series 1 (105D:2309): CL-GD5424 VGA, TVP3025 */
+#define N9_I128_2 3 /* Beige: Imagine 128 Series 2 (105D:2339): internal VGA, IBM RGB526/528 */
 
 #define BIOS_T2R_SGRAM  "roms/video/numbernine/Number Nine Revolution 3D 4MB SGRAM (T2R) 3.03.04.vbi"
 #define BIOS_T2R_WRAM   "roms/video/numbernine/Number Nine Revolution 3D WRAM PCI (T2R) 3.03.03.bin"
 #define BIOS_T2R4_30600 "roms/video/numbernine/Number Nine Revolution IV (T2R4) 3.06.00.vbi"
 #define BIOS_T2R4_30604 "roms/video/numbernine/Number Nine Revolution IV (T2R4) 3.06.04 30604.rom"
+#define BIOS_I128_10204 "roms/video/numbernine/Number Nine Imagine 128 1.02.04.vbi"
+#define BIOS_I128_2_30201 "roms/video/numbernine/Number Nine Imagine 128 Series 2 3.02.01.BIN"
 
 /* BIOS choice flags (device_get_bios_local). */
 #define N9_BIOS_WRAM 0x100
@@ -290,6 +294,11 @@ typedef struct n9_t {
 
     void *i2c;
     void *ddc_dev;
+
+    /* Imagine 128 Series 1: the board's CL-GD5424 (VGA modes, through the
+       TVP3025's VGA port) and its svga. */
+    void   *cl;
+    svga_t *clsvga;
 } n9_t;
 
 static video_timings_t timing_n9_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 15, .read_w = 15, .read_l = 18 };
@@ -360,6 +369,9 @@ n9_debug_hook(const char *args)
 static inline int
 n9_vga_shown(const n9_t *n9)
 {
+    /* Series 1: the TVP3025 in VGA pass-through shows the CL-GD5424. */
+    if (n9->type == N9_I128)
+        return !n9->svga.ramdac || tvp3020_vga_passthrough(n9->svga.ramdac);
     return !!(n9->vga_ctrl & ((n9->type == N9_T2R4) ? VC_MEM_MUX : VC_VID_MUX));
 }
 static void n9_recalc_mw(n9_t *n9, int idx);
@@ -372,12 +384,72 @@ static uint32_t n9_w_read(n9_t *n9, uint32_t off);
 /* ------------------------------------------------------------------------ */
 static const uint16_t n9_dac_port[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
 
+/* Series 1: the TVP3025's register selects RS2-0 (RBASE_G +00h-1Ch, and the
+   VGA's 3C6h-3C9h with SOFT_SW bit 6 as RS2). Its palette is the one both
+   pictures go through, so the palette ports' traffic also reaches the
+   CL-GD5424's svga, which draws the VGA modes with it. */
+static void
+n9_tvp_write(n9_t *n9, int rs, uint8_t val)
+{
+    rs &= 7;
+    if (n9_do_log > 1)
+        n9_log("N9: TVP rs %i = %02X at %04X:%08X
+", rs, val, CS, cpu_state.pc);
+    tvp3020_ramdac_out(rs, val, n9->svga.ramdac, &n9->svga);
+    if ((rs < 4) && n9->clsvga)
+        svga_out(n9_dac_port[rs], val, n9->clsvga);
+}
+
+static uint8_t
+n9_tvp_read(n9_t *n9, int rs)
+{
+    rs &= 7;
+    if ((rs < 4) && n9->clsvga)
+        (void) svga_in(n9_dac_port[rs], n9->clsvga);
+    return tvp3020_ramdac_in(rs, n9->svga.ramdac, &n9->svga);
+}
+
+/* Series 1: 3B0h-3DFh go to the CL-GD5424 but for the DAC's ports. Which
+   RS2 the board drives for them is SOFT_SW bit 6: the BIOS sets it to reach
+   the TVP3025's index (3C6h) and data (3C7h) registers (C000:0315, 2391h,
+   23A4h; inferred from the BIOS, no documentation). */
+static void
+n9_s1_vga_out(uint16_t addr, uint8_t val, void *priv)
+{
+    n9_t *n9 = (n9_t *) priv;
+
+    if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
+        static const int rs[4] = { 2, 3, 0, 1 };
+
+        n9_tvp_write(n9, rs[addr - 0x3c6] | ((n9->soft_sw & 0x40) ? 4 : 0), val);
+        return;
+    }
+    gd54xx_companion_out(addr, val, n9->cl);
+}
+
+static uint8_t
+n9_s1_vga_in(uint16_t addr, void *priv)
+{
+    n9_t *n9 = (n9_t *) priv;
+
+    if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
+        static const int rs[4] = { 2, 3, 0, 1 };
+
+        return n9_tvp_read(n9, rs[addr - 0x3c6] | ((n9->soft_sw & 0x40) ? 4 : 0));
+    }
+    return gd54xx_companion_in(addr, n9->cl);
+}
+
 static void
 n9_dac_write(n9_t *n9, int rs, uint8_t val)
 {
     svga_t *svga = &n9->svga;
 
     rs &= 0x0f;
+    if (n9->type == N9_I128) {
+        n9_tvp_write(n9, rs, val);
+        return;
+    }
     if (rs >= 8)
         return; /* The IBM DAC decodes three register selects. */
     if (n9_do_log && (rs >= 4))
@@ -393,6 +465,8 @@ n9_dac_read(n9_t *n9, int rs)
     svga_t *svga = &n9->svga;
 
     rs &= 0x0f;
+    if (n9->type == N9_I128)
+        return n9_tvp_read(n9, rs);
     if (rs >= 8)
         return 0xff;
     return ibm_rgb528_ramdac_in(n9_dac_port[rs & 3], rs & 4, svga->ramdac, svga);
@@ -507,7 +581,14 @@ n9_pixels_per_vclk(n9_t *n9, int bpp)
 
     if (bpp == 15)
         bpp = 16;
-    if (n9->type == N9_T2R) {
+    if (n9->type == N9_I128) {
+        /* The TVP3025's VCLK is the dot clock divided by its output clock
+           select's V field (1Bh bits 4:3), one VCLK per CRT count: XFree86
+           programs V4 at every depth and its horizontal values in units of 4
+           pixels (iclock 4). */
+        return 1 << ((tvp3020_get_indexed(n9->svga.ramdac, 0x1b) >> 3) & 3);
+    }
+    if ((n9->type == N9_T2R) || (n9->type == N9_I128_2)) {
         /* The RGB526's pixel port width, Misc Control 1 bits 1:0 (VRAM size):
            the BIOS leaves 32 bits on SGRAM boards, Number Nine's Windows
            driver selects 64 on either. */
@@ -555,6 +636,30 @@ n9_render_ext(svga_t *svga)
     }
 }
 
+/* Series 1: the TVP3025's pixel format (multiplex control 1, 18h): pseudo
+   colour, or 3025 direct/true colour 555, 565, 888 (XFree86 Ti302X.h). */
+static int
+n9_tvp_bpp(void *ramdac)
+{
+    uint8_t mcr1 = tvp3020_get_indexed(ramdac, 0x18);
+
+    if (mcr1 & 0x80)
+        return 8;
+    switch (mcr1 & 0x07) {
+        case 0x04:
+            return 15;
+        case 0x01:
+        case 0x03:
+        case 0x05:
+            return 16;
+        case 0x06:
+        case 0x07:
+            return 32;
+        default:
+            return 8;
+    }
+}
+
 static void
 n9_recalctimings(svga_t *svga)
 {
@@ -570,6 +675,26 @@ n9_recalctimings(svga_t *svga)
     double         freq;
 
     svga->interlace = 0;
+
+    if (n9->type == N9_I128) {
+        /* Series 1: one picture reaches the monitor, the CL-GD5424's through
+           the TVP3025's VGA port or the I128's; the other svga is kept from
+           drawing (override). */
+        int vga = svga->ramdac ? n9_vga_shown(n9) : 1;
+
+        if (n9->clsvga && (n9->clsvga->override != !vga)) {
+            n9->clsvga->override = !vga;
+            if (vga)
+                n9->clsvga->fullchange = n9->clsvga->monitor->mon_changeframecount;
+        }
+        if (svga->override != vga) {
+            svga->override = vga;
+            if (!vga)
+                svga->fullchange = svga->monitor->mon_changeframecount;
+        }
+        if (svga->ramdac)
+            svga->ramdac_type = (tvp3020_get_indexed(svga->ramdac, 0x1e) & 0x08) ? RAMDAC_8BIT : RAMDAC_6BIT;
+    }
 
     if (n9_vga_shown(n9)) {
         /* The VGA core drives the DAC. */
@@ -587,7 +712,10 @@ n9_recalctimings(svga_t *svga)
     if (!svga->ramdac)
         return; /* svga_init(), before the RAMDAC is there */
 
-    bpp = ibm_rgb528_ramdac_get_port_bpp(svga->ramdac);
+    if (n9->type == N9_I128)
+        bpp = n9_tvp_bpp(svga->ramdac);
+    else
+        bpp = ibm_rgb528_ramdac_get_port_bpp(svga->ramdac);
     if (bpp < 8)
         bpp = 8;
     ppc = n9_pixels_per_vclk(n9, bpp);
@@ -598,7 +726,10 @@ n9_recalctimings(svga_t *svga)
     vbl  = g[G_CRT_VBL >> 2] & 0xfff;
     zoom = g[G_CRT_ZOOM >> 2] & 0x0f;
 
-    freq = ibm_rgb528_getclock(2, svga->clock_gen);
+    if (n9->type == N9_I128)
+        freq = tvp3025_getclock(svga->ramdac);
+    else
+        freq = ibm_rgb528_getclock(2, svga->clock_gen);
     if (!(freq >= 1000000.0) || (freq > 1000000000.0)) /* PLL not programmed yet (N = 0 gives inf) */
         freq = 25175000.0;
     freq /= (double) ppc;
@@ -715,7 +846,7 @@ n9_recalctimings(svga_t *svga)
 
     n9_log("N9: native %ix%i bpp %i ppc %i pitch %i start %06X %f MHz/vclk misc1 %02X\n",
            svga->hdisp, vac, bpp, ppc, svga->rowoffset, svga->memaddr_latch, freq / 1000000.0,
-           ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70));
+           (n9->type == N9_I128) ? tvp3020_get_indexed(svga->ramdac, 0x1b) : ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70));
 }
 
 /* Series 4 PCI bus master status write: on an edge
@@ -3924,6 +4055,8 @@ n9_update_mappings(n9_t *n9)
         io_removehandler(0x03c0, 0x0020, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
         n9->vga_io_mapped = 0;
     }
+    if (n9->type == N9_I128)
+        vga = 0; /* Series 1: the CL-GD5424 is the VGA */
     if (io && vga) {
         io_sethandler(0x03c0, 0x0020, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
         n9->vga_io_mapped = 1;
@@ -4166,11 +4299,21 @@ n9_init(const device_t *info)
     svga->vblank_start      = n9_vblank_start;
     if (n9->type == N9_T2R4)
         svga->line_callback = n9_line_callback;
-    svga->ramdac            = device_add((n9->type == N9_T2R4) ? &ibm_rgb528_ramdac_device : &ibm_rgb526_ramdac_device);
-    svga->clock_gen         = svga->ramdac;
-    svga->getclock          = ibm_rgb528_getclock;
-    svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
-    ibm_rgb528_ramdac_set_ref_clock(svga->ramdac, svga, (n9->type == N9_T2R4) ? 37500000.0f : 25175000.0f);
+    if (n9->type == N9_I128) {
+        /* Series 1: a TI TVP3025 (XFree86's i128 driver: one bank of VRAM ->
+           TVP3025, two banks -> IBM RGB528), its index and data registers at
+           RBASE_G +18h/+1Ch. */
+        svga->ramdac            = device_add(&tvp3025_ramdac_device);
+        svga->dac_hwcursor_draw = tvp3020_hwcursor_draw;
+    } else {
+        /* Series 2: XFree86's i128 takes an IBM RGB528 with two banks of VRAM
+           (8 MB), else an RGB526. */
+        svga->ramdac            = device_add(((n9->type == N9_T2R4) || ((n9->type == N9_I128_2) && (memory >= 8))) ? &ibm_rgb528_ramdac_device : &ibm_rgb526_ramdac_device);
+        svga->clock_gen         = svga->ramdac;
+        svga->getclock          = ibm_rgb528_getclock;
+        svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
+        ibm_rgb528_ramdac_set_ref_clock(svga->ramdac, svga, (n9->type == N9_T2R4) ? 37500000.0f : 25175000.0f);
+    }
     mem_mapping_disable(&svga->mapping);
 
     for (int i = 0; i < 5; i++) {
@@ -4200,6 +4343,12 @@ n9_init(const device_t *info)
     if (n9->type == N9_T2R4) {
         n9->pci_regs[0x02] = 0x48;
         n9->pci_regs[0x03] = 0x53;
+    } else if (n9->type == N9_I128) {
+        n9->pci_regs[0x02] = 0x09;
+        n9->pci_regs[0x03] = 0x23;
+    } else if (n9->type == N9_I128_2) {
+        n9->pci_regs[0x02] = 0x39;
+        n9->pci_regs[0x03] = 0x23;
     } else {
         n9->pci_regs[0x02] = 0x3d;
         n9->pci_regs[0x03] = 0x49;
@@ -4216,6 +4365,8 @@ n9_init(const device_t *info)
     /* Subsystem: the memory size strap X.Org and the drivers read. */
     if (n9->type == N9_T2R4)
         subsys = ((memory >> 2) - 1) & 7;
+    else if ((n9->type == N9_I128) || (n9->type == N9_I128_2))
+        subsys = 0; /* Series 1: nothing reads it; Series 2: the BIOS keeps it (meaning unknown, 0 inferred) */
     else
         /* Bits 2:0 the memory size, bit 4 SGRAM: Windows 2000's n9i3d.sys
            (5.01.104, also Number Nine's own) names the DAC "IBM RGB526
@@ -4250,6 +4401,22 @@ n9_init(const device_t *info)
             n9->pci_regs[0x87] = 0x0f;
         } else
             n9->pci_regs[0x06] = 0x80;
+    } else if (n9->type == N9_I128) {
+        /* Series 1 (VGADOC's IMAGINE.TXT, XFree86's i128 probe): BAR0/1 the
+           memory windows, as large as the memory (bits 31:22 for 4 MB), BAR2
+           and BAR3 the XY windows A and B (4 MB), BAR4 64 KB registers,
+           BAR5 256 bytes of I/O, 32 KB ROM. */
+        n9->bar_mask[0] = ~((uint32_t) (memory << 20) - 1);
+        n9->bar_mask[1] = ~((uint32_t) (memory << 20) - 1);
+        n9->bar_mask[2] = 0xffc00000;
+        n9->bar_mask[3] = 0xffc00000;
+        n9->bar_mask[4] = 0xffff0000;
+        n9->bar_mask[5] = 0xffffff00;
+        n9->bar[0]      = 0x08;
+        n9->bar[1]      = 0x08;
+        n9->bar[5]      = 0x01;
+        n9->bar_reg     = 4;
+        n9->bar_io      = 5;
     } else {
         /* BAR0/1 32 MB windows, BAR2 4 MB XY window, BAR3 (1Ch) a reserved
            memory BAR that still requests space (XYW_AD[B]: 4-32 MB by CJ[7:6],
@@ -4277,6 +4444,21 @@ n9_init(const device_t *info)
            BIOS signs on "on AGP" with it clear). */
         n9->id = 0x0003 /* rev */ | (n9->agp ? 0 : 0x08) | (3 << 6) | (2 << 8) | (3 << 11) | (1 << 21) | (1 << 27) | (1u << 30);
         n9->config2 = 0x00000002 | 0x00000f00 | 0x00030000 | 0x00100000;
+    } else if (n9->type == N9_I128) {
+        /* Revision 0 (XFree86: no internal VGA, no VGA_CTL), ID[7:6] the
+           windows' size (SuperProbe reads them as the memory size: 0 = 4 MB),
+           bit 10 two banks (8 MB), the rest as the T2R's straps (inferred).
+           CONFIG1 bit 2 (ONE28) set: 128-bit pixel bus, XFree86's 4 MB. */
+        n9->id = 0x0000 | (((memory >= 8) ? 1 : 0) << 6) | ((memory >= 8) ? 0x0400 : 0) | (3 << 11) | (1 << 27) | (1u << 30);
+        n9->config2 = 0x00000f00 | 0x00030000 | 0x00100000;
+    } else if (n9->type == N9_I128_2) {
+        /* Revision 1: an internal VGA (XFree86: ID[2:0] > 0). The memory size
+           as BIOS 3.02.01 reads it (C000:6355h): 2 MB, doubled by bit 10
+           (two banks) and again by bit 15 -- 4 MB bit 15 alone, so XFree86's
+           "bit 10: RGB528" holds; bits 7:6 32 MB windows as the T2R's; VRAM
+           (bits 9:8 0). All inferred. */
+        n9->id = 0x0001 | (3 << 6) | 0x8000 | ((memory >= 8) ? 0x0400 : 0) | (3 << 11) | (1 << 27) | (1u << 30);
+        n9->config2 = 0x10 | 0x00000f00 | 0x00030000 | 0x00100000;
     } else {
         n9->id = 0x0001 /* rev: REV3D.DRV balances its stack only for 0 or 1 */ | (3 << 6) | ((n9->wram ? 1 : 2) << 8) | (3 << 11) | (0 << 13) | (0 << 21) | (1 << 27) | (1u << 30);
         if (memory >= 8)
@@ -4292,6 +4474,17 @@ n9_init(const device_t *info)
     n9_reset_regs(n9);
 
     pci_add_card(n9->agp ? PCI_ADD_AGP : PCI_ADD_NORMAL, n9_pci_read, n9_pci_write, n9, &n9->slot);
+
+    if (n9->type == N9_I128) {
+        /* The board's VGA: a CL-GD5424 with 512 KB (the real card's VESA
+           report lists no mode needing more), drawing through the TVP3025's
+           VGA port; its ports and memory are always decoded here. */
+        n9->cl     = gd5424_companion_add(512);
+        n9->clsvga = gd54xx_companion_svga(n9->cl);
+        io_sethandler(0x03b0, 0x0030, n9_s1_vga_in, NULL, NULL, n9_s1_vga_out, NULL, NULL, n9);
+        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_n9_pci, video_monitor_pending);
+        svga->override = 1;
+    }
 
     n9_update_mappings(n9);
 
@@ -4343,6 +4536,103 @@ n9_t2r4_available(void)
 {
     return rom_present(BIOS_T2R4_30604) || rom_present(BIOS_T2R4_30600);
 }
+
+static int
+n9_i128_available(void)
+{
+    return rom_present(BIOS_I128_10204);
+}
+
+static const device_config_t n9_i128_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "i128_10204",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .bios           = {
+            {
+                .name          = "BIOS 1.02.04",
+                .internal_name = "i128_10204",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { BIOS_I128_10204, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 4,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "4 MB", .value = 4 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+static int
+n9_i128_2_available(void)
+{
+    return rom_present(BIOS_I128_2_30201);
+}
+
+static const device_config_t n9_i128_2_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "i128_2_30201",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .bios           = {
+            {
+                .name          = "BIOS 3.02.01",
+                .internal_name = "i128_2_30201",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { BIOS_I128_2_30201, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 4,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "4 MB", .value = 4 },
+            { .description = "8 MB", .value = 8 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
 
 static const device_config_t n9_t2r_config[] = {
     // clang-format off
@@ -4449,6 +4739,34 @@ static const device_config_t n9_t2r4_config[] = {
     },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
+};
+
+const device_t n9_imagine128_pci_device = {
+    .name          = "Number Nine Imagine 128",
+    .internal_name = "n9_imagine128",
+    .flags         = DEVICE_PCI,
+    .local         = N9_I128,
+    .init          = n9_init,
+    .close         = n9_close,
+    .reset         = n9_reset,
+    .available     = n9_i128_available,
+    .speed_changed = n9_speed_changed,
+    .force_redraw  = n9_force_redraw,
+    .config        = n9_i128_config
+};
+
+const device_t n9_imagine128_2_pci_device = {
+    .name          = "Number Nine Imagine 128 Series 2",
+    .internal_name = "n9_imagine128_2",
+    .flags         = DEVICE_PCI,
+    .local         = N9_I128_2,
+    .init          = n9_init,
+    .close         = n9_close,
+    .reset         = n9_reset,
+    .available     = n9_i128_2_available,
+    .speed_changed = n9_speed_changed,
+    .force_redraw  = n9_force_redraw,
+    .config        = n9_i128_2_config
 };
 
 const device_t n9_revolution3d_pci_device = {
