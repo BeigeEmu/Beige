@@ -150,6 +150,7 @@
     <addaction name="actionBegin_trace"/>
     <addaction name="actionEnd_trace"/>
     <addaction name="separator"/>
+    <addaction name="actionPCI_devices"/>
     <addaction name="actionMCA_devices"/>
     <addaction name="actionEISA_devices"/>
     <addaction name="separator"/>
@@ -911,6 +912,11 @@
    </property>
    <property name="vid_api" stdset="0">
     <number>2</number>
+   </property>
+  </action>
+  <action name="actionPCI_devices">
+   <property name="text">
+    <string>&amp;PCI devices…</string>
    </property>
   </action>
   <action name="actionMCA_devices">

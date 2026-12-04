@@ -1941,7 +1941,7 @@ msgid "PCI devices"
 msgstr "PCIデバイス"
 
 msgid "&PCI devices…"
-msgstr "&PCIデバイス…"
+msgstr "PCIデバイス(&P)…"
 
 msgid "No PCI devices."
 msgstr "PCIデバイスはありません。"
@@ -1953,7 +1953,7 @@ msgid "MCA devices"
 msgstr "MCAデバイス"
 
 msgid "&MCA devices…"
-msgstr "&MCAデバイス…"
+msgstr "MCAデバイス(&M)…"
 
 msgid "No MCA devices."
 msgstr "MCAデバイスはありません。"
@@ -1965,7 +1965,7 @@ msgid "EISA devices"
 msgstr "EISAデバイス"
 
 msgid "&EISA devices…"
-msgstr "&EISAデバイス…"
+msgstr "EISAデバイス(&E)…"
 
 msgid "No EISA devices."
 msgstr "EISAデバイスはありません。"
