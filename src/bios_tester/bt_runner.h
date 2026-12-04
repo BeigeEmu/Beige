@@ -49,6 +49,12 @@ public:
     void    command(const QString &line, std::function<void(const QByteArray &)> done = nullptr);
     QString folder() const { return dir; }
     qint64  pid() const { return proc ? proc->processId() : 0; }
+    /* The last run, kept past its end (finished() has been sent): Beige's
+       exit code, whether it crashed, and the end of its log. */
+    int        lastExitCode() const { return exitCode; }
+    bool       lastCrashed() const { return crashed; }
+    QByteArray lastLog() const { return logTail; }
+    int        lastConnects() const { return connects; }
 
 signals:
     void post(int code, const QList<int> &recent, quint32 seq);
@@ -82,6 +88,11 @@ private:
     QQueue<Pending> queue;
     bool           waiting = false;
     QByteArray     buf;
+    int            exitCode = 0;
+    bool           crashed  = false;
+    QByteArray     logTail;
+    int            connects = 0; /* automation connections tried this run */
+    quint64        runId    = 0; /* counts start()s: a timer of an earlier run must not act on this one */
 
     void sendNext();
     void cleanup();

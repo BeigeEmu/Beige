@@ -121,7 +121,15 @@ BtRunner::start(const Boot &b, QString *err)
         });
     }
 #endif
-    connect(proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus) {
+    connect(proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus st) {
+        exitCode = code;
+        crashed  = (st == QProcess::CrashExit);
+        QFile lf(dir + "/beige.log");
+        if (lf.open(QIODevice::ReadOnly)) {
+            if (lf.size() > 16384)
+                lf.seek(lf.size() - 16384);
+            logTail = lf.readAll();
+        }
         emit message(QString("Beige exited (%1).").arg(code));
         cleanup();
         emit finished();
@@ -134,6 +142,11 @@ BtRunner::start(const Boot &b, QString *err)
     queue.clear();
     waiting = false;
     buf.clear();
+    exitCode = 0;
+    crashed  = false;
+    logTail.clear();
+    connects = 0;
+    runId++;
     proc->start();
     if (!proc->waitForStarted(10000)) {
         *err = "cannot start " + b.beigeExe + ": " + proc->errorString();
@@ -179,14 +192,30 @@ BtRunner::tick()
         return;
     ticks++;
 
-    if (automation && !sock && QFile::exists(dir + "/automation.token")) {
+    /* A connection that failed or was closed before the token was taken
+       (refused, or a token read before Beige had written it all): drop it
+       and try again. */
+    if (sock && !authed && (sock->state() == QAbstractSocket::UnconnectedState) && (connects < 20)) {
+        sock->disconnect(this);
+        sock->deleteLater();
+        sock = nullptr;
+        queue.clear();
+        waiting = false;
+        buf.clear();
+    }
+    QString tok;
+    if (automation && !sock) {
+        /* Beige creates the token file, then writes it: wait for the whole
+           token (64 hex digits), not just the file. */
+        QFile tf(dir + "/automation.token");
+        if (tf.open(QIODevice::ReadOnly))
+            tok = QString::fromUtf8(tf.readAll()).trimmed();
+    }
+    if (automation && !sock && (tok.size() == 64)) {
+        connects++;
         sock = new QTcpSocket(this);
         connect(sock, &QTcpSocket::readyRead, this, &BtRunner::readReply);
         sock->connectToHost(QHostAddress::LocalHost, port);
-        QFile tf(dir + "/automation.token");
-        QString tok;
-        if (tf.open(QIODevice::ReadOnly))
-            tok = QString::fromUtf8(tf.readAll()).trimmed();
         queue.prepend({ "auth " + tok, [this](const QByteArray &r) {
                            authed = r.contains("\"ok\":true");
                            if (!authed)
@@ -276,9 +305,12 @@ BtRunner::stop()
     if (authed || closeWindow()) {
         if (authed)
             command("quit");
-        QProcess *p = proc;
-        QTimer::singleShot(10000, this, [this, p]() {
-            if ((proc == p) && running())
+        /* Not the QProcess pointer: the next run's QProcess can be made at
+           the freed one's address, and this timer then killed that run a
+           second or two into it (exit code F291h, "crashed"). */
+        const quint64 id = runId;
+        QTimer::singleShot(10000, this, [this, id]() {
+            if ((runId == id) && running())
                 proc->kill();
         });
     } else {

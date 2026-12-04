@@ -33,6 +33,7 @@ public:
         QString     outcome;
         QString     detail;
         QString     shot;  /* screenshot file name, in the output folder */
+        QString     log;   /* Beige's log of a failed boot, in the output folder */
         QStringList screen; /* the text screen's non-blank lines */
         bool        textMode = false;
         int         lastCode = -1;
