@@ -301,6 +301,19 @@ typedef struct n9_t {
     svga_t *clsvga;
 } n9_t;
 
+/* Beige: CONFIG1's decoder enables (EG..EI, EW0/EW1, EXA). The Imagine 128 Series 1 and 2
+   decode their blocks and windows whatever those bits say (inferred): the Series 2 BIOS
+   3.02.01 clears bits 8-12, 16, 17 and 20 at every VGA mode set (C000:5F91), and I2.DRV's
+   display reset callback sets mode 3 through INT 10h, then goes on using the blocks and
+   windows without setting the bits again (I2.VXD never writes them either). */
+static inline int
+n9_c1_en(const n9_t *n9, uint32_t en)
+{
+    if ((n9->type == N9_I128) || (n9->type == N9_I128_2))
+        return 1;
+    return !!(n9->config1 & en);
+}
+
 static video_timings_t timing_n9_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 15, .read_w = 15, .read_l = 18 };
 static video_timings_t timing_n9_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 15, .read_w = 15, .read_l = 18 };
 
@@ -381,6 +394,12 @@ n9_vga_shown(const n9_t *n9)
     /* Series 1: the TVP3025 in VGA pass-through shows the CL-GD5424. */
     if (n9->type == N9_I128)
         return !n9->svga.ramdac || tvp3020_vga_passthrough(n9->svga.ramdac);
+    /* Series 2: the BIOS's VGA mode sets leave VGA_CTRL at EFh, and I2.DRV sets mode 3
+       through INT 10h before programming its own mode, never writing VGA_CTRL again:
+       the RGB526's PORT SEL (71h bit 0, which the driver sets) picks the pixel port
+       (inferred). */
+    if ((n9->type == N9_I128_2) && n9->svga.ramdac && (ibm_rgb528_ramdac_get_indexed(n9->svga.ramdac, 0x71) & 0x01))
+        return 0;
     return !!(n9->vga_ctrl & ((n9->type == N9_T2R4) ? VC_MEM_MUX : VC_VID_MUX));
 }
 static void n9_recalc_mw(n9_t *n9, int idx);
@@ -464,6 +483,11 @@ n9_dac_write(n9_t *n9, int rs, uint8_t val)
         n9_log("N9: DAC rs %i = %02X (index lo %02X hi %02X) at %04X:%08X\n", rs, val,
                ibm_rgb528_ramdac_get_indexed_index(svga->ramdac) & 0xff, ibm_rgb528_ramdac_get_indexed_index(svga->ramdac) >> 8,
                CS, cpu_state.pc);
+    if ((n9->type == N9_I128_2) && (rs == 6) && ((ibm_rgb528_ramdac_get_indexed_index(svga->ramdac) & 0x7ff) == 0x71)) {
+        ibm_rgb528_ramdac_out(n9_dac_port[rs & 3], rs & 4, val, svga->ramdac, svga);
+        svga_recalctimings(svga); /* PORT SEL picks the picture (n9_vga_shown()) */
+        return;
+    }
     ibm_rgb528_ramdac_out(n9_dac_port[rs & 3], rs & 4, val, svga->ramdac, svga);
 }
 
@@ -1241,7 +1265,7 @@ n9_recalc_mw(n9_t *n9, int idx)
     uint32_t size = n9_mw_size(n9, idx);
     uint32_t base = ad & ~(size - 1);
 
-    if ((n9->pci_regs[0x04] & PCI_COMMAND_MEM) && (n9->config1 & en) && base) {
+    if ((n9->pci_regs[0x04] & PCI_COMMAND_MEM) && n9_c1_en(n9, en) && base) {
         mem_mapping_set_addr(&mw->mapping, base, size);
         n9_log("N9: MW%i at %08X, %08X bytes\n", idx, base, size);
     } else
@@ -1435,9 +1459,14 @@ n9_bitblt(n9_t *n9)
                 /* An area pattern starts at its row's first byte (XY0's x
                    seen only in multiples of 8 so far: taken as a screen
                    alignment, not a bit offset). */
-                uint32_t bitn  = (size ? 0 : (sx & 7)) + col;
+                /* Beige: the Series 2 takes XY0's x in pixels of the buffer's
+                   depth, the stipple starting at byte x * bpp (inferred: I2.DRV
+                   puts each glyph at a byte offset of its 16 bpp cache row and
+                   gives XY0 that offset >> 1). */
+                int      pxs   = !size && (n9->type == N9_I128_2);
+                uint32_t bitn  = ((size || pxs) ? 0 : (sx & 7)) + col;
                 uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
-                             (size ? 0 : (sx >> 3)) + row * rowb + (bitn >> 3);
+                             (size ? 0 : (pxs ? (uint32_t) sx * bpp : (uint32_t) (sx >> 3))) + row * rowb + (bitn >> 3);
                 int      bit;
 
                 if (((n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3) == 3) {
@@ -3554,7 +3583,7 @@ n9_cfg_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
     }
     val = (old & ~bmask) | (val & bmask);
 
-    n9_log("N9: IO[%02X] = %08X\n", off, val);
+    n9_log("N9: IO[%02X] = %08X at %04X:%08X\n", off, val, CS, cpu_state.pc);
 
     switch (off) {
         case 0x00:
@@ -4028,7 +4057,7 @@ n9_set_blk(n9_t *n9, int blk, uint32_t base, uint32_t enable)
     uint32_t  end;
 
     b->base    = base & 0xffffff00;
-    b->enabled = (n9->pci_regs[0x04] & PCI_COMMAND_MEM) && (n9->config1 & enable) && b->base;
+    b->enabled = (n9->pci_regs[0x04] & PCI_COMMAND_MEM) && n9_c1_en(n9, enable) && b->base;
     if (b->enabled) {
         start = b->base & ~0xfff;
         end   = (b->base + b->size + 0xfff) & ~0xfff;
@@ -4106,7 +4135,7 @@ n9_update_mappings(n9_t *n9)
     xysz        = 0x1000u << ((xyw >> 8) & 0x0f);
     n9->xy_base = xyw & 0xfffff000 & ~(xysz - 1);
     n9->xy_size = xysz;
-    if (mem && (n9->config1 & C1_EXA) && n9->xy_base)
+    if (mem && n9_c1_en(n9, C1_EXA) && n9->xy_base)
         mem_mapping_set_addr(&n9->xy_mapping, n9->xy_base, xysz);
     else
         mem_mapping_disable(&n9->xy_mapping);
