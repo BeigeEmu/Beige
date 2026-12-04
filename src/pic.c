@@ -275,16 +275,20 @@ find_best_interrupt(pic_t *dev)
     for (uint8_t i = 0; i < 8; i++) {
         j = (i + dev->priority) & 7;
         b = 1 << j;
+        const int pending = (dev->state == STATE_NONE) && ((dev->irr & ~dev->imr) & b);
 
         /* Beige: an in-service level blocks the lower ones, but for (8259A data
            sheet) one masked in special mask mode -- on every 8259, not only the
-           5140's -- and, on a master in special fully nested mode (ICW4 bit 4),
-           a slave's cascade input, so the slave's higher levels get through. */
+           5140's. A master in special fully nested mode (ICW4 bit 4) takes a
+           slave's cascade input again while it is in service (upstream PR 9368). */
         if ((dev->isr & b) &&
-            !(dev->special_mask_mode && (dev->imr & b)) &&
-            !(dev->is_master && (dev->icw4 & 0x10) && (dev->icw3 & b) && pic_cascade_mode(dev)))
-            break;
-        else if ((dev->state == 0) && ((dev->irr & ~dev->imr) & b)) {
+            !(dev->special_mask_mode && (dev->imr & b))) {
+            /* In Special Fully Nested Mode, the slave resolves its own
+               priorities and may signal the master again on the same input. */
+            if (!pending || !(dev->icw4 & 0x10) || !dev->slaves[j] || !pic_slave_on(dev, j))
+                break;
+        }
+        if (pending) {
 #ifdef USE_VFIO
             /* Resample a level that was already delivered before raising it again. */
             const int irq = j + ((dev == &pic2) ? 8 : 0);
