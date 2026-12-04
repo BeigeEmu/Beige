@@ -2710,6 +2710,27 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   800x600x16/32, REV4 2.14 at 800x600x32 and 800x600x8; second stage (DirectX 9.0c's DxDiag): DirectDraw tests on the T2R4
   (windowed, full-screen flipping), Direct3D 7 test on both (textured cube, flips at vblank), Media Player AVI on the
   T2R4 (YUV memory window), the tray clock right, the T2R4 PCI card and the T2R WRAM BIOS to the desktop. `BEIGE_N9_LOG=1` (2: every drawing command and register write) logs.
+  Imagine 128 (2026-12-04, branch `n9-imagine128`; report `F:\Claude\Beige\Reports\Number Nine Imagine 128
+  2026-12-04.md`): the same file, `N9_I128` and `N9_I128_2` beside the T2R/T2R4, sharing their engine, windows and
+  register blocks. Series 1 (`n9_imagine128`, 105D:2309, 4/8 MB, BIOS 1.02.04): its VGA is a CL-GD5424 on the board
+  (512 KB; the VESA list VESATEST shows matches a real card's report exactly), `vid_cl54xx.c`'s companion
+  (`gd5424_companion_add()`: no BIOS or ports of its own; the n9 card decodes 3B0h-3DFh and keeps 3C6h-3C9h for the
+  DAC), and a TI TVP3025 (`vid_ramdac_tvp3020.c`; XFree86's i128: one bank -> TVP3025) at RBASE_G +00h-1Ch and, with
+  SOFT_SW bit 6 as RS2, at 3C6h-3C9h (inferred from the BIOS); its VGA pass-through decides which picture shows.
+  Series 2 (`n9_imagine128_2`, 105D:2339, 4/8 MB, BIOS 3.02.01; the copy under `video\cirruslogic\` is not used):
+  the T2R's internal VGA and an IBM RGB526 (RGB528 at 8 MB, XFree86's rule). ID straps, as Number Nine's drivers and
+  BIOS read them: 2 MB, doubled by bit 15 and again by bit 10 (4 MB = bit 15 alone); Series 1 revision 0, Series 2
+  revision 1; subsystem 0 (inferred). Inferred, both series: the register blocks and memory windows decode whatever
+  CONFIG1's enables say (the Series 2 BIOS clears bits 8-12/16/17/20 at every VGA mode set, and I2.DRV sets mode 3
+  through INT 10h and goes on using them) -- but a window at the top of the address space (BAR sizing) stays
+  undecoded. Series 2 only (inferred): the RGB526's PORT SEL (71h bit 0) picks the picture, VGA_CTRL staying EFh
+  after the driver's INT 10h; a packed stipple source takes XY0's x in pixels of the buffer's depth (byte x * bpp;
+  I2.DRV's glyph cache). Verified: both POST, DOS text and VGA modes, VESA modes from VESATEST and banked
+  8/16/32 bpp patterns; Windows 95 with Number Nine's 2.09 package (`Drivers\Video\Number Nine\Imagine 128\Win95`;
+  I128.DRV/I2.DRV with their mini-VDDs) at 1024x768 in 8, 16 and 32 bpp on both, drawing through the engine; the
+  inbox Windows 95 I128 driver at 1024x768x16 on the Series 1. Rigs `Work-Rigs\n9\n9-i128-dos`, `n9-i128-w95`,
+  `n9-i128s2-w95`. Not done: the Series 2 3.01.03 BIOS (`... Series 2 (CL-GD5424) 3.01.03.BIN`, a Series 2 with a
+  GD5424 for its VGA), Windows 3.x and NT drivers.
 - **NVIDIA NV1 / SGS-Thomson STG2000** (2026-11-24, first stage; `src/video/nv/nv1/nv1_core.c`, standalone, not the
   NV3/NV4 framework; report `F:\Claude\Beige\Reports\NV1 first stage 2026-11-24.md`): "NVIDIA NV1 (Diamond Edge 3D
   3400)" (`nv1`, 10DEh, 2/4 MB VRAM) and "SGS-Thomson STG2000 (Diamond Edge 3D 2200)" (`stg2000`, 104Ah, 1/2 MB),
