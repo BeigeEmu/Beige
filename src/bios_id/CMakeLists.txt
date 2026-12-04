@@ -12,6 +12,7 @@
 
 add_library(bios_id STATIC
     bid_analyze.c
+    bid_chipset.c
     bid_index.c
     bid_print.c
     bid_sets.c

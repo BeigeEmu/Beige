@@ -32,6 +32,8 @@
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
@@ -416,6 +418,7 @@ BtMainWindow::rescan()
         qInfo("scan: %d images in %s (%lld ms)", out->n, dir.constData(), et.elapsed());
         bid_index_t *idx = bid_index_open(roms.constData(), cache.constData());
         qInfo("scan: ROM set index %d folders (%lld ms)", bid_index_count(idx), et.elapsed());
+        hw.noteRomSet(idx);
         for (int i = 0; i < out->n; i++)
             bid_index_match(idx, &out->e[i]);
         bid_index_close(idx);
@@ -505,6 +508,77 @@ BtMainWindow::kindText(int i) const
     return k;
 }
 
+int
+BtMainWindow::writeReport(const QString &folder, const QString &outPath)
+{
+    QFile f(outPath);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text))
+        return 1;
+    QTextStream o(&f);
+    QString     err;
+    if (!hw.loaded() && !hw.load(beigeExe(), romPath(), &err)) {
+        o << "No machine list: " << err << "\n";
+        return 1;
+    }
+    bid_list_t l { nullptr, 0 };
+    bid_scan_dir(QDir::toNativeSeparators(folder).toLocal8Bit().constData(), 1, 0, 0, &l);
+    bid_index_t *idx = bid_index_open(QDir::toNativeSeparators(romPath()).toLocal8Bit().constData(),
+                                      QDir::toNativeSeparators(btDataDir() + "/romindex.tsv").toLocal8Bit().constData());
+    hw.noteRomSet(idx);
+    for (int i = 0; i < l.n; i++)
+        bid_index_match(idx, &l.e[i]);
+    bid_index_close(idx);
+
+    int levels[BT_LEVEL_MANUAL + 1] = {};
+    for (int i = 0; i < l.n; i++) {
+        const bid_entry_t &e  = l.e[i];
+        const bid_info_t  *in = e.info;
+        QString            name = QDir(folder).relativeFilePath(QString::fromLocal8Bit(e.pieces[0]));
+        for (int p = 1; p < e.n_pieces; p++)
+            name += " + " + QFileInfo(QString::fromLocal8Bit(e.pieces[p])).fileName();
+        o << "==== " << name << "\n";
+        if (in) {
+            o << "  " << (in->is_system ? "system BIOS" : in->is_optrom ? "option ROM" : "unknown") << ", "
+              << (e.size / 1024) << "K, " << (in->vendor[0] ? in->vendor : "-") << ", "
+              << (in->bios_id[0] ? in->bios_id : in->version) << "\n";
+            if (in->chipset_family[0])
+                o << "  chipset family: " << in->chipset_family << " (from " << in->chipset_from << ")\n";
+            if (in->n_microcode) {
+                QStringList cpuids;
+                for (int m = 0; m < in->n_microcode; m++) {
+                    const QString c = QString::number(in->microcode[m].signature, 16);
+                    if (!cpuids.contains(c))
+                        cpuids << c;
+                }
+                o << "  microcode for CPUID " << cpuids.join(" ") << "\n";
+            }
+        }
+        if (e.match_level)
+            o << "  ROM set: " << bid_match_name(e.match_level) << " -> " << e.match << "\n";
+        const QVector<BtTarget> c = hw.candidates(&e);
+        levels[c.isEmpty() ? 0 : c[0].level]++;
+        if (c.isEmpty())
+            o << "  no target\n";
+        for (int k = 0; (k < c.size()) && (k < 8); k++) {
+            BtTarget t = c[k];
+            if (t.video && t.machine.isEmpty())
+                if (const HwCard *hc = hw.card(t.card))
+                    t.machine = hostFor(*hc);
+            o << "  " << (k + 1) << ". [" << btLevelName(t.level);
+            if (t.level == BID_MATCH_CHIPSET)
+                o << " " << t.rank;
+            o << "] " << hw.describe(t) << " -- " << t.why << "\n";
+        }
+        if (c.size() > 8)
+            o << "  (+" << (c.size() - 8) << " more)\n";
+    }
+    o << "\n" << l.n << " images; best target: ";
+    for (int lv : { (int) BID_MATCH_EXACT, (int) BID_MATCH_BOARD, (int) BID_MATCH_PCI, (int) BID_MATCH_CHIPSET, 0 })
+        o << (lv ? btLevelName(lv) : QString("none")) << " " << levels[lv] << (lv ? ", " : "\n");
+    bid_list_free(&l);
+    return 0;
+}
+
 void
 BtMainWindow::populate()
 {
@@ -540,11 +614,7 @@ BtMainWindow::populate()
             it->setText(COL_ID, id.simplified());
             it->setToolTip(COL_ID, id);
         }
-        const BtTarget t = targetFor(i);
-        it->setText(COL_TARGET, t.valid() ? hw.describe(t) : QString());
-        it->setText(COL_MATCH, e.match_level ? QString(bid_match_name(e.match_level)) : QString());
-        it->setData(COL_MATCH, Qt::UserRole + 1, e.match_level);
-        it->setToolTip(COL_MATCH, QString::fromLocal8Bit(e.match));
+        setTargetCells(it, i);
 
         if (e.n_pieces > 1) {
             for (int p = 0; p < e.n_pieces; p++) {
@@ -626,6 +696,42 @@ BtMainWindow::hostFor(const HwCard &c) const
     if (m && Hardware::fits(c, *m))
         return s;
     return hw.defaultHost(c);
+}
+
+/* A dot for the confidence column: green exact, blue same board, teal same
+   chip, amber same chipset, grey manual. */
+static QIcon
+levelIcon(int level)
+{
+    QColor c;
+    switch (level) {
+        case BID_MATCH_EXACT:   c = QColor(0x2e, 0xa0, 0x43); break;
+        case BID_MATCH_BOARD:   c = QColor(0x2f, 0x6f, 0xd0); break;
+        case BID_MATCH_PCI:     c = QColor(0x1a, 0x9a, 0xa0); break;
+        case BID_MATCH_CHIPSET: c = QColor(0xd9, 0x8c, 0x1a); break;
+        case BT_LEVEL_MANUAL:   c = QColor(0x80, 0x80, 0x80); break;
+        default:                return QIcon();
+    }
+    QPixmap pm(12, 12);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(c);
+    p.drawEllipse(1, 1, 10, 10);
+    return QIcon(pm);
+}
+
+void
+BtMainWindow::setTargetCells(QTreeWidgetItem *it, int i) const
+{
+    const BtTarget t = targetFor(i);
+    it->setText(COL_TARGET, t.valid() ? hw.describe(t) : QString());
+    it->setText(COL_MATCH, t.valid() ? btLevelName(t.level) : QString());
+    it->setIcon(COL_MATCH, t.valid() ? levelIcon(t.level) : QIcon());
+    /* Sorts by confidence: manual counts as unknown. */
+    it->setData(COL_MATCH, Qt::UserRole + 1, (t.valid() && (t.level != BT_LEVEL_MANUAL)) ? t.level : 0);
+    it->setToolTip(COL_MATCH, t.why);
 }
 
 BtTarget
@@ -731,7 +837,7 @@ BtMainWindow::showEntry(int i)
         qf.close();
         QFile::remove(tmp);
     }
-    text += "\nBoot targets (from the ROM-set matches):\n";
+    text += "\nBoot targets, best first (exact / same board / same chip / same chipset):\n";
     if (states[i].candidates.isEmpty())
         text += "  none -- pick one with Target...\n";
     for (const BtTarget &t : states[i].candidates) {
@@ -739,7 +845,9 @@ BtMainWindow::showEntry(int i)
         if (s.video)
             if (const HwCard *c = hw.card(s.card))
                 s.machine = hostFor(*c);
-        text += QString("  %1  [%2]\n").arg(hw.describe(s), t.why);
+        text += QString("  %1  [%2%3]\n")
+                    .arg(hw.describe(s), t.why,
+                         (t.level == BID_MATCH_CHIPSET) ? QString(", rank %1").arg(t.rank) : QString());
     }
     const QString chosen = settings->value("targets/" + entryKey(i)).toString();
     if (!chosen.isEmpty())
@@ -750,7 +858,7 @@ BtMainWindow::showEntry(int i)
     QString        tl = t.valid() ? hw.describe(t) : QString("none -- use Target...");
     if (t.valid() && !t.video)
         if (const HwMachine *m = hw.machine(t.machine)) {
-            const QString cpu = Hardware::cpuFor(*m);
+            const QString cpu = Hardware::cpuFor(*m, list.e[i].info);
             const quint32 kb = Hardware::ramFor(*m, cpu);
             tl += QString(" -- CPU: %1, %2, video: %3")
                       .arg(cpu.isEmpty() ? QString("Beige's default") : cpu,
@@ -832,7 +940,7 @@ BtMainWindow::boot()
     b.video    = t.video;
     b.machine  = t.machine;
     b.card     = t.video ? t.card : gfxFor(*m);
-    b.cpu      = Hardware::cpuFor(*m);
+    b.cpu      = Hardware::cpuFor(*m, list.e[i].info);
     b.ramKb    = Hardware::ramFor(*m, b.cpu);
     b.beigeExe = beigeExe();
     b.romPath  = romPath();
@@ -988,8 +1096,7 @@ BtMainWindow::chooseTarget()
     if (QTreeWidgetItem *it = tree->currentItem()) {
         if (it->parent())
             it = it->parent();
-        const BtTarget t = targetFor(i);
-        it->setText(COL_TARGET, t.valid() ? hw.describe(t) : QString());
+        setTargetCells(it, i);
     }
     showEntry(i);
 }

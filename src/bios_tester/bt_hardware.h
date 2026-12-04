@@ -14,9 +14,12 @@
 
 #include <QString>
 #include <QStringList>
+#include <QSet>
 #include <QVector>
 
 struct bid_entry_t;
+struct bid_info_t;
+struct bid_index_t;
 
 /* Bus bits: MACHINE_BUS_* and DEVICE_* share them. */
 enum : quint64 {
@@ -47,7 +50,10 @@ struct HwMachine {
     uint            ramMin = 0, ramMax = 0;
     bool            avail = false;
     QVector<HwBios> bios;
-    QStringList     cpus; /* eligible CPU families, Beige's order */
+    QStringList     cpus;    /* eligible CPU families, Beige's order */
+    QStringList     vendors; /* BIOS vendors (Award, AMI...), default BIOS first */
+    quint32         romSize = 0;  /* the default BIOS's image, from the ROM set index */
+    QString         romChipset;   /* ... and the chipset its BIOS ID names ("i440BX-W977") */
 };
 
 struct HwCard {
@@ -55,6 +61,8 @@ struct HwCard {
     quint64         flags = 0;
     bool            avail = false;
     QVector<HwBios> bios;
+    QVector<quint32> pci;   /* vendor << 16 | device of its ROMs' PCI headers (ROM set index) */
+    QVector<quint32> sizes; /* its ROM images' sizes (ROM set index) */
 };
 
 struct BtTarget {
@@ -63,12 +71,17 @@ struct BtTarget {
     QString card;          /* video only */
     int     score = 0;     /* 3 the exact file, 2 its folder, 1 near match */
     int     fit   = 0;     /* video: 1 when the card's bus suits the image (PCI header or not) */
+    int     level = 0;     /* BID_MATCH_*, or BT_LEVEL_MANUAL */
+    int     rank  = 0;     /* same chipset: how much else agrees (vendor, Super I/O, flash size, CPU) */
     QString why;
 
     bool    valid() const { return !machine.isEmpty() && (!video || !card.isEmpty()); }
     QString key() const { return (video ? "V:" + card + "@" : "M:") + machine; }
     static BtTarget fromKey(const QString &k);
 };
+
+enum { BT_LEVEL_MANUAL = 100 };
+QString btLevelName(int level);
 
 class Hardware {
 public:
@@ -85,9 +98,14 @@ public:
     static bool      fits(const HwCard &c, const HwMachine &m);
     static QString   busClass(const HwCard &c); /* "agp", "pci", "vlb", "mca", "isa" */
 
-    /* Targets for an image, best first, from its ROM-set matches; a video
+    /* Targets for an image, best first: its ROM-set matches, then for a
+       system BIOS the machines of its chipset family, ranked; a video
        target's host is left empty (the window picks it). */
     QVector<BtTarget> candidates(const bid_entry_t *e) const;
+
+    /* Each machine's default BIOS as the ROM set index knows it (size,
+       BIOS ID chipset), for ranking same-chipset candidates. */
+    void noteRomSet(const bid_index_t *idx);
 
     /* The default host for a card: a machine with the bus, its own BIOS
        present and no on-board video. */
@@ -98,7 +116,7 @@ public:
     /* A CPU family to boot a machine with: a plain Intel part of the board's
        era where it takes one (Beige's own default is its first family, e.g. a
        Pentium Pro on Slot 1 boards, which many of their BIOSes reject). */
-    static QString cpuFor(const HwMachine &m);
+    static QString cpuFor(const HwMachine &m, const bid_info_t *in = nullptr);
 
     /* Memory in KB for that CPU family: 486 16 MB, Pentium 32 MB, Pentium MMX,
        Pentium Pro and later 64 MB, older parts less; always inside the
@@ -107,6 +125,9 @@ public:
 
 private:
     bool parse(const QString &path);
+    void chipTextCandidates(const bid_entry_t *e, bool pcir, QSet<QString> &seen, QVector<BtTarget> &out) const;
+    void familyCandidates(const bid_info_t *in, const QString &family, QSet<QString> &seen,
+                          QVector<BtTarget> &out) const;
 };
 
 #endif

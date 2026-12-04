@@ -77,6 +77,8 @@ typedef struct bid_string_t {
     char    *s;
 } bid_string_t;
 
+#define BID_PARTS_MAX 64
+
 typedef struct bid_info_t {
     uint32_t size;
     uint32_t crc32;
@@ -96,6 +98,9 @@ typedef struct bid_info_t {
     char     bios_id[128];/* Award / AMI BIOS ID line */
     char     chipset[48]; /* from the BIOS ID, when it says */
     char     board_key[64];/* what "same board" matching compares */
+    char     chipset_family[96]; /* Beige machine chipset(s), '|'-separated */
+    char     chipset_from[40];   /* "BIOS ID" or the text it was found from */
+    int      part_hits[BID_PARTS_MAX];
     char     notes[256];
 
     bid_optrom_t    *optroms;    int n_optroms;
@@ -171,6 +176,19 @@ bid_index_t *bid_index_open(const char *rom_root, const char *cache_file);
 void         bid_index_close(bid_index_t *idx);
 int          bid_index_count(const bid_index_t *idx);
 void         bid_index_match(const bid_index_t *idx, bid_entry_t *e);
+/* What the index holds for one ROM-set file ("machines/p2bls/1014.awd"; a split
+   set's piece gives the merged image): 1 if found. */
+int          bid_index_file(const bid_index_t *idx, const char *rel, uint32_t *size, uint32_t *pci, char *chipset,
+                            int cmax);
+
+/* ---- chipsets ----------------------------------------------------------- */
+
+/* Beige's machine chipset names ("Intel 440BX"...) for a chipset as a BIOS ID
+   or text names it, '|'-separated when it could be several; "" if unknown. */
+const char *bid_chipset_family(const char *name, char *out, int max);
+/* Used by bid_analyze(): count part numbers in a region, then decide. */
+void        bid_chipset_from_parts(bid_info_t *info, const uint8_t *buf, uint32_t size, const char *where);
+void        bid_chipset_finish(bid_info_t *info);
 
 /* ---- helpers ------------------------------------------------------------ */
 

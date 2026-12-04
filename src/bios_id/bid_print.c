@@ -110,6 +110,8 @@ bid_print_entry(FILE *f, const bid_entry_t *e, int detail)
         fprintf(f, "BIOS ID:     %s\n", in->bios_id);
     if (in->chipset[0])
         fprintf(f, "Chipset:     %s\n", in->chipset);
+    if (in->chipset_family[0])
+        fprintf(f, "Family:      %s (from %s)\n", in->chipset_family, in->chipset_from);
     if (in->board_key[0])
         fprintf(f, "Board key:   %s\n", in->board_key);
     if (in->reset[0])

@@ -61,7 +61,7 @@ bid_match_name(int level)
 {
     switch (level) {
         case BID_MATCH_EXACT:   return "exact";
-        case BID_MATCH_PCI:     return "same PCI ID";
+        case BID_MATCH_PCI:     return "same chip";
         case BID_MATCH_BOARD:   return "same board";
         case BID_MATCH_CHIPSET: return "same chipset";
         default:                return "none";

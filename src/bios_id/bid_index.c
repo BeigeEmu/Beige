@@ -19,7 +19,7 @@
 #include "bios_id.h"
 
 /* Raise when the analysis or grouping changes: the cache is then rebuilt. */
-#define INDEX_HEADER "BEIGEBIOS-INDEX 10"
+#define INDEX_HEADER "BEIGEBIOS-INDEX 11"
 
 typedef struct idx_entry_t {
     char    *folder; /* "machines/p2bls" */
@@ -448,4 +448,38 @@ levels:
             return;
         }
     }
+}
+
+int
+bid_index_file(const bid_index_t *x, const char *rel, uint32_t *size, uint32_t *pci, char *chipset, int cmax)
+{
+    const char *slash = strrchr(rel, '/');
+
+    if ((x == NULL) || (slash == NULL))
+        return 0;
+    const size_t flen = (size_t) (slash - rel);
+    const char  *name = slash + 1;
+    const size_t nlen = strlen(name);
+
+    for (int i = 0; i < x->n; i++) {
+        const idx_entry_t *e = &x->e[i];
+        if (!e->folder[0] || (strlen(e->folder) != flen) || strncasecmp(e->folder, rel, flen))
+            continue;
+        /* name is one of the entry's ';'-separated pieces */
+        for (const char *p = e->pieces; p && *p;) {
+            const char  *q = strchr(p, ';');
+            const size_t l = q ? (size_t) (q - p) : strlen(p);
+            if ((l == nlen) && !strncasecmp(p, name, l)) {
+                if (size)
+                    *size = e->size;
+                if (pci)
+                    *pci = e->pci;
+                if (chipset && cmax)
+                    snprintf(chipset, cmax, "%s", e->chipset);
+                return 1;
+            }
+            p = q ? q + 1 : NULL;
+        }
+    }
+    return 0;
 }
