@@ -2803,7 +2803,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   batch on the CPU too from the same VRAM and logs differing bytes (the CPU's are kept). Without Vulkan the option
   logs and the CPU draws as before; with it off nothing changes. Test `NV1.Gpu` (`tests/video/nv1_gpu_test.c`:
   random TRI/TEXLIN/TEXQUAD(BETA) workloads with RECT/BLIT between, 8/16/32 bpp, double buffering, every operation
-  class, lane on vs. off byte for byte).
+  class, lane on vs. off byte for byte). Virtua Fighter Remix under Windows 95 (rig made from `Work-Rigs\nv1\nv1-w95`,
+  attract demo): 4407 batches, all on the GPU, none different under `NV1_GPU_VERIFY=1`. Speed not measured; each
+  flush waits for the GPU (one slot, VRAM rows staged both ways), so expect no speed-up from it yet.
   The audio engine (PAUDIO, 2026-11-25, `nv1_audio.c`; report `Reports\NV1 audio 2026-11-25.md`), as Diamond's NVRM
   drives it -- read from the CD 2.00 NVRM.VXD, which carries Watcom symbols (`auInitXferOut_`, `auServicePlayLists_`,
   `auInitXferNote_`...): every codec frame it walks three lists of objects in RAMIN (instance n at n << 4), headed by
