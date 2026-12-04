@@ -387,6 +387,7 @@ typedef struct {
     uintptr_t       *_readlookup2;
     uintptr_t       *_writelookup2;
     struct page_t  **_page_lookup;
+    uint8_t         *_readlookup_flags; /* readlookup_flags (upstream PR 9314) */
     /* Beige (MTTCG phase 4): more per-processor state the compiled code
        reaches, under its old names through the macros below */
     uint32_t _cr2;
@@ -737,6 +738,7 @@ static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
 #define readlookup2             cpu_state._readlookup2
 #define writelookup2            cpu_state._writelookup2
 #define page_lookup             cpu_state._page_lookup
+#define readlookup_flags        cpu_state._readlookup_flags
 #define cr2                     cpu_state._cr2
 #define cr3                     cpu_state._cr3
 #define cr4                     cpu_state._cr4
