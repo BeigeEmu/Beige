@@ -75,7 +75,7 @@ struct tri_t {
 
 layout(std430, binding = 0) coherent buffer Mem { uint mem[]; };
 layout(std430, binding = 1) readonly buffer Texm { uint texm[]; }; /* unused */
-layout(std430, binding = 2) readonly buffer Tris { tri_t tris[]; };
+layout(std430, binding = 3) readonly buffer Tris { tri_t tris[]; }; /* nv_gpu_vk: records at 2-5, triangles the second */
 
 layout(push_constant) uniform PC {
     uint ntris;  /* triangles in the batch */
