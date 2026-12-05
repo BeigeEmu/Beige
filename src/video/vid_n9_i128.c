@@ -1545,11 +1545,15 @@ n9_bitblt(n9_t *n9)
             } else if (apat) {
                 int size = (apat == 1) ? 8 : 32;
 
-                /* Colour area pattern: taken as packed like the stipple
-                   ones, its rows one after another from the start of
-                   row sy (a guess; not seen from a driver yet). */
-                uint32_t a = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
-                             (uint32_t) (((y & (size - 1)) * size) + (x & (size - 1))) * bpp;
+                /* Beige: colour area pattern: a size x size tile at XY0 in
+                   the source, its rows at the source pitch (row n at line
+                   sy + n), locked to the screen (inferred: the Windows 3.1
+                   I128.DRV 2.32 keeps its 8 bpp brushes so, each row
+                   repeated across 16 bytes, at x 0, 16, 32... of line 6545;
+                   read as packed rows only lines 2-3 of the desktop's
+                   dithered brush came out). */
+                uint32_t a = n9->dregs[DE_SORG >> 2] + (uint32_t) (sy + (y & (size - 1))) * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
+                             (uint32_t) (sx + (x & (size - 1))) * bpp;
 
                 src = n9_px_read(n9, a, bpp);
             } else
