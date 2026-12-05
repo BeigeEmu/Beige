@@ -5596,10 +5596,11 @@ savage_gpu_sync(savage_t *dev)
         return;
 
     if (dev->gpu_verify) {
-        /* the GPU into a copy, the CPU into VRAM, then compare */
+        /* the GPU into a copy, the CPU into VRAM, then compare; the flush
+           writes each range it reports whole, so the copy needs no
+           filling first */
         if (!dev->gpu_vbuf)
             dev->gpu_vbuf = (uint8_t *) malloc(dev->svga.vram_max);
-        memcpy(dev->gpu_vbuf, dev->svga.vram, dev->svga.vram_max);
         ok = savage_gpu_flush(dev->gpu, dev->svga.vram, dev->gpu_vbuf);
         savage_gpu_replay(dev);
         if (ok) {
@@ -5622,6 +5623,9 @@ savage_gpu_sync(savage_t *dev)
                 dev->gpu_vbytes += bad;
             }
             dev->gpu_vbatches++;
+            if (!(dev->gpu_vbatches & 4095))
+                pclog("Savage GPU verify: %llu batches compared, %llu differed\n", (unsigned long long) dev->gpu_vbatches,
+                      (unsigned long long) dev->gpu_vbad);
         } else
             savage_gpu_drop(dev->gpu);
     } else {

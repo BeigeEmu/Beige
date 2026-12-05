@@ -12,7 +12,7 @@
  *          and hands it here as records (vid_s3_savage_gpu.h); the lane
  *          batches them and draws a batch with one Vulkan compute dispatch
  *          (vid_s3_savage_gpu.comp) over a mirror of VRAM, through the
- *          plumbing the NVIDIA and Intel lanes share (nv/nv_gpu_vk.c).
+ *          its own Vulkan plumbing (vid_s3_savage_vk.c).
  *
  *          A batch is drawn when the emulator next looks at VRAM (the
  *          caller's sync points) and waited for there: the mirror gets the
@@ -57,7 +57,7 @@
 #include "vid_s3_savage_gpu_math.h"
 
 #ifdef SAVAGE_GPU_HAVE_VULKAN
-#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/vid_s3_savage_vk.h>
 #    include <beige/savage_gpu_spv.h>
 
 /* ------------------------------------------------------------------------ */
@@ -187,7 +187,7 @@ sg_log2_load(void)
 static void
 sg_log2_build(UNUSED(void *p))
 {
-    uint64_t      t0 = nv_gpu_now_us();
+    uint64_t      t0 = savage_vk_now_us();
     sg_log2_job_t job[SG_LOG2_THREADS];
     thread_t     *th[SG_LOG2_THREADS];
     uint32_t      n = 0;
@@ -230,7 +230,7 @@ sg_log2_build(UNUSED(void *p))
             fwrite(sg_log2.vals, 4, n, f);
             fclose(f);
         }
-        pclog("Savage GPU: log2f table built, %u exceptions in %.1f s\n", n, (double) (nv_gpu_now_us() - t0) / 1e6);
+        pclog("Savage GPU: log2f table built, %u exceptions in %.1f s\n", n, (double) (savage_vk_now_us() - t0) / 1e6);
         sg_log2.state = 2;
     }
     for (int i = 0; i < SG_LOG2_THREADS; i++) {
@@ -270,7 +270,7 @@ static const char *const sg_fb_names[SAVAGE_GPU_FB_COUNT] = {
 };
 
 struct savage_gpu_t {
-    nv_gpu_vk_t vk;
+    savage_vk_t vk;
     uint32_t    vram_size;
 
     /* the batch */
@@ -310,14 +310,14 @@ savage_gpu_fallback(savage_gpu_t *g, int why)
     if (!g || (why < 0) || (why >= SAVAGE_GPU_FB_COUNT))
         return;
     if (!g->fb[why]++)
-        nv_gpu_log("Savage GPU: a triangle drawn on the CPU: %s (logged once; totals at close)\n", sg_fb_names[why]);
+        savage_vk_log("Savage GPU: a triangle drawn on the CPU: %s (logged once; totals at close)\n", sg_fb_names[why]);
 }
 
 savage_gpu_t *
 savage_gpu_open(uint32_t vram_size)
 {
     savage_gpu_t          *g = (savage_gpu_t *) calloc(1, sizeof(savage_gpu_t));
-    const nv_gpu_vk_desc_t d = {
+    const savage_vk_desc_t d = {
         .tag       = "Savage GPU",
         .app_name  = "Beige S3 Savage",
         .vram_size = vram_size,
@@ -336,7 +336,7 @@ savage_gpu_open(uint32_t vram_size)
 
     if (!g)
         return NULL;
-    if (!nv_gpu_vk_open(&g->vk, &d)) {
+    if (!savage_vk_open(&g->vk, &d)) {
         free(g);
         return NULL;
     }
@@ -354,7 +354,7 @@ savage_gpu_open(uint32_t vram_size)
         sg_log2.state = 1;
         sg_log2.thread = thread_create_named(sg_log2_build, NULL, "Savage log2f table");
     }
-    nv_gpu_log("Savage GPU: 3D on the host GPU\n");
+    savage_vk_log("Savage GPU: 3D on the host GPU\n");
     return g;
 }
 
@@ -363,13 +363,13 @@ savage_gpu_close(savage_gpu_t *g)
 {
     if (!g)
         return;
-    nv_gpu_log("Savage GPU: %llu batches, %llu triangles (%llu tile entries) on the GPU in %llu us; %llu KB up, %llu KB down\n",
+    savage_vk_log("Savage GPU: %llu batches, %llu triangles (%llu tile entries) on the GPU in %llu us; %llu KB up, %llu KB down\n",
                (unsigned long long) g->batches, (unsigned long long) g->tris, (unsigned long long) g->entries,
                (unsigned long long) g->us, (unsigned long long) (g->up_bytes >> 10), (unsigned long long) (g->down_bytes >> 10));
     for (int i = 0; i < SAVAGE_GPU_FB_COUNT; i++)
         if (g->fb[i])
-            nv_gpu_log("Savage GPU: %llu triangles on the CPU: %s\n", (unsigned long long) g->fb[i], sg_fb_names[i]);
-    nv_gpu_vk_close(&g->vk);
+            savage_vk_log("Savage GPU: %llu triangles on the CPU: %s\n", (unsigned long long) g->fb[i], sg_fb_names[i]);
+    savage_vk_close(&g->vk);
     free(g->tx0);
     free(g->tx1);
     free(g->ty0);
@@ -532,7 +532,7 @@ savage_gpu_add(savage_gpu_t *g, savage_gpu_state_t *st, const savage_gpu_tri_t *
         if (i < g->nsys)
             off = g->sys_off[i];
         else {
-            uint8_t *dst = (uint8_t *) g->vk.b[NV_GPU_B_TSTAGE].map + SG_ARENA_BASE + g->arena;
+            uint8_t *dst = (uint8_t *) g->vk.b[SAVAGE_VK_B_TSTAGE].map + SG_ARENA_BASE + g->arena;
             uint32_t a   = u->sys_addr[s];
 
             for (uint32_t k = 0; k < u->sys_size[s]; k += 4) {
@@ -551,13 +551,13 @@ savage_gpu_add(savage_gpu_t *g, savage_gpu_state_t *st, const savage_gpu_tri_t *
 
     /* the state, unless it is the last one again */
     if (!g->nstates || memcmp(st, &g->last, sizeof(*st))) {
-        memcpy((savage_gpu_state_t *) g->vk.slot[0].rech[NV_GPU_R_STATES].map + g->nstates, st, sizeof(*st));
+        memcpy((savage_gpu_state_t *) g->vk.slot[0].rech[SAVAGE_VK_R_STATES].map + g->nstates, st, sizeof(*st));
         g->last = *st;
         g->nstates++;
     }
 
     {
-        savage_gpu_tri_t *o = (savage_gpu_tri_t *) g->vk.slot[0].rech[NV_GPU_R_TRIS].map + g->ntris;
+        savage_gpu_tri_t *o = (savage_gpu_tri_t *) g->vk.slot[0].rech[SAVAGE_VK_R_TRIS].map + g->ntris;
         int               tx0 = t->minx >> 3, tx1 = t->maxx >> 3, ty0 = t->miny >> 3, ty1 = t->maxy >> 3;
 
         memcpy(o, t, sizeof(*t));
@@ -607,15 +607,15 @@ sg_reset_batch(savage_gpu_t *g)
 int
 savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
 {
-    nv_gpu_vk_slot_t *sl    = &g->vk.slot[0];
-    uint32_t         *E     = (uint32_t *) sl->rech[NV_GPU_R_SPANS].map;
-    savage_gpu_tile_t *TL   = (savage_gpu_tile_t *) sl->rech[NV_GPU_R_ROWS].map;
-    uint8_t          *stage = (uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
+    savage_vk_slot_t *sl    = &g->vk.slot[0];
+    uint32_t         *E     = (uint32_t *) sl->rech[SAVAGE_VK_R_SPANS].map;
+    savage_gpu_tile_t *TL   = (savage_gpu_tile_t *) sl->rech[SAVAGE_VK_R_ROWS].map;
+    uint8_t          *stage = (uint8_t *) g->vk.b[SAVAGE_VK_B_VSTAGE].map;
     int               gw, gh, nup, ndown;
     uint32_t          ntiles = 0, at = 0;
     VkBufferCopy      up[SG_RANGES * 2], down[SG_RANGES], rc[4], ac[2];
     int               nac = 0;
-    uint64_t          t0 = nv_gpu_now_us();
+    uint64_t          t0 = savage_vk_now_us();
     VkCommandBuffer   cb = sl->cb;
     savage_gpu_push_t pc;
 
@@ -673,7 +673,7 @@ savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
 
     /* the arena: the log2f table once, then the batch's copies */
     if (!g->log2_up && (sg_log2.state == 2)) {
-        uint8_t *a = (uint8_t *) g->vk.b[NV_GPU_B_TSTAGE].map;
+        uint8_t *a = (uint8_t *) g->vk.b[SAVAGE_VK_B_TSTAGE].map;
 
         memcpy(a, sg_log2.keys, sg_log2.n * 4);
         memcpy(a + SG_LOG2_CAP * 4, sg_log2.vals, sg_log2.n * 4);
@@ -703,26 +703,26 @@ savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
         g->vk.vkResetCommandBuffer(cb, 0);
         g->vk.vkBeginCommandBuffer(cb, &bi);
         if (nup)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, nup, up);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[SAVAGE_VK_B_VSTAGE].buf, g->vk.b[SAVAGE_VK_B_VRAM].buf, nup, up);
         if (nac)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_TSTAGE].buf, g->vk.b[NV_GPU_B_TEX].buf, nac, ac);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[SAVAGE_VK_B_TSTAGE].buf, g->vk.b[SAVAGE_VK_B_TEX].buf, nac, ac);
         if (g->arena)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_TSTAGE].buf, g->vk.b[NV_GPU_B_TEX].buf, 1, &arena);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[SAVAGE_VK_B_TSTAGE].buf, g->vk.b[SAVAGE_VK_B_TEX].buf, 1, &arena);
         for (int i = 0; i < 4; i++)
             if (rc[i].size)
                 g->vk.vkCmdCopyBuffer(cb, sl->rech[i].buf, sl->rec[i].buf, 1, &rc[i]);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        savage_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         g->vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pl, 0, 1, &sl->dset, 0, NULL);
         g->vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pipe);
         g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         g->vk.vkCmdDispatch(cb, MIN(ntiles, 32768u), (ntiles + 32767) / 32768, 1);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        savage_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
         if (ndown)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VSTAGE].buf, ndown, down);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[SAVAGE_VK_B_VRAM].buf, g->vk.b[SAVAGE_VK_B_VSTAGE].buf, ndown, down);
+        savage_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_HOST_READ_BIT);
         g->vk.vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
@@ -731,7 +731,7 @@ savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
         if (g->vk.vkQueueSubmit(g->vk.queue, 1, &si, sl->fence) != VK_SUCCESS) {
             g->fb[SAVAGE_GPU_FB_SUBMIT] += g->ntris;
             if (g->fb[SAVAGE_GPU_FB_SUBMIT] == (uint64_t) g->ntris)
-                nv_gpu_log("Savage GPU: a batch drawn on the CPU: %s\n", sg_fb_names[SAVAGE_GPU_FB_SUBMIT]);
+                savage_vk_log("Savage GPU: a batch drawn on the CPU: %s\n", sg_fb_names[SAVAGE_GPU_FB_SUBMIT]);
             g->ndone = 0;
             return 0;
         }
@@ -745,7 +745,7 @@ savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
     g->batches++;
     g->tris += g->ntris;
     g->entries += g->nentries;
-    g->us += nv_gpu_now_us() - t0;
+    g->us += savage_vk_now_us() - t0;
     sg_reset_batch(g);
     return 1;
 }
