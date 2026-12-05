@@ -2814,8 +2814,22 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   8/16/32 bpp patterns; Windows 95 with Number Nine's 2.09 package (`Drivers\Video\Number Nine\Imagine 128\Win95`;
   I128.DRV/I2.DRV with their mini-VDDs) at 1024x768 in 8, 16 and 32 bpp on both, drawing through the engine; the
   inbox Windows 95 I128 driver at 1024x768x16 on the Series 1. Rigs `Work-Rigs\n9\n9-i128-dos`, `n9-i128-w95`,
-  `n9-i128s2-w95`. Not done: the Series 2 3.01.03 BIOS (`... Series 2 (CL-GD5424) 3.01.03.BIN`, a Series 2 with a
-  GD5424 for its VGA), Windows 3.x and NT drivers.
+  `n9-i128s2-w95`. Second stage (2026-12-05, branch `n9-i128-stage2`): the Series 2 board with a CL-GD5424 VGA,
+  "#9 I2 EXTVGA BIOS 3.01.03" (`n9_imagine128_2x`, "Number Nine Imagine 128 Series 2 (CL-GD5424 VGA)", same 105D:2339,
+  `N9_EXTVGA` beside `N9_I128_2`): the Series 2 straps, engine and RGB526 with the Series 1's companion GD5424
+  (512 KB, inferred); 3B0h-3DFh to the GD5424 but 3C6h-3C9h, the RGB526's VGA palette ports (RS2 low), whose writes
+  also reach the GD5424's svga; the picture is the RGB526's PORT SEL alone (inferred). Its BIOS is Cirrus's GD54xx
+  BIOS (VBE 1.02 from the GD5424, the Series 1's mode list) with Number Nine's code at C000:4AAF-4F26: at POST it finds
+  the card through INT 1Ah, writes CONFIG2 byte 2 = 53h and VGA_CTRL = 8Ah once (C000:4BF9), clears PORT SEL and
+  sets up the RGB526 (4B6A: 03h bit 7, 02h bit 0, PLL 20h-23h, 10h, 08h, 15h/16h); VBE 4F10h (DPMS) goes through
+  RGB526 71h bit 4 and 03h. Its per-mode VGA_CTRL bits 9:8 routine (C000:4CC7: 300h modes 0-6, 200h mode 7, 100h
+  above -- the GR06 memory map) is never called. Inferred too, both series: a register block or memory window in
+  the first megabyte follows its CONFIG1 enable (the Series 2 BIOS puts RBASE_G at A0000h for a moment at each mode
+  set with EG, and window 1 at A0000h with EW1 in banked modes; decoded regardless, window 1 hid the global block
+  and a second VESA mode kept the first's timings). The Series 2 BIOS's VESA modes do not reload the DAC (a native
+  8 bpp mode keeps the palette there was: after POST entries 40h-FFh are black; the BIOS's doing). Verified on the
+  3.01.03 board: POST, DOS, VESATEST, banked 101h-104h, 10Fh, 12h, 13h, 132-column text (pixel-identical to the
+  Series 1), Number Nine's 2.09 Windows 95 driver at 1024x768x8/16/32 with full-screen DOS boxes.
 - **NVIDIA NV1 / SGS-Thomson STG2000** (2026-11-24, first stage; `src/video/nv/nv1/nv1_core.c`, standalone, not the
   NV3/NV4 framework; report `F:\Claude\Beige\Reports\NV1 first stage 2026-11-24.md`): "NVIDIA NV1 (Diamond Edge 3D
   3400)" (`nv1`, 10DEh, 2/4 MB VRAM) and "SGS-Thomson STG2000 (Diamond Edge 3D 2200)" (`stg2000`, 104Ah, 1/2 MB),
