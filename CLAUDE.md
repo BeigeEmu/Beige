@@ -2260,7 +2260,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     into a 128-slot arena (TMU x 64 entries, from the triangle's lod_min level), re-sent when the entry's `gpu_gen`
     changed; the dither tables sit first. The CPU still keeps the statistics counters, `dirty_line` and the deferred
     `refcount_r`. A new drawing target submits the batch and starts another. A triangle the lane cannot take
-    (pixels outside 0-4095, a row wider than its pitch, rows that wrap or pass the frame buffer's end, colour and
+    (pixels outside 0-4095, a row wider than its pitch, rows that pass the frame buffer's end, colour and
     depth bytes that meet, too big for a batch, out of memory) first submits the batch before it, then draws on
     the CPU; the
     first of each reason is logged, totals at close. A failed submit draws the batch on the CPU. `VOODOO_GPU_VERIFY=1`
@@ -2272,8 +2272,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     counters), kept apart on purpose (owner): a Voodoo change needs no NV3/NV4 regression run, and an NV change
     none on the Voodoo; don't merge them back. `VOODOO_GPU_TELEMETRY` (voodoo-gpu-telemetry.log in the VM folder),
     `VOODOO_GPU_SLOTS`, `VOODOO_GPU_NO_IMPORT`.
-    Untested in a guest: Voodoo Graphics, Rush, Banshee, Voodoo3. Report
-    `F:\Claude\Beige\Reports\Vulkan ports\voodoo.md`.
+    A row's start is masked as the CPU's (`fb_row`/`aux_row`), the rest unmasked: a 2 MB Voodoo Graphics at 800x600
+    puts its depth buffer at 1EE000h and its rows wrap at 2 MB (they went to the CPU until 2026-12-05). Every card
+    verified 2026-12-05 (Win98 SE, 3DMark 99 MAX, about 300 s each, 0 bytes different): Voodoo Graphics 2 MB 7.38 M
+    triangles on the GPU, 212 K on the CPU (wrapped depth meeting colour; small batches, ~49 triangles); Banshee AGP
+    2048+ batches, none on the CPU; Voodoo3 3000 873 K, none on the CPU; Rush (AT25, 640x480: 800x600 does not fit
+    its 4 MB beside the desktop) 7.43 M, none on the CPU. The AGP Banshee's options were never read before
+    1857702e9: upstream's migration renamed its section `[3dfx Voodoo Banshee]` (its own name) to `[3Dfx Voodoo
+    Banshee]` at every load; it goes the other way now. Report `F:\Claude\Beige\Reports\Vulkan ports\voodoo.md`.
 - **Intel 740** (`src/video/vid_intel_i740.c`, `intel_i740_agp`, "Intel 740", 2026-11-23, second stage; third and
   fourth stages 2026-11-28, branches `i740-stage3`/`i740-stage4`): the AGP
   card (8086:7800, revision 21h = A2, subsystem 8086:0100), 2/4/8 MB (default 8) in one DRAM row (8 MB = 16 Mbit
