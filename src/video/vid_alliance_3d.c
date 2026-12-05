@@ -846,7 +846,7 @@ pm3d_gpu_fb(UNUSED(pm3d_t *p3d), UNUSED(int why))
 
 #else
 
-#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/vid_alliance_vk.h>
 #    include <beige/alliance_3d_gpu_spv.h>
 
 #    define G_TRIS   4096
@@ -896,7 +896,7 @@ typedef struct {
 } g_batch_t;
 
 typedef struct pm3d_gpu_t {
-    nv_gpu_vk_t  vk;
+    at3d_vk_t  vk;
     int          build;  /* the slot being gathered */
     int          flight; /* the slot in flight, -1 none */
     g_batch_t    b[2];
@@ -928,7 +928,7 @@ static struct pm3d_gpu_t *
 pm3d_gpu_init(pm3d_t *p3d)
 {
     pm3d_gpu_t            *g = calloc(1, sizeof(pm3d_gpu_t));
-    const nv_gpu_vk_desc_t d = {
+    const at3d_vk_desc_t d = {
         .tag          = "AT3D GPU",
         .app_name     = "Beige Alliance AT3D",
         .vram_size    = p3d->vram_mask + 1,
@@ -946,15 +946,15 @@ pm3d_gpu_init(pm3d_t *p3d)
 
     if (!g)
         return NULL;
-    if (getenv("NV_GPU_SLOTS"))
-        pclog("AT3D GPU: NV_GPU_SLOTS is ignored, the lane uses two\n");
-    if (!nv_gpu_vk_open(&g->vk, &d)) {
+    if (getenv("AT3D_VK_SLOTS"))
+        pclog("AT3D GPU: AT3D_VK_SLOTS is ignored, the lane uses two\n");
+    if (!at3d_vk_open(&g->vk, &d)) {
         free(g);
         return NULL;
     }
     if (g->vk.nslots != 2) {
-        nv_gpu_log("AT3D GPU: %d slots, the lane needs two: 3D stays on the CPU\n", g->vk.nslots);
-        nv_gpu_vk_close(&g->vk);
+        at3d_vk_log("AT3D GPU: %d slots, the lane needs two: 3D stays on the CPU\n", g->vk.nslots);
+        at3d_vk_close(&g->vk);
         free(g);
         return NULL;
     }
@@ -1034,14 +1034,14 @@ g_complete(pm3d_t *p3d)
     const int       s     = g->flight;
     g_batch_t      *b     = &g->b[s];
     svga_t         *svga  = p3d->svga;
-    const uint8_t  *stage = (const uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
+    const uint8_t  *stage = (const uint8_t *) g->vk.b[AT3D_VK_B_VSTAGE].map;
     uint64_t        t0;
 
     if (s < 0)
         return;
-    t0 = nv_gpu_now_us();
+    t0 = at3d_vk_now_us();
     g->vk.vkWaitForFences(g->vk.dev, 1, &g->vk.slot[s].fence, VK_TRUE, UINT64_MAX);
-    g->us_wait += nv_gpu_now_us() - t0;
+    g->us_wait += at3d_vk_now_us() - t0;
     if (g->vk.slot[s].qpool) {
         uint64_t ts[2];
 
@@ -1095,8 +1095,8 @@ g_submit(pm3d_t *p3d)
     const int       s     = g->build;
     g_batch_t      *b     = &g->b[s];
     svga_t         *svga  = p3d->svga;
-    uint8_t        *stage = (uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
-    nv_gpu_vk_slot_t *sl  = &g->vk.slot[s];
+    uint8_t        *stage = (uint8_t *) g->vk.b[AT3D_VK_B_VSTAGE].map;
+    at3d_vk_slot_t *sl  = &g->vk.slot[s];
     VkCommandBuffer cb    = sl->cb;
     int             nup   = 0;
     int             ncp;
@@ -1143,10 +1143,10 @@ g_submit(pm3d_t *p3d)
         if (sl->qpool)
             g->vk.vkCmdResetQueryPool(cb, sl->qpool, 0, 2);
         if (ncp)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, ncp, g->cp);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[AT3D_VK_B_VSTAGE].buf, g->vk.b[AT3D_VK_B_VRAM].buf, ncp, g->cp);
         for (int i = 0; i < 2; i++)
             g->vk.vkCmdCopyBuffer(cb, sl->rech[i].buf, sl->rec[i].buf, 1, &rc[i]);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        at3d_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         if (sl->qpool)
@@ -1159,12 +1159,12 @@ g_submit(pm3d_t *p3d)
         pc[3] = p3d->vram_mask;
         g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         g->vk.vkCmdDispatch(cb, gx / 8, gx / 8, 1);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        at3d_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
         if (sl->qpool)
             g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, sl->qpool, 1);
-        g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VSTAGE].buf, b->ndown, down);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[AT3D_VK_B_VRAM].buf, g->vk.b[AT3D_VK_B_VSTAGE].buf, b->ndown, down);
+        at3d_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_HOST_READ_BIT);
         g->vk.vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
@@ -1382,11 +1382,11 @@ pm3d_gpu_add(pm3d_t *p3d)
     b->pixels += (uint64_t) (st.x1 - st.x0) * (st.y1 - st.y0);
     if (!b->nstates || memcmp(&g->cstate[g->build][b->nstates - 1], &ns, sizeof(ns))) {
         g->cstate[g->build][b->nstates] = ns;
-        memcpy((g_state_t *) g->vk.slot[g->build].rech[NV_GPU_R_STATES].map + b->nstates, &ns, sizeof(ns));
+        memcpy((g_state_t *) g->vk.slot[g->build].rech[AT3D_VK_R_STATES].map + b->nstates, &ns, sizeof(ns));
         b->nstates++;
     }
 
-    t = (g_tri_t *) g->vk.slot[g->build].rech[NV_GPU_R_TRIS].map + b->ntris;
+    t = (g_tri_t *) g->vk.slot[g->build].rech[AT3D_VK_R_TRIS].map + b->ntris;
     {
         g_tri_t        o;
         const plane_t *pl[10] = { &st.pz, &st.pl, &st.pa, &st.pf, &st.pw, &st.puw, &st.pvw, &st.pr, &st.pg, &st.pb };
@@ -1446,7 +1446,7 @@ pm3d_gpu_close(pm3d_t *p3d)
         return;
     pm3d_sync(p3d);
     pm3d_gpu_debug(p3d);
-    nv_gpu_vk_close(&g->vk);
+    at3d_vk_close(&g->vk);
     for (int i = 0; i < 2; i++) {
         free(g->snap[i]);
         free(g->cstate[i]);

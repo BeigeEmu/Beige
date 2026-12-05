@@ -63,7 +63,7 @@
 #include <beige/plat_unused.h>
 #include <beige/debug_cmd.h>
 #ifdef P2_GPU_HAVE_VULKAN
-#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/vid_permedia2_vk.h>
 #    include <beige/permedia2_gpu_spv.h>
 #endif
 
@@ -4376,7 +4376,7 @@ static const char *const p2g_why_names[P2G_WHY_COUNT] = {
 };
 
 typedef struct p2_gpu_t {
-    nv_gpu_vk_t vk;
+    p2_vk_t vk;
     int         verify;
     int         busy;
     uint32_t   *states;
@@ -4871,12 +4871,12 @@ static int
 p2g_run(p2_t *p2)
 {
     p2_gpu_t        *g    = p2->gpu;
-    nv_gpu_vk_t     *vk   = &g->vk;
-    nv_gpu_vk_slot_t *sl  = &vk->slot[0];
+    p2_vk_t     *vk   = &g->vk;
+    p2_vk_slot_t *sl  = &vk->slot[0];
     VkCommandBuffer  cb   = sl->cb;
-    uint8_t         *stage = (uint8_t *) vk->b[NV_GPU_B_VSTAGE].map;
-    p2g_span_t      *ospan = (p2g_span_t *) sl->rech[NV_GPU_R_SPANS].map;
-    p2g_chunk_t     *ochk  = (p2g_chunk_t *) sl->rech[NV_GPU_R_ROWS].map;
+    uint8_t         *stage = (uint8_t *) vk->b[P2_VK_B_VSTAGE].map;
+    p2g_span_t      *ospan = (p2g_span_t *) sl->rech[P2_VK_R_SPANS].map;
+    p2g_chunk_t     *ochk  = (p2g_chunk_t *) sl->rech[P2_VK_R_ROWS].map;
     int64_t          lo[P2G_TEXRANGES + 2];
     int64_t          hi[P2G_TEXRANGES + 2];
     VkBufferCopy     up[P2G_TEXRANGES + 2];
@@ -4885,7 +4885,7 @@ p2g_run(p2_t *p2)
     int              ndown;
     uint32_t         nchunks = 0;
     uint32_t         pc[4];
-    const uint64_t   t0 = nv_gpu_now_us();
+    const uint64_t   t0 = p2_vk_now_us();
 
     /* Spans by row, in their order within a row; chunks of 64 pixels. */
     for (int i = 0; i < g->nspans; i++)
@@ -4915,8 +4915,8 @@ p2g_run(p2_t *p2)
             c->pad0 = c->pad1 = c->pad2 = 0;
         }
     }
-    memcpy(sl->rech[NV_GPU_R_STATES].map, g->states, (size_t) g->nstates * P2G_STATE_WORDS * 4);
-    memcpy(sl->rech[NV_GPU_R_TRIS].map, g->prims, (size_t) g->nprims * sizeof(p2g_prim_t));
+    memcpy(sl->rech[P2_VK_R_STATES].map, g->states, (size_t) g->nstates * P2G_STATE_WORDS * 4);
+    memcpy(sl->rech[P2_VK_R_TRIS].map, g->prims, (size_t) g->nprims * sizeof(p2g_prim_t));
 
     /* VRAM in: what it draws into and reads; out: what it draws into. */
     lo[0] = g->fb_lo;
@@ -4953,11 +4953,11 @@ p2g_run(p2_t *p2)
         vk->vkResetCommandBuffer(cb, 0);
         vk->vkBeginCommandBuffer(cb, &bi);
         if (nup)
-            vk->vkCmdCopyBuffer(cb, vk->b[NV_GPU_B_VSTAGE].buf, vk->b[NV_GPU_B_VRAM].buf, nup, up);
+            vk->vkCmdCopyBuffer(cb, vk->b[P2_VK_B_VSTAGE].buf, vk->b[P2_VK_B_VRAM].buf, nup, up);
         for (int i = 0; i < 4; i++)
             if (rc[i].size)
                 vk->vkCmdCopyBuffer(cb, sl->rech[i].buf, sl->rec[i].buf, 1, &rc[i]);
-        nv_gpu_vk_barrier(vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        p2_vk_barrier(vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         vk->vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, vk->pl, 0, 1, &sl->dset, 0, NULL);
@@ -4968,17 +4968,17 @@ p2g_run(p2_t *p2)
         pc[3] = 0;
         vk->vkCmdPushConstants(cb, vk->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         vk->vkCmdDispatch(cb, gx, (nchunks + gx - 1) / gx, 1);
-        nv_gpu_vk_barrier(vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        p2_vk_barrier(vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
-        vk->vkCmdCopyBuffer(cb, vk->b[NV_GPU_B_VRAM].buf, vk->b[NV_GPU_B_VSTAGE].buf, ndown, down);
-        nv_gpu_vk_barrier(vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        vk->vkCmdCopyBuffer(cb, vk->b[P2_VK_B_VRAM].buf, vk->b[P2_VK_B_VSTAGE].buf, ndown, down);
+        p2_vk_barrier(vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_HOST_READ_BIT);
         vk->vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
         si.pCommandBuffers    = &cb;
         vk->vkResetFences(vk->dev, 1, &sl->fence);
         if (vk->vkQueueSubmit(vk->queue, 1, &si, sl->fence) != VK_SUCCESS) {
-            nv_gpu_vk_fallback(vk, NV_GPU_FB_SUBMIT);
+            p2_vk_fallback(vk, P2_VK_FB_SUBMIT);
             return 0;
         }
         vk->vkWaitForFences(vk->dev, 1, &sl->fence, VK_TRUE, UINT64_MAX);
@@ -5062,7 +5062,7 @@ p2g_run(p2_t *p2)
     p2g_changed(p2, down, ndown);
     g->batches++;
     g->spans_gpu += g->nspans;
-    g->us_run += nv_gpu_now_us() - t0;
+    g->us_run += p2_vk_now_us() - t0;
     return 1;
 }
 
@@ -5121,7 +5121,7 @@ static p2_gpu_t *
 p2_gpu_init(p2_t *p2)
 {
     p2_gpu_t              *g = (p2_gpu_t *) calloc(1, sizeof(p2_gpu_t));
-    const nv_gpu_vk_desc_t d = {
+    const p2_vk_desc_t d = {
         .tag          = "Permedia 2 GPU",
         .app_name     = "Beige Permedia 2",
         .vram_size    = p2->vram_size,
@@ -5145,7 +5145,7 @@ p2_gpu_init(p2_t *p2)
     g->vlo    = malloc(sizeof(int32_t) * P2G_SPANS);
     g->vhi    = malloc(sizeof(int32_t) * P2G_SPANS);
     g->order  = malloc(sizeof(uint64_t) * P2G_SPANS);
-    if (!g->states || !g->prims || !g->spans || !g->vlo || !g->vhi || !g->order || !nv_gpu_vk_open(&g->vk, &d)) {
+    if (!g->states || !g->prims || !g->spans || !g->vlo || !g->vhi || !g->order || !p2_vk_open(&g->vk, &d)) {
         pclog("Permedia 2 GPU: not available, 3D stays on the CPU\n");
         free(g->states);
         free(g->prims);
@@ -5169,19 +5169,19 @@ p2_gpu_close(p2_t *p2)
     if (!g)
         return;
     p2_gpu_flush(p2);
-    nv_gpu_log("Permedia 2 GPU: %llu batches, %llu primitives (%llu spans) on the GPU in %llu us, %llu primitives on the CPU\n",
+    p2_vk_log("Permedia 2 GPU: %llu batches, %llu primitives (%llu spans) on the GPU in %llu us, %llu primitives on the CPU\n",
                (unsigned long long) g->batches, (unsigned long long) g->prims_gpu, (unsigned long long) g->spans_gpu,
                (unsigned long long) g->us_run, (unsigned long long) g->prims_cpu);
     for (int i = 0; i < P2G_WHY_COUNT; i++) {
         if (g->why[i])
-            nv_gpu_log("Permedia 2 GPU:   on the CPU, %s: %llu\n", p2g_why_names[i], (unsigned long long) g->why[i]);
+            p2_vk_log("Permedia 2 GPU:   on the CPU, %s: %llu\n", p2g_why_names[i], (unsigned long long) g->why[i]);
     }
     if (g->verify)
-        nv_gpu_log("Permedia 2 GPU verify: %llu batches checked, %llu differed (%llu bytes)\n",
+        p2_vk_log("Permedia 2 GPU verify: %llu batches checked, %llu differed (%llu bytes)\n",
                    (unsigned long long) g->verify_batches, (unsigned long long) g->verify_bad_batches,
                    (unsigned long long) g->verify_bad_bytes);
-    nv_gpu_vk_fallbacks(&g->vk, 1);
-    nv_gpu_vk_close(&g->vk);
+    p2_vk_fallbacks(&g->vk, 1);
+    p2_vk_close(&g->vk);
     free(g->states);
     free(g->prims);
     free(g->spans);

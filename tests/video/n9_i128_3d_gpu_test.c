@@ -81,7 +81,7 @@ fatal(const char *fmt, ...)
     exit(2);
 }
 
-/* what nv_gpu_vk.c reaches outside itself (its pipeline cache file) */
+/* what vid_n9_i128_vk.c reaches outside itself (its pipeline cache file) */
 char usr_path[1024];
 
 FILE *

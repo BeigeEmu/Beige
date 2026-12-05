@@ -668,7 +668,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `queue_triangle()`) works on the FIFO thread: `queue_triangle()` hands it the triangle, which joins the batch by the
   render threads' own rules (`s3d_batch_accepts()`: one destination and Z buffer, rows that share no bytes, textures
   outside them); `s3d_gpu_spans()` walks its lines as `tri()` does (clipping, HC skips) into spans of one row; the
-  batch is shaded synchronously -- the write ranges and textures uploaded to the `nv_gpu_vk.c` VRAM mirror, one
+  batch is shaded synchronously -- the write ranges and textures uploaded to the VRAM mirror of `vid_s3_virge_vk.c` (its own copy of the plumbing), one
   workgroup per 64 pixels of a row, each invocation one pixel walking the row's spans in submission order (so overlap
   keeps the CPU's order), the write ranges copied back and only bytes that changed against the snapshot stored (CPU
   writes in between survive) -- when a triangle does not fit the batch, before a 2D BitBLT, when the guest polls the
@@ -850,7 +850,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`vid_ati_mach64_3d_gpu.comp`, SPIR-V via `scripts/regen-mach64-gpu-spv.sh` into `mach64_3d_gpu_spv.h`) shades,
   one invocation per pixel walking its row's rows in draw order -- `mach64_rp_pixel` and the opaque span loop of
   `mach64_rp_draw_spans_k` ported, its 4-pixel groups and scalar tail rounded as the CPU does. The kernel uses
-  doubles (`nv_gpu_vk_desc_t.need_float64`: shaderFloat64 enabled, no lane without it), `precise`, and a correctly
+  doubles (`mach64_vk_desc_t.need_float64`, `vid_ati_mach64_vk.c`, its own copy of the plumbing: shaderFloat64 enabled, no lane without it), `precise`, and a correctly
   rounded divide; `vid_ati_mach64_3d.c` is built with `-ffp-contract=off`. The GPU keeps a mirror of VRAM: a batch
   uploads the pages it reads or writes that differ from a shadow copy, and its rows come back when something needs
   them: an aperture access meeting its bytes (`mach64_gpu_touch()` in the banked, linear and big-endian handlers),
@@ -1676,7 +1676,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (XR300 bit 5) and dithering (6/7) use our own patterns (the chip's are not known); MIP maps are not
     done (layout not known, the driver never enables them). Option `gpu_raster` (AT3D only, off; 2026-12-04,
     `Reports\Vulkan ports\at3d.md`): the 3D engine's triangles run as batches on the host GPU through
-    `nv_gpu_vk.c` (its `need_float64`: a device with shaderFloat64), kernel `vid_alliance_3d_gpu.comp`
+    `vid_alliance_vk.c` (its own copy of the plumbing; `need_float64`: a device with shaderFloat64), kernel `vid_alliance_3d_gpu.comp`
     (`scripts/regen-at3d-gpu-spv.sh`), double precision in the CPU's order, so bit-exact with the CPU
     renderer; each invocation owns pixels x mod g, y mod g (g 64 with tiled Z). `pm3d_sync()` waits for the
     batches before any other VRAM access: `pm_vram_read/write` (2D engine), the LFB's VRAM, the banked window
@@ -1712,7 +1712,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     primitives and spans; `vid_permedia2_gpu.comp` (SPIR-V via `scripts/regen-permedia2-gpu-spv.sh`) is
     `p2_fragment_3d()` per pixel, each row's spans in capture order, byte-masked atomic VRAM writes. S/T are
     integers reproducing the CPU's doubles exactly (`vid_permedia2_gpu_coord.h`, shared by C and GLSL; test
-    `Permedia2.GpuCoord`), so the device needs shaderInt64 (`nv_gpu_vk_desc_t.shader_int64`). A batch runs
+    `Permedia2.GpuCoord`), so the device needs shaderInt64 (`p2_vk_desc_t.shader_int64`, `vid_permedia2_vk.c`, its own copy of the plumbing). A batch runs
     synchronously whenever anything else touches VRAM (`P2_GPU_SYNC`: p2_fb_read/write, the LFB and VGA
     apertures, the video streams, vsync, `dev` dumps, reset, close); only its FB/LB/texture ranges go up and
     its FB/LB ranges come back. Primitives the lane does not take run on the CPU, each reason logged once
@@ -2173,7 +2173,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     "Render threads" (default 2; rows y mod n, bit-exact) and "Draw 3D on the host GPU (Vulkan)" (off;
     `I81X_GPU=1`): `vid_intel_i81x_3d_gpu.comp` (SPIR-V via `scripts/regen-i81x-gpu-spv.sh`) mirrors the
     64 MB graphics address space, ranges copied in and out through the fences and the GTT, only dirty pages
-    uploaded; `nv_gpu_vk.c` plumbing. `I81X_3D_VERIFY=1` compares every parallel or GPU flush with serial CPU
+    uploaded; its own copy of the plumbing, `vid_intel_i81x_vk.c`. `I81X_3D_VERIFY=1` compares every parallel or GPU flush with serial CPU
     shading (none differed in DxDiag's D3D 7/8/9 tests and 3DMark 99's game tests). `I81X_TRACE=1` logs
     (buffers, flips, fences, per-render-target stats); `I81X_TRACE_FRAME=n` logs frames n..n+2 by primitive.
     3D takes emulated time (option "3D drawing takes emulated time", `timing_3d`, on): each 3D instruction
@@ -2339,7 +2339,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   their textures copied into the batch: AGP pages through `agpgart_bus_ptr()`, else byte by byte), triangle
   records, per-row spans of covered pixels -- and `vid_intel_i740_3d_gpu.comp` (SPIR-V via
   `scripts/regen-i740-gpu-spv.sh`) shades them, one invocation per pixel walking its row's spans in order, on
-  `nv_gpu_vk.c` (unchanged), 4 batches in flight. The timing model's pixel counts are still found on the CPU at
+  `vid_intel_i740_vk.c` (its own copy of the plumbing), 4 batches in flight. The timing model's pixel counts are still found on the CPU at
   once. With the lane on both sides take the level of detail's log2 from `i740_log2_det()` (an atanh series,
   constants by bit pattern; the kernel's copy is the same), as GPUs' log2 is not reproducible; off, the CPU
   path is the old one exactly (libm `log2f`, each triangle drawn at once). Copied textures are copied again
@@ -3073,7 +3073,7 @@ v1aud-dos`, F8 ->
   tiles shared by index, bit-exact). The PCX1's formats are not modelled. Developer options (frame dumps,
   `tools/pcx_dump.py`) need `cmake -D POWERVR_PCX_DEV=ON`.
   GPU lane (2026-12-04, option "Draw 3D on the host GPU (Vulkan)", `gpu_raster`, off): `vid_powervr_pcx_gpu.c`
-  (Beige-free, on `nv_gpu_vk.c`) with the kernel `vid_powervr_pcx_gpu.comp` (SPIR-V via
+  (Beige-free, on `vid_powervr_pcx_vk.c`, its own copy of the plumbing) with the kernel `vid_powervr_pcx_gpu.comp` (SPIR-V via
   `scripts/regen-powervr-gpu-spv.sh` into `src/include/beige/powervr_pcx_gpu_spv.h`). The chip is tile based
   and deferred, so a workgroup is one span and its 32 invocations the 32 cells: each runs the tile's planes over
   its own pixel with the schedule `pcxr_gpu_build()` expanded for that span (the instruction decoder's state runs
@@ -3092,6 +3092,13 @@ v1aud-dos`, F8 ->
   run 3661 frames, none left to the CPU. Speed (2026-12-05, P55C 233, 3DMark 99 MAX's benchmark, 600 emulated s, no builds
   running): 310% of real time off, 299% on -- no gain on this machine; but 3DMark's
   score is 1205 off, 1381 on: frames finish sooner in emulated time with the lane (timing differs, not yet looked into). Report: `F:\Claude\Beige\Reports\Vulkan ports\powervr.md`.
+- GPU lanes' Vulkan plumbing (owner, 2026-12-05): only the NVIDIA cards (NV1, RIVA 128, RIVA TNT/NV10) use
+  `src/video/nv/nv_gpu_vk.c`. Every other card has its own renamed copy, `src/video/vid_<card>_vk.c` with
+  `src/include/beige/vid_<card>_vk.h` (`<p>_vk_*` functions and types, `<P>_VK_*` constants and environment --
+  `<P>_VK_SLOTS`, `<P>_VK_NO_IMPORT`, `<P>_VK_TELEMETRY`, telemetry file `<p>-gpu-telemetry.log`): Alliance AT3D
+  (`at3d`), Rage Pro (`mach64`), Intel 740 (`i740`), 810/815 (`i81x`), Permedia 2 (`p2`), PowerVR PCX (`pcx`), ViRGE
+  (`virge`), and before them Matrox (`mga`), Voodoo (`voodoo`) and Imagine 128 (`n9`). A new GPU port starts from a
+  copy of its own, never by linking `nv_gpu_vk.c`, so a change to one card's plumbing needs no tests of another's.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

@@ -6971,7 +6971,7 @@ mach64_3d_gpu_touch(UNUSED(mach64_t *mach64), UNUSED(uint32_t addr), UNUSED(uint
 
 #else
 
-#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/vid_ati_mach64_vk.h>
 #    include <beige/mach64_3d_gpu_spv.h>
 
 #    define MGPU_TRIS       2048  /* triangles a batch */
@@ -7069,7 +7069,7 @@ static const char *const mach64_gpu_fb_name[MGPU_FB_COUNT] = {
 };
 
 typedef struct {
-    nv_gpu_vk_slot_t  *vk;
+    mach64_vk_slot_t  *vk;
     int                pending;
     uint64_t           seq;
     mach64_gpu_range_t dl[MGPU_RANGES];
@@ -7077,8 +7077,8 @@ typedef struct {
 } mach64_gpu_slot_t;
 
 typedef struct mach64_gpu_t {
-    nv_gpu_vk_t       vk;
-    mach64_gpu_slot_t slot[NV_GPU_SLOTS];
+    mach64_vk_t       vk;
+    mach64_gpu_slot_t slot[MACH64_VK_SLOTS];
     mutex_t          *lock;
     int               next;
     uint64_t          seq;
@@ -7248,11 +7248,11 @@ mach64_gpu_complete(mach64_3d_t *ctx, mach64_gpu_slot_t *sl)
 {
     mach64_gpu_t *g      = ctx->gpu;
     mach64_t     *mach64 = ctx->mach64;
-    uint8_t      *stage  = (uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
-    uint64_t      t0     = nv_gpu_now_us(), t1;
+    uint8_t      *stage  = (uint8_t *) g->vk.b[MACH64_VK_B_VSTAGE].map;
+    uint64_t      t0     = mach64_vk_now_us(), t1;
 
     g->vk.vkWaitForFences(g->vk.dev, 1, &sl->vk->fence, VK_TRUE, UINT64_MAX);
-    t1 = nv_gpu_now_us();
+    t1 = mach64_vk_now_us();
     g->us_wait += t1 - t0;
     if (sl->vk->qpool) {
         uint64_t ts[4];
@@ -7271,7 +7271,7 @@ mach64_gpu_complete(mach64_3d_t *ctx, mach64_gpu_slot_t *sl)
         mach64_3d_vram_mark_range(mach64, lo, n);
         g->down_bytes += n;
     }
-    g->us_down += nv_gpu_now_us() - t1;
+    g->us_down += mach64_vk_now_us() - t1;
     sl->pending = 0;
 }
 
@@ -7300,7 +7300,7 @@ mach64_gpu_upload(mach64_3d_t *ctx, uint32_t lo, uint32_t hi)
 {
     mach64_gpu_t  *g     = ctx->gpu;
     const uint8_t *vram  = ctx->mach64->svga.vram;
-    uint8_t       *stage = (uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
+    uint8_t       *stage = (uint8_t *) g->vk.b[MACH64_VK_B_VSTAGE].map;
 
     for (uint32_t pg = lo >> 12; pg <= ((hi - 1) >> 12); pg++) {
         uint32_t a = pg << 12;
@@ -7381,7 +7381,7 @@ mach64_gpu_verify(mach64_3d_t *ctx, mach64_gpu_slot_t *sl)
 {
     mach64_gpu_t *g         = ctx->gpu;
     mach64_t     *mach64    = ctx->mach64;
-    uint8_t      *stage     = (uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
+    uint8_t      *stage     = (uint8_t *) g->vk.b[MACH64_VK_B_VSTAGE].map;
     uint64_t      bad       = 0, total = 0;
     uint32_t      first     = 0;
     int           first_set = 0;
@@ -7439,8 +7439,8 @@ mach64_gpu_flush(mach64_3d_t *ctx)
     if (g->cur < 0)
         return;
     sl  = &g->slot[g->cur];
-    gsp = (mach64_gpu_span_t *) sl->vk->rech[NV_GPU_R_SPANS].map;
-    gr  = (uint32_t *) sl->vk->rech[NV_GPU_R_ROWS].map;
+    gsp = (mach64_gpu_span_t *) sl->vk->rech[MACH64_VK_R_SPANS].map;
+    gr  = (uint32_t *) sl->vk->rech[MACH64_VK_R_ROWS].map;
     cb  = sl->vk->cb;
 
     /* the rows grouped by screen row, each in draw order */
@@ -7475,7 +7475,7 @@ mach64_gpu_flush(mach64_3d_t *ctx)
         }
     }
 
-    t0 = nv_gpu_now_us();
+    t0 = mach64_vk_now_us();
     g->nup = 0;
     g->pass++;
     for (int i = 0; i < g->nrd; i++)
@@ -7488,7 +7488,7 @@ mach64_gpu_flush(mach64_3d_t *ctx)
         sl->dl[i]                             = g->wr[i];
     }
     sl->ndl = g->nwr;
-    g->us_up += nv_gpu_now_us() - t0;
+    g->us_up += mach64_vk_now_us() - t0;
 
     {
         VkCommandBufferBeginInfo bi    = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
@@ -7508,10 +7508,10 @@ mach64_gpu_flush(mach64_3d_t *ctx)
             g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, sl->vk->qpool, 0);
         }
         if (g->nup)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, g->nup, g->up);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[MACH64_VK_B_VSTAGE].buf, g->vk.b[MACH64_VK_B_VRAM].buf, g->nup, g->up);
         for (int i = 0; i < 4; i++)
             g->vk.vkCmdCopyBuffer(cb, sl->vk->rech[i].buf, sl->vk->rec[i].buf, 1, &rc[i]);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        mach64_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         if (sl->vk->qpool)
@@ -7522,15 +7522,15 @@ mach64_gpu_flush(mach64_3d_t *ctx)
         pc[1] = g->vsize - 1;
         g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         g->vk.vkCmdDispatch(cb, nrows, chunks, 1);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        mach64_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
         if (sl->vk->qpool)
             g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, sl->vk->qpool, 2);
         if (g->nwr)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VSTAGE].buf, g->nwr, down);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[MACH64_VK_B_VRAM].buf, g->vk.b[MACH64_VK_B_VSTAGE].buf, g->nwr, down);
         if (sl->vk->qpool)
             g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, sl->vk->qpool, 3);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        mach64_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_HOST_READ_BIT);
         g->vk.vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
@@ -7837,7 +7837,7 @@ mach64_gpu_triangle(mach64_3d_t *ctx, const mach64_rp_tri_t *tri)
         mach64_gpu_begin(ctx);
 
     if (mach64_gpu_uses_palette(tri)) {
-        uint32_t *pals = (uint32_t *) g->slot[g->cur].vk->rech[NV_GPU_R_TRIS].map;
+        uint32_t *pals = (uint32_t *) g->slot[g->cur].vk->rech[MACH64_VK_R_TRIS].map;
 
         if (!g->npals || memcmp(pals + (g->npals - 1) * 256, ctx->texture_palette, 1024)) {
             memcpy(pals + g->npals * 256, ctx->texture_palette, 1024);
@@ -7850,7 +7850,7 @@ mach64_gpu_triangle(mach64_3d_t *ctx, const mach64_rp_tri_t *tri)
     for (int i = 0; i < nw; i++)
         mach64_gpu_add(g->wr, &g->nwr, &w[i], 1);
 
-    gt = (mach64_gpu_tri_t *) g->slot[g->cur].vk->rech[NV_GPU_R_STATES].map + g->ntris;
+    gt = (mach64_gpu_tri_t *) g->slot[g->cur].vk->rech[MACH64_VK_R_STATES].map + g->ntris;
     mach64_gpu_pack(ctx, gt, tri, pal);
     {
         mach64_gpu_vtri_t *vt = &g->vtris[g->ntris];
@@ -7894,7 +7894,7 @@ mach64_gpu_init(mach64_3d_t *ctx)
     mach64_gpu_t          *g      = (mach64_gpu_t *) calloc(1, sizeof(mach64_gpu_t));
     uint32_t               vsize  = mach64->vram_mask + 1;
     const char            *v      = getenv("MACH64_3D_VERIFY");
-    const nv_gpu_vk_desc_t d      = {
+    const mach64_vk_desc_t d      = {
              .tag       = "Rage Pro GPU",
              .app_name  = "Beige ATI 3D Rage Pro",
              .vram_size = vsize,
@@ -7908,7 +7908,7 @@ mach64_gpu_init(mach64_3d_t *ctx)
              .need_float64 = 1
     };
 
-    if (!g || !nv_gpu_vk_open(&g->vk, &d)) {
+    if (!g || !mach64_vk_open(&g->vk, &d)) {
         free(g);
         pclog("Rage Pro GPU: no Vulkan device for the lane, 3D stays on the CPU\n");
         return NULL;
@@ -7934,7 +7934,7 @@ mach64_gpu_init(mach64_3d_t *ctx)
 
     /* the tiled textures' tables, once */
     {
-        uint32_t                *tt = (uint32_t *) g->vk.b[NV_GPU_B_TSTAGE].map;
+        uint32_t                *tt = (uint32_t *) g->vk.b[MACH64_VK_B_TSTAGE].map;
         VkCommandBuffer          cb = g->vk.slot[0].cb;
         VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
         VkSubmitInfo             si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
@@ -7948,7 +7948,7 @@ mach64_gpu_init(mach64_3d_t *ctx)
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         g->vk.vkResetCommandBuffer(cb, 0);
         g->vk.vkBeginCommandBuffer(cb, &bi);
-        g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_TSTAGE].buf, g->vk.b[NV_GPU_B_TEX].buf, 1, &c);
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[MACH64_VK_B_TSTAGE].buf, g->vk.b[MACH64_VK_B_TEX].buf, 1, &c);
         g->vk.vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
         si.pCommandBuffers    = &cb;
@@ -7970,20 +7970,20 @@ mach64_gpu_close(mach64_3d_t *ctx)
     thread_wait_mutex(g->lock);
     mach64_gpu_sync_locked(ctx);
     thread_release_mutex(g->lock);
-    nv_gpu_log("Rage Pro GPU: %llu batches, %llu triangles, %llu rows on the GPU; %llu KB up (%llu us), %llu KB down (%llu us), "
+    mach64_vk_log("Rage Pro GPU: %llu batches, %llu triangles, %llu rows on the GPU; %llu KB up (%llu us), %llu KB down (%llu us), "
                "waiting %llu us\n",
                (unsigned long long) g->batches, (unsigned long long) g->tris, (unsigned long long) g->spans_total,
                (unsigned long long) (g->up_bytes >> 10), (unsigned long long) g->us_up, (unsigned long long) (g->down_bytes >> 10),
                (unsigned long long) g->us_down, (unsigned long long) g->us_wait);
-    nv_gpu_log("Rage Pro GPU: on the GPU: uploads %llu us, kernel %llu us, download %llu us\n", (unsigned long long) (g->ts_ns[0] / 1000),
+    mach64_vk_log("Rage Pro GPU: on the GPU: uploads %llu us, kernel %llu us, download %llu us\n", (unsigned long long) (g->ts_ns[0] / 1000),
                (unsigned long long) (g->ts_ns[1] / 1000), (unsigned long long) (g->ts_ns[2] / 1000));
     for (int i = 0; i < MGPU_FB_COUNT; i++)
         if (g->fb[i])
-            nv_gpu_log("Rage Pro GPU: %llu triangles on the CPU: %s\n", (unsigned long long) g->fb[i], mach64_gpu_fb_name[i]);
+            mach64_vk_log("Rage Pro GPU: %llu triangles on the CPU: %s\n", (unsigned long long) g->fb[i], mach64_gpu_fb_name[i]);
     if (g->verify)
         pclog("Rage Pro 3D verify (GPU): %llu batches compared, %llu differed\n", (unsigned long long) g->v_flushes,
               (unsigned long long) g->v_bad);
-    nv_gpu_vk_close(&g->vk);
+    mach64_vk_close(&g->vk);
     thread_close_mutex(g->lock);
     free(g->spans);
     free(g->shadow);
