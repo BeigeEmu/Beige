@@ -760,7 +760,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   scaling destination undocumented); SR1B senses no TV; CRA0 an empty I2C bus. 3D bits fixed
   (DPF 29:28, scissor widths, alpha reference 5 MSBs, palette location; TexCtrl bit 17 and
   12/13 added). Verified: Win98 SE 4.11.01.4005 DxDiag DDraw/D3D7/D3D8 and overlay; NT4 OpenGL 3D Pipes.
-  GPU lane (2026-12-05, both chips; report `F:\Claude\Beige\Reports\Vulkan ports\savage.md`): option `gpu_raster`
+  GPU lane (2026-12-05; report `F:\Claude\Beige\Reports\Vulkan ports\savage.md`): option `gpu_raster`
   ("Draw 3D on the host GPU (Vulkan)", off by default) draws triangles with a Vulkan compute kernel
   (`vid_s3_savage_gpu.comp`, embedded as `savage_gpu_spv.h`: rerun `scripts/regen-savage-gpu-spv.sh` after editing
   it) through the lane `vid_s3_savage_gpu.c` and Vulkan plumbing of its own (`vid_s3_savage_vk.c/.h`, a renamed copy
@@ -776,6 +776,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   NVIDIA's pipeline compile took minutes and gigabytes. `vid_s3_savage_gpu_math.h` is the math for both sides (C, the
   soft binary64 kept for `Savage.GpuMath`, `tests/video/savage_gpu_math_test.c`, and GLSL). `SAVAGE_3D_VERIFY=1` draws
   every batch both ways and logs differing bytes (VRAM keeps the CPU's) and a count every 4096 batches.
+  Verified on the Savage4 (Manli AGP, Win98 SE, S3 4.11.01.8007): DxDiag's D3D7 test (32,096 batches), 3DMark 99 Max
+  game tests and S3's Savage Island S3TC demo (4,784 batches, 4.39 M triangles, DXT1 textures) under verify mode: 0 bytes
+  differed; no triangle went to the CPU. The Savage3D's path (`savage3d_gpu_triangle()`) has not run in a guest.
 - ATI 3D Rage Pro (Mach64 GT-B family, `MACH64_FLAG_RAGEPRO`): the GT-B's 2D/3D engines and
   scaler (`vid_ati_mach64_accel.c`, `vid_ati_mach64_3d.c`) plus what the Rage Pro adds. Cards: "ATI
   3D Rage Pro AGP" (`mach64_ragepro`, "GB" 4742h, BGA, AGP capability at 50h, 2/4/8 MB, four BIOSes,
