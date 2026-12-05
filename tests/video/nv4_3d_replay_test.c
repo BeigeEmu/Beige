@@ -90,6 +90,13 @@ nv4_pgraph_2d_flush_run(nv4_t *nv4)
     (void) nv4;
 }
 
+/* the NV10 T&L queue (nv10_celsius.c): these tests queue no vertices */
+void
+nv10_tl_drain(nv4_t *nv4)
+{
+    (void) nv4;
+}
+
 void
 nv4_pgraph_set_grobj(nv4_t *nv4, int word, int shift, int bits, uint32_t val)
 {

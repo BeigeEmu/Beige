@@ -183,6 +183,38 @@ nv4_gpu_counts(struct nv4_gpu_s *g, uint64_t *batches, uint64_t *fallbacks)
     *batches = *fallbacks = 0;
 }
 
+/* no GPU lane here: nothing to wait for, no copy taken */
+void
+nv4_gpu_wait_range(struct nv4_gpu_s *g, nv4_t *nv4, uint32_t lo, uint32_t hi)
+{
+    (void) g;
+    (void) nv4;
+    (void) lo;
+    (void) hi;
+}
+
+int
+nv4_gpu_copy(struct nv4_gpu_s *g, nv4_t *nv4, uint32_t src, uint32_t dst, uint32_t spitch, uint32_t dpitch,
+             uint32_t len, uint32_t rows)
+{
+    (void) g;
+    (void) nv4;
+    (void) src;
+    (void) dst;
+    (void) spitch;
+    (void) dpitch;
+    (void) len;
+    (void) rows;
+    return 0;
+}
+
+/* the NV10 T&L queue (nv10_celsius.c): these tests queue no vertices */
+void
+nv10_tl_drain(nv4_t *nv4)
+{
+    (void) nv4;
+}
+
 thread_t *
 thread_create_named(void (*thread_func)(void *param), void *param, const char *name)
 {
