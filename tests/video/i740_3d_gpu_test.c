@@ -20,7 +20,8 @@
  *          in "system memory" (AGP), some pages reached through
  *          agpgart_bus_ptr and some only byte by byte; some are changed
  *          between draws, and some sit in local memory (the CPU
- *          fallback). Skipped without a Vulkan device.
+ *          fallback). Skipped without a Vulkan device. First, on the CPU
+ *          alone: a mesh covers every pixel exactly once (mesh_coverage).
  *
  *          The rasteriser is included as C so the test sees its engine;
  *          vid_intel_i740_vk.c is linked as it is.
@@ -320,6 +321,71 @@ compare(const uint8_t *a, const uint8_t *b, const char *what)
     CHECK(bad == 0);
 }
 
+/* Coverage is watertight: a mesh covers every pixel inside it exactly once.
+   3DMark 99 draws its bump-mapping test and title screens as screen-space
+   grids with vertices on whole pixels; deciding inside on 1 - b0 - b1 left
+   pixels on shared edges out of both triangles (black lines, a "stipple").
+   Both a grid like that and a jittered one, each cell split either way. */
+static void
+mesh_coverage(int jitter)
+{
+    enum { GW = 30, GH = 26, MW = 800, MH = 600 };
+    static uint8_t cnt[MH][MW];
+    static float   px[GH + 1][GW + 1], py[GH + 1][GW + 1];
+    i740_dec_t     d;
+    uint32_t       holes = 0, twice = 0;
+
+    memset(&d, 0, sizeof(d));
+    d.cw = MW;
+    d.ch = MH;
+    memset(cnt, 0, sizeof(cnt));
+    for (int j = 0; j <= GH; j++)
+        for (int i = 0; i <= GW; i++) {
+            px[j][i] = 12.0f + 25.0f * i + ((jitter && i && (i < GW)) ? (float) (rnd() % 1000) / 97.0f - 5.0f : 0.0f);
+            py[j][i] = 19.0f + 20.0f * j + ((jitter && j && (j < GH)) ? (float) (rnd() % 1000) / 131.0f - 3.8f : 0.0f);
+        }
+    for (int j = 0; j < GH; j++)
+        for (int i = 0; i < GW; i++) {
+            i740_vtx_t v[4];
+            int        k[2][3];
+
+            memset(v, 0, sizeof(v));
+            v[0].x = px[j][i], v[0].y = py[j][i];
+            v[1].x = px[j][i + 1], v[1].y = py[j][i + 1];
+            v[2].x = px[j + 1][i + 1], v[2].y = py[j + 1][i + 1];
+            v[3].x = px[j + 1][i], v[3].y = py[j + 1][i];
+            if ((i + j) & 1) {
+                int a[2][3] = { { 0, 1, 2 }, { 2, 3, 0 } };
+                memcpy(k, a, sizeof(k));
+            } else {
+                int a[2][3] = { { 0, 1, 3 }, { 3, 2, 1 } };
+                memcpy(k, a, sizeof(k));
+            }
+            for (int t = 0; t < 2; t++) {
+                i740_tri_t tri;
+
+                if (!i740_3d_setup(&d, &v[k[t][0]], &v[k[t][1]], &v[k[t][2]], &tri))
+                    continue;
+                for (int y = tri.miny; y <= tri.maxy; y++)
+                    for (int x = tri.minx; x <= tri.maxx; x++) {
+                        float b0, b1, b2;
+
+                        if (i740_3d_cover(&tri, x, y, &b0, &b1, &b2))
+                            cnt[y][x]++;
+                    }
+            }
+        }
+    /* Inside the mesh's outer border (its edges are straight). */
+    for (int y = 19; y < 19 + 20 * GH; y++)
+        for (int x = 12; x < 12 + 25 * GW; x++) {
+            holes += !cnt[y][x];
+            twice += cnt[y][x] > 1;
+        }
+    printf("i740 coverage (%s grid): %u pixels missed, %u drawn twice\n", jitter ? "jittered" : "3DMark", holes, twice);
+    CHECK(holes == 0);
+    CHECK(twice == 0);
+}
+
 int
 main(void)
 {
@@ -335,12 +401,14 @@ main(void)
     rng  = 0x1740;
     for (uint32_t i = 0; i < SYS_SIZE; i++)
         sys0[i] = (uint8_t) rnd();
+    mesh_coverage(0);
+    mesh_coverage(1);
 
     gv = engine(vv, 1, 1);
     if (!i740_3d_gpu_on(gv)) {
         printf("i740 GPU lane: no Vulkan device, skipped\n");
         i740_3d_eng_close(gv);
-        return 0;
+        return failures ? 1 : 0;
     }
     gg = engine(vg, 1, 0);
     cc = engine(vc, 0, 0);
