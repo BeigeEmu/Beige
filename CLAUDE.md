@@ -2968,9 +2968,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Series 2 at 4 MB (test bitmaps 1024x768 at 8/16/32 bpp, live switch to 16 bpp, full-screen console), 8 MB ("IBM
   RGB528, 8 MB", 1600x1200x32 test bitmap, console) and the 3.01.03 board (desktop, console). Guest-side: I2NT201
   2.01.01's `I128_dac_type` always returns 0 and its modes stop at 4 MB's, so on the 8 MB board (RGB528) it still
-  shows the picture twice -- it predates that board. Open: on the 3.01.03 board under Windows 3.1 at 1024x768 a
-  full-screen DOS box's return exits or hangs Windows with 32 MB of RAM (a page fault, then a wait on paging I/O)
-  and works with 64 MB (the rig has 64 MB); root cause unproven. NT setup from the ISO fails on the ISO9660 names
+  shows the picture twice -- it predates that board. Guest-side too (traced 2026-12-05, branch
+  `n9-i128-dosbox`): on the 3.01.03 board under Windows 3.1 (I2 3.404) a full-screen DOS box exits Windows with
+  32 MB of RAM and works with 64 MB. It dies on the way in, not on the return. VDDI128.386 calls a per-board hook
+  through its table (`call [edi+10h]`, file offset 1835h; also at 21E1h), and only on this board does that hook
+  run (the routine that hands the picture to the GD5424: RGB526 PORT SEL off, CONFIG1, VGA_CTRL, 3C2h = 67h). It
+  passes its delay counts in BX (`mov bx,953h` / `mov bx,4AAh`, then `shl bx,1`) and never saves EBX, which
+  holds the VM handle. The caller then reads `[ebx+4]` (CB_High_Linear) from (handle & FFFF0000h) | 0954h. That
+  is random RAM, so the outcome depends on what happens to be there. At 32 MB it holds FF000000h: the VDD
+  faults at FF000460h, its fault handler writes through a null pointer (linear 70h), and VMM gives up. At 64 MB
+  it holds FFFFFFFFh: the VDD reads the current VM's BIOS data area, harmlessly. Patching the guest's call site
+  in memory to `push ebx / call [edi+10h] / pop ebx` makes the 32 MB DOS box and its return work. No emulation
+  change; the rig stays at 64 MB. NT setup from the ISO fails on the ISO9660 names
   (no Joliet: `#9I128V2.35` becomes `_9I128.35`): mount the driver folder as a floppy (`fdd load 0 wp://<folder>`).
 - **NVIDIA NV1 / SGS-Thomson STG2000** (2026-11-24, first stage; `src/video/nv/nv1/nv1_core.c`, standalone, not the
   NV3/NV4 framework; report `F:\Claude\Beige\Reports\NV1 first stage 2026-11-24.md`): "NVIDIA NV1 (Diamond Edge 3D
