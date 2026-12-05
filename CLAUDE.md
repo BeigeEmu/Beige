@@ -816,6 +816,23 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB).
   `bp <addr> [n] spin` also parks the processor there (EB FE written over the instruction) for reading memory
   and page tables at that point; `unspin` puts the bytes back.
+  GPU lane (2026-12-04, branch `vk-mach64`): option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; or
+  `MACH64_GPU=1`) on the Rage Pro family (AGP, PCI, XL, LT Pro, on-board). The setup engine's triangles are walked
+  and timed on the CPU as before; their state and rows go into a batch that a Vulkan compute kernel
+  (`vid_ati_mach64_3d_gpu.comp`, SPIR-V via `scripts/regen-mach64-gpu-spv.sh` into `mach64_3d_gpu_spv.h`) shades,
+  one invocation per pixel walking its row's rows in draw order -- `mach64_rp_pixel` and the opaque span loop of
+  `mach64_rp_draw_spans_k` ported, its 4-pixel groups and scalar tail rounded as the CPU does. The kernel uses
+  doubles (`nv_gpu_vk_desc_t.float64`: shaderFloat64 enabled, no lane without it), `precise`, and a correctly
+  rounded divide; `vid_ati_mach64_3d.c` is built with `-ffp-contract=off`. The GPU keeps a mirror of VRAM: a batch
+  uploads the pages it reads or writes that differ from a shadow copy, and its rows come back when something needs
+  them: an aperture access meeting its bytes (`mach64_gpu_touch()` in the banked, linear and big-endian handlers),
+  2D, trapezoids/lines, the scaler, the IDCT, bus master (`mach64_gpu_sync()`), every vertical blank. On the CPU,
+  with the reason logged once (and counted at close): AGP, VQ and YUV textures, destinations other than
+  1555/565/8888, error diffusion, rows past VRAM, a Z pitch narrower than the rows, a triangle reading its own
+  destination or Z; after a failed submit everything. The 3D Rage / Rage II trapezoid engine has no lane.
+  `MACH64_3D_VERIFY=1` shades each batch on the GPU, draws it again serially on the CPU from the same memory,
+  compares byte for byte ("Rage Pro 3D verify (GPU)" lines) and keeps the CPU's. Report:
+  `F:\Claude\Beige\Reports\Vulkan ports\mach64.md`.
 - Audio input (2026-11-01): every sound device whose real hardware could record takes the host's input
   (`sound_in_add_handler()`, host capture opened by `sound_in_start_input()` -- only while recording where
   the card allows -- and `DEVICE_AUDIO_IN` on the device, or on a board's internal sound device, else
