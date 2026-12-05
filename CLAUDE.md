@@ -2333,7 +2333,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   2 4444, 3 UYVY, 4 YUY2 -- else palettized with 17:16 the index size (1/2/4/8 bits, 565 palette; sub-byte
   indices first texel in the high bits, inferred); bit 8 tiled; 25:23 a 1-64 log2 code from the driver's
   context, always 5, meaning unknown. The SDM's compressed AYUV formats are never made by this driver.
-  Software rasteriser into RGB 565 with 16-bit Z: Gouraud/flat, 1/w texture coordinates, the level of detail
+  Software rasteriser into RGB 565 with 16-bit Z: Gouraud/flat (state 1Ch is the mask of attributes shaded
+  flat: gfxdd32 sends 0Fh for D3DSHADE_FLAT, 0 for GOURAUD; read the other way round until 2026-12-05),
+  coverage decided on the three edge functions with the top-left rule, so shared edges are watertight
+  (2026-12-05: deciding on 1 - b0 - b1 left grid rows and diagonals undrawn -- the black lines of 3DMark 99's
+  bump-mapping test and the "stippled" title screens, both screen-space grids with vertices on whole pixels;
+  `Reports\i740 bump-mapping and stipple.md`; the stipple block 0 is still ignored), 1/w texture
+  coordinates, the level of detail
   per pixel from the perspective-correct derivatives plus the LOD bias (state 13h: gfxdd32 sends trunc((-1 -
   bias) x 16), FFF0h = 0), the D3DFILTER modes (MIPNEAREST/MIPLINEAR the nearest level, LINEARMIP* two levels
   blended; magnification level 0), wrap/mirror/clamp, the map blends, specular, fog, alpha test, the D3DBLEND
@@ -3140,7 +3146,16 @@ v1aud-dos`, F8 ->
   hidden surfaces) and TSP ("TEXAS", shading/texturing) of the released simulator in `vid_powervr_pcx_render.c`
   (no Beige dependencies): `pcxr_prepare()` decodes the tile list, `pcxr_render_tiles()` runs each tile's spans
   (32 pixels of a row, one per ISP cell) on the render thread and its helpers (option "Render threads", default 3;
-  tiles shared by index, bit-exact). The PCX1's formats are not modelled. Developer options (frame dumps,
+  tiles shared by index, bit-exact). The PCX1 (2026-12-05, option "chip": PCX1 = 1033:002A, revision 0; public, no
+  longer a developer option) has its own formats, as simulat2's hwsabren.c and pkisp.c give them (`pcxr_frame_t.flags`,
+  `PCXR_F_*`): 3-word fixed planes -- A and B 20-bit "SABRE floats" (`pcxr_sabre20()`: 15-bit magnitude, sign bit 15,
+  shift 19:16, units 2^-39 like the float path's), instruction in word 0 bits 29:26, the tag in word 0 25:20 + word 1
+  31:20, C 32-bit -- no perpendicular rescaling, no linked lists, no masking plane (tag 1 is drawn: the PCX1 driver
+  draws its D3D background there as a flat colour), BILINEAR as 2 and no fast fog; a tile list with OBJECT_OFFSET bit 0
+  clear is in physical memory (512 KB copied per frame, `obj_buf`). A PCX2 with IEEEFP bits 0/1/2 clear takes the
+  fixed format / no rescaling / no links the same way. The GPU kernel gets the masking choice in header word 7.
+  Verified with Win98 SE's PowerVR 4.1.1 PCX1 driver (Apocalypse3D) and 3DMark 99 MAX's benchmark
+  (`Work-Rigs\_results\pcx1-w98`): 1132 3DMarks on the CPU, verify 1133 frames 0 differ. Developer options (frame dumps,
   `tools/pcx_dump.py`) need `cmake -D POWERVR_PCX_DEV=ON`.
   GPU lane (2026-12-04, option "Draw 3D on the host GPU (Vulkan)", `gpu_raster`, off): `vid_powervr_pcx_gpu.c`
   (Beige-free, on `vid_powervr_pcx_vk.c`, its own copy of the plumbing) with the kernel `vid_powervr_pcx_gpu.comp` (SPIR-V via

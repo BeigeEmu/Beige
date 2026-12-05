@@ -81,6 +81,7 @@ layout(push_constant) uniform PC {
 #define H_FOGSHIFT 4
 #define H_FOGCOL   5
 #define H_TEXMASK  6
+#define H_MASKING  7 /* 1: TSP address 2 is the masking plane (PCX2) */
 #define H_FOGTAB   128
 
 /* ISP plane instructions */
@@ -678,7 +679,7 @@ texas(int x, int y, uint address, int shadow, int fog)
     int   fog_r  = int((fogcol >> 16) & 0xffu), fog_g = int((fogcol >> 8) & 0xffu), fog_b = int(fogcol & 0xffu);
     uint  fastfog = sched[H_FASTFOG];
 
-    if (address == MASKING_PLANE_ADDR)
+    if (address == MASKING_PLANE_ADDR && sched[H_MASKING] != 0u)
         return;
     if ((fastfog & 0x100u) != 0u && fog >= int(fastfog & 0xffu)) {
         if ((tsp_word(address) & MASK_TRANS) == 0u) {

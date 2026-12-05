@@ -121,6 +121,7 @@
 #define PCX_FOG_TABLE       0x080 /* 128 entries */
 #define PCX_TLB             0x100 /* 256-dword window, 128 entries implemented */
 #define PCX_TLB_ENTRIES     128
+#define PCX_OBJ_BYTES       0x80000 /* a physical tile list: OBJECT_PARAM_SIZE, 512 KB */
 #define PCX_TLB_MASK        0x00000fff /* 12-bit page number; bits 31:24 from PAGE_CTRL */
 #define PCX_DIVIDER_TABLE   0x200 /* 512 entries; RAM on PCX1, ROM on PCX2 */
 #define PCX_REG_COUNT       0x400
@@ -255,6 +256,7 @@ typedef struct pcx_t {
 #endif
     int            render_discard;
     uint32_t      *isp_buf;
+    uint32_t      *obj_buf;        /* the tile list copied from physical memory */
     uint32_t      *rgb;
     uint32_t       job_fog[128];
     pcxr_frame_t   job;
@@ -674,8 +676,11 @@ pcx_render_frame(pcx_t *pcx)
 {
     uint32_t page_bytes = pcx_isp_page_bytes(pcx);
 
-    if ((pcx->chip != PCX_CHIP_PCX2) || !pcx_bus_master_enabled(pcx) || !pcx->render_thread)
-        return; /* PCX1 parameter formats are not modelled yet */
+    uint32_t ieeefp     = pcx->regs[PCX_IEEEFP];
+    uint32_t flags      = 0;
+
+    if (!pcx_bus_master_enabled(pcx) || !pcx->render_thread)
+        return;
 
     pcx_render_wait(pcx);
     if (pcx->gpu)
@@ -707,6 +712,43 @@ pcx_render_frame(pcx_t *pcx)
     pcx->job.bilinear      = pcx->regs[PCX_BILINEAR];
     pcx->job.fastfog       = pcx->regs[PCX_FASTFOG];
     pcx->job.fog_table     = pcx->job_fog;
+
+    /* How the chip reads the frame. The PCX1 has only its own formats:
+       fixed-point planes, no links, no masking plane, no bilinear filter
+       (BILINEAR 2: linear mip-mapping, point sampled) and no fast fog. The
+       PCX2 takes them too with IEEEFP bit 0 clear (its PCX1 "emulation
+       mode": a PCX1 driver on a PCX2 leaves IEEEFP at 0); bit 1 turns on
+       the rescaling of perpendicular planes, bit 2 linked lists (Source
+       pcx/hwregs.c sets 7). */
+    if (pcx->chip == PCX_CHIP_PCX1) {
+        flags = PCXR_F_FIXED | PCXR_F_NO_PERP_SCALE | PCXR_F_NO_LINKS | PCXR_F_NO_MASKING;
+        pcx->job.bilinear = 2;
+        pcx->job.fastfog  = 0;
+    } else {
+        if (!(ieeefp & 1))
+            flags |= PCXR_F_FIXED | PCXR_F_NO_PERP_SCALE | PCXR_F_NO_LINKS;
+        if (!(ieeefp & 2))
+            flags |= PCXR_F_NO_PERP_SCALE;
+        if (!(ieeefp & 4))
+            flags |= PCXR_F_NO_LINKS;
+    }
+    pcx->job.flags = flags;
+
+    /* OBJECT_OFFSET bit 0 clear: the tile list is in a contiguous buffer
+       at that physical address (the PCX1 drivers' DMA buffer, Source
+       pcx/pcxpvr.c: OBJECT_OFFSET = its PhysicalAddress), not in the
+       TLB-mapped parameter store. Up to PCX_OBJ_BYTES of it is copied. */
+    if (!(pcx->job.object_offset & 1)) {
+        uint32_t pa = pcx->job.object_offset & ~3u;
+
+        if ((uint64_t) pa + PCX_OBJ_BYTES <= ((uint64_t) mem_size << 10))
+            memcpy(pcx->obj_buf, &ram[pa], PCX_OBJ_BYTES);
+        else
+            dma_bm_read(pa, (uint8_t *) pcx->obj_buf, PCX_OBJ_BYTES, 4);
+        pcx->job.obj       = pcx->obj_buf;
+        pcx->job.obj_words = PCX_OBJ_BYTES / 4;
+    }
+
     pcx->job_sofaddr       = pcx->regs[PCX_SOFADDR];
     pcx->job_stride        = pcx->regs[PCX_LSTRIDE];
     pcx->job_packmode      = pcx->regs[PCX_PACKMODE];
@@ -1296,9 +1338,9 @@ pcx_init(const device_t *info)
     pcx->dump_from      = device_get_config_int("dump_from");
     pcx->dump_object_kb = 256;
 #else
-    /* The Matrox m3D as measured. */
-    pcx->chip           = PCX_CHIP_PCX2;
-    pcx->revision_value = 1;
+    /* The Matrox m3D as measured, or a PCX1. */
+    pcx->chip           = device_get_config_int("chip");
+    pcx->revision_value = (pcx->chip == PCX_CHIP_PCX2) ? 1 : 0;
     pcx->render_delay_us = 7600;
     pcx->ack_mode       = PCX_ACK_READ_CLEARS;
     pcx->pci_revision   = 1;
@@ -1309,8 +1351,9 @@ pcx_init(const device_t *info)
     pcx->id_value       = ((uint32_t) PCX_VENDOR_NEC << 16) | pcx->device_id; /* m3D reads 0x10330046 */
 
     pcx->tex_mem = calloc(1, PCX_TEXMEM_SIZE);
-    if (pcx->chip == PCX_CHIP_PCX2) {
+    {
         pcx->isp_buf         = calloc(PCX_TLB_ENTRIES, 0x4000);
+        pcx->obj_buf         = calloc(1, PCX_OBJ_BYTES);
         pcx->rgb             = calloc(PCXR_MAX_W * PCXR_MAX_H, sizeof(uint32_t));
         pcx->out_buf         = malloc(PCXR_MAX_W * PCXR_MAX_H * 4);
         pcx->spans           = malloc(PCX_MAX_SPANS * sizeof(struct pcx_span_t));
@@ -1384,6 +1427,7 @@ pcx_close(void *priv)
         pcxr_job_destroy(pcx->rjob);
     }
     free(pcx->isp_buf);
+    free(pcx->obj_buf);
     free(pcx->rgb);
     free(pcx->out_buf);
     free(pcx->spans);
@@ -1394,7 +1438,6 @@ pcx_close(void *priv)
 
 static const device_config_t pcx_config[] = {
   // clang-format off
-#ifdef USE_POWERVR_PCX_DEV
     {
         .name           = "chip",
         .description    = "Chip",
@@ -1410,6 +1453,7 @@ static const device_config_t pcx_config[] = {
         },
         .bios           = { { 0 } }
     },
+#ifdef USE_POWERVR_PCX_DEV
     {
         .name           = "revision",
         .description    = "PCX2 REVISION register",

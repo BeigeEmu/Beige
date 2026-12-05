@@ -1735,7 +1735,7 @@ i740_dma_writel(i740_t *dev, uint32_t addr, uint32_t val)
                (D3DTBLEND_x - 1, COPY as DECAL), 13 LOD bias, 15/16 the source
                and destination blend, 17 cull, 18 Z function, 19 alpha
                reference (bits 7:3), 1A alpha function, 1B fill mode, 1C
-               shading (0Fh Gouraud, 0 flat), 1D Z bias, 22-26 colour key);
+               the attributes shaded flat (0Fh flat, 0 Gouraud), 1D Z bias, 22-26 colour key);
                from 80h on the DWords that follow (VVVV + 1 of them):
                80 the texture: [levels] [format] [log2 height << 16 | log2
                width] (gfxdd32.dll b00cf9f8-cfa31: wHeight's log2 high,
