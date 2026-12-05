@@ -559,8 +559,74 @@ sf64_eq0(sg_u64 a) /* a == 0.0 */
 /* (SAVAGE_GPU_SOFT64: the software ones under C too, for the tests) */
 /* ---------------------------------------------------------------- */
 
-#if defined(SAVAGE_GPU_GLSL) || defined(SAVAGE_GPU_SOFT64)
+#if defined(SAVAGE_GPU_GLSL) && defined(SAVAGE_GPU_GLSL_F64)
+/* The device's binary64 (shaderFloat64). Add, subtract and multiply are
+   correctly rounded in Vulkan, kept apart (precise: never fused). Vulkan
+   promises the divide no rounding, so the quotient is checked: the
+   residual a - q b, exact through fma, against the neighbour on the side
+   the true quotient lies, the nearer kept (ties to even). Outside the
+   exponents where the residual is exact the device's quotient stands.
+   Drivers inline the software binary64 at every call (NVIDIA's took
+   minutes and gigabytes to build the pipeline), hence this path. */
+#    define dbl double
+double
+sg_dadd(double a, double b)
+{
+    precise double r = a + b;
+    return r;
+}
+double
+sg_dsub(double a, double b)
+{
+    precise double r = a - b;
+    return r;
+}
+double
+sg_dmul(double a, double b)
+{
+    precise double r = a * b;
+    return r;
+}
+double
+sg_ddiv(double a, double b)
+{
+    precise double q  = a / b;
+    uint64_t       qb = doubleBitsToUint64(q);
+    uint64_t       bb = doubleBitsToUint64(b);
+    uint           qe = uint((qb >> 52) & 0x7fful);
+    uint           be = uint((bb >> 52) & 0x7fful);
+    uint           ae = uint((doubleBitsToUint64(a) >> 52) & 0x7fful);
+
+    if ((qe < 120u) || (qe > 1900u) || (be < 120u) || (be > 1900u) || (ae < 120u) || (ae > 1900u))
+        return q;
+    precise double r = fma(-q, b, a);
+    if (r == 0.0LF)
+        return q;
+    bool           up = (r > 0.0LF) == (b > 0.0LF); /* the quotient lies above q */
+    uint64_t       nb = ((q > 0.0LF) == up) ? (qb + 1ul) : (qb - 1ul);
+    double         qn = uint64BitsToDouble(nb);
+    precise double rn = fma(-qn, b, a);
+
+    if ((abs(rn) < abs(r)) || ((abs(rn) == abs(r)) && ((nb & 1ul) == 0ul)))
+        return qn;
+    return q;
+}
+#    define DK(bits)     uint64BitsToDouble(bits)
+#    define DADD(a, b)   sg_dadd(a, b)
+#    define DSUB(a, b)   sg_dsub(a, b)
+#    define DMUL(a, b)   sg_dmul(a, b)
+#    define DDIV(a, b)   sg_ddiv(a, b)
+#    define DF(f)        double(f)
+#    define DI(i)        double(i)
+#    define D2F(a)       float(a)
+#    define DLT0(a)      ((a) < 0.0LF)
+#    define DEQ0(a)      ((a) == 0.0LF)
+#    define DNEG(a)      (-(a))
+#    define DBITS(a)     doubleBitsToUint64(a)
+#    define DFROMBITS(u) uint64BitsToDouble(u)
+#elif defined(SAVAGE_GPU_GLSL) || defined(SAVAGE_GPU_SOFT64)
 #    define dbl          sg_u64
+#    define DNEG(a)      ((a) ^ SG_D_SIGN)
 #    define DK(bits)     (bits)
 #    define DADD(a, b)   sf64_add(a, b)
 #    define DSUB(a, b)   sf64_sub(a, b)
@@ -598,6 +664,7 @@ sg_d_bits(double d)
 #    define DI(i)        ((double) (i))
 #    define D2F(a)       ((float) (a))
 #    define DLT0(a)      ((a) < 0.0)
+#    define DNEG(a)      (-(a))
 #    define DEQ0(a)      ((a) == 0.0)
 #    define DBITS(a)     sg_d_bits(a)
 #    define DFROMBITS(u) sg_bits_d(u)

@@ -45,6 +45,7 @@
 #define NV_GPU_FNS(X)                           \
     X(vkEnumeratePhysicalDevices)               \
     X(vkGetPhysicalDeviceProperties)            \
+    X(vkGetPhysicalDeviceFeatures)              \
     X(vkGetPhysicalDeviceQueueFamilyProperties) \
     X(vkGetPhysicalDeviceMemoryProperties)      \
     X(vkCreateDevice)                           \
@@ -161,6 +162,8 @@ typedef struct {
     uint32_t        push_size;  /* push constant bytes, 0 for 8 */
     uint8_t       **vram;       /* &svga.vram: moved and imported when it can be (NULL: never) */
     size_t          vram_alloc; /* the bytes svga allocated there */
+    int             int64;      /* the shader needs shaderInt64 (the lane fails without it) */
+    int             float64;    /* the shader needs shaderFloat64 (likewise) */
 } nv_gpu_vk_desc_t;
 
 typedef struct {

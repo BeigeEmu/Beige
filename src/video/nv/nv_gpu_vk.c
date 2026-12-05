@@ -374,6 +374,7 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
     float                      prio = 1.0f;
     VkDeviceQueueCreateInfo    qci  = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
     VkDeviceCreateInfo         dci  = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
+    VkPhysicalDeviceFeatures   feat;
     VkQueueFamilyProperties    qf[16];
     uint32_t                   nqf  = 16;
     int                        best = -1;
@@ -454,6 +455,20 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
         host_align                  = hp.minImportedHostPointerAlignment;
         dci.enabledExtensionCount   = 1;
         dci.ppEnabledExtensionNames = &host_ext;
+    }
+    if (d->int64 || d->float64) {
+        VkPhysicalDeviceFeatures have;
+
+        vk->vkGetPhysicalDeviceFeatures(vk->pd, &have);
+        if ((d->int64 && !have.shaderInt64) || (d->float64 && !have.shaderFloat64)) {
+            nv_gpu_log("%s: %s has no %s\n", vk->tag, props.deviceName,
+                       (d->int64 && !have.shaderInt64) ? "shaderInt64" : "shaderFloat64");
+            return 0;
+        }
+        memset(&feat, 0, sizeof(feat));
+        feat.shaderInt64     = d->int64 ? VK_TRUE : VK_FALSE;
+        feat.shaderFloat64   = d->float64 ? VK_TRUE : VK_FALSE;
+        dci.pEnabledFeatures = &feat;
     }
     qci.queueFamilyIndex     = vk->qfam;
     qci.queueCount           = 1;

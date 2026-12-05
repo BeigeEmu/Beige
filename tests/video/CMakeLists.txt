@@ -214,6 +214,13 @@ if(BUILD_TESTING)
         add_test(NAME NV4.Replay3D COMMAND nv4_3d_replay_tests)
     endif()
 
+    # S3 Savage GPU lane: the kernel's software binary64, log2 series and x86
+    # conversions (vid_s3_savage_gpu_math.h, built as C) against the host's
+    add_executable(savage_gpu_math_tests savage_gpu_math_test.c savage_gpu_math_soft.c)
+    target_compile_options(savage_gpu_math_tests PRIVATE $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+    target_link_libraries(savage_gpu_math_tests PRIVATE m)
+    add_test(NAME Savage.GpuMath COMMAND savage_gpu_math_tests 2000000 997)
+
     add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c mach64_busmaster_test_stubs.c)
     target_include_directories(mach64_busmaster_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include

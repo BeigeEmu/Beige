@@ -36,10 +36,12 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_control_flow_attributes : require
 
 layout(local_size_x = 64) in;
 
 #define SAVAGE_GPU_GLSL
+#define SAVAGE_GPU_GLSL_F64
 #include "vid_s3_savage_gpu_math.h"
 #include "vid_ati_rage128_gpu_fdiv.glsl"
 
@@ -414,6 +416,11 @@ wrap(int t, int size, int mode)
     return t & (size - 1);
 }
 
+/* One level, nearest or bilinear. The nearest texel comes first either
+   way (its raw value and alpha are the colour key's and the alpha
+   test's), then the four bilinear ones. The fetches run in a loop the
+   compiler is told not to unroll, so texel() is built once: inlined at
+   every call, the kernel was too big for NVIDIA's compiler. */
 uint
 tex_sample_level(int ti, int level, float u, float v, bool bilinear, out uint raw, out uint near_a)
 {
@@ -421,35 +428,53 @@ tex_sample_level(int ti, int level, float u, float v, bool bilinear, out uint ra
     int            th = max(1, (1 << S[st].tex[ti].hlog) >> level);
     precise float  fu = u * float(tw);
     precise float  fv = v * float(th);
-    uint           t0, t1, t2, t3, dummy, o;
-    int            u0, v0;
-    uint           a, b;
+    int            cu[5], cv[5];
+    uint           t[5];
+    int            n = 1;
+    uint           a = 0u, b = 0u, o = 0u;
     int            um = S[st].tex[ti].umode, vm = S[st].tex[ti].vmode;
 
-    o      = texel(ti, level, wrap(sg_f2i(floor(fu)), tw, um), wrap(sg_f2i(floor(fv)), th, vm), raw);
-    near_a = o >> 24;
-    if (!bilinear)
-        return o;
+    cu[0] = wrap(sg_f2i(floor(fu)), tw, um);
+    cv[0] = wrap(sg_f2i(floor(fv)), th, vm);
+    if (bilinear) {
+        int u0, v0;
 
-    o  = 0u;
-    fu = fu - 0.5;
-    fv = fv - 0.5;
-    u0 = sg_f2i(floor(fu));
-    v0 = sg_f2i(floor(fv));
-    {
-        precise float fa = (fu - float(u0)) * 256.0;
-        precise float fb = (fv - float(v0)) * 256.0;
+        fu = fu - 0.5;
+        fv = fv - 0.5;
+        u0 = sg_f2i(floor(fu));
+        v0 = sg_f2i(floor(fv));
+        {
+            precise float fa = (fu - float(u0)) * 256.0;
+            precise float fb = (fv - float(v0)) * 256.0;
 
-        a = sg_f2u(fa);
-        b = sg_f2u(fb);
+            a = sg_f2u(fa);
+            b = sg_f2u(fb);
+        }
+        cu[1] = wrap(u0, tw, um);
+        cv[1] = wrap(v0, th, vm);
+        cu[2] = wrap(u0 + 1, tw, um);
+        cv[2] = cv[1];
+        cu[3] = cu[1];
+        cv[3] = wrap(v0 + 1, th, vm);
+        cu[4] = cu[2];
+        cv[4] = cv[3];
+        n     = 5;
     }
-    t0 = texel(ti, level, wrap(u0, tw, um), wrap(v0, th, vm), dummy);
-    t1 = texel(ti, level, wrap(u0 + 1, tw, um), wrap(v0, th, vm), dummy);
-    t2 = texel(ti, level, wrap(u0, tw, um), wrap(v0 + 1, th, vm), dummy);
-    t3 = texel(ti, level, wrap(u0 + 1, tw, um), wrap(v0 + 1, th, vm), dummy);
+    raw = 0u;
+    [[dont_unroll]] for (int k = 0; k < n; k++) {
+        uint r;
+
+        t[k] = texel(ti, level, cu[k], cv[k], r);
+        if (k == 0)
+            raw = r;
+    }
+    near_a = t[0] >> 24;
+    if (!bilinear)
+        return t[0];
+
     for (int sh = 0; sh < 32; sh += 8) {
-        uint c0 = (t0 >> sh) & 0xffu, c1 = (t1 >> sh) & 0xffu;
-        uint c2 = (t2 >> sh) & 0xffu, c3 = (t3 >> sh) & 0xffu;
+        uint c0 = (t[1] >> sh) & 0xffu, c1 = (t[2] >> sh) & 0xffu;
+        uint c2 = (t[3] >> sh) & 0xffu, c3 = (t[4] >> sh) & 0xffu;
         uint top = c0 * (256u - a) + c1 * a;
         uint bot = c2 * (256u - a) + c3 * a;
 
@@ -461,28 +486,48 @@ tex_sample_level(int ti, int level, float u, float v, bool bilinear, out uint ra
 uint
 tex_sample(int ti, float u, float v, float lod_in, out uint raw, out uint near_a)
 {
-    int           filt = S[st].tex[ti].filt;
+    int           filt   = S[st].tex[ti].filt;
     int           levels = S[st].tex[ti].levels;
     precise float lod    = lod_in;
-    uint          t0, t1, dummy, o = 0u;
+    precise float frac   = 0.0;
+    bool          bil    = filt != 0;
+    int           lv[2]  = int[2](0, 0);
+    int           nl     = 1;
+    uint          ts[2];
+    uint          o = 0u;
 
-    if ((S[st].tex[ti].mip == 0) || (levels <= 1))
-        return tex_sample_level(ti, 0, u, v, filt != 0, raw, near_a);
-    lod = lod + float(S[st].tex[ti].bias) * 0.0625;
-    if (lod <= 0.0)
-        return tex_sample_level(ti, 0, u, v, filt != 0, raw, near_a);
-    if (lod >= float(levels - 1))
-        return tex_sample_level(ti, levels - 1, u, v, filt != 0, raw, near_a);
-    if (filt != 3) {
-        precise float lr = lod + 0.5;
-        return tex_sample_level(ti, sg_f2i(lr), u, v, filt != 0, raw, near_a);
+    if ((S[st].tex[ti].mip != 0) && (levels > 1)) {
+        lod = lod + float(S[st].tex[ti].bias) * 0.0625;
+        if (lod <= 0.0)
+            lv[0] = 0;
+        else if (lod >= float(levels - 1))
+            lv[0] = levels - 1;
+        else if (filt != 3) {
+            precise float lr = lod + 0.5;
+            lv[0] = sg_f2i(lr);
+        } else {
+            lv[0] = sg_f2i(lod);
+            frac  = lod - float(lv[0]);
+            lv[1] = lv[0] + 1;
+            bil   = true;
+            nl    = 2;
+        }
     }
-    int           level = sg_f2i(lod);
-    precise float frac  = lod - float(level);
-    t0 = tex_sample_level(ti, level, u, v, true, raw, near_a);
-    t1 = tex_sample_level(ti, level + 1, u, v, true, dummy, dummy);
+    raw    = 0u;
+    near_a = 0u;
+    [[dont_unroll]] for (int k = 0; k < nl; k++) {
+        uint r, na;
+
+        ts[k] = tex_sample_level(ti, lv[k], u, v, bil, r, na);
+        if (k == 0) {
+            raw    = r;
+            near_a = na;
+        }
+    }
+    if (nl == 1)
+        return ts[0];
     for (int sh = 0; sh < 32; sh += 8) {
-        precise float c  = float((t0 >> sh) & 0xffu) * (1.0 - frac) + float((t1 >> sh) & 0xffu) * frac;
+        precise float c  = float((ts[0] >> sh) & 0xffu) * (1.0 - frac) + float((ts[1] >> sh) & 0xffu) * frac;
         precise float cr = c + 0.5;
 
         o |= (sg_f2u(cr) & 0xffu) << sh;
@@ -911,7 +956,7 @@ s4_pixel(int x, int y, float z, float rhw, float uv[4], float lod[2], float cd[4
     bool sen   = z32 && ((sten & 0x08u) != 0u);
     bool zpass = true;
 
-    for (int n = 0; n < 2; n++) {
+    [[dont_unroll]] for (int n = 0; n < 2; n++) {
         int  ti = n;
         uint t, raw, near_a;
 
@@ -1078,7 +1123,7 @@ s4_pixel(int x, int y, float z, float rhw, float uv[4], float lod[2], float cd[4
 dbl
 tri_d(uint lo, uint hi)
 {
-    return (uint64_t(hi) << 32) | uint64_t(lo);
+    return DFROMBITS((uint64_t(hi) << 32) | uint64_t(lo));
 }
 
 /* savage_3d_uv_at / savage4_uv_at */
@@ -1146,8 +1191,8 @@ draw_pixel(uint t, int x, int y)
             precise float dudx, dvdx, dudy, dvdy, rho, ra, rb;
             float         tw = S[st].tex[0].tw, th = S[st].tex[0].th;
 
-            uv_at(t, 0, w, DDIV(DADD(e[0], eb[0] ^ SG_D_SIGN), area), DDIV(DADD(e[1], eb[1] ^ SG_D_SIGN), area),
-                  DDIV(DADD(e[2], eb[2] ^ SG_D_SIGN), area), dudx, dvdx);
+            uv_at(t, 0, w, DDIV(DADD(e[0], DNEG(eb[0])), area), DDIV(DADD(e[1], DNEG(eb[1])), area),
+                  DDIV(DADD(e[2], DNEG(eb[2])), area), dudx, dvdx);
             uv_at(t, 0, w, DDIV(DADD(e[0], ea[0]), area), DDIV(DADD(e[1], ea[1]), area), DDIV(DADD(e[2], ea[2]), area), dudy,
                   dvdy);
             dudx = (dudx - u) * tw;
@@ -1187,7 +1232,7 @@ draw_pixel(uint t, int x, int y)
             c[k] = cc;
             s[k] = ss;
         }
-        for (int n = 0; n < 2; n++) {
+        [[dont_unroll]] for (int n = 0; n < 2; n++) {
             precise float du, dv, dudy, dvdy, rho, ra, rb;
             float         uu, vv;
 
@@ -1198,8 +1243,8 @@ draw_pixel(uint t, int x, int y)
             uv[n * 2 + 1] = vv;
             if (S[st].tex[n].mip == 0)
                 continue;
-            uv_at(t, n, w, DDIV(DADD(e[0], eb[0] ^ SG_D_SIGN), area), DDIV(DADD(e[1], eb[1] ^ SG_D_SIGN), area),
-                  DDIV(DADD(e[2], eb[2] ^ SG_D_SIGN), area), uu, vv);
+            uv_at(t, n, w, DDIV(DADD(e[0], DNEG(eb[0])), area), DDIV(DADD(e[1], DNEG(eb[1])), area),
+                  DDIV(DADD(e[2], DNEG(eb[2])), area), uu, vv);
             du = uu;
             dv = vv;
             uv_at(t, n, w, DDIV(DADD(e[0], ea[0]), area), DDIV(DADD(e[1], ea[1]), area), DDIV(DADD(e[2], ea[2]), area), uu, vv);
