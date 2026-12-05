@@ -37,6 +37,7 @@
 #include <beige/vid_ddc.h>
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_mga_gpu.h>
 #include <beige/vid_svga_render.h>
 
 #define ROM_MILLENNIUM        "roms/video/matrox/matrox2064wr2.BIN"
@@ -693,6 +694,11 @@ typedef struct mystique_t {
             aux_idx, vss, pos102, mapsel;
         uint8_t  aux[16];
     } athena;
+
+    /* Beige: the 3D trapezoids' GPU lane (gpu_raster), NULL when off */
+    mga_gpu_t      *gpu;
+    void           *gpu_snap;
+    mga_gpu_span_t *gpu_spans;
 } mystique_t;
 
 static inline int
@@ -1111,6 +1117,10 @@ static void
 mystique_vsync_callback(svga_t *svga)
 {
     mystique_t *mystique = (mystique_t *) svga->priv;
+
+    /* Beige: the GPU lane's trapezoids in VRAM before the next frame shows */
+    if (mystique->gpu)
+        mga_gpu_sync_all(mystique->gpu);
 
     if (svga->crtc[0x11] & 0x10) {
         mystique->status |= STATUS_VSYNCPEN;
@@ -3932,6 +3942,8 @@ mystique_readb_linear(uint32_t addr, void *priv)
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
         return 0xff;
+    if (((const mystique_t *) svga->priv)->gpu) /* Beige: the GPU lane's bytes first */
+        mga_gpu_access(((const mystique_t *) svga->priv)->gpu, addr & svga->vram_mask, 0);
 
     return svga->vram[addr & svga->vram_mask];
 }
@@ -3946,6 +3958,8 @@ mystique_readw_linear(uint32_t addr, void *priv)
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
         return 0xffff;
+    if (((const mystique_t *) svga->priv)->gpu) /* Beige: the GPU lane's bytes first */
+        mga_gpu_access(((const mystique_t *) svga->priv)->gpu, addr & svga->vram_mask, 0);
 
     return *(uint16_t *) &svga->vram[addr & svga->vram_mask];
 }
@@ -3960,6 +3974,8 @@ mystique_readl_linear(uint32_t addr, void *priv)
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
         return 0xffffffff;
+    if (((const mystique_t *) svga->priv)->gpu) /* Beige: the GPU lane's bytes first */
+        mga_gpu_access(((const mystique_t *) svga->priv)->gpu, addr & svga->vram_mask, 0);
 
     return *(uint32_t *) &svga->vram[addr & svga->vram_mask];
 }
@@ -3981,6 +3997,8 @@ mystique_writeb_linear(uint32_t addr, uint8_t val, void *priv)
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
         return;
+    if (((const mystique_t *) svga->priv)->gpu) /* Beige: the GPU lane's bytes first */
+        mga_gpu_access(((const mystique_t *) svga->priv)->gpu, addr & svga->vram_mask, 1);
     addr &= svga->vram_mask;
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
     svga->vram[addr]              = val;
@@ -3996,6 +4014,8 @@ mystique_writew_linear(uint32_t addr, uint16_t val, void *priv)
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
         return;
+    if (((const mystique_t *) svga->priv)->gpu) /* Beige: the GPU lane's bytes first */
+        mga_gpu_access(((const mystique_t *) svga->priv)->gpu, addr & svga->vram_mask, 1);
     addr &= svga->vram_mask;
     svga->changedvram[addr >> 12]   = svga->monitor->mon_changeframecount;
     *(uint16_t *) &svga->vram[addr] = val;
@@ -4011,6 +4031,8 @@ mystique_writel_linear(uint32_t addr, uint32_t val, void *priv)
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
         return;
+    if (((const mystique_t *) svga->priv)->gpu) /* Beige: the GPU lane's bytes first */
+        mga_gpu_access(((const mystique_t *) svga->priv)->gpu, addr & svga->vram_mask, 1);
     addr &= svga->vram_mask;
     svga->changedvram[addr >> 12]   = svga->monitor->mon_changeframecount;
     *(uint32_t *) &svga->vram[addr] = val;
@@ -4312,6 +4334,10 @@ mach64_fifo_thread(void *priv)
             if (!words_transferred)
                 run_dma(mystique);
         }
+
+        /* Beige: the FIFO is idle, so the batch goes to the GPU */
+        if (mystique->gpu)
+            mga_gpu_submit(mystique->gpu);
     }
 }
 
@@ -7644,6 +7670,309 @@ mystique_g200_sysmem_blit(mystique_t *mystique)
     return 1;
 }
 
+/* Beige: the GPU lane ("Draw 3D on the host GPU (Vulkan)", vid_mga_gpu.c). A
+   TRAP or TEXTURE_TRAP with ATYPE I/ZI at 16 or 32 bpp is walked here as
+   blit_trap() / blit_texture_trap() walk it -- the registers end as they
+   would -- and each visible row goes to the lane as a span with the
+   registers at its first pixel; the lane's kernel draws the pixels. What it
+   cannot take is drawn here, after every batch is done. */
+
+typedef struct {
+    __typeof__(((mystique_t *) 0)->dwgreg) dwgreg;
+    uint32_t maccess_running;
+    __typeof__(((mystique_t *) 0)->lut) lut;
+} mga_gpu_snap_t;
+
+#define MGA_GPU_WALK_MAX 4096
+
+/* MGA_GPU_VERIFY, and a batch the GPU could not take: the trapezoids drawn
+   again by the CPU's own functions, on <vram>. */
+static void
+mga_gpu_replay(void *priv, uint8_t *vram, const uint8_t *snap, int n)
+{
+    const mystique_t *mystique = (const mystique_t *) priv;
+    mystique_t       *c        = malloc(sizeof(mystique_t));
+    uint8_t          *changed  = calloc((mystique->vram_mask + 1) >> 12 | 1, 2);
+
+    if (!c || !changed) {
+        free(c);
+        free(changed);
+        return;
+    }
+    memcpy(c, mystique, sizeof(mystique_t));
+    c->svga.vram        = vram;
+    c->svga.changedvram = changed;
+    for (int i = 0; i < n; i++) {
+        const mga_gpu_snap_t *s = (const mga_gpu_snap_t *) (snap + i * sizeof(mga_gpu_snap_t));
+
+        c->dwgreg          = s->dwgreg;
+        c->maccess_running = s->maccess_running;
+        memcpy(c->lut, s->lut, sizeof(c->lut));
+        if ((c->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK) == DWGCTRL_OPCODE_TEXTURE_TRAP)
+            blit_texture_trap(c);
+        else
+            blit_trap(c);
+    }
+    free(changed);
+    free(c);
+}
+
+/* The rows of blit_trap() / blit_texture_trap(), registers only; the spans
+   into <sp> (cap MGA_GPU_WALK_MAX: 0 past it, the walk still done). */
+static int
+mga_gpu_walk(mystique_t *mystique, int tex, mga_gpu_span_t *sp, int *nsp)
+{
+    const int trans_sel = (mystique->dwgreg.dwgctrl_running & DWGCTRL_TRANS_MASK) >> DWGCTRL_TRANS_SHIFT;
+    const int zwidth    = !!(mystique->maccess_running & MACCESS_ZWIDTH);
+    int       ok        = 1;
+
+    *nsp = 0;
+    for (int y = 0; y < mystique->dwgreg.length; y++) {
+        uint8_t const *const trans   = &trans_masks[trans_sel][(mystique->dwgreg.selline & 3) * 4];
+        int16_t              x_l     = mystique->dwgreg.fxleft & 0xffff;
+        int16_t              x_r     = mystique->dwgreg.fxright & 0xffff;
+        int16_t              old_x_l = x_l;
+        int                  dx;
+        uint64_t             z_back_32 = mystique->dwgreg.extended_dr[0];
+        uint32_t             z_back    = mystique->dwgreg.dr[0];
+        uint32_t             r_back    = mystique->dwgreg.dr[4];
+        uint32_t             g_back    = mystique->dwgreg.dr[8];
+        uint32_t             b_back    = mystique->dwgreg.dr[12];
+        uint32_t             s_back    = mystique->dwgreg.tmr[6];
+        uint32_t             t_back    = mystique->dwgreg.tmr[7];
+        uint32_t             q_back    = mystique->dwgreg.tmr[8];
+        uint32_t             a_back    = mystique->dwgreg.alphastart;
+        uint32_t             fog_back  = mystique->dwgreg.fogstart;
+        const int            n         = (x_l > x_r) ? (x_l - x_r) : (x_r - x_l);
+
+        if (n && (mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop) && (mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot)) {
+            const int lo  = (x_l < x_r) ? x_l : (x_r + 1);
+            const int hi  = (x_l < x_r) ? (x_r - 1) : x_l;
+            const int cx0 = MAX(lo, (int) mystique->dwgreg.cxleft);
+            const int cx1 = MIN(hi, (int) mystique->dwgreg.cxright);
+            uint32_t  tb  = 0;
+
+            for (int k = 0; k < 4; k++)
+                if (trans[k])
+                    tb |= 1u << k;
+            if ((cx0 <= cx1) && tb) {
+                if (*nsp >= MGA_GPU_WALK_MAX)
+                    ok = 0;
+                else {
+                    mga_gpu_span_t *s = &sp[(*nsp)++];
+
+                    s->state    = 0;
+                    s->ydst_lin = mystique->dwgreg.ydst_lin;
+                    s->zrow     = (mystique->dwgreg.ydst_lin * (zwidth ? 4 : 2) + mystique->dwgreg.zorg) & mystique->vram_mask;
+                    s->x_l      = x_l;
+                    s->x_r      = x_r;
+                    s->cx0      = cx0;
+                    s->cx1      = cx1;
+                    s->trans    = tb;
+                    s->selline  = mystique->dwgreg.selline;
+                    s->z_lo     = zwidth ? (uint32_t) z_back_32 : z_back;
+                    s->z_hi     = zwidth ? (uint32_t) (z_back_32 >> 32) : 0;
+                    s->r        = r_back;
+                    s->g        = g_back;
+                    s->b        = b_back;
+                    s->s        = s_back;
+                    s->t        = t_back;
+                    s->q        = q_back;
+                    s->fog      = fog_back;
+                    s->alpha    = a_back;
+                    s->row      = 0;
+                }
+            }
+        }
+
+        /* the pixels' steps: all undone below but for the 16-bit Z's ORs into
+           extended_dr[0] */
+        if (!zwidth && n) {
+            uint32_t acc = 0;
+            uint32_t d   = z_back;
+
+            for (int k = 0; (k < n) && (acc != 0xffffffff); k++) {
+                d += mystique->dwgreg.dr[2];
+                acc |= d;
+            }
+            mystique->dwgreg.extended_dr[0] = (mystique->dwgreg.extended_dr[0] & ~0xFFFFull) | ((uint64_t) acc << 16ull);
+        }
+
+        if (zwidth) {
+            mystique->dwgreg.extended_dr[0] = z_back_32 + mystique->dwgreg.extended_dr[3];
+            mystique->dwgreg.dr[0]          = (mystique->dwgreg.extended_dr[0] >> 16) & 0xFFFFFFFF;
+        } else {
+            mystique->dwgreg.dr[0]          = z_back + mystique->dwgreg.dr[3];
+            mystique->dwgreg.extended_dr[0] = (mystique->dwgreg.extended_dr[0] & ~0xFFFFull) | ((uint64_t) mystique->dwgreg.dr[0] << 16ull);
+        }
+        mystique->dwgreg.dr[4]  = r_back + mystique->dwgreg.dr[7];
+        mystique->dwgreg.dr[8]  = g_back + mystique->dwgreg.dr[11];
+        mystique->dwgreg.dr[12] = b_back + mystique->dwgreg.dr[15];
+        if (tex) {
+            mystique->dwgreg.tmr[6]     = s_back + mystique->dwgreg.tmr[1];
+            mystique->dwgreg.tmr[7]     = t_back + mystique->dwgreg.tmr[3];
+            mystique->dwgreg.tmr[8]     = q_back + mystique->dwgreg.tmr[5];
+            mystique->dwgreg.fogstart   = fog_back + mystique->dwgreg.fogyinc;
+            mystique->dwgreg.alphastart = a_back + mystique->dwgreg.alphayinc;
+            mystique->dwgreg.fogstart &= 0xFFFFFF;
+            mystique->dwgreg.alphastart &= 0xFFFFFF;
+        }
+
+        while ((int32_t) mystique->dwgreg.ar[1] < 0 && mystique->dwgreg.ar[0]) {
+            mystique->dwgreg.ar[1] += mystique->dwgreg.ar[0];
+            mystique->dwgreg.fxleft += (mystique->dwgreg.sgn.sdxl ? -1 : 1);
+        }
+        mystique->dwgreg.ar[1] += mystique->dwgreg.ar[2];
+
+        while ((int32_t) mystique->dwgreg.ar[4] < 0 && mystique->dwgreg.ar[6]) {
+            mystique->dwgreg.ar[4] += mystique->dwgreg.ar[6];
+            mystique->dwgreg.fxright += (mystique->dwgreg.sgn.sdxr ? -1 : 1);
+        }
+        mystique->dwgreg.ar[4] += mystique->dwgreg.ar[5];
+
+        dx = (int16_t) ((mystique->dwgreg.fxleft - old_x_l) & 0xffff);
+        if (zwidth) {
+            mystique->dwgreg.extended_dr[0] += dx * mystique->dwgreg.extended_dr[2];
+            mystique->dwgreg.dr[0] = (mystique->dwgreg.extended_dr[0] >> 16) & 0xFFFFFFFF;
+        } else {
+            mystique->dwgreg.dr[0] += dx * mystique->dwgreg.dr[2];
+            mystique->dwgreg.extended_dr[0] = (mystique->dwgreg.extended_dr[0] & ~0xFFFFull) | ((uint64_t) mystique->dwgreg.dr[0] << 16ull);
+        }
+        mystique->dwgreg.dr[4] += dx * mystique->dwgreg.dr[6];
+        mystique->dwgreg.dr[8] += dx * mystique->dwgreg.dr[10];
+        mystique->dwgreg.dr[12] += dx * mystique->dwgreg.dr[14];
+        if (tex) {
+            mystique->dwgreg.tmr[6] += dx * mystique->dwgreg.tmr[0];
+            mystique->dwgreg.tmr[7] += dx * mystique->dwgreg.tmr[2];
+            mystique->dwgreg.tmr[8] += dx * mystique->dwgreg.tmr[4];
+            mystique->dwgreg.fogstart += dx * mystique->dwgreg.fogxinc;
+            mystique->dwgreg.alphastart += dx * mystique->dwgreg.alphaxinc;
+            mystique->dwgreg.fogstart &= 0xFFFFFF;
+            mystique->dwgreg.alphastart &= 0xFFFFFF;
+        }
+
+        mystique->dwgreg.ydst++;
+        mystique->dwgreg.ydst &= 0x7fffff;
+        mystique->dwgreg.ydst_lin += (mystique->dwgreg.pitch & PITCH_MASK);
+
+        mystique->dwgreg.selline = (mystique->dwgreg.selline + 1) & 7;
+    }
+    return ok;
+}
+
+/* 1: the trapezoid went to the GPU lane (drawn, as far as the chip goes) */
+static int
+mga_gpu_trap(mystique_t *mystique, int tex)
+{
+    mga_gpu_t      *g      = mystique->gpu;
+    const uint32_t  ctl    = mystique->dwgreg.dwgctrl_running;
+    const uint32_t  pw     = mystique->maccess_running & MACCESS_PWIDTH_MASK;
+    const uint32_t  atype  = ctl & DWGCTRL_ATYPE_MASK;
+    const int       zwidth = !!(mystique->maccess_running & MACCESS_ZWIDTH);
+    mga_gpu_snap_t *snap   = (mga_gpu_snap_t *) mystique->gpu_snap;
+    mga_gpu_state_t st;
+    uint32_t        tlo = 0, thi = 0;
+    int             why = -1, nsp;
+
+    memset(&st, 0, sizeof(st));
+    if ((atype != DWGCTRL_ATYPE_I) && (atype != DWGCTRL_ATYPE_ZI))
+        why = MGA_GPU_CPU_ATYPE;
+    else if ((pw != MACCESS_PWIDTH_16) && (pw != MACCESS_PWIDTH_32))
+        why = MGA_GPU_CPU_PWIDTH;
+    if (tex && (why < 0)) {
+        const uint32_t texctl = mystique->dwgreg.texctl;
+        const uint32_t mode   = texctl & (TEXCTL_TMODULATE | TEXCTL_STRANS | TEXCTL_ITRANS | TEXCTL_DECALCKEY);
+        const int      fmt    = texctl & TEXCTL_TEXFORMAT_MASK;
+        const uint32_t w_mask = (mystique->dwgreg.texwidth & TEXWIDTH_TWMASK_MASK) >> TEXWIDTH_TWMASK_SHIFT;
+        const uint32_t h_mask = (mystique->dwgreg.texheight & TEXHEIGHT_THMASK_MASK) >> TEXHEIGHT_THMASK_SHIFT;
+        int            pitch  = 1 << (3 + ((texctl & TEXCTL_TPITCH_MASK) >> TEXCTL_TPITCH_SHIFT));
+        uint32_t       last;
+
+        if ((mystique->type >= MGA_G100) && (texctl & TEXCTL_TPITCHLIN)) {
+            pitch = (texctl & TEXCTL_TPITCHEXT_MASK) >> 9;
+            if (pitch == 0)
+                pitch = 2048;
+        }
+        st.tex_pitch = pitch;
+        last         = h_mask * pitch + w_mask; /* the last texel */
+        if (fmt > TEXCTL_TEXFORMAT_TW12)
+            why = MGA_GPU_CPU_TEXFMT;
+        else if ((mode != 0) && (mode != TEXCTL_DECALCKEY) && (mode != (TEXCTL_STRANS | TEXCTL_DECALCKEY))
+                 && (mode != TEXCTL_TMODULATE) && (mode != (TEXCTL_TMODULATE | TEXCTL_STRANS))
+                 && (mode != (TEXCTL_STRANS | TEXCTL_ITRANS | TEXCTL_DECALCKEY)))
+            why = MGA_GPU_CPU_TEXCTL;
+        else if (((20 - (int) (mystique->dwgreg.texwidth & TEXWIDTH_TW_MASK)) < 0)
+                 || ((20 - (int) (mystique->dwgreg.texheight & TEXHEIGHT_TH_MASK)) < 0))
+            why = MGA_GPU_CPU_SHIFT;
+        else if ((mystique->type >= MGA_G100) && (mystique->maccess_running & MACCESS_FOGEN) && (mystique->dwgreg.fogcol > 0xffffff))
+            why = MGA_GPU_CPU_FOGCOL;
+        else {
+            tlo = mystique->dwgreg.texorg & mystique->vram_mask;
+            if (fmt == TEXCTL_TEXFORMAT_TW4)
+                thi = tlo + (last >> 1) + 1;
+            else if (fmt == TEXCTL_TEXFORMAT_TW8)
+                thi = tlo + last + 1;
+            else
+                thi = tlo + last * 2 + 2;
+        }
+    }
+    if (why >= 0) {
+        mga_gpu_cpu(g, why);
+        mga_gpu_sync_all(g);
+        return 0;
+    }
+
+    st.flags = (tex ? MGA_GS_TEX : 0) | ((atype == DWGCTRL_ATYPE_ZI) ? MGA_GS_ZWRITE : 0) | (zwidth ? MGA_GS_ZWIDTH : 0)
+        | ((pw == MACCESS_PWIDTH_32) ? MGA_GS_DEST32 : 0) | ((mystique->type >= MGA_G100) ? MGA_GS_G100 : 0)
+        | ((mystique->maccess_running & MACCESS_FOGEN) ? MGA_GS_FOGEN : 0);
+    st.zmode     = (ctl & DWGCTRL_ZMODE_MASK) >> 8;
+    st.dither    = mystique->dwgreg.dither;
+    st.plnwt     = mystique->dwgreg.plnwt;
+    st.dz_lo     = zwidth ? (uint32_t) mystique->dwgreg.extended_dr[2] : mystique->dwgreg.dr[2];
+    st.dz_hi     = zwidth ? (uint32_t) (mystique->dwgreg.extended_dr[2] >> 32) : 0;
+    st.dr        = mystique->dwgreg.dr[6];
+    st.dg        = mystique->dwgreg.dr[10];
+    st.db        = mystique->dwgreg.dr[14];
+    st.d_s       = mystique->dwgreg.tmr[0];
+    st.d_t       = mystique->dwgreg.tmr[2];
+    st.d_q       = mystique->dwgreg.tmr[4];
+    st.dfog      = mystique->dwgreg.fogxinc;
+    st.dalpha    = mystique->dwgreg.alphaxinc;
+    st.texctl    = mystique->dwgreg.texctl;
+    st.texorg    = mystique->dwgreg.texorg;
+    st.texwidth  = mystique->dwgreg.texwidth;
+    st.texheight = mystique->dwgreg.texheight;
+    st.textrans  = mystique->dwgreg.textrans;
+    st.texfilter = mystique->dwgreg.texfilter;
+    st.ta_key    = mystique->dwgreg.ta_key;
+    st.ta_mask   = mystique->dwgreg.ta_mask;
+    st.alphactrl = mystique->dwgreg.alphactrl;
+    st.fogcol    = mystique->dwgreg.fogcol;
+
+    snap->dwgreg          = mystique->dwgreg;
+    snap->maccess_running = mystique->maccess_running;
+    memcpy(snap->lut, mystique->lut, sizeof(snap->lut));
+
+    if (!mga_gpu_walk(mystique, tex, mystique->gpu_spans, &nsp)) {
+        mga_gpu_cpu(g, MGA_GPU_CPU_BIG);
+    } else if (!nsp || mga_gpu_add(g, &st, (const uint8_t *) mystique->lut, tlo, thi, mystique->gpu_spans, nsp, snap)) {
+        mystique->blitter_complete_refcount++;
+        return 1;
+    }
+    /* the CPU's, from the registers it started with */
+    mystique->dwgreg = snap->dwgreg;
+    mga_gpu_sync_all(g);
+    return 0;
+}
+
+/* Every batch done: before the CPU draws or the display reads */
+static inline void
+mga_gpu_sync(mystique_t *mystique)
+{
+    if (mystique->gpu)
+        mga_gpu_sync_all(mystique->gpu);
+}
+
 static void
 mystique_start_blit(mystique_t *mystique)
 {
@@ -7668,6 +7997,11 @@ mystique_start_blit(mystique_t *mystique)
 
     mystique->dwgreg.dwgctrl_running = mystique->dwgreg.dwgctrl;
     mystique->maccess_running        = mystique->maccess;
+
+    /* Beige: everything but the trapezoids reads or writes VRAM on the CPU */
+    if (mystique->gpu && ((mystique->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK) != DWGCTRL_OPCODE_TRAP)
+        && ((mystique->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK) != DWGCTRL_OPCODE_TEXTURE_TRAP))
+        mga_gpu_sync_all(mystique->gpu);
 
     if (mystique_g200_sysmem_blit(mystique)) {
         mystique->blitter_time += plat_timer_read() - start_time;
@@ -7694,11 +8028,13 @@ mystique_start_blit(mystique_t *mystique)
             break;
 
         case DWGCTRL_OPCODE_TRAP:
-            blit_trap(mystique);
+            if (!mystique->gpu || !mga_gpu_trap(mystique, 0))
+                blit_trap(mystique);
             break;
 
         case DWGCTRL_OPCODE_TEXTURE_TRAP:
-            blit_texture_trap(mystique);
+            if (!mystique->gpu || !mga_gpu_trap(mystique, 1))
+                blit_texture_trap(mystique);
             break;
 
         case DWGCTRL_OPCODE_ILOAD_HIGH:
@@ -9711,6 +10047,21 @@ mystique_init(const device_t *info)
             dither6[c][0][1] = 63;
     }
 
+    /* Beige: the 3D trapezoids on the host GPU (vid_mga_gpu.c), when asked for and Vulkan runs */
+    if ((mystique->type != MGA_2064W) && device_get_config_int("gpu_raster")) {
+        mystique->gpu_snap  = calloc(1, sizeof(mga_gpu_snap_t));
+        mystique->gpu_spans = calloc(MGA_GPU_WALK_MAX, sizeof(mga_gpu_span_t));
+        if (mystique->gpu_snap && mystique->gpu_spans)
+            mystique->gpu = mga_gpu_init(&mystique->svga.vram, (mystique->vram_size << 20) + 4096, mystique->vram_size << 20,
+                                         &mystique->svga, mga_gpu_replay, mystique, sizeof(mga_gpu_snap_t));
+        if (!mystique->gpu) {
+            free(mystique->gpu_snap);
+            free(mystique->gpu_spans);
+            mystique->gpu_snap  = NULL;
+            mystique->gpu_spans = NULL;
+        }
+    }
+
     mystique->wake_fifo_thread    = thread_create_event();
     mystique->fifo_not_full_event = thread_create_event();
     mystique->thread_run          = 1;
@@ -9749,6 +10100,13 @@ mystique_close(void *priv)
     thread_destroy_event(mystique->wake_fifo_thread);
     thread_destroy_event(mystique->fifo_not_full_event);
     thread_close_mutex(mystique->dma.lock);
+
+    if (mystique->gpu) { /* Beige: before svga_close, which frees VRAM (the lane may have moved it) */
+        mga_gpu_close(mystique->gpu);
+        mystique->gpu = NULL;
+    }
+    free(mystique->gpu_snap);
+    free(mystique->gpu_spans);
 
     svga_close(&mystique->svga);
 
@@ -9841,6 +10199,40 @@ static const device_config_t mystique_config[] = {
   // clang-format on
 };
 
+/* Beige: the Mystique's, with its 3D on the host GPU (the Millennium has no 3D) */
+static const device_config_t mystique_3d_config[] = {
+  // clang-format off
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 8,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "2 MB", .value = 2 },
+            { .description = "4 MB", .value = 4 },
+            { .description = "8 MB", .value = 8 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+  // clang-format on
+};
+
 static const device_config_t millennium_ii_config[] = {
   // clang-format off
     {
@@ -9857,6 +10249,17 @@ static const device_config_t millennium_ii_config[] = {
             { .description = "16 MB", .value = 16 },
             { .description = ""                   }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }
@@ -9883,6 +10286,17 @@ static const device_config_t g100_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
   // clang-format on
 };
@@ -9904,6 +10318,17 @@ static const device_config_t g200_config[] = {
             { .description = "16 MB", .value = 16 },
             { .description = ""                   }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }
@@ -10062,7 +10487,7 @@ const device_t mystique_device = {
     .available     = mystique_available,
     .speed_changed = mystique_speed_changed,
     .force_redraw  = mystique_force_redraw,
-    .config        = mystique_config
+    .config        = mystique_3d_config
 };
 
 const device_t mystique_220_device = {
@@ -10076,7 +10501,7 @@ const device_t mystique_220_device = {
     .available     = mystique_220_available,
     .speed_changed = mystique_speed_changed,
     .force_redraw  = mystique_force_redraw,
-    .config        = mystique_config
+    .config        = mystique_3d_config
 };
 
 const device_t millennium_ii_device = {

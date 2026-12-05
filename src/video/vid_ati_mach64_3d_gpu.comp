@@ -1,0 +1,1360 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          ATI 3D Rage Pro -- GPU lane span shader.
+ *
+ *          The kernel side of the GPU lane in vid_ati_mach64_3d.c: the
+ *          setup engine's pixel pipeline there (mach64_rp_pixel, the
+ *          opaque span loop of mach64_rp_draw_spans_k and the texture
+ *          samplers) ported operation for operation, so the bytes it
+ *          writes are the CPU's. The CPU works in doubles, and so does
+ *          this: every double is `precise` (no contraction; the CPU file
+ *          is built with -ffp-contract=off), the one divide is the
+ *          correctly rounded ddiv_cr, and double to integer conversions
+ *          happen only where the CPU's are defined, or are spelt out
+ *          where they are not (a NaN coordinate).
+ *
+ *          The opaque span loop draws groups of four pixels with SSE2 and
+ *          the rest one at a time, and the two round a few things
+ *          differently (the modulate, a 1555 alpha bit), so a pixel here
+ *          takes the group path exactly when the CPU's would: when it is
+ *          among the first (length & ~3) pixels of its span.
+ *
+ *          A workgroup covers 64 pixels of one row; each invocation owns
+ *          one pixel and walks the row's spans in submission order,
+ *          shading the ones that cover it, so overlapping triangles land
+ *          in draw order with no barriers. Bytes are written with atomics:
+ *          neighbouring 16-bit pixels share a word.
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-mach64-gpu-spv.sh
+ *          after changing this file.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#version 450
+
+layout(local_size_x = 64) in;
+
+/* Records: mach64_gpu_map_t, mach64_gpu_tex_t and mach64_gpu_tri_t in
+   vid_ati_mach64_3d.c, same order. */
+struct map_t {
+    int  base, w, h, clamp_s, clamp_t, format, dynrange, bpp, key_fcn;
+    uint key, key_mask;
+    int  tile; /* the tile tables' u half, in words, or -1: linear */
+};
+
+struct tex_t {
+    int   levels, bilinear_mag, blend_fcn, lod_used, act_level, act_bilinear, pad0, pad1;
+    map_t maps[11];
+};
+
+struct tri_t {
+    double pl[45]; /* RPP_*: c, dx, dy */
+    double w_rcp;
+    uint   dst_base;
+    int    dst_pitch, dst_format, dst_bpp;
+    uint   cntl, tex_cntl, alpha_tst, z_base;
+    int    z_pitch, z_on, z_test, z_write;
+    int    textured, composite, secondary_stw, texture_light;
+    int    alpha_fog, dst_compare;
+    uint   dst_compare_mask;
+    int    dp_constant;
+    uint   fog, flat_shade;
+    int    shade_flat, shade_rgb;
+    int    texture_lmi, w_const, w_term, pack_mode;
+    int    full_write_mask, opaque_fast, simd_ok, pal;
+    uint   write_mask, clr_cmp_cntl, clr_cmp_clr, clr_cmp_mask;
+    uint   dp_src, dp_bkgd_clr, dp_frgd_clr, dp_pix_width;
+    tex_t  tex[2];
+};
+
+layout(std430, binding = 0) buffer Mem { uint mem[]; };
+layout(std430, binding = 1) readonly buffer Tiles { uint tilet[]; }; /* the tiled textures' tables */
+layout(std430, binding = 2) readonly buffer Tris { tri_t tris[]; };
+layout(std430, binding = 3) readonly buffer Pals { uint pals[]; };   /* 256 0x00RRGGBB a palette */
+layout(std430, binding = 4) readonly buffer Spans { ivec4 spans[]; }; /* y, first, last, tri */
+layout(std430, binding = 5) readonly buffer Rows { uvec2 rows[]; };   /* first span, count */
+
+layout(push_constant) uniform PC {
+    uint nrows; /* rows of this dispatch */
+    uint mask;  /* the mirror's byte mask (vram_mask) */
+} pc;
+
+uint g_ti; /* the triangle being shaded */
+#define T tris[g_ti]
+
+/* RPP_* */
+#define RPP_R   0
+#define RPP_G   1
+#define RPP_B   2
+#define RPP_A   3
+#define RPP_SR  4
+#define RPP_SG  5
+#define RPP_SB  6
+#define RPP_FOG 7
+#define RPP_Z   8
+#define RPP_W   9
+#define RPP_S   10
+#define RPP_T   11
+#define RPP_W2  12
+#define RPP_S2  13
+#define RPP_T2  14
+
+/* SCALE_3D_CNTL */
+#define DITHER_EN       (1u << 2)
+#define ROUND_EN        (1u << 4)
+#define TEX_AMASK_AEN   (1u << 28)
+#define TEX_AMASK_MODE  (1u << 29)
+#define TEX_MAP_AEN     (1u << 30)
+#define SCALE_DITHER    (1u << 1)
+#define ALPHA_BLEND_SRC 16
+#define ALPHA_BLEND_DST 19
+/* TEX_CNTL */
+#define RP_COMP_FACTOR_SHIFT  4
+#define RP_COMP_COMBINE_SHIFT 9
+#define RP_COMP_ALPHA         (1u << 13)
+/* ALPHA_TST_CNTL */
+#define RP_ALPHA_TEST_EN       (1u << 0)
+#define RP_ALPHA_TEST_SHIFT    4
+#define RP_ALPHA_DST_SHIFT     8
+#define RP_ALPHA_TST_SRC_ALPHA (1u << 12)
+#define RP_REF_ALPHA_SHIFT     16
+#define RP_SPECULAR_LIGHT_EN   (1u << 31)
+#define RP_ALPHA_BLEND_SAT     (1u << 13)
+
+#define ALPHA_FOG_BLEND 1
+#define ALPHA_FOG_FOG   2
+
+/* ---- memory: byte addresses, wrapping at the end of VRAM as the CPU's
+   mach64_3d_vram_read* and _write do ---- */
+uint
+rd8(uint a)
+{
+    a &= pc.mask;
+    return (mem[a >> 2] >> ((a & 3u) * 8u)) & 0xffu;
+}
+
+uint
+rd16(uint a)
+{
+    a &= pc.mask;
+    if ((a & 1u) == 0u)
+        return (mem[a >> 2] >> ((a & 2u) * 8u)) & 0xffffu;
+    return rd8(a) | (rd8(a + 1u) << 8);
+}
+
+uint
+rd32(uint a)
+{
+    a &= pc.mask;
+    if ((a & 3u) == 0u)
+        return mem[a >> 2];
+    return rd8(a) | (rd8(a + 1u) << 8) | (rd8(a + 2u) << 16) | (rd8(a + 3u) << 24);
+}
+
+uint
+rdn(uint a, int bpp)
+{
+    if (bpp == 1)
+        return rd8(a);
+    if (bpp == 2)
+        return rd16(a);
+    if (bpp == 4)
+        return rd32(a);
+    return 0u;
+}
+
+void
+wr8(uint a, uint v)
+{
+    uint sh;
+
+    a &= pc.mask;
+    sh = (a & 3u) * 8u;
+    atomicAnd(mem[a >> 2], ~(0xffu << sh));
+    atomicOr(mem[a >> 2], (v & 0xffu) << sh);
+}
+
+void
+wr16(uint a, uint v)
+{
+    uint sh;
+
+    a &= pc.mask;
+    if ((a & 1u) != 0u) {
+        wr8(a, v);
+        wr8(a + 1u, v >> 8);
+        return;
+    }
+    sh = (a & 2u) * 8u;
+    atomicAnd(mem[a >> 2], ~(0xffffu << sh));
+    atomicOr(mem[a >> 2], (v & 0xffffu) << sh);
+}
+
+void
+wr32(uint a, uint v)
+{
+    a &= pc.mask;
+    if ((a & 3u) == 0u) {
+        atomicExchange(mem[a >> 2], v);
+        return;
+    }
+    wr8(a, v);
+    wr8(a + 1u, v >> 8);
+    wr8(a + 2u, v >> 16);
+    wr8(a + 3u, v >> 24);
+}
+
+void
+wrn(uint a, uint v, int bpp)
+{
+    if (bpp == 1)
+        wr8(a, v);
+    else if (bpp == 2)
+        wr16(a, v);
+    else if (bpp == 4)
+        wr32(a, v);
+}
+
+/* ---- doubles ---- */
+
+/* a / b correctly rounded, as the CPU's divide: a reciprocal refined by
+   Newton's method, the quotient corrected once from its exact remainder. */
+double
+ddiv_cr(double a, double b)
+{
+    precise double r = 1.0LF / b;
+    precise double e;
+    precise double q;
+    precise double rem;
+
+    if ((b == 0.0LF) || isinf(b) || isnan(b) || isinf(a) || isnan(a) || (a == 0.0LF))
+        return a / b;
+    e   = fma(-b, r, 1.0LF);
+    r   = fma(r, e, r);
+    e   = fma(-b, r, 1.0LF);
+    r   = fma(r, e, r);
+    q   = a * r;
+    rem = fma(-q, b, a);
+    q   = fma(rem, r, q);
+    return q;
+}
+
+double
+at(int p, double x, double y)
+{
+    precise double v = T.pl[p * 3] + T.pl[p * 3 + 1] * x;
+
+    v = v + T.pl[p * 3 + 2] * y;
+    return v;
+}
+
+/* mach64_rp_at8: rounded and clamped; NaN is 0 */
+int
+at8(int p, double x, double y)
+{
+    precise double v = at(p, x, y) + 0.5LF;
+
+    if (!(v >= 0.0LF))
+        return 0;
+    return (v >= 255.0LF) ? 255 : int(v);
+}
+
+/* mach64_rp_at8_floor */
+int
+at8_floor(int p, double x, double y)
+{
+    double v = at(p, x, y);
+
+    if (!(v >= 0.0LF))
+        return 0;
+    return (v >= 255.0LF) ? 255 : int(v);
+}
+
+/* the span loop's clamp: max_pd, min_pd and a truncating convert */
+int
+clamp_u8_d(double v)
+{
+    double m = (v > 0.0LF) ? v : 0.0LF;
+
+    m = (m < 255.0LF) ? m : 255.0LF;
+    return int(m);
+}
+
+/* a depth from Z: 0 below 0 (and NaN), 65535 above */
+uint
+depth16(double z)
+{
+    if (!(z > 0.0LF))
+        return 0u;
+    return (z >= 65535.0LF) ? 65535u : uint(z);
+}
+
+/* ---- colours ---- */
+int
+clamp8(int v)
+{
+    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+}
+
+int
+div255(int x)
+{
+    return (x + 1 + (x >> 8)) >> 8;
+}
+
+ivec4
+argb_rgba(uint c)
+{
+    return ivec4(int((c >> 16) & 0xffu), int((c >> 8) & 0xffu), int(c & 0xffu), int(c >> 24));
+}
+
+uint
+rgba_argb(ivec4 c)
+{
+    return (uint(c.a) << 24) | (uint(c.r) << 16) | (uint(c.g) << 8) | uint(c.b);
+}
+
+ivec4
+lerp4(ivec4 a, ivec4 b, int t)
+{
+    int it;
+
+    t  = clamp8(t);
+    it = 255 - t;
+    return ivec4(div255(a.r * it + b.r * t + 127), div255(a.g * it + b.g * t + 127), div255(a.b * it + b.b * t + 127),
+                 div255(a.a * it + b.a * t + 127));
+}
+
+uint
+lerp_texel(uint a, uint b, uint f)
+{
+    uint r = 0u;
+
+    for (uint sh = 0u; sh < 32u; sh += 8u)
+        r |= (((((a >> sh) & 0xffu) * (256u - f) + ((b >> sh) & 0xffu) * f + 128u) >> 8) & 0xffu) << sh;
+    return r;
+}
+
+bool
+z_test(uint src, uint dst, int test)
+{
+    switch (test & 7) {
+        case 0:
+            return false;
+        case 1:
+            return src < dst;
+        case 2:
+            return src <= dst;
+        case 3:
+            return src == dst;
+        case 4:
+            return src >= dst;
+        case 5:
+            return src > dst;
+        case 6:
+            return src != dst;
+        default:
+            return true;
+    }
+}
+
+uint
+expand(uint value, uint bits, int dr)
+{
+    uint result;
+    uint remaining;
+
+    if ((bits == 0u) || (bits >= 8u))
+        return value;
+    value &= (1u << bits) - 1u;
+    result = value << (8u - bits);
+    if (dr == 0)
+        return result;
+    remaining = 8u - bits;
+    while (remaining > 0u) {
+        uint copy = (bits < remaining) ? bits : remaining;
+
+        result |= (value >> (bits - copy)) << (remaining - copy);
+        remaining -= copy;
+    }
+    return result;
+}
+
+uint
+argb1555(uint raw, int dr)
+{
+    return (((raw & 0x8000u) != 0u) ? 0xff000000u : 0u) | (expand(raw >> 10, 5u, dr) << 16) | (expand(raw >> 5, 5u, dr) << 8) |
+           expand(raw, 5u, dr);
+}
+
+uint
+argb565(uint raw, int dr)
+{
+    return 0xff000000u | (expand(raw >> 11, 5u, dr) << 16) | (expand(raw >> 5, 6u, dr) << 8) | expand(raw, 5u, dr);
+}
+
+uint
+argb4444(uint raw, int dr)
+{
+    return ((((raw >> 12) & 15u) * 17u) << 24) | (expand(raw >> 8, 4u, dr) << 16) | (expand(raw >> 4, 4u, dr) << 8) |
+           expand(raw, 4u, dr);
+}
+
+/* ---- textures ---- */
+uint
+palette_index(uint dpw, uint texel)
+{
+    uint ci4  = dpw & ((1u << 26) | (1u << 27));
+    uint bank = (dpw >> 20) & 0x0fu;
+
+    texel &= 0xffu;
+    if ((ci4 != (1u << 26)) && (ci4 != (1u << 27)))
+        return texel;
+    return (bank << 4) | ((ci4 == (1u << 27)) ? (texel >> 4) : (texel & 0x0fu));
+}
+
+bool
+key_inhibits(int fcn, uint key, uint key_mask, uint selected)
+{
+    switch (fcn) {
+        case 1:
+            return true;
+        case 4:
+            return (selected & key_mask) != key;
+        case 5:
+            return (selected & key_mask) == key;
+        default:
+            return false;
+    }
+}
+
+int
+wrapi(int i, int size, int clampit)
+{
+    if (clampit != 0)
+        return (i < 0) ? 0 : ((i >= size) ? (size - 1) : i);
+    return i & (size - 1);
+}
+
+/* mach64_rp_texel (no VQ, no AGP, no YUV: those batches stay on the CPU) */
+uint
+texel(int ti, int lv, int u, int v, out bool inh)
+{
+    map_t m = T.tex[ti].maps[lv];
+    uint  idx;
+    uint  raw;
+    uint  argb;
+    uint  sel;
+
+    u = wrapi(u, m.w, m.clamp_s);
+    v = wrapi(v, m.h, m.clamp_t);
+    if (m.tile >= 0)
+        idx = tilet[m.tile + u] ^ tilet[m.tile + 1024 + v];
+    else
+        idx = uint(v * m.w + u);
+    raw = rdn(uint(m.base) + idx * uint(m.bpp), m.bpp);
+    switch (m.format) {
+        case 2:
+            raw  = palette_index(T.dp_pix_width, raw);
+            argb = 0xff000000u | (pals[T.pal * 256 + int(raw)] & 0x00ffffffu);
+            inh  = key_inhibits(m.key_fcn, m.key, m.key_mask, raw);
+            return argb;
+        case 3:
+            argb = argb1555(raw, m.dynrange);
+            sel  = raw & 0xffffu;
+            break;
+        case 4:
+            argb = argb565(raw, m.dynrange);
+            sel  = raw & 0xffffu;
+            break;
+        case 6:
+            argb = raw;
+            sel  = argb & 0x00ffffffu;
+            break;
+        case 7:
+            {
+                int dr = (m.dynrange != 0) ? 1 : 0;
+
+                argb = 0xff000000u | (expand((raw >> 5) & 7u, 3u, dr) << 16) | (expand((raw >> 2) & 7u, 3u, dr) << 8) |
+                       expand(raw & 3u, 2u, dr);
+                sel  = raw & 0xffu;
+                break;
+            }
+        case 8:
+            argb = 0xff000000u | ((raw & 0xffu) * 0x010101u);
+            sel  = argb & 0x00ffffffu;
+            break;
+        case 15:
+            argb = argb4444(raw, m.dynrange);
+            sel  = raw & 0xffffu;
+            break;
+        default:
+            argb = 0xff000000u;
+            sel  = 0x000000u;
+            break;
+    }
+    inh = key_inhibits(m.key_fcn, m.key, m.key_mask, sel);
+    return argb;
+}
+
+int
+filter_bits(int ti, int lv)
+{
+    switch (T.tex[ti].maps[lv].format) {
+        case 2:
+        case 3:
+        case 4:
+        case 6:
+        case 7:
+        case 15:
+            return 4;
+        default:
+            return 8;
+    }
+}
+
+/* mach64_rp_filter_cell, in doubles (every step below is exact). A NaN
+   coordinate goes as the CPU's int64 conversion takes it. */
+void
+filter_cell(double a, int bits, out int t, out uint weight)
+{
+    if (isnan(a)) {
+        if (bits >= 8) {
+            t      = int(0x80000000u);
+            weight = 0u;
+        } else {
+            t      = -1;
+            weight = ((1u << bits) - 1u) << (8 - bits);
+        }
+        return;
+    }
+    if (bits >= 8) {
+        precise double f = floor(a);
+        precise double w = (a - f) * 256.0LF;
+
+        t      = int(f);
+        weight = uint(w);
+        if (weight > 255u)
+            weight = 255u;
+    } else {
+        precise double v = a * double(4096 << bits) + 0.5LF;
+        precise double k = floor(v);
+        precise double m = floor((k + 4095.0LF) / 4096.0LF) - 1.0LF;
+        precise double q = floor(m / double(1 << bits));
+
+        t      = int(q);
+        weight = uint(m - q * double(1 << bits)) << (8 - bits);
+    }
+}
+
+/* mach64_rp_point_coord */
+int
+point_coord(double c)
+{
+    if ((c >= -131072.0LF) && (c <= 131072.0LF)) {
+        precise double scaled = c * 65536.0LF + 0.5LF;
+        precise double fixd   = floor(scaled);
+        precise double up     = floor((fixd + 1048575.0LF) / 1048576.0LF);
+
+        return int(floor((fixd - up) / 65536.0LF));
+    }
+    if (!((c >= -1.0e9LF) && (c <= 1.0e9LF)))
+        return 0;
+    {
+        precise double cc = floor(c * 65536.0LF + 0.5LF) / 65536.0LF;
+        precise double p  = cc * (1.0LF - 1.0LF / 1048576.0LF);
+
+        return int(floor(p));
+    }
+}
+
+uint
+sample_map_scaled(int ti, int lv, bool bilinear, double fs, double ft, out bool inh)
+{
+    map_t m = T.tex[ti].maps[lv];
+    int   u, v, bits;
+    uint  fu, fv;
+    uint  c0, c1, c2, c3;
+    bool  i0, i1, i2, i3;
+
+    if (m.clamp_s != 0)
+        fs = (fs < 0.0LF) ? 0.0LF : ((fs > double(m.w)) ? double(m.w) : fs);
+    if (m.clamp_t != 0)
+        ft = (ft < 0.0LF) ? 0.0LF : ((ft > double(m.h)) ? double(m.h) : ft);
+    if (!bilinear)
+        return texel(ti, lv, point_coord(fs), point_coord(ft), inh);
+    {
+        precise double s2 = fs - 0.5LF;
+        precise double t2 = ft - 0.5LF;
+
+        fs = s2;
+        ft = t2;
+    }
+    if ((fs > 1.0e9LF) || (fs < -1.0e9LF))
+        fs = 0.0LF;
+    if ((ft > 1.0e9LF) || (ft < -1.0e9LF))
+        ft = 0.0LF;
+    bits = filter_bits(ti, lv);
+    filter_cell(fs, bits, u, fu);
+    filter_cell(ft, bits, v, fv);
+    c0 = texel(ti, lv, u, v, i0);
+    c1 = texel(ti, lv, u + 1, v, i1);
+    c2 = texel(ti, lv, u, v + 1, i2);
+    c3 = texel(ti, lv, u + 1, v + 1, i3);
+    if (fv >= 128u)
+        inh = (fu >= 128u) ? i3 : i2;
+    else
+        inh = (fu >= 128u) ? i1 : i0;
+    return lerp_texel(lerp_texel(c0, c1, fu), lerp_texel(c2, c3, fu), fv);
+}
+
+uint
+sample_map(int ti, int lv, bool bilinear, double s, double t, out bool inh)
+{
+    precise double fs = s * double(T.tex[ti].maps[lv].w);
+    precise double ft = t * double(T.tex[ti].maps[lv].h);
+
+    return sample_map_scaled(ti, lv, bilinear, fs, ft, inh);
+}
+
+/* mach64_rp_sample_lmi */
+uint
+sample_lmi(double s, double t, int lmi, out bool inh)
+{
+    int  top = T.tex[0].levels - 1;
+    int  last, level;
+    uint nibble, frac;
+    bool ia, ib;
+    uint a, b;
+    int  bf = T.tex[0].blend_fcn;
+
+    if ((lmi <= 0) || (top == 0))
+        return sample_map(0, 0, (lmi <= 0) ? (T.tex[0].bilinear_mag != 0) : (bf >= 2), s, t, inh);
+    last   = ((bf >= 2) && (top >= 2)) ? (top - 2) : top;
+    level  = lmi >> 16;
+    nibble = uint(lmi >> 12) & 15u;
+    if ((bf == 1) || (bf == 3)) {
+        if (level >= last)
+            return sample_map(0, last, bf == 3, s, t, inh);
+        frac = nibble * 16u;
+        a    = sample_map(0, level, bf == 3, s, t, ia);
+        b    = sample_map(0, level + 1, bf == 3, s, t, ib);
+        inh  = (frac >= 128u) ? ib : ia;
+        return lerp_texel(a, b, frac);
+    }
+    if ((lmi & 0xffff) != 0)
+        level++;
+    if (level > last)
+        level = last;
+    return sample_map(0, level, bf == 2, s, t, inh);
+}
+
+/* mach64_rp_w_term */
+const int nib8[8] = int[8](0, 2, 5, 7, 9, 11, 13, 14);
+
+int
+w_term(double w)
+{
+    precise double scaled = w * packDouble2x32(uvec2(0x0044b830u, 0x3ff00000u)); /* 1.0 + 1e-9 */
+    uvec2          bits   = unpackDouble2x32(scaled);
+    int            e      = int((bits.y >> 20) & 0x7ffu);
+    int            j;
+
+    if ((e != 0) && (e != 0x7ff)) {
+        j = int((bits.y >> 17) & 7u);
+        return -((e - 1023) * 65536 + nib8[j] * 4096);
+    }
+    {
+        int            ex;
+        precise double m = frexp(scaled, ex);
+        precise double jj = floor(8.0LF * (2.0LF * m - 1.0LF));
+
+        j = int(jj);
+        if (j > 7)
+            j = 7;
+        return -((ex - 1) * 65536 + nib8[j] * 4096);
+    }
+}
+
+/* mach64_rp_rho2 */
+double
+rho2(int ps, int pt, int pw, double s, double t, double rw)
+{
+    precise double dsdx = (T.pl[ps * 3 + 1] - s * T.pl[pw * 3 + 1]) * rw * double(T.tex[1].maps[0].w);
+    precise double dtdx = (T.pl[pt * 3 + 1] - t * T.pl[pw * 3 + 1]) * rw * double(T.tex[1].maps[0].h);
+    precise double dsdy = (T.pl[ps * 3 + 2] - s * T.pl[pw * 3 + 2]) * rw * double(T.tex[1].maps[0].w);
+    precise double dtdy = (T.pl[pt * 3 + 2] - t * T.pl[pw * 3 + 2]) * rw * double(T.tex[1].maps[0].h);
+    precise double rx   = dsdx * dsdx + dtdx * dtdx;
+    precise double ry   = dsdy * dsdy + dtdy * dtdy;
+
+    return (rx > ry) ? rx : ry;
+}
+
+/* mach64_rp_sample_composite (its blend_fcn is 0 or 2) */
+uint
+sample_composite(double s, double t, double r2, out bool inh)
+{
+    int top = T.tex[1].levels - 1;
+    int level;
+
+    if (!(r2 > 1.0LF) || (top == 0))
+        return sample_map(1, 0, !(r2 > 1.0LF) ? (T.tex[1].bilinear_mag != 0) : (T.tex[1].blend_fcn >= 2), s, t, inh);
+    {
+        uvec2 bits = unpackDouble2x32(r2);
+        int   e    = int((bits.y >> 20) & 0x7ffu);
+
+        if ((e != 0) && (e != 0x7ff))
+            level = (e - 1023) >> 1;
+        else
+            level = top; /* infinity */
+    }
+    if (level > top)
+        level = top;
+    return sample_map(1, level, T.tex[1].blend_fcn == 2, s, t, inh);
+}
+
+/* ---- the frame buffer ---- */
+
+/* The Rage Pro's 16 bpp dither: rank 0-15 of the pixel. */
+const int rank8x4[32] = int[32](15, 7, 13, 5, 3, 11, 1, 9, 12, 4, 14, 6, 0, 8, 2, 10, 13, 5, 15, 7, 1, 9, 3, 11, 14, 6, 12, 4, 2,
+                                10, 0, 8);
+/* mach64_3d_bayer4 and mach64_3d_dither_add */
+const int bayer4[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+
+int
+dither_rank(int x, int y)
+{
+    return rank8x4[((y & 7) << 2) | (x & 3)];
+}
+
+int
+q_rp555(int v, int channel, int x, int y)
+{
+    int m, q;
+
+    v = clamp8(v);
+    m = 2 * v - (v >> 4) + (v >> 7);
+    if (channel == 1)
+        m -= (v >> 3) & ~(v >> 6) & 1;
+    q = (m + dither_rank(x, y)) >> 4;
+    return (q > 31) ? 31 : q;
+}
+
+int
+q_rp565g(int v, int x, int y)
+{
+    int m, q;
+
+    v = clamp8(v);
+    m = 4 * v - (v >> 4) + (v >> 6);
+    q = (m + dither_rank(x, y)) >> 4;
+    return (q > 63) ? 63 : q;
+}
+
+int
+q_bayer(int v, int bits, int x, int y)
+{
+    int drop = 8 - bits;
+    int max  = (1 << bits) - 1;
+    int add  = (bayer4[((y & 3) << 2) | (x & 3)] * ((1 << drop) - 1) + 7) / 15;
+    int q    = (clamp8(v) + add) >> drop;
+
+    return (q > max) ? max : q;
+}
+
+int
+q_round(int v, int bits)
+{
+    int drop = 8 - bits;
+    int max  = (1 << bits) - 1;
+    int q    = (clamp8(v) + (1 << (drop - 1))) >> drop;
+
+    return (q > max) ? max : q;
+}
+
+int
+quantize(uint cntl, bool measured, int v, int bits, int channel, int x, int y)
+{
+    if ((cntl & DITHER_EN) != 0u) {
+        /* the Rage Pro: only the table dithers (mach64_3d_pack) */
+        if (!measured)
+            return q_bayer(v, bits, x, y);
+        return (bits == 6) ? q_rp565g(v, x, y) : q_rp555(v, channel, x, y);
+    }
+    if ((cntl & ROUND_EN) != 0u)
+        return q_round(v, bits);
+    return v >> (8 - bits);
+}
+
+/* mach64_3d_pack on a Rage Pro, for the destinations the lane takes */
+uint
+pack(int format, ivec4 c, int x, int y)
+{
+    uint cntl     = T.cntl;
+    bool measured = (format == 3) || (format == 4);
+    int  r, g, b;
+
+    c = ivec4(clamp8(c.r), clamp8(c.g), clamp8(c.b), clamp8(c.a));
+    if ((cntl & SCALE_DITHER) == 0u)
+        cntl &= ~DITHER_EN;
+    switch (format) {
+        case 3:
+            r = quantize(cntl, measured, c.r, 5, 0, x, y);
+            g = quantize(cntl, measured, c.g, 5, 1, x, y);
+            b = quantize(cntl, measured, c.b, 5, 2, x, y);
+            return ((c.a >= 128) ? 0x8000u : 0u) | uint(r << 10) | uint(g << 5) | uint(b);
+        case 4:
+            r = quantize(cntl, measured, c.r, 5, 0, x, y);
+            g = quantize(cntl, measured, c.g, 6, 1, x, y);
+            b = quantize(cntl, measured, c.b, 5, 2, x, y);
+            return uint(r << 11) | uint(g << 5) | uint(b);
+        case 6:
+            return (uint(c.a) << 24) | (uint(c.r) << 16) | (uint(c.g) << 8) | uint(c.b);
+        default:
+            return 0u;
+    }
+}
+
+/* mach64_3d_write_dst_raw: WRITE_MASK picks the bits written */
+void
+write_dst_raw(uint addr, int format, uint raw)
+{
+    int  bpp        = T.dst_bpp;
+    uint pixel_mask = (bpp == 4) ? 0xffffffffu : ((1u << (bpp * 8)) - 1u);
+    uint wm         = T.write_mask & pixel_mask;
+
+    if (wm != pixel_mask)
+        raw = (rdn(addr, bpp) & ~wm) | (raw & wm);
+    wrn(addr, raw, bpp);
+}
+
+/* the destination pixel, range corrected (mach64_3d_read_dst) */
+ivec4
+read_dst(uint addr, int format)
+{
+    uint raw = rdn(addr, T.dst_bpp);
+
+    switch (format) {
+        case 3:
+            return argb_rgba(argb1555(raw, 1));
+        case 4:
+            return argb_rgba(argb565(raw, 1));
+        default:
+            return argb_rgba(raw);
+    }
+}
+
+int
+blend_factor(int code, ivec4 src, ivec4 dst, int channel, bool is_source, bool saturate)
+{
+    int other = is_source ? dst[channel] : src[channel];
+
+    switch (code) {
+        case 0:
+            return 0;
+        case 1:
+            return 255;
+        case 2:
+            return other;
+        case 3:
+            return 255 - other;
+        case 4:
+            if (saturate && is_source && (channel < 3))
+                return (src.a < (255 - dst.a)) ? src.a : (255 - dst.a);
+            return src.a;
+        case 5:
+            return 255 - src.a;
+        case 6:
+            return dst.a;
+        default:
+            return 255 - dst.a;
+    }
+}
+
+/* mach64_rp_blend */
+ivec4
+blend(uint cntl, ivec4 src, ivec4 dst)
+{
+    int   sc  = int((cntl >> ALPHA_BLEND_SRC) & 7u);
+    int   dc  = int((cntl >> ALPHA_BLEND_DST) & 7u);
+    bool  sat = (cntl & RP_ALPHA_BLEND_SAT) != 0u;
+    ivec4 o;
+
+    if (!sat) {
+        if ((sc == 4) && (dc == 5)) {
+            int sa = src.a + 1;
+            int ia = 256 - src.a;
+
+            o.r = ((src.r * sa) >> 8) + ((dst.r * ia) >> 8);
+            o.g = ((src.g * sa) >> 8) + ((dst.g * ia) >> 8);
+            o.b = ((src.b * sa) >> 8) + ((dst.b * ia) >> 8);
+            o.a = clamp8(div255(src.a * src.a + dst.a * (255 - src.a) + 127));
+            return o;
+        }
+        if ((sc == 4) && (dc == 1)) {
+            int sa = src.a + 1;
+
+            o.r = clamp8(((src.r * sa) >> 8) + dst.r);
+            o.g = clamp8(((src.g * sa) >> 8) + dst.g);
+            o.b = clamp8(((src.b * sa) >> 8) + dst.b);
+            o.a = clamp8(div255(src.a * src.a + dst.a * 255 + 127));
+            return o;
+        }
+        if ((sc == 1) && (dc == 1)) {
+            return ivec4(clamp8(src.r + dst.r), clamp8(src.g + dst.g), clamp8(src.b + dst.b), clamp8(src.a + dst.a));
+        }
+        if (((sc == 2) && (dc == 0)) || ((sc == 0) && (dc == 2))) {
+            return ivec4(div255(src.r * dst.r + 127), div255(src.g * dst.g + 127), div255(src.b * dst.b + 127),
+                         div255(src.a * dst.a + 127));
+        }
+        if ((sc == 1) && (dc == 5)) {
+            int ia = 255 - src.a;
+
+            return ivec4(clamp8(src.r + div255(dst.r * ia + 127)), clamp8(src.g + div255(dst.g * ia + 127)),
+                         clamp8(src.b + div255(dst.b * ia + 127)), clamp8(src.a + div255(dst.a * ia + 127)));
+        }
+    }
+    for (int ch = 0; ch < 4; ch++)
+        o[ch] = clamp8(div255(src[ch] * blend_factor(sc, src, dst, ch, true, sat) + dst[ch] * blend_factor(dc, src, dst, ch, false, sat) +
+                              127));
+    return o;
+}
+
+int
+dst_alpha_sel(uint alpha_tst, int src_a, int dst_a)
+{
+    switch ((alpha_tst >> RP_ALPHA_DST_SHIFT) & 7u) {
+        case 0u:
+            return 0;
+        case 1u:
+            return 255;
+        case 4u:
+            return src_a;
+        case 5u:
+            return 255 - src_a;
+        case 6u:
+            return dst_a;
+        case 7u:
+            return 255 - dst_a;
+        default:
+            return src_a;
+    }
+}
+
+/* mach64_rp_modulate */
+int
+modulate(int p, int s)
+{
+    int n = s >> 4;
+
+    return (n != 0) ? ((16 * (n + 1) * p) >> 8) : 0;
+}
+
+/* ---- a pixel through the whole pipeline: mach64_rp_pixel ---- */
+void
+pixel_general(int x, int y, uint addr, uint z_addr)
+{
+    int            format = T.dst_format;
+    precise double fx     = double(x) + 0.5LF;
+    precise double fy     = double(y) + 0.5LF;
+    ivec4          shade;
+    ivec4          src;
+    ivec4          dst;
+    int            tex_a = 255;
+    bool           inhibit;
+    uint           depth = 0u;
+    uint           cntl  = T.cntl;
+    uint           atst  = T.alpha_tst;
+
+    if ((T.z_on != 0) && ((T.z_test != 7) || (T.z_write != 0))) {
+        depth = depth16(at(RPP_Z, fx, fy));
+        if (T.z_test != 7) {
+            if (!z_test(depth, rd16(z_addr), T.z_test))
+                return;
+        }
+    }
+
+    if (T.textured != 0) {
+        precise double w;
+        precise double rw;
+        precise double s;
+        precise double t;
+        uint           argb;
+        ivec4          tx;
+        bool           comp_mod = false;
+
+        if (T.w_const != 0) {
+            w  = T.pl[RPP_W * 3];
+            rw = T.w_rcp;
+        } else {
+            w  = at(RPP_W, fx, fy);
+            rw = (w != 0.0LF) ? ddiv_cr(1.0LF, w) : 1.0LF;
+        }
+        s = at(RPP_S, fx, fy) * rw;
+        t = at(RPP_T, fx, fy) * rw;
+
+        if (T.tex[0].lod_used != 0) {
+            int wt = (T.w_const != 0) ? T.w_term : ((w > 0.0LF) ? w_term(w) : 0);
+
+            argb = sample_lmi(s, t, T.texture_lmi + wt, inhibit);
+        } else
+            argb = sample_map(0, T.tex[0].act_level, T.tex[0].act_bilinear != 0, s, t, inhibit);
+        if (inhibit)
+            return;
+        tx = argb_rgba(argb);
+
+        if (T.composite != 0) {
+            int            ps  = (T.secondary_stw != 0) ? RPP_S2 : RPP_S;
+            int            pt  = (T.secondary_stw != 0) ? RPP_T2 : RPP_T;
+            int            pw  = (T.secondary_stw != 0) ? RPP_W2 : RPP_W;
+            precise double rw2 = rw;
+            precise double s2  = s;
+            precise double t2  = t;
+            precise double r2;
+            bool           inh2;
+            uint           c2;
+            ivec4          sec;
+            int            f;
+
+            if (T.secondary_stw != 0) {
+                precise double w2 = at(pw, fx, fy);
+
+                rw2 = (w2 != 0.0LF) ? ddiv_cr(1.0LF, w2) : 1.0LF;
+                s2  = at(ps, fx, fy) * rw2;
+                t2  = at(pt, fx, fy) * rw2;
+            }
+            r2  = (T.tex[1].lod_used != 0) ? rho2(ps, pt, pw, s2, t2, rw2) : 0.0LF;
+            c2  = sample_composite(s2, t2, r2, inh2);
+            sec = argb_rgba(c2);
+            switch ((T.tex_cntl >> RP_COMP_COMBINE_SHIFT) & 3u) {
+                case 0u:
+                    f  = ((T.tex_cntl & RP_COMP_ALPHA) != 0u) ? sec.a : (int((T.tex_cntl >> RP_COMP_FACTOR_SHIFT) & 15u) * 255 / 16);
+                    tx = lerp4(tx, sec, f);
+                    break;
+                case 1u:
+                    tx.r     = modulate(tx.r, sec.r);
+                    tx.g     = modulate(tx.g, sec.g);
+                    tx.b     = modulate(tx.b, sec.b);
+                    tx.a     = tx.a * sec.a / 255;
+                    comp_mod = true;
+                    break;
+                default:
+                    shade = argb_rgba(T.flat_shade);
+                    if ((T.shade_flat == 0) && (T.shade_rgb != 0)) {
+                        shade.r = at8_floor(RPP_R, fx, fy);
+                        shade.g = at8_floor(RPP_G, fx, fy);
+                        shade.b = at8_floor(RPP_B, fx, fy);
+                    }
+                    tx.r = clamp8(tx.r * shade.r / 255 + sec.r);
+                    tx.g = clamp8(tx.g * shade.g / 255 + sec.g);
+                    tx.b = clamp8(tx.b * shade.b / 255 + sec.b);
+                    break;
+            }
+        }
+
+        tex_a = ((cntl & TEX_MAP_AEN) != 0u) ? tx.a : 255;
+        if ((cntl & (TEX_MAP_AEN | TEX_AMASK_AEN | TEX_AMASK_MODE)) == (TEX_MAP_AEN | TEX_AMASK_AEN)) {
+            if ((tx.a & 1) == 0)
+                return;
+        }
+
+        shade = argb_rgba(T.flat_shade);
+        if (T.shade_flat == 0) {
+            if (T.shade_rgb != 0) {
+                shade.r = at8_floor(RPP_R, fx, fy);
+                shade.g = at8_floor(RPP_G, fx, fy);
+                shade.b = at8_floor(RPP_B, fx, fy);
+            }
+            if (((cntl & TEX_MAP_AEN) == 0u) || ((cntl & TEX_AMASK_AEN) != 0u) || (T.texture_light == 1) || (T.texture_light == 2) ||
+                (T.alpha_fog == ALPHA_FOG_BLEND) || (((atst & RP_ALPHA_TEST_EN) != 0u) && ((atst & RP_ALPHA_TST_SRC_ALPHA) != 0u)) ||
+                (((atst >> RP_ALPHA_DST_SHIFT) & 6u) == 4u))
+                shade.a = at8(RPP_A, fx, fy);
+        }
+
+        if ((cntl & TEX_MAP_AEN) == 0u)
+            tx.a = shade.a;
+        else if ((cntl & TEX_AMASK_AEN) != 0u) {
+            int msk = tx.a & 1;
+
+            if ((cntl & TEX_AMASK_MODE) == 0u)
+                tx.a = shade.a;
+            else
+                tx.a = (msk != 0) ? 255 : shade.a;
+        }
+
+        if ((T.composite != 0) && (((T.tex_cntl >> RP_COMP_COMBINE_SHIFT) & 3u) >= 2u))
+            src = tx;
+        else {
+            switch (T.texture_light) {
+                case 1:
+                    if (comp_mod) {
+                        src.r = (tx.r * (shade.r + 1)) >> 8;
+                        src.g = (tx.g * (shade.g + 1)) >> 8;
+                        src.b = (tx.b * (shade.b + 1)) >> 8;
+                    } else {
+                        src.r = div255(tx.r * shade.r);
+                        src.g = div255(tx.g * shade.g);
+                        src.b = div255(tx.b * shade.b);
+                    }
+                    src.a = ((cntl & TEX_MAP_AEN) != 0u) ? div255(tx.a * shade.a) : shade.a;
+                    break;
+                case 2:
+                    src   = lerp4(shade, tx, tx.a);
+                    src.a = shade.a;
+                    break;
+                default:
+                    src = tx;
+                    break;
+            }
+        }
+    } else {
+        shade = argb_rgba(T.flat_shade);
+        if (T.shade_flat == 0) {
+            if (T.shade_rgb != 0) {
+                shade.r = at8_floor(RPP_R, fx, fy);
+                shade.g = at8_floor(RPP_G, fx, fy);
+                shade.b = at8_floor(RPP_B, fx, fy);
+            }
+            shade.a = at8(RPP_A, fx, fy);
+        }
+        src = shade;
+    }
+
+    if ((atst & RP_SPECULAR_LIGHT_EN) != 0u) {
+        src.r = clamp8(src.r + at8(RPP_SR, fx, fy));
+        src.g = clamp8(src.g + at8(RPP_SG, fx, fy));
+        src.b = clamp8(src.b + at8(RPP_SB, fx, fy));
+    }
+
+    if (T.alpha_fog == ALPHA_FOG_FOG) {
+        int a     = src.a;
+        int fog_f = at8(RPP_FOG, fx, fy);
+
+        src   = lerp4(argb_rgba(T.fog), src, fog_f);
+        src.a = a;
+    }
+
+    if ((atst & RP_ALPHA_TEST_EN) != 0u) {
+        int ref = int((atst >> RP_REF_ALPHA_SHIFT) & 0xffu);
+        int a   = ((atst & RP_ALPHA_TST_SRC_ALPHA) != 0u) ? src.a : tex_a;
+
+        if (!z_test(uint(a), uint(ref), int((atst >> RP_ALPHA_TEST_SHIFT) & 7u)))
+            return;
+    }
+
+    dst = ivec4(0, 0, 0, 255);
+    {
+        bool need_dst = (((atst >> RP_ALPHA_DST_SHIFT) & 6u) == 6u);
+
+        if (!need_dst && (T.alpha_fog == ALPHA_FOG_BLEND)) {
+            int sc = int((cntl >> ALPHA_BLEND_SRC) & 7u);
+            int dc = int((cntl >> ALPHA_BLEND_DST) & 7u);
+
+            if ((dc != 0) || (sc == 2) || (sc == 3) || (sc == 6) || (sc == 7) || ((cntl & RP_ALPHA_BLEND_SAT) != 0u))
+                need_dst = true;
+        }
+        if (need_dst) {
+            dst = read_dst(addr, format);
+            if (!((format == 3) || (format == 6) || (format == 15)))
+                dst.a = 255;
+        }
+    }
+    if (T.alpha_fog == ALPHA_FOG_BLEND) {
+        int a = src.a;
+
+        src   = blend(cntl, src, dst);
+        src.a = a;
+    }
+    src.a = dst_alpha_sel(atst, src.a, dst.a);
+
+    if (T.dst_compare != 0) {
+        /* mach64_3d_destination_compare_inhibits: enabled, as the CPU checked */
+        uint pm  = T.dst_compare_mask;
+        uint ref = (T.clr_cmp_clr & pm) & (T.clr_cmp_mask & pm);
+        uint sel = rdn(addr, T.dst_bpp) & pm & (T.clr_cmp_mask & pm);
+
+        switch (T.clr_cmp_cntl & 7u) {
+            case 1u:
+                return;
+            case 4u:
+                if (sel != ref)
+                    return;
+                break;
+            case 5u:
+                if (sel == ref)
+                    return;
+                break;
+            default:
+                break;
+        }
+    }
+
+    if (T.dp_constant != 0) {
+        /* mach64_3d_dp_select_source with MONO_SRC_1 and DP_FRGD_SRC BG or FG */
+        uint raw = (((T.dp_src >> 8) & 7u) == 0u) ? T.dp_bkgd_clr : T.dp_frgd_clr;
+
+        if (((T.dp_src >> 16) & 3u) != 0u)
+            raw = pack(format, src, x, y);
+        write_dst_raw(addr, format, raw);
+    } else
+        write_dst_raw(addr, format, pack(format, src, x, y));
+    if ((T.z_on != 0) && (T.z_write != 0))
+        wr16(z_addr, depth);
+}
+
+/* ---- the opaque span loop of mach64_rp_draw_spans_k: 16 bpp, Z test
+   < or <= or none, no blend, fog, alpha test, key or LOD; pack_mode 0 or
+   2. group: among the pixels the CPU draws four at a time. ---- */
+void
+pixel_opaque(int x, int y, uint addr, uint z_addr, bool group)
+{
+    int            format   = T.dst_format;
+    bool           textured = T.textured != 0;
+    bool           z_on     = T.z_on != 0;
+    precise double fy       = double(y) + 0.5LF;
+    precise double fx       = double(x) + 0.5LF;
+    precise double cy;
+    precise double v;
+    uint           depth = 0u;
+    ivec4          src;
+    int            alpha_bit;
+    uint           packed;
+    uint           cntl = T.cntl;
+
+    if (z_on) {
+        cy    = T.pl[RPP_Z * 3] + T.pl[RPP_Z * 3 + 2] * fy;
+        v     = cy + T.pl[RPP_Z * 3 + 1] * fx;
+        depth = depth16(v);
+        if ((T.z_test == 1) ? !(depth < rd16(z_addr)) : !(depth <= rd16(z_addr)))
+            return;
+    }
+
+    src = argb_rgba(T.flat_shade);
+    if ((T.shade_flat == 0) && (T.shade_rgb != 0) && (!textured || (T.texture_light == 1) || !group)) {
+        for (int ch = 0; ch < 3; ch++) {
+            cy      = T.pl[ch * 3] + T.pl[ch * 3 + 2] * fy;
+            v       = cy + T.pl[ch * 3 + 1] * fx;
+            src[ch] = clamp_u8_d(v);
+        }
+    }
+    alpha_bit = (src.a >= 128) ? 1 : 0;
+    if (!group && (T.shade_flat == 0) && (format == 3) && !(textured && ((cntl & TEX_MAP_AEN) != 0u)))
+        src.a = at8(RPP_A, fx, fy);
+
+    if (textured) {
+        precise double fs;
+        precise double ft;
+        int            lv = T.tex[0].act_level;
+        bool           dummy;
+        ivec4          tx;
+
+        if (T.w_const != 0) {
+            precise double scy = T.pl[RPP_S * 3] + T.pl[RPP_S * 3 + 2] * fy;
+            precise double tcy = T.pl[RPP_T * 3] + T.pl[RPP_T * 3 + 2] * fy;
+            precise double fs_cy = scy * T.w_rcp * double(T.tex[0].maps[lv].w);
+            precise double fs_dx = T.pl[RPP_S * 3 + 1] * T.w_rcp * double(T.tex[0].maps[lv].w);
+            precise double ft_cy = tcy * T.w_rcp * double(T.tex[0].maps[lv].h);
+            precise double ft_dx = T.pl[RPP_T * 3 + 1] * T.w_rcp * double(T.tex[0].maps[lv].h);
+
+            fs = fs_cy + fs_dx * fx;
+            ft = ft_cy + ft_dx * fx;
+        } else {
+            precise double wcy = T.pl[RPP_W * 3] + T.pl[RPP_W * 3 + 2] * fy;
+            precise double scy = T.pl[RPP_S * 3] + T.pl[RPP_S * 3 + 2] * fy;
+            precise double tcy = T.pl[RPP_T * 3] + T.pl[RPP_T * 3 + 2] * fy;
+            precise double w   = wcy + T.pl[RPP_W * 3 + 1] * fx;
+            precise double rw  = (w != 0.0LF) ? ddiv_cr(1.0LF, w) : 1.0LF;
+            precise double ss  = scy + T.pl[RPP_S * 3 + 1] * fx;
+            precise double tt  = tcy + T.pl[RPP_T * 3 + 1] * fx;
+
+            fs = ss * rw * double(T.tex[0].maps[lv].w);
+            ft = tt * rw * double(T.tex[0].maps[lv].h);
+        }
+        tx = argb_rgba(sample_map_scaled(0, lv, T.tex[0].act_bilinear != 0, fs, ft, dummy));
+        if (group) {
+            alpha_bit = ((cntl & TEX_MAP_AEN) != 0u) ? ((tx.a >= 128) ? 1 : 0) : ((argb_rgba(T.flat_shade).a >= 128) ? 1 : 0);
+            if (T.texture_light == 1) {
+                /* 16-bit lanes: (p + (p >> 8)) >> 8 with p = t s + 1 */
+                for (int ch = 0; ch < 3; ch++) {
+                    int p   = tx[ch] * src[ch] + 1;
+                    src[ch] = (p + (p >> 8)) >> 8;
+                }
+            } else {
+                src.rgb = tx.rgb;
+            }
+        } else {
+            if ((cntl & TEX_MAP_AEN) == 0u)
+                tx.a = src.a;
+            if (T.texture_light == 1) {
+                src.r = div255(tx.r * src.r);
+                src.g = div255(tx.g * src.g);
+                src.b = div255(tx.b * src.b);
+                src.a = ((cntl & TEX_MAP_AEN) != 0u) ? div255(tx.a * src.a) : src.a;
+            } else
+                src = tx;
+            alpha_bit = (src.a >= 128) ? 1 : 0;
+        }
+    } else if (!group)
+        alpha_bit = (src.a >= 128) ? 1 : 0;
+
+    if (T.pack_mode == 2) {
+        int rk = dither_rank(x, y);
+
+        if (format == 4) {
+            int r = min((2 * src.r - (src.r >> 4) + (src.r >> 7) + rk) >> 4, 31);
+            int g = min((4 * src.g - (src.g >> 4) + (src.g >> 6) + rk) >> 4, 63);
+            int b = min((2 * src.b - (src.b >> 4) + (src.b >> 7) + rk) >> 4, 31);
+
+            packed = uint(r << 11) | uint(g << 5) | uint(b);
+        } else {
+            int r  = min((2 * src.r - (src.r >> 4) + (src.r >> 7) + rk) >> 4, 31);
+            int mg = 2 * src.g - (src.g >> 4) + (src.g >> 7) - ((src.g >> 3) & ~(src.g >> 6) & 1);
+            int g  = min((mg + rk) >> 4, 31);
+            int b  = min((2 * src.b - (src.b >> 4) + (src.b >> 7) + rk) >> 4, 31);
+
+            packed = uint(alpha_bit << 15) | uint(r << 10) | uint(g << 5) | uint(b);
+        }
+    } else {
+        if (format == 4)
+            packed = uint((src.r >> 3) << 11) | uint((src.g >> 2) << 5) | uint(src.b >> 3);
+        else
+            packed = uint(alpha_bit << 15) | uint((src.r >> 3) << 10) | uint((src.g >> 3) << 5) | uint(src.b >> 3);
+    }
+    wr16(addr, packed);
+    if (z_on && (T.z_write != 0))
+        wr16(z_addr, depth);
+}
+
+void
+main()
+{
+    uint row = gl_WorkGroupID.x;
+    int  x   = int(gl_WorkGroupID.y * 64u + gl_LocalInvocationID.x);
+
+    if (row >= pc.nrows)
+        return;
+    for (uint i = 0u; i < rows[row].y; i++) {
+        ivec4 sp = spans[rows[row].x + i];
+        int   y  = sp.x;
+        uint  addr;
+        uint  z_addr;
+
+        if ((x < sp.y) || (x > sp.z))
+            continue;
+        g_ti   = uint(sp.w);
+        addr   = T.dst_base + uint(y * T.dst_pitch + x) * uint(T.dst_bpp);
+        z_addr = (T.z_on != 0) ? (T.z_base + uint(y * T.z_pitch + x) * 2u) : 0u;
+        if (T.opaque_fast != 0)
+            pixel_opaque(x, y, addr, z_addr, (T.simd_ok != 0) && ((x - sp.y) < ((sp.z - sp.y + 1) & ~3)));
+        else
+            pixel_general(x, y, addr, z_addr);
+    }
+}

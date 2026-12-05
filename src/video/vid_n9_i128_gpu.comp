@@ -1,0 +1,744 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          Number Nine Imagine 128 Series 3/4 -- GPU lane shader.
+ *
+ *          The kernel side of the GPU lane in vid_n9_i128_3d.c: the CPU's
+ *          row shading (n9_tri_row) and pixel pipeline (n9_3d_pixel,
+ *          n9_tex_sample, n9_texel and their helpers) ported operation for
+ *          operation, so the bytes it writes are the CPU's. Floats are
+ *          `precise` (no contraction; the CPU file is built with
+ *          -ffp-contract=off), the divides are the correctly rounded
+ *          fdiv_cr, float-to-int conversions go through f2i (x86's
+ *          0x80000000 out of range), and the LOD -- 0.5 * log2f(rho) on
+ *          the CPU, the host C library's -- comes from a table of the
+ *          smallest rho for each 1/256 of a level, made at start with that
+ *          same log2f (n9_gpu_lod_table), so it is the CPU's whatever the
+ *          library rounds.
+ *
+ *          Memory is a mirror of the card's frame buffer. A workgroup
+ *          covers 64 pixels of one row; each invocation owns one pixel and
+ *          walks the row's spans in submission order, shading the ones
+ *          that cover it, so overlapping triangles land in draw order with
+ *          no barriers. Bytes narrower than a word are written with
+ *          atomics: neighbouring pixels share a word.
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-n9-gpu-spv.sh
+ *          after changing this file.
+ *
+ * Authors: Claude (Anthropic) for the Beige project.
+ *
+ *          Copyright 2026 The Beige authors.
+ */
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 64) in;
+
+#include "vid_ati_rage128_gpu_fdiv.glsl"
+
+/* Records: n9g_state_t and n9g_tri_t in vid_n9_i128_3d.c, every field 4
+   bytes, same order. */
+struct state_t {
+    uint  c3d, tc, ac;
+    int   dsize, bpp, zbytes;
+    float zscale;
+    int   solid;
+    uint  fore, back, fog, alpha;
+    int   rop, dmask, afog;
+    uint  mask, dorg, dptch, zorg, zptch, yon, hith, glbc;
+    int   clp, tlx, tly, brx, bry;
+    int   t_on, t_bits, t_fmt, t_pal, t_lods, t_lw2, t_lh2;
+    uint  t_org[10], t_pitch[10];
+    uint  t_border;
+    int   t_clamp_u, t_clamp_v, t_border_sel, t_near_mag, t_near_min, t_mirror_u, t_mirror_v, t_key_on, t_key_out;
+    uint  t_key_lo, t_key_hi;
+    int   uvs;
+    uint  pal[256];
+};
+
+/* planes: z, colour a r g b, specular f r g b, u, v, w; each a b c */
+#define PL_Z 0
+#define PL_C 1
+#define PL_S 5
+#define PL_U 9
+#define PL_V 10
+#define PL_W 11
+
+struct tri_t {
+    int   st, rect, need_col, need_spec;
+    float area, ctr;
+    float vx[3], vy[3], edx[3], edy[3];
+    int   etl[3];
+    float rx0, rx1;
+    float pl[36];
+};
+
+layout(std430, binding = 0) buffer Mem { uint mem[]; };
+layout(std430, binding = 1) readonly buffer Lod { uint lodt[]; }; /* the LOD table */
+layout(std430, binding = 2) readonly buffer States { state_t st[]; };
+layout(std430, binding = 3) readonly buffer Tris { tri_t tris[]; };
+layout(std430, binding = 4) readonly buffer Spans { ivec4 spans[]; }; /* y, xl, xr (inclusive), tri */
+layout(std430, binding = 5) readonly buffer Rows { uvec2 rows[]; };   /* first span, count */
+
+layout(push_constant) uniform PC {
+    uint nrows; /* rows of this dispatch */
+    uint mask;  /* the frame buffer's byte mask */
+} pc;
+
+uint g_si; /* the state of the span being shaded */
+uint g_ti; /* its triangle */
+#define S st[g_si]
+#define T tris[g_ti]
+
+/* ---- memory (n9_px_read / n9_px_write: each byte through the mask) ---- */
+uint
+rd8(uint a)
+{
+    a &= pc.mask;
+    return (mem[a >> 2] >> ((a & 3u) * 8u)) & 0xffu;
+}
+
+uint
+px_read(uint a, int bpp)
+{
+    if (bpp == 1)
+        return rd8(a);
+    if (bpp == 2)
+        return rd8(a) | (rd8(a + 1u) << 8);
+    return rd8(a) | (rd8(a + 1u) << 8) | (rd8(a + 2u) << 16) | (rd8(a + 3u) << 24);
+}
+
+void
+wr8(uint a, uint v)
+{
+    uint sh;
+
+    a &= pc.mask;
+    sh = (a & 3u) * 8u;
+    atomicAnd(mem[a >> 2], ~(0xffu << sh));
+    atomicOr(mem[a >> 2], (v & 0xffu) << sh);
+}
+
+/* Aligned (the lane takes only aligned buffers): a 16-bit write shares its
+   word, a 32-bit one owns it. */
+void
+px_write(uint a, uint v, int bpp)
+{
+    a &= pc.mask;
+    if (bpp == 1)
+        wr8(a, v);
+    else if (bpp == 2) {
+        uint sh = (a & 2u) * 8u;
+
+        atomicAnd(mem[a >> 2], ~(0xffffu << sh));
+        atomicOr(mem[a >> 2], (v & 0xffffu) << sh);
+    } else
+        mem[a >> 2] = v;
+}
+
+/* ---- small helpers ---- */
+int
+f2i(float f)
+{
+    return ((f > -2147483648.0) && (f < 2147483648.0)) ? int(f) : int(0x80000000u);
+}
+
+float
+pl(int p, float x, float y)
+{
+    precise float r = T.pl[p * 3] * x + T.pl[p * 3 + 1] * y + T.pl[p * 3 + 2];
+
+    return r;
+}
+
+/* n9_expand_calc() */
+uint
+expand(int fmt, uint t)
+{
+    uint a = 0xffu, r, g, b;
+
+    if ((fmt == 3) || (fmt > 4))
+        return t;
+    t &= 0xffffu;
+    if (fmt == 0) { /* 1555 */
+        a = ((t & 0x8000u) != 0u) ? 0xffu : 0u;
+        r = (t >> 10) & 0x1fu;
+        g = (t >> 5) & 0x1fu;
+        b = t & 0x1fu;
+        r = (r << 3) | (r >> 2);
+        g = (g << 3) | (g >> 2);
+        b = (b << 3) | (b >> 2);
+    } else if (fmt == 1) { /* 0565 */
+        r = (t >> 11) & 0x1fu;
+        g = (t >> 5) & 0x3fu;
+        b = t & 0x1fu;
+        r = (r << 3) | (r >> 2);
+        g = (g << 2) | (g >> 4);
+        b = (b << 3) | (b >> 2);
+    } else if (fmt == 2) { /* 4444 */
+        a = ((t >> 12) & 0xfu) * 0x11u;
+        r = ((t >> 8) & 0xfu) * 0x11u;
+        g = ((t >> 4) & 0xfu) * 0x11u;
+        b = (t & 0xfu) * 0x11u;
+    } else { /* 8332 */
+        a = (t >> 8) & 0xffu;
+        r = ((t >> 5) & 7u) * 0x24u + (((t >> 5) & 7u) >> 1);
+        g = ((t >> 2) & 7u) * 0x24u + (((t >> 2) & 7u) >> 1);
+        b = (t & 3u) * 0x55u;
+    }
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+/* ---- textures (n9_texel, n9_tex_sample) ---- */
+bool g_keyed;
+
+uint
+texel(int lod, int u, int v, bool want_key)
+{
+    int  w = 1 << ((S.t_lw2 > lod) ? (S.t_lw2 - lod) : 0);
+    int  h = 1 << ((S.t_lh2 > lod) ? (S.t_lh2 - lod) : 0);
+    uint addr, raw, c;
+    int  bits = S.t_bits;
+
+    if ((S.t_mirror_u != 0) && ((u & w) != 0))
+        u = ~u;
+    if ((S.t_mirror_v != 0) && ((v & h) != 0))
+        v = ~v;
+    if ((u < 0) || (u >= w)) {
+        if (S.t_clamp_u != 0) {
+            if (S.t_border_sel != 0)
+                return S.t_border;
+            u = (u < 0) ? 0 : (w - 1);
+        } else
+            u &= w - 1;
+    }
+    if ((v < 0) || (v >= h)) {
+        if (S.t_clamp_v != 0) {
+            if (S.t_border_sel != 0)
+                return S.t_border;
+            v = (v < 0) ? 0 : (h - 1);
+        } else
+            v &= h - 1;
+    }
+
+    addr = S.t_org[lod] + uint(v) * S.t_pitch[lod];
+    if (bits < 8) {
+        uint b = rd8(addr + uint((u * bits) >> 3));
+
+        raw = (b >> uint((u * bits) & 7)) & ((1u << uint(bits)) - 1u);
+    } else
+        raw = px_read(addr + uint(u * (bits >> 3)), bits >> 3);
+
+    if (S.t_pal != 0)
+        c = S.pal[raw & 0xffu];
+    else {
+        int fmt = S.t_fmt;
+
+        if (fmt == 0x0c) /* 1232 */
+            c = ((((raw & 0x80u) != 0u) ? 0xffu : 0u) << 24) | ((((raw >> 5) & 3u) * 0x55u) << 16) |
+                ((((raw >> 2) & 7u) * 0x24u) << 8) | ((raw & 3u) * 0x55u);
+        else if (fmt == 0x0d) /* 0332 */
+            c = 0xff000000u | ((((raw >> 5) & 7u) * 0x24u) << 16) | ((((raw >> 2) & 7u) * 0x24u) << 8) | ((raw & 3u) * 0x55u);
+        else if (fmt == 0x20) /* alpha */
+            c = (((bits == 4) ? raw * 0x11u : raw) << 24) | 0xffffffu;
+        else if (fmt == 0x24) { /* luminance */
+            uint l = (bits == 4) ? raw * 0x11u : raw;
+
+            c = 0xff000000u | (l << 16) | (l << 8) | l;
+        } else if (fmt == 0x28) { /* L4A4 */
+            uint l = (raw & 0xfu) * 0x11u;
+
+            c = (((raw >> 4) * 0x11u) << 24) | (l << 16) | (l << 8) | l;
+        } else if (fmt == 0x29) { /* L6A2 */
+            uint l = ((raw & 0x3fu) << 2) | ((raw & 0x3fu) >> 4);
+
+            c = (((raw >> 6) * 0x55u) << 24) | (l << 16) | (l << 8) | l;
+        } else if (fmt == 0x2a) { /* L8A8 */
+            uint l = raw & 0xffu;
+
+            c = ((raw >> 8) << 24) | (l << 16) | (l << 8) | l;
+        } else if (fmt == 0x2c) { /* intensity */
+            uint l = (bits == 4) ? raw * 0x11u : raw;
+
+            c = (l << 24) | (l << 16) | (l << 8) | l;
+        } else if (fmt == 0x30) /* RGBA2 */
+            c = ((((raw >> 6) & 3u) * 0x55u) << 24) | ((((raw >> 4) & 3u) * 0x55u) << 16) |
+                ((((raw >> 2) & 3u) * 0x55u) << 8) | ((raw & 3u) * 0x55u);
+        else
+            c = expand(fmt, raw);
+    }
+
+    if ((S.t_key_on != 0) && want_key) {
+        bool inr = ((((c >> 16) & 0xffu) >= ((S.t_key_lo >> 16) & 0xffu)) && (((c >> 16) & 0xffu) <= ((S.t_key_hi >> 16) & 0xffu)) &&
+                    (((c >> 8) & 0xffu) >= ((S.t_key_lo >> 8) & 0xffu)) && (((c >> 8) & 0xffu) <= ((S.t_key_hi >> 8) & 0xffu)) &&
+                    ((c & 0xffu) >= (S.t_key_lo & 0xffu)) && ((c & 0xffu) <= (S.t_key_hi & 0xffu)));
+
+        if ((S.t_key_out != 0) ? !inr : inr)
+            g_keyed = true;
+    }
+    return c;
+}
+
+uint
+lerp_argb(uint a, uint b, int f)
+{
+    uint r = 0u;
+
+    for (uint s = 0u; s < 32u; s += 8u) {
+        int ca = int((a >> s) & 0xffu);
+        int cb = int((b >> s) & 0xffu);
+
+        r |= uint((ca + (((cb - ca) * f) >> 8)) & 0xff) << s;
+    }
+    return r;
+}
+
+uint
+tex_sample(int lod, float u_in, float v_in, bool nearest, bool rsc)
+{
+    float         scale = uintBitsToFloat(uint(127 - lod) << 23); /* 1.0f / (1 << lod), exact */
+    precise float u     = u_in * scale;
+    precise float v     = v_in * scale;
+
+    if (nearest) {
+        precise float fu = u + (rsc ? 0.0 : 0.5);
+        precise float fv = v + (rsc ? 0.0 : 0.5);
+
+        return texel(lod, f2i(floor(fu)), f2i(floor(fv)), true);
+    } else {
+        precise float fu  = u - (rsc ? 0.5 : 0.0);
+        precise float fv  = v - (rsc ? 0.5 : 0.0);
+        int           x0  = f2i(floor(fu));
+        int           y0  = f2i(floor(fv));
+        precise float du  = (fu - float(x0)) * 256.0;
+        precise float dv  = (fv - float(y0)) * 256.0;
+        int           ffu = f2i(du);
+        int           ffv = f2i(dv);
+        uint          t00, t10, t01, t11;
+
+        /* 3D keying acts on the nearest texel, before filtering. */
+        if (S.t_key_on != 0)
+            texel(lod, x0 + ((ffu >= 128) ? 1 : 0), y0 + ((ffv >= 128) ? 1 : 0), true);
+        t00 = texel(lod, x0, y0, false);
+        t10 = texel(lod, x0 + 1, y0, false);
+        t01 = texel(lod, x0, y0 + 1, false);
+        t11 = texel(lod, x0 + 1, y0 + 1, false);
+        return lerp_argb(lerp_argb(t00, t10, ffu), lerp_argb(t01, t11, ffu), ffv);
+    }
+}
+
+/* ---- the pixel (n9_3d_pixel) ---- */
+bool
+cmp(int op, uint a, uint b)
+{
+    op &= 7;
+    if (op == 0) return false;
+    if (op == 1) return true;
+    if (op == 2) return a < b;
+    if (op == 3) return a <= b;
+    if (op == 4) return a == b;
+    if (op == 5) return a >= b;
+    if (op == 6) return a > b;
+    return a != b;
+}
+
+uint
+pack(uint argb, int dsize)
+{
+    if (dsize == 0)
+        return ((argb >> 16) & 0xe0u) | ((argb >> 11) & 0x1cu) | ((argb >> 6) & 3u);
+    if (dsize == 1)
+        return ((argb >> 16) & 0x8000u) | ((argb >> 9) & 0x7c00u) | ((argb >> 6) & 0x3e0u) | ((argb >> 3) & 0x1fu);
+    if (dsize == 3)
+        return ((argb >> 8) & 0xf800u) | ((argb >> 5) & 0x7e0u) | ((argb >> 3) & 0x1fu);
+    return argb;
+}
+
+const uint bayer8[64] = uint[64](
+    0u, 32u, 8u, 40u, 2u, 34u, 10u, 42u, 48u, 16u, 56u, 24u, 50u, 18u, 58u, 26u,
+    12u, 44u, 4u, 36u, 14u, 46u, 6u, 38u, 60u, 28u, 52u, 20u, 62u, 30u, 54u, 22u,
+    3u, 35u, 11u, 43u, 1u, 33u, 9u, 41u, 51u, 19u, 59u, 27u, 49u, 17u, 57u, 25u,
+    15u, 47u, 7u, 39u, 13u, 45u, 5u, 37u, 63u, 31u, 55u, 23u, 61u, 29u, 53u, 21u);
+const int drop_t[12] = int[12](3, 3, 2, 3, 3, 3, 0, 0, 0, 3, 2, 3);
+
+uint
+dither(uint argb, int dsize, int x, int y, int m)
+{
+    int  t = int(bayer8[(y & m) * 8 + (x & m)]);
+    uint o = argb & 0xff000000u;
+
+    if (dsize == 2)
+        return argb;
+    for (int i = 0; i < 3; i++) {
+        int sh = 16 - i * 8;
+        int v  = int((argb >> uint(sh)) & 0xffu);
+        int d  = drop_t[dsize * 3 + i];
+
+        v += t >> (6 - d);
+        if (v > 255)
+            v = 255;
+        o |= uint(v) << uint(sh);
+    }
+    return o;
+}
+
+uint
+unpack(uint p, int dsize)
+{
+    if (dsize == 0)
+        return 0xff000000u | ((((p >> 5) & 7u) * 0x24u) << 16) | ((((p >> 2) & 7u) * 0x24u) << 8) | ((p & 3u) * 0x55u);
+    if (dsize == 1)
+        return expand(0, p);
+    if (dsize == 3)
+        return expand(1, p);
+    return p;
+}
+
+int
+blend_factor(int f, bool src, uint chan, uint s, uint d, int as_, int ad)
+{
+    int sc = int((s >> chan) & 0xffu);
+    int dc = int((d >> chan) & 0xffu);
+
+    f &= 7;
+    if (f == 0) return 0;
+    if (f == 1) return 255;
+    if (f == 2) return src ? dc : sc;
+    if (f == 3) return 255 - (src ? dc : sc);
+    if (f == 4) return as_;
+    if (f == 5) return 255 - as_;
+    if (f == 6) return ad;
+    return 255 - ad;
+}
+
+bool
+clipped(int x, int y)
+{
+    bool inr;
+
+    if (S.clp < 2)
+        return false;
+    inr = (x >= S.tlx) && (x <= S.brx) && (y >= S.tly) && (y <= S.bry);
+    return (S.clp == 2) ? !inr : inr;
+}
+
+void
+pixel(int x, int y, float z, float col[4], float spec[4], bool have_tex, uint tx, int comp_w)
+{
+    uint c3d = S.c3d;
+    int  a, r, g, b;
+    uint addr, dst, res;
+    uint pm = (S.bpp == 1) ? 0xffu : ((S.bpp == 2) ? 0xffffu : 0xffffffffu);
+
+    if (clipped(x, y) || (x < 0) || (y < 0))
+        return;
+
+    if (S.solid != 0) {
+        a = int((S.fore >> 24) & 0xffu);
+        r = int((S.fore >> 16) & 0xffu);
+        g = int((S.fore >> 8) & 0xffu);
+        b = int(S.fore & 0xffu);
+    } else {
+        precise float c0 = col[0] + 0.5;
+        precise float c1 = col[1] + 0.5;
+        precise float c2 = col[2] + 0.5;
+        precise float c3 = col[3] + 0.5;
+
+        a = f2i(c0);
+        r = f2i(c1);
+        g = f2i(c2);
+        b = f2i(c3);
+    }
+
+    if (have_tex) {
+        int ta = int((tx >> 24) & 0xffu);
+        int tr = int((tx >> 16) & 0xffu);
+        int tg = int((tx >> 8) & 0xffu);
+        int tb = int(tx & 0xffu);
+
+        if ((c3d & 0x80000u) == 0u) { /* RSL 0: texture RGB */
+            if ((S.ac & 0x4000000u) != 0u) { /* decal alpha */
+                r = (tr * ta + r * (255 - ta)) / 255;
+                g = (tg * ta + g * (255 - ta)) / 255;
+                b = (tb * ta + b * (255 - ta)) / 255;
+            } else if ((c3d & 0x40000u) != 0u) { /* texture blend (GL_BLEND) */
+                uint bc = S.glbc;
+
+                r = (r * (255 - tr) + int((bc >> 16) & 0xffu) * tr) / 255;
+                g = (g * (255 - tg) + int((bc >> 8) & 0xffu) * tg) / 255;
+                b = (b * (255 - tb) + int(bc & 0xffu) * tb) / 255;
+            } else if ((S.tc & 0x20u) != 0u) { /* RGB modulation */
+                r = r * tr / 255;
+                g = g * tg / 255;
+                b = b * tb / 255;
+            } else {
+                r = tr;
+                g = tg;
+                b = tb;
+            }
+        }
+        if ((S.ac & 0x1000000u) == 0u) { /* ASL 0: texture alpha */
+            if ((c3d & 0x20000u) != 0u) /* alpha blend select */
+                a = (a * (255 - ta) + int(S.glbc >> 24) * ta) / 255;
+            else if ((S.ac & 0x2000000u) != 0u) /* alpha modulation */
+                a = a * ta / 255;
+            else
+                a = ta;
+        }
+    }
+
+    if ((c3d & 0x2000000u) != 0u) { /* specular */
+        r += f2i(spec[1]);
+        g += f2i(spec[2]);
+        b += f2i(spec[3]);
+        if (r > 255) r = 255;
+        if (g > 255) g = 255;
+        if (b > 255) b = 255;
+    }
+
+    if ((c3d & 0x8000000u) != 0u) {
+        /* Fog, or with mipmap linear the texture composite weight. */
+        int f;
+
+        if ((S.tc & 0x08u) != 0u)
+            f = comp_w * 255 / 256;
+        else {
+            precise float sf = spec[0] + 0.5;
+
+            f = f2i(sf);
+        }
+        if (f < 0) f = 0;
+        if (f > 255) f = 255;
+        r = (r * f + int((S.fog >> 16) & 0xffu) * (255 - f)) / 255;
+        g = (g * f + int((S.fog >> 8) & 0xffu) * (255 - f)) / 255;
+        b = (b * f + int(S.fog & 0xffu) * (255 - f)) / 255;
+        if (S.afog != 0)
+            a = (a * f + int(S.fog >> 24) * (255 - f)) / 255;
+    }
+
+    if (a < 0) a = 0;
+    if (a > 255) a = 255;
+
+    /* Alpha test. */
+    if (((S.ac & 0x80000u) != 0u) && !cmp(int((S.ac >> 16) & 7u), uint(a), (S.alpha >> 16) & 0xffu))
+        return;
+
+    addr = S.dorg + uint(y) * S.dptch + uint(x) * uint(S.bpp);
+
+    /* Z. */
+    if ((c3d & 1u) != 0u) {
+        uint          zaddr = S.zorg + uint(y) * S.zptch + uint(x) * uint(S.zbytes);
+        precise float zf    = z * S.zscale;
+        uint          zmax  = (S.zbytes == 4) ? 0xffffffu : 0xffffu;
+        uint          zi;
+        uint          zold;
+
+        if (zf < 0.0)
+            zf = 0.0;
+        zi   = (zf >= float(zmax)) ? zmax : uint(zf);
+        zold = px_read(zaddr, S.zbytes) & zmax;
+        if (!cmp(int((c3d >> 5) & 7u), zi, zold))
+            return;
+        if ((((c3d >> 8) & 7u) != 0u) && !cmp(int((c3d >> 8) & 7u), zi, S.yon & zmax))
+            return;
+        if ((((c3d >> 11) & 7u) != 0u) && !cmp(int((c3d >> 11) & 7u), zi, S.hith & zmax))
+            return;
+        if ((c3d & 2u) == 0u)
+            px_write(zaddr, (px_read(zaddr, S.zbytes) & ~zmax) | zi, S.zbytes);
+    }
+
+    dst = px_read(addr, S.bpp);
+    res = (uint(a) << 24) | (uint(r) << 16) | (uint(g) << 8) | uint(b);
+
+    /* Blending. */
+    if ((S.ac & 0x400u) != 0u) {
+        uint d  = unpack(dst, S.dsize);
+        int  as_ = ((S.ac & 0x100u) != 0u) ? int(S.alpha & 0xf8u) : a;
+        int  ad = ((S.ac & 0x200u) != 0u) ? int((S.alpha >> 8) & 0xf8u) : int(d >> 24);
+        uint o  = 0u;
+
+        for (uint ch = 0u; ch < 32u; ch += 8u) {
+            int sf = blend_factor(int(S.ac & 0x0fu), true, ch, res, d, as_, ad);
+            int df = blend_factor(int((S.ac >> 4) & 0x0fu), false, ch, res, d, as_, ad);
+            int v  = (int((res >> ch) & 0xffu) * sf + int((d >> ch) & 0xffu) * df) / 255;
+
+            if (v > 255)
+                v = 255;
+            o |= uint(v) << ch;
+        }
+        res = o;
+    }
+
+    if (((c3d & 0x20000000u) != 0u) && have_tex && (S.bpp == 1))
+        res = tx & 0xffu; /* 8-bit index mode: the index straight to the DAC */
+    else {
+        if ((c3d & 0x10000u) != 0u)
+            res = dither(res, S.dsize, x, y, S.dmask);
+        res = pack(res, S.dsize);
+    }
+
+    {
+        int  rop = S.rop;
+        uint rr  = 0u;
+
+        if ((rop & 8) != 0) rr |= res & dst;
+        if ((rop & 4) != 0) rr |= res & ~dst;
+        if ((rop & 2) != 0) rr |= ~res & dst;
+        if ((rop & 1) != 0) rr |= ~res & ~dst;
+        res = rr;
+    }
+    res = (dst & ~S.mask) | (res & S.mask);
+    px_write(addr, res & pm, S.bpp);
+}
+
+/* n9_3d_lod's level and fraction: K = floor(128 * log2f(rho)) is the
+   number of table entries (the smallest rho, as bits, of each K) not above
+   rho; li = K >> 8, frac = K & 255. */
+int
+lod_of(float dudx, float dvdx, float dudy, float dvdy, out int frac)
+{
+    precise float ru  = dudx * dudx + dvdx * dvdx;
+    precise float rv  = dudy * dudy + dvdy * dvdy;
+    float         rho = (ru > rv) ? ru : rv;
+    int           lods = S.t_lods;
+    uint          n, lo, hi, rb;
+
+    frac = 0;
+    if (!(rho > 1.0)) /* NaN too */
+        return 0;
+    n  = uint(256 * (lods - 1));
+    rb = floatBitsToUint(rho);
+    /* entries 0..n-1 hold K = 1..n */
+    lo = 0u;
+    hi = n;
+    while (lo < hi) {
+        uint mid = (lo + hi) >> 1;
+
+        if (lodt[mid] <= rb)
+            lo = mid + 1u;
+        else
+            hi = mid;
+    }
+    if (lo >= n)
+        return lods - 1;
+    frac = int(lo & 255u);
+    return int(lo >> 8);
+}
+
+/* One pixel of a span: n9_tri_row's body. */
+void
+shade(int x, int y)
+{
+    precise float py = float(y) + T.ctr;
+    precise float px = float(x) + T.ctr;
+    float         col[4]  = float[4](0.0, 0.0, 0.0, 0.0);
+    float         spec[4] = float[4](0.0, 0.0, 0.0, 0.0);
+    bool          inside;
+
+    if (T.rect != 0) {
+        inside = (px >= T.rx0) && (px < T.rx1) && (py >= T.vy[0]) && (py < T.vy[2]);
+    } else {
+        inside = true;
+        for (int e = 0; e < 3; e++) {
+            precise float erow = T.edx[e] * (py - T.vy[e]);
+            precise float ef   = erow - T.edy[e] * (px - T.vx[e]);
+
+            if (T.area < 0.0)
+                ef = -ef;
+            if ((ef < 0.0) || ((ef == 0.0) && (T.etl[e] == 0))) {
+                inside = false;
+                break;
+            }
+        }
+    }
+    if (!inside)
+        return;
+
+    if (T.need_col != 0) {
+        for (int i = 0; i < 4; i++) {
+            float c = pl(PL_C + i, px, py);
+
+            if (c < 0.0) c = 0.0;
+            if (c > 255.0) c = 255.0;
+            col[i] = c;
+        }
+    }
+    if (T.need_spec != 0) {
+        for (int i = 0; i < 4; i++) {
+            float c = pl(PL_S + i, px, py);
+
+            if (c < 0.0) c = 0.0;
+            if (c > 255.0) c = 255.0;
+            spec[i] = c;
+        }
+    }
+
+    if (S.t_on != 0) {
+        float         rw  = pl(PL_W, px, py);
+        float         iw  = (rw != 0.0) ? fdiv_cr(1.0, rw) : 0.0;
+        precise float u   = pl(PL_U, px, py) * iw;
+        precise float vv  = pl(PL_V, px, py) * iw;
+        int           lod = 0, frac = 0, compw = 256;
+        bool          rsc = (S.c3d & 0x4000000u) != 0u;
+        uint          tx;
+
+        if (S.t_lods > 1) {
+            precise float px1 = px + 1.0;
+            precise float py1 = py + 1.0;
+            float         rw1 = pl(PL_W, px1, py), rw2 = pl(PL_W, px, py1);
+            float         u1  = (rw1 != 0.0) ? fdiv_cr(pl(PL_U, px1, py), rw1) : u;
+            float         v1  = (rw1 != 0.0) ? fdiv_cr(pl(PL_V, px1, py), rw1) : vv;
+            float         u2  = (rw2 != 0.0) ? fdiv_cr(pl(PL_U, px, py1), rw2) : u;
+            float         v2  = (rw2 != 0.0) ? fdiv_cr(pl(PL_V, px, py1), rw2) : vv;
+            precise float d0  = u1 - u;
+            precise float d1  = v1 - vv;
+            precise float d2  = u2 - u;
+            precise float d3  = v2 - vv;
+
+            lod = lod_of(d0, d1, d2, d3, frac);
+            if ((S.tc & 0x08u) != 0u) {
+                /* Mipmap linear: pass 1 the nearer level weighted (1 - f),
+                   pass 2 the next weighted f (added by the blender). */
+                if ((S.tc & 0x400u) != 0u) {
+                    if (lod < (S.t_lods - 1))
+                        lod++;
+                    compw = frac;
+                } else
+                    compw = 256 - frac;
+            }
+        }
+        g_keyed = false;
+        tx      = tex_sample(lod, u, vv, ((lod != 0) || (frac != 0)) ? (S.t_near_min != 0) : (S.t_near_mag != 0), rsc);
+        if (g_keyed)
+            return;
+        pixel(x, y, pl(PL_Z, px, py), col, spec, true, tx, compw);
+    } else
+        pixel(x, y, pl(PL_Z, px, py), col, spec, false, 0u, 256);
+}
+
+void
+main()
+{
+    uint  r  = gl_WorkGroupID.x;
+    int   px = int(gl_WorkGroupID.y * 64u + gl_LocalInvocationID.x);
+    uvec2 rw;
+
+    if (r >= pc.nrows)
+        return;
+    rw = rows[r];
+    for (uint i = rw.x; i < rw.x + rw.y; i++) {
+        ivec4 sp = spans[i];
+
+        if ((px < sp.y) || (px > sp.z))
+            continue;
+        g_ti = uint(sp.w);
+        g_si = uint(T.st);
+        shade(px, sp.x);
+    }
+}

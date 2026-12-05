@@ -164,6 +164,13 @@ nv4_pgraph_2d_flush_run(nv4_t *nv4)
     (void) nv4;
 }
 
+/* the NV10 T&L queue (nv10_celsius.c): these tests queue no vertices */
+void
+nv10_tl_drain(nv4_t *nv4)
+{
+    (void) nv4;
+}
+
 void
 nv4_pgraph_set_grobj(nv4_t *nv4, int word, int shift, int bits, uint32_t val)
 {
@@ -470,9 +477,16 @@ test_adjacent_depth(void)
     check_gpu(1, "adjacent depth");
 }
 
+/* A screen-to-screen copy behind a batch still in flight. The lane
+   queues it on the GPU behind the batch (nv4_gpu_copy): nothing is left
+   for the CPU, and the bytes are there once the vertical blank waits.
+   With NV4_GPU_NO_COPY (cpu = 1) it waits for the next flush on the CPU
+   (copy.pending) instead. */
 static void
-test_deferred_gpu_copy(void)
+test_deferred_gpu_copy(int cpu)
 {
+    const char *what = cpu ? "deferred copy (CPU)" : "deferred copy (GPU)";
+
     fill_vram();
     surfaces(0, 0, 0, 256, 0);
     dx5_state(0, 0);
@@ -480,11 +494,11 @@ test_deferred_gpu_copy(void)
     tri(0, 0, 64, 0, 0, 32, 0.5f, 0xff112233, 0xff445566, 0xff778899);
     memset(nv4->svga.vram + 0x40000, 0, 8192);
     CHECK(nv4_3d_copy(nv4, COL_BASE, 0x40000, 256, 256, 256, 32));
-    CHECK(nv4->batch3d->copy.pending);
+    CHECK(nv4->batch3d->copy.pending == cpu);
     nv4_3d_vblank(nv4, 0x40000, 0x41fff);
     CHECK(!nv4->batch3d->copy.pending);
     CHECK(!memcmp(nv4->svga.vram + COL_BASE, nv4->svga.vram + 0x40000, 8192));
-    check_gpu(1, "deferred copy");
+    check_gpu(1, what);
     nv4->batch3d->verify = 1;
 }
 
@@ -984,8 +998,14 @@ main(void)
     test_serial();
     test_adjacent_depth();
     test_texture_cache();
-    test_deferred_gpu_copy();
+    test_deferred_gpu_copy(0);
     test_nv10();
+    card_free();
+    /* the CPU's deferred copy, on a card whose lane copies nothing */
+    putenv("NV4_GPU_NO_COPY=1");
+    seen_batches = 0;
+    if (card_new())
+        test_deferred_gpu_copy(1);
     card_free();
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);

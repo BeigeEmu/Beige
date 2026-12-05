@@ -23,7 +23,7 @@
  *          fallback). Skipped without a Vulkan device.
  *
  *          The rasteriser is included as C so the test sees its engine;
- *          nv_gpu_vk.c is linked as it is.
+ *          vid_intel_i740_vk.c is linked as it is.
  *
  * Authors: Beige contributors.
  *
@@ -61,7 +61,7 @@ static uint8_t *sys0;
         }                                                              \
     } while (0)
 
-/* What the rasteriser and nv_gpu_vk.c reach outside themselves. */
+/* What the rasteriser and vid_intel_i740_vk.c reach outside themselves. */
 void
 pclog(const char *fmt, ...)
 {

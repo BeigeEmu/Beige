@@ -668,7 +668,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `queue_triangle()`) works on the FIFO thread: `queue_triangle()` hands it the triangle, which joins the batch by the
   render threads' own rules (`s3d_batch_accepts()`: one destination and Z buffer, rows that share no bytes, textures
   outside them); `s3d_gpu_spans()` walks its lines as `tri()` does (clipping, HC skips) into spans of one row; the
-  batch is shaded synchronously -- the write ranges and textures uploaded to the `nv_gpu_vk.c` VRAM mirror, one
+  batch is shaded synchronously -- the write ranges and textures uploaded to the VRAM mirror of `vid_s3_virge_vk.c` (its own copy of the plumbing), one
   workgroup per 64 pixels of a row, each invocation one pixel walking the row's spans in submission order (so overlap
   keeps the CPU's order), the write ranges copied back and only bytes that changed against the snapshot stored (CPU
   writes in between survive) -- when a triangle does not fit the batch, before a 2D BitBLT, when the guest polls the
@@ -685,8 +685,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   format, sampler, blend, fog, Z, clip, dither, filter and both perspective scales; `VT_*` pins a feature; exits 77
   without Vulkan): 25841 triangles in 9428 batches, 0 differ. Verified on `Work-Rigs\vk-virge\vk-virge-w98` (Win98
   SE's inbox ViRGE/DX driver, 3DMark 99 MAX at 800x600x16): Game 1 with `VIRGE_3D_VERIFY`, 105441 triangles in 2397
-  batches, 0 differ, none on the CPU. The benchmark stops at Game 2's "Processing textures" with the CPU renderer too
-  (EIP frozen at an FLD at B00D4004h with IF set and no interrupt taken: not the lane). Report:
+  batches, 0 differ, none on the CPU. The benchmark hangs at Game 2's "Processing textures" with the CPU renderer too:
+  the guest loops at B00D4004h (`while (u < 0) u += 128.0`) on a NaN u, from the inbox driver's triangle setup
+  (FDIVR at B00EE560h) dividing by a zero area -- two vertices clamped to screen (0,0) -- with no zero-area check.
+  The guest's bug, not the lane's nor the x87's (both FPUs, interpreter and recompiler hang alike). Report:
   `F:\Claude\Beige\Reports\Vulkan ports\virge.md`.
 - Aquarius VGA-22, an NCR 77C22E on 16-bit ISA (2026-12-02, `src/video/vid_ncr77c22.c`, `aquarius_vga22`;
   SC11483 RAMDAC, 512 KB/1 MB/2 MB, default 1 MB; BIOS NCR & Award N2.6, `roms/video/ncr/aquarius_vga22_ncr77c22e_n2.6.bin`).
@@ -758,6 +760,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   scaling destination undocumented); SR1B senses no TV; CRA0 an empty I2C bus. 3D bits fixed
   (DPF 29:28, scissor widths, alpha reference 5 MSBs, palette location; TexCtrl bit 17 and
   12/13 added). Verified: Win98 SE 4.11.01.4005 DxDiag DDraw/D3D7/D3D8 and overlay; NT4 OpenGL 3D Pipes.
+  GPU lane (2026-12-05; report `F:\Claude\Beige\Reports\Vulkan ports\savage.md`): option `gpu_raster`
+  ("Draw 3D on the host GPU (Vulkan)", off by default) draws triangles with a Vulkan compute kernel
+  (`vid_s3_savage_gpu.comp`, embedded as `savage_gpu_spv.h`: rerun `scripts/regen-savage-gpu-spv.sh` after editing
+  it) through the lane `vid_s3_savage_gpu.c` and Vulkan plumbing of its own (`vid_s3_savage_vk.c/.h`, a renamed copy
+  of `nv/nv_gpu_vk.c`; it asks for shaderInt64 and shaderFloat64 and refuses a device without them). The CPU makes
+  each triangle's records (`savage_gpu_tri_t`: set-up, flat colours, W, the binary64 edge terms) and the lane batches
+  them in 8x8 tiles, one batch in flight, drawn when the emulator next looks at VRAM; a triangle the lane cannot take
+  (log2f table not ready, past VRAM, a surface wider than its tiles, a texture or Z read from what the batch writes,
+  arena full, submit failed) is drawn on the CPU after the batch, the reason logged once. Bit-exact with the CPU
+  renderer: the kernel does in binary64 what the CPU does in C doubles (edges, e/area, Z, UVs; add/sub/mul `precise`,
+  so never fused; divide native and corrected to round to nearest with an fma residual), and log2f through a table of
+  the inputs where a float series misses the host's (`<global data dir>/savage-gpu-log2f.bin`, built on 4 threads at
+  first use; LOD triangles go to the CPU until it is ready). Texel fetches sit in `[[dont_unroll]]` loops: unrolled,
+  NVIDIA's pipeline compile took minutes and gigabytes. `vid_s3_savage_gpu_math.h` is the math for both sides (C, the
+  soft binary64 kept for `Savage.GpuMath`, `tests/video/savage_gpu_math_test.c`, and GLSL). `SAVAGE_3D_VERIFY=1` draws
+  every batch both ways and logs differing bytes (VRAM keeps the CPU's) and a count every 4096 batches.
+  Verified on the Savage4 (Manli AGP, Win98 SE, S3 4.11.01.8007): DxDiag's D3D7 test (32,096 batches), 3DMark 99 Max
+  game tests and S3's Savage Island S3TC demo (4,784 batches, 4.39 M triangles, DXT1 textures) under verify mode: 0 bytes
+  differed; no triangle went to the CPU. The Savage3D's path (`savage3d_gpu_triangle()`) has not run in a guest.
 - ATI 3D Rage Pro (Mach64 GT-B family, `MACH64_FLAG_RAGEPRO`): the GT-B's 2D/3D engines and
   scaler (`vid_ati_mach64_accel.c`, `vid_ati_mach64_3d.c`) plus what the Rage Pro adds. Cards: "ATI
   3D Rage Pro AGP" (`mach64_ragepro`, "GB" 4742h, BGA, AGP capability at 50h, 2/4/8 MB, four BIOSes,
@@ -842,6 +863,23 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB).
   `bp <addr> [n] spin` also parks the processor there (EB FE written over the instruction) for reading memory
   and page tables at that point; `unspin` puts the bytes back.
+  GPU lane (2026-12-04, branch `vk-mach64`): option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; or
+  `MACH64_GPU=1`) on the Rage Pro family (AGP, PCI, XL, LT Pro, on-board). The setup engine's triangles are walked
+  and timed on the CPU as before; their state and rows go into a batch that a Vulkan compute kernel
+  (`vid_ati_mach64_3d_gpu.comp`, SPIR-V via `scripts/regen-mach64-gpu-spv.sh` into `mach64_3d_gpu_spv.h`) shades,
+  one invocation per pixel walking its row's rows in draw order -- `mach64_rp_pixel` and the opaque span loop of
+  `mach64_rp_draw_spans_k` ported, its 4-pixel groups and scalar tail rounded as the CPU does. The kernel uses
+  doubles (`mach64_vk_desc_t.need_float64`, `vid_ati_mach64_vk.c`, its own copy of the plumbing: shaderFloat64 enabled, no lane without it), `precise`, and a correctly
+  rounded divide; `vid_ati_mach64_3d.c` is built with `-ffp-contract=off`. The GPU keeps a mirror of VRAM: a batch
+  uploads the pages it reads or writes that differ from a shadow copy, and its rows come back when something needs
+  them: an aperture access meeting its bytes (`mach64_gpu_touch()` in the banked, linear and big-endian handlers),
+  2D, trapezoids/lines, the scaler, the IDCT, bus master (`mach64_gpu_sync()`), every vertical blank. On the CPU,
+  with the reason logged once (and counted at close): AGP, VQ and YUV textures, destinations other than
+  1555/565/8888, error diffusion, rows past VRAM, a Z pitch narrower than the rows, a triangle reading its own
+  destination or Z; after a failed submit everything. The 3D Rage / Rage II trapezoid engine has no lane.
+  `MACH64_3D_VERIFY=1` shades each batch on the GPU, draws it again serially on the CPU from the same memory,
+  compares byte for byte ("Rage Pro 3D verify (GPU)" lines) and keeps the CPU's. Report:
+  `F:\Claude\Beige\Reports\Vulkan ports\mach64.md`.
 - Audio input (2026-11-01): every sound device whose real hardware could record takes the host's input
   (`sound_in_add_handler()`, host capture opened by `sound_in_start_input()` -- only while recording where
   the card allows -- and `DEVICE_AUDIO_IN` on the device, or on a board's internal sound device, else
@@ -1614,12 +1652,40 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     ProX-1330's C&T BIOS 293)). C&T 69030 (`CHIPS_69030` in `vid_chips_69000.c`, pipeline A only;
     on-board on the RadiSys EM440). SiS 6326 (`vid_sis6306.c` `chip`; 62x5-style 2D, overlay, 3D;
     `sis6326_pci/agp/onboard` (M747); from SiS's driver: BAR2 relocated VGA, cursor mirror 8378h, turbo
-    queue room in 82A8h, texture slots after the frame buffer) and the SiS 5597/5598 VGA (the 6326 minus
+    queue room in 82A8h, texture slots after the frame buffer; its 3D optionally on the host GPU: option
+    `gpu_raster` "Draw 3D on the host GPU (Vulkan)", off, 6326 cards only, or `SIS6326_GPU=1` -- prepared
+    triangles are batched on the accelerator thread and drawn by `vid_sis6326_3d_gpu.comp` (SPIR-V via
+    `scripts/regen-sis6326-gpu-spv.sh`; its own Vulkan plumbing `vid_sis6306_vk.c`, a copy of nv_gpu_vk, `need_float64`) on a VRAM mirror,
+    a workgroup per row, triangles in order, every float op as the CPU's (`precise`, `fdiv_cr`, x86 casts,
+    the LOD's double log2 in fp64 with a status word sending a batch too near a rounding boundary to the
+    CPU); drawn synchronously on 2D work, texture uploads, accel_sync, TSTATUS not idle and vblank; a
+    triangle whose rows overlap, whose colour and depth meet, whose texture reads its own writes or past
+    VRAM is drawn serially on the CPU (reasons logged at close); `SIS6326_3D_VERIFY=1` draws every batch
+    on both and logs any differing bytes, keeping the CPU's, and for the first 12 such batches probes the
+    first differing pixel on both sides (`sis6326_dbg` / the shader's `DBG` slots: coordinates, LOD, levels,
+    texels, colour stages); `SIS6326_GPU_FULLUP=1` uploads all of VRAM each batch. A batch's write ranges
+    stay disjoint (`sis6326_gpu_merge()`). Verified bit-exact in Win98 SE (SiS 4.10.1.0905, 1024x768x16):
+    DxDiag's D3D7 cube and 3DMark 99 Max (707591 triangles, 14742 batches, 0 bytes differ; 70 batches to
+    the CPU for LOD; report `Reports\Vulkan ports\sis6326.md`)) and the SiS 5597/5598 VGA (the 6326 minus
     3D/MPEG/TV/AGP, 1039:0200) with its chipset (`MACHINE_CHIPSET_SIS_5597` on `sis_5581*.c`, frame buffer
     carved from the top of RAM; the ASUS SP97-XV). Matrox G200 (`vid_mga.c` G100 path; WARP is an idle
     stand-in that drops setup/vertex DMA; DSTORG/SRCORG folded in by `mystique_g200_org_apply/undo`;
     `mystique_g200_sysmem_blit`; BES through `svga->overlay` and `mystique_g200_render`; card BIOS taken
-    from the MiTAC 6110Zu (`vei8`) system BIOS, which now has it on board). Matrox Ultima VLB (MGA-Athena,
+    from the MiTAC 6110Zu (`vei8`) system BIOS, which now has it on board). Matrox Mystique/Mystique 220,
+    Millennium II, G100 and G200 option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; 2026-12-05):
+    TRAP and TEXTURE_TRAP with ATYPE I/ZI go to a compute lane (`vid_mga_gpu.c/.h`, kernel
+    `vid_mga_gpu.comp`, SPIR-V `mga_gpu_spv.h`). The CPU walks each trapezoid's rows as `blit_trap` /
+    `blit_texture_trap` do (`mga_gpu_walk`, registers left as the CPU leaves them) and hands one span per
+    visible row; the kernel shades with doubles (needs `shaderFloat64`, else no lane), bit-exact with the CPU.
+    Batches are drawn before any other blit, CPU access to a page a batch touches, VSYNC, and when the FIFO
+    empties. Its Vulkan plumbing is its own (`vid_mga_gpu_vk.c/.h`, a copy of `nv_gpu_vk.c` with the
+    float64 opt-in, `MGA_VK_*`), so a change to either needs no tests of the other's cards. Anything else
+    (other ATYPEs, PWIDTH/TEXFMT/TEXCTL combinations it lacks, over 4096 rows) is drawn on the CPU, each
+    reason logged once and counted at close. `MGA_GPU_VERIFY=1` draws every batch again on the CPU from a
+    snapshot (a cloned `mystique_t` through the real CPU functions) and logs differing bytes; 3DMark 99 MAX's
+    whole benchmark on a Mystique: 10.6 M trapezoids, 0 bytes differed. Test `MGA.Gpu3D`
+    (`tests/video/mga_gpu_test.c`, random trapezoids on the 1064SG and G100). The 2064W has no 3D: no option.
+    Matrox Ultima VLB (MGA-Athena,
     `mga_ultima_vlb`; Matrox's SXCIEXT probe needs the Bt485 status ID 10b: `bt48x_set_id()`, this card
     only; Athena display mode counts start/offset in pixels; ILOAD data may come through the drawing
     registers -- `FIFO_WRITE_ATHENA_LONG`, as MGA24.DRV's REP MOVSD to 1C00h; misaligned VRAM-window accesses
@@ -1643,7 +1709,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (XR300 bit 5) and dithering (6/7) use our own patterns (the chip's are not known); MIP maps are not
     done (layout not known, the driver never enables them). Option `gpu_raster` (AT3D only, off; 2026-12-04,
     `Reports\Vulkan ports\at3d.md`): the 3D engine's triangles run as batches on the host GPU through
-    `nv_gpu_vk.c` (its `need_float64`: a device with shaderFloat64), kernel `vid_alliance_3d_gpu.comp`
+    `vid_alliance_vk.c` (its own copy of the plumbing; `need_float64`: a device with shaderFloat64), kernel `vid_alliance_3d_gpu.comp`
     (`scripts/regen-at3d-gpu-spv.sh`), double precision in the CPU's order, so bit-exact with the CPU
     renderer; each invocation owns pixels x mod g, y mod g (g 64 with tiled Z). `pm3d_sync()` waits for the
     batches before any other VRAM access: `pm_vram_read/write` (2D engine), the LFB's VRAM, the banked window
@@ -1672,6 +1738,24 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     SAA7114/Bt869 (`vid_tv_i2c.c`) on the VS bus: the decoder feeds `vid_vinput.c` into Stream A. VTG
     InterruptLine raises bit 5; VideoControl reads BypassPending/GPPending. `dev p2 vs` dumps the unit.
     Win2000's perm2 driver passes DxDiag; no Win9x driver fits these boards (Creative's checks its own).
+    3D on the host GPU (2026-12-04, option "Draw 3D on the host GPU (Vulkan)", `gpu_raster`, off; report
+    `Reports\Vulkan ports\permedia2.md`): a 3D trapezoid or rectangle (`r->use3d`) is walked in
+    `p2_raster_start/continue` as `p2_raster_run()` would (`p2g_capture()`: the raster state ends where the
+    CPU leaves it; the span error folded into each span's start values) into a batch of register states,
+    primitives and spans; `vid_permedia2_gpu.comp` (SPIR-V via `scripts/regen-permedia2-gpu-spv.sh`) is
+    `p2_fragment_3d()` per pixel, each row's spans in capture order, byte-masked atomic VRAM writes. S/T are
+    integers reproducing the CPU's doubles exactly (`vid_permedia2_gpu_coord.h`, shared by C and GLSL; test
+    `Permedia2.GpuCoord`), so the device needs shaderInt64 (`p2_vk_desc_t.shader_int64`, `vid_permedia2_vk.c`, its own copy of the plumbing). A batch runs
+    synchronously whenever anything else touches VRAM (`P2_GPU_SYNC`: p2_fb_read/write, the LFB and VGA
+    apertures, the video streams, vsync, `dev` dumps, reset, close); only its FB/LB/texture ranges go up and
+    its FB/LB ranges come back. Primitives the lane does not take run on the CPU, each reason logged once
+    and counted (`p2g_why_names[]`: other primitives, packed reads, host-memory textures, LB source reads,
+    odd pitch, x outside [0, pitch), S/T/Q past 2^52, colour/depth/texture bytes that meet). The shader's
+    `shade` word holds the shade flag in bits 7:0 and the pixel size in 15:8 (testing the whole word made
+    every flat primitive black, alpha 0). `P2_GPU_VERIFY=1` draws every batch again on the CPU from the same
+    VRAM, compares and keeps the CPU's bytes; `P2_GPU_VERIFY_DUMP=1` logs the first differing batches'
+    primitives, spans and bytes. Verified: Win2000 perm2, Final Reality 1.01 (D3D, P55C 233): 5008 batches,
+    2.89 M primitives on the GPU, 373 on the CPU (overlap), 0 bytes differed.
   - NVIDIA RIVA 128 (report section 2): PME is a register file (an idle media port); PMC INTR_EN_0
     is a 0/1/2 field resetting to 0, the INTR_0 SOFTWARE bit is read/write, INTR_READ_0 at 160h; NV_USER reads
     only FREE (10h) and zeros. RAMRO reason codes stay unverified (no document covers PFIFO/RAMRO).
@@ -2122,7 +2206,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     "Render threads" (default 2; rows y mod n, bit-exact) and "Draw 3D on the host GPU (Vulkan)" (off;
     `I81X_GPU=1`): `vid_intel_i81x_3d_gpu.comp` (SPIR-V via `scripts/regen-i81x-gpu-spv.sh`) mirrors the
     64 MB graphics address space, ranges copied in and out through the fences and the GTT, only dirty pages
-    uploaded; `nv_gpu_vk.c` plumbing. `I81X_3D_VERIFY=1` compares every parallel or GPU flush with serial CPU
+    uploaded; its own copy of the plumbing, `vid_intel_i81x_vk.c`. `I81X_3D_VERIFY=1` compares every parallel or GPU flush with serial CPU
     shading (none differed in DxDiag's D3D 7/8/9 tests and 3DMark 99's game tests). `I81X_TRACE=1` logs
     (buffers, flips, fences, per-render-target stats); `I81X_TRACE_FRAME=n` logs frames n..n+2 by primitive.
     3D takes emulated time (option "3D drawing takes emulated time", `timing_3d`, on): each 3D instruction
@@ -2288,7 +2372,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   their textures copied into the batch: AGP pages through `agpgart_bus_ptr()`, else byte by byte), triangle
   records, per-row spans of covered pixels -- and `vid_intel_i740_3d_gpu.comp` (SPIR-V via
   `scripts/regen-i740-gpu-spv.sh`) shades them, one invocation per pixel walking its row's spans in order, on
-  `nv_gpu_vk.c` (unchanged), 4 batches in flight. The timing model's pixel counts are still found on the CPU at
+  `vid_intel_i740_vk.c` (its own copy of the plumbing), 4 batches in flight. The timing model's pixel counts are still found on the CPU at
   once. With the lane on both sides take the level of detail's log2 from `i740_log2_det()` (an atanh series,
   constants by bit pattern; the kernel's copy is the same), as GPUs' log2 is not reproducible; off, the CPU
   path is the old one exactly (libm `log2f`, each triangle drawn at once). Copied textures are copied again
@@ -2636,6 +2720,26 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   The old span, one pixel wider, drew every shared edge twice: the light lines in Forsaken's intro videos,
   which it draws with fixed alpha 255/255 (additive). Report: `F:\Claude\Beige\Reports\Cirrus Laguna shared
   edges 2026-12-03.md`.
+  GPU lane (2026-12-05, branch `vk-laguna3d`): device option `gpu_raster`, "Draw 3D on the host GPU (Vulkan)", off
+  by default, on the 5464/5465 (`LAGUNA_GPU=1/0` overrides it). `laguna_3d_draw()` now only sets a primitive up into
+  spans (`laguna_span_t`: row, X range, walk order, start values; the per-pixel deltas in its state), drawn at once
+  by `laguna_3d_span()` without the lane, or kept in a batch (`laguna_b3_t`: states, spans, an arena with each map
+  and TLUT the batch uses, snapshotted by `tex_gen`/`tlut_gen`). A batch shares one colour/Z geometry and is drawn
+  by `vid_cl_gd546x_3d_gpu.comp` (SPIR-V in `laguna_3d_gpu_spv.h`, `scripts/regen-laguna-gpu-spv.sh`; through
+  its own copy of the Vulkan plumbing, `vid_cl_gd546x_vk.c`/`.h`, not the NVIDIA lanes' `nv_gpu_vk.c`): a workgroup
+  per row walking the row's spans in submission order, so the bytes are the CPU's; the changed VRAM pages go up, the
+  drawn lines come back. `laguna_3d_sync()` flushes before every other
+  RDRAM access (frame buffer and VGA window, BitBLTs, resize/auto BLTs, host data, V-Port, display-list frame buffer
+  writes, reset), at vblank, when full, on a geometry change and before a map is read from lines the batch draws.
+  On the CPU, logged once each by reason: primitives with host-memory colour/Z buffers, Z collision/Z_Hit, 8-bit Z
+  below 32 bpp or with COLOR_OFF (its Z byte lands in a later pixel), maps over 1 MB, debug pix3d; batches whose
+  pixels pass the pitch or the RDRAM, whose colour and Z lines meet, or with rows past 8191. `LAGUNA_3D_VERIFY=1`
+  redraws every GPU batch on the CPU, compares the bytes ("Laguna 3D verify (GPU)") and keeps the CPU's. The CPU
+  texture cache's invalidation range now covers the map's X byte offset (it can reach past the line). Test
+  Laguna.Gpu3D (`tests/video/laguna_3d_gpu_test.c`: random primitives on a CPU and a GPU card, compared at every
+  flush). 3DMark 99 Max on the 5465 (Win98 SE, 800x600x16) with the lane and the verifier: 305836 batches on the
+  GPU, none differed, 3131 3DMarks (3129 on the CPU). The lane is synchronous (one batch in flight, the drawn lines
+  read back each time): correct, not faster. Report: `F:\Claude\Beige\Reports\Vulkan ports\laguna3d.md`.
 - **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first to third stages;
   reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
   stage 2026-11-23.md`, `... - third stage 2026-11-23.md` and `... - fourth stage 2026-11-27.md`): the Imagine 128 Series 3
@@ -2795,6 +2899,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   800x600x16/32, REV4 2.14 at 800x600x32 and 800x600x8; second stage (DirectX 9.0c's DxDiag): DirectDraw tests on the T2R4
   (windowed, full-screen flipping), Direct3D 7 test on both (textured cube, flips at vblank), Media Player AVI on the
   T2R4 (YUV memory window), the tray clock right, the T2R4 PCI card and the T2R WRAM BIOS to the desktop. `BEIGE_N9_LOG=1` (2: every drawing command and register write) logs.
+  The 3D engine on the host GPU (2026-12-04, branch `vk-i128`; report `Reports\Vulkan ports\i128.md`): the 3D engine
+  lives in `vid_n9_i128_3d.c` (`vid_n9_i128_3d.h`), working on a context (`n9_3d_ctx_t`: registers, frame buffer,
+  dirty pages), not the card; `n9_3d_init()` takes every register a pixel needs into the state, and TRIAN_3D is split
+  into `n9_tri_setup()` / `n9_tri_span()` / `n9_tri_row()` with the old expressions. Option "Draw 3D on the host GPU
+  (Vulkan)" (`gpu_raster`, the T2R and T2R4 configs, off; `N9_GPU=1` forces it): TRIAN_3D sets up on the CPU and records each
+  row's span in a batch; a flush shades it on the GPU (`vid_n9_i128_gpu.comp`: a workgroup per row and 64 pixels, each
+  invocation walking its row's spans in order; `scripts/regen-n9-gpu-spv.sh` makes `n9_i128_gpu_spv.h`), the LOD from
+  a table of the host's `log2f` built at open. The batch keeps ranges (colour, Z, each texture level; ranges of one
+  buffer are joined until none meet); a triangle meeting them otherwise (another pitch or origin, a texture drawn into)
+  flushes first, and what the GPU cannot take (area pattern/stipple, past VRAM, misaligned, rows wider than the pitch,
+  colour meeting its own Z or texture) is drawn at once on the CPU, its reason logged once. Every other frame-buffer
+  access calls `n9_touch()` first (MW reads/writes, CSC, DLP, host DMA; 2D commands, VGA ports and memory, reset do
+  a whole flush); a batch is submitted at vblank and left in flight, one at most. `N9_3D_VERIFY=1` shades every batch
+  on the CPU too and logs any byte that differs. The Vulkan plumbing is the I128's own, `vid_n9_i128_vk.c` (a
+  renamed copy of `nv_gpu_vk.c`: `n9_vk_*`, environment `N9_VK_NO_IMPORT`/`N9_VK_SLOTS`/`N9_VK_TELEMETRY`), so a change
+  to either needs no test of the other. Test `tests/video/n9_i128_3d_gpu_test.c` (N9.Gpu3D): random TRIAN_3D states
+  on both Series, a CPU context against a batching GPU context, byte for byte. Verified: 3DMark 99 Max under Win98 SE
+  on the Revolution 3D (REV3D driver, 800x600x16, Z16, triple buffer) with the option and `N9_3D_VERIFY=1`: 20,004
+  batches, all on the GPU, 21.96 M triangles, 0 differed.
   Imagine 128 (2026-12-04, branch `n9-imagine128`; report `F:\Claude\Beige\Reports\Number Nine Imagine 128
   2026-12-04.md`): the same file, `N9_I128` and `N9_I128_2` beside the T2R/T2R4, sharing their engine, windows and
   register blocks. Series 1 (`n9_imagine128`, 105D:2309, 4/8 MB, BIOS 1.02.04): its VGA is a CL-GD5424 on the board
@@ -3016,7 +3139,7 @@ v1aud-dos`, F8 ->
   tiles shared by index, bit-exact). The PCX1's formats are not modelled. Developer options (frame dumps,
   `tools/pcx_dump.py`) need `cmake -D POWERVR_PCX_DEV=ON`.
   GPU lane (2026-12-04, option "Draw 3D on the host GPU (Vulkan)", `gpu_raster`, off): `vid_powervr_pcx_gpu.c`
-  (Beige-free, on `nv_gpu_vk.c`) with the kernel `vid_powervr_pcx_gpu.comp` (SPIR-V via
+  (Beige-free, on `vid_powervr_pcx_vk.c`, its own copy of the plumbing) with the kernel `vid_powervr_pcx_gpu.comp` (SPIR-V via
   `scripts/regen-powervr-gpu-spv.sh` into `src/include/beige/powervr_pcx_gpu_spv.h`). The chip is tile based
   and deferred, so a workgroup is one span and its 32 invocations the 32 cells: each runs the tile's planes over
   its own pixel with the schedule `pcxr_gpu_build()` expanded for that span (the instruction decoder's state runs
@@ -3033,7 +3156,18 @@ v1aud-dos`, F8 ->
   device). Verified (rig `Work-Rigs\vk-powervr\vk-pvr-w98`, Win98 SE, m3D driver, 3DMark 99 MAX's full benchmark
   at 800x600x16): 2031 frames on the GPU with `PCX_3D_VERIFY`, 0 pixels different, none left to the CPU; a second
   run 3661 frames, none left to the CPU. Speed (2026-12-05, P55C 233, 3DMark 99 MAX's benchmark, 600 emulated s, no builds
-  running): 310% of real time off, 299% on -- no gain on this machine. Report: `F:\Claude\Beige\Reports\Vulkan ports\powervr.md`.
+  running): 310% of real time off, 299% on -- no gain on this machine; but 3DMark's
+  score is 1205 off, 1381 on: a frame's end of render is 7.6 ms of emulated time or,
+  if the host is not done by then, held back until it is (`pcx_render_done()`), so the guest sees the host renderer's speed:
+  the lane draws a frame in ~4-9 ms against ~17-19 ms on the default three CPU threads (captured frames). The host is not
+  faster because the raster never ran on the emulation thread; the lane frees the render threads' cores. Report: `F:\Claude\Beige\Reports\Vulkan ports\powervr.md`.
+- GPU lanes' Vulkan plumbing (owner, 2026-12-05): only the NVIDIA cards (NV1, RIVA 128, RIVA TNT/NV10) use
+  `src/video/nv/nv_gpu_vk.c`. Every other card has its own renamed copy, `src/video/vid_<card>_vk.c` with
+  `src/include/beige/vid_<card>_vk.h` (`<p>_vk_*` functions and types, `<P>_VK_*` constants and environment --
+  `<P>_VK_SLOTS`, `<P>_VK_NO_IMPORT`, `<P>_VK_TELEMETRY`, telemetry file `<p>-gpu-telemetry.log`): Alliance AT3D
+  (`at3d`), Rage Pro (`mach64`), Intel 740 (`i740`), 810/815 (`i81x`), Permedia 2 (`p2`), PowerVR PCX (`pcx`), ViRGE
+  (`virge`), and before them Matrox (`mga`), Voodoo (`voodoo`) and Imagine 128 (`n9`). A new GPU port starts from a
+  copy of its own, never by linking `nv_gpu_vk.c`, so a change to one card's plumbing needs no tests of another's.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

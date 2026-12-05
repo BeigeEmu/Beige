@@ -3039,8 +3039,8 @@ i81x_3d_close(void *p)
    submits, so the GPU works while the guest goes on. A batch shaded
    serially (its rows alias) is left to the CPU.
 
-   Vulkan is opened at run time (nv_gpu_vk.c, shared with the NVIDIA
-   lanes), so a host without it only logs that the lane is off.
+   Vulkan is opened at run time (vid_intel_i81x_vk.c, the 810/815's own
+   copy of the plumbing), so a host without it only logs that the lane is off.
    I81X_3D_VERIFY=1 compares every batch with the CPU's result. */
 
 #ifndef I81X_GPU_HAVE_VULKAN
@@ -3070,13 +3070,13 @@ i3d_gpu_wait(UNUSED(i81x_3d_t *r), UNUSED(uint32_t lo), UNUSED(uint32_t hi))
 
 #else
 
-#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/vid_intel_i81x_vk.h>
 #    include <beige/i81x_3d_gpu_spv.h>
 
 #    define GPU_MEM   0x04000000u /* the graphics address space */
 #    define GPU_ROWS  2048
 #    define GPU_DOWNS I3D_RANGES
-#    define GPU_UPS   (I3D_RANGES * (1 + NV_GPU_SLOTS * GPU_DOWNS))
+#    define GPU_UPS   (I3D_RANGES * (1 + I81X_VK_SLOTS * GPU_DOWNS))
 
 /* Records as the kernel reads them (std430, every field 4 bytes). */
 typedef struct {
@@ -3121,7 +3121,7 @@ _Static_assert(I3D_NATTR == 14, "the kernel interpolates 14 attributes");
 
 /* A batch in flight: the ranges it draws into, to copy back. */
 typedef struct {
-    nv_gpu_vk_slot_t *vk;
+    i81x_vk_slot_t *vk;
     int               pending;
     uint64_t          seq;
     uint32_t          dlo[GPU_DOWNS], dhi[GPU_DOWNS]; /* [lo, hi) */
@@ -3129,8 +3129,8 @@ typedef struct {
 } i3d_gpu_slot_t;
 
 typedef struct i3d_gpu_t {
-    nv_gpu_vk_t    vk;
-    i3d_gpu_slot_t slot[NV_GPU_SLOTS];
+    i81x_vk_t    vk;
+    i3d_gpu_slot_t slot[I81X_VK_SLOTS];
     int            next;
     uint64_t       seq;
     uint32_t       row_count[GPU_ROWS], row_first[GPU_ROWS];
@@ -3146,7 +3146,7 @@ static struct i3d_gpu_t *
 i3d_gpu_init(i81x_3d_t *r)
 {
     i3d_gpu_t             *g = (i3d_gpu_t *) calloc(1, sizeof(i3d_gpu_t));
-    const nv_gpu_vk_desc_t d = {
+    const i81x_vk_desc_t d = {
         .tag       = "i81x GPU",
         .app_name  = "Beige Intel 815",
         .vram_size = GPU_MEM,
@@ -3161,7 +3161,7 @@ i3d_gpu_init(i81x_3d_t *r)
     };
 
     (void) r;
-    if (!g || !nv_gpu_vk_open(&g->vk, &d)) {
+    if (!g || !i81x_vk_open(&g->vk, &d)) {
         free(g);
         return NULL;
     }
@@ -3178,7 +3178,7 @@ i3d_gpu_init(i81x_3d_t *r)
 static void
 i3d_gpu_xfer(i81x_3d_t *r, uint32_t lo, uint32_t hi, int in)
 {
-    uint8_t *stage = (uint8_t *) r->gpu->vk.b[NV_GPU_B_VSTAGE].map;
+    uint8_t *stage = (uint8_t *) r->gpu->vk.b[I81X_VK_B_VSTAGE].map;
 
     while (lo < hi) {
         uint32_t run;
@@ -3201,10 +3201,10 @@ static void
 i3d_gpu_complete(i81x_3d_t *r, i3d_gpu_slot_t *sl)
 {
     i3d_gpu_t *g  = r->gpu;
-    uint64_t   t0 = nv_gpu_now_us(), t1;
+    uint64_t   t0 = i81x_vk_now_us(), t1;
 
     g->vk.vkWaitForFences(g->vk.dev, 1, &sl->vk->fence, VK_TRUE, UINT64_MAX);
-    t1 = nv_gpu_now_us();
+    t1 = i81x_vk_now_us();
     g->us_wait += t1 - t0;
     if (sl->vk->qpool) {
         uint64_t ts[4];
@@ -3224,7 +3224,7 @@ i3d_gpu_complete(i81x_3d_t *r, i3d_gpu_slot_t *sl)
         for (uint32_t pg = (sl->dlo[i] + 0xfff) >> 12; ((pg + 1) << 12) <= sl->dhi[i]; pg++)
             r->dirty[pg] = 0;
     }
-    g->us_down += nv_gpu_now_us() - t1;
+    g->us_down += i81x_vk_now_us() - t1;
     sl->pending = 0;
 }
 
@@ -3436,27 +3436,27 @@ i3d_gpu_shade(i81x_3d_t *r)
     int              xmax  = 0, chunks;
     uint32_t         pc[3];
     uint64_t         t0;
-    int              why = NV_GPU_FB_NOROWS;
+    int              why = I81X_VK_FB_NOROWS;
 
     if (!r->nspans || !r->nwr)
         goto fallback;
     for (int i = 0; i < r->nrng; i++) {
         if (r->rng_hi[i] > GPU_MEM) {
-            why = NV_GPU_FB_PASTVRAM;
+            why = I81X_VK_FB_PASTVRAM;
             goto fallback;
         }
     }
     /* this slot's last batch (and any older one) first */
     if (sl->pending)
         i3d_gpu_wait(r, 0, 0xffffffff);
-    gs  = (i3d_gpu_state_t *) sl->vk->rech[NV_GPU_R_STATES].map;
-    gsp = (i3d_gpu_span_t *) sl->vk->rech[NV_GPU_R_SPANS].map;
-    gr  = (i3d_gpu_row_t *) sl->vk->rech[NV_GPU_R_ROWS].map;
+    gs  = (i3d_gpu_state_t *) sl->vk->rech[I81X_VK_R_STATES].map;
+    gsp = (i3d_gpu_span_t *) sl->vk->rech[I81X_VK_R_SPANS].map;
+    gr  = (i3d_gpu_row_t *) sl->vk->rech[I81X_VK_R_ROWS].map;
     cb  = sl->vk->cb;
 
     for (int i = 0; i < r->nds; i++)
         i3d_gpu_pack(&gs[i], &r->ds[i]);
-    memcpy(sl->vk->rech[NV_GPU_R_TRIS].map, r->tris, sizeof(i3d_tri_t) * r->ntris);
+    memcpy(sl->vk->rech[I81X_VK_R_TRIS].map, r->tris, sizeof(i3d_tri_t) * r->ntris);
 
     /* the spans grouped by row, each row in submission order */
     memset(g->row_count, 0, sizeof(g->row_count));
@@ -3487,7 +3487,7 @@ i3d_gpu_shade(i81x_3d_t *r)
         goto fallback;
 
     /* ranges in and out (I81X_GPU_REUPLOAD=1: all of them, every batch) */
-    t0     = nv_gpu_now_us();
+    t0     = i81x_vk_now_us();
     g->nup = 0;
     if (g->reupload)
         memset(r->dirty, 1, 0x4000);
@@ -3497,7 +3497,7 @@ i3d_gpu_shade(i81x_3d_t *r)
         down[i].srcOffset = down[i].dstOffset = r->wr_lo[i];
         down[i].size                          = r->wr_hi[i] - r->wr_lo[i];
     }
-    g->us_up += nv_gpu_now_us() - t0;
+    g->us_up += i81x_vk_now_us() - t0;
 
     {
         VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
@@ -3517,11 +3517,11 @@ i3d_gpu_shade(i81x_3d_t *r)
             g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, sl->vk->qpool, 0);
         }
         if (g->nup)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, g->nup, g->up);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[I81X_VK_B_VSTAGE].buf, g->vk.b[I81X_VK_B_VRAM].buf, g->nup, g->up);
         for (int i = 0; i < 4; i++)
             if (rc[i].size)
                 g->vk.vkCmdCopyBuffer(cb, sl->vk->rech[i].buf, sl->vk->rec[i].buf, 1, &rc[i]);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        i81x_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         if (sl->vk->qpool)
@@ -3533,21 +3533,21 @@ i3d_gpu_shade(i81x_3d_t *r)
         pc[2] = GPU_MEM - 1;
         g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         g->vk.vkCmdDispatch(cb, nrows, chunks, 1);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        i81x_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
         if (sl->vk->qpool)
             g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, sl->vk->qpool, 2);
-        g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VSTAGE].buf, r->nwr, down);
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[I81X_VK_B_VRAM].buf, g->vk.b[I81X_VK_B_VSTAGE].buf, r->nwr, down);
         if (sl->vk->qpool)
             g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, sl->vk->qpool, 3);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        i81x_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_HOST_READ_BIT);
         g->vk.vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
         si.pCommandBuffers    = &cb;
         g->vk.vkResetFences(g->vk.dev, 1, &sl->vk->fence);
         if (g->vk.vkQueueSubmit(g->vk.queue, 1, &si, sl->vk->fence) != VK_SUCCESS) {
-            why = NV_GPU_FB_SUBMIT;
+            why = I81X_VK_FB_SUBMIT;
             goto fallback;
         }
     }
@@ -3567,7 +3567,7 @@ i3d_gpu_shade(i81x_3d_t *r)
 
 fallback:
     g->fallbacks++;
-    nv_gpu_vk_fallback(&g->vk, why);
+    i81x_vk_fallback(&g->vk, why);
     return 0;
 }
 
@@ -3579,15 +3579,15 @@ i3d_gpu_close(i81x_3d_t *r)
     if (!g)
         return;
     i3d_gpu_wait(r, 0, 0xffffffff);
-    nv_gpu_log("i81x GPU: %llu batches on the GPU, %llu left to the CPU; %llu KB up (%llu us), %llu KB down (%llu us), waiting %llu us\n",
+    i81x_vk_log("i81x GPU: %llu batches on the GPU, %llu left to the CPU; %llu KB up (%llu us), %llu KB down (%llu us), waiting %llu us\n",
                (unsigned long long) g->batches, (unsigned long long) g->fallbacks, (unsigned long long) (g->up_bytes >> 10),
                (unsigned long long) g->us_up, (unsigned long long) (g->down_bytes >> 10), (unsigned long long) g->us_down,
                (unsigned long long) g->us_wait);
-    nv_gpu_log("i81x GPU: on the GPU: uploads %llu us, kernel %llu us, download %llu us; %llu spans in %llu rows\n",
+    i81x_vk_log("i81x GPU: on the GPU: uploads %llu us, kernel %llu us, download %llu us; %llu spans in %llu rows\n",
                (unsigned long long) (g->ts_ns[0] / 1000), (unsigned long long) (g->ts_ns[1] / 1000),
                (unsigned long long) (g->ts_ns[2] / 1000), (unsigned long long) g->spans, (unsigned long long) g->rows);
-    nv_gpu_vk_fallbacks(&g->vk, 1);
-    nv_gpu_vk_close(&g->vk);
+    i81x_vk_fallbacks(&g->vk, 1);
+    i81x_vk_close(&g->vk);
     free(g);
     r->gpu = NULL;
 }

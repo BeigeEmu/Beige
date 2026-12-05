@@ -69,6 +69,14 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Verite.Core COMMAND verite_core_tests)
 
+    # The Permedia 2 GPU lane's texture coordinates against the CPU's doubles
+    add_executable(permedia2_gpu_coord_tests permedia2_gpu_coord_test.c)
+    target_compile_options(permedia2_gpu_coord_tests PRIVATE -O2)
+    if(NOT MSVC)
+        target_link_libraries(permedia2_gpu_coord_tests PRIVATE m)
+    endif()
+    add_test(NAME Permedia2.GpuCoord COMMAND permedia2_gpu_coord_tests)
+
     add_executable(mach64_accel_tests vid_ati_mach64_accel_test.c)
     target_include_directories(mach64_accel_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
@@ -217,7 +225,7 @@ if(BUILD_TESTING)
 
         # The Intel 740's GPU lane against its CPU rasteriser
         add_executable(i740_3d_gpu_tests i740_3d_gpu_test.c
-            ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
+            ${PROJECT_SOURCE_DIR}/src/video/vid_intel_i740_vk.c)
         target_compile_definitions(i740_3d_gpu_tests PRIVATE I740_GPU_HAVE_VULKAN)
         target_compile_options(i740_3d_gpu_tests PRIVATE -ffp-contract=off)
         target_include_directories(i740_3d_gpu_tests PRIVATE
@@ -230,7 +238,7 @@ if(BUILD_TESTING)
 
         # The Alliance ProMotion-AT3D's GPU lane against its CPU renderer
         add_executable(at3d_gpu_tests at3d_gpu_test.c
-            ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
+            ${PROJECT_SOURCE_DIR}/src/video/vid_alliance_vk.c)
         target_compile_definitions(at3d_gpu_tests PRIVATE PM3D_GPU_HAVE_VULKAN)
         target_compile_options(at3d_gpu_tests PRIVATE $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
         target_include_directories(at3d_gpu_tests PRIVATE
@@ -259,7 +267,7 @@ if(BUILD_TESTING)
         add_executable(powervr_pcx_gpu_tests powervr_pcx_gpu_test.c
             ${PROJECT_SOURCE_DIR}/src/video/vid_powervr_pcx_render.c
             ${PROJECT_SOURCE_DIR}/src/video/vid_powervr_pcx_gpu.c
-            ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
+            ${PROJECT_SOURCE_DIR}/src/video/vid_powervr_pcx_vk.c)
         target_compile_definitions(powervr_pcx_gpu_tests PRIVATE PCX_GPU_HAVE_VULKAN)
         target_include_directories(powervr_pcx_gpu_tests PRIVATE
             ${PROJECT_SOURCE_DIR}/src/video
@@ -273,7 +281,7 @@ if(BUILD_TESTING)
         # The S3 ViRGE's GPU lane against its CPU renderer (77: no Vulkan device)
         add_executable(s3_virge_gpu_tests vid_s3_virge_gpu_test.c vid_s3_virge_gpu_test_stubs.c
             vid_s3_virge_gpu_test_link.c
-            ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
+            ${PROJECT_SOURCE_DIR}/src/video/vid_s3_virge_vk.c)
         target_compile_definitions(s3_virge_gpu_tests PRIVATE VIRGE_GPU_HAVE_VULKAN)
         target_include_directories(s3_virge_gpu_tests PRIVATE
             ${PROJECT_SOURCE_DIR}/src/include
@@ -291,7 +299,58 @@ if(BUILD_TESTING)
         target_link_libraries(s3_virge_gpu_tests PRIVATE m)
         add_test(NAME S3.VirgeGpu COMMAND s3_virge_gpu_tests)
         set_tests_properties(S3.VirgeGpu PROPERTIES SKIP_RETURN_CODE 77)
+
+        # The Imagine 128's GPU lane against its CPU renderer
+        add_executable(n9_i128_3d_gpu_tests n9_i128_3d_gpu_test.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_n9_i128_vk.c)
+        target_compile_definitions(n9_i128_3d_gpu_tests PRIVATE N9_GPU_HAVE_VULKAN)
+        target_compile_options(n9_i128_3d_gpu_tests PRIVATE -ffp-contract=off)
+        target_include_directories(n9_i128_3d_gpu_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_BINARY_DIR}/src/include
+            ${NV4_TEST_VK_INCLUDE_DIR}
+        )
+        target_link_libraries(n9_i128_3d_gpu_tests PRIVATE m)
+        add_test(NAME N9.Gpu3D COMMAND n9_i128_3d_gpu_tests)
+
+        # The Laguna3D's GPU lane against its CPU renderer
+        add_executable(laguna_3d_gpu_tests laguna_3d_gpu_test.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_cl_gd546x_vk.c)
+        target_compile_definitions(laguna_3d_gpu_tests PRIVATE LAGUNA_GPU_HAVE_VULKAN)
+        target_include_directories(laguna_3d_gpu_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_SOURCE_DIR}/src/cpu
+            ${PROJECT_BINARY_DIR}/src/include
+            ${NV4_TEST_VK_INCLUDE_DIR}
+        )
+        target_link_libraries(laguna_3d_gpu_tests PRIVATE m)
+        add_test(NAME Laguna.Gpu3D COMMAND laguna_3d_gpu_tests)
     endif()
+
+    # The Matrox Mystique/G100's GPU lane against blit_trap()/blit_texture_trap()
+    # (its own Vulkan plumbing, vid_mga_gpu_vk.c; skips itself without a device)
+    if(NV4_TEST_VK_INCLUDE_DIR)
+        add_executable(mga_gpu_tests mga_gpu_test.c mga_gpu_test_stubs.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_mga_gpu.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_mga_gpu_vk.c)
+        target_compile_definitions(mga_gpu_tests PRIVATE MGA_GPU_HAVE_VULKAN)
+        target_compile_options(mga_gpu_tests PRIVATE -ffp-contract=off)
+        target_include_directories(mga_gpu_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_SOURCE_DIR}/src/cpu
+            ${PROJECT_BINARY_DIR}/src/include
+            ${NV4_TEST_VK_INCLUDE_DIR}
+        )
+        target_link_libraries(mga_gpu_tests PRIVATE m)
+        add_test(NAME MGA.Gpu3D COMMAND mga_gpu_tests)
+    endif()
+
+    # S3 Savage GPU lane: the kernel's software binary64, log2 series and x86
+    # conversions (vid_s3_savage_gpu_math.h, built as C) against the host's
+    add_executable(savage_gpu_math_tests savage_gpu_math_test.c savage_gpu_math_soft.c)
+    target_compile_options(savage_gpu_math_tests PRIVATE $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+    target_link_libraries(savage_gpu_math_tests PRIVATE m)
+    add_test(NAME Savage.GpuMath COMMAND savage_gpu_math_tests 2000000 997)
 
     add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c mach64_busmaster_test_stubs.c)
     target_include_directories(mach64_busmaster_tests PRIVATE

@@ -2,6 +2,13 @@
    instructions, plus reset/failure and parser control checks. */
 #include "../../src/video/vid_ati_mach64_idct.c"
 
+/* The Rage Pro's GPU lane (vid_ati_mach64_3d.c) is not built here. */
+void
+mach64_3d_gpu_sync(mach64_t *mach64)
+{
+    (void) mach64;
+}
+
 static unsigned failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%d: %s\n", __LINE__, #c); failures++; } } while (0)
 void pclog(const char *fmt, ...) { (void) fmt; }

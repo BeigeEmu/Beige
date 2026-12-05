@@ -466,13 +466,24 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
         dci.enabledExtensionCount   = 1;
         dci.ppEnabledExtensionNames = &host_ext;
     }
-    if (d->need_float64) {
-        static VkPhysicalDeviceFeatures f64;
+    VkPhysicalDeviceFeatures feat = { 0 };
+    if (d->shader_int64) {
+        /* 64-bit integers in the shader (the Permedia 2 lane) */
+        PFN_vkGetPhysicalDeviceFeatures get_features = (PFN_vkGetPhysicalDeviceFeatures) vk->gipa(vk->inst, "vkGetPhysicalDeviceFeatures");
+        VkPhysicalDeviceFeatures        have         = { 0 };
 
-        memset(&f64, 0, sizeof(f64));
-        f64.shaderFloat64     = VK_TRUE;
-        dci.pEnabledFeatures = &f64;
+        if (get_features)
+            get_features(vk->pd, &have);
+        if (!have.shaderInt64) {
+            nv_gpu_log("%s: %s has no 64-bit integers in shaders\n", vk->tag, props.deviceName);
+            return 0;
+        }
+        feat.shaderInt64 = VK_TRUE;
     }
+    if (d->need_float64)
+        feat.shaderFloat64 = VK_TRUE;
+    if (d->shader_int64 || d->need_float64)
+        dci.pEnabledFeatures = &feat;
     qci.queueFamilyIndex     = vk->qfam;
     qci.queueCount           = 1;
     qci.pQueuePriorities     = &prio;

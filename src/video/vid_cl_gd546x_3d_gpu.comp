@@ -1,0 +1,674 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          Cirrus Logic Laguna3D (GD5464/GD5465) -- GPU lane span shader.
+ *
+ *          The kernel side of the GPU lane in vid_cl_gd546x.c: the CPU
+ *          pixel pipeline there (laguna_3d_pixel, laguna_texel and their
+ *          helpers) ported operation for operation, all in integers, so
+ *          the bytes it writes are the CPU's.
+ *
+ *          Memory (binding 0) is a mirror of the RDRAM's linear layout,
+ *          the batch's lines all below the RDRAM's size; texture maps and
+ *          TLUTs are copies in the arena (binding 1). The CPU did the
+ *          setup: a span is a row's run of pixels with the interpolators'
+ *          values where its walk starts, and pixel k of the walk has
+ *          value + k * step (+ k (k - 1) / 2 * second step for the
+ *          perspective texture coordinates, 64-bit as uvec2).
+ *
+ *          A workgroup covers 64 pixels of one row; each invocation owns
+ *          one pixel and walks the row's spans in submission order, so
+ *          overlapping primitives land in draw order with no barriers. The
+ *          batch's primitives share their colour/Z geometry and each
+ *          pixel's bytes lie inside its own row's lines (vid_cl_gd546x.c
+ *          checks), so no two rows touch the same byte. Bytes are written
+ *          with atomics: neighbouring pixels share a word.
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-laguna-gpu-spv.sh
+ *          after changing this file.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#version 450
+
+layout(local_size_x = 64) in;
+
+/* laguna_gpu_state_t and laguna_gpu_span_t in vid_cl_gd546x.c: every field
+   4 bytes, same order. */
+struct state_t {
+    uint inst, ctl0, cmin, cmax, tx0, tx1, tx2, col0, col1, clipx, clipy;
+    uint pat[8];
+    int  bpp, pmode, pitch, cx_off, cy_off, zy_off;
+    int  tex, tw, th, tmode, tbpp, toff, tlut, tlut_off, tlutw, filt;
+    int  pat_x, pat_y, stipple, pattern, dither, fetch, color_off;
+    uint da_main, da_ortho;
+    int  dco[3];
+    int  dzo, dao, d2uo, d2vo, pad;
+};
+
+struct span_t {
+    int  y, xa, xb, x0, step, skip, n, prim;
+    int  c[3];
+    int  z, a;
+    uint u[2], v[2], du[2], dv[2];
+    int  pad;
+};
+
+layout(std430, binding = 0) buffer Mem { uint mem[]; };
+layout(std430, binding = 1) readonly buffer Texm { uint texm[]; };
+layout(std430, binding = 2) readonly buffer States { state_t st[]; };
+layout(std430, binding = 3) readonly buffer Unused { uint unused_[]; };
+layout(std430, binding = 4) readonly buffer Spans { span_t spans[]; };
+layout(std430, binding = 5) readonly buffer Rows { uvec2 rows[]; }; /* first span, count */
+
+layout(push_constant) uniform PC {
+    uint nrows; /* rows of this dispatch */
+    uint size;  /* the mirror's bytes */
+} pc;
+
+uint g_si;
+#define S st[g_si]
+
+/* ---- memory ---- */
+uint
+rd8(uint a)
+{
+    if (a >= pc.size)
+        return 0u;
+    return (mem[a >> 2] >> ((a & 3u) * 8u)) & 0xffu;
+}
+
+uint
+rdn(uint a, int n)
+{
+    uint v = 0u;
+
+    for (int i = 0; i < n; i++)
+        v |= rd8(a + uint(i)) << (uint(i) * 8u);
+    return v;
+}
+
+void
+wr8(uint a, uint v)
+{
+    uint sh;
+
+    if (a >= pc.size)
+        return;
+    sh = (a & 3u) * 8u;
+    atomicAnd(mem[a >> 2], ~(0xffu << sh));
+    atomicOr(mem[a >> 2], (v & 0xffu) << sh);
+}
+
+void
+wrn(uint a, uint v, int n)
+{
+    for (int i = 0; i < n; i++)
+        wr8(a + uint(i), v >> (uint(i) * 8u));
+}
+
+uint
+tex8(uint a)
+{
+    return (texm[a >> 2] >> ((a & 3u) * 8u)) & 0xffu;
+}
+
+/* ---- helpers (laguna_*) ---- */
+int
+clamp255(int v)
+{
+    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+}
+
+int
+x5(uint v)
+{
+    v &= 0x1fu;
+    return int((v << 3) | (v >> 2));
+}
+
+int
+x6(uint v)
+{
+    v &= 0x3fu;
+    return int((v << 2) | (v >> 4));
+}
+
+int
+x3(uint v)
+{
+    v &= 7u;
+    return int((v << 5) | (v << 2) | (v >> 1));
+}
+
+void
+texel_at(int u, int v, out ivec3 rgb, out int mask, out int alpha)
+{
+    uint t, i;
+
+    if ((S.tx0 & 0x08u) != 0u)
+        u = (u < 0) ? 0 : ((u >= S.tw) ? (S.tw - 1) : u);
+    else
+        u &= S.tw - 1;
+    if ((S.tx0 & 0x80u) != 0u)
+        v = (v < 0) ? 0 : ((v >= S.th) ? (S.th - 1) : v);
+    else
+        v &= S.th - 1;
+    i = uint(v * S.tw + u);
+
+    mask  = 0;
+    alpha = 255;
+    uint to = uint(S.toff);
+    switch (S.tmode) {
+        case 0:
+        case 1:
+        case 2:
+            if (S.tmode == 0) {
+                uint b = tex8(to + (i >> 1));
+
+                t = ((u & 1) != 0) ? (b >> 4) : (b & 15u);
+            } else
+                t = tex8(to + i);
+            if (S.tlut != 0) {
+                uint e = texm[uint(S.tlutw) + ((t + uint(S.tlut_off)) & 0xffu)];
+
+                rgb  = ivec3(int((e >> 16) & 0xffu), int((e >> 8) & 0xffu), int(e & 0xffu));
+                mask = int(e & 1u);
+            } else {
+                if (S.tmode == 0)
+                    t *= 17u;
+                rgb  = ivec3(int(t));
+                mask = int(t & 1u);
+            }
+            break;
+        case 3:
+            t   = tex8(to + i);
+            rgb = ivec3(x3(t >> 5), x3(t >> 2), int(t & 3u) * 0x55);
+            break;
+        case 4:
+            t   = tex8(to + i * 2u) | (tex8(to + i * 2u + 1u) << 8);
+            rgb = ivec3(x5(t >> 11), x6(t >> 5), x5(t));
+            break;
+        case 5:
+            t     = tex8(to + i * 2u) | (tex8(to + i * 2u + 1u) << 8);
+            rgb   = ivec3(x5(t >> 10), x5(t >> 5), x5(t));
+            mask  = ((t & 0x8000u) != 0u) ? 1 : 0;
+            alpha = (mask != 0) ? 255 : 0;
+            break;
+        case 12:
+            t     = tex8(to + i * 2u) | (tex8(to + i * 2u + 1u) << 8);
+            rgb   = ivec3(int((t >> 8) & 15u) * 17, int((t >> 4) & 15u) * 17, int(t & 15u) * 17);
+            alpha = int(t >> 12) * 17;
+            mask  = ((t & 0x8000u) != 0u) ? 1 : 0;
+            break;
+        default: {
+            uint p0 = tex8(to + i * 4u), p1 = tex8(to + i * 4u + 1u), p2 = tex8(to + i * 4u + 2u), p3 = tex8(to + i * 4u + 3u);
+
+            rgb   = ivec3(int(p2), int(p1), int(p0));
+            alpha = int(p3);
+            mask  = ((p3 & 0x80u) != 0u) ? 1 : 0;
+            break;
+        }
+    }
+}
+
+void
+texel(int u, int v, out ivec3 rgb, out int mbit, out int mask_all, out int mask_any, out int alpha)
+{
+    int pol = ((S.tx0 & 0x100000u) != 0u) ? 1 : 0;
+    int iu = u >> 16, iv = v >> 16;
+
+    if (S.filt == 0) {
+        texel_at(iu, iv, rgb, mbit, alpha);
+        mask_all = mask_any = (mbit == pol) ? 1 : 0;
+        return;
+    }
+
+    if (S.filt == 2) {
+        int   uu = u - 0x8000, vv = v - 0x8000;
+        int   fu = (uu >> 8) & 0xff, fv = (vv >> 8) & 0xff;
+        ivec3 c0, c1, c2, c3;
+        int   m0, m1, m2, m3, a0, a1, a2, a3;
+        int   w0, w1, w2, w3;
+
+        iu = uu >> 16;
+        iv = vv >> 16;
+        texel_at(iu, iv, c0, m0, a0);
+        texel_at(iu + 1, iv, c1, m1, a1);
+        texel_at(iu, iv + 1, c2, m2, a2);
+        texel_at(iu + 1, iv + 1, c3, m3, a3);
+        w0    = (256 - fu) * (256 - fv);
+        w1    = fu * (256 - fv);
+        w2    = (256 - fu) * fv;
+        w3    = fu * fv;
+        rgb   = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) >> 16;
+        alpha = (a0 * w0 + a1 * w1 + a2 * w2 + a3 * w3) >> 16;
+        mbit  = m0;
+        mask_all = 1;
+        if ((w0 != 0) && (m0 != pol))
+            mask_all = 0;
+        if ((w1 != 0) && (m1 != pol))
+            mask_all = 0;
+        if ((w2 != 0) && (m2 != pol))
+            mask_all = 0;
+        if ((w3 != 0) && (m3 != pol))
+            mask_all = 0;
+        mask_any = 0;
+        if (((w0 != 0) && (m0 == pol)) || ((w1 != 0) && (m1 == pol)) || ((w2 != 0) && (m2 == pol)) || ((w3 != 0) && (m3 == pol)))
+            mask_any = 1;
+        return;
+    }
+
+    {
+        int   fu = (u >> 14) & 3, fv = (v >> 14) & 3;
+        int   du = (fu == 0) ? 0 : ((fu == 3) ? 1 : -1);
+        int   dv = (fv == 0) ? 0 : ((fv == 3) ? 1 : -1);
+        ivec3 a, b;
+        int   ma, mb, aa, ab;
+
+        if ((du >= 0) && (dv >= 0)) {
+            texel_at(iu + du, iv + dv, rgb, mbit, alpha);
+            mask_all = mask_any = (mbit == pol) ? 1 : 0;
+            return;
+        }
+        if ((du < 0) && (dv < 0)) {
+            texel_at(iu, iv, a, ma, aa);
+            texel_at(iu + 1, iv + 1, b, mb, ab);
+        } else if (du < 0) {
+            texel_at(iu, iv + dv, a, ma, aa);
+            texel_at(iu + 1, iv + dv, b, mb, ab);
+        } else {
+            texel_at(iu + du, iv, a, ma, aa);
+            texel_at(iu + du, iv + 1, b, mb, ab);
+        }
+        rgb      = (a + b) >> 1;
+        alpha    = (aa + ab) >> 1;
+        mbit     = ma;
+        mask_all = ((ma == pol) && (mb == pol)) ? 1 : 0;
+        mask_any = ((ma == pol) || (mb == pol)) ? 1 : 0;
+    }
+}
+
+ivec3
+unpack_(uint d)
+{
+    switch (S.pmode) {
+        case 1:
+            return ivec3(x3(d >> 5), x3(d >> 2), int(d & 3u) * 0x55);
+        case 2:
+            return ivec3(x5(d >> 11), x6(d >> 5), x5(d));
+        case 3:
+            return ivec3(x5(d >> 10), x5(d >> 5), x5(d));
+        case 4:
+        case 5:
+            return ivec3(int((d >> 16) & 0xffu), int((d >> 8) & 0xffu), int(d & 0xffu));
+        default:
+            return ivec3(int(d & 0xffu));
+    }
+}
+
+int
+dither_add(int c, int d, int dropped)
+{
+    if (dropped <= 0)
+        return c;
+    c += (d << dropped) >> 3;
+    return (c > 255) ? 255 : c;
+}
+
+uint
+pack_(ivec3 rgb, uint old, int d)
+{
+    if (d >= 0) {
+        switch (S.pmode) {
+            case 1:
+                rgb.x = dither_add(rgb.x, d, 5);
+                rgb.y = dither_add(rgb.y, d, 5);
+                rgb.z = dither_add(rgb.z, d, 6);
+                break;
+            case 2:
+                rgb.x = dither_add(rgb.x, d, 3);
+                rgb.y = dither_add(rgb.y, d, 2);
+                rgb.z = dither_add(rgb.z, d, 3);
+                break;
+            case 3:
+                rgb.x = dither_add(rgb.x, d, 3);
+                rgb.y = dither_add(rgb.y, d, 3);
+                rgb.z = dither_add(rgb.z, d, 3);
+                break;
+            default:
+                break;
+        }
+    }
+    switch (S.pmode) {
+        case 1:
+            return uint(rgb.x & 0xe0) | uint((rgb.y >> 3) & 0x1c) | uint(rgb.z >> 6);
+        case 2:
+            return (uint(rgb.x >> 3) << 11) | (uint(rgb.y >> 2) << 5) | uint(rgb.z >> 3);
+        case 3:
+            return (old & 0x8000u) | (uint(rgb.x >> 3) << 10) | (uint(rgb.y >> 3) << 5) | uint(rgb.z >> 3);
+        case 4:
+        case 5:
+            return (old & 0xff000000u) | (uint(rgb.x) << 16) | (uint(rgb.y) << 8) | uint(rgb.z);
+        default:
+            return uint(rgb.x & 0xff);
+    }
+}
+
+bool
+z_pass(uint mode, uint znew, uint zold)
+{
+    switch (mode) {
+        case 0u:
+            return znew >= zold;
+        case 1u:
+            return znew > zold;
+        case 2u:
+            return znew <= zold;
+        case 3u:
+            return znew < zold;
+        case 4u:
+            return znew != zold;
+        case 5u:
+            return znew == zold;
+        default:
+            return true;
+    }
+}
+
+bool
+in_bounds(ivec3 rgb, int en, uint mn, uint mx)
+{
+    for (int k = 0; k < 3; k++) {
+        int sh = 16 - k * 8;
+
+        if ((en & (1 << k)) == 0)
+            continue;
+        if ((rgb[k] < int((mn >> uint(sh)) & 0xffu)) || (rgb[k] > int((mx >> uint(sh)) & 0xffu)))
+            return false;
+    }
+    return true;
+}
+
+#define IM_Z_ON     0x00002000u
+#define IM_LIGHTING 0x00040000u
+
+/* laguna_3d_pixel */
+void
+pixel(int x, int y, ivec3 c, uint z, int a, int u, int v, int n)
+{
+    uint  inst = S.inst;
+    ivec3 src;
+    uint  addr, zaddr = 0u, old = 0u;
+    uint  zmode   = (S.ctl0 >> 28) & 7u;
+    bool  write_z = false, have_old = false;
+    int   xp = x + S.pat_x, yp = y + S.pat_y;
+    int   talpha = 255;
+
+    if (((S.clipx & 0x80000000u) != 0u) && (x > int((S.clipx >> 16) & 0x7ffu)))
+        return;
+    if (((S.clipx & 0x8000u) != 0u) && (x < int(S.clipx & 0x7ffu)))
+        return;
+    if (((S.clipy & 0x80000000u) != 0u) && (y > int((S.clipy >> 16) & 0x7ffu)))
+        return;
+    if (((S.clipy & 0x8000u) != 0u) && (y < int(S.clipy & 0x7ffu)))
+        return;
+    if ((x < 0) || (y < 0))
+        return;
+
+    if (S.stipple != 0) {
+        uint bit;
+
+        if (n >= 0)
+            bit = (S.pat[S.pat_y & 7] >> uint(n & 31)) & 1u;
+        else
+            bit = (S.pat[(yp >> 1) & 7] >> uint(((yp & 1) << 4) + (xp & 15))) & 1u;
+        if (bit == 0u)
+            return;
+    }
+
+    addr = uint(y + S.cy_off) * uint(S.pitch) + uint(S.cx_off) + uint(x * S.bpp);
+
+    if ((inst & IM_Z_ON) != 0u) {
+        bool z8 = (S.ctl0 & 0x10000u) != 0u;
+        uint zold, znew = (z >> 16) & 0xffffu;
+        bool pass;
+
+        if (z8) {
+            zaddr = addr + 3u;
+            zold  = rdn(zaddr, 1);
+            znew >>= 8;
+        } else {
+            zaddr = uint(y + S.zy_off) * uint(S.pitch) + uint(x * 2);
+            zold  = rdn(zaddr, 2);
+        }
+        pass = z_pass((S.ctl0 >> 20) & 0xfu, znew, zold);
+        /* (Z collision: those primitives are drawn on the CPU) */
+        switch (zmode) {
+            case 0u:
+                if (!pass)
+                    return;
+                write_z = true;
+                break;
+            case 1u:
+                if (!pass)
+                    return;
+                break;
+            case 2u:
+                write_z = true;
+                break;
+            case 3u:
+                if (pass)
+                    wrn(zaddr, znew, z8 ? 1 : 2);
+                return;
+            default:
+                return;
+        }
+    }
+
+    if (S.pattern != 0) {
+        uint bit = (S.pat[(yp >> 1) & 7] >> uint(((yp & 1) << 4) + (xp & 15))) & 1u;
+        uint cc  = (bit != 0u) ? S.col1 : S.col0;
+
+        src = ivec3(int((cc >> 16) & 0xffu), int((cc >> 8) & 0xffu), int(cc & 0xffu));
+    } else
+        src = ivec3(clamp255(c.x >> 16), clamp255(c.y >> 16), clamp255(c.z >> 16));
+
+    if (S.tex != 0) {
+        ivec3 t;
+        int   mbit, mall, many, ta;
+        bool  use_tex;
+        bool  mask_en = (S.tx0 & 0x200000u) != 0u, mask_fn = (S.tx0 & 0x400000u) != 0u;
+        bool  as_src  = (S.tx0 & 0x20000u) != 0u;
+        int   pol     = ((S.tx0 & 0x100000u) != 0u) ? 1 : 0;
+
+        texel(u, v, t, mbit, mall, many, ta);
+        if (!mask_en)
+            use_tex = !as_src;
+        else if (!mask_fn) {
+            if (many == 0)
+                return;
+            use_tex = !as_src;
+        } else
+            use_tex = (mbit == pol);
+
+        if (use_tex && ((S.tx1 & 0x07000000u) != 0u)) {
+            bool inb = in_bounds(t, int((S.tx1 >> 24) & 7u), S.tx1, S.tx2);
+
+            if (((S.tx1 & 0x08000000u) != 0u) ? inb : !inb)
+                return;
+        }
+        if (use_tex) {
+            src    = t;
+            talpha = ta;
+        }
+    }
+
+    if ((inst & IM_LIGHTING) != 0u) {
+        int   lsel = int((S.ctl0 >> 25) & 3u);
+        ivec3 light;
+
+        if (lsel == 1)
+            light = ivec3(clamp255(a >> 16));
+        else if (lsel == 2)
+            light = ivec3(int((S.col1 >> 16) & 0xffu), int((S.col1 >> 8) & 0xffu), int(S.col1 & 0xffu));
+        else
+            light = ivec3(clamp255(c.x >> 16), clamp255(c.y >> 16), clamp255(c.z >> 16));
+        if ((S.tex != 0) || (S.pattern != 0) || (lsel != 0))
+            src = (src * (light + 1)) >> 8;
+    }
+
+    if (S.color_off != 0) {
+        if (write_z)
+            wrn(zaddr, (z >> 16) & 0xffffu, 2);
+        return;
+    }
+
+    if (((S.ctl0 & 0x87b0u) != 0u) || (S.pmode == 3) || (S.pmode >= 4) || (S.fetch != 0)) {
+        old      = rdn((S.bpp == 4) ? (addr & ~3u) : addr, S.bpp);
+        have_old = true;
+    }
+
+    if (have_old && (S.fetch != 0)) {
+        if (((S.ctl0 & 0x10u) != 0u) && ((S.pmode == 3) || (S.pmode == 4))) {
+            bool m  = (S.pmode == 3) ? ((old & 0x8000u) != 0u) : ((old & 0x80000000u) != 0u);
+            bool mp = (S.ctl0 & 0x20u) != 0u;
+
+            if (m != mp)
+                return;
+        }
+    }
+    if (have_old && ((S.ctl0 & 0x380u) != 0u)) {
+        ivec3 d   = unpack_(old);
+        bool  inb = in_bounds(d, int((S.ctl0 >> 7) & 7u), S.cmin, S.cmax);
+
+        if (((S.ctl0 & 0x400u) != 0u) ? inb : !inb)
+            return;
+    }
+
+    if ((S.ctl0 & 0x8000u) != 0u) {
+        int   amode = int((S.ctl0 >> 11) & 3u);
+        int   sa, da;
+        ivec3 dst;
+        int   dsel = int((S.ctl0 >> 13) & 3u);
+
+        if (amode == 0) {
+            sa = int((S.da_main >> 16) & 0x1ffu);
+            da = int((S.da_ortho >> 16) & 0x1ffu);
+        } else if (amode == 2) {
+            sa = clamp255(a >> 16) + 1;
+            da = 256 - sa + 1;
+        } else if (amode == 1) {
+            sa = talpha + 1;
+            da = 257 - sa;
+        } else {
+            sa = (S.pmode >= 4) ? int((old >> 24) + 1u) : 256;
+            da = 257 - sa;
+        }
+        if (sa > 256)
+            sa = 256;
+        if (da > 256)
+            da = 256;
+        if (dsel == 1)
+            dst = ivec3(int((S.col0 >> 16) & 0xffu), int((S.col0 >> 8) & 0xffu), int(S.col0 & 0xffu));
+        else if (dsel == 2)
+            dst = ivec3(clamp255(c.x >> 16), clamp255(c.y >> 16), clamp255(c.z >> 16));
+        else
+            dst = unpack_(old);
+        src = ivec3(clamp255((src.x * sa + dst.x * da) >> 8), clamp255((src.y * sa + dst.y * da) >> 8),
+                    clamp255((src.z * sa + dst.z * da) >> 8));
+    }
+
+    if ((S.pmode == 0) && ((S.ctl0 & 0x40u) != 0u)) {
+        int mn = int(S.cmin >> 24), mx = int(S.cmax >> 24);
+
+        if (src.x < mn)
+            src.x = mn;
+        if (src.x > mx)
+            src.x = mx;
+    }
+
+    {
+        int  d  = (S.dither != 0) ? int((S.pat[yp & 7] >> uint((xp & 7) << 2)) & 0xfu) : -1;
+        uint px = pack_(src, old, d);
+
+        if (S.bpp == 4)
+            wrn(addr & ~3u, px, 4);
+        else
+            wrn(addr, px, S.bpp);
+    }
+    if (write_z) {
+        if ((S.ctl0 & 0x10000u) != 0u)
+            wrn(zaddr, (z >> 24) & 0xffu, 1);
+        else
+            wrn(zaddr, (z >> 16) & 0xffffu, 2);
+    }
+}
+
+/* 64-bit arithmetic modulo 2^64 on (low, high) */
+uvec2
+add64(uvec2 a, uvec2 b)
+{
+    uint c;
+    uint lo = uaddCarry(a.x, b.x, c);
+
+    return uvec2(lo, a.y + b.y + c);
+}
+
+uvec2
+mul64(uvec2 a, uint k)
+{
+    uint hi, lo;
+
+    umulExtended(a.x, k, hi, lo);
+    return uvec2(lo, hi + a.y * k);
+}
+
+/* (int32_t) (value >> 8) of an 8.24 coordinate */
+int
+coord(uvec2 a)
+{
+    return int((a.x >> 8) | (a.y << 24));
+}
+
+void
+main()
+{
+    uint  r  = gl_WorkGroupID.x;
+    int   px = int(gl_WorkGroupID.y * 64u + gl_LocalInvocationID.x);
+    uvec2 rw;
+
+    if (r >= pc.nrows)
+        return;
+    rw = rows[r];
+    for (uint i = rw.x; i < rw.x + rw.y; i++) {
+        span_t sp = spans[i];
+        uint   k, tk;
+        int    d2u, d2v;
+        uvec2  uu, vv;
+
+        if ((px < sp.xa) || (px > sp.xb))
+            continue;
+        if ((((sp.skip & 1) != 0) && (px == sp.xa)) || (((sp.skip & 2) != 0) && (px == sp.xb)))
+            continue;
+        g_si = uint(sp.prim);
+        k    = uint((px - sp.x0) * sp.step);
+        tk   = (k * (k - 1u)) >> 1;
+        d2u  = S.d2uo;
+        d2v  = S.d2vo;
+        uu   = add64(add64(uvec2(sp.u[0], sp.u[1]), mul64(uvec2(sp.du[0], sp.du[1]), k)),
+                     mul64(uvec2(uint(d2u), (d2u < 0) ? 0xffffffffu : 0u), tk));
+        vv   = add64(add64(uvec2(sp.v[0], sp.v[1]), mul64(uvec2(sp.dv[0], sp.dv[1]), k)),
+                     mul64(uvec2(uint(d2v), (d2v < 0) ? 0xffffffffu : 0u), tk));
+        pixel(px, sp.y,
+              ivec3(sp.c[0] + int(k) * S.dco[0], sp.c[1] + int(k) * S.dco[1], sp.c[2] + int(k) * S.dco[2]),
+              uint(sp.z + int(k) * S.dzo), sp.a + int(k) * S.dao, coord(uu), coord(vv), sp.n);
+    }
+}

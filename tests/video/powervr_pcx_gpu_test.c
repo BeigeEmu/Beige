@@ -54,7 +54,7 @@ pclog(const char *fmt, ...)
     va_end(ap);
 }
 
-/* nv_gpu_vk.c's fatal errors */
+/* vid_powervr_pcx_vk.c's fatal errors */
 void
 fatal(const char *fmt, ...)
 {
@@ -66,7 +66,7 @@ fatal(const char *fmt, ...)
     exit(2);
 }
 
-/* nv_gpu_vk.c's telemetry file (NV_GPU_TELEMETRY, never set here) */
+/* vid_powervr_pcx_vk.c's telemetry file (PCX_VK_TELEMETRY, never set here) */
 char usr_path[1024];
 
 FILE *

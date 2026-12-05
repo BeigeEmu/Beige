@@ -62,6 +62,10 @@
 #include <beige/vid_tv_i2c.h>
 #include <beige/plat_unused.h>
 #include <beige/debug_cmd.h>
+#ifdef P2_GPU_HAVE_VULKAN
+#    include <beige/vid_permedia2_vk.h>
+#    include <beige/permedia2_gpu_spv.h>
+#endif
 
 #define P2_ROM_DIR "roms/video/3dlabs/permedia2/"
 
@@ -408,7 +412,17 @@ typedef struct p2_t {
     uint8_t  *snap;      /* Packed copies: the current span's source. */
     size_t    snap_cap;
     uint32_t  lfb_writes; /* Debug ("dev p2 tags"): aperture writes since the last call. */
+    struct p2_gpu_t *gpu;   /* The GPU lane (device option gpu_raster), or NULL. */
+    int       gpu_pending;  /* Its batch holds spans VRAM does not have yet. */
 } p2_t;
+
+#ifdef P2_GPU_HAVE_VULKAN
+static void p2_gpu_flush(p2_t *p2);
+/* Anything that touches VRAM first runs the GPU lane's batch. */
+#    define P2_GPU_SYNC(p2) do { if ((p2)->gpu_pending) p2_gpu_flush(p2); } while (0)
+#else
+#    define P2_GPU_SYNC(p2) do { } while (0)
+#endif
 
 static video_timings_t timing_p2_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 10, .read_w = 10, .read_l = 10 };
 static video_timings_t timing_p2_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 10, .read_w = 10, .read_l = 10 };
@@ -475,6 +489,9 @@ static void
 p2_vsync_callback(svga_t *svga)
 {
     p2_t *p2 = (p2_t *) svga->priv;
+
+    /* The frame shows what the GPU lane drew. */
+    P2_GPU_SYNC(p2);
 
     /* The border follows the palette entry, which the BIOS loads after AR11. */
     svga->overscan_color = p2_vtg_active(p2) ? 0x000000 : svga->pallook[svga->attrregs[0x11]];
@@ -1210,6 +1227,8 @@ p2_lfb_readb(uint32_t addr, void *priv)
 {
     const p2_t *p2 = (p2_t *) priv;
 
+    P2_GPU_SYNC((p2_t *) p2);
+
     return p2->svga.vram[addr & p2->vram_mask];
 }
 
@@ -1221,6 +1240,8 @@ p2_lfb_readw(uint32_t addr, void *priv)
 {
     const p2_t *p2 = (p2_t *) priv;
 
+    P2_GPU_SYNC((p2_t *) p2);
+
     if (addr & 1)
         return p2_lfb_readb(addr, priv) | (p2_lfb_readb(addr + 1, priv) << 8);
     return *(uint16_t *) &p2->svga.vram[addr & p2->vram_mask];
@@ -1230,6 +1251,8 @@ static uint32_t
 p2_lfb_readl(uint32_t addr, void *priv)
 {
     const p2_t *p2 = (p2_t *) priv;
+
+    P2_GPU_SYNC((p2_t *) p2);
 
     if (addr & 3)
         return p2_lfb_readw(addr, priv) | ((uint32_t) p2_lfb_readw(addr + 2, priv) << 16);
@@ -1243,6 +1266,8 @@ p2_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
     p2_t          *p2   = (p2_t *) priv;
     const uint8_t  mask = p2->bypass_mask >> ((addr & 3) << 3);
 
+    P2_GPU_SYNC(p2);
+
     addr &= p2->vram_mask;
     p2->lfb_writes++;
     p2->svga.vram[addr] = (p2->svga.vram[addr] & ~mask) | (val & mask);
@@ -1255,6 +1280,8 @@ p2_lfb_writew(uint32_t addr, uint16_t val, void *priv)
     p2_t          *p2   = (p2_t *) priv;
     const uint16_t mask = p2->bypass_mask >> ((addr & 2) << 3);
     uint16_t      *v;
+
+    P2_GPU_SYNC(p2);
 
     if (addr & 1) {
         p2_lfb_writeb(addr, val, priv);
@@ -1273,6 +1300,8 @@ p2_lfb_writel(uint32_t addr, uint32_t val, void *priv)
 {
     p2_t     *p2 = (p2_t *) priv;
     uint32_t *v;
+
+    P2_GPU_SYNC(p2);
 
     if (addr & 3) {
         p2_lfb_writew(addr, val, priv);
@@ -1768,6 +1797,7 @@ p2_vs_enabled(const p2_t *p2, int b)
 static void
 p2_vs_vram_write(p2_t *p2, uint32_t addr, const uint8_t *src, int n)
 {
+    P2_GPU_SYNC(p2);
     for (int i = 0; i < n; i++) {
         const uint32_t a = (addr + i) & p2->vram_mask;
 
@@ -2009,6 +2039,7 @@ p2_vsb_line(p2_t *p2)
     row = s->rows[0]++;
     if ((ctl & VSBC_COMBINE) && inter)
         row = (row << 1) + field;
+    P2_GPU_SYNC(p2);
     addr   = p2_vs_row_addr(p2, P2_VSB_BASE, 0, row);
     tv_row = ((line - p2_vs_active_first(s)) << 1) + s->field;
     first  = (int) (VSR(p2, P2_VSB_BASE + VS_START_DATA) & 0x7ff) / cpp;
@@ -2984,6 +3015,7 @@ p2_fb_read(p2_t *p2, int64_t addr, int bpp)
     const uint8_t *vram = p2->svga.vram;
     uint32_t       v    = 0;
 
+    P2_GPU_SYNC(p2);
     if ((addr < 0) || (addr > (int64_t) p2->vram_size - bpp))
         return 0;
     for (int i = 0; i < bpp; i++)
@@ -2996,6 +3028,7 @@ p2_fb_write(p2_t *p2, int64_t addr, int bpp, uint32_t val, uint32_t hwmask)
 {
     uint8_t *vram = p2->svga.vram;
 
+    P2_GPU_SYNC(p2);
     if ((addr < 0) || (addr > (int64_t) p2->vram_size - bpp))
         return;
     for (int i = 0; i < bpp; i++) {
@@ -4267,6 +4300,944 @@ p2_fragment_3d(p2_t *p2, int x, int y)
     p2_fb_write(p2, addr, bpp, value, p2->gp[TAG_FB_HW_WRITE_MASK]);
 }
 
+#ifdef P2_GPU_HAVE_VULKAN
+/* ------------------------------------------------------------------------- */
+/* GPU lane (device option gpu_raster): 3D primitives on the host GPU        */
+/*                                                                           */
+/* A 3D trapezoid or rectangle is walked here as p2_raster_run() would walk  */
+/* it (the raster state ends where the CPU leaves it), but its spans go into */
+/* a batch instead of through p2_fragment_3d(). vid_permedia2_gpu.comp runs  */
+/* the fragment path for every pixel of a row, the row's spans in the order  */
+/* they came, so the result is the CPU's byte for byte. The batch runs when  */
+/* anything else touches VRAM (p2_fb_read/write, the apertures, the VGA      */
+/* window, the video streams, the frame's end, reset, close): the CPU never  */
+/* sees memory behind the GPU. A primitive the lane cannot take (reasons in  */
+/* p2g_why_names[]) runs on the CPU as before. P2_GPU_VERIFY=1 runs every    */
+/* batch on the CPU too and compares (the CPU's result is kept).             */
+/* ------------------------------------------------------------------------- */
+
+#    define P2G_STATE_WORDS 320
+#    define P2G_STATES      512
+#    define P2G_PRIMS       16384
+#    define P2G_SPANS       131072
+#    define P2G_CHUNKS      262144
+#    define P2G_TEXRANGES   32
+
+typedef struct {
+    int64_t  d[10]; /* X steps: R, G, B, Z, S, T, Q, F, Ks, Kd */
+    uint32_t state, cmd, shade, alpha;
+} p2g_prim_t;
+
+typedef struct {
+    int64_t  v[11]; /* 0, then the row's start values (the span error applied) */
+    int32_t  y, x0, xs, ncols;
+    uint32_t prim, pad;
+} p2g_span_t;
+
+typedef struct {
+    int32_t y, x0, x1, pad0, first, count, pad1, pad2;
+} p2g_chunk_t;
+
+/* The state record's registers, in the shader's S_* order. */
+static const uint16_t p2g_state_tags[54] = {
+    TAG_SCISSOR_MODE, TAG_SCISSOR_MIN, TAG_SCISSOR_MAX, TAG_SCREEN_SIZE, TAG_AREA_STIPPLE_MODE,
+    TAG_AREA_STIPPLE_PAT, TAG_AREA_STIPPLE_PAT + 1, TAG_AREA_STIPPLE_PAT + 2, TAG_AREA_STIPPLE_PAT + 3,
+    TAG_AREA_STIPPLE_PAT + 4, TAG_AREA_STIPPLE_PAT + 5, TAG_AREA_STIPPLE_PAT + 6, TAG_AREA_STIPPLE_PAT + 7,
+    TAG_COLOR_DDA_MODE, TAG_CONSTANT_COLOR, TAG_COLOR, TAG_TEXTURE_COLOR_MODE, TAG_KS_START, TAG_KD_START,
+    TAG_TEXTURE_READ_MODE, TAG_TEXTURE_ADDR_MODE, TAG_YUV_MODE, TAG_TEXTURE_DATA_FORMAT, TAG_TEXTURE_MAP_FORMAT,
+    TAG_TEXEL_LUT_MODE, TAG_TEXEL_LUT_INDEX, TAG_TEXTURE_BASE, TAG_ALPHA_MAP_LOWER, TAG_ALPHA_MAP_UPPER,
+    TAG_CHROMA_LOWER, TAG_CHROMA_UPPER, TAG_FOG_MODE, TAG_FOG_COLOR, TAG_DEPTH_MODE, TAG_STENCIL_MODE, TAG_WINDOW,
+    TAG_LB_READ_MODE, TAG_LB_READ_FORMAT, TAG_LB_WRITE_FORMAT, TAG_STENCIL_DATA, TAG_LB_WINDOW_BASE, TAG_DEPTH,
+    TAG_STENCIL, TAG_LB_WRITE_MODE, TAG_FB_WRITE_MODE, TAG_FB_WINDOW_BASE, TAG_FB_PIXEL_OFFSET, TAG_FB_WRITE_CONFIG,
+    TAG_ALPHA_BLEND_MODE, TAG_DITHER_MODE, TAG_FB_READ_MODE, TAG_FB_SOFT_WRITE_MASK, TAG_LOGICAL_OP_MODE,
+    TAG_FB_HW_WRITE_MASK
+};
+#    define P2G_LUT 64
+
+/* Why a primitive went to the CPU. */
+enum {
+    P2G_WHY_PRIM,    /* not a trapezoid or rectangle */
+    P2G_WHY_PACKED,  /* packed framebuffer reads */
+    P2G_WHY_HOSTTEX, /* texture in host memory */
+    P2G_WHY_LBSRC,   /* depth or stencil from the localbuffer source */
+    P2G_WHY_PITCH,   /* no pitch, or an odd pixel size */
+    P2G_WHY_XRANGE,  /* pixels left of 0 or past the pitch: rows would alias */
+    P2G_WHY_STQ,     /* texture coordinates past 2^52 */
+    P2G_WHY_OVERLAP, /* its colour, depth and texture bytes meet */
+    P2G_WHY_SIZE,    /* too big for one batch */
+    P2G_WHY_SUBMIT,  /* the batch could not be submitted (the whole batch) */
+    P2G_WHY_COUNT
+};
+
+static const char *const p2g_why_names[P2G_WHY_COUNT] = {
+    "not a trapezoid or rectangle", "packed framebuffer", "host-memory texture", "localbuffer source data",
+    "no pitch or odd pixel size", "pixels outside the pitch", "texture coordinates too large",
+    "colour, depth and texture memory overlap", "too big for a batch", "submit failed"
+};
+
+typedef struct p2_gpu_t {
+    p2_vk_t vk;
+    int         verify;
+    int         busy;
+    uint32_t   *states;
+    int         nstates;
+    p2g_prim_t *prims;
+    int         nprims;
+    p2g_span_t *spans;
+    int32_t    *vlo; /* each span's visible x range */
+    int32_t    *vhi;
+    uint64_t   *order;
+    int         nspans;
+    int64_t     chunk_est;
+    int64_t     key[7];
+    int64_t     fb_lo, fb_hi; /* bytes the batch draws into (empty: lo >= hi) */
+    int64_t     lb_lo, lb_hi;
+    int64_t     tex_lo[P2G_TEXRANGES], tex_hi[P2G_TEXRANGES];
+    int         ntex;
+    uint32_t    st[P2G_STATE_WORDS];
+    uint64_t    batches, prims_gpu, spans_gpu, prims_cpu, why[P2G_WHY_COUNT];
+    uint64_t    verify_batches, verify_bad_batches, verify_bad_bytes;
+    uint64_t    us_run;
+} p2_gpu_t;
+
+static int
+p2g_meet(int64_t alo, int64_t ahi, int64_t blo, int64_t bhi)
+{
+    return (alo < ahi) && (blo < bhi) && (alo < bhi) && (blo < ahi);
+}
+
+static void
+p2g_grow(int64_t *lo, int64_t *hi, int64_t a, int64_t b)
+{
+    if (a >= b)
+        return;
+    if (*lo >= *hi) {
+        *lo = a;
+        *hi = b;
+        return;
+    }
+    *lo = MIN(*lo, a);
+    *hi = MAX(*hi, b);
+}
+
+static void
+p2g_reset_batch(p2_gpu_t *g)
+{
+    g->nstates = g->nprims = g->nspans = g->ntex = 0;
+    g->chunk_est                                  = 0;
+    g->fb_lo = g->fb_hi = g->lb_lo = g->lb_hi = 0;
+}
+
+/* The bytes the texture unit may read: the whole map after the wrap modes,
+   a texel either side (YUV 4:2:2 pairs). */
+static void
+p2g_tex_range(p2_t *p2, int64_t *lo, int64_t *hi)
+{
+    const uint32_t trm   = p2->gp[TAG_TEXTURE_READ_MODE];
+    const uint32_t tmf   = p2->gp[TAG_TEXTURE_MAP_FORMAT];
+    const uint32_t tdf   = p2->gp[TAG_TEXTURE_DATA_FORMAT];
+    const int64_t  w     = (int64_t) 1 << ((trm >> 9) & 15);
+    const int64_t  h     = (int64_t) 1 << ((trm >> 13) & 15);
+    const int64_t  rows  = (h - 1) * (int64_t) p2_pitch(tmf) * ((tmf & (1 << 16)) ? -1 : 1);
+    const int64_t  base  = p2->gp[TAG_TEXTURE_BASE] & 0xffffff;
+    const int64_t  tmin  = base + MIN(0, rows) - 1;
+    const int64_t  tmax  = base + MAX(0, rows) + w; /* last texel + 1 */
+    const int      fmt   = (tdf & 15) | ((tdf >> 2) & 16);
+    int64_t        a;
+    int64_t        b;
+
+    switch ((tmf >> 19) & 7) {
+        case 1:
+            a = tmin * 2;
+            b = (tmax + 1) * 2;
+            break;
+        case 2:
+            a = tmin * 4;
+            b = (tmax + 1) * 4;
+            break;
+        case 3:
+            a = tmin >> 1;
+            b = (tmax >> 1) + 1;
+            break;
+        case 4:
+            a = tmin * 3;
+            b = (tmax + 1) * 3;
+            break;
+        default:
+            a = tmin;
+            b = tmax + 1;
+            break;
+    }
+    if (fmt == 19) {
+        a = MIN(a, tmin * 2);
+        b = MAX(b, (tmax + 1) * 2);
+    }
+    *lo = MAX(0, a);
+    *hi = MIN((int64_t) p2->vram_size, b);
+}
+
+enum {
+    P2G_TAKEN,
+    P2G_FULL, /* not with this batch: run it, then try again */
+    P2G_CPU
+};
+
+/* Walk the current primitive into the batch. On anything but P2G_TAKEN the
+   raster state and the batch are as they were. */
+static int
+p2g_capture(p2_t *p2, int *why)
+{
+    p2_gpu_t          *g     = p2->gpu;
+    p2_raster_t       *r     = &p2->raster;
+    const p2_raster_t  save  = *r;
+    const uint32_t    *gp    = p2->gp;
+    const uint32_t     cmd   = r->command;
+    const uint32_t     dm    = gp[TAG_DEPTH_MODE];
+    const uint32_t     sm    = gp[TAG_STENCIL_MODE];
+    const uint32_t     win   = gp[TAG_WINDOW];
+    const int          uselb = (dm & 1) || (sm & 1) || (win & 8);
+    const int          tex   = (cmd & RENDER_TEXTURE) && (gp[TAG_TEXTURE_READ_MODE] & 1);
+    const uint32_t     wc    = gp[TAG_FB_WRITE_CONFIG];
+    const uint32_t     lrm   = gp[TAG_LB_READ_MODE];
+    const int64_t      fpit  = p2_pitch(wc);
+    const int64_t      lpit  = p2_pitch(lrm);
+    const int64_t      fsign = (wc & FBRM_ORIGIN_BOT) ? -1 : 1;
+    const int64_t      lsign = (lrm & (1 << 18)) ? -1 : 1;
+    const int64_t      fbase = (int64_t) gp[TAG_FB_WINDOW_BASE] + gp[TAG_FB_PIXEL_OFFSET];
+    const int64_t      lbase = gp[TAG_LB_WINDOW_BASE] & 0xffffff;
+    const int          bpp   = r->bpp;
+    const int64_t      key[7] = { fbase, fpit, fsign, bpp, lbase, lpit, lsign };
+    const int64_t      big    = (int64_t) 1 << 40;
+    const int64_t      lim    = uselb ? MIN(fpit, lpit) : fpit;
+    const uint32_t     scm    = gp[TAG_SCISSOR_MODE];
+    const int          n0s = g->nstates, n0p = g->nprims, n0sp = g->nspans;
+    const int64_t      ce0 = g->chunk_est;
+    int64_t            cx0 = -big, cx1 = big, cy0 = -big, cy1 = big;
+    int64_t            flo = 0, fhi = 0, llo = 0, lhi = 0, tlo = 0, thi = 0;
+    int                prim = -1;
+    int                state;
+    int                ret;
+    int                fx = 0, fy = 0, have_frag = 0;
+
+    if ((r->prim != PRIM_TRAP) && (r->prim != PRIM_RECT)) {
+        *why = P2G_WHY_PRIM;
+        return P2G_CPU;
+    }
+    if (gp[TAG_FB_READ_MODE] & FBRM_PACKED) {
+        *why = P2G_WHY_PACKED;
+        return P2G_CPU;
+    }
+    if (tex && (gp[TAG_TEXTURE_BASE] & (1 << 30))) {
+        *why = P2G_WHY_HOSTTEX;
+        return P2G_CPU;
+    }
+    if (((dm & 1) && ((((dm >> 2) & 3) == 1) || (((dm >> 2) & 3) == 3))) || ((sm & 1) && (((sm >> 13) & 3) >= 2)) ||
+        ((win & 8) && !(win & 0x10))) {
+        *why = P2G_WHY_LBSRC;
+        return P2G_CPU;
+    }
+    if ((bpp < 1) || (bpp > 4) || !fpit || (uselb && !lpit)) {
+        *why = P2G_WHY_PITCH;
+        return P2G_CPU;
+    }
+    if (g->nspans && memcmp(g->key, key, sizeof(key)))
+        return P2G_FULL;
+
+    /* The scissor and screen: what p2_clipped() lets through. */
+    if (scm & 1) {
+        cx0 = MAX(cx0, p2_sext(gp[TAG_SCISSOR_MIN], 16));
+        cy0 = MAX(cy0, p2_sext(gp[TAG_SCISSOR_MIN] >> 16, 16));
+        cx1 = MIN(cx1, p2_sext(gp[TAG_SCISSOR_MAX], 16));
+        cy1 = MIN(cy1, p2_sext(gp[TAG_SCISSOR_MAX] >> 16, 16));
+    }
+    if (scm & 2) {
+        cx0 = MAX(cx0, 0);
+        cy0 = MAX(cy0, 0);
+        cx1 = MIN(cx1, (int64_t) (gp[TAG_SCREEN_SIZE] & 0xffff));
+        cy1 = MIN(cy1, (int64_t) (gp[TAG_SCREEN_SIZE] >> 16));
+    }
+
+    /* The state, shared with the last primitive's when equal. */
+    for (int i = 0; i < 54; i++)
+        g->st[i] = gp[p2g_state_tags[i]];
+    for (int i = 54; i < P2G_LUT; i++)
+        g->st[i] = 0;
+    for (int i = 0; i < 256; i++)
+        g->st[P2G_LUT + i] = (i < 16) ? gp[TAG_TEXEL_LUT0 + i] : p2->texel_lut[i];
+    if (g->nstates && !memcmp(&g->states[(g->nstates - 1) * P2G_STATE_WORDS], g->st, sizeof(g->st)))
+        state = g->nstates - 1;
+    else {
+        if (g->nstates >= P2G_STATES)
+            return P2G_FULL;
+        memcpy(&g->states[g->nstates * P2G_STATE_WORDS], g->st, sizeof(g->st));
+        state = g->nstates++;
+    }
+    if (tex)
+        p2g_tex_range(p2, &tlo, &thi);
+
+    while (r->active) {
+        int64_t y;
+        int64_t x0;
+        int64_t xs;
+        int64_t n;
+        int64_t last;
+        int64_t vlo;
+        int64_t vhi;
+
+        if (!r->columns) {
+            p2_next_fragment(p2);
+            continue;
+        }
+        n = r->columns;
+        if (r->prim == PRIM_RECT) {
+            xs = (cmd & RENDER_X_POSITIVE) ? 1 : -1;
+            x0 = r->origin_x + ((cmd & RENDER_X_POSITIVE) ? 0 : (n - 1));
+            y  = r->origin_y + ((cmd & RENDER_Y_POSITIVE) ? (int64_t) r->row : (int64_t) (r->rows - 1 - r->row));
+        } else {
+            const int64_t xd = p2_fixed_int(r->xdom);
+
+            y  = p2_fixed_int(r->y);
+            xs = (r->xsub >= r->xdom) ? 1 : -1;
+            x0 = (xs > 0) ? xd : (xd - 1);
+        }
+        /* draw_step's int casts */
+        x0   = (int) x0;
+        y    = (int) y;
+        last = x0 + xs * (n - 1);
+        fx   = (int) last;
+        fy   = (int) y;
+        have_frag = 1;
+        vlo  = MAX(MIN(x0, last), cx0);
+        vhi  = MIN(MAX(x0, last) + 1, cx1);
+
+        if ((y >= cy0) && (y < cy1) && (vlo < vhi)) {
+            const int64_t err = ((r->prim == PRIM_TRAP) && (cmd & RENDER_SUBPIXEL)) ? p2_span_error(r) : 0;
+            const int64_t  dd[10] = { r->dcolor_dx[0], r->dcolor_dx[1], r->dcolor_dx[2], r->dz_dx, r->dtex_dx[0],
+                                      r->dtex_dx[1],   r->dtex_dx[2],   r->dk_dx[0],     r->dk_dx[1], r->dk_dx[2] };
+            const int64_t  vv[10] = { r->color[0], r->color[1], r->color[2], r->z,    r->tex[0],
+                                      r->tex[1],   r->tex[2],   r->k[0],     r->k[1], r->k[2] };
+            p2g_span_t    *sp;
+
+            if ((vlo < 0) || (vhi > lim) || (y < -(1 << 24)) || (y >= (1 << 24))) {
+                *why = P2G_WHY_XRANGE;
+                ret  = P2G_CPU;
+                goto undo;
+            }
+            if ((g->nspans >= P2G_SPANS) || ((g->chunk_est + (vhi - vlo + 63) / 64 + 1) > P2G_CHUNKS)) {
+                ret = P2G_FULL;
+                goto undo;
+            }
+            if (prim < 0) {
+                p2g_prim_t *pr;
+
+                if (g->nprims >= P2G_PRIMS) {
+                    ret = P2G_FULL;
+                    goto undo;
+                }
+                prim = g->nprims++;
+                pr   = &g->prims[prim];
+                memcpy(pr->d, dd, sizeof(dd));
+                pr->state = state;
+                pr->cmd   = cmd;
+                pr->shade = (r->shade ? 1 : 0) | ((uint32_t) bpp << 8);
+                pr->alpha = r->alpha;
+            }
+            sp       = &g->spans[g->nspans];
+            sp->v[0] = 0;
+            for (int i = 0; i < 10; i++)
+                sp->v[1 + i] = vv[i] + ((err * dd[i]) >> 16);
+            if (tex) {
+                for (int i = 4; i < 7; i++) {
+                    const int64_t a = sp->v[1 + i];
+                    const int64_t b = sp->v[1 + i] + (n - 1) * dd[i];
+                    const int64_t l = (int64_t) 1 << 52;
+
+                    if ((a >= l) || (a <= -l) || (b >= l) || (b <= -l)) {
+                        *why = P2G_WHY_STQ;
+                        ret  = P2G_CPU;
+                        goto undo;
+                    }
+                }
+            }
+            sp->y     = (int32_t) y;
+            sp->x0    = (int32_t) x0;
+            sp->xs    = (int32_t) xs;
+            sp->ncols = (int32_t) n;
+            sp->prim  = prim;
+            sp->pad   = 0;
+            g->vlo[g->nspans] = (int32_t) vlo;
+            g->vhi[g->nspans] = (int32_t) vhi;
+            g->nspans++;
+            g->chunk_est += (vhi - vlo + 63) / 64 + 1;
+            {
+                const int64_t row = fbase + y * fpit * fsign;
+
+                p2g_grow(&flo, &fhi, (row + vlo) * bpp, (row + vhi) * bpp);
+            }
+            if (uselb) {
+                const int64_t row = lbase + y * lpit * lsign;
+
+                p2g_grow(&llo, &lhi, (row + vlo) * 2, (row + vhi) * 2);
+            }
+        }
+        r->col = r->columns - 1;
+        p2_next_fragment(p2);
+    }
+
+    /* Bytes that must not meet: within the primitive (the GPU would race),
+       or with the batch (run it first). */
+    if (p2g_meet(flo, fhi, llo, lhi) || p2g_meet(tlo, thi, flo, fhi) || p2g_meet(tlo, thi, llo, lhi)) {
+        *why = P2G_WHY_OVERLAP;
+        ret  = P2G_CPU;
+        goto undo;
+    }
+    if (p2g_meet(g->fb_lo, g->fb_hi, llo, lhi) || p2g_meet(g->lb_lo, g->lb_hi, flo, fhi) ||
+        p2g_meet(tlo, thi, g->fb_lo, g->fb_hi) || p2g_meet(tlo, thi, g->lb_lo, g->lb_hi)) {
+        ret = P2G_FULL;
+        goto undo;
+    }
+    {
+        int have = 0;
+
+        for (int i = 0; i < g->ntex; i++) {
+            if (p2g_meet(g->tex_lo[i], g->tex_hi[i], flo, fhi) || p2g_meet(g->tex_lo[i], g->tex_hi[i], llo, lhi)) {
+                ret = P2G_FULL;
+                goto undo;
+            }
+            if ((tlo >= g->tex_lo[i]) && (thi <= g->tex_hi[i]))
+                have = 1;
+        }
+        if ((tlo < thi) && !have) {
+            if (g->ntex >= P2G_TEXRANGES) {
+                ret = P2G_FULL;
+                goto undo;
+            }
+            g->tex_lo[g->ntex]   = tlo;
+            g->tex_hi[g->ntex++] = thi;
+        }
+    }
+    p2g_grow(&g->fb_lo, &g->fb_hi, flo, fhi);
+    p2g_grow(&g->lb_lo, &g->lb_hi, llo, lhi);
+    memcpy(g->key, key, sizeof(key));
+    if (have_frag) {
+        r->frag_x = fx;
+        r->frag_y = fy;
+    }
+    if (prim >= 0)
+        g->prims_gpu++;
+    p2->gpu_pending = g->nspans != 0;
+    return P2G_TAKEN;
+
+undo:
+    *r           = save;
+    g->nstates   = n0s;
+    g->nprims    = n0p;
+    g->nspans    = n0sp;
+    g->chunk_est = ce0;
+    return ret;
+}
+
+/* The batch on the CPU, in the order it came (verify mode, or when the GPU
+   failed): every span through p2_fragment_3d(), with the registers and LUT
+   its primitive saw. */
+static void
+p2g_replay(p2_t *p2)
+{
+    p2_gpu_t         *g    = p2->gpu;
+    p2_raster_t      *r    = &p2->raster;
+    const p2_raster_t save = *r;
+    uint32_t          regs[54];
+    uint32_t          lut[16];
+    uint32_t         *tl   = malloc(sizeof(p2->texel_lut));
+    uint32_t          cur  = 0xffffffff;
+
+    for (int i = 0; i < 54; i++)
+        regs[i] = p2->gp[p2g_state_tags[i]];
+    for (int i = 0; i < 16; i++)
+        lut[i] = p2->gp[TAG_TEXEL_LUT0 + i];
+    if (tl)
+        memcpy(tl, p2->texel_lut, sizeof(p2->texel_lut));
+
+    for (int s = 0; s < g->nspans; s++) {
+        const p2g_span_t *sp = &g->spans[s];
+        const p2g_prim_t *pr = &g->prims[sp->prim];
+
+        if (pr->state != cur) {
+            const uint32_t *st = &g->states[pr->state * P2G_STATE_WORDS];
+
+            cur = pr->state;
+            for (int i = 0; i < 54; i++)
+                p2->gp[p2g_state_tags[i]] = st[i];
+            for (int i = 0; i < 256; i++) {
+                if (i < 16)
+                    p2->gp[TAG_TEXEL_LUT0 + i] = st[P2G_LUT + i];
+                else
+                    p2->texel_lut[i] = st[P2G_LUT + i];
+            }
+        }
+        r->prim    = PRIM_RECT; /* no span error: it is in the start values */
+        r->command = pr->cmd;
+        r->bpp     = pr->shade >> 8;
+        r->shade   = pr->shade & 1;
+        r->alpha   = pr->alpha;
+        for (int i = 0; i < 3; i++) {
+            r->color[i]     = sp->v[1 + i];
+            r->dcolor_dx[i] = pr->d[i];
+            r->tex[i]       = sp->v[5 + i];
+            r->dtex_dx[i]   = pr->d[4 + i];
+            r->k[i]         = sp->v[8 + i];
+            r->dk_dx[i]     = pr->d[7 + i];
+        }
+        r->z     = sp->v[4];
+        r->dz_dx = pr->d[3];
+        for (int col = 0; col < sp->ncols; col++) {
+            const int x = sp->x0 + sp->xs * col;
+
+            if ((x < g->vlo[s]) || (x >= g->vhi[s]))
+                continue; /* p2_clipped() would drop it first */
+            r->col = col;
+            p2_fragment_3d(p2, x, sp->y);
+        }
+    }
+
+    for (int i = 0; i < 54; i++)
+        p2->gp[p2g_state_tags[i]] = regs[i];
+    for (int i = 0; i < 16; i++)
+        p2->gp[TAG_TEXEL_LUT0 + i] = lut[i];
+    if (tl) {
+        memcpy(p2->texel_lut, tl, sizeof(p2->texel_lut));
+        free(tl);
+    }
+    *r = save;
+}
+
+static int
+p2g_cmp_u64(const void *a, const void *b)
+{
+    const uint64_t x = *(const uint64_t *) a;
+    const uint64_t y = *(const uint64_t *) b;
+
+    return (x > y) - (x < y);
+}
+
+/* Sorted, merged, word-aligned ranges within VRAM. */
+static int
+p2g_merge(p2_t *p2, int64_t *lo, int64_t *hi, int n, VkBufferCopy *out)
+{
+    int m = 0;
+
+    for (int i = 0; i < n; i++) {
+        lo[i] = MAX(0, lo[i] & ~(int64_t) 3);
+        hi[i] = MIN((int64_t) p2->vram_size, (hi[i] + 3) & ~(int64_t) 3);
+    }
+    for (int i = 1; i < n; i++) {
+        for (int j = i; (j > 0) && (lo[j] < lo[j - 1]); j--) {
+            int64_t t = lo[j];
+
+            lo[j]     = lo[j - 1];
+            lo[j - 1] = t;
+            t         = hi[j];
+            hi[j]     = hi[j - 1];
+            hi[j - 1] = t;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        if (lo[i] >= hi[i])
+            continue;
+        if (m && (lo[i] <= (int64_t) (out[m - 1].srcOffset + out[m - 1].size))) {
+            const int64_t end = MAX((int64_t) (out[m - 1].srcOffset + out[m - 1].size), hi[i]);
+
+            out[m - 1].size = end - out[m - 1].srcOffset;
+            continue;
+        }
+        out[m].srcOffset = out[m].dstOffset = lo[i];
+        out[m].size                         = hi[i] - lo[i];
+        m++;
+    }
+    return m;
+}
+
+static void
+p2g_changed(p2_t *p2, const VkBufferCopy *c, int n)
+{
+    for (int i = 0; i < n; i++) {
+        for (uint64_t a = c[i].srcOffset & ~(uint64_t) 0xfff; a < c[i].srcOffset + c[i].size; a += 0x1000)
+            p2_vram_changed(p2, (uint32_t) a);
+    }
+}
+
+/* The batch on the GPU, waited for; 0 if it could not be submitted. */
+static int
+p2g_run(p2_t *p2)
+{
+    p2_gpu_t        *g    = p2->gpu;
+    p2_vk_t     *vk   = &g->vk;
+    p2_vk_slot_t *sl  = &vk->slot[0];
+    VkCommandBuffer  cb   = sl->cb;
+    uint8_t         *stage = (uint8_t *) vk->b[P2_VK_B_VSTAGE].map;
+    p2g_span_t      *ospan = (p2g_span_t *) sl->rech[P2_VK_R_SPANS].map;
+    p2g_chunk_t     *ochk  = (p2g_chunk_t *) sl->rech[P2_VK_R_ROWS].map;
+    int64_t          lo[P2G_TEXRANGES + 2];
+    int64_t          hi[P2G_TEXRANGES + 2];
+    VkBufferCopy     up[P2G_TEXRANGES + 2];
+    VkBufferCopy     down[2];
+    int              nup;
+    int              ndown;
+    uint32_t         nchunks = 0;
+    uint32_t         pc[4];
+    const uint64_t   t0 = p2_vk_now_us();
+
+    /* Spans by row, in their order within a row; chunks of 64 pixels. */
+    for (int i = 0; i < g->nspans; i++)
+        g->order[i] = ((uint64_t) ((uint32_t) g->spans[i].y + 0x80000000u) << 32) | (uint32_t) i;
+    qsort(g->order, g->nspans, sizeof(uint64_t), p2g_cmp_u64);
+    for (int i = 0; i < g->nspans;) {
+        const int32_t y     = g->spans[(uint32_t) g->order[i]].y;
+        const int     first = i;
+        int32_t       xmin  = INT32_MAX;
+        int32_t       xmax  = INT32_MIN;
+
+        for (; (i < g->nspans) && (g->spans[(uint32_t) g->order[i]].y == y); i++) {
+            const uint32_t s = (uint32_t) g->order[i];
+
+            ospan[i] = g->spans[s];
+            xmin     = MIN(xmin, g->vlo[s]);
+            xmax     = MAX(xmax, g->vhi[s]);
+        }
+        for (int32_t x = xmin; x < xmax; x += 64) {
+            p2g_chunk_t *c = &ochk[nchunks++];
+
+            c->y     = y;
+            c->x0    = x;
+            c->x1    = MIN(x + 64, xmax);
+            c->first = first;
+            c->count = i - first;
+            c->pad0 = c->pad1 = c->pad2 = 0;
+        }
+    }
+    memcpy(sl->rech[P2_VK_R_STATES].map, g->states, (size_t) g->nstates * P2G_STATE_WORDS * 4);
+    memcpy(sl->rech[P2_VK_R_TRIS].map, g->prims, (size_t) g->nprims * sizeof(p2g_prim_t));
+
+    /* VRAM in: what it draws into and reads; out: what it draws into. */
+    lo[0] = g->fb_lo;
+    hi[0] = g->fb_hi;
+    lo[1] = g->lb_lo;
+    hi[1] = g->lb_hi;
+    for (int i = 0; i < g->ntex; i++) {
+        lo[2 + i] = g->tex_lo[i];
+        hi[2 + i] = g->tex_hi[i];
+    }
+    nup = p2g_merge(p2, lo, hi, 2 + g->ntex, up);
+    for (int i = 0; i < nup; i++)
+        memcpy(stage + up[i].srcOffset, p2->svga.vram + up[i].srcOffset, up[i].size);
+    lo[0] = g->fb_lo;
+    hi[0] = g->fb_hi;
+    lo[1] = g->lb_lo;
+    hi[1] = g->lb_hi;
+    ndown = p2g_merge(p2, lo, hi, 2, down);
+    if (!nchunks || !ndown)
+        return 1; /* nothing it could draw */
+
+    {
+        VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+        VkSubmitInfo             si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+        const VkBufferCopy       rc[4] = {
+            { 0, 0, (VkDeviceSize) g->nstates * P2G_STATE_WORDS * 4 },
+            { 0, 0, (VkDeviceSize) g->nprims * sizeof(p2g_prim_t) },
+            { 0, 0, (VkDeviceSize) g->nspans * sizeof(p2g_span_t) },
+            { 0, 0, (VkDeviceSize) nchunks * sizeof(p2g_chunk_t) }
+        };
+        const uint32_t gx = MIN(nchunks, 65535);
+
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vk->vkResetCommandBuffer(cb, 0);
+        vk->vkBeginCommandBuffer(cb, &bi);
+        if (nup)
+            vk->vkCmdCopyBuffer(cb, vk->b[P2_VK_B_VSTAGE].buf, vk->b[P2_VK_B_VRAM].buf, nup, up);
+        for (int i = 0; i < 4; i++)
+            if (rc[i].size)
+                vk->vkCmdCopyBuffer(cb, sl->rech[i].buf, sl->rec[i].buf, 1, &rc[i]);
+        p2_vk_barrier(vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                          VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                          VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        vk->vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, vk->pl, 0, 1, &sl->dset, 0, NULL);
+        vk->vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, vk->pipe);
+        pc[0] = nchunks;
+        pc[1] = p2->vram_size;
+        pc[2] = gx;
+        pc[3] = 0;
+        vk->vkCmdPushConstants(cb, vk->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
+        vk->vkCmdDispatch(cb, gx, (nchunks + gx - 1) / gx, 1);
+        p2_vk_barrier(vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                          VK_ACCESS_TRANSFER_READ_BIT);
+        vk->vkCmdCopyBuffer(cb, vk->b[P2_VK_B_VRAM].buf, vk->b[P2_VK_B_VSTAGE].buf, ndown, down);
+        p2_vk_barrier(vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                          VK_ACCESS_HOST_READ_BIT);
+        vk->vkEndCommandBuffer(cb);
+        si.commandBufferCount = 1;
+        si.pCommandBuffers    = &cb;
+        vk->vkResetFences(vk->dev, 1, &sl->fence);
+        if (vk->vkQueueSubmit(vk->queue, 1, &si, sl->fence) != VK_SUCCESS) {
+            p2_vk_fallback(vk, P2_VK_FB_SUBMIT);
+            return 0;
+        }
+        vk->vkWaitForFences(vk->dev, 1, &sl->fence, VK_TRUE, UINT64_MAX);
+    }
+
+    if (g->verify) {
+        /* VRAM still holds what the batch started from: draw it on the CPU
+           there and compare with the GPU's bytes. */
+        uint64_t bad = 0;
+        uint8_t  pre[32];
+
+        for (int i = 0; i < 32; i++)
+            pre[i] = ndown ? p2->svga.vram[(down[0].srcOffset + i) % p2->vram_size] : 0;
+        p2g_replay(p2);
+        for (int i = 0; i < ndown; i++) {
+            for (uint64_t a = down[i].srcOffset; a < down[i].srcOffset + down[i].size; a++) {
+                if (stage[a] != p2->svga.vram[a]) {
+                    if (bad < 8)
+                        pclog("Permedia 2 GPU verify: batch %llu byte %06llX GPU %02X CPU %02X\n",
+                              (unsigned long long) g->batches, (unsigned long long) a, stage[a], p2->svga.vram[a]);
+                    bad++;
+                }
+            }
+        }
+        g->verify_batches++;
+        if (bad) {
+            g->verify_bad_batches++;
+            g->verify_bad_bytes += bad;
+            pclog("Permedia 2 GPU verify: batch %llu: %llu bytes differ (%d primitives, %d spans)\n",
+                  (unsigned long long) g->batches, (unsigned long long) bad, g->nprims, g->nspans);
+            if ((g->verify_bad_batches <= 2) && getenv("P2_GPU_VERIFY_DUMP")) {
+                for (int p = 0; p < MIN(g->nprims, 4); p++) {
+                    const p2g_prim_t *pr = &g->prims[p];
+                    const uint32_t   *st = &g->states[pr->state * P2G_STATE_WORDS];
+                    char              buf[54 * 9 + 1];
+
+                    for (int i = 0; i < 54; i++)
+                        sprintf(buf + i * 9, " %08X", st[i]);
+                    pclog("Permedia 2 GPU verify: prim %d cmd %08X shade %08X alpha %08X state%s\n", p, pr->cmd, pr->shade,
+                          pr->alpha, buf);
+                    pclog("Permedia 2 GPU verify: prim %d d %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX\n", p,
+                          (long long) pr->d[0], (long long) pr->d[1], (long long) pr->d[2], (long long) pr->d[3],
+                          (long long) pr->d[4], (long long) pr->d[5], (long long) pr->d[6], (long long) pr->d[7],
+                          (long long) pr->d[8], (long long) pr->d[9]);
+                }
+                {
+                    const p2g_prim_t *pr  = &g->prims[0];
+                    const uint32_t   *st  = &g->states[pr->state * P2G_STATE_WORDS];
+                    const uint32_t    tb  = (st[26] & 0xffffff) << ((st[23] >> 19) & 3);
+                    char              b1[33 * 3 + 1];
+                    char              b2[33 * 3 + 1];
+                    char              b3[33 * 3 + 1];
+
+                    for (int i = 0; i < 32; i++) {
+                        sprintf(b1 + i * 3, " %02X", stage[(down[0].srcOffset + i) % p2->vram_size]);
+                        sprintf(b2 + i * 3, " %02X", p2->svga.vram[(down[0].srcOffset + i) % p2->vram_size]);
+                        sprintf(b3 + i * 3, " %02X", p2->svga.vram[(tb + i) % p2->vram_size]);
+                    }
+                    pclog("Permedia 2 GPU verify: at %06llX GPU%s\n", (unsigned long long) down[0].srcOffset, b1);
+                    pclog("Permedia 2 GPU verify: at %06llX CPU%s\n", (unsigned long long) down[0].srcOffset, b2);
+                    pclog("Permedia 2 GPU verify: tex %06X%s\n", tb, b3);
+                    for (int i = 0; i < 32; i++)
+                        sprintf(b3 + i * 3, " %02X", pre[i]);
+                    pclog("Permedia 2 GPU verify: before%s\n", b3);
+                }
+                for (int s = 0; s < MIN(g->nspans, 4); s++) {
+                    const p2g_span_t *sp = &g->spans[s];
+
+                    pclog("Permedia 2 GPU verify: span %d y %d x0 %d xs %d n %d prim %u v %llX %llX %llX %llX %llX %llX %llX "
+                          "%llX %llX %llX\n",
+                          s, sp->y, sp->x0, sp->xs, sp->ncols, sp->prim, (long long) sp->v[1], (long long) sp->v[2],
+                          (long long) sp->v[3], (long long) sp->v[4], (long long) sp->v[5], (long long) sp->v[6],
+                          (long long) sp->v[7], (long long) sp->v[8], (long long) sp->v[9], (long long) sp->v[10]);
+                }
+            }
+        }
+    } else {
+        for (int i = 0; i < ndown; i++)
+            memcpy(p2->svga.vram + down[i].srcOffset, stage + down[i].srcOffset, down[i].size);
+    }
+    p2g_changed(p2, down, ndown);
+    g->batches++;
+    g->spans_gpu += g->nspans;
+    g->us_run += p2_vk_now_us() - t0;
+    return 1;
+}
+
+static void
+p2_gpu_flush(p2_t *p2)
+{
+    p2_gpu_t *g = p2->gpu;
+
+    p2->gpu_pending = 0;
+    if (!g || g->busy || !g->nspans)
+        return;
+    g->busy = 1;
+    if (!p2g_run(p2)) {
+        g->why[P2G_WHY_SUBMIT]++;
+        p2g_replay(p2);
+    }
+    p2g_reset_batch(g);
+    g->busy = 0;
+}
+
+static void
+p2g_cpu(p2_gpu_t *g, int why)
+{
+    g->prims_cpu++;
+    if (!g->why[why]++)
+        pclog("Permedia 2 GPU: a primitive on the CPU: %s\n", p2g_why_names[why]);
+}
+
+/* A 3D primitive about to run: into the batch if the lane takes it. */
+static int
+p2_gpu_take(p2_t *p2)
+{
+    p2_gpu_t *g = p2->gpu;
+    int       why = P2G_WHY_SIZE;
+    int       res;
+
+    if (g->busy)
+        return 0;
+    res = p2g_capture(p2, &why);
+    if (res == P2G_FULL) {
+        p2_gpu_flush(p2);
+        res = p2g_capture(p2, &why);
+        if (res == P2G_FULL) {
+            why = P2G_WHY_SIZE;
+            res = P2G_CPU;
+        }
+    }
+    if (res == P2G_CPU) {
+        p2g_cpu(g, why);
+        return 0;
+    }
+    return 1;
+}
+
+static p2_gpu_t *
+p2_gpu_init(p2_t *p2)
+{
+    p2_gpu_t              *g = (p2_gpu_t *) calloc(1, sizeof(p2_gpu_t));
+    const p2_vk_desc_t d = {
+        .tag          = "Permedia 2 GPU",
+        .app_name     = "Beige Permedia 2",
+        .vram_size    = p2->vram_size,
+        .tex_arena    = 4096,
+        .rec_size     = { (VkDeviceSize) P2G_STATES * P2G_STATE_WORDS * 4, sizeof(p2g_prim_t) * P2G_PRIMS,
+                          sizeof(p2g_span_t) * P2G_SPANS, sizeof(p2g_chunk_t) * P2G_CHUNKS },
+        .spv          = (const uint32_t *) permedia2_gpu_spv,
+        .spv_size     = sizeof(permedia2_gpu_spv),
+        .queries      = 0,
+        .slots        = 1,
+        .push_size    = 16,
+        .vram         = NULL,
+        .shader_int64 = 1
+    };
+
+    if (!g)
+        return NULL;
+    g->states = malloc((size_t) P2G_STATES * P2G_STATE_WORDS * 4);
+    g->prims  = malloc(sizeof(p2g_prim_t) * P2G_PRIMS);
+    g->spans  = malloc(sizeof(p2g_span_t) * P2G_SPANS);
+    g->vlo    = malloc(sizeof(int32_t) * P2G_SPANS);
+    g->vhi    = malloc(sizeof(int32_t) * P2G_SPANS);
+    g->order  = malloc(sizeof(uint64_t) * P2G_SPANS);
+    if (!g->states || !g->prims || !g->spans || !g->vlo || !g->vhi || !g->order || !p2_vk_open(&g->vk, &d)) {
+        pclog("Permedia 2 GPU: not available, 3D stays on the CPU\n");
+        free(g->states);
+        free(g->prims);
+        free(g->spans);
+        free(g->vlo);
+        free(g->vhi);
+        free(g->order);
+        free(g);
+        return NULL;
+    }
+    g->verify = getenv("P2_GPU_VERIFY") && (*getenv("P2_GPU_VERIFY") == '1');
+    pclog("Permedia 2 GPU: 3D on the host GPU%s\n", g->verify ? ", every batch checked against the CPU (P2_GPU_VERIFY)" : "");
+    return g;
+}
+
+static void
+p2_gpu_close(p2_t *p2)
+{
+    p2_gpu_t *g = p2->gpu;
+
+    if (!g)
+        return;
+    p2_gpu_flush(p2);
+    p2_vk_log("Permedia 2 GPU: %llu batches, %llu primitives (%llu spans) on the GPU in %llu us, %llu primitives on the CPU\n",
+               (unsigned long long) g->batches, (unsigned long long) g->prims_gpu, (unsigned long long) g->spans_gpu,
+               (unsigned long long) g->us_run, (unsigned long long) g->prims_cpu);
+    for (int i = 0; i < P2G_WHY_COUNT; i++) {
+        if (g->why[i])
+            p2_vk_log("Permedia 2 GPU:   on the CPU, %s: %llu\n", p2g_why_names[i], (unsigned long long) g->why[i]);
+    }
+    if (g->verify)
+        p2_vk_log("Permedia 2 GPU verify: %llu batches checked, %llu differed (%llu bytes)\n",
+                   (unsigned long long) g->verify_batches, (unsigned long long) g->verify_bad_batches,
+                   (unsigned long long) g->verify_bad_bytes);
+    p2_vk_fallbacks(&g->vk, 1);
+    p2_vk_close(&g->vk);
+    free(g->states);
+    free(g->prims);
+    free(g->spans);
+    free(g->vlo);
+    free(g->vhi);
+    free(g->order);
+    free(g);
+    p2->gpu         = NULL;
+    p2->gpu_pending = 0;
+}
+
+/* The VGA window's handlers, behind the batch. svga_t is p2_t's first
+   member, so the mapping's svga pointer is the card's. */
+static uint8_t
+p2_gpu_svga_readb(uint32_t addr, void *priv)
+{
+    P2_GPU_SYNC((p2_t *) priv);
+    return svga_read(addr, priv);
+}
+
+static uint16_t
+p2_gpu_svga_readw(uint32_t addr, void *priv)
+{
+    P2_GPU_SYNC((p2_t *) priv);
+    return svga_readw(addr, priv);
+}
+
+static uint32_t
+p2_gpu_svga_readl(uint32_t addr, void *priv)
+{
+    P2_GPU_SYNC((p2_t *) priv);
+    return svga_readl(addr, priv);
+}
+
+static void
+p2_gpu_svga_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    P2_GPU_SYNC((p2_t *) priv);
+    svga_write(addr, val, priv);
+}
+
+static void
+p2_gpu_svga_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    P2_GPU_SYNC((p2_t *) priv);
+    svga_writew(addr, val, priv);
+}
+
+static void
+p2_gpu_svga_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    P2_GPU_SYNC((p2_t *) priv);
+    svga_writel(addr, val, priv);
+}
+#endif
+
 /* Whether a primitive needs the 3D fragment path rather than the 2D one. */
 static int
 p2_need_3d(p2_t *p2, uint32_t cmd)
@@ -4783,6 +5754,10 @@ p2_raster_start(p2_t *p2, uint32_t command)
                p2->gp[TAG_KD_START]);
 
     r->active = r->rows && (r->columns || (r->prim == PRIM_TRAP));
+#ifdef P2_GPU_HAVE_VULKAN
+    if (p2->gpu && r->active && r->use3d && p2_gpu_take(p2))
+        return;
+#endif
     p2_raster_run(p2);
 }
 
@@ -4823,6 +5798,10 @@ p2_raster_continue(p2_t *p2, uint32_t tag, uint32_t count)
     r->payload_left = 0;
     p2_set_span(p2);
     r->active = r->rows && (r->columns || (r->prim == PRIM_TRAP));
+#ifdef P2_GPU_HAVE_VULKAN
+    if (p2->gpu && r->active && r->use3d && p2_gpu_take(p2))
+        return;
+#endif
     p2_raster_run(p2);
 }
 
@@ -5612,8 +6591,10 @@ p2_debug_hook(const char *args)
 
     if (!strncmp(args, "dump ", 5)) {
         /* The whole framebuffer memory to a file (texture layouts etc.). */
-        FILE *f = plat_fopen(args + 5, "wb");
+        FILE *f;
 
+        P2_GPU_SYNC(p2);
+        f = plat_fopen(args + 5, "wb");
         if (f) {
             fwrite(svga->vram, 1, p2->vram_size, f);
             fclose(f);
@@ -5980,6 +6961,21 @@ p2_init(const device_t *info)
     mem_mapping_disable(&p2->ap_mapping[0]);
     mem_mapping_disable(&p2->ap_mapping[1]);
 
+#ifdef P2_GPU_HAVE_VULKAN
+    if (device_get_config_int("gpu_raster")) {
+        p2->gpu = p2_gpu_init(p2);
+        if (p2->gpu) {
+            svga->read   = p2_gpu_svga_readb;
+            svga->readw  = p2_gpu_svga_readw;
+            svga->readl  = p2_gpu_svga_readl;
+            svga->write  = p2_gpu_svga_writeb;
+            svga->writew = p2_gpu_svga_writew;
+            svga->writel = p2_gpu_svga_writel;
+            mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
+        }
+    }
+#endif
+
     p2->i2c_ddc = i2c_gpio_init("ddc_permedia2");
     p2->ddc     = ddc_init(i2c_gpio_get_bus(p2->i2c_ddc));
     p2->i2c_vs  = i2c_gpio_init("i2c_permedia2_vs");
@@ -6027,6 +7023,7 @@ p2_reset(void *priv)
 {
     p2_t *p2 = (p2_t *) priv;
 
+    P2_GPU_SYNC(p2);
     p2_init_pci_regs(p2);
     p2_reset_state(p2);
     p2->pci_regs[PCI_REG_COMMAND] = PCI_COMMAND_IO | PCI_COMMAND_MEM;
@@ -6053,6 +7050,9 @@ p2_close(void *priv)
         bt868_close(p2->bt869);
     vinput_close(p2->vin);
     free(p2->tv_frame);
+#ifdef P2_GPU_HAVE_VULKAN
+    p2_gpu_close(p2); /* before svga_close frees VRAM */
+#endif
     svga_close(&p2->svga);
     ddc_close(p2->ddc);
     i2c_gpio_close(p2->i2c_ddc);
@@ -6198,6 +7198,17 @@ static const device_config_t p2_pci_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     VINPUT_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
@@ -6310,6 +7321,17 @@ static const device_config_t p2_agp_config[] = {
             { .description = "SAA7114 video decoder, Bt869 TV encoder", .value = 1 },
             { .description = ""                                                     }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     VINPUT_CONFIG,
