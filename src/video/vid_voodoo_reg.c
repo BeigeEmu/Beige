@@ -602,6 +602,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
             voodoo->fbiZFuncFail  = 0;
             voodoo->fbiAFuncFail  = 0;
             voodoo->fbiPixelsOut  = 0;
+            voodoo->stats_reset++; /* Beige: the GPU lane's verify mode compares counters only without one */
             break;
         case SST_fastfillCMD:
             voodoo_wait_for_render_thread_idle(voodoo);

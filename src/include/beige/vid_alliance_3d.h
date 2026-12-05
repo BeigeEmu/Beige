@@ -25,9 +25,12 @@ typedef struct pm3d_t pm3d_t;
 /* The texture look-up table: 256 dwords (00RRGGBBh) at aperture + FFF400h. */
 #define PM3D_TLUT_SIZE 0x400
 
-pm3d_t *pm3d_init(svga_t *svga, uint32_t vram_mask);
+pm3d_t *pm3d_init(svga_t *svga, uint32_t vram_mask, int gpu); /* gpu: the Vulkan lane (gpu_raster) */
 void    pm3d_close(pm3d_t *p3d);
 void    pm3d_reset(pm3d_t *p3d);
+/* Waits for the GPU lane's triangles to be in video memory: before anything
+   else reads or writes it (the host, the 2D engine, the display). */
+void    pm3d_sync(pm3d_t *p3d);
 
 /* A byte of XR300-XR3FF; pm3d_access_done() ends the host access the bytes
    were part of (a dword write pushes a vertex stack register once, and a
