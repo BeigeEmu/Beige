@@ -501,6 +501,8 @@ n9_s2x_vga_out(uint16_t addr, uint8_t val, void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
+    if (n9_do_log > 2)
+        n9_log("N9: VGA out %03X = %02X at %04X:%08X\n", addr, val, CS, cpu_state.pc);
     if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
         ibm_rgb528_ramdac_out(addr, 0, val, n9->svga.ramdac, &n9->svga);
         svga_out(addr, val, n9->clsvga);
@@ -512,13 +514,17 @@ n9_s2x_vga_out(uint16_t addr, uint8_t val, void *priv)
 static uint8_t
 n9_s2x_vga_in(uint16_t addr, void *priv)
 {
-    n9_t *n9 = (n9_t *) priv;
+    n9_t   *n9 = (n9_t *) priv;
+    uint8_t ret;
 
     if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
         (void) svga_in(addr, n9->clsvga);
-        return ibm_rgb528_ramdac_in(addr, 0, n9->svga.ramdac, &n9->svga);
-    }
-    return gd54xx_companion_in(addr, n9->cl);
+        ret = ibm_rgb528_ramdac_in(addr, 0, n9->svga.ramdac, &n9->svga);
+    } else
+        ret = gd54xx_companion_in(addr, n9->cl);
+    if (n9_do_log > 2)
+        n9_log("N9: VGA in  %03X = %02X at %04X:%08X\n", addr, ret, CS, cpu_state.pc);
+    return ret;
 }
 
 static void
