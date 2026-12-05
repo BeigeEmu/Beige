@@ -1,0 +1,425 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          NVIDIA NV1 -- GPU lane pixel shader.
+ *
+ *          The kernel side of the NV1's "Draw 3D on the host GPU" lane
+ *          (nv1_gpu.c, batches made in nv1_engine.c): the per-pixel stage
+ *          of nv1_engine.c (nv1_put, nv1_rop and their helpers) ported
+ *          operation for operation. Everything is integer, so the bytes it
+ *          writes are the CPU's; the coverage (triangles' and texel cells'
+ *          double-precision edges) stays on the CPU, which hands over the
+ *          pixels as spans.
+ *
+ *          Memory is a mirror of VRAM. A workgroup covers 64 pixels of one
+ *          row; each invocation owns one pixel (in both buffers) and walks
+ *          the row's spans in submission order, so overlapping primitives
+ *          land in draw order with no barriers. 8- and 16-bit pixels are
+ *          written with atomics: neighbours share a word.
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-nv1-gpu-spv.sh
+ *          after changing this file.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#version 450
+
+layout(local_size_x = 64) in;
+
+/* nv1_gpu_state_t in nv1.h, every field 4 bytes, same order */
+struct state_t {
+    uint opts, cfg0, canvas_cfg, pat_shape;
+    uint pat_bitmap[2];
+    uint pat_rgb[2];
+    uint pat_a[2];
+    uint rop, rop8, debug_a, chroma, plane, clip_cfg;
+    uint clip_min[2];
+    uint clip_max[2];
+    uint vram_size;
+};
+
+/* nv1_gpu_prim_t: the source colour (nv1_color_t) and PGRAPH_BETA */
+struct prim_t {
+    uint st, r, g, b, a, i, mode, beta;
+};
+
+layout(std430, binding = 0) coherent buffer Mem { uint mem[]; };
+layout(std430, binding = 1) readonly buffer Texm { uint texm[]; }; /* unused */
+layout(std430, binding = 2) readonly buffer States { state_t st[]; };
+layout(std430, binding = 3) readonly buffer Prims { prim_t prims[]; };
+layout(std430, binding = 4) readonly buffer Spans { ivec4 spans[]; }; /* y, x0, x1, prim */
+layout(std430, binding = 5) readonly buffer Rows { uvec2 rows[]; };   /* first span, count */
+
+layout(push_constant) uniform PC {
+    uint nrows;
+    uint first;
+    uint mask;
+} pc;
+
+#define MODE_Y8    0
+#define MODE_RGB5  1
+#define MODE_RGB10 2
+#define MODE_Y16   3
+
+uint g_si;
+uint g_pi;
+#define S st[g_si]
+#define P prims[g_pi]
+
+uint
+extr(uint v, uint pos, uint len)
+{
+    return (len >= 32u) ? (v >> pos) : ((v >> pos) & ((1u << len) - 1u));
+}
+
+int
+cpp_of()
+{
+    uint m = extr(S.cfg0, 8u, 2u);
+    return (m == 2u) ? 2 : ((m == 3u) ? 4 : 1);
+}
+
+int
+canvas_width()
+{
+    const int w[8] = int[8](576, 640, 800, 1024, 1152, 1280, 1600, 1856);
+    return w[extr(S.cfg0, 4u, 3u)];
+}
+
+uint
+pixel_addr(int x, int y, int buf)
+{
+    uint addr = uint((y * canvas_width() + x) * cpp_of());
+    uint m    = S.vram_size;
+    if (extr(S.cfg0, 12u, 1u) != 0u) {
+        addr &= m / 2u - 1u;
+        addr += uint(buf & 1) * (m / 2u);
+    } else
+        addr &= m - 1u;
+    return addr;
+}
+
+uint
+fb_read(uint a)
+{
+    int c = cpp_of();
+    if (c == 1)
+        return (mem[a >> 2] >> ((a & 3u) * 8u)) & 0xffu;
+    if (c == 2)
+        return (mem[a >> 2] >> ((a & 2u) * 8u)) & 0xffffu;
+    return mem[a >> 2];
+}
+
+void
+fb_write(uint a, uint p)
+{
+    int c = cpp_of();
+    if (c == 4) {
+        mem[a >> 2] = p;
+        return;
+    }
+    uint sh = (c == 1) ? ((a & 3u) * 8u) : ((a & 2u) * 8u);
+    uint m  = (c == 1) ? 0xffu : 0xffffu;
+    atomicAnd(mem[a >> 2], ~(m << sh));
+    atomicOr(mem[a >> 2], (p & m) << sh);
+}
+
+int
+dither_10to5(int val, int x, int y, int isg)
+{
+    const int tab1[16] = int[16](0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1);
+    int step = int(extr(uint(val), 2u, 3u));
+    val >>= 5;
+    int w = ((x ^ y) >> 1) & 1;
+    int z = tab1[((y >> 2) & 3) * 4 + ((x >> 2) & 3)] ^ isg;
+    if ((step & 1) != 0)
+        z ^= w;
+    int tx = x & 1, ty = y & 1;
+    bool d;
+    switch (step) {
+        case 1:
+            d = (tx == 0) && (ty == 0) && (z != 0);
+            break;
+        case 2:
+            d = ((tx ^ ty) == 0) && ((tx ^ z) != 0);
+            break;
+        case 3:
+            d = ((tx ^ ty) == 0) && ((tx == 0) || (z != 0));
+            break;
+        case 4:
+            d = (tx ^ ty) == 0;
+            break;
+        case 5:
+            d = ((tx ^ ty) == 0) || ((tx != 0) && (ty == 0) && (z != 0));
+            break;
+        case 6:
+            d = ((tx ^ ty) == 0) || ((ty ^ z) != 0);
+            break;
+        case 7:
+            d = (tx != 0) || (ty == 0) || (z != 0);
+            break;
+        default:
+            d = false;
+            break;
+    }
+    if (val < 0x1f)
+        val += d ? 1 : 0;
+    return val;
+}
+
+uint
+state_downconvert(int mode, uint val)
+{
+    if (mode == MODE_Y8)
+        return extr(val, 2u, 8u);
+    if (mode == MODE_RGB5 || mode == MODE_Y16)
+        return extr(val, 25u, 5u) << 10 | extr(val, 15u, 5u) << 5 | extr(val, 5u, 5u);
+    return extr(val, 0u, 30u);
+}
+
+void
+pattern_pixel(int x, int y, int mode, out uint pat, out uint pa)
+{
+    int bidx;
+    switch (S.pat_shape & 3u) {
+        case 0u:
+            bidx = (x & 7) | ((y & 7) << 3);
+            break;
+        case 1u:
+            bidx = x & 0x3f;
+            break;
+        case 2u:
+            bidx = y & 0x3f;
+            break;
+        default:
+            bidx = (y & 0x3f) | (x & 0x3c);
+            break;
+    }
+    uint bit = extr(S.pat_bitmap[bidx >> 5], uint(bidx & 0x1f), 1u);
+    pat      = state_downconvert(mode, S.pat_rgb[bit]);
+    pa       = S.pat_a[bit] & 0xffu;
+}
+
+uint
+do_rop(uint rop, uint d, uint s, uint p)
+{
+    uint res = 0u;
+    for (uint i = 0u; i < 8u; i++) {
+        if (((rop >> i) & 1u) == 0u)
+            continue;
+        uint m = (((i & 4u) != 0u) ? p : ~p) & (((i & 2u) != 0u) ? s : ~s) & (((i & 1u) != 0u) ? d : ~d);
+        res |= m;
+    }
+    return res;
+}
+
+uint
+blend_factor(uint alpha, uint beta)
+{
+    if (beta == 0xffu)
+        return alpha;
+    if (alpha == 0xffu)
+        return beta;
+    return ((alpha >> 4) * beta) >> 4;
+}
+
+uint
+b1(uint f, uint dst, uint src, uint sh)
+{
+    return ((((extr(dst, sh, 10u) >> 2) * (0xffu - f) + (extr(src, sh, 10u) >> 2) * f) >> 6) & 0x3ffu);
+}
+
+uint
+do_blend(uint f, uint dst, uint src)
+{
+    if (f == 0xffu)
+        return src;
+    if (f == 0u)
+        return dst;
+    return b1(f, dst, src, 20u) << 20 | b1(f, dst, src, 10u) << 10 | b1(f, dst, src, 0u);
+}
+
+uint
+up5(uint rep, uint p)
+{
+    uint f = (rep != 0u) ? 0x21u : 0x20u;
+    return (extr(p, 10u, 5u) * f) << 20 | (extr(p, 5u, 5u) * f) << 10 | (extr(p, 0u, 5u) * f);
+}
+
+/* nv1_rop(): the new framebuffer value, or the old one if discarded */
+uint
+rop_px(int x, int y, uint pixel)
+{
+    uint cc     = S.canvas_cfg;
+    uint bypass = cc & 1u, expand_y8 = extr(cc, 12u, 1u), dither = extr(cc, 16u, 1u), rep = extr(cc, 20u, 1u);
+    int  cpp    = cpp_of();
+    uint o      = S.opts & 0xffffu;
+    uint op     = o & 0x1fu;
+    bool blend  = op >= 0x18u;
+    int  smode  = int(P.mode);
+    int  mode;
+    uint mask, src, dst, res, pat, pa;
+
+    if (cpp == 1 || (smode == MODE_Y8 && expand_y8 == 0u && !blend))
+        mode = MODE_Y8;
+    else if (smode == MODE_RGB5 && cpp == 2)
+        mode = MODE_RGB5;
+    else if (cpp == 2 && blend && dither == 0u)
+        mode = MODE_RGB5;
+    else
+        mode = MODE_RGB10;
+
+    if (mode == MODE_Y8) {
+        mask = 0xffu;
+        src  = P.i;
+        dst  = pixel & mask;
+    } else if (mode == MODE_RGB5) {
+        mask = 0x7fffu;
+        src  = extr(P.r, 5u, 5u) << 10 | extr(P.g, 5u, 5u) << 5 | extr(P.b, 5u, 5u);
+        dst  = pixel & mask;
+    } else {
+        mask = 0x3fffffffu;
+        src  = P.r << 20 | P.g << 10 | P.b;
+        dst  = (cpp == 2) ? up5(rep, pixel) : (pixel & mask);
+    }
+    if (P.a == 0u)
+        return pixel;
+    pattern_pixel(x, y, mode, pat, pa);
+    if (((op >= 9u && op < 0x16u) || op >= 0x1bu) && pa == 0u)
+        return pixel;
+    if (!blend) {
+        uint rop = S.rop8;
+        if (rop == 0xaau && extr(S.debug_a, 20u, 1u) != 0u && (o & 0x40u) == 0u)
+            return pixel;
+        res = do_rop(rop, dst, src, pat) & mask;
+        if (extr(o, 5u, 1u) != 0u) {
+            uint chr = state_downconvert(mode, S.chroma);
+            if (chr == res && extr(S.chroma, 30u, 1u) != 0u)
+                return pixel;
+        }
+        if (extr(o, 6u, 1u) != 0u) {
+            uint pm = state_downconvert(mode, S.plane);
+            if (extr(S.plane, 30u, 1u) == 0u && extr(S.debug_a, 28u, 1u) != 0u)
+                return pixel;
+            res = (pm & res) | (~pm & dst);
+        }
+    } else {
+        uint beta = extr(P.beta, 23u, 8u);
+        uint f;
+        uint other;
+        switch (op) {
+            case 0x18u:
+                f     = (P.a == 0xffu) ? 0xffu : (((P.a >> 4) * (P.a >> 4)) & 0xffu);
+                other = dst;
+                break;
+            case 0x19u:
+                if (beta == 0u)
+                    return pixel;
+                f     = blend_factor(P.a, beta) & 0xffu;
+                other = dst;
+                break;
+            case 0x1au:
+                if (beta == 0xffu)
+                    return pixel;
+                f     = blend_factor(P.a, 0xffu - beta) & 0xffu;
+                other = dst;
+                break;
+            case 0x1bu:
+                f     = beta;
+                other = pat;
+                break;
+            default:
+                f     = 0xffu - beta;
+                other = pat;
+                break;
+        }
+        if (mode == MODE_RGB5) {
+            src   = extr(src, 10u, 5u) << 25 | extr(src, 5u, 5u) << 15 | extr(src, 0u, 5u) << 5;
+            other = extr(other, 10u, 5u) << 25 | extr(other, 5u, 5u) << 15 | extr(other, 0u, 5u) << 5;
+        }
+        res = do_blend(f, other, src);
+    }
+    if (cpp == 2 && (mode == MODE_RGB10 || blend)) {
+        if (dither != 0u)
+            res = uint(dither_10to5(int(extr(res, 22u, 8u) << 2), x, y, 0)) << 10
+                | uint(dither_10to5(int(extr(res, 12u, 8u) << 2), x, y, 1)) << 5
+                | uint(dither_10to5(int(extr(res, 2u, 8u) << 2), x, y, 0));
+        else
+            res = extr(res, 25u, 5u) << 10 | extr(res, 15u, 5u) << 5 | extr(res, 5u, 5u);
+    }
+    if (cpp == 2)
+        return bypass << 15 | res;
+    if (cpp == 4)
+        return bypass << 31 | res;
+    return res;
+}
+
+bool
+cliprect_pass(int buf, int x, int y)
+{
+    uint cfg = S.clip_cfg;
+    uint n   = cfg & 3u;
+    bool cov = false;
+    if (buf == 1 && extr(S.canvas_cfg, 4u, 1u) != 0u)
+        return true;
+    if (n == 0u)
+        return true;
+    for (int i = 0; i < ((n >= 2u) ? 2 : 1); i++) {
+        uint mn = S.clip_min[i], mx = S.clip_max[i];
+        if (x >= int(extr(mn, 0u, 12u)) && y >= int(extr(mn, 16u, 12u)) && x < int(extr(mx, 0u, 12u)) && y < int(extr(mx, 16u, 12u)))
+            cov = true;
+    }
+    return ((cfg & 0x10u) != 0u) ? !cov : cov;
+}
+
+/* nv1_put() */
+void
+put(int x, int y)
+{
+    uint cfg = extr(S.opts, 9u, 4u);
+    uint db  = extr(S.cfg0, 12u, 1u);
+    int  bufs;
+    if (db == 0u)
+        bufs = 1;
+    else if (cfg == 15u)
+        return;
+    else
+        bufs = (cfg >= 10u) ? 3 : ((cfg >= 5u) ? 2 : 1);
+    for (int b = 0; b < 2; b++) {
+        if (((bufs >> b) & 1) == 0)
+            continue;
+        if (!cliprect_pass(b, x, y))
+            continue;
+        uint a = pixel_addr(x, y, b);
+        uint p = fb_read(a);
+        uint r = rop_px(x, y, p);
+        if (r != p)
+            fb_write(a, r);
+    }
+}
+
+void
+main()
+{
+    uint r  = gl_WorkGroupID.x;
+    int  px = int(gl_WorkGroupID.y * 64u + gl_LocalInvocationID.x);
+
+    if (r >= pc.nrows)
+        return;
+    uvec2 rw = rows[pc.first + r];
+    for (uint i = rw.x; i < rw.x + rw.y; i++) {
+        ivec4 sp = spans[i];
+        if ((px < sp.y) || (px >= sp.z))
+            continue;
+        g_pi = uint(sp.w);
+        g_si = P.st;
+        put(px, sp.x);
+    }
+}

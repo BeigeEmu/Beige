@@ -1,0 +1,936 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          PowerVR PCX2 -- GPU lane kernel.
+ *
+ *          The kernel side of the GPU lane in vid_powervr_pcx.c: the span
+ *          loop of pcxr_render_tiles() (vid_powervr_pcx_render.c), its
+ *          ISP cells (cells_process) and its TSP (texas, texture_pixel)
+ *          ported operation for operation, so the pixels are the CPU's.
+ *
+ *          The chip is tile based: its ISP runs every plane of a tile
+ *          through 32 cells, one span (32 pixels of a row) at a time, and
+ *          the TSP shades the surface left in each cell. Here a workgroup
+ *          is one span and each of its 32 invocations is one cell: it runs
+ *          the tile's planes over its own pixel with the schedule the CPU
+ *          worked out for that span (the instruction decoder's state runs
+ *          on from span to span), and shades its own pixel as the CPU
+ *          does at each translucent object and region end. The CPU's
+ *          span-wide shortcuts (an edge outside all 32 cells, a polygon
+ *          an edge leaves empty) depend only on the span, so every cell
+ *          takes them alike. Nothing is shared between invocations: no
+ *          barriers, no atomics; tiles cover separate spans (the CPU
+ *          checks).
+ *
+ *          The plane sums are 64-bit two's complement, done in uvec2
+ *          (lo, hi): no shaderInt64 needed. All other arithmetic is 32-bit
+ *          integer, as on the CPU; the floats were turned into integers
+ *          by pcxr_prepare().
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-powervr-gpu-spv.sh
+ *          after changing this file.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#version 450
+
+layout(local_size_x = 32) in;
+
+/* Records: pcxr_gpu_* in vid_powervr_pcx_render.h */
+struct plane_t {
+    uint a_lo, a_hi, b_lo, b_hi;
+    int  c;
+    uint index, instr, n_edges;
+};
+
+struct span_t {
+    uint tile, x, y;
+    int  sched;
+};
+
+layout(std430, binding = 0) readonly buffer Tex { uint tex[]; };
+layout(std430, binding = 1) writeonly buffer Out { uint outp[]; };
+layout(std430, binding = 2) readonly buffer Sched { uint sched[]; };
+layout(std430, binding = 3) readonly buffer Planes { plane_t planes[]; };
+layout(std430, binding = 4) readonly buffer Spans { span_t spans[]; };
+/* tiles (first_object, n_objects, plain, -) from 0, objects (first, count,
+   last_in_region, -) from pc.obj_base */
+layout(std430, binding = 5) readonly buffer Recs { uvec4 recs[]; };
+
+layout(push_constant) uniform PC {
+    uint n_spans;
+    uint obj_base;
+} pc;
+
+#define PCXR_MAX_W   1024
+#define NUM_CELLS    32
+#define WRITTEN      0x01000000u
+
+/* header words */
+#define H_CAMERA   0
+#define H_XCLIP    1
+#define H_BILINEAR 2
+#define H_FASTFOG  3
+#define H_FOGSHIFT 4
+#define H_FOGCOL   5
+#define H_TEXMASK  6
+#define H_FOGTAB   128
+
+/* ISP plane instructions */
+#define forw_visib        0
+#define forw_invis        1
+#define forw_perp         2
+#define begin_trans       15
+#define forw_visib_fp     8
+
+/* cell commands */
+#define load_i_nop        0
+#define load_i            8
+#define load_i_further    4
+#define load_i_closer     2
+#define load_i_invis_forw 1
+#define load_u_nop        0
+#define load_u            2
+#define load_u_closer     3
+#define test_shad_nop       0
+#define test_shad_closer    2
+#define test_shadow_further 1
+#define test_light_further  3
+
+/* TSP control word */
+#define MASK_TEXTURE        0x80000000u
+#define MASK_SMOOTH_SHADE   0x40000000u
+#define MASK_DISABLE_FOG    0x20000000u
+#define MASK_SHADOW_FLAG    0x10000000u
+#define MASK_FLAT_HIGHLIGHT 0x04000000u
+#define MASK_EXPONENT       0x003C0000u
+#define MASK_GLOBAL_TRANS   0x0001E000u
+#define MASK_FLIP_UV        0x00001800u
+#define MASK_TRANS          0x00000400u
+#define SHIFT_EXPONENT      18
+#define SHIFT_GLOBAL_TRANS  13
+#define SHIFT_FLIP_UV       11
+#define MASK_MIP_MAPPED     0x80000000u
+#define MASK_8_16_MAPS      0x40000000u
+#define MASK_MAP_SIZE       0x30000000u
+#define MASK_4444_555       0x08000000u
+#define SHIFT_MAP_SIZE      28
+#define MASK_PMIP_M         0xFF000000u
+#define MASK_PMIP_E         0x00FC0000u
+#define SHIFT_PMIP_M        24
+#define SHIFT_PMIP_E        18
+#define MASKING_PLANE_ADDR  2u
+#define BIG_BANK            0x100000u
+
+/* ---- 64-bit two's complement in uvec2 (lo, hi) ------------------------ */
+
+uvec2
+add64(uvec2 a, uvec2 b)
+{
+    uint c;
+    uint lo = uaddCarry(a.x, b.x, c);
+    return uvec2(lo, a.y + b.y + c);
+}
+
+/* a * m, m >= 0 */
+uvec2
+mul64(uvec2 a, uint m)
+{
+    uint hi, lo;
+    umulExtended(a.x, m, hi, lo);
+    return uvec2(lo, hi + a.y * m);
+}
+
+/* (int64) c * 256 */
+uvec2
+c256(int c)
+{
+    return uvec2(uint(c) << 8, uint(c >> 24));
+}
+
+bool
+lt64(uvec2 a, uvec2 b) /* signed a < b */
+{
+    return (int(a.y) < int(b.y)) || ((a.y == b.y) && (a.x < b.x));
+}
+
+bool
+neg64(uvec2 a)
+{
+    return int(a.y) < 0;
+}
+
+/* (int32) (v >> 8) */
+int
+shr8(uvec2 v)
+{
+    return int((v.x >> 8) | (v.y << 24));
+}
+
+/* (int32) ((v + ((v >> 63) & 255)) >> 8): v / 256 rounded toward zero */
+int
+div256(uvec2 v)
+{
+    if (neg64(v))
+        v = add64(v, uvec2(255u, 0u));
+    return shr8(v);
+}
+
+/* A * x + B * y + C * 256 */
+uvec2
+plane_at(plane_t p, uint x, uint y)
+{
+    return add64(add64(mul64(uvec2(p.a_lo, p.a_hi), x), mul64(uvec2(p.b_lo, p.b_hi), y)), c256(p.c));
+}
+
+/* ---- the cell ---------------------------------------------------------- */
+
+int  I_depth, U_depth, I_visib, I_forward, shad_temp, U_visib, U_shadow;
+uint I_id, U_id;
+
+/* cells_process() for this cell */
+void
+cell(uint w, int C, uint index)
+{
+    int  i_ld  = int(w & 15u);
+    int  u_ld  = int((w >> 4) & 3u);
+    int  tsh   = int((w >> 6) & 3u);
+    int  pv    = int((w >> 8) & 1u);
+    bool dcl   = ((w >> 9) & 1u) != 0u;
+    bool perp  = ((w >> 10) & 1u) != 0u;
+    bool muxs  = ((w >> 11) & 1u) != 0u;
+    int  mux   = muxs ? U_depth : C;
+    bool gte   = I_depth >= mux;
+    bool lte   = I_depth <= mux;
+    bool ire, ure;
+
+    if (dcl)
+        U_id = 0u;
+
+    if (i_ld == load_i)
+        ire = true;
+    else if (i_ld == load_i_further)
+        ire = perp ? (C < 0) : gte;
+    else if (i_ld == load_i_closer)
+        ire = !gte;
+    else if (i_ld == load_i_invis_forw)
+        ire = ((I_visib ^ 1) & I_forward) != 0;
+    else
+        ire = false;
+
+    if (u_ld == load_u)
+        ure = true;
+    else if (u_ld == load_u_closer)
+        ure = (gte && (I_visib != 0)) || (U_visib == 0);
+    else
+        ure = false;
+
+    if (tsh == test_shad_closer)
+        shad_temp = ure ? shad_temp : (lte ? 0 : 1);
+    else if (tsh == test_shadow_further)
+        U_shadow = U_shadow | (lte ? shad_temp : 0);
+    else if (tsh == test_light_further)
+        U_shadow = ((lte ? shad_temp : 0) | (U_shadow ^ 1)) ^ 1;
+
+    if (u_ld != load_u_nop && ure) {
+        U_visib   = I_visib;
+        U_shadow  = 0;
+        shad_temp = 0;
+        U_depth   = I_depth;
+        U_id      = I_id;
+    }
+    if (i_ld != load_i_nop && ire) {
+        I_visib   = pv;
+        I_forward = (i_ld == load_i || i_ld == load_i_further) ? 1 : 0;
+        I_depth   = C;
+        I_id      = index;
+    }
+}
+
+/* ---- TSP ---------------------------------------------------------------- */
+
+uint texmask;
+
+uint
+tsp_word(uint a)
+{
+    return tex[a & texmask];
+}
+
+int
+to_int16(uint x)
+{
+    return int(x << 16) >> 16;
+}
+
+ivec3
+from555(uint p)
+{
+    return ivec3(int(((p >> 10) & 0x1fu) << 3) + 4, int(((p >> 5) & 0x1fu) << 3) + 4, int((p & 0x1fu) << 3) + 4);
+}
+
+/* pfloat: (m, e) */
+ivec2
+to_pfloat(int x)
+{
+    uint ax = (x < 0) ? uint(0) - uint(x) : uint(x);
+    int  e  = findMSB(ax) + 1;
+    int  m  = int(uint(x) << uint((31 - e) & 31));
+
+    if (e > 31)
+        m = x >> 1;
+    m >>= 16;
+    return ivec2(m, e);
+}
+
+int
+ashift(int x, int shift)
+{
+    if (shift < 0) {
+        if (shift < -31)
+            return (x < 0) ? -1 : 0;
+        return x >> (-shift);
+    }
+    if (shift > 31)
+        return 0;
+    return int(uint(x) << uint(shift));
+}
+
+uint
+spread8(uint v)
+{
+    v &= 0xffu;
+    v = (v | (v << 4)) & 0x0f0fu;
+    v = (v | (v << 2)) & 0x3333u;
+    v = (v | (v << 1)) & 0x5555u;
+    return v;
+}
+
+uint
+twid(int x, int y)
+{
+    return (spread8(uint(x)) << 1) | spread8(uint(y));
+}
+
+const uint mmc[9]      = uint[9](0x5555u, 0x1555u, 0x0555u, 0x0155u, 0x0055u, 0x0015u, 0x0005u, 0x0001u, 0x0000u);
+const int  map_mask[4] = int[4](0xff, 0x7f, 0x3f, 0x1f);
+
+uint
+address_calc(int u, int v, uint address, int map_size, int which_map, int colour_depth, bool mip_mapped, int flip_uv)
+{
+    if (map_size != 0 && flip_uv != 0) {
+        if ((((map_mask[map_size] + 1) & u) != 0) && ((flip_uv & 2) != 0))
+            u = ~u;
+        if ((((map_mask[map_size] + 1) & v) != 0) && ((flip_uv & 1) != 0))
+            v = ~v;
+    }
+    if (map_size == 0 && flip_uv != 0) {
+        if (((128 & u) != 0) && ((flip_uv & 2) != 0))
+            u = ~u;
+        if (((128 & v) != 0) && ((flip_uv & 1) != 0))
+            v = ~v;
+    }
+    u &= map_mask[map_size];
+    v &= map_mask[map_size];
+    if (!mip_mapped)
+        return address + ((colour_depth != 0) ? twid(u, v) : twid(u >> 1, v));
+    if (((map_size + which_map) & 1) != 0)
+        address ^= BIG_BANK;
+    if (map_size + which_map > 8)
+        return address;
+    return address + 1u + mmc[map_size + which_map] + twid(u >> which_map, v >> which_map);
+}
+
+/* level_t */
+uint l_base;
+int  l_mask, l_fbit, l_which;
+bool l_flip_u, l_flip_v, l_mip, l_last;
+int  l_cdepth;
+
+void
+level_init(uint address, int map_size, int which_map, int colour_depth, bool mip_mapped, int flip_uv)
+{
+    l_mask   = map_mask[map_size];
+    l_fbit   = (map_size != 0) ? map_mask[map_size] + 1 : 128;
+    l_flip_u = (flip_uv & 2) != 0;
+    l_flip_v = (flip_uv & 1) != 0;
+    l_mip    = mip_mapped;
+    l_cdepth = colour_depth;
+    l_which  = which_map;
+    l_last   = false;
+    if (!mip_mapped) {
+        l_base = address;
+        return;
+    }
+    if (((map_size + which_map) & 1) != 0)
+        address ^= BIG_BANK;
+    if (map_size + which_map > 8) {
+        l_last = true;
+        l_base = address;
+        return;
+    }
+    l_base = address + 1u + mmc[map_size + which_map];
+}
+
+uint
+level_addr(int u, int v)
+{
+    if (l_flip_u && ((u & l_fbit) != 0))
+        u = ~u;
+    if (l_flip_v && ((v & l_fbit) != 0))
+        v = ~v;
+    u &= l_mask;
+    v &= l_mask;
+    if (!l_mip)
+        return l_base + ((l_cdepth != 0) ? twid(u, v) : twid(u >> 1, v));
+    if (l_last)
+        return l_base;
+    return l_base + twid(u >> l_which, v >> l_which);
+}
+
+uint
+level_addr_row(int u, int row)
+{
+    if (l_flip_u && ((u & l_fbit) != 0))
+        u = ~u;
+    u &= l_mask;
+    if (!l_mip)
+        return l_base + ((l_cdepth != 0) ? twid(u, row) : twid(u >> 1, row));
+    if (l_last)
+        return l_base;
+    return l_base + twid(u >> l_which, row);
+}
+
+/* vmir_rows(): returns lo, the rows in r0/r1 */
+int vm_r0, vm_r1;
+
+int
+vmir_rows(int v, int fbit, int mask)
+{
+    int lo = (((v + 2) & fbit) != 0) ? 1 : 0;
+    int s  = ((v ^ lo) + 1) ^ lo;
+    int p;
+
+    p     = ((v & fbit) != 0) ? ~(v >> 1) : (v >> 1);
+    vm_r0 = ((p << 1) | ((v & 1) ^ lo)) & mask;
+    p     = ((s & fbit) != 0) ? ~(s >> 1) : (s >> 1);
+    vm_r1 = ((p << 1) | ((s & 1) ^ lo)) & mask;
+    return lo;
+}
+
+uint
+fetch_pixel(uint address)
+{
+    uint w = tsp_word(address >> 1);
+    return ((address & 1u) != 0u) ? (w & 0xffffu) : (w >> 16);
+}
+
+/* rgba with uint8_t fields: every store masked to 8 bits */
+ivec4
+colour_convert(uint raw, int colour_depth, int which_pixel, bool translucent)
+{
+    ivec4 p;
+
+    if (translucent) {
+        p.b = int(raw & 0xfu);
+        p.g = int((raw >> 4) & 0xfu);
+        p.r = int((raw >> 8) & 0xfu);
+        p.a = int((raw >> 12) & 0xfu);
+        p.r <<= 1;
+        p.g <<= 1;
+        p.b <<= 1;
+        p.r |= p.r >> 4;
+        p.g |= p.g >> 4;
+        p.b |= p.b >> 4;
+    } else if (colour_depth != 0) {
+        p.r = int((raw >> 10) & 0x1fu);
+        p.g = int((raw >> 5) & 0x1fu);
+        p.b = int(raw & 0x1fu);
+        p.a = 0;
+    } else {
+        int r = int(raw);
+        if (which_pixel == 0)
+            r >>= 8;
+        p.r = r & 0xe0;
+        p.g = (r << 3) & 0xe0;
+        p.b = (r << 6) & 0xc0;
+        p.a = 0;
+        if ((p.b & 0x80) != 0)
+            p.b |= 0x3f;
+        if ((p.g & 0x80) != 0)
+            p.g |= 0x1f;
+        if ((p.r & 0x80) != 0)
+            p.r |= 0x1f;
+        p.b >>= 3;
+        p.g >>= 3;
+        p.r >>= 3;
+    }
+    return p;
+}
+
+ivec4
+bilerp(ivec4 t, ivec4 u1, ivec4 v1, ivec4 u1v1, int uf, int vf)
+{
+    ivec4 ab, cd, o;
+    int   r, g, b, a;
+
+    ab.r = ((t.r << 3) + 4 + (((u1.r - t.r) * uf) >> 2)) & 255;
+    ab.g = ((t.g << 3) + 4 + (((u1.g - t.g) * uf) >> 2)) & 255;
+    ab.b = ((t.b << 3) + 4 + (((u1.b - t.b) * uf) >> 2)) & 255;
+    ab.a = (t.a + (((u1.a - t.a) * uf) >> 5)) & 255;
+    cd.r = ((v1.r << 3) + 4 + (((u1v1.r - v1.r) * uf) >> 2)) & 255;
+    cd.g = ((v1.g << 3) + 4 + (((u1v1.g - v1.g) * uf) >> 2)) & 255;
+    cd.b = ((v1.b << 3) + 4 + (((u1v1.b - v1.b) * uf) >> 2)) & 255;
+    cd.a = (v1.a + (((u1v1.a - v1.a) * uf) >> 5)) & 255;
+    r    = (cd.r - ab.r) * vf;
+    g    = (cd.g - ab.g) * vf;
+    b    = (cd.b - ab.b) * vf;
+    a    = (cd.a - ab.a) * vf;
+    o.r  = ((r >> 5) + ab.r) & 255;
+    o.g  = ((g >> 5) + ab.g) & 255;
+    o.b  = ((b >> 5) + ab.b) & 255;
+    o.a  = ((a >> 5) + ab.a) & 255;
+    return o;
+}
+
+ivec4
+texture_pixel(int x, int y, int a, int b, int cc, int d, int e, int f, int p, int q, int r, int texp, uint address,
+              int map_size, ivec2 pmip, int colour_depth, bool mip_mapped, bool col4444, int global_trans, int flip_uv)
+{
+    ivec4 tcol, u1, v1, u1v1;
+    int   abc, def, pqr, uf, vf, u, v;
+    int   shift;
+    bool  power_two;
+    ivec2 top, bot;
+    int   scale  = int(sched[H_CAMERA] & 0xffffu);
+    uint  bilreg = sched[H_BILINEAR];
+    bool  bilin  = (bilreg & 2u) == 0u;
+
+    abc = int(uint(a) * uint(x) + uint(b) * uint(y) + uint(cc) * uint(scale));
+    def = int(uint(d) * uint(x) + uint(e) * uint(y) + uint(f) * uint(scale));
+    pqr = int(uint(p) * uint(x) + uint(q) * uint(y) + uint(r) * uint(scale));
+
+    bot = to_pfloat(pqr);
+    bot.x >>= 1;
+    if (bot.x > 0)
+        bot.x = 0x8000000 / bot.x; /* recip_tab for 0x2000..0x3fff, the same divide */
+    else
+        bot.x = 0x4000;
+    power_two = (bot.x == 0x4000);
+    if (power_two)
+        bot.x = 0x2000;
+
+    top = to_pfloat(abc);
+    top.y += texp;
+    u     = (top.x * bot.x) >> 14;
+    shift = power_two ? top.y - (bot.y + 13) : top.y - (bot.y + 14);
+    uf    = ashift(u, shift + 5) & 8191;
+    u     = ashift(u, shift) & 255;
+
+    top = to_pfloat(def);
+    top.y += texp;
+    v     = (top.x * bot.x) >> 14;
+    shift = power_two ? top.y - (bot.y + 13) : top.y - (bot.y + 14);
+    vf    = ashift(v, shift + 5) & 8191;
+    v     = ashift(v, shift) & 255;
+
+    if ((flip_uv & 2) != 0) {
+        /* raw_mask[map_size] + 1 = 32 << map_size */
+        int bit = (map_size == 3) ? 128 : (32 << map_size);
+        if ((u & bit) != 0)
+            uf = ~uf & 8191;
+    }
+
+    /* mip-map level from the squared 1/w */
+    bot.x >>= 6;
+    bot.x = bot.x * bot.x;
+    if (power_two)
+        bot.y--;
+    if ((bot.x & 0x8000) != 0) {
+        bot.y = bot.y * 2;
+        bot.x >>= 8;
+    } else {
+        bot.y = bot.y * 2 + 1;
+        bot.x >>= 7;
+    }
+    bot.x = bot.x * pmip.x;
+    if ((bot.x & 0x8000) != 0) {
+        bot.y = pmip.y - (bot.y - 2);
+        bot.x >>= 8;
+    } else {
+        bot.y = pmip.y - (bot.y - 1);
+        bot.x >>= 7;
+    }
+    if (bot.y < 0)
+        bot.y = 0;
+    if (bot.y > 15)
+        bot.y = 15;
+
+    map_size = 3 - map_size;
+
+    if ((bilreg & 3u) == 1u && mip_mapped && bot.y >= 2)
+        bilin = false;
+
+    if (bot.y < 1 || !mip_mapped || colour_depth == 0) {
+        level_init(address, map_size, 0, colour_depth, mip_mapped, flip_uv);
+        tcol = colour_convert(fetch_pixel(level_addr(u, v)), colour_depth, u & 1, col4444);
+        if (!bilin) {
+            tcol.r = ((tcol.r << 3) + 4) & 255;
+            tcol.g = ((tcol.g << 3) + 4) & 255;
+            tcol.b = ((tcol.b << 3) + 4) & 255;
+        } else {
+            uf &= 31;
+            vf &= 31;
+            if (l_flip_v) {
+                if (vmir_rows(v, l_fbit, l_mask) != 0)
+                    vf = ~vf & 31;
+                int r0 = vm_r0, r1 = vm_r1;
+                tcol = colour_convert(fetch_pixel(level_addr_row(u, r0)), colour_depth, u & 1, col4444);
+                u1   = colour_convert(fetch_pixel(level_addr_row((u + 1) & 255, r0)), colour_depth, (u + 1) & 1, col4444);
+                v1   = colour_convert(fetch_pixel(level_addr_row(u, r1)), colour_depth, u & 1, col4444);
+                u1v1 = colour_convert(fetch_pixel(level_addr_row((u + 1) & 255, r1)), colour_depth, (u + 1) & 1, col4444);
+            } else {
+                u1   = colour_convert(fetch_pixel(level_addr((u + 1) & 255, v)), colour_depth, (u + 1) & 1, col4444);
+                v1   = colour_convert(fetch_pixel(level_addr(u, (v + 1) & 255)), colour_depth, u & 1, col4444);
+                u1v1 = colour_convert(fetch_pixel(level_addr((u + 1) & 255, (v + 1) & 255)), colour_depth, (u + 1) & 1, col4444);
+            }
+            tcol = bilerp(tcol, u1, v1, u1v1, uf, vf);
+        }
+    } else if (map_size + bot.y > 8) {
+        tcol   = colour_convert(fetch_pixel(address_calc(u, v, address, 0, 8, colour_depth, mip_mapped, flip_uv)), colour_depth, 0,
+                                col4444);
+        tcol.r = ((tcol.r << 3) + 4) & 255;
+        tcol.g = ((tcol.g << 3) + 4) & 255;
+        tcol.b = ((tcol.b << 3) + 4) & 255;
+    } else {
+        int compress = bot.y - 1;
+        int binc     = 1 << compress;
+
+        if (!bilin) {
+            /* linear mip-mapping: this level blended with the next smaller */
+            ivec4 hi, lo;
+            int   t;
+            level_init(address, map_size, bot.y, colour_depth, mip_mapped, flip_uv);
+            lo = colour_convert(fetch_pixel(level_addr(u, v)), colour_depth, 0, col4444);
+            level_init(address, map_size, compress, colour_depth, mip_mapped, flip_uv);
+            hi = colour_convert(fetch_pixel(level_addr(u, v)), colour_depth, 0, col4444);
+            t      = (bot.x & 0x7f) >> 2;
+            tcol.r = ((hi.r << 3) + ((t * (lo.r - hi.r)) >> 2) + 4) & 255;
+            tcol.g = ((hi.g << 3) + ((t * (lo.g - hi.g)) >> 2) + 4) & 255;
+            tcol.b = ((hi.b << 3) + ((t * (lo.b - hi.b)) >> 2) + 4) & 255;
+            tcol.a = lo.a;
+        } else {
+            level_init(address, map_size, compress, colour_depth, mip_mapped, flip_uv);
+            tcol = colour_convert(fetch_pixel(level_addr(u, v)), colour_depth, u & 1, col4444);
+            uf   = (uf >> compress) & 31;
+            vf   = (vf >> compress) & 31;
+            if (l_flip_v) {
+                if (vmir_rows(v >> compress, l_fbit >> compress, l_mask >> compress) != 0)
+                    vf = ~vf & 31;
+                int r0 = vm_r0, r1 = vm_r1;
+                tcol = colour_convert(fetch_pixel(level_addr_row(u, r0)), colour_depth, u & 1, col4444);
+                u1   = colour_convert(fetch_pixel(level_addr_row((u + binc) & 255, r0)), colour_depth, u & 1, col4444);
+                v1   = colour_convert(fetch_pixel(level_addr_row(u, r1)), colour_depth, u & 1, col4444);
+                u1v1 = colour_convert(fetch_pixel(level_addr_row((u + binc) & 255, r1)), colour_depth, u & 1, col4444);
+            } else {
+                u1   = colour_convert(fetch_pixel(level_addr((u + binc) & 255, v)), colour_depth, u & 1, col4444);
+                v1   = colour_convert(fetch_pixel(level_addr(u, (v + binc) & 255)), colour_depth, u & 1, col4444);
+                u1v1 = colour_convert(fetch_pixel(level_addr((u + binc) & 255, (v + binc) & 255)), colour_depth, u & 1, col4444);
+            }
+            tcol = bilerp(tcol, u1, v1, u1v1, uf, vf);
+        }
+    }
+
+    {
+        int al = tcol.a + global_trans;
+        tcol.a = (al > 15) ? 15 : al;
+    }
+    return tcol;
+}
+
+int
+clip255(int v)
+{
+    return (v > 255) ? 255 : v;
+}
+
+/* the pixel as the frame buffer holds it (rgb[] starts at 0) */
+uint dst;
+
+/* texas() for this cell's pixel */
+void
+texas(int x, int y, uint address, int shadow, int fog)
+{
+    uint  w0, w1, s0, s1;
+    uint  inc = address;
+    int   red, green, blue;
+    int   x_off = 0, y_off = 0;
+    int   br = 0, bg = 0, bb = 0;
+    ivec4 col;
+    uint  fogcol = sched[H_FOGCOL];
+    int   fog_r  = int((fogcol >> 16) & 0xffu), fog_g = int((fogcol >> 8) & 0xffu), fog_b = int(fogcol & 0xffu);
+    uint  fastfog = sched[H_FASTFOG];
+
+    if (address == MASKING_PLANE_ADDR)
+        return;
+    if ((fastfog & 0x100u) != 0u && fog >= int(fastfog & 0xffu)) {
+        if ((tsp_word(address) & MASK_TRANS) == 0u) {
+            dst = WRITTEN | (uint(fog_r) << 16) | (uint(fog_g) << 8) | uint(fog_b);
+            return;
+        }
+    }
+    w0 = tsp_word(address);
+    w1 = tsp_word(address + 1u);
+
+    if ((w0 & MASK_SMOOTH_SHADE) != 0u) {
+        x_off = to_int16(w1 >> 16);
+        y_off = to_int16(w1);
+    } else {
+        ivec3 s = from555(w1 & 0xffffu);
+        br = int(w0 & 0xffu);
+        bg = int((w1 >> 24) & 0xffu);
+        bb = int((w1 >> 16) & 0xffu);
+        if ((w0 & MASK_SHADOW_FLAG) != 0u && shadow == 0) {
+            br = clip255(br + s.r);
+            bg = clip255(bg + s.g);
+            bb = clip255(bb + s.b);
+        }
+    }
+
+    if ((w0 & MASK_TEXTURE) != 0u) {
+        uint w2 = tsp_word(address + 2u), w3 = tsp_word(address + 3u), w4 = tsp_word(address + 4u);
+        uint w5 = tsp_word(address + 5u), w6 = tsp_word(address + 6u), w7 = tsp_word(address + 7u);
+        ivec2 pmip = ivec2(int((w2 & MASK_PMIP_M) >> SHIFT_PMIP_M), int((w2 & MASK_PMIP_E) >> SHIFT_PMIP_E));
+
+        col = texture_pixel(x, y, to_int16(w5), to_int16(w5 >> 16), to_int16(w4), to_int16(w7), to_int16(w7 >> 16), to_int16(w6),
+                            to_int16(w3), to_int16(w3 >> 16), to_int16(w2), int((w0 & MASK_EXPONENT) >> SHIFT_EXPONENT),
+                            (w4 >> 16) | (w6 & 0x00ff0000u), int((w6 & MASK_MAP_SIZE) >> SHIFT_MAP_SIZE), pmip,
+                            ((w6 & MASK_8_16_MAPS) != 0u) ? 1 : 0, (w6 & MASK_MIP_MAPPED) != 0u, (w6 & MASK_4444_555) != 0u,
+                            int((w0 & MASK_GLOBAL_TRANS) >> SHIFT_GLOBAL_TRANS), int((w0 & MASK_FLIP_UV) >> SHIFT_FLIP_UV));
+        if ((w0 & MASK_SMOOTH_SHADE) == 0u) {
+            col.r = (col.r * br) >> 8;
+            col.g = (col.g * bg) >> 8;
+            col.b = (col.b * bb) >> 8;
+        }
+        inc += 8u;
+    } else {
+        col = ivec4(br, bg, bb, 0);
+        inc += 2u;
+    }
+
+    if ((w0 & MASK_SMOOTH_SHADE) != 0u) {
+        int   frac;
+        ivec3 h;
+
+        s0   = tsp_word(inc);
+        s1   = tsp_word(inc + 1u);
+        frac = (to_int16(s0) << 2) + to_int16(s1 >> 16) * (y - y_off) + to_int16(s1) * (x - x_off);
+        h    = from555(s0 >> 16) >> 3;
+        frac = (frac < 0) ? 0 : (frac > 0x10000) ? 0x10000 : frac;
+        frac >>= 8;
+        h = ((h * frac) >> 5) & 255;
+        if (frac == 0x100)
+            h = (h + 4) & 255;
+        inc += 2u;
+
+        if ((w0 & MASK_SHADOW_FLAG) != 0u && shadow == 0) {
+            ivec3 sh;
+            s0   = tsp_word(inc);
+            s1   = tsp_word(inc + 1u);
+            frac = (to_int16(s0) << 2) + to_int16(s1 >> 16) * (y - y_off) + to_int16(s1) * (x - x_off);
+            sh   = from555(s0 >> 16) >> 3;
+            frac = (frac < 0) ? 0 : (frac > 0x10000) ? 0x10000 : frac;
+            frac >>= 8;
+            red   = (sh.r * frac) >> 5;
+            green = (sh.g * frac) >> 5;
+            blue  = (sh.b * frac) >> 5;
+            if (frac == 0x100) {
+                red += 4;
+                green += 4;
+                blue += 4;
+            }
+            h.r = clip255(red + h.r);
+            h.g = clip255(green + h.g);
+            h.b = clip255(blue + h.b);
+            inc += 2u;
+        }
+
+        if ((w0 & MASK_TEXTURE) == 0u)
+            col = ivec4(h, 0);
+        else {
+            col.r = (col.r * h.r) >> 8;
+            col.g = (col.g * h.g) >> 8;
+            col.b = (col.b * h.b) >> 8;
+        }
+    }
+
+    if ((w0 & MASK_FLAT_HIGHLIGHT) != 0u) {
+        uint  hw = tsp_word(inc);
+        ivec3 h  = from555(hw >> 16) >> 3;
+        ivec3 s  = from555(hw & 0xffffu);
+        if ((w0 & MASK_SHADOW_FLAG) != 0u && shadow == 0) {
+            h.r = (h.r + (s.r >> 3) > 31) ? 31 : h.r + (s.r >> 3);
+            h.g = (h.g + (s.g >> 3) > 31) ? 31 : h.g + (s.g >> 3);
+            h.b = (h.b + (s.b >> 3) > 31) ? 31 : h.b + (s.b >> 3);
+        }
+        col.r = clip255(col.r + (h.r << 3));
+        col.g = clip255(col.g + (h.g << 3));
+        col.b = clip255(col.b + (h.b << 3));
+    }
+
+    if (((fogcol >> 24) & 1u) != 0u && (w0 & MASK_DISABLE_FOG) == 0u) {
+        red   = (fog_r - col.r) * fog;
+        green = (fog_g - col.g) * fog;
+        blue  = (fog_b - col.b) * fog;
+        col.r = ((red >> 8) + col.r) & 255;
+        col.g = ((green >> 8) + col.g) & 255;
+        col.b = ((blue >> 8) + col.b) & 255;
+    }
+
+    if ((w0 & MASK_TRANS) != 0u) {
+        int al = (col.a == 15) ? 16 : col.a;
+        red    = ((int((dst >> 16) & 0xffu) * al) >> 4) + (((16 - al) * col.r) >> 4);
+        green  = ((int((dst >> 8) & 0xffu) * al) >> 4) + (((16 - al) * col.g) >> 4);
+        blue   = ((int(dst & 0xffu) * al) >> 4) + (((16 - al) * col.b) >> 4);
+        col.r  = red & 255;
+        col.g  = green & 255;
+        col.b  = blue & 255;
+    }
+
+    dst = WRITTEN | (uint(col.r) << 16) | (uint(col.g) << 8) | uint(col.b);
+}
+
+bool
+x_visible(int x)
+{
+    uint xc = sched[H_XCLIP];
+    if ((xc & (1u << 12)) != 0u && x < int(xc & 0x3ffu) - 1)
+        return false;
+    if ((xc & (1u << 28)) != 0u && x >= int((xc >> 16) & 0x3ffu))
+        return false;
+    return true;
+}
+
+int
+fog_factor(int depth)
+{
+    int idx = depth >> int(sched[H_FOGSHIFT] & 0x1fu);
+    int fac;
+
+    if (idx < 0)
+        idx = 0;
+    fac = idx >> 7;
+    if (fac > 8)
+        fac = 9;
+    return int((sched[H_FOGTAB + uint(idx & 0x7f)] & 0xffu) >> uint(fac));
+}
+
+void
+shade(int x, int y)
+{
+    if (U_id != 0u && x_visible(x))
+        texas(x, y, (U_id & 0xfffffu) << 1, U_shadow, fog_factor(U_depth));
+}
+
+void
+main()
+{
+    uint   si = gl_WorkGroupID.x;
+    int    cl = int(gl_LocalInvocationID.x);
+    span_t sp;
+    uvec4  t;
+    int    xspan, yline, x;
+    bool   i_empty = true;
+
+    if (si >= pc.n_spans)
+        return;
+    sp      = spans[si];
+    t       = recs[sp.tile];
+    xspan   = int(sp.x);
+    yline   = int(sp.y);
+    x       = xspan + cl;
+    texmask = sched[H_TEXMASK];
+
+    I_depth = U_depth = I_visib = I_forward = shad_temp = U_visib = U_shadow = 0;
+    I_id = U_id = 0u;
+    dst         = 0u;
+
+    for (uint o = t.x; o < t.x + t.y; o++) {
+        uvec4 ob          = recs[pc.obj_base + o];
+        bool  translucent = false;
+
+        for (uint k = 0u; k < ob.y; k++) {
+            uint    pi = ob.x + k;
+            plane_t pl = planes[pi];
+            uint    w  = sched[uint(sp.sched + int(pi))];
+            bool    run = (w & (1u << 12)) != 0u;
+
+            /* a convex polygon one of whose edges is outside all 32 cells
+               (plain tiles only; see pcxr_render_tiles) */
+            if (t.z != 0u && pl.n_edges != 0u && run) {
+                int  dead = -1;
+                for (uint j = 1u; j <= pl.n_edges; j++) {
+                    plane_t     ed  = planes[pi + j];
+                    uvec2       v0  = plane_at(ed, uint(xspan), uint(yline));
+                    uvec2       v1  = add64(v0, mul64(uvec2(ed.a_lo, ed.a_hi), uint(NUM_CELLS - 1)));
+                    const uvec2 m256 = uvec2(0xffffff00u, 0xffffffffu); /* -256 */
+                    const uvec2 lim  = uvec2(0u, 0xffffff80u);          /* -(1 << 39) */
+                    if (!lt64(m256, v0) && !lt64(m256, v1) && lt64(lim, v0) && lt64(lim, v1)) {
+                        dead = int(j);
+                        break;
+                    }
+                }
+                if (dead >= 0) {
+                    bool commit = (w & (1u << 14)) != 0u;
+                    if (!(i_empty && commit)) {
+                        cell(w, div256(plane_at(pl, uint(x), uint(yline))), pl.index);
+                        I_depth = div256(plane_at(planes[pi + uint(dead)], uint(x), uint(yline)));
+                        I_visib = 0;
+                        I_id    = 0u;
+                        i_empty = true;
+                    }
+                    k += pl.n_edges;
+                    continue;
+                }
+            }
+
+            if (run) {
+                uvec2 v = plane_at(pl, uint(x), uint(yline));
+                if ((w & (1u << 13)) != 0u) {
+                    /* an edge: cells outside it emptied */
+                    int d = shr8(v);
+                    if (d < 0) {
+                        I_visib   = int((w >> 8) & 1u);
+                        I_forward = 1;
+                        I_depth   = d;
+                        I_id      = pl.index;
+                    }
+                } else {
+                    bool perp = ((w >> 10) & 1u) != 0u;
+                    cell(w, perp ? shr8(v) : div256(v), pl.index);
+                    i_empty = false;
+                }
+            }
+            if (pl.instr == uint(begin_trans))
+                translucent = true;
+        }
+
+        if (translucent)
+            shade(x, yline);
+
+        if (ob.z != 0u) {
+            /* the region's end: flush (load_u_closer, mux_sel, visible) */
+            cell((uint(load_u_closer) << 4) | (1u << 8) | (1u << 11), 0, 0u);
+            shade(x, yline);
+        }
+    }
+
+    outp[uint(yline) * uint(PCXR_MAX_W) + uint(x)] = dst;
+}

@@ -63,6 +63,7 @@
 #include <beige/thread.h>
 #include "vid_powervr_pcx_tables.h"
 #include "vid_powervr_pcx_render.h"
+#include "vid_powervr_pcx_gpu.h"
 
 /* PCI identity. */
 #define PCX_VENDOR_NEC      0x1033
@@ -195,6 +196,10 @@ typedef struct pcx_dump_hdr_t {
 #endif
 
 /* Worst case for the runs of one row: every other pixel written. */
+/* Texture memory pages the GPU lane tracks (4 KB each). */
+#define PCX_TEX_PAGE_SHIFT PCX_GPU_PAGE_SHIFT
+#define PCX_TEX_PAGES      PCX_GPU_PAGES
+
 #define PCX_ROW_SPANS ((PCXR_MAX_W + 1) / 2)
 #define PCX_MAX_SPANS (PCXR_MAX_H * PCX_ROW_SPANS)
 
@@ -267,6 +272,12 @@ typedef struct pcx_t {
     uint16_t      *row_spans; /* number of runs in each row */
     int            pack_x0, pack_x1, pack_y0, pack_y1; /* area to pack; empty if y1 < y0 */
     int            phase;     /* what the helpers do next: draw tiles or pack rows */
+
+    /* The GPU lane (option gpu_raster): NULL when off or without Vulkan.
+       tex_dirty has a bit for every 4 KB page of texture memory written
+       since the last STARTRENDER took its snapshot. */
+    pcx_gpu_t        *gpu;
+    uint32_t          tex_dirty[PCX_TEX_PAGES / 32];
 
     /* Configuration. */
     uint32_t revision_value;
@@ -632,7 +643,8 @@ pcx_render_thread(void *priv)
         pcx->job_start_ms = pcx_now_ms();
 #endif
         memset(pcx->rgb, 0, PCXR_MAX_W * PCXR_MAX_H * sizeof(uint32_t));
-        if (pcxr_prepare(pcx->rjob, &pcx->job, &pcx->job_res) > 0)
+        if ((pcxr_prepare(pcx->rjob, &pcx->job, &pcx->job_res) > 0)
+            && !(pcx->gpu && pcx_gpu_draw(pcx->gpu, pcx->rjob, &pcx->job, pcx->rgb)))
             pcx_run_phase(pcx, PCX_PHASE_TILES);
         pcx_pack_area(pcx);
         if (pcx->pack_y1 >= pcx->pack_y0)
@@ -666,6 +678,8 @@ pcx_render_frame(pcx_t *pcx)
         return; /* PCX1 parameter formats are not modelled yet */
 
     pcx_render_wait(pcx);
+    if (pcx->gpu)
+        pcx_gpu_snapshot(pcx->gpu, pcx->tex_mem, pcx->tex_dirty);
 
     /* The ISP parameter store, through the TLB, in virtual order. */
     for (uint32_t i = 0; i < PCX_TLB_ENTRIES; i++) {
@@ -1046,6 +1060,13 @@ pcx_tex_write_check(pcx_t *pcx)
 #    define pcx_tex_write_check(pcx)
 #endif
 
+/* An aligned write never crosses a page: mark the one it is in. */
+static inline void
+pcx_tex_dirty(pcx_t *pcx, uint32_t off)
+{
+    pcx->tex_dirty[off >> (PCX_TEX_PAGE_SHIFT + 5)] |= 1u << ((off >> PCX_TEX_PAGE_SHIFT) & 31);
+}
+
 static uint8_t
 pcx_bar1_readb(uint32_t addr, void *priv)
 {
@@ -1075,8 +1096,11 @@ pcx_bar1_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     pcx_t *pcx = (pcx_t *) priv;
 
+    uint32_t off = (addr - pcx->bar1) & (PCX_TEXMEM_SIZE - 1);
+
     pcx_tex_write_check(pcx);
-    pcx->tex_mem[(addr - pcx->bar1) & (PCX_TEXMEM_SIZE - 1)] = val;
+    pcx_tex_dirty(pcx, off);
+    pcx->tex_mem[off] = val;
 }
 
 static void
@@ -1084,8 +1108,11 @@ pcx_bar1_writew(uint32_t addr, uint16_t val, void *priv)
 {
     pcx_t *pcx = (pcx_t *) priv;
 
+    uint32_t off = (addr - pcx->bar1) & (PCX_TEXMEM_SIZE - 2);
+
     pcx_tex_write_check(pcx);
-    *(uint16_t *) &pcx->tex_mem[(addr - pcx->bar1) & (PCX_TEXMEM_SIZE - 2)] = val;
+    pcx_tex_dirty(pcx, off);
+    *(uint16_t *) &pcx->tex_mem[off] = val;
 }
 
 static void
@@ -1093,8 +1120,11 @@ pcx_bar1_writel(uint32_t addr, uint32_t val, void *priv)
 {
     pcx_t *pcx = (pcx_t *) priv;
 
+    uint32_t off = (addr - pcx->bar1) & (PCX_TEXMEM_SIZE - 4);
+
     pcx_tex_write_check(pcx);
-    *(uint32_t *) &pcx->tex_mem[(addr - pcx->bar1) & (PCX_TEXMEM_SIZE - 4)] = val;
+    pcx_tex_dirty(pcx, off);
+    *(uint32_t *) &pcx->tex_mem[off] = val;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1300,6 +1330,9 @@ pcx_init(const device_t *info)
             pcx->helper[i].done   = thread_create_event();
             pcx->helper[i].thread = thread_create(pcx_render_helper, &pcx->helper[i]);
         }
+        /* the GPU lane; the first snapshot takes all of texture memory */
+        if (device_get_config_int("gpu_raster") && (pcx->gpu = pcx_gpu_open()))
+            memset(pcx->tex_dirty, 0xff, sizeof(pcx->tex_dirty));
         pcx->render_thread   = thread_create(pcx_render_thread, pcx);
     }
     pcx_reg_defaults(pcx);
@@ -1346,6 +1379,8 @@ pcx_close(void *priv)
         }
         thread_destroy_event(pcx->render_go);
         thread_destroy_event(pcx->render_finished);
+        pcx_gpu_close(pcx->gpu);
+        pcx->gpu = NULL;
         pcxr_job_destroy(pcx->rjob);
     }
     free(pcx->isp_buf);
@@ -1448,6 +1483,17 @@ static const device_config_t pcx_config[] = {
         .default_int    = 3,
         .file_filter    = NULL,
         .spinner        = { .min = 1, .max = PCX_MAX_HELPERS + 1, .step = 1 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },

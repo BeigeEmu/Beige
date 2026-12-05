@@ -44,6 +44,13 @@ typedef struct tvp3020_ramdac_t {
     /* The general-purpose I/O terminals I/O4-I/O0 as the board sees them (2.10). */
     void (*gpio)(uint8_t oe, uint8_t data, void *priv);
     void    *gpio_priv;
+
+    /* Beige: the TVP3025 (a TVP3020 with three PLLs, ID 25h): the PLL
+       address register 2Ch and N/M/P for the pixel (2Dh), memory (2Eh) and
+       loop (2Fh) clocks. */
+    int      tvp3025;
+    uint8_t  pll_addr;
+    uint8_t  pll[3][3];
 } tvp3020_ramdac_t;
 
 static void
@@ -140,6 +147,28 @@ tvp3020_ind_write(tvp3020_ramdac_t *ramdac, svga_t *svga, uint8_t val)
             ramdac->cursor_ram[ramdac->cram_addr] = val;
             ramdac->cram_addr                     = (ramdac->cram_addr + 1) & 0x3ff;
             break;
+        case 0x2c: /* TVP3025 PLL address: one index for the three PLLs (as
+                      XFree86's i128 driver reads them: 2Ch = 0/1/2, then 2Dh-2Fh) */
+            if (ramdac->tvp3025) {
+                ramdac->pll_addr = val & 3;
+                if (ramdac->pll_addr > 2)
+                    ramdac->pll_addr = 0;
+                return;
+            }
+            ramdac->regs[idx] = val;
+            break;
+        case 0x2d:
+        case 0x2e:
+        case 0x2f:
+            if (ramdac->tvp3025) {
+                ramdac->pll[idx - 0x2d][ramdac->pll_addr] = val;
+                ramdac->pll_addr = (ramdac->pll_addr + 1) % 3;
+                if (idx == 0x2d)
+                    svga_recalctimings(svga);
+                return;
+            }
+            ramdac->regs[idx] = val;
+            break;
         case 0x3b: /* read-only */
         case 0x3c:
         case 0x3d:
@@ -205,8 +234,21 @@ tvp3020_ind_read(tvp3020_ramdac_t *ramdac)
         case 0x3a: /* sense test (2.9.2): D7 the disable bit, D2-D0 the R/G/B comparators, low
                       with the terminated outputs of a monitor at black */
             return ramdac->regs[0x3a] & 0x80;
+        case 0x2c:
+            if (ramdac->tvp3025)
+                return ramdac->pll_addr;
+            return ramdac->regs[idx];
+        case 0x2d:
+        case 0x2e:
+        case 0x2f:
+            if (ramdac->tvp3025) {
+                ret              = ramdac->pll[idx - 0x2d][ramdac->pll_addr];
+                ramdac->pll_addr = (ramdac->pll_addr + 1) % 3;
+                return ret;
+            }
+            return ramdac->regs[idx];
         case 0x3f: /* ID */
-            return 0x20;
+            return ramdac->tvp3025 ? 0x25 : 0x20;
         default:
             if (idx >= 0x40)
                 return 0xff;
@@ -316,11 +358,37 @@ tvp3020_hwcursor_draw(svga_t *svga, int displine)
     svga->dac_hwcursor_latch.addr += 16;
 }
 
+/* Beige: the TVP3025's pixel clock: 14.31818 MHz x 8 (M + 2) / (N + 2) / 2^P
+   (XFree86's i128 and s3 drivers' formula), 0 when the PLL is not the
+   selected input clock (1Ah = 05h) or not programmed. */
+float
+tvp3025_getclock(void *priv)
+{
+    const tvp3020_ramdac_t *ramdac = (tvp3020_ramdac_t *) priv;
+    int                     n      = ramdac->pll[0][0] & 0x7f;
+    int                     m      = ramdac->pll[0][1] & 0x7f;
+    int                     p      = ramdac->pll[0][2] & 0x03;
+
+    if (!ramdac->tvp3025 || ((ramdac->regs[0x1a] & 0x0f) != 0x05) || !m)
+        return 0.0f;
+    return (float) (14318180.0 * 8.0 * (m + 2) / (n + 2) / (double) (1 << p));
+}
+
+/* Beige: the register file as it stands (for the board's own use). */
+uint8_t
+tvp3020_get_indexed(void *priv, int idx)
+{
+    const tvp3020_ramdac_t *ramdac = (tvp3020_ramdac_t *) priv;
+
+    return ramdac->regs[idx & 0x3f];
+}
+
 static void *
-tvp3020_ramdac_init(UNUSED(const device_t *info))
+tvp3020_ramdac_init(const device_t *info)
 {
     tvp3020_ramdac_t *ramdac = (tvp3020_ramdac_t *) calloc(1, sizeof(tvp3020_ramdac_t));
 
+    ramdac->tvp3025 = (info->local == 1);
     tvp3020_reset_regs(ramdac);
 
     return ramdac;
@@ -349,6 +417,20 @@ const device_t tvp3020_ramdac_device = {
     .internal_name = "tvp3020_ramdac",
     .flags         = 0,
     .local         = 0,
+    .init          = tvp3020_ramdac_init,
+    .close         = tvp3020_ramdac_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t tvp3025_ramdac_device = {
+    .name          = "TI TVP3025 Viewpoint",
+    .internal_name = "tvp3025_ramdac",
+    .flags         = 0,
+    .local         = 1,
     .init          = tvp3020_ramdac_init,
     .close         = tvp3020_ramdac_close,
     .reset         = NULL,

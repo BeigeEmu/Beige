@@ -24,6 +24,7 @@ add_library(vid OBJECT
     # PowerVR PCX1/PCX2 add-on
     vid_powervr_pcx.c
     vid_powervr_pcx_render.c
+    vid_powervr_pcx_gpu.c
 
     # RAMDAC (Should this be its own library?)
     ramdac/vid_ramdac_ati68860.c
@@ -170,6 +171,7 @@ add_library(vid OBJECT
     vid_chips_45x.c
     vid_chips_69000.c
     vid_intel_i740.c
+    vid_intel_i740_3d.c
     vid_intel_i81x.c
     vid_intel_i81x_3d.c
     vid_chips_6554x.c
@@ -240,6 +242,7 @@ add_library(vid OBJECT
     nv/nv1/nv1_saturn.c
     nv/nv1/nv1_audio.c
     nv/nv1/nv1_prm_isa.c
+    nv/nv1/nv1_gpu.c
     nv/nv_rivatimer.c
 
     # NVidia RIVA 128 - Subsystems
@@ -392,12 +395,14 @@ if(NOT MSVC)
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
-# The RIVA TNT's, RIVA 128's and Intel 810/815's CPU span shaders must round as their GPU kernels do.
+# The RIVA TNT's, RIVA 128's, Intel 810/815's, Intel 740's and Alliance AT3D's CPU span shaders must round as their GPU kernels do.
 if(NOT MSVC)
     set_source_files_properties(
         nv/nv4/subsystems/nv4_pgraph_3d.c
         nv/nv3/render/nv3_render_d3d.c
         vid_intel_i81x_3d.c
+        vid_intel_i740_3d.c
+        vid_alliance_3d.c
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
@@ -423,6 +428,16 @@ if(R128_VULKAN_INCLUDE_DIR)
     target_compile_definitions(vid PRIVATE NV3_GPU_HAVE_VULKAN)
     # and the Intel 810/815's (vid_intel_i81x_3d.c)
     target_compile_definitions(vid PRIVATE I81X_GPU_HAVE_VULKAN)
+    # and the NV1's (nv1_gpu.c)
+    target_compile_definitions(vid PRIVATE NV1_GPU_HAVE_VULKAN)
+    # and the Intel 740's (vid_intel_i740_3d.c)
+    target_compile_definitions(vid PRIVATE I740_GPU_HAVE_VULKAN)
+    # and the PowerVR PCX2's (vid_powervr_pcx.c)
+    target_compile_definitions(vid PRIVATE PCX_GPU_HAVE_VULKAN)
+    # and the S3 ViRGE's (vid_s3_virge.c)
+    target_compile_definitions(vid PRIVATE VIRGE_GPU_HAVE_VULKAN)
+    # and the Alliance ProMotion-AT3D's (vid_alliance_3d.c)
+    target_compile_definitions(vid PRIVATE PM3D_GPU_HAVE_VULKAN)
     # and the 3Dlabs Permedia 2's (vid_permedia2.c)
     target_compile_definitions(vid PRIVATE P2_GPU_HAVE_VULKAN)
     # with the Vulkan plumbing both share (nv_gpu_vk.c)
@@ -447,7 +462,16 @@ add_library(voodoo OBJECT
     vid_voodoo_rush.c
     vid_voodoo_setup.c
     vid_voodoo_texture.c
+    vid_voodoo_gpu.c
+    vid_voodoo_vk.c
 )
+
+# the Voodoo's GPU lane (vid_voodoo_gpu.c) with its own Vulkan plumbing (vid_voodoo_vk.c,
+# kept apart from nv/nv_gpu_vk.c so the NV cards need no retest for Voodoo changes)
+if(R128_VULKAN_INCLUDE_DIR)
+    target_compile_definitions(voodoo PRIVATE VOODOO_GPU_HAVE_VULKAN)
+    target_include_directories(voodoo PRIVATE ${R128_VULKAN_INCLUDE_DIR})
+endif()
 
 if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))
     target_compile_options(voodoo PRIVATE "-msse2")

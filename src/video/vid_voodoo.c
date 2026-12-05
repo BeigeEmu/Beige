@@ -45,6 +45,7 @@
 #include <beige/vid_voodoo_reg.h>
 #include <beige/vid_voodoo_regs.h>
 #include <beige/vid_voodoo_render.h>
+#include <beige/vid_voodoo_gpu.h>
 #include <beige/vid_voodoo_texture.h>
 
 rgba8_t rgb332[0x100];
@@ -1234,6 +1235,12 @@ voodoo_card_init(const device_t *info)
     voodoo->fb_size           = device_get_config_int("framebuffer_memory");
     voodoo->render_threads    = device_get_config_int("render_threads");
     voodoo->odd_even_mask     = voodoo->render_threads - 1;
+    /* Beige: the GPU lane draws with one render thread */
+    voodoo->gpu_want = device_get_config_int("gpu_raster") || (getenv("VOODOO_GPU") && (*getenv("VOODOO_GPU") == '1'));
+    if (voodoo->gpu_want) {
+        voodoo->render_threads = 1;
+        voodoo->odd_even_mask  = 0;
+    }
 
     const uint64_t bios_flags = device_get_bios_flags(info, device_get_config_bios("type"));
     video_clamp_vram(bios_flags, &voodoo->fb_size);
@@ -1299,6 +1306,9 @@ voodoo_card_init(const device_t *info)
 
     /*Accesses mask the start of a row, the extra 8 KB hold the 4096 pixels after the last one*/
     voodoo->fb_mem     = calloc(1, 4 * 1024 * 1024 + 8192);
+    voodoo->gpu_fb_alloc = 4 * 1024 * 1024 + 8192;
+    if (voodoo->gpu_want)
+        voodoo_gpu_init(voodoo);
     voodoo->tex_mem[0] = calloc(1, voodoo->texture_size * 1024 * 1024);
     if (voodoo->dual_tmus)
         voodoo->tex_mem[1] = calloc(1, voodoo->texture_size * 1024 * 1024);
@@ -1461,6 +1471,12 @@ voodoo_2d3d_core_init(int type, int display_timer, monitor_t *monitor)
     voodoo->scrfilter         = device_get_config_int("dacfilter");
     voodoo->render_threads    = device_get_config_int("render_threads");
     voodoo->odd_even_mask     = voodoo->render_threads - 1;
+    /* Beige: the GPU lane draws with one render thread */
+    voodoo->gpu_want = device_get_config_int("gpu_raster") || (getenv("VOODOO_GPU") && (*getenv("VOODOO_GPU") == '1'));
+    if (voodoo->gpu_want) {
+        voodoo->render_threads = 1;
+        voodoo->odd_even_mask  = 0;
+    }
 #ifndef NO_CODEGEN
     voodoo->use_recompiler = device_get_config_int("recompiler");
 #endif
@@ -1632,6 +1648,9 @@ voodoo_rush_core_init(uint8_t *fb_mem, uint32_t fb_mask, int texture_mb)
     voodoo->rush          = 1;
     voodoo->fb_mem        = fb_mem;
     voodoo->fb_mask       = fb_mask;
+    voodoo->gpu_fb_alloc  = fb_mask + 1 + 4096; /* svga's vram: memsize + 4096 */
+    if (voodoo->gpu_want)
+        voodoo_gpu_init(voodoo);
     voodoo->texture_size  = texture_mb;
     voodoo->texture_mask  = (texture_mb << 20) - 1;
     voodoo->tex_mem[0]    = calloc(1, texture_mb << 20);
@@ -1734,6 +1753,7 @@ voodoo_card_close(voodoo_t *voodoo)
         thread_set_event(voodoo->wake_render_thread[3]);
         thread_wait(voodoo->render_thread[3]);
     }
+    voodoo_gpu_close(voodoo);
     thread_destroy_event(voodoo->fifo_not_full_event);
     thread_destroy_event(voodoo->wake_main_thread);
     thread_destroy_event(voodoo->wake_fifo_thread);
@@ -1987,6 +2007,17 @@ static const device_config_t voodoo_config[] = {
         .bios           = { { 0 } }
     },
 #endif
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
   // clang-format on
 };

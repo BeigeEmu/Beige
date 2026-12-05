@@ -40,6 +40,7 @@
 #include <beige/vid_voodoo_regs.h>
 #include <beige/vid_voodoo_render.h>
 #include <beige/vid_voodoo_texture.h>
+#include <beige/vid_voodoo_gpu.h>
 
 
 typedef struct voodoo_state_t {
@@ -1791,6 +1792,492 @@ voodoo_render_log("voodoo_triangle %i %i %i : vA %f, %f  vB %f, %f  vC %f, %f f 
     voodoo_half_triangle(voodoo, params, &state, vertexAy_adjusted, vertexCy_adjusted, odd_even);
 }
 
+/* Beige: the GPU lane's setup (vid_voodoo_gpu.c). voodoo_triangle() and
+   voodoo_half_triangle() as they walk a triangle, every step kept, but
+   each row ends as a span record (its first pixel's values) instead of
+   pixels; the kernel (vid_voodoo_gpu.comp) shades them. The perspective
+   LOD of every 8-pixel part is worked out here, in doubles as the CPU
+   does, and the stipple's rotation counted. One render thread (odd_even
+   0, mask 0): the lane runs with no others. */
+static int
+voodoo_gpu_grow(void **p, int *max, int need, size_t size)
+{
+    void *n;
+    int   m;
+
+    if (need <= *max)
+        return 1;
+    m = *max ? *max : 256;
+    while (m < need)
+        m *= 2;
+    n = realloc(*p, (size_t) m * size);
+    if (!n)
+        return 0;
+    *p   = n;
+    *max = m;
+    return 1;
+}
+
+int
+voodoo_gpu_setup(voodoo_t *voodoo, voodoo_params_t *params, voodoo_gpu_setup_t *o)
+{
+    voodoo_state_t    st = { 0 };
+    voodoo_state_t   *state = &st;
+    voodoo_gpu_tri_t *t = &o->tri;
+    int               vertexAy_adjusted;
+    int               vertexCy_adjusted;
+    int               dx;
+    int               dy;
+    int               ystart;
+    int               yend;
+    int               triangle_lod_base[2];
+    int               lod_bias[2];
+    int               lod_per_span_part;
+    int               y_diff   = SLI_ENABLED ? 2 : 1;
+    int               y_origin = ((voodoo->type >= VOODOO_BANSHEE) || voodoo->rush) ? voodoo->y_origin_swap : (voodoo->v_disp - 1);
+    uint32_t          stip     = 0;
+
+    o->nspans = 0;
+    o->nlods  = 0;
+    o->pixels = 0;
+
+    /* voodoo_triangle() */
+    dx = 8 - (params->vertexAx & 0xf);
+    if ((params->vertexAx & 0xf) > 8)
+        dx += 16;
+    dy = 8 - (params->vertexAy & 0xf);
+    if ((params->vertexAy & 0xf) > 8)
+        dy += 16;
+
+    state->base_r        = params->startR;
+    state->base_g        = params->startG;
+    state->base_b        = params->startB;
+    state->base_a        = params->startA;
+    state->base_z        = params->startZ;
+    state->tmu[0].base_s = params->tmu[0].startS;
+    state->tmu[0].base_t = params->tmu[0].startT;
+    state->tmu[0].base_w = params->tmu[0].startW;
+    state->tmu[1].base_s = params->tmu[1].startS;
+    state->tmu[1].base_t = params->tmu[1].startT;
+    state->tmu[1].base_w = params->tmu[1].startW;
+    state->base_w        = params->startW;
+
+    if (params->fbzColorPath & FBZ_PARAM_ADJUST) {
+        state->base_r += (dx * params->dRdX + dy * params->dRdY) >> 4;
+        state->base_g += (dx * params->dGdX + dy * params->dGdY) >> 4;
+        state->base_b += (dx * params->dBdX + dy * params->dBdY) >> 4;
+        state->base_a += (dx * params->dAdX + dy * params->dAdY) >> 4;
+        state->base_z += (dx * params->dZdX + dy * params->dZdY) >> 4;
+        state->tmu[0].base_s += (dx * params->tmu[0].dSdX + dy * params->tmu[0].dSdY) >> 4;
+        state->tmu[0].base_t += (dx * params->tmu[0].dTdX + dy * params->tmu[0].dTdY) >> 4;
+        state->tmu[0].base_w += (dx * params->tmu[0].dWdX + dy * params->tmu[0].dWdY) >> 4;
+        state->tmu[1].base_s += (dx * params->tmu[1].dSdX + dy * params->tmu[1].dSdY) >> 4;
+        state->tmu[1].base_t += (dx * params->tmu[1].dTdX + dy * params->tmu[1].dTdY) >> 4;
+        state->tmu[1].base_w += (dx * params->tmu[1].dWdX + dy * params->tmu[1].dWdY) >> 4;
+        state->base_w += (dx * params->dWdX + dy * params->dWdY) >> 4;
+    }
+
+    state->vertexAy = params->vertexAy & ~0xffff0000;
+    if (state->vertexAy & 0x8000)
+        state->vertexAy |= 0xffff0000;
+    state->vertexBy = params->vertexBy & ~0xffff0000;
+    if (state->vertexBy & 0x8000)
+        state->vertexBy |= 0xffff0000;
+    state->vertexCy = params->vertexCy & ~0xffff0000;
+    if (state->vertexCy & 0x8000)
+        state->vertexCy |= 0xffff0000;
+    state->vertexAx = params->vertexAx & ~0xffff0000;
+    if (state->vertexAx & 0x8000)
+        state->vertexAx |= 0xffff0000;
+    state->vertexBx = params->vertexBx & ~0xffff0000;
+    if (state->vertexBx & 0x8000)
+        state->vertexBx |= 0xffff0000;
+    state->vertexCx = params->vertexCx & ~0xffff0000;
+    if (state->vertexCx & 0x8000)
+        state->vertexCx |= 0xffff0000;
+
+    vertexAy_adjusted = (state->vertexAy + 7) >> 4;
+    vertexCy_adjusted = (state->vertexCy + 7) >> 4;
+
+    if (state->vertexBy - state->vertexAy)
+        state->dxAB = (int) ((((int64_t) state->vertexBx << 12) - ((int64_t) state->vertexAx << 12)) << 4) / (state->vertexBy - state->vertexAy);
+    else
+        state->dxAB = 0;
+    if (state->vertexCy - state->vertexAy)
+        state->dxAC = (int) ((((int64_t) state->vertexCx << 12) - ((int64_t) state->vertexAx << 12)) << 4) / (state->vertexCy - state->vertexAy);
+    else
+        state->dxAC = 0;
+    if (state->vertexCy - state->vertexBy)
+        state->dxBC = (int) ((((int64_t) state->vertexCx << 12) - ((int64_t) state->vertexBx << 12)) << 4) / (state->vertexCy - state->vertexBy);
+    else
+        state->dxBC = 0;
+
+    for (int tmu = 0; tmu < 2; tmu++) {
+        state->lod_min[tmu] = (params->tLOD[tmu] & 0x3f) << 6;
+        state->lod_max[tmu] = ((params->tLOD[tmu] >> 6) & 0x3f) << 6;
+        if (state->lod_min[tmu] > 0x800)
+            state->lod_min[tmu] = 0x800;
+        if (state->lod_max[tmu] > 0x800)
+            state->lod_max[tmu] = 0x800;
+    }
+
+    state->xstart = state->xend = state->vertexAx << 8;
+    state->xdir                 = params->sign ? -1 : 1;
+    state->y                    = (state->vertexAy + 8) >> 4;
+    state->ydir                 = 1;
+
+    for (int tmu = 0; tmu < 2; tmu++) {
+        triangle_lod_base[tmu] = voodoo_triangle_lod_base(params, tmu);
+        lod_bias[tmu]          = voodoo_lod_bias(params, tmu);
+        state->tmu[tmu].lod    = triangle_lod_base[tmu] + lod_bias[tmu];
+    }
+    state->stipple = params->stipple;
+
+    /* the triangle's record */
+    memset(t, 0, sizeof(*t));
+    for (int tmu = 0; tmu < 2; tmu++) {
+        t->dSdX[tmu]         = params->tmu[tmu].dSdX;
+        t->dTdX[tmu]         = params->tmu[tmu].dTdX;
+        t->dWdX[tmu]         = params->tmu[tmu].dWdX;
+        t->textureMode[tmu]  = params->textureMode[tmu];
+        t->tLOD[tmu]         = params->tLOD[tmu];
+        t->detail_max[tmu]   = params->detail_max[tmu];
+        t->detail_bias[tmu]  = params->detail_bias[tmu];
+        t->detail_scale[tmu] = params->detail_scale[tmu];
+        t->lod_min[tmu]      = state->lod_min[tmu];
+        t->lod_max[tmu]      = state->lod_max[tmu];
+        t->tri_lod[tmu]      = state->tmu[tmu].lod;
+        for (int l = 0; l < VGPU_LODS; l++) {
+            t->tex_w_mask[tmu][l] = params->tex_w_mask[tmu][l];
+            t->tex_h_mask[tmu][l] = params->tex_h_mask[tmu][l];
+            t->tex_lod[tmu][l]    = params->tex_lod[tmu][l];
+        }
+    }
+    t->dWdX_fbi     = params->dWdX;
+    t->dRdX         = params->dRdX;
+    t->dGdX         = params->dGdX;
+    t->dBdX         = params->dBdX;
+    t->dAdX         = params->dAdX;
+    t->dZdX         = params->dZdX;
+    t->fbzMode      = params->fbzMode;
+    t->fbzColorPath = params->fbzColorPath;
+    t->fogMode      = params->fogMode;
+    t->alphaMode    = params->alphaMode;
+    t->zaColor      = params->zaColor;
+    t->color0       = params->color0;
+    t->color1       = params->color1;
+    t->chroma_r     = params->chromaKey_r;
+    t->chroma_g     = params->chromaKey_g;
+    t->chroma_b     = params->chromaKey_b;
+    t->fogColor     = params->fogColor.b | (params->fogColor.g << 8) | (params->fogColor.r << 16);
+    for (int i = 0; i < 64; i++)
+        t->fog_table[i] = params->fogTable[i].fog | (params->fogTable[i].dfog << 8);
+    t->tmuConfig = voodoo->tmuConfig;
+    t->stipple   = params->stipple;
+
+    /* voodoo_half_triangle() */
+    ystart = vertexAy_adjusted;
+    yend   = vertexCy_adjusted;
+
+    if ((params->textureMode[0] & TEXTUREMODE_MASK) == TEXTUREMODE_PASSTHROUGH || (params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL)
+        o->texels = 1;
+    else
+        o->texels = 2;
+
+    lod_per_span_part = (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) && ((params->textureMode[0] & TEXTUREMODE_TPERSP_ST) || (voodoo->dual_tmus && (params->textureMode[1] & TEXTUREMODE_TPERSP_ST)));
+
+    t->flags = (voodoo->bilinear_enabled ? VGPU_F_BILINEAR : 0) | (voodoo->dithersub_enabled ? VGPU_F_DITHERSUB : 0)
+        | (voodoo->dual_tmus ? VGPU_F_DUAL_TMUS : 0) | ((voodoo->trexInit1[0] & (1 << 18)) ? VGPU_F_TREX_TMUCF : 0)
+        | (lod_per_span_part ? VGPU_F_LOD_PARTS : 0) | (params->col_tiled ? VGPU_F_COL_TILED : 0)
+        | (params->aux_tiled ? VGPU_F_AUX_TILED : 0) | ((state->xdir < 0) ? VGPU_F_XDIR_NEG : 0);
+
+    if ((params->fbzMode & 1) && (ystart < params->clipLowY)) {
+        int ddy = params->clipLowY - ystart;
+
+        state->base_r += params->dRdY * ddy;
+        state->base_g += params->dGdY * ddy;
+        state->base_b += params->dBdY * ddy;
+        state->base_a += params->dAdY * ddy;
+        state->base_z += params->dZdY * ddy;
+        state->tmu[0].base_s += params->tmu[0].dSdY * ddy;
+        state->tmu[0].base_t += params->tmu[0].dTdY * ddy;
+        state->tmu[0].base_w += params->tmu[0].dWdY * ddy;
+        state->tmu[1].base_s += params->tmu[1].dSdY * ddy;
+        state->tmu[1].base_t += params->tmu[1].dTdY * ddy;
+        state->tmu[1].base_w += params->tmu[1].dWdY * ddy;
+        state->base_w += params->dWdY * ddy;
+        state->xstart += state->dx1 * ddy;
+        state->xend += state->dx2 * ddy;
+
+        ystart = params->clipLowY;
+    }
+
+    if ((params->fbzMode & 1) && (yend >= params->clipHighY))
+        yend = params->clipHighY;
+
+    state->y = ystart;
+
+    if (SLI_ENABLED) {
+        int test_y;
+
+        if (params->fbzMode & (1 << 17))
+            test_y = y_origin - state->y;
+        else
+            test_y = state->y;
+
+        if ((!(voodoo->initEnable & INITENABLE_SLI_MASTER_SLAVE) && (test_y & 1)) || ((voodoo->initEnable & INITENABLE_SLI_MASTER_SLAVE) && !(test_y & 1))) {
+            state->y++;
+
+            state->base_r += params->dRdY;
+            state->base_g += params->dGdY;
+            state->base_b += params->dBdY;
+            state->base_a += params->dAdY;
+            state->base_z += params->dZdY;
+            state->tmu[0].base_s += params->tmu[0].dSdY;
+            state->tmu[0].base_t += params->tmu[0].dTdY;
+            state->tmu[0].base_w += params->tmu[0].dWdY;
+            state->tmu[1].base_s += params->tmu[1].dSdY;
+            state->tmu[1].base_t += params->tmu[1].dTdY;
+            state->tmu[1].base_w += params->tmu[1].dWdY;
+            state->base_w += params->dWdY;
+            state->xstart += state->dx1;
+            state->xend += state->dx2;
+        }
+    }
+
+    for (; state->y < yend; state->y += y_diff) {
+        int                x;
+        int                x2;
+        int                real_y = (state->y << 4) + 8;
+        int                span_end_x;
+        int                ddx;
+        int                clip_left;
+        int                clip_right;
+        uint32_t           fb_row;
+        uint32_t           aux_row;
+        voodoo_gpu_span_t *sp;
+
+        state->ir     = state->base_r;
+        state->ig     = state->base_g;
+        state->ib     = state->base_b;
+        state->ia     = state->base_a;
+        state->z      = state->base_z;
+        state->tmu0_s = state->tmu[0].base_s;
+        state->tmu0_t = state->tmu[0].base_t;
+        state->tmu0_w = state->tmu[0].base_w;
+        state->tmu1_s = state->tmu[1].base_s;
+        state->tmu1_t = state->tmu[1].base_t;
+        state->tmu1_w = state->tmu[1].base_w;
+        state->w      = state->base_w;
+
+        x = (state->vertexAx << 12) + ((state->dxAC * (real_y - state->vertexAy)) >> 4);
+
+        if (real_y < state->vertexBy)
+            x2 = (state->vertexAx << 12) + ((state->dxAB * (real_y - state->vertexAy)) >> 4);
+        else
+            x2 = (state->vertexBx << 12) + ((state->dxBC * (real_y - state->vertexBy)) >> 4);
+
+        if (params->fbzMode & (1 << 17))
+            real_y = y_origin - (real_y >> 4);
+        else
+            real_y >>= 4;
+
+        if (SLI_ENABLED) {
+            if (((real_y >> 1) & voodoo->odd_even_mask) != 0)
+                goto next_line;
+        } else {
+            if ((real_y & voodoo->odd_even_mask) != 0)
+                goto next_line;
+        }
+
+        if (state->xdir > 0)
+            x2 -= (1 << 16);
+        else
+            x -= (1 << 16);
+        ddx = ((x + 0x7000) >> 16) - (((state->vertexAx << 12) + 0x7000) >> 16);
+        x   = (x + 0x7000) >> 16;
+        x2  = (x2 + 0x7000) >> 16;
+
+        state->ir += (params->dRdX * ddx);
+        state->ig += (params->dGdX * ddx);
+        state->ib += (params->dBdX * ddx);
+        state->ia += (params->dAdX * ddx);
+        state->z += (params->dZdX * ddx);
+        state->tmu0_s += (params->tmu[0].dSdX * ddx);
+        state->tmu0_t += (params->tmu[0].dTdX * ddx);
+        state->tmu0_w += (params->tmu[0].dWdX * ddx);
+        state->tmu1_s += (params->tmu[1].dSdX * ddx);
+        state->tmu1_t += (params->tmu[1].dTdX * ddx);
+        state->tmu1_w += (params->tmu[1].dWdX * ddx);
+        state->w += (params->dWdX * ddx);
+
+        clip_left  = (params->fbzMode & 1) ? params->clipLeft : 0;
+        clip_right = (params->fbzMode & 1) ? params->clipRight : 4096;
+
+        if ((params->fbzMode & 1) || ((x | x2) & ~0xfff)) {
+            if (state->xdir > 0) {
+                if (x < clip_left) {
+                    int cdx = clip_left - x;
+
+                    state->ir += params->dRdX * cdx;
+                    state->ig += params->dGdX * cdx;
+                    state->ib += params->dBdX * cdx;
+                    state->ia += params->dAdX * cdx;
+                    state->z += params->dZdX * cdx;
+                    state->tmu0_s += params->tmu[0].dSdX * cdx;
+                    state->tmu0_t += params->tmu[0].dTdX * cdx;
+                    state->tmu0_w += params->tmu[0].dWdX * cdx;
+                    state->tmu1_s += params->tmu[1].dSdX * cdx;
+                    state->tmu1_t += params->tmu[1].dTdX * cdx;
+                    state->tmu1_w += params->tmu[1].dWdX * cdx;
+                    state->w += params->dWdX * cdx;
+
+                    x = clip_left;
+                }
+                if (x2 >= clip_right)
+                    x2 = clip_right - 1;
+            } else {
+                if (x >= clip_right) {
+                    int cdx = (clip_right - 1) - x;
+
+                    state->ir += params->dRdX * cdx;
+                    state->ig += params->dGdX * cdx;
+                    state->ib += params->dBdX * cdx;
+                    state->ia += params->dAdX * cdx;
+                    state->z += params->dZdX * cdx;
+                    state->tmu0_s += params->tmu[0].dSdX * cdx;
+                    state->tmu0_t += params->tmu[0].dTdX * cdx;
+                    state->tmu0_w += params->tmu[0].dWdX * cdx;
+                    state->tmu1_s += params->tmu[1].dSdX * cdx;
+                    state->tmu1_t += params->tmu[1].dTdX * cdx;
+                    state->tmu1_w += params->tmu[1].dWdX * cdx;
+                    state->w += params->dWdX * cdx;
+
+                    x = clip_right - 1;
+                }
+                if (x2 < clip_left)
+                    x2 = clip_left;
+            }
+        }
+
+        if (x2 < x && state->xdir > 0)
+            goto next_line;
+        if (x2 > x && state->xdir < 0)
+            goto next_line;
+
+        if (SLI_ENABLED) {
+            fb_row  = (params->draw_offset + ((real_y >> 1) * params->row_width)) & voodoo->fb_mask;
+            aux_row = (params->aux_offset + ((real_y >> 1) * params->row_width)) & voodoo->fb_mask;
+        } else {
+            if (params->col_tiled)
+                fb_row = (params->draw_offset + (real_y >> 5) * params->row_width + (real_y & 31) * 128) & voodoo->fb_mask;
+            else
+                fb_row = (params->draw_offset + (real_y * params->row_width)) & voodoo->fb_mask;
+            if (params->aux_tiled)
+                aux_row = (params->aux_offset + (real_y >> 5) * params->aux_row_width + (real_y & 31) * 128) & voodoo->fb_mask;
+            else
+                aux_row = (params->aux_offset + (real_y * (voodoo->rush ? params->aux_row_width : params->row_width))) & voodoo->fb_mask;
+        }
+
+        span_end_x = x2;
+        if (!voodoo_gpu_grow((void **) &o->spans, &o->maxspans, o->nspans + 1, sizeof(voodoo_gpu_span_t)))
+            return 0;
+        sp            = &o->spans[o->nspans++];
+        sp->s0        = state->tmu0_s;
+        sp->t0        = state->tmu0_t;
+        sp->w0        = state->tmu0_w;
+        sp->s1        = state->tmu1_s;
+        sp->t1        = state->tmu1_t;
+        sp->w1        = state->tmu1_w;
+        sp->w         = state->w;
+        sp->ir        = state->ir;
+        sp->ig        = state->ig;
+        sp->ib        = state->ib;
+        sp->ia        = state->ia;
+        sp->z         = state->z;
+        sp->tri       = 0;
+        sp->xs        = x;
+        sp->xe        = span_end_x;
+        sp->real_y    = real_y;
+        sp->fb_row    = fb_row;
+        sp->aux_row   = aux_row;
+        sp->stip_base = stip & 31;
+        sp->lod_idx   = o->nlods;
+        sp->pad       = 0;
+        {
+            uint32_t n = (uint32_t) ((state->xdir > 0) ? (span_end_x - x) : (x - span_end_x)) + 1;
+
+            stip += n;
+            o->pixels += n;
+        }
+
+        /* the perspective LOD of each part, as voodoo_half_triangle()'s
+           loop has it: the TMUs' values at the part's start */
+        if (lod_per_span_part) {
+            const int span_part_last_offset = VOODOO_LOD_SPAN_PART_PIXELS - 1;
+            int       px                    = x;
+            int       px2;
+
+            do {
+                int n;
+
+                if (state->xdir > 0)
+                    px2 = (px + span_part_last_offset < span_end_x) ? (px + span_part_last_offset) : span_end_x;
+                else
+                    px2 = (px - span_part_last_offset > span_end_x) ? (px - span_part_last_offset) : span_end_x;
+
+                voodoo_update_span_part_lod(voodoo, params, state, px2 - px, triangle_lod_base, lod_bias);
+                if (!voodoo_gpu_grow((void **) &o->lods, &o->maxlods, o->nlods + 2, sizeof(int32_t)))
+                    return 0;
+                o->lods[o->nlods++] = state->tmu[0].lod;
+                o->lods[o->nlods++] = state->tmu[1].lod;
+
+                n = (state->xdir > 0) ? (px2 - px + 1) : -(px - px2 + 1);
+                state->tmu0_s += params->tmu[0].dSdX * n;
+                state->tmu0_t += params->tmu[0].dTdX * n;
+                state->tmu0_w += params->tmu[0].dWdX * n;
+                state->tmu1_s += params->tmu[1].dSdX * n;
+                state->tmu1_t += params->tmu[1].dTdX * n;
+                state->tmu1_w += params->tmu[1].dWdX * n;
+                px = px2 + state->xdir;
+            } while (px2 != span_end_x);
+        }
+
+next_line:
+        if (SLI_ENABLED) {
+            state->base_r += params->dRdY;
+            state->base_g += params->dGdY;
+            state->base_b += params->dBdY;
+            state->base_a += params->dAdY;
+            state->base_z += params->dZdY;
+            state->tmu[0].base_s += params->tmu[0].dSdY;
+            state->tmu[0].base_t += params->tmu[0].dTdY;
+            state->tmu[0].base_w += params->tmu[0].dWdY;
+            state->tmu[1].base_s += params->tmu[1].dSdY;
+            state->tmu[1].base_t += params->tmu[1].dTdY;
+            state->tmu[1].base_w += params->tmu[1].dWdY;
+            state->base_w += params->dWdY;
+            state->xstart += state->dx1;
+            state->xend += state->dx2;
+        }
+        state->base_r += params->dRdY;
+        state->base_g += params->dGdY;
+        state->base_b += params->dBdY;
+        state->base_a += params->dAdY;
+        state->base_z += params->dZdY;
+        state->tmu[0].base_s += params->tmu[0].dSdY;
+        state->tmu[0].base_t += params->tmu[0].dTdY;
+        state->tmu[0].base_w += params->tmu[0].dWdY;
+        state->tmu[1].base_s += params->tmu[1].dSdY;
+        state->tmu[1].base_t += params->tmu[1].dTdY;
+        state->tmu[1].base_w += params->tmu[1].dWdY;
+        state->base_w += params->dWdY;
+        state->xstart += state->dx1;
+        state->xend += state->dx2;
+    }
+    return 1;
+}
+
 static void
 render_thread(void *param, int odd_even)
 {
@@ -1810,7 +2297,11 @@ render_thread(void *param, int odd_even)
             uint64_t         end_time;
             voodoo_params_t *params = &voodoo->params_buffer[PARAMS_READ_IDX(voodoo, odd_even) & PARAM_MASK];
 
-            voodoo_triangle(voodoo, params, odd_even);
+            /* Beige: the GPU lane batches it (one render thread) */
+            if (voodoo->gpu)
+                voodoo_gpu_queue(voodoo, params);
+            else
+                voodoo_triangle(voodoo, params, odd_even);
 
             PARAMS_READ_IDX(voodoo, odd_even)++;
 
@@ -1820,6 +2311,11 @@ render_thread(void *param, int odd_even)
             end_time = plat_timer_read();
             voodoo->render_time[odd_even] += end_time - start_time;
         }
+
+        /* Beige: the GPU lane shades its batch before the thread is idle:
+           whoever waits for idle reads the frame buffer next */
+        if (voodoo->gpu)
+            voodoo_gpu_flush(voodoo);
 
         RENDER_VOODOO_BUSY(voodoo, odd_even) = 0;
 #if (defined __aarch64__ || defined _M_ARM64)
