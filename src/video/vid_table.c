@@ -269,6 +269,8 @@ video_cards[] = {
     { .device = &et4000w32p_pci_device,                         .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &p9100_viper_se_pci_device,                     .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &p9100_papilio_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &n9_imagine128_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &n9_imagine128_2_pci_device,                    .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &n9_revolution3d_pci_device,                    .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &n9_revolution4_pci_device,                     .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     /* AGP */

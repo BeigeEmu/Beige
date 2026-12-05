@@ -50,6 +50,7 @@
 #include <beige/vid_voodoo_fifo.h>
 #include <beige/vid_voodoo_regs.h>
 #include <beige/vid_voodoo_render.h>
+#include <beige/vid_voodoo_gpu.h>
 #include <beige/vid_voodoo_texture.h>
 
 #define ROM_BANSHEE                 "roms/video/voodoo/Pci_sg.rom"
@@ -3765,6 +3766,9 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
     banshee->voodoo->changedvram  = banshee->svga.changedvram;
     banshee->voodoo->fb_mem       = banshee->svga.vram;
     banshee->voodoo->fb_mask      = banshee->svga.vram_mask;
+    banshee->voodoo->gpu_fb_alloc = banshee->svga.vram_max + 4096; /* svga allocates memsize + 4096 */
+    if (banshee->voodoo->gpu_want)
+        voodoo_gpu_init(banshee->voodoo);
     banshee->voodoo->tex_mem[0]   = banshee->svga.vram;
     banshee->voodoo->tex_mem_w[0] = (uint16_t *) banshee->svga.vram;
     banshee->voodoo->tex_mem[1]   = banshee->svga.vram;
@@ -4131,6 +4135,17 @@ static const device_config_t voodoo_sgram_config[] = {
         .bios           = { { 0 } }
     },
 #endif
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -4265,6 +4280,17 @@ static const device_config_t voodoo_banshee_pci_config[] = {
         .bios           = { { 0 } }
     },
 #endif
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -4399,6 +4425,17 @@ static const device_config_t voodoo_banshee_agp_config[] = {
         .bios           = { { 0 } }
     },
     #endif
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -4476,6 +4513,17 @@ static const device_config_t voodoo_nomem_config[] = {
         .bios           = { { 0 } }
     },
 #endif
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -4615,6 +4663,17 @@ static const device_config_t voodoo_3_3500_agp_config[] = {
         .bios           = { { 0 } }
     },
 #endif
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     VINPUT_CONFIG, /* Beige: the decoder's video input */
     { .name = "", .description = "", .type = CONFIG_END }
 };

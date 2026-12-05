@@ -1193,6 +1193,8 @@ mach64_vblank_start(svga_t *svga)
     mach64_t *mach64          = (mach64_t *) svga->priv;
     int       overlay_cmp_mix = (mach64->overlay_key_cntl >> 8) & 0xf;
 
+    /* Beige: what the Rage Pro's GPU lane holds is shown with this frame */
+    mach64_gpu_sync(mach64);
     mach64->crtc_int_cntl |= 4;
     /* The Rage Pro's CRTC_VBLANK_BIT2_INT (31), a status with no enable,
        cleared by writing 1: ATI's Windows 2000 driver (ati2drad) calls a
@@ -3127,8 +3129,10 @@ mach64_write(uint32_t addr, uint8_t val, void *priv)
     addr = mach64_decode_addr(mach64, addr, 1);
     /* Beige: bytes take the fast path as words and dwords do (see
        mach64_vga_write()). */
-    if (addr != 0xffffffff)
+    if (addr != 0xffffffff) {
+        mach64_gpu_touch(mach64, addr, 1);
         svga_writeb_linear(addr, val, svga);
+    }
 }
 void
 mach64_writew(uint32_t addr, uint16_t val, void *priv)
@@ -3136,8 +3140,10 @@ mach64_writew(uint32_t addr, uint16_t val, void *priv)
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
     addr = mach64_decode_addr(mach64, addr, 1);
-    if (addr != 0xffffffff)
+    if (addr != 0xffffffff) {
+        mach64_gpu_touch(mach64, addr, 2);
         svga_writew_linear(addr, val, svga);
+    }
 }
 void
 mach64_writel(uint32_t addr, uint32_t val, void *priv)
@@ -3145,8 +3151,10 @@ mach64_writel(uint32_t addr, uint32_t val, void *priv)
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
     addr = mach64_decode_addr(mach64, addr, 1);
-    if (addr != 0xffffffff)
+    if (addr != 0xffffffff) {
+        mach64_gpu_touch(mach64, addr, 4);
         svga_writel_linear(addr, val, svga);
+    }
 }
 
 uint8_t
@@ -3156,8 +3164,10 @@ mach64_read(uint32_t addr, void *priv)
     svga_t   *svga   = &mach64->svga;
     uint8_t   ret    = 0xff;
     addr = mach64_decode_addr(mach64, addr, 0);
-    if (addr != 0xffffffff)
-        ret  = svga_read_linear(addr, svga);
+    if (addr != 0xffffffff) {
+        mach64_gpu_touch(mach64, addr, 1);
+        ret = svga_read_linear(addr, svga);
+    }
     return ret;
 }
 uint16_t
@@ -3167,8 +3177,10 @@ mach64_readw(uint32_t addr, void *priv)
     svga_t   *svga   = &mach64->svga;
     uint16_t  ret    = 0xffff;
     addr = mach64_decode_addr(mach64, addr, 0);
-    if (addr != 0xffffffff)
-        ret  = svga_readw_linear(addr, svga);
+    if (addr != 0xffffffff) {
+        mach64_gpu_touch(mach64, addr, 2);
+        ret = svga_readw_linear(addr, svga);
+    }
     return ret;
 }
 uint32_t
@@ -3178,8 +3190,10 @@ mach64_readl(uint32_t addr, void *priv)
     svga_t   *svga   = &mach64->svga;
     uint32_t  ret    = 0xffffffff;
     addr = mach64_decode_addr(mach64, addr, 0);
-    if (addr != 0xffffffff)
-        ret  = svga_readl_linear(addr, svga);
+    if (addr != 0xffffffff) {
+        mach64_gpu_touch(mach64, addr, 4);
+        ret = svga_readl_linear(addr, svga);
+    }
     return ret;
 }
 
@@ -3374,13 +3388,14 @@ mach64_io_map(mach64_t *mach64)
 static uint8_t
 mach64_read_linear(uint32_t addr, void *priv)
 {
-    const svga_t *svga = (svga_t *) priv;
+    svga_t *svga = (svga_t *) priv;
 
     cycles -= svga->monitor->mon_video_timing_read_b;
 
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
         return 0xff;
+    mach64_gpu_touch((mach64_t *) svga->priv, addr & svga->vram_mask, 1);
 
     return svga->vram[addr & svga->vram_mask];
 }
@@ -3395,6 +3410,7 @@ mach64_readw_linear(uint32_t addr, void *priv)
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
         return 0xffff;
+    mach64_gpu_touch((mach64_t *) svga->priv, addr & svga->vram_mask, 2);
 
     return *(uint16_t *) &svga->vram[addr & svga->vram_mask];
 }
@@ -3409,6 +3425,7 @@ mach64_readl_linear(uint32_t addr, void *priv)
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
         return 0xffffffff;
+    mach64_gpu_touch((mach64_t *) svga->priv, addr & svga->vram_mask, 4);
 
     return *(uint32_t *) &svga->vram[addr & svga->vram_mask];
 }
@@ -3423,6 +3440,7 @@ mach64_write_linear(uint32_t addr, uint8_t val, void *priv)
     if (addr >= svga->vram_max)
         return;
     addr &= svga->vram_mask;
+    mach64_gpu_touch((mach64_t *) svga->priv, addr, 1);
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
     svga->vram[addr]              = val;
 }
@@ -3438,6 +3456,7 @@ mach64_writew_linear(uint32_t addr, uint16_t val, void *priv)
     if (addr >= svga->vram_max)
         return;
     addr &= svga->vram_mask;
+    mach64_gpu_touch((mach64_t *) svga->priv, addr, 2);
     svga->changedvram[addr >> 12]   = svga->monitor->mon_changeframecount;
     *(uint16_t *) &svga->vram[addr] = val;
 }
@@ -3452,6 +3471,8 @@ mach64_writel_linear(uint32_t addr, uint32_t val, void *priv)
 
     if (((mach64->scaler_yuv_aper >> 4) & 0xc) && !!(addr & 0x800000) == !(mach64->scaler_yuv_aper & 0x20)) {
         uint32_t offset_from_base = addr & 0x7FFFFF;
+
+        mach64_gpu_sync(mach64);
         if (addr & 0x800000)
             bswap32s(&val);
         if (((mach64->scaler_yuv_aper >> 4) & 0xc) == 0x4) { // Y plane
@@ -3482,6 +3503,7 @@ mach64_writel_linear(uint32_t addr, uint32_t val, void *priv)
     if (addr >= svga->vram_max)
         return;
     addr &= svga->vram_mask;
+    mach64_gpu_touch((mach64_t *) svga->priv, addr, 4);
     svga->changedvram[addr >> 12]   = svga->monitor->mon_changeframecount;
     *(uint32_t *) &svga->vram[addr] = val;
 }
@@ -4428,6 +4450,7 @@ mach64gtb_init(const device_t *info)
     mach64_gtb_gp_io_drive(mach64);
 
     mach64->render_threads = device_get_config_int("render_threads");
+    mach64->gpu_raster     = mach64->ragepro ? device_get_config_int("gpu_raster") : 0;
     mach64->gt3d           = mach64_3d_init(mach64);
     mach64->timing         = mach64_timing_init();
     if (mach64->ragexl)
@@ -5132,6 +5155,17 @@ static const device_config_t mach64ragepro_config[] = {
         .bios           = { { 0 } }
     },
     {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
         .name           = "fixed_io",
         .description    = "I/O base",
         .type           = CONFIG_HEX16,
@@ -5205,6 +5239,17 @@ static const device_config_t mach64ragepro_pci_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -5273,6 +5318,17 @@ static const device_config_t mach64ragexl_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -5333,6 +5389,17 @@ static const device_config_t mach64ragelt_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -5370,6 +5437,17 @@ static const device_config_t mach64ragepro_onboard_config[] = {
             { .description = "4", .value = 4 },
             { .description = ""              }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     {

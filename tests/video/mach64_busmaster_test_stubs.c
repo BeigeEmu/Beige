@@ -10,3 +10,20 @@ debug_cmd_set_device_hook(void (*hook)(const char *args))
 {
     (void) hook;
 }
+
+/* The Rage Pro's GPU lane (vid_ati_mach64_3d.c): never on here. */
+struct mach64_t;
+
+void
+mach64_3d_gpu_sync(struct mach64_t *mach64)
+{
+    (void) mach64;
+}
+
+void
+mach64_3d_gpu_touch(struct mach64_t *mach64, unsigned addr, unsigned len)
+{
+    (void) mach64;
+    (void) addr;
+    (void) len;
+}

@@ -167,13 +167,15 @@ static uint32_t
 ri_rd(nv1_t *nv1, uint32_t addr)
 {
     uint32_t v = nv1_ramin_to_vram(nv1, addr) & ~3u;
+    nv1_batch_touch(nv1, v, 4);
     return *(uint32_t *) &nv1->svga.vram[v];
 }
 
 static void
 ri_wr(nv1_t *nv1, uint32_t addr, uint32_t val)
 {
-    uint32_t v                         = nv1_ramin_to_vram(nv1, addr) & ~3u;
+    uint32_t v = nv1_ramin_to_vram(nv1, addr) & ~3u;
+    nv1_batch_touch(nv1, v, 4);
     *(uint32_t *) &nv1->svga.vram[v]   = val;
 }
 
@@ -240,8 +242,10 @@ au_alaw(uint8_t b)
 static uint8_t
 au_src_rd8(nv1_t *nv1, uint32_t ctl, uint32_t dma, uint32_t off)
 {
-    if (ctl & 0x80000000)
+    if (ctl & 0x80000000) {
+        nv1_batch_touch(nv1, off & (nv1->vram_size - 1), 1);
         return nv1->svga.vram[off & (nv1->vram_size - 1)];
+    }
     return au_dma_rd8(nv1, dma, off);
 }
 

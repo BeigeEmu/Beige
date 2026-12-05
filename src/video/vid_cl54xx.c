@@ -304,6 +304,8 @@ typedef struct gd54xx_t {
 
     uint8_t fc; /* Feature Connector */
 
+    int companion; /* Beige: the VGA half of another card (gd5424_companion_add()) */
+
     int id;
 
     uint8_t pci_slot;
@@ -5340,10 +5342,12 @@ gd54xx_reset(void *priv)
     svga->dispofftime = 1000ULL << 32;
     svga->bpp         = 8;
 
-    io_removehandler(0x03a0, 0x0040, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
-    if (!(svga->miscout & 0x01))
-        io_sethandler(0x03a0, 0x0020, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
-    io_sethandler(0x03c0, 0x0020, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
+    if (!gd54xx->companion) {
+        io_removehandler(0x03a0, 0x0040, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
+        if (!(svga->miscout & 0x01))
+            io_sethandler(0x03a0, 0x0020, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
+        io_sethandler(0x03c0, 0x0020, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
+    }
 
     mem_mapping_disable(&gd54xx->vgablt_mapping);
     if (gd54xx->has_bios && (gd54xx->pci || gd54xx->mca))
@@ -5398,6 +5402,70 @@ gd54xx_reset(void *priv)
         gd54xx->unlocked = 0;
 }
 
+/* Beige: a GD542x as the VGA half of another card (the Number Nine Imagine 128,
+   whose board pairs a CL-GD5424 with the I128 and a TVP3025 DAC): no BIOS, no
+   ports of its own -- the parent decodes 3B0h-3DFh and hands the VGA's on,
+   keeping the DAC ports for its own DAC -- and the parent's monitor. */
+#define GD54XX_COMPANION     0x8000
+#define GD54XX_COMPANION_1MB 0x10000
+
+static void *gd54xx_init(const device_t *info);
+void         gd54xx_close(void *priv);
+void         gd54xx_speed_changed(void *priv);
+void         gd54xx_force_redraw(void *priv);
+
+uint8_t
+gd54xx_companion_in(uint16_t addr, void *priv)
+{
+    return gd54xx_in(addr, priv);
+}
+
+void
+gd54xx_companion_out(uint16_t addr, uint8_t val, void *priv)
+{
+    gd54xx_out(addr, val, priv);
+}
+
+svga_t *
+gd54xx_companion_svga(void *priv)
+{
+    return &((gd54xx_t *) priv)->svga;
+}
+
+static const device_t gd5424_companion_512k_device = {
+    .name          = "Cirrus Logic CL-GD5424 (board VGA)",
+    .internal_name = "cl_gd5424_companion",
+    .flags         = DEVICE_VLB,
+    .local         = CIRRUS_ID_CLGD5424 | 0x200 | GD54XX_COMPANION,
+    .init          = gd54xx_init,
+    .close         = gd54xx_close,
+    .reset         = gd54xx_reset,
+    .available     = NULL,
+    .speed_changed = gd54xx_speed_changed,
+    .force_redraw  = gd54xx_force_redraw,
+    .config        = NULL
+};
+
+static const device_t gd5424_companion_1m_device = {
+    .name          = "Cirrus Logic CL-GD5424 (board VGA)",
+    .internal_name = "cl_gd5424_companion",
+    .flags         = DEVICE_VLB,
+    .local         = CIRRUS_ID_CLGD5424 | 0x200 | GD54XX_COMPANION | GD54XX_COMPANION_1MB,
+    .init          = gd54xx_init,
+    .close         = gd54xx_close,
+    .reset         = gd54xx_reset,
+    .available     = NULL,
+    .speed_changed = gd54xx_speed_changed,
+    .force_redraw  = gd54xx_force_redraw,
+    .config        = NULL
+};
+
+void *
+gd5424_companion_add(int vram_kb)
+{
+    return device_add((vram_kb >= 1024) ? &gd5424_companion_1m_device : &gd5424_companion_512k_device);
+}
+
 static void *
 gd54xx_init(const device_t *info)
 {
@@ -5425,6 +5493,7 @@ gd54xx_init(const device_t *info)
     gd54xx->has_bios = 1;
 
     gd54xx->id = id;
+    gd54xx->companion = !!(local & GD54XX_COMPANION);
 
     if (gd54xx->vlb && ((gd54xx->id == CIRRUS_ID_CLGD5430) ||
                         (gd54xx->id == CIRRUS_ID_CLGD5434) ||
@@ -5593,7 +5662,11 @@ gd54xx_init(const device_t *info)
 
         gd54xx->vram_size = vram << 10;
     } else {
-        if (id <= CIRRUS_ID_CLGD5428) {
+        if (local & GD54XX_COMPANION) {
+            /* Beige: the VGA half of a two-chip board; its memory from the parent. */
+            vram = (local & GD54XX_COMPANION_1MB) ? 1024 : 512;
+            gd54xx->vram_size = vram << 10;
+        } else if (id <= CIRRUS_ID_CLGD5428) {
             if ((id == CIRRUS_ID_CLGD5428) && (local & 0x200) && (local & 0x1000))
                 vram = 1024;
             else if ((id == CIRRUS_ID_CLGD5426) && (local & 0x200) && (local & 0x1000))
@@ -5695,7 +5768,9 @@ gd54xx_init(const device_t *info)
                         gd5480_vgablt_write, gd5480_vgablt_writew, NULL,
                         NULL, MEM_MAPPING_EXTERNAL, gd54xx);
     }
-    io_sethandler(0x03a0, 0x0040, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
+    /* Beige: a companion's ports are decoded by its parent (gd54xx_companion_in/out). */
+    if (!(local & GD54XX_COMPANION))
+        io_sethandler(0x03a0, 0x0040, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
 
     if (gd54xx->pci && (id >= CIRRUS_ID_CLGD5430)) {
         if (local & 0x200)

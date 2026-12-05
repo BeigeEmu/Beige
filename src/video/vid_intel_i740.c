@@ -56,6 +56,7 @@
 #include <beige/vid_ddc.h>
 #include <beige/agpgart.h>
 #include <beige/debug_cmd.h>
+#include <beige/vid_intel_i740_3d.h>
 
 #define I740_ROM_DIR "roms/video/intel/"
 
@@ -145,19 +146,7 @@ enum {
 #define I740_INT_VSYNC     0x0008
 #define I740_INT_3D_FLUSH  0x0001
 
-/* The 3D engine's state (see the 3D section). */
-typedef struct i740_3d_t {
-    uint32_t state[128]; /* 2SSxVVVVh states below 80h */
-    uint32_t tex[16];    /* 2080h: levels, format, sizes, level addresses */
-    uint32_t dst_addr;   /* 2081h: the colour buffer */
-    uint32_t dst_desc;
-    uint32_t z_addr;     /* 2083h: the Z buffer */
-    uint32_t z_pitch;    /* QWords */
-    uint32_t fog_color;  /* 2084h */
-    uint32_t ckey;
-    uint16_t pal[256];   /* 4001xxxxh: the texture palette (RGB 565) */
-    uint32_t tris;
-} i740_3d_t;
+/* The 3D engine's state (i740_3d_t) is in vid_intel_i740_3d.h. */
 
 typedef struct i740_t {
     svga_t svga;
@@ -245,7 +234,8 @@ typedef struct i740_t {
     void *i2c;
     void *ddc;
 
-    i740_3d_t r3d;
+    i740_3d_t      r3d;
+    i740_3d_eng_t *eng; /* the rasteriser (and its GPU lane) */
 
     struct {
         int      video;
@@ -946,6 +936,8 @@ i740_vsync(svga_t *svga)
     i740_t        *dev = (i740_t *) svga->priv;
     const uint32_t s   = i740_start_addr(svga);
 
+    /* The 3D engine's queued work drawn before the frame is shown. */
+    i740_3d_sync(dev->eng);
     svga->crtc[0x40] &= ~0x80;
     if (dev->flip_pending && dev->busy3d) {
         /* The frame's 3D work is not finished yet (the timing model): the
@@ -1288,6 +1280,7 @@ i740_lfb_readb(uint32_t addr, void *priv)
     addr &= I740_LFB_SIZE - 1;
     if (addr >= dev->vram_size)
         return 0xff;
+    I740_3D_TOUCH(dev->eng, addr, addr + 1);
     return dev->vram_base[addr];
 }
 
@@ -1299,6 +1292,7 @@ i740_lfb_readw(uint32_t addr, void *priv)
     addr &= I740_LFB_SIZE - 1;
     if ((addr + 1) >= dev->vram_size)
         return i740_lfb_readb(addr, priv) | (i740_lfb_readb(addr + 1, priv) << 8);
+    I740_3D_TOUCH(dev->eng, addr, addr + 2);
     return *(uint16_t *) &dev->vram_base[addr];
 }
 
@@ -1310,6 +1304,7 @@ i740_lfb_readl(uint32_t addr, void *priv)
     addr &= I740_LFB_SIZE - 1;
     if ((addr + 3) >= dev->vram_size)
         return i740_lfb_readw(addr, priv) | (i740_lfb_readw(addr + 2, priv) << 16);
+    I740_3D_TOUCH(dev->eng, addr, addr + 4);
     return *(uint32_t *) &dev->vram_base[addr];
 }
 
@@ -1326,6 +1321,7 @@ i740_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
         }
         return;
     }
+    I740_3D_TOUCH(dev->eng, addr, addr + 1);
     dev->svga.changedvram[addr >> 12] = dev->svga.monitor->mon_changeframecount;
     dev->vram_base[addr]              = val;
 }
@@ -1341,6 +1337,7 @@ i740_lfb_writew(uint32_t addr, uint16_t val, void *priv)
         i740_lfb_writeb(addr + 1, val >> 8, priv);
         return;
     }
+    I740_3D_TOUCH(dev->eng, addr, addr + 2);
     dev->svga.changedvram[addr >> 12]       = dev->svga.monitor->mon_changeframecount;
     dev->svga.changedvram[(addr + 1) >> 12] = dev->svga.monitor->mon_changeframecount;
     *(uint16_t *) &dev->vram_base[addr]     = val;
@@ -1357,6 +1354,7 @@ i740_lfb_writel(uint32_t addr, uint32_t val, void *priv)
         i740_lfb_writew(addr + 2, val >> 16, priv);
         return;
     }
+    I740_3D_TOUCH(dev->eng, addr, addr + 4);
     dev->svga.changedvram[addr >> 12]       = dev->svga.monitor->mon_changeframecount;
     dev->svga.changedvram[(addr + 3) >> 12] = dev->svga.monitor->mon_changeframecount;
     *(uint32_t *) &dev->vram_base[addr]     = val;
@@ -1491,6 +1489,10 @@ i740_mono_row_bits(int w, int lclip, int rclip, int malign)
 static void
 i740_blt_run(i740_t *dev)
 {
+    /* The 3D engine's queued work first; the BLT may then change a
+       texture it copied (AGP memory) -- see i740_3d_mem_written. */
+    i740_3d_sync(dev->eng);
+    i740_3d_mem_written(dev->eng);
     const uint32_t ctl    = dev->br[BR04];
     const uint8_t  rop    = ctl & 0xff;
     const int      bpp    = i740_blt_bpp(dev);
@@ -1715,8 +1717,10 @@ i740_dma_writel(i740_t *dev, uint32_t addr, uint32_t val)
 
     if (lmadr && (addr >= lmadr) && (addr < (lmadr + I740_LFB_SIZE)))
         i740_lfb_writel(addr - lmadr, val, dev);
-    else
+    else {
         mem_writel_phys(addr, val);
+        i740_3d_mem_written(dev->eng);
+    }
 }
 
 /* ------------------------------------------------------------------ 3D */
@@ -1754,590 +1758,20 @@ i740_dma_writel(i740_t *dev, uint32_t addr, uint32_t val)
    memory (the SDM: never in local memory), tiled by the driver (tilel2t.c):
    columns of 8 bytes by 32 rows, side by side along the level's width --
    found from 3DMark 99's status-screen font as the driver left it (see
-   i740_3d_texaddr); each mip level has its own address. The colour buffer is RGB 565, the Z buffer 16 bits.
+   i740_3d_texrel in vid_intel_i740_3d.c); each mip level has its own address. The colour buffer is RGB 565, the Z buffer 16 bits.
    Rasterisation: pixel centres at integer coordinates, the top-left rule,
    1/w-corrected texture coordinates, colours and Z linear in screen space. */
 
-typedef struct i740_vtx_t {
-    float x, y, z, w;
-    float c[4]; /* B, G, R, A */
-    float s[4]; /* specular B, G, R, fog */
-    float u, v;
-} i740_vtx_t;
+/* The rasteriser is vid_intel_i740_3d.c: the CPU pixel code and the
+   "Draw 3D on the host GPU (Vulkan)" lane (vid_intel_i740_3d_gpu.comp). */
 
-static inline uint8_t
-i740_3d_rb(i740_t *dev, uint32_t a)
-{
-    if (a < I740_LFB_SIZE)
-        return dev->vram_base[a & (dev->vram_size - 1)];
-    return mem_readb_phys(a);
-}
-
-static inline uint16_t
-i740_3d_rw(i740_t *dev, uint32_t a)
-{
-    if (a < I740_LFB_SIZE)
-        return *(uint16_t *) &dev->vram_base[a & (dev->vram_size - 2)];
-    return mem_readw_phys(a);
-}
-
-/* YUV (BT.601, excess-128 chroma) to B, G, R. */
-static inline void
-i740_3d_yuv(int y, int u, int v, uint8_t *out)
-{
-    const int c = (y - 16) * 298;
-    const int d = u - 128;
-    const int e = v - 128;
-    const int r = (c + 409 * e + 128) >> 8;
-    const int g = (c - 100 * d - 208 * e + 128) >> 8;
-    const int b = (c + 516 * d + 128) >> 8;
-
-    out[0] = (b < 0) ? 0 : ((b > 255) ? 255 : b);
-    out[1] = (g < 0) ? 0 : ((g > 255) ? 255 : g);
-    out[2] = (r < 0) ? 0 : ((r > 255) ? 255 : r);
-}
-
-/* The byte address of byte xb of row y of a level: tiled (format bit 8) in
-   columns of 8 bytes (a QWord) by 32 rows, side by side along the level's
-   width, by bytes whatever the texel size. Found from 3DMark 99's 128x128
-   4444 status-screen font as the driver left it in memory (the only layout
-   of seven that gives clean glyphs); the second stage's 16-byte columns
-   (the Y-major tiling of Intel's later chips) smeared every texture
-   horizontally in 8-texel runs, unnoticed on photographic ones.
-   I740_TILE_COL=16 brings the old layout back for comparison. */
-static int i740_tile_col = 8;
-
-static inline uint32_t
-i740_3d_texaddr(const i740_t *dev, int lvl, uint32_t xb, int y, uint32_t pitch)
-{
-    const uint32_t a = dev->r3d.tex[3 + lvl];
-
-    if (dev->r3d.tex[1] & 0x100) {
-        if (i740_tile_col == 16)
-            return a + (y >> 5) * pitch * 32 + (xb >> 4) * 512 + (y & 31) * 16 + (xb & 15);
-        return a + (y >> 5) * pitch * 32 + (xb >> 3) * 256 + (y & 31) * 8 + (xb & 7);
-    }
-    return a + y * pitch + xb;
-}
-
-/* A texel as B, G, R, A (0-255); its raw value in *raw (for the colour key:
-   the 16-bit texel, or a palettized texel's palette entry).
-
-   The format DWord (gfxdd32.dll's texture creation, the routine at
-   b00cf850): bit 18 RGB/YUV, else palettized with bits 17:16 the index size
-   (0 one bit, 1 two, 2 four, 3 eight: the driver's palette of 2, 4, 16 or
-   256 RGB 565 entries); RGB formats in 21:19: 0 1555 (also what the driver
-   gives 555 textures), 1 565, 2 4444, 3 UYVY, 4 YUY2 (FOURCC surfaces);
-   bits 25:23 a code 0-6 for 1-64 (log2) from the driver's context, always
-   5 so far, meaning unknown; bit 8 tiled. The SDM's compressed AYUV
-   0555/1544 formats are not made by this driver. Sub-byte indices: the
-   first texel in the high bits, as in a DIB (inferred). */
+/* The rasteriser marks the local memory it draws into for the display. */
 static void
-i740_3d_texel(i740_t *dev, int lvl, int x, int y, uint8_t *out, uint32_t *raw)
+i740_3d_mark(void *priv, uint32_t addr)
 {
-    const uint32_t fmt   = dev->r3d.tex[1];
-    const int      rgb   = !!(fmt & 0x40000);
-    const int      bits  = rgb ? 16 : (1 << ((fmt >> 16) & 3));
-    const int      lw    = dev->r3d.tex[2] & 0xf;
-    /* A level's rows are its own width apart (the driver packs the levels
-       one after the other; bits 25:23 stay 5 whatever the size). */
-    uint32_t       pitch = ((1u << ((lw > lvl) ? (lw - lvl) : 0)) * bits) >> 3;
-    uint32_t       v;
+    i740_t *dev = (i740_t *) priv;
 
-    if (pitch < 8)
-        pitch = 8;
-
-    if (!rgb) {
-        const uint32_t xbit = (uint32_t) x * bits;
-        const uint8_t  b    = i740_3d_rb(dev, i740_3d_texaddr(dev, lvl, xbit >> 3, y, pitch));
-        const int      idx  = (bits == 8) ? b : ((b >> (8 - bits - (xbit & 7))) & ((1 << bits) - 1));
-
-        v      = dev->r3d.pal[idx];
-        *raw   = v;
-        out[0] = ((v & 0x1f) << 3) | ((v >> 2) & 7);
-        out[1] = ((v >> 3) & 0xfc) | ((v >> 9) & 3);
-        out[2] = ((v >> 8) & 0xf8) | (v >> 13);
-        out[3] = 255;
-        return;
-    }
-    switch ((fmt >> 19) & 7) {
-        case 0: /* 1555 */
-            v      = i740_3d_rw(dev, i740_3d_texaddr(dev, lvl, x * 2, y, pitch));
-            out[0] = ((v & 0x1f) << 3) | ((v >> 2) & 7);
-            out[1] = ((v >> 2) & 0xf8) | ((v >> 7) & 7);
-            out[2] = ((v >> 7) & 0xf8) | ((v >> 12) & 7);
-            out[3] = (v & 0x8000) ? 255 : 0;
-            break;
-        case 2: /* 4444 */
-            v      = i740_3d_rw(dev, i740_3d_texaddr(dev, lvl, x * 2, y, pitch));
-            out[0] = (v & 0x0f) * 17;
-            out[1] = ((v >> 4) & 0x0f) * 17;
-            out[2] = ((v >> 8) & 0x0f) * 17;
-            out[3] = ((v >> 12) & 0x0f) * 17;
-            break;
-        case 3:   /* UYVY: U Y0 V Y1 */
-        case 4: { /* YUY2: Y0 U Y1 V */
-            const uint32_t xb = (uint32_t) (x & ~1) * 2;
-            const uint16_t lo = i740_3d_rw(dev, i740_3d_texaddr(dev, lvl, xb, y, pitch));
-            const uint16_t hi = i740_3d_rw(dev, i740_3d_texaddr(dev, lvl, xb + 2, y, pitch));
-            const uint32_t m  = lo | ((uint32_t) hi << 16);
-            int            yy, uu, vv;
-
-            if (((fmt >> 19) & 7) == 3) {
-                uu = m & 0xff;
-                vv = (m >> 16) & 0xff;
-                yy = (x & 1) ? (m >> 24) : ((m >> 8) & 0xff);
-            } else {
-                uu = (m >> 8) & 0xff;
-                vv = m >> 24;
-                yy = (x & 1) ? ((m >> 16) & 0xff) : (m & 0xff);
-            }
-            v = m;
-            i740_3d_yuv(yy, uu, vv, out);
-            out[3] = 255;
-            break;
-        }
-        default: /* 565 */
-            v      = i740_3d_rw(dev, i740_3d_texaddr(dev, lvl, x * 2, y, pitch));
-            out[0] = ((v & 0x1f) << 3) | ((v >> 2) & 7);
-            out[1] = ((v >> 3) & 0xfc) | ((v >> 9) & 3);
-            out[2] = ((v >> 8) & 0xf8) | (v >> 13);
-            out[3] = 255;
-            break;
-    }
-    *raw = v;
-}
-
-static inline int
-i740_3d_wrap(int c, int size, int mode)
-{
-    switch (mode) {
-        case 2: /* mirror */
-            c &= (size << 1) - 1;
-            return (c >= size) ? ((size << 1) - 1 - c) : c;
-        case 3: /* clamp */
-        case 4:
-            return (c < 0) ? 0 : ((c >= size) ? (size - 1) : c);
-        default: /* wrap */
-            return c & (size - 1);
-    }
-}
-
-/* One level sampled at (u, v): point or bilinear. Returns 0 for a texel the
-   colour key takes out (bilinear: all four). */
-static int
-i740_3d_sample_level(i740_t *dev, int lvl, float u, float v, int linear, uint8_t *out)
-{
-    const int lw = dev->r3d.tex[2] & 0xf;
-    const int lh = (dev->r3d.tex[2] >> 16) & 0xf;
-    const int w  = 1 << ((lw > lvl) ? (lw - lvl) : 0);
-    const int h  = 1 << ((lh > lvl) ? (lh - lvl) : 0);
-    const int mu = dev->r3d.state[0x0e] & 7;
-    const int mv = dev->r3d.state[0x0f] & 7;
-    const int ck = dev->r3d.state[0x22] != 0;
-    uint32_t  raw;
-
-    if (linear) {
-        const float fu    = u * (float) w - 0.5f;
-        const float fv    = v * (float) h - 0.5f;
-        const int   x0    = (int) floorf(fu);
-        const int   y0    = (int) floorf(fv);
-        const int   ax    = (int) ((fu - (float) x0) * 256.0f);
-        const int   ay    = (int) ((fv - (float) y0) * 256.0f);
-        uint8_t     t[4][4];
-        int         keyed = 0;
-
-        for (int k = 0; k < 4; k++) {
-            i740_3d_texel(dev, lvl, i740_3d_wrap(x0 + (k & 1), w, mu), i740_3d_wrap(y0 + (k >> 1), h, mv), t[k], &raw);
-            if (ck && (raw == dev->r3d.ckey))
-                keyed++;
-        }
-        if (keyed == 4)
-            return 0;
-        for (int c = 0; c < 4; c++) {
-            const int top = t[0][c] * (256 - ax) + t[1][c] * ax;
-            const int bot = t[2][c] * (256 - ax) + t[3][c] * ax;
-
-            out[c] = (uint8_t) ((top * (256 - ay) + bot * ay) >> 16);
-        }
-        return 1;
-    }
-    i740_3d_texel(dev, lvl, i740_3d_wrap((int) floorf(u * (float) w), w, mu), i740_3d_wrap((int) floorf(v * (float) h), h, mv), out, &raw);
-    return !(ck && (raw == dev->r3d.ckey));
-}
-
-/* Samples the texture at (u, v) (0-1 across it) with the level of detail
-   lod (log2 of texels per pixel, from the pixel's own derivatives). The
-   filters are the D3DFILTER values (states 10h min, 11h mag), as the SDM's
-   2.2.5.5/2.2.5.6 describe them: magnification (lod <= 0) samples level 0,
-   point or bilinear; minification with NEAREST/LINEAR level 0 too,
-   MIPNEAREST/MIPLINEAR the nearest level (point/bilinear), LINEARMIPNEAREST
-   and LINEARMIPLINEAR the two nearest levels blended (trilinear). Returns 0
-   for a texel the colour key takes out. */
-static int
-i740_3d_sample(i740_t *dev, float u, float v, float lod, uint8_t *out)
-{
-    const int nlvl = dev->r3d.tex[0] ? (int) dev->r3d.tex[0] : 1;
-    const int maxl = ((nlvl > 12) ? 12 : nlvl) - 1;
-    int       filt;
-
-    if (lod <= 0.0f) {
-        filt = dev->r3d.state[0x11] & 0xff;
-        return i740_3d_sample_level(dev, 0, u, v, (filt == 2) || (filt == 4) || (filt == 6), out);
-    }
-    filt = dev->r3d.state[0x10] & 0xff;
-    switch (filt) {
-        case 3: /* MIPNEAREST */
-        case 4: /* MIPLINEAR */ {
-            int lvl = (int) (lod + 0.5f);
-
-            if (lvl > maxl)
-                lvl = maxl;
-            return i740_3d_sample_level(dev, lvl, u, v, filt == 4, out);
-        }
-        case 5: /* LINEARMIPNEAREST */
-        case 6: /* LINEARMIPLINEAR */ {
-            int       l0 = (int) lod;
-            const int f  = (int) ((lod - (float) l0) * 256.0f);
-            uint8_t   a[4], b[4];
-            int       ka, kb;
-
-            if (l0 >= maxl)
-                return i740_3d_sample_level(dev, maxl, u, v, filt == 6, out);
-            ka = i740_3d_sample_level(dev, l0, u, v, filt == 6, a);
-            kb = i740_3d_sample_level(dev, l0 + 1, u, v, filt == 6, b);
-            if (!ka && !kb)
-                return 0;
-            if (!ka)
-                memcpy(a, b, 4);
-            else if (!kb)
-                memcpy(b, a, 4);
-            for (int c = 0; c < 4; c++)
-                out[c] = (uint8_t) ((a[c] * (256 - f) + b[c] * f) >> 8);
-            return 1;
-        }
-        default: /* NEAREST, LINEAR: no mip map */
-            return i740_3d_sample_level(dev, 0, u, v, filt == 2, out);
-    }
-}
-
-static inline int
-i740_3d_cmp(int func, uint32_t a, uint32_t b)
-{
-    switch (func) {
-        case 1:
-            return 0;
-        case 2:
-            return a < b;
-        case 3:
-            return a == b;
-        case 4:
-            return a <= b;
-        case 5:
-            return a > b;
-        case 6:
-            return a != b;
-        case 7:
-            return a >= b;
-        default:
-            return 1;
-    }
-}
-
-/* A D3DBLEND factor for one channel (0-255 scale) of source s/sa and
-   destination d (whose alpha is 255: the 565 colour buffer has none). */
-static inline int
-i740_3d_factor(int f, int s, int sa, int d)
-{
-    switch (f) {
-        case 1:
-            return 0;
-        case 3:
-            return s;
-        case 4:
-            return 255 - s;
-        case 5:
-        case 12:
-            return sa;
-        case 6:
-        case 13:
-            return 255 - sa;
-        case 7:
-            return 255;
-        case 8:
-            return 0;
-        case 9:
-            return d;
-        case 10:
-            return 255 - d;
-        case 11:
-            return (sa < 255) ? sa : 255;
-        default:
-            return 255;
-    }
-}
-
-static void
-i740_3d_vertex(const uint32_t *p, i740_vtx_t *v)
-{
-    float    f[8];
-    uint32_t c = p[4];
-    uint32_t s = p[5];
-
-    memcpy(f, p, sizeof(f));
-    v->x    = f[0];
-    v->y    = f[1];
-    v->z    = f[2];
-    v->w    = f[3];
-    v->u    = f[6];
-    v->v    = f[7];
-    v->c[0] = (float) (c & 0xff);
-    v->c[1] = (float) ((c >> 8) & 0xff);
-    v->c[2] = (float) ((c >> 16) & 0xff);
-    v->c[3] = (float) (c >> 24);
-    v->s[0] = (float) (s & 0xff);
-    v->s[1] = (float) ((s >> 8) & 0xff);
-    v->s[2] = (float) ((s >> 16) & 0xff);
-    v->s[3] = (float) (s >> 24);
-}
-
-/* One triangle into the colour buffer. */
-static uint32_t
-i740_3d_tri(i740_t *dev, const i740_vtx_t *v0, const i740_vtx_t *v1, const i740_vtx_t *v2)
-{
-    i740_3d_t     *r     = &dev->r3d;
-    const uint32_t desc  = r->dst_desc;
-    const int      dpitch = ((desc >> 17) & 0x1ff) << 3;
-    const int      cw    = ((desc & 0x1ff) + 1) << 2;
-    const int      ch    = (((desc >> 9) & 0xff) + 1) << 2;
-    const int      zpitch = r->z_pitch << 3;
-    const int      zen   = (r->state[0x03] & 0xff) && zpitch;
-    const int      zwr   = zen && (r->state[0x04] & 1);
-    const int      zfunc = r->state[0x18] & 0xf;
-    const int      tex   = (r->state[0x0d] & 1) && r->tex[3];
-    const int      gour  = (r->state[0x1c] & 0xf) != 0;
-    const int      blend = r->state[0x06] & 1;
-    const int      atest = r->state[0x05] & 1;
-    const int      afunc = r->state[0x1a] & 0xf;
-    const int      aref  = r->state[0x19] & 0xff;
-    const int      fog   = r->state[0x07] & 1;
-    const int      spec  = r->state[0x08] & 1;
-    const int      mblend = r->state[0x12] & 7;
-    const int      sfac  = r->state[0x15] & 0xf;
-    const int      dfac  = r->state[0x16] & 0xf;
-    const int      cull  = r->state[0x17] & 3;
-    const float    area  = (v1->x - v0->x) * (v2->y - v0->y) - (v2->x - v0->x) * (v1->y - v0->y);
-    float          iarea;
-    int            minx, maxx, miny, maxy;
-    const int      tw    = 1 << (r->tex[2] & 0xf);
-    const int      th    = 1 << ((r->tex[2] >> 16) & 0xf);
-
-    if (area == 0.0f)
-        return 0;
-    /* D3DCULL_CW (2) drops clockwise triangles: in screen space, y down,
-       those have a positive area here. */
-    if (((cull == 2) && (area > 0.0f)) || ((cull == 3) && (area < 0.0f)))
-        return 0;
-    iarea = 1.0f / area;
-
-    minx = (int) ceilf(fminf(v0->x, fminf(v1->x, v2->x)));
-    maxx = (int) floorf(fmaxf(v0->x, fmaxf(v1->x, v2->x)));
-    miny = (int) ceilf(fminf(v0->y, fminf(v1->y, v2->y)));
-    maxy = (int) floorf(fmaxf(v0->y, fmaxf(v1->y, v2->y)));
-    if (minx < 0)
-        minx = 0;
-    if (miny < 0)
-        miny = 0;
-    if (maxx >= cw)
-        maxx = cw - 1;
-    if (maxy >= ch)
-        maxy = ch - 1;
-    if ((minx > maxx) || (miny > maxy))
-        return 0;
-
-    /* Screen-space gradients of W (1/w), U*W and V*W in texels: the pixel's
-       level of detail comes from them (see below). */
-    const int   lodq   = tex;
-    const float lod_bias = -(float) (int16_t) (r->state[0x13] & 0xffff) / 16.0f - 1.0f;
-    const float ex1    = v1->x - v0->x, ey1 = v1->y - v0->y;
-    const float ex2    = v2->x - v0->x, ey2 = v2->y - v0->y;
-#define I740_DX(a0, a1, a2) ((((a1) - (a0)) * ey2 - ((a2) - (a0)) * ey1) * iarea)
-#define I740_DY(a0, a1, a2) ((((a2) - (a0)) * ex1 - ((a1) - (a0)) * ex2) * iarea)
-    const float dw_dx  = I740_DX(v0->w, v1->w, v2->w);
-    const float dw_dy  = I740_DY(v0->w, v1->w, v2->w);
-    const float duw_dx = I740_DX(v0->u * v0->w, v1->u * v1->w, v2->u * v2->w) * (float) tw;
-    const float duw_dy = I740_DY(v0->u * v0->w, v1->u * v1->w, v2->u * v2->w) * (float) tw;
-    const float dvw_dx = I740_DX(v0->v * v0->w, v1->v * v1->w, v2->v * v2->w) * (float) th;
-    const float dvw_dy = I740_DY(v0->v * v0->w, v1->v * v1->w, v2->v * v2->w) * (float) th;
-#undef I740_DX
-#undef I740_DY
-    uint32_t    npix   = 0;
-
-    r->tris++;
-    for (int y = miny; y <= maxy; y++) {
-        const uint32_t row  = r->dst_addr + y * dpitch;
-        const uint32_t zrow = r->z_addr + y * zpitch;
-        int            any  = 0;
-
-        for (int x = minx; x <= maxx; x++) {
-            const float px = (float) x;
-            const float py = (float) y;
-            /* Barycentric weights from the edge functions; an edge's own
-               pixels go to the triangle on its top or left. */
-            float b0 = ((v1->x - px) * (v2->y - py) - (v2->x - px) * (v1->y - py)) * iarea;
-            float b1 = ((v2->x - px) * (v0->y - py) - (v0->x - px) * (v2->y - py)) * iarea;
-            float b2 = 1.0f - b0 - b1;
-            uint8_t col[4];
-            uint32_t a, d;
-            float    zf;
-            int      out[4];
-
-            if ((b0 < 0.0f) || (b1 < 0.0f) || (b2 < 0.0f))
-                continue;
-            if ((b0 == 0.0f) || (b1 == 0.0f) || (b2 == 0.0f)) {
-                /* On an edge: keep it only for top-left edges. */
-                const i740_vtx_t *e0 = (b0 == 0.0f) ? v1 : ((b1 == 0.0f) ? v2 : v0);
-                const i740_vtx_t *e1 = (b0 == 0.0f) ? v2 : ((b1 == 0.0f) ? v0 : v1);
-                float             ex = e1->x - e0->x;
-                float             ey = e1->y - e0->y;
-
-                if (area < 0.0f) {
-                    ex = -ex;
-                    ey = -ey;
-                }
-                if (!((ey < 0.0f) || ((ey == 0.0f) && (ex > 0.0f))))
-                    continue;
-            }
-
-            npix++;
-            a = row + x * 2;
-            zf = b0 * v0->z + b1 * v1->z + b2 * v2->z;
-            if (zen) {
-                uint32_t z  = (zf <= 0.0f) ? 0 : ((zf >= 1.0f) ? 0xffff : (uint32_t) (zf * 65535.0f));
-                uint32_t za = zrow + x * 2;
-                uint32_t zo = *(uint16_t *) &dev->vram_base[za & (dev->vram_size - 2)];
-
-                if (!i740_3d_cmp(zfunc, z, zo))
-                    continue;
-                if (zwr) {
-                    *(uint16_t *) &dev->vram_base[za & (dev->vram_size - 2)] = z;
-                    any                                                      = 1;
-                }
-            }
-
-            /* The vertex colour. */
-            if (gour) {
-                for (int c = 0; c < 4; c++)
-                    out[c] = (int) (b0 * v0->c[c] + b1 * v1->c[c] + b2 * v2->c[c]);
-            } else {
-                for (int c = 0; c < 4; c++)
-                    out[c] = (int) v0->c[c];
-            }
-
-            if (tex) {
-                const float w  = b0 * v0->w + b1 * v1->w + b2 * v2->w;
-                const float iw = (w != 0.0f) ? (1.0f / w) : 0.0f;
-                const float u  = (b0 * v0->u * v0->w + b1 * v1->u * v1->w + b2 * v2->u * v2->w) * iw;
-                const float vv = (b0 * v0->v * v0->w + b1 * v1->v * v1->w + b2 * v2->v * v2->w) * iw;
-                float       lod = 0.0f;
-
-                if (lodq) {
-                    /* The level of detail from this pixel's derivatives of
-                       the perspective-correct texel coordinates (U = UW / W:
-                       dU/dx = (dUW/dx - U dW/dx) / W), the larger of the
-                       two screen axes' footprints. */
-                    const float tu   = u * (float) tw;
-                    const float tv   = vv * (float) th;
-                    const float dudx = (duw_dx - tu * dw_dx) * iw;
-                    const float dvdx = (dvw_dx - tv * dw_dx) * iw;
-                    const float dudy = (duw_dy - tu * dw_dy) * iw;
-                    const float dvdy = (dvw_dy - tv * dw_dy) * iw;
-                    const float rx   = dudx * dudx + dvdx * dvdx;
-                    const float ry   = dudy * dudy + dvdy * dvdy;
-                    const float rho2 = (rx > ry) ? rx : ry;
-
-                    lod = (rho2 > 0.0f) ? (0.5f * log2f(rho2)) : -1.0f;
-                    /* State 13h, the LOD bias: gfxdd32 (b00bca8c) sends
-                       trunc((-1 - D3D bias) x 16) clamped to -64..63, so the
-                       D3D bias is -v/16 - 1 (FFF0h, the default, is 0). */
-                    lod += lod_bias;
-                }
-                if (!i740_3d_sample(dev, u, vv, lod, col))
-                    continue;
-                switch (mblend) {
-                    case 0: /* decal */
-                    case 4:
-                        for (int c = 0; c < 3; c++)
-                            out[c] = col[c];
-                        if (mblend == 0)
-                            out[3] = col[3];
-                        break;
-                    case 2: /* decal alpha */
-                        for (int c = 0; c < 3; c++)
-                            out[c] = (col[c] * col[3] + out[c] * (255 - col[3])) / 255;
-                        break;
-                    case 3: /* modulate alpha */
-                        for (int c = 0; c < 4; c++)
-                            out[c] = (col[c] * out[c]) / 255;
-                        break;
-                    default: /* modulate (1, 5) */
-                        for (int c = 0; c < 3; c++)
-                            out[c] = (col[c] * out[c]) / 255;
-                        if ((mblend == 1) && (r->tex[1] & 0x40000) && (((r->tex[1] >> 19) & 7) != 1))
-                            out[3] = col[3];
-                        break;
-                }
-            }
-
-            if (spec) {
-                for (int c = 0; c < 3; c++) {
-                    out[c] += (int) (b0 * v0->s[c] + b1 * v1->s[c] + b2 * v2->s[c]);
-                    if (out[c] > 255)
-                        out[c] = 255;
-                }
-            }
-            if (fog) {
-                const int f = (int) (b0 * v0->s[3] + b1 * v1->s[3] + b2 * v2->s[3]);
-
-                for (int c = 0; c < 3; c++)
-                    out[c] = (out[c] * f + ((r->fog_color >> (c * 8)) & 0xff) * (255 - f)) / 255;
-            }
-
-            if (atest && !i740_3d_cmp(afunc, out[3] & 0xf8, aref & 0xf8))
-                continue;
-
-            d = *(uint16_t *) &dev->vram_base[a & (dev->vram_size - 2)];
-            if (blend) {
-                const int db = ((d & 0x1f) << 3) | ((d >> 2) & 7);
-                const int dg = ((d >> 3) & 0xfc) | ((d >> 9) & 3);
-                const int dr = ((d >> 8) & 0xf8) | (d >> 13);
-                const int dc[3] = { db, dg, dr };
-                int       sf = sfac;
-                int       df = dfac;
-
-                if (sf == 12) { /* both source alpha */
-                    df = 6;
-                } else if (sf == 13) {
-                    sf = 6;
-                    df = 5;
-                }
-                for (int c = 0; c < 3; c++) {
-                    const int v = (out[c] * i740_3d_factor(sf, out[c], out[3], dc[c]) + dc[c] * i740_3d_factor(df, out[c], out[3], dc[c])) / 255;
-
-                    out[c] = (v > 255) ? 255 : v;
-                }
-            }
-            for (int c = 0; c < 3; c++)
-                out[c] = (out[c] < 0) ? 0 : ((out[c] > 255) ? 255 : out[c]);
-            *(uint16_t *) &dev->vram_base[a & (dev->vram_size - 2)] = ((out[2] & 0xf8) << 8) | ((out[1] & 0xfc) << 3) | (out[0] >> 3);
-            any = 1;
-        }
-        if (any) {
-            dev->svga.changedvram[((row + minx * 2) & (dev->vram_size - 1)) >> 12] = dev->svga.monitor->mon_changeframecount;
-            dev->svga.changedvram[((row + maxx * 2) & (dev->vram_size - 1)) >> 12] = dev->svga.monitor->mon_changeframecount;
-        }
-    }
-    return npix;
+    dev->svga.changedvram[addr >> 12] = dev->svga.monitor->mon_changeframecount;
 }
 
 /* 3D timing, from the rates Intel measured (SDM 290617-001, 4.1.3, Table
@@ -2425,7 +1859,7 @@ i740_3d_tris(i740_t *dev, const uint32_t *c, int n)
 
         for (int k = 0; k < 3; k++)
             i740_3d_vertex(&c[2 + (t * 3 + k) * vsz], &v[k]);
-        tns = I740_3D_TRI_NS + (double) i740_3d_tri(dev, &v[0], &v[1], &v[2]) * pixns;
+        tns = I740_3D_TRI_NS + (double) i740_3d_draw(dev->eng, &dev->r3d, &v[0], &v[1], &v[2]) * pixns;
         ns += (tns > I740_3D_SETUP_NS) ? tns : I740_3D_SETUP_NS;
     }
     i740_3d_charge(dev, ns);
@@ -2469,7 +1903,7 @@ i740_texdump(i740_t *dev)
             uint8_t  t[4];
             uint32_t raw;
 
-            i740_3d_texel(dev, 0, x, y, t, &raw);
+            i740_3d_texel_live(dev->eng, &dev->r3d, 0, x, y, t, &raw);
             fputc(t[2], f);
             fputc(t[1], f);
             fputc(t[0], f);
@@ -2481,7 +1915,7 @@ i740_texdump(i740_t *dev)
     f = fopen(fn, "wb");
     if (f) {
         for (uint32_t o = 0; o < (uint32_t) (w * h * 2); o++)
-            fputc(i740_3d_rb(dev, a + o), f);
+            fputc(i740_3d_rb_live(dev->eng, a + o), f);
         fclose(f);
     }
 }
@@ -2855,6 +2289,7 @@ i740_fifo_process(i740_t *dev, int f, uint32_t val)
         i740_cmd_exec(dev, dev->fifo[f], n, 0);
         i740_run(dev);
         i740_check_empty(dev);
+        i740_3d_idle(dev->eng);
     }
 }
 
@@ -2899,6 +2334,7 @@ i740_fifo_resume(i740_t *dev)
         i740_fifo_process(dev, (int) (e >> 32), (uint32_t) e);
     }
     i740_check_empty(dev);
+    i740_3d_idle(dev->eng);
 }
 
 /* ------------------------------------------------------------------- MMIO */
@@ -3290,6 +2726,7 @@ i740_reset(void *priv)
     memset(dev->mr, 0, sizeof(dev->mr));
     memset(dev->br, 0, sizeof(dev->br));
     memset(dev->regs, 0, sizeof(dev->regs));
+    i740_3d_sync(dev->eng);
     memset(&dev->r3d, 0, sizeof(dev->r3d));
     dev->r3d.state[0x13] = 0xfff0; /* LOD bias 0 until the driver sets one */
     memset(&dev->ovl, 0, sizeof(dev->ovl));
@@ -3388,6 +2825,7 @@ i740_debug_hook(const char *arg)
           dev->stall, dev->busy3d, dev->busy_ns, (unsigned long long) (dev->busy_total / 1000000), dev->flip_waits, dev->bst_n,
           (dev->q_tail - dev->q_head) & (dev->q_size - 1), dev->flip_pending, dev->flip_addr, dev->start_act, dev->stalls,
           dev->flips);
+    i740_3d_stats(dev->eng);
     pclog("i740: 3D dst %06X %08X z %06X %03X tex %08X %08X %08X %08X fog %08X tris %u\n", dev->r3d.dst_addr,
           dev->r3d.dst_desc, dev->r3d.z_addr, dev->r3d.z_pitch, dev->r3d.tex[0], dev->r3d.tex[1], dev->r3d.tex[2],
           dev->r3d.tex[3], dev->r3d.fog_color, dev->r3d.tris);
@@ -3438,6 +2876,7 @@ i740_init(const device_t *info)
     dev->q_size = 4096;
     dev->q      = (uint64_t *) malloc(dev->q_size * sizeof(uint64_t));
     timer_add(&dev->busy_timer, i740_busy_timer, dev, 0);
+    dev->eng = i740_3d_eng_init(dev->vram_base, dev->vram_size, i740_3d_mark, dev, device_get_config_int("gpu_raster"));
 
     mem_mapping_add(&dev->lfb_mapping, 0, 0, i740_lfb_readb, i740_lfb_readw, i740_lfb_readl, i740_lfb_writeb,
                     i740_lfb_writew, i740_lfb_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
@@ -3510,6 +2949,8 @@ i740_close(void *priv)
         debug_cmd_set_device_hook(NULL);
     }
     timer_disable(&dev->busy_timer);
+    i740_3d_eng_close(dev->eng);
+    dev->eng = NULL;
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
     dev->svga.vram = dev->vram_base;
@@ -3582,6 +3023,17 @@ static const device_config_t i740_config[] = {
             { .description = "8 MB", .value = 8 },
             { .description = "" }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }

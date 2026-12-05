@@ -6227,7 +6227,7 @@ sis6326_gpu_init(sis6306_t *dev, size_t alloc)
     d.slots       = 1;
     d.push_size   = 24;
     d.vram        = NULL;
-    d.float64     = 1;
+    d.need_float64 = 1;
     if (!nv_gpu_vk_open(&g->vk, &d)) {
         free(g);
         return NULL;
