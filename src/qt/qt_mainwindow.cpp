@@ -255,19 +255,6 @@ processEventsOnlyWhenPausedOrModal()
 }
 #endif
 
-/* The MIDI menu holds the emulation still the way the Settings dialog does
-   (runctl's sync hold). */
-static void
-midi_sync_pause(void)
-{
-    runctl_sync_pause();
-}
-
-static void
-midi_sync_resume(void)
-{
-    runctl_sync_resume();
-}
 
 
 MainWindow::MainWindow(QWidget *parent)
@@ -313,10 +300,10 @@ MainWindow::MainWindow(QWidget *parent)
         { ui->actionMIDI_all_notes_off, MIDI_CMD_ALL_NOTES_OFF }
     };
     for (const auto &[action, cmd] : midiCommands) {
-        connect(action, &QAction::triggered, this, [cmd] {
-            midi_sync_pause();
+        connect(action, &QAction::triggered, this, [cmd = cmd] {
+            runctl_sync_pause();
             midi_out_send_command(cmd);
-            midi_sync_resume();
+            runctl_sync_resume();
         });
     }
     connect(ui->actionMIDI_restart_device, &QAction::triggered, this, [this] {
@@ -2963,7 +2950,7 @@ MainWindow::refreshMidiOutMenu()
     /* The emulation sends to an open System MIDI port from its own thread,
        through the RtMidi object that also lists the host's ports. */
     if (systemMidi)
-        midi_sync_pause();
+        runctl_sync_pause();
 
     for (const auto &midi : Models::Devices(midi_out_device_getdevice, midi_out_device_get_internal_name,
                                             midi_out_device_available, 0)) {
@@ -2997,7 +2984,7 @@ MainWindow::refreshMidiOutMenu()
     }
 
     if (systemMidi)
-        midi_sync_resume();
+        runctl_sync_resume();
 
     /* As in the settings, a configured device that can't be used, for
        example with its plugin missing, shows as None. */
@@ -3021,14 +3008,14 @@ MainWindow::switchMidiOut(int device, int port)
     if (port >= 0)
         changed |= (port != config_get_int(SYSTEM_MIDI_NAME, "midi", 0));
 
-    midi_sync_pause();
+    runctl_sync_pause();
     midi_output_device_current = device;
     if (port >= 0)
         config_set_int(SYSTEM_MIDI_NAME, "midi", port);
     midi_config_changed();
     if (changed)
         config_save();
-    midi_sync_resume();
+    runctl_sync_resume();
 
     if (changed)
         emitVmmSignal();
