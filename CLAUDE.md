@@ -1597,7 +1597,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     CPU); drawn synchronously on 2D work, texture uploads, accel_sync, TSTATUS not idle and vblank; a
     triangle whose rows overlap, whose colour and depth meet, whose texture reads its own writes or past
     VRAM is drawn serially on the CPU (reasons logged at close); `SIS6326_3D_VERIFY=1` draws every batch
-    on both and logs any differing bytes, keeping the CPU's) and the SiS 5597/5598 VGA (the 6326 minus
+    on both and logs any differing bytes, keeping the CPU's, and for the first 12 such batches probes the
+    first differing pixel on both sides (`sis6326_dbg` / the shader's `DBG` slots: coordinates, LOD, levels,
+    texels, colour stages); `SIS6326_GPU_FULLUP=1` uploads all of VRAM each batch. A batch's write ranges
+    stay disjoint (`sis6326_gpu_merge()`). Verified bit-exact in Win98 SE (SiS 4.10.1.0905, 1024x768x16):
+    DxDiag's D3D7 cube and 3DMark 99 Max (707591 triangles, 14742 batches, 0 bytes differ; 70 batches to
+    the CPU for LOD; report `Reports\Vulkan ports\sis6326.md`)) and the SiS 5597/5598 VGA (the 6326 minus
     3D/MPEG/TV/AGP, 1039:0200) with its chipset (`MACHINE_CHIPSET_SIS_5597` on `sis_5581*.c`, frame buffer
     carved from the top of RAM; the ASUS SP97-XV). Matrox G200 (`vid_mga.c` G100 path; WARP is an idle
     stand-in that drops setup/vertex DMA; DSTORG/SRCORG folded in by `mystique_g200_org_apply/undo`;
