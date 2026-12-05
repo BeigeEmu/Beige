@@ -3136,7 +3136,16 @@ v1aud-dos`, F8 ->
   hidden surfaces) and TSP ("TEXAS", shading/texturing) of the released simulator in `vid_powervr_pcx_render.c`
   (no Beige dependencies): `pcxr_prepare()` decodes the tile list, `pcxr_render_tiles()` runs each tile's spans
   (32 pixels of a row, one per ISP cell) on the render thread and its helpers (option "Render threads", default 3;
-  tiles shared by index, bit-exact). The PCX1's formats are not modelled. Developer options (frame dumps,
+  tiles shared by index, bit-exact). The PCX1 (2026-12-05, option "chip": PCX1 = 1033:002A, revision 0; public, no
+  longer a developer option) has its own formats, as simulat2's hwsabren.c and pkisp.c give them (`pcxr_frame_t.flags`,
+  `PCXR_F_*`): 3-word fixed planes -- A and B 20-bit "SABRE floats" (`pcxr_sabre20()`: 15-bit magnitude, sign bit 15,
+  shift 19:16, units 2^-39 like the float path's), instruction in word 0 bits 29:26, the tag in word 0 25:20 + word 1
+  31:20, C 32-bit -- no perpendicular rescaling, no linked lists, no masking plane (tag 1 is drawn: the PCX1 driver
+  draws its D3D background there as a flat colour), BILINEAR as 2 and no fast fog; a tile list with OBJECT_OFFSET bit 0
+  clear is in physical memory (512 KB copied per frame, `obj_buf`). A PCX2 with IEEEFP bits 0/1/2 clear takes the
+  fixed format / no rescaling / no links the same way. The GPU kernel gets the masking choice in header word 7.
+  Verified with Win98 SE's PowerVR 4.1.1 PCX1 driver (Apocalypse3D) and 3DMark 99 MAX's benchmark
+  (`Work-Rigs\_results\pcx1-w98`): 1132 3DMarks on the CPU, verify 1133 frames 0 differ. Developer options (frame dumps,
   `tools/pcx_dump.py`) need `cmake -D POWERVR_PCX_DEV=ON`.
   GPU lane (2026-12-04, option "Draw 3D on the host GPU (Vulkan)", `gpu_raster`, off): `vid_powervr_pcx_gpu.c`
   (Beige-free, on `vid_powervr_pcx_vk.c`, its own copy of the plumbing) with the kernel `vid_powervr_pcx_gpu.comp` (SPIR-V via
