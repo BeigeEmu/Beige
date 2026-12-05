@@ -43,7 +43,31 @@ typedef struct pcxr_frame_t {
     uint32_t bilinear;      /* BILINEAR */
     uint32_t fastfog;       /* FASTFOG: bit 8 enable, bits 7:0 threshold */
     const uint32_t *fog_table; /* 128 entries (FOG_TABLE registers) */
+
+    /* PCXR_F_*: how the chip reads this frame. 0 is the PCX2 with every
+       IEEEFP feature on, as the PCX2 drivers set it. */
+    uint32_t flags;
+    /* The tile list when OBJECT_OFFSET is a physical address (bit 0
+       clear: the PCX1, and the PCX2 run by PCX1 drivers), copied from
+       there; NULL when the list is in the ISP store at OBJECT_OFFSET. */
+    const uint32_t *obj;
+    uint32_t        obj_words;
 } pcxr_frame_t;
+
+/* Plane words are the PCX1's: three words, A and B in the 20-bit
+   sign-magnitude "SABRE float" (15-bit mantissa, sign bit 15, exponent
+   19:16) with the instruction in word 0 bits 29:26 and the 18-bit tag
+   split over word 0 bits 25:20 and word 1 bits 31:20, C a 32-bit fixed
+   point number. The PCX1 always; the PCX2 with IEEEFP bit 0 clear. */
+#define PCXR_F_FIXED        0x01u
+/* No rescaling of perpendicular planes (IEEEFP bit 1 clear on a PCX2 in
+   float mode; the fixed format has none). */
+#define PCXR_F_NO_PERP_SCALE 0x02u
+/* No linked tile lists (IEEEFP bit 2, "pointer concatenation", clear; the
+   PCX1 has none). */
+#define PCXR_F_NO_LINKS     0x04u
+/* No masking plane (TSP tag 1 drawn like any other: the PCX1). */
+#define PCXR_F_NO_MASKING   0x08u
 
 typedef struct pcxr_result_t {
     int      min_x, min_y, max_x, max_y; /* rows/columns covered by tiles (inclusive) */
@@ -96,6 +120,10 @@ typedef struct {
 
 /* Words of the frame header at the start of the schedule buffer. */
 #define PCXR_GPU_HDR_WORDS 256
+
+/* Decode a 20-bit SABRE float (PCXR_F_FIXED planes' A and B) into the
+   renderer's units, 2^-8 of C's. */
+int64_t pcxr_sabre20(uint32_t v);
 
 typedef struct {
     /* in: where to write, and how much fits */

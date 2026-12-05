@@ -88,7 +88,8 @@ clz32(uint32_t v) /* v != 0 */
    Y 512 and below, reached at 800x600), not a link. */
 #define IS_LINK(w)          (((w) & (LINK_LIST_BIT | REG_COMPULSORY_BITS)) == LINK_LIST_BIT)
 #define OBJ_VERY_LAST_PTR   0x80000000u
-#define WORDS_PER_PLANE     4
+#define WORDS_PER_PLANE     4 /* PCX2 float planes */
+#define WORDS_PER_PLANE_FX  3 /* PCX1 fixed planes (PCXR_F_FIXED) */
 
 /* TSP control word. */
 #define MASK_TEXTURE        0x80000000u
@@ -184,6 +185,23 @@ static inline uint32_t
 isp_word(const ctx_t *c, uint32_t i)
 {
     return (i < c->f->isp_words) ? c->f->isp[i] : 0;
+}
+
+/* A word of the tile list: in the ISP store, or in the copy of physical
+   memory the device made when OBJECT_OFFSET is a physical address. */
+static inline uint32_t
+list_word(const ctx_t *c, uint32_t i)
+{
+    if (c->f->obj)
+        return (i < c->f->obj_words) ? c->f->obj[i] : 0;
+    return isp_word(c, i);
+}
+
+/* A link word, on a chip that follows links (PCX2, IEEEFP bit 2). */
+static inline int
+is_link(const ctx_t *c, uint32_t w)
+{
+    return !(c->f->flags & PCXR_F_NO_LINKS) && IS_LINK(w);
 }
 
 static inline uint32_t
@@ -842,7 +860,7 @@ texas(ctx_t *c, int x, int y, uint32_t address, int shadow, int fog)
        visible surface the pixel is not written at all, so whatever is in
        the frame buffer shows through. The D3D driver uses it as the
        background; measured on the m3D. */
-    if (address == MASKING_PLANE_ADDR)
+    if (address == MASKING_PLANE_ADDR && !(c->f->flags & PCXR_F_NO_MASKING))
         return;
     dst = &c->rgb[y * PCXR_MAX_W + x];
     /* PCX2 fast fog (FASTFOG bit 8): an opaque pixel whose fog factor is at
@@ -1286,6 +1304,20 @@ grow(void **p, uint32_t *cap, uint32_t need, size_t sz)
     return 0;
 }
 
+/* The PCX1's 20-bit A/B format (simulat2 hwsabsim.c conv20_to_30): a
+   15-bit magnitude, its sign in bit 15, shifted left by bits 19:16. Its
+   units are the 2^-39 of the depth scale plane_q() gives float planes:
+   the simulator's depth is A x + B y + 256 C, as the tile loop's. */
+int64_t
+pcxr_sabre20(uint32_t v)
+{
+    int64_t m = v & 0x7fff;
+
+    if (v & 0x8000)
+        m = -m;
+    return m * ((int64_t) 1 << ((v >> 16) & 0xf));
+}
+
 static void
 decode_plane(const ctx_t *c, uint32_t pa, plane_t *pl)
 {
@@ -1293,15 +1325,31 @@ decode_plane(const ctx_t *c, uint32_t pa, plane_t *pl)
         uint32_t u;
         float    f;
     } fa, fb, fc;
-    uint32_t w3 = isp_word(c, pa + 3);
+    uint32_t w3;
     float    max_val;
 
+    if (c->f->flags & PCXR_F_FIXED) {
+        /* PCX1 (simulat2 hwsabren.c): word 0 A in 19:0, the tag's top six
+           bits in 25:20, the instruction in 29:26; word 1 B in 19:0, the
+           tag's low twelve bits in 31:20; word 2 C. No rescaling. */
+        uint32_t w0 = isp_word(c, pa);
+        uint32_t w1 = isp_word(c, pa + 1);
+
+        pl->instr = (int) ((w0 >> 26) & 0xf);
+        pl->index = ((w0 >> 8) & 0x3f000) | (w1 >> 20);
+        pl->a     = pcxr_sabre20(w0 & 0xfffff);
+        pl->b     = pcxr_sabre20(w1 & 0xfffff);
+        pl->c     = (int32_t) isp_word(c, pa + 2);
+        return;
+    }
+    w3 = isp_word(c, pa + 3);
     fa.u      = isp_word(c, pa);
     fb.u      = isp_word(c, pa + 1);
     fc.u      = isp_word(c, pa + 2);
     pl->instr = (int) (w3 & 0xf);
     pl->index = w3 >> 4;
-    if (pl->instr == forw_perp || pl->instr == test_shad_perp || pl->instr == forw_perp_fp || pl->instr == test_shad_perp_fp) {
+    if (!(c->f->flags & PCXR_F_NO_PERP_SCALE)
+        && (pl->instr == forw_perp || pl->instr == test_shad_perp || pl->instr == forw_perp_fp || pl->instr == test_shad_perp_fp)) {
         /* Perpendicular planes are rescaled into range. */
         max_val = fabsf(fc.f) + 2.0f * 1024.0f * (fabsf(fa.f) + fabsf(fb.f));
         max_val = (max_val != 0.0f) ? approx_recip(max_val) : 1.0f;
@@ -1337,6 +1385,7 @@ pcxr_prepare(pcxr_job_t *job, const pcxr_frame_t *f, pcxr_result_t *res)
     ctx_t    c;
     uint32_t start, cur_word = 0, obj_data;
     int      done_all = 0;
+    uint32_t wpp      = (f->flags & PCXR_F_FIXED) ? WORDS_PER_PLANE_FX : WORDS_PER_PLANE;
     int      sec_obj = 0, first_obj = 0;
     uint32_t region_count = 0;
 
@@ -1352,7 +1401,8 @@ pcxr_prepare(pcxr_job_t *job, const pcxr_frame_t *f, pcxr_result_t *res)
     job->n_objects = 0;
     job->n_tiles   = 0;
 
-    start = (f->object_offset & ~3u) >> 2;
+    /* A list copied from physical memory starts at its first word. */
+    start = f->obj ? 0 : (f->object_offset & ~3u) >> 2;
 
     while (!done_all) {
         uint32_t xy, safety = 0;
@@ -1365,11 +1415,11 @@ pcxr_prepare(pcxr_job_t *job, const pcxr_frame_t *f, pcxr_result_t *res)
             return -1;
         }
 
-        obj_data = strip_trans_bit(isp_word(&c, start + cur_word));
-        while (IS_LINK(obj_data) && safety < 10) {
+        obj_data = strip_trans_bit(list_word(&c, start + cur_word));
+        while (is_link(&c, obj_data) && safety < 10) {
             start    = obj_data & 0x00ffffff;
             cur_word = 0;
-            obj_data = isp_word(&c, start);
+            obj_data = list_word(&c, start);
             safety++;
         }
         if (safety == 10) {
@@ -1377,7 +1427,7 @@ pcxr_prepare(pcxr_job_t *job, const pcxr_frame_t *f, pcxr_result_t *res)
             return -1;
         }
 
-        xy = isp_word(&c, start + cur_word);
+        xy = list_word(&c, start + cur_word);
         if (!(xy & REG_COMPULSORY_BITS)) {
             res->error = 3;
             return -1;
@@ -1413,12 +1463,12 @@ pcxr_prepare(pcxr_job_t *job, const pcxr_frame_t *f, pcxr_result_t *res)
             object_t *ob;
             uint32_t  plane_off;
 
-            obj_data = strip_trans_bit(isp_word(&c, local_start + local_word + obj_off));
-            while (IS_LINK(obj_data) && safety < 10) {
+            obj_data = strip_trans_bit(list_word(&c, local_start + local_word + obj_off));
+            while (is_link(&c, obj_data) && safety < 10) {
                 local_start = obj_data & 0x00ffffff;
                 local_word  = 0;
                 obj_off     = 0;
-                obj_data    = isp_word(&c, local_start);
+                obj_data    = list_word(&c, local_start);
                 safety++;
             }
             if (safety == 10) {
@@ -1438,7 +1488,7 @@ pcxr_prepare(pcxr_job_t *job, const pcxr_frame_t *f, pcxr_result_t *res)
                 return -1;
             }
             for (uint32_t pl = 0; pl < ob->count; pl++)
-                decode_plane(&c, plane_off + pl * WORDS_PER_PLANE, &job->planes[job->n_planes++]);
+                decode_plane(&c, plane_off + pl * wpp, &job->planes[job->n_planes++]);
 
             for (uint32_t k = 0; k < ob->count; k++) {
                 plane_t *pk = &job->planes[ob->first + k];
@@ -1456,11 +1506,11 @@ pcxr_prepare(pcxr_job_t *job, const pcxr_frame_t *f, pcxr_result_t *res)
             if (ob->very_last)
                 last_in_region = 1;
             else {
-                uint32_t next = strip_trans_bit(isp_word(&c, local_start + local_word + obj_off + 1));
-                if (IS_LINK(next)) {
+                uint32_t next = strip_trans_bit(list_word(&c, local_start + local_word + obj_off + 1));
+                if (is_link(&c, next)) {
                     uint32_t s2 = 0;
-                    while (IS_LINK(next) && s2 < 10) {
-                        next = isp_word(&c, next & 0x00ffffff);
+                    while (is_link(&c, next) && s2 < 10) {
+                        next = list_word(&c, next & 0x00ffffff);
                         s2++;
                     }
                     if (s2 >= 10) {
@@ -1855,6 +1905,7 @@ pcxr_gpu_build(pcxr_job_t *job, pcxr_gpu_rec_t *r)
     r->sched[4] = f->fog_shift;
     r->sched[5] = f->fog_colour;
     r->sched[6] = f->tex_words - 1;
+    r->sched[7] = (f->flags & PCXR_F_NO_MASKING) ? 0u : 1u; /* tag 1 is the masking plane */
     for (int i = 0; i < 128; i++)
         r->sched[128 + i] = f->fog_table[i];
 
