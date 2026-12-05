@@ -438,13 +438,13 @@ main()
             e.y = e.y + hi + c;
             zv  = ((e.y & (1u << 15)) != 0u) ? 0u : ((e.x >> 15) | (e.y << 17));
             zidx = (P.zrow >> 2) + uint(x);
-            if (!z_pass(S.zmode, zv, mem[zidx]))
+            if ((S.zmode != 0u) && !z_pass(S.zmode, zv, mem[zidx]))
                 continue;
         } else {
             const uint d0 = P.z_lo + i * S.dz_lo;
             zv   = (int(d0) < 0) ? 0u : ((d0 >> 15) & 0xffffu);
             zidx = (P.zrow >> 1) + uint(x);
-            if (!z_pass(S.zmode, zv, rd16h(zidx)))
+            if ((S.zmode != 0u) && !z_pass(S.zmode, zv, rd16h(zidx)))
                 continue;
         }
 

@@ -214,6 +214,24 @@ if(BUILD_TESTING)
         add_test(NAME NV4.Replay3D COMMAND nv4_3d_replay_tests)
     endif()
 
+    # The Matrox Mystique/G100's GPU lane against blit_trap()/blit_texture_trap()
+    # (its own Vulkan plumbing, vid_mga_gpu_vk.c; skips itself without a device)
+    if(NV4_TEST_VK_INCLUDE_DIR)
+        add_executable(mga_gpu_tests mga_gpu_test.c mga_gpu_test_stubs.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_mga_gpu.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_mga_gpu_vk.c)
+        target_compile_definitions(mga_gpu_tests PRIVATE MGA_GPU_HAVE_VULKAN)
+        target_compile_options(mga_gpu_tests PRIVATE -ffp-contract=off)
+        target_include_directories(mga_gpu_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_SOURCE_DIR}/src/cpu
+            ${PROJECT_BINARY_DIR}/src/include
+            ${NV4_TEST_VK_INCLUDE_DIR}
+        )
+        target_link_libraries(mga_gpu_tests PRIVATE m)
+        add_test(NAME MGA.Gpu3D COMMAND mga_gpu_tests)
+    endif()
+
     add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c mach64_busmaster_test_stubs.c)
     target_include_directories(mach64_busmaster_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include

@@ -40,7 +40,7 @@ typedef struct {
     uint32_t flags, zmode, dither, plnwt;
     uint32_t dz_lo, dz_hi;   /* Z step a pixel: dr[2], or extended_dr[2] with 32-bit Z */
     uint32_t dr, dg, db;     /* dr[6], dr[10], dr[14] */
-    uint32_t ds, dt, dq;     /* tmr[0], tmr[2], tmr[4] */
+    uint32_t d_s, d_t, d_q;  /* tmr[0], tmr[2], tmr[4] (not ds: cpu.h has it) */
     uint32_t dfog, dalpha;   /* fogxinc, alphaxinc */
     uint32_t texctl, texorg, texwidth, texheight, textrans, texfilter;
     int32_t  ta_key, ta_mask;

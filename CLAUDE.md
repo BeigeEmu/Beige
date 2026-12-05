@@ -1593,7 +1593,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     carved from the top of RAM; the ASUS SP97-XV). Matrox G200 (`vid_mga.c` G100 path; WARP is an idle
     stand-in that drops setup/vertex DMA; DSTORG/SRCORG folded in by `mystique_g200_org_apply/undo`;
     `mystique_g200_sysmem_blit`; BES through `svga->overlay` and `mystique_g200_render`; card BIOS taken
-    from the MiTAC 6110Zu (`vei8`) system BIOS, which now has it on board). Matrox Ultima VLB (MGA-Athena,
+    from the MiTAC 6110Zu (`vei8`) system BIOS, which now has it on board). Matrox Mystique/Mystique 220,
+    Millennium II, G100 and G200 option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; 2026-12-05):
+    TRAP and TEXTURE_TRAP with ATYPE I/ZI go to a compute lane (`vid_mga_gpu.c/.h`, kernel
+    `vid_mga_gpu.comp`, SPIR-V `mga_gpu_spv.h`). The CPU walks each trapezoid's rows as `blit_trap` /
+    `blit_texture_trap` do (`mga_gpu_walk`, registers left as the CPU leaves them) and hands one span per
+    visible row; the kernel shades with doubles (needs `shaderFloat64`, else no lane), bit-exact with the CPU.
+    Batches are drawn before any other blit, CPU access to a page a batch touches, VSYNC, and when the FIFO
+    empties. Its Vulkan plumbing is its own (`vid_mga_gpu_vk.c/.h`, a copy of `nv_gpu_vk.c` with the
+    float64 opt-in, `MGA_VK_*`), so a change to either needs no tests of the other's cards. Anything else
+    (other ATYPEs, PWIDTH/TEXFMT/TEXCTL combinations it lacks, over 4096 rows) is drawn on the CPU, each
+    reason logged once and counted at close. `MGA_GPU_VERIFY=1` draws every batch again on the CPU from a
+    snapshot (a cloned `mystique_t` through the real CPU functions) and logs differing bytes; 3DMark 99 MAX's
+    whole benchmark on a Mystique: 10.6 M trapezoids, 0 bytes differed. Test `MGA.Gpu3D`
+    (`tests/video/mga_gpu_test.c`, random trapezoids on the 1064SG and G100). The 2064W has no 3D: no option.
+    Matrox Ultima VLB (MGA-Athena,
     `mga_ultima_vlb`; Matrox's SXCIEXT probe needs the Bt485 status ID 10b: `bt48x_set_id()`, this card
     only; Athena display mode counts start/offset in pixels; ILOAD data may come through the drawing
     registers -- `FIFO_WRITE_ATHENA_LONG`, as MGA24.DRV's REP MOVSD to 1C00h; misaligned VRAM-window accesses

@@ -229,6 +229,7 @@ add_library(vid OBJECT
 
     # Matrox
     vid_mga.c
+    vid_mga_gpu.c
     vid_mga_impression.c
 
     # NVidia core
@@ -407,6 +408,11 @@ endif()
 # MoltenVK/loader environment is staged), so the binary carries no Vulkan
 # link and runs unchanged on hosts without it. Without headers the
 # backend compiles to stubs and the CPU renderer is untouched.
+# The Matrox's CPU trapezoids must round as its GPU kernel does (vid_mga_gpu.comp).
+if(NOT MSVC)
+    set_source_files_properties(vid_mga.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 find_package(Vulkan QUIET)
 # Gate on the header, not on Vulkan_FOUND: find_package() also demands the
 # import library, which this backend never links. A static MinGW build narrows
@@ -426,6 +432,10 @@ if(R128_VULKAN_INCLUDE_DIR)
     # with the Vulkan plumbing both share (nv_gpu_vk.c)
     target_sources(vid PRIVATE nv/nv_gpu_vk.c)
     target_include_directories(vid PRIVATE ${R128_VULKAN_INCLUDE_DIR})
+    # the Matrox Mystique/G100/G200's GPU lane (vid_mga_gpu.c), with Vulkan
+    # plumbing of its own (vid_mga_gpu_vk.c, nothing shared with the NV lanes)
+    target_compile_definitions(vid PRIVATE MGA_GPU_HAVE_VULKAN)
+    target_sources(vid PRIVATE vid_mga_gpu_vk.c)
     message(STATUS "Rage 128 GPU raster backend: Vulkan headers found (${R128_VULKAN_INCLUDE_DIR}), enabled (runtime dlopen)")
 else()
     message(STATUS "Rage 128 GPU raster backend: Vulkan headers not found, stubbed out")
