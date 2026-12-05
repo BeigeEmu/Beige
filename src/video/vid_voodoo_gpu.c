@@ -109,7 +109,7 @@ voodoo_gpu_flush(UNUSED(voodoo_t *voodoo))
 enum {
     VGPU_R_X,      /* pixels outside 0-4095 */
     VGPU_R_ROWFIT, /* a row wider than its pitch */
-    VGPU_R_WRAP,   /* rows wrap round the frame buffer or pass its end */
+    VGPU_R_WRAP,   /* rows pass the end of the frame buffer */
     VGPU_R_ZCOL,   /* its colour and depth bytes meet */
     VGPU_R_BIG,    /* more spans or LODs than a batch holds */
     VGPU_R_MEM,    /* out of memory */
@@ -118,7 +118,7 @@ enum {
 };
 
 static const char *vgpu_reason[VGPU_R_COUNT] = {
-    "pixels outside 0-4095", "a row wider than its pitch", "rows wrap or pass the end of the frame buffer",
+    "pixels outside 0-4095", "a row wider than its pitch", "rows pass the end of the frame buffer",
     "colour and depth bytes meet", "too big for a batch", "out of memory", "vkQueueSubmit failed"
 };
 
@@ -240,19 +240,6 @@ vgpu_span_ranges(vgpu_ranges_t *rs, uint32_t row, int minx, int maxx, int tiled)
             return 0;
     }
     return 1;
-}
-
-/* The row's byte offset as the setup computes it, unmasked */
-static int64_t
-vgpu_row(voodoo_t *voodoo, const voodoo_params_t *params, int real_y, int aux)
-{
-    int64_t base = aux ? params->aux_offset : params->draw_offset;
-
-    if (SLI_ENABLED)
-        return base + (int64_t) (real_y >> 1) * params->row_width;
-    if (aux ? params->aux_tiled : params->col_tiled)
-        return base + (int64_t) (real_y >> 5) * (aux ? params->aux_row_width : params->row_width) + (real_y & 31) * 128;
-    return base + (int64_t) real_y * ((aux && voodoo->rush) ? params->aux_row_width : params->row_width);
 }
 
 static void
@@ -595,7 +582,6 @@ voodoo_gpu_queue(voodoo_t *voodoo, const voodoo_params_t *cparams)
         const voodoo_gpu_span_t *sp   = &o->spans[s];
         int                      minx = (sp->xs < sp->xe) ? sp->xs : sp->xe;
         int                      mx   = (sp->xs < sp->xe) ? sp->xe : sp->xs;
-        int64_t                  row;
         uint32_t                 end;
 
         if ((minx < 0) || (mx > 4095)) {
@@ -612,8 +598,10 @@ voodoo_gpu_queue(voodoo_t *voodoo, const voodoo_params_t *cparams)
             vgpu_cpu(voodoo, g, params, VGPU_R_ROWFIT);
             return;
         }
-        row = vgpu_row(voodoo, params, sp->real_y, 0);
-        if ((row != sp->fb_row) || (row + (params->col_tiled ? (mx >> 6) * 4096 + 128 : 2 * (mx + 1)) > voodoo->gpu_fb_alloc)) {
+        /* The row as the CPU draws it: its start masked, the pixels after it
+           not. A 2 MB Voodoo Graphics at 800x600 puts its depth buffer at
+           1EE000h, so its rows wrap at 2 MB: the masked start is right. */
+        if ((int64_t) sp->fb_row + (params->col_tiled ? (mx >> 6) * 4096 + 128 : 2 * (mx + 1)) > voodoo->gpu_fb_alloc) {
             vgpu_submit(voodoo, g);
             vgpu_cpu(voodoo, g, params, VGPU_R_WRAP);
             return;
@@ -631,8 +619,7 @@ voodoo_gpu_queue(voodoo_t *voodoo, const voodoo_params_t *cparams)
             vgpu_cpu(voodoo, g, params, VGPU_R_ROWFIT);
             return;
         }
-        row = vgpu_row(voodoo, params, sp->real_y, 1);
-        if ((row != sp->aux_row) || (row + (params->aux_tiled ? (mx >> 6) * 4096 + 128 : 2 * (mx + 1)) > voodoo->gpu_fb_alloc)) {
+        if ((int64_t) sp->aux_row + (params->aux_tiled ? (mx >> 6) * 4096 + 128 : 2 * (mx + 1)) > voodoo->gpu_fb_alloc) {
             vgpu_submit(voodoo, g);
             vgpu_cpu(voodoo, g, params, VGPU_R_WRAP);
             return;
