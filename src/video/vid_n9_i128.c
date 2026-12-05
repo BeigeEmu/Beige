@@ -319,6 +319,14 @@ typedef struct n9_t {
 static inline int
 n9_c1_en(const n9_t *n9, uint32_t en, uint32_t base, uint32_t size)
 {
+    /* Beige: but a block or window in the first megabyte follows its enable (inferred): the
+       Series 2 BIOS moves RBASE_G to A0000h for a moment at each mode set (C000:64E1, EG set
+       at 64FC and cleared at 650F), and its banked modes put memory window 1 at A0000h with
+       EW1 (6C99). Decoded whatever the enables said, window 1 stayed over A0000h after the
+       first banked mode and hid the global block from the next mode set, which then left the
+       previous mode's CRT timings and pitch. */
+    if (((n9->type == N9_I128) || (n9->type == N9_I128_2)) && (base < 0x100000))
+        return !!(n9->config1 & en);
     if ((n9->type == N9_I128) || (n9->type == N9_I128_2))
         return ((uint64_t) base + size) <= 0xfffe0000ULL;
     return !!(n9->config1 & en);
