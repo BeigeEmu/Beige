@@ -423,8 +423,19 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
                 continue;
             if ((pass == 1) && (props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU))
                 continue;
+            if (d->need_float64) {
+                VkPhysicalDeviceFeatures f;
+
+                vk->vkGetPhysicalDeviceFeatures(pds[i], &f);
+                if (!f.shaderFloat64)
+                    continue;
+            }
             best = i;
         }
+    if (best < 0) {
+        nv_gpu_log("%s: no Vulkan device with shaderFloat64\n", vk->tag);
+        return 0;
+    }
     vk->pd = pds[best];
     vk->vkGetPhysicalDeviceProperties(vk->pd, &props);
     vk->vkGetPhysicalDeviceQueueFamilyProperties(vk->pd, &nqf, qf);
@@ -455,6 +466,24 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
         dci.enabledExtensionCount   = 1;
         dci.ppEnabledExtensionNames = &host_ext;
     }
+    VkPhysicalDeviceFeatures feat = { 0 };
+    if (d->shader_int64) {
+        /* 64-bit integers in the shader (the Permedia 2 lane) */
+        PFN_vkGetPhysicalDeviceFeatures get_features = (PFN_vkGetPhysicalDeviceFeatures) vk->gipa(vk->inst, "vkGetPhysicalDeviceFeatures");
+        VkPhysicalDeviceFeatures        have         = { 0 };
+
+        if (get_features)
+            get_features(vk->pd, &have);
+        if (!have.shaderInt64) {
+            nv_gpu_log("%s: %s has no 64-bit integers in shaders\n", vk->tag, props.deviceName);
+            return 0;
+        }
+        feat.shaderInt64 = VK_TRUE;
+    }
+    if (d->need_float64)
+        feat.shaderFloat64 = VK_TRUE;
+    if (d->shader_int64 || d->need_float64)
+        dci.pEnabledFeatures = &feat;
     qci.queueFamilyIndex     = vk->qfam;
     qci.queueCount           = 1;
     qci.pQueuePriorities     = &prio;
