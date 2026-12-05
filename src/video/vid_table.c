@@ -313,6 +313,7 @@ video_cards[] = {
     { .device = &s3_savage3d_stb_nitro3200_agp_device,          .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_savage4_manli_agp_device,                   .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &s3_savage4_manli_dh_agp_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &s3_savage4_creative_agp_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &sis6326_agp_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     /* LPT */
     { .device = &hd44780_device,                                .flags = VIDEO_FLAG_TYPE_SEC       },
