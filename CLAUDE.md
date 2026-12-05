@@ -2710,6 +2710,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   800x600x16/32, REV4 2.14 at 800x600x32 and 800x600x8; second stage (DirectX 9.0c's DxDiag): DirectDraw tests on the T2R4
   (windowed, full-screen flipping), Direct3D 7 test on both (textured cube, flips at vblank), Media Player AVI on the
   T2R4 (YUV memory window), the tray clock right, the T2R4 PCI card and the T2R WRAM BIOS to the desktop. `BEIGE_N9_LOG=1` (2: every drawing command and register write) logs.
+  The 3D engine on the host GPU (2026-12-04, branch `vk-i128`; report `Reports\Vulkan ports\i128.md`): the 3D engine
+  lives in `vid_n9_i128_3d.c` (`vid_n9_i128_3d.h`), working on a context (`n9_3d_ctx_t`: registers, frame buffer,
+  dirty pages), not the card; `n9_3d_init()` takes every register a pixel needs into the state, and TRIAN_3D is split
+  into `n9_tri_setup()` / `n9_tri_span()` / `n9_tri_row()` with the old expressions. Option "Draw 3D on the host GPU
+  (Vulkan)" (`gpu_raster`, both configs, off; `N9_GPU=1` forces it): TRIAN_3D sets up on the CPU and records each
+  row's span in a batch; a flush shades it on the GPU (`vid_n9_i128_gpu.comp`: a workgroup per row and 64 pixels, each
+  invocation walking its row's spans in order; `scripts/regen-n9-gpu-spv.sh` makes `n9_i128_gpu_spv.h`), the LOD from
+  a table of the host's `log2f` built at open. The batch keeps ranges (colour, Z, each texture level; ranges of one
+  buffer are joined until none meet); a triangle meeting them otherwise (another pitch or origin, a texture drawn into)
+  flushes first, and what the GPU cannot take (area pattern/stipple, past VRAM, misaligned, rows wider than the pitch,
+  colour meeting its own Z or texture) is drawn at once on the CPU, its reason logged once. Every other frame-buffer
+  access calls `n9_touch()` first (MW reads/writes, CSC, DLP, host DMA; 2D commands, VGA ports and memory, reset do
+  a whole flush); a batch is submitted at vblank and left in flight, one at most. `N9_3D_VERIFY=1` shades every batch
+  on the CPU too and logs any byte that differs. The Vulkan plumbing is the I128's own, `vid_n9_i128_vk.c` (a
+  renamed copy of `nv_gpu_vk.c`: `n9_vk_*`, environment `N9_VK_NO_IMPORT`/`N9_VK_SLOTS`/`N9_VK_TELEMETRY`), so a change
+  to either needs no test of the other. Test `tests/video/n9_i128_3d_gpu_test.c` (N9.Gpu3D): random TRIAN_3D states
+  on both Series, a CPU context against a batching GPU context, byte for byte. Verified: 3DMark 99 Max under Win98 SE
+  on the Revolution 3D (REV3D driver, 800x600x16, Z16, triple buffer) with the option and `N9_3D_VERIFY=1`: 20,004
+  batches, all on the GPU, 21.96 M triangles, 0 differed.
 - **NVIDIA NV1 / SGS-Thomson STG2000** (2026-11-24, first stage; `src/video/nv/nv1/nv1_core.c`, standalone, not the
   NV3/NV4 framework; report `F:\Claude\Beige\Reports\NV1 first stage 2026-11-24.md`): "NVIDIA NV1 (Diamond Edge 3D
   3400)" (`nv1`, 10DEh, 2/4 MB VRAM) and "SGS-Thomson STG2000 (Diamond Edge 3D 2200)" (`stg2000`, 104Ah, 1/2 MB),
