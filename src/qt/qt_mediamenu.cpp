@@ -718,7 +718,7 @@ MediaMenu::floppyExportTo86f(int i)
         QByteArray filenameBytes = filename.toUtf8();
         plat_pause(1);
         if (d86f_export(&drives[i], filenameBytes.data()) == 0) {
-            QMessageBox::critical(parentWidget, tr("Unable to write file"), tr("Make sure the file is being saved to a writable directory"));
+            QMessageBox::critical(parentWidget, tr("Unable to write file"), tr("Make sure the file is being saved to a writable directory."));
         }
         plat_pause(0);
     }
