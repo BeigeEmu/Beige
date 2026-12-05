@@ -79,9 +79,20 @@ protected:
         pit_devs[0].set_gate = [](void *, int, int) {};
         pit_devs[0].set_using_timer = [](void *, int, int) {};
         decode(0, 0xbc, 0x23);
+        // The board's 8255 (src/ppi.c), with pcjx_init()'s port A and C hooks.
+        // Port B's output stays unhooked so the reset leaves PB (and the speaker,
+        // PIT gate and memory map behind it) as each test sets them.
+        board.ppi = static_cast<i8255_t *>(i8255_device.init(&i8255_device));
+        i8255_set_priv(board.ppi, &board);
+        i8255_set_in(board.ppi, I8255_PORT_A, pcjx_ppi_in_pa);
+        i8255_set_in(board.ppi, I8255_PORT_C, pcjx_ppi_in_pc);
+        i8255_set_out(board.ppi, I8255_PORT_A, pcjx_ppi_out_pa);
+        i8255_set_tri(board.ppi, I8255_PORT_A, pcjx_ppi_tri);
+        i8255_reset(board.ppi);
     }
     void TearDown() override
     {
+        i8255_device.close(board.ppi);
         cart_image_close(0);
         cart_image_close(1);
         pcjx_keyboard_close(&board.keyboard);
@@ -195,6 +206,9 @@ TEST_F(PcjxBoard, CartridgeTemporaryFinalAndEjectUseLiveResources)
 
 TEST_F(PcjxBoard, DisabledPpiHasNeitherReadNorWriteEffects)
 {
+    // The BIOS's PPI mode first (port A and B outputs, port C input): the
+    // board's 8255 is now src/ppi.c, which resets with every port an input.
+    pcjx_ppi_write(0x63, 0x89, &board);
     output(0x60, 0x12);
     EXPECT_EQ(input(0x60), 0xff);
     decode(0x82, 0x80, 0);
@@ -568,14 +582,13 @@ extern "C" {
 uint64_t tsc = 0, TIMER_USEC = 1ULL << 32;
 uint8_t *ram;
 uint32_t mem_size = 512;
-cpu_state_t cpu_state;
-int nmi, nmi_mask;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
+int nmi_mask; /* nmi is cpu_state._nmi (cpu.h) */
 int keyboard_scan;
 int nvr_dosave;
 int time_sync;
 int speaker_gated, speaker_enable, was_speaker_enable, speaker_mute;
 uint8_t sn76489_mute;
-int ppispeakon;
 pit_intf_t pit_devs[2];
 void startblit(void) {}
 void endblit(void) {}

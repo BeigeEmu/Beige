@@ -760,6 +760,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   scaling destination undocumented); SR1B senses no TV; CRA0 an empty I2C bus. 3D bits fixed
   (DPF 29:28, scissor widths, alpha reference 5 MSBs, palette location; TexCtrl bit 17 and
   12/13 added). Verified: Win98 SE 4.11.01.4005 DxDiag DDraw/D3D7/D3D8 and overlay; NT4 OpenGL 3D Pipes.
+  GPU lane (2026-12-05; report `F:\Claude\Beige\Reports\Vulkan ports\savage.md`): option `gpu_raster`
+  ("Draw 3D on the host GPU (Vulkan)", off by default) draws triangles with a Vulkan compute kernel
+  (`vid_s3_savage_gpu.comp`, embedded as `savage_gpu_spv.h`: rerun `scripts/regen-savage-gpu-spv.sh` after editing
+  it) through the lane `vid_s3_savage_gpu.c` and Vulkan plumbing of its own (`vid_s3_savage_vk.c/.h`, a renamed copy
+  of `nv/nv_gpu_vk.c`; it asks for shaderInt64 and shaderFloat64 and refuses a device without them). The CPU makes
+  each triangle's records (`savage_gpu_tri_t`: set-up, flat colours, W, the binary64 edge terms) and the lane batches
+  them in 8x8 tiles, one batch in flight, drawn when the emulator next looks at VRAM; a triangle the lane cannot take
+  (log2f table not ready, past VRAM, a surface wider than its tiles, a texture or Z read from what the batch writes,
+  arena full, submit failed) is drawn on the CPU after the batch, the reason logged once. Bit-exact with the CPU
+  renderer: the kernel does in binary64 what the CPU does in C doubles (edges, e/area, Z, UVs; add/sub/mul `precise`,
+  so never fused; divide native and corrected to round to nearest with an fma residual), and log2f through a table of
+  the inputs where a float series misses the host's (`<global data dir>/savage-gpu-log2f.bin`, built on 4 threads at
+  first use; LOD triangles go to the CPU until it is ready). Texel fetches sit in `[[dont_unroll]]` loops: unrolled,
+  NVIDIA's pipeline compile took minutes and gigabytes. `vid_s3_savage_gpu_math.h` is the math for both sides (C, the
+  soft binary64 kept for `Savage.GpuMath`, `tests/video/savage_gpu_math_test.c`, and GLSL). `SAVAGE_3D_VERIFY=1` draws
+  every batch both ways and logs differing bytes (VRAM keeps the CPU's) and a count every 4096 batches.
+  Verified on the Savage4 (Manli AGP, Win98 SE, S3 4.11.01.8007): DxDiag's D3D7 test (32,096 batches), 3DMark 99 Max
+  game tests and S3's Savage Island S3TC demo (4,784 batches, 4.39 M triangles, DXT1 textures) under verify mode: 0 bytes
+  differed; no triangle went to the CPU. The Savage3D's path (`savage3d_gpu_triangle()`) has not run in a guest.
 - ATI 3D Rage Pro (Mach64 GT-B family, `MACH64_FLAG_RAGEPRO`): the GT-B's 2D/3D engines and
   scaler (`vid_ati_mach64_accel.c`, `vid_ati_mach64_3d.c`) plus what the Rage Pro adds. Cards: "ATI
   3D Rage Pro AGP" (`mach64_ragepro`, "GB" 4742h, BGA, AGP capability at 50h, 2/4/8 MB, four BIOSes,
@@ -2915,7 +2934,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Series 2 (`n9_imagine128_2`, 105D:2339, 4/8 MB, BIOS 3.02.01; the copy under `video\cirruslogic\` is not used):
   the T2R's internal VGA and an IBM RGB526 (RGB528 at 8 MB, XFree86's rule). ID straps, as Number Nine's drivers and
   BIOS read them: 2 MB, doubled by bit 15 and again by bit 10 (4 MB = bit 15 alone); Series 1 revision 0, Series 2
-  revision 1; subsystem 0 (inferred). Inferred, both series: the register blocks and memory windows decode whatever
+  revision 1; subsystem 0, the Series 2 at 8 MB 000Ah (inferred: the NT4 miniport takes 0Ah/0Bh for an RGB528, below). Inferred, both series: the register blocks and memory windows decode whatever
   CONFIG1's enables say (the Series 2 BIOS clears bits 8-12/16/17/20 at every VGA mode set, and I2.DRV sets mode 3
   through INT 10h and goes on using them) -- but a window at the top of the address space (BAR sizing) stays
   undecoded. Series 2 only (inferred): the RGB526's PORT SEL (71h bit 0) picks the picture, VGA_CTRL staying EFh
@@ -2924,8 +2943,41 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   8/16/32 bpp patterns; Windows 95 with Number Nine's 2.09 package (`Drivers\Video\Number Nine\Imagine 128\Win95`;
   I128.DRV/I2.DRV with their mini-VDDs) at 1024x768 in 8, 16 and 32 bpp on both, drawing through the engine; the
   inbox Windows 95 I128 driver at 1024x768x16 on the Series 1. Rigs `Work-Rigs\n9\n9-i128-dos`, `n9-i128-w95`,
-  `n9-i128s2-w95`. Not done: the Series 2 3.01.03 BIOS (`... Series 2 (CL-GD5424) 3.01.03.BIN`, a Series 2 with a
-  GD5424 for its VGA), Windows 3.x and NT drivers.
+  `n9-i128s2-w95`. Second stage (2026-12-05, branch `n9-i128-stage2`): the Series 2 board with a CL-GD5424 VGA,
+  "#9 I2 EXTVGA BIOS 3.01.03" (`n9_imagine128_2x`, "Number Nine Imagine 128 Series 2 (CL-GD5424 VGA)", same 105D:2339,
+  `N9_EXTVGA` beside `N9_I128_2`): the Series 2 straps, engine and RGB526 with the Series 1's companion GD5424
+  (512 KB, inferred); 3B0h-3DFh to the GD5424 but 3C6h-3C9h, the RGB526's VGA palette ports (RS2 low), whose writes
+  also reach the GD5424's svga; the picture is the RGB526's PORT SEL alone (inferred). Its BIOS is Cirrus's GD54xx
+  BIOS (VBE 1.02 from the GD5424, the Series 1's mode list) with Number Nine's code at C000:4AAF-4F26: at POST it finds
+  the card through INT 1Ah, writes CONFIG2 byte 2 = 53h and VGA_CTRL = 8Ah once (C000:4BF9), clears PORT SEL and
+  sets up the RGB526 (4B6A: 03h bit 7, 02h bit 0, PLL 20h-23h, 10h, 08h, 15h/16h); VBE 4F10h (DPMS) goes through
+  RGB526 71h bit 4 and 03h. Its per-mode VGA_CTRL bits 9:8 routine (C000:4CC7: 300h modes 0-6, 200h mode 7, 100h
+  above -- the GR06 memory map) is never called. Inferred too, both series: a register block or memory window in
+  the first megabyte follows its CONFIG1 enable (the Series 2 BIOS puts RBASE_G at A0000h for a moment at each mode
+  set with EG, and window 1 at A0000h with EW1 in banked modes; decoded regardless, window 1 hid the global block
+  and a second VESA mode kept the first's timings). The Series 2 BIOS's VESA modes do not reload the DAC (a native
+  8 bpp mode keeps the palette there was: after POST entries 40h-FFh are black; the BIOS's doing). Verified on the
+  3.01.03 board: POST, DOS, VESATEST, banked 101h-104h, 10Fh, 12h, 13h, 132-column text (pixel-identical to the
+  Series 1), Number Nine's 2.09 Windows 95 driver at 1024x768x8/16/32 with full-screen DOS boxes.
+  Windows 3.1 and NT drivers (2026-12-05, same branch; `Driver ISOs\Number Nine Imagine 128 and Series 2 Win3x and
+  WinNT drivers.iso`). Fixes: colour area patterns are 8x8 tiles at XY0, row n at line sy + n of the source pitch
+  (I128.DRV 2.32's brush cache; inferred); the RGB526's Misc Control 1 VRAM SIZE is bit 0 alone, bit 1 reserved (the
+  NT 3.5 driver 2.01.01 writes 03h and programs a 64-bit CRT; only the RGB528's 11 is 128 bits); the 8 MB Series 2
+  reports subsystem 000Ah, which Number Nine's NT4 miniport (N9I128V2.SYS 4.102.30, `I128_dac_type`: PCI 2Eh = 0Ah/0Bh
+  an RGB528, else an RGB526) needs to program the RGB528's 128-bit port (with 0 the picture came out twice, 2048
+  wide; the value inferred). Verified: Windows 3.1 (`Work-Rigs\n9\n9-i128-w31`) with I128 2.32 on the Series 1 at
+  every depth, I2 3.404 on the Series 2 at every depth with DOS boxes and on the 3.01.03 board at 8 and 32 bpp (2.32
+  refuses the Series 2: it predates its ID); NT 3.51 (`n9-i128-nt351`) with 128N3115 on the Series 1 (1024x768x8,
+  16 bpp desktop, test bitmaps at 16/32 bpp, full-screen console and back) and I2NT201 2.01.01 on the Series 2 and
+  the 3.01.03 board (desktop 1024x768x8, test bitmaps at 8/16/32 bpp, full-screen console and back); NT4
+  (`n9-i128-nt4`, from Source Images' NT4 Workstation) with I2N4230 (IMAGINE2.INF, via a folder floppy) on the
+  Series 2 at 4 MB (test bitmaps 1024x768 at 8/16/32 bpp, live switch to 16 bpp, full-screen console), 8 MB ("IBM
+  RGB528, 8 MB", 1600x1200x32 test bitmap, console) and the 3.01.03 board (desktop, console). Guest-side: I2NT201
+  2.01.01's `I128_dac_type` always returns 0 and its modes stop at 4 MB's, so on the 8 MB board (RGB528) it still
+  shows the picture twice -- it predates that board. Open: on the 3.01.03 board under Windows 3.1 at 1024x768 a
+  full-screen DOS box's return exits or hangs Windows with 32 MB of RAM (a page fault, then a wait on paging I/O)
+  and works with 64 MB (the rig has 64 MB); root cause unproven. NT setup from the ISO fails on the ISO9660 names
+  (no Joliet: `#9I128V2.35` becomes `_9I128.35`): mount the driver folder as a floppy (`fdd load 0 wp://<folder>`).
 - **NVIDIA NV1 / SGS-Thomson STG2000** (2026-11-24, first stage; `src/video/nv/nv1/nv1_core.c`, standalone, not the
   NV3/NV4 framework; report `F:\Claude\Beige\Reports\NV1 first stage 2026-11-24.md`): "NVIDIA NV1 (Diamond Edge 3D
   3400)" (`nv1`, 10DEh, 2/4 MB VRAM) and "SGS-Thomson STG2000 (Diamond Edge 3D 2200)" (`stg2000`, 104Ah, 1/2 MB),
@@ -3090,7 +3142,16 @@ v1aud-dos`, F8 ->
   hidden surfaces) and TSP ("TEXAS", shading/texturing) of the released simulator in `vid_powervr_pcx_render.c`
   (no Beige dependencies): `pcxr_prepare()` decodes the tile list, `pcxr_render_tiles()` runs each tile's spans
   (32 pixels of a row, one per ISP cell) on the render thread and its helpers (option "Render threads", default 3;
-  tiles shared by index, bit-exact). The PCX1's formats are not modelled. Developer options (frame dumps,
+  tiles shared by index, bit-exact). The PCX1 (2026-12-05, option "chip": PCX1 = 1033:002A, revision 0; public, no
+  longer a developer option) has its own formats, as simulat2's hwsabren.c and pkisp.c give them (`pcxr_frame_t.flags`,
+  `PCXR_F_*`): 3-word fixed planes -- A and B 20-bit "SABRE floats" (`pcxr_sabre20()`: 15-bit magnitude, sign bit 15,
+  shift 19:16, units 2^-39 like the float path's), instruction in word 0 bits 29:26, the tag in word 0 25:20 + word 1
+  31:20, C 32-bit -- no perpendicular rescaling, no linked lists, no masking plane (tag 1 is drawn: the PCX1 driver
+  draws its D3D background there as a flat colour), BILINEAR as 2 and no fast fog; a tile list with OBJECT_OFFSET bit 0
+  clear is in physical memory (512 KB copied per frame, `obj_buf`). A PCX2 with IEEEFP bits 0/1/2 clear takes the
+  fixed format / no rescaling / no links the same way. The GPU kernel gets the masking choice in header word 7.
+  Verified with Win98 SE's PowerVR 4.1.1 PCX1 driver (Apocalypse3D) and 3DMark 99 MAX's benchmark
+  (`Work-Rigs\_results\pcx1-w98`): 1132 3DMarks on the CPU, verify 1133 frames 0 differ. Developer options (frame dumps,
   `tools/pcx_dump.py`) need `cmake -D POWERVR_PCX_DEV=ON`.
   GPU lane (2026-12-04, option "Draw 3D on the host GPU (Vulkan)", `gpu_raster`, off): `vid_powervr_pcx_gpu.c`
   (Beige-free, on `vid_powervr_pcx_vk.c`, its own copy of the plumbing) with the kernel `vid_powervr_pcx_gpu.comp` (SPIR-V via

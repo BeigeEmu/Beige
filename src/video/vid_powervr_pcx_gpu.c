@@ -240,7 +240,7 @@ gpu_capture(pcx_gpu_t *g, const pcxr_frame_t *f)
         pcx_vk_log("PowerVR GPU: cannot write %s\n", fn);
         return;
     }
-    memcpy(hdr, "PCXGPU01", 8);
+    memcpy(hdr, "PCXGPU02", 8);
     hdr[2]  = f->isp_words;
     hdr[3]  = PCX_GPU_TEX_BYTES / 4;
     hdr[4]  = f->object_offset;
@@ -250,11 +250,16 @@ gpu_capture(pcx_gpu_t *g, const pcxr_frame_t *f)
     hdr[8]  = f->xclip;
     hdr[9]  = f->bilinear;
     hdr[10] = f->fastfog;
-    hdr[11] = 0;
+    hdr[11] = f->flags;
     fwrite(hdr, sizeof(hdr), 1, fp);
     fwrite(f->fog_table, 4, 128, fp);
     fwrite(f->isp, 4, f->isp_words, fp);
     fwrite(g->vk.b[PCX_VK_B_VSTAGE].map, 1, PCX_GPU_TEX_BYTES, fp);
+    /* the tile list copied from physical memory, if any */
+    hdr[0] = f->obj ? f->obj_words : 0;
+    fwrite(hdr, 4, 1, fp);
+    if (f->obj)
+        fwrite(f->obj, 4, f->obj_words, fp);
     fclose(fp);
     pcx_vk_log("PowerVR GPU: frame %u captured in %s\n", n, fn);
 }

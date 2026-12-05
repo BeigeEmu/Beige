@@ -217,6 +217,7 @@ add_library(vid OBJECT
     vid_s3_virge.c
     vid_permedia2.c
     vid_s3_savage.c
+    vid_s3_savage_gpu.c
 
     # Weitek
     vid_p9100.c
@@ -397,7 +398,7 @@ if(NOT MSVC)
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
-# The RIVA TNT's, RIVA 128's, Intel 810/815's, Intel 740's, Alliance AT3D's, Rage Pro's and SiS 6326's CPU span
+# The RIVA TNT's, RIVA 128's, Intel 810/815's, Intel 740's, Alliance AT3D's, Rage Pro's, SiS 6326's and S3 Savage's CPU span
 # shaders must round as their GPU kernels do.
 if(NOT MSVC)
     set_source_files_properties(
@@ -408,6 +409,8 @@ if(NOT MSVC)
         vid_alliance_3d.c
         vid_ati_mach64_3d.c
         vid_sis6306.c
+        vid_s3_savage.c
+        vid_s3_savage_gpu.c
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
@@ -468,6 +471,10 @@ if(R128_VULKAN_INCLUDE_DIR)
     # plumbing (vid_cl_gd546x_vk.c: it shares no code with the NVIDIA lanes)
     target_compile_definitions(vid PRIVATE LAGUNA_GPU_HAVE_VULKAN)
     target_sources(vid PRIVATE vid_cl_gd546x_vk.c)
+    # and the S3 Savage3D/Savage4's (vid_s3_savage_gpu.c), on its own copy of
+    # the plumbing (vid_s3_savage_vk.c: it shares no code with the NVIDIA lanes)
+    target_compile_definitions(vid PRIVATE SAVAGE_GPU_HAVE_VULKAN)
+    target_sources(vid PRIVATE vid_s3_savage_vk.c)
     # The NVIDIA lanes (NV1, RIVA 128, RIVA TNT/NV10) share their Vulkan plumbing,
     # nv/nv_gpu_vk.c, and nothing else uses it: every other card has its own copy,
     # so a change to one needs no tests of another's cards

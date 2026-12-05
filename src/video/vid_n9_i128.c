@@ -77,6 +77,10 @@
 #define BIOS_T2R4_30604 "roms/video/numbernine/Number Nine Revolution IV (T2R4) 3.06.04 30604.rom"
 #define BIOS_I128_10204 "roms/video/numbernine/Number Nine Imagine 128 1.02.04.vbi"
 #define BIOS_I128_2_30201 "roms/video/numbernine/Number Nine Imagine 128 Series 2 3.02.01.BIN"
+#define BIOS_I128_2_30103 "roms/video/numbernine/Number Nine Imagine 128 Series 2 (CL-GD5424) 3.01.03.BIN"
+
+/* Beige: device local flag, the Series 2 board with a CL-GD5424 for its VGA ("I2 EXTVGA"). */
+#define N9_EXTVGA 0x100
 
 /* BIOS choice flags (device_get_bios_local). */
 #define N9_BIOS_WRAM 0x100
@@ -261,6 +265,13 @@ typedef struct n9_t {
     void   *cl;
     svga_t *clsvga;
 
+    /* Beige: the Series 2 "EXTVGA" board (BIOS 3.01.03): the Series 2 chip and RGB526 with
+       a CL-GD5424 as its VGA, as on the Series 1. */
+    int extvga;
+
+    /* Beige: the DAC is an RGB528 (else an RGB526). */
+    int dac528;
+
     n9_3d_ctx_t e3d; /* the 3D engine (vid_n9_i128_3d.c) */
 } n9_t;
 
@@ -278,6 +289,14 @@ static inline void n9_3d_done(n9_t *n9);
 static inline int
 n9_c1_en(const n9_t *n9, uint32_t en, uint32_t base, uint32_t size)
 {
+    /* Beige: but a block or window in the first megabyte follows its enable (inferred): the
+       Series 2 BIOS moves RBASE_G to A0000h for a moment at each mode set (C000:64E1, EG set
+       at 64FC and cleared at 650F), and its banked modes put memory window 1 at A0000h with
+       EW1 (6C99). Decoded whatever the enables said, window 1 stayed over A0000h after the
+       first banked mode and hid the global block from the next mode set, which then left the
+       previous mode's CRT timings and pitch. */
+    if (((n9->type == N9_I128) || (n9->type == N9_I128_2)) && (base < 0x100000))
+        return !!(n9->config1 & en);
     if ((n9->type == N9_I128) || (n9->type == N9_I128_2))
         return ((uint64_t) base + size) <= 0xfffe0000ULL;
     return !!(n9->config1 & en);
@@ -363,6 +382,11 @@ n9_vga_shown(const n9_t *n9)
     /* Series 1: the TVP3025 in VGA pass-through shows the CL-GD5424. */
     if (n9->type == N9_I128)
         return !n9->svga.ramdac || tvp3020_vga_passthrough(n9->svga.ramdac);
+    /* Series 2 EXTVGA: the RGB526's PORT SEL (71h bit 0) alone. Its BIOS writes VGA_CTRL = 8Ah
+       once at POST (C000:4BF9, VID_MUX clear) and clears PORT SEL (C000:4B6A), so the
+       CL-GD5424's picture comes in through the RGB526's VGA port (inferred). */
+    if (n9->extvga)
+        return !n9->svga.ramdac || !(ibm_rgb528_ramdac_get_indexed(n9->svga.ramdac, 0x71) & 0x01);
     /* Series 2: the BIOS's VGA mode sets leave VGA_CTRL at EFh, and I2.DRV sets mode 3
        through INT 10h before programming its own mode, never writing VGA_CTRL again:
        the RGB526's PORT SEL (71h bit 0, which the driver sets) picks the pixel port
@@ -434,6 +458,43 @@ n9_s1_vga_in(uint16_t addr, void *priv)
         return n9_tvp_read(n9, rs[addr - 0x3c6] | ((n9->soft_sw & 0x40) ? 4 : 0));
     }
     return gd54xx_companion_in(addr, n9->cl);
+}
+
+/* Series 2 EXTVGA: 3B0h-3DFh go to the CL-GD5424 but for 3C6h-3C9h, the RGB526's VGA
+   palette ports (its RS2 low). The GD5424's own DAC is not in the picture: its pixels reach
+   the RGB526's VGA port, whose palette is the one shown, so the palette traffic also goes to
+   the GD5424's svga, which draws the VGA modes with it (as on the Series 1; inferred -- the
+   BIOS, a Cirrus GD54xx BIOS with Number Nine's code added, programs the palette at 3C8h/3C9h
+   only, and VGA_CTRL's VDE bit, set at POST, is taken as always on). */
+static void
+n9_s2x_vga_out(uint16_t addr, uint8_t val, void *priv)
+{
+    n9_t *n9 = (n9_t *) priv;
+
+    if (n9_do_log > 2)
+        n9_log("N9: VGA out %03X = %02X at %04X:%08X\n", addr, val, CS, cpu_state.pc);
+    if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
+        ibm_rgb528_ramdac_out(addr, 0, val, n9->svga.ramdac, &n9->svga);
+        svga_out(addr, val, n9->clsvga);
+        return;
+    }
+    gd54xx_companion_out(addr, val, n9->cl);
+}
+
+static uint8_t
+n9_s2x_vga_in(uint16_t addr, void *priv)
+{
+    n9_t   *n9 = (n9_t *) priv;
+    uint8_t ret;
+
+    if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
+        (void) svga_in(addr, n9->clsvga);
+        ret = ibm_rgb528_ramdac_in(addr, 0, n9->svga.ramdac, &n9->svga);
+    } else
+        ret = gd54xx_companion_in(addr, n9->cl);
+    if (n9_do_log > 2)
+        n9_log("N9: VGA in  %03X = %02X at %04X:%08X\n", addr, ret, CS, cpu_state.pc);
+    return ret;
 }
 
 static void
@@ -591,10 +652,16 @@ n9_pixels_per_vclk(n9_t *n9, int bpp)
         return 1 << ((tvp3020_get_indexed(n9->svga.ramdac, 0x1b) >> 3) & 3);
     }
     if ((n9->type == N9_T2R) || (n9->type == N9_I128_2)) {
-        /* The RGB526's pixel port width, Misc Control 1 bits 1:0 (VRAM size):
-           the BIOS leaves 32 bits on SGRAM boards, Number Nine's Windows
-           driver selects 64 on either. */
-        switch (ibm_rgb528_ramdac_get_indexed(n9->svga.ramdac, 0x70) & 3) {
+        /* The RGB52x's pixel port width, Misc Control 1 VRAM SIZE: the BIOS
+           leaves 32 bits on SGRAM boards, Number Nine's Windows driver
+           selects 64 on either. The RGB526 has bit 0 alone (bit 1 is
+           reserved: the Series 2 NT 3.5 driver 2.01.01 writes 03h and
+           programs its CRT for 64 bits); the RGB528's 11 is 128 bits. */
+        uint8_t misc1 = ibm_rgb528_ramdac_get_indexed(n9->svga.ramdac, 0x70);
+
+        if (!n9->dac528)
+            misc1 &= 1;
+        switch (misc1 & 3) {
             case 0:
                 bits = 32;
                 break;
@@ -678,10 +745,11 @@ n9_recalctimings(svga_t *svga)
 
     svga->interlace = 0;
 
-    if (n9->type == N9_I128) {
+    if ((n9->type == N9_I128) || n9->extvga) {
         /* Series 1: one picture reaches the monitor, the CL-GD5424's through
            the TVP3025's VGA port or the I128's; the other svga is kept from
-           drawing (override). */
+           drawing (override). Series 2 EXTVGA: the same, through the RGB526's
+           VGA port. */
         int vga = svga->ramdac ? n9_vga_shown(n9) : 1;
 
         if (n9->clsvga && (n9->clsvga->override != !vga)) {
@@ -694,7 +762,7 @@ n9_recalctimings(svga_t *svga)
             if (!vga)
                 svga->fullchange = svga->monitor->mon_changeframecount;
         }
-        if (svga->ramdac)
+        if (svga->ramdac && (n9->type == N9_I128))
             svga->ramdac_type = (tvp3020_get_indexed(svga->ramdac, 0x1e) & 0x08) ? RAMDAC_8BIT : RAMDAC_6BIT;
     }
 
@@ -1503,11 +1571,15 @@ n9_bitblt(n9_t *n9)
             } else if (apat) {
                 int size = (apat == 1) ? 8 : 32;
 
-                /* Colour area pattern: taken as packed like the stipple
-                   ones, its rows one after another from the start of
-                   row sy (a guess; not seen from a driver yet). */
-                uint32_t a = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
-                             (uint32_t) (((y & (size - 1)) * size) + (x & (size - 1))) * bpp;
+                /* Beige: colour area pattern: a size x size tile at XY0 in
+                   the source, its rows at the source pitch (row n at line
+                   sy + n), locked to the screen (inferred: the Windows 3.1
+                   I128.DRV 2.32 keeps its 8 bpp brushes so, each row
+                   repeated across 16 bytes, at x 0, 16, 32... of line 6545;
+                   read as packed rows only lines 2-3 of the desktop's
+                   dithered brush came out). */
+                uint32_t a = n9->dregs[DE_SORG >> 2] + (uint32_t) (sy + (y & (size - 1))) * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
+                             (uint32_t) (sx + (x & (size - 1))) * bpp;
 
                 src = n9_px_read(n9, a, bpp);
             } else
@@ -2755,7 +2827,7 @@ n9_blk_write_int(n9_t *n9, uint32_t addr, uint32_t val, uint32_t bmask)
 static int
 n9_blk_vga(n9_t *n9, uint32_t addr)
 {
-    int vga = (addr >= 0xa0000) && (addr < 0xc0000) && (n9->vga_ctrl & VC_VGA_EN) && (n9->vga_ctrl & VC_MEM_EN);
+    int vga = !n9->extvga && (addr >= 0xa0000) && (addr < 0xc0000) && (n9->vga_ctrl & VC_VGA_EN) && (n9->vga_ctrl & VC_MEM_EN);
 
     if (vga)
         n9_3d_done(n9);
@@ -2874,8 +2946,8 @@ n9_update_mappings(n9_t *n9)
         io_removehandler(0x03c0, 0x0020, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
         n9->vga_io_mapped = 0;
     }
-    if (n9->type == N9_I128)
-        vga = 0; /* Series 1: the CL-GD5424 is the VGA */
+    if ((n9->type == N9_I128) || n9->extvga)
+        vga = 0; /* Series 1, Series 2 EXTVGA: the CL-GD5424 is the VGA */
     if (io && vga) {
         io_sethandler(0x03c0, 0x0020, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
         n9->vga_io_mapped = 1;
@@ -3094,7 +3166,8 @@ n9_init(const device_t *info)
     int         bios_local;
     uint16_t    subsys;
 
-    n9->type = info->local & 0xff;
+    n9->type   = info->local & 0xff;
+    n9->extvga = !!(info->local & N9_EXTVGA);
     n9->agp  = !!(info->flags & DEVICE_AGP);
 
     bios_fn    = device_get_bios_file(info, device_get_config_bios("bios"), 0);
@@ -3128,7 +3201,8 @@ n9_init(const device_t *info)
     } else {
         /* Series 2: XFree86's i128 takes an IBM RGB528 with two banks of VRAM
            (8 MB), else an RGB526. */
-        svga->ramdac            = device_add(((n9->type == N9_T2R4) || ((n9->type == N9_I128_2) && (memory >= 8))) ? &ibm_rgb528_ramdac_device : &ibm_rgb526_ramdac_device);
+        n9->dac528              = (n9->type == N9_T2R4) || ((n9->type == N9_I128_2) && (memory >= 8));
+        svga->ramdac            = device_add(n9->dac528 ? &ibm_rgb528_ramdac_device : &ibm_rgb526_ramdac_device);
         svga->clock_gen         = svga->ramdac;
         svga->getclock          = ibm_rgb528_getclock;
         svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
@@ -3193,8 +3267,15 @@ n9_init(const device_t *info)
     /* Subsystem: the memory size strap X.Org and the drivers read. */
     if (n9->type == N9_T2R4)
         subsys = ((memory >> 2) - 1) & 7;
-    else if ((n9->type == N9_I128) || (n9->type == N9_I128_2))
-        subsys = 0; /* Series 1: nothing reads it; Series 2: the BIOS keeps it (meaning unknown, 0 inferred) */
+    else if (n9->type == N9_I128)
+        subsys = 0; /* Series 1: nothing reads it */
+    else if (n9->type == N9_I128_2)
+        /* Series 2: Number Nine's NT4 miniport (N9I128V2.SYS 4.102.30, I128_dac_type) names the
+           DAC from the subsystem ID: 0Ah or 0Bh an RGB528, anything else an RGB526, and programs
+           the RGB528's 128-bit pixel port only then. So the 8 MB board (RGB528, XFree86's two-bank
+           rule) reports 0Ah and the 4 MB one 0 (the values inferred; what 0Ah/0Bh tell apart is
+           unknown). */
+        subsys = n9->dac528 ? 0x0a : 0x00;
     else
         /* Bits 2:0 the memory size, bit 4 SGRAM: Windows 2000's n9i3d.sys
            (5.01.104, also Number Nine's own) names the DAC "IBM RGB526
@@ -3313,6 +3394,14 @@ n9_init(const device_t *info)
         n9->cl     = gd5424_companion_add(512);
         n9->clsvga = gd54xx_companion_svga(n9->cl);
         io_sethandler(0x03b0, 0x0030, n9_s1_vga_in, NULL, NULL, n9_s1_vga_out, NULL, NULL, n9);
+        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_n9_pci, video_monitor_pending);
+        svga->override = 1;
+    } else if (n9->extvga) {
+        /* Series 2 EXTVGA: the same CL-GD5424 path (512 KB inferred, as the Series 1's), the
+           RGB526 keeping 3C6h-3C9h. */
+        n9->cl     = gd5424_companion_add(512);
+        n9->clsvga = gd54xx_companion_svga(n9->cl);
+        io_sethandler(0x03b0, 0x0030, n9_s2x_vga_in, NULL, NULL, n9_s2x_vga_out, NULL, NULL, n9);
         video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_n9_pci, video_monitor_pending);
         svga->override = 1;
     }
@@ -3443,6 +3532,55 @@ static const device_config_t n9_i128_2_config[] = {
                 .size          = 32768,
                 .flags         = 0,
                 .files         = { BIOS_I128_2_30201, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 4,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "4 MB", .value = 4 },
+            { .description = "8 MB", .value = 8 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+static int
+n9_i128_2x_available(void)
+{
+    return rom_present(BIOS_I128_2_30103);
+}
+
+static const device_config_t n9_i128_2x_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "i128_2_30103",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .bios           = {
+            {
+                .name          = "BIOS 3.01.03",
+                .internal_name = "i128_2_30103",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { BIOS_I128_2_30103, "" }
             },
             { .files_no = 0 }
         }
@@ -3621,6 +3759,21 @@ const device_t n9_imagine128_2_pci_device = {
     .speed_changed = n9_speed_changed,
     .force_redraw  = n9_force_redraw,
     .config        = n9_i128_2_config
+};
+
+/* Beige: the Series 2 board with a CL-GD5424 VGA ("#9 I2 EXTVGA BIOS 3.01.03"). */
+const device_t n9_imagine128_2x_pci_device = {
+    .name          = "Number Nine Imagine 128 Series 2 (CL-GD5424 VGA)",
+    .internal_name = "n9_imagine128_2x",
+    .flags         = DEVICE_PCI,
+    .local         = N9_I128_2 | N9_EXTVGA,
+    .init          = n9_init,
+    .close         = n9_close,
+    .reset         = n9_reset,
+    .available     = n9_i128_2x_available,
+    .speed_changed = n9_speed_changed,
+    .force_redraw  = n9_force_redraw,
+    .config        = n9_i128_2x_config
 };
 
 const device_t n9_revolution3d_pci_device = {
