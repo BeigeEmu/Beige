@@ -4478,8 +4478,15 @@ n9_init(const device_t *info)
     /* Subsystem: the memory size strap X.Org and the drivers read. */
     if (n9->type == N9_T2R4)
         subsys = ((memory >> 2) - 1) & 7;
-    else if ((n9->type == N9_I128) || (n9->type == N9_I128_2))
-        subsys = 0; /* Series 1: nothing reads it; Series 2: the BIOS keeps it (meaning unknown, 0 inferred) */
+    else if (n9->type == N9_I128)
+        subsys = 0; /* Series 1: nothing reads it */
+    else if (n9->type == N9_I128_2)
+        /* Series 2: Number Nine's NT4 miniport (N9I128V2.SYS 4.102.30, I128_dac_type) names the
+           DAC from the subsystem ID: 0Ah or 0Bh an RGB528, anything else an RGB526, and programs
+           the RGB528's 128-bit pixel port only then. So the 8 MB board (RGB528, XFree86's two-bank
+           rule) reports 0Ah and the 4 MB one 0 (the values inferred; what 0Ah/0Bh tell apart is
+           unknown). */
+        subsys = n9->dac528 ? 0x0a : 0x00;
     else
         /* Bits 2:0 the memory size, bit 4 SGRAM: Windows 2000's n9i3d.sys
            (5.01.104, also Number Nine's own) names the DAC "IBM RGB526
