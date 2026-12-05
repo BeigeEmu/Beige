@@ -1637,10 +1637,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     gets 4.30); the Voodoo Rush card keeps `stingray_435`. XRE0 colour correction
     and the 32-entry secondary palette (3C7-3C9 with XRE0 bit 5) are applied in `dac_render_post`. Alliance's
     own AT3D BIOSes (`alliance_430`, 4.30.00 Build 29; `alliance_230`) give Direct3D too; on the AT3D, XRD0
-    bit 6 drives SCL at bit 3's level and bit 5 SDA at bit 4's, bits 3/4 read the pins. SR28
-    gives PMPOINTER bits 17:10 (the I/O window reaches XR400-7FF); autoreset covers table 16.2.6; 3D jitter
-    (XR300 bit 5) and dithering (6/7) use our own patterns (the manual names them only); MIP maps are not
-    done (no layout documented, the driver never enables them). S3 Savage4
+    bit 6 drives SCL at bit 3's level and bit 5 SDA at bit 4's, bits 3/4 read the pins (both
+    BIOS families; it was swapped, from X.org, and the 4.30 BIOS's DDC/I2C probes stalled POST). SR28
+    gives PMPOINTER bits 17:10 (the I/O window reaches XR400-7FF); autoreset is done; 3D jitter
+    (XR300 bit 5) and dithering (6/7) use our own patterns (the chip's are not known); MIP maps are not
+    done (layout not known, the driver never enables them). Option `gpu_raster` (AT3D only, off; 2026-12-04,
+    `Reports\Vulkan ports\at3d.md`): the 3D engine's triangles run as batches on the host GPU through
+    `nv_gpu_vk.c` (its `need_float64`: a device with shaderFloat64), kernel `vid_alliance_3d_gpu.comp`
+    (`scripts/regen-at3d-gpu-spv.sh`), double precision in the CPU's order, so bit-exact with the CPU
+    renderer; each invocation owns pixels x mod g, y mod g (g 64 with tiled Z). `pm3d_sync()` waits for the
+    batches before any other VRAM access: `pm_vram_read/write` (2D engine), the LFB's VRAM, the banked window
+    (svga handlers wrapped while the option is on), TLUT loads, bounding boxes, vsync. Feed-forward dither,
+    bounding box checks, the polygon log, textures or Z overlapping what is drawn and bytes past VRAM stay on
+    the CPU (first time logged, counts in `dev pm 3d gpu`); Z exactly on 16-bit colour (Alliance's driver for
+    applications without a Z buffer) is batched. `AT3D_GPU_VERIFY=1` replays every batch on the CPU and
+    compares; test AT3D.Gpu3D. `vid_alliance_3d.c` is built with `-ffp-contract=off`. S3 Savage4
     (`vid_s3_savage.c`, `savage4_manli_agp`/`_dh_agp`; its own 3D register set at BCI 1Eh-39h, event tag 1
     = BCI 98h bit 22 into status word 1 bits 31:16, the queued flip taken at once). ATI Rage XL (4752h on
     the Rage Pro core, extended VPLL, DDC on LT_GIO) and Rage LT Pro AGP (`mach64_ragelt_agp`, 4C42h,
@@ -2758,6 +2769,27 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   800x600x16/32, REV4 2.14 at 800x600x32 and 800x600x8; second stage (DirectX 9.0c's DxDiag): DirectDraw tests on the T2R4
   (windowed, full-screen flipping), Direct3D 7 test on both (textured cube, flips at vblank), Media Player AVI on the
   T2R4 (YUV memory window), the tray clock right, the T2R4 PCI card and the T2R WRAM BIOS to the desktop. `BEIGE_N9_LOG=1` (2: every drawing command and register write) logs.
+  Imagine 128 (2026-12-04, branch `n9-imagine128`; report `F:\Claude\Beige\Reports\Number Nine Imagine 128
+  2026-12-04.md`): the same file, `N9_I128` and `N9_I128_2` beside the T2R/T2R4, sharing their engine, windows and
+  register blocks. Series 1 (`n9_imagine128`, 105D:2309, 4/8 MB, BIOS 1.02.04): its VGA is a CL-GD5424 on the board
+  (512 KB; the VESA list VESATEST shows matches a real card's report exactly), `vid_cl54xx.c`'s companion
+  (`gd5424_companion_add()`: no BIOS or ports of its own; the n9 card decodes 3B0h-3DFh and keeps 3C6h-3C9h for the
+  DAC), and a TI TVP3025 (`vid_ramdac_tvp3020.c`; XFree86's i128: one bank -> TVP3025) at RBASE_G +00h-1Ch and, with
+  SOFT_SW bit 6 as RS2, at 3C6h-3C9h (inferred from the BIOS); its VGA pass-through decides which picture shows.
+  Series 2 (`n9_imagine128_2`, 105D:2339, 4/8 MB, BIOS 3.02.01; the copy under `video\cirruslogic\` is not used):
+  the T2R's internal VGA and an IBM RGB526 (RGB528 at 8 MB, XFree86's rule). ID straps, as Number Nine's drivers and
+  BIOS read them: 2 MB, doubled by bit 15 and again by bit 10 (4 MB = bit 15 alone); Series 1 revision 0, Series 2
+  revision 1; subsystem 0 (inferred). Inferred, both series: the register blocks and memory windows decode whatever
+  CONFIG1's enables say (the Series 2 BIOS clears bits 8-12/16/17/20 at every VGA mode set, and I2.DRV sets mode 3
+  through INT 10h and goes on using them) -- but a window at the top of the address space (BAR sizing) stays
+  undecoded. Series 2 only (inferred): the RGB526's PORT SEL (71h bit 0) picks the picture, VGA_CTRL staying EFh
+  after the driver's INT 10h; a packed stipple source takes XY0's x in pixels of the buffer's depth (byte x * bpp;
+  I2.DRV's glyph cache). Verified: both POST, DOS text and VGA modes, VESA modes from VESATEST and banked
+  8/16/32 bpp patterns; Windows 95 with Number Nine's 2.09 package (`Drivers\Video\Number Nine\Imagine 128\Win95`;
+  I128.DRV/I2.DRV with their mini-VDDs) at 1024x768 in 8, 16 and 32 bpp on both, drawing through the engine; the
+  inbox Windows 95 I128 driver at 1024x768x16 on the Series 1. Rigs `Work-Rigs\n9\n9-i128-dos`, `n9-i128-w95`,
+  `n9-i128s2-w95`. Not done: the Series 2 3.01.03 BIOS (`... Series 2 (CL-GD5424) 3.01.03.BIN`, a Series 2 with a
+  GD5424 for its VGA), Windows 3.x and NT drivers.
 - **NVIDIA NV1 / SGS-Thomson STG2000** (2026-11-24, first stage; `src/video/nv/nv1/nv1_core.c`, standalone, not the
   NV3/NV4 framework; report `F:\Claude\Beige\Reports\NV1 first stage 2026-11-24.md`): "NVIDIA NV1 (Diamond Edge 3D
   3400)" (`nv1`, 10DEh, 2/4 MB VRAM) and "SGS-Thomson STG2000 (Diamond Edge 3D 2200)" (`stg2000`, 104Ah, 1/2 MB),

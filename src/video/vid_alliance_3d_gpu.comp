@@ -1,0 +1,566 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          Alliance ProMotion-AT3D 3D engine: the GPU lane's kernel.
+ *
+ *          The pixel loop of pm3d_triangle() (vid_alliance_3d.c), for a
+ *          batch of triangles the CPU set up: the same double-precision
+ *          operations in the same order (every value "precise": no fused
+ *          multiply-adds the CPU does not make), the perspective divide
+ *          correctly rounded whatever the device's division, and
+ *          conversions to int as x86-64's (out of range: INT_MIN). Each
+ *          invocation owns the pixels (x, y) with x mod gx and y mod gy its
+ *          own, and shades them in the CPU's order: triangle by triangle,
+ *          row by row. Bytes are written with atomics: neighbouring pixels
+ *          of other invocations share words.
+ *
+ *          SPIR-V: scripts/regen-at3d-gpu-spv.sh, into
+ *          src/include/beige/alliance_3d_gpu_spv.h.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves.
+ */
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+struct State {
+    uint regs[64]; /* XR300-XR3FF */
+    uint tlut[256];
+};
+
+struct Tri {
+    double vx[3];
+    double vy[3];
+    double pl[30]; /* a, dx, dy: Z, L, A, F, W, UW, VW, R, G, B */
+    int    state, x0, x1, y0, y1, flags, pad0, pad1;
+};
+
+layout(std430, binding = 0) coherent buffer Vram { uint vram[]; };
+layout(std430, binding = 2) readonly buffer States { State st[]; };
+layout(std430, binding = 3) readonly buffer Tris { Tri tri[]; };
+
+layout(push_constant) uniform PC {
+    uint ntris;
+    uint gx;
+    uint gy;
+    uint vmask;
+} pc;
+
+#define P_Z   0
+#define P_L   1
+#define P_A   2
+#define P_F   3
+#define P_W   4
+#define P_UW  5
+#define P_VW  6
+#define P_R   7
+#define P_G   8
+#define P_B   9
+
+#define F_TEXTURED 1
+#define F_PERSP    4
+#define F_POSITIVE 8
+
+#define R_CTRL0      0x00
+#define R_CTRL1      0x04
+#define R_TEX_BASE   0x08
+#define R_TEX_FMT    0x0c
+#define R_TEX_OFFSET 0x0e
+#define R_Z_BASE     0x18
+#define R_Z_FRONT    0x1c
+#define R_Z_BACK     0x1e
+#define R_XPARENT    0x20
+#define R_FOG        0x24
+#define R_BACK_BASE  0x28
+
+#define C0_TEXTURE   (1u << 4)
+#define C0_JITTER    (1u << 5)
+#define C0_DITHER    (1u << 6)
+#define C0_XPARENT   (1u << 8)
+#define C0_LIGHT     (1u << 10)
+#define C0_FOG       (1u << 11)
+#define C0_VTX_ALPHA (1u << 15)
+#define C0_Z_READ    (1u << 16)
+#define C0_Z_WRITE   (1u << 17)
+#define C0_Z_TILED   (1u << 18)
+
+#define C1_MIRROR    (1u << 6)
+#define C1_CLAMP     (1u << 7)
+#define C1_NO_ROUND  (1u << 8)
+#define C1_SRC_ALPHA (1u << 9)
+#define C1_ALPHA_POL (1u << 10)
+
+/* ---- the state ---------------------------------------------------------- */
+
+int  S; /* the triangle's state */
+
+uint
+r8(int r)
+{
+    return (st[S].regs[r >> 2] >> ((r & 3) * 8)) & 0xffu;
+}
+
+uint
+r16(int r)
+{
+    return r8(r) | (r8(r + 1) << 8);
+}
+
+uint
+r32(int r)
+{
+    return r16(r) | (r16(r + 2) << 16);
+}
+
+/* ---- video memory ------------------------------------------------------- */
+
+uint
+vram_read(uint addr, int bytes)
+{
+    uint val = 0u;
+
+    for (int i = 0; i < bytes; i++) {
+        const uint a = (addr + uint(i)) & pc.vmask;
+
+        val |= ((vram[a >> 2] >> ((a & 3u) * 8u)) & 0xffu) << (i * 8);
+    }
+    return val;
+}
+
+void
+vram_write(uint addr, int bytes, uint val)
+{
+    for (int i = 0; i < bytes; i++) {
+        const uint a  = (addr + uint(i)) & pc.vmask;
+        const uint sh = (a & 3u) * 8u;
+
+        atomicAnd(vram[a >> 2], ~(0xffu << sh));
+        atomicOr(vram[a >> 2], ((val >> (i * 8)) & 0xffu) << sh);
+    }
+}
+
+/* ---- arithmetic as the CPU's -------------------------------------------- */
+
+/* (int) d on x86-64: truncation, INT_MIN when out of range or NaN */
+int
+d2i(double d)
+{
+    if (!((d > -2147483649.0LF) && (d < 2147483648.0LF)))
+        return int(0x80000000u);
+    return int(d);
+}
+
+double
+next_toward(double q, bool up)
+{
+    uvec2 b = unpackDouble2x32(q);
+
+    if (q == 0.0LF) /* the smallest denormal of that sign */
+        return packDouble2x32(uvec2(1u, up ? 0u : 0x80000000u));
+    /* away from zero: the bits plus one; towards it: minus one */
+    if (up == (q > 0.0LF)) {
+        b.x += 1u;
+        if (b.x == 0u)
+            b.y += 1u;
+    } else {
+        if (b.x == 0u)
+            b.y -= 1u;
+        b.x -= 1u;
+    }
+    return packDouble2x32(b);
+}
+
+/* a / b correctly rounded (b > 0): the device's quotient, then the
+   neighbour with the smaller exact residual a - q * b, while there is one */
+double
+cr_div(double a, double b)
+{
+    precise double q = a / b;
+
+    for (int k = 0; k < 4; k++) {
+        const double r = fma(-q, b, a);
+
+        if (r == 0.0LF)
+            break;
+        const double qn = next_toward(q, r > 0.0LF);
+        const double rn = fma(-qn, b, a);
+
+        if (abs(rn) < abs(r))
+            q = qn;
+        else
+            break;
+    }
+    return q;
+}
+
+int
+clamp255(double v)
+{
+    return (v <= 0.0LF) ? 0 : ((v >= 255.0LF) ? 255 : int(v));
+}
+
+int  T; /* the triangle */
+
+double
+plane_at(int p, double x, double y)
+{
+    precise double a = tri[T].pl[p * 3] + tri[T].pl[p * 3 + 1] * x;
+    precise double r = a + tri[T].pl[p * 3 + 2] * y;
+
+    return r;
+}
+
+/* ---- pixels ------------------------------------------------------------- */
+
+int
+dst_bytes(int fmt)
+{
+    return ((fmt == 4) || (fmt == 5)) ? 2 : ((fmt == 7) ? 4 : 1);
+}
+
+ivec3
+dst_unpack(int fmt, uint p)
+{
+    switch (fmt) {
+        case 4:
+            return ivec3(int((p >> 10) & 0x1fu) << 3, int((p >> 5) & 0x1fu) << 3, int(p & 0x1fu) << 3);
+        case 5:
+            return ivec3(int((p >> 11) & 0x1fu) << 3, int((p >> 5) & 0x3fu) << 2, int(p & 0x1fu) << 3);
+        case 7:
+            return ivec3(int((p >> 16) & 0xffu), int((p >> 8) & 0xffu), int(p & 0xffu));
+        default:
+            return ivec3(int(p & 0xe0u), int((p << 3) & 0xe0u), int((p << 6) & 0xc0u));
+    }
+}
+
+uint
+dst_pack(int fmt, int r, int g, int b)
+{
+    switch (fmt) {
+        case 4:
+            return uint(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+        case 5:
+            return uint(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+        case 7:
+            return uint((r << 16) | (g << 8) | b);
+        default:
+            return uint((r & 0xe0) | ((g >> 3) & 0x1c) | (b >> 6));
+    }
+}
+
+int
+dst_steps(int fmt, int c)
+{
+    switch (fmt) {
+        case 4:
+            return 8;
+        case 5:
+            return (c == 1) ? 4 : 8;
+        case 3:
+            return (c == 2) ? 64 : 32;
+        default:
+            return 1;
+    }
+}
+
+/* random mode only: feed-forward dithering stays on the CPU */
+ivec3
+dither_rgb(int fmt, int x, int y, ivec3 rgb)
+{
+    uint h = (uint(x) * 0x9e3779b1u) ^ (uint(y) * 0x85ebca77u);
+
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12;
+    for (int c = 0; c < 3; c++) {
+        const int step = dst_steps(fmt, c);
+
+        if (step == 1)
+            continue;
+        const int v = rgb[c] + int((h >> (c * 8)) & 0xffu) * step / 256;
+
+        rgb[c] = (v > 255) ? 255 : v;
+    }
+    return rgb;
+}
+
+int
+tex_coord(uint c1, double t, int n)
+{
+    precise double tt = ((c1 & C1_NO_ROUND) != 0u) ? t : (t + 0.001953125LF);
+    const int      i  = d2i(floor(tt));
+
+    if ((c1 & C1_CLAMP) != 0u)
+        return (i < 0) ? 0 : ((i >= n) ? (n - 1) : i);
+    if (((c1 & C1_MIRROR) != 0u) && ((i & n) != 0))
+        return (n - 1) - (i & (n - 1));
+    return i & (n - 1);
+}
+
+/* the texel: false when texel transparency drops it */
+bool
+tex_fetch(uint c0, uint c1, double s, double t, double jx, double jy, out int r, out int g, out int b, out int a, out int index)
+{
+    const uint fmt  = r16(R_TEX_FMT);
+    const int  w    = 8 << min(int((fmt >> 5) & 7u), 5);
+    const int  h    = 8 << min(int((fmt >> 8) & 7u), 5);
+    precise double sx = s * double(w) + jx;
+    precise double ty = t * double(h) + jy;
+    const int  x    = tex_coord(c1, sx, w);
+    const int  y    = tex_coord(c1, ty, h);
+    const uint base = r32(R_TEX_BASE) & 0xffffffu;
+    const uint key  = r32(R_XPARENT) & 0xffffffu;
+    uint       texel;
+
+    a     = 0xff;
+    index = -1;
+    r     = 0;
+    g     = 0;
+    b     = 0;
+    switch (fmt & 7u) {
+        case 1u:
+            texel = vram_read(base + uint((y * w + x) >> 1), 1);
+            texel = ((x & 1) != 0) ? (texel >> 4) : (texel & 0x0fu);
+            break;
+        case 2u:
+            texel = vram_read(base + uint(y * w + x), 1);
+            break;
+        case 3u:
+        case 4u:
+        case 5u:
+            texel = vram_read(base + uint((y * w + x) * 2), 2);
+            break;
+        default:
+            texel = vram_read(base + uint((y * w + x) * 4), 4);
+            break;
+    }
+    if (((c0 & C0_XPARENT) != 0u) && (texel == (key & (((fmt & 7u) <= 2u) ? 0xffu : 0xffffffu))))
+        return false;
+
+    switch (fmt & 7u) {
+        case 1u:
+        case 2u: {
+            index = int((texel + r8(R_TEX_OFFSET)) & 0xffu);
+            const uint c = st[S].tlut[index];
+
+            r = int((c >> 16) & 0xffu);
+            g = int((c >> 8) & 0xffu);
+            b = int(c & 0xffu);
+            break;
+        }
+        case 3u:
+            r = int((texel >> 8) & 0x0fu) * 0x11;
+            g = int((texel >> 4) & 0x0fu) * 0x11;
+            b = int(texel & 0x0fu) * 0x11;
+            a = int(texel >> 12) * 0x11;
+            break;
+        case 4u: {
+            const ivec3 c = dst_unpack(4, texel);
+
+            r = c.x;
+            g = c.y;
+            b = c.z;
+            a = ((texel & 0x8000u) != 0u) ? 0xff : 0x00;
+            break;
+        }
+        case 5u: {
+            const ivec3 c = dst_unpack(5, texel);
+
+            r = c.x;
+            g = c.y;
+            b = c.z;
+            break;
+        }
+        default: {
+            const ivec3 c = dst_unpack(7, texel);
+
+            r = c.x;
+            g = c.y;
+            b = c.z;
+            a = int(texel >> 24);
+            break;
+        }
+    }
+    return true;
+}
+
+bool
+z_pass(int mode, uint z, uint old)
+{
+    switch (mode) {
+        case 0:
+            return false;
+        case 1:
+            return z < old;
+        case 2:
+            return z == old;
+        case 3:
+            return z <= old;
+        case 4:
+            return z > old;
+        case 5:
+            return z != old;
+        case 6:
+            return z >= old;
+        default:
+            return true;
+    }
+}
+
+const int  back_width[8] = int[8](320, 640, 800, 512, 1024, 1152, 1280, 1600);
+const double jit_x[4]    = double[4](-0.25LF, 0.25LF, 0.25LF, -0.25LF);
+const double jit_y[4]    = double[4](-0.25LF, 0.25LF, -0.25LF, 0.25LF);
+
+void
+pixel(int x, int y)
+{
+    const uint c0       = r32(R_CTRL0);
+    const uint c1       = r32(R_CTRL1);
+    const int  fmt      = int((c0 >> 12) & 7u);
+    const int  bpp      = dst_bytes(fmt);
+    const int  width    = back_width[(c0 >> 28) & 7u];
+    const uint pitch    = uint(width * bpp);
+    const uint base     = r32(R_BACK_BASE) & 0xffffffu;
+    const uint zbase    = r32(R_Z_BASE) & 0xffffffu;
+    const int  zmode    = int((c1 >> 13) & 7u);
+    const uint zfront   = r16(R_Z_FRONT);
+    const uint zback    = r16(R_Z_BACK);
+    const int  flags    = tri[T].flags;
+    const bool textured = (flags & F_TEXTURED) != 0;
+    const bool persp    = (flags & F_PERSP) != 0;
+    const bool positive = (flags & F_POSITIVE) != 0;
+    const uint fog      = r32(R_FOG);
+    const double px     = double(x) + 0.5LF;
+    const double py     = double(y) + 0.5LF;
+    uint       zaddr;
+    uint       z;
+    int        r, g, b, a, index;
+
+    /* edge functions with the top-left rule, either winding */
+    for (int e = 0; e < 3; e++) {
+        const int   q  = (e + 1) % 3;
+        const double pxe = tri[T].vx[e];
+        const double pye = tri[T].vy[e];
+        precise double ex = tri[T].vx[q] - pxe;
+        precise double ey = tri[T].vy[q] - pye;
+        precise double d0 = ex * (py - pye);
+        precise double d1 = ey * (px - pxe);
+        precise double d  = (d0 - d1) * (positive ? 1.0LF : -1.0LF);
+
+        if ((d < 0.0LF) || ((d == 0.0LF) && !((ey == 0.0LF) ? (positive ? (ex < 0.0LF) : (ex > 0.0LF)) : (positive ? (ey > 0.0LF) : (ey < 0.0LF)))))
+            return;
+    }
+
+    {
+        const double zf = plane_at(P_Z, px, py);
+
+        z = (zf <= 0.0LF) ? 0u : ((zf >= 65535.0LF) ? 65535u : uint(zf));
+    }
+    if ((z < zfront) || (z > zback))
+        return;
+    zaddr = ((c0 & C0_Z_TILED) != 0u) ? (zbase + uint((((y & 63) << 6) + (x & 63)) * 2)) : (zbase + uint((y * width + x) * 2));
+    if ((c0 & C0_Z_READ) != 0u) {
+        if (!z_pass(zmode, z, vram_read(zaddr, 2)))
+            return;
+    }
+
+    index = -1;
+    if (textured) {
+        const double w = plane_at(P_W, px, py);
+        double       s = plane_at(P_UW, px, py);
+        double       t = plane_at(P_VW, px, py);
+
+        if (persp && (w > 0.0LF)) {
+            s = cr_div(s, w);
+            t = cr_div(t, w);
+        }
+        const int j = ((c0 & C0_JITTER) != 0u) ? (((y & 1) << 1) | (x & 1)) : -1;
+
+        if (!tex_fetch(c0, c1, s, t, (j >= 0) ? jit_x[j] : 0.0LF, (j >= 0) ? jit_y[j] : 0.0LF, r, g, b, a, index))
+            return;
+        if (!(((c1 & C1_SRC_ALPHA) != 0u) && ((r8(R_TEX_FMT) & 0x08u) != 0u)))
+            a = 0xff;
+        if ((c0 & C0_LIGHT) != 0u) {
+            const int l = clamp255(plane_at(P_L, px, py)) + 1;
+
+            r = (r * l) >> 8;
+            g = (g * l) >> 8;
+            b = (b * l) >> 8;
+        }
+    } else {
+        r = clamp255(plane_at(P_R, px, py));
+        g = clamp255(plane_at(P_G, px, py));
+        b = clamp255(plane_at(P_B, px, py));
+        a = 0xff;
+    }
+    if ((c0 & C0_FOG) != 0u) {
+        const int f = clamp255(plane_at(P_F, px, py));
+
+        r     = (r * f + int((fog >> 16) & 0xffu) * (255 - f)) / 255;
+        g     = (g * f + int((fog >> 8) & 0xffu) * (255 - f)) / 255;
+        b     = (b * f + int(fog & 0xffu) * (255 - f)) / 255;
+        index = -1;
+    }
+    if ((c0 & C0_VTX_ALPHA) != 0u)
+        a = (a * clamp255(plane_at(P_A, px, py))) / 255;
+    if ((c1 & C1_ALPHA_POL) != 0u)
+        a = 255 - a;
+
+    {
+        const uint addr = base + uint(y) * pitch + uint(x * bpp);
+        uint       outv;
+
+        if ((a < 255) && (fmt != 2)) {
+            const ivec3 d = dst_unpack(fmt, vram_read(addr, bpp));
+
+            r = (r * a + d.x * (255 - a)) / 255;
+            g = (g * a + d.y * (255 - a)) / 255;
+            b = (b * a + d.z * (255 - a)) / 255;
+        }
+        if (textured && ((c0 & C0_DITHER) != 0u) && (index < 0)) {
+            const ivec3 rgb = dither_rgb(fmt, x, y, ivec3(r, g, b));
+
+            r = rgb.x;
+            g = rgb.y;
+            b = rgb.z;
+        }
+        outv = ((fmt == 2) && (index >= 0)) ? uint(index) : dst_pack(fmt, r, g, b);
+        vram_write(addr, bpp, outv);
+    }
+    if (((c0 & C0_Z_WRITE) != 0u) && (((c0 & C0_Z_READ) == 0u) || (zmode != 0)))
+        vram_write(zaddr, 2, z);
+}
+
+void
+main()
+{
+    const int cx = int(gl_GlobalInvocationID.x);
+    const int cy = int(gl_GlobalInvocationID.y);
+    const int gx = int(pc.gx);
+    const int gy = int(pc.gy);
+
+    if ((cx >= gx) || (cy >= gy))
+        return;
+    for (T = 0; T < int(pc.ntris); T++) {
+        const int x0 = tri[T].x0;
+        const int x1 = tri[T].x1;
+        const int y0 = tri[T].y0;
+        const int y1 = tri[T].y1;
+        const int xs = x0 + (((cx - x0) % gx) + gx) % gx;
+        const int ys = y0 + (((cy - y0) % gy) + gy) % gy;
+
+        if ((xs >= x1) || (ys >= y1))
+            continue;
+        S = tri[T].state;
+        for (int y = ys; y < y1; y += gy)
+            for (int x = xs; x < x1; x += gx)
+                pixel(x, y);
+    }
+}
