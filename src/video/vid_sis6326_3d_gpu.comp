@@ -81,10 +81,15 @@ layout(push_constant) uniform PC {
     uint ntris;  /* triangles in the batch */
     int  y0;     /* the first row: workgroup 0 */
     uint status; /* word index of the status word in the mirror */
+    int  dbg_t;  /* verify's probe: triangle (-1 none), pixel; values from status + 1 */
+    int  dbg_x;
+    int  dbg_y;
 } pc;
 
 uint g_t; /* the triangle being shaded */
 #define T tris[g_t]
+bool g_dbg = false;
+#define DBG(slot, val) if (g_dbg) mem[pc.status + 1u + uint(slot)] = floatBitsToUint(float(val))
 
 /* ---- memory (byte addresses, any alignment, as memcpy on the CPU) ---- */
 uint
@@ -884,6 +889,8 @@ main()
             float lod_level_frac = 0.0;
 
             for (int x = xs; x <= xe; x++) {
+                g_dbg = (int(g_t) == pc.dbg_t) && (x == pc.dbg_x) && (y == pc.dbg_y);
+                DBG(0, 1.0);
                 const uint dst64 = dst_step;
                 const uint z64   = z_step;
                 const float cz   = iz, ca = ia, cr = ir, cg = ig, cb = ib, cfog = ifog;
@@ -1037,9 +1044,13 @@ main()
                 uint  zaddr = 0u;
                 float a, r, g, b;
 
+                DBG(1, 1.0);
+                DBG(21, c0);
                 if (T.ztest_en != 0) {
                     zaddr = z64;
                     znew  = z16(cz);
+                    DBG(2, znew);
+                    DBG(3, rd16(zaddr));
                     if (!ztest(T.zmode, znew, rd16(zaddr)))
                         continue;
                 }
@@ -1120,6 +1131,10 @@ main()
                         linear0 = linear1 = (T.tex_min == 1);
                     }
 
+                    DBG(26, r); DBG(27, g); DBG(28, b);
+                    DBG(4, tu); DBG(5, tv); DBG(6, lambda);
+                    DBG(7, level0); DBG(8, level1); DBG(9, level_frac);
+                    DBG(22, dudx); DBG(23, dvdx); DBG(24, dudy); DBG(25, dvdy);
                     if ((level0 > uint(T.tex_max_level)) || (T.tex_level_pitch[level0] == 0)
                         || (T.tex_level_base[level0] >= T.mem_size))
                         continue;
@@ -1210,8 +1225,10 @@ main()
                         tg = g0s;
                         tb = b0s;
                     }
+                    DBG(10, sampled ? 1.0 : 0.0);
                     if (!sampled)
                         continue;
+                    DBG(11, tr); DBG(12, tg); DBG(13, tb);
 
                     if ((T.tex_transparency_en != 0)
                         && texture_key_match(T.tex_key_low, T.tex_key_high, clamp8(tr), clamp8(tg), clamp8(tb)))
@@ -1277,6 +1294,7 @@ main()
                         continue;
                 }
 
+                DBG(14, r); DBG(15, g); DBG(16, b); DBG(17, cfog);
                 if (T.fog_en != 0) {
                     float       ff = cfog;
                     const float fr = float((T.fog >> 16) & 0xffu);
@@ -1293,6 +1311,7 @@ main()
                     b = fog1(b, ff, invf, fb);
                 }
 
+                DBG(18, r); DBG(19, g); DBG(20, b);
                 if ((T.blend_en != 0) && !((T.blend_dst == 0) && (T.blend_src == 1))) {
                     float dr, dg, db;
 

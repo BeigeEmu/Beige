@@ -4908,6 +4908,19 @@ sis6306_3d_prepare(sis6306_t *dev, sis6306_3d_prepared_t *out)
     return 1;
 }
 
+/* The GPU lane's verify: one pixel's values on the generic path, the CPU's
+   side (the shader keeps the same slots) */
+#define SIS_DBG_SLOTS 32
+static struct {
+    int   on, x, y;
+    float v[SIS_DBG_SLOTS];
+} sis6326_dbg;
+#define SIS_DBG(slot, val)                           \
+    do {                                             \
+        if (dbg_px)                                  \
+            sis6326_dbg.v[(slot)] = (float) (val);   \
+    } while (0)
+
 /* Rows render_lane, render_lane + render_threads... of a triangle (1: all
    of them, in order -- the GPU lane's serial CPU shading). */
 static void
@@ -5006,6 +5019,7 @@ sis6306_3d_raster_rows(sis6306_t *dev, unsigned render_lane,
         int row_min_x = min_x;
         int row_max_x = max_x;
         int row_span_authoritative = 0;
+        const int dbg_row = sis6326_dbg.on && (y == sis6326_dbg.y);
 
         if (use_row_span) {
             float span_lo = 0.0f, span_hi = 0.0f;
@@ -5357,6 +5371,10 @@ sis6306_3d_raster_rows(sis6306_t *dev, unsigned render_lane,
             float a, r, g, b;
             uint16_t znew = 0;
             uint32_t zaddr = 0;
+            const int dbg_px = dbg_row && (x == sis6326_dbg.x);
+
+            SIS_DBG(0, 1);
+            SIS_DBG(21, it0);
 
             if (!row_span_authoritative) {
                 const int outside = (area > 0.0f) ?
@@ -5369,7 +5387,7 @@ sis6306_3d_raster_rows(sis6306_t *dev, unsigned render_lane,
                     continue;
                 }
             }
-
+            SIS_DBG(1, 1);
 
             if (ztest_en) {
                 const float zf = iz;
@@ -5383,6 +5401,8 @@ sis6306_3d_raster_rows(sis6306_t *dev, unsigned render_lane,
                 zaddr = (uint32_t) z64;
                 znew = sis6306_3d_z16(zf);
                 zdst = sis6306_3d_read16(dev, zaddr);
+                SIS_DBG(2, znew);
+                SIS_DBG(3, zdst);
                 if (!sis6306_3d_ztest(zmode, znew, zdst)) {
                     continue;
                 }
@@ -5484,6 +5504,10 @@ sis6306_3d_raster_rows(sis6306_t *dev, unsigned render_lane,
                     linear0 = linear1 = (tex_min == 1);
                 }
 
+                SIS_DBG(26, r); SIS_DBG(27, g); SIS_DBG(28, b);
+                SIS_DBG(4, tu); SIS_DBG(5, tv); SIS_DBG(6, lambda);
+                SIS_DBG(7, level0); SIS_DBG(8, level1); SIS_DBG(9, level_frac);
+                SIS_DBG(22, dudx); SIS_DBG(23, dvdx); SIS_DBG(24, dudy); SIS_DBG(25, dvdy);
                 if ((level0 > tex_max_level) || !tex_level_pitch[level0] ||
                     (tex_level_base[level0] >= mem_size)) {
                     continue;
@@ -5613,9 +5637,11 @@ sis6306_3d_raster_rows(sis6306_t *dev, unsigned render_lane,
                     }
                     ta = a0s; tr = r0s; tg = g0s; tb = b0s;
                 }
+                SIS_DBG(10, sampled);
                 if (!sampled) {
                     continue;
                 }
+                SIS_DBG(11, tr); SIS_DBG(12, tg); SIS_DBG(13, tb);
 
                 /* TenTXTR (Enable[8]) rejects the texture's programmed RGB
                  * key range without modifying destination colour or Z.
@@ -5746,6 +5772,7 @@ sis6306_3d_raster_rows(sis6306_t *dev, unsigned render_lane,
                 }
             }
 
+            SIS_DBG(14, r); SIS_DBG(15, g); SIS_DBG(16, b); SIS_DBG(17, ifog);
             if (fog_en) {
                 float ff = ifog;
                 const float fr = (float) ((fog >> 16) & 0xff);
@@ -5766,6 +5793,7 @@ sis6306_3d_raster_rows(sis6306_t *dev, unsigned render_lane,
 
             }
 
+            SIS_DBG(18, r); SIS_DBG(19, g); SIS_DBG(20, b);
             {
                 const uint64_t dst64 = dst64_step;
                 if (row_dst_in_bounds || (dst64 + dst_bytespp <= mem_size)) {
@@ -6165,6 +6193,8 @@ typedef struct sis6326_gpu_t {
     VkBufferCopy          up[2 * SIS_GPU_RANGES + 1], down[SIS_GPU_RANGES + 1];
     int                   verify;
     int                   fullup;
+    int                   dbg_t, dbg_x, dbg_y; /* verify's probe (-1: none) */
+    int                   probes;
     uint8_t              *vbuf_cpu, *vbuf_old; /* verify: the CPU's bytes, the bytes before */
     uint64_t              batches, gpu_batches, tris, gpu_tris, up_bytes, down_bytes, us_gpu;
     uint64_t              fb[SIS_GPU_FB_COUNT];
@@ -6195,7 +6225,7 @@ sis6326_gpu_init(sis6306_t *dev, size_t alloc)
     d.spv_size    = sizeof(sis6326_gpu_spv);
     d.queries     = 0;
     d.slots       = 1;
-    d.push_size   = 12;
+    d.push_size   = 24;
     d.vram        = NULL;
     d.float64     = 1;
     if (!nv_gpu_vk_open(&g->vk, &d)) {
@@ -6206,6 +6236,7 @@ sis6326_gpu_init(sis6306_t *dev, size_t alloc)
     g->status_off = mirror;
     g->verify     = getenv("SIS6326_3D_VERIFY") && (*getenv("SIS6326_3D_VERIFY") == '1');
     g->fullup     = getenv("SIS6326_GPU_FULLUP") && (*getenv("SIS6326_GPU_FULLUP") == '1');
+    g->dbg_t      = -1;
     if (g->verify) {
         g->vbuf_cpu = (uint8_t *) malloc(mirror);
         g->vbuf_old = (uint8_t *) malloc(mirror);
@@ -6421,17 +6452,23 @@ sis6326_gpu_fits(const sis6326_gpu_t *g, const sis6326_gpu_range_t *w, int n, co
 static void
 sis6326_gpu_merge(sis6326_gpu_range_t *list, int *count, const sis6326_gpu_range_t *r, int keyed)
 {
-    for (int j = 0; j < *count; j++) {
+    sis6326_gpu_range_t m = *r;
+
+    /* the union may now meet other entries: take them in too, so that no
+       two entries of the list overlap (verify copies range by range) */
+    for (int j = 0; j < *count;) {
         sis6326_gpu_range_t *o = &list[j];
 
-        if ((r->lo <= o->hi) && (o->lo <= r->hi) &&
-            (!keyed || ((r->kind == o->kind) && (r->base == o->base) && (r->pitch == o->pitch)))) {
-            o->lo = MIN(o->lo, r->lo);
-            o->hi = MAX(o->hi, r->hi);
-            return;
-        }
+        if ((m.lo <= o->hi) && (o->lo <= m.hi) &&
+            (!keyed || ((m.kind == o->kind) && (m.base == o->base) && (m.pitch == o->pitch)))) {
+            m.lo     = MIN(o->lo, m.lo);
+            m.hi     = MAX(o->hi, m.hi);
+            *o       = list[--(*count)];
+            j        = 0;
+        } else
+            j++;
     }
-    list[(*count)++] = *r;
+    list[(*count)++] = m;
 }
 
 static void
@@ -6533,7 +6570,7 @@ sis6326_gpu_shade(sis6306_t *dev)
     VkSubmitInfo             si    = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
     VkBufferCopy             rc    = { 0, 0, sizeof(sis6326_gpu_tri_t) * (VkDeviceSize) g->ntris };
     const uint32_t           nrows = (uint32_t) (g->max_y - g->min_y + 1);
-    uint32_t                 pc[3];
+    uint32_t                 pc[6];
     int                      nup = 0, ndown = 0;
     uint64_t                 t0 = nv_gpu_now_us();
 
@@ -6551,10 +6588,11 @@ sis6326_gpu_shade(sis6306_t *dev)
         memcpy(stage + g->up[i].srcOffset, dev->svga.vram + g->up[i].srcOffset, (size_t) g->up[i].size);
         g->up_bytes += g->up[i].size;
     }
-    /* the status word, cleared on the way in and read on the way out */
-    *(uint32_t *) (stage + g->status_off) = 0;
-    g->up[nup++]     = (VkBufferCopy) { g->status_off, g->status_off, 4 };
-    g->down[ndown++] = (VkBufferCopy) { g->status_off, g->status_off, 4 };
+    /* the status word and verify's probe values, cleared on the way in and
+       read on the way out */
+    memset(stage + g->status_off, 0, 4 * (1 + SIS_DBG_SLOTS));
+    g->up[nup++]     = (VkBufferCopy) { g->status_off, g->status_off, 4 * (1 + SIS_DBG_SLOTS) };
+    g->down[ndown++] = (VkBufferCopy) { g->status_off, g->status_off, 4 * (1 + SIS_DBG_SLOTS) };
 
     for (int i = 0; i < g->ntris; i++)
         sis6326_gpu_pack(&tris[i], &g->prep[i]);
@@ -6572,6 +6610,9 @@ sis6326_gpu_shade(sis6306_t *dev)
     pc[0] = (uint32_t) g->ntris;
     pc[1] = (uint32_t) g->min_y;
     pc[2] = g->status_off >> 2;
+    pc[3] = (uint32_t) g->dbg_t;
+    pc[4] = (uint32_t) g->dbg_x;
+    pc[5] = (uint32_t) g->dbg_y;
     g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
     g->vk.vkCmdDispatch(cb, nrows, 1, 1);
     nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
@@ -6615,8 +6656,8 @@ sis6326_gpu_cpu(sis6306_t *dev)
 }
 
 /* The last triangle of the batch whose colour or depth rows hold byte <a>, and its modes */
-static void
-sis6326_gpu_blame(const sis6326_gpu_t *g, uint32_t a)
+static int
+sis6326_gpu_blame(const sis6326_gpu_t *g, uint32_t a, int *px, int *py)
 {
     for (int i = g->ntris - 1; i >= 0; i--) {
         const sis6306_3d_prepared_t *p = &g->prep[i];
@@ -6641,10 +6682,60 @@ sis6326_gpu_blame(const sis6326_gpu_t *g, uint32_t a)
                        p->blend_src, p->blend_dst, p->tex_blend, p->tex_alpha_blend, p->fog_en, p->alpha_test_en,
                        p->alpha_test_mode, p->ztest_en, p->zwrite_en, p->zmode, p->tex_transparency_en, p->dst_bytespp,
                        p->tex_max_level, p->min_x, p->min_y, p->max_x, p->max_y, (double) p->area);
-            return;
+            *px = (int) x;
+            *py = (int) y;
+            return k ? -1 : i;
         }
     }
     nv_gpu_log("SiS 6326 GPU verify:   no triangle of the batch covers %06X\n", a);
+    return -1;
+}
+
+/* The blamed pixel's values on both sides: the CPU's from the triangles
+   before it and then it, the GPU's from the batch run again with the probe */
+static void
+sis6326_gpu_probe(sis6306_t *dev, int t, int x, int y, uint32_t a)
+{
+    sis6326_gpu_t *g     = dev->gpu;
+    const uint8_t *stage = (const uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
+    const uint32_t a2    = a & ~1u;
+    float          gv[SIS_DBG_SLOTS];
+    uint8_t        cpu_px[2], gpu_px[2];
+
+    for (int i = 0; i < g->nwr; i++)
+        memcpy(dev->svga.vram + g->wr[i].lo, g->vbuf_old + g->wr[i].lo, g->wr[i].hi - g->wr[i].lo);
+    for (int i = 0; i < t; i++)
+        sis6306_3d_raster_rows(dev, 0, 1, &g->prep[i]);
+    memset(&sis6326_dbg, 0, sizeof(sis6326_dbg));
+    sis6326_dbg.x  = x;
+    sis6326_dbg.y  = y;
+    sis6326_dbg.on = 1;
+    sis6306_3d_raster_rows(dev, 0, 1, &g->prep[t]);
+    sis6326_dbg.on = 0;
+    cpu_px[0] = dev->svga.vram[a2];
+    cpu_px[1] = dev->svga.vram[a2 + 1];
+
+    for (int i = 0; i < g->nwr; i++)
+        memcpy(dev->svga.vram + g->wr[i].lo, g->vbuf_old + g->wr[i].lo, g->wr[i].hi - g->wr[i].lo);
+    g->dbg_t = t;
+    g->dbg_x = x;
+    g->dbg_y = y;
+    (void) sis6326_gpu_shade(dev);
+    g->dbg_t = -1;
+    memcpy(gv, stage + g->status_off + 4, sizeof(gv));
+    gpu_px[0] = dev->svga.vram[a2];
+    gpu_px[1] = dev->svga.vram[a2 + 1];
+    nv_gpu_log("SiS 6326 GPU probe: triangle %d pixel (%d,%d): old %02X%02X, CPU after it %02X%02X, GPU after the batch %02X%02X\n",
+               t, x, y, g->vbuf_old[a2 + 1], g->vbuf_old[a2], cpu_px[1], cpu_px[0], gpu_px[1], gpu_px[0]);
+    for (int i = 0; i < SIS_DBG_SLOTS; i++) {
+        uint32_t cb, gb;
+
+        memcpy(&cb, &sis6326_dbg.v[i], 4);
+        memcpy(&gb, &gv[i], 4);
+        if (cb || gb)
+            nv_gpu_log("SiS 6326 GPU probe:   %2d CPU %.9g (%08X) GPU %.9g (%08X)%s\n", i, (double) sis6326_dbg.v[i], cb,
+                       (double) gv[i], gb, (cb != gb) ? " <--" : "");
+    }
 }
 
 /* SIS6326_3D_VERIFY: the batch on the CPU, then on the GPU from the same
@@ -6660,10 +6751,12 @@ sis6326_gpu_verify(sis6306_t *dev)
     for (int i = 0; i < g->nwr; i++)
         memcpy(g->vbuf_old + g->wr[i].lo, dev->svga.vram + g->wr[i].lo, g->wr[i].hi - g->wr[i].lo);
     sis6326_gpu_cpu(dev);
-    for (int i = 0; i < g->nwr; i++) {
+    /* all of the CPU's bytes first, then the old ones back: ranges of
+       different kinds may still overlap */
+    for (int i = 0; i < g->nwr; i++)
         memcpy(g->vbuf_cpu + g->wr[i].lo, dev->svga.vram + g->wr[i].lo, g->wr[i].hi - g->wr[i].lo);
+    for (int i = 0; i < g->nwr; i++)
         memcpy(dev->svga.vram + g->wr[i].lo, g->vbuf_old + g->wr[i].lo, g->wr[i].hi - g->wr[i].lo);
-    }
     ok = sis6326_gpu_shade(dev);
     g->verify_batches++;
     for (int i = 0; ok && (i < g->nwr); i++) {
@@ -6682,8 +6775,13 @@ sis6326_gpu_verify(sis6306_t *dev)
             nv_gpu_log("SiS 6326 GPU verify: batch %llu (%d triangles): %llu bytes differ, first at %06X (GPU %02X, CPU %02X)\n",
                        (unsigned long long) g->batches, g->ntris, (unsigned long long) diff, first,
                        dev->svga.vram[first], g->vbuf_cpu[first]);
-        if (g->verify_bad <= 32)
-            sis6326_gpu_blame(g, first);
+        if (g->verify_bad <= 32) {
+            int px = 0, py = 0;
+            int t  = sis6326_gpu_blame(g, first, &px, &py);
+
+            if ((t >= 0) && (g->probes++ < 12))
+                sis6326_gpu_probe(dev, t, px, py, first);
+        }
     }
     for (int i = 0; i < g->nwr; i++)
         memcpy(dev->svga.vram + g->wr[i].lo, g->vbuf_cpu + g->wr[i].lo, g->wr[i].hi - g->wr[i].lo);
