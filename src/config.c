@@ -3565,9 +3565,15 @@ config_load(void)
         c = ini_find_section(config, "3DFX Voodoo Graphics");
         if (c != NULL)
             ini_rename_section(c, "3Dfx Voodoo Graphics");
-        c = ini_find_section(config, "3dfx Voodoo Banshee");
-        if (c != NULL)
-            ini_rename_section(c, "3Dfx Voodoo Banshee");
+        /* Beige: the other way round. Upstream's 2024 migration moved the PCI
+           Banshee's "3dfx Voodoo Banshee" to "3Dfx Voodoo Banshee"; the PCI card
+           is "3Dfx Voodoo Banshee PCI" since, and "3dfx Voodoo Banshee" is the
+           AGP card's own name, so that migration took the AGP card's section
+           away at every load (its BIOS, memory and every other option lost;
+           section names match case-sensitively). Put it back. */
+        c = ini_find_section(config, "3Dfx Voodoo Banshee");
+        if ((c != NULL) && (ini_find_section(config, "3dfx Voodoo Banshee") == NULL))
+            ini_rename_section(c, "3dfx Voodoo Banshee");
 
         config_log("VM config loaded.\n\n");
     }
