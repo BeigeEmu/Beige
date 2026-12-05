@@ -715,6 +715,7 @@ load_machine(void)
 
     cpu_override             = ini_section_get_int(cat, "cpu_override", 0);
     cpu_override_interpreter = ini_section_get_int(cat, "cpu_override_interpreter", 0);
+    cpu_legacy_808x          = ini_section_get_int(cat, "cpu_legacy_808x", 0);
     cpu_debug_regs_486       = !!ini_section_get_int(cat, "cpu_debug_regs_486", 0);
     cpu_pentium_f00f         = !!ini_section_get_int(cat, "cpu_pentium_f00f", 0);
     weitek_fpu               = !!ini_section_get_int(cat, "weitek_fpu", 0);
@@ -3458,6 +3459,7 @@ config_load(void)
         pause_on_sleep        = 1;
 
         cpu_override_interpreter = 0;
+        cpu_legacy_808x          = 0;
         cpu_debug_regs_486       = 0;
         cpu_pentium_f00f         = 0;
         weitek_fpu               = 0;
@@ -4069,6 +4071,11 @@ save_machine(void)
         ini_section_set_int(cat, "cpu_override_interpreter", cpu_override_interpreter);
     else
         ini_section_delete_var(cat, "cpu_override_interpreter");
+
+    if (cpu_legacy_808x)
+        ini_section_set_int(cat, "cpu_legacy_808x", cpu_legacy_808x);
+    else
+        ini_section_delete_var(cat, "cpu_legacy_808x");
     if (cpu_debug_regs_486)
         ini_section_set_int(cat, "cpu_debug_regs_486", cpu_debug_regs_486);
     else

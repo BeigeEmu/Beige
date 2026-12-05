@@ -299,10 +299,10 @@ dma_xt8237_charge_bus(int channel)
         return; /* No IBM channel-zero refresh or XT four/five-clock charge. */
     }
     if (channel == 0) {
-        /* The XTCE bus model owns HOLD/HLDA and the DMA wait states. Calling
+        /* The XTCE bus model owns HOLD/HLDA and DMAWAIT. Calling
          * refreshread() here would add a second fixed four-clock charge. */
         if (!xtce_active())
-            refreshread();
+            is_nec ? refreshread_vx0() : refreshread();
     } else {
         /* Peripheral APIs remain synchronous. Preserve their established
          * occupancy until their data phases can be deferred to DACK. */
@@ -3322,7 +3322,7 @@ dma_channel_read_only_legacy(int channel)
     dma_sg_load(dma_c);
 
     if (!dma_at && !channel)
-        refreshread();
+        (is_nec && !xtce_active()) ? refreshread_vx0() : refreshread();
 
     old_ac = dma_c->ac;
     if (dma_eisa) {
@@ -3425,7 +3425,7 @@ dma_channel_read_legacy(int channel)
     dma_sg_load(dma_c);
 
     if (!dma_at && !channel)
-        refreshread();
+        (is_nec && !xtce_active()) ? refreshread_vx0() : refreshread();
 
     old_ac = dma_c->ac;
     if (dma_eisa) {
