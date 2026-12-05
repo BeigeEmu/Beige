@@ -574,7 +574,13 @@ i740_3d_decode(const i740_3d_t *r, i740_dec_t *d)
     d->zwr       = d->zen && (r->state[0x04] & 1);
     d->zfunc     = r->state[0x18] & 0xf;
     d->tex       = (r->state[0x0d] & 1) && r->tex[3];
-    d->gour      = (r->state[0x1c] & 0xf) != 0;
+    /* State 1Ch: the attributes shaded flat, a mask (gfxdd32 b00baaee:
+       D3DSHADE_FLAT sends 0Fh, D3DSHADE_GOURAUD 0; the SDM: alpha, fog,
+       specular and colour are shaded separately). Which bit is which is
+       unknown and the driver sends only 0 or 0Fh: any bit is taken as flat
+       colour. It was read the other way round, so Gouraud scenes were drawn
+       flat (3DMark 99's bump-mapping test faceted in its 25x20 grid). */
+    d->gour      = (r->state[0x1c] & 0xf) == 0;
     d->blend     = r->state[0x06] & 1;
     d->atest     = r->state[0x05] & 1;
     d->afunc     = r->state[0x1a] & 0xf;
@@ -659,37 +665,53 @@ i740_3d_setup(const i740_dec_t *d, const i740_vtx_t *v0, const i740_vtx_t *v1, c
     return 1;
 }
 
-/* Is pixel (x, y) inside: barycentric weights from the edge functions; an
-   edge's own pixels go to the triangle on its top or left. */
+/* One edge's side of pixel (px, py), signed so that inside is positive: the
+   edge function of a -> b, the same products whichever triangle has the
+   edge, so two triangles sharing it get exactly opposite values. 0 (on the
+   edge) counts as inside only for a top or left edge. */
+static inline int
+i740_3d_edge_in(const i740_vtx_t *a, const i740_vtx_t *b, float px, float py, int neg)
+{
+    float e  = (a->x - px) * (b->y - py) - (b->x - px) * (a->y - py);
+    float ex = b->x - a->x;
+    float ey = b->y - a->y;
+
+    if (neg) {
+        e  = -e;
+        ex = -ex;
+        ey = -ey;
+    }
+    if (e != 0.0f)
+        return e > 0.0f;
+    return (ey < 0.0f) || ((ey == 0.0f) && (ex > 0.0f));
+}
+
+/* Is pixel (x, y) inside, and its barycentric weights. Inside is decided on
+   the three edge functions themselves, with the top-left rule for a pixel
+   on an edge: a mesh's shared edges are then watertight. It used to be
+   decided on the weights, the third one 1 - b0 - b1, whose rounding left
+   pixels on a shared edge out of both triangles (or in both): 3DMark 99
+   draws its bump-mapping test and its title screens as screen-space grids
+   with vertices on whole pixels, and every grid row and diagonal came out
+   as a black line or a hatching of holes (the "stipple" of the title
+   screens: grids of 3-pixel cells). The weights are as before (the GPU
+   lane computes the same ones). */
 static inline int
 i740_3d_cover(const i740_tri_t *t, int x, int y, float *pb0, float *pb1, float *pb2)
 {
-    const i740_vtx_t *v0 = &t->v[0], *v1 = &t->v[1], *v2 = &t->v[2];
-    const float       px = (float) x;
-    const float       py = (float) y;
-    const float       b0 = ((v1->x - px) * (v2->y - py) - (v2->x - px) * (v1->y - py)) * t->iarea;
-    const float       b1 = ((v2->x - px) * (v0->y - py) - (v0->x - px) * (v2->y - py)) * t->iarea;
-    const float       b2 = 1.0f - b0 - b1;
+    const i740_vtx_t *v0  = &t->v[0], *v1 = &t->v[1], *v2 = &t->v[2];
+    const float       px  = (float) x;
+    const float       py  = (float) y;
+    const int         neg = t->area < 0.0f;
+    float             b0, b1;
 
-    if ((b0 < 0.0f) || (b1 < 0.0f) || (b2 < 0.0f))
+    if (!i740_3d_edge_in(v1, v2, px, py, neg) || !i740_3d_edge_in(v2, v0, px, py, neg) || !i740_3d_edge_in(v0, v1, px, py, neg))
         return 0;
-    if ((b0 == 0.0f) || (b1 == 0.0f) || (b2 == 0.0f)) {
-        /* On an edge: keep it only for top-left edges. */
-        const i740_vtx_t *e0 = (b0 == 0.0f) ? v1 : ((b1 == 0.0f) ? v2 : v0);
-        const i740_vtx_t *e1 = (b0 == 0.0f) ? v2 : ((b1 == 0.0f) ? v0 : v1);
-        float             ex = e1->x - e0->x;
-        float             ey = e1->y - e0->y;
-
-        if (t->area < 0.0f) {
-            ex = -ex;
-            ey = -ey;
-        }
-        if (!((ey < 0.0f) || ((ey == 0.0f) && (ex > 0.0f))))
-            return 0;
-    }
+    b0   = ((v1->x - px) * (v2->y - py) - (v2->x - px) * (v1->y - py)) * t->iarea;
+    b1   = ((v2->x - px) * (v0->y - py) - (v0->x - px) * (v2->y - py)) * t->iarea;
     *pb0 = b0;
     *pb1 = b1;
-    *pb2 = b2;
+    *pb2 = 1.0f - b0 - b1;
     return 1;
 }
 

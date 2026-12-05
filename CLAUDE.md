@@ -2310,7 +2310,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   2 4444, 3 UYVY, 4 YUY2 -- else palettized with 17:16 the index size (1/2/4/8 bits, 565 palette; sub-byte
   indices first texel in the high bits, inferred); bit 8 tiled; 25:23 a 1-64 log2 code from the driver's
   context, always 5, meaning unknown. The SDM's compressed AYUV formats are never made by this driver.
-  Software rasteriser into RGB 565 with 16-bit Z: Gouraud/flat, 1/w texture coordinates, the level of detail
+  Software rasteriser into RGB 565 with 16-bit Z: Gouraud/flat (state 1Ch is the mask of attributes shaded
+  flat: gfxdd32 sends 0Fh for D3DSHADE_FLAT, 0 for GOURAUD; read the other way round until 2026-12-05),
+  coverage decided on the three edge functions with the top-left rule, so shared edges are watertight
+  (2026-12-05: deciding on 1 - b0 - b1 left grid rows and diagonals undrawn -- the black lines of 3DMark 99's
+  bump-mapping test and the "stippled" title screens, both screen-space grids with vertices on whole pixels;
+  `Reports\i740 bump-mapping and stipple.md`; the stipple block 0 is still ignored), 1/w texture
+  coordinates, the level of detail
   per pixel from the perspective-correct derivatives plus the LOD bias (state 13h: gfxdd32 sends trunc((-1 -
   bias) x 16), FFF0h = 0), the D3DFILTER modes (MIPNEAREST/MIPLINEAR the nearest level, LINEARMIP* two levels
   blended; magnification level 0), wrap/mirror/clamp, the map blends, specular, fog, alpha test, the D3DBLEND
