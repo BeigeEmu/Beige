@@ -307,6 +307,9 @@ typedef struct n9_t {
     /* Beige: the Series 2 "EXTVGA" board (BIOS 3.01.03): the Series 2 chip and RGB526 with
        a CL-GD5424 as its VGA, as on the Series 1. */
     int extvga;
+
+    /* Beige: the DAC is an RGB528 (else an RGB526). */
+    int dac528;
 } n9_t;
 
 /* Beige: CONFIG1's decoder enables (EG..EI, EW0/EW1, EXA). The Imagine 128 Series 1 and 2
@@ -681,10 +684,16 @@ n9_pixels_per_vclk(n9_t *n9, int bpp)
         return 1 << ((tvp3020_get_indexed(n9->svga.ramdac, 0x1b) >> 3) & 3);
     }
     if ((n9->type == N9_T2R) || (n9->type == N9_I128_2)) {
-        /* The RGB526's pixel port width, Misc Control 1 bits 1:0 (VRAM size):
-           the BIOS leaves 32 bits on SGRAM boards, Number Nine's Windows
-           driver selects 64 on either. */
-        switch (ibm_rgb528_ramdac_get_indexed(n9->svga.ramdac, 0x70) & 3) {
+        /* The RGB52x's pixel port width, Misc Control 1 VRAM SIZE: the BIOS
+           leaves 32 bits on SGRAM boards, Number Nine's Windows driver
+           selects 64 on either. The RGB526 has bit 0 alone (bit 1 is
+           reserved: the Series 2 NT 3.5 driver 2.01.01 writes 03h and
+           programs its CRT for 64 bits); the RGB528's 11 is 128 bits. */
+        uint8_t misc1 = ibm_rgb528_ramdac_get_indexed(n9->svga.ramdac, 0x70);
+
+        if (!n9->dac528)
+            misc1 &= 1;
+        switch (misc1 & 3) {
             case 0:
                 bits = 32;
                 break;
@@ -4411,7 +4420,8 @@ n9_init(const device_t *info)
     } else {
         /* Series 2: XFree86's i128 takes an IBM RGB528 with two banks of VRAM
            (8 MB), else an RGB526. */
-        svga->ramdac            = device_add(((n9->type == N9_T2R4) || ((n9->type == N9_I128_2) && (memory >= 8))) ? &ibm_rgb528_ramdac_device : &ibm_rgb526_ramdac_device);
+        n9->dac528              = (n9->type == N9_T2R4) || ((n9->type == N9_I128_2) && (memory >= 8));
+        svga->ramdac            = device_add(n9->dac528 ? &ibm_rgb528_ramdac_device : &ibm_rgb526_ramdac_device);
         svga->clock_gen         = svga->ramdac;
         svga->getclock          = ibm_rgb528_getclock;
         svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
