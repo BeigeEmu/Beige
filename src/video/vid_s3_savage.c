@@ -72,6 +72,7 @@
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
 #include <beige/debug_cmd.h>
+#include "vid_s3_savage_gpu.h"
 
 #define lookup_lut(val) svga_lookup_lut_ram(svga, val)
 
@@ -336,7 +337,29 @@ typedef struct savage_t {
     int      nvtx;
     int      prim_count;
     savage_tex_t tex[2];
+
+    /* The 3D engine's GPU lane ("gpu_raster", vid_s3_savage_gpu.c), and the
+       queued triangles as the CPU would draw them: if a batch cannot run,
+       and for SAVAGE_3D_VERIFY, which draws every batch both ways. */
+    savage_gpu_t *gpu;
+    int           gpu_verify, gpu_replaying;
+    uint32_t     *gpu_regs; /* regs3d copies, 256 words each */
+    int           gpu_nregs, gpu_regs_cap;
+    void         *gpu_rtris; /* savage_gpu_replay_t */
+    int           gpu_nrtris, gpu_rtris_cap;
+    uint8_t      *gpu_vbuf; /* SAVAGE_3D_VERIFY: the GPU's bytes */
+    uint64_t      gpu_vbatches, gpu_vbad, gpu_vbytes;
 } savage_t;
+
+typedef __typeof__(((savage_t *) 0)->vtx[0]) savage_vtx_t;
+
+/* A queued triangle, as savage_triangle() got it */
+typedef struct {
+    int          regs;
+    savage_vtx_t v[3];
+} savage_gpu_replay_t;
+
+static void savage_gpu_sync(savage_t *dev);
 
 /* The Savage3D's Local Peripheral Bus: a digitizer (Video 8: Philips 8-bit
    YUV) or a VIP device writes
@@ -576,6 +599,8 @@ s3_savage_aperture_read(uint32_t addr, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
 
+    savage_gpu_sync(dev);
+
     return dev->svga.vram[savage_aperture_addr(dev, (addr - dev->aperture_base))];
 }
 
@@ -591,6 +616,7 @@ s3_savage_aperture_readl(uint32_t addr, void *priv)
     savage_t *dev = (savage_t *) priv;
     uint32_t  off = addr - dev->aperture_base;
 
+    savage_gpu_sync(dev);
     if ((off & 3) == 0)
         return *(uint32_t *) &dev->svga.vram[savage_aperture_addr(dev, off)];
 
@@ -603,6 +629,7 @@ s3_savage_aperture_write(uint32_t addr, uint8_t val, void *priv)
     savage_t *dev = (savage_t *) priv;
     uint32_t  va  = savage_aperture_addr(dev, addr - dev->aperture_base);
 
+    savage_gpu_sync(dev);
     if (savage_ap_log > 0) {
         savage_ap_log--;
         pclog("Savage aperture b %08x -> %06x = %02x\n", addr - dev->aperture_base, va, val);
@@ -624,6 +651,7 @@ s3_savage_aperture_writel(uint32_t addr, uint32_t val, void *priv)
     savage_t *dev = (savage_t *) priv;
     uint32_t  off = addr - dev->aperture_base;
 
+    savage_gpu_sync(dev);
     if ((off & 3) == 0) {
         uint32_t va = savage_aperture_addr(dev, off);
 
@@ -1218,6 +1246,8 @@ s3_savage_vblank_start(svga_t *svga)
 {
     savage_t *dev = (savage_t *) svga->priv;
 
+    /* the frame's triangles land before the next frame is shown */
+    savage_gpu_sync(dev);
     dev->vretrace_count++;
     dev->subsys_stat |= SUBSYS_VSY;
     s3_savage_update_irq(dev);
@@ -1294,6 +1324,7 @@ savage_lpb_frame_done(savage_t *dev)
 static inline void
 savage_lpb_put(savage_t *dev, uint32_t addr, uint8_t val)
 {
+    savage_gpu_sync(dev);
     addr &= dev->svga.vram_mask;
     dev->svga.vram[addr]               = val;
     dev->svga.changedvram[addr >> 12] = dev->svga.monitor->mon_changeframecount;
@@ -3642,6 +3673,7 @@ savage3d_mit(savage_t *dev)
     int      tofb  = !(ctrl & 0x80000000);
     uint32_t count = (((ctrl >> 3) & 0xfffff) + 1) << 1;
 
+    savage_gpu_sync(dev);
     for (uint32_t i = 0; i < count; i++, src += 4, dst += 4) {
         uint32_t v = savage_3d_read(dev, tofb, src, 4);
 
@@ -5141,13 +5173,574 @@ savage4_triangle(savage_t *dev, int i0, int i1, int i2)
     }
 }
 
+/* ------------------------------------------------------------------------ */
+/* GPU lane ("gpu_raster"): the triangles as records for vid_s3_savage_gpu.c */
+/* ------------------------------------------------------------------------ */
+
+/* Bytes a mip level takes, as savage_tex_mip_setup() lays them out (levels
+   of 4x4 and smaller share one block). */
+static uint32_t
+savage_gpu_level_bytes(const savage_tex_t *t, int level)
+{
+    int w = MAX(1, (1 << t->wlog) >> level);
+    int h = MAX(1, (1 << t->hlog) >> level);
+
+    if ((w > 4) || (h > 4))
+        return ((w + 7) >> 3) * ((h + 7) >> 3) * savage_tex_block(t->fmt);
+    return savage_tex_block(t->fmt);
+}
+
+/* A texture's record, and the memory its texels and palette come from */
+static void
+savage_gpu_tex(savage_t *dev, const savage_tex_t *t, savage_gpu_tex_t *o, savage_gpu_use_t *u)
+{
+    int      last = (t->mip && (t->levels > 1)) ? (t->levels - 1) : 0;
+    uint32_t size = t->mip_off[last] + savage_gpu_level_bytes(t, last);
+    uint32_t base = t->addr & ~7;
+
+    o->fmt    = t->fmt;
+    o->wlog   = t->wlog;
+    o->hlog   = t->hlog;
+    o->levels = t->levels;
+    o->umode  = t->umode;
+    o->vmode  = t->vmode;
+    o->filter = t->filter;
+    o->mip    = t->mip;
+    o->bias   = t->bias;
+    o->key    = t->key;
+    o->transp = t->transp;
+    o->used   = 1;
+    o->xpr    = t->xpr;
+    o->tw     = (float) (1 << t->wlog);
+    o->th     = (float) (1 << t->hlog);
+    for (int i = 0; i < 12; i++)
+        o->mip_off[i] = t->mip_off[i];
+
+    if (t->addr & 1) {
+        o->in_arena               = 1;
+        u->sys_addr[u->nsys]      = base;
+        u->sys_size[u->nsys]      = (size + 3) & ~3;
+        u->sys_out[u->nsys++]     = &o->base;
+    } else {
+        uint32_t lo = base & dev->svga.vram_mask;
+
+        o->base             = base;
+        u->rd_lo[u->nrd]    = lo;
+        u->rd_hi[u->nrd++]  = lo + size;
+    }
+
+    if ((t->fmt == 1) || (t->fmt == 2) || (t->fmt == 7)) {
+        if (t->palsys) {
+            o->pal_arena          = 1;
+            u->sys_addr[u->nsys]  = t->pal;
+            u->sys_size[u->nsys]  = 512;
+            u->sys_out[u->nsys++] = &o->pal;
+        } else {
+            uint32_t lo = t->pal & dev->svga.vram_mask;
+
+            o->pal             = t->pal;
+            u->rd_lo[u->nrd]   = lo;
+            u->rd_hi[u->nrd++] = lo + 512;
+        }
+    }
+}
+
+/* A tiled surface the triangle reads and writes: rows miny..maxy of its
+   tiles. -1 (a reason) if the lane cannot take it. */
+static int
+savage_gpu_surface(savage_t *dev, savage_gpu_use_t *u, uint32_t base, int tiles, int bpp, int kind, int maxx, int miny, int maxy)
+{
+    int      tws = (bpp == 4) ? 5 : 6;
+    int      ths = (bpp == 1) ? 5 : 4;
+    uint32_t row = (uint32_t) tiles << 11;
+    uint32_t lo  = (base + ((uint32_t) (miny >> ths)) * row) & dev->svga.vram_mask;
+
+    /* past the surface's width the tiled addresses wrap into other pixels' */
+    if ((maxx >> tws) >= tiles)
+        return SAVAGE_GPU_FB_ALIAS;
+    u->wr_lo[u->nwr]    = lo;
+    u->wr_hi[u->nwr]    = lo + (uint32_t) ((maxy >> ths) - (miny >> ths) + 1) * row;
+    u->wr_key[u->nwr++] = ((base & dev->svga.vram_mask) >> 11) | ((uint32_t) tiles << 16) | ((uint32_t) bpp << 23) | ((uint32_t) kind << 26);
+    return -1;
+}
+
+/* Queue a triangle, closing the batch when the lane says so. 1 if queued,
+   0 to draw it on the CPU. */
+static int
+savage_gpu_queue(savage_t *dev, savage_gpu_state_t *st, const savage_gpu_tri_t *t, const savage_gpu_use_t *u,
+                 const savage_vtx_t *v)
+{
+    for (;;) {
+        int r = savage_gpu_add(dev->gpu, st, t, u);
+
+        if (r == SAVAGE_GPU_FLUSH) {
+            savage_gpu_sync(dev);
+            continue;
+        }
+        if (r != SAVAGE_GPU_QUEUED)
+            return 0;
+        break;
+    }
+
+    /* the replay record: the registers (when they changed) and vertices */
+    if (!dev->gpu_nregs || memcmp(dev->gpu_regs + (dev->gpu_nregs - 1) * 256, dev->regs3d, 256 * 4)) {
+        if (dev->gpu_nregs == dev->gpu_regs_cap) {
+            dev->gpu_regs_cap = dev->gpu_regs_cap ? (dev->gpu_regs_cap << 1) : 64;
+            dev->gpu_regs     = (uint32_t *) realloc(dev->gpu_regs, (size_t) dev->gpu_regs_cap * 256 * 4);
+        }
+        memcpy(dev->gpu_regs + dev->gpu_nregs * 256, dev->regs3d, 256 * 4);
+        dev->gpu_nregs++;
+    }
+    if (dev->gpu_nrtris == dev->gpu_rtris_cap) {
+        dev->gpu_rtris_cap = dev->gpu_rtris_cap ? (dev->gpu_rtris_cap << 1) : 1024;
+        dev->gpu_rtris     = realloc(dev->gpu_rtris, (size_t) dev->gpu_rtris_cap * sizeof(savage_gpu_replay_t));
+    }
+    {
+        savage_gpu_replay_t *r = (savage_gpu_replay_t *) dev->gpu_rtris + dev->gpu_nrtris++;
+
+        r->regs = dev->gpu_nregs - 1;
+        r->v[0] = v[0];
+        r->v[1] = v[1];
+        r->v[2] = v[2];
+    }
+    return 1;
+}
+
+static void
+savage_gpu_edges(savage_gpu_tri_t *t, double x0, double y0, double x1, double y1, double x2, double y2, double area)
+{
+    const double ea[3] = { x2 - x1, x0 - x2, x1 - x0 };
+    const double eb[3] = { y2 - y1, y0 - y2, y1 - y0 };
+
+    memcpy(t->area, &area, 8);
+    for (int i = 0; i < 3; i++) {
+        memcpy(t->ea[i], &ea[i], 8);
+        memcpy(t->eb[i], &eb[i], 8);
+    }
+    t->ax[0] = (float) x1;
+    t->ay[0] = (float) y1;
+    t->ax[1] = (float) x2;
+    t->ay[1] = (float) y2;
+    t->ax[2] = (float) x0;
+    t->ay[2] = (float) y0;
+}
+
+/* savage_3d_triangle()'s set-up, its side effects included; 1 if the
+   triangle is queued (or draws nothing), 0 for the CPU. */
+static int
+savage3d_gpu_triangle(savage_t *dev, int i0, int i1, int i2)
+{
+    uint32_t           draw  = dev->regs3d[R3D_DRAW_CTRL];
+    uint32_t           sc_tl = dev->regs3d[R3D_SCISSOR_TL];
+    uint32_t           sc_br = dev->regs3d[R3D_SCISSOR_BR];
+    int                persp = !(draw & 0x80000000);
+    double             x0 = dev->vtx[i0].x, y0 = dev->vtx[i0].y;
+    double             x1 = dev->vtx[i1].x, y1 = dev->vtx[i1].y;
+    double             x2 = dev->vtx[i2].x, y2 = dev->vtx[i2].y;
+    double             area = savage_edge(x0, y0, x1, y1, x2, y2);
+    int                cull = (draw >> 2) & 3;
+    uint32_t           tex  = dev->regs3d[R3D_TEX_CTRL];
+    int                do_lod = (tex & 0x10000) && !(tex & 4);
+    float              save_uv[3][2];
+    savage_vtx_t       orig[3] = { dev->vtx[i0], dev->vtx[i1], dev->vtx[i2] };
+    savage_gpu_state_t st;
+    savage_gpu_tri_t   t;
+    savage_gpu_use_t   u;
+    uint32_t           zctrl = dev->regs3d[R3D_ZBUF_CTRL];
+    int                why   = -1;
+
+    if (area == 0.0)
+        return 1;
+    if (((cull == 2) && (area > 0.0)) || ((cull == 3) && (area < 0.0)))
+        return 1;
+    if (area < 0.0) {
+        int s = i1;
+
+        i1   = i2;
+        i2   = s;
+        x1   = dev->vtx[i1].x;
+        y1   = dev->vtx[i1].y;
+        x2   = dev->vtx[i2].x;
+        y2   = dev->vtx[i2].y;
+        area = -area;
+    }
+
+    memset(&st, 0, sizeof(st));
+    memset(&t, 0, sizeof(t));
+    memset(&u, 0, sizeof(u));
+    st.chip      = 0;
+    st.vram_mask = dev->svga.vram_mask;
+    for (int i = 0; i < SAVAGE_GPU_NREGS; i++)
+        st.regs[i] = dev->regs3d[SAVAGE_GPU_REG0 + i];
+
+    if (tex & 0x10000) {
+        savage3d_tex_setup(dev, &dev->tex[0]);
+        savage_gpu_tex(dev, &dev->tex[0], &st.tex[0], &u);
+        if (tex & 0x3000) {
+            for (int i = 0; i < 3; i++) {
+                int n = (i == 0) ? i0 : ((i == 1) ? i1 : i2);
+
+                save_uv[i][0] = dev->vtx[n].u;
+                save_uv[i][1] = dev->vtx[n].v;
+                if ((tex & 0x1000) && (n != i0))
+                    dev->vtx[n].u -= floorf(dev->vtx[n].u - dev->vtx[i0].u + 0.5f);
+                if ((tex & 0x2000) && (n != i0))
+                    dev->vtx[n].v -= floorf(dev->vtx[n].v - dev->vtx[i0].v + 0.5f);
+            }
+        }
+    }
+
+    for (int i = 0; i < 3; i++) {
+        int n = (i == 0) ? i0 : ((i == 1) ? i1 : i2);
+
+        t.diff[i] = dev->vtx[(draw & 0x20) ? i0 : n].diff;
+        t.spec[i] = dev->vtx[(draw & 0x20) ? i0 : n].spec;
+        t.w[i]    = (persp && (dev->vtx[n].w > 0.0f)) ? dev->vtx[n].w : 1.0f;
+        t.z[i]    = dev->vtx[n].z;
+        t.u[i]    = dev->vtx[n].u;
+        t.v[i]    = dev->vtx[n].v;
+    }
+
+    if ((tex & 0x10000) && (tex & 0x3000)) {
+        for (int i = 0; i < 3; i++) {
+            int n = (i == 0) ? i0 : ((i == 1) ? i1 : i2);
+
+            dev->vtx[n].u = save_uv[i][0];
+            dev->vtx[n].v = save_uv[i][1];
+        }
+    }
+
+    {
+        int sx0 = sc_tl & 0x7ff;
+        int sy0 = (sc_tl >> 16) & 0x7ff;
+        int sx1 = sc_br & 0xfff;
+        int sy1 = (sc_br >> 16) & 0xfff;
+
+        t.minx = MAX((int) floor(MIN(x0, MIN(x1, x2))), sx0);
+        t.maxx = MIN((int) ceil(MAX(x0, MAX(x1, x2))), sx1);
+        t.miny = MAX((int) floor(MIN(y0, MIN(y1, y2))), sy0);
+        t.maxy = MIN((int) ceil(MAX(y0, MAX(y1, y2))), sy1);
+    }
+    if ((t.minx > t.maxx) || (t.miny > t.maxy))
+        return 1;
+
+    t.flags = (savage_edge_top_left(x1, y1, x2, y2) ? SAVAGE_GPU_TL0 : 0) | (savage_edge_top_left(x2, y2, x0, y0) ? SAVAGE_GPU_TL1 : 0)
+        | (savage_edge_top_left(x0, y0, x1, y1) ? SAVAGE_GPU_TL2 : 0) | (do_lod ? SAVAGE_GPU_LOD : 0);
+    savage_gpu_edges(&t, x0, y0, x1, y1, x2, y2, area);
+    u.lod = do_lod;
+
+    if (zctrl & 0x08) {
+        uint32_t dst   = dev->regs3d[R3D_DST_CTRL];
+        int      dtile = dst & 0x7f;
+
+        why = savage_gpu_surface(dev, &u, ((dst >> 8) & 0x1fff) << 11, dtile ? dtile : 1, (((dst >> 28) & 3) == 2) ? 4 : 2, 0,
+                                 t.maxx, t.miny, t.maxy);
+    }
+    if ((why < 0) && (zctrl & 0x20)) {
+        uint32_t zoff   = dev->regs3d[R3D_ZBUF_OFFSET];
+        int      ztiles = (zoff >> 25) & 0x3f;
+
+        why = savage_gpu_surface(dev, &u, (zoff & 0x1fff) << 11, ztiles ? ztiles : 1, (zoff & 0x80000000) ? 4 : 2, 1, t.maxx, t.miny,
+                                 t.maxy);
+    }
+    if (why >= 0) {
+        savage_gpu_fallback(dev->gpu, why);
+        return 0;
+    }
+    return savage_gpu_queue(dev, &st, &t, &u, orig);
+}
+
+/* savage4_triangle()'s set-up, likewise */
+static int
+savage4_gpu_triangle(savage_t *dev, int i0, int i1, int i2)
+{
+    uint32_t           dlc   = dev->regs3d[S4_DRAW_LOCAL];
+    uint32_t           dc0   = dev->regs3d[S4_DRAW_CTRL0];
+    uint32_t           dc1   = dev->regs3d[S4_DRAW_CTRL1];
+    uint32_t           descr = dev->regs3d[S4_TEX_DESCR];
+    uint32_t           zctrl = dev->regs3d[S4_ZBUF_CTRL];
+    double             x0 = dev->vtx[i0].x, y0 = dev->vtx[i0].y;
+    double             x1 = dev->vtx[i1].x, y1 = dev->vtx[i1].y;
+    double             x2 = dev->vtx[i2].x, y2 = dev->vtx[i2].y;
+    double             area = savage_edge(x0, y0, x1, y1, x2, y2);
+    int                cull = (dc1 >> 26) & 3;
+    int                flat = i2;
+    int                used[2];
+    savage_vtx_t       orig[3] = { dev->vtx[i0], dev->vtx[i1], dev->vtx[i2] };
+    savage_gpu_state_t st;
+    savage_gpu_tri_t   t;
+    savage_gpu_use_t   u;
+    int                why = -1;
+
+    dev->s4_z_from_w = dev->vtx[i0].noz && dev->vtx[i1].noz && dev->vtx[i2].noz;
+    if (area == 0.0)
+        return 1;
+    if (((cull == 2) && (area > 0.0)) || ((cull == 3) && (area < 0.0)))
+        return 1;
+    if (area < 0.0) {
+        int s = i1;
+
+        i1   = i2;
+        i2   = s;
+        x1   = dev->vtx[i1].x;
+        y1   = dev->vtx[i1].y;
+        x2   = dev->vtx[i2].x;
+        y2   = dev->vtx[i2].y;
+        area = -area;
+    }
+
+    memset(&st, 0, sizeof(st));
+    memset(&t, 0, sizeof(t));
+    memset(&u, 0, sizeof(u));
+    st.chip      = 1;
+    st.vram_mask = dev->svga.vram_mask;
+    for (int i = 0; i < SAVAGE_GPU_NREGS; i++)
+        st.regs[i] = dev->regs3d[SAVAGE_GPU_REG0 + i];
+
+    for (int i = 0; i < 3; i++) {
+        int n = (i == 0) ? i0 : ((i == 1) ? i1 : i2);
+
+        t.diff[i] = dev->vtx[(dlc & 0x10000000) ? flat : n].diff;
+        t.spec[i] = dev->vtx[(dlc & 0x10000000) ? flat : n].spec;
+        t.w[i]    = (dev->vtx[n].w > 0.0f) ? dev->vtx[n].w : 1.0f;
+        t.z[i]    = dev->vtx[n].z;
+        t.u[i]    = dev->vtx[n].u;
+        t.v[i]    = dev->vtx[n].v;
+        t.u1[i]   = dev->vtx[n].u1;
+        t.v1[i]   = dev->vtx[n].v1;
+    }
+
+    used[0] = !!(descr & 0x02000000);
+    used[1] = !!(descr & 0x04000000);
+    for (int n = 0; n < 2; n++) {
+        if (!used[n])
+            continue;
+        savage4_tex_setup(dev, n, &dev->tex[n]);
+        savage_gpu_tex(dev, &dev->tex[n], &st.tex[n], &u);
+        if (dev->tex[n].mip)
+            u.lod = 1;
+    }
+
+    t.minx = MAX((int) floor(MIN(x0, MIN(x1, x2))), (int) (dc0 & 0x7ff));
+    t.maxx = MIN((int) ceil(MAX(x0, MAX(x1, x2))), (int) (dc1 & 0x7ff));
+    t.miny = MAX((int) floor(MIN(y0, MIN(y1, y2))), (int) ((dc0 >> 12) & 0xfff));
+    t.maxy = MIN((int) ceil(MAX(y0, MAX(y1, y2))), (int) ((dc1 >> 12) & 0xfff));
+    if ((t.minx > t.maxx) || (t.miny > t.maxy))
+        return 1;
+
+    t.flags = (savage_edge_top_left(x1, y1, x2, y2) ? SAVAGE_GPU_TL0 : 0) | (savage_edge_top_left(x2, y2, x0, y0) ? SAVAGE_GPU_TL1 : 0)
+        | (savage_edge_top_left(x0, y0, x1, y1) ? SAVAGE_GPU_TL2 : 0) | (dev->s4_z_from_w ? SAVAGE_GPU_ZFROMW : 0);
+    savage_gpu_edges(&t, x0, y0, x1, y1, x2, y2, area);
+
+    if (dlc & 0x04000000) {
+        uint32_t dst = dev->regs3d[S4_DST_CTRL];
+
+        why = savage_gpu_surface(dev, &u, ((dst >> 8) & 0x3fff) << 11, (dst & 0x7f) ? (dst & 0x7f) : 1, (dst & 0x80000000) ? 4 : 2, 0,
+                                 t.maxx, t.miny, t.maxy);
+    }
+    if ((why < 0) && (zctrl & 0x20)) {
+        uint32_t zoff   = dev->regs3d[S4_ZBUF_OFFSET];
+        int      ztiles = (zoff >> 25) & 0x3f;
+
+        why = savage_gpu_surface(dev, &u, (zoff & 0x3fff) << 11, ztiles ? ztiles : 1, (zoff & 0x80000000) ? 4 : 2, 1, t.maxx, t.miny,
+                                 t.maxy);
+    }
+    if (why >= 0) {
+        savage_gpu_fallback(dev->gpu, why);
+        return 0;
+    }
+    return savage_gpu_queue(dev, &st, &t, &u, orig);
+}
+
+/* Draw the queued triangles on the CPU, from their records */
+static void
+savage_gpu_replay(savage_t *dev)
+{
+    uint32_t     regs[256];
+    savage_vtx_t vtx[4];
+    savage_tex_t tex[2];
+    int          zw = dev->s4_z_from_w;
+
+    memcpy(regs, dev->regs3d, sizeof(regs));
+    memcpy(vtx, dev->vtx, sizeof(vtx));
+    memcpy(tex, dev->tex, sizeof(tex));
+    dev->gpu_replaying = 1;
+    for (int i = 0; i < dev->gpu_nrtris; i++) {
+        const savage_gpu_replay_t *r = (const savage_gpu_replay_t *) dev->gpu_rtris + i;
+
+        memcpy(dev->regs3d, dev->gpu_regs + r->regs * 256, sizeof(regs));
+        dev->vtx[0] = r->v[0];
+        dev->vtx[1] = r->v[1];
+        dev->vtx[2] = r->v[2];
+        if (dev->chip == SAVAGE_4)
+            savage4_triangle(dev, 0, 1, 2);
+        else
+            savage_3d_triangle(dev, 0, 1, 2);
+    }
+    dev->gpu_replaying = 0;
+    memcpy(dev->regs3d, regs, sizeof(regs));
+    memcpy(dev->vtx, vtx, sizeof(vtx));
+    memcpy(dev->tex, tex, sizeof(tex));
+    dev->s4_z_from_w = zw;
+}
+
+/* Draw the queued triangles: before anything reads or writes VRAM the
+   batch may touch. */
+static void
+savage_gpu_sync(savage_t *dev)
+{
+    uint32_t lo, hi;
+    int      ok;
+
+    if (!dev->gpu || !savage_gpu_pending(dev->gpu) || dev->gpu_replaying)
+        return;
+
+    if (dev->gpu_verify) {
+        /* the GPU into a copy, the CPU into VRAM, then compare; the flush
+           writes each range it reports whole, so the copy needs no
+           filling first */
+        if (!dev->gpu_vbuf)
+            dev->gpu_vbuf = (uint8_t *) malloc(dev->svga.vram_max);
+        ok = savage_gpu_flush(dev->gpu, dev->svga.vram, dev->gpu_vbuf);
+        savage_gpu_replay(dev);
+        if (ok) {
+            uint64_t bad = 0;
+            int      shown = 0;
+
+            for (int i = 0; savage_gpu_done(dev->gpu, i, &lo, &hi); i++)
+                for (uint32_t a = lo; a < hi; a++) {
+                    if (dev->gpu_vbuf[a] == dev->svga.vram[a])
+                        continue;
+                    if (shown++ < 8)
+                        pclog("Savage GPU verify: batch %llu, %06x: GPU %02x, CPU %02x\n", (unsigned long long) dev->gpu_vbatches, a,
+                              dev->gpu_vbuf[a], dev->svga.vram[a]);
+                    bad++;
+                }
+            if (bad) {
+                pclog("Savage GPU verify: batch %llu (%d triangles): %llu bytes differ\n", (unsigned long long) dev->gpu_vbatches,
+                      dev->gpu_nrtris, (unsigned long long) bad);
+                dev->gpu_vbad++;
+                dev->gpu_vbytes += bad;
+            }
+            dev->gpu_vbatches++;
+            if (!(dev->gpu_vbatches & 4095))
+                pclog("Savage GPU verify: %llu batches compared, %llu differed\n", (unsigned long long) dev->gpu_vbatches,
+                      (unsigned long long) dev->gpu_vbad);
+        } else
+            savage_gpu_drop(dev->gpu);
+    } else {
+        ok = savage_gpu_flush(dev->gpu, dev->svga.vram, dev->svga.vram);
+        if (!ok) {
+            savage_gpu_drop(dev->gpu);
+            savage_gpu_replay(dev);
+        }
+    }
+
+    for (int i = 0; savage_gpu_done(dev->gpu, i, &lo, &hi); i++)
+        for (uint32_t pg = lo >> 12; pg <= ((hi - 1) >> 12); pg++)
+            dev->svga.changedvram[pg] = dev->svga.monitor->mon_changeframecount;
+    dev->gpu_nrtris = 0;
+    dev->gpu_nregs  = 0;
+}
+
 static void
 savage_triangle(savage_t *dev, int i0, int i1, int i2)
 {
+    if (dev->gpu && !dev->gpu_replaying) {
+        if ((dev->chip == SAVAGE_4) ? savage4_gpu_triangle(dev, i0, i1, i2) : savage3d_gpu_triangle(dev, i0, i1, i2))
+            return;
+        savage_gpu_sync(dev); /* the CPU draws it after the batch */
+    }
     if (dev->chip == SAVAGE_4)
         savage4_triangle(dev, i0, i1, i2);
     else
         savage_3d_triangle(dev, i0, i1, i2);
+}
+
+/* The linear frame buffer and the VGA window: what queued triangles draw
+   is there first. */
+static uint8_t
+s3_savage_linear_read(uint32_t addr, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    return svga_read_linear(addr, priv);
+}
+
+static uint16_t
+s3_savage_linear_readw(uint32_t addr, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    return svga_readw_linear(addr, priv);
+}
+
+static uint32_t
+s3_savage_linear_readl(uint32_t addr, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    return svga_readl_linear(addr, priv);
+}
+
+static void
+s3_savage_linear_write(uint32_t addr, uint8_t val, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    svga_write_linear(addr, val, priv);
+}
+
+static void
+s3_savage_linear_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    svga_writew_linear(addr, val, priv);
+}
+
+static void
+s3_savage_linear_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    svga_writel_linear(addr, val, priv);
+}
+
+static uint8_t
+s3_savage_vga_read(uint32_t addr, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    return svga_read(addr, priv);
+}
+
+static uint16_t
+s3_savage_vga_readw(uint32_t addr, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    return svga_readw(addr, priv);
+}
+
+static uint32_t
+s3_savage_vga_readl(uint32_t addr, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    return svga_readl(addr, priv);
+}
+
+static void
+s3_savage_vga_write(uint32_t addr, uint8_t val, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    svga_write(addr, val, priv);
+}
+
+static void
+s3_savage_vga_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    svga_writew(addr, val, priv);
+}
+
+static void
+s3_savage_vga_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    svga_writel(addr, val, priv);
 }
 
 /* A complete vertex: assemble triangles by the primitive type. */
@@ -5282,6 +5875,15 @@ savage_3d_index(savage_t *dev, uint32_t index)
     uint32_t vb   = dev->regs3d[0x3e];
     uint32_t v[10];
 
+    /* a vertex buffer in VRAM the queued triangles draw into (unlikely) */
+    if (!(vb & 1) && dev->gpu && savage_gpu_pending(dev->gpu)) {
+        /* the Savage3D's 32-byte vertices, or the Savage4's of up to 40 */
+        uint32_t lo = ((vb & ~0x1f) + (index << 5)) & dev->svga.vram_mask;
+
+        if (savage_gpu_writes(dev->gpu, lo, lo + (index << 3) + 72))
+            savage_gpu_sync(dev);
+    }
+
     /* Savage4: vertices as the command's skip flags make them. */
     if (dev->chip == SAVAGE_4) {
         int      n    = 10 - __builtin_popcount(dev->bci.prim_cmd & 0xff);
@@ -5346,6 +5948,31 @@ savage_bci_exec(savage_t *dev, uint32_t val)
     dev->bci_hist_pos++;
     if (savage_bci_log)
         pclog("BCI %08x %d\n", val, dev->bci.state);
+
+    /* Anything but 3D state, vertices and indices may touch VRAM (2D, text,
+       host data, a flip): the queued triangles land first. */
+    if (dev->gpu && savage_gpu_pending(dev->gpu)) {
+        int st   = dev->bci.state;
+        int keep = (st == BCI_SETREG) || (st == BCI_3DIDX) || (st == BCI_3DVERTS);
+
+        if (!keep && (st != BCI_PARAMS) && (st != BCI_HOSTDATA) && (st != BCI_TEXT_HEADER) && (st != BCI_TEXT_DATA)
+            && (val & 0xc0000000)) {
+            switch (val >> 27) {
+                case 0x10: /* draw primitive */
+                case 0x11: /* draw indexed primitive */
+                case 0x12: /* set registers */
+                case 0x13: /* event tag */
+                case 0x15: /* command DMA (its own check) */
+                case 0x18: /* wait */
+                    keep = 1;
+                    break;
+                default:
+                    break;
+            }
+        }
+        if (!keep)
+            savage_gpu_sync(dev);
+    }
 
     switch (dev->bci.state) {
         case BCI_PARAMS:
@@ -5552,6 +6179,9 @@ savage4_command_dma(savage_t *dev, uint32_t qwords_m1)
 
     if (depth)
         return;
+    if (!(src & 1) && dev->gpu
+        && savage_gpu_writes(dev->gpu, addr & dev->svga.vram_mask, (addr & dev->svga.vram_mask) + (n << 2)))
+        savage_gpu_sync(dev);
     depth++;
     for (uint32_t i = 0; i < n; i++)
         s3_savage_bci_write(dev, savage_3d_read(dev, src & 1, addr + (i << 2), 4));
@@ -5875,6 +6505,7 @@ s3_savage_debug_hook(const char *args)
 
     if (!dev)
         return;
+    savage_gpu_sync(dev);
 
     /* "dev texdump <TexAddr> <TexDescr> <file.bmp>": decode a texture as the
        3D engine reads it (the palette from the current TexPalAddr). */
@@ -6038,11 +6669,33 @@ s3_savage_init(const device_t *info)
     dev->svga.force_old_addr     = 1;
     dev->svga.vblank_start       = s3_savage_vblank_start;
 
+    /* the VGA window may read what queued triangles draw */
+    dev->svga.read   = s3_savage_vga_read;
+    dev->svga.readw  = s3_savage_vga_readw;
+    dev->svga.readl  = s3_savage_vga_readl;
+    dev->svga.write  = s3_savage_vga_write;
+    dev->svga.writew = s3_savage_vga_writew;
+    dev->svga.writel = s3_savage_vga_writel;
+    mem_mapping_set_handler(&dev->svga.mapping, dev->svga.read, dev->svga.readw, dev->svga.readl, dev->svga.write,
+                            dev->svga.writew, dev->svga.writel);
+
+    if (device_get_config_int("gpu_raster")) {
+        const char *v = getenv("SAVAGE_3D_VERIFY");
+
+        dev->gpu = savage_gpu_open(vram);
+        if (dev->gpu) {
+            dev->gpu_verify = v && (*v == '1');
+            if (dev->gpu_verify)
+                pclog("Savage GPU: SAVAGE_3D_VERIFY: every batch drawn by the CPU too and compared\n");
+        } else
+            pclog("Savage GPU: no Vulkan, 3D stays on the CPU\n");
+    }
+
     video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, dev->is_agp ? &timing_savage_agp : &timing_savage_pci, video_monitor_pending);
 
     mem_mapping_add(&dev->linear_mapping, 0, 0,
-                    svga_read_linear, svga_readw_linear, svga_readl_linear,
-                    svga_write_linear, svga_writew_linear, svga_writel_linear,
+                    s3_savage_linear_read, s3_savage_linear_readw, s3_savage_linear_readl,
+                    s3_savage_linear_write, s3_savage_linear_writew, s3_savage_linear_writel,
                     NULL, MEM_MAPPING_EXTERNAL, &dev->svga);
     mem_mapping_add(&dev->mmio_mapping, 0, 0,
                     s3_savage_mmio_read, s3_savage_mmio_readw, s3_savage_mmio_readl,
@@ -6100,6 +6753,18 @@ s3_savage_close(void *priv)
         savage_debug_dev = NULL;
     }
 
+    if (dev->gpu) {
+        savage_gpu_sync(dev);
+        if (dev->gpu_verify)
+            pclog("Savage GPU: SAVAGE_3D_VERIFY: %llu batches compared, %llu differed (%llu bytes)\n",
+                  (unsigned long long) dev->gpu_vbatches, (unsigned long long) dev->gpu_vbad, (unsigned long long) dev->gpu_vbytes);
+        savage_gpu_close(dev->gpu);
+        dev->gpu = NULL;
+    }
+    free(dev->gpu_regs);
+    free(dev->gpu_rtris);
+    free(dev->gpu_vbuf);
+
     svga_close(&dev->svga);
 
     ddc_close(dev->ddc);
@@ -6122,6 +6787,7 @@ s3_savage_reset(void *priv)
 {
     savage_t *dev = (savage_t *) priv;
 
+    savage_gpu_sync(dev);
     s3_savage_reset_regs(dev);
     s3_savage_updatemapping(dev);
 }
@@ -6163,6 +6829,12 @@ s3_savage_force_redraw(void *priv)
 static const device_config_t s3_savage3d_config[] = {
     // clang-format off
     VINPUT_CONFIG, /* the LPB's video input */
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_int    = 0
+    },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -6211,6 +6883,12 @@ static const device_config_t s3_savage4_config[] = {
             { .description = ""                   }
         },
         .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_int    = 0
     },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
