@@ -1390,8 +1390,8 @@ i740_3d_stats(i740_3d_eng_t *pe)
    batch (gpu_wait: oldest first) or its slot is needed again. A flush
    only submits, so the GPU works while the guest goes on.
 
-   Vulkan is opened at run time (nv_gpu_vk.c, shared with the NVIDIA and
-   Intel 810/815 lanes), so a host without it only logs that the lane is
+   Vulkan is opened at run time (vid_intel_i740_vk.c, the Intel 740's own
+   copy of the plumbing), so a host without it only logs that the lane is
    off. I740_3D_VERIFY=1 compares every batch with the CPU's result. */
 
 #ifndef I740_GPU_HAVE_VULKAN
@@ -1431,12 +1431,12 @@ gpu_stats(UNUSED(i740_eng_t *e))
 
 #else
 
-#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/vid_intel_i740_vk.h>
 #    include <beige/i740_3d_gpu_spv.h>
 
 #    define GPU_ROWS  1024
 #    define GPU_ARENA (32u << 20) /* every slot's textures */
-#    define GPU_UPS   (I3_SURFS * (1 + NV_GPU_SLOTS * I3_SURFS))
+#    define GPU_UPS   (I3_SURFS * (1 + I740_VK_SLOTS * I3_SURFS))
 
 /* A draw state as the kernel reads it (std430, every field 4 bytes). */
 typedef struct {
@@ -1464,7 +1464,7 @@ _Static_assert(sizeof(i740_tri_t) == (3 * 14 + 8 + 1 + 4) * 4, "i740_tri_t size"
 
 /* A batch in flight: the surfaces it draws into, to copy back. */
 typedef struct {
-    nv_gpu_vk_slot_t *vk;
+    i740_vk_slot_t *vk;
     int               pending;
     uint64_t          seq;
     uint32_t          dlo[I3_SURFS], dhi[I3_SURFS]; /* [lo, hi) */
@@ -1472,8 +1472,8 @@ typedef struct {
 } gpu_slot_t;
 
 typedef struct i740_gpu_t {
-    nv_gpu_vk_t  vk;
-    gpu_slot_t   slot[NV_GPU_SLOTS];
+    i740_vk_t  vk;
+    gpu_slot_t   slot[I740_VK_SLOTS];
     int          next;
     uint64_t     seq;
     uint32_t     arena; /* a slot's part of the arena */
@@ -1488,7 +1488,7 @@ static struct i740_gpu_t *
 gpu_init(i740_eng_t *e)
 {
     i740_gpu_t            *g = (i740_gpu_t *) calloc(1, sizeof(i740_gpu_t));
-    const nv_gpu_vk_desc_t d = {
+    const i740_vk_desc_t d = {
         .tag       = "i740 GPU",
         .app_name  = "Beige Intel 740",
         .vram_size = e->vram_size,
@@ -1502,7 +1502,7 @@ gpu_init(i740_eng_t *e)
         .vram      = NULL
     };
 
-    if (!g || !nv_gpu_vk_open(&g->vk, &d)) {
+    if (!g || !i740_vk_open(&g->vk, &d)) {
         free(g);
         return NULL;
     }
@@ -1511,7 +1511,7 @@ gpu_init(i740_eng_t *e)
     g->arena = (GPU_ARENA / g->vk.nslots) & ~0xfffu;
     if (g->arena < I3_CAP) {
         pclog("i740 GPU: %d batches in flight leave too little texture room, 3D stays on the CPU\n", g->vk.nslots);
-        nv_gpu_vk_close(&g->vk);
+        i740_vk_close(&g->vk);
         free(g);
         return NULL;
     }
@@ -1541,11 +1541,11 @@ static void
 gpu_complete(i740_eng_t *e, gpu_slot_t *sl)
 {
     i740_gpu_t    *g     = e->gpu;
-    const uint8_t *stage = (const uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
-    uint64_t       t0    = nv_gpu_now_us(), t1;
+    const uint8_t *stage = (const uint8_t *) g->vk.b[I740_VK_B_VSTAGE].map;
+    uint64_t       t0    = i740_vk_now_us(), t1;
 
     g->vk.vkWaitForFences(g->vk.dev, 1, &sl->vk->fence, VK_TRUE, UINT64_MAX);
-    t1 = nv_gpu_now_us();
+    t1 = i740_vk_now_us();
     g->us_wait += t1 - t0;
     if (sl->vk->qpool) {
         uint64_t ts[4];
@@ -1562,7 +1562,7 @@ gpu_complete(i740_eng_t *e, gpu_slot_t *sl)
             e->mark(e->priv, a);
         g->down_bytes += sl->dhi[i] - sl->dlo[i];
     }
-    g->us_down += nv_gpu_now_us() - t1;
+    g->us_down += i740_vk_now_us() - t1;
     sl->pending = 0;
 }
 
@@ -1620,7 +1620,7 @@ gpu_upload(i740_eng_t *e, uint32_t lo, uint32_t hi)
     }
     if (g->nup >= GPU_UPS)
         return; /* cannot happen: at most I3_SURFS x (1 + every slot's) pieces */
-    memcpy((uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map + lo, e->vram + lo, hi - lo);
+    memcpy((uint8_t *) g->vk.b[I740_VK_B_VSTAGE].map + lo, e->vram + lo, hi - lo);
     g->up[g->nup].srcOffset = g->up[g->nup].dstOffset = lo;
     g->up[g->nup].size                                = hi - lo;
     g->nup++;
@@ -1698,10 +1698,10 @@ gpu_submit(i740_eng_t *e)
     if (sl->pending)
         gpu_wait(e, 0, 0xffffffff);
     arena = (uint32_t) (sl - g->slot) * g->arena;
-    gs    = (gpu_state_t *) sl->vk->rech[NV_GPU_R_STATES].map;
-    gsp   = (i740_span_t *) sl->vk->rech[NV_GPU_R_SPANS].map;
-    gr    = (gpu_row_t *) sl->vk->rech[NV_GPU_R_ROWS].map;
-    gt    = (uint8_t *) sl->vk->rech[NV_GPU_R_TRIS].map;
+    gs    = (gpu_state_t *) sl->vk->rech[I740_VK_R_STATES].map;
+    gsp   = (i740_span_t *) sl->vk->rech[I740_VK_R_SPANS].map;
+    gr    = (gpu_row_t *) sl->vk->rech[I740_VK_R_ROWS].map;
+    gt    = (uint8_t *) sl->vk->rech[I740_VK_R_TRIS].map;
     cb    = sl->vk->cb;
 
     for (int i = 0; i < e->nds; i++)
@@ -1736,7 +1736,7 @@ gpu_submit(i740_eng_t *e)
     }
 
     /* surfaces in and out, textures in */
-    t0     = nv_gpu_now_us();
+    t0     = i740_vk_now_us();
     g->nup = 0;
     for (int i = 0; i < e->nsurf; i++) {
         uint32_t lo, hi;
@@ -1747,9 +1747,9 @@ gpu_submit(i740_eng_t *e)
         down[i].size                          = hi - lo;
     }
     if (e->ncap)
-        memcpy((uint8_t *) g->vk.b[NV_GPU_B_TSTAGE].map + arena, e->cap, e->ncap);
+        memcpy((uint8_t *) g->vk.b[I740_VK_B_TSTAGE].map + arena, e->cap, e->ncap);
     g->tex_bytes += e->ncap;
-    g->us_up += nv_gpu_now_us() - t0;
+    g->us_up += i740_vk_now_us() - t0;
 
     {
         VkCommandBufferBeginInfo bi    = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
@@ -1770,19 +1770,19 @@ gpu_submit(i740_eng_t *e)
             g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, sl->vk->qpool, 0);
         }
         /* after the batches before it: their kernels and copies */
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        i740_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
                           VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT
                               | VK_ACCESS_SHADER_WRITE_BIT);
         if (g->nup)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, g->nup, g->up);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[I740_VK_B_VSTAGE].buf, g->vk.b[I740_VK_B_VRAM].buf, g->nup, g->up);
         if (tc.size)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_TSTAGE].buf, g->vk.b[NV_GPU_B_TEX].buf, 1, &tc);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[I740_VK_B_TSTAGE].buf, g->vk.b[I740_VK_B_TEX].buf, 1, &tc);
         for (int i = 0; i < 4; i++)
             if (rc[i].size)
                 g->vk.vkCmdCopyBuffer(cb, sl->vk->rech[i].buf, sl->vk->rec[i].buf, 1, &rc[i]);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        i740_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         if (sl->vk->qpool)
@@ -1794,21 +1794,21 @@ gpu_submit(i740_eng_t *e)
         pc[2] = 0;
         g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         g->vk.vkCmdDispatch(cb, nrows, chunks, 1);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        i740_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
         if (sl->vk->qpool)
             g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, sl->vk->qpool, 2);
-        g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VSTAGE].buf, e->nsurf, down);
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[I740_VK_B_VRAM].buf, g->vk.b[I740_VK_B_VSTAGE].buf, e->nsurf, down);
         if (sl->vk->qpool)
             g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, sl->vk->qpool, 3);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        i740_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_HOST_READ_BIT);
         g->vk.vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
         si.pCommandBuffers    = &cb;
         g->vk.vkResetFences(g->vk.dev, 1, &sl->vk->fence);
         if (g->vk.vkQueueSubmit(g->vk.queue, 1, &si, sl->vk->fence) != VK_SUCCESS) {
-            nv_gpu_vk_fallback(&g->vk, NV_GPU_FB_SUBMIT);
+            i740_vk_fallback(&g->vk, I740_VK_FB_SUBMIT);
             e->why = FB_SUBMIT;
             return 0;
         }
@@ -1913,12 +1913,12 @@ gpu_stats(i740_eng_t *e)
 {
     const i740_gpu_t *g = e->gpu;
 
-    nv_gpu_log("i740 GPU: %llu batches, %llu triangles, %llu pixels on the GPU; %llu KB up (%llu us), %llu KB textures, %llu KB down "
+    i740_vk_log("i740 GPU: %llu batches, %llu triangles, %llu pixels on the GPU; %llu KB up (%llu us), %llu KB textures, %llu KB down "
                "(%llu us), waiting %llu us\n",
                (unsigned long long) g->batches, (unsigned long long) g->tris, (unsigned long long) g->pix,
                (unsigned long long) (g->up_bytes >> 10), (unsigned long long) g->us_up, (unsigned long long) (g->tex_bytes >> 10),
                (unsigned long long) (g->down_bytes >> 10), (unsigned long long) g->us_down, (unsigned long long) g->us_wait);
-    nv_gpu_log("i740 GPU: on the GPU: uploads %llu us, kernel %llu us, download %llu us; %llu spans in %llu rows\n",
+    i740_vk_log("i740 GPU: on the GPU: uploads %llu us, kernel %llu us, download %llu us; %llu spans in %llu rows\n",
                (unsigned long long) (g->ts_ns[0] / 1000), (unsigned long long) (g->ts_ns[1] / 1000),
                (unsigned long long) (g->ts_ns[2] / 1000), (unsigned long long) g->spans, (unsigned long long) g->rows);
 }
@@ -1929,8 +1929,8 @@ gpu_close(i740_eng_t *e)
     i740_gpu_t *g = e->gpu;
 
     gpu_wait(e, 0, 0xffffffff);
-    nv_gpu_vk_fallbacks(&g->vk, 1);
-    nv_gpu_vk_close(&g->vk);
+    i740_vk_fallbacks(&g->vk, 1);
+    i740_vk_close(&g->vk);
     free(g);
     e->gpu = NULL;
 }

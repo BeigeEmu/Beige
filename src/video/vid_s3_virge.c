@@ -5968,8 +5968,8 @@ s3d_wake_pending_flush(virge_t *virge)
  * (no telling where it draws, or rows that would alias) is drawn by the CPU
  * on the FIFO thread, after the batch, and the reason is logged.
  *
- * Vulkan is opened at run time (nv_gpu_vk.c, shared with the NVIDIA and
- * Intel lanes), so a host without it logs that the lane is off and the
+ * Vulkan is opened at run time (vid_s3_virge_vk.c, the ViRGE's own copy of
+ * the plumbing), so a host without it logs that the lane is off and the
  * render threads draw as before. VIRGE_3D_VERIFY=1 shades every batch on
  * the CPU too, serially, keeps the CPU's bytes and logs any difference.
  */
@@ -6017,7 +6017,7 @@ s3d_gpu_pending(UNUSED(virge_t *virge))
 
 #else
 
-#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/vid_s3_virge_vk.h>
 #    include <beige/virge_3d_gpu_spv.h>
 
 #    define S3D_GPU_TRIS  4096
@@ -6096,7 +6096,7 @@ static const char *const s3d_gpu_fb_name[S3D_GPU_FB_COUNT] = {
 };
 
 typedef struct s3d_gpu_t {
-    nv_gpu_vk_t vk;
+    virge_vk_t vk;
     atomic_int  busy;      /* a batch is waiting to be shaded */
     atomic_int  flush_req; /* the guest asked whether the engine is busy */
     int         verify;
@@ -6121,7 +6121,7 @@ s3d_gpu_init(virge_t *virge)
 {
     const uint32_t         vram_size = virge->vram_mask + 1;
     s3d_gpu_t             *g         = (s3d_gpu_t *) calloc(1, sizeof(s3d_gpu_t));
-    const nv_gpu_vk_desc_t d         = {
+    const virge_vk_desc_t d         = {
                 .tag       = "S3 ViRGE GPU",
                 .app_name  = "Beige S3 ViRGE",
                 .vram_size = vram_size,
@@ -6140,7 +6140,7 @@ s3d_gpu_init(virge_t *virge)
     if (!g)
         return NULL;
     g->snap = (uint8_t *) malloc(vram_size);
-    if (!g->snap || !nv_gpu_vk_open(&g->vk, &d)) {
+    if (!g->snap || !virge_vk_open(&g->vk, &d)) {
         free(g->snap);
         free(g);
         return NULL;
@@ -6183,8 +6183,8 @@ s3d_gpu_fallback(virge_t *virge, int why)
     s3d_gpu_t *g = virge->gpu;
 
     if (!g->fb[why]++)
-        nv_gpu_log("S3 ViRGE GPU: a triangle drawn on the CPU: %s\n", s3d_gpu_fb_name[why]);
-    nv_gpu_vk_fallback(&g->vk, (why == S3D_GPU_FB_SUBMIT) ? NV_GPU_FB_SUBMIT : NV_GPU_FB_NOREGION);
+        virge_vk_log("S3 ViRGE GPU: a triangle drawn on the CPU: %s\n", s3d_gpu_fb_name[why]);
+    virge_vk_fallback(&g->vk, (why == S3D_GPU_FB_SUBMIT) ? VIRGE_VK_FB_SUBMIT : VIRGE_VK_FB_NOREGION);
 }
 
 /* [lo, hi) of the batch's write ranges, rounded out to dwords and kept in VRAM. */
@@ -6275,7 +6275,7 @@ static void
 s3d_gpu_flush(virge_t *virge)
 {
     s3d_gpu_t        *g  = virge->gpu;
-    nv_gpu_vk_slot_t *sl = &g->vk.slot[0];
+    virge_vk_slot_t *sl = &g->vk.slot[0];
     uint8_t          *stage;
     uint8_t          *vram = virge->svga.vram;
     s3d_gpu_span_t   *gsp;
@@ -6292,16 +6292,16 @@ s3d_gpu_flush(virge_t *virge)
         atomic_store(&g->busy, 0);
         return;
     }
-    t0 = nv_gpu_now_us();
+    t0 = virge_vk_now_us();
     if (!g->nspans)
         goto done;
 
-    stage = (uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
-    gsp   = (s3d_gpu_span_t *) sl->rech[NV_GPU_R_SPANS].map;
-    gr    = (s3d_gpu_row_t *) sl->rech[NV_GPU_R_ROWS].map;
+    stage = (uint8_t *) g->vk.b[VIRGE_VK_B_VSTAGE].map;
+    gsp   = (s3d_gpu_span_t *) sl->rech[VIRGE_VK_R_SPANS].map;
+    gr    = (s3d_gpu_row_t *) sl->rech[VIRGE_VK_R_ROWS].map;
     cb    = sl->cb;
 
-    memcpy(sl->rech[NV_GPU_R_TRIS].map, g->gtri, sizeof(s3d_gpu_tri_t) * g->ntris);
+    memcpy(sl->rech[VIRGE_VK_R_TRIS].map, g->gtri, sizeof(s3d_gpu_tri_t) * g->ntris);
 
     /* the spans grouped by row, each row in submission order */
     memset(g->row_count, 0, sizeof(g->row_count));
@@ -6366,10 +6366,10 @@ s3d_gpu_flush(virge_t *virge)
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         g->vk.vkResetCommandBuffer(cb, 0);
         g->vk.vkBeginCommandBuffer(cb, &bi);
-        g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, nup, up);
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[VIRGE_VK_B_VSTAGE].buf, g->vk.b[VIRGE_VK_B_VRAM].buf, nup, up);
         for (int i = 0; i < 3; i++)
-            g->vk.vkCmdCopyBuffer(cb, sl->rech[NV_GPU_R_TRIS + i].buf, sl->rec[NV_GPU_R_TRIS + i].buf, 1, &rc[i]);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+            g->vk.vkCmdCopyBuffer(cb, sl->rech[VIRGE_VK_R_TRIS + i].buf, sl->rec[VIRGE_VK_R_TRIS + i].buf, 1, &rc[i]);
+        virge_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         g->vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pl, 0, 1, &sl->dset, 0, NULL);
@@ -6379,10 +6379,10 @@ s3d_gpu_flush(virge_t *virge)
         pc[2] = virge->vram_mask;
         g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         g->vk.vkCmdDispatch(cb, nrows, chunks, 1);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+        virge_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                           VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-        g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VSTAGE].buf, nw, down);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[VIRGE_VK_B_VRAM].buf, g->vk.b[VIRGE_VK_B_VSTAGE].buf, nw, down);
+        virge_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                           VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
         g->vk.vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
@@ -6441,7 +6441,7 @@ done:
     g->tris += g->ntris;
     virge->tri_count += g->ntris;
     g->ntris = g->nspans = g->ntex = 0;
-    g->us_flush += nv_gpu_now_us() - t0;
+    g->us_flush += virge_vk_now_us() - t0;
     atomic_store(&g->busy, 0);
     s3d_gpu_done(virge);
 }
@@ -6764,18 +6764,18 @@ s3d_gpu_close(virge_t *virge)
     if (!g)
         return;
     s3d_gpu_flush(virge);
-    nv_gpu_log("S3 ViRGE GPU: %llu triangles in %llu batches on the GPU (%llu spans), %llu on the CPU; %llu KB up, %llu KB back "
+    virge_vk_log("S3 ViRGE GPU: %llu triangles in %llu batches on the GPU (%llu spans), %llu on the CPU; %llu KB up, %llu KB back "
                "(%llu KB changed), %llu us flushing\n",
                (unsigned long long) (g->tris - g->cpu_tris), (unsigned long long) g->batches, (unsigned long long) g->spans,
                (unsigned long long) g->cpu_tris, (unsigned long long) (g->up_bytes >> 10), (unsigned long long) (g->down_bytes >> 10),
                (unsigned long long) (g->changed_bytes >> 10), (unsigned long long) g->us_flush);
     for (int i = 0; i < S3D_GPU_FB_COUNT; i++)
         if (g->fb[i])
-            nv_gpu_log("S3 ViRGE GPU: %llu triangles on the CPU: %s\n", (unsigned long long) g->fb[i], s3d_gpu_fb_name[i]);
+            virge_vk_log("S3 ViRGE GPU: %llu triangles on the CPU: %s\n", (unsigned long long) g->fb[i], s3d_gpu_fb_name[i]);
     if (g->verify)
-        nv_gpu_log("S3 ViRGE 3D verify: %llu batches compared, %llu differed\n", (unsigned long long) g->v_flushes,
+        virge_vk_log("S3 ViRGE 3D verify: %llu batches compared, %llu differed\n", (unsigned long long) g->v_flushes,
                    (unsigned long long) g->v_bad);
-    nv_gpu_vk_close(&g->vk);
+    virge_vk_close(&g->vk);
     free(g->snap);
     free(g);
     virge->gpu = NULL;
