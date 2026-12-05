@@ -153,6 +153,7 @@ struct mga_gpu_t {
     uint32_t         row_first[MGA_ROWS];
     uint16_t         add_rows[MGA_ROWS];
     uint32_t         hkey[ROW_HASH];
+    uint32_t         hkey2[ROW_HASH]; /* the row's Z start and widths: see row_of() */
     uint16_t         hrow[ROW_HASH];
     uint32_t         hgen[ROW_HASH];
     uint32_t         bgen; /* the batch's number, for hgen */
@@ -256,21 +257,27 @@ own_mark(mga_gpu_t *g, uint32_t lo, uint32_t hi, int write, uint32_t id)
     return 1;
 }
 
+/* The kernel's row: the spans it runs one after another, pixel x of each
+   on the same invocation. That keeps their order only where every span
+   puts pixel x on the same bytes, so a row is one ydst_lin with one
+   colour width and one Z mapping (<key2>: zrow and the widths), not just
+   one ydst_lin. */
 static int
-row_of(mga_gpu_t *g, uint32_t ydst_lin)
+row_of(mga_gpu_t *g, uint32_t ydst_lin, uint32_t key2)
 {
-    uint32_t h = (ydst_lin * 2654435761u) >> 17;
+    uint32_t h = ((ydst_lin ^ (key2 * 0x9e3779b1u)) * 2654435761u) >> 17;
 
     for (;;) {
         h &= ROW_HASH - 1;
         if (g->hgen[h] != g->bgen) {
             g->hgen[h]          = g->bgen;
             g->hkey[h]          = ydst_lin;
+            g->hkey2[h]         = key2;
             g->hrow[h]          = g->nrows;
             g->row_count[g->nrows] = 0;
             return g->nrows++;
         }
-        if (g->hkey[h] == ydst_lin)
+        if ((g->hkey[h] == ydst_lin) && (g->hkey2[h] == key2))
             return g->hrow[h];
         h++;
     }
@@ -287,7 +294,8 @@ add_marks(mga_gpu_t *g, const mga_gpu_state_t *st, uint32_t tlo, uint32_t thi, c
     const int      zw  = !!(st->flags & MGA_GS_ZWRITE);
     const int      zon = zw || st->zmode; /* without either, Z is never read */
 
-    if (g->nrows + nsp > MGA_ROWS)
+    /* owner ids 2 row + 1 (colour) and 2 row + 2 (Z) stay below SHARED */
+    if (g->nrows + nsp > MGA_ROWS - 1)
         return 0;
     for (int i = 0; i < nsp; i++) {
         const mga_gpu_span_t *s  = &sp[i];
@@ -314,9 +322,14 @@ add_marks(mga_gpu_t *g, const mga_gpu_state_t *st, uint32_t tlo, uint32_t thi, c
             if (((c0 < g->thi[t]) && (g->tlo[t] < c1)) || (zw && (z0 < g->thi[t]) && (g->tlo[t] < z1)))
                 return 0;
         }
-        rows[i] = row_of(g, s->ydst_lin);
-        id      = rows[i] + 1u;
-        if (!own_mark(g, c0, c1, 1, id) || (zon && !own_mark(g, z0, z1, zw, id)))
+        /* the row's mapping: colour width, and with Z its start and width */
+        rows[i] = row_of(g, s->ydst_lin, (zon ? ((s->zrow << 4) | 4u | ((zs == 4) ? 2u : 0u)) : 0u) | (bpp == 4));
+        if ((rows[i] + 1) * 2u >= SHARED)
+            return 0;
+        /* colour and Z own their bytes apart: a span's colour bytes may be
+           another span's Z bytes at another x, on another invocation */
+        id = rows[i] * 2u + 1u;
+        if (!own_mark(g, c0, c1, 1, id) || (zon && !own_mark(g, z0, z1, zw, id + 1u)))
             return 0;
         page_mark(g, c0, c1, 3);
         if (zon)
