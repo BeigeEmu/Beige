@@ -2805,7 +2805,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Series 2 (`n9_imagine128_2`, 105D:2339, 4/8 MB, BIOS 3.02.01; the copy under `video\cirruslogic\` is not used):
   the T2R's internal VGA and an IBM RGB526 (RGB528 at 8 MB, XFree86's rule). ID straps, as Number Nine's drivers and
   BIOS read them: 2 MB, doubled by bit 15 and again by bit 10 (4 MB = bit 15 alone); Series 1 revision 0, Series 2
-  revision 1; subsystem 0 (inferred). Inferred, both series: the register blocks and memory windows decode whatever
+  revision 1; subsystem 0, the Series 2 at 8 MB 000Ah (inferred: the NT4 miniport takes 0Ah/0Bh for an RGB528, below). Inferred, both series: the register blocks and memory windows decode whatever
   CONFIG1's enables say (the Series 2 BIOS clears bits 8-12/16/17/20 at every VGA mode set, and I2.DRV sets mode 3
   through INT 10h and goes on using them) -- but a window at the top of the address space (BAR sizing) stays
   undecoded. Series 2 only (inferred): the RGB526's PORT SEL (71h bit 0) picks the picture, VGA_CTRL staying EFh
@@ -2830,6 +2830,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   8 bpp mode keeps the palette there was: after POST entries 40h-FFh are black; the BIOS's doing). Verified on the
   3.01.03 board: POST, DOS, VESATEST, banked 101h-104h, 10Fh, 12h, 13h, 132-column text (pixel-identical to the
   Series 1), Number Nine's 2.09 Windows 95 driver at 1024x768x8/16/32 with full-screen DOS boxes.
+  Windows 3.1 and NT drivers (2026-12-05, same branch; `Driver ISOs\Number Nine Imagine 128 and Series 2 Win3x and
+  WinNT drivers.iso`). Fixes: colour area patterns are 8x8 tiles at XY0, row n at line sy + n of the source pitch
+  (I128.DRV 2.32's brush cache; inferred); the RGB526's Misc Control 1 VRAM SIZE is bit 0 alone, bit 1 reserved (the
+  NT 3.5 driver 2.01.01 writes 03h and programs a 64-bit CRT; only the RGB528's 11 is 128 bits); the 8 MB Series 2
+  reports subsystem 000Ah, which Number Nine's NT4 miniport (N9I128V2.SYS 4.102.30, `I128_dac_type`: PCI 2Eh = 0Ah/0Bh
+  an RGB528, else an RGB526) needs to program the RGB528's 128-bit port (with 0 the picture came out twice, 2048
+  wide; the value inferred). Verified: Windows 3.1 (`Work-Rigs\n9\n9-i128-w31`) with I128 2.32 on the Series 1 at
+  every depth, I2 3.404 on the Series 2 at every depth with DOS boxes and on the 3.01.03 board at 8 and 32 bpp (2.32
+  refuses the Series 2: it predates its ID); NT 3.51 (`n9-i128-nt351`) with 128N3115 on the Series 1 (1024x768x8,
+  16 bpp desktop, test bitmaps at 16/32 bpp, full-screen console and back) and I2NT201 2.01.01 on the Series 2 and
+  the 3.01.03 board (desktop 1024x768x8, test bitmaps at 8/16/32 bpp, full-screen console and back); NT4
+  (`n9-i128-nt4`, from Source Images' NT4 Workstation) with I2N4230 (IMAGINE2.INF, via a folder floppy) on the
+  Series 2 at 4 MB (test bitmaps 1024x768 at 8/16/32 bpp, live switch to 16 bpp, full-screen console), 8 MB ("IBM
+  RGB528, 8 MB", 1600x1200x32 test bitmap, console) and the 3.01.03 board (desktop, console). Guest-side: I2NT201
+  2.01.01's `I128_dac_type` always returns 0 and its modes stop at 4 MB's, so on the 8 MB board (RGB528) it still
+  shows the picture twice -- it predates that board. Open: on the 3.01.03 board under Windows 3.1 at 1024x768 a
+  full-screen DOS box's return exits or hangs Windows with 32 MB of RAM (a page fault, then a wait on paging I/O)
+  and works with 64 MB (the rig has 64 MB); root cause unproven. NT setup from the ISO fails on the ISO9660 names
+  (no Joliet: `#9I128V2.35` becomes `_9I128.35`): mount the driver folder as a floppy (`fdd load 0 wp://<folder>`).
 - **NVIDIA NV1 / SGS-Thomson STG2000** (2026-11-24, first stage; `src/video/nv/nv1/nv1_core.c`, standalone, not the
   NV3/NV4 framework; report `F:\Claude\Beige\Reports\NV1 first stage 2026-11-24.md`): "NVIDIA NV1 (Diamond Edge 3D
   3400)" (`nv1`, 10DEh, 2/4 MB VRAM) and "SGS-Thomson STG2000 (Diamond Edge 3D 2200)" (`stg2000`, 104Ah, 1/2 MB),
