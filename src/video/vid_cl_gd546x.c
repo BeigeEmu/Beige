@@ -5577,7 +5577,7 @@ laguna_gpu_run(UNUSED(laguna_t *dev))
     return 0;
 }
 #else
-#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/vid_cl_gd546x_vk.h>
 #    include <beige/laguna_3d_gpu_spv.h>
 
 /* The kernel's records (vid_cl_gd546x_3d_gpu.comp): every field 4 bytes */
@@ -5608,7 +5608,7 @@ _Static_assert(sizeof(laguna_gpu_span_t) == 22 * 4, "laguna_gpu_span_t layout");
 #    define LG_GPU_UPS 4096
 
 typedef struct laguna_gpu_t {
-    nv_gpu_vk_t   vk;
+    laguna_vk_t   vk;
     uint8_t      *shadow;    /* what the GPU's mirror of the RDRAM holds */
     uint8_t      *shadow_ok; /* per 4 KB page: shadow valid */
     uint32_t      row_count[LG_B3_ROWS], row_first[LG_B3_ROWS];
@@ -5621,7 +5621,7 @@ static int
 laguna_gpu_init(laguna_t *dev)
 {
     laguna_gpu_t          *g = (laguna_gpu_t *) calloc(1, sizeof(laguna_gpu_t));
-    const nv_gpu_vk_desc_t d = {
+    const laguna_vk_desc_t d = {
         .tag       = "Laguna GPU",
         .app_name  = "Beige Cirrus Laguna3D",
         .vram_size = dev->phys_size,
@@ -5640,7 +5640,7 @@ laguna_gpu_init(laguna_t *dev)
         return 0;
     g->shadow    = (uint8_t *) malloc(dev->phys_size);
     g->shadow_ok = (uint8_t *) calloc(1, (dev->phys_size >> 12) + 1);
-    if (!g->shadow || !g->shadow_ok || !nv_gpu_vk_open(&g->vk, &d)) {
+    if (!g->shadow || !g->shadow_ok || !laguna_vk_open(&g->vk, &d)) {
         free(g->shadow);
         free(g->shadow_ok);
         free(g);
@@ -5658,9 +5658,9 @@ laguna_gpu_close(laguna_t *dev)
 
     if (!g)
         return;
-    nv_gpu_log("Laguna GPU: %llu KB up, %llu KB down, %llu us in GPU batches\n", (unsigned long long) (g->up_bytes >> 10),
+    laguna_vk_log("Laguna GPU: %llu KB up, %llu KB down, %llu us in GPU batches\n", (unsigned long long) (g->up_bytes >> 10),
                (unsigned long long) (g->down_bytes >> 10), (unsigned long long) g->us_total);
-    nv_gpu_vk_close(&g->vk);
+    laguna_vk_close(&g->vk);
     free(g->shadow);
     free(g->shadow_ok);
     free(g);
@@ -5673,7 +5673,7 @@ static int
 laguna_gpu_upload(laguna_t *dev, uint32_t lo, uint32_t hi)
 {
     laguna_gpu_t *g     = dev->b3->gpu;
-    uint8_t      *stage = (uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
+    uint8_t      *stage = (uint8_t *) g->vk.b[LAGUNA_VK_B_VSTAGE].map;
 
     for (uint32_t pg = lo >> 12; pg <= ((hi - 1) >> 12); pg++) {
         uint32_t a = pg << 12, n = 0x1000;
@@ -5707,15 +5707,15 @@ laguna_gpu_run(laguna_t *dev)
 {
     laguna_b3_t        *b  = dev->b3;
     laguna_gpu_t       *g  = b->gpu;
-    nv_gpu_vk_slot_t   *sl = &g->vk.slot[0];
-    laguna_gpu_state_t *grs = (laguna_gpu_state_t *) sl->rech[NV_GPU_R_STATES].map;
-    laguna_gpu_span_t  *gp = (laguna_gpu_span_t *) sl->rech[NV_GPU_R_SPANS].map;
-    laguna_gpu_row_t   *gr = (laguna_gpu_row_t *) sl->rech[NV_GPU_R_ROWS].map;
+    laguna_vk_slot_t   *sl = &g->vk.slot[0];
+    laguna_gpu_state_t *grs = (laguna_gpu_state_t *) sl->rech[LAGUNA_VK_R_STATES].map;
+    laguna_gpu_span_t  *gp = (laguna_gpu_span_t *) sl->rech[LAGUNA_VK_R_SPANS].map;
+    laguna_gpu_row_t   *gr = (laguna_gpu_row_t *) sl->rech[LAGUNA_VK_R_ROWS].map;
     VkCommandBuffer     cb = sl->cb;
     VkBufferCopy        down[2];
     int                 ndown = 0, nrows = 0, nlive = 0, chunks;
     uint32_t            at = 0, pc[2];
-    uint64_t            t0 = nv_gpu_now_us();
+    uint64_t            t0 = laguna_vk_now_us();
     int                 why;
 
     if (b->ymin > b->ymax) {
@@ -5864,7 +5864,7 @@ laguna_gpu_run(laguna_t *dev)
         }
     }
     if (b->arena_used)
-        memcpy(g->vk.b[NV_GPU_B_TSTAGE].map, b->arena, b->arena_used);
+        memcpy(g->vk.b[LAGUNA_VK_B_TSTAGE].map, b->arena, b->arena_used);
 
     {
         VkCommandBufferBeginInfo bi    = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
@@ -5881,13 +5881,13 @@ laguna_gpu_run(laguna_t *dev)
         g->vk.vkResetCommandBuffer(cb, 0);
         g->vk.vkBeginCommandBuffer(cb, &bi);
         if (g->nup)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, g->nup, g->up);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[LAGUNA_VK_B_VSTAGE].buf, g->vk.b[LAGUNA_VK_B_VRAM].buf, g->nup, g->up);
         if (tc.size)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_TSTAGE].buf, g->vk.b[NV_GPU_B_TEX].buf, 1, &tc);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[LAGUNA_VK_B_TSTAGE].buf, g->vk.b[LAGUNA_VK_B_TEX].buf, 1, &tc);
         for (int i = 0; i < 4; i++)
             if (rc[i].size)
                 g->vk.vkCmdCopyBuffer(cb, sl->rech[i].buf, sl->rec[i].buf, 1, &rc[i]);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        laguna_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         g->vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pl, 0, 1, &sl->dset, 0, NULL);
@@ -5896,10 +5896,10 @@ laguna_gpu_run(laguna_t *dev)
         pc[1] = dev->phys_size;
         g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         g->vk.vkCmdDispatch(cb, nrows, chunks, 1);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        laguna_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
-        g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VRAM].buf, g->vk.b[NV_GPU_B_VSTAGE].buf, ndown, down);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[LAGUNA_VK_B_VRAM].buf, g->vk.b[LAGUNA_VK_B_VSTAGE].buf, ndown, down);
+        laguna_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_HOST_READ_BIT);
         g->vk.vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
@@ -5916,7 +5916,7 @@ laguna_gpu_run(laguna_t *dev)
 
     /* the lines out: the GPU's bytes are now the mirror's */
     {
-        const uint8_t *stage = (const uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
+        const uint8_t *stage = (const uint8_t *) g->vk.b[LAGUNA_VK_B_VSTAGE].map;
 
         if (b->verify) {
             uint32_t bad = 0, first = 0, fa = 0;
@@ -5957,7 +5957,7 @@ laguna_gpu_run(laguna_t *dev)
         }
     }
     b->gpu_batches++;
-    g->us_total += nv_gpu_now_us() - t0;
+    g->us_total += laguna_vk_now_us() - t0;
     return 1;
 
 fallback:

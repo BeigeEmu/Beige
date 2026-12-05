@@ -315,7 +315,7 @@ if(BUILD_TESTING)
 
         # The Laguna3D's GPU lane against its CPU renderer
         add_executable(laguna_3d_gpu_tests laguna_3d_gpu_test.c
-            ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
+            ${PROJECT_SOURCE_DIR}/src/video/vid_cl_gd546x_vk.c)
         target_compile_definitions(laguna_3d_gpu_tests PRIVATE LAGUNA_GPU_HAVE_VULKAN)
         target_include_directories(laguna_3d_gpu_tests PRIVATE
             ${PROJECT_SOURCE_DIR}/src/include

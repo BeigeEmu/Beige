@@ -2693,8 +2693,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   by `laguna_3d_span()` without the lane, or kept in a batch (`laguna_b3_t`: states, spans, an arena with each map
   and TLUT the batch uses, snapshotted by `tex_gen`/`tlut_gen`). A batch shares one colour/Z geometry and is drawn
   by `vid_cl_gd546x_3d_gpu.comp` (SPIR-V in `laguna_3d_gpu_spv.h`, `scripts/regen-laguna-gpu-spv.sh`; through
-  `nv_gpu_vk.c`, unchanged): a workgroup per row walking the row's spans in submission order, so the bytes are the
-  CPU's; the changed VRAM pages go up, the drawn lines come back. `laguna_3d_sync()` flushes before every other
+  its own copy of the Vulkan plumbing, `vid_cl_gd546x_vk.c`/`.h`, not the NVIDIA lanes' `nv_gpu_vk.c`): a workgroup
+  per row walking the row's spans in submission order, so the bytes are the CPU's; the changed VRAM pages go up, the
+  drawn lines come back. `laguna_3d_sync()` flushes before every other
   RDRAM access (frame buffer and VGA window, BitBLTs, resize/auto BLTs, host data, V-Port, display-list frame buffer
   writes, reset), at vblank, when full, on a geometry change and before a map is read from lines the batch draws.
   On the CPU, logged once each by reason: primitives with host-memory colour/Z buffers, Z collision/Z_Hit, 8-bit Z

@@ -19,7 +19,8 @@
  *          mismatch. Skipped without a Vulkan device.
  *
  *          The card's code is included as C; the rest of the emulator is
- *          stand-ins below. nv_gpu_vk.c is linked as it is.
+ *          stand-ins below. Its Vulkan plumbing, vid_cl_gd546x_vk.c, is
+ *          linked as it is.
  *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *
@@ -75,7 +76,7 @@ fatal(const char *fmt, ...)
     exit(2);
 }
 
-/* nv_gpu_vk.c's telemetry file (NV_GPU_TELEMETRY, never set here) */
+/* vid_cl_gd546x_vk.c's telemetry file (LAGUNA_VK_TELEMETRY, never set here) */
 char usr_path[1024];
 
 FILE *
