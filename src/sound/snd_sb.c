@@ -9516,7 +9516,7 @@ static const device_config_t ess_688_config[] = {
     },
     {
         .name           = "ide_ctrl",
-        .description    = "IDE Controller",
+        .description    = "IDE controller",
         .type           = CONFIG_HEX16,
         .default_string = NULL,
         .default_int    = 0x0000,
@@ -9625,7 +9625,7 @@ static const device_config_t ess_1688_config[] = {
     },
     {
         .name           = "ide_ctrl",
-        .description    = "IDE Controller",
+        .description    = "IDE controller",
         .type           = CONFIG_HEX16,
         .default_string = NULL,
         .default_int    = 0x0000,
