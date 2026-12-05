@@ -308,6 +308,7 @@ mach64_ragepro_bm_gui_dword(mach64_t *mach64, uint32_t target, uint32_t val)
     if ((target & 0x7ff800) != BM_APERTURE_REGS) {
         /* A run into the frame buffer. */
         target &= mach64->vram_mask & ~3;
+        mach64_gpu_touch(mach64, target, 4);
         *(uint32_t *) &svga->vram[target]   = val;
         svga->changedvram[target >> 12]     = svga->monitor->mon_changeframecount;
         return;
@@ -464,6 +465,7 @@ mach64_ragepro_bm_copy(mach64_t *mach64, int to_host)
 
     if (!count)
         return;
+    mach64_gpu_sync(mach64);
     /* The framebuffer aperture includes the register window. ATIMIAAE
        submits its authentication packets with BUS_MASTER_OP=1, not 3:
        copying those bytes into backing VRAM loses the register writes. */
