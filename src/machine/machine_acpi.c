@@ -87,6 +87,9 @@ machine_acpi_reset(acpi_t *dev)
         dev->regs.gpireg[2] = 0xcd;
         /* Bit 5 must be set at reset to disable the A17 xor for the Flash. */
         dev->regs.gporeg[3] |= 0x20;
+    } else if (is_board(machine_at_acerm21a_init)) {
+        /* Bits 0 (A18) and 2 (A17) must be set at reset to select Bank 3 (0x60000-0x7FFFF). */
+        dev->regs.gporeg[3] |= 0x05;
     } else if (is_board(machine_at_bx6_init))
         /* Bit 3 must be cleared to enable the CPU Soft Menu on the ABIT AB-BX6
            BIOS revision EG. */
@@ -165,6 +168,8 @@ machine_acpi_gpo_write(acpi_t *dev, uint16_t addr, uint32_t old, uint32_t val)
                 hdc_onboard_enabled = (val & 0x01);
             else if ((addr == 0x37) && is_board(machine_at_acerv66ma_init))
                 sst_set_xor(!(val & 0x20));
+            else if ((addr == 0x37) && is_board(machine_at_acerm21a_init))
+                sst_set_xor_mask(((!(val & 0x01)) << 18) | ((!(val & 0x04)) << 17));
             break;
 
         case VEN_VIA:
