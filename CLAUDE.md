@@ -685,8 +685,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   format, sampler, blend, fog, Z, clip, dither, filter and both perspective scales; `VT_*` pins a feature; exits 77
   without Vulkan): 25841 triangles in 9428 batches, 0 differ. Verified on `Work-Rigs\vk-virge\vk-virge-w98` (Win98
   SE's inbox ViRGE/DX driver, 3DMark 99 MAX at 800x600x16): Game 1 with `VIRGE_3D_VERIFY`, 105441 triangles in 2397
-  batches, 0 differ, none on the CPU. The benchmark stops at Game 2's "Processing textures" with the CPU renderer too
-  (EIP frozen at an FLD at B00D4004h with IF set and no interrupt taken: not the lane). Report:
+  batches, 0 differ, none on the CPU. The benchmark hangs at Game 2's "Processing textures" with the CPU renderer too:
+  the guest loops at B00D4004h (`while (u < 0) u += 128.0`) on a NaN u, from the inbox driver's triangle setup
+  (FDIVR at B00EE560h) dividing by a zero area -- two vertices clamped to screen (0,0) -- with no zero-area check.
+  The guest's bug, not the lane's nor the x87's (both FPUs, interpreter and recompiler hang alike). Report:
   `F:\Claude\Beige\Reports\Vulkan ports\virge.md`.
 - Aquarius VGA-22, an NCR 77C22E on 16-bit ISA (2026-12-02, `src/video/vid_ncr77c22.c`, `aquarius_vga22`;
   SC11483 RAMDAC, 512 KB/1 MB/2 MB, default 1 MB; BIOS NCR & Award N2.6, `roms/video/ncr/aquarius_vga22_ncr77c22e_n2.6.bin`).
@@ -1689,6 +1691,24 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     SAA7114/Bt869 (`vid_tv_i2c.c`) on the VS bus: the decoder feeds `vid_vinput.c` into Stream A. VTG
     InterruptLine raises bit 5; VideoControl reads BypassPending/GPPending. `dev p2 vs` dumps the unit.
     Win2000's perm2 driver passes DxDiag; no Win9x driver fits these boards (Creative's checks its own).
+    3D on the host GPU (2026-12-04, option "Draw 3D on the host GPU (Vulkan)", `gpu_raster`, off; report
+    `Reports\Vulkan ports\permedia2.md`): a 3D trapezoid or rectangle (`r->use3d`) is walked in
+    `p2_raster_start/continue` as `p2_raster_run()` would (`p2g_capture()`: the raster state ends where the
+    CPU leaves it; the span error folded into each span's start values) into a batch of register states,
+    primitives and spans; `vid_permedia2_gpu.comp` (SPIR-V via `scripts/regen-permedia2-gpu-spv.sh`) is
+    `p2_fragment_3d()` per pixel, each row's spans in capture order, byte-masked atomic VRAM writes. S/T are
+    integers reproducing the CPU's doubles exactly (`vid_permedia2_gpu_coord.h`, shared by C and GLSL; test
+    `Permedia2.GpuCoord`), so the device needs shaderInt64 (`nv_gpu_vk_desc_t.shader_int64`). A batch runs
+    synchronously whenever anything else touches VRAM (`P2_GPU_SYNC`: p2_fb_read/write, the LFB and VGA
+    apertures, the video streams, vsync, `dev` dumps, reset, close); only its FB/LB/texture ranges go up and
+    its FB/LB ranges come back. Primitives the lane does not take run on the CPU, each reason logged once
+    and counted (`p2g_why_names[]`: other primitives, packed reads, host-memory textures, LB source reads,
+    odd pitch, x outside [0, pitch), S/T/Q past 2^52, colour/depth/texture bytes that meet). The shader's
+    `shade` word holds the shade flag in bits 7:0 and the pixel size in 15:8 (testing the whole word made
+    every flat primitive black, alpha 0). `P2_GPU_VERIFY=1` draws every batch again on the CPU from the same
+    VRAM, compares and keeps the CPU's bytes; `P2_GPU_VERIFY_DUMP=1` logs the first differing batches'
+    primitives, spans and bytes. Verified: Win2000 perm2, Final Reality 1.01 (D3D, P55C 233): 5008 batches,
+    2.89 M primitives on the GPU, 373 on the CPU (overlap), 0 bytes differed.
   - NVIDIA RIVA 128 (report section 2): PME is a register file (an idle media port); PMC INTR_EN_0
     is a 0/1/2 field resetting to 0, the INTR_0 SOFTWARE bit is read/write, INTR_READ_0 at 160h; NV_USER reads
     only FREE (10h) and zeros. RAMRO reason codes stay unverified (no document covers PFIFO/RAMRO).

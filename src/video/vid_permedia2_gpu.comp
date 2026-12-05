@@ -1,0 +1,895 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          3Dlabs Permedia 2 GPU lane: the 3D fragment path of
+ *          vid_permedia2.c (p2_fragment_3d() and the units it calls:
+ *          scissor, stipple, colour DDA, texture address, read, filter
+ *          and YUV unit, texture application, fog, stencil/depth,
+ *          alpha blend, dither, logic op, write masks) as a compute
+ *          kernel. One invocation is one pixel of one row; it walks the
+ *          row's spans in submission order, so overlapping primitives
+ *          land as on the CPU. Byte writes go through atomics: the
+ *          pixels next to it share words. Integer only (64-bit where
+ *          the CPU uses int64_t); the texture coordinates' doubles are
+ *          reproduced bit for bit by vid_permedia2_gpu_coord.h.
+ *          The SPIR-V is in src/include/beige/permedia2_gpu_spv.h
+ *          (scripts/regen-permedia2-gpu-spv.sh).
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(local_size_x = 64) in;
+
+#define P2M_GLSL
+#include "vid_permedia2_gpu_coord.h"
+
+/* The state record's registers (p2_gpu_state_tags[] in vid_permedia2.c,
+   same order), then the texel LUT (its first 16 entries the LUT
+   registers) from S_LUT. */
+#define S_SCISSOR_MODE 0
+#define S_SCISSOR_MIN  1
+#define S_SCISSOR_MAX  2
+#define S_SCREEN_SIZE  3
+#define S_STIPPLE_MODE 4
+#define S_STIPPLE_PAT  5 /* 8 */
+#define S_CDM          13
+#define S_CONST_COLOR  14
+#define S_COLOR        15
+#define S_TCM          16
+#define S_KS_START     17
+#define S_KD_START     18
+#define S_TRM          19
+#define S_TAM          20
+#define S_YUV          21
+#define S_TDF          22
+#define S_TMF          23
+#define S_LUTM         24
+#define S_LUT_INDEX    25
+#define S_TEX_BASE     26
+#define S_AMAP_LO      27
+#define S_AMAP_HI      28
+#define S_CHROMA_LO    29
+#define S_CHROMA_HI    30
+#define S_FOG_MODE     31
+#define S_FOG_COLOR    32
+#define S_DEPTH_MODE   33
+#define S_STENCIL_MODE 34
+#define S_WINDOW       35
+#define S_LB_READ_MODE 36
+#define S_LB_READ_FMT  37
+#define S_LB_WRITE_FMT 38
+#define S_STENCIL_DATA 39
+#define S_LB_BASE      40
+#define S_DEPTH        41
+#define S_STENCIL      42
+#define S_LB_WRITE     43
+#define S_FB_WRITE     44
+#define S_FB_BASE      45
+#define S_FB_PIXEL_OFF 46
+#define S_FB_WCONFIG   47
+#define S_ABM          48
+#define S_DITHER       49
+#define S_FB_READ_MODE 50
+#define S_SOFT_MASK    51
+#define S_LOP          52
+#define S_HW_MASK      53
+#define S_LUT          64
+#define S_SIZE         320
+
+#define RENDER_AREA_STIPPLE 0x1u
+#define RENDER_TEXTURE      0x2000u
+#define RENDER_FOG          0x4000u
+#define FBRM_DST_ENABLE     0x400u
+#define FBRM_ORIGIN_BOT     0x10000u
+
+/* p2_gpu_prim_t: d[] the X steps of R, G, B, Z, S, T, Q, F, Ks, Kd. */
+struct prim_t {
+    int64_t d[10];
+    uint    state, cmd, shade, alpha;
+};
+
+/* p2_gpu_span_t: v[0] the span error, v[1..10] the row's start values,
+   in prim_t's d[] order. */
+struct span_t {
+    int64_t v[11];
+    int     y, x0, xs, ncols;
+    uint    prim, pad;
+};
+
+layout(std430, binding = 0) coherent buffer Mem { uint mem[]; };
+layout(std430, binding = 1) readonly buffer Texm { uint texm[]; }; /* unused */
+layout(std430, binding = 2) readonly buffer States { uint st[]; };
+layout(std430, binding = 3) readonly buffer Prims { prim_t prims[]; };
+layout(std430, binding = 4) readonly buffer Spans { span_t spans[]; };
+layout(std430, binding = 5) readonly buffer Chunks { ivec4 chunks[]; }; /* two a chunk: y, x0, x1, -; first, count, -, - */
+
+layout(push_constant) uniform PC {
+    uint nchunks;
+    uint vram_size;
+    uint gx; /* chunks in a row of the dispatch */
+    uint pad;
+} pc;
+
+uint g_sb; /* the state's first word */
+#define R(i) st[g_sb + uint(i)]
+
+/* ---- memory (p2_fb_read / p2_fb_write) ---- */
+uint
+rd8(int64_t a)
+{
+    return (mem[uint(a >> 2)] >> (uint(a & 3) * 8u)) & 0xffu;
+}
+
+uint
+fb_read(int64_t addr, int bpp)
+{
+    uint v = 0u;
+
+    if ((addr < 0) || (addr > int64_t(pc.vram_size) - bpp))
+        return 0u;
+    for (int i = 0; i < bpp; i++)
+        v |= rd8(addr + i) << (uint(i) * 8u);
+    return v;
+}
+
+void
+fb_write(int64_t addr, int bpp, uint val, uint hwmask)
+{
+    if ((addr < 0) || (addr > int64_t(pc.vram_size) - bpp))
+        return;
+    /* A word at a time: the bytes of this pixel, through the lane masks. */
+    int i = 0;
+    while (i < bpp) {
+        const int64_t a    = addr + i;
+        const uint    w    = uint(a >> 2);
+        uint          wm   = 0u;
+        uint          bits = 0u;
+
+        while ((i < bpp) && (uint((addr + i) >> 2) == w)) {
+            const uint lane = uint((addr + i) & 3);
+            const uint m    = (hwmask >> (lane * 8u)) & 0xffu;
+
+            wm |= m << (lane * 8u);
+            bits |= (((val >> (uint(i) * 8u)) & m) << (lane * 8u));
+            i++;
+        }
+        if (wm != 0u) {
+            atomicAnd(mem[w], ~wm);
+            atomicOr(mem[w], bits);
+        }
+    }
+}
+
+/* ---- helpers ---- */
+int
+sext(uint v, int bits)
+{
+    return int(v << uint(32 - bits)) >> (32 - bits);
+}
+
+uint
+pitch_of(uint mode)
+{
+    uint p = 0u;
+
+    for (int i = 0; i < 9; i += 3) {
+        const uint pp = (mode >> uint(i)) & 7u;
+
+        if (pp != 0u)
+            p += 1u << (pp + 4u);
+    }
+    return p;
+}
+
+uint
+clamp255(int64_t v)
+{
+    return uint(max(int64_t(0), min(int64_t(255), v)));
+}
+
+uvec4
+unpack_abgr(uint v)
+{
+    return uvec4(v & 0xffu, (v >> 8) & 0xffu, (v >> 16) & 0xffu, v >> 24);
+}
+
+uint
+pack_abgr(uvec4 c)
+{
+    return c.x | (c.y << 8) | (c.z << 16) | (c.w << 24);
+}
+
+uint
+logic_op(uint op, uint s, uint d)
+{
+    switch (op & 15u) {
+        case 0u: return 0u;
+        case 1u: return s & d;
+        case 2u: return s & ~d;
+        case 3u: return s;
+        case 4u: return ~s & d;
+        case 5u: return d;
+        case 6u: return s ^ d;
+        case 7u: return s | d;
+        case 8u: return ~(s | d);
+        case 9u: return ~(s ^ d);
+        case 10u: return ~d;
+        case 11u: return s | ~d;
+        case 12u: return ~s;
+        case 13u: return ~s | d;
+        case 14u: return ~(s & d);
+        default: return 0xffffffffu;
+    }
+}
+
+/* p2_color_fmts: r, g, b, a widths and the base bit. */
+uvec4
+fmt_widths(uint fmt)
+{
+    switch (fmt & 31u) {
+        case 0u: return uvec4(8, 8, 8, 8);
+        case 1u: return uvec4(5, 5, 5, 1);
+        case 2u: return uvec4(4, 4, 4, 4);
+        case 5u: return uvec4(3, 3, 2, 0);
+        case 6u: return uvec4(3, 3, 2, 0);
+        case 9u: return uvec4(2, 3, 2, 1);
+        case 10u: return uvec4(2, 3, 2, 1);
+        case 11u: return uvec4(2, 3, 2, 0);
+        case 12u: return uvec4(2, 3, 2, 0);
+        case 13u: return uvec4(5, 5, 5, 1);
+        case 16u: return uvec4(5, 6, 5, 0);
+        case 17u: return uvec4(5, 6, 5, 0);
+        default: return uvec4(0, 0, 0, 0);
+    }
+}
+
+uint
+fmt_base(uint fmt)
+{
+    switch (fmt & 31u) {
+        case 6u:
+        case 10u:
+        case 12u: return 8u;
+        case 13u:
+        case 17u: return 16u;
+        default: return 0u;
+    }
+}
+
+/* The table's "8888" entry has r = 8; the CPU's unknown entries are all
+   zero widths and also read as 8888 (f->r == 0). Entry 0 is 8888 too:
+   both go the !f->r way only for zero widths, so entry 0 (r = 8) goes the
+   field way -- which for 8/8/8/8 at base 0 is the same as the 8888 way
+   in p2_unpack (shift or scale of 8 bits is the identity) but not in
+   p2_format_color, handled there. */
+uint
+expand(uint v, uint bits, bool shift)
+{
+    if (bits == 0u)
+        return 0u;
+    v &= (1u << bits) - 1u;
+    if (shift)
+        return v << (8u - bits);
+    return (v * 255u + ((1u << bits) - 1u) / 2u) / ((1u << bits) - 1u);
+}
+
+uvec4
+unpack_fmt(uint v, uint fmt, bool rgb, bool shift_color, bool shift_alpha)
+{
+    const uvec4 f = fmt_widths(fmt);
+    uvec4       c;
+    uint        pos = 0u;
+
+    if (f.x == 0u) {
+        c.x = rgb ? ((v >> 16) & 0xffu) : (v & 0xffu);
+        c.y = (v >> 8) & 0xffu;
+        c.z = rgb ? (v & 0xffu) : ((v >> 16) & 0xffu);
+        c.w = v >> 24;
+        return c;
+    }
+    v >>= fmt_base(fmt);
+    if (rgb) {
+        c.z = expand(v, f.z, shift_color);
+        pos += f.z;
+        c.y = expand(v >> pos, f.y, shift_color);
+        pos += f.y;
+        c.x = expand(v >> pos, f.x, shift_color);
+        pos += f.x;
+    } else {
+        c.x = expand(v, f.x, shift_color);
+        pos += f.x;
+        c.y = expand(v >> pos, f.y, shift_color);
+        pos += f.y;
+        c.z = expand(v >> pos, f.z, shift_color);
+        pos += f.z;
+    }
+    c.w = (f.w != 0u) ? expand(v >> pos, f.w, shift_alpha) : 0xffu;
+    return c;
+}
+
+/* p2_format_color */
+uint
+format_color(uint v, int x, int y)
+{
+    const uint dm  = R(S_DITHER);
+    const uint fmt = ((dm >> 2) & 15u) | ((dm >> 12) & 16u);
+    const bool rgb = (dm & 0x400u) != 0u;
+    const uvec4 f  = fmt_widths(fmt);
+    uvec4      c;
+    uint       packed;
+    uint       pos;
+
+    if ((dm & 1u) == 0u)
+        return v;
+    if (fmt == 14u)
+        return (v & 0xffu) * 0x01010101u;
+    c = unpack_abgr(v);
+    if (((dm >> 12) & 3u) != 0u)
+        c.w = (((dm >> 12) & 3u) == 1u) ? 0u : 0xf8u;
+    if (f.x == 0u) /* 8888 (zero widths: the CPU table's unknown entries) */
+        return rgb ? (c.z | (c.y << 8) | (c.x << 16) | (c.w << 24)) : pack_abgr(c);
+    if ((dm & 2u) != 0u) {
+        const uint dtab = ((((uint(y) + (dm >> 8)) & 1u) == 0u) ? (((uint(x) + (dm >> 6)) & 1u) == 0u ? 0u : 2u)
+                                                                    : (((uint(x) + (dm >> 6)) & 1u) == 0u ? 3u : 1u));
+
+        c.x = min(255u, c.x + ((dtab << (8u - f.x)) >> 2));
+        c.y = min(255u, c.y + ((dtab << (8u - f.y)) >> 2));
+        c.z = min(255u, c.z + ((dtab << (8u - f.z)) >> 2));
+    }
+    {
+        const uint v0 = rgb ? c.z : c.x;
+        const uint v2 = rgb ? c.x : c.z;
+        const uint w0 = rgb ? f.z : f.x;
+        const uint w2 = rgb ? f.x : f.z;
+
+        packed = (v0 >> (8u - w0));
+        pos    = w0;
+        packed |= (c.y >> (8u - f.y)) << pos;
+        pos += f.y;
+        packed |= (v2 >> (8u - w2)) << pos;
+        pos += w2;
+        if (f.w != 0u)
+            packed |= (c.w >> (8u - f.w)) << pos;
+        pos += f.w;
+    }
+    if ((fmt == 11u) || (fmt == 12u))
+        packed += 64u;
+    if (pos <= 8u)
+        return (packed | (packed << 8)) * 0x00010001u;
+    if (pos <= 16u)
+        return packed | (packed << 16);
+    return packed;
+}
+
+/* ---- texture ---- */
+int
+tex_wrap(int v, uint bits, uint mode)
+{
+    const int size = 1 << bits;
+
+    switch (mode & 3u) {
+        case 1u:
+            return v & (size - 1);
+        case 2u:
+            v &= 2 * size - 1;
+            return (v < size) ? v : (2 * size - 1 - v);
+        default:
+            return max(0, min(size - 1, v));
+    }
+}
+
+bool
+in_bounds(uvec4 c, uint lower, uint upper)
+{
+    for (int i = 0; i < 4; i++) {
+        const uint lo = (lower >> (uint(i) * 8u)) & 0xffu;
+        const uint hi = (upper >> (uint(i) * 8u)) & 0xffu;
+
+        if ((c[i] < lo) || (c[i] > hi))
+            return false;
+    }
+    return true;
+}
+
+uint
+lut(uint i)
+{
+    return R(S_LUT + i);
+}
+
+/* p2_texel: 1, or 0 if the alpha map rejected it. */
+int
+texel(int s, int t, int fx, int fy, out uvec4 c)
+{
+    const uint trm  = R(S_TRM);
+    const uint tmf  = R(S_TMF);
+    const uint tdf  = R(S_TDF);
+    const uint lutm = R(S_LUTM);
+    const uint fmt  = (tdf & 15u) | ((tdf >> 2) & 16u);
+    const bool rgb  = (tdf & 0x20u) != 0u;
+    int64_t    tex;
+    uint       v;
+
+    s   = tex_wrap(s, (trm >> 9) & 15u, (trm >> 1) & 3u);
+    t   = tex_wrap(t, (trm >> 13) & 15u, (trm >> 3) & 3u);
+    tex = int64_t(R(S_TEX_BASE) & 0xffffffu) + int64_t(t) * int64_t(pitch_of(tmf)) * (((tmf & (1u << 16)) != 0u) ? -1 : 1) + s;
+
+    switch ((tmf >> 19) & 7u) {
+        case 1u: v = fb_read(tex * 2, 2); break;
+        case 2u: v = fb_read(tex * 4, 4); break;
+        case 3u: v = (fb_read(tex >> 1, 1) >> (uint(tex & 1) << 2)) & 15u; break;
+        case 4u: v = fb_read(tex * 3, 3); break;
+        default: v = fb_read(tex, 1); break;
+    }
+
+    if ((fmt == 14u) || (fmt == 15u)) {
+        if ((lutm & 1u) != 0u) {
+            if ((lutm & 2u) != 0u) {
+                const uint ppe = (lutm >> 10) & 3u;
+
+                v = ((uint(fy) & 7u) * (8u >> ppe)) + ((uint(fx) & 7u) >> ppe);
+            } else if (fmt == 15u)
+                v += R(S_LUT_INDEX);
+            v = (v + ((lutm >> 2) & 0xffu)) & 0xffu;
+            v = lut(v);
+        } else
+            v = v | (v << 8) | (v << 16);
+        c = unpack_fmt(v | 0xff000000u, 0u, false, false, false);
+    } else if ((fmt == 18u) || (fmt == 19u)) {
+        if (fmt == 19u) {
+            const uint w   = fb_read((tex ^ 1) * 2, 2);
+            const uint own = rgb ? (v & 0xffu) : ((v >> 8) & 0xffu);
+            const uint oth = rgb ? (w & 0xffu) : ((w >> 8) & 0xffu);
+
+            c.x = rgb ? ((v >> 8) & 0xffu) : (v & 0xffu);
+            c.y = ((tex & 1) != 0) ? oth : own;
+            c.z = ((tex & 1) != 0) ? own : oth;
+            c.w = 0xffu;
+        } else
+            c = unpack_fmt(v, 0u, rgb, false, false);
+    } else
+        c = unpack_fmt(v, fmt, rgb, false, false);
+
+    if ((tdf & 0x10u) != 0u)
+        c.w = 0xffu;
+
+    if ((tdf & 0x180u) != 0u) {
+        const bool inb = in_bounds(c, R(S_AMAP_LO), R(S_AMAP_HI));
+
+        if ((((tdf >> 7) & 3u) == 1u) ? !inb : inb) {
+            c.w = 0u;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+uint
+clamp8(int v)
+{
+    return uint(max(0, min(255, v)));
+}
+
+uvec4
+yuv_to_rgb(uvec4 cc)
+{
+    const int y = (int(cc.x) - 16) * 76284;
+    const int u = int(cc.y) - 128;
+    const int v = int(cc.z) - 128;
+    const int r = (y + 104595 * v + 32768) >> 16;
+    const int g = (y - 25690 * u - 53281 * v + 32768) >> 16;
+    const int b = (y + 132186 * u + 32768) >> 16;
+
+    return uvec4(clamp8(r), clamp8(g), clamp8(b), cc.w);
+}
+
+/* p2_texture_3d: 0 dropped by the chroma test, 2 untextured, else 1. */
+int
+texture_3d(int64_t ss, int64_t tt, int64_t qq, int fx, int fy, out uvec4 c)
+{
+    const uint trm   = R(S_TRM);
+    const uint yuv   = R(S_YUV);
+    const int  persp = ((R(S_TAM) & 2u) != 0u) ? 1 : 0;
+
+    if ((trm & (1u << 17)) != 0u) {
+        const int64_t cs = p2m_coord(ss, qq, persp, 1);
+        const int64_t ct = p2m_coord(tt, qq, persp, 1);
+        const int     s0 = int(cs >> 9);
+        const int     t0 = int(ct >> 9);
+        const int     ws = int(cs & 511);
+        const int     wt = int(ct & 511);
+        uvec4         c00, c10, c01, c11;
+        const int     k00 = texel(s0, t0, fx, fy, c00);
+        const int     k10 = texel(s0 + 1, t0, fx, fy, c10);
+        const int     k01 = texel(s0, t0 + 1, fx, fy, c01);
+        const int     k11 = texel(s0 + 1, t0 + 1, fx, fy, c11);
+        const int     w00 = (256 - ws) * (256 - wt);
+        const int     w10 = ws * (256 - wt);
+        const int     w01 = (256 - ws) * wt;
+        const int     w11 = ws * wt;
+        const int     wc  = k00 * w00 + k10 * w10 + k01 * w01 + k11 * w11;
+
+        for (int i = 0; i < 3; i++)
+            c[i] = (wc != 0) ? uint((int64_t(c00[i]) * k00 * w00 + int64_t(c10[i]) * k10 * w10 + int64_t(c01[i]) * k01 * w01
+                                     + int64_t(c11[i]) * k11 * w11) / int64_t(wc))
+                             : 0u;
+        c.w = (c00.w * uint(w00) + c10.w * uint(w10) + c01.w * uint(w01) + c11.w * uint(w11)) >> 16;
+    } else
+        texel(int(p2m_coord(ss, qq, persp, 0)), int(p2m_coord(tt, qq, persp, 0)), fx, fy, c);
+
+    {
+        const uint  tdf = R(S_TDF);
+        const uint  fmt = (tdf & 15u) | ((tdf >> 2) & 16u);
+        const uvec4 pre = c;
+
+        if (((yuv & 1u) != 0u) && ((fmt == 18u) || (fmt == 19u)))
+            c = yuv_to_rgb(c);
+        if ((yuv & 6u) != 0u) {
+            const bool inb  = in_bounds(((yuv & 8u) != 0u) ? c : pre, R(S_CHROMA_LO), R(S_CHROMA_HI));
+            const bool pass = (((yuv >> 1) & 3u) == 1u) ? inb : !inb;
+
+            if (!pass)
+                return ((yuv & 0x10u) != 0u) ? 2 : 0;
+        }
+        if ((yuv & 0x20u) != 0u)
+            return 2;
+    }
+    return 1;
+}
+
+uvec4
+apply_texture(uvec4 f, uvec4 t, int ks, int kd)
+{
+    const uint tcm  = R(S_TCM);
+    const uint mode = (tcm >> 1) & 7u;
+
+    if ((tcm & 0x10u) != 0u) {
+        if ((mode & 1u) != 0u) {
+            for (int i = 0; i < 3; i++)
+                f[i] = (t[i] * t.w + f[i] * (255u - t.w)) / 255u;
+        } else {
+            for (int i = 0; i < 3; i++)
+                f[i] = t[i];
+            f.w = t.w * f.w / 255u;
+        }
+        if ((mode & 2u) != 0u) {
+            for (int i = 0; i < 4; i++)
+                f[i] = clamp255((int64_t(f[i]) * kd) >> 8);
+        }
+        if ((mode & 4u) != 0u) {
+            for (int i = 0; i < 4; i++)
+                f[i] = clamp255(int64_t(f[i]) + ((ks * 255) >> 8));
+        }
+        return f;
+    }
+
+    switch (mode & 3u) {
+        case 0u:
+            for (int i = 0; i < 4; i++)
+                f[i] = (t[i] * f[i] + 127u) / 255u;
+            break;
+        case 1u:
+            for (int i = 0; i < 3; i++)
+                f[i] = (t[i] * t.w + f[i] * (255u - t.w) + 127u) / 255u;
+            break;
+        default:
+            f = t;
+            break;
+    }
+    if ((mode & 4u) != 0u) {
+        for (int i = 0; i < 3; i++)
+            f[i] = clamp255(int64_t(f[i]) + ((ks * 255) >> 8));
+    }
+    return f;
+}
+
+/* ---- stencil and depth ---- */
+bool
+compare(uint func, uint frag, uint src)
+{
+    switch (func & 7u) {
+        case 0u: return false;
+        case 1u: return frag < src;
+        case 2u: return frag == src;
+        case 3u: return frag <= src;
+        case 4u: return frag > src;
+        case 5u: return frag != src;
+        case 6u: return frag >= src;
+        default: return true;
+    }
+}
+
+uint
+stencil_op(uint op, uint s, uint ref, uint mx)
+{
+    switch (op & 7u) {
+        case 1u: return 0u;
+        case 2u: return ref;
+        case 3u: return (s < mx) ? s + 1u : mx;
+        case 4u: return (s != 0u) ? s - 1u : 0u;
+        case 5u: return ~s & mx;
+        default: return s;
+    }
+}
+
+/* p2_lb_fragment, without the source-offset reads (the lane leaves those
+   primitives to the CPU). */
+bool
+lb_fragment(int x, int y, int64_t z)
+{
+    const uint dm    = R(S_DEPTH_MODE);
+    const uint sm    = R(S_STENCIL_MODE);
+    const uint win   = R(S_WINDOW);
+    const uint lrm   = R(S_LB_READ_MODE);
+    const uint rfmt  = R(S_LB_READ_FMT);
+    const uint wfmt  = R(S_LB_WRITE_FMT);
+    const uint sd    = R(S_STENCIL_DATA);
+    const bool depth = (dm & 1u) != 0u;
+    const bool sten  = (sm & 1u) != 0u;
+    const bool force = (win & 8u) != 0u;
+    const uint rdmax = ((rfmt & 3u) == 3u) ? 0x7fffu : 0xffffu;
+    const uint wdmax = ((wfmt & 3u) == 3u) ? 0x7fffu : 0xffffu;
+    const bool wsten = (((wfmt >> 2) & 3u) == 3u) && (wdmax == 0x7fffu);
+    const int64_t addr = (int64_t(R(S_LB_BASE) & 0xffffffu) +
+                          int64_t(y) * int64_t(pitch_of(lrm)) * (((lrm & (1u << 18)) != 0u) ? -1 : 1) + x) * 2;
+    uint old, src_z, src_s, frag_z, new_z, new_s;
+    bool spass = true;
+    bool zpass = true;
+
+    if (!depth && !sten && !force)
+        return true;
+
+    old   = fb_read(addr, 2);
+    src_z = old & rdmax;
+    src_s = ((((rfmt >> 2) & 3u) == 3u) && (rdmax == 0x7fffu)) ? ((old >> 15) & 1u) : 0u;
+
+    switch ((dm >> 2) & 3u) {
+        case 2u:
+            frag_z = R(S_DEPTH) & wdmax;
+            break;
+        case 0u:
+            z      = z >> 11;
+            frag_z = uint(max(int64_t(0), min(int64_t(wdmax), z)));
+            break;
+        default:
+            frag_z = 0u; /* LBData / LBSourceData: not on the GPU */
+            break;
+    }
+
+    if (sten) {
+        const uint mask = (sd >> 8) & 0xffu;
+
+        spass = compare(sm >> 10, sd & mask, src_s & mask);
+    }
+    if (depth && spass)
+        zpass = compare(dm >> 4, frag_z, src_z);
+
+    new_z = src_z;
+    new_s = src_s;
+    if (sten) {
+        const uint op = !spass ? (sm >> 7) : (!zpass ? (sm >> 4) : (sm >> 1));
+        uint       ws;
+
+        if (((sm >> 13) & 3u) == 1u)
+            ws = R(S_STENCIL) & 1u;
+        else
+            ws = stencil_op(op, src_s, sd & 1u, 1u);
+        new_s = (ws & (sd >> 16) & 1u) | (src_s & ~(sd >> 16) & 1u);
+    }
+    if (depth && spass && zpass && ((dm & 2u) != 0u))
+        new_z = frag_z;
+    if (force) {
+        /* only with Window bit 4 here: from the Depth/Stencil registers */
+        new_z = R(S_DEPTH) & wdmax;
+        new_s = R(S_STENCIL) & 1u;
+    }
+
+    if (((R(S_LB_WRITE) & 1u) != 0u) && ((win & (1u << 18)) == 0u) && (force || (new_z != src_z) || (new_s != src_s))) {
+        const uint v = (new_z & wdmax) | (wsten ? (new_s << 15) : (old & ~wdmax & 0xffffu));
+
+        fb_write(addr, 2, v, 0xffffffffu);
+    }
+
+    return force || (spass && zpass);
+}
+
+int
+blend_factor(uint code, bool dst_side, uvec4 s, uvec4 d, int i)
+{
+    const int sa = int(s.w + (s.w >> 7));
+    const int da = int(d.w + (d.w >> 7));
+
+    switch (code) {
+        case 0u: return 0;
+        case 1u: return 256;
+        case 2u: return dst_side ? int(s[i] + (s[i] >> 7)) : int(d[i] + (d[i] >> 7));
+        case 3u: return 256 - (dst_side ? int(s[i] + (s[i] >> 7)) : int(d[i] + (d[i] >> 7)));
+        case 4u: return sa;
+        case 5u: return 256 - sa;
+        case 6u: return da;
+        case 7u: return 256 - da;
+        default: return (i == 3) ? 256 : min(sa, 256 - da);
+    }
+}
+
+bool
+clipped(int x, int y)
+{
+    const uint sm = R(S_SCISSOR_MODE);
+
+    if ((sm & 1u) != 0u) {
+        const uint mn = R(S_SCISSOR_MIN);
+        const uint mx = R(S_SCISSOR_MAX);
+
+        if ((x < sext(mn, 16)) || (y < sext(mn >> 16, 16)) || (x >= sext(mx, 16)) || (y >= sext(mx >> 16, 16)))
+            return true;
+    }
+    if ((sm & 2u) != 0u) {
+        const uint ss = R(S_SCREEN_SIZE);
+
+        if ((x < 0) || (y < 0) || (x >= int(ss & 0xffffu)) || (y >= int(ss >> 16)))
+            return true;
+    }
+    return false;
+}
+
+bool
+stipple_pass(uint cmd, int x, int y)
+{
+    const uint am = R(S_STIPPLE_MODE);
+    uint       ax, ay;
+    bool       bit;
+
+    if (((cmd & RENDER_AREA_STIPPLE) == 0u) || ((am & 1u) == 0u))
+        return true;
+    ax = (uint(x) + (am >> 7)) & 7u;
+    ay = (uint(y) + (am >> 12)) & 7u;
+    if ((am & (1u << 18)) != 0u)
+        ax = 7u - ax;
+    if ((am & (1u << 19)) != 0u)
+        ay = 7u - ay;
+    bit = ((R(S_STIPPLE_PAT + ay) >> ax) & 1u) != 0u;
+    if ((am & (1u << 17)) != 0u)
+        bit = !bit;
+    return bit;
+}
+
+/* ---- p2_fragment_3d ---- */
+void
+fragment(uint si, int64_t col, int x, int y)
+{
+    const uint    pi  = spans[si].prim;
+    const uint    cmd = prims[pi].cmd;
+    const int64_t err = spans[si].v[0];
+    uvec4         f;
+    uvec4         t;
+    int           ks, kd;
+
+    g_sb = prims[pi].state * uint(S_SIZE);
+
+#define AT(i) (spans[si].v[1 + (i)] + col * prims[pi].d[i] + ((err * prims[pi].d[i]) >> 16))
+
+    if (clipped(x, y) || !stipple_pass(cmd, x, y))
+        return;
+
+    if ((prims[pi].shade & 0xffu) != 0u) {
+        for (int i = 0; i < 3; i++) {
+            const int64_t v = AT(i);
+
+            f[i] = (v < 0) ? 0u : uint(min(int64_t(255), v >> 11));
+        }
+        f.w = prims[pi].alpha;
+    } else
+        f = unpack_abgr(((R(S_CDM) & 1u) != 0u) ? R(S_CONST_COLOR) : R(S_COLOR));
+
+    {
+        const uint tcm = R(S_TCM);
+
+        ks = int((((tcm & 0x40u) != 0u) ? AT(8) : int64_t(sext(R(S_KS_START) >> 6, 18))) >> 8);
+        kd = int((((tcm & 0x20u) != 0u) ? AT(9) : int64_t(sext(R(S_KD_START) >> 6, 18))) >> 8);
+        ks = max(0, min(512, ks));
+        kd = max(0, min(512, kd));
+    }
+
+    if (((cmd & RENDER_TEXTURE) != 0u) && ((R(S_TRM) & 1u) != 0u)) {
+        const int res = texture_3d(AT(4), AT(5), AT(6), x, y, t);
+
+        if (res == 0)
+            return;
+        if ((res == 1) && ((R(S_TCM) & 1u) != 0u))
+            f = apply_texture(f, t, ks, kd);
+    }
+
+    if (((cmd & RENDER_FOG) != 0u) && ((R(S_FOG_MODE) & 1u) != 0u)) {
+        const int64_t fog = AT(7);
+        const int     fi  = int(max(int64_t(0), min(int64_t(65536), fog))) >> 8;
+        const uvec4   fc  = unpack_abgr(R(S_FOG_COLOR));
+
+        if (((R(S_FOG_MODE) & 4u) != 0u) && (fog < 0))
+            return;
+        for (int i = 0; i < 3; i++)
+            f[i] = (f[i] * uint(fi) + fc[i] * uint(256 - fi)) >> 8;
+    }
+
+    if (!lb_fragment(x, y, AT(3)))
+        return;
+
+#undef AT
+
+    if ((R(S_FB_WRITE) & 1u) == 0u)
+        return;
+
+    {
+        const uint    wc   = R(S_FB_WCONFIG);
+        const uint    abm  = R(S_ABM);
+        const int     bpp  = int(prims[pi].shade >> 8);
+        const int64_t addr = (int64_t(R(S_FB_BASE)) + int64_t(R(S_FB_PIXEL_OFF)) + x +
+                              int64_t(y) * int64_t(pitch_of(wc)) * (((wc & FBRM_ORIGIN_BOT) != 0u) ? -1 : 1)) * bpp;
+        const uint    old  = fb_read(addr, bpp);
+        uint          value;
+
+        if (((abm & 1u) != 0u) && (((abm >> 1) & 0x7fu) != 16u)) {
+            const uint fmt  = ((abm >> 8) & 15u) | ((abm >> 12) & 16u);
+            const uint sfac = (abm >> 1) & 15u;
+            const uint dfac = (abm >> 5) & 7u;
+            uvec4      d;
+            uvec4      o;
+
+            if (fmt == 14u)
+                d = unpack_abgr(old * 0x01010101u);
+            else
+                d = unpack_fmt(old, fmt, (abm & (1u << 13)) != 0u, (abm & (1u << 17)) != 0u, (abm & (1u << 18)) != 0u);
+            if ((abm & (1u << 12)) != 0u)
+                d.w = 0xffu;
+            for (int i = 0; i < 4; i++)
+                o[i] = clamp255((int64_t(f[i]) * blend_factor(sfac, false, f, d, i) +
+                                 int64_t(d[i]) * blend_factor(dfac, true, f, d, i)) >> 8);
+            f = o;
+        }
+
+        value = format_color(pack_abgr(f), x, y);
+        {
+            const uint dst = ((R(S_FB_READ_MODE) & FBRM_DST_ENABLE) != 0u) ? old : 0u;
+            const uint swm = R(S_SOFT_MASK);
+            const uint lop = R(S_LOP);
+
+            if ((lop & 1u) != 0u)
+                value = logic_op(lop >> 1, value, dst);
+            value = (value & swm) | (old & ~swm);
+        }
+        fb_write(addr, bpp, value, R(S_HW_MASK));
+    }
+}
+
+void
+main()
+{
+    const uint ci = gl_WorkGroupID.y * pc.gx + gl_WorkGroupID.x;
+    ivec4      a, b;
+    int        x;
+
+    if (ci >= pc.nchunks)
+        return;
+    a = chunks[ci * 2u];
+    b = chunks[ci * 2u + 1u];
+    x = a.y + int(gl_LocalInvocationID.x);
+    if (x >= a.z)
+        return;
+    for (int i = 0; i < b.y; i++) {
+        const uint si  = uint(b.x + i);
+        const int  col = (x - spans[si].x0) * spans[si].xs;
+
+        if ((col >= 0) && (col < spans[si].ncols))
+            fragment(si, int64_t(col), x, a.x);
+    }
+}

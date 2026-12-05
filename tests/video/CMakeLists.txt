@@ -69,6 +69,14 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Verite.Core COMMAND verite_core_tests)
 
+    # The Permedia 2 GPU lane's texture coordinates against the CPU's doubles
+    add_executable(permedia2_gpu_coord_tests permedia2_gpu_coord_test.c)
+    target_compile_options(permedia2_gpu_coord_tests PRIVATE -O2)
+    if(NOT MSVC)
+        target_link_libraries(permedia2_gpu_coord_tests PRIVATE m)
+    endif()
+    add_test(NAME Permedia2.GpuCoord COMMAND permedia2_gpu_coord_tests)
+
     add_executable(mach64_accel_tests vid_ati_mach64_accel_test.c)
     target_include_directories(mach64_accel_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
