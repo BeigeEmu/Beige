@@ -692,6 +692,7 @@ extern const device_t p9100_papilio_pci_device;
 /* Number Nine Imagine 128 Series 1/3/4 (Beige) */
 extern const device_t n9_imagine128_pci_device;
 extern const device_t n9_imagine128_2_pci_device;
+extern const device_t n9_imagine128_2x_pci_device; /* Beige */
 extern const device_t n9_revolution3d_pci_device;
 extern const device_t n9_revolution4_pci_device;
 extern const device_t n9_revolution4_agp_device;
