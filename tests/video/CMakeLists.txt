@@ -200,6 +200,21 @@ if(BUILD_TESTING)
         target_link_libraries(nv4_3d_gpu_tests PRIVATE m)
         add_test(NAME NV4.Gpu3D COMMAND nv4_3d_gpu_tests)
 
+        # The NV1's GPU lane against its CPU renderer (skips itself without a Vulkan device)
+        add_executable(nv1_gpu_tests nv1_gpu_test.c
+            ${PROJECT_SOURCE_DIR}/src/video/nv/nv1/nv1_gpu.c
+            ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
+        target_compile_definitions(nv1_gpu_tests PRIVATE NV1_GPU_HAVE_VULKAN)
+        target_include_directories(nv1_gpu_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_BINARY_DIR}/src/include
+            ${PROJECT_SOURCE_DIR}/src/cpu
+            ${PROJECT_SOURCE_DIR}/src/video/nv/nv1
+            ${NV4_TEST_VK_INCLUDE_DIR}
+        )
+        target_link_libraries(nv1_gpu_tests PRIVATE m)
+        add_test(NAME NV1.Gpu COMMAND nv1_gpu_tests)
+
         # The Intel 740's GPU lane against its CPU rasteriser
         add_executable(i740_3d_gpu_tests i740_3d_gpu_test.c
             ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)

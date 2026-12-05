@@ -242,6 +242,7 @@ add_library(vid OBJECT
     nv/nv1/nv1_saturn.c
     nv/nv1/nv1_audio.c
     nv/nv1/nv1_prm_isa.c
+    nv/nv1/nv1_gpu.c
     nv/nv_rivatimer.c
 
     # NVidia RIVA 128 - Subsystems
@@ -427,6 +428,8 @@ if(R128_VULKAN_INCLUDE_DIR)
     target_compile_definitions(vid PRIVATE NV3_GPU_HAVE_VULKAN)
     # and the Intel 810/815's (vid_intel_i81x_3d.c)
     target_compile_definitions(vid PRIVATE I81X_GPU_HAVE_VULKAN)
+    # and the NV1's (nv1_gpu.c)
+    target_compile_definitions(vid PRIVATE NV1_GPU_HAVE_VULKAN)
     # and the Intel 740's (vid_intel_i740_3d.c)
     target_compile_definitions(vid PRIVATE I740_GPU_HAVE_VULKAN)
     # and the PowerVR PCX2's (vid_powervr_pcx.c)
