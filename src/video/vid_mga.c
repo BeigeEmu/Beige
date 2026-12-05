@@ -7860,6 +7860,76 @@ mga_gpu_walk(mystique_t *mystique, int tex, mga_gpu_span_t *sp, int *nsp)
     return ok;
 }
 
+/* The rows of blit_trap()'s RPL/BLK/RSTR loops, registers only. Those keep
+   the edges' error terms in locals (ar[1]/ar[4] stay) and walk each row from
+   x_l upwards for |x_r - x_l| pixels, whichever side x_r is on. 0 past the
+   span cap, -1 for x past int16_t (the CPU's x_l wraps there). */
+static int
+mga_gpu_walk_2d(mystique_t *mystique, mga_gpu_span_t *sp, int *nsp)
+{
+    const int trans_sel = (mystique->dwgreg.dwgctrl_running & DWGCTRL_TRANS_MASK) >> DWGCTRL_TRANS_SHIFT;
+    int       err_l     = (int32_t) mystique->dwgreg.ar[1];
+    int       err_r     = (int32_t) mystique->dwgreg.ar[4];
+    int       ok        = 1;
+
+    *nsp = 0;
+    for (int y = 0; y < mystique->dwgreg.length; y++) {
+        uint8_t const *const trans = &trans_masks[trans_sel][(mystique->dwgreg.selline & 3) * 4];
+        const int16_t        x_l   = mystique->dwgreg.fxleft & 0xffff;
+        const int16_t        x_r   = mystique->dwgreg.fxright & 0xffff;
+        const int            len   = (x_l > x_r) ? (x_l - x_r) : (x_r - x_l);
+
+        if (len && (mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop) && (mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot)) {
+            const int cx0 = MAX((int) x_l, (int) mystique->dwgreg.cxleft);
+            const int cx1 = MIN((int) x_l + len - 1, (int) mystique->dwgreg.cxright);
+            uint32_t  tb  = 0;
+
+            for (int k = 0; k < 4; k++)
+                if (trans[k])
+                    tb |= 1u << k;
+            if (((int) x_l + len - 1) > INT16_MAX)
+                ok = -1;
+            else if ((cx0 <= cx1) && tb) {
+                if (*nsp >= MGA_GPU_WALK_MAX) {
+                    if (ok > 0)
+                        ok = 0;
+                } else {
+                    mga_gpu_span_t *s = &sp[(*nsp)++];
+
+                    memset(s, 0, sizeof(mga_gpu_span_t));
+                    s->ydst_lin = mystique->dwgreg.ydst_lin;
+                    s->x_l      = x_l;
+                    s->x_r      = x_l + len;
+                    s->cx0      = cx0;
+                    s->cx1      = cx1;
+                    s->trans    = tb;
+                    s->selline  = mystique->dwgreg.selline;
+                    s->z_lo     = (mystique->dwgreg.yoff + mystique->dwgreg.ydst) & 7;
+                }
+            }
+        }
+
+        while ((err_l < 0) && mystique->dwgreg.ar[0]) {
+            err_l += mystique->dwgreg.ar[0];
+            mystique->dwgreg.fxleft += (mystique->dwgreg.sgn.sdxl ? -1 : 1);
+        }
+        err_l += mystique->dwgreg.ar[2];
+
+        while ((err_r < 0) && mystique->dwgreg.ar[6]) {
+            err_r += mystique->dwgreg.ar[6];
+            mystique->dwgreg.fxright += (mystique->dwgreg.sgn.sdxr ? -1 : 1);
+        }
+        err_r += mystique->dwgreg.ar[5];
+
+        mystique->dwgreg.ydst++;
+        mystique->dwgreg.ydst &= 0x7fffff;
+        mystique->dwgreg.ydst_lin += (mystique->dwgreg.pitch & PITCH_MASK);
+
+        mystique->dwgreg.selline = (mystique->dwgreg.selline + 1) & 7;
+    }
+    return ok;
+}
+
 /* 1: the trapezoid went to the GPU lane (drawn, as far as the chip goes) */
 static int
 mga_gpu_trap(mystique_t *mystique, int tex)
@@ -7875,7 +7945,10 @@ mga_gpu_trap(mystique_t *mystique, int tex)
     int             why = -1, nsp;
 
     memset(&st, 0, sizeof(st));
-    if ((atype != DWGCTRL_ATYPE_I) && (atype != DWGCTRL_ATYPE_ZI))
+    if (tex && (atype != DWGCTRL_ATYPE_I) && (atype != DWGCTRL_ATYPE_ZI))
+        why = MGA_GPU_CPU_ATYPE; /* blit_texture_trap() draws nothing: its unsupported path */
+    else if (!tex && (atype != DWGCTRL_ATYPE_I) && (atype != DWGCTRL_ATYPE_ZI) && (atype != DWGCTRL_ATYPE_RPL)
+             && (atype != DWGCTRL_ATYPE_RSTR) && (atype != DWGCTRL_ATYPE_BLK))
         why = MGA_GPU_CPU_ATYPE;
     else if ((pw != MACCESS_PWIDTH_16) && (pw != MACCESS_PWIDTH_32))
         why = MGA_GPU_CPU_PWIDTH;
@@ -7918,6 +7991,37 @@ mga_gpu_trap(mystique_t *mystique, int tex)
     }
     if (why >= 0) {
         mga_gpu_cpu(g, why);
+        mga_gpu_sync_all(g);
+        return 0;
+    }
+
+    if (!tex && (atype != DWGCTRL_ATYPE_I) && (atype != DWGCTRL_ATYPE_ZI)) {
+        /* RPL, RSTR, BLK: no Z, no shading -- the pattern picks fcol or bcol */
+        st.flags = MGA_GS_2D | ((atype == DWGCTRL_ATYPE_RSTR) ? MGA_GS_RSTR : 0) | ((ctl & DWGCTRL_TRANSC) ? MGA_GS_TRANSC : 0)
+            | ((pw == MACCESS_PWIDTH_32) ? MGA_GS_DEST32 : 0);
+        st.plnwt = mystique->dwgreg.plnwt;
+        st.fcol  = mystique->dwgreg.fcol;
+        st.bcol  = mystique->dwgreg.bcol;
+        st.bop   = (ctl & DWGCTRL_BOP_MASK) >> 16;
+        st.xoff  = mystique->dwgreg.xoff;
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 16; x++)
+                if (mystique->dwgreg.pattern[y][x])
+                    st.pat[y >> 1] |= 1u << ((y & 1) * 16 + x);
+
+        snap->dwgreg          = mystique->dwgreg;
+        snap->maccess_running = mystique->maccess_running;
+        memcpy(snap->lut, mystique->lut, sizeof(snap->lut));
+
+        const int w = mga_gpu_walk_2d(mystique, mystique->gpu_spans, &nsp);
+
+        if (w <= 0) {
+            mga_gpu_cpu(g, (w < 0) ? MGA_GPU_CPU_XWRAP : MGA_GPU_CPU_BIG);
+        } else if (!nsp || mga_gpu_add(g, &st, (const uint8_t *) mystique->lut, 0, 0, mystique->gpu_spans, nsp, snap)) {
+            mystique->blitter_complete_refcount++;
+            return 1;
+        }
+        mystique->dwgreg = snap->dwgreg;
         mga_gpu_sync_all(g);
         return 0;
     }
