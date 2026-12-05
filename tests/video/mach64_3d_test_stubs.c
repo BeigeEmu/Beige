@@ -5,6 +5,8 @@
  * (The test defines dma_bm_read() and pclog() itself since upstream PR 8661.)
  */
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 struct mach64_t;
 
@@ -16,4 +18,12 @@ mach64_ragepro_gui_write(struct mach64_t *mach64, uint32_t addr, uint32_t val, u
     (void) val;
     (void) type;
     return 0;
+}
+
+/* The GPU lane's out-of-memory stop */
+void
+fatal(const char *fmt, ...)
+{
+    fprintf(stderr, "fatal: %s", fmt);
+    exit(1);
 }

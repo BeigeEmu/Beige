@@ -457,6 +457,8 @@ typedef struct mach64_t {
     mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_accel.c */
     mach64_idct_t   *idct;        /* the Rage XL's MPEG IDCT, vid_ati_mach64_idct.c */
     int              render_threads; /* threads drawing a large trapezoid's rows */
+    int              gpu_raster;     /* "Draw 3D on the host GPU": the Rage Pro's GPU lane (vid_ati_mach64_3d.c) */
+    volatile int     gpu_pending;    /* the GPU lane holds triangles not yet in VRAM */
     mem_mapping_t    aux_mapping; /* the register aperture at BAR2 */
     uint32_t         aux_base;
     uint8_t          gtb_regs[256]; /* control registers kept as written */
@@ -672,6 +674,25 @@ mach64_3d_t     *mach64_3d_init(mach64_t *mach64);
 void             mach64_3d_close(mach64_3d_t *ctx);
 int              mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val);
 int              mach64_3d_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
+void             mach64_3d_gpu_sync(mach64_t *mach64);
+void             mach64_3d_gpu_touch(mach64_t *mach64, uint32_t addr, uint32_t len);
+
+/* Before anything other than the Rage Pro's setup engine reads or writes
+   video memory: the GPU lane's triangles land first (all of them, or those
+   whose bytes meet addr, len). Cheap while the lane holds nothing. */
+static inline void
+mach64_gpu_sync(mach64_t *mach64)
+{
+    if (mach64->gpu_pending)
+        mach64_3d_gpu_sync(mach64);
+}
+
+static inline void
+mach64_gpu_touch(mach64_t *mach64, uint32_t addr, uint32_t len)
+{
+    if (mach64->gpu_pending)
+        mach64_3d_gpu_touch(mach64, addr, len);
+}
 mach64_timing_t *mach64_timing_init(void);
 void             mach64_timing_close(mach64_timing_t *timing);
 void             mach64_timing_3d(mach64_t *mach64, const mach64_3d_work_t *work);

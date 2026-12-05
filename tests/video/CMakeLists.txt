@@ -69,6 +69,14 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Verite.Core COMMAND verite_core_tests)
 
+    # The Permedia 2 GPU lane's texture coordinates against the CPU's doubles
+    add_executable(permedia2_gpu_coord_tests permedia2_gpu_coord_test.c)
+    target_compile_options(permedia2_gpu_coord_tests PRIVATE -O2)
+    if(NOT MSVC)
+        target_link_libraries(permedia2_gpu_coord_tests PRIVATE m)
+    endif()
+    add_test(NAME Permedia2.GpuCoord COMMAND permedia2_gpu_coord_tests)
+
     add_executable(mach64_accel_tests vid_ati_mach64_accel_test.c)
     target_include_directories(mach64_accel_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
@@ -304,6 +312,24 @@ if(BUILD_TESTING)
         )
         target_link_libraries(n9_i128_3d_gpu_tests PRIVATE m)
         add_test(NAME N9.Gpu3D COMMAND n9_i128_3d_gpu_tests)
+    endif()
+
+    # The Matrox Mystique/G100's GPU lane against blit_trap()/blit_texture_trap()
+    # (its own Vulkan plumbing, vid_mga_gpu_vk.c; skips itself without a device)
+    if(NV4_TEST_VK_INCLUDE_DIR)
+        add_executable(mga_gpu_tests mga_gpu_test.c mga_gpu_test_stubs.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_mga_gpu.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_mga_gpu_vk.c)
+        target_compile_definitions(mga_gpu_tests PRIVATE MGA_GPU_HAVE_VULKAN)
+        target_compile_options(mga_gpu_tests PRIVATE -ffp-contract=off)
+        target_include_directories(mga_gpu_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_SOURCE_DIR}/src/cpu
+            ${PROJECT_BINARY_DIR}/src/include
+            ${NV4_TEST_VK_INCLUDE_DIR}
+        )
+        target_link_libraries(mga_gpu_tests PRIVATE m)
+        add_test(NAME MGA.Gpu3D COMMAND mga_gpu_tests)
     endif()
 
     add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c mach64_busmaster_test_stubs.c)

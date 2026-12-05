@@ -458,6 +458,7 @@ idct_write(mach64_t *mach64, uint32_t reg, uint32_t val, int from_bm)
 
     if (!idct || (reg < IDCT_FIRST) || (reg > IDCT_LAST))
         return;
+    mach64_gpu_sync(mach64);
     idct->regs[(reg - IDCT_FIRST) >> 2] = val;
     if (!from_bm && (mach64->rp.gui_cntl & GUI_CNTL_IDCT_BLOCK_GUI_INIT))
         return;
