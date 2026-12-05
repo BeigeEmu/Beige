@@ -113,6 +113,8 @@ typedef struct pm_t {
     /* The AT3D's own 3D engine (vid_alliance_3d.c; NULL on the 6410/6422
        and on a Voodoo Rush board, whose AT25 has none). */
     pm3d_t *p3d;
+    /* The banked window's own handlers, called after a sync (gpu_raster). */
+    mem_mapping_t svga_handlers;
 
     /* The AT3D's secondary palette (32 entries, gamma
        correction; 3C7-3C9 reach it with XRE0 bit 5) and its host access. */
@@ -344,6 +346,8 @@ pm_vram_read(pm_t *pm, uint32_t addr, int bpp)
     const svga_t *svga = &pm->svga;
     uint32_t      val  = 0;
 
+    if (pm->p3d)
+        pm3d_sync(pm->p3d);
     for (int i = 0; i < bpp; i++)
         val |= svga->vram[(addr + i) & pm->vram_mask] << (i << 3);
     return val;
@@ -354,6 +358,8 @@ pm_vram_write(pm_t *pm, uint32_t addr, int bpp, uint32_t val)
 {
     svga_t *svga = &pm->svga;
 
+    if (pm->p3d)
+        pm3d_sync(pm->p3d);
     for (int i = 0; i < bpp; i++) {
         const uint32_t a = (addr + i) & pm->vram_mask;
 
@@ -1730,6 +1736,8 @@ pm_lfb_readb(uint32_t addr, void *priv)
             case 3:
                 return pm_blt_port_read(pm);
             case 0:
+                if (pm->p3d)
+                    pm3d_sync(pm->p3d);
                 return (off < pm->vram_size) ? svga->vram[off] : 0xff;
             case 4:
                 return voodoo_rush_readl(pm->rush, off & ~3, !!(svga->cgastat & 0x08)) >> ((off & 3) << 3);
@@ -1805,6 +1813,8 @@ pm_lfb_write_raw(uint32_t addr, uint8_t val, void *priv)
                 pm_blt_port_write(pm, val, 1);
                 return;
             case 0:
+                if (pm->p3d)
+                    pm3d_sync(pm->p3d);
                 if (off < pm->vram_size) {
                     svga->vram[off]               = val;
                     svga->changedvram[off >> 12] = svga->monitor->mon_changeframecount;
@@ -2544,6 +2554,72 @@ pm_debug_hook(const char *args)
 /* Device                                                                    */
 /* ------------------------------------------------------------------------- */
 
+/* With the AT3D's GPU lane (gpu_raster) the banked window syncs the 3D
+   engine before it reaches video memory, as the linear aperture does. */
+#define PM_SVGA_PM(priv) ((pm_t *) ((svga_t *) (priv))->priv)
+
+static uint8_t
+pm_svga_readb(uint32_t addr, void *priv)
+{
+    pm_t *pm = PM_SVGA_PM(priv);
+
+    pm3d_sync(pm->p3d);
+    return pm->svga_handlers.read_b(addr, priv);
+}
+
+static uint16_t
+pm_svga_readw(uint32_t addr, void *priv)
+{
+    pm_t *pm = PM_SVGA_PM(priv);
+
+    pm3d_sync(pm->p3d);
+    return pm->svga_handlers.read_w(addr, priv);
+}
+
+static uint32_t
+pm_svga_readl(uint32_t addr, void *priv)
+{
+    pm_t *pm = PM_SVGA_PM(priv);
+
+    pm3d_sync(pm->p3d);
+    return pm->svga_handlers.read_l(addr, priv);
+}
+
+static void
+pm_svga_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    pm_t *pm = PM_SVGA_PM(priv);
+
+    pm3d_sync(pm->p3d);
+    pm->svga_handlers.write_b(addr, val, priv);
+}
+
+static void
+pm_svga_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    pm_t *pm = PM_SVGA_PM(priv);
+
+    pm3d_sync(pm->p3d);
+    pm->svga_handlers.write_w(addr, val, priv);
+}
+
+static void
+pm_svga_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    pm_t *pm = PM_SVGA_PM(priv);
+
+    pm3d_sync(pm->p3d);
+    pm->svga_handlers.write_l(addr, val, priv);
+}
+
+/* Vertical sync on an AT3D with the GPU lane: the frame shows what the 3D
+   engine has drawn. */
+static void
+pm_at3d_vsync_callback(svga_t *svga)
+{
+    pm3d_sync(((pm_t *) svga->priv)->p3d);
+}
+
 /* Vertical sync on a Voodoo Rush board: the 3D chip's pending swap is done
    now, and with XR8E bit 9 the tile sequence moves on to the next buffer
    (single, double or triple buffering, bits 11:10). While the 3D chip's
@@ -2656,8 +2732,22 @@ pm_init(const device_t *info)
         pm->rush   = voodoo_rush_init(svga->vram, pm->vram_mask, svga->changedvram,
                                       device_get_config_int("texture_memory"));
         svga->vsync_callback = pm_vsync_callback;
-    } else if (pm->chip == PM_AT3D)
-        pm->p3d = pm3d_init(svga, pm->vram_mask);
+    } else if (pm->chip == PM_AT3D) {
+        pm->p3d = pm3d_init(svga, pm->vram_mask, device_get_config_int("gpu_raster"));
+        if (device_get_config_int("gpu_raster")) {
+            mem_mapping_t *m = &svga->mapping;
+
+            pm->svga_handlers = *m;
+            svga->read   = m->read_b ? pm_svga_readb : NULL;
+            svga->readw  = m->read_w ? pm_svga_readw : NULL;
+            svga->readl  = m->read_l ? pm_svga_readl : NULL;
+            svga->write  = m->write_b ? pm_svga_writeb : NULL;
+            svga->writew = m->write_w ? pm_svga_writew : NULL;
+            svga->writel = m->write_l ? pm_svga_writel : NULL;
+            mem_mapping_set_handler(m, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
+            svga->vsync_callback = pm_at3d_vsync_callback;
+        }
+    }
     svga->translate_address = pm_translate_address;
     svga->hwcursor_draw     = pm_hwcursor_draw;
     svga->overlay_draw      = pm_overlay_draw;
@@ -2890,6 +2980,17 @@ static const device_config_t pm_at3d_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -3030,6 +3131,17 @@ static const device_config_t voodoo_rush_config[] = {
         .bios           = { { 0 } }
     },
 #endif
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 

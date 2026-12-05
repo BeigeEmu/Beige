@@ -128,6 +128,7 @@ static void
 fb_wr8(nv1_t *nv1, uint32_t off, uint8_t v)
 {
     off &= nv1->vram_size - 1;
+    nv1_batch_touch(nv1, off, 1);
     nv1->svga.vram[off]               = v;
     nv1->svga.changedvram[off >> 12] = nv1->svga.monitor->mon_changeframecount;
 }
@@ -135,6 +136,7 @@ fb_wr8(nv1_t *nv1, uint32_t off, uint8_t v)
 static uint8_t
 fb_rd8(nv1_t *nv1, uint32_t off)
 {
+    nv1_batch_touch(nv1, off & (nv1->vram_size - 1), 1);
     return nv1->svga.vram[off & (nv1->vram_size - 1)];
 }
 

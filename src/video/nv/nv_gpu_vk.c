@@ -371,8 +371,6 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
     VkPhysicalDevice           pds[16];
     uint32_t                   npd  = 16;
     VkPhysicalDeviceProperties props;
-    VkPhysicalDeviceFeatures   feat;
-    VkPhysicalDeviceFeatures   want;
     float                      prio = 1.0f;
     VkDeviceQueueCreateInfo    qci  = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
     VkDeviceCreateInfo         dci  = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
@@ -425,8 +423,19 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
                 continue;
             if ((pass == 1) && (props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU))
                 continue;
+            if (d->need_float64) {
+                VkPhysicalDeviceFeatures f;
+
+                vk->vkGetPhysicalDeviceFeatures(pds[i], &f);
+                if (!f.shaderFloat64)
+                    continue;
+            }
             best = i;
         }
+    if (best < 0) {
+        nv_gpu_log("%s: no Vulkan device with shaderFloat64\n", vk->tag);
+        return 0;
+    }
     vk->pd = pds[best];
     vk->vkGetPhysicalDeviceProperties(vk->pd, &props);
     vk->vkGetPhysicalDeviceQueueFamilyProperties(vk->pd, &nqf, qf);
@@ -457,16 +466,12 @@ gpu_create(nv_gpu_vk_t *vk, const nv_gpu_vk_desc_t *d)
         dci.enabledExtensionCount   = 1;
         dci.ppEnabledExtensionNames = &host_ext;
     }
-    /* a lane whose shader uses doubles (the Mach64's) */
-    if (d->float64) {
-        vk->vkGetPhysicalDeviceFeatures(vk->pd, &feat);
-        if (!feat.shaderFloat64) {
-            nv_gpu_log("%s: %s has no shaderFloat64\n", vk->tag, props.deviceName);
-            return 0;
-        }
-        memset(&want, 0, sizeof(want));
-        want.shaderFloat64   = VK_TRUE;
-        dci.pEnabledFeatures = &want;
+    if (d->need_float64) {
+        static VkPhysicalDeviceFeatures f64;
+
+        memset(&f64, 0, sizeof(f64));
+        f64.shaderFloat64     = VK_TRUE;
+        dci.pEnabledFeatures = &f64;
     }
     qci.queueFamilyIndex     = vk->qfam;
     qci.queueCount           = 1;

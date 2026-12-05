@@ -7905,7 +7905,7 @@ mach64_gpu_init(mach64_3d_t *ctx)
              .queries   = 4,
              .push_size = 8,
              .vram      = NULL,
-             .float64   = 1
+             .need_float64 = 1
     };
 
     if (!g || !nv_gpu_vk_open(&g->vk, &d)) {
