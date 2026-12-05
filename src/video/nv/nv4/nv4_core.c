@@ -1235,6 +1235,8 @@ static const nv4_board_t board_nv5_synergy2_32 = { .name = "nv5_synergy2_32", .r
 static const nv4_board_t board_nv5_viper_v770 = { .name = "nv5_viper_v770", .rom_path = "roms/video/nvidia/nv4/diamond-viper-v770.BIN", .device_id = NV4_PCI_DEVICE_TNT2, .chip = NV4_CHIP_TNT2, .revision = 0x11, .crystal_14m = 1 };
 static const nv4_board_t board_nv5_winfast_s320ii = { .name = "nv5_winfast_s320ii", .rom_path = "roms/video/nvidia/nv4/rivatnt2leadteks320ii.BIN", .device_id = NV4_PCI_DEVICE_TNT2, .chip = NV4_CHIP_TNT2, .revision = 0x11, .crystal_14m = 1 };
 static const nv4_board_t board_nv5_erazor3_ultra = { .name = "nv5_erazor3_ultra", .rom_path = "roms/video/nvidia/nv4/elsa_erazor_iii_ultra_3.05.00.rom", .device_id = NV4_PCI_DEVICE_TNT2_U, .chip = NV4_CHIP_TNT2, .revision = 0x11, .crystal_14m = 1, .sgram = 1 };
+/* Creative 3D Blaster RIVA TNT2 Ultra (AGP), BIOS 2.05.2.11 (1999-05-07): SDRAM. */
+static const nv4_board_t board_nv5_3dblaster_tnt2_ultra = { .name = "nv5_3dblaster_tnt2_ultra", .rom_path = "roms/video/nvidia/nv4/creative_3dblaster_tnt2_ultra_2.05.2.11.rom", .device_id = NV4_PCI_DEVICE_TNT2_U, .chip = NV4_CHIP_TNT2, .revision = 0x11, .crystal_14m = 1 };
 /* The Vanta (NV5 LC, 10DE:002C): the TNT2 core on a 64-bit memory bus, with
    the M64's revision; the Vanta LT is the same chip at lower clocks, which
    only its BIOS sets. */
@@ -1269,6 +1271,7 @@ static const nv4_board_t *const nv4_boards[] = {
     &board_nv5_viper_v770,
     &board_nv5_winfast_s320ii,
     &board_nv5_erazor3_ultra,
+    &board_nv5_3dblaster_tnt2_ultra,
     &board_nv5_vanta_gainward,
     &board_nv5_vanta_inno3d,
     &board_nv5_vanta_lt_sparkle,
@@ -1545,6 +1548,8 @@ static const device_config_t nv5_tnt2_ultra_config[] = {
         .bios           = {
             { .name = "ELSA ERAZOR III ULTRA - Version 3.05.00", .internal_name = "nv5_erazor3_ultra", .bios_type = BIOS_NORMAL,
               .files_no = 1, .local = 0, .size = 0, .files = { "roms/video/nvidia/nv4/elsa_erazor_iii_ultra_3.05.00.rom", "" } },
+            { .name = "Creative 3D Blaster RIVA TNT2 Ultra - Version 2.05.2.11", .internal_name = "nv5_3dblaster_tnt2_ultra", .bios_type = BIOS_NORMAL,
+              .files_no = 1, .local = 0, .size = 0, .files = { "roms/video/nvidia/nv4/creative_3dblaster_tnt2_ultra_2.05.2.11.rom", "" } },
             { .files_no = 0 }
         }
     },
