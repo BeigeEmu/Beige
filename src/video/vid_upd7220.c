@@ -7,6 +7,10 @@
  * Beige front-end.  It keeps the documented 16-byte FIFO, command/status
  * semantics, PRAM, CRTC timing fields, cursor, RDAT/WDAT, DMA, light pen and
  * the drawing engine in one deterministic state object.
+ *
+ * License: BSD-3-Clause
+ * Copyright-holders: Angelo Salese, Miodrag Milanovic, Carl, Brian Johnson
+ *                    (MAME developers)
  */
 #include <beige/vid_upd7220.h>
 
