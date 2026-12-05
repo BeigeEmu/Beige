@@ -8,7 +8,8 @@
  *
  *          Tests of the Matrox Mystique/G100's GPU lane (vid_mga_gpu.c)
  *          against the CPU: random Gouraud/Z (TRAP) and texture-mapped
- *          (TEXTURE_TRAP) trapezoids, ATYPE I and ZI, are drawn twice --
+ *          (TEXTURE_TRAP) trapezoids, ATYPE I and ZI, and 2D TRAPs (ATYPE
+ *          RPL, RSTR and BLK: patterns, every BOP, TRANSC) are drawn twice --
  *          by blit_trap() / blit_texture_trap() into one copy of VRAM and
  *          through mga_gpu_trap() into another -- and no byte of VRAM nor
  *          of the drawing registers may differ. Batches of several
@@ -108,7 +109,7 @@ card(int type)
 
 /* A random trapezoid's registers, in <m> */
 static void
-setup(mystique_t *m, int tex)
+setup(mystique_t *m, int tex, int flat)
 {
     static const uint32_t zmodes[]  = { 0, 2, 3, 4, 5, 6, 7 };
     static const uint32_t texmods[] = { 0, TEXCTL_DECALCKEY, TEXCTL_STRANS | TEXCTL_DECALCKEY, TEXCTL_TMODULATE,
@@ -163,6 +164,22 @@ setup(mystique_t *m, int tex)
         m->dwgreg.dr[i + 3] = (uint32_t) rnd_in(-0x80000, 0x80000);
     }
 
+    if (flat) {
+        static const uint32_t atypes[] = { DWGCTRL_ATYPE_RPL, DWGCTRL_ATYPE_RSTR, DWGCTRL_ATYPE_BLK };
+
+        m->dwgreg.dwgctrl_running = DWGCTRL_OPCODE_TRAP | atypes[rnd() % 3] | (rnd_in(0, 15) << 16)
+            | (((rnd() & 3) ? 0 : rnd_in(0, 15)) << DWGCTRL_TRANS_SHIFT) | ((rnd() & 1) ? DWGCTRL_TRANSC : 0);
+        m->dwgreg.fcol = rnd();
+        m->dwgreg.bcol = rnd();
+        m->dwgreg.xoff = rnd() & 7;
+        m->dwgreg.yoff = rnd() & 7;
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++)
+                m->dwgreg.pattern[y][x] = m->dwgreg.pattern[y][x + 8] = rnd() & 1;
+        if (!(rnd() & 7)) /* a solid fill, as BLK fills are */
+            memset(m->dwgreg.pattern, 1, sizeof(m->dwgreg.pattern));
+        return;
+    }
     if (!tex)
         return;
     tw = rnd_in(2, 8);
@@ -240,9 +257,10 @@ run(int type, int count, int batch)
         start[i] = cpu->svga.vram[i] = gpu->svga.vram[i] = rnd();
 
     for (int n = 0; n < count; n++) {
-        const int tex = rnd() & 1;
+        const int kind = rnd() % 3;
+        const int tex  = (kind == 1);
 
-        setup(gpu, tex);
+        setup(gpu, tex, kind == 2);
         cpu->dwgreg          = gpu->dwgreg;
         cpu->maccess_running = gpu->maccess_running;
         memcpy(cpu->lut, gpu->lut, sizeof(cpu->lut));

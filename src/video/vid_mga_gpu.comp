@@ -9,8 +9,8 @@
  *          Matrox Mystique/G100/G200 -- the 3D trapezoids' GPU kernel.
  *
  *          The kernel side of vid_mga_gpu.c: blit_trap()'s and
- *          blit_texture_trap()'s pixel work in vid_mga.c (ATYPE I/ZI, 16 and
- *          32 bpp), ported operation for operation so the bytes it writes are
+ *          blit_texture_trap()'s pixel work in vid_mga.c (ATYPE I/ZI, and
+ *          blit_trap()'s RPL/RSTR/BLK; 16 and 32 bpp), ported operation for operation so the bytes it writes are
  *          the CPU's. The CPU walks the rows and gives one span per row with
  *          the registers at the row's first pixel; a pixel i steps along is
  *          start + i * step, what the CPU's per-pixel adds give.
@@ -47,6 +47,8 @@ struct state_t {
     uint texctl, texorg, texwidth, texheight, textrans, texfilter;
     int  ta_key, ta_mask;
     uint alphactrl, fogcol, tex_pitch, pal;
+    uint fcol, bcol, bop, xoff;
+    uint pat[4];
 };
 
 struct span_t {
@@ -66,6 +68,9 @@ struct span_t {
 #define GS_DEST32 8u
 #define GS_G100   16u
 #define GS_FOGEN  32u
+#define GS_2D     128u
+#define GS_RSTR   256u
+#define GS_TRANSC 512u
 
 /* the tables (vid_mga_gpu.c): k/255. as doubles, the Bayer test, palettes */
 #define TAB_K255  0
@@ -406,6 +411,70 @@ put_color(state_t S, span_t P, int x, int r, int g, int b)
     }
 }
 
+/* bitop() */
+uint
+bitop(uint bop, uint src, uint dst)
+{
+    switch (bop) {
+        case 0x0u:
+            return 0u;
+        case 0x1u:
+            return ~(dst | src);
+        case 0x2u:
+            return dst & ~src;
+        case 0x3u:
+            return ~src;
+        case 0x4u:
+            return ~dst & src;
+        case 0x5u:
+            return ~dst;
+        case 0x6u:
+            return dst ^ src;
+        case 0x7u:
+            return ~(dst & src);
+        case 0x8u:
+            return dst & src;
+        case 0x9u:
+            return ~(dst ^ src);
+        case 0xau:
+            return dst;
+        case 0xbu:
+            return dst | ~src;
+        case 0xcu:
+            return src;
+        case 0xdu:
+            return ~dst | src;
+        case 0xeu:
+            return dst | src;
+        default:
+            return 0xffffffffu;
+    }
+}
+
+/* blit_trap()'s RPL/BLK (the colour as it is) and RSTR (the BOP) loops */
+void
+pixel_2d(state_t S, span_t P, int x)
+{
+    const uint xo  = (S.xoff + (uint(x) & 7u)) & 15u;
+    const uint yo  = P.z_lo & 7u;
+    const bool pat = ((S.pat[yo >> 1] >> ((yo & 1u) * 16u + xo)) & 1u) != 0u;
+    const uint src = pat ? S.fcol : S.bcol;
+
+    if (((S.flags & GS_TRANSC) != 0u) && !pat)
+        return;
+    if ((S.flags & GS_DEST32) != 0u) {
+        const uint w   = (P.ydst_lin + uint(x)) & (pc.vmask >> 2);
+        const uint dst = mem[w];
+        const uint v   = ((S.flags & GS_RSTR) != 0u) ? bitop(S.bop, src, dst) : src;
+        mem[w]         = (v & S.plnwt) | (dst & ~S.plnwt);
+    } else {
+        const uint h   = (P.ydst_lin + uint(x)) & (pc.vmask >> 1);
+        const uint dst = rd16h(h);
+        const uint v   = ((S.flags & GS_RSTR) != 0u) ? bitop(S.bop, src, dst) : (src & 0xffffu);
+        wr16(h, (v & S.plnwt) | (dst & ~S.plnwt));
+    }
+}
+
 void
 main()
 {
@@ -426,6 +495,10 @@ main()
 
         if ((x < P.cx0) || (x > P.cx1) || (((P.trans >> (uint(x) & 3u)) & 1u) == 0u))
             continue;
+        if ((S.flags & GS_2D) != 0u) {
+            pixel_2d(S, P, x);
+            continue;
+        }
         i = uint(abs(x - P.x_l));
 
         /* the Z test */

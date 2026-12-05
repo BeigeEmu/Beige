@@ -118,13 +118,13 @@ mga_gpu_cpu(UNUSED(mga_gpu_t *g), UNUSED(int why))
 #    define SHARED     0x7fffu
 #    define WRITTEN    0x8000u
 
-_Static_assert(sizeof(mga_gpu_state_t) == 26 * 4, "mga_gpu_state_t layout");
+_Static_assert(sizeof(mga_gpu_state_t) == 34 * 4, "mga_gpu_state_t layout");
 _Static_assert(sizeof(mga_gpu_span_t) == 20 * 4, "mga_gpu_span_t layout");
 
 static const char *const cpu_why[MGA_GPU_CPU_COUNT] = {
-    "ATYPE not I/ZI", "8 or 24 bpp", "texture format 5-7", "TEXCTL mode", "texture width/height shift",
+    "ATYPE not I/ZI/RPL/RSTR/BLK (or a TEXTURE_TRAP not I/ZI)", "8 or 24 bpp", "texture format 5-7", "TEXCTL mode", "texture width/height shift",
     "fog colour past 24 bits", "Z rows misaligned or past VRAM", "rows wrap around VRAM", "its rows alias",
-    "more rows than a batch"
+    "more rows than a batch", "a 2D row past x 32767"
 };
 
 struct mga_gpu_t {
