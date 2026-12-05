@@ -46,7 +46,7 @@ thread_set_event(event_t *arg)
     abort();
 }
 
-/* nv_gpu_vk.c's telemetry file (NV_GPU_TELEMETRY, never set here) */
+/* vid_s3_virge_vk.c's telemetry file (VIRGE_VK_TELEMETRY, never set here) */
 char usr_path[1024];
 
 FILE *

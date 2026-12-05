@@ -21,7 +21,7 @@
  *          out the same to the byte. Skipped without a Vulkan device with
  *          shaderFloat64.
  *
- *          The 3D code is included as C; nv_gpu_vk.c is linked as it is.
+ *          The 3D code is included as C; vid_alliance_vk.c is linked as it is.
  *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *
@@ -66,7 +66,7 @@ fatal(const char *fmt, ...)
     exit(2);
 }
 
-/* nv_gpu_vk.c's telemetry file (NV_GPU_TELEMETRY) */
+/* vid_alliance_vk.c's telemetry file (AT3D_VK_TELEMETRY) */
 char usr_path[1024];
 
 FILE *

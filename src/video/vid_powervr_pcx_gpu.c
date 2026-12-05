@@ -26,8 +26,8 @@
  *          arena laid out as rgb[]; they are read back and copied into
  *          rgb[].
  *
- *          Vulkan is opened at run time through nv_gpu_vk.c (shared with
- *          the NVIDIA and Intel 810/815 lanes), so a host without it keeps
+ *          Vulkan is opened at run time through vid_powervr_pcx_vk.c (the
+ *          PCX's own copy of the plumbing), so a host without it keeps
  *          the CPU path. PCX_3D_VERIFY=1 draws every GPU frame again on
  *          the CPU, serially, from the same snapshot and logs every pixel
  *          that differs.
@@ -88,7 +88,7 @@ pcx_gpu_get_stats(const pcx_gpu_t *g, pcx_gpu_stats_t *s)
 
 #else
 
-#    include <beige/nv/nv_gpu_vk.h>
+#    include <beige/vid_powervr_pcx_vk.h>
 #    include <beige/powervr_pcx_gpu_spv.h>
 
 /* Record capacities. A frame past one goes to the CPU. */
@@ -102,7 +102,7 @@ pcx_gpu_get_stats(const pcx_gpu_t *g, pcx_gpu_stats_t *s)
 #    define FB_COUNT  (PCXR_GPU_REASONS + 1)
 
 struct pcx_gpu_t {
-    nv_gpu_vk_t vk;
+    pcx_vk_t vk;
     const char *capture;          /* PCX_GPU_CAPTURE: directory for frames */
     uint32_t    capture_every, capture_left, capture_seen;
     uint32_t    pending[PCX_GPU_PAGES / 32]; /* snapshot pages not uploaded yet */
@@ -124,7 +124,7 @@ pcx_gpu_t *
 pcx_gpu_open(void)
 {
     pcx_gpu_t             *g = (pcx_gpu_t *) calloc(1, sizeof(pcx_gpu_t));
-    const nv_gpu_vk_desc_t d = {
+    const pcx_vk_desc_t d = {
         .tag       = "PowerVR GPU",
         .app_name  = "Beige PowerVR PCX2",
         .vram_size = PCX_GPU_TEX_BYTES,
@@ -141,9 +141,9 @@ pcx_gpu_open(void)
     };
     const char *env = getenv("PCX_3D_VERIFY");
 
-    if (!g || !nv_gpu_vk_open(&g->vk, &d)) {
+    if (!g || !pcx_vk_open(&g->vk, &d)) {
         free(g);
-        nv_gpu_log("PowerVR GPU: no usable Vulkan device, 3D stays on the CPU\n");
+        pcx_vk_log("PowerVR GPU: no usable Vulkan device, 3D stays on the CPU\n");
         return NULL;
     }
     g->verify = env && (*env == '1');
@@ -158,7 +158,7 @@ pcx_gpu_open(void)
         g->capture = NULL;
     if (g->verify && !(g->verify_rgb = (uint32_t *) malloc(PCXR_MAX_W * PCXR_MAX_H * sizeof(uint32_t))))
         g->verify = 0;
-    nv_gpu_log("PowerVR GPU: 3D on the host GPU%s\n", g->verify ? ", every frame checked against the CPU (PCX_3D_VERIFY)" : "");
+    pcx_vk_log("PowerVR GPU: 3D on the host GPU%s\n", g->verify ? ", every frame checked against the CPU (PCX_3D_VERIFY)" : "");
     return g;
 }
 
@@ -182,18 +182,18 @@ pcx_gpu_close(pcx_gpu_t *g)
 {
     if (!g)
         return;
-    nv_gpu_log("PowerVR GPU: %llu frames on the GPU (%llu with nothing on the screen, %llu spans), %llu left to the CPU; "
+    pcx_vk_log("PowerVR GPU: %llu frames on the GPU (%llu with nothing on the screen, %llu spans), %llu left to the CPU; "
                "%llu KB of textures up; build %llu us, GPU %llu us, copy %llu us\n",
                (unsigned long long) g->frames, (unsigned long long) g->empty, (unsigned long long) g->spans,
                (unsigned long long) g->fallbacks, (unsigned long long) (g->up_bytes >> 10), (unsigned long long) g->us_build,
                (unsigned long long) g->us_gpu, (unsigned long long) g->us_copy);
     for (int i = 0; i < FB_COUNT; i++)
         if (g->fb[i])
-            nv_gpu_log("PowerVR GPU: %llu frames left to the CPU: %s\n", (unsigned long long) g->fb[i], gpu_reason(i));
+            pcx_vk_log("PowerVR GPU: %llu frames left to the CPU: %s\n", (unsigned long long) g->fb[i], gpu_reason(i));
     if (g->verify)
-        nv_gpu_log("PowerVR GPU: verify: %llu frames checked, %llu differed (%llu pixels)\n", (unsigned long long) g->verified,
+        pcx_vk_log("PowerVR GPU: verify: %llu frames checked, %llu differed (%llu pixels)\n", (unsigned long long) g->verified,
                    (unsigned long long) g->bad_frames, (unsigned long long) g->bad_pixels);
-    nv_gpu_vk_close(&g->vk);
+    pcx_vk_close(&g->vk);
     free(g->verify_rgb);
     free(g);
 }
@@ -201,7 +201,7 @@ pcx_gpu_close(pcx_gpu_t *g)
 void
 pcx_gpu_snapshot(pcx_gpu_t *g, const uint8_t *tex, uint32_t *dirty)
 {
-    uint8_t *stage = (uint8_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
+    uint8_t *stage = (uint8_t *) g->vk.b[PCX_VK_B_VSTAGE].map;
 
     for (int w = 0; w < PCX_GPU_PAGES / 32; w++) {
         uint32_t m = dirty[w];
@@ -237,7 +237,7 @@ gpu_capture(pcx_gpu_t *g, const pcxr_frame_t *f)
     g->capture_left--;
     snprintf(fn, sizeof(fn), "%s/pcxgpu_%06u.bin", g->capture, n);
     if (!(fp = fopen(fn, "wb"))) {
-        nv_gpu_log("PowerVR GPU: cannot write %s\n", fn);
+        pcx_vk_log("PowerVR GPU: cannot write %s\n", fn);
         return;
     }
     memcpy(hdr, "PCXGPU01", 8);
@@ -254,16 +254,16 @@ gpu_capture(pcx_gpu_t *g, const pcxr_frame_t *f)
     fwrite(hdr, sizeof(hdr), 1, fp);
     fwrite(f->fog_table, 4, 128, fp);
     fwrite(f->isp, 4, f->isp_words, fp);
-    fwrite(g->vk.b[NV_GPU_B_VSTAGE].map, 1, PCX_GPU_TEX_BYTES, fp);
+    fwrite(g->vk.b[PCX_VK_B_VSTAGE].map, 1, PCX_GPU_TEX_BYTES, fp);
     fclose(fp);
-    nv_gpu_log("PowerVR GPU: frame %u captured in %s\n", n, fn);
+    pcx_vk_log("PowerVR GPU: frame %u captured in %s\n", n, fn);
 }
 
 static void
 gpu_fallback(pcx_gpu_t *g, int why)
 {
     if (!g->fb[why]++)
-        nv_gpu_log("PowerVR GPU: a frame left to the CPU: %s (logged once per reason)\n", gpu_reason(why));
+        pcx_vk_log("PowerVR GPU: a frame left to the CPU: %s (logged once per reason)\n", gpu_reason(why));
     g->fallbacks++;
 }
 
@@ -276,7 +276,7 @@ gpu_verify(pcx_gpu_t *g, pcxr_job_t *job, pcxr_frame_t *f, const uint32_t *rgb)
     uint32_t        bad = 0;
 
     memset(g->verify_rgb, 0, PCXR_MAX_W * PCXR_MAX_H * sizeof(uint32_t));
-    f->tex = (const uint32_t *) g->vk.b[NV_GPU_B_VSTAGE].map;
+    f->tex = (const uint32_t *) g->vk.b[PCX_VK_B_VSTAGE].map;
     pcxr_render_tiles(job, g->verify_rgb, 0, 1);
     f->tex = tex;
     g->verified++;
@@ -286,34 +286,34 @@ gpu_verify(pcx_gpu_t *g, pcxr_job_t *job, pcxr_frame_t *f, const uint32_t *rgb)
         if (g->verify_rgb[i] == rgb[i])
             continue;
         if ((bad++ < 8) && (g->bad_frames < 16))
-            nv_gpu_log("PowerVR GPU: verify: frame %llu (%d,%d) GPU %08X CPU %08X\n", (unsigned long long) g->verified,
+            pcx_vk_log("PowerVR GPU: verify: frame %llu (%d,%d) GPU %08X CPU %08X\n", (unsigned long long) g->verified,
                        (int) (i % PCXR_MAX_W), (int) (i / PCXR_MAX_W), rgb[i], g->verify_rgb[i]);
     }
     g->bad_frames++;
     g->bad_pixels += bad;
     if (g->bad_frames <= 16)
-        nv_gpu_log("PowerVR GPU: verify: frame %llu: %u pixels differ\n", (unsigned long long) g->verified, bad);
+        pcx_vk_log("PowerVR GPU: verify: frame %llu: %u pixels differ\n", (unsigned long long) g->verified, bad);
 }
 
 int
 pcx_gpu_draw(pcx_gpu_t *g, pcxr_job_t *job, pcxr_frame_t *f, uint32_t *rgb)
 {
-    nv_gpu_vk_slot_t *sl = &g->vk.slot[0];
+    pcx_vk_slot_t *sl = &g->vk.slot[0];
     VkCommandBuffer   cb = sl->cb;
     pcxr_gpu_rec_t    r;
     VkBufferCopy      up[PCX_GPU_PAGES];
     uint32_t          nup = 0, pc[2], y0 = PCXR_MAX_H, y1 = 0;
-    uint64_t          t0  = nv_gpu_now_us(), t1;
+    uint64_t          t0  = pcx_vk_now_us(), t1;
     const uint8_t    *out;
     int               why;
 
     if (g->capture)
         gpu_capture(g, f);
     memset(&r, 0, sizeof(r));
-    r.sched       = (uint32_t *) sl->rech[NV_GPU_R_STATES].map;
-    r.planes      = (pcxr_gpu_plane_t *) sl->rech[NV_GPU_R_TRIS].map;
-    r.spans       = (pcxr_gpu_span_t *) sl->rech[NV_GPU_R_SPANS].map;
-    r.tiles       = (pcxr_gpu_tile_t *) sl->rech[NV_GPU_R_ROWS].map;
+    r.sched       = (uint32_t *) sl->rech[PCX_VK_R_STATES].map;
+    r.planes      = (pcxr_gpu_plane_t *) sl->rech[PCX_VK_R_TRIS].map;
+    r.spans       = (pcxr_gpu_span_t *) sl->rech[PCX_VK_R_SPANS].map;
+    r.tiles       = (pcxr_gpu_tile_t *) sl->rech[PCX_VK_R_ROWS].map;
     r.objects     = (pcxr_gpu_object_t *) (r.tiles + CAP_TILES); /* the objects follow the tiles */
     r.cap_sched   = CAP_SCHED;
     r.cap_planes  = CAP_PLANES;
@@ -352,7 +352,7 @@ pcx_gpu_draw(pcx_gpu_t *g, pcxr_job_t *job, pcxr_frame_t *f, uint32_t *rgb)
         nup++;
         p = q;
     }
-    t1 = nv_gpu_now_us();
+    t1 = pcx_vk_now_us();
     g->us_build += t1 - t0;
 
     {
@@ -373,13 +373,13 @@ pcx_gpu_draw(pcx_gpu_t *g, pcxr_job_t *job, pcxr_frame_t *f, uint32_t *rgb)
         g->vk.vkResetCommandBuffer(cb, 0);
         g->vk.vkBeginCommandBuffer(cb, &bi);
         if (nup)
-            g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_VSTAGE].buf, g->vk.b[NV_GPU_B_VRAM].buf, nup, up);
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[PCX_VK_B_VSTAGE].buf, g->vk.b[PCX_VK_B_VRAM].buf, nup, up);
         for (int i = 0; i < 5; i++) {
-            int rec = (i < 4) ? i : NV_GPU_R_ROWS;
+            int rec = (i < 4) ? i : PCX_VK_R_ROWS;
             if (rc[i].size)
                 g->vk.vkCmdCopyBuffer(cb, sl->rech[rec].buf, sl->rec[rec].buf, 1, &rc[i]);
         }
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        pcx_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         g->vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pl, 0, 1, &sl->dset, 0, NULL);
@@ -388,10 +388,10 @@ pcx_gpu_draw(pcx_gpu_t *g, pcxr_job_t *job, pcxr_frame_t *f, uint32_t *rgb)
         pc[1] = CAP_TILES; /* where the objects start in their record, in 16-byte units */
         g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         g->vk.vkCmdDispatch(cb, r.n_spans, 1, 1);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        pcx_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
-        g->vk.vkCmdCopyBuffer(cb, g->vk.b[NV_GPU_B_TEX].buf, g->vk.b[NV_GPU_B_TSTAGE].buf, 1, &down);
-        nv_gpu_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[PCX_VK_B_TEX].buf, g->vk.b[PCX_VK_B_TSTAGE].buf, 1, &down);
+        pcx_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_HOST_READ_BIT);
         g->vk.vkEndCommandBuffer(cb);
         si.commandBufferCount = 1;
@@ -404,16 +404,16 @@ pcx_gpu_draw(pcx_gpu_t *g, pcxr_job_t *job, pcxr_frame_t *f, uint32_t *rgb)
     }
     memset(g->pending, 0, sizeof(g->pending));
     g->vk.vkWaitForFences(g->vk.dev, 1, &sl->fence, VK_TRUE, UINT64_MAX);
-    t0 = nv_gpu_now_us();
+    t0 = pcx_vk_now_us();
     g->us_gpu += t0 - t1;
 
-    out = (const uint8_t *) g->vk.b[NV_GPU_B_TSTAGE].map;
+    out = (const uint8_t *) g->vk.b[PCX_VK_B_TSTAGE].map;
     for (uint32_t i = 0; i < r.n_spans; i++) {
         uint32_t o = r.spans[i].y * PCXR_MAX_W + r.spans[i].x;
 
         memcpy(&rgb[o], out + (size_t) o * 4, 32 * sizeof(uint32_t));
     }
-    g->us_copy += nv_gpu_now_us() - t0;
+    g->us_copy += pcx_vk_now_us() - t0;
     g->frames++;
     g->spans += r.n_spans;
     if (g->verify)

@@ -221,6 +221,7 @@ add_library(vid OBJECT
     # Weitek
     vid_p9100.c
     vid_n9_i128.c
+    vid_n9_i128_3d.c
 
     # Texas Instruments TMS34010 (TIGA)
     vid_tms34010.c
@@ -410,6 +411,10 @@ if(NOT MSVC)
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
+# The Number Nine Imagine 128's 3D engine too (vid_n9_i128_gpu.comp).
+if(NOT MSVC)
+    set_source_files_properties(vid_n9_i128_3d.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 
 # ATI Rage 128: optional GPU raster backend (vid_ati_rage128_gpu.c) needs
 # Vulkan HEADERS only -- the library is dlopen'd at runtime (after the
@@ -455,8 +460,23 @@ if(R128_VULKAN_INCLUDE_DIR)
     target_compile_definitions(vid PRIVATE P2_GPU_HAVE_VULKAN)
     # and the 3D Rage Pro's (vid_ati_mach64_3d.c)
     target_compile_definitions(vid PRIVATE MACH64_GPU_HAVE_VULKAN)
-    # with the Vulkan plumbing both share (nv_gpu_vk.c)
+    # and the Number Nine Imagine 128's (vid_n9_i128_3d.c), on its own copy of
+    # the plumbing (vid_n9_i128_vk.c: it shares no code with the NVIDIA lanes)
+    target_compile_definitions(vid PRIVATE N9_GPU_HAVE_VULKAN)
+    target_sources(vid PRIVATE vid_n9_i128_vk.c)
+    # The NVIDIA lanes (NV1, RIVA 128, RIVA TNT/NV10) share their Vulkan plumbing,
+    # nv/nv_gpu_vk.c, and nothing else uses it: every other card has its own copy,
+    # so a change to one needs no tests of another's cards
     target_sources(vid PRIVATE nv/nv_gpu_vk.c)
+    target_sources(vid PRIVATE
+        vid_alliance_vk.c
+        vid_ati_mach64_vk.c
+        vid_intel_i740_vk.c
+        vid_intel_i81x_vk.c
+        vid_permedia2_vk.c
+        vid_powervr_pcx_vk.c
+        vid_s3_virge_vk.c
+    )
     target_include_directories(vid PRIVATE ${R128_VULKAN_INCLUDE_DIR})
     # the Matrox Mystique/G100/G200's GPU lane (vid_mga_gpu.c), with Vulkan
     # plumbing of its own (vid_mga_gpu_vk.c, nothing shared with the NV lanes)
