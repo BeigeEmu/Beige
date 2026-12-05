@@ -1534,8 +1534,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   keep their names), walked by the lock-free lookup inside its mark as the page trees were; `mem_flush_write_page()`
   visits only used write slots and returns early for a page none of the processor's entries may point to (slot and page
   bitmaps in each processor's `mem_tlb_t`, set where an entry is made: any new place that fills `writelookup2[]` or
-  `page_lookup[]` must set them); a page whose last block goes gets its tracked write entries back as direct ones
-  (`mem_write_page_uncoded()`, the running processor's only). #AC is raised (CR0.AM + EFLAGS.AC, CPL 3 or V86) in the
+  `page_lookup[]` must set them). 8917's `mem_write_page_uncoded()` was reverted on 2026-12-05 (branch `gpf0427`).
+  It gave a page whose last block went its tracked write entries back as direct ones, and then a later write to
+  that page could go through a direct entry with no dirty bit, while a block compiled on it again went on running
+  over the changed bytes. That broke Windows 9x's run-time blit code, a #GP at CS 0427 in Explorer and 3DMark 99
+  on the AT3D and the SiS 6326 (`F:\Claude\Beige\Reports\GPF 0427 (AT3D, SiS 6326).md`); a page now stays tracked
+  until it is flushed. #AC is raised (CR0.AM + EFLAGS.AC, CPL 3 or V86) in the
   word/dword/qword helpers, which every misaligned access reaches, and while AC is armed the loop interprets
   (`CPU_AC_ARMED()` in `CACHE_ON`); a PSE-36 4 MB PDE with bits 21:17 set faults with RSVD. Code memory hands out its
   lowest free block first. The pacing loops catch up on up to 250 ms (the Turbo IDE throttle stays at 25 ms).
