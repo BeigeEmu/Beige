@@ -29,7 +29,16 @@ add_subdirectory(machine)
 add_subdirectory(utils)
 
 if(BUILD_TESTING)
+    # The real JX floppy path, compiled as C: drive layer, bitstream engine,
+    # IMG format, the uPD765 and its fdd_ctrl_t adapter. Host services are
+    # renamed below and supplied by floppy/pcjx_floppy_shim.c (inert ones) and
+    # floppy/pcjx_floppy_test.cpp (the ones the tests observe), so they cannot
+    # clash with the board test's stubs in the same executable.
     add_library(pcjx_floppy_engine OBJECT
+        ../src/floppy/fdd.c
+        ../src/floppy/fdc_common_upd765.c
+        ../src/floppy/fdc_common_ctrl.c
+        floppy/pcjx_floppy_shim.c
         ../src/floppy/fdd_86f.c
         ../src/floppy/fdd_img.c
         ../src/utils/fifo.c
@@ -52,11 +61,41 @@ if(BUILD_TESTING)
         floppy_ioctl_read_sector=pcjx_floppy_floppy_ioctl_read_sector
         floppy_ioctl_write_sector=pcjx_floppy_floppy_ioctl_write_sector
         floppy_ioctl_close=pcjx_floppy_floppy_ioctl_close
+        # cpu_state is cpu_states[0] here, never a TLS lookup.
+        CPU_FX cpu_states=pcjx_floppy_cpu_states
+        timer_target=pcjx_floppy_timer_target
+        isa_cycles=pcjx_floppy_isa_cycles is486=pcjx_floppy_is486
+        machine=pcjx_floppy_machine machines=pcjx_floppy_machines
+        machine_is_pcjx=pcjx_floppy_machine_is_pcjx
+        machine_getname=pcjx_floppy_machine_getname
+        machine_ps2_8086_init=pcjx_floppy_machine_ps2_8086_init
+        machine_at_if386sx_init=pcjx_floppy_machine_at_if386sx_init
+        picint_common=pcjx_floppy_picint_common
+        dma_set_drq=pcjx_floppy_dma_set_drq dma_get_drq=pcjx_floppy_dma_get_drq
+        dma_channel_read=pcjx_floppy_dma_channel_read
+        dma_channel_write=pcjx_floppy_dma_channel_write
+        dma_mode=pcjx_floppy_dma_mode
+        ui_sb_update_icon=pcjx_floppy_ui_sb_update_icon
+        ui_sb_update_icon_write=pcjx_floppy_ui_sb_update_icon_write
+        ui_sb_update_icon_state=pcjx_floppy_ui_sb_update_icon_state
+        ui_sb_update_icon_wp=pcjx_floppy_ui_sb_update_icon_wp
+        io_sethandler=pcjx_floppy_io_sethandler
+        io_removehandler=pcjx_floppy_io_removehandler
+        fdd_tape_present=pcjx_floppy_fdd_tape_present
+        fdd_tape_track0=pcjx_floppy_fdd_tape_track0
+        fdd_tape_get_flags=pcjx_floppy_fdd_tape_get_flags
+        fdd_tape_step=pcjx_floppy_fdd_tape_step
+        fdd_tape_init=pcjx_floppy_fdd_tape_init
+        fdd_tape_eject=pcjx_floppy_fdd_tape_eject
+        fdd_audio_get_seek_time=pcjx_floppy_fdd_audio_get_seek_time
+        fdd_audio_set_motor_enable=pcjx_floppy_fdd_audio_set_motor_enable
+        fdd_audio_play_multi_track_seek=pcjx_floppy_fdd_audio_play_multi_track_seek
     )
     add_executable(pcjx_tests
         machine/pcjx_test.cpp
         floppy/pcjx_floppy_test.cpp
         ../src/machine/m_pcjx_scancodes.c
+        ../src/ppi.c
         ../src/video/video.c
         $<TARGET_OBJECTS:pcjx_floppy_engine>
     )
@@ -73,6 +112,13 @@ if(BUILD_TESTING)
         $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
         $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<CXX_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>
     )
+    # The tests include whole board, video and floppy sources whose unused
+    # parts (machine init, image format loaders, the FDC card list...) refer
+    # to the rest of the emulator. ELF ld drops them with --gc-sections
+    # without a word; PE ld (MinGW) reports their undefined symbols first.
+    # Link-time optimisation removes them before the final link, as the PC-98
+    # floppy harness does.
+    set_property(TARGET pcjx_floppy_engine pcjx_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
     target_link_libraries(pcjx_tests PRIVATE GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(pcjx_tests)

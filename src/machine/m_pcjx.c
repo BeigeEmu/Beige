@@ -1438,7 +1438,7 @@ pcjx_init(const machine_t *model, unsigned profile)
     dev->memory_reg[0][0] = 0xbc;
     dev->memory_reg[0][1] = 0x23;
     pcjx_rebuild_memory(dev);
-    dev->ppi = device_add(&i8255_device);
+    dev->ppi = (i8255_t *) device_add(&i8255_device);
     i8255_set_priv(dev->ppi, dev);
     i8255_set_in(dev->ppi, I8255_PORT_A, pcjx_ppi_in_pa);
     i8255_set_in(dev->ppi, I8255_PORT_C, pcjx_ppi_in_pc);
