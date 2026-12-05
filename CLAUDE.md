@@ -3071,7 +3071,10 @@ v1aud-dos`, F8 ->
   at 800x600x16): 2031 frames on the GPU with `PCX_3D_VERIFY`, 0 pixels different, none left to the CPU; a second
   run 3661 frames, none left to the CPU. Speed (2026-12-05, P55C 233, 3DMark 99 MAX's benchmark, 600 emulated s, no builds
   running): 310% of real time off, 299% on -- no gain on this machine; but 3DMark's
-  score is 1205 off, 1381 on: frames finish sooner in emulated time with the lane (timing differs, not yet looked into). Report: `F:\Claude\Beige\Reports\Vulkan ports\powervr.md`.
+  score is 1205 off, 1381 on: a frame's end of render is 7.6 ms of emulated time or,
+  if the host is not done by then, held back until it is (`pcx_render_done()`), so the guest sees the host renderer's speed:
+  the lane draws a frame in ~4-9 ms against ~17-19 ms on the default three CPU threads (captured frames). The host is not
+  faster because the raster never ran on the emulation thread; the lane frees the render threads' cores. Report: `F:\Claude\Beige\Reports\Vulkan ports\powervr.md`.
 - GPU lanes' Vulkan plumbing (owner, 2026-12-05): only the NVIDIA cards (NV1, RIVA 128, RIVA TNT/NV10) use
   `src/video/nv/nv_gpu_vk.c`. Every other card has its own renamed copy, `src/video/vid_<card>_vk.c` with
   `src/include/beige/vid_<card>_vk.h` (`<p>_vk_*` functions and types, `<P>_VK_*` constants and environment --
