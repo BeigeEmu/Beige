@@ -1652,7 +1652,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     ProX-1330's C&T BIOS 293)). C&T 69030 (`CHIPS_69030` in `vid_chips_69000.c`, pipeline A only;
     on-board on the RadiSys EM440). SiS 6326 (`vid_sis6306.c` `chip`; 62x5-style 2D, overlay, 3D;
     `sis6326_pci/agp/onboard` (M747); from SiS's driver: BAR2 relocated VGA, cursor mirror 8378h, turbo
-    queue room in 82A8h, texture slots after the frame buffer) and the SiS 5597/5598 VGA (the 6326 minus
+    queue room in 82A8h, texture slots after the frame buffer; its 3D optionally on the host GPU: option
+    `gpu_raster` "Draw 3D on the host GPU (Vulkan)", off, 6326 cards only, or `SIS6326_GPU=1` -- prepared
+    triangles are batched on the accelerator thread and drawn by `vid_sis6326_3d_gpu.comp` (SPIR-V via
+    `scripts/regen-sis6326-gpu-spv.sh`; its own Vulkan plumbing `vid_sis6306_vk.c`, a copy of nv_gpu_vk, `need_float64`) on a VRAM mirror,
+    a workgroup per row, triangles in order, every float op as the CPU's (`precise`, `fdiv_cr`, x86 casts,
+    the LOD's double log2 in fp64 with a status word sending a batch too near a rounding boundary to the
+    CPU); drawn synchronously on 2D work, texture uploads, accel_sync, TSTATUS not idle and vblank; a
+    triangle whose rows overlap, whose colour and depth meet, whose texture reads its own writes or past
+    VRAM is drawn serially on the CPU (reasons logged at close); `SIS6326_3D_VERIFY=1` draws every batch
+    on both and logs any differing bytes, keeping the CPU's, and for the first 12 such batches probes the
+    first differing pixel on both sides (`sis6326_dbg` / the shader's `DBG` slots: coordinates, LOD, levels,
+    texels, colour stages); `SIS6326_GPU_FULLUP=1` uploads all of VRAM each batch. A batch's write ranges
+    stay disjoint (`sis6326_gpu_merge()`). Verified bit-exact in Win98 SE (SiS 4.10.1.0905, 1024x768x16):
+    DxDiag's D3D7 cube and 3DMark 99 Max (707591 triangles, 14742 batches, 0 bytes differ; 70 batches to
+    the CPU for LOD; report `Reports\Vulkan ports\sis6326.md`)) and the SiS 5597/5598 VGA (the 6326 minus
     3D/MPEG/TV/AGP, 1039:0200) with its chipset (`MACHINE_CHIPSET_SIS_5597` on `sis_5581*.c`, frame buffer
     carved from the top of RAM; the ASUS SP97-XV). Matrox G200 (`vid_mga.c` G100 path; WARP is an idle
     stand-in that drops setup/vertex DMA; DSTORG/SRCORG folded in by `mystique_g200_org_apply/undo`;
@@ -2706,6 +2720,26 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   The old span, one pixel wider, drew every shared edge twice: the light lines in Forsaken's intro videos,
   which it draws with fixed alpha 255/255 (additive). Report: `F:\Claude\Beige\Reports\Cirrus Laguna shared
   edges 2026-12-03.md`.
+  GPU lane (2026-12-05, branch `vk-laguna3d`): device option `gpu_raster`, "Draw 3D on the host GPU (Vulkan)", off
+  by default, on the 5464/5465 (`LAGUNA_GPU=1/0` overrides it). `laguna_3d_draw()` now only sets a primitive up into
+  spans (`laguna_span_t`: row, X range, walk order, start values; the per-pixel deltas in its state), drawn at once
+  by `laguna_3d_span()` without the lane, or kept in a batch (`laguna_b3_t`: states, spans, an arena with each map
+  and TLUT the batch uses, snapshotted by `tex_gen`/`tlut_gen`). A batch shares one colour/Z geometry and is drawn
+  by `vid_cl_gd546x_3d_gpu.comp` (SPIR-V in `laguna_3d_gpu_spv.h`, `scripts/regen-laguna-gpu-spv.sh`; through
+  its own copy of the Vulkan plumbing, `vid_cl_gd546x_vk.c`/`.h`, not the NVIDIA lanes' `nv_gpu_vk.c`): a workgroup
+  per row walking the row's spans in submission order, so the bytes are the CPU's; the changed VRAM pages go up, the
+  drawn lines come back. `laguna_3d_sync()` flushes before every other
+  RDRAM access (frame buffer and VGA window, BitBLTs, resize/auto BLTs, host data, V-Port, display-list frame buffer
+  writes, reset), at vblank, when full, on a geometry change and before a map is read from lines the batch draws.
+  On the CPU, logged once each by reason: primitives with host-memory colour/Z buffers, Z collision/Z_Hit, 8-bit Z
+  below 32 bpp or with COLOR_OFF (its Z byte lands in a later pixel), maps over 1 MB, debug pix3d; batches whose
+  pixels pass the pitch or the RDRAM, whose colour and Z lines meet, or with rows past 8191. `LAGUNA_3D_VERIFY=1`
+  redraws every GPU batch on the CPU, compares the bytes ("Laguna 3D verify (GPU)") and keeps the CPU's. The CPU
+  texture cache's invalidation range now covers the map's X byte offset (it can reach past the line). Test
+  Laguna.Gpu3D (`tests/video/laguna_3d_gpu_test.c`: random primitives on a CPU and a GPU card, compared at every
+  flush). 3DMark 99 Max on the 5465 (Win98 SE, 800x600x16) with the lane and the verifier: 305836 batches on the
+  GPU, none differed, 3131 3DMarks (3129 on the CPU). The lane is synchronous (one batch in flight, the drawn lines
+  read back each time): correct, not faster. Report: `F:\Claude\Beige\Reports\Vulkan ports\laguna3d.md`.
 - **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first to third stages;
   reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
   stage 2026-11-23.md`, `... - third stage 2026-11-23.md` and `... - fourth stage 2026-11-27.md`): the Imagine 128 Series 3

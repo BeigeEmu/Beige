@@ -398,7 +398,8 @@ if(NOT MSVC)
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
-# The RIVA TNT's, RIVA 128's, Intel 810/815's, Intel 740's, Alliance AT3D's, Rage Pro's and S3 Savage's CPU span shaders must round as their GPU kernels do.
+# The RIVA TNT's, RIVA 128's, Intel 810/815's, Intel 740's, Alliance AT3D's, Rage Pro's, SiS 6326's and S3 Savage's CPU span
+# shaders must round as their GPU kernels do.
 if(NOT MSVC)
     set_source_files_properties(
         nv/nv4/subsystems/nv4_pgraph_3d.c
@@ -407,6 +408,7 @@ if(NOT MSVC)
         vid_intel_i740_3d.c
         vid_alliance_3d.c
         vid_ati_mach64_3d.c
+        vid_sis6306.c
         vid_s3_savage.c
         vid_s3_savage_gpu.c
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
@@ -447,6 +449,10 @@ if(R128_VULKAN_INCLUDE_DIR)
     target_compile_definitions(vid PRIVATE NV1_GPU_HAVE_VULKAN)
     # and the Intel 740's (vid_intel_i740_3d.c)
     target_compile_definitions(vid PRIVATE I740_GPU_HAVE_VULKAN)
+    # and the SiS 6326's (vid_sis6306.c), with its own Vulkan plumbing (vid_sis6306_vk.c,
+    # kept apart from nv/nv_gpu_vk.c so the NV cards need no retest for SiS changes)
+    target_compile_definitions(vid PRIVATE SIS6326_GPU_HAVE_VULKAN)
+    target_sources(vid PRIVATE vid_sis6306_vk.c)
     # and the PowerVR PCX2's (vid_powervr_pcx.c)
     target_compile_definitions(vid PRIVATE PCX_GPU_HAVE_VULKAN)
     # and the S3 ViRGE's (vid_s3_virge.c)
@@ -461,6 +467,10 @@ if(R128_VULKAN_INCLUDE_DIR)
     # the plumbing (vid_n9_i128_vk.c: it shares no code with the NVIDIA lanes)
     target_compile_definitions(vid PRIVATE N9_GPU_HAVE_VULKAN)
     target_sources(vid PRIVATE vid_n9_i128_vk.c)
+    # and the Cirrus Laguna3D's (vid_cl_gd546x.c), on its own copy of the
+    # plumbing (vid_cl_gd546x_vk.c: it shares no code with the NVIDIA lanes)
+    target_compile_definitions(vid PRIVATE LAGUNA_GPU_HAVE_VULKAN)
+    target_sources(vid PRIVATE vid_cl_gd546x_vk.c)
     # and the S3 Savage3D/Savage4's (vid_s3_savage_gpu.c), on its own copy of
     # the plumbing (vid_s3_savage_vk.c: it shares no code with the NVIDIA lanes)
     target_compile_definitions(vid PRIVATE SAVAGE_GPU_HAVE_VULKAN)
