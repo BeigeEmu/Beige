@@ -27,6 +27,9 @@
  *          known. Alliance's driver sets jitter for
  *          linear filtering and dithering for D3DRENDERSTATE_DITHERENABLE.
  *
+ *          With the device's gpu_raster option the triangles are shaded on
+ *          the host GPU (Vulkan), to the bit as here: see "The Vulkan lane".
+ *
  *          Not emulated: MIP map levels (XR300 bit 19; the level layout and
  *          selection rule are not known and Alliance's driver never sets
  *          the bit, so the base map is used). Nothing to emulate: the
@@ -58,6 +61,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_alliance_3d.h>
+#include <beige/plat_unused.h>
 
 /* Register offsets from XR300. */
 #define R_CTRL0      0x00
@@ -146,6 +150,9 @@ struct pm3d_t {
 
     int      log; /* polygons left to log */
     uint32_t polys;
+
+    uint8_t           *vover; /* the verify replay's copy of VRAM, NULL: svga->vram */
+    struct pm3d_gpu_t *gpu;   /* the Vulkan lane, NULL when off */
 };
 
 typedef struct {
@@ -171,7 +178,7 @@ r32(const pm3d_t *p3d, int r)
 static uint32_t
 vram_read(const pm3d_t *p3d, uint32_t addr, int bytes)
 {
-    const uint8_t *vram = p3d->svga->vram;
+    const uint8_t *vram = p3d->vover ? p3d->vover : p3d->svga->vram;
     uint32_t       val  = 0;
 
     for (int i = 0; i < bytes; i++)
@@ -184,6 +191,11 @@ vram_write(pm3d_t *p3d, uint32_t addr, int bytes, uint32_t val)
 {
     svga_t *svga = p3d->svga;
 
+    if (p3d->vover) {
+        for (int i = 0; i < bytes; i++)
+            p3d->vover[(addr + i) & p3d->vram_mask] = val >> (i << 3);
+        return;
+    }
     for (int i = 0; i < bytes; i++) {
         const uint32_t a = (addr + i) & p3d->vram_mask;
 
@@ -472,6 +484,94 @@ clamp255(double v)
     return (v <= 0.0) ? 0 : ((v >= 255.0) ? 255 : (int) v);
 }
 
+/* A triangle's setup, from the vertex stack and the registers: its
+   vertices, the planes of its values and the pixels it may cover. The
+   GPU lane takes the same setup. */
+typedef struct {
+    pm3d_vtx_t v[3];
+    double     area;
+    plane_t    pz, pw, puw, pvw, pl, pa, pf, pr, pg, pb;
+    int        persp;
+    int        x0, x1, y0, y1;
+} pm3d_setup_t;
+
+/* 0 for a triangle with no area. */
+static int
+pm3d_setup(const pm3d_t *p3d, pm3d_setup_t *st)
+{
+    const uint32_t c0       = r32(p3d, R_CTRL0);
+    const int      width    = back_width[(c0 >> 28) & 7];
+    const int      textured = !!(c0 & C0_TEXTURE);
+    const int      gouraud  = !textured && (c0 & C0_GOURAUD);
+    /* Texture scale (16.17): U (0.8) * factor (8.8) + offset (1.8), in
+       texture sizes. */
+    const double   ufac     = r16(p3d, R_U_FACTOR) / 65536.0;
+    const double   vfac     = r16(p3d, R_V_FACTOR) / 65536.0;
+    const double   uoff     = (r16(p3d, R_U_OFFSET) & 0x1ff) / 256.0;
+    const double   voff     = (r16(p3d, R_V_OFFSET) & 0x1ff) / 256.0;
+    pm3d_vtx_t    *v        = st->v;
+    double         val[3];
+    double         area;
+    double         inv;
+    int            x0, x1, y0, y1;
+
+    memset(st, 0, sizeof(*st));
+    /* Stack 2 is the oldest vertex: the first of the triangle. */
+    for (int i = 0; i < 3; i++)
+        vtx_get(p3d, 2 - i, &v[i]);
+    area     = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
+    st->area = area;
+    if (fabs(area) < 1e-9)
+        return 0;
+    inv = 1.0 / area;
+
+#define PLANE(p, expr)                    \
+    do {                                  \
+        for (int i = 0; i < 3; i++)       \
+            val[i] = (expr);              \
+        plane_set(&(p), v, val, inv);     \
+    } while (0)
+
+    PLANE(st->pz, v[i].z);
+    PLANE(st->pl, v[i].l);
+    PLANE(st->pa, v[i].a);
+    PLANE(st->pf, v[i].f);
+    /* Perspective: U and V are interpolated as U * W and V * W, W linearly
+       (the engine's UW/VW registers). All-zero or equal W is affine. */
+    st->persp = textured && (v[0].w > 0.0) && (v[1].w > 0.0) && (v[2].w > 0.0) &&
+                ((v[0].w != v[1].w) || (v[0].w != v[2].w));
+    if (textured) {
+        PLANE(st->pw, st->persp ? v[i].w : 1.0);
+        PLANE(st->puw, (v[i].u * ufac + uoff) * (st->persp ? v[i].w : 1.0));
+        PLANE(st->pvw, (v[i].v * vfac + voff) * (st->persp ? v[i].w : 1.0));
+    } else {
+        PLANE(st->pr, gouraud ? v[i].w : v[2].w);
+        PLANE(st->pg, gouraud ? v[i].u : v[2].u);
+        PLANE(st->pb, gouraud ? v[i].v : v[2].v);
+    }
+#undef PLANE
+
+    x0 = (int) floor(MIN(MIN(v[0].x, v[1].x), v[2].x));
+    x1 = (int) ceil(MAX(MAX(v[0].x, v[1].x), v[2].x));
+    y0 = (int) floor(MIN(MIN(v[0].y, v[1].y), v[2].y));
+    y1 = (int) ceil(MAX(MAX(v[0].y, v[1].y), v[2].y));
+    x0 = MAX(x0, 0);
+    y0 = MAX(y0, 0);
+    x1 = MIN(x1, width);
+    y1 = MIN(y1, 4096);
+    if (c0 & C0_CLIP) {
+        x0 = MAX(x0, r16(p3d, R_CLIP_L) & 0xfff);
+        y0 = MAX(y0, r16(p3d, R_CLIP_T) & 0xfff);
+        x1 = MIN(x1, (r16(p3d, R_CLIP_R) & 0xfff) + 1);
+        y1 = MIN(y1, (r16(p3d, R_CLIP_B) & 0xfff) + 1);
+    }
+    st->x0 = x0;
+    st->x1 = x1;
+    st->y0 = y0;
+    st->y1 = y1;
+    return 1;
+}
+
 /* Draws the triangle in the vertex stack. With check set, only runs the Z
    test over it for the bounding box check: returns bit 0 for a visible and
    bit 1 for an invisible pixel found. */
@@ -490,71 +590,33 @@ pm3d_triangle(pm3d_t *p3d, int check)
     const uint16_t zfront   = r16(p3d, R_Z_FRONT);
     const uint16_t zback    = r16(p3d, R_Z_BACK);
     const int      textured = !!(c0 & C0_TEXTURE);
-    const int      gouraud  = !textured && (c0 & C0_GOURAUD);
-    /* Texture scale (16.17): U (0.8) * factor (8.8) + offset (1.8), in
-       texture sizes. */
-    const double   ufac     = r16(p3d, R_U_FACTOR) / 65536.0;
-    const double   vfac     = r16(p3d, R_V_FACTOR) / 65536.0;
-    const double   uoff     = (r16(p3d, R_U_OFFSET) & 0x1ff) / 256.0;
-    const double   voff     = (r16(p3d, R_V_OFFSET) & 0x1ff) / 256.0;
     const uint32_t fog      = r32(p3d, R_FOG);
-    pm3d_vtx_t     v[3];
-    double         val[3];
+    pm3d_setup_t   st;
+    const pm3d_vtx_t *v     = st.v;
     double         area;
-    double         inv;
     plane_t        pz, pw, puw, pvw, pl, pa, pf, pr, pg, pb;
     int            persp;
     int            x0, x1, y0, y1;
     int            found = 0;
 
-    /* Stack 2 is the oldest vertex: the first of the triangle. */
-    for (int i = 0; i < 3; i++)
-        vtx_get(p3d, 2 - i, &v[i]);
-    area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
-    if (fabs(area) < 1e-9)
+    if (!pm3d_setup(p3d, &st))
         return 0;
-    inv = 1.0 / area;
-
-#define PLANE(p, expr)                    \
-    do {                                  \
-        for (int i = 0; i < 3; i++)       \
-            val[i] = (expr);              \
-        plane_set(&(p), v, val, inv);     \
-    } while (0)
-
-    PLANE(pz, v[i].z);
-    PLANE(pl, v[i].l);
-    PLANE(pa, v[i].a);
-    PLANE(pf, v[i].f);
-    /* Perspective: U and V are interpolated as U * W and V * W, W linearly
-       (the engine's UW/VW registers). All-zero or equal W is affine. */
-    persp = textured && (v[0].w > 0.0) && (v[1].w > 0.0) && (v[2].w > 0.0) &&
-            ((v[0].w != v[1].w) || (v[0].w != v[2].w));
-    if (textured) {
-        PLANE(pw, persp ? v[i].w : 1.0);
-        PLANE(puw, (v[i].u * ufac + uoff) * (persp ? v[i].w : 1.0));
-        PLANE(pvw, (v[i].v * vfac + voff) * (persp ? v[i].w : 1.0));
-    } else {
-        PLANE(pr, gouraud ? v[i].w : v[2].w);
-        PLANE(pg, gouraud ? v[i].u : v[2].u);
-        PLANE(pb, gouraud ? v[i].v : v[2].v);
-    }
-#undef PLANE
-
-    x0 = (int) floor(MIN(MIN(v[0].x, v[1].x), v[2].x));
-    x1 = (int) ceil(MAX(MAX(v[0].x, v[1].x), v[2].x));
-    y0 = (int) floor(MIN(MIN(v[0].y, v[1].y), v[2].y));
-    y1 = (int) ceil(MAX(MAX(v[0].y, v[1].y), v[2].y));
-    x0 = MAX(x0, 0);
-    y0 = MAX(y0, 0);
-    x1 = MIN(x1, width);
-    y1 = MIN(y1, 4096);
-    if (c0 & C0_CLIP) {
-        x0 = MAX(x0, r16(p3d, R_CLIP_L) & 0xfff);
-        y0 = MAX(y0, r16(p3d, R_CLIP_T) & 0xfff);
-        x1 = MIN(x1, (r16(p3d, R_CLIP_R) & 0xfff) + 1);
-        y1 = MIN(y1, (r16(p3d, R_CLIP_B) & 0xfff) + 1);
-    }
+    area  = st.area;
+    pz    = st.pz;
+    pw    = st.pw;
+    puw   = st.puw;
+    pvw   = st.pvw;
+    pl    = st.pl;
+    pa    = st.pa;
+    pf    = st.pf;
+    pr    = st.pr;
+    pg    = st.pg;
+    pb    = st.pb;
+    persp = st.persp;
+    x0    = st.x0;
+    x1    = st.x1;
+    y0    = st.y0;
+    y1    = st.y1;
 
     for (int y = y0; y < y1; y++) {
         const double py     = y + 0.5;
@@ -691,6 +753,712 @@ pm3d_triangle(pm3d_t *p3d, int check)
     return found;
 }
 
+/* ------------------------------------------------------------------------- */
+/* The Vulkan lane                                                           */
+/* ------------------------------------------------------------------------- */
+
+/* With the gpu_raster option, triangles are set up here as for the CPU
+   (pm3d_setup) and gathered into a batch that a compute kernel
+   (vid_alliance_3d_gpu.comp) shades on the host GPU, in double precision
+   and with the CPU's operations in the CPU's order, so the result is the
+   CPU renderer's to the bit. Each invocation owns the pixels of one class
+   (x mod gx, y mod gy) and shades them triangle by triangle, row by row,
+   as the CPU does: pixels that share bytes -- the 64x64 tiled Z buffer
+   gives every 64th pixel the same Z word -- fall in one class (gx and gy
+   divide 64 then).
+
+   A batch's colour and Z bytes, and the textures it reads, go up before
+   it and its colour and Z bytes come back after it. Anything else that
+   reads or writes video memory (the host's accesses, the 2D engine, a
+   TLUT load, a bounding box check, the display at vsync) first syncs:
+   pm3d_sync() submits the batch and waits for it. One batch is in flight
+   while the next one is gathered.
+
+   Triangles the kernel cannot take are drawn on the CPU (after a sync),
+   and the first of each reason is logged: feed-forward dithering (an error
+   carried along the span), bounding box checks (their result is wanted at
+   once), the polygon log (debug_cmd), a texture or a Z buffer that shares
+   bytes with what the triangle draws, bytes past the end of video memory.
+   A triangle whose bytes meet a batch's in another layout (a texture the
+   batch draws into, another destination format...) ends that batch first.
+
+   AT3D_GPU_VERIFY=1: every batch is shaded again on the CPU, serially,
+   into a copy of video memory taken before it, and the two compared. */
+
+static int  pm3d_gpu_add(pm3d_t *p3d);
+static void pm3d_gpu_close(pm3d_t *p3d);
+
+enum {
+    G_FB_FFDITHER, /* feed-forward dithering */
+    G_FB_BBOX,     /* a bounding box check */
+    G_FB_LOG,      /* the polygon log */
+    G_FB_SELFTEX,  /* the texture shares bytes with the triangle's colour or Z */
+    G_FB_ZCOL,     /* the colour and Z buffers share bytes */
+    G_FB_PASTVRAM, /* bytes past the end of video memory */
+    G_FB_SUBMIT,   /* vkQueueSubmit failed: the batch shaded on the CPU */
+    G_FB_COUNT
+};
+
+static const char *const g_fb_name[G_FB_COUNT] = {
+    "feed-forward dithering",
+    "bounding box check",
+    "polygon log",
+    "texture shares bytes with the triangle's colour or Z",
+    "colour and Z buffers share bytes",
+    "bytes past the end of video memory",
+    "vkQueueSubmit failed"
+};
+
+#ifndef PM3D_GPU_HAVE_VULKAN
+
+static struct pm3d_gpu_t *
+pm3d_gpu_init(UNUSED(pm3d_t *p3d))
+{
+    pclog("AT3D GPU: built without Vulkan headers, 3D stays on the CPU\n");
+    return NULL;
+}
+
+static void
+pm3d_gpu_close(UNUSED(pm3d_t *p3d))
+{
+}
+
+static int
+pm3d_gpu_add(UNUSED(pm3d_t *p3d))
+{
+    return 0;
+}
+
+void
+pm3d_sync(UNUSED(pm3d_t *p3d))
+{
+}
+
+static void
+pm3d_gpu_debug(UNUSED(pm3d_t *p3d))
+{
+}
+
+static void
+pm3d_gpu_fb(UNUSED(pm3d_t *p3d), UNUSED(int why))
+{
+}
+
+#else
+
+#    include <beige/vid_alliance_vk.h>
+#    include <beige/alliance_3d_gpu_spv.h>
+
+#    define G_TRIS   4096
+#    define G_STATES 256
+#    define G_REGS   16    /* colour and Z regions of a batch */
+#    define G_TEXR   64    /* texture ranges of a batch */
+#    define G_PIXELS (4u << 20) /* bounding box pixels in a batch */
+
+/* Records as the kernel reads them (std430). */
+typedef struct {
+    uint32_t regs[64];  /* XR300-XR3FF, the vertex stacks zeroed */
+    uint32_t tlut[256];
+} g_state_t;
+
+typedef struct {
+    double  vx[3], vy[3];
+    double  pl[30]; /* a, dx, dy of Z, L, A, F, W, UW, VW, R, G, B */
+    int32_t state, x0, x1, y0, y1, flags, pad[2];
+} g_tri_t;
+
+#    define G_TEXTURED 1
+#    define G_PERSP    4
+#    define G_POSITIVE 8
+
+_Static_assert(sizeof(g_state_t) == 320 * 4, "g_state_t layout");
+_Static_assert(sizeof(g_tri_t) == 320, "g_tri_t layout");
+
+typedef struct {
+    uint32_t lo, hi; /* [lo, hi) */
+} g_rng_t;
+
+typedef struct {
+    int      kind; /* 0 colour, 1 Z */
+    uint32_t key[3];
+    g_rng_t  r;
+} g_reg_t;
+
+typedef struct {
+    int      ntris, nstates, tiled;
+    uint64_t pixels;
+    g_reg_t  reg[G_REGS];
+    int      nreg;
+    g_rng_t  tex[G_TEXR];
+    int      ntex;
+    g_rng_t  down[G_REGS];
+    int      ndown;
+} g_batch_t;
+
+typedef struct pm3d_gpu_t {
+    at3d_vk_t  vk;
+    int          build;  /* the slot being gathered */
+    int          flight; /* the slot in flight, -1 none */
+    g_batch_t    b[2];
+    uint8_t    (*snap[2])[0x100]; /* each triangle's registers, for the CPU */
+    g_state_t   *cstate[2];
+    int32_t     *tstate[2];
+    g_rng_t      up[G_REGS + G_TEXR];
+    VkBufferCopy cp[G_REGS + G_TEXR];
+    int          verify;
+    uint8_t     *pre; /* verify: video memory before the batch in flight */
+    uint64_t     batches, tris, cpu_tris, up_bytes, down_bytes, us_wait, ts_ns;
+    uint64_t     verified, bad_batches, bad_bytes;
+    uint64_t     fb[G_FB_COUNT];
+} pm3d_gpu_t;
+
+static void
+pm3d_gpu_fb(pm3d_t *p3d, int why)
+{
+    pm3d_gpu_t *g = p3d->gpu;
+
+    if (!g)
+        return;
+    if (!g->fb[why]++)
+        pclog("AT3D GPU: %s: drawn on the CPU (first time; counts at close and in \"dev pm 3d\")\n", g_fb_name[why]);
+    g->cpu_tris++;
+}
+
+static struct pm3d_gpu_t *
+pm3d_gpu_init(pm3d_t *p3d)
+{
+    pm3d_gpu_t            *g = calloc(1, sizeof(pm3d_gpu_t));
+    const at3d_vk_desc_t d = {
+        .tag          = "AT3D GPU",
+        .app_name     = "Beige Alliance AT3D",
+        .vram_size    = p3d->vram_mask + 1,
+        .tex_arena    = 4096,
+        .rec_size     = { sizeof(g_state_t) * G_STATES, sizeof(g_tri_t) * G_TRIS, 256, 256 },
+        .spv          = (const uint32_t *) at3d_gpu_spv,
+        .spv_size     = sizeof(at3d_gpu_spv),
+        .queries      = 2,
+        .slots        = 2,
+        .push_size    = 16,
+        .vram         = NULL,
+        .need_float64 = 1
+    };
+    const char *v = getenv("AT3D_GPU_VERIFY");
+
+    if (!g)
+        return NULL;
+    if (getenv("AT3D_VK_SLOTS"))
+        pclog("AT3D GPU: AT3D_VK_SLOTS is ignored, the lane uses two\n");
+    if (!at3d_vk_open(&g->vk, &d)) {
+        free(g);
+        return NULL;
+    }
+    if (g->vk.nslots != 2) {
+        at3d_vk_log("AT3D GPU: %d slots, the lane needs two: 3D stays on the CPU\n", g->vk.nslots);
+        at3d_vk_close(&g->vk);
+        free(g);
+        return NULL;
+    }
+    for (int i = 0; i < 2; i++) {
+        g->snap[i]   = calloc(G_TRIS, 0x100);
+        g->cstate[i] = calloc(G_STATES, sizeof(g_state_t));
+        g->tstate[i] = calloc(G_TRIS, sizeof(int32_t));
+    }
+    g->verify = v && (*v == '1');
+    if (g->verify)
+        g->pre = malloc(p3d->vram_mask + 1);
+    g->flight = -1;
+    pclog("AT3D GPU: 3D on the host GPU%s\n", g->verify ? ", every batch verified against the CPU (AT3D_GPU_VERIFY)" : "");
+    return g;
+}
+
+static int
+g_overlap(const g_rng_t *a, const g_rng_t *b)
+{
+    return (a->lo < b->hi) && (b->lo < a->hi);
+}
+
+/* Sort and merge into disjoint ranges (in place); the new count. */
+static int
+g_merge(g_rng_t *r, int n)
+{
+    int m = 0;
+
+    for (int i = 1; i < n; i++) {
+        const g_rng_t t = r[i];
+        int           j = i - 1;
+
+        while ((j >= 0) && (r[j].lo > t.lo)) {
+            r[j + 1] = r[j];
+            j--;
+        }
+        r[j + 1] = t;
+    }
+    for (int i = 0; i < n; i++) {
+        if (m && (r[i].lo <= r[m - 1].hi))
+            r[m - 1].hi = MAX(r[m - 1].hi, r[i].hi);
+        else
+            r[m++] = r[i];
+    }
+    return m;
+}
+
+/* Shade slot <s>'s triangles on the CPU, into <vbuf> (NULL: video memory). */
+static void
+g_replay(pm3d_t *p3d, int s, uint8_t *vbuf)
+{
+    pm3d_gpu_t *g   = p3d->gpu;
+    const int   log = p3d->log;
+    uint8_t     regs[0x100];
+    uint32_t    tlut[256];
+
+    memcpy(regs, p3d->regs, sizeof(regs));
+    memcpy(tlut, p3d->tlut, sizeof(tlut));
+    p3d->log   = 0;
+    p3d->vover = vbuf;
+    for (int i = 0; i < g->b[s].ntris; i++) {
+        memcpy(p3d->regs, g->snap[s][i], 0x100);
+        memcpy(p3d->tlut, g->cstate[s][g->tstate[s][i]].tlut, sizeof(tlut));
+        pm3d_triangle(p3d, 0);
+    }
+    p3d->vover = NULL;
+    p3d->log   = log;
+    memcpy(p3d->regs, regs, sizeof(regs));
+    memcpy(p3d->tlut, tlut, sizeof(tlut));
+}
+
+/* Wait for the batch in flight and copy its bytes back. */
+static void
+g_complete(pm3d_t *p3d)
+{
+    pm3d_gpu_t     *g     = p3d->gpu;
+    const int       s     = g->flight;
+    g_batch_t      *b     = &g->b[s];
+    svga_t         *svga  = p3d->svga;
+    const uint8_t  *stage = (const uint8_t *) g->vk.b[AT3D_VK_B_VSTAGE].map;
+    uint64_t        t0;
+
+    if (s < 0)
+        return;
+    t0 = at3d_vk_now_us();
+    g->vk.vkWaitForFences(g->vk.dev, 1, &g->vk.slot[s].fence, VK_TRUE, UINT64_MAX);
+    g->us_wait += at3d_vk_now_us() - t0;
+    if (g->vk.slot[s].qpool) {
+        uint64_t ts[2];
+
+        if (g->vk.vkGetQueryPoolResults(g->vk.dev, g->vk.slot[s].qpool, 0, 2, sizeof(ts), ts, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT)
+            == VK_SUCCESS)
+            g->ts_ns += (uint64_t) ((double) (ts[1] - ts[0]) * g->vk.ts_period);
+    }
+    for (int i = 0; i < b->ndown; i++) {
+        const g_rng_t *r = &b->down[i];
+
+        memcpy(svga->vram + r->lo, stage + r->lo, r->hi - r->lo);
+        for (uint32_t pg = r->lo >> 12; pg <= ((r->hi - 1) >> 12); pg++)
+            svga->changedvram[pg] = svga->monitor->mon_changeframecount;
+        g->down_bytes += r->hi - r->lo;
+    }
+    if (g->verify && g->pre) {
+        uint64_t bad = 0;
+
+        g_replay(p3d, s, g->pre);
+        for (int i = 0; i < b->ndown; i++) {
+            const g_rng_t *r = &b->down[i];
+
+            for (uint32_t a = r->lo; a < r->hi; a++) {
+                if (g->pre[a] != svga->vram[a]) {
+                    if ((bad < 8) && (g->bad_batches < 16))
+                        pclog("AT3D GPU: verify: batch %llu byte %06X GPU %02X CPU %02X\n", (unsigned long long) g->batches, a,
+                              svga->vram[a], g->pre[a]);
+                    bad++;
+                }
+            }
+        }
+        g->verified++;
+        if (bad) {
+            g->bad_batches++;
+            g->bad_bytes += bad;
+            pclog("AT3D GPU: verify: batch %llu (%i triangles) differs in %llu bytes\n", (unsigned long long) g->batches,
+                  b->ntris, (unsigned long long) bad);
+        } else if (!(g->verified & 255))
+            pclog("AT3D GPU: verify: %llu batches checked, %llu differed\n", (unsigned long long) g->verified,
+                  (unsigned long long) g->bad_batches);
+    }
+    memset(b, 0, sizeof(*b));
+    g->flight = -1;
+}
+
+/* Submit the batch being gathered (after the one in flight is done). */
+static void
+g_submit(pm3d_t *p3d)
+{
+    pm3d_gpu_t     *g     = p3d->gpu;
+    const int       s     = g->build;
+    g_batch_t      *b     = &g->b[s];
+    svga_t         *svga  = p3d->svga;
+    uint8_t        *stage = (uint8_t *) g->vk.b[AT3D_VK_B_VSTAGE].map;
+    at3d_vk_slot_t *sl  = &g->vk.slot[s];
+    VkCommandBuffer cb    = sl->cb;
+    int             nup   = 0;
+    int             ncp;
+    uint32_t        pc[4];
+    VkBufferCopy    down[G_REGS];
+
+    if (!b->ntris)
+        return;
+    g_complete(p3d);
+
+    /* bytes up: the regions and the textures; down: the regions */
+    for (int i = 0; i < b->nreg; i++) {
+        g->up[nup++]      = b->reg[i].r;
+        b->down[b->ndown++] = b->reg[i].r;
+    }
+    for (int i = 0; i < b->ntex; i++)
+        g->up[nup++] = b->tex[i];
+    nup      = g_merge(g->up, nup);
+    b->ndown = g_merge(b->down, b->ndown);
+    ncp      = 0;
+    for (int i = 0; i < nup; i++) {
+        memcpy(stage + g->up[i].lo, svga->vram + g->up[i].lo, g->up[i].hi - g->up[i].lo);
+        g->cp[ncp].srcOffset = g->cp[ncp].dstOffset = g->up[i].lo;
+        g->cp[ncp].size                             = g->up[i].hi - g->up[i].lo;
+        g->up_bytes += g->cp[ncp].size;
+        ncp++;
+    }
+    for (int i = 0; i < b->ndown; i++) {
+        down[i].srcOffset = down[i].dstOffset = b->down[i].lo;
+        down[i].size                          = b->down[i].hi - b->down[i].lo;
+    }
+    if (g->verify && g->pre)
+        memcpy(g->pre, svga->vram, p3d->vram_mask + 1);
+
+    {
+        VkCommandBufferBeginInfo bi    = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+        VkSubmitInfo             si    = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+        const VkBufferCopy       rc[2] = { { 0, 0, sizeof(g_state_t) * b->nstates }, { 0, 0, sizeof(g_tri_t) * b->ntris } };
+        const uint32_t           gx    = b->tiled ? 64 : 256;
+
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        g->vk.vkResetCommandBuffer(cb, 0);
+        g->vk.vkBeginCommandBuffer(cb, &bi);
+        if (sl->qpool)
+            g->vk.vkCmdResetQueryPool(cb, sl->qpool, 0, 2);
+        if (ncp)
+            g->vk.vkCmdCopyBuffer(cb, g->vk.b[AT3D_VK_B_VSTAGE].buf, g->vk.b[AT3D_VK_B_VRAM].buf, ncp, g->cp);
+        for (int i = 0; i < 2; i++)
+            g->vk.vkCmdCopyBuffer(cb, sl->rech[i].buf, sl->rec[i].buf, 1, &rc[i]);
+        at3d_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                          VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                          VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        if (sl->qpool)
+            g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, sl->qpool, 0);
+        g->vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pl, 0, 1, &sl->dset, 0, NULL);
+        g->vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pipe);
+        pc[0] = b->ntris;
+        pc[1] = gx;
+        pc[2] = gx;
+        pc[3] = p3d->vram_mask;
+        g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
+        g->vk.vkCmdDispatch(cb, gx / 8, gx / 8, 1);
+        at3d_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                          VK_ACCESS_TRANSFER_READ_BIT);
+        if (sl->qpool)
+            g->vk.vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, sl->qpool, 1);
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[AT3D_VK_B_VRAM].buf, g->vk.b[AT3D_VK_B_VSTAGE].buf, b->ndown, down);
+        at3d_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                          VK_ACCESS_HOST_READ_BIT);
+        g->vk.vkEndCommandBuffer(cb);
+        si.commandBufferCount = 1;
+        si.pCommandBuffers    = &cb;
+        g->vk.vkResetFences(g->vk.dev, 1, &sl->fence);
+        if (g->vk.vkQueueSubmit(g->vk.queue, 1, &si, sl->fence) != VK_SUCCESS) {
+            /* the CPU shades the batch, in order */
+            g->fb[G_FB_SUBMIT]++;
+            if (g->fb[G_FB_SUBMIT] == 1)
+                pclog("AT3D GPU: %s: batch shaded on the CPU\n", g_fb_name[G_FB_SUBMIT]);
+            g->cpu_tris += b->ntris;
+            g_replay(p3d, s, NULL);
+            memset(b, 0, sizeof(*b));
+            return;
+        }
+    }
+    g->batches++;
+    g->tris += b->ntris;
+    g->flight = s;
+    g->build  = s ^ 1;
+}
+
+void
+pm3d_sync(pm3d_t *p3d)
+{
+    pm3d_gpu_t *g = p3d->gpu;
+
+    if (!g)
+        return;
+    if (g->b[g->build].ntris)
+        g_submit(p3d);
+    if (g->flight >= 0)
+        g_complete(p3d);
+}
+
+/* A region of the batch the triangle's bytes meet in another way. */
+static int
+g_conflict(const g_batch_t *b, int kind, const uint32_t *key, const g_rng_t *r)
+{
+    for (int i = 0; i < b->nreg; i++) {
+        const g_reg_t *e = &b->reg[i];
+
+        if (g_overlap(&e->r, r) && ((kind < 0) || (e->kind != kind) || memcmp(e->key, key, sizeof(e->key))))
+            return 1;
+    }
+    /* what the triangle draws must not be a texture the batch reads */
+    for (int i = 0; (kind >= 0) && (i < b->ntex); i++) {
+        if (g_overlap(&b->tex[i], r))
+            return 1;
+    }
+    return 0;
+}
+
+static int
+g_add_reg(g_batch_t *b, int kind, const uint32_t *key, const g_rng_t *r)
+{
+    for (int i = 0; i < b->nreg; i++) {
+        g_reg_t *e = &b->reg[i];
+
+        if ((e->kind == kind) && !memcmp(e->key, key, sizeof(e->key))) {
+            e->r.lo = MIN(e->r.lo, r->lo);
+            e->r.hi = MAX(e->r.hi, r->hi);
+            return 1;
+        }
+    }
+    if (b->nreg >= G_REGS)
+        return 0;
+    b->reg[b->nreg].kind = kind;
+    memcpy(b->reg[b->nreg].key, key, sizeof(b->reg[0].key));
+    b->reg[b->nreg].r = *r;
+    b->nreg++;
+    return 1;
+}
+
+static int
+g_add_tex(g_batch_t *b, const g_rng_t *r)
+{
+    for (int i = 0; i < b->ntex; i++) {
+        if ((r->lo <= b->tex[i].hi) && (b->tex[i].lo <= r->hi)) {
+            b->tex[i].lo = MIN(b->tex[i].lo, r->lo);
+            b->tex[i].hi = MAX(b->tex[i].hi, r->hi);
+            return 1;
+        }
+    }
+    if (b->ntex >= G_TEXR)
+        return 0;
+    b->tex[b->ntex++] = *r;
+    return 1;
+}
+
+/* The triangle in the stack into the batch: 1 when taken (or when it draws
+   nothing), 0 to draw it on the CPU (the reason counted). */
+static int
+pm3d_gpu_add(pm3d_t *p3d)
+{
+    pm3d_gpu_t    *g        = p3d->gpu;
+    const uint32_t c0       = r32(p3d, R_CTRL0);
+    const int      fmt      = (c0 >> 12) & 7;
+    const int      bpp      = dst_bytes(fmt);
+    const int      width    = back_width[(c0 >> 28) & 7];
+    const uint64_t pitch    = (uint64_t) width * bpp;
+    const uint64_t base     = r32(p3d, R_BACK_BASE) & 0xffffff;
+    const uint64_t zbase    = r32(p3d, R_Z_BASE) & 0xffffff;
+    const int      textured = !!(c0 & C0_TEXTURE);
+    const int      zuse     = !!(c0 & (C0_Z_READ | C0_Z_WRITE));
+    const int      tiled    = zuse && (c0 & C0_Z_TILED);
+    /* Z on the colour buffer itself (Alliance's driver leaves Z writes on
+       with Z at 0 when an application has no Z buffer, and then draws
+       every other frame at 0): each pixel's Z word is its own colour word,
+       which one invocation owns and handles in the CPU's order, so the
+       colour region stands for both. */
+    const int      zalias   = zuse && !tiled && (bpp == 2) && (zbase == base);
+    const uint64_t vsize    = (uint64_t) p3d->vram_mask + 1;
+    const uint32_t ckey[3]  = { (uint32_t) base, (uint32_t) fmt, (uint32_t) width };
+    const uint32_t zkey[3]  = { (uint32_t) zbase, (uint32_t) tiled, (uint32_t) width };
+    pm3d_setup_t   st;
+    g_batch_t     *b;
+    g_state_t      ns;
+    g_tri_t       *t;
+    uint64_t       lo, hi;
+    g_rng_t        col, z = { 0, 0 }, tex = { 0, 0 };
+
+    if (p3d->log > 0) {
+        pm3d_gpu_fb(p3d, G_FB_LOG);
+        return 0;
+    }
+    if (textured && (c0 & C0_DITHER) && (c0 & C0_DITHER_FF)) {
+        pm3d_gpu_fb(p3d, G_FB_FFDITHER);
+        return 0;
+    }
+    if (!pm3d_setup(p3d, &st) || (st.x0 >= st.x1) || (st.y0 >= st.y1))
+        return 1;
+
+    lo = base + st.y0 * pitch + (uint64_t) st.x0 * bpp;
+    hi = base + (st.y1 - 1) * pitch + (uint64_t) st.x1 * bpp;
+    if (hi > vsize) {
+        pm3d_gpu_fb(p3d, G_FB_PASTVRAM);
+        return 0;
+    }
+    col.lo = lo;
+    col.hi = hi;
+    if (zuse) {
+        if (tiled) {
+            lo = zbase;
+            hi = zbase + 64 * 64 * 2;
+        } else {
+            lo = zbase + ((uint64_t) st.y0 * width + st.x0) * 2;
+            hi = zbase + ((uint64_t) (st.y1 - 1) * width + st.x1) * 2;
+        }
+        if (hi > vsize) {
+            pm3d_gpu_fb(p3d, G_FB_PASTVRAM);
+            return 0;
+        }
+        z.lo = lo;
+        z.hi = hi;
+        if (!zalias && g_overlap(&z, &col)) {
+            pm3d_gpu_fb(p3d, G_FB_ZCOL);
+            return 0;
+        }
+    }
+    if (textured) {
+        const uint16_t tf = r16(p3d, R_TEX_FMT);
+        const uint64_t tw = 8 << MIN((tf >> 5) & 7, 5);
+        const uint64_t th = 8 << MIN((tf >> 8) & 7, 5);
+        uint64_t       n  = tw * th;
+
+        switch (tf & 7) {
+            case 1:
+                n >>= 1;
+                break;
+            case 2:
+                break;
+            case 3:
+            case 4:
+            case 5:
+                n *= 2;
+                break;
+            default:
+                n *= 4;
+                break;
+        }
+        lo = r32(p3d, R_TEX_BASE) & 0xffffff;
+        hi = lo + n;
+        if (hi > vsize) {
+            pm3d_gpu_fb(p3d, G_FB_PASTVRAM);
+            return 0;
+        }
+        tex.lo = lo;
+        tex.hi = hi;
+        if (g_overlap(&tex, &col) || (zuse && g_overlap(&tex, &z))) {
+            pm3d_gpu_fb(p3d, G_FB_SELFTEX);
+            return 0;
+        }
+    }
+
+    /* the triangle's state */
+    memcpy(ns.regs, p3d->regs, sizeof(ns.regs));
+    memset((uint8_t *) ns.regs + R_STACK0, 0, 0x60);
+    memcpy(ns.tlut, p3d->tlut, sizeof(ns.tlut));
+
+    b = &g->b[g->build];
+    if (b->ntris && ((b->ntris >= G_TRIS) || (b->pixels >= G_PIXELS) || g_conflict(b, 0, ckey, &col)
+                     || (zuse && !zalias && g_conflict(b, 1, zkey, &z)) || (textured && g_conflict(b, -1, NULL, &tex))
+                     || ((b->nreg + 2) > G_REGS) || (b->ntex >= G_TEXR)
+                     || ((b->nstates >= G_STATES) && memcmp(&g->cstate[g->build][b->nstates - 1], &ns, sizeof(ns))))) {
+        g_submit(p3d);
+        b = &g->b[g->build];
+    }
+    g_add_reg(b, 0, ckey, &col);
+    if (zuse && !zalias)
+        g_add_reg(b, 1, zkey, &z);
+    if (textured)
+        g_add_tex(b, &tex);
+    b->tiled |= tiled;
+    b->pixels += (uint64_t) (st.x1 - st.x0) * (st.y1 - st.y0);
+    if (!b->nstates || memcmp(&g->cstate[g->build][b->nstates - 1], &ns, sizeof(ns))) {
+        g->cstate[g->build][b->nstates] = ns;
+        memcpy((g_state_t *) g->vk.slot[g->build].rech[AT3D_VK_R_STATES].map + b->nstates, &ns, sizeof(ns));
+        b->nstates++;
+    }
+
+    t = (g_tri_t *) g->vk.slot[g->build].rech[AT3D_VK_R_TRIS].map + b->ntris;
+    {
+        g_tri_t        o;
+        const plane_t *pl[10] = { &st.pz, &st.pl, &st.pa, &st.pf, &st.pw, &st.puw, &st.pvw, &st.pr, &st.pg, &st.pb };
+
+        memset(&o, 0, sizeof(o));
+        for (int i = 0; i < 3; i++) {
+            o.vx[i] = st.v[i].x;
+            o.vy[i] = st.v[i].y;
+        }
+        for (int i = 0; i < 10; i++) {
+            o.pl[i * 3]     = pl[i]->a;
+            o.pl[i * 3 + 1] = pl[i]->dx;
+            o.pl[i * 3 + 2] = pl[i]->dy;
+        }
+        o.state = b->nstates - 1;
+        o.x0    = st.x0;
+        o.x1    = st.x1;
+        o.y0    = st.y0;
+        o.y1    = st.y1;
+        o.flags = (textured ? G_TEXTURED : 0) | (st.persp ? G_PERSP : 0) | ((st.area > 0.0) ? G_POSITIVE : 0);
+        memcpy(t, &o, sizeof(o));
+    }
+    memcpy(g->snap[g->build][b->ntris], p3d->regs, 0x100);
+    g->tstate[g->build][b->ntris] = b->nstates - 1;
+    b->ntris++;
+    return 1;
+}
+
+static void
+pm3d_gpu_debug(pm3d_t *p3d)
+{
+    pm3d_gpu_t *g = p3d->gpu;
+
+    if (!g) {
+        pclog("PM3D: GPU lane off\n");
+        return;
+    }
+    pclog("AT3D GPU: %llu batches, %llu triangles on the GPU, %llu on the CPU; %llu KB up, %llu KB down; waited %llu us, "
+          "kernel %llu us\n",
+          (unsigned long long) g->batches, (unsigned long long) g->tris, (unsigned long long) g->cpu_tris,
+          (unsigned long long) (g->up_bytes >> 10), (unsigned long long) (g->down_bytes >> 10), (unsigned long long) g->us_wait,
+          (unsigned long long) (g->ts_ns / 1000));
+    for (int i = 0; i < G_FB_COUNT; i++)
+        if (g->fb[i])
+            pclog("AT3D GPU:   on the CPU, %s: %llu\n", g_fb_name[i], (unsigned long long) g->fb[i]);
+    if (g->verify)
+        pclog("AT3D GPU: verify: %llu batches checked, %llu differed (%llu bytes)\n", (unsigned long long) g->verified,
+              (unsigned long long) g->bad_batches, (unsigned long long) g->bad_bytes);
+}
+
+static void
+pm3d_gpu_close(pm3d_t *p3d)
+{
+    pm3d_gpu_t *g = p3d->gpu;
+
+    if (!g)
+        return;
+    pm3d_sync(p3d);
+    pm3d_gpu_debug(p3d);
+    at3d_vk_close(&g->vk);
+    for (int i = 0; i < 2; i++) {
+        free(g->snap[i]);
+        free(g->cstate[i]);
+        free(g->tstate[i]);
+    }
+    free(g->pre);
+    free(g);
+    p3d->gpu = NULL;
+}
+
+#endif
+
 /* XR300 bit 31: draw the stack's triangle, or with bit 3, load the TLUT
    from the texture map (256 dwords of 00RRGGBBh, 16 for 4-bit texels: the
    palette cached off-screen). */
@@ -704,6 +1472,7 @@ pm3d_start(pm3d_t *p3d)
         const uint32_t base = r32(p3d, R_TEX_BASE) & 0xffffff;
         const int      n    = ((p3d->regs[R_TEX_FMT] & 7) == 1) ? 16 : 256;
 
+        pm3d_sync(p3d);
         for (int i = 0; i < n; i++)
             p3d->tlut[i] = vram_read(p3d, base + i * 4, 4) & 0xffffff;
         if (p3d->log > 0) {
@@ -717,14 +1486,23 @@ pm3d_start(pm3d_t *p3d)
        some pass and some fail. The results (bits 27:26) gather until read:
        2 all visible, 1 all invisible, 3 mixed. */
     if (c0 & (3u << 24)) {
-        const int found = pm3d_triangle(p3d, 1);
+        int found;
+
+        pm3d_sync(p3d);
+        pm3d_gpu_fb(p3d, G_FB_BBOX);
+        found = pm3d_triangle(p3d, 1);
 
         p3d->bbox_result |= (found == 1) ? 2 : ((found == 2) ? 1 : ((found == 3) ? 3 : 0));
         if ((((c0 >> 24) & 3) == 2) && (found & 2))
             return;
         if ((((c0 >> 24) & 3) == 3) && (found == 3))
             return;
+        pm3d_triangle(p3d, 0);
+        return;
     }
+    if (p3d->gpu && pm3d_gpu_add(p3d))
+        return;
+    pm3d_sync(p3d);
     pm3d_triangle(p3d, 0);
 }
 
@@ -861,6 +1639,11 @@ pm3d_debug(pm3d_t *p3d, const char *args)
         pclog("PM3D: logging %i polygons%s\n", p3d->log, (p3d->log < 0) ? " (and every register write)" : "");
         return;
     }
+    if (!strncmp(args, "gpu", 3)) {
+        pm3d_gpu_debug(p3d);
+        return;
+    }
+    pm3d_gpu_debug(p3d);
     pclog("PM3D: %u polygons\n", p3d->polys);
     for (int row = 0; row < 0x100; row += 0x20) {
         n = 0;
@@ -877,6 +1660,7 @@ pm3d_debug(pm3d_t *p3d, const char *args)
 void
 pm3d_reset(pm3d_t *p3d)
 {
+    pm3d_sync(p3d);
     memset(p3d->regs, 0, sizeof(p3d->regs));
     memset(p3d->internal, 0, sizeof(p3d->internal));
     p3d->regs[R_Z_BACK]     = 0xff;
@@ -890,18 +1674,21 @@ pm3d_reset(pm3d_t *p3d)
 }
 
 pm3d_t *
-pm3d_init(svga_t *svga, uint32_t vram_mask)
+pm3d_init(svga_t *svga, uint32_t vram_mask, int gpu)
 {
     pm3d_t *p3d = calloc(1, sizeof(pm3d_t));
 
     p3d->svga      = svga;
     p3d->vram_mask = vram_mask;
     pm3d_reset(p3d);
+    if (gpu)
+        p3d->gpu = pm3d_gpu_init(p3d);
     return p3d;
 }
 
 void
 pm3d_close(pm3d_t *p3d)
 {
+    pm3d_gpu_close(p3d);
     free(p3d);
 }

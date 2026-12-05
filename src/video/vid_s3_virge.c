@@ -372,6 +372,8 @@ typedef struct virge_t {
     int           s3d_wake_pending; /* Triangles queued without waking the first render thread. */
     s3d_render_t *s3d_render;
 
+    struct s3d_gpu_t *gpu; /* Beige: the GPU lane ("Draw 3D on the host GPU"), or NULL */
+
     struct {
         uint32_t pri_ctrl;
         uint32_t chroma_ctrl;
@@ -504,12 +506,21 @@ s3d_ring_full(virge_t *virge)
     return 0;
 }
 
-/* Busy until every lane has drawn everything that was queued. */
+static int  s3d_gpu_busy(virge_t *virge);
+static void s3d_gpu_flush(virge_t *virge);
+static int  s3d_gpu_idle(virge_t *virge, int timed_out);
+static int  s3d_gpu_pending(virge_t *virge);
+
+/* Busy until every lane has drawn everything that was queued (and the GPU
+   lane its batch: asking makes the FIFO thread shade it). */
 static __inline int
 s3d_engine_busy(virge_t *virge)
 {
     s3d_render_t  *render    = virge->s3d_render;
     const uint32_t write_idx = atomic_load(&render->write_idx);
+
+    if (virge->gpu && s3d_gpu_busy(virge))
+        return 1;
 
     for (int lane = 0; lane < virge->render_threads; lane++)
         if (atomic_load(&render->lane[lane].read_idx) != write_idx)
@@ -2479,9 +2490,17 @@ fifo_thread(void *param)
     virge_t *virge = (virge_t *) param;
 
     while (virge->fifo_thread_run) {
+        int timed_out;
+
         thread_set_event(virge->fifo_not_full_event);
-        thread_wait_event(virge->wake_fifo_thread, -1);
+        /* Beige: with a GPU batch waiting, wake after a millisecond to shade it */
+        timed_out = thread_wait_event(virge->wake_fifo_thread, s3d_gpu_pending(virge) ? 1 : -1);
         thread_reset_event(virge->wake_fifo_thread);
+        if (timed_out && FIFO_EMPTY) {
+            if (virge->gpu)
+                s3d_gpu_idle(virge, 1);
+            continue;
+        }
         virge->virge_busy = 1;
         while (!FIFO_EMPTY) {
             fifo_entry_t *fifo = &virge->fifo[virge->fifo_read_idx & FIFO_MASK];
@@ -2524,6 +2543,8 @@ fifo_thread(void *param)
                 thread_set_event(virge->fifo_not_full_event);
         }
         s3d_wake_pending_flush(virge);
+        if (virge->gpu)
+            s3d_gpu_idle(virge, 0);
         virge->virge_busy = 0;
         virge->subsys_stat |= (INT_FIFO_EMP | INT_3DF_EMP);
         if (virge->cmd_dma)
@@ -3872,6 +3893,10 @@ s3_virge_bitblt(virge_t *virge, int count, uint32_t cpu_dat)
     uint32_t *pattern_data;
     uint32_t  src_fg_clr;
     uint32_t  src_bg_clr;
+
+    /* Beige: the GPU lane's batch draws before the 2D engine touches memory */
+    if (virge->gpu)
+        s3d_gpu_flush(virge);
 
     switch (virge->s3d.cmd_set & CMD_SET_FORMAT_MASK) {
         case CMD_SET_FORMAT_8:
@@ -5917,6 +5942,847 @@ s3d_wake_pending_flush(virge_t *virge)
     }
 }
 
+/* ---------------------------------------------------------------- GPU lane */
+
+/*
+ * Beige: the "Draw 3D on the host GPU (Vulkan)" option (gpu_raster, or
+ * VIRGE_GPU=1). Triangles are not queued for the render threads: the FIFO
+ * thread gathers them in a batch and a Vulkan compute kernel
+ * (vid_s3_virge_gpu.comp) shades it, tri() and its pixel functions ported
+ * operation for operation, so it writes the bytes the CPU would.
+ *
+ * A batch is what the render threads' lanes may draw side by side (one
+ * destination and one Z buffer, rows that share no bytes, no texture read
+ * from inside them: s3d_batch_*), so a pixel's bytes belong to one row and
+ * one column only. The CPU walks each triangle's lines as tri() does and
+ * records a span per line drawn; the kernel gives each pixel of a row one
+ * invocation, which walks the row's spans in submission order.
+ *
+ * The GPU keeps a mirror of VRAM. A flush copies the batch's buffers and
+ * textures in, runs the kernel, waits for it and copies the buffers back,
+ * storing only the bytes the GPU changed (the CPU may have written others
+ * meanwhile, as it may while the render threads draw). A batch is flushed
+ * when the next triangle does not fit it, before the 2D engine runs, when
+ * the guest asks whether the engine is busy, and once the FIFO thread has
+ * had nothing to do for a millisecond. A triangle the kernel cannot take
+ * (no telling where it draws, or rows that would alias) is drawn by the CPU
+ * on the FIFO thread, after the batch, and the reason is logged.
+ *
+ * Vulkan is opened at run time (vid_s3_virge_vk.c, the ViRGE's own copy of
+ * the plumbing), so a host without it logs that the lane is off and the
+ * render threads draw as before. VIRGE_3D_VERIFY=1 shades every batch on
+ * the CPU too, serially, keeps the CPU's bytes and logs any difference.
+ */
+#ifndef VIRGE_GPU_HAVE_VULKAN
+
+static struct s3d_gpu_t *
+s3d_gpu_init(UNUSED(virge_t *virge))
+{
+    pclog("S3 ViRGE GPU: built without Vulkan headers, 3D stays on the CPU\n");
+    return NULL;
+}
+
+static void
+s3d_gpu_close(UNUSED(virge_t *virge))
+{
+}
+
+static int
+s3d_gpu_busy(UNUSED(virge_t *virge))
+{
+    return 0;
+}
+
+static void
+s3d_gpu_flush(UNUSED(virge_t *virge))
+{
+}
+
+static void
+s3d_gpu_queue(UNUSED(virge_t *virge))
+{
+}
+
+static int
+s3d_gpu_idle(UNUSED(virge_t *virge), UNUSED(int timed_out))
+{
+    return 0;
+}
+
+static int
+s3d_gpu_pending(UNUSED(virge_t *virge))
+{
+    return 0;
+}
+
+#else
+
+#    include <beige/vid_s3_virge_vk.h>
+#    include <beige/virge_3d_gpu_spv.h>
+
+#    define S3D_GPU_TRIS  4096
+#    define S3D_GPU_SPANS (128 * 1024)
+#    define S3D_GPU_ROWS  4096
+#    define S3D_GPU_TEXR  64
+
+/* Records as the kernel reads them (std430, every field 4 bytes). */
+enum {
+    S3D_GPU_A_U,
+    S3D_GPU_A_V,
+    S3D_GPU_A_Z,
+    S3D_GPU_A_R,
+    S3D_GPU_A_G,
+    S3D_GPU_A_B,
+    S3D_GPU_A_A,
+    S3D_GPU_A_D,
+    S3D_GPU_A_W,
+    S3D_GPU_NATTR
+};
+
+#    define S3D_GPU_F_TWE     0x001
+#    define S3D_GPU_F_MIP     0x002
+#    define S3D_GPU_F_FILTER  0x004
+#    define S3D_GPU_F_PERSP   0x008
+#    define S3D_GPU_F_ABC_SRC 0x010
+#    define S3D_GPU_F_FE      0x020
+#    define S3D_GPU_F_ABC_EN  0x040
+#    define S3D_GPU_F_USE_Z   0x080
+#    define S3D_GPU_F_ZUP     0x100
+#    define S3D_GPU_F_DITHER  0x200
+#    define S3D_GPU_F_XPOS    0x400
+
+enum {
+    S3D_GPU_M_GOURAUD,
+    S3D_GPU_M_REFLECT,
+    S3D_GPU_M_MODULATE,
+    S3D_GPU_M_DECAL
+};
+
+typedef struct {
+    uint32_t dest_base, dest_str, z_base, z_str;
+    int32_t  mode, tfmt, flags, bpp, zfunc, max_d, pshift, pad0;
+    uint32_t tbu, tbv, bdr, fog;
+    uint32_t lvl[10];
+    uint32_t s[S3D_GPU_NATTR];
+    int32_t  dx[S3D_GPU_NATTR];
+    int32_t  dy[S3D_GPU_NATTR];
+} s3d_gpu_tri_t;
+
+typedef struct {
+    int32_t lo, hi, tri, n, x0, dxs, y, pad;
+} s3d_gpu_span_t;
+
+typedef struct {
+    uint32_t first, count;
+} s3d_gpu_row_t;
+
+_Static_assert(sizeof(s3d_gpu_tri_t) == 53 * 4, "s3d_gpu_tri_t layout");
+_Static_assert(sizeof(s3d_gpu_span_t) == 8 * 4, "s3d_gpu_span_t layout");
+
+/* Why a triangle went to the CPU */
+enum {
+    S3D_GPU_FB_FOOTPRINT, /* no telling where it draws */
+    S3D_GPU_FB_ALIAS,     /* its rows would share bytes, or it reads a texture it draws into */
+    S3D_GPU_FB_RANGE,     /* a line outside 0-4095 */
+    S3D_GPU_FB_SUBMIT,    /* vkQueueSubmit failed */
+    S3D_GPU_FB_COUNT
+};
+
+static const char *const s3d_gpu_fb_name[S3D_GPU_FB_COUNT] = {
+    "no telling where it draws (no clipping rectangle and a line off the 4096 x 4096 space, a texture past VRAM, 32 bpp, or more than 10 mip levels)",
+    "its rows would share bytes (stride under a line, Z on top of the destination, past VRAM) or it reads a texture from its own buffers",
+    "a line outside 0-4095",
+    "vkQueueSubmit failed"
+};
+
+typedef struct s3d_gpu_t {
+    virge_vk_t vk;
+    atomic_int  busy;      /* a batch is waiting to be shaded */
+    atomic_int  flush_req; /* the guest asked whether the engine is busy */
+    int         verify;
+
+    /* the batch */
+    int            ntris, nspans, ntex;
+    s3d_t          tri[S3D_GPU_TRIS]; /* for VIRGE_3D_VERIFY */
+    s3d_gpu_tri_t  gtri[S3D_GPU_TRIS];
+    s3d_gpu_span_t span[S3D_GPU_SPANS];
+    uint32_t       tlo[S3D_GPU_TEXR], thi[S3D_GPU_TEXR];
+    uint32_t       row_count[S3D_GPU_ROWS], row_first[S3D_GPU_ROWS];
+    uint8_t       *snap; /* the bytes the batch's buffers had when they went in */
+
+    /* statistics */
+    uint64_t batches, tris, spans, cpu_tris, up_bytes, down_bytes, changed_bytes, us_flush;
+    uint64_t fb[S3D_GPU_FB_COUNT];
+    uint64_t v_flushes, v_bad;
+} s3d_gpu_t;
+
+static struct s3d_gpu_t *
+s3d_gpu_init(virge_t *virge)
+{
+    const uint32_t         vram_size = virge->vram_mask + 1;
+    s3d_gpu_t             *g         = (s3d_gpu_t *) calloc(1, sizeof(s3d_gpu_t));
+    const virge_vk_desc_t d         = {
+                .tag       = "S3 ViRGE GPU",
+                .app_name  = "Beige S3 ViRGE",
+                .vram_size = vram_size,
+                .tex_arena = 4096,
+                .rec_size  = { 16, sizeof(s3d_gpu_tri_t) * S3D_GPU_TRIS, sizeof(s3d_gpu_span_t) * S3D_GPU_SPANS,
+                               sizeof(s3d_gpu_row_t) * S3D_GPU_ROWS },
+                .spv       = (const uint32_t *) virge_gpu_spv,
+                .spv_size  = sizeof(virge_gpu_spv),
+                .queries   = 0,
+                .slots     = 1,
+                .push_size = 12,
+                .vram      = NULL
+    };
+    const char *v = getenv("VIRGE_3D_VERIFY");
+
+    if (!g)
+        return NULL;
+    g->snap = (uint8_t *) malloc(vram_size);
+    if (!g->snap || !virge_vk_open(&g->vk, &d)) {
+        free(g->snap);
+        free(g);
+        return NULL;
+    }
+    g->verify = v && (*v == '1');
+    pclog("S3 ViRGE GPU: 3D on the host GPU%s\n", g->verify ? ", every batch compared with the CPU's (VIRGE_3D_VERIFY)" : "");
+    return g;
+}
+
+static int
+s3d_gpu_busy(virge_t *virge)
+{
+    s3d_gpu_t *g = virge->gpu;
+
+    if (!atomic_load(&g->busy))
+        return 0;
+    atomic_store(&g->flush_req, 1);
+    wake_fifo_thread(virge);
+    return 1;
+}
+
+static int
+s3d_gpu_pending(virge_t *virge)
+{
+    return virge->gpu && atomic_load(&virge->gpu->busy);
+}
+
+/* The engine is done with everything queued: INT_S3D_DONE, as the last
+   render lane reports it. */
+static void
+s3d_gpu_done(virge_t *virge)
+{
+    virge->subsys_stat |= INT_S3D_DONE;
+    virge->irq_pending++;
+}
+
+static void
+s3d_gpu_fallback(virge_t *virge, int why)
+{
+    s3d_gpu_t *g = virge->gpu;
+
+    if (!g->fb[why]++)
+        virge_vk_log("S3 ViRGE GPU: a triangle drawn on the CPU: %s\n", s3d_gpu_fb_name[why]);
+    virge_vk_fallback(&g->vk, (why == S3D_GPU_FB_SUBMIT) ? VIRGE_VK_FB_SUBMIT : VIRGE_VK_FB_NOREGION);
+}
+
+/* [lo, hi) of the batch's write ranges, rounded out to dwords and kept in VRAM. */
+static int
+s3d_gpu_write_ranges(virge_t *virge, uint32_t *lo, uint32_t *hi)
+{
+    const s3d_batch_t *b    = &virge->s3d_batch;
+    const uint64_t     size = (uint64_t) virge->vram_mask + 1;
+    int                n    = 0;
+
+    lo[n] = (uint32_t) (b->dest_start & ~3ULL);
+    hi[n] = (uint32_t) MIN((b->dest_end + 3) & ~3ULL, size);
+    n++;
+    if (b->use_z) {
+        lo[n] = (uint32_t) (b->z_start & ~3ULL);
+        hi[n] = (uint32_t) MIN((b->z_end + 3) & ~3ULL, size);
+        n++;
+    }
+    return n;
+}
+
+/* The bytes [lo, hi) of VRAM the GPU changed, copied back from the
+   staging buffer; the pages they are in are redrawn. */
+static uint64_t
+s3d_gpu_store(virge_t *virge, const uint8_t *stage, uint32_t lo, uint32_t hi)
+{
+    s3d_gpu_t *g       = virge->gpu;
+    uint8_t   *vram    = virge->svga.vram;
+    uint64_t   changed = 0;
+
+    for (uint32_t a = lo; a < hi; a += 8) {
+        uint64_t n, o;
+
+        if ((hi - a) >= 8) {
+            memcpy(&n, stage + a, 8);
+            memcpy(&o, g->snap + a, 8);
+            if (n == o)
+                continue;
+        }
+        for (uint32_t i = a; (i < a + 8) && (i < hi); i++) {
+            if (stage[i] != g->snap[i]) {
+                vram[i] = stage[i];
+                changed++;
+                virge->svga.changedvram[(i & virge->vram_mask) >> 12] = virge->svga.monitor->mon_changeframecount;
+            }
+        }
+    }
+    return changed;
+}
+
+/* [*lo, *hi) less [lo2, hi2), which lies wholly before or after its middle */
+static void
+s3d_gpu_trim(uint32_t *lo, uint32_t *hi, uint32_t lo2, uint32_t hi2)
+{
+    if ((*lo >= hi2) || (*hi <= lo2))
+        return;
+    if (*lo < lo2)
+        *hi = lo2;
+    else
+        *lo = MIN(hi2, *hi);
+}
+
+/* The texture ranges made disjoint */
+static void
+s3d_gpu_tex_merge(s3d_gpu_t *g)
+{
+    int merged;
+
+    do {
+        merged = 0;
+        for (int i = 0; i < g->ntex; i++) {
+            for (int j = i + 1; j < g->ntex; j++) {
+                if ((g->tlo[j] <= g->thi[i]) && (g->thi[j] >= g->tlo[i])) {
+                    g->tlo[i] = MIN(g->tlo[i], g->tlo[j]);
+                    g->thi[i] = MAX(g->thi[i], g->thi[j]);
+                    g->tlo[j] = g->tlo[--g->ntex];
+                    g->thi[j] = g->thi[g->ntex];
+                    merged    = 1;
+                    j--;
+                }
+            }
+        }
+    } while (merged);
+}
+
+/* Shade the batch (on the FIFO thread) and wait for it. */
+static void
+s3d_gpu_flush(virge_t *virge)
+{
+    s3d_gpu_t        *g  = virge->gpu;
+    virge_vk_slot_t *sl = &g->vk.slot[0];
+    uint8_t          *stage;
+    uint8_t          *vram = virge->svga.vram;
+    s3d_gpu_span_t   *gsp;
+    s3d_gpu_row_t    *gr;
+    VkCommandBuffer   cb;
+    VkBufferCopy      up[S3D_GPU_TEXR + 2], down[2];
+    uint32_t          wlo[2], whi[2];
+    uint32_t          nrows = 0, at = 0, pc[3];
+    int               nw, nup = 0, xmax = 0, chunks;
+    uint64_t          t0;
+
+    atomic_store(&g->flush_req, 0);
+    if (!g->ntris) {
+        atomic_store(&g->busy, 0);
+        return;
+    }
+    t0 = virge_vk_now_us();
+    if (!g->nspans)
+        goto done;
+
+    stage = (uint8_t *) g->vk.b[VIRGE_VK_B_VSTAGE].map;
+    gsp   = (s3d_gpu_span_t *) sl->rech[VIRGE_VK_R_SPANS].map;
+    gr    = (s3d_gpu_row_t *) sl->rech[VIRGE_VK_R_ROWS].map;
+    cb    = sl->cb;
+
+    memcpy(sl->rech[VIRGE_VK_R_TRIS].map, g->gtri, sizeof(s3d_gpu_tri_t) * g->ntris);
+
+    /* the spans grouped by row, each row in submission order */
+    memset(g->row_count, 0, sizeof(g->row_count));
+    for (int i = 0; i < g->nspans; i++)
+        g->row_count[g->span[i].y]++;
+    for (int y = 0; y < S3D_GPU_ROWS; y++) {
+        g->row_first[y] = at;
+        if (g->row_count[y]) {
+            gr[nrows].first = at;
+            gr[nrows].count = g->row_count[y];
+            nrows++;
+        }
+        at += g->row_count[y];
+    }
+    for (int i = 0; i < g->nspans; i++) {
+        gsp[g->row_first[g->span[i].y]++] = g->span[i];
+        if (g->span[i].hi > xmax)
+            xmax = g->span[i].hi;
+    }
+    chunks = (xmax + 63) / 64;
+
+    /* in: the buffers (also kept to compare with) and the textures, no two
+       copies to the same bytes (rounded to dwords, they may touch) */
+    nw = s3d_gpu_write_ranges(virge, wlo, whi);
+    if (nw == 2) {
+        s3d_gpu_trim(&wlo[1], &whi[1], wlo[0], whi[0]);
+        if (wlo[1] >= whi[1])
+            nw = 1;
+    }
+    s3d_gpu_tex_merge(g);
+    for (int i = 0; i < g->ntex; i++)
+        for (int w = 0; w < nw; w++)
+            s3d_gpu_trim(&g->tlo[i], &g->thi[i], wlo[w], whi[w]);
+    for (int i = 0; i < nw; i++) {
+        memcpy(stage + wlo[i], vram + wlo[i], whi[i] - wlo[i]);
+        memcpy(g->snap + wlo[i], stage + wlo[i], whi[i] - wlo[i]);
+        up[nup].srcOffset = up[nup].dstOffset = wlo[i];
+        up[nup].size                          = whi[i] - wlo[i];
+        down[i]                               = up[nup];
+        g->up_bytes += up[nup].size;
+        nup++;
+    }
+    for (int i = 0; i < g->ntex; i++) {
+        if (g->tlo[i] >= g->thi[i])
+            continue;
+        memcpy(stage + g->tlo[i], vram + g->tlo[i], g->thi[i] - g->tlo[i]);
+        up[nup].srcOffset = up[nup].dstOffset = g->tlo[i];
+        up[nup].size                          = g->thi[i] - g->tlo[i];
+        g->up_bytes += up[nup].size;
+        nup++;
+    }
+
+    {
+        VkCommandBufferBeginInfo bi    = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+        VkSubmitInfo             si    = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+        VkBufferCopy             rc[3] = {
+            { 0, 0, sizeof(s3d_gpu_tri_t) * g->ntris },
+            { 0, 0, sizeof(s3d_gpu_span_t) * g->nspans },
+            { 0, 0, sizeof(s3d_gpu_row_t) * nrows }
+        };
+
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        g->vk.vkResetCommandBuffer(cb, 0);
+        g->vk.vkBeginCommandBuffer(cb, &bi);
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[VIRGE_VK_B_VSTAGE].buf, g->vk.b[VIRGE_VK_B_VRAM].buf, nup, up);
+        for (int i = 0; i < 3; i++)
+            g->vk.vkCmdCopyBuffer(cb, sl->rech[VIRGE_VK_R_TRIS + i].buf, sl->rec[VIRGE_VK_R_TRIS + i].buf, 1, &rc[i]);
+        virge_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                          VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                          VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        g->vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pl, 0, 1, &sl->dset, 0, NULL);
+        g->vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pipe);
+        pc[0] = nrows;
+        pc[1] = 0;
+        pc[2] = virge->vram_mask;
+        g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
+        g->vk.vkCmdDispatch(cb, nrows, chunks, 1);
+        virge_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        g->vk.vkCmdCopyBuffer(cb, g->vk.b[VIRGE_VK_B_VRAM].buf, g->vk.b[VIRGE_VK_B_VSTAGE].buf, nw, down);
+        virge_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+        g->vk.vkEndCommandBuffer(cb);
+        si.commandBufferCount = 1;
+        si.pCommandBuffers    = &cb;
+        g->vk.vkResetFences(g->vk.dev, 1, &sl->fence);
+        if (g->vk.vkQueueSubmit(g->vk.queue, 1, &si, sl->fence) != VK_SUCCESS) {
+            /* the CPU draws the batch */
+            for (int i = 0; i < g->ntris; i++) {
+                s3d_gpu_fallback(virge, S3D_GPU_FB_SUBMIT);
+                s3_virge_triangle(virge, &g->tri[i], 0, 1);
+                g->cpu_tris++;
+            }
+            goto done;
+        }
+        g->vk.vkWaitForFences(g->vk.dev, 1, &sl->fence, VK_TRUE, UINT64_MAX);
+    }
+
+    if (g->verify) {
+        /* serial CPU shading over the same bytes; the CPU's result is kept */
+        uint64_t bad = 0, len = 0;
+        uint32_t first = 0;
+
+        for (int i = 0; i < g->ntris; i++)
+            s3_virge_triangle(virge, &g->tri[i], 0, 1);
+        for (int i = 0; i < nw; i++) {
+            for (uint32_t a = wlo[i]; a < whi[i]; a++) {
+                if (vram[a] != stage[a]) {
+                    if (!bad)
+                        first = a;
+                    bad++;
+                }
+            }
+            len += whi[i] - wlo[i];
+        }
+        g->v_flushes++;
+        if (bad) {
+            g->v_bad++;
+            if (g->v_bad <= 32)
+                pclog("S3 ViRGE 3D verify: batch %llu: %llu of %llu bytes differ (first at %06X: GPU %02X, CPU %02X), %d triangles, %d spans\n",
+                      (unsigned long long) g->v_flushes, (unsigned long long) bad, (unsigned long long) len, first,
+                      stage[first], vram[first], g->ntris, g->nspans);
+        }
+        if (!(g->v_flushes & 1023) || (bad && (g->v_bad <= 32)))
+            pclog("S3 ViRGE 3D verify: %llu batches compared, %llu differed\n", (unsigned long long) g->v_flushes,
+                  (unsigned long long) g->v_bad);
+    } else {
+        for (int i = 0; i < nw; i++) {
+            g->changed_bytes += s3d_gpu_store(virge, stage, wlo[i], whi[i]);
+            g->down_bytes += whi[i] - wlo[i];
+        }
+    }
+    g->batches++;
+    g->spans += g->nspans;
+
+done:
+    g->tris += g->ntris;
+    virge->tri_count += g->ntris;
+    g->ntris = g->nspans = g->ntex = 0;
+    g->us_flush += virge_vk_now_us() - t0;
+    atomic_store(&g->busy, 0);
+    s3d_gpu_done(virge);
+}
+
+/* The FIFO thread has run dry (or slept <timed_out> a millisecond with
+   nothing to do): shade the batch if that is the time. Returns nonzero
+   while one is waiting, for the thread to wake in a millisecond. */
+static int
+s3d_gpu_idle(virge_t *virge, int timed_out)
+{
+    s3d_gpu_t *g = virge->gpu;
+
+    if (g->ntris && (timed_out || atomic_load(&g->flush_req)))
+        s3d_gpu_flush(virge);
+    else if (!g->ntris)
+        atomic_store(&g->flush_req, 0);
+    return g->ntris != 0;
+}
+
+/* tri()'s walk over a triangle's lines, recording a span for each line it
+   draws (as the kernel's s3d_gpu_span_t). 0 if a line leaves the space the
+   kernel's rows cover; nothing is kept then. */
+static int
+s3d_gpu_spans(s3d_gpu_t *g, const s3d_t *t, int ti)
+{
+    const int x_dir = t->tlr ? 1 : -1;
+    const int hc    = !!(t->cmd_set & CMD_SET_HC);
+    const int start = g->nspans;
+    uint32_t  x1    = t->txs;
+    uint32_t  x2;
+    int       y = (int) t->tys;
+    int       n = 0;
+
+    for (int half = 0; half < 2; half++) {
+        int            yc  = half ? t->ty12 : t->ty01;
+        const uint32_t dx1 = t->TdXdY02;
+        const uint32_t dx2 = half ? t->TdXdY12 : t->TdXdY01;
+
+        x2 = half ? t->txend12 : t->txend01;
+        if (hc) {
+            if (y < t->clip_t)
+                return 1;
+            if (y > t->clip_b) {
+                int diff_y = y - t->clip_b;
+
+                if (diff_y > yc)
+                    diff_y = yc;
+                x1 += dx1 * (uint32_t) diff_y;
+                x2 += dx2 * (uint32_t) diff_y;
+                y -= diff_y;
+                n += diff_y;
+                yc -= diff_y;
+            }
+            if ((y - yc) < t->clip_t)
+                yc = (y - t->clip_t) + 1;
+        }
+
+        for (; yc > 0; yc--) {
+            int x  = ((int32_t) (x1 + ((1 << 20) - 1))) >> 20;
+            int xe = ((int32_t) (x2 + ((1 << 20) - 1))) >> 20;
+
+            if (x_dir < 0) {
+                x--;
+                xe--;
+            }
+
+            if ((x != xe) && (((x_dir > 0) && (x < xe)) || ((x_dir < 0) && (x > xe)))) {
+                int             dxs = (x_dir > 0) ? ((31 - (((int32_t) (x1 - 1)) >> 15)) & 0x1f) + 1 :
+                                                    ((((int32_t) (x1 - 1)) >> 15) & 0x1f);
+                const int       x0  = x;
+                s3d_gpu_span_t *sp;
+
+                if (hc) {
+                    if (x_dir > 0) {
+                        if ((x > t->clip_r) || (xe < t->clip_l))
+                            goto skip_line;
+                        if (xe > t->clip_r)
+                            xe = t->clip_r + 1;
+                        if (x < t->clip_l)
+                            x = t->clip_l;
+                    } else {
+                        if ((x < t->clip_l) || (xe > t->clip_r))
+                            goto skip_line;
+                        if (xe < t->clip_l)
+                            xe = t->clip_l - 1;
+                        if (x > t->clip_r)
+                            x = t->clip_r;
+                    }
+                }
+
+                sp      = &g->span[g->nspans];
+                sp->lo  = (x_dir > 0) ? x : (xe + 1);
+                sp->hi  = (x_dir > 0) ? xe : (x + 1);
+                sp->tri = ti;
+                sp->n   = n;
+                sp->x0  = x0;
+                sp->dxs = dxs;
+                sp->y   = y;
+                sp->pad = 0;
+                if ((sp->lo < 0) || (sp->hi > 4096) || (y < 0) || (y >= S3D_GPU_ROWS)) {
+                    g->nspans = start;
+                    return 0;
+                }
+                if (sp->lo < sp->hi)
+                    g->nspans++;
+            }
+
+skip_line:
+            x1 += dx1;
+            x2 += dx2;
+            y--;
+            n++;
+        }
+    }
+    return 1;
+}
+
+/* The kernel's record of a triangle, as s3_virge_triangle() sets up its
+   state. Returns 0 for one that draws nothing. */
+static int
+s3d_gpu_pack(virge_t *virge, const s3d_t *t, s3d_gpu_tri_t *o)
+{
+    const uint32_t cmd     = t->cmd_set;
+    const int      command = (cmd >> 27) & 0xf;
+    const int      fmt     = (cmd >> 5) & 7;
+    const int      bpp     = (cmd >> 2) & 7;
+    const int      sample  = ((cmd >> 12) & 7) | ((cmd & (1 << 29)) ? 8 : 0);
+    uint32_t       tex_base;
+
+    memset(o, 0, sizeof(*o));
+    switch (command) {
+        case 0:
+            o->mode = S3D_GPU_M_GOURAUD;
+            break;
+        case 1:
+        case 5:
+            switch ((cmd >> 15) & 3) {
+                case 0:
+                    o->mode = S3D_GPU_M_REFLECT;
+                    break;
+                case 1:
+                    o->mode = S3D_GPU_M_MODULATE;
+                    break;
+                case 2:
+                    o->mode = S3D_GPU_M_DECAL;
+                    break;
+                default:
+                    return 0;
+            }
+            break;
+        case 2:
+        case 6:
+            o->mode = S3D_GPU_M_DECAL;
+            break;
+        default:
+            return 0;
+    }
+
+    o->dest_base = t->dest_base;
+    o->dest_str  = t->dest_str;
+    o->z_base    = t->z_base;
+    o->z_str     = t->z_str;
+    switch (fmt) {
+        case 0:
+        case 1:
+        case 2:
+            o->tfmt = fmt;
+            break;
+        case 6:
+            o->tfmt = (bpp == 0) ? 3 : 2;
+            break;
+        default:
+            o->tfmt = 2;
+            break;
+    }
+    if (cmd & CMD_SET_TWE)
+        o->flags |= S3D_GPU_F_TWE;
+    if (!(sample & 4))
+        o->flags |= S3D_GPU_F_MIP;
+    if ((sample & 2) && virge->bilinear_enabled)
+        o->flags |= S3D_GPU_F_FILTER;
+    if (sample & 8)
+        o->flags |= S3D_GPU_F_PERSP;
+    if (cmd & CMD_SET_ABC_SRC)
+        o->flags |= S3D_GPU_F_ABC_SRC;
+    if (cmd & CMD_SET_FE)
+        o->flags |= S3D_GPU_F_FE;
+    if (cmd & CMD_SET_ABC_ENABLE)
+        o->flags |= S3D_GPU_F_ABC_EN;
+    if (!(cmd & CMD_SET_ZB_MODE))
+        o->flags |= S3D_GPU_F_USE_Z;
+    if (cmd & CMD_SET_ZUP)
+        o->flags |= S3D_GPU_F_ZUP;
+    if (virge->dithering_enabled)
+        o->flags |= S3D_GPU_F_DITHER;
+    if (t->tlr)
+        o->flags |= S3D_GPU_F_XPOS;
+    o->bpp    = bpp;
+    o->zfunc  = (cmd >> 20) & 7;
+    o->max_d  = (cmd >> 8) & 15;
+    o->pshift = ((virge->chip == S3_VIRGEDX) || (virge->chip >= S3_VIRGEGX2)) ? 8 : 12;
+    o->tbu    = t->tbu << 11;
+    o->tbv    = t->tbv << 11;
+    o->bdr    = t->tex_bdr_clr;
+    o->fog    = (t->fog_r << 16) | (t->fog_g << 8) | t->fog_b;
+
+    tex_base = t->tex_base;
+    for (int c = 9; c >= 0; c--) {
+        o->lvl[c] = tex_base;
+        if (c <= o->max_d)
+            tex_base += ((1 << (c * 2)) * tex_size[fmt]) / 2;
+    }
+
+    o->s[S3D_GPU_A_U]  = t->tus;
+    o->s[S3D_GPU_A_V]  = t->tvs;
+    o->s[S3D_GPU_A_Z]  = t->tzs;
+    o->s[S3D_GPU_A_R]  = t->trs;
+    o->s[S3D_GPU_A_G]  = t->tgs;
+    o->s[S3D_GPU_A_B]  = t->tbs;
+    o->s[S3D_GPU_A_A]  = t->tas;
+    o->s[S3D_GPU_A_D]  = t->tds;
+    o->s[S3D_GPU_A_W]  = t->tws;
+    o->dx[S3D_GPU_A_U] = t->TdUdX;
+    o->dx[S3D_GPU_A_V] = t->TdVdX;
+    o->dx[S3D_GPU_A_Z] = t->TdZdX;
+    o->dx[S3D_GPU_A_R] = t->TdRdX;
+    o->dx[S3D_GPU_A_G] = t->TdGdX;
+    o->dx[S3D_GPU_A_B] = t->TdBdX;
+    o->dx[S3D_GPU_A_A] = t->TdAdX;
+    o->dx[S3D_GPU_A_D] = t->TdDdX;
+    o->dx[S3D_GPU_A_W] = t->TdWdX;
+    o->dy[S3D_GPU_A_U] = t->TdUdY;
+    o->dy[S3D_GPU_A_V] = t->TdVdY;
+    o->dy[S3D_GPU_A_Z] = t->TdZdY;
+    o->dy[S3D_GPU_A_R] = t->TdRdY;
+    o->dy[S3D_GPU_A_G] = t->TdGdY;
+    o->dy[S3D_GPU_A_B] = t->TdBdY;
+    o->dy[S3D_GPU_A_A] = t->TdAdY;
+    o->dy[S3D_GPU_A_D] = t->TdDdY;
+    o->dy[S3D_GPU_A_W] = t->TdWdY;
+    return 1;
+}
+
+/* A texture's bytes join the batch's uploads. 0 if there is no room. */
+static int
+s3d_gpu_add_tex(s3d_gpu_t *g, uint32_t lo, uint32_t hi)
+{
+    lo &= ~3u;
+    hi = (hi + 3) & ~3u;
+    for (int i = 0; i < g->ntex; i++) {
+        if ((lo <= g->thi[i]) && (hi >= g->tlo[i])) {
+            /* overlapping or touching: one range (merging may make it meet another: harmless) */
+            g->tlo[i] = MIN(g->tlo[i], lo);
+            g->thi[i] = MAX(g->thi[i], hi);
+            return 1;
+        }
+    }
+    if (g->ntex >= S3D_GPU_TEXR)
+        return 0;
+    g->tlo[g->ntex] = lo;
+    g->thi[g->ntex] = hi;
+    g->ntex++;
+    return 1;
+}
+
+/* The triangle in s3d_tri: into the batch, or drawn by the CPU. */
+static void
+s3d_gpu_queue(virge_t *virge)
+{
+    s3d_gpu_t      *g = virge->gpu;
+    const s3d_t    *t = &virge->s3d_tri;
+    s3d_footprint_t fp;
+    s3d_gpu_tri_t   gt;
+    int             why;
+
+    if (!s3d_gpu_pack(virge, t, &gt)) {
+        virge->tri_count++; /* draws nothing (as s3_virge_triangle() returns at once) */
+        return;
+    }
+    if (!s3d_triangle_footprint(virge, t, &fp)) {
+        why = S3D_GPU_FB_FOOTPRINT;
+        goto cpu;
+    }
+    if (!s3d_batch_accepts(&virge->s3d_batch, t, &fp)) {
+        s3d_gpu_flush(virge);
+        if (!s3d_batch_start(virge, t, &fp)) {
+            why = S3D_GPU_FB_ALIAS;
+            goto cpu;
+        }
+    }
+    if ((g->ntris >= S3D_GPU_TRIS) || ((g->nspans + t->ty01 + t->ty12) > S3D_GPU_SPANS) ||
+        (fp.textured && (g->ntex >= S3D_GPU_TEXR)))
+        s3d_gpu_flush(virge);
+    if (!s3d_gpu_spans(g, t, g->ntris)) {
+        why = S3D_GPU_FB_RANGE;
+        goto cpu;
+    }
+    if (fp.textured)
+        s3d_gpu_add_tex(g, (uint32_t) fp.tex_start, (uint32_t) fp.tex_end);
+    g->gtri[g->ntris] = gt;
+    g->tri[g->ntris]  = *t;
+    g->ntris++;
+    atomic_store(&g->busy, 1);
+    return;
+
+cpu:
+    s3d_gpu_flush(virge);
+    s3d_gpu_fallback(virge, why);
+    s3_virge_triangle(virge, &virge->s3d_tri, 0, 1);
+    virge->tri_count++;
+    g->cpu_tris++;
+    s3d_gpu_done(virge);
+}
+
+static void
+s3d_gpu_close(virge_t *virge)
+{
+    s3d_gpu_t *g = virge->gpu;
+
+    if (!g)
+        return;
+    s3d_gpu_flush(virge);
+    virge_vk_log("S3 ViRGE GPU: %llu triangles in %llu batches on the GPU (%llu spans), %llu on the CPU; %llu KB up, %llu KB back "
+               "(%llu KB changed), %llu us flushing\n",
+               (unsigned long long) (g->tris - g->cpu_tris), (unsigned long long) g->batches, (unsigned long long) g->spans,
+               (unsigned long long) g->cpu_tris, (unsigned long long) (g->up_bytes >> 10), (unsigned long long) (g->down_bytes >> 10),
+               (unsigned long long) (g->changed_bytes >> 10), (unsigned long long) g->us_flush);
+    for (int i = 0; i < S3D_GPU_FB_COUNT; i++)
+        if (g->fb[i])
+            virge_vk_log("S3 ViRGE GPU: %llu triangles on the CPU: %s\n", (unsigned long long) g->fb[i], s3d_gpu_fb_name[i]);
+    if (g->verify)
+        virge_vk_log("S3 ViRGE 3D verify: %llu batches compared, %llu differed\n", (unsigned long long) g->v_flushes,
+                   (unsigned long long) g->v_bad);
+    virge_vk_close(&g->vk);
+    free(g->snap);
+    free(g);
+    virge->gpu = NULL;
+}
+
+#endif
+
 static void
 queue_triangle(virge_t *virge)
 {
@@ -5925,6 +6791,12 @@ queue_triangle(virge_t *virge)
     const int      slot      = write_idx & RB_MASK;
     uint8_t        flags;
     int            big;
+
+    /* Beige: the GPU lane gathers triangles in its batch */
+    if (virge->gpu) {
+        s3d_gpu_queue(virge);
+        return;
+    }
 
     while (s3d_ring_full(virge)) {
         s3d_wake_pending_flush(virge);
@@ -7122,6 +7994,10 @@ s3_virge_init(const device_t *info)
 
     s3d_render_init(virge);
 
+    /* Beige: the GPU lane, if asked for and Vulkan is there */
+    if (device_get_config_int("gpu_raster") || (getenv("VIRGE_GPU") && (*getenv("VIRGE_GPU") == '1')))
+        virge->gpu = s3d_gpu_init(virge);
+
     virge->fifo_thread_run     = 1;
     virge->wake_fifo_thread    = thread_create_event();
     virge->fifo_not_full_event = thread_create_event();
@@ -7163,6 +8039,7 @@ s3_virge_close(void *priv)
     thread_destroy_event(virge->fifo_not_full_event);
     thread_destroy_event(virge->wake_fifo_thread);
 
+    s3d_gpu_close(virge);
     s3d_render_close(virge);
 
     svga_close(&virge->svga);
@@ -7251,6 +8128,19 @@ s3_virge_force_redraw(void *priv)
         .bios = { { 0 } }                                            \
     }
 
+#define S3_VIRGE_GPU_RASTER_CONFIG                            \
+    {                                                         \
+        .name           = "gpu_raster",                       \
+        .description    = "Draw 3D on the host GPU (Vulkan)", \
+        .type           = CONFIG_BINARY,                      \
+        .default_string = NULL,                               \
+        .default_int    = 0,                                  \
+        .file_filter    = NULL,                               \
+        .spinner        = { 0 },                              \
+        .selection      = { { 0 } },                          \
+        .bios           = { { 0 } }                           \
+    }
+
 static const device_config_t s3_virge_config[] = {
     // clang-format off
     {
@@ -7299,6 +8189,7 @@ static const device_config_t s3_virge_config[] = {
         .bios           = { { 0 } }
     },
     S3_VIRGE_RENDER_THREADS_CONFIG,
+    S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
@@ -7394,6 +8285,7 @@ static const device_config_t s3_virge_pci_config[] = {
         .bios           = { { 0 } }
     },
     S3_VIRGE_RENDER_THREADS_CONFIG,
+    S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
@@ -7433,6 +8325,7 @@ static const device_config_t s3_virge_onboard_config[] = {
         .bios           = { { 0 } }
     },
     S3_VIRGE_RENDER_THREADS_CONFIG,
+    S3_VIRGE_GPU_RASTER_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -7518,6 +8411,7 @@ static const device_config_t s3_virge_vx_pci_config[] = {
         .bios           = { { 0 } }
     },
     S3_VIRGE_RENDER_THREADS_CONFIG,
+    S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
@@ -7603,6 +8497,7 @@ static const device_config_t s3_virge_dx_pci_config[] = {
         .bios           = { { 0 } }
     },
     S3_VIRGE_RENDER_THREADS_CONFIG,
+    S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
@@ -7657,6 +8552,7 @@ static const device_config_t s3_virge_gx2_pci_config[] = {
         .bios           = { { 0 } }
     },
     S3_VIRGE_RENDER_THREADS_CONFIG,
+    S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
@@ -7743,6 +8639,7 @@ static const device_config_t s3_virge_gx2_agp_config[] = {
         .bios           = { { 0 } }
     },
     S3_VIRGE_RENDER_THREADS_CONFIG,
+    S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
@@ -7799,6 +8696,7 @@ static const device_config_t s3_trio3d2x_config[] = {
         .bios           = { { 0 } }
     },
     S3_VIRGE_RENDER_THREADS_CONFIG,
+    S3_VIRGE_GPU_RASTER_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };

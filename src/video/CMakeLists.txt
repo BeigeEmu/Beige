@@ -24,6 +24,7 @@ add_library(vid OBJECT
     # PowerVR PCX1/PCX2 add-on
     vid_powervr_pcx.c
     vid_powervr_pcx_render.c
+    vid_powervr_pcx_gpu.c
 
     # RAMDAC (Should this be its own library?)
     ramdac/vid_ramdac_ati68860.c
@@ -170,6 +171,7 @@ add_library(vid OBJECT
     vid_chips_45x.c
     vid_chips_69000.c
     vid_intel_i740.c
+    vid_intel_i740_3d.c
     vid_intel_i81x.c
     vid_intel_i81x_3d.c
     vid_chips_6554x.c
@@ -220,6 +222,7 @@ add_library(vid OBJECT
     # Weitek
     vid_p9100.c
     vid_n9_i128.c
+    vid_n9_i128_3d.c
 
     # Texas Instruments TMS34010 (TIGA)
     vid_tms34010.c
@@ -230,6 +233,7 @@ add_library(vid OBJECT
 
     # Matrox
     vid_mga.c
+    vid_mga_gpu.c
     vid_mga_impression.c
 
     # NVidia core
@@ -241,6 +245,7 @@ add_library(vid OBJECT
     nv/nv1/nv1_saturn.c
     nv/nv1/nv1_audio.c
     nv/nv1/nv1_prm_isa.c
+    nv/nv1/nv1_gpu.c
     nv/nv_rivatimer.c
 
     # NVidia RIVA 128 - Subsystems
@@ -393,16 +398,23 @@ if(NOT MSVC)
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
 endif()
-# The RIVA TNT's, RIVA 128's, Intel 810/815's and S3 Savage's CPU span shaders must round as their GPU kernels do.
+# The RIVA TNT's, RIVA 128's, Intel 810/815's, Intel 740's, Alliance AT3D's, Rage Pro's and S3 Savage's CPU span shaders must round as their GPU kernels do.
 if(NOT MSVC)
     set_source_files_properties(
         nv/nv4/subsystems/nv4_pgraph_3d.c
         nv/nv3/render/nv3_render_d3d.c
         vid_intel_i81x_3d.c
+        vid_intel_i740_3d.c
+        vid_alliance_3d.c
+        vid_ati_mach64_3d.c
         vid_s3_savage.c
         vid_s3_savage_gpu.c
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
+endif()
+# The Number Nine Imagine 128's 3D engine too (vid_n9_i128_gpu.comp).
+if(NOT MSVC)
+    set_source_files_properties(vid_n9_i128_3d.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 # ATI Rage 128: optional GPU raster backend (vid_ati_rage128_gpu.c) needs
@@ -410,6 +422,11 @@ endif()
 # MoltenVK/loader environment is staged), so the binary carries no Vulkan
 # link and runs unchanged on hosts without it. Without headers the
 # backend compiles to stubs and the CPU renderer is untouched.
+# The Matrox's CPU trapezoids must round as its GPU kernel does (vid_mga_gpu.comp).
+if(NOT MSVC)
+    set_source_files_properties(vid_mga.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 find_package(Vulkan QUIET)
 # Gate on the header, not on Vulkan_FOUND: find_package() also demands the
 # import library, which this backend never links. A static MinGW build narrows
@@ -426,13 +443,46 @@ if(R128_VULKAN_INCLUDE_DIR)
     target_compile_definitions(vid PRIVATE NV3_GPU_HAVE_VULKAN)
     # and the Intel 810/815's (vid_intel_i81x_3d.c)
     target_compile_definitions(vid PRIVATE I81X_GPU_HAVE_VULKAN)
-    # the S3 Savage3D/Savage4's (vid_s3_savage_gpu.c), with plumbing of its
-    # own (vid_s3_savage_vk.c: it shares no code with the NVIDIA lanes)
+    # and the NV1's (nv1_gpu.c)
+    target_compile_definitions(vid PRIVATE NV1_GPU_HAVE_VULKAN)
+    # and the Intel 740's (vid_intel_i740_3d.c)
+    target_compile_definitions(vid PRIVATE I740_GPU_HAVE_VULKAN)
+    # and the PowerVR PCX2's (vid_powervr_pcx.c)
+    target_compile_definitions(vid PRIVATE PCX_GPU_HAVE_VULKAN)
+    # and the S3 ViRGE's (vid_s3_virge.c)
+    target_compile_definitions(vid PRIVATE VIRGE_GPU_HAVE_VULKAN)
+    # and the Alliance ProMotion-AT3D's (vid_alliance_3d.c)
+    target_compile_definitions(vid PRIVATE PM3D_GPU_HAVE_VULKAN)
+    # and the 3Dlabs Permedia 2's (vid_permedia2.c)
+    target_compile_definitions(vid PRIVATE P2_GPU_HAVE_VULKAN)
+    # and the 3D Rage Pro's (vid_ati_mach64_3d.c)
+    target_compile_definitions(vid PRIVATE MACH64_GPU_HAVE_VULKAN)
+    # and the Number Nine Imagine 128's (vid_n9_i128_3d.c), on its own copy of
+    # the plumbing (vid_n9_i128_vk.c: it shares no code with the NVIDIA lanes)
+    target_compile_definitions(vid PRIVATE N9_GPU_HAVE_VULKAN)
+    target_sources(vid PRIVATE vid_n9_i128_vk.c)
+    # and the S3 Savage3D/Savage4's (vid_s3_savage_gpu.c), on its own copy of
+    # the plumbing (vid_s3_savage_vk.c: it shares no code with the NVIDIA lanes)
     target_compile_definitions(vid PRIVATE SAVAGE_GPU_HAVE_VULKAN)
     target_sources(vid PRIVATE vid_s3_savage_vk.c)
-    # with the Vulkan plumbing both share (nv_gpu_vk.c)
+    # The NVIDIA lanes (NV1, RIVA 128, RIVA TNT/NV10) share their Vulkan plumbing,
+    # nv/nv_gpu_vk.c, and nothing else uses it: every other card has its own copy,
+    # so a change to one needs no tests of another's cards
     target_sources(vid PRIVATE nv/nv_gpu_vk.c)
+    target_sources(vid PRIVATE
+        vid_alliance_vk.c
+        vid_ati_mach64_vk.c
+        vid_intel_i740_vk.c
+        vid_intel_i81x_vk.c
+        vid_permedia2_vk.c
+        vid_powervr_pcx_vk.c
+        vid_s3_virge_vk.c
+    )
     target_include_directories(vid PRIVATE ${R128_VULKAN_INCLUDE_DIR})
+    # the Matrox Mystique/G100/G200's GPU lane (vid_mga_gpu.c), with Vulkan
+    # plumbing of its own (vid_mga_gpu_vk.c, nothing shared with the NV lanes)
+    target_compile_definitions(vid PRIVATE MGA_GPU_HAVE_VULKAN)
+    target_sources(vid PRIVATE vid_mga_gpu_vk.c)
     message(STATUS "Rage 128 GPU raster backend: Vulkan headers found (${R128_VULKAN_INCLUDE_DIR}), enabled (runtime dlopen)")
 else()
     message(STATUS "Rage 128 GPU raster backend: Vulkan headers not found, stubbed out")
@@ -452,7 +502,16 @@ add_library(voodoo OBJECT
     vid_voodoo_rush.c
     vid_voodoo_setup.c
     vid_voodoo_texture.c
+    vid_voodoo_gpu.c
+    vid_voodoo_vk.c
 )
+
+# the Voodoo's GPU lane (vid_voodoo_gpu.c) with its own Vulkan plumbing (vid_voodoo_vk.c,
+# kept apart from nv/nv_gpu_vk.c so the NV cards need no retest for Voodoo changes)
+if(R128_VULKAN_INCLUDE_DIR)
+    target_compile_definitions(voodoo PRIVATE VOODOO_GPU_HAVE_VULKAN)
+    target_include_directories(voodoo PRIVATE ${R128_VULKAN_INCLUDE_DIR})
+endif()
 
 if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))
     target_compile_options(voodoo PRIVATE "-msse2")

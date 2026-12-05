@@ -64,15 +64,19 @@
 #include <beige/vid_ddc.h>
 #include <beige/plat_unused.h>
 #include <beige/debug_cmd.h>
+#include <beige/vid_n9_i128_3d.h>
 #include "cpu.h"
 
-#define N9_T2R  0
-#define N9_T2R4 1
+/* N9_T2R and N9_T2R4 are in vid_n9_i128_3d.h */
+#define N9_I128 2 /* Beige: Imagine 128 Series 1 (105D:2309): CL-GD5424 VGA, TVP3025 */
+#define N9_I128_2 3 /* Beige: Imagine 128 Series 2 (105D:2339): internal VGA, IBM RGB526/528 */
 
 #define BIOS_T2R_SGRAM  "roms/video/numbernine/Number Nine Revolution 3D 4MB SGRAM (T2R) 3.03.04.vbi"
 #define BIOS_T2R_WRAM   "roms/video/numbernine/Number Nine Revolution 3D WRAM PCI (T2R) 3.03.03.bin"
 #define BIOS_T2R4_30600 "roms/video/numbernine/Number Nine Revolution IV (T2R4) 3.06.00.vbi"
 #define BIOS_T2R4_30604 "roms/video/numbernine/Number Nine Revolution IV (T2R4) 3.06.04 30604.rom"
+#define BIOS_I128_10204 "roms/video/numbernine/Number Nine Imagine 128 1.02.04.vbi"
+#define BIOS_I128_2_30201 "roms/video/numbernine/Number Nine Imagine 128 Series 2 3.02.01.BIN"
 
 /* BIOS choice flags (device_get_bios_local). */
 #define N9_BIOS_WRAM 0x100
@@ -95,45 +99,6 @@
 #define C1_EW1 (1 << 17)
 #define C1_EXA (1 << 20)
 
-/* Drawing engine registers (byte offsets in the RBASE_D block). */
-#define DE_INTP     0x000
-#define DE_INTM     0x004
-#define DE_FLOW     0x008
-#define DE_BUSY     0x00c
-#define DE_XYW_AD   0x010
-#define DE_BUF_CTRL 0x020
-#define DE_PGE      0x024
-#define DE_SORG     0x028
-#define DE_DORG     0x02c
-#define DE_MSRC     0x030
-#define DE_TPTCH    0x038
-#define DE_ZPTCH    0x03c
-#define DE_SPTCH    0x040
-#define DE_DPTCH    0x044
-#define DE_CMD      0x048
-#define DE_CMD_OPC  0x050
-#define DE_CMD_ROP  0x054
-#define DE_CMD_STY  0x058
-#define DE_CMD_PAT  0x05c
-#define DE_CMD_CLP  0x060
-#define DE_CMD_HDF  0x064
-#define DE_FORE     0x068
-#define DE_BACK     0x06c
-#define DE_MASK     0x070
-#define DE_KEY      0x074
-#define DE_LPAT     0x078
-#define DE_PCTRL    0x07c
-#define DE_CLPTL    0x080
-#define DE_CLPBR    0x084
-#define DE_XY0      0x088
-#define DE_XY1      0x08c
-#define DE_XY2      0x090
-#define DE_XY3      0x094
-#define DE_XY4      0x098
-#define DE_DL_ADR   0x0f8
-#define DE_DL_CNTRL 0x0fc
-#define DE_CMD2     0x168
-#define DE_3D_TRIG  0x1dc
 
 /* Global block (RBASE_G). */
 #define G_INT_VCNT 0x20
@@ -290,14 +255,40 @@ typedef struct n9_t {
 
     void *i2c;
     void *ddc_dev;
+
+    /* Imagine 128 Series 1: the board's CL-GD5424 (VGA modes, through the
+       TVP3025's VGA port) and its svga. */
+    void   *cl;
+    svga_t *clsvga;
+
+    n9_3d_ctx_t e3d; /* the 3D engine (vid_n9_i128_3d.c) */
 } n9_t;
+
+static inline n9_3d_ctx_t *n9_3d(n9_t *n9);
+static inline void n9_3d_done(n9_t *n9);
+
+
+/* Beige: CONFIG1's decoder enables (EG..EI, EW0/EW1, EXA). The Imagine 128 Series 1 and 2
+   decode their blocks and windows whatever those bits say (inferred): the Series 2 BIOS
+   3.02.01 clears bits 8-12, 16, 17 and 20 at every VGA mode set (C000:5F91), and I2.DRV's
+   display reset callback sets mode 3 through INT 10h, then goes on using the blocks and
+   windows without setting the bits again (I2.VXD never writes them either). Without the
+   gate, a window the BIOS's BAR sizing put at the top of the address space (all ones
+   written) is left undecoded, or it would cover the system BIOS. */
+static inline int
+n9_c1_en(const n9_t *n9, uint32_t en, uint32_t base, uint32_t size)
+{
+    if ((n9->type == N9_I128) || (n9->type == N9_I128_2))
+        return ((uint64_t) base + size) <= 0xfffe0000ULL;
+    return !!(n9->config1 & en);
+}
 
 static video_timings_t timing_n9_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 15, .read_w = 15, .read_l = 18 };
 static video_timings_t timing_n9_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 15, .read_w = 15, .read_l = 18 };
 
-static int n9_do_log = -1;
+int n9_do_log = -1;
 
-static void
+void
 n9_log(const char *fmt, ...)
 {
     va_list ap;
@@ -328,6 +319,15 @@ n9_debug_hook(const char *args)
     if (args && (sscanf(args, "log %i", &l) == 1)) {
         n9_do_log = l;
         pclog("N9: log level %i\n", l);
+    } else if (args && !strncmp(args, "dac", 3) && n9_dbg && (n9_dbg->type == N9_I128)) {
+        /* Series 1: the TVP3025's mode registers and which picture shows. */
+        svga_t *svga = &n9_dbg->svga;
+
+        pclog("N9: TVP 18 %02X 19 %02X 1A %02X 1B %02X 1E %02X 0F %02X; soft_sw %02X shown %i bpp %i\n",
+              tvp3020_get_indexed(svga->ramdac, 0x18), tvp3020_get_indexed(svga->ramdac, 0x19),
+              tvp3020_get_indexed(svga->ramdac, 0x1a), tvp3020_get_indexed(svga->ramdac, 0x1b),
+              tvp3020_get_indexed(svga->ramdac, 0x1e), tvp3020_get_indexed(svga->ramdac, 0x0f),
+              n9_dbg->soft_sw, n9_vga_shown(n9_dbg), svga->bpp);
     } else if (args && !strncmp(args, "dac", 3) && n9_dbg) {
         /* The RAMDAC's mode registers and palette, the VGA DAC state. */
         svga_t *svga = &n9_dbg->svga;
@@ -360,6 +360,15 @@ n9_debug_hook(const char *args)
 static inline int
 n9_vga_shown(const n9_t *n9)
 {
+    /* Series 1: the TVP3025 in VGA pass-through shows the CL-GD5424. */
+    if (n9->type == N9_I128)
+        return !n9->svga.ramdac || tvp3020_vga_passthrough(n9->svga.ramdac);
+    /* Series 2: the BIOS's VGA mode sets leave VGA_CTRL at EFh, and I2.DRV sets mode 3
+       through INT 10h before programming its own mode, never writing VGA_CTRL again:
+       the RGB526's PORT SEL (71h bit 0, which the driver sets) picks the pixel port
+       (inferred). */
+    if ((n9->type == N9_I128_2) && n9->svga.ramdac && (ibm_rgb528_ramdac_get_indexed(n9->svga.ramdac, 0x71) & 0x01))
+        return 0;
     return !!(n9->vga_ctrl & ((n9->type == N9_T2R4) ? VC_MEM_MUX : VC_VID_MUX));
 }
 static void n9_recalc_mw(n9_t *n9, int idx);
@@ -372,18 +381,82 @@ static uint32_t n9_w_read(n9_t *n9, uint32_t off);
 /* ------------------------------------------------------------------------ */
 static const uint16_t n9_dac_port[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
 
+/* Series 1: the TVP3025's register selects RS2-0 (RBASE_G +00h-1Ch, and the
+   VGA's 3C6h-3C9h with SOFT_SW bit 6 as RS2). Its palette is the one both
+   pictures go through, so the palette ports' traffic also reaches the
+   CL-GD5424's svga, which draws the VGA modes with it. */
+static void
+n9_tvp_write(n9_t *n9, int rs, uint8_t val)
+{
+    rs &= 7;
+    if (n9_do_log > 1)
+        n9_log("N9: TVP rs %i = %02X at %04X:%08X\n", rs, val, CS, cpu_state.pc);
+    tvp3020_ramdac_out(rs, val, n9->svga.ramdac, &n9->svga);
+    if ((rs < 4) && n9->clsvga)
+        svga_out(n9_dac_port[rs], val, n9->clsvga);
+}
+
+static uint8_t
+n9_tvp_read(n9_t *n9, int rs)
+{
+    rs &= 7;
+    if ((rs < 4) && n9->clsvga)
+        (void) svga_in(n9_dac_port[rs], n9->clsvga);
+    return tvp3020_ramdac_in(rs, n9->svga.ramdac, &n9->svga);
+}
+
+/* Series 1: 3B0h-3DFh go to the CL-GD5424 but for the DAC's ports. Which
+   RS2 the board drives for them is SOFT_SW bit 6: the BIOS sets it to reach
+   the TVP3025's index (3C6h) and data (3C7h) registers (C000:0315, 2391h,
+   23A4h; inferred from the BIOS, no documentation). */
+static void
+n9_s1_vga_out(uint16_t addr, uint8_t val, void *priv)
+{
+    n9_t *n9 = (n9_t *) priv;
+
+    if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
+        static const int rs[4] = { 2, 3, 0, 1 };
+
+        n9_tvp_write(n9, rs[addr - 0x3c6] | ((n9->soft_sw & 0x40) ? 4 : 0), val);
+        return;
+    }
+    gd54xx_companion_out(addr, val, n9->cl);
+}
+
+static uint8_t
+n9_s1_vga_in(uint16_t addr, void *priv)
+{
+    n9_t *n9 = (n9_t *) priv;
+
+    if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
+        static const int rs[4] = { 2, 3, 0, 1 };
+
+        return n9_tvp_read(n9, rs[addr - 0x3c6] | ((n9->soft_sw & 0x40) ? 4 : 0));
+    }
+    return gd54xx_companion_in(addr, n9->cl);
+}
+
 static void
 n9_dac_write(n9_t *n9, int rs, uint8_t val)
 {
     svga_t *svga = &n9->svga;
 
     rs &= 0x0f;
+    if (n9->type == N9_I128) {
+        n9_tvp_write(n9, rs, val);
+        return;
+    }
     if (rs >= 8)
         return; /* The IBM DAC decodes three register selects. */
     if (n9_do_log && (rs >= 4))
         n9_log("N9: DAC rs %i = %02X (index lo %02X hi %02X) at %04X:%08X\n", rs, val,
                ibm_rgb528_ramdac_get_indexed_index(svga->ramdac) & 0xff, ibm_rgb528_ramdac_get_indexed_index(svga->ramdac) >> 8,
                CS, cpu_state.pc);
+    if ((n9->type == N9_I128_2) && (rs == 6) && ((ibm_rgb528_ramdac_get_indexed_index(svga->ramdac) & 0x7ff) == 0x71)) {
+        ibm_rgb528_ramdac_out(n9_dac_port[rs & 3], rs & 4, val, svga->ramdac, svga);
+        svga_recalctimings(svga); /* PORT SEL picks the picture (n9_vga_shown()) */
+        return;
+    }
     ibm_rgb528_ramdac_out(n9_dac_port[rs & 3], rs & 4, val, svga->ramdac, svga);
 }
 
@@ -393,6 +466,8 @@ n9_dac_read(n9_t *n9, int rs)
     svga_t *svga = &n9->svga;
 
     rs &= 0x0f;
+    if (n9->type == N9_I128)
+        return n9_tvp_read(n9, rs);
     if (rs >= 8)
         return 0xff;
     return ibm_rgb528_ramdac_in(n9_dac_port[rs & 3], rs & 4, svga->ramdac, svga);
@@ -408,6 +483,7 @@ n9_vga_out(uint16_t addr, uint8_t val, void *priv)
     svga_t *svga = &n9->svga;
     uint8_t old;
 
+    n9_3d_done(n9); /* the VGA's own memory paths do not look at the 3D batch */
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -507,7 +583,14 @@ n9_pixels_per_vclk(n9_t *n9, int bpp)
 
     if (bpp == 15)
         bpp = 16;
-    if (n9->type == N9_T2R) {
+    if (n9->type == N9_I128) {
+        /* The TVP3025's VCLK is the dot clock divided by its output clock
+           select's V field (1Bh bits 4:3), one VCLK per CRT count: XFree86
+           programs V4 at every depth and its horizontal values in units of 4
+           pixels (iclock 4). */
+        return 1 << ((tvp3020_get_indexed(n9->svga.ramdac, 0x1b) >> 3) & 3);
+    }
+    if ((n9->type == N9_T2R) || (n9->type == N9_I128_2)) {
         /* The RGB526's pixel port width, Misc Control 1 bits 1:0 (VRAM size):
            the BIOS leaves 32 bits on SGRAM boards, Number Nine's Windows
            driver selects 64 on either. */
@@ -555,6 +638,30 @@ n9_render_ext(svga_t *svga)
     }
 }
 
+/* Series 1: the TVP3025's pixel format (multiplex control 1, 18h): pseudo
+   colour, or 3025 direct/true colour 555, 565, 888 (XFree86 Ti302X.h). */
+static int
+n9_tvp_bpp(void *ramdac)
+{
+    uint8_t mcr1 = tvp3020_get_indexed(ramdac, 0x18);
+
+    if (mcr1 & 0x80)
+        return 8;
+    switch (mcr1 & 0x07) {
+        case 0x04:
+            return 15;
+        case 0x01:
+        case 0x03:
+        case 0x05:
+            return 16;
+        case 0x06:
+        case 0x07:
+            return 32;
+        default:
+            return 8;
+    }
+}
+
 static void
 n9_recalctimings(svga_t *svga)
 {
@@ -570,6 +677,26 @@ n9_recalctimings(svga_t *svga)
     double         freq;
 
     svga->interlace = 0;
+
+    if (n9->type == N9_I128) {
+        /* Series 1: one picture reaches the monitor, the CL-GD5424's through
+           the TVP3025's VGA port or the I128's; the other svga is kept from
+           drawing (override). */
+        int vga = svga->ramdac ? n9_vga_shown(n9) : 1;
+
+        if (n9->clsvga && (n9->clsvga->override != !vga)) {
+            n9->clsvga->override = !vga;
+            if (vga)
+                n9->clsvga->fullchange = n9->clsvga->monitor->mon_changeframecount;
+        }
+        if (svga->override != vga) {
+            svga->override = vga;
+            if (!vga)
+                svga->fullchange = svga->monitor->mon_changeframecount;
+        }
+        if (svga->ramdac)
+            svga->ramdac_type = (tvp3020_get_indexed(svga->ramdac, 0x1e) & 0x08) ? RAMDAC_8BIT : RAMDAC_6BIT;
+    }
 
     if (n9_vga_shown(n9)) {
         /* The VGA core drives the DAC. */
@@ -587,7 +714,10 @@ n9_recalctimings(svga_t *svga)
     if (!svga->ramdac)
         return; /* svga_init(), before the RAMDAC is there */
 
-    bpp = ibm_rgb528_ramdac_get_port_bpp(svga->ramdac);
+    if (n9->type == N9_I128)
+        bpp = n9_tvp_bpp(svga->ramdac);
+    else
+        bpp = ibm_rgb528_ramdac_get_port_bpp(svga->ramdac);
     if (bpp < 8)
         bpp = 8;
     ppc = n9_pixels_per_vclk(n9, bpp);
@@ -598,7 +728,10 @@ n9_recalctimings(svga_t *svga)
     vbl  = g[G_CRT_VBL >> 2] & 0xfff;
     zoom = g[G_CRT_ZOOM >> 2] & 0x0f;
 
-    freq = ibm_rgb528_getclock(2, svga->clock_gen);
+    if (n9->type == N9_I128)
+        freq = tvp3025_getclock(svga->ramdac);
+    else
+        freq = ibm_rgb528_getclock(2, svga->clock_gen);
     if (!(freq >= 1000000.0) || (freq > 1000000000.0)) /* PLL not programmed yet (N = 0 gives inf) */
         freq = 25175000.0;
     freq /= (double) ppc;
@@ -715,7 +848,7 @@ n9_recalctimings(svga_t *svga)
 
     n9_log("N9: native %ix%i bpp %i ppc %i pitch %i start %06X %f MHz/vclk misc1 %02X\n",
            svga->hdisp, vac, bpp, ppc, svga->rowoffset, svga->memaddr_latch, freq / 1000000.0,
-           ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70));
+           (n9->type == N9_I128) ? tvp3020_get_indexed(svga->ramdac, 0x1b) : ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70));
 }
 
 /* Series 4 PCI bus master status write: on an edge
@@ -784,6 +917,10 @@ n9_vblank_start(svga_t *svga)
 {
     n9_t *n9 = (n9_t *) svga->priv;
 
+    /* The 3D batch to the GPU once a frame at least (it stays in flight). */
+    if (n9->e3d.pending)
+        n9_3d_flush(n9_3d(n9), 0);
+
     /* Display start address and source select are taken at vertical blank. */
     if (n9->db_adr_pending) {
         n9->db_adr_pending = 0;
@@ -847,6 +984,37 @@ static inline void
 n9_vram_dirty(n9_t *n9, uint32_t addr)
 {
     n9->svga.changedvram[(addr & n9->vram_mask) >> 12] = n9->svga.monitor->mon_changeframecount;
+}
+
+/* The 3D engine's view of the card, as it is now (svga.vram moves when the
+   GPU lane imports it). */
+static inline n9_3d_ctx_t *
+n9_3d(n9_t *n9)
+{
+    n9_3d_ctx_t *c = &n9->e3d;
+
+    c->vram        = n9->svga.vram;
+    c->changedvram = n9->svga.changedvram;
+    c->framecount  = n9->svga.monitor ? n9->svga.monitor->mon_changeframecount : 0;
+    return c;
+}
+
+/* Before the frame buffer's [a, a + len) is read or written other than by
+   the 3D engine: a 3D batch drawing there (or reading there, for a write)
+   is shaded and waited for. */
+static inline void
+n9_touch(n9_t *n9, uint32_t a, uint32_t len, int write)
+{
+    if (n9->e3d.pending)
+        n9_3d_sync(n9_3d(n9), a, a + len, write);
+}
+
+/* Before anything that may touch any of it: the whole batch, done. */
+static inline void
+n9_3d_done(n9_t *n9)
+{
+    if (n9->e3d.pending)
+        n9_3d_flush(n9_3d(n9), 1);
 }
 
 static inline uint32_t
@@ -937,6 +1105,7 @@ n9_mw_readb(uint32_t addr, void *priv)
         addr ^= 1;
     if (hdf & 4)
         addr ^= 2;
+    n9_touch(mw->n9, n9_mw_addr(mw, addr), 1, 0);
     v = mw->n9->svga.vram[n9_mw_addr(mw, addr)];
     return (hdf & 1) ? n9_rev8[v] : v;
 }
@@ -947,8 +1116,10 @@ n9_mw_readw(uint32_t addr, void *priv)
     n9_mw_t *mw = (n9_mw_t *) priv;
     uint32_t a  = n9_mw_addr(mw, addr);
 
-    if (((a & 1) == 0) && !n9_mw_hdf(mw))
+    if (((a & 1) == 0) && !n9_mw_hdf(mw)) {
+        n9_touch(mw->n9, a, 2, 0);
         return *(uint16_t *) &mw->n9->svga.vram[a];
+    }
     return n9_mw_readb(addr, priv) | (n9_mw_readb(addr + 1, priv) << 8);
 }
 
@@ -958,8 +1129,10 @@ n9_mw_readl(uint32_t addr, void *priv)
     n9_mw_t *mw = (n9_mw_t *) priv;
     uint32_t a  = n9_mw_addr(mw, addr);
 
-    if (((a & 3) == 0) && !n9_mw_hdf(mw))
+    if (((a & 3) == 0) && !n9_mw_hdf(mw)) {
+        n9_touch(mw->n9, a, 4, 0);
         return *(uint32_t *) &mw->n9->svga.vram[a];
+    }
     return n9_mw_readw(addr, priv) | (n9_mw_readw(addr + 2, priv) << 16);
 }
 
@@ -1028,6 +1201,7 @@ n9_mw_csc_write(n9_mw_t *mw, uint32_t addr, uint32_t val)
                                  : (((c >> 9) & 0x7c00) | ((c >> 6) & 0x3e0) | ((c >> 3) & 0x1f));
         else if (obpp == 1)
             c = ((c >> 16) & 0xe0) | ((c >> 11) & 0x1c) | ((c >> 6) & 3);
+        n9_touch(n9, a, obpp, 1);
         n9_px_write(n9, a, c, obpp);
     }
 }
@@ -1061,6 +1235,7 @@ n9_mw_writeb(uint32_t addr, uint8_t val, void *priv)
     a = n9_mw_addr(mw, addr);
     m = mask >> ((a & 3) << 3);
 
+    n9_touch(n9, a, 1, 1);
     n9->svga.vram[a] = (n9->svga.vram[a] & ~m) | (val & m);
     n9_vram_dirty(n9, a);
 }
@@ -1085,6 +1260,7 @@ n9_mw_writel(uint32_t addr, uint32_t val, void *priv)
         return;
     }
     if (((a & 3) == 0) && (mask == 0xffffffff) && !n9_mw_hdf(mw)) {
+        n9_touch(n9, a, 4, 1);
         *(uint32_t *) &n9->svga.vram[a] = val;
         n9_vram_dirty(n9, a);
         return;
@@ -1102,7 +1278,7 @@ n9_recalc_mw(n9_t *n9, int idx)
     uint32_t size = n9_mw_size(n9, idx);
     uint32_t base = ad & ~(size - 1);
 
-    if ((n9->pci_regs[0x04] & PCI_COMMAND_MEM) && (n9->config1 & en) && base) {
+    if ((n9->pci_regs[0x04] & PCI_COMMAND_MEM) && n9_c1_en(n9, en, base, size) && base) {
         mem_mapping_set_addr(&mw->mapping, base, size);
         n9_log("N9: MW%i at %08X, %08X bytes\n", idx, base, size);
     } else
@@ -1296,9 +1472,14 @@ n9_bitblt(n9_t *n9)
                 /* An area pattern starts at its row's first byte (XY0's x
                    seen only in multiples of 8 so far: taken as a screen
                    alignment, not a bit offset). */
-                uint32_t bitn  = (size ? 0 : (sx & 7)) + col;
+                /* Beige: the Series 2 takes XY0's x in pixels of the buffer's
+                   depth, the stipple starting at byte x * bpp (inferred: I2.DRV
+                   puts each glyph at a byte offset of its 16 bpp cache row and
+                   gives XY0 that offset >> 1). */
+                int      pxs   = !size && (n9->type == N9_I128_2);
+                uint32_t bitn  = ((size || pxs) ? 0 : (sx & 7)) + col;
                 uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
-                             (size ? 0 : (sx >> 3)) + row * rowb + (bitn >> 3);
+                             (size ? 0 : (pxs ? (uint32_t) sx * bpp : (uint32_t) (sx >> 3))) + row * rowb + (bitn >> 3);
                 int      bit;
 
                 if (((n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3) == 3) {
@@ -1548,1251 +1729,6 @@ n9_xfer_read(n9_t *n9)
     return n9_hdf_swap(n9, ret);
 }
 
-/* ------------------------------------------------------------------------ */
-/* 3D engine: TRIAN_3D and LINE_3D with full setup (        */
-/* appendix A.10-A.11, section 5.8.29-5.8.49, chapter 6.6-6.7).             */
-/* ------------------------------------------------------------------------ */
-#define DE_LOD0_T2R4 0x0d0 /* LOD0_ORG..LOD9_ORG on the Series 4 */
-#define DE_LOD0_T2R  0x104 /* LOD0_ORG..LOD4_ORG on the Series 3 */
-#define DE_ZORG      0x100
-#define DE_TPAL_ORG  0x118
-#define DE_HITH      0x11c
-#define DE_YON       0x120
-#define DE_FOG_COL   0x124
-#define DE_ALPHA     0x128
-#define DE_TBORD     0x12c
-#define DE_FP_COL    0x130 /* V0_A_FP .. V2_B_FP */
-#define DE_KEY3D_LO  0x160
-#define DE_KEY3D_HI  0x164
-#define DE_ACNTRL    0x16c
-#define DE_3DCNTRL   0x170
-#define DE_TEXCNTRL  0x174
-#define DE_CP0       0x178
-#define DE_GLBLENDC  0x1e0
-
-typedef struct n9_vtx_t {
-    float x, y, z, w, u, v;
-    float c[4]; /* a r g b, 0-255 */
-    float s[4]; /* f r g b (specular, fog factor in [0]) */
-} n9_vtx_t;
-
-static inline float
-n9_f(uint32_t v)
-{
-    float f;
-
-    memcpy(&f, &v, 4);
-    return f;
-}
-
-static inline uint32_t
-n9_dreg(n9_t *n9, uint32_t off)
-{
-    return n9->dregs[off >> 2];
-}
-
-static void
-n9_3d_vtx(n9_t *n9, int cp, n9_vtx_t *v)
-{
-    uint32_t c = n9_dreg(n9, DE_CP0 + (cp + 4) * 4);
-    uint32_t s = n9_dreg(n9, DE_CP0 + (cp + 5) * 4);
-
-    v->x = n9_f(n9_dreg(n9, DE_CP0 + cp * 4));
-    v->y = n9_f(n9_dreg(n9, DE_CP0 + (cp + 1) * 4));
-    v->z = n9_f(n9_dreg(n9, DE_CP0 + (cp + 2) * 4));
-    v->w = n9_f(n9_dreg(n9, DE_CP0 + (cp + 3) * 4));
-    v->u = n9_f(n9_dreg(n9, DE_CP0 + (cp + 6) * 4));
-    v->v = n9_f(n9_dreg(n9, DE_CP0 + (cp + 7) * 4));
-    for (int i = 0; i < 4; i++) {
-        v->c[i] = (float) ((c >> (24 - i * 8)) & 0xff);
-        v->s[i] = (float) ((s >> (24 - i * 8)) & 0xff);
-    }
-}
-
-static uint32_t n9_expand_calc(int fmt, uint32_t t);
-
-/* 16-bit formats through tables (1555, 565, 4444, 8332), built once. */
-static uint32_t *n9_expand_lut[5];
-
-/* Expands a texel of the given TSIZE format (or a palette entry of a
-   palettized one's) to ARGB 8888. */
-static inline uint32_t
-n9_expand(int fmt, uint32_t t)
-{
-    if ((fmt == 3) || (fmt > 4))
-        return t;
-    if (!n9_expand_lut[fmt]) {
-        uint32_t *l = malloc(65536 * sizeof(uint32_t));
-
-        if (!l)
-            return n9_expand_calc(fmt, t);
-        for (uint32_t i = 0; i < 65536; i++)
-            l[i] = n9_expand_calc(fmt, i);
-        n9_expand_lut[fmt] = l;
-    }
-    return n9_expand_lut[fmt][t & 0xffff];
-}
-
-static uint32_t
-n9_expand_calc(int fmt, uint32_t t)
-{
-    uint32_t a = 0xff, r, g, b;
-
-    switch (fmt) {
-        case 0: /* 1555 */
-            a = (t & 0x8000) ? 0xff : 0;
-            r = (t >> 10) & 0x1f;
-            g = (t >> 5) & 0x1f;
-            b = t & 0x1f;
-            r = (r << 3) | (r >> 2);
-            g = (g << 3) | (g >> 2);
-            b = (b << 3) | (b >> 2);
-            break;
-        case 1: /* 0565 */
-            r = (t >> 11) & 0x1f;
-            g = (t >> 5) & 0x3f;
-            b = t & 0x1f;
-            r = (r << 3) | (r >> 2);
-            g = (g << 2) | (g >> 4);
-            b = (b << 3) | (b >> 2);
-            break;
-        case 2: /* 4444 */
-            a = ((t >> 12) & 0xf) * 0x11;
-            r = ((t >> 8) & 0xf) * 0x11;
-            g = ((t >> 4) & 0xf) * 0x11;
-            b = (t & 0xf) * 0x11;
-            break;
-        case 4: /* 8332 */
-            a = (t >> 8) & 0xff;
-            r = ((t >> 5) & 7) * 0x24 + (((t >> 5) & 7) >> 1);
-            g = ((t >> 2) & 7) * 0x24 + (((t >> 2) & 7) >> 1);
-            b = (t & 3) * 0x55;
-            break;
-        default: /* 8888 */
-            return t;
-    }
-    return (a << 24) | (r << 16) | (g << 8) | b;
-}
-
-/* Bits per texel and the format of the texel or of its palette entry
-   (0 1555, 1 565, 2 4444, 3 8888, 4 8332); pal: palettized. */
-static int
-n9_tex_format(int tsize, int *bits, int *pfmt, int *pal)
-{
-    *pal = 1;
-    switch (tsize) {
-        case 0x00: case 0x01: case 0x02: case 0x03: *bits = 1; *pfmt = tsize; return 1;
-        case 0x18: *bits = 1; *pfmt = 4; return 1;
-        case 0x04: case 0x05: case 0x06: case 0x07: *bits = 2; *pfmt = tsize - 4; return 1;
-        case 0x19: *bits = 2; *pfmt = 4; return 1;
-        case 0x08: case 0x09: case 0x0a: case 0x0b: *bits = 4; *pfmt = tsize - 8; return 1;
-        case 0x0e: *bits = 4; *pfmt = 4; return 1;
-        case 0x1a: *bits = 8; *pfmt = 0; return 1;
-        case 0x0f: *bits = 8; *pfmt = 1; return 1;
-        case 0x1c: *bits = 8; *pfmt = 2; return 1;
-        case 0x1d: case 0x3e: case 0x3f: *bits = 8; *pfmt = 3; return 1;
-        case 0x1e: *bits = 8; *pfmt = 4; return 1;
-        default: break;
-    }
-    *pal = 0;
-    switch (tsize) {
-        case 0x0c: *bits = 8; *pfmt = 0x0c; return 1;  /* 1232 */
-        case 0x0d: *bits = 8; *pfmt = 0x0d; return 1;  /* 0332 / index */
-        case 0x10: *bits = 16; *pfmt = 2; return 1;
-        case 0x11: *bits = 16; *pfmt = 0; return 1;
-        case 0x12: *bits = 16; *pfmt = 1; return 1;
-        case 0x13: *bits = 16; *pfmt = 4; return 1;
-        case 0x14: *bits = 32; *pfmt = 3; return 1;
-        case 0x20: case 0x21: *bits = (tsize & 1) ? 8 : 4; *pfmt = 0x20; return 1; /* alpha */
-        case 0x24: case 0x25: *bits = (tsize & 1) ? 8 : 4; *pfmt = 0x24; return 1; /* luminance */
-        case 0x28: *bits = 8; *pfmt = 0x28; return 1;
-        case 0x29: *bits = 8; *pfmt = 0x29; return 1;
-        case 0x2a: *bits = 16; *pfmt = 0x2a; return 1;
-        case 0x2c: case 0x2d: *bits = (tsize & 1) ? 8 : 4; *pfmt = 0x2c; return 1; /* intensity */
-        case 0x30: *bits = 8; *pfmt = 0x30; return 1;
-        default: break;
-    }
-    return 0;
-}
-
-typedef struct n9_tex_t {
-    int      on;
-    int      bits;
-    int      fmt;
-    int      pal;
-    int      tsize;
-    int      lods;
-    int      lw2; /* log2 of LOD0 width/height */
-    int      lh2;
-    uint32_t org[10];
-    uint32_t pitch[10];
-    uint32_t palette[256];
-    uint32_t border;
-    int      clamp_u;
-    int      clamp_v;
-    int      border_sel;
-    int      near_mag;
-    int      near_min;
-    int      mirror_u;
-    int      mirror_v;
-    int      key_on;
-    int      key_out;
-    uint32_t key_lo;
-    uint32_t key_hi;
-} n9_tex_t;
-
-static uint32_t n9_texel(n9_t *n9, n9_tex_t *t, int lod, int u, int v, int *keyed);
-
-/* BEIGE_N9_TEXDUMP=<dir>: each new texture's LOD0 as <dir>/n9tex_NNN_<org>_<fmt>.ppm and its
-   alpha as .pgm, decoded as the 3D engine reads it. */
-static void
-n9_tex_dump(n9_t *n9, n9_tex_t *t, uint32_t tc)
-{
-    static int  n;
-    const char *dir = getenv("BEIGE_N9_TEXDUMP");
-    char        fn[1024];
-    int         w = 1 << t->lw2, h = 1 << t->lh2;
-    FILE       *f, *fa;
-
-    if (!dir || (n >= 400))
-        return;
-    snprintf(fn, sizeof(fn), "%s/n9tex_%03i_%06X_%02X_%08X.ppm", dir, n, t->org[0], t->tsize, tc);
-    f = fopen(fn, "wb");
-    fn[strlen(fn) - 3] = 'p';
-    fn[strlen(fn) - 2] = 'g';
-    fa = fopen(fn, "wb");
-    n++;
-    if (f && fa) {
-        fprintf(f, "P6\n%i %i\n255\n", w, h);
-        fprintf(fa, "P5\n%i %i\n255\n", w, h);
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++) {
-                uint32_t c = n9_texel(n9, t, 0, x, y, NULL);
-
-                fputc((c >> 16) & 0xff, f);
-                fputc((c >> 8) & 0xff, f);
-                fputc(c & 0xff, f);
-                fputc(c >> 24, fa);
-            }
-    }
-    if (f)
-        fclose(f);
-    if (fa)
-        fclose(fa);
-}
-
-static void
-n9_3d_tex_setup(n9_t *n9, n9_tex_t *t)
-{
-    uint32_t tc  = n9_dreg(n9, DE_TEXCNTRL);
-    uint32_t c3d = n9_dreg(n9, DE_3DCNTRL);
-    uint32_t tptch;
-    int      maxlod;
-    int      dump = 0;
-
-    t->on = tc & 1;
-    if (!t->on)
-        return;
-    t->tsize = (tc >> 24) & 0x3f;
-    if (!n9_tex_format(t->tsize, &t->bits, &t->fmt, &t->pal)) {
-        n9_log("N9: 3D texture format %02X not known\n", t->tsize);
-        t->bits = 16;
-        t->fmt  = 1;
-        t->pal  = 0;
-    }
-    t->lw2 = (tc >> 16) & 0x0f;
-    t->lh2 = (tc >> 20) & 0x0f;
-    if (t->lw2 > 9)
-        t->lw2 = 9;
-    if (t->lh2 > 9)
-        t->lh2 = 9;
-    maxlod  = (n9->type == N9_T2R4) ? 10 : 5;
-    t->lods = (tc & 2) ? (((tc >> 12) & 0x0f) + 1) : 1;
-    if (t->lods > maxlod)
-        t->lods = maxlod;
-    if (n9->type == N9_T2R4) {
-        t->clamp_u    = !!(tc & 0x100);
-        t->clamp_v    = !!(tc & 0x200);
-        t->border_sel = !!(tc & 0x80);
-        t->near_mag   = !!(tc & 0x04);
-        t->near_min   = !!(tc & 0x10);
-    } else {
-        /* Series 3: one nearest bit (4), mirror in x/y (10/11), number of
-           mipmaps 15:13, format 28:24, no clamp. */
-        t->near_mag = t->near_min = !!(tc & 0x10);
-        t->mirror_u = !!(tc & 0x400);
-        t->mirror_v = !!(tc & 0x800);
-        t->tsize    = (tc >> 24) & 0x1f;
-        n9_tex_format(t->tsize, &t->bits, &t->fmt, &t->pal);
-        t->lods     = (tc & 2) ? (((tc >> 13) & 7) + 1) : 1;
-        if (t->lods > maxlod)
-            t->lods = maxlod;
-    }
-    /* Texture pitch: TPTCH (38h) on the Series 4; the Series 3 has no TPTCH
-       (38h reserved) and REV3DD32.DLL loads the pitch into SPTCH (40h) beside
-       LOD0_ORG, each LOD's origin into 104h + 4n. There every level has
-       that pitch: the driver lays a mipmap chain out in two dimensions, LOD1
-       right of LOD0, LOD2 under LOD1 and so on (128x128 at 16 bpp: pitch 180h,
-       LOD1 at +100h, LOD2 at +6000h). On the Series 4 each level has half the
-       previous pitch (16-byte aligned). Zero: rows packed. */
-    tptch = n9_dreg(n9, (n9->type == N9_T2R4) ? DE_TPTCH : DE_SPTCH) & 0xffff;
-    for (int i = 0; i < t->lods; i++) {
-        uint32_t p = tptch;
-        int      w = t->lw2 - i;
-
-        if (!p)
-            p = ((((w < 0) ? 1 : (1 << w)) * t->bits) >> 3);
-        else if (n9->type == N9_T2R4)
-            p >>= i;
-        p = (p + 15) & ~15;
-        t->org[i]   = n9_dreg(n9, ((n9->type == N9_T2R4) ? DE_LOD0_T2R4 : DE_LOD0_T2R) + i * 4) & 0x1fffff0;
-        t->pitch[i] = (p < 16) ? 16 : p;
-    }
-    if (tptch)
-        t->pitch[0] = tptch;
-    if (n9_do_log) {
-        /* Each texture set-up once (by control word and origin). */
-        static uint32_t seen[512][2];
-        static int      nseen;
-        int             found = 0;
-
-        for (int i = 0; i < nseen; i++)
-            if ((seen[i][0] == tc) && (seen[i][1] == t->org[0]))
-                found = 1;
-        if (!found && (nseen < 512)) {
-            seen[nseen][0]   = tc;
-            seen[nseen++][1] = t->org[0];
-            n9_log("N9: texture tc %08X fmt %02X %ibpp %ix%i lods %i tptch %04X org %06X %06X %06X pitch %i %i\n", tc,
-                   t->tsize, t->bits, 1 << t->lw2, 1 << t->lh2, t->lods, tptch, t->org[0], t->org[1],
-                   t->org[2], t->pitch[0], t->pitch[1]);
-            dump = 1;
-        }
-    }
-    t->border     = n9_dreg(n9, DE_TBORD);
-    t->key_on     = !!(c3d & 0x8000);
-    t->key_out    = !!(c3d & 0x4000);
-    if (n9->type != N9_T2R4) {
-        /* Series 3: 15:14 01 inclusive, 10 exclusive (the Series 4: 15 enable,
-           14 exclusive). */
-        t->key_on  = (((c3d >> 14) & 3) == 1) || (((c3d >> 14) & 3) == 2);
-        t->key_out = ((c3d >> 14) & 3) == 2;
-    }
-    t->key_lo     = n9_dreg(n9, DE_KEY3D_LO) & 0xffffff;
-    t->key_hi     = n9_dreg(n9, DE_KEY3D_HI) & 0xffffff;
-    if (t->pal) {
-        uint32_t po  = n9_dreg(n9, DE_TPAL_ORG) & 0x1fffff0;
-        int      n   = 1 << t->bits;
-        int      esz = (t->fmt == 3) ? 4 : 2;
-
-        for (int i = 0; i < n; i++)
-            t->palette[i] = n9_expand(t->fmt, n9_px_read(n9, po + i * esz, esz));
-    }
-    if (dump)
-        n9_tex_dump(n9, t, tc);
-}
-
-/* One texel, ARGB 8888; *keyed set when it falls in the 3D key range. */
-static uint32_t
-n9_texel(n9_t *n9, n9_tex_t *t, int lod, int u, int v, int *keyed)
-{
-    int      w = 1 << ((t->lw2 > lod) ? (t->lw2 - lod) : 0);
-    int      h = 1 << ((t->lh2 > lod) ? (t->lh2 - lod) : 0);
-    uint32_t addr;
-    uint32_t raw;
-    uint32_t c;
-
-    if (t->mirror_u && (u & w))
-        u = ~u;
-    if (t->mirror_v && (v & h))
-        v = ~v;
-    if ((u < 0) || (u >= w)) {
-        if (t->clamp_u) {
-            if (t->border_sel)
-                return t->border;
-            u = (u < 0) ? 0 : (w - 1);
-        } else
-            u &= w - 1;
-    }
-    if ((v < 0) || (v >= h)) {
-        if (t->clamp_v) {
-            if (t->border_sel)
-                return t->border;
-            v = (v < 0) ? 0 : (h - 1);
-        } else
-            v &= h - 1;
-    }
-
-    addr = t->org[lod] + (uint32_t) v * t->pitch[lod];
-    if (t->bits < 8) {
-        uint8_t b = n9->svga.vram[(addr + ((u * t->bits) >> 3)) & n9->vram_mask];
-
-        raw = (b >> ((u * t->bits) & 7)) & ((1 << t->bits) - 1);
-    } else
-        raw = n9_px_read(n9, addr + u * (t->bits >> 3), t->bits >> 3);
-
-    if (t->pal)
-        c = t->palette[raw & 0xff];
-    else {
-        switch (t->fmt) {
-            case 0x0c: /* 1232 */
-                c = (((raw & 0x80) ? 0xff : 0) << 24) | ((((raw >> 5) & 3) * 0x55) << 16) |
-                    ((((raw >> 2) & 7) * 0x24) << 8) | ((raw & 3) * 0x55);
-                break;
-            case 0x0d: /* 0332 */
-                c = 0xff000000 | ((((raw >> 5) & 7) * 0x24) << 16) | ((((raw >> 2) & 7) * 0x24) << 8) | ((raw & 3) * 0x55);
-                break;
-            case 0x20: /* alpha */
-                c = ((t->bits == 4) ? raw * 0x11 : raw) << 24 | 0xffffff;
-                break;
-            case 0x24: { /* luminance */
-                uint32_t l = (t->bits == 4) ? raw * 0x11 : raw;
-
-                c = 0xff000000 | (l << 16) | (l << 8) | l;
-                break;
-            }
-            case 0x28: { /* L4A4 */
-                uint32_t l = (raw & 0xf) * 0x11;
-
-                c = (((raw >> 4) * 0x11) << 24) | (l << 16) | (l << 8) | l;
-                break;
-            }
-            case 0x29: { /* L6A2 */
-                uint32_t l = ((raw & 0x3f) << 2) | ((raw & 0x3f) >> 4);
-
-                c = (((raw >> 6) * 0x55) << 24) | (l << 16) | (l << 8) | l;
-                break;
-            }
-            case 0x2a: { /* L8A8 */
-                uint32_t l = raw & 0xff;
-
-                c = ((raw >> 8) << 24) | (l << 16) | (l << 8) | l;
-                break;
-            }
-            case 0x2c: { /* intensity */
-                uint32_t l = (t->bits == 4) ? raw * 0x11 : raw;
-
-                c = (l << 24) | (l << 16) | (l << 8) | l;
-                break;
-            }
-            case 0x30: /* RGBA2 */
-                c = ((((raw >> 6) & 3) * 0x55) << 24) | ((((raw >> 4) & 3) * 0x55) << 16) |
-                    ((((raw >> 2) & 3) * 0x55) << 8) | ((raw & 3) * 0x55);
-                break;
-            default:
-                c = n9_expand(t->fmt, raw);
-                break;
-        }
-    }
-
-    if (t->key_on && keyed) {
-        int in = ((((c >> 16) & 0xff) >= ((t->key_lo >> 16) & 0xff)) && (((c >> 16) & 0xff) <= ((t->key_hi >> 16) & 0xff)) &&
-                  (((c >> 8) & 0xff) >= ((t->key_lo >> 8) & 0xff)) && (((c >> 8) & 0xff) <= ((t->key_hi >> 8) & 0xff)) &&
-                  ((c & 0xff) >= (t->key_lo & 0xff)) && ((c & 0xff) <= (t->key_hi & 0xff)));
-
-        if (t->key_out ? !in : in)
-            *keyed = 1;
-    }
-    return c;
-}
-
-static inline uint32_t
-n9_lerp_argb(uint32_t a, uint32_t b, int f) /* f 0-256 */
-{
-    uint32_t r = 0;
-
-    for (int s = 0; s < 32; s += 8) {
-        int ca = (a >> s) & 0xff;
-        int cb = (b >> s) & 0xff;
-
-        r |= (uint32_t) ((ca + (((cb - ca) * f) >> 8)) & 0xff) << s;
-    }
-    return r;
-}
-
-/* Samples at texel coordinates (u, v) of LOD lod (texel centres at .5 when
-   RSC says so). */
-static uint32_t
-n9_tex_sample(n9_t *n9, n9_tex_t *t, int lod, float u, float v, int nearest, int rsc, int *keyed)
-{
-    float scale = 1.0f / (float) (1 << lod);
-    int   iu;
-    int   iv;
-
-    u *= scale;
-    v *= scale;
-    if (nearest) {
-        iu = (int) floorf(u + (rsc ? 0.0f : 0.5f));
-        iv = (int) floorf(v + (rsc ? 0.0f : 0.5f));
-        return n9_texel(n9, t, lod, iu, iv, keyed);
-    } else {
-        float    fu = u - (rsc ? 0.5f : 0.0f);
-        float    fv = v - (rsc ? 0.5f : 0.0f);
-        int      x0 = (int) floorf(fu);
-        int      y0 = (int) floorf(fv);
-        int      ffu = (int) ((fu - (float) x0) * 256.0f);
-        int      ffv = (int) ((fv - (float) y0) * 256.0f);
-        int      k   = 0;
-        uint32_t t00;
-        uint32_t t10;
-        uint32_t t01;
-        uint32_t t11;
-
-        /* 3D keying acts on the nearest texel, before filtering. */
-        if (t->key_on && keyed) {
-            n9_texel(n9, t, lod, x0 + (ffu >= 128), y0 + (ffv >= 128), &k);
-            if (k)
-                *keyed = 1;
-        }
-        if ((t->bits == 16) && !t->pal && (t->fmt <= 4) && (x0 >= 0) && (y0 >= 0) &&
-            ((x0 + 1) < (1 << ((t->lw2 > lod) ? (t->lw2 - lod) : 0))) &&
-            ((y0 + 1) < (1 << ((t->lh2 > lod) ? (t->lh2 - lod) : 0)))) {
-            /* The 2x2 block inside the map, 16-bit texels: what n9_texel()
-               would read (no wrap, clamp or mirror applies there). */
-            uint32_t a0 = t->org[lod] + (uint32_t) y0 * t->pitch[lod] + (uint32_t) x0 * 2;
-            uint32_t a1 = a0 + t->pitch[lod];
-
-            t00 = n9_expand(t->fmt, n9_px_read(n9, a0, 2));
-            t10 = n9_expand(t->fmt, n9_px_read(n9, a0 + 2, 2));
-            t01 = n9_expand(t->fmt, n9_px_read(n9, a1, 2));
-            t11 = n9_expand(t->fmt, n9_px_read(n9, a1 + 2, 2));
-        } else {
-            t00 = n9_texel(n9, t, lod, x0, y0, NULL);
-            t10 = n9_texel(n9, t, lod, x0 + 1, y0, NULL);
-            t01 = n9_texel(n9, t, lod, x0, y0 + 1, NULL);
-            t11 = n9_texel(n9, t, lod, x0 + 1, y0 + 1, NULL);
-        }
-        return n9_lerp_argb(n9_lerp_argb(t00, t10, ffu), n9_lerp_argb(t01, t11, ffu), ffv);
-    }
-}
-
-static inline int
-n9_cmp(int op, uint32_t a, uint32_t b)
-{
-    switch (op & 7) {
-        case 0: return 0;
-        case 1: return 1;
-        case 2: return a < b;
-        case 3: return a <= b;
-        case 4: return a == b;
-        case 5: return a >= b;
-        case 6: return a > b;
-        default: return a != b;
-    }
-}
-
-static inline uint32_t
-n9_pack(uint32_t argb, int dsize)
-{
-    switch (dsize) {
-        case 0: /* 332 */
-            return ((argb >> 16) & 0xe0) | ((argb >> 11) & 0x1c) | ((argb >> 6) & 3);
-        case 1: /* 1555 */
-            return ((argb >> 16) & 0x8000) | ((argb >> 9) & 0x7c00) | ((argb >> 6) & 0x3e0) | ((argb >> 3) & 0x1f);
-        case 3: /* 565 */
-            return ((argb >> 8) & 0xf800) | ((argb >> 5) & 0x7e0) | ((argb >> 3) & 0x1f);
-        default:
-            return argb;
-    }
-}
-
-/* 3D_CNTRL DOP (bit 16): an 8x8 ordered dither before a 332/1555/565 store
-   (inferred: the matrix is the usual Bayer one). The value
-   added is the threshold scaled to each channel's dropped bits. */
-static const uint8_t n9_bayer8[8][8] = {
-    { 0, 32, 8, 40, 2, 34, 10, 42 }, { 48, 16, 56, 24, 50, 18, 58, 26 },
-    { 12, 44, 4, 36, 14, 46, 6, 38 }, { 60, 28, 52, 20, 62, 30, 54, 22 },
-    { 3, 35, 11, 43, 1, 33, 9, 41 }, { 51, 19, 59, 27, 49, 17, 57, 25 },
-    { 15, 47, 7, 39, 13, 45, 5, 37 }, { 63, 31, 55, 23, 61, 29, 53, 21 }
-};
-
-static inline uint32_t
-n9_dither(uint32_t argb, int dsize, int x, int y, int m)
-{
-    static const uint8_t drop[4][3] = { { 3, 3, 2 }, { 3, 3, 3 }, { 0, 0, 0 }, { 3, 2, 3 } };
-    int t = n9_bayer8[y & m][x & m]; /* the 2x2/4x4 Bayer matrices are its corner, scaled */
-    uint32_t o = argb & 0xff000000;
-
-    if (dsize == 2)
-        return argb;
-    for (int i = 0; i < 3; i++) {
-        int sh = 16 - i * 8;
-        int v  = (int) ((argb >> sh) & 0xff);
-        int d  = drop[dsize][i];
-
-        v += t >> (6 - d);
-        if (v > 255)
-            v = 255;
-        o |= (uint32_t) v << sh;
-    }
-    return o;
-}
-
-static inline uint32_t
-n9_unpack(uint32_t p, int dsize)
-{
-    switch (dsize) {
-        case 0:
-            return 0xff000000 | ((((p >> 5) & 7) * 0x24) << 16) | ((((p >> 2) & 7) * 0x24) << 8) | ((p & 3) * 0x55);
-        case 1:
-            return n9_expand(0, p);
-        case 3:
-            return n9_expand(1, p);
-        default:
-            return p;
-    }
-}
-
-static inline int
-n9_blend_factor(int f, int src, int chan, uint32_t s, uint32_t d, int as, int ad)
-{
-    /* chan: 24 a, 16 r, 8 g, 0 b. Factors 0-255. */
-    int sc = (s >> chan) & 0xff;
-    int dc = (d >> chan) & 0xff;
-
-    switch (f & 7) {
-        case 0: return 0;
-        case 1: return 255;
-        case 2: return src ? dc : sc;
-        case 3: return 255 - (src ? dc : sc);
-        case 4: return as;
-        case 5: return 255 - as;
-        case 6: return ad;
-        default: return 255 - ad;
-    }
-}
-
-typedef struct n9_plane_t {
-    float a, b, c; /* value = a * x + b * y + c */
-} n9_plane_t;
-
-static void
-n9_plane(n9_plane_t *p, const n9_vtx_t *v0, const n9_vtx_t *v1, const n9_vtx_t *v2, float f0, float f1, float f2, float area)
-{
-    float dx1 = v1->x - v0->x, dy1 = v1->y - v0->y;
-    float dx2 = v2->x - v0->x, dy2 = v2->y - v0->y;
-    float d1 = f1 - f0, d2 = f2 - f0;
-
-    p->a = (d1 * dy2 - d2 * dy1) / area;
-    p->b = (d2 * dx1 - d1 * dx2) / area;
-    p->c = f0 - p->a * v0->x - p->b * v0->y;
-}
-
-static inline float
-n9_pl(const n9_plane_t *p, float x, float y)
-{
-    return p->a * x + p->b * y + p->c;
-}
-
-typedef struct n9_3d_t {
-    n9_t    *n9;
-    n9_tex_t tex;
-    uint32_t c3d;
-    uint32_t tc;
-    uint32_t ac;
-    int      dsize;
-    int      bpp;
-    int      zbytes;
-    float    zscale;
-    int      persp;
-    int      uvs;
-    uint32_t fore;
-    uint32_t back;
-    uint32_t fog;
-    uint32_t alpha;
-    int      rop;
-    int      solid;
-    int      dmask; /* ordered dither: 0 off, 1 2x2, 3 4x4, 7 8x8 */
-    int      afog;  /* Series 3 AMSK: alpha fogged too */
-    int      pat;   /* area pattern size (8, 32) or 0 */
-    int      stpl;  /* stipple: the pattern is 1 bpp, a screen door */
-    int      trnsp; /* stipple 0 bits leave the destination */
-} n9_3d_t;
-
-static void
-n9_3d_init(n9_t *n9, n9_3d_t *s)
-{
-    s->n9    = n9;
-    s->c3d   = n9_dreg(n9, DE_3DCNTRL);
-    s->dmask = (s->c3d & 0x10000) ? 7 : 0;
-    s->afog  = 0;
-    if (n9->type != N9_T2R4) {
-        /* Series 3 3D_CTRL where it differs:
-           17:16 DOP, dither 0 off / 1 2x2 / 2 4x4 / 3 8x8 (the Series 4 has DOP
-           16 and ABS, alpha blend select, at 17 -- REV3DD32 sets 30000h with
-           D3D's dithering, which as ABS inverted every alpha-tested texel);
-           21 reserved (SSC on the Series 4), 26 AMSK, alpha fogged (RSC on
-           the Series 4); 15:14 3D keying, taken in n9_3d_tex_setup(). */
-        static const int dm[4] = { 0, 1, 3, 7 };
-
-        s->dmask = dm[(s->c3d >> 16) & 3];
-        s->afog  = !!(s->c3d & 0x4000000);
-        s->c3d &= ~(0x30000 | 0x200000 | 0x4000000);
-        if (s->dmask)
-            s->c3d |= 0x10000;
-    }
-    s->tc    = n9_dreg(n9, DE_TEXCNTRL);
-    s->ac    = n9_dreg(n9, DE_ACNTRL);
-    s->dsize = (n9_dreg(n9, DE_BUF_CTRL) >> 24) & 3;
-    s->bpp   = n9_de_bpp(n9);
-    s->zbytes = (s->bpp == 4) ? 4 : 2;
-    s->zscale = (s->c3d & 0x40000000) ? ((s->zbytes == 4) ? 16777215.0f : 65535.0f) : 1.0f;
-    s->persp = !!(s->tc & 0x40);
-    s->uvs   = !!(s->tc & 0x80000000);
-    s->fore  = n9_dreg(n9, DE_FORE);
-    s->back  = n9_dreg(n9, DE_BACK);
-    s->fog   = n9_dreg(n9, DE_FOG_COL);
-    s->alpha = n9_dreg(n9, DE_ALPHA);
-    s->rop   = n9_dreg(n9, DE_CMD_ROP) & 0x0f;
-    s->solid = n9_dreg(n9, DE_CMD_STY) & 1;
-    /* Area pattern and stipple in TRIAN_3D/LINE_3D: CMD PATRN APAT picks an 8x8 or 32x32 pattern at SORG,
-       locked to the screen as for BITBLT; with STYLE STPL it is a 1 bpp
-       stipple whose 0 bits leave the destination (TRNSP) or draw BACK, else
-       a colour tile that takes the place of the shaded colour. The pattern's
-       layout is the 2D engine's (n9_bitblt); no driver was seen using it in
-       3D, so this is untried by software. */
-    {
-        int apat = n9_dreg(n9, DE_CMD_PAT) & 3;
-        int sty  = n9_dreg(n9, DE_CMD_STY);
-
-        s->pat   = apat ? ((apat == 1) ? 8 : 32) : 0;
-        s->stpl  = s->pat && (sty & 0x0c);
-        s->trnsp = !!(sty & 0x02);
-        if (s->solid)
-            s->pat = s->stpl = 0;
-    }
-    memset(&s->tex, 0, sizeof(s->tex));
-    n9_3d_tex_setup(n9, &s->tex);
-}
-
-/* Shades, tests and writes one pixel. col/spec ARGB/FRGB as floats 0-255;
-   tex: texel already fetched (ARGB), or -1 (none); w_mlf: mipmap linear
-   weight 0-256 for composite mode. */
-static void
-n9_3d_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *spec, int have_tex, uint32_t texel, int comp_w)
-{
-    n9_t    *n9 = s->n9;
-    uint32_t c3d = s->c3d;
-    int      a, r, g, b;
-    uint32_t addr;
-    uint32_t dst;
-    uint32_t res;
-    uint32_t mask = n9_dreg(n9, DE_MASK);
-    uint32_t pm   = (s->bpp == 1) ? 0xff : ((s->bpp == 2) ? 0xffff : 0xffffffff);
-
-    if (n9_clipped(n9, x, y) || (x < 0) || (y < 0))
-        return;
-
-    if (s->pat) {
-        uint32_t org = n9_dreg(n9, DE_SORG);
-        int      px  = x & (s->pat - 1);
-        int      py  = y & (s->pat - 1);
-
-        if (s->stpl) {
-            int bit = (n9->svga.vram[(org + (uint32_t) py * (s->pat >> 3) + (px >> 3)) & n9->vram_mask] >> (px & 7)) & 1;
-
-            if (!bit) {
-                if (s->trnsp)
-                    return;
-                /* Opaque stipple: BACK takes the place of the colour. */
-                col      = NULL;
-                have_tex = 0;
-            }
-        } else {
-            uint32_t t = n9_px_read(n9, org + (uint32_t) (py * s->pat + px) * s->bpp, s->bpp);
-
-            texel    = n9_unpack(t, s->dsize) | ((s->bpp == 4) ? 0 : 0xff000000);
-            have_tex = 0;
-            col      = NULL;
-            a        = (texel >> 24) & 0xff;
-            r        = (texel >> 16) & 0xff;
-            g        = (texel >> 8) & 0xff;
-            b        = texel & 0xff;
-            goto shaded;
-        }
-    }
-
-    /* Non-texel colour. */
-    if (!col) {
-        a = (s->back >> 24) & 0xff;
-        r = (s->back >> 16) & 0xff;
-        g = (s->back >> 8) & 0xff;
-        b = s->back & 0xff;
-    } else if (s->solid) {
-        a = (s->fore >> 24) & 0xff;
-        r = (s->fore >> 16) & 0xff;
-        g = (s->fore >> 8) & 0xff;
-        b = s->fore & 0xff;
-    } else {
-        a = (int) (col[0] + 0.5f);
-        r = (int) (col[1] + 0.5f);
-        g = (int) (col[2] + 0.5f);
-        b = (int) (col[3] + 0.5f);
-    }
-
-    if (have_tex) {
-        int ta = (texel >> 24) & 0xff;
-        int tr = (texel >> 16) & 0xff;
-        int tg = (texel >> 8) & 0xff;
-        int tb = texel & 0xff;
-
-        if (!(c3d & 0x80000)) { /* RSL 0: texture RGB */
-            if (s->ac & 0x4000000) { /* decal alpha */
-                r = (tr * ta + r * (255 - ta)) / 255;
-                g = (tg * ta + g * (255 - ta)) / 255;
-                b = (tb * ta + b * (255 - ta)) / 255;
-            } else if (c3d & 0x40000) { /* texture blend (GL_BLEND) */
-                uint32_t bc = n9_dreg(n9, DE_GLBLENDC);
-
-                r = (r * (255 - tr) + (int) ((bc >> 16) & 0xff) * tr) / 255;
-                g = (g * (255 - tg) + (int) ((bc >> 8) & 0xff) * tg) / 255;
-                b = (b * (255 - tb) + (int) (bc & 0xff) * tb) / 255;
-            } else if (s->tc & 0x20) { /* RGB modulation */
-                r = r * tr / 255;
-                g = g * tg / 255;
-                b = b * tb / 255;
-            } else {
-                r = tr;
-                g = tg;
-                b = tb;
-            }
-        }
-        if (!(s->ac & 0x1000000)) { /* ASL 0: texture alpha */
-            if (c3d & 0x20000) /* alpha blend select */
-                a = (a * (255 - ta) + (int) (n9_dreg(n9, DE_GLBLENDC) >> 24) * ta) / 255;
-            else if (s->ac & 0x2000000) /* alpha modulation */
-                a = a * ta / 255;
-            else
-                a = ta;
-        }
-    }
-
-shaded:
-    if (c3d & 0x2000000) { /* specular */
-        r += (int) spec[1];
-        g += (int) spec[2];
-        b += (int) spec[3];
-        if (r > 255) r = 255;
-        if (g > 255) g = 255;
-        if (b > 255) b = 255;
-    }
-
-    if (c3d & 0x8000000) {
-        /* Fog, or with mipmap linear the texture composite weight. */
-        int f;
-
-        if (s->tc & 0x08)
-            f = comp_w * 255 / 256;
-        else
-            f = (int) (spec[0] + 0.5f);
-        if (f < 0) f = 0;
-        if (f > 255) f = 255;
-        r = (r * f + (int) ((s->fog >> 16) & 0xff) * (255 - f)) / 255;
-        g = (g * f + (int) ((s->fog >> 8) & 0xff) * (255 - f)) / 255;
-        b = (b * f + (int) (s->fog & 0xff) * (255 - f)) / 255;
-        if (s->afog)
-            a = (a * f + (int) (s->fog >> 24) * (255 - f)) / 255;
-    }
-
-    if (a < 0) a = 0;
-    if (a > 255) a = 255;
-
-    /* Alpha test. */
-    if ((s->ac & 0x80000) && !n9_cmp((s->ac >> 16) & 7, a, (s->alpha >> 16) & 0xff))
-        return;
-
-    addr = n9_dreg(n9, DE_DORG) + (uint32_t) y * (n9_dreg(n9, DE_DPTCH) & 0xffff) + (uint32_t) x * s->bpp;
-
-    /* Z. */
-    if (c3d & 1) {
-        uint32_t zaddr = (n9_dreg(n9, DE_ZORG) & 0x1fffff0) + (uint32_t) y * (n9_dreg(n9, DE_ZPTCH) & 0xffff) + (uint32_t) x * s->zbytes;
-        float    zf    = z * s->zscale;
-        uint32_t zmax  = (s->zbytes == 4) ? 0xffffff : 0xffff;
-        uint32_t zi;
-        uint32_t zold;
-
-        if (zf < 0.0f)
-            zf = 0.0f;
-        zi = (zf >= (float) zmax) ? zmax : (uint32_t) zf;
-        zold = n9_px_read(n9, zaddr, s->zbytes) & zmax;
-        if (!n9_cmp((c3d >> 5) & 7, zi, zold))
-            return;
-        if (((c3d >> 8) & 7) && !n9_cmp((c3d >> 8) & 7, zi, n9_dreg(n9, DE_YON) & zmax))
-            return;
-        if (((c3d >> 11) & 7) && !n9_cmp((c3d >> 11) & 7, zi, n9_dreg(n9, DE_HITH) & zmax))
-            return;
-        if (!(c3d & 2))
-            n9_px_write(n9, zaddr, (n9_px_read(n9, zaddr, s->zbytes) & ~zmax) | zi, s->zbytes);
-    }
-
-    dst = n9_px_read(n9, addr, s->bpp);
-    res = ((uint32_t) a << 24) | ((uint32_t) r << 16) | ((uint32_t) g << 8) | (uint32_t) b;
-
-    /* Blending. */
-    if (s->ac & 0x400) {
-        uint32_t d  = n9_unpack(dst, s->dsize);
-        int      as = (s->ac & 0x100) ? (int) (s->alpha & 0xf8) : a;
-        int      ad = (s->ac & 0x200) ? (int) ((s->alpha >> 8) & 0xf8) : (int) (d >> 24);
-        uint32_t o  = 0;
-
-        for (int ch = 0; ch < 32; ch += 8) {
-            int sf = n9_blend_factor(s->ac & 0x0f, 1, ch, res, d, as, ad);
-            int df = n9_blend_factor((s->ac >> 4) & 0x0f, 0, ch, res, d, as, ad);
-            int v  = (((res >> ch) & 0xff) * sf + ((d >> ch) & 0xff) * df) / 255;
-
-            if (v > 255)
-                v = 255;
-            o |= (uint32_t) v << ch;
-        }
-        res = o;
-    }
-
-    if ((c3d & 0x20000000) && have_tex && (s->bpp == 1))
-        res = texel & 0xff; /* 8-bit index mode: the index straight to the DAC */
-    else {
-        if (c3d & 0x10000)
-            res = n9_dither(res, s->dsize, x, y, s->dmask);
-        res = n9_pack(res, s->dsize);
-    }
-
-    res = n9_rop(s->rop, res, dst);
-    res = (dst & ~mask) | (res & mask);
-    n9_px_write(n9, addr, res & pm, s->bpp);
-}
-
-static int
-n9_3d_lod(n9_3d_t *s, float dudx, float dvdx, float dudy, float dvdy, int *frac)
-{
-    float ru = dudx * dudx + dvdx * dvdx;
-    float rv = dudy * dudy + dvdy * dvdy;
-    float rho = (ru > rv) ? ru : rv;
-    float l;
-    int   li;
-
-    *frac = 0;
-    if (!(rho > 1.0f)) /* NaN too */
-        return 0;
-    l = 0.5f * log2f(rho);
-    if (!(l < (float) (s->tex.lods - 1))) { /* also infinite: (int) inf is INT_MIN */
-        *frac = 0;
-        return s->tex.lods - 1;
-    }
-    li = (int) l;
-    *frac = (int) ((l - (float) li) * 256.0f);
-    if (li >= s->tex.lods - 1) {
-        *frac = 0;
-        return s->tex.lods - 1;
-    }
-    return li;
-}
-
-static void
-n9_trian3d(n9_t *n9)
-{
-    n9_3d_t    s;
-    n9_vtx_t   v[3];
-    float      area;
-    int        minx, maxx, miny, maxy;
-    float      ctr;
-    n9_plane_t pz, pc[4], ps[4], pu, pv, pw;
-    float      tw, th;
-    float      edx[3], edy[3], erow[3] = { 0.0f, 0.0f, 0.0f };
-    int        etl[3];
-    int        need_col, need_spec;
-
-    n9_3d_init(n9, &s);
-    n9_3d_vtx(n9, 1, &v[0]);
-    n9_3d_vtx(n9, 9, &v[1]);
-    n9_3d_vtx(n9, 17, &v[2]);
-
-    if (n9_do_log > 1)
-        n9_log("N9: TRIAN_3D c3d %08X tex %08X ac %08X buf %08X (%.2f,%.2f,%.4f,w%.4f,%08X,u%.3f,v%.3f) (%.2f,%.2f,%.4f,w%.4f,%08X,u%.3f,v%.3f) (%.2f,%.2f,%.4f,w%.4f,%08X,u%.3f,v%.3f)\n",
-               s.c3d, s.tc, s.ac, n9_dreg(n9, DE_BUF_CTRL),
-               v[0].x, v[0].y, v[0].z, v[0].w, n9_dreg(n9, DE_CP0 + 5 * 4), v[0].u, v[0].v,
-               v[1].x, v[1].y, v[1].z, v[1].w, n9_dreg(n9, DE_CP0 + 13 * 4), v[1].u, v[1].v,
-               v[2].x, v[2].y, v[2].z, v[2].w, n9_dreg(n9, DE_CP0 + 21 * 4), v[2].u, v[2].v);
-
-    if (n9_do_log) {
-        /* Each 3D state once (3D_CNTRL, ACNTRL, TEX_CNTRL's low half and format). */
-        static uint32_t seen[256][3];
-        static int      nseen;
-        int             found = 0;
-        uint32_t        k2    = s.tc & 0x1f00ffff;
-
-        for (int i = 0; i < nseen; i++)
-            if ((seen[i][0] == s.c3d) && (seen[i][1] == s.ac) && (seen[i][2] == k2))
-                found = 1;
-        if (!found && (nseen < 256)) {
-            seen[nseen][0]   = s.c3d;
-            seen[nseen][1]   = s.ac;
-            seen[nseen++][2] = k2;
-            n9_log("N9: 3D state c3d %08X ac %08X tc %08X buf %08X alpha %08X fog %08X glb %08X style %02X pat %02X\n",
-                   s.c3d, s.ac, s.tc, n9_dreg(n9, DE_BUF_CTRL), s.alpha, s.fog, n9_dreg(n9, DE_GLBLENDC),
-                   n9_dreg(n9, DE_CMD_STY), n9_dreg(n9, DE_CMD_PAT));
-        }
-    }
-
-    area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
-    if (!(area != 0.0f) || (fabsf(area) > 1e12f))
-        return;
-
-    if (s.c3d & 0x800000) {
-        /* Backface culling: CW 0 culls clockwise (screen, y down: area > 0). */
-        int cw = area > 0.0f;
-
-        if ((s.c3d & 0x400000) ? !cw : cw)
-            return;
-    }
-
-    if (!s.persp) {
-        for (int i = 0; i < 3; i++)
-            v[i].w = 1.0f;
-    }
-    tw = (float) (1 << s.tex.lw2);
-    th = (float) (1 << s.tex.lh2);
-    if (!s.uvs)
-        tw = th = 1.0f;
-
-    n9_plane(&pz, &v[0], &v[1], &v[2], v[0].z, v[1].z, v[2].z, area);
-    for (int i = 0; i < 4; i++) {
-        n9_plane(&pc[i], &v[0], &v[1], &v[2], v[0].c[i], v[1].c[i], v[2].c[i], area);
-        n9_plane(&ps[i], &v[0], &v[1], &v[2], v[0].s[i], v[1].s[i], v[2].s[i], area);
-    }
-    if (!(s.c3d & 0x1000000)) {
-        /* Flat: vertex 0's colour. */
-        for (int i = 0; i < 4; i++) {
-            pc[i].a = pc[i].b = 0.0f;
-            pc[i].c = v[0].c[i];
-        }
-    }
-    /* The vertex W is 1/w (D3D's RHW): u/w, v/w and 1/w are linear. */
-    n9_plane(&pu, &v[0], &v[1], &v[2], v[0].u * v[0].w * tw, v[1].u * v[1].w * tw, v[2].u * v[2].w * tw, area);
-    n9_plane(&pv, &v[0], &v[1], &v[2], v[0].v * v[0].w * th, v[1].v * v[1].w * th, v[2].v * v[2].w * th, area);
-    n9_plane(&pw, &v[0], &v[1], &v[2], v[0].w, v[1].w, v[2].w, area);
-
-    ctr = (s.c3d & 0x200000) ? 0.5f : 0.0f;
-
-    {
-        float fminx = fminf(v[0].x, fminf(v[1].x, v[2].x)), fmaxx = fmaxf(v[0].x, fmaxf(v[1].x, v[2].x));
-        float fminy = fminf(v[0].y, fminf(v[1].y, v[2].y)), fmaxy = fmaxf(v[0].y, fmaxf(v[1].y, v[2].y));
-
-        if (s.c3d & 0x10000000) {
-            /* Rectangle mode: the fourth corner below V1. */
-            fminx = fminf(fminx, v[1].x);
-            fmaxy = fmaxf(fmaxy, v[2].y);
-        }
-        minx = (int) ceilf(fminx - ctr);
-        maxx = (int) ceilf(fmaxx - ctr) - 1;
-        miny = (int) ceilf(fminy - ctr);
-        maxy = (int) ceilf(fmaxy - ctr) - 1;
-    }
-    if (minx < 0) minx = 0;
-    if (miny < 0) miny = 0;
-    if (maxx > 4095) maxx = 4095;
-    if (maxy > 4095) maxy = 4095;
-
-    /* Per edge: its deltas and whether a pixel exactly on it is inside
-       (top-left rule: a top edge, horizontal with the interior below, or a
-       left edge; with the edges oriented so the interior is on the positive
-       side, y down, those run +x or -y. The second stage's test took the
-       bottom-right edges, the opposite of the bounding box's, which drops the
-       last column and row: 3DMark 99's polygon tests showed a 1-pixel grid
-       between quads). */
-    for (int e = 0; e < 3; e++) {
-        const n9_vtx_t *a = &v[e], *b = &v[(e + 1) % 3];
-        float           dy = (area > 0.0f) ? (b->y - a->y) : (a->y - b->y);
-        float           dx = (area > 0.0f) ? (b->x - a->x) : (a->x - b->x);
-
-        edx[e] = b->x - a->x;
-        edy[e] = b->y - a->y;
-        etl[e] = (dy == 0.0f && dx > 0.0f) || (dy < 0.0f);
-    }
-    need_col  = !s.solid;
-    need_spec = (s.c3d & 0x2000000) || ((s.c3d & 0x8000000) && !(s.tc & 0x08));
-
-    for (int y = miny; y <= maxy; y++) {
-        float py = (float) y + ctr;
-        int   xl = minx;
-        int   xr = maxx;
-
-        if (!(s.c3d & 0x10000000)) {
-            /* Narrow the row to the span the edges allow (a pixel of margin:
-               the exact test with the fill rule is below). */
-            float sg = (area < 0.0f) ? -1.0f : 1.0f;
-
-            for (int e = 0; e < 3; e++) {
-                const n9_vtx_t *a = &v[e], *b = &v[(e + 1) % 3];
-                float           d = -(b->y - a->y) * sg;
-                float           c = ((b->x - a->x) * (py - a->y) + (b->y - a->y) * a->x) * sg;
-
-                if (d > 0.0f) {
-                    float lim = -c / d - ctr;
-
-                    if (lim > (float) xl)
-                        xl = (lim > 8192.0f) ? 8192 : ((int) ceilf(lim) - 1);
-                } else if (d < 0.0f) {
-                    float lim = -c / d - ctr;
-
-                    if (lim < (float) xr)
-                        xr = (lim < -8192.0f) ? -8192 : ((int) floorf(lim) + 1);
-                } else if (c < 0.0f)
-                    xr = xl - 1;
-            }
-            if (xl < minx)
-                xl = minx;
-            if (xr > maxx)
-                xr = maxx;
-        }
-
-        for (int e = 0; e < 3; e++)
-            erow[e] = edx[e] * (py - v[e].y);
-
-        for (int x = xl; x <= xr; x++) {
-            float px = (float) x + ctr;
-            float col[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
-            float spec[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-            int   inside;
-
-            if (s.c3d & 0x10000000) {
-                float rx0 = fminf(v[0].x, v[1].x), rx1 = fmaxf(v[0].x, v[1].x);
-
-                inside = (px >= rx0) && (px < rx1) && (py >= v[0].y) && (py < v[2].y);
-            } else {
-                /* Edge functions with the top-left rule. */
-                inside = 1;
-                for (int e = 0; e < 3; e++) {
-                    float ef = erow[e] - edy[e] * (px - v[e].x);
-
-                    if (area < 0.0f)
-                        ef = -ef;
-                    if ((ef < 0.0f) || ((ef == 0.0f) && !etl[e])) {
-                        inside = 0;
-                        break;
-                    }
-                }
-            }
-            if (!inside)
-                continue;
-
-            /* Only what the pixel uses: no colour planes under SOLID, no
-               specular/fog planes when neither is on. */
-            if (need_col) {
-                for (int i = 0; i < 4; i++) {
-                    col[i] = n9_pl(&pc[i], px, py);
-                    if (col[i] < 0.0f) col[i] = 0.0f;
-                    if (col[i] > 255.0f) col[i] = 255.0f;
-                }
-            }
-            if (need_spec) {
-                for (int i = 0; i < 4; i++) {
-                    spec[i] = n9_pl(&ps[i], px, py);
-                    if (spec[i] < 0.0f) spec[i] = 0.0f;
-                    if (spec[i] > 255.0f) spec[i] = 255.0f;
-                }
-            }
-
-            if (s.tex.on) {
-                float    rw  = n9_pl(&pw, px, py);
-                float    iw  = (rw != 0.0f) ? (1.0f / rw) : 0.0f;
-                float    u   = n9_pl(&pu, px, py) * iw;
-                float    vv  = n9_pl(&pv, px, py) * iw;
-                int      lod = 0, frac = 0, keyed = 0, compw = 256;
-                int      rsc = !!(s.c3d & 0x4000000);
-                uint32_t t;
-
-                if (s.tex.lods > 1) {
-                    /* Derivatives of u, v in texels per pixel. */
-                    float rw1 = n9_pl(&pw, px + 1.0f, py), rw2 = n9_pl(&pw, px, py + 1.0f);
-                    float u1  = (rw1 != 0.0f) ? n9_pl(&pu, px + 1.0f, py) / rw1 : u;
-                    float v1  = (rw1 != 0.0f) ? n9_pl(&pv, px + 1.0f, py) / rw1 : vv;
-                    float u2  = (rw2 != 0.0f) ? n9_pl(&pu, px, py + 1.0f) / rw2 : u;
-                    float v2  = (rw2 != 0.0f) ? n9_pl(&pv, px, py + 1.0f) / rw2 : vv;
-                    float sc  = s.uvs ? 1.0f : 1.0f;
-
-                    lod = n9_3d_lod(&s, (u1 - u) * sc, (v1 - vv) * sc, (u2 - u) * sc, (v2 - vv) * sc, &frac);
-                    if (s.tc & 0x08) {
-                        /* Mipmap linear: pass 1 the nearer level weighted (1 - f),
-                           pass 2 the next weighted f (added by the blender). */
-                        if (s.tc & 0x400) {
-                            if (lod < (s.tex.lods - 1))
-                                lod++;
-                            compw = frac;
-                        } else
-                            compw = 256 - frac;
-                    }
-                }
-                t = n9_tex_sample(n9, &s.tex, lod, u, vv, (lod || frac) ? s.tex.near_min : s.tex.near_mag, rsc, &keyed);
-                if (keyed)
-                    continue;
-                n9_3d_pixel(&s, x, y, n9_pl(&pz, px, py), col, spec, 1, t, compw);
-            } else
-                n9_3d_pixel(&s, x, y, n9_pl(&pz, px, py), col, spec, 0, 0, 256);
-        }
-    }
-}
-
-static void
-n9_line3d(n9_t *n9)
-{
-    n9_3d_t  s;
-    n9_vtx_t a, b;
-    float    dx, dy;
-    int      n;
-
-    n9_3d_init(n9, &s);
-    s.tex.on = 0;
-    n9_3d_vtx(n9, 9, &a);
-    n9_3d_vtx(n9, 17, &b);
-
-    if (n9_do_log > 1)
-        n9_log("N9: LINE_3D c3d %08X (%.2f,%.2f,%.4f,%08X) (%.2f,%.2f,%.4f,%08X)\n", s.c3d,
-               a.x, a.y, a.z, n9_dreg(n9, DE_CP0 + 13 * 4), b.x, b.y, b.z, n9_dreg(n9, DE_CP0 + 21 * 4));
-
-    dx = b.x - a.x;
-    dy = b.y - a.y;
-    n  = (int) ceilf(fmaxf(fabsf(dx), fabsf(dy)));
-    if (n > 8192)
-        return;
-    if (!(s.c3d & 0x1000000))
-        b = (n9_vtx_t) { b.x, b.y, b.z, b.w, b.u, b.v, { a.c[0], a.c[1], a.c[2], a.c[3] }, { b.s[0], b.s[1], b.s[2], b.s[3] } };
-    for (int i = 0; i <= n; i++) {
-        float t = n ? ((float) i / (float) n) : 0.0f;
-        float col[4], spec[4];
-
-        if ((i == n) && n && (n9_dreg(n9, DE_CMD_PAT) & 4))
-            break; /* no last pixel */
-        for (int k = 0; k < 4; k++) {
-            col[k]  = a.c[k] + (b.c[k] - a.c[k]) * t;
-            spec[k] = a.s[k] + (b.s[k] - a.s[k]) * t;
-        }
-        n9_3d_pixel(&s, (int) floorf(a.x + dx * t + 0.5f), (int) floorf(a.y + dy * t + 0.5f), a.z + (b.z - a.z) * t, col, spec, 0, 0, 256);
-    }
-}
-
-/* The floating point colour registers: a vertex's A, R, G or B (0.0-1.0 taken
-   as 0-255) into its colour parameter. */
-static void
-n9_3d_fp_colour(n9_t *n9, uint32_t off, uint32_t val)
-{
-    int      vtx  = (off - DE_FP_COL) >> 4;
-    int      ch   = ((off - DE_FP_COL) >> 2) & 3; /* a r g b */
-    uint32_t reg  = DE_CP0 + (5 + vtx * 8) * 4;
-    float    f    = n9_f(val);
-    int      c;
-    int      sh   = 24 - ch * 8;
-    static int logged;
-
-    if (logged < 8) {
-        logged++;
-        n9_log("N9: FP colour v%i ch%i = %f\n", vtx, ch, f);
-    }
-    if (f <= 1.0f)
-        f *= 255.0f;
-    c = (int) (f + 0.5f);
-    if (c < 0) c = 0;
-    if (c > 255) c = 255;
-    n9->dregs[reg >> 2] = (n9->dregs[reg >> 2] & ~(0xffu << sh)) | ((uint32_t) c << sh);
-}
-
 static void
 n9_de_execute_cmd(n9_t *n9)
 {
@@ -2830,6 +1766,11 @@ n9_de_execute_cmd(n9_t *n9)
 
     n9->xfer.active = 0;
 
+    /* The 2D engine reads and writes the frame buffer anywhere: the 3D
+       batch first. */
+    if ((opc != OP_TRIAN3D) && (opc != OP_LINE3D) && (opc != OP_NOOP))
+        n9_3d_done(n9);
+
     switch (opc) {
         case OP_NOOP:
             break;
@@ -2850,10 +1791,10 @@ n9_de_execute_cmd(n9_t *n9)
             n9_xfer_start(n9, 1);
             return;
         case OP_LINE3D:
-            n9_line3d(n9);
+            n9_3d_line(n9_3d(n9));
             break;
         case OP_TRIAN3D:
-            n9_trian3d(n9);
+            n9_3d_trian(n9_3d(n9));
             break;
         case OP_TEXINV:
         case OP_LOADPAL:
@@ -2923,6 +1864,7 @@ static void n9_dma_reg_write(n9_t *n9, uint32_t off, uint32_t val);
 static inline uint32_t
 n9_vram_l(n9_t *n9, uint32_t addr)
 {
+    n9_touch(n9, addr & n9->vram_mask, 4, 0);
     return n9_px_read(n9, addr, 4);
 }
 
@@ -3179,7 +2121,7 @@ n9_de_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
                 n9_de_execute(n9);
             return;
         case DE_FP_COL ... (DE_FP_COL + 0x2c):
-            n9_3d_fp_colour(n9, off, val);
+            n9_3d_fp_colour(&n9->e3d, off, val);
             return;
         default:
             n9->dregs[off >> 2] = val;
@@ -3294,6 +2236,10 @@ n9_dma_reg_write(n9_t *n9, uint32_t off, uint32_t val)
             uint32_t n = (len > sizeof(buf)) ? sizeof(buf) : len;
 
             dma_bm_read(src, buf, n, 4);
+            if (((dst & n9->vram_mask) + n) > n9->vram_size)
+                n9_3d_done(n9);
+            else
+                n9_touch(n9, dst & n9->vram_mask, n, 1);
             for (uint32_t i = 0; i < n; i++)
                 n9->svga.vram[(dst + i) & n9->vram_mask] = buf[i];
             for (uint32_t i = 0; i < n; i += 0x1000)
@@ -3415,7 +2361,7 @@ n9_cfg_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
     }
     val = (old & ~bmask) | (val & bmask);
 
-    n9_log("N9: IO[%02X] = %08X\n", off, val);
+    n9_log("N9: IO[%02X] = %08X at %04X:%08X\n", off, val, CS, cpu_state.pc);
 
     switch (off) {
         case 0x00:
@@ -3809,7 +2755,11 @@ n9_blk_write_int(n9_t *n9, uint32_t addr, uint32_t val, uint32_t bmask)
 static int
 n9_blk_vga(n9_t *n9, uint32_t addr)
 {
-    return (addr >= 0xa0000) && (addr < 0xc0000) && (n9->vga_ctrl & VC_VGA_EN) && (n9->vga_ctrl & VC_MEM_EN);
+    int vga = (addr >= 0xa0000) && (addr < 0xc0000) && (n9->vga_ctrl & VC_VGA_EN) && (n9->vga_ctrl & VC_MEM_EN);
+
+    if (vga)
+        n9_3d_done(n9);
+    return vga;
 }
 
 static uint8_t
@@ -3889,7 +2839,7 @@ n9_set_blk(n9_t *n9, int blk, uint32_t base, uint32_t enable)
     uint32_t  end;
 
     b->base    = base & 0xffffff00;
-    b->enabled = (n9->pci_regs[0x04] & PCI_COMMAND_MEM) && (n9->config1 & enable) && b->base;
+    b->enabled = (n9->pci_regs[0x04] & PCI_COMMAND_MEM) && n9_c1_en(n9, enable, b->base & ~0xfff, b->size + 0x1000) && b->base;
     if (b->enabled) {
         start = b->base & ~0xfff;
         end   = (b->base + b->size + 0xfff) & ~0xfff;
@@ -3924,6 +2874,8 @@ n9_update_mappings(n9_t *n9)
         io_removehandler(0x03c0, 0x0020, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
         n9->vga_io_mapped = 0;
     }
+    if (n9->type == N9_I128)
+        vga = 0; /* Series 1: the CL-GD5424 is the VGA */
     if (io && vga) {
         io_sethandler(0x03c0, 0x0020, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
         n9->vga_io_mapped = 1;
@@ -3965,7 +2917,7 @@ n9_update_mappings(n9_t *n9)
     xysz        = 0x1000u << ((xyw >> 8) & 0x0f);
     n9->xy_base = xyw & 0xfffff000 & ~(xysz - 1);
     n9->xy_size = xysz;
-    if (mem && (n9->config1 & C1_EXA) && n9->xy_base)
+    if (mem && n9_c1_en(n9, C1_EXA, n9->xy_base, xysz) && n9->xy_base)
         mem_mapping_set_addr(&n9->xy_mapping, n9->xy_base, xysz);
     else
         mem_mapping_disable(&n9->xy_mapping);
@@ -4121,6 +3073,7 @@ n9_reset(void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
+    n9_3d_done(n9);
     n9->pci_regs[0x04] = 0x20;
     for (int i = 0; i < 6; i++)
         n9->bar[i] &= ~n9->bar_mask[i];
@@ -4166,12 +3119,30 @@ n9_init(const device_t *info)
     svga->vblank_start      = n9_vblank_start;
     if (n9->type == N9_T2R4)
         svga->line_callback = n9_line_callback;
-    svga->ramdac            = device_add((n9->type == N9_T2R4) ? &ibm_rgb528_ramdac_device : &ibm_rgb526_ramdac_device);
-    svga->clock_gen         = svga->ramdac;
-    svga->getclock          = ibm_rgb528_getclock;
-    svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
-    ibm_rgb528_ramdac_set_ref_clock(svga->ramdac, svga, (n9->type == N9_T2R4) ? 37500000.0f : 25175000.0f);
+    if (n9->type == N9_I128) {
+        /* Series 1: a TI TVP3025 (XFree86's i128 driver: one bank of VRAM ->
+           TVP3025, two banks -> IBM RGB528), its index and data registers at
+           RBASE_G +18h/+1Ch. */
+        svga->ramdac            = device_add(&tvp3025_ramdac_device);
+        svga->dac_hwcursor_draw = tvp3020_hwcursor_draw;
+    } else {
+        /* Series 2: XFree86's i128 takes an IBM RGB528 with two banks of VRAM
+           (8 MB), else an RGB526. */
+        svga->ramdac            = device_add(((n9->type == N9_T2R4) || ((n9->type == N9_I128_2) && (memory >= 8))) ? &ibm_rgb528_ramdac_device : &ibm_rgb526_ramdac_device);
+        svga->clock_gen         = svga->ramdac;
+        svga->getclock          = ibm_rgb528_getclock;
+        svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
+        ibm_rgb528_ramdac_set_ref_clock(svga->ramdac, svga, (n9->type == N9_T2R4) ? 37500000.0f : 25175000.0f);
+    }
     mem_mapping_disable(&svga->mapping);
+
+    /* The 3D engine, and its GPU lane when asked for (it may move
+       svga.vram, to import it into Vulkan). */
+    n9->e3d.type      = n9->type;
+    n9->e3d.dregs     = n9->dregs;
+    n9->e3d.vram_size = n9->vram_size;
+    n9->e3d.vram_mask = n9->vram_mask;
+    n9_3d_gpu_open(n9_3d(n9), device_get_config_int("gpu_raster"), &n9->svga.vram, n9->vram_size + 4096 /* svga_init's */);
 
     for (int i = 0; i < 5; i++) {
         static const uint32_t sizes[5] = { 0x100, 0x100, 0x200, 0x100, 0x100 };
@@ -4200,6 +3171,12 @@ n9_init(const device_t *info)
     if (n9->type == N9_T2R4) {
         n9->pci_regs[0x02] = 0x48;
         n9->pci_regs[0x03] = 0x53;
+    } else if (n9->type == N9_I128) {
+        n9->pci_regs[0x02] = 0x09;
+        n9->pci_regs[0x03] = 0x23;
+    } else if (n9->type == N9_I128_2) {
+        n9->pci_regs[0x02] = 0x39;
+        n9->pci_regs[0x03] = 0x23;
     } else {
         n9->pci_regs[0x02] = 0x3d;
         n9->pci_regs[0x03] = 0x49;
@@ -4216,6 +3193,8 @@ n9_init(const device_t *info)
     /* Subsystem: the memory size strap X.Org and the drivers read. */
     if (n9->type == N9_T2R4)
         subsys = ((memory >> 2) - 1) & 7;
+    else if ((n9->type == N9_I128) || (n9->type == N9_I128_2))
+        subsys = 0; /* Series 1: nothing reads it; Series 2: the BIOS keeps it (meaning unknown, 0 inferred) */
     else
         /* Bits 2:0 the memory size, bit 4 SGRAM: Windows 2000's n9i3d.sys
            (5.01.104, also Number Nine's own) names the DAC "IBM RGB526
@@ -4250,6 +3229,22 @@ n9_init(const device_t *info)
             n9->pci_regs[0x87] = 0x0f;
         } else
             n9->pci_regs[0x06] = 0x80;
+    } else if (n9->type == N9_I128) {
+        /* Series 1 (VGADOC's IMAGINE.TXT, XFree86's i128 probe): BAR0/1 the
+           memory windows, as large as the memory (bits 31:22 for 4 MB), BAR2
+           and BAR3 the XY windows A and B (4 MB), BAR4 64 KB registers,
+           BAR5 256 bytes of I/O, 32 KB ROM. */
+        n9->bar_mask[0] = ~((uint32_t) (memory << 20) - 1);
+        n9->bar_mask[1] = ~((uint32_t) (memory << 20) - 1);
+        n9->bar_mask[2] = 0xffc00000;
+        n9->bar_mask[3] = 0xffc00000;
+        n9->bar_mask[4] = 0xffff0000;
+        n9->bar_mask[5] = 0xffffff00;
+        n9->bar[0]      = 0x08;
+        n9->bar[1]      = 0x08;
+        n9->bar[5]      = 0x01;
+        n9->bar_reg     = 4;
+        n9->bar_io      = 5;
     } else {
         /* BAR0/1 32 MB windows, BAR2 4 MB XY window, BAR3 (1Ch) a reserved
            memory BAR that still requests space (XYW_AD[B]: 4-32 MB by CJ[7:6],
@@ -4277,6 +3272,24 @@ n9_init(const device_t *info)
            BIOS signs on "on AGP" with it clear). */
         n9->id = 0x0003 /* rev */ | (n9->agp ? 0 : 0x08) | (3 << 6) | (2 << 8) | (3 << 11) | (1 << 21) | (1 << 27) | (1u << 30);
         n9->config2 = 0x00000002 | 0x00000f00 | 0x00030000 | 0x00100000;
+    } else if (n9->type == N9_I128) {
+        /* Revision 0 (XFree86: no internal VGA, no VGA_CTL), ID[7:6] the
+           windows' size (SuperProbe reads them as the memory size: 0 = 4 MB),
+           the memory as Number Nine's Win95 drivers (I128.DRV, 1.04 and
+           Windows 95's own) and BIOS 3.02.01 read it: 2 MB, doubled by bit 15
+           and again by bit 10 (two banks), so 4 MB is bit 15 alone (with bit
+           15 clear Windows 95 showed 2 MB). The rest as the T2R's straps
+           (inferred). CONFIG1 bit 2 (ONE28) set: 128-bit pixel bus. */
+        n9->id = 0x0000 | (((memory >= 8) ? 1 : 0) << 6) | 0x8000 | ((memory >= 8) ? 0x0400 : 0) | (3 << 11) | (1 << 27) | (1u << 30);
+        n9->config2 = 0x00000f00 | 0x00030000 | 0x00100000;
+    } else if (n9->type == N9_I128_2) {
+        /* Revision 1: an internal VGA (XFree86: ID[2:0] > 0). The memory size
+           as BIOS 3.02.01 reads it (C000:6355h): 2 MB, doubled by bit 10
+           (two banks) and again by bit 15 -- 4 MB bit 15 alone, so XFree86's
+           "bit 10: RGB528" holds; bits 7:6 32 MB windows as the T2R's; VRAM
+           (bits 9:8 0). All inferred. */
+        n9->id = 0x0001 | (3 << 6) | 0x8000 | ((memory >= 8) ? 0x0400 : 0) | (3 << 11) | (1 << 27) | (1u << 30);
+        n9->config2 = 0x10 | 0x00000f00 | 0x00030000 | 0x00100000;
     } else {
         n9->id = 0x0001 /* rev: REV3D.DRV balances its stack only for 0 or 1 */ | (3 << 6) | ((n9->wram ? 1 : 2) << 8) | (3 << 11) | (0 << 13) | (0 << 21) | (1 << 27) | (1u << 30);
         if (memory >= 8)
@@ -4292,6 +3305,17 @@ n9_init(const device_t *info)
     n9_reset_regs(n9);
 
     pci_add_card(n9->agp ? PCI_ADD_AGP : PCI_ADD_NORMAL, n9_pci_read, n9_pci_write, n9, &n9->slot);
+
+    if (n9->type == N9_I128) {
+        /* The board's VGA: a CL-GD5424 with 512 KB (the real card's VESA
+           report lists no mode needing more), drawing through the TVP3025's
+           VGA port; its ports and memory are always decoded here. */
+        n9->cl     = gd5424_companion_add(512);
+        n9->clsvga = gd54xx_companion_svga(n9->cl);
+        io_sethandler(0x03b0, 0x0030, n9_s1_vga_in, NULL, NULL, n9_s1_vga_out, NULL, NULL, n9);
+        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_n9_pci, video_monitor_pending);
+        svga->override = 1;
+    }
 
     n9_update_mappings(n9);
 
@@ -4310,6 +3334,7 @@ n9_close(void *priv)
     debug_cmd_set_device_hook(NULL);
     if (n9_dbg == n9)
         n9_dbg = NULL;
+    n9_3d_gpu_close(n9_3d(n9)); /* gives svga.vram back if it was imported */
     ddc_close(n9->ddc_dev);
     i2c_gpio_close(n9->i2c);
     svga_close(&n9->svga);
@@ -4343,6 +3368,103 @@ n9_t2r4_available(void)
 {
     return rom_present(BIOS_T2R4_30604) || rom_present(BIOS_T2R4_30600);
 }
+
+static int
+n9_i128_available(void)
+{
+    return rom_present(BIOS_I128_10204);
+}
+
+static const device_config_t n9_i128_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "i128_10204",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .bios           = {
+            {
+                .name          = "BIOS 1.02.04",
+                .internal_name = "i128_10204",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { BIOS_I128_10204, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 4,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "4 MB", .value = 4 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+static int
+n9_i128_2_available(void)
+{
+    return rom_present(BIOS_I128_2_30201);
+}
+
+static const device_config_t n9_i128_2_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "i128_2_30201",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .bios           = {
+            {
+                .name          = "BIOS 3.02.01",
+                .internal_name = "i128_2_30201",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { BIOS_I128_2_30201, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 4,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "4 MB", .value = 4 },
+            { .description = "8 MB", .value = 8 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
 
 static const device_config_t n9_t2r_config[] = {
     // clang-format off
@@ -4391,6 +3513,17 @@ static const device_config_t n9_t2r_config[] = {
             { .description = "8 MB", .value = 8 },
             { .description = ""                 }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }
@@ -4447,8 +3580,47 @@ static const device_config_t n9_t2r4_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
+};
+
+const device_t n9_imagine128_pci_device = {
+    .name          = "Number Nine Imagine 128",
+    .internal_name = "n9_imagine128",
+    .flags         = DEVICE_PCI,
+    .local         = N9_I128,
+    .init          = n9_init,
+    .close         = n9_close,
+    .reset         = n9_reset,
+    .available     = n9_i128_available,
+    .speed_changed = n9_speed_changed,
+    .force_redraw  = n9_force_redraw,
+    .config        = n9_i128_config
+};
+
+const device_t n9_imagine128_2_pci_device = {
+    .name          = "Number Nine Imagine 128 Series 2",
+    .internal_name = "n9_imagine128_2",
+    .flags         = DEVICE_PCI,
+    .local         = N9_I128_2,
+    .init          = n9_init,
+    .close         = n9_close,
+    .reset         = n9_reset,
+    .available     = n9_i128_2_available,
+    .speed_changed = n9_speed_changed,
+    .force_redraw  = n9_force_redraw,
+    .config        = n9_i128_2_config
 };
 
 const device_t n9_revolution3d_pci_device = {

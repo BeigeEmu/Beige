@@ -576,6 +576,13 @@ extern int     tvp3020_vga_passthrough(void *priv);                             
 extern void    tvp3020_recalctimings(void *priv, svga_t *svga);                  /* Beige */
 extern void    tvp3020_hwcursor_draw(svga_t *svga, int displine);                /* Beige */
 extern void    tvp3020_set_gpio(void *priv, void (*gpio)(uint8_t oe, uint8_t data, void *priv), void *gpio_priv); /* Beige */
+extern float   tvp3025_getclock(void *priv);                                     /* Beige */
+/* Beige: a CL-GD5424 as the VGA half of another card (vid_cl54xx.c). */
+extern void    *gd5424_companion_add(int vram_kb);
+extern uint8_t  gd54xx_companion_in(uint16_t addr, void *priv);
+extern void     gd54xx_companion_out(uint16_t addr, uint8_t val, void *priv);
+extern svga_t  *gd54xx_companion_svga(void *priv);
+extern uint8_t tvp3020_get_indexed(void *priv, int idx);                         /* Beige */
 
 extern void     tvp3026_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_t *svga);
 extern uint8_t  tvp3026_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga);
@@ -641,6 +648,7 @@ extern const device_t tkd8001_ramdac_device;
 extern const device_t tseng_ics5301_ramdac_device;
 extern const device_t tseng_ics5341_ramdac_device;
 extern const device_t tvp3020_ramdac_device; /* Beige */
+extern const device_t tvp3025_ramdac_device; /* Beige */
 extern const device_t tvp3026_ramdac_device;
 #    endif
 

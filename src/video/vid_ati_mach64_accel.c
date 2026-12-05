@@ -1730,6 +1730,7 @@ mach64_accel_common(mach64_t *mach64)
 void
 mach64_start_fill(mach64_t *mach64)
 {
+    mach64_gpu_sync(mach64);
     mach64_accel_common(mach64);
 
     mach64->accel.dst_x = 0;
@@ -1786,6 +1787,7 @@ mach64_start_fill(mach64_t *mach64)
 void
 mach64_start_line(mach64_t *mach64)
 {
+    mach64_gpu_sync(mach64);
     mach64_accel_common(mach64);
 
     mach64->accel.dst_x = mach64_sext((mach64->dst_y_x >> 16) & 0x1fff, 13);
@@ -2153,6 +2155,7 @@ mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64)
     uint8_t  byte_of[32];
     int      n;
 
+    mach64_gpu_sync(mach64);
     if (!mach64->accel.busy) {
         mach64_log("mach64_blit : return as not busy\n");
         return;
