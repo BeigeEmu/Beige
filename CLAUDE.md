@@ -1636,7 +1636,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     queue room in 82A8h, texture slots after the frame buffer; its 3D optionally on the host GPU: option
     `gpu_raster` "Draw 3D on the host GPU (Vulkan)", off, 6326 cards only, or `SIS6326_GPU=1` -- prepared
     triangles are batched on the accelerator thread and drawn by `vid_sis6326_3d_gpu.comp` (SPIR-V via
-    `scripts/regen-sis6326-gpu-spv.sh`; the nv_gpu_vk plumbing, `float64` for shaderFloat64) on a VRAM mirror,
+    `scripts/regen-sis6326-gpu-spv.sh`; its own Vulkan plumbing `vid_sis6306_vk.c`, a copy of nv_gpu_vk, `need_float64`) on a VRAM mirror,
     a workgroup per row, triangles in order, every float op as the CPU's (`precise`, `fdiv_cr`, x86 casts,
     the LOD's double log2 in fp64 with a status word sending a batch too near a rounding boundary to the
     CPU); drawn synchronously on 2D work, texture uploads, accel_sync, TSTATUS not idle and vblank; a
