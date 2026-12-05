@@ -1,0 +1,1289 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          3dfx Voodoo -- GPU lane span shader.
+ *
+ *          The kernel side of the GPU lane (vid_voodoo_gpu.c): the pixel
+ *          loop of voodoo_half_triangle() and its texture helpers in
+ *          vid_voodoo_render.c ported operation for operation, so the
+ *          bytes it writes are the CPU's. It is all integer arithmetic
+ *          (64-bit for S, T and W, as the CPU's); the one part done in
+ *          doubles there, the perspective LOD of each 8-pixel part of a
+ *          span, comes worked out by the CPU's setup.
+ *
+ *          Memory is a mirror of the frame buffer (byte offsets as in
+ *          fb_mem); the CPU copies a batch's bytes in and out. The arena
+ *          holds the dither tables, then every texture cache entry's
+ *          decoded texels at a slot of its own.
+ *
+ *          A workgroup covers 64 pixels of one row; each invocation owns
+ *          one pixel and walks the row's spans in submission order,
+ *          shading the ones that cover it, so overlapping triangles land
+ *          in draw order with no barriers. 16-bit pixels are written
+ *          with atomics: neighbours share a word.
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-voodoo-gpu-spv.sh
+ *          after changing this file.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(local_size_x = 64) in;
+
+/* voodoo_gpu_tri_t and voodoo_gpu_span_t (vid_voodoo_gpu.h) */
+struct tri_t {
+    int64_t dSdX[2];
+    int64_t dTdX[2];
+    int64_t dWdX[2];
+    int64_t dWdX_fbi;
+    int     dRdX, dGdX, dBdX, dAdX, dZdX;
+    uint    fbzMode, fbzColorPath, fogMode, alphaMode, zaColor, color0, color1;
+    uint    textureMode[2];
+    uint    tLOD[2];
+    int     chroma_r, chroma_g, chroma_b;
+    uint    fogColor;
+    int     detail_max[2], detail_bias[2], detail_scale[2];
+    int     lod_min[2], lod_max[2];
+    int     tri_lod[2];
+    uint    tex_base[2];
+    int     tex_w_mask[20], tex_h_mask[20], tex_lod[20]; /* [tmu * 10 + lod] */
+    uint    fog_table[64];
+    uint    flags;
+    int     tmuConfig;
+    uint    stipple;
+    int     pad;
+};
+
+struct span_t {
+    int64_t s0, t0, w0, s1, t1, w1, w;
+    int     ir, ig, ib, ia, z;
+    int     tri;
+    int     xs, xe;
+    int     real_y;
+    uint    fb_row, aux_row;
+    uint    stip_base;
+    uint    lod_idx;
+    int     pad;
+};
+
+layout(std430, binding = 0) buffer Mem { uint mem[]; };
+layout(std430, binding = 1) readonly buffer Arena { uint arena[]; };
+layout(std430, binding = 2) readonly buffer Tris { tri_t tris[]; };
+layout(std430, binding = 3) readonly buffer Spans { span_t spans[]; };
+layout(std430, binding = 4) readonly buffer Pool { uint pool[]; }; /* the LOD pairs, then the rows' span indices */
+layout(std430, binding = 5) readonly buffer Rows { uvec2 rows[]; }; /* first span index, count */
+
+layout(push_constant) uniform PC {
+    uint nrows;
+    uint idx_base; /* where the span indices start in the pool */
+    uint cnt_word; /* the counters' first word in the mirror */
+    uint pad;
+} pc;
+
+/* vid_voodoo_gpu.h flags */
+#define F_BILINEAR   1u
+#define F_DITHERSUB  2u
+#define F_DUAL_TMUS  4u
+#define F_TREX_TMUCF 8u
+#define F_LOD_PARTS  16u
+#define F_COL_TILED  32u
+#define F_AUX_TILED  64u
+#define F_XDIR_NEG   128u
+
+/* the dither tables in the arena, byte offsets */
+#define D_RB      0u
+#define D_G       4096u
+#define D_RB2     8192u
+#define D_G2      9216u
+#define DS_RB     10240u
+#define DS_G      14336u
+#define DS_RB2    18432u
+#define DS_G2     19456u
+
+/* counters */
+#define C_CHROMA 0u
+#define C_ZFUNC  1u
+#define C_AFUNC  2u
+#define C_OUT    3u
+
+const uint texture_offset[11] = uint[](0u, 65536u, 81920u, 86016u, 87040u, 87296u, 87360u, 87376u, 87380u, 87381u, 87382u);
+
+const uint logtable[256] = uint[](
+    0x00u, 0x01u, 0x02u, 0x04u, 0x05u, 0x07u, 0x08u, 0x09u, 0x0bu, 0x0cu, 0x0eu, 0x0fu, 0x10u, 0x12u, 0x13u, 0x15u,
+    0x16u, 0x17u, 0x19u, 0x1au, 0x1bu, 0x1du, 0x1eu, 0x1fu, 0x21u, 0x22u, 0x23u, 0x25u, 0x26u, 0x27u, 0x28u, 0x2au,
+    0x2bu, 0x2cu, 0x2eu, 0x2fu, 0x30u, 0x31u, 0x33u, 0x34u, 0x35u, 0x36u, 0x38u, 0x39u, 0x3au, 0x3bu, 0x3du, 0x3eu,
+    0x3fu, 0x40u, 0x41u, 0x43u, 0x44u, 0x45u, 0x46u, 0x47u, 0x49u, 0x4au, 0x4bu, 0x4cu, 0x4du, 0x4eu, 0x50u, 0x51u,
+    0x52u, 0x53u, 0x54u, 0x55u, 0x57u, 0x58u, 0x59u, 0x5au, 0x5bu, 0x5cu, 0x5du, 0x5eu, 0x60u, 0x61u, 0x62u, 0x63u,
+    0x64u, 0x65u, 0x66u, 0x67u, 0x68u, 0x69u, 0x6au, 0x6cu, 0x6du, 0x6eu, 0x6fu, 0x70u, 0x71u, 0x72u, 0x73u, 0x74u,
+    0x75u, 0x76u, 0x77u, 0x78u, 0x79u, 0x7au, 0x7bu, 0x7cu, 0x7du, 0x7eu, 0x7fu, 0x80u, 0x81u, 0x83u, 0x84u, 0x85u,
+    0x86u, 0x87u, 0x88u, 0x89u, 0x8au, 0x8bu, 0x8cu, 0x8cu, 0x8du, 0x8eu, 0x8fu, 0x90u, 0x91u, 0x92u, 0x93u, 0x94u,
+    0x95u, 0x96u, 0x97u, 0x98u, 0x99u, 0x9au, 0x9bu, 0x9cu, 0x9du, 0x9eu, 0x9fu, 0xa0u, 0xa1u, 0xa2u, 0xa2u, 0xa3u,
+    0xa4u, 0xa5u, 0xa6u, 0xa7u, 0xa8u, 0xa9u, 0xaau, 0xabu, 0xacu, 0xadu, 0xadu, 0xaeu, 0xafu, 0xb0u, 0xb1u, 0xb2u,
+    0xb3u, 0xb4u, 0xb5u, 0xb5u, 0xb6u, 0xb7u, 0xb8u, 0xb9u, 0xbau, 0xbbu, 0xbcu, 0xbcu, 0xbdu, 0xbeu, 0xbfu, 0xc0u,
+    0xc1u, 0xc2u, 0xc2u, 0xc3u, 0xc4u, 0xc5u, 0xc6u, 0xc7u, 0xc8u, 0xc8u, 0xc9u, 0xcau, 0xcbu, 0xccu, 0xcdu, 0xcdu,
+    0xceu, 0xcfu, 0xd0u, 0xd1u, 0xd1u, 0xd2u, 0xd3u, 0xd4u, 0xd5u, 0xd6u, 0xd6u, 0xd7u, 0xd8u, 0xd9u, 0xdau, 0xdau,
+    0xdbu, 0xdcu, 0xddu, 0xdeu, 0xdeu, 0xdfu, 0xe0u, 0xe1u, 0xe1u, 0xe2u, 0xe3u, 0xe4u, 0xe5u, 0xe5u, 0xe6u, 0xe7u,
+    0xe8u, 0xe8u, 0xe9u, 0xeau, 0xebu, 0xebu, 0xecu, 0xedu, 0xeeu, 0xefu, 0xefu, 0xf0u, 0xf1u, 0xf2u, 0xf2u, 0xf3u,
+    0xf4u, 0xf5u, 0xf5u, 0xf6u, 0xf7u, 0xf7u, 0xf8u, 0xf9u, 0xfau, 0xfau, 0xfbu, 0xfcu, 0xfdu, 0xfdu, 0xfeu, 0xffu);
+
+/* ---- the pixel's state (voodoo_state_t's per-pixel part) ---- */
+uint    g_ti; /* its triangle */
+int64_t g_s[2], g_t[2], g_w[2];
+int     g_tmu_lod[2]; /* state->tmu[].lod */
+int     tex_s, tex_t;
+int     g_lod;
+int     lod_frac[2];
+int     tex_r[2], tex_g[2], tex_b[2], tex_a[2];
+#define T tris[g_ti]
+
+int
+CLAMP(int x)
+{
+    return (x < 0) ? 0 : ((x > 0xff) ? 0xff : x);
+}
+
+int
+CLAMP16(int x)
+{
+    return (x < 0) ? 0 : ((x > 0xffff) ? 0xffff : x);
+}
+
+/* ---- memory ---- */
+uint
+rd16(uint a)
+{
+    return (mem[a >> 2] >> ((a & 2u) * 8u)) & 0xffffu;
+}
+
+void
+wr16(uint a, uint v)
+{
+    uint sh = (a & 2u) * 8u;
+
+    atomicAnd(mem[a >> 2], ~(0xffffu << sh));
+    atomicOr(mem[a >> 2], (v & 0xffffu) << sh);
+}
+
+int
+arena8(uint b)
+{
+    return int((arena[b >> 2] >> ((b & 3u) * 8u)) & 0xffu);
+}
+
+/* ---- vid_voodoo_render.c ---- */
+int
+fastlog(uint64_t val)
+{
+    uint64_t oldval = val;
+    int      exp    = 63;
+    int      frac;
+
+    if ((val == 0ul) || ((val & (1ul << 63)) != 0ul))
+        return int(0x80000000u);
+
+    if ((val & 0xffffffff00000000ul) == 0ul) {
+        exp -= 32;
+        val <<= 32;
+    }
+    if ((val & 0xffff000000000000ul) == 0ul) {
+        exp -= 16;
+        val <<= 16;
+    }
+    if ((val & 0xff00000000000000ul) == 0ul) {
+        exp -= 8;
+        val <<= 8;
+    }
+    if ((val & 0xf000000000000000ul) == 0ul) {
+        exp -= 4;
+        val <<= 4;
+    }
+    if ((val & 0xc000000000000000ul) == 0ul) {
+        exp -= 2;
+        val <<= 2;
+    }
+    if ((val & 0x8000000000000000ul) == 0ul) {
+        exp -= 1;
+        val <<= 1;
+    }
+
+    if (exp >= 8)
+        frac = int((oldval >> uint(exp - 8)) & 0xfful);
+    else
+        frac = int((oldval << uint(8 - exp)) & 0xfful);
+
+    return (exp << 8) | int(logtable[frac]);
+}
+
+int
+voodoo_fls(uint val)
+{
+    int num = 0;
+
+    if ((val & 0xff00u) == 0u) {
+        num += 8;
+        val <<= 8;
+    }
+    if ((val & 0xf000u) == 0u) {
+        num += 4;
+        val <<= 4;
+    }
+    if ((val & 0xc000u) == 0u) {
+        num += 2;
+        val <<= 2;
+    }
+    if ((val & 0x8000u) == 0u) {
+        num += 1;
+        val <<= 1;
+    }
+    return num;
+}
+
+uint
+texel(int tmu, int s, int t, int shift)
+{
+    return arena[T.tex_base[tmu] + texture_offset[g_lod] + uint(s + (t << shift))];
+}
+
+void
+tex_read(int tmu, int s, int t, int w_mask, int h_mask, int shift)
+{
+    uint dat;
+    bool clamp_s = (T.textureMode[tmu] & (1u << 6)) != 0u;
+    bool clamp_t = (T.textureMode[tmu] & (1u << 7)) != 0u;
+
+    if ((s & ~w_mask) != 0) {
+        if (clamp_s) {
+            if (s < 0)
+                s = 0;
+            if (s > w_mask)
+                s = w_mask;
+        } else
+            s &= w_mask;
+    }
+    if ((t & ~h_mask) != 0) {
+        if (clamp_t) {
+            if (t < 0)
+                t = 0;
+            if (t > h_mask)
+                t = h_mask;
+        } else
+            t &= h_mask;
+    }
+
+    dat = texel(tmu, s, t, shift);
+
+    tex_b[tmu] = int(dat & 0xffu);
+    tex_g[tmu] = int((dat >> 8) & 0xffu);
+    tex_r[tmu] = int((dat >> 16) & 0xffu);
+    tex_a[tmu] = int((dat >> 24) & 0xffu);
+}
+
+void
+tex_read_4(int tmu, int s, int t, int d0, int d1, int d2, int d3, int w_mask, int h_mask, int shift)
+{
+    uint dat[4];
+    bool clamp_s = (T.textureMode[tmu] & (1u << 6)) != 0u;
+    bool clamp_t = (T.textureMode[tmu] & (1u << 7)) != 0u;
+
+    if ((((s | (s + 1)) & ~w_mask) != 0) || (((t | (t + 1)) & ~h_mask) != 0)) {
+        for (int c = 0; c < 4; c++) {
+            int _s = s + (c & 1);
+            int _t = t + ((c & 2) >> 1);
+
+            if ((_s & ~w_mask) != 0) {
+                if (clamp_s) {
+                    if (_s < 0)
+                        _s = 0;
+                    if (_s > w_mask)
+                        _s = w_mask;
+                } else
+                    _s &= w_mask;
+            }
+            if ((_t & ~h_mask) != 0) {
+                if (clamp_t) {
+                    if (_t < 0)
+                        _t = 0;
+                    if (_t > h_mask)
+                        _t = h_mask;
+                } else
+                    _t &= h_mask;
+            }
+            dat[c] = texel(tmu, _s, _t, shift);
+        }
+    } else {
+        dat[0] = texel(tmu, s, t, shift);
+        dat[1] = texel(tmu, s + 1, t, shift);
+        dat[2] = texel(tmu, s, t + 1, shift);
+        dat[3] = texel(tmu, s + 1, t + 1, shift);
+    }
+
+    tex_r[tmu] = (int((dat[0] >> 16) & 0xffu) * d0 + int((dat[1] >> 16) & 0xffu) * d1 + int((dat[2] >> 16) & 0xffu) * d2 + int((dat[3] >> 16) & 0xffu) * d3) >> 8;
+    tex_g[tmu] = (int((dat[0] >> 8) & 0xffu) * d0 + int((dat[1] >> 8) & 0xffu) * d1 + int((dat[2] >> 8) & 0xffu) * d2 + int((dat[3] >> 8) & 0xffu) * d3) >> 8;
+    tex_b[tmu] = (int(dat[0] & 0xffu) * d0 + int(dat[1] & 0xffu) * d1 + int(dat[2] & 0xffu) * d2 + int(dat[3] & 0xffu) * d3) >> 8;
+    tex_a[tmu] = (int(dat[0] >> 24) * d0 + int(dat[1] >> 24) * d1 + int(dat[2] >> 24) * d2 + int(dat[3] >> 24) * d3) >> 8;
+}
+
+void
+voodoo_get_texture(int tmu)
+{
+    int s;
+    int t;
+    int li      = tmu * 10 + g_lod;
+    int tex_lod = T.tex_lod[li];
+    int w_mask  = T.tex_w_mask[li];
+    int h_mask  = T.tex_h_mask[li];
+    int shift   = 8 - tex_lod;
+
+    if ((T.tLOD[tmu] & (1u << 28)) != 0u) {
+        if ((tex_s & 0x1000) != 0)
+            tex_s = ~tex_s;
+    }
+    if ((T.tLOD[tmu] & (1u << 29)) != 0u) {
+        if ((tex_t & 0x1000) != 0)
+            tex_t = ~tex_t;
+    }
+
+    if (((T.flags & F_BILINEAR) != 0u) && ((T.textureMode[tmu] & 6u) != 0u)) {
+        int _ds;
+        int dt;
+
+        tex_s -= 1 << (3 + tex_lod);
+        tex_t -= 1 << (3 + tex_lod);
+
+        s = tex_s >> tex_lod;
+        t = tex_t >> tex_lod;
+
+        _ds = s & 0xf;
+        dt  = t & 0xf;
+
+        s >>= 4;
+        t >>= 4;
+
+        tex_read_4(tmu, s, t, (16 - _ds) * (16 - dt), _ds * (16 - dt), (16 - _ds) * dt, _ds * dt, w_mask, h_mask, shift);
+    } else {
+        s = tex_s >> (4 + tex_lod);
+        t = tex_t >> (4 + tex_lod);
+
+        tex_read(tmu, s, t, w_mask, h_mask, shift);
+    }
+}
+
+void
+voodoo_tmu_fetch(int tmu)
+{
+    if ((T.textureMode[tmu] & 1u) != 0u) {
+        int64_t _w = 0l;
+
+        if (g_w[tmu] != 0l)
+            _w = int64_t((1ul << 48) / uint64_t(g_w[tmu]));
+        tex_s = int(((((g_s[tmu] + int64_t(1 << 13)) >> 14) * _w) + int64_t(1 << 29)) >> 30);
+        tex_t = int(((((g_t[tmu] + int64_t(1 << 13)) >> 14) * _w) + int64_t(1 << 29)) >> 30);
+
+        int w_reciprocal_log2 = fastlog(uint64_t(_w));
+
+        g_lod = g_tmu_lod[tmu] + (w_reciprocal_log2 - (16 << 8));
+    } else {
+        tex_s = int(g_s[tmu] >> 28);
+        tex_t = int(g_t[tmu] >> 28);
+        g_lod = g_tmu_lod[tmu];
+    }
+
+    if (g_lod < T.lod_min[tmu])
+        g_lod = T.lod_min[tmu];
+    else if (g_lod > T.lod_max[tmu])
+        g_lod = T.lod_max[tmu];
+    lod_frac[tmu] = g_lod & 0xff;
+    g_lod >>= 8;
+
+    voodoo_get_texture(tmu);
+}
+
+#define TC_MSELECT_ZERO     0
+#define TC_MSELECT_CLOCAL   1
+#define TC_MSELECT_AOTHER   2
+#define TC_MSELECT_ALOCAL   3
+#define TC_MSELECT_DETAIL   4
+#define TC_MSELECT_LOD_FRAC 5
+
+#define TM(n, b) ((T.textureMode[n] & (1u << (b))) != 0u)
+
+void
+voodoo_tmu_fetch_and_blend()
+{
+    int  r;
+    int  g;
+    int  b;
+    int  a;
+    bool c_reverse;
+    bool a_reverse;
+    int  factor_r = 0;
+    int  factor_g = 0;
+    int  factor_b = 0;
+    int  factor_a = 0;
+
+    voodoo_tmu_fetch(1);
+
+    if (((T.textureMode[1] & (1u << 30)) != 0u) && ((g_lod & 1) != 0)) {
+        c_reverse = TM(1, 17);
+        a_reverse = TM(1, 26);
+    } else {
+        c_reverse = !TM(1, 17);
+        a_reverse = !TM(1, 26);
+    }
+    if (TM(1, 13)) {
+        switch (int((T.textureMode[1] >> 14) & 7u)) {
+            case TC_MSELECT_ZERO:
+                factor_r = factor_g = factor_b = 0;
+                break;
+            case TC_MSELECT_CLOCAL:
+                factor_r = tex_r[1];
+                factor_g = tex_g[1];
+                factor_b = tex_b[1];
+                break;
+            case TC_MSELECT_AOTHER:
+                factor_r = factor_g = factor_b = 0;
+                break;
+            case TC_MSELECT_ALOCAL:
+                factor_r = factor_g = factor_b = tex_a[1];
+                break;
+            case TC_MSELECT_DETAIL:
+                factor_r = (T.detail_bias[1] - g_lod) << T.detail_scale[1];
+                if (factor_r > T.detail_max[1])
+                    factor_r = T.detail_max[1];
+                factor_g = factor_b = factor_r;
+                break;
+            case TC_MSELECT_LOD_FRAC:
+                factor_r = factor_g = factor_b = lod_frac[1];
+                break;
+            default:
+                break;
+        }
+        if (!c_reverse) {
+            r = (-tex_r[1] * (factor_r + 1)) >> 8;
+            g = (-tex_g[1] * (factor_g + 1)) >> 8;
+            b = (-tex_b[1] * (factor_b + 1)) >> 8;
+        } else {
+            r = (-tex_r[1] * ((factor_r ^ 0xff) + 1)) >> 8;
+            g = (-tex_g[1] * ((factor_g ^ 0xff) + 1)) >> 8;
+            b = (-tex_b[1] * ((factor_b ^ 0xff) + 1)) >> 8;
+        }
+        if (TM(1, 18)) {
+            r += tex_r[1];
+            g += tex_g[1];
+            b += tex_b[1];
+        } else if (TM(1, 19)) {
+            r += tex_a[1];
+            g += tex_a[1];
+            b += tex_a[1];
+        }
+        tex_r[1] = CLAMP(r);
+        tex_g[1] = CLAMP(g);
+        tex_b[1] = CLAMP(b);
+    }
+    if (TM(1, 22)) {
+        switch (int((T.textureMode[1] >> 23) & 7u)) {
+            case TC_MSELECT_ZERO:
+                factor_a = 0;
+                break;
+            case TC_MSELECT_CLOCAL:
+                factor_a = tex_a[1];
+                break;
+            case TC_MSELECT_AOTHER:
+                factor_a = 0;
+                break;
+            case TC_MSELECT_ALOCAL:
+                factor_a = tex_a[1];
+                break;
+            case TC_MSELECT_DETAIL:
+                factor_a = (T.detail_bias[1] - g_lod) << T.detail_scale[1];
+                if (factor_a > T.detail_max[1])
+                    factor_a = T.detail_max[1];
+                break;
+            case TC_MSELECT_LOD_FRAC:
+                factor_a = lod_frac[1];
+                break;
+            default:
+                break;
+        }
+        if (!a_reverse)
+            a = (-tex_a[1] * (factor_a + 1)) >> 8;
+        else
+            a = (-tex_a[1] * ((factor_a ^ 0xff) + 1)) >> 8;
+        if (TM(1, 27) || TM(1, 28))
+            a += tex_a[1];
+        tex_a[1] = CLAMP(a);
+    }
+
+    voodoo_tmu_fetch(0);
+
+    if (((T.textureMode[0] & (1u << 30)) != 0u) && ((g_lod & 1) != 0)) {
+        c_reverse = TM(0, 17);
+        a_reverse = TM(0, 26);
+    } else {
+        c_reverse = !TM(0, 17);
+        a_reverse = !TM(0, 26);
+    }
+
+    if (!TM(0, 12)) {
+        r = tex_r[1];
+        g = tex_g[1];
+        b = tex_b[1];
+    } else
+        r = g = b = 0;
+    if (TM(0, 13)) {
+        r -= tex_r[0];
+        g -= tex_g[0];
+        b -= tex_b[0];
+    }
+    switch (int((T.textureMode[0] >> 14) & 7u)) {
+        case TC_MSELECT_ZERO:
+            factor_r = factor_g = factor_b = 0;
+            break;
+        case TC_MSELECT_CLOCAL:
+            factor_r = tex_r[0];
+            factor_g = tex_g[0];
+            factor_b = tex_b[0];
+            break;
+        case TC_MSELECT_AOTHER:
+            factor_r = factor_g = factor_b = tex_a[1];
+            break;
+        case TC_MSELECT_ALOCAL:
+            factor_r = factor_g = factor_b = tex_a[0];
+            break;
+        case TC_MSELECT_DETAIL:
+            factor_r = (T.detail_bias[0] - g_lod) << T.detail_scale[0];
+            if (factor_r > T.detail_max[0])
+                factor_r = T.detail_max[0];
+            factor_g = factor_b = factor_r;
+            break;
+        case TC_MSELECT_LOD_FRAC:
+            factor_r = factor_g = factor_b = lod_frac[0];
+            break;
+        default:
+            break;
+    }
+    if (!c_reverse) {
+        r = (r * (factor_r + 1)) >> 8;
+        g = (g * (factor_g + 1)) >> 8;
+        b = (b * (factor_b + 1)) >> 8;
+    } else {
+        r = (r * ((factor_r ^ 0xff) + 1)) >> 8;
+        g = (g * ((factor_g ^ 0xff) + 1)) >> 8;
+        b = (b * ((factor_b ^ 0xff) + 1)) >> 8;
+    }
+    if (TM(0, 18)) {
+        r += tex_r[0];
+        g += tex_g[0];
+        b += tex_b[0];
+    } else if (TM(0, 19)) {
+        r += tex_a[0];
+        g += tex_a[0];
+        b += tex_a[0];
+    }
+
+    if (!TM(0, 21))
+        a = tex_a[1];
+    else
+        a = 0;
+    if (TM(0, 22))
+        a -= tex_a[0];
+    switch (int((T.textureMode[0] >> 23) & 7u)) {
+        case TC_MSELECT_ZERO:
+            factor_a = 0;
+            break;
+        case TC_MSELECT_CLOCAL:
+            factor_a = tex_a[0];
+            break;
+        case TC_MSELECT_AOTHER:
+            factor_a = tex_a[1];
+            break;
+        case TC_MSELECT_ALOCAL:
+            factor_a = tex_a[0];
+            break;
+        case TC_MSELECT_DETAIL:
+            factor_a = (T.detail_bias[0] - g_lod) << T.detail_scale[0];
+            if (factor_a > T.detail_max[0])
+                factor_a = T.detail_max[0];
+            break;
+        case TC_MSELECT_LOD_FRAC:
+            factor_a = lod_frac[0];
+            break;
+        default:
+            break;
+    }
+    if (a_reverse)
+        a = (a * ((factor_a ^ 0xff) + 1)) >> 8;
+    else
+        a = (a * (factor_a + 1)) >> 8;
+    if (TM(0, 27) || TM(0, 28))
+        a += tex_a[0];
+
+    tex_r[0] = CLAMP(r);
+    tex_g[0] = CLAMP(g);
+    tex_b[0] = CLAMP(b);
+    tex_a[0] = CLAMP(a);
+
+    if (TM(0, 20)) {
+        tex_r[0] ^= 0xff;
+        tex_g[0] ^= 0xff;
+        tex_b[0] ^= 0xff;
+    }
+    if (TM(0, 29))
+        tex_a[0] ^= 0xff;
+}
+
+void
+count(uint c)
+{
+    atomicAdd(mem[pc.cnt_word + c], 1u);
+}
+
+#define FBZ(b)  ((T.fbzMode & (1u << (b))) != 0u)
+#define FCP(b)  ((T.fbzColorPath & (1u << (b))) != 0u)
+
+/* One pixel of one span: the body of voodoo_half_triangle()'s pixel loop */
+void
+pixel(uint si, int x)
+{
+    const uint fbzMode = T.fbzMode;
+    int        dxv     = x - spans[si].xs; /* pixels from the span's first, signed */
+    int        i       = ((T.flags & F_XDIR_NEG) != 0u) ? -dxv : dxv;
+    int        ir      = spans[si].ir + T.dRdX * dxv;
+    int        ig      = spans[si].ig + T.dGdX * dxv;
+    int        ib      = spans[si].ib + T.dBdX * dxv;
+    int        ia      = spans[si].ia + T.dAdX * dxv;
+    int        z       = spans[si].z + T.dZdX * dxv;
+    int64_t    w       = spans[si].w + T.dWdX_fbi * int64_t(dxv);
+    int        real_y  = spans[si].real_y;
+    int        x_tiled = (x & 63) | ((x >> 6) * 128 * 32 / 2);
+    uint       fb_a    = spans[si].fb_row + 2u * uint(((T.flags & F_COL_TILED) != 0u) ? x_tiled : x);
+    uint       aux_a   = spans[si].aux_row + 2u * uint(((T.flags & F_AUX_TILED) != 0u) ? x_tiled : x);
+    int        cother_r = 0, cother_g = 0, cother_b = 0;
+    int        aother;
+    int        clocal_r, clocal_g, clocal_b;
+    int        alocal;
+    int        src_r = 0, src_g = 0, src_b = 0, src_a = 0;
+    int        colbfog_r, colbfog_g, colbfog_b;
+    int        msel_r, msel_g, msel_b, msel_a;
+    int        dest_r, dest_g, dest_b, dest_a;
+    uint       dat;
+    bool       sel;
+    int        new_depth;
+    int        w_depth;
+
+    g_s[0] = spans[si].s0 + T.dSdX[0] * int64_t(dxv);
+    g_t[0] = spans[si].t0 + T.dTdX[0] * int64_t(dxv);
+    g_w[0] = spans[si].w0 + T.dWdX[0] * int64_t(dxv);
+    g_s[1] = spans[si].s1 + T.dSdX[1] * int64_t(dxv);
+    g_t[1] = spans[si].t1 + T.dTdX[1] * int64_t(dxv);
+    g_w[1] = spans[si].w1 + T.dWdX[1] * int64_t(dxv);
+    if ((T.flags & F_LOD_PARTS) != 0u) {
+        uint p       = spans[si].lod_idx + uint(i >> 3) * 2u;
+        g_tmu_lod[0] = int(pool[p]);
+        g_tmu_lod[1] = int(pool[p + 1u]);
+    } else {
+        g_tmu_lod[0] = T.tri_lod[0];
+        g_tmu_lod[1] = T.tri_lod[1];
+    }
+    for (int k = 0; k < 2; k++) {
+        tex_r[k] = 0;
+        tex_g[k] = 0;
+        tex_b[k] = 0;
+        tex_a[k] = 0;
+    }
+
+    if ((w & 0xffff00000000l) != 0l)
+        w_depth = 0;
+    else if ((w & 0xffff0000l) == 0l)
+        w_depth = 0xf001;
+    else {
+        int exp  = voodoo_fls((uint(w) >> 16) & 0xffffu);
+        int mant = int((~uint(w) >> uint(19 - exp)) & 0xfffu);
+        w_depth  = (exp << 12) + mant + 1;
+        if (w_depth > 0xffff)
+            w_depth = 0xffff;
+    }
+
+    if (FBZ(2)) { /* FBZ_STIPPLE */
+        if (FBZ(12)) { /* FBZ_STIPPLE_PATT */
+            int index = ((real_y & 3) << 3) | (~x & 7);
+
+            if ((T.stipple & (1u << uint(index))) == 0u)
+                return;
+        } else {
+            uint n  = (spans[si].stip_base + uint(i) + 1u) & 31u;
+            uint st = (n == 0u) ? T.stipple : ((T.stipple << n) | (T.stipple >> (32u - n)));
+
+            if ((st & 0x80000000u) == 0u)
+                return;
+        }
+    }
+
+    if (FBZ(3)) /* FBZ_W_BUFFER */
+        new_depth = w_depth;
+    else
+        new_depth = CLAMP16(z >> 12);
+
+    if (FBZ(16)) /* FBZ_DEPTH_BIAS */
+        new_depth = CLAMP16(new_depth + (int(T.zaColor << 16) >> 16));
+
+    if (FBZ(4)) { /* FBZ_DEPTH_ENABLE */
+        int  old_depth  = int(rd16(aux_a));
+        int  comp_depth = FBZ(20) ? int(T.zaColor & 0xffffu) : new_depth;
+        bool pass;
+
+        switch (int((fbzMode >> 5) & 7u)) {
+            case 0:
+                pass = false;
+                break;
+            case 1:
+                pass = comp_depth < old_depth;
+                break;
+            case 2:
+                pass = comp_depth == old_depth;
+                break;
+            case 3:
+                pass = comp_depth <= old_depth;
+                break;
+            case 4:
+                pass = comp_depth > old_depth;
+                break;
+            case 5:
+                pass = comp_depth != old_depth;
+                break;
+            case 6:
+                pass = comp_depth >= old_depth;
+                break;
+            default:
+                pass = true;
+                break;
+        }
+        if (!pass) {
+            count(C_ZFUNC);
+            return;
+        }
+    }
+
+    dat    = rd16(fb_a);
+    dest_r = int((dat >> 8) & 0xf8u);
+    dest_g = int((dat >> 3) & 0xfcu);
+    dest_b = int((dat << 3) & 0xf8u);
+    dest_r |= (dest_r >> 5);
+    dest_g |= (dest_g >> 6);
+    dest_b |= (dest_b >> 5);
+    dest_a = 0xff;
+
+    if (FBZ(18)) /* FBZ_ALPHA_ENABLE */
+        dest_a = int(rd16(aux_a) & 0xffu);
+
+    if (FCP(27)) { /* FBZCP_TEXTURE_ENABLED */
+        if (((T.textureMode[0] & 0x00643000u) == 0x00241000u) || ((T.flags & F_DUAL_TMUS) == 0u)) {
+            voodoo_tmu_fetch(0);
+        } else if ((T.textureMode[0] & 0x3ffff000u) == 0u) {
+            voodoo_tmu_fetch(1);
+
+            tex_r[0] = tex_r[1];
+            tex_g[0] = tex_g[1];
+            tex_b[0] = tex_b[1];
+            tex_a[0] = tex_a[1];
+        } else {
+            voodoo_tmu_fetch_and_blend();
+        }
+    }
+
+    if ((T.flags & F_TREX_TMUCF) != 0u) {
+        tex_r[0] = tex_g[0] = 0;
+        tex_b[0]            = T.tmuConfig;
+    }
+
+    if (FCP(7)) /* cc_localselect_override */
+        sel = (tex_a[0] & 0x80) != 0;
+    else
+        sel = FCP(4);
+
+    if (sel) {
+        clocal_r = int((T.color0 >> 16) & 0xffu);
+        clocal_g = int((T.color0 >> 8) & 0xffu);
+        clocal_b = int(T.color0 & 0xffu);
+    } else {
+        clocal_r = CLAMP(ir >> 12);
+        clocal_g = CLAMP(ig >> 12);
+        clocal_b = CLAMP(ib >> 12);
+    }
+
+    switch (int(T.fbzColorPath & 3u)) {
+        case 0: /* iterated RGB */
+            cother_r = CLAMP(ir >> 12);
+            cother_g = CLAMP(ig >> 12);
+            cother_b = CLAMP(ib >> 12);
+            break;
+        case 1: /* TREX colour output (uint8_t) */
+            cother_r = tex_r[0] & 0xff;
+            cother_g = tex_g[0] & 0xff;
+            cother_b = tex_b[0] & 0xff;
+            break;
+        case 2: /* color1 */
+            cother_r = int((T.color1 >> 16) & 0xffu);
+            cother_g = int((T.color1 >> 8) & 0xffu);
+            cother_b = int(T.color1 & 0xffu);
+            break;
+        default: /* LFB: src_*, still 0 */
+            cother_r = src_r;
+            cother_g = src_g;
+            cother_b = src_b;
+            break;
+    }
+
+    if (FBZ(1) && (cother_r == T.chroma_r) && (cother_g == T.chroma_g) && (cother_b == T.chroma_b)) { /* FBZ_CHROMAKEY */
+        count(C_CHROMA);
+        return;
+    }
+
+    switch (int((T.fbzColorPath >> 5) & 3u)) {
+        case 0:
+            alocal = CLAMP(ia >> 12);
+            break;
+        case 1:
+            alocal = int((T.color0 >> 24) & 0xffu);
+            break;
+        case 2:
+            alocal = CLAMP(z >> 20);
+            break;
+        default:
+            alocal = 0xff;
+            break;
+    }
+
+    switch (int((T.fbzColorPath >> 2) & 3u)) {
+        case 0:
+            aother = CLAMP(ia >> 12);
+            break;
+        case 1:
+            aother = tex_a[0] & 0xff;
+            break;
+        case 2:
+            aother = int((T.color1 >> 24) & 0xffu);
+            break;
+        default:
+            aother = 0;
+            break;
+    }
+
+    if (FBZ(13) && ((aother & 1) == 0)) /* FBZ_ALPHA_MASK */
+        return;
+
+    if (FCP(8)) {
+        src_r = 0;
+        src_g = 0;
+        src_b = 0;
+    } else {
+        src_r = cother_r;
+        src_g = cother_g;
+        src_b = cother_b;
+    }
+
+    if (FCP(17))
+        src_a = 0;
+    else
+        src_a = aother;
+
+    if (FCP(9)) {
+        src_r -= clocal_r;
+        src_g -= clocal_g;
+        src_b -= clocal_b;
+    }
+
+    if (FCP(18))
+        src_a -= alocal;
+
+    switch (int((T.fbzColorPath >> 10) & 7u)) {
+        case 1:
+            msel_r = clocal_r;
+            msel_g = clocal_g;
+            msel_b = clocal_b;
+            break;
+        case 2:
+            msel_r = aother;
+            msel_g = aother;
+            msel_b = aother;
+            break;
+        case 3:
+            msel_r = alocal;
+            msel_g = alocal;
+            msel_b = alocal;
+            break;
+        case 4:
+            msel_r = tex_a[0];
+            msel_g = tex_a[0];
+            msel_b = tex_a[0];
+            break;
+        case 5:
+            msel_r = tex_r[0];
+            msel_g = tex_g[0];
+            msel_b = tex_b[0];
+            break;
+        default:
+            msel_r = 0;
+            msel_g = 0;
+            msel_b = 0;
+            break;
+    }
+
+    switch (int((T.fbzColorPath >> 19) & 7u)) {
+        case 1:
+            msel_a = alocal;
+            break;
+        case 2:
+            msel_a = aother;
+            break;
+        case 3:
+            msel_a = alocal;
+            break;
+        case 4:
+            msel_a = tex_a[0];
+            break;
+        default:
+            msel_a = 0;
+            break;
+    }
+
+    if (!FCP(13)) {
+        msel_r ^= 0xff;
+        msel_g ^= 0xff;
+        msel_b ^= 0xff;
+    }
+    msel_r++;
+    msel_g++;
+    msel_b++;
+
+    if (!FCP(22))
+        msel_a ^= 0xff;
+    msel_a++;
+
+    src_r = (src_r * msel_r) >> 8;
+    src_g = (src_g * msel_g) >> 8;
+    src_b = (src_b * msel_b) >> 8;
+    src_a = (src_a * msel_a) >> 8;
+
+    switch (int((T.fbzColorPath >> 14) & 3u)) {
+        case 1:
+            src_r += clocal_r;
+            src_g += clocal_g;
+            src_b += clocal_b;
+            break;
+        case 2:
+            src_r += alocal;
+            src_g += alocal;
+            src_b += alocal;
+            break;
+        default:
+            break;
+    }
+
+    if (((T.fbzColorPath >> 23) & 3u) != 0u)
+        src_a += alocal;
+
+    src_r = CLAMP(src_r);
+    src_g = CLAMP(src_g);
+    src_b = CLAMP(src_b);
+    src_a = CLAMP(src_a);
+
+    if (FCP(16)) {
+        src_r ^= 0xff;
+        src_g ^= 0xff;
+        src_b ^= 0xff;
+    }
+    if (FCP(25))
+        src_a ^= 0xff;
+
+    colbfog_r = src_r;
+    colbfog_g = src_g;
+    colbfog_b = src_b;
+
+    if ((T.fogMode & 0x01u) != 0u) { /* FOG_ENABLE */
+        int fcr = int((T.fogColor >> 16) & 0xffu);
+        int fcg = int((T.fogColor >> 8) & 0xffu);
+        int fcb = int(T.fogColor & 0xffu);
+
+        if ((T.fogMode & 0x20u) != 0u) { /* FOG_CONSTANT */
+            src_r += fcr;
+            src_g += fcg;
+            src_b += fcb;
+        } else {
+            int fog_r, fog_g, fog_b, fog_a = 0;
+            int fog_idx;
+
+            if ((T.fogMode & 0x02u) == 0u) { /* FOG_ADD */
+                fog_r = fcr;
+                fog_g = fcg;
+                fog_b = fcb;
+            } else
+                fog_r = fog_g = fog_b = 0;
+
+            if ((T.fogMode & 0x04u) == 0u) { /* FOG_MULT */
+                fog_r -= src_r;
+                fog_g -= src_g;
+                fog_b -= src_b;
+            }
+
+            switch (int(T.fogMode & 0x18u)) {
+                case 0:
+                    fog_idx = (w_depth >> 10) & 0x3f;
+
+                    fog_a = int(T.fog_table[fog_idx] & 0xffu);
+                    fog_a += (int((T.fog_table[fog_idx] >> 8) & 0xffu) * ((w_depth >> 2) & 0xff)) >> 10;
+                    break;
+                case 0x10: /* FOG_Z */
+                    fog_a = (z >> 20) & 0xff;
+                    break;
+                case 0x08: /* FOG_ALPHA */
+                    fog_a = CLAMP(ia >> 12);
+                    break;
+                default: /* FOG_W */
+                    fog_a = CLAMP(int((w >> 32) & 0xffl));
+                    break;
+            }
+            fog_a++;
+
+            fog_r = (fog_r * fog_a) >> 8;
+            fog_g = (fog_g * fog_a) >> 8;
+            fog_b = (fog_b * fog_a) >> 8;
+
+            if ((T.fogMode & 0x04u) != 0u) {
+                src_r = fog_r;
+                src_g = fog_g;
+                src_b = fog_b;
+            } else {
+                src_r += fog_r;
+                src_g += fog_g;
+                src_b += fog_b;
+            }
+        }
+
+        src_r = CLAMP(src_r);
+        src_g = CLAMP(src_g);
+        src_b = CLAMP(src_b);
+    }
+
+    if ((T.alphaMode & 1u) != 0u) {
+        int  a_ref = int(T.alphaMode >> 24);
+        bool pass;
+
+        switch (int((T.alphaMode >> 1) & 7u)) {
+            case 0:
+                pass = false;
+                break;
+            case 1:
+                pass = src_a < a_ref;
+                break;
+            case 2:
+                pass = src_a == a_ref;
+                break;
+            case 3:
+                pass = src_a <= a_ref;
+                break;
+            case 4:
+                pass = src_a > a_ref;
+                break;
+            case 5:
+                pass = src_a != a_ref;
+                break;
+            case 6:
+                pass = src_a >= a_ref;
+                break;
+            default:
+                pass = true;
+                break;
+        }
+        if (!pass) {
+            count(C_AFUNC);
+            return;
+        }
+    }
+
+    if ((T.alphaMode & (1u << 4)) != 0u) {
+        int src_afunc   = int((T.alphaMode >> 8) & 0xfu);
+        int dest_afunc  = int((T.alphaMode >> 12) & 0xfu);
+        int src_aafunc  = int((T.alphaMode >> 16) & 0xfu);
+        int dest_aafunc = int((T.alphaMode >> 20) & 0xfu);
+        int _a;
+        int newdest_r = 0, newdest_g = 0, newdest_b = 0;
+
+        if (FBZ(19) && ((T.flags & F_DITHERSUB) != 0u)) { /* dithersub */
+            if (!FBZ(11)) {
+                uint o  = uint(((real_y & 3) << 2) | (x & 3));
+                dest_r = arena8(DS_RB + uint(dest_r) * 16u + o);
+                dest_g = arena8(DS_G + uint(dest_g) * 16u + o);
+                dest_b = arena8(DS_RB + uint(dest_b) * 16u + o);
+            } else {
+                uint o  = uint(((real_y & 1) << 1) | (x & 1));
+                dest_r = arena8(DS_RB2 + uint(dest_r) * 4u + o);
+                dest_g = arena8(DS_G2 + uint(dest_g) * 4u + o);
+                dest_b = arena8(DS_RB2 + uint(dest_b) * 4u + o);
+            }
+        }
+
+        switch (dest_afunc) {
+            case 0x0: /* AZERO */
+                newdest_r = newdest_g = newdest_b = 0;
+                break;
+            case 0x1: /* ASRC_ALPHA */
+                newdest_r = (dest_r * src_a) / 255;
+                newdest_g = (dest_g * src_a) / 255;
+                newdest_b = (dest_b * src_a) / 255;
+                break;
+            case 0x2: /* A_COLOR */
+                newdest_r = (dest_r * src_r) / 255;
+                newdest_g = (dest_g * src_g) / 255;
+                newdest_b = (dest_b * src_b) / 255;
+                break;
+            case 0x3: /* ADST_ALPHA */
+                newdest_r = (dest_r * dest_a) / 255;
+                newdest_g = (dest_g * dest_a) / 255;
+                newdest_b = (dest_b * dest_a) / 255;
+                break;
+            case 0x4: /* AONE */
+                newdest_r = dest_r;
+                newdest_g = dest_g;
+                newdest_b = dest_b;
+                break;
+            case 0x5: /* AOMSRC_ALPHA */
+                newdest_r = (dest_r * (255 - src_a)) / 255;
+                newdest_g = (dest_g * (255 - src_a)) / 255;
+                newdest_b = (dest_b * (255 - src_a)) / 255;
+                break;
+            case 0x6: /* AOM_COLOR */
+                newdest_r = (dest_r * (255 - src_r)) / 255;
+                newdest_g = (dest_g * (255 - src_g)) / 255;
+                newdest_b = (dest_b * (255 - src_b)) / 255;
+                break;
+            case 0x7: /* AOMDST_ALPHA */
+                newdest_r = (dest_r * (255 - dest_a)) / 255;
+                newdest_g = (dest_g * (255 - dest_a)) / 255;
+                newdest_b = (dest_b * (255 - dest_a)) / 255;
+                break;
+            case 0xf: /* ACOLORBEFOREFOG */
+                newdest_r = (dest_r * colbfog_r) / 255;
+                newdest_g = (dest_g * colbfog_g) / 255;
+                newdest_b = (dest_b * colbfog_b) / 255;
+                break;
+            default:
+                break;
+        }
+
+        switch (src_afunc) {
+            case 0x0:
+                src_r = src_g = src_b = 0;
+                break;
+            case 0x1:
+                src_r = (src_r * src_a) / 255;
+                src_g = (src_g * src_a) / 255;
+                src_b = (src_b * src_a) / 255;
+                break;
+            case 0x2:
+                src_r = (src_r * dest_r) / 255;
+                src_g = (src_g * dest_g) / 255;
+                src_b = (src_b * dest_b) / 255;
+                break;
+            case 0x3:
+                src_r = (src_r * dest_a) / 255;
+                src_g = (src_g * dest_a) / 255;
+                src_b = (src_b * dest_a) / 255;
+                break;
+            case 0x4:
+                break;
+            case 0x5:
+                src_r = (src_r * (255 - src_a)) / 255;
+                src_g = (src_g * (255 - src_a)) / 255;
+                src_b = (src_b * (255 - src_a)) / 255;
+                break;
+            case 0x6:
+                src_r = (src_r * (255 - dest_r)) / 255;
+                src_g = (src_g * (255 - dest_g)) / 255;
+                src_b = (src_b * (255 - dest_b)) / 255;
+                break;
+            case 0x7:
+                src_r = (src_r * (255 - dest_a)) / 255;
+                src_g = (src_g * (255 - dest_a)) / 255;
+                src_b = (src_b * (255 - dest_a)) / 255;
+                break;
+            case 0xf: /* ASATURATE */
+                _a    = min(src_a, 255 - dest_a);
+                src_r = (src_r * _a) / 255;
+                src_g = (src_g * _a) / 255;
+                src_b = (src_b * _a) / 255;
+                break;
+            default:
+                break;
+        }
+
+        src_r += newdest_r;
+        src_g += newdest_g;
+        src_b += newdest_b;
+
+        src_r = CLAMP(src_r);
+        src_g = CLAMP(src_g);
+        src_b = CLAMP(src_b);
+
+        src_a = (((dest_aafunc == 4) ? dest_a * 256 : 0) + ((src_aafunc == 4) ? src_a * 256 : 0)) >> 8;
+    }
+
+    if (FBZ(8)) { /* dither */
+        if (FBZ(11)) {
+            uint o = uint(((real_y & 1) << 1) | (x & 1));
+            src_r  = arena8(D_RB2 + uint(src_r) * 4u + o);
+            src_g  = arena8(D_G2 + uint(src_g) * 4u + o);
+            src_b  = arena8(D_RB2 + uint(src_b) * 4u + o);
+        } else {
+            uint o = uint(((real_y & 3) << 2) | (x & 3));
+            src_r  = arena8(D_RB + uint(src_r) * 16u + o);
+            src_g  = arena8(D_G + uint(src_g) * 16u + o);
+            src_b  = arena8(D_RB + uint(src_b) * 16u + o);
+        }
+    } else {
+        src_r >>= 3;
+        src_g >>= 2;
+        src_b >>= 3;
+    }
+
+    if (FBZ(9)) /* FBZ_RGB_WMASK */
+        wr16(fb_a, uint(src_b | (src_g << 5) | (src_r << 11)));
+    if ((fbzMode & ((1u << 10) | (1u << 18))) == ((1u << 10) | (1u << 18)))
+        wr16(aux_a, uint(src_a));
+    else if ((fbzMode & ((1u << 10) | (1u << 4))) == ((1u << 10) | (1u << 4)))
+        wr16(aux_a, uint(new_depth));
+
+    count(C_OUT);
+}
+
+void
+main()
+{
+    uint r = gl_WorkGroupID.x;
+    int  x = int(gl_WorkGroupID.y * 64u + gl_LocalInvocationID.x);
+
+    if (r >= pc.nrows)
+        return;
+    for (uint k = 0u; k < rows[r].y; k++) {
+        uint si = pool[pc.idx_base + rows[r].x + k];
+        int  xs = spans[si].xs;
+        int  xe = spans[si].xe;
+
+        g_ti = uint(spans[si].tri);
+        if ((T.flags & F_XDIR_NEG) != 0u) {
+            if ((x > xs) || (x < xe))
+                continue;
+        } else if ((x < xs) || (x > xe))
+            continue;
+        pixel(si, x);
+    }
+}

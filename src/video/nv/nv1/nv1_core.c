@@ -211,6 +211,8 @@ nv1_recalctimings(svga_t *svga)
 {
     nv1_t *nv1 = svga->priv;
 
+    if (nv1->batch) /* a new mode: what the engine batched goes now */
+        nv1_batch_flush(nv1);
     nv1->native = nv1_native(nv1);
     if (!nv1->native)
         return;
@@ -624,6 +626,9 @@ nv1_ptimer_alarm(void *priv)
 static void
 nv1_vsync(svga_t *svga)
 {
+    nv1_t *nv1 = svga->priv;
+    if (nv1->batch) /* the frame's drawing reaches the screen */
+        nv1_batch_flush(nv1);
     nv1_raise(svga->priv, NV1_PGRAPH + 0x100, 0x100);
 }
 
@@ -715,6 +720,7 @@ nv1_reg_read_raw(nv1_t *nv1, uint32_t addr)
         return nv1->r_prm[(addr - NV1_PRM) >> 2];
     if (addr >= NV1_PRAMIN && addr < NV1_USER) {
         uint32_t v = nv1_ramin_to_vram(nv1, addr - NV1_PRAMIN);
+        nv1_batch_touch(nv1, v & ~3u, 4);
         return *(uint32_t *) &nv1->svga.vram[v & ~3u];
     }
     return 0;
@@ -856,7 +862,8 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
         return;
     }
     if (addr >= NV1_PRAMIN && addr < NV1_USER) {
-        uint32_t v                              = nv1_ramin_to_vram(nv1, addr - NV1_PRAMIN);
+        uint32_t v = nv1_ramin_to_vram(nv1, addr - NV1_PRAMIN);
+        nv1_batch_touch(nv1, v & ~3u, 4);
         *(uint32_t *) &nv1->svga.vram[v & ~3u] = val;
         nv1->svga.changedvram[v >> 12]         = nv1->svga.monitor->mon_changeframecount;
         return;
@@ -887,6 +894,7 @@ nv1_fb_readb(nv1_t *nv1, uint32_t addr)
 {
     if (!nv1_fb_present(nv1, addr))
         return 0x00;
+    nv1_batch_touch(nv1, addr & (nv1->vram_size - 1), 1);
     return nv1->svga.vram[addr & (nv1->vram_size - 1)];
 }
 
@@ -896,6 +904,7 @@ nv1_fb_writeb(nv1_t *nv1, uint32_t addr, uint8_t val)
     if (!nv1_fb_present(nv1, addr))
         return;
     addr &= nv1->vram_size - 1;
+    nv1_batch_touch(nv1, addr, 1);
     nv1->svga.vram[addr]               = val;
     nv1->svga.changedvram[addr >> 12] = nv1->svga.monitor->mon_changeframecount;
 }
@@ -910,8 +919,11 @@ nv1_space_readb(nv1_t *nv1, uint32_t addr)
     if (addr >= NV1_PRMIO && addr < NV1_PRMIO + 0x1000)
         return ((addr & 0xfff) >= 0x3b0 && (addr & 0xfff) < 0x3e0) ? nv1_vga_in(addr & 0xfff, nv1)
                                                                    : (((addr & 0xfff) == 0x201) ? inb(0x201) : nv1_prm_isa_prmio_read(nv1, addr & 0xfff));
-    if (addr >= NV1_PRMFB && addr < NV1_PRMFB + 0x20000)
+    if (addr >= NV1_PRMFB && addr < NV1_PRMFB + 0x20000) {
+        if (nv1->batch)
+            nv1_batch_flush(nv1);
         return svga_read(0xa0000 + (addr - NV1_PRMFB), &nv1->svga);
+    }
     if (addr >= NV1_PDAC && addr < NV1_PDAC + 0x1000)
         return (addr & 3) ? 0 : nv1_dac_read(nv1, addr - NV1_PDAC);
     return nv1_reg_read(nv1, addr & ~3u) >> ((addr & 3) * 8);
@@ -944,6 +956,8 @@ nv1_space_writeb(nv1_t *nv1, uint32_t addr, uint8_t val)
         return;
     }
     if (addr >= NV1_PRMFB && addr < NV1_PRMFB + 0x20000) {
+        if (nv1->batch)
+            nv1_batch_flush(nv1);
         svga_write(0xa0000 + (addr - NV1_PRMFB), val, &nv1->svga);
         return;
     }
@@ -1551,6 +1565,10 @@ nv1_init(const device_t *info)
     nv1_reset(nv1);
     nv1_audio_init(nv1);
     nv1_prm_isa_init(nv1);
+    /* "Draw 3D on the host GPU" (or NV1_GPU=1): triangles and texels
+       batched and drawn by a Vulkan kernel (nv1_gpu.c) */
+    if (device_get_config_int("gpu_raster") || (getenv("NV1_GPU") && (*getenv("NV1_GPU") == '1')))
+        nv1_batch_init(nv1);
 
     nv1_debug = nv1;
     debug_cmd_set_device_hook(nv1_debug_hook);
@@ -1572,6 +1590,7 @@ nv1_close(void *priv)
     mem_mapping_disable(&nv1->rmwin);
     mem_mapping_disable(&nv1->rombar);
     timer_disable(&nv1->alarm_timer);
+    nv1_batch_close(nv1);
     nv1_audio_close(nv1);
     svga_close(&nv1->svga);
     free(nv1->bios.rom);
@@ -1712,6 +1731,17 @@ static const device_config_t nv1_config[] = {
         },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -1835,6 +1865,17 @@ static const device_config_t stg2000_config[] = {
             { .description = "Arcade Racer",      .value = NV1_SAT_RACER  },
             { .description = ""                                           }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }

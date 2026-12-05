@@ -971,6 +971,352 @@ nv1_put(nv1_t *nv1, int x, int y, nv1_color_t s)
     }
 }
 
+/* ------------------------------------------------------------------------ */
+/* The GPU lane's batch                                                     */
+/* ------------------------------------------------------------------------ */
+
+/* With the "Draw 3D on the host GPU" option the triangles (TRI) and the
+   texel cells of TEXLIN/TEXQUAD are not drawn pixel by pixel as their
+   methods arrive: their coverage is found as now (nv1_triangle(),
+   nv1_texel(), in doubles) and the pixels go into a batch as spans, each
+   with its primitive's colour and the PGRAPH state nv1_put() reads. A flush
+   draws the batch on the host GPU (nv1_gpu.c: the per-pixel stage ported
+   to a compute kernel), or on the CPU by replaying the spans through
+   nv1_put() with that state put back -- the same calls in the same order
+   as drawing them at once. Everything else (RECT, LINE, BLIT, IFC, BITMAP,
+   IFM, ITM) flushes first and draws on the CPU, and so does every VRAM
+   access from outside the engine that meets the batch's rows
+   (nv1_batch_touch()), a mode change and every vertical sync.
+
+   The kernel gives each pixel to one invocation, so a batch may not have
+   two pixels on one VRAM address: all its states share one PFB layout (a
+   new one flushes first), and a pixel past its canvas row or VRAM (they
+   wrap: nv1_pixel_addr()) leaves the whole batch to the CPU.
+   NV1_GPU_VERIFY=1 draws every GPU batch on the CPU too, from the same
+   VRAM, and logs any byte that differs (the CPU's are kept). */
+typedef struct nv1_batch_t {
+    struct nv1_gpu_t *gpu;
+    nv1_gpu_state_t  *st;
+    nv1_gpu_prim_t   *pr;
+    nv1_gpu_span_t   *sp;
+    int               nst, npr, nsp;
+    int               open; /* a primitive is being batched: cur_prim */
+    int               cur_prim;
+    nv1_color_t       cur_c;
+    uint32_t          cfg0; /* the batch's PFB layout */
+    int               serial; /* its pixels alias: drawn on the CPU */
+    int               ylo, yhi;
+    int               verify;
+    uint8_t          *vbuf;
+    uint64_t          flushes, gpu_flushes, cpu_flushes, alias, v_bad;
+    int               logs;
+} nv1_batch_t;
+
+static void
+nv1_batch_state(nv1_t *nv1, nv1_gpu_state_t *s)
+{
+    memset(s, 0, sizeof(*s));
+    s->opts       = PG(PGRAPH_CTX_SWITCH);
+    s->cfg0       = nv1->r_pfb[0x200 >> 2];
+    s->canvas_cfg = PG(PGRAPH_CANVAS_CFG);
+    s->pat_shape  = PG(PGRAPH_PAT_SHAPE);
+    for (int i = 0; i < 2; i++) {
+        s->pat_bitmap[i] = PG(PGRAPH_PAT_BITMAP(i));
+        s->pat_rgb[i]    = PG(PGRAPH_PAT_RGB(i));
+        s->pat_a[i]      = PG(PGRAPH_PAT_A(i));
+        s->clip_min[i]   = PG(PGRAPH_CLIPRECT_MIN(i));
+        s->clip_max[i]   = PG(PGRAPH_CLIPRECT_MAX(i));
+    }
+    s->rop       = PG(PGRAPH_ROP);
+    s->rop8      = xlat_rop(opts(nv1) & 0x1f, PG(PGRAPH_ROP) & 0xff);
+    s->debug_a   = PG(PGRAPH_DEBUG_A);
+    s->chroma    = PG(PGRAPH_CHROMA);
+    s->plane     = PG(PGRAPH_PLANE);
+    s->clip_cfg  = PG(PGRAPH_CLIPRECT_CFG);
+    s->vram_size = nv1->vram_size;
+}
+
+/* The registers nv1_put() reads, from a state record (and back) */
+static void
+nv1_batch_apply(nv1_t *nv1, const nv1_gpu_state_t *s)
+{
+    PG(PGRAPH_CTX_SWITCH)     = s->opts;
+    nv1->r_pfb[0x200 >> 2]    = s->cfg0;
+    PG(PGRAPH_CANVAS_CFG)     = s->canvas_cfg;
+    PG(PGRAPH_PAT_SHAPE)      = s->pat_shape;
+    for (int i = 0; i < 2; i++) {
+        PG(PGRAPH_PAT_BITMAP(i))  = s->pat_bitmap[i];
+        PG(PGRAPH_PAT_RGB(i))     = s->pat_rgb[i];
+        PG(PGRAPH_PAT_A(i))       = s->pat_a[i];
+        PG(PGRAPH_CLIPRECT_MIN(i)) = s->clip_min[i];
+        PG(PGRAPH_CLIPRECT_MAX(i)) = s->clip_max[i];
+    }
+    PG(PGRAPH_ROP)          = s->rop;
+    PG(PGRAPH_DEBUG_A)      = s->debug_a;
+    PG(PGRAPH_CHROMA)       = s->chroma;
+    PG(PGRAPH_PLANE)        = s->plane;
+    PG(PGRAPH_CLIPRECT_CFG) = s->clip_cfg;
+}
+
+/* The VRAM bytes the batch can reach: its rows in each buffer. */
+static int
+nv1_batch_ranges(nv1_t *nv1, const nv1_batch_t *b, uint32_t *lo, uint32_t *hi)
+{
+    static const int w[8] = { 576, 640, 800, 1024, 1152, 1280, 1600, 1856 };
+    int      cpp  = (extr(b->cfg0, 8, 2) == 2) ? 2 : ((extr(b->cfg0, 8, 2) == 3) ? 4 : 1);
+    uint32_t rowb = (uint32_t) w[extr(b->cfg0, 4, 3)] * cpp;
+    int      db   = extr(b->cfg0, 12, 1);
+    uint32_t lim  = db ? nv1->vram_size / 2 : nv1->vram_size;
+    uint32_t a = (uint32_t) b->ylo * rowb, e = (uint32_t) (b->yhi + 1) * rowb;
+    if (e > lim)
+        e = lim;
+    if (a >= e)
+        return 0;
+    lo[0] = a;
+    hi[0] = e;
+    if (!db)
+        return 1;
+    lo[1] = a + lim;
+    hi[1] = e + lim;
+    return 2;
+}
+
+/* The spans through nv1_put(), in order, each with its state. */
+static void
+nv1_batch_replay(nv1_t *nv1, nv1_batch_t *b)
+{
+    nv1_gpu_state_t save;
+    uint32_t        beta = PG(PGRAPH_BETA);
+    int             cur  = -1;
+    nv1_batch_state(nv1, &save);
+    for (int i = 0; i < b->nsp; i++) {
+        const nv1_gpu_span_t *sp = &b->sp[i];
+        const nv1_gpu_prim_t *p  = &b->pr[sp->prim];
+        nv1_color_t           c;
+        if ((int) p->state != cur) {
+            cur = p->state;
+            nv1_batch_apply(nv1, &b->st[cur]);
+        }
+        PG(PGRAPH_BETA) = p->beta;
+        c.r = p->r, c.g = p->g, c.b = p->b, c.a = p->a, c.i = p->i, c.mode = p->mode;
+        for (int x = sp->x0; x < sp->x1; x++)
+            nv1_put(nv1, x, sp->y, c);
+    }
+    nv1_batch_apply(nv1, &save);
+    PG(PGRAPH_BETA) = beta;
+}
+
+static void
+nv1_batch_reset(nv1_batch_t *b)
+{
+    b->nst = b->npr = b->nsp = 0;
+    b->open = b->serial = 0;
+    b->ylo = 0x7fffffff;
+    b->yhi = -1;
+}
+
+void
+nv1_batch_flush(nv1_t *nv1)
+{
+    nv1_batch_t *b = nv1->batch;
+    uint32_t     lo[2], hi[2];
+    int          nr, why = -1, ok = 0;
+
+    if (!b)
+        return;
+    if (!b->nsp) {
+        nv1_batch_reset(b);
+        return;
+    }
+    b->flushes++;
+    nr = nv1_batch_ranges(nv1, b, lo, hi);
+    if (b->gpu && nr && !b->serial) {
+        ok = nv1_gpu_draw(b->gpu, b->st, b->nst, b->pr, b->npr, b->sp, b->nsp, nv1->svga.vram,
+                          b->verify ? b->vbuf : nv1->svga.vram, lo, hi, nr, &why);
+        if (ok && b->verify) {
+            uint64_t bad = 0;
+            uint32_t first = 0;
+            nv1_batch_replay(nv1, b);
+            for (int r = 0; r < nr; r++)
+                for (uint32_t a = lo[r]; a < hi[r]; a++)
+                    if (b->vbuf[a] != nv1->svga.vram[a]) {
+                        if (!bad)
+                            first = a;
+                        bad++;
+                    }
+            if (bad) {
+                b->v_bad++;
+                pclog("NV1 GPU verify: flush %llu: %llu bytes differ (first at %06X: GPU %02X, CPU %02X), %d spans, %d prims\n",
+                      (unsigned long long) b->flushes, (unsigned long long) bad, first, b->vbuf[first], nv1->svga.vram[first],
+                      b->nsp, b->npr);
+            } else if (!(b->gpu_flushes % 1000))
+                pclog("NV1 GPU verify: %llu GPU flushes compared, %llu differed\n", (unsigned long long) b->gpu_flushes + 1,
+                      (unsigned long long) b->v_bad);
+        } else if (ok) {
+            for (int r = 0; r < nr; r++)
+                for (uint32_t pg = lo[r] >> 12; pg <= ((hi[r] - 1) >> 12); pg++)
+                    nv1->svga.changedvram[pg] = nv1->svga.monitor->mon_changeframecount;
+        }
+    }
+    if (ok)
+        b->gpu_flushes++;
+    else {
+        if (b->gpu) {
+            if (b->serial)
+                b->alias++;
+            if (b->logs < 20) {
+                b->logs++;
+                pclog("NV1 GPU: batch of %d spans drawn on the CPU: %s\n", b->nsp,
+                      b->serial ? "its pixels alias (past the canvas row or VRAM)" : (!nr ? "no rows" : "the GPU could not draw it"));
+            }
+        }
+        b->cpu_flushes++;
+        nv1_batch_replay(nv1, b);
+    }
+    nv1_batch_reset(b);
+}
+
+/* A primitive of colour c starts: its state and colour recorded. */
+static void
+nv1_batch_begin(nv1_t *nv1, nv1_color_t c)
+{
+    nv1_batch_t    *b = nv1->batch;
+    nv1_gpu_state_t s;
+
+    nv1_batch_state(nv1, &s);
+    if ((b->nsp && (s.cfg0 != b->cfg0)) || (b->npr >= NV1_GPU_PRIMS))
+        nv1_batch_flush(nv1);
+    if (!b->nst || memcmp(&b->st[b->nst - 1], &s, sizeof(s))) {
+        if (b->nst >= NV1_GPU_STATES)
+            nv1_batch_flush(nv1);
+        b->st[b->nst++] = s;
+    }
+    if (!b->nsp)
+        b->cfg0 = s.cfg0;
+    nv1_gpu_prim_t *p = &b->pr[b->npr];
+    p->state = b->nst - 1;
+    p->r = c.r, p->g = c.g, p->b = c.b, p->a = c.a, p->i = c.i, p->mode = c.mode;
+    p->beta     = PG(PGRAPH_BETA);
+    b->cur_prim = b->npr++;
+    b->cur_c    = c;
+    b->open     = 1;
+}
+
+static void
+nv1_batch_end(nv1_t *nv1)
+{
+    if (nv1->batch)
+        nv1->batch->open = 0;
+}
+
+/* Before the engine draws on the CPU: the batch first. */
+static inline void
+nv1_batch_sync(nv1_t *nv1)
+{
+    if (nv1->batch && nv1->batch->nsp)
+        nv1_batch_flush(nv1);
+}
+
+/* Draw (or batch) one pixel of the open primitive. */
+static void
+nv1_emit(nv1_t *nv1, int x, int y, nv1_color_t s)
+{
+    nv1_batch_t *b = nv1->batch;
+    if (!b || !b->open) {
+        nv1_put(nv1, x, y, s);
+        return;
+    }
+    nv1_gpu_span_t *l = b->nsp ? &b->sp[b->nsp - 1] : NULL;
+    if (l && (l->prim == b->cur_prim) && (l->y == y) && (l->x1 == x))
+        l->x1++;
+    else {
+        if (b->nsp >= NV1_GPU_SPANS) {
+            nv1_batch_flush(nv1);
+            nv1_batch_begin(nv1, b->cur_c);
+        }
+        l       = &b->sp[b->nsp++];
+        l->y    = y;
+        l->x0   = x;
+        l->x1   = x + 1;
+        l->prim = b->cur_prim;
+    }
+    /* two of the batch's pixels on one address? */
+    {
+        int      w   = nv1_canvas_width(nv1);
+        uint32_t lim = extr(b->cfg0, 12, 1) ? nv1->vram_size / 2 : nv1->vram_size;
+        if ((x >= w) || ((uint64_t) ((uint64_t) y * w + x + 1) * nv1_cpp(nv1) > lim))
+            b->serial = 1;
+    }
+    if (y < b->ylo)
+        b->ylo = y;
+    if (y > b->yhi)
+        b->yhi = y;
+}
+
+void
+nv1_batch_touch_slow(nv1_t *nv1, uint32_t a, uint32_t len)
+{
+    nv1_batch_t *b = nv1->batch;
+    uint32_t     lo[2], hi[2];
+    int          nr;
+
+    if (!b->nsp)
+        return;
+    nr = nv1_batch_ranges(nv1, b, lo, hi);
+    for (int i = 0; i < nr; i++) {
+        if ((a < hi[i]) && ((a + len) > lo[i])) {
+            nv1_batch_flush(nv1);
+            return;
+        }
+    }
+}
+
+void
+nv1_batch_init(nv1_t *nv1)
+{
+    nv1_batch_t *b = calloc(1, sizeof(nv1_batch_t));
+    const char  *v = getenv("NV1_GPU_VERIFY");
+
+    b->gpu = nv1_gpu_init(nv1->vram_size);
+    if (!b->gpu) {
+        pclog("NV1 GPU: Vulkan not available, drawing on the CPU\n");
+        free(b);
+        return;
+    }
+    b->st     = malloc(sizeof(nv1_gpu_state_t) * NV1_GPU_STATES);
+    b->pr     = malloc(sizeof(nv1_gpu_prim_t) * NV1_GPU_PRIMS);
+    b->sp     = malloc(sizeof(nv1_gpu_span_t) * NV1_GPU_SPANS);
+    b->verify = v && (*v == '1');
+    if (b->verify) {
+        b->vbuf = malloc(nv1->vram_size);
+        pclog("NV1 GPU: verifying every GPU batch against the CPU\n");
+    }
+    nv1_batch_reset(b);
+    nv1->batch = b;
+}
+
+void
+nv1_batch_close(nv1_t *nv1)
+{
+    nv1_batch_t *b = nv1->batch;
+    if (!b)
+        return;
+    nv1_batch_flush(nv1);
+    pclog("NV1 GPU: %llu batches, %llu on the GPU, %llu on the CPU (%llu with aliasing pixels)%s\n",
+          (unsigned long long) b->flushes, (unsigned long long) b->gpu_flushes, (unsigned long long) b->cpu_flushes,
+          (unsigned long long) b->alias, b->verify ? "" : "");
+    if (b->verify)
+        pclog("NV1 GPU verify: %llu GPU batches compared, %llu differed\n", (unsigned long long) b->gpu_flushes,
+              (unsigned long long) b->v_bad);
+    nv1_gpu_close(b->gpu);
+    free(b->st);
+    free(b->pr);
+    free(b->sp);
+    free(b->vbuf);
+    free(b);
+    nv1->batch = NULL;
+}
+
 static void
 canvas_origin(nv1_t *nv1, int *ox, int *oy)
 {
@@ -983,6 +1329,7 @@ canvas_origin(nv1_t *nv1, int *ox, int *oy)
 static void
 nv1_fill(nv1_t *nv1, int x, int y, int w, int h, nv1_color_t s)
 {
+    nv1_batch_sync(nv1); /* drawn on the CPU: the batch first */
     int ox, oy, cx0, cy0, cx1, cy1;
     canvas_origin(nv1, &ox, &oy);
     clip_bounds(nv1, &cx0, &cy0, &cx1, &cy1);
@@ -1011,6 +1358,7 @@ in_clip(nv1_t *nv1, int x, int y)
 static void
 nv1_line(nv1_t *nv1, int x0, int y0, int x1, int y1, int last, nv1_color_t s)
 {
+    nv1_batch_sync(nv1); /* drawn on the CPU: the batch first */
     int ox, oy;
     canvas_origin(nv1, &ox, &oy);
     x0 += ox, y0 += oy, x1 += ox, y1 += oy;
@@ -1049,6 +1397,8 @@ nv1_triangle(nv1_t *nv1, const uint32_t *v, nv1_color_t s)
         if (y[i] > maxy)
             maxy = y[i];
     }
+    if (nv1->batch)
+        nv1_batch_begin(nv1, s);
     for (int yy = miny; yy < maxy; yy++) {
         double xs[3];
         int    n = 0;
@@ -1062,8 +1412,9 @@ nv1_triangle(nv1_t *nv1, const uint32_t *v, nv1_color_t s)
         double a = xs[0] < xs[1] ? xs[0] : xs[1], b = xs[0] < xs[1] ? xs[1] : xs[0];
         for (int xx = (int) (a + 0.5); xx < (int) (b + 0.5); xx++)
             if (in_clip(nv1, xx, yy))
-                nv1_put(nv1, xx, yy, s);
+                nv1_emit(nv1, xx, yy, s);
     }
+    nv1_batch_end(nv1);
 }
 
 /* BLIT: source and destination relative, copied in the order that keeps an
@@ -1072,6 +1423,7 @@ nv1_triangle(nv1_t *nv1, const uint32_t *v, nv1_color_t s)
 static void
 nv1_blit(nv1_t *nv1)
 {
+    nv1_batch_sync(nv1); /* drawn on the CPU: the batch first */
     int      ox, oy;
     uint32_t in = nv1->eng.blit_in, out = nv1->eng.blit_out, sz = PG(PGRAPH_SRC_COLOR);
     canvas_origin(nv1, &ox, &oy);
@@ -1125,6 +1477,7 @@ nv1_blit(nv1_t *nv1)
 static void
 nv1_upload_pixel(nv1_t *nv1, nv1_color_t c, int draw)
 {
+    nv1_batch_sync(nv1); /* drawn on the CPU: the batch first */
     int      ox, oy;
     uint32_t sw = nv1->eng.size_in & 0xffff;
     uint32_t wout = nv1->eng.size_out & 0xffff, hout = nv1->eng.size_out >> 16;
@@ -1244,6 +1597,8 @@ nv1_texel(nv1_t *nv1, int quad, uint32_t data)
     uint32_t old_beta = PG(PGRAPH_BETA);
     if (nv1->eng.beta_class)
         PG(PGRAPH_BETA) = tex_beta(nv1, quad, (s + 0.5) / ns, (t + 0.5) / nt);
+    if (nv1->batch)
+        nv1_batch_begin(nv1, c);
     for (int yy = (int) (miny - 0.5); yy <= (int) (maxy + 0.5); yy++)
         for (int xx = (int) (minx - 0.5); xx <= (int) (maxx + 0.5); xx++) {
             double fx = xx + 0.5, fy = yy + 0.5;
@@ -1255,8 +1610,9 @@ nv1_texel(nv1_t *nv1, int quad, uint32_t data)
                     in = 0;
             }
             if (in && in_clip(nv1, xx, yy))
-                nv1_put(nv1, xx, yy, c);
+                nv1_emit(nv1, xx, yy, c);
         }
+    nv1_batch_end(nv1);
     PG(PGRAPH_BETA) = old_beta;
     if (nv1->eng.pix == ns * nt)
         nv1_op_done(nv1);
@@ -1273,6 +1629,7 @@ static uint32_t
 ramin_rd(nv1_t *nv1, uint32_t addr)
 {
     uint32_t v = nv1_ramin_to_vram(nv1, addr) & ~3u;
+    nv1_batch_touch(nv1, v, 4);
     return *(uint32_t *) &nv1->svga.vram[v];
 }
 
@@ -1347,6 +1704,7 @@ nv1_op_done(nv1_t *nv1)
 static void
 nv1_ifm(nv1_t *nv1, uint32_t offset)
 {
+    nv1_batch_sync(nv1); /* drawn on the CPU: the batch first */
     int      ox, oy;
     uint32_t inst = PG(PGRAPH_DMA) & 0xffff;
     int      fmt  = extr(opts(nv1), 9, 4) % 5;
@@ -1373,6 +1731,7 @@ nv1_ifm(nv1_t *nv1, uint32_t offset)
 static void
 nv1_itm(nv1_t *nv1, uint32_t offset)
 {
+    nv1_batch_sync(nv1); /* drawn on the CPU: the batch first */
     int      ox, oy;
     uint32_t inst = PG(PGRAPH_DMA) & 0xffff;
     int      cpp  = nv1_cpp(nv1);
