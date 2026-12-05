@@ -6164,6 +6164,7 @@ typedef struct sis6326_gpu_t {
     int                   ntx;
     VkBufferCopy          up[2 * SIS_GPU_RANGES + 1], down[SIS_GPU_RANGES + 1];
     int                   verify;
+    int                   fullup;
     uint8_t              *vbuf_cpu, *vbuf_old; /* verify: the CPU's bytes, the bytes before */
     uint64_t              batches, gpu_batches, tris, gpu_tris, up_bytes, down_bytes, us_gpu;
     uint64_t              fb[SIS_GPU_FB_COUNT];
@@ -6204,6 +6205,7 @@ sis6326_gpu_init(sis6306_t *dev, size_t alloc)
     g->mirror     = mirror;
     g->status_off = mirror;
     g->verify     = getenv("SIS6326_3D_VERIFY") && (*getenv("SIS6326_3D_VERIFY") == '1');
+    g->fullup     = getenv("SIS6326_GPU_FULLUP") && (*getenv("SIS6326_GPU_FULLUP") == '1');
     if (g->verify) {
         g->vbuf_cpu = (uint8_t *) malloc(mirror);
         g->vbuf_old = (uint8_t *) malloc(mirror);
@@ -6541,6 +6543,8 @@ sis6326_gpu_shade(sis6306_t *dev)
     }
     for (int i = 0; i < g->ntx; i++)
         g->up[nup++] = (VkBufferCopy) { g->tx[i].lo, g->tx[i].lo, g->tx[i].hi - g->tx[i].lo };
+    if (g->fullup) /* SIS6326_GPU_FULLUP=1: all of VRAM, every batch */
+        g->up[nup++] = (VkBufferCopy) { 0, 0, g->mirror };
     nup   = sis6326_gpu_coalesce(g->up, nup);
     ndown = sis6326_gpu_coalesce(g->down, ndown);
     for (int i = 0; i < nup; i++) {
@@ -6610,6 +6614,39 @@ sis6326_gpu_cpu(sis6306_t *dev)
         sis6306_3d_raster_rows(dev, 0, 1, &g->prep[i]);
 }
 
+/* The last triangle of the batch whose colour or depth rows hold byte <a>, and its modes */
+static void
+sis6326_gpu_blame(const sis6326_gpu_t *g, uint32_t a)
+{
+    for (int i = g->ntris - 1; i >= 0; i--) {
+        const sis6306_3d_prepared_t *p = &g->prep[i];
+
+        for (int k = 0; k < 2; k++) {
+            const uint32_t base = k ? p->zbase : p->dst_base;
+            const uint32_t pitch = k ? p->zpitch : p->pitch;
+            const uint32_t bpp = k ? 2 : p->dst_bytespp;
+            int64_t        y, x;
+
+            if ((k && !p->ztest_en) || !pitch || (a < base))
+                continue;
+            y = (a - base) / pitch;
+            x = ((a - base) % pitch) / bpp;
+            if ((y < p->min_y) || (y > p->max_y) || (x < p->min_x) || (x > p->max_x))
+                continue;
+            nv_gpu_log("SiS 6326 GPU verify:   triangle %d of %d, %s at (%d,%d): fast %d/%d shade %u tex %d fmt %u min %u mag %d "
+                       "persp %d blend %d (%u,%u) texblend %u/%u fog %d alpha test %d/%u z %d/%d/%u key %d bpp %u "
+                       "levels %u bbox %d,%d-%d,%d area %g\n",
+                       i, g->ntris, k ? "depth" : "colour", (int) x, (int) y, p->common_fog565_fast, p->common_texfog565_fast,
+                       p->shade, p->tex_en, p->tex_fmt, p->tex_min, p->tex_mag_linear, p->persp_en, p->blend_en,
+                       p->blend_src, p->blend_dst, p->tex_blend, p->tex_alpha_blend, p->fog_en, p->alpha_test_en,
+                       p->alpha_test_mode, p->ztest_en, p->zwrite_en, p->zmode, p->tex_transparency_en, p->dst_bytespp,
+                       p->tex_max_level, p->min_x, p->min_y, p->max_x, p->max_y, (double) p->area);
+            return;
+        }
+    }
+    nv_gpu_log("SiS 6326 GPU verify:   no triangle of the batch covers %06X\n", a);
+}
+
 /* SIS6326_3D_VERIFY: the batch on the CPU, then on the GPU from the same
    bytes; the CPU's are kept */
 static void
@@ -6645,6 +6682,8 @@ sis6326_gpu_verify(sis6306_t *dev)
             nv_gpu_log("SiS 6326 GPU verify: batch %llu (%d triangles): %llu bytes differ, first at %06X (GPU %02X, CPU %02X)\n",
                        (unsigned long long) g->batches, g->ntris, (unsigned long long) diff, first,
                        dev->svga.vram[first], g->vbuf_cpu[first]);
+        if (g->verify_bad <= 32)
+            sis6326_gpu_blame(g, first);
     }
     for (int i = 0; i < g->nwr; i++)
         memcpy(dev->svga.vram + g->wr[i].lo, g->vbuf_cpu + g->wr[i].lo, g->wr[i].hi - g->wr[i].lo);

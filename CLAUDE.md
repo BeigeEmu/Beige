@@ -1588,7 +1588,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     ProX-1330's C&T BIOS 293)). C&T 69030 (`CHIPS_69030` in `vid_chips_69000.c`, pipeline A only;
     on-board on the RadiSys EM440). SiS 6326 (`vid_sis6306.c` `chip`; 62x5-style 2D, overlay, 3D;
     `sis6326_pci/agp/onboard` (M747); from SiS's driver: BAR2 relocated VGA, cursor mirror 8378h, turbo
-    queue room in 82A8h, texture slots after the frame buffer) and the SiS 5597/5598 VGA (the 6326 minus
+    queue room in 82A8h, texture slots after the frame buffer; its 3D optionally on the host GPU: option
+    `gpu_raster` "Draw 3D on the host GPU (Vulkan)", off, 6326 cards only, or `SIS6326_GPU=1` -- prepared
+    triangles are batched on the accelerator thread and drawn by `vid_sis6326_3d_gpu.comp` (SPIR-V via
+    `scripts/regen-sis6326-gpu-spv.sh`; the nv_gpu_vk plumbing, `float64` for shaderFloat64) on a VRAM mirror,
+    a workgroup per row, triangles in order, every float op as the CPU's (`precise`, `fdiv_cr`, x86 casts,
+    the LOD's double log2 in fp64 with a status word sending a batch too near a rounding boundary to the
+    CPU); drawn synchronously on 2D work, texture uploads, accel_sync, TSTATUS not idle and vblank; a
+    triangle whose rows overlap, whose colour and depth meet, whose texture reads its own writes or past
+    VRAM is drawn serially on the CPU (reasons logged at close); `SIS6326_3D_VERIFY=1` draws every batch
+    on both and logs any differing bytes, keeping the CPU's) and the SiS 5597/5598 VGA (the 6326 minus
     3D/MPEG/TV/AGP, 1039:0200) with its chipset (`MACHINE_CHIPSET_SIS_5597` on `sis_5581*.c`, frame buffer
     carved from the top of RAM; the ASUS SP97-XV). Matrox G200 (`vid_mga.c` G100 path; WARP is an idle
     stand-in that drops setup/vertex DMA; DSTORG/SRCORG folded in by `mystique_g200_org_apply/undo`;

@@ -649,7 +649,7 @@ half_log2(double x)
     float          fd  = uintBitsToFloat(fb - 1u);
     precise double mu  = (double(f) + double(fu)) * 0.5LF;
     precise double md  = (double(f) + double(fd)) * 0.5LF;
-    const double   eps = 1.0e-13LF;
+    const double   eps = 1.0e-13LF * abs(lam); /* the error of lam is relative: e + ln(m) or ln(m) alone */
 
     if ((abs(lam - mu) < eps) || (abs(lam - md) < eps))
         atomicOr(mem[pc.status], 1u);
