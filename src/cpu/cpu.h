@@ -1632,6 +1632,8 @@ extern int fpu_ferr_timing;
 extern void (*fpu_int_line)(int level);
 extern void fpu_int_set(int level);
 
+extern int fpu_irq;
+
 extern int in_lock;
 
 

@@ -152,9 +152,9 @@ weitek_update_intr(weitek_t *dev)
         return;
     dev->intr = intr;
     if (intr)
-        picint(1 << 13);
+        picint(1 << fpu_irq);
     else if (!fpu_ferr)
-        picintc(1 << 13);
+        picintc(1 << fpu_irq);
 }
 
 static void
@@ -746,7 +746,7 @@ weitek_close(void *priv)
     weitek_t *dev = (weitek_t *) priv;
 
     if (dev->intr && !fpu_ferr)
-        picintc(1 << 13);
+        picintc(1 << fpu_irq);
     free(dev);
 }
 
