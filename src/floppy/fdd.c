@@ -48,6 +48,9 @@
 #include <beige/disksizes.h>
 #include <beige/fat_image.h>
 #include <beige/plat_floppy_ioctl.h>
+#include <beige/fdd_pfi.h>
+#include <beige/fdd_pri.h>
+#include <beige/fdd_psi.h>
 
 /* Flags:
    Bit  0:  300 rpm supported;
@@ -161,6 +164,9 @@ static const struct
     { "IMG",  img_load,  img_close,  -1 },
     { "JSON", pcjs_load, pcjs_close, -1 },
     { "MFM",  mfm_load,  mfm_close,  -1 },
+    { "PFI",  pfi_load,  pfi_close,  -1 },
+    { "PRI",  pri_load,  pri_close,  -1 },
+    { "PSI",  psi_load,  psi_close,  -1 },
     { "TD0",  td0_load,  td0_close,  -1 },
     { "VFD",  img_load,  img_close,  -1 },
     { "XDF",  img_load,  img_close,  -1 },
