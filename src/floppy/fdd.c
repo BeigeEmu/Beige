@@ -51,6 +51,8 @@
 #include <beige/fdd_pfi.h>
 #include <beige/fdd_pri.h>
 #include <beige/fdd_psi.h>
+#include <beige/fdd_kryoflux.h>
+#include <beige/fdd_scp.h>
 
 /* Flags:
    Bit  0:  300 rpm supported;
@@ -167,6 +169,8 @@ static const struct
     { "PFI",  pfi_load,  pfi_close,  -1 },
     { "PRI",  pri_load,  pri_close,  -1 },
     { "PSI",  psi_load,  psi_close,  -1 },
+    { "RAW",  kryoflux_load, kryoflux_close, -1 },
+    { "SCP",  scp_load,  scp_close,  -1 },
     { "TD0",  td0_load,  td0_close,  -1 },
     { "VFD",  img_load,  img_close,  -1 },
     { "XDF",  img_load,  img_close,  -1 },
