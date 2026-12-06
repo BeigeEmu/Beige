@@ -175,6 +175,7 @@ target_link_libraries(Beige
     vid
     voodoo
     plat
+    plat_common
     ui
 )
 
@@ -389,6 +390,7 @@ if (APPLE)
 endif()
 
 add_subdirectory(osd)
+add_subdirectory(plat)
 
 # Beige: BIOS identification and beigebios-scan (the BIOS tester's scanner).
 if(BEIGE_BUILD_BIOS_TESTER)
@@ -403,7 +405,7 @@ elseif (QT)
     add_subdirectory(qt)
 else()
     add_compile_definitions(USE_SDL_UI)
-    add_subdirectory(unix)
+    add_subdirectory(sdl)
 endif()
 
 if(HAIKU)
