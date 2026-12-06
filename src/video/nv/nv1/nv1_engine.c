@@ -40,6 +40,8 @@
 
 #include "nv1.h"
 
+extern uint64_t nv_gpu_now_us(void); /* nv_gpu_vk.c */
+
 #define PF(a) nv1->r_pmc[(a) >> 2]
 #define PG(a) nv1->r_pgraph[((a) -0x400000) >> 2]
 
@@ -994,6 +996,23 @@ nv1_put(nv1_t *nv1, int x, int y, nv1_color_t s)
    wrap: nv1_pixel_addr()) leaves the whole batch to the CPU.
    NV1_GPU_VERIFY=1 draws every GPU batch on the CPU too, from the same
    VRAM, and logs any byte that differs (the CPU's are kept). */
+/* Which path draws a batch. A GPU batch is a round trip (upload, kernel, wait,
+   download) costing tens of microseconds whatever its size, and NASCAR's batches
+   are mostly small: there the CPU's replay is several times quicker. So each
+   batch goes where batches of its size (log2 of its pixel count) have been
+   cheaper, as measured on this host: both paths are timed, the first few batches
+   of a size class try each, and later the slower path gets a batch now and then
+   (nv1_path_retry()) so the times follow the host. Both paths write the same
+   bytes. */
+#define NV1_PATH_BUCKETS 24
+#define NV1_PATH_RETRY   64
+typedef struct {
+    double   us[2]; /* average host time: [0] CPU, [1] GPU */
+    uint32_t n[2];
+    uint32_t since;
+    uint64_t chose[2];
+} nv1_path_t;
+
 typedef struct nv1_batch_t {
     struct nv1_gpu_t *gpu;
     nv1_gpu_state_t  *st;
@@ -1010,6 +1029,10 @@ typedef struct nv1_batch_t {
     uint8_t          *vbuf;
     uint64_t          flushes, gpu_flushes, cpu_flushes, alias, v_bad;
     int               logs;
+    uint32_t          npx;  /* pixels in the batch */
+    int               path; /* NV1_GPU_PATH: 0 auto, 1 always the GPU, 2 always the CPU */
+    nv1_path_t        pb[NV1_PATH_BUCKETS];
+    uint64_t          auto_cpu;
 } nv1_batch_t;
 
 static void
@@ -1106,9 +1129,67 @@ nv1_batch_replay(nv1_t *nv1, nv1_batch_t *b)
     PG(PGRAPH_BETA) = beta;
 }
 
+static int
+nv1_path_bucket(uint32_t npx)
+{
+    int k = 0;
+    while ((npx >>= 1) && (k < NV1_PATH_BUCKETS - 1))
+        k++;
+    return k;
+}
+
+static uint32_t
+nv1_path_retry(const nv1_path_t *pt, int fast)
+{
+    double r = (pt->us[fast] > 0.0) ? (100.0 * pt->us[!fast] / pt->us[fast]) : NV1_PATH_RETRY;
+
+    if (r < NV1_PATH_RETRY)
+        return NV1_PATH_RETRY;
+    return (r > 1048576.0) ? 1048576 : (uint32_t) r;
+}
+
+/* 1: draw this batch on the GPU */
+static int
+nv1_path_gpu(nv1_batch_t *b, int k)
+{
+    nv1_path_t *pt = &b->pb[k];
+    int         fast;
+
+    if (b->path)
+        return b->path == 1;
+    for (int p = 1; p >= 0; p--)
+        if (pt->n[p] < 4)
+            return p;
+    fast = pt->us[1] < pt->us[0];
+    /* Retry the slower path about once per 100 times its extra cost, so
+       keeping the times current costs about 1%: a lone GPU batch took ~1 ms
+       against 5-40 us on the CPU at NASCAR's sizes, and a retry every 64th
+       batch had cost 6% of the run. */
+    if (++pt->since >= nv1_path_retry(pt, fast)) {
+        pt->since = 0;
+        return !fast;
+    }
+    return fast;
+}
+
+static void
+nv1_path_record(nv1_batch_t *b, int k, int gpu, uint64_t us)
+{
+    nv1_path_t *pt = &b->pb[k];
+
+    if (pt->n[gpu] < 4)
+        pt->us[gpu] = (pt->us[gpu] * pt->n[gpu] + (double) us) / (pt->n[gpu] + 1);
+    else
+        pt->us[gpu] = pt->us[gpu] * 0.875 + (double) us * 0.125;
+    if (pt->n[gpu] < 0xffffffffu)
+        pt->n[gpu]++;
+    pt->chose[gpu]++;
+}
+
 static void
 nv1_batch_reset(nv1_batch_t *b)
 {
+    b->npx = 0;
     b->nst = b->npr = b->nsp = 0;
     b->open = b->serial = 0;
     b->ylo = 0x7fffffff;
@@ -1120,7 +1201,8 @@ nv1_batch_flush(nv1_t *nv1)
 {
     nv1_batch_t *b = nv1->batch;
     uint32_t     lo[2], hi[2];
-    int          nr, why = -1, ok = 0;
+    int          nr, k, why = -1, ok = 0;
+    uint64_t     t0;
 
     if (!b)
         return;
@@ -1130,7 +1212,19 @@ nv1_batch_flush(nv1_t *nv1)
     }
     b->flushes++;
     nr = nv1_batch_ranges(nv1, b, lo, hi);
+    k  = nv1_path_bucket(b->npx);
+    if (b->gpu && nr && !b->serial && !nv1_path_gpu(b, k)) {
+        /* cheaper on the CPU at this size */
+        t0 = nv_gpu_now_us();
+        nv1_batch_replay(nv1, b);
+        nv1_path_record(b, k, 0, nv_gpu_now_us() - t0);
+        b->auto_cpu++;
+        b->cpu_flushes++;
+        nv1_batch_reset(b);
+        return;
+    }
     if (b->gpu && nr && !b->serial) {
+        t0 = nv_gpu_now_us();
         ok = nv1_gpu_draw(b->gpu, b->st, b->nst, b->pr, b->npr, b->sp, b->nsp, nv1->svga.vram,
                           b->verify ? b->vbuf : nv1->svga.vram, lo, hi, nr, &why);
         if (ok && b->verify) {
@@ -1156,6 +1250,7 @@ nv1_batch_flush(nv1_t *nv1)
             for (int r = 0; r < nr; r++)
                 for (uint32_t pg = lo[r] >> 12; pg <= ((hi[r] - 1) >> 12); pg++)
                     nv1->svga.changedvram[pg] = nv1->svga.monitor->mon_changeframecount;
+            nv1_path_record(b, k, 1, nv_gpu_now_us() - t0);
         }
     }
     if (ok)
@@ -1247,6 +1342,7 @@ nv1_emit(nv1_t *nv1, int x, int y, nv1_color_t s)
         if ((x >= w) || ((uint64_t) ((uint64_t) y * w + x + 1) * nv1_cpp(nv1) > lim))
             b->serial = 1;
     }
+    b->npx++;
     if (y < b->ylo)
         b->ylo = y;
     if (y > b->yhi)
@@ -1287,6 +1383,12 @@ nv1_batch_init(nv1_t *nv1)
     b->pr     = malloc(sizeof(nv1_gpu_prim_t) * NV1_GPU_PRIMS);
     b->sp     = malloc(sizeof(nv1_gpu_span_t) * NV1_GPU_SPANS);
     b->verify = v && (*v == '1');
+    v         = getenv("NV1_GPU_PATH");
+    b->path   = (v && !strcmp(v, "gpu")) ? 1 : ((v && !strcmp(v, "cpu")) ? 2 : 0);
+    if (b->verify)
+        b->path = 1; /* every batch through the GPU, and compared */
+    if (b->path)
+        pclog("NV1 GPU: every batch drawn on the %s (NV1_GPU_PATH)\n", (b->path == 1) ? "GPU" : "CPU");
     if (b->verify) {
         b->vbuf = malloc(nv1->vram_size);
         pclog("NV1 GPU: verifying every GPU batch against the CPU\n");
@@ -1308,6 +1410,13 @@ nv1_batch_close(nv1_t *nv1)
     if (b->verify)
         pclog("NV1 GPU verify: %llu GPU batches compared, %llu differed\n", (unsigned long long) b->gpu_flushes,
               (unsigned long long) b->v_bad);
+    pclog("NV1 GPU: %llu batches left to the CPU as quicker there\n", (unsigned long long) b->auto_cpu);
+    for (int i = 0; i < NV1_PATH_BUCKETS; i++) {
+        const nv1_path_t *pt = &b->pb[i];
+        if (pt->chose[0] || pt->chose[1])
+            pclog("NV1 GPU:   %u-%u pixels: CPU %llu batches (%.1f us), GPU %llu (%.1f us)\n", 1u << i, (2u << i) - 1,
+                  (unsigned long long) pt->chose[0], pt->us[0], (unsigned long long) pt->chose[1], pt->us[1]);
+    }
     nv1_gpu_close(b->gpu);
     free(b->st);
     free(b->pr);
