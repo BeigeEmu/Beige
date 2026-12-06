@@ -1863,6 +1863,22 @@ s3_savage_recalctimings(svga_t *svga)
                 break;
         }
 
+        /* CR67 bits 3:2 = 11: the streams processor composes the display, and
+           what is shown is the primary stream's window (MM81F0 x + 1 / y + 1,
+           MM81F4 width - 1 26:16, height 10:0), as on the ViRGE. Drivers lengthen
+           CR01 by a few characters in this mode for the streams pipeline (S3's
+           Win2000 Savage4 drivers: 1024 wide becomes CR01 81h, 1040 pixels),
+           which the screen does not show. */
+        if ((svga->crtc[0x67] & 0x0c) == 0x0c) {
+            int pri_w = ((dev->streams[(0x81f4 - 0x8180) >> 2] >> 16) & 0x7ff) + 1;
+            int pri_h = dev->streams[(0x81f4 - 0x8180) >> 2] & 0x7ff;
+
+            if ((pri_w > 1) && (pri_w < svga->hdisp))
+                svga->hdisp = pri_w;
+            if ((pri_h > 0) && (pri_h < svga->dispend))
+                svga->dispend = pri_h;
+        }
+
         /* The double-scanned low resolution modes, tiled, are drawn twice as
            wide, as svga_recalctimings() does for the linear renderers (which
            it cannot do for these; 86Box PR 9287). */
