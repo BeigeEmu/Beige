@@ -69,7 +69,7 @@ jobs:
       - name: Dependencies
         run: >-
           brew install ninja pkgconf qt sdl3 rtmidi openal-soft fluidsynth libslirp
-          libserialport libsndfile vulkan-headers zstd libusb freetype libpng
+          libserialport libsndfile vulkan-headers zstd libusb freetype libpng libarchive
       - uses: actions/checkout@v5
         with:
           submodules: recursive
@@ -79,6 +79,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DLATEST_VERSIONS=OFF \
             -DOpenAL_ROOT="$(brew --prefix openal-soft)" \
             -DLIBSERIALPORT_ROOT="$(brew --prefix libserialport)" \
+            -DLibArchive_ROOT="$(brew --prefix libarchive)" \
             -DCMAKE_INSTALL_PREFIX="$PWD/dist"
           cmake --build build -- -k 0
       - name: App bundle
