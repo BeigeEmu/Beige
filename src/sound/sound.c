@@ -145,6 +145,7 @@ static const SOUND_CARD sound_cards[] = {
     { &device_none                  },
     { &device_internal              },
     /* NEC C-BUS, added by the PC-9801VX integration. */
+    { &sb_16_ct2720_device          },
     { &pc98_26k_device              },
     { &pc98_86_device               },
     { &pc98_speakboard_device       },
