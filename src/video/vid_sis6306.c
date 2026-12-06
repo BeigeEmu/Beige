@@ -6179,6 +6179,23 @@ static const char *const sis6326_gpu_fb_name[SIS_GPU_FB_COUNT] = {
     "texture reading its own writes", "level of detail at a rounding boundary", "vkQueueSubmit failed"
 };
 
+/* Which path draws a batch (as the NV1's lane, nv1_engine.c). A GPU batch is a
+   round trip costing a fixed amount of host time whatever its size; small batches
+   are quicker drawn on the CPU (3DMark 99: the lane ran ~15% slower than the CPU
+   renderer). Each batch goes where batches of its size class (log2 of its
+   triangles' total area in pixels) have been cheaper on this host; the first few
+   of a class try both paths, and later the slower path gets one batch about every
+   100 times its extra cost, so the times follow the host. Both paths write the
+   same bytes. SIS6326_GPU_PATH=gpu|cpu forces one; SIS6326_3D_VERIFY forces the GPU. */
+#define SIS_PATH_BUCKETS 24
+#define SIS_PATH_RETRY   64
+typedef struct {
+    double   us[2]; /* average host time: [0] CPU, [1] GPU */
+    uint32_t n[2];
+    uint32_t since;
+    uint64_t chose[2];
+} sis6326_path_t;
+
 typedef struct sis6326_gpu_t {
     sis6326_vk_t           vk;
     uint32_t              mirror;     /* bytes of VRAM mirrored */
@@ -6200,6 +6217,10 @@ typedef struct sis6326_gpu_t {
     uint64_t              fb[SIS_GPU_FB_COUNT];
     uint64_t              cause_full, cause_hazard;
     uint64_t              verify_batches, verify_bad, verify_bytes;
+    double                npx;  /* the batch's triangles' area, in pixels */
+    int                   path; /* 0 auto, 1 always the GPU, 2 always the CPU */
+    sis6326_path_t        pb[SIS_PATH_BUCKETS];
+    uint64_t              auto_cpu;
 } sis6326_gpu_t;
 
 static struct sis6326_gpu_t *
@@ -6236,6 +6257,13 @@ sis6326_gpu_init(sis6306_t *dev, size_t alloc)
     g->status_off = mirror;
     g->verify     = getenv("SIS6326_3D_VERIFY") && (*getenv("SIS6326_3D_VERIFY") == '1');
     g->fullup     = getenv("SIS6326_GPU_FULLUP") && (*getenv("SIS6326_GPU_FULLUP") == '1');
+    {
+        const char *v = getenv("SIS6326_GPU_PATH");
+
+        g->path = (v && !strcmp(v, "gpu")) ? 1 : ((v && !strcmp(v, "cpu")) ? 2 : 0);
+        if (g->verify)
+            g->path = 1; /* every batch through the GPU, and compared */
+    }
     g->dbg_t      = -1;
     if (g->verify) {
         g->vbuf_cpu = (uint8_t *) malloc(mirror);
@@ -6512,6 +6540,7 @@ sis6326_gpu_add(sis6306_t *dev, const sis6306_3d_prepared_t *p)
         g->max_y = MAX(g->max_y, p->max_y);
     }
     g->prep[g->ntris++] = *p;
+    g->npx += fabs((double) p->area) * 0.5;
     for (int i = 0; i < n; i++)
         sis6326_gpu_merge(g->wr, &g->nwr, &w[i], 1);
     for (int i = 0; i < nt; i++)
@@ -6791,6 +6820,62 @@ sis6326_gpu_verify(sis6306_t *dev)
                    (unsigned long long) g->verify_bytes);
 }
 
+static int
+sis6326_path_bucket(double npx)
+{
+    int k = 0;
+
+    while ((npx >= 2.0) && (k < SIS_PATH_BUCKETS - 1)) {
+        npx *= 0.5;
+        k++;
+    }
+    return k;
+}
+
+static uint32_t
+sis6326_path_retry(const sis6326_path_t *pt, int fast)
+{
+    double r = (pt->us[fast] > 0.0) ? (100.0 * pt->us[!fast] / pt->us[fast]) : SIS_PATH_RETRY;
+
+    if (r < SIS_PATH_RETRY)
+        return SIS_PATH_RETRY;
+    return (r > 1048576.0) ? 1048576 : (uint32_t) r;
+}
+
+/* 1: draw this batch on the GPU */
+static int
+sis6326_path_gpu(sis6326_gpu_t *g, int k)
+{
+    sis6326_path_t *pt = &g->pb[k];
+    int             fast;
+
+    if (g->path)
+        return g->path == 1;
+    for (int p = 1; p >= 0; p--)
+        if (pt->n[p] < 4)
+            return p;
+    fast = pt->us[1] < pt->us[0];
+    if (++pt->since >= sis6326_path_retry(pt, fast)) {
+        pt->since = 0;
+        return !fast;
+    }
+    return fast;
+}
+
+static void
+sis6326_path_record(sis6326_gpu_t *g, int k, int gpu, uint64_t us)
+{
+    sis6326_path_t *pt = &g->pb[k];
+
+    if (pt->n[gpu] < 4)
+        pt->us[gpu] = (pt->us[gpu] * pt->n[gpu] + (double) us) / (pt->n[gpu] + 1);
+    else
+        pt->us[gpu] = pt->us[gpu] * 0.875 + (double) us * 0.125;
+    if (pt->n[gpu] < 0xffffffffu)
+        pt->n[gpu]++;
+    pt->chose[gpu]++;
+}
+
 /* Draw the batch (the accelerator thread only) */
 static void
 sis6326_gpu_flush(sis6306_t *dev)
@@ -6799,11 +6884,22 @@ sis6326_gpu_flush(sis6306_t *dev)
 
     ATOMIC_STORE(dev->gpu_flush_req, 0);
     if (g->ntris) {
+        const int      k  = sis6326_path_bucket(g->npx);
+        const uint64_t t0 = sis6326_vk_now_us();
+
         g->batches++;
         if (g->verify)
             sis6326_gpu_verify(dev);
-        else if (!sis6326_gpu_shade(dev))
+        else if (!sis6326_path_gpu(g, k)) {
+            /* quicker on the CPU at this size */
             sis6326_gpu_cpu(dev);
+            sis6326_path_record(g, k, 0, sis6326_vk_now_us() - t0);
+            g->auto_cpu++;
+        } else if (sis6326_gpu_shade(dev))
+            sis6326_path_record(g, k, 1, sis6326_vk_now_us() - t0);
+        else
+            sis6326_gpu_cpu(dev);
+        g->npx   = 0;
         g->ntris = 0;
         g->nwr   = 0;
         g->ntx   = 0;
@@ -6832,6 +6928,15 @@ sis6326_gpu_close(sis6306_t *dev)
         sis6326_vk_log("SiS 6326 GPU verify: %llu batches checked, %llu differ (%llu bytes)\n",
                    (unsigned long long) g->verify_batches, (unsigned long long) g->verify_bad,
                    (unsigned long long) g->verify_bytes);
+    sis6326_vk_log("SiS 6326 GPU: %llu batches left to the CPU as quicker there\n", (unsigned long long) g->auto_cpu);
+    for (int i = 0; i < SIS_PATH_BUCKETS; i++) {
+        const sis6326_path_t *pt = &g->pb[i];
+
+        if (pt->chose[0] || pt->chose[1])
+            sis6326_vk_log("SiS 6326 GPU:   %u-%u pixels: CPU %llu batches (%.1f us), GPU %llu (%.1f us)\n", 1u << i,
+                           (2u << i) - 1, (unsigned long long) pt->chose[0], pt->us[0], (unsigned long long) pt->chose[1],
+                           pt->us[1]);
+    }
     sis6326_vk_close(&g->vk);
     free(g->vbuf_cpu);
     free(g->vbuf_old);
