@@ -30,11 +30,7 @@
 #    include "macOSXGlue.h"
 #endif
 
-#ifdef USE_SDL2_LIB
-#include <SDL.h>
-#else
 #include <SDL3/SDL.h>
-#endif
 
 #include <beige/beige.h>
 #include <beige/mem.h>
