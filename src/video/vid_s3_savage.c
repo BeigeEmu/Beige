@@ -314,6 +314,7 @@ typedef struct savage_t {
         int      dwords_per_line;
         int      line, dword;
         int      mono;
+        int      mono_left, mono_pos; /* mono: dwords of the image still due, bytes of the row taken */
         uint32_t line_buf[2048];
 
         /* Text glyphs. */
@@ -1719,13 +1720,24 @@ s3_savage_recalctimings(svga_t *svga)
     svga_set_ramdac_type(svga, (svga->seqregs[0x1b] & 0x10) ? RAMDAC_8BIT : RAMDAC_6BIT);
     svga->lut_map = !!(svga->seqregs[0x1b] & 0x08);
 
-    if (!svga->scrblank) {
-        if (svga->crtc[0x43] & 0x80)
-            svga->dots_per_clock = ((svga->seqregs[1] & 1) ? 16 : 18);
-
-        if (svga->crtc[0x3a] & 0x10)
+    /* Beige: blanked (SR01 bit 5, as mode sets do) or in sync reset, the VGA
+       core leaves the character clock at 1, which shrank the display width
+       to the character count (128 pixels at 1024x768) and resized the
+       window; take the clock it picks with the screen on (upstream 86Box
+       594bb3fee), and the enhanced-mode clock as ever. */
+    if (svga->scrblank || !(svga->crtc[0x17] & 0x80)) {
+        if (!(svga->gdcreg[6] & 1) && !(svga->attrregs[0x10] & 1)) {
+            if (svga->seqregs[1] & 8)
+                svga->dots_per_clock = (svga->seqregs[1] & 1) ? 16 : 18;
+            else
+                svga->dots_per_clock = (svga->seqregs[1] & 1) ? 8 : 9;
+        } else
             svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
     }
+    if (svga->crtc[0x43] & 0x80)
+        svga->dots_per_clock = ((svga->seqregs[1] & 1) ? 16 : 18);
+    if (svga->crtc[0x3a] & 0x10)
+        svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
 
     svga->htotal = svga->crtc[0] + ((svga->crtc[0x5d] & 0x01) ? 0x100 : 0) + 5;
 
@@ -3302,8 +3314,13 @@ savage_pattern(savage_t *dev, int px, int py, int bytespp, int *opaque)
 
     *opaque = 1;
 
+    /* No pattern: the pattern is solid, the foreground colour (as upstream
+       86Box's engine has it). Windows' greyed (disabled) text is an XOR with
+       a solid brush (ROP 5Ah), an AND with the text's mono mask (88h) and the
+       XOR again, twice (white one pixel down-right, then grey): with a zero
+       pattern the XORs did nothing and the text came out black. */
     if (!pat)
-        return 0;
+        return dev->bci.p[P_COLOR0];
 
     if (pat == 3) { /* host mono: two dwords, one byte per row */
         uint8_t  row = (dev->bci.p[(py < 4) ? P_PAT0 : P_PAT1] >> ((py & 3) << 3)) & 0xff;
@@ -3589,6 +3606,15 @@ savage_packet_done(savage_t *dev)
                 dev->bci.w    = dev->bci.p[P_WH] & 0xfff;
                 dev->bci.h    = (dev->bci.p[P_WH] >> 16) & 0xfff;
                 dev->bci.mono = (src == 3);
+                /* Beige: mono host data is packed as an image across the plane:
+                   each scanline starts on the next byte and only the whole image
+                   is padded to a dword (upstream 86Box 34ab22f8d, from SciTech
+                   SNAP's 20x20 mono rectangle in 15 dwords). A single scanline
+                   takes the same dwords either way; a multi-row mono bitmap --
+                   Windows' greyed (disabled) text, drawn with DrawState -- read a
+                   dword per row ate the commands after it. */
+                dev->bci.mono_left = (dev->bci.h * ((dev->bci.w + 7) >> 3) + 3) >> 2;
+                dev->bci.mono_pos  = 0;
                 if (dev->bci.mono)
                     dev->bci.dwords_per_line = (dev->bci.w + 31) >> 5;
                 else
@@ -3597,6 +3623,10 @@ savage_packet_done(savage_t *dev)
                     dev->bci.dwords_per_line = sizeof(dev->bci.line_buf) / 4;
                 dev->bci.line  = 0;
                 dev->bci.dword = 0;
+                if (savage_bci_log)
+                    pclog("BCI host rect %08x: %dx%d at %d,%d, %d bytes/px, %d dwords a line, mono %d (%d dwords)\n", cmd,
+                          dev->bci.w, dev->bci.h, dev->bci.x, dev->bci.y, bytespp, dev->bci.dwords_per_line, dev->bci.mono,
+                          dev->bci.mono_left);
                 if (dev->bci.w && dev->bci.h && dev->bci.dwords_per_line)
                     dev->bci.state = BCI_HOSTDATA;
             } else
@@ -3814,6 +3844,15 @@ savage_set_register(savage_t *dev, int index, uint32_t val)
         addr = 0x8180 + ((index - 0xa0) << 2);
     else {
         switch (index) {
+            /* Beige: background and foreground colours, for commands that send
+               none of their own (SciTech SNAP loads them here before its
+               fills; upstream 86Box 34ab22f8d). */
+            case 0xd5:
+                dev->bci.p[P_COLOR1] = val;
+                return;
+            case 0xd6:
+                dev->bci.p[P_COLOR0] = val;
+                return;
             case 0xd7:
                 addr = 0x8128;
                 break;
@@ -4851,7 +4890,10 @@ savage4_tex_setup(savage_t *dev, int n, savage_tex_t *t)
     t->fmt    = (descr >> 8) & 0x0f;
     t->addr   = dev->regs3d[S4_TEX_ADDR0 + n];
     t->pal    = dev->regs3d[S4_TEX_PAL] & ~7;
-    t->palsys = t->pal > dev->svga.vram_mask;
+    /* the palette is in the texture's memory space (upstream 86Box 5e2b19e8d:
+       Unreal Tournament's menus, an AGP texture whose palette address is
+       small, read the palette from VRAM) */
+    t->palsys = t->addr & 1;
     t->xpr    = (dev->regs3d[S4_TEX_XPR] >> (n << 4)) & 0xffff;
     t->umode  = (ctrl >> 16) & 3;
     t->vmode  = (ctrl >> 18) & 3;
@@ -4885,9 +4927,13 @@ savage4_blend_stage(savage_t *dev, int n, uint32_t tex, uint32_t cur, uint32_t d
     uint32_t fac   = dev->regs3d[S4_TEX_COLOR];
     uint32_t arg1[4] = { tex, diff, fac, cur };
     uint32_t arg2[8] = { cur, diff, fac, spec, tex, 0, 0, 0 };
-    uint32_t c1    = arg1[tbc & 3];
+    /* Argument 1 select 2 on stage 1 is the texel (upstream 86Box 67b3ca1ea,
+       Mesa's TBC_Blend1/BlendInt1 loop the texture back through stage 1);
+       the blend alpha selects (TexCtrl 23:22, 29:28) keep the factor. */
+    uint32_t sel1[4] = { tex, diff, n ? tex : fac, cur };
+    uint32_t c1    = sel1[tbc & 3];
     uint32_t c2    = arg2[(tbc >> 2) & 7];
-    int      a1    = arg1[(tbc >> 16) & 3] >> 24;
+    int      a1    = sel1[(tbc >> 16) & 3] >> 24;
     int      a2    = arg2[(tbc >> 18) & 7] >> 24;
     int      ca    = arg1[(ctrl >> 22) & 3] >> 24;
     int      aa    = arg1[(ctrl >> 28) & 3] >> 24;
@@ -4931,9 +4977,15 @@ savage4_blend_stage(savage_t *dev, int n, uint32_t tex, uint32_t cur, uint32_t d
                 m2 = (tbc & 0x80) ? (int) (c1 >> 24) : x1;
                 break;
         }
+        /* add select 1 argument 2, 2 argument 1; doBlend is
+           Mod1 x Mod2 + Add x (1 - Mod2) (upstream 86Box 67b3ca1ea, from
+           Mesa's TBC_Add 18110C11h and TBC_DecalAlpha 00852A04h) */
         switch ((tbc >> 11) & 3) {
             case 1:
                 add = x2;
+                break;
+            case 2:
+                add = x1;
                 break;
             case 3:
                 add = ca;
@@ -4943,9 +4995,11 @@ savage4_blend_stage(savage_t *dev, int n, uint32_t tex, uint32_t cur, uint32_t d
                 break;
         }
         if (tbc & 0x2000)
-            add = (add * (255 - ca) + 127) / 255;
-        v = (m1 * m2 + 127) / 255;
-        v = (tbc & 0x4000) ? (v - add) : (v + add);
+            v = (m1 * m2 + add * (255 - m2) + 127) / 255;
+        else {
+            v = (m1 * m2 + 127) / 255;
+            v = (tbc & 0x4000) ? (v - add) : (v + add);
+        }
         if (tbc & 0x8000)
             v -= 128;
         if (tbc & 0x20000000)
@@ -4970,9 +5024,11 @@ savage4_blend_stage(savage_t *dev, int n, uint32_t tex, uint32_t cur, uint32_t d
     }
     add = (tbc & 0x1000000) ? a2 : 0;
     if (tbc & 0x2000000)
-        add = (add * (255 - aa) + 127) / 255;
-    v = (m1 * m2 + 127) / 255;
-    v = (tbc & 0x4000000) ? (v - add) : (v + add);
+        v = (m1 * m2 + add * (255 - m2) + 127) / 255;
+    else {
+        v = (m1 * m2 + 127) / 255;
+        v = (tbc & 0x4000000) ? (v - add) : (v + add);
+    }
 
     return out | ((uint32_t) savage_clamp255(v) << 24);
 }
@@ -5049,8 +5105,14 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
         }
 
         t = savage_3d_sample(dev, &dev->tex[ti], uv[ti * 2], uv[ti * 2 + 1], lod[ti], &raw, &near_a);
-        if (dev->tex[ti].transp && (dev->tex[ti].key ? (raw == dev->tex[ti].xpr) : (near_a == 0)))
-            return;
+        /* texXprEn (TexCtrl 21) is a colour key: a texel equal to TexXprClr
+           gets alpha 0 and goes on, the alpha test and blending decide
+           (upstream 86Box 480f463c9 and 88c7118dd). S3's Win9x drivers set it
+           on every stage with a key of 0 and Mesa without loading the key:
+           dropping the pixel punched holes in black texels, and dropping
+           zero-alpha texels lost additive layers (Quake III's banner). */
+        if (dev->tex[ti].transp && (raw == dev->tex[ti].xpr))
+            t &= 0x00ffffff;
         cur = savage4_blend_stage(dev, n, t, cur, diff, spec);
     }
 
@@ -5120,7 +5182,7 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
             int      e;
 
             memcpy(&bits, &depth, 4);
-            e = (int) (bits >> 23) - 127 + (int) ((zctrl >> 7) & 0xff);
+            e = (int) (bits >> 23) - 127 + (int8_t) ((zctrl >> 7) & 0xff); /* zExpOffset is signed */
             if (((int32_t) bits <= 0) || (e < 0))
                 zval = 0;
             else if (z32)
@@ -5312,10 +5374,14 @@ savage4_triangle(savage_t *dev, int i0, int i1, int i2)
     tl2 = savage_edge_top_left(x0, y0, x1, y1);
 
     for (int y = miny; y <= maxy; y++) {
-        double py = y + 0.5;
+        /* Beige: pixel centres at integer coordinates (the Direct3D convention;
+           upstream 86Box 88c7118dd): S3's OpenGL ICD subtracts 0.5 from every
+           vertex, so a full-screen quad arrives as -0.5..639.5 and centres at
+           x + 0.5 left its last row and column on the edges, undrawn. */
+        double py = y;
 
         for (int x = minx; x <= maxx; x++) {
-            double px = x + 0.5;
+            double px = x;
             double e0 = savage_edge(x1, y1, x2, y2, px, py);
             double e1 = savage_edge(x2, y2, x0, y0, px, py);
             double e2 = savage_edge(x0, y0, x1, y1, px, py);
@@ -5724,7 +5790,7 @@ savage4_gpu_triangle(savage_t *dev, int i0, int i1, int i2)
         return 1;
 
     t.flags = (savage_edge_top_left(x1, y1, x2, y2) ? SAVAGE_GPU_TL0 : 0) | (savage_edge_top_left(x2, y2, x0, y0) ? SAVAGE_GPU_TL1 : 0)
-        | (savage_edge_top_left(x0, y0, x1, y1) ? SAVAGE_GPU_TL2 : 0) | (dev->s4_z_from_w ? SAVAGE_GPU_ZFROMW : 0);
+        | (savage_edge_top_left(x0, y0, x1, y1) ? SAVAGE_GPU_TL2 : 0) | (dev->s4_z_from_w ? SAVAGE_GPU_ZFROMW : 0) | SAVAGE_GPU_ICTR;
     savage_gpu_edges(&t, x0, y0, x1, y1, x2, y2, area);
 
     if (dlc & 0x04000000) {
@@ -6185,6 +6251,24 @@ savage_bci_exec(savage_t *dev, uint32_t val)
             return;
 
         case BCI_HOSTDATA:
+            if (dev->bci.mono) {
+                int row_bytes = (dev->bci.w + 7) >> 3;
+
+                for (int b = 0; b < 4; b++) {
+                    if (dev->bci.line >= dev->bci.h)
+                        break; /* the image's padding */
+                    if (dev->bci.mono_pos < (int) sizeof(dev->bci.line_buf))
+                        ((uint8_t *) dev->bci.line_buf)[dev->bci.mono_pos] = val >> (b * 8);
+                    if (++dev->bci.mono_pos >= row_bytes) {
+                        savage_host_line(dev);
+                        dev->bci.mono_pos = 0;
+                        dev->bci.line++;
+                    }
+                }
+                if (--dev->bci.mono_left <= 0)
+                    dev->bci.state = BCI_IDLE;
+                return;
+            }
             dev->bci.line_buf[dev->bci.dword++] = val;
             if (dev->bci.dword >= dev->bci.dwords_per_line) {
                 savage_host_line(dev);

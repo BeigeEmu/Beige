@@ -814,9 +814,10 @@ blend_stage(int n, uint tx, uint cur, uint diff, uint spec)
     uint fac  = R(0x39);
     uint arg1[4] = uint[4](tx, diff, fac, cur);
     uint arg2[8] = uint[8](cur, diff, fac, spec, tx, 0u, 0u, 0u);
-    uint c1   = arg1[tbc & 3u];
+    uint sel1[4] = uint[4](tx, diff, (n != 0) ? tx : fac, cur); /* stage 1: select 2 is the texel */
+    uint c1   = sel1[tbc & 3u];
     uint c2   = arg2[(tbc >> 2) & 7u];
-    int  a1   = int(arg1[(tbc >> 16) & 3u] >> 24);
+    int  a1   = int(sel1[(tbc >> 16) & 3u] >> 24);
     int  a2   = int(arg2[(tbc >> 18) & 7u] >> 24);
     int  ca   = int(arg1[(ctrl >> 22) & 3u] >> 24);
     int  aa   = int(arg1[(ctrl >> 28) & 3u] >> 24);
@@ -864,6 +865,9 @@ blend_stage(int n, uint tx, uint cur, uint diff, uint spec)
             case 1u:
                 add = x2;
                 break;
+            case 2u:
+                add = x1;
+                break;
             case 3u:
                 add = ca;
                 break;
@@ -872,9 +876,11 @@ blend_stage(int n, uint tx, uint cur, uint diff, uint spec)
                 break;
         }
         if ((tbc & 0x2000u) != 0u)
-            add = (add * (255 - ca) + 127) / 255;
-        v = (m1 * m2 + 127) / 255;
-        v = ((tbc & 0x4000u) != 0u) ? (v - add) : (v + add);
+            v = (m1 * m2 + add * (255 - m2) + 127) / 255;
+        else {
+            v = (m1 * m2 + 127) / 255;
+            v = ((tbc & 0x4000u) != 0u) ? (v - add) : (v + add);
+        }
         if ((tbc & 0x8000u) != 0u)
             v -= 128;
         if ((tbc & 0x20000000u) != 0u)
@@ -899,9 +905,11 @@ blend_stage(int n, uint tx, uint cur, uint diff, uint spec)
     }
     add = ((tbc & 0x1000000u) != 0u) ? a2 : 0;
     if ((tbc & 0x2000000u) != 0u)
-        add = (add * (255 - aa) + 127) / 255;
-    v = (m1 * m2 + 127) / 255;
-    v = ((tbc & 0x4000000u) != 0u) ? (v - add) : (v + add);
+        v = (m1 * m2 + add * (255 - m2) + 127) / 255;
+    else {
+        v = (m1 * m2 + 127) / 255;
+        v = ((tbc & 0x4000000u) != 0u) ? (v - add) : (v + add);
+    }
 
     return o | (uint(clamp255(v)) << 24);
 }
@@ -971,8 +979,8 @@ s4_pixel(int x, int y, float z, float rhw, float uv[4], float lod[2], float cd[4
             }
         }
         t = tex_sample(ti, uv[ti * 2], uv[ti * 2 + 1], lod[ti], raw, near_a);
-        if ((S[st].tex[ti].transp != 0) && ((S[st].tex[ti].key != 0) ? (raw == S[st].tex[ti].xpr) : (near_a == 0u)))
-            return;
+        if ((S[st].tex[ti].transp != 0) && (raw == S[st].tex[ti].xpr))
+            t &= 0x00ffffffu; /* colour key: alpha 0, as the CPU renderer */
         cur = blend_stage(n, t, cur, diff, spec);
     }
 
@@ -1025,7 +1033,7 @@ s4_pixel(int x, int y, float z, float rhw, float uv[4], float lod[2], float cd[4
 
         if ((zctrl & 0x40000000u) != 0u) {
             uint bits = floatBitsToUint(depth);
-            int  e    = int(bits >> 23) - 127 + int((zctrl >> 7) & 0xffu);
+            int  e    = int(bits >> 23) - 127 + (int((zctrl >> 7) & 0xffu) << 24 >> 24); /* zExpOffset is signed */
 
             if ((int(bits) <= 0) || (e < 0))
                 zval = 0u;
@@ -1150,8 +1158,9 @@ void
 draw_pixel(uint t, int x, int y)
 {
     dbl   area = tri_d(T[t].area[0], T[t].area[1]);
-    dbl   px   = DF(float(x) + 0.5);
-    dbl   py   = DF(float(y) + 0.5);
+    float ctr  = ((T[t].flags & 0x20u) != 0u) ? 0.0 : 0.5; /* Savage4: integer centres */
+    dbl   px   = DF(float(x) + ctr);
+    dbl   py   = DF(float(y) + ctr);
     dbl   e[3], ea[3], eb[3];
     uint  fl   = T[t].flags;
     float w[3];
