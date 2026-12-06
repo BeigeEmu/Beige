@@ -7604,14 +7604,19 @@ sis6306_accel_sync(sis6306_t *dev)
     if (!dev->accel_needs_sync)
         return;
 
-    /* the GPU lane's batch is drawn by the accelerator thread */
-    if (dev->gpu)
-        ATOMIC_STORE(dev->gpu_flush_req, 1);
-
     while (sis6306_accel_pending(dev)) {
         const int accel_pending =
             (ATOMIC_LOAD(dev->accel_write_idx) != ATOMIC_LOAD(dev->accel_read_idx)) ||
             ATOMIC_LOAD(dev->accel_busy) || (dev->gpu && ATOMIC_LOAD(dev->gpu_pending));
+
+        /* The GPU lane's batch is drawn by the accelerator thread, when asked.
+           Ask on every pass, not once: a 2D command in the queue flushes the
+           batch itself (sis6306_d3_sync()) and clears the request, and the 3D
+           commands after it batch triangles again; asked only once, the thread
+           then left them pending and this loop waited for ever (3DMark 99,
+           2026-12-06: gpu_pending 1, gpu_flush_req 0, queue empty). */
+        if (dev->gpu && ATOMIC_LOAD(dev->gpu_pending))
+            ATOMIC_STORE(dev->gpu_flush_req, 1);
 
         sis6306_accel_wake(dev);
         sis6306_d3_wake(dev);
