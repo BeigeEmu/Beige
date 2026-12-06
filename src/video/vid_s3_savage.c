@@ -2274,7 +2274,13 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                     svga->hwcursor.y    = ((svga->crtc[0x48] << 8) | svga->crtc[0x49]) & 0x7ff;
                     svga->hwcursor.xoff = svga->crtc[0x4e] & 0x3f;
                     svga->hwcursor.yoff = svga->crtc[0x4f] & 0x3f;
-                    svga->hwcursor.addr = ((((svga->crtc[0x4c] << 8) | svga->crtc[0x4d]) & 0x1fff) * 1024) +
+                    /* Beige: the Savage4's start address is 15 bits of 1 KB
+                       (CR4C/CR4D bits 14-2 with 4 KB alignment): all
+                       of 32 MB. Masked to the Savage3D's 13 bits, a cursor
+                       above 8 MB -- Creative's 32 MB 3D Blaster Savage4 driver
+                       keeps it near the top -- was read from below 8 MB and
+                       showed as a black block. */
+                    svga->hwcursor.addr = ((((svga->crtc[0x4c] << 8) | svga->crtc[0x4d]) & ((dev->chip == SAVAGE_4) ? 0x7fff : 0x1fff)) * 1024) +
                                           (svga->hwcursor.yoff * 16);
                     break;
 
