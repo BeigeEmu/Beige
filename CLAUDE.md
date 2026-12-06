@@ -1421,7 +1421,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   for the P4B, whose BIOS boots no floppy here) and stress0; `run_counters.py` boots one and prints its counters; scripts in
   `tools/sse-jit/` (`sandra_time.py` times Sandra on `Work-Rigs\sse-jit\w98-p3`, P III, and `w98-p4`, P4B; `sandra_bench.py` on a running
   rig: `w2k-smp`, two P IIIs under Windows 2000, `w98-k62`, a K6-2 for MMX/3DNow!). A rig's `.stage-keep-images`
-  needs an image's path as `beige.cfg` has it: Beige rewrites paths as relative ones when it saves.
+  may list an image's path absolute or relative (stage-rig compares both resolved against the rig folder, case ignored).
 - Recompiler speed work (2026-11-21; plan, profiles and results in `F:\Claude\Beige\Reports\Dynarec speed plan
   2026-11-21.md`; rigs and scripts in `F:\Claude\Beige\Work-Rigs\dynarec-perf`). `BEIGE_JIT_STATS=1` (+ debug_cmd
   `jitstats [reset]`, which logs before it clears) counts block runs from C and by link (the x86-64 link routine's
@@ -3259,7 +3259,7 @@ rig's own folder's (v5 over the canonical path + '/', as `generateUuid()`; since
 moved or copied rig with a network card never meets the "moved or copied" box. It also removes every CD/DVD and floppy
 image from a rig's `beige.cfg` (`cdrom_NN_image_path`/`_iso_path`, `fdd_NN_fn` and their
 `_image_history_NN`; the drives stay); a rig anywhere under `Work-Rigs\` (also `Work-Rigs\<work>\<rig>`) keeps the paths listed in its
-`.stage-keep-images`. A development build gives every rig a `Beige-Debug.bat` (removed for a
+`.stage-keep-images` (absolute or relative to the rig, `/` or `\`; compared resolved, case ignored, since 2026-12-06). A development build gives every rig a `Beige-Debug.bat` (removed for a
 release build): it starts the rig with `--logfile beige.log`, `BEIGE_DEBUG_CMD=debug_cmd.txt` and
 `--automation tcp:<port>` (47000 + cksum of the rig's name mod 1000, in the file; token in the rig's
 `automation.token`) -- what a running machine is inspected through. It refuses while Beige runs from a rig.
