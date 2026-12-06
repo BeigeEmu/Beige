@@ -134,15 +134,14 @@ add_library(ui OBJECT
     haiku_vmmanager_system.cpp
     haiku_vmmanager_window.cpp
     ${HAIKU_ICON_SOURCE}
-    ${UNIX_DIR}/sdl_cdrom.c
     # The OSD's OpenGL 3 backend (Qt builds it as osd_backend), with
     # Haiku's GL headers instead of ImGui's GLX-based loader.
     haiku_imgui_opengl3.cpp
 )
 target_include_directories(ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${QT_DIR}
     ${CMAKE_SOURCE_DIR}/src/osd ${CMAKE_SOURCE_DIR}/src/osd/imgui)
-# Use the media menu's plat_cdrom_ui_update() (it records guest CD changes
-# in the image history, as Qt does) instead of the one in sdl_cdrom.c.
+# The media menu's own plat_cdrom_ui_update() records guest CD changes in the
+# image history, as Qt does (called from ui_notify(UI_NOTIFY_MEDIA)).
 target_compile_definitions(ui PRIVATE HAIKU_NATIVE_MEDIA)
 # The MIDI device choices of the device configuration dialog (as in Qt).
 if(RTMIDI)

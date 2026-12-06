@@ -23,6 +23,7 @@
 #include <beige/runctl.h>
 #include <beige/ui.h>
 #include <beige/version.h>
+#include <beige/media.h>
 #include "cpu.h"
 
 #include "sdl_render.h"

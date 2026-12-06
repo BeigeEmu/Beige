@@ -27,6 +27,8 @@
 #include <string>
 
 #include "haiku_frontend.hpp"
+#include <beige/media.h>
+extern "C" void plat_cdrom_ui_update(uint8_t id, uint8_t reload); /* haiku_mediamenu.cpp */
 #include "haiku_mainwindow.hpp"
 #include "haiku_monitorwindow.hpp"
 
@@ -410,6 +412,17 @@ ui_notify(int what)
         ui_emu_status(runctl_speed());
     } else if (what == UI_NOTIFY_SPEED)
         ui_emu_status(runctl_speed());
+    else if (what == UI_NOTIFY_MEDIA) {
+        /* The media menu refreshes a drive it changed itself; a CD-ROM the
+           guest changed (eject, tray) needs its menu and history updated. */
+        uint32_t cd = media_take_changed(MEDIA_CDROM);
+        for (int i = 0; cd; i++, cd >>= 1) {
+            if (cd & 1)
+                plat_cdrom_ui_update((uint8_t) i, 0);
+        }
+        for (int k = 0; k < MEDIA_KIND_MAX; k++)
+            (void) media_take_changed((media_kind_t) k);
+    }
 }
 
 } /* extern "C" */

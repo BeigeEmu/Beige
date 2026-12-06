@@ -701,9 +701,10 @@ extern int             cdrom_is_empty(const uint8_t id);
 extern int             cdrom_is_playing(const uint8_t id);
 extern int             cdrom_is_paused(const uint8_t id);
 /**
- * @brief Mounts an image, a folder or an ioctl:// host drive in a CD-ROM drive
- *        and signals the media change. Use cdrom_eject() and cdrom_reload()
- *        to eject and reload.
+ * @brief Mounts an image, a folder or an ioctl:// host drive in a CD-ROM drive.
+ *
+ * Signals the change to the emulated machine and reports it
+ * (media_changed()).
  *
  * @param id       Drive number.
  * @param path     Image path; NULL or an empty string ejects.
@@ -711,8 +712,23 @@ extern int             cdrom_is_paused(const uint8_t id);
  * @param left_out If not NULL, set to 0.
  * @return 0. A failed load leaves the drive empty.
  */
-extern int             cdrom_drive_mount(int id, const char *path, int wp, int *left_out);
+extern int             cdrom_mount(const uint8_t id, const char *path, int wp, int *left_out);
+/**
+ * @brief Ejects the disc from a CD-ROM drive and reports the change.
+ *
+ * Does nothing if the drive is empty.
+ *
+ * @param id Drive number.
+ */
 extern void            cdrom_eject(const uint8_t id);
+/**
+ * @brief Reloads the previous image into an empty CD-ROM drive (tray close)
+ *        and reports the change.
+ *
+ * Does nothing if the drive has a disc or no different previous image.
+ *
+ * @param id Drive number.
+ */
 extern void            cdrom_reload(const uint8_t id);
 
 extern void            cdrom_compute_ecc_block(cdrom_t *dev, uint8_t *parity, const uint8_t *data,
