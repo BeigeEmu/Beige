@@ -102,7 +102,6 @@ add_library(dev OBJECT
     mouse_ps2.c
     # Generic Intel 8255 core used by PC-98
     pc98_mouse.c
-    pc98_ppi8255.c
     mouse_serial.c
     mouse_upc.c
     nec_mate_unk.c
