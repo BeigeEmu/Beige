@@ -2419,8 +2419,7 @@ codegen_PF2IW(codeblock_t *block, uop_t *uop)
         host_arm64_BIT_V(block, REG_V2, REG_V_TEMP, REG_V1); /*the conversion where not a NaN*/
         host_arm64_FMOV_D_D(block, dest_reg, REG_V2);
     } else
-        fatal("PF2IW %02x %02x
-", uop->dest_reg_a_real, uop->src_reg_a_real);
+        fatal("PF2IW %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real);
 
     return 0;
 }
@@ -2738,8 +2737,7 @@ codegen_PI2FW(codeblock_t *block, uop_t *uop)
         host_arm64_SSHR_V2S(block, REG_V_TEMP, REG_V_TEMP, 16);
         host_arm64_SCVTF_V2S(block, dest_reg, REG_V_TEMP);
     } else
-        fatal("PI2FW %02x %02x
-", uop->dest_reg_a_real, uop->src_reg_a_real);
+        fatal("PI2FW %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real);
 
     return 0;
 }

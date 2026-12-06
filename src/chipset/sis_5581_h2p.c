@@ -191,8 +191,7 @@ sis_5597_shared_recalc(sis_5581_host_to_pci_t *dev)
 
     flushmmucache();
 
-    sis_5581_host_to_pci_log("SiS 5597 H2P: shared memory %u KB, RAM seen %u KB
-",
+    sis_5581_host_to_pci_log("SiS 5597 H2P: shared memory %u KB, RAM seen %u KB\n",
                              reserve >> 10, visible >> 10);
 }
 
