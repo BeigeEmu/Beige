@@ -219,7 +219,9 @@ adopt_roms() {
 # beige.cfg (the drives themselves stay).  A rig anywhere under Work-Rigs\
 # (Work-Rigs\<rig> or a work's own folder, Work-Rigs\<work>\<rig>) may keep
 # the images its work needs: one path per line in its .stage-keep-images,
-# exactly as beige.cfg has it.  Rigs\ rigs always lose them all.
+# absolute or relative to the rig folder, with / or \ (both sides are
+# compared resolved, case ignored, as Beige resolves a relative path against
+# the VM folder).  Rigs\ rigs always lose them all.
 strip_images() {
     RIG=$1
     CFG="$RIG/beige.cfg"
@@ -228,13 +230,25 @@ strip_images() {
     case "$RIG" in
         */Work-Rigs/?*) [ -f "$RIG/.stage-keep-images" ] && KEEP="$RIG/.stage-keep-images" ;;
     esac
-    awk -v BINMODE=3 -v keepfile="$KEEP" '
-        BEGIN { while ((getline k < keepfile) > 0) { sub(/\r$/, "", k); if (k != "") keep[k] = 1 } }
+    awk -v BINMODE=3 -v keepfile="$KEEP" -v rigdir="$(cygpath -m "$RIG")" '
+        function norm(p,    n, i, a, out, k) {
+            gsub(/\\/, "/", p)
+            if (p !~ /^[A-Za-z]:\// && p !~ /^\//) p = rigdir "/" p
+            n = split(p, a, "/"); k = 0
+            for (i = 1; i <= n; i++) {
+                if (a[i] == "." || (a[i] == "" && i > 1)) continue
+                if (a[i] == ".." && k > 1) { k--; continue }
+                out[++k] = a[i]
+            }
+            p = out[1]; for (i = 2; i <= k; i++) p = p "/" out[i]
+            return tolower(p)
+        }
+        BEGIN { while ((getline k < keepfile) > 0) { sub(/\r$/, "", k); if (k != "") keep[norm(k)] = 1 } }
         {
             line = $0; sub(/\r$/, "", line)
             if (line ~ /^[ \t]*(cdrom_[0-9][0-9]_(image_path|iso_path|image_history_[0-9][0-9])|fdd_[0-9][0-9]_(fn|image_history_[0-9][0-9]))[ \t]*=/) {
                 v = line; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
-                if (!(v in keep)) { dropped++; next }
+                if (!(norm(v) in keep)) { dropped++; next }
             }
             print
         }
