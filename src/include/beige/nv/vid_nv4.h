@@ -563,6 +563,17 @@ typedef struct nv4_s {
     uint32_t ramin_flip;    /* PRAMIN offset ^ ramin_flip = VRAM offset */
 
     rom_t         bios_rom;
+    /* Beige: the BIOS is an SST 29EE010 flash chip (nv4_flash_*): its
+       command state, the page being loaded and whether anything was
+       written (then saved as flash_nvr in the machine's nvr folder). */
+    uint8_t       flash_cycle;
+    uint8_t       flash_id;
+    uint8_t       flash_loading;
+    uint8_t       flash_dirty;
+    int32_t       flash_page;
+    uint8_t       flash_buf[128];
+    uint8_t       flash_loaded[128];
+    char          flash_nvr[64];
     mem_mapping_t mmio_mapping;
     mem_mapping_t lfb_mapping;
 

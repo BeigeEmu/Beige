@@ -31,6 +31,7 @@
 #include <beige/device.h>
 #include <beige/io.h>
 #include <beige/mem.h>
+#include <beige/nvr.h>
 #include <beige/pci.h>
 #include <beige/rom.h>
 #include <beige/timer.h>
@@ -76,12 +77,127 @@ static video_timings_t timing_nv4_agp = { .type = VIDEO_AGP, .write_b = 2, .writ
    ROM reads come from the first 64 KB of instance memory instead (the
    BIOS does this so that TV modes, which reuse the ROM pins, still read
    a ROM). */
+static void
+nv4_flash_save(nv4_t *nv4)
+{
+    FILE *fp;
+
+    if (!nv4->flash_dirty || !nv4->bios_rom.rom)
+        return;
+    fp = nvr_fopen(nv4->flash_nvr, "wb");
+    if (fp) {
+        fwrite(nv4->bios_rom.rom, 1, NV4_ROM_WINDOW, fp);
+        fclose(fp);
+    }
+}
+
+/* Beige: the BIOS chip is an SST 29EE010 (128 KB, 128-byte pages; the
+   card wires 64 KB of it to the PROM window), as NVIDIA's flasher for the
+   TNT2 boards (FLASH VER_G, Creative's GU25211G.EXE) knows it: SST ID
+   BFh/07h, entered with AAh 55h 80h AAh 55h 60h (or AAh 55h 90h) at
+   5555h/2AAAh and left with AAh 55h F0h (or a lone F0h); AAh 55h A0h opens
+   a page write -- the next bytes into one 128-byte page, written (the
+   rest of the page erased) once the page is full, another page is
+   written to or the chip is read -- and AAh 55h 80h AAh 55h 10h erases
+   the chip. Writes without that sequence are ignored (software data
+   protection), so only a flasher changes it. Done at once: the flasher's
+   polls read the data straight back. A changed chip is saved in the
+   machine's nvr folder (nv4_flash_save()), never the ROM set's image. */
+static void
+nv4_flash_commit(nv4_t *nv4)
+{
+    if (nv4->flash_loading && (nv4->flash_page >= 0)) {
+        uint8_t *page = nv4->bios_rom.rom + (nv4->flash_page & (NV4_ROM_WINDOW - 1) & ~0x7f);
+
+        for (int i = 0; i < 128; i++)
+            page[i] = nv4->flash_loaded[i] ? nv4->flash_buf[i] : 0xff;
+        if (!nv4->flash_dirty)
+            pclog("NV4: video BIOS flash written, kept in nvr\\%s\n", nv4->flash_nvr);
+        nv4->flash_dirty = 1;
+    }
+    nv4->flash_loading = 0;
+    nv4->flash_page    = -1;
+}
+
+static void
+nv4_flash_write(nv4_t *nv4, uint32_t off, uint8_t val)
+{
+    uint32_t cmd = off & 0x7fff;
+
+    if (!nv4->bios_rom.rom || (nv4->pbus_pci_nv20 & 1))
+        return; /* shadowed: the PROM pins are not driven */
+    off &= NV4_ROM_WINDOW - 1;
+
+    if (nv4->flash_loading) {
+        if ((nv4->flash_page < 0) || ((off & ~0x7f) == (uint32_t) nv4->flash_page)) {
+            if (nv4->flash_page < 0) {
+                nv4->flash_page = off & ~0x7f;
+                memset(nv4->flash_loaded, 0, sizeof(nv4->flash_loaded));
+            }
+            nv4->flash_buf[off & 0x7f]    = val;
+            nv4->flash_loaded[off & 0x7f] = 1;
+            return;
+        }
+        nv4_flash_commit(nv4); /* another page: this write is a command */
+    }
+
+    switch (nv4->flash_cycle) {
+        case 0:
+        case 3:
+            if ((cmd == 0x5555) && (val == 0xaa))
+                nv4->flash_cycle++;
+            else {
+                if (val == 0xf0)
+                    nv4->flash_id = 0;
+                nv4->flash_cycle = 0;
+            }
+            break;
+        case 1:
+        case 4:
+            nv4->flash_cycle = ((cmd == 0x2aaa) && (val == 0x55)) ? (nv4->flash_cycle + 1) : 0;
+            break;
+        case 2:
+            nv4->flash_cycle = 0;
+            if (cmd != 0x5555)
+                break;
+            if (val == 0xa0) {
+                nv4->flash_loading = 1;
+                nv4->flash_page    = -1;
+            } else if (val == 0x80)
+                nv4->flash_cycle = 3;
+            else if (val == 0x90)
+                nv4->flash_id = 1;
+            else if (val == 0xf0)
+                nv4->flash_id = 0;
+            break;
+        case 5:
+            nv4->flash_cycle = 0;
+            if (cmd != 0x5555)
+                break;
+            if (val == 0x10) {
+                memset(nv4->bios_rom.rom, 0xff, NV4_ROM_WINDOW);
+                if (!nv4->flash_dirty)
+                    pclog("NV4: video BIOS flash erased, kept in nvr\\%s\n", nv4->flash_nvr);
+                nv4->flash_dirty = 1;
+            } else if (val == 0x60)
+                nv4->flash_id = 1;
+            break;
+        default:
+            nv4->flash_cycle = 0;
+            break;
+    }
+}
+
 uint8_t
 nv4_rom_read(nv4_t *nv4, uint32_t off)
 {
     off &= NV4_ROM_WINDOW - 1;
     if (nv4->pbus_pci_nv20 & 1)
         return nv4_ramin_read8(nv4, off);
+    if (nv4->flash_loading)
+        nv4_flash_commit(nv4);
+    if (nv4->flash_id)
+        return (off & 1) ? 0x07 : 0xbf; /* SST, 29EE010 */
     return nv4->bios_rom.rom ? nv4->bios_rom.rom[off] : 0xff;
 }
 
@@ -107,12 +223,29 @@ nv4_rom_readl(uint32_t addr, void *priv)
 static int
 nv4_rom_load(nv4_t *nv4, const char *path)
 {
-    FILE *fp = rom_fopen(path, "rb");
+    FILE *fp;
 
     nv4->bios_rom.rom = malloc(NV4_ROM_WINDOW);
     memset(nv4->bios_rom.rom, 0xff, NV4_ROM_WINDOW);
     nv4->bios_rom.sz   = NV4_ROM_WINDOW;
     nv4->bios_rom.mask = NV4_ROM_WINDOW - 1;
+    nv4->flash_page    = -1;
+
+    /* Beige: a chip flashed before (nv4_flash_*) is the machine's own copy,
+       in its nvr folder; the ROM set's image is only ever read. */
+    snprintf(nv4->flash_nvr, sizeof(nv4->flash_nvr), "%s_flash.bin", nv4->board->name);
+    fp = nvr_fopen(nv4->flash_nvr, "rb");
+    if (fp) {
+        size_t n = fread(nv4->bios_rom.rom, 1, NV4_ROM_WINDOW, fp);
+        fclose(fp);
+        if (n == NV4_ROM_WINDOW) {
+            pclog("NV4: video BIOS from the flashed copy, nvr\\%s\n", nv4->flash_nvr);
+            return 1;
+        }
+        memset(nv4->bios_rom.rom, 0xff, NV4_ROM_WINDOW);
+    }
+
+    fp = rom_fopen(path, "rb");
     if (!fp)
         return 0;
     (void) !fread(nv4->bios_rom.rom, 1, NV4_ROM_WINDOW, fp);
@@ -208,7 +341,8 @@ nv4_mmio_write8_bytewide(nv4_t *nv4, uint32_t addr, uint8_t val)
         nv4_vga_out((addr & 0xfff) & 0x3ff, val, nv4);
     else if (addr >= NV4_PBUS_PCI_START && addr <= NV4_PBUS_PCI_END)
         nv4_pci_cfg_write(nv4, addr & 0xff, val);
-    /* PROM is read-only */
+    else if (addr >= NV4_PROM_START && addr <= NV4_PROM_END)
+        nv4_flash_write(nv4, addr - NV4_PROM_START, val);
 }
 
 /* A 32-bit register by its dword address. */
@@ -1193,6 +1327,9 @@ nv4_close(void *priv)
     nv4_3d_close(nv4);
     free(nv4->cel);
     svga_close(&nv4->svga);
+    if (nv4->flash_loading)
+        nv4_flash_commit(nv4);
+    nv4_flash_save(nv4);
     free(nv4->bios_rom.rom);
     free(nv4);
 }
