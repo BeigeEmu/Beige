@@ -779,6 +779,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Verified on the Savage4 (Manli AGP, Win98 SE, S3 4.11.01.8007): DxDiag's D3D7 test (32,096 batches), 3DMark 99 Max
   game tests and S3's Savage Island S3TC demo (4,784 batches, 4.39 M triangles, DXT1 textures) under verify mode: 0 bytes
   differed; no triangle went to the CPU. The Savage3D's path (`savage3d_gpu_triangle()`) has not run in a guest.
+  2026-12-06 (branch `savage4-creative`, report `F:\Claude\Beige\Reports\Creative Savage4 and flash chips 2026-12-06.md`):
+  the Creative 3D Blaster Savage4 (`savage4_creative_agp`, BIOS 1.02.4 default, 1.01.3, 1.01.3 sideband off, extracted
+  from Creative's DOS flashers with `F:\Claude\Beige\BIOS\_Tools\CreativeUnpack`; 32 MB default). Every Savage4 has an SST
+  29EE010 flash (`savage4_flash_*`): CRA1-CRA3 the address (raised at each CRA4 access), CRA4 the data; writes only with
+  CR36 bit 3 (BIOS programmable strap) and SR31 bit 0 clear; ID BFh/07h; page writes, chip erase, software data
+  protection; reads through the ROM BAR, which wins over the MMIO window it overlaps (Creative's flasher maps it at
+  BAR0 + 30000h, `savage4_rom_hit()`). A changed chip goes to the machine's nvr folder (`<card>[_<bios>]_flash.bin`), read
+  back at the next start; the ROM set's image is never written. The Creative card's chip also holds the factory
+  "reserved data area" at A800h ("savage_4" + 1 per byte, the subsystem IDs) its flasher refuses a card without.
+  Creative's SW1024JA flashed it (owner). Fixed the same day: a BCI rectangle with pattern type 0 takes the foreground
+  colour as its pattern (Windows' greyed text, XOR/AND/XOR with a solid brush, came out black with S3's and Creative's
+  drivers); the Savage4's cursor start address is 15 bits, 32 MB (Creative's driver keeps it above 8 MB: a black block).
+  Ported from upstream's own Savage4 (`Reports\...flash chips 2026-12-06.md` lists each): byte-packed mono host data
+  rows, BCI registers D5h/D6h (background/foreground), the texture colour key (TexCtrl 21) giving alpha 0 instead of
+  dropping the pixel (bit 20's alpha-0 discard gone), combiner add select 2 = argument 1 and doBlend Mod1 x Mod2 +
+  Add x (1 - Mod2), argument 1 select 2 on stage 1 = the texel, zExpOffset signed, the palette in the texture's memory
+  space, Savage4 pixel centres at integer coordinates (the lane's records carry `SAVAGE_GPU_ICTR`), the blanked display
+  keeping its width. The lane's kernel follows; `SAVAGE_3D_VERIFY` with Creative's OpenGL ICD (glxgears): 0 differed.
+  Not taken: upstream's render-thread work, and its Diamond Stealth III S540 BIOS (not in the ROM set).
 - ATI 3D Rage Pro (Mach64 GT-B family, `MACH64_FLAG_RAGEPRO`): the GT-B's 2D/3D engines and
   scaler (`vid_ati_mach64_accel.c`, `vid_ati_mach64_3d.c`) plus what the Rage Pro adds. Cards: "ATI
   3D Rage Pro AGP" (`mach64_ragepro`, "GB" 4742h, BGA, AGP capability at 50h, 2/4/8 MB, four BIOSes,
