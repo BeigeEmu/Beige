@@ -52,6 +52,7 @@ typedef struct savage_gpu_state_t {
 #define SAVAGE_GPU_TL2    0x04
 #define SAVAGE_GPU_ZFROMW 0x08 /* Savage4: s4_z_from_w */
 #define SAVAGE_GPU_LOD    0x10 /* Savage3D: do_lod */
+#define SAVAGE_GPU_ICTR   0x20 /* Savage4: pixel centres at integer coordinates */
 
 /* A triangle after the CPU's set-up (winding, flat colours, W, the
    Savage3D's texture wrap), with its edge functions' binary64 terms:

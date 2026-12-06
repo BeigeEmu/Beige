@@ -7,7 +7,7 @@
  *          This file is part of the Beige distribution.
  *
  *          S3 Savage3D (86C390/86C391) emulation: the STB Nitro 3200;
- *          S3 Savage4 (86C394-397): Manli S3 Savage4 and DH-Savage4.
+ *          S3 Savage4 (86C394-397): Manli S3 Savage4 and DH-Savage4, Creative 3D Blaster Savage4.
  *
  *          The VGA core and the S3 extended CRTC/sequencer registers follow
  *          the ViRGE line; the 2D engine is the Burst Command Interface (BCI):
@@ -63,6 +63,7 @@
 #include <beige/mem.h>
 #include <beige/pci.h>
 #include <beige/rom.h>
+#include <beige/nvr.h>
 #include <beige/device.h>
 #include <beige/plat.h>
 #include <beige/video.h>
@@ -79,6 +80,10 @@
 #define ROM_STB_NITRO_3200   "roms/video/s3savage/n32_110.rom"
 #define ROM_MANLI_SAVAGE4    "roms/video/s3savage/savage4_manli_v2.1d11.bin"
 #define ROM_MANLI_DH_SAVAGE4 "roms/video/s3savage/savage4_manli_dh_v2.1d32.bin"
+/* Beige: Creative 3D Blaster Savage4 (CT6850), from Creative's DOS flashers SW1024JA/SW1013IA/SV1013IA. */
+#define ROM_CREATIVE_SAVAGE4_1024      "roms/video/s3savage/creative_3dblaster_savage4_1.02.4.bin"
+#define ROM_CREATIVE_SAVAGE4_1013      "roms/video/s3savage/creative_3dblaster_savage4_1.01.3.bin"
+#define ROM_CREATIVE_SAVAGE4_1013_NOSB "roms/video/s3savage/creative_3dblaster_savage4_1.01.3_nosb.bin"
 
 #define SAVAGE_VRAM_SIZE   (8 << 20)
 
@@ -195,6 +200,12 @@ typedef struct savage_tex_t {
 typedef struct savage_t {
     svga_t svga;
 
+    /* Beige: the Savage4's BIOS flash chip (savage4_flash_*) */
+    uint8_t flash_cycle, flash_id, flash_loading, flash_dirty;
+    int32_t flash_page;
+    uint8_t flash_buf[128], flash_loaded[128];
+    char    flash_nvr[96];
+
     rom_t         bios_rom;
     mem_mapping_t linear_mapping;
     mem_mapping_t mmio_mapping;
@@ -303,6 +314,7 @@ typedef struct savage_t {
         int      dwords_per_line;
         int      line, dword;
         int      mono;
+        int      mono_left, mono_pos; /* mono: dwords of the image still due, bytes of the row taken */
         uint32_t line_buf[2048];
 
         /* Text glyphs. */
@@ -1708,13 +1720,24 @@ s3_savage_recalctimings(svga_t *svga)
     svga_set_ramdac_type(svga, (svga->seqregs[0x1b] & 0x10) ? RAMDAC_8BIT : RAMDAC_6BIT);
     svga->lut_map = !!(svga->seqregs[0x1b] & 0x08);
 
-    if (!svga->scrblank) {
-        if (svga->crtc[0x43] & 0x80)
-            svga->dots_per_clock = ((svga->seqregs[1] & 1) ? 16 : 18);
-
-        if (svga->crtc[0x3a] & 0x10)
+    /* Beige: blanked (SR01 bit 5, as mode sets do) or in sync reset, the VGA
+       core leaves the character clock at 1, which shrank the display width
+       to the character count (128 pixels at 1024x768) and resized the
+       window; take the clock it picks with the screen on (upstream 86Box
+       594bb3fee), and the enhanced-mode clock as ever. */
+    if (svga->scrblank || !(svga->crtc[0x17] & 0x80)) {
+        if (!(svga->gdcreg[6] & 1) && !(svga->attrregs[0x10] & 1)) {
+            if (svga->seqregs[1] & 8)
+                svga->dots_per_clock = (svga->seqregs[1] & 1) ? 16 : 18;
+            else
+                svga->dots_per_clock = (svga->seqregs[1] & 1) ? 8 : 9;
+        } else
             svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
     }
+    if (svga->crtc[0x43] & 0x80)
+        svga->dots_per_clock = ((svga->seqregs[1] & 1) ? 16 : 18);
+    if (svga->crtc[0x3a] & 0x10)
+        svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
 
     svga->htotal = svga->crtc[0] + ((svga->crtc[0x5d] & 0x01) ? 0x100 : 0) + 5;
 
@@ -1968,6 +1991,165 @@ s3_savage_update_bank(savage_t *dev)
         svga->write_bank = svga->read_bank = dev->bank << 14;
 }
 
+/* Beige: the Savage4's BIOS chip is flash, reached through CRA1-CRA3 (a
+   20-bit address, raised by one at every CRA4 access) and CRA4 (the data).
+   Writes reach the chip only while CR36 bit 3 (the BIOS
+   Programmability strap) reads 0 and SR31 bit 0 gives the multiplexed
+   pins to the ROM: Creative's flasher (SW1024JA) clears both before it
+   writes and puts them back after; the strap reads 1 at reset. The chip is
+   an SST 29EE010 (that flasher knows it, with the 39SF010, W29EE011,
+   AT29LV512, AT49F512, Am29F010 and MX28F1000), its first 64 KB the BIOS
+   window: ID BFh/07h, entered with AAh 55h 80h AAh 55h 60h (or AAh 55h
+   90h) at 5555h/2AAAh, left with AAh 55h F0h or a lone F0h; AAh 55h A0h
+   opens a page write -- the next bytes into one 128-byte page, written
+   (the rest of the page erased) once another page is written or the chip
+   is read -- and AAh 55h 80h AAh 55h 10h erases the chip. Without those
+   sequences writes are ignored (software data protection). A changed chip
+   is kept in the machine's nvr folder (savage4_flash_save()), never in the
+   ROM set's image, and read from there at the next start. */
+static void
+savage4_flash_save(savage_t *dev)
+{
+    FILE *fp;
+
+    if (!dev->flash_dirty || !dev->bios_rom.rom)
+        return;
+    fp = nvr_fopen(dev->flash_nvr, "wb");
+    if (fp) {
+        fwrite(dev->bios_rom.rom, 1, 0x10000, fp);
+        fclose(fp);
+    }
+}
+
+static void
+savage4_flash_commit(savage_t *dev)
+{
+    if (dev->flash_loading && (dev->flash_page >= 0)) {
+        uint8_t *page = dev->bios_rom.rom + (dev->flash_page & 0xff80);
+
+        for (int i = 0; i < 128; i++)
+            page[i] = dev->flash_loaded[i] ? dev->flash_buf[i] : 0xff;
+        if (!dev->flash_dirty)
+            pclog("Savage4: video BIOS flash written, kept in nvr\\%s\n", dev->flash_nvr);
+        dev->flash_dirty = 1;
+    }
+    dev->flash_loading = 0;
+    dev->flash_page    = -1;
+}
+
+static uint32_t
+savage4_flash_addr(svga_t *svga)
+{
+    uint32_t a = svga->crtc[0xa1] | (svga->crtc[0xa2] << 8) | ((svga->crtc[0xa3] & 0x0f) << 16);
+
+    /* the next CRA4 access is to the next byte */
+    svga->crtc[0xa1] = (a + 1) & 0xff;
+    svga->crtc[0xa2] = ((a + 1) >> 8) & 0xff;
+    svga->crtc[0xa3] = (svga->crtc[0xa3] & 0xf0) | (((a + 1) >> 16) & 0x0f);
+    return a;
+}
+
+static uint8_t
+savage4_flash_read(savage_t *dev, uint32_t a)
+{
+    if (dev->flash_loading)
+        savage4_flash_commit(dev);
+    if (dev->flash_id)
+        return (a & 1) ? 0x07 : 0xbf; /* SST, 29EE010 */
+    return dev->bios_rom.rom ? dev->bios_rom.rom[a & 0xffff] : 0xff;
+}
+
+/* The BIOS window (the PCI ROM BAR) reads the chip: in ID mode its ID,
+   which is where Creative's flasher looks for it (it never reads CRA4). */
+static uint8_t
+savage4_rom_read(uint32_t addr, void *priv)
+{
+    savage_t *dev = (savage_t *) priv;
+
+    return savage4_flash_read(dev, addr & dev->bios_rom.mask);
+}
+
+static uint16_t
+savage4_rom_readw(uint32_t addr, void *priv)
+{
+    return savage4_rom_read(addr, priv) | (savage4_rom_read(addr + 1, priv) << 8);
+}
+
+static uint32_t
+savage4_rom_readl(uint32_t addr, void *priv)
+{
+    return savage4_rom_readw(addr, priv) | (savage4_rom_readw(addr + 2, priv) << 16);
+}
+
+static void
+savage4_flash_write(savage_t *dev, uint32_t a, uint8_t val)
+{
+    uint32_t cmd = a & 0x7fff;
+    uint32_t off = a & 0xffff;
+
+    if (!dev->bios_rom.rom || (dev->svga.crtc[0x36] & 0x08) || (dev->svga.seqregs[0x31] & 0x01))
+        return; /* not programmable, or the pins are the panel's */
+
+    if (dev->flash_loading) {
+        if ((dev->flash_page < 0) || ((off & 0xff80) == (uint32_t) dev->flash_page)) {
+            if (dev->flash_page < 0) {
+                dev->flash_page = off & 0xff80;
+                memset(dev->flash_loaded, 0, sizeof(dev->flash_loaded));
+            }
+            dev->flash_buf[off & 0x7f]    = val;
+            dev->flash_loaded[off & 0x7f] = 1;
+            return;
+        }
+        savage4_flash_commit(dev); /* another page: this write is a command */
+    }
+
+    switch (dev->flash_cycle) {
+        case 0:
+        case 3:
+            if ((cmd == 0x5555) && (val == 0xaa))
+                dev->flash_cycle++;
+            else {
+                if (val == 0xf0)
+                    dev->flash_id = 0;
+                dev->flash_cycle = 0;
+            }
+            break;
+        case 1:
+        case 4:
+            dev->flash_cycle = ((cmd == 0x2aaa) && (val == 0x55)) ? (dev->flash_cycle + 1) : 0;
+            break;
+        case 2:
+            dev->flash_cycle = 0;
+            if (cmd != 0x5555)
+                break;
+            if (val == 0xa0) {
+                dev->flash_loading = 1;
+                dev->flash_page    = -1;
+            } else if (val == 0x80)
+                dev->flash_cycle = 3;
+            else if (val == 0x90)
+                dev->flash_id = 1;
+            else if (val == 0xf0)
+                dev->flash_id = 0;
+            break;
+        case 5:
+            dev->flash_cycle = 0;
+            if (cmd != 0x5555)
+                break;
+            if (val == 0x10) {
+                memset(dev->bios_rom.rom, 0xff, 0x10000);
+                if (!dev->flash_dirty)
+                    pclog("Savage4: video BIOS flash erased, kept in nvr\\%s\n", dev->flash_nvr);
+                dev->flash_dirty = 1;
+            } else if (val == 0x60)
+                dev->flash_id = 1;
+            break;
+        default:
+            dev->flash_cycle = 0;
+            break;
+    }
+}
+
 static void
 s3_savage_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -2028,6 +2210,11 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
             /* Read-only: chip ID and revision. */
             if ((svga->crtcreg >= 0x2d) && (svga->crtcreg <= 0x30))
                 return;
+            if ((svga->crtcreg == 0xa4) && (dev->chip == SAVAGE_4)) {
+                svga->crtc[0xa4] = val;
+                savage4_flash_write(dev, savage4_flash_addr(svga), val);
+                return;
+            }
 
             old                       = svga->crtc[svga->crtcreg];
             svga->crtc[svga->crtcreg] = val;
@@ -2087,7 +2274,13 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                     svga->hwcursor.y    = ((svga->crtc[0x48] << 8) | svga->crtc[0x49]) & 0x7ff;
                     svga->hwcursor.xoff = svga->crtc[0x4e] & 0x3f;
                     svga->hwcursor.yoff = svga->crtc[0x4f] & 0x3f;
-                    svga->hwcursor.addr = ((((svga->crtc[0x4c] << 8) | svga->crtc[0x4d]) & 0x1fff) * 1024) +
+                    /* Beige: the Savage4's start address is 15 bits of 1 KB
+                       (CR4C/CR4D bits 14-2 with 4 KB alignment): all
+                       of 32 MB. Masked to the Savage3D's 13 bits, a cursor
+                       above 8 MB -- Creative's 32 MB 3D Blaster Savage4 driver
+                       keeps it near the top -- was read from below 8 MB and
+                       showed as a black block. */
+                    svga->hwcursor.addr = ((((svga->crtc[0x4c] << 8) | svga->crtc[0x4d]) & ((dev->chip == SAVAGE_4) ? 0x7fff : 0x1fff)) * 1024) +
                                           (svga->hwcursor.yoff * 16);
                     break;
 
@@ -2248,6 +2441,12 @@ s3_savage_in(uint16_t addr, void *priv)
 
         case 0x3d5:
             switch (svga->crtcreg) {
+                case 0xa4:
+                    if (dev->chip == SAVAGE_4)
+                        ret = savage4_flash_read(dev, savage4_flash_addr(svga));
+                    else
+                        ret = svga->crtc[0xa4];
+                    break;
                 case 0x2d:
                     ret = dev->device_id >> 8;
                     break;
@@ -2694,11 +2893,23 @@ s3_savage_mmio_read_off(savage_t *dev, uint32_t addr)
     return s3_savage_mmio_readl_reg(dev, addr & ~3) >> ((addr & 3) << 3);
 }
 
+/* Beige: an enabled ROM BAR inside the MMIO window takes the reads there:
+   Creative's Savage4 flasher puts it at BAR0 + 30000h and reads the
+   chip's ID through it. */
+static int
+savage4_rom_hit(savage_t *dev, uint32_t addr)
+{
+    return (dev->chip == SAVAGE_4) && (dev->pci_regs[0x30] & 0x01) &&
+           ((addr & 0xffff0000) == (((uint32_t) dev->pci_regs[0x32] << 16) | ((uint32_t) dev->pci_regs[0x33] << 24)));
+}
+
 static uint8_t
 s3_savage_mmio_read(uint32_t addr, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
 
+    if (savage4_rom_hit(dev, addr))
+        return savage4_flash_read(dev, addr & 0xffff);
     return s3_savage_mmio_read_off(dev, (addr - dev->mmio_base) & (dev->mmio_size - 1));
 }
 
@@ -2723,6 +2934,8 @@ s3_savage_mmio_readl(uint32_t addr, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
 
+    if (savage4_rom_hit(dev, addr))
+        return s3_savage_mmio_readw(addr, priv) | (s3_savage_mmio_readw(addr + 2, priv) << 16);
     return s3_savage_mmio_readl_off(dev, (addr - dev->mmio_base) & (dev->mmio_size - 1));
 }
 
@@ -3107,8 +3320,13 @@ savage_pattern(savage_t *dev, int px, int py, int bytespp, int *opaque)
 
     *opaque = 1;
 
+    /* No pattern: the pattern is solid, the foreground colour (as upstream
+       86Box's engine has it). Windows' greyed (disabled) text is an XOR with
+       a solid brush (ROP 5Ah), an AND with the text's mono mask (88h) and the
+       XOR again, twice (white one pixel down-right, then grey): with a zero
+       pattern the XORs did nothing and the text came out black. */
     if (!pat)
-        return 0;
+        return dev->bci.p[P_COLOR0];
 
     if (pat == 3) { /* host mono: two dwords, one byte per row */
         uint8_t  row = (dev->bci.p[(py < 4) ? P_PAT0 : P_PAT1] >> ((py & 3) << 3)) & 0xff;
@@ -3394,6 +3612,15 @@ savage_packet_done(savage_t *dev)
                 dev->bci.w    = dev->bci.p[P_WH] & 0xfff;
                 dev->bci.h    = (dev->bci.p[P_WH] >> 16) & 0xfff;
                 dev->bci.mono = (src == 3);
+                /* Beige: mono host data is packed as an image across the plane:
+                   each scanline starts on the next byte and only the whole image
+                   is padded to a dword (upstream 86Box 34ab22f8d, from SciTech
+                   SNAP's 20x20 mono rectangle in 15 dwords). A single scanline
+                   takes the same dwords either way; a multi-row mono bitmap --
+                   Windows' greyed (disabled) text, drawn with DrawState -- read a
+                   dword per row ate the commands after it. */
+                dev->bci.mono_left = (dev->bci.h * ((dev->bci.w + 7) >> 3) + 3) >> 2;
+                dev->bci.mono_pos  = 0;
                 if (dev->bci.mono)
                     dev->bci.dwords_per_line = (dev->bci.w + 31) >> 5;
                 else
@@ -3402,6 +3629,10 @@ savage_packet_done(savage_t *dev)
                     dev->bci.dwords_per_line = sizeof(dev->bci.line_buf) / 4;
                 dev->bci.line  = 0;
                 dev->bci.dword = 0;
+                if (savage_bci_log)
+                    pclog("BCI host rect %08x: %dx%d at %d,%d, %d bytes/px, %d dwords a line, mono %d (%d dwords)\n", cmd,
+                          dev->bci.w, dev->bci.h, dev->bci.x, dev->bci.y, bytespp, dev->bci.dwords_per_line, dev->bci.mono,
+                          dev->bci.mono_left);
                 if (dev->bci.w && dev->bci.h && dev->bci.dwords_per_line)
                     dev->bci.state = BCI_HOSTDATA;
             } else
@@ -3619,6 +3850,15 @@ savage_set_register(savage_t *dev, int index, uint32_t val)
         addr = 0x8180 + ((index - 0xa0) << 2);
     else {
         switch (index) {
+            /* Beige: background and foreground colours, for commands that send
+               none of their own (SciTech SNAP loads them here before its
+               fills; upstream 86Box 34ab22f8d). */
+            case 0xd5:
+                dev->bci.p[P_COLOR1] = val;
+                return;
+            case 0xd6:
+                dev->bci.p[P_COLOR0] = val;
+                return;
             case 0xd7:
                 addr = 0x8128;
                 break;
@@ -4656,7 +4896,10 @@ savage4_tex_setup(savage_t *dev, int n, savage_tex_t *t)
     t->fmt    = (descr >> 8) & 0x0f;
     t->addr   = dev->regs3d[S4_TEX_ADDR0 + n];
     t->pal    = dev->regs3d[S4_TEX_PAL] & ~7;
-    t->palsys = t->pal > dev->svga.vram_mask;
+    /* the palette is in the texture's memory space (upstream 86Box 5e2b19e8d:
+       Unreal Tournament's menus, an AGP texture whose palette address is
+       small, read the palette from VRAM) */
+    t->palsys = t->addr & 1;
     t->xpr    = (dev->regs3d[S4_TEX_XPR] >> (n << 4)) & 0xffff;
     t->umode  = (ctrl >> 16) & 3;
     t->vmode  = (ctrl >> 18) & 3;
@@ -4690,9 +4933,13 @@ savage4_blend_stage(savage_t *dev, int n, uint32_t tex, uint32_t cur, uint32_t d
     uint32_t fac   = dev->regs3d[S4_TEX_COLOR];
     uint32_t arg1[4] = { tex, diff, fac, cur };
     uint32_t arg2[8] = { cur, diff, fac, spec, tex, 0, 0, 0 };
-    uint32_t c1    = arg1[tbc & 3];
+    /* Argument 1 select 2 on stage 1 is the texel (upstream 86Box 67b3ca1ea,
+       Mesa's TBC_Blend1/BlendInt1 loop the texture back through stage 1);
+       the blend alpha selects (TexCtrl 23:22, 29:28) keep the factor. */
+    uint32_t sel1[4] = { tex, diff, n ? tex : fac, cur };
+    uint32_t c1    = sel1[tbc & 3];
     uint32_t c2    = arg2[(tbc >> 2) & 7];
-    int      a1    = arg1[(tbc >> 16) & 3] >> 24;
+    int      a1    = sel1[(tbc >> 16) & 3] >> 24;
     int      a2    = arg2[(tbc >> 18) & 7] >> 24;
     int      ca    = arg1[(ctrl >> 22) & 3] >> 24;
     int      aa    = arg1[(ctrl >> 28) & 3] >> 24;
@@ -4736,9 +4983,15 @@ savage4_blend_stage(savage_t *dev, int n, uint32_t tex, uint32_t cur, uint32_t d
                 m2 = (tbc & 0x80) ? (int) (c1 >> 24) : x1;
                 break;
         }
+        /* add select 1 argument 2, 2 argument 1; doBlend is
+           Mod1 x Mod2 + Add x (1 - Mod2) (upstream 86Box 67b3ca1ea, from
+           Mesa's TBC_Add 18110C11h and TBC_DecalAlpha 00852A04h) */
         switch ((tbc >> 11) & 3) {
             case 1:
                 add = x2;
+                break;
+            case 2:
+                add = x1;
                 break;
             case 3:
                 add = ca;
@@ -4748,9 +5001,11 @@ savage4_blend_stage(savage_t *dev, int n, uint32_t tex, uint32_t cur, uint32_t d
                 break;
         }
         if (tbc & 0x2000)
-            add = (add * (255 - ca) + 127) / 255;
-        v = (m1 * m2 + 127) / 255;
-        v = (tbc & 0x4000) ? (v - add) : (v + add);
+            v = (m1 * m2 + add * (255 - m2) + 127) / 255;
+        else {
+            v = (m1 * m2 + 127) / 255;
+            v = (tbc & 0x4000) ? (v - add) : (v + add);
+        }
         if (tbc & 0x8000)
             v -= 128;
         if (tbc & 0x20000000)
@@ -4775,9 +5030,11 @@ savage4_blend_stage(savage_t *dev, int n, uint32_t tex, uint32_t cur, uint32_t d
     }
     add = (tbc & 0x1000000) ? a2 : 0;
     if (tbc & 0x2000000)
-        add = (add * (255 - aa) + 127) / 255;
-    v = (m1 * m2 + 127) / 255;
-    v = (tbc & 0x4000000) ? (v - add) : (v + add);
+        v = (m1 * m2 + add * (255 - m2) + 127) / 255;
+    else {
+        v = (m1 * m2 + 127) / 255;
+        v = (tbc & 0x4000000) ? (v - add) : (v + add);
+    }
 
     return out | ((uint32_t) savage_clamp255(v) << 24);
 }
@@ -4854,8 +5111,14 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
         }
 
         t = savage_3d_sample(dev, &dev->tex[ti], uv[ti * 2], uv[ti * 2 + 1], lod[ti], &raw, &near_a);
-        if (dev->tex[ti].transp && (dev->tex[ti].key ? (raw == dev->tex[ti].xpr) : (near_a == 0)))
-            return;
+        /* texXprEn (TexCtrl 21) is a colour key: a texel equal to TexXprClr
+           gets alpha 0 and goes on, the alpha test and blending decide
+           (upstream 86Box 480f463c9 and 88c7118dd). S3's Win9x drivers set it
+           on every stage with a key of 0 and Mesa without loading the key:
+           dropping the pixel punched holes in black texels, and dropping
+           zero-alpha texels lost additive layers (Quake III's banner). */
+        if (dev->tex[ti].transp && (raw == dev->tex[ti].xpr))
+            t &= 0x00ffffff;
         cur = savage4_blend_stage(dev, n, t, cur, diff, spec);
     }
 
@@ -4925,7 +5188,7 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
             int      e;
 
             memcpy(&bits, &depth, 4);
-            e = (int) (bits >> 23) - 127 + (int) ((zctrl >> 7) & 0xff);
+            e = (int) (bits >> 23) - 127 + (int8_t) ((zctrl >> 7) & 0xff); /* zExpOffset is signed */
             if (((int32_t) bits <= 0) || (e < 0))
                 zval = 0;
             else if (z32)
@@ -5117,10 +5380,14 @@ savage4_triangle(savage_t *dev, int i0, int i1, int i2)
     tl2 = savage_edge_top_left(x0, y0, x1, y1);
 
     for (int y = miny; y <= maxy; y++) {
-        double py = y + 0.5;
+        /* Beige: pixel centres at integer coordinates (the Direct3D convention;
+           upstream 86Box 88c7118dd): S3's OpenGL ICD subtracts 0.5 from every
+           vertex, so a full-screen quad arrives as -0.5..639.5 and centres at
+           x + 0.5 left its last row and column on the edges, undrawn. */
+        double py = y;
 
         for (int x = minx; x <= maxx; x++) {
-            double px = x + 0.5;
+            double px = x;
             double e0 = savage_edge(x1, y1, x2, y2, px, py);
             double e1 = savage_edge(x2, y2, x0, y0, px, py);
             double e2 = savage_edge(x0, y0, x1, y1, px, py);
@@ -5529,7 +5796,7 @@ savage4_gpu_triangle(savage_t *dev, int i0, int i1, int i2)
         return 1;
 
     t.flags = (savage_edge_top_left(x1, y1, x2, y2) ? SAVAGE_GPU_TL0 : 0) | (savage_edge_top_left(x2, y2, x0, y0) ? SAVAGE_GPU_TL1 : 0)
-        | (savage_edge_top_left(x0, y0, x1, y1) ? SAVAGE_GPU_TL2 : 0) | (dev->s4_z_from_w ? SAVAGE_GPU_ZFROMW : 0);
+        | (savage_edge_top_left(x0, y0, x1, y1) ? SAVAGE_GPU_TL2 : 0) | (dev->s4_z_from_w ? SAVAGE_GPU_ZFROMW : 0) | SAVAGE_GPU_ICTR;
     savage_gpu_edges(&t, x0, y0, x1, y1, x2, y2, area);
 
     if (dlc & 0x04000000) {
@@ -5990,6 +6257,24 @@ savage_bci_exec(savage_t *dev, uint32_t val)
             return;
 
         case BCI_HOSTDATA:
+            if (dev->bci.mono) {
+                int row_bytes = (dev->bci.w + 7) >> 3;
+
+                for (int b = 0; b < 4; b++) {
+                    if (dev->bci.line >= dev->bci.h)
+                        break; /* the image's padding */
+                    if (dev->bci.mono_pos < (int) sizeof(dev->bci.line_buf))
+                        ((uint8_t *) dev->bci.line_buf)[dev->bci.mono_pos] = val >> (b * 8);
+                    if (++dev->bci.mono_pos >= row_bytes) {
+                        savage_host_line(dev);
+                        dev->bci.mono_pos = 0;
+                        dev->bci.line++;
+                    }
+                }
+                if (--dev->bci.mono_left <= 0)
+                    dev->bci.state = BCI_IDLE;
+                return;
+            }
             dev->bci.line_buf[dev->bci.dword++] = val;
             if (dev->bci.dword >= dev->bci.dwords_per_line) {
                 savage_host_line(dev);
@@ -6639,6 +6924,9 @@ s3_savage_init(const device_t *info)
         case 2:
             rom = ROM_MANLI_DH_SAVAGE4;
             break;
+        case 3: /* Beige: Creative 3D Blaster Savage4, the BIOS chosen in its options */
+            rom = device_get_bios_file(info, device_get_config_bios("bios"), 0);
+            break;
         default:
             rom = ROM_STB_NITRO_3200;
             break;
@@ -6658,6 +6946,43 @@ s3_savage_init(const device_t *info)
 
     rom_init(&dev->bios_rom, rom, 0xc0000, 0x10000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
     mem_mapping_disable(&dev->bios_rom.mapping);
+
+    /* Beige: a chip flashed before (savage4_flash_*) is the machine's own
+       copy, in its nvr folder; the ROM set's image is only ever read. */
+    dev->flash_page = -1;
+    if ((dev->chip == SAVAGE_4) && dev->bios_rom.rom) {
+        FILE *fp;
+
+        mem_mapping_set_handler(&dev->bios_rom.mapping, savage4_rom_read, savage4_rom_readw, savage4_rom_readl, NULL, NULL, NULL);
+        mem_mapping_set_p(&dev->bios_rom.mapping, dev);
+
+        if (info->local == 3)
+            snprintf(dev->flash_nvr, sizeof(dev->flash_nvr), "%s_%s_flash.bin", info->internal_name, device_get_config_bios("bios"));
+        else
+            snprintf(dev->flash_nvr, sizeof(dev->flash_nvr), "%s_flash.bin", info->internal_name);
+        /* A Creative card leaves the factory with a "reserved data area" in the
+           flash past its 32 KB BIOS: "savage_4" with each byte plus 1, then the
+           subsystem IDs (ROM 40h). Creative's flasher looks for it anywhere in
+           the 64 KB and refuses the card without it (ERROR#2); it makes one at
+           A800h or after, in a free 16-byte slot, so that is where it goes. */
+        if (info->local == 3) {
+            static const uint8_t sig[8] = { 't', 'b', 'w', 'b', 'h', 'f', '`', '5' };
+
+            memcpy(dev->bios_rom.rom + 0xa800, sig, 8);
+            memcpy(dev->bios_rom.rom + 0xa808, dev->bios_rom.rom + 0x40, 4);
+        }
+        fp = nvr_fopen(dev->flash_nvr, "rb");
+        if (fp) {
+            uint8_t *buf = malloc(0x10000);
+
+            if (fread(buf, 1, 0x10000, fp) == 0x10000) {
+                memcpy(dev->bios_rom.rom, buf, 0x10000);
+                pclog("Savage4: video BIOS from the flashed copy, nvr\\%s\n", dev->flash_nvr);
+            }
+            free(buf);
+            fclose(fp);
+        }
+    }
 
     svga_init(info, &dev->svga, dev, vram,
               s3_savage_recalctimings,
@@ -6752,6 +7077,10 @@ s3_savage_close(void *priv)
         debug_cmd_set_device_hook(NULL);
         savage_debug_dev = NULL;
     }
+
+    if (dev->flash_loading)
+        savage4_flash_commit(dev);
+    savage4_flash_save(dev);
 
     if (dev->gpu) {
         savage_gpu_sync(dev);
@@ -6894,6 +7223,73 @@ static const device_config_t s3_savage4_config[] = {
     // clang-format on
 };
 
+/* Beige: the Creative 3D Blaster Savage4 shipped with 32 MB of SDRAM. */
+static const device_config_t s3_savage4_creative_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "creative_savage4_1024",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .bios           = {
+            {
+                .name          = "Version 1.02.4 (1999-06-09)",
+                .internal_name = "creative_savage4_1024",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { ROM_CREATIVE_SAVAGE4_1024, "" }
+            },
+            {
+                .name          = "Version 1.01.3 (1999-04-26)",
+                .internal_name = "creative_savage4_1013",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { ROM_CREATIVE_SAVAGE4_1013, "" }
+            },
+            {
+                .name          = "Version 1.01.3, AGP sideband off (1999-04-26)",
+                .internal_name = "creative_savage4_1013_nosb",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { ROM_CREATIVE_SAVAGE4_1013_NOSB, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_int    = 32,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "8 MB",  .value = 8  },
+            { .description = "16 MB", .value = 16 },
+            { .description = "32 MB", .value = 32 },
+            { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_int    = 0
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
 const device_t s3_savage4_manli_agp_device = {
     .name          = "S3 Savage4 (Manli) AGP",
     .internal_name = "savage4_manli_agp",
@@ -6920,4 +7316,18 @@ const device_t s3_savage4_manli_dh_agp_device = {
     .speed_changed = s3_savage_speed_changed,
     .force_redraw  = s3_savage_force_redraw,
     .config        = s3_savage4_config
+};
+
+const device_t s3_savage4_creative_agp_device = {
+    .name          = "S3 Savage4 (Creative 3D Blaster Savage4) AGP",
+    .internal_name = "savage4_creative_agp",
+    .flags         = DEVICE_AGP,
+    .local         = 3,
+    .init          = s3_savage_init,
+    .close         = s3_savage_close,
+    .reset         = s3_savage_reset,
+    .available     = NULL,
+    .speed_changed = s3_savage_speed_changed,
+    .force_redraw  = s3_savage_force_redraw,
+    .config        = s3_savage4_creative_config
 };
