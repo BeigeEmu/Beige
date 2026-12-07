@@ -219,7 +219,7 @@ adopt_roms() {
 # beige.cfg (the drives themselves stay).  A rig anywhere under Work-Rigs\
 # (Work-Rigs\<rig> or a work's own folder, Work-Rigs\<work>\<rig>) may keep
 # the images its work needs: one path per line in its .stage-keep-images,
-# absolute or relative to the rig folder, with / or \ (both sides are
+# absolute (also MSYS /f/...) or relative to the rig folder, with / or \ (both sides are
 # compared resolved, case ignored, as Beige resolves a relative path against
 # the VM folder).  Rigs\ rigs always lose them all.
 strip_images() {
@@ -233,6 +233,8 @@ strip_images() {
     awk -v BINMODE=3 -v keepfile="$KEEP" -v rigdir="$(cygpath -m "$RIG")" '
         function norm(p,    n, i, a, out, k) {
             gsub(/\\/, "/", p)
+            # An MSYS path (/f/...) is the drive path f:/...
+            if (p ~ /^\/[A-Za-z](\/|$)/) p = substr(p, 2, 1) ":" substr(p, 3)
             if (p !~ /^[A-Za-z]:\// && p !~ /^\//) p = rigdir "/" p
             n = split(p, a, "/"); k = 0
             for (i = 1; i <= n; i++) {
