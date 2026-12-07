@@ -266,7 +266,8 @@ static const char *const sg_fb_names[SAVAGE_GPU_FB_COUNT] = {
     "the triangle's colour and depth surfaces share bytes",
     "its system memory textures do not fit the arena",
     "a batch's records are full with nothing in it",
-    "vkQueueSubmit failed"
+    "vkQueueSubmit failed",
+    "its latched palette differs from the memory at TexPalAddr"
 };
 
 struct savage_gpu_t {
