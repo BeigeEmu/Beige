@@ -282,6 +282,7 @@ struct savage_gpu_t {
     sg_range_t         rd[SG_RANGES], wr[SG_RANGES];
     int                nrd, nwr;
     uint32_t           sys_addr[SG_SYS], sys_size[SG_SYS], sys_off[SG_SYS];
+    const void        *sys_src[SG_SYS];
     int                nsys;
     uint32_t           arena; /* bytes of the arena used past SG_ARENA_BASE */
     int                lod;   /* a triangle needs the log2f table */
@@ -487,7 +488,7 @@ savage_gpu_add(savage_gpu_t *g, savage_gpu_state_t *st, const savage_gpu_tri_t *
         int found = 0;
 
         for (int i = 0; (i < g->nsys) && !found; i++)
-            found = (g->sys_addr[i] == u->sys_addr[s]) && (g->sys_size[i] >= u->sys_size[s]);
+            found = (g->sys_addr[i] == u->sys_addr[s]) && (g->sys_size[i] >= u->sys_size[s]) && (g->sys_src[i] == u->sys_src[s]);
         if (!found) {
             need += (u->sys_size[s] + 7) & ~7;
             nsys_new++;
@@ -527,7 +528,7 @@ savage_gpu_add(savage_gpu_t *g, savage_gpu_state_t *st, const savage_gpu_tri_t *
         int      i;
 
         for (i = 0; i < g->nsys; i++)
-            if ((g->sys_addr[i] == u->sys_addr[s]) && (g->sys_size[i] >= u->sys_size[s]))
+            if ((g->sys_addr[i] == u->sys_addr[s]) && (g->sys_size[i] >= u->sys_size[s]) && (g->sys_src[i] == u->sys_src[s]))
                 break;
         if (i < g->nsys)
             off = g->sys_off[i];
@@ -535,14 +536,18 @@ savage_gpu_add(savage_gpu_t *g, savage_gpu_state_t *st, const savage_gpu_tri_t *
             uint8_t *dst = (uint8_t *) g->vk.b[SAVAGE_VK_B_TSTAGE].map + SG_ARENA_BASE + g->arena;
             uint32_t a   = u->sys_addr[s];
 
-            for (uint32_t k = 0; k < u->sys_size[s]; k += 4) {
-                uint32_t v = mem_readl_phys(a + k);
+            if (u->sys_src[s])
+                memcpy(dst, u->sys_src[s], u->sys_size[s]);
+            else
+                for (uint32_t k = 0; k < u->sys_size[s]; k += 4) {
+                    uint32_t v = mem_readl_phys(a + k);
 
-                memcpy(dst + k, &v, 4);
-            }
+                    memcpy(dst + k, &v, 4);
+                }
             off                   = SG_ARENA_BASE + g->arena;
             g->sys_addr[g->nsys]  = u->sys_addr[s];
             g->sys_size[g->nsys]  = u->sys_size[s];
+            g->sys_src[g->nsys]   = u->sys_src[s];
             g->sys_off[g->nsys++] = off;
             g->arena += (u->sys_size[s] + 7) & ~7;
         }

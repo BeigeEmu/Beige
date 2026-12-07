@@ -87,7 +87,9 @@ typedef struct savage_gpu_push_t {
    [lo, hi) after masking; a written range's key names its layout (base,
    tiles a row, bytes a pixel, colour or depth). System memory the
    textures read is copied into the arena: its byte offset goes to
-   *sys_out (the state's base or pal). */
+   *sys_out (the state's base or pal). With sys_src set the bytes come from
+   that host buffer instead (the Savage4's latched palette), sys_addr then
+   being only its key. */
 typedef struct savage_gpu_use_t {
     uint32_t  rd_lo[4], rd_hi[4];
     int       nrd;
@@ -95,6 +97,7 @@ typedef struct savage_gpu_use_t {
     int       nwr;
     uint32_t  sys_addr[4], sys_size[4];
     uint32_t *sys_out[4];
+    const void *sys_src[4];
     int       nsys;
     int       lod; /* needs the log2f table */
 } savage_gpu_use_t;

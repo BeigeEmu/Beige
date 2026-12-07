@@ -798,6 +798,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   space, Savage4 pixel centres at integer coordinates (the lane's records carry `SAVAGE_GPU_ICTR`), the blanked display
   keeping its width. The lane's kernel follows; `SAVAGE_3D_VERIFY` with Creative's OpenGL ICD (glxgears): 0 differed.
   Not taken: upstream's render-thread work, and its Diamond Stealth III S540 BIOS (not in the ROM set).
+  2026-12-07 (branch `savage4-palette-sram`, upstream PR 9434): the Savage4's texture palette is on-chip SRAM
+  (`s4_pal[256]`), loaded from TexPalAddr (S4_TEX_PAL) only at a paletted draw after TexDescr bit 31 (newPal) was
+  written set -- 64 x (bits 30:29 + 1) entries -- or at the first one after reset (`savage4_pal_latch()`,
+  `savage4_reg_written()` from both register paths); texels look it up (`savage_tex_t.pal_lut`) instead of reading
+  memory, so a game that reuses the palette's memory keeps its colours (upstream's UT MeTaL smoke). The Savage3D
+  reads memory as before. The GPU lane uploads the latched copy as a host buffer (`savage_gpu_use_t.sys_src`, keyed
+  by `s4_pal_gen`). `SAVAGE_3D_VERIFY` on the Creative card with 3DMark 99 Max: 20,480 batches, 0 differed -- but
+  nothing there draws paletted textures (no load logged; "Savage4: first texture palette load" marks the first).
 - ATI 3D Rage Pro (Mach64 GT-B family, `MACH64_FLAG_RAGEPRO`): the GT-B's 2D/3D engines and
   scaler (`vid_ati_mach64_accel.c`, `vid_ati_mach64_3d.c`) plus what the Rage Pro adds. Cards: "ATI
   3D Rage Pro AGP" (`mach64_ragepro`, "GB" 4742h, BGA, AGP capability at 50h, 2/4/8 MB, four BIOSes,

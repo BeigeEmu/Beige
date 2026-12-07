@@ -189,6 +189,7 @@ typedef struct savage_tex_t {
     uint32_t addr;          /* bit 0: system memory */
     uint32_t pal, xpr;      /* palette address, transparent colour */
     int      palsys;        /* the palette is in system memory */
+    const uint16_t *pal_lut; /* Savage4: the latched on-chip palette (NULL: read TexPalAddr) */
     int      umode, vmode;  /* 0 wrap, 1 clamp, 2 mirror */
     int      filter;        /* 0 point, 1 bilinear, 3 trilinear */
     int      mip, bias;     /* mipmapping on, LOD bias in 1/16 */
@@ -345,6 +346,11 @@ typedef struct savage_t {
         int      noz;    /* sent without Z (skip bit 0) */
     } vtx[4];
     int      s4_z_from_w; /* Savage4: the triangle's vertices carry no Z, depth is W */
+    /* Savage4: the 3D engine's on-chip 256-entry texture palette, loaded from
+       TexPalAddr only at a draw after TexDescr's newPal (bit 31) was set */
+    uint16_t s4_pal[256];
+    int      s4_pal_loaded, s4_pal_dirty;
+    uint32_t s4_pal_gen; /* counts the loads (the GPU lane's arena key) */
     int strip_odd;
     int      nvtx;
     int      prim_count;
@@ -484,6 +490,7 @@ static int     savage_ap_log; /* "dev aplog N": the next N writes through the ti
 static void    s3_savage_bci_write(savage_t *dev, uint32_t val);
 static void    savage4_command_dma(savage_t *dev, uint32_t qwords_m1);
 static void    savage3d_reg_written(savage_t *dev, int index, uint32_t val);
+static void    savage4_reg_written(savage_t *dev, int index, uint32_t val);
 static inline uint32_t savage_3d_read(savage_t *dev, int sys, uint32_t addr, int bytes);
 static uint8_t s3_savage_in(uint16_t addr, void *priv);
 static void    s3_savage_out(uint16_t addr, uint8_t val, void *priv);
@@ -2883,6 +2890,7 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
                 break;
             }
             if ((dev->chip == SAVAGE_4) && (addr >= 0x48584) && (addr <= 0x485f0)) {
+                savage4_reg_written(dev, (addr - 0x4850c) >> 2, val);
                 dev->regs3d[(addr - 0x4850c) >> 2] = val;
                 break;
             }
@@ -3900,6 +3908,8 @@ savage_set_register(savage_t *dev, int index, uint32_t val)
                 dev->sbd.hi = val;
                 return;
             default: /* 3D registers (texture, Z, destination, scissors) */
+                if (dev->chip == SAVAGE_4)
+                    savage4_reg_written(dev, index & 0xff, val);
                 dev->regs3d[index & 0xff] = val;
                 if (dev->chip == SAVAGE_3D)
                     savage3d_reg_written(dev, index & 0xff, val);
@@ -4137,6 +4147,7 @@ savage3d_tex_setup(savage_t *dev, savage_tex_t *t)
     t->addr   = dev->regs3d[R3D_TEX_ADDR];
     t->pal    = dev->regs3d[R3D_TEX_PAL_ADDR] & ~7;
     t->palsys = t->addr & 1;
+    t->pal_lut = NULL;
     t->xpr    = dev->regs3d[R3D_TEX_XPR_CLR] & 0xffff;
     t->umode  = (tex >> 14) & 3;
     t->vmode  = t->umode;
@@ -4281,7 +4292,7 @@ savage_3d_texel(savage_t *dev, const savage_tex_t *t, int level, int u, int v, u
         case 2: /* palettized, 1555 palette */
         case 7: /* palettized, 4444 palette */
             c    = savage_3d_read(dev, sys, base + savage_tex_off(1, w, h, u, v), 1);
-            c    = savage_3d_read(dev, palsys, t->pal + (c << 1), 2);
+            c    = t->pal_lut ? t->pal_lut[c] : savage_3d_read(dev, palsys, t->pal + (c << 1), 2);
             *raw = c;
             switch (t->fmt) {
                 case 1:
@@ -4916,6 +4927,7 @@ savage4_tex_setup(savage_t *dev, int n, savage_tex_t *t)
        Unreal Tournament's menus, an AGP texture whose palette address is
        small, read the palette from VRAM) */
     t->palsys = t->addr & 1;
+    t->pal_lut = NULL; /* savage4_pal_latch() sets it for a draw */
     t->xpr    = (dev->regs3d[S4_TEX_XPR] >> (n << 4)) & 0xffff;
     t->umode  = (ctrl >> 16) & 3;
     t->vmode  = (ctrl >> 18) & 3;
@@ -4925,6 +4937,51 @@ savage4_tex_setup(savage_t *dev, int n, savage_tex_t *t)
     t->key    = !!(ctrl & 0x100000);
     t->transp = !!(ctrl & 0x200000);
     savage_tex_mip_setup(t);
+}
+
+/* The Savage4's texture palette is an on-chip 256-entry SRAM (Mesa's
+   savage_3d_reg.h: TexDescr bit 31 newPal, TexPalAddr): it is reloaded from
+   TexPalAddr (TexDescr 30:29: 64, 128, 192 or 256 entries) only at a draw
+   after newPal was set, and draws with newPal clear reuse it, even with
+   textures in the other memory space. A draw's paletted texture takes it here
+   (upstream 86Box PR 9434: Unreal Tournament's MeTaL smoke with 8 MB, an AGP
+   palette loaded, then a VRAM texture drawn with newPal clear, read the AGP
+   address from VRAM). The palette is in the texture's memory space (upstream
+   5e2b19e8d), or system memory when its address is past video memory. */
+static void
+savage4_pal_latch(savage_t *dev, savage_tex_t *t)
+{
+    uint32_t descr = dev->regs3d[S4_TEX_DESCR];
+
+    if ((t->fmt != 1) && (t->fmt != 2) && (t->fmt != 7))
+        return;
+    if ((dev->s4_pal_dirty && (descr & 0x80000000)) || !dev->s4_pal_loaded) {
+        uint32_t addr = dev->regs3d[S4_TEX_PAL] & ~7;
+        int      size = 64 * (((descr >> 29) & 3) + 1);
+        int      sys  = t->palsys || (addr > dev->svga.vram_mask);
+
+        for (int i = 0; i < 256; i++)
+            dev->s4_pal[i] = (i < size) ? (uint16_t) savage_3d_read(dev, sys, addr + (i << 1), 2) : 0;
+        if (!dev->s4_pal_gen)
+            pclog("Savage4: first texture palette load (TexPalAddr %08X in %s, %d entries)\n", addr,
+                  sys ? "system memory" : "video memory", size);
+        dev->s4_pal_loaded = 1;
+        dev->s4_pal_dirty  = 0;
+        dev->s4_pal_gen++;
+    }
+    t->pal_lut = dev->s4_pal;
+}
+
+/* A Savage4 3D register written (BCI or MMIO): TexDescr with newPal asks for a
+   palette load at the next draw, TexDescr without it cancels one not yet done,
+   and a new TexPalAddr while newPal is set asks again. */
+static void
+savage4_reg_written(savage_t *dev, int index, uint32_t val)
+{
+    if (index == S4_TEX_DESCR)
+        dev->s4_pal_dirty = !!(val & 0x80000000);
+    else if ((index == S4_TEX_PAL) && (dev->regs3d[S4_TEX_DESCR] & 0x80000000))
+        dev->s4_pal_dirty = 1;
 }
 
 static inline int
@@ -5375,6 +5432,7 @@ savage4_triangle(savage_t *dev, int i0, int i1, int i2)
         if (!used[n])
             continue;
         savage4_tex_setup(dev, n, &dev->tex[n]);
+        savage4_pal_latch(dev, &dev->tex[n]);
         tw[n] = (float) (1 << dev->tex[n].wlog);
         th[n] = (float) (1 << dev->tex[n].hlog);
     }
@@ -5513,7 +5571,14 @@ savage_gpu_tex(savage_t *dev, const savage_tex_t *t, savage_gpu_tex_t *o, savage
     }
 
     if ((t->fmt == 1) || (t->fmt == 2) || (t->fmt == 7)) {
-        if (t->palsys) {
+        if (t->pal_lut) {
+            /* the Savage4's latched palette, keyed by its load */
+            o->pal_arena          = 1;
+            u->sys_addr[u->nsys]  = dev->s4_pal_gen;
+            u->sys_size[u->nsys]  = 512;
+            u->sys_src[u->nsys]   = t->pal_lut;
+            u->sys_out[u->nsys++] = &o->pal;
+        } else if (t->palsys) {
             o->pal_arena          = 1;
             u->sys_addr[u->nsys]  = t->pal;
             u->sys_size[u->nsys]  = 512;
@@ -5799,6 +5864,7 @@ savage4_gpu_triangle(savage_t *dev, int i0, int i1, int i2)
         if (!used[n])
             continue;
         savage4_tex_setup(dev, n, &dev->tex[n]);
+        savage4_pal_latch(dev, &dev->tex[n]);
         savage_gpu_tex(dev, &dev->tex[n], &st.tex[n], &u);
         if (dev->tex[n].mip)
             u.lod = 1;
@@ -6745,6 +6811,8 @@ s3_savage_reset_regs(savage_t *dev)
     memset(&dev->pbd, 0, sizeof(dev->pbd));
     memset(&dev->sbd, 0, sizeof(dev->sbd));
     memset(dev->regs3d, 0, sizeof(dev->regs3d));
+    dev->s4_pal_loaded = 0;
+    dev->s4_pal_dirty  = 0;
     dev->nvtx        = 0;
     dev->write_mask  = 0xffffffff;
     dev->read_mask   = 0xffffffff;
