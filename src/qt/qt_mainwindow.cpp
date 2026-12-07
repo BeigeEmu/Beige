@@ -41,7 +41,6 @@
 #include "qt_pcidevicelist.hpp"
 #include "qt_mcadevicelist.hpp"
 #include "qt_eisadevicelist.hpp"
-#include "qt_memoryviewer.hpp"
 #include <QPointer>
 
 #include "qt_rendererstack.hpp"
