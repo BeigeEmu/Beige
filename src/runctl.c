@@ -14,7 +14,8 @@
  *          debugger hooks or video-input pause; the catch-up limit is
  *          250 ms (upstream 8829), the Turbo IDE throttle 25 ms; the debug
  *          command file is read while paused; the sampling profiler runs
- *          on the CPU thread.
+ *          on the CPU thread. Automation holds and steps through the claim
+ *          and the hold (9084), steps from held always unpaced.
  *
  * Authors: David Hrdlička, <hrdlickadavid@outlook.com>
  *
@@ -647,17 +648,15 @@ runctl_thread_run_loop(void (*pass)(void))
             debt_ns = MAX_DEBT_NS;
 
         automation_poll();
-        /* Beige: automation's own hold and unpaced steps (automation.c). */
-        const int automation = automation_run_state();
         /* Settings can change the block length while the CPU thread is parked.
            Read it after observing the resumed state and use it for the entire
            pass, including accounting after the next safe point. */
-        const int     quantum_ms = ((runctl_state() == RUN_RUNNING) && (automation != AUTOMATION_HOLD)) ? (force_10ms ? 10 : 1) : 0;
+        const int     quantum_ms = (runctl_state() == RUN_RUNNING) ? (force_10ms ? 10 : 1) : 0;
         const int64_t quantum_ns = quantum_ms * 1000000LL;
         if (gdbstub_next_asap && (debt_ns < quantum_ns))
             debt_ns = quantum_ns;
 
-        if (quantum_ms && ((debt_ns >= quantum_ns) || (runctl_mode() == RUN_MODE_FAST) || (automation == AUTOMATION_RUN))) {
+        if (quantum_ms && ((debt_ns >= quantum_ns) || (runctl_mode() == RUN_MODE_FAST))) {
             /* One pc_run() per pass. No burst catch-up (a loop of quanta): it
                overshoots after dips and amplifies <100/>100 speed oscillation. */
 #ifdef USE_INSTRUMENT
@@ -685,7 +684,7 @@ runctl_thread_run_loop(void (*pass)(void))
                 nvr_elapsed_ms = 0;
             }
 
-            if ((runctl_mode() != RUN_MODE_FAST) && (automation != AUTOMATION_RUN) && (debt_ns >= quantum_ns))
+            if ((runctl_mode() != RUN_MODE_FAST) && (debt_ns >= quantum_ns))
                 debt_ns -= quantum_ns;
             else
                 debt_ns = 0; /* fast forward, including unpaced automation steps, must not cause catch-up later */

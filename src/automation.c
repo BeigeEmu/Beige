@@ -203,8 +203,7 @@ static atomic_int req_pending;
 static strbuf_t   resp;
 
 /* CPU thread state. */
-static int      held;
-
+static int      is_held(void);
 static int      cmd;          /* long-running command in progress */
 static int      cmd_was_held; /* hold again once the command finishes */
 static uint64_t cmd_deadline; /* emulated ms at which step/wait ends */
@@ -885,7 +884,7 @@ cmd_info(void)
     sb_printf(&resp, ",\"hard_resets\":%u,\"soft_resets\":%u,\"last_reset_ms\":%llu,\"speed_percent\":%d,"
                      "\"ms\":%llu,\"frames\":%llu,\"held\":%s,\"paused\":%s,\"w\":%d,\"h\":%d}",
               hard_resets, soft_resets, (unsigned long long) last_reset_ms, speed_percent,
-              (unsigned long long) emu_ms, (unsigned long long) frame_count, held ? "true" : "false",
+              (unsigned long long) emu_ms, (unsigned long long) frame_count, is_held() ? "true" : "false",
               dopause ? "true" : "false", frame_w, frame_h);
 }
 
@@ -1689,12 +1688,38 @@ automation_frame(int x, int y, int w, int h, monitor_t *monitor)
 
 /* ---- Request handling (CPU thread) ---- */
 
+/* The hold is RUN_PAUSE_HOLD, which runctl allows only under our claim
+   (upstream PR 9084): while automation holds the machine it has the user's
+   pause and fast forward controls too. */
+static int
+is_held(void)
+{
+    return !!(runctl_pause_reasons() & RUN_PAUSE_HOLD);
+}
+
+static void
+hold(void)
+{
+    runctl_claim(RUN_CLAIM_AUTOMATION);
+    runctl_set_hold(1, 0);
+}
+
+/* Stop holding and hand the controls back. */
+static void
+release(void)
+{
+    const uint32_t back = runctl_unclaim(RUN_CLAIM_AUTOMATION);
+
+    if (back)
+        pclog("Automation: released; paused again (reasons %03X)\n", back);
+}
+
 static void
 respond_ok_time(void)
 {
     resp.len = 0;
     sb_printf(&resp, "{\"ok\":true,\"ms\":%llu,\"frames\":%llu,\"held\":%s}",
-              (unsigned long long) emu_ms, (unsigned long long) frame_count, held ? "true" : "false");
+              (unsigned long long) emu_ms, (unsigned long long) frame_count, is_held() ? "true" : "false");
 }
 
 /* As respond_ok_time(), listing why files were left out of a folder or an archive that was mounted anyway. */
@@ -1729,9 +1754,11 @@ static void
 begin_timed(int which, uint64_t ms)
 {
     cmd          = which;
-    cmd_was_held = held;
+    cmd_was_held = is_held();
     cmd_deadline = emu_ms + ms;
-    held         = 0;
+    /* A command started from held runs as fast as the host allows. */
+    if (cmd_was_held)
+        runctl_set_hold(0, 1);
 }
 
 static void
@@ -1739,11 +1766,13 @@ end_timed_stopped(int matched, const char *stopped)
 {
     int which = cmd;
 
-    cmd      = CMD_NONE;
-    held     = cmd_was_held;
-    resp.len = 0;
+    cmd = CMD_NONE;
+    if (cmd_was_held)
+        runctl_set_hold(1, 0);
+    cmd_was_held = 0;
+    resp.len     = 0;
     sb_printf(&resp, "{\"ok\":true,\"ms\":%llu,\"frames\":%llu,\"held\":%s",
-              (unsigned long long) emu_ms, (unsigned long long) frame_count, held ? "true" : "false");
+              (unsigned long long) emu_ms, (unsigned long long) frame_count, is_held() ? "true" : "false");
     if (matched >= 0)
         sb_printf(&resp, ",\"matched\":%s", matched ? "true" : "false");
     if (stopped)
@@ -2116,7 +2145,7 @@ handle_request(char *line)
         sb_printf(&resp, "{\"ok\":true,\"protocol\":%d,\"version\":", AUTOMATION_PROTOCOL);
         sb_json_string(&resp, EMU_VERSION_FULL);
         sb_printf(&resp, ",\"ms\":%llu,\"frames\":%llu,\"held\":%s,\"paused\":%s,\"sleep\":%d,\"ff\":%s,\"w\":%d,\"h\":%d,\"bios_mode\":%d,\"quantum_ms\":%d}",
-                  (unsigned long long) emu_ms, (unsigned long long) frame_count, held ? "true" : "false",
+                  (unsigned long long) emu_ms, (unsigned long long) frame_count, is_held() ? "true" : "false",
                   dopause ? "true" : "false", acpi_sleep_state(), (runctl_mode() == RUN_MODE_FAST) ? "true" : "false", frame_w, frame_h, mode, force_10ms ? 10 : 1);
     } else if (!strcmp(argv[0], "post") && (argc <= 2)) {
         /* post [since]: the POST card's codes and the first port's trail of
@@ -2132,10 +2161,10 @@ handle_request(char *line)
             sb_printf(&resp, "%02X", trail[i]);
         sb_printf(&resp, "\",\"ms\":%llu}", (unsigned long long) emu_ms);
     } else if (!strcmp(argv[0], "hold")) {
-        held = 1;
+        hold();
         respond_ok_time();
     } else if (!strcmp(argv[0], "release")) {
-        held = 0;
+        release();
         respond_ok_time();
     } else if (!strcmp(argv[0], "ff") && (argc <= 2)) {
         /* ff [on|off]: fast forward, as the menu's; with no argument, what
@@ -2148,7 +2177,7 @@ handle_request(char *line)
             resp.len = 0;
             sb_printf(&resp, "{\"ok\":true,\"ff\":%s,\"ms\":%llu,\"frames\":%llu,\"held\":%s}",
                       (runctl_mode() == RUN_MODE_FAST) ? "true" : "false", (unsigned long long) emu_ms,
-                      (unsigned long long) frame_count, held ? "true" : "false");
+                      (unsigned long long) frame_count, is_held() ? "true" : "false");
         }
     } else if (!strcmp(argv[0], "step") && (argc == 2)) {
         uint64_t ms = strtoull(argv[1], NULL, 0);
@@ -2892,15 +2921,6 @@ automation_poll(void)
     handle_request(req_line);
 }
 
-int
-automation_run_state(void)
-{
-    if (!enabled)
-        return AUTOMATION_FREE;
-    if (cmd != CMD_NONE)
-        return cmd_was_held ? AUTOMATION_RUN : AUTOMATION_FREE;
-    return held ? AUTOMATION_HOLD : AUTOMATION_FREE;
-}
 
 void
 automation_quantum(void)
@@ -3332,18 +3352,19 @@ automation_init(void)
     req_done    = thread_create_event();
     frame_mutex = thread_create_mutex();
     aud_mutex   = thread_create_mutex();
-    held        = automation_start_held;
-    enabled     = 1;
+    if (automation_start_held)
+        hold();
+    enabled = 1;
 
     listen_thread = thread_create_named(automation_thread, NULL, "automation");
     if (use_tcp && automation_insecure)
         pclog("Automation: listening on tcp:%s:%s (insecure: no token)%s\n", tcp_host, tcp_port,
-              held ? " (held)" : "");
+              automation_start_held ? " (held)" : "");
     else if (use_tcp)
         pclog("Automation: listening on tcp:%s:%s (token %.8s..., in %s)%s\n", tcp_host, tcp_port, token,
-              automation_token_file, held ? " (held)" : "");
+              automation_token_file, automation_start_held ? " (held)" : "");
     else
-        pclog("Automation: listening on unix:%s%s\n", unix_path, held ? " (held)" : "");
+        pclog("Automation: listening on unix:%s%s\n", unix_path, automation_start_held ? " (held)" : "");
 }
 
 void
