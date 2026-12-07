@@ -806,6 +806,29 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   reads memory as before. The GPU lane uploads the latched copy as a host buffer (`savage_gpu_use_t.sys_src`, keyed
   by `s4_pal_gen`). `SAVAGE_3D_VERIFY` on the Creative card with 3DMark 99 Max: 20,480 batches, 0 differed -- but
   nothing there draws paletted textures (no load logged; "Savage4: first texture palette load" marks the first).
+  2026-12-07 (branch `savage4-render-modes`, report `F:\Claude\Beige\Reports\Savage4 render modes 2026-12-07.md`): the
+  Savage4s' "3D rendering" option (`gpu_raster`, now a selection; 1 still the GPU lane, so older configs keep their
+  meaning; the Savage3D keeps the on/off GPU option): One host core (0, default), Multiple host cores (2), Host GPU
+  (Vulkan) (1). Multiple host cores is Beige's take on upstream's render threads: `savage4_tri_setup()` sets each
+  triangle up on the emulation thread into a `savage4_tri_t` (the pixel pipeline -- `savage4_raster()`,
+  `savage4_pixel()`, `savage4_uv_at()`, `savage4_blend_stage()` -- reads its registers, textures and vertices from
+  it, never from `dev`), and `savage4_rt_queue()` copies it with the registers, both textures and the latched
+  palette into a 256-job ring; every worker (`SAVAGE_RENDER_THREADS`, default half the host's logical processors,
+  2-4) goes through every job and draws its own bands of 2^`savage4_rt_band` rows (`SAVAGE_RENDER_BAND`, default 2:
+  4 rows), so pixels come out as the in-order renderer draws them. Everything else that touches VRAM waits for the
+  queue at the GPU lane's points (`savage_gpu_sync()` calls `savage4_rt_sync()`; the BCI's 2D/flip check and the
+  vertex buffer read also ask `savage4_rt_pending()`/the queued write range). A triangle reading what queued ones
+  write (render to texture: the textures against the union of queued destination/Z rows) waits first; one with a
+  texture in system memory (only the emulation thread may read the bus) or wider than its surface (tiled addresses
+  wrap into other bands) waits and is drawn on the emulation thread. `SAVAGE_3D_VERIFY=1` in this mode snapshots
+  VRAM before each batch, redraws its jobs in order at the sync and compares ("Savage4 render threads verify"
+  lines; VRAM keeps the in-order result). Creative Savage4, Win98 SE, 3DMark 99 Max Game 1: 53,248 (16-row bands) and 307,466 (defaults) batches
+  compared, 0 differed; 20 emulated s took 86.6 s wall on one core, 34.1 s on four threads with 4-row bands (40.8 s
+  with 16-row; eight threads 37 s), 17.5 s on the GPU lane (no builds running, one other session's idle rig up).
+  Ported from upstream's engine the same day: the BCI's pattern type 2 (an 8x8 colour pattern of 64 pixels sent after
+  each rectangle, continuations included: state `BCI_CPAT`, `bci.cpat[]`) and MM850C bit 15, the MS-1 tile mode,
+  which fixes the Savage4 aperture pitch at 4/8 KB as a surface without YF has it (`advfunc_cntl`). Neither has
+  been seen used by a guest yet.
 - ATI 3D Rage Pro (Mach64 GT-B family, `MACH64_FLAG_RAGEPRO`): the GT-B's 2D/3D engines and
   scaler (`vid_ati_mach64_accel.c`, `vid_ati_mach64_3d.c`) plus what the Rage Pro adds. Cards: "ATI
   3D Rage Pro AGP" (`mach64_ragepro`, "GB" 4742h, BGA, AGP capability at 50h, 2/4/8 MB, four BIOSes,

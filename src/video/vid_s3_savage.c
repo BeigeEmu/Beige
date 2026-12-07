@@ -55,6 +55,10 @@
 #include <wchar.h>
 #include <stdbool.h>
 #include <math.h>
+#include <stdatomic.h>
+#ifndef _WIN32
+#    include <unistd.h>
+#endif
 #define HAVE_STDARG_H
 #include <beige/beige.h>
 #include "cpu.h"
@@ -66,6 +70,7 @@
 #include <beige/nvr.h>
 #include <beige/device.h>
 #include <beige/plat.h>
+#include <beige/thread.h>
 #include <beige/video.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
@@ -145,6 +150,7 @@ enum {
     BCI_IDLE = 0,    /* expecting a command */
     BCI_PARAMS,      /* collecting the packet's parameters */
     BCI_HOSTDATA,    /* host source data of a rectangle */
+    BCI_CPAT,        /* the 8x8 colour pattern after a rectangle (pattern type 2) */
     BCI_TEXT_XY,     /* text: next glyph's destination (or a new command) */
     BCI_TEXT_HEADER, /* text: glyph width/height */
     BCI_TEXT_DATA,   /* text: glyph bits */
@@ -290,6 +296,7 @@ typedef struct savage_t {
     uint32_t cob;          /* MM48C14 */
     uint32_t event_tag;    /* tag 0 15:0, the Savage4's tag 1 31:16 */
     uint32_t tiled_surf[6];
+    uint32_t advfunc_cntl; /* MM850C: bit 15 the MS-1 tile mode (Savage4 apertures) */
     uint32_t regs3d[256];
 
     /* The last BCI dwords, for the debug command file's "dev". */
@@ -307,6 +314,9 @@ typedef struct savage_t {
         int      slot;
         int      first_coord; /* slot a repeated packet restarts at */
         uint32_t p[P_MAX];
+        uint32_t cpat[64]; /* pattern type 2: the colour pattern, row by row */
+        int      cpat_n;   /* bytes of it received */
+        int      cpat_left; /* dwords still to come; 0 once it is in */
 
         int      clip_l, clip_t, clip_r, clip_b;
 
@@ -360,6 +370,7 @@ typedef struct savage_t {
        queued triangles as the CPU would draw them: if a batch cannot run,
        and for SAVAGE_3D_VERIFY, which draws every batch both ways. */
     savage_gpu_t *gpu;
+    struct savage4_rt_t *rt; /* Savage4 render threads ("gpu_raster" 2), or NULL */
     int           gpu_verify, gpu_replaying;
     uint32_t     *gpu_regs; /* regs3d copies, 256 words each */
     int           gpu_nregs, gpu_regs_cap;
@@ -378,6 +389,24 @@ typedef struct {
 } savage_gpu_replay_t;
 
 static void savage_gpu_sync(savage_t *dev);
+
+/* A Savage4 triangle set up for drawing (savage4_tri_setup()): what
+   savage4_raster() and the pixel pipeline read, so that a render thread can
+   draw it from a copy. */
+typedef struct savage4_tri_t {
+    const uint32_t     *regs; /* the 3D registers: dev->regs3d, or a job's copy */
+    const savage_tex_t *tex;  /* the two textures: dev->tex, or a job's copy */
+    savage_vtx_t        v[3]; /* the vertices, wound counter-clockwise */
+    int                 z_from_w;
+    double              x0, y0, x1, y1, x2, y2, area;
+    double              dx0, dx1, dx2, dy0, dy1, dy2;
+    int                 tl0, tl1, tl2;
+    int                 minx, miny, maxx, maxy;
+    int                 used[2];
+    float               cd[3][4], spc[3][4], w[3], tw[2], th[2];
+} savage4_tri_t;
+
+static int savage4_rt_band = 2; /* log2 of the rows of a render thread band (SAVAGE_RENDER_BAND) */
 
 /* The Savage3D's Local Peripheral Bus: a digitizer (Video 8: Philips 8-bit
    YUV) or a VIP device writes
@@ -552,7 +581,9 @@ savage4_aperture_addr(savage_t *dev, uint32_t addr)
     uint32_t base  = (reg & 0xfffff) << 5;
     int      tiles = (reg >> 20) & 0x3f;
     int      fmt   = reg >> 30;
-    int      yf    = !!(reg & 0x20000000);
+    /* MM850C bit 15 (the MS-1 tile mode) fixes the pitch at 4 / 8 KB as a
+       surface without YF has it (upstream 86Box's engine). */
+    int      yf    = !!(reg & 0x20000000) && !(dev->advfunc_cntl & 0x8000);
     int      shift;
     uint32_t y, xb;
 
@@ -2731,6 +2762,8 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
             return dev->subsys_stat | (savage_lpb_irq(dev) ? SUBSYS_LPB : 0) | (dev->subsys_cntl << 8);
         case 0x8508: /* Savage3D: FIFO status, every buffer empty */
             return (dev->chip == SAVAGE_3D) ? 0x1f : 0;
+        case 0x850c:
+            return dev->advfunc_cntl;
         case 0x816c:
             return dev->gbd.hi;
 
@@ -2820,6 +2853,10 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             break;
         case 0x8168:
             dev->gbd.offset = val;
+            break;
+        case 0x850c: /* advanced function control: bit 15 the MS-1 tile mode */
+            savage_gpu_sync(dev);
+            dev->advfunc_cntl = val;
             break;
         case 0x8504: /* status bits written as 1 are acknowledged; 15:8 are the enables */
             dev->subsys_stat &= ~(val & 0xff);
@@ -3352,6 +3389,11 @@ savage_pattern(savage_t *dev, int px, int py, int bytespp, int *opaque)
     if (!pat)
         return dev->bci.p[P_COLOR0];
 
+    /* Host colour pattern: 64 pixels sent after each rectangle (upstream
+       86Box's engine, PK_COLOR). */
+    if (pat == 2)
+        return dev->bci.cpat[(py << 3) | px];
+
     if (pat == 3) { /* host mono: two dwords, one byte per row */
         uint8_t  row = (dev->bci.p[(py < 4) ? P_PAT0 : P_PAT1] >> ((py & 3) << 3)) & 0xff;
         int      bit = (row >> (7 - px)) & 1;
@@ -3627,6 +3669,17 @@ savage_packet_done(savage_t *dev)
 
     switch (cls) {
         case 0x09: /* rectangle */
+            /* Pattern type 2: the 8x8 colour pattern follows every rectangle,
+               continuations included, as the mono one (type 3) does in P_PAT0/1. */
+            if ((savage_pat_type(cmd) == 2) && !dev->bci.cpat_left) {
+                int bytespp = savage_bd_bytespp(savage_bd(dev, savage_dst_bd(cmd)));
+
+                dev->bci.cpat_left = (64 * bytespp + 3) >> 2;
+                dev->bci.cpat_n    = 0;
+                dev->bci.state     = BCI_CPAT;
+                return;
+            }
+            dev->bci.cpat_left = 0;
             if ((src == 2) || (src == 3)) {
                 savage_bd_t *dbd     = savage_bd(dev, savage_dst_bd(cmd));
                 int          bytespp = savage_bd_bytespp(dbd);
@@ -4999,11 +5052,11 @@ savage_clamp255(int v)
    Arguments: 1 texture/diffuse/factor/current, 2 current/diffuse/factor/
    specular/texture; the factor is TexBlendColor (39h). */
 static uint32_t
-savage4_blend_stage(savage_t *dev, int n, uint32_t tex, uint32_t cur, uint32_t diff, uint32_t spec)
+savage4_blend_stage(const uint32_t *regs, int n, uint32_t tex, uint32_t cur, uint32_t diff, uint32_t spec)
 {
-    uint32_t ctrl  = dev->regs3d[S4_TEX_CTRL0 + n];
-    uint32_t tbc   = dev->regs3d[S4_TEX_BLEND0 + n];
-    uint32_t fac   = dev->regs3d[S4_TEX_COLOR];
+    uint32_t ctrl  = regs[S4_TEX_CTRL0 + n];
+    uint32_t tbc   = regs[S4_TEX_BLEND0 + n];
+    uint32_t fac   = regs[S4_TEX_COLOR];
     uint32_t arg1[4] = { tex, diff, fac, cur };
     uint32_t arg2[8] = { cur, diff, fac, spec, tex, 0, 0, 0 };
     /* Argument 1 select 2 on stage 1 is the texel (upstream 86Box 67b3ca1ea,
@@ -5147,22 +5200,22 @@ savage4_pack(const float *c)
    and source blend factors 2:0/6:4 (D3DBLEND - 1), destination minus source
    3, draw update 26, Z update 27, flat shading 28, specular 29. */
 static void
-savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, const float *lod, const float *cd, const float *spc)
+savage4_pixel(savage_t *dev, const savage4_tri_t *tr, int x, int y, float z, float rhw, const float *uv, const float *lod, const float *cd, const float *spc)
 {
-    uint32_t dlc   = dev->regs3d[S4_DRAW_LOCAL];
-    uint32_t descr = dev->regs3d[S4_TEX_DESCR];
-    uint32_t zctrl = dev->regs3d[S4_ZBUF_CTRL];
-    uint32_t dst   = dev->regs3d[S4_DST_CTRL];
-    uint32_t dc0   = dev->regs3d[S4_DRAW_CTRL0];
-    uint32_t dc1   = dev->regs3d[S4_DRAW_CTRL1];
-    uint32_t sten  = dev->regs3d[S4_STENCIL];
+    uint32_t dlc   = tr->regs[S4_DRAW_LOCAL];
+    uint32_t descr = tr->regs[S4_TEX_DESCR];
+    uint32_t zctrl = tr->regs[S4_ZBUF_CTRL];
+    uint32_t dst   = tr->regs[S4_DST_CTRL];
+    uint32_t dc0   = tr->regs[S4_DRAW_CTRL0];
+    uint32_t dc1   = tr->regs[S4_DRAW_CTRL1];
+    uint32_t sten  = tr->regs[S4_STENCIL];
     uint32_t diff  = savage4_pack(cd);
     uint32_t spec  = savage4_pack(spc);
     uint32_t cur   = diff;
     uint32_t sr, sg, sb, sa;
     uint32_t zaddr = 0, zval = 0, zcur = 0, scur = 0;
     int      zbuf  = !!(zctrl & 0x20);
-    int      z32   = !!(dev->regs3d[S4_ZBUF_OFFSET] & 0x80000000);
+    int      z32   = !!(tr->regs[S4_ZBUF_OFFSET] & 0x80000000);
     int      sen   = z32 && (sten & 0x08);
     int      zpass = 1;
 
@@ -5183,16 +5236,16 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
             }
         }
 
-        t = savage_3d_sample(dev, &dev->tex[ti], uv[ti * 2], uv[ti * 2 + 1], lod[ti], &raw, &near_a);
+        t = savage_3d_sample(dev, &tr->tex[ti], uv[ti * 2], uv[ti * 2 + 1], lod[ti], &raw, &near_a);
         /* texXprEn (TexCtrl 21) is a colour key: a texel equal to TexXprClr
            gets alpha 0 and goes on, the alpha test and blending decide
            (upstream 86Box 480f463c9 and 88c7118dd). S3's Win9x drivers set it
            on every stage with a key of 0 and Mesa without loading the key:
            dropping the pixel punched holes in black texels, and dropping
            zero-alpha texels lost additive layers (Quake III's banner). */
-        if (dev->tex[ti].transp && (raw == dev->tex[ti].xpr))
+        if (tr->tex[ti].transp && (raw == tr->tex[ti].xpr))
             t &= 0x00ffffff;
-        cur = savage4_blend_stage(dev, n, t, cur, diff, spec);
+        cur = savage4_blend_stage(tr->regs, n, t, cur, diff, spec);
     }
 
     sa = cur >> 24;
@@ -5208,7 +5261,7 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
 
     /* Fog (FogCtrl 30h as the Savage3D's, a 32-entry table at 28h-2Fh). */
     {
-        uint32_t fog = dev->regs3d[S4_FOG_CTRL];
+        uint32_t fog = tr->regs[S4_FOG_CTRL];
 
         if (fog & 0x10000000) {
             uint32_t f;
@@ -5220,7 +5273,7 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
                 float pos   = (z - start) / (1.0f - start) * 32.0f;
                 int   idx   = (pos < 0.0f) ? 0 : ((pos > 31.0f) ? 31 : (int) pos);
 
-                f = (dev->regs3d[S4_FOG_TABLE + (idx >> 2)] >> ((idx & 3) << 3)) & 0xff;
+                f = (tr->regs[S4_FOG_TABLE + (idx >> 2)] >> ((idx & 3) << 3)) & 0xff;
             }
             sr = (sr * f + ((fog >> 16) & 0xff) * (255 - f) + 127) / 255;
             sg = (sg * f + ((fog >> 8) & 0xff) * (255 - f) + 127) / 255;
@@ -5236,7 +5289,7 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
        23:16, float Z 30, Z (not W) buffering 31; ZBufOffset 33h: base 13:0
        (2 KB), width in tiles 30:25, 24-bit Z 31 (stencil in the top byte). */
     if (zbuf) {
-        uint32_t zoff   = dev->regs3d[S4_ZBUF_OFFSET];
+        uint32_t zoff   = tr->regs[S4_ZBUF_OFFSET];
         int      ztiles = (zoff >> 25) & 0x3f;
         float    depth  = z;
         float    zc;
@@ -5244,7 +5297,7 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
         /* Vertices sent without Z: the depth is the eye-space W itself
            (Unreal Tournament's MeTaL renderer; 86Box PR 9292). W buffering:
            the depth from the vertices' 1/W, nearer smaller as with Z. */
-        if (dev->s4_z_from_w)
+        if (tr->z_from_w)
             depth = (rhw > 0.0f) ? (1.0f / rhw) : 3.0e38f;
         else if (!(zctrl & 0x80000000))
             depth = (rhw > 0.0f) ? (1.0f - MIN(rhw, 1.0f)) : 1.0f;
@@ -5359,7 +5412,7 @@ savage4_pixel(savage_t *dev, int x, int y, float z, float rhw, const float *uv, 
 
 /* Perspective-correct texture coordinates of texture n at screen barycentrics. */
 static void
-savage4_uv_at(savage_t *dev, int n, int i0, int i1, int i2, const float *w, double l0, double l1, double l2, float *u, float *v)
+savage4_uv_at(const savage4_tri_t *tr, int n, const float *w, double l0, double l1, double l2, float *u, float *v)
 {
     double b0 = l0 * w[0], b1 = l1 * w[1], b2 = l2 * w[2];
     double q  = b0 + b1 + b2;
@@ -5367,19 +5420,19 @@ savage4_uv_at(savage_t *dev, int n, int i0, int i1, int i2, const float *w, doub
     if (q == 0.0)
         q = 1.0;
     if (n) {
-        *u = (float) ((b0 * dev->vtx[i0].u1 + b1 * dev->vtx[i1].u1 + b2 * dev->vtx[i2].u1) / q);
-        *v = (float) ((b0 * dev->vtx[i0].v1 + b1 * dev->vtx[i1].v1 + b2 * dev->vtx[i2].v1) / q);
+        *u = (float) ((b0 * tr->v[0].u1 + b1 * tr->v[1].u1 + b2 * tr->v[2].u1) / q);
+        *v = (float) ((b0 * tr->v[0].v1 + b1 * tr->v[1].v1 + b2 * tr->v[2].v1) / q);
     } else {
-        *u = (float) ((b0 * dev->vtx[i0].u + b1 * dev->vtx[i1].u + b2 * dev->vtx[i2].u) / q);
-        *v = (float) ((b0 * dev->vtx[i0].v + b1 * dev->vtx[i1].v + b2 * dev->vtx[i2].v) / q);
+        *u = (float) ((b0 * tr->v[0].u + b1 * tr->v[1].u + b2 * tr->v[2].u) / q);
+        *v = (float) ((b0 * tr->v[0].v + b1 * tr->v[1].v + b2 * tr->v[2].v) / q);
     }
 }
 
 /* DrawCtrl0 (35h): scissor left 10:0, top 23:12; DrawCtrl1 (36h): right
    10:0, bottom 23:12, cull mode 27:26 (1 none, 2 clockwise, 3 counter-
    clockwise). Flat shading takes the third vertex's colours. */
-static void
-savage4_triangle(savage_t *dev, int i0, int i1, int i2)
+static int
+savage4_tri_setup(savage_t *dev, int i0, int i1, int i2, savage4_tri_t *t)
 {
     uint32_t dlc   = dev->regs3d[S4_DRAW_LOCAL];
     uint32_t dc0   = dev->regs3d[S4_DRAW_CTRL0];
@@ -5391,26 +5444,19 @@ savage4_triangle(savage_t *dev, int i0, int i1, int i2)
     double   area = savage_edge(x0, y0, x1, y1, x2, y2);
     int      cull = (dc1 >> 26) & 3;
     int      flat = i2;
-    int      minx, miny, maxx, maxy;
 
     dev->s4_z_from_w = dev->vtx[i0].noz && dev->vtx[i1].noz && dev->vtx[i2].noz;
-    int      tl0, tl1, tl2;
-    float    cd[3][4], spc[3][4];
-    float    w[3];
-    int      used[2];
-    float    tw[2] = { 1.0f, 1.0f }, th[2] = { 1.0f, 1.0f };
-    double   dx0, dx1, dx2, dy0, dy1, dy2;
 
     if (area == 0.0)
-        return;
+        return 0;
     if (((cull == 2) && (area > 0.0)) || ((cull == 3) && (area < 0.0)))
-        return;
+        return 0;
 
     if (area < 0.0) {
-        int t = i1;
+        int s = i1;
 
         i1   = i2;
-        i2   = t;
+        i2   = s;
         x1   = dev->vtx[i1].x;
         y1   = dev->vtx[i1].y;
         x2   = dev->vtx[i2].x;
@@ -5418,49 +5464,84 @@ savage4_triangle(savage_t *dev, int i0, int i1, int i2)
         area = -area;
     }
 
+    t->regs     = dev->regs3d;
+    t->tex      = dev->tex;
+    t->z_from_w = dev->s4_z_from_w;
+    t->v[0]     = dev->vtx[i0];
+    t->v[1]     = dev->vtx[i1];
+    t->v[2]     = dev->vtx[i2];
+    t->x0       = x0;
+    t->y0       = y0;
+    t->x1       = x1;
+    t->y1       = y1;
+    t->x2       = x2;
+    t->y2       = y2;
+    t->area     = area;
+
     for (int i = 0; i < 3; i++) {
         int n = (i == 0) ? i0 : ((i == 1) ? i1 : i2);
 
-        savage_3d_unpack_color(dev->vtx[(dlc & 0x10000000) ? flat : n].diff, cd[i]);
-        savage_3d_unpack_color(dev->vtx[(dlc & 0x10000000) ? flat : n].spec, spc[i]);
-        w[i] = (dev->vtx[n].w > 0.0f) ? dev->vtx[n].w : 1.0f;
+        savage_3d_unpack_color(dev->vtx[(dlc & 0x10000000) ? flat : n].diff, t->cd[i]);
+        savage_3d_unpack_color(dev->vtx[(dlc & 0x10000000) ? flat : n].spec, t->spc[i]);
+        t->w[i] = (dev->vtx[n].w > 0.0f) ? dev->vtx[n].w : 1.0f;
     }
 
-    used[0] = !!(descr & 0x02000000);
-    used[1] = !!(descr & 0x04000000);
+    t->used[0] = !!(descr & 0x02000000);
+    t->used[1] = !!(descr & 0x04000000);
     for (int n = 0; n < 2; n++) {
-        if (!used[n])
+        t->tw[n] = 1.0f;
+        t->th[n] = 1.0f;
+        if (!t->used[n])
             continue;
         savage4_tex_setup(dev, n, &dev->tex[n]);
         savage4_pal_latch(dev, &dev->tex[n]);
-        tw[n] = (float) (1 << dev->tex[n].wlog);
-        th[n] = (float) (1 << dev->tex[n].hlog);
+        t->tw[n] = (float) (1 << dev->tex[n].wlog);
+        t->th[n] = (float) (1 << dev->tex[n].hlog);
     }
 
-    dx0 = -(y2 - y1);
-    dx1 = -(y0 - y2);
-    dx2 = -(y1 - y0);
-    dy0 = x2 - x1;
-    dy1 = x0 - x2;
-    dy2 = x1 - x0;
+    t->dx0 = -(y2 - y1);
+    t->dx1 = -(y0 - y2);
+    t->dx2 = -(y1 - y0);
+    t->dy0 = x2 - x1;
+    t->dy1 = x0 - x2;
+    t->dy2 = x1 - x0;
 
-    minx = MAX((int) floor(MIN(x0, MIN(x1, x2))), (int) (dc0 & 0x7ff));
-    maxx = MIN((int) ceil(MAX(x0, MAX(x1, x2))), (int) (dc1 & 0x7ff));
-    miny = MAX((int) floor(MIN(y0, MIN(y1, y2))), (int) ((dc0 >> 12) & 0xfff));
-    maxy = MIN((int) ceil(MAX(y0, MAX(y1, y2))), (int) ((dc1 >> 12) & 0xfff));
+    t->minx = MAX((int) floor(MIN(x0, MIN(x1, x2))), (int) (dc0 & 0x7ff));
+    t->maxx = MIN((int) ceil(MAX(x0, MAX(x1, x2))), (int) (dc1 & 0x7ff));
+    t->miny = MAX((int) floor(MIN(y0, MIN(y1, y2))), (int) ((dc0 >> 12) & 0xfff));
+    t->maxy = MIN((int) ceil(MAX(y0, MAX(y1, y2))), (int) ((dc1 >> 12) & 0xfff));
 
-    tl0 = savage_edge_top_left(x1, y1, x2, y2);
-    tl1 = savage_edge_top_left(x2, y2, x0, y0);
-    tl2 = savage_edge_top_left(x0, y0, x1, y1);
+    t->tl0 = savage_edge_top_left(x1, y1, x2, y2);
+    t->tl1 = savage_edge_top_left(x2, y2, x0, y0);
+    t->tl2 = savage_edge_top_left(x0, y0, x1, y1);
 
-    for (int y = miny; y <= maxy; y++) {
+    return 1;
+}
+
+/* Draw a set-up triangle. With render threads (nthreads > 1) thread tid
+   draws only the bands b of 2^savage4_rt_band rows with b % nthreads == tid,
+   so no two threads write one pixel (or its Z) and each pixel sees its
+   triangles in order. 4-row bands spread 3DMark 99's small triangles best:
+   20 emulated s of its Game 1 took 34 s with them, 41 s with 16-row ones. */
+static void
+savage4_raster(savage_t *dev, const savage4_tri_t *t, int tid, int nthreads)
+{
+    double x0 = t->x0, y0 = t->y0, x1 = t->x1, y1 = t->y1, x2 = t->x2, y2 = t->y2;
+    double area = t->area;
+
+    for (int y = t->miny; y <= t->maxy; y++) {
         /* Beige: pixel centres at integer coordinates (the Direct3D convention;
            upstream 86Box 88c7118dd): S3's OpenGL ICD subtracts 0.5 from every
            vertex, so a full-screen quad arrives as -0.5..639.5 and centres at
            x + 0.5 left its last row and column on the edges, undrawn. */
         double py = y;
 
-        for (int x = minx; x <= maxx; x++) {
+        if ((nthreads > 1) && (((y >> savage4_rt_band) % nthreads) != tid)) {
+            y |= (1 << savage4_rt_band) - 1; /* the rest of this band is another thread's */
+            continue;
+        }
+
+        for (int x = t->minx; x <= t->maxx; x++) {
             double px = x;
             double e0 = savage_edge(x1, y1, x2, y2, px, py);
             double e1 = savage_edge(x2, y2, x0, y0, px, py);
@@ -5470,48 +5551,63 @@ savage4_triangle(savage_t *dev, int i0, int i1, int i2)
 
             if ((e0 < 0.0) || (e1 < 0.0) || (e2 < 0.0))
                 continue;
-            if (((e0 == 0.0) && !tl0) || ((e1 == 0.0) && !tl1) || ((e2 == 0.0) && !tl2))
+            if (((e0 == 0.0) && !t->tl0) || ((e1 == 0.0) && !t->tl1) || ((e2 == 0.0) && !t->tl2))
                 continue;
 
             {
-                float b0 = (float) (e0 / area) * w[0];
-                float b1 = (float) (e1 / area) * w[1];
-                float b2 = (float) (e2 / area) * w[2];
+                float b0 = (float) (e0 / area) * t->w[0];
+                float b1 = (float) (e1 / area) * t->w[1];
+                float b2 = (float) (e2 / area) * t->w[2];
                 float q  = b0 + b1 + b2;
 
                 b0 /= q;
                 b1 /= q;
                 b2 /= q;
                 for (int k = 0; k < 4; k++) {
-                    c[k] = b0 * cd[0][k] + b1 * cd[1][k] + b2 * cd[2][k];
-                    s[k] = b0 * spc[0][k] + b1 * spc[1][k] + b2 * spc[2][k];
+                    c[k] = b0 * t->cd[0][k] + b1 * t->cd[1][k] + b2 * t->cd[2][k];
+                    s[k] = b0 * t->spc[0][k] + b1 * t->spc[1][k] + b2 * t->spc[2][k];
                 }
             }
 
             for (int n = 0; n < 2; n++) {
                 float du, dv, dudy, dvdy, rho;
 
-                if (!used[n])
+                if (!t->used[n])
                     continue;
-                savage4_uv_at(dev, n, i0, i1, i2, w, e0 / area, e1 / area, e2 / area, &uv[n * 2], &uv[n * 2 + 1]);
-                if (!dev->tex[n].mip)
+                savage4_uv_at(t, n, t->w, e0 / area, e1 / area, e2 / area, &uv[n * 2], &uv[n * 2 + 1]);
+                if (!t->tex[n].mip)
                     continue;
-                savage4_uv_at(dev, n, i0, i1, i2, w, (e0 + dx0) / area, (e1 + dx1) / area, (e2 + dx2) / area, &du, &dv);
-                savage4_uv_at(dev, n, i0, i1, i2, w, (e0 + dy0) / area, (e1 + dy1) / area, (e2 + dy2) / area, &dudy, &dvdy);
-                du   = (du - uv[n * 2]) * tw[n];
-                dv   = (dv - uv[n * 2 + 1]) * th[n];
-                dudy = (dudy - uv[n * 2]) * tw[n];
-                dvdy = (dvdy - uv[n * 2 + 1]) * th[n];
+                savage4_uv_at(t, n, t->w, (e0 + t->dx0) / area, (e1 + t->dx1) / area, (e2 + t->dx2) / area, &du, &dv);
+                savage4_uv_at(t, n, t->w, (e0 + t->dy0) / area, (e1 + t->dy1) / area, (e2 + t->dy2) / area, &dudy, &dvdy);
+                du   = (du - uv[n * 2]) * t->tw[n];
+                dv   = (dv - uv[n * 2 + 1]) * t->th[n];
+                dudy = (dudy - uv[n * 2]) * t->tw[n];
+                dvdy = (dvdy - uv[n * 2 + 1]) * t->th[n];
                 rho  = MAX(du * du + dv * dv, dudy * dudy + dvdy * dvdy);
                 lod[n] = (rho > 0.0f) ? (0.5f * log2f(rho)) : 0.0f;
             }
 
-            z   = (float) ((e0 * dev->vtx[i0].z + e1 * dev->vtx[i1].z + e2 * dev->vtx[i2].z) / area);
-            rhw = (float) ((e0 * w[0] + e1 * w[1] + e2 * w[2]) / area);
+            z   = (float) ((e0 * t->v[0].z + e1 * t->v[1].z + e2 * t->v[2].z) / area);
+            rhw = (float) ((e0 * t->w[0] + e1 * t->w[1] + e2 * t->w[2]) / area);
 
-            savage4_pixel(dev, x, y, z, rhw, uv, lod, c, s);
+            savage4_pixel(dev, t, x, y, z, rhw, uv, lod, c, s);
         }
     }
+}
+
+static void savage4_rt_queue(savage_t *dev, const savage4_tri_t *t);
+
+static void
+savage4_triangle(savage_t *dev, int i0, int i1, int i2)
+{
+    savage4_tri_t t;
+
+    if (!savage4_tri_setup(dev, i0, i1, i2, &t))
+        return;
+    if (dev->rt)
+        savage4_rt_queue(dev, &t);
+    else
+        savage4_raster(dev, &t, 0, 1);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -5933,6 +6029,408 @@ savage_gpu_replay(savage_t *dev)
     dev->s4_z_from_w = zw;
 }
 
+/* ------------------------------------------------------------------------ */
+/* Render threads ("gpu_raster" 2, multiple host cores): the Savage4's      */
+/* triangles drawn by worker threads, as upstream 86Box's Savage4 does       */
+/* ------------------------------------------------------------------------ */
+
+/* The emulation thread sets each triangle up (savage4_tri_setup()) and queues
+   a copy of what drawing it reads: the triangle, the 3D registers, the two
+   textures and the latched palette. Every worker goes through every job and
+   draws its own bands of rows of it (savage4_raster()), so the pixels come out
+   as the in-order renderer draws them. Whatever touches video memory
+   otherwise waits for the queue first: savage_gpu_sync(), at the same points
+   as the GPU lane. A triangle that reads what queued ones write (render to
+   texture), a texture in system memory (read through the bus, which only the
+   emulation thread may) or a surface narrower than the triangle (the tiled
+   addresses wrap into other bands) waits for the queue and is drawn on the
+   emulation thread. */
+#define S4RT_MAX  8
+#define S4RT_RING 256 /* jobs, a power of two */
+
+#if defined(__x86_64__) || defined(__i386__)
+#    define S4RT_PAUSE() __builtin_ia32_pause()
+#else
+#    define S4RT_PAUSE() \
+        do {             \
+        } while (0)
+#endif
+
+/* Render threads: SAVAGE_RENDER_THREADS (1-8), else half the host's logical
+   processors, two to four (on an i7-12700K eight were no faster than four:
+   every thread steps through every triangle). */
+static int
+savage4_rt_threads(void)
+{
+    const char *e = getenv("SAVAGE_RENDER_THREADS");
+    int         n = 0;
+
+    if (e && (atoi(e) > 0))
+        return MIN(atoi(e), S4RT_MAX);
+#ifdef _WIN32
+    e = getenv("NUMBER_OF_PROCESSORS");
+    if (e)
+        n = atoi(e);
+#else
+    n = (int) sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    n /= 2;
+    return (n < 2) ? 2 : MIN(n, 4);
+}
+
+typedef struct savage4_rjob_t {
+    savage4_tri_t t;
+    uint32_t      regs[256];
+    savage_tex_t  tex[2];
+    uint16_t      pal[256];
+} savage4_rjob_t;
+
+struct savage4_rt_t;
+
+typedef struct savage4_rworker_t {
+    struct savage4_rt_t *rt;
+    int                  tid;
+    atomic_uint          head;   /* jobs this thread is done with */
+    atomic_int           asleep; /* waits, or is about to wait, on wake */
+    event_t             *wake;
+    thread_t            *thread;
+    char                 pad[64];
+} savage4_rworker_t;
+
+typedef struct savage4_rt_t {
+    savage_t         *dev;
+    int               n;
+    atomic_uint       tail; /* jobs queued (only the emulation thread writes it) */
+    atomic_int        run;
+    atomic_int        waiting; /* the emulation thread waits on done */
+    event_t          *done;
+    savage4_rjob_t   *jobs;
+    savage4_rworker_t w[S4RT_MAX];
+    /* what the queued triangles write, since the queue was last empty */
+    uint32_t          wr_lo, wr_hi;
+    uint64_t          tris, inline_tris, waits;
+    /* SAVAGE_3D_VERIFY: video memory before the first job since the last
+       sync and those jobs, drawn again in order at the sync and compared */
+    int               verify;
+    uint8_t          *vsnap, *vthr;
+    savage4_rjob_t   *vjobs;
+    int               nvjobs, vjobs_cap;
+    uint64_t          vbatches, vbad, vbytes;
+} savage4_rt_t;
+
+/* Point a job's triangle at its own copies. */
+static void
+savage4_rjob_fix(savage4_rjob_t *job)
+{
+    for (int n = 0; n < 2; n++)
+        if (job->tex[n].pal_lut)
+            job->tex[n].pal_lut = job->pal;
+    job->t.regs = job->regs;
+    job->t.tex  = job->tex;
+}
+
+static void
+savage4_rt_thread(void *priv)
+{
+    savage4_rworker_t *w  = (savage4_rworker_t *) priv;
+    savage4_rt_t      *rt = w->rt;
+
+    for (;;) {
+        uint32_t h = atomic_load(&w->head);
+
+        if (h == atomic_load(&rt->tail)) {
+            int spin;
+
+            if (!atomic_load(&rt->run))
+                break;
+            for (spin = 0; (spin < 4000) && (h == atomic_load(&rt->tail)) && atomic_load(&rt->run); spin++)
+                S4RT_PAUSE();
+            if (h != atomic_load(&rt->tail))
+                continue;
+            thread_reset_event(w->wake);
+            atomic_store(&w->asleep, 1);
+            if ((h == atomic_load(&rt->tail)) && atomic_load(&rt->run))
+                thread_wait_event(w->wake, -1);
+            atomic_store(&w->asleep, 0);
+            continue;
+        }
+
+        savage4_raster(rt->dev, &rt->jobs[h & (S4RT_RING - 1)].t, w->tid, rt->n);
+        atomic_store(&w->head, h + 1);
+        if (atomic_load(&rt->waiting))
+            thread_set_event(rt->done);
+    }
+}
+
+/* The job every worker is done with. */
+static uint32_t
+savage4_rt_head(savage4_rt_t *rt)
+{
+    uint32_t tail = atomic_load(&rt->tail);
+    uint32_t min  = tail;
+
+    for (int i = 0; i < rt->n; i++) {
+        uint32_t h = atomic_load(&rt->w[i].head);
+
+        if ((int32_t) (h - min) < 0)
+            min = h;
+    }
+    return min;
+}
+
+/* Wait until every worker is done with the jobs before target. */
+static void
+savage4_rt_wait(savage4_rt_t *rt, uint32_t target)
+{
+    int spin = 0;
+
+    rt->waits++;
+    while ((int32_t) (savage4_rt_head(rt) - target) < 0) {
+        if (spin++ < 4000) {
+            S4RT_PAUSE();
+            continue;
+        }
+        thread_reset_event(rt->done);
+        atomic_store(&rt->waiting, 1);
+        if ((int32_t) (savage4_rt_head(rt) - target) < 0)
+            thread_wait_event(rt->done, 1);
+    }
+    atomic_store(&rt->waiting, 0);
+}
+
+static int
+savage4_rt_pending(savage_t *dev)
+{
+    return dev->rt && (savage4_rt_head(dev->rt) != atomic_load(&dev->rt->tail));
+}
+
+/* Everything queued drawn: before anything else touches video memory. */
+static void
+savage4_rt_sync(savage_t *dev)
+{
+    savage4_rt_t *rt = dev->rt;
+
+    if (savage4_rt_pending(dev))
+        savage4_rt_wait(rt, atomic_load(&rt->tail));
+
+    if (rt->verify && rt->nvjobs) {
+        /* the threads' bytes aside, the jobs again in order over the
+           memory they started from; VRAM keeps the in-order result */
+        uint32_t lo = rt->wr_lo, hi = MIN(rt->wr_hi, dev->svga.vram_max);
+        uint64_t bad = 0;
+        int      shown = 0;
+
+        memcpy(rt->vthr + lo, dev->svga.vram + lo, hi - lo);
+        memcpy(dev->svga.vram + lo, rt->vsnap + lo, hi - lo);
+        for (int i = 0; i < rt->nvjobs; i++)
+            savage4_raster(dev, &rt->vjobs[i].t, 0, 1);
+        for (uint32_t a = lo; a < hi; a++) {
+            if (rt->vthr[a] == dev->svga.vram[a])
+                continue;
+            if (shown++ < 8)
+                pclog("Savage4 render threads verify: batch %llu, %06x: threads %02x, in order %02x\n",
+                      (unsigned long long) rt->vbatches, a, rt->vthr[a], dev->svga.vram[a]);
+            bad++;
+        }
+        if (bad) {
+            pclog("Savage4 render threads verify: batch %llu (%d triangles): %llu bytes differ\n", (unsigned long long) rt->vbatches,
+                  rt->nvjobs, (unsigned long long) bad);
+            rt->vbad++;
+            rt->vbytes += bad;
+        }
+        rt->vbatches++;
+        if (!(rt->vbatches & 4095))
+            pclog("Savage4 render threads verify: %llu batches compared, %llu differed\n", (unsigned long long) rt->vbatches,
+                  (unsigned long long) rt->vbad);
+        rt->nvjobs = 0;
+    }
+    rt->wr_lo = rt->wr_hi = 0;
+}
+
+/* The bytes a surface's rows miny..maxy take; 0 if the triangle is wider
+   than the surface (its tiled addresses would wrap into other rows). */
+static int
+savage4_rt_surface(savage_t *dev, uint32_t base, int tiles, int bpp, const savage4_tri_t *t, uint32_t *lo, uint32_t *hi)
+{
+    int      tws = (bpp == 4) ? 5 : 6;
+    uint32_t row = (uint32_t) tiles << 11;
+
+    if ((t->maxx >> tws) >= tiles)
+        return 0;
+    *lo = (base + ((uint32_t) (t->miny >> 4)) * row) & dev->svga.vram_mask;
+    *hi = *lo + (uint32_t) ((t->maxy >> 4) - (t->miny >> 4) + 1) * row;
+    return 1;
+}
+
+static void
+savage4_rt_queue(savage_t *dev, const savage4_tri_t *t)
+{
+    savage4_rt_t   *rt   = dev->rt;
+    uint32_t        dlc  = t->regs[S4_DRAW_LOCAL];
+    uint32_t        lo[2], hi[2];
+    int             nw   = 0, ok = 1;
+    uint32_t        tail;
+    savage4_rjob_t *job;
+
+    if ((t->minx > t->maxx) || (t->miny > t->maxy))
+        return;
+
+    /* what it writes: the destination and the Z buffer */
+    if (dlc & 0x04000000) {
+        uint32_t dst = t->regs[S4_DST_CTRL];
+
+        ok &= savage4_rt_surface(dev, ((dst >> 8) & 0x3fff) << 11, (dst & 0x7f) ? (dst & 0x7f) : 1, (dst & 0x80000000) ? 4 : 2, t,
+                                 &lo[nw], &hi[nw]);
+        nw++;
+    }
+    if (t->regs[S4_ZBUF_CTRL] & 0x20) {
+        uint32_t zoff   = t->regs[S4_ZBUF_OFFSET];
+        int      ztiles = (zoff >> 25) & 0x3f;
+
+        ok &= savage4_rt_surface(dev, (zoff & 0x3fff) << 11, ztiles ? ztiles : 1, (zoff & 0x80000000) ? 4 : 2, t, &lo[nw], &hi[nw]);
+        nw++;
+    }
+
+    /* what it reads: textures in video memory, not from what is queued */
+    for (int n = 0; ok && (n < 2); n++) {
+        const savage_tex_t *tx = &t->tex[n];
+        int                 last;
+        uint32_t            tlo, thi;
+
+        if (!t->used[n])
+            continue;
+        if (tx->addr & 1) {
+            ok = 0;
+            break;
+        }
+        last = (tx->mip && (tx->levels > 1)) ? (tx->levels - 1) : 0;
+        tlo  = (tx->addr & ~7) & dev->svga.vram_mask;
+        thi  = tlo + tx->mip_off[last] + savage_gpu_level_bytes(tx, last);
+        if ((rt->wr_hi > rt->wr_lo) && (tlo < rt->wr_hi) && (thi > rt->wr_lo))
+            savage4_rt_sync(dev); /* render to texture: what it reads first */
+        for (int k = 0; k < nw; k++)
+            if ((tlo < hi[k]) && (thi > lo[k]))
+                ok = 0; /* it reads what it writes */
+    }
+
+    if (!ok) {
+        savage4_rt_sync(dev);
+        rt->inline_tris++;
+        savage4_raster(dev, t, 0, 1);
+        return;
+    }
+
+    for (int k = 0; k < nw; k++) {
+        if (rt->wr_hi <= rt->wr_lo) {
+            rt->wr_lo = lo[k];
+            rt->wr_hi = hi[k];
+        } else {
+            rt->wr_lo = MIN(rt->wr_lo, lo[k]);
+            rt->wr_hi = MAX(rt->wr_hi, hi[k]);
+        }
+    }
+
+    tail = atomic_load(&rt->tail);
+    if ((tail - savage4_rt_head(rt)) >= S4RT_RING)
+        savage4_rt_wait(rt, tail - S4RT_RING + 1);
+
+    job    = &rt->jobs[tail & (S4RT_RING - 1)];
+    job->t = *t;
+    memcpy(job->regs, t->regs, sizeof(job->regs));
+    job->tex[0] = t->tex[0];
+    job->tex[1] = t->tex[1];
+    for (int n = 0; n < 2; n++)
+        if (job->tex[n].pal_lut) {
+            memcpy(job->pal, job->tex[n].pal_lut, sizeof(job->pal));
+            job->tex[n].pal_lut = job->pal;
+        }
+    job->t.regs = job->regs;
+    job->t.tex  = job->tex;
+    rt->tris++;
+
+    if (rt->verify) {
+        if (!rt->nvjobs)
+            memcpy(rt->vsnap, dev->svga.vram, dev->svga.vram_max); /* before the batch's first job */
+        if (rt->nvjobs == rt->vjobs_cap) {
+            rt->vjobs_cap = rt->vjobs_cap ? (rt->vjobs_cap * 2) : 256;
+            rt->vjobs     = (savage4_rjob_t *) realloc(rt->vjobs, rt->vjobs_cap * sizeof(savage4_rjob_t));
+            for (int i = 0; i < rt->nvjobs; i++)
+                savage4_rjob_fix(&rt->vjobs[i]);
+        }
+        rt->vjobs[rt->nvjobs] = *job;
+        savage4_rjob_fix(&rt->vjobs[rt->nvjobs++]);
+    }
+
+    atomic_store(&rt->tail, tail + 1);
+    for (int i = 0; i < rt->n; i++)
+        if (atomic_load(&rt->w[i].asleep))
+            thread_set_event(rt->w[i].wake);
+}
+
+static savage4_rt_t *
+savage4_rt_open(savage_t *dev, int n)
+{
+    savage4_rt_t *rt = (savage4_rt_t *) calloc(1, sizeof(savage4_rt_t));
+
+    rt->dev  = dev;
+    rt->n    = n;
+    rt->jobs = (savage4_rjob_t *) calloc(S4RT_RING, sizeof(savage4_rjob_t));
+    rt->done = thread_create_event();
+    {
+        const char *v = getenv("SAVAGE_3D_VERIFY");
+
+        rt->verify = v && (*v == '1');
+        if (rt->verify) {
+            rt->vsnap = (uint8_t *) malloc(dev->svga.vram_max);
+            rt->vthr  = (uint8_t *) malloc(dev->svga.vram_max);
+            pclog("Savage4 render threads: SAVAGE_3D_VERIFY: every batch drawn in order too and compared\n");
+        }
+    }
+    atomic_store(&rt->run, 1);
+    for (int i = 0; i < n; i++) {
+        rt->w[i].rt     = rt;
+        rt->w[i].tid    = i;
+        rt->w[i].wake   = thread_create_event();
+        rt->w[i].thread = thread_create(savage4_rt_thread, &rt->w[i]);
+    }
+    {
+        const char *b = getenv("SAVAGE_RENDER_BAND");
+
+        if (b && (atoi(b) >= 0) && (atoi(b) <= 6))
+            savage4_rt_band = atoi(b);
+    }
+    pclog("Savage4: 3D on %d render threads\n", n);
+    return rt;
+}
+
+static void
+savage4_rt_close(savage_t *dev)
+{
+    savage4_rt_t *rt = dev->rt;
+
+    if (!rt)
+        return;
+    savage4_rt_sync(dev);
+    atomic_store(&rt->run, 0);
+    for (int i = 0; i < rt->n; i++) {
+        thread_set_event(rt->w[i].wake);
+        thread_wait(rt->w[i].thread);
+        thread_destroy_event(rt->w[i].wake);
+    }
+    thread_destroy_event(rt->done);
+    pclog("Savage4 render threads: %llu triangles queued, %llu drawn in order, %llu waits\n", (unsigned long long) rt->tris,
+          (unsigned long long) rt->inline_tris, (unsigned long long) rt->waits);
+    if (rt->verify)
+        pclog("Savage4 render threads: SAVAGE_3D_VERIFY: %llu batches compared, %llu differed (%llu bytes)\n",
+              (unsigned long long) rt->vbatches, (unsigned long long) rt->vbad, (unsigned long long) rt->vbytes);
+    free(rt->vsnap);
+    free(rt->vthr);
+    free(rt->vjobs);
+    free(rt->jobs);
+    free(rt);
+    dev->rt = NULL;
+}
+
 /* Draw the queued triangles: before anything reads or writes VRAM the
    batch may touch. */
 static void
@@ -5941,6 +6439,8 @@ savage_gpu_sync(savage_t *dev)
     uint32_t lo, hi;
     int      ok;
 
+    if (dev->rt)
+        savage4_rt_sync(dev);
     if (!dev->gpu || !savage_gpu_pending(dev->gpu) || dev->gpu_replaying)
         return;
 
@@ -6225,6 +6725,15 @@ savage_3d_index(savage_t *dev, uint32_t index)
     uint32_t v[10];
 
     /* a vertex buffer in VRAM the queued triangles draw into (unlikely) */
+    if (!(vb & 1) && dev->rt) {
+        /* the render threads: only if it is in what they draw (32-byte
+           Savage3D or up to 40-byte Savage4 vertices) */
+        uint32_t lo = ((vb & ~0x1f) + (index << 5)) & dev->svga.vram_mask;
+        uint32_t hi = lo + (index << 3) + 72;
+
+        if ((dev->rt->wr_hi > dev->rt->wr_lo) && (lo < dev->rt->wr_hi) && (hi > dev->rt->wr_lo))
+            savage4_rt_sync(dev);
+    }
     if (!(vb & 1) && dev->gpu && savage_gpu_pending(dev->gpu)) {
         /* the Savage3D's 32-byte vertices, or the Savage4's of up to 40 */
         uint32_t lo = ((vb & ~0x1f) + (index << 5)) & dev->svga.vram_mask;
@@ -6300,11 +6809,11 @@ savage_bci_exec(savage_t *dev, uint32_t val)
 
     /* Anything but 3D state, vertices and indices may touch VRAM (2D, text,
        host data, a flip): the queued triangles land first. */
-    if (dev->gpu && savage_gpu_pending(dev->gpu)) {
+    if ((dev->gpu && savage_gpu_pending(dev->gpu)) || savage4_rt_pending(dev)) {
         int st   = dev->bci.state;
         int keep = (st == BCI_SETREG) || (st == BCI_3DIDX) || (st == BCI_3DVERTS);
 
-        if (!keep && (st != BCI_PARAMS) && (st != BCI_HOSTDATA) && (st != BCI_TEXT_HEADER) && (st != BCI_TEXT_DATA)
+        if (!keep && (st != BCI_PARAMS) && (st != BCI_HOSTDATA) && (st != BCI_CPAT) && (st != BCI_TEXT_HEADER) && (st != BCI_TEXT_DATA)
             && (val & 0xc0000000)) {
             switch (val >> 27) {
                 case 0x10: /* draw primitive */
@@ -6337,6 +6846,27 @@ savage_bci_exec(savage_t *dev, uint32_t val)
             }
             savage_param(dev, val);
             return;
+
+        case BCI_CPAT: {
+            int bytespp = savage_bd_bytespp(savage_bd(dev, savage_dst_bd(dev->bci.cmd)));
+
+            for (int b = 0; b < 4; b++, dev->bci.cpat_n++) {
+                int px  = dev->bci.cpat_n / bytespp;
+                int sub = dev->bci.cpat_n % bytespp;
+
+                if (px >= 64)
+                    break;
+                if (!sub)
+                    dev->bci.cpat[px] = 0;
+                dev->bci.cpat[px] |= ((val >> (b << 3)) & 0xff) << (sub << 3);
+            }
+            if (--dev->bci.cpat_left <= 0) {
+                dev->bci.cpat_left = -1; /* in: the packet runs */
+                savage_packet_done(dev);
+                dev->bci.cpat_left = 0;
+            }
+            return;
+        }
 
         case BCI_HOSTDATA:
             if (dev->bci.mono) {
@@ -7088,7 +7618,11 @@ s3_savage_init(const device_t *info)
     mem_mapping_set_handler(&dev->svga.mapping, dev->svga.read, dev->svga.readw, dev->svga.readl, dev->svga.write,
                             dev->svga.writew, dev->svga.writel);
 
-    if (device_get_config_int("gpu_raster")) {
+    /* "gpu_raster": 0 the 3D engine on the emulation thread, 1 on the host GPU
+       (Vulkan), 2 on render threads (the Savage4; the Savage3D draws in order) */
+    if ((device_get_config_int("gpu_raster") == 2) && (dev->chip == SAVAGE_4))
+        dev->rt = savage4_rt_open(dev, savage4_rt_threads());
+    if (device_get_config_int("gpu_raster") == 1) {
         const char *v = getenv("SAVAGE_3D_VERIFY");
 
         dev->gpu = savage_gpu_open(vram);
@@ -7166,6 +7700,7 @@ s3_savage_close(void *priv)
         savage4_flash_commit(dev);
     savage4_flash_save(dev);
 
+    savage4_rt_close(dev);
     if (dev->gpu) {
         savage_gpu_sync(dev);
         if (dev->gpu_verify)
@@ -7239,6 +7774,9 @@ s3_savage_force_redraw(void *priv)
     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 }
 
+/* "gpu_raster": on the Savage3D the GPU lane on or off; on the Savage4s
+   (below) where the 3D engine draws -- the key and its 1 (the host GPU) kept
+   from the binary option, so older configs mean what they did. */
 static const device_config_t s3_savage3d_config[] = {
     // clang-format off
     VINPUT_CONFIG, /* the LPB's video input */
@@ -7299,9 +7837,17 @@ static const device_config_t s3_savage4_config[] = {
     },
     {
         .name           = "gpu_raster",
-        .description    = "Draw 3D on the host GPU (Vulkan)",
-        .type           = CONFIG_BINARY,
-        .default_int    = 0
+        .description    = "3D rendering",
+        .type           = CONFIG_SELECTION,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "One host core",       .value = 0 },
+            { .description = "Multiple host cores", .value = 2 },
+            { .description = "Host GPU (Vulkan)",   .value = 1 },
+            { .description = ""                              }
+        }
     },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
@@ -7366,9 +7912,17 @@ static const device_config_t s3_savage4_creative_config[] = {
     },
     {
         .name           = "gpu_raster",
-        .description    = "Draw 3D on the host GPU (Vulkan)",
-        .type           = CONFIG_BINARY,
-        .default_int    = 0
+        .description    = "3D rendering",
+        .type           = CONFIG_SELECTION,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "One host core",       .value = 0 },
+            { .description = "Multiple host cores", .value = 2 },
+            { .description = "Host GPU (Vulkan)",   .value = 1 },
+            { .description = ""                              }
+        }
     },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
