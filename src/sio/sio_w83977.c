@@ -26,6 +26,7 @@
 #include <beige/keyboard.h>
 #include <beige/nvr.h>
 #include <beige/acpi.h>
+#include <beige/machine.h>
 #include <beige/plat_unused.h>
 #include <beige/sio.h>
 #include <beige/hwm.h>

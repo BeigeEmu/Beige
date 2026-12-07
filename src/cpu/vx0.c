@@ -38,7 +38,6 @@
 #include <beige/ppi.h>
 #include <beige/timer.h>
 #include <beige/gdbstub.h>
-#include <beige/debugger.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 #include "x86_interrupt.h"
@@ -4872,7 +4871,5 @@ check_completed:
         if (gdbstub_instruction())
             return;
 #endif
-        if (DEBUGGER_INSTRUCTION_PASS(completed))
-            return;
     }
 }

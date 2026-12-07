@@ -35,7 +35,6 @@
 #include "qt_specifydimensions.h"
 #include "qt_soundgain.hpp"
 #include "qt_models_common.hpp"
-#include "qt_midilcd.hpp"
 #include "qt_preferences.hpp"
 #include "qt_models_common.hpp"
 #include "qt_pcidevicelist.hpp"
@@ -3285,6 +3284,7 @@ MainWindow::on_actionEISA_devices_triggered()
         dlg->exec();
 }
 
+void
 MainWindow::on_actionShow_non_primary_monitors_triggered()
 {
     show_second_monitors = static_cast<int>(ui->actionShow_non_primary_monitors->isChecked());

@@ -44,7 +44,6 @@
 #include <beige/timer.h>
 #include <beige/plat_unused.h>
 #include <beige/gdbstub.h>
-#include <beige/debugger.h>
 #include "x86_interrupt.h"
 #include "xtce_core.h"
 #include "xtce_86box.h"
@@ -872,8 +871,6 @@ execxtce(int32_t cycs)
         if (gdbstub_instruction())
             return;
 #endif
-        if (DEBUGGER_INSTRUCTION())
-            return;
     }
 }
 

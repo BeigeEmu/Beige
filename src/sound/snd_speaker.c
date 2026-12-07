@@ -441,7 +441,7 @@ speaker_integrate(speaker_t *dev, int32_t *buffer, const uint16_t len, const int
         dev->acc *= dev->fade;
 
         if (speaker_beep) { /* Beige */
-            speaker_beep_phase += (PIT_RATE_HZ / (double) speaker_beep_count) / (double) rate;
+            speaker_beep_phase += (PIT_RATE_HZ / (double) speaker_beep_count) / (double) dev->rate;
             speaker_beep_phase -= (int) speaker_beep_phase;
             if (speaker_beep_phase < 0.5)
                 v += SPEAKER_STEP;

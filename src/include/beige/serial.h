@@ -116,6 +116,8 @@ typedef struct serial_device_s {
     void    (*dev_write)(struct serial_s *serial, void *priv, uint8_t data);
     void    (*lcr_callback)(struct serial_s *serial, void *priv, uint8_t lcr);
     void    (*transmit_period_callback)(struct serial_s *serial, void *priv, double transmit_period);
+    void    (*control_callback)(void *priv, uint32_t flags);
+    void    (*format_callback)(void *priv, int baud, int data_bits, int parity, int stop_bits);
     void     *priv;
 } serial_device_t;
 

@@ -23,8 +23,8 @@
 #include <beige/mem.h>
 #include <beige/io.h>
 #include <beige/rom.h>
-#include <beige/pci.h>
 #include <beige/device.h>
+#include <beige/pci.h>
 #include <beige/chipset.h>
 #include <beige/ioapic_routes.h>
 #include <beige/hdc.h>
@@ -40,6 +40,7 @@
 #include <beige/i2c.h>
 #include <beige/nvr.h>
 #include <beige/timer.h>
+#include <beige/thread.h>
 #include <beige/network.h>
 #include <beige/plat_unused.h>
 #include "cpu.h"

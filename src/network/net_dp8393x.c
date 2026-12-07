@@ -29,6 +29,7 @@
 #include <beige/beige.h>
 #include <beige/plat.h>
 #include <beige/timer.h>
+#include <beige/thread.h>
 #include <beige/network.h>
 #include <beige/net_dp8393x.h>
 

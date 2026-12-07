@@ -6141,7 +6141,7 @@ sb_ct2720_init(UNUSED(const device_t *info))
     sb->mixer_sb16.output_filter = 1;
     sb_add_snd_source(sb, sb_get_buffer_sb16_awe32);
     sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
-    sound_in_add_split_handler(sb_put_buffer_sb16_awe32, sb);
+    sound_in_add_handler(sb_put_buffer_sb16_awe32, sb); /* Beige: one input (no line-in split yet) */
     sound_in_start_input();
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
     if (device_get_config_int("control_pc_speaker"))

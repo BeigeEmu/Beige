@@ -2369,7 +2369,7 @@ cs5530_close(void *priv)
 
     sound_source_remove(dev->src_snd);
     cs5530_abm_record_input(dev, 0);
-    sound_in_remove_handler(cs5530_abm_put_buffer, dev);
+    /* Beige: no sound_in_remove_handler(); sound_reset() clears the input handlers. */
 
     for (int i = 0; i < PM_DEVICES; i++)
         for (int j = 0; j < 6; j++)

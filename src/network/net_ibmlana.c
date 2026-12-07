@@ -34,6 +34,7 @@
 #include <beige/random.h>
 #include <beige/device.h>
 #include <beige/timer.h>
+#include <beige/thread.h>
 #include <beige/network.h>
 #include <beige/net_dp8393x.h>
 #include <beige/plat_unused.h>
