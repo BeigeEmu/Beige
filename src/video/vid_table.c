@@ -311,9 +311,7 @@ video_cards[] = {
     { .device = &permedia2_stb_glyder_max2_agp_device,          .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &intel_i740_agp_device,                         .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &s3_savage3d_stb_nitro3200_agp_device,          .flags = VIDEO_FLAG_TYPE_NONE      },
-    { .device = &s3_savage4_manli_agp_device,                   .flags = VIDEO_FLAG_TYPE_NONE      },
-    { .device = &s3_savage4_manli_dh_agp_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
-    { .device = &s3_savage4_creative_agp_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &s3_savage4_agp_device,                         .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &sis6326_agp_device,                            .flags = VIDEO_FLAG_TYPE_NONE      },
     /* LPT */
     { .device = &hd44780_device,                                .flags = VIDEO_FLAG_TYPE_SEC       },
@@ -460,6 +458,10 @@ video_cards_migrate[] = {
     { .device = &voodoo_3_3500_agp_device,                      .old_internal_name = "voodoo3_3500_se_agp"            },
     { .device = &voodoo_3_3500_agp_device,                      .old_internal_name = "voodoo3_3500_si_agp"            },
     /* End of table */
+    /* Savage4 boards: now a "bios" choice of the one Savage4 card */
+    { .device = &s3_savage4_agp_device,                         .old_internal_name = "savage4_manli_agp",             .old_name = "S3 Savage4 (Manli) AGP" },
+    { .device = &s3_savage4_agp_device,                         .old_internal_name = "savage4_manli_dh_agp",          .old_name = "S3 Savage4 (Manli DH-Savage4) AGP" },
+    { .device = &s3_savage4_agp_device,                         .old_internal_name = "savage4_creative_agp",          .old_name = "S3 Savage4 (Creative 3D Blaster Savage4) AGP" },
     /* RIVA TNT/TNT2 boards: now a "bios" choice of one device per chip and bus */
     { .device = &nv4_tnt_pci_device,                            .old_internal_name = "nv4_erazor2_pci",               .old_name = "ELSA ERAZOR II PCI (RIVA TNT)" },
     { .device = &nv4_tnt_agp_device,                            .old_internal_name = "nv4_erazor2_agp",               .old_name = "ELSA ERAZOR II AGP (RIVA TNT)" },

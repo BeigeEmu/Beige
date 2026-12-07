@@ -829,6 +829,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   each rectangle, continuations included: state `BCI_CPAT`, `bci.cpat[]`) and MM850C bit 15, the MS-1 tile mode,
   which fixes the Savage4 aperture pitch at 4/8 KB as a surface without YF has it (`advfunc_cntl`). Neither has
   been seen used by a guest yet.
+  2026-12-07 (branch `savage4-one-card`): the Savage4 boards are one card, "S3 Savage4 AGP" (`s3_savage4_agp_device`,
+  `savage4_agp`), the board chosen by its "Board / BIOS" option (`bios`; the BIOS's `local` is `dev->board`,
+  `SAVAGE4_*`): Manli Savage4 V2.1D11 (`savage4_manli_agp`, default), Manli DH-Savage4 V2.1D32 (`savage4_manli_dh_agp`),
+  Creative 3D Blaster Savage4 1.02.4 / 1.01.3 / 1.01.3 sideband off (`creative_savage4_*`), and the Diamond Stealth III
+  S540 (`stealthiii_s540`, BIOS 256E4809 of 2000-05-16, upstream's `roms/video/s3savage/stealthiii.rom` from 86Box/roms,
+  44 KB). 16 MB default. The Manli BIOS names are the old cards' internal names, so `video_cards_migrate` moves an old
+  config to the one card with that board and its section (`old_name`); the Creative card's own BIOS choice and its
+  32 MB default move with it in `config_video_migrate()` (config.c, which the generic migration's "bios = old card
+  name" would otherwise lose). A board's flashed BIOS is `nvr\savage4_agp_<bios>_flash.bin`; the old names
+  (`savage4_manli_agp_flash.bin`, `savage4_creative_agp_<bios>_flash.bin`) are read when the new one is missing.
+  Only the Creative board gets the reserved data area in its flash. Verified on a copy of the Creative Win98 rig: the
+  Creative and Manli configs migrate (board, BIOS version and memory kept) and reach the Windows 98 desktop with S3's
+  driver; the S540 POSTs ("Stealth III S540 ... 32MB Video Memory, BIOS Version 256E4809") and boots Windows, which
+  sees a new card (Diamond's subsystem ID) and offers only its standard VGA driver: the S3 driver on that disk does
+  not list the S540, so it wants Diamond's or S3's Savage4 driver installed by hand.
 - ATI 3D Rage Pro (Mach64 GT-B family, `MACH64_FLAG_RAGEPRO`): the GT-B's 2D/3D engines and
   scaler (`vid_ati_mach64_accel.c`, `vid_ati_mach64_3d.c`) plus what the Rage Pro adds. Cards: "ATI
   3D Rage Pro AGP" (`mach64_ragepro`, "GB" 4742h, BGA, AGP capability at 50h, 2/4/8 MB, four BIOSes,

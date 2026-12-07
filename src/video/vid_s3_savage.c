@@ -89,6 +89,17 @@
 #define ROM_CREATIVE_SAVAGE4_1024      "roms/video/s3savage/creative_3dblaster_savage4_1.02.4.bin"
 #define ROM_CREATIVE_SAVAGE4_1013      "roms/video/s3savage/creative_3dblaster_savage4_1.01.3.bin"
 #define ROM_CREATIVE_SAVAGE4_1013_NOSB "roms/video/s3savage/creative_3dblaster_savage4_1.01.3_nosb.bin"
+#define ROM_STEALTHIII_S540            "roms/video/s3savage/stealthiii.rom" /* upstream's name */
+
+/* The Savage4 boards, the "bios" choice of the one Savage4 card (its local):
+   each board is its BIOS, and the Creative card's flash also carries
+   Creative's reserved data area. */
+enum {
+    SAVAGE4_MANLI = 1,
+    SAVAGE4_MANLI_DH,
+    SAVAGE4_CREATIVE,
+    SAVAGE4_STEALTHIII_S540
+};
 
 #define SAVAGE_VRAM_SIZE   (8 << 20)
 
@@ -224,6 +235,7 @@ typedef struct savage_t {
     uint8_t  irq_state;
     int      is_agp;
     int      chip;
+    int      board; /* Savage4: SAVAGE4_* from the BIOS choice */
     uint16_t device_id;
     uint32_t bar0;
     uint32_t bar1;        /* Savage4 */
@@ -7531,20 +7543,12 @@ s3_savage_init(const device_t *info)
     dev->is_agp = !!(info->flags & DEVICE_AGP);
     dev->chip   = (info->local == 0) ? SAVAGE_3D : SAVAGE_4;
 
-    switch (info->local) {
-        case 1:
-            rom = ROM_MANLI_SAVAGE4;
-            break;
-        case 2:
-            rom = ROM_MANLI_DH_SAVAGE4;
-            break;
-        case 3: /* Beige: Creative 3D Blaster Savage4, the BIOS chosen in its options */
-            rom = device_get_bios_file(info, device_get_config_bios("bios"), 0);
-            break;
-        default:
-            rom = ROM_STB_NITRO_3200;
-            break;
-    }
+    /* Beige: the one Savage4 card is any of its boards, by its BIOS choice */
+    if (dev->chip == SAVAGE_4) {
+        rom        = device_get_bios_file(info, device_get_config_bios("bios"), 0);
+        dev->board = (int) device_get_bios_local(info, device_get_config_bios("bios"));
+    } else
+        rom = ROM_STB_NITRO_3200;
 
     if (dev->chip == SAVAGE_4) {
         dev->device_id    = 0x8a22; /* 86C394-397 */
@@ -7566,26 +7570,34 @@ s3_savage_init(const device_t *info)
     dev->flash_page = -1;
     if ((dev->chip == SAVAGE_4) && dev->bios_rom.rom) {
         FILE *fp;
+        char  flash_old[96];
 
         mem_mapping_set_handler(&dev->bios_rom.mapping, savage4_rom_read, savage4_rom_readw, savage4_rom_readl, NULL, NULL, NULL);
         mem_mapping_set_p(&dev->bios_rom.mapping, dev);
 
-        if (info->local == 3)
-            snprintf(dev->flash_nvr, sizeof(dev->flash_nvr), "%s_%s_flash.bin", info->internal_name, device_get_config_bios("bios"));
+        /* nvr\savage4_agp_<bios>_flash.bin; before the boards were one card a
+           Manli kept nvr\<card>_flash.bin -- the card's name being its BIOS's
+           now -- and the Creative card nvr\savage4_creative_agp_<bios>_flash.bin,
+           read when there is no copy under the new name */
+        snprintf(dev->flash_nvr, sizeof(dev->flash_nvr), "%s_%s_flash.bin", info->internal_name, device_get_config_bios("bios"));
+        if (dev->board == SAVAGE4_CREATIVE)
+            snprintf(flash_old, sizeof(flash_old), "savage4_creative_agp_%s_flash.bin", device_get_config_bios("bios"));
         else
-            snprintf(dev->flash_nvr, sizeof(dev->flash_nvr), "%s_flash.bin", info->internal_name);
+            snprintf(flash_old, sizeof(flash_old), "%s_flash.bin", device_get_config_bios("bios"));
         /* A Creative card leaves the factory with a "reserved data area" in the
            flash past its 32 KB BIOS: "savage_4" with each byte plus 1, then the
            subsystem IDs (ROM 40h). Creative's flasher looks for it anywhere in
            the 64 KB and refuses the card without it (ERROR#2); it makes one at
            A800h or after, in a free 16-byte slot, so that is where it goes. */
-        if (info->local == 3) {
+        if (dev->board == SAVAGE4_CREATIVE) {
             static const uint8_t sig[8] = { 't', 'b', 'w', 'b', 'h', 'f', '`', '5' };
 
             memcpy(dev->bios_rom.rom + 0xa800, sig, 8);
             memcpy(dev->bios_rom.rom + 0xa808, dev->bios_rom.rom + 0x40, 4);
         }
         fp = nvr_fopen(dev->flash_nvr, "rb");
+        if (!fp && (fp = nvr_fopen(flash_old, "rb")))
+            pclog("Savage4: the flashed copy kept as nvr\\%s before the Savage4 cards became one\n", flash_old);
         if (fp) {
             uint8_t *buf = malloc(0x10000);
 
@@ -7746,18 +7758,6 @@ s3_savage_available(void)
     return rom_present(ROM_STB_NITRO_3200);
 }
 
-static int
-s3_savage4_manli_available(void)
-{
-    return rom_present(ROM_MANLI_SAVAGE4);
-}
-
-static int
-s3_savage4_manli_dh_available(void)
-{
-    return rom_present(ROM_MANLI_DH_SAVAGE4);
-}
-
 static void
 s3_savage_speed_changed(void *priv)
 {
@@ -7818,8 +7818,79 @@ const device_t s3_savage3d_stb_nitro3200_pci_device = {
     .config        = s3_savage3d_config
 };
 
+/* Beige: one Savage4 card, the board chosen by its BIOS. The Manli boards'
+   BIOS names are their old cards' internal names, so a config that named one
+   of those cards migrates to this one with that board (vid_table.c's
+   video_cards_migrate); the Creative card's own BIOS choice moves with it
+   (config.c). */
 static const device_config_t s3_savage4_config[] = {
     // clang-format off
+    {
+        .name           = "bios",
+        .description    = "Board / BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "savage4_manli_agp",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .bios           = {
+            {
+                .name          = "Manli Savage4 (V2.1D11)",
+                .internal_name = "savage4_manli_agp",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = SAVAGE4_MANLI,
+                .size          = 65536,
+                .files         = { ROM_MANLI_SAVAGE4, "" }
+            },
+            {
+                .name          = "Manli DH-Savage4 (V2.1D32)",
+                .internal_name = "savage4_manli_dh_agp",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = SAVAGE4_MANLI_DH,
+                .size          = 65536,
+                .files         = { ROM_MANLI_DH_SAVAGE4, "" }
+            },
+            {
+                .name          = "Creative 3D Blaster Savage4 (1.02.4, 1999-06-09)",
+                .internal_name = "creative_savage4_1024",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = SAVAGE4_CREATIVE,
+                .size          = 32768,
+                .files         = { ROM_CREATIVE_SAVAGE4_1024, "" }
+            },
+            {
+                .name          = "Creative 3D Blaster Savage4 (1.01.3, 1999-04-26)",
+                .internal_name = "creative_savage4_1013",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = SAVAGE4_CREATIVE,
+                .size          = 32768,
+                .files         = { ROM_CREATIVE_SAVAGE4_1013, "" }
+            },
+            {
+                .name          = "Creative 3D Blaster Savage4 (1.01.3, AGP sideband off, 1999-04-26)",
+                .internal_name = "creative_savage4_1013_nosb",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = SAVAGE4_CREATIVE,
+                .size          = 32768,
+                .files         = { ROM_CREATIVE_SAVAGE4_1013_NOSB, "" }
+            },
+            {
+                .name          = "Diamond Stealth III S540 (256E4809, 2000-05-16)",
+                .internal_name = "stealthiii_s540",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = SAVAGE4_STEALTHIII_S540,
+                .size          = 45056,
+                .files         = { ROM_STEALTHIII_S540, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
     {
         .name           = "memory",
         .description    = "Memory size",
@@ -7853,119 +7924,16 @@ static const device_config_t s3_savage4_config[] = {
     // clang-format on
 };
 
-/* Beige: the Creative 3D Blaster Savage4 shipped with 32 MB of SDRAM. */
-static const device_config_t s3_savage4_creative_config[] = {
-    // clang-format off
-    {
-        .name           = "bios",
-        .description    = "BIOS",
-        .type           = CONFIG_BIOS,
-        .default_string = "creative_savage4_1024",
-        .default_int    = 0,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .bios           = {
-            {
-                .name          = "Version 1.02.4 (1999-06-09)",
-                .internal_name = "creative_savage4_1024",
-                .bios_type     = BIOS_NORMAL,
-                .files_no      = 1,
-                .local         = 0,
-                .size          = 32768,
-                .files         = { ROM_CREATIVE_SAVAGE4_1024, "" }
-            },
-            {
-                .name          = "Version 1.01.3 (1999-04-26)",
-                .internal_name = "creative_savage4_1013",
-                .bios_type     = BIOS_NORMAL,
-                .files_no      = 1,
-                .local         = 0,
-                .size          = 32768,
-                .files         = { ROM_CREATIVE_SAVAGE4_1013, "" }
-            },
-            {
-                .name          = "Version 1.01.3, AGP sideband off (1999-04-26)",
-                .internal_name = "creative_savage4_1013_nosb",
-                .bios_type     = BIOS_NORMAL,
-                .files_no      = 1,
-                .local         = 0,
-                .size          = 32768,
-                .files         = { ROM_CREATIVE_SAVAGE4_1013_NOSB, "" }
-            },
-            { .files_no = 0 }
-        }
-    },
-    {
-        .name           = "memory",
-        .description    = "Memory size",
-        .type           = CONFIG_SELECTION,
-        .default_int    = 32,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = {
-            { .description = "8 MB",  .value = 8  },
-            { .description = "16 MB", .value = 16 },
-            { .description = "32 MB", .value = 32 },
-            { .description = ""                   }
-        },
-        .bios           = { { 0 } }
-    },
-    {
-        .name           = "gpu_raster",
-        .description    = "3D rendering",
-        .type           = CONFIG_SELECTION,
-        .default_int    = 0,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = {
-            { .description = "One host core",       .value = 0 },
-            { .description = "Multiple host cores", .value = 2 },
-            { .description = "Host GPU (Vulkan)",   .value = 1 },
-            { .description = ""                              }
-        }
-    },
-    { .name = "", .description = "", .type = CONFIG_END }
-    // clang-format on
-};
-
-const device_t s3_savage4_manli_agp_device = {
-    .name          = "S3 Savage4 (Manli) AGP",
-    .internal_name = "savage4_manli_agp",
+const device_t s3_savage4_agp_device = {
+    .name          = "S3 Savage4 AGP",
+    .internal_name = "savage4_agp",
     .flags         = DEVICE_AGP,
     .local         = 1,
-    .init          = s3_savage_init,
-    .close         = s3_savage_close,
-    .reset         = s3_savage_reset,
-    .available     = s3_savage4_manli_available,
-    .speed_changed = s3_savage_speed_changed,
-    .force_redraw  = s3_savage_force_redraw,
-    .config        = s3_savage4_config
-};
-
-const device_t s3_savage4_manli_dh_agp_device = {
-    .name          = "S3 Savage4 (Manli DH-Savage4) AGP",
-    .internal_name = "savage4_manli_dh_agp",
-    .flags         = DEVICE_AGP,
-    .local         = 2,
-    .init          = s3_savage_init,
-    .close         = s3_savage_close,
-    .reset         = s3_savage_reset,
-    .available     = s3_savage4_manli_dh_available,
-    .speed_changed = s3_savage_speed_changed,
-    .force_redraw  = s3_savage_force_redraw,
-    .config        = s3_savage4_config
-};
-
-const device_t s3_savage4_creative_agp_device = {
-    .name          = "S3 Savage4 (Creative 3D Blaster Savage4) AGP",
-    .internal_name = "savage4_creative_agp",
-    .flags         = DEVICE_AGP,
-    .local         = 3,
     .init          = s3_savage_init,
     .close         = s3_savage_close,
     .reset         = s3_savage_reset,
     .available     = NULL,
     .speed_changed = s3_savage_speed_changed,
     .force_redraw  = s3_savage_force_redraw,
-    .config        = s3_savage4_creative_config
+    .config        = s3_savage4_config
 };

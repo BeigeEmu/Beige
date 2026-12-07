@@ -856,6 +856,38 @@ config_video_old_section(const device_t *dev, char *old_internal_name)
         ini_rename_section(sec, dev->name);
 }
 
+/* A renamed video card's settings onto the card that took it over. The
+   generic migration sets the new card's "bios" to the old card's internal
+   name; the Creative 3D Blaster Savage4 had a BIOS choice of its own, kept
+   here, and a 32 MB default (the one Savage4 card's is 16). */
+static void
+config_video_migrate(const device_t *dev, char *old_internal_name)
+{
+    const char   *creative = "S3 Savage4 (Creative 3D Blaster Savage4) AGP";
+    char          bios[64] = { 0 };
+    int           mem      = 32;
+    ini_section_t sec;
+
+    if (!strcmp(old_internal_name, "savage4_creative_agp")) {
+        char name[128];
+
+        snprintf(name, sizeof(name), "%s #1", creative);
+        if (((sec = ini_find_section(config, name)) != NULL) || ((sec = ini_find_section(config, creative)) != NULL)) {
+            snprintf(bios, sizeof(bios), "%s", ini_section_get_string(sec, "bios", "creative_savage4_1024"));
+            mem = ini_section_get_int(sec, "memory", 32);
+        } else
+            snprintf(bios, sizeof(bios), "creative_savage4_1024");
+    }
+
+    config_video_old_section(dev, old_internal_name);
+    device_video_config_migrate(dev, old_internal_name, 0);
+
+    if (bios[0] && ((sec = ini_find_or_create_section(config, (char *) dev->name)) != NULL)) {
+        ini_section_set_string(sec, "bios", bios);
+        ini_section_set_int(sec, "memory", mem);
+    }
+}
+
 /* Load "Video" section. */
 static void
 load_video(void)
@@ -935,8 +967,7 @@ load_video(void)
                 }
             }
         } else {
-            config_video_old_section(gfx_dev, p);
-            device_video_config_migrate(gfx_dev, p, 0);
+            config_video_migrate(gfx_dev, p);
             gfxcard[0] = video_get_video_from_internal_name((char *) gfx_dev->internal_name);
         }
         if (free_p) {
@@ -975,8 +1006,7 @@ load_video(void)
         if (gfx_dev == NULL)
             gfxcard[i] = config_known(video_get_video_from_internal_name(p), STRING_UNSUPPORTED_VIDEO, p);
         else {
-            config_video_old_section(gfx_dev, p);
-            device_video_config_migrate(gfx_dev, p, 0);
+            config_video_migrate(gfx_dev, p);
             gfxcard[i] = video_get_video_from_internal_name((char *) gfx_dev->internal_name);
         }
     }
