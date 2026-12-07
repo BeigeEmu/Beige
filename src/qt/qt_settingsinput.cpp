@@ -52,6 +52,10 @@ SettingsInput::SettingsInput(QWidget *parent)
 {
     ui->setupUi(this);
 
+    ui->comboBoxKeyRepeat->addItem(tr("Emulated keyboard"), KEYBOARD_REPEAT_EMULATED);
+    ui->comboBoxKeyRepeat->addItem(tr("Host"), KEYBOARD_REPEAT_HOST);
+    ui->comboBoxKeyRepeat->setCurrentIndex(ui->comboBoxKeyRepeat->findData(keyboard_repeat_mode));
+
     scKeyboard                      = new SettingsCompleter(ui->comboBoxKeyboard, nullptr);
     scMouse                         = new SettingsCompleter(ui->comboBoxMouse, nullptr);
     scTablet                        = new SettingsCompleter(ui->comboBoxTablet, nullptr);
@@ -140,7 +144,11 @@ SettingsInput::changed()
     for (int i = 0; i < 4; i++)
         has_changed |= has_joystick_state_changed(0, i);
 
-    return has_changed ? (SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET) : 0;
+    if (has_changed)
+        return SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET;
+
+    /* The key repeat applies at once, without a reset. */
+    return (keyboard_repeat_mode != ui->comboBoxKeyRepeat->currentData().toInt()) ? SETTINGS_CHANGED : 0;
 }
 
 void
@@ -151,6 +159,8 @@ SettingsInput::restore()
 void
 SettingsInput::save(int soft)
 {
+    keyboard_repeat_mode = ui->comboBoxKeyRepeat->currentData().toInt();
+
     if (soft)
         return;
 
