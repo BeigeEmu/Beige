@@ -27,6 +27,21 @@
 #include <beige/video.h>
 #include <beige/ui.h>
 #include <beige/nvr.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/pic.h>
+#include <beige/rom.h>
+#include <beige/pc98_log.h>
+#include <beige/pc98_rom.h>
+#include <beige/pc98_bios_patch.h>
+#include <beige/timer.h>
+#include <beige/nvr.h>
+#include <beige/vid_cga.h>
+#include <beige/vid_pc98.h>
+#include <beige/video.h>
+#include <beige/ui.h>
 #include "cpu.h"
 #include <limits.h>
 
@@ -55,6 +70,9 @@ typedef struct pc98_plane_map_t {
 struct pc98_86box_t {
     pc98_video_t     core;
     monitor_t       *monitor;
+    uint32_t       (*linear_graphics)[640];
+    /* Even entries mark cached graphics. Odd entries mark rows to interpolate. */
+    uint8_t          linear_rows[400];
     pc_timer_t       scan_timer;
     uint32_t         frame_no;
     uint16_t         raster_line;
@@ -598,6 +616,7 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
     const int        mixed_mode   = (display_mode == 0x00u);
     const int        bitmap_mode  = (display_mode == 0x02u);
     const int        hide_odd     = v->video_ff[4] && lr > 1u;
+    const bool       interpolate  = d->linear_graphics && lr == 2u && !(g->mode & 0x08u) && zoom == 1u;
     const unsigned   active_lines = g->al ? ((unsigned) g->al << interlace) : 400u;
     unsigned         back_y       = 0;
 
@@ -653,9 +672,13 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
                 if (dst_y < first || dst_y >= last || dst_y >= 400u || dst_y >= active_lines)
                     continue;
                 /* The PC-98 200-line flip-flop blanks odd graphics rasters;
-                   the odd-raster brightness option dims them instead.
+                   the odd-raster brightness option dims them.
                    The text layer is rendered independently. */
                 const int dim = hide_odd && (dst_y & 1u);
+                if (interpolate && (dst_y & 1u) && (dim || (!mixed_mode && (y & 1u)))) {
+                    d->linear_rows[dst_y] = 1;
+                    continue;
+                }
                 if (dim && !d->odd_line_level)
                     continue;
 
@@ -677,6 +700,10 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
                             rgb = pc98_scale_rgb(rgb, d->odd_line_level);
                         d->monitor->target_buffer->line[dst_y][x] = rgb;
                     }
+                }
+                if (interpolate && !(dst_y & 1u)) {
+                    memcpy(d->linear_graphics[dst_y / 2u], d->monitor->target_buffer->line[dst_y], sizeof(*d->linear_graphics));
+                    d->linear_rows[dst_y] = 1;
                 }
             }
         }
@@ -855,12 +882,35 @@ pc98_render_lines(pc98_86box_t *d, unsigned first, unsigned last)
         return;
     if (last > 400u)
         last = 400u;
-    for (unsigned y = first; y < last; y++)
+    for (unsigned y = first; y < last; y++) {
         memset(d->monitor->target_buffer->line[y], 0, 640u * sizeof(uint32_t));
+        d->linear_rows[y] = 0;
+    }
 
     if (d->core.video_ff[7]) {
         pc98_render_graphics(d, first, last);
         pc98_render_text(d, &d->core.text_gdc, first, last);
+    }
+}
+
+static void
+pc98_interpolate_rasters(pc98_86box_t *d)
+{
+    static const uint32_t black[640] = { 0 };
+
+    for (unsigned y = 1; y < 400u; y += 2u) {
+        if (!d->linear_rows[y])
+            continue;
+
+        const uint32_t *above = d->linear_rows[y - 1u] ? d->linear_graphics[y / 2u] : black;
+        const uint32_t *below = y + 1u < 400u && d->linear_rows[y + 1u] ? d->linear_graphics[y / 2u + 1u] : black;
+        uint32_t *dst = d->monitor->target_buffer->line[y];
+
+        /* Text uses opaque pixels, including black. Only fill the graphics gaps. */
+        for (unsigned x = 0; x < 640u; x++) {
+            if (!dst[x])
+                dst[x] = cga_interpolate_linear_pixel(above[x], below[x]) | 0xff000000u;
+        }
     }
 }
 
@@ -1309,6 +1359,7 @@ pc98_scan_tick(void *priv)
         unsigned y         = (d->raster_line - active_start) << interlace;
         if (!y) {
             video_wait_for_buffer_monitor(d->monitor);
+            memset(d->linear_rows, 0, sizeof(d->linear_rows));
             unsigned height = (active_end - active_start) << interlace;
             for (unsigned row = height; row < 400u; row++)
                 memset(d->monitor->target_buffer->line[row], 0, 640u * sizeof(uint32_t));
@@ -1347,6 +1398,8 @@ pc98_present_frame(pc98_86box_t *d)
         video_force_resize_set_monitor(0, d->monitor);
         d->need_resize = 0;
     }
+    if (d->linear_graphics)
+        pc98_interpolate_rasters(d);
     video_blit_memtoscreen_monitor(0, 0, 640, 400, d->monitor);
     frames++;
     d->monitor->mon_res_x = 640;
@@ -1448,6 +1501,17 @@ pc98_init(const device_t *info)
         pc98_video_destroy(&d->core);
         free(d);
         return NULL;
+    }
+    if (device_get_config_int("linear_line_doubling")) {
+        d->linear_graphics = malloc(200u * sizeof(*d->linear_graphics));
+        if (!d->linear_graphics) {
+            free(d->ipl);
+            free(d->firmware_banks);
+            pc98_video_destroy(&d->core);
+            free(d);
+            return NULL;
+        }
+        cga_interpolate_init();
     }
     d->ipl_bank   = 0; /* hardware reset enters the ITF bank */
     d->flash_bank = 0xffu;
@@ -1567,6 +1631,7 @@ pc98_close(void *priv)
 
     free(d->ipl);
     free(d->firmware_banks);
+    free(d->linear_graphics);
     d->ipl          = NULL;
     d->core.ipl_rom = NULL;
     pc98_video_destroy(&d->core);
@@ -1585,6 +1650,14 @@ pc9801_video_get_model(void *priv)
     return priv ? ((pc98_86box_t *) priv)->model : PC98_MODEL_VX;
 }
 
+static const device_config_t pc98_video_config[] = {
+    { .name        = "linear_line_doubling",
+      .description = "Linear interpolation (200-line graphics)",
+      .type        = CONFIG_BINARY,
+      .default_int = 0 },
+    { .name = "", .type = CONFIG_END }
+};
+
 const device_t pc9801_video_device = {
     .name          = "NEC PC-9801 dual GDC + GRCG/EGC",
     .internal_name = "pc9801_video",
@@ -1596,7 +1669,7 @@ const device_t pc9801_video_device = {
     .available     = pc98_available,
     .speed_changed = pc98_speed_changed,
     .force_redraw  = pc98_force_redraw,
-    .config        = NULL
+    .config        = pc98_video_config
 };
 
 const device_t pc9801bx4_video_device = {
@@ -1609,5 +1682,6 @@ const device_t pc9801bx4_video_device = {
     .reset         = pc98_reset,
     .available     = pc98_bx4_available,
     .speed_changed = pc98_speed_changed,
-    .force_redraw  = pc98_force_redraw
+    .force_redraw  = pc98_force_redraw,
+    .config        = pc98_video_config
 };
