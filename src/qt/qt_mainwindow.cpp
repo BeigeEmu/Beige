@@ -58,6 +58,7 @@ extern "C" {
 #include <beige/keyboard.h>
 #include <beige/plat.h>
 #include <beige/ui.h>
+#include <beige/runctl.h>
 #include <beige/video.h>
 #include <beige/mouse.h>
 #include <beige/machine.h>
@@ -90,7 +91,7 @@ extern int  cpu_get_force_interpreter(void);
 extern void cpu_toggle_force_interpreter(void);
 
 extern bool cpu_thread_running;
-extern bool fast_forward;
+
 };
 
 #include <QGuiApplication>
@@ -254,22 +255,18 @@ processEventsOnlyWhenPausedOrModal()
 }
 #endif
 
-/* Beige: no runctl. The MIDI menu holds the emulation still the way the
-   Settings dialog does: plat_pause(1) returns once the emulation thread
-   has stopped, and the old pause state comes back after. UI thread only. */
-static int midi_sync_was_paused = 0;
-
+/* The MIDI menu holds the emulation still the way the Settings dialog does
+   (runctl's sync hold). */
 static void
 midi_sync_pause(void)
 {
-    midi_sync_was_paused = dopause;
-    plat_pause(1);
+    runctl_sync_pause();
 }
 
 static void
 midi_sync_resume(void)
 {
-    plat_pause(midi_sync_was_paused);
+    runctl_sync_resume();
 }
 
 
@@ -601,20 +598,15 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(qApp, &QGuiApplication::applicationStateChanged, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationState::ApplicationActive) {
-            if (auto_paused) {
-                plat_pause(0);
-                auto_paused = 0;
-            }
+            runctl_resume(RUN_PAUSE_FOCUS);
         } else {
             if (mouse_capture)
                 emit setMouseCapture(false);
 
             keyboard_all_up();
 
-            if (do_auto_pause && !dopause) {
-                auto_paused = 1;
-                plat_pause(1);
-            }
+            if (do_auto_pause)
+                runctl_pause(RUN_PAUSE_FOCUS);
         }
     });
 
@@ -1232,7 +1224,7 @@ MainWindow::closeEvent(QCloseEvent *event)
     }
 
     qt_nvr_save();
-    cpu_thread_run = 0;
+    runctl_request_stop();
     event->accept();
 }
 
@@ -1722,7 +1714,7 @@ MainWindow::on_actionNon_maskable_interrupt_triggered()
 void
 MainWindow::on_actionPause_triggered()
 {
-    plat_pause(dopause ^ 1);
+    runctl_toggle_pause();
 }
 
 void
@@ -1753,8 +1745,7 @@ MainWindow::setVmmSupervised(bool supervised)
 void
 MainWindow::on_actionSettings_triggered()
 {
-    const int currentPause = dopause;
-    plat_pause(1);
+    runctl_sync_pause();
     Settings settings(this);
     settings.setModal(true);
     settings.setWindowModality(Qt::WindowModal);
@@ -1780,7 +1771,7 @@ MainWindow::on_actionSettings_triggered()
         case QDialog::Rejected:
             break;
     }
-    plat_pause(currentPause);
+    runctl_sync_resume();
 }
 
 void
@@ -2197,24 +2188,20 @@ MainWindow::eventFilter(QObject *receiver, QEvent *event)
     }
 
     if (receiver == this) {
-        static auto curdopause = dopause;
         if (event->type() == QEvent::WindowBlocked) {
             if (qt_osd_is_visible())
                 qt_osd_toggle();
             window_blocked     = true;
             mouse_was_captured = (mouse_capture != 0);
-            if (do_auto_dialog_pause > 0) {
-                curdopause = dopause;
-                plat_pause(isNonPause ? dopause : (isShowMessage ? 2 : 1));
-            }
+            if ((do_auto_dialog_pause > 0) && !isNonPause)
+                runctl_pause(RUN_PAUSE_DIALOG);
             if (mouse_was_captured)
                 plat_mouse_capture(0);
             releaseKeyboard();
             main_window_blocked = 1;
         } else if (event->type() == QEvent::WindowUnblocked) {
             window_blocked = false;
-            if (do_auto_dialog_pause > 0)
-                plat_pause(curdopause);
+            runctl_resume(RUN_PAUSE_DIALOG);
             if (mouse_was_captured) {
                 plat_mouse_capture(1);
             }
@@ -2391,7 +2378,7 @@ MainWindow::keyReleaseEvent(QKeyEvent *event)
 {
     if (event->key() == Qt::Key_Pause) {
         if (keyboard_recv_ui(0x38) && keyboard_recv_ui(0x138)) {
-            plat_pause(dopause ^ 1);
+            runctl_toggle_pause();
         }
     }
 
@@ -2742,7 +2729,9 @@ MainWindow::on_actionUpdate_mouse_every_CPU_frame_triggered()
 void
 MainWindow::on_actionFast_forward_triggered()
 {
-    fast_forward ^= 1;
+    runctl_toggle_fast_forward();
+    /* The toggle may be locked: the check follows runctl, not the click. */
+    updateUiFastForwardState();
 }
 
 void
@@ -3054,6 +3043,10 @@ MainWindow::setSendKeyboardInput(bool enabled)
 void
 MainWindow::updateUiPauseState()
 {
+    run_status_t st;
+    runctl_status(&st);
+    /* Locked while a blocking reason (sync, fatal) is set. */
+    ui->actionPause->setEnabled(runctl_can_toggle_pause(&st));
     const auto pause_icon   = dopause ? QIcon(":/menuicons/qt/icons/run.ico") : QIcon(":/menuicons/qt/icons/pause.ico");
     const auto tooltip_text = dopause ? QString(tr("Resume execution")) : QString(tr("Pause execution"));
     const auto menu_text    = dopause ? QString(tr("Re&sume")) : QString(tr("&Pause"));
@@ -3063,11 +3056,17 @@ MainWindow::updateUiPauseState()
     emit vmmRunningStateChanged(static_cast<VMManagerProtocol::RunningState>(window_blocked ? (dopause ? VMManagerProtocol::RunningState::PausedWaiting : VMManagerProtocol::RunningState::RunningWaiting) : (VMManagerProtocol::RunningState) dopause));
 }
 
-/* The menu's check follows fast forward set from elsewhere (automation). */
+/* Fast forward can be set from the menu, the accelerator or automation;
+   the check, the lock and the muted sound icon follow runctl. */
 void
 MainWindow::updateUiFastForwardState()
 {
-    ui->actionFast_forward->setChecked(fast_forward);
+    run_status_t st;
+    runctl_status(&st);
+    ui->actionFast_forward->setEnabled(runctl_can_toggle_fast_forward(&st));
+    ui->actionFast_forward->setChecked(st.mode == RUN_MODE_FAST);
+    if (status)
+        status->updateSoundIcon();
 }
 
 void
@@ -3398,13 +3397,9 @@ MainWindow::on_actionACPI_Shutdown_triggered()
     if (machine_power_button_type() < 0)
         return;
 
-    /* Beige: no runctl. Pressed with the CPU paused; a press that wakes a
-       machine paused while it sleeps (pause_on_sleep) unpauses it, and it
-       stays running. */
-    const int was_paused = dopause;
-    plat_pause(1); /* Wait for CPU acknowledgement before changing device state. */
-    machine_power_button_press();
-    plat_pause(was_paused && dopause);
+    /* On the CPU thread, between blocks; a press that wakes a machine paused
+       while it sleeps (pause_on_sleep) unpauses it. */
+    runctl_call_wait([](void *) { machine_power_button_press(); }, nullptr);
 }
 
 /* A hard power off is equivalent to exiting Beige. */

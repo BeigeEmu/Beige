@@ -34,6 +34,7 @@
 #include <beige/beige.h>
 #include <beige/plat_dynld.h>
 #include <beige/sound.h>
+#include <beige/runctl.h>
 #include <beige/plat_unused.h>
 
 #define FREQ   SOUND_FREQ
@@ -253,7 +254,7 @@ xaudio2_give_buffer(void *priv, void *src, const void *buf, const int size, UNUS
     xaudio2_t *             dev    = (xaudio2_t *) priv;
     xaudio2_source_t *      source = (xaudio2_source_t *) src;
 
-    if (!fast_forward && (dev != NULL) && (source != NULL)) {
+    if ((runctl_mode() != RUN_MODE_FAST) && (dev != NULL) && (source != NULL)) {
         (void) IXAudio2MasteringVoice_SetVolume(dev->mastervoice,
                                                 sound_muted ? 0.0 :
                                                     pow(10.0, (double) sound_gain / 20.0),

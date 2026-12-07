@@ -84,6 +84,7 @@
 #include <beige/agpgart.h>
 #include <beige/pci.h>
 #include <beige/plat.h>
+#include <beige/runctl.h>
 #include "cpu.h"
 #include "cpu_profile.h"
 #ifdef USE_DYNAREC
@@ -795,7 +796,7 @@ debug_cmd_run(char *line)
 
         if (!strncmp(arg, "resume", 6)) {
             if (dopause) {
-                plat_pause(0);
+                runctl_toggle_pause(); /* the user's Resume */
                 always_log("debug_cmd: acpi resume: unpaused\n");
             } else if (acpi_wake())
                 always_log("debug_cmd: acpi resume: waking\n");

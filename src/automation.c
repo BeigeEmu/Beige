@@ -78,6 +78,7 @@ typedef int sock_t;
 #include <beige/path.h>
 #include <beige/pci.h>
 #include <beige/plat.h>
+#include <beige/runctl.h>
 #include <beige/thread.h>
 #include <beige/ui.h>
 #include <beige/video.h>
@@ -203,7 +204,7 @@ static strbuf_t   resp;
 
 /* CPU thread state. */
 static int      held;
-extern bool     fast_forward; /* the UI's (qt_main.cpp, sdl_main.c) */
+
 static int      cmd;          /* long-running command in progress */
 static int      cmd_was_held; /* hold again once the command finishes */
 static uint64_t cmd_deadline; /* emulated ms at which step/wait ends */
@@ -2116,7 +2117,7 @@ handle_request(char *line)
         sb_json_string(&resp, EMU_VERSION_FULL);
         sb_printf(&resp, ",\"ms\":%llu,\"frames\":%llu,\"held\":%s,\"paused\":%s,\"sleep\":%d,\"ff\":%s,\"w\":%d,\"h\":%d,\"bios_mode\":%d,\"quantum_ms\":%d}",
                   (unsigned long long) emu_ms, (unsigned long long) frame_count, held ? "true" : "false",
-                  dopause ? "true" : "false", acpi_sleep_state(), fast_forward ? "true" : "false", frame_w, frame_h, mode, force_10ms ? 10 : 1);
+                  dopause ? "true" : "false", acpi_sleep_state(), (runctl_mode() == RUN_MODE_FAST) ? "true" : "false", frame_w, frame_h, mode, force_10ms ? 10 : 1);
     } else if (!strcmp(argv[0], "post") && (argc <= 2)) {
         /* post [since]: the POST card's codes and the first port's trail of
            codes since sequence 'since' (the newest 256 at most). */
@@ -2143,10 +2144,10 @@ handle_request(char *line)
             respond_error("ff takes on or off");
         } else {
             if (argc == 2)
-                plat_fast_forward(!strcmp(argv[1], "on"));
+                runctl_set_mode(!strcmp(argv[1], "on") ? RUN_MODE_FAST : RUN_MODE_REALTIME);
             resp.len = 0;
             sb_printf(&resp, "{\"ok\":true,\"ff\":%s,\"ms\":%llu,\"frames\":%llu,\"held\":%s}",
-                      fast_forward ? "true" : "false", (unsigned long long) emu_ms,
+                      (runctl_mode() == RUN_MODE_FAST) ? "true" : "false", (unsigned long long) emu_ms,
                       (unsigned long long) frame_count, held ? "true" : "false");
         }
     } else if (!strcmp(argv[0], "step") && (argc == 2)) {
@@ -2847,7 +2848,7 @@ handle_request(char *line)
         const char *was = "running";
 
         if (dopause) {
-            plat_pause(0);
+            runctl_toggle_pause(); /* the user's Resume: every user-clearable reason, the sleep's too */
             was = "paused";
         } else if (acpi_wake())
             was = "sleeping";

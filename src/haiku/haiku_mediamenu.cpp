@@ -1415,9 +1415,9 @@ MediaMenu::Impl::FloppyExportTo86f(int i, const std::string &filename)
     std::vector<char> name(filename.begin(), filename.end());
     name.push_back('\0');
 
-    runctl_pause_wait(RUN_PAUSE_SYNC);
+    runctl_sync_pause();
     const int ok = d86f_export(&drives[i], name.data());
-    runctl_resume(RUN_PAUSE_SYNC);
+    runctl_sync_resume();
 
     if (ok == 0)
         show_alert("Unable to write file", "Make sure the file is being saved to a writable directory", B_STOP_ALERT);

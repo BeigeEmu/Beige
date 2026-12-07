@@ -26,6 +26,7 @@ endif()
 
 add_executable(Beige
     beige.c
+    runctl.c
     debug_cmd.c
     config.c
     timer.c

@@ -23,6 +23,7 @@
 #include <beige/automation.h>
 
 #include "sdl_monitor.h"
+#include <beige/runctl.h>
 #include "sdl_render.h"
 #include "sdl_osd.h"
 
@@ -33,7 +34,6 @@ int             update_icons;
 int             kbd_req_capture;
 int             hide_status_bar;
 int             hide_tool_bar;
-bool            fast_forward = false;
 int             fixed_size_x = 640;
 int             fixed_size_y = 480;
 extern int      title_set;
@@ -167,76 +167,26 @@ int             blitreq = 0;
 
 volatile int cpu_thread_run = 1;
 
+/* SDL resizes from the CPU thread, between passes of the pacing loop. */
+static void
+main_thread_pass(void)
+{
+    /* If needed, handle a screen resize. */
+    if (!video_fullscreen && !is_quit && atomic_exchange(&sdl_resize_pending, 0)) {
+
+        if (vid_resize & 2)
+            plat_resize(fixed_size_x, fixed_size_y, video_primary_monitor);
+        else
+            plat_resize(video_primary_monitor->mon_scrnsz_x, video_primary_monitor->mon_scrnsz_y, video_primary_monitor);
+    }
+}
+
 void
 main_thread(UNUSED(void *param))
 {
-    uint32_t old_time;
-    uint32_t new_time;
-    int      drawits;
-    int      frames;
-
-    
-    is_cpu_thread = 1;
-
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
-    framecountx = 0;
-    // title_update = 1;
-    old_time = SDL_GetTicks();
-    drawits = frames = 0;
-    while (!is_quit && cpu_thread_run)
-    {
-        /* See if it is time to run a frame of code. */
-        new_time = SDL_GetTicks();
-
-#ifdef USE_GDBSTUB
-        if (gdbstub_next_asap && (drawits <= 0))
-            drawits = 10;
-        else
-            drawits += (new_time - old_time);
-#else
-        drawits += (new_time - old_time);
-#endif
-
-        old_time = new_time;
-        automation_poll();
-        const int automation = automation_run_state();
-        if ((drawits > 0 || fast_forward || (automation == AUTOMATION_RUN)) && !dopause && (automation != AUTOMATION_HOLD)) {
-            /* Yes, so do one frame now. */
-            drawits -= force_10ms ? 10 : 1;
-            if (drawits > 50 || fast_forward || (automation == AUTOMATION_RUN))
-                drawits = 0;
-
-            /* Run a block of code. */
-            pc_run();
-            automation_quantum();
-
-            /* Every 200 frames we save the machine status. */
-            if (++frames >= (force_10ms ? 200 : 2000) && nvr_dosave) {
-                nvr_save();
-                nvr_dosave = 0;
-                frames     = 0;
-            }
-        }
-        else {
-            /* Keep answering a GDB client while the machine isn't running. */
-            gdbstub_poll();
-
-            /* Just so we dont overload the host OS. */
-            SDL_Delay(1);
-        }
-
-        /* If needed, handle a screen resize. */
-        if (!video_fullscreen && !is_quit && atomic_exchange(&sdl_resize_pending, 0)) {
-
-            if (vid_resize & 2)
-                plat_resize(fixed_size_x, fixed_size_y, video_primary_monitor);
-            else
-                plat_resize(video_primary_monitor->mon_scrnsz_x, video_primary_monitor->mon_scrnsz_y, video_primary_monitor);
-        }
-
-    }
-
-    is_quit = 1;
+    /* The pacing loop, pauses, automation, NVR saves: runctl.c. */
+    runctl_thread_run_loop(main_thread_pass);
 }
 
 thread_t *thMain = NULL;
@@ -251,6 +201,7 @@ do_start(void)
     timer_freq = SDL_GetPerformanceFrequency();
 
     /* Start the emulator, really. */
+    runctl_thread_starting();
     thMain = thread_create(main_thread, NULL);
 }
 
@@ -373,9 +324,6 @@ main(int argc, char **argv)
 
     /* Fire up the machine. */
     pc_reset_hard_init();
-
-    /* Set the PAUSE mode depending on the renderer. */
-    plat_pause(0);
 
     /* Initialize the rendering window, or fullscreen. */
     do_start();

@@ -98,7 +98,6 @@ add_library(ui OBJECT
     haiku_osd.cpp
     haiku_machinestatus.cpp
     haiku_mediamenu.cpp
-    haiku_runctl.cpp
     haiku_newfloppydialog.cpp
     haiku_rendererview.cpp
     haiku_glrenderer.cpp

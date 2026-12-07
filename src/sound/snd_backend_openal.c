@@ -29,6 +29,7 @@
 #include "AL/alext.h"
 #include <beige/beige.h>
 #include <beige/sound.h>
+#include <beige/runctl.h>
 #include <beige/plat_unused.h>
 
 /* Four are queued at the start; the rest absorb a guest running slightly
@@ -75,7 +76,7 @@ openal_give_buffer(void *priv, void *src, const void *buf, const int size, UNUSE
     openal_t *             dev    = (openal_t *) priv;
     openal_source_t *      source = (openal_source_t *) src;
 
-    if (!fast_forward && (dev != NULL) && (source != NULL)) {
+    if ((runctl_mode() != RUN_MODE_FAST) && (dev != NULL) && (source != NULL)) {
         int    processed;
         int    state;
         ALuint buffer = 0;

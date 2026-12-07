@@ -20,6 +20,7 @@
 #include <beige/hdd.h>
 #include <beige/path.h>
 #include <beige/plat.h>
+#include <beige/runctl.h>
 #include <beige/ui.h>
 #include <beige/version.h>
 #include "cpu.h"
@@ -440,6 +441,23 @@ plat_get_ticks(void)
     return (uint32_t) (plat_get_ticks_common() / 1000);
 }
 
+uint64_t
+plat_get_ns(void)
+{
+    static uint64_t start;
+    static uint64_t freq;
+
+    if (!freq) {
+        start = SDL_GetPerformanceCounter();
+        freq  = SDL_GetPerformanceFrequency();
+    }
+
+    const uint64_t t = SDL_GetPerformanceCounter() - start;
+
+    /* Split, so t * 1e9 can't overflow. */
+    return ((t / freq) * 1000000000ULL) + (((t % freq) * 1000000000ULL) / freq);
+}
+
 void
 plat_delay_ms(uint32_t count)
 {
@@ -463,43 +481,9 @@ plat_power_off(void)
        run before the main thread is terminated */
     cycles -= 99999999;
 
-    cpu_thread_run = 0;
+    runctl_request_stop();
 }
 
-extern bool fast_forward; /* sdl_main.c */
-
-#ifndef HAIKU_NATIVE_PATHS /* the native Haiku UI has its own (haiku_runctl.cpp) */
-void
-plat_fast_forward(int on)
-{
-    fast_forward = !!on;
-}
-#endif
-
-#ifndef HAIKU_NATIVE_PATHS /* the native Haiku UI has its own (haiku_runctl.cpp) */
-void
-plat_pause(int p)
-{
-    static char oldtitle[512];
-    char        title[512];
-
-    if ((!!p) == dopause)
-        return;
-
-    if ((p == 0) && (time_sync & TIME_SYNC_ENABLED))
-        nvr_time_sync();
-
-    do_pause(p);
-    if (p) {
-        strncpy(oldtitle, ui_window_title(NULL), sizeof(oldtitle) - 1);
-        strcpy(title, oldtitle);
-        strcat(title, " - PAUSED");
-        ui_window_title(title);
-    } else {
-        ui_window_title(oldtitle);
-    }
-}
-#endif
 
 #ifndef HAIKU_NATIVE_PATHS /* the native Haiku UI has its own (src/haiku) */
 char *

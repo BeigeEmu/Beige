@@ -243,9 +243,6 @@ extern void        al_set_midi(int freq, int buf_size);
 extern void        sound_reopen_input(void);
 extern void        sound_reopen_output(void);
 
-#ifdef bool
-extern bool        fast_forward;
-#endif
 
 extern unsigned long long src_freqs[I_MAX];
 

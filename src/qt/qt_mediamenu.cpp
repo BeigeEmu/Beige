@@ -62,6 +62,7 @@ extern "C" {
 #include <beige/md.h>
 #include <beige/sound.h>
 #include <beige/ui.h>
+#include <beige/runctl.h>
 #include <beige/thread.h>
 #include <beige/network.h>
 #include <beige/plat_floppy_ioctl.h>
@@ -600,22 +601,18 @@ MediaMenu::floppyNewImage(int i)
     }
 }
 
-/* Beige has no runctl: a folder floppy, removable disk or M.O. disk is built or torn down with the
-   machine paused (plat_pause() waits for the CPU), then the earlier pause
-   state comes back. */
-static int floppy_sync_was_paused = 0;
-
+/* A folder floppy, removable disk or M.O. disk is built or torn down with the
+   CPU thread parked (runctl's sync hold). */
 static void
 floppy_sync_pause(void)
 {
-    floppy_sync_was_paused = dopause;
-    plat_pause(1);
+    runctl_sync_pause();
 }
 
 static void
 floppy_sync_resume(void)
 {
-    plat_pause(floppy_sync_was_paused);
+    runctl_sync_resume();
 }
 
 void
@@ -716,11 +713,12 @@ MediaMenu::floppyExportTo86f(int i)
     auto filename = QFileDialog::getSaveFileName(parentWidget, QString(), QString(), tr("Surface images") % util::DlgFilter({ "86f" }, true));
     if (!filename.isEmpty()) {
         QByteArray filenameBytes = filename.toUtf8();
-        plat_pause(1);
-        if (d86f_export(&drives[i], filenameBytes.data()) == 0) {
+        runctl_sync_pause();
+        const int ok = d86f_export(&drives[i], filenameBytes.data());
+        runctl_sync_resume();
+        if (ok == 0) {
             QMessageBox::critical(parentWidget, tr("Unable to write file"), tr("Make sure the file is being saved to a writable directory."));
         }
-        plat_pause(0);
     }
 }
 

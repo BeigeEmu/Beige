@@ -36,6 +36,7 @@
 #include <beige/timer.h>
 #include <beige/snd_mpu401.h>
 #include <beige/sound.h>
+#include <beige/runctl.h>
 #include <beige/fdd_audio.h>
 #include <beige/hdd_audio.h>
 #include <beige/automation.h>
@@ -692,7 +693,7 @@ sound_give(const void *buf, const uint8_t src, const int size)
 {
     automation_audio(src, buf, size);
 
-    if ((src < I_MAX) && (sound_streams[src] != NULL) && !fast_forward) {
+    if ((src < I_MAX) && (sound_streams[src] != NULL) && (runctl_mode() != RUN_MODE_FAST)) {
         const int gain = sound_stream_gain[src];
 
         if (gain != 0) {

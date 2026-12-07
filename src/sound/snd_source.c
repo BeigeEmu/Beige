@@ -20,6 +20,7 @@
 #include <beige/beige.h>
 #include <beige/device.h>
 #include <beige/sound.h>
+#include <beige/runctl.h>
 #include <beige/timer.h>
 #include <beige/automation.h>
 #include <beige/ini.h>
@@ -203,7 +204,7 @@ sound_source_get_pos(void *priv)
 static void
 sound_source_give_buffer(const sound_source_t *src, const void *buf, const int frames)
 {
-    if ((src->src != NULL) && !fast_forward)
+    if ((src->src != NULL) && (runctl_mode() != RUN_MODE_FAST))
         sound_backend_give_buffer(src->src, buf, frames * 2, src->gain);
 }
 

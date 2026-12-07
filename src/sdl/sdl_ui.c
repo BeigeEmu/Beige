@@ -2,10 +2,12 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <beige/beige.h>
 #include <beige/plat.h>
 #include <beige/ui.h>
+#include <beige/runctl.h>
 #include <beige/version.h>
 
 #include "sdl_osd.h"
@@ -120,10 +122,35 @@ ui_confirm_unsupported_hardware(const ui_unsupported_hardware_t *items, int coun
     return ui_msgbox_header(MBX_WARNING | MBX_QUESTION_YN, plat_get_string(STRING_UNSUPPORTED_TITLE), message) == 1;
 }
 
+/* Run state changes (runctl.h): mark the title while paused; the speed goes
+   to the title too. No status bar to refresh. */
 void
-ui_notify(UNUSED(int what))
+ui_notify(int what)
 {
-    /* No status bar to refresh. */
+    static char oldtitle[512];
+    static int  was_paused = 0;
+    char        title[512];
+
+    if (what == UI_NOTIFY_SPEED) {
+        ui_emu_status(runctl_speed());
+        return;
+    }
+    if (what != UI_NOTIFY_RUN_STATE)
+        return;
+
+    const int paused = (runctl_state() == RUN_PAUSED);
+    if (paused == was_paused)
+        return;
+    was_paused = paused;
+
+    if (paused) {
+        strncpy(oldtitle, ui_window_title(NULL), sizeof(oldtitle) - 1);
+        strcpy(title, oldtitle);
+        strcat(title, " - PAUSED");
+        ui_window_title(title);
+    } else {
+        ui_window_title(oldtitle);
+    }
 }
 
 void
