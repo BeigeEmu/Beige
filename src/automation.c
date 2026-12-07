@@ -2784,6 +2784,22 @@ handle_request(char *line)
                 respond_error("cannot load the image; the log says why");
         } else
             respond_error("usage: mo load <drive> <path> | mo eject <drive>");
+    } else if (!strcmp(argv[0], "cart") && (argc >= 3)) {
+        /* cart load <slot> <path> | cart eject <slot>: a PCjr/JX cartridge, as the
+           media menu's (the machine resets, as on a real one) */
+        int id = atoi(argv[2]);
+        if (!media_is_present(MEDIA_CARTRIDGE, id)) {
+            respond_error("bad slot (or no cartridge slots on this machine)");
+        } else if (!strcmp(argv[1], "eject")) {
+            media_eject(MEDIA_CARTRIDGE, id);
+            respond_ok_time();
+        } else if (!strcmp(argv[1], "load") && (argc >= 4)) {
+            if (media_mount(MEDIA_CARTRIDGE, id, rest[3], 0, NULL) == MEDIA_OK)
+                respond_ok_time();
+            else
+                respond_error("cannot load the cartridge; the log says why");
+        } else
+            respond_error("usage: cart load <slot> <path> | cart eject <slot>");
     } else if (!strcmp(argv[0], "reset") && (argc == 2) && !strcmp(argv[1], "hard")) {
         pc_reset_hard();
         respond_ok_time();
