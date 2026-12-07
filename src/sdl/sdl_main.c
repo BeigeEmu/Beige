@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <wchar.h>
 
-#include <SDL3/SDL.h>
+#include "sdl_compat.h"
 
 #ifdef _WIN32
 #    include <windows.h>
@@ -13,17 +13,15 @@
 #include <beige/keyboard.h>
 #include <beige/mouse.h>
 #include <beige/plat.h>
+#include <beige/runctl.h>
 #include <beige/thread.h>
 #include <beige/timer.h>
 #include <beige/nvr.h>
 #include <beige/version.h>
 #include <beige/video.h>
 #include <beige/ui.h>
-#include <beige/gdbstub.h>
-#include <beige/automation.h>
 
 #include "sdl_monitor.h"
-#include <beige/runctl.h>
 #include "sdl_render.h"
 #include "sdl_osd.h"
 
@@ -31,6 +29,7 @@ extern SDL_Window         *sdl_win;
 
 int             rctrl_is_lalt;
 int             update_icons;
+int             usb_activity = 1;
 int             kbd_req_capture;
 int             hide_status_bar;
 int             hide_tool_bar;
@@ -172,12 +171,14 @@ static void
 main_thread_pass(void)
 {
     /* If needed, handle a screen resize. */
-    if (!video_fullscreen && !is_quit && atomic_exchange(&sdl_resize_pending, 0)) {
+    if (atomic_load(&doresize_monitors[0]) && !video_fullscreen && !is_quit) {
 
         if (vid_resize & 2)
-            plat_resize(fixed_size_x, fixed_size_y, video_primary_monitor);
+            plat_resize(fixed_size_x, fixed_size_y, 0);
         else
-            plat_resize(video_primary_monitor->mon_scrnsz_x, video_primary_monitor->mon_scrnsz_y, video_primary_monitor);
+            plat_resize(scrnsz_x, scrnsz_y, 0);
+
+        atomic_store(&doresize_monitors[0], 1);
     }
 }
 
@@ -185,7 +186,6 @@ void
 main_thread(UNUSED(void *param))
 {
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
-    /* The pacing loop, pauses, automation, NVR saves: runctl.c. */
     runctl_thread_run_loop(main_thread_pass);
 }
 
@@ -214,13 +214,13 @@ do_stop(void)
     }
     if (blitreq) {
         blitreq = 0;
-        video_blit_complete_monitor(video_primary_monitor);
+        video_blit_complete();
     }
 
-    while (!SDL_TryLockMutex(blitmtx)) {
+    while (!SDLCompat_TryLockMutex(blitmtx)) {
         if (blitreq) {
             blitreq = 0;
-            video_blit_complete_monitor(video_primary_monitor);
+            video_blit_complete();
         }
     }
     startblit();
@@ -232,7 +232,6 @@ do_stop(void)
 
     thMain = NULL;
 }
-
 
 
 extern void sdl_blit(int x, int y, int w, int h);
@@ -298,7 +297,7 @@ main(int argc, char **argv)
     if (ret == 0)
         return 0;
     if (!pc_init_roms()) {
-        ui_msgbox_header(MBX_FATAL, "No ROMs found.", EMU_DISPLAY_NAME " could not find any usable ROM images.\n\nPlease download a ROM set and extract it into the \"roms\" directory.");
+        ui_msgbox_header(MBX_FATAL, "No ROMs found.", EMU_NAME " could not find any usable ROM images.\n\nPlease download a ROM set and extract it into the \"roms\" directory.");
         SDL_Quit();
         return 6;
     }
@@ -329,10 +328,10 @@ main(int argc, char **argv)
     do_start();
 
 #ifndef USE_CLI
-    thread_detach(thread_create(monitor_thread, NULL));
+    thread_create(monitor_thread, NULL);
 #endif
 
-    SDL_AddTimer(1000, timer_onesec, NULL);
+    SDLCompat_AddTimer(1000, timer_onesec, NULL);
     while (!is_quit)
     {
         static int mouse_inside = 0;
@@ -345,7 +344,7 @@ main(int argc, char **argv)
             if (flag_osd_open == 1)
             {
                 // route almost everything to the OSD
-                switch (event.type)
+                switch (SDLCompat_GetEventType(&event))
                 {
                     case SDL_EVENT_QUIT:
                     {
@@ -385,7 +384,7 @@ main(int argc, char **argv)
             }
             else
             {
-                switch (event.type)
+                switch (SDLCompat_GetEventType(&event))
                 {
                     case SDL_EVENT_QUIT:
                         exit_event = 1;
@@ -444,7 +443,7 @@ main(int argc, char **argv)
                         {
                             if ((event.button.button == SDL_BUTTON_LEFT)
                                 && !(mouse_capture || video_fullscreen)
-                                && !event.button.down
+                                && !SDLCompat_IsButtonDown(&event)
                                 && mouse_inside) {
                                 plat_mouse_capture(1);
                                 break;
@@ -459,7 +458,7 @@ main(int argc, char **argv)
                                 if (buttonmask == 0)
                                     printf("Unknown mouse button %d\n", event.button.button);
                                 SDL_LockMutex(mousemutex);
-                                if (event.button.down)
+                                if (SDLCompat_IsButtonDown(&event))
                                     mouse_set_buttons_ex(mouse_get_buttons_ex() | buttonmask);
                                 else
                                     mouse_set_buttons_ex(mouse_get_buttons_ex() & ~buttonmask);
@@ -478,16 +477,17 @@ main(int argc, char **argv)
                     case SDL_EVENT_KEY_DOWN:
                     case SDL_EVENT_KEY_UP:
                         {
-                            uint16_t xtkey = 0;
+                            uint16_t           xtkey    = 0;
+                            const SDL_Scancode scancode = SDLCompat_GetKeyScancode(&event);
 
-                            if (event.key.scancode == osd_open_first_key)
+                            if (scancode == osd_open_first_key)
                             {
                                 if (event.type == SDL_EVENT_KEY_DOWN)
                                     osd_first_key_pressed = 1;
                                 else
                                     osd_first_key_pressed = 0;
                             }
-                            else if (osd_first_key_pressed && event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == osd_open_second_key)
+                            else if (osd_first_key_pressed && event.type == SDL_EVENT_KEY_DOWN && scancode == osd_open_second_key)
                             {
                                 // open OSD!
                                 flag_osd_open = osd_open(event);
@@ -502,12 +502,12 @@ main(int argc, char **argv)
                                 // invalidate osd_first_key_pressed is something happens between its keydown and keydown for G
                                 osd_first_key_pressed = 0;
                             }
-                            switch (event.key.scancode) {
+                            switch (scancode) {
                                 default:
-                                    xtkey = sdl_to_xt[event.key.scancode];
+                                    xtkey = sdl_to_xt[scancode];
                                     break;
                             }
-                            const int key_down = event.key.down;
+                            const int key_down = SDLCompat_IsKeyDown(&event);
                             if (key_down && (keyboard_get_shift() & 0x11) && (keyboard_get_shift() & 0x22) && (xtkey == 0x22) && mouse_capture) {
                                 /* Prevent an Alt-based shortcut from looking like a standalone
                                  * Alt press to the guest when the held modifiers are released. */

@@ -1,7 +1,7 @@
 #ifndef UNIX_SDL_SHADER_H
 #define UNIX_SDL_SHADER_H
 
-#include <SDL3/SDL.h>
+#include "sdl_compat.h"
 
 #ifdef __cplusplus
 extern "C" {

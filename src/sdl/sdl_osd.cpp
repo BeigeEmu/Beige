@@ -4,14 +4,12 @@
 #endif
 #include <algorithm>
 #include <cmath>
-#include <SDL3/SDL.h>
+#include "sdl_compat.h"
 
 #include "imgui.h"
-#include "imgui_impl_sdl3.h"
+#include "sdl_imgui_compat.h"
 #ifdef USE_SDL_SHADER_PIPELINE
 #include "imgui_impl_opengl3.h"
-#else
-#include "imgui_impl_sdlrenderer3.h"
 #endif
 
 /* SDL header redefines HAVE_STDARG_H. */
@@ -74,20 +72,20 @@ static bool osd_backend_init(void)
 
     SDL_GL_MakeCurrent(sdl_win, ctx);
 
-    if (!ImGui_ImplSDL3_InitForOpenGL(sdl_win, ctx))
+    if (!ImGui_ImplSDLx_InitForOpenGL(sdl_win, ctx))
         return false;
 
     if (!ImGui_ImplOpenGL3_Init("#version 100")) {
-        ImGui_ImplSDL3_Shutdown();
+        ImGui_ImplSDLx_Shutdown();
         return false;
     }
 #else
     if (sdl_render == nullptr)
         return false;
-    if (!ImGui_ImplSDL3_InitForSDLRenderer(sdl_win, sdl_render))
+    if (!ImGui_ImplSDLx_InitForSDLRenderer(sdl_win, sdl_render))
         return false;
-    if (!ImGui_ImplSDLRenderer3_Init(sdl_render)) {
-        ImGui_ImplSDL3_Shutdown();
+    if (!ImGui_ImplSDLRendererX_Init(sdl_render)) {
+        ImGui_ImplSDLx_Shutdown();
         return false;
     }
 #endif
@@ -100,9 +98,9 @@ static void osd_backend_shutdown(void)
 #ifdef USE_SDL_SHADER_PIPELINE
     ImGui_ImplOpenGL3_Shutdown();
 #else
-    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGui_ImplSDLRendererX_Shutdown();
 #endif
-    ImGui_ImplSDL3_Shutdown();
+    ImGui_ImplSDLx_Shutdown();
 }
 
 /* ------------------------------------------------------------------ */
@@ -221,8 +219,8 @@ int osd_handle(SDL_Event event)
         return 0;
 
     /* Handle ESC manually so keyboard navigation stays predictable. */
-    if ((event.type == SDL_EVENT_KEY_DOWN  || event.type == SDL_EVENT_KEY_UP)
-        && event.key.scancode == SDL_SCANCODE_ESCAPE) {
+    if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP)
+        && SDLCompat_GetKeyScancode(&event) == SDL_SCANCODE_ESCAPE) {
         if (event.type == SDL_EVENT_KEY_UP) {
             if (osd_core_escape())
                 return 0; /* close OSD entirely */
@@ -230,7 +228,7 @@ int osd_handle(SDL_Event event)
         return 1; /* consume */
     }
 
-    ImGui_ImplSDL3_ProcessEvent(&event);
+    ImGui_ImplSDLx_ProcessEvent(&event);
     return 1; /* keep open */
 }
 
@@ -263,7 +261,7 @@ void osd_present(int output_w, int output_h)
     osd_set_scale(osd_core_layout_scale_for_output(win_w, win_h));
 
     ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplSDL3_NewFrame();
+    ImGui_ImplSDLx_NewFrame();
     ImGui::NewFrame();
     if (osd_visible && !osd_core_build_ui())
         pending_close = true;
@@ -277,14 +275,14 @@ void osd_present(int output_w, int output_h)
 
     osd_set_scale(osd_core_layout_scale_for_output(output_w, output_h));
 
-    ImGui_ImplSDLRenderer3_NewFrame();
-    ImGui_ImplSDL3_NewFrame();
+    ImGui_ImplSDLRendererX_NewFrame();
+    ImGui_ImplSDLx_NewFrame();
     ImGui::NewFrame();
     if (osd_visible && !osd_core_build_ui())
         pending_close = true;
     osd_core_draw_indicators();
     osd_core_draw_message();
     ImGui::Render();
-    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), sdl_render);
+    ImGui_ImplSDLRendererX_RenderDrawData(ImGui::GetDrawData(), sdl_render);
 #endif
 }

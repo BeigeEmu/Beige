@@ -1,5 +1,4 @@
-#include <SDL3/SDL.h>
-#include <SDL3/SDL_messagebox.h>
+#include "sdl_compat.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -175,7 +174,7 @@ sdl_stretch(int *w, int *h, int *x, int *y)
 static int
 sdl_blit_invalid(int x, int y, int w, int h)
 {
-    if (!sdl_enabled || (x < 0) || (y < 0) || (w <= 0) || (h <= 0) || (x > 2048 - w) || (y > 2048 - h))
+    if (!sdl_enabled || (x < 0) || (y < 0) || (w <= 0) || (h <= 0) || (w > 2048) || (h > 2048) || (buffer32 == NULL))
         return 1;
 
 #ifdef USE_SDL_SHADER_PIPELINE
@@ -186,34 +185,30 @@ sdl_blit_invalid(int x, int y, int w, int h)
 }
 
 void
-sdl_blit_shim(int x, int y, int w, int h, monitor_t *monitor)
+sdl_blit_shim(int x, int y, int w, int h, int monitor_index)
 {
-    if (monitor != video_primary_monitor || sdl_blit_invalid(x, y, w, h)) {
-        video_blit_complete_monitor(monitor);
-        return;
-    }
-
     params.x = x;
     params.y = y;
     params.w = w;
     params.h = h;
 
-    for (int row = 0; row < h; ++row)
-        video_copy(&(((uint8_t *) pixeldata)[row * 2048 * sizeof(uint32_t)]), &(monitor->target_buffer->line[y + row][x]), w * sizeof(uint32_t));
+    if (!sdl_blit_invalid(x, y, w, h) || (monitor_index >= 1))
+        for (int row = 0; row < h; ++row)
+            video_copy(&(((uint8_t *) pixeldata)[row * 2048 * sizeof(uint32_t)]), &(buffer32->line[y + row][x]), w * sizeof(uint32_t));
 
-    if (monitor->mon_screenshots_raw)
-        video_screenshot_monitor((uint32_t *) pixeldata, 0, 0, 2048, monitor);
+    if (monitors[monitor_index].mon_screenshots_raw)
+        video_screenshot((uint32_t *) pixeldata, 0, 0, 2048);
     blitreq = 1;
 
-    video_blit_complete_monitor(monitor);
+    video_blit_complete_monitor(monitor_index);
 }
 
 void ui_window_title_real(void);
 
 void
-sdl_real_blit(SDL_FRect *r_src)
+sdl_real_blit(SDLCompat_RenderRect *r_src)
 {
-    SDL_FRect r_dst;
+    SDLCompat_RenderRect r_dst;
     int      winx;
     int      winy;
 
@@ -242,17 +237,17 @@ sdl_real_blit(SDL_FRect *r_src)
     sdl_shader_blit(sdl_win, pixeldata, r_src->w, r_src->h,
                     r_dst.x, r_dst.y, r_dst.w, r_dst.h);
 #else
-    SDL_FRect src_rect = { 0, 0, r_src->w, r_src->h };
-    SDL_Rect src_recti = { 0, 0, r_src->w, r_src->h };
+    SDLCompat_RenderRect src_rect  = { 0, 0, r_src->w, r_src->h };
+    SDL_Rect             src_recti = { 0, 0, r_src->w, r_src->h };
 
     if (sdl_render == NULL || sdl_tex == NULL)
         return;
-    if (!SDL_UpdateTexture(sdl_tex, &src_recti, pixeldata, 2048 * (int) sizeof(uint32_t)))
+    if (!SDLCompat_UpdateTexture(sdl_tex, &src_recti, pixeldata, 2048 * (int) sizeof(uint32_t)))
         return;
 
     SDL_SetRenderDrawColor(sdl_render, 0, 0, 0, 255);
     SDL_RenderClear(sdl_render);
-    SDL_RenderTexture(sdl_render, sdl_tex, &src_rect, &r_dst);
+    SDLCompat_RenderTexture(sdl_render, sdl_tex, &src_rect, &r_dst);
 
     osd_present(r_dst.w, r_dst.h);
 
@@ -263,7 +258,7 @@ sdl_real_blit(SDL_FRect *r_src)
 void
 sdl_blit(int x, int y, int w, int h)
 {
-    SDL_FRect r_src;
+    SDLCompat_RenderRect r_src;
 
     if (sdl_blit_invalid(x, y, w, h)) {
         r_src.x = x;
@@ -385,7 +380,7 @@ sdl_reinit_texture(void)
 
     sdl_destroy_texture();
 
-    sdl_render = SDL_CreateRenderer(sdl_win, NULL);
+    sdl_render = SDLCompat_CreateRenderer(sdl_win);
 
     if (sdl_render == NULL)
         return;
@@ -397,8 +392,7 @@ sdl_reinit_texture(void)
         return;
     }
 
-    SDL_SetTextureBlendMode(sdl_tex, SDL_BLENDMODE_NONE);
-    SDL_SetTextureScaleMode(sdl_tex, video_filter_method ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+    SDLCompat_SetupTexture(sdl_tex, video_filter_method);
 
     osd_init();
 #endif
@@ -408,7 +402,11 @@ void
 sdl_set_fs(int fs)
 {
     SDL_LockMutex(sdl_mutex);
-    SDL_SetWindowFullscreen(sdl_win, fs);
+#ifdef USE_SDL_SHADER_PIPELINE
+    SDLCompat_SetWindowFullscreen(sdl_win, fs, true);
+#else
+    SDLCompat_SetWindowFullscreen(sdl_win, fs, false);
+#endif
 
     if (fs) {
         SDL_SetWindowRelativeMouseMode(sdl_win, true);
@@ -466,6 +464,7 @@ sdl_reload(void)
     if (sdl_flags & RENDERER_HARDWARE) {
         SDL_LockMutex(sdl_mutex);
 
+        SDLCompat_SetRenderScaleHint(video_filter_method);
         sdl_reinit_texture();
 
         SDL_UnlockMutex(sdl_mutex);
@@ -481,7 +480,10 @@ plat_vidapi(UNUSED(const char *api))
 static int
 sdl_init_common(int flags)
 {
-    int ver;
+    int         ver_major;
+    int         ver_minor;
+    int         ver_patch;
+    int         use_window_pos;
     Uint32      window_flags = (vid_resize & 1 ? SDL_WINDOW_RESIZABLE : 0);
 
 #ifdef USE_SDL_SHADER_PIPELINE
@@ -489,11 +491,11 @@ sdl_init_common(int flags)
 #endif
 
     /* Get and log the version of the DLL we are using. */
-    ver = SDL_GetVersion();
-    fprintf(stderr, "SDL: version %d.%d.%d\n", SDL_VERSIONNUM_MAJOR(ver), SDL_VERSIONNUM_MINOR(ver), SDL_VERSIONNUM_MICRO(ver));
+    SDLCompat_GetVersion(&ver_major, &ver_minor, &ver_patch);
+    fprintf(stderr, "SDL: version %d.%d.%d\n", ver_major, ver_minor, ver_patch);
 
     /* Initialize the SDL system. */
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+    if (!SDLCompat_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "SDL: initialization failed (%s)\n", SDL_GetError());
         return (0);
     }
@@ -502,25 +504,38 @@ sdl_init_common(int flags)
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "1");
 
+    if (flags & RENDERER_HARDWARE) {
 #ifdef USE_SDL_SHADER_PIPELINE
-    if ((flags & RENDERER_HARDWARE) && (flags & RENDERER_OPENGL))
-        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
+        if (flags & RENDERER_OPENGL) {
+            SDL_SetHint(SDL_HINT_RENDER_DRIVER, SDL_COMPAT_RENDER_DRIVER_OPENGL);
+        } else
 #endif
+            SDLCompat_SelectBestHWDriver();
+    }
+
+    /* Wayland doesn't let clients place their windows. */
+    use_window_pos = (strncasecmp(SDL_GetCurrentVideoDriver(), "wayland", 7) != 0) && window_remember;
 
     sdl_mutex = SDL_CreateMutex();
-    sdl_win   = SDL_CreateWindow(EMU_DISPLAY_NAME, video_primary_monitor->mon_scrnsz_x, video_primary_monitor->mon_scrnsz_y, window_flags);
+    sdl_win   = SDLCompat_CreateWindow("86Box",
+                                         use_window_pos ? window_x : SDL_WINDOWPOS_CENTERED,
+                                         use_window_pos ? window_y : SDL_WINDOWPOS_CENTERED,
+                                         scrnsz_x, scrnsz_y, window_flags);
     sdl_set_fs(video_fullscreen);
     if (!(video_fullscreen & 1)) {
         if (vid_resize & 2)
-            plat_resize(fixed_size_x, fixed_size_y, video_primary_monitor);
+            plat_resize(fixed_size_x, fixed_size_y, 0);
         else
-            plat_resize(video_primary_monitor->mon_scrnsz_x, video_primary_monitor->mon_scrnsz_y, video_primary_monitor);
+            plat_resize(scrnsz_x, scrnsz_y, 0);
     }
     if ((vid_resize < 2) && window_remember) {
         SDL_SetWindowSize(sdl_win, window_w, window_h);
     }
 
-    SDL_SetWindowPosition(sdl_win, strncasecmp(SDL_GetCurrentVideoDriver(), "wayland", 7) != 0 && window_remember ? window_x : SDL_WINDOWPOS_CENTERED, strncasecmp(SDL_GetCurrentVideoDriver(), "wayland", 7) != 0 && window_remember ? window_y : SDL_WINDOWPOS_CENTERED);
+    /* No-op on SDL2, which placed the window when creating it. */
+    SDLCompat_PlaceWindow(sdl_win,
+                            use_window_pos ? window_x : SDL_WINDOWPOS_CENTERED,
+                            use_window_pos ? window_y : SDL_WINDOWPOS_CENTERED);
 
 #ifdef USE_SDL_SHADER_PIPELINE
     {
@@ -584,7 +599,7 @@ plat_mouse_capture(int on)
 }
 
 void
-plat_resize(int w, int h, UNUSED(monitor_t *monitor))
+plat_resize(int w, int h, UNUSED(int monitor_index))
 {
     SDL_LockMutex(sdl_mutex);
     resize_w       = w;
@@ -671,22 +686,19 @@ ui_emu_status(int speed_percent)
 }
 
 void
-ui_init_monitor(UNUSED(monitor_t *monitor))
+ui_init_monitor(UNUSED(int monitor_index))
 {
     /* No-op. */
 }
 
 void
-ui_deinit_monitor(UNUSED(monitor_t *monitor))
+ui_deinit_monitor(UNUSED(int monitor_index))
 {
     /* No-op. */
 }
 
-atomic_bool sdl_resize_pending;
-
 void
-plat_resize_request(UNUSED(int w), UNUSED(int h), monitor_t *monitor)
+plat_resize_request(UNUSED(int w), UNUSED(int h), int monitor_index)
 {
-    if (monitor == video_primary_monitor)
-        atomic_store(&sdl_resize_pending, 1);
+    atomic_store((&doresize_monitors[monitor_index]), 1);
 }

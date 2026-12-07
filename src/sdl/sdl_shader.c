@@ -1,11 +1,11 @@
 /*
- * GLES2 shader renderer for Beige SDL frontend.
+ * GLES2 shader renderer for 86Box SDL2 frontend.
  * Loads libretro-style .glslp/.glsl shaders and renders the emulator
  * framebuffer through them using OpenGL ES 2.0.
  */
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
-#include <SDL3/SDL.h>
+#include "sdl_compat.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -347,23 +347,22 @@ sdl_shader_init(SDL_Window *win, const char *shader_path)
         return 0;
     }
     free(glsl_path);
-    const SDL_DisplayMode* dm;
-    SDL_DisplayID disp_idx = SDL_GetDisplayForWindow(win);
+    SDL_DisplayMode dm;
 
-    if ((dm = SDL_GetDesktopDisplayMode(disp_idx)) && dm->w > 0 && dm->h > 0) {
-        const SDL_DisplayMode* cur_dm;
+    if (SDLCompat_GetWindowDesktopMode(win, &dm) && dm.w > 0 && dm.h > 0) {
+        SDL_DisplayMode cur_dm;
         Uint32 flags = SDL_GetWindowFlags(win);
-        int is_fullscreen_desktop = !SDL_GetWindowFullscreenMode(win);
+        int is_fullscreen_desktop = SDLCompat_IsWindowFullscreenDesktop(win);
         int need_set_mode = 1;
         int need_set_fs = ((flags & SDL_WINDOW_FULLSCREEN) == 0) || is_fullscreen_desktop;
 
-        if ((cur_dm = SDL_GetWindowFullscreenMode(win)) && cur_dm->w == dm->w && cur_dm->h == dm->h)
+        if (SDLCompat_GetWindowFullscreenMode(win, &cur_dm) && cur_dm.w == dm.w && cur_dm.h == dm.h)
             need_set_mode = 0;
 
         if (need_set_mode)
-            SDL_SetWindowFullscreenMode(win, dm);
+            SDLCompat_SetWindowFullscreenMode(win, &dm);
         if (need_set_fs)
-            SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN);
+            SDLCompat_SetWindowFullscreen(win, true, true);
     }
 
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);

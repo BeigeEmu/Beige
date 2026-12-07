@@ -1,4 +1,4 @@
-#include <SDL3/SDL.h>
+#include "sdl_compat.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -21,9 +21,9 @@
 #include <beige/path.h>
 #include <beige/plat.h>
 #include <beige/runctl.h>
+#include <beige/media.h>
 #include <beige/ui.h>
 #include <beige/version.h>
-#include <beige/media.h>
 #include "cpu.h"
 
 #include "sdl_render.h"
@@ -117,7 +117,7 @@ plat_get_string(int i)
         case STRING_UNSUPPORTED_TITLE:
             return "Unsupported Hardware";
         case STRING_UNSUPPORTED_TEXT:
-            return "Hardware in this machine profile is not supported by this current build of Beige.";
+            return "Hardware in this machine profile is not supported by this current build of 86Box.";
         case STRING_UNSUPPORTED_OTHERS:
             return "(and %i others)";
         case STRING_UNSUPPORTED_REPLACE:
@@ -232,7 +232,7 @@ plat_get_string(int i)
         case STRING_VFIO_SETUP_QUESTION:
             return "VFIO: These devices must be bound to vfio-pci, which requires administrator rights:\n\n%s\nBind them now?";
         case STRING_VFIO_SETUP_ACCESS:
-            return "VFIO: Administrator rights are required to give Beige access to the passed-through devices. Continue?";
+            return "VFIO: Administrator rights are required to give 86Box access to the passed-through devices. Continue?";
         case STRING_VFIO_SETUP_GROUP:
             return "These devices were not selected, but share an IOMMU group with a selected device, so they will be bound as well:";
         case STRING_VFIO_SETUP_REFUSED:
@@ -387,23 +387,19 @@ plat_get_exe_name(char *s, int size)
     snprintf(s, size, "%s%s", basepath, basepath[strlen(basepath) - 1] == '/' ? EMU_NAME : "/" EMU_NAME);
 }
 
-#ifndef HAIKU_NATIVE_PATHS /* the native Haiku UI has its own (src/haiku) */
 void
 plat_get_global_config_dir(char *outbuf, const size_t len)
 {
     return plat_get_global_data_dir(outbuf, len);
 }
-#endif
 
-#ifndef HAIKU_NATIVE_PATHS /* the native Haiku UI has its own (src/haiku) */
 void
 plat_get_vmm_dir(char *outbuf, const size_t len)
 {
-    // Return empty string. SDL Beige does not have a VM manager
+    // Return empty string. SDL 86Box does not have a VM manager
     if (len > 0)
         outbuf[0] = 0;
 }
-#endif
 
 /*
  * Timer functions
@@ -485,14 +481,47 @@ plat_power_off(void)
     runctl_request_stop();
 }
 
+/* Run state changes (runctl.h): mark the title while paused. */
+void
+ui_notify(int what)
+{
+    static char oldtitle[512];
+    static int  was_paused = 0;
+    char        title[512];
 
-#ifndef HAIKU_NATIVE_PATHS /* the native Haiku UI has its own (src/haiku) */
+    if (what == UI_NOTIFY_SPEED) {
+        ui_emu_status(runctl_speed());
+        return;
+    }
+    if (what == UI_NOTIFY_MEDIA) {
+        /* No menus or status bar to refresh: media.c has done the rest. */
+        for (int k = 0; k < MEDIA_KIND_MAX; k++)
+            (void) media_take_changed((media_kind_t) k);
+        return;
+    }
+    if (what != UI_NOTIFY_RUN_STATE)
+        return;
+
+    const int paused = (runctl_state() == RUN_PAUSED);
+    if (paused == was_paused)
+        return;
+    was_paused = paused;
+
+    if (paused) {
+        strncpy(oldtitle, ui_window_title(NULL), sizeof(oldtitle) - 1);
+        strcpy(title, oldtitle);
+        strcat(title, " - PAUSED");
+        ui_window_title(title);
+    } else {
+        ui_window_title(oldtitle);
+    }
+}
+
 char *
 plat_vidapi_name(UNUSED(int i))
 {
     return "default";
 }
-#endif
 
 void
 plat_get_cpu_string(char *outbuf, uint8_t len)
