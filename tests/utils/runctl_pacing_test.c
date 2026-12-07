@@ -133,6 +133,67 @@ sync_nesting(void)
     return failed;
 }
 
+static void
+check_state(const char *phase, run_state_t expected)
+{
+    if (runctl_state() != expected) {
+        fprintf(stderr, "%s: expected state %d, got %d\n", phase, (int) expected, (int) runctl_state());
+        failed = 1;
+    }
+}
+
+/* Beige: automation's claim over the user's controls (9084, automation.c's
+   hold/step/release). A user pause made before the claim is ignored while
+   automation holds and steps, the user's toggles are locked, and the pause is
+   in effect again after release. */
+static int
+claim(void)
+{
+    run_status_t st;
+
+    runctl_thread_starting();
+    runctl_thread_started();
+    check_state("running", RUN_RUNNING);
+    runctl_toggle_pause();
+    check_state("user pause", RUN_PAUSED);
+
+    runctl_claim(RUN_CLAIM_AUTOMATION);
+    runctl_set_hold(1, 0);
+    check_state("held", RUN_PAUSED);
+    runctl_status(&st);
+    if (runctl_can_toggle_pause(&st) || runctl_can_toggle_fast_forward(&st)) {
+        fprintf(stderr, "held: the user's controls are not locked\n");
+        failed = 1;
+    }
+    runctl_toggle_pause(); /* locked: no effect */
+    if (!(runctl_pause_reasons() & RUN_PAUSE_USER)) {
+        fprintf(stderr, "held: a locked toggle cleared the user's pause\n");
+        failed = 1;
+    }
+
+    runctl_set_hold(0, 1); /* a step from held */
+    check_state("stepping", RUN_RUNNING);
+    if (runctl_mode() != RUN_MODE_FAST) {
+        fprintf(stderr, "stepping: not unpaced\n");
+        failed = 1;
+    }
+    runctl_set_hold(1, 0);
+    check_state("held again", RUN_PAUSED);
+
+    if (!(runctl_unclaim(RUN_CLAIM_AUTOMATION) & RUN_PAUSE_USER)) {
+        fprintf(stderr, "release: the user's pause is not reported back\n");
+        failed = 1;
+    }
+    check_state("released", RUN_PAUSED);
+    if (runctl_mode() != RUN_MODE_REALTIME) {
+        fprintf(stderr, "released: still fast\n");
+        failed = 1;
+    }
+    runctl_toggle_pause();
+    check_state("user resume", RUN_RUNNING);
+    return failed;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -140,6 +201,8 @@ main(int argc, char **argv)
         return 2;
     if (!strcmp(argv[1], "sync"))
         return sync_nesting();
+    if (!strcmp(argv[1], "claim"))
+        return claim();
     force_10ms = !strcmp(argv[1], "large");
     runctl_thread_starting();
     runctl_thread_run_loop(pass);
