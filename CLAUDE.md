@@ -140,6 +140,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `video_monitor_pending` at init), `GFXCARD_MAX` 4 with a main-window monitor choice. Every video device uses that
   API: a new or changed device must too -- a leftover `monitors[]`/`monitor_index` does not build, a literal 0 for a
   monitor builds as a null pointer. A guest resize of the main window's monitor goes through 8829's resize throttle.
+  2026-12-07: from upstream after 86Box@13975e7ba (`Reports\Upstream sync 2026-12-07.md`), the owner picked 111 PRs, 11
+  direct commits and the open PRs 8829, 8917, 9466-9468; 74 PRs taken (many adapted), the XTCE 8088/8086/V20/V30 cores (the
+  legacy cores an option; the 80186 stays on `808x.c` with Beige's chip-select waits), 9434 (Savage4 texture palette) by
+  hand. Not taken by the owner's choice: upstream's video input / TV tuners (9317 and the 20 built on it) and the line-in
+  group (9389, 9395, 9401, 9403, 9456) -- Beige keeps its own capture (`vid_vinput.c`); upstream's BP6 (9413; Beige's has
+  two CPUs, six BIOSes, SoftMenu). Run control: upstream's `runctl.c` (series 8805, 8825, 8827, 8844, 9084, 9145, 9365)
+  replaces `plat_pause()`/`do_pause()`, the `fast_forward` flag and the frontends' pacing loops: pause with a reason
+  (`runctl_pause/resume(RUN_PAUSE_*)`), park the CPU around a device change with `runctl_sync_pause/resume()` (nests; a no-op
+  on the CPU thread), run code on the CPU thread with `runctl_call(_wait)()`, read `runctl_mode()`/`runctl_state()`;
+  `dopause` is only a mirror. Beige's `runctl.c` keeps 250 ms of catch-up, reads the debug command file while paused and
+  runs the profiler; automation's `hold` is runctl's claim + hold (steps from held unpaced). The media layer on top (9423,
+  9429): every drive has `<drv>_mount/eject/reload()`, frontends call `media_mount/eject/reload()`, drivers report changes
+  with `media_changed()` (indicators, config save, `UI_NOTIFY_MEDIA`); upstream's CD burning and USB flash parts are not
+  here. Tests: `tests/utils/runctl_pacing_test.c`, `media_test.c`.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
@@ -969,9 +983,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`acpi_sleeping`; `pc_run()` calls `acpi_sleep_run()`, timers without the CPU) and the automation
   socket and debug_cmd keep working; the power button, an RTC alarm with RTC_EN or an enabled GPE wakes
   it, setting WAK_STS, with the CPU/PCI resets of its `suspend_types[]` entry done on the way out.
-  2026-12-02 (upstream PR 9056, without runctl): with `pause_on_sleep` (`[General]`, default 1) the Qt
-  UI pauses the emulator once the machine sleeps (`acpi_sleep_pause_requested()`/`_ack()`, the pause
-  made on the UI thread), unless an RTC alarm is armed (RTC_EN + the alarm interrupt: then it sleeps
+  2026-12-02 (upstream PR 9056; on runctl since 2026-12-07): with `pause_on_sleep` (`[General]`, default 1)
+  the emulator pauses once the machine sleeps (`RUN_PAUSE_SLEEP`, from the end of that block), unless an RTC alarm is armed (RTC_EN + the alarm interrupt: then it sleeps
   with the timers as above); resuming (UI, automation `wake`, debug_cmd `acpi resume`) is the wake
   event, and the power button or an enabled GPE event (`acpi gpe`) unpauses and wakes it. Guests arm
   GPEs routinely (Linux: the PIIX4's USB and GPI enables), so they do not keep it running. A `step`
@@ -1569,8 +1582,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 - Haiku (2026-11-16, from the Haiku work on the 86Box fork, Xeon3D/86Box `haiku-release`): two builds for
   Haiku R1/beta6 x86_64 -- Qt (`-D QT=ON -D USE_QT6=ON`, package `beige`) and a native Be API UI
   (`-D HAIKU_NATIVE=ON`, `src/haiku/`, package `beige_native`; they conflict, both install /bin/Beige). The native
-  UI was written against upstream's newer 86Box: `haiku_runctl.cpp` stands in for upstream's run control on Beige's
-  `dopause`/`do_pause()` and the Qt main loop, and it has none of Beige's own Settings pages (USB, PCMCIA, modems,
+  UI was written against upstream's newer 86Box and uses Beige's `runctl.c` (its stand-in `haiku_runctl.cpp` is gone since
+  2026-12-07; not yet built since), and it has none of Beige's own Settings pages (USB, PCMCIA, modems,
   Guest Tools, I/O boards, Time & Date) nor upstream's memory viewer, USB ports or CD-R/RW kinds -- use the Qt build
   for those. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
   only on a Haiku rebuilt with `doc/haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
