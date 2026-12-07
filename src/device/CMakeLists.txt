@@ -101,7 +101,7 @@ add_library(dev OBJECT
     mouse_microtouch_touchscreen.c
     mouse_ps2.c
     # Generic Intel 8255 core used by PC-98
-    pc98_mouse.c
+    mouse_logibus.c
     mouse_serial.c
     mouse_upc.c
     nec_mate_unk.c
