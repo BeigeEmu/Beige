@@ -8714,7 +8714,13 @@ static const device_config_t s3_trio3d2x_config[] = {
     S3_VIRGE_RENDER_THREADS_CONFIG,
     S3_VIRGE_GPU_RASTER_CONFIG,
     /* Beige: the Trio3D family keeps the LPB (86C365 product overview: "S3 Local
-       Peripheral Bus/Video Interface Port"); no Trio3D/2X book is on disk */
+       Peripheral Bus/Video Interface Port", 16 bits on the PQFP part, 8 on the
+       BGA; boards can have a 34-pin VIP/LPB header, LD/LCLK/VREQ/CREQ
+       shared with the VIP pins; STB's
+       GX3/Trio3D NT miniport drives the GX2's MM81CC LPB double buffering, plus
+       VIP, bi/quadlinear decimation and mirroring the GX2 lacks). The GX2's
+       MMFF00-FF5C layout is assumed; the VIP mode and the extra decimation
+       bits are not modelled. */
     VINPUT_CONFIG,
     SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }

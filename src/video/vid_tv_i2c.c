@@ -75,24 +75,31 @@
 #include <beige/plat_unused.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
+#include <beige/vid_vpx3225.h>
 
+/* BEIGE_TV_I2C_LOG=1 (or ENABLE_TV_I2C_LOG at build time) logs the chips'
+   I2C accesses. */
 #ifdef ENABLE_TV_I2C_LOG
 int tv_i2c_do_log = ENABLE_TV_I2C_LOG;
+#else
+int tv_i2c_do_log = -1;
+#endif
 
 static void
 tv_i2c_log(const char *fmt, ...)
 {
     va_list ap;
 
+    if (tv_i2c_do_log < 0) {
+        const char *e = getenv("BEIGE_TV_I2C_LOG");
+        tv_i2c_do_log = (e && (*e == '1'));
+    }
     if (tv_i2c_do_log) {
         va_start(ap, fmt);
         pclog_ex(fmt, ap);
         va_end(ap);
     }
 }
-#else
-#    define tv_i2c_log(fmt, ...)
-#endif
 
 /* ---- SAA7114 ---- */
 
@@ -398,6 +405,8 @@ typedef struct saa711x_t {
     vinput_t *src;
     void (*input_cb)(void *p, int input);
     void  *input_priv;
+
+    vpx3225_t *vpx; /* SAA711X_VPX*: the VPX model does the work */
 } saa711x_t;
 
 /* SAA7113 00h low nibble by the value written there: "1f7113d0e1...". */
@@ -567,7 +576,7 @@ saa711x_reset(void *priv)
 {
     saa711x_t *dev = (saa711x_t *) priv;
 
-    if (!dev)
+    if (!dev || dev->vpx)
         return;
     memset(dev->regs, 0, sizeof(dev->regs));
     if (dev->type == SAA711X_7110A)
@@ -585,15 +594,25 @@ saa711x_init(void *i2c, int type)
 {
     saa711x_t *dev;
 
-    if ((type <= SAA711X_NONE) || (type > SAA711X_7113))
+    if ((type <= SAA711X_NONE) || (type > SAA711X_VPX3225D))
         return NULL;
 
     dev       = (saa711x_t *) calloc(1, sizeof(saa711x_t));
     dev->i2c  = i2c;
+    if ((type == SAA711X_VPX3220A) || (type == SAA711X_VPX3225D)) {
+        dev->type = type;
+        dev->vpx  = vpx32xx_init(i2c, VPX3225_I2C_ADDR, NULL, (type == SAA711X_VPX3220A) ? VPX_3220A : VPX_3225D);
+        return dev;
+    }
+    if (type == SAA711X_7110A_9E) {
+        type      = SAA711X_7110A;
+        dev->addr = SAA7110_I2C_ADDR + 1;
+    }
     dev->type = type;
     switch (type) {
         case SAA711X_7110A:
-            dev->addr = SAA7110_I2C_ADDR;
+            if (!dev->addr)
+                dev->addr = SAA7110_I2C_ADDR;
             break;
         case SAA711X_7113:
             dev->addr = SAA7113_I2C_ADDR;
@@ -621,7 +640,10 @@ saa711x_close(void *priv)
 
     if (!dev)
         return;
-    i2c_removehandler(dev->i2c, dev->addr, 1, saa711x_start, saa711x_read, saa711x_write, saa711x_stop, dev);
+    if (dev->vpx)
+        vpx3225_close(dev->vpx);
+    else
+        i2c_removehandler(dev->i2c, dev->addr, 1, saa711x_start, saa711x_read, saa711x_write, saa711x_stop, dev);
     free(dev);
 }
 
@@ -630,8 +652,11 @@ saa711x_set_source(void *priv, vinput_t *src)
 {
     saa711x_t *dev = (saa711x_t *) priv;
 
-    if (dev)
-        dev->src = src;
+    if (!dev)
+        return;
+    dev->src = src;
+    if (dev->vpx)
+        vpx3225_set_source(dev->vpx, src);
 }
 
 void
@@ -650,7 +675,7 @@ saa711x_input(void *priv)
 {
     const saa711x_t *dev = (saa711x_t *) priv;
 
-    return dev ? saa711x_mode(dev) : 0;
+    return (dev && !dev->vpx) ? saa711x_mode(dev) : 0;
 }
 
 int
@@ -660,11 +685,21 @@ saa711x_output_ready(void *priv)
 
     if (!dev)
         return 1;
+    if (dev->vpx)
+        return vpx3225_has_signal(dev->vpx);
     if (!saa711x_locked(dev))
         return 0;
     if (dev->type == SAA711X_7110A)
         return 1;
     return !!(dev->regs[0x11] & 0x08); /* OEYC */
+}
+
+int
+saa711x_window(void *priv, struct vpx_window_t *w)
+{
+    const saa711x_t *dev = (saa711x_t *) priv;
+
+    return (dev && dev->vpx) ? vpx3220_window(dev->vpx, w) : 0;
 }
 
 int
@@ -674,7 +709,7 @@ saa711x_input_svideo(void *priv)
     const int        m   = dev ? saa711x_mode(dev) : 0;
 
     /* Y/C modes: 4-7 on the SAA7111/7111A, 6-9 on the SAA7113 */
-    if (!dev || (dev->type == SAA711X_7110A))
+    if (!dev || dev->vpx || (dev->type == SAA711X_7110A))
         return 0;
     return (dev->type == SAA711X_7113) ? (m >= 6) : (m >= 4);
 }
@@ -752,5 +787,150 @@ tda8425_close(void *priv)
     if (!dev)
         return;
     i2c_removehandler(dev->i2c, TDA8425_I2C_ADDR, 1, tda8425_start, tda8425_read, tda8425_write, tda8425_stop, dev);
+    free(dev);
+}
+
+/* ---- Cirrus Logic CL-PX0002 TV board controller (a stub) ----
+
+   The TVTap boards' (Prolink PixelView ComboTV) controller on the video I2C
+   bus at 8Eh, known only from Cirrus's PX0002.DLL: a subaddress byte, then
+   data (writes) or a repeated start and data (reads). Register 3 is the
+   board ID PX2GetBoardType decodes (bits 7:6 = 00: type 0Eh; 7:6,3:2 =
+   11/10,11: 4; 01,11: 8; 11,01: 0Ch). Other registers (interrupt, audio
+   source, mute, clock phase, the 4072's reset) are stored and read back. */
+typedef struct px0002_t {
+    void   *i2c;
+    uint8_t regs[256];
+    uint8_t sub;
+    uint8_t sub_pending;
+} px0002_t;
+
+static uint8_t
+px0002_start(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t read, void *priv)
+{
+    px0002_t *dev = (px0002_t *) priv;
+
+    if (!read)
+        dev->sub_pending = 1;
+    return 1;
+}
+
+static uint8_t
+px0002_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    px0002_t *dev = (px0002_t *) priv;
+    uint8_t   ret = dev->regs[dev->sub];
+
+    tv_i2c_log("CL-PX0002: read(%02X) = %02X\n", dev->sub, ret);
+    dev->sub++;
+    return ret;
+}
+
+static uint8_t
+px0002_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    px0002_t *dev = (px0002_t *) priv;
+
+    if (dev->sub_pending) {
+        dev->sub         = data;
+        dev->sub_pending = 0;
+        return 1;
+    }
+    tv_i2c_log("CL-PX0002: write(%02X, %02X)\n", dev->sub, data);
+    if (dev->sub != 3) /* the board ID is read-only */
+        dev->regs[dev->sub] = data;
+    dev->sub++;
+    return 1;
+}
+
+static void
+px0002_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    px0002_t *dev = (px0002_t *) priv;
+
+    dev->sub_pending = 0;
+}
+
+void *
+px0002_init(void *i2c, uint8_t board_id)
+{
+    px0002_t *dev = (px0002_t *) calloc(1, sizeof(px0002_t));
+
+    dev->i2c      = i2c;
+    dev->regs[3]  = board_id;
+    i2c_sethandler(dev->i2c, PX0002_I2C_ADDR, 1, px0002_start, px0002_read, px0002_write, px0002_stop, dev);
+    return dev;
+}
+
+void
+px0002_close(void *priv)
+{
+    px0002_t *dev = (px0002_t *) priv;
+
+    if (!dev)
+        return;
+    i2c_removehandler(dev->i2c, PX0002_I2C_ADDR, 1, px0002_start, px0002_read, px0002_write, px0002_stop, dev);
+    free(dev);
+}
+
+/* ---- Philips PCF8574 8-bit I/O expander ----
+
+   No registers: a write sets the eight quasi-bidirectional port pins, a
+   read returns them (pins written high are inputs pulled high; nothing is
+   wired to them here, so a read gives the last value written, FFh after
+   power-on). The TVTap boards keep one at 4Eh (8-bit address) for their
+   audio switching (Cirrus's PH8574.DRV), and TVTDRV.DRV takes an ACK there
+   for part of the board. */
+typedef struct pcf8574_t {
+    void   *i2c;
+    uint8_t addr;
+    uint8_t port;
+} pcf8574_t;
+
+static uint8_t
+pcf8574_start(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t read), UNUSED(void *priv))
+{
+    return 1;
+}
+
+static uint8_t
+pcf8574_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    const pcf8574_t *dev = (pcf8574_t *) priv;
+
+    tv_i2c_log("PCF8574: read = %02X\n", dev->port);
+    return dev->port;
+}
+
+static uint8_t
+pcf8574_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    pcf8574_t *dev = (pcf8574_t *) priv;
+
+    tv_i2c_log("PCF8574: write %02X\n", data);
+    dev->port = data;
+    return 1;
+}
+
+void *
+pcf8574_init(void *i2c, uint8_t addr)
+{
+    pcf8574_t *dev = (pcf8574_t *) calloc(1, sizeof(pcf8574_t));
+
+    dev->i2c  = i2c;
+    dev->addr = addr;
+    dev->port = 0xff;
+    i2c_sethandler(dev->i2c, dev->addr, 1, pcf8574_start, pcf8574_read, pcf8574_write, NULL, dev);
+    return dev;
+}
+
+void
+pcf8574_close(void *priv)
+{
+    pcf8574_t *dev = (pcf8574_t *) priv;
+
+    if (!dev)
+        return;
+    i2c_removehandler(dev->i2c, dev->addr, 1, pcf8574_start, pcf8574_read, pcf8574_write, NULL, dev);
     free(dev);
 }

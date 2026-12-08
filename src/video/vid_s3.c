@@ -43,6 +43,7 @@
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
+#include <beige/vid_vpx3225.h>
 #include <beige/vid_tv.h>
 #ifdef ENABLE_S3_LOG
 #include "cpu.h"
@@ -2391,9 +2392,11 @@ s3_serialport_ddc_read(s3_t *s3, uint8_t reg)
    8 In (MMFF00 3:1 = 010, Y0 U Y1 V a byte per LCLK) or Video 16 (001, PCI
    only, a pixel per LCLK), a field per VSYNC. Each field: the vertical
    offset (MMFF28 24:16) and horizontal offset (11:0, in LCLKs) clip, the line
-   mask (MMFF30) and byte mask (MMFF2C) decimate -- a 1 discards, as on the
-   ViRGE (the Trio64V+ book, like the ViRGE book, gives the line mask the
-   other sense, which its power-on default of 0 contradicts) --, the window
+   mask (MMFF30) and byte mask (MMFF2C) decimate -- a 1 discards in both, as on
+   the ViRGE. The book gives the line mask the other sense, which its power-on
+   default of 0 contradicts, and so does Diamond's STLTHCAP.DRV: for a full
+   320x240 capture it writes MMFF2C = MMFF30 = 0, for its 160x120 preview
+   3C3C3C3Ch / 55555555h, and FFFFFFFFh to MMFF30 to stop --, the window
    (MMFF24) bounds it, and the data go to the LPB input buffer (MMFF0C/MMFF10
    by MM81CC bit 4) at the line stride (MMFF34; contiguous when 0), byte-
    swapped in pairs unless CBS (MMFF00 bit 6). Skip Frames (bit 5) writes
@@ -2406,12 +2409,17 @@ s3_serialport_ddc_read(s3_t *s3, uint8_t reg)
    the output FIFO is always empty; the serial port's start-detect interrupt
    (MMFF08 bit 3) never fires (Beige's I2C has no second master).
 
-   The miroMEDIA TV board (BIOS miromediatv_pci) is made a TV card on it: a
-   decoder on the serial port (the option's, else the book's SAA7110A), a
-   Philips FI1216 MK2 (PAL plans) or FI1236 (NTSC) tuner at C2h, a TDA8425
-   audio processor stub, and the channel list of vid_tvchan.c (options
-   tv_channels/tv_plan). The board's real parts are not known: miro's driver
-   for it (TIMOMDI.DLL) is not on disk; see the TV inputs report. */
+   The miroMEDIA TV board (BIOS miromediatv_pci) is made a TV card on it: the
+   miroMEDIA VIEW (Trio64V+, Scenic/MX2) with miro's TIMO module plugged on
+   (PCB YPCB-TIMOX-2.0, photos of a real one in Info\Specs\Video\Video
+   Capture\Boards): a decoder on the serial port (the option's, else an ITT
+   VPX 3220A: the module's ITT decoder at 20.25 MHz, and miro's RFMK2V.DLL
+   (its "TIMOMDI") reaches it through MDI_VPXI2CSetReg/MDI_VPXFPSetReg), a
+   Temic 4002 FH5 tuner at C4h (Philips FI1236 on the NTSC plans), an ITT
+   MSP 3400C at 80h (vid_msp34xx.c), the configuration EEPROM at A0h, and
+   the channel list of vid_tvchan.c (options tv_channels/tv_plan). The
+   addresses are the ones miro's RFMK2V.DLL looks for. Its ITT TPU 3040
+   teletext processor (22h for the MDI) is not modelled. */
 typedef struct s3_lpb_t {
     struct {
         uint32_t mode;        /* FF00 */
@@ -2442,7 +2450,9 @@ typedef struct s3_lpb_t {
 
     /* the miroMEDIA TV's TV parts (NULL on other boards) */
     tvtuner_t     *tuner;
-    void          *audio;
+    msp34xx_t     *msp;
+    void          *timo_eeprom; /* the TIMO module's configuration EEPROM at A0h */
+    uint8_t        timo_cfg[256];
     tv_chanlist_t *chans;
     vinput_src_t  *snow;
     tv_chan_t     *tuned;
@@ -2589,10 +2599,26 @@ s3_lpb_frame_end(s3_t *s3)
     s3_lpb_load_base(s3);
 }
 
+/* BEIGE_S3_LPB_LOG=1 logs the LPB's register writes and each captured field. */
+static int s3_lpb_do_log = -1;
+
+static int
+s3_lpb_logging(void)
+{
+    if (s3_lpb_do_log < 0) {
+        const char *e = getenv("BEIGE_S3_LPB_LOG");
+        s3_lpb_do_log = (e && (*e == '1'));
+    }
+    return s3_lpb_do_log;
+}
+
 static void
 s3_lpb_write(s3_t *s3, uint32_t addr, uint32_t val, uint32_t mask)
 {
     s3_lpb_t *lpb = s3->lpb;
+
+    if (s3_lpb_logging() && ((addr < 0xff40) || (addr > 0xff5c)))
+        pclog("S3 LPB: MM%04X = %08X (mask %08X)\n", addr, val, mask);
 
     switch (addr) {
         case 0xff00:
@@ -2742,18 +2768,69 @@ s3_lpb_timer(void *priv)
     const int height  = ((lpb->r.window >> 16) & 0x1ff) + 1;
     const int hoff    = (lpb->r.offsets & 0xfff) * unit;
     const int voff    = (lpb->r.offsets >> 16) & 0x1ff;
-    const int lines   = vinput_field_lines(lpb->vin);
-    const int linelen = vinput_width(lpb->vin) * 2;
+    const int srcw    = vinput_width(lpb->vin);
+    int       lines   = vinput_field_lines(lpb->vin);
+    int       linelen = srcw * 2;
     int       written = 0;
+    vpx_window_t win;
+    int          spix   = 0; /* pixels a window line carries; 0: the source's lines */
+    int          slines = lines;
+    uint8_t      sline[2048];
 
+    /* A decoder with a window (the VPX 3220A) sends the window's lines out:
+       each active line scaled to NPixel, HLength pixels of it from HBegin,
+       blank where the window is above or below the picture, lines dropped
+       when fewer go out than come in, and nothing in a field its field flag
+       leaves out. */
+    if (saa711x_window(lpb->decoder, &win) && (win.lin > 0) && (win.lout > 0) && (win.npix >= 2) &&
+        (win.hlen >= 2) && ((win.hlen * 2) <= (int) sizeof(sline))) {
+        const int odd = (vinput_field(lpb->vin) == 0);
+
+        spix    = win.hlen & ~1;
+        linelen = spix * 2;
+        lines   = (win.lout < win.lin) ? win.lout : win.lin;
+        if ((win.fields == 3) || ((win.fields == 2) && !odd) || ((win.fields == 1) && odd))
+            lines = 0;
+    }
     s3_lpb_load_base(s3);
 
     if (!(lpb->r.mode & S3_LPB_SKIP_FRAMES) || !(lpb->r.frames++ & 1)) {
         for (int l = voff; (l < lines) && (written < height); l++) {
-            const uint8_t *src = vinput_line(lpb->vin, l);
+            const uint8_t *src;
 
             if ((lpb->r.vmask >> (l & 31)) & 1)
                 continue; /* the line mask counts from VSYNC */
+
+            if (spix) {
+                /* the window line this output line comes from (lines in to
+                   lines out, never more), less the lines above the picture */
+                const int w  = (win.lout < win.lin) ? ((l * win.lin) / win.lout) : l;
+                const int fl = w - win.lead;
+
+                if ((fl < 0) || (fl >= slines)) {
+                    for (int p = 0; p < spix * 2; p += 2) {
+                        sline[p]     = 16; /* black: Y 16, U/V 128 */
+                        sline[p + 1] = 128;
+                    }
+                } else {
+                    /* the active line scaled to NPixel; nearest pixel pairs,
+                       so Y U Y V stays whole */
+                    const uint8_t *in = vinput_line(lpb->vin, fl);
+
+                    for (int p = 0; p < spix; p += 2) {
+                        const int sp = (((win.hbeg + p) * srcw) / win.npix) & ~1;
+
+                        if (sp + 1 < srcw)
+                            memcpy(&sline[p * 2], &in[sp * 2], 4);
+                        else {
+                            sline[p * 2] = sline[p * 2 + 2] = 16;
+                            sline[p * 2 + 1] = sline[p * 2 + 3] = 128;
+                        }
+                    }
+                }
+                src = sline;
+            } else
+                src = vinput_line(lpb->vin, l);
 
             for (int b = 0; (b < width) && ((hoff + b) < linelen); b++) {
                 if (!((lpb->r.hmask >> ((b / unit) & 31)) & 1))
@@ -2764,6 +2841,10 @@ s3_lpb_timer(void *priv)
         }
         if (written)
             lpb->r.intr |= S3_LPB_INT_LINE;
+        static int nlog;
+        if (s3_lpb_logging() && !(nlog++ & 63))
+            pclog("S3 LPB: field, %d lines of %d bytes at %06X (mode %08X, MM81CC %08X)\n", written, width,
+                  lpb->r.fb[(s3->streams.buffer_ctrl >> 4) & 1], lpb->r.mode, s3->streams.buffer_ctrl);
     }
 
     s3_lpb_frame_end(s3);
@@ -2796,10 +2877,20 @@ s3_lpb_init(s3_t *s3)
         lpb->vin   = vinput_init_port(pal);
         lpb->snow  = vinput_src_open("snow:", pal);
         lpb->chans = tv_chanlist_load(device_get_config_string("tv_channels"), p, pal);
-        lpb->tuner = tvtuner_init(bus, 0x61, pal ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FI1236);
-        lpb->audio = tda8425_init(bus);
+        /* the TIMO module (YPCB-TIMOX-2.0, photos in Info\Specs\Video\Video
+           Capture\Boards): a Temic 4002 FH5 tuner, ITT MSP 3400C sound,
+           ITT TPU 3040 teletext (not modelled) and the decoder */
+        /* miro's MDI (RFMK2V.DLL, MDI_AutodetectTimoDevices) needs an
+           answer at A0h, the module's EEPROM, or it reports no TIMO at all
+           (-3), and MDI_ReadCheckTimoConfig wants it to start "miro"; the
+           rest of its layout is unknown (left 00h). The tuner is looked
+           for at C4h, C0h and C6h only, never C2h: C4h, the first. */
+        memcpy(lpb->timo_cfg, "miro", 4);
+        lpb->timo_eeprom = i2c_eeprom_init(bus, 0x50, lpb->timo_cfg, sizeof(lpb->timo_cfg), 0);
+        lpb->tuner = tvtuner_init(bus, 0x62, pal ? TUNER_TEMIC_4002FH5 : TUNER_PHILIPS_FI1236);
+        lpb->msp   = msp34xx_init(bus, 0x40, MSP_3400C);
         if (dec == SAA711X_NONE)
-            dec = SAA711X_7110A;
+            dec = SAA711X_VPX3220A;
     } else
         lpb->vin = vinput_init();
     lpb->decoder = saa711x_init(bus, dec);
@@ -2825,7 +2916,9 @@ s3_lpb_close(s3_t *s3)
     }
     saa711x_close(lpb->decoder);
     tvtuner_close(lpb->tuner);
-    tda8425_close(lpb->audio);
+    msp34xx_close(lpb->msp);
+    if (lpb->timo_eeprom)
+        i2c_eeprom_close(lpb->timo_eeprom);
     tv_chanlist_close(lpb->chans);
     vinput_src_close(lpb->snow);
     free(lpb);
@@ -3337,7 +3430,10 @@ s3_trio64v_overlay_draw(svga_t *svga, int displine)
     int         x_read = 4;
     int         x_write = 4;
     uint32_t   *p;
-    uint8_t    *src = &svga->vram[svga->overlay_latch.addr];
+    uint8_t    *src;
+    uint32_t    addr = svga->overlay_latch.addr & s3->vram_mask;
+    uint32_t    need;
+    static uint8_t wrap[2048 * 4 + 64];
 
     p = &((uint32_t *)svga->monitor->target_buffer->line[displine])[offset + svga->x_add];
 
@@ -3345,6 +3441,19 @@ s3_trio64v_overlay_draw(svga_t *svga, int displine)
         x_size = (s3->streams.pri_w - s3->streams.sec_x) + 1;
     else
         x_size = s3->streams.sec_w + 1;
+    if (x_size > 2048)
+        x_size = 2048;
+
+    /* Beige: a secondary stream reaching past the end of video memory (a
+       guest's stride and height can take it there) wraps, as the address
+       counter does, instead of reading past the buffer. */
+    need = (uint32_t) (x_size + 8) * 4;
+    if ((addr + need) > (s3->vram_mask + 1)) {
+        for (uint32_t i = 0; i < need; i++)
+            wrap[i] = svga->vram[(addr + i) & s3->vram_mask];
+        src = wrap;
+    } else
+        src = &svga->vram[addr];
 
     OVERLAY_SAMPLE();
 
@@ -7293,6 +7402,8 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
         if ((addr & (addr_mask - 3)) < 0x8000) {
             s3_queue(s3, addr & addr_mask, val, FIFO_WRITE_DWORD);
         } else {
+            if (s3_lpb_logging() && ((addr & (addr_mask - 3)) >= 0x8180) && ((addr & (addr_mask - 3)) < 0x8200))
+                pclog("S3 streams: MM%04X = %08X\n", addr & (addr_mask - 3), val);
             switch (addr & (addr_mask - 3)) {
                 case 0x8180:
                     s3->streams.pri_ctrl = val;

@@ -41,6 +41,7 @@
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
+#include <beige/vid_tv.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 #include <beige/bswap.h>
@@ -295,6 +296,9 @@ typedef struct gd54xx_t {
     int        vport_disp2; /* auto-switch: video buffer 2 is displayed */
     int        vport_alt;  /* alternate-field capture: skip the next one */
     void      *decoder;    /* an SAA711x on the DDC/I2C bus (option vin_decoder), NULL for none */
+    void      *tvboard;    /* a TVTap board's CL-PX0002 controller, with a VPX decoder */
+    void      *tvport;     /* its PCF8574 at 4Eh */
+    tvtuner_t *tuner;      /* its tuner at C2h */
 
     uint8_t pci_regs[256];
     uint8_t int_line;
@@ -367,6 +371,8 @@ static void
 gd54xx_command_list_blit(gd54xx_t *gd54xx, svga_t *svga);
 static void
 gd54xx_start_blit(uint32_t cpu_dat, uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
+static int gd54xx_blt_logging(void);
+
 static void
 gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
 
@@ -642,6 +648,13 @@ gd54xx_update_irqs(gd54xx_t *gd54xx)
     if (!gd54xx->pci)
         return;
 
+    /* Beige: the 5480 also raises INTA# from CR62 (TRM 9.16.2, Table 9-58):
+       its V-Port VREF status (bit 0), with GR17[2] the enable */
+    if (gd54xx->vin && (gd54xx->svga.crtc[0x27] == CIRRUS_ID_CLGD5480) && (gd54xx->svga.gdcreg[0x17] & 0x04) &&
+        (gd54xx->svga.crtc[0x62] & 0x01)) {
+        pci_set_irq(gd54xx->pci_slot, PCI_INTA, &gd54xx->irq_state);
+        return;
+    }
     /* Beige: CR3F[5] makes the V-Port's VREF the interrupt request (TRM 9.13.2) */
     if (gd54xx->vin && (gd54xx->svga.crtc[0x3f] & 0x20)) {
         if (gd54xx->vport_irq && (gd54xx->svga.crtc[0x3f] & 0x02) && gd54xx_interrupt_enabled(gd54xx))
@@ -822,10 +835,13 @@ gd54xx_vport_capture(gd54xx_t *gd54xx, int buf2)
     const int      rgb555  = (gd54xx->overlay.mode == 4);
     const int      hred    = accupak ? 0 : (svga->crtc[0x52] & 7);
     const int      vred    = accupak ? 0 : (svga->crtc[0x53] & 7);
-    const int      hdelay  = svga->crtc[0x54] & 0x1f;
-    const int      vdelay  = svga->crtc[0x56] & 0x1f;
+    const int      is5480  = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480);
+    /* the 5480's wider clipping fields (TRM 6-40..6-44): CR54 | CR5F[1:0],
+       CR56 | CR58[7], CR57 | CR58[5] | CR58[4] as bit 9 */
+    const int      hdelay  = is5480 ? (svga->crtc[0x54] | ((svga->crtc[0x5f] & 3) << 8)) : (svga->crtc[0x54] & 0x1f);
+    const int      vdelay  = is5480 ? (svga->crtc[0x56] | ((svga->crtc[0x58] & 0x80) << 1)) : (svga->crtc[0x56] & 0x1f);
     const int      lum     = (svga->crtc[0x5c] >> 5) & 3;
-    const int      maxh    = svga->crtc[0x57] | ((svga->crtc[0x58] & 0x20) << 3);
+    const int      maxh    = svga->crtc[0x57] | ((svga->crtc[0x58] & 0x20) << 3) | (is5480 ? ((svga->crtc[0x58] & 0x10) << 5) : 0);
     const int      inter   = !!(svga->crtc[0x50] & 0x40);
     const uint32_t offset  = (svga->crtc[0x5c] & 0x80) ? 1024 : (((svga->crtc[0x3c] & 0x20) << 3) | svga->crtc[0x3d]) << 3;
     const uint32_t step    = inter ? (offset << 1) : offset;
@@ -930,8 +946,10 @@ gd54xx_vport_timer(void *priv)
     gd54xx->vref_end  = tsc + (uint64_t) (TIMER_USEC * 190.0); /* about three lines */
     gd54xx->vport_odd = (vinput_field(gd54xx->vin) == 0) ^ !!(svga->crtc[0x58] & 0x40);
 
-    if ((svga->crtc[0x3f] & 0x02) && (svga->crtc[0x27] == CIRRUS_ID_CLGD5446)) {
+    if (svga->crtc[0x3f] & 0x02) {
         gd54xx->vport_irq = 1;
+        if (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)
+            svga->crtc[0x62] |= 0x01; /* CR62[0]: VPORT VREF IRQ status */
         gd54xx_update_irqs(gd54xx);
     }
 
@@ -1123,6 +1141,8 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                             gd54xx->unlocked = 1;
                         break;
                     case 0x08:
+                        if (gd54xx_blt_logging() > 1)
+                            pclog("CL: SR08 = %02X\n", val);
                         if (gd54xx->i2c)
                             i2c_gpio_set(gd54xx->i2c, !!(val & 0x01), !!(val & 0x02));
                         break;
@@ -1565,6 +1585,13 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
             if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
                 val = (svga->crtc[7] & ~0x10) | (val & 0x10);
             old                       = svga->crtc[svga->crtcreg];
+            /* Beige: the 5480's CR62 Interrupt Source and Status (TRM 6-53):
+               4:0 write 1 to clear, 7:5 read-only */
+            if ((svga->crtcreg == 0x62) && (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)) {
+                svga->crtc[0x62] = old & ~(val & 0x1f);
+                gd54xx_update_irqs(gd54xx);
+                return;
+            }
             svga->crtc[svga->crtcreg] = val;
 
             if (svga->crtcreg == 0x11) {
@@ -1965,8 +1992,9 @@ gd54xx_in(uint16_t addr, void *priv)
                             ret = gd543x_mmio_read(0xb8007, gd54xx);
                             break;
 
-                        case 0x17: /* Beige: GR17[4], the V-Port interrupt (5446; the 5480's GR17 is a line readback) */
-                            if (gd54xx->vin && (svga->crtc[0x27] == CIRRUS_ID_CLGD5446))
+                        case 0x17: /* Beige: GR17[4], the V-Port interrupt (5446 TRM 8.26; the 5480's
+                                      5480 TRM 8-34 gives it the same bit; its CR62 is the 5480's second status) */
+                            if (gd54xx->vin)
                                 ret = (svga->gdcreg[0x17] & ~0x10) | (gd54xx->vport_irq ? 0x10 : 0x00);
                             break;
 
@@ -2956,7 +2984,13 @@ gd54xx_readb_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return svga_read_linear(addr, svga);
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    /* Beige: the memory-mapped registers take the top 256 bytes of the
+       populated memory (TRM 9.4.3.2), and of each place it repeats in the
+       4 MB aperture: memory under 4 MB wraps. Cirrus's own Win9x driver
+       (the ComboTV's CIRMM.DRV 1.41) puts them at aperture + 3FFF00h on a
+       5446 whatever its memory size, and with 2 MB polled GR31 at an
+       address that read memory, for ever. */
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
             (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR))
             return gd543x_mmio_read(addr & 0x000000ff, gd54xx);
@@ -3004,7 +3038,7 @@ gd54xx_readw_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return svga_readw_linear(addr, svga);
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) && (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
             temp = gd543x_mmio_readw(addr & 0x000000ff, gd54xx);
             return temp;
@@ -3052,7 +3086,7 @@ gd54xx_readl_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return svga_readl_linear(addr, svga);
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) && (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
             temp = gd543x_mmio_readl(addr & 0x000000ff, gd54xx);
             return temp;
@@ -3187,7 +3221,7 @@ gd54xx_writeb_linear(uint32_t addr, uint8_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
             (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
             gd543x_mmio_write(addr & 0x000000ff, val, gd54xx);
@@ -3239,7 +3273,7 @@ gd54xx_writew_linear(uint32_t addr, uint16_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
             (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
             gd543x_mmio_writew(addr & 0x000000ff, val, gd54xx);
@@ -3310,7 +3344,7 @@ gd54xx_writel_linear(uint32_t addr, uint32_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
             (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
             gd543x_mmio_writel(addr & 0x000000ff, val, gd54xx);
@@ -3804,6 +3838,8 @@ gd543x_mmio_write(uint32_t addr, uint8_t val, void *priv)
 
             case 0x40:
                 old                = gd54xx->blt.status;
+                if (gd54xx_blt_logging())
+                    pclog("CL BLT: GR31 = %02X (was %02X)\n", val, old);
                 /* The progress bit is read-only. */
                 gd54xx->blt.status = val & ~CIRRUS_BLT_PROGRESS;
                 gd543x_recalc_mapping(gd54xx);
@@ -5075,9 +5111,26 @@ gd54xx_mem_sys_dest(uint32_t count, gd54xx_t *gd54xx, svga_t *svga)
     }
 }
 
+/* Beige: BEIGE_CL_BLT_LOG=1 logs GR31 writes and each BitBLT started. */
+static int gd54xx_blt_do_log = -1;
+
+static int
+gd54xx_blt_logging(void)
+{
+    if (gd54xx_blt_do_log < 0) {
+        const char *e     = getenv("BEIGE_CL_BLT_LOG");
+        gd54xx_blt_do_log = e ? atoi(e) : 0;
+    }
+    return gd54xx_blt_do_log;
+}
+
 static void
 gd54xx_start_blit(uint32_t cpu_dat, uint32_t count, gd54xx_t *gd54xx, svga_t *svga)
 {
+    if ((count == 0xffffffff) && gd54xx_blt_logging())
+        pclog("CL BLT: start mode %02X ext %02X rop %02X %dx%d dst %06X/%d src %06X/%d status %02X\n",
+              gd54xx->blt.mode, gd54xx->blt.modeext, gd54xx->blt.rop, gd54xx->blt.width + 1, gd54xx->blt.height + 1,
+              gd54xx->blt.dst_addr, gd54xx->blt.dst_pitch, gd54xx->blt.src_addr, gd54xx->blt.src_pitch, gd54xx->blt.status);
     if ((gd54xx->blt.mode & CIRRUS_BLTMODE_BACKWARDS) &&
         !(gd54xx->blt.mode & (CIRRUS_BLTMODE_PATTERNCOPY | CIRRUS_BLTMODE_COLOREXPAND)) &&
         !(gd54xx->blt.mode & CIRRUS_BLTMODE_TRANSPARENTCOMP))
@@ -5859,8 +5912,25 @@ gd54xx_init(const device_t *info)
             timer_on_auto(&gd54xx->vin_timer, vinput_field_period(gd54xx->vin));
         }
         if (gd54xx->i2c) {
+            const int dec = device_get_config_int("vin_decoder");
+
             gd54xx->decoder = saa711x_init_config(i2c_gpio_get_bus(gd54xx->i2c));
             saa711x_set_source(gd54xx->decoder, gd54xx->vin);
+            /* A VPX decoder makes it a Cirrus TVTap board (the Prolink
+               PixelView ComboTV): its CL-PX0002 controller at 8Eh too. */
+            if ((dec == SAA711X_VPX3220A) || (dec == SAA711X_VPX3225D)) {
+                const char *id = getenv("BEIGE_PX0002_ID");
+
+                gd54xx->tvboard = px0002_init(i2c_gpio_get_bus(gd54xx->i2c), id ? (uint8_t) strtoul(id, NULL, 0) : 0x00);
+                /* TVTDRV.DRV counts the board in only with these too: a
+                   PCF8574 at 4Eh (audio switching) and a tuner its
+                   PXTUNER.DLL finds at C0h-C6h (a Philips FI12xx at C2h,
+                   by the input standard). The tuner does not change the
+                   picture: the video input is the source option's. */
+                gd54xx->tvport = pcf8574_init(i2c_gpio_get_bus(gd54xx->i2c), 0x27);
+                gd54xx->tuner  = tvtuner_init(i2c_gpio_get_bus(gd54xx->i2c), 0x61,
+                                              (gd54xx->vin && vinput_is_pal(gd54xx->vin)) ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FI1236);
+            }
         }
     }
 
@@ -5977,6 +6047,9 @@ gd54xx_close(void *priv)
         vinput_close(gd54xx->vin);
     }
     saa711x_close(gd54xx->decoder);
+    px0002_close(gd54xx->tvboard);
+    pcf8574_close(gd54xx->tvport);
+    tvtuner_close(gd54xx->tuner);
 
     svga_close(&gd54xx->svga);
 
