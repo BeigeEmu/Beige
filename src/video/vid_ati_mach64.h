@@ -63,6 +63,7 @@
 #define BIOS_ROMGT_PATH               "roms/video/mach64/Champion-First GCP-001 (Mach64 GT) 113-34003-101.BIN" /* "ATI-264GT EDO BIOS": the original 3D Rage */
 #define BIOS_ROMRAGE2_PATH            "roms/video/mach64/3d_rage_ii.bin"
 #define BIOS_ROMGTB_PATH              "roms/video/mach64/ARS2D.bin"
+#define BIOS_ROMAIW_PATH              "roms/video/mach64/ATI Rage II+DVD All-In-Wonder (Mach64 GT-B).BIN" /* Beige: 113-38603-101 */
 /* 3D Rage IIC BIOSes: 32K images, some with 32K of EPROM padding. */
 #define BIOS_RAGE2C_61801_PATH        "roms/video/mach64/rage2c_pci_113-61801-101.bin"
 #define BIOS_RAGE2C_38816_PATH        "roms/video/mach64/rage2c_pci_113-38816-100.bin"
@@ -154,6 +155,7 @@ enum {
 #define MACH64_FLAG_NO_INT  (1 << 26) /* Beige: interrupt pin 0, the board does not wire INTA (the Acer X3's 264VT) */
 #define MACH64_FLAG_RAGELT  (1 << 25) /* Beige: Rage LT Pro, the mobile Rage Pro: LCD registers, shadow and second CRTC, power management */
 #define MACH64_FLAG_GD      (1 << 27) /* The Rage Pro's AGP 1x-only BGA package, PCI ID GD (4744h); upstream's bit 23 is Beige's RAGE2 */
+#define MACH64_FLAG_AIW     (1 << 28) /* Beige: an All-in-Wonder board, its tuner, decoder and capture (vid_ati_aiw.c) */
 #define MACH64_PCI_IOCONFIG 0x40        // "User Defined Configuration"
 
 /* Beige: the Rage LT Pro card's PLL reference, a 29.498928 MHz crystal (as
@@ -451,6 +453,7 @@ typedef struct mach64_t {
     void   *i2c;
     void   *i2c_tv;
     void   *ddc;
+    void   *aiw; /* Beige: the All-in-Wonder's multimedia parts (vid_ati_aiw.c), or NULL */
 
     /* 3D Rage II+ (GT-B) */
     mach64_3d_t     *gt3d;        /* 3D engine and scaler, vid_ati_mach64_3d.c */
@@ -624,6 +627,15 @@ int      mach64_ragepro_blk1_write(mach64_t *mach64, uint32_t addr, uint32_t val
 int      mach64_ragepro_blk1_read(mach64_t *mach64, uint32_t addr, uint32_t *val);
 int      mach64_ragepro_gui_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
 void     mach64_ragepro_bm_eol(mach64_t *mach64);   /* in vid_ati_mach64.c: BUSMASTER_EOL_INT */
+/* Beige: the All-in-Wonder boards (vid_ati_aiw.c) */
+void     mach64_aiw_irq(mach64_t *mach64, uint32_t status); /* in vid_ati_mach64.c: CRTC_INT_CNTL status bits */
+void    *ati_aiw_init(mach64_t *mach64, int pro);
+void     ati_aiw_close(void *aiw);
+void     ati_aiw_reset(void *aiw);
+void     ati_aiw_cap_written(void *aiw, uint32_t off);
+uint8_t  ati_aiw_cap_readb(void *aiw, uint32_t off, uint8_t val);
+int      ati_aiw_overlay_buf(void *aiw);
+void     ati_aiw_patch_bios(mach64_t *mach64);
 void     mach64_ragepro_dump(mach64_t *mach64);
 void     mach64_ragepro_debug_attach(mach64_t *mach64, int attach);
 uint8_t  mach64_ragepro_i2c_readb(mach64_t *mach64, uint32_t reg);
@@ -778,9 +790,16 @@ mach64_mem_bndry(const mach64_t *mach64)
    a transfer is over at once (MPP_BUSY, bit 30, never set) and data reads
    float high. ATI's Rage Pro drivers (ati2vxae, 4.13) write MPP_CONFIG and
    MPP_STROBE_SEQ, read them back and wait for MPP_BUSY to clear. */
+uint8_t ati_aiw_mpp_read(mach64_t *mach64);
+void    ati_aiw_mpp_write(mach64_t *mach64, uint8_t val);
+
+/* Beige: on the All-in-Wonder boards a data access goes to the board's
+   peripheral (vid_ati_aiw.c), eight bits wide. */
 static inline uint32_t
 mach64_mpp_read(const mach64_t *mach64, int reg)
 {
+    if ((reg == 3) && mach64->aiw)
+        return 0xffffff00 | ati_aiw_mpp_read((mach64_t *) mach64);
     return (reg == 3) ? 0xffffffff : mach64->mpp[reg];
 }
 
@@ -789,12 +808,16 @@ mach64_mpp_write(mach64_t *mach64, int reg, uint32_t val, uint32_t mask)
 {
     mach64->mpp[reg] = (mach64->mpp[reg] & ~mask) | (val & mask);
     mach64->mpp[0] &= ~0x40000000;
+    if ((reg == 3) && mach64->aiw && (mask & 0xff))
+        ati_aiw_mpp_write(mach64, val & 0xff);
 }
 
 /* Block 0's ECh-FBh, a byte at a time. */
 static inline uint8_t
 mach64_mpp_readb(const mach64_t *mach64, uint32_t addr)
 {
+    if (mach64->aiw && ((((addr + 4) & 0x0f) >> 2) == 3) && (addr & 3))
+        return 0xff;
     return mach64_mpp_read(mach64, ((addr + 4) & 0x0f) >> 2) >> ((addr & 3) * 8);
 }
 

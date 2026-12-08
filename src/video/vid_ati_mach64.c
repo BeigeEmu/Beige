@@ -21,6 +21,7 @@
  */
 
 #include "vid_ati_mach64.h"
+#include <beige/vid_tv.h>
 
 video_timings_t timing_mach64_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
 /* In an 8-bit slot every access is an 8-bit ISA cycle, a word two of them:
@@ -1016,6 +1017,15 @@ mach64_ragepro_bm_eol(mach64_t *mach64)
     mach64_update_irqs(mach64);
 }
 
+/* Beige: the All-in-Wonder's capture unit sets its status bits (capture
+   buffer 0/1, one-shot: 17, 19, 23). */
+void
+mach64_aiw_irq(mach64_t *mach64, uint32_t status)
+{
+    mach64->crtc_int_cntl |= status;
+    mach64_update_irqs(mach64);
+}
+
 /* CRTC_VLINE_INT (CRTC_INT_CNTL bit 4) sets when the CRTC reaches the line
    in CRTC_VLINE. */
 static void
@@ -1211,7 +1221,11 @@ mach64_vblank_start(svga_t *svga)
     svga->overlay.cur_xsize = ((mach64->overlay_y_x_end >> 16) & 0x7ff) - svga->overlay.x + 1;
     svga->overlay.cur_ysize = (mach64->overlay_y_x_end & 0x7ff) - svga->overlay.y + 1;
 
-    if (mach64->type >= MACH64_GTB) {
+    if (mach64->aiw) {
+        /* Beige: the All-in-Wonder's overlay follows the capture's buffers */
+        svga->overlay.addr  = mach64->scaler_buf_offset[ati_aiw_overlay_buf(mach64->aiw)] & 0x3fffff;
+        svga->overlay.pitch = mach64->scaler_buf_pitch & 0xfff;
+    } else if (mach64->type >= MACH64_GTB) {
         svga->overlay.addr  = mach64->scaler_buf_offset[0] & 0x3fffff;
         svga->overlay.pitch = mach64->scaler_buf_pitch & 0xfff;
     } else {
@@ -1714,6 +1728,8 @@ mach64_ext_readb_reg(uint32_t addr, void *priv)
                        CAPTURE_CONFIG back for the buffer mode and field. */
                     if (mach64->type >= MACH64_GTB) {
                         READ8(addr, mach64->gtb_capture[((addr & 0x3ff) - 0x40) >> 2]);
+                        if (mach64->aiw)
+                            ret = ati_aiw_cap_readb(mach64->aiw, addr & 0x3ff, ret);
                     } else
                         ret = 0xff;
                     break;
@@ -2304,8 +2320,11 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
             mach64->vt_blk1[reg] = (mach64->vt_blk1[reg] & ~(0xffu << shift)) | ((uint32_t) val << shift);
         }
         if (!(addr & 0x400)) {
-            if ((mach64->type >= MACH64_GTB) && ((addr & 0x3ff) >= 0x40) && ((addr & 0x3ff) < 0x90))
+            if ((mach64->type >= MACH64_GTB) && ((addr & 0x3ff) >= 0x40) && ((addr & 0x3ff) < 0x90)) {
                 WRITE8(addr, mach64->gtb_capture[((addr & 0x3ff) - 0x40) >> 2], val);
+                if (mach64->aiw)
+                    ati_aiw_cap_written(mach64->aiw, addr & 0x3ff);
+            }
             switch (addr & 0x3ff) {
                 case 0x00 ... 0x03:
                     WRITE8(addr, mach64->overlay_y_x_start, val);
@@ -3975,6 +3994,7 @@ mach64_reset(void *priv)
         svga_recalctimings(&dev->svga);
         dev->svga.dpms = 0;
         mach64_updatemapping(dev);
+        ati_aiw_reset(dev->aiw);
         thread_release_mutex(fifo_mutex);
     }
 }
@@ -4316,8 +4336,8 @@ mach64gtb_init(const device_t *info)
     }
     mach64->dac_cntl                      = 1 << 16;      /*Internal 24-bit DAC*/
     mach64->config_stat0                  = 5 | (1 << 4); /* CFG_MEM_TYPE 5, SGRAM on the GT-B, and the CFG_VGA_EN strap */
-    if (original || rage2)
-        mach64->config_stat0 = 4 | (1 << 4); /* EDO DRAM */
+    if (original || rage2 || ((info->local & MACH64_FLAG_AIW) && !(info->local & MACH64_FLAG_RAGEPRO)))
+        mach64->config_stat0 = 4 | (1 << 4); /* EDO DRAM (the All-in-Wonder's eight Mosel V53C16258s too) */
     /* GT encodes 2/4 MiB as 2/3. From the GT-B, MEM_SIZE counts 512K steps
        to 4 MB (0-7), 1 MB steps to 8 MB (8-Bh) and 2 MB steps to 16 MB
        (C-Fh): 2/4/8/16 MB = 3/7/B/F, as the Rage Pro, XL and LT Pro BIOSes
@@ -4351,6 +4371,8 @@ mach64gtb_init(const device_t *info)
         mach64->gd             = !!(info->local & MACH64_FLAG_GD);
         mach64->pci_id         = (info->local & MACH64_FLAG_PQFP) ? 0x4750 :
                                  (info->local & MACH64_FLAG_GD) ? 0x4744 : 0x4742;
+        if (info->local & MACH64_FLAG_AIW)
+            mach64->pci_id = 0x4749; /* Beige: "GI", the BGA part on a PCI card (the AIW Pro's 215R3BUA33) */
         mach64->config_chip_id = 0x5c000000 | mach64->pci_id;
         if (!(info->local & (MACH64_FLAG_RAGEXL | MACH64_FLAG_RAGELT)))
             mach64->fixed_io = device_get_config_hex16("fixed_io") & 0xff00;
@@ -4428,7 +4450,7 @@ mach64gtb_init(const device_t *info)
                  0xc0000, 0x10000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
     } else if (info->local & MACH64_FLAG_RAGEPRO) {
         /* Beige: the Rage Pro card's own BIOS, 32K. */
-        ati_eeprom_load(&mach64->eeprom, (info->local & MACH64_FLAG_PQFP) ? "mach64ragepro_pci.nvr" : "mach64ragepro.nvr", 1);
+        ati_eeprom_load(&mach64->eeprom, (info->local & MACH64_FLAG_AIW) ? "mach64ragepro_aiw.nvr" : (info->local & MACH64_FLAG_PQFP) ? "mach64ragepro_pci.nvr" : "mach64ragepro.nvr", 1);
         rom_init(&mach64->bios_rom, (char *) device_get_bios_file(info, device_get_config_bios("bios_ver"), 0),
                  0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
     } else if (info->local & MACH64_FLAG_RAGE2C) {
@@ -4436,6 +4458,11 @@ mach64gtb_init(const device_t *info)
         ati_eeprom_load(&mach64->eeprom, mach64->agp ? "mach64rage2c_agp.nvr" : "mach64rage2c.nvr", 1);
         rom_init(&mach64->bios_rom, (char *) device_get_bios_file(info, device_get_config_bios("bios_ver"), 0),
                  0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+    } else if (info->local & MACH64_FLAG_AIW) {
+        /* Beige: the All-in-Wonder's BIOS, 113-38603-101: 48K, 96 blocks by
+           its PCI data structure, with the multimedia table ("MMEDIA"). */
+        ati_eeprom_load(&mach64->eeprom, "mach64rage2_aiw.nvr", 1);
+        rom_init(&mach64->bios_rom, BIOS_ROMAIW_PATH, 0xc0000, 0xc000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
     } else {
         ati_eeprom_load(&mach64->eeprom, "mach64rage2p_ars2d.nvr", 1);
         /* ARS2D is 36K, 48h blocks of 512 bytes by its PCI data structure. */
@@ -4458,6 +4485,12 @@ mach64gtb_init(const device_t *info)
 
     svga->vblank_start = mach64_vblank_start;
     svga->adv_flags   |= FLAG_PANNING_ATI;
+
+    if (info->local & MACH64_FLAG_AIW) {
+        if (mach64->ragepro)
+            ati_aiw_patch_bios(mach64);
+        mach64->aiw = ati_aiw_init(mach64, mach64->ragepro);
+    }
 
     *mach64->reset_state = *mach64;
     return mach64;
@@ -4572,6 +4605,7 @@ mach64_close(void *priv)
 
     svga_close(&mach64->svga);
 
+    ati_aiw_close(mach64->aiw);
     ddc_close(mach64->ddc);
     i2c_gpio_close(mach64->i2c);
     i2c_gpio_close(mach64->i2c_tv);
@@ -5253,6 +5287,163 @@ static const device_config_t mach64ragepro_pci_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
+#define AIW_TV_CONFIG(plan_default)                                                           \
+    {                                                                                         \
+        .name           = "tv_channels",                                                      \
+        .description    = "TV: channel list (M3U)",                                           \
+        .type           = CONFIG_FNAME,                                                       \
+        .default_string = NULL,                                                               \
+        .default_int    = 0,                                                                  \
+        .file_filter    = "Channel lists (*.m3u *.m3u8)|*.m3u,*.m3u8",                        \
+        .spinner        = { 0 },                                                              \
+        .selection      = { { 0 } },                                                          \
+        .bios           = { { 0 } }                                                           \
+    },                                                                                        \
+    {                                                                                         \
+        .name           = "tv_plan",                                                          \
+        .description    = "TV: channel plan",                                                 \
+        .type           = CONFIG_SELECTION,                                                   \
+        .default_string = NULL,                                                               \
+        .default_int    = 0,                                                                  \
+        .file_filter    = NULL,                                                               \
+        .spinner        = { 0 },                                                              \
+        .selection      = {                                                                   \
+            { .description = plan_default,                              .value = 0 },         \
+            { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 }, \
+            { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 },  \
+            { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 }, \
+            { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 }, \
+            { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 }, \
+            { .description = ""                                                        }      \
+        },                                                                                    \
+        .bios           = { { 0 } }                                                           \
+    },                                                                                        \
+    {                                                                                         \
+        .name           = "tv_audio_out",                                                     \
+        .description    = "TV: audio-out cable",                                              \
+        .type           = CONFIG_SELECTION,                                                   \
+        .default_string = NULL,                                                               \
+        .default_int    = 0,                                                                  \
+        .file_filter    = NULL,                                                               \
+        .spinner        = { 0 },                                                              \
+        .selection      = {                                                                   \
+            { .description = "To the sound card's line input", .value = 0 },                  \
+            { .description = "To the sound card's CD input",   .value = 1 },                  \
+            { .description = "Straight to the host",           .value = 2 },                  \
+            { .description = "None",                           .value = 3 },                  \
+            { .description = ""                                           }                   \
+        },                                                                                    \
+        .bios           = { { 0 } }                                                           \
+    }
+
+/* Beige: the All-in-Wonder (3D Rage II+ DVD): 4 MB of EDO on the card. */
+static const device_config_t mach64aiw_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 4,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "4 MB", .value = 4 },
+            { .description = "8 MB", .value = 8 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "render_threads",
+        .description    = "Render threads",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1", .value = 1 },
+            { .description = "2", .value = 2 },
+            { .description = "4", .value = 4 },
+            { .description = ""              }
+        },
+        .bios           = { { 0 } }
+    },
+    AIW_TV_CONFIG("The tuner's own (NTSC cable)"),
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+/* Beige: the All-in-Wonder Pro (Rage Pro, PCI): the Rage Pro PCI card's
+   BIOS with the board's multimedia table added (ati_aiw_patch_bios()). */
+static const device_config_t mach64aiwpro_config[] = {
+    {
+        .name           = "bios_ver",
+        .description    = "BIOS Revision",
+        .type           = CONFIG_BIOS,
+        .default_string = "113_41901_104",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "113-41901-104 + multimedia table, SGRAM (1997/10/20, BK3.9.0/3.077)",
+                .internal_name = "113_41901_104",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 5,
+                .size          = 32768,
+                .files         = { BIOS_RAGEPRO_PCI_41901_PATH, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 4,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "4 MB", .value = 4 },
+            { .description = "8 MB", .value = 8 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "render_threads",
+        .description    = "Render threads",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1", .value = 1 },
+            { .description = "2", .value = 2 },
+            { .description = "4", .value = 4 },
+            { .description = ""              }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    AIW_TV_CONFIG("The tuner's own (PAL B/G)"),
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
 /* Beige: the Rage XL PCI card (BGA, 4752h), SDRAM. The XL takes up to 8 MB
    (MEM_CNTL's MEM_SIZE). */
 static const device_config_t mach64ragexl_config[] = {
@@ -5718,6 +5909,43 @@ const device_t mach64gtb_device = {
     .force_redraw  = mach64_force_redraw,
     .config        = mach64gtb_config,
     .alias         = "ATI 3D Charger"
+};
+
+/* Beige: the ATI All-in-Wonder (3D Rage II+ DVD, PCI) and the All-in-Wonder
+   Pro (Rage Pro PCI, the BGA part, 4749h): the card's tuner, Bt829 and
+   capture (vid_ati_aiw.c). */
+static int
+mach64aiw_available(void)
+{
+    return rom_present(BIOS_ROMAIW_PATH);
+}
+
+const device_t mach64aiw_device = {
+    .name          = "ATI All-in-Wonder (3D Rage II+ DVD)",
+    .internal_name = "mach64_rage2_aiw",
+    .flags         = DEVICE_PCI,
+    .local         = MACH64_GTB | MACH64_FLAG_AIW,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = mach64aiw_available,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64aiw_config
+};
+
+const device_t mach64aiwpro_device = {
+    .name          = "ATI All-in-Wonder Pro (Rage Pro PCI)",
+    .internal_name = "mach64_ragepro_aiw",
+    .flags         = DEVICE_PCI,
+    .local         = MACH64_GTB | MACH64_FLAG_RAGEPRO | MACH64_FLAG_AIW,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = NULL,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64aiwpro_config
 };
 
 /* Beige: the 3D Rage IIC (PCI). */
