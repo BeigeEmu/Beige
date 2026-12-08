@@ -2109,6 +2109,28 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
     `ENABLE_BT848_LOG`.
+  - TV boards (2026-12-08, branch `tv-cards`; `F:\Claude\Beige\Reports\TV capture cards - PCTV Pro, WinTV PCI,
+    WinTV-Celebrity plan.md`): Hauppauge WinTV-PCI 60124 (Bt848, FI1216, MSP 3400C, Hauppauge's tagged EEPROM),
+    miro PCTV (Bt848, Temic 4002 FH5), Pinnacle PCTV Pro boards 4.0 (878A, FM1216/I) and 2.1 (878A, TSA5523 at
+    C0h), both MSP 3451G and FM. Parts: `vid_tvtuner.c` (PLL tuners: divider/control/ports, POR/FL/AFC status),
+    `vid_msp34xx.c` (MSP telegrams; a complete write telegram followed by more bytes without STOP/START starts
+    over at a device address -- Pinnacle's driver sends its reset, release and first DSP write so), `vid_tvchan.c`
+    (channel plans PAL B/G, I, D/K, NTSC air/cable; extended M3U `beige-channel`/`beige-freq`/`beige-band`/
+    `beige-input`), `vid_vinput.c` sources (sources count their users) and `vid_vinput_media.c` (FFmpeg:
+    files and folders broadcast by emulated time, streams and `dshow:`/`v4l2:` devices live, letterbox to 4:3,
+    interlaced pictures scaled field by field, two audio tracks = bilingual; a sound-only source -- a radio
+    station -- runs on the sound's clock). FFmpeg is a minimal static build in `F:\Claude\Beige\Deps\ffmpeg-min`
+    (`tools/build-ffmpeg-min.sh`, NASM from MSYS2), linked by full path with `-DFFMPEG_ROOT=...`; without it
+    channels get the built-in sources. GPIO straps: Pinnacle's tuner code on GPIO 15:10 (`pctvReadTunerCode`).
+    Audio-out (`bt_aout_*`): the MSP's loudspeaker output, the miro's 4052 (GPIO 3:0), the PCTV Pro's switch
+    (GPIO 1:0 + 17:16 from io_PCTV.dll's table: 10001h radio from its own FM path, 20001h TV via the MSP, 2
+    tuner mono, 0 audio-in, bit 3 mute), the WinTV's 4052 inhibit (GPIO 2) -- into the sound card's line input
+    by default (`tv_audio_out`; `sound_set_line_in_filter()` is the CD hook's twin, every card with a line
+    input registers one, branch `line-in`: Windows mutes Line-In by default, as on real PCs), CD input, the host
+    or nothing; the 878A's audio A/D carries the same sound (mono, A_GAIN). PCTV Pro FM: GPIO 8 selects
+    tuned/stereo, GPIO 7 reads it (IO_Radio_IsTuned/IsStereo). Verified: WinTV2000 (WinTV-PCI), PCTV Vision
+    (all three Pinnacle/miro boards), PCTV Radio (board 4.0 at 96.40 MHz; its autoscan still reports no
+    station -- open). `BEIGE_TV_LOG=1..4`, `BEIGE_I2C_TRACE=<bus>`.
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
