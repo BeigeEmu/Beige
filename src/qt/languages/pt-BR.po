@@ -4710,3 +4710,6 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "OpenAL Soft on %1"
+msgstr ""
