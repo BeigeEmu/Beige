@@ -38,6 +38,8 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_mga_gpu.h>
+#include <beige/vid_tv.h>
+#include <beige/vid_mga_rrg.h> /* Beige: VIN port, CODEC interface, Rainbow Runner G */
 #include <beige/vid_svga_render.h>
 
 #define ROM_MILLENNIUM        "roms/video/matrox/matrox2064wr2.BIN"
@@ -652,6 +654,8 @@ typedef struct mystique_t {
     uint8_t thread_run;
 
     void *i2c, *i2c_ddc, *ddc;
+
+    mga_vin_t *vin; /* Beige: the G100/G200 video-in port and CODEC interface */
 
     /* Beige: MGA-G200 state. */
     struct {
@@ -1428,6 +1432,8 @@ mystique_update_irqs(mystique_t *mystique)
         irq = 1;
     if ((mystique->status & STATUS_VSYNCPEN) && (svga->crtc[0x11] & 0x30) == 0x10)
         irq = 1;
+    if (mga_vin_irq(mystique->vin)) /* Beige: VSTATUS & VIEN */
+        irq = 1;
 
     if (irq)
         pci_set_irq(mystique->pci_slot, PCI_INTA, &mystique->irq_state);
@@ -1622,6 +1628,8 @@ mystique_read_xreg(mystique_t *mystique, int reg)
                 ret |= 0x02;
             if (i2c_gpio_get_sda(mystique->i2c))
                 ret |= 0x01;
+            if (mga_vin_has_misc_bus(mystique->vin)) /* Beige: an add-on's I2C on MISC<1:0> */
+                ret = (ret & ~0x30) | mga_vin_misc_get(mystique->vin);
             break;
 
         case XREG_XSYSPLLM:
@@ -1775,9 +1783,11 @@ mystique_write_xreg(mystique_t *mystique, int reg, uint8_t val)
             mystique->xgenioctrl = val;
             i2c_gpio_set(mystique->i2c_ddc, !(mystique->xgenioctrl & 0x08) || (mystique->xgeniodata & 0x08), !(mystique->xgenioctrl & 0x02) || (mystique->xgeniodata & 0x02));
             i2c_gpio_set(mystique->i2c, !(mystique->xgenioctrl & 0x04) || (mystique->xgeniodata & 0x04), !(mystique->xgenioctrl & 0x01) || (mystique->xgeniodata & 0x01));
+            mga_vin_misc_set(mystique->vin, mystique->xgenioctrl, mystique->xgeniodata); /* Beige */
             break;
         case XREG_XGENIODATA:
             mystique->xgeniodata = val;
+            mga_vin_misc_set(mystique->vin, mystique->xgenioctrl, mystique->xgeniodata); /* Beige */
             break;
 
         case XREG_XSYSPLLM:
@@ -2623,6 +2633,10 @@ mystique_ctrl_read_b(uint32_t addr, void *priv)
     int         rs2 = 0;
     int         rs3 = 0;
 
+    /* Beige: the G100/G200 video-in port and CODEC interface */
+    if (mystique->vin && ((addr & 0x3fff) >= 0x3e00) && ((addr & 0x3fff) < 0x3e60))
+        return mga_vin_read(mystique->vin, addr);
+
     if ((mystique->type == MGA_G200) && mystique_g200_ctrl_read_b(mystique, addr, &ret))
         return ret;
 
@@ -3202,6 +3216,12 @@ mystique_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
     uint16_t    addr_0x03 = 0;
     int         rs2 = 0;
     int         rs3 = 0;
+
+    /* Beige: the G100/G200 video-in port and CODEC interface */
+    if (mystique->vin && ((addr & 0x3fff) >= 0x3e00) && ((addr & 0x3fff) < 0x3e60)) {
+        mga_vin_write(mystique->vin, addr, val);
+        return;
+    }
 
     if ((mystique->type == MGA_2064W || mystique->type == MGA_2164W) && (addr & 0x3e00) == 0x3c00) {
         /*RAMDAC*/
@@ -9989,6 +10009,22 @@ mystique_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp)
     return ret;
 }
 
+/* Beige: the video-in port's hooks into the chip */
+static void
+mystique_vin_irq_update(void *priv)
+{
+    mystique_update_irqs((mystique_t *) priv);
+}
+
+static void
+mystique_vin_vram_access(void *priv, uint32_t addr, int write)
+{
+    mystique_t *mystique = (mystique_t *) priv;
+
+    if (mystique->gpu)
+        mga_gpu_access(mystique->gpu, addr, write);
+}
+
 static void *
 mystique_init(const device_t *info)
 {
@@ -10190,6 +10226,19 @@ mystique_init(const device_t *info)
 
     mystique->dwgreg.plnwt = 0xffffffff;
 
+    /* Beige: the G100/G200 video-in port, CODEC interface and what plugs on them */
+    if ((mystique->type == MGA_G100) || (mystique->type == MGA_G200)) {
+        mga_vin_host_t host = { 0 };
+
+        host.svga        = &mystique->svga;
+        host.priv        = mystique;
+        host.g200        = (mystique->type == MGA_G200);
+        host.irq_update  = mystique_vin_irq_update;
+        host.vram_access = mystique_vin_vram_access;
+        host.board       = mystique->has_rom ? device_get_config_int("rrg") : MGA_RRG_NONE; /* on-board: no connectors */
+        mystique->vin    = mga_vin_init(&host);
+    }
+
     return mystique;
 }
 
@@ -10214,6 +10263,7 @@ mystique_close(void *priv)
 
     svga_close(&mystique->svga);
 
+    mga_vin_close(mystique->vin); /* Beige */
     ddc_close(mystique->ddc);
     i2c_gpio_close(mystique->i2c_ddc);
     i2c_gpio_close(mystique->i2c);
@@ -10401,6 +10451,69 @@ static const device_config_t g100_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    /* Beige: the Rainbow Runner G-series add-on on the video-in/CODEC connectors */
+    {
+        .name           = "rrg",
+        .description    = "Video add-on",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = MGA_RRG_NONE,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "None",                          .value = MGA_RRG_NONE },
+            { .description = "Matrox Rainbow Runner G-series", .value = MGA_RRG_RRG  },
+            { .description = ""                                                     }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_channels",
+        .description    = "Rainbow Runner G: channel list (M3U)",
+        .type           = CONFIG_FNAME,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = "Channel lists (*.m3u *.m3u8)|*.m3u,*.m3u8",
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_plan",
+        .description    = "Rainbow Runner G: channel plan",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "The board's own (NTSC cable, FI1236 MK2)",  .value = 0 },
+            { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 },
+            { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 },
+            { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 },
+            { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
+            { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
+            { .description = ""                                                        }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_audio_out",
+        .description    = "Rainbow Runner G: audio-out cable",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = MGA_RRG_AOUT_LINE,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "To the sound card's line input", .value = MGA_RRG_AOUT_LINE },
+            { .description = "To the sound card's CD input",   .value = MGA_RRG_AOUT_CD   },
+            { .description = "Straight to the host",           .value = MGA_RRG_AOUT_HOST },
+            { .description = "None",                           .value = MGA_RRG_AOUT_NONE },
+            { .description = ""                                                          }
+        },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
   // clang-format on
 };
@@ -10433,6 +10546,102 @@ static const device_config_t g200_config[] = {
         .file_filter    = NULL,
         .spinner        = { 0 },
         .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+  // clang-format on
+};
+
+/* Beige: the add-in G200 card, with the Rainbow Runner G connectors */
+static const device_config_t g200_agp_config[] = {
+  // clang-format off
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 8,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description =  "8 MB", .value =  8 },
+            { .description = "16 MB", .value = 16 },
+            { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    /* Beige: the Rainbow Runner G-series add-on on the video-in/CODEC connectors */
+    {
+        .name           = "rrg",
+        .description    = "Video add-on",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = MGA_RRG_NONE,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "None",                          .value = MGA_RRG_NONE },
+            { .description = "Matrox Rainbow Runner G-series", .value = MGA_RRG_RRG  },
+            { .description = ""                                                     }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_channels",
+        .description    = "Rainbow Runner G: channel list (M3U)",
+        .type           = CONFIG_FNAME,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = "Channel lists (*.m3u *.m3u8)|*.m3u,*.m3u8",
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_plan",
+        .description    = "Rainbow Runner G: channel plan",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "The board's own (NTSC cable, FI1236 MK2)",  .value = 0 },
+            { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 },
+            { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 },
+            { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 },
+            { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
+            { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
+            { .description = ""                                                        }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_audio_out",
+        .description    = "Rainbow Runner G: audio-out cable",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = MGA_RRG_AOUT_LINE,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "To the sound card's line input", .value = MGA_RRG_AOUT_LINE },
+            { .description = "To the sound card's CD input",   .value = MGA_RRG_AOUT_CD   },
+            { .description = "Straight to the host",           .value = MGA_RRG_AOUT_HOST },
+            { .description = "None",                           .value = MGA_RRG_AOUT_NONE },
+            { .description = ""                                                          }
+        },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }
@@ -10665,7 +10874,7 @@ const device_t mga_g200_agp_device = {
     .available     = mga_g200_agp_available,
     .speed_changed = mystique_speed_changed,
     .force_redraw  = mystique_force_redraw,
-    .config        = g200_config
+    .config        = g200_agp_config
 };
 
 /* Beige: an on-board MGA-G200 on the AGP whose VGA BIOS is in the system BIOS

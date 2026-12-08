@@ -241,6 +241,7 @@ add_library(vid OBJECT
     vid_mga.c
     vid_mga_gpu.c
     vid_mga_impression.c
+    vid_mga_rrg.c
 
     # NVidia core
     nv/nv_base.c

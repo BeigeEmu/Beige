@@ -2252,6 +2252,29 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (control 8000h), so a program sets the audio up again after each channel. Open: Video for Windows capture
     (vpxcap.drv) stops at "Could not Create VideoPort: INVALIDPARAMS" from DirectDraw's video port; the WDM
     `*3DFX_I2C`/`3DFXV3TV` files and the VisualReality TV application are not on the driver disk.
+  - Matrox Rainbow Runner G-series (2026-12-08, branch `rrg`; `F:\Claude\Beige\Reports\Matrox Rainbow Runner G
+    2026-12-08.md`): the G100/G200's video-in port and CODEC interface (`vid_mga_rrg.c`, `vid_mga_rrg.h`; MGABASE1
+    3E00h-3E5Fh, hooked first in `mystique_ctrl_read_b/write_b`):
+    VINCTL0/1 windows (vincap, vinpitch x 4 pixels, vinbypass = 4:2:2 as is, else RGB 565), VINADDR0/1, VINNEXTWIN,
+    VINCTL (vinen 0 resets the block), VSTATUS (vinvsyncpen every field, vincapd/vinfielddetd for the field just
+    ended), VICLEAR, VIEN, the video interrupts ORed into `mystique_update_irqs()` (INTA). One-shot and field based:
+    a window armed (VINCTLn byte 0 or VINNEXTWIN) is taken at the next vsync and written at the one after. CODEC:
+    CODECCTL/ADDR/HOSTPTR/HARDPTR/LCODE; cmdexectrig runs the command qwords (count 7:0, pause 8, stop 9 ->
+    cmdcmplpen, addr 13:10, read 15; write words address << 8 | data), placed -- an inference,
+    confirmed on the G200 (below) -- at codecstart + the buffer size (128/256 KB), the read area 512 bytes on; a pause
+    resumes at the next field end. No MJPEG data. The add-on is the G100's and the add-in G200 AGP card's option
+    `rrg` ("Video add-on": None / Matrox Rainbow Runner G-series; not on the on-board G200), with `tv_channels`,
+    `tv_plan` (0 = the board's own, NTSC cable on an FI1236 MK2) and `tv_audio_out` (line in default, CD, host,
+    none), the miroMEDIA TV's scheme. Its parts on one I2C bus on the DAC's MISC pins (XGENIOCTRL/XGENIODATA bit 4
+    SDA, bit 5 SCL: matroxfb's MAVEN bus, inferred): a Samsung KS0127 at D8h (`ks0127_*`: STAT from the source --
+    CHIPID, NOVID, FFRDET, PALDET, lock --, CMDE revision 0, INSEL 0 the tuner / other composite codes the
+    composite socket / 8-Fh S-Video, HSCL and VSCL scale what the port gets, POWDN stops the fields), an FI1236 MK2
+    (PAL plans: FI1216 MK2) at C2h and an MSP 3440G at 80h (new `MSP_3440G` in `vid_msp34xx.c`, a G-family part,
+    product 2844h inferred); the ZR36060 on the CODEC bus (miscctl bit 2 RESET#, 3 SLEEP#; device ID 33h, revision
+    01h, a 1 KB register file). Not modelled: the TV-out encoder, VBI capture, compressed data. No Matrox
+    capture software is on disk: verified by `Work-Rigsrgrg-test.py` (automation memw/memr and the I2C bus
+    bit-banged through the DAC, on a Win98 SE rig, `Work-Rigsrgrg-w98g100`). `BEIGE_MGA_VIN_LOG=1`,
+    `BEIGE_TV_LOG=1` log it. The Productiva G100 is a normal build option now (`option(G100 ... ON)`, was DEV_BRANCH).
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
   - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in
