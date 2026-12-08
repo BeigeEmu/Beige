@@ -206,6 +206,18 @@ tvtuner_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
                         t->divider, t->control, t->ports, tvtuner_freq(t),
                         (tvtuner_band(t) == TV_BAND_FM) ? "FM" : "TV");
             break;
+        case 4:
+            /* CB PB DB1 DB2: the dividers after the control bytes (the
+               WinTV-Celebrity's DLL sends them so when tuning down) */
+            t->divider = (t->divider & 0x00ff) | ((uint16_t) (data & 0x7f) << 8);
+            t->pos     = 5;
+            break;
+        case 5:
+            t->divider    = (t->divider & 0x7f00) | data;
+            t->programmed = 1;
+            t->pos        = 6;
+            tvtuner_log("Tuner: divider %04X (after CB/PB) -> %i kHz\n", t->divider, tvtuner_freq(t));
+            break;
         default:
             break;
     }
