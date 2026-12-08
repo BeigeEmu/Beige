@@ -844,6 +844,17 @@ sound_in_stop_input(void)
         sound_backend_input_stop();
 }
 
+/* Beige: puts a sample through the sound card's CD input (its CD volume and
+   filters), for other devices cabled to it; 0 if the card has none. */
+int
+sound_cd_audio_filter_apply(int channel, double *sample)
+{
+    if (filter_cd_audio == NULL)
+        return 0;
+    filter_cd_audio(channel, sample, filter_cd_audio_p);
+    return 1;
+}
+
 void
 sound_set_cd_audio_filter(void (*filter)(int channel, double *buffer, void *priv), void *priv)
 {

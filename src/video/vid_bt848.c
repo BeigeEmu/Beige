@@ -48,6 +48,14 @@
  *          input; the digital audio input has nothing connected and
  *          delivers nothing.
  *
+ *          The TV boards' audio-out jack (option "tv_audio_out"): the MSP's
+ *          loudspeaker output -- tuner sound or its SCART input, the board's
+ *          audio-in, which carries the composite/S-Video channel's sound --
+ *          with its volume and matrix; on the miro PCTV (no MSP) a 4052 on
+ *          GPIO 3:0 (2 tuner, mono; 0 audio-in; 10 mute). It is a sound
+ *          source cabled to the sound card's CD input (the card's CD volume
+ *          and filter applied), straight to the host, or not connected.
+ *
  *          Not emulated: the digital video input (SPI, DVSIF, timing
  *          generator), the PLL (always locked), luma/chroma filters and
  *          combs, error diffusion, the complex FIFO latency behaviour.
@@ -77,6 +85,7 @@
 #include <beige/vid_vinput.h>
 #include <beige/vid_capture.h>
 #include <beige/vid_tv.h>
+#include <beige/sound.h>
 
 #ifndef M_PI
 #    define M_PI 3.14159265358979323846
@@ -223,7 +232,21 @@ typedef struct bt848_t {
     int                      plan;
     int                      signal; /* the decoder sees sync */
     tv_chan_t               *tuned;  /* what the source now is */
+
+    /* the board's audio-out (bt_aout_*) */
+    int           aout;     /* BT_AOUT_* */
+    void         *snd;      /* its sound source */
+    vinput_src_t *asrc;     /* what it plays, activated */
+    uint64_t      a_pos;    /* 48 kHz frames: the time asked of asrc */
+    double        a_frac;   /* resampling phase */
+    int16_t       a_last[2];
+    int16_t      *a_buf;
+    int           a_buf_len;
 } bt848_t;
+
+#define BT_AOUT_NONE 0 /* the audio-out jack has no cable */
+#define BT_AOUT_CD   1 /* cabled to the sound card's CD input */
+#define BT_AOUT_HOST 2 /* straight to the host's speakers */
 
 #ifdef ENABLE_BT848_LOG
 int bt848_do_log = ENABLE_BT848_LOG;
@@ -1439,6 +1462,144 @@ bt_i2c_read(bt848_t *dev)
     return ret;
 }
 
+/* --- The board's audio-out ----------------------------------------------- */
+
+/* What the audio-out jack carries now: the source, its gain and how the
+   channels are mixed. The MSP's loudspeaker output picks the tuner's sound
+   or its SCART input (the board's audio-in, which carries the composite or
+   S-Video channel's sound); the miro PCTV has no MSP, and a 4052 on GPIO 3:0
+   switches the tuner's mono sound (2), the audio-in (0) or nothing (10:
+   bttv's gpiomux/gpiomute for the board). */
+static vinput_src_t *
+bt_aout_route(bt848_t *dev, double *gain, int *matrix)
+{
+    const bt_board_t *b    = dev->board;
+    int               from = -1; /* 0 tuner, 1 audio-in */
+    tv_chan_t        *ch   = NULL;
+
+    *gain   = 0.0;
+    *matrix = MSP_MATRIX_STEREO;
+    if (dev->msp) {
+        int sel;
+
+        *gain = msp34xx_output(dev->msp, &sel, matrix);
+        from  = (sel == MSP_SRC_SCART) ? 1 : 0;
+    } else if (b) {
+        const uint32_t g = ((dev->gpio_out & dev->gpio_oe) | (bt_gpio_pins(dev) & ~dev->gpio_oe)) & 0x0f;
+
+        *matrix = MSP_MATRIX_MONO;
+        *gain   = 1.0;
+        if (g == 2)
+            from = 0;
+        else if (g == 0)
+            from = 1;
+    }
+    if ((from < 0) || (*gain <= 0.0) || !dev->chans)
+        return NULL;
+
+    if (from == 0) {
+        int off;
+
+        if (!dev->tuner)
+            return NULL;
+        ch = tv_chanlist_find(dev->chans, tvtuner_band(dev->tuner), tvtuner_freq(dev->tuner), &off);
+        if (!dev->msp)
+            *matrix = MSP_MATRIX_MONO; /* the tuner's own sound output is mono */
+    } else {
+        ch = tv_chanlist_input(dev->chans, TV_INPUT_COMPOSITE);
+        if (!ch)
+            ch = tv_chanlist_input(dev->chans, TV_INPUT_SVIDEO);
+    }
+    return ch ? tv_chan_source(dev->chans, ch) : NULL;
+}
+
+static void
+bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
+{
+    bt848_t      *dev  = (bt848_t *) priv;
+    const int     rate = (sound_sample_rate > 0) ? sound_sample_rate : 48000;
+    const double  step = 48000.0 / (double) rate;
+    double        gain;
+    int           matrix;
+    vinput_src_t *src;
+    int           n;
+    int           cd;
+    int64_t       now;
+
+    if (!dev->board || (dev->aout == BT_AOUT_NONE))
+        return;
+
+    src = bt_aout_route(dev, &gain, &matrix);
+    if (src != dev->asrc) {
+        vinput_src_activate(src, 1);
+        vinput_src_activate(dev->asrc, 0);
+        dev->asrc = src;
+    }
+    if (!src)
+        return;
+
+    /* the sound follows the picture's clock; resynchronised when they part */
+    now = (int64_t) (vinput_time_us(dev->vin) * 48 / 1000);
+    if (((int64_t) dev->a_pos < now - 9600) || ((int64_t) dev->a_pos > now + 9600))
+        dev->a_pos = (uint64_t) now;
+
+    n = (int) (dev->a_frac + (double) len * step);
+    if (n + 1 > dev->a_buf_len) {
+        dev->a_buf_len = n + 64;
+        dev->a_buf     = realloc(dev->a_buf, (size_t) dev->a_buf_len * 4);
+    }
+    dev->a_buf[0] = dev->a_last[0];
+    dev->a_buf[1] = dev->a_last[1];
+    if (n > 0) {
+        vinput_src_audio(src, dev->a_buf + 2, n, dev->a_pos * 1000 / 48);
+        dev->a_pos += n;
+    }
+
+    cd = (dev->aout == BT_AOUT_CD);
+    for (int i = 0; i < len; i++) {
+        const double pos = dev->a_frac + (double) i * step;
+        int          k   = (int) pos;
+        const double f   = pos - (double) k;
+        int          k1  = k + 1;
+        double       l;
+        double       r;
+        double       out[2];
+
+        if (k > n)
+            k = n;
+        if (k1 > n)
+            k1 = n;
+        l = dev->a_buf[k * 2] * (1.0 - f) + dev->a_buf[k1 * 2] * f;
+        r = dev->a_buf[k * 2 + 1] * (1.0 - f) + dev->a_buf[k1 * 2 + 1] * f;
+        switch (matrix) {
+            case MSP_MATRIX_A: /* no bilingual sources: sound A is the mono mix */
+            case MSP_MATRIX_MONO:
+                out[0] = out[1] = (l + r) * 0.5;
+                break;
+            case MSP_MATRIX_B:
+                out[0] = out[1] = r;
+                break;
+            default:
+                out[0] = l;
+                out[1] = r;
+                break;
+        }
+        for (int c = 0; c < 2; c++) {
+            out[c] *= gain;
+            if (cd)
+                sound_cd_audio_filter_apply(c, &out[c]);
+            if (out[c] > 32767.0)
+                out[c] = 32767.0;
+            else if (out[c] < -32768.0)
+                out[c] = -32768.0;
+            buffer[i * 2 + c] += (int32_t) out[c];
+        }
+    }
+    dev->a_frac = dev->a_frac + (double) len * step - (double) n;
+    dev->a_last[0] = dev->a_buf[n * 2];
+    dev->a_last[1] = dev->a_buf[n * 2 + 1];
+}
+
 /* --- The 878A's audio packetizer (function 1) --------------------------- */
 
 static double
@@ -1982,6 +2143,9 @@ bt_init(const device_t *info)
         dev->vin   = vinput_init_port(pal);
         dev->snow  = vinput_src_open("snow:", pal);
         dev->chans = tv_chanlist_load(device_get_config_string("tv_channels"), dev->plan, pal);
+        dev->aout  = device_get_config_int("tv_audio_out");
+        if (dev->aout != BT_AOUT_NONE)
+            dev->snd = sound_source_add_stream(I_NORMAL, bt_aout_get_buffer, dev);
     } else
         dev->vin = vinput_init();
 
@@ -2041,6 +2205,10 @@ bt_close(void *priv)
 
     bt_q_flush(&dev->video);
     bt_q_flush(&dev->audio);
+    if (dev->snd)
+        sound_source_remove(dev->snd);
+    vinput_src_activate(dev->asrc, 0);
+    free(dev->a_buf);
     if (dev->vin && dev->board)
         vinput_set_source(dev->vin, NULL);
     tvtuner_close(dev->tuner);
@@ -2130,6 +2298,22 @@ static const device_config_t bt_tv_config[] = {
             { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
             { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
             { .description = ""                                                        }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_audio_out",
+        .description    = "Audio out cable",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = BT_AOUT_CD,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "To the sound card's CD input", .value = BT_AOUT_CD   },
+            { .description = "Straight to the host",         .value = BT_AOUT_HOST },
+            { .description = "Not connected",                .value = BT_AOUT_NONE },
+            { .description = ""                                                    }
         },
         .bios           = { { 0 } }
     },

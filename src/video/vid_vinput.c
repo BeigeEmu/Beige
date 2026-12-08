@@ -85,6 +85,7 @@ struct vinput_src_t {
     int      file_lines;
 
     vinput_media_t *media;
+    int             users; /* Beige: the picture and the sound may both use it */
 };
 
 struct vinput_t {
@@ -373,8 +374,15 @@ vinput_src_has_signal(const vinput_src_t *src)
 void
 vinput_src_activate(vinput_src_t *src, int on)
 {
-    if (src && src->media)
-        vinput_media_activate(src->media, on);
+    if (!src)
+        return;
+    if (on) {
+        if (src->users++ == 0 && src->media)
+            vinput_media_activate(src->media, 1);
+    } else if (src->users > 0) {
+        if (--src->users == 0 && src->media)
+            vinput_media_activate(src->media, 0);
+    }
 }
 
 void
