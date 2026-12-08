@@ -2147,8 +2147,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     input registers one, branch `line-in`: Windows mutes Line-In by default, as on real PCs), CD input, the host
     or nothing; the 878A's audio A/D carries the same sound (mono, A_GAIN). PCTV Pro FM: GPIO 8 selects
     tuned/stereo, GPIO 7 reads it (IO_Radio_IsTuned/IsStereo). Verified: WinTV2000 (WinTV-PCI), PCTV Vision
-    (all three Pinnacle/miro boards), PCTV Radio (board 4.0 at 96.40 MHz; its autoscan still reports no
-    station -- open). The tuner's IF reaches the MSP whatever IFORM's MUXSEL shows (`bt_tv_update()` follows
+    (all three Pinnacle/miro boards), PCTV Radio (board 4.0 at 96.40 MHz; its autoscan finds and saves
+    stations spaced as on a real band). PCTV Radio's autoscan (PCLEVideo7.ax) gives each station 60 s: the thread at
+    1C41E900h waits on the scan's events with WaitForMultipleObjects(..., 60000) and a timeout ends the scan
+    ("No radio channels could be found"); the scan steps 50 kHz from 87.50 MHz every ~0.43 s (Sleep(350), the
+    AFC read's Sleep(70)), about 7 MHz a minute, so a list whose first FM station is more than ~7 MHz above
+    87.5 MHz (or the next more than ~7 MHz above the last) loses it -- real hardware does the same on an empty
+    band. FM entries without a frequency are placed from 87.5 MHz and are always found. The tuner's IF reaches the MSP whatever IFORM's MUXSEL shows (`bt_tv_update()` follows
     the tuner always), and a file channel whose picture is no longer shown drops its pictures and runs on its
     sound's clock (`vinput_media_picture_off()`), so the tuner's sound stays with a composite picture. PCTV
     Vision never changes MUXSEL (its Video input setting is saved, IFORM stays 53h). `BEIGE_TV_LOG=1..4`,
@@ -2165,7 +2170,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     the emulation. The tuner's ADC sense (`tvtuner_set_afc()`, 2026-12-08, branch `tv-afc`): 2 on the carrier
     (+-40 kHz), 3 / 4 with the tuner 40-125 / >125 kHz below it, 1 / 0 above it, 0 with no carrier -- as
     GRAPPLER's scan hill-climbs and PIXELFM's seek tables expect; the Pinnacle and Hauppauge scans only want
-    2 on the channel's frequency (PCTV Radio's autoscan still stops on 96.40 and then lists nothing -- open).
+    2 on the channel's frequency (PCTV Radio's autoscan: 60 s per station, see above).
   - Hauppauge WinTV-Celebrity (2026-12-08, branches `wintv-celebrity`, `celebrity-2`; `F:\Claude\Beige\Reports\WinTV-Celebrity
     emulation 2026-12-08.md`, the VxP500 register map with confidence): ISA, I/O 51Ch (base-6/-5 the Bt812's
     parallel MPU port, base-2/-1 board latches and ID, base+0/+1 the VxP500 index/data), AuraVision VxP500
