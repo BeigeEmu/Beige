@@ -2162,7 +2162,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (`Driver ISOs\Diamond Stealth64 Video 2001 + DTV 1100 Win3x capture set ...iso`): VidCap overlay and 16-bit
     frame capture of the colour bars (rig `Work-Rigs\vport-drivers\vpd-s64v-w31`). The Trio64V+ LPB's line mask
     keeps "1 discards" (the driver writes MMFF30 = 0 for a full capture). `BEIGE_S3_LPB_LOG=1`,
-    `BEIGE_TV_I2C_LOG=1`, `BEIGE_VPX3225_LOG=1` log the port, the SAA711x and the VPX.
+    `BEIGE_TV_I2C_LOG=1`, `BEIGE_VPX3225_LOG=1` log the port, the SAA711x and the VPX. The VPX 3220A's window (FP 088h first
+    line, 089h/08Ah lines in/out from it) gives the LPB its lines out, blank outside the picture. Cirrus
+    54xx: the memory-mapped registers in the linear aperture sit in every copy of the top 256 bytes of
+    memory under 4 MB (Cirrus's CIRMM.DRV uses aperture + 3FFF00h on a 2 MB 5446: it hung polling GR31).
+    A VPX on the 5446/5480 adds a CL-PX0002 TVTap board controller stub at 8Eh (register 3 the board ID);
+    the ComboTV's TVTap 2.04 still stops at "failed to locate a video source" before any I2C.
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
   - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in
