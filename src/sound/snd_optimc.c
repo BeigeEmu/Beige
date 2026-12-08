@@ -150,14 +150,20 @@ static void
 opti930_update_mastervol(void *priv)
 {
     optimc_t *optimc = (optimc_t *) priv;
-    /* Master volume attenuation */
+    /* Master volume attenuation. Beige: the 82C930's OUT registers are bits 4:0 in
+       1.5 dB steps (0 to -46.5 dB); the 82C931's CIR22/23 are bits 5:1 in 3 dB steps
+       (0 to -93 dB), both per their data sheets. */
     if (optimc->ad1848.regs[22] & 0x80)
         optimc->master_l = 0;
+    else if (optimc->max_reg == 25)
+        optimc->master_l = pow(10.0, -3.0 * ((optimc->ad1848.regs[22] >> 1) & 0x1f) / 20.0);
     else
         optimc->master_l = opti930_vols_5bits[optimc->ad1848.regs[22] & 0x1F] / 65536.0;
 
     if (optimc->ad1848.regs[23] & 0x80)
         optimc->master_r = 0;
+    else if (optimc->max_reg == 25)
+        optimc->master_r = pow(10.0, -3.0 * ((optimc->ad1848.regs[23] >> 1) & 0x1f) / 20.0);
     else
         optimc->master_r = opti930_vols_5bits[optimc->ad1848.regs[23] & 0x1F] / 65536.0;
 }
