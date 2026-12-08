@@ -1083,6 +1083,7 @@ typedef struct bt_board_t {
     uint8_t  hcw_tuner;
     uint8_t  hcw_fmt;
     uint8_t  hcw_audio;
+    uint8_t  hcw_vfmt;
 } bt_board_t;
 
 /* Hauppauge's revision string: four 6-bit characters, each less 32 */
@@ -1094,7 +1095,7 @@ static const bt_board_t bt_boards[] = {
     /* Hauppauge WinTV-PCI 60124 Rev A2V, PAL B/G: Bt848, Philips FI1216,
        MSP 3400C, the tagged EEPROM at A0h */
     [1] = { BT_BT848, EE_HAUPPAUGE, 0, 0, TUNER_PHILIPS_FI1216, 0x61, MSP_3400C, TV_PLAN_PAL_BG,
-            0x000000, 2, 3, 1, 60124, HCW_REV('A', '2', 'V', ' '), 3, 0x04, 4 },
+            0x000000, 2, 3, 1, 60124, HCW_REV('A', '2', 'V', ' '), 3, 0x04, 4, 0x02 },
     /* miro PCTV: Bt848, Temic 4002 FH5, no MSP; the tuner's ID on GPIO 15:10
        (id + 1), bit 5 set: no radio */
     [2] = { BT_BT848, EE_BLANK, 0, 0, TUNER_TEMIC_4002FH5, 0x61, -1, TV_PLAN_PAL_BG,
@@ -1140,13 +1141,16 @@ bt_hcw_eeprom(uint8_t *ee, const bt_board_t *b)
     memset(ee, 0, 256);
     /* 84h, 15 bytes: tag 00h as HCWPNP.DLL 4.8 reads it (version 1):
        [1] version, [2] features (bit 3 S-Video), [3], [4], [5] video formats,
-       [6] tuner, [7], [8-9] model, [10-12] revision, [13], [14] radio */
+       [6] tuner, [7] composite inputs (bits 1:0), [8-9] model, [10-12] revision, [13], [14] radio */
     ee[i++] = 0x84;
     ee[i++] = 15;
     ee[i++] = 0;
     ee[i + 0]  = 0x00;
     ee[i + 1]  = 0x01; /* every tag's version byte: Hauppauge's HCWPNP.DLL wants 1 */
-    ee[i + 2]  = 0x08;
+    ee[i + 2]  = 0x28; /* bit 3 S-Video, bit 5 (tried: tuner?) */
+    ee[i + 7]  = 0x01; /* bits 1:0: the composite inputs present (one) */
+    ee[i + 3]  = 9;    /* the decoder: HCWPNP's list (Reserved, BT815 ... BT848 = 9) */
+    ee[i + 4]  = b->hcw_vfmt; /* the decoder's video formats (HCWPNP: bit 1 PAL, bit 2 SECAM, bit 0 NTSC) */
     ee[i + 5]  = b->hcw_fmt;
     ee[i + 6]  = b->hcw_tuner;
     ee[i + 8]  = b->hcw_model & 0xff;
@@ -1516,6 +1520,10 @@ bt_video_write(bt848_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
 
     if (bt_tv_log_on() && (addr != 0x110) && ((addr < 0x200) || (addr >= 0x300)))
         pclog("Bt848: write %03X = %08X & %08X\n", addr, val, mask);
+    else if (bt_tv_log_on() && (addr == 0x110) && !bt_i2c_hw_mode(dev, val))
+        ; /* the bit-banged I2C: BEIGE_I2C_TRACE shows it */
+    else if (bt_tv_log_on() && (addr == 0x110))
+        pclog("Bt848: I2C hardware write %08X\n", val);
     else if (bt_tv_log_on() && (addr >= 0x200) && (addr < 0x300))
         pclog("Bt848: GPIO data = %06X & %06X (OE %06X)\n", val & 0xffffff, mask & 0xffffff, dev->gpio_oe);
 
@@ -1640,6 +1648,8 @@ bt_mmio_readl_f(bt848_t *dev, int func, uint32_t addr)
     const uint32_t ret = func ? bt_audio_read(dev, addr) : bt_video_read(dev, addr);
 
     bt848_log("Bt848: %i read  %03X = %08X\n", func, addr & 0xfff, ret);
+    if (!func && bt_tv_log_on() && ((addr & 0xffc) != 0x110) && ((addr & 0xffc) != 0x100))
+        pclog("Bt848: read %03X = %08X\n", addr & 0xffc, ret);
     return ret;
 }
 
