@@ -326,8 +326,7 @@ tv_read_list(tv_chanlist_t *cl, const char *fn, int depth)
             if (pend.freq[0]) {
                 ch->freq = (int) (atof(pend.freq) * 1000.0 + 0.5);
                 if ((ch->band == TV_BAND_FM) && ((ch->freq < TV_FM_MIN_KHZ) || (ch->freq > TV_FM_MAX_KHZ))) {
-                    pclog("TV card: %.2f MHz is outside the FM band (87.5-108.0 MHz), placed in it instead (%s)
-",
+                    pclog("TV card: %.2f MHz is outside the FM band (87.5-108.0 MHz), placed in it instead (%s)\n",
                           ch->freq / 1000.0, ch->name);
                     ch->freq = 0;
                 }
@@ -374,8 +373,7 @@ tv_place(tv_chanlist_t *cl)
             while ((fm <= TV_FM_MAX_KHZ) && tv_freq_taken(cl, TV_BAND_FM, fm))
                 fm += 400;
             if (fm > TV_FM_MAX_KHZ) {
-                pclog("TV card: the FM band is full, %s has no frequency
-", ch->name);
+                pclog("TV card: the FM band is full, %s has no frequency\n", ch->name);
                 continue;
             }
             ch->freq = fm;
