@@ -1482,6 +1482,43 @@ ad1848_filter_cd_audio(int channel, double *buffer, void *priv)
     *buffer = c;
 }
 
+/* Beige: the mixer input the line jack is cabled to: I18/I19 (LINE) on the
+   CS4231 and later and the OPTi 930, an AUX input on some cards; -1 for none
+   (an AD1848's line jack goes to the ADC only). */
+void
+ad1848_set_line_in_channel(void *priv, int channel)
+{
+    ad1848_t *ad1848 = (ad1848_t *) priv;
+
+    const int max_channel = (ad1848->type >= AD1848_TYPE_CS4231) ? 31 : (ad1848->type == AD1848_TYPE_OPTI930) ? 19 : 15;
+    if (channel > max_channel)
+        channel = -1;
+
+    ad1848->line_vol_reg = channel;
+    if (channel >= 0)
+        sound_set_line_in_filter(ad1848_filter_line_in, ad1848);
+}
+
+/* Beige: a line-in sample through its mixer input: 5-bit gain (+12 dB to
+   -34.5 dB in 1.5 dB steps), mute bit 7, as the CD input. */
+void
+ad1848_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const ad1848_t *ad1848 = (ad1848_t *) priv;
+    uint8_t         reg;
+
+    if (ad1848->line_vol_reg < 0) {
+        *buffer = 0.0;
+        return;
+    }
+
+    reg = ad1848->regs[ad1848->line_vol_reg + (channel ? 1 : 0)];
+    if (reg & 0x80)
+        *buffer = 0.0;
+    else
+        *buffer = ((*buffer) * ad1848_vols_5bits_aux_gain[reg & 0x1f]) / 65536.0;
+}
+
 void
 ad1848_filter_channel(void *priv, int channel, double *out_l, double *out_r)
 {
@@ -1589,6 +1626,7 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
     ad1848->fm_vol_l = ad1848->fm_vol_r = 65536;
     ad1848->cd_vol_l = ad1848->cd_vol_r = 65536;
     ad1848->cd_vol_reg = -1;
+    ad1848->line_vol_reg = -1;
     ad1848_updatevolmask(ad1848);
     if (type >= AD1848_TYPE_CS4235)
         ad1848->fmt_mask = 0x50;
@@ -1648,6 +1686,10 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
 
     if ((ad1848->type != AD1848_TYPE_DEFAULT) && (ad1848->type != AD1848_TYPE_CS4248))
         sound_set_cd_audio_filter(ad1848_filter_cd_audio, ad1848);
+
+    /* Beige: the CS4231 and later and the OPTi 930 mix LINE (I18/I19) into the output. */
+    if ((ad1848->type >= AD1848_TYPE_CS4231) || (ad1848->type == AD1848_TYPE_OPTI930))
+        ad1848_set_line_in_channel(ad1848, AD1848_LINE_IN);
 
     if ((ad1848->type >= AD1848_TYPE_CS4231) && (ad1848->type < AD1848_TYPE_CS4235))
         timer_add(&ad1848->cs4231a_irq_timer, cs4231a_irq_poll, ad1848, 0);

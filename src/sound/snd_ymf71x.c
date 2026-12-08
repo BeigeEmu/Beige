@@ -560,14 +560,12 @@ ymf71x_pnp_config_changed(uint8_t ld, isapnp_device_config_t *config, void *priv
     }
 }
 
-void
-ymf71x_filter_cd_audio(int channel, double *buffer, void *priv)
+/* Beige: the output stage the CD and line inputs share: bass and treble
+   (control registers 15h/16h). */
+static double
+ymf71x_filter_tone(const ymf71x_t *ymf71x, double c)
 {
-    ymf71x_t    *ymf71x = (ymf71x_t *) priv;
-    const double cd_vol = channel ? ymf71x->ad1848.cd_vol_r : ymf71x->ad1848.cd_vol_l;
-    double       master = channel ? ymf71x->master_r : ymf71x->master_l;
-    double       c      = ((*buffer  * cd_vol / 3.0) * master) / 65536.0;
-    double       bass_treble;
+    double bass_treble;
 
     if ((ymf71x->regs[0x15] & 0x07) != 0x00) {
         bass_treble = ymf71x_bass_treble_3bits[(ymf71x->regs[0x15] & 0x07)];
@@ -593,7 +591,29 @@ ymf71x_filter_cd_audio(int channel, double *buffer, void *priv)
         c += (high_iir(2, 1, c) * bass_treble);
     }
 
-    *buffer = c;
+    return c;
+}
+
+void
+ymf71x_filter_cd_audio(int channel, double *buffer, void *priv)
+{
+    ymf71x_t    *ymf71x = (ymf71x_t *) priv;
+    const double cd_vol = channel ? ymf71x->ad1848.cd_vol_r : ymf71x->ad1848.cd_vol_l;
+    double       master = channel ? ymf71x->master_r : ymf71x->master_l;
+
+    *buffer = ymf71x_filter_tone(ymf71x, ((*buffer * cd_vol / 3.0) * master) / 65536.0);
+}
+
+/* Beige: the line input: the codec's LINE (I18/I19), then the master
+   (control registers 07h/08h) and bass/treble, as the CD input. */
+static void
+ymf71x_filter_line_in(int channel, double *buffer, void *priv)
+{
+    ymf71x_t *ymf71x = (ymf71x_t *) priv;
+    double    master = channel ? ymf71x->master_r : ymf71x->master_l;
+
+    ad1848_filter_line_in(channel, buffer, &ymf71x->ad1848);
+    *buffer = ymf71x_filter_tone(ymf71x, (*buffer / 3.0) * master);
 }
 
 static void
@@ -957,6 +977,8 @@ ymf71x_init(const device_t *info)
     ad1848_set_cd_audio_channel(&ymf71x->ad1848, AD1848_AUX1);
     sound_set_cd_audio_filter(NULL, NULL); /* Seems to be necessary for the filter below to apply */
     sound_set_cd_audio_filter(ymf71x_filter_cd_audio, ymf71x);
+    sound_set_line_in_filter(NULL, NULL);
+    sound_set_line_in_filter(ymf71x_filter_line_in, ymf71x);
 
     ymf71x->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));
     mpu401_init(ymf71x->mpu, ymf71x->cur_mpu401_addr, ymf71x->cur_mpu401_irq, M_UART, device_get_config_int("receive_input401"));
