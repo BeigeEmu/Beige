@@ -45,6 +45,7 @@
 #include <beige/vid_tv_i2c.h>
 #include <beige/vid_vpx3225.h>
 #include <beige/vid_tv.h>
+#include <beige/sound.h>
 #ifdef ENABLE_S3_LOG
 #include "cpu.h"
 #endif
@@ -2456,7 +2457,23 @@ typedef struct s3_lpb_t {
     tv_chanlist_t *chans;
     vinput_src_t  *snow;
     tv_chan_t     *tuned;
+    int            plan;
+    int            fm;
+    /* the TIMO module's audio-out (the MSP's output), cabled to the sound card */
+    int            aout;  /* S3_TV_AOUT_* */
+    void          *snd;
+    vinput_src_t  *asrc;  /* what it plays, activated */
+    uint64_t       a_pos; /* 48 kHz frames: the time asked of asrc */
+    double         a_frac;
+    int16_t       *a_buf;
+    int            a_buf_len;
+    int16_t        a_last[2];
 } s3_lpb_t;
+
+#define S3_TV_AOUT_NONE 0 /* the audio-out jack has no cable */
+#define S3_TV_AOUT_LINE 1 /* cabled to the sound card's line input */
+#define S3_TV_AOUT_CD   2 /* cabled to the sound card's CD input */
+#define S3_TV_AOUT_HOST 3 /* straight to the host's speakers */
 
 #define S3_LPB_ENABLE      (1 << 0)
 #define S3_LPB_MODE(l)     (((l)->r.mode >> 1) & 7)
@@ -2743,6 +2760,162 @@ s3_lpb_tv_update(s3_t *s3)
         lpb->tuned = ch;
     }
     vinput_set_source(lpb->vin, src);
+
+    /* what the MSP 3400C detects: the tuned channel's sound carrier */
+    if (lpb->msp) {
+        tv_chan_t *tch = NULL;
+        int        fm  = 0;
+        int        stereo    = 0;
+        int        bilingual = 0;
+        int        std;
+
+        if (lpb->tuner) {
+            fm  = (tvtuner_band(lpb->tuner) == TV_BAND_FM);
+            tch = (input == 0) ? ch : tv_chanlist_find(lpb->chans, tvtuner_band(lpb->tuner), tvtuner_freq(lpb->tuner), &off);
+        }
+        if (tch && tch->src)
+            vinput_src_audio_info(tch->src, &stereo, &bilingual);
+        switch (lpb->plan) {
+            case TV_PLAN_PAL_I:
+                std = 0x000a;
+                break;
+            case TV_PLAN_PAL_DK:
+                std = 0x0004;
+                break;
+            case TV_PLAN_NTSC_AIR:
+            case TV_PLAN_NTSC_CABLE:
+                std = 0x0020;
+                break;
+            default:
+                std = 0x0003;
+                break;
+        }
+        if (fm)
+            std = 0x0040;
+        lpb->fm = fm;
+        msp34xx_set_signal(lpb->msp, tch != NULL, stereo, bilingual, std);
+    }
+}
+
+/* The TIMO module's audio-out: the MSP 3400C's output -- the tuned channel's
+   sound or the audio-in socket's, by the MSP's source, matrix and volume. */
+static vinput_src_t *
+s3_tv_aout_route(s3_lpb_t *lpb, double *gain, int *matrix)
+{
+    tv_chan_t *ch = NULL;
+    int        sel;
+    int        off;
+
+    *gain = msp34xx_output(lpb->msp, &sel, matrix);
+    if ((*gain <= 0.0) || !lpb->chans)
+        return NULL;
+    if (sel == MSP_SRC_SCART) {
+        ch = tv_chanlist_input(lpb->chans, TV_INPUT_COMPOSITE);
+        if (!ch)
+            ch = tv_chanlist_input(lpb->chans, TV_INPUT_SVIDEO);
+    } else if (lpb->tuner)
+        ch = tv_chanlist_find(lpb->chans, tvtuner_band(lpb->tuner), tvtuner_freq(lpb->tuner), &off);
+    return ch ? tv_chan_source(lpb->chans, ch) : NULL;
+}
+
+static void
+s3_tv_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
+{
+    s3_lpb_t     *lpb  = (s3_lpb_t *) priv;
+    const int     rate = (sound_sample_rate > 0) ? sound_sample_rate : 48000;
+    const double  step = 48000.0 / (double) rate;
+    double        gain;
+    int           matrix;
+    int           n;
+    int           stereo;
+    int           bilingual;
+    int64_t       now;
+    vinput_src_t *src = s3_tv_aout_route(lpb, &gain, &matrix);
+
+    {
+        static double        lg = -1.0;
+        static int           lm = -1;
+        static vinput_src_t *ls = NULL;
+
+        if ((gain != lg) || (matrix != lm) || (src != ls))
+            pclog("miroMEDIA TV: audio-out %s, gain %.3f, matrix %i\n", src ? "a source" : "nothing", gain, matrix);
+        lg = gain;
+        lm = matrix;
+        ls = src;
+    }
+
+    if (src != lpb->asrc) {
+        vinput_src_activate(src, 1);
+        vinput_src_activate(lpb->asrc, 0);
+        lpb->asrc = src;
+    }
+    if (!src)
+        return;
+
+    /* the sound follows the picture's clock; resynchronised when they part */
+    now = (int64_t) (vinput_time_us(lpb->vin) * 48 / 1000);
+    if (((int64_t) lpb->a_pos < now - 9600) || ((int64_t) lpb->a_pos > now + 9600))
+        lpb->a_pos = (uint64_t) now;
+
+    n = (int) (lpb->a_frac + (double) len * step);
+    if (n + 1 > lpb->a_buf_len) {
+        lpb->a_buf_len = n + 64;
+        lpb->a_buf     = realloc(lpb->a_buf, (size_t) lpb->a_buf_len * 4);
+    }
+    lpb->a_buf[0] = lpb->a_last[0];
+    lpb->a_buf[1] = lpb->a_last[1];
+    if (n > 0) {
+        vinput_src_audio(src, lpb->a_buf + 2, n, lpb->a_pos * 1000 / 48);
+        lpb->a_pos += n;
+    }
+
+    vinput_src_audio_info(src, &stereo, &bilingual);
+    for (int i = 0; i < len; i++) {
+        const double pos = lpb->a_frac + (double) i * step;
+        int          k   = (int) pos;
+        const double f   = pos - (double) k;
+        int          k1  = k + 1;
+        double       l;
+        double       r;
+        double       out[2];
+
+        if (k > n)
+            k = n;
+        if (k1 > n)
+            k1 = n;
+        l = lpb->a_buf[k * 2] * (1.0 - f) + lpb->a_buf[k1 * 2] * f;
+        r = lpb->a_buf[k * 2 + 1] * (1.0 - f) + lpb->a_buf[k1 * 2 + 1] * f;
+        switch (matrix) {
+            case MSP_MATRIX_A:
+                out[0] = out[1] = bilingual ? l : (l + r) * 0.5;
+                break;
+            case MSP_MATRIX_MONO:
+                out[0] = out[1] = (l + r) * 0.5;
+                break;
+            case MSP_MATRIX_B:
+                out[0] = out[1] = r;
+                break;
+            default:
+                out[0] = l;
+                out[1] = r;
+                break;
+        }
+        for (int c = 0; c < 2; c++) {
+            out[c] *= gain;
+            if (lpb->aout == S3_TV_AOUT_CD)
+                sound_cd_audio_filter_apply(c, &out[c]);
+            else if (lpb->aout == S3_TV_AOUT_LINE)
+                sound_line_in_filter_apply(c, &out[c]);
+            if (out[c] > 32767.0)
+                out[c] = 32767.0;
+            else if (out[c] < -32768.0)
+                out[c] = -32768.0;
+            buffer[i * 2 + c] += (int32_t) out[c];
+        }
+    }
+    lpb->a_frac    = lpb->a_frac + (double) len * step - (double) n;
+    lpb->a_last[0] = lpb->a_buf[n * 2];
+    lpb->a_last[1] = lpb->a_buf[n * 2 + 1];
 }
 
 /* A field of the video input arrives on the LPB (Video 8 In / Video 16). */
@@ -2875,6 +3048,7 @@ s3_lpb_init(s3_t *s3)
         const int pal  = (p != TV_PLAN_NTSC_AIR) && (p != TV_PLAN_NTSC_CABLE);
 
         lpb->vin   = vinput_init_port(pal);
+        lpb->plan  = p;
         lpb->snow  = vinput_src_open("snow:", pal);
         lpb->chans = tv_chanlist_load(device_get_config_string("tv_channels"), p, pal);
         /* the TIMO module (YPCB-TIMOX-2.0, photos in Info\Specs\Video\Video
@@ -2882,13 +3056,34 @@ s3_lpb_init(s3_t *s3)
            ITT TPU 3040 teletext (not modelled) and the decoder */
         /* miro's MDI (RFMK2V.DLL, MDI_AutodetectTimoDevices) needs an
            answer at A0h, the module's EEPROM, or it reports no TIMO at all
-           (-3), and MDI_ReadCheckTimoConfig wants it to start "miro"; the
-           rest of its layout is unknown (left 00h). The tuner is looked
+           (-3), and MDI_ReadCheckTimoConfig wants it to start "miro" (the
+           rest of its layout below). The tuner is looked
            for at C4h, C0h and C6h only, never C2h: C4h, the first. */
         memcpy(lpb->timo_cfg, "miro", 4);
+        /* Beige: the rest of the 77 bytes MDI_ReadCheckTimoConfig reads (into its
+           DGROUP 330h), as RFMK2V uses them:
+             +07h word  the devices found: 1 EEPROM, 2|4 VPX at 86h, 8 + 1000h a tuner
+                        at C4h, 10h TPU, 20h MSP. OpenModule succeeds only if its low
+                        byte matches what MDI_AutodetectTimoDevices finds (else
+                        FFF0h, and MCI_OPEN fails)
+             +09h       tuner type: 1 Philips FI12xx (band bytes A4h/94h/34h, splits
+                        168.25/450 MHz), 2 Temic 4002 FH5 (02h/04h/01h, 140.25/463.25)
+             +0Bh       standards: bit 0 PAL, bit 1 NTSC, bit 2 SECAM
+             +0Fh, +22h, +35h  per standard (NTSC, PAL, SECAM) the index of the
+                        tuner's IF in RFMK2V's table: 0 = 38.9 MHz, 1 = 45.75 MHz */
+        lpb->timo_cfg[0x07] = 0x2f; /* EEPROM, VPX, tuner, MSP */
+        lpb->timo_cfg[0x08] = 0x10; /* the tuner at C4h */
+        lpb->timo_cfg[0x09] = pal ? 2 : 1;
+        lpb->timo_cfg[0x0b] = pal ? 0x01 : 0x02;
+        lpb->timo_cfg[0x0f] = 1;
+        lpb->timo_cfg[0x22] = 0;
+        lpb->timo_cfg[0x35] = 0;
         lpb->timo_eeprom = i2c_eeprom_init(bus, 0x50, lpb->timo_cfg, sizeof(lpb->timo_cfg), 0);
         lpb->tuner = tvtuner_init(bus, 0x62, pal ? TUNER_TEMIC_4002FH5 : TUNER_PHILIPS_FI1236);
         lpb->msp   = msp34xx_init(bus, 0x40, MSP_3400C);
+        lpb->aout  = device_get_config_int("tv_audio_out");
+        if (lpb->aout != S3_TV_AOUT_NONE)
+            lpb->snd = sound_source_add_stream(I_NORMAL, s3_tv_aout_get_buffer, lpb);
         if (dec == SAA711X_NONE)
             dec = SAA711X_VPX3220A;
     } else
@@ -2915,6 +3110,10 @@ s3_lpb_close(s3_t *s3)
         vinput_close(lpb->vin);
     }
     saa711x_close(lpb->decoder);
+    if (lpb->snd)
+        sound_source_remove(lpb->snd);
+    vinput_src_activate(lpb->asrc, 0);
+    free(lpb->a_buf);
     tvtuner_close(lpb->tuner);
     msp34xx_close(lpb->msp);
     if (lpb->timo_eeprom)
@@ -12194,7 +12393,13 @@ s3_init(const device_t *info)
     }
 
     s3->i2c = i2c_gpio_init("ddc_s3");
-    s3->ddc = ddc_init(i2c_gpio_get_bus(s3->i2c));
+    /* Beige: the miroMEDIA TV's serial port is the TIMO module's bus, whose
+       configuration EEPROM sits at A0h, where a monitor's EDID would be: miro's
+       MDI reads its 77 bytes from A0h and wants "miro" (MDI_ReadCheckTimoConfig),
+       so the board cannot have had the monitor's DDC lines on it too. With
+       both, the reads got the EDID and MIROTELE refused to start. */
+    if (s3->card_type != S3_MIROMEDIA_TV)
+        s3->ddc = ddc_init(i2c_gpio_get_bus(s3->i2c));
 
     /* Beige: the Trio64V+/V2's LPB, its video input and decoder (and the
        miroMEDIA TV's TV parts) on the serial port's bus */
@@ -13821,6 +14026,23 @@ static const device_config_t s3_trio64vplus_pci_config[] = {
             { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 },
             { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
             { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
+            { .description = ""                                                        }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_audio_out",
+        .description    = "miroMEDIA TV: audio-out cable",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = S3_TV_AOUT_LINE,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "To the sound card's line input", .value = S3_TV_AOUT_LINE },
+            { .description = "To the sound card's CD input",   .value = S3_TV_AOUT_CD   },
+            { .description = "Straight to the host",           .value = S3_TV_AOUT_HOST },
+            { .description = "None",                           .value = S3_TV_AOUT_NONE },
             { .description = ""                                                        }
         },
         .bios           = { { 0 } }

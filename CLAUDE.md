@@ -925,7 +925,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   exercised by any guest: the GUI/system bus master. debug_cmd "dev" dumps the bus master,
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
-  debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB).
+  debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB); `m=<hex>`
+  after n fires only where the code bytes there are those (a Windows module's function whatever its selector;
+  leave relocated bytes out of the match).
   `bp <addr> [n] spin` also parks the processor there (EB FE written over the instruction) for reading memory
   and page tables at that point; `unspin` puts the bytes back.
   GPU lane (2026-12-04, branch `vk-mach64`): option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; or
@@ -2195,7 +2197,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     modelled); nor does the 5465 (its TRM's PV-/VV-Port and VSM blocks are not the 5464's 100h-118h: only the
     5464 has the options). The miroMEDIA TV BIOS makes the Trio64V+ a TV card with miro's TIMO module as its
     photos show it (`Info\Specs\Video\Video Capture\Boards`): a VPX 3220A (or the option's decoder), a Temic 4002
-    FH5 (PAL) / FI1236 tuner at C4h, an MSP 3400C at 80h, a "miro" EEPROM at A0h (rest unknown, 00h) and
+    FH5 (PAL) / FI1236 tuner at C4h, an MSP 3400C at 80h, a "miro" EEPROM at A0h (layout below) and
     `tv_channels`/`tv_plan`; the addresses are the ones miro's MDI (RFMK2V.DLL, `MDI_AutodetectTimoDevices`) probes
     -- it needs A0h and never tries C2h. The TPU 3040 (22h) is not modelled; miro's driver not yet run in a guest.
     2026-12-08, branch `vport-drivers`: the option also offers the SAA7110A at 9Eh (S3 RFMK2V boards), ITT VPX
@@ -2218,10 +2220,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     SCL low; `BEIGE_I2C_GPIO_LOG` 2-4); the 3220A's FP F2h lattv (bit 4) clears itself (PX322X.DRV polls it);
     the 5446's V-Port capture applies the VPX window (`saa711x_window()`, as the S3 LPB); the overlay zoom resets
     to 256, CR37/CR39 update the window's lines, 15 bpp counts 2 bytes. miro's Win95 driver (rig
-    `Work-Rigs\vport-drivers\vpd-miro-w95`, Win95 OSR2) installs and its MDI finds EEPROM, VPX, tuner and MSP; MIROTELE
-    still refuses ("lower resolution or fewer colours" = MIROMCI's MCI_OPEN failing in an MDI call, not yet
-    found), and the miro display driver at 8 bpp leaves Windows in text mode at boot. `Reports\TV inputs on video
-    cards 2026-12-08.md`, Follow-ups 3 and 4.
+    `Work-Rigs\vport-drivers\vpd-miro-w95`, Win95 OSR2) installs and its MDI finds EEPROM, VPX, tuner and MSP; the miro
+    display driver at 8 bpp leaves Windows in text mode at boot. MIROTELE runs (2026-12-08, branch `vport-miro`):
+    picture, channel search ("Alle suchen" finds the channel list's stations), channel switching and sound. The
+    card has no monitor DDC EEPROM: its serial port is the TIMO bus, and an EDID answering at A0h hid the TIMO
+    EEPROM (MDI_ReadCheckTimoConfig FFF5h, MCI_OPEN failed). The EEPROM's 77 bytes, as RFMK2V uses them: "miro",
+    +07h the devices word (must match what MDI_AutodetectTimoDevices finds, else FFF0h), +09h tuner type (1
+    Philips, 2 Temic), +0Bh standards (bit 0 PAL, 1 NTSC, 2 SECAM), +0Fh/+22h/+35h IF table indexes. The MSP
+    3400C gets the tuned channel's sound and the TIMO audio-out plays it by the MSP's volume, source and matrix
+    (`tv_audio_out`: line in by default, CD in, host, none; "miroMEDIA TV: audio-out" log lines on change).
+    `Reports\TV inputs on video cards 2026-12-08.md`, Follow-ups 3 to 5.
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
   - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in

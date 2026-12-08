@@ -26,7 +26,9 @@
  *                                  CPU executes linear addr; "bp clear" drops them all; in
  *                                  16-bit protected-mode code also the callers (BP chain)
  *                 bps sel:off [n]  as bp, where CS is sel (0: any protected-mode code above
- *                                  64 KB) and the offset off
+ *                                  64 KB) and the offset off; "m=<hex>" after n fires only
+ *                                  where the code bytes there are those (one module's
+ *                                  function, whatever its selector)
  *                 wp addr          log each instruction that changes the dword at linear addr
  *                                  (its physical page as mapped now); "wp clear" drops it
  *                 wpp addr         as wp, for the RAM at a physical address (wherever the
@@ -262,6 +264,8 @@ static uint32_t debug_cmd_bp_left[DEBUG_CMD_BPS];
 static uint8_t  debug_cmd_bp_phys[DEBUG_CMD_BPS]; /* 1: physical address, 2: selector:offset */
 static uint16_t debug_cmd_bp_sel[DEBUG_CMD_BPS];
 static uint8_t  debug_cmd_bp_spin[DEBUG_CMD_BPS]; /* park the processor there (jmp $) when hit */
+static uint8_t  debug_cmd_bp_match[DEBUG_CMD_BPS][16]; /* m=<hex>: the code bytes the address must hold */
+static uint8_t  debug_cmd_bp_match_len[DEBUG_CMD_BPS];
 static uint32_t debug_cmd_spin_phys = 0xffffffff;
 static uint8_t  debug_cmd_spin_save[2];
 
@@ -306,6 +310,14 @@ debug_cmd_bp_check(uint32_t lin)
             continue;
         if (debug_cmd_bp_phys[i] == 2) {
             if ((debug_cmd_bp_sel[i] && (CS != debug_cmd_bp_sel[i])) || ((lin - cs) != debug_cmd_bp_addr[i]) || (cpu_state.seg_cs.base < 0x10000))
+                continue;
+            int k;
+            for (k = 0; k < debug_cmd_bp_match_len[i]; k++) {
+                uint64_t p = (cr0 >> 31) ? mmutranslate_noabrt(lin + k, 0) : (uint64_t) (lin + k);
+                if ((p == 0xffffffffffffffffULL) || (mem_readb_phys((uint32_t) p) != debug_cmd_bp_match[i][k]))
+                    break;
+            }
+            if (k < debug_cmd_bp_match_len[i])
                 continue;
         } else if (debug_cmd_bp_phys[i]) {
             /* Translate only when the page offset already matches. */
@@ -409,6 +421,14 @@ debug_cmd_bp(char *arg, int phys)
     }
     n = strtoul(end, &end, 0);
     debug_cmd_bp_spin[debug_cmd_bp_count] = strstr(end, "spin") != NULL;
+    debug_cmd_bp_match_len[debug_cmd_bp_count] = 0;
+    const char *m = strstr(end, "m=");
+    if (m) {
+        for (m += 2; isxdigit((unsigned char) m[0]) && isxdigit((unsigned char) m[1]) && (debug_cmd_bp_match_len[debug_cmd_bp_count] < 16); m += 2) {
+            char hx[3] = { m[0], m[1], 0 };
+            debug_cmd_bp_match[debug_cmd_bp_count][debug_cmd_bp_match_len[debug_cmd_bp_count]++] = (uint8_t) strtoul(hx, NULL, 16);
+        }
+    }
 
     debug_cmd_bp_addr[debug_cmd_bp_count] = addr;
     debug_cmd_bp_left[debug_cmd_bp_count] = n ? n : 8;
