@@ -107,6 +107,7 @@ typedef struct cyberpro_t {
 
     void *i2c;
     void *ddc;
+    void *i2c_vid; /* Beige: latch 2's I2C bus (B6h), the video decoder's */
 
     uint8_t ramdac_ctrl;
     uint8_t cur_pal[2][3];
@@ -2077,8 +2078,10 @@ cyberpro_ext_read_(cyberpro_t *cp, uint8_t idx)
                colour CRT. */
             return cp->ext[0xbe] | 0x60;
         case 0xb6: {
-            /* jumper latch 2: I2C lines read high (nothing on the bus) */
-            return (cp->ext[0xb6] & 0x5f) | 0xa0;
+            /* latch 2: the video I2C bus (cyber2000fb's EXT_LATCH2: 4/6 SCL/SDA
+               written, 0 pulls low; 5/7 the lines), where a decoder sits */
+            return (cp->ext[0xb6] & 0x5f) | (i2c_gpio_get_scl(cp->i2c_vid) ? 0x20 : 0x00) |
+                   (i2c_gpio_get_sda(cp->i2c_vid) ? 0x80 : 0x00);
         }
         default:
             break;
@@ -2122,6 +2125,8 @@ cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
     }
 
     cp->ext[idx] = val;
+    if (idx == 0xb6) /* Beige: the video I2C bus */
+        i2c_gpio_set(cp->i2c_vid, !!(val & 0x10), !!(val & 0x40));
 
     switch (idx) {
         case 0x10:
@@ -2643,6 +2648,7 @@ cyberpro_init(const device_t *info)
 
     cp->i2c = i2c_gpio_init("ddc_cyberpro");
     cp->ddc = ddc_init(i2c_gpio_get_bus(cp->i2c));
+    cp->i2c_vid = i2c_gpio_init("i2c_cyberpro_video");
 
     cyberpro_reset_regs(cp);
     cyberpro_update_cursor(cp);
@@ -2663,7 +2669,7 @@ cyberpro_init(const device_t *info)
         timer_add(&cp->vin_timer, cyberpro_vin_timer, cp, 0);
         timer_on_auto(&cp->vin_timer, vinput_field_period(cp->vin));
     }
-    cp->decoder = saa711x_init_config(i2c_gpio_get_bus(cp->i2c));
+    cp->decoder = saa711x_init_config(i2c_gpio_get_bus(cp->i2c_vid));
     saa711x_set_source(cp->decoder, cp->vin);
 
     return cp;
@@ -2690,6 +2696,7 @@ cyberpro_close(void *priv)
     svga_close(&cp->svga);
     ddc_close(cp->ddc);
     i2c_gpio_close(cp->i2c);
+    i2c_gpio_close(cp->i2c_vid);
     free(cp);
 }
 
