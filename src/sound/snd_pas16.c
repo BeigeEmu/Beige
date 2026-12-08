@@ -3990,13 +3990,13 @@ pas_init(UNUSED(const device_t *info))
 
     for (uint8_t i = 0; i < 16; i++) {
         if (i < 6)
-            lmc1982_bass_treble_4bits[i] = pow(10.0, (-((double) (12 - (i << 1))) / 10.0));
+            lmc1982_bass_treble_4bits[i] = pow(10.0, (-((double) (12 - (i << 1))) / 20.0)); /* Beige: cut, amplitude (dB / 20) */
         else if (i == 6)
             lmc1982_bass_treble_4bits[i] = 0.0;
         else if ((i > 6) && (i <= 12))
-            lmc1982_bass_treble_4bits[i] = 1.0 - pow(10.0, ((double) ((i - 6) << 1) / 10.0));
+            lmc1982_bass_treble_4bits[i] = pow(10.0, ((double) ((i - 6) << 1) / 20.0)) - 1.0; /* Beige: boost, added as (gain - 1); was 1 - power, a cut */
         else
-            lmc1982_bass_treble_4bits[i] = 1.0 - pow(10.0, 1.2);
+            lmc1982_bass_treble_4bits[i] = pow(10.0, 12.0 / 20.0) - 1.0; /* Beige: +12 dB at most */
     }
 
     pas16->audio_mixer = 0x10;
@@ -4123,13 +4123,13 @@ pas16_init(const device_t *info)
 
     for (uint8_t i = 0; i < 16; i++) {
         if (i < 6)
-            lmc1982_bass_treble_4bits[i] = pow(10.0, (-((double) (12 - (i << 1))) / 10.0));
+            lmc1982_bass_treble_4bits[i] = pow(10.0, (-((double) (12 - (i << 1))) / 20.0)); /* Beige: cut, amplitude (dB / 20) */
         else if (i == 6)
             lmc1982_bass_treble_4bits[i] = 0.0;
         else if ((i > 6) && (i <= 12))
-            lmc1982_bass_treble_4bits[i] = 1.0 - pow(10.0, ((double) ((i - 6) << 1) / 10.0));
+            lmc1982_bass_treble_4bits[i] = pow(10.0, ((double) ((i - 6) << 1) / 20.0)) - 1.0; /* Beige: boost, added as (gain - 1); was 1 - power, a cut */
         else
-            lmc1982_bass_treble_4bits[i] = 1.0 - pow(10.0, 1.2);
+            lmc1982_bass_treble_4bits[i] = pow(10.0, 12.0 / 20.0) - 1.0; /* Beige: +12 dB at most */
     }
 
     pas16_next++;
