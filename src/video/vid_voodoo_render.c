@@ -1542,6 +1542,9 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                         /* The alpha channel has only AZERO (0) and AONE (4);
                            Glide 3 grAlphaBlendFunction takes only GR_BLEND_ZERO/ONE for alpha */
                         src_a = (((dest_aafunc == 4) ? dest_a * 256 : 0) + ((src_aafunc == 4) ? src_a * 256 : 0)) >> 8;
+                        /*AONE + AONE can pass 255; the alpha plane saturates*/
+                        if (src_a > 0xff)
+                            src_a = 0xff;
                     }
 
                     if (update) {
