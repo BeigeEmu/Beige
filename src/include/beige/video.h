@@ -300,6 +300,13 @@ extern void video_get_blit_rect_monitor(monitor_t *monitor, int *x, int *y, int 
 extern void video_reblit_monitor(monitor_t *monitor);
 extern void video_blit_complete_monitor(monitor_t *monitor);
 extern void video_wait_for_blit_monitor(monitor_t *monitor);
+/* Beige: a card on the VGA loop (the WinTV-Celebrity) keys its own picture
+   into the primary monitor's frame. func(.., undo = 0) composites it before
+   the frame is blitted (and before automation sees it); func(.., undo = 1)
+   puts the VGA pixels back once the blit has copied the frame, so cards that
+   redraw only changed lines still key against their own output. */
+typedef void (*video_overlay_func_t)(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv);
+extern void video_set_overlay(video_overlay_func_t func, void *priv);
 extern void video_wait_for_buffer_monitor(monitor_t *monitor);
 
 extern int video_6845_get_hsync_delay(const uint8_t *crtc, int hsync_width);
