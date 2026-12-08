@@ -4498,7 +4498,7 @@ a20_out(uint16_t port, uint8_t val, void *priv)
 {
     pc98_mb_t *d = priv;
 
-    /* F2h opens A20 on all models. On the DA and 486 boards, F6h additionally
+    /* F2h opens A20 on all models. On the DA, BX4 and Ap2, F6h additionally
      * accepts 02h (open) / 03h (mask); other values have no effect. */
     if (port == 0xf2) {
         mem_a20_alt = 2;
@@ -4854,7 +4854,6 @@ pc98_install_io(pc98_mb_t *d)
      * a second handler would AND its 00h into every read. */
     if (d->model == PC98_MODEL_AP2) {
         io_sethandler(0x0534, 1, pc98_i486_cpu_mode_in, NULL, NULL, NULL, NULL, NULL, d);
-    }
     if (d->model == PC98_MODEL_DA) {
         /* Three software-DIP bytes plus the stored 881Eh/8B1Eh; the DA
          * has no bank latch (bauxite wiki, Undoc2 io_sdip.txt). */
