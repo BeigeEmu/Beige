@@ -41,6 +41,9 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vinput.h>
+#include <beige/vid_tv_i2c.h>
+#include <beige/vid_tv.h>
 #ifdef ENABLE_S3_LOG
 #include "cpu.h"
 #endif
@@ -428,6 +431,7 @@ typedef struct s3_t {
     bool color_key_enabled;
 
     uint8_t serialport;
+    struct s3_lpb_t *lpb; /* Beige: the Trio64V+/V2 Local Peripheral Bus (NULL on other chips) */
     uint8_t eeprom_inst;
     uint16_t eeprom_data[128];
     void   *i2c, *ddc;
@@ -543,6 +547,8 @@ s3_queue(s3_t *s3, const uint32_t addr, const uint32_t val, const uint32_t type)
         wake_fifo_thread(s3);
 }
 
+static int s3_lpb_irq(const struct s3_t *s3);
+
 static void
 s3_update_irqs(s3_t *s3)
 {
@@ -550,7 +556,8 @@ s3_update_irqs(s3_t *s3)
         return;
 
     if ((s3->subsys_cntl & s3->subsys_stat & INT_MASK) ||
-        ((s3->svga.crtc[0x32] & 0x10) && svga_vert_int_active(&s3->svga)))
+        ((s3->svga.crtc[0x32] & 0x10) && svga_vert_int_active(&s3->svga)) ||
+        ((s3->svga.crtc[0x32] & 0x10) && s3_lpb_irq(s3))) /* Beige: the LPB (MMFF08) */
         pci_set_irq(s3->pci_slot, PCI_INTA, &s3->irq_state);
     else
         pci_clear_irq(s3->pci_slot, PCI_INTA, &s3->irq_state);
@@ -2374,6 +2381,455 @@ s3_serialport_ddc_read(s3_t *s3, uint8_t reg)
             temp |= SERIAL_PORT_SDR;
     }
     return temp;
+}
+
+/* Beige: the Trio64V+/Trio64V2 Local Peripheral Bus (Trio64V+ data book
+   DB018-A, section 11 and section 22, MMFF00-MMFF5C), ported from the ViRGE's
+   (vid_s3_virge.c, which inherited the block). Its video input is the card's
+   video input source, as the Philips digitizer of the book's reference design
+   (Figure 11-12, an SAA7110 on the serial port's SPD/SPCLK) sends it: Video
+   8 In (MMFF00 3:1 = 010, Y0 U Y1 V a byte per LCLK) or Video 16 (001, PCI
+   only, a pixel per LCLK), a field per VSYNC. Each field: the vertical
+   offset (MMFF28 24:16) and horizontal offset (11:0, in LCLKs) clip, the line
+   mask (MMFF30) and byte mask (MMFF2C) decimate -- a 1 discards, as on the
+   ViRGE (the Trio64V+ book, like the ViRGE book, gives the line mask the
+   other sense, which its power-on default of 0 contradicts) --, the window
+   (MMFF24) bounds it, and the data go to the LPB input buffer (MMFF0C/MMFF10
+   by MM81CC bit 4) at the line stride (MMFF34; contiguous when 0), byte-
+   swapped in pairs unless CBS (MMFF00 bit 6). Skip Frames (bit 5) writes
+   every other one. At its end: End of Frame and End of Line status (MMFF08,
+   INTA with its masks and CR32 bit 4), MM81CC bit 5 (load) and bit 6
+   (toggle) move the input buffer, and the secondary stream follows it when
+   MM81CC 2:1 = 1x. Pass-through mode (100) sends the CPU's dwords (MMFF40-
+   MMFF5C) through the same masks, CPU HSYNC/VSYNC/load-base (bits 12/11/13)
+   driving it. No Scenic/MX2 or CL-480: their register accesses do nothing and
+   the output FIFO is always empty; the serial port's start-detect interrupt
+   (MMFF08 bit 3) never fires (Beige's I2C has no second master).
+
+   The miroMEDIA TV board (BIOS miromediatv_pci) is made a TV card on it: a
+   decoder on the serial port (the option's, else the book's SAA7110A), a
+   Philips FI1216 MK2 (PAL plans) or FI1236 (NTSC) tuner at C2h, a TDA8425
+   audio processor stub, and the channel list of vid_tvchan.c (options
+   tv_channels/tv_plan). The board's real parts are not known: miro's driver
+   for it (TIMOMDI.DLL) is not on disk; see the TV inputs report. */
+typedef struct s3_lpb_t {
+    struct {
+        uint32_t mode;        /* FF00 */
+        uint32_t intr;        /* FF08 */
+        uint32_t fb[2];       /* FF0C, FF10 */
+        uint32_t direct_addr; /* FF14 */
+        uint32_t direct_data; /* FF18 */
+        uint32_t gpio;        /* FF1C */
+        uint32_t window;      /* FF24 */
+        uint32_t offsets;     /* FF28 */
+        uint32_t hmask;       /* FF2C */
+        uint32_t vmask;       /* FF30 */
+        uint32_t stride;      /* FF34 */
+
+        int      pending_sel; /* MM81CC bit 5: bit 4 at the end of the next frame */
+        int      frames;      /* Skip Frames count */
+        uint32_t line_start;
+        uint32_t addr;
+        int      line;
+        int      dword;
+        int      bytes;       /* bytes written this line, for the swap */
+        uint8_t  swap_hold;
+    } r;
+
+    vinput_t  *vin;
+    void      *decoder; /* SAA711x on the serial port, NULL for none */
+    pc_timer_t timer;
+
+    /* the miroMEDIA TV's TV parts (NULL on other boards) */
+    tvtuner_t     *tuner;
+    void          *audio;
+    tv_chanlist_t *chans;
+    vinput_src_t  *snow;
+    tv_chan_t     *tuned;
+} s3_lpb_t;
+
+#define S3_LPB_ENABLE      (1 << 0)
+#define S3_LPB_MODE(l)     (((l)->r.mode >> 1) & 7)
+#define S3_LPB_MODE_V16    1
+#define S3_LPB_MODE_V8     2
+#define S3_LPB_MODE_PASS   4
+#define S3_LPB_RESET       (1 << 4)
+#define S3_LPB_SKIP_FRAMES (1 << 5)
+#define S3_LPB_NO_SWAP     (1 << 6)
+#define S3_LPB_CPU_VSYNC   (1 << 11)
+#define S3_LPB_CPU_HSYNC   (1 << 12)
+#define S3_LPB_LOAD_BASE   (1 << 13)
+
+#define S3_LPB_INT_FIFO_EMPTY (1 << 0)
+#define S3_LPB_INT_LINE       (1 << 1)
+#define S3_LPB_INT_FRAME      (1 << 2)
+
+static int
+s3_lpb_irq(const s3_t *s3)
+{
+    return s3->lpb && (s3->lpb->r.intr & (s3->lpb->r.intr >> 16) & 0x0f);
+}
+
+/* The secondary stream buffer MM81CC 2:1 chooses: 0x fixed, 1x the one
+   paired with the LPB input buffer (bit 4): 10 the same, 11 the other. */
+static uint32_t
+s3_sec_addr(const s3_t *s3)
+{
+    int idx = (s3->streams.buffer_ctrl >> 1) & 1;
+
+    if (s3->lpb && (s3->streams.buffer_ctrl & 4))
+        idx ^= (s3->streams.buffer_ctrl >> 4) & 1;
+    return idx ? s3->streams.sec_fb1 : s3->streams.sec_fb0;
+}
+
+static uint32_t
+s3_lpb_read(const s3_t *s3, uint32_t addr)
+{
+    const s3_lpb_t *lpb = s3->lpb;
+
+    switch (addr) {
+        case 0xff00:
+            return lpb->r.mode & ~(S3_LPB_CPU_VSYNC | S3_LPB_CPU_HSYNC | S3_LPB_LOAD_BASE);
+        case 0xff04: /* output FIFO: 8 slots free, empty; both video FIFOs empty */
+            return 0x08 | (1 << 12) | (1 << 21) | (1 << 30);
+        case 0xff08:
+            return lpb->r.intr;
+        case 0xff0c:
+            return lpb->r.fb[0];
+        case 0xff10:
+            return lpb->r.fb[1];
+        case 0xff14:
+            return lpb->r.direct_addr;
+        case 0xff18:
+            return lpb->r.direct_data;
+        case 0xff1c: /* GOP as written; the GIP lines read high */
+            return (lpb->r.gpio & 0x0f) | 0xf0;
+        case 0xff24:
+            return lpb->r.window;
+        case 0xff28:
+            return lpb->r.offsets;
+        case 0xff2c:
+            return lpb->r.hmask;
+        case 0xff30:
+            return lpb->r.vmask;
+        case 0xff34:
+            return lpb->r.stride;
+        default:
+            return 0;
+    }
+}
+
+static void
+s3_lpb_store(s3_t *s3, uint8_t val)
+{
+    s3_lpb_t *lpb  = s3->lpb;
+    svga_t   *svga = &s3->svga;
+    uint32_t  a;
+
+    if (!(lpb->r.mode & S3_LPB_NO_SWAP)) {
+        if (!(lpb->r.bytes++ & 1)) {
+            lpb->r.swap_hold = val;
+            return;
+        }
+        a = lpb->r.addr & s3->vram_mask;
+        svga->vram[a] = val;
+        svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+        val = lpb->r.swap_hold;
+        lpb->r.addr++;
+    }
+    a = lpb->r.addr++ & s3->vram_mask;
+    svga->vram[a] = val;
+    svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+}
+
+static void
+s3_lpb_hsync(s3_t *s3)
+{
+    s3_lpb_t *lpb = s3->lpb;
+
+    if (lpb->r.stride & 0xfff)
+        lpb->r.line_start += lpb->r.stride & 0xfff;
+    else
+        lpb->r.line_start = lpb->r.addr;
+    lpb->r.addr  = lpb->r.line_start;
+    lpb->r.bytes = 0;
+    lpb->r.dword = 0;
+    lpb->r.line++;
+}
+
+static void
+s3_lpb_load_base(s3_t *s3)
+{
+    s3_lpb_t *lpb = s3->lpb;
+
+    lpb->r.line_start = lpb->r.fb[(s3->streams.buffer_ctrl >> 4) & 1] & 0x3ffff8;
+    lpb->r.addr       = lpb->r.line_start;
+    lpb->r.bytes      = 0;
+    lpb->r.dword      = 0;
+    lpb->r.line       = 0;
+}
+
+static void
+s3_lpb_frame_end(s3_t *s3)
+{
+    s3_lpb_t *lpb  = s3->lpb;
+    svga_t   *svga = &s3->svga;
+
+    if (lpb->r.pending_sel) {
+        s3->streams.buffer_ctrl = (s3->streams.buffer_ctrl & ~0x10) | ((lpb->r.pending_sel - 1) << 4);
+        lpb->r.pending_sel      = 0;
+    } else if (s3->streams.buffer_ctrl & 0x40)
+        s3->streams.buffer_ctrl ^= 0x10;
+    if ((svga->crtc[0x67] & 0x0c) == 0x0c)
+        svga->overlay.addr = s3_sec_addr(s3);
+    svga->fullchange = svga->monitor->mon_changeframecount;
+
+    lpb->r.intr |= S3_LPB_INT_FRAME;
+    s3_update_irqs(s3);
+    s3_lpb_load_base(s3);
+}
+
+static void
+s3_lpb_write(s3_t *s3, uint32_t addr, uint32_t val, uint32_t mask)
+{
+    s3_lpb_t *lpb = s3->lpb;
+
+    switch (addr) {
+        case 0xff00:
+            if (val & S3_LPB_RESET) {
+                lpb->r.frames      = 0;
+                lpb->r.pending_sel = 0;
+                lpb->r.intr &= ~0x0f;
+            }
+            lpb->r.mode = val & 0x07633e7f;
+            if ((mask & 0xff00) && (val & S3_LPB_LOAD_BASE))
+                s3_lpb_load_base(s3);
+            if ((mask & 0xff00) && (val & S3_LPB_CPU_HSYNC)) {
+                s3_lpb_hsync(s3);
+                lpb->r.intr |= S3_LPB_INT_LINE;
+            }
+            if ((mask & 0xff00) && (val & S3_LPB_CPU_VSYNC))
+                s3_lpb_frame_end(s3);
+            break;
+        case 0xff08: /* status bits written 1 clear; masks 19:16, SPW 24 */
+            lpb->r.intr = (lpb->r.intr & ~(val & 0x0f) & 0x0f) | (val & 0x010f0000);
+            break;
+        case 0xff0c:
+            lpb->r.fb[0] = val & 0x3fffff;
+            break;
+        case 0xff10:
+            lpb->r.fb[1] = val & 0x3fffff;
+            break;
+        case 0xff14:
+            lpb->r.direct_addr = val & 0xffffff;
+            break;
+        case 0xff18: /* a Scenic/MX2 register access: nothing answers */
+            lpb->r.direct_data = val;
+            break;
+        case 0xff1c:
+            lpb->r.gpio = val & 0x0f;
+            break;
+        case 0xff24:
+            lpb->r.window = val & 0x01ff0fff;
+            break;
+        case 0xff28:
+            lpb->r.offsets = val & 0x01ff0fff;
+            break;
+        case 0xff2c:
+            lpb->r.hmask = val;
+            break;
+        case 0xff30:
+            lpb->r.vmask = val;
+            break;
+        case 0xff34:
+            lpb->r.stride = val & 0xfff;
+            break;
+        case 0xff40 ... 0xff5c: /* the output FIFO */
+            if ((mask == 0xffffffff) && (lpb->r.mode & S3_LPB_ENABLE) && (S3_LPB_MODE(lpb) == S3_LPB_MODE_PASS) &&
+                !((lpb->r.vmask >> (lpb->r.line & 31)) & 1)) {
+                if (!((lpb->r.hmask >> (lpb->r.dword & 31)) & 1)) {
+                    for (int i = 0; i < 4; i++)
+                        s3_lpb_store(s3, val >> (i << 3));
+                }
+                lpb->r.dword++;
+            }
+            lpb->r.intr |= S3_LPB_INT_FIFO_EMPTY; /* drained at once */
+            break;
+        default:
+            break;
+    }
+    s3_update_irqs(s3);
+}
+
+/* A byte, word or dword access to MMFF00-MMFF5C (but the serial port at
+   MMFF20, handled as before): 1 if it was the LPB's. */
+static int
+s3_lpb_mmio(const s3_t *s3, uint32_t addr)
+{
+    return s3->lpb && (addr >= 0xff00) && (addr < 0xff60) && ((addr & ~3) != 0xff20);
+}
+
+static void
+s3_lpb_mmio_write(s3_t *s3, uint32_t addr, uint32_t val, int bytes)
+{
+    const uint32_t reg   = addr & 0xfffc;
+    const int      sh    = (addr & 3) << 3;
+    const uint32_t mask  = ((bytes == 4) ? 0xffffffff : ((1u << (bytes * 8)) - 1)) << sh;
+    const uint32_t old   = s3_lpb_read(s3, reg);
+
+    if (bytes == 4)
+        s3_lpb_write(s3, reg, val, 0xffffffff);
+    else
+        s3_lpb_write(s3, reg, (old & ~mask) | ((val << sh) & mask), mask);
+}
+
+/* The miroMEDIA TV: what reaches the decoder's input -- the tuner's channel
+   (snow off any station), or a socket from the channel list -- by the MODE
+   the driver selected (0: the tuner; the SAA7110A always the tuner). */
+static void
+s3_lpb_tv_update(s3_t *s3)
+{
+    s3_lpb_t     *lpb   = s3->lpb;
+    const int     input = saa711x_input(lpb->decoder);
+    tv_chan_t    *ch    = NULL;
+    vinput_src_t *src   = NULL;
+    int           off   = 0;
+
+    if (!lpb->chans)
+        return;
+
+    if (input == 0) {
+        if (lpb->tuner) {
+            const int band = tvtuner_band(lpb->tuner);
+
+            ch = tv_chanlist_find(lpb->chans, band, tvtuner_freq(lpb->tuner), &off);
+            tvtuner_set_afc(lpb->tuner, off, ch != NULL);
+            src = (ch && (band != TV_BAND_FM)) ? tv_chan_source(lpb->chans, ch) : lpb->snow;
+        }
+    } else {
+        ch = tv_chanlist_input(lpb->chans, saa711x_input_svideo(lpb->decoder) ? TV_INPUT_SVIDEO : TV_INPUT_COMPOSITE);
+        src = ch ? tv_chan_source(lpb->chans, ch) : NULL;
+    }
+
+    if (ch != lpb->tuned) {
+        if (ch)
+            pclog("miroMEDIA TV: %s (%s)\n", ch->name, ch->url);
+        lpb->tuned = ch;
+    }
+    vinput_set_source(lpb->vin, src);
+}
+
+/* A field of the video input arrives on the LPB (Video 8 In / Video 16). */
+static void
+s3_lpb_timer(void *priv)
+{
+    s3_t     *s3  = (s3_t *) priv;
+    s3_lpb_t *lpb = s3->lpb;
+
+    timer_on_auto(&lpb->timer, vinput_field_period(lpb->vin));
+    s3_lpb_tv_update(s3);
+    vinput_next_field(lpb->vin);
+
+    if (!(lpb->r.mode & S3_LPB_ENABLE) || ((S3_LPB_MODE(lpb) != S3_LPB_MODE_V8) && (S3_LPB_MODE(lpb) != S3_LPB_MODE_V16)))
+        return;
+    /* with a decoder, only what it sends: locked and its outputs on */
+    if (!saa711x_output_ready(lpb->decoder))
+        return;
+
+    const int v16     = (S3_LPB_MODE(lpb) == S3_LPB_MODE_V16);
+    const int unit    = v16 ? 2 : 1; /* bytes a clock (and a mask bit) */
+    const int width   = v16 ? (((lpb->r.window & 0xfff) + 2) * 2) : ((lpb->r.window & 0xfff) + 2);
+    const int height  = ((lpb->r.window >> 16) & 0x1ff) + 1;
+    const int hoff    = (lpb->r.offsets & 0xfff) * unit;
+    const int voff    = (lpb->r.offsets >> 16) & 0x1ff;
+    const int lines   = vinput_field_lines(lpb->vin);
+    const int linelen = vinput_width(lpb->vin) * 2;
+    int       written = 0;
+
+    s3_lpb_load_base(s3);
+
+    if (!(lpb->r.mode & S3_LPB_SKIP_FRAMES) || !(lpb->r.frames++ & 1)) {
+        for (int l = voff; (l < lines) && (written < height); l++) {
+            const uint8_t *src = vinput_line(lpb->vin, l);
+
+            if ((lpb->r.vmask >> (l & 31)) & 1)
+                continue; /* the line mask counts from VSYNC */
+
+            for (int b = 0; (b < width) && ((hoff + b) < linelen); b++) {
+                if (!((lpb->r.hmask >> ((b / unit) & 31)) & 1))
+                    s3_lpb_store(s3, src[hoff + b]);
+            }
+            written++;
+            s3_lpb_hsync(s3);
+        }
+        if (written)
+            lpb->r.intr |= S3_LPB_INT_LINE;
+    }
+
+    s3_lpb_frame_end(s3);
+}
+
+static void
+s3_lpb_reset(s3_t *s3)
+{
+    if (!s3->lpb)
+        return;
+    memset(&s3->lpb->r, 0, sizeof(s3->lpb->r));
+    saa711x_reset(s3->lpb->decoder);
+    if (s3->lpb->tuner)
+        tvtuner_reset(s3->lpb->tuner);
+}
+
+static void
+s3_lpb_init(s3_t *s3)
+{
+    s3_lpb_t *lpb = calloc(1, sizeof(s3_lpb_t));
+    void     *bus = i2c_gpio_get_bus(s3->i2c);
+    int       dec = device_get_config_int("vin_decoder");
+
+    s3->lpb = lpb;
+    if (s3->card_type == S3_MIROMEDIA_TV) {
+        const int plan = device_get_config_int("tv_plan");
+        const int p    = (plan > 0) ? (plan - 1) : TV_PLAN_PAL_BG;
+        const int pal  = (p != TV_PLAN_NTSC_AIR) && (p != TV_PLAN_NTSC_CABLE);
+
+        lpb->vin   = vinput_init_port(pal);
+        lpb->snow  = vinput_src_open("snow:", pal);
+        lpb->chans = tv_chanlist_load(device_get_config_string("tv_channels"), p, pal);
+        lpb->tuner = tvtuner_init(bus, 0x61, pal ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FI1236);
+        lpb->audio = tda8425_init(bus);
+        if (dec == SAA711X_NONE)
+            dec = SAA711X_7110A;
+    } else
+        lpb->vin = vinput_init();
+    lpb->decoder = saa711x_init(bus, dec);
+    saa711x_set_source(lpb->decoder, lpb->vin);
+
+    if (lpb->vin) {
+        timer_add(&lpb->timer, s3_lpb_timer, s3, 0);
+        timer_on_auto(&lpb->timer, vinput_field_period(lpb->vin));
+    }
+}
+
+static void
+s3_lpb_close(s3_t *s3)
+{
+    s3_lpb_t *lpb = s3->lpb;
+
+    if (!lpb)
+        return;
+    if (lpb->vin) {
+        timer_disable(&lpb->timer);
+        vinput_set_source(lpb->vin, NULL);
+        vinput_close(lpb->vin);
+    }
+    saa711x_close(lpb->decoder);
+    tvtuner_close(lpb->tuner);
+    tda8425_close(lpb->audio);
+    tv_chanlist_close(lpb->chans);
+    vinput_src_close(lpb->snow);
+    free(lpb);
+    s3->lpb = NULL;
 }
 
 static uint32_t
@@ -5182,10 +5638,7 @@ s3_trio64v_recalctimings(svga_t *svga)
         svga->overlay.y         = s3->streams.sec_y - s3->streams.pri_y;
         svga->overlay.cur_ysize = s3->streams.sec_h;
 
-        if (s3->streams.buffer_ctrl & 2)
-            svga->overlay.addr = s3->streams.sec_fb1;
-        else
-            svga->overlay.addr = s3->streams.sec_fb0;
+        svga->overlay.addr = s3_sec_addr(s3); /* Beige: MM81CC 2:1 = 1x follow the LPB */
 
         svga->overlay.ena   = (svga->overlay.x >= 0);
         svga->overlay.h_acc = s3->streams.dda_horiz_accumulator;
@@ -6734,6 +7187,10 @@ s3_accel_write(uint32_t addr, uint8_t val, void *priv)
             s3_serialport_ddc_write(s3, &s3->serialport, val);
         return;
     }
+    if (s3_lpb_mmio(s3, addr & addr_mask)) { /* Beige */
+        s3_lpb_mmio_write(s3, addr & addr_mask, val, 1);
+        return;
+    }
 
     if (!s3->enable_8514)
         return;
@@ -6779,6 +7236,10 @@ s3_accel_write_w(uint32_t addr, uint16_t val, void *priv)
             s3_accel_write(addr, val, s3);
         return;
     }
+    if (s3_lpb_mmio(s3, addr & addr_mask)) { /* Beige */
+        s3_lpb_mmio_write(s3, addr & addr_mask, val, 2);
+        return;
+    }
 
     s3_log("%04X:%08X: WRITEW, 8514/A functions=%x.\n", CS, cpu_state.pc, s3->enable_8514);
 
@@ -6816,6 +7277,10 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
     if ((addr & (addr_mask - 3)) == 0xff20) {
         if (s3->chip >= S3_TRIO64V)
             s3_accel_write(addr, val, s3);
+        return;
+    }
+    if (s3_lpb_mmio(s3, addr & addr_mask)) { /* Beige */
+        s3_lpb_mmio_write(s3, addr & addr_mask, val, 4);
         return;
     }
 
@@ -6883,6 +7348,10 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
                     break;
                 case 0x81cc:
                     s3->streams.buffer_ctrl = val;
+                    /* Beige: bit 4 (the LPB input buffer) takes effect at once,
+                       or with bit 5 at the end of the next LPB frame */
+                    if ((val & 0x20) && s3->lpb)
+                        s3->lpb->r.pending_sel = 1 + ((val >> 4) & 1);
                     svga_recalctimings(svga);
                     svga->fullchange = svga->monitor->mon_changeframecount;
                     break;
@@ -6992,6 +7461,8 @@ s3_accel_read(uint32_t addr, void *priv)
         }
         return 0xff;
     }
+    if (s3_lpb_mmio(s3, addr & addr_mask)) /* Beige */
+        return s3_lpb_read(s3, addr & addr_mask & 0xfffc) >> ((addr & 3) << 3);
 
     if (!s3->enable_8514)
         return 0xff;
@@ -7060,6 +7531,8 @@ s3_accel_read_w(uint32_t addr, void *priv)
         temp = s3_accel_read(addr, priv) | s3_accel_read(addr + 1, priv) << 8;
         return temp;
     }
+    if (s3_lpb_mmio(s3, addr & addr_mask)) /* Beige */
+        return s3_lpb_read(s3, addr & addr_mask & 0xfffc) >> ((addr & 2) << 3);
 
     if (!s3->enable_8514)
         return 0xffff;
@@ -7132,6 +7605,8 @@ s3_accel_read_l(uint32_t addr, void *priv)
         temp = s3_accel_read_w(addr, priv) | (s3_accel_read_w(addr + 2, priv) << 16);
         return temp;
     }
+    if (s3_lpb_mmio(s3, addr & addr_mask)) /* Beige */
+        return s3_lpb_read(s3, addr & addr_mask & 0xfffc);
 
     if (!s3->enable_8514)
         return 0xffffffff;
@@ -10542,6 +11017,7 @@ s3_reset(void *priv)
             s3->reset_state->pci_slot = s3->pci_slot;
 
         *s3 = *s3->reset_state;
+        s3_lpb_reset(s3); /* Beige: the LPB (outside the copy) to power-on */
     } else
         s3_log("NULL reset.\n");
 }
@@ -11609,6 +12085,11 @@ s3_init(const device_t *info)
     s3->i2c = i2c_gpio_init("ddc_s3");
     s3->ddc = ddc_init(i2c_gpio_get_bus(s3->i2c));
 
+    /* Beige: the Trio64V+/V2's LPB, its video input and decoder (and the
+       miroMEDIA TV's TV parts) on the serial port's bus */
+    if ((s3->chip == S3_TRIO64V) || (s3->chip == S3_TRIO64V2))
+        s3_lpb_init(s3);
+
     if (s3->elsa_eeprom) {
         s3->eeprom_inst = device_get_instance();
 
@@ -11684,6 +12165,8 @@ s3_close(void *priv)
     thread_wait(s3->fifo_thread);
     thread_destroy_event(s3->fifo_not_full_event);
     thread_destroy_event(s3->wake_fifo_thread);
+
+    s3_lpb_close(s3); /* Beige */
 
     svga_close(&s3->svga);
 
@@ -13081,6 +13564,9 @@ static const device_config_t s3_trio64vplus_vlb_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    /* Beige: the LPB's video input and its decoder */
+    VINPUT_CONFIG,
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -13194,6 +13680,40 @@ static const device_config_t s3_trio64vplus_pci_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    /* Beige: the LPB's video input and its decoder */
+    VINPUT_CONFIG,
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
+    /* Beige: the miroMEDIA TV's tuner (other boards ignore these) */
+    {
+        .name           = "tv_channels",
+        .description    = "miroMEDIA TV: channel list (M3U)",
+        .type           = CONFIG_FNAME,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = "Channel lists (*.m3u *.m3u8)|*.m3u,*.m3u8",
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_plan",
+        .description    = "miroMEDIA TV: channel plan",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "The tuner's own (PAL B/G)",               .value = 0 },
+            { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 },
+            { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 },
+            { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 },
+            { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
+            { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
+            { .description = ""                                                        }
+        },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -13267,6 +13787,9 @@ static const device_config_t s3_trio64v2dx_pci_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    /* Beige: the LPB's video input and its decoder */
+    VINPUT_CONFIG,
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
 };
 // clang-format on
