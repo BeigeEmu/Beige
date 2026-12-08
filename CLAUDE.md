@@ -952,7 +952,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   I27/I29 and DAC2 I18/I19 with FM mute and X19, CS4236B master X14/X15, loopback I13 on every WSS codec, mic to
   output X2/X3 (+20 dB boost). The CS423x's FM renders on whichever side owns the synth (it read the SB side's
   music clock, reset to 0 while WSS owned FM: silent). Mono input I26 is not emulated (it would gate the PC
-  speaker). Open: the Crystal Win98 driver's virtual "Master Out" slider writes no register.
+  speaker). Crystal's Win9x driver (CWDAUDIX.VXD) writes the CS4235 master through the Control device's indirect
+  index 1Bh/1Dh (CTRLbase+3/+4), not the codec: on CS4235/39 those two indices are I27/I29 (`ctrl_master`, branch
+  `crystal-master`). CS4235/36B record path: the mic goes into the ADC through `cs423x_mic_gain()` (X2/X3 gain,
+  +20 dB MBST, CS4235 11111 = mute), LMIM/RMIM per channel and the LIS/RIS summer (X4/X5 bits 6:5).
 - Audio input (2026-11-01): every sound device whose real hardware could record takes the host's input
   (`sound_in_add_handler()`, host capture opened by `sound_in_start_input()` -- only while recording where
   the card allows -- and `DEVICE_AUDIO_IN` on the device, or on a board's internal sound device, else
