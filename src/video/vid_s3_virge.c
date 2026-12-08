@@ -41,6 +41,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
+#include <beige/vid_tv_i2c.h>
 #include <beige/debug_cmd.h>
 
 #ifdef MIN
@@ -575,6 +576,7 @@ typedef struct virge_lpb_t {
     } r;
 
     vinput_t  *vin;
+    void      *decoder; /* an SAA711x on the serial port (option vin_decoder), NULL for none */
     pc_timer_t timer;
 } virge_lpb_t;
 
@@ -1792,6 +1794,9 @@ s3_virge_lpb_timer(void *priv)
     vinput_next_field(lpb->vin);
 
     if (!(lpb->r.mode & LPB_ENABLE) || ((LPB_MODE(virge) != LPB_MODE_V8) && (LPB_MODE(virge) != LPB_MODE_V16)))
+        return;
+    /* with a decoder, only what it sends: locked and its outputs on */
+    if (!saa711x_output_ready(lpb->decoder))
         return;
 
     const int v16     = (LPB_MODE(virge) == LPB_MODE_V16);
@@ -7656,6 +7661,7 @@ s3_virge_reset(void *priv)
 
         /* Beige: the LPB registers back to their power-on values */
         memset(&dev->lpb->r, 0, sizeof(dev->lpb->r));
+        saa711x_reset(dev->lpb->decoder);
     }
 }
 
@@ -8014,6 +8020,9 @@ s3_virge_init(const device_t *info)
         timer_add(&virge->lpb->timer, s3_virge_lpb_timer, virge, 0);
         timer_on_auto(&virge->lpb->timer, vinput_field_period(virge->lpb->vin));
     }
+    /* and the decoder a capture driver programs over the serial port (I2C) */
+    virge->lpb->decoder = saa711x_init_config(i2c_gpio_get_bus(virge->i2c));
+    saa711x_set_source(virge->lpb->decoder, virge->lpb->vin);
 
     virge_debug = virge;
     debug_cmd_set_device_hook(s3_virge_debug_hook);
@@ -8044,6 +8053,7 @@ s3_virge_close(void *priv)
 
     svga_close(&virge->svga);
 
+    saa711x_close(virge->lpb->decoder);
     ddc_close(virge->ddc);
     i2c_gpio_close(virge->i2c);
 
@@ -8191,6 +8201,7 @@ static const device_config_t s3_virge_config[] = {
     S3_VIRGE_RENDER_THREADS_CONFIG,
     S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -8287,6 +8298,7 @@ static const device_config_t s3_virge_pci_config[] = {
     S3_VIRGE_RENDER_THREADS_CONFIG,
     S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -8413,6 +8425,7 @@ static const device_config_t s3_virge_vx_pci_config[] = {
     S3_VIRGE_RENDER_THREADS_CONFIG,
     S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -8499,6 +8512,7 @@ static const device_config_t s3_virge_dx_pci_config[] = {
     S3_VIRGE_RENDER_THREADS_CONFIG,
     S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -8554,6 +8568,7 @@ static const device_config_t s3_virge_gx2_pci_config[] = {
     S3_VIRGE_RENDER_THREADS_CONFIG,
     S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -8641,6 +8656,7 @@ static const device_config_t s3_virge_gx2_agp_config[] = {
     S3_VIRGE_RENDER_THREADS_CONFIG,
     S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -8697,6 +8713,10 @@ static const device_config_t s3_trio3d2x_config[] = {
     },
     S3_VIRGE_RENDER_THREADS_CONFIG,
     S3_VIRGE_GPU_RASTER_CONFIG,
+    /* Beige: the Trio3D family keeps the LPB (86C365 product overview: "S3 Local
+       Peripheral Bus/Video Interface Port"); no Trio3D/2X book is on disk */
+    VINPUT_CONFIG,
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };

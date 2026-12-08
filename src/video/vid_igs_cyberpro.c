@@ -59,6 +59,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
+#include <beige/vid_tv_i2c.h>
 #include <beige/debug_cmd.h>
 
 #define ROM_CYBERPRO2000 "roms/video/igs/cyberpro2000_expertcolor_v201.vbi"
@@ -134,6 +135,7 @@ typedef struct cyberpro_t {
 
     /* capture */
     vinput_t  *vin;
+    void      *decoder; /* Beige: an SAA711x on the DDC/I2C pins (option vin_decoder) */
     pc_timer_t vin_timer;
     int        cap_frozen;
     int        cap_odd;
@@ -768,7 +770,8 @@ cyberpro_vin_timer(void *priv)
     if (!(cp->ext[0xe8] & 0x0c))
         cp->cap_frozen = 0;
 
-    if ((cp->ext[0xe8] & 0x01) && !cp->cap_frozen) {
+    /* with a decoder, only what it sends: locked and its outputs on */
+    if ((cp->ext[0xe8] & 0x01) && !cp->cap_frozen && saa711x_output_ready(cp->decoder)) {
         cyberpro_capture_field(cp);
         if ((cp->ext[0xea] & 0x40) && ((cp->ext[0x89] & 0x02) || ((cp->ext[0x89] & 0x01) && cp->cap_odd))) {
             cp->vid_irq = 1;
@@ -2660,6 +2663,8 @@ cyberpro_init(const device_t *info)
         timer_add(&cp->vin_timer, cyberpro_vin_timer, cp, 0);
         timer_on_auto(&cp->vin_timer, vinput_field_period(cp->vin));
     }
+    cp->decoder = saa711x_init_config(i2c_gpio_get_bus(cp->i2c));
+    saa711x_set_source(cp->decoder, cp->vin);
 
     return cp;
 }
@@ -2681,6 +2686,7 @@ cyberpro_close(void *priv)
     }
     if (cp->vin)
         vinput_close(cp->vin);
+    saa711x_close(cp->decoder);
     svga_close(&cp->svga);
     ddc_close(cp->ddc);
     i2c_gpio_close(cp->i2c);
@@ -2722,6 +2728,7 @@ static const device_config_t cyberpro_config[] = {
         .bios           = { { 0 } }
     },
     VINPUT_CONFIG,
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
 };
 // clang-format on

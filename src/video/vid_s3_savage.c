@@ -77,6 +77,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
+#include <beige/vid_tv_i2c.h>
 #include <beige/debug_cmd.h>
 #include "vid_s3_savage_gpu.h"
 
@@ -254,6 +255,7 @@ typedef struct savage_t {
     uint8_t  serialport;
     void    *i2c;
     void    *ddc;
+    void    *i2c1; /* Beige: serial port 1 (CRA0, MMFF20), the LPB's video I2C bus */
 
     struct {
         int    n, m, r;
@@ -498,10 +500,14 @@ typedef struct savage_lpb_t {
     uint32_t cap_ptr;     /* the capture ring's write pointer */
 
     vinput_t  *vin;
+    void      *decoder; /* an SAA711x on serial port 1 (option vin_decoder), NULL for none */
     pc_timer_t timer;
     uint8_t    line[2048 * 2];
     uint8_t    out[2048 * 2];
 } savage_lpb_t;
+
+static void    s3_savage_serialport1_write(savage_t *dev, uint8_t val);
+static uint8_t s3_savage_serialport1_read(savage_t *dev);
 
 #ifdef ENABLE_S3_SAVAGE_LOG
 int s3_savage_do_log = ENABLE_S3_SAVAGE_LOG;
@@ -1620,6 +1626,9 @@ savage_lpb_timer(void *priv)
 
     if (!(mode & LPBM_ENABLE) || ((((mode >> 1) & 7) != 2) && (((mode >> 1) & 7) != 6)))
         return;
+    /* with a decoder, only what it sends: locked and its outputs on */
+    if (!saa711x_output_ready(lpb->decoder))
+        return;
 
     field = vinput_field(lpb->vin) ^ !!(mode & LPBM_OEII);
     lpb->fields++;
@@ -1696,13 +1705,12 @@ savage_lpb_read(savage_t *dev, uint32_t addr)
                 (timer_get_remaining_us(&lpb->timer) > vinput_field_period(lpb->vin) * 0.92))
                 ret |= 0x80000000;
             return ret;
-        case LPB_GPIO: /* the input port's lines are pulled up */
+        case LPB_GPIO: /* the input port's lines are pulled up; removed on the Savage4 */
+            if (dev->chip == SAVAGE_4)
+                return 0;
             return (lpb->regs[r] & 0x0f) | 0xf0;
-        case LPB_SERIAL: /* CRA0: nothing on the bus, released lines read high */
-            ret = dev->svga.crtc[0xa0] & 0x13;
-            if (ret & 0x10)
-                ret |= ((ret & 1) ? 0x04 : 0) | ((ret & 2) ? 0x08 : 0);
-            return ret;
+        case LPB_SERIAL: /* CRA0, serial port 1 */
+            return s3_savage_serialport1_read(dev);
         default:
             if ((r >= 0x10) && (r < 0x18)) /* the output FIFO */
                 return 0;
@@ -1729,6 +1737,8 @@ savage_lpb_write(savage_t *dev, uint32_t addr, uint32_t val)
             }
             if (val & LPBM_LBA)
                 lpb->second = 0;
+            if (dev->chip == SAVAGE_4) /* 18, 19, 31 reserved (no video conferencing) */
+                val &= ~(LPBM_VCI | LPBM_VCE | LPBM_VDM);
             lpb->regs[r] = val & ~(LPBM_LBA | LPBM_OEI);
             break;
         case LPB_STATUS:
@@ -1743,7 +1753,7 @@ savage_lpb_write(savage_t *dev, uint32_t addr, uint32_t val)
             lpb->regs[LPB_INTR] |= LPBI_VIP_TIMEOUT;
             break;
         case LPB_SERIAL:
-            dev->svga.crtc[0xa0] = (dev->svga.crtc[0xa0] & ~0x1f) | (val & 0x13);
+            s3_savage_serialport1_write(dev, (dev->svga.crtc[0xa0] & ~0x1f) | (val & 0x13));
             break;
         case LPB_CAP_START:
             lpb->regs[r] = val & 0x7ffff8;
@@ -2022,6 +2032,32 @@ s3_savage_hwcursor_draw(svga_t *svga, int displine)
 /* ------------------------------------------------------------------------ */
 /* VGA / S3 extended registers                                              */
 /* ------------------------------------------------------------------------ */
+
+/* Serial port 1 (CRA0 = MMFF20): bit 4 enables, 1:0 drive SDA/SCL low when
+   0, 3:2 read the lines. */
+static void
+s3_savage_serialport1_write(savage_t *dev, uint8_t val)
+{
+    dev->svga.crtc[0xa0] = val & ~(SERIAL_PORT_SCR | SERIAL_PORT_SDR);
+    if (val & 0x10)
+        i2c_gpio_set(dev->i2c1, !!(val & SERIAL_PORT_SCW), !!(val & SERIAL_PORT_SDW));
+    else
+        i2c_gpio_set(dev->i2c1, 1, 1);
+}
+
+static uint8_t
+s3_savage_serialport1_read(savage_t *dev)
+{
+    uint8_t ret = dev->svga.crtc[0xa0] & ~(SERIAL_PORT_SCR | SERIAL_PORT_SDR);
+
+    if (ret & 0x10) {
+        if (i2c_gpio_get_scl(dev->i2c1) && (ret & SERIAL_PORT_SCW))
+            ret |= SERIAL_PORT_SCR;
+        if (i2c_gpio_get_sda(dev->i2c1) && (ret & SERIAL_PORT_SDW))
+            ret |= SERIAL_PORT_SDR;
+    }
+    return ret;
+}
 
 static void
 s3_savage_serialport_write(savage_t *dev, uint8_t *reg, uint8_t val)
@@ -2419,6 +2455,9 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                     if (dev->chip != SAVAGE_4)
                         s3_savage_serialport_write(dev, &svga->crtc[0xaa], val);
                     break;
+                case 0xa0: /* Beige: serial port 1 */
+                    s3_savage_serialport1_write(dev, val);
+                    break;
                 case 0xb1: /* Savage4: serial port 2, the DDC port */
                     if (dev->chip == SAVAGE_4)
                         s3_savage_serialport_write(dev, &svga->crtc[0xb1], val);
@@ -2557,14 +2596,10 @@ s3_savage_in(uint16_t addr, void *priv)
                     ret = (dev->chip == SAVAGE_4) ? s3_savage_serialport_read(dev, svga->crtc[0xb1]) : svga->crtc[0xb1];
                     break;
                 case 0xa0:
-                    /* Serial port 1, an I2C bus with nothing on it (the Savage4
-                       BIOS looks for TV encoders there; on the Savage3D it is
-                       the LPB's, MMFF20): the lines read back as driven,
-                       pulled up while released. */
-                    ret = svga->crtc[0xa0];
-                    if (ret & 0x10)
-                        ret = (ret & ~(SERIAL_PORT_SCR | SERIAL_PORT_SDR)) | ((ret & SERIAL_PORT_SCW) ? SERIAL_PORT_SCR : 0) |
-                              ((ret & SERIAL_PORT_SDW) ? SERIAL_PORT_SDR : 0);
+                    /* Serial port 1, the I2C bus of the LPB's video decoder (also
+                       MMFF20); the Savage4 BIOS looks for TV encoders there.
+                       Nothing on it unless the decoder option puts one. */
+                    ret = s3_savage_serialport1_read(dev);
                     break;
                 default:
                     ret = svga->crtc[svga->crtcreg];
@@ -2813,11 +2848,11 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
             return dev->tiled_surf[(addr - 0x48c40) >> 2];
 
         default:
+            if ((addr >= 0xff00) && (addr < 0xffc0) && dev->lpb)
+                return savage_lpb_read(dev, addr);
             if (dev->chip == SAVAGE_3D) {
                 int idx;
 
-                if ((addr >= 0xff00) && (addr < 0xffc0) && dev->lpb)
-                    return savage_lpb_read(dev, addr);
                 idx = savage3d_mmio_index(addr);
                 if (idx == 0x4e) /* CP 31: no macroblock waits in the first stage */
                     return dev->regs3d[idx] & 0x7fffffff;
@@ -2872,12 +2907,13 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             break;
         case 0x8504: /* status bits written as 1 are acknowledged; 15:8 are the enables */
             dev->subsys_stat &= ~(val & 0xff);
+            /* bit 7 clears the LPB's interrupts (both chips) */
+            if ((val & SUBSYS_LPB) && dev->lpb)
+                dev->lpb->regs[LPB_INTR] &= ~LPBI_STATUS;
             if (dev->chip == SAVAGE_3D) {
                 /* Bit 15 is the 2D engine's software reset, not an enable;
-                   bit 7 clears the LPB's interrupts; 25:24 enable those of
-                   the overflow buffer thresholds (17:16), never reached. */
-                if ((val & SUBSYS_LPB) && dev->lpb)
-                    dev->lpb->regs[LPB_INTR] &= ~LPBI_STATUS;
+                   25:24 enable those of the overflow buffer thresholds
+                   (17:16), never reached. */
                 dev->subsys_cntl = (val >> 8) & 0x7f;
                 dev->cob_cntl    = (val >> 24) & 3;
             } else
@@ -2922,13 +2958,13 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             break;
 
         default:
+            if ((addr >= 0xff00) && (addr < 0xffc0) && dev->lpb) {
+                savage_lpb_write(dev, addr, val);
+                break;
+            }
             if (dev->chip == SAVAGE_3D) {
                 int idx;
 
-                if ((addr >= 0xff00) && (addr < 0xffc0) && dev->lpb) {
-                    savage_lpb_write(dev, addr, val);
-                    break;
-                }
                 idx = savage3d_mmio_index(addr);
                 if (idx >= 0) {
                     dev->regs3d[idx] = val;
@@ -7371,8 +7407,10 @@ s3_savage_reset_regs(savage_t *dev)
     dev->flip_pending = 0;
     dev->tex_tag     = 0;
     dev->vretrace_count = 0;
-    if (dev->lpb)
+    if (dev->lpb) {
         savage_lpb_reset(dev);
+        saa711x_reset(dev->lpb->decoder);
+    }
 
     if (dev->chip == SAVAGE_4) {
         /* CR36 straps: memory size 7:5, the rest 1 (INTA claimed, internal
@@ -7676,13 +7714,13 @@ s3_savage_init(const device_t *info)
 
     io_sethandler(0x03c0, 0x0020, s3_savage_in, NULL, NULL, s3_savage_out, NULL, NULL, dev);
 
-    if (dev->chip == SAVAGE_3D) {
-        dev->lpb = (savage_lpb_t *) calloc(1, sizeof(savage_lpb_t));
-        dev->lpb->vin = vinput_init();
-        if (dev->lpb->vin) {
-            timer_add(&dev->lpb->timer, savage_lpb_timer, dev, 0);
-            timer_on_auto(&dev->lpb->timer, vinput_field_period(dev->lpb->vin));
-        }
+    /* The LPB: Savage3D and Savage4 (without the video conferencing capture
+       and MMFF1C) */
+    dev->lpb = (savage_lpb_t *) calloc(1, sizeof(savage_lpb_t));
+    dev->lpb->vin = vinput_init();
+    if (dev->lpb->vin) {
+        timer_add(&dev->lpb->timer, savage_lpb_timer, dev, 0);
+        timer_on_auto(&dev->lpb->timer, vinput_field_period(dev->lpb->vin));
     }
 
     s3_savage_reset_regs(dev);
@@ -7691,6 +7729,9 @@ s3_savage_init(const device_t *info)
 
     dev->i2c = i2c_gpio_init("ddc_s3_savage");
     dev->ddc = ddc_init(i2c_gpio_get_bus(dev->i2c));
+    dev->i2c1 = i2c_gpio_init("i2c_s3_savage_port1");
+    dev->lpb->decoder = saa711x_init_config(i2c_gpio_get_bus(dev->i2c1));
+    saa711x_set_source(dev->lpb->decoder, dev->lpb->vin);
 
     savage_debug_dev = dev;
     debug_cmd_set_device_hook(s3_savage_debug_hook);
@@ -7727,6 +7768,9 @@ s3_savage_close(void *priv)
 
     svga_close(&dev->svga);
 
+    if (dev->lpb)
+        saa711x_close(dev->lpb->decoder);
+    i2c_gpio_close(dev->i2c1);
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
 
@@ -7780,6 +7824,7 @@ s3_savage_force_redraw(void *priv)
 static const device_config_t s3_savage3d_config[] = {
     // clang-format off
     VINPUT_CONFIG, /* the LPB's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     {
         .name           = "gpu_raster",
         .description    = "Draw 3D on the host GPU (Vulkan)",
@@ -7920,6 +7965,8 @@ static const device_config_t s3_savage4_config[] = {
             { .description = ""                              }
         }
     },
+    VINPUT_CONFIG, /* Beige: the LPB's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };

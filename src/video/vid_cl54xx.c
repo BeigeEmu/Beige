@@ -40,6 +40,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
+#include <beige/vid_tv_i2c.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 #include <beige/bswap.h>
@@ -293,6 +294,7 @@ typedef struct gd54xx_t {
     int        vport_cap1; /* CR3F[2]: the capture buffer is video buffer 1 */
     int        vport_disp2; /* auto-switch: video buffer 2 is displayed */
     int        vport_alt;  /* alternate-field capture: skip the next one */
+    void      *decoder;    /* an SAA711x on the DDC/I2C bus (option vin_decoder), NULL for none */
 
     uint8_t pci_regs[256];
     uint8_t int_line;
@@ -784,7 +786,7 @@ gd54xx_vport_display(gd54xx_t *gd54xx)
     svga_t *svga = &gd54xx->svga;
     int     buf2;
 
-    if (svga->crtc[0x27] != CIRRUS_ID_CLGD5446)
+    if ((svga->crtc[0x27] != CIRRUS_ID_CLGD5446) && (svga->crtc[0x27] != CIRRUS_ID_CLGD5480))
         return;
     switch ((svga->crtc[0x5e] >> 4) & 3) {
         case 1:
@@ -928,12 +930,15 @@ gd54xx_vport_timer(void *priv)
     gd54xx->vref_end  = tsc + (uint64_t) (TIMER_USEC * 190.0); /* about three lines */
     gd54xx->vport_odd = (vinput_field(gd54xx->vin) == 0) ^ !!(svga->crtc[0x58] & 0x40);
 
-    if (svga->crtc[0x3f] & 0x02) {
+    if ((svga->crtc[0x3f] & 0x02) && (svga->crtc[0x27] == CIRRUS_ID_CLGD5446)) {
         gd54xx->vport_irq = 1;
         gd54xx_update_irqs(gd54xx);
     }
 
     if (!(svga->crtc[0x51] & 0x08) || ((svga->crtc[0x50] & 0x02) != 0x02))
+        return;
+    /* with a decoder, only what it sends: locked and its outputs on */
+    if (!saa711x_output_ready(gd54xx->decoder))
         return;
 
     /* which fields: every one, only odd (CR50[7]), every other one (CR50[2]) */
@@ -1960,8 +1965,8 @@ gd54xx_in(uint16_t addr, void *priv)
                             ret = gd543x_mmio_read(0xb8007, gd54xx);
                             break;
 
-                        case 0x17: /* Beige: GR17[4], the V-Port interrupt */
-                            if (gd54xx->vin)
+                        case 0x17: /* Beige: GR17[4], the V-Port interrupt (5446; the 5480's GR17 is a line readback) */
+                            if (gd54xx->vin && (svga->crtc[0x27] == CIRRUS_ID_CLGD5446))
                                 ret = (svga->gdcreg[0x17] & ~0x10) | (gd54xx->vport_irq ? 0x10 : 0x00);
                             break;
 
@@ -5341,6 +5346,7 @@ gd54xx_reset(void *priv)
     svga->dispontime  = 1000ULL << 32;
     svga->dispofftime = 1000ULL << 32;
     svga->bpp         = 8;
+    saa711x_reset(gd54xx->decoder); /* Beige */
 
     if (!gd54xx->companion) {
         io_removehandler(0x03a0, 0x0040, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
@@ -5843,12 +5849,18 @@ gd54xx_init(const device_t *info)
     else
         gd54xx->crtcreg_mask = 0x3f;
 
-    /* Beige: the 5446's V-Port input; none by default */
-    if (svga->crtc[0x27] == CIRRUS_ID_CLGD5446) {
+    /* Beige: the V-Port input of the 5446 and 5480 (the 5480 data book's
+       CR50-CR5E are the 5446's capture registers); none by default. The
+       decoder a capture driver programs sits on the DDC/I2C pins. */
+    if ((svga->crtc[0x27] == CIRRUS_ID_CLGD5446) || (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)) {
         gd54xx->vin = vinput_init();
         if (gd54xx->vin) {
             timer_add(&gd54xx->vin_timer, gd54xx_vport_timer, gd54xx, 0);
             timer_on_auto(&gd54xx->vin_timer, vinput_field_period(gd54xx->vin));
+        }
+        if (gd54xx->i2c) {
+            gd54xx->decoder = saa711x_init_config(i2c_gpio_get_bus(gd54xx->i2c));
+            saa711x_set_source(gd54xx->decoder, gd54xx->vin);
         }
     }
 
@@ -5964,6 +5976,7 @@ gd54xx_close(void *priv)
         timer_disable(&gd54xx->vin_timer);
         vinput_close(gd54xx->vin);
     }
+    saa711x_close(gd54xx->decoder);
 
     svga_close(&gd54xx->svga);
 
@@ -6507,6 +6520,7 @@ static const device_config_t gd5446_pci_config[] = {
         .bios           = { { 0 } }
     },
     VINPUT_CONFIG, /* Beige: the V-Port's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -6526,6 +6540,8 @@ static const device_config_t gd5480_config[] = {
         },
         .bios           = { { 0 } }
     },
+    VINPUT_CONFIG, /* Beige: the V-Port's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
 };
 // clang-format on

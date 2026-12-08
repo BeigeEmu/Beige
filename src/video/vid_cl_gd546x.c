@@ -107,6 +107,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
+#include <beige/vid_tv_i2c.h>
 
 #define LAGUNA_5462 0
 #define LAGUNA_5464 1
@@ -330,6 +331,7 @@ typedef struct laguna_t {
 
     /* 5464 V-Port capture (100h-118h) from Beige's video input */
     vinput_t  *vin;
+    void      *decoder; /* Beige: an SAA711x on the I2C pins (option vin_decoder) */
     pc_timer_t vin_timer;
     uint8_t    vp_buffer;   /* the buffer the next field goes to */
     uint8_t    vp_status;   /* 110h bits 11:10 as read: odd field, buffer of the last field */
@@ -656,7 +658,7 @@ laguna_update_irq(laguna_t *dev)
 
     /* V-Port Mode bit 19: the external (decoder) VSYNC latch drives INTA#
        instead of the CRTC's vertical interrupt (HRM 6.10) */
-    if ((dev->chip == LAGUNA_5464) && (dev->mmio[0x112] & 0x08))
+    if (dev->mmio[0x112] & 0x08)
         irq = dev->vp_ext_irq || dev->pf_irq;
     else
         irq = svga_vert_int_active(&dev->svga) || dev->pf_irq;
@@ -2869,6 +2871,9 @@ laguna_vport_field(void *priv)
 
     if (!dclk || ((cm == 1) && !odd) || ((cm == 2) && odd))
         return;
+    /* with a decoder, only what it sends: locked and its outputs on */
+    if (!saa711x_output_ready(dev->decoder))
+        return;
     interl = (cm == 0);
     if (interl) {
         if (odd)
@@ -3316,9 +3321,9 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
             svga_recalctimings(svga);
             break;
         case 0x112:
-            /* V-Port Mode 23:16 (5464): bit 18 a strobe clearing the
-               external IRQ, 17/16 read only */
-            if ((dev->chip == LAGUNA_5464) && (reg == 0x112)) {
+            /* V-Port Mode 23:16: bit 18 a strobe clearing the external
+               IRQ, 17/16 read only */
+            if (reg == 0x112) {
                 if (val & 0x04)
                     dev->vp_ext_irq = 0;
                 dev->mmio[0x112] = val & 0xf8;
@@ -3421,19 +3426,13 @@ laguna_low_read8(laguna_t *dev, int reg)
         case 0x1fd:
             return dev->mmio[reg];
         case 0x110:
-            /* V-Port Mode (5464): bit 5 reads PRESENT#, low with a decoder
-               (the video input) on the V-Port */
-            if (dev->chip == LAGUNA_5464)
-                return (dev->mmio[0x110] & ~0x20) | (dev->vin ? 0x00 : 0x20);
-            return dev->mmio[0x110];
+            /* V-Port Mode: bit 5 reads PRESENT#, low with a decoder (the
+               video input) on the V-Port */
+            return (dev->mmio[0x110] & ~0x20) | ((dev->vin || dev->decoder) ? 0x00 : 0x20);
         case 0x111:
-            if (dev->chip == LAGUNA_5464)
-                return (dev->mmio[0x111] & ~0x0c) | dev->vp_status;
-            return dev->mmio[0x111];
+            return (dev->mmio[0x111] & ~0x0c) | dev->vp_status;
         case 0x112:
-            if (dev->chip == LAGUNA_5464)
-                return dev->mmio[0x112] | (dev->vp_ext_irq ? 0x02 : 0x00) | ((tsc < dev->vp_vsync_end) ? 0x01 : 0x00);
-            return dev->mmio[0x112];
+            return dev->mmio[0x112] | (dev->vp_ext_irq ? 0x02 : 0x00) | ((tsc < dev->vp_vsync_end) ? 0x01 : 0x00);
         case 0x200:
             return dev->rif_ctrl & 0xff;
         case 0x201:
@@ -6802,14 +6801,18 @@ laguna_init(const device_t *info)
     for (int i = 0; i < 16; i++)
         dev->extpallook[i] = 0xff000000;
 
-    /* the 5464's V-Port takes Beige's video input (none by default) */
-    if (dev->chip == LAGUNA_5464) {
-        dev->vin = vinput_init();
-        if (dev->vin) {
-            timer_add(&dev->vin_timer, laguna_vport_field, dev, 0);
-            timer_on_auto(&dev->vin_timer, vinput_field_period(dev->vin));
-        }
+    /* The V-Port takes Beige's video input (none by default): the 5464's
+       (HRM ch. 6), and the 5462's and 5465's, whose V-Port the 546X bulletin
+       and the 5465 book (VPORT_DATA_SRC, V-PORT_PRESENT_N straps) give with
+       the 5464's registers assumed. The decoder a capture driver programs
+       sits on the I2C/DDC pins. */
+    dev->vin = vinput_init();
+    if (dev->vin) {
+        timer_add(&dev->vin_timer, laguna_vport_field, dev, 0);
+        timer_on_auto(&dev->vin_timer, vinput_field_period(dev->vin));
     }
+    dev->decoder = saa711x_init_config(i2c_gpio_get_bus(dev->i2c));
+    saa711x_set_source(dev->decoder, dev->vin);
 
     laguna_debug_dev = dev;
     debug_cmd_set_device_hook(laguna_debug_hook);
@@ -6835,6 +6838,7 @@ laguna_close(void *priv)
         timer_disable(&dev->vin_timer);
         vinput_close(dev->vin);
     }
+    saa711x_close(dev->decoder);
     svga_close(&dev->svga);
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
@@ -6852,6 +6856,7 @@ laguna_reset(void *priv)
     io_removehandler(0x03c0, 0x0020, laguna_in, NULL, NULL, laguna_out, NULL, NULL, dev);
     laguna_reset_regs(dev);
     laguna_recalc_mapping(dev);
+    saa711x_reset(dev->decoder); /* Beige */
 }
 
 static void
@@ -6907,6 +6912,8 @@ static const device_config_t gd5462_config[] = {
         }
     },
     LAGUNA_MEMORY_CONFIG(4),
+    VINPUT_CONFIG, /* Beige: the V-Port's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -6934,6 +6941,7 @@ static const device_config_t gd5464_config[] = {
     },
     LAGUNA_MEMORY_CONFIG(4),
     VINPUT_CONFIG, /* the V-Port's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     {
         .name           = "gpu_raster",
         .description    = "Draw 3D on the host GPU (Vulkan)",
@@ -6982,6 +6990,8 @@ static const device_config_t gd5465_agp_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    VINPUT_CONFIG, /* Beige: the V-Port's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -7017,6 +7027,8 @@ static const device_config_t gd5465_pci_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    VINPUT_CONFIG, /* Beige: the V-Port's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
