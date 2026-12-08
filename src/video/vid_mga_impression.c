@@ -2948,7 +2948,8 @@ const device_t mga_impression_plus_vlb_device = {
     .available     = athena_available,
     .speed_changed = athena_speed_changed,
     .force_redraw  = athena_force_redraw,
-    .config        = athena_config
+    .config        = athena_config,
+    .alias         = "Matrox MGA Ultima VLB"
 };
 
 const device_t mga_impression_plus_pci_device = {
@@ -2962,5 +2963,6 @@ const device_t mga_impression_plus_pci_device = {
     .available     = athena_pci_available,
     .speed_changed = athena_speed_changed,
     .force_redraw  = athena_force_redraw,
-    .config        = athena_pci_config
+    .config        = athena_pci_config,
+    .alias         = "Compaq QVision 2000"
 };
