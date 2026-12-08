@@ -122,20 +122,6 @@ static const double sb_att_7dbstep_2bits[] = {
       164.0,  6537.0, 14637.0, 32767.0
 };
 
-/* Attenuation table for ESS 4-bit microphone volume.
- * The last step is a jump to -48 dB. */
-static const double sb_att_1p4dbstep_4bits[] = {
-      164.0,  3431.0,  4031.0,  4736.0,  5565.0,  6537.0,  7681.0,  9025.0,
-    10603.0, 12458.0, 14637.0, 17196.0, 20204.0, 23738.0, 27889.0, 32767.0
-};
-
-/* Attenuation table for ESS 4-bit mixer volume.
- * The last step is a jump to -48 dB. */
-static const double sb_att_2dbstep_4bits[] = {
-      164.0,  1304.0,  1641.0,  2067.0,  2602.0,  3276.0,  4125.0,  5192.0,
-     6537.0,  8230.0, 10362.0, 13044.0, 16422.0, 20674.0, 26027.0, 32767.0
-};
-
 /* Attenuation table for ESS 3-bit PC speaker volume. */
 static const double sb_att_3dbstep_3bits[] = {
         0.0,  4125.0,  5826.0,  8230.0, 11626.0, 16422.0, 23197.0, 32767.0
@@ -158,12 +144,45 @@ static const uint8_t ess_6bit_xlat[] = {
   0x07, 0x07, 0x07, 0x08, 0x08, 0x08, 0x08, 0x09, 0x0a, 0x0a, 0x0b, 0x0c, 0x0c, 0x0d, 0x0e, 0x0f
 };
 
-/* ES1788+ mixer emulation write translation table */
+/* ES1788+ mixer emulation write translation table (ES1869 Table 20: 0 = mute, volume 24) */
 static const uint8_t ess_4bit_xlat[] = {
-  0x00, 0x18, 0x1e, 0x22, 0x26, 0x2a, 0x2e, 0x32, 0x36, 0x37, 0x38, 0x3a, 0x3b, 0x3d, 0x3e, 0x3f
+  0x58, 0x18, 0x1e, 0x22, 0x26, 0x2a, 0x2e, 0x32, 0x36, 0x37, 0x38, 0x3a, 0x3b, 0x3d, 0x3e, 0x3f
 };
 
-static double ess_att_6bits[64];
+/* ES1788+ master volume 60h/62h: 6 bits at 0.75 dB a unit, 3Fh = 0 dB (bit 6, mute, is handled by the caller). */
+static double
+ess_6bit_gain(const uint8_t value)
+{
+    return pow(10.0, (-47.25 + (0.75 * (double) (value & 0x3f))) / 20.0);
+}
+
+/*
+ * ESS AudioDrive 4-bit playback mixer inputs (ES1869 data sheet, Table 21; the
+ * ES1879 and the ES1938 Solo-1 document the same curve). Level 0 is mute; each
+ * step from 1 to 8 is +3 dB and each step from 8 to 15 is +1.5 dB. Only the
+ * level at 15 differs per input, given here as dB at level 15.
+ */
+#define ESS_4BIT_AUDIO1 1.5  /* Audio 1 (14h): +1.5 dB at 15, -9 dB at 8 */
+#define ESS_4BIT_AUDIO2 0.0  /* Audio 2 (7Ch); also the pre-ES1788 master (32h) */
+#define ESS_4BIT_MUSIC  10.5 /* Music DAC (FM) (36h) and mic (1Ah): 0 dB at 8 */
+#define ESS_4BIT_AUX    3.0  /* AuxA/CD (38h), AuxB (3Ah), line (3Eh) */
+
+static double
+ess_4bit_gain(const double db_at_15, const uint8_t value)
+{
+    const int v = value & 0x0f;
+    double    db;
+
+    if (v == 0)
+        return 0.0;
+
+    if (v >= 8)
+        db = db_at_15 - (1.5 * (double) (15 - v));
+    else
+        db = db_at_15 - 10.5 - (3.0 * (double) (8 - v));
+
+    return pow(10.0, db / 20.0);
+}
 
 static double ess_input_gain_vols_4bits[16];
 
@@ -2639,7 +2658,7 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
             mixer->regs[0x14] = mixer->regs[0x32] = 0x88;
             mixer->regs[0x36]                     = 0x88;
             mixer->regs[0x38] = mixer->regs[0x3a] = 0x00;
-            mixer->regs[0x3c]                     = 0x05;
+            mixer->regs[0x3c]                     = 0x04; /* Data sheets: 04h */
             mixer->regs[0x3e]                     = 0x00;
 
             if (ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1868)
@@ -2649,9 +2668,10 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
             else
                 mixer->regs[0x64]                     = 0x08;
 
-            /* Initialize ES1788+ Master Volume */
+            /* Initialize ES1788+ Master Volume: 54 (36h), -6.75 dB, per the ES1869, ES1879,
+               ES1887 and ES1888 data sheets (SB Pro master emulation is enabled at reset). */
             if (ess->dsp.sb_subtype >= SB_SUBTYPE_ESS_ES1788)
-                mixer->regs[0x60] = mixer->regs[0x62] = 0x3f;
+                mixer->regs[0x60] = mixer->regs[0x62] = 0x36;
 
             sb_dsp_set_stereo(&ess->dsp, mixer->regs[0x0e] & 2);
         } else {
@@ -2699,8 +2719,8 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
                     break;
 
                 case 0x1A:
-                    mixer->mic_l = sb_att_1p4dbstep_4bits[(mixer->regs[0x1A] >> 4) & 0xF] / 32767.0;
-                    mixer->mic_r = sb_att_1p4dbstep_4bits[mixer->regs[0x1A] & 0xF] / 32767.0;
+                    mixer->mic_l = ess_4bit_gain(ESS_4BIT_MUSIC, mixer->regs[0x1A] >> 4);
+                    mixer->mic_r = ess_4bit_gain(ESS_4BIT_MUSIC, mixer->regs[0x1A]);
                     break;
 
                 case 0x1C:
@@ -3064,27 +3084,28 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
             }
         }
 
-        mixer->voice_l  = sb_att_2dbstep_4bits[(mixer->regs[0x14] >> 4) & 0x0F] / 32767.0;
-        mixer->voice_r  = sb_att_2dbstep_4bits[mixer->regs[0x14] & 0x0F] / 32767.0;
-        mixer->master_l = sb_att_2dbstep_4bits[(mixer->regs[0x32] >> 4) & 0x0F] / 32767.0;
-        mixer->master_r = sb_att_2dbstep_4bits[mixer->regs[0x32] & 0x0F] / 32767.0;
-        mixer->fm_l     = sb_att_2dbstep_4bits[(mixer->regs[0x36] >> 4) & 0x0F] / 32767.0;
-        mixer->fm_r     = sb_att_2dbstep_4bits[mixer->regs[0x36] & 0x0F] / 32767.0;
-        mixer->cd_l     = sb_att_2dbstep_4bits[(mixer->regs[0x38] >> 4) & 0x0F] / 32767.0;
-        mixer->cd_r     = sb_att_2dbstep_4bits[mixer->regs[0x38] & 0x0F] / 32767.0;
-        mixer->auxb_l   = sb_att_2dbstep_4bits[(mixer->regs[0x3a] >> 4) & 0x0F] / 32767.0;
-        mixer->auxb_r   = sb_att_2dbstep_4bits[mixer->regs[0x3a] & 0x0F] / 32767.0;
-        mixer->line_l   = sb_att_2dbstep_4bits[(mixer->regs[0x3e] >> 4) & 0x0F] / 32767.0;
-        mixer->line_r   = sb_att_2dbstep_4bits[mixer->regs[0x3e] & 0x0F] / 32767.0;
+        /* Beige: the data sheets' dual-slope curve, not 2 dB steps (which put 88h at -14 dB). */
+        mixer->voice_l  = ess_4bit_gain(ESS_4BIT_AUDIO1, mixer->regs[0x14] >> 4);
+        mixer->voice_r  = ess_4bit_gain(ESS_4BIT_AUDIO1, mixer->regs[0x14]);
+        mixer->master_l = ess_4bit_gain(ESS_4BIT_AUDIO2, mixer->regs[0x32] >> 4);
+        mixer->master_r = ess_4bit_gain(ESS_4BIT_AUDIO2, mixer->regs[0x32]);
+        mixer->fm_l     = ess_4bit_gain(ESS_4BIT_MUSIC, mixer->regs[0x36] >> 4);
+        mixer->fm_r     = ess_4bit_gain(ESS_4BIT_MUSIC, mixer->regs[0x36]);
+        mixer->cd_l     = ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x38] >> 4);
+        mixer->cd_r     = ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x38]);
+        mixer->auxb_l   = ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x3a] >> 4);
+        mixer->auxb_r   = ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x3a]);
+        mixer->line_l   = ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x3e] >> 4);
+        mixer->line_r   = ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x3e]);
         mixer->speaker  = sb_att_3dbstep_3bits[mixer->regs[0x3c] & 0x07] / 32767.0;
         if (ess->dsp.sb_subtype >= SB_SUBTYPE_ESS_ES1788) {
-            mixer->master_l = mixer->regs[0x60] & 0x40 ? 0 : (ess_att_6bits[mixer->regs[0x60] & 0x3F] / 65536.0);
-            mixer->master_r = mixer->regs[0x62] & 0x40 ? 0 : (ess_att_6bits[mixer->regs[0x62] & 0x3F] / 65536.0);
+            mixer->master_l = (mixer->regs[0x60] & 0x40) ? 0.0 : ess_6bit_gain(mixer->regs[0x60]);
+            mixer->master_r = (mixer->regs[0x62] & 0x40) ? 0.0 : ess_6bit_gain(mixer->regs[0x62]);
         }
         if (ess->dsp.sb_subtype >= SB_SUBTYPE_ESS_ES1888) {
             if (ess->dsp.sb_subtype != SB_SUBTYPE_ESS_ES1868) {
-                mixer->dac2_l = sb_att_2dbstep_4bits[(mixer->regs[0x7c] >> 4) & 0x0F] / 32767.0;
-                mixer->dac2_r = sb_att_2dbstep_4bits[mixer->regs[0x7c] & 0x0F] / 32767.0;
+                mixer->dac2_l = ess_4bit_gain(ESS_4BIT_AUDIO2, mixer->regs[0x7c] >> 4);
+                mixer->dac2_r = ess_4bit_gain(ESS_4BIT_AUDIO2, mixer->regs[0x7c]);
             } else { /* ES1868 does not have the DAC2 volume register */
                 mixer->dac2_l = mixer->voice_l;
                 mixer->dac2_r = mixer->voice_r;
@@ -3191,6 +3212,7 @@ ess_mixer_read(uint16_t addr, void *priv)
             case 0x36:
             case 0x38:
             case 0x3a:
+            case 0x3c: /* PC speaker volume: R/W per the data sheets */
             case 0x3e:
                 ret = mixer->regs[mixer->index];
                 break;
@@ -7063,29 +7085,11 @@ ess_1x88_onboard_init(const device_t *info)
         ess->mixer_ess.output_filter_dac2 = 1;
     }
 
-    /* Calculate 6-bit attenuation values for ES1788+ master volume control */
+    /* The ES1788+ master volume is computed in ess_6bit_gain(): a table filled here came too
+       late, after ess_mixer_reset() above, so the master was 0 (silent) until the first
+       mixer write. */
     uint8_t c;
     double  attenuation;
-    for (c = 0; c < 64; c++) {
-        attenuation = -47.25;
-        if (c & 0x01)
-            attenuation += 0.75;
-        if (c & 0x02)
-            attenuation += 1.5;
-        if (c & 0x04)
-            attenuation += 3.0;
-        if (c & 0x08)
-            attenuation += 6.0;
-        if (c & 0x10)
-            attenuation += 12.0;
-        if (c & 0x20)
-            attenuation += 24.0;
-
-        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
-
-        ess_att_6bits[c] = (attenuation * 65536);
-    }
-
     for (c = 0; c < 16; c++) {
         attenuation = -6.0;
         if (c & 0x01)
@@ -7214,29 +7218,11 @@ ess_186x_init(const device_t *info)
 
 
 
-    /* Calculate 6-bit attenuation values for ES1788+ master volume control */
+    /* The ES1788+ master volume is computed in ess_6bit_gain(): a table filled here came too
+       late, after ess_mixer_reset() above, so the master was 0 (silent) until the first
+       mixer write. */
     uint8_t c;
     double  attenuation;
-    for (c = 0; c < 64; c++) {
-        attenuation = -47.25;
-        if (c & 0x01)
-            attenuation += 0.75;
-        if (c & 0x02)
-            attenuation += 1.5;
-        if (c & 0x04)
-            attenuation += 3.0;
-        if (c & 0x08)
-            attenuation += 6.0;
-        if (c & 0x10)
-            attenuation += 12.0;
-        if (c & 0x20)
-            attenuation += 24.0;
-
-        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
-
-        ess_att_6bits[c] = (attenuation * 65536);
-    }
-
     for (c = 0; c < 16; c++) {
         attenuation = -6.0;
         if (c & 0x01)
