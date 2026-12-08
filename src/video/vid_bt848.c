@@ -52,7 +52,9 @@
  *          loudspeaker output -- tuner sound or its SCART input, the board's
  *          audio-in, which carries the composite/S-Video channel's sound --
  *          with its volume and matrix; on the miro PCTV (no MSP) a 4052 on
- *          GPIO 3:0 (2 tuner, mono; 0 audio-in; 10 mute). It is a sound
+ *          GPIO 3:0 (2 tuner, mono; 0 audio-in; 10 mute); on the PCTV Pro
+ *          Pinnacle's switch on GPIO 1:0 (1 the MSP, 2 the tuner's mono
+ *          sound, 0 audio-in) with GPIO 3 a mute. It is a sound
  *          source cabled to the sound card's CD input (the card's CD volume
  *          and filter applied), straight to the host, or not connected.
  *
@@ -1168,8 +1170,9 @@ static const bt_board_t bt_boards[] = {
     [3] = { BT_878A, EE_SUBSYS, 0x11bd, 0x0012, TUNER_PHILIPS_FM1216, 0x61, MSP_3451G, TV_PLAN_PAL_I,
             16u << 10, 2, 3, 1, 0, 0, 0, 0, 0 },
     /* Pinnacle PCTV Pro, board 2.1: Fusion 878A, Pinnacle's TSA5523M tuner (PAL
-       B/G here: code 6, Philips PAL), MSP 3451G, FM radio */
-    [4] = { BT_878A, EE_SUBSYS, 0x11bd, 0x0012, TUNER_PINNACLE_TSA5523, 0x61, MSP_3451G, TV_PLAN_PAL_BG,
+       B/G here: code 6, Philips PAL), MSP 3451G, FM radio. Pinnacle's driver
+       addresses tuner code 6 at C0h */
+    [4] = { BT_878A, EE_SUBSYS, 0x11bd, 0x0012, TUNER_PINNACLE_TSA5523, 0x60, MSP_3451G, TV_PLAN_PAL_BG,
             6u << 10, 2, 3, 1, 0, 0, 0, 0, 0 },
 };
 
@@ -1476,22 +1479,40 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
     const bt_board_t *b    = dev->board;
     int               from = -1; /* 0 tuner, 1 audio-in */
     tv_chan_t        *ch   = NULL;
+    const uint32_t    g    = (dev->gpio_out & dev->gpio_oe) | (bt_gpio_pins(dev) & ~dev->gpio_oe);
+    int               msp  = (dev->msp != NULL);
 
     *gain   = 0.0;
     *matrix = MSP_MATRIX_STEREO;
-    if (dev->msp) {
+    if (b && ((b == &bt_boards[BT_BOARD_PCTV_PRO4]) || (b == &bt_boards[BT_BOARD_PCTV_PRO2]))) {
+        /* Pinnacle's audio switch (PCTVHW's pctvSetAudioChannel): GPIO 1:0
+           the source, bit 3 a mute held while it changes. PCTV Vision ends on
+           1 for TV; 2 is taken as the tuner's own mono sound, 0 the audio-in
+           (inferred, no schematic) */
+        if ((g & 0x08) || ((g & 0x03) == 3))
+            return NULL;
+        if ((g & 0x03) == 2) {
+            msp     = 0;
+            from    = 0;
+            *gain   = 1.0;
+            *matrix = MSP_MATRIX_MONO;
+        } else if ((g & 0x03) == 0) {
+            msp   = 0;
+            from  = 1;
+            *gain = 1.0;
+        }
+    }
+    if (msp && (from < 0)) {
         int sel;
 
         *gain = msp34xx_output(dev->msp, &sel, matrix);
         from  = (sel == MSP_SRC_SCART) ? 1 : 0;
-    } else if (b) {
-        const uint32_t g = ((dev->gpio_out & dev->gpio_oe) | (bt_gpio_pins(dev) & ~dev->gpio_oe)) & 0x0f;
-
+    } else if (b && !dev->msp) {
         *matrix = MSP_MATRIX_MONO;
         *gain   = 1.0;
-        if (g == 2)
+        if ((g & 0x0f) == 2)
             from = 0;
-        else if (g == 0)
+        else if ((g & 0x0f) == 0)
             from = 1;
     }
     if ((from < 0) || (*gain <= 0.0) || !dev->chans)
@@ -1503,7 +1524,7 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
         if (!dev->tuner)
             return NULL;
         ch = tv_chanlist_find(dev->chans, tvtuner_band(dev->tuner), tvtuner_freq(dev->tuner), &off);
-        if (!dev->msp)
+        if (!msp)
             *matrix = MSP_MATRIX_MONO; /* the tuner's own sound output is mono */
     } else {
         ch = tv_chanlist_input(dev->chans, TV_INPUT_COMPOSITE);
@@ -1530,6 +1551,18 @@ bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
         return;
 
     src = bt_aout_route(dev, &gain, &matrix);
+    if (bt_tv_log_on()) {
+        static double        lg = -1.0;
+        static int           lm = -1;
+        static vinput_src_t *ls = NULL;
+
+        if ((gain != lg) || (matrix != lm) || (src != ls))
+            pclog("TV board: audio-out %s, gain %.3f, matrix %i, GPIO %06X\n", src ? "a source" : "nothing", gain, matrix,
+                  ((dev->gpio_out & dev->gpio_oe) | (bt_gpio_pins(dev) & ~dev->gpio_oe)) & 0xffffff);
+        lg = gain;
+        lm = matrix;
+        ls = src;
+    }
     if (src != dev->asrc) {
         vinput_src_activate(src, 1);
         vinput_src_activate(dev->asrc, 0);
@@ -1865,6 +1898,8 @@ static void
 bt_mmio_write_f(bt848_t *dev, int func, uint32_t addr, uint32_t val, uint32_t mask)
 {
     bt848_log("Bt848: %i write %03X = %08X (%08X)\n", func, addr & 0xfff, val, mask);
+    if (func && bt_tv_log_on() && ((addr & 0xffc) != 0x100))
+        pclog("Bt878 audio: write %03X = %08X & %08X\n", addr & 0xffc, val, mask);
     if (func)
         bt_audio_write(dev, addr, val, mask);
     else

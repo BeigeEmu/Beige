@@ -174,6 +174,7 @@ msp_write_reg(msp34xx_t *m)
 {
     switch (m->sub) {
         case 0x00:
+            msp34xx_log("MSP: control = %04X\n", m->data);
             m->control = m->data;
             if (m->data & 0x8000) {
                 msp_chip_reset(m);
@@ -227,6 +228,16 @@ msp_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
 {
     msp34xx_t *m = (msp34xx_t *) priv;
 
+    if (m->pos < 0) {
+        /* A write telegram is complete and the master goes on with no STOP or
+           START: the interface starts over and takes this byte for a device
+           address. Pinnacle's PCTV driver sends the reset, the reset's release
+           and its first DSP write as one such run. */
+        if (data != (uint8_t) (m->addr << 1))
+            return 0;
+        m->pos = 0;
+        return 1;
+    }
     if (m->pos == 0) {
         m->sub = data;
         m->reg = 0;
@@ -247,6 +258,8 @@ msp_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
         else if (m->pos == (first_data + 1)) {
             m->data |= data;
             msp_write_reg(m);
+            m->pos = -1;
+            return 1;
         }
     } else {
         /* a read telegram: the register to read after the repeated start */
